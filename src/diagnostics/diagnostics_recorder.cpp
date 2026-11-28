@@ -212,6 +212,18 @@ fs::path DiagnosticsRecorder::defaultDiagnosticsDir() {
         }
         return fs::path("diagnostics");
     };
+#ifdef _WIN32
+    // Windows sets no HOME: without this the reports landed in "diagnostics\" under whatever
+    // folder the app was started from. Local (non-roaming) app data, since the audio rings are
+    // tens of MB; the settings file already lives under %APPDATA%\ProjectUltra.
+    for (const char* var : {"LOCALAPPDATA", "APPDATA"}) {
+        if (const char* base = std::getenv(var)) {
+            if (base[0] != '\0') {
+                return writableOrDevFallback(fs::path(base) / "ProjectUltra" / "diagnostics");
+            }
+        }
+    }
+#endif
     if (const char* home = std::getenv("HOME")) {
 #ifdef __APPLE__
         return writableOrDevFallback(fs::path(home) / "Library" / "Application Support" /

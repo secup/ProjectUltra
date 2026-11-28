@@ -10,6 +10,15 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-11-28 — fix(diagnostics): Windows reports go to %LOCALAPPDATA%\ProjectUltra\diagnostics
+
+- What broke: `defaultDiagnosticsDir()` only looked at `HOME`, which Windows does not set, so
+  report bundles and session debriefs went to `diagnostics\` relative to the working directory
+  (wherever the app was launched from, possibly an unwritable Program Files folder).
+- Change: on Windows, `%LOCALAPPDATA%` (then `%APPDATA%`) + `ProjectUltra\diagnostics`;
+  `ULTRA_DIAGNOSTICS_DIR` still overrides. macOS/Linux unchanged.
+- Verified: builds; Windows path compiles in the CI matrix.
+
 ## 2026-11-28 — fix(gui): the diagnostics consent prompt states the real RX audio window
 
 - What broke: the consent dialog told the operator the app keeps "the last two minutes" of RX
