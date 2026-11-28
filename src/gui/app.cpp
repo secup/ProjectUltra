@@ -2178,9 +2178,10 @@ void App::renderDiagnosticsDialogs() {
     if (ImGui::BeginPopupModal("ProjectUltra diagnostics audio consent", nullptr,
                                ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextWrapped(
-            "ProjectUltra can keep the last two minutes of RX audio as lossless PCM "
+            "ProjectUltra can keep the last %d minutes of RX audio as lossless PCM "
             "for local field reports. RX audio may contain callsigns or third-party "
-            "speech. No upload is performed by the app.");
+            "speech. No upload is performed by the app.",
+            ultra::diagnostics::AudioRing::kDefaultWindowSeconds / 60);
         ImGui::Spacing();
         if (ImGui::Button("Enable RX Recording", ImVec2(180, 0))) {
             if (recorder.grantAudioConsent()) {

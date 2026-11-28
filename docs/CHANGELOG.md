@@ -10,6 +10,14 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-11-28 — fix(gui): the diagnostics consent prompt states the real RX audio window
+
+- What broke: the consent dialog told the operator the app keeps "the last two minutes" of RX
+  audio; the diagnostics ring has kept 10 minutes (`AudioRing::kDefaultWindowSeconds` = 600) since
+  the pre-alpha window was widened. An operator consenting to two minutes was recording ten.
+- Change: the text prints `kDefaultWindowSeconds / 60`, so it follows the constant.
+- Verified: ultra_gui builds; text-only change.
+
 ## 2026-11-28 — release: v0.6.4.2-pre-alpha
 
 Release of main at e56f5b85 (42 commits since v0.6.4.1). NOT over-the-air compatible with 0.6.4.1:
