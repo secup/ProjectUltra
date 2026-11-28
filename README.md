@@ -7,6 +7,16 @@
 [![Status: Pre-alpha](https://img.shields.io/badge/Status-Pre--alpha-orange.svg)]()
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey.svg)]()
 
+> ### 📻 Looking for alpha testers
+>
+> We are actively looking for licensed amateur operators to test ProjectUltra over the air.
+> Any HF station with an SSB radio and a computer sound interface can help, and a pair of
+> stations that can schedule tests together is especially valuable. The GUI's **Report...**
+> button saves a diagnostics bundle (received audio and event log) to send back after a session.
+>
+> Get in touch on Discord (**@MathVac**) or by email at
+> [math.vachon@gmail.com](mailto:math.vachon@gmail.com).
+
 ProjectUltra moves files and messages byte-exact between two HF stations over SSB. It picks its
 waveform, modulation and code rate from the channel it measures, and keeps adapting as
 conditions change. Use it headless as a TCP TNC that speaks the command/data interface of
