@@ -11,7 +11,8 @@
 <meta property="og:title" content="ProjectUltra: open-source adaptive HF data modem">
 <meta property="og:description" content="Files and messages over HF SSB with any sound card. Weak-signal 16-FSK at -10 dB up to ~5 kbps OFDM. TNC + GUI, Linux/macOS/Windows. Pre-alpha, testers wanted.">
 <meta property="og:url" content="https://secup.github.io/ProjectUltra/">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="https://secup.github.io/ProjectUltra/img/gui-receiving.jpg">
+<meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -76,6 +77,9 @@ pre { padding: 14px; overflow-x: auto; }
 svg text { fill: var(--text); font: 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
 svg .muted { fill: var(--muted); }
 svg .axis { stroke: var(--line); }
+.shot { margin: 0; }
+.shot img { width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); display: block; }
+.shot figcaption { font-size: 14px; color: var(--muted); margin-top: 10px; }
 footer { padding: 32px 0 48px; color: var(--muted); font-size: 14px; }
 @media (max-width: 560px) { body { font-size: 16px; } .lede { font-size: 18px; } }
 </style>
@@ -98,6 +102,16 @@ footer { padding: 32px 0 48px; color: var(--muted); font-size: 14px; }
 </header>
 
 <main>
+<section>
+  <div class="wrap">
+    <figure class="shot">
+      <img src="img/gui-receiving.jpg" width="1400" height="820" loading="eager"
+           alt="ProjectUltra desktop app receiving a file over a simulated ITU Good fading channel at 20 dB: 8PSK constellation, waterfall showing the fade, message log with rate changes and a 68 % progress bar">
+      <figcaption>The desktop app receiving a file over a simulated fading channel. The modem drops from
+        8PSK to QPSK in a fade and climbs back, without operator action.</figcaption>
+    </figure>
+  </div>
+</section>
 <section>
   <div class="wrap">
     <h2>What it does</h2>

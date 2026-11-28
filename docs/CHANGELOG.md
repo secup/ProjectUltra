@@ -10,6 +10,21 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-11-28 — fix(gui): 8PSK constellation and channel-class label; `--screenshot` for docs images
+
+- 8PSK constellation was a solid ring on fading channels while frames decoded: the display
+  projected every coherent 8PSK point onto the unit circle (kept from the differential D8PSK
+  display that the A3 refactor removed), so faded carriers' noise weighed as much as clean ones.
+  It now plots the equalized point like QPSK/QAM (display only; LLRs untouched). GUI ITU Good
+  20 dB: eight clusters instead of a ring; AWGN 20 dB 16QAM unchanged.
+- "[acquiring]" next to the live rung was the Doppler-coherence channel-class label (needs 60-90 s
+  of OFDM to become confident); beside a decoding rung it read as "sync not acquired". It is now
+  hidden until confident.
+- `ultra_gui --screenshot PREFIX --screenshot-at T1,T2` saves the window (read back from the
+  renderer, so it works with the display asleep) and `gui_qso_scenario.sh --screenshots T1,T2`
+  passes it to both stations. Used for the website/README image.
+- Verified: GUI Good 20 dB 21 KB PASS 2490 bps with the screenshots; AWGN 20 PASS 3890 bps.
+
 ## 2026-11-28 — docs: project website (GitHub Pages) and stale README facts
 
 - New `site/` (one static page: what it is, modes, measured performance, tester call, getting

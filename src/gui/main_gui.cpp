@@ -11,7 +11,9 @@
 #include <SDL.h>
 #include <SDL_opengl.h>
 
+#include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <cstdarg>
 #include <cstdlib>
 #include <filesystem>
@@ -213,6 +215,8 @@ void printGuiUsage(const char* prog) {
     std::printf("  --disconnect-on-file-done     Caller-sender disconnects after file ACK completion\n");
     std::printf("                                (instead of idling until --auto-disconnect-after)\n");
     std::printf("  --exit-after <s>              Quit N seconds after startup\n");
+    std::printf("  --screenshot <prefix>         With --screenshot-at: save the window as <prefix>_<T>s.bmp\n");
+    std::printf("  --screenshot-at <T1,T2,...>   Screenshot times in seconds after startup\n");
     std::printf("  --half-duplex                 Bidirectional role-swap: both stations send (B2F).\n");
     std::printf("                                Pass --auto-send-file on BOTH for an A->B then B->A exchange.\n");
     std::printf("  --log-level <error|warn|info|debug|trace>\n");
@@ -451,6 +455,11 @@ int main(int argc, char* argv[]) {
 
     // Parse command line arguments
     ultra::gui::App::Options opts;
+    // --screenshot PREFIX --screenshot-at T1,T2,...: save the window as PREFIX_<T>s.bmp at each
+    // time (seconds after startup). For docs/website images; works with the display asleep under
+    // --software (the frame is read back from the renderer, not captured from the screen).
+    std::string screenshot_prefix;
+    std::vector<double> screenshot_times;
     struct LogFileCloser {
         void operator()(std::FILE* file) const {
             if (file) std::fclose(file);
@@ -664,6 +673,29 @@ int main(int argc, char* argv[]) {
                 return 1;
             }
             opts.auto_disconnect_after_sec = std::atoi(argv[++i]);
+        } else if (arg == "--screenshot") {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "Missing value for --screenshot\n");
+                closeStartupLog();
+                return 1;
+            }
+            screenshot_prefix = argv[++i];
+        } else if (arg == "--screenshot-at") {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "Missing value for --screenshot-at\n");
+                closeStartupLog();
+                return 1;
+            }
+            std::string list = argv[++i];
+            size_t pos = 0;
+            while (pos <= list.size()) {
+                const size_t comma = list.find(',', pos);
+                const std::string item = list.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+                if (!item.empty()) screenshot_times.push_back(std::atof(item.c_str()));
+                if (comma == std::string::npos) break;
+                pos = comma + 1;
+            }
+            std::sort(screenshot_times.begin(), screenshot_times.end());
         } else if (arg == "--exit-after") {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "Missing value for --exit-after\n");
@@ -998,6 +1030,8 @@ int main(int argc, char* argv[]) {
     Uint64 frame_start = SDL_GetPerformanceCounter();
     bool running = true;
     bool first_frame = true;
+    const Uint64 loop_start = SDL_GetPerformanceCounter();
+    size_t next_screenshot = 0;
     while (running) {
         if (first_frame) {
         }
@@ -1041,16 +1075,58 @@ int main(int argc, char* argv[]) {
         if (first_frame) {
         }
         ImGui::Render();
+        bool take_screenshot = false;
+        double screenshot_t = 0.0;
+        if (!screenshot_prefix.empty() && next_screenshot < screenshot_times.size()) {
+            const double t = static_cast<double>(SDL_GetPerformanceCounter() - loop_start) /
+                             static_cast<double>(perf_hz);
+            if (t >= screenshot_times[next_screenshot]) {
+                take_screenshot = true;
+                screenshot_t = screenshot_times[next_screenshot];
+                ++next_screenshot;
+            }
+        }
         if (using_software_renderer) {
             SDL_SetRenderDrawColor(sdl_renderer, 26, 26, 31, 255);
             SDL_RenderClear(sdl_renderer);
             ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), sdl_renderer);
+            if (take_screenshot) {
+                int w = 0, h = 0;
+                SDL_GetRendererOutputSize(sdl_renderer, &w, &h);
+                SDL_Surface* shot = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
+                if (shot && SDL_RenderReadPixels(sdl_renderer, nullptr, SDL_PIXELFORMAT_ARGB8888,
+                                                 shot->pixels, shot->pitch) == 0) {
+                    char path[1024];
+                    std::snprintf(path, sizeof(path), "%s_%.0fs.bmp", screenshot_prefix.c_str(), screenshot_t);
+                    SDL_SaveBMP(shot, path);
+                }
+                if (shot) SDL_FreeSurface(shot);
+            }
             SDL_RenderPresent(sdl_renderer);
         } else {
             glViewport(0, 0, (int)io.DisplaySize.x, (int)io.DisplaySize.y);
             glClearColor(0.1f, 0.1f, 0.12f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
             ImGui_ImplOpenGL2_RenderDrawData(ImGui::GetDrawData());
+            if (take_screenshot) {
+                int w = 0, h = 0;
+                SDL_GL_GetDrawableSize(window, &w, &h);
+                std::vector<unsigned char> px(static_cast<size_t>(w) * h * 4);
+                glReadBuffer(GL_BACK);
+                glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+                SDL_Surface* shot = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ABGR8888);
+                if (shot) {
+                    for (int y = 0; y < h; ++y) {  // GL rows are bottom-up
+                        std::memcpy(static_cast<unsigned char*>(shot->pixels) + static_cast<size_t>(y) * shot->pitch,
+                                    px.data() + static_cast<size_t>(h - 1 - y) * w * 4,
+                                    static_cast<size_t>(w) * 4);
+                    }
+                    char path[1024];
+                    std::snprintf(path, sizeof(path), "%s_%.0fs.bmp", screenshot_prefix.c_str(), screenshot_t);
+                    SDL_SaveBMP(shot, path);
+                    SDL_FreeSurface(shot);
+                }
+            }
             SDL_GL_SwapWindow(window);
         }
         if (first_frame) {

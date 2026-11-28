@@ -22,6 +22,8 @@ conditions change. Use it headless as a TCP TNC that speaks the command/data int
 existing HF data clients, or as a desktop application with a waterfall and a constellation
 view.
 
+![ProjectUltra desktop app receiving a file over a simulated fading channel](site/img/gui-receiving.jpg)
+
 > **Pre-alpha.** Under active development. The over-the-air protocol can change between
 > versions, so both stations must run the same build. Performance is measured on software and
 > hardware HF channel simulators; it is not yet characterized over the air at scale.

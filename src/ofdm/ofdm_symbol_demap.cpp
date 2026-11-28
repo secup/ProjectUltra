@@ -49,14 +49,6 @@ void appendErasureLLRs(std::vector<float>& soft_bits, Modulation mod) {
     soft_bits.insert(soft_bits.end(), bitsPerCarrier(mod), 0.0f);
 }
 
-Complex normalizePhaseOnlyForDisplay(Complex symbol) {
-    const float mag = std::abs(symbol);
-    if (mag < 1.0e-6f) {
-        return symbol;
-    }
-    return symbol / mag;
-}
-
 const char* constellationDiagModName(Modulation mod) {
     switch (mod) {
         case Modulation::DBPSK: return "DBPSK";
@@ -396,7 +388,10 @@ void OFDMDemodulator::Impl::demodulateSymbol(const std::vector<Complex>& equaliz
                 for (auto& llr : llrs) llr *= llr_sign;
                 soft_bits.insert(soft_bits.end(), llrs.begin(), llrs.end());
                 if (display_payload_carrier) {
-                    constellation_update.push_back(normalizePhaseOnlyForDisplay(sym));
+                    // Coherent 8PSK plots the equalized point like QPSK/QAM. Projecting it onto the
+                    // unit circle (kept from the differential D8PSK display) gave faded carriers'
+                    // noise the same weight as clean ones: on ITU Good the plot was a solid ring.
+                    constellation_update.push_back(sym);
                 } else {
                     ++constellation_padding_skipped;
                 }

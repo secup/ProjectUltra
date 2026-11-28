@@ -4562,10 +4562,8 @@ void App::renderCompactChannelStatus(const LoopbackStats& stats, Modulation data
                 coh_confident = true;
             }
         }
-        if (!coh_confident) {
-            mode_quality = "acquiring";
-            mode_quality_color = ImVec4(0.55f, 0.55f, 0.55f, 1.0f);  // dim: no trustworthy class yet
-        }
+        // No confident class: show nothing. "[acquiring]" beside a rung that is decoding read as
+        // "sync not acquired yet" for a whole transfer (the discriminator needs 60-90 s of OFDM).
 
         if (waveform == protocol::WaveformMode::MC_DPSK) {
             // For MC-DPSK, just show carrier count (DQPSK R1/4 is implicit)
@@ -4589,8 +4587,10 @@ void App::renderCompactChannelStatus(const LoopbackStats& stats, Modulation data
                             codeRateToString(live_rate));
             }
         }
-        ImGui::SameLine();
-        ImGui::TextColored(mode_quality_color, "[%s]", mode_quality);
+        if (coh_confident) {
+            ImGui::SameLine();
+            ImGui::TextColored(mode_quality_color, "[%s]", mode_quality);
+        }
 
         // Row 2: Our SNR measurement
         const bool connected_snr_valid = operator_snr.valid || connected_peer_snr_valid_;
