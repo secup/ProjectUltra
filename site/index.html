@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ProjectUltra: open-source adaptive HF data modem for ham radio</title>
+<meta name="description" content="ProjectUltra is a free, open-source HF data modem for amateur radio. It sends files and messages over SSB through any sound card interface and adapts from weak-signal 16-FSK at -10 dB SNR up to about 5 kbps OFDM. TCP TNC and desktop GUI for Linux, macOS, Windows and Raspberry Pi.">
+<meta name="keywords" content="HF modem, ham radio data modem, amateur radio, sound card modem, HF data, OFDM modem, TNC, emcomm, emergency communications, HF file transfer, open source HF modem, SSB data mode, digital modes">
+<link rel="canonical" href="https://secup.github.io/ProjectUltra/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ProjectUltra: open-source adaptive HF data modem">
+<meta property="og:description" content="Files and messages over HF SSB with any sound card. Weak-signal 16-FSK at -10 dB up to ~5 kbps OFDM. TNC + GUI, Linux/macOS/Windows. Pre-alpha, testers wanted.">
+<meta property="og:url" content="https://secup.github.io/ProjectUltra/">
+<meta name="twitter:card" content="summary">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "ProjectUltra",
+  "applicationCategory": "CommunicationApplication",
+  "operatingSystem": "Linux, macOS, Windows",
+  "description": "Open-source adaptive HF data modem for amateur radio: files and messages over SSB through a sound card interface.",
+  "license": "https://opensource.org/licenses/MIT",
+  "url": "https://secup.github.io/ProjectUltra/",
+  "codeRepository": "https://github.com/secup/ProjectUltra",
+  "softwareVersion": "0.6.4.2-pre-alpha",
+  "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}
+}
+</script>
+<style>
+:root {
+  --bg: #fbfaf7; --surface: #ffffff; --text: #1d2126; --muted: #5b636d; --line: #e3e0d8;
+  --accent: #b4441b; --accent-soft: #f6e4da; --code: #f1efe9;
+  --m1: #7a4fb3; --m2: #2f7d8c; --m3: #c27a12;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14171b; --surface: #1b1f24; --text: #e7e4de; --muted: #9aa2ac; --line: #2c3239;
+    --accent: #f08a5d; --accent-soft: #3a2620; --code: #22272d;
+    --m1: #a985dc; --m2: #5cb3c2; --m3: #e3a547;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+.wrap { max-width: 880px; margin: 0 auto; padding: 0 20px; }
+header { padding: 56px 0 32px; border-bottom: 1px solid var(--line); }
+.eyebrow { color: var(--accent); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; font-size: 13px; }
+h1 { font-size: clamp(32px, 6vw, 48px); line-height: 1.1; margin: 8px 0 16px; }
+.lede { font-size: 20px; color: var(--muted); max-width: 680px; margin: 0 0 28px; }
+.buttons { display: flex; flex-wrap: wrap; gap: 12px; }
+.btn { display: inline-block; padding: 11px 20px; border-radius: 8px; text-decoration: none; font-weight: 600; border: 1px solid var(--line); color: var(--text); background: var(--surface); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.badge { display: inline-block; margin-top: 20px; font-size: 14px; color: var(--muted); }
+section { padding: 40px 0; border-bottom: 1px solid var(--line); }
+h2 { font-size: 26px; margin: 0 0 16px; }
+h3 { font-size: 18px; margin: 0 0 6px; }
+p { margin: 0 0 14px; }
+a { color: var(--accent); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+.card p { color: var(--muted); font-size: 15px; margin: 0; }
+.callout { background: var(--accent-soft); border-radius: 10px; padding: 22px; }
+.callout h2 { margin-bottom: 10px; }
+table { width: 100%; border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 600; }
+td.num, th.num { text-align: right; }
+.tablewrap { overflow-x: auto; }
+code, pre { background: var(--code); border-radius: 6px; font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+code { padding: 1px 5px; }
+pre { padding: 14px; overflow-x: auto; }
+.note { font-size: 14px; color: var(--muted); }
+svg text { fill: var(--text); font: 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+svg .muted { fill: var(--muted); }
+svg .axis { stroke: var(--line); }
+footer { padding: 32px 0 48px; color: var(--muted); font-size: 14px; }
+@media (max-width: 560px) { body { font-size: 16px; } .lede { font-size: 18px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="eyebrow">Open-source HF data modem</div>
+    <h1>ProjectUltra</h1>
+    <p class="lede">Send files and messages between amateur radio stations over HF SSB, through the sound card
+      interface you already have. The modem measures the channel and keeps adapting, from a weak-signal mode
+      that holds at −10 dB SNR up to about 5 kbps on a clean path.</p>
+    <div class="buttons">
+      <a class="btn primary" href="https://github.com/secup/ProjectUltra/releases/latest">Download</a>
+      <a class="btn" href="https://github.com/secup/ProjectUltra">Source on GitHub</a>
+      <a class="btn" href="#testers">Become a tester</a>
+    </div>
+    <div class="badge">Latest: v0.6.4.2-pre-alpha · MIT license · Linux, macOS, Windows, Raspberry Pi 5</div>
+  </div>
+</header>
+
+<main>
+<section>
+  <div class="wrap">
+    <h2>What it does</h2>
+    <div class="grid">
+      <div class="card"><h3>Adapts continuously</h3><p>Picks its waveform, modulation and code rate from what it measures, and changes them mid-transfer as the band fades in and out.</p></div>
+      <div class="card"><h3>Works when signals are weak</h3><p>Constant-envelope 16-FSK uses your transmitter's full power and keeps the link up near −10 dB SNR, where most data modes have given up.</p></div>
+      <div class="card"><h3>Fast when the band is good</h3><p>59-carrier OFDM in 2.8 kHz, QPSK through 64QAM with turbo coding, around 5 kbps of delivered file data on a clean channel.</p></div>
+      <div class="card"><h3>Reliable delivery</h3><p>Selective-repeat ARQ, soft combining of repeats and short tone acknowledgements. Files arrive byte-exact, CRC-checked.</p></div>
+      <div class="card"><h3>Built for real radios</h3><p>Peak control for PEP-limited transmitters, half-duplex turn-taking, and tracking of dial offset and sound-card clock drift between stations.</p></div>
+      <div class="card"><h3>TNC and desktop app</h3><p><code>ultra_tnc</code> serves the TCP command/data ports HF data clients already use. <code>ultra_gui</code> adds a waterfall and constellation view.</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>One link, three modes</h2>
+    <p>The link starts in the most robust mode and moves up or down as the SNR changes. No operator choice needed.</p>
+    <div class="tablewrap"><svg viewBox="0 0 840 150" style="min-width:620px;width:100%" role="img" aria-label="Mode used against SNR: MC-DPSK 16-FSK from -12 dB, DQPSK in the middle, wideband OFDM from about 3 dB, rising to 64QAM above 25 dB">
+      <rect x="40" y="30" width="271" height="34" rx="6" fill="var(--m1)" opacity=".85"/>
+      <text x="52" y="52" style="fill:#fff;font-weight:600">MC-DPSK · 16-FSK, DQPSK</text>
+      <rect x="311" y="30" width="489" height="34" rx="6" fill="var(--m2)" opacity=".85"/>
+      <text x="323" y="52" style="fill:#fff;font-weight:600">Wideband OFDM · QPSK → 16QAM → 64QAM</text>
+      <rect x="311" y="74" width="300" height="22" rx="5" fill="var(--m3)" opacity=".8"/>
+      <text x="321" y="89" style="fill:#fff">Narrowband OFDM (500 Hz), when asked for</text>
+      <line class="axis" x1="40" y1="112" x2="800" y2="112" stroke-width="1"/>
+      <g class="muted">
+        <text x="40" y="130" class="muted">−12 dB</text>
+        <text x="160" y="130" class="muted">−5</text>
+        <text x="307" y="130" class="muted">3</text>
+        <text x="431" y="130" class="muted">10</text>
+        <text x="576" y="130" class="muted">18</text>
+        <text x="703" y="130" class="muted">25</text>
+        <text x="762" y="130" class="muted">30 dB</text>
+      </g>
+      <text x="40" y="20" class="muted">SNR in 3 kHz (simulated, AWGN)</text>
+    </svg></div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Measured performance</h2>
+    <p>Two complete stations, full protocol in real time, over a channel simulator with ITU-R F.1487 fading,
+      a dial offset between the radios, half-duplex keying and peak-limited transmitters. Goodput is file bytes
+      delivered and verified per second, retransmissions included.</p>
+    <div class="tablewrap">
+    <table>
+      <thead><tr><th>Channel</th><th class="num">Peak SNR</th><th class="num">Goodput</th><th>Mode</th></tr></thead>
+      <tbody>
+        <tr><td>Clean (AWGN)</td><td class="num">25 dB</td><td class="num">6.8 kbps</td><td>OFDM 64QAM</td></tr>
+        <tr><td>Clean (AWGN)</td><td class="num">20 dB</td><td class="num">5.1 kbps</td><td>OFDM</td></tr>
+        <tr><td>Clean (AWGN)</td><td class="num">10 dB</td><td class="num">1.8 kbps</td><td>OFDM</td></tr>
+        <tr><td>ITU Good fading</td><td class="num">20 dB</td><td class="num">2.1 kbps</td><td>OFDM</td></tr>
+        <tr><td>ITU Good fading</td><td class="num">12 dB</td><td class="num">1.2 kbps</td><td>OFDM</td></tr>
+        <tr><td>ITU Moderate fading</td><td class="num">25 dB</td><td class="num">2.2–2.4 kbps</td><td>OFDM</td></tr>
+        <tr><td>Clean (AWGN)</td><td class="num">−10 dB</td><td class="num">connects, ~20 bps</td><td>16-FSK</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="note">Simulator results, not yet confirmed over the air at scale. Full tables per release are in the
+      <a href="https://github.com/secup/ProjectUltra#performance">README</a>.</p>
+  </div>
+</section>
+
+<section id="testers">
+  <div class="wrap">
+    <div class="callout">
+      <h2>Alpha testers wanted</h2>
+      <p>ProjectUltra needs real HF paths now. Any licensed operator with an SSB radio and a sound card interface
+        can help, and pairs of stations that can schedule tests together are especially valuable. Even a failed
+        session tells us something the simulator cannot.</p>
+      <p>The GUI's <strong>Report…</strong> button saves a diagnostics bundle (received audio and event log) you can
+        send back after a session. One-station tests help too: a recording of your band noise, or your signal heard
+        on a remote web SDR.</p>
+      <p>Get in touch on Discord: <strong>@MathVac</strong>, or open an
+        <a href="https://github.com/secup/ProjectUltra/issues">issue on GitHub</a>.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Get started</h2>
+    <p>Download <code>projectultra-&lt;platform&gt;.zip</code> from the
+      <a href="https://github.com/secup/ProjectUltra/releases/latest">latest release</a>, or build from source
+      (CMake, C++20, SDL2).</p>
+<pre><code># Desktop application
+./ultra_gui
+./ultra_gui -sim      # two simulated stations, no radio needed
+
+# Headless TNC for an HF data client (TCP 8300 commands, 8301 data)
+./ultra_tnc --audio-output "USB Audio Device" --audio-input "USB Audio Device" --callsign N0CALL</code></pre>
+    <p>Radio: an SSB transceiver with a 2.8 kHz filter, a USB sound card or interface, PTT by VOX, CAT or a
+      hardware line, and TX audio set below ALC action. Both stations must run the same version: the protocol
+      still changes between pre-alpha releases.
+      <a href="https://github.com/secup/ProjectUltra/blob/main/docs/RUNNING.md">Operator guide</a>.</p>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    ProjectUltra is free software under the MIT license ·
+    <a href="https://github.com/secup/ProjectUltra">GitHub</a> ·
+    <a href="https://github.com/secup/ProjectUltra/releases">Releases</a> ·
+    <a href="https://github.com/secup/ProjectUltra/blob/main/docs/CHANGELOG.md">Changelog</a>
+  </div>
+</footer>
+</body>
+</html>

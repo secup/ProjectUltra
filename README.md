@@ -26,6 +26,8 @@ view.
 > versions, so both stations must run the same build. Performance is measured on software and
 > hardware HF channel simulators; it is not yet characterized over the air at scale.
 
+Website: **[secup.github.io/ProjectUltra](https://secup.github.io/ProjectUltra/)**
+
 *Updated 2026-11-28. Latest release: [`v0.6.4.2-pre-alpha`](https://github.com/secup/ProjectUltra/releases/tag/v0.6.4.2-pre-alpha).*
 
 ---
@@ -333,8 +335,9 @@ before transmitting, use the minimum power needed, and be ready to move.
 1. **PING / PONG.** A short presence probe before committing to a connection.
 2. **CONNECT.** Callsign exchange over MC-DPSK, with each side's measured SNR and fading.
 3. **MODE CHANGE.** Both stations switch to the waveform and rate the channel supports: wideband
-   OFDM from 6 dB on a clean channel (8 dB on Good fading, 14 dB on Moderate), MC-DPSK below
-   that or on heavy multipath, narrowband OFDM on a 500 Hz channel.
+   OFDM from 2.5 dB on a clean channel (5 dB on Good fading, 14 dB on Moderate), MC-DPSK below
+   that or on heavy multipath, narrowband OFDM on a 500 Hz channel. During the transfer the link
+   keeps moving between MC-DPSK and OFDM as the channel changes.
 4. **DATA.** Bursts of frames with selective-repeat ARQ. The receiver commands the rate for the
    next burst from what it measured on this one.
 5. **DISCONNECT.** Graceful teardown with callsign identification.
@@ -345,7 +348,7 @@ before transmitting, use the minimum power needed, and be ready to move.
 | Carriers | 8 | 59 | 21 |
 | FFT size | — | 1024 | 2048 |
 | Cyclic prefix | — | 128 samples (2.67 ms) | 192 samples (4.0 ms) |
-| Modulation | DBPSK / DQPSK / D8PSK | QPSK, 8PSK, 16QAM, 32QAM | QPSK, 8PSK |
+| Modulation | 16-FSK / 16-FSK-F / DQPSK | QPSK, 8PSK, 16QAM, 32QAM, 64QAM | QPSK, 8PSK |
 | Sample rate | 48 kHz | 48 kHz | 48 kHz |
 
 ---
@@ -365,11 +368,9 @@ before transmitting, use the minimum power needed, and be ready to move.
 
 ## Roadmap
 
-- Validate v0.6.2 on the hardware channel simulator (both stations on the same build).
-- Shorten connection setup further (about 14 s in v0.6.2; the CONNECT/CONNECT_ACK exchange is
-  most of it).
+- Two-way over-the-air testing with alpha testers, especially at low SNR and on real fading.
+- Shorten connection setup further (about 14 s; the CONNECT/CONNECT_ACK exchange is most of it).
 - Leaner frame headers, which matter most at the lowest rung.
-- Broader two-way over-the-air testing, especially at low SNR.
 
 ---
 

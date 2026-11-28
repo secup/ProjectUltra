@@ -10,6 +10,16 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-11-28 — docs: project website (GitHub Pages) and stale README facts
+
+- New `site/` (one static page: what it is, modes, measured performance, tester call, getting
+  started; sitemap + robots) published by `.github/workflows/pages.yml` to
+  https://secup.github.io/ProjectUltra/ on every main push touching `site/`. Search engines ranked
+  a third-party mirror carrying a May README above the GitHub repo.
+- README: "How it works" said OFDM from 6 dB / 8 dB on Good (the floors are 2.5 / 5 dB since
+  2026-11-12) and listed MC-DPSK as DBPSK/DQPSK/D8PSK (16-FSK / 16-FSK-F / DQPSK) and OFDM without
+  64QAM; the roadmap still said "validate v0.6.2". Corrected; website link added.
+
 ## 2026-11-28 — fix(diagnostics): Windows reports go to %LOCALAPPDATA%\ProjectUltra\diagnostics
 
 - What broke: `defaultDiagnosticsDir()` only looked at `HOME`, which Windows does not set, so
