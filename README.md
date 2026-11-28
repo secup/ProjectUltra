@@ -60,161 +60,33 @@ Website: **[secup.github.io/ProjectUltra](https://secup.github.io/ProjectUltra/)
 
 ## Performance
 
-All figures are goodput: file bytes delivered and CRC-verified per second of transfer, with
-retransmissions and turnarounds included. Connection setup (about 14 s since v0.6.2, 24 s before) is
-not included.
+Goodput of the latest release: file bytes delivered and CRC-verified per second of transfer,
+retransmissions and turnarounds included (connection setup, about 14 s, is not). Two complete
+stations over the software channel simulator (ITU-R F.1487 Watterson fading, 7.3 Hz dial offset,
+half-duplex radios, real-time). SNR is peak envelope power over the noise in 3 kHz, as a real
+transmitter is limited by its peak.
 
-### v0.6.4.2, short messages, turn changes and the TNC
+| Channel | Peak SNR | Goodput | Mode |
+|---|---:|---:|---|
+| AWGN | 30 dB | 6.9 kbps | OFDM |
+| AWGN | 25 dB | 6.8 kbps | OFDM |
+| AWGN | 20 dB | 5.1 kbps | OFDM |
+| AWGN | 15 dB | 3.3 kbps | OFDM |
+| AWGN | 10 dB | 1.8 kbps | OFDM |
+| AWGN | 0 dB | 0.10 kbps | MC-DPSK |
+| AWGN | -10 dB | ~20 bps | MC-DPSK 16-FSK |
+| ITU Good | 28 dB | 3.7 kbps | OFDM |
+| ITU Good | 20 dB | 2.1 kbps | OFDM |
+| ITU Good | 12 dB | 1.2 kbps | OFDM |
+| ITU Good | -8 dB | ~10 bps | MC-DPSK 16-FSK |
+| ITU Moderate | 25 dB | 2.2-2.4 kbps | OFDM |
+| ITU Moderate | 18 dB | 1.7 kbps | OFDM |
 
-Not over the air compatible with v0.6.4.1 (TNC objects and file transfers carry new identity
-fields): both stations need v0.6.4.2. The largest fix: an OFDM frame sent on its own (a one-frame
-message, and every OFDM control frame) skipped peak control and went out about 6 dB below the data
-bursts on a peak-limited transmitter, so short messages and turn changes were lost at SNRs where
-file transfers worked. Also: turn requests that pick the faster waveform and rung from the
-session's own record, MC-DPSK control and data frames decoded at the end of their own span, a
-waveform crossing that resumes an in-flight message instead of restarting it, four session-CFO
-fixes, and a dozen TNC fixes. Same simulator and scale as below, 1 seed per cell, seconds.
-
-GUI file transfer:
-
-| Channel, peak SNR | File | v0.6.4.1 | v0.6.4.2 |
-|---|---:|---:|---:|
-| AWGN 20 dB | 21 KB | 74 s | 75 s |
-| ITU Good 20 dB | 21 KB | 99 s | 99 s |
-| ITU Good 8 dB | 8 KB | 186 s | 124 s |
-| ITU Good 5 dB | 4 KB | 317 s | 306 s |
-| AWGN 3 dB | 4 KB | 437 s | 350 s |
-| ITU Good -2 dB | 1 KB | 291 s | 221 s |
-| AWGN -5 dB | 1 KB | 247 s | 246 s |
-
-TNC, two `ultra_tnc` stations trading eight short messages (8-300 bytes) the way a messaging
-client does (`tools/tnc_scenario.py --scenario pingpong`):
-
-| Channel, peak SNR | v0.6.4.1 | v0.6.4.2 |
-|---|---:|---:|
-| AWGN 0 dB | stalled at message 7 | 417 s |
-| AWGN 6 dB | stalled at message 3 | 168 s |
-| ITU Good 3 dB | stalled at message 3 | 409 s |
-| ITU Good 8 dB | 224 s | 197 s |
-| ITU Moderate 15 dB | 207 s | 187 s |
-
-### v0.6.4.1, fading fixes
-
-A bug-fix release on top of v0.6.4, over the air compatible with it. Two fading bugs: after a step
-down from OFDM the sender kept OFDM's short resend timer and talked over the receiver's ACKs (one
-ITU Good -2 dB run failed after 20 minutes), and 16-FSK bursts read the channel about 6 dB high, so
-the link tried OFDM where it cannot work. Same simulator and scale as below; ITU Good, 1 KB, 1-4
-seeds per cell, seconds:
-
-| Peak SNR | v0.6.4 | v0.6.4.1 |
-|---:|---:|---:|
-| -5 dB | 414-578 s | 267-359 s |
-| -2 dB | 308-362 s, one failure | 233-303 s |
-| 0 dB | 324-354 s | 231-300 s |
-| 2 dB | 316 s | 150 s |
-
-AWGN 3-4 dB and ITU Good 5-8 dB are unchanged.
-
-### v0.6.4, low SNR, software channel simulator, real transmitter levels
-
-v0.6.4 works the bottom of the range. Connections now hold to -12 dB (one seed at -12; -10 dB on
-every seed tried), using 16-FSK handshake frames and a 16-FSK rung. A new middle rung, 16-FSK-F, carries DBPSK's rate with 16-FSK's constant
-envelope, so it decodes about 4 dB below DBPSK on a peak-limited transmitter. At 3-6 dB the link
-now moves up to OFDM.
-
-The table gives seconds for the whole session, connection included. The peak SNR scale is the same
-as for v0.6.3; the dial offset is 7.3 Hz; each cell is 1-2 seeds. "Before" is main on 2026-11-23,
-just before the 16-FSK-F rung: it already had the -10 dB work, and its DBPSK middle rung is what
-16-FSK-F replaces. v0.6.3 itself did not connect below about -3 dB on this scale.
-
-| Channel | Peak SNR | Before | v0.6.4 | File |
-|---|---:|---:|---:|---|
-| AWGN | -10 dB | 500 s | 244-246 s | 1 KB |
-| AWGN | -8 dB | 587-632 s | 246-247 s | 1 KB |
-| AWGN | -6 dB | 306-364 s | 246-247 s | 1 KB |
-| AWGN | -6 dB | 873 s | 422 s | 2 KB |
-| AWGN | -2 dB | 353-354 s | 351-356 s | 2 KB |
-| AWGN | 2 dB | 404 s | 196 s | 2 KB |
-| ITU Good | -8 dB | 762 s | 563 s | 1 KB |
-| ITU Good | -5 dB | 558-566 s | 352-407 s | 1 KB |
-| ITU Good | -2 dB | 619-637 s | 295-402 s | 1 KB |
-| ITU Good | 0 dB | 323-409 s | 294-357 s | 1 KB |
-
-From 3 dB up the two builds are even. The step up to OFDM at 3-6 dB (AWGN 4 dB: 104-131 s for 2 KB,
-against 211 s on MC-DPSK) landed on 2026-11-22.
-
-### v0.6.3, software channel simulator, real transmitter levels
-
-From v0.6.3 the simulator scales every burst to the same **peak** level, as a real transmitter
-(PEP, ALC) does; SNR below is peak envelope power over the noise in 3 kHz. Two changes move the
-data rate: peak control (each data burst clipped to the crest factor its mode can afford: 4-6 dB
-more average power for the same peak) and two 64QAM rungs on strong channels. 7.3 Hz dial offset,
-mean of 3 seeds; "Before" is the same code with peak control off and without the 64QAM rungs
-(64QAM never engaged on the fading channels tested, so those rows are peak control alone):
-
-| Channel | Peak SNR | Before | v0.6.3 | File |
-|---|---:|---:|---:|---|
-| AWGN | 30 dB | 5.7 kbps | 6.9 kbps | 201 KB |
-| AWGN | 25 dB | 5.6 kbps | 6.8 kbps | 201 KB |
-| AWGN | 20 dB | 4.1 kbps | 5.1 kbps | 201 KB |
-| AWGN | 15 dB | 2.9 kbps | 3.3 kbps | 201 KB |
-| AWGN | 10 dB | 0.12 kbps (MC-DPSK) | 1.8 kbps | 201 KB |
-| AWGN | 0 dB | no connection | 0.10 kbps (MC-DPSK) | 19 KB |
-| ITU Good | 28 dB | — | 3.7 kbps | 41 KB |
-| ITU Good | 20 dB | 1.6 kbps | 2.1 kbps | 41 KB |
-| ITU Good | 12 dB | 0.4 kbps | 1.2 kbps | 21 KB |
-| ITU Moderate | 25 dB | 2.1 kbps | 2.2-2.4 kbps | 41 KB |
-| ITU Moderate | 18 dB | 1.2 kbps | 1.7 kbps | 21 KB |
-
-At 5 dB both stay on MC-DPSK (about 0.11 kbps, its top rate). At 0 dB the handshake used to fail
-every time; the handshake frames are now clipped too (gently, so the connect-time SNR reading stays
-true), and the link connects on the first attempt. The earlier tables below are on the old scale (every burst
-at the same average level) and are not comparable with this one.
-
-### v0.6.2, software channel simulator
-
-Two changes in v0.6.2 move the data rate: burst groups are no longer received with a timing
-error that cost some of them 6 dB, and two faster rungs, 16QAM R3/4 and 32QAM R2/3, are in use on
-strong channels. Same simulator and offset as below, mean of 5 seeds, before and after those two
-changes:
-
-| Channel | 15 dB | 20 dB | 25 dB | 30 dB |
-|---|---:|---:|---:|---:|
-| AWGN | 3.6 → 3.9 kbps | 4.3 → 5.1 kbps | 4.3 → 5.1 kbps | — |
-| ITU Good | — | 2.7 → 3.2 kbps | 3.7 → 4.3 kbps | 3.8 → 4.3 kbps |
-| ITU Moderate | — | 2.2 → 2.4 kbps | — | — |
-
-21 KB files at 15 dB and at 20 dB on the fading channels, 50 KB otherwise. Moderate is within
-run-to-run spread.
-
-### v0.6.0, software channel simulator
-
-Two complete stations over OTASim (ITU-R F.1487 Watterson fading, 7.3 Hz dial offset between the
-radios), full protocol in real time. 21 KB file, mean of 5 seeds:
-
-| Channel | 12 dB | 15 dB | 20 dB | 25 dB |
-|---|---:|---:|---:|---:|
-| AWGN | 2.9 kbps | — | 3.6 kbps | — |
-| ITU Good (0.1 Hz / 0.5 ms) | 1.7 kbps | 2.6 kbps | 2.9 kbps | 3.1 kbps |
-| ITU Moderate (0.5 Hz / 1 ms) | — | 1.7 kbps | 2.1 kbps | 2.5 kbps |
-
-A 50 KB file on ITU Good at 20 dB averages 3.3 kbps (2.9–3.8 across seeds). On AWGN at 6–7 dB
-the link runs OFDM at 1.0–1.2 kbps. Measured on v0.6.0; v0.6.1 leaves these figures unchanged.
-
-With a real station's transmit levels (every burst scaled to the same peak power, as a real
-transmitter does), v0.6.1 sends OFDM data about 2.4 dB louder than v0.6.0 at the same peak. On
-AWGN in the simulator, the link now runs OFDM at 770–970 bps from 15 dB on the simulator's scale.
-
-### Previous release, hardware channel simulator
-
-`v0.5.2.1-pre-alpha` between a Raspberry Pi 5 and a Mac through a hardware HF channel simulator,
-real soundcards and real half-duplex turnaround (August 2026). 50 KB on ITU Good at 20 dB:
-16 of 16 transfers byte-exact, mean 1.98 kbps with the rung held at 8PSK R2/3, 1.50–2.32 kbps
-under automatic rate control. v0.6.0 to v0.6.3 have not yet been measured on hardware.
-
-Fading channels vary a lot from run to run: identical builds on the same path have differed by
-0.7 kbps. Compare distributions, not best runs. No claim is made about performance relative to
-other HF data modems; that needs paired on-air testing.
+Connections hold down to about -12 dB on AWGN. Fading channels vary a lot from run to run:
+identical builds on the same path have differed by 0.7 kbps, so compare distributions, not best
+runs. These are simulator figures; over-the-air numbers will come from alpha testing. No claim is
+made about performance relative to other HF data modems; that needs paired on-air testing.
+Per-release changes are in the [release notes](https://github.com/secup/ProjectUltra/releases).
 
 ### Raw PHY rates (wideband OFDM)
 
@@ -227,14 +99,14 @@ other HF data modems; that needs paired on-air testing.
 | QPSK R2/3 | 51 | 2833 bps | enabled |
 | QPSK R3/4 | 51 | 3188 bps | enabled |
 | 8PSK R2/3 | 51 | 4250 bps | enabled |
-| 16QAM R2/3 | 51 | 5667 bps | enabled (strong channels) |
-| 16QAM R3/4 | 51 | 6375 bps | enabled since v0.6.2 (strong channels) |
-| 32QAM R2/3 | 51 | 7083 bps | enabled since v0.6.2 (strong channels) |
+| 16QAM R2/3 | 51 | 5667 bps | strong channels |
+| 16QAM R3/4 | 51 | 6375 bps | strong channels |
+| 32QAM R2/3 | 51 | 7083 bps | strong channels |
+| 64QAM R2/3 | 51 | 8500 bps | near-clean channels |
+| 64QAM R3/4 | 51 | 9563 bps | near-clean channels |
 | 8PSK R3/4, 16QAM R1/2 | 51 | 4250–4781 bps | disabled |
 
-8PSK R3/4 now decodes on fading, but 16QAM R2/3 delivers more at every SNR measured.
-
-MC-DPSK runs 47–375 bps; narrowband OFDM 171–771 bps (QPSK R1/4 to 8PSK R2/3, raw).
+MC-DPSK runs about 10–375 bps (16-FSK at the bottom); narrowband OFDM 171–771 bps raw.
 
 ---
 

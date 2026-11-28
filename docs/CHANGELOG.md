@@ -10,6 +10,13 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-11-28 — README: one current performance table
+
+- The README carried a per-release performance history (v0.5.2.1 through v0.6.4.2, on two
+  different SNR scales). Replaced with one table of the latest release's goodput (peak SNR scale),
+  plus the raw PHY rates with the 64QAM rungs added; per-release detail lives in the release notes.
+  Website note updated to match; unverified "64QAM" mode labels dropped from the 25-30 dB rows.
+
 ## 2026-11-28 — fix(gui): 8PSK constellation and channel-class label; `--screenshot` for docs images
 
 - 8PSK constellation was a solid ring on fading channels while frames decoded: the display
