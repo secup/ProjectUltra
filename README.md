@@ -14,8 +14,7 @@
 > stations that can schedule tests together is especially valuable. The GUI's **Report...**
 > button saves a diagnostics bundle (received audio and event log) to send back after a session.
 >
-> Get in touch on Discord (**@MathVac**) or by email at
-> [math.vachon@gmail.com](mailto:math.vachon@gmail.com).
+> Get in touch on Discord: **@MathVac**.
 
 ProjectUltra moves files and messages byte-exact between two HF stations over SSB. It picks its
 waveform, modulation and code rate from the channel it measures, and keeps adapting as
