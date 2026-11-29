@@ -58,5 +58,5 @@ formula as AWGN) to feed continuous real-HF-character noise to all
 session receivers. Loop on `position % length` — at 10 min there is
 no audible periodicity.
 
-See `docs/AGENT_TASK_BACKLOG.md` (task #71) and prior `ota_simulator
+See the retired agents task backlog (task #71, removed in 833725d6) and prior `ota_simulator
 v2` real-HF noise overlay for the implementation pattern.

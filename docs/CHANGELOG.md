@@ -10,6 +10,24 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-11-29 — Docs: historical write-ups archived; docs/README is an index
+
+- **What was wrong:** `docs/` held 119 Markdown files, about 72 of them dated investigation
+  notes, handoffs and session logs, with the living documents mixed in. `docs/README.md` was last
+  updated 2026-05-07, and two live references already pointed at missing files
+  (`docs/REFACTOR_PROGRESS.md` in AI_COLLABORATION.md, `docs/AGENT_TASK_BACKLOG.md` in a
+  recordings README).
+- **What changed:** 54 historical docs moved to `docs/archive/` with `git mv` (names and contents
+  unchanged). A file stayed in `docs/` if CLAUDE.md, README.md, a living doc or a source/test
+  comment cites it. 25 living and 37 reference docs remain. All references to a moved file in
+  non-archived Markdown now read `docs/archive/<name>`. No source file cited a moved doc.
+  `docs/README.md` is now an index (living docs by topic, reference docs with what each measured
+  or decided, a pointer to the archive); `docs/archive/README.md` lists every archived file in one
+  line.
+- **Verification:** a script checked every `docs/...md` path and relative `.md` link in the tracked
+  Markdown and source files. Outside `docs/archive/` none is broken. Archived files still cite their
+  neighbours at the old `docs/<name>` paths; their contents are left as they were.
+
 ## 2026-11-29 — Cleanup: 96 dead experiment switches frozen, ~8,500 lines removed (branch `cleanup-night`)
 
 - **What was wrong:** a year of A/B experiments left 174 `ULTRA_*` environment switches in src/.
@@ -6982,7 +7000,7 @@ reproduced by this campaign; its timer contract is not established as identical 
 receiver application timer used for the run-result column.
 
 The detailed evidence and exact artifact paths are in
-`docs/IONOS_THROUGHPUT_CAMPAIGN_2026_08_02.md`. The tail hold itself is claimed from the
+`docs/archive/IONOS_THROUGHPUT_CAMPAIGN_2026_08_02.md`. The tail hold itself is claimed from the
 physical-boundary regression; `_08` establishes that the fixed9 build remains byte-exact
 and fast in one real sequential fading realization.
 
@@ -14682,7 +14700,7 @@ Debian Trixie) over the IONOS channel sim (WGN S:N=20). Full handshake (PING/PON
 → MODE_CHANGE OFDM QPSK R3/4) + 21,504-byte file **CRC-clean**, 0 retx, ~1.4–1.5 kbps, 2/2 runs. The
 CONNECT_ACK decode that failed on the cheap USB dongle works on the clean codec → BUG-IONOS-PI5-CHEAP-DAC
 resolved by hardware (the software cheap-card path, `docs/CHEAP_CARD_ROBUSTNESS_PLAN.md`, is now optional).
-Bringup runbook: `docs/PI5TNC_SETUP.md`.
+Bringup runbook: `docs/archive/PI5TNC_SETUP.md`.
 
 **1. Waterfall scroll jitter (cosmetic) — FIXED (`waterfall.cpp/.hpp`).**
 - *Broke:* on live audio the waterfall lurched ~8 rows every ~170 ms instead of scrolling smoothly.
@@ -18105,7 +18123,7 @@ Commit range: `M0:` through `M8:` on branch `feat/warm-sync-lts-2026-05-20`.
 ## 2026-05-19: 8-layer calibration audit consolidation — verified floor
 
 **Summary:** The 8-layer calibration audit completed Layers 1-5 of the
-framework documented in `docs/CALIBRATION_AUDIT.md`. Cumulative floor delta
+framework documented in `docs/archive/CALIBRATION_AUDIT.md`. Cumulative floor delta
 on AWGN:
 
 | Mode | Pre-audit | Post-audit | Delta |
@@ -18125,7 +18143,7 @@ on AWGN:
 - `DecodeBenchReplay` (`fixtures/ofdm_chirp_r14_dqpsk_snr15_good.wav`) passes,
   exercising the OFDM data-sync rescue path.
 
-**Layer-by-layer detail:** see `docs/CALIBRATION_AUDIT.md`. The five
+**Layer-by-layer detail:** see `docs/archive/CALIBRATION_AUDIT.md`. The five
 load-bearing commits are listed below in chronological order.
 
 ---
@@ -18777,14 +18795,14 @@ load-bearing decoder input.
 on `fading_index` for its discrimination. The displayed and handshake-exchanged
 SNR was wrong before this branch and remains the same wrong value after this
 branch lands. The right path forward is a calibrated absolute-SNR meter as
-its own workstream, scoped in [`docs/SNR_METER_DESIGN.md`](SNR_METER_DESIGN.md).
+its own workstream, scoped in [`docs/archive/SNR_METER_DESIGN.md`](archive/SNR_METER_DESIGN.md).
 
 **Test verification:** `cmake --build build -j4` clean; full CTest `49/49`
 including `ChannelSNRCalibration` (separate ±1.5 dB channel-side gate
 preserved). Pi5 hardware smoke `agents/run_hardware_smoke.sh` 3/3 PASS.
 
 **Follow-ups flagged:** The calibrated absolute-SNR meter is the next
-workstream — see `docs/SNR_METER_DESIGN.md` for the six-step plan
+workstream — see `docs/archive/SNR_METER_DESIGN.md` for the six-step plan
 (define noise model, build estimator, add CTest calibration gate at
 ±1.5 dB, per-channel validation, protocol-context validation, hardware
 validation). Once that lands, the operator-facing field can finally be
@@ -19499,7 +19517,7 @@ evidence.
 
 **What changed:**
 1. Deleted the stale `profile_acquisition` source and CMake target.
-   `docs/BUILD_SYSTEM.md` and `docs/RESOURCE_FOOTPRINT_ANALYSIS.md`
+   `docs/BUILD_SYSTEM.md` and `docs/archive/RESOURCE_FOOTPRINT_ANALYSIS.md`
    now point at maintained `StreamingDecoder` decode buckets from
    `cli_simulator`, `decode_bench`, and hardware-smoke runs.
 2. Added source-scoped `-Wall -Wextra` only for tool/test source files.
@@ -19542,11 +19560,11 @@ removal.
    `tests/test_waveform_policy.cpp` instead of duplicating exact
    OFDM rate thresholds.
 2. `README.md`, `docs/TNC_INTERFACE.md`,
-   `docs/MODEM_IMPROVEMENT_BACKLOG.md`, historical changelog text, and
-   `docs/CLEANUP_OVERNIGHT_2026-05-07.md` now use neutral naming for
+   `docs/archive/MODEM_IMPROVEMENT_BACKLOG.md`, historical changelog text, and
+   `docs/archive/CLEANUP_OVERNIGHT_2026-05-07.md` now use neutral naming for
    legacy-compatible TCP TNC clients.
 3. The old product-named client audit was renamed to
-   `docs/TNC_CLIENT_AUDIT.md` and neutralized.
+   `docs/archive/TNC_CLIENT_AUDIT.md` and neutralized.
 
 **B1 decision:**
 Skipped. Modern protocol CRC16 already routes through

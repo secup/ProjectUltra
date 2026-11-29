@@ -4,7 +4,7 @@ throughput (~3000 bps at in-band SNR 20) **reliably**, without cheating or hacki
 the diagnosis from the 2026-05-26 campaign and the staged, coupled correction plan.
 
 Status: DESIGN — not yet implemented. Companion measured evidence in
-`docs/FADING_RELIABILITY_CAMPAIGN_2026_05_26.md`; competitive analysis in the private docs.
+`docs/archive/FADING_RELIABILITY_CAMPAIGN_2026_05_26.md`; competitive analysis in the private docs.
 
 ---
 

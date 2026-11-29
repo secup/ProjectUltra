@@ -23,7 +23,7 @@ Each AI has weaknesses the other compensates for. Use both.
 ## Default workflow at session start
 
 1. **Read the priority-1 docs** (already required by `CLAUDE.md`):
-   - `docs/REFACTOR_PROGRESS.md`
+   - `docs/PROJECT_GOALS.md` (the old refactor tracker is archived: `docs/archive/REFACTOR_PROGRESS.md`)
    - `docs/KNOWN_BUGS.md`
    - `docs/INVARIANTS.md`
    - `docs/CHANGELOG.md` (last few entries to know recent work)
