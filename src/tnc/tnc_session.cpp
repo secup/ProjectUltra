@@ -598,8 +598,8 @@ void TNCSession::flushDataTxBuffer() {
         return;
     }
 
-    // BULK (> kInteractiveMaxBytes): ship as ONE modem FILE TRANSFER (Z=81 burst-file path),
-    // matching what the GUI does (file_transfer_ SENDING -> selectBurstLiftingZ()==81). Stage
+    // BULK (> kInteractiveMaxBytes): ship as ONE modem FILE TRANSFER, matching what the GUI
+    // does. Stage
     // `wire` to a temp file (FileTransferController reads it whole at startSend) and hand the
     // far side back the same wire bytes, which TNCSession::onModemDataReceived decodes +
     // delivers out its data port. The callsign keeps the name unique across the two ultra_tnc

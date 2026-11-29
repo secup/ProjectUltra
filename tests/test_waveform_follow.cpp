@@ -47,7 +47,7 @@ namespace protocol {
 
 struct ConnectionAdaptiveTestAccess {
     static int physicalDataFrameCWCount(const Connection& c) {
-        return c.physicalDataFrameCodewords();
+        return c.data_frame_cw_count_;
     }
     static void makeLocalIss(Connection& c) {
         c.turn_.setLocalHolds(true);
@@ -1565,7 +1565,7 @@ void test_binary_fragments_fit_the_v2_frame() {
         }
         CHECK(frames.size() >= 2, "a 900-byte block should go out as several fragments");
         const int cw = ConnectionAdaptiveTestAccess::physicalDataFrameCWCount(c);
-        const int z = c.selectBurstLiftingZ();
+        constexpr int z = 27;
         for (const auto& f : frames) {
             const auto header = v2::parseHeader(f);
             CHECK(header.valid && header.type == v2::FrameType::DATA,

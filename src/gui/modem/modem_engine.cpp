@@ -586,19 +586,10 @@ std::vector<float> ModemEngine::transmitBurst(
         streaming_encoder_->setBurstDescriptorEnabled(false);
     }
 
-    // Per-burst LDPC lifting selection. Scoped connection-layer profiles may
-    // opt DATA into long LDPC (Z=81, n=1944); MC-DPSK and OFDM control stay at
-    // short Z=27 (n=648). A raw environment override is not accepted here:
-    // serializer, timing, descriptor and PHY must move as one policy tuple.
-    //
-    // CW and Z are independent descriptor fields (a cw4/Z81 frame carries the same
-    // payload and 7776 coded bits as cw12/Z27, in four longer LDPC blocks). Derive CW from the serialized DATA header instead of imposing a
-    // historical z81=>cw2 rule that would contradict both frame and descriptor.
+    // Every transmitted codeword is short LDPC (Z=27, n=648). On OFDM the burst's
+    // fixed CW count comes from the serialized DATA headers so the BURST_HEADER
+    // descriptor announces the same geometry the frames carry.
     if (protocol::isOFDMMode(waveform_mode_)) {
-        // Per-burst Z is decided by the connection-layer traffic-class policy
-        // (Connection::selectBurstLiftingZ) and pushed here via setBurstLiftingZ
-        // — no env read. The encoder writes it into the BURST_HEADER descriptor
-        // so the RX matches.
         int declared_cw = 0;
         for (const auto& frame : frame_data_list) {
             const auto header = protocol::v2::parseHeader(frame);
@@ -617,18 +608,12 @@ std::vector<float> ModemEngine::transmitBurst(
             }
             declared_cw = header.total_cw;
         }
-        streaming_encoder_->setLDPCLiftingZ(burst_lifting_z_);
+        streaming_encoder_->setLDPCLiftingZ(27);
         if (declared_cw != 0) {
             streaming_encoder_->setFixedFrameCodewords(declared_cw);
-        } else if (burst_lifting_z_ == 81) {
-            LOG_MODEM(ERROR,
-                      "[%s] TX Burst: Z=81 group has no fixed DATA geometry "
-                      "to announce — refusing descriptor-less long LDPC",
-                      log_prefix_.c_str());
-            return {};
         }
     } else {
-        streaming_encoder_->setLDPCLiftingZ(27);  // MC-DPSK always short
+        streaming_encoder_->setLDPCLiftingZ(27);
     }
 
     // 2026-05-28: wrap the encoder TX path so any uncaught exception (e.g. a

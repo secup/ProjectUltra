@@ -251,8 +251,7 @@ public:
 
     // §14.36 Phase 5c GUI observability: decode headroom of the most recent burst
     // group [0,1] (<0 = none yet) and a short human-readable adaptive action
-    // ("rate R3/4 -> R2/3 (q=0.18)" / "hold R3/4 (q=0.85)"). Empty when off.
-    bool adaptiveRateEnabled() const { return adaptive_rate_enabled_; }
+    // ("rate R3/4 -> R2/3 (q=0.18)" / "hold R3/4 (q=0.85)").
     float lastGroupQuality() const { return last_group_quality_; }
 
     // Enable half-duplex INTERACTIVE (bidirectional) data: the TNC/B2F path where
@@ -434,17 +433,6 @@ public:
     Modulation getForcedModulation() const { return config_.forced_modulation; }
     CodeRate getForcedCodeRate() const { return config_.forced_code_rate; }
     int getForcedFrameCodewords() const { return data_frame_cw_count_; }
-
-    // Single TX-side source of truth for the per-burst LDPC lifting Z (27 -> n=648,
-    // 81 -> n=1944). The connection owns this because it owns traffic class; the
-    // result is announced on the wire in BURST_HEADER payload[5] (encoder reads the
-    // same value) so the RX matches via the descriptor, and the app pushes it to
-    // ModemEngine::setBurstLiftingZ so the encoder Z matches the chunker. Traffic
-    // class: long LDPC (81) only for a scoped descriptor-bearing profile, short
-    // (27) for control / interactive / MC-DPSK. The old raw ULTRA_LDPC_Z override
-    // is intentionally ignored here because it could create unannounced singleton
-    // Z=81 traffic. See docs/LDPC_Z_DERIVATION_DESIGN_2026_05_30.md.
-    int selectBurstLiftingZ() const;
 
     // Half-duplex airtime ceiling for ONE key-down: bound the per-burst frame count
     // so a single transmission can't run too long (PA duty/thermal, T/R turnaround,
@@ -1700,11 +1688,6 @@ private:
     bool usesBoundedVariableMCDPSKFrames() const;
     LatentRateCandidateGeometry latentRateCandidateGeometryFor(
         Modulation mod, CodeRate rate, bool force_full_group_start) const;
-    int physicalDataFrameCodewordsFor(Modulation mod, CodeRate rate,
-                                      int logical_cw) const;
-    int physicalDataFrameCodewords() const;
-    int selectBurstLiftingZFor(Modulation mod, CodeRate rate,
-                               int logical_cw) const;
     void appendSilentSingletonDescriptorPad(std::vector<Bytes>& frames) const;
     size_t currentDataPayloadCapacity() const;
     // Apply a new data mode. cw_count: 0 = compute via recommendCWCount(rate),

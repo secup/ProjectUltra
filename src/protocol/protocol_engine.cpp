@@ -515,11 +515,6 @@ void ProtocolEngine::onDescriptorModeChange(Modulation mod, CodeRate rate,
     dispatchPendingCallbacks();
 }
 
-bool ProtocolEngine::adaptiveRateEnabled() const {
-    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
-    return connection_.adaptiveRateEnabled();
-}
-
 float ProtocolEngine::lastGroupQuality() const {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     return connection_.lastGroupQuality();

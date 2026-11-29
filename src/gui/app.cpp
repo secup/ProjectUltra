@@ -657,10 +657,6 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
             return;
         }
 
-        // Match the TX encoder Z to the connection's per-burst traffic-class policy
-        // (long LDPC for file/bulk bursts) so the encoder Z == the chunker Z and the
-        // BURST_HEADER descriptor it writes. Same thread as the encode below.
-        modem_.setBurstLiftingZ(static_cast<uint8_t>(protocol_.selectBurstLiftingZ()));
         auto samples = modem_.transmitBurst(frames, group_seq,
                                             anchor_options);
         if (!samples.empty()) {
@@ -3720,9 +3716,6 @@ void App::flushDeferredTxIfReady() {
             }
             break;
         case DeferredTxKind::Burst:
-            // Keep the encoder Z aligned to the connection policy (see the live
-            // transmitBurst path) for deferred bursts too.
-            modem_.setBurstLiftingZ(static_cast<uint8_t>(protocol_.selectBurstLiftingZ()));
             samples = modem_.transmitBurst(front.frames, front.group_seq,
                                             front.burst_anchor_options);
             break;
@@ -4508,9 +4501,8 @@ void App::renderCompactChannelStatus(const LoopbackStats& stats, Modulation data
         // §14.36 Phase 5c adaptive-rate observability: pre-FEC decode headroom
         // (quality 0..1; we show it as a green→red bar + the % "headroom") plus
         // the most recent adaptive action ("rate R3/4 -> R2/3 (q=0.18)" / "hold
-        // R3/4 (q=0.85)"). Only drawn while adaptation is enabled and connected,
-        // so the panel stays quiet on the non-adaptive shipping path.
-        if (protocol_.adaptiveRateEnabled()) {
+        // R3/4 (q=0.85)").
+        {
             const float q = protocol_.lastGroupQuality();    // <0 = no sample yet
             const std::string action = protocol_.lastAdaptiveAction();
             ImGui::TextDisabled("Adapt:");

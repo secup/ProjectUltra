@@ -119,10 +119,6 @@ public:
     void setReceiveDirectory(const std::string& dir);
     void cancelFileTransfer();
     bool isFileTransferInProgress() const;
-    // Per-burst LDPC lifting Z from the connection traffic-class policy (27/81).
-    // The app pushes this to ModemEngine::setBurstLiftingZ so the TX encoder Z
-    // matches the chunker. Forwards to Connection::selectBurstLiftingZ().
-    int selectBurstLiftingZ() const { return connection_.selectBurstLiftingZ(); }
     FileTransferProgress getFileProgress() const;
     BurstActivity getBurstActivity() const;
 
@@ -173,7 +169,6 @@ public:
     // "hold R3/4 (q=0.85)"). lastGroupQuality < 0 means no sample yet. Safe to
     // call from the GUI thread; both proxy the Connection getters under the
     // protocol engine mutex.
-    bool adaptiveRateEnabled() const;
     float lastGroupQuality() const;
     std::string lastAdaptiveAction() const;
 

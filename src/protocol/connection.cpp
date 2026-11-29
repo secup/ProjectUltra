@@ -2274,8 +2274,7 @@ bool Connection::startFileTransferNow(const std::string& filepath) {
                   capacity,
                   is_ofdm ? "OFDM fixed-frame" : "MC-DPSK variable-frame",
                   codeRateToString(data_code_rate_),
-                  is_ofdm ? physicalDataFrameCodewords()
-                          : data_frame_cw_count_);
+                  data_frame_cw_count_);
     }
 
     LOG_MODEM(INFO, "Connection: Starting file transfer: %s", filepath.c_str());
@@ -3489,10 +3488,8 @@ bool Connection::startupProbeHasSufficientPayload() const {
               // sentinel ("no measurement"), which a CW recommendation would read as a
               // catastrophic channel. See connection_policy::decisionSnrFromWire.
               decisionSnrDb());
-    const int physical_cw = physicalDataFrameCodewordsFor(
-        Modulation::QPSK, CodeRate::R2_3, cw);
-    const int lifting_z = selectBurstLiftingZFor(
-        Modulation::QPSK, CodeRate::R2_3, cw);
+    const int physical_cw = cw;
+    constexpr int lifting_z = 27;
     const size_t frame_payload =
         v2::ofdmSessionPayloadCapacity(CodeRate::R2_3, physical_cw, lifting_z);
     if (frame_payload <= FileTransferController::FILE_DATA_OVERHEAD) return false;
@@ -3552,10 +3549,8 @@ bool Connection::authorityClimbHasSufficientPayload(
               // sentinel ("no measurement"), which a CW recommendation would read as a
               // catastrophic channel. See connection_policy::decisionSnrFromWire.
               decisionSnrDb());
-    const int physical_cw = physicalDataFrameCodewordsFor(
-        target_mod, target_rate, cw);
-    const int lifting_z = selectBurstLiftingZFor(
-        target_mod, target_rate, cw);
+    const int physical_cw = cw;
+    constexpr int lifting_z = 27;
     const size_t frame_payload =
         v2::ofdmSessionPayloadCapacity(target_rate, physical_cw, lifting_z);
     if (frame_payload <= FileTransferController::FILE_DATA_OVERHEAD) return false;
@@ -3876,18 +3871,15 @@ Connection::PhysicalDataRoundTiming Connection::physicalDataRoundTiming(
             negotiated_mode_, data_modulation_, fading_index_)
             ? connection_policy::wideOFDMShortReanchorChirpDurationMs()
             : 0;
-    // Every one-frame Connection egress uses the standalone on_transmit_ path;
-    // ModemEngine::transmit() resets that encoder path to z=27 because there is
-    // no BURST_HEADER descriptor that could announce z=81 to the receiver.
-    const int fixed_lifting_z =
-        transmitted_frames.size() == 1 ? 27 : selectBurstLiftingZ();
+    // Every transmitted DATA codeword is short LDPC (Z=27).
+    constexpr int fixed_lifting_z = 27;
     uint64_t data_samples = 0;
     uint64_t remaining_data_samples = 0;
     uint32_t max_frame_ms = 0;
 
     for (size_t i = 0; i < transmitted_frames.size(); ++i) {
         const auto header = v2::parseHeader(transmitted_frames[i]);
-        int codewords = physicalDataFrameCodewords();
+        int codewords = data_frame_cw_count_;
         int lifting_z = fixed_lifting_z;
         if (header.valid && !header.is_control && header.total_cw > 0) {
             codewords = header.total_cw;
@@ -6173,12 +6165,9 @@ void Connection::configureArqForCurrentDataMode() {
     arq_.setAckTimeoutTable(nullptr, 0);
     arq_.setTxInFlightCap(0);  // only a young MC-DPSK fallback spell caps it (below)
     arq_.setCodeRate(data_code_rate_);
-    const int physical_data_cw = physicalDataFrameCodewords();
-    const int physical_data_z = selectBurstLiftingZ();
-    // Fixed DATA serialization and the PHY descriptor must consume the same
-    // (cw, Z) tuple. Passing only cw here used makeFixedDataFrame's default
-    // Z=27, silently truncating cw4/Z81 file chunks from 629 to 216 bytes while
-    // BURST_HEADER correctly announced Z=81 to the receiver.
+    // Fixed DATA serialization and the PHY descriptor consume the same (cw, Z) tuple.
+    const int physical_data_cw = data_frame_cw_count_;
+    constexpr int physical_data_z = 27;
     arq_.setFixedFrameGeometry(physical_data_cw, physical_data_z);
     arq_.setAckBatchThroughMoreFrag(false);
     arq_.setSackDelaySlidesOnData(false);
@@ -6428,7 +6417,7 @@ void Connection::configureArqForCurrentDataMode() {
 void Connection::configureSoftCombineHARQBounds() {
     const size_t max_entries = arq_.getWindowSize() *
         static_cast<size_t>(v2::sanitizeFixedFrameCodewords(
-            physicalDataFrameCodewords()));
+            data_frame_cw_count_));
     soft_combine_harq_.setMaxEntries(max_entries);
 }
 
@@ -6475,16 +6464,6 @@ uint32_t Connection::pingTimeoutMsForCurrentProfile() const {
 
 bool Connection::usesBoundedVariableMCDPSKFrames() const {
     return negotiated_mode_ == WaveformMode::MC_DPSK;
-}
-
-int Connection::physicalDataFrameCodewordsFor(
-    Modulation /*mod*/, CodeRate /*rate*/, int logical_cw) const {
-    return logical_cw;
-}
-
-int Connection::physicalDataFrameCodewords() const {
-    return physicalDataFrameCodewordsFor(
-        data_modulation_, data_code_rate_, data_frame_cw_count_);
 }
 
 LatentRateCandidateGeometry Connection::latentRateCandidateGeometryFor(
@@ -6548,8 +6527,8 @@ void Connection::appendSilentSingletonDescriptorPad(std::vector<Bytes>& frames) 
             rto_rounds_since_peer_ack_)) {
         return;
     }
-    const int cw = physicalDataFrameCodewords();
-    const int z = selectBurstLiftingZ();
+    const int cw = data_frame_cw_count_;
+    constexpr int z = 27;
     frames.push_back(v2::makeFixedDataFrame(
         local_call_, v2::kOFDMBurstPadCallsign, v2::kOFDMBurstPadSeq,
         makeOFDMBurstPadPayload(data_code_rate_, cw, /*pad_index=*/0, z),
@@ -6559,50 +6538,6 @@ void Connection::appendSilentSingletonDescriptorPad(std::vector<Bytes>& frames) 
               "descriptor carries it (%s %s)",
               rto_rounds_since_peer_ack_, modulationToString(data_modulation_),
               codeRateToString(data_code_rate_));
-}
-
-int Connection::selectBurstLiftingZFor(
-    Modulation mod, CodeRate rate, int logical_cw) const {
-    // Traffic-class policy (C-policy): long LDPC (Z=81, n=1944) for bulk/file OFDM
-    // bursts — a 1944-bit codeword spans ~1.8x the coherence interval at 0.1 Hz
-    // Doppler, buying fade diversity where latency is free. Short (Z=27, n=648) for
-    // control, interactive messages, and MC-DPSK (fast ACK turnaround).
-    //
-    // GATED ON use_burst_transport_: long LDPC needs the burst-group machinery —
-    // the BURST_HEADER descriptor announces BOTH Z and the independently-selected
-    // physical CW count. A descriptor-less SelectiveRepeatARQ file path must stay
-    // Z=27 because the RX otherwise cannot infer either physical geometry. The
-    // app/cli pushes this Z to the TX encoder so its Z matches the chunker.
-    // See docs/LDPC_Z_DERIVATION_DESIGN_2026_05_30.md.
-    //
-    // TRANSPORT MERGE (increment 1, ULTRA_UNIFIED_SEQ): the unified path sends the
-    // file as REGULAR arq_ DATA frames (sendNextFileChunk → flushBurstBuffer), NOT
-    // through burst_transport_'s long-LDPC group machinery. Those frames are
-    // serialized declaring cw=data_frame_cw_count_ at the connection's data geometry;
-    // forcing z=81 without rewriting the fixed DATA header and capacity together
-    // would make the announced physical geometry disagree with the serialized frame.
-    // Keeping Z at the DEFAULT 27 makes z/cw consistent end-to-end AND makes the
-    // descriptor's z=27 itself the on-wire "regular frames, not a file" signal the RX
-    // routes on (operator's keystone — no extra descriptor bit needed).
-    //
-    // The former ULTRA_LDPC_Z=81 override deliberately does NOT live above this
-    // gate anymore. It could select long LDPC for descriptor-less singleton DATA:
-    // the connection would size/serialize at Z=81 while ModemEngine correctly
-    // forced that unannounced transmission back to Z=27. A long-LDPC profile must
-    // guarantee a BURST_HEADER and change serializer, timing, and PHY from one
-    // policy tuple.
-    if (isOFDMMode(negotiated_mode_) &&
-        use_burst_transport_ &&
-        !kUnifiedSeqEnabled() &&
-        file_transfer_.getState() == FileTransferState::SENDING) {
-        return 81;
-    }
-    return 27;
-}
-
-int Connection::selectBurstLiftingZ() const {
-    return selectBurstLiftingZFor(
-        data_modulation_, data_code_rate_, data_frame_cw_count_);
 }
 
 size_t Connection::burstAirtimeBudgetFrames(
@@ -6665,8 +6600,8 @@ size_t Connection::burstAirtimeBudgetFrames(
             ? connection_policy::wideOFDMShortReanchorChirpDurationMs()
             : 0;
     return connection_policy::wideOFDMBurstFrameBudget(
-        data_modulation_, data_code_rate_, physicalDataFrameCodewords(), max_frames,
-        ceiling_ms, reanchor_ms, selectBurstLiftingZ(),
+        data_modulation_, data_code_rate_, data_frame_cw_count_, max_frames,
+        ceiling_ms, reanchor_ms, /*lifting_z=*/27,
         force_full_group_start
             ? connection_policy::kWideOFDMFullAnchorExtraMs
             : 0u);
@@ -6678,9 +6613,8 @@ uint32_t Connection::unifiedBurstAckTimeoutMs(size_t burst_frames) const {
             negotiated_mode_, data_modulation_, fading_index_)
             ? connection_policy::wideOFDMShortReanchorChirpDurationMs()
             : 0;
-    // DATA frames carry the negotiated lifting z (z=81 long-LDPC ≈ 3× the coded bits/
-    // codeword → ~3× the per-frame airtime); the control/ack frame is always short (z=27).
-    const int data_z = selectBurstLiftingZ();
+    // DATA and control frames are both short LDPC (z=27).
+    constexpr int data_z = 27;
     // Single source of truth (testable across the whole mod/rate/cw/z matrix):
     // connection_policy::unifiedBurstAckTimeoutMs. It budgets burst airtime + the receiver's
     // SACK-coalesce holdoff (the term the old inline formula OMITTED — see the IONOS MPG E5
@@ -6690,7 +6624,7 @@ uint32_t Connection::unifiedBurstAckTimeoutMs(size_t burst_frames) const {
     // guarantees coverage of the receiver's full physical hold (the sender's own configured value is
     // its shorter sliding delay, not necessarily the peer's full-burst coalesce hold).
     return connection_policy::unifiedBurstAckTimeoutMs(
-        data_modulation_, data_code_rate_, physicalDataFrameCodewords(), burst_frames, data_z,
+        data_modulation_, data_code_rate_, data_frame_cw_count_, burst_frames, data_z,
         wideOFDMControlModulationForData(data_modulation_), arq_.getSackDelay(), reanchor_ms);
 }
 
@@ -6758,12 +6692,8 @@ void Connection::armToneBurstAckListenWindow(uint32_t explicit_timeout_ms) {
 
 size_t Connection::currentDataPayloadCapacity() const {
     if (isOFDMMode(negotiated_mode_)) {
-        const int physical_cw = physicalDataFrameCodewords();
-        // Z-aware capacity: at z=81 info bytes per codeword scale 3x. Sizing the
-        // chunker at the active z (selectBurstLiftingZ) keeps the encoder from
-        // zero-padding 70%+ of every burst (the real-world throughput killer).
-        return v2::ofdmSessionPayloadCapacity(data_code_rate_, physical_cw,
-                                              selectBurstLiftingZ());
+        return v2::ofdmSessionPayloadCapacity(data_code_rate_, data_frame_cw_count_,
+                                              /*lifting_z=*/27);
     }
     if (usesBoundedVariableMCDPSKFrames()) {
         return mcdpsk_frame::payloadCapacity(data_frame_cw_count_, data_code_rate_);
@@ -8266,9 +8196,7 @@ bool Connection::tryDescriptorModeSwitch(Modulation mod, CodeRate rate,
     const size_t requeued_bytes = arq_.getTxInFlightBytes();
     const size_t remaining_bytes = unchunked_bytes + requeued_bytes;
     if (remaining_bytes == 0) return false;
-    const int physical_cw = physicalDataFrameCodewordsFor(mod, rate, cw);
-    const int lifting_z = selectBurstLiftingZFor(mod, rate, cw);
-    const size_t frame_payload = v2::ofdmSessionPayloadCapacity(rate, physical_cw, lifting_z);
+    const size_t frame_payload = v2::ofdmSessionPayloadCapacity(rate, cw, /*lifting_z=*/27);
     const size_t chunk_bytes =
         (frame_payload > FileTransferController::FILE_DATA_OVERHEAD)
             ? frame_payload - FileTransferController::FILE_DATA_OVERHEAD
@@ -8730,8 +8658,8 @@ void Connection::flushBurstBuffer(bool retransmission_required) {
             real_frame_count % connection_policy::kBurstInterleaveGroupFrames;
         const size_t pad_count =
             connection_policy::kBurstInterleaveGroupFrames - remainder;
-        const int pad_cw = physicalDataFrameCodewords();
-        const int pad_z = selectBurstLiftingZ();
+        const int pad_cw = data_frame_cw_count_;
+        constexpr int pad_z = 27;
         for (size_t i = 0; i < pad_count; ++i) {
             auto pad_frame = v2::makeFixedDataFrame(
                 local_call_,

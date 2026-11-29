@@ -709,7 +709,7 @@ struct ConnectionAdaptiveTestAccess {
     }
 
     static int physicalDataFrameCWCount(const Connection& c) {
-        return c.physicalDataFrameCodewords();
+        return c.data_frame_cw_count_;
     }
 
     static LatentRateCandidateGeometry latentCandidateGeometry(
@@ -883,9 +883,7 @@ struct ConnectionAdaptiveTestAccess {
                   connection_policy::coherenceAdjustedFadingIndex(
                       c.fading_index_, c.coherence_score_, c.coherence_valid_),
                   c.wireSnrDb());
-        const size_t payload = (c.selectBurstLiftingZ() == 81)
-            ? v2::getFixedFramePayloadCapacityZ(rate, cw, 81)
-            : v2::getFixedFramePayloadCapacity(rate, cw);
+        const size_t payload = v2::getFixedFramePayloadCapacity(rate, cw);
         return payload - FileTransferController::FILE_DATA_OVERHEAD;
     }
 
@@ -914,7 +912,7 @@ struct ConnectionAdaptiveTestAccess {
                 : 0;
         return connection_policy::wideOFDMBurstFrameBudget(
             mod, rate, cw, window, ceiling_ms, reanchor_ms,
-            c.selectBurstLiftingZ(),
+            /*lifting_z=*/27,
             connection_policy::kWideOFDMFullAnchorExtraMs);
     }
 
@@ -4477,14 +4475,8 @@ void test_variable_cw_single_frame_uses_advertised_physical_geometry() {
         c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
     ConnectionAdaptiveTestAccess::disableAdaptiveRate(c);
 
-    // The single-block file path deliberately bypasses fixed-frame chunking. Force
-    // the burst policy to z=81 as an adversarial check: a standalone frame still
-    // physically goes through ModemEngine::transmit(), which resets it to z=27.
-    // The raw override is now intentionally neutered at the Connection boundary
-    // too, because a singleton has no BURST_HEADER in which to announce Z=81.
-    setenv("ULTRA_LDPC_Z", "81", 1);
-    CHECK(c.selectBurstLiftingZ() == 27,
-          "raw ULTRA_LDPC_Z must not create unannounced singleton Z=81 traffic");
+    // The single-block file path deliberately bypasses fixed-frame chunking; a
+    // standalone frame physically goes through ModemEngine::transmit() at z=27.
     const bool submitted = ConnectionAdaptiveTestAccess::sendVariableData(
         c, Bytes(2300, 0x5A), v2::Flags::FINAL);
     const Bytes serialized = transmitted.empty() ? Bytes{} : transmitted.front();
@@ -4497,7 +4489,6 @@ void test_variable_cw_single_frame_uses_advertised_physical_geometry() {
         Modulation::QPSK, CodeRate::R2_3, header.total_cw, 27);
     const auto wrong_long_timing = connection_policy::wideOFDMFrameTimingForCodewords(
         Modulation::QPSK, CodeRate::R2_3, header.total_cw, 81);
-    unsetenv("ULTRA_LDPC_Z");
     const uint32_t fixed_timeout =
         ConnectionAdaptiveTestAccess::unifiedBurstTimeout(c, 1);
 

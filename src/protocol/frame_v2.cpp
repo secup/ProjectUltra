@@ -2907,12 +2907,8 @@ DataFrame makeFixedDataFrame(const std::string& src, const std::string& dst,
                               uint16_t seq, const Bytes& payload, CodeRate rate,
                               int cw_count, int lifting_z, size_t payload_capacity) {
     cw_count = sanitizeFixedFrameCodewords(cw_count);
-    // Z-aware capacity. The legacy getFixedFramePayloadCapacity returns the Z=27
-    // size (~96 B at R3/4 cw=2) even when the encoder runs at z=81 (real capacity
-    // ~340 B). The caller passes the active lifting_z (Connection::selectBurstLiftingZ);
-    // without it a z=81 FILE_DATA chunk gets SILENTLY TRUNCATED to 96 B and the
-    // receiver's assembler skips ~244 B/frame — file never assembles even though
-    // PHY decode succeeds on every group.
+    // Z-aware capacity: getFixedFramePayloadCapacity is the Z=27 size, so a z=81
+    // frame must size its payload from the long-LDPC capacity or it truncates.
     const size_t capacity = payload_capacity > 0 ? payload_capacity
         : (lifting_z == 81)
         ? getFixedFramePayloadCapacityZ(rate, cw_count, 81)

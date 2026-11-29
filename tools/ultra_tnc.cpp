@@ -1013,11 +1013,6 @@ private:
     std::vector<float> transmitBurst(const std::vector<Bytes>& frames,
                                      uint16_t group_seq = 0,
                                      ultra::gui::BurstAnchorOptions anchor_options = {}) {
-        // Match the encoder Z to the connection's per-burst traffic-class policy (Z=81 /
-        // n=1944 for file bursts) so encoder-Z == chunker-Z == the BURST_HEADER descriptor.
-        // The GUI does the identical push (app.cpp); without it file bursts ship at the
-        // default Z=27 and the receiver group-decodes 0/6.
-        modem_.setBurstLiftingZ(static_cast<uint8_t>(engine_.selectBurstLiftingZ()));
         return modem_.transmitBurst(frames, group_seq, anchor_options);
     }
 
