@@ -15,8 +15,8 @@ namespace ultra::otasim_client {
 // nothing new YET", NOT "silence to fabricate". So this drains ONLY real samples
 // (chunked, break-on-empty) and NEVER zero-pads. Padding would inject samples the
 // medium never produced, pushing the decoder's sample-clock off the session clock
-// — the bug that broke TNC multi-group burst transfer (docs/CHANGELOG.md
-// 2026-06-02: spurious CFO on a zero-CFO channel from fabricated filler).
+// — fabricated filler breaks multi-group burst transfer (spurious CFO on a
+// zero-CFO channel).
 //
 // Both frontends call this so the feed discipline is structurally identical and
 // cannot drift: the GUI (App::pollOtaRx) and the headless ultra_tnc tick loop.

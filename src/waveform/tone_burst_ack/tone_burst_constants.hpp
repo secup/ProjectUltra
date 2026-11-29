@@ -6,11 +6,11 @@
 // Design constraints (all four perspectives):
 //
 // PHY theorist
-//   - 4-FSK gives 2 bits/symbol; 40-bit payload + (15,11) Hamming + 4-symbol
+//   - 4-FSK gives 2 bits/symbol; 44-bit payload + (15,11) Hamming + 4-symbol
 //     Costas sync = 34 symbols total = 850 ms at 40 baud (25 ms/sym).
 //   - Tones spaced 75 Hz apart in a 300 Hz subband. 75 Hz > Δf for orthogonal
 //     FSK at this baud (orthogonality threshold = 1/T_sym = 40 Hz).
-//   - Costas pattern at start (5 tones across the 4 frequencies in a
+//   - Costas pattern at start (4 symbols across the 4 frequencies in a
 //     specific order) lets the receiver verify "an ACK is arriving" with a
 //     known-pattern matched filter — distinguishes the burst from noise that
 //     happens to have energy in our band.
@@ -26,9 +26,9 @@
 //     tone bins (4 complex multiplies + 4 magnitudes per sample = trivial).
 //
 // HF veteran operator
-//   - 2400-2700 Hz is above the OFDM data band (300-2400 Hz for 51 carriers
-//     centered ~1500 Hz). SSB radios pass 2400-2700 cleanly; rolloff steepens
-//     past 2700.
+//   - The ACK owns the half-duplex slot, so sharing frequencies with the OFDM
+//     data band (140-2906 Hz) costs nothing. SSB radios pass 2400-2700 cleanly;
+//     rolloff steepens past 2700.
 //   - Voice operators use tone bursts at these frequencies routinely
 //     (CTCSS, repeater identification). Real-radio proven path.
 //
@@ -68,7 +68,7 @@ inline constexpr std::array<float, 4> kToneFreqHz = {{
     2625.0f,  // tone 3 -> dibit 0b11
 }};
 
-// FREQUENCY DIVERSITY (2026-11-08, BUG-TONE-ACK-RETURN-LOSS-ON-FADING). A 225 Hz-wide FSK
+// FREQUENCY DIVERSITY (BUG-TONE-ACK-RETURN-LOSS-ON-FADING). A 225 Hz-wide FSK
 // burst fades as ONE Rayleigh branch on a two-path HF channel, so its loss probability falls
 // only ~1/SNR: a deep fade during the 408 ms ACK costs a full RTO (measured in the GUI gate at
 // 13.6-17 dB on ITU Good). The half-duplex ACK slot owns the whole audio band, so every symbol
@@ -78,9 +78,9 @@ inline constexpr std::array<float, 4> kToneFreqHz = {{
 // cos^2(pi * df * tau); 1325 Hz minimizes the WORST correlation over the ITU-R F.1487 delays
 // (Good 0.5 ms 0.24, Moderate 1 ms 0.27, Poor 2 ms 0.21), on the 25 Hz grid, with both
 // subbands inside a 300-2700 Hz SSB passband. Cost on AWGN: equal-peak two-tone ACK -> each
-// branch -6 dB, combined -3 dB (PAPR 3 -> 6 dB). ULTRA_TONE_ACK_DIVERSITY=0 opts out; both
-// directions degrade gracefully against an old peer (old RX sees branch A at -6 dB; new RX
-// sums a noise-only branch B).
+// branch -6 dB, combined -3 dB (PAPR 3 -> 6 dB). ULTRA_TONE_ACK_DIVERSITY=0 opts out; a
+// single-subband peer still decodes (its RX sees branch A at -6 dB; a combining RX sums a
+// noise-only branch B).
 inline constexpr uint32_t kDiversityOffsetHz = 1325;
 inline constexpr std::array<float, 4> kToneFreqHzDiversity = {{
     2400.0f - kDiversityOffsetHz,  // 1075 Hz
@@ -97,7 +97,7 @@ inline bool toneAckDiversityEnabled() {
     return on;
 }
 
-// BAND PLAN (2026-11-10). A narrowband session (OFDM_NARROW, the 500 Hz channel 1250-1750 Hz)
+// BAND PLAN. A narrowband session (OFDM_NARROW, the 500 Hz channel 1250-1750 Hz)
 // keeps its ACKs inside that channel: a radio's 500 Hz filter passes nothing of the wideband
 // plan (2400-2625 Hz, diversity 1075-1300 Hz). The narrowband plan moves the four tones down by
 // kNarrowbandToneShiftHz to 1375 / 1450 / 1525 / 1600 Hz (on the 25 Hz grid; with the +-50 Hz
@@ -142,17 +142,15 @@ inline constexpr uint32_t kSymbolMsHighSNR = 12;   // 408 ms ACK
 inline constexpr uint32_t kSymbolMsMidSNR = 25;    // 850 ms ACK (baseline)
 inline constexpr uint32_t kSymbolMsLowSNR = 50;    // 1.7 s ACK
 inline constexpr uint32_t kSymbolMsMargSNR = 100;  // 3.4 s ACK
-// 200 ms (6.8 s ACK): the staircase floor since 2026-11-22 (the 16-FSK rung runs links at -10 dB and
-// below, where the 100 ms ACK decodes 38 % of the time on AWGN). The monitor scans it and sizes its
+// 200 ms (6.8 s ACK): the staircase floor (the 16-FSK rung runs links at -10 dB and below, where
+// the 100 ms ACK decodes 38 % of the time on AWGN). The monitor scans it and sizes its
 // buffer from kStaircaseSymbolMs (326,400 samples).
 inline constexpr uint32_t kSymbolMsWeakSNR = 200;
 
 // The staircase rungs — EXACTLY the durations the production ACK monitor scans
 // (streaming_decoder.cpp builds its scan set and sizes its buffer from this array). A rung the
-// monitor does not scan is a guaranteed miss and a full RTO: until 2026-11-08 symbolMsForSNR
-// returned 200 ms below 0 dB on fading / -8 dB on AWGN while the monitor scanned only
-// {12, 25, 50, 100} — the app.cpp claim "a conservative (longer) choice is always decodable"
-// was false at the bottom of the table.
+// monitor does not scan is a guaranteed miss and a full RTO, so symbolMsForSNR may only return
+// durations listed here.
 inline constexpr std::array<uint32_t, 5> kStaircaseSymbolMs = {{
     kSymbolMsHighSNR, kSymbolMsMidSNR, kSymbolMsLowSNR, kSymbolMsMargSNR, kSymbolMsWeakSNR}};
 
@@ -162,7 +160,7 @@ inline constexpr std::array<uint32_t, 5> kStaircaseSymbolMs = {{
 // low SNR add matched-filter integration. The sender's monitor scans every rung, so the ends
 // need not pre-agree. Monotonic non-increasing in SNR.
 //
-// RE-MEASURED 2026-11-08 for the two-subband (frequency-diversity) ACK by
+// Measured for the two-subband (frequency-diversity) ACK by
 // tools/measure_ack_staircase: real encode -> Watterson -> production detectAndDecode, the
 // burst at the SAME PEAK as the single-tone ACK (PEP-limited, each subband -6 dB), fixed noise
 // referenced to the modem reference level. 400-1000 trials per 12/25/50 ms cell, 150 per
@@ -178,8 +176,8 @@ inline constexpr std::array<uint32_t, 5> kStaircaseSymbolMs = {{
 // Moderate (the classifier can't make the distinction; see app.cpp). Diversity costs ~3.5-4 dB
 // on AWGN (each subband -6 dB at equal peak, square-law combined), which moves every AWGN edge
 // up but leaves them all below any wideband operating point; on fading it removes the
-// single-branch loss FLOOR the old table could not see — single-tone 12 ms on Moderate stays at
-// 1.0-1.5 % loss even at 18-22 dB (1000 trials), the two-subband ACK 0.1-0.2 %.
+// single-branch loss FLOOR — single-tone 12 ms on Moderate stays at 1.0-1.5 % loss even at
+// 18-22 dB (1000 trials), the two-subband ACK 0.1-0.2 %.
 //
 // Cross-check, expected airtime per ACK = T_ack + P_loss x C_loss with C_loss ~16 s (one RTO):
 // with the margin below, the 12 <-> 25 ms switch the criterion picks (10 dB fading) is where
@@ -189,21 +187,19 @@ inline constexpr std::array<uint32_t, 5> kStaircaseSymbolMs = {{
 // MARGIN: +2 dB (one sweep step) over the measured edge. The sweep runs on the channel model
 // alone and omits real-radio impairments (cheap-card distortion, level drift, ALC).
 inline constexpr float kAckEdgeMarginDb = 2.0f;
-// The 100 ms rung's 95 % edges, RE-MEASURED 2026-11-22 with the 200 ms rung in the same runs
+// The 100 ms rung's 95 % edges, measured with the 200 ms rung in the same runs
 // (tools/measure_ack_staircase, 60-100 trials per cell, diversity on): AWGN 100 ms -6 dB (80 % at -8,
 // 38 % at -10), 200 ms -10 dB (87 % at -12); ITU Good 100 ms not reached at 0 dB (93 %), 200 ms -4 dB;
-// Moderate 100 ms 0 dB, 200 ms -4 dB. The 2026-11-08 table above read the 100 ms AWGN edge at -10 dB:
-// this run measures every rung 2-4 dB worse (50 ms AWGN -4 dB, not -6) - the upper rungs keep their
-// 2026-11-08 edges until the whole table is re-measured; the floor follows today's same-run pair. On
+// Moderate 100 ms 0 dB, 200 ms -4 dB. The table above read the 100 ms AWGN edge at -10 dB; this
+// run measures every rung 2-4 dB worse (50 ms AWGN -4 dB, not -6) - the upper rungs keep the
+// table's edges until the whole table is re-measured; the floor follows this same-run pair. On
 // AWGN the 100 ms band is then empty (its edge + margin is the 50 ms rung's start).
 inline constexpr float kAck100msAwgnEdgeDb = -6.0f;
 inline constexpr float kAck100msFadingEdgeDb = 0.0f;
-// The 12 ms rung on fading: 8 dB (+ the margin) on the receiver's OFDM broadband reading. A TNC
-// log join (~6000 ACKs, 2026-11-26) read 12 ms losing 15 % at a 10-12 dB reading and 9 % at 12-14,
-// and 12 dB was tried: the GUI gate disagreed - 12 ms at a 12-14 dB reading lost 0/17 there, and the
-// 12 dB edge ran ITU Good 15 dB 15 % slower (seeds 61-67: 576 s vs 500 s; the same build with 8 dB
-// matched main exactly, 496 s vs 496 s). The TNC measurement does not transfer to the GUI path;
-// see KNOWN_BUGS BUG-ACK-12MS-EDGE-ON-FADING (open, not changed).
+// The 12 ms rung on fading: 8 dB (+ the margin) on the receiver's OFDM broadband reading. TNC
+// logs read 12 ms losing 15 % at a 10-12 dB reading and 9 % at 12-14, but a 12 dB edge ran the
+// GUI gate on ITU Good 15 dB ~15 % slower (12 ms at a 12-14 dB reading lost 0/17 there), so the
+// edge stays at 8 dB; see KNOWN_BUGS BUG-ACK-12MS-EDGE-ON-FADING (open).
 inline constexpr float kAck12msFadingEdgeDb = 8.0f;
 
 // The longest staircase rung no longer than max_symbol_ms (the shortest rung when none fits): the
@@ -263,63 +259,34 @@ inline constexpr uint32_t kCostasSymbols = kCostasPattern.size();
 //
 // Payload (packed into 44 bits — the full 4-block Hamming info capacity):
 //   bits  0..5   group_seq (6 bits, mod-64 sequence number)
-//   bits  6..21  frame_mask (16 bits, 1 = frame OK, 0 = frame FAIL)  [widened 6->8 2026-06-17,
-//                8->16 2026-07-02 so a coherent high-throughput window (16 frames) is fully
-//                SACK-addressable — see connection_policy kToneBurstAckWindowCapFrames]
+//   bits  6..21  frame_mask (16 bits, 1 = frame OK, 0 = frame FAIL) — 16 bits so a coherent
+//                high-throughput window (16 frames) is fully SACK-addressable (see
+//                connection_policy kToneBurstAckWindowCapFrames)
 //   bits 22..24  rate_hint (3 bits, RateController feedback per §14.43)
 //   bit  25      type (0 = ACK, 1 = NACK; receiver always emits a burst)
 //   bits 26..37  crc12 (CRC-12 over the 26 useful bits AND the 2 drive-advisory bits
 //                = 28 message bits; see kPayloadCrcMessageBits below)
-//   bits 38..39  drive_advisory (software-ALC TX-drive feedback, formerly reserved:
+//   bits 38..39  drive_advisory (software-ALC TX-drive feedback:
 //                0 = hold, 1 = up (+0.5 dB), 2 = down (-2 dB), 3 = reserved/treat-as-hold.
 //                Receiver-derived from the per-burst RX level verdict — see
 //                BUG-QAM16-RIG-LEVEL-BUDGET / ULTRA_SOFTWARE_ALC.)
 //   bits 40..41  move_epoch (2 bits, BUG-ARQ-SEQ-COLLISION structural fix): the
 //                receiver's last-adopted ARQ move-epoch echoed back so a stale-era ACK
-//                can never retire re-gridded seqs. These two bits were previously part
-//                of the always-transmitted Hamming ZERO-PAD (bits 40..43 of block 3).
+//                can never retire re-gridded seqs.
 //                NOT CRC-COVERED. Protection: (15,11) Hamming block 3 corrects 1 bit; a (rare) 2-bit
 //                miscorrect that lands on the epoch fails SAFE at the sender — an
 //                epoch-mismatched ACK is IGNORED (= ACK-lost -> RTO resend), never
 //                mis-credited.
-//   CURRENT STATE (2026-11-25): the knobs below are gone. The CRC always covers the rung bits
-//                (rungCmdCrcSpanEnabled); [rate_hint|rung_cmd] is the receiver authority's
-//                absolute 5-bit rung word on an ACK, rung_cmd=3 on a NACK is the
-//                WAITING-REBASE voice, and the relative DownOne/DownHard command is no longer
-//                emitted or consumed. The history below describes how the layout arrived.
-//   bits 42..43  rung_cmd (2 bits, 2026-07-03, MODE_SWITCH_PIGGYBACK Phase 2, knob
-//                ULTRA_RX_RATE_CMD default-OFF): receiver-commanded relative rung step
-//                for the wideband-OFDM fade-riding ladder — 0 = no command (back-compat
-//                zero), 1 = DOWN one rung, 2 = DOWN hard (crater: go to the sender's
-//                escape target), 3 = reserved/treat-as-hold. NO UP command exists BY
-//                DESIGN: climbs stay sender-side where the quality EMA lives (a
-//                receiver UP would double-drive the control loop). These were the LAST
-//                two Hamming zero-pad bits, so a knob-OFF build (cmd always 0) is
-//                BYTE-IDENTICAL on air. CRC coverage is KNOB-CONDITIONAL (unlike
-//                move_epoch): when ULTRA_RX_RATE_CMD is ON the CRC message widens
-//                28 -> 30 bits to include these bits (kPayloadCrcMessageBitsCmd) —
-//                a corrupted command fails ACTIVE (fires a wrong demote) rather than
-//                SAFE (ignored) like a corrupted epoch, so unlike the epoch it MUST
-//                be integrity-checked; the widened span is part of the knob's
-//                lockstep semantics (a knob-OFF peer CRC-fails every knob-ON ACK,
-//                same both-ends-or-neither class as the mask widen). The env knob is
-//                still read OUTSIDE this header (once, in tone_burst_payload.cpp) and
-//                every pack/verify entry point also takes the span as an explicit
-//                parameter, keeping the codec functions themselves stateless.
+//   bits 42..43  rung_cmd (2 bits). On an ACK, [rate_hint|rung_cmd] is the receiver
+//                authority's absolute 5-bit rung word; rung_cmd = 3 on a NACK is the
+//                WAITING-REBASE voice. CRC-COVERED (unlike move_epoch): a corrupted
+//                command fails ACTIVE (a wrong-rate burst) rather than SAFE (ignored),
+//                so the CRC message is 30 bits (kPayloadCrcMessageBitsCmd;
+//                rungCmdCrcSpanEnabled() is always true). The pack/verify entry points
+//                take the span as an explicit parameter so the codec stays stateless.
 //
-// WIRE-BREAKING (2026-06-17, 2026-07-02 twice): no version field on the tone-burst
-// payload — both stations MUST run the same build. 2026-06-17: the frame_mask widen
-// (6->8) moved the CRC field. 2026-07-02 (a): the drive-advisory bits were pulled INTO
-// the CRC coverage, so even an advisory=0 payload's CRC differs from pre-change builds.
-// 2026-07-02 (b): frame_mask widened 8->16 (wide coherent ARQ window lever) — payload
-// grows 32->40 bits, every field above the mask shifts, and the burst is 34 symbols
-// (was 27). A mixed-version pair mis-parses every ACK -> CRC fail -> retx storm.
-// 2026-07-03 (move_epoch): bits 40..41 (former zero-pad).
-// 2026-07-03 (rung_cmd, Phase 2): bits 42..43 (the LAST former zero-pad bits) —
-// byte-identical while ULTRA_RX_RATE_CMD is OFF (default: cmd 0, CRC span unchanged).
-// When ON the feature is SEMANTICS-BREAKING lockstep TWICE over: the command bits are
-// live AND the CRC message widens 28 -> 30 bits, so a knob-OFF peer CRC-rejects every
-// knob-ON ACK (deliberate: mixed-version pairs must fail loudly, not mis-steer).
+// WIRE FORMAT: no version field on the tone-burst payload — both stations MUST run the
+// same layout. A mixed-layout pair mis-parses every ACK -> CRC fail -> retx storm.
 //
 // FEC: (15,11) Hamming code applied per nibble-block. 44 payload bits ->
 // four 11-bit groups, each encoded to 15 coded bits = 60 coded
@@ -329,13 +296,13 @@ inline constexpr uint32_t kCostasSymbols = kCostasPattern.size();
 inline constexpr uint32_t kPayloadBits = 44;       // raw payload incl. CRC + move_epoch + rung_cmd
 inline constexpr uint32_t kPayloadUsefulBits = 26; // bits before CRC (6+16+3+1)
 inline constexpr uint32_t kPayloadGroupSeqBits = 6;
-inline constexpr uint32_t kPayloadFrameMaskBits = 16;  // widened 6->8 (2026-06-17), 8->16 (2026-07-02): 16-frame SACK window
+inline constexpr uint32_t kPayloadFrameMaskBits = 16;  // 16-frame SACK window
 inline constexpr uint32_t kPayloadRateHintBits = 3;
 inline constexpr uint32_t kPayloadTypeBits = 1;
 inline constexpr uint32_t kPayloadCRCBits = 12;
-inline constexpr uint32_t kPayloadDriveAdvisoryBits = 2;  // formerly reserved (2026-07-02)
-inline constexpr uint32_t kPayloadMoveEpochBits = 2;      // formerly zero-pad (2026-07-03)
-inline constexpr uint32_t kPayloadRungCmdBits = 2;        // formerly zero-pad (2026-07-03 Phase 2)
+inline constexpr uint32_t kPayloadDriveAdvisoryBits = 2;
+inline constexpr uint32_t kPayloadMoveEpochBits = 2;
+inline constexpr uint32_t kPayloadRungCmdBits = 2;
 static_assert(kPayloadUsefulBits == kPayloadGroupSeqBits + kPayloadFrameMaskBits +
               kPayloadRateHintBits + kPayloadTypeBits, "payload bit layout mismatch");
 static_assert(kPayloadBits == kPayloadUsefulBits + kPayloadCRCBits +
@@ -366,49 +333,42 @@ static_assert(kBitOffsetFrameMask == kBitOffsetGroupSeq + kPayloadGroupSeqBits &
 // advisory sits ABOVE the CRC field on the wire, so it cannot occupy contiguous
 // message positions — pack/verify assemble this 28-bit message explicitly.
 // NOTE: the move_epoch bits (40..41) are INTENTIONALLY excluded — see the layout
-// comment above (knob-OFF byte-identity; Hamming-only protection fails safe).
-// The rung_cmd bits (42..43) are appended as message bits 28..29 ONLY when
-// ULTRA_RX_RATE_CMD is ON (kPayloadCrcMessageBitsCmd) — a corrupted command fires
-// a wrong demote (fails ACTIVE), so unlike the epoch it must be CRC-checked; the
-// widened span is part of the knob's lockstep semantics.
+// comment above (Hamming-only protection fails safe).
+// The rung_cmd bits (42..43) are appended as message bits 28..29 under the 30-bit span
+// (kPayloadCrcMessageBitsCmd, the production span) — a corrupted command fails ACTIVE,
+// so unlike the epoch it must be CRC-checked.
 inline constexpr uint32_t kPayloadCrcMessageBits =
-    kPayloadUsefulBits + kPayloadDriveAdvisoryBits;  // 28 (knob-OFF span)
+    kPayloadUsefulBits + kPayloadDriveAdvisoryBits;  // 28 (span without rung_cmd)
 inline constexpr uint32_t kPayloadCrcMessageBitsCmd =
-    kPayloadCrcMessageBits + kPayloadRungCmdBits;    // 30 (ULTRA_RX_RATE_CMD span)
+    kPayloadCrcMessageBits + kPayloadRungCmdBits;    // 30 (production span)
 
-// Drive-advisory wire values (software-ALC, 2026-07-02).
+// Drive-advisory wire values (software-ALC).
 inline constexpr uint8_t kDriveAdvisoryHold = 0;
 inline constexpr uint8_t kDriveAdvisoryUp = 1;    // receiver chain-noise-limited: raise drive
 inline constexpr uint8_t kDriveAdvisoryDown = 2;  // receiver sees clip signature: drop drive
 inline constexpr uint8_t kDriveAdvisoryReserved = 3;  // treat as hold
 
-// Rung-command wire values (MODE_SWITCH_PIGGYBACK Phase 2, ULTRA_RX_RATE_CMD,
-// 2026-07-03). Demote-only BY DESIGN — no UP command (climbs stay sender-side
-// where the quality EMA lives; a receiver UP would double-drive the loop).
-inline constexpr uint8_t kRungCmdNone = 0;      // no command (back-compat zero)
+// Rung-command wire values. On an ACK the 2 bits are the low part of the absolute
+// rung word (see the layout above); the relative DownOne/DownHard values are no
+// longer emitted or consumed.
+inline constexpr uint8_t kRungCmdNone = 0;      // no command
 inline constexpr uint8_t kRungCmdDownOne = 1;   // one rung more robust
 inline constexpr uint8_t kRungCmdDownHard = 2;  // crater: sender's escape target
-inline constexpr uint8_t kRungCmdReserved = 3;  // WAITING-REBASE voice (2026-07-04,
-// BUG-UNANCHORED-SILENCE-ESCAPE, design §5.3): the unanchored receiver's only
+inline constexpr uint8_t kRungCmdReserved = 3;  // WAITING-REBASE voice on a NACK
+// (BUG-UNANCHORED-SILENCE-ESCAPE): the unanchored receiver's only
 // utterance during the move-epoch interregnum ack-silence — "alive, forward link
 // works, the era-base frame keeps dying: resend it". NOT an ack: the sender
 // consumes it whole in Connection::onToneBurstAck (no SACK parse, no rate-
 // controller feed; zero-progress collapse evidence reset + standalone base
-// resend via SelectiveRepeatARQ::expireBaseSlotTimerForRebase). Same
-// ULTRA_RX_RATE_CMD lockstep as the demote commands; a knob-OFF build never
-// emits it and never reaches the consume branch.
+// resend via SelectiveRepeatARQ::expireBaseSlotTimerForRebase).
 
 // (15,11) Hamming: 11 info bits -> 15 coded bits per block.
-// ceil(44 / 11) = 4 blocks. The 2026-07-03 Phase-2 rung_cmd bits consumed the
-// LAST two pad bits: the payload now fills the 4-block info capacity EXACTLY
-// (44/44 — zero pad remains). Block count is DERIVED from kPayloadBits so a
+// ceil(44 / 11) = 4 blocks: the payload fills the 4-block info capacity EXACTLY
+// (44/44 — no pad remains). Block count is DERIVED from kPayloadBits so a
 // future payload widen can never silently truncate the top bits — but the next
 // single bit added grows the burst to 5 blocks = 75 coded bits = 38 symbols,
-// i.e. it CHANGES the ACK airtime for every knob state (wire-breaking AND
-// airtime-breaking). The free-bit budget is spent; a future field must earn a
-// symbol-count change. (History: the 2026-07-02 8->16 mask widen grew 3 -> 4
-// blocks; move_epoch (40..41) and rung_cmd (42..43) both rode the block-4 pad,
-// keeping the symbol count — and ACK airtime — unchanged at 34.)
+// i.e. it CHANGES the ACK airtime (wire-breaking AND airtime-breaking). The
+// free-bit budget is spent; a future field must earn a symbol-count change.
 inline constexpr uint32_t kHammingInfoBitsPerBlock = 11;
 inline constexpr uint32_t kHammingCodedBitsPerBlock = 15;
 inline constexpr uint32_t kHammingNumBlocks =
@@ -431,7 +391,7 @@ inline constexpr uint32_t kPayloadSymbols =
 // ============================================================================
 //
 // On-air layout:  [COSTAS (4 sym)] [PAYLOAD (30 sym)]
-// Total symbols:  34  (27 before the 2026-07-02 8->16 frame_mask widen)
+// Total symbols:  34
 // Baseline airtime (25 ms/sym): 850 ms
 // High-SNR airtime (12 ms/sym): 408 ms
 // Low-SNR airtime (50 ms/sym):  1700 ms

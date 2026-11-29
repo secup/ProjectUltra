@@ -25,9 +25,9 @@ constexpr size_t CARRIER_LDPC_MAX_CODEWORDS = 8;
 constexpr uint64_t ALL_ON_CARRIER_MASK = UINT64_MAX;
 
 bool isSupportedChirpModulation(Modulation mod) {
-    // Coherent-only OFDM (thread A 2026-05-31): differential modulations
-    // (DBPSK/DQPSK/D8PSK) are no longer accepted on the OFDM_CHIRP path — they
-    // live in MC-DPSK. Rejecting them here makes is_differential provably false
+    // Coherent-only OFDM: differential modulations (DBPSK/DQPSK/D8PSK) are not
+    // accepted on the OFDM_CHIRP path — they live in MC-DPSK. Rejecting them here
+    // makes is_differential provably false
     // for every OFDM demod/channel-est path; a differential config falls back to
     // coherent QPSK (see the constructors and configure()).
     return mod == Modulation::QPSK ||
@@ -144,7 +144,7 @@ OFDMChirpWaveform::OFDMChirpWaveform() {
     // Default OFDM_CHIRP configuration
     config_.fft_size = 512;
     config_.num_carriers = 30;
-    config_.modulation = Modulation::QPSK;  // Coherent-only OFDM (thread A 2026-05-31); differential lives in MC-DPSK
+    config_.modulation = Modulation::QPSK;  // Coherent-only OFDM; differential lives in MC-DPSK
     config_.code_rate = CodeRate::R1_2;
     configurePilotsForCodeRate(config_.code_rate);
     initComponents();
@@ -153,9 +153,8 @@ OFDMChirpWaveform::OFDMChirpWaveform() {
 OFDMChirpWaveform::OFDMChirpWaveform(const ModemConfig& config)
     : config_(config)
 {
-    // Coherent-only OFDM (thread A 2026-05-31): default any unsupported modulation to
-    // coherent QPSK (was DQPSK). Differential lives in MC-DPSK; OFDM_NARROW (the last
-    // OFDM-DQPSK user) is disabled and returns later as coherent.
+    // Coherent-only OFDM: default any unsupported modulation to coherent QPSK.
+    // Differential modulation lives in MC-DPSK.
     if (!isSupportedChirpModulation(config_.modulation)) {
         config_.modulation = Modulation::QPSK;
     }
@@ -166,9 +165,8 @@ OFDMChirpWaveform::OFDMChirpWaveform(const ModemConfig& config)
 OFDMChirpWaveform::OFDMChirpWaveform(const ModemConfig& config, protocol::WaveformMode mode)
     : mode_(mode), config_(config)
 {
-    // Coherent-only OFDM (thread A 2026-05-31): default any unsupported modulation to
-    // coherent QPSK (was DQPSK). Differential lives in MC-DPSK; OFDM_NARROW (the last
-    // OFDM-DQPSK user) is disabled and returns later as coherent.
+    // Coherent-only OFDM: default any unsupported modulation to coherent QPSK.
+    // Differential modulation lives in MC-DPSK.
     if (!isSupportedChirpModulation(config_.modulation)) {
         config_.modulation = Modulation::QPSK;
     }
@@ -246,7 +244,7 @@ WaveformCapabilities OFDMChirpWaveform::getCapabilities() const {
     caps.supports_cfo_correction = true;    // Via dual chirp
     caps.supports_doppler_correction = true; // Pilot + DD tracking
     caps.requires_pilots = config_.use_pilots;
-    caps.supports_differential = false;     // Coherent-only OFDM (thread A); differential lives in MC-DPSK
+    caps.supports_differential = false;     // Coherent-only OFDM; differential lives in MC-DPSK
     caps.min_snr_db = 10.0f;                // Lower than Schmidl-Cox
     caps.max_snr_db = 20.0f;                // Above this, prefer a higher-order modulation
     caps.max_throughput_bps = getThroughput(CodeRate::R2_3);
@@ -361,10 +359,10 @@ Samples OFDMChirpWaveform::generateSettlingSymbols(size_t count) {
     // 4 bits): deterministic on every platform. The modulator resets its pilot pattern per call,
     // so this cannot shift the pattern phase of the frame that follows.
     //
-    // NO OUTLIER PEAKS (INV-FRAME-WHITEN-001, 2026-11-10). A peak-normalized transmitter scales
+    // NO OUTLIER PEAKS (INV-FRAME-WHITEN-001). A peak-normalized transmitter scales
     // the whole burst to its loudest sample, and the fill leads every chirp-less burst: one fixed
     // fill symbol peaking 13.1 dB over the RMS (the data's own maximum over a 5-6 s burst is
-    // 12.3-13.3 dB) held such bursts up to 0.7 dB down. The fill carries no information, so a
+    // 12.3-13.3 dB) would hold such bursts up to 0.7 dB down. The fill carries no information, so a
     // symbol whose sample peak exceeds a typical data symbol's is simply redrawn; the bound is the
     // median single-symbol peak of random 59-carrier OFDM (~10 dB over RMS), so about half the
     // draws pass and the expected cost is two modulations per fill symbol.
@@ -717,8 +715,8 @@ StructTemplate buildStructTemplate(const ModemConfig& g, const std::vector<int>&
 }
 }  // namespace
 
-// PREAMBLE-LESS STRUCTURE ACQUISITION (ULTRA_BURST_ACQ=structure; Stage 2 of the 2026-11-08
-// speed plan). Finds a connected-mode light frame — in particular the burst
+// PREAMBLE-LESS STRUCTURE ACQUISITION (ULTRA_BURST_ACQ=structure, on under ULTRA_FAST).
+// Finds a connected-mode light frame — in particular the burst
 // descriptor that opens every group — WITHOUT a chirp. Called only for the connected
 // GROUP-START search (StreamingDecoder::searchForSync, where the dual-chirp search runs in
 // chirp mode); in-group frames keep detectDataSync's warm light-LTS lock.
@@ -1153,21 +1151,21 @@ bool OFDMChirpWaveform::detectDataSync(SampleSpan samples, SyncResult& result,
     // make false peaks further on. Two identical symbols make the Schmidl-Cox metric a peak
     // about one symbol wide around the frame start with a FLAT top (WaveformLoopback reads
     // ~0.95-0.96 from tens of samples before the start to tens after), so the first point that
-    // clears 0.95 can fall on either side of the start. The scan used to stop there and report
-    // it: whole burst groups were locked ~33 samples early (every member is sliced at stride
-    // from this lock) and lost ~6 dB of EVM (BUG-LTS-EARLY-EXIT). It now scans one more symbol
-    // past that crossing, so the peak is wholly inside [crossing - symbol, crossing + symbol].
+    // clears 0.95 can fall on either side of the start. Stopping there locks whole burst groups
+    // ~33 samples early (every member is sliced at stride from this lock) and costs ~6 dB of EVM
+    // (BUG-LTS-EARLY-EXIT), so the scan continues one more symbol past that crossing, so the peak
+    // is wholly inside [crossing - symbol, crossing + symbol].
     //
     // TIMING inside that peak comes from the matched filter against the known LTS: sharp
     // (main lobe ~ fs / occupied bandwidth ~ 17 samples) and maximal at the start. Payload
     // projects onto it at ~0.05; its only other structure is a side peak of ~0.5-0.6 one symbol
     // either side, where one LTS symbol still matches half the template. Its maximum over the
     // whole peak region is therefore the start, and must be taken over the region on BOTH sides
-    // of the crossing: searching only after it locked the side peak, one symbol late, whenever
+    // of the crossing: searching only after it locks the side peak, one symbol late, whenever
     // the crossing came after the start. When it clearly sees the LTS (kMatchedTimingFloor, ten
     // times the payload projection) it places the lock. The same holds for a detection that
     // never reaches the first-peak level (12-15 dB): the flat top's maximum is a noise draw
-    // there too (WaveformLoopback: 51 samples off at 12 dB; GUI gate: a first group -38), so
+    // there too (WaveformLoopback: 51 samples off at 12 dB), so
     // the region is then centred on that maximum.
     constexpr float kFirstPeakConfidence = 0.95f;
     constexpr float kMatchedTimingFloor = 0.5f;
@@ -1428,12 +1426,10 @@ bool OFDMChirpWaveform::process(SampleSpan samples) {
         // NOT LDPC z-codewords. TX computes Ncw = encoded_bytes / 81 (line 393),
         // so a z=81 (1944-bit) codeword is THREE 648-bit air blocks. RX MUST count
         // the same way or the de-interleave length + permutation diverge from TX:
-        // z=81 2-CW frame is 3888 air bits = Ncw 6 (NOT 2). The old `/ codeword_bits`
-        // (=1944) gave Ncw 2 → applyCarrierLdpcInverse built out(1296) and dropped
-        // 2/3 of the LLRs with the wrong permutation → z=81 differential data was
-        // silently mangled (coherent QPSK took a different eligibility path and was
-        // unaffected, which is why only differential failed). For z=27 this is
-        // identical to the old value (soft_bits / 648).
+        // z=81 2-CW frame is 3888 air bits = Ncw 6 (NOT 2). Dividing by codeword_bits
+        // (=1944) would give Ncw 2 → applyCarrierLdpcInverse builds out(1296) and drops
+        // 2/3 of the LLRs with the wrong permutation. For z=27 the two agree
+        // (soft_bits / 648).
         const size_t codeword_count = soft_bits_.size() / LDPC_CODEWORD_BITS;
         const bool eligible = carrierLdpcPlumbingEligible() &&
             !soft_bits_.empty() &&
@@ -1726,12 +1722,12 @@ int OFDMChirpWaveform::getMinSamplesForControlFrame() const {
 }
 
 int OFDMChirpWaveform::getMinSamplesForCWCount(int num_cw) const {
-    // BUG-BURST-STALE-GEOMETRY (2026-07-28): the closed form moved to
+    // BUG-BURST-STALE-GEOMETRY: the closed form lives in
     // ofdm_link_adaptation::minSamplesForCWCountExplicit so the decoder can size a
     // frame for a geometry it has NOT configured yet (a missed burst descriptor
-    // cannot apply mod/rate inline — see §14.36 SIGSEGV). Delegating here (rather
-    // than copying the arithmetic) makes the live-object path and the pure query
-    // provably ONE implementation; they cannot drift.
+    // cannot apply mod/rate inline). Delegating here (rather than copying the
+    // arithmetic) makes the live-object path and the pure query ONE implementation;
+    // they cannot drift.
     // Every data codeword is short LDPC (Z=27, n=648).
     return ofdm_link_adaptation::minSamplesForCWCountExplicit(
         num_cw,

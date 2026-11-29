@@ -132,18 +132,16 @@ void ChannelBusyDetector::observeRmsLocked(float rms,
         : static_cast<float>(rms_window_sum_ / static_cast<double>(rms_window_.size()));
     const float threshold = quietThresholdLocked();
 
-    // AGC-SETTLE HOLDOFF (F129, scoped by the CI catch): after burst-level audio,
-    // the rig RX chain's AGC recovery produces SUB-AMBIENT dips (measured
-    // 0.008-0.026 vs true band noise ~0.030). The one-way admission gate loves
-    // exactly those samples, the median collapses below the real floor, and
-    // post-burst ambient then reads "busy" forever (both F129 ACK drops, 2x
-    // ~19 s RTO stalls). Noise cannot fade — SUB-FLOOR readings after strong
-    // audio are artifacts: suspend their admission for 2.5 s.
-    // SCOPE (testRelearnsRisenNoiseFloorAfterLowSeed, caught by CI Debug — the
-    // original form gated ALL admission during the holdoff): steady RISEN noise
-    // at >4x a stale low floor re-arms the holdoff on every sample, which would
-    // starve the floor window forever and defeat the sustained-elevation relearn
-    // — re-latching the exact IONOS false-busy lockup that test guards. The
+    // AGC-SETTLE HOLDOFF: after burst-level audio, a radio RX chain's AGC recovery
+    // produces SUB-AMBIENT dips (measured 0.008-0.026 vs true band noise ~0.030).
+    // The one-way admission gate favours exactly those samples, the median
+    // collapses below the real floor, and post-burst ambient then reads "busy"
+    // forever (ACK drops, ~19 s RTO stalls). Noise cannot fade — SUB-FLOOR
+    // readings after strong audio are artifacts: suspend their admission for 2.5 s.
+    // SCOPE (testRelearnsRisenNoiseFloorAfterLowSeed): gating ALL admission during
+    // the holdoff would let steady RISEN noise at >4x a stale low floor re-arm the
+    // holdoff on every sample, starving the floor window forever and defeating the
+    // sustained-elevation relearn — the false-busy lockup that test guards. The
     // AGC-artifact class is only samples BELOW the cached floor; at-or-above-
     // floor samples must always stay admissible so the relearn can re-seed a
     // genuinely risen band.

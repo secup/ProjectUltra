@@ -26,7 +26,7 @@
 namespace ultra {
 
 // A 16-FSK frame's reading over a DBPSK frame's on the same channel, on the production TX path (GUI gate,
-// `--tx-model hardware`, 2026-11-22): the DBPSK CONNECT (8-carrier sum, h = 6 control clip) reads 5.3-5.8 dB
+// `--tx-model hardware`): the DBPSK CONNECT (8-carrier sum, h = 6 control clip) reads 5.3-5.8 dB
 // below the channel at 0 and 20 dB (the gate's level log: its payload 5.45 dB under the noise reference),
 // 16-FSK (constant envelope at the peak) 0.4-0.7 dB above it at -12..-8 dB. Its readings are reported less
 // this, so every MC-DPSK threshold calibrated on DPSK readings holds. (tools/lowsnr_floor, which peak-
@@ -48,7 +48,7 @@ struct MultiCarrierDPSKConfig {
     // Modulation
     int bits_per_symbol = 2;        // 2 = DQPSK, 1 = DBPSK
 
-    // M-ary FSK data symbols (2026-11-22, low-SNR): > 0 sends each data symbol as ONE of
+    // M-ary FSK data symbols (low-SNR): > 0 sends each data symbol as ONE of
     // mfsk_tones tones evenly spaced over [freq_low, freq_high], continuous phase, at the chirp's
     // amplitude - a constant envelope, so a peak-limited transmitter puts its full PEP into the
     // payload (an 8-carrier DPSK symbol averages 6-9 dB below its peak). Detection is
@@ -623,7 +623,7 @@ public:
     //       over +-kWin symbols and the neighbouring tones (a fade moves in time and frequency),
     //       with one frame-wide observation as a prior so a sparse window stays sane. Frame-wide
     //       a^2 = E[sum of tone energies] - M s2, unbiased at any SNR (the maximal tone is often a
-    //       noise peak at low SNR). Measured (tools/mfsk_proto, 2026-11-22): 16-FSK R1/2 decodes
+    //       noise peak at low SNR). Measured (tools/mfsk_proto): 16-FSK R1/2 decodes
     //       20/20 at the GUI gate's -10 dB AWGN on a peak-limited TX.
     std::vector<float> demodulateMfskSoft(SampleSpan data) {
         const int M = config_.mfsk_tones;
@@ -731,8 +731,8 @@ public:
         // channel's. Temporal: the excess variance of E over the frame (confident symbols only, so a
         // wrong tone decision is not read as a fade), as an amplitude CV ~ power CV / 2. Frequency:
         // the per-tone mean powers' spread beyond their estimation variance. At low SNR the raw
-        // amplitude spread is all noise: uncorrected, AWGN read 0.55-0.8 (a fading class) at -4..-10 dB
-        // (GUI 2026-11-22), which moved the connect pick to its fading threshold.
+        // amplitude spread is all noise: uncorrected, AWGN reads 0.55-0.8 (a fading class) at -4..-10 dB,
+        // which moves the connect pick to its fading threshold.
         {
             std::vector<double> tone_sum(m_sz, 0.0);
             std::vector<int> tone_n(m_sz, 0);
@@ -1099,7 +1099,7 @@ public:
         scale = std::min(scale, 20.0f);                        // Cap: prevents overconfident LLRs
 
 
-        // NO-HARM GUARANTEE (2026-11-08). The gates above are heuristics: a tracker that
+        // NO-HARM GUARANTEE. The gates above are heuristics: a tracker that
         // cycle-slips (per-symbol common-phase change beyond the M-th-power unwrap's +-pi/M
         // range, e.g. 5 Hz-peak jitter at 3 Hz) rotates every later symbol by 2 pi/M, which no
         // decision-directed metric can see — the slipped frame looks clean. Only the LDPC can
@@ -1189,14 +1189,14 @@ public:
 
         // Compute temporal fading index from symbol-to-symbol magnitude variance
         // Uses E[x^2] - E[x]^2 formula per carrier, then averages CV across carriers
-        // Noise-corrected (2026-11-22). Per carrier the symbol power P = |a + n|^2, n ~ CN(0, s2): without
+        // Noise-corrected. Per carrier the symbol power P = |a + n|^2, n ~ CN(0, s2): without
         // fading P has mean a^2 + s2 and variance 2 a^2 s2 + s2^2; only the variance beyond that is the
         // channel's, read as an amplitude CV (power CV / 2) as for 16-FSK. s2 from adjacent symbols:
         // x_k - x_{k-1} e^{j dphi_k} (the decided differential step) is n_k - n_{k-1} e^{j dphi_k} plus
         // the fade between two symbols (negligible at HF Doppler), |.|^2 exponential with mean 2 s2;
-        // its median / (2 ln 2) ignores the odd wrong decision. The raw amplitude CV read AWGN as
+        // its median / (2 ln 2) ignores the odd wrong decision. The raw amplitude CV reads AWGN as
         // fading: 0.33 at 0 dB, 0.23 at 4, 0.17 at 8 (tools/lowsnr_floor --connect), over the 0.15
-        // AWGN bound below ~10 dB, so a clean link took the fading class's OFDM entry floor.
+        // AWGN bound below ~10 dB, so a clean link would take the fading class's OFDM entry floor.
         if (valid_symbols >= 8) {
             const int bps = config_.bits_per_symbol;
             const double step = 2.0 * M_PI / static_cast<double>(1 << bps);
@@ -1259,11 +1259,10 @@ public:
     // PHYSICAL SNR of a burst continuation frame: the same payload-referenced power ratio as the
     // training span's (handoff §2 option (a): the data section carries the training's power, every
     // carrier at unit amplitude), over this frame's own data span against the burst-time noise
-    // reference. A continuation has no training span; until 2026-11-12 it kept the first frame's
-    // latch, so every frame of a burst re-published one ~85 ms snapshot: the follow pick counted one
-    // fade state three times ("physical 4.7 dB x3" on a 20 dB channel, GUI step-up seed 43) and the
-    // decoder's distribution ring held triplicates. Per-frame semantics: a frame that cannot measure
-    // publishes nothing.
+    // reference. A continuation has no training span; keeping the first frame's latch would
+    // re-publish one ~85 ms snapshot for every frame of a burst, so the follow pick would count one
+    // fade state several times and the decoder's distribution ring would hold duplicates.
+    // Per-frame semantics: a frame that cannot measure publishes nothing.
     void updateDataSpanPhysicalSNR(SampleSpan data) {
         last_physical_snr_valid_ = false;
         last_physical_snr_db_ = 0.0f;
@@ -1291,7 +1290,7 @@ public:
             // (the fading selection's physical cap, the follow's OFDM judgment): it is published on
             // the DPSK scale, as its reading is (BUG-MFSK-PHYSICAL-SNR-SCALE: published raw, a
             // 16-FSK-F burst at a fade crest capped the selection ~6 dB high and commanded OFDM at
-            // ITU Good -2..-5 dB, GUI 2026-11-23). The presence gate above stays on the raw power.
+            // ITU Good -2..-5 dB). The presence gate above stays on the raw power.
             const float scale_db = config_.isMfsk() ? kMfskOverDbpskReadingDb : 0.0f;
             last_physical_snr_db_ =
                 static_cast<float>(10.0 * std::log10((rx_power - p_n) / p_n)) - scale_db;
@@ -1391,12 +1390,9 @@ private:
         }
 
         // CFO is removed INSIDE the per-carrier correlator (demodulateOneSymbol), exactly, with a
-        // phase continuous from this frame origin through every burst continuation (2026-11-08).
-        // Replaced a 127-tap Hilbert pre-shift whose 63-sample group delay was never compensated
-        // (every symbol window slid 63 samples), whose image sat at -22 dB on the 500 Hz carrier,
-        // and which ZEROED cfo_hz_ — so data-only burst continuations were demodulated with no
-        // CFO correction at all (measured: +7.3 Hz dial offset, AWGN@12, every 8-CW continuation
-        // lost; training SNR read 6.4 dB on a 12.1 dB link). The 0 Hz simulator never ran it.
+        // phase continuous from this frame origin through every burst continuation, so data-only
+        // burst continuations keep the CFO correction. (A pre-shift filter instead costs its
+        // group delay on every symbol window and an image on the low carriers.)
         corr_cfo_hz_ = cfo_hz_;
         corr_origin_ = sample_buffer_.data();
         corr_origin_phase_ = cfo_initial_phase_;
@@ -1461,7 +1457,7 @@ private:
             // burst): the payload-referenced physical SNR (handoff §2 option (a)) is its data span's.
             // On the training it read ~6 dB low and failed the 3 dB presence gate at a 7 dB channel,
             // so a 16-FSK-F fallback frame carried no physical evidence for the up-crossing
-            // (DualListenEngine, 2026-11-23).
+            // (DualListenEngine).
             updateDataSpanPhysicalSNR(data_span);
         }
 
@@ -1482,7 +1478,7 @@ private:
     void updateTrainingSNREstimate(SampleSpan training) {
         last_snr_valid_ = false;
         last_snr_db_ = 0.0f;
-        // Per-frame semantics (external review 2026-07-10, finding 4): the
+        // Per-frame semantics: the
         // physical latch is valid ONLY for the frame that measured it — an
         // abstaining later frame (signal-presence gate refused) must not
         // republish the previous frame's value into the distribution ring
@@ -1525,7 +1521,7 @@ private:
         // phase continuous from the frame origin; the samples still carry it. The model must put
         // it back, or a 7 Hz offset (1 rad per 1024-sample symbol) leaves the fit with the right
         // power and almost none of the right phase: the residual is then ~2x the signal, a -2.4 dB
-        // ceiling at any SNR (BUG-MCDPSK-TRAINING-SNR-CFO, since the 2026-11-08 correlator CFO).
+        // ceiling at any SNR (BUG-MCDPSK-TRAINING-SNR-CFO).
         const bool remove_cfo = corr_cfo_hz_ != 0.0f && corr_origin_ != nullptr;
         const double cfo_step = 2.0 * M_PI * static_cast<double>(corr_cfo_hz_) /
                                 static_cast<double>(config_.sample_rate);
@@ -1578,13 +1574,13 @@ private:
         // training span, N = the burst-time noise reference the decoder set
         // from THIS frame's inter-chirp gap. Signal-presence gate ≥3 dB above
         // the reference: a noise-only PING "training" span must never latch
-        // (rig F228: a latched noise span poisoned the readout all session).
+        // (a latched noise span poisons the readout for the whole session).
         // Definition: PAYLOAD-REFERENCED channel SNR (handoff §2 option (a)):
         // the training/data-section signal power over in-band noise — the SNR
         // the payload actually experiences. Measured at sim awgn@10: reads
         // 9.2-9.6 (−0.4..−0.8 vs dial; the residual is the noise-ref's known
-        // −0.66 dB, filed). NOTE: the +1.72 dB dial-equivalent constant from
-        // the 07-07 audit OVERSHOOTS on the live CONNECT profile (measured
+        // −0.66 dB, filed). NOTE: a +1.72 dB dial-equivalent constant
+        // OVERSHOOTS on the live CONNECT profile (measured
         // +1.0..+1.3 at truth) — it was derived for a different geometry. A
         // dial-equivalent display needs the per-profile derivation test
         // (generate PING + training at equal drive, measure both in-band
@@ -1972,11 +1968,11 @@ inline MultiCarrierDPSKConfig level12_ultra() {
 //
 // The carriers must be ORTHOGONAL over one symbol: a rectangular symbol of T = sps/fs seconds
 // leaks a carrier spaced df into its neighbour's correlator by sinc(df*T), zero only when df is
-// a whole multiple of the symbol rate 1/T. Until 2026-11-10 this preset put 4 carriers 133.3 Hz
-// apart (1300-1700 Hz) at 93.75 baud (df*T = 1.42): each carrier took -10 dB of its neighbours,
-// so even a noiseless frame read ~8 dB, the clock/jitter trackers took that leakage for a 6.9 Hz
-// dial offset and 31 deg of jitter, and no narrowband CONNECT ever decoded
-// (BUG-NARROW-MCDPSK-CONNECT). Now: the handshake's 21.3 ms symbol (1024 samples, 46.875 baud,
+// a whole multiple of the symbol rate 1/T. A non-orthogonal spacing (e.g. 133.3 Hz at 93.75 baud,
+// df*T = 1.42) gives each carrier -10 dB of its neighbours: even a noiseless frame reads ~8 dB,
+// the clock/jitter trackers take that leakage for a dial offset and jitter, and no narrowband
+// CONNECT decodes (BUG-NARROW-MCDPSK-CONNECT). This preset uses the handshake's 21.3 ms symbol
+// (1024 samples, 46.875 baud,
 // the same multipath/Doppler tolerance as the wideband connect waveform) and a spacing of 3 symbol
 // rates (140.625 Hz) centred on 1500 Hz: 1289.1 / 1429.7 / 1570.3 / 1710.9 Hz, main lobes
 // 1242-1758 Hz, 375 bps raw. Three symbol rates rather than one keeps the neighbours' leakage

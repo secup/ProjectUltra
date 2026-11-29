@@ -328,9 +328,9 @@ void TNCSession::onModemDisconnected() {
 
 // The session is over for the host: drop what it queued, report the empty queue, and say
 // DISCONNECTED once. Used when the modem reports the link down and when the host ends it itself
-// (ABORT, DISCONNECT during call setup): those used to move the state to READY first, so the
-// modem's later link-down found nothing to report and the host never got DISCONNECTED, with its
-// last BUFFER level stuck non-zero (BUG-TNC-ABORT-NO-DISCONNECTED).
+// (ABORT, DISCONNECT during call setup). Moving the state to READY first would leave the modem's
+// later link-down nothing to report: the host would never get DISCONNECTED and its last BUFFER
+// level would stay non-zero (BUG-TNC-ABORT-NO-DISCONNECTED).
 void TNCSession::endSessionForHost() {
     pending_inbound_ = false;
     if (listen_enabled_ && isReadyAfterDisconnect(mycall_)) {
@@ -851,8 +851,8 @@ void TNCSession::cmdConnect(std::string_view args) {
 }
 
 void TNCSession::cmdDisconnect() {
-    // DISCONNECT during the call setup cancels it (it used to get WRONG and the session then
-    // completed anyway, GitHub #38). The bridge reports DISCONNECTED when the link is down.
+    // DISCONNECT during the call setup cancels it (rather than WRONG with the session then
+    // completing anyway, GitHub #38). The bridge reports DISCONNECTED when the link is down.
     if (state_ == State::CONNECTING) {
         modem_.abort();
         emitOK();

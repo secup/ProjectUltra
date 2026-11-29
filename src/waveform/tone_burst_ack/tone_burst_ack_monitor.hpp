@@ -85,40 +85,39 @@ public:
         // Coarse sweep step inside the detector for each cadence-triggered
         // pass. 8 samples is the default; smaller = finer + slower.
         uint32_t sweep_step_samples = 8;
-        // TAIL-WINDOW sweep (2026-07-04, Pi5 ARM regression fix): when true, each
-        // detection pass sweeps only the newest needed+cadence+spp window instead
-        // of the whole buffer — per-pass CPU stops scaling with buffer capacity
-        // (the 100 ms-rung capacity growth pushed the Pi5 ~19 s behind live and
-        // the sender went ACK-deaf). Default OFF = legacy whole-buffer semantics
-        // (always-on polling tests pin them); the PRODUCTION armed path enables it.
+        // TAIL-WINDOW sweep: when true, each detection pass sweeps only the newest
+        // needed+cadence+spp window instead of the whole buffer, so per-pass CPU
+        // does not scale with buffer capacity (a whole-buffer sweep at the long
+        // rungs' capacity put an ARM host ~19 s behind live and the sender went
+        // ACK-deaf). Default OFF = whole-buffer sweep (always-on polling tests
+        // pin it); the PRODUCTION armed path enables it.
         bool tail_window_sweep = false;
         // Maximum samples the internal sliding buffer holds. Needs to be at
         // least kTotalSymbols × max_symbol_ms × kSampleRate / 1000 + slack.
-        // For 100 ms max symbol: 34 × 100 × 48 = 163,200 (34 symbols since the
-        // 2026-07-02 frame_mask 8->16 widen; was 27). Default = 180,000
-        // (~3.75 s) still accommodates 100 ms + guard.
+        // For 100 ms max symbol: 34 × 100 × 48 = 163,200. Default = 180,000
+        // (~3.75 s) accommodates 100 ms + guard.
         size_t buffer_capacity_samples = 180000;
         // Suppress duplicate detections within this many samples of the
         // previous successful decode. Prevents re-firing on the same burst
         // when the next cadence tick lands inside it.
         size_t suppress_window_samples = static_cast<size_t>(kSampleRate) * 1000u / 1000u;  // 1 s
 
-        // GAPLESS armed sweep (BUG-POSTTX-ACK-MISS, 2026-07-05). The tail-window
+        // GAPLESS armed sweep (BUG-POSTTX-ACK-MISS). The tail-window
         // sweep's invariant ("a pass only needs bursts whose TAIL arrived since
         // the previous pass") breaks when ONE feedAudio() append exceeds a
         // bin's tail window (~25k samples / 520 ms for the 12 ms bin): all the
         // cadence passes triggered inside that call scan the SAME end-anchored
-        // window, so a tone deeper in the chunk is never scanned — the rig's
-        // post-TX capture-resume backlog produced exactly this (F76/F77: the
-        // first ACK after our own key-down arrives strong, is captured, and is
-        // missed; ~19 s RTO each). When true (production always sets it), each
+        // window, so a tone deeper in the chunk is never scanned — a post-TX
+        // capture-resume backlog does exactly this (the first ACK after our own
+        // key-down arrives strong, is captured, and is missed; ~19 s RTO each).
+        // When true (production always sets it), each
         // armed pass extends the bin's window
         // to also cover everything since the scan high-water mark plus one
         // full burst of context — gapless by induction (hw jumps to the buffer
         // end each pass; a tone straddling the end is re-covered on the next
         // pass because its start sits above hw − needed). Steady-state cost ≈
         // 2×needed per small bin (the 100 ms bin already sweeps ~the full
-        // buffer today); a backlog chunk pays a one-off proportional sweep,
+        // buffer); a backlog chunk pays a one-off proportional sweep,
         // bounded by buffer_capacity_samples.
         bool gapless_armed_sweep = false;
     };
@@ -249,19 +248,19 @@ private:
     // detection is gated by cfg_.armed_only (false = original always-on;
     // true = idle until armed again).
     bool armed_ = false;
-    // 2026-07-04: one-shot latch for the capacity-skip WARN (runDetectionPass) —
+    // One-shot latch for the capacity-skip WARN (runDetectionPass) —
     // the mismatch is structural per config, so once per monitor lifetime suffices.
     bool capacity_skip_warned_ = false;
     uint64_t arm_deadline_stream_offset_ = 0;
 
-    // BUG-POSTTX-ACK-MISS diagnostics + gapless-sweep state (2026-07-05).
+    // BUG-POSTTX-ACK-MISS diagnostics + gapless-sweep state.
     // scan_high_water_stream_: stream offset the armed sweep has fully covered
     // (with per-bin burst context) — the gapless anchor. Reset on arm().
     uint64_t scan_high_water_stream_ = 0;
     // Per-armed-window forensic counters: the largest single feedAudio chunk
     // (the tail-hole trigger) and the number of detection passes run. Logged
     // by the window-expiry INFO line so an undetected window is diagnosable
-    // from a standard rig log.
+    // from a standard log.
     size_t max_feed_chunk_while_armed_ = 0;
     uint64_t passes_while_armed_ = 0;
     uint64_t armed_at_stream_ = 0;

@@ -98,8 +98,8 @@ struct ChannelConfig {
 
 float modemReferenceNoiseStddev(float snr_db);
 
-// The FIR that DEFINES the in-band noise reference. Exposed 2026-07-29 (Phase 0)
-// so the noise convention is testable rather than asserted: kModemInBandNoise-
+// The FIR that DEFINES the in-band noise reference. Exposed so the noise
+// convention is testable rather than asserted: kModemInBandNoise-
 // PowerFraction is the fraction of broadband white-noise power this filter
 // retains, and kModemBroadbandToInBandSnrOffsetDb is 10*log10 of its reciprocal.
 //
@@ -235,7 +235,7 @@ private:
 // time-varying gain: the Hilbert filter (255-tap Blackman) only estimates the envelope and its
 // limited low-frequency accuracy never reaches the signal path. Below PEP with drive_db <= 0 the
 // output is the input delayed by kDelaySamples. Chunk-invariant.
-// The receiving radio's IF filter (2026-11-10): a linear-phase FIR bandpass applied to the
+// The receiving radio's IF filter: a linear-phase FIR bandpass applied to the
 // OUTPUT of the inner chain (after fading and noise), as a crystal or DSP filter sits ahead of
 // the soundcard. Windowed sinc (Blackman, kTaps taps: -6 dB at the band edges, ~130 Hz
 // transition, more than 70 dB stopband), group delay (kTaps - 1) / 2 samples, chunk-invariant.
@@ -425,7 +425,7 @@ public:
     void process(std::span<const float> input, std::vector<float>& output);
     std::vector<float> process(std::span<const float> input);
 
-    // 2026-07-29 Phase 0 (EFFECTIVE_SINR handoff §9): expose simulator truth
+    // Diagnostic (EFFECTIVE_SINR handoff §9): expose simulator truth
     // H[k,t]. The tap structure in processWithComplexFading is exactly
     //     out(n) = x_a(n)*g1*a1(n) + x_a(n-D)*g2*a2(n)
     // so the instantaneous frequency response at the CURRENT tap state is
@@ -527,7 +527,7 @@ public:
 
     const WattersonChannel::Config& config() const;
 
-    // 2026-07-29 Phase 0 diag: reach the tap state so truth H[k,t] can be read.
+    // Diagnostic: reach the tap state so truth H[k,t] can be read.
     const WattersonChannel& channelForDiagnostics() const { return channel_; }
 
 private:

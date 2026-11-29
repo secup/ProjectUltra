@@ -537,9 +537,9 @@ void TNCServer::onTimerTick(uint32_t elapsed_ms) {
 
 void TNCServer::evictCmdClient() {
     // The host that owned the radio session is gone (closed, or replaced by a new connection):
-    // abort the session, drop its queued audio and unkey. Only a fresh TNCSession used to be made,
-    // so the connect retries ran on underneath it and the next host's CONNECT was refused with
-    // "state=CONNECTING" until a restart (GitHub #38).
+    // abort the session, drop its queued audio and unkey. Making only a fresh TNCSession would
+    // leave the connect retries running underneath it, and the next host's CONNECT would be
+    // refused with "state=CONNECTING" until a restart (GitHub #38).
     if (!isInvalidSocket(cmd_client_fd_)) {
         modem_.abort();
     }

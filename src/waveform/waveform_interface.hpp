@@ -268,7 +268,7 @@ public:
     virtual float getLastOFDMBroadbandSNREstimate() const { return 0.0f; }
 
     // Radio-agnostic decision-directed EVM SNR (dB) from the equalized data
-    // constellation's own error vector. Parallel/logged Stage 1; non-OFDM = false.
+    // constellation's own error vector (feeds the EVM rate selector); non-OFDM = false.
     virtual bool hasEvmSnrEstimate() const { return false; }
     virtual float getEvmSnrDbEstimate() const { return 0.0f; }
     // Consume one finalized physical-frame observation.  Non-OFDM waveforms

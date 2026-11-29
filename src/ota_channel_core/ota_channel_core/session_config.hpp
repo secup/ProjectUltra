@@ -45,9 +45,8 @@ struct SessionConfig {
     // (the TX lead-in silence), up ptt_tail_ms after its last (the TX tail), then tr_recovery_ms
     // more of deafness (T/R relay + receiver recovery; rigs 5-30 ms, IC-7300 ~15, FT-891 ~20).
     // Defaults = ModemEngine's TX guards (kDefaultTxLeadInMs / kDefaultTxTailMs). The medium still
-    // carries every signal; only the keyed station's receive is blanked. false = the full-duplex
-    // stations the GUI simulator had from 2026-05-30 (client-side radio model retired) to
-    // 2026-11-11.
+    // carries every signal; only the keyed station's receive is blanked. false = full-duplex
+    // stations (a keyed station still hears its peer; no real radio does), for A/B only.
     bool half_duplex_radios = true;
     float ptt_lead_ms = 150.0f;
     float ptt_tail_ms = 50.0f;

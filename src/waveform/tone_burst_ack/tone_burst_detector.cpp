@@ -97,11 +97,11 @@ float costasStatistic(const Cd* X, int bands) {
 }
 
 // NOISE-ONLY EXPECTATION of the Costas statistic, measured at the Costas tones of THIS window
-// (BUG-RX-ABSOLUTE-LEVEL, 2026-11-10). The candidate floor used to be 5 % of the ideal peak at the
-// TRANSMIT amplitude, i.e. an assumption that the receiver hears its peer at the peer's TX level:
-// true in the simulator, arbitrary on a radio (AF gain, USB audio level, sound-card gain). With the
-// receivers 30 dB quieter every ACK fell under it; and at low SNR it sat at the noise mean, admitting
-// noise candidates to a 12-bit CRC. The level-free test compares a candidate with what NOISE gives
+// (BUG-RX-ABSOLUTE-LEVEL). A floor at a fraction of the ideal peak at the TRANSMIT amplitude would
+// assume the receiver hears its peer at the peer's TX level: true in a simulator, arbitrary on a
+// radio (AF gain, USB audio level, sound-card gain). 30 dB quieter, every ACK falls under it; at
+// low SNR it sits at the noise mean, admitting noise candidates to a 12-bit CRC. The level-free
+// test compares a candidate with what NOISE gives
 // at the same tones over the same window:
 //   - per subband, the DFT power of the four tones over consecutive symbol-length windows of the
 //     whole search span, pooled (four times the samples of one tone: a steadier estimate, which
@@ -394,19 +394,18 @@ DetectAndDecodeResult ToneBurstDetector::detectAndDecode(SampleSpan samples,
             }
         }
     }
-    // Which timing candidates are worth a CRC check. NOT "3x the window average" (the rule
-    // until 2026-11-08): when the ACK fills most of the window — the monitor's 12 ms tail
+    // Which timing candidates are worth a CRC check. NOT "3x the window average": when the
+    // ACK fills most of the window — the monitor's 12 ms tail
     // window is only 27 % longer than the burst — the average is the ACK's own energy, 3x it
     // exceeds every alignment but the global maximum, and a payload that contains the Costas
     // sequence (27 four-symbol windows x 1/256: ~10 % of payloads) lost the ACK whenever its
     // alias outscored the preamble (BUG-TONE-ACK-CLEAN-MISS: group 42 carries 0 1 3 2 at
-    // symbols 5-8; decoded 5 symbols late, CRC fail, every pass). Candidates are now tried
-    // strongest first while above the caller's absolute floor, bounded by the distinct-
-    // candidate budget below; on noise the monitor's floor (5 % of the ideal peak, noise sits
-    // near 1 %) admits none, so the CRC/false-alarm exposure per pass does not grow.
-    // Since 2026-11-10 that floor is relative to the noise measured at these tones in this window
-    // (kCostasNoiseRatioFloor x its expectation; see costasNoiseStatistic): level-free, and on
-    // noise it admits none. A caller's absolute floor still applies on top (tests, tools).
+    // symbols 5-8). Candidates are tried strongest first while above the floor, bounded by the
+    // distinct-candidate budget below. The floor is relative to the noise measured at these
+    // tones in this window (kCostasNoiseRatioFloor x its expectation; see
+    // costasNoiseStatistic): level-free, and on noise it admits none, so the CRC/false-alarm
+    // exposure per pass does not grow. A caller's absolute floor still applies on top (tests,
+    // tools).
     const float candidate_threshold = std::max(min_candidate_peak, 1e-6f);
     for (const Candidate& cand : candidates) {
         const double nz = noise_by_hyp[static_cast<size_t>(cand.hyp)];

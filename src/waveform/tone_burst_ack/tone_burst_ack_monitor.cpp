@@ -51,10 +51,10 @@ void ToneBurstAckMonitor::arm(size_t window_samples) {
     const bool was_armed = armed_;
     armed_ = true;
     arm_deadline_stream_offset_ = new_deadline;
-    // BUG-POSTTX-ACK-MISS forensics (2026-07-05): reset the per-window counters +
-    // the gapless anchor (nothing before arm-time can be our ACK — same argument
-    // as the last_detect_pos skip-forward below). INFO (was DEBUG) so a standard
-    // rig log shows every armed window — an undetected ACK is then diagnosable
+    // BUG-POSTTX-ACK-MISS forensics: reset the per-window counters + the gapless
+    // anchor (nothing before arm-time can be our ACK — same argument as the
+    // last_detect_pos skip-forward below). Logged at INFO so a standard log shows
+    // every armed window — an undetected ACK is then diagnosable
     // from the log alone (armed? expired? max chunk?).
     scan_high_water_stream_ = total_samples_fed_;
     max_feed_chunk_while_armed_ = 0;
@@ -180,10 +180,9 @@ void ToneBurstAckMonitor::runDetectionPass() {
         const uint32_t spp = (kSampleRate * symbol_ms) / 1000u;
         const size_t needed = static_cast<size_t>(kTotalSymbols) * spp;
         if (buffer_.size() < needed) {
-            // 2026-07-04 (R3/4 ACK-miss forensics): this skip was SILENT while the
-            // production buffer could never hold the 100 ms rung — every slow-bin
-            // ACK was structurally undecodable and left no sender-side trace.
-            // WARN once per pass-capacity mismatch (capacity, not fill level:
+            // A buffer too small for a rung makes every ACK at that rung
+            // structurally undecodable with no sender-side trace, so this skip
+            // must not be silent. WARN once per pass-capacity mismatch (capacity, not fill level:
             // buffer_ at capacity still < needed means the rung can NEVER decode).
             if (buffer_.size() >= cfg_.buffer_capacity_samples &&
                 !capacity_skip_warned_) {
@@ -196,15 +195,13 @@ void ToneBurstAckMonitor::runDetectionPass() {
             }
             continue;
         }
-        // TAIL-WINDOW sweep (2026-07-04, rig F2 regression): sweeping the WHOLE
-        // buffer per duration per pass scales the per-pass CPU with buffer size —
-        // the forensic-arc capacity growth (120 k -> 172.8 k, needed so the 100 ms
-        // rung is decodable AT ALL) pushed the Pi5's ARM decode thread ~19 s behind
-        // live and the sender went ACK-deaf (1/4 detected). A pass only ever needs
+        // TAIL-WINDOW sweep: sweeping the WHOLE buffer per duration per pass scales
+        // the per-pass CPU with buffer size — at the capacity the long rungs need,
+        // an ARM decode thread fell ~19 s behind live and the sender went ACK-deaf.
+        // A pass only ever needs
         // to find a burst whose TAIL arrived since the previous pass: one full
         // burst length + one cadence interval + one symbol of alignment guard,
-        // anchored at the buffer's newest end. This is also strictly cheaper than
-        // the pre-arc code (which swept 120 k even for the 19.6 k fast rung).
+        // anchored at the buffer's newest end.
         const size_t cadence_guard = armed_ ? cfg_.detect_interval_samples_armed
                                             : cfg_.detect_interval_samples;
         size_t window = cfg_.tail_window_sweep
@@ -303,9 +300,8 @@ void ToneBurstAckMonitor::runDetectionPass() {
 
         // CAUSALITY (BUG-TONE-ACK-BEFORE-ARM): an ACK answers the burst that armed this window, so
         // it cannot start before the arm. The scan window reaches back into audio buffered before
-        // it (the detector needs a whole burst span), and noise there passed CRC, the floor and the
-        // predicate: a 30-byte message was retired as delivered and never resent (TNC cancel, ITU
-        // Good 8 dB seed 304: "ACK" at stream 72136, armed at 85440; the host was told BUFFER 0).
+        // it (the detector needs a whole burst span), and noise there can pass CRC, the floor and
+        // the predicate: a message is then retired as delivered and never resent.
         // The floor's false-alarm budget assumes only post-arm audio is ever accepted.
         if (cfg_.armed_only && detected_stream_offset < armed_at_stream_) {
             ++suppressed_attempts_;
@@ -327,12 +323,11 @@ void ToneBurstAckMonitor::runDetectionPass() {
                 ++suppressed_attempts_;
                 return;
             }
-            // STREAM-MONOTONICITY guard (BUG-TONEACK-FABRICATION, F116 2026-07-05):
-            // detections must move FORWARD in stream time. A detection at/behind the
-            // previous one is a re-scan of already-consumed audio — the F116 phantom
-            // was the peer's old 12 ms ACK re-decoded 60k samples later at the 50 ms
-            // rung (duration aliasing) after the under-consume bug below left it in
-            // the buffer. Real consecutive acks always advance the stream.
+            // STREAM-MONOTONICITY guard (BUG-TONEACK-FABRICATION): detections must
+            // move FORWARD in stream time. A detection at/behind the previous one is
+            // a re-scan of already-consumed audio (e.g. the peer's old 12 ms ACK
+            // re-decoded later at the 50 ms rung by duration aliasing). Real
+            // consecutive acks always advance the stream.
             if (detected_stream_offset <= last_detection_stream_offset_) {
                 ++suppressed_attempts_;
                 LOG_MODEM(WARN,
@@ -372,7 +367,7 @@ void ToneBurstAckMonitor::runDetectionPass() {
         // ~50 ms of trailing samples as guard.
         // r.detected_offset_samples is WINDOW-relative (the detector saw
         // buffer_ + tail_base) — the consume point must add tail_base back
-        // (F116: omitting it under-consumed whenever tail_base > 0, leaving the
+        // (omitting it under-consumes whenever tail_base > 0, leaving the
         // decoded burst re-scannable at OTHER symbol_ms rungs on later ticks —
         // the duration-aliased phantom-ack surface).
         const size_t consume_until = tail_base + r.detected_offset_samples + needed;

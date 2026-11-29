@@ -58,8 +58,8 @@ private:
     bool chat_enabled_ = false;
     bool cwid_enabled_ = false;
     bool pending_inbound_ = false;
-    // The host's standing LISTEN ON (until LISTEN OFF). A session that ends returns to listening:
-    // it used to return to READY, so the second call the modem accepted never reached the host
+    // The host's standing LISTEN ON (until LISTEN OFF). A session that ends returns to listening,
+    // not READY, so a second call the modem accepts still reaches the host
     // (BUG-TNC-LISTEN-LOST-AFTER-SESSION).
     bool listen_enabled_ = false;
     uint32_t iamalive_timer_ms_ = 0;

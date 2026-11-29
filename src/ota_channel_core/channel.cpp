@@ -171,11 +171,11 @@ void SimulatedChannel::rebuildModels() {
         auto cfg = configForWatterson(path_config.type, path_config.snr_db,
                                       path_config.sample_rate);
         cfg.cfo_hz = 0.0f;
-        // 2026-05-29 diag (ULTRA_CHANNEL_DOPPLER_HZ): override the fading Doppler,
+        // Diagnostic (ULTRA_CHANNEL_DOPPLER_HZ): override the fading Doppler,
         // e.g. 0 for a STATIC-multipath test that freezes the fading drift so a
         // frozen channel estimate is exactly perfect — isolates temporal H-tracking
         // (estimation) from post-equalization. Default: keep the model's Doppler.
-        // 2026-07-29 diag (ULTRA_CHANNEL_DELAY_MS): override the multipath delay
+        // Diagnostic (ULTRA_CHANNEL_DELAY_MS): override the multipath delay
         // spread. Setting it to 0 collapses the model to a SINGLE tap, so the true
         // channel is FLAT across frequency. That turns an estimate-vs-truth
         // comparison into a machinery check with no notch, no frequency

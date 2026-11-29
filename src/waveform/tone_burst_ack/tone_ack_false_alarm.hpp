@@ -1,11 +1,11 @@
 #pragma once
-// Tone-ACK candidate floor from a false-ACK budget (2026-11-22).
+// Tone-ACK candidate floor from a false-ACK budget.
 //
 // A false ACK retires frames the receiver never got. Noise reaches the sender's ARQ only through
 // three gates in series: the detector's candidate floor F (Costas statistic over its noise-only
 // expectation), the CRC-12, and the protocol predicate (Connection::isToneBurstAckCandidatePlausible:
 // type ACK, group_seq inside [base-1, base-1+span], frame_mask only over frames still sent). The
-// floor was one number, 2.2, sized for the worst sender state. The predicate's selectivity depends
+// widest-span floor, 2.2, is sized for the worst sender state. The predicate's selectivity depends
 // on the span in flight by orders of magnitude, so the floor follows it: the lowest F whose
 // accepted-false-ACK rate stays inside the budget.
 //
@@ -22,7 +22,7 @@
 // The move-epoch echo is not counted (it is off unless enabled), nor the 2.2 cap's own margin.
 //
 // Budget: 1e-5 accepted false ACKs per armed hour (one per ~11 years of continuous armed
-// listening). It returns 2.36 for a full 16-frame window, i.e. the old 2.2 floor (the cap) is
+// listening). It returns 2.36 for a full 16-frame window, i.e. the 2.2 widest-span floor (the cap) is
 // this rule at the widest span; 8 in flight 1.90, 5 1.72, 3 1.60, 1-2 1.5.
 // Outside the measured conditions the floor stays at kCostasNoiseRatioFloor: a wider carrier
 // search (the +-50 Hz acquisition case: more hypotheses, higher noise maxima) or the narrowband
@@ -56,7 +56,7 @@ inline double toneAckPredicatePassProbability(size_t span) {
     const double seq_cells = std::ldexp(1.0, kToneAckGroupSeqBits);
     // group_seq is 6 bits: its delta from base-1 is at most 63, so no span reaches further. Also
     // bounds the loop: Connection publishes SIZE_MAX before its first arm, and an unbounded loop
-    // here ran forever on gcc/MSVC (clang deleted it as side-effect free; CI 2026-11-22 hung).
+    // here runs forever on gcc/MSVC (clang deletes it as side-effect free, hiding the hang).
     span = std::min<size_t>(span, (size_t{1} << kToneAckGroupSeqBits) - 1);
     double mask_sum = 0.0;
     for (size_t d = 0; d <= span; ++d) {

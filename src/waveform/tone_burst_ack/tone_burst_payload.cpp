@@ -14,9 +14,8 @@ namespace tone_burst_ack {
 namespace {
 
 // Extract `bits` bits starting at position `offset` (LSB-first) from `value`.
-// 64-bit since the 2026-07-02 frame_mask widen grew the packed payload to
-// 40 bits (kPayloadBits) — a uint32_t container would silently drop the CRC
-// top bits and the drive advisory.
+// 64-bit: the packed payload is 44 bits (kPayloadBits) — a uint32_t container
+// would silently drop the CRC top bits and everything above them.
 inline uint64_t getBits(uint64_t value, uint32_t offset, uint32_t bits) {
     const uint64_t mask = (bits >= 64) ? ~0ull : ((1ull << bits) - 1ull);
     return (value >> offset) & mask;
@@ -38,7 +37,7 @@ inline uint64_t putBits(uint64_t value, uint32_t offset, uint32_t bits, uint64_t
 
 bool ToneBurstAckPayload::clampToWireWidths() {
     const uint8_t group_seq_max = (1u << kPayloadGroupSeqBits) - 1u;
-    // frame_mask is 16 wire bits (2026-07-02) — the max must be computed in a
+    // frame_mask is 16 wire bits — the max must be computed in a
     // 16-bit-capable type (a uint8_t here would truncate to 0xFF and clamp
     // away the widened high byte).
     const uint16_t frame_mask_max =
@@ -70,8 +69,8 @@ bool ToneBurstAckPayload::clampToWireWidths() {
 namespace {
 
 // Assemble the CRC message: 26 useful bits (0..25) + the 2 drive-advisory
-// bits appended as message bits 26..27; with cover_rung_cmd (ULTRA_RX_RATE_CMD
-// lockstep span) the 2 rung_cmd bits are further appended as message bits
+// bits appended as message bits 26..27; with cover_rung_cmd (the production
+// span) the 2 rung_cmd bits are further appended as message bits
 // 28..29. The advisory/command ride ABOVE the CRC field on the wire (bits
 // 38..39 / 42..43), so the message is built explicitly rather than masked.
 // Fits a uint32_t (max span kPayloadCrcMessageBitsCmd = 30), matching
@@ -96,8 +95,8 @@ inline uint32_t crcMessageBits(bool cover_rung_cmd) {
 
 }  // namespace
 
-// The production codec: the receiver's absolute rung command (RX-AUTHORITY, permanent since
-// 2026-11-25) reinterprets [rate_hint|rung_cmd] as one 5-bit word, so all five bits sit inside the
+// The production codec: the receiver's absolute rung command (RX-AUTHORITY)
+// reinterprets [rate_hint|rung_cmd] as one 5-bit word, so all five bits sit inside the
 // CRC span (a corrupted command = a wrong-rate burst).
 bool rungCmdCrcSpanEnabled() { return true; }
 
@@ -117,12 +116,12 @@ uint64_t packPayload(const ToneBurstAckPayload& p, bool cover_rung_cmd) {
                   static_cast<uint64_t>(sanitized.type));
     raw = putBits(raw, kBitOffsetDriveAdvisory, kPayloadDriveAdvisoryBits,
                   sanitized.drive_advisory);
-    // move_epoch (2026-07-03) rides the former zero-pad bits 40..41 and is NOT
-    // part of the CRC message (crcMessage() above) — knob-OFF byte-identity.
+    // move_epoch (bits 40..41) is NOT part of the CRC message (crcMessage()
+    // above): Hamming-only protection fails safe at the sender.
     raw = putBits(raw, kBitOffsetMoveEpoch, kPayloadMoveEpochBits,
                   sanitized.move_epoch);
-    // rung_cmd (2026-07-03 Phase 2) rides the last former zero-pad bits 42..43;
-    // CRC-covered only under the widened span (cover_rung_cmd).
+    // rung_cmd (bits 42..43) is CRC-covered only under the widened span
+    // (cover_rung_cmd).
     raw = putBits(raw, kBitOffsetRungCmd, kPayloadRungCmdBits,
                   sanitized.rung_cmd);
 
@@ -280,8 +279,7 @@ uint16_t hammingDecode15_11(uint16_t coded_bits, int& corrected_errors) {
 namespace {
 
 // Split a kHammingInfoBitsTotal-bit (zero-padded above kPayloadBits) info
-// stream into kHammingNumBlocks blocks of 11 bits each (4 blocks / 44 bits
-// since the 2026-07-02 40-bit payload; was 3 / 33).
+// stream into kHammingNumBlocks blocks of 11 bits each (4 blocks / 44 bits).
 std::array<uint16_t, kHammingNumBlocks> splitToHammingBlocks(uint64_t info) {
     std::array<uint16_t, kHammingNumBlocks> blocks{};
     for (uint32_t b = 0; b < kHammingNumBlocks; ++b) {
@@ -332,8 +330,7 @@ uint64_t dibitsToCodedBits(const std::vector<uint8_t>& dibits) {
 std::vector<uint8_t> encodePayloadDibits(const ToneBurstAckPayload& p,
                                          bool cover_rung_cmd) {
     // 44-bit raw payload — exactly the 4-block Hamming info capacity
-    // (kHammingInfoBitsTotal == kPayloadBits since the 2026-07-03 Phase-2
-    // rung_cmd bits consumed the last pad; zero pad remains).
+    // (kHammingInfoBitsTotal == kPayloadBits; no pad remains).
     const uint64_t info = packPayload(p, cover_rung_cmd);
 
     auto blocks = splitToHammingBlocks(info);
@@ -374,8 +371,7 @@ std::optional<ToneBurstAckPayload> decodePayloadDibits(
     }
 
     const uint64_t info = mergeFromHammingBlocks(info_blocks);
-    // Mask to the 44 payload bits (== the 4-block info capacity exactly since
-    // rung_cmd took the last former pad bits 42..43, 2026-07-03 Phase 2).
+    // Mask to the 44 payload bits (== the 4-block info capacity exactly).
     const uint64_t raw = info & ((1ull << kPayloadBits) - 1ull);
 
     if (!verifyPayloadCRC(raw, cover_rung_cmd)) {

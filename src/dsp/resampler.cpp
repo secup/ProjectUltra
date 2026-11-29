@@ -8,10 +8,8 @@
 namespace ultra {
 
 // Arbitrary-ratio resampler: windowed-sinc interpolation at the fractional input position of
-// every output sample (2026-11-10). The previous zero-stuffing polyphase designed its 64-tap
-// anti-alias filter for max(in, out) but ran it at in x up (12 -> 48 kHz happened to match;
-// 44.1 -> 48 kHz ran it at 7 MHz and destroyed the audio), and its cost grew with the ratio's
-// numerator. Here the cost is fixed per output sample at any ratio.
+// every output sample. The cost is fixed per output sample at any ratio (a zero-stuffing
+// polyphase grows with the ratio's numerator: 44.1 -> 48 kHz runs at 7 MHz).
 //
 // y(t) = sum_n x[n] h(t - n),  t in input samples,
 // h(u) = 2 fc sinc(2 fc u) w(u / half),  fc = 0.46 x min(1, out/in) cycles per input sample,

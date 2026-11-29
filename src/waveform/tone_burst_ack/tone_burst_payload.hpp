@@ -29,30 +29,21 @@ struct ToneBurstAckPayload {
     // per-connection voice-event identity used only to dedup cached RF copies.
     uint8_t group_seq = 0;
 
-    // frame_mask: 16 bits (widened 6->8 2026-06-17, 8->16 2026-07-02 for the wide
-    // coherent ARQ window — WIRE-BREAKING, both stations must run the same build),
-    // one per frame in the group.
+    // frame_mask: 16 bits (covers the wide coherent ARQ window), one per frame in
+    // the group.
     //   bit i = 1 -> frame i delivered OK
     //   bit i = 0 -> frame i FAILED (sender should resend just this frame)
     // For a NACK, mask is the "still missing" mask (sender resends each 0 bit).
     uint16_t frame_mask = 0;
 
-    // rate_hint: 3-bit RateController feedback (§14.43).
-    // SEMANTICS (comment corrected 2026-07-03 — the old text here was a stale
-    // rate-index table, never what the code shipped): this is NOT a rate encoding.
-    // The ACK emitter quantizes the group's decode-headroom QUALITY q∈[0,1] to 3
-    // bits (round(q*7), the SACK-emit lambda in Connection's ctor) and the data
-    // sender de-quantizes it (hint/7.0) in onToneBurstAck as the quality feed for
-    // its EMA RateController. Phase 2 of docs/MODE_SWITCH_PIGGYBACK_DESIGN_
-    // 2026_07_03.md (ULTRA_RX_RATE_CMD, IMPLEMENTED 2026-07-03) keeps this field's
-    // quality semantics and adds the separate 2-bit rung_cmd field (bits 42-43,
-    // below) for the receiver's demote command.
+    // rate_hint: 3 bits. On an ACK, [rate_hint(3)|rung_cmd(2)] is the receiver
+    // authority's absolute 5-bit rung word (Connection's SACK-emit lambda packs it,
+    // onToneBurstAck reads it back); rate_hint holds the word's low 3 bits.
     uint8_t rate_hint = 0;
 
     AckType type = AckType::Ack;
 
-    // drive_advisory: 2-bit software-ALC TX-drive feedback (2026-07-02, formerly
-    // the reserved bits [30..31]): 0=hold, 1=up (+0.5 dB), 2=down (-2 dB fast),
+    // drive_advisory: 2-bit software-ALC TX-drive feedback: 0=hold, 1=up (+0.5 dB), 2=down (-2 dB fast),
     // 3=reserved (treat as hold). The receiver sets it from its per-burst RX level
     // verdict (LOW = chain-noise-limited for 2 consecutive bursts -> up; CLIPPED
     // crest-factor signature -> down immediately). CRC-covered on the wire.
@@ -62,18 +53,14 @@ struct ToneBurstAckPayload {
     // structural fix): the receiver's
     // last-adopted epoch for the data direction being acked. The sender IGNORES
     // an ACK whose epoch != its current TX epoch (stale era — formed against a
-    // pre-abort seq grid). Rides the former Hamming zero-pad bits 40..41. NOT CRC-covered (see
+    // pre-abort seq grid). Bits 40..41. NOT CRC-covered (see
     // tone_burst_constants.hpp kBitOffsetMoveEpoch rationale); Hamming-protected.
     uint8_t move_epoch = 0;
 
-    // rung_cmd: 2-bit receiver rung command (2026-07-03, MODE_SWITCH_PIGGYBACK
-    // Phase 2, knob ULTRA_RX_RATE_CMD default-OFF): kRungCmdNone / kRungCmdDownOne /
-    // kRungCmdDownHard / kRungCmdReserved. Demote-only by design (no UP — climbs
-    // stay with the sender's EMA). Rides the LAST former Hamming zero-pad bits
-    // 42..43, so a knob-OFF build (always 0) is byte-identical on air. CRC-covered
-    // ONLY when the knob is ON (message widens 28 -> 30 bits — a corrupted command
-    // fires a wrong demote, i.e. fails ACTIVE, so unlike move_epoch it must be
-    // integrity-checked; the widened span is part of the knob's lockstep semantics).
+    // rung_cmd: 2 bits (42..43). On an ACK, the high 2 bits of the absolute rung
+    // word (see rate_hint); on a NACK, kRungCmdReserved is the WAITING-REBASE voice.
+    // CRC-covered (30-bit message span) — a corrupted command fails ACTIVE (a
+    // wrong-rate burst), so unlike move_epoch it must be integrity-checked.
     uint8_t rung_cmd = 0;
 
     // Sanitize fields to their bit-widths. Returns true if all fields are
@@ -87,27 +74,20 @@ struct ToneBurstAckPayload {
 //
 // Layout (LSB first within each field, fields in ascending bit-order):
 //   bits  0..5   group_seq
-//   bits  6..21  frame_mask  (16 bits; widened 6->8 2026-06-17, 8->16 2026-07-02)
+//   bits  6..21  frame_mask  (16 bits)
 //   bits 22..24  rate_hint
 //   bit  25      type (0=ACK, 1=NACK)
 //   bits 26..37  crc12
-//   bits 38..39  drive_advisory (software-ALC; formerly reserved, 2026-07-02)
-//   bits 40..41  move_epoch (ARQ move-epoch echo; formerly zero-pad, 2026-07-03,
-//                NOT CRC-covered — knob-OFF byte-identity, see constants header)
-//   bits 42..43  rung_cmd (receiver rung command; formerly the last zero-pad,
-//                2026-07-03 Phase 2; CRC-covered ONLY when ULTRA_RX_RATE_CMD is ON)
+//   bits 38..39  drive_advisory (software-ALC)
+//   bits 40..41  move_epoch (ARQ move-epoch echo; NOT CRC-covered, see constants header)
+//   bits 42..43  rung_cmd (receiver rung command; CRC-covered under the production span)
 //
 // The CRC is computed over a 28-bit message: the 26 "useful" bits (bits 0..25)
 // with the 2 drive-advisory bits appended above them, using CRC-12-CCITT
-// (poly 0x80F, init 0xFFF); with ULTRA_RX_RATE_CMD ON the message is 30 bits
+// (poly 0x80F, init 0xFFF); under the production span the message is 30 bits
 // (rung_cmd appended as message bits 28..29 — kPayloadCrcMessageBitsCmd).
-// WIRE-BREAKING vs pre-2026-07-02 builds: (a) the
-// advisory joined the CRC coverage; (b) the frame_mask widen 8->16 shifted
-// every field above it and grew the payload 32->40 bits (now carried in a
-// uint64_t). The 2026-07-03 move_epoch bits occupy the former zero-pad; the
-// 2026-07-03 Phase-2 rung_cmd bits are byte-identical while ULTRA_RX_RATE_CMD
-// is OFF and DOUBLY lockstep when ON (live bits + widened CRC span). All
-// offsets/widths come from tone_burst_constants.hpp (kBitOffset*/
+// The 44-bit payload is carried in a uint64_t. All offsets/widths come from
+// tone_burst_constants.hpp (kBitOffset*/
 // kPayload*Bits) — this comment is descriptive; the code reads the constants.
 //
 // STATELESSNESS: the CRC span is a PARAMETER of every pack/verify/codec entry
@@ -120,10 +100,9 @@ struct ToneBurstAckPayload {
 // air. CRC-12 still catches all 1-3 bit bursts and >99.9% of random errors
 // for our 26-bit message — overkill for ACK semantics.
 
-// Process-wide CRC-span binding for the parameter-less overloads below:
-// true when either default-on receiver command path is enabled (read once on
-// first use). The pure predicate is exposed so all four feature states can be
-// tested without depending on the process-wide environment latch.
+// CRC-span binding for the parameter-less overloads below: rungCmdCrcSpanEnabled()
+// is always true (the receiver's absolute rung command is permanent). The pure
+// predicate is kept for tests of the span logic.
 inline constexpr bool rungCmdCrcSpanRequired(bool rx_rate_cmd_enabled,
                                              bool rx_authority_enabled) {
     return rx_rate_cmd_enabled || rx_authority_enabled;
@@ -132,7 +111,7 @@ bool rungCmdCrcSpanEnabled();
 
 // Pack the kPayloadBits (44) raw payload bits (excluding Hamming) into a
 // uint64_t (LSB-first). cover_rung_cmd selects the CRC message span
-// (28 vs 30 bits); the parameter-less overload binds it from the env knob.
+// (28 vs 30 bits); the parameter-less overload uses the production span (30).
 uint64_t packPayload(const ToneBurstAckPayload& p, bool cover_rung_cmd);
 uint64_t packPayload(const ToneBurstAckPayload& p);
 
@@ -190,7 +169,7 @@ uint16_t hammingDecode15_11(uint16_t coded_bits, int& corrected_errors);
 // 0..3) representing 4-FSK tone indices for the PAYLOAD portion of the
 // burst. Length = kPayloadSymbols. Does NOT include the Costas prefix
 // (the encoder prepends that). The explicit-span overload exists for tests;
-// production uses the env-bound one.
+// production uses the parameter-less one (production span).
 std::vector<uint8_t> encodePayloadDibits(const ToneBurstAckPayload& p,
                                          bool cover_rung_cmd);
 std::vector<uint8_t> encodePayloadDibits(const ToneBurstAckPayload& p);

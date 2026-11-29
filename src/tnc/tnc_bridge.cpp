@@ -757,9 +757,9 @@ void TNCBridge::onAudioQueueState(bool active, uint32_t elapsed_ms) {
 // BWxxx picks the occupied bandwidth, not a waveform. 500 Hz has one waveform family
 // (OFDM_NARROW). A wideband session stays AUTO, as the GUI's default does: the responder picks
 // MC-DPSK or OFDM_CHIRP from the measured SNR and the waveform follow moves it as the channel
-// changes. Until 2026-11-14 BW2300/BW2750 (and the TNC's startup BW2300) forced OFDM_CHIRP, so a
-// TNC session below the OFDM floor connected in OFDM and moved almost nothing until the follow
-// crossed it to MC-DPSK (AWGN 0 dB: 155 s at 6 B/s; BUG-TNC-BW-FORCES-OFDM).
+// changes. Forcing OFDM_CHIRP for BW2300/BW2750 would connect a TNC session below the OFDM floor
+// in OFDM, where it moves almost nothing until the follow crosses it to MC-DPSK
+// (BUG-TNC-BW-FORCES-OFDM).
 protocol::WaveformMode TNCBridge::waveformForBandwidth(int hz) {
     if (hz == 500) {
         return protocol::WaveformMode::OFDM_NARROW;

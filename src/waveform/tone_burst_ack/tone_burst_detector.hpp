@@ -6,18 +6,18 @@
 //   2. Per-symbol Goertzel at the 4 tone frequencies; pick the strongest.
 //   3. Dibits -> coded bits -> Hamming(15,11) decode -> CRC check -> payload.
 //
-// Timing search cost (2026-11-08): the coarse Costas sweep evaluates window DFTs at every
-// sweep offset; recomputing a Goertzel per offset cost O(offsets x N) and, with the
-// frequency-diversity subband doubling the tone count, took ~35 % of a desktop core per armed
-// pass. The sweep now builds GRID PREFIX SUMS of the mixed signal per probed frequency (Goertzel
+// Timing search cost: the coarse Costas sweep evaluates window DFTs at every sweep offset;
+// recomputing a Goertzel per offset costs O(offsets x N) and, with the frequency-diversity
+// subband doubling the tone count, took ~35 % of a desktop core per armed pass. The sweep
+// therefore builds GRID PREFIX SUMS of the mixed signal per probed frequency (Goertzel
 // recursion in double + one complex extraction per grid point) so every window DFT is a
 // difference of two prefix values: O(window) per frequency. The fine sweep slides the four
 // Costas-window DFTs one sample at a time. Magnitudes equal the per-window Goertzel to rounding.
 //
-// Carrier offset (2026-11-08): an SSB dial offset shifts every tone by the same delta. With
-// no compensation a 7.3 Hz offset cost the 100 ms rung > 6 dB and 20 Hz cost the 25 ms rung
+// Carrier offset: an SSB dial offset shifts every tone by the same delta. With no
+// compensation a 7.3 Hz offset costs the 100 ms rung > 6 dB and 20 Hz costs the 25 ms rung
 // > 4 dB (measure_ack_staircase, AWGN): the Goertzel main lobe is only 2/T wide. The
-// detector now probes every tone at f + delta for a set of offset hypotheses around a PRIOR
+// detector therefore probes every tone at f + delta for a set of offset hypotheses around a PRIOR
 // (setFrequencyPrior), spaced 1/(2T) (half a bin: worst-case scalloping sinc^2(1/4) =
 // -0.91 dB) and spanning the prior's stated uncertainty.
 
@@ -96,7 +96,7 @@ using ToneBurstAckAcceptancePredicate =
 // search); a preamble faded deep at 0 to -5 dB can score under any noise-safe floor (its payload
 // may still decode), the price of not handing noise to a 12-bit CRC. The H0 bound is pinned by
 // ToneBurstAckRoundTrip (noise-only windows never reach the floor).
-// Since 2026-11-22 this is the WIDEST-span floor: a connected monitor lowers it as the protocol
+// This is the WIDEST-span floor: a connected monitor lowers it as the protocol
 // predicate gets more selective (fewer frames in flight), inside a false-ACK budget
 // (toneAckNoiseRatioFloorFor, tone_ack_false_alarm.hpp).
 inline constexpr float kCostasNoiseRatioFloor = 2.2f;
@@ -121,7 +121,7 @@ public:
     // its uncertainty. detectAndDecode searches prior + j * step, step =
     // frequencyHypothesisStepHz(symbol_ms), |j| <= frequencyHypothesesPerSide(halfwidth,
     // symbol_ms); halfwidth 0 = a single hypothesis at the prior. decodeAligned demaps at the
-    // prior. Default 0 / 0 = the legacy fixed-frequency detector.
+    // prior. Default 0 / 0 = fixed-frequency detection (no offset search).
     void setFrequencyPrior(float offset_hz, float halfwidth_hz) {
         freq_prior_hz_ = offset_hz;
         freq_halfwidth_hz_ = (halfwidth_hz > 0.0f) ? halfwidth_hz : 0.0f;

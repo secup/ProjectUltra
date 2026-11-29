@@ -71,9 +71,9 @@ WaveformPtr WaveformFactory::createNarrowbandMCDPSK() {
 }
 
 WaveformPtr WaveformFactory::createNarrowbandMCDPSK(const MultiCarrierDPSKConfig& session) {
-    // Until 2026-11-10 the modem built narrowband waveforms from the preset alone (DQPSK) while
-    // the handshake rides DBPSK (streaming_control_profile::profileForMCDPSK): the receiver
-    // demodulated every narrowband CONNECT with the wrong constellation (BUG-NARROW-MCDPSK-CONNECT).
+    // Take the session's constellation, not the preset's (DQPSK): the handshake rides DBPSK
+    // (streaming_control_profile::profileForMCDPSK), and a preset-only waveform demodulates
+    // every narrowband CONNECT with the wrong constellation (BUG-NARROW-MCDPSK-CONNECT).
     MultiCarrierDPSKConfig cfg = mc_dpsk_presets::narrowband();
     cfg.bits_per_symbol = session.bits_per_symbol;
     cfg.track_clock_offset = session.track_clock_offset;
