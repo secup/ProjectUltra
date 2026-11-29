@@ -687,35 +687,6 @@ void test_makeKey_lifting_variant_separates_llr_history() {
     pass("lifting geometry partitions HARQ LLR history");
 }
 
-void test_provisional_header_identity_guard() {
-    SoftCombineBuffer::Key expected;
-    expected.sender_hash = 0x010203;
-    expected.dst_hash = 0x0D0E0F;
-    expected.seq = 77;
-    expected.cw_count = 4;
-    expected.physical_burst_end = 0;
-
-    CHECK(SoftCombineBuffer::provisionalHeaderIdentityMatchesKey(
-              expected, 0x010203, 0x0D0E0F, 77, 4, false),
-          "exact decoded header identity must match its provisional key");
-    CHECK(!SoftCombineBuffer::provisionalHeaderIdentityMatchesKey(
-               expected, 0x010204, 0x0D0E0F, 77, 4, false),
-          "same seq from another sender must be rejected");
-    CHECK(!SoftCombineBuffer::provisionalHeaderIdentityMatchesKey(
-               expected, 0x010203, 0x0A0B0C, 77, 4, false),
-          "same sender and seq for another destination must be rejected");
-    CHECK(!SoftCombineBuffer::provisionalHeaderIdentityMatchesKey(
-               expected, 0x010203, 0x0D0E0F, 78, 4, false),
-          "wrong seq must be rejected");
-    CHECK(!SoftCombineBuffer::provisionalHeaderIdentityMatchesKey(
-               expected, 0x010203, 0x0D0E0F, 77, 3, false),
-          "wrong codeword geometry must be rejected");
-    CHECK(!SoftCombineBuffer::provisionalHeaderIdentityMatchesKey(
-               expected, 0x010203, 0x0D0E0F, 77, 4, true),
-          "tail regrouping must be rejected under a non-tail provisional key");
-    pass("provisional header guard checks source, destination, seq, CW count, and tail");
-}
-
 int main() {
     test_disabled_noop();
     test_first_attempt_identity();
@@ -744,7 +715,6 @@ int main() {
     test_makeKey_channel_interleave_false_is_zero();
     test_makeKey_physical_tail_variant_separates_llr_history();
     test_makeKey_lifting_variant_separates_llr_history();
-    test_provisional_header_identity_guard();
 
     std::cout << "\nSoftCombineBuffer tests: " << tests_passed << " passed, "
               << tests_failed << " failed\n";

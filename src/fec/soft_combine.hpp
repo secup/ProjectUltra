@@ -64,21 +64,6 @@ public:
     // cw_index marking a whole-frame (one turbo codeword) entry; LDPC keys use 0..15.
     static constexpr uint8_t kWholeFrameCwIndex = 0xFE;
 
-    // A decoded CW0 is the authority for the provisional key's protected DATA
-    // identity. Compare every header-visible key field that can change protected
-    // bits, not only seq: a sender can reuse a sequence number in another
-    // destination session, and regrouping can change tail status.
-    static constexpr bool provisionalHeaderIdentityMatchesKey(
-        const Key& key, uint32_t actual_sender_hash, uint32_t actual_dst_hash,
-        uint16_t actual_seq, uint8_t actual_cw_count,
-        bool actual_physical_burst_end) {
-        return key.sender_hash == actual_sender_hash &&
-               key.dst_hash == actual_dst_hash && key.seq == actual_seq &&
-               key.cw_count == actual_cw_count &&
-               key.physical_burst_end ==
-                   static_cast<uint8_t>(actual_physical_burst_end ? 1 : 0);
-    }
-
     struct KeyHash {
         size_t operator()(const Key& key) const;
     };
@@ -105,38 +90,11 @@ public:
         uint16_t header_crc = 0;        // whole-frame (turbo) keys only
     };
 
-    struct ProvisionalContext {
-        // Both ends of the connected session are part of the protected frame
-        // identity. Source-only keying can alias same-seq traffic that the peer
-        // sends to another station on a shared channel.
-        uint32_t sender_hash = 0;
-        uint32_t dst_hash = 0;
-        uint16_t seq = 0;
-        size_t window_size = 0;
-        // #58-follow-on (HARQ provisional keys, 2026-07-01): the receiver's
-        // mirror of the sender's next-burst seq fill — ascending !received
-        // seqs in the rx window (holes first, unseen tail after; the sender's
-        // [resends][new] concatenation is globally ascending and window-bound,
-        // so the complement-of-received IS the exact mirror whenever the
-        // sender acted on our last SACK). Indexed by burst logical position.
-        std::vector<uint16_t> predicted_seqs;
-
-        bool valid() const {
-            return sender_hash != 0 && dst_hash != 0 && window_size > 0;
-        }
-    };
-
     static Key makeKey(const HarqKeyInputs& in);
 
     int combine(const Key& key, const std::vector<float>& incoming_llrs,
                 std::vector<float>& out_llrs);
-    // provisional (2026-07-01): the key was PREDICTED (CW0 undecodable), not
-    // header-verified. Tagged entries get no age-refresh on re-retain (hard
-    // TTL) and are evicted FIRST on overflow, so a misprediction can never
-    // outlive or displace header-verified accumulations. A later retain under
-    // a header-verified key promotes the entry (once real, stays real).
-    void retain(const Key& key, std::vector<float> combined_llrs,
-                bool provisional = false);
+    void retain(const Key& key, std::vector<float> combined_llrs);
     void drop(const Key& key);
     void retainOnlySeqWindow(uint16_t base_seq, size_t window_size);
     void clear();
@@ -154,7 +112,6 @@ private:
         std::vector<float> llrs;
         uint32_t age_ms = 0;
         int attempts = 1;
-        bool provisional = false;  // predicted key, not header-verified
         std::list<Key>::iterator lru_it;
     };
 

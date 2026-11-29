@@ -2304,8 +2304,7 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
                                 bool use_channel_deinterleave, size_t bits_per_symbol,
                                 fec::SoftCombineBuffer* harq_buffer,
                                 const fec::SoftCombineBuffer::Key* harq_key,
-                                int lifting_z,
-                                bool harq_key_provisional) {
+                                int lifting_z) {
     using namespace fec;
     ultra::timing::ScopedTimer _profile_(
         ultra::timing::globalDecoderProfile().decode_fixed_frame_total);
@@ -2395,51 +2394,6 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
         if (!harq_has_key) {
             return;
         }
-        // Provisional-key finalize guard (2026-07-01, design-review MANDATORY):
-        // if the key was position-predicted and the frame's header CW decoded,
-        // verify the prediction against the full header-visible identity. On mismatch, touch
-        // NOTHING under this key — a drop would destroy the real seq's
-        // legitimate accumulation, and a retain would poison it.
-        if (harq_key_provisional && !final_status.decoded.empty() &&
-            final_status.decoded[0] && !final_status.data.empty() &&
-            !final_status.data[0].empty()) {
-            const auto& cw0 = final_status.data[0];
-            const auto hdr = parseHeader(cw0);
-            if (isOFDMBurstPadHeader(hdr)) {
-                LOG_MODEM(INFO,
-                          "HARQ provisional finalize guard: decoded physical "
-                          "ULPAD seq=%u dst=0x%06X — skipping drop/retain",
-                          hdr.seq, hdr.dst_hash);
-                return;
-            }
-            const bool actual_tail =
-                cw0.size() > 3 &&
-                (cw0[3] & Flags::PHYSICAL_BURST_END) != 0;
-            const bool identity_matches =
-                hdr.valid && !hdr.is_control &&
-                fec::SoftCombineBuffer::provisionalHeaderIdentityMatchesKey(
-                    *harq_key, hdr.src_hash, hdr.dst_hash, hdr.seq,
-                    hdr.total_cw, actual_tail);
-            if (!identity_matches) {
-                if (hdr.valid) {
-                    ultra::timing::globalDecoderProfile()
-                        .harq_prediction_mismatch.fetch_add(
-                            1, std::memory_order_relaxed);
-                }
-                LOG_MODEM(INFO,
-                          "HARQ provisional finalize guard: predicted "
-                          "src=0x%06X dst=0x%06X seq=%u cw=%u tail=%u but decoded "
-                          "src=0x%06X dst=0x%06X seq=%u cw=%u tail=%u valid=%d control=%d "
-                          "— skipping drop/retain",
-                          harq_key->sender_hash, harq_key->dst_hash,
-                          harq_key->seq, harq_key->cw_count,
-                          harq_key->physical_burst_end, hdr.src_hash,
-                          hdr.dst_hash, hdr.seq, hdr.total_cw,
-                          actual_tail ? 1 : 0, hdr.valid ? 1 : 0,
-                          hdr.is_control ? 1 : 0);
-                return;
-            }
-        }
         for (int cw = 0; cw < cw_count; ++cw) {
             const auto cw_key = keyForCodeword(cw);
             if (cw < static_cast<int>(final_status.decoded.size()) &&
@@ -2460,8 +2414,7 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
                               final_status.allSuccess() ? 1 : 0,
                               meanAbsLlr(decoder_soft_bits[static_cast<size_t>(cw)]));
                 }
-                harq_buffer->retain(cw_key, decoder_soft_bits[static_cast<size_t>(cw)],
-                                    harq_key_provisional);
+                harq_buffer->retain(cw_key, decoder_soft_bits[static_cast<size_t>(cw)]);
             }
         }
     };
@@ -2570,19 +2523,9 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
                 LOG_MODEM(INFO,
                           "CW[%d]: FRESH-ONLY CANDIDATE (sum syndrome failed; "
                           "fresh syndrome passed factor=%.4f sigma=%.1f "
-                          "iters=%d provisional=%d) — awaiting frame CRC",
+                          "iters=%d) — awaiting frame CRC",
                           cw, fresh_result.winning_factor,
-                          fresh_result.winning_sigma, iterations,
-                          harq_key_provisional ? 1 : 0);
-            } else {
-                // If BOTH the sum and fresh copy failed under a PROVISIONAL
-                // (unverified) key, retain FRESH instead of the sum. Resetting
-                // a suspect accumulator to the latest copy caps poison
-                // persistence at one round. Header-verified keys keep the sum
-                // because their Chase identity is authoritative.
-                if (harq_key_provisional) {
-                    decoder_soft_bits[static_cast<size_t>(cw)] = fresh_cw_bits;
-                }
+                          fresh_result.winning_sigma, iterations);
             }
         }
 
@@ -2617,12 +2560,11 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
             const auto cw_key = keyForCodeword(cw);
             LOG_MODEM(INFO,
                       "HARQ_SHADOW seq=%u cw=%d/%u attempts=%d sum_pass=1 "
-                      "fresh_syndrome=%d provisional=%d fresh_iters=%d "
+                      "fresh_syndrome=%d fresh_iters=%d "
                       "class=pending_frame_crc",
                       cw_key.seq, cw, cw_key.cw_count,
                       harq_attempts[static_cast<size_t>(cw)],
                       fresh_has_bytes ? 1 : 0,
-                      harq_key_provisional ? 1 : 0,
                       shadow.iterations);
         }
 
@@ -2644,14 +2586,13 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
                           "HARQ_DEBUG decode_after_combine seq=%u cw=%d/%u "
                           "attempts=%d sum_success=%d final_success=%d "
                           "winner=%s iters=%d selected_mean_abs=%.3f "
-                          "perturbation=%d provisional=%d",
+                          "perturbation=%d",
                           cw_key.seq, cw, cw_key.cw_count,
                           harq_attempts[static_cast<size_t>(cw)],
                           combined_sum_success ? 1 : 0, success ? 1 : 0,
                           winner, iterations,
                           meanAbsLlr(decoder_soft_bits[static_cast<size_t>(cw)]),
-                          used_perturbation ? 1 : 0,
-                          harq_key_provisional ? 1 : 0);
+                          used_perturbation ? 1 : 0);
             }
         }
 
@@ -2871,59 +2812,19 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
     }
 
     auto& harq_profile = ultra::timing::globalDecoderProfile();
-    auto countProvisional = [&](std::atomic<uint64_t>& total,
-                                std::atomic<uint64_t>& provisional) {
+    auto count = [](std::atomic<uint64_t>& total) {
         total.fetch_add(1, std::memory_order_relaxed);
-        if (harq_key_provisional) {
-            provisional.fetch_add(1, std::memory_order_relaxed);
-        }
     };
-    auto classificationIdentityMatches = [&](const CodewordStatus& candidate) {
-        if (!harq_key_provisional) {
-            return true;
-        }
-        if (!candidate.allSuccess()) {
-            return false;
-        }
-        const Bytes bytes = candidate.reassemble();
-        if (!fixedFramePayloadIsValid(bytes)) {
-            return false;
-        }
-        const auto header = parseHeader(bytes);
-        if (isOFDMBurstPadHeader(header)) {
-            return false;
-        }
-        const bool physical_tail =
-            bytes.size() > 3 &&
-            (bytes[3] & Flags::PHYSICAL_BURST_END) != 0;
-        return header.valid && !header.is_control &&
-               fec::SoftCombineBuffer::provisionalHeaderIdentityMatchesKey(
-                   *harq_key, header.src_hash, header.dst_hash, header.seq,
-                   header.total_cw, physical_tail);
-    };
-    const bool production_identity_matches =
-        production_frame_valid && classificationIdentityMatches(status);
-    const bool all_fresh_identity_matches =
-        all_fresh_frame_valid &&
-        classificationIdentityMatches(all_fresh_status);
 
     bool used_all_fresh_frame_rescue = false;
     if (had_combine_hit && selected_fresh_candidate && production_frame_valid) {
         // At least one combined sum had no valid LDPC codeword, and replacing
         // it with the exact fresh baseline produced a CRC-valid frame.
-        if (production_identity_matches) {
-            countProvisional(harq_profile.harq_fresh_rescue,
-                             harq_profile.harq_fresh_rescue_provisional);
-            LOG_MODEM(INFO,
-                      "HARQ_FRAME class=fresh_rescue provisional=%d seq=%u "
-                      "reason=sum_syndrome_failed",
-                      harq_key_provisional ? 1 : 0, harq_key->seq);
-        } else {
-            LOG_MODEM(INFO,
-                      "HARQ_FRAME class=identity_rejected provisional=1 seq=%u "
-                      "candidate=hybrid_fresh_rescue",
-                      harq_key->seq);
-        }
+        count(harq_profile.harq_fresh_rescue);
+        LOG_MODEM(INFO,
+                  "HARQ_FRAME class=fresh_rescue seq=%u "
+                  "reason=sum_syndrome_failed",
+                  harq_key->seq);
     } else if (had_combine_hit && !production_frame_valid &&
                all_fresh_frame_valid) {
         // Covers the subtle wrong-but-syndrome-valid sum: production failed
@@ -2933,47 +2834,27 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
         decoder_soft_bits = std::move(all_fresh_soft_bits);
         production_frame_valid = true;
         used_all_fresh_frame_rescue = true;
-        if (all_fresh_identity_matches) {
-            countProvisional(harq_profile.harq_fresh_rescue,
-                             harq_profile.harq_fresh_rescue_provisional);
-            countProvisional(
-                harq_profile.harq_all_fresh_frame_rescue,
-                harq_profile.harq_all_fresh_frame_rescue_provisional);
-            LOG_MODEM(INFO,
-                      "HARQ_FRAME class=fresh_rescue provisional=%d seq=%u "
-                      "reason=combined_frame_crc_failed",
-                      harq_key_provisional ? 1 : 0, harq_key->seq);
-        } else {
-            LOG_MODEM(INFO,
-                      "HARQ_FRAME class=identity_rejected provisional=1 seq=%u "
-                      "candidate=all_fresh_frame_rescue",
-                      harq_key->seq);
-        }
+        count(harq_profile.harq_fresh_rescue);
+        count(harq_profile.harq_all_fresh_frame_rescue);
+        LOG_MODEM(INFO,
+                  "HARQ_FRAME class=fresh_rescue seq=%u "
+                  "reason=combined_frame_crc_failed",
+                  harq_key->seq);
     } else if (had_combine_hit && !production_frame_valid &&
                evaluate_all_fresh && !all_fresh_frame_valid) {
-        countProvisional(harq_profile.harq_double_fail,
-                         harq_profile.harq_double_fail_provisional);
-        // A provisional accumulator is not authoritative. On a double-fail,
-        // retain the current fresh evidence rather than persisting a suspect
-        // sum into the next retry. Verified keys keep their Chase sum.
-        if (harq_key_provisional) {
-            decoder_soft_bits = all_fresh_soft_bits;
-        } else {
-            // A fresh syndrome candidate may have temporarily replaced the
-            // selected decode input before the complete frame CRC failed. For
-            // a header-verified key the Chase identity is authoritative: retain
-            // the accumulated sum, never silently downgrade it to one fresh
-            // observation on a hybrid-frame double failure.
-            for (int cw = 0; cw < cw_count; ++cw) {
-                const size_t idx = static_cast<size_t>(cw);
-                if (!harq_combined_observations[idx].empty()) {
-                    decoder_soft_bits[idx] = harq_combined_observations[idx];
-                }
+        count(harq_profile.harq_double_fail);
+        // A fresh syndrome candidate may have temporarily replaced the
+        // selected decode input before the complete frame CRC failed. The
+        // header-verified Chase identity is authoritative: retain the
+        // accumulated sum, never silently downgrade it to one fresh
+        // observation on a hybrid-frame double failure.
+        for (int cw = 0; cw < cw_count; ++cw) {
+            const size_t idx = static_cast<size_t>(cw);
+            if (!harq_combined_observations[idx].empty()) {
+                decoder_soft_bits[idx] = harq_combined_observations[idx];
             }
         }
-        LOG_MODEM(INFO,
-                  "HARQ_FRAME class=double_fail provisional=%d seq=%u",
-                  harq_key_provisional ? 1 : 0, harq_key->seq);
+        LOG_MODEM(INFO, "HARQ_FRAME class=double_fail seq=%u", harq_key->seq);
     }
 
     // Only frames whose production decision used successful sums throughout
@@ -2981,34 +2862,25 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
     // production frames answer the opposite direction and are counted above.
     if (had_combine_hit && harqShadowFreshEnabled() &&
         !selected_fresh_candidate && production_frame_valid &&
-        production_identity_matches && evaluate_all_fresh &&
-        !used_all_fresh_frame_rescue) {
-        countProvisional(harq_profile.harq_shadow_eligible,
-                         harq_profile.harq_shadow_eligible_provisional);
+        evaluate_all_fresh && !used_all_fresh_frame_rescue) {
+        count(harq_profile.harq_shadow_eligible);
         const Bytes production_bytes = status.reassemble();
         const Bytes fresh_bytes =
             all_fresh_frame_valid ? all_fresh_status.reassemble() : Bytes{};
         if (!all_fresh_frame_valid) {
-            countProvisional(harq_profile.harq_shadow_combine_only,
-                             harq_profile.harq_shadow_combine_only_provisional);
-            LOG_MODEM(INFO,
-                      "HARQ_FRAME class=combine_only provisional=%d seq=%u",
-                      harq_key_provisional ? 1 : 0, harq_key->seq);
-        } else if (all_fresh_identity_matches &&
-                   fresh_bytes == production_bytes) {
-            countProvisional(harq_profile.harq_shadow_both_pass,
-                             harq_profile.harq_shadow_both_pass_provisional);
-            LOG_MODEM(INFO,
-                      "HARQ_FRAME class=both_pass provisional=%d seq=%u",
-                      harq_key_provisional ? 1 : 0, harq_key->seq);
+            count(harq_profile.harq_shadow_combine_only);
+            LOG_MODEM(INFO, "HARQ_FRAME class=combine_only seq=%u",
+                      harq_key->seq);
+        } else if (fresh_bytes == production_bytes) {
+            count(harq_profile.harq_shadow_both_pass);
+            LOG_MODEM(INFO, "HARQ_FRAME class=both_pass seq=%u",
+                      harq_key->seq);
         } else {
             // Two distinct CRC-valid frames are not causal evidence; preserve
             // production but flag the ambiguity rather than calling it a win.
-            countProvisional(harq_profile.harq_shadow_divergent,
-                             harq_profile.harq_shadow_divergent_provisional);
-            LOG_MODEM(ERROR,
-                      "HARQ_FRAME class=divergent_valid provisional=%d seq=%u",
-                      harq_key_provisional ? 1 : 0, harq_key->seq);
+            count(harq_profile.harq_shadow_divergent);
+            LOG_MODEM(ERROR, "HARQ_FRAME class=divergent_valid seq=%u",
+                      harq_key->seq);
         }
     }
 

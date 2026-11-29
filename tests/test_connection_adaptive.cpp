@@ -6219,21 +6219,6 @@ void test_latent_candidate_geometry_matches_receiver_configured_wire_profile() {
           "default selector candidate must remain 8PSK R2/3 cw12/Z27/624B");
 }
 
-void test_harq_provisional_context_carries_destination() {
-    Connection c;
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QAM8);
-    c.setSoftCombiningHARQ(true);
-
-    const auto ctx = c.harqProvisionalContext();
-    CHECK(ctx.has_value() && ctx->valid(),
-          "connected HARQ receiver must expose a valid provisional context");
-    CHECK(ctx->sender_hash == v2::hashCallsign("K2DEF"),
-          "provisional context source must be the remote session peer");
-    CHECK(ctx->dst_hash == v2::hashCallsign("W1ABC"),
-          "provisional context destination must be the local session peer");
-}
-
 } // namespace
 
 // A data-mode change re-queues the file's pending chunks exactly when the ARQ abandons the frames
@@ -6375,7 +6360,6 @@ int main() {
     test_anchored_backstop_withholds_reconfirm_that_cannot_end_before_resend();
     test_software_alc_uses_current_partial_group_delivery_provenance();
     test_physical_tail_acks_prior_orphan_payload_cumulatively();
-    test_harq_provisional_context_carries_destination();
     test_latent_candidate_geometry_matches_receiver_configured_wire_profile();
     test_mod_only_move_keeps_the_file_ledger_with_the_arq();
 

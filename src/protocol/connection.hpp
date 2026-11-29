@@ -487,8 +487,6 @@ public:
     void setSoftCombiningHARQ(bool enable);
     bool getSoftCombiningHARQ() const { return soft_combine_harq_.enabled(); }
     fec::SoftCombineBuffer* softCombineBuffer() { return &soft_combine_harq_; }
-    std::optional<fec::SoftCombineBuffer::ProvisionalContext>
-    harqProvisionalContext() const;
 
     using ModeNegotiatedCallback = std::function<void(WaveformMode mode)>;
     void setModeNegotiatedCallback(ModeNegotiatedCallback cb) { on_mode_negotiated_ = cb; }

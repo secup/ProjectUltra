@@ -225,8 +225,6 @@ public:
     int getForcedFrameCodewords() const;
     void setSoftCombiningHARQ(bool enable);
     fec::SoftCombineBuffer* softCombineBuffer();
-    std::optional<fec::SoftCombineBuffer::ProvisionalContext>
-    harqProvisionalContext() const;
 
     void setModeNegotiatedCallback(ModeNegotiatedCallback cb);
     void setConnectWaveformChangedCallback(ConnectWaveformChangedCallback cb);

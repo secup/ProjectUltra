@@ -207,10 +207,9 @@ size_t runRoundTrip(const Case& c, std::mt19937& rng) {
             "transmit grid is not symbol-aligned");
 
     // ---- RECEIVE (noiseless LLRs — this test is about the MAPPING, not the PHY) --
-    bool provisional = false;
     auto status = v2::decodeFixedFrame(bytesToSoftBits(encoded), c.rate, c.cw_count,
                                        c.channel_interleave, bits_per_symbol,
-                                       nullptr, nullptr, c.lifting_z, provisional);
+                                       nullptr, nullptr, c.lifting_z);
     require(status.allSuccess(), "noiseless decode failed");
     require(!status.usedAnyPerturbation(), "noiseless decode needed perturbation");
 

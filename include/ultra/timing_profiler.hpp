@@ -178,26 +178,16 @@ struct DecoderProfile {
     LLRHistogram llr_dist_control_first;
     LLRHistogram llr_dist_cw0_peek;
 
-    // HARQ key-build outcomes. Decoded-header keys are preferred; provisional
-    // keys are a default-off, narrowly-gated QPSK R3/4 fallback built from the
-    // receiver's ARQ/session context when CW0 is too faded to decode.
+    // HARQ key-build outcomes: a key is built only from a decoded header.
     std::atomic<uint64_t> harq_key_build_success{0};
     std::atomic<uint64_t> harq_key_build_failed{0};
-    std::atomic<uint64_t> harq_key_build_provisional{0};
-    // Provisional-key mirror proven wrong: a header-verified seq contradicted
-    // the position prediction (prefix gate), or a decode under a provisional
-    // key revealed a different seq (finalize guard). The default-ON decision
-    // for provisional keys rides on this staying ~0 across multi-seed runs.
-    std::atomic<uint64_t> harq_prediction_mismatch{0};
     // Frame-validated fresh-only rescue: at least one failed combined CW was
     // replaced by its exact fresh schedule and the resulting (possibly hybrid)
     // frame passed complete header+CRC. Counted per frame, never on syndrome
     // alone. all_fresh_frame_rescue is the strict all-fresh subset where the
     // production frame failed CRC and the complete all-fresh baseline passed.
     std::atomic<uint64_t> harq_fresh_rescue{0};
-    std::atomic<uint64_t> harq_fresh_rescue_provisional{0};
     std::atomic<uint64_t> harq_all_fresh_frame_rescue{0};
-    std::atomic<uint64_t> harq_all_fresh_frame_rescue_provisional{0};
     // Default-OFF causal shadow: after a combined sum decodes, run the exact
     // production schedule on the fresh observation with a separate decoder.
     // These counters distinguish "both would pass" from a proven
@@ -207,15 +197,10 @@ struct DecoderProfile {
     std::atomic<uint64_t> harq_shadow_both_pass{0};
     std::atomic<uint64_t> harq_shadow_combine_only{0};
     std::atomic<uint64_t> harq_shadow_divergent{0};
-    std::atomic<uint64_t> harq_shadow_eligible_provisional{0};
-    std::atomic<uint64_t> harq_shadow_both_pass_provisional{0};
-    std::atomic<uint64_t> harq_shadow_combine_only_provisional{0};
-    std::atomic<uint64_t> harq_shadow_divergent_provisional{0};
     // Neither production nor the exact all-fresh counterfactual produced a
     // valid frame. Recorded lazily on failed combined frames even with the
     // shadow diagnostic off.
     std::atomic<uint64_t> harq_double_fail{0};
-    std::atomic<uint64_t> harq_double_fail_provisional{0};
 
     void reset() {
         detect_data_sync.reset();
@@ -244,22 +229,13 @@ struct DecoderProfile {
         llr_dist_cw0_peek.reset();
         harq_key_build_success.store(0);
         harq_key_build_failed.store(0);
-        harq_key_build_provisional.store(0);
-        harq_prediction_mismatch.store(0);
         harq_fresh_rescue.store(0);
-        harq_fresh_rescue_provisional.store(0);
         harq_all_fresh_frame_rescue.store(0);
-        harq_all_fresh_frame_rescue_provisional.store(0);
         harq_shadow_eligible.store(0);
         harq_shadow_both_pass.store(0);
         harq_shadow_combine_only.store(0);
         harq_shadow_divergent.store(0);
-        harq_shadow_eligible_provisional.store(0);
-        harq_shadow_both_pass_provisional.store(0);
-        harq_shadow_combine_only_provisional.store(0);
-        harq_shadow_divergent_provisional.store(0);
         harq_double_fail.store(0);
-        harq_double_fail_provisional.store(0);
     }
 };
 

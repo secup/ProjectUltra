@@ -270,16 +270,6 @@ public:
     size_t txOutstanding() const {
         return static_cast<size_t>(static_cast<uint16_t>((tx_next_seq_ - tx_base_seq_) & 0xFFFF));
     }
-    // HARQ provisional keys (2026-07-01): the receiver's mirror of the
-    // sender's next-burst seq fill = ascending !received seqs in the rx
-    // window. The sender fills bursts [unacked holes in window order][new
-    // sequential seqs] (sendNextFileChunk), both window-bound, so the
-    // concatenation is globally ascending and equals this complement
-    // EXACTLY whenever the sender acted on our last SACK. Indexed by burst
-    // logical position; divergence cases (lost SACK, timeout batch) are
-    // handled by the caller's gates + the frame-CRC guard.
-    std::vector<uint16_t> predictedIncomingSeqs(size_t max_n) const;
-
     // ACK batch size: send SACK after this many in-order data frames received.
     // 0 (default) means "track window_size" — preserves prior behavior bit
     // for bit. Nonzero values must be <= window_size; otherwise ALPHA can
