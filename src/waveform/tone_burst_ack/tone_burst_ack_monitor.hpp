@@ -111,8 +111,8 @@ public:
         // window, so a tone deeper in the chunk is never scanned — the rig's
         // post-TX capture-resume backlog produced exactly this (F76/F77: the
         // first ACK after our own key-down arrives strong, is captured, and is
-        // missed; ~19 s RTO each). When true (production sets it from
-        // ULTRA_ACK_MONITOR_GAPLESS), each armed pass extends the bin's window
+        // missed; ~19 s RTO each). When true (production always sets it), each
+        // armed pass extends the bin's window
         // to also cover everything since the scan high-water mark plus one
         // full burst of context — gapless by induction (hw jumps to the buffer
         // end each pass; a tone straddling the end is re-covered on the next

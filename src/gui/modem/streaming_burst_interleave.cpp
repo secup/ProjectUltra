@@ -437,7 +437,7 @@ void StreamingDecoder::accumulateBurstFrames() {
                   "[%s] Timed-out burst CFO reconcile: action=%s tracked %.2f -> %.2f Hz warm=%d",
                   log_prefix_.c_str(), burstCFOActionName(cfo_action), cfo_before,
                   cfo_tracker_.tracked(), cfo_tracker_.pilotSeeded() ? 1 : 0);
-        // FAST-NACK (ULTRA_UNIFIED_SEQ): a timed-out group means we decoded the
+        // FAST-NACK: a timed-out group means we decoded the
         // BURST_HEADER but couldn't acquire/decode the data frames behind it (a fade
         // landed on the data-frame window). DELIVER a FAILED group (0 frames) so the
         // connection re-emits its current SACK and the sender resends NOW — instead of

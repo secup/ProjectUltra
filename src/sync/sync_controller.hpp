@@ -317,7 +317,7 @@ public:
     bool     warmSyncActive() const { return warm_sync_active_; }
     void     clearRejectStreak() { sync_reject_streak_ = 0; }
 
-    // ACK-LISTEN tone-lock guard (ULTRA_ACKLISTEN_SUPPRESS_OFDM, 2026-07-05).
+    // ACK-LISTEN tone-lock guard.
     // While the sender's tone-burst ACK monitor is armed, the ONLY signal the peer can
     // emit is the 4-FSK tone ACK (half-duplex: it is the peer's ACK turn). The tone's
     // periodic segments (carrier lead-in + repeated FSK symbols) score ~0.9+ on the

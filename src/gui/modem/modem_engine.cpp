@@ -541,7 +541,7 @@ std::vector<float> ModemEngine::transmitBurst(
     streaming_encoder_->setMode(waveform_mode_);
     streaming_encoder_->setDataMode(data_modulation_, data_code_rate_);
 
-    // TRANSPORT MERGE (ULTRA_UNIFIED_SEQ): the unified path sizes each burst to the
+    // The unified-sequence transport sizes each burst to the
     // half-duplex airtime BUDGET, which is often SMALLER than the configured burst
     // group size (e.g. 4 frames vs a group of 6). encodeBurstLight forms groups as
     // floor(frames / group_size), so a sub-group-size burst yields ZERO groups → it

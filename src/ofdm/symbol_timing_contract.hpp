@@ -95,7 +95,7 @@
 //
 // Turnaround:
 //   modem_engine.cpp:1171-1174  the pre-TX echo-clear is SKIPPED for connected
-//       OFDM TX echo (opt-out ULTRA_WARM_TURNAROUND_OFF) precisely so warm-sync
+//       OFDM TX echo precisely so warm-sync
 //       state and the ring timeline survive the turnaround. Re-enabling that clear
 //       wipes warm-sync every turnaround.
 //

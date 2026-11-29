@@ -33,7 +33,7 @@ inline constexpr float kOFDMEntryFloorGoodDb = 8.0f;    // 2026-07-07: lowered 1
                                                         // Good@6 29/35% = marginal, stays out. SAFE NOW vs the 2026-06 cliff: entry lands on the
                                                         // R1/4 floor rung and the PREDICTIVE CLIMB promotes only on measured per-carrier snapshots
                                                         // (no blind R1/2 pick off a stale connect snapshot). NOTE: standalone CONNECT at Good<=12
-                                                        // still gated on the handshake floor (#70 ULTRA_ROBUST_IDLE_PING) — this band primarily
+                                                        // still gated on the handshake floor — this band primarily
                                                         // rescues connected sessions that fade down. QAM8/8PSK R1/4 measured DOMINATED by QPSK
                                                         // R1/2 (equal FER, -33% capacity) — do not add low-rate dense rungs.
 inline constexpr float kOFDMEntryFloorModerateDb = 14.0f;
