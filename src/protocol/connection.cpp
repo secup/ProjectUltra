@@ -3078,9 +3078,7 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
     // observed M here overvalues whichever rungs happen to fit fewer frames per turn.
     // The full 1.2 s anchor is already in burst airtime.
     LatentRateController::RungGeometryTable geometry{};
-    std::array<int, kRungIdxCount> candidate_logical_cw{};
-    std::array<int, kRungIdxCount> candidate_physical_cw{};
-    std::array<int, kRungIdxCount> candidate_z{};
+    std::array<int, kRungIdxCount> candidate_cw{};
     std::array<bool, kRungIdxCount> candidate_full_anchor{};
     for (uint8_t r = kRungIdxQpskR14; r < kRungIdxCount; ++r) {
         const CoherentPick candidate = coherentRungFromIndex(r);
@@ -3102,9 +3100,7 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
             r != cur && !sync::structureAcquisitionEnabled();
         const auto physical = latentRateCandidateGeometryFor(
             candidate.mod, candidate.rate, force_full_group_start);
-        candidate_logical_cw[r] = physical.logical_cw;
-        candidate_physical_cw[r] = physical.physical_cw;
-        candidate_z[r] = physical.lifting_z;
+        candidate_cw[r] = physical.cw_count;
         candidate_full_anchor[r] = physical.force_full_group_start;
         geometry[r] = physical.value;
     }
@@ -3394,14 +3390,13 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
     }
     LOG_MODEM(INFO,
               "Connection: LATENT-RATE idx %u -> %u  x_p25=%.1f mean=%.1f sd=%.1f "
-              "obs=%d  k=%d/%d  group=%.1fs  candidate_LCW=%d "
-              "candidate_CW=%d candidate_Z=%d candidate_N=%d candidate_FULL=%d  "
+              "obs=%d  k=%d/%d  group=%.1fs  candidate_CW=%d "
+              "candidate_N=%d candidate_FULL=%d  "
               "predicted=%.0fB/s%s%s  "
               "(NO SNR CONSUMED)",
               cur, lat_cmd, best.x_used, latent_ctl_.posteriorMean(),
               latent_ctl_.spreadDb(), latent_ctl_.observations(), k, M, group_s,
-              candidate_logical_cw[lat_cmd],
-              candidate_physical_cw[lat_cmd], candidate_z[lat_cmd],
+              candidate_cw[lat_cmd],
               geometry[lat_cmd].frames_per_cycle,
               candidate_full_anchor[lat_cmd] ? 1 : 0,
               evm_decided ? evm_pick.goodput : best.goodput,
@@ -6439,13 +6434,12 @@ LatentRateCandidateGeometry Connection::latentRateCandidateGeometryFor(
     Modulation mod, CodeRate rate, bool force_full_group_start) const {
     LatentRateCandidateGeometry out;
     out.force_full_group_start = force_full_group_start;
-    out.logical_cw = connection_policy::receiverRateCommandCandidateCWCount(
+    out.cw_count = connection_policy::receiverRateCommandCandidateCWCount(
         mod, rate, WaveformMode::OFDM_CHIRP, config_.forced_cw_count);
-    out.physical_cw = out.logical_cw;
-    out.lifting_z = 27;
+    constexpr int lifting_z = 27;
 
     const size_t arq_payload = v2::ofdmSessionPayloadCapacity(
-        rate, out.physical_cw, out.lifting_z);
+        rate, out.cw_count, lifting_z);
     if (arq_payload <= FileTransferController::FILE_DATA_OVERHEAD) {
         return out;
     }
@@ -6459,14 +6453,14 @@ LatentRateCandidateGeometry Connection::latentRateCandidateGeometryFor(
     const uint32_t candidate_ceiling = connection_policy::burstAirtimeCeilingMs(
         mod, rate, /*sender_clean_group_streak=*/0);
     out.frames_per_cycle = connection_policy::wideOFDMBurstFrameBudget(
-        mod, rate, out.physical_cw, candidate_window, candidate_ceiling,
-        /*continuation_reanchor_ms=*/0, out.lifting_z,
+        mod, rate, out.cw_count, candidate_window, candidate_ceiling,
+        /*continuation_reanchor_ms=*/0, lifting_z,
         force_full_group_start
             ? connection_policy::kWideOFDMFullAnchorExtraMs
             : 0u);
     out.burst_airtime_ms = connection_policy::wideOFDMBurstAirtimeMs(
-        mod, rate, out.frames_per_cycle, out.physical_cw,
-        /*continuation_reanchor_ms=*/0, out.lifting_z);
+        mod, rate, out.frames_per_cycle, out.cw_count,
+        /*continuation_reanchor_ms=*/0, lifting_z);
     if (force_full_group_start && out.frames_per_cycle > 1) {
         out.burst_airtime_ms += connection_policy::kWideOFDMFullAnchorExtraMs;
     }
@@ -6479,7 +6473,7 @@ LatentRateCandidateGeometry Connection::latentRateCandidateGeometryFor(
     };
     out.value.frame_airtime_s =
         static_cast<float>(connection_policy::wideOFDMFrameTiming(
-                               mod, rate, out.physical_cw, out.lifting_z).data_ms) /
+                               mod, rate, out.cw_count, lifting_z).data_ms) /
         1000.0f;
     return out;
 }

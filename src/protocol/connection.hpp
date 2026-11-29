@@ -97,13 +97,11 @@ struct ConnectionStats {
     int descriptor_mode_switches = 0;
 };
 
-// Exact counterfactual wire tuple used by the outcome-fitted rate selector: the physical
-// representation (CW, lifting Z, frame budget, airtime) alongside the scored value.
+// Exact counterfactual wire tuple used by the outcome-fitted rate selector: the
+// candidate rung's CW count, frame budget and airtime alongside the scored value.
 struct LatentRateCandidateGeometry {
     LatentRateController::RungGeometry value;
-    int logical_cw = 0;
-    int physical_cw = 0;
-    int lifting_z = 27;
+    int cw_count = 0;
     size_t frames_per_cycle = 0;
     uint32_t burst_airtime_ms = 0;
     bool force_full_group_start = false;

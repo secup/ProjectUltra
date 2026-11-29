@@ -6200,12 +6200,10 @@ void test_latent_candidate_geometry_matches_receiver_configured_wire_profile() {
     const auto baseline_8psk = ConnectionAdaptiveTestAccess::latentCandidateGeometry(
         baseline_rx, Modulation::QAM8, CodeRate::R2_3,
         /*force_full_group_start=*/true);
-    CHECK(baseline_qpsk.logical_cw == 8 && baseline_qpsk.physical_cw == 8 &&
-              baseline_qpsk.lifting_z == 27 &&
+    CHECK(baseline_qpsk.cw_count == 8 &&
               std::lround(baseline_qpsk.value.useful_bytes_per_frame) == 456,
           "default selector candidate must remain QPSK R3/4 cw8/Z27/456B");
-    CHECK(baseline_8psk.logical_cw == 12 && baseline_8psk.physical_cw == 12 &&
-              baseline_8psk.lifting_z == 27 &&
+    CHECK(baseline_8psk.cw_count == 12 &&
               std::lround(baseline_8psk.value.useful_bytes_per_frame) == 624,
           "default selector candidate must remain 8PSK R2/3 cw12/Z27/624B");
 }
