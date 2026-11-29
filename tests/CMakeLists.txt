@@ -817,7 +817,6 @@ add_executable(test_hardware_tx_normalization
     ../src/gui/modem/modem_mode.cpp
     ../src/gui/modem/modem_dual_listen.cpp
     ../src/gui/modem/modem_carrier_sense.cpp
-    ../src/gui/adaptive_mode.cpp
     ${ULTRA_STREAMING_DECODER_SOURCES}
     ../src/gui/modem/streaming_encoder.cpp
 )
@@ -841,7 +840,6 @@ add_executable(test_dual_listen_engine
     ../src/gui/modem/modem_mode.cpp
     ../src/gui/modem/modem_dual_listen.cpp
     ../src/gui/modem/modem_carrier_sense.cpp
-    ../src/gui/adaptive_mode.cpp
     ${ULTRA_STREAMING_DECODER_SOURCES}
     ../src/gui/modem/streaming_encoder.cpp
 )
@@ -867,7 +865,6 @@ add_executable(test_engine_concurrency
     ../src/gui/modem/modem_mode.cpp
     ../src/gui/modem/modem_dual_listen.cpp
     ../src/gui/modem/modem_carrier_sense.cpp
-    ../src/gui/adaptive_mode.cpp
     ${ULTRA_STREAMING_DECODER_SOURCES}
     ../src/gui/modem/streaming_encoder.cpp
 )
@@ -1127,7 +1124,6 @@ add_executable(test_peak_control
     ../src/gui/modem/modem_mode.cpp
     ../src/gui/modem/modem_dual_listen.cpp
     ../src/gui/modem/modem_carrier_sense.cpp
-    ../src/gui/adaptive_mode.cpp
     ${ULTRA_STREAMING_DECODER_SOURCES}
     ../src/gui/modem/streaming_encoder.cpp
 )

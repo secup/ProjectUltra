@@ -1304,7 +1304,6 @@ void ModemEngine::reset() {
     std::queue<Bytes> empty;
     std::swap(rx_data_queue_, empty);
 
-    adaptive_.reset();
     use_connected_waveform_once_ = false;
 
     // Reset the StreamingDecoders (the primary and a dual-listen listener)

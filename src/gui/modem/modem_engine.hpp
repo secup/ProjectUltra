@@ -13,7 +13,6 @@
 #include "psk/dpsk.hpp"   // DPSKModulator, DPSKDemodulator
 #include "psk/multi_carrier_dpsk.hpp"  // MultiCarrierDPSK for fading channels
 #include "sync/chirp_sync.hpp"  // ChirpSync for robust fading channel detection
-#include "../adaptive_mode.hpp"
 #include "fec/soft_combine.hpp"
 #include "protocol/frame_v2.hpp"  // v2::FrameType
 #include "protocol/waveform_selection.hpp"  // WaveformRecommendation, recommendWaveformAndRate
@@ -755,9 +754,6 @@ private:
     DataSyncAcceptedCallback data_sync_accepted_callback_;
     StatusCallback status_callback_;
     PingReceivedCallback ping_received_callback_;
-
-    // Adaptive modulation controller
-    AdaptiveModeController adaptive_;
 
     // Audio filters
     FilterConfig filter_config_;
