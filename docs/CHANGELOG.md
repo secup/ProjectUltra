@@ -67,7 +67,15 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
   code does now and why (src/ dated comment lines 508 -> 0); a strip-comments checker confirmed no
   code changed. Fixed comments that contradicted the code (MC-DPSK rungs, `kFadingGoodMax` 0.76,
   OFDM_NARROW window 4, ALC drive ceiling 0.70, AWGN entry floor 2.5 dB, among others).
-- **Size:** 190 files, +3,847 / -16,222 (net -12,375 lines).
+- **Structure:** `connection.cpp` (9,100 lines) split by topic into connection.cpp,
+  connection_session.cpp, connection_data.cpp, connection_rate.cpp, connection_arq.cpp,
+  connection_follow.cpp (+ connection_internal.hpp); the MC-DPSK decode moved out of
+  streaming_ofdm_decode.cpp into streaming_mcdpsk_decode.cpp. Pure moves (line-multiset check).
+- **Leftovers:** the burst-group callback's always-false `interleaved` argument; misleading
+  interleave names on the live burst-group padding (`shouldPadBurstGroup`, `kBurstGroupFrames`,
+  `isBurstGroupedOFDMMode`); four unread Connection members; `use_burst_transport_` (always true)
+  inlined; tests/bench_fade_interleave.cpp; the last compiler warnings in src/ and tools/.
+- **Docs:** 54 historical write-ups moved to docs/archive/; docs/README.md is an index.
 - **Verification:** ctest 130/130 (tests deleted with the code they covered); CI green on Linux,
   macOS, Windows. GUI gate main vs branch, 4 cells x 3 seeds (AWGN 20 / Good 20 / AWGN 3 / Good -2,
   7.3 Hz): AWGN and Good 20 identical to the second, AWGN 3 within 1-7 s. Good -2 dB (1 KB) varies

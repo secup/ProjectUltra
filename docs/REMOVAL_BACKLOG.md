@@ -18,7 +18,7 @@ here causes a wrong deletion later. Move finished items to *Completed* with the 
 
 ## Decided removals (architecture direction — confirmed)
 
-### R1. Legacy OFDM-wideband **file routing** (NOT "SR-ARQ") — `SUPERSEDED 2026-06-06 by the Transport Merge — see R1b`
+### R1. (`use_burst_transport_` itself inlined and deleted 2026-11-29 — the follow-ups below that name it are done.) Legacy OFDM-wideband **file routing** (NOT "SR-ARQ") — `SUPERSEDED 2026-06-06 by the Transport Merge — see R1b`
 
 > **2026-06-06 — REVERSED by the Transport Merge (R1b).** This entry wanted to KEEP
 > `burst_transport_` (the `BurstStopAndWaitController` group controller) and DELETE the

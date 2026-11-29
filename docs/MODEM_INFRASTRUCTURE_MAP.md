@@ -259,8 +259,7 @@ CTest `CliLoopback`.
 - **REMOVED 2026-06-06 (R1b):** the separate `BurstStopAndWaitController burst_transport_` group
   controller (own seq space, group stop-and-wait, GROUP_ACK/GROUP_NACK control frames,
   `formAndSendBurstGroup`/`SR`, `startBurstFileTransfer`, `burst_transport.hpp`). `use_burst_transport_`
-  remains a bool = "burst framing on" (always true; gates Z/descriptor/rescue/rate — collapse is a
-  follow-up). GROUP_ACK/GROUP_NACK frame types are now unhandled (no emitter).
+  was inlined and deleted on 2026-11-29 (it was always true). GROUP_ACK/GROUP_NACK frame types are now unhandled (no emitter).
 
 **Warm-handoff (§16)** 🟢 PRODUCTION DEFAULT (the `ULTRA_S16_WARM_HANDOFF` flag was removed
 2026-05-31; behavior is now unconditional) — light LTS at group-start, BURST_HEADER as anchor
