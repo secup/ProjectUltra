@@ -3,10 +3,10 @@
 #include <complex>
 #include <vector>
 
-// 2026-07-29 diag: a VALID perfect-CSI oracle.
+// Diagnostic: a VALID perfect-CSI oracle.
 //
-// WHY THIS EXISTS. Two earlier oracles were used to argue about whether channel
-// estimation is the throughput limiter, and BOTH are invalid:
+// WHY THIS EXISTS. The other two oracles in the tree cannot tell whether channel
+// estimation is the throughput limiter:
 //
 //   1. ULTRA_GENIE_DATA_AIDED (H = Y/X_true) is circular. Substituting it into
 //      the MMSE combiner conj(H)Y/(|H|^2+nv) reconstructs X exactly, noise and
@@ -18,15 +18,15 @@
 //      is run on ITU Good at finite SNR, where the LTS estimate carries full
 //      estimation noise. It therefore replaces per-symbol pilot tracking (fresh
 //      pilots every symbol, noise averaged down by the EMA) with a SINGLE noisy
-//      snapshot held for the whole frame. Measured 2026-07-29 on ITU Good @20,
+//      snapshot held for the whole frame. Measured on ITU Good @20,
 //      seeds 7/11/23/42, n=100: it is dramatically WORSE than baseline
 //      (QPSK R3/4 93.5 -> 76.8, 16QAM R2/3 51.0 -> 27.2). That harm is fully
 //      explained by un-averaged estimation noise. Channel correlation across a
 //      frame at ITU Good's 0.1 Hz Doppler is J0(2*pi*0.1*0.35) ~= 0.988, so
 //      staleness cannot account for it.
 //
-// Conclusion: "perfect CSI does not help" was never actually measured. This
-// oracle measures it.
+// So "perfect CSI does not help" cannot be measured with either. This oracle
+// measures it.
 //
 // HOW IT IS VALID. The channel is seeded and deterministic, so a second
 // SimulatedChannel with the SAME seed and channel type, driven with the SAME
@@ -63,7 +63,7 @@ inline std::vector<std::complex<float>>& buffer() {
 }
 
 // Noise variance in force at the moment `buffer()` was captured. Needed to form
-// the per-carrier gamma = |H|^2 / nv that Phase 5's link abstraction consumes.
+// the per-carrier gamma = |H|^2 / nv that a link abstraction consumes.
 // Carried with the estimate deliberately: reading it separately after the frame
 // would reintroduce the provenance class of bug this file exists to document.
 inline float& capturedNoiseVar() {
@@ -115,7 +115,7 @@ inline Stats& stats() {
     return s;
 }
 
-// CAPTURE PROVENANCE (2026-07-29, external review). A raw "first capture per frame"
+// CAPTURE PROVENANCE. A raw "first capture per frame"
 // rule is WRONG and produced a +6.44 dB identity-control NMSE that looked like a
 // catastrophic estimator. The receiver runs a CONTROL-FIRST hypothesis before the
 // data profile (streaming_ofdm_decode.cpp:968: "control always rides coherent QPSK

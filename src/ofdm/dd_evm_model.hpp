@@ -1,6 +1,6 @@
 #pragma once
 // ============================================================================
-// DECISION-DIRECTED EVM SNR: what the receiver reads at a given true SNR (2026-11-10)
+// DECISION-DIRECTED EVM SNR: what the receiver reads at a given true SNR
 // ============================================================================
 //
 // The per-frame EVM SNR (channel_equalizer_equalize.cpp, "Radio-agnostic decision-directed EVM
@@ -29,7 +29,7 @@
 //     D_A = E[|d|^2 - |s|^2],  D_B = E[Re((d - s) conj(y))]   (both vanish with the error rate),
 //     snr_dd = (1 + D_A)(1 + sigma^2) / (sigma^2 + D_A (1 + sigma^2) - 2 D_B - D_B^2).
 //
-// MEASURED CHECK (measure_ack_fer, AWGN, 2026-11-10): the true SNR inferred from 16QAM frames
+// MEASURED CHECK (measure_ack_fer, AWGN): the true SNR inferred from 16QAM frames
 // predicts the EVM of 8PSK and 32QAM frames on the same channel within 0.3 dB up to an EVM of
 // ~16 dB. Above that each frame geometry reaches its own channel-estimation ceiling (8PSK cw12 and
 // 32QAM cw8 read 0.5-3 dB under 16QAM cw16 at 22-30 dB), which no decision model describes; every

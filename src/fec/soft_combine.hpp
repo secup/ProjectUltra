@@ -33,12 +33,10 @@ public:
         // their LLR histories so regrouping can never corrupt chase combining.
         uint8_t physical_burst_end = 0;
         // Hash of (waveform_mode, ofdm_data_carriers). Bits-per-symbol
-        // is implied by the modulation field above; pilot spacing
-        // changes within the same waveform mode are NOT distinguished
-        // here — that's a known gap (Codex review of commit 1f18683).
-        // Today's modes (CHIRP/COX/NARROW) each have a fixed pilot
-        // layout, so this is sufficient in practice; revisit if a
-        // dynamic-pilot mode is added later.
+        // is implied by the modulation field above. Pilot spacing is not
+        // keyed separately: it is a function of (modulation, rate), both in
+        // the key (ofdm_link_adaptation::recommendedPilotSpacing), as long
+        // as the pilot-spacing env overrides stay fixed for the session.
         uint16_t carrier_count_hash = 0;
         // Whole-frame (turbo) entries only: the frame's 16-bit header CRC. A turbo frame
         // is ONE codeword over the whole info block, so ANY header change (flags, length,

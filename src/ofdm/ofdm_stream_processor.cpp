@@ -43,7 +43,7 @@ void OFDMDemodulator::Impl::beginEvmSnrFrame() {
 }
 
 void OFDMDemodulator::Impl::finalizeAndResetEvmSnr() {
-    // Radio-agnostic decision-directed EVM SNR (Stage 1): finalize THIS pass's
+    // Radio-agnostic decision-directed EVM SNR: finalize THIS pass's
     // gain-corrected EVM (S_dd, S_ee, S_de) before its caller can publish frame
     // metrics.  The old lifecycle finalized frame j when frame j+1 began, which
     // made the log one frame late and left the group tail unfinalized at callback.
@@ -693,7 +693,7 @@ float OFDMDemodulator::getLastOFDMBroadbandSNREstimate() const {
     return impl_->last_snr_db_estimate;
 }
 
-// Radio-agnostic decision-directed EVM SNR (Stage 1). Live on-demand value from the
+// Radio-agnostic decision-directed EVM SNR. Live on-demand value from the
 // current burst's accumulation (no lag); no reference power / offset / noise-shape.
 bool OFDMDemodulator::hasEvmSnr() const {
     return impl_->last_evm_snr_valid_;

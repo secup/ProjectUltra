@@ -26,11 +26,9 @@ namespace sync {
 // corrected value. Without it a wrong chirp CFO re-injects every frame → progressive phase drift →
 // CW failures on fading. Never drop the store-after-demod.
 //
-// §7 C-CFO-1 (relocation): begins as the byte-identical relocation of the former
-// `SyncController::last_cfo_` atomic — `tracked()`/`store()`/`reset()` are the exact `.load()`/
-// `.store(v)`/`= 0` semantics it had. Follow-on slices (C-CFO-2/3) absorb the chirp-seed and the
-// pilot-feedback arbitration into `seedFromChirp()` / `ingestPilotResidual()` so the policy-fn calls
-// + the store live here instead of being woven through the decode paths.
+// `tracked()`/`store()`/`reset()` are plain load/store/zero of the cached value; the chirp-seed and
+// pilot-feedback arbitration live in `seedFromChirp()` / `ingestPilotResidual()` so the policy-fn
+// calls + the store sit here instead of being woven through the decode paths.
 class CFOTracker {
 public:
     enum class BurstOutcomeAction {
@@ -44,7 +42,7 @@ public:
     // The current tracked CFO (Hz). Read on acquisition (as the known CFO) and before each demod.
     float tracked() const { return cfo_.load(); }
 
-    // §7 C-CFO-2: arbitrate a chirp-measured CFO against the tracked value, using the chirp's
+    // Arbitrate a chirp-measured CFO against the tracked value, using the chirp's
     // CORRELATION as confidence. A multipath-distorted (low-correlation) chirp reads a false CFO,
     // so a large jump is rejected to the tracked value — at EVERY stage including the pre-connect
     // PING, so a phantom never establishes — and an already-established CFO is additionally
@@ -53,7 +51,7 @@ public:
     float seedFromChirp(float measured_cfo, float correlation, bool connected,
                         const char* log_prefix) const;
 
-    // BUG-ANCHOR-CFO-KILL (2026-07-05): seed for a full dual-chirp re-anchor on a
+    // BUG-ANCHOR-CFO-KILL: seed for a full dual-chirp re-anchor on a
     // CONNECTED OFDM link. Once the tracker has been pilot-refined since the last
     // reset, the chirp is a TIMING event only — the warm tracked CFO (<0.1 Hz) is
     // kept and the fade-jittered gap estimate (sigma ~0.3-1.15 Hz) discarded
@@ -175,10 +173,9 @@ public:
     // phantom (up to CP / (2 kappa) = 4.8 Hz; measured 1.3 Hz on ITU Good, 2.4 Hz on Moderate in
     // ~1 of 3 handshakes) - the sparse prior lts_cfo_update.hpp describes. Until a decoded group
     // certifies the CFO, no single reading outranks another, so the reference is their MEDIAN
-    // (the robust location of a sparse-outlier sample). Before, the handshake's one reading was
-    // the reference and the 1 Hz connected clamp defended it against every later chirp: TNC ITU
-    // Good 15 dB, a 5.95 Hz phantom on a 7.30 Hz link rejected three 7.30 Hz anchors at
-    // corr 0.88-0.98, and every 0/N group restored it - no OFDM group decoded for 250 s.
+    // (the robust location of a sparse-outlier sample). A single handshake reading as the
+    // reference, defended by the 1 Hz connected clamp, lets one phantom (e.g. 5.95 Hz on a
+    // 7.30 Hz link) reject every correct later anchor and stall the session.
     // Only chirps at the trust correlation vote (a weaker lock reads phantoms far more often).
     // Call BEFORE seeding from the same chirp, so its own reading is counted.
     void noteTrustedChirp(float cfo_hz, float correlation) {
@@ -198,7 +195,7 @@ public:
         return chirp_count_;
     }
 
-    // §7 C-CFO-3: ingest the per-frame pilot/LTS residual — combine it (and the pre-correction that
+    // Ingest the per-frame pilot/LTS residual — combine it (and the pre-correction that
     // was applied to the demod) with `current` via signal_policy::combinePilotCFO, then STORE the
     // accepted result as the new tracked CFO (this IS the feedback invariant — centralized here so a
     // call site can't drop the store). Returns the full update so the caller does its own logging /

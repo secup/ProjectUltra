@@ -86,7 +86,7 @@ public:
     // Get recommended max iterations for a code rate
     // Higher rates (less redundancy) need more iterations to converge
     //
-    // Measured 2026-07-27 on the rig: failed burst groups stop at the cap while clean
+    // Measured on the rig: failed burst groups stop at the cap while clean
     // groups converge at a median of 4 iterations, and decode time (~1 ms for 8 frames
     // against 1237 ms of airtime) leaves ~1000x real-time headroom.
     static int getRecommendedIterations(CodeRate rate) {

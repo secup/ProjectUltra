@@ -58,11 +58,11 @@ bool useSoftGrayZoneCsi(Modulation mod) {
            mod == Modulation::QAM64;
 }
 
-// Relative-depth anti-poison (2026-05-26): the global-noise-var gray-zone (above) never
+// Relative-depth anti-poison: the global-noise-var gray-zone (above) never
 // fires on a deep frequency-selective null when the AVERAGE SNR is high — a carrier 27 dB
 // below the frame mean still has |H|² >> global σ², so it reads "clean" and emits a
 // confident-WRONG LLR that poisons the LDPC (measured: QPSK R3/4 fade seeds, |llr|~14 +
-// unsat 25-51). Fix: reference the FRAME's mean |H|², not the global noise floor. A carrier
+// unsat 25-51). So reference the FRAME's mean |H|², not the global noise floor. A carrier
 // whose |H|² is a fraction `rel` of the frame mean has a ~1/rel less trustworthy channel
 // estimate, so inflate its LLR noise var ~proportionally. On a frequency-FLAT channel
 // (AWGN or flat fade) every rel≈1 → no inflation → no AWGN regression; it acts ONLY on
@@ -368,7 +368,7 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
     carrier_noise_var.resize(data_carrier_indices.size());
     carrier_erasure_flags_.assign(data_carrier_indices.size(), 0);
 
-    // 2026-07-28 DIAGNOSTIC (ULTRA_EQ_TRACE=1): equalize() call-tree tracer.
+    // DIAGNOSTIC (ULTRA_EQ_TRACE=1): equalize() call-tree tracer.
     {
         auto& tr = ultra::genie::eqTrace();
         if (tr.enabled) {
@@ -387,19 +387,17 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
         }
     }
 
-    // 2026-05-29 diag (ULTRA_GENIE_DATA_AIDED): true per-symbol channel genie.
-    // Overwrite channel_estimate with the EXACT effective channel H[k] = Y[k]/X[k]
-    // using the actual transmitted constellation captured from the modulator (see
-    // genie_tx_capture.hpp). No model, no interpolation, no temporal staleness — the
-    // only unconfounded genie. Splits the 16QAM wall: genie -> 16QAM decodes =>
-    // estimation is the limiter; genie -> still fails => post-equalization (demap).
+    // Diag (ULTRA_GENIE_DATA_AIDED): per-symbol channel genie. Overwrite
+    // channel_estimate with H[k] = Y[k]/X[k] using the actual transmitted constellation
+    // captured from the modulator (see genie_tx_capture.hpp). CAUTION: through the MMSE
+    // combiner this is a NOISELESS SYMBOL ORACLE, not perfect CSI
+    // (src/ofdm/iterative_chest.hpp); genie_true_h.hpp is the valid CSI bound.
     //
-    // 2026-07-28 ALIGNMENT FIX. The capture is addressed by ABSOLUTE SAMPLE POSITION,
-    // never by a FIFO cursor: this decoder equalizes the same physical symbol 2-6
-    // times per frame (control-first peek at the CONTROL carrier geometry, CW0 header
-    // peek, authoritative pass, smallframe/sync-recovery/cw-discovery retries), so a
-    // consuming cursor over-ran the capture by +14 entries per frame and every genie
-    // number taken through it was meaningless. Three guards make a mispair impossible
+    // ALIGNMENT. The capture is addressed by ABSOLUTE SAMPLE POSITION, never by a FIFO
+    // cursor: this decoder equalizes the same physical symbol 2-6 times per frame
+    // (control-first peek at the CONTROL carrier geometry, CW0 header peek,
+    // authoritative pass, smallframe/sync-recovery/cw-discovery retries), so a
+    // consuming cursor over-runs the capture by +14 entries per frame. Three guards make a mispair impossible
     // rather than merely unlikely:
     //   1. presynced-only — the streaming SYNCED path has no absolute anchor.
     //   2. position match within half a symbol — a re-slice retry (+/-8 samples) still
@@ -410,7 +408,7 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
     //      12 pilots vs 51/8) and would otherwise divide by the wrong carrier set.
     // A miss leaves the production estimate untouched (degrade to baseline, never to
     // garbage) and is COUNTED — ULTRA_GENIE_DEBUG prints hits/misses/geom_rejects per
-    // chunk, because a silent mispair is what made the old numbers unfalsifiable.
+    // chunk, because a silent mispair makes the numbers unfalsifiable.
     {
         auto& cap = ultra::genie::txCapture();
         const auto& pc = ultra::genie::passContext();
@@ -418,8 +416,8 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
             // Frame anchor = this pass's absolute position for the frame's FIRST data
             // symbol; the symbol within the frame is current_data_symbol_index_, which
             // is frame-relative on the presynced path and identical to the encoder's
-            // per-modulate() symbol_index. Anchoring at FRAME granularity is what fixes
-            // the residual misalignment: the receiver's sync convention puts the RX
+            // per-modulate() symbol_index. Anchoring at FRAME granularity avoids
+            // a residual misalignment: the receiver's sync convention puts the RX
             // position up to ~0.7 symbol away from the transmitted one (measured +796
             // samples on ITU Good), which a nearest-SYMBOL match aliases by exactly one
             // symbol — small residual, right geometry, wrong data.
@@ -493,38 +491,33 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
         }
     }
 
-    // Coherent-only OFDM (thread A 2026-05-31): the differential MMSE-equalize
-    // early-return (magnitude-tracked |H|, frozen LTS phase) was removed here —
-    // OFDM never carries a differential modulation now. Coherent equalization
-    // (pilot/LMS/RLS MMSE + soft-CSI + coherent DD) follows.
+    // Coherent-only OFDM: OFDM never carries a differential modulation. Coherent
+    // equalization (pilot/LMS/RLS MMSE + soft-CSI + coherent DD) follows.
     bool use_adaptive = config.adaptive_eq_enabled;
     const float reliability_noise_var = std::max(noise_variance, MIN_CARRIER_NOISE_VAR);
     const bool soft_gray_zone_csi = useSoftGrayZoneCsi(mod);
 
-    // 2026-06-12 Phase 2b: per-carrier channel-estimate-error LLR term (eps_H). The MMSE
+    // Per-carrier channel-estimate-error LLR term (eps_H). The MMSE
     // carrier_noise_var below models THERMAL noise only (sigma^2/(|H|^2+sigma^2)); on a
     // fading channel the true post-eq residual is dominated by per-carrier H-ESTIMATE
     // error, which the demapper otherwise asserts at full confidence -> confident-wrong
     // LLRs that poison the LDPC (fatal for tight 16QAM, absorbed by QPSK's margins).
-    // ULTRA_HERR_LLR_K (default 1.0 = ON since 2026-06-17; set =0 to DISABLE) scales the
+    // ULTRA_HERR_LLR_K (default 1.0 = ON; set =0 to DISABLE) scales the
     // pilot-anchored Wiener error_var into the noise NUMERATOR: nv =
     // (sigma^2 + k*err_var*|H|^2)/(|H|^2+sigma^2). QPSK/QAM8 ONLY (gated !soft_gray_zone_csi).
-    // Production form of the (net-negative) single-symbol ULTRA_LLR_NOISE_EMP_FLOOR —
-    // pilot-anchored, not single-symbol. k=1.0 is the VALIDATED value: a k-tune (0.5/1.0/2.0)
-    // on 16QAM R2/3 sp8 Good@20 peaks at 1.0; k=2.0 over-inflates (suppresses good carriers ->
-    // LDPC starves, CW-fails spike), k=0.5 under-weights. The Wiener error_var IS a calibrated
-    // variance, so trust it 1:1. data_phase2b_epsH_ktune_2026-06-12.tsv.
+    // Pilot-anchored, unlike the single-symbol ULTRA_LLR_NOISE_EMP_FLOOR diag (net-negative).
+    // k=1.0 is the measured optimum: a k-tune (0.5/1.0/2.0) on 16QAM R2/3 sp8 Good@20 peaks at
+    // 1.0; k=2.0 over-inflates (suppresses good carriers -> LDPC starves, CW-fails spike), k=0.5
+    // under-weights. The Wiener error_var IS a calibrated variance, so trust it 1:1.
     static const float kHerrLlrK = []() {
         if (const char* env = std::getenv("ULTRA_HERR_LLR_K")) {
             const float v = static_cast<float>(std::atof(env));
             if (v >= 0.0f) return v;  // env wins, including 0 to DISABLE
         }
-        // DEFAULT ON (2026-06-17): feed the calibrated per-carrier Wiener estimate-error
-        // variance into the LLR noise. Controlled OTASim A/B (same seed, moderate@20, only
-        // this knob): Mode-B confident-wrong CW-fails 147->21 (-86%), failed groups -75%,
-        // 50KB delivered in 2.4x fewer group-attempts. Principled (uses a variance the RX
-        // already computes; ~0 on flat/AWGN so no AWGN regression by construction). k=1.0 is
-        // the in-code-validated value (data_phase2b_epsH_ktune). See project_retx_modeB memory.
+        // DEFAULT ON: feed the calibrated per-carrier Wiener estimate-error variance into
+        // the LLR noise. Measured (moderate@20, only this knob): confident-wrong CW-fails -86%,
+        // failed groups -75%. Uses a variance the RX already computes; ~0 on flat/AWGN, so no
+        // AWGN regression by construction.
         return 1.0f;
     }();
 
@@ -534,7 +527,7 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
     // weighting. QAM16+ already have softGrayZoneNoiseInflation; stacking the relative one
     // on top double-counted and regressed AWGN@30 QAM16 (estimation noise on a flat channel
     // tripped the relative inflation and wrongly down-weighted good carriers). Leave QAM16+
-    // on their existing path; unify into one reliability model in the deferred refactor.
+    // on their existing path (one unified reliability model is a pending refactor).
     const bool apply_relative_csi =
         (mod == Modulation::QPSK || mod == Modulation::QAM8);
     float frame_mean_h_power = 0.0f;
@@ -545,7 +538,7 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
         frame_mean_h_power /= static_cast<float>(data_carrier_indices.size());
     }
 
-    // ULTRA_NULL_DIAG (Phase 2b fading-null forensics, default off): per-relative-depth-bin
+    // ULTRA_NULL_DIAG (fading-null forensics, default off): per-relative-depth-bin
     // reliability summary on the RX. Reveals whether carriers in relative nulls get an
     // appropriately HIGH noise-var (-> erasure LLRs) or stay overconfident, and whether the
     // eps_H error_var actually flags them. Bins by |H|^2 / frame-mean-|H|^2.
@@ -673,7 +666,7 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
         }
     }
 
-    // 2026-05-29 DIAG (ULTRA_LLR_NOISE_EMP_FLOOR): empirical post-eq noise-variance
+    // DIAG (ULTRA_LLR_NOISE_EMP_FLOOR): empirical post-eq noise-variance
     // FLOOR. The analytic MMSE carrier_noise_var above is a |H|²/thermal model; the
     // FAILURE_ATTRIBUTION eq_diag showed it under-estimates the true post-eq residual
     // by ~4-14x on Good@20 (un-modeled phase ramp / residual CFO / ISI / estimate
@@ -683,9 +676,8 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
     // the true residual (calibrates the LLR); on a deep null the equalized point lands
     // far from EVERY constellation point so the residual is huge → auto-erasure. Only
     // RAISES noise_var (never lowers), so it cannot make a well-calibrated carrier
-    // over-confident. Default off (k=0). If this rescues 16QAM on Good@20 the
-    // over-confident-LLR diagnosis is proven; the production form is a smoothed
-    // per-carrier empirical estimate (pilot-anchored), not single-symbol hard-decision.
+    // over-confident. Default off (k=0); measured net-negative. The production form is the
+    // pilot-anchored ULTRA_HERR_LLR_K term above, not single-symbol hard-decision.
     static const float kLLREmpFloor = []() {
         if (const char* env = std::getenv("ULTRA_LLR_NOISE_EMP_FLOOR")) {
             const float v = static_cast<float>(std::atof(env));
@@ -705,7 +697,7 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
 
     recordFailureAttributionSymbol(equalized, mod);
 
-    // ── Radio-agnostic decision-directed EVM SNR accumulation (Stage 1) ──
+    // ── Radio-agnostic decision-directed EVM SNR accumulation ──
     // Sum the gain-corrected EVM statistics (S_dd, S_ee, S_de) of the equalized data
     // constellation against its own hard decisions, over the NON-ERASED data carriers.
     // Always on (unlike the diagnostics above); finalized per burst in
@@ -864,7 +856,7 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
     // truth, LLRs exceed MAX_LLR and clip to +/-20. The LDPC is NORMALIZED
     // MIN-SUM — invariant to a uniform LLR scale — so the scale matters ONLY
     // through that clip, and a fully clipped frame decodes as hard decisions.
-    // Measured 2026-11-08 (measure_ack_fer, ITU Good, 96 frames/cell): 8PSK R3/4
+    // Measured (measure_ack_fer, ITU Good, 96 frames/cell): 8PSK R3/4
     // FER 29% @24 dB RISING to 40% @40-60 dB; FER climbing with SNR is that
     // saturation's signature.
     //

@@ -17,14 +17,14 @@ inline constexpr float kMinPreSyncLLR = 1.5f;
 inline constexpr float kMinBurstContinuationLLR = 2.0f;
 inline constexpr float kNearZeroLLR = 0.1f;
 inline constexpr float kMaxErasureLikeFraction = 0.30f;
-// SHAPE-BASED false-lock rejection (2026-07-05): the fraction of
+// SHAPE-BASED false-lock rejection: the fraction of
 // the population at which near-zero LLRs alone prove noise. Measured populations: every
 // genuine noise/false lock logged (PING-window noise, tone-locks, echo-era junk) reads
 // near_zero 52-99%; genuine-but-weak frames (16QAM head frame after a mode-hop COLD
-// reset, F92: mean 0.94, near_zero 18.5%) sit far below. The legacy `mean < 1.5` OR-arm
-// is modulation-blind — 16QAM's inner bits give mean |LLR| ~1 at moderate SNR (vs QPSK
-// 3-8), so a mean-alone guard shredded real, LDPC-decodable 16QAM frames as "false
-// locks" (the first-group-after-adopt crater class; three consecutive RTOs per incident).
+// reset: mean 0.94, near_zero 18.5%) sit far below. A `mean < 1.5` test alone is
+// modulation-blind — 16QAM's inner bits give mean |LLR| ~1 at moderate SNR (vs QPSK
+// 3-8), so a mean-alone guard shreds real, LDPC-decodable 16QAM frames as "false
+// locks" (three consecutive RTOs per incident).
 inline constexpr float kNoiseZeroDominatedFraction = 0.50f;
 inline constexpr float kMinLTSSignalPower = 1.0e-3f;
 // Below one step of a 24-bit converter (2^-23 of full scale = 1.2e-7): no live input, only a muted
@@ -127,7 +127,7 @@ inline LLRQuality evaluatePreSyncLLR(const float* bits,
     // Reject on the population SHAPE, not the mean alone. Noise is zero-DOMINATED
     // (fraction > 0.50 — every measured noise lock reads 52-99%); a low mean with a low
     // near-zero fraction is a weak-but-REAL signal — exactly what LDPC exists to decode
-    // (a mean-alone test shredded genuine 16QAM head frames at mean ~0.9, F92). The
+    // (a mean-alone test shreds genuine 16QAM head frames at mean ~0.9). The
     // low-mean arm survives but requires erasure-like support (mean < min AND
     // fraction > 0.30) so a truly degenerate stream still short-circuits pre-LDPC.
     quality.reject_as_false_lock =
@@ -166,7 +166,7 @@ inline constexpr uint64_t kConnectedOFDMLightSyncRescueStreak = 8;
 inline constexpr float kConnectedOFDMLightSyncRelaxFloor = 0.40f;
 inline constexpr float kConnectedOFDMLightSyncRescueFloor = 0.35f;
 
-// §16.4 escalation: after this many consecutive light-LTS rejects at a group
+// Light-reject escalation: after this many consecutive light-LTS rejects at a group
 // boundary, the warm/light path has clearly failed to re-acquire (e.g. coherent
 // QPSK stuck at the 0.90 gate, or the next group simply isn't where warm
 // predicted). Arm a full chirp+LTS re-anchor so the receiver catches the
@@ -178,7 +178,7 @@ inline constexpr float kConnectedOFDMLightSyncRescueFloor = 0.35f;
 // the resend lands.
 inline constexpr uint64_t kConnectedOFDMReanchorEscalateStreak = 12;
 
-// §9.7 Phase 2: WARM contiguous-data position floor. A coherent group-start
+// WARM contiguous-data position floor (sync audit §9.7). A coherent group-start
 // frame in the warm narrow window is contiguous with a just-decoded chirp
 // anchor (the descriptor), so its timing is already known — the cold 0.90 gate
 // (which guards against stale-phase / high-false-alarm COLD acquisition) does
@@ -186,9 +186,8 @@ inline constexpr uint64_t kConnectedOFDMReanchorEscalateStreak = 12;
 // 0.55-0.91 on Good@20 seed 1); the narrow predicted window has tiny
 // false-alarm volume, so acceptance is position + LDPC gated, floored just
 // above the data-autocorrelation noise ceiling (~0.45; real faded group-start
-// data sits at 0.52-0.61). Deeper fades (< floor) are handled by the §16.4
-// chirp re-anchor escalation. This is the principled replacement for the
-// hand-tuned warm-handoff override.
+// data sits at 0.52-0.61). Deeper fades (< floor) are handled by the
+// light-reject chirp re-anchor escalation.
 inline constexpr float kWarmWindowCoherentFloor = 0.50f;
 
 inline float deriveNarrowWindowMagnitudeThreshold(float wide_window_threshold,
@@ -236,7 +235,7 @@ inline LightSyncThresholds lightSyncThresholds(bool is_coherent,
         thresholds.threshold_reduction_db =
             10.0f * std::log10(thresholds.false_positive_window_reduction);
         if (is_coherent) {
-            // §9.7 Phase 2: position + LDPC gated WARM acceptance for the
+            // Position + LDPC gated WARM acceptance for the
             // contiguous coherent group-start frame. NOT the √r narrowing law
             // (which over-relaxes 0.90→0.43, below the noise ceiling — see audit
             // §8.4); a noise-floor-aware floor justified by the predicted-window
@@ -327,9 +326,9 @@ struct CFODriftDecision {
 // chirp, LTS or pilot estimate, or a certified rollback). An unestablished tracker holds the
 // DEFAULT 0 Hz, which is not information: a real radio's dial offset is almost never 0, so
 // "falling back to 0" turns a low-confidence-but-right chirp (e.g. 7.3 Hz at corr 0.80) into a
-// 7.3 Hz error the LTS stage cannot repair (outside its 5 Hz window). Measured 2026-11-08 with the
-// new simulator dial offset: 27/48 Good@20 frames forced to 0 Hz, 62.5 % FER vs 4.2 % at the true
-// CFO. The 0 Hz simulator made that fallback look safe for months. An unestablished tracker
+// 7.3 Hz error the LTS stage cannot repair (outside its 5 Hz window). Measured with a 7.3 Hz
+// simulator dial offset: 27/48 Good@20 frames forced to 0 Hz, 62.5 % FER vs 4.2 % at the true
+// CFO; a 0 Hz simulator hides this. An unestablished tracker
 // therefore ACCEPTS the chirp; a multipath phantom in it (<= CP / (2 kappa) = 4.8 Hz) is
 // corrected by the first OFDM frame's LTS stage (src/ofdm/lts_cfo_update.hpp: uncertified
 // prior).
@@ -363,7 +362,7 @@ inline CFODriftDecision limitConnectedCFODrift(bool connected,
     return decision;
 }
 
-// ═══ BUG-ANCHOR-CFO-KILL (2026-07-05): connected full-anchor CFO seed ═══
+// ═══ BUG-ANCHOR-CFO-KILL: connected full-anchor CFO seed ═══
 // On a CONNECTED OFDM link the full dual-chirp re-anchor is a TIMING event — its
 // gap-derived CFO estimate has sigma ~0.3-1.15 Hz under fading (differential
 // up/down peak jitter manufactures phantoms on a ~0 Hz channel), while the warm

@@ -311,10 +311,8 @@ void OFDMDemodulator::Impl::demodulateSymbol(const std::vector<Complex>& equaliz
 
     float llr_sign = llr_sign_flip ? -1.0f : 1.0f;
 
-    // Coherent-only OFDM (thread A 2026-05-31): the differential (DBPSK/DQPSK/D8PSK)
-    // reference initialization, the D8PSK two-pass dispatch, and the differential
-    // scratch buffers were removed here — OFDM never carries a differential
-    // modulation now (differential lives in MC-DPSK).
+    // Coherent-only OFDM: no differential reference state — OFDM never carries a
+    // differential modulation (differential lives in MC-DPSK).
 
     size_t constellation_padding_skipped = 0;
     size_t constellation_weak_diff_skipped = 0;
@@ -500,12 +498,6 @@ void OFDMDemodulator::Impl::demodulateSymbol(const std::vector<Complex>& equaliz
     }
     appendConstellationSymbols(constellation_update, mod);
 }
-
-// =============================================================================
-// DEAD CODE REMOVED (thread A 2026-05-31): computeFadingIndex (callerless),
-// demodulateD8PSKTwoPass, and demodulateDQPSKTwoPass were the differential
-// two-pass / fading-index helpers. OFDM is coherent-only; they are gone.
-// =============================================================================
 
 void OFDMDemodulator::Impl::updateQuality() {
     quality.snr_db = 10.0f * std::log10(estimated_snr_linear);

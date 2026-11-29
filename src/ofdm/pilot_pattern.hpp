@@ -76,13 +76,11 @@ inline size_t logicalForFftIndex(const ModemConfig& config, int fft_idx) {
 }
 
 // ---------------------------------------------------------------------------
-// Phase 0 (EFFECTIVE_SINR handoff §9): the carrier -> FREQUENCY contract.
+// The carrier -> FREQUENCY contract.
 //
-// Until 2026-07-29 nothing in the tree converted a carrier to Hz -- the mapping
-// lived implicitly in the mixer + IFFT convention and had to be re-derived by
-// hand every time. That is precisely the kind of gap that lets a comparison be
-// made in the wrong domain without anyone noticing, so it is now a function with
-// a test (`OFDMCarrierOrdering`).
+// The mapping is otherwise implicit in the mixer + IFFT convention; left
+// implicit, it lets a comparison be made in the wrong domain without anyone
+// noticing, so it is a function with a test (`OFDMCarrierOrdering`).
 //
 // THE CONTRACT, verified against buildCarrierPattern() below:
 //   * carriers run k = -floor(Nc/2) .. +ceil(Nc/2), SKIPPING k = 0 (the DC bin is

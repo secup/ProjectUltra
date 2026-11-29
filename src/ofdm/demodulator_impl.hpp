@@ -51,16 +51,16 @@ struct OFDMDemodulator::Impl {
 
     // Channel estimate (per carrier)
     std::vector<Complex> channel_estimate;
-    // 2026-06-12 Phase 2b: per-carrier NORMALIZED channel-estimate error variance (the
+    // Per-carrier NORMALIZED channel-estimate error variance (the
     // Wiener interpolator's MMSE residual in [0,1], or the 0.04 non-Wiener fallback),
     // populated in updateChannelEstimate, consumed in equalize() as the eps_H LLR term
     // (ULTRA_HERR_LLR_K). Indexed by fft carrier, parallel to channel_estimate.
     std::vector<float> per_carrier_h_error_var_;
-    // 2026-05-29 diag (ULTRA_GENIE_LTS_FREEZE): a frozen copy of the full-band LTS
-    // channel estimate, re-applied to every data symbol to bypass sparse-pilot
-    // re-interpolation. On a frozen/noiseless channel the LTS H is the exact true H
-    // (measured through the demod's own frontend), so this is a true genie that
-    // isolates estimation/interpolation from post-equalization for 16QAM.
+    // Diag (ULTRA_GENIE_LTS_FREEZE): a frozen copy of the full-band LTS channel
+    // estimate, re-applied to every data symbol to bypass sparse-pilot
+    // re-interpolation. Only on a frozen NOISELESS channel is the LTS H the exact
+    // true H; at finite SNR it is one noisy snapshot, not a perfect-CSI genie
+    // (src/ofdm/iterative_chest.hpp).
     std::vector<Complex> genie_lts_h_;
     float noise_variance = 0.1f;
 
@@ -75,7 +75,7 @@ struct OFDMDemodulator::Impl {
     bool last_snr_db_estimate_valid = false;
     float last_snr_db_estimate = 0.0f;
 
-    // ── Radio-agnostic decision-directed EVM SNR (Stage 1, 2026-07-24) ──
+    // ── Radio-agnostic decision-directed EVM SNR ──
     // Measured from the scatter of the equalized DATA constellation around its own
     // hard decisions: SNR = Sum|hardDecision|^2 / Sum|equalized - hardDecision|^2 over
     // non-erased data carriers, accumulated across a burst's data symbols. This is the
@@ -84,7 +84,7 @@ struct OFDMDemodulator::Impl {
     // kOfdmLegacyAnchorScaleOffsetDb). It measures signal power empirically (Sum|decision|^2)
     // so it is constant-free regardless of constellation normalization. Exactly what
     // MC-DPSK's data-aided estimator does in the differential domain (multi_carrier_dpsk.hpp).
-    // Stage 1: parallel/logged only — NOT consumed by rate selection yet.
+    // Consumed by the EVM rate selector (protocol/evm_rate_selector.hpp).
     // GAIN-CORRECTED EVM: the MMSE equalizer leaves a scalar gain-shrinkage on the
     // constellation, so a raw |eq - decision|^2 counts that gain error as "noise" and
     // saturates the SNR at high true-SNR. Remove it by the least-squares fit g = S_de/S_ee
@@ -283,7 +283,7 @@ struct OFDMDemodulator::Impl {
     // default). Rationale + adaptivity derivation: src/ofdm/iterative_chest.hpp.
     // Every member below is inert while data_aided_enabled_ is false, and the
     // three behavioural hooks (flat storage domain, absolute time base, skipped
-    // history reset) are each guarded so the knob-off path is byte-identical.
+    // history reset) are each guarded so the knob-off path is unaffected.
     // ======================================================================
     bool data_aided_enabled_ = false;
 

@@ -1,20 +1,18 @@
 #pragma once
 
-// 2026-05-29 DIAGNOSTIC ONLY (ULTRA_GENIE_DATA_AIDED). True per-symbol "data-aided"
-// channel genie: the OFDM modulator captures the exact transmitted frequency-domain
-// symbol X[k] per data OFDM symbol; the demodulator's equalizer then overrides its
-// channel estimate with the EXACT effective channel H[k] = Y[k] / X[k]. Because both
-// Y and X are in the demod's own units, this is the exact end-to-end per-carrier
-// channel with no model, no interpolation, and no temporal staleness — the only genie
-// proxy without a confound. Used to split the 16QAM decodability wall into estimation
-// (genie -> 16QAM decodes) vs post-equalization (genie -> still fails).
+// DIAGNOSTIC ONLY (ULTRA_GENIE_DATA_AIDED). Per-symbol "data-aided" channel genie: the
+// OFDM modulator captures the exact transmitted frequency-domain symbol X[k] per data
+// OFDM symbol; the demodulator's equalizer then overrides its channel estimate with
+// H[k] = Y[k] / X[k]. CAUTION: this is circular — through the MMSE combiner it returns X
+// with the noise divided out, i.e. a NOISELESS SYMBOL ORACLE, not perfect CSI (see
+// src/ofdm/iterative_chest.hpp; the valid perfect-CSI oracle is genie_true_h.hpp).
 // Single-process harness (measure_ack_fer) only; not wired into any production path.
 //
 // ---------------------------------------------------------------------------
-// 2026-07-28 ALIGNMENT REWRITE — why the FIFO cursor could never work
+// ALIGNMENT — why an in-order FIFO cursor cannot work
 // ---------------------------------------------------------------------------
-// The original design was an in-order FIFO: one push per TX data symbol, one
-// consuming read per equalize(). Measured on the live decoder, that premise is
+// An in-order FIFO (one push per TX data symbol, one consuming read per
+// equalize()) assumes a 1:1 pairing. Measured on the live decoder, that premise is
 // false in BOTH directions:
 //
 //   * The decoder equalizes the SAME physical symbol 2-6 times. A clean 4-CW frame
@@ -30,7 +28,7 @@
 //     fade realization, so the read set is channel-dependent.
 //
 // A consuming cursor therefore cannot be repaired by better keying of the cursor
-// itself. The fix is to stop counting and start addressing: every capture entry
+// itself. Instead of counting, the capture is addressed: every capture entry
 // carries its ABSOLUTE SAMPLE OFFSET in the transmitted stream, and the decoder looks
 // up (never consumes) by the absolute sample position of the symbol it is equalizing:
 //
@@ -43,7 +41,7 @@
 // (n_data/n_pilot), which is what declines the control-first peek (47 vs 51). A miss
 // leaves the production estimate untouched — the genie degrades to baseline, never to
 // garbage — and misses/geometry rejects are counted and printed (ULTRA_GENIE_DEBUG),
-// because a SILENT mispair is exactly what produced the old bogus numbers.
+// because a SILENT mispair produces bogus numbers that nothing can falsify.
 
 #include "ultra/types.hpp"
 
@@ -273,7 +271,7 @@ inline PassContext& passContext() {
 }
 
 // ---------------------------------------------------------------------------
-// 2026-07-28 DIAGNOSTIC ONLY (ULTRA_EQ_TRACE=1): decoder equalize() call-tree
+// DIAGNOSTIC ONLY (ULTRA_EQ_TRACE=1): decoder equalize() call-tree
 // tracer. Answers "how many times, from which call site, for which symbol" so
 // the genie alignment can be attributed to a specific out-of-band
 // probe/peek/retry rather than guessed at. Pure stderr, no production effect.

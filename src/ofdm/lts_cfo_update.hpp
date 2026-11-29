@@ -1,13 +1,12 @@
 #pragma once
 
-// Frame-constant CFO update from the LTS pair (2026-11-08). Replaces the 2026-07-29 "seed
-// gate" (`|chirp CFO| >= 0.75 Hz || across-carrier CV < 0.20`), which was a heuristic on the
-// wrong quantities: its seed branch was DEAD in production (the decoder pre-corrects every
-// OFDM frame by the tracked CFO and hands the demod 0 Hz, so |old CFO| >= 0.75 never held),
-// and its flatness branch is false on every Rayleigh channel. Net effect: on fading the LTS
-// never corrected a wrong chirp CFO. Measured (measure_ack_fer, production geometry, ITU
-// Moderate, 3 seeds x 48 frames): QPSK R1/2 14.6 % / 17.4 % FER at 20 / 26 dB with the gate,
-// 0.0 % / 0.0 % with the sync CFO forced to the simulator's true value.
+// Frame-constant CFO update from the LTS pair. NEVER gate it on |CFO| magnitude or channel
+// flatness (BUG-LTS-CFO-SEED-GATE): the decoder pre-corrects every OFDM frame by the tracked CFO
+// and hands the demod 0 Hz, so a |CFO| test never holds, and a flatness test is false on every
+// Rayleigh channel — on fading the LTS then never corrects a wrong chirp CFO. Measured
+// (measure_ack_fer, production geometry, ITU Moderate, 3 seeds x 48 frames): QPSK R1/2 14.6 % /
+// 17.4 % FER at 20 / 26 dB under such a gate, 0.0 % / 0.0 % with the sync CFO forced to the
+// simulator's true value.
 //
 // Model. Each frame starts from a PRIOR CFO (the tracked value, applied by pre-correction).
 // The LTS pair (two identical training symbols one symbol period T apart) measures the
@@ -45,7 +44,7 @@
 //
 // Evidence. On noise the unit-phasor sum is complex Gaussian, so chi = |S|^2 / n ~ Exp(1); a
 // correction is only made when chi >= ln(1000) (false-correction probability 1e-3 per frame),
-// the probability-derived replacement of the old fixed coherence threshold 0.70. It is the
+// a probability-derived threshold, not a fixed coherence threshold. It is the
 // same frame-evidence threshold the turbo re-anchor exemption uses.
 
 #include <algorithm>

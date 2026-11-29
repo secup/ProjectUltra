@@ -69,7 +69,7 @@ public:
         if (snaps_.size() >= kMinSnapsForReading) {
             score_sum_ += static_cast<double>(normAutocov(1));
             ++score_n_;
-            // COHERENCE-AREA (2026-06-20, the RADIO-AGNOSTIC discriminator): the multi-lag sum of
+            // COHERENCE-AREA (the RADIO-AGNOSTIC discriminator): the multi-lag sum of
             // the normalized |H|^2 autocovariance over lags 1..kAreaLags. Like the lag-1 score it is
             // dimensionless (normalized by lag-0 -> level/gain invariant), but the multi-lag sum (a)
             // dilutes the single-lag mean-reverting selectivity artifact and (b) captures SUSTAINED

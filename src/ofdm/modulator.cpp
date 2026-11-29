@@ -272,7 +272,7 @@ struct OFDMModulator::Impl {
             }
         }
 
-        // 2026-05-29 diag (ULTRA_GENIE_DATA_AIDED): capture the exact transmitted
+        // Diag (ULTRA_GENIE_DATA_AIDED): capture the exact transmitted
         // freq-domain symbol so the decoder can form the true per-symbol channel
         // H[k] = Y[k]/X[k]. ONLY for DATA symbols (genie_capture=true at the data
         // caller) — NOT for LTS/probe symbols, which the decoder handles separately
@@ -314,11 +314,11 @@ struct OFDMModulator::Impl {
         // The SAME average power per OFDM symbol for every geometry: with the 1/N inverse FFT a
         // symbol of Ncar unit-power carriers has real passband power (Ncar / 2)(scale / N)^2, so
         // the scale grows as N / sqrt(Ncar) from the wideband geometry output_scale was set on
-        // (1024-point FFT, 59 carriers: factor exactly 1, wideband unchanged). Until 2026-11-10
-        // one scale served every geometry and the narrowband symbol (2048, 21 carriers) left the
-        // modulator 10.5 dB below the wideband one; the transmission's 0.8 peak normalization
-        // (ModemEngine::postProcessTx) then let the constant-envelope chirp set the peak, and the
-        // narrowband data rode 6.7 dB under the transmitter's budget (BUG-NARROW-TX-LEVEL).
+        // (1024-point FFT, 59 carriers: factor exactly 1). With one scale for every geometry the
+        // narrowband symbol (2048, 21 carriers) leaves the modulator 10.5 dB below the wideband
+        // one; the transmission's 0.8 peak normalization (ModemEngine::postProcessTx) then lets
+        // the constant-envelope chirp set the peak, and the narrowband data rides 6.7 dB under
+        // the transmitter's budget (BUG-NARROW-TX-LEVEL).
         auto& real_signal = real_signal_scratch;
         real_signal.resize(complex_signal.size());
         constexpr float kLevelReferenceFft = 1024.0f;
@@ -456,8 +456,7 @@ Samples OFDMModulator::modulate(ByteSpan data, Modulation mod,
             }
             if (c == carriers_per_symbol - 1) symbol_count++;
 
-            // Coherent constellation mapping (OFDM is coherent-only; the
-            // differential DBPSK/DQPSK/D8PSK TX encoder was removed — differential
+            // Coherent constellation mapping (OFDM is coherent-only; differential
             // lives in MC-DPSK, which uses its own modulator).
             Complex sym = mapBits(bits, mod);
             symbol_data.push_back(sym);

@@ -19,7 +19,7 @@
 // it is applied only when it is significant against the BETWEEN-group spread (or the within-group
 // standard error, whichever is larger): |s| > kSignificance * se, with at least two groups. A
 // faded frame or a fading trend therefore never re-slices anything — the failure that made
-// per-frame timing correction harmful on Good fading (§14.25, May 2026) — while a real clock offset,
+// per-frame timing correction harmful on Good fading (INV-SCO-001) — while a real clock offset,
 // identical in every group, is removed from the second or third group on.
 //
 // Units: offsets and corrections in samples, positive = move the slice LATER (the convention of

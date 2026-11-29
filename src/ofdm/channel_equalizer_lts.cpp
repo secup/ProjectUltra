@@ -23,7 +23,7 @@ namespace {
 // ULTRA_CHEST_NOISE_SCALE — corrects the 3.01 dB decode-path noise-scale error (see the
 // derivation at the assignment site). DEFAULT-OFF. Deliberately NOT a function-local
 // `static const`: that latches the env on first call, so one process could only ever see one
-// value and an A/B test in a single binary would be impossible. This is read once per LTS
+// value and an in-process comparison would be impossible. This is read once per LTS
 // estimate, never on a per-symbol hot path.
 bool chestNoiseScaleFixEnabled() {
     const char* e = std::getenv("ULTRA_CHEST_NOISE_SCALE");
@@ -96,20 +96,20 @@ void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power,
         // level, so the ratio is invariant) and apply the SAME constant measurement-gain
         // offset the fitted-gain path below uses to reach the in-band operator convention.
         // In the sim (signal at reference, |H|² ≈ output_scale²·0.25·cp) this is unchanged.
-        // 2026-07-07 CALIBRATION FIX (+3.2 dB AWGN optimism root-caused):
+        // CALIBRATION (removes a +3.2 dB AWGN optimism):
         // (a) DEBIAS the signal power: signal_power is the mean of RAW
         //     per-symbol LS |h|^2, whose expectation is |H|^2 + N*sigma^2 —
         //     the per-bin estimation noise INFLATES it by exactly the
         //     (scale-corrected) noise power. Subtract it; floor keeps deep
         //     fades finite (-20 dB per-carrier) instead of log(<=0).
-        //     This term (+10log10(1+1/SNR_c)) GREW under fading — the
-        //     "reads 16.4 while the link can't hold QPSK R1/2" optimism.
-        // GLITCH GUARD (rig F237, 2026-07-13): a frame that achieved LTS sync
+        //     This term (+10log10(1+1/SNR_c)) GROWS under fading — an
+        //     undebiased meter reads 16 dB on a link that can't hold QPSK R1/2.
+        // GLITCH GUARD: a frame that achieved LTS sync
         // has processing-gain-proven signal presence — a same-frame noise
         // estimate at/above the signal power is a MEASUREMENT FAULT (timing
         // slip / CFO glitch corrupting the LTS pair), not channel state.
         // Without this, the debias floors at 0.01x and one glitch frame
-        // injects a -19.5 dB reading into the EMA (rig meter collapsed to
+        // injects a -19.5 dB reading into the EMA (a rig meter collapsing to
         // -9.2 at a 20 dB channel -> authority demote churn + ACK-staircase
         // flapping). Skip the update; the EMA holds and the next clean frame
         // measures honestly. A GENUINE deep fade produces no LTS sync and
@@ -121,7 +121,7 @@ void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power,
             signal_power - corrected_noise_power;
         const float snr_per_carrier_db = 10.0f * std::log10(
             debiased_signal_power / std::max(corrected_noise_power, 1.0e-12f));
-        // (b) GEOMETRIC per-carrier -> in-band conversion. The old
+        // (b) GEOMETRIC per-carrier -> in-band conversion. A
         //     measurement_gain implicitly credited the OFDM signal with the
         //     PING-chirp reference power (output_scale^2/4 vs
         //     kModemReferencePower), over-reporting by a structural
@@ -169,7 +169,7 @@ void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power,
     // signal_power. Averaging bins reduces estimator variance; it is not RF
     // gain. The temporal pilot path also fits one common complex gain, removing
     // one complex degree of freedom, so undo that small residual-noise bias.
-    // Same 2026-07-07 calibration fix as the noise_reference_only path above:
+    // Same calibration as the noise_reference_only path above:
     // debias the LS signal power, then the GEOMETRIC per-carrier -> in-band
     // conversion (2*Ncar/N), no reference-power/CP terms. The fitted-common-
     // gain dof correction on the residual is kept (one complex dof removed).
@@ -391,13 +391,14 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
             const float cfo_coherence =
                 std::abs(phase_diff_sum) / static_cast<float>(cfo_valid);
 
-            // FRAME-CONSTANT CFO UPDATE (2026-11-08; derivations in src/ofdm/lts_cfo_update.hpp).
+            // FRAME-CONSTANT CFO UPDATE (derivations in src/ofdm/lts_cfo_update.hpp).
             // Correction K * r only when the prior is UNCERTIFIED (set per frame by the decoder
             // through setCfoPriorSigmaHz) and r is significant against this LTS pair's own
             // coherence-derived standard error (|r| > 3 sigma_r); K = P / (P + R) ~ 1. Applied
-            // only when the pair is evidence of a real training pair (chi >= ln 1000). Replaces the seed/flatness gate, which never fired on
-            // fading (its seed branch was dead after CFO pre-correction) and so left a wrong
-            // chirp CFO uncorrected for whole groups. The |r| < 5 Hz sanity bound stays: it is
+            // only when the pair is evidence of a real training pair (chi >= ln 1000). Never gated
+            // on |CFO| or channel flatness (BUG-LTS-CFO-SEED-GATE: such a gate never fires on
+            // fading and leaves a wrong chirp CFO uncorrected for whole groups). The |r| < 5 Hz
+            // sanity bound is
             // the uncertified prior's own phantom bound (CP / (2 kappa) = 4.8 Hz) rounded up.
             const double sigma_r = lts_cfo::residualSigmaHz(
                 cfo_coherence, cfo_valid, static_cast<double>(symbol_duration));
@@ -529,17 +530,17 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
     LOG_DEMOD(INFO, "LTS channel estimate: %zu data + %zu pilot carriers",
               data_carrier_indices.size(), pilot_carrier_indices.size());
 
-    // 2026-05-29 diag (ULTRA_GENIE_LTS_FREEZE): snapshot the full-band LTS channel
+    // Diag (ULTRA_GENIE_LTS_FREEZE): snapshot the full-band LTS channel
     // estimate so the genie test can hold it across this frame's data symbols
     // instead of re-interpolating from sparse pilots. See demodulator_impl.hpp.
     if (genieLtsFreezeEnabled()) {
         genie_lts_h_ = channel_estimate;
     }
 
-    // 2026-07-29 diag (genie_true_h): on the CLEAN pass the received signal is
+    // Diag (genie_true_h): on the CLEAN pass the received signal is
     // H(x)X with negligible noise, so this LTS estimate IS the true H, already
     // in the equalizer's own domain and scaling. Store it for the noisy pass.
-    // See src/ofdm/genie_true_h.hpp for why the two older oracles are invalid.
+    // See src/ofdm/genie_true_h.hpp for why the two other oracles are invalid.
     // FIRST capture per frame only. The clean pass is pumped for a fixed budget
     // and re-syncs several times per frame (~4.5 measured), so a last-wins buffer
     // ends up holding an H from the trailing dead air -- which, injected into
@@ -620,7 +621,7 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
             float lts_snr = lts_signal_power / std::max(lts_noise_var, 1e-10f);
             lts_snr = std::max(3.16f, std::min(10000.0f, lts_snr));
 
-            // ULTRA_CHEST_NOISE_SCALE (2026-07-29, DEFAULT-OFF) — the 3.01 dB scale error.
+            // ULTRA_CHEST_NOISE_SCALE (DEFAULT-OFF) — the 3.01 dB scale error.
             //
             // `lts_noise_var` is NOT the per-symbol data noise. With h0 = H + n0 and
             // h1 = H + n1 (E|n|² = σ²_bin each), diff = n1 - n0 so E|diff|² = 2σ²_bin, and
@@ -636,18 +637,17 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
             //
             // WHY THIS MIGHT MATTER MORE THAN IT LOOKS: it makes the MMSE denominator
             // INTERNALLY INCONSISTENT with its numerator. That is a candidate explanation
-            // for the standing anomaly that ULTRA_GENIE_LTS_FREEZE — genuinely perfect
-            // full-band frequency CSI — measures WORSE than baseline (2/30 vs 14/30,
-            // Good@20 s7): supplying an exact H while the noise term stays mis-scaled by 2x
-            // leaves conj(H)Y/(|H|^2+nv) using a denominator that no longer matches. Fixing
-            // the scale and re-running LTS-freeze is the discriminating experiment.
+            // for part of ULTRA_GENIE_LTS_FREEZE measuring WORSE than baseline (2/30 vs
+            // 14/30, Good@20 s7) — though that oracle is NOT perfect CSI (one noisy LTS
+            // snapshot, see iterative_chest.hpp): with the noise term mis-scaled by 2x,
+            // conj(H)Y/(|H|^2+nv) uses a denominator that no longer matches its numerator.
             //
             // The no-second-LTS fallback at :774 (signal_power / DEFAULT_SNR_LINEAR) already
             // carries data-noise semantics and is untouched.
             noise_variance = chestNoiseScaleFixEnabled() ? (2.0f * lts_noise_var)
                                                          : lts_noise_var;
             estimated_snr_linear = lts_snr;
-            // NOISE SOURCE (external review 2026-07-10, finding 1): the meter
+            // NOISE SOURCE: the meter
             // must measure noise IN THE OCCUPIED BAND. The guard bins sit just
             // ABOVE it (~3 kHz+ audio) — on white sim noise they read the same
             // density, but real-radio SSB filtering and hardware channel-sim
@@ -851,7 +851,7 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
                   last_snr_db_estimate_valid ? last_snr_db_estimate : 0.0f);
     }
 
-    // ── Frequency-selectivity (delay spread) from the LTS channel estimate (2026-06-08) ──
+    // ── Frequency-selectivity (delay spread) from the LTS channel estimate ──
     // The fading_index above is the across-carrier CV of |H| — it measures fade DEPTH,
     // which is identical for the equal-gain 2-path Good/Moderate/Poor presets, so it
     // cannot discriminate delay spread (measured: Good 0.55 == Moderate 0.58). The
@@ -862,10 +862,10 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
     // spread. Single-snapshot, receiver-side, from the connect frame; feeds
     // last_delay_spread_ms as the frequency-selectivity base for rate selection.
     //
-    // REFINEMENT (2026-06-09): measure ONLY on a full preamble (>=2 raw LTS symbols). The
+    // Measure ONLY on a full preamble (>=2 raw LTS symbols). The
     // warm/light data preambles carry an equalized/smoothed H that reads artificially flat
     // (the frequency correlation never crosses 0.5 -> coh_bw pins high -> tau under-read), which
-    // is what dragged the per-run median down and overlapped good/moderate. Also reject a
+    // drags the per-run median down and overlaps good/moderate. Also reject a
     // physically-implausible blow-up (coh_bw < kMinPlausibleCohBwHz): a deep fade can decorrelate
     // adjacent carriers and crash coh_bw to ~34 Hz (~4.6 ms "delay") — keep the prior good value.
     constexpr float kMinPlausibleCohBwHz = 80.0f;  // ~2 ms delay-spread ceiling (beyond Poor HF)
@@ -944,7 +944,7 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
     seedWienerPilotHistoryFromCurrentChannel(wiener_symbol_base_ - 1);
     snr_symbol_count = num_symbols;
 
-    // Phase 5 diag: pair the captured LTS H with the noise variance that was
+    // Diag (genie_true_h): pair the captured LTS H with the noise variance that was
     // actually derived for THIS frame. Must run after every noise_variance
     // assignment above; see the note at the capture site.
     if (ultra::ofdm::genie_true_h::mode() == ultra::ofdm::genie_true_h::Mode::Capture &&

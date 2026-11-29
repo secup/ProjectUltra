@@ -1,7 +1,6 @@
 #pragma once
 
-// Phase 0 (EFFECTIVE_SINR handoff §9): "define actual symbol timestamps and all
-// estimator reset rules."
+// Actual symbol timestamps and all estimator reset rules.
 //
 // This is documentation, not code. The arithmetic half is already executable and
 // pinned by the `CyclicPrefixGeometry` test (tests/test_cyclic_prefix_geometry.cpp);
@@ -100,7 +99,7 @@
 //       wipes warm-sync every turnaround.
 //
 // ============================================================================
-// 4. KNOWN GAP (not fixed here; Phase 0 is "no production behavior change")
+// 4. KNOWN GAP (not fixed here; this contract changes no production behaviour)
 // ============================================================================
 //
 // setAbsoluteTrainingPosition() is NOT called on the normal burst-continuation

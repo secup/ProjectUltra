@@ -1,6 +1,6 @@
 #pragma once
 
-// Burst acquisition mode (Stage 2 of the 2026-11-08 speed plan).
+// Burst acquisition mode (docs/EVM_RATE_SELECTION_2026_11_08.md speed stack).
 //
 // ULTRA_BURST_ACQ=structure: the connected wideband GROUP-START search runs the
 // preamble-less chi structure detector (IWaveform::detectFrameStructure, dispatched from
@@ -23,7 +23,7 @@ inline bool structureAcquisitionEnabled();
 
 // A receiver that joins without a handshake (the GUI's OFDM --monitor mode, `ultra prx`) has no
 // session CFO reference. The structure detector then acquires on the CFO it measures from the
-// burst itself (BUG-STRUCTURE-ACQ-DROPS-CFO, fixed 2026-11-12), but that measurement aliases beyond
+// burst itself (BUG-STRUCTURE-ACQ-DROPS-CFO), but that measurement aliases beyond
 // +-fs/(2 x symbol) = +-21.4 Hz, while the dual chirp every chirp-preambled frame carries reaches
 // +-50 Hz: a receiver whose dial offset is unknown acquires on the chirp. Burst groups sent without
 // a chirp are then not acquired; ULTRA_BURST_ACQ=structure decodes them within +-21.4 Hz (an

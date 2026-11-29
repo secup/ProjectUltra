@@ -668,7 +668,7 @@ private:
     // Double-checked lazy init: the flag is published with release after the templates are
     // written and read with acquire, so a thread that sees it set sees them too. A plain bool
     // let a weakly ordered CPU (ARM) observe the flag before the template data and read a null
-    // vector (two decode-thread SIGSEGVs at address 0 in detectChirpTemplateFFT, 2026-11-11).
+    // vector (a decode-thread SIGSEGV at address 0 in detectChirpTemplateFFT).
     mutable std::atomic<bool> fft_initialized_{false};
     mutable std::mutex fft_init_mutex_;  // Protects FFT initialization
 
@@ -831,11 +831,10 @@ private:
 
         // The noise-referenced threshold decides wherever it can be measured (>= 64 cells): it is
         // the level this window's own noise reaches about once per hour, whatever filter shaped it.
-        // The fixed threshold applies only to a window too short to measure (noise_floor 0). Until
-        // 2026-11-22 the fixed 0.15 stayed a floor under it: a wideband chirp reads ~0.16-0.20 at
-        // -10 dB in-band behind a radio's IF filter (noise-referenced level ~0.11 there), so the
-        // weaker of a dual chirp's two halves fell under 0.15 and a -10 dB PONG was never heard
-        // (GUI AWGN -10 dB seeds 42/43: up 0.164-0.169, down under 0.15).
+        // The fixed threshold applies only to a window too short to measure (noise_floor 0); it is
+        // NOT a floor under the measured one: a wideband chirp reads ~0.16-0.20 at -10 dB in-band
+        // behind a radio's IF filter (noise-referenced level ~0.11 there), so a fixed 0.15 floor
+        // drops the weaker of a dual chirp's two halves and a -10 dB PONG is never heard.
         const float accept = (noise_floor > 0.0f) ? noise_floor : threshold;
         if (best_corr < accept) {
             if (best_corr >= threshold) {

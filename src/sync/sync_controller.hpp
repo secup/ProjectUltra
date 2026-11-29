@@ -2,12 +2,9 @@
 
 // SyncController — the single owner of OFDM sync STATE and the acquisition DECISION.
 //
-// Target architecture for the sync-acquisition refactor (docs/SYNC_ACQUISITION_FIX_PLAN_2026_05_31.md
-// §7, building on docs/SYNC_SUBSYSTEM_AUDIT_2026_05_29.md §9). It collapses the current sprawl —
-// detectors in chirp_sync/waveforms, orchestration in streaming_sync_acquisition.cpp, 12 loose
-// state members on StreamingDecoder, policy in signal_policy/arrival_policy, 6 entry points, one
-// flag flipped in 11 places — into ONE object with a 3-state machine, two detectors it CALLS, and
-// one acceptance rulebook.
+// Design: docs/SYNC_ACQUISITION_FIX_PLAN_2026_05_31.md §7 and docs/SYNC_SUBSYSTEM_AUDIT_2026_05_29.md
+// §9. ONE object with a 3-state machine, the detectors it CALLS, and one acceptance rulebook, instead
+// of sync state and policy spread across the decoder, the waveforms and the policy headers.
 //
 // What it OWNS:        the SyncMode, the timing prediction, confidence, miss counters, last_cfo,
 //                      the which-detector/which-window/accept-or-not decision, the acceptance rule.
@@ -20,18 +17,17 @@
 // 0.90/0.52/0.50 correlation thresholds apply only to COLD / RE_ACQUIRE. MC-DPSK needs no special
 // case: supportsDataPreamble()==false ⇒ the WARM "light LTS" call falls back to the full chirp.
 //
-// MIGRATION STATUS (2026-05-31): the controller OWNS the sync state + the policy decisions
-// (acceptLightSyncCandidate / planWarmSearch / the noteFrameArrival* + seedArrivalAfterDelay
-// transition machine + the derived phase). The decode loop still calls these from
-// StreamingDecoder::searchForSync (detect()/reportFrameOutcome() remain the future single-entry
-// dispatch). The warm-handoff path is now the PRODUCTION DEFAULT — promoted past the
-// ULTRA_S16_WARM_HANDOFF flag (removed 2026-05-31, validated on the AWGN floor + Good@12 + no-regress).
+// The controller OWNS the sync state + the policy decisions (acceptLightSyncCandidate /
+// planWarmSearch / the noteFrameArrival* + seedArrivalAfterDelay transition machine + the derived
+// phase). The decode loop calls these from StreamingDecoder::searchForSync; detect()/
+// reportFrameOutcome() are the not-yet-wired single-entry dispatch. The warm-handoff path is
+// unconditional.
 
 #include "waveform/waveform_interface.hpp"   // IWaveform, SyncResult, SampleSpan
 #include "protocol/frame_v2.hpp"             // protocol::WaveformMode
 #include "sync/frame_arrival_policy.hpp"     // WarmSyncPhase + warm-sync timing helpers
 #include "sync/signal_policy.hpp"            // LightSyncThresholds + light-sync acceptance
-#include "sync/sync_ring_buffer.hpp"         // SyncRingBuffer — the owned audio ring (refactor §7 C3)
+#include "sync/sync_ring_buffer.hpp"         // SyncRingBuffer — the owned audio ring
 
 #include <cstddef>
 #include <cstdint>
@@ -74,7 +70,7 @@ struct LightSyncAcceptance {
     float  position_gate_cfo = 0.0f;  // known CFO to apply at the gated position
 };
 
-// The extracted search window for one searchForSync tick (§7 C3 Phase 3a). Produced by
+// The extracted search window for one searchForSync tick. Produced by
 // acquireSearchWindow() from the controller-owned ring: the slice of audio the decoder then runs
 // detectors over, plus the warm-window geometry. ready=false ⇒ no search this tick (the caller
 // returns); the ring-state side effects (correlation_pos_ advance, noise_floor_/search_floor_
@@ -97,7 +93,7 @@ struct SearchWindowResult {
     size_t pre_floor_lead_samples = 0;
 };
 
-// The full-anchor fallback verdict (§7 C3 Phase 3b). When a connected full-chirp re-anchor search
+// The full-anchor fallback verdict. When a connected full-chirp re-anchor search
 // misses the descriptor chirp, the controller tries a light-LTS DATA fallback; this reports whether
 // that accepted (found) and whether it was the fallback path (used_full_anchor_fallback, which the
 // decoder surfaces as sync_from_full_anchor_fallback_). On found, sync_result is overwritten with the
@@ -109,7 +105,7 @@ struct FullAnchorFallbackResult {
 
 class SyncController {
 public:
-    // §7 C3: the controller OWNS the shared audio ring. Sized at construction from the decoder's
+    // The controller OWNS the shared audio ring. Sized at construction from the decoder's
     // buffer capacity (StreamingDecoder forwards its ctor arg as sync_controller_(capacity)); the
     // default keeps standalone/test construction (`SyncController sc;`) at the production 50 s buffer.
     explicit SyncController(size_t ring_capacity = SyncRingBuffer::kDefaultBufferSamples)
@@ -138,13 +134,11 @@ public:
     // HEALTHY (force WARM: misses=0 + active, confidence >=0.5). A clean group may honor its decoded
     // descriptor's NEXT_LIGHT announcement; a group requiring retransmission must instead arm a full
     // descriptor search because reactive resends are always full and the old announcement is stale.
-    // The owner of these four warm-sync-prediction fields (§7 C4: moved verbatim from
-    // streaming_burst_interleave.cpp so the decoder stops writing them directly).
+    // The single writer of these four warm-sync-prediction fields.
     void noteGroupDelivered(uint32_t group_seq, bool retransmission_required);
 
-    // --- arrival-tracking transition logic (§7.4 A2; moved verbatim from StreamingDecoder) ---
-    // These own the warm-sync phase machine + cadence prediction + confidence. They fold into
-    // detect()/reportFrameOutcome() in the detect-dispatch chunk; kept as a faithful trio for now.
+    // --- arrival-tracking transition logic ---
+    // These own the warm-sync phase machine + cadence prediction + confidence.
     // Callers hold StreamingDecoder::buffer_mutex_ (the *Locked convention); these do not lock.
     //   resetFrameArrivalTracking : connection/mode reset → COLD, clears prediction + memory.
     //   noteFrameArrivalSuccess   : a frame decoded at (start,end) → advance prediction, WARM.
@@ -156,13 +150,13 @@ public:
     // Seed the WARM cadence from a known local-TX turnaround (the predicted next frame
     // arrives `delay_samples` after `total_fed_abs`) — used when this station's own TX
     // tells us when the peer's reply group will land. Sibling to the noteFrameArrival*
-    // trio; moved verbatim from StreamingDecoder::seedExpectedFrameArrivalAfterSamples (the
-    // connected_/OFDM_CHIRP guard + lock stay in the decoder forwarder).
+    // trio; the connected_/OFDM_CHIRP guard + lock stay in the decoder forwarder
+    // (StreamingDecoder::seedExpectedFrameArrivalAfterSamples).
     void seedArrivalAfterDelay(size_t total_fed_abs, size_t delay_samples, float confidence);
 
-    // The connected-data light-LTS acceptance decision (§7.4 chunk B; moved verbatim from
+    // The connected-data light-LTS acceptance decision (called from
     // StreamingDecoder::searchForSync). Folds signal_policy::evaluateLightSyncCandidate, the
-    // ULTRA_S16_WARM_HANDOFF warm-override, and the WARM position-gating into one verdict, and
+    // coherent warm-override, and the WARM position-gating into one verdict, and
     // updates the owned sync_reject_streak_. The decoder still runs the detector and builds the
     // search buffer; it hands the candidate (detector_found, correlation) + window geometry
     // (search_start, search_window_len) here, then applies the returned position gate to
@@ -172,8 +166,7 @@ public:
         float known_cfo, size_t search_start, size_t search_window_len,
         const signal_policy::LightSyncThresholds& thresholds);
 
-    // The warm-window PLANNING decision (§7.4 chunk-B tail; moved verbatim from
-    // StreamingDecoder::searchForSync). Computes the expected search anchor from the owned
+    // The warm-window PLANNING decision (for StreamingDecoder::searchForSync). Computes the expected search anchor from the owned
     // warm-sync state and calls frame_arrival_policy::planWarmSearchWindow — returning the
     // window plan the decoder acts on (wait / activate / build buffer). The decoder still
     // owns the ring buffer: it derives oldest_abs / correlation_abs and does the actual
@@ -184,8 +177,7 @@ public:
         bool search_floor_valid, size_t search_floor_abs, size_t correlation_abs,
         size_t symbol_samples, size_t correlation_step);
 
-    // The lock-held search-window PRODUCTION (§7 C3 Phase 3a; moved verbatim from
-    // StreamingDecoder::searchForSync). Locks the owned ring, runs planWarmSearch + the RMS gate +
+    // The lock-held search-window PRODUCTION (for StreamingDecoder::searchForSync). Locks the owned ring, runs planWarmSearch + the RMS gate +
     // the post-frame search-floor logic, advances correlation_pos_, and extracts the next slice the
     // decoder runs detectors over. Returns SearchWindowResult{ready=false} for the wait/skip ticks
     // (the ring side effects already applied). The decoder passes the inputs it derives from the
@@ -197,8 +189,8 @@ public:
         size_t min_search, size_t data_symbol_samples,
         size_t correlation_step, float corr_noise_threshold);
 
-    // The connected-data light-LTS DETECTION + acceptance + §16.4 re-anchor escalation (§7 C3
-    // Phase 3b; moved verbatim from the `if (use_light_search)` branch of searchForSync). Runs the
+    // The connected-data light-LTS DETECTION + acceptance + light-reject re-anchor escalation
+    // (the `if (use_light_search)` branch of searchForSync). Runs the
     // passed waveform's detectDataSync, applies acceptLightSyncCandidate's verdict + the WARM
     // position-gate to sync_result, and — on a sustained reject streak — arms the full-chirp
     // re-anchor (owns expect_full_ofdm_anchor_ / sync_reject_streak_). The waveform is PASSED (the
@@ -210,12 +202,12 @@ public:
         const signal_policy::LightSyncThresholds& thresholds, float corr_detect_threshold,
         float known_cfo, SyncResult& sync_result);
 
-    // The connected full-anchor light-LTS fallback (§7 C3 Phase 3b; moved verbatim from the
-    // `if (!found && use_full_ofdm_anchor_search)` block of searchForSync's else branch). Runs after
+    // The connected full-anchor light-LTS fallback (the `if (!found && use_full_ofdm_anchor_search)`
+    // block of searchForSync's else branch). Runs after
     // a full-chirp re-anchor detectSync miss: tries detectDataSync, evaluates it with the control
     // (non-coherent) threshold, updates the owned sync_reject_streak_, and accepts a weak DATA sync
     // so real control frames in fading aren't rejected before the robust decoder sees them. The
-    // waveform is PASSED; sync_result carries the failed-chirp correlation in (for the §16 phase-5
+    // waveform is PASSED; sync_result carries the failed-chirp correlation in (for the sync-failure
     // trace) and the accepted fallback out. The decoder fires its callback when found.
     // Search-window geometry (acquireSearchWindow): once the RMS presence probe at the cursor
     // passes, the extracted window starts kSearchBacktrackSamples BEFORE the cursor.
@@ -248,7 +240,7 @@ public:
 
     void setLogPrefix(const std::string& prefix) { log_prefix_ = prefix; }
 
-    // The live 3-state acquisition mode (§7 target machine), DERIVED from the same
+    // The live 3-state acquisition mode, DERIVED from the same
     // (warm_sync_active_, consecutive_sync_misses_) state as derivePhase() — the 4-state
     // WarmSyncPhase collapses COLD→COLD, (WARM|DEGRADED)→WARM, RECOVERY→RE_ACQUIRE. No stored
     // mode_ field: like the phase, it can never drift from the miss counter.
@@ -263,13 +255,10 @@ public:
     }
     bool isWarm() const { return mode() == SyncMode::WARM; }
 
-    // Phase-D prep: the 4-state WarmSyncPhase is provably a PURE FUNCTION of (warm_sync_active_,
-    // consecutive_sync_misses_) — the transitions set it via phaseAfterSyncMiss(misses)/
-    // phaseAfterSuccessfulFrame(), and active is cleared exactly when misses hits
-    // kWarmSyncMissesBeforeRecovery. derivePhase() recomputes it; the equivalence
-    // (stored == derivePhase()) is asserted after every transition and validated deterministically
-    // by test_sync_controller_phase. The §7 collapse removes the stored enum and keeps this as the
-    // basis for the 3-state SyncMode (phase==WARM ⟺ active && misses<kWarmSyncMissesBeforeDegraded;
+    // The 4-state WarmSyncPhase is a PURE FUNCTION of (warm_sync_active_, consecutive_sync_misses_):
+    // active is cleared exactly when misses hits kWarmSyncMissesBeforeRecovery, so no stored phase
+    // can drift from the miss counter (test_sync_controller_phase). It is the basis for the 3-state
+    // SyncMode (phase==WARM ⟺ active && misses<kWarmSyncMissesBeforeDegraded;
     // DEGRADED wide-window ⟺ misses>=that; RECOVERY ⟺ !active && misses>=kWarmSyncMissesBeforeRecovery).
     frame_arrival_policy::WarmSyncPhase derivePhase() const {
         if (!warm_sync_active_) {
@@ -284,23 +273,20 @@ public:
         return frame_arrival_policy::WarmSyncPhase::WARM;
     }
 
-    // --- migration accessors (shell-move §7.5#1) ---------------------------------
-    // Temporary getters/setters so StreamingDecoder can move its state in member-by-
-    // member while the orchestration still lives there. Each folds into
-    // detect()/reportFrameOutcome()/noteGroupBoundary() as that logic migrates.
+    // --- accessors for the decoder-side orchestration ---------------------------
     size_t expectedFrameGapSamples() const { return expected_frame_gap_samples_; }
     void setExpectedFrameGapSamples(size_t samples) { expected_frame_gap_samples_ = samples; }
 
     // Last-frame arrival memory (read-only; written only by noteFrameArrival* / seedArrivalAfterDelay
     // / resetFrameArrivalTracking). Accessors let the decoder build its FrameArrivalSnapshot and log
-    // without touching the now-private fields.
+    // without touching the private fields.
     bool    lastFrameArrivalValid() const { return last_frame_arrival_valid_; }
     size_t  lastFrameStartSample() const { return last_frame_start_sample_; }
     size_t  lastFrameEndSample() const { return last_frame_end_sample_; }
     bool    lastFrameArrivalErrorValid() const { return last_frame_arrival_error_valid_; }
     int64_t lastFrameArrivalErrorSamples() const { return last_frame_arrival_error_samples_; }
 
-    // Warm-sync prediction state (§7 C4: now PRIVATE — the decoder no longer writes these; it reads
+    // Warm-sync prediction state (PRIVATE — the decoder reads
     // them via these getters for diagnostics/snapshot, and mutates them only through the controller's
     // methods: noteGroupDelivered (force-WARM refresh), noteFrameArrival* (the cadence machine), and
     // clearRejectStreak (clear the COLD/RE_ACQUIRE light-sync reject counter on a fresh lock/reset)).
@@ -317,17 +303,15 @@ public:
     // Schmidl-Cox metric while the LTS matched filter stays ~0.1 (sc-high/mf-low), so
     // the warm DATA-sync detectors false-lock on the peer's ACK, decode garbage, and
     // the ensuing re-search races the tone monitor for the same samples — the measured
-    // cause of missed ACKs / RTO spirals (F73/F74; previously misattributed to
-    // "self-echo": OTASim excludes self-audio by construction (mixer.cpp:40) and rig
-    // capture is stopped during TX (app.cpp:3360-3364), so a true echo was never
-    // physically possible on either bench).
+    // cause of missed ACKs / RTO spirals (not self-echo: OTASim excludes self-audio and
+    // rig capture is stopped during TX).
     // While set, BOTH warm data-sync acceptance paths (detectConnectedLightSync,
     // detectFullAnchorFallback) return not-found unconditionally — a threshold cannot
     // gate this (the tone scores 0.94, above every decayed threshold). The full
     // dual-chirp path (detectSync) stays live: a tone cannot fake an up+down chirp
     // pair at the exact 28800-sample gap, so a real full-anchor control frame (e.g. a
-    // legacy MODE_CHANGE_ACK) is still acquired during the window. Not-found leaves
-    // reject streaks / §16.4 escalation untouched (a suppressed window is not
+    // MODE_CHANGE_ACK) is still acquired during the window. Not-found leaves
+    // reject streaks / light-reject escalation untouched (a suppressed window is not
     // acquisition failure evidence). Set per search pass by the decoder from
     // (knob && connected && monitor.isArmed()); auto-clears when the ACK decodes
     // (monitor disarm) or the window expires — it can never wedge the search.
@@ -337,31 +321,24 @@ public:
     }
     bool ackListenSuppressDataSync() const { return ack_listen_suppress_data_sync_; }
 
-    // --- TRANSITIONAL PUBLIC shell-move state (refactor §7.5#1) -------------------
-    // These were StreamingDecoder members; relocated here verbatim so the (still-
-    // external) orchestration reads/writes them as `sync_controller_.<name>`. They
-    // are public ONLY during the shell-move and get re-privatized behind
-    // detect()/reportFrameOutcome()/noteGroupBoundary() in the behavioral phase.
-    // KEEP names identical to the old StreamingDecoder members (mechanical move).
+    // --- PUBLIC state the decoder-side orchestration reads/writes as `sync_controller_.<name>` ---
+    // Candidates for privatization once detect()/reportFrameOutcome() own the search loop.
     //
-    // §7 C3 Phase 2: the controller now OWNS the shared 48 kHz audio ring (producer =
-    // StreamingDecoder::feedAudio, consumers = searchForSync + the decode path). Transitional-public —
-    // the decoder still reaches buffer/cursors/floor/helpers as sync_controller_.ring_.X until
-    // detect() absorbs the search loop (Phase 3). Constructed first (the ctor sizes it from capacity).
+    // The shared 48 kHz audio ring (producer = StreamingDecoder::feedAudio, consumers =
+    // searchForSync + the decode path); the decoder reaches buffer/cursors/floor/helpers as
+    // sync_controller_.ring_.X. Constructed first (the ctor sizes it from capacity).
     SyncRingBuffer ring_;
 
-    // (§7 C4: sync_reject_streak_ / frame_arrival_confidence_ / consecutive_sync_misses_ /
-    // warm_sync_active_ moved to PRIVATE below — the decoder no longer writes them.)
     size_t   next_expected_frame_sample_ = 0;        // predicted next-frame absolute sample
     bool     next_expected_frame_sample_valid_ = false;
-    size_t   expected_frame_gap_samples_ = 0;        // cadence gap (§1.2 never-set bug)
+    size_t   expected_frame_gap_samples_ = 0;        // cadence gap
     bool     expect_full_ofdm_anchor_ = false;       // force a full chirp on the next anchor
     // BUG-DECODE-BACKLOG load-shed applies ONLY to real-time audio (GUI/rig/
     // OTASim). Batch decode (tests, file tools) legitimately feeds faster than
     // real time and must never shed. Default OFF; the production engine opts in.
     bool     real_time_audio_ = false;
-                                                     // (the 11-flip flag; toggled by the burst decode path)
-    // #69 anchor-skip: the LAST decoded BURST_HEADER's BURST_FLAG_NEXT_LIGHT_ANCHOR — the sender's
+                                                     // (expect_full_ofdm_anchor_ is toggled by the burst decode path)
+    // Anchor-skip: the LAST decoded BURST_HEADER's BURST_FLAG_NEXT_LIGHT_ANCHOR — the sender's
     // announcement that the NEXT group's descriptor is light (chirp-less). Set by the decoder at
     // BURST_HEADER parse (setNextGroupLightAnchor); read in noteGroupDelivered to arm the right
     // search type for the next group (full-search chirp groups, light-search skip groups — no
@@ -369,25 +346,18 @@ public:
     bool     next_group_light_anchor_ = false;
     void     setNextGroupLightAnchor(bool light) { next_group_light_anchor_ = light; }
 
-    // §7 Phase-D collapse (2026-05-31): the stored 4-state warm_sync_phase_ field is GONE.
-    // The phase is now DERIVED on demand from (warm_sync_active_, consecutive_sync_misses_) via
-    // derivePhase() — proven equivalent (test_sync_controller_phase + Good@12 0-mismatch run), so
-    // it can never drift from the miss counter. The decoder reads it via derivePhase().
-    // (last-frame arrival memory is now PRIVATE — see below — read via the lastFrame* accessors.)
-    // (§7 C-CFO-1: the CFO acquisition state `last_cfo_` was relocated OUT of here into the decoder's
-    // sync::CFOTracker. The detect* methods take the known CFO as a param now; the chirp seed +
-    // pilot feedback store route through CFOTracker.)
+    // The warm-sync phase is DERIVED on demand (derivePhase()), never stored. The CFO acquisition
+    // state lives in the decoder's sync::CFOTracker: the detect* methods take the known CFO as a
+    // param; the chirp seed + pilot feedback store route through CFOTracker.
 
-    // Burst z-state (§7.6): the transfer's declared LDPC-lifting descriptor. Latch
+    // Burst z-state: the transfer's declared LDPC-lifting descriptor. Latch
     // PERSISTS across the transfer (a fade-lost descriptor still decodes at the
-    // declared z); reset() → COLD clears it. The per-frame extraction z is DERIVED
-    // from (frame-class, this) in the behavioral phase, not a standalone toggle.
+    // declared z); reset() → COLD clears it.
     bool have_burst_descriptor_ = false;
     protocol::v2::ControlFrame::BurstHeaderInfo last_burst_descriptor_{};
 
 private:
-    // Warm-sync prediction state (§7 C4 RE-PRIVATIZED: the decoder no longer writes these — it reads
-    // them via syncRejectStreak()/consecutiveSyncMisses()/frameArrivalConfidence()/warmSyncActive(),
+    // Warm-sync prediction state (the decoder reads them via syncRejectStreak()/consecutiveSyncMisses()/frameArrivalConfidence()/warmSyncActive(),
     // and mutates them only through noteGroupDelivered / the noteFrameArrival* cadence machine /
     // clearRejectStreak). The controller's own methods + derivePhase() use them directly.
     uint64_t sync_reject_streak_ = 0;        // consecutive COLD/RE_ACQUIRE light-sync rejects
@@ -399,17 +369,15 @@ private:
     bool ack_listen_suppress_data_sync_ = false;
     bool ack_listen_suppress_logged_ = false;    // once-per-window log throttle
 
-    // Last-frame arrival memory (RE-PRIVATIZED §7.4: written only by noteFrameArrival* /
-    // seedArrivalAfterDelay / resetFrameArrivalTracking; read by the decoder via the lastFrame*
-    // accessors). NOT Phase-D-collapsing — this is genuine arrival state the controller keeps.
+    // Last-frame arrival memory (written only by noteFrameArrival* / seedArrivalAfterDelay /
+    // resetFrameArrivalTracking; read by the decoder via the lastFrame* accessors).
     bool     last_frame_arrival_valid_ = false;
     size_t   last_frame_start_sample_ = 0;
     size_t   last_frame_end_sample_ = 0;
     bool     last_frame_arrival_error_valid_ = false;
     int64_t  last_frame_arrival_error_samples_ = 0;
 
-    // --- migrated from StreamingDecoder (audit §1.2) — the single home for this state ---
-    // (C2: the stored SyncMode mode_ field was removed — mode() derives it, like the phase.)
+    // The single home for this state; mode() derives the SyncMode, like the phase.
     protocol::WaveformMode waveform_mode_ = protocol::WaveformMode::OFDM_CHIRP;
     IWaveform* waveform_ = nullptr;        // borrowed; detectors live here (NOT owned)
     bool  is_coherent_ = false;

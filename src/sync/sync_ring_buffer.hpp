@@ -9,17 +9,15 @@
 namespace ultra {
 namespace sync {
 
-// SyncRingBuffer — the shared 48 kHz audio ring + its search/floor/noise bookkeeping, extracted
-// verbatim from StreamingDecoder (§7 SyncController refactor, Phase 1: cohesive object, still
-// homed in the decoder). Owns the circular sample buffer, the write cursor, the correlation
+// SyncRingBuffer — the shared 48 kHz audio ring + its search/floor/noise bookkeeping, owned by
+// SyncController (reached by the decoder as sync_controller_.ring_). Owns the circular sample buffer, the write cursor, the correlation
 // search cursor, the post-frame search floor, the running noise-floor estimate, and the
 // buffer_mutex_/data_cv_ pair that guards them. The *Locked helpers require the caller to hold
-// buffer_mutex_. Byte-identical to the former decoder members — only the home moved.
+// buffer_mutex_.
 //
-// NOTE (transitional): every member is public during the migration because the decoder still
-// reads/writes the ring fields directly (the old member names, now reached as ring_.X). They get
-// re-privatized once detect()/the decode loop route through methods. Do not add new external
-// writers in the meantime.
+// NOTE: every member is public because the decoder reads/writes the ring fields directly
+// (as ring_.X). They can be privatized once detect()/the decode loop route through methods.
+// Do not add new external writers.
 class SyncRingBuffer {
 public:
     static constexpr size_t kDefaultBufferSamples = 2400000; // 50 seconds at 48 kHz

@@ -1,6 +1,6 @@
 #pragma once
 
-// Frame-level residual CFO from the common-phase (CPE) trajectory (2026-11-25).
+// Frame-level residual CFO from the common-phase (CPE) trajectory.
 //
 // The per-symbol pilot CFO tracker is disabled (channel_equalizer_pilot.cpp: its IIR drifted on
 // noise), so after the LTS stage nothing in a frame MEASURES its frequency: CPE correction derotates

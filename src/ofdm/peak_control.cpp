@@ -41,7 +41,7 @@ void maskBand(std::vector<Cx>& spec, float fs, float lo, float hi) {
 }  // namespace
 
 const std::vector<CurvePoint>& wideband5PassCurve() {
-    // tools/peak_control_measure --edge-bins 3 (2026-11-21), mean over the 10 wideband rungs;
+    // tools/peak_control_measure --edge-bins 3, mean over the 10 wideband rungs;
     // spread across rungs: G ±0.5 dB (the unclipped crest is an extreme value), D ±0.3 dB.
     static const std::vector<CurvePoint> curve = {
         {0.0f, 7.08f, 11.69f}, {1.0f, 6.84f, 12.85f}, {2.0f, 6.51f, 14.31f}, {3.0f, 6.09f, 16.14f},
@@ -52,7 +52,7 @@ const std::vector<CurvePoint>& wideband5PassCurve() {
 }
 
 const std::vector<CurvePoint>& mcDpsk8x1024Curve() {
-    // peak_control_measure --mcdpsk (2026-11-21): G from the DBPSK burst (DQPSK within 0.1 dB), D
+    // peak_control_measure --mcdpsk: G from the DBPSK burst (DQPSK within 0.1 dB), D
     // the LOWER of the two (DQPSK's, 0.5-1.4 dB below DBPSK's) - conservative for both.
     static const std::vector<CurvePoint> curve = {
         {0.0f, 5.62f, 11.92f}, {1.0f, 5.40f, 13.11f}, {2.0f, 5.15f, 14.67f}, {3.0f, 4.76f, 16.58f},
@@ -63,7 +63,7 @@ const std::vector<CurvePoint>& mcDpsk8x1024Curve() {
 }
 
 float mcDpskToneBandThresholdDb(bool dqpsk, int carriers, int samples_per_symbol) {
-    constexpr float kDbpskInBandFloorDb = -6.0f;  // GUI gate 2026-11-11 (CLAUDE.md floors table)
+    constexpr float kDbpskInBandFloorDb = -6.0f;  // GUI gate (CLAUDE.md floors table)
     constexpr float kDqpskOverDbpskDb = 2.5f;     // connection_policy.hpp: BPSK->QPSK gap
     const float baud = 48000.0f / static_cast<float>(samples_per_symbol);
     const float tone_bw = static_cast<float>(carriers) * 2.0f * baud;
@@ -205,7 +205,7 @@ Result apply(std::vector<float>& x, float h_db, float fs, float lo_hz, float hi_
 
 bool enabled() {
     static const bool on = [] {
-        // Default ON since 2026-11-21 (GUI A/B on a peak-limited TX: AWGN +24 % at 20 dB peak SNR,
+        // Default ON (measured on a peak-limited TX: AWGN +24 % at 20 dB peak SNR,
         // ITU Good +33 % at 20 dB, no loss on clean channels). ULTRA_PEAK_CONTROL=0 turns it off;
         // same setting on both stations (the receiver's rate selector carries the clip floors).
         const char* v = std::getenv("ULTRA_PEAK_CONTROL");

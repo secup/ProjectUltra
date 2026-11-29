@@ -8,15 +8,13 @@
 #include <cstdlib>
 #include <utility>
 
-// SyncController — SCAFFOLD implementation (2026-05-31).
+// SyncController.
 //
-// These are intentionally inert stubs: the object exists and compiles, but it is NOT yet wired
-// into the decode loop, so behavior is unchanged. The migration (docs/SYNC_ACQUISITION_FIX_PLAN
-// _2026_05_31.md §7.5) fills these in step by step, flag-gated:
-//   1. detect()             ← move the detector dispatch from streaming_sync_acquisition.cpp
-//   2. reportFrameOutcome() ← the WARM position+LDPC acceptance + COLD/WARM/RE_ACQUIRE transitions
-//   3. noteGroupBoundary()  ← the descriptor-anchor re-arm + cadence seed
-// Until then nothing calls these.
+// detect() and reportFrameOutcome() are inert stubs that nothing calls: the detector dispatch
+// still lives in streaming_sync_acquisition.cpp (docs/SYNC_ACQUISITION_FIX_PLAN_2026_05_31.md §7.5):
+//   1. detect()             — the detector dispatch
+//   2. reportFrameOutcome() — the WARM position+LDPC acceptance + COLD/WARM/RE_ACQUIRE transitions
+//   3. noteGroupBoundary()  — the descriptor-anchor re-arm + cadence seed
 
 namespace ultra {
 namespace sync {
@@ -25,7 +23,7 @@ void SyncController::reset(protocol::WaveformMode mode, IWaveform* wf, bool is_c
     waveform_mode_ = mode;
     waveform_ = wf;
     is_coherent_ = is_coherent;
-    // (§7 C-CFO-1: last_cfo_ relocated to the decoder's CFOTracker, reset via cfo_tracker_.reset().)
+    // (The CFO lives in the decoder's CFOTracker, reset via cfo_tracker_.reset().)
     frame_arrival_confidence_ = 0.0f;
     consecutive_sync_misses_ = 0;
     next_expected_frame_sample_ = 0;
@@ -36,7 +34,7 @@ void SyncController::reset(protocol::WaveformMode mode, IWaveform* wf, bool is_c
 }
 
 SyncDecision SyncController::detect(SampleSpan buffer, size_t buffer_len, size_t buffer_abs_start) {
-    // SCAFFOLD: detector dispatch not migrated yet — returns "no decision".
+    // Stub: the detector dispatch lives in the decoder — returns "no decision".
     (void)buffer;
     (void)buffer_len;
     (void)buffer_abs_start;
@@ -46,7 +44,7 @@ SyncDecision SyncController::detect(SampleSpan buffer, size_t buffer_len, size_t
 }
 
 void SyncController::reportFrameOutcome(bool ldpc_ok, size_t frame_end_abs) {
-    // SCAFFOLD: position+LDPC acceptance + state transitions land here.
+    // Stub: position+LDPC acceptance + state transitions are not routed here.
     (void)ldpc_ok;
     (void)frame_end_abs;
 }
@@ -57,33 +55,28 @@ void SyncController::noteGroupBoundary(size_t descriptor_end_abs, size_t expecte
     next_expected_frame_sample_valid_ = true;
 }
 
-// §7 C4: moved verbatim from streaming_burst_interleave.cpp (the "refresh warm-sync state on every
-// delivered group" block) so the decoder no longer writes consecutive_sync_misses_ /
-// frame_arrival_confidence_ / warm_sync_active_ / expect_full_ofdm_anchor_ directly. Same writes,
-// same log, same order → byte-identical.
+// Refresh warm-sync state on every delivered group: the single writer of consecutive_sync_misses_ /
+// frame_arrival_confidence_ / warm_sync_active_ / expect_full_ofdm_anchor_ for this event.
 void SyncController::noteGroupDelivered(uint32_t group_seq, bool retransmission_required) {
-    // Force WARM: misses=0 + active=true ⇒ derivePhase()==WARM (§7 collapse — verified byte-identical:
-    // active was always already true here, the faithful translation of the old warm_sync_phase_=WARM).
+    // Force WARM: misses=0 + active=true ⇒ derivePhase()==WARM.
     consecutive_sync_misses_ = 0;
     frame_arrival_confidence_ = std::max(frame_arrival_confidence_, 0.5f);
     warm_sync_active_ = true;
-    // 2026-05-29 ROOT-CAUSE FIX: re-arm the full-chirp anchor expectation for the NEXT group's
-    // BURST_HEADER. The encoder emits a chirp-bearing descriptor at the start of EVERY burst group, so
-    // a precise chirp timing anchor is always on the wire. Without re-arming, warm-handoff left this
-    // false after the first group, so bravo searched LIGHT-only, its data LTS correlated at ~0.54 (vs
-    // ~0.91 right after a chirp anchor), forcing low-threshold marginal decodes + retries. The
-    // BURST_HEADER-consume keeper then flips this back to false so the CONTIGUOUS group data stays light.
+    // Re-arm the full-anchor expectation for the NEXT group's BURST_HEADER: a descriptor anchor
+    // starts every burst group. Left false after the first group, the receiver searches LIGHT-only
+    // and its data LTS correlates at ~0.54 (vs ~0.91 right after an anchor), forcing low-threshold
+    // marginal decodes + retries. The BURST_HEADER-consume keeper then flips this back to false so
+    // the CONTIGUOUS group data stays light.
     //
-    // #69 PERIODIC FULL ANCHOR + WARM-SKIP (ULTRA_ANCHOR_SKIP_K, default 1 = always re-arm =
-    // byte-identical). When K>1 the sender skips the chirp on ~(K-1)/K of groups (LIGHT descriptor)
+    // PERIODIC FULL ANCHOR + WARM-SKIP (ULTRA_ANCHOR_SKIP_K, default 1 = always re-arm). When K>1 the sender skips the chirp on ~(K-1)/K of groups (LIGHT descriptor)
     // and ANNOUNCES the next group's anchor via BURST_FLAG_NEXT_LIGHT_ANCHOR (read into
     // next_group_light_anchor_ at descriptor parse). Arm the RIGHT search for the next group from
     // that announcement: full-search a chirp group, light-search a skip group — IMMEDIATELY, no
-    // grinding through light rejects (the ~30 s/resend stall that crawled K=3). A dropped descriptor
+    // grinding through light rejects (a ~30 s/resend stall). A dropped descriptor
     // leaves next_group_light_anchor_ false → expect full (safe). Reactive resends are unannounced
     // and always full chirp. When this group needs a resend, the previous descriptor's NEXT_LIGHT
     // bit no longer describes the next physical burst; force full immediately instead of missing
-    // the resend descriptor and grinding through the §16.4 light-reject escalation first.
+    // the resend descriptor and grinding through the light-reject escalation first.
     static const int kAnchorSkipK = [] {
         const char* e = std::getenv("ULTRA_ANCHOR_SKIP_K");
         return (e && *e) ? std::max(1, std::atoi(e)) : 1;  // matches reliability-default encoder
@@ -101,11 +94,9 @@ void SyncController::noteGroupDelivered(uint32_t group_seq, bool retransmission_
         retransmission_required ? 1 : 0);
 }
 
-// --- arrival-tracking transition logic (§7.4 A2) ---------------------------------------------
-// Moved verbatim from StreamingDecoder::{resetFrameArrivalTrackingLocked, noteFrameArrival
-// SuccessLocked (minus the connected_/OFDM_CHIRP guard, which stays in the decoder forwarder),
-// noteFrameArrivalSyncMissLocked}. Same computations, same order, same log format/prefix → the
-// behavior + log output are byte-identical; only the home moved.
+// --- arrival-tracking transition logic -------------------------------------------------------
+// Behind StreamingDecoder::{resetFrameArrivalTrackingLocked, noteFrameArrivalSuccessLocked,
+// noteFrameArrivalSyncMissLocked}; the connected_/OFDM_CHIRP guard stays in the decoder forwarder.
 
 void SyncController::resetFrameArrivalTracking() {
     warm_sync_active_ = false;
@@ -201,12 +192,10 @@ void SyncController::noteFrameArrivalSyncMiss() {
     }
 }
 
-// --- connected-data light-LTS acceptance (§7.4 chunk B) --------------------------------------
-// Moved verbatim from StreamingDecoder::searchForSync (the `if (!found)` acceptance block):
-// signal_policy::evaluateLightSyncCandidate + the ULTRA_S16_WARM_HANDOFF warm-override +
-// the WARM position-gating, folded into one verdict. Same computations, same order, same
-// log format/prefix → byte-identical behavior + log output; only the home moved. The decoder
-// still runs the detector, builds the search buffer, and applies the position gate to
+// --- connected-data light-LTS acceptance ------------------------------------------------------
+// The acceptance block of StreamingDecoder::searchForSync: signal_policy::evaluateLightSyncCandidate
+// + the coherent warm-override + the WARM position-gating, folded into one verdict. The decoder
+// runs the detector, builds the search buffer, and applies the position gate to
 // sync_result (start_sample/cfo_hz/correlation); this owns the sync_reject_streak_ update.
 LightSyncAcceptance SyncController::acceptLightSyncCandidate(
     bool detector_found, float correlation, bool is_coherent, bool connected,
@@ -218,11 +207,11 @@ LightSyncAcceptance SyncController::acceptLightSyncCandidate(
     auto sync_decision = signal_policy::evaluateLightSyncCandidate(
         detector_found, correlation, is_coherent, connected,
         sync_reject_streak_, thresholds);
-    // §16.8 step 2 (ULTRA_S16_WARM_HANDOFF): the coherent-QPSK
+    // Warm-handoff override: the coherent-QPSK
     // sync threshold is 0.90 because stale LTS phases can't be
     // recovered by DD tracking alone. In the warm-handoff regime we
     // are NOT stale — the BURST_HEADER just decoded with a fresh full
-    // chirp+LTS anchor and seeded last_cfo_. This override is a
+    // chirp+LTS anchor and seeded the tracked CFO. This override is a
     // BACKSTOP for a group-start DATA frame whose light-LTS dips just
     // under 0.90 right after a known-good anchor. The PRIMARY fix for
     // group-boundary acquisition is re-arming the descriptor chirp
@@ -259,19 +248,17 @@ LightSyncAcceptance SyncController::acceptLightSyncCandidate(
         }
     }
 
-    // §16.8 WARM position-gating (low-SNR fix, 2026-05-31 — see
-    // docs/SYNC_ACQUISITION_FIX_PLAN_2026_05_31.md). At low SNR the warm light-LTS
+    // WARM position-gating (docs/SYNC_ACQUISITION_FIX_PLAN_2026_05_31.md). At low SNR the warm light-LTS
     // correlation floors at NOISE (~0.15 measured at DQPSK R1/4 AWGN@10), so the frame is
     // UNFINDABLE by search and the normal gate rejects it — even though the cadence
-    // prediction is correct (descriptor-seeded, contiguous frames) and the data decodes
-    // (legacy: 776 CW on the same signal). The audit §9.7 fix: in WARM with the narrow
+    // prediction is correct (descriptor-seeded, contiguous frames) and the data decodes.
+    // So in WARM with the narrow
     // predicted window, do NOT gate on LTS correlation — PROCESS at the predicted position
     // and let LDPC be the acceptance decision (the LTS there still gives the channel
     // estimate H). detectDataSync's reported position is noise here, so we use
     // next_expected. Engages ONLY when the normal correlation path already failed, so
-    // higher-SNR locks (which find the true peak) are byte-identical. On a misprediction
-    // the frame's LDPC simply fails → existing NACK / §16.4 full-chirp escalation handles
-    // it. (§16.8 warm-handoff — now unconditional; promoted past ULTRA_S16_WARM_HANDOFF.)
+    // higher-SNR locks (which find the true peak) are unaffected. On a misprediction
+    // the frame's decode simply fails → NACK / light-reject full-chirp escalation handles it.
     if (!sync_decision.found &&
         derivePhase() == frame_arrival_policy::WarmSyncPhase::WARM &&
         thresholds.narrow_expected_window &&
@@ -321,12 +308,9 @@ void SyncController::seedArrivalAfterDelay(size_t total_fed_abs, size_t delay_sa
     }
 }
 
-// --- warm-window planning (§7.4 chunk-B tail) ------------------------------------------------
-// Moved verbatim from StreamingDecoder::searchForSync (the s16_skip_short_lead +
-// expected_sync_search_sample + planWarmSearchWindow + short-reanchor-lead adjustment). Same
-// computations, same order, no log output → byte-identical. The decoder still derives the ring
-// values (oldest_abs / correlation_abs) it passes in and does the actual buffer extraction.
-// R4: the short-chirp re-anchor was removed (superseded by warm-handoff, now default), so the
+// --- warm-window planning --------------------------------------------------------------------
+// Expected search anchor + frame_arrival_policy::planWarmSearchWindow. The caller derives the ring
+// values (oldest_abs / correlation_abs) it passes in and does the actual buffer extraction. The
 // warm search anchors directly at next_expected_frame_sample_ — no lead shift, no post-adjust.
 frame_arrival_policy::WarmSearchWindowPlan SyncController::planWarmSearch(
     bool use_light_search, size_t total_fed, size_t oldest_abs,
@@ -348,10 +332,9 @@ frame_arrival_policy::WarmSearchWindowPlan SyncController::planWarmSearch(
         correlation_step);
 }
 
-// §7 C3 Phase 3a: search-window PRODUCTION moved verbatim out of StreamingDecoder::searchForSync.
-// The controller owns the ring, so it owns extracting the next search window from it (ring access
-// + planWarmSearch + RMS gate + post-frame floor). Same computations, logs, order, and early-return
-// semantics -> byte-identical; the decoder still runs the detector dispatch on the returned window.
+// Search-window PRODUCTION for StreamingDecoder::searchForSync. The controller owns the ring, so it
+// owns extracting the next search window from it (ring access + planWarmSearch + RMS gate +
+// post-frame floor); the decoder runs the detector dispatch on the returned window.
 SearchWindowResult SyncController::acquireSearchWindow(
     bool use_light_search, bool connected_data_preamble, bool disconnected_mc_dpsk,
     size_t min_search, size_t data_symbol_samples,
@@ -383,11 +366,9 @@ SearchWindowResult SyncController::acquireSearchWindow(
             ? (ring_.total_fed_ - ring_.buffer_capacity_samples_)
             : 0;
         const size_t correlation_abs = ring_.ringPosToAbsoluteLocked(ring_.correlation_pos_);
-        // §7.4 chunk-B tail: the warm-window PLANNING decision (s16 skip-short-lead +
-        // expected search anchor + planWarmSearchWindow + short-reanchor-lead adjustment)
-        // now lives on the controller, which owns the warm-sync state it reads. The decoder
-        // still owns the ring buffer — it derived oldest_abs / correlation_abs above and does
-        // the wait / activate / extraction below from the returned plan.
+        // The warm-window PLANNING decision (expected search anchor + planWarmSearchWindow);
+        // oldest_abs / correlation_abs above feed it, and the wait / activate / extraction
+        // below act on the returned plan.
         auto warm_plan = planWarmSearch(
             use_light_search,
             ring_.total_fed_,
@@ -417,7 +398,7 @@ SearchWindowResult SyncController::acquireSearchWindow(
             min_search = warm_plan.search_size_samples;
             search_start = ring_.absoluteToRingLocked(warm_plan.search_start_abs);
         }
-        // §16.8 step 2 v2 diagnostic: log warm-window decision once per
+        // Diagnostic: log the warm-window decision once per
         // search invocation. ULTRA_S16_TRACE_WARM_WINDOW=1 enables.
         {
             const char* trace = std::getenv("ULTRA_S16_TRACE_WARM_WINDOW");
@@ -456,17 +437,12 @@ SearchWindowResult SyncController::acquireSearchWindow(
 
         // Calculate unsearched data available.
         //
-        // BUG-SYNC-CURSOR-AHEAD (2026-07-30): the else-branch below is a raw modular ring
-        // distance and it is correct ONLY if the ring has wrapped. If correlation_pos_ is
-        // instead simply AHEAD of write_pos_ — which happens whenever a cursor is parked at
-        // sync_position_ + frame_len past live audio (streaming_ofdm_decode.cpp writes 15+
-        // such cursors, none clamped, unlike their already-clamped sibling
-        // setSearchFloorLocked) — this returns capacity - lead, i.e. a phantom near-full
-        // buffer. On the Pi 5 that printed as "LOAD-SHED 2187129 samples (45.6 s) — search
-        // fell behind live" when only 2.6 s of audio had EVER been fed. The search had not
-        // fallen behind at all; it was 1.8 s ahead. Reconstruction:
-        //     shed 2187129 + backlog_cap 124800 = 2311929 = 2400000 - 88071
-        // i.e. a cursor 88071 samples (1.835 s) in the future.
+        // BUG-SYNC-CURSOR-AHEAD: the else-branch below is a raw modular ring distance and it
+        // is correct ONLY if the ring has wrapped. If correlation_pos_ is instead simply AHEAD
+        // of write_pos_ — which happens whenever a cursor is parked at sync_position_ +
+        // frame_len past live audio (streaming_ofdm_decode.cpp writes such cursors unclamped,
+        // unlike setSearchFloorLocked) — this returns capacity - lead, i.e. a phantom near-full
+        // buffer that triggers a spurious LOAD-SHED while the search is actually ahead of live.
         //
         // GUARD: unsearched can never exceed the number of samples ever fed. That invariant
         // holds under every wrap state and needs no knowledge of which writer misbehaved, so
@@ -494,12 +470,11 @@ SearchWindowResult SyncController::acquireSearchWindow(
             unsearched = 0;
         }
 
-        // LOAD-SHED (BUG-DECODE-BACKLOG-COLLISIONS, F176/F186): under deep-fade
+        // LOAD-SHED (BUG-DECODE-BACKLOG-COLLISIONS): under deep-fade
         // search thrash the per-buffer correlation cost exceeds real time and
-        // the search position detaches from the antenna's "now" (F176: a burst
-        // AIRED at t≈218, its anchor was accepted at t≈239 — every receiver
-        // response left ~20 s stale and collided with the sender's recovery
-        // bursts; F186: 7,668 anchor-wait rejects, died at 75 %). A real radio
+        // the search position detaches from the antenna's "now" (an anchor
+        // accepted ~20 s after it aired leaves every receiver response stale,
+        // colliding with the sender's recovery bursts). A real radio
         // that falls behind MUST drop audio, not time-travel: cap the search
         // backlog at ~2 s of real time — jump the search floor forward and eat
         // the loss (the skipped audio is stale by definition; a chirp inside
@@ -568,7 +543,7 @@ SearchWindowResult SyncController::acquireSearchWindow(
             rms = max_slice_rms;
         }
 
-        // Audio floor EMA: a diagnostic only (ULTRA_BURST_RMS_DIAG); it no longer gates.
+        // Audio floor EMA: a diagnostic only (ULTRA_BURST_RMS_DIAG); it does not gate.
         if (disconnected_mc_dpsk) {
             float noise_floor = std::max(0.0005f, ring_.noise_floor_);
             if (rms < corr_noise_threshold) {
@@ -585,14 +560,12 @@ SearchWindowResult SyncController::acquireSearchWindow(
             }
         }
 
-        // DIGITAL-SILENCE GATE ONLY (BUG-RX-ABSOLUTE-LEVEL, 2026-11-10). The correlator is the
+        // DIGITAL-SILENCE GATE ONLY (BUG-RX-ABSOLUTE-LEVEL, INV-RX-LEVEL-001). The correlator is the
         // detector; this test only spares the CPU a dead input, and it must not read the audio
         // LEVEL: a station hears its peer at whatever level the operator set (AF gain, USB audio
-        // level, sound-card gain), tens of dB apart between stations. The clamps it replaces
-        // (0.015-0.040 RMS connected, 0.006-0.025 idle, 0.025 otherwise) sat at the simulator's
-        // operating level, where they never skipped a signal; with both receivers 30 dB quieter
-        // (`gui_qso_scenario.sh --rx-gain-db -30`) every data frame after the burst descriptor
-        // was skipped, and at -40 dB every PING. A noise-relative gate would not do either: a
+        // level, sound-card gain), tens of dB apart between stations. A fixed RMS clamp tuned to
+        // one operating level skips every frame of a quieter receiver (`gui_qso_scenario.sh
+        // --rx-gain-db -30/-40`). A noise-relative gate would not do either: a
         // signal raises the RMS only by sqrt(1 + SNR), so 2.2x the floor skipped everything
         // below ~6 dB SNR, while the chirp's processing gain detects far below any energy test.
         // Only digital silence is skipped: no converter delivers a live input below its LSB.
@@ -649,8 +622,7 @@ SearchWindowResult SyncController::acquireSearchWindow(
             // positive CFO the up-chirp's correlation peak precedes the chirp's first sample by
             // kappa * CFO samples, so a chirp that starts exactly at the floor (a FULL-anchored
             // resend group right after its descriptor) had its peak cut off — never found at
-            // +7.3 Hz (corr 0.08), group lost, resend repeated (measured 2026-11-08, the first
-            // non-zero-CFO GUI runs). The floor guards against false LTS locks in decoded audio;
+            // +7.3 Hz (corr 0.08), group lost, resend repeated. The floor guards against false LTS locks in decoded audio;
             // a chirp correlator cannot lock on OFDM symbols, so the lead is safe for it.
             const size_t floor_abs = (!use_light_search && connected_data_preamble &&
                                       ring_.search_floor_abs_ > oldest_abs + kChirpCfoPeakLeadSamples)
@@ -707,10 +679,9 @@ SearchWindowResult SyncController::acquireSearchWindow(
     return result;
 }
 
-// §7 C3 Phase 3b: the connected-data light-LTS dispatch, moved verbatim from the
-// `if (use_light_search)` branch of StreamingDecoder::searchForSync. Same detector call, same
-// acceptance + position-gate, same logs + §16.4 escalation, same order → byte-identical; only the
-// data_sync_accepted_callback_ fire stays in the decoder (this returns found, the decoder fires it).
+// The connected-data light-LTS dispatch (the `if (use_light_search)` branch of
+// StreamingDecoder::searchForSync): detector call, acceptance + position-gate, light-reject
+// escalation. Returns found; the decoder fires data_sync_accepted_callback_.
 bool SyncController::detectConnectedLightSync(
     IWaveform* waveform, const float* search_data, size_t search_len, size_t search_start,
     bool is_coherent, bool connected, protocol::WaveformMode mode,
@@ -720,7 +691,7 @@ bool SyncController::detectConnectedLightSync(
     // sender awaits a tone-burst ACK, the peer cannot be sending OFDM — the only
     // signal on the medium is the ACK tone, which S&C-false-locks this detector
     // (sc~0.9/mf~0.1). Return not-found WITHOUT running the detector and WITHOUT
-    // touching the reject streak / §16.4 escalation (a suppressed window is not
+    // touching the reject streak / light-reject escalation (a suppressed window is not
     // acquisition-failure evidence).
     if (ack_listen_suppress_data_sync_ && connected) {
         if (!ack_listen_suppress_logged_) {
@@ -732,7 +703,7 @@ bool SyncController::detectConnectedLightSync(
         }
         return false;
     }
-    // known_cfo is the tracked CFO (§7 C-CFO-1: passed in from the decoder's CFOTracker).
+    // known_cfo is the tracked CFO (passed in from the decoder's CFOTracker).
 
     bool found = waveform->detectDataSync(
         SampleSpan(search_data, search_len),
@@ -763,15 +734,14 @@ bool SyncController::detectConnectedLightSync(
         }
     }
 
-    // §16.4 escalation: warm/light group-start acquisition has failed for many consecutive
+    // Light-reject escalation: warm/light group-start acquisition has failed for many consecutive
     // candidates; arm a full chirp+LTS re-anchor (the sender pays for a chirp on its RESEND).
     // expect_full_ofdm_anchor_ is cleared again after the next clean data decode — a one-group
-    // escalation, not a permanent revert to per-group chirps. Unconditional (promoted past
-    // ULTRA_S16_WARM_HANDOFF).
-    // #69: under ULTRA_ANCHOR_SKIP_K>1 a RESEND (always full chirp, reactive → unannounced by the
+    // escalation, not a permanent revert to per-group chirps.
+    // Under ULTRA_ANCHOR_SKIP_K>1 a RESEND (always full chirp, reactive → unannounced by the
     // next-light flag) arrives while the RX is light-searching an announced-skip group. The default
-    // 12-reject escalation took ~30 s/resend (the K=3 crawl). Escalate FAST (4 rejects, ~8 s) when
-    // anchor-skip is active so resends re-acquire promptly; the periodic skips themselves no longer
+    // 12-reject escalation takes ~30 s/resend there. Escalate FAST (4 rejects, ~8 s) when
+    // anchor-skip is active so resends re-acquire promptly; the periodic skips themselves do not
     // grind (the wire flag arms full-search on chirp groups directly).
     static const uint64_t kEscalateStreak = [] {
         const char* e = std::getenv("ULTRA_ANCHOR_SKIP_K");
@@ -795,10 +765,8 @@ bool SyncController::detectConnectedLightSync(
     return found;
 }
 
-// §7 C3 Phase 3b: the connected full-anchor light-LTS fallback, moved verbatim from the
-// `if (!found && use_full_ofdm_anchor_search)` block of searchForSync's else branch. Same trace,
-// detector call, control-threshold evaluation, streak update, weak-accept logs, and accept — same
-// order → byte-identical; only the data_sync_accepted_callback_ fire stays in the decoder.
+// Connected group-start acquisition by frame STRUCTURE (no chirp). Returns found; the decoder
+// fires data_sync_accepted_callback_.
 FullAnchorFallbackResult SyncController::detectStructureAnchor(
     IWaveform* waveform, const float* search_data, size_t search_len, bool connected,
     float known_cfo, double false_alarm_budget, SyncResult& sync_result) {
@@ -821,6 +789,9 @@ FullAnchorFallbackResult SyncController::detectStructureAnchor(
     return result;
 }
 
+// The connected full-anchor light-LTS fallback (the `if (!found && use_full_ofdm_anchor_search)`
+// block of searchForSync's else branch): detector call, control-threshold evaluation, streak
+// update, weak-accept. Only the data_sync_accepted_callback_ fire stays in the decoder.
 FullAnchorFallbackResult SyncController::detectFullAnchorFallback(
     IWaveform* waveform, const float* search_data, size_t search_len, size_t search_start,
     size_t min_search, bool is_narrowband, bool connected, float corr_detect_threshold,
@@ -829,7 +800,7 @@ FullAnchorFallbackResult SyncController::detectFullAnchorFallback(
 
     // ACK-LISTEN tone-lock guard (see the setter comment in the header). This fallback
     // is the exact path that ACCEPTED the peer's ACK tone at corr=0.94 during
-    // full-anchor-wait (F74) — the tone scores above every threshold, so only an
+    // full-anchor-wait — the tone scores above every threshold, so only an
     // unconditional gate works. The dual-chirp detectSync above this fallback stays
     // live (a tone cannot fake the up+down chirp pair), so a genuine full-anchor
     // frame is still acquired during the window.
@@ -844,7 +815,7 @@ FullAnchorFallbackResult SyncController::detectFullAnchorFallback(
         return result;
     }
 
-    // §16 Phase 5 instrumentation: detectSync failed to lock the descriptor chirp.
+    // Instrumentation: detectSync failed to lock the descriptor chirp.
     // sync_result.correlation holds the peak dual-chirp correlation (max up/down) even on failure.
     // Logging it disambiguates a THRESHOLD miss (peak just under thr) from a NO-CHIRP-IN-WINDOW miss
     // (peak ≈ 0 → search window misaligned). ULTRA_S16_TRACE_WARM_WINDOW gates it.
@@ -858,7 +829,7 @@ FullAnchorFallbackResult SyncController::detectFullAnchorFallback(
             search_start, min_search);
     }
     SyncResult light_sync_result;
-    // known_cfo is the tracked CFO (§7 C-CFO-1: passed in from the decoder's CFOTracker).
+    // known_cfo is the tracked CFO (passed in from the decoder's CFOTracker).
     const bool light_found = waveform->detectDataSync(
         SampleSpan(search_data, search_len),
         light_sync_result, known_cfo, corr_detect_threshold);

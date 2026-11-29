@@ -86,8 +86,8 @@ inline std::array<float, 3> psk8MaxLogDistanceDeltas(Complex sym) {
 //   log P(b=0|y)/P(b=1|y) ~= (d1^2 - d0^2) / (2 sigma^2).
 //
 // The 8PSK coefficient used here is 2 (i.e. 2/sigma^2), while the dimensionally
-// correct per-real-variance coefficient is 0.5. An 800-frame Good@20 A/B of the two
-// was exactly tied: normalized min-sum is largely invariant to a uniform LLR scale.
+// correct per-real-variance coefficient is 0.5. An 800-frame Good@20 comparison of the
+// two was exactly tied: normalized min-sum is largely invariant to a uniform LLR scale.
 constexpr float kPsk8MaxLogCoefficient = 2.0f;
 
 inline std::array<float, 3> demap8PSKUnclipped(

@@ -30,11 +30,9 @@ float CFOTracker::clampReference(const char* log_prefix) const {
     return tracked_now;
 }
 
-// §7 C-CFO-2: moved verbatim from the post-found CFO-handling block of
-// StreamingDecoder::searchForSync (the `limitConnectedCFODrift` clamp + its "CFO sanity" log).
-// Same policy call, same log, same return (measured when un-clamped, accepted when clamped) →
-// byte-identical; only the home moved. The caller still applies the genie-timing diag override and
-// stores the final value back into the tracker.
+// The post-found CFO handling of StreamingDecoder::searchForSync: the `limitConnectedCFODrift`
+// clamp + its "CFO sanity" log. Returns measured when un-clamped, accepted when clamped. The caller
+// still applies the genie-timing diag override and stores the final value back into the tracker.
 float CFOTracker::seedFromChirp(float measured_cfo, float correlation, bool connected,
                                 const char* log_prefix) const {
     const float known = clampReference(log_prefix);
@@ -55,12 +53,10 @@ float CFOTracker::seedFromChirp(float measured_cfo, float correlation, bool conn
     return measured_cfo;
 }
 
-// §7 C-CFO-3: moved from the per-decode-path "feed back pilot-corrected CFO to cached value" blocks.
-// combinePilotCFO + the store(accepted) were repeated at 5 sites; centralizing the store here makes
-// the feedback invariant (docs/CFO_CORRECTION_FLOW.md) un-droppable. The caller keeps its
-// site-specific tail (logs / sync_cfo_ / burst_cfo_) using the returned update. Byte-identical: same
-// combine, same stored value; the store just happens inside this call instead of a few lines later
-// (nothing reads the tracker in between).
+// The per-decode-path "feed back pilot-corrected CFO to cached value" step, in one place:
+// combinePilotCFO + the store(accepted). Doing the store here makes the feedback invariant
+// (docs/CFO_CORRECTION_FLOW.md) un-droppable. The caller keeps its site-specific tail (logs /
+// sync_cfo_ / burst_cfo_) using the returned update.
 signal_policy::PilotCFOUpdate CFOTracker::ingestPilotResidual(
     float pre_correction, float residual, float current, bool clamp_drift) {
     auto update = signal_policy::combinePilotCFO(pre_correction, residual, current, clamp_drift);
@@ -79,7 +75,7 @@ signal_policy::PilotCFOUpdate CFOTracker::ingestPilotResidual(
     return update;
 }
 
-// BUG-ANCHOR-CFO-KILL (2026-07-05): connected full-anchor seed — the chirp is
+// BUG-ANCHOR-CFO-KILL: connected full-anchor seed — the chirp is
 // timing-only once the tracker is pilot-refined; the warm value wins (see
 // signal_policy::connectedAnchorCFOSeed for the measured evidence: 25% of
 // full-anchor groups killed at 16QAM vs 0% of warm-LTS groups over 4 gate runs).

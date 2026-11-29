@@ -2,13 +2,9 @@
 
 // Frame-arrival / warm-sync timing policy — PURE helpers (no I/O, no gui deps).
 //
-// Relocated 2026-05-31 from src/gui/modem/streaming_frame_arrival_policy.hpp into src/sync as
-// part of the SyncController refactor (docs/SYNC_ACQUISITION_FIX_PLAN_2026_05_31.md §7.4): this is
-// sync logic, and it must be reachable from src/sync/sync_controller.{hpp,cpp} (which cannot include
-// gui/modem). The content is byte-identical to the old gui header; only the namespace/location moved
-// (ultra::gui::streaming_frame_arrival_policy -> ultra::sync::frame_arrival_policy). The gui call
-// sites keep their `namespace arrival_policy = sync::frame_arrival_policy;` alias, so the ~50
-// `arrival_policy::` use-sites are unchanged.
+// Lives in src/sync so src/sync/sync_controller.{hpp,cpp} (which cannot include gui/modem) can use
+// it (docs/SYNC_ACQUISITION_FIX_PLAN_2026_05_31.md §7.4). The gui call sites use the alias
+// `namespace arrival_policy = sync::frame_arrival_policy;`.
 
 #include <algorithm>
 #include <cstdint>
@@ -25,17 +21,13 @@ static constexpr size_t kDegradedWindowSamples = kSampleRateHz / 20; // 50 ms
 static constexpr size_t kWarmSearchSlackSamples = 256;
 static constexpr float kMinWarmWindowConfidence = 0.25f;
 static constexpr float kMinDegradedWindowConfidence = 0.05f;
-// HYSTERESIS (2026-05-29, shipped from the SyncV2 stabilization). The old thresholds
-// (degrade after 1 miss, recover after 4) collapsed WARM on a SINGLE miss; a partial
-// success flipped it back -> the WARM<->DEGRADED oscillation that stalled/killed 40KB
-// Good@20 QPSK file transfers (a faded group stuck 0/6 for ~90s, or a dead transfer;
-// 20KB masked it). A faded group is NORMAL — ARQ resends it and the descriptor chirp
-// re-anchors every group — so a transient decode/search miss must NOT collapse warm
-// timing. Tolerate sustained misses before degrading; reserve RECOVERY for genuinely
-// lost sync. (40KB Good@20 3/3 seeds: thrash -> 0; dead->1260, stalled->1810, 930->1390.)
-// 2/4 (not the old 1/4, not 4/8): 2 still kills the single-miss WARM<->DEGRADED bounce,
-// but stays RESPONSIVE to a genuine multi-miss sync loss (and the burst-refresh resets
-// the counter on every acquired group, so it rarely climbs anyway).
+// HYSTERESIS. Degrading WARM on a SINGLE miss (and flipping back on a partial success)
+// oscillates WARM<->DEGRADED and stalls or kills long file transfers on Good fading. A
+// faded group is NORMAL — ARQ resends it and the descriptor re-anchors every group — so a
+// transient decode/search miss must NOT collapse warm timing. Tolerate sustained misses
+// before degrading; reserve RECOVERY for genuinely lost sync. 2/4: 2 kills the single-miss
+// bounce but stays RESPONSIVE to a genuine multi-miss sync loss (and the burst-refresh
+// resets the counter on every acquired group, so it rarely climbs anyway).
 static constexpr int kWarmSyncMissesBeforeDegraded = 2;
 static constexpr int kWarmSyncMissesBeforeRecovery = 4;
 
@@ -168,9 +160,8 @@ struct WarmSearchWindowPlan {
     size_t search_end_abs = 0;
 };
 
-// §7 Phase-D collapse: the 4-state WarmSyncPhase param was removed — it was a pure function
-// of (warm_sync_active, consecutive_sync_misses) (see SyncController::derivePhase). The two
-// behavioral distinctions it encoded are derived directly here, byte-identically:
+// The 4-state WarmSyncPhase is a pure function of (warm_sync_active, consecutive_sync_misses)
+// (see SyncController::derivePhase), so its two behavioral distinctions are derived directly:
 //   degraded  ⟺ phase==DEGRADED ⟺ active && misses>=kWarmSyncMissesBeforeDegraded
 //              (active ⟹ misses<kWarmSyncMissesBeforeRecovery, so this is exactly 2<=misses<4)
 //   the COLD/RECOVERY early-return is subsumed by !warm_sync_active (both imply !active)

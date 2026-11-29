@@ -2,14 +2,13 @@
 
 #include <cstddef>
 
-// Phase 0 (EFFECTIVE_SINR handoff §9): "define complex-noise versus per-real
-// variance in one typed contract."
+// Complex-noise versus per-real variance, in one typed contract.
 //
 // WHY THIS EXISTS. Four different noise quantities circulate in the OFDM RX chain
 // and they differ by factors of N, 2, and 1/M. They are all called some variant of
 // "noise variance" and all stored as bare `float`. That is how a 3.01 dB scale
-// error lived in the decode path while the meter path silently compensated for it
-// three lines away, and how the same member ends up holding two DIFFERENT
+// error can live in the decode path while the meter path silently compensates for
+// it three lines away, and how the same member ends up holding two DIFFERENT
 // conventions depending on which branch ran.
 //
 // This header NAMES the quantities and their conversions. It is deliberately not a
@@ -51,7 +50,7 @@
 //               are written in: LLR = (d1^2 - d0^2) / (2*sigma_r^2).
 //
 // ============================================================================
-// REGISTER -- who produces and consumes what (verified 2026-07-29)
+// REGISTER -- who produces and consumes what
 // ============================================================================
 //
 // PRODUCERS
@@ -90,8 +89,8 @@
 //     yields per-symbol data-noise at a fixed 15 dB assumption. Whichever branch
 //     ran last sets the convention for the entire frame. Flagged in-code at :782.
 //
-// Neither is fixed here because Phase 0 is explicitly "no production behavior
-// change". They are recorded so the next person does not have to rediscover them.
+// Neither is fixed here (this contract changes no production behaviour). They are
+// recorded so the next person does not have to rediscover them.
 namespace ultra::ofdm::noise {
 
 // Per-real-component variance of the time-domain audio noise (simulator input).

@@ -100,7 +100,7 @@ void OFDMDemodulator::Impl::addWienerPilotObservation(size_t logical_carrier,
     // FLAT STORAGE DOMAIN (ULTRA_ITERATIVE_CHEST only). Observations that will be
     // read by a LATER frame must not carry this frame's LTS timing ramp, so store
     // them already de-sloped; estimateWienerChannel() then skips its de-slope and
-    // re-slopes only at the target. Off => untouched => byte-identical.
+    // re-slopes only at the target. Off => untouched.
     if (wiener_history_flat_) {
         const float phase =
             -lts_phase_slope * static_cast<float>(signedBinForLogicalCarrier(logical_carrier));
@@ -210,9 +210,9 @@ void OFDMDemodulator::Impl::seedWienerPilotHistoryFromCurrentChannel(int64_t sym
 
 void OFDMDemodulator::Impl::applyDiagnosticTwoPathChannelOracle(
         const std::vector<Complex>& h_ls_all) {
-    // 2026-05-29: extend the genie two-path channel oracle to QAM8 as well, so we
-    // can A/B whether the LTS+pilot H estimate is what breaks 8PSK on Good fading
-    // (test-only, env-gated by ULTRA_QAM16_GENIE_CHANNEL_TWOPATH_LS).
+    // Genie two-path channel oracle for QAM16 and QAM8: tests whether the LTS+pilot H
+    // estimate is what breaks the rung on Good fading (test-only, env-gated by
+    // ULTRA_QAM16_GENIE_CHANNEL_TWOPATH_LS).
     if (!qam16GenieChannelTwoPathEnabled() ||
         (config.modulation != Modulation::QAM16 &&
          config.modulation != Modulation::QAM8) ||
@@ -496,7 +496,7 @@ float OFDMDemodulator::Impl::computePilotFadingIndexFromStats() const {
     last_pilot_frequency_cv = freq_cv;
     last_pilot_temporal_cv = temporal_cv;
     last_pilot_symbol_mean_cv = symbol_mean_cv_raw;
-    // Phase 5 diag: publish the intra-frame time-selectivity measure. LAST-write-wins
+    // Diag (genie_true_h): publish the intra-frame time-selectivity measure. LAST-write-wins
     // is correct here (the stats accumulate across the frame); see genie_true_h.hpp.
     if (ultra::ofdm::genie_true_h::mode() == ultra::ofdm::genie_true_h::Mode::Capture) {
         ultra::ofdm::genie_true_h::capturedSymbolMeanCv() = symbol_mean_cv_raw;
@@ -976,8 +976,8 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
 
     // Interpolate between pilots
     // Decision-directed tracking stays off for QPSK: on fades bad hard decisions
-    // poison the channel estimate and cascade (2026-05-28, sp5 12-pilot seed 2).
-    // 2026-05-29 BUG-8PSK-001 — channel-adaptive DD gating. Decision-directed (DD)
+    // poison the channel estimate and cascade.
+    // BUG-8PSK-001 — channel-adaptive DD gating. Decision-directed (DD)
     // channel tracking is the WRONG TOOL on a slowly-fading, frequency-selective
     // channel. Good HF (~0.1 Hz Doppler) is frozen over the whole burst (coherence
     // time ~4 s), so there is no time variation for DD to track; its ~0.5 ms delay
@@ -1010,7 +1010,7 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
 
     {
         // Coherent pilot interpolation: phase-slope-compensated complex interpolation
-        // (OFDM is coherent-only; the differential magnitude-only branch was removed).
+        // (OFDM is coherent-only).
         // The timing offset introduces a phase gradient across carriers; de-sloping before
         // interpolation prevents phase wrapping. When slope is near zero (good timing),
         // de-slope is identity — complex interpolation still preserves phase info that
@@ -1085,11 +1085,11 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
                 have_model_error_var = true;
             }
 
-            // 2026-06-12 Phase 2b: persist the per-carrier normalized H-estimate error
+            // Persist the per-carrier normalized H-estimate error
             // variance for the eps_H LLR term in equalize() (ULTRA_HERR_LLR_K). Wiener
             // returns the normalized MMSE residual in [0,1]; the non-Wiener path uses the
             // same 0.04 (=0.20^2) floor the DD-Kalman fallback uses below. Always written
-            // (the consume side gates on the env knob, so default behavior is unchanged).
+            // (the consume side gates on the env knob, default ON).
             if (info.fft_idx >= 0 &&
                 static_cast<size_t>(info.fft_idx) < per_carrier_h_error_var_.size()) {
                 per_carrier_h_error_var_[info.fft_idx] =
@@ -1179,16 +1179,15 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
 
     applyDiagnosticTwoPathChannelOracle(h_ls_all);
 
-    // 2026-05-29 diag (ULTRA_GENIE_LTS_FREEZE): overwrite the sparse-pilot-interpolated
-    // data-symbol estimate with the frozen full-band LTS H. Splits the 16QAM wall:
-    // genie -> 16QAM decodes => sparse-pilot interpolation was the limiter (estimation);
-    // genie -> still fails    => post-equalization (demap/CFO). On a noiseless frozen
-    // channel the stored LTS H is the exact true H, so this is a true genie.
+    // Diag (ULTRA_GENIE_LTS_FREEZE): overwrite the sparse-pilot-interpolated data-symbol
+    // estimate with the frozen full-band LTS H. Only on a NOISELESS frozen channel is the
+    // stored LTS H the exact true H; at finite SNR it is one noisy snapshot replacing
+    // per-symbol pilot averaging, so it is NOT a perfect-CSI genie (iterative_chest.hpp).
     if (genieLtsFreezeEnabled() && genie_lts_h_.size() == channel_estimate.size()) {
         channel_estimate = genie_lts_h_;
     }
 
-    // 2026-07-29 diag (genie_true_h): overwrite the data-symbol estimate with the
+    // Diag (genie_true_h): overwrite the data-symbol estimate with the
     // NOISELESS H captured from the clean pass over the same fade realization.
     // Unlike GENIE_LTS_FREEZE above, the stored H here carries no estimation
     // noise, so this is a genuine perfect-CSI bound. The data path's own noise is
@@ -1310,7 +1309,7 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
 // bytes and replaying the production transmit chain (see
 // OFDMChirpWaveform::remodulateDataCarrierSymbols). H_dd = Y/X is then the exact
 // per-carrier per-symbol channel, noise-limited and model-free — the achievable
-// form of the 2026-07-28 genie.
+// form of the ULTRA_GENIE_DATA_AIDED genie.
 //
 // Every safety property lives here or in the caller:
 //   * caller gates on LDPC parity for EVERY codeword AND the frame CRC (an
