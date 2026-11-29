@@ -3414,7 +3414,7 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
               "Connection: LATENT-RATE idx %u -> %u  x_p25=%.1f mean=%.1f sd=%.1f "
               "obs=%d  k=%d/%d  group=%.1fs  candidate_LCW=%d "
               "candidate_CW=%d candidate_Z=%d candidate_N=%d candidate_FULL=%d  "
-              "predicted=%.0fB/s%s%s%s  "
+              "predicted=%.0fB/s%s%s  "
               "(NO SNR CONSUMED)",
               cur, lat_cmd, best.x_used, latent_ctl_.posteriorMean(),
               latent_ctl_.spreadDb(), latent_ctl_.observations(), k, M, group_s,
@@ -3423,7 +3423,7 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
               geometry[lat_cmd].frames_per_cycle,
               candidate_full_anchor[lat_cmd] ? 1 : 0,
               evm_decided ? evm_pick.goodput : best.goodput,
-              best.tie_break_probe ? " probe" : "", startup_note, evm_note.c_str());
+              startup_note, evm_note.c_str());
 }
 
 // SENDER side of RX-AUTHORITY: obey a non-zero absolute rung command from the

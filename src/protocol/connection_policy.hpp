@@ -2631,25 +2631,6 @@ inline uint32_t mcDpskPartialSackHoldMs(const MCDPSKFrameTiming& timing) {
     return std::max<uint32_t>(1500u, timing.data_ms + 1000u);
 }
 
-// MC-DPSK rate change: the clean run a probe from `lower_rung` must follow. A failed probe costs
-// the upper rung's window burst plus its retransmission timeout (the sender hears nothing back and
-// falls back only then); a clean cycle at the lower rung is its window burst plus the ACK. The run
-// is the first divided by the second, so probing never spends more airtime than the evidence took.
-// How long a receiver may hold a burst's first frame before decoding it, beyond the frame itself: it
-// buffers a whole frame at the rung below its own (mcDpskRungBelow: the sender drops one rung on a
-// timeout without telling it; until 2026-11-22, with DBPSK at the bottom, "the slowest"), so a
-// one-frame burst at a faster rung is decoded - and acknowledged - that much later. GUI 2026-11-12:
-// a one-frame DQPSK burst was decoded 2.8 s after it ended; 5184 - 2624 = 2560 ms of it is this.
-// 0 at the slowest rung. Part of the ACK latency a sender must allow.
-inline uint32_t mcDpskFirstFrameLookaheadMs(Modulation mod, int num_carriers,
-                                            int samples_per_symbol, int cw_count) {
-    const auto self = mcDpskFrameTiming(mod, num_carriers, samples_per_symbol, cw_count);
-    const auto slowest = mcDpskFrameTiming(mcDpskRungBelow(mod), num_carriers,
-                                           samples_per_symbol, cw_count);
-    return slowest.data_only_ms > self.data_only_ms ? slowest.data_only_ms - self.data_only_ms
-                                                    : 0u;
-}
-
 // Frames in an MC-DPSK up-step probe: the lower rung's window when the upper rung's is larger,
 // so a failed probe costs no more airtime than a burst at the rung it leaves (the sender caps its
 // bursts until the rung is confirmed, Connection::mcdpsk_probe_cap_active_). Equal to both
@@ -2659,6 +2640,10 @@ inline size_t mcDpskProbeBurstFrames(const MCDPSKFrameTiming& lower,
     return std::min(mcDpskWindowSizeForTiming(lower), mcDpskWindowSizeForTiming(upper));
 }
 
+// MC-DPSK rate change: the clean run a probe from `lower_rung` must follow. A failed probe costs
+// the upper rung's window burst plus its retransmission timeout (the sender hears nothing back and
+// falls back only then); a clean cycle at the lower rung is its window burst plus the ACK. The run
+// is the first divided by the second, so probing never spends more airtime than the evidence took.
 inline int mcDpskFirstProbeAfterCleanBursts(int lower_rung, int num_carriers,
                                             int samples_per_symbol, int cw_count) {
     if (lower_rung < 0 || lower_rung + 1 >= kMcDpskRungCount) {

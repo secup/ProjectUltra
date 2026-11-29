@@ -245,12 +245,6 @@ void SelectiveRepeatARQ::setCodeRate(CodeRate rate) {
 
         if (slot.acked) {
             cleared_acked++;
-            // F163 FIX-4: the peer confirmed this frame (SACK) — salvage its
-            // payload identity so the file layer skips those bytes on requeue
-            // (13 receiver-confirmed frames were re-sent across F163).
-            if (on_sacked_frame_discarded_ && !slot.frame_data.empty()) {
-                on_sacked_frame_discarded_(slot.frame_data);
-            }
         } else {
             aborted_unacked++;
         }
@@ -2177,14 +2171,6 @@ bool SelectiveRepeatARQ::onToneBurstAck(uint8_t group_seq6, uint32_t bitmap,
     return handleAckFrame(ack);
 }
 
-size_t SelectiveRepeatARQ::countUnackedFrameIdentities(
-    const std::vector<Bytes>& frames) const {
-    return static_cast<size_t>(std::count_if(
-        frames.begin(), frames.end(), [this](const Bytes& frame) {
-            return matchingLiveTXSlot(frame).has_value();
-        }));
-}
-
 void SelectiveRepeatARQ::endGroupReceiveAndAck() {
     group_ack_deferred_ = false;
     // MOVE-EPOCH unanchored interregnum: total ack silence (see sendSack) — skip the
@@ -2814,11 +2800,6 @@ void SelectiveRepeatARQ::abortPendingTx(bool force_move_epoch_bump) {
         }
     }
     for (auto& slot : tx_window_) {
-        // F163 FIX-4 (same salvage as setCodeRate): SACKed = peer-confirmed.
-        if (slot.active && slot.acked && on_sacked_frame_discarded_ &&
-            !slot.frame_data.empty()) {
-            on_sacked_frame_discarded_(slot.frame_data);
-        }
         slot.active = false;
         slot.acked = false;
         slot.frame_data.clear();

@@ -106,9 +106,8 @@ LatentRateController::RungGeometryTable mpg20SelectorGeometry(uint8_t incumbent)
     return table;
 }
 
-LatentRateController::Pick pick(LatentRateController& c, int frames = kFramesPerGroup,
-                                bool allow_probe = false) {
-    return c.best(productionGeometry(frames), kRungIdxNone, allow_probe);
+LatentRateController::Pick pick(LatentRateController& c, int frames = kFramesPerGroup) {
+    return c.best(productionGeometry(frames), kRungIdxNone);
 }
 
 // ── 1. Evidence updates every rung and survives a rung change ─────────────────
@@ -404,74 +403,17 @@ void test_mpg20_trace_conditioned_fade_does_not_chase_next_group() {
 }
 
 
-// ── 8. TIE-BREAK UPWARD — the counterweight to the pessimism ──────────────────
-// Rig-motivated: deciding from the 25th percentile cost 1.2 dB (mean 16.2 vs p25 15.0),
-// exactly the gap to the QPSK R2/3 -> 8PSK R2/3 crossover at ~15.5, so the controller sat
-// one rung low for whole transfers. It still beat the ladder by 14.5% on stability alone —
-// it WON while using the good rung LESS (0.4 vs 1.2 changes/run) — but the rung gain was
-// left unclaimed. The likelihood also SATURATES (a rung that always succeeds stops carrying
-// information), so no amount of further evidence lifts x past the plateau on its own.
-void test_tie_break_probes_upward() {
-    // Find the near-tie bands on the code-faithful geometry rather than baking in the old
-    // eta-squared crossover. On the fourth decision an explicitly enabled experiment may
-    // choose a higher near-tied rung; the default caller never enables it.
-    int probes = 0, higher_than_argmax = 0;
-    for (float x = -4.0f; x <= 25.0f; x += 0.25f) {
-        LatentRateController baseline, experimental;
-        baseline.seedPrior(x, 0.2f);
-        experimental.seedPrior(x, 0.2f);
-        const uint8_t argmax_rung = pick(baseline).rung;
-        LatentRateController::Pick p;
-        for (int i = 0; i < LatentRateController::kTieBreakPeriod; ++i) {
-            p = pick(experimental, kFramesPerGroup, /*allow_probe=*/true);
-        }
-        if (p.tie_break_probe) {
-            ++probes;
-            if (p.rung > argmax_rung) ++higher_than_argmax;
-        }
-    }
-    CHECK(probes > 0, "the tie-break fires when rungs are near-tied (got " << probes << ")");
-    CHECK(higher_than_argmax == probes,
-          "every probe selects a rung ABOVE the argmax — probing downward would be pointless");
-
-    // BOUNDED COST. A probe is only taken when the higher rung is within
-    // kTieBreakMarginFrac of the best, so the expected loss is margin/period.
-    const float worst_case_loss = LatentRateController::kTieBreakMarginFrac /
-                                  static_cast<float>(LatentRateController::kTieBreakPeriod);
-    CHECK(worst_case_loss < 0.05f,
-          "expected cost of probing is bounded below 5% of one group (" << worst_case_loss << ")");
-
-    // It must NOT fire when the rungs are far apart — that would be a plain over-commit.
-    LatentRateController far;
-    far.seedPrior(4.0f, 0.5f);        // deep in QPSK territory, dense rungs nowhere near
-    int far_probes = 0;
-    for (int i = 0; i < 40; ++i) {
-        if (pick(far, kFramesPerGroup, /*allow_probe=*/true).tie_break_probe) ++far_probes;
-    }
-    CHECK(far_probes == 0,
-          "no probe when the higher rungs are not within the margin (got " << far_probes << ")");
-
-    LatentRateController production;
-    production.seedPrior(15.2f, 0.3f);
-    int default_probes = 0;
-    for (int i = 0; i < 40; ++i) {
-        if (pick(production).tie_break_probe) ++default_probes;
-    }
-    CHECK(default_probes == 0,
-          "whole-group tie probes are disabled unless the caller explicitly opts in");
-}
-
 void test_reset_clears_qso_state_and_probe_phase() {
     LatentRateController c;
     c.seedPrior(18.0f, 2.0f);
     c.observe(kRungIdxQam8R23, 6, 8);
-    (void)pick(c, 8, true);
+    (void)pick(c, 8);
     CHECK(c.havePrior() && c.observations() == 1 && c.decisions() == 1,
           "precondition: controller accumulated one QSO's state");
     c.reset();
     CHECK(!c.havePrior(), "reset clears prior/posterior ownership");
     CHECK(c.observations() == 0, "reset clears observation count");
-    CHECK(c.decisions() == 0, "reset clears decision/probe phase");
+    CHECK(c.decisions() == 0, "reset clears the decision count");
 }
 
 void test_operator_constraints_cover_latent_early_return() {
@@ -530,7 +472,6 @@ int main() {
     test_relax_widens_and_is_the_only_forgetting();
     test_correlated_frames_are_tempered();
     test_mpg20_trace_conditioned_fade_does_not_chase_next_group();
-    test_tie_break_probes_upward();
     test_reset_clears_qso_state_and_probe_phase();
     test_operator_constraints_cover_latent_early_return();
     std::cout << (tests_failed == 0 ? "PASS" : "FAIL") << ": "

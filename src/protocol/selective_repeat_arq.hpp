@@ -150,13 +150,6 @@ public:
     // repair ACK even though it contributes no new ARQ progress.
     bool onToneBurstAck(uint8_t group_seq6, uint32_t bitmap, uint8_t move_epoch);
 
-    // Side-effect-free exact-identity query for Connection's immediately preceding
-    // physical round.  A frame is counted only while the same serialized DATA
-    // identity is still active and unACKed; SACKed or cumulatively retired frames
-    // therefore count as delivered.  Full identity matching is intentional: a bare
-    // 16-bit seq can be reused after wrap and must not authorize a light repair.
-    size_t countUnackedFrameIdentities(const std::vector<Bytes>& frames) const;
-
     // Side-effect-free counterpart used by the PHY monitor before it commits a
     // CRC-valid timing candidate. Checks sequence/epoch support and rejects bitmap
     // claims for frames this sender has not emitted. The stateful onToneBurstAck()
@@ -413,13 +406,6 @@ public:
     }
     using TxFrameFailedCallback = std::function<void(uint16_t seq)>;
 
-    // F163 FIX-4: fired for each SACKED (receiver-confirmed) TX slot that a
-    // rate/CW-change abort is about to discard — the peer HAS these bytes; the
-    // file layer must not re-send them. Carries the slot's serialized frame.
-    using SackedFrameDiscardedCallback = std::function<void(const Bytes& frame_data)>;
-    void setSackedFrameDiscardedCallback(SackedFrameDiscardedCallback cb) {
-        on_sacked_frame_discarded_ = std::move(cb);
-    }
     void setTxFrameFailedCallback(TxFrameFailedCallback cb) {
         on_tx_frame_failed_ = std::move(cb);
     }
@@ -654,7 +640,6 @@ private:
     TxBaseAdvancedCallback on_tx_base_advanced_;
     TxFrameFailedCallback on_tx_frame_failed_;
     TurnRequestCallback should_request_turn_;
-    SackedFrameDiscardedCallback on_sacked_frame_discarded_;
 
     // Internal helpers
     bool toneBurstSackTransportReady() const {

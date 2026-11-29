@@ -1167,18 +1167,7 @@ void test_mcdpsk_rate_controller() {
     // 4 codewords the DBPSK window is 2 and DQPSK's 3; the probe goes with the lower rung's window
     // (mcDpskProbeBurstFrames): 2 x 3.69 s + its 23.5 s timeout = 30.9 s over 2 x 7.10 s + 1.92 s =
     // 16.1 s -> 2 (a full 3-frame probe priced 42.0 s -> 3).
-    // A receiver buffers a slowest-rung frame before decoding a first frame: a DQPSK burst's ACK
-    // can come 5184 - 2624 = 2560 ms later than its own frame time (the measured timeout's guard).
-    // The look-ahead is the rung BELOW (what the sender may drop to unannounced): 16-FSK under
-    // 16-FSK-F (a 3-codeword frame: 486 symbols vs 244 -> 5163 ms), 16-FSK-F under DQPSK (5205 vs
-    // 2624 ms -> 2581 ms) since 2026-11-23 (DBPSK, 243 symbols, was the middle rung before).
     const int kDbpskRung = mcDpskRungIndexFor(Modulation::MFSK16_FAST);  // the middle rung
-    CHECK(mcDpskFirstFrameLookaheadMs(Modulation::MFSK16, 8, 1024, 3) == 0,
-          "no first-frame look-ahead at the bottom rung");
-    CHECK(mcDpskFirstFrameLookaheadMs(Modulation::MFSK16_FAST, 8, 1024, 3) == 5163,
-          "a 16-FSK-F first frame waits a 16-FSK frame: 5163 ms at the production geometry");
-    CHECK(mcDpskFirstFrameLookaheadMs(Modulation::DQPSK, 8, 1024, 3) == 2581,
-          "a DQPSK first frame waits a 16-FSK-F frame: 2581 ms at the production geometry");
     CHECK(mcDpskFirstProbeAfterCleanBursts(kDbpskRung, 8, 1024, 3) == 2,
           "first probe after 2 clean middle-rung bursts at the production 3-codeword geometry");
     CHECK(mcDpskFirstProbeAfterCleanBursts(kDbpskRung, 8, 1024, 4) == 2,

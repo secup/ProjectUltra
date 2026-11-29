@@ -100,10 +100,9 @@ namespace protocol {
 // HONEST CAVEATS carried into the release:
 //   - Significant by the t-test, NOT by the sign test (7/8, p=0.070). Established, not
 //     settled.
-//   - The tie-break probe (kTieBreakMarginFrac / kTieBreakPeriod) raised the mean slightly
-//     but DOUBLED the variance (+16.5% sd 27.3% over 7 pairs, losing significance). It is
-//     therefore an explicit experiment: production never enables it (best()'s
-//     allow_tie_break_probe stays false).
+//   - An upward tie-break probe (take a near-tied higher rung one decision in four) raised
+//     the mean slightly but DOUBLED the variance (+16.5% sd 27.3% over 7 pairs, losing
+//     significance), so best() is a plain argmax.
 
 // Absolute canonical-rung ceiling promised by ULTRA_MAX_OFDM_RATE.  The legacy
 // within-modulation controller parsed this at its actuator, but the latent controller
@@ -333,14 +332,6 @@ public:
     // carries no information at all — a rung that always succeeds tells you only "x is above
     // my threshold", never how far above. No amount of further evidence lifts x past that.
     //
-    // So when the higher rung is predicted within kTieBreakMarginFrac of the best, take it
-    // one decision in kTieBreakPeriod. This is Minstrel's INC bucket, and its expected cost
-    // is bounded BY CONSTRUCTION: at most margin/period = 15%/4 = 3.75% of one group's
-    // goodput, against unlocking a rung worth ~+20%. Crucially the probe is not wasted even
-    // when it loses — the outcome updates the posterior, which is the only way to learn
-    // about the saturated region at all.
-    static constexpr float kTieBreakMarginFrac = 0.15f;
-    static constexpr int kTieBreakPeriod = 4;
 
     // Pessimism. LTS uses min{sampled theta, posterior mean}; the asymmetry is real here too
     // — over-committing costs a cratered group (~9.5 s) while under-committing costs the
@@ -451,14 +442,11 @@ public:
         uint8_t rung = kRungIdxNone;
         float goodput = 0.0f;       // predicted useful bytes/s
         float x_used = 0.0f;
-        bool tie_break_probe = false;   // this decision took the higher near-tied rung
     };
 
     Pick best(const RungGeometryTable& geometry,
-              uint8_t ceiling = kRungIdxNone,
-              bool allow_tie_break_probe = false) {
+              uint8_t ceiling = kRungIdxNone) {
         Pick out;
-        float g_by_rung[kRungIdxCount] = {};
         out.x_used = percentile(kDecilePessimism);
         // Most robust candidate (highest predicted success), for when every rung is dead.
         uint8_t robust = kRungIdxNone;
@@ -482,7 +470,6 @@ public:
                                        static_cast<float>(physical.frames_per_cycle);
             const float g = useful_bytes * p / physical.cycle_s;
             if (g > out.goodput) { out.goodput = g; out.rung = r; }
-            g_by_rung[r] = g;
         }
         // EVERY rung predicted dead (p < kDeadProb): command the most robust one rather than
         // returning none, which made the caller hold the incumbent — on a collapsing link that
@@ -494,25 +481,7 @@ public:
             out.goodput = robust_g;
         }
 
-        // TIE-BREAK UPWARD. Walk DOWN from the top so we find the HIGHEST rung that is
-        // within the margin, not merely the runner-up: on a flat region several rungs can be
-        // near-tied and the informative probe is the highest of them.
         ++decisions_;
-        if (allow_tie_break_probe &&
-            out.rung != kRungIdxNone && out.goodput > 0.0f &&
-            (decisions_ % kTieBreakPeriod) == 0) {
-            for (int r = static_cast<int>(kRungIdxCount) - 1;
-                 r > static_cast<int>(out.rung); --r) {
-                const float g = g_by_rung[r];
-                if (g <= 0.0f) continue;
-                if (g >= out.goodput * (1.0f - kTieBreakMarginFrac)) {
-                    out.rung = static_cast<uint8_t>(r);
-                    out.goodput = g;
-                    out.tie_break_probe = true;
-                    break;
-                }
-            }
-        }
         return out;
     }
 

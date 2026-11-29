@@ -270,8 +270,6 @@ void testLostEraHeadKeepsTheAckFlow() {
         CHECK(l.tx.onToneBurstAck(static_cast<uint8_t>(s.base & 0x3F), s.bitmap, s.epoch),
               "the sender accepts it");
         CHECK(l.tx.lastAckProgressFrames() == 1, "seq 3 is selectively acknowledged");
-        CHECK(l.tx.countUnackedFrameIdentities({l.sent[4], l.sent[5]}) == 1,
-              "only the era head is still unacknowledged");
     }
 }
 
