@@ -406,22 +406,6 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
                      !is_turn_control &&
                      !is_mode_change;
 
-    // BUG-TNC-B2F-002: revert the encoder's LDPC lifting Z to the non-burst default
-    // (27) before encoding ANY frame on this transmit() path. A burst lifts the
-    // encoder to z=81 (n=1944) via setLDPCLiftingZ(81) in transmitBurst(), but
-    // nothing reverted it for the NEXT non-burst frame. So after a file transfer an
-    // interactive/SR-ARQ DATA frame — the Winlink-B2F FF terminator, a chat line, an
-    // ARQ repair — was still encoded at z=81 (~106880 samples) while the receiver,
-    // which DOES revert at group-end (finalizeBurstGroup → setActiveLDPCLiftingZ(27)),
-    // decoded it as z=27 (~17920 samples). BRAVO read the first ~17% of a z=81 frame
-    // as a z=27 frame → saturated-magnitude/random-sign LLRs (|H|≈0) → LDPC 0/CW →
-    // never ACKed → ALPHA retransmits forever → transfer stalls. EVERY frame emitted
-    // through transmit() is non-burst (burst DATA rides transmitBurst()/encodeBurstLight),
-    // so z=27 is always correct here; the burst path re-lifts to 81 itself per group.
-    if (is_ofdm && streaming_encoder_) {
-        streaming_encoder_->setLDPCLiftingZ(27);
-    }
-
     if (is_turn_negotiation) {
         LOG_MODEM(INFO, "[%s] TURN-TOKEN %s preamble=%s", log_prefix_.c_str(),
                   protocol::v2::frameTypeToString(header.type),
@@ -608,29 +592,21 @@ std::vector<float> ModemEngine::transmitBurst(
             }
             declared_cw = header.total_cw;
         }
-        streaming_encoder_->setLDPCLiftingZ(27);
         if (declared_cw != 0) {
             streaming_encoder_->setFixedFrameCodewords(declared_cw);
         }
-    } else {
-        streaming_encoder_->setLDPCLiftingZ(27);
     }
 
-    // 2026-05-28: wrap the encoder TX path so any uncaught exception (e.g. a
-    // BurstInterleaver / FrameInterleaver size mismatch on a not-yet-validated
-    // (z, cw) combination) is surfaced as a WARN log rather than propagating
-    // through the audio thread and silently killing the process. The earlier
-    // z=81/cw=1 silent abort had no IPS crash dump because it was an uncaught
-    // throw, not SIGSEGV — this catch turns "alpha disappears" into "ERROR:
-    // <message>" so the actual failure point is visible.
+    // Wrap the encoder TX path so any uncaught exception (e.g. an interleaver
+    // size mismatch) is surfaced as an ERROR log rather than propagating through
+    // the audio thread and silently killing the process.
     std::vector<float> samples;
     try {
         samples = streaming_encoder_->encodeBurstLight(frame_data_list,
                                                         anchor_options);
     } catch (const std::exception& e) {
-        LOG_MODEM(ERROR, "[%s] TX Burst: encodeBurstLight THREW '%s' (frames=%zu, z=%u, cw=%d, mod=%s, rate=%s) — TX aborted, no samples",
+        LOG_MODEM(ERROR, "[%s] TX Burst: encodeBurstLight THREW '%s' (frames=%zu, cw=%d, mod=%s, rate=%s) — TX aborted, no samples",
                   log_prefix_.c_str(), e.what(), frame_data_list.size(),
-                  static_cast<unsigned>(streaming_encoder_->getLDPCLiftingZ()),
                   streaming_encoder_->getFixedFrameCodewords(),
                   modulationToString(data_modulation_),
                   codeRateToString(data_code_rate_));
@@ -772,29 +748,6 @@ std::vector<float> ModemEngine::transmitToneBurstAck(
                   log_prefix_.c_str());
         return {};
     }
-    // BUG-BURST-STALE-GEOMETRY (2026-07-28): snoop the rung WE are commanding.
-    // Under RX rate authority this ack IS the sender's next rung command, so the
-    // receiver knows the sender's next frame geometry before the sender does. Hand
-    // the canonical index to the decoder so a MISSED BURST_HEADER can be sliced with
-    // the commanded rung instead of the latched (previous) one.
-    // No protocol-layer change: connection.cpp already stamped these five bits.
-    // This is the single point every ToneBurstAckPayload passes through from BOTH
-    // frontends (GUI app + ultra_tnc), and ModemEngine owns both encoder and decoder.
-    // Four mandatory rejects, all present: authority OFF (the bits then mean a
-    // quantized quality + a RELATIVE demote — reconstructing an index is garbage),
-    // kRungCmdReserved (the WAITING-REBASE voice, which would decode as index 24),
-    // kRungIdxNone (no command), and out-of-range.
-    if (streaming_decoder_ &&
-        payload.rung_cmd != ultra::waveform::tone_burst_ack::kRungCmdReserved) {
-        const uint8_t authority_word = static_cast<uint8_t>(
-            (payload.rate_hint & 0x7) | ((payload.rung_cmd & 0x3) << 3));
-        const uint8_t rung_idx = static_cast<uint8_t>(
-            authority_word & protocol::kRungAuthorityIndexMask);
-        if (rung_idx != protocol::kRungIdxNone && rung_idx < protocol::kRungIdxCount) {
-            streaming_decoder_->setCommandedRungIndex(rung_idx);
-        }
-    }
-
     auto samples = streaming_encoder_->encodeToneBurstAck(payload, symbol_ms);
     LOG_MODEM(INFO,
               "[%s] TX ToneBurstAck: group_seq=%u type=%s frame_mask=0x%04X "

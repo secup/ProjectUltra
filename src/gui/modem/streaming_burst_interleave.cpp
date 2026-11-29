@@ -54,28 +54,6 @@ const char* burstCFOActionName(sync::CFOTracker::BurstOutcomeAction action) {
     return "unknown";
 }
 
-int descriptorlessTailSearchLimit(Modulation modulation,
-                                  CodeRate rate,
-                                  int codewords,
-                                  int lifting_z) {
-    // A missed descriptor loses N. Bound the BI0 tail search with the same pure
-    // airtime model and absolute ceiling that bound the sender, plus the 16-bit
-    // tone-ACK window ceiling. Omitting descriptor overhead makes this an upper
-    // bound: it may inspect one conservative extra member, but can never stop short
-    // of a policy-valid sender group. The CRC-protected PHYSICAL_BURST_END remains
-    // the only completion authority.
-    const size_t limit = protocol::connection_policy::wideOFDMBurstFrameBudget(
-        modulation, rate, codewords,
-        protocol::connection_policy::kToneBurstAckWindowCapFrames,
-        protocol::connection_policy::kMaxBurstAirtimeCeilingMs,
-        /*continuation_reanchor_ms=*/0,
-        lifting_z,
-        /*group_start_extra_ms=*/0);
-    return std::clamp(static_cast<int>(limit), 2,
-                      static_cast<int>(
-                          protocol::connection_policy::kToneBurstAckWindowCapFrames));
-}
-
 std::string burstFrameTypeAndSeq(const DecodeResult& result) {
     if (!result.success || result.frame_data.empty()) {
         return "frame_type=- seq=-";
@@ -211,47 +189,32 @@ void StreamingDecoder::logBurstDiagnosticsAbort(const char* reason,
 }
 
 std::vector<float> StreamingDecoder::makeActiveBurstErasure() const {
-    const int bytes_per_cw = activeBurstLiftingZ() == 81 ? 243 : 81;
     return std::vector<float>(
-        static_cast<size_t>(fec::BurstInterleaver::bitsPerFrame(
-            fixed_frame_codewords_, bytes_per_cw)),
+        static_cast<size_t>(fixed_frame_codewords_.load()) * v2::LDPC_CODEWORD_BITS,
         0.0f);
 }
 
 bool StreamingDecoder::abandonUnprovenGeometryGroup(const char* reason) {
     const bool marker_only =
         burst_arm_provenance_ == BurstArmProvenance::UNPROVEN_MARKER;
-    const bool commanded_without_descriptor =
-        burst_arm_provenance_ == BurstArmProvenance::COMMANDED_GEOMETRY;
-    if ((!marker_only && !commanded_without_descriptor) || burst_position_proven_) {
+    if (!marker_only || burst_position_proven_) {
         return false;  // a descriptor, or a decoded member's position, proved this group
     }
 
     // A marker is only the sign of one LTS correlation.  Even two or more
     // above-energy/process-valid slices do not prove the transmitter's frame
-    // geometry: a missed long-LDPC descriptor can leave the receiver slicing
-    // cw3/Z81 air as cw3/Z27, and those short, misaligned slices still produce
-    // non-empty soft grids.  Treating that as group proof finalized the configured
-    // N about four seconds before the real burst ended and keyed its ACK over the
-    // sender.  Only a decoded descriptor or CRC-valid PHYSICAL_BURST_END owns the
-    // physical boundary.  The latter finalizes before this helper is reached.
-    //
-    // Commanded geometry is stronger than a sign-only marker for mod/rate/cw/Z,
-    // but it still does not prove N. It may search beyond stale configured N up to
-    // the sender's policy-derived ceiling; without a CRC-valid tail it has the same
-    // fail-closed outcome. Never turn guessed geometry (or trailing silence) into a
-    // synthetic group verdict/reverse transmission.
+    // geometry: a stale frame stride still produces non-empty soft grids, and
+    // treating that as group proof can finalize a guessed N before the real burst
+    // ends and key its ACK over the sender.  Only a decoded descriptor or
+    // CRC-valid PHYSICAL_BURST_END owns the physical boundary.  The latter
+    // finalizes before this helper is reached. Never turn guessed geometry (or
+    // trailing silence) into a synthetic group verdict/reverse transmission.
     LOG_MODEM(WARN,
-              "[%s] Unproven burst %s abandoned (%s): %zu process-valid "
+              "[%s] Unproven burst marker abandoned (%s): %zu process-valid "
               "slice(s), no descriptor/CRC tail; no group callback/synchronous "
               "ACK emitted",
-              log_prefix_.c_str(),
-              commanded_without_descriptor ? "commanded geometry" : "marker",
-              reason, burst_substantive_members_);
-    logBurstDiagnosticsAbort(commanded_without_descriptor
-                                 ? "commanded_geometry_unproven"
-                                 : "unproven_marker",
-                             burst_soft_buffer_.size());
+              log_prefix_.c_str(), reason, burst_substantive_members_);
+    logBurstDiagnosticsAbort("unproven_marker", burst_soft_buffer_.size());
     const float cfo_before = cfo_tracker_.tracked();
     const auto cfo_action = cfo_tracker_.reconcileUncertainBurstEnd();
     LOG_MODEM(WARN,
@@ -301,8 +264,8 @@ bool StreamingDecoder::abandonUnprovenGeometryGroup(const char* reason) {
 }
 
 // INV-OFDM-FRAME-001: a decoded compact member says which of its physical turn's DATA frames it
-// is and how many there are. In a group armed without its descriptor (a sign-only marker, or the
-// commanded geometry) that is the proof the descriptor would have given - N, and the geometry the
+// is and how many there are. In a group armed without its descriptor (a sign-only marker) that is
+// the proof the descriptor would have given - N, and the geometry the
 // member decoded with at this stride - so the group may finalize at N and acknowledge instead of
 // being abandoned for want of its CRC tail (GUI ITU Good 5 dB: a 6-member marker group with a
 // decoded middle member was abandoned, the round silent). Used only when the member sits where the
@@ -323,27 +286,22 @@ void StreamingDecoder::noteBurstMemberPosition(int accumulated_index, const Deco
     }
     burst_position_count_ = result.physical_count;
     const bool descriptorless =
-        burst_arm_provenance_ == BurstArmProvenance::UNPROVEN_MARKER ||
-        burst_arm_provenance_ == BurstArmProvenance::COMMANDED_GEOMETRY;
+        burst_arm_provenance_ == BurstArmProvenance::UNPROVEN_MARKER;
     if (descriptorless) {
         burst_position_proven_ = true;
         ++burst_position_proofs_;
         burst_group_size_ = ofdm_link_adaptation::sanitizeBurstGroupSize(result.physical_count);
-        if (burst_arm_provenance_ == BurstArmProvenance::UNPROVEN_MARKER &&
-            burst_unproven_start_abs_ != 0) {
-            // The marker is now a proven group start (same as a second substantive member).
-            last_group_start_abs_ = burst_unproven_start_abs_;
+        if (burst_unproven_start_abs_ != 0) {
+            // The marker is now a proven group start.
             noteGroupStartAbs(burst_unproven_start_abs_);
             // This group's descriptor died with it: the latched seq is the previous group's
-            // (identical inference to the late-join and commanded-geometry arms).
+            // (identical inference to the late-join arm).
             last_burst_group_seq_ =
                 static_cast<uint8_t>((last_burst_group_seq_ + 1u) & 0x3Fu);
         }
         LOG_MODEM(INFO,
-                  "[%s] [POSITION] member %d of %d proves the descriptorless group (%s): N=%d",
+                  "[%s] [POSITION] member %d of %d proves the descriptorless group (marker): N=%d",
                   log_prefix_.c_str(), result.physical_index + 1, result.physical_count,
-                  burst_arm_provenance_ == BurstArmProvenance::UNPROVEN_MARKER ? "marker"
-                                                                                : "commanded",
                   result.physical_count);
         refreshBurstAirEnd();
     } else if (burst_arm_provenance_ == BurstArmProvenance::DESCRIPTOR &&
@@ -355,16 +313,7 @@ void StreamingDecoder::noteBurstMemberPosition(int accumulated_index, const Deco
 
 void StreamingDecoder::accumulateBurstFrames() {
     const int burst_group_size = std::max(2, burst_group_size_);
-    const bool commanded_n_unknown =
-        burst_arm_provenance_ == BurstArmProvenance::COMMANDED_GEOMETRY &&
-        !burst_position_proven_;
-    const int collection_limit = commanded_n_unknown
-        ? descriptorlessTailSearchLimit(
-              sync_controller_.last_burst_descriptor_.modulation,
-              sync_controller_.last_burst_descriptor_.code_rate,
-              sync_controller_.last_burst_descriptor_.cw_per_frame,
-              sync_controller_.last_burst_descriptor_.lifting_z)
-        : burst_group_size;
+    const int collection_limit = burst_group_size;
     // Group timeout — AIRTIME-DERIVED (2026-07-02, replaces the fixed
     // BURST_TIMEOUT_MS_BASE x group/4 wall-clock constant, an adaptivity-rule
     // violation: it ignored mod/rate/cw/z, over-budgeting short 16QAM frames
@@ -556,30 +505,10 @@ void StreamingDecoder::accumulateBurstFrames() {
             state_ = DecoderState::SEARCHING;
             return;
         }
-        // A commanded tuple proves mod/rate/cw/Z but NOT physical N. Never
-        // finalize it merely because the stale configured count was reached.
-        // Continue through that count until a CRC-valid tail (handled above), or
-        // fail closed at the sender-policy ceiling. This covers both directions:
-        // previous N8/current N7 finalizes early at the tail, while previous
-        // N7/current N8 continues safely through member 8.
         // A decoded member's position may have proven N during this drain
         // (noteBurstMemberPosition): from then on the group ends at that N.
         const int group_n = burst_position_proven_ ? std::max(2, burst_group_size_)
                                                    : burst_group_size;
-        if (commanded_n_unknown && !burst_position_proven_) {
-            if (static_cast<int>(burst_soft_buffer_.size()) >= collection_limit) {
-                abandonUnprovenGeometryGroup(
-                    "tail-search ceiling reached without CRC physical tail");
-                return;
-            }
-            if (static_cast<int>(burst_soft_buffer_.size()) == burst_group_size) {
-                LOG_MODEM(INFO,
-                          "[%s] Commanded geometry reached stale configured N=%d "
-                          "without CRC tail — continuing unknown-N search to %d",
-                          log_prefix_.c_str(), burst_group_size, collection_limit);
-            }
-            continue;
-        }
 
         // Descriptor-proven group, a position-proven one, or a marker-only candidate at its
         // guessed span.
@@ -729,10 +658,7 @@ bool StreamingDecoder::lateJoinBurstAccumulation(size_t frame_sync_abs) {
               "(member_decode=%d cw=%d declared_group=%d) — head erasure-filled at finalize",
               log_prefix_.c_str(), ok ? 1 : 0, fixed_frame_codewords_.load(),
               std::max(2, burst_group_size_));
-    // BUG-BURST-STALE-GEOMETRY: a late-join IS a group start. Without this stamp a
-    // late-joined group leaves a stale cadence reference and the next missed
-    // descriptor would be mis-classified as a post-RTO resend.
-    last_group_start_abs_ = static_cast<uint64_t>(frame_sync_abs);
+    // A late-join is a group start.
     noteGroupStartAbs(static_cast<uint64_t>(frame_sync_abs));
     state_ = DecoderState::BURST_ACCUMULATING;
     return true;
@@ -748,13 +674,7 @@ void StreamingDecoder::refreshBurstAirEnd() {
     provisional_burst_anchor_full_chirp_.store(false, std::memory_order_relaxed);
     const int physical_span =
         burst_position_proven_ ? std::max(2, burst_position_count_)
-        : burst_arm_provenance_ == BurstArmProvenance::COMMANDED_GEOMETRY
-            ? descriptorlessTailSearchLimit(
-                  sync_controller_.last_burst_descriptor_.modulation,
-                  sync_controller_.last_burst_descriptor_.code_rate,
-                  sync_controller_.last_burst_descriptor_.cw_per_frame,
-                  sync_controller_.last_burst_descriptor_.lifting_z)
-            : std::max(2, burst_group_size_);
+                               : std::max(2, burst_group_size_);
     burst_air_end_abs_.store(
         burst_data_start_abs_ +
             static_cast<uint64_t>(physical_span) *
@@ -1271,8 +1191,7 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
         burst_substantive_members_ == 2) {
         // Two process-valid, above-erasure members at the exact frame stride prove this
         // was a physical group even though its descriptor was missed. Only now may the
-        // marker influence commanded-geometry cadence and group finalization.
-        last_group_start_abs_ = burst_unproven_start_abs_;
+        // marker influence group finalization.
         LOG_MODEM(INFO,
                   "[%s] Unproven burst marker confirmed by second substantive member",
                   log_prefix_.c_str());
@@ -1477,8 +1396,8 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
         // first member's own (a group start that carries the dual chirp) and the descriptor's
         // (its chirp, then its one-symbol frame, under one anchor's length) - where the MC-DPSK
         // detector reports a training start. The sender keys nothing else that close before a
-        // group. From the geometry: the start stamps (burst_data_start_abs_,
-        // last_group_start_abs_) are refreshed per member and name a later one.
+        // group. From the geometry: the start stamp (burst_data_start_abs_) is
+        // refreshed per member and names a later one.
         std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
         const size_t end = sync_controller_.ring_.ringPosToAbsoluteLocked(burst_next_pos_);
         const size_t members = static_cast<size_t>(
@@ -1571,12 +1490,9 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
     // stamps the drive advisory onto THIS group's tone-burst ACK.
     computeBurstLevelVerdict();
 
-    // Bytes-per-codeword: 243 at z=81 (N=1944), 81 at z=27. The active z is
-    // announced by the sender in BURST_HEADER payload[5] and cached on
-    // last_burst_descriptor_.lifting_z — the single RX source of truth
-    // (activeBurstLiftingZ()); falls back to z=27 if no descriptor decoded.
-    const int ldpc_z_for_burst = activeBurstLiftingZ();
-    const int bytes_per_cw_rx = (ldpc_z_for_burst == 81) ? 243 : 81;
+    // Bytes per codeword (n=648 bits).
+    constexpr int ldpc_z_for_burst = 27;
+    constexpr int bytes_per_cw_rx = 81;
 
     // A malformed physical-soft vector is an internal geometry failure, not an
     // unknown-air event: this group already has descriptor/CRC-tail provenance.
@@ -1604,8 +1520,8 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
             sync_controller_.noteGroupDelivered(
                 last_burst_group_seq_, /*retransmission_required=*/true);
         }
-        // The callback may synchronously key a SACK/retry. Retire Z81 and the
-        // descriptor lock before handing control across that boundary.
+        // The callback may synchronously key a SACK/retry. Retire the descriptor
+        // latch and lock before handing control across that boundary.
         clearActiveBurstDescriptorGeometry();
         burst_arm_provenance_ = BurstArmProvenance::NONE;
         if (geometry_proven && burst_transport_rx_ && burst_group_callback_) {
@@ -1623,11 +1539,8 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
         }
     };
 
-    // 2026-05-28: wrap the deinterleave call so a size-mismatch throw (e.g.,
-    // the OFDM stream processor's LDPC_BLOCK_SIZE=648 gate returned the
-    // demodulator early at z=81 and the per-frame buffer is only 1326 bits
-    // instead of the 3888 needed for 2x1944 at z=81) is surfaced as a logged
-    // ERROR instead of an uncaught exception killing the audio thread.
+    // Wrap the deinterleave call so a size-mismatch throw is surfaced as a
+    // logged ERROR instead of an uncaught exception killing the audio thread.
     //
     // Logs every input parameter we need to diagnose the actual mismatch:
     // expected vs received bits per frame, per-frame buffer sizes, z, cw.
@@ -2008,27 +1921,11 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
                               geometry_proven);
     }
 
-    // 2026-05-28: snap the waveform's active LDPC lifting back to legacy z=27
-    // now that the data group is delivered. The descriptor's z=81 was applied
-    // to the waveform on BURST_HEADER decode (Phase 3) so getMinSamplesForCWCount
-    // returned the right airtime for the N=1944 data frames during the group.
-    // But the SAME accessor is queried by sync-acquisition for the NEXT
-    // BURST_HEADER (which is always a 1-CW short LDPC control frame at z=27).
-    // Without this reset, the receiver searches for a ~3x oversized next header
-    // and never re-acquires sync, stalling the multi-group transfer. The next
-    // BURST_HEADER will re-set z=81 when it decodes.
-    // 2026-06-05 (BUG-TNC-B2F-002): drop the BURST_HEADER descriptor latch at group-end too,
-    // mirroring the waveform z snap-back above. have_burst_descriptor_ is BOTH the §14.24
-    // "mid-burst" gate (streaming_ofdm_decode.cpp:1013) AND the source of truth for
-    // activeBurstLiftingZ() (sync_controller.hpp:258). It was made to persist for the WHOLE
-    // connection, which diverged from the per-group z lifecycle: after a burst the latch stayed
-    // set, so every trailing NON-burst frame (the Winlink-B2F FF terminator, any interactive
-    // frame after a file transfer) was gated as mid-burst noise and/or mis-sized as z=81/1944
-    // and never delivered. The correct lifecycle (BURST_Z_LDPC_LIFECYCLE): default z=27; lift on
-    // BURST_HEADER; drop at group-end. Each next group's BURST_HEADER re-sets the latch (it is
-    // emitted per-group while the file transfer is active); after the LAST group it stays clear,
-    // so the trailing short-LDPC frame falls through the gate and decodes. Same decode thread as
-    // the set at streaming_ofdm_decode.cpp:762, so no extra lock.
+    // Drop the BURST_HEADER descriptor latch at group-end. have_burst_descriptor_ is the
+    // "mid-burst" gate: left set after the last group, every trailing non-burst frame (the
+    // Winlink-B2F FF terminator, any interactive frame after a file transfer) would be gated as
+    // mid-burst noise and never delivered. Each next group's BURST_HEADER re-sets the latch.
+    // Same decode thread as the set in decodeCurrentFrame, so no extra lock.
     clearActiveBurstDescriptorGeometry();
     burst_arm_provenance_ = BurstArmProvenance::NONE;
     burst_substantive_members_ = 0;

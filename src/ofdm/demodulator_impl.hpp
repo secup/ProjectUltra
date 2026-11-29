@@ -169,12 +169,9 @@ struct OFDMDemodulator::Impl {
     float wiener_delay_spread_s_override_ = 1.0e-3f;
 
 
-    // 2026-05-28: runtime LDPC codeword block size. Default 648 (Z=27 legacy).
-    // Set to 1944 via OFDMDemodulator::setActiveLDPCBlockSize when a burst
-    // descriptor announces Z=81 so the "we have a codeword's worth" gate inside
-    // processPresynced waits for the full 1944-bit codeword instead of returning
-    // after 648 bits. Source of truth replaces the demod_constants::LDPC_BLOCK_SIZE
-    // constexpr at the gate sites; the constant is kept for non-data sync paths.
+    // LDPC codeword block size for the "we have a codeword's worth" gate inside
+    // processPresynced (648 = one Z=27 codeword; settable through
+    // OFDMDemodulator::setActiveLDPCBlockSize).
     size_t active_ldpc_block_size = 648;
 
     // Output data

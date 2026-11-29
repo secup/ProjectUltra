@@ -12,14 +12,6 @@ namespace ultra {
 namespace gui {
 namespace streaming_decode_policy {
 
-// Sample-clock gap that separates a STEADY-STATE burst group from a post-ACK-RTO
-// resend: steady-state groups arrive every burst+turnaround (<= ~11.5 s worst
-// case) while a timeout resend can only follow the sender's ACK RTO (>= ~19 s of
-// silence). Measured on the 2026-07-28 rig capture: steady-state 7.00-13.33 s
-// (n=24) vs post-RTO 19.43/20.01 s (n=2) — disjoint, 15 s sits between.
-// Consumed by the commanded-geometry cadence guard.
-inline constexpr uint64_t kBurstCadenceRtoGapSamples = 15ull * 48000ull;
-
 // A decoded descriptor normally hands its trusted timing directly to the
 // following light-LTS DATA marker. A sender-announced full current-group anchor
 // is an explicit exception: retaining the light prediction would point inside

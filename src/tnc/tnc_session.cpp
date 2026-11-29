@@ -580,7 +580,7 @@ void TNCSession::flushDataTxBuffer() {
         if (accum_probe_ && route_burst) {
             std::fprintf(stderr,
                 "[ACCUM-PROBE] ===== WOULD BURST: %zu wire bytes (%zu raw body bytes) as ONE "
-                "z=81 file transfer. Fast-exit before air TX. =====\n",
+                "file transfer. Fast-exit before air TX. =====\n",
                 wire.size(), data_tx_buffer_.size());
             std::fflush(stderr);
             std::_Exit(0);

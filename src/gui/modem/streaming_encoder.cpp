@@ -625,12 +625,10 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
             size_t base = g * BURST_GROUP_SIZE;
 
             if (use_burst_interleave_) {
-                // Burst-interleave the coded bytes across the group. At z=81 (N=1944)
-                // each codeword is 243 bytes instead of 81.
+                // Burst-interleave the coded bytes across the group.
                 std::vector<Bytes> group(encoded_frames.begin() + base,
                                          encoded_frames.begin() + base + BURST_GROUP_SIZE);
-                const int ldpc_z_for_burst = static_cast<int>(ldpc_lifting_z_);
-                const int bytes_per_cw = (ldpc_z_for_burst == 81) ? 243 : 81;
+                constexpr int bytes_per_cw = 81;
                 auto interleaved = fec::BurstInterleaver::interleave(
                     group, fixed_frame_codewords_, bytes_per_cw);
                 for (int i = 0; i < BURST_GROUP_SIZE; i++) {
@@ -782,8 +780,7 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
             burst_descriptor_src_, burst_descriptor_dst_, /*seq=*/burst_group_seq_,
             static_cast<uint8_t>(BURST_GROUP_SIZE),
             static_cast<uint8_t>(fixed_frame_codewords_),
-            modulation_, code_rate_, flags,
-            /*lifting_z=*/ldpc_lifting_z_);
+            modulation_, code_rate_, flags);
         Bytes descriptor_bytes = descriptor.serialize();
         // DIAGNOSTIC (ULTRA_GENIE_DATA_AIDED, default off): the descriptor is emitted
         // INTO result, so its data symbols sit at result.size() + its own preamble.
@@ -803,11 +800,10 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
         if (!descriptor_samples.empty()) {
             result.insert(result.end(), descriptor_samples.begin(), descriptor_samples.end());
             LOG_MODEM(INFO,
-                      "[%s] TX Burst descriptor: group=%d cw/frame=%d %s %s z=%u flags=0x%02x "
+                      "[%s] TX Burst descriptor: group=%d cw/frame=%d %s %s flags=0x%02x "
                       "(%zu samples ahead of group)",
                       log_prefix_.c_str(), BURST_GROUP_SIZE, fixed_frame_codewords_,
                       modulationToString(modulation_), codeRateToString(code_rate_),
-                      static_cast<unsigned>(ldpc_lifting_z_),
                       flags, descriptor_samples.size());
         } else {
             LOG_MODEM(WARN, "[%s] TX Burst descriptor: encodeFrame returned empty (skipping)",
@@ -1146,14 +1142,9 @@ void StreamingEncoder::updateInterleaver() {
         static_cast<int>(ofdm_config_.pilot_spacing),
         modulation_);
 
-    // Create channel interleaver. At z=81 (N=1944) each LDPC codeword is 1944 bits
-    // instead of 648, so the interleaver block size must match the active z.
-    // Sourced from ldpc_lifting_z_ — the single TX source of truth, set per-burst
-    // by the connection-layer policy and announced in BURST_HEADER payload[5].
-    const size_t ldpc_codeword_bits_ci =
-        (ldpc_lifting_z_ == 81) ? size_t{1944} : v2::LDPC_CODEWORD_BITS;
+    // Create channel interleaver (one LDPC codeword, n=648 bits, per block).
     channel_interleaver_ = std::make_unique<ChannelInterleaver>(
-        bits_per_symbol, ldpc_codeword_bits_ci);
+        bits_per_symbol, v2::LDPC_CODEWORD_BITS);
 
     LOG_MODEM(INFO, "[%s] Channel interleaver: %d data carriers × %d bits = %d bits/symbol",
               log_prefix_.c_str(), data_carriers, bits_per_carrier, bits_per_symbol);
@@ -1382,10 +1373,8 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
         ofdm_config_.use_pilots,
         static_cast<int>(ofdm_config_.pilot_spacing),
         modulation_));
-    // LDPC lifting Z sourced from the active member ldpc_lifting_z_ (27 or 81) —
-    // the single TX source of truth, set per-burst by the connection-layer policy
-    // and announced in BURST_HEADER payload[5] so the RX matches.
-    const int ldpc_z = static_cast<int>(ldpc_lifting_z_);
+    // Every transmitted codeword is short LDPC (Z=27, n=648).
+    constexpr int ldpc_z = 27;
 
     // Stage 1 of the 2026-11-08 speed plan: ONE turbo codeword over the whole frame when the
     // lockstep data-frame FEC is turbo (ULTRA_DATA_FEC / ULTRA_FAST); same air geometry and capacity.

@@ -116,11 +116,6 @@ struct Args {
     // taps are frozen and truth H is time-invariant -- otherwise the tap state
     // read after the frame is not the state the LTS saw.
     bool chest_nmse = false;
-    int ldpc_z = 27;               // LDPC lifting size: 27 (N=648) or 81 (N=1944).
-                                   // The encoder uses its production setter. For
-                                   // non-burst frame measurements, the decoder uses
-                                   // an explicit test-only override because there is
-                                   // no BURST_HEADER on that isolated path.
 };
 
 struct Counts {
@@ -279,8 +274,6 @@ Args parseArgs(int argc, char** argv) {
             args.chest_nmse = std::stoi(requireValue("--chest-nmse")) != 0;
         } else if (key == "--genie-clean-snr") {
             args.genie_clean_snr_db = std::stof(requireValue("--genie-clean-snr"));
-        } else if (key == "--ldpc-z") {
-            args.ldpc_z = std::stoi(requireValue("--ldpc-z"));
         } else if (key == "--waveform") {
             const std::string w = requireValue("--waveform");
             if (w == "wide" || w == "ofdm") {
@@ -365,10 +358,6 @@ void configureEncoder(gui::StreamingEncoder& encoder, const Args& args) {
     encoder.setDataMode(args.mod, args.rate);
     encoder.setFixedFrameCodewords(args.frame_cw);
     encoder.setCarrierLdpcInterleaver(args.carrier_interleave);
-    // Sets the member so the actual codeword size AND the BURST_HEADER descriptor's
-    // announced lifting_z agree (the production API the connection layer uses
-    // per-burst). Without this, Z=81 codewords get announced/decoded as Z=27 → 0%.
-    encoder.setLDPCLiftingZ(static_cast<uint8_t>(args.ldpc_z == 81 ? 81 : 27));
 }
 
 void configureDecoder(gui::StreamingDecoder& decoder, const Args& args) {
@@ -391,13 +380,6 @@ void configureDecoder(gui::StreamingDecoder& decoder, const Args& args) {
     }
     decoder.setFixedFrameCodewords(args.frame_cw);
     decoder.setCarrierLdpcInterleaver(args.carrier_interleave);
-    if (args.ldpc_z == 81 && args.config != MeasureConfig::BurstChunk) {
-        // Connected-mode configuration is deferred until processBuffer(). Apply it
-        // now so the test-only Z hook reaches the newly-created OFDM waveform, then
-        // keep that override for every reset() in this measurement session.
-        decoder.applyPendingConfigForTesting();
-        decoder.setLDPCLiftingZForTesting(81);
-    }
 }
 
 Bytes randomPayload(std::mt19937_64& rng, size_t size) {
@@ -1241,14 +1223,7 @@ BurstCounts measureBurst(const Args& args) {
         // actually drives the decoder (the cross-station 0/8 fix), deliberately
         // mis-configure the decoder here: wrong group size + interleave OFF. If the
         // descriptor works, the RX reconfigures itself and still recovers the group.
-        // The BURST_HEADER descriptor is REQUIRED for Z=81: the RX learns the lifting
-        // size only from the wire descriptor (decodeFixedFrame ldpc_z <- last_burst_
-        // descriptor_.lifting_z). With Z=81 and no descriptor the RX decodes N=1944
-        // soft bits with a Z=27 matrix → 0% (BUG-HARNESS-002 Defect 3). So force the
-        // descriptor on whenever Z=81 (production always sends it for burst), and also
-        // when the §14.17 descriptor-proof test is requested.
-        const bool emit_descriptor = args.burst_descriptor || args.ldpc_z == 81;
-        if (emit_descriptor) {
+        if (args.burst_descriptor) {
             encoder.setBurstDescriptorEnabled(true);
             encoder.setBurstDescriptorIdentity("ALPHA", "BRAVO");
         }

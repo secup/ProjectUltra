@@ -306,43 +306,30 @@ StreamingDecoder::~StreamingDecoder() {
     stop();
 }
 
-void StreamingDecoder::rebuildFrameDecoderInterleaverForLiftingZ(int lifting_z) {
+void StreamingDecoder::rebuildFrameDecoderInterleaver() {
     size_t bps = mcDpskBitsPerSymbol(mc_dpsk_config_);
     if (protocol::isOFDMMode(mode_)) {
         bps = static_cast<size_t>(std::max(1, ofdm_data_carriers_)) *
               getBitsPerSymbol(current_modulation_);
     }
-    const size_t codeword_bits =
-        lifting_z == 81 ? size_t{1944} : v2::LDPC_CODEWORD_BITS;
     frame_decoder_.interleaver_ =
         std::make_unique<ChannelInterleaver>(std::max<size_t>(1, bps),
-                                             codeword_bits);
+                                             v2::LDPC_CODEWORD_BITS);
 }
 
 void StreamingDecoder::clearActiveBurstDescriptorGeometry() {
-    // Keep all owners of active lifting geometry in lockstep. In
-    // particular, OFDMChirpWaveform::configure()/reset() intentionally preserve
-    // its lifting size, so merely clearing the descriptor latch is insufficient.
-    classic_long_geometry_recovery_active_ = false;
-    classic_long_geometry_sync_pos_ = 0;
-    const int target_z = testing_lifting_z_override_ == 81 ? 81 : 27;
-    if (waveform_) {
-        waveform_->setActiveLDPCLiftingZ(static_cast<uint8_t>(target_z));
-    }
     sync_controller_.have_burst_descriptor_ = false;
     descriptor_group_size_locked_ = false;
-    rebuildFrameDecoderInterleaverForLiftingZ(target_z);
+    rebuildFrameDecoderInterleaver();
 }
 
 void StreamingDecoder::deferActiveBurstDescriptorGeometryResetLocked() {
-    // Do not touch waveform_ here: lifecycle and audio-ingest callers can race
-    // a decode-thread waveform call even though they hold ring_.buffer_mutex_.
+    // Do not touch the frame decoder here: lifecycle and audio-ingest callers can
+    // race a decode-thread call even though they hold ring_.buffer_mutex_.
     // Clearing the latch makes public/logical geometry immediately honest; the
-    // live object is repaired before the next decode work is allowed to start.
+    // interleaver is rebuilt before the next decode work is allowed to start.
     sync_controller_.have_burst_descriptor_ = false;
     descriptor_group_size_locked_ = false;
-    classic_long_geometry_recovery_active_ = false;
-    classic_long_geometry_sync_pos_ = 0;
     pending_active_burst_geometry_reset_.store(true, std::memory_order_release);
 }
 
@@ -961,8 +948,6 @@ bool StreamingDecoder::resetFalseOFDMStateAfterRecoveredConnect(
     sync_from_full_anchor_fallback_ = false;
     sync_from_structure_anchor_ = false;
     last_sync_expected_full_anchor_ = false;
-    cg_snapshot_ = CommandedGeometry{};
-    cg_snapshot_sync_pos_ = 0;
     truncation_hold_sync_pos_ = 0;
     truncation_hold_frame_len_ = 0;
     burst_blocks_decoded_ = 0;
@@ -986,7 +971,6 @@ bool StreamingDecoder::resetFalseOFDMStateAfterRecoveredConnect(
     burst_next_pos_ = 0;
     burst_min_block_ = 0;
     burst_logical_index_ = -1;
-    last_group_start_abs_ = 0;
     last_decoded_sync_pos_ = SIZE_MAX;
     use_burst_interleave_ = false;
 
@@ -1076,16 +1060,6 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
     if (ending_connected_session) {
         // The clock offset belongs to this soundcard pair; the next session's peer has its own.
         sco_tracker_.reset();
-        // Rung geometry is wire truth for one peer/session, not a durable modem
-        // capability. Retaining it across disconnect lets a new same-rung Z27
-        // session inherit the old peer's cw/Z81 tuple; reset() cannot clear this
-        // because it also runs for every connected TX echo turnaround. This helper
-        // uses the table's own mutex: ring_.buffer_mutex_ is not held by the decode
-        // path while its geometry resolvers run.
-        clearLearnedRungGeometryAtSessionBoundary();
-        commanded_rung_idx_.store(protocol::kRungIdxNone,
-                                  std::memory_order_relaxed);
-        commanded_rung_declined_.store(false, std::memory_order_relaxed);
     }
     if (!connected) {
         handshake_confirmation_pending_.store(false, std::memory_order_release);
@@ -1099,18 +1073,9 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
         pending_connected_ofdm_change_ = false;
     }
 
-    // Any mode/connection transition terminates the old physical group. Keep
-    // the descriptor latch and the waveform's live block geometry in lockstep;
-    // configure()/reset() intentionally preserve the latter.
-    // (sync_controller_.have_burst_descriptor_ / activeBurstLiftingZ). 2026-06-05
-    // (BUG-TNC-B2F-002): the latch is now cleared PER GROUP at group-end
-    // (finalizeBurstGroup, streaming_burst_interleave.cpp) — the correct z lifecycle
-    // is default z=27, lift on BURST_HEADER, drop at group-end (each next group's
-    // BURST_HEADER re-sets it; set at streaming_ofdm_decode.cpp:762). The old
-    // whole-connection persistence wrongly kept post-burst non-burst frames (the
-    // Winlink-B2F FF terminator, any interactive frame after a file transfer) gated
-    // as mid-burst and mis-sized as z=81. This `!connected` clear remains as a
-    // backstop for a session that ends before a group finalizes.
+    // Any mode/connection transition terminates the old physical group. The
+    // descriptor latch is cleared per group at group-end (finalizeBurstGroup);
+    // this clear is the backstop for a session that ends before a group finalizes.
     deferActiveBurstDescriptorGeometryResetLocked();
 
     if (waveform_mode_changed) {
@@ -1158,12 +1123,8 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
         if (protocol::isOFDMMode(mode)) {
             bps = 60;
         }
-        // Z-aware interleaver block size from the active burst descriptor's
-        // lifting_z (single RX source of truth — activeBurstLiftingZ()); falls
-        // back to 648 when no descriptor has been seen yet (cold start).
-        const size_t ldpc_codeword_bits_ci =
-            (activeBurstLiftingZ() == 81) ? size_t{1944} : v2::LDPC_CODEWORD_BITS;
-        frame_decoder_.interleaver_ = std::make_unique<ChannelInterleaver>(bps, ldpc_codeword_bits_ci);
+        frame_decoder_.interleaver_ =
+            std::make_unique<ChannelInterleaver>(bps, v2::LDPC_CODEWORD_BITS);
     }
 
     state_ = DecoderState::SEARCHING;
@@ -1436,23 +1397,6 @@ void StreamingDecoder::applyPendingConnectedOFDMMode() {
     const ModemConfig& config = pending_connected_ofdm_config_;
     const Modulation mod = pending_connected_ofdm_mod_;
     const CodeRate rate = pending_connected_ofdm_rate_;
-    // The descriptor latch, not the size-write guard, owns physical Z. The
-    // latter is released once a marked group starts accumulating, while the
-    // descriptor's Z remains authoritative until that group finalizes/aborts.
-    const bool preserve_descriptor_geometry =
-        sync_controller_.have_burst_descriptor_;
-    const int reconfigured_lifting_z = testing_lifting_z_override_ != 0
-        ? testing_lifting_z_override_
-        : (preserve_descriptor_geometry ? sync_controller_.activeBurstLiftingZ()
-                                        : 27);
-    if (!preserve_descriptor_geometry) {
-        sync_controller_.have_burst_descriptor_ = false;
-        // A queued mode rebuild invalidates the exact classic candidate whose
-        // current waveform/rung authorized temporary Z81. The function resets
-        // state/pending below and constructs a fresh Z27 waveform.
-        classic_long_geometry_recovery_active_ = false;
-        classic_long_geometry_sync_pos_ = 0;
-    }
 
     // FIXED-GRID (2026-07-06): a connected same-grid OFDM reconfig (mode-hop that
     // keeps FFT/carriers/pilot spacing) must NOT force the full-anchor expectation —
@@ -1489,12 +1433,6 @@ void StreamingDecoder::applyPendingConnectedOFDMMode() {
     if (waveform_) {
         waveform_->configure(mod, rate);
         waveform_->setCarrierMask(carrier_mask_);
-        // A descriptor-mode callback can rebuild the waveform while the
-        // descriptor-declared group is already in flight. Re-apply the wire
-        // lifting after configure() so the new demodulator does not silently
-        // fall back to its constructor default (Z=27 / 648 bits).
-        waveform_->setActiveLDPCLiftingZ(
-            static_cast<uint8_t>(reconfigured_lifting_z));
     }
 
     // Query waveform for effective pilot layout after configure().
@@ -1504,11 +1442,8 @@ void StreamingDecoder::applyPendingConnectedOFDMMode() {
 
     size_t bps = static_cast<size_t>(ofdm_link_adaptation::bitsPerOFDMSymbol(
         ofdm_carriers_, pilot_spacing > 0, pilot_spacing, mod));
-    const size_t active_codeword_bits = reconfigured_lifting_z == 81
-        ? size_t{1944}
-        : v2::LDPC_CODEWORD_BITS;
     frame_decoder_.interleaver_ =
-        std::make_unique<ChannelInterleaver>(bps, active_codeword_bits);
+        std::make_unique<ChannelInterleaver>(bps, v2::LDPC_CODEWORD_BITS);
 
     state_ = DecoderState::SEARCHING;
     pending_total_cw_ = 0;
@@ -1589,14 +1524,6 @@ void StreamingDecoder::applyPendingDescriptorDataMode() {
     if (mod == current_modulation_ && rate == code_rate_) {
         return;  // already matches, nothing to do
     }
-    if (classic_long_geometry_recovery_active_) {
-        LOG_MODEM(INFO,
-                  "StreamingDecoder: abandoning temporary classic long-Z candidate "
-                  "for deferred data-mode change");
-        pending_total_cw_ = 0;
-        state_ = DecoderState::SEARCHING;
-        clearClassicLongGeometry();
-    }
     LOG_MODEM(INFO,
               "StreamingDecoder: applying deferred descriptor rate change %s %s -> %s %s",
               modulationToString(current_modulation_), codeRateToString(code_rate_),
@@ -1624,10 +1551,8 @@ void StreamingDecoder::applyDataModeUnlocked(Modulation mod, CodeRate rate) {
     // Use data carriers (not total) to account for pilot overhead
     int carriers = (mode_ == protocol::WaveformMode::MC_DPSK) ? mc_dpsk_carriers_ : ofdm_data_carriers_;
     size_t bps = static_cast<size_t>(carriers) * getBitsPerSymbol(mod);
-    const size_t active_codeword_bits =
-        activeBurstLiftingZ() == 81 ? size_t{1944} : v2::LDPC_CODEWORD_BITS;
     frame_decoder_.interleaver_ =
-        std::make_unique<ChannelInterleaver>(bps, active_codeword_bits);
+        std::make_unique<ChannelInterleaver>(bps, v2::LDPC_CODEWORD_BITS);
     LOG_MODEM(INFO, "StreamingDecoder: interleaver updated for %s (%zu bits/symbol)",
               modulationToString(mod), bps);
 }
@@ -1801,22 +1726,12 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     resetFrameArrivalTrackingLocked();
     state_ = DecoderState::SEARCHING;
     pending_total_cw_ = 0;
-    // BUG-BURST-STALE-GEOMETRY (2026-07-28 review fix): this reset REWINDS the
-    // absolute sample clock (total_fed_ = 0 above). Leaving a stale-high group-start
-    // stamp behind would make `now_abs > last_group_start_abs_` false for the next
-    // several minutes of audio, which silently disables the arrival-cadence
-    // discriminator — the ONLY check that separates "the sender heard my command"
-    // from "it never did and is resending the old geometry". Clearing it here makes
-    // the resolver take its explicit "no reference -> allow" branch deliberately
-    // rather than by unsigned-comparison accident. The per-frame truncation-hold
-    // episode key is a ring position and must go with it (sync_position_ = 0 above
-    // would otherwise collide with a stale key of 1).
-    last_group_start_abs_ = 0;
+    // The per-frame truncation-hold episode key is a ring position and must be
+    // cleared with the ring (sync_position_ = 0 above would otherwise collide with
+    // a stale key of 1).
     burst_logical_index_ = -1;
     truncation_hold_sync_pos_ = 0;
     truncation_hold_frame_len_ = 0;
-    cg_snapshot_ = CommandedGeometry{};
-    cg_snapshot_sync_pos_ = 0;
     burst_blocks_decoded_ = 0;
     deferActiveBurstDescriptorGeometryResetLocked();
     burst_soft_buffer_.clear();

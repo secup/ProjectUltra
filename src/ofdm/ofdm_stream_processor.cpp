@@ -653,10 +653,7 @@ std::vector<float> OFDMDemodulator::getSoftBits() {
         LOG_DEMOD(TRACE, "First 24 LLRs: %s", buf);
     }
 
-    // 2026-05-28: use runtime active_ldpc_block_size (default 648; set to 1944
-    // by the streaming decoder when a burst announces Z=81) so we return one
-    // full codeword's worth, not the legacy 648 chunk that BurstInterleaver
-    // then rejects for "soft bits size mismatch".
+    // Return one full codeword's worth (active_ldpc_block_size).
     const size_t block = impl_->active_ldpc_block_size;
     if (impl_->soft_bits.size() <= block) {
         auto bits = std::move(impl_->soft_bits);

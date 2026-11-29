@@ -54,16 +54,16 @@ void testKnownBitsMatchEveryDescriptor() {
     std::set<uint16_t> positions;
     for (const auto& kb : known) positions.insert(kb.position);
     CHECK(positions.size() == known.size(), "no position listed twice");
-    struct Geometry { uint16_t seq; uint8_t group, cw; Modulation mod; CodeRate rate; uint8_t flags; uint8_t z; };
+    struct Geometry { uint16_t seq; uint8_t group, cw; Modulation mod; CodeRate rate; uint8_t flags; };
     const Geometry geometries[] = {
-        {0, 6, 5, Modulation::QPSK, CodeRate::R1_2, 0x00, 27},
-        {0, 16, 16, Modulation::QAM32, CodeRate::R2_3, 0x0F, 81},
-        {0x3F, 2, 4, Modulation::QAM8, CodeRate::R1_4, 0x08, 27},
+        {0, 6, 5, Modulation::QPSK, CodeRate::R1_2, 0x00},
+        {0, 16, 16, Modulation::QAM32, CodeRate::R2_3, 0x0F},
+        {0x3F, 2, 4, Modulation::QAM8, CodeRate::R1_4, 0x08},
     };
     for (const auto& g : geometries) {
         const Bytes frame = v2::ControlFrame::makeBurstHeader(
             v2::kBurstDescriptorIdentity, v2::kBurstDescriptorIdentity, g.seq, g.group, g.cw,
-            g.mod, g.rate, g.flags, g.z).serialize();
+            g.mod, g.rate, g.flags).serialize();
         const auto codewords = v2::encodeFrameWithLDPC(v2::whitenControlFrame(frame), CodeRate::R1_4);
         CHECK(codewords.size() == 1, "a descriptor is one R1/4 codeword");
         if (codewords.size() != 1) continue;

@@ -222,17 +222,6 @@ public:
         burst_descriptor_src_ = src;
         burst_descriptor_dst_ = dst;
     }
-    // 2026-05-28 Phase 2: LDPC lifting size Z for the OFDM data path. 27 -> n=648
-    // (legacy short LDPC), 81 -> n=1944 (long LDPC, ~3 dB more FEC margin). Set
-    // per-burst by the connection layer; the value is announced in BURST_HEADER
-    // payload[5] so the RX configures the LDPC decoder at the right N. Default 27.
-    // Phase 3 also propagates to the waveform so getMinSamplesForCWCount returns
-    // the right airtime for z=81 codewords.
-    void setLDPCLiftingZ(uint8_t z) {
-        ldpc_lifting_z_ = (z == 81) ? 81 : 27;  // defensive — only 27/81 allowed
-        if (waveform_) waveform_->setActiveLDPCLiftingZ(ldpc_lifting_z_);
-    }
-    uint8_t getLDPCLiftingZ() const { return ldpc_lifting_z_; }
 
 
     void setPaprReductionEnabled(bool enable);
@@ -326,11 +315,6 @@ private:
     uint16_t burst_group_seq_ = 0;         // §14.27 group seq stamped into descriptor
     std::string burst_descriptor_src_;
     std::string burst_descriptor_dst_;
-    // 2026-05-28 Phase 2: LDPC lifting Z for the OFDM data path (27 -> n=648,
-    // 81 -> n=1944). Announced in BURST_HEADER payload[5]. Default 27 keeps
-    // pre-flip behavior; the connection layer sets 81 when the OFDM data burst
-    // should use long LDPC.
-    uint8_t ldpc_lifting_z_ = 27;
     // DIAGNOSTIC ONLY (ULTRA_GENIE_DATA_AIDED, default off; see genie_tx_capture.hpp).
     // Offset of the current encode call's output within the stream the caller is
     // assembling, so the data-aided genie can stamp each captured TX symbol with its

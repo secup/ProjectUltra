@@ -247,7 +247,7 @@ void test_burst_header_current_anchor_controls_receiver_search() {
         }
         const auto descriptor = protocol::v2::ControlFrame::makeBurstHeader(
             "ALPHA", "BRAVO", /*seq=*/9, /*group_size=*/2,
-            /*cw_per_frame=*/8, kMod, kRate, flags, /*lifting_z=*/27);
+            /*cw_per_frame=*/8, kMod, kRate, flags);
 
         StreamingEncoder encoder;
         encoder.setMode(protocol::WaveformMode::OFDM_CHIRP);
@@ -457,7 +457,7 @@ void test_repair_burst_recovers_weaker_descriptor_before_stronger_full_group() {
     constexpr CodeRate kRate = CodeRate::R3_4;
     constexpr int kGroup = 2;
     constexpr int kCw = 3;
-    constexpr uint8_t kZ = 81;
+    constexpr uint8_t kZ = 27;
     auto cfg = makeOFDMConfig(kMod, kRate);
     cfg.cp_mode = CyclicPrefixMode::MEDIUM;
 
@@ -466,7 +466,6 @@ void test_repair_burst_recovers_weaker_descriptor_before_stronger_full_group() {
     encoder.setOFDMConfig(cfg);
     encoder.setDataMode(kMod, kRate);
     encoder.setFixedFrameCodewords(kCw);
-    encoder.setLDPCLiftingZ(kZ);
     encoder.setBurstInterleave(false);
     encoder.setBurstInterleaveGroupSize(kGroup);
     encoder.setBurstDescriptorEnabled(true);
@@ -552,7 +551,6 @@ void test_repair_burst_recovers_weaker_descriptor_before_stronger_full_group() {
     decoder.applyPendingConfigForTesting();
 
     bool saw_descriptor = false;
-    bool saw_z81 = false;
     bool saw_current_full = false;
     bool group_fired = false;
     bool group_ok = false;
@@ -574,99 +572,21 @@ void test_repair_burst_recovers_weaker_descriptor_before_stronger_full_group() {
         decoder.processBuffer();
         if (decoder.hasBurstDescriptor()) {
             saw_descriptor = true;
-            saw_z81 = saw_z81 || decoder.activeBurstLiftingZ() == kZ;
             saw_current_full = saw_current_full ||
                 decoder.lastBurstDescriptor().current_group_full_anchor;
         }
     }
 
     const auto descriptor = decoder.lastBurstDescriptor();
-    CHECK(saw_descriptor && saw_z81 && saw_current_full,
-          "weaker repair descriptor must be acquired before the stronger DATA chirp and arm Z81/FULL");
-    CHECK(descriptor.cw_per_frame == kCw && descriptor.lifting_z == kZ &&
-              descriptor.group_size == kGroup,
-          "recovered BURST_HEADER must retain the exact cw/Z/group geometry");
+    CHECK(saw_descriptor && saw_current_full,
+          "weaker repair descriptor must be acquired before the stronger DATA chirp and arm FULL");
+    CHECK(descriptor.cw_per_frame == kCw && descriptor.group_size == kGroup,
+          "recovered BURST_HEADER must retain the exact cw/group geometry");
     CHECK(group_fired && group_ok && geometry_proven && group_mask == 0x0003,
           "descriptor-proven repair DATA group must decode completely after recovery");
 }
 
-void test_measurement_lifting_z_override_survives_reset() {
-    auto cfg = makeOFDMConfig(Modulation::QPSK, CodeRate::R3_4);
-
-    StreamingDecoder decoder;
-    decoder.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP,
-                                 cfg, Modulation::QPSK, CodeRate::R3_4);
-    decoder.applyPendingConfigForTesting();
-    CHECK(decoder.activeBurstLiftingZ() == 27,
-          "decoder should default to Z=27 without a burst descriptor");
-
-    decoder.setLDPCLiftingZForTesting(81);
-    CHECK(decoder.activeBurstLiftingZ() == 81,
-          "test-only lifting override should select Z=81");
-
-    decoder.reset();
-    CHECK(decoder.activeBurstLiftingZ() == 81,
-          "test-only lifting override should survive per-frame reset");
-}
-
-void test_connected_ofdm_r34_cw3_z81_waits_for_full_frame() {
-    constexpr Modulation kMod = Modulation::QPSK;
-    constexpr CodeRate kRate = CodeRate::R3_4;
-    constexpr int kCodewords = 3;
-    constexpr int kLiftingZ = 81;
-
-    auto cfg = makeOFDMConfig(kMod, kRate);
-    StreamingEncoder encoder;
-    encoder.setMode(protocol::WaveformMode::OFDM_CHIRP);
-    encoder.setOFDMConfig(cfg);
-    encoder.setDataMode(kMod, kRate);
-    encoder.setFixedFrameCodewords(kCodewords);
-    encoder.setLDPCLiftingZ(kLiftingZ);
-    encoder.setCarrierLdpcInterleaver(false);
-
-    auto frame = protocol::v2::makeFixedDataFrame(
-        "ALPHA", "BRAVO", 81, Bytes(20, 0x5A), kRate,
-        kCodewords, kLiftingZ);
-    const auto expected = frame.serialize();
-    const auto tx = encoder.encodeFrame(expected);
-    CHECK(!tx.empty(), "QPSK R3/4 cw3/Z81 full-anchor frame must encode");
-
-    StreamingDecoder decoder;
-    decoder.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP,
-                                 cfg, kMod, kRate);
-    decoder.setFixedFrameCodewords(kCodewords);
-    decoder.setCarrierLdpcInterleaver(false);
-    decoder.applyPendingConfigForTesting();
-    decoder.setLDPCLiftingZForTesting(kLiftingZ);
-    decoder.expectFullOFDMAnchorOnce();
-
-    bool callback_fired = false;
-    DecodeResult decoded;
-    decoder.setFrameCallback([&](const DecodeResult& result) {
-        callback_fired = true;
-        decoded = result;
-    });
-
-    // Match the faithful measurement pump: give chirp search its full window,
-    // then enough tail silence for the pending-cw wait to be serviced.
-    std::vector<float> audio(48000, 0.0f);
-    audio.insert(audio.end(), tx.begin(), tx.end());
-    audio.resize(audio.size() + 192000, 0.0f);
-    constexpr size_t kChunk = 4800;
-    for (size_t pos = 0; pos < audio.size() && !callback_fired;
-         pos += kChunk) {
-        const size_t n = std::min(kChunk, audio.size() - pos);
-        decoder.feedAudio(audio.data() + pos, n);
-        decoder.processBuffer();
-    }
-
-    CHECK(callback_fired && decoded.success,
-          "cw3/Z81 must wait past the first 1944 LLRs and decode the full 5832-bit frame");
-    CHECK(decoded.frame_data == expected,
-          "connected cw3/Z81 streaming decode must be byte-exact");
-}
-
-void test_burst_descriptor_regrids_equal_capacity_8psk_profiles() {
+void test_burst_descriptor_regrids_stale_8psk_cw_count() {
     constexpr Modulation kMod = Modulation::QAM8;
     constexpr CodeRate kRate = CodeRate::R2_3;
     struct Geometry {
@@ -675,20 +595,12 @@ void test_burst_descriptor_regrids_equal_capacity_8psk_profiles() {
         int stale_rx_cw;
     };
 
-    // Exercise both the default and experimental physical grids through the
-    // actual descriptor-control + multi-frame DATA receive path. Both carry
-    // 7776 coded bits per frame, so this also pins equal airtime/capacity while
-    // proving that the receiver consumes cw_per_frame and lifting_z together.
+    // Exercise the descriptor-control + multi-frame DATA receive path from a
+    // stale receiver CW count: the receiver must consume cw_per_frame from the
+    // descriptor.
     const Geometry geometries[] = {
         {12, 27, 4},
-        {4, 81, 12},
     };
-    const size_t short_capacity =
-        protocol::v2::getFixedFramePayloadCapacity(kRate, 12);
-    const size_t long_capacity =
-        protocol::v2::getFixedFramePayloadCapacityZ(kRate, 4, 81);
-    CHECK(short_capacity == long_capacity,
-          "descriptor profiles must retain identical DATA capacity");
 
     auto normalize_physical_tail = [](const Bytes& bytes) {
         auto frame = protocol::v2::DataFrame::deserialize(bytes);
@@ -705,7 +617,6 @@ void test_burst_descriptor_regrids_equal_capacity_8psk_profiles() {
         encoder.setOFDMConfig(cfg);
         encoder.setDataMode(kMod, kRate);
         encoder.setFixedFrameCodewords(geometry.cw);
-        encoder.setLDPCLiftingZ(geometry.z);
         encoder.setBurstInterleave(false);
         encoder.setBurstInterleaveGroupSize(2);
         encoder.setBurstDescriptorEnabled(true);
@@ -782,163 +693,18 @@ void test_burst_descriptor_regrids_equal_capacity_8psk_profiles() {
 
         const auto descriptor = decoder.lastBurstDescriptor();
         CHECK(descriptor.cw_per_frame == geometry.cw &&
-                  descriptor.lifting_z == geometry.z &&
                   descriptor.group_size == 2 &&
                   descriptor.modulation == kMod &&
                   descriptor.code_rate == kRate,
-              "receiver must cache the exact cw/Z/mod/rate descriptor geometry");
+              "receiver must cache the exact cw/mod/rate descriptor geometry");
     }
 }
 
-void test_8psk_cw4_z81_bi1_energy_erasure_reaches_group_callback() {
-    constexpr Modulation kMod = Modulation::QAM8;
-    constexpr CodeRate kRate = CodeRate::R2_3;
-    constexpr int kCw = 4;
-    constexpr uint8_t kZ = 81;
-    constexpr int kGroup = 5;
-    const auto cfg = makeOFDMConfig(kMod, kRate);
-
-    StreamingEncoder encoder;
-    encoder.setMode(protocol::WaveformMode::OFDM_CHIRP);
-    encoder.setOFDMConfig(cfg);
-    encoder.setDataMode(kMod, kRate);
-    encoder.setFixedFrameCodewords(kCw);
-    encoder.setLDPCLiftingZ(kZ);
-    encoder.setBurstInterleave(true);
-    encoder.setBurstInterleaveGroupSize(kGroup);
-    encoder.setBurstDescriptorEnabled(true);
-    encoder.setBurstDescriptorIdentity("ALPHA", "BRAVO");
-    encoder.setBurstGroupSeq(41);
-
-    std::vector<Bytes> frames;
-    for (uint16_t seq = 0; seq < kGroup; ++seq) {
-        frames.push_back(protocol::v2::makeFixedDataFrame(
-            "ALPHA", "BRAVO", seq,
-            Bytes(64, static_cast<uint8_t>(0x81 + seq)), kRate, kCw, kZ)
-                             .serialize());
-    }
-    auto burst = encoder.encodeBurstLight(
-        frames, BurstAnchorOptions{/*force_full_group_start=*/true,
-                                   /*keep_skip_streak=*/false,
-                                   /*force_full_descriptor=*/true});
-    CHECK(!burst.empty(), "cw4/Z81 BI1 erasure fixture must encode");
-
-    // Remove one complete continuation member while preserving the descriptor and
-    // group-start anchor. RX must synthesize one 7776-LLR Z81 erasure, deinterleave,
-    // and produce a group verdict rather than throwing on the old 2592-LLR Z27 size.
-    const size_t member_samples = static_cast<size_t>(
-        encoder.getWaveform()->getMinSamplesForCWCount(kCw));
-    const size_t light_preamble =
-        encoder.getWaveform()->generateDataPreamble().size();
-    const size_t full_preamble = encoder.getWaveform()->generatePreamble().size();
-    CHECK(member_samples > light_preamble,
-          "cw4/Z81 member must contain data after its light preamble");
-    const size_t data_samples = member_samples - light_preamble;
-    const size_t first_member_samples = full_preamble + data_samples;
-    const size_t group_samples =
-        first_member_samples + static_cast<size_t>(kGroup - 1) * member_samples;
-    CHECK(burst.size() > group_samples,
-          "BI1 fixture must contain a descriptor before the DATA group");
-    const size_t descriptor_samples = burst.size() - group_samples;
-    const size_t erased_member_start = descriptor_samples + first_member_samples;
-    CHECK(erased_member_start + member_samples <= burst.size(),
-          "continuation erasure must stay inside the encoded burst");
-    std::fill(burst.begin() + static_cast<std::ptrdiff_t>(erased_member_start),
-              burst.begin() + static_cast<std::ptrdiff_t>(
-                                  erased_member_start + member_samples),
-              0.0f);
-
-    StreamingDecoder decoder;
-    decoder.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP,
-                                 cfg, kMod, kRate);
-    decoder.setFixedFrameCodewords(12);  // stale fallback; descriptor must re-grid it
-    decoder.setBurstInterleave(false);   // descriptor bit must engage BI1
-    decoder.setBurstInterleaveGroupSize(2);
-    decoder.applyPendingConfigForTesting();
-
-    bool callback_fired = false;
-    bool callback_interleaved = false;
-    bool callback_geometry_proven = false;
-    uint8_t callback_group_size = 0;
-    decoder.setBurstGroupCallback(
-        [&](uint16_t, const std::vector<Bytes>&, bool, float, uint16_t,
-            bool interleaved, uint8_t group_size, bool geometry_proven) {
-            callback_fired = true;
-            callback_interleaved = interleaved;
-            callback_group_size = group_size;
-            callback_geometry_proven = geometry_proven;
-        });
-
-    std::vector<float> audio(48000, 0.0f);
-    audio.insert(audio.end(), burst.begin(), burst.end());
-    audio.resize(audio.size() + 192000, 0.0f);
-    constexpr size_t kChunk = 4800;
-    for (size_t pos = 0; pos < audio.size() && !callback_fired; pos += kChunk) {
-        const size_t n = std::min(kChunk, audio.size() - pos);
-        decoder.feedAudio(audio.data() + pos, n);
-        decoder.processBuffer();
-    }
-
-    CHECK(callback_fired && callback_interleaved && callback_geometry_proven &&
-              callback_group_size == kGroup,
-          "cw4/Z81 BI1 physical erasure must still reach one proven group callback");
-    const auto descriptor = decoder.lastBurstDescriptor();
-    CHECK(descriptor.burst_interleave && descriptor.cw_per_frame == kCw &&
-              descriptor.lifting_z == kZ,
-          "energy-erasure arm must have engaged exact BI1 cw4/Z81 wire geometry");
-}
-
-void test_8psk_cw4_z81_bi1_malformed_soft_fails_closed_with_callback() {
-    constexpr int kCw = 4;
-    constexpr int kGroup = 2;
-    constexpr size_t kZ81Bits = static_cast<size_t>(kCw * 1944);
-    constexpr size_t kWrongZ27Bits = static_cast<size_t>(kCw * 648);
-
-    StreamingDecoder decoder;
-    decoder.setFixedFrameCodewords(kCw);
-    decoder.setLDPCLiftingZForTesting(81);
-    decoder.setBurstInterleave(true);
-    decoder.setBurstInterleaveGroupSize(kGroup);
-    CHECK(decoder.burstErasureSoftBitsForTesting() == kZ81Bits,
-          "central burst erasure helper must allocate cw4/Z81 as 7776 LLRs");
-
-    bool callback_fired = false;
-    bool callback_ok = true;
-    bool callback_interleaved = false;
-    bool callback_geometry_proven = false;
-    uint16_t callback_mask = 0xffff;
-    uint8_t callback_group_size = 0;
-    size_t callback_frames = 99;
-    decoder.setBurstGroupCallback(
-        [&](uint16_t, const std::vector<Bytes>& frames, bool all_ok, float,
-            uint16_t frame_mask, bool interleaved, uint8_t group_size,
-            bool geometry_proven) {
-            callback_fired = true;
-            callback_ok = all_ok;
-            callback_interleaved = interleaved;
-            callback_geometry_proven = geometry_proven;
-            callback_mask = frame_mask;
-            callback_group_size = group_size;
-            callback_frames = frames.size();
-        });
-
-    std::vector<std::vector<float>> malformed{
-        std::vector<float>(kZ81Bits, 0.0f),
-        std::vector<float>(kWrongZ27Bits, 0.0f),
-    };
-    decoder.finalizeMalformedBurstForTesting(std::move(malformed), kGroup);
-
-    CHECK(callback_fired && !callback_ok && callback_interleaved &&
-              callback_geometry_proven && callback_mask == 0 &&
-              callback_group_size == kGroup && callback_frames == 0,
-          "deinterleave size exception must emit one proven 0/N group callback");
-}
-
-void test_z81_descriptor_mode_hop_preserves_live_geometry() {
+void test_descriptor_mode_hop_preserves_live_geometry() {
     constexpr Modulation kTargetMod = Modulation::QAM8;
     constexpr CodeRate kTargetRate = CodeRate::R2_3;
     constexpr int kCw = 4;
-    constexpr uint8_t kZ = 81;
+    constexpr uint8_t kZ = 27;
     constexpr int kGroup = 2;
     const auto target_cfg = makeOFDMConfig(kTargetMod, kTargetRate);
 
@@ -947,7 +713,6 @@ void test_z81_descriptor_mode_hop_preserves_live_geometry() {
     encoder.setOFDMConfig(target_cfg);
     encoder.setDataMode(kTargetMod, kTargetRate);
     encoder.setFixedFrameCodewords(kCw);
-    encoder.setLDPCLiftingZ(kZ);
     encoder.setBurstInterleave(false);
     encoder.setBurstInterleaveGroupSize(kGroup);
     encoder.setBurstDescriptorEnabled(true);
@@ -962,7 +727,7 @@ void test_z81_descriptor_mode_hop_preserves_live_geometry() {
             kCw, kZ).serialize());
     }
     const auto burst = encoder.encodeBurstLight(frames);
-    CHECK(!burst.empty(), "Z81 mode-hop burst must encode");
+    CHECK(!burst.empty(), "mode-hop burst must encode");
 
     std::vector<float> audio(48000, 0.0f);
     audio.insert(audio.end(), burst.begin(), burst.end());
@@ -1012,20 +777,20 @@ void test_z81_descriptor_mode_hop_preserves_live_geometry() {
     }
 
     CHECK(mode_hop_announced,
-          "Z81 BURST_HEADER must announce the 8PSK R2/3 mode hop");
+          "BURST_HEADER must announce the 8PSK R2/3 mode hop");
     CHECK(group_fired && group_ok && group_mask == 0x0003,
-          "mode-hop rebuild must retain Z81 long-LDPC geometry through DATA decode");
-    CHECK(!decoder.hasBurstDescriptor() && decoder.activeBurstLiftingZ() == 27,
-          "successful Z81 group completion must retire descriptor geometry");
+          "mode-hop rebuild must keep the descriptor geometry through DATA decode");
+    CHECK(!decoder.hasBurstDescriptor(),
+          "successful group completion must retire descriptor geometry");
     CHECK(decoder.waveformFrameSamplesForTesting(kCw) == z27_samples,
-          "post-mode-hop group cleanup must restore live waveform sizing to Z27");
+          "post-mode-hop group cleanup must leave the target waveform sizing");
 }
 
-void test_z81_timeout_abort_restores_default_geometry_before_callback() {
+void test_timeout_abort_retires_descriptor_before_callback() {
     constexpr Modulation kMod = Modulation::QAM8;
     constexpr CodeRate kRate = CodeRate::R2_3;
     constexpr int kCw = 4;
-    constexpr uint8_t kZ = 81;
+    constexpr uint8_t kZ = 27;
     constexpr int kGroup = 2;
     const auto cfg = makeOFDMConfig(kMod, kRate);
 
@@ -1034,7 +799,6 @@ void test_z81_timeout_abort_restores_default_geometry_before_callback() {
     encoder.setOFDMConfig(cfg);
     encoder.setDataMode(kMod, kRate);
     encoder.setFixedFrameCodewords(kCw);
-    encoder.setLDPCLiftingZ(kZ);
     encoder.setBurstInterleave(false);
     encoder.setBurstInterleaveGroupSize(kGroup);
     encoder.setBurstDescriptorEnabled(true);
@@ -1048,7 +812,7 @@ void test_z81_timeout_abort_restores_default_geometry_before_callback() {
                              .serialize());
     }
     const auto burst = encoder.encodeBurstLight(frames);
-    CHECK(!burst.empty(), "descriptor-backed Z81 timeout fixture must encode");
+    CHECK(!burst.empty(), "descriptor-backed timeout fixture must encode");
 
     std::vector<float> audio(48000, 0.0f);
     audio.insert(audio.end(), burst.begin(), burst.end());
@@ -1066,7 +830,6 @@ void test_z81_timeout_abort_restores_default_geometry_before_callback() {
     bool callback_fired = false;
     bool callback_ok = true;
     bool callback_geometry_proven = false;
-    int z_at_callback = 0;
     size_t samples_at_callback = 0;
     float cfo_at_callback = 99.0f;
     bool warm_cfo_at_callback = true;
@@ -1076,7 +839,6 @@ void test_z81_timeout_abort_restores_default_geometry_before_callback() {
             callback_fired = true;
             callback_ok = all_ok;
             callback_geometry_proven = geometry_proven;
-            z_at_callback = decoder.activeBurstLiftingZ();
             samples_at_callback = decoder.waveformFrameSamplesForTesting(kCw);
             cfo_at_callback = decoder.getLastCFO();
             warm_cfo_at_callback = decoder.warmCFOCertifiedForTesting();
@@ -1091,11 +853,8 @@ void test_z81_timeout_abort_restores_default_geometry_before_callback() {
         armed = decoder.stateForTesting() == DecoderState::BURST_ACCUMULATING;
     }
 
-    CHECK(armed && decoder.hasBurstDescriptor() &&
-              decoder.activeBurstLiftingZ() == 81,
-          "timeout fixture must first arm from the wire Z81 descriptor");
-    CHECK(decoder.waveformFrameSamplesForTesting(kCw) > z27_samples,
-          "armed Z81 group must use long live waveform sizing");
+    CHECK(armed && decoder.hasBurstDescriptor(),
+          "timeout fixture must first arm from the wire descriptor");
     CHECK(decoder.warmCFOCertifiedForTesting(),
           "valid descriptor must establish the timeout fixture's CFO snapshot");
 
@@ -1111,113 +870,13 @@ void test_z81_timeout_abort_restores_default_geometry_before_callback() {
 
     CHECK(callback_fired && !callback_ok && callback_geometry_proven,
           "descriptor-backed timeout must emit one proven failed-group callback");
-    CHECK(z_at_callback == 27 && samples_at_callback == z27_samples,
-          "timeout must restore Z27 live geometry before its synchronous callback");
+    CHECK(samples_at_callback == z27_samples,
+          "timeout must keep the live frame geometry at its synchronous callback");
     CHECK(std::abs(cfo_at_callback) < 0.25f && !warm_cfo_at_callback,
           "timeout callback must observe restored numeric CFO with warm trust revoked");
     CHECK(decoder.stateForTesting() == DecoderState::SEARCHING &&
-              !decoder.hasBurstDescriptor() &&
-              decoder.activeBurstLiftingZ() == 27,
-          "timeout cleanup must leave no Z81 descriptor state behind");
-}
-
-void test_z81_headnull_abort_restores_default_geometry_before_callback() {
-    constexpr Modulation kMod = Modulation::QAM8;
-    constexpr CodeRate kRate = CodeRate::R2_3;
-    constexpr int kCw = 4;
-    constexpr uint8_t kZ = 81;
-    constexpr int kGroup = 2;
-    const auto cfg = makeOFDMConfig(kMod, kRate);
-
-    StreamingEncoder encoder;
-    encoder.setMode(protocol::WaveformMode::OFDM_CHIRP);
-    encoder.setOFDMConfig(cfg);
-    encoder.setDataMode(kMod, kRate);
-    encoder.setFixedFrameCodewords(kCw);
-    encoder.setLDPCLiftingZ(kZ);
-    encoder.setBurstInterleave(false);
-    encoder.setBurstInterleaveGroupSize(kGroup);
-    encoder.setBurstDescriptorEnabled(true);
-    encoder.setBurstDescriptorIdentity("ALPHA", "BRAVO");
-    encoder.setBurstGroupSeq(33);
-
-    std::vector<Bytes> frames;
-    for (uint16_t seq = 0; seq < kGroup; ++seq) {
-        frames.push_back(protocol::v2::makeFixedDataFrame(
-            "ALPHA", "BRAVO", seq, Bytes(32, 0x7A), kRate, kCw, kZ)
-                             .serialize());
-    }
-    auto burst = encoder.encodeBurstLight(frames);
-    CHECK(!burst.empty(), "descriptor-backed HEADNULL fixture must encode");
-
-    // Remove only the group-start marker: flip the first LTS back to its normal
-    // sign while preserving chirp acquisition, training quality, and DATA energy.
-    // Every descriptor-declared member then reaches the HEADNULL resync guard
-    // instead of arming accumulation.
-    const size_t member_samples = static_cast<size_t>(
-        encoder.getWaveform()->getMinSamplesForCWCount(kCw));
-    const size_t light_preamble =
-        encoder.getWaveform()->generateDataPreamble().size();
-    const size_t full_preamble = encoder.getWaveform()->generatePreamble().size();
-    const size_t symbol_samples = cfg.getSymbolDuration();
-    CHECK(member_samples > light_preamble &&
-              full_preamble >= 2 * symbol_samples,
-          "HEADNULL fixture must expose valid OFDM preamble geometry");
-    const size_t data_samples = member_samples - light_preamble;
-    const size_t group_samples =
-        full_preamble + data_samples + (kGroup - 1) * member_samples;
-    CHECK(burst.size() > group_samples,
-          "descriptor samples must precede the HEADNULL DATA group");
-    const size_t descriptor_samples = burst.size() - group_samples;
-    const size_t first_lts =
-        descriptor_samples + full_preamble - 2 * symbol_samples;
-    CHECK(first_lts + symbol_samples <= burst.size(),
-          "HEADNULL first-LTS edit must remain inside the encoded burst");
-    for (size_t i = first_lts; i < first_lts + symbol_samples; ++i) {
-        burst[i] = -burst[i];
-    }
-
-    std::vector<float> audio(48000, 0.0f);
-    audio.insert(audio.end(), burst.begin(), burst.end());
-    audio.resize(audio.size() + 192000, 0.0f);
-
-    StreamingDecoder decoder;
-    decoder.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP,
-                                 cfg, kMod, kRate);
-    decoder.setFixedFrameCodewords(kCw);
-    decoder.setBurstInterleave(false);
-    decoder.setBurstInterleaveGroupSize(kGroup);
-    decoder.applyPendingConfigForTesting();
-    const size_t z27_samples = decoder.waveformFrameSamplesForTesting(kCw);
-
-    bool callback_fired = false;
-    bool callback_ok = true;
-    uint16_t callback_mask = 0xffff;
-    int z_at_callback = 0;
-    size_t samples_at_callback = 0;
-    decoder.setBurstGroupCallback(
-        [&](uint16_t, const std::vector<Bytes>&, bool all_ok, float,
-            uint16_t frame_mask, bool, uint8_t, bool) {
-            callback_fired = true;
-            callback_ok = all_ok;
-            callback_mask = frame_mask;
-            z_at_callback = decoder.activeBurstLiftingZ();
-            samples_at_callback = decoder.waveformFrameSamplesForTesting(kCw);
-        });
-
-    constexpr size_t kChunk = 2400;
-    for (size_t pos = 0; pos < audio.size() && !callback_fired; pos += kChunk) {
-        const size_t n = std::min(kChunk, audio.size() - pos);
-        decoder.feedAudio(audio.data() + pos, n);
-        decoder.processBuffer();
-    }
-
-    CHECK(callback_fired && !callback_ok && callback_mask == 0,
-          "exhausted HEADNULL group must emit its failed-group backstop");
-    CHECK(z_at_callback == 27 && samples_at_callback == z27_samples,
-          "HEADNULL backstop must restore Z27 live geometry before callback");
-    CHECK(!decoder.hasBurstDescriptor() && decoder.activeBurstLiftingZ() == 27,
-          "HEADNULL cleanup must leave no Z81 descriptor state behind");
+              !decoder.hasBurstDescriptor(),
+          "timeout cleanup must leave no descriptor state behind");
 }
 
 void test_decoder_lifecycle_clears_anchored_backstop_epoch() {
@@ -1554,14 +1213,9 @@ int main() {
     test_burst_header_current_anchor_controls_receiver_search();
     test_per_request_full_anchor_matches_descriptor_and_phy();
     test_repair_burst_recovers_weaker_descriptor_before_stronger_full_group();
-    test_measurement_lifting_z_override_survives_reset();
-    test_connected_ofdm_r34_cw3_z81_waits_for_full_frame();
-    test_burst_descriptor_regrids_equal_capacity_8psk_profiles();
-    test_8psk_cw4_z81_bi1_energy_erasure_reaches_group_callback();
-    test_8psk_cw4_z81_bi1_malformed_soft_fails_closed_with_callback();
-    test_z81_descriptor_mode_hop_preserves_live_geometry();
-    test_z81_timeout_abort_restores_default_geometry_before_callback();
-    test_z81_headnull_abort_restores_default_geometry_before_callback();
+    test_burst_descriptor_regrids_stale_8psk_cw_count();
+    test_descriptor_mode_hop_preserves_live_geometry();
+    test_timeout_abort_retires_descriptor_before_callback();
     test_decoder_lifecycle_clears_anchored_backstop_epoch();
     test_control_only_teardown_accepts_control_and_rejects_data_fallback();
     test_control_only_transition_retires_stale_data_wait_for_disconnect_ack();

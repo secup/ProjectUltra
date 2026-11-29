@@ -367,20 +367,6 @@ public:
         return sync_controller_.last_burst_descriptor_;
     }
 
-    // Single RX source of truth for the active LDPC lifting Z: normally the value
-    // announced in BURST_HEADER (payload[5]); narrowly, the temporary classic
-    // fallback restores an earlier wire-learned Z81 tuple for one candidate.
-    // 81 means n=1944; 27 means n=648 (legacy / cold-start / control).
-    // NO env: the descriptor is the wire contract. A frame decoded before its
-    // group's descriptor arrives correctly falls back to 27. Owned by the
-    // SyncController (§7.6); replaces 5 scattered getenv("ULTRA_LDPC_Z") reads.
-    int activeBurstLiftingZ() const {
-        return testing_lifting_z_override_ != 0
-            ? testing_lifting_z_override_
-            : (classic_long_geometry_recovery_active_ ? 81
-                                                       : sync_controller_.activeBurstLiftingZ());
-    }
-
     // Get current mode
     protocol::WaveformMode getMode() const { return mode_; }
     bool isConnected() const { return connected_; }
@@ -451,57 +437,9 @@ public:
         sync_controller_.setLogPrefix(prefix);  // warm-sync logs now emit from the controller
     }
 
-    // BUG-BURST-STALE-GEOMETRY (2026-07-28): the canonical rung index THIS receiver
-    // put on the wire in its last tone-burst ack. Under ULTRA_RX_RATE_AUTHORITY the
-    // receiver IS the rate authority, so this ack is the sender's NEXT geometry —
-    // we know it before the sender does. On a MISSED burst descriptor the decoder
-    // slices with this rung instead of the latched one.
-    //
-    // Written on the ack-EMIT thread, which is the RX-decode thread for per-group
-    // acks (modem_rx -> protocol -> app) but the GUI thread for tick()-driven
-    // SACK/ack-repeat re-emits (SelectiveRepeatARQ::tick). Read on the decode
-    // thread. ONE relaxed atomic word so mod and rate can never be torn apart —
-    // deliberately NOT the plain-int pattern of setFixedFrameCodewords (which is an
-    // existing latent race on the very variable this bug is about; do not add a
-    // second one beside it).
-    void setCommandedRungIndex(uint8_t idx) {
-        // A NEW target clears the "sender declined it" evidence; a re-carried copy of
-        // the SAME target must NOT (the receiver re-stamps its standing command on
-        // every ACK, so clearing on every stamp would erase the one observation that
-        // proves the sender is not obeying — see resolveCommandedGeometry).
-        if (commanded_rung_idx_.exchange(idx, std::memory_order_relaxed) != idx) {
-            commanded_rung_declined_.store(false, std::memory_order_relaxed);
-        }
-    }
-    uint8_t commandedRungIndexForTesting() const {
-        return commanded_rung_idx_.load(std::memory_order_relaxed);
-    }
-    bool commandedRungDeclinedForTesting() const {
-        return commanded_rung_declined_.load(std::memory_order_relaxed);
-    }
     void armAnchoredBurstBackstopForTesting(size_t arm_abs);
     bool anchoredBurstBackstopArmedForTesting() const;
     size_t anchoredBurstBackstopArmAbsForTesting() const;
-    // Seed the learned rung->geometry table without a wire descriptor (tests only —
-    // production populates it ONLY from decoded BURST_HEADER descriptors).
-    void seedRungGeometryForTesting(Modulation mod, CodeRate rate, int cw, int lifting_z);
-    // One synchronized snapshot so a lifecycle/concurrency regression can verify
-    // that session-boundary clearing never exposes a torn cw/Z tuple.
-    std::array<int, 2> learnedRungGeometryForTesting(Modulation mod,
-                                                     CodeRate rate) const;
-    uint64_t learnedRungGeometrySessionEpochForTesting() const;
-    bool seedRungGeometryForSessionForTesting(Modulation mod, CodeRate rate,
-                                              int cw, int lifting_z,
-                                              uint64_t session_epoch);
-    // Force the active LDPC lifting size without a wire descriptor (tests/tools
-    // only). The override persists across reset(), matching a measure_ack_fer
-    // session that reuses one configured decoder for many independent frames.
-    // Production never calls this: its sole authority remains BURST_HEADER.
-    void setLDPCLiftingZForTesting(int lifting_z);
-    // Replay the adoption-evidence observation a decoded BURST_HEADER would make.
-    void noteDescriptorRungForTesting(Modulation mod, CodeRate rate) {
-        noteDescriptorRungObserved(mod, rate);
-    }
     size_t burstMinBlockSamplesForTesting() const { return burst_min_block_; }
     uint64_t burstDataStartAbsForTesting() const { return burst_data_start_abs_; }
     // Guard-(A) observability: how many times a burst group-start frame arrived
@@ -511,7 +449,6 @@ public:
     bool truncationHoldActiveForTesting() const {
         return truncation_hold_sync_pos_ != 0 || truncation_hold_frame_len_ != 0;
     }
-    uint32_t commandedGeometryArmsForTesting() const { return commanded_geometry_arms_; }
     // Descriptors the plain decode lost and the known-bit decode recovered (INV-DESC-KNOWN-001),
     // and every descriptor consumed. Decode thread.
     uint32_t descriptorKnownBitRescuesForTesting() const { return descriptor_known_bit_rescues_; }
@@ -519,24 +456,6 @@ public:
     uint32_t descriptorsConsumedForTesting() const { return descriptors_consumed_; }
     // Descriptorless groups a decoded member's position proved (INV-OFDM-FRAME-001).
     uint32_t burstPositionProofsForTesting() const { return burst_position_proofs_; }
-    uint32_t classicLongGeometryArmsForTesting() const {
-        return classic_long_geometry_arms_;
-    }
-    bool classicLongGeometryActiveForTesting() const {
-        return classic_long_geometry_recovery_active_;
-    }
-    // Exercise only the eligibility predicate. The integration trial below this
-    // hook still drives the real sync/control-first/data path; this hook keeps
-    // negative correlation/provenance cases deterministic rather than depending
-    // on a particular noisy LTS realization landing in a narrow correlation band.
-    bool classicLongGeometryEligibleForTesting(
-        float correlation, bool burst_latched,
-        uint64_t prior_group_start_abs = 0,
-        uint64_t anchor_abs = 0,
-        uint64_t candidate_abs = 1);
-    uint64_t commandedGeometryAirGateSpanAtArmForTesting() const {
-        return commanded_geometry_air_gate_span_at_arm_;
-    }
     DecoderState stateForTesting() const { return state_; }
     int pendingTotalCodewordsForTesting() const { return pending_total_cw_; }
     size_t waveformFrameSamplesForTesting(int cw_count) const {
@@ -1034,14 +953,11 @@ private:
     MultiCarrierDPSKConfig pending_mc_dpsk_config_;
     bool pending_mc_dpsk_config_set_ = false;
 
-    // End the descriptor-owned LDPC geometry as one invariant-preserving
-    // operation.  The descriptor latch is the decoder-side source of truth,
-    // while OFDMChirpWaveform and FrameDecoder own live sample/LLR geometry;
-    // clearing only one leaves the next Z=27 control/BURST_HEADER sized or
-    // deinterleaved against Z=81. The explicit test-only lifting override
-    // remains authoritative. This synchronous form is DECODE-THREAD-ONLY.
+    // End the active burst descriptor: clear the descriptor latch and the
+    // descriptor-owned group-size lock, and rebuild the frame decoder's channel
+    // interleaver for the current profile. This synchronous form is DECODE-THREAD-ONLY.
     void clearActiveBurstDescriptorGeometry();
-    void rebuildFrameDecoderInterleaverForLiftingZ(int lifting_z);
+    void rebuildFrameDecoderInterleaver();
 
     // feedAudio(), reset(), and setMode() may run while the decode thread is
     // inside a waveform method. They clear the logical descriptor latch under
@@ -1226,9 +1142,7 @@ private:
     // INV-OFDM-FRAME-001: a decoded compact member's place in its physical turn. In a group armed
     // without its descriptor it proves N (and the geometry it decoded with); see the .cpp.
     void noteBurstMemberPosition(int accumulated_index, const DecodeResult& result);
-    // Every synthetic physical-frame erasure must use the descriptor-owned lifting Z.
-    // The legacy BurstInterleaver default is Z27/81 bytes per CW; relying on it inside
-    // a cw4/Z81 group creates 2592 LLRs where deinterleave requires 7776.
+    // A zero-LLR erasure the width of one physical frame of the active group.
     std::vector<float> makeActiveBurstErasure() const;
     // LATE-JOIN (docs/DESC_ARMED_ACCUMULATION_DESIGN_2026_07_05.md):
     // arm accumulation from a mid-group member sync when the group HEAD died (the
@@ -1470,7 +1384,7 @@ private:
     bool fixed_frame_header_discovery_ = false;
 
     // Burst descriptor / z-state (§14.17) now lives in sync_controller_ (refactor
-    // §7.6): have_burst_descriptor_ / last_burst_descriptor_ / activeBurstLiftingZ().
+    // §7.6): have_burst_descriptor_ / last_burst_descriptor_.
     // §14.27: group_seq of the in-flight burst (from the descriptor frame header seq).
     // Burst-transport RX group-as-unit delivery is UNCONDITIONAL — burst is THE
     // OFDM-wideband file path (2026-06-02; ULTRA_BURST_TRANSPORT gate removed). The
@@ -1653,7 +1567,6 @@ private:
     enum class BurstArmProvenance : uint8_t {
         NONE,
         DESCRIPTOR,
-        COMMANDED_GEOMETRY,
         UNPROVEN_MARKER,
         DESCRIPTOR_LATE_JOIN,
     };
@@ -1666,7 +1579,7 @@ private:
     // off to measure what the rescue recovers.
     bool descriptor_known_bits_enabled_ = true;
     BurstArmProvenance burst_arm_provenance_ = BurstArmProvenance::NONE;
-    // A descriptorless group (UNPROVEN_MARKER / COMMANDED_GEOMETRY) proven by a decoded compact
+    // A descriptorless group (UNPROVEN_MARKER) proven by a decoded compact
     // member's position (noteBurstMemberPosition): its N is burst_position_count_. Reset at every
     // arm.
     bool burst_position_proven_ = false;
@@ -1675,8 +1588,7 @@ private:
     size_t burst_substantive_members_ = 0;
     uint64_t burst_unproven_start_abs_ = 0;
     // A sign-only negated-LTS decision can classify a standalone repair/noise as a
-    // group head. Likewise, commanded geometry can restore mod/rate/cw/Z but cannot
-    // restore physical N. Process-valid soft grids at a guessed stride are not
+    // group head. Process-valid soft grids at a guessed stride are not
     // transmitter-owned geometry; only a decoded descriptor or CRC-valid physical
     // tail may authorize a group outcome/reverse transmission.
     bool abandonUnprovenGeometryGroup(const char* reason);
@@ -1684,109 +1596,13 @@ private:
     int burst_logical_index_ = -1;
 
     // ========================================================================
-    // BUG-BURST-STALE-GEOMETRY (2026-07-28) — commanded-geometry fallback
-    // ========================================================================
-    // See setCommandedRungIndex for the threading contract.
-    std::atomic<uint8_t> commanded_rung_idx_{protocol::kRungIdxNone};
-    // ADOPTION EVIDENCE (2026-07-28 adversarial-review fix). "We commanded X" is NOT
-    // "the sender is at X": Connection::maybeObeyAuthorityCommand has FIVE paths that
-    // decline a standing command (ULTRA_LOCK_RATE / !rateAdaptationActive; a legacy
-    // mode change already in flight; a rung the sender's ladder disabled, which is
-    // snapped to a DIFFERENT index; an UP command deferred to a clean send boundary
-    // while its TX window drains; and tryDescriptorModeSwitch falling back to the
-    // MODE_CHANGE round trip). Set TRUE when a decoded descriptor announces a rung
-    // that is NOT our standing command — direct wire evidence the sender has not
-    // taken it — and cleared when the command changes or the sender adopts it.
-    std::atomic<bool> commanded_rung_declined_{false};
 
     // Connection lifecycle phase that cannot be represented by connected_: while
     // true, robust OFDM control decode stays enabled but DATA/fixed-CW fallback is
     // forbidden.  See setControlOnlyReceive().
     std::atomic<bool> control_only_receive_{false};
 
-    // Learned rung -> frame geometry. cw/frame is NOT rate-derivable: it depends on
-    // the modulation (connection_policy::recommendCWCount) and is
-    // then walked DOWN against the SENDER's own measured coherence time
-    // (recommendCWCountForChannel). The receiver cannot reproduce that derivation, so
-    // it LEARNS the tuple from descriptors it has already decoded — wire truth.
-    // A rung with no entry is a MISS -> fall back to today's behaviour; never
-    // substitute a neighbour rung's cw.
-    // Descriptor consume and both resolver reads normally run on the decode thread,
-    // but a true connected->disconnected lifecycle transition runs setMode() on the
-    // protocol/GUI thread. Protect the complete table with one mutex so that session
-    // clearing is synchronized with every reader and a cw/Z tuple is copied as one
-    // coherent value. The mutex is intentionally distinct from ring_.buffer_mutex_:
-    // decode/search releases the ring lock before calling these resolvers. The
-    // session epoch rejects a descriptor decode that began before teardown but
-    // reaches the table only after the protocol thread cleared it.
-    struct LearnedRungGeometry {
-        uint8_t cw_per_frame = 0;
-        uint8_t lifting_z = 27;
-    };
-    mutable std::mutex learned_rung_geometry_mutex_;
-    std::array<LearnedRungGeometry, protocol::kRungIdxCount> learned_rung_geometry_{};
-    uint64_t learned_rung_geometry_session_epoch_ = 0;
-
-    // Non-zero only when an explicitly test-only caller needs to exercise the
-    // long-LDPC frame path without first sending a production BURST_HEADER.
-    // Single-threaded test contract; deliberately not an environment variable.
-    int testing_lifting_z_override_ = 0;
-
-    // Sample-clock stamp of the last GROUP START — NOT the last DESCRIPTOR. A run of
-    // missed descriptors would inflate a descriptor stamp past the RTO gap
-    // and mis-classify a steady-state group as a post-RTO resend, silently disarming
-    // the fix in exactly the repeat case this bug produces.
-    uint64_t last_group_start_abs_ = 0;
-
-    // Resolved per-frame geometry after a descriptor was missed.
-    struct CommandedGeometry {
-        bool armed = false;
-        Modulation mod = Modulation::QPSK;
-        CodeRate rate = CodeRate::R1_4;
-        int cw = 0;
-        int lifting_z = 27;
-        size_t frame_samples = 0;
-    };
-    // Non-const: it takes the ring lock for the cadence reference. It mutates no
-    // decoder state (the arm itself happens at the call site).
-    CommandedGeometry resolveCommandedGeometry(bool is_ofdm, bool burst_latched);
-    CommandedGeometry resolveClassicLongGeometry(bool is_ofdm,
-                                                 bool burst_latched,
-                                                 uint64_t frame_sync_abs);
-    void armClassicLongGeometry(const CommandedGeometry& geometry);
-    void clearClassicLongGeometry();
-    LearnedRungGeometry learnedRungGeometrySnapshot(uint8_t idx) const;
-    uint64_t learnedRungGeometrySessionEpochSnapshot() const;
-    void clearLearnedRungGeometryAtSessionBoundary();
-    bool learnRungGeometry(
-        Modulation mod, CodeRate rate, int cw, int lifting_z,
-        std::optional<uint64_t> expected_session_epoch = std::nullopt);
-    void noteDescriptorRungObserved(Modulation mod, CodeRate rate);
-    // Absolute sample index of the current sync position (brief ring-lock read).
-    uint64_t absoluteForSyncPosition();
-
-    // ONE RESOLVE PER FRAME. checkIfReadyToDecode sizes the readiness gate and
-    // decodeCurrentFrame sizes the slice, and they run in DIFFERENT processBuffer
-    // iterations — commanded_rung_idx_ (ACK-emit thread) or the latched profile
-    // (deferred applies at the top of processBuffer) can move between them. If the
-    // two disagree the frame is truncated (requirement grew) or over-long
-    // (requirement shrank, which the truncation guard CANNOT see). So the readiness
-    // resolve is SNAPSHOT here and re-used by the decode, keyed on sync_position_+1
-    // (0 = none); a key miss falls back to a fresh resolve.
-    CommandedGeometry cg_snapshot_;
-    size_t cg_snapshot_sync_pos_ = 0;
-
     uint32_t truncated_burst_holds_ = 0;    // guard (A) fired (episodes, not retries)
-    uint32_t commanded_geometry_arms_ = 0;  // guard (B) armed
-    // Narrow BI0 recovery for a descriptor + marked-head loss after an accepted
-    // full anchor. This is deliberately not represented as a descriptor: cw/Z are
-    // wire-learned, but physical N is unknown and must never be fabricated.
-    bool classic_long_geometry_recovery_active_ = false;
-    size_t classic_long_geometry_sync_pos_ = 0;  // sync_position_ + 1; 0 = none
-    uint32_t classic_long_geometry_arms_ = 0;
-    // Conservative unknown-N physical span was published in the same arm
-    // transaction, before control returns to the event loop.
-    uint64_t commanded_geometry_air_gate_span_at_arm_ = 0;
     // sync_position_ + 1 of the current hold episode (0 = none), so a multi-retry
     // deferral counts and logs ONCE.
     size_t truncation_hold_sync_pos_ = 0;

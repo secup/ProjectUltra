@@ -180,15 +180,6 @@ void OFDMChirpWaveform::initComponents() {
     modulator_ = std::make_unique<OFDMModulator>(config_);
     demodulator_ = std::make_unique<OFDMDemodulator>(config_);
     demodulator_->setRXCarrierErasureEnabled(rx_carrier_erasure_enabled_);
-    // LATENT-BUG FIX (found while tracing BUG-BURST-STALE-GEOMETRY, 2026-07-28):
-    // configure() rebuilds the demodulator but ldpc_lifting_z_ SURVIVES on the
-    // waveform. Without re-asserting it here the fresh demodulator silently reverts
-    // its codeword gate to 648 bits while getMinSamplesForCWCount still sizes frames
-    // for n=1944 — the burst deinterleaver then gets 2x648 where it expects 2x1944
-    // and throws, dropping the group. Inert at the default z=27 (opt-in ULTRA_LDPC_Z),
-    // but the commanded-geometry path sets z at a group marker and configures one
-    // processBuffer later, which sits exactly on this.
-    demodulator_->setActiveLDPCBlockSize(ldpc_lifting_z_ == 81 ? 1944 : 648);
     chirp_sync_ = std::make_unique<sync::ChirpSync>(getChirpConfig());
     invalidateDataSyncTemplate();
 }
@@ -1422,13 +1413,7 @@ bool OFDMChirpWaveform::process(SampleSpan samples) {
 
     if (ready) {
         // Retrieve ALL soft bits from demodulator. getSoftBits() returns one
-        // codeword-sized chunk per call — 648 bits at Z=27, 1944 at Z=81.
-        // 2026-05-28: was hardcoded `chunk.size() != LDPC_CODEWORD_BITS` (==648)
-        // → ANY chunk produced at Z=81 (1944 bits) failed the check and the
-        // loop bailed without collecting anything, surfacing as
-        // "getSoftBits() returned empty" upstream and stalling burst data
-        // frame processing. Compare against the demod's runtime block size
-        // instead so both Z=27 and Z=81 paths work.
+        // codeword-sized chunk (the demod's block size) per call.
         const size_t codeword_bits =
             demodulator_ ? demodulator_->getActiveLDPCBlockSize()
                          : LDPC_CODEWORD_BITS;
@@ -1747,16 +1732,11 @@ int OFDMChirpWaveform::getMinSamplesForCWCount(int num_cw) const {
     // cannot apply mod/rate inline — see §14.36 SIGSEGV). Delegating here (rather
     // than copying the arithmetic) makes the live-object path and the pure query
     // provably ONE implementation; they cannot drift.
-    //
-    // 2026-05-28 Phase 3: active codeword length is the lifted N for the current
-    // burst. ldpc_lifting_z_ is set per-burst (default 27 -> n=648, 81 -> n=1944).
-    // At z=81 the frame airtime is ~3x the legacy z=27 frame for the same num_cw —
-    // callers that care about wall-clock should pair num_cw and lifting_z carefully
-    // (typically cw=1 at z=81).
+    // Every data codeword is short LDPC (Z=27, n=648).
     return ofdm_link_adaptation::minSamplesForCWCountExplicit(
         num_cw,
         config_.modulation,
-        ldpc_lifting_z_,
+        /*lifting_z=*/27,
         static_cast<int>(config_.num_carriers),
         config_.use_pilots,
         static_cast<int>(config_.pilot_spacing),

@@ -399,16 +399,6 @@ bool StreamingDecoder::processWaveformForCodewords(SampleSpan samples,
     return waveform_->process(samples);
 }
 
-// ============================================================================
-// BUG-BURST-STALE-GEOMETRY (2026-07-28) — commanded-geometry resolver
-// ============================================================================
-
-uint64_t StreamingDecoder::absoluteForSyncPosition() {
-    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-    return static_cast<uint64_t>(
-        sync_controller_.ring_.ringPosToAbsoluteLocked(sync_position_));
-}
-
 bool StreamingDecoder::mcBurstAudioStalled(size_t samples_needed) {
     const auto now = std::chrono::steady_clock::now();
     const size_t fed = sync_controller_.ring_.total_fed_;
@@ -428,403 +418,8 @@ bool StreamingDecoder::mcBurstAudioStalled(size_t samples_needed) {
     return elapsed_ms > needed_ms + 1000;
 }
 
-void StreamingDecoder::seedRungGeometryForTesting(Modulation mod, CodeRate rate,
-                                                 int cw, int lifting_z) {
-    learnRungGeometry(mod, rate, cw, lifting_z);
-}
-
-std::array<int, 2> StreamingDecoder::learnedRungGeometryForTesting(
-        Modulation mod, CodeRate rate) const {
-    const uint8_t idx = protocol::coherentRungIndexFor(mod, rate);
-    const LearnedRungGeometry learned = learnedRungGeometrySnapshot(idx);
-    return {static_cast<int>(learned.cw_per_frame),
-            static_cast<int>(learned.lifting_z)};
-}
-
-uint64_t StreamingDecoder::learnedRungGeometrySessionEpochForTesting() const {
-    return learnedRungGeometrySessionEpochSnapshot();
-}
-
-bool StreamingDecoder::seedRungGeometryForSessionForTesting(
-        Modulation mod, CodeRate rate, int cw, int lifting_z,
-        uint64_t session_epoch) {
-    return learnRungGeometry(mod, rate, cw, lifting_z, session_epoch);
-}
-
-void StreamingDecoder::setLDPCLiftingZForTesting(int lifting_z) {
-    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-    testing_lifting_z_override_ = (lifting_z == 81) ? 81 : 27;
-
-    // The waveform owns the stream processor's "one complete LDPC block" gate
-    // and its frame-airtime geometry. Merely making decodeFixedFrame() Z-aware
-    // would still return after 648 LLRs and size the receive window too short.
-    if (waveform_) {
-        waveform_->setActiveLDPCLiftingZ(
-            static_cast<uint8_t>(testing_lifting_z_override_));
-    }
-
-    // Keep the legacy per-CW helper consistent as well. The fixed-frame path
-    // builds its own Z-aware interleaver, but a test hook should not leave a
-    // contradictory block size behind for diagnostic/probe paths.
-    const int carriers = protocol::isOFDMMode(mode_)
-        ? ofdm_data_carriers_
-        : mc_dpsk_carriers_;
-    const size_t bps = static_cast<size_t>(carriers) *
-                       getBitsPerSymbol(current_modulation_);
-    const size_t codeword_bits =
-        testing_lifting_z_override_ == 81 ? size_t{1944}
-                                          : v2::LDPC_CODEWORD_BITS;
-    frame_decoder_.interleaver_ =
-        std::make_unique<ChannelInterleaver>(bps, codeword_bits);
-}
-
-bool StreamingDecoder::learnRungGeometry(
-        Modulation mod, CodeRate rate, int cw, int lifting_z,
-        std::optional<uint64_t> expected_session_epoch) {
-    const uint8_t idx = protocol::coherentRungIndexFor(mod, rate);
-    if (idx == protocol::kRungIdxNone || idx >= protocol::kRungIdxCount) return false;
-    if (cw < 1) return false;
-    const LearnedRungGeometry learned{
-        static_cast<uint8_t>(v2::sanitizeFixedFrameCodewords(cw)),
-        static_cast<uint8_t>((lifting_z == 81) ? 81 : 27)};
-    std::lock_guard<std::mutex> lock(learned_rung_geometry_mutex_);
-    if (expected_session_epoch.has_value() &&
-        *expected_session_epoch != learned_rung_geometry_session_epoch_) {
-        return false;
-    }
-    learned_rung_geometry_[idx] = learned;
-    return true;
-}
-
-StreamingDecoder::LearnedRungGeometry
-StreamingDecoder::learnedRungGeometrySnapshot(uint8_t idx) const {
-    if (idx == protocol::kRungIdxNone || idx >= protocol::kRungIdxCount) {
-        return LearnedRungGeometry{};
-    }
-    std::lock_guard<std::mutex> lock(learned_rung_geometry_mutex_);
-    return learned_rung_geometry_[idx];
-}
-
-uint64_t StreamingDecoder::learnedRungGeometrySessionEpochSnapshot() const {
-    std::lock_guard<std::mutex> lock(learned_rung_geometry_mutex_);
-    return learned_rung_geometry_session_epoch_;
-}
-
-void StreamingDecoder::clearLearnedRungGeometryAtSessionBoundary() {
-    std::lock_guard<std::mutex> lock(learned_rung_geometry_mutex_);
-    ++learned_rung_geometry_session_epoch_;
-    learned_rung_geometry_.fill(LearnedRungGeometry{});
-}
-
-// ADOPTION EVIDENCE (2026-07-28). A decoded descriptor is the sender telling us, on
-// the wire, which rung it is ACTUALLY transmitting. Compare it against our standing
-// command: equal ⇒ adopted; different ⇒ the sender has NOT taken the command (it is
-// deferring an UP to a clean boundary, has a legacy exchange in flight, snapped the
-// index to its own enabled ladder, or has rate adaptation pinned). Without this the
-// resolver treats "we asked" as "it happened" and destroys groups that decode fine
-// today — the single most damaging thing this feature could do.
-void StreamingDecoder::noteDescriptorRungObserved(Modulation mod, CodeRate rate) {
-    const uint8_t cmd = commanded_rung_idx_.load(std::memory_order_relaxed);
-    if (cmd == protocol::kRungIdxNone) return;
-    const uint8_t seen = protocol::coherentRungIndexFor(mod, rate);
-    commanded_rung_declined_.store(seen != cmd, std::memory_order_relaxed);
-}
-
-// The group's BURST_HEADER descriptor was NOT decoded (missed full dual-chirp
-// anchor -> connected DATA-sync fallback). Today the decoder arms accumulation
-// from the LATCHED fixed_frame_codewords_/mod/rate, which after a rung switch is
-// the PREVIOUS rung: wrong constellation on every frame (0/N CWs) AND a wrong
-// stride, so the group's air-end is short and the half-duplex ack interlock opens
-// INTO the sender's own key-down.
-//
-// The receiver is the rate AUTHORITY: it commanded the sender's next rung in its
-// own last tone-burst ack, so it already knows the geometry. But "we commanded X"
-// is NOT "the sender is at X" — a wrong arm destroys a group that decodes fine
-// today (the bug report's own xfer_3 burst#26 is exactly that case). THREE
-// independent conditions must hold, each derived from the sender's actual code
-// rather than tuned:
-//   1. DID IT HEAR US?  The command rides in the tone-burst ack; a lost ack costs
-//      the sender its full ARQ RTO, so a resend cannot arrive inside the
-//      steady-state cadence  ->  the arrival-cadence guard.
-//   2. WOULD IT OBEY?    Connection::maybeObeyAuthorityCommand DEFERS a faster
-//      (UP) command while its TX window drains and re-checks on every re-carried
-//      ACK copy, but obeys a DEMOTE immediately ("a failing window never drains").
-//      So only a non-climb is promptly adopted; the one armed case (same rung,
-//      Z81 recovery) is never a climb by construction.
-//   3. HAS IT OBEYED?    Every decoded descriptor announces the rung actually being
-//      transmitted; one that disagrees with our standing command is direct wire
-//      evidence of non-adoption  ->  the declined gate (noteDescriptorRungObserved).
-StreamingDecoder::CommandedGeometry
-StreamingDecoder::resolveCommandedGeometry(bool is_ofdm, bool burst_latched) {
-    CommandedGeometry cg;
-    if (!waveform_ || !is_ofdm || !connected_ || !burst_latched) return cg;
-    if (mode_ != protocol::WaveformMode::OFDM_CHIRP) return cg;  // wideband scope
-    if (!(use_burst_interleave_ || burst_transport_rx_)) return cg;  // burst regime
-    // A descriptor for THIS group WAS consumed -> nothing to reconstruct.
-    if (pending_total_cw_ > 0) return cg;
-    if (sync_controller_.have_burst_descriptor_) return cg;
-
-    const uint8_t idx = commanded_rung_idx_.load(std::memory_order_relaxed);
-    if (idx == protocol::kRungIdxNone || idx >= protocol::kRungIdxCount) return cg;
-    // GATE 3 — the sender has told us on the wire that it is NOT on this rung.
-    if (commanded_rung_declined_.load(std::memory_order_relaxed)) return cg;
-    const LearnedRungGeometry learned = learnedRungGeometrySnapshot(idx);
-    if (learned.cw_per_frame < 1) return cg;  // table miss -> today's behaviour
-
-    const auto pick = protocol::coherentRungFromIndex(idx);
-    const int active_lifting_z = activeBurstLiftingZ();
-    // LIVE Z81 RECOVERY: the only case this resolver arms (a broader commanded-rung
-    // variant, which also switched mod/rate/cw, was an experiment that never engaged
-    // on the rig and was removed). The receiver has already decoded a descriptor for one
-    // of the two exact transfer-scoped long profiles and therefore learned Z81 from
-    // the wire; its standing authority command names that same rung, and only the
-    // current descriptor is missing. In that state Z27 is not an alternate policy
-    // choice — it is stale geometry that collects cw*648 LLRs from a cw*1944-LLR
-    // member and mis-strides the group.
-    //
-    // This path MUST fail closed for BI1. A missed descriptor also loses physical N,
-    // and N is not rung-derivable. BI0 can prove the exact tail by decoding each
-    // member's CRC-protected PHYSICAL_BURST_END flag before finalization. BI1 cannot
-    // decode that flag until after group deinterleaving, which itself requires N.
-    // Reusing burst_group_size_ there fabricated stale N=8 for a live N=7 burst,
-    // declared air-end 2.38 s early, and caused the ACK to be dropped into inbound
-    // audio. BI1 recovery therefore needs an outer, independently decodable N/tail
-    // signal before this path can safely include it.
-    // All resolver gates above (connected wide burst, descriptor absent, authority,
-    // learned entry, not-declined) and the cadence gate below still apply.
-    const bool exact_long_file_profile =
-        (pick.mod == Modulation::QAM8 && pick.rate == CodeRate::R2_3 &&
-         learned.cw_per_frame == 4) ||
-        (pick.mod == Modulation::QPSK && pick.rate == CodeRate::R3_4 &&
-         learned.cw_per_frame == 3);
-    const bool same_rung_learned_z81_recovery =
-        !use_burst_interleave_ &&
-        exact_long_file_profile && learned.lifting_z == 81 &&
-        active_lifting_z == 27 &&
-        pick.mod == current_modulation_ && pick.rate == code_rate_ &&
-        static_cast<int>(learned.cw_per_frame) == fixed_frame_codewords_;
-    // Steady state never reaches here: the recovery case has the same mod/rate/cw as
-    // the latched geometry (so the commanded rung is never faster) and differs only in
-    // lifting Z (learned 81, active 27).
-    if (!same_rung_learned_z81_recovery) {
-        return cg;
-    }
-
-    // CADENCE GUARD. The command rides in the tone-burst ack. If that ack was LOST
-    // the sender never switched and is resending the OLD geometry — applying the
-    // commanded rung there would mirror the very bug we are fixing. A lost ack costs
-    // the sender its full ARQ RTO, so the resend cannot arrive inside the
-    // steady-state cadence. Measured 2026-07-28: steady-state 7.00-13.33 s (n=24)
-    // vs post-RTO 19.43/20.01 s (n=2) — disjoint populations, threshold between.
-    //   no reference (first group of a session, or just after a reset) -> allow: we
-    //   cannot be resending a command we never sent (commanded_rung_idx_ is still
-    //   kRungIdxNone then). reset() CLEARS last_group_start_abs_ precisely so that
-    //   branch is taken deliberately — reset() also rewinds total_fed_ to 0, and a
-    //   stale-high stamp would otherwise make `now_abs > last` false for minutes of
-    //   audio, silently disabling this discriminator (2026-07-28 review fix). The
-    //   strict '>' additionally prevents the unsigned underflow that would fake a
-    //   giant gap.
-    const uint64_t now_abs = absoluteForSyncPosition();
-    if (last_group_start_abs_ != 0 && now_abs > last_group_start_abs_ &&
-        (now_abs - last_group_start_abs_) >
-            decode_policy::kBurstCadenceRtoGapSamples) {
-        return cg;  // post-RTO: keep the latched geometry (today's behaviour)
-    }
-
-    cg.armed = true;
-    cg.mod = pick.mod;
-    cg.rate = pick.rate;
-    cg.cw = static_cast<int>(learned.cw_per_frame);
-    cg.lifting_z = static_cast<int>(learned.lifting_z);
-    cg.frame_samples = static_cast<size_t>(ofdm_link_adaptation::minSamplesForCWCount(
-        cg.cw, cg.mod, cg.rate, cg.lifting_z, ofdm_carriers_,
-        std::max(1, waveform_->getSamplesPerSymbol())));
-    if (cg.frame_samples == 0) {
-        cg.armed = false;
-    }
-    return cg;
-}
-
-// A descriptor and its marked DATA head can both disappear in one fade while a
-// later BI0 member's ordinary light-LTS remains perfectly usable. The control
-// hypothesis must run first (all connected controls are short Z27 QPSK R1/4),
-// but after that hypothesis fails we may recover the exact long DATA geometry
-// already learned from an earlier descriptor for the same commanded rung.
-//
-// This resolver intentionally returns only per-frame geometry. It does not and
-// cannot recover physical N, group sequence, or interleave provenance; callers
-// therefore decode through the classic per-frame path and require the frame's
-// CRC-protected PHYSICAL_BURST_END flag to prove the physical turn boundary.
-StreamingDecoder::CommandedGeometry
-StreamingDecoder::resolveClassicLongGeometry(bool is_ofdm,
-                                             bool burst_latched,
-                                             uint64_t frame_sync_abs) {
-    CommandedGeometry cg;
-    if (!waveform_ || !is_ofdm || !connected_ || burst_latched) return cg;
-    if (mode_ != protocol::WaveformMode::OFDM_CHIRP) return cg;
-    if (!burst_transport_rx_ || use_burst_interleave_) return cg;
-    if (control_only_receive_.load(std::memory_order_acquire)) return cg;
-    if (testing_lifting_z_override_ != 0) return cg;
-    if (!anchored_burst_backstop_armed_ ||
-        !sync_from_full_anchor_fallback_) {
-        return cg;
-    }
-    if (!std::isfinite(sync_correlation_) ||
-        sync_correlation_ < frame_policy::kMinSyncRecoveryCorrelation) {
-        return cg;
-    }
-    if (pending_total_cw_ > 0 || sync_controller_.have_burst_descriptor_) {
-        return cg;
-    }
-
-    // Tie the candidate to the accepted anchor's PHYSICAL sample interval. The
-    // backstop timestamp is a decoder-feed watermark (total_fed_ at detection),
-    // which may already lie beyond this candidate under backlog and therefore is
-    // not an ordering key. The provisional gate retains the exact anchor training
-    // position and its conservative physical-turn end.
-    if (!burst_air_end_provisional_.load(std::memory_order_relaxed) ||
-        !provisional_burst_anchor_full_chirp_.load(std::memory_order_relaxed)) {
-        return cg;
-    }
-    const uint64_t anchor_abs =
-        provisional_burst_anchor_abs_.load(std::memory_order_relaxed);
-    const uint64_t physical_end_abs =
-        burst_air_end_abs_.load(std::memory_order_relaxed);
-    if (frame_sync_abs < anchor_abs || physical_end_abs <= anchor_abs ||
-        frame_sync_abs > physical_end_abs) {
-        return cg;
-    }
-
-    const uint8_t idx = commanded_rung_idx_.load(std::memory_order_relaxed);
-    if (idx == protocol::kRungIdxNone || idx >= protocol::kRungIdxCount) {
-        return cg;
-    }
-    if (commanded_rung_declined_.load(std::memory_order_relaxed)) return cg;
-    const LearnedRungGeometry learned = learnedRungGeometrySnapshot(idx);
-    const auto pick = protocol::coherentRungFromIndex(idx);
-    const bool exact_long_file_profile =
-        (pick.mod == Modulation::QAM8 && pick.rate == CodeRate::R2_3 &&
-         learned.cw_per_frame == 4) ||
-        (pick.mod == Modulation::QPSK && pick.rate == CodeRate::R3_4 &&
-         learned.cw_per_frame == 3);
-    if (!exact_long_file_profile || learned.lifting_z != 81) return cg;
-    if (activeBurstLiftingZ() != 27) return cg;
-    if (pick.mod != current_modulation_ || pick.rate != code_rate_ ||
-        static_cast<int>(learned.cw_per_frame) != fixed_frame_codewords_) {
-        return cg;
-    }
-
-    // Reuse the command-adoption cadence discriminator at the accepted ANCHOR,
-    // not this later member. A healthy long burst can put its tail >15 s after
-    // the previous group's head (the live recovery candidate was +15.55 s), even
-    // though the new turn's accepted anchor arrived at steady cadence (+10.73 s).
-    // A post-RTO ANCHOR may still be old Z27 after a lost authority ACK; applying
-    // learned Z81 there would turn a recoverable resend into a deterministic bad
-    // slice.
-    if (last_group_start_abs_ != 0 && anchor_abs > last_group_start_abs_ &&
-        (anchor_abs - last_group_start_abs_) >
-            decode_policy::kBurstCadenceRtoGapSamples) {
-        return cg;
-    }
-
-    cg.armed = true;
-    cg.mod = pick.mod;
-    cg.rate = pick.rate;
-    cg.cw = static_cast<int>(learned.cw_per_frame);
-    cg.lifting_z = 81;
-    cg.frame_samples = static_cast<size_t>(
-        ofdm_link_adaptation::minSamplesForCWCount(
-            cg.cw, cg.mod, cg.rate, cg.lifting_z, ofdm_carriers_,
-            std::max(1, waveform_->getSamplesPerSymbol())));
-    if (cg.frame_samples == 0) cg.armed = false;
-    return cg;
-}
-
-void StreamingDecoder::armClassicLongGeometry(
-        const CommandedGeometry& geometry) {
-    if (!geometry.armed || geometry.lifting_z != 81 || !waveform_) return;
-    classic_long_geometry_recovery_active_ = true;
-    classic_long_geometry_sync_pos_ = sync_position_ + 1;
-    pending_total_cw_ = geometry.cw;
-    // This accepted full-anchor epoch is the current physical group attempt.
-    // Advance the cadence reference even though its descriptor/marked head were
-    // lost; otherwise a second consecutive loss is measured from the last fully
-    // framed group and is falsely classified as post-RTO.
-    last_group_start_abs_ =
-        provisional_burst_anchor_abs_.load(std::memory_order_relaxed);
-    waveform_->setActiveLDPCLiftingZ(81);
-    rebuildFrameDecoderInterleaverForLiftingZ(81);
-    ++classic_long_geometry_arms_;
-    LOG_MODEM(WARN,
-              "[%s] [CLASSIC-LONG-Z] descriptor/head missed — retrying accepted "
-              "BI0 DATA fallback as %s %s cw=%d z=81 (%zu samples); physical N "
-              "remains unknown and only a CRC tail may close the turn. arm #%u",
-              log_prefix_.c_str(), modulationToString(geometry.mod),
-              codeRateToString(geometry.rate), geometry.cw,
-              geometry.frame_samples, classic_long_geometry_arms_);
-}
-
-void StreamingDecoder::clearClassicLongGeometry() {
-    if (!classic_long_geometry_recovery_active_) return;
-    classic_long_geometry_recovery_active_ = false;
-    classic_long_geometry_sync_pos_ = 0;
-    const int target_z = testing_lifting_z_override_ != 0
-        ? testing_lifting_z_override_
-        : sync_controller_.activeBurstLiftingZ();
-    if (waveform_) {
-        waveform_->setActiveLDPCLiftingZ(static_cast<uint8_t>(target_z));
-    }
-    rebuildFrameDecoderInterleaverForLiftingZ(target_z);
-}
-
-bool StreamingDecoder::classicLongGeometryEligibleForTesting(
-        float correlation, bool burst_latched,
-        uint64_t prior_group_start_abs,
-        uint64_t anchor_abs,
-        uint64_t candidate_abs) {
-    const bool saved_backstop = anchored_burst_backstop_armed_;
-    const size_t saved_arm_abs = anchored_burst_backstop_arm_abs_;
-    const bool saved_fallback = sync_from_full_anchor_fallback_;
-    const float saved_correlation = sync_correlation_;
-    const bool saved_provisional =
-        burst_air_end_provisional_.load(std::memory_order_relaxed);
-    const uint64_t saved_anchor =
-        provisional_burst_anchor_abs_.load(std::memory_order_relaxed);
-    const bool saved_full_chirp =
-        provisional_burst_anchor_full_chirp_.load(std::memory_order_relaxed);
-    const uint64_t saved_air_end =
-        burst_air_end_abs_.load(std::memory_order_relaxed);
-    const uint64_t saved_group_start = last_group_start_abs_;
-    anchored_burst_backstop_armed_ = true;
-    anchored_burst_backstop_arm_abs_ = 0;
-    sync_from_full_anchor_fallback_ = true;
-    sync_correlation_ = correlation;
-    burst_air_end_provisional_.store(true, std::memory_order_relaxed);
-    provisional_burst_anchor_abs_.store(anchor_abs, std::memory_order_relaxed);
-    provisional_burst_anchor_full_chirp_.store(true,
-                                               std::memory_order_relaxed);
-    burst_air_end_abs_.store(candidate_abs + 1, std::memory_order_relaxed);
-    last_group_start_abs_ = prior_group_start_abs;
-    const bool eligible = resolveClassicLongGeometry(
-        protocol::isOFDMMode(mode_), burst_latched, candidate_abs).armed;
-    anchored_burst_backstop_armed_ = saved_backstop;
-    anchored_burst_backstop_arm_abs_ = saved_arm_abs;
-    sync_from_full_anchor_fallback_ = saved_fallback;
-    sync_correlation_ = saved_correlation;
-    burst_air_end_provisional_.store(saved_provisional,
-                                     std::memory_order_relaxed);
-    provisional_burst_anchor_abs_.store(saved_anchor,
-                                        std::memory_order_relaxed);
-    provisional_burst_anchor_full_chirp_.store(saved_full_chirp,
-                                               std::memory_order_relaxed);
-    burst_air_end_abs_.store(saved_air_end, std::memory_order_relaxed);
-    last_group_start_abs_ = saved_group_start;
-    return eligible;
-}
-
 void StreamingDecoder::decodeCurrentFrame() {
     if (!waveform_) {
-        clearClassicLongGeometry();
         {
             std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
             sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + 4800);
@@ -833,28 +428,6 @@ void StreamingDecoder::decodeCurrentFrame() {
         return;
     }
 
-    // A classic-long arm spans two decode iterations: the first performs the
-    // hardened control-sized hypothesis and arms the exact long wait; the second
-    // owns the full Z81 slice. Keep the temporary geometry only while that same
-    // candidate explicitly returns to SYNC_FOUND awaiting more samples. Every
-    // terminal success/failure/search/reset path restores ordinary Z27 after all
-    // decode and consumed-stride calculations have finished.
-    const bool classic_long_on_entry =
-        classic_long_geometry_recovery_active_ &&
-        classic_long_geometry_sync_pos_ == sync_position_ + 1;
-    auto classic_long_cleanup = [this, classic_long_on_entry](void*) {
-        if (!classic_long_on_entry) return;
-        const bool same_candidate_still_waiting =
-            classic_long_geometry_recovery_active_ &&
-            classic_long_geometry_sync_pos_ == sync_position_ + 1 &&
-            state_ == DecoderState::SYNC_FOUND && pending_total_cw_ > 0;
-        if (!same_candidate_still_waiting) {
-            clearClassicLongGeometry();
-        }
-    };
-    std::unique_ptr<void, decltype(classic_long_cleanup)>
-        classic_long_scope(classic_long_on_entry ? static_cast<void*>(this) : nullptr,
-                           classic_long_cleanup);
     // A fixed CONNECT awaited at the handshake profile: back to the session constellation once
     // this decode has consumed the candidate (not while it still waits for samples).
     auto handshake_profile_cleanup = [this](void*) {
@@ -868,8 +441,6 @@ void StreamingDecoder::decodeCurrentFrame() {
                                 handshake_profile_cleanup);
 
     const uint32_t gen_at_start = reset_generation_.load(std::memory_order_acquire);
-    const uint64_t geometry_session_epoch_at_start =
-        learnedRungGeometrySessionEpochSnapshot();
     auto resetDuringDecode = [this, gen_at_start]() {
         return reset_generation_.load(std::memory_order_acquire) != gen_at_start;
     };
@@ -911,24 +482,9 @@ void StreamingDecoder::decodeCurrentFrame() {
     const size_t ofdm_control_samples = (is_ofdm && connected_)
         ? getOFDMControlFrameSamplesForCurrentMode()
         : 0;
-    // BUG-BURST-STALE-GEOMETRY E8a: when the group's descriptor was MISSED, size the
-    // group-start frame from the rung WE COMMANDED, not the latched one. This tuple
-    // has THREE consumers (this slice length; the readiness mirror in
-    // checkIfReadyToDecode; burst_min_block_ at the marker) — all three must resolve
-    // IDENTICALLY or the group is misaligned even with a correct stride. So re-use the
-    // readiness resolve rather than resolving again: DECODING is only ever entered from
-    // checkIfReadyToDecode (streaming_sync_acquisition.cpp), and the fresh-resolve
-    // fallback below exists purely so a future entry path cannot silently read stale
-    // state.
-    const auto cg = (cg_snapshot_sync_pos_ == sync_position_ + 1)
-        ? cg_snapshot_
-        : resolveCommandedGeometry(is_ofdm, burst_latched);
-    const size_t full_frame_samples = cg.armed
-        ? cg.frame_samples
-        : ((is_ofdm && connected_)
-               ? static_cast<size_t>(
-                     waveform_->getMinSamplesForCWCount(fixed_frame_codewords_))
-               : 0);
+    const size_t full_frame_samples = (is_ofdm && connected_)
+        ? static_cast<size_t>(waveform_->getMinSamplesForCWCount(fixed_frame_codewords_))
+        : 0;
     const size_t control_frame_samples = mcDpskControlPeekSamples();
     auto requirement = decode_policy::selectDecodeSampleRequirement(
         pending_total_cw_,
@@ -993,14 +549,12 @@ void StreamingDecoder::decodeCurrentFrame() {
     // requirement IT computed. `available` only grows (write_pos advances,
     // sync_position_ is fixed), so reaching here with frame_len < requirement
     // means the REQUIREMENT GREW between the readiness check and this decode.
-    // Three ways that happens, all live:
+    // Two ways that happens, both live:
     //   1. applyPendingConnectedOFDMMode/applyPendingDescriptorDataMode run at the
     //      TOP of the processBuffer iteration that calls us — i.e. strictly after
     //      the SYNC_FOUND iteration that gated on the old profile. A rate change
     //      moves pilot spacing -> bits/symbol -> samples.
-    //   2. setFixedFrameCodewords is written from the GUI thread (plain int).
-    //   3. the commanded-rung tuple (B) can change between the two resolves — the
-    //      ack-emit thread writes commanded_rung_idx_.
+    //   2. setFixedFrameCodewords is written from the GUI thread.
     // The damage is silent and structural: burst_next_pos_ and
     // burst_data_start_abs_ are both derived from frame_len, so a short slice
     // shifts the WHOLE group one partial frame early; refreshBurstAirEnd() then
@@ -1641,22 +1195,6 @@ void StreamingDecoder::decodeCurrentFrame() {
                                 }
                                 sync_controller_.last_burst_descriptor_ = bi;
                                 sync_controller_.have_burst_descriptor_ = true;
-                                // BUG-BURST-STALE-GEOMETRY: LEARN this rung's
-                                // (cw/frame, z) from wire truth. cw is not
-                                // rate-derivable and the sender's coherence walk is
-                                // not reproducible here, so the only honest source is
-                                // a descriptor we actually decoded. Used when a LATER
-                                // descriptor for this same rung is missed.
-                                learnRungGeometry(
-                                    bi.modulation, bi.code_rate,
-                                    bi.cw_per_frame, bi.lifting_z,
-                                    geometry_session_epoch_at_start);
-                                // ...and RECORD WHETHER THE SENDER TOOK OUR COMMAND.
-                                // This descriptor is the sender stating the rung it is
-                                // actually transmitting; if it is not the rung we
-                                // commanded, the command was declined and must not be
-                                // used to slice a later missed-descriptor group.
-                                noteDescriptorRungObserved(bi.modulation, bi.code_rate);
                                 // Backstop-NACK window (2026-07-04): HEADNULL
                                 // drops count PER descriptor-declared group.
                                 headnull_resync_drop_count_ = 0;
@@ -1664,13 +1202,6 @@ void StreamingDecoder::decodeCurrentFrame() {
                                 // group's anchor type so noteGroupDelivered arms the right search
                                 // (full-search chirp groups, light-search announced-skip groups).
                                 sync_controller_.setNextGroupLightAnchor(bi.next_light_anchor);
-                                // 2026-05-28 Phase 3: propagate the announced
-                                // lifting_z to the waveform so
-                                // getMinSamplesForCWCount returns the right
-                                // airtime for z=81 (n=1944) data frames.
-                                if (waveform_) {
-                                    waveform_->setActiveLDPCLiftingZ(bi.lifting_z);
-                                }
                                 // The descriptor's header seq carries the sender's
                                 // window anchor (INV-DESC-WINDOW-001): its move epoch
                                 // and tx base, handed to the protocol below. The group
@@ -1686,9 +1217,8 @@ void StreamingDecoder::decodeCurrentFrame() {
                                         : hdr.seq;
                                 ++descriptors_consumed_;
                                 LOG_MODEM(INFO,
-                                    "[%s] Burst descriptor RX: group=%u cw/frame=%u z=%u bi=%d cldpc=%d current_anchor=%s",
+                                    "[%s] Burst descriptor RX: group=%u cw/frame=%u bi=%d cldpc=%d current_anchor=%s",
                                     log_prefix_.c_str(), bi.group_size, bi.cw_per_frame,
-                                    static_cast<unsigned>(bi.lifting_z),
                                     bi.burst_interleave ? 1 : 0, bi.carrier_ldpc ? 1 : 0,
                                     bi.current_group_full_anchor ? "FULL" : "LIGHT");
                             }
@@ -1959,8 +1489,6 @@ void StreamingDecoder::decodeCurrentFrame() {
             }
         }
 
-        const bool control_probe_saw_burst_marker =
-            waveform_->wasBurstInterleaved();
         if (switched_profile) {
             waveform_->configure(saved_mod, saved_rate);
         }
@@ -1979,22 +1507,6 @@ void StreamingDecoder::decodeCurrentFrame() {
             pending_total_cw_ = 0;
             advancePastFalseOFDMLock();
             state_ = DecoderState::SEARCHING;
-            return;
-        }
-
-        // The descriptor and marked head can be lost in the accepted full-anchor
-        // fade while a later unmarked BI0 member survives. Only after the robust
-        // control hypothesis has failed may the learned long-DATA geometry take
-        // over. Re-enter SYNC_FOUND at the same training position so readiness and
-        // decode both wait for the full Z81 member; do not synthesize descriptor/N.
-        const bool candidate_burst_latched =
-            burst_latched || control_probe_saw_burst_marker;
-        const auto classic_long = resolveClassicLongGeometry(
-            is_ofdm, candidate_burst_latched,
-            static_cast<uint64_t>(frame_sync_abs));
-        if (classic_long.armed) {
-            armClassicLongGeometry(classic_long);
-            state_ = DecoderState::SYNC_FOUND;
             return;
         }
 
@@ -2112,11 +1624,7 @@ void StreamingDecoder::decodeCurrentFrame() {
     // guard (use_burst_interleave_ || burst_transport_rx_) preserves the exact pre-decouple
     // behavior when interleave is on, and only extends accumulation to interleave-off
     // groups inside an actual burst file transfer (never a stray non-file frame).
-    // A classic-long candidate was explicitly accepted only after the short
-    // control probe saw no marker. Do not let a second demodulation's noisy sign
-    // decision promote it into group accumulation: this recovery knows cw/Z but
-    // deliberately knows no N. It must remain an independently decoded frame.
-    bool burst_marker = !classic_long_on_entry && connected_ && is_ofdm
+    bool burst_marker = connected_ && is_ofdm
                         && protocol::isOFDMMode(mode_)
                         && waveform_->wasBurstInterleaved()
                         && (use_burst_interleave_ || burst_transport_rx_);
@@ -2386,12 +1894,6 @@ void StreamingDecoder::decodeCurrentFrame() {
             // 0.60 sits well above the chirp accept floor; noise does not
             // produce 0.6+ chirp correlations inside an armed window.
             constexpr float kExpectedAnchorHoldCorr = 0.60f;
-            // BUG-BURST-STALE-GEOMETRY: a commanded-geometry arm is the SAME prior.
-            // Frame 1 is correctly SLICED but is necessarily demapped with the OLD
-            // constellation (the profile change cannot be applied inline), so mush
-            // LLRs are EXPECTED here — that frame is erased by design at the marker
-            // block. Bouncing to re-search would forfeit the whole group AND its ack,
-            // which is exactly the failure this fix exists to remove.
             // THE 0.60 FLOOR APPLIES HERE TOO (2026-07-28 review fix). The burst latch
             // this arm rides on is a SIGN TEST on the marker metric — a coin flip on
             // noise — so exempting it from the correlation floor as well would let a
@@ -2401,7 +1903,7 @@ void StreamingDecoder::decodeCurrentFrame() {
             const bool hold_expected_anchor =
                 is_ofdm && connected_ &&
                 sync_correlation_ >= kExpectedAnchorHoldCorr &&
-                (cg.armed || last_sync_expected_full_anchor_);
+                last_sync_expected_full_anchor_;
             if (hold_expected_anchor) {
                 LOG_MODEM(WARN,
                           "[%s] Weak LLRs on EXPECTED full anchor (corr=%.2f, "
@@ -2447,103 +1949,19 @@ void StreamingDecoder::decodeCurrentFrame() {
         descriptor_group_size_locked_ = false;  // group ended/aborted — cfg writes may apply again
         burst_metric_templates_.clear();
         const bool descriptor_provenance = sync_controller_.have_burst_descriptor_;
-        burst_arm_provenance_ = cg.armed
-            ? BurstArmProvenance::COMMANDED_GEOMETRY
-            : (descriptor_provenance
-                   ? BurstArmProvenance::DESCRIPTOR
-                   : BurstArmProvenance::UNPROVEN_MARKER);
-        burst_substantive_members_ = cg.armed ? 0u : 1u;
+        burst_arm_provenance_ = descriptor_provenance
+            ? BurstArmProvenance::DESCRIPTOR
+            : BurstArmProvenance::UNPROVEN_MARKER;
+        burst_substantive_members_ = 1u;
         burst_position_proven_ = false;
         burst_position_count_ = 0;
         burst_unproven_start_abs_ =
             burst_arm_provenance_ == BurstArmProvenance::UNPROVEN_MARKER
                 ? static_cast<uint64_t>(frame_sync_abs)
                 : 0u;
-        if (cg.armed) {
-            // ================================================================
-            // BUG-BURST-STALE-GEOMETRY defect (B): this group's BURST_HEADER was
-            // MISSED. Arm from the rung THIS receiver COMMANDED, as ONE tuple.
-            // ================================================================
-            // Applying it PARTIALLY (new cw with the old profile, which is what the
-            // wire path does today: setFixedFrameCodewords is immediate while mod/
-            // rate are deferred) reproduces this very bug from the other side, so
-            // every consumer below is fed from the same (mod, rate, cw, z).
-            //
-            // (1) SCALARS FIRST — no live-object swap here, so this cannot SIGSEGV.
-            const int latched_cw = fixed_frame_codewords_;
-            setFixedFrameCodewords(cg.cw);
-            waveform_->setActiveLDPCLiftingZ(static_cast<uint8_t>(cg.lifting_z));
-            // (2) Synthesize the descriptor so activeBurstLiftingZ() and finalize's
-            //     bytes_per_cw_rx agree with the stride we are about to publish.
-            //     group_size / burst_interleave / carrier_ldpc / next_light_anchor
-            //     are NOT rung-derivable — carry the latched values forward.
-            {
-                auto synth = sync_controller_.last_burst_descriptor_;
-                synth.group_size = static_cast<uint8_t>(std::max(2, burst_group_size_));
-                synth.cw_per_frame = static_cast<uint8_t>(cg.cw);
-                synth.modulation = cg.mod;
-                synth.code_rate = cg.rate;
-                synth.burst_interleave = use_burst_interleave_;
-                synth.carrier_ldpc = use_carrier_ldpc_interleaver_;
-                synth.lifting_z = static_cast<uint8_t>(cg.lifting_z);
-                sync_controller_.last_burst_descriptor_ = synth;
-                sync_controller_.have_burst_descriptor_ = true;
-            }
-            headnull_resync_drop_count_ = 0;
-            // (2b) GROUP-SEQ INFERENCE — required for correctness, not cosmetics
-            //      (2026-07-28 review fix). last_burst_group_seq_ is only written at
-            //      descriptor consume, so a missed descriptor leaves the PREVIOUS
-            //      group's seq latched. Pre-fix that was harmless because the group
-            //      always finalized 0/N and the ack carried no positive credit; this
-            //      arm makes frames 2..N decode, so the tone-ack would report a
-            //      NON-ZERO frame_mask keyed to the previous group — the sender would
-            //      credit frames it never delivered. A new group is +1. Identical
-            //      inference, and identical justification, to the late-join head-
-            //      missing path (streaming_burst_interleave.cpp): a wrong guess costs
-            //      only ack dedup/crater matching for one event, because the decoded
-            //      frames carry their own seq headers and those drive the real SACK.
-            last_burst_group_seq_ =
-                static_cast<uint8_t>((last_burst_group_seq_ + 1u) & 0x3Fu);
-            // (3) The PROFILE change stays DEFERRED (§14.36 SIGSEGV rule intact).
-            //     applyPendingDescriptorDataMode() runs at the top of the NEXT
-            //     processBuffer — the same call that first runs
-            //     accumulateBurstFrames() — so it lands strictly BEFORE frame 2 is
-            //     demodulated, and before any finalize.
-            if (cg.mod != current_modulation_ || cg.rate != code_rate_) {
-                pending_descriptor_mod_ = cg.mod;
-                pending_descriptor_rate_ = cg.rate;
-                pending_descriptor_rate_change_ = true;
-            }
-            // (4) Frame 1 was DEMODULATED with the old profile (the deferral above
-            //     cannot land before it). Its soft bits are noise AND the wrong
-            //     width for bitsPerFrame(cg.cw) — pushing them makes the burst
-            //     deinterleave THROW and the WHOLE group is dropped. Push a
-            //     zero-LLR erasure of the correct width instead: exactly the
-            //     late-join pattern. Cost = 1 frame, requested by the SACK bitmap
-            //     in the next round-trip. Benefit = frames 2..N decode, and the
-            //     group still emits its ack (the fast NACK that
-            //     BUG-ANCHOR-WAIT-NO-ACK-STALL depends on).
-            {
-                const int bytes_per_cw = (cg.lifting_z == 81) ? 243 : 81;
-                burst_soft_buffer_.emplace_back(
-                    static_cast<size_t>(
-                        fec::BurstInterleaver::bitsPerFrame(cg.cw, bytes_per_cw)),
-                    0.0f);
-            }
-            burst_min_block_ = cg.frame_samples;
-            ++commanded_geometry_arms_;
-            LOG_MODEM(WARN,
-                      "[%s] [COMMANDED-GEOMETRY] descriptor MISSED — arming group from "
-                      "the rung we commanded: %s %s cw=%d z=%d frame=%zu samples "
-                      "(latched was cw=%d); frame 1 erased by design. arm #%u",
-                      log_prefix_.c_str(), modulationToString(cg.mod),
-                      codeRateToString(cg.rate), cg.cw, cg.lifting_z, cg.frame_samples,
-                      latched_cw, commanded_geometry_arms_);
-        } else {
-            burst_soft_buffer_.push_back(std::move(soft_bits));
-            burst_min_block_ = static_cast<size_t>(
-                waveform_->getMinSamplesForCWCount(fixed_frame_codewords_));
-        }
+        burst_soft_buffer_.push_back(std::move(soft_bits));
+        burst_min_block_ = static_cast<size_t>(
+            waveform_->getMinSamplesForCWCount(fixed_frame_codewords_));
         // Keep the early-decode cache positionally identical to the physical
         // soft-buffer from the instant accumulation arms. Continuation members
         // append their decoded results in tryDemodulateNextBurstFrame(); without
@@ -2561,28 +1979,9 @@ void StreamingDecoder::decodeCurrentFrame() {
         burst_air_end_provisional_.store(false, std::memory_order_relaxed);
         provisional_burst_anchor_abs_.store(0, std::memory_order_relaxed);
         provisional_burst_anchor_full_chirp_.store(false, std::memory_order_relaxed);
-        if (cg.armed) {
-            // The descriptorless tuple knows frame stride but not N. Publish the
-            // conservative sender-policy ceiling NOW, before returning to the event
-            // loop. Waiting for frame 2's refresh leaves one full long-Z member with
-            // burstAirSamplesRemaining()==0, during which an already-deferred SACK or
-            // timer control could key over the peer. Exact tail finalization clears
-            // this ceiling before the new group's own callback runs.
-            refreshBurstAirEnd();
-            const uint64_t armed_end =
-                burst_air_end_abs_.load(std::memory_order_relaxed);
-            commanded_geometry_air_gate_span_at_arm_ =
-                armed_end > burst_data_start_abs_
-                    ? armed_end - burst_data_start_abs_
-                    : 0;
-        } else {
-            // Descriptor-proven groups publish their exact N-based span after the
-            // first continuation establishes the live member stride. Commanded
-            // geometry deliberately skips this zero store: its acquisition-time
-            // provisional deadline must remain nonzero until refreshBurstAirEnd()
-            // atomically replaces it with the conservative unknown-N ceiling.
-            burst_air_end_abs_.store(0, std::memory_order_relaxed);
-        }
+        // The group publishes its exact N-based span after the first continuation
+        // establishes the live member stride.
+        burst_air_end_abs_.store(0, std::memory_order_relaxed);
         burst_snr_ = sync_snr_;
         burst_cfo_ = sync_cfo_;
         burst_start_time_ = std::chrono::steady_clock::now();
@@ -2629,14 +2028,10 @@ void StreamingDecoder::decodeCurrentFrame() {
         scoBeginGroup(static_cast<double>(frame_len), burst_timing_offset,
                       std::abs(burst_timing_offset) <= sync::ScoTracker::kMaxPointOffsetSamples);
 
-        // BUG-BURST-STALE-GEOMETRY: cadence reference for the commanded-geometry
-        // guard. Stamped on EVERY group start (armed or not) — a run of missed
-        // descriptors must not inflate the gap and mis-classify a steady-state group
-        // as a post-RTO resend, which is why this is not last_descriptor_abs_sample_.
-        // A sign-only marker with no descriptor/command provenance is not a group yet:
-        // defer its stamp until a second substantive member proves physical cadence.
+        // A sign-only marker with no descriptor provenance is not a group yet:
+        // defer its group-start stamp until a second substantive member proves
+        // physical cadence.
         if (burst_arm_provenance_ != BurstArmProvenance::UNPROVEN_MARKER) {
-            last_group_start_abs_ = static_cast<uint64_t>(frame_sync_abs);
             noteGroupStartAbs(static_cast<uint64_t>(frame_sync_abs));
         }
 
@@ -2807,14 +2202,8 @@ void StreamingDecoder::decodeCurrentFrame() {
     // 10368-sample peek, so the old "< 2 CW" guard skipped escalation and the
     // fixed-frame decoder returned cw_ok=0/cw_fail=0 with insufficient bits.
     // ========================================================================
-    // The connected DATA profile may use the descriptor-announced long LDPC
-    // geometry (Z=81, N=1944).  This gate used the legacy 648-bit constant,
-    // which makes one long CW look like a complete 3-CW/Z27 frame.  The
-    // cw3/Z81 path then falls through to decodeFixedFrame() with only 1944 of
-    // the required 5832 LLRs and returns 0/0 instead of waiting for the rest.
-    const int peek_lifting_z = activeBurstLiftingZ();
-    const size_t peek_ldpc_block =
-        peek_lifting_z == 81 ? size_t{1944} : LDPC_BLOCK;
+    constexpr int peek_lifting_z = 27;
+    constexpr size_t peek_ldpc_block = LDPC_BLOCK;
     const bool legacy_single_cw_peek =
         soft_bits.size() >= peek_ldpc_block &&
         soft_bits.size() < 2 * peek_ldpc_block;
@@ -2831,19 +2220,9 @@ void StreamingDecoder::decodeCurrentFrame() {
         {
             ultra::timing::ScopedTimer _profile_(
                 ultra::timing::globalDecoderProfile().ofdm_cw0_probe_decode);
-            std::pair<bool, Bytes> peek;
-            if (peek_lifting_z == 81) {
-                peek = robustDecodeSingleCW(
-                    soft_bits.data(), peek_ldpc_block, rate,
-                    log_prefix_.c_str(),
-                    ultra::timing::SingleCWCallSite::Cw0Peek,
-                    /*max_retries=*/4, peek_lifting_z);
-            } else {
-                peek = frame_decoder_.codec_->decode(
-                    std::vector<float>(soft_bits.begin(),
-                                       soft_bits.begin() + peek_ldpc_block));
-            }
-            auto [peek_ok, peek_data] = std::move(peek);
+            auto [peek_ok, peek_data] = frame_decoder_.codec_->decode(
+                std::vector<float>(soft_bits.begin(),
+                                   soft_bits.begin() + peek_ldpc_block));
             const size_t bytes_per_cw =
                 v2::getBytesPerCodewordZ(rate, peek_lifting_z);
             if (peek_ok && peek_data.size() >= bytes_per_cw) {
@@ -3579,12 +2958,8 @@ void StreamingDecoder::decodeCurrentFrame() {
             // collapse to |LLR|_avg < 1. See hardware-test analysis in
             // commit message — saves ~600ms per lost frame which lets
             // chirp-search lock on to the next real frame promptly.
-            // 2026-05-28 Phase 3: probe size = one codeword (648 at z=27,
-            // 1944 at z=81). Sourced from the active descriptor's lifting_z
-            // so the LLR-quality heuristic samples the right span per CW.
-            const size_t probe_cw_bits =
-                (sync_controller_.have_burst_descriptor_ && sync_controller_.last_burst_descriptor_.lifting_z == 81)
-                    ? size_t{1944} : size_t{648};
+            // Probe size = one codeword.
+            constexpr size_t probe_cw_bits = v2::LDPC_CODEWORD_BITS;
             const size_t burst_llr_n = std::min(next_soft_bits.size(), probe_cw_bits);
             const float burst_llr_avg = signal_policy::meanAbsLLR(
                 next_soft_bits.data(), burst_llr_n);
@@ -5053,9 +4428,8 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                 ? probed_fixed_cw_count
             : fixed_frame_codewords_.load();
         size_t bps = static_cast<size_t>(ofdm_data_carriers_) * getBitsPerSymbol(current_modulation_);
-        const int active_lifting_z = activeBurstLiftingZ();
-        const int active_codeword_bits =
-            active_lifting_z == 81 ? 1944 : v2::LDPC_CODEWORD_BITS;
+        constexpr int active_lifting_z = 27;
+        constexpr int active_codeword_bits = static_cast<int>(v2::LDPC_CODEWORD_BITS);
 
         auto discoverFixedFrameCwCount = [&](int preferred_cw) -> int {
             std::vector<int> candidates;
@@ -5100,10 +4474,6 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                 }
 
                 if (apply_channel_deinterleave) {
-                    // Z-aware interleaver block size from the active BURST_HEADER
-                    // descriptor (single RX source of truth — activeBurstLiftingZ()).
-                    // Was env-only: a latent mismatch if a Z=81 descriptor arrived
-                    // without ULTRA_LDPC_Z set.
                     ChannelInterleaver channel_deinterleaver(
                         bps, static_cast<size_t>(active_codeword_bits));
                     cw0_bits = channel_deinterleaver.deinterleave(cw0_bits);
@@ -5203,8 +4573,6 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
 
             std::vector<float> cw0_bits = std::move(cw_soft[0]);
             if (apply_channel_deinterleave) {
-                // Z-aware interleaver block size from the active BURST_HEADER
-                // descriptor (single RX source of truth — activeBurstLiftingZ()).
                 ChannelInterleaver channel_deinterleaver(
                     bps, static_cast<size_t>(active_codeword_bits));
                 cw0_bits = channel_deinterleaver.deinterleave(cw0_bits);
@@ -5406,14 +4774,9 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                     .harq_key_build_failed.fetch_add(
                         1, std::memory_order_relaxed);
             }
-            // LDPC lifting Z sourced from BURST_HEADER payload[5] (cached on
-            // sync_controller_.last_burst_descriptor_.lifting_z). When the sender announced Z=81,
-            // the data group's codewords are N=1944 and the decoder must match;
-            // falls back to Z=27 outside a burst. Single RX source of truth.
-            const int ldpc_z = active_lifting_z;
             return v2::decodeFixedFrame(soft_bits, rate, cw_count,
                                         apply_channel_deinterleave, bps,
-                                        harq_buffer, harq_key_ptr, ldpc_z);
+                                        harq_buffer, harq_key_ptr, active_lifting_z);
         };
         auto cw_status = decodeFixed(decode_cw_count);
 
@@ -5507,7 +4870,7 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                 // confident poison for the estimate.
                 if (data_aided_chest_enabled_ && burst_logical_index_ >= 0 &&
                     !cw_status.usedAnyPerturbation()) {
-                    const int ldpc_z_da = activeBurstLiftingZ();
+                    constexpr int ldpc_z_da = 27;
                     result.data_aided_air_bytes = turbo_data_fec
                         ? v2::encodeTurboFixedFrame(result.frame_data, rate,
                                                     decode_cw_count, ldpc_z_da)

@@ -284,13 +284,6 @@ public:
         return frame_arrival_policy::WarmSyncPhase::WARM;
     }
 
-    // Burst declared-z (§7.6): the single RX source of truth for "what LDPC lifting
-    // size did this transfer's BURST_HEADER declare?". The per-frame extraction z is
-    // DERIVED from (frame-class, declared-z) in the behavioral phase — never toggled.
-    int activeBurstLiftingZ() const {
-        return (have_burst_descriptor_ && last_burst_descriptor_.lifting_z == 81) ? 81 : 27;
-    }
-
     // --- migration accessors (shell-move §7.5#1) ---------------------------------
     // Temporary getters/setters so StreamingDecoder can move its state in member-by-
     // member while the orchestration still lives there. Each folds into

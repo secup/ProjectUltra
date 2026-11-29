@@ -93,11 +93,11 @@ private:
     // this size is treated as INTERACTIVE (Winlink-B2F control exchange — banners,
     // proposals, FS answers — and short messages) and sent on the NON-BURST short-LDPC
     // (z=27) SelectiveRepeatARQ path with the ISS/IRS turn gate: low latency, survives by
-    // brevity. A larger block is a BULK transfer and pays for the burst + long-LDPC (z=81)
-    // + deep-interleave file path. The burst path's group/anchor machinery is wrong for
+    // brevity. A larger block is a BULK transfer and pays for the burst
+    // file path. The burst path's group/anchor machinery is wrong for
     // tiny alternating messages (it can't re-acquire burst timing on every turn-flip).
     static constexpr size_t kInteractiveMaxBytes = 4096;
-    // The accumulated buffer is flushed as ONE modem file-transfer unit (Z=81 burst path),
+    // The accumulated buffer is flushed as ONE modem file-transfer unit (burst path),
     // staged to a temp file. Counter keeps each flush's temp name unique; last path is
     // cleaned up on the next flush / disconnect (its transfer has progressed by then).
     uint64_t tx_file_counter_ = 0;

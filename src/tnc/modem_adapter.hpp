@@ -44,7 +44,7 @@ public:
     // retry on the next quiet period rather than dropping the bytes.
     virtual bool sendBinary(const std::vector<uint8_t>& bytes) = 0;
 
-    // Send a staged payload as a modem FILE TRANSFER (the Z=81 burst-file path with the
+    // Send a staged payload as a modem FILE TRANSFER (the burst-file path with the
     // BURST_HEADER descriptor + deep interleave). The TNC accumulates the client's
     // data-port stream and flushes it as one transport unit through here, so a bulk
     // transfer rides the same efficient path the GUI's sendFile() uses. Returns true if

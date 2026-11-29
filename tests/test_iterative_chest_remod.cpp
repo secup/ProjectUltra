@@ -23,7 +23,7 @@
 // Coverage is the whole waveform family, not the 16QAM cell that motivated the work
 // (CLAUDE.md adaptivity rule; BUG-8PSK-001 is what a modulation-specific path costs):
 //   {QPSK, 8PSK, 16QAM} x {R1/2, R2/3, R3/4} x {1, 2, 4, 8 codewords}
-//   x {Z=27, Z=81} x {channel interleave on/off} x {CarrierLDPC on/off}
+//   x {channel interleave on/off} x {CarrierLDPC on/off}
 //   x {full payload, short payload (exercises the PRBS pad regeneration)}
 //
 // Negative and partial cases prove the test has teeth.
@@ -179,12 +179,10 @@ size_t runRoundTrip(const Case& c, std::mt19937& rng) {
     OFDMChirpWaveform tx(cfg);
     tx.configure(c.mod, c.rate);
     tx.setCarrierLdpcInterleaverEnabled(c.carrier_ldpc);
-    tx.setActiveLDPCLiftingZ(static_cast<uint8_t>(c.lifting_z));
 
     OFDMChirpWaveform rx(cfg);
     rx.configure(c.mod, c.rate);
     rx.setCarrierLdpcInterleaverEnabled(c.carrier_ldpc);
-    rx.setActiveLDPCLiftingZ(static_cast<uint8_t>(c.lifting_z));
 
     // bits_per_symbol drives the ChannelInterleaver's geometry. The receiver derives
     // it from its own carrier count and modulation; use the same expression so the
@@ -257,29 +255,22 @@ int main() {
         size_t symbols_compared = 0;
         std::string failure;
 
-        TEST("round-trip is bit-exact across mod x rate x cw x Z x interleavers") {
+        TEST("round-trip is bit-exact across mod x rate x cw x interleavers") {
             for (Modulation mod : {Modulation::QPSK, Modulation::QAM8, Modulation::QAM16}) {
                 for (CodeRate rate : {CodeRate::R1_2, CodeRate::R2_3, CodeRate::R3_4}) {
                     for (int cw : {1, 2, 4, 8}) {
-                        for (int z : {27, 81}) {
-                            // Z=81 IS the production burst geometry (measured on the
-                            // GUI gate: 8PSK R2/3 z=81 cw=4 => 4 x 1944 bits => 51 data
-                            // symbols in a 59360-sample block). An earlier version of
-                            // this sweep skipped z=81 above cw=2 and therefore skipped
-                            // the exact configuration production runs — do not narrow
-                            // it again.
-                            for (bool chan_il : {false, true}) {
-                                for (bool carrier_ldpc : {false, true}) {
-                                    for (bool short_payload : {false, true}) {
-                                        Case c{mod, rate, cw, z, chan_il,
-                                               carrier_ldpc, short_payload};
-                                        try {
-                                            symbols_compared += runRoundTrip(c, rng);
-                                            ++case_count;
-                                        } catch (const std::exception& e) {
-                                            failure = describe(c) + ": " + e.what();
-                                            throw std::runtime_error(failure);
-                                        }
+                        constexpr int z = 27;  // every data codeword is short LDPC
+                        for (bool chan_il : {false, true}) {
+                            for (bool carrier_ldpc : {false, true}) {
+                                for (bool short_payload : {false, true}) {
+                                    Case c{mod, rate, cw, z, chan_il,
+                                           carrier_ldpc, short_payload};
+                                    try {
+                                        symbols_compared += runRoundTrip(c, rng);
+                                        ++case_count;
+                                    } catch (const std::exception& e) {
+                                        failure = describe(c) + ": " + e.what();
+                                        throw std::runtime_error(failure);
                                     }
                                 }
                             }

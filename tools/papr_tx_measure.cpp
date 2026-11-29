@@ -91,7 +91,6 @@ int main() {
     const ultra::Modulation mod = ultra::Modulation::QPSK;
     const ultra::CodeRate rate = ultra::CodeRate::R2_3;
     const int frame_cw = 4;          // production z=27 OFDM data cw
-    const uint8_t z = 27;
     const int data_frames = 5;       // "anchor + ~5 data frames"
 
     // ---- Configure encoder EXACTLY like ModemEngine::transmitBurst ----
@@ -100,7 +99,6 @@ int main() {
     encoder.setOFDMConfig(makeOFDMConfig(mod, rate));
     encoder.setDataMode(mod, rate);
     encoder.setFixedFrameCodewords(frame_cw);
-    encoder.setLDPCLiftingZ(z);
     encoder.setBurstInterleave(true);
     encoder.setBurstGroupSeq(0);
     encoder.setBurstInterleaveGroupSize(data_frames);  // transmitBurst sizes group = frame count
