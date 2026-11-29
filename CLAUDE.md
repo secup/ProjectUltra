@@ -126,7 +126,7 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
   waveform, or the responder heard a narrowband chirp); automatic sessions never pick it.
 - Same burst transport as wideband (descriptor + 4-CW frames, light LTS members) but EVERY burst
   carries a chirp anchor: no structure acquisition on narrowband (its detector is wideband-only).
-  ARQ selective-repeat **window=3**; timing from `narrowOFDMFrameTiming(mod, rate, cw)` incl. the
+  ARQ selective-repeat **window=4**; timing from `narrowOFDMFrameTiming(mod, rate, cw)` incl. the
   2.2 s anchor + descriptor (ACK timeout ~19-21 s). Tone ACKs use the narrowband band plan
   (1375-1600 Hz, no diversity). The narrowband handshake (MC-DPSK) is 4 orthogonal carriers
   1289-1711 Hz, 1024-sample symbols. Per-carrier SNR is 7.5 dB above wideband at the same in-band
@@ -155,7 +155,7 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
    Crossings rest on evidence: the sender crosses down only at a round's timeout with the peer unheard
    for two rounds; the receiver crosses up only on a reading from the acknowledged burst that carries
    a physical SNR.
-5. `enterConnected()` → `configureArqForCurrentDataMode()` sets ARQ window per mode: MC-DPSK timing-derived 1–5, OFDM_NARROW 3, wideband OFDM 8 default / up to 16. (Only `BurstStopAndWaitController` on the burst-transport path is true window=1.)
+5. `enterConnected()` → `configureArqForCurrentDataMode()` sets ARQ window per mode: MC-DPSK timing-derived 1–5, OFDM_NARROW 4, wideband OFDM 8 default / up to 16. (Only `BurstStopAndWaitController` on the burst-transport path is true window=1.)
 6. StreamingEncoder/Decoder check `mode_`; `isOFDMMode()` unifies the OFDM family.
 
 ### NEVER MIX THESE:
