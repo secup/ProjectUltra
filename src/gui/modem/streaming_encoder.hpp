@@ -99,12 +99,10 @@ public:
     // ========================================================================
 
     // Encode frame data -> audio samples (preamble + modulated data)
-    // Uses full preamble (chirp sync); prefer_short_anchor uses the Phase 2a short single-chirp
-    // warm re-anchor (for the BURST_HEADER descriptor when sync is warm). #69 light_preamble emits
-    // an LTS-only (NO chirp) descriptor for the ULTRA_ANCHOR_SKIP_K periodic-anchor experiment —
-    // overrides prefer_short_anchor; the receiver acquires it via warm prediction + light-LTS.
-    std::vector<float> encodeFrame(const Bytes& frame_data, bool prefer_short_anchor = false,
-                                   bool light_preamble = false);
+    // Uses full preamble (chirp sync). #69 light_preamble emits an LTS-only (NO chirp)
+    // descriptor for the ULTRA_ANCHOR_SKIP_K periodic-anchor experiment; the receiver
+    // acquires it via warm prediction + light-LTS.
+    std::vector<float> encodeFrame(const Bytes& frame_data, bool light_preamble = false);
 
     // Encode frame with light preamble (for connected mode, faster turnaround)
     // Only works if waveform supports data preamble

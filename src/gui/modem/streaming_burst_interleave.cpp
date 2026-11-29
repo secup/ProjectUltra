@@ -929,9 +929,7 @@ void StreamingDecoder::scoBeginGroup(double first_member_dt, double anchor_offse
                           ? sco_tracker_.standardError() * 1e6
                           : -1.0,
                       sco_tracker_.groups(),
-                      !sync::scoTrackingEnabled()
-                          ? "OFF (ULTRA_SCO_TRACK=0)"
-                          : (sco_tracker_.significant() ? "CORRECTING" : "not significant"));
+                      sco_tracker_.significant() ? "CORRECTING" : "not significant");
         }
     }
     if (anchor_reliable) sco_tracker_.addFrame(0.0, anchor_offset);

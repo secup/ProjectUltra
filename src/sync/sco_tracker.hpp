@@ -24,7 +24,7 @@
 //
 // Units: offsets and corrections in samples, positive = move the slice LATER (the convention of
 // IWaveform::getLastTimingOffsetSamples(), whose value is ADDED to a slice position); slope in
-// samples per sample (== ppm * 1e-6). ULTRA_SCO_TRACK=0 measures but never corrects.
+// samples per sample (== ppm * 1e-6).
 
 #include <algorithm>
 #include <cmath>
@@ -37,14 +37,6 @@
 
 namespace ultra {
 namespace sync {
-
-inline bool scoTrackingEnabled() {
-    static const bool on = [] {
-        const char* e = std::getenv("ULTRA_SCO_TRACK");
-        return !(e != nullptr && std::strcmp(e, "0") == 0);
-    }();
-    return on;
-}
 
 class ScoTracker {
 public:
@@ -128,7 +120,7 @@ public:
 
     // Whole-sample correction to ADD to a member slice at nominal distance dt from the anchor.
     long correctionSamples(double dt) const {
-        if (!scoTrackingEnabled() || !significant()) return 0;
+        if (!significant()) return 0;
         return std::lround(slope() * dt);
     }
 

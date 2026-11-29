@@ -2241,35 +2241,6 @@ inline bool shouldUseWideOFDMShortReanchor(WaveformMode waveform,
     return false;
 }
 
-// Channel gate for the Phase 2a warm SHORT-DUAL descriptor anchor
-// (ULTRA_SHORT_ANCHOR_DESCRIPTOR_MS). The short anchor reclaims ~400-600 ms/burst of chirp
-// airtime but trades ~1.5-3 dB of matched-filter margin vs the full 500 ms dual. GUI-measured
-// (2026-06-13, gui_qso_scenario): on fading that margin loss produces a fat tail of
-// descriptor-miss / fade-alignment storms whose worst-case seed RELOCATES with chirp duration
-// but never disappears (250 ms cratered Moderate seed 2 @88 retx; 350 ms fixed it but cratered
-// seed 43 @44 retx/96 CW-fail and dragged Good seed 2 to -18%). It is a clean win ONLY on benign
-// Good/AWGN (250 ms = +7.2%, 3/3 seeds, 0 CW-fail, no crater).
-//
-// Gate on BENIGN-channel operating points (robust SENDER-SIDE proxies the ladder only sustains
-// at high SNR + shallow fading, unlike the raw fading_index which suffers the Good/Moderate
-// classifier blindness — the measured fading distributions overlap):
-//   - QPSK R3/4: the ladder's top rung (entry floors + adaptive hysteresis), OR
-//   - dense coherent mods (>=16QAM, 2026-06-14): the ladder only SELECTS these on benign Good
-//     channels, so 16QAM at any rate IS a benign operating point. The reclaim is proportionally
-//     BIGGER here — a denser payload packs the burst's data into fewer symbols, so the fixed
-//     descriptor chirp is a larger fraction of the burst.
-// When the channel degrades the ladder drops below R3/4 / off 16QAM and the short anchor
-// auto-reverts to the full dual chirp, mid-session.
-inline bool shouldUseWarmShortAnchorDescriptor(WaveformMode waveform,
-                                               Modulation modulation,
-                                               CodeRate rate) {
-    if (waveform != WaveformMode::OFDM_CHIRP ||
-        !ofdm_link_adaptation::isCoherentModulation(modulation)) {
-        return false;
-    }
-    return rate == CodeRate::R3_4 || getBitsPerSymbol(modulation) >= 4;
-}
-
 // Exact physical timing for a serialized DATA frame. Unlike wideOFDMFrameTiming(),
 // this deliberately accepts the full uint8_t total_cw wire range: the single-block
 // file path uses variable-CW frames larger than the fixed/interleaved 16-CW ceiling.

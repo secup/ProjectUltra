@@ -85,26 +85,13 @@ inline std::array<float, 3> psk8MaxLogDistanceDeltas(Complex sym) {
 //
 //   log P(b=0|y)/P(b=1|y) ~= (d1^2 - d0^2) / (2 sigma^2).
 //
-// The legacy 8PSK-only coefficient is 2/sigma^2, while the dimensionally correct
-// per-real-variance coefficient is 0.5.  Keep the legacy default until a measured
-// decoding win exists: an 800-frame Good@20 A/B was exactly tied because normalized
-// min-sum is largely invariant to uniform LLR scaling.  The environment override
-// keeps the calibrated 0.5 arm available without silently changing production.
-inline float psk8MaxLogCoefficient() {
-    static const float coeff = []() {
-        if (const char* env = std::getenv("ULTRA_8PSK_MAXLOG_COEFF")) {
-            const float v = static_cast<float>(std::atof(env));
-            if (std::isfinite(v) && v > 0.0f && v <= 4.0f) {
-                return v;
-            }
-        }
-        return 2.0f;
-    }();
-    return coeff;
-}
+// The 8PSK coefficient used here is 2 (i.e. 2/sigma^2), while the dimensionally
+// correct per-real-variance coefficient is 0.5. An 800-frame Good@20 A/B of the two
+// was exactly tied: normalized min-sum is largely invariant to a uniform LLR scale.
+constexpr float kPsk8MaxLogCoefficient = 2.0f;
 
 inline std::array<float, 3> demap8PSKUnclipped(
-    Complex sym, float noise_var, float max_log_coeff = psk8MaxLogCoefficient()) {
+    Complex sym, float noise_var, float max_log_coeff = kPsk8MaxLogCoefficient) {
     const float scale = max_log_coeff /
                         std::max(noise_var, MIN_CARRIER_NOISE_VAR);
     const auto deltas = psk8MaxLogDistanceDeltas(sym);

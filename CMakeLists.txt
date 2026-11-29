@@ -760,18 +760,6 @@ if(ULTRA_BUILD_TOOLS)
     target_link_libraries(otasim_audio_demo PRIVATE
         ultra_tool_wav_io ota_channel_core)
 
-    # Offline LTS channel-estimate MSE harness: measures ||H_hat - H_true|| with
-    # and without the DFT-domain LTS denoise, in isolation from the GUI.
-    add_executable(lts_estimate_mse
-        tools/lts_estimate_mse.cpp
-    )
-    ultra_enable_tool_test_warnings(tools/lts_estimate_mse.cpp)
-    target_include_directories(lts_estimate_mse PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/src
-        ${CMAKE_CURRENT_SOURCE_DIR}/tools
-    )
-    target_link_libraries(lts_estimate_mse PRIVATE ultra_core ota_channel_core)
-
     # waterfall_viewer - debug spectrogram of a recorded OTASim exchange.
     # --png renders headless; default opens an interactive SDL2 window (when available).
     add_executable(ultra_waterfall_viewer tools/waterfall_viewer.cpp)

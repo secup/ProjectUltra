@@ -377,8 +377,7 @@ void StreamingEncoder::setNarrowbandControl(bool narrowband) {
 // ENCODING
 // ============================================================================
 
-std::vector<float> StreamingEncoder::encodeFrame(const Bytes& frame_data, bool prefer_short_anchor,
-                                                 bool light_preamble) {
+std::vector<float> StreamingEncoder::encodeFrame(const Bytes& frame_data, bool light_preamble) {
     if (!waveform_) {
         LOG_MODEM(ERROR, "[%s] No waveform!", log_prefix_.c_str());
         return {};
@@ -455,11 +454,10 @@ std::vector<float> StreamingEncoder::encodeFrame(const Bytes& frame_data, bool p
     // Encode frame bytes (LDPC + interleaving)
     Bytes encoded = encodeFrameBytes(frame_data);
 
-    // Generate preamble (full dual chirp, or the Phase 2a short single-chirp warm re-anchor, or the
-    // #69 light LTS-only descriptor for ULTRA_ANCHOR_SKIP_K — no chirp; warm-acquired by the RX).
-    Samples preamble = light_preamble       ? connectedDataPreambleForFrame()
-                       : prefer_short_anchor ? waveform_->generateShortAnchorPreamble()
-                                             : waveform_->generatePreamble();
+    // Generate preamble (full dual chirp, or the #69 light LTS-only descriptor for
+    // ULTRA_ANCHOR_SKIP_K — no chirp; warm-acquired by the RX).
+    Samples preamble = light_preamble ? connectedDataPreambleForFrame()
+                                      : waveform_->generatePreamble();
 
     // DIAGNOSTIC (ULTRA_GENIE_DATA_AIDED, default off): tell the genie capture where
     // this frame's data symbols land in the transmitted stream, so the receiver can
@@ -836,41 +834,19 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
             modulation_, code_rate_, flags,
             /*lifting_z=*/ldpc_lifting_z_);
         Bytes descriptor_bytes = descriptor.serialize();
-        // Short DUAL chirp anchor (default-off shortAnchorEnabled = ULTRA_SHORT_ANCHOR_DESCRIPTOR_MS).
-        // On a chirp-bearing group the warm descriptor can SHORTEN the chirp (250 ms dual vs 500 ms);
-        // the RX auto-falls-back to the short detector on a full-detector miss (ofdm_chirp_waveform.cpp:478),
-        // so no wire flag is needed. Mutually exclusive with the #69 light skip.
-        //   GATING: the original Phase-2a gate was R3/4-as-a-clean-proxy. #62 REACTIVE SHORT CHIRP
-        //   (ULTRA_REACTIVE_SHORT_CHIRP=1) replaces that with the SAME delivery-driven clean-streak the
-        //   skip uses (reactive_skip_enabled): short chirp on a proven-clean run, full chirp the instant
-        //   a resend/crater resets the streak. So a clean Good run emits skip-light + short-chirp
-        //   alternating (max airtime); a fady run reverts to full chirp every group. Radio-agnostic.
-        static const bool kReactiveShortChirp = [] {
-            const char* e = std::getenv("ULTRA_REACTIVE_SHORT_CHIRP");
-            return e && e[0] != '\0' && !(e[0] == '0' && e[1] == '\0');
-        }();
-        const bool short_anchor_gate =
-            kReactiveShortChirp
-                ? reactive_skip_enabled
-                : protocol::connection_policy::shouldUseWarmShortAnchorDescriptor(
-                      waveform_->getMode(), modulation_, code_rate_);
-        const bool descriptor_short_anchor =
-            warm_descriptor && waveform_ && waveform_->shortAnchorEnabled() && short_anchor_gate;
         // DIAGNOSTIC (ULTRA_GENIE_DATA_AIDED, default off): the descriptor is emitted
         // INTO result, so its data symbols sit at result.size() + its own preamble.
         genie_stream_base_ = static_cast<long long>(result.size());
         std::vector<float> descriptor_samples =
-            encodeFrame(descriptor_bytes, descriptor_short_anchor && !skip_chirp_descriptor,
-                        /*light_preamble=*/skip_chirp_descriptor);
+            encodeFrame(descriptor_bytes, /*light_preamble=*/skip_chirp_descriptor);
         genie_stream_base_ = 0;
-        if (kAnchorSkipK > 1 || kReactiveShortChirp) {
-            const char* anchor_kind = skip_chirp_descriptor ? "LIGHT(no-chirp)"
-                                    : (descriptor_short_anchor ? "SHORT-chirp" : "FULL-chirp");
-            LOG_MODEM(INFO, "[%s] #69 anchor: ordinal=%u K=%d streak=%u/%u reactive=%s shortchirp=%d -> %s (announce next=%s)",
+        if (kAnchorSkipK > 1) {
+            const char* anchor_kind = skip_chirp_descriptor ? "LIGHT(no-chirp)" : "FULL-chirp";
+            LOG_MODEM(INFO, "[%s] #69 anchor: ordinal=%u K=%d streak=%u/%u reactive=%s -> %s (announce next=%s)",
                       log_prefix_.c_str(), anchor_ordinal, kAnchorSkipK,
                       anchor_skip_clean_streak_, kReactiveCleanStreak,
                       reactive_skip_enabled ? "ON" : "OFF(full-chirp)",
-                      kReactiveShortChirp ? 1 : 0, anchor_kind,
+                      anchor_kind,
                       next_group_light ? "LIGHT" : "FULL");
         }
         if (!descriptor_samples.empty()) {

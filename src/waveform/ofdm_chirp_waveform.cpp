@@ -190,12 +190,6 @@ void OFDMChirpWaveform::initComponents() {
     // processBuffer later, which sits exactly on this.
     demodulator_->setActiveLDPCBlockSize(ldpc_lifting_z_ == 81 ? 1944 : 648);
     chirp_sync_ = std::make_unique<sync::ChirpSync>(getChirpConfig());
-    if (shortAnchorEnabled() && mode_ == protocol::WaveformMode::OFDM_CHIRP) {
-        // Phase 2a: a SECOND short-config ChirpSync (short DUAL chirp, 250+50+250+50) for the warm
-        // BURST_HEADER descriptor. Kept separate so cold PING/CONNECT acquisition keeps the full
-        // 500 ms dual chirp. Both TX generate and RX detect route through this instance.
-        short_anchor_chirp_sync_ = std::make_unique<sync::ChirpSync>(getShortAnchorChirpConfig());
-    }
     invalidateDataSyncTemplate();
 }
 
@@ -255,44 +249,6 @@ sync::ChirpConfig OFDMChirpWaveform::getChirpConfig() const {
     cfg.tx_cfo_hz = config_.tx_cfo_hz;  // Pass TX CFO for simulation
     return cfg;
 }
-
-float OFDMChirpWaveform::shortAnchorChirpMs() {
-    // ULTRA_SHORT_ANCHOR_DESCRIPTOR_MS: per-chirp duration (ms) of the warm BURST_HEADER
-    // descriptor's SHORT DUAL anchor. 0/unset = OFF (full 500 ms dual anchor, byte-identical).
-    // A/B value = 250: a 250+50+250+50 dual (vs the full 500+100+500+100) reclaims ~600 ms/burst
-    // while KEEPING CFO/timing separation and fade robustness (see getShortAnchorChirpConfig).
-    // Clamp [50,600].
-    static const float ms = []() {
-        if (const char* env = std::getenv("ULTRA_SHORT_ANCHOR_DESCRIPTOR_MS")) {
-            const float v = static_cast<float>(std::atof(env));
-            if (v >= 50.0f && v <= 600.0f) return v;
-        }
-        return 0.0f;
-    }();
-    return ms;
-}
-
-bool OFDMChirpWaveform::shortAnchorEnabled() const {
-    return shortAnchorChirpMs() > 0.0f;
-}
-
-sync::ChirpConfig OFDMChirpWaveform::getShortAnchorChirpConfig() const {
-    sync::ChirpConfig cfg = getChirpConfig();
-    // Short DUAL chirp (keep up+down). A single chirp couples CFO and timing — its peak shifts by
-    // ~CFO * Fs/chirp_rate samples with no way to separate the two (chirp_sync.hpp:201-203) — so it
-    // mislocates the descriptor under residual CFO and is fragile on fading. The dual differencing
-    // keeps timing CFO-immune (up/down shifts cancel) and still MEASURES the CFO. Halving the
-    // per-chirp duration costs ~3 dB of matched-filter gain, affordable against the warm
-    // descriptor's large SNR surplus over the -5 dB cold floor; CFO readout coarsens to
-    // ~Fs*T/B samples/Hz but the per-frame LTS residual refines it to 0.3 Hz. Trim the inter-chirp
-    // gap to 50 ms (it only separates the two correlation windows) so the short dual reclaims
-    // ~the same airtime a single chirp would have, without the single-chirp fragility.
-    cfg.use_dual_chirp = true;
-    cfg.duration_ms = shortAnchorChirpMs();  // per-chirp duration (250 ms in the A/B)
-    cfg.gap_ms = 50.0f;
-    return cfg;
-}
-
 
 WaveformCapabilities OFDMChirpWaveform::getCapabilities() const {
     WaveformCapabilities caps;
@@ -403,22 +359,6 @@ Samples OFDMChirpWaveform::generatePreamble() {
     preamble.insert(preamble.end(), chirp.begin(), chirp.end());
     preamble.insert(preamble.end(), training.begin(), training.end());
 
-    return preamble;
-}
-
-Samples OFDMChirpWaveform::generateShortAnchorPreamble() {
-    // Phase 2a warm re-anchor: [SHORT dual chirp][2 LTS]. Falls back to the full anchor
-    // if the short instance isn't built (feature off). The 2 LTS are unchanged, so the RX
-    // channel estimate / burst-marker detection are identical to the full anchor.
-    if (!short_anchor_chirp_sync_ || !modulator_) {
-        return generatePreamble();
-    }
-    Samples chirp = short_anchor_chirp_sync_->generate();
-    Samples training = modulator_->generateTrainingSymbols(2);
-    Samples preamble;
-    preamble.reserve(chirp.size() + training.size());
-    preamble.insert(preamble.end(), chirp.begin(), chirp.end());
-    preamble.insert(preamble.end(), training.begin(), training.end());
     return preamble;
 }
 
@@ -615,32 +555,7 @@ bool OFDMChirpWaveform::detectSync(SampleSpan samples, SyncResult& result, float
     // path and is unaffected.
     auto chirp_result =
         chirp_sync_->detectDualChirpWithEarlierRecovery(samples, threshold);
-    bool short_anchor = false;
     sync::ChirpSync* cs = chirp_sync_.get();
-    // Phase 2a: on a full-detector MISS, the descriptor may be the SHORT single up-chirp warm
-    // re-anchor. Fall back to the short detector (a 2nd correlation only on the miss path).
-    // No per-burst signaling needed: full-anchor descriptors match the full detector, short ones
-    // match here. (The 2 LTS after either chirp re-validate timing identically.)
-    if (!chirp_result.success && short_anchor_chirp_sync_) {
-        // #62: a SHORT dual chirp has less time-bandwidth product than the full one, so its
-        // matched-filter peak is intrinsically lower — using the FULL detector's threshold here
-        // under-detects it (the measured ~24% miss at 250 ms on the rig, whose resends eat the
-        // airtime the short chirp saved). ULTRA_SHORT_CHIRP_DETECT_SCALE (default 1.0 = byte-identical)
-        // lowers JUST this fallback threshold. Safe-ish: this branch only runs after the full detector
-        // already MISSED (so there's no full chirp here), and a false short-detect merely mis-anchors
-        // one group -> resend -> the reactive revert (bounded), never a stall.
-        static const float kShortDetectScale = [] {
-            const char* e = std::getenv("ULTRA_SHORT_CHIRP_DETECT_SCALE");
-            return (e && *e) ? std::clamp(static_cast<float>(std::atof(e)), 0.3f, 1.0f) : 1.0f;
-        }();
-        auto short_result = short_anchor_chirp_sync_->detectDualChirpWithEarlierRecovery(
-            samples, threshold * kShortDetectScale);
-        if (short_result.success) {
-            chirp_result = short_result;
-            cs = short_anchor_chirp_sync_.get();
-            short_anchor = true;
-        }
-    }
 
     result.detected = chirp_result.success;
     result.correlation = std::max(chirp_result.up_correlation, chirp_result.down_correlation);
@@ -710,9 +625,8 @@ bool OFDMChirpWaveform::detectSync(SampleSpan samples, SyncResult& result, float
         }
 
         LOG_MODEM(INFO,
-                  "OFDMChirpWaveform: Chirp detected at %d, CFO=%.1f Hz, training_start=%d%s%s",
+                  "OFDMChirpWaveform: Chirp detected at %d, CFO=%.1f Hz, training_start=%d%s",
                   chirp_result.up_chirp_start, chirp_result.cfo_hz, result.start_sample,
-                  short_anchor ? " [SHORT-ANCHOR]" : "",
                   burst_interleaved_detected_ ? " [BURST-INTERLEAVED]" : "");
     }
 

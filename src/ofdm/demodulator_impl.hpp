@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 #include "ofdm/frequency_selectivity.hpp"
-#include "delay_domain_interpolator.hpp"
+#include "wiener_interpolator.hpp"
 
 namespace ultra {
 
@@ -49,19 +49,6 @@ struct OFDMDemodulator::Impl {
     std::vector<Complex> equalized_scratch;
     std::vector<Complex> constellation_update_scratch;
 
-    // LTS DFT-denoise gate + tap window. Initialized from env in the constructor
-    // so DEFAULT behavior is unchanged, but settable from a test via
-    // OFDMDemodulator::setLtsDftDenoise() so the offline H-MSE harness can flip
-    // it on/off without re-reading the environment.
-    bool dft_denoise_enabled_ = false;
-    int dft_denoise_taps_ = 0;
-
-    // Lever ① CFO-clean 2-LTS averaging (ULTRA_LTS_CFO_AVG): align all LTS symbols to
-    // the LAST symbol's phase frame (common per-symbol CFO rotation), then average ->
-    // -10log10(N) dB H-noise (-3 dB for N=2) with no phase mismatch. Settable from a
-    // test via OFDMDemodulator::setLtsCfoAvg(). Default off until harness+GUI-proven.
-    bool lts_cfo_avg_enabled_ = false;
-
     // Channel estimate (per carrier)
     std::vector<Complex> channel_estimate;
     // 2026-06-12 Phase 2b: per-carrier NORMALIZED channel-estimate error variance (the
@@ -69,12 +56,6 @@ struct OFDMDemodulator::Impl {
     // populated in updateChannelEstimate, consumed in equalize() as the eps_H LLR term
     // (ULTRA_HERR_LLR_K). Indexed by fft carrier, parallel to channel_estimate.
     std::vector<float> per_carrier_h_error_var_;
-    // F166 Stage B (ULTRA_NOTCH_NV): most recent RAW direct LS pilot observation
-    // power per FFT carrier + the data-symbol index it was taken at. The one
-    // signal that sees through Wiener notch-smoothing (the scattered pattern
-    // revisits every carrier each `spacing` symbols).
-    std::vector<float> per_carrier_raw_obs_power_;
-    std::vector<int64_t> per_carrier_raw_obs_symbol_;
     // 2026-05-29 diag (ULTRA_GENIE_LTS_FREEZE): a frozen copy of the full-band LTS
     // channel estimate, re-applied to every data symbol to bypass sparse-pilot
     // re-interpolation. On a frozen/noiseless channel the LTS H is the exact true H
@@ -178,27 +159,15 @@ struct OFDMDemodulator::Impl {
     // pool. The decoder feeds it one per-frame |H|^2 snapshot from getLastLTSChannelMagnitude().
     // See docs/CHANNEL_DISCRIMINATOR_DESIGN_2026_06_15.md.
 
-    // Wiener correlation-model parameters. Default to the env-aware values (robustDopplerHz/
-    // robustDelaySpreadS, Moderate-HF 0.5 Hz / 1.0 ms). When the decoder has a valid Doppler-
+    // Wiener correlation-model parameters. Default to the Moderate-HF assumptions
+    // (kRobustDopplerHz / kRobustDelaySpreadS, 0.5 Hz / 1.0 ms). When the decoder has a valid Doppler-
     // coherence verdict it pushes the channel-class-derived values here (Good => 0.1 Hz / 0.5 ms,
     // less pessimistic forgetting), closing ADAPTIVITY_AUDIT Case #2. override_active_ false =>
-    // use the env-aware default (preserves ULTRA_WIENER_* knobs).
+    // use the Moderate-HF default.
     bool wiener_params_override_active_ = false;
     float wiener_doppler_hz_override_ = 0.5f;
     float wiener_delay_spread_s_override_ = 1.0e-3f;
 
-    // ULTRA_PILOT_DFT_INTERP (default OFF): reconstruct the data-carrier channel
-    // from a DELAY-DOMAIN (CIR) model instead of the frequency-smoothness prior.
-    // Refreshed once per OFDM symbol at the top of updateChannelEstimate() —
-    // deliberately NOT a function-local `static const`, which latches on first
-    // call and has produced un-A/B-able knobs in this codebase before.
-    // See src/ofdm/delay_domain_interpolator.hpp for the derivation.
-    bool delay_domain_interp_ = false;
-    ofdm_cir::DelayWindow delay_domain_window_{};
-    // Per-symbol scratch: de-sloped pilot observations keyed by PHYSICAL carrier
-    // index (used only when the Wiener path is inactive; the Wiener path feeds its
-    // own time-extrapolated observations through the same kernel).
-    std::vector<ofdm_wiener::Observation1D> delay_domain_pilot_obs_;
 
     // 2026-05-28: runtime LDPC codeword block size. Default 648 (Z=27 legacy).
     // Set to 1944 via OFDMDemodulator::setActiveLDPCBlockSize when a burst

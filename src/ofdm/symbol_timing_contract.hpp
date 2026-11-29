@@ -61,11 +61,6 @@
 //     So the effective time index RESTARTS AT 0 EVERY FRAME. Any reasoning that
 //     treats it as a session-absolute clock is wrong today.
 //
-//     Related latent inconsistency: per_carrier_raw_obs_symbol_ is stamped with
-//     the BARE current_data_symbol_index_ (channel_equalizer_pilot.cpp:810) while
-//     the adjacent Wiener push adds the base. Self-consistent while the base is 0;
-//     the two clocks diverge the moment it is not.
-//
 // C3. ABSOLUTE SAMPLE INDICES ARE PER-EPOCH, NOT SESSION-MONOTONE.
 //     StreamingDecoder::reset() sets total_fed_ = 0 (streaming_decoder.cpp:1349),
 //     so the absolute timeline rewinds on every reset. Truth H must therefore be

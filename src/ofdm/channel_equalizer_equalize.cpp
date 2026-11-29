@@ -72,26 +72,9 @@ float relativeFadeNoiseInflation(float h_power, float frame_mean_h_power) {
         frame_mean_h_power <= 0.0f || h_power < 0.0f) {
         return 1.0f;
     }
-    // 2026-05-28: env-tunable for sparse-pilot experiment. Default kRelFadeOnset
-    // 0.25 (~6 dB below mean) and kMaxRelInflation 30 (cap at 15 dB down-weight)
-    // were tuned for the dense 12-pilot baseline. With 6 pilots the Wiener may
-    // smooth THROUGH deep nulls so h_power looks normal — pushing the onset
-    // higher (e.g. 0.50 = -3 dB) makes the down-weight act earlier on borderline
-    // carriers, and a higher cap lets really-bad carriers turn into near-erasures.
-    static const float kRelFadeOnset = []() {
-        if (const char* env = std::getenv("ULTRA_REL_FADE_ONSET")) {
-            const float v = static_cast<float>(std::atof(env));
-            if (v > 0.0f && v < 1.0f) return v;
-        }
-        return 0.25f;
-    }();
-    static const float kMaxRelInflation = []() {
-        if (const char* env = std::getenv("ULTRA_REL_FADE_MAX")) {
-            const float v = static_cast<float>(std::atof(env));
-            if (v >= 1.0f && v <= 1000.0f) return v;
-        }
-        return 30.0f;
-    }();
+    // Onset 0.25 (~6 dB below the frame mean); cap 30 (15 dB down-weight).
+    constexpr float kRelFadeOnset = 0.25f;
+    constexpr float kMaxRelInflation = 30.0f;
     const float rel = h_power / frame_mean_h_power;  // 1.0 = average carrier
     if (rel >= kRelFadeOnset) {
         return 1.0f;
@@ -631,40 +614,7 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
                     static_cast<size_t>(idx) < per_carrier_h_error_var_.size()) {
                     h_err_var = kHerrLlrK * per_carrier_h_error_var_[idx] * h_power;
                 }
-                // ── STAGE B: notch reliability floor (ULTRA_NOTCH_NV, default
-                // OFF) ── D1: the Wiener smooths a parked notch SHALLOW, |H_est|²
-                // over-reads, nv collapses, and the carrier emits confident-wrong
-                // LLRs (F142: |LLR| 8-14 where erasures belong). The raw direct
-                // LS pilot observation is the one signal that sees the notch
-                // (E[O_k] = P_true + σ²): the reliability power may never exceed
-                // what was directly OBSERVED plus its own noise allowance,
-                //   P_rel = min(|H_est|², O_k + σ²).
-                // The equalizer TAP stays on the smoothed estimate (phase
-                // quality); only the noise-variance denominator uses P_rel. On
-                // AWGN/flat channels O_k ≈ P_est → min() is a no-op — no
-                // clean-channel regression by construction. Age bound = 3
-                // scattered-pattern revisit cycles (≪ the seconds a notch parks).
-                static const bool kNotchNv = []() {
-                    const char* e = std::getenv("ULTRA_NOTCH_NV");
-                    return e && e[0] != '\0' && !(e[0] == '0' && e[1] == '\0');
-                }();
-                float nv_denom = mmse_denom;
-                if (kNotchNv &&
-                    static_cast<size_t>(idx) < per_carrier_raw_obs_power_.size() &&
-                    per_carrier_raw_obs_symbol_[idx] >= 0) {
-                    const int64_t obs_age =
-                        static_cast<int64_t>(current_data_symbol_index_) -
-                        per_carrier_raw_obs_symbol_[idx];
-                    const int64_t max_age =
-                        3 * static_cast<int64_t>(std::max(1u, config.pilot_spacing));
-                    if (obs_age >= 0 && obs_age <= max_age) {
-                        const float p_rel = std::min(
-                            h_power,
-                            per_carrier_raw_obs_power_[idx] + noise_variance);
-                        nv_denom = p_rel + noise_variance;
-                    }
-                }
-                carrier_noise_var[i] = (noise_variance + h_err_var) / nv_denom;
+                carrier_noise_var[i] = (noise_variance + h_err_var) / mmse_denom;
                 carrier_noise_var[i] = std::max(MIN_CARRIER_NOISE_VAR, std::min(MAX_CARRIER_NOISE_VAR, carrier_noise_var[i]));
             }
         }
@@ -903,53 +853,6 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
         }
     }
 
-    // ── STAGE A: ZF-consistent LLR unbias (ULTRA_ZF_LLR_UNBIAS, default OFF) ──
-    // F142/F165 notch forensics (docs: docs/LLR_NOTCH_CALIBRATION_2026_07_06.md, D3): the MMSE
-    // output eq = conj(H)·Y/(|H|²+σ²) is SHRUNK by β = |H|²/(|H|²+σ²), but the
-    // demapper compares |eq| against UNBIASED amplitude thresholds (16QAM ring
-    // 2/√10) — on a low-γ carrier outer points systematically read as inner:
-    // deterministic wrong-sign ring bits with confident magnitude. Dividing the
-    // (eq, nv) pair by β restores the unbiased statistic:
-    //   eq' = conj(H)·Y/|H|²   nv' = σ²_eff/|H|²
-    // Sign-bit LLRs (QPSK/BPSK, and every sign bit of QAM) are ∝ eq/nv —
-    // bit-identical under the common scale — while amplitude-bit scale 2/nv'
-    // → 0 as the true notch deepens: near-erasure with no gate, no cap, no
-    // modulation branch. Runs LAST so every in-function DD/EVM/chi-sq consumer
-    // above sees today's MMSE statistics unchanged.
-    // PAIRING GUARD (mandatory): nv' beyond MAX_CARRIER_NOISE_VAR cannot ride
-    // the clamp (eq' would keep growing while nv' saturates — manufacturing the
-    // exact confident-wrong failure this fixes): that deep (γ < −20 dB) is a
-    // declared erasure.
-    static const bool kZfLlrUnbias = []() {
-        const char* e = std::getenv("ULTRA_ZF_LLR_UNBIAS");
-        return e && e[0] != '\0' && !(e[0] == '0' && e[1] == '\0');
-    }();
-    if (kZfLlrUnbias) {
-        for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
-            const int idx = data_carrier_indices[i];
-            const Complex h_used =
-                use_adaptive ? lms_weights[idx] : channel_estimate[idx];
-            const float p = std::norm(h_used);
-            const float denom = p + noise_variance;
-            if (p <= 1e-10f || denom <= 1e-10f) {
-                if (i < carrier_erasure_flags_.size()) carrier_erasure_flags_[i] = 1;
-                equalized[i] = Complex(0, 0);
-                carrier_noise_var[i] = MAX_CARRIER_NOISE_VAR;
-                continue;
-            }
-            const float inv_beta = denom / p;  // ≥ 1 by construction
-            const float nv_unbiased = carrier_noise_var[i] * inv_beta;
-            if (nv_unbiased >= MAX_CARRIER_NOISE_VAR) {
-                if (i < carrier_erasure_flags_.size()) carrier_erasure_flags_[i] = 1;
-                equalized[i] = Complex(0, 0);
-                carrier_noise_var[i] = MAX_CARRIER_NOISE_VAR;
-            } else {
-                equalized[i] *= inv_beta;
-                carrier_noise_var[i] = std::max(MIN_CARRIER_NOISE_VAR, nv_unbiased);
-            }
-        }
-    }
-
     // ── MEASURED TOTAL-ERROR LLR NOISE (ULTRA_LLR_MEASURED_NV, default ON) ──
     // LLR noise from the frame's own decision residual, as a Gaussian scale
     // mixture — derivation in measured_llr_noise.hpp.
@@ -981,7 +884,7 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
     //     confident than the existing model allows).
     // Modulation-agnostic by construction: hardDecision of the in-scope
     // constellation, no per-mod constant, no tuned constant. Runs LAST so the DD
-    // tracker gates, EVM meter and ZF stage above all see today's statistics.
+    // tracker gates and EVM meter above see today's statistics.
     static const bool kMeasuredNv = [] {
         if (const char* e = std::getenv("ULTRA_LLR_MEASURED_NV")) {
             return !(e[0] == '0' && e[1] == '\0');
@@ -1018,13 +921,12 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
         measured_residual_cells_ += static_cast<double>(sym_cells);
         if (measured_residual_cells_ > 0.0) {
             const double s2 = measured_residual_sum_ / measured_residual_cells_;
-            // Same domain as the (eq, nv) pair the demapper reads: ZF-unbiased
-            // when that stage ran, MMSE otherwise.
+            // Same (MMSE) domain as the (eq, nv) pair the demapper reads.
             auto denomOf = [&](size_t i) {
                 const int idx = data_carrier_indices[i];
                 const Complex h = use_adaptive ? lms_weights[idx] : channel_estimate[idx];
                 const float p = std::norm(h);
-                return static_cast<double>(kZfLlrUnbias ? p : (p + noise_variance));
+                return static_cast<double>(p + noise_variance);
             };
             // Pass A: expected variance per cell, and the standardized moments.
             for (size_t i = 0; i < nd; ++i) {

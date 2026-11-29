@@ -51,7 +51,7 @@
 // inter-frame common phase), not as a pending win.
 //
 // WHAT IT IS NOT. This is NOT the existing pre-FEC decision-directed tracker
-// (`dd_qam16_*`, ULTRA_COHERENT_DD_OFF). That one hard-decides X from Y/H_hat, so
+// (`dd_qam16_*`). That one hard-decides X from Y/H_hat, so
 // its errors are CORRELATED with the estimate it feeds — a positive-feedback loop,
 // measured FLAT on this exact problem (31/150 vs 31 baseline, 2026-05-29) and,
 // per BUG-8PSK-001, actively harmful on 8PSK. Post-FEC X is verified, so H_dd's

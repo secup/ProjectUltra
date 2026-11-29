@@ -27,19 +27,6 @@ OFDMDemodulator::Impl::Impl(const ModemConfig& cfg)
     , mixer(cfg.center_freq, cfg.sample_rate)
     , sync_threshold(cfg.sync_threshold)
 {
-    // Initialize the LTS DFT-denoise gate + tap window from the environment so
-    // DEFAULT behavior is identical to the prior static-env read. A test can
-    // override these via OFDMDemodulator::setLtsDftDenoise().
-    {
-        const char* e = std::getenv("ULTRA_LTS_DFT_DENOISE");
-        dft_denoise_enabled_ = (e && e[0] == '1');
-        const char* taps = std::getenv("ULTRA_LTS_DFT_DENOISE_TAPS");
-        dft_denoise_taps_ = taps ? std::atoi(taps) : 0;
-        // Lever ① CFO-clean 2-LTS averaging gate (default off).
-        const char* avg = std::getenv("ULTRA_LTS_CFO_AVG");
-        lts_cfo_avg_enabled_ = (avg && avg[0] == '1');
-    }
-
     symbol_samples = cfg.getSymbolDuration();
     baseband_scratch.resize(symbol_samples);
     symbol_scratch.resize(cfg.fft_size);
@@ -48,8 +35,6 @@ OFDMDemodulator::Impl::Impl(const ModemConfig& cfg)
     constellation_update_scratch.reserve(static_cast<size_t>(cfg.num_carriers));
     channel_estimate.resize(cfg.fft_size, Complex(1, 0));
     per_carrier_h_error_var_.assign(cfg.fft_size, 0.0f);  // Phase 2b eps_H term; 0 = no inflation
-    per_carrier_raw_obs_power_.assign(cfg.fft_size, 0.0f);   // F166 Stage B
-    per_carrier_raw_obs_symbol_.assign(cfg.fft_size, -1);    // -1 = never observed
     wiener_pilot_history_.resize(static_cast<size_t>(cfg.num_carriers));
     wiener_time_estimate_.resize(static_cast<size_t>(cfg.num_carriers), Complex(0, 0));
     wiener_time_error_var_.resize(static_cast<size_t>(cfg.num_carriers), 1.0f);

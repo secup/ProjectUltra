@@ -22,37 +22,12 @@ using namespace demod_constants;
 
 namespace {
 
-// 2026-05-28: these are MODERATE-HF assumptions baked into the Wiener
-// correlation model. Good HF is 0.5 ms / 0.1 Hz — the time-correlation
-// model was throwing away older pilot observations 5x too aggressively
-// on Good, hurting sparse-pilot performance. Env-tunable so we can
-// test the Good-tuned values against the failing sp10_s2 seed.
-// Read-once: these are called inside the per-carrier Wiener interpolation loop
-// (lines ~243/287). getenv() is a linear scan of environ and not thread-safe, so
-// re-reading per carrier is a real-time hazard on the equalizer hot path. The env
-// is set at process start only (no mid-run putenv of PHY knobs), so a function-
-// local static cache is behavior-neutral — same value, read once. Matches the
-// read-once idiom in channel_equalizer_equalize.cpp (kRelFadeOnset).
-inline float robustDelaySpreadS() {
-    static const float cached = []() {
-        if (const char* env = std::getenv("ULTRA_WIENER_DELAY_SPREAD_S")) {
-            const float v = static_cast<float>(std::atof(env));
-            if (v > 0.0f && v < 0.01f) return v;
-        }
-        return 1.0e-3f;
-    }();
-    return cached;
-}
-inline float robustDopplerHz() {
-    static const float cached = []() {
-        if (const char* env = std::getenv("ULTRA_WIENER_DOPPLER_HZ")) {
-            const float v = static_cast<float>(std::atof(env));
-            if (v > 0.0f && v < 10.0f) return v;
-        }
-        return 0.5f;
-    }();
-    return cached;
-}
+// Wiener correlation-model defaults: Moderate-HF assumptions (1 ms delay spread,
+// 0.5 Hz Doppler), used until the decoder pushes a channel-class-derived override
+// (wiener_params_override_active_). Pessimistic on Good HF (0.5 ms / 0.1 Hz): older
+// pilot observations are forgotten faster than the channel decorrelates.
+constexpr float kRobustDelaySpreadS = 1.0e-3f;
+constexpr float kRobustDopplerHz = 0.5f;
 constexpr size_t kWienerMaxHistoryPerCarrier = 6;
 constexpr size_t kWienerMaxTimeObs = 4;
 constexpr size_t kWienerMaxFreqObs = 16;
@@ -73,7 +48,8 @@ bool coherentPublicFadingUsesLTS(Modulation mod) {
 }
 
 int diagnosticTwoPathDelaySamples() {
-    // Read-once (genie/diag oracle, off by default). See robustDelaySpreadS note.
+    // Read-once (genie/diag oracle, off by default): getenv is not thread-safe and
+    // this sits on the equalizer hot path.
     static const int cached = []() {
         const char* value = std::getenv("ULTRA_QAM16_GENIE_CHANNEL_DELAY_SAMPLES");
         if (!value || value[0] == '\0') {
@@ -346,7 +322,7 @@ Complex OFDMDemodulator::Impl::estimateWienerChannel(size_t logical_carrier,
                 [&](float delta_symbols) {
                     const float doppler = wiener_params_override_active_
                                               ? wiener_doppler_hz_override_
-                                              : robustDopplerHz();
+                                              : kRobustDopplerHz;
                     return ofdm_wiener::timeCorrelation(
                         delta_symbols, symbol_period_s, doppler);
                 });
@@ -361,19 +337,6 @@ Complex OFDMDemodulator::Impl::estimateWienerChannel(size_t logical_carrier,
         }
         wiener_time_symbol_index_ = symbol_index;
     }
-
-    // ULTRA_PILOT_DFT_INTERP: the frequency axis of the separable Wiener is where
-    // the reconstruction filter lives. Default (OFF) positions observations by
-    // LOGICAL carrier index and correlates with sinc(pi*df*tau) — the transform of a
-    // flat CONTINUOUS delay window, and blind to the DC gap (logical delta 1 across
-    // k=-1 -> k=+1 is really 2 carriers of frequency). ON positions them by PHYSICAL
-    // carrier index k and correlates with the Dirichlet kernel of an integer-sample
-    // delay window: the exact "IDFT -> truncate CIR to its support -> DFT back"
-    // operator for this (non-uniform, DC-gapped) pilot geometry, in closed form.
-    // The time axis and the observation set are untouched, so the knob is a clean
-    // reconstruction-filter A/B.
-    const bool use_delay_domain =
-        delay_domain_interp_ && delay_domain_window_.valid();
 
     std::vector<ofdm_wiener::Observation1D> freq_obs;
     freq_obs.reserve(config.num_carriers);
@@ -398,8 +361,7 @@ Complex OFDMDemodulator::Impl::estimateWienerChannel(size_t logical_carrier,
                 : wiener_time_estimate_[logical] *
                       Complex(std::cos(phase), std::sin(phase));
         freq_obs.push_back(ofdm_wiener::Observation1D{
-            use_delay_domain ? static_cast<float>(k)
-                             : static_cast<float>(logical),
+            static_cast<float>(logical),
             desloped,
             std::max(noise_norm, wiener_time_error_var_[logical])});
     }
@@ -409,23 +371,17 @@ Complex OFDMDemodulator::Impl::estimateWienerChannel(size_t logical_carrier,
         ? target_fft_for_pos
         : target_fft_for_pos - static_cast<int>(config.fft_size);
 
-    const auto freq_estimate = use_delay_domain
-        ? ofdm_cir::reconstruct(freq_obs,
-                                static_cast<float>(target_k_for_pos),
-                                delay_domain_window_.taps,
-                                config.fft_size,
-                                kWienerMaxFreqObs)
-        : ofdm_wiener::estimate1D(
-              freq_obs,
-              static_cast<float>(logical_carrier),
-              kWienerMaxFreqObs,
-              [&](float delta_logical) {
-                  const float delay = wiener_params_override_active_
-                                          ? wiener_delay_spread_s_override_
-                                          : robustDelaySpreadS();
-                  return ofdm_wiener::frequencyCorrelation(
-                      delta_logical, carrier_spacing_hz, delay);
-              });
+    const auto freq_estimate = ofdm_wiener::estimate1D(
+        freq_obs,
+        static_cast<float>(logical_carrier),
+        kWienerMaxFreqObs,
+        [&](float delta_logical) {
+            const float delay = wiener_params_override_active_
+                                    ? wiener_delay_spread_s_override_
+                                    : kRobustDelaySpreadS;
+            return ofdm_wiener::frequencyCorrelation(
+                delta_logical, carrier_spacing_hz, delay);
+        });
     if (!freq_estimate.valid) {
         if (out_error_var) {
             *out_error_var = 1.0f;
@@ -829,19 +785,6 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
                                       static_cast<int64_t>(current_data_symbol_index_),
                                   h_ls_all[i],
                                   wiener_noise_norm);
-        // F166 Stage B: persist the RAW observation power (pre-Wiener) — the
-        // interpolator's sinc prior + diagonal loading smooths parked notches
-        // SHALLOW (its own comment: "may smooth THROUGH deep nulls"), which is
-        // the D1 confident-wrong mechanism. Always written; consumers gate.
-        if (i < pilot_carrier_indices.size()) {
-            const int fft_idx = pilot_carrier_indices[i];
-            if (fft_idx >= 0 &&
-                static_cast<size_t>(fft_idx) < per_carrier_raw_obs_power_.size()) {
-                per_carrier_raw_obs_power_[fft_idx] = std::norm(h_ls_all[i]);
-                per_carrier_raw_obs_symbol_[fft_idx] =
-                    static_cast<int64_t>(current_data_symbol_index_);
-            }
-        }
     }
 
     // Fading index: normalized magnitude variance (0 = flat, >0.1 = fading).
@@ -1032,28 +975,8 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
     prev_pilot_logical_indices = pilot_logical_carrier_indices;
 
     // Interpolate between pilots
-    // 2026-05-28 REVERTED: QPSK DD attempted but regressed baseline (sp5 12-pilot
-    // went FAIL on seed 2 with DD on — bad hard decisions during fades poison
-    // the channel estimate and cascade). DD is only safe on QAM8/QAM16 today.
-    // Worth re-attempting with a reliability gate (only DD a symbol when its
-    // EVM is well inside the 95% Gaussian noise radius), but that's bigger work.
-    // Optional opt-in via ULTRA_QPSK_DD=1 for further experimentation.
-    const bool qpsk_dd_optin = []() {
-        if (const char* env = std::getenv("ULTRA_QPSK_DD")) {
-            return std::atoi(env) == 1;
-        }
-        return false;
-    }();
-    // 2026-05-29 test knob: ULTRA_COHERENT_DD_OFF=1 disables decision-directed
-    // channel tracking, to A/B whether DD error-propagation on fading is what
-    // breaks 8PSK on Good@20 (the comment above warns DD poisons H on bad
-    // decisions; this lets us test that hypothesis directly).
-    const bool dd_force_off = []() {
-        if (const char* env = std::getenv("ULTRA_COHERENT_DD_OFF")) {
-            return std::atoi(env) == 1;
-        }
-        return false;
-    }();
+    // Decision-directed tracking stays off for QPSK: on fades bad hard decisions
+    // poison the channel estimate and cascade (2026-05-28, sp5 12-pilot seed 2).
     // 2026-05-29 BUG-8PSK-001 — channel-adaptive DD gating. Decision-directed (DD)
     // channel tracking is the WRONG TOOL on a slowly-fading, frequency-selective
     // channel. Good HF (~0.1 Hz Doppler) is frozen over the whole burst (coherence
@@ -1071,80 +994,20 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
     // magnitude CV): AWGN reads ~0.02 (max ~0.07), Good ~0.34 (median), so 0.15
     // cleanly separates and matches the codebase's existing "faded" boundary (LLR
     // scaling onset). Adapts per-frame and per-modulation by construction — no
-    // per-mode special-case. See docs/ADAPTIVITY_AUDIT_2026_05_29.md. Env-overridable
-    // while validating; 0.15 is the principled default. DD remains the right tool for
+    // per-mode special-case. See docs/ADAPTIVITY_AUDIT_2026_05_29.md. DD remains the right tool for
     // a genuinely fast-fading channel (high Doppler) — that is its proper domain.
-    const float dd_fading_max = []() {
-        if (const char* env = std::getenv("ULTRA_DD_FADING_MAX")) {
-            const float v = static_cast<float>(std::atof(env));
-            if (v > 0.0f) return v;
-        }
-        return 0.15f;
-    }();
+    constexpr float dd_fading_max = 0.15f;
     const bool channel_flat_enough_for_dd = last_fading_index < dd_fading_max;
     const bool use_coherent_dd =
-        !dd_force_off &&
         channel_flat_enough_for_dd &&
         (config.modulation == Modulation::QAM8 ||
-         config.modulation == Modulation::QAM16 ||
-         (config.modulation == Modulation::QPSK && qpsk_dd_optin));
+         config.modulation == Modulation::QAM16);
     const bool have_qam16_dd =
         use_coherent_dd &&
         dd_qam16_channel_observations_.size() == config.fft_size &&
         dd_qam16_measurement_var_.size() == config.fft_size &&
         dd_qam16_reliability_.size() == config.fft_size;
 
-    // ULTRA_PILOT_DFT_INTERP (default OFF): delay-domain (CIR) reconstruction of the
-    // data-carrier channel. Re-read every symbol (NOT a latching `static const`) so a
-    // single binary can run both arms of an A/B. One getenv per OFDM symbol, matching
-    // the dd_force_off / dd_fading_max idiom directly above; the per-CARRIER hot loop
-    // never touches the environment.
-    delay_domain_interp_ = []() {
-        if (const char* env = std::getenv("ULTRA_PILOT_DFT_INTERP")) {
-            return std::atoi(env) == 1;
-        }
-        return false;
-    }();
-    if (delay_domain_interp_) {
-        // Window span = the SAME channel delay assumption the Wiener frequency prior
-        // uses (sinc(pi*df*tau) is the transform of a flat delay window of width tau),
-        // so the knob swaps the RECONSTRUCTION FILTER and not the channel model:
-        // channel-class override when the decoder has a Doppler-coherence verdict,
-        // else ULTRA_WIENER_DELAY_SPREAD_S / 1 ms. ULTRA_PILOT_DFT_SPAN_MS overrides
-        // it for sweeping the window independently of the Wiener prior.
-        float span_s = wiener_params_override_active_
-                           ? wiener_delay_spread_s_override_
-                           : robustDelaySpreadS();
-        if (const char* env = std::getenv("ULTRA_PILOT_DFT_SPAN_MS")) {
-            const float ms = static_cast<float>(std::atof(env));
-            if (ms > 0.0f && ms < 20.0f) {
-                span_s = ms * 1.0e-3f;
-            }
-        }
-        delay_domain_window_ = ofdm_cir::chooseDelayWindow(
-            span_s, config.sample_rate, config.fft_size,
-            config.pilot_spacing, config.getCyclicPrefix());
-        static std::atomic<int> window_log_count{0};
-        if (window_log_count < 3) {
-            LOG_DEMOD(INFO,
-                      "Delay-domain pilot interp: span=%.2f ms -> W=%d taps "
-                      "(+-%.2f ms), alias_clamped=%d cp_clamped=%d, "
-                      "unambiguous=%d samples (fft=%u, pilot_spacing=%u, cp=%u)",
-                      span_s * 1.0e3f, delay_domain_window_.taps,
-                      1.0e3f * delay_domain_window_.half_taps /
-                          static_cast<float>(config.sample_rate),
-                      delay_domain_window_.alias_clamped ? 1 : 0,
-                      delay_domain_window_.cp_clamped ? 1 : 0,
-                      config.pilot_spacing > 0
-                          ? static_cast<int>(config.fft_size / config.pilot_spacing)
-                          : static_cast<int>(config.fft_size),
-                      config.fft_size, config.pilot_spacing,
-                      config.getCyclicPrefix());
-            ++window_log_count;
-        }
-    } else {
-        delay_domain_window_ = ofdm_cir::DelayWindow{};
-    }
     {
         // Coherent pilot interpolation: phase-slope-compensated complex interpolation
         // (OFDM is coherent-only; the differential magnitude-only branch was removed).
@@ -1170,29 +1033,6 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
 
         const bool use_wiener_interpolation =
             ofdm_pilots::scatteredPilotsActive(config);
-
-        // ULTRA_PILOT_DFT_INTERP: when the Wiener path is NOT active (non-scattered
-        // pilots / differential modulation), the reconstruction filter is the plain
-        // linear interpolation above. Replace it with the delay-domain MMSE fit over
-        // THIS symbol's de-sloped pilots, positioned by PHYSICAL carrier index so the
-        // DC gap (k = -1 -> +1 is two carriers, not one) is honoured.
-        // When the Wiener path IS active the swap happens inside
-        // estimateWienerChannel() instead — same kernel, richer observation set
-        // (time-extrapolated per-carrier estimates rather than one symbol's pilots).
-        delay_domain_pilot_obs_.clear();
-        if (delay_domain_interp_ && delay_domain_window_.valid() &&
-            !use_wiener_interpolation && pilot_carrier_indices.size() >= 2) {
-            delay_domain_pilot_obs_.reserve(pilot_carrier_indices.size());
-            for (size_t i = 0; i < pilot_carrier_indices.size(); ++i) {
-                const int fft_idx = pilot_carrier_indices[i];
-                const int k = (fft_idx <= half_fft) ? fft_idx
-                                                    : fft_idx - config.fft_size;
-                delay_domain_pilot_obs_.push_back(ofdm_wiener::Observation1D{
-                    static_cast<float>(k),
-                    pilot_desloped[i],
-                    wiener_noise_norm});
-            }
-        }
 
         for (size_t dc = 0; dc < interp_table.size(); ++dc) {
             const auto& info = interp_table[dc];
@@ -1243,21 +1083,6 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
                     pilot_h,
                     &wiener_error_var);
                 have_model_error_var = true;
-            } else if (!delay_domain_pilot_obs_.empty()) {
-                const auto est = ofdm_cir::reconstruct(
-                    delay_domain_pilot_obs_,
-                    static_cast<float>(k),
-                    delay_domain_window_.taps,
-                    config.fft_size,
-                    delay_domain_pilot_obs_.size());
-                if (est.valid && std::isfinite(est.value.real()) &&
-                    std::isfinite(est.value.imag())) {
-                    // Reconstructed in the de-sloped domain; re-slope like the
-                    // linear path it replaces.
-                    pilot_h = est.value * reslope;
-                    wiener_error_var = est.error_var;
-                    have_model_error_var = true;
-                }
             }
 
             // 2026-06-12 Phase 2b: persist the per-carrier normalized H-estimate error

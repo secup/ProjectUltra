@@ -6,7 +6,6 @@
 #include "ultra/logging.hpp"
 #include "demodulator_constants.hpp"
 #include "pilot_pattern.hpp"
-#include "papr_ace.hpp"
 #include "genie_tx_capture.hpp"
 #include "ultra/ofdm_link_adaptation.hpp"
 #include <algorithm>
@@ -273,26 +272,6 @@ struct OFDMModulator::Impl {
             }
         }
 
-        // ACE PAPR reduction (ULTRA_ACE_PAPR, default off; 2026-07-13). DATA
-        // symbols only (genie_capture marks them — never LTS/probe/preamble, so
-        // sync/channel-estimation waveforms stay pristine) and coherent mods
-        // only. Extends outer constellation points OUTWARD to shave time peaks
-        // → after the TX peak-normalization, ~0.8 dB more average power on the
-        // air, with ZERO harmful EVM (points move only away from decision
-        // boundaries → RX BER equal-or-better). No RX change. Unit-proven in
-        // test_papr_ace. Unlike the crude clip (rig-measured −58% on clean
-        // channels), ACE is strictly non-negative.
-        static const bool ace_enabled = [] {
-            const char* e = std::getenv("ULTRA_ACE_PAPR");
-            return e != nullptr && e[0] != '\0' && e[0] != '0';
-        }();
-        if (ace_enabled && genie_capture &&
-            ultra::ofdm_link_adaptation::isCoherentModulation(config.modulation)) {
-            ofdm::papr_ace::applyAce(freq_domain, data_carrier_indices,
-                               config.modulation, fft,
-                               /*clip_ratio=*/1.6f, /*max_iters=*/8, /*mu=*/1.0f);
-        }
-
         // 2026-05-29 diag (ULTRA_GENIE_DATA_AIDED): capture the exact transmitted
         // freq-domain symbol so the decoder can form the true per-symbol channel
         // H[k] = Y[k]/X[k]. ONLY for DATA symbols (genie_capture=true at the data
@@ -301,12 +280,9 @@ struct OFDMModulator::Impl {
         // offset of its FRAME (frame_data_base, supplied by the encoder) plus its index
         // within that frame and the carrier geometry; the decoder addresses entries by
         // (frame anchor, symbol index), never by a FIFO cursor. Frame granularity is
-        // load-bearing — see genie_tx_capture.hpp.
-        //
-        // 2026-07-28 ORDERING FIX: the capture now sits AFTER the ACE block above,
-        // i.e. it captures what actually goes into the IFFT. It used to sit before
-        // ACE, so with ULTRA_ACE_PAPR=1 the genie divided by the PRE-ACE symbol while
-        // the wire carried the POST-ACE one — a silently wrong "exact" H.
+        // load-bearing — see genie_tx_capture.hpp. Capture exactly what goes into
+        // the IFFT: any freq-domain change made after this point would make the
+        // genie divide by a symbol the wire never carried.
         if (genie_capture && ultra::genie::txCapture().enabled) {
             ultra::genie::txCapture().push(freq_domain,
                                            ultra::genie::txCapture().frame_data_base,
