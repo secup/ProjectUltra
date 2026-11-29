@@ -81,7 +81,15 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
   7.3 Hz): AWGN and Good 20 identical to the second, AWGN 3 within 1-7 s. Good -2 dB (1 KB) varies
   with timing: the same channel seed lands on one of a few outcome patterns (230 / 276 / 316 s on
   seed 33 on both builds); a DSP-only build that cannot change MC-DPSK logic shifted the mix as
-  well. Final multi-seed result: see the next line.
+  well.
+- **OPEN before merging to main (AWGN 3 dB, 4 KB):** builds that contain commit dbad9617 (cross-frame
+  interleave paths deleted) show occasional slow runs: 7 of 25 took 186-246 s, against 0 of 35 runs on
+  main and on the earlier cleanup commits (worst 182 s). Means over seeds 44-99: main 160 s, after the
+  knob freezes 157, after the orphan pass 158, after the Z=81 removal 158, final 171. The slow runs lose
+  one group's descriptor (header CRC mismatch after a robust retry), the search re-anchors, and the rate
+  verdict for that group arrives ~14 s late as "geometry-unproven-hold". Not root-caused: the reviewed
+  hunks of dbad9617 read as equivalent, and the post-split build 72cbf5e6 (which contains it) ran 6/6
+  clean. AWGN 20, ITU Good 20 and ITU Good -2 dB are equal to main.
 
 ## 2026-11-28 — README: one current performance table
 
