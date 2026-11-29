@@ -233,18 +233,18 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
         remote_call_ = src_call.empty() ? "REMOTE" : src_call;
         remote_hash_ = frame.src_hash;  // Store hash for routing
 
-        // Use measured SNR from modem (set via setMeasuredSNR). #58 increment 3:
+        // Use measured SNR from modem (set via setMeasuredSNR):
         // this is the connect-SNR-pool aggregate (clustered dB-mean of this
         // handshake's data-aided readings — CONNECT + retry decodes), else the raw
         // last-write-wins scalar when the pool has no qualifying reading. The same
         // value feeds the selection, the CW pick, the CONNECT_ACK wire byte and the
         // logs below, so all views of the pick stay consistent.
         snr_db = rateSelectionSnrDb();
-        // #58 increment 4: the entry-pick FADING is pooled exactly like the SNR
+        // The entry-pick FADING is pooled exactly like the SNR
         // (single-frame fading at Watterson Good scatters 0.24-0.74 around the
-        // 0.65 Good/Moderate boundary — one 0.66 CONNECT reading mis-classed a
-        // dial-20 Good channel Moderate -> QPSK R1/4 entry). Knob-off (or a pool
-        // with no fading-carrying reading) this IS fading_index_, byte-identical.
+        // 0.65 Good/Moderate boundary — one 0.66 CONNECT reading would mis-class a
+        // Good channel Moderate -> QPSK R1/4 entry). With a pool that has no
+        // fading-carrying reading this IS fading_index_.
         // The pool can only average what it has: a clean first-try handshake gives
         // N_eff=1, so ALSO shrink the classification input by the standard error
         // (entryClassificationFadingIndex — see the sigma provenance there); raw kept
@@ -381,7 +381,7 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
             }
         }
 
-        // 2026-05-28: ULTRA_MAX_OFDM_RATE responder-side bootstrap cap.
+        // ULTRA_MAX_OFDM_RATE responder-side bootstrap cap (experiment knob).
         if (const char* env = std::getenv("ULTRA_MAX_OFDM_RATE")) {
             const std::string s(env);
             const CodeRate cap = (s == "R1_2" || s == "r1_2") ? CodeRate::R1_2
@@ -485,7 +485,7 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
             }
         }
 
-        // 2026-05-28: ULTRA_FRAME_CW env override (responder bootstrap path).
+        // ULTRA_FRAME_CW env override (responder bootstrap path).
         if (const char* env = std::getenv("ULTRA_FRAME_CW")) {
             const int v = std::atoi(env);
             if (v >= v2::kMinFixedFrameCodewords && v <= v2::kMaxFixedFrameCodewords) {
@@ -550,8 +550,7 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
         // NOTE: Don't call on_handshake_confirmed_ yet - wait for first frame from initiator
 
         // Notify application of initial data mode. snr_is_wire=false: this is the
-        // responder's OWN reading (the GUI used to mislabel it "(wire_peer)" — the
-        // tell was peer_fading==local_fading on every connect line). entry_fading:
+        // responder's OWN reading, not the peer's wire value. entry_fading:
         // the GUI connect line shows the fading that drove the pick, matching the
         // pooled snr_db it already shows.
         notifyDataModeChanged(snr_db, entry_fading, /*snr_is_wire=*/false);
@@ -621,7 +620,7 @@ void Connection::handleConnectAck(const v2::ConnectFrame& frame, const std::stri
         : connection_policy::recommendCWCount(init_mod, init_rate, negotiated_mode_);
 
     // Apply the initial data mode immediately.
-    // 2026-05-28: ULTRA_FRAME_CW env override (initiator CONNECT_ACK path).
+    // ULTRA_FRAME_CW env override (initiator CONNECT_ACK path).
     if (const char* env = std::getenv("ULTRA_FRAME_CW")) {
         const int v = std::atoi(env);
         if (v >= v2::kMinFixedFrameCodewords && v <= v2::kMaxFixedFrameCodewords) {
@@ -979,8 +978,8 @@ void Connection::handleTurnRequest(const v2::ControlFrame& frame, const std::str
         }
         // Neither station holds the turn: only a station without it sends TURN_REQUEST, and we do
         // not have it either. That happens when a TURNOVER is lost - the yielding side believes
-        // the peer took the turn, the peer never heard it - and both waited for the other forever
-        // (TNC on ITU Good 8 dB: 26 TURN_REQUESTs over 220 s, ignored; BUG-ORPHANED-DATA-TURN).
+        // the peer took the turn, the peer never heard it - and both would wait for the other
+        // forever (BUG-ORPHANED-DATA-TURN).
         // Grant it. If we want the turn too, the initiator keeps its claim and the responder
         // grants, so the two can never both take it.
         const bool we_want_turn = hasLocalDataWaitingForTurn();
@@ -1115,7 +1114,7 @@ void Connection::requestModeChange(Modulation new_mod, CodeRate new_rate,
     // count via --cw-count (config_.forced_cw_count != 0), preserve that
     // override across mode changes — otherwise auto-pick from rate.
     // Without this, a later MODE_CHANGE would silently drop the user's
-    // override (caught by Codex, 2026-05-04).
+    // override.
     // CW count for the new rung: uses the Doppler-coherence-REFINED fading index
     // (BUG-DOPPLER-COHERENCE-MODECHANGE-WIPE follow-through: this is the mid-stream
     // negotiate site, where the coherence verdict CAN be valid — equals the raw
@@ -1347,7 +1346,7 @@ void Connection::handleDataPayload(const Bytes& payload, bool more_data,
         } else if (complete_payload[0] ==
                        static_cast<uint8_t>(PayloadType::BINARY_OBJECT) &&
                    complete_payload.size() >= kMessageObjectPrefixBytes) {
-            // A binary object in DATA frames (the framing since 2026-11-23): its bytes go to the
+            // A binary object in DATA frames: its bytes go to the
             // data consumer only, never to the text-message callback.
             const uint8_t object_id = complete_payload[1];
             if (messageObjectAlreadyDelivered(object_id)) {

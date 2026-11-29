@@ -271,7 +271,7 @@ public:
     // verdict (connection_policy::RxLevelVerdict as int) + measurement seq. Call BEFORE
     // onBurstGroupReceived so the drive advisory rides that group's tone-burst ACK.
     void setRxLevelVerdict(int verdict, uint32_t seq);
-    // RX-AUTHORITY (2026-07-05): fresh per-group receiver channel measurements
+    // RX-AUTHORITY: fresh per-group receiver channel measurements
     // (broadband SNR EMA, fading index, coherence disc) from the decoder's lock-free
     // atomics. Call BEFORE onBurstGroupReceived so the rung command rides that
     // group's ACK.
@@ -329,7 +329,7 @@ public:
         connection_.setDriveAdvisoryCallback(std::move(cb));
     }
 
-    // BUG-MC-RETRY-SPURIOUS (2026-07-04): host TX-keyed predicate — see
+    // BUG-MC-RETRY-SPURIOUS: host TX-keyed predicate — see
     // Connection::setTxActiveProvider. Set once at wiring; called from the engine
     // tick under the mutex, so it must be trivially thread-safe (read an atomic).
     void setTxActiveProvider(std::function<bool()> provider) {

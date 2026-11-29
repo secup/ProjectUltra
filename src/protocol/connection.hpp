@@ -266,12 +266,12 @@ public:
 
     void setTransmitCallback(TransmitCallback cb);
     void setTransmitInfoCallback(TransmitInfoCallback cb);
-    // BUG-MC-RETRY-SPURIOUS (2026-07-04): host-provided "is our TX keyed right now"
+    // BUG-MC-RETRY-SPURIOUS: host-provided "is our TX keyed right now"
     // predicate (the app's tx_in_progress_ atomic). While WE are transmitting we
     // physically cannot have decoded the peer's control ACK (half-duplex), so the
     // MODE_CHANGE retry deadline HOLDS during own TX instead of ticking — the timer
     // effectively anchors at key-UP of the burst that carried the frame. Unwired
-    // (headless/tests) => nullptr => legacy request-anchored behavior.
+    // (headless/tests) => nullptr => request-anchored deadline.
     void setTxActiveProvider(std::function<bool()> provider) {
         tx_active_provider_ = std::move(provider);
     }
@@ -324,7 +324,7 @@ public:
     // MODE/RATE SWITCH is a CONFIGURATION event — it legitimately needs one full
     // anchor for the geometry change, but it says nothing about whether the channel
     // still supports skipping, so erasing the streak there throws away evidence and
-    // (measured, 2026-07-26) is why the skip arms far less often than it could.
+    // makes the skip arm far less often than it could.
     // uint8_t rather than an enum class so existing bool call sites still convert.
     static constexpr uint8_t kAnchorReasonNone = 0;
     static constexpr uint8_t kAnchorReasonResend = 1;      // delivery evidence -> recool
@@ -583,10 +583,10 @@ public:
         measured_snr_source_ = source;
         measured_snr_data_aided_ = (source == SNRSource::MCDPSK_IN_BAND) && data_aided;
         measured_snr_valid_ = true;
-        // #58 increment 3: qualifying readings ALSO enter the connect-SNR pool
+        // Qualifying readings ALSO enter the connect-SNR pool
         // (population contract enforced inside addReading: data-aided MCDPSK_IN_BAND
         // + OFDM_BROADBAND only). Fed exactly where the scalar is assigned so the
-        // trust/addressing surface is byte-identical to the scalar's.
+        // trust/addressing surface is identical to the scalar's.
         connect_snr_pool_.addReading(snr_db, source, data_aided);
     }
     float getMeasuredSNR() const { return measured_snr_db_; }
@@ -604,9 +604,9 @@ public:
         measured_snr_source_ = source;
         measured_snr_data_aided_ = (source == SNRSource::MCDPSK_IN_BAND) && data_aided;
         measured_snr_valid_ = true;
-        // #58 increment 3: see setMeasuredSNR — same feed, same contract. This feed
-        // has the fading observed with the reading, so it rides along (increment 4:
-        // the entry pick pools FADING like it pools SNR — single-frame fading at
+        // See setMeasuredSNR — same feed, same contract. This feed
+        // has the fading observed with the reading, so it rides along (the entry
+        // pick pools FADING like it pools SNR — single-frame fading at
         // Watterson Good scatters 0.24-0.74 around the 0.65 class boundary).
         connect_snr_pool_.addReading(snr_db, source, data_aided, fading_index, physical_db);
         if (std::isfinite(fading_index)) {
@@ -643,7 +643,7 @@ public:
     }
 
     void setChannelCoherence(float coherence_score, float doppler_hz, bool valid) {
-        // BUG-DOPPLER-COHERENCE-MODECHANGE-WIPE fix (2026-07-02): while CONNECTED, a valid
+        // BUG-DOPPLER-COHERENCE-MODECHANGE-WIPE: while CONNECTED, a valid
         // Good/Moderate verdict is CARRIED at the Connection layer across any modem-layer
         // rebuild (MODE_CHANGE waveform recreation, full re-anchor, RX drains). The estimator
         // is a cumulative mean that never un-validates on its own, so an invalid feed while
@@ -651,9 +651,9 @@ public:
         // verdict instead of reverting the rate ladder to the blind fading_index during the
         // ~30 s re-pooling window. Cleared at the connection boundary (enterConnected /
         // reset), so a stale verdict never leaks across connections or into the CONNECT-time
-        // pick (which stays byte-identical: coherence is always invalid at CONNECT).
+        // pick (coherence is always invalid at CONNECT).
         //
-        // doppler_hz (§RETX-PACING plumb, 2026-07-03) rides the same feed with the same
+        // doppler_hz (§RETX-PACING plumb) rides the same feed with the same
         // hold-last-valid semantics. It is the estimator's SECONDARY/approximate RMS-Doppler
         // readout (fixed nominal cadence, doppler_coherence_estimator.hpp) — consumed ONLY
         // by the order-of-magnitude retx trough-pacing deferral (clamp-bounded), never by a
@@ -679,11 +679,10 @@ public:
     // fresh measurements.
     void setRxLevelVerdict(int verdict, uint32_t seq);
 
-    // RX-AUTHORITY (2026-07-05): fresh per-group receiver channel observation from
+    // RX-AUTHORITY: fresh per-group receiver channel observation from
     // the decoder's lock-free atomics (broadband SNR EMA, per-frame fading index,
     // coherence disc). Fed by the modem binding BEFORE onBurstGroupReceived so the
-    // rung command derived from it rides THIS group's ACK. No-op storage when the
-    // knob is off (cheap floats; verdict computation is knob-gated).
+    // rung command derived from it rides THIS group's ACK.
     void setBurstChannelObservation(float snr_db, float fading_index,
                                     float coherence_score, bool coherence_valid,
                                     float doppler_hz) {
@@ -746,8 +745,8 @@ public:
     // snr_is_wire: true when snr_db arrived over the wire (peer's measurement:
     // CONNECT_ACK on the initiator, MODE_CHANGE on the receiver); false when it is
     // this station's OWN local reading (responder connect-time pick, sender-side
-    // MODE_CHANGE commit) — the GUI must label the source accordingly (the responder
-    // connect line used to mislabel a LOCAL reading as "(wire_peer)").
+    // MODE_CHANGE commit) — the GUI must label the source accordingly (a LOCAL
+    // reading must never show as "(wire_peer)").
     // The session's addresses (24-bit callsign hashes), fired on entering CONNECTED.
     using SessionAddressesCallback = std::function<void(uint32_t local_hash, uint32_t remote_hash)>;
     void setSessionAddressesCallback(SessionAddressesCallback cb) { on_session_addresses_ = std::move(cb); }
@@ -768,7 +767,7 @@ public:
     // consumed a BURST_HEADER descriptor whose mod/rate differs from the current data
     // mode — follow it at the protocol layer (RX-side applyDataMode + ARQ reconfig +
     // GUI notify). Fires NO MODE_CHANGE ACK machinery — confirmation is the group's
-    // tone-burst ACK, implicit and free. No-op while the knob is OFF (byte-identical).
+    // tone-burst ACK, implicit and free.
     // Wired decoder → ModemEngine → frontend binding → ProtocolEngine, mirroring
     // onBurstGroupReceived (same thread/locking class).
     void onDescriptorModeChange(Modulation mod, CodeRate rate, int cw_per_frame);
@@ -784,7 +783,7 @@ private:
                source == SNRSource::MCDPSK_IN_BAND;
     }
 
-    // ── #58 increment 3: connect-SNR pool accessors ──
+    // ── connect-SNR pool accessors ──
     // Tc for decorrelation clustering / wire freshness — the SAME derivation chain as
     // the retx trough pacing (measured Doppler when the coherence verdict is valid,
     // else the ITU-R design Doppler of the coherence-adjusted fading class); no tuned
@@ -804,12 +803,12 @@ private:
             connectSnrPoolTcMs(), /*handshake_only=*/true, max_age_ms);
         return std::isfinite(agg) ? agg : measured_snr_db_;
     }
-    // Entry-pick FADING, parallel to rateSelectionSnrDb() (#58 increment 4,
-    // BUG-CONNECT-FADING-VARIANCE): the fading pooled from the same handshake
+    // Entry-pick FADING, parallel to rateSelectionSnrDb()
+    // (BUG-CONNECT-FADING-VARIANCE): the fading pooled from the same handshake
     // readings, clustered by the same Tc. A SINGLE CONNECT frame's fading at
-    // Watterson Good scatters 0.24-0.74 (48-entry rig MPG@20 ledger, 18.8%
-    // false-Moderate) around the Good/Moderate boundary 0.65 — one 0.66 reading
-    // mis-classed a true-Good channel Moderate and entered at QPSK R1/4 (see
+    // Watterson Good scatters 0.24-0.74 (~19% false-Moderate) around the
+    // Good/Moderate boundary 0.65 — one 0.66 reading would mis-class a true-Good
+    // channel Moderate and enter at QPSK R1/4 (see
     // docs/CONNECT_ENTRY_CALIBRATION_2026_07_03.md). Falls back to the scalar
     // fading_index_ when no qualifying reading carries fading. Entry-pick consumers ONLY;
     // non-entry uses of fading_index_ (window sizing, file-block sizing, wire
@@ -843,8 +842,8 @@ private:
     // reach a DECISION. -10.0 dB is simultaneously the stale marker and the lowest
     // encodable reading, so a numeric consumer cannot tell "no measurement" from
     // "catastrophic channel" — and will pick the most conservative geometry for a
-    // link that may be perfectly healthy (IONOS 2026-08-05: three consecutive
-    // demotes at SNR=-10.0 during a live file transfer).
+    // link that may be perfectly healthy (repeated demotes at SNR=-10.0 during a
+    // file transfer).
     //
     // Decisions fall back to the last real scalar. measured_snr_db_ is only ever
     // assigned from a finite reading that passed acceptsRateSelectionSNR(), so it is
@@ -908,7 +907,7 @@ private:
     SNRSource measured_snr_source_ = SNRSource::NONE;
     bool measured_snr_data_aided_ = false;  // measured_snr_db_ is the data-aided MC-DPSK estimate
     bool measured_snr_valid_ = false;
-    // #58 increment 3 (BUG-CONNECT-SNR-VARIANCE): ring of the last qualifying SNR
+    // BUG-CONNECT-SNR-VARIANCE: ring of the last qualifying SNR
     // readings (see ConnectSnrPool contract in connection_policy.hpp). Aged from
     // Connection::tick (modem-time); cleared in reset()/enterDisconnected() so
     // nothing leaks across sessions. Consumed via rateSelectionSnrDb()/wireSnrDb().
@@ -947,7 +946,7 @@ private:
     // inside one fade.
     static constexpr int MODE_CHANGE_MAX_RETRIES = 4;
 
-    // ==== BUG-MC-RETRY-SPURIOUS fix 3 (receiver MODE_CHANGE dedup) — 2026-07-04 ====
+    // ==== BUG-MC-RETRY-SPURIOUS: receiver MODE_CHANGE dedup ====
     // Last MODE_CHANGE actually APPLIED this connection. A re-arriving copy with the
     // same (seq, mod, rate) is the sender's diversity copy / spurious retry: it means
     // the sender may have missed our ACKs, so the calibrated response is ONE re-ACK
@@ -1112,9 +1111,8 @@ private:
     CodeRate staged_timeout_rate_ = CodeRate::R1_4;
     int staged_timeout_cw_ = 0;
 
-    // TRANSPORT MERGE (2026-06-06): "burst framing on" — the unified arq_ path always
-    // bursts+interleaves OFDM data (encodeBurstLight + BURST_HEADER descriptor). The
-    // legacy BurstStopAndWaitController group controller is removed. This flag stays true
+    // "Burst framing on" — the unified arq_ path always bursts OFDM data
+    // (encodeBurstLight + BURST_HEADER descriptor). This flag is always true
     // (it gates Z-selection / descriptor / CONNECT_ACK-rescue / rate); collapsing it to a
     // constant is a follow-up cleanup (docs/REMOVAL_BACKLOG.md R1b).
     bool use_burst_transport_ = true;
@@ -1166,7 +1164,7 @@ private:
     bool retxPacingScopeActive() const;
     // §1.1 round accounting: progress_frames = the ARQ's lastAckProgressFrames() at a round
     // boundary (>0 progress ⇒ reset streak + early-release any hold; 0 ⇒ zero-progress round
-    // ⇒ count it and, knob-gated, arm the §1.2 deferral on BOTH triggers; <0 ⇒ no fresh ack
+    // ⇒ count it and arm the §1.2 deferral on BOTH triggers; <0 ⇒ no fresh ack
     // (dup/stale) ⇒ not a round).
     void noteArqRoundOutcome(int progress_frames, const char* origin);
     struct PhysicalDataRoundTiming {
@@ -1190,8 +1188,8 @@ private:
         bool force_full_group_start = false) const;
     // Record the modeled end-of-key-down time of an OFDM data burst (flush time + exact
     // serialized-frame airtime) — the reference for T_defer's subtraction (§1.2).
-    // Recording is unconditional and behavior-free; all decisions stay knob-gated. Wall
-    // clock is correct here: the faithful gate and the rig both run wall==sample time.
+    // Recording is unconditional and behavior-free. Wall clock is correct here: the
+    // faithful gate and a real station both run wall==sample time.
     uint32_t noteDataBurstKeydown(const std::vector<Bytes>& transmitted_frames,
                                   bool force_full_group_start = false);
     uint32_t elapsedSinceLastDataBurstEndMs() const;
@@ -1233,28 +1231,28 @@ private:
     // on EVERY voice copy (cheap, idempotent, and the point).
     uint8_t rebase_voice_event_seq_ = 0;
     int rx_rebase_voice_seq_seen_ = -1;
-    // HALF-OPEN timeout accumulator (2026-07-04, F29): ms in CONNECTED with the
+    // HALF-OPEN timeout accumulator: ms in CONNECTED with the
     // responder handshake never confirmed; 240 s -> release the session.
     uint32_t responder_half_open_ms_ = 0;
     // Responder, handshake unconfirmed: time since CONNECT_ACK or the last duplicate CONNECT. Past
     // one CONNECT retry interval with no duplicate, the initiator has the ACK (it would have retried)
     // and a TURN_REQUEST is safe (BUG-RESPONDER-NEVER-ASKS-TURN).
     uint32_t responder_quiet_ms_ = 0;
-    // BUG-RESPONDER-HANDSHAKE-NEVER-CONFIRMS (2026-07-04): single confirm site,
+    // BUG-RESPONDER-HANDSHAKE-NEVER-CONFIRMS: single confirm site,
     // called from BOTH the classic frame path and the burst-group path (see .cpp).
     // The predicate prevents a mere PHY sync, an empty/failed group, or a frame from
     // another station from confirming a half-open responder session.
     bool isAuthoritativeResponderHandshakeFrame(const v2::HeaderInfo& header) const;
     void maybeConfirmResponderHandshake(const char* evidence);
 
-    // ── RX-AUTHORITY (2026-07-05; permanent 2026-11-25) ─────────────────────────
+    // ── RX-AUTHORITY ────────────────────────────────────────────────────────────
     // The receiver measures, the receiver DECIDES: per burst group it maps its
     // fresh channel observation (broadband SNR EMA + coherence-adjusted fading,
     // fed by setBurstChannelObservation from the decoder's lock-free atomics)
     // through selectCoherentOFDM and stamps the resulting CANONICAL RUNG INDEX
     // (waveform_selection.hpp kRungIdx*) into the ACK's reinterpreted
     // [rate_hint(3)|rung_cmd(2)] bits. The sender obeys (descriptor commit); its
-    // own mid-transfer drivers are inert under the knob. Sender ack-SILENCE
+    // own mid-transfer drivers are inert. Sender ack-SILENCE
     // escapes stay live (no command crosses a blackout).
     // RECEIVER: fresh observation (never aged — each group overwrites).
     float burst_obs_snr_db_ = -1.0f;      // <0 = never fed this connection
@@ -1306,7 +1304,7 @@ private:
     uint64_t rx_follow_empty_since_ms_ = 0;      // receiver: when the current empty-group streak began
     // Sender: timeout rounds in a row with no ACK at all - the down-crossing's evidence floor. Its own
     // count: the collapse escapes consume zero_progress_rounds_, which made the crossing time
-    // depend on when they last fired (GUI: 113 s of silence instead of the 60 s patience).
+    // depend on when they last fired (far past the 60 s patience).
     int follow_silent_rounds_ = 0;
     bool in_waveform_crossing_ = false;  // applyWaveformCrossing is applying the data mode
     // A fallback MC-DPSK spell (crossed down from an OFDM link that was delivering): one-frame bursts
@@ -1471,7 +1469,7 @@ private:
     bool goodput_last_verdict_valid_ = false;
 
 public:
-    // F165 ANCHORED-BURST ACK BACKSTOP: the decoder accepted an expected full
+    // ANCHORED-BURST ACK BACKSTOP: the decoder accepted an expected full
     // anchor but the burst framed NO group (descriptor unreadable in a deep
     // fade). Emit exactly one re-confirm ack + crater verdict so the sender is
     // never ack-starved by an anchored burst.
@@ -1526,7 +1524,7 @@ private:
     // data — file_transfer_ enters RECEIVING before any FILE_DATA arrives.
     std::deque<Bytes> burst_metadata_queue_;
     size_t burst_pending_metadata_consumed_ = 0;
-    // §SR-ARQ (2026-05-29, channel-adaptive): when the byte-interleave is OFF
+    // §SR-ARQ (channel-adaptive): when the byte-interleave is OFF
     // (Good/AWGN), each burst frame is independently decodable, so the transport
     // runs Selective-Repeat at the FRAME granularity instead of whole-group
     // stop-and-wait. burst_interleave_off_ selects that path (set at transfer
@@ -1544,8 +1542,8 @@ private:
     // that arrives before the FILE_START metadata establishes RECEIVING. In a
     // partial burst the metadata frame can fail while data frames in the SAME burst
     // decode — acking those (per the decoder's frame_mask) tells the sender they
-    // landed when they were dropped → a permanent gap (the offset-0 loss that
-    // stalled seed 44). So the RX must NOT ack a burst delivered before RECEIVING;
+    // landed when they were dropped → a permanent gap (an offset-0 loss stalls
+    // the transfer). So the RX must NOT ack a burst delivered before RECEIVING;
     // it NACKs the whole burst until metadata establishes the stream. This latch
     // distinguishes "not receiving yet" (NACK) from "already finalized" (a late dup
     // after our final ACK was lost → ack so the sender completes, not retries to death).
@@ -1781,7 +1779,7 @@ private:
     static constexpr uint32_t RESPONDER_HANDSHAKE_FAILSAFE_MS = 2200;
 
     // Collision-safe CONNECT_ACK recovery (responder side).  Never retransmit
-    // this cache on a timer: live IONOS proved the full 8.3 s ACK overlaps the
+    // this cache on a timer: the full 8.3 s ACK overlaps the
     // initiator's own CONNECT retry and deadlocks both half-duplex stations.
     // A fully decoded duplicate CONNECT is the sole replay trigger.
     Bytes connect_ack_frame_;

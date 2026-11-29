@@ -1,6 +1,6 @@
 #pragma once
 // ============================================================================
-// LATENT-STATE RATE CONTROLLER  (ULTRA_LATENT_RATE, DEFAULT-ON since 2026-08-01)
+// LATENT-STATE RATE CONTROLLER  (the receiver authority's only rung selector)
 // ============================================================================
 //
 // WHY THIS SHAPE — what every deployed rate controller does and we did not
@@ -56,9 +56,9 @@
 // Because x is fitted from OUTCOMES rather than read from an SNR estimator, adding a
 // constant to every theta_r is absorbed by x. COMMON-MODE CALIBRATION ERROR CANCELS EXACTLY.
 // That retires, for rate selection, the entire class of defect that has cost this project
-// the most: kOfdmLegacyAnchorScaleOffsetDb (+8.70 dB, itself a compatibility shim for an
-// estimator bug that was already fixed), the guard-bin noise under-read, and the ~5.6 dB
-// IONOS implementation loss. None of them can move the decision. Only the DIFFERENTIAL
+// the most: kOfdmLegacyAnchorScaleOffsetDb (+8.70 dB, a compatibility shim for an
+// estimator bug), the guard-bin noise under-read, and a station's implementation loss
+// (~5.6 dB measured on one hardware path). None of them can move the decision. Only the DIFFERENTIAL
 // spacing theta_r - theta_s matters — which is precisely the quantity
 // docs/FADING_ANCHOR_MEASUREMENT_2026_07_26.md measured directly.
 //
@@ -81,32 +81,20 @@
 namespace ultra {
 namespace protocol {
 
-// The receiver authority's rung selector: DEFAULT-ON since 2026-08-01, the only selector since
-// 2026-11-25 (its ULTRA_LATENT_RATE=0 opt-out and the legacy SNR-anchor ladder with its corrective
-// stack - two-crater rule, climb dwell, EMA hold, rung penalties, EVM demote - were deleted).
+// The receiver authority's rung selector (the only one; see docs/CHANGELOG.md for the
+// measured case against the SNR-anchor ladder it replaced).
 //
-// EVIDENCE FOR THE FLIP:
-//   - Rig A/B, 8 interleaved pairs at IONOS MPG@20: +14.5% mean, median +18.4%, 7/8
-//     positive, 1.64 vs 1.45 kbps. Paired t = 2.92, df=7 -> p = 0.022. The ONLY result in
-//     this campaign to clear p<0.05 (the others: +8.0% goodput ctl, -13.8% dwell, +20.7%
-//     trust-pick, +26.2% bundle, +5.2% forced rung — none significant).
-//   - Faithful gate PASSES on BOTH classes: Good@20 and Moderate@20, CRC clean.
-//   - Moderate is the one that mattered, because theta_r was measured on ITU Good ONLY. It
-//     works anyway: on Moderate the posterior settled to x ~ 11-12 against 15-17 on Good and
-//     held QPSK R1/2-R2/3 instead of 8PSK. A worse channel simply produces a lower x, so the
-//     argmax lands correctly without a per-class table. That is the common-mode absorption
-//     doing real work, not merely cancelling a calibration constant.
+// theta_r is measured on ITU Good ONLY, yet it works on Moderate: there the posterior settles
+// to a lower x (~11-12 against 15-17 on Good) and holds QPSK R1/2-R2/3 instead of 8PSK. A
+// worse channel simply produces a lower x, so the argmax lands correctly without a per-class
+// table. That is the common-mode absorption doing real work, not merely cancelling a
+// calibration constant.
 //
-// HONEST CAVEATS carried into the release:
-//   - Significant by the t-test, NOT by the sign test (7/8, p=0.070). Established, not
-//     settled.
-//   - An upward tie-break probe (take a near-tied higher rung one decision in four) raised
-//     the mean slightly but DOUBLED the variance (+16.5% sd 27.3% over 7 pairs, losing
-//     significance), so best() is a plain argmax.
+// best() is a plain argmax: an upward tie-break probe (take a near-tied higher rung one
+// decision in four) raises the mean slightly but doubles the variance.
 
-// Absolute canonical-rung ceiling promised by ULTRA_MAX_OFDM_RATE.  The legacy
-// within-modulation controller parsed this at its actuator, but the latent controller
-// returns before that path; passing this value into best() keeps its normal argmax, the
+// Absolute canonical-rung ceiling promised by ULTRA_MAX_OFDM_RATE. Passing this value
+// into best() keeps its normal argmax, the
 // experimental tie probe, and startup exploration under the same operator ceiling.
 inline uint8_t latentConfiguredRungCeiling() {
     const char* env = std::getenv("ULTRA_MAX_OFDM_RATE");
@@ -145,13 +133,13 @@ inline bool latentStartupProbeAllowedByOperator() {
 // arbitrary units as the latent x. The absolute scale is IRRELEVANT (it cancels); only the
 // spacing carries information.
 //
-// RE-MEASURED 2026-11-08 FOR EVERY RUNG on the current PHY (measured-noise LLRs default ON;
-// the CFO chain made correct for a real dial offset) at PRODUCTION geometry — measure_ack_fer
+// MEASURED FOR EVERY RUNG on the current PHY (measured-noise LLRs; the CFO chain correct
+// for a real dial offset) at PRODUCTION geometry — measure_ack_fer
 // --geometry production (QPSK cw8 / 8PSK cw12 / 16QAM cw16, MEDIUM CP) --preroll-ms 300
 // --cfo-hz 7.3, ITU-R F.1487 Good, 6 seeds x 24 frames x 9 SNR points (2 dB) per rung;
 // theta = the logit-interpolated 50 %-FER point (= the 20-70 % band logistic fit to 0.1-0.3 dB):
 //
-//     rung          theta  slope   (2026-07-26, 4-CW / LONG-CP harness)
+//     rung          theta  slope   (July set: 4-CW / LONG-CP harness)
 //     QPSK R1/4      4.9   0.39    -2.0 derived
 //     QPSK R1/2      7.3   0.49     3.0 derived
 //     QPSK R2/3     10.3   0.42     8.0 derived
@@ -162,7 +150,7 @@ inline bool latentStartupProbeAllowedByOperator() {
 //     16QAM R2/3    17.8   0.40    20.3
 //     16QAM R3/4    22.0   0.13    26.0 derived   (20 % error floor: never usable on Good)
 //
-// TURBO RUNGS (2026-11-10). With the one-codeword turbo data frame (the ULTRA_FAST default) the
+// TURBO RUNGS. With the one-codeword turbo data frame (the ULTRA_FAST default) the
 // 16QAM R3/4 floor is gone and 32QAM R2/3 decodes on Good. Their thetas are the 16QAM R2/3 theta
 // plus the spacing measured on the turbo PHY in one sweep (measure_ack_fer, production geometry,
 // ITU Good, 3 seeds x 40 frames x 2 dB; 50 %-FER points 16QAM R2/3 14.3, 16QAM R3/4 16.0,
@@ -171,15 +159,15 @@ inline bool latentStartupProbeAllowedByOperator() {
 //     16QAM R3/4    19.5   (17.8 + 1.7)
 //     32QAM R2/3    22.3   (17.8 + 4.5)
 //
-// The derived QPSK spacing (5 dB per code rate) was the large error: on fading the waterfall is
-// shaped by fades as much as by coding, so adjacent code rates sit 2-3 dB apart. That error is
-// also why the controller stalled on QPSK R2/3 at Good@20: R2/3 successes saturate the
-// likelihood at theta + ln(0.965/0.035)/slope (old 17.5), at the old 8PSK crossover (17.0).
-// The dense rungs gained 2.5-3.4 dB from the measured-noise LLRs (no more clipped LLRs).
+// The July set's derived QPSK spacing (5 dB per code rate) is its large error: on fading the
+// waterfall is shaped by fades as much as by coding, so adjacent code rates sit 2-3 dB apart.
+// With that spacing the controller stalls on QPSK R2/3 at Good@20: R2/3 successes saturate the
+// likelihood at theta + ln(0.965/0.035)/slope (17.5 there), at its 8PSK crossover (17.0).
+// The dense rungs gain 2.5-3.4 dB from the measured-noise LLRs (no clipped LLRs).
 //
 // VALIDATION. With production geometry the argmax of this table switches QPSK R1/2 -> R2/3 at
 // 11.5, -> 8PSK R2/3 at 16.0, -> 16QAM R2/3 at 19.5 dB; the MEASURED delivered-goodput argmax
-// of the same sweep switches at ~11.9 / ~15.8 / ~19.8 dB (the old table: 10.0 / 17.0 / 22.5).
+// of the same sweep switches at ~11.9 / ~15.8 / ~19.8 dB (the July table: 10.0 / 17.0 / 22.5).
 // QPSK R3/4 is never the argmax — and never the measured best either (R2/3 below 15 dB, 8PSK
 // R2/3 above), so that is physics at production geometry, not a model defect.
 //
@@ -188,26 +176,22 @@ inline bool latentStartupProbeAllowedByOperator() {
 // 16QAM R2/3 +14.0 vs +10.5) and carry 17-31 % error floors there (coherent tracking at 0.5 Hz
 // Doppler, BUG-MODERATE-8PSK-COHERENT-FLOOR); AWGN compresses it. Offline controller Monte-Carlo
 // with outcomes drawn from the measured per-rung success (60 transfers x 20 groups per cell),
-// fraction of the best fixed rung, old -> new table: Good 18 dB 87 -> 98 %, 24 dB 94 -> 100 %;
+// fraction of the best fixed rung, July -> measured table: Good 18 dB 87 -> 98 %, 24 dB 94 -> 100 %;
 // AWGN 12 dB 65 -> 74 %, 16 dB 55 -> 85 %; Moderate 15-24 dB 96-100 % -> 97-99 % (more rung
 // switches there, which the rung-change anchor cost in the production geometry damps).
 //
-// SHIPPING STATE: DEFAULT via ULTRA_FAST since 2026-11-09 (ULTRA_FAST=0 or
-// ULTRA_LATENT_ANCHORS=july restores the 2026-07 set; both stations). The measured set — this
-// table, slope 0.41 and the anchor-consistent prior seed below — is one coherent calibration and
-// switches as a unit. GUI gate (21 KB, 7.3 Hz CFO, 5 seeds per cell, all PASS) against the
-// 2026-07 set: Good@20 +26.7 % (5/5 pairs up, paired t 3.7), AWGN@20 +54.7 %, Good@15 +8 % (n.s.),
-// Moderate@20 -5.8 % (2/5 up, n.s.) with 5 craters vs 0 — the class-dependent spacing above:
-// on Moderate the Good thetas over-state 8PSK R2/3, the posterior settles where it still looks
-// as good as QPSK R3/4, and the GUI's failure cost (resends, anchors, craters) exceeds the frame
-// model's. The table without the seed regressed every cell (-2 .. -9 %). Inside the ULTRA_FAST
-// stack (structure acquisition + turbo + EVM climb) the Moderate deficit is gone (Moderate@20
-// 2114 vs 1668 bps); a rig A/B of ULTRA_FAST vs ULTRA_FAST=0 is still pending (rate-controller
-// A/Bs on the seeded simulator have reversed on the rig before).
+// SELECTION: the measured set is the default via ULTRA_FAST (ULTRA_FAST=0, or
+// ULTRA_LATENT_ANCHORS set to anything but "measured"/"1", selects the July set; set it on both
+// stations). The measured set — this table, slope 0.41 and the anchor-consistent prior seed
+// below — is one coherent calibration and switches as a unit: the table without the seed
+// regresses every cell. On Moderate alone the Good thetas over-state 8PSK R2/3 (the
+// class-dependent spacing above): the posterior settles where it still looks as good as QPSK
+// R3/4. Inside the ULTRA_FAST stack (structure acquisition + turbo + EVM climb) that costs no
+// throughput. Measured comparisons: docs/LATENT_ANCHOR_MEASUREMENT_2026_11_08.md.
 inline bool latentMeasuredAnchorsEnabled();
 
-inline constexpr float kLatentSlopePerDbJuly2026 = 0.35f;  // 2026-07 set: per-rung fits 0.15-0.45
-inline constexpr float kLatentSlopePerDbMeasured = 0.41f;  // median of the 8 usable 2026-11 fits
+inline constexpr float kLatentSlopePerDbJuly2026 = 0.35f;  // July set: per-rung fits 0.15-0.45
+inline constexpr float kLatentSlopePerDbMeasured = 0.41f;  // median of the 8 usable measured fits
                                                             // (0.37-0.49; 16QAM R3/4's 0.13 = floor)
 inline float latentSlopePerDb() {
     return latentMeasuredAnchorsEnabled() ? kLatentSlopePerDbMeasured : kLatentSlopePerDbJuly2026;
@@ -215,7 +199,7 @@ inline float latentSlopePerDb() {
 
 inline float latentThetaForRung(uint8_t idx) {
     if (latentMeasuredAnchorsEnabled()) {
-        switch (idx) {  // 2026-11-08, measured for every rung (table above)
+        switch (idx) {  // measured for every rung (table above)
             case kRungIdxQpskR14: return  4.9f;
             case kRungIdxQpskR12: return  7.3f;
             case kRungIdxQpskR23: return 10.3f;
@@ -224,16 +208,16 @@ inline float latentThetaForRung(uint8_t idx) {
             case kRungIdxQam8R34: return 17.1f;
             case kRungIdxQam16R12: return 13.7f;
             case kRungIdxQam16R23: return 17.8f;
-            case kRungIdxQam16R34: return 19.5f;  // turbo: 16QAM R2/3 + 1.7 (was 22.0, LDPC floor)
+            case kRungIdxQam16R34: return 19.5f;  // turbo: 16QAM R2/3 + 1.7 (LDPC: 22.0, floor)
             case kRungIdxQam32R23: return 22.3f;  // turbo: 16QAM R2/3 + 4.5
-            // 2026-11-21: 16QAM R2/3 + the ITU Good spacing measured in one sweep (16QAM R2/3
+            // 16QAM R2/3 + the ITU Good spacing measured in one sweep (16QAM R2/3
             // 12.1, 64QAM R2/3 18.8, R3/4 20.0 dB 50 %-FER points): +6.7 and +7.9 dB.
             case kRungIdxQam64R23: return 24.5f;
             case kRungIdxQam64R34: return 25.7f;
             default: return 99.0f;
         }
     }
-    switch (idx) {  // 2026-07-26 set (default): 4 measured on the 4-CW harness, the rest derived
+    switch (idx) {  // July set (ULTRA_FAST=0): 4 measured on the 4-CW harness, the rest derived
         case kRungIdxQpskR14: return -2.0f;   // derived: R1/2 - 5 dB (ladder spacing)
         case kRungIdxQpskR12: return  3.0f;   // derived: R3/4 - 10 dB
         case kRungIdxQpskR23: return  8.0f;   // derived: R3/4 - 5 dB
@@ -252,15 +236,15 @@ inline float latentThetaForRung(uint8_t idx) {
 
 // PRIOR SEED. The connect-time automatic pick is a rung the ladder expects to WORK: its anchors
 // sit at FER <= ~10 % (QPSK: floor + margin) or at the throughput crossover (8PSK Good). With
-// theta measured as the 50 %-FER point, seeding x at theta(pick) — the pre-2026-11-08 rule,
+// theta measured as the 50 %-FER point, seeding x at theta(pick) — the July set's rule,
 // written when theta were relative ladder positions — starts the posterior ~5 dB below what the
 // pick asserts, and the p25 decision a further ~2 dB below that: at Good@20 the controller then
 // needs a whole 21 KB transfer to leave QPSK R2/3, and the slower exit from R1/2 arms the
 // one-shot startup probe, whose failure on a fading channel (any lost frame) pins R1/2 for the
-// QSO (GUI gate Moderate@20 s43: 15 of 16 groups at R1/2, 1280 vs 1690 bps). The consistent seed
+// QSO. The consistent seed
 // is the x at which the pick succeeds with the anchor's probability:
 //     x0 = theta(pick) + logit(p) / slope.
-// With the measured set the seed uses p = 0.9 (x0 = theta + 5.4 dB); the 2026-07 set keeps
+// With the measured set the seed uses p = 0.9 (x0 = theta + 5.4 dB); the July set keeps
 // x0 = theta(pick), the rule its relative thetas were tuned with.
 inline constexpr float kLatentSeedSuccessMeasured = 0.9f;
 
@@ -270,7 +254,7 @@ inline float latentSeedXForRung(uint8_t idx) {
     return latentThetaForRung(idx) + std::log(p / (1.0f - p)) / latentSlopePerDb();
 }
 
-// ULTRA_LATENT_ANCHORS=measured (or 1) selects the 2026-11-08 measured set; read once, with a
+// ULTRA_LATENT_ANCHORS=measured (or 1) selects the measured set; read once, with a
 // test override. A WIRE-INVISIBLE but behaviour-defining choice: set it on both stations (the
 // receiver holds rate authority).
 inline std::atomic<int>& latentMeasuredAnchorsFlag() {
@@ -473,9 +457,9 @@ public:
         }
         // EVERY rung predicted dead (p < kDeadProb): command the most robust one rather than
         // returning none, which made the caller hold the incumbent — on a collapsing link that
-        // froze a dense rung in place. With the 2026-11-08 measured thetas this happens below
-        // x ~ -0.5 (QPSK R1/4's 10 % point); the old derived R1/4 theta (-2) kept it alive to
-        // x ~ -8, outside the posterior range, which is why the case was never reached.
+        // froze a dense rung in place. With the measured thetas this happens below
+        // x ~ -0.5 (QPSK R1/4's 10 % point); with the July set's derived R1/4 theta (-2) only
+        // below x ~ -8, outside the posterior range.
         if (out.rung == kRungIdxNone && robust != kRungIdxNone) {
             out.rung = robust;
             out.goodput = robust_g;

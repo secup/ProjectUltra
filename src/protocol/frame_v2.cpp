@@ -79,11 +79,9 @@ LDPCDecoder& fixedFrameDecoderForRate(CodeRate rate, int lifting_z) {
         std::unique_ptr<LDPCDecoder> decoder;
     };
 
-    // Matrix expansion is expensive (tens of milliseconds on the Pi).  The
-    // legacy Z=27 path has always reused a per-thread decoder, but the first
-    // Z=81 implementation rebuilt its 3x-larger graph for every logical frame.
-    // On the live IONOS path that pushed the receive worker behind real time and
-    // caused sync load-shedding.  Cache both supported lifting geometries with
+    // Matrix expansion is expensive (tens of milliseconds on the Pi).  Rebuilding
+    // the 3x-larger Z=81 graph for every logical frame pushes the receive worker
+    // behind real time and causes sync load-shedding.  Cache both supported lifting geometries with
     // the rate as part of the identity; retry code may mutate only runtime
     // knobs, which are reset below on every checkout.
     lifting_z = (lifting_z == 81) ? 81 : 27;
@@ -2088,8 +2086,8 @@ Bytes padFixedFrameInfo(const Bytes& frame_data, size_t total_info_bytes) {
         // empty frame (e.g. the ~90%-padding FILE_START) LDPC-encode to long runs of the
         // SAME 16QAM constellation point; a systematic channel-estimate error then hits all
         // of them the same way -> correlated symbol errors that LDPC (built for RANDOM
-        // errors) cannot fix. Measured 2026-05-30: FILE_START failed with biased LLRs
-        // (llr_avg≈4-6, high unsat) while random-data frames in the SAME group decoded clean
+        // errors) cannot fix. Measured: an unwhitened FILE_START fails with biased LLRs
+        // (llr_avg≈4-6, high unsat) while random-data frames in the SAME group decode clean
         // -- purely a payload-entropy effect. Whitening the pad gives every frame diverse
         // symbols. RX-transparent: the receiver reads payload_len bytes and ignores the pad,
         // so no de-whitening and no compat bit are needed. (The turbo data frame whitens
@@ -2334,9 +2332,9 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
         harq_buffer && harq_key && harq_key->sender_hash != 0;
     const bool harq_active = harq_has_key && harq_buffer->enabled();
 
-    // Deinterleave to restore original CW order (frame-level). 2026-05-28:
+    // Deinterleave to restore original CW order (frame-level),
     // symmetric with the encoder — when cw_count==1 the frame-level interleaver
-    // was skipped, so the incoming soft bits ARE the lone codeword's soft bits.
+    // is skipped, so the incoming soft bits ARE the lone codeword's soft bits.
     std::vector<std::vector<float>> cw_soft_bits;
     if (cw_count == 1) {
         cw_soft_bits.emplace_back(interleaved_soft.begin(),
@@ -2426,8 +2424,8 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
 
         // Fresh-only copy of THIS attempt's LLRs, kept whenever combining
         // replaces cw_bits — the combined sum can be POISONED (a stored copy
-        // with confidently-wrong LLRs actively fights a good fresh copy; the
-        // 2026-07-01 rig poison-loop), so a combined-and-failed CW gets one
+        // with confidently-wrong LLRs actively fights a good fresh copy and can
+        // loop forever), so a combined-and-failed CW gets one
         // standalone pass on the fresh bits below. This makes combining
         // harm-free by construction regardless of stored-copy quality.
         std::vector<float> fresh_cw_bits;

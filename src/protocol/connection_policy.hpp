@@ -30,31 +30,22 @@ inline constexpr bool scriptedDisconnectQuitReady(
     return completion_observed && elapsed_since_completion_ms >= grace_ms;
 }
 
-// ═══════ OFDM LEGACY ANCHOR SCALE (2026-07-07 — RETIRE after anchor re-measure) ═══════
-// The OFDM in-band SNR estimator was recalibrated 2026-07-07: a structural
-// +2.758 dB conversion error (it credited the OFDM waveform with the PING-chirp
-// reference power; the correct geometric conversion is per_carrier +
-// 10log10(2*Ncar/N)) plus an SNR-dependent LS |h|^2 estimation-noise inflation
-// were removed at the source (channel_equalizer_lts.cpp). Readings are now the
-// honest in-band S:N. BUT three consumers were TUNED against the old (biased)
-// scale: the kCoherentLadder rung anchors, the EESM gamma anchoring, and the
-// tone-ACK staircase edges. Until those are re-measured on the honest scale,
-// they consume reading + this offset — the exact structural constant, derived
-// not fitted: 10log10(P_ref/(P_ofdm)) at 59 carriers/1024 FFT. The SNR-dependent
-// debias intentionally passes through (that WAS the fading-optimism bug).
-// Grep for this constant to find every compatibility site; delete them together.
+// ═══════ OFDM LEGACY ANCHOR SCALE (RETIRE after anchor re-measure) ═══════
+// The OFDM in-band SNR estimator reads the honest in-band S:N (the geometric
+// conversion is per_carrier + 10log10(2*Ncar/N); the LS |h|^2 estimation-noise
+// inflation is removed at the source, channel_equalizer_lts.cpp). Three consumers
+// are still tuned against the older, inflated scale: the kCoherentLadder rung
+// anchors, the EESM gamma anchoring, and the tone-ACK staircase edges. Until those
+// are re-measured on the honest scale they consume reading + this offset. Grep for
+// this constant to find every compatibility site; delete them together.
 //
-// RE-MEASURED 2026-07-13 (rig F237-F245 vs the F208-F217 ledger, same dial
-// MPG@20, same bench): per-ACK ofdm_broadband medians — old (biased) era
-// 23.8 dB (n=539) vs honest era 15.1 dB (n=190) → the anchors were tuned
-// 8.70 dB above the honest scale, NOT 2.758: the structural conversion bug
-// was only part of the old inflation; the guard-bin noise under-read on this
-// bench's band-limited noise (finding 1) and the fading/LS optimism made up
-// the rest. With only +2.758 the authority sat 1-2 rungs low (fleet 1.07-1.69
-// vs ledger 2.04; F246 parked at R1/4). NOTE this is a BENCH-MEASURED value
-// (the guard-bin component depends on the noise shape); on OTASim (white
-// noise) it over-boosts the authority — acceptable hotter-sim until the §3
-// anchor re-measure replaces the whole quarantine.
+// 8.70 dB is the measured gap between the old-scale and honest-scale per-ACK
+// ofdm_broadband medians on the rig bench (MPG@20): the structural conversion error
+// (2.758 dB) plus guard-bin noise under-read on band-limited noise and the fading/LS
+// optimism. With only +2.758 the rate authority sat 1-2 rungs low. It is a
+// BENCH-MEASURED value (the guard-bin component depends on the noise shape); on
+// OTASim's white noise it over-boosts the authority, accepted until the anchor
+// re-measure (docs/SNR_CALIBRATION_HANDOFF_2026_07_08.md §3) replaces it.
 inline constexpr float kOfdmLegacyAnchorScaleOffsetDb = 8.70f;
 
 inline constexpr uint32_t kOFDMSampleRate = 48000;
@@ -74,7 +65,7 @@ inline constexpr uint32_t kWideOFDMLongCPSamples = 128;
 inline constexpr uint32_t kWideOFDMSymbolSamples = kWideOFDMFFTSamples + kWideOFDMLongCPSamples;
 // The production ModemEngine installs presets::balanced() in StreamingEncoder:
 // 1024 FFT + the live MEDIUM CP (96 samples).  kWideOFDMSymbolSamples above is
-// retained for the legacy conservative airtime-ceiling policy; physical play-head
+// used by the conservative airtime-ceiling policy; physical play-head
 // accounting must use the samples the encoder actually returns.
 inline constexpr uint32_t kWideOFDMWireCPSamples = 96;
 inline constexpr uint32_t kWideOFDMWireSymbolSamples =
@@ -98,12 +89,12 @@ inline constexpr int kDefaultTxTailMs = 50;
 // FT-891 ~20 ms; 5-30 ms range) must never switch under RF.
 inline constexpr int kTxRelaySilentFloorMs = 30;
 
-// ANCHORED-BURST BACKSTOP (F165): an accepted anchor that frames no group (its descriptor lost)
+// ANCHORED-BURST BACKSTOP: an accepted anchor that frames no group (its descriptor lost)
 // fires this long after the anchor's TRAINING START on the sample clock - the longest group a
 // sender may key (kMaxBurstAirtimeCeilingMs) after a full descriptor (1410 ms) plus a margin
 // (1200 ms) - and asks for a re-confirm ACK. One constant for the decoder's timer and the
-// connection's fit test below. Until 2026-11-12 the decoder timed it from the moment its search
-// ACCEPTED the anchor (~0.5-1.5 s of search latency later), which the derivation never assumed.
+// connection's fit test below. It is timed from the training start, not from when the search
+// accepted the anchor (0.5-1.5 s of search latency later), as the derivation assumes.
 inline constexpr uint32_t kAnchoredBackstopWindowMs = kMaxBurstAirtimeCeilingMs + 1410 + 1200;
 // The sender's half of the re-confirm's timing. It resends the group the anchor opened at its
 // key-up + RTO(n), from the INFLIGHT-RTO table both ends build for the rung; the anchor's training
@@ -237,14 +228,10 @@ inline constexpr uint32_t kWideOFDMShortReanchorDefaultMs = 100;
 inline constexpr uint32_t kWideOFDMShortReanchorMinMs = 100;
 inline constexpr uint32_t kWideOFDMShortReanchorMaxMs = 300;
 // ITU-R F.1487 design Doppler spreads, keyed to the channel class the link is
-// actually operating on. a1c9c34 had set the "Good" constant to 0.5 Hz — but 0.5 Hz
-// is the *Moderate* value (itu_r_f1487::moderate, models.cpp); the real Good channel
-// (itu_r_f1487::good) is 0.1 Hz. That mislabel forced QPSK R2/3 cw=8→cw=4 on Good via
-// a bogus 846ms coherence cap, when a cw=8 frame (1392ms) fits the TRUE Good coherence
-// (Tc≈4230ms) easily. Verified 2026-05-26: cw=8 QPSK R2/3 Good@20 = 3/3 PASS, 0 CWFAIL,
-// goodput ~1355 bps (+38% vs cw=4 980). The CW cap now derives its Doppler from the
-// measured fading_index (designDopplerForFadingIndex) so Good gets cw=8 while Moderate
-// keeps its protective cw=4 cap.
+// actually operating on (itu_r_f1487::good 0.1 Hz, ::moderate 0.5 Hz, ::poor 1.0 Hz;
+// models.cpp). The CW cap derives its Doppler from the measured fading_index
+// (designDopplerForFadingIndex): a cw=8 frame (1392 ms) fits the Good coherence time
+// (Tc≈4230 ms), while Moderate (Tc≈846 ms) keeps its protective cw=4 cap.
 inline constexpr float kGoodHFDesignDopplerHz = 0.1f;
 inline constexpr float kModerateHFDesignDopplerHz = 0.5f;
 inline constexpr float kPoorHFDesignDopplerHz = 1.0f;
@@ -289,28 +276,22 @@ inline constexpr size_t kHighThroughputOFDMWindowFrames = 16;
 // high-throughput windows above are therefore capped to this on the unified tone-burst
 // path (an N-frame message streams as ≤cap-frame windows). SINGLE source of truth —
 // code (configureArqForCurrentDataMode) and tests reference it.
-// History: 2026-06-17 widened 6->8 (thin-frame cw5 bursts fill the ~8.6s PA-duty budget);
-// 2026-07-02 widened 8->16 with the tone-burst frame_mask 8->16 (wide coherent ARQ window
-// lever) — the cap now matches the 16-bit wire mask, so the high-throughput window (16)
-// and the env-gated coherent override below are fully SACK-addressable. WIRE-BREAKING:
-// both stations must run the same build (no version field on the tone-burst payload).
+// The cap equals the 16-bit wire mask, so the high-throughput window (16) and the
+// env-gated coherent override below are fully SACK-addressable. Changing it is
+// WIRE-BREAKING: both stations must agree (no version field on the tone-burst payload).
 inline constexpr size_t kToneBurstAckWindowCapFrames = 16;
 // Burst group size for the INTERLEAVE-ON (Moderate/Poor) path's whole-group ACK and the
-// partial-burst padding. The SACK frame_mask is now 16 bits (2026-07-02; 8 on 2026-06-17),
-// so the ceiling is 16; this default stays 6 deliberately — the interleave-ON group size
-// is a fade-diversity-vs-loss tradeoff that has NOT been re-swept wider, and the measured
-// Good-path win comes entirely from the WINDOW cap above (kToneBurstAckWindowCapFrames),
-// not from this. (The Good interleave-OFF SR burst sizes itself by airtime/window — it does
-// not use this constant.) 6 <= the 16-bit mask, so every group frame is still addressable.
+// partial-burst padding. The 16-bit SACK frame_mask allows up to 16; 6 is a
+// fade-diversity-vs-loss tradeoff that has not been swept wider. (The interleave-OFF SR
+// burst sizes itself by airtime/window and does not use this constant.)
 // A group larger than the mask width leaves trailing frames un-ACKable; keep it <= 16.
 // TX file-chunking, padding, and the encoder's declared group_size all use it (the RX
 // self-describes from the descriptor).
 inline constexpr size_t kBurstInterleaveGroupFrames = 6;
 
-// ═════════════════════ Software-ALC (closed-loop TX-drive control, 2026-07-02) ═════════════════════
-// BUG-QAM16-RIG-LEVEL-BUDGET: rig wire captures showed OFDM data arriving at only ~6-7 dB
-// broadband SNR over the receiver's chain-noise floor with ~4-5 dB of unused TX level headroom
-// — a chain-noise-dominated link the sender cannot see blindly. The RECEIVER measures, per
+// ═════════════════════ Software-ALC (closed-loop TX-drive control) ═════════════════════
+// BUG-QAM16-RIG-LEVEL-BUDGET: a link can be dominated by the receiver's chain noise while the
+// sender still has unused TX level headroom, which the sender cannot see. The RECEIVER measures, per
 // decoded burst: (a) data-segment RMS over the group's kept data frames, (b) its idle
 // chain-noise floor (IdleNoiseSNREstimator), (c) the burst crest factor CF = peak/RMS (clip
 // signature). It derives a verdict — LOW (headroom available), CLIPPED (upstream clipping),
@@ -364,8 +345,8 @@ inline float alcLowHeadroomDb() {
 //    captures measured 9-14);
 //  - a noise-dominated segment (the LOW case) is itself Gaussian -> CF ~10-12 dB, so
 //    a buried burst can NOT false-trigger CLIPPED;
-//  - hard upstream clipping collapses CF toward 0-6 dB (the 2026-06-15 IONOS
-//    square-wave disaster measured CF=1.01 ~= 0.1 dB).
+//  - hard upstream clipping collapses CF toward 0-6 dB (a square-waved rig chain
+//    measured CF=1.01 ~= 0.1 dB).
 //  6.5 dB sits >=2.5 dB below the healthy floor and >=3 dB above the collapse signature.
 inline float alcClipCrestFactorDb() {
     static const float v = [] {
@@ -413,29 +394,26 @@ inline bool shouldDeferToneBurstAck(bool channel_busy,
 
 // LISTEN-BEFORE-ACK for a pending (deferred) tone ACK — shared by the GUI tick and the headless
 // TNC tick. The independent inbound sensors at each poll:
-//   air_arriving  the declared air-end of the group being received is still ahead (F176);
-//   channel_busy  the energy CCA (fade- and floor-fragile, F129);
+//   air_arriving  the declared air-end of the group being received is still ahead;
+//   channel_busy  the energy CCA (fade- and floor-fragile);
 //   new_inbound   for an ACK produced by a DECODE: SUBSTANTIVE decoder evidence (accepted sync,
-//                 consumed descriptor, decoded codewords — never a noise false-lock attempt,
-//                 F147) NEWER than the decode that produced it. For an ACK requested by a TIMER
+//                 consumed descriptor, decoded codewords — never a noise false-lock attempt)
+//                 NEWER than the decode that produced it. For an ACK requested by a TIMER
 //                 (the anchored-burst backstop's re-confirm): any decoder evidence within
-//                 kDescriptorLostReverseTxHoldMs, as before. An ACK whose turn the decoder
+//                 kDescriptorLostReverseTxHoldMs. An ACK whose turn the decoder
 //                 declared complete is causally safe and ignores both.
-// Quiet on every sensor for kDeferredAckQuietPolls consecutive polls sends (F127: one quiet sample
+// Quiet on every sensor for kDeferredAckQuietPolls consecutive polls sends (one quiet sample
 // races a fade null). At the deadline, decoder or geometry evidence drops the ACK: the peer is on
-// the air, keying would blank our own receiver and the peer could not hear us (F127); energy-only
-// busy sends, as a mislearned CCA floor reads ambient noise as a signal (F129).
+// the air, keying would blank our own receiver and the peer could not hear us; energy-only
+// busy sends, as a mislearned CCA floor reads ambient noise as a signal.
 //
-// BUG-ASYNC-ACK-ALWAYS-DROPPED (fixed 2026-11-10): the decoder test used to be the AGE of the
-// latest evidence of any kind (kDescriptorLostReverseTxHoldMs, 13 s). The decode that produced the
-// ACK is itself such evidence, so the test held through every deadline (2.5 s, or the remaining
-// declared airtime + 0.5 s) and dropped every ACK without completed-turn provenance — on the
-// headless TNC, at once. Only evidence that the peer transmitted AFTER that decode says it is
-// still on the air; a later stamp from the same inbound burst is exactly that.
+// A decode-produced ACK tests for evidence NEWER than that decode, not the age of the latest
+// evidence: the decode is itself evidence, so an age test would hold through every deadline and
+// drop every ACK without completed-turn provenance (BUG-ASYNC-ACK-ALWAYS-DROPPED). Only evidence
+// that the peer transmitted AFTER that decode says it is still on the air.
 // The timer re-confirm keeps the age rule: the backstop fires about when the sender's own RTO
 // resend begins (BUG-BACKSTOP-RACES-RTO), before that resend has produced any evidence, so a
-// re-confirm keyed on a quiet-looking channel lands on the resend's anchor (GUI gate, Moderate@10
-// s43: seven re-confirms keyed over seven resends, 112 retransmissions, FAIL).
+// re-confirm keyed on a quiet-looking channel would land on the resend's anchor.
 enum class DeferredAckAction : uint8_t { HOLD, SEND, DROP };
 inline constexpr int kDeferredAckQuietPolls = 3;
 // A tone ACK produced within this long of the decoder's backstop stamp came from that timer
@@ -517,26 +495,23 @@ inline ChannelClassification classifyChannel(float fading) {
 // (per-frame pilot |H|^2 autocorrelation @~1.5 s inter-frame cadence) can. It refines ONLY
 // the Good<->Moderate boundary when valid; AWGN and Poor stay driven by fade depth.
 //
-// TWO-THRESHOLD DEAD ZONE (multi-seed GUI calibration, 2026-06-16). coherenceScore is the
-// CUMULATIVE MEAN of the per-frame lag-1 autocorrelation (a single 40-snapshot read has ~0.16
-// SE — Moderate single-reads scatter to ~0.45 — too noisy; the transfer mean separates cleanly).
-// 12-seed×2-channel GUI sweep (cumulative-mean): confident-Good (>= kCoherenceGoodThreshold)
-// = 11/12 Good (min 0.50), 0/12 Moderate; confident-Moderate (<= kCoherenceModerateThreshold)
-// = 11/12 Moderate (max 0.30), 0/12 Good. The in-between dead zone DEFERS to the raw
-// fading_index (conservative status quo) and absorbed the 2 marginal seeds (Good 0.421,
-// Moderate 0.359). ZERO dangerous misreads: no Moderate reached the Good threshold (max 0.359
-// < 0.45, margin 0.09), so "Moderate read as Good -> over-high rate" cannot happen on this data.
-inline constexpr float kCoherenceGoodThreshold = 0.45f;      // confident Good (legacy lag-1; SIM-scale)
-inline constexpr float kCoherenceModerateThreshold = 0.30f;  // confident Moderate (legacy lag-1; SIM-scale)
+// TWO-THRESHOLD DEAD ZONE. coherenceScore is the CUMULATIVE MEAN of the per-frame lag-1
+// autocorrelation (a single 40-snapshot read has ~0.16 SE — Moderate single-reads scatter to
+// ~0.45 — too noisy; the transfer mean separates cleanly). On a 12-seed x 2-channel GUI sweep,
+// Good read >= 0.50 and Moderate <= 0.30 in 11/12 seeds each; the marginal seeds (Good 0.421,
+// Moderate 0.359) fall in the dead zone, which DEFERS to the raw fading_index. No Moderate
+// reached the Good threshold (margin 0.09), so a Moderate channel is not read as Good.
+inline constexpr float kCoherenceGoodThreshold = 0.45f;      // confident Good (lag-1 score; SIM-scale)
+inline constexpr float kCoherenceModerateThreshold = 0.30f;  // confident Moderate (lag-1 score; SIM-scale)
 inline constexpr float kRepresentativeGoodFadingIndex = 0.40f;      // mid-Good (< kFadingGoodMax)
 inline constexpr float kRepresentativeModerateFadingIndex = 0.85f;  // mid-Moderate (kFadingGoodMax..kFadingModerateMax)
 
-// RADIO-AGNOSTIC coherence-AREA thresholds (2026-06-20, docs/SCALE_INVARIANT_COHERENCE_DISC_2026_06_20.md).
-// The legacy lag-1 score above is SIM-calibrated and platform-broken (needs ~0.045 on the IONOS rig,
+// RADIO-AGNOSTIC coherence-AREA thresholds (docs/SCALE_INVARIANT_COHERENCE_DISC_2026_06_20.md).
+// The lag-1 score above is SIM-calibrated and platform-dependent (needs ~0.045 on the rig,
 // ~0.30 on sim — a flat re-base would break sim). The coherence-AREA (cumulative-mean of the sliding-
 // window Sum_{lag=1..5} normalized |H|^2 autocov, DopplerCoherenceEstimator::coherenceArea) separates
 // Good from Moderate on a SINGLE dimensionless threshold across BOTH audio paths. Cross-platform
-// validation (sim + IONOS rig, 7 transfers, faithful C++-algorithm replication): Good {rig +0.09,
+// validation (sim + rig, 7 transfers): Good {rig +0.09,
 // +0.11; sim +0.66} vs Moderate {rig −0.10, −0.10, −0.18; sim −0.12} -> worst-Good +0.091 vs best-Mod
 // −0.100, gap 0.19, midpoint ~0. (The sliding-window LOCAL demean compresses Good toward 0 but rejects
 // a Moderate transfer's transient Good-like patch — "Mod-b" reads −0.10 here vs +0.08 single-window.)
@@ -548,8 +523,8 @@ inline constexpr float kCoherenceAreaEnterGood = 0.05f;  // climb into confident
 inline constexpr float kCoherenceAreaExitGood  = 0.00f;  // drop out of confident-Good (hysteresis floor; Mod sits <0)
 
 // Returns a fading_index reflecting the coherence verdict on the Good<->Moderate axis when
-// the coherence is valid AND confident; otherwise the raw fading_index (so CONNECT-time —
-// before any OFDM data has pooled — and the uncertain dead zone are unchanged = status quo).
+// the coherence is valid AND confident; otherwise the raw fading_index (CONNECT time —
+// before any OFDM data has pooled — and the uncertain dead zone use fade depth alone).
 // AWGN/Poor are never overridden.
 inline float coherenceAdjustedFadingIndex(float fading_index, float coherence_score,
                                           bool coherence_valid) {
@@ -577,22 +552,18 @@ struct LadderRung {
 inline LadderRung ladderRungForId(LadderRungId id) {
     switch (id) {
         case LadderRungId::ROBUST_LOW:
-            // #72/#71 (2026-06-28): MC-DPSK standardized on ONE baud (sps=1024).
-            // The CONTROL waveform is fixed at sps=1024 (the handshake profile); a
-            // DATA rung at a DIFFERENT baud (the old 2048/512) re-cut the shared
-            // waveform and shipped CONNECT_ACK at a baud the peer couldn't sync to
-            // -> handshake strand. With every rung at 1024, control==data baud by
-            // construction and the only thing that varies is the constellation
-            // (DBPSK/DQPSK) + rate — handled by the control-profile path, exactly
-            // like OFDM. The 512 "fast" gear's throughput is recovered at 1024 via
-            // DQPSK (ROBUST) and code rate; its only real edge was fast-Doppler.
-            // 2026-11-22: the deepest fallback is 16-FSK (it was a second DBPSK R1/4 rung, the
-            // same as ROBUST_MID): ~4 dB below DBPSK at half its rate on a peak-limited TX.
+            // Every MC-DPSK rung runs at ONE baud (sps=1024), the CONTROL waveform's
+            // (the handshake profile): a DATA rung at a different baud would re-cut the
+            // shared waveform and ship CONNECT_ACK at a baud the peer cannot sync to
+            // (handshake strand). Only the constellation and rate vary, handled by the
+            // control-profile path like OFDM.
+            // The deepest fallback is 16-FSK: ~4 dB below DBPSK at half its rate on a
+            // peak-limited TX.
             return {id, "Robust-Low", WaveformMode::MC_DPSK,
                     Modulation::MFSK16, CodeRate::R1_4, 8, 1024, 3};
         case LadderRungId::ROBUST_MID:
-            // 2026-11-23: 16-FSK-F (16-FSK, half-length compact frames: DBPSK's rate at 16-FSK's
-            // floor on a peak-limited TX; kMcDpskRungModulations). Was DBPSK R1/4.
+            // 16-FSK-F (16-FSK, half-length compact frames: DBPSK's rate at 16-FSK's
+            // floor on a peak-limited TX; kMcDpskRungModulations).
             return {id, "Robust-Mid", WaveformMode::MC_DPSK,
                     Modulation::MFSK16_FAST, CodeRate::R1_4, 8, 1024, 3};
         case LadderRungId::ROBUST:
@@ -600,21 +571,19 @@ inline LadderRung ladderRungForId(LadderRungId id) {
                     Modulation::DQPSK, CodeRate::R1_4, 8, 1024,
                     v2::kDefaultFixedFrameCodewords};
         case LadderRungId::STANDARD:
-            // #72/#71: standardized to sps=1024 (see ROBUST_LOW). Same
-            // constellation/rate as ROBUST now (DQPSK 1024 R1/4); the throughput
-            // the old 512 baud gave is reachable here via DQPSK + a higher code
-            // rate, without the variable-baud handshake hazard.
+            // sps=1024 like every MC-DPSK rung (see ROBUST_LOW); same
+            // constellation/rate as ROBUST (DQPSK 1024 R1/4).
             return {id, "Standard", WaveformMode::MC_DPSK,
                     Modulation::DQPSK, CodeRate::R1_4, 8, 1024,
                     v2::kDefaultFixedFrameCodewords};
         case LadderRungId::OFDM_CHIRP:
-            // Coherent-only wideband OFDM (thread A, 2026-05-31). Nominal mod is
-            // QPSK; the real data mod still comes from recommendDataMode().
+            // Coherent-only wideband OFDM. Nominal mod is QPSK; the real data mod
+            // comes from recommendDataMode().
             return {id, "OFDM_CHIRP", WaveformMode::OFDM_CHIRP,
                     Modulation::QPSK, CodeRate::R1_4, 0, 0,
                     v2::kDefaultFixedFrameCodewords};
         case LadderRungId::OFDM_NARROW:
-            // Coherent too since its 2026-11-10 return (OFDM has no differential path).
+            // Coherent (OFDM has no differential path).
             return {id, "OFDM_NARROW", WaveformMode::OFDM_NARROW,
                     Modulation::QPSK, CodeRate::R1_4, 0, 0,
                     v2::kDefaultFixedFrameCodewords};
@@ -649,29 +618,27 @@ inline LadderRung rungForMCDPSKConfig(Modulation modulation,
     return {};
 }
 
-// ═══════════ MC-DPSK rate change during a session (2026-11-11) ═══════════
-// Until 2026-11-11 an MC-DPSK session kept its connect-time constellation for good: a wrong pick
-// never recovered (ITU Good -3 dB: DQPSK picked, 27 retransmissions, FAIL), and a link that could
-// carry DQPSK stayed at DBPSK (40 bps from +3 down to -3 dB AWGN). Now the RECEIVER commands the
-// constellation in each tone ACK and the sender changes it between bursts.
+// ═══════════ MC-DPSK rate change during a session (INV-MCDPSK-RATE-001) ═══════════
+// The RECEIVER commands the constellation in each tone ACK and the sender changes it between
+// bursts, so a wrong connect-time pick recovers and an improving link can climb.
 //
 // The rungs share sps, code rate (R1/4) and codewords per frame, so a change is a pure
 // constellation change: frames already cut stay valid (MC-DPSK frames are variable-length, the
 // codeword count rides in each frame's header) and the ARQ geometry is untouched. Slowest first.
 // An MC-DPSK reading's offset from the channel SNR on the production TX path: the DPSK frame (8-carrier
 // sum, h = 6 control clip / h = 0 data clip) averages this far under the transmitter's peak relative to a
-// full-peak tone (GUI gate, --tx-model hardware, 2026-11-22: the DBPSK CONNECT read -5.3/-5.4 dB at a 0 dB
+// full-peak tone (GUI gate, --tx-model hardware: the DBPSK CONNECT read -5.3/-5.4 dB at a 0 dB
 // channel and 14.2 at 20 dB; the gate's level log put its payload 5.45 dB under the noise reference).
 // 16-FSK readings are reported on the same scale (kMfskOverDbpskReadingDb). Whatever is measured on the
 // channel scale (a crossover, the tone ACK's edges) maps to readings through it.
 inline constexpr float kMcDpskReadingBelowChannelDb = 5.4f;
 
-// 16-FSK (2026-11-22) is the bottom rung: one tone of 16 per symbol time (4 bits, half DBPSK's 8 on
+// 16-FSK is the bottom rung: one tone of 16 per symbol time (4 bits, half DBPSK's 8 on
 // the 8-carrier profile), noncoherent and constant envelope, so on a peak-limited transmitter it
 // decodes ~4 dB below DBPSK at the same code rate (tools/lowsnr_floor: 16-FSK R1/4 10/10 at the gate's
 // -10 dB AWGN, DBPSK R1/4 0/10 at -10 and 3/10 at -8). Same sps, code rate, codewords per frame.
 //
-// 16-FSK-F (2026-11-23, MFSK16_FAST) replaced DBPSK as the middle rung: the same 16-FSK PHY with
+// 16-FSK-F (MFSK16_FAST) is the middle rung: the same 16-FSK PHY with
 // compact DATA frames half as long (the session's information block at turbo rate ~1/2), so DBPSK's
 // rate (2 information bits per symbol time) at 16-FSK's constant envelope. tools/lowsnr_floor
 // (production encoder/decoder, peak-limited TX, 7.3 Hz, 20 trials; 16-FSK R1/2 = the same rate):
@@ -694,11 +661,10 @@ inline constexpr Modulation kMcDpskRungModulations[] = {Modulation::MFSK16, Modu
 //   16-FSK-F -> DQPSK: on the GUI gate (production frames, peak-limited TX) 16-FSK-F decodes every
 //     frame down to -10 dB (its 50 % point ~-12.5) and DQPSK is clean only from ~0 dB: at a true
 //     -2 dB a DQPSK probe decodes 2 of 3 frames, and the lost last frame leaves no end-of-turn ACK,
-//     so the sender waits out its timeout. 9 and 10 dB both probed
-//     DQPSK there (GUI 2026-11-23, AWGN -2: 389-482 s vs 351-376 s on DBPSK-main, which never
-//     probed); the gap from -12.5 to ~-1.5 is 11 dB. tools/lowsnr_floor (LOW_COMPACT) reads the
+//     so the sender waits out its timeout. Smaller margins (9-10 dB) probed DQPSK at -2 dB and
+//     ran slower; the gap from -12.5 to ~-1.5 is 11 dB. tools/lowsnr_floor (LOW_COMPACT) reads the
 //     same rungs ~1.5-2 dB apart from the GUI scale (no TX chain), so the GUI gap decides.
-// Until 2026-11-23 the test was 6.02 dB for every step (a phase-decision-distance halving, DBPSK->DQPSK).
+// A DPSK constellation step (DBPSK -> DQPSK) uses 6.02 dB: the phase decision distance halves.
 inline constexpr float kMcDpskUpMarginDb[] = {3.0f, 11.0f};
 inline float mcDpskUpMarginDbFor(Modulation lower) {
     if (lower == Modulation::MFSK16) return kMcDpskUpMarginDb[0];
@@ -716,15 +682,14 @@ inline int mcDpskRungIndexFor(Modulation mod) {
 }
 
 // The command rides the tone ACK's 5-bit rung word [rate_hint(3) | rung_cmd(2)], which names one
-// rung of the SESSION ladder whatever the waveform (waveform follow, 2026-11-11):
+// rung of the SESSION ladder whatever the waveform (waveform follow, INV-FOLLOW-001):
 //   0        no command
 //   1..12    the canonical wideband OFDM rungs (kRungIdx*, waveform_selection.hpp), bit 4 being
 //            the OFDM startup-probe flag
-//   13..15   MC-DPSK 16-FSK, DBPSK, DQPSK at the session's MC-DPSK geometry (11, 12 = DBPSK,
-//            DQPSK until 2026-11-21, when the 64QAM rungs took 11 and 12; 13, 14 = DBPSK, DQPSK
-//            until 2026-11-22, when 16-FSK became the bottom rung - wire changes)
+//   13..15   MC-DPSK 16-FSK, 16-FSK-F, DQPSK (kMcDpskRungModulations) at the session's MC-DPSK
+//            geometry
 // So an MC-DPSK session reads an OFDM value as an up-crossing and an OFDM session reads an MC-DPSK
-// value as a down-crossing (ULTRA_WAVEFORM_FOLLOW); a constellation change stays 11 <-> 12.
+// value as a down-crossing (ULTRA_WAVEFORM_FOLLOW); a constellation change stays within 13..15.
 inline constexpr uint8_t kSessionRungWordMcDpskBase = 13;
 static_assert(kSessionRungWordMcDpskBase >= kRungIdxCount &&
                   kSessionRungWordMcDpskBase + kMcDpskRungCount - 1 <= kRungAuthorityIndexMask,
@@ -752,8 +717,8 @@ inline uint8_t decodeOfdmRungCommand(uint8_t word) {
 // same with dual-listen receivers (docs/DUAL_LISTEN_DESIGN_2026_11_11.md): the receiver decodes
 // either waveform at any time and follows what arrives; only the sender switches. Read once per
 // Connection / ModemEngine, at construction.
-// Default (unset): "2", dual-listen follow (2026-11-11, after the GUI matrix); "0" turns follow off,
-// "1" keeps crossing by agreement for A/B. Any other value reads as the default.
+// Default (unset): "2", dual-listen follow (INV-DUAL-LISTEN-001); "0" turns follow off,
+// "1" keeps crossing by agreement. Any other value reads as the default.
 inline int waveformFollowSetting() {
     const char* e = std::getenv("ULTRA_WAVEFORM_FOLLOW");
     if (e == nullptr || e[0] == '\0' || e[1] != '\0') return 2;
@@ -831,7 +796,7 @@ private:
 // time spent probing never exceeds the time spent gathering evidence. A probe that fails doubles
 // the run (capped at 8x the first); a probe whose first burst arrives clean resets it. A probe that
 // never decodes at all is caught twice over: the decoder reports the lost first frame, and the
-// sender's own timeout fallback returns it to DBPSK.
+// sender's own timeout fallback drops it a rung.
 class McDpskRateController {
 public:
     static constexpr int kMinFirstProbeAfterCleanBursts = 2;  // one clean burst is no trend
@@ -851,12 +816,11 @@ public:
     // Returns true when the command changed. upper_margin: this burst's evidence that the next rung
     // would decode (the receiver's 4x-noise re-decode of its first frame); a clean burst without it
     // does not count toward a probe. Callers with no such test pass true.
-    // lowest_allowed (2026-11-22): a loss never steps below this rung. The receiver passes the rung
-    // its readings name (Connection: 16-FSK only when the spell's readings pick it), so a fade on a
-    // channel that carries DBPSK - an irreducible loss - holds DBPSK instead of dropping to 16-FSK and
-    // climbing back two or more clean bursts later (GUI ITU Good 0 / 3 dB, seed 61: DBPSK <-> 16-FSK
-    // about once a minute, 1509 / 1048 s for 4 KB where main, DBPSK at the bottom, took 1135 / 877 s).
-    // The streak still resets: a lossy burst is no evidence for an up-step.
+    // lowest_allowed: a loss never steps below this rung. The receiver passes the rung its readings
+    // name (Connection: 16-FSK only when the spell's readings pick it), so a fade on a channel that
+    // carries the upper rung - an irreducible loss - holds that rung instead of dropping and
+    // climbing back two or more clean bursts later (a down/up cycle about once a minute on ITU Good
+    // 0-3 dB). The streak still resets: a lossy burst is no evidence for an up-step.
     bool observe(int rung, bool clean, bool upper_margin = true, int lowest_allowed = 0) {
         const int before = command_;
         const int at = (rung >= 0) ? rung : command_;
@@ -905,13 +869,12 @@ private:
     int probe_target_ = -1;
 };
 
-// ═══════════ #58 increment 3 — connect-SNR pool (BUG-CONNECT-SNR-VARIANCE) ═══════════
-// The entry pick and the MODE_CHANGE wire byte were fed by the last-write-wins scalar
-// measured_snr_db_ — a SINGLE fade realization (rig MPG@20: per-connect readings
-// 3.9-17.9 dB, sigma 3.15; W3's lone 3.9 trough reading bought a ~20x mis-pick into
-// 90 bps DBPSK on a dial-20 channel; W2 shipped a 3.2 dB reading ~31 s stale on the
-// wire). The pool keeps the last few QUALIFYING readings and aggregates them as a
-// decorrelation-clustered dB-domain MEAN:
+// ═══════════ Connect-SNR pool (BUG-CONNECT-SNR-VARIANCE) ═══════════
+// A single reading is a SINGLE fade realization (rig MPG@20: per-connect readings
+// 3.9-17.9 dB, sigma 3.15; a lone trough reading can mis-pick a ~20x slower rung, and a
+// last-write-wins value can be stale by the time it goes on the wire). The entry pick and
+// the MODE_CHANGE wire byte therefore read a pool of the last few QUALIFYING readings,
+// aggregated as a decorrelation-clustered dB-domain MEAN:
 //   - dB-mean, NOT linear mean (Jensen: E_linear >= E_dB — a linear mean systematically
 //     exceeds the population the +5 kConnectSnrFadeBasisDb below was calibrated against,
 //     i.e. it would double-count optimism), and NOT max (order statistics: E[max of N]
@@ -940,9 +903,9 @@ struct ConnectSnrReading {
     // Fading index observed WITH this SNR reading (setChannelQuality feeds both from
     // the same decoded frame); NAN = absent (setMeasuredSNR-only feeds carry no fading).
     // Same single-realization scatter problem as the SNR (rig MPG@20 dial-Good,
-    // 48-entry ledger docs/CONNECT_ENTRY_CALIBRATION_2026_07_03.md: single-frame
-    // fading 0.24-0.74, sigma 0.129, straddling kFadingGoodMax=0.65 — one 0.66
-    // reading classified a true-Good channel Moderate and bought a QPSK R1/4 entry).
+    // docs/CONNECT_ENTRY_CALIBRATION_2026_07_03.md: single-frame fading 0.24-0.74,
+    // sigma 0.129, straddling the Good/Moderate boundary — one reading above it
+    // classifies a true-Good channel Moderate).
     float fading_index = NAN;
     // The frame's physical channel SNR (training-span power vs its burst-time noise, dB) when its
     // waveform measured one; NAN = absent. Lets a pick bound itself by the physical evidence of
@@ -1131,17 +1094,14 @@ private:
 
 // Wire stale sentinel: wire byte 0 = the SNR byte's floor (v2::kSnrByteFloorDb), which the receiver
 // renders as "peer SNR n/a". Physically collision-free: no frame decodes at a true -20 dB effective SNR
-// (the 16-FSK handshake's floor is ~-12 dB), so byte 0 is unreachable as a measurement. It was -10 dB
-// until 2026-11-22, when the 16-FSK handshake made -10 dB a real reading (screened as stale: GUI AWGN
-// -8/-10 dB connects read "SNR=-10.0 dB (wire_peer)").
+// (the 16-FSK handshake's floor is ~-12 dB), so byte 0 is unreachable as a measurement. A sentinel
+// above that floor would screen real readings as stale.
 inline constexpr float kConnectSnrStaleSentinelDb = v2::kSnrByteFloorDb;
 
 // ...but "unreachable as a measurement" justifies the ENCODING, not the CONSUMPTION.
 // The sentinel is a finite float, so every numeric consumer accepts it silently:
-// isfinite() passes, comparisons work, and it reads as a catastrophically bad channel.
-// IONOS rig 2026-08-05 caught this driving live decisions — `SNR=-10.0 dB
-// (ofdm_broadband)` appeared in three consecutive MODE_CHANGE requests
-// (R2/3 -> R1/2 -> R1/4) on a link that was transferring a file at the time.
+// isfinite() passes, comparisons work, and it reads as a catastrophically bad channel
+// (unscreened, it drove consecutive MODE_CHANGE demotions on a healthy link).
 // Any DECISION input must be screened through this; only the wire may carry it.
 inline bool isStaleSnrSentinel(float snr_db) {
     // Same 0.5 dB tolerance the GUI already uses for its "n/a" render (app.cpp),
@@ -1162,7 +1122,7 @@ inline float decisionSnrFromWire(float wire_db, float last_real_db) {
 }
 // A fade-state estimate decorrelates in Tc (Clarke/Jakes A(Tc)=0.5); nothing newer
 // than 3*Tc means the pool no longer describes the CURRENT link -> send the sentinel
-// instead of a frozen number (W2 shipped 16.5 for 40 s / 22.0 for 40+ s).
+// instead of a frozen number.
 inline constexpr uint32_t kConnectWireSnrFreshTcMultiple = 3;
 
 // The entry pick and the CONNECT_ACK wire byte use the connect-SNR pool's clustered dB-mean
@@ -1171,35 +1131,27 @@ inline constexpr uint32_t kConnectWireSnrFreshTcMultiple = 3;
 // receiver's "n/a" rendering) — so the sentinel is reachable: see decisionSnrFromWire() above
 // for why it must never reach a decision.
 
-// #58 connect-time SNR basis correction (2026-07-01, fable_analysis/09 §4).
+// Connect-time SNR basis correction.
 // The OFDM entry floors and coherent-ladder anchors are DIAL-calibrated (forced-rung
 // sim sweeps at --snr-db = the AWGN-equivalent dial), but the connect-time reading
-// compared against them (#74 ratiometric MC-DPSK training SNR) is FADE-EFFECTIVE and
-// INSTANT: on a fading channel it averages ~2 dB below the dial (Jensen penalty over
-// the ~170 ms << Tc training window) and swings with the fade phase run-to-run.
+// compared against them (the ratiometric MC-DPSK SNR) is FADE-EFFECTIVE and
+// INSTANT: on a fading channel it averages below the dial (Jensen penalty over
+// a window << Tc) and swings with the fade phase run-to-run.
 // Comparing effective-instant readings against dial thresholds double-penalizes — a
-// single fade dip at CONNECT dropped a dial-20 rig channel (sync SNR 21.8) to a 12.4
-// reading -> below the Moderate entry floor 14 -> MC-DPSK DBPSK (~94 bps nominal, 0
-// bytes delivered) on a channel that carries ~1.5 kbps at QPSK R2/3. Align the bases:
-// on any FADING channel the SELECTION comparison adds back the measured penalty. The
+// single fade dip at CONNECT can drop a dial-20 channel to a reading below the Moderate
+// entry floor and into MC-DPSK on a channel that carries ~1.5 kbps at QPSK R2/3. Align the
+// bases: on any FADING channel the SELECTION comparison adds back the measured penalty. The
 // reported/wire SNR stays raw (honest measurement); MC-DPSK-internal rung floors were
-// themselves calibrated against this same ratiometric reading on the rig (#71
-// floor-finding, already effective-basis) — the +2 there equals lowering the DQPSK
-// floor by 2, which the #71 rig data supports (DQPSK 3/3 across effective 2.4-9 dB)
-// and whose comment anticipated pending #58. Cost asymmetry backs the sign: wrongly
-// entering OFDM at true-effective ~10 still delivers ~450 bps (Good@10 R1/2 5/5,
-// RATE_LADDER_ANCHORS), while wrongly falling to MC-DPSK costs 15-40x.
-// Entry-time CLASSIFICATION shrinkage (2026-07-03, docs/CONNECT_ENTRY_CALIBRATION
-// _2026_07_03.md): a single CONNECT frame's fading index at TRUE Watterson Good
-// measures sigma = 0.129 (N=48 rig entries at a known dial), so a raw reading in
-// (0.65, 0.78] is within 1 sigma of the Good/Moderate boundary — 18.8% of Good
-// entries false-classified Moderate and 8/9 of those entered QPSK R1/4
-// (~100-200 s of climb-back each). (BUG-MPG20-OVER-DEMOTE-R14, 2026-07-14: the
-// class boundary kFadingGoodMax has since moved to the ML midpoint 0.76, which
-// absorbs most of that band directly; this shrink now stacks as a small belt-and-
-// suspenders at ENTRY, where N_eff is small — and it is the ONLY mitigation the raw
-// per-group RX-authority verdict lacked before the boundary move.) The
-// misclassification costs are ASYMMETRIC:
+// themselves calibrated against this same ratiometric reading on the rig (already
+// effective-basis). Cost asymmetry backs the sign: wrongly entering OFDM at
+// true-effective ~10 still delivers ~450 bps (Good@10 R1/2), while wrongly falling to
+// MC-DPSK costs 15-40x.
+// Entry-time CLASSIFICATION shrinkage (docs/CONNECT_ENTRY_CALIBRATION_2026_07_03.md): a
+// single CONNECT frame's fading index at TRUE Watterson Good measures sigma = 0.129 (N=48
+// rig entries at a known dial), so a raw reading near the Good/Moderate boundary
+// (kFadingGoodMax, the ML midpoint 0.76) is within 1 sigma of it. The boundary absorbs most
+// of that band; this shrink is a small extra margin at ENTRY, where N_eff is small
+// (BUG-MPG20-OVER-DEMOTE-R14). The misclassification costs are ASYMMETRIC:
 // false-Moderate = minutes of low-rung crawl (climbs need clean-group streaks);
 // false-Good = one bad group (~16 s) before the prompt demote. So shrink the
 // CLASSIFICATION input toward Good by the standard error of the estimate:
@@ -1213,17 +1165,15 @@ inline float entryClassificationFadingIndex(float pooled_fading, int n_eff) {
     return std::max(0.0f, pooled_fading - shrink);
 }
 
-// The flat fading basis (dB). 2026-07-02 recalibration: the connect reading is the
-// DATA-AIDED fade-AVERAGED estimate (#58 increment 2), whose offset vs the dial-calibrated
-// floors is LARGER than the old snapshot's +2 (AWGN-only calibration misses the fading EVM
-// inflation): measured across 7 rig+sim Good connects, data_aided reads 9.8-13.7 at
-// dial/effective ~16-20 → ~5 dB. Consequences at +5: sim good@20 s43 (10.6→15.6) clears the
-// Moderate floor; rig picks recover R2/3; true-low-SNR safety holds (MPM@8 effective 1-5
-// → 6-10 < floors → MC-DPSK unchanged). AWGN untouched (fading gate). The calibrated affine
-// map below replaces it for data-aided readings; training readings keep it.
+// The flat fading basis (dB). The connect reading is the DATA-AIDED fade-AVERAGED estimate,
+// whose offset vs the dial-calibrated floors includes the fading EVM inflation an AWGN-only
+// calibration misses: across 7 rig+sim Good connects, data_aided reads 9.8-13.7 at
+// dial/effective ~16-20 → ~5 dB. True-low-SNR safety holds at +5 (MPM@8 effective 1-5
+// → 6-10, still below the floors → MC-DPSK). AWGN is untouched (fading gate). The calibrated
+// affine map below replaces it for data-aided readings; training readings keep it.
 inline constexpr float kConnectSnrFadeBasisDb = 5.0f;
 // ═══════════ Calibrated AFFINE entry-SNR basis ═══════════
-// 2026-07-03, docs/CONNECT_ENTRY_CALIBRATION_2026_07_03.md §7. The flat +5 basis is the
+// docs/CONNECT_ENTRY_CALIBRATION_2026_07_03.md §7. The flat +5 basis is the
 // wrong MODEL at the tails: 48 rig entries at a KNOWN dial (MPG@20 Watterson Good) read
 // 6.2-19.4 dB data-aided (mean 12.38, sigma 3.14), offset to dial mean -7.62 dB and
 // reading-dependent (below-median readings -10.2, above-median -5.1) — a constant either
@@ -1246,9 +1196,9 @@ inline constexpr float kConnectSnrFadeBasisDb = 5.0f;
 //     guard: outside the calibrated reading range the affine map degrades to a flat
 //     basis (slope-1 in dial_equiv) at the nearer clamp edge, so an uncalibrated-low
 //     reading (true low dial — e.g. genuine dial-10 readings ~2-6) gets at most +11,
-//     and a crest reading gets at least the +2 the #58 Jensen argument supports.
+//     and a crest reading gets at least the +2 the Jensen argument supports.
 // CALIBRATION SCOPE (both are risks a multi-dial re-measure should settle):
-//   - single channel condition (dial-20 Watterson Good, IONOS rig) — the map is
+//   - single channel condition (dial-20 Watterson Good, rig bench) — the map is
 //     EXTRAPOLATED at any other dial: below ~reading 8.5 it asserts "a trough at the
 //     calibration dial" where the truth could be a genuinely weak channel;
 //   - DATA-AIDED estimator only ('local_measured' ledger lines). The selection path
@@ -1276,15 +1226,15 @@ inline float connectAffineCorrectionDb(float reading_db) {
 // offset from dial + ~1.5 dB single/few-frame measurement spread.
 inline constexpr float kPhysicalEntryCapMarginDb = 2.0f;
 
-// EVIDENCE RULE for the fading basis (2026-11-11, BUG-CONNECT-BOOST-NO-EVIDENCE). The data-aided
+// EVIDENCE RULE for the fading basis (BUG-CONNECT-BOOST-NO-EVIDENCE). The data-aided
 // reading is a LOWER bound on the channel SNR: measurement error only adds to the EVM. Raising it
 // to a dial-equivalent is a bet (the flat basis and the affine map were both calibrated on
 // strong links, the affine one on 48 connects all at 20 dB), so it stands only where an
 // independent physical measurement bounds it: min(boost, physical mean + margin). With no physical
 // measurement, the reading and the bounds derived from the reading itself are all the evidence
 // there is. Every physical producer records only frames whose signal power exceeds the noise, so
-// on a channel below 0 dB the ring is empty: the bet then stood uncapped, and on ITU Good at
-// -3 dB a -3.9 dB reading was selected as 7.1 dB -> DQPSK, which never decoded.
+// on a channel below 0 dB the ring is empty; an uncapped boost there would select a rung
+// (e.g. DQPSK from a -3.9 dB reading on ITU Good -3 dB) that never decodes.
 inline float boundByPhysicalEvidenceDb(float boosted_db, float reading_bound_db,
                                        float physical_mean_db, uint32_t physical_n) {
     if (physical_n == 0) {
@@ -1322,7 +1272,7 @@ inline float connectSelectionSnrDb(float measured_snr_db, float fading_index,
     if (fading_index >= kFadingAwgnMax) {
         float sel = dialEquivalentSnrDb(measured_snr_db, fading_index,
                                         affine_basis_enabled && snr_is_data_aided);
-        // SATURATION BOUND (2026-07-02, Moderate-class fading): the data-aided
+        // SATURATION BOUND (Moderate-class fading): the data-aided
         // differential-EVM estimator saturates at the Doppler-EVM floor (~7-9 dB
         // at 0.5 Hz Doppler — the fade itself injects differential error), so on
         // fast fading NO additive basis can recover the true SNR: MPM@20 reads
@@ -1347,7 +1297,7 @@ inline float connectSelectionSnrDb(float measured_snr_db, float fading_index,
             reading_bound = std::max(reading_bound, kOFDMEntryFloorModerateDb + 0.5f);
             sel = std::max(sel, reading_bound);
         }
-        // ═══ PHYSICAL ENTRY CAP (handoff §6, 2026-07-08) ═══
+        // ═══ PHYSICAL ENTRY CAP (docs/SNR_CALIBRATION_HANDOFF_2026_07_08.md §6) ═══
         // The dial-equivalent estimate can never exceed what the channel
         // PHYSICALLY measured: the per-frame physical readings (power ratio of
         // the training span vs the frame's burst-time noise, linear-mean over
@@ -1411,9 +1361,9 @@ inline LadderRung mcDpskLadderRung(float snr_db, ChannelClassification channel, 
 inline LadderRung selectLadderRung(float snr_db, ChannelClassification channel) {
     // DIAGNOSTIC force (ULTRA_FORCE_MCDPSK_RUNG=LOW|MID|ROBUST|STANDARD): pin the
     // MC-DPSK rung, bypassing the SNR thresholds, to MEASURE each rung's real floor
-    // on the faithful gate (#71). The DQPSK rungs ROBUST (1024) / STANDARD (512) are
-    // otherwise UNREACHABLE (robust_floor > ofdm_floor; STANDARD never returned), so
-    // their floors are unknown. No-op unless set; not a production path.
+    // on the faithful gate. STANDARD is never returned by the selector and ROBUST
+    // only in a narrow band, so this is how their floors are measured. No-op unless
+    // set; not a production path.
     if (const char* e = std::getenv("ULTRA_FORCE_MCDPSK_RUNG")) {
         const std::string s(e);
         if (s == "LOW")      return ladderRungForId(LadderRungId::ROBUST_LOW);
@@ -1429,12 +1379,12 @@ inline LadderRung selectLadderRung(float snr_db, ChannelClassification channel) 
 }
 
 inline LadderRung mcDpskLadderRung(float snr_db, ChannelClassification channel, float ofdm_floor) {
-    float robust_mid_floor = 5.0f;  // DBPSK R1/4 floor (the robust MC-DPSK fallback)
+    float robust_mid_floor = 5.0f;  // ROBUST_MID floor below DQPSK (the robust MC-DPSK fallback)
 
     // OFDM entry floors are the SINGLE source in waveform_selection.hpp
     // (kOFDMEntryFloor*Db) so this enum-keyed path and the fading-index-keyed
     // recommendWaveformAndRate() can't drift. robust_mid_floor is the MC-DPSK
-    // DBPSK floor, local to this ladder.
+    // ROBUST_MID floor, local to this ladder.
     switch (channel) {
         case ChannelClassification::AWGN:
             robust_mid_floor = 5.0f;
@@ -1450,75 +1400,57 @@ inline LadderRung mcDpskLadderRung(float snr_db, ChannelClassification channel, 
             break;
     }
 
-    // #71: the DQPSK rung (ROBUST = DQPSK/1024/R1/4, ~2x DBPSK throughput) is now
-    // REACHABLE in the MC-DPSK sub-band. The old robust_floor (13-17) sat ABOVE
-    // ofdm_floor (10-14), so the DQPSK interval [robust_floor, ofdm_floor) was EMPTY
-    // and MC-DPSK was pinned to DBPSK R1/4. Partition the sub-band by per-rung
+    // The DQPSK rung (ROBUST = DQPSK/1024/R1/4, ~2x DBPSK throughput) occupies the top of
+    // the MC-DPSK sub-band, [robust_dqpsk_floor, ofdm_floor), partitioned by per-rung
     // GEOMETRY: DQPSK R1/4 needs ~+2.5 dB over DBPSK (the differential BPSK->QPSK gap).
-    // MEASURED on BENIGN channels: forced DQPSK decodes CRC-clean at good@8/10/12 (0
-    // cw_fail), matching the +2.3 dB prediction; the +2.5 dB floor sits with hysteresis
-    // above that, clamped just below ofdm_floor.
+    // MEASURED on BENIGN channels: forced DQPSK decodes CRC-clean at good@8/10/12,
+    // matching the +2.3 dB prediction.
     //
     // FAST-FADING (Moderate/Poor): the DIFFERENTIAL demod compounds the Doppler phase
     // error symbol-to-symbol, so DQPSK costs MORE than +2.5 dB there and its floor is
-    // UNMEASURED. Keep DQPSK unreachable on fading channels (DBPSK only) until a fading
-    // floor-probe sets a principled threshold — DBPSK is the robust differential pick
-    // for fast fading anyway. DQPSK is already wired end-to-end; control stays fixed
-    // DBPSK/1024 (#72), so this is a pure selector change.
+    // UNMEASURED. DQPSK stays unreachable on fading channels until a fading floor-probe
+    // sets a principled threshold. Control stays fixed DBPSK/1024, so this is a pure
+    // selector decision.
     float robust_dqpsk_floor;
     switch (channel) {
         case ChannelClassification::AWGN:
         case ChannelClassification::GOOD:
-            // #71: with the DQPSK window spiral fixed (round-trip-safe window=3, above),
-            // rig A/B @ MPG@9 showed DQPSK-window=3 matches DBPSK reliability (3/3 vs 3/3)
-            // at ~2x goodput across effective connect-SNR ~2.4-9 dB. The old +2.5 dB
-            // differential BPSK->QPSK geometry margin (floor 8.5) is an AWGN bound and
+            // On the rig (MPG@9, round-trip-safe window=3) DQPSK matched DBPSK reliability
+            // at ~2x goodput across effective connect-SNR ~2.4-9 dB. The +2.5 dB
+            // differential BPSK->QPSK geometry margin is an AWGN bound and
             // over-penalizes DQPSK on FADING, where ARQ means only the good-fade frames
-            // must decode. Lower to a validated-conservative +1.0 dB over the DBPSK floor
-            // (Good 7.0, AWGN 6.0), clamped below the OFDM floor, keeping a thin DBPSK-mid
-            // buffer above the deep-fade fallback. NOTE: going lower (toward the DBPSK
-            // floor) is supported by the data but needs MPG@8/7 floor-finding + a
-            // fade-AVERAGED connect SNR (task #58) — the single-snapshot reading is noisy,
-            // so dial-9 auto-selection is not yet deterministic.
+            // must decode. Use a validated-conservative +1.0 dB over the ROBUST_MID floor,
+            // clamped below the OFDM floor, keeping a thin buffer above the deep-fade
+            // fallback.
             //
-            // Never below the DBPSK floor it is a margin over: when the OFDM entry floor sits
-            // under it (Good 5 dB under ULTRA_FAST, 2026-11-12), the clamp would put DQPSK 2.5 dB
-            // under its own floor and below DBPSK-mid; the sub-band is then DBPSK (deepest
-            // fallback) up to the OFDM floor. Changes nothing where the floors leave room (AWGN
-            // 5.5, Good 7 at the 8 dB floor).
+            // Never below the ROBUST_MID floor it is a margin over: when the OFDM entry floor
+            // sits under it (Good 5 dB under ULTRA_FAST) the sub-band is ROBUST_MID / ROBUST_LOW
+            // up to the OFDM floor.
             robust_dqpsk_floor = std::max(
                 robust_mid_floor, std::min(robust_mid_floor + 1.0f, ofdm_floor - 0.5f));
             break;
         case ChannelClassification::MODERATE:
-            robust_dqpsk_floor = 15.0f;  // UNCHANGED (old robust_floor): > ofdm 14 ->
-                                         // DBPSK only; fading DQPSK floor unmeasured.
+            robust_dqpsk_floor = 15.0f;  // > ofdm 14 -> no DQPSK; fading DQPSK floor
+                                         // unmeasured.
             break;
         case ChannelClassification::POOR:
         default:
-            robust_dqpsk_floor = 17.0f;  // UNCHANGED (old robust_floor).
+            robust_dqpsk_floor = 17.0f;  // above the Poor OFDM floor: no DQPSK.
             break;
     }
 
     if (snr_db >= robust_dqpsk_floor) {
         return ladderRungForId(LadderRungId::ROBUST);  // DQPSK R1/4 — ~2x DBPSK
     }
-    // 16-FSK R1/4 (ROBUST_LOW, half DBPSK's rate) where DBPSK R1/4 stops paying: below the channel SNR
-    // at which DBPSK decodes about half its frames (the break-even of a rate twice as high), on the
-    // scale the pick reads - the DBPSK CONNECT's reading, 5.4 dB under the channel on the production TX
-    // path (GUI gate, --tx-model hardware, 2026-11-22: -5.3/-5.4 dB at 0 dB, 14.2 at 20 dB; 16-FSK
-    // readings are reported DBPSK-equivalent). Crossovers (tools/lowsnr_floor, production encoder/decoder
-    // with the h = 0 data clip, 7.3 Hz, 10 trials): AWGN DBPSK 8/10 at -6 dB, 0/10 at -8, 16-FSK 10/10
-    // down to -10 -> ~-6.5 dB -> reading -12; ITU Good DBPSK 9/10 at 0 dB, 3-4/10 at -2..-4, 16-FSK
-    // 9/10 at -2..-4 -> ~-1 dB -> reading -6.5. Moderate and Poor are unmeasured: the Good value
-    // (16-FSK is noncoherent; the differential detector loses more as Doppler grows). The receiver's
-    // rate commands move the session from there in either direction. (Until a GUI A/B the same night
-    // these were -6 / -2.5 on the harness's reading scale: AWGN 0 dB and Good 3 dB started at 16-FSK.)
-    // 2026-11-23: the rung above 16-FSK is 16-FSK-F (twice the rate, the same PHY), whose floor sits
-    // 1-2 dB above 16-FSK's (kMcDpskRungModulations' table, 20 trials): AWGN 16-FSK 8/20 at -12 dB
-    // where 16-FSK-F is 0/20, both 20/20 at -10 -> crossover ~-11; ITU Good 16-FSK-F carries more
-    // at -10 (6 vs 10 of 20 at half the rate) and the same at -12 (1 vs 2) -> ~-12. The DBPSK
-    // crossovers (-6.5 / -1, kept below for the record) no longer apply.
-    //   was: kDbpskCrossoverAwgnDb = -6.5f, kDbpskCrossoverFadingDb = -1.0f
+    // 16-FSK R1/4 (ROBUST_LOW) below the channel SNR where 16-FSK-F (ROBUST_MID: twice the rate,
+    // the same PHY) stops paying - the break-even of a rate twice as high - on the scale the pick
+    // reads: the DBPSK CONNECT's reading, kMcDpskReadingBelowChannelDb under the channel on the
+    // production TX path (16-FSK readings are reported DBPSK-equivalent). Crossovers
+    // (kMcDpskRungModulations' table, 20 trials): AWGN 16-FSK 8/20 at -12 dB where 16-FSK-F is
+    // 0/20, both 20/20 at -10 -> ~-11; ITU Good 16-FSK-F carries more at -10 (6 vs 10 of 20 at half
+    // the rate) and the same at -12 (1 vs 2) -> ~-12. Moderate and Poor are unmeasured and use the
+    // Good value. The receiver's rate commands move the session from there in either direction.
+    // (The constant names keep "Dbpsk" from when DBPSK was the middle rung.)
     constexpr float kDbpskCrossoverAwgnDb = -11.0f;   // channel SNR, measured (above)
     constexpr float kDbpskCrossoverFadingDb = -12.0f;
     const float mfsk_below_db =
@@ -1527,7 +1459,7 @@ inline LadderRung mcDpskLadderRung(float snr_db, ChannelClassification channel, 
     if (snr_db < mfsk_below_db) {
         return ladderRungForId(LadderRungId::ROBUST_LOW);  // 16-FSK R1/4 (deepest fallback)
     }
-    return ladderRungForId(LadderRungId::ROBUST_MID);  // DBPSK R1/4
+    return ladderRungForId(LadderRungId::ROBUST_MID);  // 16-FSK-F R1/4
 }
 
 inline LadderRung selectLadderRung(float snr_db, float fading_index) {
@@ -1537,15 +1469,12 @@ inline LadderRung selectLadderRung(float snr_db, float fading_index) {
 // PEAK-LIMITED TRANSMITTER: PAPR CORRECTION OF THE CONNECT-TIME PICK (ULTRA_PAPR_SNR_CORRECTION,
 // default on). The connect SNR is measured on the peer's MC-DPSK handshake frames. A transmitter
 // that scales every burst to the same PEAK (the hardware TX path, normalizeTxBurstForHardware; a
-// real PA is peak-limited too) sends OFDM data ofdm_offset_db weaker in average in-band power,
-// because OFDM's peak-to-average ratio is higher (2026-11-09, production encoder at the hardware
-// peak target: MC-DPSK CONNECT -7.7 dB, OFDM data bursts -10.5..-11.6 dB vs the sim reference;
-// 2026-11-10, once the burst opening no longer sets the burst's peak (INV-FRAME-WHITEN-001):
-// OFDM data -8.2..-8.6 dB). The OFDM floors and anchors are in OFDM's own SNR, so OFDM candidacy
-// and its entry rate are
-// judged at snr_db - ofdm_offset_db; the MC-DPSK rungs keep the measured SNR, which was measured
-// on MC-DPSK. ofdm_offset_db is 0 when the transmitter normalizes average power (the default
-// simulator), so the pick is unchanged there.
+// real PA is peak-limited too) sends OFDM data at a different average in-band power than the
+// MC-DPSK frames the SNR was read on, because the two waveforms' peak-to-average ratios differ
+// (INV-SNR-PAPR-001). The OFDM floors and anchors are in OFDM's own SNR, so OFDM candidacy and its
+// entry rate are judged at snr_db - ofdm_offset_db; the MC-DPSK rungs keep the measured SNR, which
+// was measured on MC-DPSK. ofdm_offset_db is 0 when the transmitter normalizes average power
+// (`--tx-model sim`), so the pick is unchanged there.
 inline bool paprSnrCorrectionEnabled() {
     static const bool on = [] {
         const char* e = std::getenv("ULTRA_PAPR_SNR_CORRECTION");
@@ -1556,16 +1485,14 @@ inline bool paprSnrCorrectionEnabled() {
 
 // Prior for a peak-normalized transmitter before this station has measured its own bursts: the
 // in-band level gap between the MC-DPSK CONNECT body and the OFDM data body of the 5-6 s entry
-// bursts, from GUI-gate TX recordings (`--tx-model hardware --record`). 1.0 dB since the control
-// frames are whitened and the settling fill has no outlier symbol (2026-11-10: 0.79-1.23 dB, the
-// data's own peak statistics). 3.4 dB was the gap while the unscrambled BURST_HEADER symbol set
-// every OFDM burst's peak (2.7-3.2 dB on the bodies).
-// PEAK CONTROL (default since 2026-11-21) clips each OFDM burst at its rung's headroom, which
-// lifts its average under the same peak: the OFDM data body now rides ABOVE the 8-carrier DPSK
-// payload the reading is taken on. MEASURED 2026-11-22 (GUI gate AWGN 20, `TX level` log, median
-// 50 ms in-band window): CONNECT -16.3 dB, OFDM data -13.3..-13.8 dB -> -2.9 dB. The +1.0 prior
-// predated peak control; with it (and the offset clamped at 0) OFDM was judged 3.9 dB below the
-// SNR it gets, and a true AWGN 4-5 dB stayed on MC-DPSK at 90 bps where OFDM carries ~300.
+// bursts, from GUI-gate TX recordings (`--tx-model hardware --record`). Without peak control the
+// gap is 1.0 dB (measured 0.79-1.23 dB with whitened control frames, INV-FRAME-WHITEN-001: the
+// data's own peak statistics).
+// PEAK CONTROL (default on) clips each OFDM burst at its rung's headroom, which lifts its average
+// under the same peak: the OFDM data body rides ABOVE the 8-carrier DPSK payload the reading is
+// taken on. MEASURED (GUI gate AWGN 20, `TX level` log, median 50 ms in-band window): CONNECT
+// -16.3 dB, OFDM data -13.3..-13.8 dB -> -2.9 dB. Using the +1.0 prior under peak control would
+// judge OFDM 3.9 dB below the SNR it gets and hold a true AWGN 4-5 dB on MC-DPSK.
 inline constexpr float kPeakNormalizedOfdmBelowMcDpskDb = 1.0f;
 inline constexpr float kPeakControlledOfdmBelowMcDpskDb = -2.9f;
 inline float peakNormalizedOfdmBelowMcDpskPriorDb() {
@@ -1585,9 +1512,8 @@ inline LadderRung selectLadderRungPaprCorrected(float snr_db, float fading_index
     if (isOFDMMode(corrected.waveform)) return corrected;
     if (!isOFDMMode(measured.waveform)) return measured;
     // OFDM would land below its floor: the best MC-DPSK rung at the MEASURED SNR, on the MC-DPSK
-    // rungs' own floors. (Capping the SNR just under the OFDM floor instead threw the reading away
-    // once that floor sat below the MC-DPSK floors: AWGN floor 4 picked the deepest DBPSK fallback
-    // for a measured 5 dB.)
+    // rungs' own floors. (Capping the SNR just under the OFDM floor would throw the reading away
+    // whenever that floor sits below the MC-DPSK floors.)
     return mcDpskLadderRung(snr_db, channel, std::numeric_limits<float>::infinity());
 }
 
@@ -1615,10 +1541,9 @@ inline bool isHighThroughputOFDMMode(Modulation mod, CodeRate rate) {
     // High-throughput predicate gates window=16 selective-repeat
     // (vs window=8 default). DQPSK at R1/2+ uses bigger window because
     // fading correlation across an 8-frame burst is tolerable; D8PSK
-    // gets the same treatment because the 2026-05-04 D8PSK gate only
-    // fires when the channel is good enough to support it (in-band SNR>=20
-    // fading<0.65 minimum), which is the same precondition the larger
-    // window assumes.
+    // gets the same treatment because the D8PSK gate only fires when the
+    // channel is good enough to support it (in-band SNR>=20, fading<0.65
+    // minimum), which is the same precondition the larger window assumes.
     if (mod == Modulation::DQPSK || mod == Modulation::D8PSK) {
         const auto* descriptor = ofdmCodeRateDescriptor(rate);
         const auto* floor = ofdmCodeRateDescriptor(CodeRate::R1_2);
@@ -1640,21 +1565,16 @@ inline bool isSpeculativeHighRateOFDM(Modulation mod, CodeRate rate) {
 }
 
 inline bool isBurstInterleavedOFDMMode(Modulation mod, CodeRate rate) {
-    // Coherent 8PSK/16-QAM need the per-frame chirp/LTS channel reference while
-    // the 2026-05 burst-accumulation path is still being reworked. Round-5 Good
-    // fading A/B showed burst groups 2/4/8 lose to independent coherent frames
-    // because continuation timing failures dominate the diversity gain.
+    // Coherent 8PSK/16-QAM need the per-frame chirp/LTS channel reference: on Good
+    // fading, burst groups 2/4/8 lost to independent coherent frames because
+    // continuation timing failures dominate the diversity gain.
     return isSpeculativeHighRateOFDM(mod, rate);
 }
 
-// Wide coherent ARQ window (2026-07-02/03). The coherent mods (QPSK/8PSK/16QAM) historically ran the default window
-// (kWideOFDMWindowFrames=8) — the high-throughput window=16 predicate was
-// differential-only (isHighThroughputOFDMMode), a fossil of the retired
-// differential-OFDM wideband. With the tone-burst SACK frame_mask widened to 16 bits, a
-// coherent >=R2/3 burst carries up to 16 selectively-ackable frames per key-down (fewer
-// half-duplex turnarounds per delivered byte). A/B evidence (2026-07-03, 50KB faithful
-// gate, all CRC-clean): Good@20 s42 1940->2280, s43 1210->1900, s7 1310->1650
-// (mean +31%), AWGN@20 3370->3520 (record) — 4/4 cells up. NOTE: the burst airtime budget
+// Wide coherent ARQ window. With the 16-bit tone-burst SACK frame_mask, a coherent >=R2/3
+// burst carries up to 16 selectively-ackable frames per key-down (fewer half-duplex
+// turnarounds per delivered byte; measured +31 % mean goodput on Good@20 over window 8).
+// (isHighThroughputOFDMMode is the differential-only predicate.) NOTE: the burst airtime budget
 // (connection.cpp burstAirtimeBudgetFrames) still mins the real burst size against the
 // PA-duty airtime ceiling; this widens the ARQ window, not the duty cycle.
 inline constexpr size_t kCoherentWideOFDMWindowFrames = kToneBurstAckWindowCapFrames;
@@ -1835,7 +1755,7 @@ inline constexpr int kFollowRoundsWithoutProgressToCross = 2;
 // The deterministic online optimum crosses when the rent paid equals that price,
 //   T* = tau * r_o / r_m,
 // never worse than twice the hindsight optimum whatever the outage lasts. MC-DPSK carries a few
-// percent of OFDM (DBPSK R1/4, 3 codewords: 3.6 B/s against 43-278 B/s from QPSK R1/4 to 16QAM R2/3),
+// percent of OFDM (~3.6 B/s at the middle rung against 43-278 B/s from QPSK R1/4 to 16QAM R2/3),
 // so T* runs to minutes for a link that was delivering - past what the air and an operator allow:
 // Connection waits min(T*, kFollowPatienceMs) (GUI: crossing after 25-40 s cost 15-30 % on 40 s
 // QSB dips and 2 min fades). A link where OFDM delivered nothing has r_o = 0 and crosses on the
@@ -1861,7 +1781,7 @@ inline FollowReturnCost followReturnCost(uint32_t ofdm_rto_ms, size_t mcdpsk_win
 }
 // A fallback MC-DPSK spell (crossed down from an OFDM link that was delivering) starts with one-frame
 // bursts. The way back up rides the ACK of the first MC-DPSK burst that starts after the channel
-// returns, so the burst length IS the return latency: GUI dips, OFDM resumed 8-27 s (mean 19.8 s)
+// returns, so the burst length IS the return latency: with full-window bursts OFDM resumed 8-27 s
 // later than without follow - the whole dip cost (BUG-FOLLOW-DIP-COST). The full window carries more
 // while the drop lasts. With bursts of B and a cycle C = B + ACK + guards, a return at a uniform
 // instant of the cycle waits C/2 for the next burst start, then B + ACK: E = C/2 + B + ack, so w-frame
@@ -1930,17 +1850,10 @@ inline uint32_t wideOFDMShortReanchorChirpDurationMs() {
 inline bool shouldUseWideOFDMShortReanchor(WaveformMode waveform,
                                            Modulation modulation,
                                            float fading_index) {
-    // RETIRED 2026-07-07 (GROUP-SIZE LEVER, docs/GROUP_SIZE_LEVER_2026_07_07.md
-    // §2.1): the encoder's adaptive short-chirp continuation re-anchor was
-    // REMOVED in May (R4 — superseded by warm-handoff; streaming_encoder.cpp
-    // "the adaptive short-chirp re-anchor was removed"), but this predicate
-    // kept charging a PHANTOM 100 ms/frame in every airtime budget/timeout
-    // model — the F163 sample-exact wire model (S(N) = N×59,360 + 67,680)
-    // proves nothing rides between frames. The phantom pinned Good-era groups
-    // at N=5 (5×1272+4×100+1200 = 7960 ≤ 8600; a 6th "cost" 9332) and made
-    // N=8 unreachable even via the env ceiling. Always false now; the charge
-    // sites all derive 0. Function kept so call sites need no churn; delete
-    // with the R4 sweep (REMOVAL_BACKLOG).
+    // Always false: the encoder emits no short-chirp continuation re-anchor
+    // (nothing rides between frames; docs/GROUP_SIZE_LEVER_2026_07_07.md §2.1),
+    // so every airtime/timeout model charges 0 ms per continuation. Kept so
+    // call sites need no churn; delete with the R4 sweep (REMOVAL_BACKLOG).
     (void)waveform;
     (void)modulation;
     (void)fading_index;
@@ -2184,17 +2097,16 @@ inline uint32_t retxTroughDeferMs(float doppler_hz, float fading_index,
 // different CW geometry.
 //
 // Wide OFDM (OFDM_CHIRP):
-//   R1/2, R2/3, R3/4 → 8 (hardware A/B Mac↔Pi5 5KB DQPSK R1/2 SNR=15
-//   good fading: CW=4 → 1077 bps 2 retx; CW=8 → 1615 bps 0 retx, +50%.
-//   D8PSK R3/4 SNR=27 AWGN ceiling: CW=8 → 3127 bps.)
+//   R1/2, R2/3, R3/4 → 8 (hardware, 5KB R1/2 SNR=15 Good fading: CW=8
+//   delivered +50 % over CW=4 with fewer retransmissions: per-frame
+//   preamble/header overhead amortized over twice the payload).
 //   R1/4 stays at default 4 (low-SNR robustness, no measured win wider).
 //
 // Narrow OFDM (OFDM_NARROW): always 4. Narrow R1/2 frames are already
 // ~6 s at CW=8 with the 21-carrier geometry; window=3 burst would be
-// ~18 s — longer than typical narrow good-fading coherence (~10 s).
-// 3-seed sim A/B at SNR=8 good fading R1/2 (2 KB): CW=8 1/3 FAIL with
-// 240 s timeout, 2/3 PASS at 124-172 bps; CW=4 baseline 3/3 PASS at
-// 116-149 bps. The bigger frame becomes a single fade event's victim.
+// ~18 s — longer than typical narrow good-fading coherence (~10 s), so
+// the bigger frame becomes a single fade event's victim (CW=8 failed
+// seeds at SNR=8 Good fading where CW=4 passed).
 inline int recommendCWCount(CodeRate rate, WaveformMode waveform) {
     if (waveform == WaveformMode::OFDM_NARROW) {
         return v2::kDefaultFixedFrameCodewords;  // 4 — fade-coherence cap
@@ -2207,7 +2119,7 @@ inline int recommendCWCount(CodeRate rate, WaveformMode waveform) {
 
 // Modulation-aware data-frame CW policy for waveforms whose fade exposure is
 // dominated by frame duration. OFDM keeps the fixed-frame policy above.
-// Robust-Low MC-DPSK DBPSK uses variable LDPC frames; with R1/4, 3 CW carries
+// MC-DPSK DBPSK / 16-FSK-F use variable LDPC frames; with R1/4, 3 CW carries
 // a 37-byte ARQ payload, i.e. 32 file bytes after FILE_DATA overhead. 1 CW
 // cannot carry file data and 2 CW is too slow to be operationally useful.
 inline int recommendCWCount(Modulation mod, CodeRate rate, WaveformMode waveform) {
@@ -2216,9 +2128,9 @@ inline int recommendCWCount(Modulation mod, CodeRate rate, WaveformMode waveform
         (void)rate;
         return 3;
     }
-    // cw16 for 16QAM (fable 09 §5.5): a 16QAM cw8 frame is only ~672 ms, so the dense rung pays the LTS/header
-    // overhead TWICE as often per bit as QPSK cw8 (~1272 ms). Baseline 16 restores
-    // the proven cw8-QPSK frame airtime at 16QAM (same coherence exposure, half
+    // cw16 for 16QAM: a 16QAM cw8 frame is only ~672 ms, so the dense rung pays the LTS/header
+    // overhead TWICE as often per bit as QPSK cw8 (~1272 ms). Baseline 16 matches
+    // the cw8-QPSK frame airtime at 16QAM (same coherence exposure, half
     // the per-bit overhead; rung ceiling 3.3k -> ~3.9k). BASELINE only:
     // recommendCWCountForChannel's coherence walk still shrinks the frame whenever
     // its airtime would exceed the measured coherence time — the selection stays
@@ -2226,7 +2138,7 @@ inline int recommendCWCount(Modulation mod, CodeRate rate, WaveformMode waveform
     if (waveform == WaveformMode::OFDM_CHIRP && mod == Modulation::QAM16) {
         return 16;
     }
-    // 8PSK revival (2026-07-05): cw12 normalizes coherent 8PSK (3 bits/sym) frames
+    // cw12 normalizes coherent 8PSK (3 bits/sym) frames
     // to the same ~1272 ms airtime as QPSK cw8 / 16QAM cw16 — the per-modulation
     // frame-duration rule (12 × 648 coded bits / ~153 bits/sym ≈ 51 symbols).
     // The coherence walk in recommendCWCountForChannel still shrinks it past the
@@ -2234,12 +2146,12 @@ inline int recommendCWCount(Modulation mod, CodeRate rate, WaveformMode waveform
     if (waveform == WaveformMode::OFDM_CHIRP && mod == Modulation::QAM8) {
         return 12;
     }
-    // 32QAM (2026-11-10): the same frame-duration rule (4 x bits per symbol: QPSK 8, 8PSK 12,
+    // 32QAM: the same frame-duration rule (4 x bits per symbol: QPSK 8, 8PSK 12,
     // 16QAM 16) asks 20 for 5 bits; the fixed frame holds at most kMaxFixedFrameCodewords (16).
     // Measured (turbo, measure_ack_fer): 16 codewords decode ~0.7 dB lower than 8 on AWGN (one
     // longer turbo codeword) and the same on ITU Good. The coherence walk in
     // recommendCWCountForFading still shortens it past the measured Tc.
-    // 64QAM (2026-11-21): the rule asks 24 for 6 bits; capped the same way.
+    // 64QAM: the rule asks 24 for 6 bits; capped the same way.
     if (waveform == WaveformMode::OFDM_CHIRP &&
         (mod == Modulation::QAM32 || mod == Modulation::QAM64)) {
         return v2::kMaxFixedFrameCodewords;
@@ -2254,7 +2166,7 @@ inline int recommendCWCount(Modulation mod, CodeRate rate, WaveformMode waveform
 // Until that descriptor arrives, the only peer-independent geometry the receiver
 // can price is the deterministic baseline (or the explicit operator override).
 // Feeding receiver-local fading into this prediction can invent a wire shape the
-// sender never uses (fixed04: predicted CW=5/N=9 while the Pi sent CW=8/N=5).
+// sender never uses (e.g. predicted CW=5/N=9 while the sender sent CW=8/N=5).
 inline int receiverRateCommandCandidateCWCount(Modulation mod,
                                                CodeRate rate,
                                                WaveformMode waveform,
@@ -2356,17 +2268,10 @@ inline uint32_t computeWideOFDMAckTimeoutMs(Modulation mod,
 // deliberate SACK-coalesce delay, (3) decoded, then (4) keyed up to return the 1-CW tone-burst.
 // EVERY term is mod/rate/cw/z-derived, so the deadline is correct for the whole modulation family
 // by construction (QPSK..16QAM, R1/4..R3/4, any cw/frame-count, z=27/81).
+// Conservative by design: an over-long deadline only delays a genuinely-lost ACK's resend
+// slightly; an under-long one fires before the receiver's ACK can arrive and triggers a spurious
+// whole-burst resend (far worse).
 //
-// 2026-06-19 FIX: added physical_sack_hold_ms. The sibling computeWideOFDMAckTimeoutMs() budgets the
-// receiver's SACK holdoff (line ~697) but THIS burst path did not — only a fixed 1500 ms round-trip
-// slack, which is SMALLER than the receiver's mod/rate-scaled SACK-coalesce delay (~2000 ms+). So for
-// a full cw8 burst the deadline fired ~1-2 s before the receiver's intentionally-delayed SACK could
-// arrive, and the sender resent the entire group even though most frames had already decoded and the
-// ACK was in flight (measured live: IONOS MPG@20, group seq63-67 — 4/5 frames OK at RX, SACK sent,
-// yet a 5-frame timeout-resend cost ~8.8 s, the single largest retx in the run). Budgeting the same
-// hold the receiver applies (wideOFDMSackDelayMs / setSackDelay) makes sender and receiver agree
-// across every mod/rate. Conservative by design: an over-long deadline only delays a genuinely-lost
-// ACK's resend slightly; an under-long one triggers spurious whole-burst resends (far worse).
 // Finish the unified DATA-round timeout from exact physical geometry. This is shared
 // by the homogeneous fixed-frame policy below and Connection's heterogeneous/variable-
 // CW wire inspection, so both retain the same receiver, decode, ACK and turnaround
@@ -2414,20 +2319,16 @@ inline uint32_t unifiedBurstAckTimeoutMs(Modulation data_mod,
         /*force_full_group_start=*/false, control_mod, reanchor_ms);
     const uint32_t burst_ms =
         postProcessedTxDurationFromSamplesMs(waveform_samples);
-    // (2) receiver response envelope — RE-DERIVED 2026-07-02 (closes
-    // BUG-ACK-TIMEOUT-DOUBLECOUNT). Rig calibration (124 groups across 4 MPG@20
-    // transfers) measured the CLEAN-path group-end->SACK hold at 0-1 ms — the
-    // old max(configured window-hold, burstAirtime+30) term modeled a hold the
-    // receiver never applies on the burst path (it double-counted the burst
-    // airtime, ~+8-12 s of deadline). The REAL worst-case delayed response is
-    // the receiver's group-timeout fast-NACK, whose airtime-derived budget
-    // (accumulateBurstFrames: remaining x1.5 + 3000 ms from first-frame decode)
-    // lands at most 0.5 x remaining-airtime + 3000 ms after burst end. Using
-    // the SAME formula family keeps sender deadline and receiver timer coherent
-    // by construction across every mod/rate/cw/z. configured_sack_delay_ms is
-    // deliberately NOT consumed here anymore (it carries the sender-side
-    // window-hold arming, which the burst-path receiver does not apply); the
-    // parameter stays for call-site stability.
+    // (2) receiver response envelope (BUG-ACK-TIMEOUT-DOUBLECOUNT). On the burst
+    // path the CLEAN-path group-end->SACK hold is ~0 ms (rig-measured 0-1 ms over
+    // 124 groups); the worst-case delayed response is the receiver's group-timeout
+    // fast-NACK, whose airtime-derived budget (accumulateBurstFrames: remaining
+    // x1.5 + 3000 ms from first-frame decode) lands at most 0.5 x remaining-airtime
+    // + 3000 ms after burst end. Using the SAME formula family keeps sender deadline
+    // and receiver timer coherent by construction across every mod/rate/cw/z.
+    // configured_sack_delay_ms is deliberately NOT consumed (it carries the
+    // sender-side window-hold arming, which the burst-path receiver does not
+    // apply); the parameter stays for call-site stability.
     (void)configured_sack_delay_ms;
     const uint64_t remaining_data_samples =
         static_cast<uint64_t>(frames - 1) * frame_samples;
@@ -2527,29 +2428,22 @@ inline uint32_t mcDpskBurstAirtimeMs(const MCDPSKFrameTiming& timing,
 // MC_DPSK_MAX_BURST_FRAMES must not be smaller).
 inline constexpr size_t kMCDPSKMaxBurstFrames = 8;
 
-// The most frames an MC-DPSK burst carries when the key-down target allows more (the #71 rig cap
-// below; the receiver sizes its burst continuation with the same function). Only DQPSK and the
-// shorter-symbol geometries reach the cap; DBPSK at 1024 samples/symbol is held at 3 by the 19 s
-// target itself. #71's DQPSK window-5 spiral ("the ACK just didn't get back in time", clean
-// decodes) matches BUG-MCDPSK-ACK-DROPPED (fixed 2026-11-09), so the cap may be a workaround for a
-// bug that is gone - raising it needs a GUI A/B.
+// The most frames an MC-DPSK burst carries when the key-down target allows more (the rig cap
+// below; the receiver sizes its burst continuation with the same function). The DQPSK window-5
+// spiral that set the cap (clean decodes, ACK late) matches BUG-MCDPSK-ACK-DROPPED, since fixed,
+// so the cap may be a workaround for a bug that is gone - raising it needs a GUI A/B.
 inline constexpr size_t kMcDpskMaxWindow = 3;
 
 inline size_t mcDpskWindowSizeForTiming(const MCDPSKFrameTiming& timing) {
     if (timing.data_ms == 0 || timing.data_only_ms == 0) return 1;
 
-    // #71: the window must be sized so the FULL half-duplex ACK round-trip fits under the
-    // ACK RTO with margin — TX burst + the receiver's SERIAL decode of that burst (task
-    // #56, and heavier/more variable for DQPSK's 2-bit soft demod) + SACK hold + ACK
-    // airtime. The old sizing targeted a 19 s TX burst ONLY and was blind to the
-    // decode+ACK half, so DQPSK's shorter frames let the window grow to 5; that burst's
-    // round-trip intermittently exceeded the RTO -> the sender blind-resends the whole
-    // window -> spiral. Rig-measured @ MPG@9 (paired, live fades): DQPSK window=5 delivered
-    // 1/3 (2/3 spiraled, all cause=timeout, 0 cw_fail — decode was clean, the ACK just
-    // didn't get back in time); DQPSK window=3 delivered 3/3 CRC-clean at ~2x DBPSK
-    // goodput; DBPSK window=3 delivered 3/3. DBPSK was never affected — its longer frames
-    // already cap it below 5 (test_connection_policy + the rig log confirm ROBUST_MID/sps=1024
-    // -> 3, ROBUST_LOW/sps=2048 -> 1). So cap at the round-trip-safe, rig-validated 3.
+    // The window must be sized so the FULL half-duplex ACK round-trip fits under the
+    // ACK RTO with margin — TX burst + the receiver's SERIAL decode of that burst + SACK
+    // hold + ACK airtime. Sizing by the 19 s TX burst alone is blind to the decode+ACK
+    // half: DQPSK's shorter frames would grow the window to 5, whose round-trip
+    // intermittently exceeds the RTO -> blind whole-window resend -> spiral (rig MPG@9:
+    // window 5 delivered 1/3 with clean decodes; window 3 delivered 3/3 at ~2x DBPSK
+    // goodput). So cap at the round-trip-safe, rig-validated 3.
     constexpr uint32_t kTargetContinuousBurstMs = 19000;
     const size_t max_window = kMcDpskMaxWindow;
     size_t selected = 1;
@@ -2571,7 +2465,7 @@ inline size_t mcDpskWindowSizeForTiming(const MCDPSKFrameTiming& timing) {
 inline size_t mcDpskWindowSizeForTiming(uint32_t data_frame_ms) {
     if (data_frame_ms == 0) return 1;
 
-    // Round-trip-safe cap of 3 (see the MCDPSKFrameTiming overload above for the #71
+    // Round-trip-safe cap of 3 (see the MCDPSKFrameTiming overload above for the
     // rig-validated rationale). This coarse overload is not on the production window path
     // (connection.cpp uses the timing overload); kept consistent to avoid a stale bound.
     constexpr uint32_t kTargetBurstMs = 19000;
@@ -2585,15 +2479,12 @@ inline size_t mcDpskWindowSizeForTiming(uint32_t data_frame_ms) {
 // bounded session -> the transfer never finalizes (BUG-MCDPSK-FILE-COMPLETION), and on a
 // hole the resend collides with the receiver's SACK (BUG-MCDPSK-ACK-COLLISION).
 //
-// The physical round-trip on MC-DPSK's long (~5.4 s) frames has FOUR terms the old formula
-// under-budgeted (it summed only tx_burst + ack + a flat 12 s, and was passed the 30 ms
-// carrier-sense coalesce instead of the real receiver hold):
+// The physical round-trip on MC-DPSK's long (~5.4 s) frames has FOUR terms:
 //   (1) tx_burst  = window * data_ms         sender transmits the whole window
 //   (2) rx_decode ~= window * data_ms         receiver SERIALLY decodes it before it can
 //                                             build the SACK (streaming decoder / RXQ
-//                                             backlog, task #56 — each frame ~= one data_ms;
-//                                             this is the dominant term the old flat 12 s
-//                                             margin missed, measured ~16 s on the rig)
+//                                             backlog — each frame ~= one data_ms; the
+//                                             dominant term, measured ~16 s on the rig)
 //   (3) receiver_sack_hold_ms                 the tone-burst partial-SACK coalesce hold the
 //                                             receiver actually applies (must be the SAME
 //                                             value passed to setToneBurstPartialSackDelayMs)
@@ -2601,7 +2492,7 @@ inline size_t mcDpskWindowSizeForTiming(uint32_t data_frame_ms) {
 // plus a small T/R turnaround margin. Measured rig RTT (DBPSK R1/4, w=3) ~= 37.9 s; this
 // budgets ~43.5 s. The lower clamp is lifted to the physical RTT so it can never truncate
 // the round-trip and re-introduce the self-collision (mirrors the narrow-OFDM physical
-// floor). See docs/CHANGELOG.md.
+// floor).
 inline uint32_t computeMCDPSKAckTimeoutMs(const MCDPSKFrameTiming& timing,
                                           size_t window_size,
                                           uint32_t receiver_sack_hold_ms,
@@ -2670,8 +2561,8 @@ inline int mcDpskFirstProbeAfterCleanBursts(int lower_rung, int num_carriers,
 // Airtime of a narrowband OFDM frame at this rung: the rung's own pilot spacing on the 21
 // narrowband carriers (the waveform's layout, ofdm_link_adaptation::recommendedPilotSpacing),
 // 2 LTS symbols plus the codewords. The control frame (ACK, burst descriptor) rides the control
-// profile, QPSK R1/4. Until 2026-11-10 this used one fixed pilot spacing for every rung (the
-// differential era's), timing a QPSK R1/4 frame (83 symbols) as 74.
+// profile, QPSK R1/4. The pilot spacing is per rung: a single fixed spacing mistimes frames
+// (a QPSK R1/4 frame is 83 symbols).
 inline OFDMFrameTiming narrowOFDMFrameTiming(Modulation mod, CodeRate rate,
                                              int cw_count = v2::kDefaultFixedFrameCodewords) {
     cw_count = v2::sanitizeFixedFrameCodewords(cw_count);
@@ -2700,9 +2591,8 @@ inline OFDMFrameTiming narrowOFDMFrameTiming(Modulation mod, CodeRate rate,
 }
 
 // Receiver tone-burst partial-SACK coalesce hold, applied UNCONDITIONALLY for every mode that
-// returns a tone-burst ack (selective_repeat_arq.cpp:622, kToneBurstPartialSackDelayMs). The narrow
-// peer withholds its SACK this long before keying up, so the sender's deadline must budget it — the
-// same omission the wide-OFDM burst path had (IONOS MPG E5).
+// returns a tone-burst ack (selective_repeat_arq.cpp, kToneBurstPartialSackDelayMs). The narrow
+// peer withholds its SACK this long before keying up, so the sender's deadline must budget it.
 inline constexpr uint32_t kToneBurstReceiverSackHoldMs = 1500;
 
 // An anchored no-group timeout proves that the normal descriptor/group callback
@@ -2718,7 +2608,7 @@ inline constexpr bool shouldGradeAnchoredBackstopAsCrater(bool payload_seen) {
 // says a group was there, and the anchored-burst backstop (14.6 s after the anchor) is later than
 // the singleton's resend (~8.7 s), so it is withheld (BUG-BACKSTOP-RACES-RTO). The sender, holding
 // the rung on silence (escapeHasPeerEvidence: "the peer still hears the rung-independent descriptor
-// and answers"), repeated the frame it could not get through until the follow's 60 s patience. With
+// and answers"), would repeat the frame it cannot get through until the follow's 60 s patience. With
 // the addressed-away pad frame the round becomes a two-frame group: the descriptor decodes on the
 // control profile well below any data rung, the receiver grades the crater and commands its rung,
 // and a rung switch can ride the next descriptor. Only after a silent round (a lost ACK on a clean
@@ -2744,16 +2634,16 @@ inline uint32_t computeNarrowOFDMAckTimeoutMs(
     // the burst, so the ACK timeout has to cover the full TX burst plus
     // ACK turnaround plus a generous decode margin. Without this scale
     // the timer fires while later frames are still on the wire.
-    // The burst is the chirp anchor, the descriptor (a control frame) and the window's frames
-    // (2026-11-10: the anchor and descriptor were not budgeted, so a QPSK R1/4 burst's ACK
-    // arrived after the monitor window closed).
+    // The burst is the chirp anchor, the descriptor (a control frame) and the window's frames;
+    // leaving out the anchor and descriptor puts a QPSK R1/4 burst's ACK after the monitor
+    // window closes.
     const uint32_t tx_burst_ms =
         kNarrowOFDMFullAnchorExtraMs + timing.ack_ms +
         timing.data_ms * static_cast<uint32_t>(std::max<size_t>(1, window_size));
-    // 2026-06-19: budget the receiver's tone-burst SACK-coalesce hold (the term the formula
-    // OMITTED — narrow QPSK/8PSK/QAM16 at window=3 went 0.3-1.5 s short of the 1.5 s hold, the
-    // same premature-resend class as wide-OFDM E5). Match the larger of the configured delay and
-    // the physical tone-burst hold so sender and receiver agree across every narrow mod/rate.
+    // Budget the receiver's tone-burst SACK-coalesce hold (without it narrow QPSK/8PSK/QAM16
+    // at window=3 fall 0.3-1.5 s short and resend prematurely). Match the larger of the
+    // configured delay and the physical tone-burst hold so sender and receiver agree across
+    // every narrow mod/rate.
     const uint32_t physical_sack_hold_ms =
         std::max<uint32_t>(configured_sack_delay_ms, kToneBurstReceiverSackHoldMs);
     const uint32_t timeout_ms = tx_burst_ms + 2 * timing.ack_ms + 120 +

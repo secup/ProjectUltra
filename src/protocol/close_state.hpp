@@ -1,9 +1,8 @@
 #pragma once
 // Session close state (docs/LINK_STATE_MACHINE_DESIGN_2026_11_24.md, slice 5).
 //
-// The two sides of a close. Until 2026-11-24 these were ten loose Connection fields, reset by hand
-// in five places (three full blocks, two answering-side ones). A plain aggregate: the countdowns
-// and counters are driven by Connection::tick and the DISCONNECT handlers exactly as before.
+// The two sides of a close, grouped so a reset clears them together. A plain aggregate: the
+// countdowns and counters are driven by Connection::tick and the DISCONNECT handlers.
 #include <cstdint>
 
 #include "ultra/types.hpp"

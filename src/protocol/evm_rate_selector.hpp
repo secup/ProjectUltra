@@ -1,7 +1,7 @@
 #pragma once
 // ============================================================================
-// EFFECTIVE-SNR RATE SELECTION  (2026-11-08; ULTRA_RATE_EVM=climb is the default via ULTRA_FAST
-// since 2026-11-09, =1 FULL is an experiment, =0 off)
+// EFFECTIVE-SNR RATE SELECTION  (ULTRA_RATE_EVM=climb is the default via ULTRA_FAST,
+// =1 FULL is an experiment, =0 off)
 // ============================================================================
 //
 // WHAT WAS MEASURED. Every burst data frame carries the demodulator's decision-directed,
@@ -27,7 +27,7 @@
 // climbed to 16QAM R2/3 on AWGN@20 where every frame would decode, and after one fade crater
 // on Good@20 it sat on QPSK R2/3 for the rest of the transfer). And a channel-SNR model
 // predicts a lower rung far more robust than it is inside a fade, because deep fades kill
-// every rung (the 2026-11-08 renewal-pricing experiment, reverted). The EVM sees both: a frame
+// every rung. The EVM sees both: a frame
 // in a deep fade has a low EVM and is predicted to fail on every rung.
 //
 // THE SELECTOR. For every rung, the counterfactual success over the last kWindowFrames frames:
@@ -40,14 +40,13 @@
 //
 // OUTER LOOP (calibration, not fade tracking). m_r is a margin on rung r's threshold, moved by
 // the residual between rung r's delivered frames and the success their own EVMs predicted - only
-// by rung r's own groups (2026-11-24). It was ONE common-mode margin, which cannot hold two rungs
-// whose table errors point opposite ways: at AWGN 3 dB (peak-limited TX) QPSK R1/4 and R1/2 frames
-// read the same EVM (~4.85 dB), R1/4 decoded every frame and R1/2 none; R1/4's groups drove the
-// margin to -1.1 dB (R1/2 then predicted at 0.85, the climb fired), R1/2's drove it back to +0.6
-// (vetoed down), and the link flapped every two groups for the whole transfer
+// by rung r's own groups. ONE common-mode margin cannot hold two rungs whose table errors point
+// opposite ways: at AWGN 3 dB (peak-limited TX) QPSK R1/4 and R1/2 frames read the same EVM
+// (~4.85 dB), R1/4 decodes every frame and R1/2 none; R1/4's groups drive a shared margin down
+// (the climb fires), R1/2's drive it back up (vetoed down), and the link flaps every two groups
 // (BUG-LATENT-RATE-CLIMB-NO-BACKOFF). A rung with no groups of its own takes the mean of the
-// observed rungs' margins - the common-mode estimate, exactly the old behaviour while one rung
-// has been seen. The margin is an EVM-to-decode calibration, not an SNR, so it persists within a
+// observed rungs' margins - the common-mode estimate.
+// The margin is an EVM-to-decode calibration, not an SNR, so it persists within a
 // session: a rung learned to need +1.7 dB is climbed to again as soon as the frames' EVM clears
 // its threshold by that much. A fade does not move it — the faded frames' EVMs predicted the losses — only
 // a mismatch between this radio's EVM and the measured thresholds does (non-Gaussian
@@ -87,7 +86,7 @@ inline std::atomic<int>& evmRateSelectionFlag() {
 //           (the most the controller ever credits any rung) — an upward move that costs no
 //           reliability. Demotions stay with the outcome-fitted posterior, except that a
 //           pick its window's frames predict DEAD (p < LatentRateController::kDeadProb) is
-//           vetoed down to the best rung they do not rule out (2026-11-22, connection.cpp).
+//           vetoed down to the best rung they do not rule out (connection.cpp).
 enum class EvmRateMode : int { Off = 0, Full = 1, Climb = 2 };
 inline EvmRateMode evmRateSelectionMode() {
     int v = evmRateSelectionFlag().load(std::memory_order_relaxed);
@@ -129,7 +128,7 @@ inline void setEvmRateSelectionForTesting(bool on) {
 //     16QAM R2/3    12.55          12.1 (10-12 dB: 5 %, 12-14 dB: 96 %)
 //     16QAM R3/4    13.9            -
 //
-// 16QAM R3/4 and 32QAM R2/3 (turbo, 2026-11-10): measure_ack_fer AWGN, production geometry
+// 16QAM R3/4 and 32QAM R2/3 (turbo): measure_ack_fer AWGN, production geometry
 // (both cw16), 3 seeds x 40 frames per dB; a failed turbo frame reports no EVM, so eta is the
 // decoded frames' EVM interpolated at the 50 %-FER SNR, taken RELATIVE to 16QAM R2/3 measured the
 // same way (11.38 there): 16QAM R3/4 +0.55 dB, 32QAM R2/3 +3.76 dB.
@@ -156,7 +155,7 @@ inline float evmDecodeThresholdLdpcDb(uint8_t rung) {
 }
 // TURBO data frames (ULTRA_DATA_FEC=turbo): the same waterfalls shifted by the code's measured
 // gain. GUI gate frames give 8PSK R2/3 -0.44 dB and 16QAM R2/3 -0.52 dB in the EVM domain,
-// matching the 2026-11-08 AWGN FER-10 % gains (8PSK R2/3 0.69, 16QAM R2/3 0.55, QPSK R1/2 0.88,
+// matching the measured AWGN FER-10 % gains (8PSK R2/3 0.69, 16QAM R2/3 0.55, QPSK R1/2 0.88,
 // R2/3 0.45, R1/4 > 1 dB); the unmeasured R3/4 rungs take their modulation's R2/3 shift. (The
 // classic-path harness emits no result for a failed turbo frame, so it cannot fit these.)
 inline float evmDecodeThresholdTurboDb(uint8_t rung) {
@@ -169,9 +168,9 @@ inline float evmDecodeThresholdTurboDb(uint8_t rung) {
         case kRungIdxQam8R34: return 10.0f;
         case kRungIdxQam16R12: return 10.85f;
         case kRungIdxQam16R23: return 11.75f;
-        case kRungIdxQam16R34: return 12.3f;   // 16QAM R2/3 + 0.55, measured (was 13.4 derived)
+        case kRungIdxQam16R34: return 12.3f;   // 16QAM R2/3 + 0.55, measured
         case kRungIdxQam32R23: return 15.5f;   // 16QAM R2/3 + 3.76, measured
-        // 64QAM (2026-11-21), measured the same way (decoded frames' EVM at the 50 %-FER SNR,
+        // 64QAM, measured the same way (decoded frames' EVM at the 50 %-FER SNR,
         // relative to 16QAM R2/3; that sweep reproduces 32QAM's +3.76 exactly): +5.65 / +6.20.
         case kRungIdxQam64R23: return 17.4f;
         case kRungIdxQam64R34: return 17.95f;
@@ -183,7 +182,7 @@ inline float evmDecodeThresholdDb(uint8_t rung) {
                                                              : evmDecodeThresholdLdpcDb(rung);
 }
 
-// CROSS-CONSTELLATION THRESHOLDS (2026-11-10). Each eta_r above is measured on rung r's OWN frames,
+// CROSS-CONSTELLATION THRESHOLDS. Each eta_r above is measured on rung r's OWN frames,
 // but the selector reads the window's frames, sent on whatever rung the link was on. The
 // decision-directed EVM reads high by an amount that depends on the constellation
 // (ofdm/dd_evm_model.hpp): on one channel at a true 12 dB, QPSK frames read 12.3 dB, 16QAM 13.0 and

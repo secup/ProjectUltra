@@ -62,13 +62,12 @@ void SelectiveRepeatARQ::discardRxStateForEpochAdoption(const char* reason) {
         if (slot.received || slot.partial) {
             ++discarded;
         }
-        // F168 SACKED-BYTES DURABILITY: a buffered (SACKed) slot holds bytes
-        // the peer may consider DELIVERED — the sender-side salvage (F163
-        // FIX-4) skips re-sending SACKed FILE ranges across a rate abort.
+        // SACKED-BYTES DURABILITY: a buffered (SACKed) slot holds bytes
+        // the peer may consider DELIVERED — the sender-side salvage can skip
+        // re-sending SACKed FILE ranges across a rate abort.
         // Discarding the buffer WITHOUT delivering it makes that a PERMANENT
-        // hole (F168: sender completed at 1.54 kbps believing 51200/51200;
-        // receiver stranded at ~50%, bytes 31064-32744 gone forever, 640 s
-        // wedge). FILE payloads are offset-idempotent at the file layer (the
+        // hole (the sender completes believing every byte delivered while the
+        // receiver is stranded short of the end). FILE payloads are offset-idempotent at the file layer (the
         // unanchored-interregnum salvage uses the same contract) — deliver
         // them BEFORE the discard. TEXT stays dropped (seq-deduped only; the
         // sender resends it normally post-rebase).
@@ -299,14 +298,14 @@ void SelectiveRepeatARQ::setCodeRate(CodeRate rate) {
         if (!slot.received && !slot.partial) {
             continue;
         }
-        // F168 SACKED-BYTES DURABILITY — same salvage as
+        // SACKED-BYTES DURABILITY — same salvage as
         // discardRxStateForEpochAdoption (see that comment): buffered FILE
         // bytes may be sender-retired; deliver before discarding.
         if (slot.received && !slot.payload.empty() &&
             slot.type == v2::FrameType::DATA &&
             (slot.payload[0] == static_cast<uint8_t>(PayloadType::FILE_START) ||
              slot.payload[0] == static_cast<uint8_t>(PayloadType::FILE_DATA))) {
-            ++rate_change_file_salvaged;  // F181: this site salvaged SILENTLY
+            ++rate_change_file_salvaged;  // counted so this salvage is never silent
             last_rx_frame_type_ = slot.type;
             if (on_data_received_) {
                 on_data_received_(slot.payload);
@@ -682,9 +681,8 @@ void SelectiveRepeatARQ::onFrameReceived(const Bytes& frame_data) {
         return;
     }
 
-    // Drop gates below log at WARN (were TRACE/silent): on a healthy link they fire
-    // ~never, and when they DO fire they eat an LDPC-clean frame invisibly — F144
-    // lost the last frame of a 5/5 group with zero log evidence at any gate.
+    // Drop gates below log at WARN: on a healthy link they fire ~never, and when
+    // they DO fire they eat an LDPC-clean frame — which must leave log evidence.
     uint16_t magic = (static_cast<uint16_t>(frame_data[0]) << 8) | frame_data[1];
     if (magic != v2::MAGIC_V2) {
         LOG_MODEM(WARN, "SR-ARQ: DROP frame with wrong magic 0x%04X (len=%zu)", magic,
@@ -1289,19 +1287,19 @@ bool SelectiveRepeatARQ::handleAckFrame(const v2::ControlFrame& frame) {
     uint16_t base_before_ack = tx_base_seq_;
     // tx_base_seq_ != tx_next_seq_: structural invariant — the cumulative walk can
     // never advance base PAST the highest seq ever sent, whatever the ack claims
-    // (F116: a fabricated base=69 walked base 57->63 with tx_next=63, then the split
-    // window was unhealable because every real ack read as stale).
+    // (a fabricated base past tx_next would split the window unhealably: every real
+    // ack would then read as stale).
     while (tx_in_flight_ > 0 && tx_base_seq_ != tx_next_seq_ &&
            tx_base_seq_ != ((seq + 1) & 0xFFFF)) {
         size_t slot = seqToSlot(tx_base_seq_);
-        // SLOT-IDENTITY guard (defense-in-depth, 2026-07-24): retire the slot only if
-        // it actually HOLDS the seq being retired. The SACK-bitmap loop below has always
-        // verified `.seq == sack_seq`; this cumulative walk checked only `.active`, so a
+        // SLOT-IDENTITY guard (defense-in-depth): retire the slot only if
+        // it actually HOLDS the seq being retired, as the SACK-bitmap loop below
+        // verifies `.seq == sack_seq`. Checking only `.active`, a
         // slot occupied by a DIFFERENT seq (aliased through seqToSlot when a hole is
         // punched inside [base,next) — reachable once the live span reaches the window
         // size) would be retired here, firing on_send_complete_(true) and irreversibly
         // popping the FileTransfer tx ledger for a frame the receiver never confirmed.
-        // Free to add, and it makes the two ack paths agree on what "this frame" means.
+        // It makes the two ack paths agree on what "this frame" means.
         if (tx_window_[slot].active && tx_window_[slot].seq == tx_base_seq_) {
             maybeSampleRTT(tx_window_[slot]);
             tx_window_[slot].active = false;
@@ -2104,7 +2102,7 @@ bool SelectiveRepeatARQ::isToneBurstAckPlausible(uint8_t group_seq6,
 
 bool SelectiveRepeatARQ::onToneBurstAck(uint8_t group_seq6, uint32_t bitmap,
                                         uint8_t move_epoch) {
-    // SUPPORT-CONSTRAINED decode (BUG-TONEACK-FABRICATION, F116 2026-07-05): a
+    // SUPPORT-CONSTRAINED decode (BUG-TONEACK-FABRICATION): a
     // cumulative ack can only reference the receiver's in-order base, which lives in
     // [tx_base_seq_-1, tx_next_seq_-1] — behind base-1 is stale (our base only
     // advances on the receiver's own acks), ahead of the highest seq EVER SENT is
@@ -2114,9 +2112,8 @@ bool SelectiveRepeatARQ::onToneBurstAck(uint8_t group_seq6, uint32_t bitmap,
     // — equivalent to ack loss, which half-duplex ARQ already survives via RTO. It
     // must never be nearest-mapped onto the window: a fabricated cumulative ack fires
     // on_send_complete(true) for undelivered frames, which irreversibly pops the
-    // FileTransfer tx ledger (F116 silently lost bytes 34944..38688 to a stale-audio
-    // 50 ms re-decode that CRC-12-fluked into group_seq6=5 and nearest-mapped to
-    // base=69 across a 6-frame in-flight window).
+    // FileTransfer tx ledger (e.g. a stale-audio re-decode that CRC-12-flukes into a
+    // group_seq6 nearest-mapped across the in-flight window silently loses file bytes).
     const uint16_t ref = static_cast<uint16_t>((tx_base_seq_ - 1) & 0xFFFF);
     const uint16_t span =
         static_cast<uint16_t>((tx_next_seq_ - tx_base_seq_) & 0xFFFF);  // seqs outstanding
@@ -2286,8 +2283,8 @@ void SelectiveRepeatARQ::sendSack() {
 
     // TRANSPORT MERGE (step 1): emit the ack as a fast tone-burst instead of a SACK
     // control frame when the feature is wired. The tone-burst carries base_seq (low 6
-    // bits) + the low bits of the RX bitmap up to the wire mask width (16 as of the
-    // 2026-07-02 widen; the Connection truncates to kPayloadFrameMaskBits) — enough to
+    // bits) + the low bits of the RX bitmap up to the wire mask width (16; the
+    // Connection truncates to kPayloadFrameMaskBits) — enough to
     // selectively ack the full capped in-flight window (kToneBurstAckWindowCapFrames).
     if (toneBurstSackTransportReady()) {
         stats_.sacks_sent++;
@@ -2296,8 +2293,8 @@ void SelectiveRepeatARQ::sendSack() {
         last_sack_base_valid_ = true;
         last_sack_base_ = base_seq;
         // base= is the WIRE value = highest-received (rx_base-1); next= is the
-        // window's next-expected. Print BOTH — the mixed convention (adoption
-        // logs print next-expected) read as a lost frame in F144/F145 forensics.
+        // window's next-expected. Print BOTH — with the mixed convention (adoption
+        // logs print next-expected) one alone reads as a lost frame.
         LOG_MODEM(INFO,
                   "SR-ARQ: Sent TONE-BURST ack base=%d (next=%u) bitmap=0x%08X final=%d",
                   base_seq, rx_base_seq_, bitmap, sack_has_final ? 1 : 0);
@@ -2781,10 +2778,10 @@ void SelectiveRepeatARQ::expireBaseSlotTimerForRebase() {
 }
 
 void SelectiveRepeatARQ::abortPendingTx(bool force_move_epoch_bump) {
-    // MOVE-EPOCH (2026-07-04 fix, Phase-2 review finding): detect whether this abort
-    // actually drops live payload BEFORE clearing the slots. The 2026-07-03 design
-    // assumed forward abandonment (tx_base_seq_ = tx_next_seq_ below) needs no epoch
-    // because seqs are never RE-USED — true, but blind to the second collision arm:
+    // MOVE-EPOCH: detect whether this abort
+    // actually drops live payload BEFORE clearing the slots. Forward abandonment
+    // (tx_base_seq_ = tx_next_seq_ below) never RE-USES a seq, but that alone is
+    // blind to the second collision arm:
     // with a mid-window regrid (Phase-2 receiver-commanded demote at the SAME code
     // rate, where setCodeRate early-returns and only the CW-change abort fires) the
     // RECEIVER's in-order rx_base is left below the abandoned seqs with no

@@ -1,10 +1,9 @@
 #pragma once
 // Half-duplex data-turn state (docs/LINK_STATE_MACHINE_DESIGN_2026_11_24.md, slice 4).
 //
-// Who may send data, and what each side has asked for. Until 2026-11-24 these were six loose
-// Connection booleans written at ~50 sites; the grouped writes (taking the turn, yielding it, the
-// initiator's hand-over, a session reset) are named transitions here, the rest setters. Pure state,
-// behaviour-identical to the fields it replaces. The turn timers (request retransmit, holdoff, TX
+// Who may send data, and what each side has asked for. The grouped writes (taking the turn,
+// yielding it, the initiator's hand-over, a session reset) are named transitions here, the rest
+// setters. Pure state. The turn timers (request retransmit, holdoff, TX
 // guard) stay in Connection: they are countdowns the tick drives.
 #include <cstdint>
 

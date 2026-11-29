@@ -1,10 +1,10 @@
 #pragma once
-// Compact MC-DPSK DATA frame (2026-11-11): ONE turbo codeword per frame, a 4-byte header.
+// Compact MC-DPSK DATA frame (INV-MCDPSK-FRAME-001): ONE turbo codeword per frame, a 4-byte header.
 //
 // Why. A v2 MC-DPSK DATA frame is a chain of 648-bit LDPC codewords: a 17-byte header in the
 // first, a 2-byte marker on every other, a 2-byte frame CRC. A 3-codeword DBPSK frame (61 info
-// bytes) carried 37 bytes of data (40 % overhead), and the receiver learned a frame's length only
-// from its first codeword, so a failed frame also lost every frame after it in the burst.
+// bytes) carries 37 bytes of data (40 % overhead), and the receiver learns a frame's length only
+// from its first codeword, so a failed frame also loses every frame after it in the burst.
 //
 // Format. The frame occupies `codewords` x 648 air bits (the session's frame size, fixed for the
 // session, so the receiver knows every frame's length before decoding it). One turbo codeword
@@ -16,7 +16,7 @@
 //   bytes 4..   payload, zero-padded to the codeword's information size
 // and the codec's CRC-32C, seeded from the direction's callsign hashes: a frame from another
 // session fails the check (2^-32), so addressing costs no byte. The type is implicit (DATA).
-// 3 codewords at R1/4: 56 information bytes, 52 of them payload (was 37).
+// 3 codewords at R1/4: 56 information bytes, 52 of them payload (a v2 frame carries 37).
 //
 // The receiver rebuilds the v2 DATA frame (with the session's hashes), so the protocol layer
 // above the modem sees exactly what it saw before.

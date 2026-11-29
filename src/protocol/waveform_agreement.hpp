@@ -2,14 +2,10 @@
 // Waveform agreement state (docs/LINK_STATE_MACHINE_DESIGN_2026_11_24.md, slice 3).
 //
 // What this station knows about the waveform the PEER decodes, during and after a waveform
-// crossing. Until 2026-11-24 this was nine loose Connection fields (crossing_probe_active_,
-// crossing_probe_rx_side_, crossing_return_mod_, crossing_probe_revert_ms_, crossing_launch_ack_*,
-// rx_crossing_apply_pending_, rx_crossing_word_, rx_dual_up_commanded_) written at ~30 sites; three
-// of the 2026-11-24 bugs were a decision that never consulted them. Here each is a named transition
-// and the combinations no state allows cannot be written.
+// crossing. Each change is a named transition, so every decision consults one place and the
+// combinations no state allows cannot be written.
 //
-// Pure state, no I/O and no clock (the caller passes elapsed time). Behaviour-identical to the fields
-// it replaces: every transition writes what the old site wrote, nothing more.
+// Pure state, no I/O and no clock (the caller passes elapsed time).
 #include <cstdint>
 
 #include "ultra/types.hpp"

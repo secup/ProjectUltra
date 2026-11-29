@@ -49,9 +49,8 @@ namespace ModeCapabilities {
     constexpr uint8_t OFDM_CHIRP = 0x20;  // OFDM with chirp sync, coherent QPSK (fading)
     constexpr uint8_t OFDM_NARROW = 0x40; // Narrowband OFDM (500 Hz, 3-10 dB)
     constexpr uint8_t PHY_MASK_V1 = 0x80; // Optional per-frame PHY carrier mask header
-    // OFDM_NARROW was dropped from ALL on 2026-05-31 with the differential OFDM demod (its last
-    // user) and RETURNED 2026-11-10 as COHERENT OFDM on the narrowband geometry (FFT 2048,
-    // 21 carriers; ModemEngine::applyOfdmGeometryFor), REMOVAL_BACKLOG R3. Advertising it never
+    // OFDM_NARROW is COHERENT OFDM on the narrowband geometry (FFT 2048,
+    // 21 carriers; ModemEngine::applyOfdmGeometryFor). Advertising it never
     // changes an automatic session: recommendWaveformAndRate returns only MC_DPSK / OFDM_CHIRP,
     // so selectNegotiatedMode reaches OFDM_NARROW only when a station asks for it (forced
     // waveform, or the responder heard a narrowband chirp).
@@ -350,10 +349,10 @@ namespace ModeChangeReason {
     constexpr uint8_t STARTUP_PROBE_BEGIN = 5;  // Legacy control-plane launch of one-shot UP
 }
 
-// SNR encoding for MODE_CHANGE (maps 0-255 to -10 to +53.75 dB, 0.25 dB steps)
-// The SNR byte (CONNECT_ACK, MODE_CHANGE): 0.25 dB steps over -20..+43.75 dB since 2026-11-22
-// (-10..+53.75 before): the 16-FSK handshake connects below -10 dB, where the old floor clipped every
-// reading to -10; no reading the modem makes exceeds ~44 dB. Wire change.
+// SNR encoding for MODE_CHANGE (maps 0-255 to -20 to +43.75 dB, 0.25 dB steps)
+// The SNR byte (CONNECT_ACK, MODE_CHANGE): 0.25 dB steps over -20..+43.75 dB: the 16-FSK
+// handshake connects below -10 dB, so the floor must reach below it; no reading the modem makes
+// exceeds ~44 dB.
 inline constexpr float kSnrByteFloorDb = -20.0f;
 inline uint8_t encodeSNR(float snr_db) {
     float clamped = std::max(kSnrByteFloorDb, std::min(kSnrByteFloorDb + 63.75f, snr_db));
@@ -701,7 +700,7 @@ struct DataFrame {
 // Uses DATA frame structure, carrying the SENDER's full callsign: each station identifies
 // itself in its own handshake frame (CONNECT: the initiator, CONNECT_ACK: the responder). The
 // destination is addressed by dst_hash only — the receiver knows its own callsign — so the
-// frame does not repeat it (removed 2026-11-10; it was display-only and cost a whole codeword).
+// frame does not repeat it (it would be display-only and cost a whole codeword).
 //
 // Payload format:
 // ┌────────────┬──────┬──────┬─────┬──────┬─────┬────────┐
@@ -725,8 +724,8 @@ struct DataFrame {
 // When AUTO (0xFF), responder chooses based on measured SNR.
 //
 // Total frame: 17B header + 16B payload + 2B CRC = 35 bytes, sent as a fixed
-// kConnectFrameCodewords (2) R1/4 frame with frame-level interleaving (was 45 bytes in a padded
-// 4-codeword frame: 8.3 s of DBPSK airtime per handshake frame instead of 4.8 s).
+// kConnectFrameCodewords (2) R1/4 frame with frame-level interleaving (4.8 s of DBPSK airtime
+// per handshake frame; a padded 4-codeword frame would take 8.3 s).
 struct ConnectFrame {
     static constexpr size_t MAX_CALLSIGN_LEN = 10;  // 9 chars + null terminator
     static constexpr size_t PAYLOAD_SIZE = 16;       // 10 + 1 + 1 + 1 + 1 + 1 + 1 (cw_count)
@@ -1056,7 +1055,7 @@ inline uint8_t getDataCodewordIndex(const Bytes& data) {
 }
 
 // ============================================================================
-// OFDM control-frame whitening (INV-FRAME-WHITEN-001, 2026-11-10)
+// OFDM control-frame whitening (INV-FRAME-WHITEN-001)
 // ============================================================================
 //
 // An OFDM control frame (BURST_HEADER descriptor, ACK, GROUP_ACK, MODE_CHANGE, ...) is the 20-byte
@@ -1065,7 +1064,7 @@ inline uint8_t getDataCodewordIndex(const Bytes& data) {
 // most carriers of a symbol (measured: 34 of 59 in the BURST_HEADER's first symbol); those carriers
 // add in phase and the symbol peaks 15.3 dB over the burst RMS, above anything in the data that
 // follows (12.3-13.3 dB over a 5-6 s burst). A peak-limited transmitter scales the whole burst to
-// that one peak, so the descriptor alone held every OFDM data burst 2.0-2.9 dB down.
+// that one peak, so unwhitened the descriptor alone holds every OFDM data burst 2.0-2.9 dB down.
 //
 // The sender XORs the 20 frame bytes with this fixed sequence before LDPC encoding. LDPC decoding
 // does not depend on the whitening, so the receiver decodes as before and recognizes a whitened
@@ -1110,7 +1109,7 @@ inline bool unwhitenControlCodeword(Bytes& info_bytes) {
 }
 
 // ============================================================================
-// Burst descriptor known bits (INV-DESC-KNOWN-001, 2026-11-12)
+// Burst descriptor known bits (INV-DESC-KNOWN-001)
 // ============================================================================
 //
 // A BURST_HEADER descriptor is ONE R1/4 LDPC codeword (162 information bits), and most of it is
@@ -1161,15 +1160,13 @@ const std::vector<KnownCodewordBit>& burstDescriptorKnownBits();
 
 // Fixed frame constants
 inline constexpr int kMinFixedFrameCodewords = 1;
-// 8 -> 16 (2026-07-05, cw16 build — fable_analysis/09 §5 item 5): 16 CWs/frame gives
+// Cap 16: 16 CWs/frame gives
 // 16QAM the same ~1272 ms frame airtime as the proven QPSK cw8 geometry (same
 // coherence exposure, HALF the LTS/header overhead per bit; 16QAM ceiling 3.3k ->
 // ~3.9k). This cap is the wire/clamp LIMIT — actual selection stays per-mod/per-rate
 // in recommendCWCount* (QAM16 baseline 16), and the
 // coherence walk in recommendCWCountForChannel still shrinks frames whenever frame
-// airtime would exceed the measured coherence time (adaptivity rule). The cw16
-// hardware gate (fable 09 §3b QAM16 acquisition collapse) was cleared 2026-07-05:
-// the collapse was the tone-lock + anchor-wait-disarm bugs, not PAPR.
+// airtime would exceed the measured coherence time (adaptivity rule).
 inline constexpr int kMaxFixedFrameCodewords = 16;
 inline constexpr int kDefaultFixedFrameCodewords = 4;
 // The MC-DPSK CONNECT / CONNECT_ACK / CONNECT_NAK fixed frame: the smallest R1/4 codeword count
@@ -1180,7 +1177,7 @@ static_assert(17 + ConnectFrame::PAYLOAD_SIZE + 2 <= static_cast<size_t>(kConnec
               "a ConnectFrame must fit its fixed R1/4 frame");
 static_assert(17 + ConnectFrame::PAYLOAD_SIZE + 2 > static_cast<size_t>(kConnectFrameCodewords - 1) * 20,
               "kConnectFrameCodewords is the smallest frame that holds a ConnectFrame");
-// The same handshake frame as M-FSK (2026-11-22, low SNR): 16 tones over the profile's band,
+// The same handshake frame as M-FSK (low SNR): 16 tones over the profile's band,
 // constant envelope, noncoherent; ONE R1/2 codeword (40 bytes >= 35). 648 coded bits / 4 bits per
 // symbol = 162 symbols, exactly the 2 x 648 / 8 symbols of the DBPSK frame on the 8-carrier profile:
 // the same airtime and the same span after the chirp, so every handshake timer holds and a receiver
@@ -1215,9 +1212,9 @@ inline size_t getFixedFramePayloadCapacity(CodeRate rate, int cw_count) {
     return total_info_bytes - FIXED_FRAME_OVERHEAD;
 }
 
-// 2026-05-28: number of info-block columns in the 802.11n base matrix per rate.
+// Number of info-block columns in the 802.11n base matrix per rate.
 //   k_per_lifting = infoBlocksForRate(rate) * Z.
-// Mirrors the Codex-built helper at frame_v2.cpp::infoBlocksForRate (file-local).
+// Mirrors the file-local helper frame_v2.cpp::infoBlocksForRate.
 // Exposed here so capacity callers in the connection layer can size chunks at
 // the active lifting (Z=27 -> legacy k; Z=81 -> 3x k for the long-LDPC path).
 inline int infoBlocksForRateBaseMatrix(CodeRate r) {
@@ -1304,9 +1301,9 @@ Bytes encodeFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count,
 Bytes encodeFixedFrame(const Bytes& frame_data, CodeRate rate, bool use_channel_interleave, size_t bits_per_symbol = 106);
 
 /**
- * OFDM DATA-frame FEC selection (2026-11-08, Stage 1 of the speed plan).
+ * OFDM DATA-frame FEC selection.
  *
- * LDPC: today's N independent 648-bit (or 1944-bit) codewords per frame.
+ * LDPC: N independent 648-bit (or 1944-bit) codewords per frame.
  * TURBO: ONE turbo codeword over the whole frame (fec/turbo_codec.hpp). The air
  *        geometry is identical (cw x 648 coded bits, same symbols/frame, same payload
  *        capacity); only the code changes. Applies to OFDM data frames ONLY — control
@@ -1325,7 +1322,7 @@ Bytes padFixedFrameInfo(const Bytes& frame_data, size_t total_info_bytes);
 size_t ofdmFixedFrameInfoBytes(CodeRate rate, int cw_count, int lifting_z);
 
 /**
- * OFDM DATA frame layout of a session (INV-OFDM-FRAME-001, 2026-11-12). With turbo data frames
+ * OFDM DATA frame layout of a session (INV-OFDM-FRAME-001). With turbo data frames
  * the sender uses the compact layout (protocol/ofdm_data_frame.hpp: an 8-byte header with the
  * frame's physical position, the CRC seeded from the callsign hashes). Receivers accept both
  * layouts.

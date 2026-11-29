@@ -32,19 +32,18 @@ enum class PayloadType : uint8_t {
     // message reassembly path.
     TEXT_MESSAGE_OBJECT = 0x04,
     // A binary block (a TNC data-port block) with the same identity: {0x05, object_id, bytes...},
-    // carried in plain DATA frames like a text object. Before 2026-11-23 binary blocks went bare (in
-    // DATA_START/DATA_CONT/DATA_END frames, still accepted from older senders) and
-    // were not re-gridded: a geometry change (waveform follow, forced demote) mid-block dropped the
-    // block silently while the TNC host was told BUFFER 0 (BUG-BINARY-LOST-ON-GEOMETRY-CHANGE). A
-    // receiver still accepts a bare block from an older sender (no duplicate suppression there).
+    // carried in plain DATA frames like a text object, so a geometry change (waveform follow,
+    // forced demote) mid-block re-grids it instead of dropping it silently
+    // (BUG-BINARY-LOST-ON-GEOMETRY-CHANGE). A receiver still accepts a bare block in
+    // DATA_START/DATA_CONT/DATA_END frames from an older sender (no duplicate suppression there).
     BINARY_OBJECT = 0x05,
-    // The rest of a text/binary object after a geometry change (BUG-OBJECT-REGRID-RESTARTS,
-    // 2026-11-26): {0x06, object type, object_id, offset (24 bit BE), the object's wire bytes from
+    // The rest of a text/binary object after a geometry change (BUG-OBJECT-REGRID-RESTARTS):
+    // {0x06, object type, object_id, offset (24 bit BE), the object's wire bytes from
     // that offset on}. The offset is into the object's wire bytes ({type, id, content}) and is a
     // prefix the receiver already holds: the sender counts only fragments retired in order, and
-    // the receiver keeps its partial prefix across the move-epoch change. Before, every crossing
-    // re-sent the whole object from byte 0; at 8 dB on ITU Good the link crosses every 30-40 s and
-    // a 900-byte TNC block never completed (11 of 120 A/B sessions stalled).
+    // the receiver keeps its partial prefix across the move-epoch change. Re-sending the whole
+    // object from byte 0 at every crossing would never complete a long block on a link that
+    // crosses every 30-40 s (ITU Good 8 dB).
     OBJECT_RESUME = 0x06,
 };
 
@@ -57,13 +56,12 @@ constexpr uint32_t kObjectResumeMaxOffset = 0xFFFFFFu;
 // the completed "object" is discarded as an unknown discriminator, and never re-enters the resume.
 constexpr uint8_t kUnresumableObjectMarker = 0xFF;
 
-// Transfer identity (BUG-FILE-CHUNK-CROSSES-TRANSFERS, 2026-11-23): the top byte of FILE_DATA's
+// Transfer identity (BUG-FILE-CHUNK-CROSSES-TRANSFERS): the top byte of FILE_DATA's
 // 32-bit offset and of FILE_START's / FILE_BLOCK's original-size field names the transfer; the low
 // 24 bits are the offset / size (a transfer is at most 16 MiB - 7 h at 5 kbps). 0 = an older sender
 // without identity. A late copy of a finished transfer's frame (an ARQ resend below the window, an
-// era change's salvage) was staged as the NEXT file's first bytes and corrupted it (TNC marathon,
-// ITU Good 10 dB: a 4097-byte block failed its CRC and was dropped while the sender's host was
-// told BUFFER 0). The receiver now drops frames of the transfers it already finished.
+// era change's salvage) would be staged as the NEXT file's first bytes and corrupt it. The
+// receiver drops frames of the transfers it already finished.
 constexpr uint32_t kFileTransferFieldMask = 0x00FFFFFFu;
 constexpr uint32_t kFileTransferMaxBytes = kFileTransferFieldMask;
 inline uint8_t fileTransferIdOf(uint32_t field) { return static_cast<uint8_t>(field >> 24); }
@@ -230,10 +228,9 @@ public:
     void setSentCallback(SentCallback cb) { on_sent_ = cb; }
 
 
-    // F218 COMPLETION GATE: chunk-count completion has produced THREE false
-    // "Transfer complete" wedges (F168 receiver stranded at 50 %, F181 phantom
-    // -SACK first-chunk skip, F218 complete with 10 frames in flight — sender
-    // idle, receiver stuck 93 %/88 %). Counts drift across re-encodes; the
+    // COMPLETION GATE: chunk-count completion can declare a false
+    // "Transfer complete" (sender idle, receiver stranded with holes) because
+    // counts drift across re-encodes; the
     // ground truth is the ARQ: NOTHING in flight. The host injects the gate;
     // completion defers until it returns true and is re-checked via
     // maybeCompleteSend() on ack/base-advance events.
@@ -250,7 +247,7 @@ private:
     // Recording it lets startSend fail cleanly without disabling an already-started
     // transfer that later moves to a small but still usable FILE_DATA geometry.
     size_t max_chunk_payload_ = DEFAULT_CHUNK_SIZE + FILE_DATA_OVERHEAD;
-    std::function<bool()> completion_gate_;  // F218: ARQ-idle required
+    std::function<bool()> completion_gate_;  // ARQ-idle required
 
     // TX state
     std::string tx_filepath_;

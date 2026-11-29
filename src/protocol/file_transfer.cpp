@@ -272,10 +272,10 @@ void FileTransferController::maybeCompleteSend() {
     if (hasMoreChunks() || hasPendingChunks()) {
         return;
     }
-    // F218 COMPLETION GATE: the chunk ledger says done, but the ARQ is the
+    // COMPLETION GATE: the chunk ledger says done, but the ARQ is the
     // ground truth — never declare complete while frames are in flight (the
-    // ledger has drifted three separate ways across re-encodes; each time the
-    // sender went idle and stranded the receiver's holes). Deferring keeps
+    // ledger can drift across re-encodes; a sender that goes idle then
+    // strands the receiver's holes). Deferring keeps
     // state SENDING, so ARQ RTOs keep retransmitting the outstanding frames;
     // the host re-invokes this on ack/base-advance events until the flight
     // drains.
@@ -669,13 +669,12 @@ bool FileTransferController::processFileData(const Bytes& payload, bool more_dat
         }
         size_t staged = 0;
         for (const auto& kv : rx_prestart_chunks_) staged += kv.second.size();
-        // NEVER-SHRINK coverage (BUG-SACK-DURABILITY-RESIDUAL root cause, F181):
+        // NEVER-SHRINK coverage (BUG-SACK-DURABILITY-RESIDUAL):
         // chunk_size_ changes on EVERY mid-stream rate/mod move, so the SAME byte
-        // offset legitimately re-arrives with a SHORTER length on the new grid. The
-        // bare `map[offset] = ...` this replaces then DESTROYED the tail of the longer
-        // staged copy — F181: a 456 B chunk at offset 0 was overwritten by era-1's
-        // re-gridded 408 B chunk, so bytes [408,456) ceased to exist; the sender's
-        // range salvage then skipped re-sending them => permanently stranded file.
+        // offset legitimately re-arrives with a SHORTER length on the new grid. A
+        // bare `map[offset] = ...` would DESTROY the tail of the longer
+        // staged copy, and the sender's range salvage skips re-sending those bytes
+        // => permanently stranded file.
         // Offsets are absolute into ONE immutable tx_data_, so a longer chunk at a
         // given offset is a strict SUPERSET of a shorter one: keeping the LONGEST is
         // always byte-correct and can only ever retain MORE data. Receiver byte
@@ -737,8 +736,8 @@ bool FileTransferController::processFileData(const Bytes& payload, bool more_dat
         // (SR-ARQ), they just can't be written until the earlier gap fills. Notify so
         // the bar reflects the true received total now, not only when the gap closes.
         // NEVER-SHRINK coverage — same invariant as the pre-FILE_START staging map
-        // above (F181 root cause): a mid-stream rate/mod move re-grids the SAME byte
-        // offset to a SHORTER length, and a bare `map[offset] = ...` destroyed the
+        // above: a mid-stream rate/mod move re-grids the SAME byte
+        // offset to a SHORTER length, and a bare `map[offset] = ...` would destroy the
         // longer copy's tail. Offsets are absolute into one immutable tx_data_, so the
         // longest entry at an offset is a superset of every shorter one. Keep it.
         auto pend_it = rx_pending_chunks_.find(offset);

@@ -285,12 +285,11 @@ public:
 
     // A CHANGED timeout means a new timing regime (waveform crossing, MC-DPSK rung, OFDM rate):
     // the RTT estimator's samples describe the old one, so it restarts (RFC 6298: a new path
-    // starts from the initial RTO). Until 2026-11-23 the estimator survived, and the default
-    // floor pins it to the configured value it was sampled under: after an OFDM -> MC-DPSK
-    // crossing the sender kept OFDM's 15.6 s instead of MC-DPSK's 24-45 s, resent every burst
-    // just before its ACK arrived (Karn then discarded every sample, so it never corrected) and
-    // keyed over the ACKs (GUI ITU Good -2 dB seed 42: FAIL after 1207 s, 91 retransmissions;
-    // BUG-ARQ-RTO-SURVIVES-WAVEFORM-CROSSING). The same value again keeps the estimator.
+    // starts from the initial RTO). A surviving estimator stays pinned by the default floor to
+    // the configured value it was sampled under: after an OFDM -> MC-DPSK crossing the sender
+    // would keep OFDM's 15.6 s instead of MC-DPSK's 24-45 s, resend every burst just before its
+    // ACK arrives (Karn then discards every sample, so it never corrects) and key over the ACKs
+    // (BUG-ARQ-RTO-SURVIVES-WAVEFORM-CROSSING). The same value again keeps the estimator.
     void setAckTimeout(uint32_t timeout_ms) {
         if (timeout_ms != config_.ack_timeout_ms) {
             have_rtt_estimator_ = false;
@@ -527,8 +526,8 @@ private:
     //
     //   tx_epoch_ — MY data direction. BUMP: (a) in setCodeRate(), when the TX-abort
     //     branch fires (rewinds tx_next_seq_ — the seq-REUSE collision arm); (b) in
-    //     abortPendingTx() when it drops live unacked payload (2026-07-04, Phase-2
-    //     review): forward abandonment (tx_base -> tx_next) never re-uses a seq, but
+    //     abortPendingTx() when it drops live unacked payload: forward abandonment
+    //     (tx_base -> tx_next) never re-uses a seq, but
     //     a mid-window regrid through the CW-change abort alone (same-rate mod change,
     //     e.g. QAM16 R3/4 -> QPSK R3/4, where setCodeRate early-returns) leaves the
     //     receiver's in-order rx_base below the abandoned seqs with no rebase-anchor —

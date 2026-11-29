@@ -1,14 +1,14 @@
 #pragma once
-// Compact OFDM DATA frame (INV-OFDM-FRAME-001, 2026-11-12): the session's turbo data frame with an
+// Compact OFDM DATA frame (INV-OFDM-FRAME-001): the session's turbo data frame with an
 // 8-byte header that says where the frame sits in its physical turn.
 //
 // Why. A v2 OFDM DATA frame inside the one-codeword turbo frame spends 19 bytes on framing (a
 // 17-byte header with the magic, type, both callsign hashes, codeword count and header CRC, plus a
 // 2-byte frame CRC) although the turbo codec already carries a CRC-32C - 24 % of a QPSK R1/4
 // 4-codeword frame (80 information bytes). And nothing in a frame tells the receiver how long the
-// burst it belongs to is: that comes only from the group's descriptor (a 40 % loss at ITU Good
-// 5 dB before the known-bit decode) or from the last frame's end-of-turn flag, so a group whose
-// descriptor and tail were lost could not be acknowledged even when its middle decoded.
+// burst it belongs to is: that comes only from the group's descriptor (lost ~40 % of the time at
+// ITU Good 5 dB without the known-bit decode) or from the last frame's end-of-turn flag, so a group
+// whose descriptor and tail were lost could not be acknowledged even when its middle decoded.
 //
 // Format. Same air geometry, same turbo code, same information size as the v2 turbo frame
 // (cw x the rate's information bytes per 648-bit block):
