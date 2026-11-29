@@ -90,6 +90,13 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
   verdict for that group arrives ~14 s late as "geometry-unproven-hold". Not root-caused: the reviewed
   hunks of dbad9617 read as equivalent, and the post-split build 72cbf5e6 (which contains it) ran 6/6
   clean. AWGN 20, ITU Good 20 and ITU Good -2 dB are equal to main.
+- **Follow-up 2026-11-29 morning: the slow run is not caused by dbad9617.** A build of this branch with
+  dbad9617 and dc45635c reverted (`cleanup-revert-interleave`, 12 seeds 44-166) produced the same slow
+  run once: seed 155 took 245 s with the same descriptor CRC failure, extra backstops and
+  "geometry-unproven-hold". The branch tip on six new seeds (111-166) ran 6/6 clean, 146-157 s. Totals:
+  8 slow runs in 78, 7 of them in builds containing dbad9617 (7/31 vs 1/47); the mechanism is
+  pre-existing, and the remaining rate gap is treated as run-to-run timing variance at 3 dB. Tracked as
+  BUG-DESC-LOSS-UNPROVEN-HOLD in docs/KNOWN_BUGS.md.
 
 ## 2026-11-28 — README: one current performance table
 

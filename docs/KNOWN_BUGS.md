@@ -243,6 +243,15 @@ Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
   primary decoder's last full anchor; a standalone frame acquired by light LTS does not stamp it. Moot for
   marked singletons (their ACK is a completed-turn ACK) but stale for unmarked asynchronous ACKs.
 
+### BUG-DESC-LOSS-UNPROVEN-HOLD (open, 2026-11-29) — P3: a lost descriptor at AWGN 3 dB costs ~80 s on a 4 KB file
+GUI gate, AWGN 3 dB, 4 KB, 7.3 Hz CFO: about 1 run in 10 takes ~245 s instead of ~155 s. One group's
+BURST_HEADER descriptor fails its header CRC after "Robust CW0: RETRY OK", a false chirp lock is rejected
+and the search re-anchors, a second ANCHORED-BURST BACKSTOP fires, and that group's rate verdict arrives
+~14 s late as `geometry-unproven-hold`; the link then holds QPSK R1/2 with retransmissions. Seen on
+main-derived builds with and without the 2026-11-29 cleanup (revert build seed 155). Not root-caused.
+Next: replay one slow run's RX audio (`-rec`) and see why the known-bits retry passes CW0 but the header
+CRC fails.
+
 ### BUG-FORCE-DATA-MOD-QPSK-MCDPSK (open, 2026-11-22) — P3 (test knob)
 - `ULTRA_FORCE_DATA_MOD=QPSK` in an MC-DPSK session yields "MC-DPSK QPSK" (a coherent modulation
   name on the differential waveform) instead of forcing OFDM QPSK; the force path does not pick the
