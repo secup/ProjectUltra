@@ -25,19 +25,8 @@ namespace {
 constexpr size_t kOFDMFileBlockPayloadLimit = 2300;
 constexpr size_t kMaxQueuedPayloads = 32;
 
-// TRANSPORT MERGE (step 1): opt-in tone-burst ACK on the interactive SR-ARQ path.
+// Floor for the tone-burst ACK listen window the sender arms after a DATA round.
 constexpr uint32_t kInteractiveToneAckWindowMs = 8000;  // floor: monitor arm window for the ack
-// TRANSPORT MERGE (2026-06-06): the unified arq_ path is now THE OFDM file/message
-// transport — one 16-bit seq space, one tone-burst ack, one retransmit window. The
-// file still bursts+interleaves via sendNextFileChunk()->flushBurstBuffer(); arq_ owns
-// sequencing/dedup/retransmit and the RX delivers through processArqFrame. The legacy
-// burst_transport_ group controller (BurstStopAndWaitController) is removed — there is
-// exactly ONE group-generation path. These two helpers are now unconditionally true
-// (kept as named call sites during the cleanup; inline + delete in a follow-up).
-// Proof: /tmp/unified_multiseed.sh — AWGN R3/4+R2/3, Good R2/3 CRC-clean, legacy_calls=0.
-bool kInteractiveToneAckEnabled() { return true; }
-bool kUnifiedSeqEnabled() { return true; }
-
 Modulation wideOFDMControlModulationForData(Modulation data_modulation) {
     return ofdm_link_adaptation::isCoherentModulation(data_modulation)
         ? Modulation::QPSK
@@ -217,8 +206,7 @@ Connection::Connection(const ConnectionConfig& config)
         // wide/narrow OFDM and MC-DPSK; restricting it to OFDM made MC arm once per
         // logical frame and then again for the same key-down at flush.
         const bool unified_group_is_buffering =
-            burst_mode_active_ && static_cast<bool>(on_transmit_burst_) &&
-            kUnifiedSeqEnabled();
+            burst_mode_active_ && static_cast<bool>(on_transmit_burst_);
         uint32_t explicit_timeout_ms = 0;
         const bool is_slot_data =
             expects_data_ack && header.type != v2::FrameType::DATA_REPAIR;
@@ -289,133 +277,128 @@ Connection::Connection(const ConnectionConfig& config)
             }
         });
 
-    // TRANSPORT MERGE (step 1, env ULTRA_TONE_ACK_INTERACTIVE): route the interactive
-    // SACK through the same tone-burst transport the burst path uses. When enabled, the
-    // receiver emits the ack as a tone-burst (low-6 base_seq + the RX bitmap truncated
-    // to the 16-bit wire mask) instead of a SACK control frame; the sender arms its
-    // monitor (above) and consumes it in onToneBurstAck(). Default off — the legacy
-    // SACK-frame path is unchanged.
-    if (kInteractiveToneAckEnabled()) {
-        arq_.setEmitToneBurstSackCallback(
-            [this](uint16_t base_seq, uint32_t bitmap, bool has_final,
-                   uint8_t move_epoch) {
-                if (disconnect_teardown_active_ || !on_transmit_tone_burst_ack_) {
-                    return;
+    // The ARQ's SACK goes out as a tone-burst ACK (low-6 base_seq + the RX bitmap
+    // truncated to the 16-bit wire mask) instead of a SACK control frame; the sender arms
+    // its monitor (above) and consumes it in onToneBurstAck().
+    arq_.setEmitToneBurstSackCallback(
+        [this](uint16_t base_seq, uint32_t bitmap, bool has_final,
+               uint8_t move_epoch) {
+            if (disconnect_teardown_active_ || !on_transmit_tone_burst_ack_) {
+                return;
+            }
+            // The startup UP command is valid only on the synchronous ACK of a
+            // wire-proven completed group.  Any delayed/keepalive/timer SACK has no
+            // outcome provenance and must fail closed before its bits are serialized.
+            // This single stamp-site invariant also covers marker abandonment paths
+            // that intentionally produce no immediate group callback.
+            if (latent_startup_probe_waiting_ &&
+                !tone_ack_group_complete_context_) {
+                failClosedLatentStartupProbeUnknown(
+                    "asynchronous tone-SACK without completed-group provenance");
+            }
+            ultra::waveform::tone_burst_ack::ToneBurstAckPayload tba;
+            // frame_mask width tracks the wire layout (16 bits as of 2026-07-02) so the
+            // SACK can address a 16-frame in-flight window — see kToneBurstAckWindowCapFrames.
+            constexpr uint32_t kFrameMaskWire =
+                (1u << ultra::waveform::tone_burst_ack::kPayloadFrameMaskBits) - 1u;
+            tba.group_seq = static_cast<uint8_t>(base_seq & 0x3F);
+            tba.frame_mask = static_cast<uint16_t>(bitmap & kFrameMaskWire);
+            tba.type = ultra::waveform::tone_burst_ack::AckType::Ack;
+            // MOVE-EPOCH echo (BUG-ARQ-SEQ-COLLISION): payload bits 40-41.
+            tba.move_epoch = move_epoch;
+            // RX-AUTHORITY: the five bits [rate_hint(3)|rung_cmd(2)] are the receiver's
+            // ABSOLUTE canonical rung command (waveform_selection.hpp kRungIdx*; 0 = no
+            // command). The WAITING-REBASE voice is a NACK, emitted elsewhere.
+            // A logical FINAL retires the peer's transfer.  Advertising a NEW
+            // rung in this ACK cannot accelerate any remaining payload, but it
+            // can make the sender pay a standalone MODE_CHANGE after its file
+            // has already drained.  Preserve the proven current rung; a future
+            // transfer will produce fresh evidence before changing it.
+            if (has_final) {
+                const uint8_t current = coherentRungIndexFor(
+                    data_modulation_, data_code_rate_);
+                if (current != kRungIdxNone && rx_authority_cmd_ != current) {
+                    LOG_MODEM(INFO,
+                              "Connection: RX-AUTHORITY FINAL hold idx %u "
+                              "(discarding tail-only idx %u command)",
+                              current, rx_authority_cmd_);
+                    rx_authority_cmd_ = current;
                 }
-                // The startup UP command is valid only on the synchronous ACK of a
-                // wire-proven completed group.  Any delayed/keepalive/timer SACK has no
-                // outcome provenance and must fail closed before its bits are serialized.
-                // This single stamp-site invariant also covers marker abandonment paths
-                // that intentionally produce no immediate group callback.
-                if (latent_startup_probe_waiting_ &&
-                    !tone_ack_group_complete_context_) {
-                    failClosedLatentStartupProbeUnknown(
-                        "asynchronous tone-SACK without completed-group provenance");
+                if (latent_startup_probe_waiting_) {
+                    latent_startup_probe_waiting_ = false;
+                    latent_startup_probe_spent_ = true;
+                    latent_startup_probe_clean_groups_ = 0;
+                    latent_startup_probe_pending_base_groups_ = 0;
+                    latent_startup_probe_rollback_pending_ = false;
+                    LOG_MODEM(INFO,
+                              "Connection: LATENT startup probe suppressed at "
+                              "logical FINAL (no next physical group)");
                 }
-                ultra::waveform::tone_burst_ack::ToneBurstAckPayload tba;
-                // frame_mask width tracks the wire layout (16 bits as of 2026-07-02) so the
-                // SACK can address a 16-frame in-flight window — see kToneBurstAckWindowCapFrames.
-                constexpr uint32_t kFrameMaskWire =
-                    (1u << ultra::waveform::tone_burst_ack::kPayloadFrameMaskBits) - 1u;
-                tba.group_seq = static_cast<uint8_t>(base_seq & 0x3F);
-                tba.frame_mask = static_cast<uint16_t>(bitmap & kFrameMaskWire);
-                tba.type = ultra::waveform::tone_burst_ack::AckType::Ack;
-                // MOVE-EPOCH echo (BUG-ARQ-SEQ-COLLISION): payload bits 40-41.
-                tba.move_epoch = move_epoch;
-                // RX-AUTHORITY: the five bits [rate_hint(3)|rung_cmd(2)] are the receiver's
-                // ABSOLUTE canonical rung command (waveform_selection.hpp kRungIdx*; 0 = no
-                // command). The WAITING-REBASE voice is a NACK, emitted elsewhere.
-                // A logical FINAL retires the peer's transfer.  Advertising a NEW
-                // rung in this ACK cannot accelerate any remaining payload, but it
-                // can make the sender pay a standalone MODE_CHANGE after its file
-                // has already drained.  Preserve the proven current rung; a future
-                // transfer will produce fresh evidence before changing it.
-                if (has_final) {
-                    const uint8_t current = coherentRungIndexFor(
-                        data_modulation_, data_code_rate_);
-                    if (current != kRungIdxNone && rx_authority_cmd_ != current) {
-                        LOG_MODEM(INFO,
-                                  "Connection: RX-AUTHORITY FINAL hold idx %u "
-                                  "(discarding tail-only idx %u command)",
-                                  current, rx_authority_cmd_);
-                        rx_authority_cmd_ = current;
-                    }
-                    if (latent_startup_probe_waiting_) {
-                        latent_startup_probe_waiting_ = false;
-                        latent_startup_probe_spent_ = true;
-                        latent_startup_probe_clean_groups_ = 0;
-                        latent_startup_probe_pending_base_groups_ = 0;
-                        latent_startup_probe_rollback_pending_ = false;
-                        LOG_MODEM(INFO,
-                                  "Connection: LATENT startup probe suppressed at "
-                                  "logical FINAL (no next physical group)");
-                    }
+            }
+            uint8_t wire_authority_cmd = rx_authority_cmd_;
+            if (!has_final && tone_ack_group_complete_context_ &&
+                latent_startup_probe_waiting_ &&
+                rx_authority_cmd_ == kRungIdxQpskR23) {
+                wire_authority_cmd |= kRungAuthorityStartupProbeFlag;
+            }
+            tba.rate_hint = static_cast<uint8_t>(wire_authority_cmd & 0x7);
+            tba.rung_cmd = static_cast<uint8_t>((wire_authority_cmd >> 3) & 0x3);
+            // MC-DPSK rate change: in an MC-DPSK session the same five bits carry this
+            // receiver's constellation command (connection_policy::McDpskRateController).
+            if (negotiated_mode_ == WaveformMode::MC_DPSK) {
+                const uint8_t word = mcDpskRungCommandForAck(bitmap & kFrameMaskWire);
+                tba.rate_hint = static_cast<uint8_t>(word & 0x7);
+                tba.rung_cmd = static_cast<uint8_t>((word >> 3) & 0x3);
+            }
+            // Waveform follow: a down-crossing this receiver decided in an OFDM session rides
+            // this ACK in place of the authority's rung (it does not apply to a waveform
+            // being left). The MC-DPSK path above already returns its up-crossing word.
+            if (rx_command_.pending() && negotiated_mode_ == WaveformMode::OFDM_CHIRP) {
+                tba.rate_hint = static_cast<uint8_t>(rx_command_.word() & 0x7);
+                tba.rung_cmd = static_cast<uint8_t>((rx_command_.word() >> 3) & 0x3);
+            }
+            // Software-ALC (BUG-QAM16-RIG-LEVEL-BUDGET): stamp the drive advisory
+            // from the per-burst RX level verdict fed via setRxLevelVerdict just
+            // before this group's delivery. Down IMMEDIATELY on a clip signature
+            // (fast attack); up only after kAlcLowStreakForUp consecutive fresh
+            // LOW verdicts (fade hysteresis, slow release). ULTRA_SOFTWARE_ALC=0
+            // pins the advisory to hold (the receiver advisory LOG still runs in
+            // the decoder). Cached RF repeats retain the already-rendered
+            // advisory; later timer/classic/backstop SACKs have no current-group
+            // level provenance and therefore stay HOLD.
+            if (connection_policy::softwareAlcEnabled() &&
+                tone_ack_alc_group_context_) {
+                if (rx_level_clipped_) {
+                    tba.drive_advisory =
+                        ultra::waveform::tone_burst_ack::kDriveAdvisoryDown;
+                } else if (rx_level_low_streak_ >=
+                               connection_policy::kAlcLowStreakForUp &&
+                           tone_ack_group_has_decoded_data_context_) {
+                    // ALC RUNAWAY GUARD (2026-07-04, F18 forensics): a LOW level
+                    // reading is drive evidence ONLY while at least one CRC-valid,
+                    // locally-addressed frame from THIS physical group decoded at
+                    // that level (genuinely level-starved but workable chain).
+                    // Aggregate `quality` cannot provide that provenance: the burst
+                    // decoder deliberately assigns exactly 0.0 to every partial
+                    // group, including useful 2/8..7/8 deliveries. A LOW reading on
+                    // a zero-delivery group is a FADE TROUGH -- the ladder owns
+                    // fades; drive must not chase them. Without this gate every
+                    // trough ratcheted the peer's tx_drive up (0.63 -> the 0.85 cap
+                    // by t=171), TX compression on the cheap card then cratered the
+                    // thin-margin rungs at 30+ dB readings, and no RX clip signature
+                    // ever brought the drive back down.
+                    tba.drive_advisory =
+                        ultra::waveform::tone_burst_ack::kDriveAdvisoryUp;
                 }
-                uint8_t wire_authority_cmd = rx_authority_cmd_;
-                if (!has_final && tone_ack_group_complete_context_ &&
-                    latent_startup_probe_waiting_ &&
-                    rx_authority_cmd_ == kRungIdxQpskR23) {
-                    wire_authority_cmd |= kRungAuthorityStartupProbeFlag;
-                }
-                tba.rate_hint = static_cast<uint8_t>(wire_authority_cmd & 0x7);
-                tba.rung_cmd = static_cast<uint8_t>((wire_authority_cmd >> 3) & 0x3);
-                // MC-DPSK rate change: in an MC-DPSK session the same five bits carry this
-                // receiver's constellation command (connection_policy::McDpskRateController).
-                if (negotiated_mode_ == WaveformMode::MC_DPSK) {
-                    const uint8_t word = mcDpskRungCommandForAck(bitmap & kFrameMaskWire);
-                    tba.rate_hint = static_cast<uint8_t>(word & 0x7);
-                    tba.rung_cmd = static_cast<uint8_t>((word >> 3) & 0x3);
-                }
-                // Waveform follow: a down-crossing this receiver decided in an OFDM session rides
-                // this ACK in place of the authority's rung (it does not apply to a waveform
-                // being left). The MC-DPSK path above already returns its up-crossing word.
-                if (rx_command_.pending() && negotiated_mode_ == WaveformMode::OFDM_CHIRP) {
-                    tba.rate_hint = static_cast<uint8_t>(rx_command_.word() & 0x7);
-                    tba.rung_cmd = static_cast<uint8_t>((rx_command_.word() >> 3) & 0x3);
-                }
-                // Software-ALC (BUG-QAM16-RIG-LEVEL-BUDGET): stamp the drive advisory
-                // from the per-burst RX level verdict fed via setRxLevelVerdict just
-                // before this group's delivery. Down IMMEDIATELY on a clip signature
-                // (fast attack); up only after kAlcLowStreakForUp consecutive fresh
-                // LOW verdicts (fade hysteresis, slow release). ULTRA_SOFTWARE_ALC=0
-                // pins the advisory to hold (the receiver advisory LOG still runs in
-                // the decoder). Cached RF repeats retain the already-rendered
-                // advisory; later timer/classic/backstop SACKs have no current-group
-                // level provenance and therefore stay HOLD.
-                if (connection_policy::softwareAlcEnabled() &&
-                    tone_ack_alc_group_context_) {
-                    if (rx_level_clipped_) {
-                        tba.drive_advisory =
-                            ultra::waveform::tone_burst_ack::kDriveAdvisoryDown;
-                    } else if (rx_level_low_streak_ >=
-                                   connection_policy::kAlcLowStreakForUp &&
-                               tone_ack_group_has_decoded_data_context_) {
-                        // ALC RUNAWAY GUARD (2026-07-04, F18 forensics): a LOW level
-                        // reading is drive evidence ONLY while at least one CRC-valid,
-                        // locally-addressed frame from THIS physical group decoded at
-                        // that level (genuinely level-starved but workable chain).
-                        // Aggregate `quality` cannot provide that provenance: the burst
-                        // decoder deliberately assigns exactly 0.0 to every partial
-                        // group, including useful 2/8..7/8 deliveries. A LOW reading on
-                        // a zero-delivery group is a FADE TROUGH -- the ladder owns
-                        // fades; drive must not chase them. Without this gate every
-                        // trough ratcheted the peer's tx_drive up (0.63 -> the 0.85 cap
-                        // by t=171), TX compression on the cheap card then cratered the
-                        // thin-margin rungs at 30+ dB readings, and no RX clip signature
-                        // ever brought the drive back down.
-                        tba.drive_advisory =
-                            ultra::waveform::tone_burst_ack::kDriveAdvisoryUp;
-                    }
-                }
-                publishToneAckAirtimeCap();
-                on_transmit_tone_burst_ack_(
-                    tba, tone_ack_group_complete_context_);
-            });
-        // The protocol callback is installed during construction, before the GUI/TNC
-        // supplies its physical tone transmitter. Until then, retain the legacy ACK/NACK
-        // plane instead of silently suppressing feedback into an unwired callback.
-        arq_.setToneBurstSackTransportReady(false);
-    }
+            }
+            publishToneAckAirtimeCap();
+            on_transmit_tone_burst_ack_(
+                tba, tone_ack_group_complete_context_);
+        });
+    // The protocol callback is installed during construction, before the GUI/TNC
+    // supplies its physical tone transmitter. Until then, retain the legacy ACK/NACK
+    // plane instead of silently suppressing feedback into an unwired callback.
+    arq_.setToneBurstSackTransportReady(false);
 
     arq_.setSendCompleteCallback([this](bool success) {
         if (deferred_arq_failure_abort_) {
@@ -2376,7 +2359,7 @@ FileTransferProgress Connection::getFileProgress() const {
     // the GUI's "received" count + progress bar advance on ANY frame, not just contiguous
     // ones — matching the old offset-assembler feedback (received_bytes >= transferred).
     // Estimate by frame count × the data-chunk payload size (uniform except the tail).
-    if (kUnifiedSeqEnabled() && p.is_sending == false && p.total_bytes > 0) {
+    if (p.is_sending == false && p.total_bytes > 0) {
         const size_t buffered_frames = arq_.bufferedRxFrameCount();
         if (buffered_frames > 0) {
             const size_t cap = currentDataPayloadCapacity();
@@ -2414,9 +2397,9 @@ void Connection::sendNextFileChunk() {
     // can't run too long (PA duty, ack latency, and — the bug this fixes — a burst
     // outliving its own tone-burst ack window). DERIVED per rung (mod/rate/cw/fading),
     // not a fixed count. OFDM only (the airtime model is OFDM); MC-DPSK keeps its own
-    // timing-derived window. Gated to the unified path for now (default build unchanged).
+    // timing-derived window.
     const bool repair_turn =
-        is_ofdm && kUnifiedSeqEnabled() && burst_mode_active_ &&
+        is_ofdm && burst_mode_active_ &&
         arq_.getTxInFlightBytes() > 0;
     const size_t burst_frame_cap = prepareUnifiedBurstWindow(repair_turn);
 
@@ -2424,10 +2407,10 @@ void Connection::sendNextFileChunk() {
     // filled to the budget, as ONE group. First RESEND the frames the receiver is still
     // missing (holes), then top up with new chunks. A partial burst's surviving frames
     // were SACKed, so the holes are few — they ride the next group instead of going out
-    // as a lonely 1-frame resend, and the rest of the key-down carries new data. (Unified
-    // OFDM only; the resend buffers into the open burst via transmitFrame.)
+    // as a lonely 1-frame resend, and the rest of the key-down carries new data. (OFDM
+    // only; the resend buffers into the open burst via transmitFrame.)
     size_t retransmitted_frames = 0;
-    const bool repair_holes_on_ack = is_ofdm && kUnifiedSeqEnabled();
+    const bool repair_holes_on_ack = is_ofdm;
     if (repair_holes_on_ack && burst_mode_active_) {
         retransmitted_frames = arq_.retransmitInFlightUnacked(burst_frame_cap);
         if (deferred_arq_failure_abort_) {
@@ -2524,7 +2507,6 @@ bool Connection::isToneBurstAckCandidatePlausible(
     if (payload.type != ultra::waveform::tone_burst_ack::AckType::Ack) {
         return false;
     }
-    if (!kInteractiveToneAckEnabled()) return false;
     return arq_.isToneBurstAckPlausible(
         payload.group_seq, payload.frame_mask, payload.move_epoch);
 }
@@ -2571,7 +2553,7 @@ void Connection::publishToneAckAirtimeCap() {
     }
     // The deadline the sender commits for such a round: the unified-burst physical timeout on wide
     // OFDM (what finalizeUnifiedBurstWindow arms), the ARQ's per-count table elsewhere.
-    const uint64_t rto = (negotiated_mode_ == WaveformMode::OFDM_CHIRP && kUnifiedSeqEnabled())
+    const uint64_t rto = (negotiated_mode_ == WaveformMode::OFDM_CHIRP)
                              ? unifiedBurstAckTimeoutMs(frames)
                              : arq_.ackTimeoutForFrameCount(frames);
     const uint64_t margin = 700u + std::max<uint32_t>(700u, frame_ms / 2u);  // as the timeout budgets
@@ -2687,7 +2669,7 @@ bool Connection::onToneBurstAck(
     // the next window into N tiny bursts (the "3+1+1+1" / shorter-burst chains observed).
     // Bracket the ack with the SAME arq_callback_defer_refill_ guard processArqFrame uses
     // so all N completions defer to ONE runDeferredArqRefill() → ONE budget-sized burst.
-    if (kInteractiveToneAckEnabled() && arq_.getTxInFlightBytes() > 0) {
+    if (arq_.getTxInFlightBytes() > 0) {
         const bool outermost = !arq_callback_defer_refill_;
         if (outermost) arq_callback_defer_refill_ = true;
         // §RETX-PACING §1.1: re-arm the progress sentinel FIRST so the reading below is
@@ -3503,10 +3485,8 @@ bool Connection::startupProbeHasSufficientPayload() const {
     // and burstAirtimeBudgetFrames().
     size_t target_window = connection_policy::ofdmWindowSizeForChannel(
         Modulation::QPSK, CodeRate::R2_3, fading_index_, rateSelectionSnrDb());
-    if (kInteractiveToneAckEnabled()) {
-        target_window = std::min<size_t>(
-            target_window, connection_policy::kToneBurstAckWindowCapFrames);
-    }
+    target_window = std::min<size_t>(
+        target_window, connection_policy::kToneBurstAckWindowCapFrames);
     const uint32_t target_ceiling_ms = connection_policy::burstAirtimeCeilingMs(
         Modulation::QPSK, CodeRate::R2_3, burst_clean_group_streak_);
     const uint32_t target_reanchor_ms =
@@ -3557,10 +3537,8 @@ bool Connection::authorityClimbHasSufficientPayload(
 
     size_t target_window = connection_policy::ofdmWindowSizeForChannel(
         target_mod, target_rate, fading_index_, rateSelectionSnrDb());
-    if (kInteractiveToneAckEnabled()) {
-        target_window = std::min<size_t>(
-            target_window, connection_policy::kToneBurstAckWindowCapFrames);
-    }
+    target_window = std::min<size_t>(
+        target_window, connection_policy::kToneBurstAckWindowCapFrames);
     const uint32_t target_ceiling_ms = connection_policy::burstAirtimeCeilingMs(
         target_mod, target_rate, post_ack_clean_streak);
     const uint32_t target_reanchor_ms =
@@ -3842,7 +3820,7 @@ void Connection::maybeEscapeStuckFrame() {
 bool Connection::retxPacingScopeActive() const {
     return state_ == ConnectionState::CONNECTED &&
            negotiated_mode_ == WaveformMode::OFDM_CHIRP &&
-           use_burst_transport_ && kUnifiedSeqEnabled() &&
+           use_burst_transport_ &&
            file_transfer_.getState() == FileTransferState::SENDING &&
            arq_.getTxInFlightBytes() > 0;
 }
@@ -4218,181 +4196,177 @@ void Connection::onBurstGroupReceived(uint16_t group_seq, const std::vector<Byte
     if (disconnect_teardown_active_ || !use_burst_transport_) {
         return;
     }
-    // TRANSPORT MERGE (increment 1): one seq space END-TO-END. The sender formed these
-    // frames through arq_ (unified TX), so feed each decoded REAL frame back through the
-    // ARQ window (processArqFrame) instead of the burst-group delivery + group_seq ack.
-    // arq_ dedups/reorders by the frames' own seqs, delivers in order, and emits the
-    // tone-burst ack itself — which the sender's arq_ consumes (seqs match), driving
-    // selective repeat over the unified space. Skips the burst controller entirely.
-    if (kUnifiedSeqEnabled()) {
-        (void)all_ok; (void)frame_mask; (void)interleaved; (void)group_seq;
-        // §14.43 closed-loop rate feedback + RECEIVER GUI "Adapt:" bar. THIS callback is where the
-        // graded per-group decode headroom [0,1] is MEASURED (streaming_burst_interleave:
-        // 1 - worst_CW_LDPC_iters/80). Record it so (a) BRAVO's Adapt bar shows it — the sender's
-        // bar is fed via applyAdaptiveRateFeedback(), which the RECEIVER never runs — and (b) the
-        // next tone-burst ack carries it back to ALPHA in rate_hint (the loop the unification cut).
-        if (quality >= 0.0f) {
-            last_group_quality_ = quality;
-        }
-        // The size of the group this end last framed: the backstop's estimate of a group whose
-        // descriptor is lost (noteAnchoredBurstNoGroup).
-        if (geometry_proven && group_size > 0) {
-            last_rx_group_frames_ = group_size;
-        }
-        // The burst this group's tone ACK answers, proven or not: the sender sized its resend
-        // deadline from the frames it put on the air, so the ACK-length cap must too. A one-frame
-        // resend whose geometry was unproven kept the cap at the previous 8-frame burst and a 6.8 s
-        // final ACK ran past the sender's 8.2 s resend (TNC bulk_then_short, AWGN 3 dB seed 409).
-        if (group_size > 0) {
-            tone_ack_burst_frames_ = group_size;
-            tone_ack_group_sized_ = true;
-        }
-        // Waveform follow: the first OFDM group after an up-crossing settles it, before this
-        // group's ACK is stamped (a group that delivered nothing calls the crossing off in it).
-        noteRxOfdmBurstAfterCrossing(all_ok || frame_mask != 0);
-        noteFollowOfdmDelivery(all_ok ? static_cast<int>(group_size)
-                                      : std::popcount(static_cast<uint32_t>(frame_mask)));
-        noteRxOfdmGroupForFollow(all_ok || frame_mask != 0);
-        // RX-RATE-CMD Phase 2 (ULTRA_RX_RATE_CMD): refresh the receiver's standing rung
-        // command BEFORE the ARQ emits this group's tone-burst ACK (endGroupReceiveAndAck
-        // below) so the verdict rides THIS ACK — the crater is visible to the sender one
-        // whole escape-detection cycle (~2×RTO) earlier than its own zero-progress
-        // evidence. Hard no-op while the knob is OFF.
-        // RX-AUTHORITY: compute the receiver's ABSOLUTE rung verdict for this group BEFORE
-        // its ACK emits — the command rides THIS ACK.
-        // Delivered fraction for the goodput-graded crater predicate: frame_mask
-        // bits are the DELIVERED frames of this group (the full-crater arm below
-        // reads mask==0 as zero delivered), so popcount/group_size is the measured
-        // per-group delivery. Only meaningful with a known group size — pass -1
-        // otherwise so the predicate keeps its legacy binary form.
-        const uint8_t delivered_frames = static_cast<uint8_t>(
-            std::min<unsigned>(std::popcount(frame_mask), group_size));
-        const float delivered_fraction =
-            (group_size > 0)
-                ? static_cast<float>(delivered_frames) / static_cast<float>(group_size)
-                : -1.0f;
-        updateRxAuthorityCommand(all_ok, quality, /*full_crater=*/!all_ok && frame_mask == 0,
-                                 delivered_fraction, delivered_frames, group_size,
-                                 geometry_proven);
-        // ALC RUNAWAY GUARD (2026-07-04, F18): a fully-failed group invalidates any
-        // accumulated LOW-level streak — those readings were fade-trough artifacts,
-        // not drive-starvation evidence (see the SACK-emit advisory gate).
-        if (!all_ok && frame_mask == 0) {
-            rx_level_low_streak_ = 0;
-        }
-        // BURST-AWARE ACK: this callback IS the group boundary the operator pointed to —
-        // "whatever ALPHA sends as a burst, BRAVO must ack, it knows the group ended."
-        // Bracket the group's frames so arq_ suppresses its per-frame ack heuristic
-        // (which can't ack a sub-window burst) and emits EXACTLY ONE tone-burst ack for
-        // the whole burst at the end — cumulative base + hole bitmap, every burst.
-        // Live "incoming burst" status for the GUI — the flashing partial-group
-        // indicator (group #, X decoded / Y group size from frame_mask). Set this BEFORE
-        // processing the frames: if this group completes the file, the file-received
-        // callback (setFileReceivedCallback -> burst_activity_ = {}) fires DURING
-        // processArqFrame and must WIN. Previously this block ran after the loop and
-        // re-activated the indicator post-completion, so it kept flashing "received
-        // group X/Y" after the "File Received" toast (looked like an extra/late group).
-        {
-            unsigned decoded = 0;
-            for (uint16_t m = frame_mask; m; m &= (m - 1)) ++decoded;      // popcount = X
-            // Y = the REAL group size from the descriptor (modem passes burst_group_size).
-            // The old bit-length-of-frame_mask trick UNDERCOUNTS when the group's TRAILING
-            // frame(s) fail (a failed frame is a 0 bit, so it's invisible to bit-length) —
-            // e.g. a 3-frame group with seq 2 faded showed "2/2" instead of "2/3". Fall
-            // back to that heuristic only if group_size wasn't supplied (group_size==0).
-            unsigned group_bits = 0;
-            for (uint16_t m = frame_mask; m; m >>= 1) ++group_bits;        // bit-length
-            unsigned Y = group_size > 0
-                             ? group_size
-                             : (group_bits > decoded ? group_bits : decoded);
-            if (Y < decoded) Y = decoded;
-            burst_activity_.active = true;
-            burst_activity_.group_seq = group_seq;
-            burst_activity_.frames_decoded = static_cast<uint8_t>(decoded);
-            burst_activity_.frames_in_group = static_cast<uint8_t>(Y);
-            ++burst_activity_.groups_seen;
-        }
-        // Keep physical-egress provenance true for the *whole* logical processing
-        // transaction, not just endGroupReceiveAndAck(): a FINAL DATA frame may
-        // synchronously emit its completion SACK from inside processArqFrame().
-        // However, a configured/stale fallback N is accounting only.  It does not
-        // prove that the peer's physical turn ended, and must not bypass the
-        // frontend's recent-RX/CCA gates.  This is defense-in-depth behind the
-        // decoder's unproven-marker suppression: if another untrusted outcome ever
-        // reaches here, its ACK remains asynchronous and cannot key mid-burst.
-        tone_ack_group_complete_context_ = geometry_proven;
-        // Software-ALC needs a different, narrower provenance contract than the
-        // cumulative SACK: did THIS decoder callback contain any CRC-valid DATA for
-        // us? Compute it before processArqFrame(), which can synchronously emit the
-        // FINAL ACK. Addressed-away ULPAD frames do not qualify.
-        tone_ack_alc_group_context_ = rx_level_verdict_pending_for_group_;
-        rx_level_verdict_pending_for_group_ = false;
-        tone_ack_group_has_decoded_data_context_ = std::any_of(
-            frames.begin(), frames.end(), [this](const Bytes& frame) {
-                const auto hdr = v2::parseHeader(frame);
-                return hdr.valid && !hdr.is_control &&
-                       v2::isAddressedToCallsign(hdr, local_call_);
-            });
-        arq_.beginGroupReceive();
-        for (const auto& frame : frames) {
-            auto hdr = v2::parseHeader(frame);
-            // F144 forensics: a clean 5/5 group acked one frame short with ZERO drop
-            // evidence — every gate between here and the ARQ window was silent. Name
-            // each frame on its way in (bounded: <= group_size lines per group).
-            LOG_MODEM(INFO, "Connection: burst->arq %s seq=%u hdr_valid=%d len=%zu",
-                      hdr.valid ? v2::frameTypeToString(hdr.type) : "?", hdr.valid ? hdr.seq : 0,
-                      hdr.valid ? 1 : 0, frame.size());
-            if (hdr.valid && !v2::isAddressedToCallsign(hdr, local_call_)) {
-                LOG_MODEM(WARN, "Connection: burst frame seq=%u SKIPPED by pad/callsign filter (dst_hash=%06X)",
-                          hdr.seq, hdr.dst_hash);
-                continue;  // burst pad — addressed to the pad callsign
-            }
-            if (isAuthoritativeResponderHandshakeFrame(hdr)) {
-                maybeConfirmResponderHandshake(
-                    "first CRC-valid burst frame from established initiator");
-            }
-            processArqFrame(frame);  // a file-completing frame clears burst_activity_ (wins)
-        }
-        // The ARQ emit callback is synchronous.  The provenance bracket began
-        // before frame processing so both FINAL-immediate and boundary SACKs are
-        // identified as causally safe.
-        arq_.endGroupReceiveAndAck();
-        tone_ack_group_complete_context_ = false;
-        tone_ack_alc_group_context_ = false;
-        tone_ack_group_has_decoded_data_context_ = false;
-        // WAITING-REBASE voice (BUG-UNANCHORED-SILENCE-ESCAPE, design §5.3, gated on
-        // ULTRA_RX_RATE_CMD): checked AFTER the frames processed — if THIS group carried
-        // the era base, the interregnum just ended and no voice is needed. While it
-        // holds, the ARQ suppressed the group ack above (total ack silence by design),
-        // so this is the receiver's ONLY utterance: a tone burst with rung_cmd=3 whose
-        // mask/type the sender never parses as an ack (consumed whole in
-        // onToneBurstAck). It tells the sender "alive + forward link works + resend
-        // the era base" — the anti-manufactured-collapse signal, on the 4-FSK plane
-        // that out-survives every OFDM waveform in the trough.
-        if (arq_.rxWaitingRebase() &&
-            kInteractiveToneAckEnabled() && on_transmit_tone_burst_ack_) {
-            ultra::waveform::tone_burst_ack::ToneBurstAckPayload voice;
-            // This is an event identity, not the descriptor's transport group_seq.
-            // Unified BURST_HEADER currently carries group_seq=0 for every physical
-            // group, which made the sender dedup every voice after the first one.
-            // Allocate once at the distinct group-outcome boundary; the front end's
-            // cached RF repeat reuses this already-stamped payload unchanged.
-            voice.group_seq = rebase_voice_event_seq_;
-            rebase_voice_event_seq_ = static_cast<uint8_t>(
-                (rebase_voice_event_seq_ + 1u) & 0x3Fu);
-            voice.frame_mask = 0;  // meaningless — consumed whole, never as a SACK
-            voice.type = ultra::waveform::tone_burst_ack::AckType::Nack;
-            voice.rung_cmd = ultra::waveform::tone_burst_ack::kRungCmdReserved;  // 3
-            LOG_MODEM(WARN,
-                      "Connection: WAITING-REBASE — voicing unanchored state to the "
-                      "sender (event_seq=%u, descriptor_group_seq=%u)",
-                      static_cast<unsigned>(voice.group_seq),
-                      static_cast<unsigned>(group_seq));
-            publishToneAckAirtimeCap();
-            on_transmit_tone_burst_ack_(voice, /*inbound_group_complete=*/true);
-        }
-        return;
+    // One seq space end to end: the sender formed these frames through arq_, so each
+    // decoded frame goes back through the ARQ window (processArqFrame). arq_
+    // dedups/reorders by the frames' own seqs, delivers in order, and emits the
+    // tone-burst ack itself, which the sender's arq_ consumes (seqs match).
+    (void)all_ok; (void)frame_mask; (void)interleaved; (void)group_seq;
+    // §14.43 closed-loop rate feedback + RECEIVER GUI "Adapt:" bar. THIS callback is where the
+    // graded per-group decode headroom [0,1] is MEASURED (streaming_burst_interleave:
+    // 1 - worst_CW_LDPC_iters/80). Record it so (a) BRAVO's Adapt bar shows it — the sender's
+    // bar is fed via applyAdaptiveRateFeedback(), which the RECEIVER never runs — and (b) the
+    // next tone-burst ack carries it back to ALPHA in rate_hint (the loop the unification cut).
+    if (quality >= 0.0f) {
+        last_group_quality_ = quality;
     }
+    // The size of the group this end last framed: the backstop's estimate of a group whose
+    // descriptor is lost (noteAnchoredBurstNoGroup).
+    if (geometry_proven && group_size > 0) {
+        last_rx_group_frames_ = group_size;
+    }
+    // The burst this group's tone ACK answers, proven or not: the sender sized its resend
+    // deadline from the frames it put on the air, so the ACK-length cap must too. A one-frame
+    // resend whose geometry was unproven kept the cap at the previous 8-frame burst and a 6.8 s
+    // final ACK ran past the sender's 8.2 s resend (TNC bulk_then_short, AWGN 3 dB seed 409).
+    if (group_size > 0) {
+        tone_ack_burst_frames_ = group_size;
+        tone_ack_group_sized_ = true;
+    }
+    // Waveform follow: the first OFDM group after an up-crossing settles it, before this
+    // group's ACK is stamped (a group that delivered nothing calls the crossing off in it).
+    noteRxOfdmBurstAfterCrossing(all_ok || frame_mask != 0);
+    noteFollowOfdmDelivery(all_ok ? static_cast<int>(group_size)
+                                  : std::popcount(static_cast<uint32_t>(frame_mask)));
+    noteRxOfdmGroupForFollow(all_ok || frame_mask != 0);
+    // RX-RATE-CMD Phase 2 (ULTRA_RX_RATE_CMD): refresh the receiver's standing rung
+    // command BEFORE the ARQ emits this group's tone-burst ACK (endGroupReceiveAndAck
+    // below) so the verdict rides THIS ACK — the crater is visible to the sender one
+    // whole escape-detection cycle (~2×RTO) earlier than its own zero-progress
+    // evidence. Hard no-op while the knob is OFF.
+    // RX-AUTHORITY: compute the receiver's ABSOLUTE rung verdict for this group BEFORE
+    // its ACK emits — the command rides THIS ACK.
+    // Delivered fraction for the goodput-graded crater predicate: frame_mask
+    // bits are the DELIVERED frames of this group (the full-crater arm below
+    // reads mask==0 as zero delivered), so popcount/group_size is the measured
+    // per-group delivery. Only meaningful with a known group size — pass -1
+    // otherwise so the predicate keeps its legacy binary form.
+    const uint8_t delivered_frames = static_cast<uint8_t>(
+        std::min<unsigned>(std::popcount(frame_mask), group_size));
+    const float delivered_fraction =
+        (group_size > 0)
+            ? static_cast<float>(delivered_frames) / static_cast<float>(group_size)
+            : -1.0f;
+    updateRxAuthorityCommand(all_ok, quality, /*full_crater=*/!all_ok && frame_mask == 0,
+                             delivered_fraction, delivered_frames, group_size,
+                             geometry_proven);
+    // ALC RUNAWAY GUARD (2026-07-04, F18): a fully-failed group invalidates any
+    // accumulated LOW-level streak — those readings were fade-trough artifacts,
+    // not drive-starvation evidence (see the SACK-emit advisory gate).
+    if (!all_ok && frame_mask == 0) {
+        rx_level_low_streak_ = 0;
+    }
+    // BURST-AWARE ACK: this callback IS the group boundary the operator pointed to —
+    // "whatever ALPHA sends as a burst, BRAVO must ack, it knows the group ended."
+    // Bracket the group's frames so arq_ suppresses its per-frame ack heuristic
+    // (which can't ack a sub-window burst) and emits EXACTLY ONE tone-burst ack for
+    // the whole burst at the end — cumulative base + hole bitmap, every burst.
+    // Live "incoming burst" status for the GUI — the flashing partial-group
+    // indicator (group #, X decoded / Y group size from frame_mask). Set this BEFORE
+    // processing the frames: if this group completes the file, the file-received
+    // callback (setFileReceivedCallback -> burst_activity_ = {}) fires DURING
+    // processArqFrame and must WIN. Previously this block ran after the loop and
+    // re-activated the indicator post-completion, so it kept flashing "received
+    // group X/Y" after the "File Received" toast (looked like an extra/late group).
+    {
+        unsigned decoded = 0;
+        for (uint16_t m = frame_mask; m; m &= (m - 1)) ++decoded;      // popcount = X
+        // Y = the REAL group size from the descriptor (modem passes burst_group_size).
+        // The old bit-length-of-frame_mask trick UNDERCOUNTS when the group's TRAILING
+        // frame(s) fail (a failed frame is a 0 bit, so it's invisible to bit-length) —
+        // e.g. a 3-frame group with seq 2 faded showed "2/2" instead of "2/3". Fall
+        // back to that heuristic only if group_size wasn't supplied (group_size==0).
+        unsigned group_bits = 0;
+        for (uint16_t m = frame_mask; m; m >>= 1) ++group_bits;        // bit-length
+        unsigned Y = group_size > 0
+                         ? group_size
+                         : (group_bits > decoded ? group_bits : decoded);
+        if (Y < decoded) Y = decoded;
+        burst_activity_.active = true;
+        burst_activity_.group_seq = group_seq;
+        burst_activity_.frames_decoded = static_cast<uint8_t>(decoded);
+        burst_activity_.frames_in_group = static_cast<uint8_t>(Y);
+        ++burst_activity_.groups_seen;
+    }
+    // Keep physical-egress provenance true for the *whole* logical processing
+    // transaction, not just endGroupReceiveAndAck(): a FINAL DATA frame may
+    // synchronously emit its completion SACK from inside processArqFrame().
+    // However, a configured/stale fallback N is accounting only.  It does not
+    // prove that the peer's physical turn ended, and must not bypass the
+    // frontend's recent-RX/CCA gates.  This is defense-in-depth behind the
+    // decoder's unproven-marker suppression: if another untrusted outcome ever
+    // reaches here, its ACK remains asynchronous and cannot key mid-burst.
+    tone_ack_group_complete_context_ = geometry_proven;
+    // Software-ALC needs a different, narrower provenance contract than the
+    // cumulative SACK: did THIS decoder callback contain any CRC-valid DATA for
+    // us? Compute it before processArqFrame(), which can synchronously emit the
+    // FINAL ACK. Addressed-away ULPAD frames do not qualify.
+    tone_ack_alc_group_context_ = rx_level_verdict_pending_for_group_;
+    rx_level_verdict_pending_for_group_ = false;
+    tone_ack_group_has_decoded_data_context_ = std::any_of(
+        frames.begin(), frames.end(), [this](const Bytes& frame) {
+            const auto hdr = v2::parseHeader(frame);
+            return hdr.valid && !hdr.is_control &&
+                   v2::isAddressedToCallsign(hdr, local_call_);
+        });
+    arq_.beginGroupReceive();
+    for (const auto& frame : frames) {
+        auto hdr = v2::parseHeader(frame);
+        // F144 forensics: a clean 5/5 group acked one frame short with ZERO drop
+        // evidence — every gate between here and the ARQ window was silent. Name
+        // each frame on its way in (bounded: <= group_size lines per group).
+        LOG_MODEM(INFO, "Connection: burst->arq %s seq=%u hdr_valid=%d len=%zu",
+                  hdr.valid ? v2::frameTypeToString(hdr.type) : "?", hdr.valid ? hdr.seq : 0,
+                  hdr.valid ? 1 : 0, frame.size());
+        if (hdr.valid && !v2::isAddressedToCallsign(hdr, local_call_)) {
+            LOG_MODEM(WARN, "Connection: burst frame seq=%u SKIPPED by pad/callsign filter (dst_hash=%06X)",
+                      hdr.seq, hdr.dst_hash);
+            continue;  // burst pad — addressed to the pad callsign
+        }
+        if (isAuthoritativeResponderHandshakeFrame(hdr)) {
+            maybeConfirmResponderHandshake(
+                "first CRC-valid burst frame from established initiator");
+        }
+        processArqFrame(frame);  // a file-completing frame clears burst_activity_ (wins)
+    }
+    // The ARQ emit callback is synchronous.  The provenance bracket began
+    // before frame processing so both FINAL-immediate and boundary SACKs are
+    // identified as causally safe.
+    arq_.endGroupReceiveAndAck();
+    tone_ack_group_complete_context_ = false;
+    tone_ack_alc_group_context_ = false;
+    tone_ack_group_has_decoded_data_context_ = false;
+    // WAITING-REBASE voice (BUG-UNANCHORED-SILENCE-ESCAPE, design §5.3, gated on
+    // ULTRA_RX_RATE_CMD): checked AFTER the frames processed — if THIS group carried
+    // the era base, the interregnum just ended and no voice is needed. While it
+    // holds, the ARQ suppressed the group ack above (total ack silence by design),
+    // so this is the receiver's ONLY utterance: a tone burst with rung_cmd=3 whose
+    // mask/type the sender never parses as an ack (consumed whole in
+    // onToneBurstAck). It tells the sender "alive + forward link works + resend
+    // the era base" — the anti-manufactured-collapse signal, on the 4-FSK plane
+    // that out-survives every OFDM waveform in the trough.
+    if (arq_.rxWaitingRebase() &&
+        on_transmit_tone_burst_ack_) {
+        ultra::waveform::tone_burst_ack::ToneBurstAckPayload voice;
+        // This is an event identity, not the descriptor's transport group_seq.
+        // Unified BURST_HEADER currently carries group_seq=0 for every physical
+        // group, which made the sender dedup every voice after the first one.
+        // Allocate once at the distinct group-outcome boundary; the front end's
+        // cached RF repeat reuses this already-stamped payload unchanged.
+        voice.group_seq = rebase_voice_event_seq_;
+        rebase_voice_event_seq_ = static_cast<uint8_t>(
+            (rebase_voice_event_seq_ + 1u) & 0x3Fu);
+        voice.frame_mask = 0;  // meaningless — consumed whole, never as a SACK
+        voice.type = ultra::waveform::tone_burst_ack::AckType::Nack;
+        voice.rung_cmd = ultra::waveform::tone_burst_ack::kRungCmdReserved;  // 3
+        LOG_MODEM(WARN,
+                  "Connection: WAITING-REBASE — voicing unanchored state to the "
+                  "sender (event_seq=%u, descriptor_group_seq=%u)",
+                  static_cast<unsigned>(voice.group_seq),
+                  static_cast<unsigned>(group_seq));
+        publishToneAckAirtimeCap();
+        on_transmit_tone_burst_ack_(voice, /*inbound_group_complete=*/true);
+    }
+    return;
 }
 
 size_t Connection::sendNextFragment() {
@@ -4435,10 +4409,10 @@ size_t Connection::sendNextFragment() {
 
     // UNIFIED PATH: bound a message burst to the SAME airtime budget as a file burst
     // (one budget-sized group per key-down, ack timeout sized to it) — so a large
-    // message and a file transfer key down identically. SIZE_MAX (no cap) off the
-    // unified OFDM path, preserving legacy fill-the-window message behavior.
+    // message and a file transfer key down identically. SIZE_MAX (no cap) off wideband
+    // OFDM, where a message fills the whole window.
     const bool repair_turn =
-        is_ofdm && kUnifiedSeqEnabled() && burst_mode_active_ &&
+        is_ofdm && burst_mode_active_ &&
         arq_.getTxInFlightBytes() > 0;
     const size_t burst_frame_cap = prepareUnifiedBurstWindow(repair_turn);
     size_t submitted_this_call = 0;
@@ -4448,7 +4422,7 @@ size_t Connection::sendNextFragment() {
     // turn and identifies any holes. Put those repairs at the front of this turn, then
     // use the remaining airtime budget for new fragments. This also handles the tail
     // case where next_fragment_idx_ already reached the end and only one hole remains.
-    if (is_ofdm && kUnifiedSeqEnabled() && burst_mode_active_) {
+    if (is_ofdm && burst_mode_active_) {
         retransmitted_frames =
             arq_.retransmitInFlightUnacked(burst_frame_cap);
         submitted_this_call = retransmitted_frames;
@@ -4754,8 +4728,7 @@ void Connection::onFrameReceived(const Bytes& frame_data,
 
 void Connection::noteAnchoredBurstNoGroup(bool payload_seen) {
     if (disconnect_teardown_active_ ||
-        state_ != ConnectionState::CONNECTED || !use_burst_transport_ ||
-        !kUnifiedSeqEnabled()) {
+        state_ != ConnectionState::CONNECTED || !use_burst_transport_) {
         return;
     }
     // The peer originates DATA only while it holds the DATA turn (one ISS at a time). While this
@@ -6298,14 +6271,12 @@ void Connection::configureArqForCurrentDataMode() {
             connection_policy::isNearAwgnOFDM(fading_index_, window_snr_db);
         arq_.setWindowSize(connection_policy::ofdmWindowSizeForChannel(
             data_modulation_, data_code_rate_, fading_index_, window_snr_db));
-        // TRANSPORT MERGE (step 1): the tone-burst ack carries a 16-bit frame_mask (widened
-        // 6->8 2026-06-17, 8->16 2026-07-02), so cap the in-flight window to 16. An N-frame
+        // The tone-burst ack carries a 16-bit frame_mask, so cap the in-flight window to 16. An N-frame
         // message then streams as ≤16-frame windows, each fully covered by one tone-burst
         // snapshot — no mask truncation, no spurious resend of frames past the mask. (MC-DPSK
         // 1-5 and OFDM_NARROW 3 are already within it.) The timing math below then sizes
         // timeouts for the capped window.
-        if (kInteractiveToneAckEnabled() &&
-            arq_.getWindowSize() > connection_policy::kToneBurstAckWindowCapFrames) {
+        if (arq_.getWindowSize() > connection_policy::kToneBurstAckWindowCapFrames) {
             LOG_MODEM(INFO, "Connection: capped ARQ window %zu -> %zu (tone-burst 16-bit mask)",
                       arq_.getWindowSize(),
                       connection_policy::kToneBurstAckWindowCapFrames);
@@ -6331,13 +6302,11 @@ void Connection::configureArqForCurrentDataMode() {
         const uint32_t burst_airtime_ms = connection_policy::wideOFDMBurstAirtimeMs(
             data_modulation_, data_code_rate_, arq_.getWindowSize(),
             physical_data_cw, continuation_reanchor_ms, physical_data_z);
-        // ACK diversity (repeat the ack N times) protects a single fade-lost ack on a
-        // SACK-frame path. The tone-burst group-ack is different: it fires ONE prompt ack
-        // per received burst, and a lost ack is already backstopped by the sender's ARQ
-        // retransmit (which re-sends the group → the receiver re-acks). Repeating it just
-        // keys the receiver down for ~5 s of redundant acks (deaf to the sender that whole
-        // time) — the "4-5 ack chain" the operator saw. So: ONE ack on the tone-burst path.
-        const int kWideOFDMAckRepeatCount = kInteractiveToneAckEnabled() ? 1 : 3;
+        // The tone-burst group-ack fires ONE prompt ack per received burst; a lost ack is
+        // backstopped by the sender's ARQ retransmit (which re-sends the group, and the
+        // receiver re-acks). Repeating it would key the receiver down for seconds of
+        // redundant acks, deaf to the sender the whole time.
+        const int kWideOFDMAckRepeatCount = 1;
         const uint32_t physical_sack_hold_ms = burst_airtime_ms +
             connection_policy::kCarrierSenseSackCoalesceMs;
         const uint64_t sliding_sack_delay_ms =
@@ -6629,9 +6598,8 @@ uint32_t Connection::unifiedBurstAckTimeoutMs(size_t burst_frames) const {
 }
 
 size_t Connection::prepareUnifiedBurstWindow(bool repair_turn) {
-    if (!(negotiated_mode_ == WaveformMode::OFDM_CHIRP &&
-          kUnifiedSeqEnabled())) {
-        return std::numeric_limits<size_t>::max();  // legacy: fill the whole window
+    if (negotiated_mode_ != WaveformMode::OFDM_CHIRP) {
+        return std::numeric_limits<size_t>::max();  // other waveforms: fill the whole window
     }
     // Logical submission keeps the conservative mode-wide slot timeout. The physical
     // egress commits an exact deadline only to frames that really go on air.
@@ -6643,9 +6611,7 @@ uint32_t Connection::finalizeUnifiedBurstWindow(
     const std::vector<Bytes>& transmitted_frames,
     uint32_t queue_delay_ms,
     bool force_full_group_start) {
-    if (!(negotiated_mode_ == WaveformMode::OFDM_CHIRP &&
-          kUnifiedSeqEnabled()) ||
-        transmitted_frames.empty()) {
+    if (negotiated_mode_ != WaveformMode::OFDM_CHIRP || transmitted_frames.empty()) {
         return 0;
     }
 
@@ -6670,7 +6636,7 @@ uint32_t Connection::finalizeUnifiedBurstWindow(
 }
 
 void Connection::armToneBurstAckListenWindow(uint32_t explicit_timeout_ms) {
-    if (!(kInteractiveToneAckEnabled() && on_arm_tone_burst_ack_monitor_)) {
+    if (!(on_arm_tone_burst_ack_monitor_)) {
         return;
     }
     // Listen for the ack as long as we'd wait before resending — the ARQ ack timeout is
@@ -8875,7 +8841,7 @@ void Connection::flushStagedArqTimeoutBatch() {
 
     std::vector<Bytes> intents;
     intents.swap(staged_timeout_batch_);
-    if (negotiated_mode_ == WaveformMode::OFDM_CHIRP && kUnifiedSeqEnabled()) {
+    if (negotiated_mode_ == WaveformMode::OFDM_CHIRP) {
         const size_t repair_cap =
             burstAirtimeBudgetFrames(arq_.getWindowSize(),
                                      /*force_full_group_start=*/true);
