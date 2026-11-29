@@ -487,7 +487,7 @@ Sourced from `MODEM_INFRASTRUCTURE_MAP.md §7` (file:line authoritative there):
 - **R4. Reserved enum stubs** — `CodecType::{LDPC_5G,CONVOLUTIONAL,TURBO,POLAR}`;
   waveform `OTFS_EQ/OTFS_RAW/MFSK`; FrameType `DATA_START/CONT/END` (or finish the
   file-segment impl). Unreachable in production. Mind wire-compat (reserved values).
-- **R5. Dead constellation mappers** — QAM32/64/256 in `modulator.cpp:85` (`mapBits`):
+- **R5 — OBSOLETE 2026-11-29: 32QAM and 64QAM are live rungs now; keep the mappers.** Dead constellation mappers — QAM32/64/256 in `modulator.cpp:85` (`mapBits`):
   no auto rung reaches them. Confirm no forced-mod test path first.
 - **R6. `carrier_ldpc_interleaver`** — default-off diversity layer, auto-on only on masked
   carriers; likely removable. Confirm the masked-carrier path is truly unused first.
@@ -495,7 +495,7 @@ Sourced from `MODEM_INFRASTRUCTURE_MAP.md §7` (file:line authoritative there):
   `demodulator_impl.hpp`) — no callers (2026-11-10). It recognizes a frame only by the RAW magic
   `55 4C`, so it would also miss whitened OFDM control frames (INV-FRAME-WHITEN-001) if revived.
   **KEEP** the LDPC hunt's sibling `robustDecodeSingleCW` (`streaming_ofdm_decode.cpp`, live).
-- **R9. `src/gui/adaptive_mode.cpp` legacy SNR-threshold controller** — the old
+- **R9 — DONE 2026-11-29.** (deleted: its only use was `reset()`) `src/gui/adaptive_mode.cpp` legacy SNR-threshold controller — the old
   `>48 dB → QAM64 R5/6` ladder (`:28-40`). NOT the production auto path (`recommendDataMode` /
   `selectCoherentOFDM` is), and it is the last live picker of `CodeRate::R5_6` after R5/6 was
   retired from the real ladder (2026-06-17). KEEP-check: confirm no GUI control still calls it

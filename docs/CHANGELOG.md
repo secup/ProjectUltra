@@ -10,6 +10,30 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-11-29 — Cleanup: 96 dead experiment switches frozen, ~8,500 lines removed (branch `cleanup-night`)
+
+- **What was wrong:** a year of A/B experiments left 174 `ULTRA_*` environment switches in src/.
+  Most had a decided default but kept the losing arm, its state and its tests: code paths no
+  production run takes and nobody tests in combination. Many comments described the wrong default
+  (ARQ_MOVE_EPOCH, CONNECT_SNR_POOL, WIRE_SNR_FRESH, RETX_TROUGH_PACING, PRESERVE_ANCHOR_WAIT,
+  DESC_ARMED_ACCUM, LLR_REJECT_SHAPE, QAM16_CW16 and both ladder knobs read "default OFF" but ran
+  ON; CRATER_REANCHOR_HOLD read ON but ran OFF; COHERENT_PAPR_DB said 9 dB but was 0;
+  CONNECT_SNR_FADE_BASIS said 2.0 but was 5.0).
+- **What changed:** 96 switches are frozen at what the code did with the variable unset and the
+  other arm deleted (174 -> 78; full list in MODEM_INFRASTRUCTURE_MAP.md §6). Larger removals:
+  provisional-key HARQ (`HARQ_PROVISIONAL`), the delay-domain pilot interpolator, LTS DFT denoise
+  and CFO averaging (`tools/lts_estimate_mse.cpp` with them), ACE PAPR, the short-anchor
+  descriptor, partial-SACK descriptor repair, the long-LDPC 8PSK/QPSK R3/4 frames, MC-DPSK ACK
+  repair and measured RTO, SACK salvage, keepalive ACKs, commanded geometry, the silent ACK
+  repeat. Also deleted: the unused `AdaptiveModeController` (REMOVAL_BACKLOG R9). Test suites that
+  pinned knobs to their off arm (test_connection_adaptive, test_connection_policy) now run the
+  production arm.
+- **Kept:** operator/test forces, the `ULTRA_FAST` stack and the knobs waiting on a hardware A/B
+  (R14-R19), `ULTRA_PEAK_CONTROL`, `ULTRA_SIM_PAPR_PENALTY`, `ULTRA_MAX_BURST_AIRTIME_MS`, all
+  diagnostic/oracle knobs.
+- **Verification:** ctest 131/131 (tests deleted with the arms they covered). GUI gate main vs
+  branch: see the entry's A/B line below.
+
 ## 2026-11-28 — README: one current performance table
 
 - The README carried a per-release performance history (v0.5.2.1 through v0.6.4.2, on two
