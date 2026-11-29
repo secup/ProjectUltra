@@ -175,13 +175,9 @@ public:
     size_t dataAidedRetainedSymbolCount() const;
     size_t dataAidedRetainedCarrierCount() const;
 
-    // 2026-05-28: runtime-settable LDPC codeword bit count used as the
-    // "we have a codeword's worth of soft bits" gate inside processPresynced
-    // and getSoftBits. Default 648 (Z=27 legacy); set to 1944 when the
-    // active burst announces Z=81 (n=1944) so the demod waits for the full
-    // long-LDPC codeword before returning. Without this, processPresynced
-    // returns after 648 bits of a 1944-bit codeword and the BurstInterleaver
-    // throws "soft bits size mismatch" downstream.
+    // Runtime-settable LDPC codeword bit count used as the "we have a codeword's
+    // worth of soft bits" gate inside processPresynced and getSoftBits
+    // (default 648, one Z=27 codeword).
     void setActiveLDPCBlockSize(size_t bits);
     size_t getActiveLDPCBlockSize() const;
 

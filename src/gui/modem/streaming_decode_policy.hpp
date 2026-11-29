@@ -90,9 +90,8 @@ inline bool hasSubFixedFrameSoftBits(size_t soft_bits,
     return soft_bits >= ldpc_block_bits && soft_bits < fixed_frame_bits;
 }
 
-// 2026-05-29 channel-adaptive interleaver: burst_regime_active means "in a burst
-// file-transfer" (interleave-INDEPENDENT — use_burst_interleave_ || burst_transport_rx_),
-// NOT "byte interleave enabled". burst_latched means "the negated-LTS group-start
+// burst_regime_active means "in a burst file-transfer" (burst_transport_rx_).
+// burst_latched means "the negated-LTS group-start
 // marker was detected". A group-start data frame is sized as a FULL data frame (not a
 // control peek) whenever a marker is latched in the burst regime — this holds whether
 // or not the group's bytes are interleaved, because the encoder emits the marker for

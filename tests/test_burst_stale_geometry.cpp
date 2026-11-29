@@ -227,8 +227,7 @@ BurstResult runTruncationTrial() {
     enc.setOFDMConfig(ofdmGeometry(Modulation::QPSK, CodeRate::R3_4));
     enc.setDataMode(Modulation::QPSK, CodeRate::R3_4);
     enc.setFixedFrameCodewords(kCw);
-    enc.setBurstInterleave(false);
-    enc.setBurstInterleaveGroupSize(kGroup);
+    enc.setBurstGroupSize(kGroup);
     enc.setBurstDescriptorEnabled(false);
 
     const auto frames = makeGroupFrames(kGroup, CodeRate::R3_4, kCw);
@@ -241,8 +240,7 @@ BurstResult runTruncationTrial() {
                              ofdmGeometry(Modulation::QPSK, CodeRate::R3_4),
                              Modulation::QPSK, CodeRate::R3_4);
     dec.setFixedFrameCodewords(4);   // STALE latch: readiness gates on the short count
-    dec.setBurstInterleave(false);
-    dec.setBurstInterleaveGroupSize(kGroup);
+    dec.setBurstGroupSize(kGroup);
     dec.applyPendingConfigForTesting();
     // NOTE: deliberately NOT expectFullOFDMAnchorOnce(). That arms the 2.5 s
     // CHIRP_MAX_SEARCH window, so sync is only declared once ~2.5 s of audio sits
@@ -314,8 +312,7 @@ BurstResult runMissedDescriptorTrial(const MissedDescriptorSpec& spec) {
     enc.setOFDMConfig(ofdmGeometry(spec.wire_mod, spec.wire_rate));
     enc.setDataMode(spec.wire_mod, spec.wire_rate);
     enc.setFixedFrameCodewords(spec.wire_cw);
-    enc.setBurstInterleave(false);
-    enc.setBurstInterleaveGroupSize(kGroup);
+    enc.setBurstGroupSize(kGroup);
     enc.setBurstDescriptorEnabled(false);   // <- THE MISSED DESCRIPTOR
 
     const auto frames = makeGroupFrames(kGroup, spec.wire_rate, spec.wire_cw);
@@ -328,8 +325,7 @@ BurstResult runMissedDescriptorTrial(const MissedDescriptorSpec& spec) {
                              ofdmGeometry(spec.latch_mod, spec.latch_rate),
                              spec.latch_mod, spec.latch_rate);
     dec.setFixedFrameCodewords(spec.latch_cw);
-    dec.setBurstInterleave(false);
-    dec.setBurstInterleaveGroupSize(kGroup);
+    dec.setBurstGroupSize(kGroup);
     dec.applyPendingConfigForTesting();
     dec.expectFullOFDMAnchorOnce();
 
@@ -395,8 +391,7 @@ MarkerProvenanceResult runMarkerProvenanceTrial(bool include_second_member,
     enc.setOFDMConfig(ofdmGeometry(Modulation::QPSK, CodeRate::R1_4));
     enc.setDataMode(Modulation::QPSK, CodeRate::R1_4);
     enc.setFixedFrameCodewords(kCw);
-    enc.setBurstInterleave(false);
-    enc.setBurstInterleaveGroupSize(kGroup);
+    enc.setBurstGroupSize(kGroup);
     enc.setBurstDescriptorEnabled(false);  // marker has no descriptor provenance
 
     const auto frames = makeGroupFrames(kGroup, CodeRate::R1_4, kCw);
@@ -446,8 +441,7 @@ MarkerProvenanceResult runMarkerProvenanceTrial(bool include_second_member,
                              ofdmGeometry(Modulation::QPSK, CodeRate::R1_4),
                              Modulation::QPSK, CodeRate::R1_4);
     dec.setFixedFrameCodewords(kCw);
-    dec.setBurstInterleave(false);
-    dec.setBurstInterleaveGroupSize(kGroup);
+    dec.setBurstGroupSize(kGroup);
     dec.applyPendingConfigForTesting();
     dec.expectFullOFDMAnchorOnce();
 
@@ -499,8 +493,7 @@ PhysicalTailGroupResult runMissedDescriptorPhysicalTailTrial(bool corrupt_tail =
     enc.setOFDMConfig(ofdmGeometry(Modulation::QPSK, CodeRate::R1_4));
     enc.setDataMode(Modulation::QPSK, CodeRate::R1_4);
     enc.setFixedFrameCodewords(kCw);
-    enc.setBurstInterleave(false);
-    enc.setBurstInterleaveGroupSize(kWireGroup);
+    enc.setBurstGroupSize(kWireGroup);
     enc.setBurstDescriptorEnabled(false);  // receiver must use stale fallback geometry
 
     const auto frames = makeGroupFrames(kWireGroup, CodeRate::R1_4, kCw);
@@ -530,8 +523,7 @@ PhysicalTailGroupResult runMissedDescriptorPhysicalTailTrial(bool corrupt_tail =
                              ofdmGeometry(Modulation::QPSK, CodeRate::R1_4),
                              Modulation::QPSK, CodeRate::R1_4);
     dec.setFixedFrameCodewords(kCw);
-    dec.setBurstInterleave(false);
-    dec.setBurstInterleaveGroupSize(kFallbackGroup);
+    dec.setBurstGroupSize(kFallbackGroup);
     dec.applyPendingConfigForTesting();
     dec.expectFullOFDMAnchorOnce();
 
@@ -723,7 +715,6 @@ StructureMemberResult runStructureMemberAnchorTrial() {
     enc.setOFDMConfig(geom);
     enc.setDataMode(Modulation::QPSK, CodeRate::R1_2);
     enc.setFixedFrameCodewords(kCw);
-    enc.setBurstInterleave(false);
     const auto frames = makeGroupFrames(kGroup, CodeRate::R1_2, kCw);
     auto burst = enc.encodeBurstLight(
         frames, BurstAnchorOptions{/*force_full_group_start=*/false,
@@ -755,7 +746,6 @@ StructureMemberResult runStructureMemberAnchorTrial() {
     dec.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP, geom, Modulation::QPSK,
                              CodeRate::R1_2);
     dec.setFixedFrameCodewords(kCw);
-    dec.setBurstInterleave(false);
     dec.applyPendingConfigForTesting();
     dec.expectFullOFDMAnchorOnce();
 
@@ -809,8 +799,7 @@ HintReplayResult runHintAfterDeliveredGroupTrial(bool send_hint, bool full_group
     enc.setOFDMConfig(geom);
     enc.setDataMode(Modulation::QPSK, CodeRate::R1_2);
     enc.setFixedFrameCodewords(kCw);
-    enc.setBurstInterleave(true);
-    enc.setBurstInterleaveGroupSize(kGroup);
+    enc.setBurstGroupSize(kGroup);
     enc.setBurstDescriptorEnabled(true);
     enc.setBurstDescriptorIdentity("ALPHA", "BRAVO");
     auto frames = makeGroupFrames(kGroup, CodeRate::R1_2, kCw);
@@ -831,8 +820,7 @@ HintReplayResult runHintAfterDeliveredGroupTrial(bool send_hint, bool full_group
     dec.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP, geom, Modulation::QPSK,
                              CodeRate::R1_2);
     dec.setFixedFrameCodewords(kCw);
-    dec.setBurstInterleave(true);
-    dec.setBurstInterleaveGroupSize(kGroup);
+    dec.setBurstGroupSize(kGroup);
     dec.applyPendingConfigForTesting();
 
     HintReplayResult r;
@@ -925,8 +913,7 @@ void checkProvisionalCeilingCoversWorstPhysicalVector() {
     enc.setOFDMConfig(ofdmGeometry(kMod, kRate));
     enc.setDataMode(kMod, kRate);
     enc.setFixedFrameCodewords(kCw);
-    enc.setBurstInterleave(false);
-    enc.setBurstInterleaveGroupSize(static_cast<int>(group));
+    enc.setBurstGroupSize(static_cast<int>(group));
     enc.setBurstDescriptorEnabled(true);
     enc.setBurstDescriptorIdentity("ALPHA", "BRAVO");
     // Worst wire shape: a full BURST_HEADER descriptor followed by another full

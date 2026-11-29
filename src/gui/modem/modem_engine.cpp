@@ -538,7 +538,7 @@ std::vector<float> ModemEngine::transmitBurst(
     // this burst's frame count so encodeBurstLight forms exactly one self-describing group +
     // BURST_HEADER(group=N), which the RX adapts to (streaming_ofdm_decode.cpp:713-714).
     if (protocol::isOFDMMode(waveform_mode_) && !frame_data_list.empty()) {
-        streaming_encoder_->setBurstInterleaveGroupSize(
+        streaming_encoder_->setBurstGroupSize(
             static_cast<int>(frame_data_list.size()));
     }
 

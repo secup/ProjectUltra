@@ -11,7 +11,6 @@
 #include "waveform/mc_dpsk_waveform.hpp"
 #include "waveform/ofdm_chirp_waveform.hpp"
 #include "fec/frame_interleaver.hpp"
-#include "fec/burst_interleaver.hpp"
 #include "ultra/fec.hpp"
 #include "fec/ldpc_codec.hpp"
 #include "ultra/logging.hpp"
@@ -1269,12 +1268,11 @@ void StreamingDecoder::checkIfReadyToDecode() {
                   log_prefix_.c_str(), pending_total_cw_);
         pending_total_cw_ = 0;
     }
-    // 2026-05-29 channel-adaptive interleaver (RX decouple): mirror streaming_ofdm_decode —
-    // burst_latched = group-start marker detected (interleave-independent); the
+    // Mirrors decodeCurrentFrame: burst_latched = group-start marker detected; the
     // ConnectedOFDMBurst full-frame sizing is keyed on the marker + the burst regime.
     bool burst_latched =
-        !control_only_receive && waveform_ && waveform_->wasBurstInterleaved();
-    const bool burst_regime_active = use_burst_interleave_ || burst_transport_rx_;
+        !control_only_receive && waveform_ && waveform_->groupStartMarkerLatched();
+    const bool burst_regime_active = burst_transport_rx_;
     const size_t pending_samples = pending_total_cw_ > 0
         ? static_cast<size_t>(waveform_->getMinSamplesForCWCount(pending_total_cw_))
         : 0;

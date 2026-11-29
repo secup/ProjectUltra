@@ -170,7 +170,7 @@ std::vector<Member> runBurst(bool session, int n, size_t payload_bytes, std::vec
     encoder.setOFDMConfig(ofdmGeometry(mod, rate));
     encoder.setDataMode(mod, rate);
     encoder.setFixedFrameCodewords(cw);
-    encoder.setBurstInterleaveGroupSize(n);
+    encoder.setBurstGroupSize(n);
     encoder.setBurstDescriptorEnabled(true);
     encoder.setBurstDescriptorIdentity(v2::kBurstDescriptorIdentity, v2::kBurstDescriptorIdentity);
     encoder.setOfdmCompactFrames(session);
@@ -179,7 +179,7 @@ std::vector<Member> runBurst(bool session, int n, size_t payload_bytes, std::vec
     const auto tx = encoder.encodeBurstLight(frames, anchor);
     sent = gui::streaming_frame_policy::preparePhysicalBurstFrames(
         frames, gui::streaming_frame_policy::shouldStampPhysicalBurstEnd(
-                    frames.size(), protocol::WaveformMode::OFDM_CHIRP, true, false));
+                    frames.size(), protocol::WaveformMode::OFDM_CHIRP, true));
 
     StreamingDecoder decoder;
     decoder.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP, ofdmGeometry(mod, rate), mod, rate);
@@ -247,7 +247,7 @@ GroupOutcome runDescriptorlessGroup(bool compact) {
     encoder.setOFDMConfig(ofdmGeometry(mod, rate));
     encoder.setDataMode(mod, rate);
     encoder.setFixedFrameCodewords(cw);
-    encoder.setBurstInterleaveGroupSize(n);
+    encoder.setBurstGroupSize(n);
     encoder.setBurstDescriptorEnabled(false);
     encoder.setOfdmCompactFrames(compact);
     BurstAnchorOptions anchor;
@@ -266,7 +266,7 @@ GroupOutcome runDescriptorlessGroup(bool compact) {
     decoder.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP, ofdmGeometry(mod, rate), mod, rate);
     decoder.setKnownCFO(0.0f);
     decoder.setFixedFrameCodewords(cw);
-    decoder.setBurstInterleaveGroupSize(6);  // a stale latched N: the previous group's
+    decoder.setBurstGroupSize(6);  // a stale latched N: the previous group's
     decoder.setMcDpskSessionAddresses(v2::hashCallsign("BRAVO"), v2::hashCallsign("ALPHA"));
     decoder.expectFullOFDMAnchorOnce();
     GroupOutcome out;

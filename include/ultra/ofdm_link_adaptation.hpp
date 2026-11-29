@@ -198,7 +198,7 @@ inline int sanitizeBurstGroupSize(int value) {
     // insufficient (see docs burst-interleaver diagnosis); the genie depth
     // sweep (tests/bench_fade_interleave.cpp) shows the FER prize only opens
     // up at D >= 16-32. Default group size stays 8; deeper groups are
-    // opt-in via setBurstInterleaveGroupSize / --burst-group-size.
+    // opt-in via setBurstGroupSize / --burst-group-size.
     return std::clamp(value, 2, 32);
 }
 

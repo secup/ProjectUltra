@@ -508,9 +508,8 @@ struct ControlFrame {
     static ControlFrame makeTurnRequest(const std::string& src, const std::string& dst);
     static ControlFrame makeFileCancel(const std::string& src, const std::string& dst);
     // Burst descriptor (§14.17): declares the decode params of the data group that follows.
-    // interleave_flags: bit0 = burst (cross-frame) interleave, bit1 = carrier-LDPC
-    // interleave, bit2 = next descriptor is light, bit3 = following DATA group
-    // starts with a full chirp+LTS anchor. payload[5] always carries 27 (the data
+    // interleave_flags: bit0 reserved (0), bit1 = carrier-LDPC interleave, bit2 = next
+    // descriptor is light, bit3 = following DATA group starts with a full chirp+LTS anchor. payload[5] always carries 27 (the data
     // group's LDPC lifting Z); receivers do not read it.
     static ControlFrame makeBurstHeader(const std::string& src, const std::string& dst,
                                         uint16_t seq, uint8_t group_size, uint8_t cw_per_frame,
@@ -595,8 +594,7 @@ struct ControlFrame {
         return info;
     }
 
-    // Burst-descriptor interleave flag bits (BURST_HEADER payload[4]).
-    static constexpr uint8_t BURST_FLAG_INTERLEAVE = 0x01;    // cross-frame burst interleave
+    // Burst-descriptor flag bits (BURST_HEADER payload[4]); bit0 is reserved (0).
     static constexpr uint8_t BURST_FLAG_CARRIER_LDPC = 0x02;  // carrier-LDPC interleave
     // #69 anchor-skip: THIS group announces that the NEXT group's descriptor will be LIGHT
     // (chirp-less). Lets the RX full-search chirp groups and light-search skip groups IMMEDIATELY
@@ -612,11 +610,10 @@ struct ControlFrame {
     static constexpr uint8_t BURST_FLAG_CURRENT_GROUP_FULL_ANCHOR = 0x08;
 
     struct BurstHeaderInfo {
-        uint8_t group_size = 0;     // frames in the interleaved group
+        uint8_t group_size = 0;     // frames in the group
         uint8_t cw_per_frame = 0;   // codewords per data frame
         Modulation modulation = Modulation::DQPSK;
         CodeRate code_rate = CodeRate::R1_4;
-        bool burst_interleave = false;  // cross-frame interleave applied
         bool carrier_ldpc = false;      // carrier-LDPC interleave applied
         bool next_light_anchor = false; // #69: the NEXT group's descriptor is light (chirp-less)
         bool current_group_full_anchor = false; // following DATA group starts chirp+LTS
@@ -647,7 +644,6 @@ struct ControlFrame {
         info.cw_per_frame = payload[1];
         info.modulation = static_cast<Modulation>(payload[2]);
         info.code_rate = static_cast<CodeRate>(payload[3]);
-        info.burst_interleave = (payload[4] & BURST_FLAG_INTERLEAVE) != 0;
         info.carrier_ldpc = (payload[4] & BURST_FLAG_CARRIER_LDPC) != 0;
         info.next_light_anchor = (payload[4] & BURST_FLAG_NEXT_LIGHT_ANCHOR) != 0;  // #69
         info.current_group_full_anchor =

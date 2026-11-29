@@ -231,8 +231,8 @@ int main() {
                     const long off = static_cast<long>(r.start_sample) - static_cast<long>(lead);
                     if (variant == 0) {
                         if (ok && off >= -104 && off <= 8) ++found;
-                        if (ok && rx.wasBurstInterleaved()) ++flagged;
-                    } else if (ok && rx.wasBurstInterleaved()) {
+                        if (ok && rx.groupStartMarkerLatched()) ++flagged;
+                    } else if (ok && rx.groupStartMarkerLatched()) {
                         ++unmarked_flagged;
                     }
                 }

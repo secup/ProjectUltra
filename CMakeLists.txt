@@ -431,7 +431,6 @@ add_library(ultra_core STATIC
     src/fec/ldpc_codec.cpp
     src/fec/codec_factory.cpp
     src/fec/frame_interleaver.cpp
-    src/fec/burst_interleaver.cpp
     src/fec/carrier_ldpc_interleaver.cpp
     src/fec/soft_combine.cpp
     src/fec/turbo_codec.cpp

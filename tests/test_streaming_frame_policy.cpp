@@ -183,7 +183,7 @@ void test_burst_descriptor_anchor_flags_match_current_group() {
     namespace v2 = ultra::protocol::v2;
 
     const uint8_t light = burstDescriptorFlags(
-        /*burst_interleave=*/false, /*carrier_ldpc=*/true,
+        /*carrier_ldpc=*/true,
         /*next_light_anchor=*/false, /*current_group_full_anchor=*/false);
     CHECK((light & v2::ControlFrame::BURST_FLAG_CARRIER_LDPC) != 0,
           "carrier-LDPC descriptor bit should remain independent");
@@ -191,9 +191,9 @@ void test_burst_descriptor_anchor_flags_match_current_group() {
           "steady warm group must announce a light current DATA anchor");
 
     const uint8_t repair = burstDescriptorFlags(
-        /*burst_interleave=*/true, /*carrier_ldpc=*/false,
+        /*carrier_ldpc=*/false,
         /*next_light_anchor=*/true, /*current_group_full_anchor=*/true);
-    CHECK((repair & v2::ControlFrame::BURST_FLAG_INTERLEAVE) != 0 &&
+    CHECK((repair & 0x01) == 0 &&
               (repair & v2::ControlFrame::BURST_FLAG_NEXT_LIGHT_ANCHOR) != 0,
           "existing descriptor flag meanings must be preserved");
     CHECK((repair & v2::ControlFrame::BURST_FLAG_CURRENT_GROUP_FULL_ANCHOR) != 0,
@@ -268,22 +268,19 @@ void test_physical_burst_end_wire_policy() {
 
     CHECK(shouldStampPhysicalBurstEnd(
               2, ultra::protocol::WaveformMode::OFDM_CHIRP,
-              /*supports_data_preamble=*/true, /*burst_interleave=*/false),
-          "multi-frame non-interleaved OFDM should stamp a physical tail");
+              /*supports_data_preamble=*/true),
+          "multi-frame OFDM should stamp a physical tail");
     CHECK(shouldStampPhysicalBurstEnd(
-              1, ultra::protocol::WaveformMode::OFDM_CHIRP, true, false),
+              1, ultra::protocol::WaveformMode::OFDM_CHIRP, true),
           "an OFDM singleton stamps too: a structure-acquired anchor cannot prove it standalone");
-    CHECK(!shouldStampPhysicalBurstEnd(
-               2, ultra::protocol::WaveformMode::OFDM_CHIRP, true, true),
-          "cross-frame interleave must keep the descriptor/group callback boundary");
     // BUG-MCDPSK-ACK-DROPPED: MC-DPSK marks EVERY physical DATA turn, singletons included.
     // Its only other end-of-turn signal (no continuation header one codeword later) comes
     // after the last frame's ACK was requested, which then could only be dropped.
     CHECK(shouldStampPhysicalBurstEnd(
-              2, ultra::protocol::WaveformMode::MC_DPSK, true, false),
+              2, ultra::protocol::WaveformMode::MC_DPSK, true),
           "a multi-frame MC-DPSK turn stamps its last frame");
     CHECK(shouldStampPhysicalBurstEnd(
-              1, ultra::protocol::WaveformMode::MC_DPSK, false, false),
+              1, ultra::protocol::WaveformMode::MC_DPSK, false),
           "an MC-DPSK singleton is a whole physical turn and stamps too");
 
     auto first = v2::makeFixedDataFrame(

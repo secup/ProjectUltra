@@ -527,12 +527,6 @@ public:
     // Returns 8 for fading/low SNR, up to 13 for stable/high SNR
     static int recommendMCDPSKCarriers(float snr_db, float fading_index);
 
-    // Burst interleave control (for connected OFDM_CHIRP mode)
-    void setBurstInterleave(bool enable) {
-        if (streaming_encoder_) streaming_encoder_->setBurstInterleave(enable);
-        if (streaming_decoder_) streaming_decoder_->setBurstInterleave(enable);
-    }
-
     // Force fixed-frame codeword count on encoder + decoder. Used by
     // the GUI's monitor-mode override so the decoder doesn't default
     // to 1-CW control-frame demod on incoming OFDM data frames.

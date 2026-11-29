@@ -16,7 +16,6 @@
 #include "waveform/mc_dpsk_waveform.hpp"
 #include "waveform/ofdm_chirp_waveform.hpp"
 #include "fec/frame_interleaver.hpp"
-#include "fec/burst_interleaver.hpp"
 #include "ultra/fec.hpp"
 #include "fec/ldpc_codec.hpp"
 #include "ultra/logging.hpp"
@@ -452,13 +451,10 @@ void StreamingDecoder::decodeCurrentFrame() {
     // - Connected OFDM, first pass: control-sized peek, then configured fixed-CW data buffer
     // - MC-DPSK: 1-CW for peek (MC-DPSK getMinSamplesForFrame() == 1 CW by design)
     // - Disconnected: full frame (always MC-DPSK for handshake)
-    // 2026-05-29 channel-adaptive interleaver (RX decouple): burst_latched = "group-start
-    // marker detected" (NOT gated on the interleave flag). The descriptor's
-    // pending_total_cw_ is cleared during the SEARCH→sync transition, so the group-start
-    // frame is sized via the ConnectedOFDMBurst fallback (full data frame) keyed on this
-    // latch + the burst regime. Without dropping the use_burst_interleave_ gate here, an
-    // interleave-off group-start sized as a control peek, never decoded as data, and never
-    // reached the burst-accumulation path — the whole group stalled (verified bi0_s1).
+    // burst_latched = "group-start marker detected". The descriptor's pending_total_cw_
+    // is cleared during the SEARCH→sync transition, so the group-start frame is sized via
+    // the ConnectedOFDMBurst fallback (full data frame) keyed on this latch + the burst
+    // regime; sized as a control peek it would never reach burst accumulation.
     const bool control_only_receive =
         is_ofdm && connected_ &&
         control_only_receive_.load(std::memory_order_acquire);
@@ -474,8 +470,8 @@ void StreamingDecoder::decodeCurrentFrame() {
         pending_total_cw_ = 0;
     }
     const bool burst_latched =
-        !control_only_receive && waveform_ && waveform_->wasBurstInterleaved();
-    const bool burst_regime_active = use_burst_interleave_ || burst_transport_rx_;
+        !control_only_receive && waveform_ && waveform_->groupStartMarkerLatched();
+    const bool burst_regime_active = burst_transport_rx_;
     const size_t pending_samples = pending_total_cw_ > 0
         ? static_cast<size_t>(waveform_->getMinSamplesForCWCount(pending_total_cw_))
         : 0;
@@ -1145,7 +1141,6 @@ void StreamingDecoder::decodeCurrentFrame() {
                                 if (bi.cw_per_frame >= 1) {
                                     setFixedFrameCodewords(bi.cw_per_frame);
                                 }
-                                setBurstInterleave(bi.burst_interleave);
                                 setCarrierLdpcInterleaver(bi.carrier_ldpc);
                                 // §14.36 Phase 5c: the descriptor's declared rate is
                                 // authoritative — when the sender adapts mid-transfer
@@ -1217,9 +1212,9 @@ void StreamingDecoder::decodeCurrentFrame() {
                                         : hdr.seq;
                                 ++descriptors_consumed_;
                                 LOG_MODEM(INFO,
-                                    "[%s] Burst descriptor RX: group=%u cw/frame=%u bi=%d cldpc=%d current_anchor=%s",
+                                    "[%s] Burst descriptor RX: group=%u cw/frame=%u cldpc=%d current_anchor=%s",
                                     log_prefix_.c_str(), bi.group_size, bi.cw_per_frame,
-                                    bi.burst_interleave ? 1 : 0, bi.carrier_ldpc ? 1 : 0,
+                                    bi.carrier_ldpc ? 1 : 0,
                                     bi.current_group_full_anchor ? "FULL" : "LIGHT");
                             }
                             {
@@ -1530,7 +1525,7 @@ void StreamingDecoder::decodeCurrentFrame() {
         // hazard is specifically a burst's SHARED estimate; a standalone non-burst
         // frame has no group to poison, so it must fall through to the data decode.
         // Only re-search when we are genuinely mid-burst (a descriptor is active).
-        if ((use_burst_interleave_ || burst_transport_rx_) && connected_ &&
+        if (burst_transport_rx_ && connected_ &&
             sync_controller_.have_burst_descriptor_) {
             // LATE-JOIN recovery (docs/DESC_ARMED_ACCUMULATION_DESIGN_2026_07_05.md): instead of
             // dropping this clean group-member, arm accumulation AT it using the
@@ -1576,7 +1571,7 @@ void StreamingDecoder::decodeCurrentFrame() {
                     finalizeGroupEvmSnr(/*geometry_proven=*/true, declared);
                     burst_group_callback_(/*group_seq=*/0, {}, /*all_ok=*/false,
                                           /*quality=*/0.0f, /*frame_mask=*/0,
-                                          use_burst_interleave_,
+                                          /*interleaved=*/false,
                                           static_cast<uint8_t>(declared),
                                           /*geometry_proven=*/true);
                 }
@@ -1614,25 +1609,18 @@ void StreamingDecoder::decodeCurrentFrame() {
     // If the LTS detector locked early on a marked burst group, the first
     // physical block is the one most likely to poison the deinterleaver. Retry
     // that block from the timing-slope-corrected origin before collecting LLRs.
-    // 2026-05-29 channel-adaptive interleaver (RX decouple): the negated-LTS marker
-    // signals a burst GROUP-START, which the encoder emits for EVERY group regardless
-    // of whether the group's bytes are byte-interleaved (TX decouple, d5d8eaa). So the
-    // group-accumulation path must trigger on the marker ALONE within the burst-transport
-    // regime — NOT on use_burst_interleave_. The interleave flag now gates ONLY the byte
-    // de-permutation in finalizeBurstGroup; with it OFF each physical frame is one logical
-    // frame, so per-frame survival is meaningful (the SR-ARQ-on-Good path). The regime
-    // guard (use_burst_interleave_ || burst_transport_rx_) preserves the exact pre-decouple
-    // behavior when interleave is on, and only extends accumulation to interleave-off
-    // groups inside an actual burst file transfer (never a stray non-file frame).
+    // The negated-LTS marker signals a burst GROUP-START, which the encoder emits for
+    // every group. Group accumulation triggers on the marker inside the burst-transport
+    // regime (never a stray non-file frame); each physical frame is one logical frame,
+    // so per-frame survival is meaningful.
     bool burst_marker = connected_ && is_ofdm
                         && protocol::isOFDMMode(mode_)
-                        && waveform_->wasBurstInterleaved()
-                        && (use_burst_interleave_ || burst_transport_rx_);
+                        && waveform_->groupStartMarkerLatched()
+                        && burst_transport_rx_;
     if (ultra::phyDiagnosticsEnabled() && connected_ && is_ofdm
         && mode_ == protocol::WaveformMode::OFDM_CHIRP) {
         std::ostringstream oss;
-        oss << "burst_rx_check use_bi=" << (use_burst_interleave_ ? 1 : 0)
-            << " was_bi=" << (waveform_->wasBurstInterleaved() ? 1 : 0)
+        oss << "burst_rx_check was_bi=" << (waveform_->groupStartMarkerLatched() ? 1 : 0)
             << " marker=" << (burst_marker ? 1 : 0);
         ultra::phyDiagLine(oss.str());
     }
@@ -1934,7 +1922,7 @@ void StreamingDecoder::decodeCurrentFrame() {
               log_prefix_.c_str(), soft_bits.size(), frame_buffer.size());
 
     if (burst_marker) {
-        LOG_MODEM(INFO, "[%s] Burst interleave marker detected, entering accumulation",
+        LOG_MODEM(INFO, "[%s] Burst group-start marker detected, entering accumulation",
                   log_prefix_.c_str());
 
         // The descriptor set pending_total_cw_ to size THIS group-start frame as a
@@ -2880,162 +2868,6 @@ void StreamingDecoder::decodeCurrentFrame() {
         }
     }
 
-    // Legacy fixed-offset continuation is only safe for a physical burst.
-    // Marker-based bursts are handled earlier by BURST_ACCUMULATING; ordinary
-    // ARQ-refilled frames must re-acquire sync because hardware audio latency
-    // can insert gaps between frames. Treating those gaps as contiguous burst
-    // payload decodes the wrong samples, wastes LDPC time, and misses the real
-    // next frame.
-    if (result.success && connected_ && is_ofdm && !is_non_data_frame
-        && use_burst_interleave_ && waveform_ && waveform_->wasBurstInterleaved()) {
-        size_t min_block = static_cast<size_t>(
-            waveform_->getMinSamplesForCWCount(fixed_frame_codewords_));
-
-        const float burst_frame_rms = sampleRMS(frame_buffer);
-        // Loop to decode multiple burst continuation blocks
-        while (burst_blocks_decoded_ < MAX_BURST_BLOCKS) {
-            // Check if there are enough samples for another block
-            size_t next_available;
-            {
-                std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-                if (sync_controller_.ring_.write_pos_ >= next_block_pos) {
-                    next_available = sync_controller_.ring_.write_pos_ - next_block_pos;
-                } else {
-                    next_available = sync_controller_.ring_.buffer_capacity_samples_ - next_block_pos + sync_controller_.ring_.write_pos_;
-                }
-            }
-
-            if (next_available < min_block) break;  // Not enough samples, burst over
-
-            // Copy next block samples
-            std::vector<float> next_block(min_block);
-            {
-                std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-                for (size_t i = 0; i < min_block; i++) {
-                    next_block[i] = sync_controller_.ring_.buffer_[sync_controller_.ring_.wrapRingIndexLocked(next_block_pos + i)];
-                }
-            }
-
-            // Check RMS energy to detect if there's actually a signal
-            float next_rms = 0.0f;
-            size_t burst_check_start = std::min(size_t(1024), min_block);  // Skip training area
-            size_t burst_check_len = std::min(min_block - burst_check_start, size_t(5000));
-            if (burst_check_len > 0) {
-                for (size_t i = 0; i < burst_check_len; i++) {
-                    next_rms += next_block[burst_check_start + i] * next_block[burst_check_start + i];
-                }
-                next_rms = std::sqrt(next_rms / burst_check_len);
-            }
-
-            // Burst over when the next block carries no energy RELATIVE TO THIS FRAME: 0.15 x its
-            // RMS is the old fixed 0.04 at the simulator's frame level (~0.27), so the simulator
-            // behaves as before while a quieter receive level no longer cuts bursts short
-            // (it did below ~-13 dB, BUG-RX-ABSOLUTE-LEVEL, INV-RX-LEVEL-001).
-            constexpr float kBurstContinuationFrameFrac = 0.15f;
-            if (next_rms < kBurstContinuationFrameFrac * burst_frame_rms) break;  // burst over
-
-            // Energy present - try to decode as continuation block
-            burst_blocks_decoded_++;
-            LOG_MODEM(INFO, "[%s] Burst continuation: block %d, RMS=%.4f, pos=%zu",
-                      log_prefix_.c_str(), burst_blocks_decoded_, next_rms, next_block_pos);
-
-            waveform_->setFrequencyOffset(decode_cfo);
-            ultra::genie::eqTrace().site = "burst-continue";
-            bool next_ok = processWaveformForCodewords(
-                SampleSpan(next_block.data(), next_block.size()), fixed_frame_codewords_);
-
-            if (!next_ok) break;  // Process failed, burst over
-            captureConstellationSnapshot();
-
-            auto next_soft_bits = waveform_->getSoftBits();
-            if (next_soft_bits.empty()) break;
-
-            // LLR sanity check: if the soft bits look like noise (typical
-            // sign of demodulating into the next frame's chirp/training
-            // area, or into silence between frames), bail before paying
-            // ~600ms of LDPC retry attempts that all fail. Real data
-            // frames at usable SNR show |LLR|_avg >> 2; lost-frame attempts
-            // collapse to |LLR|_avg < 1. See hardware-test analysis in
-            // commit message — saves ~600ms per lost frame which lets
-            // chirp-search lock on to the next real frame promptly.
-            // Probe size = one codeword.
-            constexpr size_t probe_cw_bits = v2::LDPC_CODEWORD_BITS;
-            const size_t burst_llr_n = std::min(next_soft_bits.size(), probe_cw_bits);
-            const float burst_llr_avg = signal_policy::meanAbsLLR(
-                next_soft_bits.data(), burst_llr_n);
-            if (burst_llr_avg < signal_policy::kMinBurstContinuationLLR) {
-                LOG_MODEM(INFO, "[%s] Burst continuation: bail at block %d "
-                          "(|llr|_avg=%.2f < %.2f, no real frame here)",
-                          log_prefix_.c_str(), burst_blocks_decoded_,
-                          burst_llr_avg, signal_policy::kMinBurstContinuationLLR);
-                break;
-            }
-
-            // Update CFO from pilot tracking
-            const float residual_cfo = waveform_->estimatedCFO();
-            const auto cfo_update = cfo_tracker_.ingestPilotResidual(
-                0.0f, residual_cfo, sync_cfo_, /*clamp_drift=*/true);
-            sync_cfo_ = cfo_update.accepted_cfo;
-
-            // Decode the continuation block
-            DecodeResult next_result = decodeFrame(next_soft_bits, sync_snr_, sync_cfo_);
-            populateDecodeMetrics(next_result, true, residual_cfo);
-            logFailureAttributionFrame(log_prefix_.c_str(), next_result, waveform_.get(),
-                                       true, connected_, next_search_abs, min_block,
-                                       current_modulation_, code_rate_, sync_correlation_);
-
-            {
-                std::lock_guard<std::mutex> slock(stats_mutex_);
-                if (next_result.success) stats_.frames_decoded++;
-                else stats_.frames_failed++;
-            }
-
-            if (next_result.success || next_result.codewords_ok > 0) {
-                if (next_result.success && hasCleanFadingMeasurementTiming(next_result)) {
-                    noteFadingIndex(next_result.lts_fading_index);
-                } else if (next_result.success) {
-                    LOG_MODEM(INFO,
-                              "[%s] Burst continuation fading measurement held: "
-                              "LTS timing offset %.1f samples contaminates magnitude-CV "
-                              "(candidate=%.3f, keeping %.3f, "
-                              "pilot_freq_cv=%.3f pilot_temporal_cv=%.3f pilot_symbol_cv=%.3f)",
-                              log_prefix_.c_str(),
-                              next_result.lts_timing_offset_samples,
-                              next_result.lts_fading_index,
-                              last_fading_index_.load(),
-                              next_result.pilot_frequency_cv,
-                              next_result.pilot_temporal_cv,
-                              next_result.pilot_symbol_mean_cv);
-                }
-                {
-                    std::lock_guard<std::mutex> qlock(queue_mutex_);
-                    frame_queue_.push(next_result);
-                }
-                if (next_result.success && frame_callback_) frame_callback_(next_result);
-                if (resetDuringDecode()) {
-                    return;
-                }
-
-                LOG_MODEM(INFO, "[%s] Burst block %d decoded: %d/%d CWs",
-                          log_prefix_.c_str(), burst_blocks_decoded_,
-                          next_result.codewords_ok, next_result.codewords_ok + next_result.codewords_failed);
-            }
-
-            if (next_result.success) {
-                noteFrameArrivalSuccess(next_search_abs, next_search_abs + min_block);
-            }
-
-            // Advance position for next iteration (or final sync_controller_.ring_.correlation_pos_)
-            sync_position_ = next_block_pos;
-            next_block_pos = sync_controller_.ring_.wrapRingIndexLocked(next_block_pos + min_block);
-            next_search_abs += min_block;
-
-            // If decode failed completely, stop the burst
-            if (!next_result.success && next_result.codewords_ok == 0 &&
-                !next_result.frame_evidence) break;
-        }
-    }
-
     // A frame marked as its turn's last (PHYSICAL_BURST_END) has no continuation to wait
     // for; MORE_FRAG only says the FILE continues.
     const bool can_continue_mc_dpsk =
@@ -3055,7 +2887,6 @@ void StreamingDecoder::decodeCurrentFrame() {
     if (!is_ofdm) {
         pending_total_cw_ = 0;
     }
-    burst_blocks_decoded_ = 0;
     {
         std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
         sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(next_block_pos);
@@ -4317,13 +4148,10 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
     // ========================================================================
 
     // Skip single-CW control probes when we already know this is a fixed-CW data
-    // frame. Burst-interleaved logical frames and frames latched by CW0 peek
-    // are data-only; probing them as R1/4 control burns LDPC time on the Pi
-    // before the real fixed-frame decode starts.
+    // frame. Frames latched by CW0 peek are data-only; probing them as R1/4 control
+    // burns LDPC time on the Pi before the real fixed-frame decode starts.
     const bool pending_fixed_cw = isFixedFrameCwCount(pending_total_cw_);
-    const bool known_fixed_cw =
-        pending_fixed_cw ||
-        (use_burst_interleave_ && waveform_ && waveform_->wasBurstInterleaved());
+    const bool known_fixed_cw = pending_fixed_cw;
 
     // R1/4 fast-path: control frames are always encoded at R1/4 (hardened)
     // Try R1/4 first — if it's a valid 1-CW control frame, return immediately.
@@ -4361,11 +4189,8 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
     // If this is a fixed-CW data frame (which IS interleaved), CW0 will likely fail here
     // and we'll fall through to decodeFixedFrame() which handles deinterleaving internally.
     //
-    // Skip the probe entirely when we already know it's a fixed-CW interleaved data frame:
-    //   (a) prior CW0 peek set pending_total_cw_ to a fixed-frame CW count, or
-    //   (b) burst-interleave marker was latched (frame is part of a burst-interleaved
-    //       group, definitely fixed-CW data, never a control frame).
-    // This was identified as redundant work in profiling plan v5 + ChatGPT review.
+    // Skip the probe entirely when a prior CW0 peek already set pending_total_cw_ to a
+    // fixed-frame CW count (the frame is fixed-CW data, never a control frame).
     std::pair<bool, Bytes> raw_probe;
     bool ok0 = false;
     Bytes data0;

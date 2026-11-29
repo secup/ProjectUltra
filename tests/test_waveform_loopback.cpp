@@ -230,8 +230,8 @@ bool test_ofdm_chirp_data_preamble_loopback() {
           "OFDM-CHIRP: clean data preamble should be detected");
     CHECK(sync.detected, "OFDM-CHIRP data: sync result should be marked detected");
     CHECK(sync.has_training, "OFDM-CHIRP data: sync should expose training");
-    CHECK(!waveform.wasBurstInterleaved(),
-          "OFDM-CHIRP data: normal LTS should not latch burst-interleave marker");
+    CHECK(!waveform.groupStartMarkerLatched(),
+          "OFDM-CHIRP data: normal LTS should not latch the group-start marker");
 
     return processFromSync(waveform, audio, sync, "OFDM-CHIRP data");
 }

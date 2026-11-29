@@ -307,9 +307,9 @@ public:
     // Check if channel appears to be fading
     virtual bool isFading() const { return getFadingIndex() > 0.65f; }
 
-    // Burst interleave marker: true if last detectDataSync() detected negated LTS
+    // Burst group-start marker: true if last detectDataSync() detected negated LTS1
     // Only meaningful for OFDM_CHIRP (uses LTS autocorrelation sign)
-    virtual bool wasBurstInterleaved() const { return false; }
+    virtual bool groupStartMarkerLatched() const { return false; }
 
     // Last LTS-derived timing offset in samples. Positive means start later.
     virtual float getLastTimingOffsetSamples() const { return 0.0f; }

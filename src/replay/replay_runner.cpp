@@ -58,13 +58,12 @@ void applyMode(StreamingDecoder& decoder, const ModeSpec& mode) {
         decoder.setFixedFrameCodewords(mode.cw_count);
     }
     if (mode.has_burst_group_size) {
-        decoder.setBurstInterleaveGroupSize(mode.burst_group_size);
+        decoder.setBurstGroupSize(mode.burst_group_size);
     }
 
     if (connected && protocol::isOFDMMode(waveform)) {
         auto config = ofdmConfigForMode(waveform, modulation, code_rate);
         decoder.setConnectedOFDMMode(waveform, config, modulation, code_rate);
-        decoder.setBurstInterleave(waveform == protocol::WaveformMode::OFDM_CHIRP);
     } else {
         decoder.setMode(waveform, connected);
         if (protocol::isOFDMMode(waveform)) {
@@ -72,9 +71,6 @@ void applyMode(StreamingDecoder& decoder, const ModeSpec& mode) {
             decoder.setOFDMConfig(config);
         }
         decoder.setDataMode(modulation, code_rate);
-        if (!connected || waveform != protocol::WaveformMode::OFDM_CHIRP) {
-            decoder.setBurstInterleave(false);
-        }
     }
 
     if (mode.has_cfo_hz) {

@@ -201,11 +201,9 @@ public:
     // session, whose addresses seed the frame CRC (ModemEngine::setMcDpskSessionAddresses).
     void setOfdmCompactFrames(bool on) { ofdm_compact_frames_.store(on); }
 
-    // Burst-level long interleaver (spreads CW bytes across N-frame groups)
-    void setBurstInterleave(bool enable) { use_burst_interleave_ = enable; }
-    bool getBurstInterleave() const { return use_burst_interleave_; }
-    void setBurstInterleaveGroupSize(int size);
-    int getBurstInterleaveGroupSize() const { return burst_group_size_; }
+    // Frames per physical burst group.
+    void setBurstGroupSize(int size);
+    int getBurstGroupSize() const { return burst_group_size_; }
 
     // Self-describing burst (§14.17/§14.19): when enabled, encodeBurstLight emits
     // a full-anchor 1-CW BURST_HEADER descriptor at the head of an interleaved
@@ -302,7 +300,6 @@ private:
     // encoded on its own is a turn of one).
     int next_physical_index_ = 0;
     int next_physical_count_ = 1;
-    bool use_burst_interleave_ = false;    // Burst-level long interleaver (N-frame groups)
     int burst_group_size_ = 8;
     // #69 monotonic GROUP ordinal for ULTRA_ANCHOR_SKIP_K (NOT the ARQ base seq, which jumps by
     // group size + retx). Increments per descriptor build; drives the periodic full-chirp pattern.

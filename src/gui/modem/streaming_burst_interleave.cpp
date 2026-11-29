@@ -9,7 +9,6 @@
 #include "sync/signal_policy.hpp"
 #include "waveform/ofdm_chirp_waveform.hpp"
 #include "fec/frame_interleaver.hpp"
-#include "fec/burst_interleaver.hpp"
 #include "ultra/fec.hpp"
 #include "fec/ldpc_codec.hpp"
 #include "ofdm/iterative_chest.hpp"
@@ -404,11 +403,11 @@ void StreamingDecoder::accumulateBurstFrames() {
             finalizeGroupEvmSnr(geometry_proven, burst_group_size);
             burst_group_callback_(last_burst_group_seq_, std::vector<Bytes>{},
                                   /*all_ok=*/false, /*quality=*/0.0f, /*frame_mask=*/0,
-                                  use_burst_interleave_,
+                                  /*interleaved=*/false,
                                   static_cast<uint8_t>(burst_group_size),
                                   geometry_proven);
         }
-        // Discard — TX used 4-frame interleaving, partial is undecodable
+        // Discard the partial group
         {
             std::lock_guard<std::mutex> slock(stats_mutex_);
             stats_.frames_failed += burst_group_size;
@@ -545,9 +544,8 @@ void StreamingDecoder::accumulateBurstFrames() {
 
 // LATE-JOIN (docs/DESC_ARMED_ACCUMULATION_DESIGN_2026_07_05.md §3):
 // the group HEAD (marker frame / descriptor anchor) died in a fade, so accumulation never
-// armed — but THIS sync-accepted frame is a live group member carrying 1/N of every
-// logical codeword (cross-frame interleave) or one whole independent logical frame
-// (interleave-off). Arm the NORMAL accumulation/slicer machinery AT this frame using the
+// armed — but THIS sync-accepted frame is a live group member carrying one whole
+// independent logical frame. Arm the NORMAL accumulation/slicer machinery AT this frame using the
 // latched descriptor geometry (the decoder's profile state is sticky from the latch);
 // finalizeBurstGroup tail-anchors the caught run with leading erasures. §14.24 honored by
 // construction: data-profile demod only, per-frame light-LTS channel estimate, fresh group
@@ -945,11 +943,10 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
         }
     }
 
-    // Energy check. In a marked burst-interleaved group, a weak/missing
-    // physical frame is exactly what the burst interleaver is meant to absorb:
-    // represent it as zero-confidence LLR erasures and keep collecting the
-    // rest of the group. Aborting here converts one faded physical block into
-    // four lost ARQ frames.
+    // Energy check. In a marked burst group, represent a weak/missing physical
+    // frame as zero-confidence LLR erasures and keep collecting the rest of the
+    // group: aborting here would lose every later frame of the group to one
+    // faded physical block.
     float next_rms = 0.0f;
     size_t check_start = std::min(size_t(1024), burst_min_block_);
     size_t check_len = std::min(burst_min_block_ - check_start, size_t(5000));
@@ -1047,10 +1044,7 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
 
     // ULTRA_ITERATIVE_CHEST (default OFF) — post-FEC data-aided channel estimation.
     // Latched per group (knob read in startBurstDataAidedChest()); armed only on the
-    // non-interleaved burst-transport path, where each PHYSICAL frame IS one logical
-    // frame. With cross-frame interleave a codeword spans every frame of the group,
-    // so no frame's X can be reconstructed until the WHOLE group decodes — the
-    // feature is structurally unavailable and stays off.
+    // burst-transport path, where each PHYSICAL frame IS one logical frame.
     // The origin is the frame's absolute sample position: it both sets the ABSOLUTE
     // Wiener time axis (a carried observation must not appear at dt = 0) and binds
     // the retained receive grid to this frame so a stale Y can never meet a fresh X.
@@ -1058,7 +1052,7 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
         // Knob re-read once per frame (~350-650 ms of airtime): never a hot path,
         // and NOT a function-local `static const`, so a test can toggle it live.
         data_aided_chest_enabled_ = ultra::ofdm::iterativeChestEnabled();
-        const bool da_on = data_aided_chest_enabled_ && !use_burst_interleave_ &&
+        const bool da_on = data_aided_chest_enabled_ &&
                            burst_transport_rx_ && protocol::isOFDMMode(mode_);
         waveform_->setDataAidedFeedbackEnabled(da_on);
         waveform_->setChannelHistoryFrameOrigin(static_cast<long long>(abs_burst));
@@ -1097,10 +1091,9 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
     // group-start anchor, so each frame's own LTS phase-slope timing estimate —
     // unreliable on a faded frame — must NOT re-slice that frame. A noisy estimate
     // on a deep-fade frame re-sliced the FFT window to a wrong position, corrupting
-    // that physical frame; across several faded frames it took down the whole
-    // interleaved group (0/8) and caused ~50% burst loss on Good fading (§14.25).
-    // Trusting the fixed stride instead turns a faded frame into a clean zero-LLR
-    // erasure that the burst interleaver + LDPC are designed to absorb.
+    // that physical frame (~50% burst loss on Good fading, §14.25). Trusting the
+    // fixed stride instead turns a faded frame into a clean zero-LLR erasure that
+    // ARQ resends.
     constexpr bool kBurstPerFrameTimingRetry = false;
     constexpr float kBurstContinuationRetryThreshold = 48.0f;
     constexpr float kBurstContinuationRetryMax = 320.0f;
@@ -1197,8 +1190,7 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
                   log_prefix_.c_str());
     }
     burst_soft_buffer_.push_back(std::move(soft));
-    // EARLY-FRAME-DECODE: for a
-    // NON-interleaved group this physical frame IS one logical frame — LDPC it NOW,
+    // EARLY-FRAME-DECODE: this physical frame IS one logical frame — LDPC it NOW,
     // in the inter-frame idle, so finalize only decodes the group-start + erasure
     // frames before the ACK emits (decode-tail off the turnaround; also smooths RX
     // CPU — no LDPC burst at group end). Decoded with the CURRENT burst_cfo_
@@ -1207,7 +1199,7 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
     // at finalize only (once per frame). When descriptor geometry is absent, this
     // decode is also how the receiver obtains the CRC-protected physical-tail proof.
     bool physical_tail = false;
-    if (!use_burst_interleave_ && burst_transport_rx_) {
+    if (burst_transport_rx_) {
         const int idx = static_cast<int>(burst_soft_buffer_.size()) - 1;
         const int saved_pending_total_cw = pending_total_cw_;
         pending_total_cw_ = fixed_frame_codewords_;
@@ -1490,111 +1482,15 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
     // stamps the drive advisory onto THIS group's tone-burst ACK.
     computeBurstLevelVerdict();
 
-    // Bytes per codeword (n=648 bits).
-    constexpr int ldpc_z_for_burst = 27;
-    constexpr int bytes_per_cw_rx = 81;
-
-    // A malformed physical-soft vector is an internal geometry failure, not an
-    // unknown-air event: this group already has descriptor/CRC-tail provenance.
-    // Fail closed as a proven 0/N outcome so the Connection emits its current SACK
-    // immediately. Silent clear+return strands the sender until its full RTO.
-    const auto fail_deinterleave_group = [&](const char* reason) {
-        logBurstDiagnosticsAbort(reason, burst_soft_buffer_.size());
-        last_group_carrier_gammas_.clear();
-        burst_gamma_sum_.clear();
-        burst_gamma_frames_ = 0;
-        finalizeGroupEvmSnr(/*geometry_proven=*/false, burst_group_size);
-        burst_air_end_provisional_.store(false, std::memory_order_relaxed);
-        provisional_burst_anchor_abs_.store(0, std::memory_order_relaxed);
-        provisional_burst_anchor_full_chirp_.store(false, std::memory_order_relaxed);
-        burst_air_end_abs_.store(0, std::memory_order_relaxed);
-        burst_data_start_abs_ = 0;
-        cfo_tracker_.applyBurstDecodeOutcome(/*logical_ok=*/0, burst_group_size);
-        anchored_burst_backstop_armed_ = false;
-        anchored_burst_payload_seen_ = false;
-        {
-            std::lock_guard<std::mutex> slock(stats_mutex_);
-            stats_.frames_failed += burst_group_size;
-        }
-        if (geometry_proven) {
-            sync_controller_.noteGroupDelivered(
-                last_burst_group_seq_, /*retransmission_required=*/true);
-        }
-        // The callback may synchronously key a SACK/retry. Retire the descriptor
-        // latch and lock before handing control across that boundary.
-        clearActiveBurstDescriptorGeometry();
-        burst_arm_provenance_ = BurstArmProvenance::NONE;
-        if (geometry_proven && burst_transport_rx_ && burst_group_callback_) {
-            ++burst_group_ordinal_;
-            LOG_MODEM(ERROR,
-                      "[%s] Burst #%u (group_seq=%u) deinterleave abort: "
-                      "emitting proven 0/%d group callback",
-                      log_prefix_.c_str(), burst_group_ordinal_,
-                      last_burst_group_seq_, burst_group_size);
-            burst_group_callback_(last_burst_group_seq_, std::vector<Bytes>{},
-                                  /*all_ok=*/false, /*quality=*/0.0f,
-                                  /*frame_mask=*/0, use_burst_interleave_,
-                                  static_cast<uint8_t>(burst_group_size),
-                                  /*geometry_proven=*/true);
-        }
-    };
-
-    // Wrap the deinterleave call so a size-mismatch throw is surfaced as a
-    // logged ERROR instead of an uncaught exception killing the audio thread.
-    //
-    // Logs every input parameter we need to diagnose the actual mismatch:
-    // expected vs received bits per frame, per-frame buffer sizes, z, cw.
-    std::vector<std::vector<float>> logical_soft;
-    if (!use_burst_interleave_) {
-        // 2026-05-29 channel-adaptive interleaver (RX decouple): the descriptor
-        // declared BURST_FLAG_INTERLEAVE=0, so the encoder applied NO byte
-        // permutation across the group (TX decouple, d5d8eaa). Each accumulated
-        // physical frame's soft bits ARE one logical frame, already in transmission
-        // order — pass them straight through. The consequence the SR-ARQ-on-Good
-        // plan depends on: per-frame LDPC success is now INDEPENDENT (a 1-3 s Good
-        // fade kills a couple of frames, not the whole 6-frame group), so a
-        // per-frame frame_mask is meaningful and the sender can resend only the dead
-        // frames + refill instead of whole-burst-resending. Interleave is reserved
-        // for Moderate/Poor, where the de-permutation buys real time/freq diversity.
-        logical_soft = std::move(burst_soft_buffer_);
-    } else {
-    try {
-        logical_soft = fec::BurstInterleaver::deinterleave(
-            burst_soft_buffer_, fixed_frame_codewords_, bytes_per_cw_rx);
-    } catch (const std::exception& e) {
-        const int expected_bits =
-            fec::BurstInterleaver::bitsPerFrame(fixed_frame_codewords_, bytes_per_cw_rx);
-        const int n_frames = static_cast<int>(burst_soft_buffer_.size());
-        size_t min_size = burst_soft_buffer_.empty() ? 0 : SIZE_MAX;
-        size_t max_size = 0;
-        for (const auto& f : burst_soft_buffer_) {
-            min_size = std::min(min_size, f.size());
-            max_size = std::max(max_size, f.size());
-        }
-        LOG_MODEM(ERROR,
-                  "[%s] BurstInterleaver::deinterleave THREW '%s' — "
-                  "z=%d cw=%d bytes_per_cw=%d expected_bits_per_frame=%d "
-                  "n_frames=%d soft_buffer_min=%zu max=%zu — failing closed",
-                  log_prefix_.c_str(), e.what(),
-                  ldpc_z_for_burst, fixed_frame_codewords_.load(), bytes_per_cw_rx,
-                  expected_bits, n_frames, min_size, max_size);
-        fail_deinterleave_group("deinterleave_size_mismatch");
-        return;
-    } catch (...) {
-        LOG_MODEM(ERROR,
-                  "[%s] BurstInterleaver::deinterleave threw UNKNOWN exception — failing closed",
-                  log_prefix_.c_str());
-        fail_deinterleave_group("deinterleave_unknown_exception");
-        return;
-    }
-    }  // end interleave-on deinterleave branch
+    // Each accumulated physical frame's soft bits ARE one logical frame, already in
+    // transmission order: per-frame LDPC success is independent (a fade kills a couple
+    // of frames, not the whole group), so the per-frame frame_mask is meaningful and the
+    // sender resends only the dead frames.
+    std::vector<std::vector<float>> logical_soft = std::move(burst_soft_buffer_);
 
     int logical_ok = 0;
     int logical_fail = 0;
-    // §SR-ARQ (2026-05-29): per-frame SACK. bit i set = logical frame i decoded OK.
-    // Meaningful as a true per-frame mask only when the group was NOT byte-interleaved
-    // (interleave-off path): then each physical frame is one independent logical frame.
-    // For an interleaved group only all_ok matters (mask collapses to all-set / 0x0000).
+    // Per-frame SACK: bit i set = logical frame i decoded OK.
     // 16 bits (2026-07-02) — width matches the tone-burst wire mask
     // (tone_burst_ack::kPayloadFrameMaskBits) end-to-end.
     uint16_t frame_mask = 0;
@@ -1603,7 +1499,7 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
     // frame's. Mapped to a quality in [0,1] for the receiver's rate feedback.
     int group_max_iters = 0;
     // §14.27 burst-transport RX: accumulate the group's decoded DATA frames so the
-    // whole interleaved burst is delivered as a unit (the SR-ARQ per-frame path is
+    // whole burst is delivered as a unit (the SR-ARQ per-frame path is
     // suppressed below when burst_transport_rx_ is set).
     std::vector<Bytes> burst_group_frames;
     int physical_erasures = 0;
@@ -1626,13 +1522,12 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
     }
 
     // EARLY-FRAME-DECODE consumption: FAIL-SAFE — the pre-decode cache is used
-    // ONLY when the group is non-interleaved AND the cache exactly mirrors the
+    // ONLY when the cache exactly mirrors the
     // logical frame list (size match; late-join head insertion grows the buffer
     // without the cache, so it mismatches and falls back to the full decode by
     // construction). A missed invalidation degrades to old behavior, never a
     // wrong decode.
     const bool predecode_ok =
-        !use_burst_interleave_ &&
         burst_predecoded_.size() == logical_soft.size() &&
         static_cast<int>(logical_soft.size()) == burst_group_size;
     for (int i = 0; i < burst_group_size; i++) {
@@ -1791,9 +1686,8 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
     provisional_burst_anchor_full_chirp_.store(false, std::memory_order_relaxed);
     burst_air_end_abs_.store(0, std::memory_order_relaxed);  // F176: group over
     burst_data_start_abs_ = 0;
-    // Deliver the whole interleaved burst as a unit. all_ok requires every
-    // logical frame of the group to have decoded — a partial group is
-    // undecodable for reassembly and must be whole-burst-resent (no SACK).
+    // Deliver the whole burst as a unit. all_ok requires every logical frame of
+    // the group to have decoded; frame_mask carries the per-frame SACK.
     const bool all_ok = (logical_ok == burst_group_size);
     // §14.36: quality = decode headroom in [0,1]; 0 if the group failed. Worst-CW
     // iteration headroom against a fixed reference (clean decodes ~0-2 iters,
@@ -1916,7 +1810,7 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
         sync_controller_.noteGroupDelivered(
             last_burst_group_seq_, /*retransmission_required=*/!all_ok);
         burst_group_callback_(last_burst_group_seq_, burst_group_frames, all_ok, quality,
-                              frame_mask, use_burst_interleave_,
+                              frame_mask, /*interleaved=*/false,
                               static_cast<uint8_t>(burst_group_size),
                               geometry_proven);
     }

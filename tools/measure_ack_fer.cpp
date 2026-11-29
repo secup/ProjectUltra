@@ -83,7 +83,6 @@ struct Args {
     // Burst-chunk (file-class keystone) parameters.
     int group = 0;               // frames per burst group (chunk length); clamps to [2,8]
     int frame_cw = static_cast<int>(v2::kDefaultFixedFrameCodewords);  // codewords per frame
-    bool burst_interleave = true; // cross-frame deep interleave ON/OFF (the A/B)
     bool burst_descriptor = false; // §14.17: emit BURST_HEADER descriptor + mis-set
                                    // decoder group size to prove the descriptor fixes it
     // 2026-07-29 diag: perfect-CSI bound. Runs every frame TWICE -- once through a
@@ -149,9 +148,9 @@ void usage(const char* argv0) {
         << " [--waveform wide|narrow] [--mod dqpsk|qpsk|d8psk|qam8|qam16|qam32|qam64]"
         << " [--rate r1_4|r1_2|r2_3|r3_4]"
         << " [--carrier-interleave 0|1]"
-        << " [--group <2..8>] [--burst-interleave 0|1]\n"
+        << " [--group <2..8>]\n"
         << "CSV (frame): snr,config,channel,mod,rate,ci,seed,n,sync_fail,decode_fail,crc_fail,pass\n"
-        << "CSV (burst): snr,config,channel,mod,rate,bi,group,seed,chunks,frames_total,"
+        << "CSV (burst): snr,config,channel,mod,rate,group,seed,chunks,frames_total,"
            "frames_recovered,chunks_complete,chunk_sync_fail\n";
 }
 
@@ -252,8 +251,6 @@ Args parseArgs(int argc, char** argv) {
             args.group = std::stoi(requireValue("--group"));
         } else if (key == "--frame-cw") {
             args.frame_cw = std::stoi(requireValue("--frame-cw"));
-        } else if (key == "--burst-interleave") {
-            args.burst_interleave = std::stoi(requireValue("--burst-interleave")) != 0;
         } else if (key == "--burst-descriptor") {
             args.burst_descriptor = std::stoi(requireValue("--burst-descriptor")) != 0;
         } else if (key == "--genie-true-h") {
@@ -1200,13 +1197,11 @@ BurstCounts measureBurst(const Args& args) {
         // depth); the channel persists (fade keeps advancing).
         gui::StreamingEncoder encoder;
         configureEncoder(encoder, args);
-        encoder.setBurstInterleave(args.burst_interleave);
-        encoder.setBurstInterleaveGroupSize(group);
+        encoder.setBurstGroupSize(group);
 
         gui::StreamingDecoder decoder;
         configureDecoder(decoder, args);  // connected path (BurstChunk != AckFull)
-        decoder.setBurstInterleave(args.burst_interleave);
-        decoder.setBurstInterleaveGroupSize(group);
+        decoder.setBurstGroupSize(group);
         // ULTRA_MEASURE_BURST_NO_ANCHOR_WAIT=1 (default OFF, diagnostic): skip the
         // full-anchor demand so the LIGHT-LTS marked group start (data-sync corr
         // ~0.26, below the 0.52 full-anchor threshold) is accepted and burst
@@ -1221,7 +1216,7 @@ BurstCounts measureBurst(const Args& args) {
         // §14.17 self-describing burst: when enabled, the encoder emits a full-anchor
         // BURST_HEADER descriptor declaring the group params. To prove the descriptor
         // actually drives the decoder (the cross-station 0/8 fix), deliberately
-        // mis-configure the decoder here: wrong group size + interleave OFF. If the
+        // mis-configure the decoder here: wrong group size. If the
         // descriptor works, the RX reconfigures itself and still recovers the group.
         if (args.burst_descriptor) {
             encoder.setBurstDescriptorEnabled(true);
@@ -1231,11 +1226,10 @@ BurstCounts measureBurst(const Args& args) {
             // §14.17 proof: deliberately mis-config the RX; if the descriptor works
             // the RX reconfigures itself and still recovers the group.
             const int wrong_group = (group >= 4) ? 2 : 8;
-            decoder.setBurstInterleaveGroupSize(wrong_group);
-            decoder.setBurstInterleave(false);
+            decoder.setBurstGroupSize(wrong_group);
         }
 
-        const int clamped = encoder.getBurstInterleaveGroupSize();  // [2,8]
+        const int clamped = encoder.getBurstGroupSize();  // [2,8]
         std::vector<Bytes> frames;
         std::vector<Bytes> expected;
         frames.reserve(static_cast<size_t>(clamped));
@@ -1253,17 +1247,15 @@ BurstCounts measureBurst(const Args& args) {
         }
 
         // encodeBurstLight() does not transmit the ARQ-owned bytes verbatim: for a
-        // multi-frame, non-interleaved OFDM turn it clears stale physical-tail bits
+        // multi-frame OFDM turn it clears stale physical-tail bits
         // and stamps PHYSICAL_BURST_END into the final private wire copy.  Compare
         // against that actual wire image.  Otherwise a perfect N/N decode is reported
         // as (N-1)/N solely because the final frame's CRC-protected flags byte differs.
-        // This used to make every group=2 AWGN Z=81 control read 1/2 and zero complete
-        // chunks even though the decoder log showed both frames successful.
         expected = gui::streaming_frame_policy::preparePhysicalBurstFrames(
             expected,
             gui::streaming_frame_policy::shouldStampPhysicalBurstEnd(
                 expected.size(), args.waveform,
-                /*supports_data_preamble=*/true, args.burst_interleave));
+                /*supports_data_preamble=*/true));
 
         // HARNESS FIDELITY (2026-07-29): FULL chirp+LTS anchor at the group start.
         //
@@ -1273,7 +1265,7 @@ BurstCounts measureBurst(const Args& args) {
         // 0.52 full-anchor threshold that decoder.expectFullOFDMAnchorOnce() (set
         // above, per chunk) enforces. So the marked group-start frame was REJECTED
         // three times and the decoder instead accepted a LATER, unmarked member frame
-        // (corr 0.95). wasBurstInterleaved() is therefore false at the burst_marker
+        // (corr 0.95). groupStartMarkerLatched() is therefore false at the burst_marker
         // test (streaming_ofdm_decode.cpp:1568), "entering accumulation" never fires,
         // and every frame is decoded as an isolated frame — measured: 0 "Burst frame
         // N/M demodulated" lines in a full DEBUG trace of a burst_chunk run.
@@ -1426,14 +1418,13 @@ int main(int argc, char** argv) {
 
         if (args.config == MeasureConfig::BurstChunk) {
             const BurstCounts bc = measureBurst(args);
-            // CSV: snr,config,channel,mod,rate,bi,group,seed,chunks,frames_total,
+            // CSV: snr,config,channel,mod,rate,group,seed,chunks,frames_total,
             //      frames_recovered,chunks_complete,chunk_sync_fail
             std::cout << args.snr_db << ","
                       << args.config_name << ","
                       << args.channel_name << ","
                       << args.mod_name << ","
                       << args.rate_name << ","
-                      << (args.burst_interleave ? 1 : 0) << ","
                       << (args.group > 0 ? args.group : 8) << ","
                       << args.seed << ","
                       << bc.chunks << ","

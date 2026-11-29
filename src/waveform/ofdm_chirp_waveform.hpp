@@ -154,8 +154,8 @@ public:
     // OFDM-Chirp Specific
     // ========================================================================
 
-    // Burst interleave marker: true if last detectDataSync() found negated LTS
-    bool wasBurstInterleaved() const override { return burst_interleave_latched_; }
+    // Burst group-start marker: true if last detectDataSync() found negated LTS1
+    bool groupStartMarkerLatched() const override { return group_start_marker_latched_; }
     float getLastTimingOffsetSamples() const override;
 
     // Pilot spacing for interleaver geometry
@@ -216,12 +216,12 @@ private:
     size_t absolute_training_start_sample_ = 0;
     bool has_absolute_training_start_sample_ = false;
 
-    // Burst interleave marker detection (LTS sign)
+    // Burst group-start marker detection (negated LTS1)
     // Two-flag design:
-    //   burst_interleaved_detected_: consumed by process() to undo LTS negation (one-shot)
-    //   burst_interleave_latched_: readable by streaming_decoder after process() returns
-    bool burst_interleaved_detected_ = false;
-    bool burst_interleave_latched_ = false;
+    //   group_start_marker_detected_: consumed by process() to undo LTS negation (one-shot)
+    //   group_start_marker_latched_: readable by streaming_decoder after process() returns
+    bool group_start_marker_detected_ = false;
+    bool group_start_marker_latched_ = false;
 };
 
 } // namespace ultra

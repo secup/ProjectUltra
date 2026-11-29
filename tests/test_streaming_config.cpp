@@ -91,22 +91,22 @@ void test_burst_group_clamps_match() {
     StreamingEncoder encoder;
     StreamingDecoder decoder;
 
-    encoder.setBurstInterleaveGroupSize(1);
-    decoder.setBurstInterleaveGroupSize(1);
-    CHECK(encoder.getBurstInterleaveGroupSize() == 2, "encoder burst group should clamp low values");
-    CHECK(decoder.getBurstInterleaveGroupSize() == 2, "decoder burst group should clamp low values");
+    encoder.setBurstGroupSize(1);
+    decoder.setBurstGroupSize(1);
+    CHECK(encoder.getBurstGroupSize() == 2, "encoder burst group should clamp low values");
+    CHECK(decoder.getBurstGroupSize() == 2, "decoder burst group should clamp low values");
 
-    encoder.setBurstInterleaveGroupSize(99);
-    decoder.setBurstInterleaveGroupSize(99);
+    encoder.setBurstGroupSize(99);
+    decoder.setBurstGroupSize(99);
     // Ceiling raised 8 -> 32 (2026-05-26): deep burst groups span multiple
     // coherence times for file-class fade diversity (see sanitizeBurstGroupSize).
-    CHECK(encoder.getBurstInterleaveGroupSize() == 32, "encoder burst group should clamp high values");
-    CHECK(decoder.getBurstInterleaveGroupSize() == 32, "decoder burst group should clamp high values");
+    CHECK(encoder.getBurstGroupSize() == 32, "encoder burst group should clamp high values");
+    CHECK(decoder.getBurstGroupSize() == 32, "decoder burst group should clamp high values");
 
-    encoder.setBurstInterleaveGroupSize(6);
-    decoder.setBurstInterleaveGroupSize(6);
-    CHECK(encoder.getBurstInterleaveGroupSize() == 6, "encoder burst group should preserve valid values");
-    CHECK(decoder.getBurstInterleaveGroupSize() == 6, "decoder burst group should preserve valid values");
+    encoder.setBurstGroupSize(6);
+    decoder.setBurstGroupSize(6);
+    CHECK(encoder.getBurstGroupSize() == 6, "encoder burst group should preserve valid values");
+    CHECK(decoder.getBurstGroupSize() == 6, "decoder burst group should preserve valid values");
 }
 
 void test_decoder_buffer_capacity_policy() {
@@ -324,8 +324,7 @@ void test_per_request_full_anchor_matches_descriptor_and_phy() {
         encoder.setOFDMConfig(cfg);
         encoder.setDataMode(kMod, kRate);
         encoder.setFixedFrameCodewords(kCw);
-        encoder.setBurstInterleave(false);
-        encoder.setBurstInterleaveGroupSize(kGroup);
+        encoder.setBurstGroupSize(kGroup);
         encoder.setBurstDescriptorEnabled(true);
         encoder.setBurstDescriptorIdentity("ALPHA", "BRAVO");
         encoder.setBurstGroupSeq(12);
@@ -466,8 +465,7 @@ void test_repair_burst_recovers_weaker_descriptor_before_stronger_full_group() {
     encoder.setOFDMConfig(cfg);
     encoder.setDataMode(kMod, kRate);
     encoder.setFixedFrameCodewords(kCw);
-    encoder.setBurstInterleave(false);
-    encoder.setBurstInterleaveGroupSize(kGroup);
+    encoder.setBurstGroupSize(kGroup);
     encoder.setBurstDescriptorEnabled(true);
     encoder.setBurstDescriptorIdentity("ALPHA", "BRAVO");
     encoder.setBurstGroupSeq(44);
@@ -546,8 +544,7 @@ void test_repair_burst_recovers_weaker_descriptor_before_stronger_full_group() {
     decoder.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP,
                                  cfg, kMod, kRate);
     decoder.setFixedFrameCodewords(8);  // deliberately stale pre-descriptor geometry
-    decoder.setBurstInterleave(false);
-    decoder.setBurstInterleaveGroupSize(4);
+    decoder.setBurstGroupSize(4);
     decoder.applyPendingConfigForTesting();
 
     bool saw_descriptor = false;
@@ -617,8 +614,7 @@ void test_burst_descriptor_regrids_stale_8psk_cw_count() {
         encoder.setOFDMConfig(cfg);
         encoder.setDataMode(kMod, kRate);
         encoder.setFixedFrameCodewords(geometry.cw);
-        encoder.setBurstInterleave(false);
-        encoder.setBurstInterleaveGroupSize(2);
+        encoder.setBurstGroupSize(2);
         encoder.setBurstDescriptorEnabled(true);
         encoder.setBurstDescriptorIdentity("ALPHA", "BRAVO");
         encoder.setBurstGroupSeq(11);
@@ -646,8 +642,7 @@ void test_burst_descriptor_regrids_stale_8psk_cw_count() {
         decoder.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP,
                                      cfg, kMod, kRate);
         decoder.setFixedFrameCodewords(geometry.stale_rx_cw);
-        decoder.setBurstInterleave(false);
-        decoder.setBurstInterleaveGroupSize(4);
+        decoder.setBurstGroupSize(4);
         decoder.applyPendingConfigForTesting();
 
         bool callback_fired = false;
@@ -713,8 +708,7 @@ void test_descriptor_mode_hop_preserves_live_geometry() {
     encoder.setOFDMConfig(target_cfg);
     encoder.setDataMode(kTargetMod, kTargetRate);
     encoder.setFixedFrameCodewords(kCw);
-    encoder.setBurstInterleave(false);
-    encoder.setBurstInterleaveGroupSize(kGroup);
+    encoder.setBurstGroupSize(kGroup);
     encoder.setBurstDescriptorEnabled(true);
     encoder.setBurstDescriptorIdentity("ALPHA", "BRAVO");
     encoder.setBurstGroupSeq(31);
@@ -738,8 +732,7 @@ void test_descriptor_mode_hop_preserves_live_geometry() {
     decoder.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP,
                                  source_cfg, Modulation::QPSK, CodeRate::R3_4);
     decoder.setFixedFrameCodewords(8);
-    decoder.setBurstInterleave(false);
-    decoder.setBurstInterleaveGroupSize(4);
+    decoder.setBurstGroupSize(4);
     decoder.applyPendingConfigForTesting();
 
     StreamingDecoder z27_reference;
@@ -799,8 +792,7 @@ void test_timeout_abort_retires_descriptor_before_callback() {
     encoder.setOFDMConfig(cfg);
     encoder.setDataMode(kMod, kRate);
     encoder.setFixedFrameCodewords(kCw);
-    encoder.setBurstInterleave(false);
-    encoder.setBurstInterleaveGroupSize(kGroup);
+    encoder.setBurstGroupSize(kGroup);
     encoder.setBurstDescriptorEnabled(true);
     encoder.setBurstDescriptorIdentity("ALPHA", "BRAVO");
     encoder.setBurstGroupSeq(32);
@@ -822,8 +814,7 @@ void test_timeout_abort_retires_descriptor_before_callback() {
     decoder.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP,
                                  cfg, kMod, kRate);
     decoder.setFixedFrameCodewords(12);
-    decoder.setBurstInterleave(false);
-    decoder.setBurstInterleaveGroupSize(4);
+    decoder.setBurstGroupSize(4);
     decoder.applyPendingConfigForTesting();
     const size_t z27_samples = decoder.waveformFrameSamplesForTesting(kCw);
 

@@ -22,7 +22,6 @@
 #include "sync/signal_policy.hpp"
 #include "waveform/ofdm_chirp_waveform.hpp"
 #include "fec/frame_interleaver.hpp"  // Frame-level interleaving for fixed-CW frames
-#include "fec/burst_interleaver.hpp"  // Burst-level long interleaver
 #include "ultra/fec.hpp"              // LDPCDecoder for robust single-CW decode
 #include "fec/ldpc_codec.hpp"         // getRecommendedIterations
 #include "ultra/logging.hpp"
@@ -341,7 +340,7 @@ void StreamingDecoder::applyPendingActiveBurstDescriptorGeometryReset() {
     clearActiveBurstDescriptorGeometry();
 }
 
-void StreamingDecoder::setBurstInterleaveGroupSize(int size) {
+void StreamingDecoder::setBurstGroupSize(int size) {
     // PHANTOM-FRAME fix (2026-07-04, R3/4 ACK-miss forensics): while a group is
     // mid-collection the size in force came from THAT group's own BURST_HEADER
     // descriptor (streaming_ofdm_decode.cpp ~752) — the receiver self-describes
@@ -521,7 +520,6 @@ void StreamingDecoder::feedAudio(const float* samples, size_t count) {
             sync_controller_.have_burst_descriptor_) {
             state_ = DecoderState::SEARCHING;
             pending_total_cw_ = 0;
-            burst_blocks_decoded_ = 0;
             deferActiveBurstDescriptorGeometryResetLocked();
             burst_soft_buffer_.clear();
             burst_predecoded_.clear();
@@ -950,7 +948,6 @@ bool StreamingDecoder::resetFalseOFDMStateAfterRecoveredConnect(
     last_sync_expected_full_anchor_ = false;
     truncation_hold_sync_pos_ = 0;
     truncation_hold_frame_len_ = 0;
-    burst_blocks_decoded_ = 0;
 
     clearActiveBurstDescriptorGeometry();
     if (waveform_) {
@@ -972,7 +969,6 @@ bool StreamingDecoder::resetFalseOFDMStateAfterRecoveredConnect(
     burst_min_block_ = 0;
     burst_logical_index_ = -1;
     last_decoded_sync_pos_ = SIZE_MAX;
-    use_burst_interleave_ = false;
 
     burst_air_end_provisional_.store(false, std::memory_order_relaxed);
     provisional_burst_anchor_abs_.store(0, std::memory_order_relaxed);
@@ -1160,7 +1156,6 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
     burst_data_start_abs_ = 0;
     mc_burst_pending_frame_ = false;
     mc_burst_pending_soft_bits_.clear();
-    use_burst_interleave_ = false;  // Re-enabled by caller if needed
 
     // CRITICAL: Reset sync_controller_.ring_.correlation_pos_ to current write position
     // Otherwise we'll search old data from previous mode
@@ -1732,7 +1727,6 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     burst_logical_index_ = -1;
     truncation_hold_sync_pos_ = 0;
     truncation_hold_frame_len_ = 0;
-    burst_blocks_decoded_ = 0;
     deferActiveBurstDescriptorGeometryResetLocked();
     burst_soft_buffer_.clear();
     burst_predecoded_.clear();
@@ -1763,7 +1757,6 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     constellation_cache_.clear();
     constellation_cache_time_ = std::chrono::steady_clock::time_point{};
     constellation_mod_cache_valid_ = false;
-    use_burst_interleave_ = false;
     new_data_available_ = false;
     last_decoded_sync_pos_ = SIZE_MAX;
     sync_controller_.ring_.search_floor_abs_ = 0;

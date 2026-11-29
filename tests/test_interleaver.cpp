@@ -1,5 +1,4 @@
 #include "ultra/fec.hpp"
-#include "fec/burst_interleaver.hpp"
 #include "fec/frame_interleaver.hpp"
 #include <iostream>
 #include <vector>
@@ -268,60 +267,8 @@ bool testFrameInterleaverByteMapping() {
     return true;
 }
 
-bool testBurstInterleaverRoundTrip() {
-    std::cout << "Test 7: Burst interleaver byte-to-soft inverse..." << std::flush;
-
-    constexpr int frame_count = 4;
-    std::vector<std::vector<uint8_t>> logical(
-        frame_count,
-        std::vector<uint8_t>(ultra::fec::BurstInterleaver::BYTES_PER_FRAME));
-
-    for (int frame = 0; frame < frame_count; ++frame) {
-        for (int byte = 0; byte < ultra::fec::BurstInterleaver::BYTES_PER_FRAME; ++byte) {
-            logical[frame][byte] = static_cast<uint8_t>((frame * 71 + byte * 29 + 0x11) & 0xFF);
-        }
-    }
-
-    auto physical = ultra::fec::BurstInterleaver::interleave(logical);
-    if (physical.size() != logical.size()) {
-        std::cout << " FAILED (wrong physical frame count)\n";
-        return false;
-    }
-
-    std::vector<std::vector<float>> physical_soft(
-        frame_count,
-        std::vector<float>(ultra::fec::BurstInterleaver::BITS_PER_FRAME));
-
-    for (int frame = 0; frame < frame_count; ++frame) {
-        for (int byte = 0; byte < ultra::fec::BurstInterleaver::BYTES_PER_FRAME; ++byte) {
-            for (int bit = 0; bit < 8; ++bit) {
-                physical_soft[frame][byte * 8 + bit] =
-                    static_cast<float>((physical[frame][byte] >> (7 - bit)) & 1);
-            }
-        }
-    }
-
-    auto recovered = ultra::fec::BurstInterleaver::deinterleave(physical_soft);
-    for (int frame = 0; frame < frame_count; ++frame) {
-        for (int byte = 0; byte < ultra::fec::BurstInterleaver::BYTES_PER_FRAME; ++byte) {
-            for (int bit = 0; bit < 8; ++bit) {
-                bool expected = ((logical[frame][byte] >> (7 - bit)) & 1) != 0;
-                bool actual = recovered[frame][byte * 8 + bit] > 0.5f;
-                if (actual != expected) {
-                    std::cout << " FAILED at frame=" << frame
-                              << " byte=" << byte << " bit=" << bit << "\n";
-                    return false;
-                }
-            }
-        }
-    }
-
-    std::cout << " OK\n";
-    return true;
-}
-
-bool testFrameAndBurstInterleaverValidation() {
-    std::cout << "Test 8: Frame/burst interleaver validation..." << std::flush;
+bool testFrameInterleaverValidation() {
+    std::cout << "Test 7: Frame interleaver validation..." << std::flush;
 
     bool frame_threw = false;
     try {
@@ -330,17 +277,7 @@ bool testFrameAndBurstInterleaverValidation() {
         frame_threw = true;
     }
 
-    bool burst_threw = false;
-    try {
-        ultra::fec::BurstInterleaver::interleave({
-            std::vector<uint8_t>(ultra::fec::BurstInterleaver::BYTES_PER_FRAME),
-            std::vector<uint8_t>(ultra::fec::BurstInterleaver::BYTES_PER_FRAME - 1),
-        });
-    } catch (const std::invalid_argument&) {
-        burst_threw = true;
-    }
-
-    if (!frame_threw || !burst_threw) {
+    if (!frame_threw) {
         std::cout << " FAILED (expected invalid_argument)\n";
         return false;
     }
@@ -360,8 +297,7 @@ int main() {
     if (!testDifferentSizes()) failures++;
     if (!testFrameInterleaverSoftRoundTrip()) failures++;
     if (!testFrameInterleaverByteMapping()) failures++;
-    if (!testBurstInterleaverRoundTrip()) failures++;
-    if (!testFrameAndBurstInterleaverValidation()) failures++;
+    if (!testFrameInterleaverValidation()) failures++;
 
     std::cout << "\n";
     if (failures == 0) {

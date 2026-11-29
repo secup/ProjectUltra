@@ -207,8 +207,7 @@ void test_burst_header_roundtrip() {
         auto original = ControlFrame::makeBurstHeader(
             "VA2MVR", "W1AW", 7, /*group_size=*/8, /*cw_per_frame=*/8,
             Modulation::QPSK, CodeRate::R3_4,
-            ControlFrame::BURST_FLAG_INTERLEAVE |
-                ControlFrame::BURST_FLAG_CARRIER_LDPC |
+            ControlFrame::BURST_FLAG_CARRIER_LDPC |
                 ControlFrame::BURST_FLAG_CURRENT_GROUP_FULL_ANCHOR);
 
         auto serialized = original.serialize();
@@ -221,7 +220,6 @@ void test_burst_header_roundtrip() {
         assert(info.cw_per_frame == 8);
         assert(info.modulation == Modulation::QPSK);
         assert(info.code_rate == CodeRate::R3_4);
-        assert(info.burst_interleave == true);
         assert(info.carrier_ldpc == true);
         assert(info.current_group_full_anchor == true);
 
@@ -229,7 +227,7 @@ void test_burst_header_roundtrip() {
         auto plain = ControlFrame::makeBurstHeader("VA2MVR", "W1AW", 0, 4, 4,
                                                    Modulation::DQPSK, CodeRate::R1_2, 0);
         auto plain_info = ControlFrame::deserialize(plain.serialize())->getBurstHeaderInfo();
-        assert(!plain_info.burst_interleave && !plain_info.carrier_ldpc);
+        assert(!plain_info.carrier_ldpc);
         assert(!plain_info.current_group_full_anchor);
         assert(plain_info.group_size == 4 && plain_info.cw_per_frame == 4);
 

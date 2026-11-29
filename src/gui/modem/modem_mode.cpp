@@ -429,26 +429,21 @@ void ModemEngine::setDataMode(Modulation mod, CodeRate rate) {
         streaming_encoder_->setDataMode(mod, rate);
     }
 
-    // Cross-frame burst interleave is OFF for every modulation: the HF fade is
-    // time-localized, so spreading each codeword over all N frames turns one dead frame
-    // into a whole-group 0/N crater (IONOS rig A/B F440-449, MPG@20, 2026-07-21:
-    // interleave off = +37 % goodput, 5x fewer craters). Per-frame SR-ARQ SACK instead.
-    // The encoder, the connection's ARQ semantics and the descriptor bit all agree.
-    constexpr bool burst_interleave_on = false;
+    // Each physical burst frame carries one logical frame (no cross-frame interleave):
+    // the HF fade is time-localized, so per-frame SR-ARQ SACK resends only the dead
+    // frames.
     const int burst_group =
         static_cast<int>(protocol::connection_policy::kBurstInterleaveGroupFrames);
     if (streaming_encoder_) {
-        streaming_encoder_->setBurstInterleaveGroupSize(burst_group);
-        streaming_encoder_->setBurstInterleave(burst_interleave_on);
+        streaming_encoder_->setBurstGroupSize(burst_group);
     }
     if (streaming_decoder_) {
-        streaming_decoder_->setBurstInterleaveGroupSize(burst_group);
-        streaming_decoder_->setBurstInterleave(burst_interleave_on);
+        streaming_decoder_->setBurstGroupSize(burst_group);
     }
 
-    LOG_MODEM(INFO, "Data mode set to: %s (pilots=%d, spacing=%d, burst_interleave=%d)",
+    LOG_MODEM(INFO, "Data mode set to: %s (pilots=%d, spacing=%d)",
               getModeDescription(mod, rate), config_.use_pilots ? 1 : 0,
-              config_.pilot_spacing, burst_interleave_on ? 1 : 0);
+              config_.pilot_spacing);
 }
 
 // R4: setAdaptivePreamblePeerFading + syncAdaptiveShortDataPreamble removed — the adaptive

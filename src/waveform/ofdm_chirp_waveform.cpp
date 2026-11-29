@@ -532,8 +532,8 @@ bool OFDMChirpWaveform::detectSync(SampleSpan samples, SyncResult& result, float
         return false;
     }
 
-    burst_interleave_latched_ = false;
-    burst_interleaved_detected_ = false;
+    group_start_marker_latched_ = false;
+    group_start_marker_detected_ = false;
 
     // Full dual detector FIRST — correct for cold acquisition and session-first/resend full
     // anchors. It cleanly FAILS on a short single chirp (no down-chirp/gap to match) rather than
@@ -603,13 +603,13 @@ bool OFDMChirpWaveform::detectSync(SampleSpan samples, SyncResult& result, float
                     static_cast<float>(symbol_samples) / config_.sample_rate;
                 const Complex cfo_comp(std::cos(-cfo_phase), std::sin(-cfo_phase));
                 const Complex marker_metric = marker_p * cfo_comp;
-                burst_interleaved_detected_ = (marker_metric.real() < 0.0f);
-                burst_interleave_latched_ = burst_interleaved_detected_;
+                group_start_marker_detected_ = (marker_metric.real() < 0.0f);
+                group_start_marker_latched_ = group_start_marker_detected_;
                 if (ultra::phyDiagnosticsEnabled()) {
                     std::ostringstream oss;
                     oss << "burst_marker site=chirp re=" << marker_metric.real()
                         << " im=" << marker_metric.imag()
-                        << " latched=" << (burst_interleave_latched_ ? 1 : 0);
+                        << " latched=" << (group_start_marker_latched_ ? 1 : 0);
                     ultra::phyDiagLine(oss.str());
                 }
             }
@@ -618,7 +618,7 @@ bool OFDMChirpWaveform::detectSync(SampleSpan samples, SyncResult& result, float
         LOG_MODEM(INFO,
                   "OFDMChirpWaveform: Chirp detected at %d, CFO=%.1f Hz, training_start=%d%s",
                   chirp_result.up_chirp_start, chirp_result.cfo_hz, result.start_sample,
-                  burst_interleaved_detected_ ? " [BURST-INTERLEAVED]" : "");
+                  group_start_marker_detected_ ? " [GROUP-START]" : "");
     }
 
     return result.detected;
@@ -753,8 +753,8 @@ bool OFDMChirpWaveform::detectFrameStructure(SampleSpan samples, SyncResult& res
     result.correlation = 0.0f;
     result.cfo_hz = known_cfo_hz;
     result.has_training = true;
-    burst_interleave_latched_ = false;
-    burst_interleaved_detected_ = false;
+    group_start_marker_latched_ = false;
+    group_start_marker_detected_ = false;
 
     const int Ls = getSamplesPerSymbol();
     const int N = static_cast<int>(config_.fft_size);
@@ -938,8 +938,8 @@ bool OFDMChirpWaveform::detectFrameStructure(SampleSpan samples, SyncResult& res
     const double resid_cfo =
         std::arg(marked ? -slts : slts) / (2.0 * M_PI * Ls / config_.sample_rate);
     result.measured_cfo_hz = known_cfo_hz + static_cast<float>(resid_cfo);
-    burst_interleaved_detected_ = marked;  // LTS1 negated = group-start marker
-    burst_interleave_latched_ = burst_interleaved_detected_;
+    group_start_marker_detected_ = marked;  // LTS1 negated = group-start marker
+    group_start_marker_latched_ = group_start_marker_detected_;
     // Per-cell coherence estimate: E[chi] = rho^2 * n + K * (1 - rho^2) for unit phasors of
     // coherence rho, so rho^2 = (chi - K) / (n - K). Reported as the sync correlation.
     double n_tot = 0.0;
@@ -961,7 +961,7 @@ bool OFDMChirpWaveform::detectFrameStructure(SampleSpan samples, SyncResult& res
               "OFDMChirpWaveform: STRUCTURE sync at %d chi=%.1f (T=%.1f, %zu tests) rho=%.2f "
               "ramp_late=%+.1f resid_cfo=%+.2f Hz (known %.1f)%s",
               start, peak, kThreshold, tests, result.correlation, late, resid_cfo, known_cfo_hz,
-              burst_interleaved_detected_ ? " [BURST-INTERLEAVED]" : "");
+              group_start_marker_detected_ ? " [GROUP-START]" : "");
     return true;
 }
 
@@ -1298,8 +1298,8 @@ bool OFDMChirpWaveform::detectDataSync(SampleSpan samples, SyncResult& result,
     result.correlation = best_corr;
 
     // Reset latched marker at start of each detection attempt
-    burst_interleave_latched_ = false;
-    burst_interleaved_detected_ = false;
+    group_start_marker_latched_ = false;
+    group_start_marker_detected_ = false;
 
     if (best_corr > threshold) {
         result.detected = true;
@@ -1308,19 +1308,19 @@ bool OFDMChirpWaveform::detectDataSync(SampleSpan samples, SyncResult& result,
         synced_ = true;
         last_cfo_ = known_cfo_hz;
 
-        // Check LTS sign for burst interleave marker.
+        // Check LTS sign for the burst group-start marker.
         // Compensate expected CFO phase rotation between repeated halves:
         // phase = 2*pi*CFO*L/fs. Negated first LTS then appears as negative real part.
         float cfo_phase = 2.0f * M_PI * known_cfo_hz * symbol_samples / config_.sample_rate;
         Complex cfo_comp(std::cos(-cfo_phase), std::sin(-cfo_phase));
         Complex marker_metric = best_p * cfo_comp;
-        burst_interleaved_detected_ = (marker_metric.real() < 0.0f);
-        burst_interleave_latched_ = burst_interleaved_detected_;
+        group_start_marker_detected_ = (marker_metric.real() < 0.0f);
+        group_start_marker_latched_ = group_start_marker_detected_;
         // The pair's own CFO: its rotation between the two symbols, marker removed, relative to the
         // known CFO it searched at. The marker decision just made assumes that rotation is within a
         // quarter turn, so the measurement covers known +- fs / (4 L) (10.7 Hz wideband); the
         // decoder uses it only when the tracker holds no measurement (BUG-STRUCTURE-ACQ-DROPS-CFO).
-        const Complex own_rotation = burst_interleaved_detected_ ? -marker_metric : marker_metric;
+        const Complex own_rotation = group_start_marker_detected_ ? -marker_metric : marker_metric;
         result.measured_cfo_hz =
             known_cfo_hz + static_cast<float>(std::arg(own_rotation) * config_.sample_rate /
                                               (2.0 * M_PI * symbol_samples));
@@ -1329,14 +1329,14 @@ bool OFDMChirpWaveform::detectDataSync(SampleSpan samples, SyncResult& result,
             oss << "burst_marker site=warm re=" << marker_metric.real()
                 << " im=" << marker_metric.imag()
                 << " sc=" << best_schmidl_corr << " mf=" << best_matched_corr
-                << " latched=" << (burst_interleave_latched_ ? 1 : 0);
+                << " latched=" << (group_start_marker_latched_ ? 1 : 0);
             ultra::phyDiagLine(oss.str());
         }
 
         LOG_MODEM(INFO,
                   "OFDMChirpWaveform: Data sync detected at %d, corr=%.2f (sc=%.2f mf=%.2f), using CFO=%.1f Hz%s",
                   best_offset, best_corr, best_schmidl_corr, best_matched_corr, known_cfo_hz,
-                  burst_interleaved_detected_ ? " [BURST-INTERLEAVED]" : "");
+                  group_start_marker_detected_ ? " [GROUP-START]" : "");
     }
 
     return result.detected;
@@ -1390,13 +1390,13 @@ bool OFDMChirpWaveform::process(SampleSpan samples) {
     // This ensures CFO correction starts from the correct accumulated phase
     demodulator_->setFrequencyOffsetWithPhase(cfo_hz_, initial_phase_rad);
 
-    // If burst interleave marker was detected, undo LTS negation before channel estimation.
+    // If the group-start marker was detected, undo LTS negation before channel estimation.
     // The TX negated the first LTS symbol as a marker. We must restore it so the
     // demodulator sees correct training data for channel estimation.
     // ONE-SHOT: consume the flag immediately so continuation frames aren't affected.
     bool ready;
-    if (burst_interleaved_detected_) {
-        burst_interleaved_detected_ = false;  // One-shot: consume before continuation frames
+    if (group_start_marker_detected_) {
+        group_start_marker_detected_ = false;  // One-shot: consume before continuation frames
 
         // Create mutable copy and negate first LTS symbol
         std::vector<float> modified(samples.begin(), samples.end());

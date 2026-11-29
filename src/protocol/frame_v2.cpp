@@ -2273,11 +2273,10 @@ Bytes encodeFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count,
     }
 
     // Apply frame-level interleaving — spreads bits ACROSS the frame's codewords.
-    // 2026-05-28: when cw_count==1 (long-LDPC z=81 path), there is no other
-    // codeword to spread bits across, so the frame-level interleaver step is
-    // omitted entirely (the result is just the lone codeword's coded bytes).
-    // BurstInterleaver (cross-frame) and ChannelInterleaver (within-CW across
-    // OFDM symbols) still apply — they protect different impairments.
+    // When cw_count==1 there is no other codeword to spread bits across, so the
+    // frame-level interleaver step is omitted (the result is just the lone
+    // codeword's coded bytes). The ChannelInterleaver (within-CW across OFDM
+    // symbols) still applies.
     if (cw_count == 1) {
         return coded_codewords.empty() ? Bytes{} : coded_codewords[0];
     }

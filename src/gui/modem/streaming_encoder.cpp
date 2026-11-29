@@ -11,7 +11,6 @@
 #include "waveform/mc_dpsk_waveform.hpp"
 #include "waveform/tone_burst_ack/tone_burst_encoder.hpp"
 #include "fec/frame_interleaver.hpp"
-#include "fec/burst_interleaver.hpp"
 #include "protocol/connection_policy.hpp"
 #include "protocol/mcdpsk_frame.hpp"
 #include "protocol/ofdm_data_frame.hpp"
@@ -153,7 +152,7 @@ void StreamingEncoder::applyPaprReductionIfNeeded(std::vector<float>& samples,
     }
 }
 
-void StreamingEncoder::setBurstInterleaveGroupSize(int size) {
+void StreamingEncoder::setBurstGroupSize(int size) {
     burst_group_size_ = ofdm_link_adaptation::sanitizeBurstGroupSize(size);
 }
 
@@ -531,8 +530,7 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
     // (shouldStampPhysicalBurstEnd).
     const bool stamp_physical_end =
         streaming_frame_policy::shouldStampPhysicalBurstEnd(
-            frame_data_list.size(), mode_, waveform_->supportsDataPreamble(),
-            use_burst_interleave_);
+            frame_data_list.size(), mode_, waveform_->supportsDataPreamble());
     const std::vector<Bytes> wire_frame_data_list =
         streaming_frame_policy::preparePhysicalBurstFrames(
             frame_data_list, stamp_physical_end);
@@ -596,11 +594,10 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
     next_physical_index_ = 0;
     next_physical_count_ = 1;
 
-    // Phase 2: Group into N-frame subgroups, burst-interleave each group
-    // Track which groups are burst-interleaved (for LTS marker)
+    // Phase 2: Group into N-frame subgroups and mark each group start (LTS marker)
     const int BURST_GROUP_SIZE = std::max(2, burst_group_size_);
     std::vector<bool> frame_is_group_start(encoded_frames.size(), false);
-    // Frames that belong to a formed burst-interleaved group (start + members).
+    // Frames that belong to a formed burst group (start + members).
     // The RX accumulates these at a FIXED stride (burst_min_block_ =
     // getMinSamplesForCWCount = [LTS + data]), so every group frame must be
     // exactly that — no per-frame short re-anchor chirp prefix, which would push
@@ -608,52 +605,28 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
     // (timing offset ~360 samples -> guard-bin leakage -> noise_var blow-up ->
     // 0/8 deinterleave). See §14.25.
     std::vector<bool> frame_in_burst_group(encoded_frames.size(), false);
-    size_t interleaved_groups = 0;  // burst GROUPS formed (whether or not byte-permuted)
+    size_t burst_groups = 0;  // burst GROUPS formed
 
-    // 2026-05-29: form the burst GROUP structure (descriptor + group-start anchor +
-    // group-ACK) for the file burst REGARDLESS of interleave — cross-frame interleave
-    // is now a per-burst FLAG carried in the BURST_HEADER, not a precondition for the
-    // transport. The actual byte permutation is applied only when use_burst_interleave_
-    // (ON for Moderate/Poor where the faster/selective fade gives the N-frame group real
-    // diversity; OFF for Good/AWGN where N≈1×Tc buys ~nothing and per-frame SACK is the
-    // lever). The RX reads the flag from the descriptor (setBurstInterleave(
-    // bi.burst_interleave)) and deinterleaves only when set, so TX/RX stay matched
-    // per burst — and flipping the flag is how we'd activate interleave on Moderate.
+    // Form the burst GROUP structure (descriptor + group-start anchor + group-ACK)
+    // for the file burst. Each physical frame carries one logical frame.
     {
         size_t full_groups = encoded_frames.size() / BURST_GROUP_SIZE;
         for (size_t g = 0; g < full_groups; g++) {
             size_t base = g * BURST_GROUP_SIZE;
 
-            if (use_burst_interleave_) {
-                // Burst-interleave the coded bytes across the group.
-                std::vector<Bytes> group(encoded_frames.begin() + base,
-                                         encoded_frames.begin() + base + BURST_GROUP_SIZE);
-                constexpr int bytes_per_cw = 81;
-                auto interleaved = fec::BurstInterleaver::interleave(
-                    group, fixed_frame_codewords_, bytes_per_cw);
-                for (int i = 0; i < BURST_GROUP_SIZE; i++) {
-                    encoded_frames[base + i] = interleaved[i];
-                }
-                LOG_MODEM(INFO, "[%s] Burst interleaved group %zu: frames %zu-%zu",
-                          log_prefix_.c_str(), g, base, base + BURST_GROUP_SIZE - 1);
-            }
-
-            // Group MARKING — always, whether or not the bytes were permuted, so the
-            // descriptor + group-start anchor + group-ACK fire either way.
             for (int i = 0; i < BURST_GROUP_SIZE; i++) {
                 frame_in_burst_group[base + i] = true;
             }
             frame_is_group_start[base] = true;
-            interleaved_groups++;
+            burst_groups++;
         }
     }
 
     if (ultra::phyDiagnosticsEnabled()) {
         std::ostringstream oss;
-        oss << "burst_tx use_bi=" << (use_burst_interleave_ ? 1 : 0)
-            << " group_size=" << BURST_GROUP_SIZE
+        oss << "burst_tx group_size=" << BURST_GROUP_SIZE
             << " in_frames=" << encoded_frames.size()
-            << " groups_formed=" << interleaved_groups;
+            << " groups_formed=" << burst_groups;
         ultra::phyDiagLine(oss.str());
     }
 
@@ -665,14 +638,14 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
     // force_full_preamble_once_ belongs to the descriptor/control frame and is
     // consumed by encodeFrame below; it must not turn an ordinary first-attempt
     // DATA marker into a second redundant full preamble.
-    // Self-describing burst head (§14.17/§14.19): for an interleaved OFDM group,
+    // Self-describing burst head (§14.17/§14.19): for an OFDM burst group,
     // emit a full-anchor 1-CW BURST_HEADER descriptor that DECLARES the group's
-    // decode params (group size, cw/frame, mod/rate, interleave flags). The RX
+    // decode params (group size, cw/frame, mod/rate, flags). The RX
     // configures itself from this declaration, fixing the cross-station 0/8 where
     // the receiver's local config did not match the sender's. The descriptor is a
     // control frame (DQPSK control profile via encodeFrame), so it carries its own
     // full chirp+LTS anchor and seeds the warm timing the group-start marker rides.
-    if (emit_burst_descriptor_ && interleaved_groups > 0 &&
+    if (emit_burst_descriptor_ && burst_groups > 0 &&
         protocol::isOFDMMode(mode_) && waveform_->supportsDataPreamble()) {
         // #69 PERIODIC FULL ANCHOR + WARM-SKIP (ULTRA_ANCHOR_SKIP_K, default 1 = full chirp every
         // group; K=2 explicitly opts into every-other-group reactive skip). The 2026-08-01 live
@@ -771,11 +744,10 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
             streaming_frame_policy::shouldAnnounceNextLightAnchor(
                 anchor_ordinal, kAnchorSkipK, anchor_skip_clean_streak_, kReactiveCleanStreak);
 
-        // per-burst flags: interleave applies to THIS group; anchor bits
-        // describe the immediately-following DATA group and the next descriptor.
+        // per-burst flags: the anchor bits describe the immediately-following DATA
+        // group and the next descriptor.
         const uint8_t flags = streaming_frame_policy::burstDescriptorFlags(
-            use_burst_interleave_, use_carrier_ldpc_interleaver_,
-            next_group_light, current_group_full_anchor);
+            use_carrier_ldpc_interleaver_, next_group_light, current_group_full_anchor);
         auto descriptor = protocol::v2::ControlFrame::makeBurstHeader(
             burst_descriptor_src_, burst_descriptor_dst_, /*seq=*/burst_group_seq_,
             static_cast<uint8_t>(BURST_GROUP_SIZE),
@@ -893,7 +865,7 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
             preamble = connectedDataPreambleForFrame();
         }
 
-        // Negate first LTS symbol for burst-interleaved group starts
+        // Negate first LTS symbol for burst group starts
         if (frame_is_group_start[i] && !preamble.empty()) {
             // LTS preamble = 2 identical symbols. Negate the first one.
             // detectDataSync() correlates sym[n] with sym[n+L]:
@@ -920,13 +892,8 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
         result.insert(result.end(), modulated.begin(), modulated.end());
     }
 
-    // burst_interleave reports the ACTUAL byte-permutation flag (use_burst_interleave_),
-    // NOT the group count — interleaved_groups is the number of 6-frame transport groups
-    // formed (always ≥1 for a file burst, whether or not the bytes were permuted), so
-    // printing it here read as "interleave=yes" even on the interleave-OFF SR-ARQ path.
-    LOG_MODEM(INFO, "[%s] Encoded burst: %zu blocks -> %zu samples (burst_interleave=%s groups=%zu)",
-              log_prefix_.c_str(), frame_data_list.size(), result.size(),
-              use_burst_interleave_ ? "yes" : "no", interleaved_groups);
+    LOG_MODEM(INFO, "[%s] Encoded burst: %zu blocks -> %zu samples (groups=%zu)",
+              log_prefix_.c_str(), frame_data_list.size(), result.size(), burst_groups);
 
     applyPaprReductionIfNeeded(result, protocol::isOFDMMode(mode_), false, "burst-light");
 

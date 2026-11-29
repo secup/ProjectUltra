@@ -310,14 +310,10 @@ inline bool shouldAnnounceNextLightAnchor(uint32_t anchor_ordinal,
 // current-group anchor bit must be derived from the same one-shot that chooses
 // the physical preamble; otherwise sender and receiver silently disagree at
 // the exact timeout-repair boundary where robust acquisition matters most.
-inline constexpr uint8_t burstDescriptorFlags(bool burst_interleave,
-                                               bool carrier_ldpc,
+inline constexpr uint8_t burstDescriptorFlags(bool carrier_ldpc,
                                                bool next_light_anchor,
                                                bool current_group_full_anchor) {
     uint8_t flags = 0;
-    if (burst_interleave) {
-        flags |= protocol::v2::ControlFrame::BURST_FLAG_INTERLEAVE;
-    }
     if (carrier_ldpc) {
         flags |= protocol::v2::ControlFrame::BURST_FLAG_CARRIER_LDPC;
     }
@@ -342,8 +338,7 @@ inline bool isNonDataFrame(bool success, const uint8_t* frame_data, size_t frame
 
 inline bool shouldStampPhysicalBurstEnd(size_t frame_count,
                                         protocol::WaveformMode mode,
-                                        bool supports_data_preamble,
-                                        bool burst_interleave) {
+                                        bool supports_data_preamble) {
     // MC-DPSK: every physical DATA turn, singletons included. Its only other burst-end
     // signal is the receiver failing to find a continuation header ~one codeword after the
     // last frame, which arrives AFTER that frame's ACK was requested; without the marker
@@ -355,7 +350,7 @@ inline bool shouldStampPhysicalBurstEnd(size_t frame_count,
     // EVERY connected group start (no chirp search), an anchor can be a member that survived a
     // lost head; that proof now needs a dual chirp (searchForSync), so the wire carries it.
     return frame_count >= 1 && protocol::isOFDMMode(mode) &&
-           supports_data_preamble && !burst_interleave;
+           supports_data_preamble;
 }
 
 // Produce wire-owned DATA copies. The ARQ's serialized frames remain logical and

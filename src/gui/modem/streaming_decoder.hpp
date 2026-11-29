@@ -213,20 +213,16 @@ struct DecoderStats {
 using FrameDecodedCallback = std::function<void(const DecodeResult&)>;
 using StreamingPingCallback = std::function<void(float snr_db, float cfo_hz)>;
 using DataSyncAcceptedCallback = std::function<void(float sync_correlation)>;
-// §14.27 one-way burst transport: a decoded interleaved burst is delivered as a
-// UNIT (the group either deinterleaves whole or fails whole). frames carries the
-// serialized DATA frames of the group in order; all_ok is true only if every
-// logical frame of the group decoded (a partial group is undecodable and must be
-// whole-burst-resent). Only emitted when burst-transport RX is enabled; the
-// SR-ARQ burst path keeps its per-frame delivery.
+// §14.27 one-way burst transport: a decoded burst is delivered as a UNIT. frames
+// carries the serialized DATA frames of the group in order; all_ok is true only if
+// every logical frame of the group decoded. Only emitted when burst-transport RX is
+// enabled.
 // quality (§14.36): decode headroom of the group in [0,1] (0 = failed) — drives
 // the receiver's BER-driven rate recommendation. Worst-codeword iteration headroom.
-// frame_mask (2026-05-29 channel-adaptive SR-ARQ): bit i = logical frame i of the group
-// decoded OK. interleaved = the group's bytes were byte-interleaved. When interleaved,
-// only all_ok is meaningful (a partial group is undecodable → whole-burst resend); when
-// NOT interleaved, frame_mask is a true per-frame SACK and the sender resends only the
-// 0-bit frames + refills the burst (the Good/AWGN SR-ARQ path). 16 bits end-to-end
-// (2026-07-02, matches the tone-burst wire mask kPayloadFrameMaskBits).
+// frame_mask: bit i = logical frame i of the group decoded OK, a true per-frame SACK:
+// the sender resends only the 0-bit frames + refills the burst. 16 bits end-to-end
+// (matches the tone-burst wire mask kPayloadFrameMaskBits). interleaved is always
+// false (no cross-frame interleave is ever applied).
 // geometry_proven is true only when group_size came from a decoded BURST_HEADER
 // descriptor or from a CRC-valid PHYSICAL_BURST_END DATA frame. A configured/stale
 // fallback size is carried for accounting but is not transmitter-owned evidence.
@@ -349,16 +345,14 @@ public:
 
     void setSoftCombineBuffer(fec::SoftCombineBuffer* buffer) { harq_buffer_ = buffer; }
 
-    // Burst-level long interleaver (N-frame groups)
-    void setBurstInterleave(bool enable) { use_burst_interleave_ = enable; }
-    bool getBurstInterleave() const { return use_burst_interleave_; }
-    void setBurstInterleaveGroupSize(int size);
+    // Burst group size (frames per physical group) when no descriptor declares it.
+    void setBurstGroupSize(int size);
     // PHANTOM-FRAME fix (2026-07-04): BURST_HEADER consume path — the wire
     // descriptor group size always wins immediately; the config setter above is
     // the descriptor-missed FALLBACK, ignored while a descriptor-declared group
     // is mid-collection (see .cpp comment for the DESC-SWITCH phantom incident).
     void setBurstGroupSizeFromDescriptor(int size);
-    int getBurstInterleaveGroupSize() const { return burst_group_size_; }
+    int getBurstGroupSize() const { return burst_group_size_; }
 
     // Last received burst descriptor (§14.17), for GUI display of the burst type.
     // The burst z-state lives in the SyncController (refactor §7.6); these forward.
@@ -469,17 +463,6 @@ public:
     }
     size_t burstErasureSoftBitsForTesting() const {
         return makeActiveBurstErasure().size();
-    }
-    void finalizeMalformedBurstForTesting(
-        std::vector<std::vector<float>> physical_soft,
-        int exact_physical_group_size) {
-        burst_soft_buffer_ = std::move(physical_soft);
-        burst_arm_provenance_ = BurstArmProvenance::DESCRIPTOR;
-        finalizeBurstGroup(exact_physical_group_size);
-        burst_soft_buffer_.clear();
-        burst_predecoded_.clear();
-        burst_metric_templates_.clear();
-        descriptor_group_size_locked_ = false;
     }
     void finalizeGroupEvmForTesting(const std::vector<DecodeResult>& metrics,
                                     bool geometry_proven,
@@ -1111,7 +1094,7 @@ private:
     // Ring/absolute sample helpers moved to SyncRingBuffer (sync_controller_.ring_.*); call only
     // while sync_controller_.ring_.buffer_mutex_ is held.
 
-    // Burst interleave accumulation
+    // Burst accumulation
     enum class BurstFrameResult {
         SUCCESS,    // Soft bits appended; may be demodulated data or an erasure block
         PHYSICAL_TAIL, // CRC-valid DATA says this is the exact final physical member
@@ -1548,13 +1531,7 @@ private:
     std::string log_prefix_ = "StreamingDecoder";
     int feed_iter_ = 0;         // Feed counter (per-instance)
 
-    // Burst mode continuation (OFDM only)
-    // After decoding a frame in connected OFDM mode, check for next block at known position
-    int burst_blocks_decoded_ = 0;     // Blocks decoded in current burst
-    static constexpr int MAX_BURST_BLOCKS = 8;  // Safety limit
-
-    // Burst interleave accumulation state (valid only in BURST_ACCUMULATING)
-    bool use_burst_interleave_ = false;
+    // Burst accumulation state (valid only in BURST_ACCUMULATING)
     // BUG-BURST-HEADNULL-DROP observability: sync-accepted frames consumed by the
     // mid-burst re-search with no decode attempt (group head nulled -> accumulation
     // never armed). Monotonic since construction; [HEADNULL] log per event.
@@ -1625,13 +1602,13 @@ private:
     size_t pingWindowSamples() const;
     std::vector<std::vector<float>> burst_soft_buffer_;  // collected soft bits per frame
     std::vector<DecodeResult> burst_metric_templates_;   // per-physical-frame LTS metrics
-    // EARLY-FRAME-DECODE (2026-07-05, turnaround lever): for NON-interleaved groups
-    // (QPSK/8PSK — each physical frame IS one logical frame) LDPC-decode each frame
+    // EARLY-FRAME-DECODE (turnaround lever): each physical frame IS one logical
+    // frame, so LDPC-decode each frame
     // as it ARRIVES, in the inter-frame idle, so finalize only decodes the last
     // frame before the ACK emits (~(N-1) frames of LDPC off the decode tail; also
     // smooths RX CPU — no LDPC burst at group end). FAIL-SAFE INVARIANT: the cache
     // is consulted ONLY when burst_predecoded_.size() == burst_soft_buffer_.size()
-    // AND the entry is marked valid AND the group is non-interleaved AND no
+    // AND the entry is marked valid AND no
     // late-join head insertion happened — any mismatch falls back to the full
     // group-end decode (a missed invalidation degrades to old behavior, never a
     // wrong decode). Cleared at every burst_soft_buffer_ clear site.

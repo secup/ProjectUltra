@@ -2,7 +2,7 @@
 //
 // Produces a REAL OFDM_CHIRP coherent QPSK R2/3 burst GROUP through the
 // PRODUCTION StreamingEncoder path (the exact transmitBurst config: z=27, cw=4,
-// BURST_HEADER descriptor on, burst-interleave on), then measures, per frame in
+// BURST_HEADER descriptor on), then measures, per frame in
 // the group:
 //   - in-band RMS  (ultra::sim::measureTxBurstInBandRms / referenceBand FIR)
 //   - broadband RMS
@@ -99,9 +99,8 @@ int main() {
     encoder.setOFDMConfig(makeOFDMConfig(mod, rate));
     encoder.setDataMode(mod, rate);
     encoder.setFixedFrameCodewords(frame_cw);
-    encoder.setBurstInterleave(true);
     encoder.setBurstGroupSeq(0);
-    encoder.setBurstInterleaveGroupSize(data_frames);  // transmitBurst sizes group = frame count
+    encoder.setBurstGroupSize(data_frames);  // transmitBurst sizes group = frame count
     encoder.setBurstDescriptorEnabled(true);            // production default ON
     encoder.setBurstDescriptorIdentity("", "");
 
