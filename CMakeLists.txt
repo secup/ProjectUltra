@@ -447,6 +447,11 @@ add_library(ultra_core STATIC
     src/protocol/selective_repeat_arq.cpp
     src/protocol/connection.cpp
     src/protocol/connection_handlers.cpp
+    src/protocol/connection_session.cpp
+    src/protocol/connection_data.cpp
+    src/protocol/connection_rate.cpp
+    src/protocol/connection_arq.cpp
+    src/protocol/connection_follow.cpp
     src/protocol/protocol_engine.cpp
     src/protocol/file_transfer.cpp
     src/protocol/compression.cpp
