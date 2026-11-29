@@ -429,30 +429,14 @@ void ModemEngine::setDataMode(Modulation mod, CodeRate rate) {
         streaming_encoder_->setDataMode(mod, rate);
     }
 
-    // File-class composite (design §14.14): enable cross-frame burst interleave
-    // for connected coherent-QPSK OFDM data. Validated offline — R3/4 Good@20
-    // frame recovery ~33%->~92% at group=8. Coherent QPSK uses the wide
-    // (kWideOFDMWindowFrames=8) ARQ window, which equals kBurstInterleaveGroupFrames,
-    // so a steady-state window fills exactly one interleave group. Both TX and RX
-    // run setDataMode from negotiation, keeping the de-interleave matched.
-    //
-    // 2026-05-28: extended to coherent 8PSK (QAM8). 2026-05-30: extended to ALL OFDM
-    // data modulations (incl. QAM16) — the burst interleaver + SR-ARQ chunker operate on
-    // post-LDPC bits and are constellation-agnostic, so there is NO reason to special-case
-    // the modulation here. The previous QPSK||QAM8 hardcode silently excluded QAM16: the
-    // encoder left it un-interleaved while the connection's ARQ stayed whole-group, so
-    // ALPHA skipped partial-group holes (the QAM16 offset-skip bug). file_class_composite
-    // now means "OFDM file-class data of any modulation".
-    const bool file_class_composite =
-        connected_ && protocol::isOFDMMode(waveform_mode_);
-    // Cross-frame byte-interleave is a SINGLE shared profile (default OFF -> per-frame
-    // SR-ARQ), the same source of truth the connection's ARQ semantics and the on-wire
-    // descriptor bit derive from, so encoder/ARQ/descriptor can never disagree.
-    const bool burst_interleave_on =
-        file_class_composite &&
-        protocol::connection_policy::burstCrossFrameInterleaveOn(data_modulation_);
+    // Cross-frame burst interleave is OFF for every modulation: the HF fade is
+    // time-localized, so spreading each codeword over all N frames turns one dead frame
+    // into a whole-group 0/N crater (IONOS rig A/B F440-449, MPG@20, 2026-07-21:
+    // interleave off = +37 % goodput, 5x fewer craters). Per-frame SR-ARQ SACK instead.
+    // The encoder, the connection's ARQ semantics and the descriptor bit all agree.
+    constexpr bool burst_interleave_on = false;
     const int burst_group =
-        static_cast<int>(protocol::connection_policy::burstInterleaveGroupFrames());
+        static_cast<int>(protocol::connection_policy::kBurstInterleaveGroupFrames);
     if (streaming_encoder_) {
         streaming_encoder_->setBurstInterleaveGroupSize(burst_group);
         streaming_encoder_->setBurstInterleave(burst_interleave_on);
@@ -462,9 +446,6 @@ void ModemEngine::setDataMode(Modulation mod, CodeRate rate) {
         streaming_decoder_->setBurstInterleave(burst_interleave_on);
     }
 
-    // burst_interleave reports the ACTUAL byte-permutation decision (burst_interleave_on),
-    // not file_class_composite — the latter is only "is this a burst-eligible QPSK/QAM8
-    // file frame" and is 1 even when ULTRA_BURST_INTERLEAVE=0 turns the permutation off.
     LOG_MODEM(INFO, "Data mode set to: %s (pilots=%d, spacing=%d, burst_interleave=%d)",
               getModeDescription(mod, rate), config_.use_pilots ? 1 : 0,
               config_.pilot_spacing, burst_interleave_on ? 1 : 0);

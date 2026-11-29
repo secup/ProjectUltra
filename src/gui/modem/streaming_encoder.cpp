@@ -1224,11 +1224,10 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
             return encoded;
         }
 
-        // Compact MC-DPSK DATA frame (ULTRA_MCDPSK_COMPACT_FRAME): one turbo codeword with a 4-byte
+        // Compact MC-DPSK DATA frame: one turbo codeword with a 4-byte
         // header, the session's fixed frame size. The protocol cuts chunks to its capacity; a frame
         // that does not fit (cut before the session's geometry was known) keeps the v2 chain.
         if (mc_dpsk_compact_frames_.load(std::memory_order_relaxed) &&
-            protocol::connection_policy::mcDpskCompactFrameEnabled() &&
             tx_data.size() >= 3 &&
             tx_data[2] == static_cast<uint8_t>(v2::FrameType::DATA)) {
             // At the session rung: MFSK16_FAST carries the same block in half the air bits.
@@ -1313,8 +1312,7 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
         // INV-FRAME-WHITEN-001: a one-codeword control frame is whitened before LDPC encoding so
         // its systematic header bits cannot line its symbols' carriers up into a peak that sets
         // the whole burst's level on a peak-limited transmitter (frame_v2.hpp).
-        const bool whiten_control = tx_data.size() == v2::ControlFrame::SIZE &&
-                                    v2::controlFrameWhiteningEnabled();
+        const bool whiten_control = tx_data.size() == v2::ControlFrame::SIZE;
         auto cws = v2::encodeFrameWithLDPC(
             whiten_control ? v2::whitenControlFrame(tx_data) : tx_data, CodeRate::R1_4);
         uint8_t actual_cw = static_cast<uint8_t>(cws.size());

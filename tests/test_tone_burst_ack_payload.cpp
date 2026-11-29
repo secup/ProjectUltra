@@ -165,7 +165,7 @@ void test_pack_unpack_round_trip() {
         cases.push_back(p);
     }
     {
-        // MOVE-EPOCH (2026-07-03, bits 40-41, ULTRA_ARQ_MOVE_EPOCH): non-zero epoch
+        // MOVE-EPOCH (bits 40-41): non-zero epoch
         // must round-trip intact. NOT CRC-covered by design (knob-OFF byte-identity)
         // — see the dedicated check below.
         ToneBurstAckPayload p;

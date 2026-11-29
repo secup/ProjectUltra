@@ -234,12 +234,12 @@ using BurstGroupCallback =
     std::function<void(uint16_t group_seq, const std::vector<Bytes>& frames, bool all_ok,
                        float quality, uint16_t frame_mask, bool interleaved,
                        uint8_t group_size, bool geometry_proven)>;
-// DESC-SWITCH (ULTRA_DESCRIPTOR_MODE_SWITCH Phase 1, docs/MODE_SWITCH_PIGGYBACK_
+// DESC-SWITCH (Phase 1, docs/MODE_SWITCH_PIGGYBACK_
 // DESIGN_2026_07_03.md §5.1 step 4b): fired when a consumed BURST_HEADER descriptor
 // declares a mod/rate that DIFFERS from the decoder's current data mode (the demod
 // itself already self-reconfigures via the deferred pending_descriptor_* channel).
 // Lets the protocol layer follow the announced mode (window/timers/chunk capacity)
-// without a MODE_CHANGE exchange. Only fired when the knob is ON (byte-identical OFF).
+// without a MODE_CHANGE exchange.
 using DescriptorModeChangeCallback =
     std::function<void(Modulation mod, CodeRate rate, int cw_per_frame)>;
 // A consumed BURST_HEADER carried the sender's window anchor (INV-DESC-WINDOW-001): its ARQ
@@ -783,9 +783,6 @@ public:
     // MC-DPSK rate change: a connected MC-DPSK data frame this decoder could not decode, with the
     // constellation its burst was at (static_cast<int>(Modulation)), or -1 when the burst's first
     // frame failed at every constellation. Decode thread; same class as the frame callback.
-    void setMcDpskTurnLossCallback(std::function<void(bool turn_over)> cb) {
-        mc_dpsk_turn_loss_callback_ = std::move(cb);
-    }
     // Dual-listen chirp hint (BUG-CONNECTED-OFDM-IGNORES-CHIRP). A connected MC-DPSK decoder that
     // locks a dual chirp reports how many samples ago the frame's training began; the engine hands
     // it to the OFDM primary (noteExternalChirpAnchor), whose structure-only group search does not
@@ -1054,12 +1051,6 @@ private:
     void applyPendingActiveBurstDescriptorGeometryReset();
     std::atomic<bool> pending_active_burst_geometry_reset_{false};
 
-    // DESC-SWITCH Phase 1 knob (ULTRA_DESCRIPTOR_MODE_SWITCH, read once in the ctor —
-    // lockstep with the Connection-side read; default OFF = byte-identical). Gates the
-    // mode-hop warm-handoff demotion + the descriptor_mode_change_callback_ emit in the
-    // BURST_HEADER intercept (streaming_ofdm_decode.cpp).
-    bool descriptor_mode_switch_enabled_ = false;
-
     // §14.36 crash fix v3 (2026-05-28): setConnectedOFDMMode also replaces
     // waveform_ (constructs a new OFDMChirpWaveform). Same race as v2 — if
     // it runs while RX is mid-searchForSync (which releases buffer_mutex_
@@ -1176,9 +1167,7 @@ private:
     void deliverMcDpskCompactFirstFrame(DecodeResult result, size_t frame_sync_abs,
                                         uint32_t gen_at_start);
     void continueMCDPSKCompactBurst();
-    // turn_over: the burst's tail or full window was seen - the sender's turn is physically over.
-    // A burst that ends so with its last frames lost raises the turn-loss ACK (noteMcDpskTurnLoss).
-    void finishMCDPSKCompactBurst(bool turn_over = false);
+    void finishMCDPSKCompactBurst();
     // Compact bursts publish their air end (the burst's latest possible end - frames left in the
     // sender's window - while it continues, 0 at its end) for the GUI's listen-before-ACK gates.
     void publishMcDpskCompactAirEnd(bool burst_continues, uint64_t frame_end_abs,
@@ -1560,7 +1549,6 @@ private:
     bool anchored_burst_payload_seen_ = false;
     std::function<void(bool payload_seen)> anchored_burst_no_group_callback_;
     std::function<void(int modulation)> mc_dpsk_frame_lost_callback_;
-    std::function<void(bool turn_over)> mc_dpsk_turn_loss_callback_;
     std::function<void(bool upper_rung_margin)> mc_dpsk_margin_callback_;
     std::function<void(int cw_count)> mc_dpsk_geometry_callback_;
     uint64_t mc_margin_rng_state_ = 0x6D617267696E5F31ull;
@@ -1571,12 +1559,6 @@ private:
     // window; trailing failures hand the search back their first position (the next burst's
     // chirp may sit there).
     bool mc_burst_compact_ = false;
-    // A compact first frame lost with data energy (ULTRA_MCDPSK_ACK_REPAIR): where its burst would
-    // go on (frame 2's slot) and the session's window, for decodeCurrentFrame's continuation.
-    bool mc_first_frame_lost_continue_ = false;
-    size_t mc_first_lost_next_pos_ = 0;
-    size_t mc_first_lost_next_abs_ = 0;
-    int mc_first_lost_window_ = 0;
     int mc_burst_compact_window_ = 0;
     // The slot a burst continuation reads next holds a frame by proof: the frame before it decoded
     // CRC-valid with MORE_FRAG and without PHYSICAL_BURST_END, which the sender stamps on the last
@@ -1604,11 +1586,6 @@ private:
     void noteMcDpskFrameLost(int modulation) {
         if (connected_ && mode_ == protocol::WaveformMode::MC_DPSK && mc_dpsk_frame_lost_callback_) {
             mc_dpsk_frame_lost_callback_(modulation);
-        }
-    }
-    void noteMcDpskTurnLoss(bool turn_over) {
-        if (connected_ && mode_ == protocol::WaveformMode::MC_DPSK && mc_dpsk_turn_loss_callback_) {
-            mc_dpsk_turn_loss_callback_(turn_over);
         }
     }
     std::function<void()> burst_outcome_unknown_callback_;
@@ -1728,7 +1705,7 @@ private:
     std::atomic<bool> control_only_receive_{false};
 
     // Learned rung -> frame geometry. cw/frame is NOT rate-derivable: it depends on
-    // ULTRA_QAM16_CW16 / the 8PSK ladder (connection_policy::recommendCWCount) and is
+    // the modulation (connection_policy::recommendCWCount) and is
     // then walked DOWN against the SENDER's own measured coherence time
     // (recommendCWCountForChannel). The receiver cannot reproduce that derivation, so
     // it LEARNS the tuple from descriptors it has already decoded — wire truth.

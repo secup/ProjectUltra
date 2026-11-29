@@ -57,80 +57,6 @@ inline constexpr bool scriptedDisconnectQuitReady(
 // anchor re-measure replaces the whole quarantine.
 inline constexpr float kOfdmLegacyAnchorScaleOffsetDb = 8.70f;
 
-// ULTRA_OFDM_ANCHOR_OFFSET_DB — override the marking offset for the RATE-RELEVANT
-// consumers (default = kOfdmLegacyAnchorScaleOffsetDb ⇒ byte-identical).
-//
-// WHY THIS IS OVERRIDABLE. The +8.70 above is a self-consistent pair with the anchor
-// table: the new estimator reads 8.70 dB below the scale the anchors were measured on,
-// so adding it back is correct BY CONSTRUCTION. But the anchors were measured where
-// IMPLEMENTATION loss is small (OTASim/bench), and on real hardware there is more of it.
-// Measured on the IONOS rig 2026-07-26 over 4 transfers: the ladder's marked-up snr_avg
-// exceeds the decision-directed EVM USABLE estimate by a mean of 14.3 dB
-// (16.4/15.2/13.7/12.0). Subtracting the deliberate 8.70 leaves
-//     broadband(channel) − EVM(usable) ≈ 5.6 dB.
-// Per the two-SNR model that residual is EXPECTED — channel SNR exceeds usable SNR by
-// the implementation loss BY DESIGN — but it means the anchor table is optimistic on THIS
-// hardware by roughly that much, i.e. the ladder over-commits by ~2 rungs. That
-// over-commit is the disease behind the crater/churn cycle; the goodput-graded crater
-// predicate (2026-07-26) treats a SYMPTOM of it.
-//
-// Correcting it on the INPUT keeps ONE decision-maker, which is why this is the right
-// place: the EVM demote tried to correct the same thing on the OUTPUT and failed as a
-// double driver (14.3 dB scale gap ⇒ its target sat 4-5 rungs below the ladder's; see
-// CHANGELOG 2026-07-26). This knob exists to MEASURE the over-commit, not to become a
-// second tuned constant — the durable fix is still the §3 anchor re-measure.
-// ULTRA_LINEAR_SNR_RING (2026-07-26, default OFF ⇒ byte-identical): make the RX-authority
-// SNR ring average LINEAR POWER instead of dB, and compensate the anchor offset in the SAME
-// switch so the two can never be separated.
-//
-// THE DEFECT. Two SNR rings exist and disagree on domain: streaming_decoder.hpp's
-// physicalSnrStats averages linear power (and says so — "mean is linear-domain
-// (fade-averaged)"), while connection.cpp's rate-ladder ring sums dB. The IONOS dial and the
-// anchor table are BOTH mean-power definitions (test_ofdm_snr_calibration gates on the linear
-// mean), so by Jensen's inequality the ladder is fed a systematically LOW number on fading —
-// worse the more fade variance there is.
-//
-// WHY THEY ARE COUPLED. Fixing the domain RAISES the ladder's input. The ladder is already
-// measured to OVER-COMMIT by ~2 rungs on this bench (2026-07-26 offset A/B: 8.70 → 3.1 cut
-// rung churn 65% and craters 60%). A lone domain fix therefore makes over-commit WORSE. So
-// this knob applies both halves at once and the compensation is not independently settable.
-//
-// SIZING THE COMPENSATION — measured, not chosen. The gap must be computed on the RING's OWN
-// samples, not on per-frame readings: per-frame in-band readings have dB sd 5.60 and a Jensen
-// gap of 2.87 dB (n=2772, three epochs), but the ring is fed per-GROUP observations whose sd
-// is 4.36, giving a gap of 1.65 dB (n=75). Compensating with the per-frame 2.87 would
-// OVER-correct by >1 dB. An independent audit computing it a different way (ring value vs
-// per-frame power-mean) obtained 1.74 dB. Both land on ~1.7.
-inline constexpr float kLinearRingJensenCompensationDb = 1.70f;
-
-inline bool linearSnrRingEnabled() {
-    const char* e = std::getenv("ULTRA_LINEAR_SNR_RING");
-    return e && e[0] == '1' && e[1] == '\0';
-}
-
-inline float ofdmAnchorScaleOffsetDb() {
-    // An explicit override always wins, so the offset stays independently sweepable for the
-    // anchor re-measure; otherwise the linear ring carries its own compensation with it.
-    if (std::getenv("ULTRA_OFDM_ANCHOR_OFFSET_DB") == nullptr && linearSnrRingEnabled()) {
-        return kOfdmLegacyAnchorScaleOffsetDb - kLinearRingJensenCompensationDb;
-    }
-    const char* e = std::getenv("ULTRA_OFDM_ANCHOR_OFFSET_DB");
-    if (e && *e) {
-        // strtod, NOT atof: atof("garbage") returns 0.0, which is a LEGITIMATE value here
-        // (the honest scale), so a typo would silently un-calibrate the rate ladder rather
-        // than fall back. Require the whole string to parse.
-        char* end = nullptr;
-        const double d = std::strtod(e, &end);
-        if (end != e && *end == '\0') {
-            const float v = static_cast<float>(d);
-            // Sanity range: reject nonsense so a fat-fingered value cannot wreck the ladder.
-            if (v >= -20.0f && v <= 20.0f) return v;
-        }
-    }
-    return kOfdmLegacyAnchorScaleOffsetDb;
-}
-
-
 inline constexpr uint32_t kOFDMSampleRate = 48000;
 // Hard production ceiling for one OFDM key-down. The configured base ceiling is
 // lower (and may be streak-escalated), but ULTRA_MAX_BURST_AIRTIME_MS is clamped
@@ -377,56 +303,10 @@ inline constexpr size_t kToneBurstAckWindowCapFrames = 16;
 // not from this. (The Good interleave-OFF SR burst sizes itself by airtime/window — it does
 // not use this constant.) 6 <= the 16-bit mask, so every group frame is still addressable.
 // A group larger than the mask width leaves trailing frames un-ACKable; keep it <= 16.
-// Overridable for the interleave-ON path via ULTRA_BURST_GROUP_FRAMES (clamped [2,16]).
+// TX file-chunking, padding, and the encoder's declared group_size all use it (the RX
+// self-describes from the descriptor).
 inline constexpr size_t kBurstInterleaveGroupFrames = 6;
 
-// Runtime burst group size. Read at the chunk/pad/config sites so TX file-chunking,
-// padding, and the encoder's declared group_size all agree (the RX self-describes
-// from the descriptor). Overridable via ULTRA_BURST_GROUP_FRAMES, clamped [2,16]
-// (values past the 16-bit tone-ack mask leave trailing frames un-ACKable).
-inline size_t burstInterleaveGroupFrames() {
-    if (const char* env = std::getenv("ULTRA_BURST_GROUP_FRAMES")) {
-        const int v = std::atoi(env);
-        if (v >= 2) {
-            return static_cast<size_t>(std::clamp(v, 2, 16));
-        }
-    }
-    return kBurstInterleaveGroupFrames;
-}
-
-// 2026-05-30: SINGLE source of truth for the cross-frame burst-interleave profile.
-// OFF by default. Rationale: SR-ARQ per-frame resend (interleave OFF) is the proven
-// robustness lever on Good/AWGN, and deriving the TX encoder flag, the TX ARQ semantics,
-// AND the on-wire BURST_HEADER descriptor bit all from THIS one function makes them
-// impossible to disagree. They disagreed before (the encoder turned interleave OFF for
-// QAM16 via a QPSK||QAM8 hardcode, but the ARQ stayed whole-group from the env default)
-// -> ALPHA ignored BRAVO's per-frame masks and skipped partial-group holes (the QAM16
-// offset-skip bug). Invariant: interleave OFF -> per-frame SR masks; ON -> whole-group
-// ACK/NACK.
-//
-// DEFAULT OFF FOR ALL MODULATIONS (2026-07-21, rig-measured — flips the prior >=16QAM-ON
-// default). Cross-frame TIME interleave spreads each LDPC codeword's bits across ALL N
-// frames of the burst. The prior default turned it ON for dense mods (>=16QAM) on the
-// theory that spreading a frozen FREQUENCY null into a ~1/N NICK is recoverable (GUI/offline
-// +47% on 16QAM R2/3 Good@20, 2026-06-14). But the HF fade the rig actually delivers is
-// TIME-localized (a Watterson deep fade hits one stretch of the burst): interleaving then
-// puts ~1/N corruption into EVERY codeword at once, and when that exceeds the LDPC budget
-// (it does on MPG@20) ALL codewords fail together -> a whole-group 0/N crater instead of one
-// dead frame. Forced-16QAM-R1/2 interleaved A/B on the IONOS rig (F440-449, MPG@20,
-// 2026-07-21): interleave OFF = +37% goodput (1.55 vs 1.13 kbps), 5/5 vs 4/5 delivery, and
-// 5x FEWER full craters (12 vs 62) — because failures stay LOCAL (partial groups the
-// per-frame SACK resends cheaply) instead of coupling to the burst's worst instant. MPG@20
-// IS a "Good" channel, so this DIRECTLY CONTRADICTS the 2026-06-14 Good@20 +47% (a calmer
-// epoch / R2/3 / possibly-sim realization) — the newer, faithful rig measurement wins, and
-// AWGN has no nulls to smear so interleave buys nothing there either. Net: no channel where
-// interleave clearly earns its keep on the real rig -> OFF everywhere, per-frame SACK.
-// Re-enable to A/B the Good@20 claim: ULTRA_BURST_INTERLEAVE=1 (force ON), =0 (force OFF).
-inline bool burstCrossFrameInterleaveOn(Modulation /*mod*/) {
-    if (const char* env = std::getenv("ULTRA_BURST_INTERLEAVE")) {
-        return env[0] == '1';  // explicit override forces ON/OFF for ALL modulations (testing)
-    }
-    return false;  // per-frame SR-ARQ SACK for every modulation (rig evidence above)
-}
 // ═════════════════════ Software-ALC (closed-loop TX-drive control, 2026-07-02) ═════════════════════
 // BUG-QAM16-RIG-LEVEL-BUDGET: rig wire captures showed OFDM data arriving at only ~6-7 dB
 // broadband SNR over the receiver's chain-noise floor with ~4-5 dB of unused TX level headroom
@@ -563,12 +443,11 @@ inline uint32_t silentAckRepeatDelayMs(const char* value) {
 // signal in the descriptor/header-loss case where a valid classic DATA member arms
 // the delayed SACK timer but no burst geometry was published.  Keep this as a pure
 // policy primitive so GUI/headless front ends can share the same three-way gate.
-inline bool shouldDeferToneBurstAck(bool cca_enabled,
-                                    bool channel_busy,
+inline bool shouldDeferToneBurstAck(bool channel_busy,
                                     uint64_t burst_air_samples_remaining,
                                     bool recent_decoder_rx_evidence,
                                     bool inbound_group_complete) {
-    return (cca_enabled && channel_busy) ||
+    return channel_busy ||
            burst_air_samples_remaining > 0 ||
            (!inbound_group_complete && recent_decoder_rx_evidence);
 }
@@ -599,16 +478,6 @@ inline bool shouldDeferToneBurstAck(bool cca_enabled,
 // re-confirm keyed on a quiet-looking channel lands on the resend's anchor (GUI gate, Moderate@10
 // s43: seven re-confirms keyed over seven resends, 112 retransmissions, FAIL).
 enum class DeferredAckAction : uint8_t { HOLD, SEND, DROP };
-// ULTRA_ASYNC_ACK_NOVELTY (default on; "0" treats every asynchronous ACK like the timer
-// re-confirm — the pre-fix age-based hold — and restores the headless TNC's immediate drop;
-// A/B and rollback).
-inline bool asyncAckNoveltyEnabled() {
-    static const bool on = [] {
-        const char* e = std::getenv("ULTRA_ASYNC_ACK_NOVELTY");
-        return !(e != nullptr && e[0] == '0' && e[1] == '\0');
-    }();
-    return on;
-}
 inline constexpr int kDeferredAckQuietPolls = 3;
 // A tone ACK produced within this long of the decoder's backstop stamp came from that timer
 // (the re-confirm is emitted synchronously inside the backstop callback).
@@ -636,21 +505,12 @@ inline constexpr DeferredAckAction decideDeferredToneAck(bool air_arriving, bool
     return quiet_polls >= kDeferredAckQuietPolls ? DeferredAckAction::SEND
                                                  : DeferredAckAction::HOLD;
 }
-// Listen-before-ACK defer budget: ULTRA_ACK_CCA_DEFER_MS (default 2500; 0 = key at once, the
-// pre-F124 behaviour), extended to cover the remaining declared airtime + 0.5 s, capped at 12 s.
-inline uint32_t ackCcaDeferMs() {
-    static const uint32_t v = [] {
-        if (const char* e = std::getenv("ULTRA_ACK_CCA_DEFER_MS")) {
-            const long ms = std::atol(e);
-            if (ms >= 0 && ms <= 10000) return static_cast<uint32_t>(ms);
-        }
-        return 2500u;
-    }();
-    return v;
-}
+// Listen-before-ACK defer budget: 2.5 s, extended to cover the remaining declared airtime
+// + 0.5 s, capped at 12 s.
+inline constexpr uint32_t kAckCcaDeferMs = 2500;
 inline uint32_t deferredToneAckBudgetMs(uint64_t burst_air_samples_remaining) {
     const uint32_t air_rem_ms = static_cast<uint32_t>(burst_air_samples_remaining / 48);  // 48 kHz
-    return std::min<uint32_t>(12000, std::max(ackCcaDeferMs(), air_rem_ms + 500));
+    return std::min<uint32_t>(12000, std::max(kAckCcaDeferMs, air_rem_ms + 500));
 }
 inline constexpr uint32_t kWideOFDMAckTimeoutFloorMs = 8000;
 
@@ -874,8 +734,8 @@ inline constexpr Modulation kMcDpskRungModulations[] = {Modulation::MFSK16, Modu
 //     (table above) -> 3 dB.
 //   16-FSK-F -> DQPSK: on the GUI gate (production frames, peak-limited TX) 16-FSK-F decodes every
 //     frame down to -10 dB (its 50 % point ~-12.5) and DQPSK is clean only from ~0 dB: at a true
-//     -2 dB a DQPSK probe decodes 2 of 3 frames, and the lost last frame leaves no end-of-turn ACK
-//     (ULTRA_MCDPSK_ACK_REPAIR off), so the sender waits out its timeout. 9 and 10 dB both probed
+//     -2 dB a DQPSK probe decodes 2 of 3 frames, and the lost last frame leaves no end-of-turn ACK,
+//     so the sender waits out its timeout. 9 and 10 dB both probed
 //     DQPSK there (GUI 2026-11-23, AWGN -2: 389-482 s vs 351-376 s on DBPSK-main, which never
 //     probed); the gap from -12.5 to ~-1.5 is 11 dB. tools/lowsnr_floor (LOW_COMPACT) reads the
 //     same rungs ~1.5-2 dB apart from the GUI scale (no TX chain), so the GUI gap decides.
@@ -993,28 +853,6 @@ private:
     int streak_ = 0;
 };
 
-// ULTRA_MCDPSK_ACK_REPAIR (default OFF until its GUI A/B; "1" turns it on, same setting on both
-// stations): an MC-DPSK frame the peer's ACK reports missing is resent at the front of the sender's
-// next burst - stop-and-wait, as the OFDM burst path does - instead of at its retransmission
-// timeout (22-43 s), and the receiver ACKs a turn whose last frames, or whose first frame, it lost
-// (no ACK left that turn otherwise, and the sender waited out its timeout on a returned channel).
-// Read once per Connection (its constructor latches it), so tests can build both kinds.
-inline bool mcDpskAckRepairFromEnvironment() {
-    const char* e = std::getenv("ULTRA_MCDPSK_ACK_REPAIR");
-    return e != nullptr && e[0] == '1' && e[1] == '\0';
-}
-
-// ULTRA_MCDPSK_RATE_ADAPT (default ON; "0" turns it off, same setting on both stations): the
-// receiver's commands, the sender's obedience and its timeout fallback. The receiver's
-// first-frame retry at the other constellation (StreamingDecoder) stays on either way.
-inline bool mcDpskRateAdaptEnabled() {
-    static const bool on = [] {
-        const char* e = std::getenv("ULTRA_MCDPSK_RATE_ADAPT");
-        return !(e != nullptr && e[0] == '0' && e[1] == '\0');
-    }();
-    return on;
-}
-
 // The receiver's decision. Evidence is what the receiver itself saw, when it sees it:
 //   a LOSS  reported by the decoder for a frame it could not decode, with the constellation the
 //           burst was at (-1 when even the first frame failed at every constellation), or an
@@ -1116,7 +954,7 @@ private:
 // wire). The pool keeps the last few QUALIFYING readings and aggregates them as a
 // decorrelation-clustered dB-domain MEAN:
 //   - dB-mean, NOT linear mean (Jensen: E_linear >= E_dB — a linear mean systematically
-//     exceeds the population the +5 connectSnrFadeBasisDb below was calibrated against,
+//     exceeds the population the +5 kConnectSnrFadeBasisDb below was calibrated against,
 //     i.e. it would double-count optimism), and NOT max (order statistics: E[max of N]
 //     grows ~sigma*sqrt(2 ln N) above the mean — an N-dependent bias the fixed basis
 //     cannot absorb; the one legitimate lower-bound argument already lives in the
@@ -1368,61 +1206,11 @@ inline float decisionSnrFromWire(float wire_db, float last_real_db) {
 // instead of a frozen number (W2 shipped 16.5 for 40 s / 22.0 for 40+ s).
 inline constexpr uint32_t kConnectWireSnrFreshTcMultiple = 3;
 
-// ULTRA_CONNECT_SNR_POOL (default OFF => byte-identical): entry pick + CONNECT_ACK
-// wire byte use the pool's clustered dB-mean instead of the last-write-wins scalar.
-// The pool still ACCUMULATES silently when OFF (output-identical). Read ONCE (static).
-inline bool connectSnrPoolEnabled() {
-    static const bool v = [] {
-        const char* e = std::getenv("ULTRA_CONNECT_SNR_POOL");
-        return e == nullptr || std::atoi(e) != 0;  // DEFAULT-ON 2026-07-05
-    }();
-    return v;
-}
-
-// ULTRA_CONNECT_PICK_DEFER (default OFF; requires ULTRA_CONNECT_SNR_POOL): auto-accept
-// only — when the pool has ONE effective (decorrelated) reading on a fading channel and
-// the pick would land sub-OFDM (the 15-40x cost-asymmetry zone), withhold CONNECT_ACK
-// once and let the initiator's EXISTING CONNECT retransmit deliver a decorrelated
-// second reading. Wire-compatible: a deferred CONNECT is indistinguishable from a
-// decode failure to the initiator. Read ONCE (static).
-inline bool connectPickDeferEnabled() {
-    static const bool v = [] {
-        const char* e = std::getenv("ULTRA_CONNECT_PICK_DEFER");
-        return e != nullptr && std::atoi(e) != 0;
-    }();
-    return v;
-}
-
-// ULTRA_WIRE_SNR_FRESH (DEFAULT-ON since 2026-07-05 — the "default OFF => wire bytes
-// unchanged" text here was stale and contradicted the code below; corrected 2026-08-05):
-// MODE_CHANGE embeds use the pool mean over readings younger than 3*Tc, else the -10 dB
-// stale sentinel (wire byte 0 = the receiver's existing "n/a" rendering). Read ONCE
-// (static) — so a test binary that pins this env var latches it process-wide.
-// Because it is DEFAULT-ON, the sentinel is reachable in production: see
-// decisionSnrFromWire() above for why it must never reach a decision.
-inline bool wireSnrFreshEnabled() {
-    static const bool v = [] {
-        const char* e = std::getenv("ULTRA_WIRE_SNR_FRESH");
-        return e == nullptr || std::atoi(e) != 0;  // DEFAULT-ON 2026-07-05
-    }();
-    return v;
-}
-
-// Pure defer predicate (knob- and env-free so it is unit-testable): defer exactly once,
-// only when the aggregate rests on a single fade sample (N_eff==1), only on a fading
-// channel (AWGN readings are stationary — one sample IS the mean), and only when the
-// pick would land sub-OFDM (MC-DPSK; wrongly entering OFDM low still delivers ~450 bps,
-// wrongly falling to MC-DPSK costs 15-40x — the asymmetry that justifies buying one
-// more sample). N_eff==0 means the pool has no qualifying reading at all: the pick is
-// already on the scalar fallback path — nothing to defer for.
-inline bool shouldDeferConnectPick(int effective_count, float fading_index,
-                                   WaveformMode selected_waveform,
-                                   bool already_deferred) {
-    return !already_deferred &&
-           effective_count == 1 &&
-           fading_index >= kFadingAwgnMax &&
-           selected_waveform == WaveformMode::MC_DPSK;
-}
+// The entry pick and the CONNECT_ACK wire byte use the connect-SNR pool's clustered dB-mean
+// instead of the last-write-wins scalar. MODE_CHANGE embeds use the pool mean over readings
+// younger than kConnectWireSnrFreshTcMultiple*Tc, else the stale sentinel (wire byte 0 = the
+// receiver's "n/a" rendering) — so the sentinel is reachable: see decisionSnrFromWire() above
+// for why it must never reach a decision.
 
 // #58 connect-time SNR basis correction (2026-07-01, fable_analysis/09 §4).
 // The OFDM entry floors and coherent-ladder anchors are DIAL-calibrated (forced-rung
@@ -1457,8 +1245,8 @@ inline bool shouldDeferConnectPick(int effective_count, float fading_index,
 // false-Good = one bad group (~16 s) before the prompt demote. So shrink the
 // CLASSIFICATION input toward Good by the standard error of the estimate:
 // sigma/sqrt(N_eff). Pooled estimates shrink less (they've earned confidence);
-// callers apply this ONLY to class-keyed decisions at ENTRY and only when the
-// pool knob is on — numeric consumers and the scalar path keep the raw value.
+// callers apply this ONLY to class-keyed decisions at ENTRY — numeric consumers keep
+// the raw value.
 inline constexpr float kConnectFadingSigmaGood = 0.129f;
 inline float entryClassificationFadingIndex(float pooled_fading, int n_eff) {
     const float shrink =
@@ -1466,30 +1254,16 @@ inline float entryClassificationFadingIndex(float pooled_fading, int n_eff) {
     return std::max(0.0f, pooled_fading - shrink);
 }
 
-// ULTRA_CONNECT_SNR_FADE_BASIS=0 disables; a value in (0,6] overrides the 2.0 default.
-inline float connectSnrFadeBasisDb() {
-    static const float v = [] {
-        if (const char* e = std::getenv("ULTRA_CONNECT_SNR_FADE_BASIS")) {
-            const float parsed = std::strtof(e, nullptr);
-            if (parsed <= 0.0f) return 0.0f;
-            if (parsed <= 6.0f) return parsed;
-        }
-        return 5.0f;  // 2026-07-02 recalibration: the connect reading is now the
-                      // DATA-AIDED fade-AVERAGED estimate (#58 increment 2), whose
-                      // offset vs the dial-calibrated floors is LARGER than the old
-                      // snapshot's +2 (AWGN-only calibration misses the fading EVM
-                      // inflation): measured across 7 rig+sim Good connects,
-                      // data_aided reads 9.8-13.7 at dial/effective ~16-20 → ~5 dB.
-                      // Consequences at +5: sim good@20 s43 (10.6→15.6) clears the
-                      // Moderate floor; rig picks recover R2/3 (yesterday 2/3 fell
-                      // to R1/2); true-low-SNR safety holds (MPM@8 effective 1-5
-                      // → 6-10 < floors → MC-DPSK unchanged). AWGN untouched
-                      // (fading gate). Revisit when the estimator itself gains a
-                      // sim-Good calibration term (the cleaner long-term home).
-    }();
-    return v;
-}
-// ═══════════ Calibrated AFFINE entry-SNR basis (ULTRA_CONNECT_AFFINE_BASIS) ═══════════
+// The flat fading basis (dB). 2026-07-02 recalibration: the connect reading is the
+// DATA-AIDED fade-AVERAGED estimate (#58 increment 2), whose offset vs the dial-calibrated
+// floors is LARGER than the old snapshot's +2 (AWGN-only calibration misses the fading EVM
+// inflation): measured across 7 rig+sim Good connects, data_aided reads 9.8-13.7 at
+// dial/effective ~16-20 → ~5 dB. Consequences at +5: sim good@20 s43 (10.6→15.6) clears the
+// Moderate floor; rig picks recover R2/3; true-low-SNR safety holds (MPM@8 effective 1-5
+// → 6-10 < floors → MC-DPSK unchanged). AWGN untouched (fading gate). The calibrated affine
+// map below replaces it for data-aided readings; training readings keep it.
+inline constexpr float kConnectSnrFadeBasisDb = 5.0f;
+// ═══════════ Calibrated AFFINE entry-SNR basis ═══════════
 // 2026-07-03, docs/CONNECT_ENTRY_CALIBRATION_2026_07_03.md §7. The flat +5 basis is the
 // wrong MODEL at the tails: 48 rig entries at a KNOWN dial (MPG@20 Watterson Good) read
 // 6.2-19.4 dB data-aided (mean 12.38, sigma 3.14), offset to dial mean -7.62 dB and
@@ -1514,7 +1288,7 @@ inline float connectSnrFadeBasisDb() {
 //     basis (slope-1 in dial_equiv) at the nearer clamp edge, so an uncalibrated-low
 //     reading (true low dial — e.g. genuine dial-10 readings ~2-6) gets at most +11,
 //     and a crest reading gets at least the +2 the #58 Jensen argument supports.
-// CALIBRATION SCOPE (both are A/B risks the default-OFF knob exists to measure):
+// CALIBRATION SCOPE (both are risks a multi-dial re-measure should settle):
 //   - single channel condition (dial-20 Watterson Good, IONOS rig) — the map is
 //     EXTRAPOLATED at any other dial: below ~reading 8.5 it asserts "a trough at the
 //     calibration dial" where the truth could be a genuinely weak channel;
@@ -1523,13 +1297,6 @@ inline float connectSnrFadeBasisDb() {
 //     training snapshot fade-crest OVER-reads (7.8 measured at true Moderate@8) and
 //     +11 on an over-read crest would put a true-8dB channel deep into OFDM territory
 //     — training readings keep the flat basis.
-inline bool connectAffineBasisEnabled() {
-    static const bool v = [] {
-        const char* e = std::getenv("ULTRA_CONNECT_AFFINE_BASIS");
-        return e == nullptr || std::atoi(e) != 0;  // DEFAULT-ON 2026-07-05
-    }();
-    return v;
-}
 // Golden fit constants (pinned; derivation above + test_connection_policy.cpp).
 inline constexpr float kConnectAffineFitSlope = 0.0f;    // LS slope a (exact, degenerate)
 inline constexpr float kConnectAffineFitInterceptDb = 20.0f;  // LS intercept b = the dial
@@ -1571,9 +1338,8 @@ inline float boundByPhysicalEvidenceDb(float boosted_db, float reading_bound_db,
 // (connectSelectionSnrDb below) and BOTH GUI dial-equivalent displays (status bar +
 // sidebar "dB eff" sites, app.cpp) call this, so the dial number the operator sees is
 // the number the entry pick compares against the dial-calibrated floors/anchors.
-// affine_enabled is passed explicitly (pure/unit-testable — the env read is latch-once);
-// production callers pass connectAffineBasisEnabled() (displays) or compose it with
-// data-aidedness (selection).
+// affine_enabled is passed explicitly (pure/unit-testable); production displays pass true,
+// the selection composes it with data-aidedness.
 inline float dialEquivalentSnrDb(float reading_db, float fading_index,
                                  bool affine_enabled) {
     if (fading_index < kFadingAwgnMax) {
@@ -1582,14 +1348,13 @@ inline float dialEquivalentSnrDb(float reading_db, float fading_index,
     if (affine_enabled) {
         return reading_db + connectAffineCorrectionDb(reading_db);
     }
-    return reading_db + connectSnrFadeBasisDb();
+    return reading_db + kConnectSnrFadeBasisDb;
 }
 
-// Pure 4-arg form (knob passed explicitly for tests); the 3-arg production wrapper
-// below reads ULTRA_CONNECT_AFFINE_BASIS. The affine basis composes with data-
-// aidedness here: it is calibrated on the data-aided estimator ONLY (see the block
-// comment above), so a training-routed reading keeps the flat basis even when the
-// knob is ON.
+// Pure 4-arg form (affine basis passed explicitly for tests); the production wrappers
+// below enable it. The affine basis composes with data-aidedness here: it is calibrated
+// on the data-aided estimator ONLY (see the block comment above), so a training-routed
+// reading keeps the flat basis.
 inline float connectSelectionSnrDb(float measured_snr_db, float fading_index,
                                    bool snr_is_data_aided,
                                    bool affine_basis_enabled,
@@ -1646,14 +1411,14 @@ inline float connectSelectionSnrDb(float measured_snr_db, float fading_index,
                                    bool snr_is_data_aided,
                                    float physical_mean_db, uint32_t physical_n) {
     return connectSelectionSnrDb(measured_snr_db, fading_index, snr_is_data_aided,
-                                 connectAffineBasisEnabled(),
+                                 /*affine_basis_enabled=*/true,
                                  physical_mean_db, physical_n);
 }
 
 inline float connectSelectionSnrDb(float measured_snr_db, float fading_index,
                                    bool snr_is_data_aided) {
     return connectSelectionSnrDb(measured_snr_db, fading_index, snr_is_data_aided,
-                                 connectAffineBasisEnabled());
+                                 /*affine_basis_enabled=*/true);
 }
 
 // Operator readout ("~X dial") under the same evidence rule as the selection, so the meter never
@@ -1835,8 +1600,7 @@ inline bool paprSnrCorrectionEnabled() {
 // bursts, from GUI-gate TX recordings (`--tx-model hardware --record`). 1.0 dB since the control
 // frames are whitened and the settling fill has no outlier symbol (2026-11-10: 0.79-1.23 dB, the
 // data's own peak statistics). 3.4 dB was the gap while the unscrambled BURST_HEADER symbol set
-// every OFDM burst's peak (2.7-3.2 dB on the bodies); it still applies to a sender running
-// ULTRA_CONTROL_WHITEN=0.
+// every OFDM burst's peak (2.7-3.2 dB on the bodies).
 // PEAK CONTROL (default since 2026-11-21) clips each OFDM burst at its rung's headroom, which
 // lifts its average under the same peak: the OFDM data body now rides ABOVE the 8-carrier DPSK
 // payload the reading is taken on. MEASURED 2026-11-22 (GUI gate AWGN 20, `TX level` log, median
@@ -1845,9 +1609,7 @@ inline bool paprSnrCorrectionEnabled() {
 // SNR it gets, and a true AWGN 4-5 dB stayed on MC-DPSK at 90 bps where OFDM carries ~300.
 inline constexpr float kPeakNormalizedOfdmBelowMcDpskDb = 1.0f;
 inline constexpr float kPeakControlledOfdmBelowMcDpskDb = -2.9f;
-inline constexpr float kPeakNormalizedOfdmBelowMcDpskUnwhitenedDb = 3.4f;
 inline float peakNormalizedOfdmBelowMcDpskPriorDb() {
-    if (!v2::controlFrameWhiteningEnabled()) return kPeakNormalizedOfdmBelowMcDpskUnwhitenedDb;
     return ultra::peak_control::enabled() ? kPeakControlledOfdmBelowMcDpskDb
                                           : kPeakNormalizedOfdmBelowMcDpskDb;
 }
@@ -1926,43 +1688,28 @@ inline bool isBurstInterleavedOFDMMode(Modulation mod, CodeRate rate) {
     return isSpeculativeHighRateOFDM(mod, rate);
 }
 
-// Wide coherent ARQ window (ULTRA_COHERENT_WINDOW, 2026-07-02; DEFAULT-ON 16 since
-// 2026-07-03). The coherent mods (QPSK/8PSK/16QAM) historically ran the default window
+// Wide coherent ARQ window (2026-07-02/03). The coherent mods (QPSK/8PSK/16QAM) historically ran the default window
 // (kWideOFDMWindowFrames=8) — the high-throughput window=16 predicate was
 // differential-only (isHighThroughputOFDMMode), a fossil of the retired
 // differential-OFDM wideband. With the tone-burst SACK frame_mask widened to 16 bits, a
 // coherent >=R2/3 burst carries up to 16 selectively-ackable frames per key-down (fewer
 // half-duplex turnarounds per delivered byte). A/B evidence (2026-07-03, 50KB faithful
 // gate, all CRC-clean): Good@20 s42 1940->2280, s43 1210->1900, s7 1310->1650
-// (mean +31%), AWGN@20 3370->3520 (record) — 4/4 cells up, so the override is now the
-// DEFAULT. Env: unset -> 16; 8 restores the legacy window; 0 disables (legacy 8 via
-// fall-through); clamp [0,16]. Read once (static). NOTE: the burst airtime budget
+// (mean +31%), AWGN@20 3370->3520 (record) — 4/4 cells up. NOTE: the burst airtime budget
 // (connection.cpp burstAirtimeBudgetFrames) still mins the real burst size against the
 // PA-duty airtime ceiling; this widens the ARQ window, not the duty cycle.
-inline int coherentOFDMWindowOverride() {
-    static const int v = [] {
-        if (const char* e = std::getenv("ULTRA_COHERENT_WINDOW")) {
-            return std::clamp(std::atoi(e), 0,
-                              static_cast<int>(kToneBurstAckWindowCapFrames));
-        }
-        return 16;
-    }();
-    return v;
-}
+inline constexpr size_t kCoherentWideOFDMWindowFrames = kToneBurstAckWindowCapFrames;
 
 inline size_t ofdmWindowSize(Modulation mod, CodeRate rate, bool near_awgn_ofdm) {
-    // Coherent wide-window override (A/B, default-off). Coherent mods only — the
-    // differential DQPSK/D8PSK path keeps its own high-throughput predicate below —
-    // and only at rate >= R2/3 (the rungs the ladder gates to clean channels; the
-    // robust low rates keep the conservative window). With the env unset this block
-    // is a no-op and the selection is byte-identical to the pre-knob behavior.
-    const int coherent_override = coherentOFDMWindowOverride();
-    if (coherent_override > 0 && ofdm_link_adaptation::isCoherentModulation(mod)) {
+    // Coherent wide window. Coherent mods only — the differential DQPSK/D8PSK path keeps
+    // its own high-throughput predicate below — and only at rate >= R2/3 (the rungs the
+    // ladder gates to clean channels; the robust low rates keep the conservative window).
+    if (ofdm_link_adaptation::isCoherentModulation(mod)) {
         const auto* descriptor = ofdmCodeRateDescriptor(rate);
         const auto* floor = ofdmCodeRateDescriptor(CodeRate::R2_3);
         if (descriptor != nullptr && floor != nullptr &&
             descriptor->code_rate >= floor->code_rate) {
-            return static_cast<size_t>(coherent_override);
+            return kCoherentWideOFDMWindowFrames;
         }
     }
 
@@ -1999,14 +1746,14 @@ inline bool shouldPadHighRateFadingBurst(Modulation mod,
         return false;
     }
 
-    return (burst_frames % burstInterleaveGroupFrames()) != 0;
+    return (burst_frames % kBurstInterleaveGroupFrames) != 0;
 }
 
 inline bool shouldPadBurstInterleaveGroup(size_t burst_frames) {
     if (burst_frames <= 1) {
         return false;
     }
-    return (burst_frames % burstInterleaveGroupFrames()) != 0;
+    return (burst_frames % kBurstInterleaveGroupFrames) != 0;
 }
 
 inline uint32_t ofdmAckBatchSize(bool near_awgn_ofdm) {
@@ -2360,26 +2107,14 @@ inline uint32_t configuredBaseBurstAirtimeMs() {
 inline uint32_t burstAirtimeCeilingMs(Modulation mod,
                                       CodeRate rate,
                                       int clean_group_streak) {
+    // Dense rungs (>= 8PSK R2/3) escalate the key-down after two clean groups; the
+    // robust rungs keep the base ceiling.
     constexpr uint32_t kEscalatedBurstAirtimeMs = 11500;
-    static const bool kEscalationEnabled = [] {
-        const char* e = std::getenv("ULTRA_BURST_ESCALATION");
-        return !(e && e[0] == '0' && e[1] == '\0');
-    }();
-    const int non_dense_streak = [] {
-        const char* e = std::getenv("ULTRA_BURST_ESC_STREAK");
-        if (e == nullptr) return 0;
-        const long parsed = std::strtol(e, nullptr, 10);
-        return (parsed >= 2 && parsed <= 8) ? static_cast<int>(parsed) : 0;
-    }();
     const bool dense_rung =
         coherentRungIndexFor(mod, rate) >= kRungIdxQam8R23;
-    const bool streak_proven =
-        dense_rung ? clean_group_streak >= 2
-                   : (non_dense_streak > 0 && clean_group_streak >= non_dense_streak);
+    const bool streak_proven = dense_rung && clean_group_streak >= 2;
     const uint32_t base = configuredBaseBurstAirtimeMs();
-    return (kEscalationEnabled && streak_proven)
-               ? std::max(base, kEscalatedBurstAirtimeMs)
-               : base;
+    return streak_proven ? std::max(base, kEscalatedBurstAirtimeMs) : base;
 }
 
 inline uint32_t wideOFDMSackDelayMs(Modulation mod,
@@ -2522,8 +2257,7 @@ inline int recommendCWCount(Modulation mod, CodeRate rate, WaveformMode waveform
         (void)rate;
         return 3;
     }
-    // cw16 for 16QAM (ULTRA_QAM16_CW16, default OFF; 2026-07-05 — fable 09 §5.5):
-    // a 16QAM cw8 frame is only ~672 ms, so the dense rung pays the LTS/header
+    // cw16 for 16QAM (fable 09 §5.5): a 16QAM cw8 frame is only ~672 ms, so the dense rung pays the LTS/header
     // overhead TWICE as often per bit as QPSK cw8 (~1272 ms). Baseline 16 restores
     // the proven cw8-QPSK frame airtime at 16QAM (same coherence exposure, half
     // the per-bit overhead; rung ceiling 3.3k -> ~3.9k). BASELINE only:
@@ -2531,19 +2265,14 @@ inline int recommendCWCount(Modulation mod, CodeRate rate, WaveformMode waveform
     // its airtime would exceed the measured coherence time — the selection stays
     // channel-adaptive by construction (adaptivity rule).
     if (waveform == WaveformMode::OFDM_CHIRP && mod == Modulation::QAM16) {
-        static const bool kQam16Cw16 = [] {
-            const char* e = std::getenv("ULTRA_QAM16_CW16");
-            return !(e && e[0] == '0');  // DEFAULT-ON 2026-07-05
-        }();
-        if (kQam16Cw16) return 16;
+        return 16;
     }
     // 8PSK revival (2026-07-05): cw12 normalizes coherent 8PSK (3 bits/sym) frames
     // to the same ~1272 ms airtime as QPSK cw8 / 16QAM cw16 — the per-modulation
     // frame-duration rule (12 × 648 coded bits / ~153 bits/sym ≈ 51 symbols).
-    // Gated on the ladder knob (one knob for the whole revival); the coherence
-    // walk in recommendCWCountForChannel still shrinks it past the measured Tc.
-    if (waveform == WaveformMode::OFDM_CHIRP && mod == Modulation::QAM8 &&
-        psk8LadderEnabled()) {
+    // The coherence walk in recommendCWCountForChannel still shrinks it past the
+    // measured Tc.
+    if (waveform == WaveformMode::OFDM_CHIRP && mod == Modulation::QAM8) {
         return 12;
     }
     // 32QAM (2026-11-10): the same frame-duration rule (4 x bits per symbol: QPSK 8, 8PSK 12,
@@ -2839,23 +2568,13 @@ inline uint32_t mcDpskBurstAirtimeMs(const MCDPSKFrameTiming& timing,
 // MC_DPSK_MAX_BURST_FRAMES must not be smaller).
 inline constexpr size_t kMCDPSKMaxBurstFrames = 8;
 
-// ULTRA_MCDPSK_WINDOW_MAX (default 3, the #71 rig cap below; same setting on both stations - the
-// receiver sizes its burst continuation with the same function): the most frames an MC-DPSK burst
-// carries when the key-down target allows more, 1..kMCDPSKMaxBurstFrames. Only DQPSK and the
+// The most frames an MC-DPSK burst carries when the key-down target allows more (the #71 rig cap
+// below; the receiver sizes its burst continuation with the same function). Only DQPSK and the
 // shorter-symbol geometries reach the cap; DBPSK at 1024 samples/symbol is held at 3 by the 19 s
-// target itself. A/B knob: #71's DQPSK window-5 spiral ("the ACK just didn't get back in time",
-// clean decodes) matches BUG-MCDPSK-ACK-DROPPED (every MC-DPSK file ACK held 13 s and dropped,
-// fixed 2026-11-09), so the cap may be a workaround for a bug that is gone.
-inline size_t mcDpskMaxWindowFromEnvironment() {
-    static const size_t cap = [] {
-        const char* e = std::getenv("ULTRA_MCDPSK_WINDOW_MAX");
-        if (e == nullptr || e[0] == '\0') return size_t{3};
-        const long v = std::strtol(e, nullptr, 10);
-        return static_cast<size_t>(
-            std::clamp<long>(v, 1, static_cast<long>(kMCDPSKMaxBurstFrames)));
-    }();
-    return cap;
-}
+// target itself. #71's DQPSK window-5 spiral ("the ACK just didn't get back in time", clean
+// decodes) matches BUG-MCDPSK-ACK-DROPPED (fixed 2026-11-09), so the cap may be a workaround for a
+// bug that is gone - raising it needs a GUI A/B.
+inline constexpr size_t kMcDpskMaxWindow = 3;
 
 inline size_t mcDpskWindowSizeForTiming(const MCDPSKFrameTiming& timing) {
     if (timing.data_ms == 0 || timing.data_only_ms == 0) return 1;
@@ -2873,7 +2592,7 @@ inline size_t mcDpskWindowSizeForTiming(const MCDPSKFrameTiming& timing) {
     // already cap it below 5 (test_connection_policy + the rig log confirm ROBUST_MID/sps=1024
     // -> 3, ROBUST_LOW/sps=2048 -> 1). So cap at the round-trip-safe, rig-validated 3.
     constexpr uint32_t kTargetContinuousBurstMs = 19000;
-    const size_t max_window = mcDpskMaxWindowFromEnvironment();  // 3 unless ULTRA_MCDPSK_WINDOW_MAX
+    const size_t max_window = kMcDpskMaxWindow;
     size_t selected = 1;
     for (size_t candidate = 2; candidate <= max_window; ++candidate) {
         if (mcDpskBurstAirtimeMs(timing, candidate) > kTargetContinuousBurstMs) {
@@ -2898,7 +2617,7 @@ inline size_t mcDpskWindowSizeForTiming(uint32_t data_frame_ms) {
     // (connection.cpp uses the timing overload); kept consistent to avoid a stale bound.
     constexpr uint32_t kTargetBurstMs = 19000;
     const size_t by_burst = std::max<size_t>(1, kTargetBurstMs / data_frame_ms);
-    return std::clamp<size_t>(by_burst, 1, mcDpskMaxWindowFromEnvironment());
+    return std::clamp<size_t>(by_burst, 1, kMcDpskMaxWindow);
 }
 
 // Sender ACK RTO for an MC-DPSK selective-repeat window burst. It MUST exceed the real
@@ -2942,43 +2661,9 @@ inline uint32_t computeMCDPSKAckTimeoutMs(const MCDPSKFrameTiming& timing,
                       std::max<uint32_t>(72000u, physical_rtt_ms));
 }
 
-// ULTRA_MCDPSK_COMPACT_FRAME (default ON; "0" keeps the v2 LDPC codeword chain; same setting on both
-// stations): connected MC-DPSK DATA frames are one turbo codeword with a 4-byte header
+// Connected MC-DPSK DATA frames are one turbo codeword with a 4-byte header
 // (protocol/mcdpsk_frame.hpp) — 52 payload bytes in 3 codewords instead of 37, and a fixed frame
 // length, so a receiver keeps decoding a burst past a failed frame.
-inline bool mcDpskCompactFrameEnabled() {
-    static const bool on = [] {
-        const char* e = std::getenv("ULTRA_MCDPSK_COMPACT_FRAME");
-        return !(e != nullptr && e[0] == '0' && e[1] == '\0');
-    }();
-    return on;
-}
-
-// ULTRA_MCDPSK_MEASURED_RTO (default OFF; "1" on; sender side only): an MC-DPSK burst's
-// retransmission timeout is its own airtime plus the post-burst ACK latency this sender measured on
-// earlier bursts, with RFC 6298 back-off on silent rounds (SelectiveRepeatARQ::
-// setMeasuredBurstTimeouts), instead of computeMCDPSKAckTimeoutMs, which budgets a serial decode
-// as long as the burst (rx_decode = n x data_ms) plus a partial-SACK hold: 43.6 s for a 3-frame
-// DBPSK burst whose ACK arrives 18.4 s after it starts (GUI 2026-11-12: 1.43 s after the burst
-// end, p99 1.54 s over 187 bursts). Every lost tone ACK cost the difference in dead air. The
-// formula stays the ceiling and the value before the first sample. Needs ULTRA_MCDPSK_INFLIGHT_RTO.
-inline bool mcDpskMeasuredRtoEnabled() {
-    static const bool on = [] {
-        const char* e = std::getenv("ULTRA_MCDPSK_MEASURED_RTO");
-        return e != nullptr && e[0] == '1' && e[1] == '\0';
-    }();
-    return on;
-}
-
-// ULTRA_MCDPSK_INFLIGHT_RTO (default ON; "0" restores the full-window scalar): MC-DPSK sizes each
-// retransmission timeout on the frames actually outstanding (BUG-MCDPSK-RTO-FULL-WINDOW).
-inline bool mcDpskInflightRtoEnabled() {
-    static const bool on = [] {
-        const char* e = std::getenv("ULTRA_MCDPSK_INFLIGHT_RTO");
-        return !(e != nullptr && e[0] == '0' && e[1] == '\0');
-    }();
-    return on;
-}
 
 // The receiver's hold before a hole-bearing MC-DPSK SACK: one frame airtime plus a T/R/decode margin
 // so it lands after a trailing failed frame of the same window burst (BUG-MCDPSK-ACK-COLLISION),
@@ -2996,7 +2681,7 @@ inline uint32_t mcDpskPartialSackHoldMs(const MCDPSKFrameTiming& timing) {
 // timeout without telling it; until 2026-11-22, with DBPSK at the bottom, "the slowest"), so a
 // one-frame burst at a faster rung is decoded - and acknowledged - that much later. GUI 2026-11-12:
 // a one-frame DQPSK burst was decoded 2.8 s after it ended; 5184 - 2624 = 2560 ms of it is this.
-// 0 at the slowest rung. Part of the ACK latency a sender must allow (ULTRA_MCDPSK_MEASURED_RTO).
+// 0 at the slowest rung. Part of the ACK latency a sender must allow.
 inline uint32_t mcDpskFirstFrameLookaheadMs(Modulation mod, int num_carriers,
                                             int samples_per_symbol, int cw_count) {
     const auto self = mcDpskFrameTiming(mod, num_carriers, samples_per_symbol, cw_count);
@@ -3200,9 +2885,7 @@ inline uint32_t sessionDataRateBps(WaveformMode mode, Modulation mod, CodeRate r
         frame_ms = narrowOFDMFrameTiming(mod, rate, cw_count).data_ms;
     } else if (mode == WaveformMode::MC_DPSK) {
         if (mc_dpsk_carriers <= 0 || mc_dpsk_samples_per_symbol <= 0) return 0;
-        payload_bytes = mcDpskCompactFrameEnabled()
-                            ? mcdpsk_frame::payloadCapacity(cw_count, rate)
-                            : v2::getVariableFramePayloadCapacity(rate, cw_count);
+        payload_bytes = mcdpsk_frame::payloadCapacity(cw_count, rate);
         frame_ms = mcDpskFrameTiming(mod, mc_dpsk_carriers, mc_dpsk_samples_per_symbol, cw_count)
                        .data_ms;
     }

@@ -102,15 +102,8 @@ namespace protocol {
 //     settled.
 //   - The tie-break probe (kTieBreakMarginFrac / kTieBreakPeriod) raised the mean slightly
 //     but DOUBLED the variance (+16.5% sd 27.3% over 7 pairs, losing significance). It is
-//     therefore an explicit experiment, disabled by the production caller unless requested.
-
-// Dedicated whole-group probes doubled the paired-run variance and erased the otherwise
-// significant controller result. Keep the mechanism available for controlled experiments,
-// but never spend an on-air group on it by default.
-inline bool latentTieBreakProbeEnabled() {
-    const char* e = std::getenv("ULTRA_LATENT_TIE_PROBE");
-    return e != nullptr && e[0] == '1' && e[1] == '\0';
-}
+//     therefore an explicit experiment: production never enables it (best()'s
+//     allow_tie_break_probe stays false).
 
 // Absolute canonical-rung ceiling promised by ULTRA_MAX_OFDM_RATE.  The legacy
 // within-modulation controller parsed this at its actuator, but the latent controller
@@ -135,7 +128,7 @@ inline uint8_t latentConfiguredRungCeiling() {
 // endpoints share the same rung.  They also form an operator measurement contract: the
 // negotiated rung remains pinned for the whole QSO, including if the process environment is
 // changed after CONNECT. ULTRA_LOCK_RATE is repeated here for the same explicit contract;
-// Connection::rateAdaptationActive() supplies the instance-level and ULTRA_RATE_ADAPT checks
+// Connection::rateAdaptationActive() supplies the instance-level and waveform checks
 // at the call site.
 inline bool latentStartupProbeAllowedByOperator() {
     // Merely exporting an empty or misspelled variable does not force the selector,

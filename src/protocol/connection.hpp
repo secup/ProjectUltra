@@ -92,24 +92,13 @@ struct ConnectionStats {
     int connects_failed = 0;
     int disconnects = 0;
     uint32_t connected_time_ms = 0;
-    // DESC-SWITCH (ULTRA_DESCRIPTOR_MODE_SWITCH Phase 1) telemetry: descriptor-committed
-    // rate/mod moves — sender commits + receiver adopts. 0 while the knob is OFF.
+    // DESC-SWITCH (Phase 1) telemetry: descriptor-committed
+    // rate/mod moves — sender commits + receiver adopts.
     int descriptor_mode_switches = 0;
 };
 
-// One source of truth for the logical-to-physical file-profile substitution.  The sender
-// resolves it from transfer-scoped arms; the receiver resolves the same tuple from its
-// local, default-off experiment policy when pricing a counterfactual rate command.
-struct OFDMDataWireProfile {
-    int logical_cw = 0;
-    int physical_cw = 0;
-    int lifting_z = 27;
-};
-
-// Exact counterfactual wire tuple used by the outcome-fitted rate selector.  Keep the
-// physical representation alongside the scored value: the long-LDPC file experiments
-// preserve the negotiated logical rung while changing CW, lifting Z, payload capacity,
-// frame budget, and airtime on the wire.
+// Exact counterfactual wire tuple used by the outcome-fitted rate selector: the physical
+// representation (CW, lifting Z, frame budget, airtime) alongside the scored value.
 struct LatentRateCandidateGeometry {
     LatentRateController::RungGeometry value;
     int logical_cw = 0;
@@ -290,13 +279,10 @@ public:
         tx_active_provider_ = std::move(provider);
     }
 
-    // Channel-busy query (keepalive ACK universal gating, 2026-07-14): returns
-    // true when a burst is currently arriving / the channel is busy. The
-    // keepalive checks this BEFORE emitting so it never TX's over an inbound
-    // burst — replacing the GUI-only listen-before-ACK dependency that blocked
-    // default-on (the headless TNC lacked it). Both the GUI and the TNC set it
-    // from the modem (channelBusyForTx || burstAirSamplesRemaining>0). Unwired
-    // (tests) => nullptr => keepalive falls back to threshold-only safety.
+    // Channel-busy query: returns true when a burst is currently arriving / the
+    // channel is busy, so control retries never key over an inbound burst. Both the
+    // GUI and the TNC set it from the modem (channelBusyForTx ||
+    // burstAirSamplesRemaining>0). Unwired (tests) => nullptr.
     void setChannelBusyQuery(std::function<bool()> query) {
         channel_busy_query_ = std::move(query);
     }
@@ -346,7 +332,6 @@ public:
     static constexpr uint8_t kAnchorReasonNone = 0;
     static constexpr uint8_t kAnchorReasonResend = 1;      // delivery evidence -> recool
     static constexpr uint8_t kAnchorReasonModeSwitch = 2;  // config event -> keep streak
-    static constexpr uint8_t kAnchorReasonProvenPartialRepair = 3;
     using TransmitBurstCallback =
         std::function<void(const std::vector<Bytes>&, uint16_t group_seq,
                            uint8_t anchor_reason)>;
@@ -595,9 +580,6 @@ public:
     // MC-DPSK rate change (receiver side): a frame the modem could not decode, with its burst's
     // constellation (static_cast<int>(Modulation), -1 = unknown). Loss evidence, applied at once.
     void noteRxMcDpskFrameLost(int modulation);
-    // ULTRA_MCDPSK_ACK_REPAIR: the decoder lost a burst's last frames (turn_over: its tail or full
-    // window seen) or its first frame (the rest possibly still on the air): ACK what arrived.
-    void noteRxMcDpskTurnLoss(bool turn_over);
     // MC-DPSK rate change (receiver side): this burst's first frame still decoded with 4x the
     // noise (the next rung's handicap). Without a test (v2 frames) the up-step stays evidence-free.
     void noteRxMcDpskMargin(bool upper_rung_margin) {
@@ -797,7 +779,7 @@ public:
     // Request mode change to remote station
     void requestModeChange(Modulation new_mod, CodeRate new_rate, float measured_snr, uint8_t reason);
 
-    // DESC-SWITCH RX notification (ULTRA_DESCRIPTOR_MODE_SWITCH Phase 1,
+    // DESC-SWITCH RX notification (Phase 1,
     // docs/MODE_SWITCH_PIGGYBACK_DESIGN_2026_07_03.md §5.1 step 4b): the decoder
     // consumed a BURST_HEADER descriptor whose mod/rate differs from the current data
     // mode — follow it at the protocol layer (RX-side applyDataMode + ARQ reconfig +
@@ -818,7 +800,7 @@ private:
                source == SNRSource::MCDPSK_IN_BAND;
     }
 
-    // ── #58 increment 3: connect-SNR pool accessors (all knob-gated, default-OFF) ──
+    // ── #58 increment 3: connect-SNR pool accessors ──
     // Tc for decorrelation clustering / wire freshness — the SAME derivation chain as
     // the retx trough pacing (measured Doppler when the coherence verdict is valid,
     // else the ITU-R design Doppler of the coherence-adjusted fading class); no tuned
@@ -832,12 +814,8 @@ private:
     // Entry-pick value: clustered dB-mean of the handshake population (data-aided
     // MCDPSK_IN_BAND readings; no age gate — the pool is cleared at connection
     // boundaries, so its horizon IS the handshake scope). Falls back to the scalar
-    // when the knob is off or the pool has no qualifying reading (e.g. training-only
-    // decodes) — knob-OFF is byte-identical by construction.
+    // when the pool has no qualifying reading (e.g. training-only decodes).
     float rateSelectionSnrDb(uint64_t max_age_ms = UINT64_MAX) const {
-        if (!connection_policy::connectSnrPoolEnabled()) {
-            return measured_snr_db_;
-        }
         const float agg = connect_snr_pool_.clusteredDbMeanDb(
             connectSnrPoolTcMs(), /*handshake_only=*/true, max_age_ms);
         return std::isfinite(agg) ? agg : measured_snr_db_;
@@ -849,14 +827,10 @@ private:
     // false-Moderate) around the Good/Moderate boundary 0.65 — one 0.66 reading
     // mis-classed a true-Good channel Moderate and entered at QPSK R1/4 (see
     // docs/CONNECT_ENTRY_CALIBRATION_2026_07_03.md). Falls back to the scalar
-    // fading_index_ when the knob is off or no qualifying reading carries fading
-    // — knob-OFF is byte-identical by construction. Entry-pick consumers ONLY;
+    // fading_index_ when no qualifying reading carries fading. Entry-pick consumers ONLY;
     // non-entry uses of fading_index_ (window sizing, file-block sizing, wire
     // freshness, Tc derivation) intentionally keep the live scalar.
     float rateSelectionFadingIndex(uint64_t max_age_ms = UINT64_MAX) const {
-        if (!connection_policy::connectSnrPoolEnabled()) {
-            return fading_index_;
-        }
         const float agg = connect_snr_pool_.clusteredFadingIndex(
             connectSnrPoolTcMs(), /*handshake_only=*/true, max_age_ms);
         return std::isfinite(agg) ? agg : fading_index_;
@@ -865,21 +839,14 @@ private:
     // data-aided by construction (population contract); the scalar fallback keeps the
     // scalar's flag. Keeps the connectSelectionSnrDb saturation-bound semantics exact.
     bool rateSelectionSnrDataAided(uint64_t max_age_ms = UINT64_MAX) const {
-        if (!connection_policy::connectSnrPoolEnabled()) {
-            return measured_snr_data_aided_;
-        }
         const float agg = connect_snr_pool_.clusteredDbMeanDb(
             connectSnrPoolTcMs(), /*handshake_only=*/true, max_age_ms);
         return std::isfinite(agg) ? true : measured_snr_data_aided_;
     }
     // MODE_CHANGE wire embed: pool mean over ALL qualifying readings younger than
     // 3*Tc, else the -10 dB stale sentinel (wire byte 0 — the receiver's existing
-    // "peer SNR n/a" rendering; no receiver change). Knob-OFF => the raw scalar,
-    // byte-identical to main.
+    // "peer SNR n/a" rendering; no receiver change).
     float wireSnrDb() const {
-        if (!connection_policy::wireSnrFreshEnabled()) {
-            return measured_snr_db_;
-        }
         const uint64_t tc_ms = connectSnrPoolTcMs();  // <= UINT32_MAX: 3*Tc can't overflow
         const float agg = connect_snr_pool_.clusteredDbMeanDb(
             tc_ms, /*handshake_only=*/false,
@@ -908,9 +875,6 @@ private:
     // wire). Stale -> -1.0, which encodeFadingIndex maps to the existing wire
     // "unknown" byte 0 -> the receiver's n/a render; zero receiver change.
     float wireFadingIndex() const {
-        if (!connection_policy::wireSnrFreshEnabled()) {
-            return fading_index_;
-        }
         const uint64_t fresh_ms =
             connectSnrPoolTcMs() * connection_policy::kConnectWireSnrFreshTcMultiple;
         return ms_since_fading_update_ <= fresh_ms ? fading_index_ : -1.0f;
@@ -951,13 +915,6 @@ private:
     Modulation data_modulation_ = Modulation::DQPSK;
     CodeRate data_code_rate_ = CodeRate::R1_4;
     int data_frame_cw_count_ = v2::kDefaultFixedFrameCodewords;
-    // Transfer-scoped arms for the default-off long-LDPC file experiments. They
-    // are set before FileTransferController::startSend(), because chunk capacity
-    // is selected before that call changes the file state to SENDING. The active
-    // wire geometry remains exactly rung-gated; enabling an env knob cannot alter
-    // control, interactive, forced-CW, narrowband, or nonmatching DATA traffic.
-    bool experimental_8psk_long_ldpc_transfer_active_ = false;
-    bool experimental_qpsk_r34_long_ldpc_transfer_active_ = false;
     LadderRungId data_ladder_rung_id_ = LadderRungId::UNKNOWN;
     uint16_t mode_change_seq_ = 0;  // Sequence number for MODE_CHANGE frames
     float measured_snr_db_ = 15.0f;  // Routed SNR measured by modem (see source).
@@ -972,10 +929,6 @@ private:
     // Connection::tick (modem-time); cleared in reset()/enterDisconnected() so
     // nothing leaks across sessions. Consumed via rateSelectionSnrDb()/wireSnrDb().
     connection_policy::ConnectSnrPool connect_snr_pool_;
-    // ULTRA_CONNECT_PICK_DEFER one-shot: this handshake already spent its single
-    // CONNECT_ACK withhold. Cleared at connection boundaries (reset/enterConnected/
-    // enterDisconnected) — one defer per handshake, never a defer loop.
-    bool connect_pick_deferred_once_ = false;
     float fading_index_ = 0.0f;      // Fading index (0-2, > 0.65 = significant fading)
     // Modem-time ms since fading_index_ was last measured (saturating; aged in
     // tick beside the SNR pool). Starts stale so a never-measured value can't
@@ -998,57 +951,17 @@ private:
     float pending_snr_db_ = 15.0f;
     float pending_fading_index_ = 0.0f;
     uint8_t pending_reason_ = 0;
-    // DESC-SWITCH (docs/MODE_SWITCH_PIGGYBACK_DESIGN_2026_07_03.md §5.1, knob
-    // ULTRA_DESCRIPTOR_MODE_SWITCH, read ONCE in the ctor like ULTRA_ARQ_MOVE_EPOCH;
-    // default OFF = byte-identical; SEMANTICS-BREAKING lockstep when ON — both ends).
-    bool descriptor_mode_switch_enabled_ = false;
-    // ULTRA_MCDPSK_ACK_REPAIR, latched per Connection (connection_policy.hpp).
-    bool mcdpsk_ack_repair_enabled_ = false;
     // One-shot §2.6-arm-3 mitigation: the first burst after a descriptor-committed
     // switch MUST carry a full chirp+LTS anchor (fresh |H| under the new pilot/carrier
     // geometry). Armed by commitLocalModeSwitch, consumed by flushBurstBuffer's
     // on_transmit_burst_ force_full_preamble argument; cleared at session boundaries.
     bool desc_switch_full_anchor_pending_ = false;
-    // Default-OFF progress-bearing partial-SACK experiment.  Both peers may enable
-    // independently without changing legacy behavior: an enabled receiver stamps
-    // exact completed-group provenance into reserved drive-advisory value 3, which old
-    // senders already treat as HOLD; an enabled sender fails closed unless it sees that
-    // stamp plus fresh partial progress under unchanged physical geometry.
-    bool partial_sack_descriptor_repair_enabled_ = false;
-    struct PartialSackRoundContext {
-        bool descriptor_light_repair_eligible = false;
-        size_t physical_frames = 0;
-        size_t arq_frames = 0;  // excludes addressed-away ULPAD geometry members
-        // Exact serialized identities from this physical round.  The cumulative ARQ
-        // progress counter is deliberately not a physical k/N counter: filling an old
-        // base hole can retire previously SACKed frames again and legitimately report
-        // progress > this round's N.  Retain the identities so the next ACK can ask the
-        // ARQ which members of THIS group remain unacknowledged.
-        std::vector<Bytes> arq_frame_identities;
-        WaveformMode mode = WaveformMode::OFDM_CHIRP;
-        Modulation modulation = Modulation::DQPSK;
-        CodeRate code_rate = CodeRate::R1_4;
-        int logical_cw = 0;
-        int physical_cw = 0;
-        int lifting_z = 27;
-    } partial_sack_last_round_;
-    // Synchronous, one-refill ownership token.  It is armed only inside an accepted
-    // tone-ACK callback and consumed before the corresponding physical request can be
-    // CCA-deferred; it never survives a deferred/no-op refill.
-    bool partial_sack_descriptor_repair_scope_ = false;
     // Four retries at the single-control geometry deadline. Wide OFDM defaults to
     // 8 s (also >= one capped coherence interval), and retry egress is carrier-sense
     // gated. The receiver sends one immediate ACK; duplicate requests earn one
     // fresh re-ACK, so every retry is useful time diversity rather than an ACK train
     // inside one fade.
     static constexpr int MODE_CHANGE_MAX_RETRIES = 4;
-    struct ModeChangeAckRepeatJob {
-        Bytes frame_data;
-        uint16_t seq = 0;
-        uint32_t timer_ms = 0;
-        int copy_index = 0;
-    };
-    std::deque<ModeChangeAckRepeatJob> mode_change_ack_repeat_jobs_;
 
     // ==== BUG-MC-RETRY-SPURIOUS fix 3 (receiver MODE_CHANGE dedup) — 2026-07-04 ====
     // Last MODE_CHANGE actually APPLIED this connection. A re-arriving copy with the
@@ -1243,13 +1156,11 @@ private:
     // §14.36 Phase 5c BER-driven per-block rate adaptation. The SENDER runs the controller
     // on the receiver's per-group decode headroom (carried on the GROUP_ACK; a GROUP_NACK
     // feeds quality 0 -> step down).
-    // Mid-transfer rate/mod MOVES are live. DEFAULT-ON for connected wideband OFDM
-    // (2026-07-02 fade-riding ladder); opt out with ULTRA_RATE_ADAPT=0 or pin with
-    // ULTRA_LOCK_RATE=1. adaptive_rate_enabled_/ULTRA_ADAPTIVE_RATE only enables the
-    // feedback computation + GUI bar; this gates the rate physically changing.
+    // Mid-transfer rate/mod MOVES are live for connected wideband OFDM; pin with
+    // ULTRA_LOCK_RATE=1. This gates the rate physically changing.
     bool rateAdaptationActive() const;
-    // Whether this session's rate adapts after connect (wideband OFDM; any OFDM mode with
-    // ULTRA_RATE_ADAPT=1). The entry caps that start low for the controller to climb from
+    // Whether this session's rate adapts after connect (wideband OFDM only).
+    // The entry caps that start low for the controller to climb from
     // (capInitialOFDMRate, the RX-authority first-group probe) apply only then: a narrowband
     // session keeps its entry rung, so it enters at its measured ladder pick.
     bool entryRateCapsApply() const;
@@ -1257,9 +1168,8 @@ private:
     // so it produces no group ACK and the clean-boundary gate can't help) escape-drops one rung.
     void maybeEscapeStuckFrame();
     // ── Retx trough pacing + collapse-conditioned escape ──────────────────────────────
-    // docs/RETX_PACING_DESIGN_2026_07_03.md. Both default-OFF (ULTRA_RETX_TROUGH_PACING /
-    // ULTRA_COLLAPSE_ESCAPE_ROUNDS) ⇒ byte-identical unset: no hold is ever armed, no ARQ
-    // timer touched, no escape fired; only the inert round counter ticks.
+    // docs/RETX_PACING_DESIGN_2026_07_03.md: after a zero-progress (silent) round the
+    // next resend is held ~Tc so the channel decorrelates from the state that killed it.
     //
     // The stuck-frame escape's ACTION:
     // QAM16 (either rate) drops STRAIGHT to QPSK R3/4 (or the 16QAM R1/2 midrung); otherwise one
@@ -1316,12 +1226,9 @@ private:
     // Modeled end time of the last OFDM data-burst key-down (see noteDataBurstKeydown).
     std::chrono::steady_clock::time_point last_data_burst_end_{};
     bool last_data_burst_end_valid_ = false;
-    bool adaptive_rate_enabled_ = true;  // default ON: drives the GUI "Adapt:" observability bar +
-                                         // decode-headroom quality feedback. The actual rate CHANGE
-                                         // is gated by rateAdaptationActive() (default-ON for
-                                         // wideband OFDM since 2026-07-02; ULTRA_RATE_ADAPT=0 or
-                                         // ULTRA_LOCK_RATE=1 opts out). Opt out of the feedback
-                                         // computation itself with ULTRA_ADAPTIVE_RATE=0.
+    // Always true in production; unit tests clear it (ConnectionAdaptiveTestAccess::
+    // disableAdaptiveRate) to hold the rate still while they drive other machinery.
+    bool adaptive_rate_enabled_ = true;
     uint8_t pending_ack_quality_q_ = 0xFF;  // RX: byte to stamp on the next GROUP_ACK
     float last_group_quality_ = -1.0f;      // GUI: most recent group decode headroom
     // Software-ALC receiver-side state (per-connection; reset in enterConnected /
@@ -1432,8 +1339,8 @@ private:
     // SENDER: an MC-DPSK up-step probes with the lower rung's window (mcDpskProbeBurstFrames): the
     // first bursts at the new rung carry at most mcdpsk_probe_cap_frames_ until an ACK newer than
     // the one that commanded the step confirms the rung. A no-op while both windows are equal (the
-    // default cap of 3); with ULTRA_MCDPSK_WINDOW_MAX a failed probe still costs a small burst,
-    // which is what the receiver's probe schedule prices.
+    // cap of 3); with a larger cap a failed probe would still cost only a small burst, which is
+    // what the receiver's probe schedule prices.
     bool mcdpsk_probe_cap_active_ = false;
     size_t mcdpsk_probe_cap_frames_ = 0;
     int mcdpsk_probe_command_group_seq_ = -1;
@@ -1639,7 +1546,7 @@ private:
     // (Good/AWGN), each burst frame is independently decodable, so the transport
     // runs Selective-Repeat at the FRAME granularity instead of whole-group
     // stop-and-wait. burst_interleave_off_ selects that path (set at transfer
-    // start from ULTRA_BURST_INTERLEAVE). burst_inflight_frames_ are the exact
+    // start; cross-frame interleave is off). burst_inflight_frames_ are the exact
     // serialized frames of the in-flight burst (position-aligned with the
     // receiver's frame_mask); on a partial mask the 0-bit positions are pushed
     // (identical bytes — no re-chunk/re-offset bookkeeping) into
@@ -1775,8 +1682,6 @@ private:
     int disconnectUsefulRetryCount() const;
     uint32_t disconnectHardTimeoutMs() const;
     int disconnectAckMaxProactiveRepeats() const;
-    void scheduleModeChangeAckRepeats(const Bytes& ack_data, uint16_t ack_seq);
-    void tickModeChangeAckRepeats(uint32_t elapsed_ms);
     uint32_t connectControlFrameAirtimeMs() const;
     uint32_t connectRetryIntervalMs() const;
     uint32_t responderHandshakeFailSafeMs() const;
@@ -1785,12 +1690,9 @@ private:
     void flushStagedArqTimeoutBatch();
     void transmitFrameBatch(const std::vector<Bytes>& frame_data_list,
                             bool account_rto_round = true);
-    // A group containing ACK-revealed holes normally carries the same full-anchor
-    // evidence as an RTO repair.  descriptor_only_partial_repair is an exact-request,
-    // default-OFF exception: its descriptor is full, while the announced DATA group
-    // remains light.  RTOs never call this exception.
-    void flushBurstBuffer(bool retransmission_required = false,
-                          bool descriptor_only_partial_repair = false);
+    // A group containing ACK-revealed holes carries the same full-anchor evidence as
+    // an RTO repair.
+    void flushBurstBuffer(bool retransmission_required = false);
     void processArqFrame(const Bytes& frame_data);
     void runDeferredArqRefill();
     bool drainDeferredArqFailureAbort();
@@ -1798,18 +1700,6 @@ private:
     void configureSoftCombineHARQBounds();
     uint32_t pingTimeoutMsForCurrentProfile() const;
     bool usesBoundedVariableMCDPSKFrames() const;
-    bool usesExperimental8PSKLongLDPCFor(Modulation mod, CodeRate rate,
-                                         int logical_cw) const;
-    bool usesExperimental8PSKLongLDPC() const;
-    bool usesExperimentalQPSKR34LongLDPCFor(Modulation mod, CodeRate rate,
-                                            int logical_cw) const;
-    bool usesExperimentalQPSKR34LongLDPC() const;
-    bool usesExperimentalLongLDPCFor(Modulation mod, CodeRate rate,
-                                     int logical_cw) const;
-    bool usesExperimentalLongLDPC() const;
-    OFDMDataWireProfile resolveExperimentalLongLDPCWireProfileFor(
-        Modulation mod, CodeRate rate, int logical_cw,
-        bool psk8_long_enabled, bool qpsk_r34_long_enabled) const;
     LatentRateCandidateGeometry latentRateCandidateGeometryFor(
         Modulation mod, CodeRate rate, bool force_full_group_start) const;
     int physicalDataFrameCodewordsFor(Modulation mod, CodeRate rate,
@@ -1817,9 +1707,6 @@ private:
     int physicalDataFrameCodewords() const;
     int selectBurstLiftingZFor(Modulation mod, CodeRate rate,
                                int logical_cw) const;
-    void setExperimentalLongLDPCTransferProfilesActive(bool psk8_active,
-                                                       bool qpsk_r34_active);
-    void appendExperimentalLongLDPCTailPad(std::vector<Bytes>& frames) const;
     void appendSilentSingletonDescriptorPad(std::vector<Bytes>& frames) const;
     size_t currentDataPayloadCapacity() const;
     // Apply a new data mode. cw_count: 0 = compute via recommendCWCount(rate),
@@ -1832,7 +1719,7 @@ private:
     // DESC-SWITCH sender side (Phase 1 §5.1): scope gate + commit for a CLEAN-BOUNDARY
     // wideband-OFDM ladder move. tryDescriptorModeSwitch returns true iff it committed
     // (the caller then SKIPS requestModeChange); false = fall back to the legacy
-    // MODE_CHANGE exchange (knob OFF / out of scope — see the .cpp block comment).
+    // MODE_CHANGE exchange (out of scope — see the .cpp block comment).
     bool tryDescriptorModeSwitch(Modulation mod, CodeRate rate, float measured_snr,
                                  uint8_t reason);
     void commitLocalModeSwitch(Modulation mod, CodeRate rate, int cw_count,
@@ -1852,9 +1739,6 @@ private:
     TransmitInfoCallback on_transmit_info_;
     TransmitToneBurstAckCallback on_transmit_tone_burst_ack_;
     bool tone_ack_group_complete_context_ = false;
-    // The ACK being formed closes a turn whose last (or first) frames were lost (noteRxMcDpskTurnLoss):
-    // its MC-DPSK burst verdict is a loss whatever the bitmap shows.
-    bool tone_ack_turn_loss_context_ = false;
     // Software-ALC provenance exists only while onBurstGroupReceived is processing
     // the current decoder callback. `has_decoded_data` is derived from that
     // callback's CRC-valid, locally-addressed frame vector -- never from the ARQ's
@@ -1862,12 +1746,8 @@ private:
     // ACK can be emitted, so an old LOW/CLIPPED verdict cannot steer a new ACK.
     bool tone_ack_alc_group_context_ = false;
     bool tone_ack_group_has_decoded_data_context_ = false;
-    // Stronger than physical-turn-complete: true only while processing a
-    // descriptor-proven group with exact k/M geometry. Classic tails and timer
-    // backstops deliberately leave this false.
-    bool tone_ack_exact_group_geometry_context_ = false;
     std::function<bool()> tx_active_provider_;  // BUG-MC-RETRY-SPURIOUS: see setter
-    std::function<bool()> channel_busy_query_;  // keepalive universal busy gate
+    std::function<bool()> channel_busy_query_;  // universal channel-busy gate
     std::function<bool(uint32_t)> rx_activity_query_;  // handshake carrier sense (decoder evidence)
     bool handshakeChannelBusy() const;
     DriveAdvisoryCallback on_drive_advisory_;  // software-ALC sender-side hook

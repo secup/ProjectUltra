@@ -823,9 +823,6 @@ bool StreamingDecoder::classicLongGeometryEligibleForTesting(
 }
 
 void StreamingDecoder::decodeCurrentFrame() {
-    // Set only by this frame's own first-frame loss (retryMcDpskFirstFrameConstellation); an early
-    // return below must not carry it into the next frame.
-    mc_first_frame_lost_continue_ = false;
     if (!waveform_) {
         clearClassicLongGeometry();
         {
@@ -1570,8 +1567,7 @@ void StreamingDecoder::decodeCurrentFrame() {
                         // user frame. This is the fix for the cross-station 0/8: the
                         // receiver stops guessing the structure from local config.
                         if (hdr.type == v2::FrameType::BURST_HEADER) {
-                            // DESC-SWITCH Phase 1 (ULTRA_DESCRIPTOR_MODE_SWITCH,
-                            // docs/MODE_SWITCH_PIGGYBACK_DESIGN_2026_07_03.md §5.1 step 4):
+                            // DESC-SWITCH Phase 1 (docs/MODE_SWITCH_PIGGYBACK_DESIGN_2026_07_03.md §5.1 step 4):
                             // a descriptor whose mod/rate differs from the current data
                             // mode is a MODE-HOP announcement. Captured here, consumed
                             // below at (a) the warm-handoff decision (demote: the pilot/
@@ -1803,7 +1799,7 @@ void StreamingDecoder::decodeCurrentFrame() {
                                         arrival_policy::WarmSyncPhase::WARM,
                                     sync_controller_.frameArrivalConfidence(),
                                     descriptor_current_group_full_anchor,
-                                    descriptor_mode_switch_enabled_, descriptor_mode_hop);
+                                    descriptor_mode_hop);
                             {
                                 std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
                                 if (warm_handoff_eligible) {
@@ -1868,8 +1864,7 @@ void StreamingDecoder::decodeCurrentFrame() {
                                 burst_window_anchor_callback_(descriptor_window_anchor.epoch,
                                                               descriptor_window_anchor.base_low);
                             }
-                            if (descriptor_mode_switch_enabled_ && descriptor_mode_hop &&
-                                descriptor_mode_change_callback_) {
+                            if (descriptor_mode_hop && descriptor_mode_change_callback_) {
                                 descriptor_mode_change_callback_(
                                     descriptor_hop_mod, descriptor_hop_rate,
                                     descriptor_hop_cw);
@@ -3677,38 +3672,10 @@ void StreamingDecoder::decodeCurrentFrame() {
         decodedFrameHasMoreFrag(result) &&
         !result.physical_turn_complete;
     if (can_continue_mc_dpsk) {
-        mc_first_frame_lost_continue_ = false;
         startMCDPSKBurstContinuation(next_block_pos, next_search_abs,
                                      sync_snr_, sync_cfo_, /*next_slot_proven=*/true);
         return;
     }
-    // A compact burst whose first frame was lost with data energy (retryMcDpskFirstFrameConstellation):
-    // go on at its stride from frame 2's slot. That slot is pre-marked as the first failure, so a
-    // burst that ends there (its tail, or its window) is a trailing loss and draws the turn-loss
-    // ACK; a later frame that decodes clears it and its own end-of-turn ACK reports the hole.
-    if (mc_first_frame_lost_continue_ && !result.success && connected_ &&
-        mode_ == protocol::WaveformMode::MC_DPSK && mcDpskCompactActive()) {
-        mc_first_frame_lost_continue_ = false;
-        auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
-        if (mc) {
-            const int codewords = mcDpskCompactCodewords();
-            startMCDPSKBurstContinuation(mc_first_lost_next_pos_, mc_first_lost_next_abs_,
-                                         sync_snr_, sync_cfo_, /*next_slot_proven=*/false);
-            mc_burst_compact_ = true;
-            mc_burst_compact_window_ = mc_first_lost_window_;
-            mc_burst_compact_fail_pos_ = mc_first_lost_next_pos_;
-            mc_burst_compact_fail_abs_ = mc_first_lost_next_abs_;
-            publishMcDpskCompactAirEnd(
-                true, mc_first_lost_next_abs_,
-                static_cast<size_t>(mc->getDataOnlySamplesForCompactFrame(codewords)),
-                mc_first_lost_window_ - 1);
-            LOG_MODEM(INFO, "[%s] MC-DPSK compact first frame lost: continuing the burst at its "
-                      "stride (window %d)", log_prefix_.c_str(), mc_first_lost_window_);
-            return;
-        }
-    }
-    mc_first_frame_lost_continue_ = false;
-
     // Burst over (or non-burst) - skip past everything we decoded and return to SEARCHING
     if (!is_ofdm) {
         pending_total_cw_ = 0;
@@ -4109,37 +4076,6 @@ void StreamingDecoder::retryMcDpskFirstFrameConstellation(const std::vector<floa
             !frame_policy::inBandPowerReadsAsNoise(window_power, measured, noise_power,
                                                    sync_noise_ref_samples_, 2900.0, 48000.0)) {
             noteMcDpskFrameLost(-1);
-            if (mcDpskCompactActive() &&
-                protocol::connection_policy::mcDpskAckRepairFromEnvironment()) {
-                // A compact burst whose first frame is lost goes on at its fixed stride
-                // (ULTRA_MCDPSK_ACK_REPAIR): its remaining frames decode on their own - they were
-                // lost with it, having no chirp of their own - and the continuation's tail, or
-                // the last decoded frame's end-of-turn ACK, closes the turn for the protocol.
-                // decodeCurrentFrame enters the continuation when this frame's decode fails.
-                // At the SESSION's rung (current_modulation_): a frame that also failed as a
-                // CONNECT ran here with the waveform at the handshake's DBPSK profile, whose frame
-                // is a few symbols shorter than 16-FSK-F's - the stride then missed every later
-                // frame (DualListenEngine, 2026-11-23; DBPSK sessions matched it by coincidence).
-                const Modulation session_mod =
-                    protocol::connection_policy::mcDpskRungIndexFor(current_modulation_) >= 0
-                        ? current_modulation_
-                        : mc->getModulation();
-                const int codewords = mcDpskCompactCodewords();
-                const size_t consumed =
-                    static_cast<size_t>(mc->getCompactFrameSamplesAt(session_mod, codewords));
-                mc_first_lost_window_ = static_cast<int>(
-                    protocol::connection_policy::mcDpskWindowSizeForTiming(
-                        protocol::connection_policy::mcDpskFrameTiming(
-                            session_mod, mc_dpsk_config_.num_carriers,
-                            mc_dpsk_config_.samples_per_symbol, codewords)));
-                {
-                    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-                    mc_first_lost_next_pos_ =
-                        sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + consumed);
-                }
-                mc_first_lost_next_abs_ = frame_sync_abs + consumed;
-                mc_first_frame_lost_continue_ = mc_first_lost_window_ > 1;
-            }
         }
     }
 }
@@ -4148,7 +4084,6 @@ void StreamingDecoder::retryMcDpskFirstFrameConstellation(const std::vector<floa
 
 bool StreamingDecoder::mcDpskCompactActive() const {
     return connected_ && mode_ == protocol::WaveformMode::MC_DPSK &&
-           protocol::connection_policy::mcDpskCompactFrameEnabled() &&
            mc_compact_local_hash_.load() != 0 && mc_compact_peer_hash_.load() != 0;
 }
 
@@ -4504,19 +4439,14 @@ void StreamingDecoder::publishMcDpskCompactAirEnd(bool burst_continues, uint64_t
         std::memory_order_relaxed);
 }
 
-void StreamingDecoder::finishMCDPSKCompactBurst(bool turn_over) {
+void StreamingDecoder::finishMCDPSKCompactBurst() {
     burst_air_end_abs_.store(0, std::memory_order_relaxed);
-    const bool trailing_loss = mc_burst_compact_fail_pos_ != SIZE_MAX;
     if (mc_burst_compact_fail_pos_ != SIZE_MAX) {
         // Trailing frames failed: hand the search back their first position, where the next
         // burst's chirp may already sit (bursts are queued back to back).
         finishMCDPSKBurstContinuation(mc_burst_compact_fail_pos_, mc_burst_compact_fail_abs_);
     } else {
         finishMCDPSKBurstContinuation(mc_burst_next_pos_, mc_burst_next_abs_);
-    }
-    if (turn_over && trailing_loss) {
-        // The turn ended on lost frames: no end-of-turn ACK left this receiver.
-        noteMcDpskTurnLoss(/*turn_over=*/true);
     }
 }
 
@@ -4579,7 +4509,7 @@ void StreamingDecoder::continueMCDPSKCompactBurst() {
                                                   static_cast<double>(kSampleRateHz))) {
             LOG_MODEM(INFO, "[%s] MC-DPSK compact burst tail after %d frame(s)",
                       log_prefix_.c_str(), mc_burst_frames_decoded_);
-            finishMCDPSKCompactBurst(/*turn_over=*/true);
+            finishMCDPSKCompactBurst();
             return;
         }
     }
@@ -4658,7 +4588,7 @@ void StreamingDecoder::continueMCDPSKCompactBurst() {
         mc_burst_frames_decoded_ >= MC_DPSK_MAX_BURST_FRAMES) {
         LOG_MODEM(INFO, "[%s] MC-DPSK compact burst complete: %d frame(s), window %d",
                   log_prefix_.c_str(), mc_burst_frames_decoded_, mc_burst_compact_window_);
-        finishMCDPSKCompactBurst(/*turn_over=*/true);
+        finishMCDPSKCompactBurst();
     }
 }
 

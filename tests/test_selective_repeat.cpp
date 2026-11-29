@@ -354,115 +354,6 @@ bool test_heard_misses_count_ack_rounds_not_timeouts() {
     return true;
 }
 
-// ULTRA_MCDPSK_MEASURED_RTO: a 3-frame DBPSK burst (1392 + 3 x 5184 = 16944 ms) whose ACK comes
-// 1433 ms after it ends. The in-flight table (the formula) holds 43552 ms for 3 frames.
-namespace measured_rto {
-constexpr uint32_t kOverheadMs = 1392, kFrameMs = 5184, kGuardMs = 1920;
-constexpr uint32_t kBurstMs = kOverheadMs + 3 * kFrameMs;  // 16944
-constexpr uint32_t kLatencyMs = 1433;
-constexpr uint32_t kCeilingMs = 43552;
-
-struct Rig {
-    ARQConfig config;
-    std::unique_ptr<SelectiveRepeatARQ> tx;
-    ByteChannel channel;
-    uint16_t next_seq = 0;
-    explicit Rig(bool measured) {
-        config.window_size = 3;
-        config.ack_timeout_ms = kCeilingMs;
-        config.sack_delay_ms = 100;
-        tx = std::make_unique<SelectiveRepeatARQ>(config);
-        tx->setCallsigns("TX1", "RX1");
-        tx->setTransmitCallback([this](const Bytes& data) { channel.send(data); });
-        const uint32_t table[4] = {0, 22048, 32800, kCeilingMs};
-        tx->setAckTimeoutTable(table, 4);
-        if (measured) tx->setMeasuredBurstTimeouts(kOverheadMs, kFrameMs, kGuardMs, 0);
-    }
-    bool sendBurst() {  // three frames in one tick: one physical burst
-        for (int i = 0; i < 3; ++i) {
-            if (!tx->sendData(Bytes{static_cast<uint8_t>(next_seq + i)})) return false;
-        }
-        next_seq = static_cast<uint16_t>(next_seq + 3);
-        return true;
-    }
-    void ackAll() {  // cumulative ACK of everything sent
-        auto ack = v2::ControlFrame::makeNack("RX1", "TX1",
-                                              static_cast<uint16_t>(next_seq - 1), 0);
-        ack.type = v2::FrameType::ACK;
-        tx->onFrameReceived(ack.serialize());
-    }
-    // A resend fires within `deadline_ms` (+100) of now, and not before (-50).
-    bool resendsAt(uint32_t deadline_ms) {
-        const int before = tx->maxInFlightRetryCount();
-        tx->tick(deadline_ms - 50);
-        if (tx->maxInFlightRetryCount() != before) return false;
-        tx->tick(150);
-        return tx->maxInFlightRetryCount() == before + 1;
-    }
-};
-}  // namespace measured_rto
-
-bool test_measured_burst_timeout() {
-    TEST("Measured burst timeout: burst airtime + measured ACK latency, back-off to the table");
-    using namespace measured_rto;
-    {
-        Rig control(false);
-        if (!control.sendBurst()) FAIL("send");
-        control.tx->tick(kBurstMs + kLatencyMs);
-        control.ackAll();
-        if (!control.sendBurst()) FAIL("send 2");
-        if (!control.resendsAt(kCeilingMs)) FAIL("control: without the model the table governs");
-    }
-    Rig rig(true);
-    if (!rig.sendBurst()) FAIL("send");
-    if (!rig.resendsAt(kCeilingMs)) FAIL("before any sample the table governs");
-    rig.ackAll();  // after a resend: Karn, no sample
-    if (rig.tx->haveMeasuredPostBurstLatency()) FAIL("a resent burst gave a latency sample");
-
-    rig.tx->tick(5000);
-    if (!rig.sendBurst()) FAIL("send 2");
-    rig.tx->tick(kBurstMs + kLatencyMs);
-    rig.ackAll();
-    if (!rig.tx->haveMeasuredPostBurstLatency() ||
-        std::abs(rig.tx->postBurstLatencySrttMs() - kLatencyMs) > 1.0f) {
-        std::cout << "(srtt " << rig.tx->postBurstLatencySrttMs() << ") ";
-        FAIL("the sample is the ACK's arrival after the modelled burst end");
-    }
-    // First sample: rttvar = L/2 = 716.5, 4 x rttvar = 2866 > guard.
-    const uint32_t base = kBurstMs + kLatencyMs + 2866;  // 21243
-    if (!rig.sendBurst()) FAIL("send 3");
-    if (!rig.resendsAt(base)) FAIL("the burst's timeout is its airtime + latency + 4 rttvar");
-    if (!rig.resendsAt(2 * base)) FAIL("a silent round doubles it");
-    if (!rig.resendsAt(kCeilingMs)) FAIL("back-off stops at the table");
-    rig.ackAll();  // the peer is heard again (no sample: resent)
-    rig.tx->tick(5000);
-    if (!rig.sendBurst()) FAIL("send 4");
-    if (!rig.resendsAt(base)) FAIL("an ACK ends the back-off");
-    PASS();
-    return true;
-}
-
-bool test_measured_burst_timeout_survives_constellation_change() {
-    TEST("Measured burst timeout: a model change between send and ACK keeps the sample exact");
-    using namespace measured_rto;
-    Rig rig(true);
-    if (!rig.sendBurst()) FAIL("send");
-    // The ACK that closes this DBPSK burst also commands DQPSK: the model changes first.
-    constexpr uint32_t kDqpskFrameMs = 2624;
-    rig.tx->setMeasuredBurstTimeouts(kOverheadMs, kDqpskFrameMs, 1067, 0);
-    rig.tx->tick(kBurstMs + kLatencyMs);
-    rig.ackAll();
-    if (std::abs(rig.tx->postBurstLatencySrttMs() - kLatencyMs) > 1.0f) {
-        std::cout << "(srtt " << rig.tx->postBurstLatencySrttMs() << ") ";
-        FAIL("the sample used the airtime the burst was sent at");
-    }
-    if (!rig.sendBurst()) FAIL("send 2");
-    if (!rig.resendsAt(kOverheadMs + 3 * kDqpskFrameMs + kLatencyMs + 2866))
-        FAIL("the DQPSK burst's timeout uses the DQPSK airtime");
-    PASS();
-    return true;
-}
-
 bool test_send_window_full() {
     TEST("Send until window full");
 
@@ -860,10 +751,9 @@ bool test_duplicate_data_is_not_delivered_twice_and_sends_recovery_sack() {
 
 // BUG-ARQ-SEQ-COLLISION interim salvage: below-window FILE_START/FILE_DATA payloads are
 // handed up the normal delivery callback (the file layer is offset-idempotent) instead of
-// dying at the seq-keyed dedup — but ONLY with ULTRA_BELOW_WINDOW_FILE_SALVAGE=1, ONLY for
-// FILE payload types, and ONLY strictly below the window (never far-future).
+// dying at the seq-keyed dedup — but ONLY for FILE payload types, and ONLY strictly below the window (never far-future).
 bool test_below_window_file_salvage() {
-    TEST("Below-window FILE frames salvaged only with knob on");
+    TEST("Below-window FILE frames salvaged");
 
     const Bytes file_chunk_a = {0x02, 0x00, 0x00, 0x00, 0x00, 0xAA, 0xBB};  // FILE_DATA off=0
     const Bytes file_chunk_b = {0x02, 0x00, 0x00, 0x00, 0x04, 0xCC};        // FILE_DATA off=4 (regrid)
@@ -874,10 +764,7 @@ bool test_below_window_file_salvage() {
     ARQConfig config;
     config.window_size = 4;
 
-    // --- Knob ON ---
-    setenv("ULTRA_BELOW_WINDOW_FILE_SALVAGE", "1", 1);
-    SelectiveRepeatARQ rx(config);       // latches the knob in the ctor
-    unsetenv("ULTRA_BELOW_WINDOW_FILE_SALVAGE");
+    SelectiveRepeatARQ rx(config);
     rx.setCallsigns("RX1", "TX1");
 
     ByteChannel channel;
@@ -896,7 +783,7 @@ bool test_below_window_file_salvage() {
     // must be salvaged up the delivery callback AND still emit the recovery SACK.
     rx.onFrameReceived(v2::DataFrame::makeData("TX1", "RX1", 0, file_chunk_b).serialize());
     if (received.size() != 2)
-        FAIL("Below-window FILE_DATA was not salvaged with knob on");
+        FAIL("Below-window FILE_DATA was not salvaged");
     if (received[1] != file_chunk_b)
         FAIL("Salvaged payload does not match the below-window frame");
     if (channel.size() != 1)
@@ -910,7 +797,7 @@ bool test_below_window_file_salvage() {
     // Below-window FILE_START is salvaged too (idempotent at the file layer).
     rx.onFrameReceived(v2::DataFrame::makeData("TX1", "RX1", 0, file_start).serialize());
     if (received.size() != 3)
-        FAIL("Below-window FILE_START was not salvaged with knob on");
+        FAIL("Below-window FILE_START was not salvaged");
 
     // Below-window TEXT_MESSAGE must NEVER be salvaged (would duplicate the message).
     rx.onFrameReceived(v2::DataFrame::makeData("TX1", "RX1", 0, text_msg).serialize());
@@ -923,30 +810,12 @@ bool test_below_window_file_salvage() {
     if (received.size() != 3)
         FAIL("Far-future FILE_DATA must not be salvaged");
 
-    // --- Knob OFF (explicit =0 opt-out; DEFAULT is ON since 2026-07-03 evening,
-    // 9/9 rig field engagements): below-window FILE_DATA dropped as before ---
-    setenv("ULTRA_BELOW_WINDOW_FILE_SALVAGE", "0", 1);
-    SelectiveRepeatARQ rx_off(config);
-    unsetenv("ULTRA_BELOW_WINDOW_FILE_SALVAGE");
-    rx_off.setCallsigns("RX1", "TX1");
-    ByteChannel channel_off;
-    rx_off.setTransmitCallback([&](const Bytes& data) { channel_off.send(data); });
-    std::vector<Bytes> received_off;
-    rx_off.setDataReceivedCallback([&](const Bytes& data) { received_off.push_back(data); });
-
-    rx_off.onFrameReceived(v2::DataFrame::makeData("TX1", "RX1", 0, file_chunk_a).serialize());
-    rx_off.onFrameReceived(v2::DataFrame::makeData("TX1", "RX1", 0, file_chunk_b).serialize());
-    if (received_off.size() != 1)
-        FAIL("Knob off: below-window FILE_DATA must be dropped (default unchanged)");
-    if (channel_off.size() != 1)
-        FAIL("Knob off: out-of-window recovery SACK should still be sent");
-
     PASS();
     return true;
 }
 
 // ============================================================================
-// MOVE-EPOCH (BUG-ARQ-SEQ-COLLISION structural fix, ULTRA_ARQ_MOVE_EPOCH)
+// MOVE-EPOCH (BUG-ARQ-SEQ-COLLISION structural fix)
 // ============================================================================
 
 namespace {
@@ -971,9 +840,7 @@ bool test_move_epoch_bump_on_abort_and_stamp() {
     ARQConfig config;
     config.window_size = 4;
 
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     SelectiveRepeatARQ tx(config);  // latches the knob in the ctor
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
     tx.setCallsigns("TX1", "RX1");
 
     std::vector<Bytes> transmitted;
@@ -1027,9 +894,7 @@ bool test_move_epoch_bump_on_cw_abort_same_rate() {
     ARQConfig config;
     config.window_size = 4;
 
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     SelectiveRepeatARQ tx(config);
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
     tx.setCallsigns("TX1", "RX1");
 
     std::vector<Bytes> transmitted;
@@ -1081,9 +946,7 @@ bool test_move_epoch_regrid_resend_accepted() {
     config.window_size = 4;
     config.sack_delay_ms = 100;
 
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     SelectiveRepeatARQ rx(config);
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
     rx.setCallsigns("RX1", "TX1");
 
     ByteChannel channel;
@@ -1143,9 +1006,7 @@ bool test_move_epoch_stale_ack_ignored() {
     config.window_size = 4;
     config.ack_timeout_ms = 4000;
 
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     SelectiveRepeatARQ tx(config);
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
     tx.setCallsigns("TX1", "RX1");
 
     std::vector<Bytes> transmitted;
@@ -1203,9 +1064,7 @@ bool test_move_epoch_unanchored_wait_for_rebase() {
     config.window_size = 4;
     config.sack_delay_ms = 100;
 
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     SelectiveRepeatARQ rx(config);
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
     rx.setCallsigns("RX1", "TX1");
 
     ByteChannel channel;
@@ -1266,9 +1125,7 @@ bool test_move_epoch_adoption_group_advances_past_last_frame() {
     ARQConfig config;
     config.window_size = 8;
 
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     SelectiveRepeatARQ rx(config);
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
     rx.setCallsigns("RX1", "TX1");
 
     std::vector<Bytes> delivered;
@@ -1352,9 +1209,7 @@ bool test_epoch_adoption_salvages_buffered_file_frames() {
 
     ARQConfig config;
     config.window_size = 8;
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     SelectiveRepeatARQ rx(config);
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
     rx.setCallsigns("RX1", "TX1");
     rx.setTransmitCallback([](const Bytes&) {});
     std::vector<Bytes> delivered;
@@ -1391,62 +1246,6 @@ bool test_epoch_adoption_salvages_buffered_file_frames() {
     if (!got4 || !got5)
         FAIL("buffered SACKed FILE frames were discarded without delivery "
              "(got4=" + std::to_string(got4) + " got5=" + std::to_string(got5) + ")");
-
-    PASS();
-    return true;
-}
-
-// Knob OFF (default): flags bits 6-7 / EPOCH_REBASE stay zero, SACK bitmaps carry
-// no epoch bits, and a below-window TEXT re-send is dropped exactly as before —
-// byte-identical wire behavior.
-bool test_move_epoch_knob_off_byte_identical() {
-    TEST("MOVE-EPOCH: knob off is byte-identical");
-
-    ARQConfig config;
-    config.window_size = 4;
-    config.sack_delay_ms = 100;
-
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "0", 1);  // DEFAULT-ON since 2026-07-05; this
-                                             // test pins the OPT-OUT wire identity
-    SelectiveRepeatARQ tx(config);  // ctor-read: explicit =0 => OFF
-    tx.setCallsigns("TX1", "RX1");
-    std::vector<Bytes> transmitted;
-    tx.setTransmitCallback([&](const Bytes& data) { transmitted.push_back(data); });
-    tx.sendData(Bytes{0x01});
-    tx.setCodeRate(CodeRate::R1_2);  // abort path runs, but no epoch machinery
-    tx.sendData(Bytes{0x02});
-    for (const auto& raw : transmitted) {
-        auto f = v2::DataFrame::deserialize(raw);
-        if (!f) FAIL("Frame did not parse");
-        if ((f->flags & (v2::Flags::EPOCH_MASK | v2::Flags::EPOCH_REBASE)) != 0)
-            FAIL("Knob off: epoch flag bits must stay zero");
-    }
-    if (tx.getStats().stale_epoch_acks_ignored != 0)
-        FAIL("Knob off: stale-epoch counter must stay zero");
-
-    SelectiveRepeatARQ rx(config);
-    rx.setCallsigns("RX1", "TX1");
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
-    std::vector<Bytes> received;
-    rx.setDataReceivedCallback([&](const Bytes& data) { received.push_back(data); });
-
-    rx.onFrameReceived(v2::DataFrame::makeData("TX1", "RX1", 0, Bytes{0x00, 0x01}).serialize());
-    if (received.size() != 1) FAIL("In-order frame should deliver");
-    // Below-window TEXT under a "new era" the OFF receiver cannot see: dropped
-    // (seq-keyed dedup), recovery SACK sent, no epoch echo in the bitmap.
-    rx.onFrameReceived(makeEpochData(0, Bytes{0x00, 0x02}, 1, true));
-    if (received.size() != 1)
-        FAIL("Knob off: below-window TEXT must be dropped (legacy dedup)");
-    if (channel.size() < 1)
-        FAIL("Knob off: out-of-window recovery SACK expected");
-    {
-        auto ack = v2::ControlFrame::deserialize(channel.receive());
-        if (!ack) FAIL("SACK did not parse");
-        const uint32_t bitmap = v2::NackPayload::decode(ack->payload).cw_bitmap;
-        if ((bitmap & 0xFFFF0000u) != 0)
-            FAIL("Knob off: SACK bitmap must carry no epoch bits");
-    }
 
     PASS();
     return true;
@@ -2249,9 +2048,7 @@ bool test_lifting_only_geometry_change_aborts_old_window() {
     config.ack_timeout_ms = 100;
     config.max_retries = 4;
 
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     SelectiveRepeatARQ tx(config);
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
     tx.setCallsigns("TX1", "RX1");
     tx.setCodeRate(CodeRate::R2_3);
     tx.setFixedFrameGeometry(/*cw_count=*/4, /*lifting_z=*/27);
@@ -3364,8 +3161,6 @@ int main() {
     std::cout << "In-flight timeout:\n";
     test_retransmit_timeout_follows_inflight_table();
     test_heard_misses_count_ack_rounds_not_timeouts();
-    test_measured_burst_timeout();
-    test_measured_burst_timeout_survives_constellation_change();
 
     std::cout << "ack_batch_size Decoupling Tests (Phase 1b):\n";
     test_ack_batch_threshold_independent();
@@ -3439,7 +3234,6 @@ int main() {
     test_move_epoch_adoption_group_advances_past_last_frame();
     test_rate_abort_salvages_sacked_frames();
     test_epoch_adoption_salvages_buffered_file_frames();
-    test_move_epoch_knob_off_byte_identical();
 
     std::cout << "\nRetransmission Tests:\n";
     test_timeout_retransmit();

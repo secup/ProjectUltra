@@ -234,9 +234,9 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
         remote_hash_ = frame.src_hash;  // Store hash for routing
 
         // Use measured SNR from modem (set via setMeasuredSNR). #58 increment 3:
-        // under ULTRA_CONNECT_SNR_POOL this is the connect-SNR-pool aggregate
-        // (clustered dB-mean of this handshake's data-aided readings — CONNECT +
-        // retry decodes), else exactly the raw last-write-wins scalar. The same
+        // this is the connect-SNR-pool aggregate (clustered dB-mean of this
+        // handshake's data-aided readings — CONNECT + retry decodes), else the raw
+        // last-write-wins scalar when the pool has no qualifying reading. The same
         // value feeds the selection, the CW pick, the CONNECT_ACK wire byte and the
         // logs below, so all views of the pick stay consistent.
         snr_db = rateSelectionSnrDb();
@@ -247,17 +247,14 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
         // with no fading-carrying reading) this IS fading_index_, byte-identical.
         // The pool can only average what it has: a clean first-try handshake gives
         // N_eff=1, so ALSO shrink the classification input by the standard error
-        // (entryClassificationFadingIndex — see the sigma provenance there). Only
-        // when the pool knob is on; raw kept in fading_index_ for logs/wire.
+        // (entryClassificationFadingIndex — see the sigma provenance there); raw kept
+        // in fading_index_ for logs/wire.
         const float entry_fading_raw = rateSelectionFadingIndex();
-        const float entry_fading =
-            connection_policy::connectSnrPoolEnabled()
-                ? connection_policy::entryClassificationFadingIndex(
-                      entry_fading_raw,
-                      connect_snr_pool_.effectiveCount(
-                          connectSnrPoolTcMs(), /*handshake_only=*/true,
-                          /*max_age_ms=*/UINT64_MAX))
-                : entry_fading_raw;
+        const float entry_fading = connection_policy::entryClassificationFadingIndex(
+            entry_fading_raw,
+            connect_snr_pool_.effectiveCount(
+                connectSnrPoolTcMs(), /*handshake_only=*/true,
+                /*max_age_ms=*/UINT64_MAX));
         const SNRSource snr_source = measured_snr_source_;
         const bool rate_selection_snr_valid = measured_snr_valid_;
         // #58: SELECTION uses the basis-corrected value (fade-effective reading vs
@@ -322,34 +319,6 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
             commonSupportsWaveform(config_.mode_capabilities, remote_caps,
                                    selected_rung.waveform);
 
-        // #58 increment 3 (ULTRA_CONNECT_PICK_DEFER; requires ULTRA_CONNECT_SNR_POOL):
-        // when the pick rests on ONE effective fade sample AND would land sub-OFDM on a
-        // fading channel (the 15-40x cost-asymmetry zone — W3: one 3.9 dB trough
-        // reading bought a ~90 bps DBPSK session on a dial-20 channel), buy a second
-        // decorrelated sample instead of inflating the value: withhold CONNECT_ACK ONCE
-        // and let the initiator's EXISTING CONNECT retransmit (10-attempt budget,
-        // spacing >= ~2 Tc on Good) re-enter this handler with N_eff=2. Auto-accept
-        // only — a manual acceptCall is an operator override and never defers. Fully
-        // wire-compatible: to the initiator a deferred CONNECT is indistinguishable
-        // from a decode failure; worst case (no retry) equals today's lost-CONNECT.
-        if (connection_policy::connectSnrPoolEnabled() &&
-            connection_policy::connectPickDeferEnabled() &&
-            ladder_selected &&
-            connection_policy::shouldDeferConnectPick(
-                connect_snr_pool_.effectiveCount(connectSnrPoolTcMs(),
-                                                 /*handshake_only=*/true,
-                                                 /*max_age_ms=*/UINT64_MAX),
-                entry_fading, selected_rung.waveform,
-                connect_pick_deferred_once_)) {
-            connect_pick_deferred_once_ = true;
-            LOG_MODEM(INFO,
-                      "Connection: CONNECT pick DEFERRED once (N_eff=1, fading=%.2f, "
-                      "pick would land %s at sel=%.1f) -> withholding CONNECT_ACK; the "
-                      "initiator's CONNECT retry supplies a decorrelated second reading",
-                      entry_fading, selected_rung.name, selection_snr_db);
-            return;
-        }
-
         if (ladder_selected) {
             negotiated_mode_ = selected_rung.waveform;
             LOG_MODEM(INFO,
@@ -401,75 +370,15 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
         // Bootstrap safety: the connect-time reading can overestimate first OFDM frame
         // quality (historically the chirp snapshot; since #58 it is the data-aided
         // fade-averaged estimate). Start one step more robust when channel is
-        // borderline; ULTRA_ENTRY_CAP_R34 (default OFF) lets a data-aided reading that
-        // clears the R3/4 anchor by >= 1 sigma enter at R3/4 (waveform_selection.hpp).
+        // borderline.
         if (isOFDMMode(negotiated_mode_) && entryRateCapsApply()) {
-            CodeRate capped = capInitialOFDMRate(ofdm_selection_snr_db, rate_fading, rec_rate, rec_mod,
-                                                 selection_snr_data_aided);
+            CodeRate capped = capInitialOFDMRate(ofdm_selection_snr_db, rate_fading, rec_rate, rec_mod);
             if (capped != rec_rate) {
                 LOG_MODEM(INFO, "Connection: Bootstrap cap %s -> %s for initial OFDM setup (SNR=%.1f (%s), fading=%.2f)",
                           codeRateToString(rec_rate), codeRateToString(capped), snr_db,
                           snrSourceToString(snr_source), entry_fading);
                 rec_rate = capped;
             }
-        }
-
-        // ── USABLE-DOMAIN ENTRY CAP (ULTRA_ENTRY_EVM_CAP, default-off, 2026-07-25) ────
-        // Rig-measured failure (MPM@20): the responder measured an HONEST data-aided
-        // SNR of 8.3 dB (mcdpsk_in_band) and still entered at QPSK R3/4, because
-        // connectSelectionSnrDb -> dialEquivalentSnrDb converts that usable reading into
-        // a ~17 dB DIAL-EQUIVALENT (and the physical entry cap did not bite: the physical
-        // meter also read 17.7, the same ~9 dB hardware-loss gap the +8.70 anchor offset
-        // papers over). QPSK R3/4 needs ~12.5 dB USABLE, so the link cratered 5 groups
-        // (0/6,0/6,0/6,0/8,0/8) and burned ~136 s before the ladder walked down to R1/4.
-        //
-        // The fix uses the anchor table that is already in USABLE units: the EVM-usable
-        // rung floors (evmUsableFloorDbForRung, measured on the OTASim AWGN sweep). The
-        // connect-time data-aided reading is ITSELF a usable-domain measurement (the
-        // MC-DPSK differential-EVM estimator — the same family as the OFDM decision-
-        // directed EVM), so it can be compared to those floors directly, with no dial
-        // conversion and no bench constant.
-        //
-        // CAP ONLY, and only on a DATA-AIDED reading: it can lower the entry rung, never
-        // raise it (a training-snapshot reading fade-crest OVER-reads, so it must never
-        // license a higher rung). Worst case is a conservative entry the ladder climbs
-        // out of in a few clean groups — vastly cheaper than 136 s of craters.
-        if (isOFDMMode(negotiated_mode_) && selection_snr_data_aided &&
-            entryEvmCapEnabled()) {
-            const uint8_t want = coherentRungIndexFor(rec_mod, rec_rate);
-            if (want != kRungIdxNone) {
-                uint8_t cap = highestRungSupportedByEvm(snr_db, kEvmDemoteHoldMarginDb);
-                const uint8_t snapped = snapRungIndexDownToEnabled(cap);
-                cap = (snapped != kRungIdxNone) ? snapped : kRungIdxQpskR14;
-                if (cap < want) {
-                    const CoherentPick capped_pick = coherentRungFromIndex(cap);
-                    LOG_MODEM(INFO,
-                              "Connection: ENTRY-EVM cap %s %s -> %s %s "
-                              "(usable data-aided SNR=%.1f dB < rung floor %.1f dB; "
-                              "selection basis was %.1f dB dial-equivalent)",
-                              modulationToString(rec_mod), codeRateToString(rec_rate),
-                              modulationToString(capped_pick.mod),
-                              codeRateToString(capped_pick.rate),
-                              snr_db, evmUsableFloorDbForRung(want), selection_snr_db);
-                    rec_mod = capped_pick.mod;
-                    rec_rate = capped_pick.rate;
-                }
-            }
-        }
-
-        // ULTRA_ENTRY_QAM16_SNR (experiment): start AT 16QAM R2/3 on a strong Good-class
-        // connect instead of QPSK-and-climb (the fade-riding strategy). AFTER the bootstrap
-        // cap (so it overrides the QPSK R2/3 pin) and BEFORE forced overrides (so an operator
-        // force still wins). The initiator applies whatever we stamp into CONNECT_ACK.
-        if (isOFDMMode(negotiated_mode_) &&
-            entryQam16Promote(selection_snr_db, rate_fading, rec_mod,
-                              selection_snr_data_aided)) {
-            LOG_MODEM(INFO,
-                      "Connection: ENTRY-QAM16 promote %s %s -> 16QAM R2/3 (data-aided SNR=%.1f, fading=%.2f)",
-                      modulationToString(rec_mod), codeRateToString(rec_rate),
-                      selection_snr_db, rate_fading);
-            rec_mod = Modulation::QAM16;
-            rec_rate = CodeRate::R2_3;
         }
 
         // 2026-05-28: ULTRA_MAX_OFDM_RATE responder-side bootstrap cap.
@@ -508,7 +417,7 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
         // while QPSK R1/2 subsequently ran 24/24 groups clean.  The connect sample
         // is MC-DPSK-domain evidence, not a coherent-OFDM payload measurement.
         const auto authority_entry = capRxAuthorityInitialRung(
-            rec_mod, rec_rate, entryRateCapsApply() && entryProbeCapEnabled(),
+            rec_mod, rec_rate, entryRateCapsApply(),
             environment_forced_rung);
         if (authority_entry.mod != rec_mod || authority_entry.rate != rec_rate) {
             LOG_MODEM(INFO,
@@ -591,7 +500,7 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
         // Prefer full-callsign CONNECT_ACK when the initiator callsign is known,
         // fallback to hash-only ACK when we only have src_hash.
         // Wire fading byte: entry_fading — the SAME treatment as the SNR byte (the
-        // pool aggregate under ULTRA_CONNECT_SNR_POOL, the raw scalar knob-off), so
+        // pool aggregate), so
         // the initiator's display shows the value that actually drove this pick.
         Bytes ack_data;
         if (!src_call.empty()) {
@@ -643,8 +552,8 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
         // Notify application of initial data mode. snr_is_wire=false: this is the
         // responder's OWN reading (the GUI used to mislabel it "(wire_peer)" — the
         // tell was peer_fading==local_fading on every connect line). entry_fading:
-        // the GUI connect line shows the fading that drove the pick (== raw scalar
-        // knob-off), matching the pooled snr_db it already shows.
+        // the GUI connect line shows the fading that drove the pick, matching the
+        // pooled snr_db it already shows.
         notifyDataModeChanged(snr_db, entry_fading, /*snr_is_wire=*/false);
     } else {
         pending_remote_call_ = src_call.empty() ? "REMOTE" : src_call;
@@ -1004,11 +913,13 @@ void Connection::handleModeChange(const v2::ControlFrame& frame, const std::stri
     last_applied_mode_change_mod_ = info.modulation;
     last_applied_mode_change_rate_ = info.code_rate;
 
-    // Send ACK for the MODE_CHANGE
+    // Send ONE immediate ACK for the MODE_CHANGE. Extra copies a fraction of a second
+    // later share the same fade (measured fD=0.18 Hz, Tc=2.3 s: all three were lost
+    // together) and risk keying over DATA; the requester's CCA-gated retry supplies the
+    // time diversity, and a duplicate request earns one fresh ACK.
     auto ack = v2::ControlFrame::makeAck(local_call_, remote_call_, frame.seq);
     const Bytes ack_data = ack.serialize();
     transmitFrame(ack_data);
-    scheduleModeChangeAckRepeats(ack_data, frame.seq);
 
     // Notify application of mode change (wire: the requester's embedded reading)
     notifyDataModeChanged(info.snr_db, info.fading_index, /*snr_is_wire=*/true);
@@ -1499,21 +1410,18 @@ WaveformMode Connection::negotiateMode(uint8_t remote_caps, WaveformMode remote_
     const bool rate_selection_snr_valid = measured_snr_valid_;
     // #58: selection compares against dial-calibrated thresholds — use the
     // basis-corrected value (fade-effective reading + fading penalty). Increment 3:
-    // the input is the pool aggregate under ULTRA_CONNECT_SNR_POOL (same accessor as
-    // handleConnect/acceptCall, so the forced/legacy negotiation path can't disagree
-    // with the ladder path within one handshake); knob-off = the raw scalar.
+    // the input is the pool aggregate (same accessor as handleConnect/acceptCall, so
+    // the forced/legacy negotiation path can't disagree with the ladder path within
+    // one handshake).
     // Increment 4: the fading input is pooled the same way (rateSelectionFadingIndex).
     const float entry_fading_raw = rateSelectionFadingIndex();
     // Entry classification shrinkage — same rationale as handleConnect (see the
-    // helper's provenance comment); knob-off keeps the raw scalar path.
-    const float entry_fading =
-        connection_policy::connectSnrPoolEnabled()
-            ? connection_policy::entryClassificationFadingIndex(
-                  entry_fading_raw,
-                  connect_snr_pool_.effectiveCount(
-                      connectSnrPoolTcMs(), /*handshake_only=*/true,
-                      /*max_age_ms=*/UINT64_MAX))
-            : entry_fading_raw;
+    // helper's provenance comment).
+    const float entry_fading = connection_policy::entryClassificationFadingIndex(
+        entry_fading_raw,
+        connect_snr_pool_.effectiveCount(
+            connectSnrPoolTcMs(), /*handshake_only=*/true,
+            /*max_age_ms=*/UINT64_MAX));
     float snr = rate_selection_snr_valid
         ? connection_policy::connectSelectionSnrDb(rateSelectionSnrDb(), entry_fading,
                                                    rateSelectionSnrDataAided(),

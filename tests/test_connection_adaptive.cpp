@@ -617,10 +617,6 @@ struct ConnectionAdaptiveTestAccess {
         c.arq_.setMaxRetries(retries);
     }
 
-    static bool arqMoveEpochEnabled(const Connection& c) {
-        return c.arq_.moveEpochEnabled();
-    }
-
     static size_t arqInFlightBytes(const Connection& c) {
         return c.arq_.getTxInFlightBytes();
     }
@@ -714,20 +710,6 @@ struct ConnectionAdaptiveTestAccess {
 
     static int physicalDataFrameCWCount(const Connection& c) {
         return c.physicalDataFrameCodewords();
-    }
-
-    static bool experimental8PSKLongLDPCActive(const Connection& c) {
-        return c.usesExperimental8PSKLongLDPC();
-    }
-
-    static bool experimentalQPSKR34LongLDPCActive(const Connection& c) {
-        return c.usesExperimentalQPSKR34LongLDPC();
-    }
-
-    static void armExperimentalLongLDPCProfiles(
-        Connection& c, bool psk8_active, bool qpsk_r34_active) {
-        c.setExperimentalLongLDPCTransferProfilesActive(
-            psk8_active, qpsk_r34_active);
     }
 
     static LatentRateCandidateGeometry latentCandidateGeometry(
@@ -2006,9 +1988,7 @@ void test_responder_handshake_timer_does_not_false_confirm() {
           "responder timer must not switch TX to connected waveform without an initiator frame");
 }
 
-// §RETX-PACING round accounting (docs/RETX_PACING_DESIGN_2026_07_03.md §1.1/§2.3), with
-// both knobs pinned OFF in main(): counting is inert bookkeeping — no hold armed, no ARQ
-// timer touched, no escape fired (the knob-off byte-identical contract) — and the
+// §RETX-PACING round accounting (docs/RETX_PACING_DESIGN_2026_07_03.md §1.1/§2.3): the
 // g42-PROTECTIVE property holds: ANY progress resets the zero-round streak, and a
 // duplicate/stale ack (progress −1) is never a round.
 void test_zero_progress_round_counter_g42_protective() {
@@ -2021,8 +2001,6 @@ void test_zero_progress_round_counter_g42_protective() {
     ConnectionAdaptiveTestAccess::startFile(c, payload.path);
     ConnectionAdaptiveTestAccess::fillArqWindow(c, 4);
 
-    const uint32_t rto_before = ConnectionAdaptiveTestAccess::arqAckTimeout(c);
-
     // Two consecutive zero-progress rounds accumulate (scope: CONNECTED wideband OFDM,
     // file SENDING, in-flight bytes — all true here).
     ConnectionAdaptiveTestAccess::noteRoundOutcome(c, 0, "toneburst-ack");
@@ -2032,13 +2010,8 @@ void test_zero_progress_round_counter_g42_protective() {
     ConnectionAdaptiveTestAccess::noteRoundOutcome(c, 0, "rto");
     CHECK(ConnectionAdaptiveTestAccess::zeroProgressRounds(c) == 2,
           "two silent (timeout) rounds should accumulate");
-    CHECK(ConnectionAdaptiveTestAccess::paceHoldMs(c) == 0,
-          "ULTRA_RETX_TROUGH_PACING=0: no pacing hold may be armed (byte-identical)");
-    CHECK(ConnectionAdaptiveTestAccess::arqAckTimeout(c) == rto_before,
-          "knob-off: the ARQ ack timeout base must be untouched");
-
     CHECK(c.getDataCodeRate() == CodeRate::R2_3,
-          "knob-off: the data rate must not move");
+          "silent rounds alone must not move the data rate");
 
     // g42-protective (§2.3): a round in which ANY frame progressed resets the streak —
     // a lone straggler retrying amid deliveries can never accumulate rounds.
@@ -2065,58 +2038,12 @@ int countModeChangeFrames(const std::vector<Bytes>& frames) {
     return n;
 }
 
-// Knob-OFF identity pin: ULTRA_DESCRIPTOR_MODE_SWITCH=0 (the baseline pinned in main)
-// must route a clean-boundary ladder move through the legacy synchronized MODE_CHANGE
-// exchange — pending state armed, mode held until ACK, exactly one MODE_CHANGE frame on
-// the wire, zero descriptor commits — and the RX-side notification must be a no-op.
-void test_descriptor_switch_knob_off_is_byte_identical() {
-    Connection c;
-    std::vector<Bytes> tx_frames;
-    c.setTransmitCallback([&](const Bytes& d) { tx_frames.push_back(d); });
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QAM16);
-    TempPayloadFile payload("desc_switch_off", 60 * 1024);
-    CHECK(payload.dir.valid() && !payload.path.empty(),
-          "temp payload file should be created");
-    ConnectionAdaptiveTestAccess::startFile(c, payload.path);
-
-    // QAM16 NACK (quality 0) at a clean send boundary -> prompt demote decision.
-    ConnectionAdaptiveTestAccess::obeyRateCommand(c, Modulation::QPSK, CodeRate::R3_4);
-
-    CHECK(ConnectionAdaptiveTestAccess::modeChangePending(c),
-          "knob-off: the demote must arm the MODE_CHANGE stop-and-wait");
-    CHECK(c.getDataModulation() == Modulation::QAM16 &&
-              c.getDataCodeRate() == CodeRate::R2_3,
-          "knob-off: the local mode must be HELD until the peer ACKs");
-    CHECK(countModeChangeFrames(tx_frames) == 1,
-          "knob-off: exactly one MODE_CHANGE control frame goes on the wire");
-    CHECK(c.getStats().descriptor_mode_switches == 0,
-          "knob-off: no descriptor commit may be counted");
-    CHECK(!ConnectionAdaptiveTestAccess::descSwitchFullAnchorArmed(c),
-          "knob-off: the descriptor-switch full-anchor one-shot must stay unarmed");
-
-    // RX-side notification is a hard no-op with the knob off.
-    Connection r;
-    std::vector<Bytes> r_tx;
-    r.setTransmitCallback([&](const Bytes& d) { r_tx.push_back(d); });
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        r, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
-    r.onDescriptorModeChange(Modulation::QAM16, CodeRate::R2_3, 8);
-    CHECK(r.getDataModulation() == Modulation::QPSK,
-          "knob-off: onDescriptorModeChange must not touch the data mode");
-    CHECK(r_tx.empty(), "knob-off: onDescriptorModeChange must transmit nothing");
-    CHECK(r.getStats().descriptor_mode_switches == 0,
-          "knob-off: no adopt may be counted");
-}
-
 // Knob-ON sender commit: a clean-boundary ladder move commits LOCALLY — mode applied
 // immediately (ARQ included), NO mode_change_pending_, NO MODE_CHANGE frame on the
 // wire, the full-anchor one-shot armed for the next burst group, and no epoch bump
 // (an EMPTY window has nothing to abort — the descriptor + EPOCH_REBASE flag suffice).
 void test_descriptor_switch_commits_locally_at_clean_boundary() {
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "1", 1);
-    Connection c;  // ctor latches knob ON for this instance
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "0", 1);  // restore the pinned baseline
+    Connection c;
 
     std::vector<Bytes> tx_frames;
     c.setTransmitCallback([&](const Bytes& d) { tx_frames.push_back(d); });
@@ -2190,11 +2117,7 @@ void test_descriptor_switch_commits_locally_at_clean_boundary() {
 // mid-window descriptor path because the command itself proves reverse control.
 void test_silent_escape_never_unilaterally_descriptor_switches() {
     auto run = [](Modulation mod) {
-        setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
-        setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "1", 1);
         Connection c;
-        setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "0", 1);
-        unsetenv("ULTRA_ARQ_MOVE_EPOCH");
 
         std::vector<Bytes> tx_frames;
         c.setTransmitCallback([&](const Bytes& d) { tx_frames.push_back(d); });
@@ -2224,9 +2147,7 @@ void test_silent_escape_never_unilaterally_descriptor_switches() {
 // any ACK (no MODE_CHANGE ACK machinery); a re-announced descriptor is idempotent,
 // and a receiver with its OWN data in flight skips the adopt (ISS asymmetry guard).
 void test_descriptor_adopt_reconfigures_receiver_without_ack() {
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "1", 1);
-    Connection c;  // ctor latches knob ON for this instance
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "0", 1);  // restore the pinned baseline
+    Connection c;
 
     std::vector<Bytes> tx_frames;
     c.setTransmitCallback([&](const Bytes& d) { tx_frames.push_back(d); });
@@ -2285,9 +2206,7 @@ using ultra::waveform::tone_burst_ack::kRungCmdDownHard;
 using ultra::waveform::tone_burst_ack::kRungCmdNone;
 
 void test_stale_epoch_tone_ack_has_no_connection_side_effects() {
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     Connection c;
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
 
     std::vector<Bytes> transmitted;
     int drive_advisories = 0;
@@ -2851,9 +2770,7 @@ void test_startup_probe_sender_guards_and_timeout_rollback() {
     // explicit M>=4 contract to the steady-state N=5/8 group size.  Retire FILE_START
     // first so this is a real four-DATA-frame mid-file tail, then assert the command
     // emits exactly that one physical probe group.
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "1", 1);
     Connection four_frame_command;
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "0", 1);
     size_t four_frame_burst_size = 0;
     int four_frame_bursts = 0;
     four_frame_command.setTransmitBurstCallback(
@@ -2894,9 +2811,7 @@ void test_startup_probe_sender_guards_and_timeout_rollback() {
 
     // A valid flagged command with enough payload commits exactly one target group and
     // arms sender-side timeout protection before that group reaches the transport.
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "1", 1);
     Connection flagged_sender;
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "0", 1);
     int flagged_bursts = 0;
     int flagged_standalone_data = 0;
     flagged_sender.setTransmitBurstCallback(
@@ -2948,28 +2863,6 @@ void test_startup_probe_sender_guards_and_timeout_rollback() {
               !ConnectionAdaptiveTestAccess::modeChangePending(capped) &&
               capped_controls.empty(),
           "asymmetric peer authority must not bypass the sender's local rate ceiling");
-
-    // Epoch-off, busy-window DOWN commands use synchronized MODE_CHANGE; descriptor
-    // regrid would reinterpret live sequence identities under the old era.
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "1", 1);
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "0", 1);
-    Connection epoch_off;
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "0", 1);
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
-    std::vector<Bytes> epoch_controls;
-    epoch_off.setTransmitCallback(
-        [&](const Bytes& b) { epoch_controls.push_back(b); });
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        epoch_off, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
-    CHECK(!ConnectionAdaptiveTestAccess::arqMoveEpochEnabled(epoch_off),
-          "epoch-off fixture must actually disable move-epoch before construction");
-    ConnectionAdaptiveTestAccess::fillArqWindow(epoch_off, 2);
-    ConnectionAdaptiveTestAccess::maybeObeyAuthorityCommand(epoch_off, r12);
-    CHECK(ConnectionAdaptiveTestAccess::modeChangePending(epoch_off) &&
-              epoch_off.getDataCodeRate() == CodeRate::R2_3 &&
-              epoch_off.getStats().descriptor_mode_switches == 0 &&
-              countModeChangeFrames(epoch_controls) == 1,
-          "epoch-off mid-window authority demote must synchronize via MODE_CHANGE");
 
     // Drive the real ARQ tick after one flagged R2/3 group has gone on air. The timeout
     // transaction must preserve retry budget, suppress all target DATA egress, and arm
@@ -3081,46 +2974,6 @@ void test_startup_probe_sender_guards_and_timeout_rollback() {
           "startup RTO colliding with unrelated MODE_CHANGE must preserve probe state "
           "and disconnect without target egress");
 
-    // With descriptor switching disabled, the launch itself uses MODE_CHANGE. Losing
-    // every ACK is also geometry-ambiguous: the peer may already be at R2/3, so the
-    // generic give-up path must never resume base DATA.
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "0", 1);
-    Connection legacy_launch;
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "0", 1);
-    int legacy_controls = 0;
-    int legacy_data = 0;
-    int legacy_bursts = 0;
-    legacy_launch.setTransmitCallback([&](const Bytes& b) {
-        const auto h = v2::parseHeader(b);
-        if (h.valid && h.is_control) ++legacy_controls;
-        else if (h.valid) ++legacy_data;
-    });
-    legacy_launch.setTransmitBurstCallback(
-        [&](const std::vector<Bytes>&, uint16_t, uint8_t) { ++legacy_bursts; });
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        legacy_launch, CodeRate::R1_2, 20.0f, 0.30f, Modulation::QPSK);
-    TempPayloadFile legacy_payload("startup_legacy_launch", chunk * 10);
-    ConnectionAdaptiveTestAccess::startFile(legacy_launch, legacy_payload.path);
-    legacy_controls = legacy_data = legacy_bursts = 0;
-    ConnectionAdaptiveTestAccess::maybeObeyAuthorityCommand(
-        legacy_launch,
-        static_cast<uint8_t>(kRungAuthorityStartupProbeFlag | r23));
-    CHECK(ConnectionAdaptiveTestAccess::modeChangePending(legacy_launch) &&
-              ConnectionAdaptiveTestAccess::pendingModeChangeReason(legacy_launch) ==
-                  v2::ModeChangeReason::STARTUP_PROBE_BEGIN &&
-              ConnectionAdaptiveTestAccess::txLatentStartupProbeActive(legacy_launch) &&
-              !ConnectionAdaptiveTestAccess::txLatentStartupProbeAirborne(legacy_launch) &&
-              legacy_controls == 1 && legacy_data == 0 && legacy_bursts == 0,
-          "legacy startup launch must be explicitly tagged and emit control only");
-    const uint32_t launch_retry_ms =
-        ConnectionAdaptiveTestAccess::modeChangeRetryMs(legacy_launch);
-    for (int i = 0;
-         i < ConnectionAdaptiveTestAccess::modeChangeMaxRetries() + 1; ++i) {
-        legacy_launch.tick(launch_retry_ms);
-    }
-    CHECK(legacy_launch.getState() == ConnectionState::DISCONNECTING &&
-              legacy_data == 0 && legacy_bursts == 0,
-          "unconfirmed legacy startup launch must disconnect without split-geometry DATA");
 }
 
 void test_forced_r1_3_cw1_rejects_file_before_wire_tx() {
@@ -3400,9 +3253,7 @@ void test_deferred_payload_fifo_survives_failed_head_and_new_submission() {
 // contract — re-grid the same object, and let the RECEIVER suppress the duplicate,
 // because the sender cannot resolve "never received" vs "ACK in flight".
 void test_midwindow_message_geometry_change_regrids_object_and_delivers_once() {
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     Connection c;
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
     std::vector<Bytes> transmitted;
     std::vector<Connection::MessageTxStatusEvent> statuses;
     std::vector<bool> legacy_results;
@@ -3500,9 +3351,7 @@ void test_midwindow_message_geometry_change_regrids_object_and_delivers_once() {
 // geometry change was dropped and the host told BUFFER 0. It now carries an object identity, is
 // re-gridded like a message, and the receiver drops the duplicate.
 void test_midwindow_binary_geometry_change_regrids_block() {
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     Connection c;
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
     std::vector<Bytes> transmitted;
     c.setTransmitCallback([&](const Bytes& frame) { transmitted.push_back(frame); });
     c.setTransmitToneBurstAckCallback(
@@ -3564,9 +3413,7 @@ void test_midwindow_binary_geometry_change_regrids_block() {
 // prefix it saw retired in order, and the receiver keeps that prefix across the move-epoch change.
 // Fragments whose first byte is 0x02 also pin BUG-FRAGMENT-ROUTED-AS-FILE.
 void test_binary_geometry_regrid_resumes_from_confirmed_prefix() {
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     Connection c;
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
     std::vector<Bytes> transmitted;
     c.setTransmitCallback([&](const Bytes& frame) { transmitted.push_back(frame); });
     c.setTransmitToneBurstAckCallback(
@@ -3652,9 +3499,7 @@ void test_binary_geometry_regrid_resumes_from_confirmed_prefix() {
 }
 
 void test_message_geometry_regrid_recuts_fragments_at_new_capacity() {
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     Connection c;
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
     std::vector<Bytes> transmitted;
     c.setTransmitCallback([&](const Bytes& frame) { transmitted.push_back(frame); });
     c.setTransmitToneBurstAckCallback(
@@ -3704,9 +3549,7 @@ void test_message_geometry_regrid_recuts_fragments_at_new_capacity() {
 }
 
 void test_message_geometry_regrid_is_bounded_then_fails_closed() {
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     Connection c;
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
     std::vector<Connection::MessageTxStatusEvent> statuses;
     std::vector<bool> legacy_results;
     c.setTransmitCallback([](const Bytes&) {});
@@ -3997,37 +3840,6 @@ void test_delivered_status_reset_runs_after_ack_unwind() {
           "terminal callback reset must retain exactly one ordered SUBMITTED/DELIVERED pair");
 }
 
-void test_midwindow_geometry_change_disconnects_without_move_epoch() {
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "0", 1);
-    Connection c;
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
-    std::vector<Connection::MessageTxStatusEvent> statuses;
-    c.setTransmitCallback([](const Bytes&) {});
-    c.setMessageTxStatusCallback(
-        [&](const Connection::MessageTxStatusEvent& event) {
-            statuses.push_back(event);
-        });
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        c, CodeRate::R3_4, 20.0f, 0.30f, Modulation::QPSK);
-    ConnectionAdaptiveTestAccess::setDataGeometry(
-        c, Modulation::QPSK, CodeRate::R3_4, /*logical_cw=*/4);
-    const size_t capacity =
-        ConnectionAdaptiveTestAccess::currentPayloadCapacity(c);
-    CHECK(c.sendMessage(std::string(capacity + 5, 'E')),
-          "disabled-epoch geometry fixture must start a fragmented message");
-
-    ConnectionAdaptiveTestAccess::applyDataMode(
-        c, Modulation::QPSK, CodeRate::R1_3, /*cw_count=*/1);
-    CHECK(c.getState() == ConnectionState::DISCONNECTING &&
-              statuses.size() == 2 &&
-              statuses.front().status == Connection::MessageTxStatus::SUBMITTED &&
-              statuses.back().status == Connection::MessageTxStatus::FAILED &&
-              statuses.back().remote_call == "K2DEF",
-          "without move-epoch, abandoning live DATA must fail the message and close the unusable sequence grid");
-    CHECK(!c.sendMessage("must-not-enter-wedged-grid"),
-          "application retry must be rejected while the no-epoch session resets");
-}
-
 void test_file_and_payload_queues_preserve_cross_class_fifo() {
     Connection c;
     std::vector<Bytes> transmitted;
@@ -4106,9 +3918,7 @@ void test_file_start_respects_reversed_data_turn_without_prior_local_backlog() {
 }
 
 void test_same_epoch_rebase_preserves_multiwindow_message_prefix() {
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     Connection receiver;
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
         receiver, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
     std::vector<std::string> messages;
@@ -4139,9 +3949,7 @@ void test_same_epoch_rebase_preserves_multiwindow_message_prefix() {
 }
 
 void test_move_epoch_rebase_drops_stale_message_prefix() {
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     Connection receiver;
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
         receiver, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
     std::vector<std::string> messages;
@@ -4198,9 +4006,7 @@ void test_authority_climb_prices_the_real_file_tail() {
     // selector priced a full 8PSK group but only three physical tail frames existed.
     constexpr int kPreAckCleanStreak = 1;
     constexpr int kPostAckCleanStreak = 2;
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "1", 1);
     Connection shape;
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "0", 1);
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
         shape, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
     const size_t target_chunk =
@@ -4216,9 +4022,7 @@ void test_authority_climb_prices_the_real_file_tail() {
     // N-1 target frames are a different, shorter counterfactual than the full-cycle
     // geometry the latent argmax priced.  HOLD must emit neither descriptor DATA nor
     // a legacy MODE_CHANGE, and it must remain re-evaluable (no authority dedup latch).
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "1", 1);
     Connection short_tail;
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "0", 1);
     int short_controls = 0;
     int short_bursts = 0;
     short_tail.setTransmitCallback([&](const Bytes& b) {
@@ -4252,9 +4056,7 @@ void test_authority_climb_prices_the_real_file_tail() {
           "refill continues");
 
     // Exactly one complete target group still permits the normal descriptor climb.
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "1", 1);
     Connection full_group;
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "0", 1);
     int full_group_bursts = 0;
     size_t full_group_burst_size = 0;
     full_group.setTransmitBurstCallback(
@@ -4315,9 +4117,7 @@ void test_authority_climb_prices_the_real_file_tail() {
     // Reliability is asymmetric: a DOWN command may be the only way to recover a
     // failed FINAL-bearing member, so even a one-frame tail must bypass the UP-only
     // economic guard and enter the synchronized fallback when no descriptor can ride.
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "1", 1);
     Connection down_tail;
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "0", 1);
     int down_controls = 0;
     down_tail.setTransmitCallback([&](const Bytes& b) {
         const auto h = v2::parseHeader(b);
@@ -5321,241 +5121,6 @@ void test_ack_revealed_hole_refill_uses_resend_anchor() {
           "ACK-revealed hole refill must force the same full anchor as an RTO resend");
 }
 
-void test_proven_partial_sack_uses_descriptor_only_anchor_and_light_timing() {
-    setenv("ULTRA_PARTIAL_SACK_DESCRIPTOR_REPAIR", "1", 1);
-    Connection c;
-    unsetenv("ULTRA_PARTIAL_SACK_DESCRIPTOR_REPAIR");
-
-    std::vector<std::vector<Bytes>> bursts;
-    std::vector<uint8_t> anchor_reasons;
-    std::vector<uint32_t> ack_monitor_windows;
-    c.setTransmitBurstCallback(
-        [&](const std::vector<Bytes>& frames, uint16_t, uint8_t anchor_reason) {
-            bursts.push_back(frames);
-            anchor_reasons.push_back(anchor_reason);
-        });
-    c.setTransmitToneBurstAckCallback(
-        [](const ultra::waveform::tone_burst_ack::ToneBurstAckPayload&) {});
-    c.setArmToneBurstAckMonitorCallback(
-        [&](uint32_t timeout_ms) { ack_monitor_windows.push_back(timeout_ms); });
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
-    ConnectionAdaptiveTestAccess::disableAdaptiveRate(c);
-
-    const size_t light_budget =
-        ConnectionAdaptiveTestAccess::burstFrameBudget(c, false);
-    const size_t full_budget =
-        ConnectionAdaptiveTestAccess::burstFrameBudget(c, true);
-    const size_t capacity = ConnectionAdaptiveTestAccess::dataPayloadCapacity(c);
-    CHECK(light_budget > full_budget && full_budget >= 3 &&
-              light_budget <= 16 && capacity > 0,
-          "fixture must expose distinct light/full physical burst budgets");
-    CHECK(c.sendMessage(std::string((2 * light_budget - 2) * capacity, 'p')),
-          "message must leave enough new fragments to refill the entire light budget");
-    CHECK(bursts.size() == 1 && bursts.front().size() == light_budget &&
-              anchor_reasons.front() == Connection::kAnchorReasonNone,
-          "initial physical group must use the ordinary light geometry");
-
-    // Cumulatively retire every member except the two physical tail identities.
-    // Keeping the holes at the tail (rather than at base) also releases enough ARQ
-    // slots for queued new fragments to prove the light N budget itself.
-    ToneBurstAckDetection partial_ack;
-    partial_ack.payload.group_seq = static_cast<uint8_t>(light_budget - 3);
-    partial_ack.payload.frame_mask = 0;
-    partial_ack.payload.rate_hint = 7;
-    partial_ack.payload.type = AckType::Ack;
-    partial_ack.payload.move_epoch = 0;
-    partial_ack.payload.rung_cmd = kRungCmdNone;
-    partial_ack.payload.drive_advisory = kDriveAdvisoryReserved;
-
-    ConnectionAdaptiveTestAccess::simulatePreviousBurstAired(c);
-    CHECK(c.onToneBurstAck(partial_ack),
-          "exact-group progress-bearing partial SACK must be accepted");
-    CHECK(bursts.size() == 2 && bursts.back().size() == light_budget,
-          "descriptor-only repair must spend the light N budget, not the full-anchor N budget");
-    CHECK(anchor_reasons.back() ==
-              Connection::kAnchorReasonProvenPartialRepair,
-          "proven partial repair must bind its distinct anchor policy to the physical request");
-    CHECK(ack_monitor_windows.size() == 2 &&
-              ack_monitor_windows.back() ==
-                  ConnectionAdaptiveTestAccess::physicalRoundTimeout(
-                      c, bursts.back(), /*force_full_group_start=*/false),
-          "proven partial repair must arm the exact light-group ACK deadline");
-    CHECK(ConnectionAdaptiveTestAccess::physicalRoundWaveformSamples(
-              c, bursts.back(), /*force_full_group_start=*/true) >
-              ConnectionAdaptiveTestAccess::physicalRoundWaveformSamples(
-                  c, bursts.back(), /*force_full_group_start=*/false),
-          "timing oracle must retain a measurable second-chirp cost for the full fallback");
-}
-
-void test_proven_partial_sack_uses_physical_round_progress_not_cumulative_arq_progress() {
-    setenv("ULTRA_PARTIAL_SACK_DESCRIPTOR_REPAIR", "1", 1);
-    Connection c;
-    unsetenv("ULTRA_PARTIAL_SACK_DESCRIPTOR_REPAIR");
-
-    std::vector<std::vector<Bytes>> bursts;
-    std::vector<uint8_t> anchor_reasons;
-    c.setTransmitBurstCallback(
-        [&](const std::vector<Bytes>& frames, uint16_t, uint8_t anchor_reason) {
-            bursts.push_back(frames);
-            anchor_reasons.push_back(anchor_reason);
-        });
-    c.setTransmitToneBurstAckCallback(
-        [](const ultra::waveform::tone_burst_ack::ToneBurstAckPayload&) {});
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
-    ConnectionAdaptiveTestAccess::disableAdaptiveRate(c);
-
-    const size_t n = ConnectionAdaptiveTestAccess::burstFrameBudget(c, false);
-    const size_t capacity = ConnectionAdaptiveTestAccess::dataPayloadCapacity(c);
-    CHECK(n >= 6 && n <= 16 && capacity > 0,
-          "cumulative-release fixture needs an N>=6 descriptor-bearing group");
-    CHECK(c.sendMessage(std::string(3 * n * capacity, 'i')),
-          "fixture must retain enough queued data for three physical turns");
-    CHECK(bursts.size() == 1 && bursts.front().size() == n,
-          "fixture must begin with one light-budget group");
-
-    // Leave seq0 and the last two identities as holes, while positively SACKing
-    // seq1..N-3.  Because the cumulative base remains pinned at seq0, those SACKed
-    // slots stay active until a later round fills that base hole.
-    ToneBurstAckDetection first_partial;
-    first_partial.payload.group_seq = 0x3F;
-    first_partial.payload.frame_mask = 0;
-    for (size_t seq = 1; seq + 2 < n; ++seq) {
-        first_partial.payload.frame_mask |= static_cast<uint16_t>(1u << seq);
-    }
-    first_partial.payload.rate_hint = 7;
-    first_partial.payload.type = AckType::Ack;
-    first_partial.payload.move_epoch = 0;
-    first_partial.payload.rung_cmd = kRungCmdNone;
-    first_partial.payload.drive_advisory = kDriveAdvisoryReserved;
-    ConnectionAdaptiveTestAccess::simulatePreviousBurstAired(c);
-    CHECK(c.onToneBurstAck(first_partial),
-          "first exact partial SACK must launch a proven light repair");
-    CHECK(bursts.size() == 2 && bursts.back().size() >= 5 &&
-              anchor_reasons.back() == Connection::kAnchorReasonProvenPartialRepair,
-          "first repair must retain the descriptor-only/light policy");
-
-    // The repair contains the three holes followed by new seq N, N+1, ... . Model a
-    // physical 3/M result: seq0 plus new seq N and N+1 decode, while the other members
-    // remain holes. Filling seq0 releases the previously SACKed seq1..N-3, so the ARQ
-    // accessor legitimately reports N frames of cumulative progress: (N-2 retired) +
-    // two new SACK bits. That number is >= this repair's physical M (the TX window can
-    // make M smaller than N), but it must not be mistaken for a clean physical group;
-    // the exact identities from this round still prove 3/M.
-    ToneBurstAckDetection cumulative_release;
-    cumulative_release.payload.group_seq = static_cast<uint8_t>(n - 3);
-    cumulative_release.payload.frame_mask = 0x000Cu;  // seq N,N+1 from base N-2
-    cumulative_release.payload.rate_hint = 7;
-    cumulative_release.payload.type = AckType::Ack;
-    cumulative_release.payload.move_epoch = 0;
-    cumulative_release.payload.rung_cmd = kRungCmdNone;
-    cumulative_release.payload.drive_advisory = kDriveAdvisoryReserved;
-    ConnectionAdaptiveTestAccess::simulatePreviousBurstAired(c);
-    CHECK(c.onToneBurstAck(cumulative_release),
-          "cumulative-release SACK must remain support-valid");
-    CHECK(bursts.size() == 3,
-          "physical partial progress must synchronously launch the next repair");
-    CHECK(anchor_reasons.back() == Connection::kAnchorReasonProvenPartialRepair,
-          "cumulative ARQ progress >= N must not suppress a proven physical 3/N repair");
-}
-
-void test_partial_sack_experiment_fails_closed_without_progress() {
-    setenv("ULTRA_PARTIAL_SACK_DESCRIPTOR_REPAIR", "1", 1);
-    Connection c;
-    unsetenv("ULTRA_PARTIAL_SACK_DESCRIPTOR_REPAIR");
-
-    std::vector<std::vector<Bytes>> bursts;
-    std::vector<uint8_t> anchor_reasons;
-    c.setTransmitBurstCallback(
-        [&](const std::vector<Bytes>& frames, uint16_t, uint8_t anchor_reason) {
-            bursts.push_back(frames);
-            anchor_reasons.push_back(anchor_reason);
-        });
-    c.setTransmitToneBurstAckCallback(
-        [](const ultra::waveform::tone_burst_ack::ToneBurstAckPayload&) {});
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
-    ConnectionAdaptiveTestAccess::disableAdaptiveRate(c);
-
-    const size_t frame_count =
-        ConnectionAdaptiveTestAccess::burstFrameBudget(c, false);
-    const size_t capacity = ConnectionAdaptiveTestAccess::dataPayloadCapacity(c);
-    CHECK(frame_count >= 3 && frame_count <= 16 && capacity > 0,
-          "zero-progress fixture needs a descriptor-bearing group");
-    CHECK(c.sendMessage(std::string((frame_count + 1) * capacity, 'z')),
-          "zero-progress fixture must seed one full group and queued tail");
-
-    ToneBurstAckDetection crater_ack;
-    crater_ack.payload.group_seq = 0x3F;
-    crater_ack.payload.frame_mask = 0;
-    crater_ack.payload.rate_hint = 0;
-    crater_ack.payload.type = AckType::Ack;
-    crater_ack.payload.move_epoch = 0;
-    crater_ack.payload.rung_cmd = kRungCmdNone;
-    crater_ack.payload.drive_advisory = kDriveAdvisoryReserved;
-    ConnectionAdaptiveTestAccess::simulatePreviousBurstAired(c);
-    CHECK(c.onToneBurstAck(crater_ack),
-          "zero-progress exact-group SACK must still be a valid turn boundary");
-    CHECK(bursts.size() == 2 &&
-              anchor_reasons.back() == Connection::kAnchorReasonResend,
-          "0/N crater must remain a double/full-anchor repair despite exact-group provenance");
-}
-
-void test_partial_sack_experiment_requires_progress_from_this_ack() {
-    setenv("ULTRA_PARTIAL_SACK_DESCRIPTOR_REPAIR", "1", 1);
-    Connection c;
-    unsetenv("ULTRA_PARTIAL_SACK_DESCRIPTOR_REPAIR");
-
-    std::vector<std::vector<Bytes>> bursts;
-    std::vector<uint8_t> anchor_reasons;
-    c.setTransmitBurstCallback(
-        [&](const std::vector<Bytes>& frames, uint16_t, uint8_t anchor_reason) {
-            bursts.push_back(frames);
-            anchor_reasons.push_back(anchor_reason);
-        });
-    c.setTransmitToneBurstAckCallback(
-        [](const ultra::waveform::tone_burst_ack::ToneBurstAckPayload&) {});
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
-    ConnectionAdaptiveTestAccess::disableAdaptiveRate(c);
-
-    const size_t n = ConnectionAdaptiveTestAccess::burstFrameBudget(c, false);
-    const size_t capacity = ConnectionAdaptiveTestAccess::dataPayloadCapacity(c);
-    CHECK(n >= 3 && n <= 16 && capacity > 0,
-          "fresh-progress fixture needs a descriptor-bearing group");
-    CHECK(c.sendMessage(std::string((n + 2) * capacity, 'f')),
-          "fixture must leave queued data for a repair refill");
-    CHECK(bursts.size() == 1,
-          "fixture must retain the initial physical-round identity snapshot");
-
-    // Model a different accepted ACK path first positively SACKing seq1 without
-    // allowing Connection to form another physical round. The captured latest-round
-    // identities now contain one already-ACKed member and N-1 live holes.
-    CHECK(ConnectionAdaptiveTestAccess::applyToneAckToArqOnly(
-              c, /*group_seq=*/0x3F, /*bitmap=*/0x0002u),
-          "direct precursor SACK must be support-valid");
-
-    // A later fresh signature carries exact-group provenance but contributes no new
-    // ARQ progress. Identity state alone still looks partial (1/N), so this pins the
-    // independent requirement that THIS ACK be progress-bearing. Without it, an old
-    // callback/control SACK could authorize a light repair from stale delivery state.
-    ToneBurstAckDetection zero_progress;
-    zero_progress.payload.group_seq = 0x3F;
-    zero_progress.payload.frame_mask = 0;
-    zero_progress.payload.rate_hint = 7;
-    zero_progress.payload.type = AckType::Ack;
-    zero_progress.payload.move_epoch = 0;
-    zero_progress.payload.rung_cmd = kRungCmdNone;
-    zero_progress.payload.drive_advisory = kDriveAdvisoryReserved;
-    ConnectionAdaptiveTestAccess::simulatePreviousBurstAired(c);
-    CHECK(c.onToneBurstAck(zero_progress),
-          "fresh zero-progress exact-provenance ACK must remain a turn boundary");
-    CHECK(bursts.size() == 2 &&
-              anchor_reasons.back() == Connection::kAnchorReasonResend,
-          "identity history without progress from this ACK must fail closed to full repair");
-}
-
 void test_fragment_tail_hole_repairs_immediately_and_uses_one_frame_rto() {
     Connection c;
     std::vector<std::vector<Bytes>> bursts;
@@ -5759,9 +5324,7 @@ void test_file_tail_identical_keepalive_sack_retries_hole() {
 }
 
 void test_terminal_tail_failure_aborts_suspended_window_and_rebases_next_payload() {
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     Connection c;
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
 
     std::vector<std::vector<Bytes>> bursts;
     std::vector<Bytes> standalone_frames;
@@ -5780,8 +5343,6 @@ void test_terminal_tail_failure_aborts_suspended_window_and_rebases_next_payload
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
         c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
     ConnectionAdaptiveTestAccess::disableAdaptiveRate(c);
-    CHECK(ConnectionAdaptiveTestAccess::arqMoveEpochEnabled(c),
-          "fixture requires move-epoch continuation safety");
 
     const size_t frame_count = ConnectionAdaptiveTestAccess::burstFrameBudget(c);
     const size_t capacity = ConnectionAdaptiveTestAccess::dataPayloadCapacity(c);
@@ -5825,9 +5386,7 @@ void test_terminal_tail_failure_aborts_suspended_window_and_rebases_next_payload
 }
 
 void test_turn_refill_terminal_failure_discards_open_burst() {
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     Connection c;
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
 
     std::vector<std::vector<Bytes>> bursts;
     std::vector<Bytes> standalone_frames;
@@ -5878,9 +5437,7 @@ void test_turn_refill_terminal_failure_discards_open_burst() {
 }
 
 void test_terminal_base_hole_with_sacked_suffix_reports_once_and_reentrant_send_rebases() {
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     Connection c;
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
 
     std::vector<std::vector<Bytes>> bursts;
     std::vector<Bytes> standalone_frames;
@@ -6019,53 +5576,8 @@ void test_delivered_status_callback_can_send_without_corrupting_tracking() {
           "old delivery should publish once and preserve the new tracking record");
 }
 
-void test_terminal_failure_disconnects_when_move_epoch_is_disabled() {
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "0", 1);
-    Connection c;
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
-
-    std::vector<std::vector<Bytes>> bursts;
-    std::vector<Bytes> standalone_frames;
-    c.setTransmitCallback(
-        [&](const Bytes& frame) { standalone_frames.push_back(frame); });
-    c.setTransmitBurstCallback(
-        [&](const std::vector<Bytes>& frames, uint16_t, uint8_t) {
-            bursts.push_back(frames);
-        });
-    c.setTransmitToneBurstAckCallback(
-        [](const ultra::waveform::tone_burst_ack::ToneBurstAckPayload&) {});
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
-    ConnectionAdaptiveTestAccess::disableAdaptiveRate(c);
-    CHECK(!ConnectionAdaptiveTestAccess::arqMoveEpochEnabled(c),
-          "fixture must exercise the legacy sequence semantics");
-
-    const size_t frame_count = ConnectionAdaptiveTestAccess::burstFrameBudget(c);
-    const size_t capacity = ConnectionAdaptiveTestAccess::dataPayloadCapacity(c);
-    CHECK(c.sendMessage(std::string(frame_count * capacity, 'v')),
-          "fixture message should enter the legacy sender");
-    CHECK(bursts.size() == 1 && bursts[0].size() == frame_count,
-          "fixture should emit one initial group");
-    CHECK(ConnectionAdaptiveTestAccess::rearmExactDataRound(
-              c, std::vector<Bytes>{bursts[0][0]}, 100) == 1,
-          "one legacy tail identity should be armed");
-    ConnectionAdaptiveTestAccess::setArqMaxRetries(c, 1);
-    ConnectionAdaptiveTestAccess::simulatePreviousBurstAired(c);
-    c.tick(100);
-
-    CHECK(c.getState() == ConnectionState::DISCONNECTING,
-          "without move-epoch, terminal abandonment must reset the QSO via disconnect");
-    CHECK(!c.sendMessage("unsafe-continuation"),
-          "legacy sequence mode must reject new DATA after terminal abandonment");
-    CHECK(!standalone_frames.empty() &&
-              v2::parseHeader(standalone_frames.back()).type == v2::FrameType::DISCONNECT,
-          "legacy fallback should put a DISCONNECT control frame on air");
-}
-
 void test_terminal_file_failure_disconnects_to_reset_peer_assembler() {
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     Connection c;
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
 
     std::vector<std::vector<Bytes>> bursts;
     std::vector<Bytes> standalone_frames;
@@ -6107,10 +5619,8 @@ void test_terminal_file_failure_disconnects_to_reset_peer_assembler() {
 }
 
 void test_waiting_rebase_voice_has_per_outcome_event_identity() {
-    setenv("ULTRA_ARQ_MOVE_EPOCH", "1", 1);
     Connection receiver;
     Connection sender;
-    unsetenv("ULTRA_ARQ_MOVE_EPOCH");
 
     std::vector<ToneBurstAckPayload> voices;
     receiver.setTransmitToneBurstAckCallback(
@@ -6354,52 +5864,6 @@ void test_normal_message_turn_yield_periodically_rearms_full_anchor() {
     c.tick(1);
     CHECK(full_anchor_expectations == 3,
           "normal message turn reversal must keep rearming until peer DATA arrives");
-}
-
-// ULTRA_MCDPSK_ACK_REPAIR: an MC-DPSK frame the peer's ACK reports missing goes out at the front of
-// the next burst (stop-and-wait, as on OFDM); without the knob it waits for its retransmission
-// timeout (22-43 s) - the old behavior.
-void test_mcdpsk_ack_repair_resends_the_hole_at_the_next_burst() {
-    auto seqsOf = [](const std::vector<Bytes>& frames) {
-        std::vector<uint16_t> seqs;
-        for (const auto& f : frames) {
-            const auto h = v2::parseHeader(f);
-            if (h.valid) seqs.push_back(h.seq);
-        }
-        return seqs;
-    };
-    for (const bool repair : {true, false}) {
-        setenv("ULTRA_MCDPSK_ACK_REPAIR", repair ? "1" : "0", 1);
-        Connection c;
-        unsetenv("ULTRA_MCDPSK_ACK_REPAIR");
-        std::vector<std::vector<Bytes>> bursts;
-        c.setTransmitBurstCallback([&](const std::vector<Bytes>& frames, uint16_t, uint8_t) {
-            bursts.push_back(frames);
-        });
-        ConnectionAdaptiveTestAccess::makeConnectedMCDPSK(c);
-        TempPayloadFile payload(repair ? "mc_repair_on" : "mc_repair_off", 4 * 1024);
-        CHECK(payload.dir.valid() && !payload.path.empty(), "temp payload file");
-        ConnectionAdaptiveTestAccess::startFile(c, payload.path);
-        ConnectionAdaptiveTestAccess::pumpFile(c);
-        CHECK(!bursts.empty() && seqsOf(bursts.back()).size() >= 2,
-              "the first MC-DPSK burst carries a window of frames");
-        const auto first = seqsOf(bursts.back());
-        // The receiver's ACK: seq 0 in order, seq 1 missing, seq 2 received (SACK bit 1).
-        CHECK(ConnectionAdaptiveTestAccess::applyToneAckToArqOnly(c, /*group_seq=*/0,
-                                                                  first.size() >= 3 ? 0x2u : 0x0u),
-              "the ACK is accepted");
-        bursts.clear();
-        ConnectionAdaptiveTestAccess::pumpFile(c);  // the refill every tone ACK triggers
-        bool hole_resent = false;
-        for (const auto& b : bursts) {
-            for (uint16_t s : seqsOf(b)) hole_resent = hole_resent || s == 1;
-        }
-        if (repair) {
-            CHECK(hole_resent, "repair on: the missing frame leads the next burst");
-        } else {
-            CHECK(!hole_resent, "repair off: the missing frame waits for its timeout");
-        }
-    }
 }
 
 void test_tone_ack_callback_marks_only_group_boundary_as_physically_complete() {
@@ -6696,94 +6160,6 @@ void test_software_alc_uses_current_partial_group_delivery_provenance() {
     }
 }
 
-void test_partial_sack_provenance_marks_only_exact_group_geometry() {
-    setenv("ULTRA_PARTIAL_SACK_DESCRIPTOR_REPAIR", "1", 1);
-    Connection exact;
-    unsetenv("ULTRA_PARTIAL_SACK_DESCRIPTOR_REPAIR");
-    std::vector<ToneBurstAckPayload> exact_acks;
-    exact.setTransmitToneBurstAckCallback(
-        [&](const ToneBurstAckPayload& ack, bool) { exact_acks.push_back(ack); });
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        exact, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
-
-    auto frame0 = v2::makeFixedDataFrame(
-        "K2DEF", "W1ABC", 0, Bytes{0x50}, CodeRate::R2_3);
-    auto frame1 = v2::makeFixedDataFrame(
-        "K2DEF", "W1ABC", 1, Bytes{0x51}, CodeRate::R2_3);
-    frame0.flags |= v2::Flags::MORE_FRAG;
-    frame1.flags |= v2::Flags::MORE_FRAG;
-    exact.onBurstGroupReceived(
-        /*group_seq=*/0, {frame0.serialize(), frame1.serialize()},
-        /*all_ok=*/true, /*quality=*/0.95f, /*frame_mask=*/0x3,
-        /*interleaved=*/false, /*group_size=*/2, /*geometry_proven=*/true);
-    CHECK(!exact_acks.empty() &&
-              exact_acks.back().drive_advisory == kDriveAdvisoryReserved,
-          "descriptor-proven exact 2/2 group must stamp hold-compatible provenance=3");
-
-    setenv("ULTRA_PARTIAL_SACK_DESCRIPTOR_REPAIR", "1", 1);
-    Connection interleaved;
-    unsetenv("ULTRA_PARTIAL_SACK_DESCRIPTOR_REPAIR");
-    std::vector<ToneBurstAckPayload> interleaved_acks;
-    interleaved.setTransmitToneBurstAckCallback(
-        [&](const ToneBurstAckPayload& ack, bool) {
-            interleaved_acks.push_back(ack);
-        });
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        interleaved, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
-    interleaved.onBurstGroupReceived(
-        /*group_seq=*/0, {frame0.serialize(), frame1.serialize()},
-        /*all_ok=*/true, /*quality=*/0.95f, /*frame_mask=*/0x3,
-        /*interleaved=*/true, /*group_size=*/2, /*geometry_proven=*/true);
-    CHECK(!interleaved_acks.empty() &&
-              interleaved_acks.back().drive_advisory != kDriveAdvisoryReserved,
-          "BI1 group must not stamp BI0-only descriptor-repair provenance");
-
-    const size_t before_unproven = exact_acks.size();
-    exact.onBurstGroupReceived(
-        /*group_seq=*/1, {}, /*all_ok=*/false, /*quality=*/0.0f,
-        /*frame_mask=*/0, /*interleaved=*/false, /*group_size=*/2,
-        /*geometry_proven=*/false);
-    CHECK(exact_acks.size() > before_unproven,
-          "unproven group must retain normal cumulative feedback");
-    for (size_t i = before_unproven; i < exact_acks.size(); ++i) {
-        CHECK(exact_acks[i].drive_advisory != kDriveAdvisoryReserved,
-              "unproven k/M must not stamp descriptor-only repair provenance");
-    }
-
-    setenv("ULTRA_PARTIAL_SACK_DESCRIPTOR_REPAIR", "1", 1);
-    Connection singleton;
-    unsetenv("ULTRA_PARTIAL_SACK_DESCRIPTOR_REPAIR");
-    std::vector<ToneBurstAckPayload> singleton_acks;
-    singleton.setTransmitToneBurstAckCallback(
-        [&](const ToneBurstAckPayload& ack, bool) { singleton_acks.push_back(ack); });
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        singleton, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
-    auto one = v2::makeFixedDataFrame(
-        "K2DEF", "W1ABC", 0, Bytes{0x52}, CodeRate::R2_3);
-    one.flags |= v2::Flags::MORE_FRAG;
-    singleton.onFrameReceived(one.serialize(), /*physical_turn_complete=*/true);
-    CHECK(singleton_acks.size() == 1 &&
-              singleton_acks.back().drive_advisory != kDriveAdvisoryReserved,
-          "physically-complete singleton has no exact group k/M and must fail closed");
-
-    setenv("ULTRA_PARTIAL_SACK_DESCRIPTOR_REPAIR", "1", 1);
-    Connection backstop;
-    unsetenv("ULTRA_PARTIAL_SACK_DESCRIPTOR_REPAIR");
-    std::vector<ToneBurstAckPayload> backstop_acks;
-    backstop.setTransmitToneBurstAckCallback(
-        [&](const ToneBurstAckPayload& ack, bool) { backstop_acks.push_back(ack); });
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        backstop, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
-    // A sender whose resend leaves room for the longest re-confirm (anchoredBackstopReconfirmFits):
-    // this check is about the ACK's content, not its timing.
-    ConnectionAdaptiveTestAccess::setFlatAckTimeout(backstop, 30000);
-    ConnectionAdaptiveTestAccess::makePeerIss(backstop);
-    backstop.noteAnchoredBurstNoGroup();
-    CHECK(!backstop_acks.empty() &&
-              backstop_acks.back().drive_advisory != kDriveAdvisoryReserved,
-          "no-group timer backstop must never claim exact repair provenance");
-}
-
 void test_physical_tail_acks_prior_orphan_payload_cumulatively() {
     Connection c;
     std::vector<ToneBurstAckPayload> acks;
@@ -6823,10 +6199,7 @@ void test_physical_tail_acks_prior_orphan_payload_cumulatively() {
 }
 
 void test_latent_candidate_geometry_matches_receiver_configured_wire_profile() {
-    // Default-off control: candidate pricing remains the production logical Z27
-    // representation. This does not graduate either long-code experiment.
-    unsetenv("ULTRA_8PSK_LONG_LDPC");
-    unsetenv("ULTRA_QPSK_R34_LONG_LDPC");
+    // Candidate pricing is the production logical Z27 representation.
     Connection baseline_rx;
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
         baseline_rx, CodeRate::R3_4, 20.0f, 0.30f, Modulation::QPSK);
@@ -6844,638 +6217,6 @@ void test_latent_candidate_geometry_matches_receiver_configured_wire_profile() {
               baseline_8psk.lifting_z == 27 &&
               std::lround(baseline_8psk.value.useful_bytes_per_frame) == 624,
           "default selector candidate must remain 8PSK R2/3 cw12/Z27/624B");
-
-    // The selector lives on the RECEIVER. It never executes
-    // startFileTransferNow(), so its peer-owned transfer-active booleans remain false.
-    // Matching endpoint experiment policy must nevertheless price the wire tuple the
-    // sender will use after obeying the rate command.
-    setenv("ULTRA_8PSK_LONG_LDPC", "1", 1);
-    setenv("ULTRA_QPSK_R34_LONG_LDPC", "1", 1);
-    Connection configured_rx;
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        configured_rx, CodeRate::R3_4, 20.0f, 0.30f, Modulation::QPSK);
-    CHECK(!ConnectionAdaptiveTestAccess::experimental8PSKLongLDPCActive(configured_rx) &&
-              !ConnectionAdaptiveTestAccess::experimentalQPSKR34LongLDPCActive(configured_rx),
-          "receiver fixture must not counterfeit sender transfer-active arms");
-    const auto qpsk = ConnectionAdaptiveTestAccess::latentCandidateGeometry(
-        configured_rx, Modulation::QPSK, CodeRate::R3_4,
-        /*force_full_group_start=*/false);
-    const auto qpsk_switch = ConnectionAdaptiveTestAccess::latentCandidateGeometry(
-        configured_rx, Modulation::QPSK, CodeRate::R3_4,
-        /*force_full_group_start=*/true);
-    const auto psk8 = ConnectionAdaptiveTestAccess::latentCandidateGeometry(
-        configured_rx, Modulation::QAM8, CodeRate::R2_3,
-        /*force_full_group_start=*/true);
-
-    CHECK(qpsk.logical_cw == 8 && qpsk.physical_cw == 3 && qpsk.lifting_z == 81 &&
-              std::lround(qpsk.value.useful_bytes_per_frame) == 522 &&
-              qpsk.frames_per_cycle == 5 && qpsk.burst_airtime_ms == 8400 &&
-              !qpsk.force_full_group_start &&
-              std::fabs(qpsk.value.cycle_s - 10.190f) < 0.001f,
-          "configured receiver must score exact QPSK cw3/Z81 522B/N5/8.400s wire geometry");
-    CHECK(qpsk_switch.logical_cw == 8 && qpsk_switch.physical_cw == 3 &&
-              qpsk_switch.lifting_z == 81 &&
-              std::lround(qpsk_switch.value.useful_bytes_per_frame) == 522 &&
-              qpsk_switch.frames_per_cycle == 4 &&
-              qpsk_switch.burst_airtime_ms == 8160 &&
-              qpsk_switch.force_full_group_start &&
-              std::fabs(qpsk_switch.value.cycle_s - 9.950f) < 0.001f,
-          "non-incumbent QPSK R3/4 must price cw3/Z81 plus its full switch anchor");
-    CHECK(psk8.logical_cw == 12 && psk8.physical_cw == 4 && psk8.lifting_z == 81 &&
-              std::lround(psk8.value.useful_bytes_per_frame) == 624 &&
-              psk8.frames_per_cycle == 4 && psk8.burst_airtime_ms == 7488 &&
-              psk8.force_full_group_start &&
-              std::fabs(psk8.value.cycle_s - 9.278f) < 0.001f,
-          "non-incumbent 8PSK must score cw4/Z81 624B/N4 plus its 1.2s switch anchor");
-
-    // Cross-check those receiver counterfactuals against the sender-owned policy,
-    // armed exactly as startFileTransferNow() would arm it.
-    Connection sender;
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        sender, CodeRate::R3_4, 20.0f, 0.30f, Modulation::QPSK);
-    ConnectionAdaptiveTestAccess::setDataGeometry(
-        sender, Modulation::QPSK, CodeRate::R3_4, /*logical_cw=*/8);
-    ConnectionAdaptiveTestAccess::armExperimentalLongLDPCProfiles(
-        sender, /*psk8_active=*/true, /*qpsk_r34_active=*/true);
-    ConnectionAdaptiveTestAccess::setBurstCleanGroupStreak(sender, /*streak=*/7);
-    const size_t qpsk_sender_n = sender.burstAirtimeBudgetFrames(
-        connection_policy::ofdmWindowSize(
-            Modulation::QPSK, CodeRate::R3_4, /*near_awgn_ofdm=*/false),
-        /*force_full_group_start=*/true);
-    const uint32_t qpsk_sender_ms =
-        connection_policy::wideOFDMBurstAirtimeMs(
-            Modulation::QPSK, CodeRate::R3_4, qpsk_sender_n,
-            ConnectionAdaptiveTestAccess::physicalDataFrameCWCount(sender),
-            /*continuation_reanchor_ms=*/0, sender.selectBurstLiftingZ()) +
-        connection_policy::kWideOFDMFullAnchorExtraMs;
-    CHECK(ConnectionAdaptiveTestAccess::physicalDataFrameCWCount(sender) ==
-              qpsk_switch.physical_cw &&
-              sender.selectBurstLiftingZ() == qpsk_switch.lifting_z &&
-              qpsk_sender_n == qpsk_switch.frames_per_cycle &&
-              qpsk_sender_ms == qpsk_switch.burst_airtime_ms,
-          "receiver QPSK candidate must equal the armed sender's full-anchor policy");
-
-    ConnectionAdaptiveTestAccess::setDataGeometry(
-        sender, Modulation::QAM8, CodeRate::R2_3, /*logical_cw=*/12);
-    const size_t psk8_window = connection_policy::ofdmWindowSize(
-        Modulation::QAM8, CodeRate::R2_3, /*near_awgn_ofdm=*/false);
-    ConnectionAdaptiveTestAccess::setBurstCleanGroupStreak(sender, /*streak=*/2);
-    const size_t sender_private_escalated_n = sender.burstAirtimeBudgetFrames(
-        psk8_window, /*force_full_group_start=*/true);
-    CHECK(sender_private_escalated_n == 7 &&
-              sender_private_escalated_n > psk8.frames_per_cycle,
-          "sender-private clean ACKs can earn N7, but RX candidate pricing must not assume them");
-    // Candidate scoring cannot observe the sender-only clean-ACK streak, so compare
-    // against the guaranteed base-ceiling sender state. A descriptor-committed
-    // non-incumbent additionally pays the exact one-shot full group-start anchor.
-    ConnectionAdaptiveTestAccess::setBurstCleanGroupStreak(sender, /*streak=*/0);
-    const size_t psk8_sender_n = sender.burstAirtimeBudgetFrames(
-        psk8_window,
-        /*force_full_group_start=*/true);
-    const uint32_t psk8_sender_ms =
-        connection_policy::wideOFDMBurstAirtimeMs(
-            Modulation::QAM8, CodeRate::R2_3, psk8_sender_n,
-            ConnectionAdaptiveTestAccess::physicalDataFrameCWCount(sender),
-            /*continuation_reanchor_ms=*/0, sender.selectBurstLiftingZ()) +
-        connection_policy::kWideOFDMFullAnchorExtraMs;
-    CHECK(ConnectionAdaptiveTestAccess::physicalDataFrameCWCount(sender) == psk8.physical_cw &&
-              sender.selectBurstLiftingZ() == psk8.lifting_z &&
-              psk8_sender_n == psk8.frames_per_cycle &&
-              psk8_sender_ms == psk8.burst_airtime_ms,
-          "receiver 8PSK candidate must equal the armed sender's full-anchor CW/Z/N/airtime policy");
-
-    unsetenv("ULTRA_8PSK_LONG_LDPC");
-    unsetenv("ULTRA_QPSK_R34_LONG_LDPC");
-}
-
-void test_8psk_long_ldpc_file_geometry_and_tail_safety() {
-    constexpr Modulation kMod = Modulation::QAM8;
-    constexpr CodeRate kRate = CodeRate::R2_3;
-    constexpr int kShortCW = 12;
-    constexpr int kLongCW = 4;
-
-    const size_t short_capacity =
-        v2::getFixedFramePayloadCapacity(kRate, kShortCW);
-    const size_t long_capacity =
-        v2::getFixedFramePayloadCapacityZ(kRate, kLongCW, 81);
-    CHECK(short_capacity == long_capacity,
-          "cw12/Z27 and cw4/Z81 must expose identical fixed-frame capacity");
-    const auto short_timing = connection_policy::wideOFDMFrameTiming(
-        kMod, kRate, kShortCW, 27);
-    const auto long_timing = connection_policy::wideOFDMFrameTiming(
-        kMod, kRate, kLongCW, 81);
-    CHECK(short_timing.data_symbols == long_timing.data_symbols &&
-              short_timing.data_ms == long_timing.data_ms,
-          "cw12/Z27 and cw4/Z81 must have identical data airtime");
-
-    // Default-off control: the same zero-byte file is one logical metadata frame,
-    // remains cw12/Z27, and takes the established standalone path.
-    unsetenv("ULTRA_8PSK_LONG_LDPC");
-    TempPayloadFile default_file("ultra_psk8_short", 0);
-    CHECK(!default_file.path.empty(), "default profile fixture should create an empty file");
-    Connection baseline;
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        baseline, kRate, 20.0f, 0.30f, kMod);
-    ConnectionAdaptiveTestAccess::setDataGeometry(
-        baseline, kMod, kRate, kShortCW);
-    std::vector<Bytes> baseline_singletons;
-    std::vector<std::vector<Bytes>> baseline_bursts;
-    baseline.setTransmitCallback(
-        [&](const Bytes& frame) { baseline_singletons.push_back(frame); });
-    baseline.setTransmitBurstCallback(
-        [&](const std::vector<Bytes>& frames, uint16_t, uint8_t) {
-            baseline_bursts.push_back(frames);
-        });
-    CHECK(baseline.sendFile(default_file.path),
-          "default profile should start the zero-byte file");
-    CHECK(baseline_singletons.size() == 1 && baseline_bursts.empty(),
-          "default cw12/Z27 tail should preserve the standalone singleton path");
-    const auto baseline_header = v2::parseHeader(baseline_singletons.front());
-    CHECK(baseline_header.valid && baseline_header.total_cw == kShortCW,
-          "default file frame must remain cw12");
-    CHECK(baseline.selectBurstLiftingZ() == 27,
-          "default file profile must remain Z=27");
-    CHECK(ConnectionAdaptiveTestAccess::currentPayloadCapacity(baseline) ==
-              short_capacity,
-          "default file chunk capacity must match cw12/Z27");
-    baseline.cancelFileTransfer();
-
-    // Opt-in singleton: it must never escape through the descriptor-less
-    // standalone path. The existing ULPAD mechanism creates a two-frame physical
-    // group, keeps logical FINAL on the real frame, and moves PHYSICAL_BURST_END to
-    // the pad that really ends the key-down.
-    setenv("ULTRA_8PSK_LONG_LDPC", "1", 1);
-    TempPayloadFile long_file("ultra_psk8_long", 0);
-    CHECK(!long_file.path.empty(), "long profile fixture should create an empty file");
-    Connection long_tx;
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        long_tx, kRate, 20.0f, 0.30f, kMod);
-    ConnectionAdaptiveTestAccess::setDataGeometry(
-        long_tx, kMod, kRate, kShortCW);
-    std::vector<Bytes> unexpected_long_singletons;
-    std::vector<std::vector<Bytes>> long_bursts;
-    std::vector<bool> long_sent_results;
-    int callback_z = 0;
-    long_tx.setTransmitCallback(
-        [&](const Bytes& frame) { unexpected_long_singletons.push_back(frame); });
-    long_tx.setTransmitBurstCallback(
-        [&](const std::vector<Bytes>& frames, uint16_t, uint8_t) {
-            callback_z = long_tx.selectBurstLiftingZ();
-            long_bursts.push_back(frames);
-        });
-    long_tx.setFileSentCallback(
-        [&](bool success, const std::string&) {
-            long_sent_results.push_back(success);
-        });
-    CHECK(long_tx.sendFile(long_file.path),
-          "long profile should start the zero-byte file");
-    CHECK(unexpected_long_singletons.empty() && long_bursts.size() == 1,
-          "long-Z singleton must be converted to one descriptor-bearing burst");
-    CHECK(callback_z == 81 &&
-              ConnectionAdaptiveTestAccess::experimental8PSKLongLDPCActive(long_tx),
-          "file profile must be armed before first physical egress");
-    CHECK(ConnectionAdaptiveTestAccess::physicalDataFrameCWCount(long_tx) == kLongCW,
-          "active 8PSK profile must use four long codewords");
-    CHECK(ConnectionAdaptiveTestAccess::currentPayloadCapacity(long_tx) ==
-              long_capacity,
-          "tail chunk capacity must be computed from cw4/Z81 before startSend");
-    CHECK(long_bursts.front().size() == 2,
-          "one logical tail plus ULPAD must form a two-frame physical group");
-    for (const auto& frame : long_bursts.front()) {
-        const auto h = v2::parseHeader(frame);
-        CHECK(h.valid && h.total_cw == kLongCW,
-              "real and ULPAD frames must share cw4 in the long group");
-    }
-    auto real_tail = v2::DataFrame::deserialize(long_bursts.front()[0]);
-    auto pad_tail = v2::DataFrame::deserialize(long_bursts.front()[1]);
-    CHECK(real_tail.has_value() && pad_tail.has_value(),
-          "long tail frames must deserialize before physical stamping");
-    CHECK(!v2::isOFDMBurstPadHeader(v2::parseHeader(long_bursts.front()[0])) &&
-              v2::isOFDMBurstPadHeader(v2::parseHeader(long_bursts.front()[1])),
-          "real+ULPAD singleton must classify only its physical pad outside ARQ");
-    CHECK((real_tail->flags & v2::Flags::FINAL) != 0,
-          "logical DATA tail must retain FINAL");
-    CHECK(pad_tail->payload.size() == long_capacity,
-          "ULPAD must be sized from the long-Z capacity");
-    const auto wire_tail = gui::streaming_frame_policy::preparePhysicalBurstFrames(
-        long_bursts.front(), /*stamp_physical_end=*/true);
-    auto wire_real = v2::DataFrame::deserialize(wire_tail[0]);
-    auto wire_pad = v2::DataFrame::deserialize(wire_tail[1]);
-    CHECK(wire_real.has_value() && wire_pad.has_value(),
-          "physically stamped long tail must remain CRC-valid");
-    CHECK((wire_real->flags & v2::Flags::FINAL) != 0 &&
-              (wire_real->flags & v2::Flags::PHYSICAL_BURST_END) == 0,
-          "logical FINAL must not claim the air ends while ULPAD follows");
-    CHECK((wire_pad->flags & v2::Flags::PHYSICAL_BURST_END) != 0,
-          "ULPAD must carry the physical end marker");
-
-    ToneBurstAckDetection completion_ack;
-    completion_ack.payload.group_seq = 0;
-    completion_ack.payload.frame_mask = 0;
-    completion_ack.payload.rate_hint = 7;
-    completion_ack.payload.type = AckType::Ack;
-    completion_ack.payload.move_epoch = 0;
-    completion_ack.payload.rung_cmd = kRungCmdNone;
-    ConnectionAdaptiveTestAccess::simulatePreviousBurstAired(long_tx);
-    CHECK(long_tx.onToneBurstAck(completion_ack),
-          "zero-byte long profile completion ACK should be consumed");
-    CHECK(long_sent_results.size() == 1 && long_sent_results.front(),
-          "successful transfer must notify the outward callback exactly once");
-    CHECK(!ConnectionAdaptiveTestAccess::experimental8PSKLongLDPCActive(long_tx) &&
-              long_tx.selectBurstLiftingZ() == 27 &&
-              ConnectionAdaptiveTestAccess::arqFixedFrameLiftingZ(long_tx) == 27,
-          "successful completion must restore the negotiated short geometry");
-
-    // The older non-final group-size padding branch is differential-only: its
-    // policy predicate accepts DQPSK/D8PSK and deliberately rejects coherent
-    // QAM8.  Prove that invariant here so this profile cannot silently acquire a
-    // second ULPAD path.  The construction code remains Z-aware as a defensive
-    // invariant should the policy later be widened to coherent modes.
-    CHECK(!connection_policy::isSpeculativeHighRateOFDM(kMod, kRate) &&
-              !connection_policy::shouldPadHighRateFadingBurst(
-                  kMod, kRate, /*near_awgn_ofdm=*/false, /*burst_frames=*/5),
-          "coherent QAM8 R2/3 must not enter the differential partial-pad branch");
-    TempPayloadFile large_file("ultra_psk8_long_partial", 10000);
-    CHECK(!large_file.path.empty(), "partial-group fixture should create a large file");
-    Connection partial_tx;
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        partial_tx, kRate, 20.0f, 0.30f, kMod);
-    ConnectionAdaptiveTestAccess::setDataGeometry(
-        partial_tx, kMod, kRate, kShortCW);
-    std::vector<std::vector<Bytes>> partial_bursts;
-    partial_tx.setTransmitCallback([](const Bytes&) {});
-    partial_tx.setTransmitBurstCallback(
-        [&](const std::vector<Bytes>& frames, uint16_t, uint8_t) {
-            partial_bursts.push_back(frames);
-        });
-    CHECK(partial_tx.sendFile(large_file.path),
-          "long profile should start a multi-group file");
-    CHECK(!partial_bursts.empty(), "multi-group file must emit its first burst");
-    int pad_frames = 0;
-    int full_long_data_frames = 0;
-    for (const auto& frame : partial_bursts.front()) {
-        const auto h = v2::parseHeader(frame);
-        CHECK(h.valid && h.total_cw == kLongCW,
-              "non-final real and padded frames must all use cw4");
-        if (h.dst_hash == v2::hashCallsign("ULPAD")) {
-            ++pad_frames;
-            continue;
-        }
-        const auto data = v2::DataFrame::deserialize(frame);
-        CHECK(data.has_value(),
-              "ordinary long-profile ARQ DATA must deserialize");
-        if (data && data->payload.size() == long_capacity) {
-            ++full_long_data_frames;
-        }
-    }
-    CHECK(pad_frames == 0,
-          "coherent QAM8 non-final groups must not acquire differential ULPAD frames");
-    CHECK(full_long_data_frames > 0,
-          "ordinary cw4/Z81 ARQ DATA must preserve the 629-byte serialized payload; "
-          "a Z=27 default would truncate it to 216 bytes");
-
-    // The force-policy bit is part of the experimental predicate, but a public
-    // runtime override may no longer tear down an active geometry owner. The
-    // existing cw4/Z81 file must remain internally consistent until cancellation.
-    partial_tx.setForcedFrameCodewords(kShortCW, /*forced=*/true);
-    CHECK(ConnectionAdaptiveTestAccess::experimental8PSKLongLDPCActive(partial_tx) &&
-              ConnectionAdaptiveTestAccess::physicalDataFrameCWCount(partial_tx) == kLongCW &&
-              ConnectionAdaptiveTestAccess::arqFixedFrameLiftingZ(partial_tx) == 81 &&
-              ConnectionAdaptiveTestAccess::configuredForcedCWCount(partial_tx) == 0,
-          "same-CW force-policy change must be rejected while the file owns cw4/Z81");
-    partial_tx.cancelFileTransfer();
-    CHECK(!ConnectionAdaptiveTestAccess::experimental8PSKLongLDPCActive(partial_tx) &&
-              partial_tx.selectBurstLiftingZ() == 27 &&
-              ConnectionAdaptiveTestAccess::arqFixedFrameLiftingZ(partial_tx) == 27,
-          "explicit cancel must restore the negotiated short geometry");
-    partial_tx.setForcedFrameCodewords(kShortCW, /*forced=*/true);
-    CHECK(ConnectionAdaptiveTestAccess::configuredForcedCWCount(partial_tx) == kShortCW &&
-              ConnectionAdaptiveTestAccess::physicalDataFrameCWCount(partial_tx) == kShortCW &&
-              ConnectionAdaptiveTestAccess::arqFixedFrameLiftingZ(partial_tx) == 27,
-          "same-CW force-policy change must apply atomically after the file retires");
-
-    // ARQ reset intentionally retains its configuration, so Connection's QSO
-    // boundaries must explicitly strip the transfer-scoped lifting value.
-    Connection disconnected_tx;
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        disconnected_tx, kRate, 20.0f, 0.30f, kMod);
-    ConnectionAdaptiveTestAccess::setDataGeometry(
-        disconnected_tx, kMod, kRate, kShortCW);
-    disconnected_tx.setTransmitCallback([](const Bytes&) {});
-    disconnected_tx.setTransmitBurstCallback(
-        [](const std::vector<Bytes>&, uint16_t, uint8_t) {});
-    CHECK(disconnected_tx.sendFile(long_file.path),
-          "disconnect reset fixture should arm the long profile");
-    CHECK(ConnectionAdaptiveTestAccess::arqFixedFrameLiftingZ(disconnected_tx) == 81,
-          "disconnect reset fixture must reach physical Z=81 first");
-    ConnectionAdaptiveTestAccess::enterDisconnected(disconnected_tx);
-    CHECK(ConnectionAdaptiveTestAccess::arqFixedFrameLiftingZ(disconnected_tx) == 27,
-          "enterDisconnected must clear the ARQ's retained Z=81 geometry");
-
-    Connection reset_tx;
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        reset_tx, kRate, 20.0f, 0.30f, kMod);
-    ConnectionAdaptiveTestAccess::setDataGeometry(
-        reset_tx, kMod, kRate, kShortCW);
-    reset_tx.setTransmitCallback([](const Bytes&) {});
-    reset_tx.setTransmitBurstCallback(
-        [](const std::vector<Bytes>&, uint16_t, uint8_t) {});
-    CHECK(reset_tx.sendFile(long_file.path),
-          "full reset fixture should arm the long profile");
-    CHECK(ConnectionAdaptiveTestAccess::arqFixedFrameLiftingZ(reset_tx) == 81,
-          "full reset fixture must reach physical Z=81 first");
-    reset_tx.reset();
-    CHECK(ConnectionAdaptiveTestAccess::arqFixedFrameLiftingZ(reset_tx) == 27,
-          "Connection::reset must clear the ARQ's retained Z=81 geometry");
-
-    // Destruction is a silent lifetime boundary: FileTransferController's own
-    // destructor calls cancel(), but Connection must clear its internal callbacks
-    // first so it cannot dispatch through members already torn down.
-    int destructor_callbacks = 0;
-    {
-        Connection dying_tx;
-        ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-            dying_tx, kRate, 20.0f, 0.30f, kMod);
-        ConnectionAdaptiveTestAccess::setDataGeometry(
-            dying_tx, kMod, kRate, kShortCW);
-        dying_tx.setTransmitCallback([](const Bytes&) {});
-        dying_tx.setTransmitBurstCallback(
-            [](const std::vector<Bytes>&, uint16_t, uint8_t) {});
-        dying_tx.setFileSentCallback(
-            [&](bool, const std::string&) { ++destructor_callbacks; });
-        CHECK(dying_tx.sendFile(long_file.path),
-              "destructor fixture should own an active long-profile transfer");
-    }
-    CHECK(destructor_callbacks == 0,
-          "Connection destruction must not invoke outward file callbacks");
-
-    // Receiver-side SACK must ignore the addressed-away pad sequence even though
-    // the PHY mask reports both positions decoded.
-    Connection receiver;
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        receiver, kRate, 20.0f, 0.30f, kMod);
-    std::vector<ToneBurstAckPayload> pad_acks;
-    receiver.setTransmitToneBurstAckCallback(
-        [&](const ToneBurstAckPayload& ack, bool) { pad_acks.push_back(ack); });
-    auto rx_real = v2::makeFixedDataFrame(
-        "K2DEF", "W1ABC", 0, Bytes{0x51}, kRate, kLongCW, 81);
-    rx_real.flags |= v2::Flags::FINAL;
-    auto rx_pad = v2::makeFixedDataFrame(
-        "K2DEF", v2::kOFDMBurstPadCallsign, v2::kOFDMBurstPadSeq,
-        Bytes{0x7F}, kRate, kLongCW, 81);
-    receiver.onBurstGroupReceived(
-        0, {rx_real.serialize(), rx_pad.serialize()}, true, 0.95f,
-        /*PHY frame_mask=*/0x3, /*interleaved=*/false, /*group_size=*/2,
-        /*geometry_proven=*/true);
-    CHECK(!pad_acks.empty(), "completed long tail must emit a cumulative tone SACK");
-    for (const auto& ack : pad_acks) {
-        // seq0 advanced the cumulative base to 1, so the future-frame bitmap is
-        // correctly empty.  If the addressed-away 0xFFFE pad leaked into ARQ,
-        // either the low-six group identity (62) or a future bitmap bit would move.
-        CHECK(ack.group_seq == 0 && ack.frame_mask == 0x0000 &&
-                  ack.type == AckType::Ack,
-              "ULPAD seq must not alter cumulative ACK identity or future bitmap");
-    }
-
-    unsetenv("ULTRA_8PSK_LONG_LDPC");
-}
-
-void test_qpsk_r34_long_ldpc_file_geometry_and_lifecycle() {
-    constexpr Modulation kMod = Modulation::QPSK;
-    constexpr CodeRate kRate = CodeRate::R3_4;
-    constexpr int kShortCW = 8;
-    constexpr int kLongCW = 3;
-    constexpr float kFading = 0.30f;
-
-    const size_t short_capacity =
-        v2::getFixedFramePayloadCapacity(kRate, kShortCW);
-    const size_t long_capacity =
-        v2::getFixedFramePayloadCapacityZ(kRate, kLongCW, 81);
-    CHECK(short_capacity == 461 && long_capacity == 527,
-          "QPSK R3/4 capacity contract must be cw8/Z27=461 and cw3/Z81=527 bytes");
-
-    constexpr int kShortCodedBits = kShortCW * 648;
-    constexpr int kLongCodedBits = kLongCW * 1944;
-    CHECK(kShortCodedBits == 5184 && kLongCodedBits == 5832 &&
-              kLongCodedBits * 8 == kShortCodedBits * 9,
-          "QPSK long profile must honestly expose its 12.5% coded-bit increase");
-    const auto short_timing = connection_policy::wideOFDMFrameTiming(
-        kMod, kRate, kShortCW, 27);
-    const auto long_timing = connection_policy::wideOFDMFrameTiming(
-        kMod, kRate, kLongCW, 81);
-    CHECK(long_timing.data_symbols > short_timing.data_symbols &&
-              long_timing.data_ms > short_timing.data_ms,
-          "cw3/Z81 must not be reported as an equal-airtime substitute for production cw8/Z27");
-
-    // Default-off control: the production logical geometry and descriptor-less
-    // singleton tail remain byte-for-byte on cw8/Z27.
-    unsetenv("ULTRA_QPSK_R34_LONG_LDPC");
-    unsetenv("ULTRA_8PSK_LONG_LDPC");
-    TempPayloadFile default_file("ultra_qpsk_r34_short", 0);
-    CHECK(!default_file.path.empty(),
-          "QPSK default-profile fixture should create an empty file");
-    Connection baseline;
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        baseline, kRate, 20.0f, kFading, kMod);
-    ConnectionAdaptiveTestAccess::setDataGeometry(
-        baseline, kMod, kRate, kShortCW);
-    std::vector<Bytes> baseline_singletons;
-    std::vector<std::vector<Bytes>> baseline_bursts;
-    baseline.setTransmitCallback(
-        [&](const Bytes& frame) { baseline_singletons.push_back(frame); });
-    baseline.setTransmitBurstCallback(
-        [&](const std::vector<Bytes>& frames, uint16_t, uint8_t) {
-            baseline_bursts.push_back(frames);
-        });
-    CHECK(baseline.sendFile(default_file.path),
-          "default QPSK profile should start the zero-byte file");
-    CHECK(baseline_singletons.size() == 1 && baseline_bursts.empty(),
-          "default cw8/Z27 tail must preserve the established singleton path");
-    const auto baseline_header = v2::parseHeader(baseline_singletons.front());
-    CHECK(baseline_header.valid && baseline_header.total_cw == kShortCW &&
-              baseline.selectBurstLiftingZ() == 27 &&
-              ConnectionAdaptiveTestAccess::physicalDataFrameCWCount(baseline) == kShortCW &&
-              ConnectionAdaptiveTestAccess::currentPayloadCapacity(baseline) == short_capacity,
-          "default-off QPSK profile must retain the complete cw8/Z27 tuple");
-    baseline.cancelFileTransfer();
-
-    // Opt-in singleton: the addressed-away pad forces a descriptor-bearing
-    // two-frame burst so the receiver learns both physical cw3 and Z81.
-    setenv("ULTRA_QPSK_R34_LONG_LDPC", "1", 1);
-    TempPayloadFile long_file("ultra_qpsk_r34_long", 0);
-    CHECK(!long_file.path.empty(),
-          "QPSK long-profile fixture should create an empty file");
-    Connection long_tx;
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        long_tx, kRate, 20.0f, kFading, kMod);
-    ConnectionAdaptiveTestAccess::setDataGeometry(
-        long_tx, kMod, kRate, kShortCW);
-    std::vector<Bytes> unexpected_long_singletons;
-    std::vector<std::vector<Bytes>> long_bursts;
-    std::vector<bool> long_sent_results;
-    int callback_z = 0;
-    long_tx.setTransmitCallback(
-        [&](const Bytes& frame) { unexpected_long_singletons.push_back(frame); });
-    long_tx.setTransmitBurstCallback(
-        [&](const std::vector<Bytes>& frames, uint16_t, uint8_t) {
-            callback_z = long_tx.selectBurstLiftingZ();
-            long_bursts.push_back(frames);
-        });
-    long_tx.setFileSentCallback(
-        [&](bool success, const std::string&) {
-            long_sent_results.push_back(success);
-        });
-    CHECK(long_tx.sendFile(long_file.path),
-          "QPSK long profile should start the zero-byte file");
-    CHECK(unexpected_long_singletons.empty() && long_bursts.size() == 1 &&
-              long_bursts.front().size() == 2,
-          "QPSK Z81 singleton must become one descriptor-bearing real+ULPAD burst");
-    CHECK(callback_z == 81 &&
-              ConnectionAdaptiveTestAccess::experimentalQPSKR34LongLDPCActive(long_tx) &&
-              ConnectionAdaptiveTestAccess::physicalDataFrameCWCount(long_tx) == kLongCW &&
-              ConnectionAdaptiveTestAccess::arqFixedFrameCodewords(long_tx) == kLongCW &&
-              ConnectionAdaptiveTestAccess::arqFixedFrameLiftingZ(long_tx) == 81 &&
-              ConnectionAdaptiveTestAccess::currentPayloadCapacity(long_tx) == long_capacity,
-          "active QPSK profile must atomically select cw3/Z81 for chunker and ARQ");
-    for (const auto& frame : long_bursts.front()) {
-        const auto header = v2::parseHeader(frame);
-        CHECK(header.valid && header.total_cw == kLongCW,
-              "real and ULPAD QPSK long frames must serialize as cw3");
-    }
-    const auto long_pad = v2::DataFrame::deserialize(long_bursts.front().back());
-    CHECK(long_pad.has_value() &&
-              long_pad->dst_hash == v2::hashCallsign("ULPAD") &&
-              long_pad->payload.size() == long_capacity,
-          "QPSK long singleton pad must be addressed away and sized at cw3/Z81 capacity");
-
-    const auto wire_descriptor = v2::ControlFrame::makeBurstHeader(
-        "W1ABC", "K2DEF", /*seq=*/0,
-        static_cast<uint8_t>(long_bursts.front().size()),
-        static_cast<uint8_t>(ConnectionAdaptiveTestAccess::physicalDataFrameCWCount(long_tx)),
-        kMod, kRate, /*interleave_flags=*/0,
-        static_cast<uint8_t>(long_tx.selectBurstLiftingZ()));
-    const auto descriptor_info = wire_descriptor.getBurstHeaderInfo();
-    CHECK(descriptor_info.group_size == 2 && descriptor_info.cw_per_frame == kLongCW &&
-              descriptor_info.lifting_z == 81 && descriptor_info.modulation == kMod &&
-              descriptor_info.code_rate == kRate,
-          "BURST_HEADER tuple derived from the connection must announce QPSK R3/4 cw3/Z81");
-
-    const uint32_t reanchor_ms =
-        connection_policy::shouldUseWideOFDMShortReanchor(
-            WaveformMode::OFDM_CHIRP, kMod, kFading)
-            ? connection_policy::wideOFDMShortReanchorChirpDurationMs()
-            : 0;
-    const uint32_t expected_airtime =
-        connection_policy::postProcessedTxDurationFromSamplesMs(
-            connection_policy::wideOFDMWireBurstSamples(
-                kMod, kRate, /*frames=*/2, kLongCW, /*lifting_z=*/81,
-                /*force_full_group_start=*/false, Modulation::QPSK,
-                reanchor_ms));
-    const uint32_t expected_timeout = connection_policy::unifiedBurstAckTimeoutMs(
-        kMod, kRate, kLongCW, /*frames=*/2, /*lifting_z=*/81,
-        Modulation::QPSK, ConnectionAdaptiveTestAccess::arqSackDelay(long_tx),
-        reanchor_ms);
-    CHECK(ConnectionAdaptiveTestAccess::physicalRoundAirtime(
-              long_tx, long_bursts.front()) == expected_airtime &&
-              ConnectionAdaptiveTestAccess::physicalRoundTimeout(
-                  long_tx, long_bursts.front()) == expected_timeout &&
-              ConnectionAdaptiveTestAccess::unifiedBurstTimeout(long_tx, 2) == expected_timeout,
-          "QPSK long burst budget and ACK timers must consume the same physical cw3/Z81 geometry");
-
-    ToneBurstAckDetection completion_ack;
-    completion_ack.payload.group_seq = 0;
-    completion_ack.payload.frame_mask = 0;
-    completion_ack.payload.rate_hint = 7;
-    completion_ack.payload.type = AckType::Ack;
-    completion_ack.payload.move_epoch = 0;
-    completion_ack.payload.rung_cmd = kRungCmdNone;
-    ConnectionAdaptiveTestAccess::simulatePreviousBurstAired(long_tx);
-    CHECK(long_tx.onToneBurstAck(completion_ack),
-          "QPSK long-profile completion ACK should be consumed");
-    CHECK(long_sent_results.size() == 1 && long_sent_results.front() &&
-              !ConnectionAdaptiveTestAccess::experimentalQPSKR34LongLDPCActive(long_tx) &&
-              ConnectionAdaptiveTestAccess::physicalDataFrameCWCount(long_tx) == kShortCW &&
-              ConnectionAdaptiveTestAccess::arqFixedFrameCodewords(long_tx) == kShortCW &&
-              ConnectionAdaptiveTestAccess::arqFixedFrameLiftingZ(long_tx) == 27,
-          "successful QPSK completion must restore logical cw8/Z27 before callback return");
-
-    // Forced logical geometry is deliberately excluded even when the value is
-    // still eight: the experiment must never reinterpret an operator override.
-    Connection forced_tx;
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        forced_tx, kRate, 20.0f, kFading, kMod);
-    ConnectionAdaptiveTestAccess::setDataGeometry(
-        forced_tx, kMod, kRate, kShortCW);
-    forced_tx.setForcedFrameCodewords(kShortCW, /*forced=*/true);
-    std::vector<Bytes> forced_singletons;
-    forced_tx.setTransmitCallback(
-        [&](const Bytes& frame) { forced_singletons.push_back(frame); });
-    forced_tx.setTransmitBurstCallback(
-        [](const std::vector<Bytes>&, uint16_t, uint8_t) {});
-    CHECK(forced_tx.sendFile(long_file.path),
-          "forced-CW exclusion fixture should start its file");
-    CHECK(!ConnectionAdaptiveTestAccess::experimentalQPSKR34LongLDPCActive(forced_tx) &&
-              forced_tx.selectBurstLiftingZ() == 27 &&
-              ConnectionAdaptiveTestAccess::physicalDataFrameCWCount(forced_tx) == kShortCW &&
-              forced_singletons.size() == 1,
-          "forced cw8 must remain descriptor-less cw8/Z27 despite the env opt-in");
-    forced_tx.cancelFileTransfer();
-
-    Connection cancel_tx;
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        cancel_tx, kRate, 20.0f, kFading, kMod);
-    ConnectionAdaptiveTestAccess::setDataGeometry(
-        cancel_tx, kMod, kRate, kShortCW);
-    cancel_tx.setTransmitCallback([](const Bytes&) {});
-    cancel_tx.setTransmitBurstCallback(
-        [](const std::vector<Bytes>&, uint16_t, uint8_t) {});
-    CHECK(cancel_tx.sendFile(long_file.path) &&
-              ConnectionAdaptiveTestAccess::arqFixedFrameLiftingZ(cancel_tx) == 81,
-          "cancel fixture must reach QPSK cw3/Z81 first");
-    cancel_tx.cancelFileTransfer();
-    CHECK(!ConnectionAdaptiveTestAccess::experimentalQPSKR34LongLDPCActive(cancel_tx) &&
-              ConnectionAdaptiveTestAccess::arqFixedFrameCodewords(cancel_tx) == kShortCW &&
-              ConnectionAdaptiveTestAccess::arqFixedFrameLiftingZ(cancel_tx) == 27,
-          "explicit cancel must restore QPSK cw8/Z27");
-
-    Connection failed_tx;
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        failed_tx, kRate, 20.0f, kFading, kMod);
-    ConnectionAdaptiveTestAccess::setDataGeometry(
-        failed_tx, kMod, kRate, kShortCW);
-    failed_tx.setTransmitCallback([](const Bytes&) {});
-    failed_tx.setTransmitBurstCallback(
-        [](const std::vector<Bytes>&, uint16_t, uint8_t) {});
-    std::vector<bool> failed_results;
-    failed_tx.setFileSentCallback(
-        [&](bool success, const std::string&) { failed_results.push_back(success); });
-    CHECK(failed_tx.sendFile(long_file.path) &&
-              ConnectionAdaptiveTestAccess::arqFixedFrameLiftingZ(failed_tx) == 81,
-          "failure fixture must reach QPSK cw3/Z81 first");
-    ConnectionAdaptiveTestAccess::failFileTransfer(failed_tx);
-    CHECK(failed_results.size() == 1 && !failed_results.front() &&
-              !ConnectionAdaptiveTestAccess::experimentalQPSKR34LongLDPCActive(failed_tx) &&
-              ConnectionAdaptiveTestAccess::arqFixedFrameCodewords(failed_tx) == kShortCW &&
-              ConnectionAdaptiveTestAccess::arqFixedFrameLiftingZ(failed_tx) == 27,
-          "terminal file failure must notify once and restore QPSK cw8/Z27");
-
-    Connection reset_tx;
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        reset_tx, kRate, 20.0f, kFading, kMod);
-    ConnectionAdaptiveTestAccess::setDataGeometry(
-        reset_tx, kMod, kRate, kShortCW);
-    reset_tx.setTransmitCallback([](const Bytes&) {});
-    reset_tx.setTransmitBurstCallback(
-        [](const std::vector<Bytes>&, uint16_t, uint8_t) {});
-    CHECK(reset_tx.sendFile(long_file.path) &&
-              ConnectionAdaptiveTestAccess::arqFixedFrameLiftingZ(reset_tx) == 81,
-          "reset fixture must reach QPSK cw3/Z81 first");
-    reset_tx.reset();
-    CHECK(ConnectionAdaptiveTestAccess::arqFixedFrameCodewords(reset_tx) == kShortCW &&
-              ConnectionAdaptiveTestAccess::arqFixedFrameLiftingZ(reset_tx) == 27,
-          "Connection::reset must strip QPSK transfer-scoped Z81 geometry");
-
-    unsetenv("ULTRA_QPSK_R34_LONG_LDPC");
 }
 
 void test_harq_provisional_context_carries_destination() {
@@ -7530,35 +6271,12 @@ void test_mod_only_move_keeps_the_file_ledger_with_the_arq() {
 }
 
 int main() {
-    // §RETX-PACING A/B knobs are latched ONCE via function-local statics — pin BOTH to
-    // their disabled defaults BEFORE any Connection call so this binary deterministically
-    // tests the byte-identical baseline (no hold armed, no collapse escape fired), per the
-    // setenv-in-main pattern used by test_connection_policy.
-    setenv("ULTRA_RETX_TROUGH_PACING", "0", 1);
     // The receiver-side ALC provenance regression below exercises the production
     // default deterministically even when the invoking shell carries an opt-out.
     setenv("ULTRA_SOFTWARE_ALC", "1", 1);
-    // #58 increment 3: pin the connect-SNR-pool knobs to their disabled defaults so
-    // every Connection built here deterministically runs the byte-identical scalar
-    // path (rateSelectionSnrDb/wireSnrDb == measured_snr_db_, no pick defer).
-    setenv("ULTRA_CONNECT_SNR_POOL", "0", 1);
-    setenv("ULTRA_CONNECT_PICK_DEFER", "0", 1);
-    setenv("ULTRA_WIRE_SNR_FRESH", "0", 1);
-    // DESC-SWITCH (docs/MODE_SWITCH_PIGGYBACK_DESIGN_2026_07_03.md Phase 1): pin the
-    // knob to its byte-identical default. Unlike the function-local-static knobs above,
-    // this one is latched PER Connection in its ctor — the knob-ON tests flip the env
-    // around a single construction and restore it, so ordering here is baseline-only.
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "0", 1);
-    // Exercise the derived wide-control deadline and single-ACK default, never
-    // inherited rig A/B pins.
-    unsetenv("ULTRA_MODE_CHANGE_RETRY_MS");
-    unsetenv("ULTRA_MC_ACK_REPEATS");
-    // Candidate-geometry tests pin the production base ceiling and the default
-    // dense-rung two-clean-group escalation before their function-local statics
-    // are first read.
+    // Candidate-geometry tests pin the production base ceiling before its
+    // function-local static is first read.
     unsetenv("ULTRA_MAX_BURST_AIRTIME_MS");
-    unsetenv("ULTRA_BURST_ESC_STREAK");
-    unsetenv("ULTRA_BURST_ESCALATION");
 
     test_local_mode_change_ack_reconfigures_arq();
     test_local_mode_change_timeout_keeps_current_arq_mode();
@@ -7584,7 +6302,6 @@ int main() {
     test_disconnect_supports_synchronous_host_loopback();
     test_responder_handshake_timer_does_not_false_confirm();
     test_zero_progress_round_counter_g42_protective();
-    test_descriptor_switch_knob_off_is_byte_identical();
     test_descriptor_switch_commits_locally_at_clean_boundary();
     test_silent_escape_never_unilaterally_descriptor_switches();
     test_descriptor_adopt_reconfigures_receiver_without_ack();
@@ -7612,7 +6329,6 @@ int main() {
     test_submitted_status_reset_runs_after_physical_handoff();
     test_failure_batch_precedes_reentrant_replacement_submission();
     test_delivered_status_reset_runs_after_ack_unwind();
-    test_midwindow_geometry_change_disconnects_without_move_epoch();
     test_file_and_payload_queues_preserve_cross_class_fifo();
     test_file_start_respects_reversed_data_turn_without_prior_local_backlog();
     test_same_epoch_rebase_preserves_multiwindow_message_prefix();
@@ -7643,17 +6359,12 @@ int main() {
     test_connect_retry_hears_the_peer_through_the_decoder();
     test_unconfirmed_responder_asks_for_turn();
     test_ack_revealed_hole_refill_uses_resend_anchor();
-    test_proven_partial_sack_uses_descriptor_only_anchor_and_light_timing();
-    test_proven_partial_sack_uses_physical_round_progress_not_cumulative_arq_progress();
-    test_partial_sack_experiment_fails_closed_without_progress();
-    test_partial_sack_experiment_requires_progress_from_this_ack();
     test_fragment_tail_hole_repairs_immediately_and_uses_one_frame_rto();
     test_file_tail_identical_keepalive_sack_retries_hole();
     test_terminal_tail_failure_aborts_suspended_window_and_rebases_next_payload();
     test_turn_refill_terminal_failure_discards_open_burst();
     test_terminal_base_hole_with_sacked_suffix_reports_once_and_reentrant_send_rebases();
     test_delivered_status_callback_can_send_without_corrupting_tracking();
-    test_terminal_failure_disconnects_when_move_epoch_is_disabled();
     test_terminal_file_failure_disconnects_to_reset_peer_assembler();
     test_waiting_rebase_voice_has_per_outcome_event_identity();
     test_ofdm_connected_entry_does_not_emit_unsolicited_timing_anchor();
@@ -7661,15 +6372,11 @@ int main() {
     test_normal_ofdm_ack_arms_full_anchor_expectation();
     test_normal_message_turn_yield_periodically_rearms_full_anchor();
     test_tone_ack_callback_marks_only_group_boundary_as_physically_complete();
-    test_mcdpsk_ack_repair_resends_the_hole_at_the_next_burst();
     test_anchored_backstop_withholds_reconfirm_that_cannot_end_before_resend();
     test_software_alc_uses_current_partial_group_delivery_provenance();
-    test_partial_sack_provenance_marks_only_exact_group_geometry();
     test_physical_tail_acks_prior_orphan_payload_cumulatively();
     test_harq_provisional_context_carries_destination();
     test_latent_candidate_geometry_matches_receiver_configured_wire_profile();
-    test_8psk_long_ldpc_file_geometry_and_tail_safety();
-    test_qpsk_r34_long_ldpc_file_geometry_and_lifecycle();
     test_mod_only_move_keeps_the_file_ledger_with_the_arq();
 
     if (tests_failed != 0) {

@@ -28,11 +28,9 @@ inline constexpr uint64_t kBurstCadenceRtoGapSamples = 15ull * 48000ull;
 inline constexpr bool keepDescriptorWarmHandoff(bool phase_is_warm,
                                                 float confidence,
                                                 bool current_group_full_anchor,
-                                                bool descriptor_mode_switch_enabled,
                                                 bool descriptor_mode_hop) {
     return phase_is_warm && confidence > 0.0f &&
-           !current_group_full_anchor &&
-           !(descriptor_mode_switch_enabled && descriptor_mode_hop);
+           !current_group_full_anchor && !descriptor_mode_hop;
 }
 
 inline size_t estimateRobustOFDMControlSamples(size_t default_control_samples,

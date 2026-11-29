@@ -30,7 +30,7 @@
 // The receiver accepts both layouts in one turbo decode (the CRC seed tells them apart: seeded =
 // compact, plain = v2), rebuilds the v2 frame (with the session's hashes), so the protocol above
 // the modem sees exactly what it saw before. The sender uses the compact layout inside a session
-// (ModemEngine has the session's addresses) unless ULTRA_OFDM_COMPACT_FRAME=0.
+// (ModemEngine has the session's addresses) when the data frames are turbo.
 #include "frame_v2.hpp"
 #include "ultra/types.hpp"
 

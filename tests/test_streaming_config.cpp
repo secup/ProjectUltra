@@ -935,11 +935,6 @@ void test_8psk_cw4_z81_bi1_malformed_soft_fails_closed_with_callback() {
 }
 
 void test_z81_descriptor_mode_hop_preserves_live_geometry() {
-#ifdef _WIN32
-    _putenv_s("ULTRA_DESCRIPTOR_MODE_SWITCH", "1");
-#else
-    setenv("ULTRA_DESCRIPTOR_MODE_SWITCH", "1", /*overwrite=*/1);
-#endif
     constexpr Modulation kTargetMod = Modulation::QAM8;
     constexpr CodeRate kTargetRate = CodeRate::R2_3;
     constexpr int kCw = 4;

@@ -836,10 +836,6 @@ target_include_directories(test_dual_listen_engine PRIVATE
 target_link_libraries(test_dual_listen_engine PRIVATE ultra_core ota_channel_core)
 add_test(NAME DualListenEngine COMMAND test_dual_listen_engine)
 set_tests_properties(DualListenEngine PROPERTIES TIMEOUT 300)
-# The v2 (non-compact) MC-DPSK burst continuation: the compact setting is read once per process.
-add_test(NAME DualListenEngineV2GapCrash COMMAND test_dual_listen_engine --gap-crash-only)
-set_tests_properties(DualListenEngineV2GapCrash PROPERTIES TIMEOUT 120
-    ENVIRONMENT "ULTRA_MCDPSK_COMPACT_FRAME=0")
 
 # The GUI main thread reconfiguring a receiving engine while its decode thread runs (the race check
 # under ThreadSanitizer; a smoke test otherwise).
@@ -1084,7 +1080,7 @@ set_property(TEST MCDPSKSnrCalibration OFDMSnrCalibration EVMSnrCalibration Tone
 # time: under the sanitizer's slowdown the deadlines fire before the decode (CI 2026-11-21: "Frame
 # timeout after 9143 ms", then a missing frame) - the harness racing the clock, not a memory error.
 # Their decode paths run under ASan in the MC-DPSK and OFDM streaming tests.
-set_property(TEST DualListenEngine DualListenEngineV2GapCrash APPEND PROPERTY LABELS slow)
+set_property(TEST DualListenEngine APPEND PROPERTY LABELS slow)
 
 # Hang guards scale with sanitizer instrumentation. The explicit TIMEOUTs above were sized on
 # optimized or plain Debug runs; ASan/UBSan runs the DSP tests 20-45x slower than the optimized

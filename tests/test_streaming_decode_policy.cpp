@@ -153,25 +153,21 @@ void test_descriptor_current_anchor_controls_warm_handoff() {
     CHECK(keepDescriptorWarmHandoff(
               /*phase_is_warm=*/true, /*confidence=*/0.5f,
               /*current_group_full_anchor=*/false,
-              /*descriptor_mode_switch_enabled=*/true,
               /*descriptor_mode_hop=*/false),
           "steady same-mode descriptor should keep its warm light-LTS handoff");
     CHECK(!keepDescriptorWarmHandoff(
                /*phase_is_warm=*/true, /*confidence=*/0.5f,
                /*current_group_full_anchor=*/true,
-               /*descriptor_mode_switch_enabled=*/false,
                /*descriptor_mode_hop=*/false),
           "announced full current-group anchor must disable the light prediction");
     CHECK(!keepDescriptorWarmHandoff(
                /*phase_is_warm=*/true, /*confidence=*/0.5f,
                /*current_group_full_anchor=*/false,
-               /*descriptor_mode_switch_enabled=*/true,
                /*descriptor_mode_hop=*/true),
           "mode-hop descriptor must still demote warm handoff");
     CHECK(!keepDescriptorWarmHandoff(
                /*phase_is_warm=*/false, /*confidence=*/0.5f,
                /*current_group_full_anchor=*/false,
-               /*descriptor_mode_switch_enabled=*/false,
                /*descriptor_mode_hop=*/false),
           "cold descriptor state must require full acquisition");
 }

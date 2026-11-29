@@ -1128,7 +1128,7 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
     // ULTRA_ITERATIVE_CHEST (default OFF) — post-FEC data-aided channel estimation.
     // Latched per group (knob read in startBurstDataAidedChest()); armed only on the
     // non-interleaved burst-transport path, where each PHYSICAL frame IS one logical
-    // frame. With ULTRA_BURST_INTERLEAVE=1 a codeword spans every frame of the group,
+    // frame. With cross-frame interleave a codeword spans every frame of the group,
     // so no frame's X can be reconstructed until the WHOLE group decodes — the
     // feature is structurally unavailable and stays off.
     // The origin is the frame's absolute sample position: it both sets the ABSOLUTE

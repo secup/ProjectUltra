@@ -194,7 +194,7 @@ public:
         fixed_frame_codewords_ = v2::sanitizeFixedFrameCodewords(cw_count);
     }
     int getFixedFrameCodewords() const { return fixed_frame_codewords_; }
-    // Compact MC-DPSK DATA frames inside a session (ULTRA_MCDPSK_COMPACT_FRAME): one turbo codeword
+    // Compact MC-DPSK DATA frames inside a session: one turbo codeword
     // of fixed_frame_codewords_ x 648 air bits per DATA frame (protocol/mcdpsk_frame.hpp).
     void setMcDpskCompactFrames(bool on) { mc_dpsk_compact_frames_.store(on); }
     // Compact OFDM DATA frames (protocol/ofdm_data_frame.hpp, INV-OFDM-FRAME-001): only inside a

@@ -287,11 +287,10 @@ namespace Flags {
     constexpr uint8_t MORE_FRAG  = 0x10;  // More fragments follow
     constexpr uint8_t FINAL      = 0x20;  // Final frame of transfer
 
-    // MOVE-EPOCH (2026-07-03, BUG-ARQ-SEQ-COLLISION structural fix, knob
-    // ULTRA_ARQ_MOVE_EPOCH default-OFF = all these bits stay 0 = byte-identical):
+    // MOVE-EPOCH (BUG-ARQ-SEQ-COLLISION structural fix):
     //
     // EPOCH_REBASE (repurposes the never-implemented ENCRYPTED bit on DATA
-    // frames ONLY, and only while the knob is ON): stamped on a DATA frame
+    // frames ONLY): stamped on a DATA frame
     // created while its seq == the sender's TX window base — i.e. "no un-retired
     // seq exists below this one in my current epoch". After a rate-change TX
     // abort (which rewinds tx_next_seq_ and re-uses seqs for DIFFERENT content)
@@ -314,8 +313,7 @@ namespace Flags {
     constexpr uint8_t CONNECT_FORCED_PROFILE = 0x40;
 }
 
-// MOVE-EPOCH helpers (DATA-frame flags bits 6-7). Pure bit accessors — the
-// knob gating lives in SelectiveRepeatARQ.
+// MOVE-EPOCH helpers (DATA-frame flags bits 6-7). Pure bit accessors.
 inline constexpr uint8_t epochFromFlags(uint8_t flags) {
     return static_cast<uint8_t>((flags & Flags::EPOCH_MASK) >> Flags::EPOCH_SHIFT);
 }
@@ -1091,7 +1089,7 @@ inline uint8_t getDataCodewordIndex(const Bytes& data) {
 // The sender XORs the 20 frame bytes with this fixed sequence before LDPC encoding. LDPC decoding
 // does not depend on the whitening, so the receiver decodes as before and recognizes a whitened
 // frame by its whitened magic (unwhitenControlCodeword); a raw-magic codeword (MC-DPSK control
-// frames, data-frame CW0, a sender with ULTRA_CONTROL_WHITEN=0) is left untouched. The sequence is
+// frames, data-frame CW0, an older unwhitened sender) is left untouched. The sequence is
 // SplitMix64 from a fixed seed (integer-only, identical on every platform).
 inline constexpr std::array<uint8_t, 20> kControlFrameWhitening = {
     0x6D, 0x1C, 0x6C, 0x15, 0x56, 0x31, 0x80, 0x77, 0x84, 0xFA,
@@ -1108,9 +1106,7 @@ static_assert(kWhitenedMagic0 != DATA_CW_MARKER,
 static_assert(!(kWhitenedMagic0 == 0x50 && kWhitenedMagic1 == 0x4D),
               "whitened magic must not look like a PHY mask header");
 
-// Sender switch (ULTRA_CONTROL_WHITEN, default on; "0" sends the legacy unscrambled frames).
-// Receivers accept both forms, so the two stations need not agree.
-bool controlFrameWhiteningEnabled();
+// Receivers accept both the whitened and the legacy unscrambled forms.
 
 // The 20 frame bytes XORed with the sequence (bytes beyond 20 are left as they are).
 inline Bytes whitenControlFrame(Bytes frame) {
@@ -1188,7 +1184,7 @@ inline constexpr int kMinFixedFrameCodewords = 1;
 // 16QAM the same ~1272 ms frame airtime as the proven QPSK cw8 geometry (same
 // coherence exposure, HALF the LTS/header overhead per bit; 16QAM ceiling 3.3k ->
 // ~3.9k). This cap is the wire/clamp LIMIT — actual selection stays per-mod/per-rate
-// in recommendCWCount* (QAM16 baseline 16 behind ULTRA_QAM16_CW16), and the
+// in recommendCWCount* (QAM16 baseline 16), and the
 // coherence walk in recommendCWCountForChannel still shrinks frames whenever frame
 // airtime would exceed the measured coherence time (adaptivity rule). The cw16
 // hardware gate (fable 09 §3b QAM16 acquisition collapse) was cleared 2026-07-05:
@@ -1350,8 +1346,8 @@ size_t ofdmFixedFrameInfoBytes(CodeRate rate, int cw_count, int lifting_z);
 /**
  * OFDM DATA frame layout of a session (INV-OFDM-FRAME-001, 2026-11-12). With turbo data frames
  * the sender uses the compact layout (protocol/ofdm_data_frame.hpp: an 8-byte header with the
- * frame's physical position, the CRC seeded from the callsign hashes) unless
- * ULTRA_OFDM_COMPACT_FRAME=0. Receivers accept both layouts, so only the sender's setting matters.
+ * frame's physical position, the CRC seeded from the callsign hashes). Receivers accept both
+ * layouts.
  */
 inline constexpr size_t kOfdmCompactHeaderBytes = 8;
 bool ofdmCompactDataFrameEnabled();

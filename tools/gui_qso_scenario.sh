@@ -299,17 +299,15 @@ fi
 #   ULTRA_FORCE_DATA_MOD=8PSK ULTRA_FORCE_DATA_RATE=R3_4  (force a rung)
 # (warm-sync hand-off is now the PRODUCTION DEFAULT — the ULTRA_S16_WARM_HANDOFF flag was
 #  removed 2026-05-31; there is no longer a full-chirp-every-group OFF baseline to select.)
-# 2026-07-02: the fade-riding adaptive ladder is the PRODUCTION DEFAULT (ULTRA_RATE_ADAPT
-# default-ON for wideband OFDM), so the harness no longer pins the rate — a bare run is
-# the out-of-box adaptive run. Pin with ULTRA_LOCK_RATE=1 for fixed-rung baselines/probes.
-: "${ULTRA_ADAPTIVE_RATE:=1}"        ; export ULTRA_ADAPTIVE_RATE
+# The fade-riding adaptive ladder is the production default for wideband OFDM, so the
+# harness does not pin the rate — a bare run is the out-of-box adaptive run. Pin with
+# ULTRA_LOCK_RATE=1 for fixed-rung baselines/probes.
 : "${ULTRA_LOCK_RATE:=0}"            ; export ULTRA_LOCK_RATE
 # No longer pinned (now code defaults, reconciled 2026-05-30):
 #   ULTRA_BURST_TRANSPORT  -> default ON (the production OFDM file path)
 #   ULTRA_LDPC_Z           -> retired unsafe raw override (ignored by Connection)
-#   ULTRA_BURST_GROUP_FRAMES -> default 6 (mask-width-matched)
-# All three remain overridable via env (=0 / value); shown in the echo only when set.
-echo "config: SCENARIO=$SCENARIO_KIND ADAPTIVE_RATE=$ULTRA_ADAPTIVE_RATE LOCK_RATE=$ULTRA_LOCK_RATE${ULTRA_BURST_TRANSPORT:+ BURST_TRANSPORT=$ULTRA_BURST_TRANSPORT}${ULTRA_LDPC_Z:+ LDPC_Z=$ULTRA_LDPC_Z}${ULTRA_BURST_GROUP_FRAMES:+ GROUP_FRAMES=$ULTRA_BURST_GROUP_FRAMES}${ULTRA_FORCE_DATA_MOD:+ FORCE_MOD=$ULTRA_FORCE_DATA_MOD}${ULTRA_FORCE_DATA_RATE:+ FORCE_RATE=$ULTRA_FORCE_DATA_RATE}"
+# Shown in the echo only when set.
+echo "config: SCENARIO=$SCENARIO_KIND LOCK_RATE=$ULTRA_LOCK_RATE${ULTRA_BURST_TRANSPORT:+ BURST_TRANSPORT=$ULTRA_BURST_TRANSPORT}${ULTRA_LDPC_Z:+ LDPC_Z=$ULTRA_LDPC_Z}${ULTRA_FORCE_DATA_MOD:+ FORCE_MOD=$ULTRA_FORCE_DATA_MOD}${ULTRA_FORCE_DATA_RATE:+ FORCE_RATE=$ULTRA_FORCE_DATA_RATE}"
 
 if [[ -z "$OUT" ]]; then
   stamp="$(date +%Y%m%d_%H%M%S)"
@@ -518,7 +516,7 @@ collect_metrics() {
   # force/authority configuration error cannot be reported as a fixed-rung PASS.
   #
   # --expect-mod any|coherent (2026-06-12, Phase 1): the adaptive ladder is ALLOWED to
-  # vary/promote the modulation (e.g. QPSK -> 16QAM under ULTRA_ENABLE_QAM16_LADDER), so a
+  # vary/promote the modulation (e.g. QPSK -> 16QAM), so a
   # modulation change is EXPECTED, not a failure. Same disable so the watchdog doesn't
   # false-kill a legitimate promotion. PASS still requires CRC-clean delivery + Transfer
   # complete; only the modulation-pinning check is relaxed.

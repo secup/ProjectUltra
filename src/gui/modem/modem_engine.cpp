@@ -591,10 +591,8 @@ std::vector<float> ModemEngine::transmitBurst(
     // short Z=27 (n=648). A raw environment override is not accepted here:
     // serializer, timing, descriptor and PHY must move as one policy tuple.
     //
-    // CW and Z are independent descriptor fields. In particular, the
-    // ULTRA_8PSK_LONG_LDPC experiment substitutes cw4/Z81 for cw12/Z27:
-    // identical payload capacity and 7776 coded bits, but four longer LDPC
-    // blocks. Derive CW from the serialized DATA header instead of imposing a
+    // CW and Z are independent descriptor fields (a cw4/Z81 frame carries the same
+    // payload and 7776 coded bits as cw12/Z27, in four longer LDPC blocks). Derive CW from the serialized DATA header instead of imposing a
     // historical z81=>cw2 rule that would contradict both frame and descriptor.
     if (protocol::isOFDMMode(waveform_mode_)) {
         // Per-burst Z is decided by the connection-layer traffic-class policy

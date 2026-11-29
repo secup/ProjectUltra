@@ -58,12 +58,11 @@ struct ToneBurstAckPayload {
     // crest-factor signature -> down immediately). CRC-covered on the wire.
     uint8_t drive_advisory = 0;
 
-    // move_epoch: 2-bit ARQ move-epoch echo (2026-07-03, BUG-ARQ-SEQ-COLLISION
-    // structural fix, knob ULTRA_ARQ_MOVE_EPOCH default-OFF): the receiver's
+    // move_epoch: 2-bit ARQ move-epoch echo (BUG-ARQ-SEQ-COLLISION
+    // structural fix): the receiver's
     // last-adopted epoch for the data direction being acked. The sender IGNORES
     // an ACK whose epoch != its current TX epoch (stale era — formed against a
-    // pre-abort seq grid). Rides the former Hamming zero-pad bits 40..41, so a
-    // knob-OFF build (always 0) is byte-identical on air. NOT CRC-covered (see
+    // pre-abort seq grid). Rides the former Hamming zero-pad bits 40..41. NOT CRC-covered (see
     // tone_burst_constants.hpp kBitOffsetMoveEpoch rationale); Hamming-protected.
     uint8_t move_epoch = 0;
 
@@ -105,8 +104,7 @@ struct ToneBurstAckPayload {
 // WIRE-BREAKING vs pre-2026-07-02 builds: (a) the
 // advisory joined the CRC coverage; (b) the frame_mask widen 8->16 shifted
 // every field above it and grew the payload 32->40 bits (now carried in a
-// uint64_t). The 2026-07-03 move_epoch bits are byte-identical while
-// ULTRA_ARQ_MOVE_EPOCH is OFF (default) and lockstep-only when ON; the
+// uint64_t). The 2026-07-03 move_epoch bits occupy the former zero-pad; the
 // 2026-07-03 Phase-2 rung_cmd bits are byte-identical while ULTRA_RX_RATE_CMD
 // is OFF and DOUBLY lockstep when ON (live bits + widened CRC span). All
 // offsets/widths come from tone_burst_constants.hpp (kBitOffset*/

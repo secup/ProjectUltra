@@ -126,9 +126,8 @@ public:
     // base_seq + the (low 6 bits of the) RX bitmap — via the callback instead of a
     // SACK control frame. Installed only when the feature is enabled; otherwise the
     // legacy SACK-frame path is used unchanged. has_final mirrors the FINAL flag the
-    // SACK would have carried. move_epoch (2026-07-03, ULTRA_ARQ_MOVE_EPOCH) is the
-    // receiver's adopted 2-bit move-epoch to echo in the tone-burst payload bits
-    // 40-41; always 0 while the knob is OFF.
+    // SACK would have carried. move_epoch is the receiver's adopted 2-bit
+    // move-epoch to echo in the tone-burst payload bits 40-41.
     using ToneBurstSackCallback =
         std::function<void(uint16_t base_seq, uint32_t bitmap, bool has_final,
                            uint8_t move_epoch)>;
@@ -144,8 +143,7 @@ public:
     // Sender side: consume an incoming tone-burst ACK. Reconstructs the full 16-bit
     // ack base from the 6-bit group_seq (nearest to tx_base-1) and drives the standard
     // ack path (handleAckFrame), so selective-repeat behaves identically to a SACK.
-    // move_epoch is the payload's epoch echo (bits 40-41); ignored while
-    // ULTRA_ARQ_MOVE_EPOCH is OFF.
+    // move_epoch is the payload's epoch echo (bits 40-41).
     // Returns false only when the payload is outside the sent-window/epoch support and
     // therefore must not drive Connection-level rate, ALC, or refill side effects. A valid
     // same-epoch duplicate returns true: it may be a fresh physical keepalive after a lost
@@ -207,15 +205,10 @@ public:
     CodeRate getCodeRate() const { return code_rate_; }
 
     // DESC-SWITCH telemetry (docs/MODE_SWITCH_PIGGYBACK_DESIGN_2026_07_03.md §5.1):
-    // read-only view of the TX move-epoch for the sender's commit log. Always 0 while
-    // ULTRA_ARQ_MOVE_EPOCH is OFF; a CLEAN-boundary commit never bumps it (an empty
-    // window has nothing to abort — see setCodeRate's bump condition).
+    // read-only view of the TX move-epoch for the sender's commit log. A CLEAN-boundary
+    // commit never bumps it (an empty window has nothing to abort — see setCodeRate's
+    // bump condition).
     uint8_t txMoveEpoch() const { return tx_epoch_; }
-    // RX-RATE-CMD Phase 2 gate (design §5.2/§7): a receiver-commanded MID-WINDOW
-    // descriptor commit regrids live seqs — only era-safe when the move-epoch
-    // machinery is active. Exposes the ctor-latched ULTRA_ARQ_MOVE_EPOCH state so
-    // Connection can fall back to the legacy MODE_CHANGE exchange when it is OFF.
-    bool moveEpochEnabled() const { return move_epoch_enabled_; }
     // WAITING-REBASE voice (BUG-UNANCHORED-SILENCE-ESCAPE, design §5.3): receiver
     // side — true while the unanchored interregnum holds (epoch adopted, era base
     // not yet seen, total ack silence). Connection reads it per burst-group event
@@ -272,15 +265,6 @@ public:
     uint32_t txAbortGeneration() const { return tx_abort_generation_; }
     uint16_t getRxBaseSeq() const { return rx_base_seq_; }
 
-    // Keepalive ACK (BUG-ANCHOR-WAIT-NO-ACK-STALL, 2026-07-14): when we are
-    // actively receiving a file (more frames expected) but our ACK side has
-    // gone silent for threshold_ms — bursts arriving yet rejected at sync
-    // (marginal corr) or failing before decode, so no SACK was emitted — we
-    // re-emit the current cumulative ACK. The sender treats ANY tone-burst ACK
-    // as a turn boundary and resends the holes immediately, converting a full
-    // 44 s RTO stall into a fast turnaround. Routes through the normal
-    // listen-before-ACK channel gating. Returns true if a keepalive was sent.
-    bool keepaliveAckIfStalled(uint32_t threshold_ms);
     uint16_t getTxBaseSeq() const { return tx_base_seq_; }
     // Seqs sent and not yet cumulatively acknowledged (tx_next - tx_base).
     size_t txOutstanding() const {
@@ -315,30 +299,6 @@ public:
         ack_timeout_table_n_ = std::min(count, sizeof(ack_timeout_table_) / sizeof(uint32_t));
         for (size_t i = 0; i < ack_timeout_table_n_; ++i) ack_timeout_table_[i] = table[i];
     }
-
-    // Measured burst timeout (ULTRA_MCDPSK_MEASURED_RTO; the Connection supplies the burst's
-    // airtime model: a burst of n frames lasts burst_overhead_ms + n x frame_airtime_ms). Each
-    // first-transmission burst whose ACK comes back yields one sample of the post-burst ACK
-    // latency - the ACK's arrival minus the modelled end of the burst (the peer's decode, T/R,
-    // ACK airtime, detection), RFC 6298 smoothed, Karn-safe - and a burst's timeout becomes its
-    // airtime + latency + max(4 x variation, guard_ms) + extra_ms, doubled after each consecutive
-    // timeout round that heard no ACK (RFC 6298 back-off, which keeps the outage horizon of
-    // max_retries rounds), and never above the in-flight table (setAckTimeoutTable), which
-    // governs alone until the first sample. Works only with that table.
-    void setMeasuredBurstTimeouts(uint32_t burst_overhead_ms, uint32_t frame_airtime_ms,
-                                  uint32_t guard_ms, uint32_t extra_ms) {
-        measured_burst_rto_ = frame_airtime_ms > 0;
-        burst_overhead_ms_ = burst_overhead_ms;
-        frame_airtime_ms_ = frame_airtime_ms;
-        latency_guard_ms_ = guard_ms;
-        latency_extra_ms_ = extra_ms;
-    }
-    void clearMeasuredBurstTimeouts() { measured_burst_rto_ = false; }
-    bool measuredBurstTimeoutsEnabled() const { return measured_burst_rto_; }
-    bool haveMeasuredPostBurstLatency() const { return have_post_burst_latency_; }
-    float postBurstLatencySrttMs() const { return post_burst_latency_srtt_ms_; }
-    float postBurstLatencyRttvarMs() const { return post_burst_latency_rttvar_ms_; }
-    uint32_t silentTimeoutRounds() const { return silent_timeout_rounds_; }
 
     // A CHANGED timeout means a new timing regime (waveform crossing, MC-DPSK rung, OFDM rate):
     // the RTT estimator's samples describe the old one, so it restarts (RFC 6298: a new path
@@ -565,7 +525,6 @@ private:
     // RX state
     std::array<RXSlot, MAX_WINDOW> rx_window_;
     uint16_t rx_base_seq_ = 0;      // Next expected sequence
-    uint32_t keepalive_silent_ms_ = 0;  // ms since last SACK emit (stall detect)
     bool last_rx_more_data_ = false;
     uint8_t last_rx_flags_ = 0;
     v2::FrameType last_rx_frame_type_ = v2::FrameType::DATA;
@@ -582,18 +541,9 @@ private:
     bool sack_delay_slides_on_data_ = false;
     bool ack_batch_through_more_frag_ = false;
     bool immediate_out_of_order_sack_enabled_ = true;
-    // BUG-ARQ-SEQ-COLLISION interim salvage (env ULTRA_BELOW_WINDOW_FILE_SALVAGE, read
-    // once in the ctor, default OFF = byte-identical): when ON, a BELOW-window DATA frame
-    // whose payload is FILE_START/FILE_DATA is handed up the normal delivery callback
-    // before the (unchanged) out-of-window SACK, instead of being dropped. The file layer
-    // is offset-keyed and idempotent by construction (dedup + straddle-merge), so double
-    // delivery is safe there; message payloads are seq-deduped ONLY and are never salvaged.
-    bool below_window_file_salvage_ = false;
 
     // ==================== MOVE-EPOCH (BUG-ARQ-SEQ-COLLISION structural fix) =========
-    // Env ULTRA_ARQ_MOVE_EPOCH (read once in the ctor, default OFF = byte-identical;
-    // SEMANTICS/WIRE-BREAKING when ON — both stations must run it in LOCKSTEP, no
-    // capability negotiation in this increment). Root cure for the W16 seq collision:
+    // Root cure for the W16 seq collision:
     // a rate-change TX abort rewinds tx_next_seq_ to the sender's (possibly STALE,
     // under one-way ACK loss) tx_base_seq_ and re-chunks DIFFERENT file bytes under
     // seqs the receiver already retired. Two independent per-direction 2-bit (mod-4)
@@ -656,7 +606,6 @@ private:
     // dropped or frame-CRC-rejected, never merged. GROUP_ACK/GROUP_NACK (legacy
     // burst control) and NACK-type frames carry no epoch: they trigger retransmits,
     // never retirement (a stale NACK causes at worst a duplicate resend).
-    bool move_epoch_enabled_ = false;
     uint8_t tx_epoch_ = 0;             // stamps outgoing DATA; gates incoming ACKs
     uint8_t rx_epoch_ = 0;             // adopted from incoming DATA; echoed in ACKs
     bool rx_epoch_wait_rebase_ = false; // unanchored interregnum (see block comment)
@@ -698,25 +647,6 @@ private:
     uint32_t adaptive_ack_timeout_ms_ = 0;
     uint32_t ack_timeout_table_[selective_repeat_arq_policy::kMaxWindow + 1] = {};
     size_t ack_timeout_table_n_ = 0;
-    // Measured burst timeout (setMeasuredBurstTimeouts). The egress group is the DATA frames
-    // that left in one ARQ tick (a physical burst: the Connection hands a burst over at once),
-    // with the airtime they were sent at; a latency sample needs the acknowledged frame to be in
-    // the last group, so a constellation change between send and ACK cannot skew it.
-    void noteEgress();
-    bool measured_burst_rto_ = false;
-    uint32_t burst_overhead_ms_ = 0;
-    uint32_t frame_airtime_ms_ = 0;
-    uint32_t latency_guard_ms_ = 0;
-    uint32_t latency_extra_ms_ = 0;
-    uint64_t egress_group_tx_ms_ = UINT64_MAX;
-    uint32_t egress_group_airtime_ms_ = 0;
-    uint64_t last_latency_sample_tx_ms_ = UINT64_MAX;
-    bool have_post_burst_latency_ = false;
-    float post_burst_latency_srtt_ms_ = 0.0f;
-    float post_burst_latency_rttvar_ms_ = 0.0f;
-    // Consecutive timeout rounds without an ACK in between (one per tick that resends on timeout).
-    uint32_t silent_timeout_rounds_ = 0;
-    uint64_t last_timeout_round_ms_ = UINT64_MAX;
 
     // Statistics
     ARQStats stats_;
@@ -751,7 +681,7 @@ private:
     bool isInTXWindow(uint16_t seq) const;
     bool isInRXWindow(uint16_t seq) const;
 
-    // MOVE-EPOCH helpers (no-ops / identity while ULTRA_ARQ_MOVE_EPOCH is OFF).
+    // MOVE-EPOCH helpers.
     // Stamp epoch bits (+ EPOCH_REBASE when seq == tx_base_seq_) into DATA flags.
     uint8_t stampMoveEpochFlags(uint8_t flags, uint16_t seq) const;
     // Discard all rx-window slots + pending SACK/ack-repeat state on era adoption

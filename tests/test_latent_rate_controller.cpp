@@ -62,8 +62,8 @@ LatentRateController::RungGeometryTable productionGeometry(int frames) {
 
 LatentRateController::RungGeometryTable mpg20SelectorGeometry(uint8_t incumbent) {
     // Exact selector policy for the completed 8PSK MPG@20 run: its runner set the
-    // base PA ceiling to 11.5 s and enabled only ULTRA_8PSK_LONG_LDPC. QPSK R3/4
-    // therefore remains cw8/Z27. Alternatives include the descriptor-switch full
+    // base PA ceiling to 11.5 s (and ran an 8PSK long-LDPC experiment since removed;
+    // QPSK R3/4 remained cw8/Z27). Alternatives include the descriptor-switch full
     // group-start anchor; the incumbent does not.
     constexpr uint32_t kCampaignBaseCeilingMs = 11500;
     LatentRateController::RungGeometryTable table{};
@@ -520,9 +520,6 @@ void test_operator_constraints_cover_latent_early_return() {
 int main() {
     std::cout << "=== Latent Rate Controller Tests ===\n";
     unsetenv("ULTRA_MAX_BURST_AIRTIME_MS");
-    unsetenv("ULTRA_BURST_ESC_STREAK");
-    unsetenv("ULTRA_BURST_ESCALATION");
-    unsetenv("ULTRA_COHERENT_WINDOW");
     test_evidence_survives_rung_change();
     test_common_mode_calibration_error_cancels();
     test_exact_production_geometry_and_no_eta_double_count();

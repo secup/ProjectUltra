@@ -229,12 +229,6 @@ public:
     void setReceivedCallback(ReceivedCallback cb) { on_received_ = cb; }
     void setSentCallback(SentCallback cb) { on_sent_ = cb; }
 
-    // F163 FIX-4: mark [offset, offset+len) as PEER-CONFIRMED delivered (a SACKed
-    // frame a rate-change abort discarded). getNextChunkPayload skips these
-    // ranges instead of re-sending bytes the receiver already holds; the
-    // receiver's offset-idempotent reassembly makes over-sending harmless but
-    // wasteful. Ranges live for the current TX file only.
-    void noteRangeDelivered(uint32_t offset, uint32_t len);
 
     // F218 COMPLETION GATE: chunk-count completion has produced THREE false
     // "Transfer complete" wedges (F168 receiver stranded at 50 %, F181 phantom
@@ -258,10 +252,7 @@ private:
     size_t max_chunk_payload_ = DEFAULT_CHUNK_SIZE + FILE_DATA_OVERHEAD;
     std::function<bool()> completion_gate_;  // F218: ARQ-idle required
 
-    void skipDeliveredRanges();  // F163 FIX-4
-
     // TX state
-    std::vector<std::pair<uint32_t, uint32_t>> tx_delivered_ranges_;  // F163 FIX-4 (offset,len)
     std::string tx_filepath_;
     std::string tx_filename_;  // Just the filename, no path
     Bytes tx_data_;            // File data (possibly compressed)

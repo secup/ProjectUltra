@@ -1933,14 +1933,6 @@ const std::vector<KnownCodewordBit>& burstDescriptorKnownBits() {
     return bits;
 }
 
-bool controlFrameWhiteningEnabled() {
-    static const bool on = [] {
-        const char* e = std::getenv("ULTRA_CONTROL_WHITEN");
-        return !(e != nullptr && e[0] == '0' && e[1] == '\0');
-    }();
-    return on;
-}
-
 CodewordStatus decodeCodewordsWithLDPC(const std::vector<std::vector<float>>& soft_bits) {
     CodewordStatus status;
     status.decoded.resize(soft_bits.size(), false);
@@ -2143,11 +2135,8 @@ size_t ofdmFixedFrameInfoBytes(CodeRate rate, int cw_count, int lifting_z) {
 }
 
 bool ofdmCompactDataFrameEnabled() {
-    static const bool on = [] {
-        if (ofdmDataFrameFec() != DataFrameFec::TURBO) return false;  // one codeword per frame
-        const char* e = std::getenv("ULTRA_OFDM_COMPACT_FRAME");
-        return !(e != nullptr && e[0] == '0' && e[1] == '\0');  // default ON
-    }();
+    // One turbo codeword per frame; the LDPC data frames keep the v2 layout.
+    static const bool on = ofdmDataFrameFec() == DataFrameFec::TURBO;
     return on;
 }
 

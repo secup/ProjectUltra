@@ -142,11 +142,10 @@ public:
                               bool interleaved = true, uint8_t group_size = 0,
                               bool geometry_proven = false);
 
-    // DESC-SWITCH Phase 1 (ULTRA_DESCRIPTOR_MODE_SWITCH): the receiver's decoder
+    // DESC-SWITCH Phase 1: the receiver's decoder
     // consumed a BURST_HEADER descriptor announcing a different mod/rate — the
     // protocol layer follows it (RX-side applyDataMode; no MODE_CHANGE ACK
-    // machinery). Delegates to Connection::onDescriptorModeChange; no-op while
-    // the knob is OFF.
+    // machinery). Delegates to Connection::onDescriptorModeChange.
     void onAnchoredBurstNoGroup(bool payload_seen);
     // State-only notification: the decoder abandoned a marker-armed candidate
     // without wire-proven group geometry. No ACK or selector sample is emitted.
@@ -258,7 +257,6 @@ public:
     // A burst descriptor named the peer's window anchor (Connection::noteBurstWindowAnchor).
     void noteBurstWindowAnchor(uint8_t epoch, uint16_t base_low);
     void noteRxMcDpskFrameLost(int modulation);
-    void noteRxMcDpskTurnLoss(bool turn_over);
     void noteRxWaveform(WaveformMode mode);
     void noteRxFrameMcDpsk(bool mcdpsk, Modulation mcdpsk_mod = Modulation::AUTO);
     void noteRxMcDpskMargin(bool upper_rung_margin);

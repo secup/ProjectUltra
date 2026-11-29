@@ -889,37 +889,37 @@ void test_connect_selection_saturation_bound() {
     // selection clears the Moderate OFDM entry floor. (Index 0.85 = mid-Moderate;
     // the earlier 0.70 sat just under the new Good/Moderate boundary 0.76 and now
     // classes Good — a real MPM channel reads ~0.85, so this is also more faithful.)
-    CHECK(connectSelectionSnrDb(7.7f, 0.85f, true) >= mod_floor,
+    CHECK(connectSelectionSnrDb(7.7f, 0.85f, true, /*affine_basis_enabled=*/false) >= mod_floor,
           "data-aided saturated reading on Moderate must clear the OFDM floor");
 
     // MPM@8 measured case: training fade-crest reads up to 7.8 -> bound must
     // NOT fire; basis alone (7.8+5=12.8) stays below the floor -> MC-DPSK.
-    CHECK(connectSelectionSnrDb(7.8f, 0.85f, false) < mod_floor,
+    CHECK(connectSelectionSnrDb(7.8f, 0.85f, false, /*affine_basis_enabled=*/false) < mod_floor,
           "training crest reading on Moderate must NOT clear the OFDM floor");
 
     // Below the saturation zone the reading is trustworthy: no bound even for
     // data-aided (true weak channel pulls the reading below the zone).
-    CHECK(connectSelectionSnrDb(5.3f, 0.85f, true) < mod_floor,
+    CHECK(connectSelectionSnrDb(5.3f, 0.85f, true, /*affine_basis_enabled=*/false) < mod_floor,
           "below-zone data-aided reading keeps the MC-DPSK fallback");
 
     // Good-class fading (< kFadingGoodMax): bound never applies; basis only.
     CHECK(std::fabs(connectSelectionSnrDb(7.7f, 0.40f, true, false, kNonBindingPhysicalDb, 1) -
-                    (7.7f + connectSnrFadeBasisDb())) < 0.01f,
+                    (7.7f + kConnectSnrFadeBasisDb)) < 0.01f,
           "Good-class fading gets basis only, no saturation bound");
 
     // The good@20 s43 recalibration case is pure basis (10.6 -> 15.6).
     CHECK(std::fabs(connectSelectionSnrDb(10.6f, 0.40f, true, false, kNonBindingPhysicalDb, 1) -
-                    (10.6f + connectSnrFadeBasisDb())) < 0.01f,
+                    (10.6f + kConnectSnrFadeBasisDb)) < 0.01f,
           "fading basis path unchanged for Good-class readings");
 
     // AWGN passthrough regardless of the estimator flag.
-    CHECK(std::fabs(connectSelectionSnrDb(12.0f, 0.05f, true) - 12.0f) < 0.01f,
+    CHECK(std::fabs(connectSelectionSnrDb(12.0f, 0.05f, true, /*affine_basis_enabled=*/false) - 12.0f) < 0.01f,
           "AWGN selection is the raw reading (data-aided)");
-    CHECK(std::fabs(connectSelectionSnrDb(12.0f, 0.05f, false) - 12.0f) < 0.01f,
+    CHECK(std::fabs(connectSelectionSnrDb(12.0f, 0.05f, false, /*affine_basis_enabled=*/false) - 12.0f) < 0.01f,
           "AWGN selection is the raw reading (training)");
 }
 
-// Calibrated affine entry-SNR basis (2026-07-03, ULTRA_CONNECT_AFFINE_BASIS,
+// Calibrated affine entry-SNR basis (2026-07-03,
 // docs/CONNECT_ENTRY_CALIBRATION_2026_07_03.md §7). Golden-constant derivation:
 // 48 rig entries, EVERY one at known dial 20 (MPG@20 Watterson Good), data-aided
 // readings 6.2-19.4 (mean 12.38, sample sigma 3.14). Least squares of dial on
@@ -977,7 +977,7 @@ void test_connect_affine_basis() {
           "reading 9.5 data-aided Good -> sel 19.55");
     CHECK(selectOFDMCodeRate(sel_95, 0.50f) == CodeRate::R2_3,
           "dial-20-equivalent selection enters QPSK R2/3 on Good (was R1/2)");
-    CHECK(selectOFDMCodeRate(9.5f + connectSnrFadeBasisDb(), 0.50f) ==
+    CHECK(selectOFDMCodeRate(9.5f + kConnectSnrFadeBasisDb, 0.50f) ==
               CodeRate::R1_2,
           "flat-basis counterfactual: the same reading entered QPSK R1/2");
     CHECK(selectLadderRung(sel_95, 0.50f).waveform == WaveformMode::OFDM_CHIRP,
@@ -989,14 +989,14 @@ void test_connect_affine_basis() {
 
     // ── Knob-off identity: byte-identical flat path ──
     CHECK(std::fabs(connectSelectionSnrDb(9.5f, 0.50f, true, false, kNonBindingPhysicalDb, 1) -
-                    (9.5f + connectSnrFadeBasisDb())) < 1e-4f,
+                    (9.5f + kConnectSnrFadeBasisDb)) < 1e-4f,
           "knob off: selection is exactly the flat basis");
     CHECK(std::fabs(dialEquivalentSnrDb(9.5f, 0.50f, false) -
-                    (9.5f + connectSnrFadeBasisDb())) < 1e-4f,
+                    (9.5f + kConnectSnrFadeBasisDb)) < 1e-4f,
           "knob off: dial-equivalent display is exactly the flat basis");
     CHECK(std::fabs(connectSelectionSnrDb(9.5f, 0.50f, true) -
-                    connectSelectionSnrDb(9.5f, 0.50f, true, false)) < 1e-6f,
-          "3-arg production wrapper == 4-arg with the pinned-OFF env knob");
+                    connectSelectionSnrDb(9.5f, 0.50f, true, true)) < 1e-6f,
+          "3-arg production wrapper == 4-arg with the affine basis");
 
     // ── AWGN passthrough regardless of the knob ──
     CHECK(std::fabs(dialEquivalentSnrDb(12.0f, 0.05f, true) - 12.0f) < 1e-6f,
@@ -1010,7 +1010,7 @@ void test_connect_affine_basis() {
     // +11 on that crest would push a true-8dB channel deep into OFDM. Training
     // readings keep the flat basis even with the knob ON (MPM@8 safety case).
     CHECK(std::fabs(connectSelectionSnrDb(7.8f, 0.70f, false, true, kNonBindingPhysicalDb, 1) -
-                    (7.8f + connectSnrFadeBasisDb())) < 1e-4f,
+                    (7.8f + kConnectSnrFadeBasisDb)) < 1e-4f,
           "training-routed reading keeps the flat basis under the affine knob");
     CHECK(connectSelectionSnrDb(7.8f, 0.70f, false, true, kNonBindingPhysicalDb, 1) <
               kOFDMEntryFloorModerateDb,
@@ -1284,7 +1284,6 @@ void test_mcdpsk_inflight_timeout_table() {
         CHECK(t > prev, "the timeout grows with the frames outstanding");
         prev = t;
     }
-    CHECK(mcDpskInflightRtoEnabled(), "MC-DPSK in-flight timeout is on by default");
 }
 
 // BUG-CONNECT-BOOST-NO-EVIDENCE (2026-11-11): the fading basis is a bet calibrated on strong links.
@@ -1327,29 +1326,6 @@ void test_connect_selection_needs_physical_evidence() {
           "AWGN: the reading, with or without a physical measurement");
 }
 
-void test_coherent_window_override_disabled_keeps_default() {
-    // ULTRA_COHERENT_WINDOW is pinned to "0" in main() BEFORE any policy call — the
-    // knob is latched once (static). Baseline contract: with the override disabled,
-    // window selection is byte-identical to the pre-knob behavior — coherent rungs
-    // (QPSK/8PSK/16QAM, all rates) keep the default wide window (8).
-    CHECK(coherentOFDMWindowOverride() == 0,
-          "ULTRA_COHERENT_WINDOW=0 must read as disabled");
-    CHECK(ofdmWindowSizeForChannel(Modulation::QAM16, CodeRate::R2_3, 0.30f, 20.0f)
-              == kWideOFDMWindowFrames,
-          "QAM16 R2/3 keeps the default window 8 with the coherent override disabled");
-    CHECK(ofdmWindowSize(Modulation::QAM16, CodeRate::R2_3) == kWideOFDMWindowFrames,
-          "QAM16 R2/3 (legacy helper) keeps window 8 with the coherent override disabled");
-    CHECK(ofdmWindowSizeForChannel(Modulation::QPSK, CodeRate::R3_4, 0.30f, 20.0f)
-              == kWideOFDMWindowFrames,
-          "QPSK R3/4 keeps the default window 8 with the coherent override disabled");
-    CHECK(ofdmWindowSizeForChannel(Modulation::QAM8, CodeRate::R2_3, 0.30f, 20.0f)
-              == kWideOFDMWindowFrames,
-          "8PSK R2/3 keeps the default window 8 with the coherent override disabled");
-    // The differential high-throughput predicate is independent of the knob.
-    CHECK(ofdmWindowSize(Modulation::DQPSK, CodeRate::R1_2) == kHighThroughputOFDMWindowFrames,
-          "DQPSK R1/2 high-throughput window is unaffected by the coherent override knob");
-}
-
 void test_qam16_r34_not_connect_selectable() {
     // Connect-time gate (knob-independent, structural): {QAM16, R3/4} is kRungDisabledDb
     // in BOTH ladder tables, so the crest rung is reachable ONLY via the adaptive walk —
@@ -1359,14 +1335,6 @@ void test_qam16_r34_not_connect_selectable() {
             for (int cls = 0; cls < 3; ++cls) {
                 CHECK(rung.min_snr_db[cls] >= kRungDisabledDb,
                       "kCoherentLadder {QAM16, R3/4} must stay disabled for connect-time selection");
-            }
-        }
-    }
-    for (const auto& rung : kCoherentLadderQAM16Exp) {
-        if (rung.mod == Modulation::QAM16 && rung.rate == CodeRate::R3_4) {
-            for (int cls = 0; cls < 3; ++cls) {
-                CHECK(rung.min_snr_db[cls] >= kRungDisabledDb,
-                      "kCoherentLadderQAM16Exp {QAM16, R3/4} must stay disabled for connect-time selection");
             }
         }
     }
@@ -1417,9 +1385,7 @@ void test_retx_trough_defer() {
 }
 
 // ═══ #58 increment 3 — ConnectSnrPool (BUG-CONNECT-SNR-VARIANCE) ═══
-// Pure pool math (param-driven; the ULTRA_CONNECT_SNR_POOL / _PICK_DEFER /
-// ULTRA_WIRE_SNR_FRESH knobs gate only the Connection wiring and are pinned OFF
-// in main() for latch determinism).
+// Pure pool math (param-driven).
 
 void test_connect_snr_pool_population_and_identity() {
     ConnectSnrPool pool;
@@ -1493,7 +1459,7 @@ void test_connect_snr_pool_trough_suppression() {
     // Moderate — that mis-class was BUG-MPG20-OVER-DEMOTE-R14; 0.73 now correctly
     // classes Good, so this test uses an unambiguously-Moderate index (0.85) to keep
     // exercising the Moderate-class saturation-rescue path the mechanism owns.)
-    const float sel_single = connectSelectionSnrDb(3.9f, 0.85f, true);
+    const float sel_single = connectSelectionSnrDb(3.9f, 0.85f, true, /*affine_basis_enabled=*/false);
     CHECK(sel_single < kOFDMEntryFloorModerateDb,
           "single trough reading (3.9, below the saturation zone) stays sub-OFDM");
     CHECK(selectLadderRung(sel_single, 0.85f).waveform == WaveformMode::MC_DPSK,
@@ -1510,7 +1476,7 @@ void test_connect_snr_pool_trough_suppression() {
     const float mean = pool.clusteredDbMeanDb(tc_ms, true, UINT64_MAX);
     CHECK(std::fabs(mean - 8.35f) < 1e-3f,
           "dB-mean of decorrelated trough+healthy readings = 8.35");
-    const float sel_pool = connectSelectionSnrDb(mean, 0.85f, true);
+    const float sel_pool = connectSelectionSnrDb(mean, 0.85f, true, /*affine_basis_enabled=*/false);
     CHECK(sel_pool >= kOFDMEntryFloorModerateDb,
           "pool mean + basis + saturation rescue clears the Moderate entry floor");
     CHECK(selectLadderRung(sel_pool, 0.85f).waveform == WaveformMode::OFDM_CHIRP,
@@ -1519,7 +1485,7 @@ void test_connect_snr_pool_trough_suppression() {
     // Composition guard: the aggregate is basis-free (a raw-population statistic);
     // the +5 basis and the Moderate saturation bound compose exactly ONCE downstream:
     // sel = max(mean + basis, kOFDMEntryFloorModerateDb + 0.5).
-    const float expected_sel = std::max(mean + connectSnrFadeBasisDb(),
+    const float expected_sel = std::max(mean + kConnectSnrFadeBasisDb,
                                         kOFDMEntryFloorModerateDb + 0.5f);
     CHECK(std::fabs(sel_pool - expected_sel) < 1e-4f,
           "basis + saturation bound apply exactly once, downstream of the aggregation");
@@ -1615,44 +1581,7 @@ void test_connect_fading_pool_aggregate() {
           "pooled fading stays in the Good class");
 }
 
-void test_connect_pick_defer_semantics() {
-    // Defer exactly once, only for N_eff==1, only on fading, only for a sub-OFDM pick.
-    CHECK(shouldDeferConnectPick(1, 0.50f, WaveformMode::MC_DPSK, false),
-          "N_eff=1 + fading + sub-OFDM pick defers");
-    CHECK(!shouldDeferConnectPick(1, 0.50f, WaveformMode::MC_DPSK, true),
-          "defer fires ONCE per handshake (already_deferred blocks)");
-    CHECK(!shouldDeferConnectPick(2, 0.50f, WaveformMode::MC_DPSK, false),
-          "N_eff=2: the aggregate already rests on decorrelated samples — pick");
-    CHECK(!shouldDeferConnectPick(0, 0.50f, WaveformMode::MC_DPSK, false),
-          "N_eff=0: scalar-fallback path (no qualifying reading) — nothing to defer for");
-    CHECK(!shouldDeferConnectPick(1, kFadingAwgnMax - 0.01f, WaveformMode::MC_DPSK, false),
-          "AWGN class never defers (one sample IS the stationary mean)");
-    CHECK(!shouldDeferConnectPick(1, 0.50f, WaveformMode::OFDM_CHIRP, false),
-          "an OFDM pick never defers (only the 15-40x sub-OFDM zone buys a sample)");
-}
-
 }  // namespace
-
-// ULTRA_OFDM_ANCHOR_OFFSET_DB: the marking offset must be overridable for the rig
-// over-commit measurement, must DEFAULT to the calibrated constant (byte-identical),
-// and must REJECT nonsense so a typo cannot silently un-calibrate the rate ladder.
-void test_anchor_offset_override() {
-    unsetenv("ULTRA_OFDM_ANCHOR_OFFSET_DB");
-    CHECK(ofdmAnchorScaleOffsetDb() == kOfdmLegacyAnchorScaleOffsetDb,
-          "unset must return the calibrated constant (byte-identical default)");
-    setenv("ULTRA_OFDM_ANCHOR_OFFSET_DB", "3.1", 1);
-    CHECK(std::fabs(ofdmAnchorScaleOffsetDb() - 3.1f) < 1e-4f,
-          "a valid override must be honoured");
-    setenv("ULTRA_OFDM_ANCHOR_OFFSET_DB", "0", 1);
-    CHECK(ofdmAnchorScaleOffsetDb() == 0.0f, "zero is a legitimate override (honest scale)");
-    setenv("ULTRA_OFDM_ANCHOR_OFFSET_DB", "999", 1);
-    CHECK(ofdmAnchorScaleOffsetDb() == kOfdmLegacyAnchorScaleOffsetDb,
-          "out-of-range must fall back to the constant, never un-calibrate the ladder");
-    setenv("ULTRA_OFDM_ANCHOR_OFFSET_DB", "garbage", 1);
-    CHECK(ofdmAnchorScaleOffsetDb() == kOfdmLegacyAnchorScaleOffsetDb,
-          "unparseable must fall back to the constant");
-    unsetenv("ULTRA_OFDM_ANCHOR_OFFSET_DB");
-}
 
 // BUG-STALE-SNR-SENTINEL-DRIVES-DECISIONS. kConnectSnrStaleSentinelDb (-10.0) means
 // "no measurement" on the wire, where it is correct (encodes to byte 0 -> peer renders
@@ -1687,8 +1616,7 @@ void test_stale_snr_sentinel_is_screened_from_decisions() {
           "at the encodable floor the screen must err toward 'no measurement'");
 
     // THE SEAM. Connection::decisionSnrDb() is a one-line delegation to this, so testing
-    // the selector here covers the wiring without depending on ULTRA_WIRE_SNR_FRESH —
-    // which the test binaries pin process-wide via a function-local static latch.
+    // the selector here covers the wiring.
     CHECK(std::fabs(decisionSnrFromWire(kConnectSnrStaleSentinelDb, 14.5f) - 14.5f) < 1e-4f,
           "a stale wire value must fall back to the last real measurement");
     CHECK(std::fabs(decisionSnrFromWire(std::numeric_limits<float>::quiet_NaN(), 9.0f) - 9.0f)
@@ -1704,36 +1632,8 @@ void test_stale_snr_sentinel_is_screened_from_decisions() {
           "with no real measurement the selector must not fabricate one");
 }
 
-// ULTRA_LINEAR_SNR_RING: the domain fix and its compensating offset reduction are ONE knob.
-// Splitting them is the documented footgun -- fixing the ring domain alone RAISES the ladder
-// input ~1.7 dB on a path already measured to over-commit ~2 rungs.
-void test_linear_ring_couples_offset_compensation() {
-    unsetenv("ULTRA_LINEAR_SNR_RING");
-    unsetenv("ULTRA_OFDM_ANCHOR_OFFSET_DB");
-    CHECK(!linearSnrRingEnabled(), "linear ring must default OFF (byte-identical)");
-    CHECK(ofdmAnchorScaleOffsetDb() == kOfdmLegacyAnchorScaleOffsetDb,
-          "knob off: offset must be the untouched legacy constant");
 
-    setenv("ULTRA_LINEAR_SNR_RING", "1", 1);
-    CHECK(linearSnrRingEnabled(), "knob on must enable the linear ring");
-    // THE COUPLING: enabling the ring must ALSO pull the offset down by the measured
-    // Jensen compensation, with no second knob required.
-    CHECK(std::fabs(ofdmAnchorScaleOffsetDb() -
-                    (kOfdmLegacyAnchorScaleOffsetDb - kLinearRingJensenCompensationDb)) < 1e-4f,
-          "knob on must carry its own offset compensation (the two are inseparable)");
-    CHECK(ofdmAnchorScaleOffsetDb() < kOfdmLegacyAnchorScaleOffsetDb,
-          "compensation must REDUCE the offset, never raise it");
-
-    // An explicit override still wins, so the offset stays sweepable for the anchor re-measure.
-    setenv("ULTRA_OFDM_ANCHOR_OFFSET_DB", "4.0", 1);
-    CHECK(std::fabs(ofdmAnchorScaleOffsetDb() - 4.0f) < 1e-4f,
-          "an explicit offset override must still win over the coupled default");
-    unsetenv("ULTRA_OFDM_ANCHOR_OFFSET_DB");
-    unsetenv("ULTRA_LINEAR_SNR_RING");
-}
-
-
-// ── ULTRA_INFLIGHT_RTO: the timeout must be a FUNCTION of frames outstanding ──
+// ── The ACK timeout must be a FUNCTION of frames outstanding ──
 // Operator observation 2026-07-30: "would have been a lot faster if it didn't hit a bunch
 // of timeout and retx at the end". The ARQ timeout is computed once per mode change with
 // arq_.getWindowSize(), so at the tail of a transfer — ONE frame outstanding, ~1.27 s of
@@ -1818,20 +1718,16 @@ void test_silent_ack_repeat_broad_signal_hold_is_waveform_independent() {
 }
 
 void test_tone_ack_defer_uses_independent_rx_evidence() {
-    CHECK(!shouldDeferToneBurstAck(true, false, 0, false, false),
+    CHECK(!shouldDeferToneBurstAck(false, 0, false, false),
           "a genuinely quiet receiver should transmit its ACK immediately");
-    CHECK(shouldDeferToneBurstAck(true, true, 0, false, false),
+    CHECK(shouldDeferToneBurstAck(true, 0, false, false),
           "energy CCA busy must defer the ACK");
-    CHECK(shouldDeferToneBurstAck(true, false, 1, false, false),
+    CHECK(shouldDeferToneBurstAck(false, 1, false, false),
           "declared burst airtime must defer the ACK even when CCA fades idle");
-    CHECK(shouldDeferToneBurstAck(true, false, 0, true, false),
+    CHECK(shouldDeferToneBurstAck(false, 0, true, false),
           "decoder RX evidence must cover asynchronous descriptor-loss ACKs");
-    CHECK(!shouldDeferToneBurstAck(true, false, 0, true, true),
+    CHECK(!shouldDeferToneBurstAck(false, 0, true, true),
           "fresh evidence must not defer the causally-safe group-boundary ACK");
-    CHECK(shouldDeferToneBurstAck(false, true, 0, false, false) == false,
-          "CCA opt-out should disable energy-only deferral");
-    CHECK(shouldDeferToneBurstAck(false, true, 0, true, false),
-          "CCA opt-out must not disable the decoder-evidence safety gate");
 }
 
 // BUG-ASYNC-ACK-ALWAYS-DROPPED: a pending ACK is held by decoder evidence NEWER than the decode
@@ -1926,7 +1822,7 @@ void test_deferred_tone_ack_policy() {
     CHECK(decideDeferredToneAck(false, false, stale_only, kDeferredAckQuietPolls, false) == A::SEND,
           "an async ACK on a quiet channel is sent, not dropped (BUG-ASYNC-ACK-ALWAYS-DROPPED)");
     // Budget: 2.5 s default, or the remaining declared airtime + 0.5 s, capped at 12 s.
-    CHECK(deferredToneAckBudgetMs(0) == ackCcaDeferMs() &&
+    CHECK(deferredToneAckBudgetMs(0) == kAckCcaDeferMs &&
               deferredToneAckBudgetMs(48ull * 4000) == 4500 &&
               deferredToneAckBudgetMs(48ull * 60000) == 12000,
           "defer budget covers the declared airtime, bounded at 12 s");
@@ -2057,30 +1953,9 @@ static void test_session_data_rate_orders_the_rungs() {
 }
 
 int main() {
-    // The coherent-window A/B knob (ULTRA_COHERENT_WINDOW) is latched ONCE via a
-    // function-local static on the first policy call — pin it to the disabled
-    // baseline BEFORE any test runs so this binary deterministically tests the
-    // default (byte-identical) window-selection path.
-    setenv("ULTRA_COHERENT_WINDOW", "0", 1);
     test_session_data_rate_orders_the_rungs();
-    // Same latch-once pattern: pin the 16QAM R3/4 crest-rung A/B knob to its disabled
-    // default so this binary deterministically tests the byte-identical baseline cap.
-    // #58 increment 3: pin the connect-SNR-pool knobs to their disabled defaults —
-    // the pool tests below drive ConnectSnrPool/shouldDeferConnectPick directly
-    // (param-driven, env-free); the knobs gate only the Connection wiring.
-    setenv("ULTRA_CONNECT_SNR_POOL", "0", 1);
-    setenv("ULTRA_CONNECT_PICK_DEFER", "0", 1);
-    setenv("ULTRA_WIRE_SNR_FRESH", "0", 1);
-    // Same latch-once pattern: pin the data-aided R3/4 entry-cap A/B knob to its
-    // disabled default (boundary tests live in test_waveform_policy).
-    setenv("ULTRA_ENTRY_CAP_R34", "0", 1);
-    // Calibrated affine entry-SNR basis: pin the knob OFF — the affine tests drive
-    // the pure 4-arg connectSelectionSnrDb/dialEquivalentSnrDb overloads directly;
-    // the pinned-OFF env lets the wrapper-identity check be deterministic.
-    setenv("ULTRA_CONNECT_AFFINE_BASIS", "0", 1);
+    // The base burst-airtime ceiling is latched once: pin it to the production 8600 ms.
     setenv("ULTRA_MAX_BURST_AIRTIME_MS", "8600", 1);
-    setenv("ULTRA_BURST_ESCALATION", "1", 1);
-    unsetenv("ULTRA_BURST_ESC_STREAK");
 
     test_fading_labels_and_capabilities();
     test_ladder_rung_selection();
@@ -2100,7 +1975,6 @@ int main() {
     test_connect_selection_needs_physical_evidence();
     test_mcdpsk_rate_controller();
     test_mcdpsk_inflight_timeout_table();
-    test_coherent_window_override_disabled_keeps_default();
     test_qam16_r34_not_connect_selectable();
     test_retx_trough_defer();
     test_connect_snr_pool_population_and_identity();
@@ -2108,10 +1982,7 @@ int main() {
     test_connect_snr_pool_trough_suppression();
     test_connect_snr_pool_wire_freshness();
     test_connect_fading_pool_aggregate();
-    test_connect_pick_defer_semantics();
-    test_anchor_offset_override();
     test_stale_snr_sentinel_is_screened_from_decisions();
-    test_linear_ring_couples_offset_compensation();
     test_inflight_ack_timeout_scales_with_frames();
     test_silent_ack_repeat_broad_signal_hold_is_waveform_independent();
     test_tone_ack_defer_uses_independent_rx_evidence();

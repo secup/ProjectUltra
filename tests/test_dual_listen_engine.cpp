@@ -145,83 +145,6 @@ std::vector<Heard> receive(bool dual_listen, const SenderAudio& audio,
     return heard;
 }
 
-// ULTRA_MCDPSK_ACK_REPAIR, decoder side: a compact MC-DPSK burst whose first frame is lost (its
-// data buried, its chirp and training intact) goes on at its stride, so frames 2 and 3 - which have
-// no chirp of their own - still decode. Without the knob they were lost with it.
-struct LossRun {
-    std::vector<std::string> heard;
-    std::vector<bool> turn_losses;  // turn_over flag of each turn-loss report
-};
-
-LossRun receiveBurstWithLostFrame(bool repair, int lost);
-
-std::vector<std::string> receiveBurstWithLostFirstFrame(bool repair) {
-    return receiveBurstWithLostFrame(repair, 1).heard;
-}
-
-LossRun receiveBurstWithLostFrame(bool repair, int lost) {
-    ModemEngine tx;
-    tx.setLogPrefix("ALPHA");
-    tx.joinConnectedSession(WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_4);
-    tx.setMcDpskSessionAddresses(v2::hashCallsign("ALPHA"), v2::hashCallsign("BRAVO"));
-    tx.crossConnectedWaveform(WaveformMode::MC_DPSK, Modulation::MFSK16_FAST, CodeRate::R1_4, 3, 8, 1024);
-    std::vector<Bytes> frames;
-    for (int i = 0; i < 3; ++i) {
-        auto f = v2::DataFrame::makeData("ALPHA", "BRAVO", static_cast<uint16_t>(i + 1),
-                                         "burst frame " + std::to_string(i + 1));
-        f.flags |= v2::Flags::MORE_FRAG;
-        frames.push_back(f.serialize());
-    }
-    std::vector<float> burst = tx.transmitBurst(frames);
-    // Frame 1 = chirp + training + data; bury its data under noise 10x the signal.
-    MultiCarrierDPSKConfig cfg;
-    cfg.num_carriers = 8;
-    cfg.samples_per_symbol = 1024;
-    MCDPSKWaveform geo(cfg);
-    geo.configure(Modulation::MFSK16_FAST, CodeRate::R1_4);
-    // Data frames have a fixed length; the preamble (dual chirp + training) is whatever the burst's
-    // audible span holds beyond its three data frames.
-    const size_t data_len = static_cast<size_t>(geo.getDataOnlySamplesForCompactFrame(3));
-    size_t start = 0;
-    while (start < burst.size() && std::abs(burst[start]) < 1e-6f) ++start;
-    size_t end = burst.size();
-    while (end > start && std::abs(burst[end - 1]) < 1e-6f) --end;
-    const size_t first_len = (end - start) - 2 * data_len;
-    double sum = 0.0;
-    for (size_t i = start; i < std::min(burst.size(), start + first_len); ++i) sum += burst[i] * burst[i];
-    const double rms = std::sqrt(sum / static_cast<double>(std::max<size_t>(1, first_len)));
-    std::mt19937 rng(5);
-    std::normal_distribution<double> nd(0.0, 20.0 * rms);  // ~-17 dB in band: 16-FSK-F decodes at -10
-    // Frame k's data: frame 1's after the preamble, frame k > 1's at the stride after it.
-    const size_t lost_begin = start + first_len - data_len + static_cast<size_t>(lost - 1) * data_len;
-    for (size_t i = lost_begin; i < std::min(burst.size(), lost_begin + data_len); ++i) {
-        burst[i] += static_cast<float>(nd(rng));
-    }
-
-    setenv("ULTRA_MCDPSK_ACK_REPAIR", repair ? "1" : "0", 1);
-    ModemEngine rx;
-    rx.setSynchronousMode(true);
-    rx.joinConnectedSession(WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_4);
-    rx.setMcDpskSessionAddresses(v2::hashCallsign("BRAVO"), v2::hashCallsign("ALPHA"));
-    rx.crossConnectedWaveform(WaveformMode::MC_DPSK, Modulation::MFSK16_FAST, CodeRate::R1_4, 3, 8, 1024);
-    LossRun run;
-    rx.setRawDataCallback([&](const Bytes& data, bool) { run.heard.push_back(payloadText(data)); });
-    rx.setMcDpskTurnLossCallback([&](bool turn_over) { run.turn_losses.push_back(turn_over); });
-    std::vector<float> air(24000, 0.0f);
-    air.insert(air.end(), burst.begin(), burst.end());
-    air.insert(air.end(), 4 * 48000, 0.0f);
-    // A little background noise: the burst-noise reference and the tail test need a floor.
-    std::normal_distribution<double> bg(0.0, 1e-3);
-    for (auto& v : air) v += static_cast<float>(bg(rng));
-    constexpr size_t kChunk = 960;
-    for (size_t i = 0; i < air.size(); i += kChunk) {
-        rx.feedAudio(air.data() + i, std::min(kChunk, air.size() - i));
-        rx.processRxBuffer();
-    }
-    unsetenv("ULTRA_MCDPSK_ACK_REPAIR");
-    return run;
-}
-
 // BUG-MCDPSK-FALSE-TAIL: a static crash (a QRN impulse) inside the silent inter-chirp gap - the
 // burst's only noise reference - makes that reference read far above the noise floor. The in-band
 // burst-tail test then read every continuation slot as noise and ended a 3-frame burst after frame
@@ -588,16 +511,7 @@ void checkGapCrashBurst(const char* path) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-    if (argc > 1 && std::string(argv[1]) == "--gap-crash-only") {
-        // The v2 (non-compact) continuation, run with ULTRA_MCDPSK_COMPACT_FRAME=0: the setting
-        // is read once per process.
-        checkGapCrashBurst(protocol::connection_policy::mcDpskCompactFrameEnabled() ? "compact"
-                                                                                     : "v2");
-        std::printf("%s\n", failures == 0 ? "DualListenEngine gap crash: PASS"
-                                          : "DualListenEngine gap crash: FAIL");
-        return failures == 0 ? 0 : 1;
-    }
+int main() {
     checkGapCrashBurst("compact");
     {
         const float cfo = peerCfoWhileConnectIsDelivered();
@@ -637,24 +551,6 @@ int main(int argc, char** argv) {
         std::printf("connected DQPSK responder, repeated DBPSK CONNECT: %s\n",
                     heard ? "decoded" : "missed");
         check(heard, "a responder on a DQPSK session decodes the initiator's repeated CONNECT");
-    }
-    {
-        const auto with_repair = receiveBurstWithLostFirstFrame(true);
-        const auto without = receiveBurstWithLostFirstFrame(false);
-        std::printf("lost first frame: %zu frame(s) with repair, %zu without\n",
-                    with_repair.size(), without.size());
-        check(with_repair.size() == 2 && with_repair[0] == "burst frame 2" &&
-                  with_repair[1] == "burst frame 3",
-              "repair: frames 2 and 3 of a burst whose first frame is lost still decode");
-        check(without.empty(), "without repair they are lost with the first frame (the control)");
-        // The burst's LAST frame lost: frames 1-2 decode, and the decoder reports one turn loss
-        // at the burst's end (its tail or full window), flagged as the end of the turn.
-        const auto last = receiveBurstWithLostFrame(true, 3);
-        check(last.heard.size() == 2 && last.heard[0] == "burst frame 1" &&
-                  last.heard[1] == "burst frame 2",
-              "a burst whose last frame is lost delivers frames 1 and 2");
-        check(last.turn_losses.size() == 1 && last.turn_losses[0],
-              "and reports one turn loss at the end of the turn");
     }
     const SenderAudio audio = senderAudio();
     check(!audio.mcdpsk.empty() && !audio.ofdm.empty(), "the sender produced both bursts");

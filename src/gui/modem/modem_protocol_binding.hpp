@@ -145,7 +145,7 @@ inline void wireModemToProtocol(ModemEngine& modem,
                 // anchor table is re-measured (see connection_policy.hpp).
                 protocol.setBurstChannelObservation(
                     modem.getLastOFDMBroadbandSNR() +
-                        protocol::connection_policy::ofdmAnchorScaleOffsetDb(),
+                        protocol::connection_policy::kOfdmLegacyAnchorScaleOffsetDb,
                     modem.getFadingIndex(),
                     modem.getDopplerCoherenceScore(), modem.getDopplerCoherenceValid(),
                     modem.getDopplerCoherenceDopplerHz());
@@ -161,11 +161,10 @@ inline void wireModemToProtocol(ModemEngine& modem,
                                           interleaved, group_size, geometry_proven);
         });
 
-    // DESC-SWITCH Phase 1 (ULTRA_DESCRIPTOR_MODE_SWITCH): a mode-hop BURST_HEADER
+    // DESC-SWITCH Phase 1: a mode-hop BURST_HEADER
     // descriptor -> protocol follow-through (RX-side applyDataMode: window/timers/
     // chunk capacity track the sender's announced mode; NO MODE_CHANGE ACK fires).
-    // The decoder only emits this when the knob is ON, and Connection re-gates it —
-    // byte-identical while OFF. Same decoder-thread -> engine-mutex class as the
+    // Same decoder-thread -> engine-mutex class as the
     // burst-group forwarding above.
     modem.setAnchoredBurstNoGroupCallback(
         [&protocol](bool payload_seen) {
@@ -177,8 +176,6 @@ inline void wireModemToProtocol(ModemEngine& modem,
     // loss evidence (-1 = the burst's first frame failed at every constellation).
     modem.setMcDpskFrameLostCallback(
         [&protocol](int modulation) { protocol.noteRxMcDpskFrameLost(modulation); });
-    modem.setMcDpskTurnLossCallback(
-        [&protocol](bool turn_over) { protocol.noteRxMcDpskTurnLoss(turn_over); });
     // MC-DPSK rate change: the up-step's evidence (a burst's first frame still decodes with 4x
     // the noise).
     modem.setMcDpskMarginCallback(

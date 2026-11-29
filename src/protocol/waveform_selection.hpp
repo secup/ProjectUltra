@@ -253,42 +253,8 @@ inline constexpr CoherentRung kCoherentLadder[] = {
                                          kOFDMEntryFloorModerateDb}},
 };
 
-// ── Phase 1 (2026-06-12): env-gated experimental QAM16 ladder ──────────────────
-// ULTRA_ENABLE_QAM16_LADDER=1 lets the AUTO path SELECT 16QAM (vs ULTRA_FORCE_DATA_MOD,
-// which bypasses the ladder entirely). Default OFF → the default kCoherentLadder above
-// is used unchanged (byte-identical behavior). The experimental ladder enables ONLY the
-// 16QAM R1/2 Good rung at its measured-clean floor (Good@18: Phase 0a 5/5 PASS, 0
-// CW-fails — fable_analysis/07 + data_phase0a_sweep_2026-06-12.tsv). 16QAM AWGN/Moderate
-// and the higher-rate 16QAM rungs stay DISABLED: R2/3+ are damage-bound on Good until the
-// dense-rung margins work lands (fable_analysis Phase 2b). The CodeRate RateController WILL
-// still probe up into 16QAM R2/3 within the fixed modulation and ssthresh-pin back — that
-// is the behavior this gate exists to observe, not yet to ship. Lateral vs QPSK R3/4 today
-// (16QAM R1/2 ≈ QPSK R3/4, Phase 0a); the value is exercising the real CONNECT-negotiation
-// + RX-accept + adaptive path, which the forced knob cannot.
-inline bool qam16LadderEnabled() {
-    static const bool on = [] {
-        const char* e = std::getenv("ULTRA_ENABLE_QAM16_LADDER");
-        return e == nullptr || std::atoi(e) != 0;  // DEFAULT-ON 2026-07-05
-    }();
-    return on;
-}
-
-inline constexpr CoherentRung kCoherentLadderQAM16Exp[] = {
-    // mod              rate            AWGN             GOOD             MODERATE
-    {Modulation::QAM16, CodeRate::R3_4, {kRungDisabledDb, kRungDisabledDb, kRungDisabledDb}},
-    {Modulation::QAM16, CodeRate::R2_3, {kRungDisabledDb, 26.0f,           kRungDisabledDb}},  // GOOD 20.0 -> 26.0 (2026-07-26, MEASURED): at 20.0 this rung measures **51.4% FER** on ITU Good and NEVER overtakes 8PSK R2/3 anywhere in 16-24 dB (delivered @20 1890 vs 2450; @24 2700 vs 2754). The ladder was confidently selecting a rung that fails HALF its frames, cratering, demoting and reaching again -- the dominant source of rate churn. 26.0 is EXTRAPOLATED, not measured: 16QAM R2/3 is still behind at the top swept point (24 dB) and the two curves converge, so it should overtake somewhere around 25-26. Set above the highest measured point where 8PSK still wins, which preserves the rung for a genuinely better channel rather than deleting it. Re-measure above 24 dB before trusting 26. Original note — MEASURED WRONG 2026-07-26: this Good anchor of 20.0 sits at 51.4% FER on ITU Good fading (6 seeds x 24 frames, tools/sweep_fading_anchors.sh) — the ladder selects a rung that fails HALF its frames, craters, demotes and reaches again, which is the dominant source of rate churn. It is the zero-margin anchor this comment already warns about. Correction pending a rig A/B (docs/FADING_ANCHOR_MEASUREMENT_2026_07_26.md §4). Original note — 2026-06-14: Good@20 + cross-frame TIME interleave (auto-on for QAM16) = ~1790 bps, 6/6 PASS — beats the R1/2 rung (~1550). EXPERIMENTAL zero-margin anchor (measured FLOOR, not floor+2); raise to ~22 for margin parity before default, beware Moderate-misclassified-as-Good. Below 20 -> R1/2@18.
-    {Modulation::QAM16, CodeRate::R1_2, {kRungDisabledDb, kRungDisabledDb, kRungDisabledDb}},  // GOOD 18.0 -> DISABLED (2026-07-26): ⚠️ THE "STRICTLY DOMINATED" CLAIM BELOW IS MEASURABLY FALSE (2026-07-29). Full-family sweep, ITU Good @20, frame path, 4 seeds x n=100 (n=400/cell, sigma ~2 pts): 16QAM R1/2 passes **87.2%** vs 8PSK R2/3 **82.2%** — the 16QAM rung is ~5 points BETTER at identical eta=2.0, not dominated. The "prefer the lower order at equal eta" argument is a CONSTELLATION-GEOMETRY estimate that ignores the code rate: R1/2 buys more FEC margin than the denser constellation costs. Same class of error as the old 8PSK Good 19.0 anchor (derived as "QPSK R2/3 +3.6 constellation", never measured). **The rung nevertheless STAYS DISABLED**, because the SECOND reason in the note below is untouched and still real: the predictive climb jumped idx 3 -> 7 purely because 7 > 5 and parked the link there. Re-enabling requires fixing the climb, not just correcting this claim. Original note follows — STRICTLY DOMINATED by 8PSK R2/3 — identical eta (2.0) but denser constellation AND non-constant envelope, while 8PSK R2/3 now sits at Good 17. Leaving it enabled let the PREDICTIVE CLIMB jump idx 3 -> 7 (measured) purely because 7 > 5, parking the link on the worse of two equal-rate rungs; that run did not finish inside 420 s. At equal spectral efficiency, prefer the lower order.
-    {Modulation::QPSK,  CodeRate::R3_4, {15.0f,           20.0f,           kRungDisabledDb}},
-    {Modulation::QPSK,  CodeRate::R2_3, {12.0f,           15.0f,           20.0f}},
-    {Modulation::QPSK,  CodeRate::R1_2, {10.0f,           10.0f,           18.0f}},
-    {Modulation::QPSK,  CodeRate::R1_4, {kOFDMEntryFloorAwgnDb,
-                                         kOFDMEntryFloorGoodDb,
-                                         kOFDMEntryFloorModerateDb}},
-};
-
-// ── 8PSK revival (2026-07-05): env-gated coherent QAM8 ladder ──────────────────
-// ULTRA_ENABLE_PSK8_LADDER=1 swaps in a ladder with the coherent 8PSK (QAM8) rungs
-// enabled ALONGSIDE the experimental QAM16 rungs. Case (handoff §7.7): constant
+// ── The production coherent ladder (8PSK revival, 2026-07-05) ─────────────────
+// The coherent 8PSK (QAM8) rungs ALONGSIDE the 16QAM rungs. Case (handoff §7.7): constant
 // envelope (immune to the cheap-card compression that craters 16QAM above drive
 // ~0.70), +3.6 dB-over-QPSK margin (vs 16QAM's ~+7) = the sweet spot between
 // 16QAM R1/2 and R2/3; cw12 normalizes frames to the proven ~1272 ms.
@@ -299,13 +265,8 @@ inline constexpr CoherentRung kCoherentLadderQAM16Exp[] = {
 // distance), ordered consistently with the measured 16QAM anchors
 // (QAM16 R2/3 G20 > QAM8 R2/3 G19 > QAM16 R1/2 G18); QAM8 R3/4 AWGN from the May
 // AWGN validation (2330 bps clean). PROBE anchors — refine by measurement.
-inline bool psk8LadderEnabled() {
-    static const bool on = [] {
-        const char* e = std::getenv("ULTRA_ENABLE_PSK8_LADDER");
-        return e == nullptr || std::atoi(e) != 0;  // DEFAULT-ON 2026-07-05
-    }();
-    return on;
-}
+// (kCoherentLadder above is the QPSK-only table; it remains the connect-time
+// reference for the QPSK anchors.)
 
 inline constexpr CoherentRung kCoherentLadderPsk8Exp[] = {
     // mod              rate            AWGN             GOOD             MODERATE
@@ -377,22 +338,10 @@ inline CoherentPick selectCoherentOFDM(float snr_db, float fading_index) {
         return {Modulation::QPSK, CodeRate::R1_4};
     }
     const int cls = static_cast<int>(classifyFading(fading_index));
-    // Default = kCoherentLadder (QPSK-only auto). ULTRA_ENABLE_QAM16_LADDER swaps in the
-    // experimental ladder with the measured 16QAM R1/2 Good rung enabled — default OFF.
-    const CoherentRung* rungs = kCoherentLadder;
-    size_t n = sizeof(kCoherentLadder) / sizeof(kCoherentLadder[0]);
-    if (psk8LadderEnabled()) {
-        // 8PSK revival ladder (includes the QAM16-exp rungs — see its comment).
-        rungs = kCoherentLadderPsk8Exp;
-        n = sizeof(kCoherentLadderPsk8Exp) / sizeof(kCoherentLadderPsk8Exp[0]);
-    } else if (qam16LadderEnabled()) {
-        rungs = kCoherentLadderQAM16Exp;
-        n = sizeof(kCoherentLadderQAM16Exp) / sizeof(kCoherentLadderQAM16Exp[0]);
-    }
-    for (size_t i = 0; i < n; ++i) {
-        if (!coherentRungUsableWithDataFec(rungs[i])) continue;
-        if (snr_db >= rungs[i].min_snr_db[cls]) {
-            return {rungs[i].mod, rungs[i].rate};
+    for (const auto& rung : kCoherentLadderPsk8Exp) {
+        if (!coherentRungUsableWithDataFec(rung)) continue;
+        if (snr_db >= rung.min_snr_db[cls]) {
+            return {rung.mod, rung.rate};
         }
     }
     return {Modulation::QPSK, CodeRate::R1_4};
@@ -545,19 +494,10 @@ inline bool environmentForcesDataProfile() {
     return forcedDataProfileFromEnvironment().forced();
 }
 
-// ULTRA_ENTRY_PROBE (default ON; "0" turns it off, lockstep - set the same on both stations): the
-// first coherent group at QPSK R1/2 (capRxAuthorityInitialRung). Off, the first group runs at the
-// connect pick. GUI 2026-11-12: at 20-25 dB the QPSK R1/2 first group supported the pick in 243/243
-// sessions (~3-5 s per session, BUG-ENTRY-PROBE-COST); on the rig, five MPG@20 transfers that
-// started at R3/4 left every first group incomplete. Off is for the rig A/B only.
-inline bool entryProbeCapEnabled() {
-    static const bool on = [] {
-        const char* e = std::getenv("ULTRA_ENTRY_PROBE");
-        return e == nullptr || std::atoi(e) != 0;
-    }();
-    return on;
-}
-
+// The first coherent group runs at QPSK R1/2 (capRxAuthorityInitialRung). GUI 2026-11-12: at
+// 20-25 dB the QPSK R1/2 first group supported the pick in 243/243 sessions (~3-5 s per session,
+// BUG-ENTRY-PROBE-COST); on the rig, five MPG@20 transfers that started at R3/4 left every first
+// group incomplete.
 // The CONNECT measurement is made on MC-DPSK and does not predict the first
 // coherent-OFDM payload margin reliably on a fading channel.  RX authority has
 // no coherent observations yet, so its automatic bootstrap is deliberately the
@@ -573,24 +513,15 @@ inline CoherentPick capRxAuthorityInitialRung(Modulation mod,
     return {Modulation::QPSK, CodeRate::R1_2};
 }
 
-// A commanded rung is obeyable only if the LOCAL ladder knows it (env knobs may
+// A commanded rung is obeyable only if the LOCAL ladder knows it (the data FEC may
 // differ across ends): clamp defensively rather than transmit a rung the local
 // tables never validated.
 inline bool coherentRungLocallyEnabled(Modulation mod, CodeRate rate) {
-    const CoherentRung* rungs = kCoherentLadder;
-    size_t n = sizeof(kCoherentLadder) / sizeof(kCoherentLadder[0]);
-    if (psk8LadderEnabled()) {
-        rungs = kCoherentLadderPsk8Exp;
-        n = sizeof(kCoherentLadderPsk8Exp) / sizeof(kCoherentLadderPsk8Exp[0]);
-    } else if (qam16LadderEnabled()) {
-        rungs = kCoherentLadderQAM16Exp;
-        n = sizeof(kCoherentLadderQAM16Exp) / sizeof(kCoherentLadderQAM16Exp[0]);
-    }
-    for (size_t i = 0; i < n; ++i) {
-        if (rungs[i].mod == mod && rungs[i].rate == rate) {
-            if (!coherentRungUsableWithDataFec(rungs[i])) return false;
+    for (const auto& rung : kCoherentLadderPsk8Exp) {
+        if (rung.mod == mod && rung.rate == rate) {
+            if (!coherentRungUsableWithDataFec(rung)) return false;
             for (int c = 0; c < 3; ++c) {
-                if (rungs[i].min_snr_db[c] < kRungDisabledDb) return true;
+                if (rung.min_snr_db[c] < kRungDisabledDb) return true;
             }
             return false;  // fully-disabled row = placeholder, not selectable
         }
@@ -639,17 +570,6 @@ inline float evmUsableFloorDbForRung(uint8_t rung_idx) {
 // group's usable EVM must be clearly (≥ this) under the floor, damping boundary thrash.
 // A modest fraction of the ~3 dB inter-rung EVM spacing measured on the sweep.
 inline constexpr float kEvmDemoteHoldMarginDb = 1.0f;
-
-// ULTRA_ENTRY_EVM_CAP (default-off): cap the CONNECT-time entry rung by the usable-domain
-// EVM floors above, using the data-aided connect SNR (itself a usable-domain measurement).
-// Rig evidence (MPM@20, 2026-07-25): an honest 8.3 dB usable reading entered at QPSK R3/4
-// (needs ~12.5 usable) because the selection basis is a ~17 dB dial-equivalent -> five
-// fully-cratered groups and ~136 s of dead air before the ladder walked down. Cap-only,
-// data-aided-only: it can lower the entry rung, never raise it.
-inline bool entryEvmCapEnabled() {
-    const char* e = std::getenv("ULTRA_ENTRY_EVM_CAP");
-    return e && e[0] == '1' && e[1] == '\0';
-}
 
 // Highest canonical rung whose EVM-usable floor the measured usable EVM clears (with
 // a hold margin so a single noisy read does not thrash the boundary). Demote-only:
@@ -948,100 +868,6 @@ inline CodeRate selectOFDMCodeRate(float snr_db, float fading_index) {
     return selectCoherentOFDM(snr_db, fading_index).rate;
 }
 
-// ── Data-aided entry cap (2026-07-03): env-gated A/B knob ──────────────────────
-// ULTRA_ENTRY_CAP_R34=1 lets the connect-time bootstrap cap admit a QPSK **R3/4 ENTRY**
-// instead of the unconditional ULTRA_R23_BASIS R2/3 clamp (capInitialOFDMRate below).
-// WHY: the R2/3 clamp's rationale was "chirp SNR can overestimate first OFDM frame
-// quality" — but since #58 increment 2/3 the entry reading is the DATA-AIDED
-// fade-AVERAGED MC-DPSK estimate (Connection::rateSelectionSnrDb/DataAided), a
-// conservative LOWER-BOUND-leaning estimator (EVM only ADDS error), not the chirp
-// snapshot. Rig evidence (12 connects at dial MPG@20): entries read 12.9-19.3
-// data-aided, then every run spends ~60-90 s climbing R2/3→R3/4→16QAM through the
-// EMA+streak arithmetic — the largest remaining goodput loss (~90-140 s below 16QAM
-// per ~250 s transfer). Rate hop only — the modulation hop (→16QAM) stays
-// adaptive-only. Default OFF → byte-identical. Read ONCE (static).
-inline bool entryCapR34Enabled() {
-    static const bool on = [] {
-        const char* e = std::getenv("ULTRA_ENTRY_CAP_R34");
-        return e != nullptr && std::atoi(e) != 0;  // experimental; default OFF
-    }();
-    return on;
-}
-
-// Per-connect-reading dispersion (1 sigma, dB) of the connect-time SNR estimate.
-// NOT a tuned constant — MEASURED: #58 rig campaign forensics, 12 connects at a
-// constant dial (MPG@20) read 3.9-17.9 dB, sigma 3.15 (docs/CHANGELOG.md 2026-07-03
-// "connect-SNR pool" entry; same population cited in connection_policy.hpp's
-// ConnectSnrPool block). Used as the entry-cap margin: a single reading must clear a
-// ladder threshold by >= 1 sigma before the entry pick may act on the excess.
-inline constexpr float kConnectSnrReadingSigmaDb = 3.15f;
-
-// Ladder-anchor lookup for one (mod, rate) rung at the given fading class. SINGLE
-// source of truth = kCoherentLadder (the QPSK rows of the experimental QAM16 ladder
-// are identical by construction, so this cannot drift between them). Returns
-// kRungDisabledDb when the rung is not auto-selectable on that class.
-inline float coherentLadderAnchorDb(Modulation mod, CodeRate rate, float fading_index) {
-    const int cls = static_cast<int>(classifyFading(fading_index));
-    for (const auto& rung : kCoherentLadder) {
-        if (rung.mod == mod && rung.rate == rate) {
-            return rung.min_snr_db[cls];
-        }
-    }
-    return kRungDisabledDb;
-}
-
-// THE ULTRA_ENTRY_CAP_R34 gate (pure; knob state passed explicitly so boundary tests
-// can exercise ON/OFF without racing the process-wide static env cache). R3/4 entry
-// is allowed IFF ALL of:
-//   1. the knob is ON;
-//   2. the reading is DATA-AIDED (the fade-averaged estimator the argument rests on —
-//      a training-snapshot reading keeps the R2/3 cap: it fade-crest OVER-reads);
-//   3. fading is below Moderate-class (fading_index < kFadingGoodMax) — Moderate
-//      entries ride the saturation bound and are deliberately marginal, so the R2/3
-//      cap holds unconditionally there (the QPSK R3/4 Moderate rung is disabled
-//      anyway: kRungDisabledDb);
-//   4. the selection SNR clears the ladder's own QPSK R3/4 anchor for this fading
-//      class (kCoherentLadder, e.g. Good 20.0) by >= kConnectSnrReadingSigmaDb —
-//      i.e. R3/4 would still be the ladder pick even if this single reading
-//      over-read by one measured per-reading sigma.
-inline bool dataAidedEntryClearsR34(bool entry_cap_r34_on, float snr_db,
-                                    float fading_index, bool data_aided) {
-    if (!entry_cap_r34_on || !data_aided) {
-        return false;
-    }
-    if (fading_index >= kFadingGoodMax) {
-        return false;  // Moderate-class guard: keep the R2/3 cap unconditionally
-    }
-    const float r34_anchor_db =
-        coherentLadderAnchorDb(Modulation::QPSK, CodeRate::R3_4, fading_index);
-    return snr_db >= r34_anchor_db + kConnectSnrReadingSigmaDb;
-}
-
-// ULTRA_ENTRY_QAM16_SNR (default unset = OFF, byte-identical): EXPERIMENT — enter the
-// coherent ladder directly AT 16QAM R2/3 when the data-aided fade-averaged connect reading
-// clears the given threshold on a Good-class channel, INSTEAD of entering QPSK and climbing.
-// Rationale (the "ride the fade cycle" strategy the commercial fade-riding modems use):
-// start on the aggressive rung from frame 0 and let the closed-loop demote/re-climb machinery
-// ride the troughs, rather than spending the calm windows crawling up the ladder. Entry-only:
-// the adaptive ladder still demotes on a crater (receiver rung-command + sender escape) and
-// re-climbs. Gates: promote only an AUTO QPSK entry (never a forced or MC-DPSK rung), Good-class
-// fading only (fading_index < kFadingGoodMax — never Moderate/Poor, where 16QAM has no margin),
-// and only the DATA-AIDED reading (the #58 fade-averaged estimate, not a raw chirp snapshot).
-// NOTE the reading is EFFECTIVE (fade-compressed) SNR: at dial 20 Good it reads ~12 mean
-// (CONNECT_ENTRY_CALIBRATION), so the threshold lives in READING-space, not dial-space —
-// ~10-12 fires at dial 20; raise it to be selective (only the calmer snapshots start 16QAM).
-inline bool entryQam16Promote(float snr_db, float fading_index, Modulation rec_mod,
-                              bool data_aided) {
-    const char* e = std::getenv("ULTRA_ENTRY_QAM16_SNR");
-    if (!e || !e[0]) return false;                     // OFF -> byte-identical
-    const float thresh = std::strtof(e, nullptr);
-    if (thresh <= 0.0f) return false;
-    if (rec_mod != Modulation::QPSK) return false;     // promote only an AUTO QPSK entry
-    if (!data_aided) return false;                     // trust only the fade-averaged reading
-    if (fading_index >= kFadingGoodMax) return false;  // Good-class only (never Moderate/Poor)
-    return snr_db >= thresh;
-}
-
 // Initial OFDM rate at handshake bootstrap: start at the LADDER rate for the measured
 // (snr, fading) — never above what the ladder supports, but no more conservative either.
 // The per-class anchors (kCoherentLadder: AWGN measure_ack_fer 2026-06-06, GOOD measured
@@ -1057,19 +883,15 @@ inline CodeRate capInitialOFDMRate(float snr_db, float fading_index, CodeRate ca
                : ladder_rate;
 }
 
-// Implementation seam: entry_cap_r34_on is passed explicitly so the boundary tests can
-// exercise the ULTRA_ENTRY_CAP_R34 ON path (the public wrapper below reads the knob).
-inline CodeRate capInitialOFDMRateImpl(float snr_db,
-                                       float fading_index,
-                                       CodeRate candidate,
-                                       Modulation modulation,
-                                       bool data_aided,
-                                       bool entry_cap_r34_on) {
+inline CodeRate capInitialOFDMRate(float snr_db,
+                                   float fading_index,
+                                   CodeRate candidate,
+                                   Modulation modulation) {
     // ULTRA_FORCE_DATA_RATE: the operator is probing a specific rung — no demotion.
     if (forcedDataCodeRateFromEnvironment() != CodeRate::AUTO) {
         return candidate;
     }
-    // ULTRA_R23_BASIS (2026-06-17, default ON; set =0 to disable): decouple the ENTRY rate
+    // R2/3 entry basis (2026-06-17): decouple the ENTRY rate
     // from the Good/Moderate classifier, which is unreliable on real hardware (it coin-flips
     // a genuinely-Good IONOS channel between Good and Moderate, dropping the entry from R3/4
     // to R1/2). On any FADING channel at usable SNR (>=18 dB) start every coherent-QPSK
@@ -1083,40 +905,12 @@ inline CodeRate capInitialOFDMRateImpl(float snr_db,
     // Entry-only: called only from the two initial-mode sites (connection.cpp acceptCall,
     // connection_handlers.cpp handleConnect); the rate_controller climb path is not gated,
     // so R2/3->R3/4 still works when adaptation is on.
-    {
-        const char* b = std::getenv("ULTRA_R23_BASIS");
-        const bool r23_basis_on = !(b && b[0] == '0');  // default ON
-        if (r23_basis_on && modulation == Modulation::QPSK && snr_db >= 18.0f &&
-            fading_index >= kFadingAwgnMax) {
-            // ULTRA_ENTRY_CAP_R34 exception (default OFF; gate documented at
-            // dataAidedEntryClearsR34): a DATA-AIDED reading clearing the ladder's own
-            // QPSK R3/4 anchor by >= 1 measured per-reading sigma, below Moderate-class
-            // fading, may enter at R3/4. min(candidate, R3/4): the cap never RAISES the
-            // candidate, and never admits anything above R3/4 — the 16QAM hop stays
-            // adaptive-only (this branch is QPSK-gated and rate-only regardless).
-            if (dataAidedEntryClearsR34(entry_cap_r34_on, snr_db, fading_index,
-                                        data_aided)) {
-                return (ofdmCodeRateValue(candidate) < ofdmCodeRateValue(CodeRate::R3_4))
-                           ? candidate
-                           : CodeRate::R3_4;
-            }
-            return CodeRate::R2_3;
-        }
+    if (modulation == Modulation::QPSK && snr_db >= 18.0f &&
+        fading_index >= kFadingAwgnMax) {
+        return CodeRate::R2_3;
     }
     // Coherent-only band: modulation no longer changes the cap.
     return capInitialOFDMRate(snr_db, fading_index, candidate);
-}
-
-// data_aided: whether the (selection) snr_db rests on the data-aided fade-averaged
-// MC-DPSK estimate — pass Connection::rateSelectionSnrDataAided() at the entry sites.
-// Defaults to false so every unplumbed/legacy caller keeps the conservative cap.
-inline CodeRate capInitialOFDMRate(float snr_db,
-                                   float fading_index,
-                                   CodeRate candidate,
-                                   Modulation modulation,
-                                   bool data_aided = false) {
-    return capInitialOFDMRateImpl(snr_db, fading_index, candidate, modulation,
-                                  data_aided, entryCapR34Enabled());
 }
 
 // Recommend waveform and rate based on SNR and fading index

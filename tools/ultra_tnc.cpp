@@ -696,17 +696,6 @@ private:
                 // (BUG-ASYNC-ACK-ALWAYS-DROPPED).
                 const bool uncertain_inbound =
                     !inbound_group_complete && (recent_rx || channel_busy);
-                if ((air_remaining > 0 || uncertain_inbound) &&
-                    !ultra::protocol::connection_policy::asyncAckNoveltyEnabled()) {
-                    LOG_WARN("AUDIO",
-                             "Dropped tone ACK while inbound OFDM may still be on "
-                             "air (group_complete=%d recent_rx=%d cca_busy=%d "
-                             "air_samples=%llu; ULTRA_ASYNC_ACK_NOVELTY=0)",
-                             inbound_group_complete ? 1 : 0, recent_rx ? 1 : 0,
-                             channel_busy ? 1 : 0,
-                             static_cast<unsigned long long>(air_remaining));
-                    return;
-                }
                 const auto staircase = tone_ack_staircase_.choose();
                 // Capped so the ACK ends before the sender's resend (BUG-RTO-SHORTER-THAN-PEER-ACK).
                 // The modeled cap, then the same deadline from the audio time measured since the

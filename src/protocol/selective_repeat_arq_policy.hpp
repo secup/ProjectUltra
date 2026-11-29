@@ -231,57 +231,6 @@ struct RTOUpdate {
 // wideband window). An adaptive floor (ULTRA_ADAPTIVE_RTO) was tried and retracted: measured srtt
 // already sat at the configured value, so it moved the RTO 0-20 %, not 7.5x (REMOVAL_BACKLOG R12).
 
-// ULTRA_INFLIGHT_RTO (default OFF) — size the retransmission timeout on the frames
-// ACTUALLY OUTSTANDING, not on the window maximum.
-//
-// `configured_ack_timeout_ms` is computed once per mode configuration as
-// computeWideOFDMAckTimeoutMs(mod, rate, arq_.getWindowSize(), ...) — the airtime of a
-// FULL window plus SACK hold, ACK-repeat tail and decode jitter. That is the correct
-// bound while a full burst is in flight: the sender must wait out the whole burst before
-// concluding loss. It is set ONCE and never shrinks.
-//
-// At the END of a transfer one frame is outstanding — ~1.27 s of airtime — and the sender
-// still waits the full-window timeout. Operator observation that prompted this: "would
-// have been a lot faster if it didn't hit a bunch of timeout and retx at the end". One
-// rig transfer took 57 s to deliver its last ~1.4 KB of a 50 KB file, with the sender
-// logging CCA idle=1 through the gap.
-//
-// This is a DIFFERENT defect from ULTRA_ADAPTIVE_RTO, which only stopped the configured
-// value from being used as the estimator's floor. That did not help the tail, and the
-// measurement says why: srtt is averaged over ALL round trips, which are mostly full
-// bursts, so the estimator never learns that a 1-frame tail is cheap. The timeout has to
-// be a FUNCTION of the outstanding count, not a scalar.
-//
-// The Connection supplies a table computed with the SAME policy function at each frame
-// count, so no timing knowledge is duplicated into the ARQ and index [window] reproduces
-// the legacy value exactly.
-inline bool inflightRtoEnabled() {
-    static const bool on = [] {
-        const char* e = std::getenv("ULTRA_INFLIGHT_RTO");
-        return e != nullptr && e[0] == '1' && e[1] == '\0';
-    }();
-    return on;
-}
-
-// RFC 6298 smoothing (alpha 1/8, beta 1/4) of one latency sample; the first sample seeds
-// srtt = L, rttvar = L/2.
-struct LatencyEstimate {
-    float srtt_ms = 0.0f;
-    float rttvar_ms = 0.0f;
-};
-inline LatencyEstimate smoothLatency(bool have_estimate, float srtt_ms, float rttvar_ms,
-                                     float sample_ms) {
-    LatencyEstimate out;
-    if (!have_estimate) {
-        out.srtt_ms = sample_ms;
-        out.rttvar_ms = 0.5f * sample_ms;
-        return out;
-    }
-    out.rttvar_ms = 0.75f * rttvar_ms + 0.25f * std::fabs(srtt_ms - sample_ms);
-    out.srtt_ms = 0.875f * srtt_ms + 0.125f * sample_ms;
-    return out;
-}
-
 inline RTOUpdate updateRTO(bool have_estimator,
                            float previous_srtt_ms,
                            float previous_rttvar_ms,

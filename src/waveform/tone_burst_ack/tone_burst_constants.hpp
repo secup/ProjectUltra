@@ -274,17 +274,11 @@ inline constexpr uint32_t kCostasSymbols = kCostasPattern.size();
 //                0 = hold, 1 = up (+0.5 dB), 2 = down (-2 dB), 3 = reserved/treat-as-hold.
 //                Receiver-derived from the per-burst RX level verdict — see
 //                BUG-QAM16-RIG-LEVEL-BUDGET / ULTRA_SOFTWARE_ALC.)
-//   bits 40..41  move_epoch (2 bits, 2026-07-03, BUG-ARQ-SEQ-COLLISION structural fix,
-//                knob ULTRA_ARQ_MOVE_EPOCH default-OFF): the receiver's last-adopted
-//                ARQ move-epoch echoed back so a stale-era ACK can never retire
-//                re-gridded seqs. These two bits were previously part of the always-
-//                transmitted Hamming ZERO-PAD (bits 40..43 of block 3), so a knob-OFF
-//                build (epoch always 0) is BYTE-IDENTICAL on air to pre-change builds.
-//                DELIBERATELY NOT CRC-COVERED: pulling them into the CRC message would
-//                change every knob-OFF ACK's CRC (init 0xFFF, MSB-first) and break the
-//                default-OFF byte-identity requirement; making CRC coverage knob-
-//                conditional would push a protocol env knob into this stateless codec.
-//                Protection: (15,11) Hamming block 3 corrects 1 bit; a (rare) 2-bit
+//   bits 40..41  move_epoch (2 bits, BUG-ARQ-SEQ-COLLISION structural fix): the
+//                receiver's last-adopted ARQ move-epoch echoed back so a stale-era ACK
+//                can never retire re-gridded seqs. These two bits were previously part
+//                of the always-transmitted Hamming ZERO-PAD (bits 40..43 of block 3).
+//                NOT CRC-COVERED. Protection: (15,11) Hamming block 3 corrects 1 bit; a (rare) 2-bit
 //                miscorrect that lands on the epoch fails SAFE at the sender — an
 //                epoch-mismatched ACK is IGNORED (= ACK-lost -> RTO resend), never
 //                mis-credited.
@@ -320,10 +314,7 @@ inline constexpr uint32_t kCostasSymbols = kCostasPattern.size();
 // 2026-07-02 (b): frame_mask widened 8->16 (wide coherent ARQ window lever) — payload
 // grows 32->40 bits, every field above the mask shifts, and the burst is 34 symbols
 // (was 27). A mixed-version pair mis-parses every ACK -> CRC fail -> retx storm.
-// 2026-07-03 (move_epoch): bits 40..41 (former zero-pad) — byte-identical while
-// ULTRA_ARQ_MOVE_EPOCH is OFF (default). When ON the feature is SEMANTICS-BREAKING:
-// both stations must run it in lockstep (a knob-OFF peer echoes epoch 0 forever, so
-// the knob-ON sender ignores all its ACKs after the first rate-change abort).
+// 2026-07-03 (move_epoch): bits 40..41 (former zero-pad).
 // 2026-07-03 (rung_cmd, Phase 2): bits 42..43 (the LAST former zero-pad bits) —
 // byte-identical while ULTRA_RX_RATE_CMD is OFF (default: cmd 0, CRC span unchanged).
 // When ON the feature is SEMANTICS-BREAKING lockstep TWICE over: the command bits are

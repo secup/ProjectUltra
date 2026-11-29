@@ -716,8 +716,6 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
                 // unsafe, DEFER to the GUI tick. Confirmed quiet sends; at the
                 // deadline, decoder/geometry evidence drops the stale ACK while
                 // energy-only busy sends (the adaptive CCA floor can false-alarm).
-                // ULTRA_ACK_CCA_DEFER_MS=0 opts out (old immediate-key behavior).
-                const uint32_t kAckCcaDeferMs = protocol::connection_policy::ackCcaDeferMs();
                 // F176 GEOMETRIC ACK GATE: the decoder publishes the declared
                 // air-end of the group being received (descriptor geometry, on
                 // the sample clock). Never key an ack before the burst we are
@@ -739,8 +737,7 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
                     protocol::connection_policy::kDescriptorLostReverseTxHoldMs);
                 const bool channel_busy = modem_.channelBusyForTx();
                 if (protocol::connection_policy::shouldDeferToneBurstAck(
-                        kAckCcaDeferMs > 0, channel_busy, air_rem, rx_evidence,
-                        inbound_group_complete)) {
+                        channel_busy, air_rem, rx_evidence, inbound_group_complete)) {
                     const uint32_t air_rem_ms =
                         static_cast<uint32_t>(air_rem / 48);  // 48 kHz
                     const uint32_t defer_ms =
@@ -776,7 +773,6 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
                                 std::chrono::steady_clock::now().time_since_epoch())
                                 .count();
                         ack_defer_timer_reconfirm_ =
-                            !protocol::connection_policy::asyncAckNoveltyEnabled() ||
                             protocol::connection_policy::toneAckIsTimerReconfirm(
                                 now_ms, modem_.lastAnchoredBackstopMs());
                     }
@@ -2589,16 +2585,15 @@ void App::render() {
         // alongside so the meter matches the knob the operator actually set.
         const float fading_now = modem_.getFadingIndex();
         if (fading_now >= protocol::kFadingAwgnMax) {
-            // dialEquivalentSnrDb = the SAME helper the entry selection uses (flat
-            // basis by default; the calibrated affine map under
-            // ULTRA_CONNECT_AFFINE_BASIS) — one source of truth for reading->dial.
+            // dialEquivalentSnrDb = the SAME helper the entry selection uses (the
+            // calibrated affine map) — one source of truth for reading->dial.
             float phys_mean_db = 0.0f, phys_spread_db = 0.0f;
             const size_t phys_n = modem_.physicalSnrStats(phys_mean_db, phys_spread_db);
             snprintf(status_snr_text, sizeof(status_snr_text),
                      "%.1f dB eff (~%.0f dial, %s)", status_snr.snr_db,
                      protocol::connection_policy::evidenceBoundedDialEquivalentSnrDb(
                          status_snr.snr_db, fading_now,
-                         protocol::connection_policy::connectAffineBasisEnabled(),
+                         /*affine_enabled=*/true,
                          phys_mean_db, static_cast<uint32_t>(phys_n)),
                      snrSourceToString(status_snr.source));
         } else {
@@ -4491,15 +4486,14 @@ void App::renderCompactChannelStatus(const LoopbackStats& stats, Modulation data
             const float sidebar_fading = modem_.getFadingIndex();
             if (sidebar_fading >= protocol::kFadingAwgnMax) {
                 // Same one-source-of-truth helper as the bottom status bar and the
-                // entry selection (flat basis by default, calibrated affine map
-                // under ULTRA_CONNECT_AFFINE_BASIS).
+                // entry selection (the calibrated affine map).
                 float phys_mean_db = 0.0f, phys_spread_db = 0.0f;
                 const size_t phys_n = modem_.physicalSnrStats(phys_mean_db, phys_spread_db);
                 snprintf(snr_text, sizeof(snr_text), "%.1f eff (~%.0f dial)",
                          connected_snr_db,
                          protocol::connection_policy::evidenceBoundedDialEquivalentSnrDb(
                              connected_snr_db, sidebar_fading,
-                             protocol::connection_policy::connectAffineBasisEnabled(),
+                             /*affine_enabled=*/true,
                              phys_mean_db, static_cast<uint32_t>(phys_n)));
             } else {
                 snprintf(snr_text, sizeof(snr_text), "%.1f dB", connected_snr_db);

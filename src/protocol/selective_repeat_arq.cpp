@@ -34,26 +34,6 @@ SelectiveRepeatARQ::SelectiveRepeatARQ(const ARQConfig& config)
         config_.ack_batch_size, config_.window_size, MAX_WINDOW);
     adaptive_ack_timeout_ms_ = config_.ack_timeout_ms;
 
-    // BUG-ARQ-SEQ-COLLISION interim salvage — DEFAULT-ON since 2026-07-03 evening:
-    // 9/9 rig field engagements positive (W20 x9, W23 x3, W27 x14, W29 x2, W31 x5,
-    // W32 x8, W35 x8, W36 x9, W37 x15 — ~60 frames rescued, every touched transfer
-    // delivered byte-exact, zero anomalies), unit-tested (test_selective_repeat
-    // 44/44). Salvage is receiver-side and idempotent by construction (offset-keyed
-    // FILE payloads only). ULTRA_BELOW_WINDOW_FILE_SALVAGE=0 opts out.
-    below_window_file_salvage_ = true;
-    if (const char* e = std::getenv("ULTRA_BELOW_WINDOW_FILE_SALVAGE"); e && e[0] == '0') {
-        below_window_file_salvage_ = false;
-    }
-
-    // BUG-ARQ-SEQ-COLLISION structural fix (2026-07-03): move-epoch carried on the
-    // wire so a stale-era ACK can never retire re-gridded seqs and the receiver
-    // never destroys a re-gridded resend. Default OFF = byte-identical;
-    // SEMANTICS/WIRE-BREAKING when ON — BOTH stations must run it (lockstep, no
-    // capability negotiation this increment). Full state machine: the MOVE-EPOCH
-    // block comment in selective_repeat_arq.hpp. Rig-validation-pending.
-    if (const char* e = std::getenv("ULTRA_ARQ_MOVE_EPOCH"); !(e && e[0] == '0')) {  // DEFAULT-ON 2026-07-05
-        move_epoch_enabled_ = true;
-    }
 }
 
 void SelectiveRepeatARQ::setCallsigns(const std::string& local, const std::string& remote) {
@@ -62,9 +42,6 @@ void SelectiveRepeatARQ::setCallsigns(const std::string& local, const std::strin
 }
 
 uint8_t SelectiveRepeatARQ::stampMoveEpochFlags(uint8_t flags, uint16_t seq) const {
-    if (!move_epoch_enabled_) {
-        return flags;  // knob OFF: bits 6-7 and EPOCH_REBASE stay 0 — byte-identical
-    }
     flags = static_cast<uint8_t>(flags | v2::epochToFlags(tx_epoch_));
     // EPOCH_REBASE iff created at the window base: "no un-retired seq below me in
     // this era" — the safe rx_base re-anchor point. The invariant holds for the
@@ -131,10 +108,6 @@ void SelectiveRepeatARQ::discardRxStateForEpochAdoption(const char* reason) {
 }
 
 bool SelectiveRepeatARQ::handleMoveEpochOnData(const v2::DataFrame& frame) {
-    if (!move_epoch_enabled_) {
-        return false;
-    }
-
     const uint8_t frame_epoch = v2::epochFromFlags(frame.flags);
     const bool rebase = (frame.flags & v2::Flags::EPOCH_REBASE) != 0;
 
@@ -209,9 +182,6 @@ bool SelectiveRepeatARQ::handleMoveEpochOnData(const v2::DataFrame& frame) {
 }
 
 bool SelectiveRepeatARQ::adoptPeerWindowAnchor(uint8_t epoch, uint16_t base_low) {
-    if (!move_epoch_enabled_) {
-        return false;
-    }
     epoch = static_cast<uint8_t>(epoch & 0x3u);
     if (epoch == rx_epoch_ && !rx_epoch_wait_rebase_) {
         return false;  // anchored in the sender's era already: our own window is as current
@@ -314,16 +284,14 @@ void SelectiveRepeatARQ::setCodeRate(CodeRate rate) {
         last_ack_bitmap_ = 0;
         ack_dedup_timer_ms_ = 0;
 
-        // MOVE-EPOCH bump (ULTRA_ARQ_MOVE_EPOCH): this rewind re-uses seq numbers
+        // MOVE-EPOCH bump: this rewind re-uses seq numbers
         // for DIFFERENT content — the BUG-ARQ-SEQ-COLLISION precondition. Enter a
         // new era so (a) ACKs formed against the old grid are ignored and (b) the
         // receiver recognizes the re-gridded resends as fresh content. The first
         // frame sent after the rewind (seq == tx_base_seq_) carries EPOCH_REBASE.
-        if (move_epoch_enabled_) {
-            tx_epoch_ = static_cast<uint8_t>((tx_epoch_ + 1) & 0x3);
-            LOG_MODEM(WARN, "SR-ARQ: MOVE-EPOCH bumped to %u on rate-change TX abort",
-                      tx_epoch_);
-        }
+        tx_epoch_ = static_cast<uint8_t>((tx_epoch_ + 1) & 0x3);
+        LOG_MODEM(WARN, "SR-ARQ: MOVE-EPOCH bumped to %u on rate-change TX abort",
+                  tx_epoch_);
 
         LOG_MODEM(WARN,
                   "SR-ARQ: Code rate changed, aborted %zu unACKed in-flight TX slots "
@@ -446,7 +414,6 @@ bool SelectiveRepeatARQ::sendDataWithTypeAndFlags(const Bytes& data,
     tx_window_[slot].first_tx_ms = arq_time_ms_;
     tx_window_[slot].rtt_sample_eligible = true;
     tx_window_[slot].retry_count = 0;
-    noteEgress();
     tx_window_[slot].heard_miss_count = 0;
     tx_window_[slot].acked = false;
     tx_window_[slot].hole_ack_count = 0;
@@ -547,7 +514,6 @@ bool SelectiveRepeatARQ::sendFixedDataWithTypeAndFlags(const Bytes& data,
     tx_window_[slot].first_tx_ms = arq_time_ms_;
     tx_window_[slot].rtt_sample_eligible = true;
     tx_window_[slot].retry_count = 0;
-    noteEgress();
     tx_window_[slot].heard_miss_count = 0;
     tx_window_[slot].acked = false;
     tx_window_[slot].hole_ack_count = 0;
@@ -624,7 +590,6 @@ bool SelectiveRepeatARQ::sendVariableDataWithFlags(const Bytes& data, uint8_t fl
     tx_window_[slot].first_tx_ms = arq_time_ms_;
     tx_window_[slot].rtt_sample_eligible = true;
     tx_window_[slot].retry_count = 0;
-    noteEgress();
     tx_window_[slot].heard_miss_count = 0;
     tx_window_[slot].acked = false;
     tx_window_[slot].hole_ack_count = 0;
@@ -802,7 +767,7 @@ void SelectiveRepeatARQ::handleDataFrame(const v2::DataFrame& frame) {
 
     uint16_t seq = frame.seq;
 
-    // MOVE-EPOCH (ULTRA_ARQ_MOVE_EPOCH, no-op when OFF): adopt a newer era /
+    // MOVE-EPOCH: adopt a newer era /
     // re-anchor on its EPOCH_REBASE base / consume frames during the unanchored
     // interregnum. Runs BEFORE window classification so a re-gridded below-window
     // resend is re-based into the window instead of dying at the seq-keyed dedup.
@@ -1004,36 +969,33 @@ void SelectiveRepeatARQ::handleDataFrame(const v2::DataFrame& frame) {
         }
 
     } else {
-        // BUG-ARQ-SEQ-COLLISION interim salvage (ULTRA_BELOW_WINDOW_FILE_SALVAGE=1,
-        // default OFF): a rate-change abort under ONE-WAY ack loss rewinds the sender to
+        // BUG-ARQ-SEQ-COLLISION salvage: a rate-change abort under ONE-WAY ack loss rewinds the sender to
         // its STALE tx_base and re-chunks DIFFERENT file bytes on the new grid under seq
         // numbers this receiver already retired (rx_base ran ahead). Those frames arrive
         // here as below-window "dupes" and die at the seq-keyed dedup BEFORE the
         // offset-idempotent file layer — whose straddle-merge (file_transfer.cpp,
         // processFileData) was built exactly for the regrid-resend case — can see them
         // (rig W16: 9×(456−384)=648 bytes permanently unresendable, receiver stranded).
-        // With the knob ON, hand FILE_START/FILE_DATA payloads up the SAME delivery
+        // Hand FILE_START/FILE_DATA payloads up the SAME delivery
         // callback advanceRXWindow uses, then fall through to the UNCHANGED out-of-window
         // SACK. NEVER salvage other payload types: messages are seq-deduped only, so
         // re-delivery would duplicate them. Half-space test = strictly-behind-base only
         // (below-window), never far-future.
-        if (below_window_file_salvage_) {
-            const uint16_t behind = static_cast<uint16_t>(rx_base_seq_ - seq);
-            const bool below_window = behind != 0 && behind < 0x8000;
-            const bool file_payload =
-                frame.type == v2::FrameType::DATA && !frame.payload.empty() &&
-                (frame.payload[0] == static_cast<uint8_t>(PayloadType::FILE_START) ||
-                 frame.payload[0] == static_cast<uint8_t>(PayloadType::FILE_DATA));
-            if (below_window && file_payload) {
-                LOG_MODEM(WARN, "SR-ARQ: SALVAGE below-window FILE frame seq=%u", seq);
-                // Mirror advanceRXWindow's delivery contract: the Connection reads
-                // lastRxFlags()/lastRxHadMoreData()/lastRxFrameType() from the callback.
-                // Flags/more_data were already latched from THIS frame at function entry;
-                // latch the type too (it is otherwise only set on in-order delivery).
-                last_rx_frame_type_ = frame.type;
-                if (on_data_received_) {
-                    on_data_received_(frame.payload);
-                }
+        const uint16_t behind = static_cast<uint16_t>(rx_base_seq_ - seq);
+        const bool below_window = behind != 0 && behind < 0x8000;
+        const bool file_payload =
+            frame.type == v2::FrameType::DATA && !frame.payload.empty() &&
+            (frame.payload[0] == static_cast<uint8_t>(PayloadType::FILE_START) ||
+             frame.payload[0] == static_cast<uint8_t>(PayloadType::FILE_DATA));
+        if (below_window && file_payload) {
+            LOG_MODEM(WARN, "SR-ARQ: SALVAGE below-window FILE frame seq=%u", seq);
+            // Mirror advanceRXWindow's delivery contract: the Connection reads
+            // lastRxFlags()/lastRxHadMoreData()/lastRxFrameType() from the callback.
+            // Flags/more_data were already latched from THIS frame at function entry;
+            // latch the type too (it is otherwise only set on in-order delivery).
+            last_rx_frame_type_ = frame.type;
+            if (on_data_received_) {
+                on_data_received_(frame.payload);
             }
         }
         LOG_MODEM(WARN, "SR-ARQ: DATA seq=%d outside window [%d, %d)",
@@ -1072,24 +1034,22 @@ void SelectiveRepeatARQ::handlePartialFrame(const v2::PartialFrameCodewords& par
     if (!partial.valid()) {
         return;
     }
-    // MOVE-EPOCH (no-op when OFF): never merge CWs across eras (a seq re-used on a
+    // MOVE-EPOCH: never merge CWs across eras (a seq re-used on a
     // different grid would mix old/new-era codewords) and stay silent while
     // unanchored. DATA_REPAIR-sourced partials are EXEMPT from the epoch check: the
     // repair header's flags are synthesized (epoch-blind, handleDataRepairFrame) and
     // a cross-era merge is frame-CRC-rejected in tryCompletePartialRXSlot anyway;
     // adoption itself only happens on COMPLETE DATA frames.
-    if (move_epoch_enabled_) {
-        if (rx_epoch_wait_rebase_) {
-            LOG_MODEM(WARN, "SR-ARQ: MOVE-EPOCH unanchored — dropped partial seq=%d",
-                      partial.seq);
-            return;
-        }
-        if (!partial.from_repair && v2::epochFromFlags(partial.flags) != rx_epoch_) {
-            LOG_MODEM(WARN,
-                      "SR-ARQ: MOVE-EPOCH dropped stale/foreign-era partial seq=%d (epoch=%u rx_epoch=%u)",
-                      partial.seq, v2::epochFromFlags(partial.flags), rx_epoch_);
-            return;
-        }
+    if (rx_epoch_wait_rebase_) {
+        LOG_MODEM(WARN, "SR-ARQ: MOVE-EPOCH unanchored — dropped partial seq=%d",
+                  partial.seq);
+        return;
+    }
+    if (!partial.from_repair && v2::epochFromFlags(partial.flags) != rx_epoch_) {
+        LOG_MODEM(WARN,
+                  "SR-ARQ: MOVE-EPOCH dropped stale/foreign-era partial seq=%d (epoch=%u rx_epoch=%u)",
+                  partial.seq, v2::epochFromFlags(partial.flags), rx_epoch_);
+        return;
     }
     if (!isInRXWindow(partial.seq)) {
         LOG_MODEM(WARN, "SR-ARQ: Partial DATA seq=%d outside window [%d, %d)",
@@ -1185,19 +1145,15 @@ void SelectiveRepeatARQ::handleDataRepairFrame(const v2::DataRepairFrame& repair
 }
 
 bool SelectiveRepeatARQ::handleAckFrame(const v2::ControlFrame& frame) {
-    silent_timeout_rounds_ = 0;  // the peer is heard: the next timeout is the measured one again
     uint16_t seq = frame.seq;
     uint32_t bitmap = arq_policy::decodeSackBitmap(frame.payload);
 
-    // MOVE-EPOCH (ULTRA_ARQ_MOVE_EPOCH, no-op when OFF): the ACK's era echo rides
+    // MOVE-EPOCH: the ACK's era echo rides
     // SACK bitmap bits 16-17 (the window bitmap occupies bits 0-15 — MAX_WINDOW=16;
     // bits 24-31 must stay clear of the decodeSackBitmap legacy-8-bit shim). Strip
     // it before ANY bitmap use.
-    uint8_t ack_epoch = 0;
-    if (move_epoch_enabled_) {
-        ack_epoch = static_cast<uint8_t>((bitmap >> 16) & 0x3u);
-        bitmap &= 0xFFFFu;
-    }
+    const uint8_t ack_epoch = static_cast<uint8_t>((bitmap >> 16) & 0x3u);
+    bitmap &= 0xFFFFu;
 
     LOG_MODEM(INFO, "SR-ARQ: ACK seq=%d bitmap=0x%08X (base=%d, in_flight=%zu)",
               seq, bitmap, tx_base_seq_, tx_in_flight_);
@@ -1219,7 +1175,7 @@ bool SelectiveRepeatARQ::handleAckFrame(const v2::ControlFrame& frame) {
     // (identical to ACK loss: the RTO resends). Returns BEFORE the dedup-signature
     // update and before last_ack_progress_frames_ is touched (§RETX-PACING: non-fresh
     // acks never count as a round).
-    if (move_epoch_enabled_ && ack_epoch != tx_epoch_) {
+    if (ack_epoch != tx_epoch_) {
         stats_.stale_epoch_acks_ignored++;
         LOG_MODEM(WARN,
                   "SR-ARQ: stale-epoch ACK ignored (ack_epoch=%u tx_epoch=%u seq=%d bitmap=0x%08X)",
@@ -1544,7 +1500,6 @@ bool SelectiveRepeatARQ::timeoutRetransmitDue(uint32_t elapsed_ms) const {
 
 void SelectiveRepeatARQ::tick(uint32_t elapsed_ms) {
     arq_time_ms_ += elapsed_ms;
-    keepalive_silent_ms_ += elapsed_ms;  // reset on each sendSack() emit
 
     if (ack_dedup_timer_ms_ > 0) {
         if (elapsed_ms >= ack_dedup_timer_ms_) {
@@ -1794,12 +1749,6 @@ void SelectiveRepeatARQ::performRetransmitFrame(
     size_t slot, RetransmitCause cause,
     std::vector<Bytes>* deferred_timeout_batch) {
     TXSlot& s = tx_window_[slot];
-    if (cause == RetransmitCause::TIMEOUT && arq_time_ms_ != last_timeout_round_ms_) {
-        // One round per tick: a burst's frames time out together.
-        last_timeout_round_ms_ = arq_time_ms_;
-        ++silent_timeout_rounds_;
-    }
-
     s.repair_in_flight = false;
     s.repair_guard_ms = 0;
     s.last_repair_bitmap = 0;
@@ -1883,12 +1832,11 @@ void SelectiveRepeatARQ::performRetransmitFrame(
         case RetransmitCause::NACK: stats_.retransmissions_nack++; break;
     }
     // A resend waits for the burst it is part of, not for a full window: with one frame left
-    // outstanding that is one frame's round trip (BUG-MCDPSK-RTO-FULL-WINDOW; the same flaw
-    // kept ULTRA_INFLIGHT_RTO from fixing the OFDM tail). Without a table this is the scalar.
+    // outstanding that is one frame's round trip (BUG-MCDPSK-RTO-FULL-WINDOW). Without a table
+    // this is the scalar.
     s.timeout_ms = ackTimeoutForFrames(tx_in_flight_);
     s.timeout_suspended = false;
     s.timeout_transition_suspended = false;
-    noteEgress();
     if (cause == RetransmitCause::TIMEOUT && deferred_timeout_batch != nullptr) {
         deferred_timeout_batch->push_back(s.frame_data);
     } else {
@@ -2141,7 +2089,7 @@ bool SelectiveRepeatARQ::isToneBurstAckPlausible(uint8_t group_seq6,
                                                  uint32_t bitmap,
                                                  uint8_t move_epoch) const {
     if (tx_in_flight_ == 0) return false;
-    if (move_epoch_enabled_ && (move_epoch & 0x3u) != tx_epoch_) return false;
+    if ((move_epoch & 0x3u) != tx_epoch_) return false;
 
     const uint16_t ref = static_cast<uint16_t>((tx_base_seq_ - 1) & 0xFFFF);
     const uint16_t span =
@@ -2189,7 +2137,7 @@ bool SelectiveRepeatARQ::onToneBurstAck(uint8_t group_seq6, uint32_t bitmap,
         return false;
     }
 
-    if (move_epoch_enabled_ && (move_epoch & 0x3u) != tx_epoch_) {
+    if ((move_epoch & 0x3u) != tx_epoch_) {
         stats_.stale_epoch_acks_ignored++;
         LOG_MODEM(WARN,
                   "SR-ARQ: TONE-BURST ack epoch=%u does not match tx_epoch=%u "
@@ -2215,11 +2163,9 @@ bool SelectiveRepeatARQ::onToneBurstAck(uint8_t group_seq6, uint32_t bitmap,
 
     // MOVE-EPOCH: fold the tone-burst payload's epoch echo into bitmap bits 16-17
     // (the tone frame_mask is 16 bits, so those bits are free) so handleAckFrame
-    // extracts/gates it uniformly with SACK control frames. No-op when OFF.
-    if (move_epoch_enabled_) {
-        bitmap = (bitmap & 0xFFFFu) |
-                 (static_cast<uint32_t>(move_epoch & 0x3u) << 16);
-    }
+    // extracts/gates it uniformly with SACK control frames.
+    bitmap = (bitmap & 0xFFFFu) |
+             (static_cast<uint32_t>(move_epoch & 0x3u) << 16);
 
     // Drive the standard ack path so selective-repeat (cumulative advance + hole
     // detection + retransmit + send-complete) behaves identically to a SACK frame.
@@ -2243,7 +2189,7 @@ void SelectiveRepeatARQ::endGroupReceiveAndAck() {
     group_ack_deferred_ = false;
     // MOVE-EPOCH unanchored interregnum: total ack silence (see sendSack) — skip the
     // trigger counter too so the "trigger counters sum to sacks_sent" invariant holds.
-    if (move_epoch_enabled_ && rx_epoch_wait_rebase_) {
+    if (rx_epoch_wait_rebase_) {
         LOG_MODEM(WARN, "SR-ARQ: MOVE-EPOCH unanchored — group ack suppressed");
         return;
     }
@@ -2335,19 +2281,6 @@ size_t SelectiveRepeatARQ::bufferedRxFrameCount() const {
     return count;
 }
 
-bool SelectiveRepeatARQ::keepaliveAckIfStalled(uint32_t threshold_ms) {
-    if (!(rx_base_seq_ > 0 && last_rx_more_data_ &&
-          keepalive_silent_ms_ >= threshold_ms)) {
-        return false;
-    }
-    LOG_MODEM(INFO,
-              "SR-ARQ: keepalive ACK — receiver silent %u ms during active RX "
-              "(base=%u, stall recovery)",
-              keepalive_silent_ms_, rx_base_seq_);
-    sendSack();  // re-emit current cumulative state; resets keepalive_silent_ms_
-    return true;
-}
-
 void SelectiveRepeatARQ::sendSack() {
     // MOVE-EPOCH: TOTAL ack silence while unanchored — rx_base_seq_ is still an
     // old-era number, so ANY cumulative claim built from it would fabricate
@@ -2355,12 +2288,11 @@ void SelectiveRepeatARQ::sendSack() {
     // the EPOCH_REBASE era base, which anchors us and lifts the silence. Single
     // choke point: covers the tone-burst branch, the SACK-frame branch, delayed/
     // out-of-window/partial-triggered sends and endGroupReceiveAndAck alike.
-    if (move_epoch_enabled_ && rx_epoch_wait_rebase_) {
+    if (rx_epoch_wait_rebase_) {
         LOG_MODEM(WARN, "SR-ARQ: MOVE-EPOCH unanchored — SACK suppressed (awaiting rebase)");
         return;
     }
 
-    keepalive_silent_ms_ = 0;  // we are emitting an ACK now → not silent
 
     uint32_t bitmap = buildRXBitmap();
     uint16_t base_seq = (rx_base_seq_ - 1) & 0xFFFF;
@@ -2394,9 +2326,8 @@ void SelectiveRepeatARQ::sendSack() {
         }
         // MOVE-EPOCH echo rides a dedicated callback argument (the Connection
         // truncates `bitmap` to the 16-bit wire frame_mask, so in-band bits would
-        // be lost); always 0 while the knob is OFF.
-        on_emit_tone_burst_sack_(base_seq, bitmap, sack_has_final,
-                                 move_epoch_enabled_ ? rx_epoch_ : 0);
+        // be lost).
+        on_emit_tone_burst_sack_(base_seq, bitmap, sack_has_final, rx_epoch_);
         return;
     }
 
@@ -2404,12 +2335,9 @@ void SelectiveRepeatARQ::sendSack() {
 
     // MOVE-EPOCH echo on the SACK control frame: bits 16-17 of the bitmap word
     // (window bitmap occupies bits 0-15; bits 24-31 must stay 0 for the
-    // decodeSackBitmap legacy-8-bit shim). Zero when the knob is OFF —
-    // byte-identical.
+    // decodeSackBitmap legacy-8-bit shim).
     const uint32_t wire_bitmap =
-        move_epoch_enabled_
-            ? (bitmap | (static_cast<uint32_t>(rx_epoch_ & 0x3u) << 16))
-            : bitmap;
+        bitmap | (static_cast<uint32_t>(rx_epoch_ & 0x3u) << 16);
 
     // Use NACK with bitmap as SACK
     auto sack = v2::ControlFrame::makeNack(local_call_, remote_call_,
@@ -2694,10 +2622,9 @@ size_t SelectiveRepeatARQ::rearmTransmittedDataFrames(
     return rearmed;
 }
 
-// The timeout for the burst CURRENTLY outstanding (see
-// selective_repeat_arq_policy.hpp::inflightRtoEnabled for why a scalar is wrong at the tail of
-// a transfer). Used whenever the Connection supplied a table — MC-DPSK by default
-// (ULTRA_MCDPSK_INFLIGHT_RTO), wideband OFDM only under ULTRA_INFLIGHT_RTO — else the scalar.
+// The timeout for the burst CURRENTLY outstanding: a scalar sized for a full window makes the
+// tail of a transfer (one frame outstanding) wait a whole window's round trip. Used whenever the
+// Connection supplied a table (MC-DPSK) — else the scalar.
 uint32_t SelectiveRepeatARQ::ackTimeoutForFrames(size_t frames) const {
     if (ack_timeout_table_n_ == 0) {
         return currentAckTimeoutMs();
@@ -2707,32 +2634,7 @@ uint32_t SelectiveRepeatARQ::ackTimeoutForFrames(size_t frames) const {
     if (t == 0) return currentAckTimeoutMs();
     // Never exceed the scalar: the table is a REDUCTION for small bursts, never a licence
     // to wait longer than the configured bound.
-    const uint32_t ceiling = std::min(t, currentAckTimeoutMs());
-    if (!measured_burst_rto_ || !have_post_burst_latency_) {
-        return ceiling;
-    }
-    // The burst's own airtime plus the latency its ACK has been measured to take after it.
-    const double latency =
-        static_cast<double>(post_burst_latency_srtt_ms_) +
-        std::max(4.0 * static_cast<double>(post_burst_latency_rttvar_ms_),
-                 static_cast<double>(latency_guard_ms_));
-    const double base = static_cast<double>(burst_overhead_ms_) +
-                        static_cast<double>(idx) * static_cast<double>(frame_airtime_ms_) +
-                        latency + static_cast<double>(latency_extra_ms_);
-    const double backed_off =
-        std::ldexp(base, static_cast<int>(std::min<uint32_t>(silent_timeout_rounds_, 8)));
-    return static_cast<uint32_t>(std::min(backed_off, static_cast<double>(ceiling)));
-}
-
-void SelectiveRepeatARQ::noteEgress() {
-    if (!measured_burst_rto_) {
-        return;
-    }
-    if (arq_time_ms_ != egress_group_tx_ms_) {
-        egress_group_tx_ms_ = arq_time_ms_;
-        egress_group_airtime_ms_ = burst_overhead_ms_;
-    }
-    egress_group_airtime_ms_ += frame_airtime_ms_;
+    return std::min(t, currentAckTimeoutMs());
 }
 
 // Re-arm every outstanding slot to the timeout for the burst as it now stands. Called as
@@ -2763,25 +2665,6 @@ void SelectiveRepeatARQ::maybeSampleRTT(TXSlot& slot) {
     if (!arq_policy::shouldUseRTTSample(
             true, arq_time_ms_, slot.first_tx_ms)) {
         return;
-    }
-
-    // One post-burst latency sample per burst, from the first of its frames to be acknowledged.
-    if (measured_burst_rto_ && slot.first_tx_ms == egress_group_tx_ms_ &&
-        egress_group_tx_ms_ != last_latency_sample_tx_ms_ &&
-        sample_ms > egress_group_airtime_ms_) {
-        last_latency_sample_tx_ms_ = egress_group_tx_ms_;
-        const auto latency = arq_policy::smoothLatency(
-            have_post_burst_latency_, post_burst_latency_srtt_ms_,
-            post_burst_latency_rttvar_ms_,
-            static_cast<float>(sample_ms - egress_group_airtime_ms_));
-        post_burst_latency_srtt_ms_ = latency.srtt_ms;
-        post_burst_latency_rttvar_ms_ = latency.rttvar_ms;
-        have_post_burst_latency_ = true;
-        LOG_MODEM(INFO,
-                  "SR-ARQ: post-burst ACK latency %u ms after a %u ms burst: srtt=%.0f "
-                  "rttvar=%.0f ms",
-                  sample_ms - egress_group_airtime_ms_, egress_group_airtime_ms_,
-                  post_burst_latency_srtt_ms_, post_burst_latency_rttvar_ms_);
     }
 
     // RFC6298-style estimator (Karn-safe: retransmitted slots are marked ineligible).
@@ -2974,7 +2857,7 @@ void SelectiveRepeatARQ::abortPendingTx(bool force_move_epoch_bump) {
         ++tx_abort_generation_;  // in-flight frames abandoned (txAbortGeneration)
     }
 
-    if (move_epoch_enabled_ && dropped_payload) {
+    if (dropped_payload) {
         tx_epoch_ = static_cast<uint8_t>((tx_epoch_ + 1) & 0x3);
         LOG_MODEM(WARN, "SR-ARQ: MOVE-EPOCH bumped to %u on pending-TX abort%s",
                   tx_epoch_, force_move_epoch_bump ? " (terminal failure)" : " (regrid)");
@@ -3050,14 +2933,6 @@ void SelectiveRepeatARQ::reset() {
     srtt_ms_ = 0.0f;
     rttvar_ms_ = 0.0f;
     adaptive_ack_timeout_ms_ = config_.ack_timeout_ms;
-    egress_group_tx_ms_ = UINT64_MAX;
-    egress_group_airtime_ms_ = 0;
-    last_latency_sample_tx_ms_ = UINT64_MAX;
-    have_post_burst_latency_ = false;
-    post_burst_latency_srtt_ms_ = 0.0f;
-    post_burst_latency_rttvar_ms_ = 0.0f;
-    silent_timeout_rounds_ = 0;
-    last_timeout_round_ms_ = UINT64_MAX;
 
     // MOVE-EPOCH: a reset is a new session — both stations restart at era 0,
     // anchored (matches seq counters restarting at 0).

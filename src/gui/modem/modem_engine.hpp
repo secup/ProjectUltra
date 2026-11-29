@@ -225,10 +225,9 @@ public:
     void setBurstGroupCallback(BurstGroupCallback callback) {
         burst_group_callback_ = std::move(callback);
     }
-    // DESC-SWITCH Phase 1 (ULTRA_DESCRIPTOR_MODE_SWITCH): delegate the decoder's
+    // DESC-SWITCH Phase 1: delegate the decoder's
     // mode-hop BURST_HEADER notification (streaming_decoder.hpp typedef) to the
     // protocol layer — wired by wireModemToProtocol like the tone-burst ACK path.
-    // Only fires when the knob is ON (decoder-gated); byte-identical OFF.
     // The listen-before-ACK gate: an incoming burst may be on either waveform (dual-listen).
     // Audio time since the session decoder's last accepted group anchor; -1 when none or when the
     // session does not run wideband OFDM (only OFDM groups record one).
@@ -280,11 +279,6 @@ public:
     }
     void setMcDpskFrameLostCallback(std::function<void(int modulation)> callback) {
         mcdpsk_frame_lost_cb_ = std::move(callback);
-        wireDecoderRoleCallbacks();
-    }
-    // A burst whose last frames (turn_over) or first frame the primary decoder lost.
-    void setMcDpskTurnLossCallback(std::function<void(bool turn_over)> callback) {
-        mcdpsk_turn_loss_cb_ = std::move(callback);
         wireDecoderRoleCallbacks();
     }
     void setBurstOutcomeUnknownCallback(std::function<void()> callback) {
@@ -673,7 +667,6 @@ private:
     std::function<void(bool)> mcdpsk_margin_cb_;
     std::function<void(int)> mcdpsk_geometry_cb_;
     std::function<void(int)> mcdpsk_frame_lost_cb_;
-    std::function<void(bool)> mcdpsk_turn_loss_cb_;
     std::function<void()> burst_outcome_unknown_cb_;
     DescriptorModeChangeCallback descriptor_mode_change_cb_;
     BurstWindowAnchorCallback burst_window_anchor_cb_;
