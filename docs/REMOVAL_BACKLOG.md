@@ -556,6 +556,14 @@ Sourced from `MODEM_INFRASTRUCTURE_MAP.md §7` (file:line authoritative there):
   the LIVE linear-interpolation table used every symbol in `updateChannelEstimate` — do NOT cut
   those with the phasors. Same for `all_carrier_fft_indices` and `is_pilot_logical`.
 
+- **2026-11-29 cleanup leftovers (still to do):** the burst-group callback's `bool interleaved`
+  argument (always false, ~59 call sites); `isBurstInterleavedOFDMMode` /
+  `shouldPadBurstInterleaveGroup` / `kBurstInterleaveGroupFrames` are LIVE padding logic with
+  misleading names (rename, don't delete); `Connection::burst_interleave_off_` (unread);
+  `use_burst_transport_` (always true, R1); `tests/bench_fade_interleave.cpp` (its interleaver is
+  gone); the demodulator's `setActiveLDPCBlockSize` (no callers, stays 648); `adaptive_rate_enabled_`
+  (test seam only; ~23 tests use `disableAdaptiveRate()`).
+
 ## Conditional removal — `ULTRA_ITERATIVE_CHEST` (added 2026-07-29)
 
 Not decided-dead; logged here so the decision point is not lost.

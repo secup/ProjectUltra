@@ -31,8 +31,31 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 - **Kept:** operator/test forces, the `ULTRA_FAST` stack and the knobs waiting on a hardware A/B
   (R14-R19), `ULTRA_PEAK_CONTROL`, `ULTRA_SIM_PAPR_PENALTY`, `ULTRA_MAX_BURST_AIRTIME_MS`, all
   diagnostic/oracle knobs.
-- **Verification:** ctest 131/131 (tests deleted with the arms they covered). GUI gate main vs
-  branch: see the entry's A/B line below.
+- **Second pass (orphans):** provisional-key HARQ leftovers (`decodeFixedFrame`'s
+  `harq_key_provisional`, `SoftCombineBuffer::ProvisionalContext`, the always-zero profiler counters),
+  `CfoTracker::rollbackToCertified`, the silent-ACK-repeat policy helpers,
+  `selectBurstLiftingZ`/`physicalDataFrameCodewordsFor` (always 27 / the logical CW count), the SR-ARQ
+  sacked-frame-discarded callback, `countUnackedFrameIdentities`, `mcDpskFirstFrameLookaheadMs`, the
+  latent controller's tie-break probe.
+- **Third pass (unreachable paths):** with every sender on LDPC Z=27, the receive-side Z=81
+  machinery (classic long-geometry recovery, commanded-geometry resolver, learned rung-geometry table,
+  the decoder's Z test override, `measure_ack_fer --ldpc-z`) is gone; with cross-frame interleave
+  frozen off, the interleaved-burst TX/RX paths, `fec::BurstInterleaver`, the descriptor interleave
+  flag and `measure_ack_fer --burst-interleave` are gone. `kUnifiedSeqEnabled`/
+  `kInteractiveToneAckEnabled` (frozen true) inlined. Renames: `setBurstGroupSize`,
+  `groupStartMarkerLatched`. Air bytes unchanged: BURST_HEADER byte 5 is still written as 27 and now
+  ignored on receive; bit 0 of byte 4 (was the interleave flag) is reserved, always 0.
+- **Comments:** ~700 dated history comments in src/, include/ and tests/ rewritten to say what the
+  code does now and why (src/ dated comment lines 508 -> 0); a strip-comments checker confirmed no
+  code changed. Fixed comments that contradicted the code (MC-DPSK rungs, `kFadingGoodMax` 0.76,
+  OFDM_NARROW window 4, ALC drive ceiling 0.70, AWGN entry floor 2.5 dB, among others).
+- **Size:** 190 files, +3,847 / -16,222 (net -12,375 lines).
+- **Verification:** ctest 130/130 (tests deleted with the code they covered); CI green on Linux,
+  macOS, Windows. GUI gate main vs branch, 4 cells x 3 seeds (AWGN 20 / Good 20 / AWGN 3 / Good -2,
+  7.3 Hz): AWGN and Good 20 identical to the second, AWGN 3 within 1-7 s. Good -2 dB (1 KB) varies
+  with timing: the same channel seed lands on one of a few outcome patterns (230 / 276 / 316 s on
+  seed 33 on both builds); a DSP-only build that cannot change MC-DPSK logic shifted the mix as
+  well. Final multi-seed result: see the next line.
 
 ## 2026-11-28 — README: one current performance table
 
