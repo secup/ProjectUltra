@@ -169,12 +169,10 @@ TNCSession::TNCSession(ModemAdapter& modem, EmitFn cmd_emit, DataOutFn data_out)
     : modem_(modem),
       cmd_emit_(std::move(cmd_emit)),
       data_out_(std::move(data_out)) {
-    // Flush-batching is the DEFAULT: accumulate the host's data-port stream and flush at a
-    // burst-worth (kBurstFlushTargetBytes) or when the host goes idle, so a multi-frame body
-    // ships as fuller bursts instead of one tiny burst per host chunk. The BUFFER level is
-    // ALWAYS reported HONESTLY (handleDataBytes -> onModemBufferLevel = true backlog); the old
-    // under-report-to-milk-PAT trick is GONE. Opt out with ULTRA_TNC_ACCUM_DISABLE for the
-    // legacy per-chunk 200 ms flush (each host chunk bursts on its own via the unified path).
+    // Flush-batching: accumulate the host's data-port stream and flush at a burst-worth
+    // (kBurstFlushTargetBytes) or when the host goes idle, so a multi-frame body ships as
+    // fuller bursts instead of one tiny burst per host chunk. The BUFFER level is ALWAYS
+    // reported HONESTLY (handleDataBytes -> onModemBufferLevel = true backlog).
     {
         std::random_device rd;
         const uint64_t token = (static_cast<uint64_t>(rd()) << 32) ^ static_cast<uint64_t>(rd());
@@ -182,12 +180,8 @@ TNCSession::TNCSession(ModemAdapter& modem, EmitFn cmd_emit, DataOutFn data_out)
         std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(token));
         tx_temp_token_ = buf;
     }
-    bulk_accum_ = std::getenv("ULTRA_TNC_ACCUM_DISABLE") == nullptr;
     accum_probe_ = std::getenv("ULTRA_TNC_ACCUM_PROBE") != nullptr;
     flush_log_ = std::getenv("ULTRA_TNC_FLUSH_LOG") != nullptr;
-    if (accum_probe_) {
-        bulk_accum_ = true;  // measuring the bulk-accumulate body size requires bulk mode
-    }
 }
 
 bool TNCSession::handleControlLine(std::string_view line) {
@@ -284,8 +278,7 @@ void TNCSession::handleDataBytes(const std::vector<uint8_t>& bytes) {
     const bool modem_ready = modem_.getTxBackloggBytes() == 0;
     if (data_tx_buffer_.size() >= kDataTxFlushSizeBytes) {
         flushDataTxBuffer();  // hard ceiling — bound the staging buffer
-    } else if (bulk_accum_ && modem_ready &&
-               data_tx_buffer_.size() >= kBurstFlushTargetBytes) {
+    } else if (modem_ready && data_tx_buffer_.size() >= kBurstFlushTargetBytes) {
         // Accumulated a burst-worth and the TX path is free: ship it now as one burst
         // transport unit rather than waiting for the idle timer. The next chunk
         // accumulates while this one transmits.
@@ -501,7 +494,7 @@ void TNCSession::tick(uint32_t elapsed_ms) {
     // BUFFER update has gone out, re-emit the current level so Pat's Flush()
     // 60 s timer keeps resetting through burst-path group-ACK stalls. Without
     // this the burst delivers correctly but Pat aborts the exchange mid-send.
-    if (bulk_accum_ && state_ == State::CONNECTED && last_buffer_level_ > 0 &&
+    if (state_ == State::CONNECTED && last_buffer_level_ > 0 &&
         last_buffer_emit_ms_ >= kBufferKeepaliveMs) {
         emitBuffer(last_buffer_level_);
     }
@@ -510,15 +503,13 @@ void TNCSession::tick(uint32_t elapsed_ms) {
         data_tx_quiet_ms_ += elapsed_ms;
         // Flush only when the modem TX path is free — a sendFile while the previous
         // burst is still transmitting fails ("file transfer in progress") and would
-        // retry every tick, churning. Two triggers fire it in bulk mode: a burst-worth
-        // is ready (SIZE TARGET), or PAT has gone idle (kDataTxBulkQuietMs) meaning the
-        // body/message is complete — flush whatever remains (the sub-target tail, or a
-        // small interactive message). Legacy (bulk off) keeps the per-chunk 200 ms flush.
-        const bool modem_ready = !bulk_accum_ || modem_.getTxBackloggBytes() == 0;
-        const uint32_t idle_thresh = bulk_accum_ ? kDataTxBulkQuietMs : kDataTxFlushQuietMs;
-        const bool have_burst_worth =
-            bulk_accum_ && data_tx_buffer_.size() >= kBurstFlushTargetBytes;
-        const bool idle_done = data_tx_quiet_ms_ >= idle_thresh;
+        // retry every tick, churning. Two triggers fire it: a burst-worth is ready (SIZE
+        // TARGET), or PAT has gone idle (kDataTxBulkQuietMs) meaning the body/message is
+        // complete — flush whatever remains (the sub-target tail, or a small interactive
+        // message).
+        const bool modem_ready = modem_.getTxBackloggBytes() == 0;
+        const bool have_burst_worth = data_tx_buffer_.size() >= kBurstFlushTargetBytes;
+        const bool idle_done = data_tx_quiet_ms_ >= kDataTxBulkQuietMs;
         if (modem_ready && (have_burst_worth || idle_done)) {
             flushDataTxBuffer();
         }
@@ -571,7 +562,7 @@ void TNCSession::flushDataTxBuffer() {
     // transport — a sub-target body tail must NOT drop to the interactive sendBinary
     // path, or it reassembles out of order against the bursted prefix → corruption).
     const bool route_burst =
-        wire.size() > kInteractiveMaxBytes || (bulk_accum_ && bulk_burst_started_);
+        wire.size() > kInteractiveMaxBytes || bulk_burst_started_;
 
     if (accum_probe_ || flush_log_) {
         // STEP-1: report what PAT handed us at this flush. Interactive (handshake)
@@ -636,7 +627,7 @@ void TNCSession::flushDataTxBuffer() {
         data_tx_buffer_.clear();
         tx_temp_paths_.push_back(temp_path);
         // Lock the rest of this feed onto the burst transport (ordering invariant).
-        if (bulk_accum_) bulk_burst_started_ = true;
+        bulk_burst_started_ = true;
     } else {
         // Engine refused (queue full / not CONNECTED): keep data_tx_buffer_ intact so the
         // next quiet-period flush retries. Pat sees BUFFER N stay nonzero and backs off.

@@ -61,8 +61,6 @@ public:
     // inbound frames addressed to the operator's current callsign are not dropped.
     void setLocalCallsign(const std::string& call);
     void setSoftCombineBuffer(fec::SoftCombineBuffer* buffer);
-    void setHarqProvisionalContextCallback(
-        StreamingDecoder::HarqProvisionalContextCallback cb);
 
     // ========================================================================
     // CONFIGURATION
@@ -463,9 +461,9 @@ public:
     bool isHandshakeComplete() const { return handshake_complete_; }
 
     // #70: forward the handshake-stage gate (bare-chirp-expected) to the decoder so
-    // ULTRA_ROBUST_IDLE_PING only fires a robust chirp-lock PONG when the local
+    // the robust idle PING only fires a chirp-lock PONG when the local
     // station expects a BARE CHIRP next (idle/probing), never a data control frame
-    // (connecting -> CONNECT_ACK). No-op unless the knob is set.
+    // (connecting -> CONNECT_ACK).
     void setBareChirpExpected(bool v) {
         if (streaming_decoder_) streaming_decoder_->setBareChirpExpected(v);
     }
@@ -682,7 +680,6 @@ private:
     ToneBurstAckCallback tone_ack_cb_;
     ToneBurstAckAcceptancePredicate tone_ack_predicate_;
     std::function<size_t()> tone_ack_span_provider_;
-    StreamingDecoder::HarqProvisionalContextCallback harq_context_cb_;
     fec::SoftCombineBuffer* soft_combine_buffer_ = nullptr;
     uint32_t mcdpsk_local_hash_ = 0;
     uint32_t mcdpsk_peer_hash_ = 0;

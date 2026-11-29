@@ -135,12 +135,6 @@ void ModemEngine::setSoftCombineBuffer(fec::SoftCombineBuffer* buffer) {
     forEachRxDecoder([&](StreamingDecoder* d) { d->setSoftCombineBuffer(buffer); });
 }
 
-void ModemEngine::setHarqProvisionalContextCallback(
-    StreamingDecoder::HarqProvisionalContextCallback cb) {
-    harq_context_cb_ = std::move(cb);
-    forEachRxDecoder([&](StreamingDecoder* d) { d->setHarqProvisionalContextCallback(harq_context_cb_); });
-}
-
 // ============================================================================
 // CONFIGURATION
 // ============================================================================
@@ -354,36 +348,16 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
     const bool is_disconnect_teardown_ack = header.valid &&
         header.type == protocol::v2::FrameType::ACK &&
         header.seq == protocol::v2::DISCONNECT_SEQ;
-    // ULTRA_LIGHT_TURN_TOKENS (default OFF => byte-identical): let the DATA-turn
-    // NEGOTIATION pair ride a light preamble.
-    //
-    // These two are NOT in the same acquisition situation as the burst-coordination
-    // tokens below, even though they were bundled with them. GROUP_ACK crosses a
-    // turnaround after an ~11 s data burst, so the peer is genuinely cold (measured:
-    // light correlates ~0.88, rejected by the 0.90 gate) — that stays full-anchored.
-    // TURNOVER/TURN_REQUEST are exchanged every ~4 s DURING a negotiation, so the peer
-    // decoded one of our frames seconds ago and is warm. They also change no geometry
-    // (unlike MODE_CHANGE), so the peer's sync remains valid by construction.
-    //
-    // The cost of the bundling, measured on IONOS: a 20-byte turn frame with a full
-    // dual-chirp anchor is 67,680 samples = 1.41 s, versus 10,080 = 0.21 s light — 6.7x.
-    // Two of those per exchange occupy 2.82 s of a 4.33 s retry cycle (~65%), which is
-    // why the grant cannot fit in the requester's listening window: 121 grants
-    // transmitted / 7 decoded, handovers 41-176 s, half the return transfers lost.
-    // At 0.21 s the same exchange occupies ~10% and the collision window disappears
-    // rather than being tuned around.
-    static const bool kLightTurnTokens = [] {
-        const char* e = std::getenv("ULTRA_LIGHT_TURN_TOKENS");
-        return e != nullptr && std::atoi(e) != 0;
-    }();
+    // TURNOVER/TURN_REQUEST carry a full anchor like the other link-state tokens.
+    // A light-preamble variant was measured (a full-anchored 20-byte turn frame is
+    // 1.41 s vs 0.21 s light) but never adopted.
     const bool is_turn_negotiation = header.valid &&
         (header.type == protocol::v2::FrameType::TURNOVER ||
          header.type == protocol::v2::FrameType::TURN_REQUEST);
 
     const bool is_turn_control = header.valid &&
-        ((!kLightTurnTokens &&
-          (header.type == protocol::v2::FrameType::TURNOVER ||
-           header.type == protocol::v2::FrameType::TURN_REQUEST)) ||
+        (header.type == protocol::v2::FrameType::TURNOVER ||
+         header.type == protocol::v2::FrameType::TURN_REQUEST ||
          header.type == protocol::v2::FrameType::FILE_CANCEL ||
          // §14.27: the GROUP_ACK is the one-way burst transport's whole-burst
          // coordination token. It crosses a half-duplex turnaround AFTER an ~11 s
@@ -421,15 +395,11 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
     // physically contiguous frames inside transmitBurst().
     //
     // Connected OFDM ACK/NACK control frames stay light for turnaround
-    // efficiency. FILE_CANCEL, the burst-coordination tokens (GROUP_ACK/NACK,
-    // DISCONNECT) and MODE_CHANGE carry a full anchor: the first three cross to a
-    // peer that is genuinely cold, and MODE_CHANGE changes the physical geometry the
-    // peer would need the anchor to re-acquire.
-    //
-    // TURNOVER/TURN_REQUEST are split out under ULTRA_LIGHT_TURN_TOKENS (see above):
-    // they are exchanged every few seconds during a negotiation against a WARM peer
-    // and change no geometry, so the full anchor buys robustness that is already
-    // there and costs 6.7x the airtime on the one frame that must fit in a gap.
+    // efficiency. FILE_CANCEL, the turn tokens (TURNOVER/TURN_REQUEST), the
+    // burst-coordination tokens (GROUP_ACK/NACK, DISCONNECT) and MODE_CHANGE carry a
+    // full anchor: the coordination tokens cross to a peer that is genuinely cold, and
+    // MODE_CHANGE changes the physical geometry the peer would need the anchor to
+    // re-acquire.
     bool use_light = ((connected_ && handshake_complete_) || is_disconnect_ack) &&
                      is_ofdm &&
                      !is_data_frame &&
@@ -607,28 +577,8 @@ std::vector<float> ModemEngine::transmitBurst(
     // faithful harness incl. a deliberately mis-configured decoder
     // (measure_ack_fer --burst-descriptor 1: AWGN40 40/40, Good@20 recovers to
     // baseline) once the descriptor-consume profile-restore (§14.23) was added.
-    // Enabled by default; set ULTRA_BURST_DESCRIPTOR=0 to disable as an escape hatch.
-    static const bool kBurstDescriptorEnabled = [] {
-        const char* env = std::getenv("ULTRA_BURST_DESCRIPTOR");
-        return !(env && env[0] == '0');  // default ON; "0" disables
-    }();
-    // §14.32 experiment: "one BURST_HEADER per file". The format (group size,
-    // cw/frame, mod/rate, interleave) is identical for every group in a transfer,
-    // and the receiver remembers it (have_burst_descriptor_/fixed_frame_codewords_
-    // are sticky). Under stop-and-wait, group 0 (+ its header) is ACKed before
-    // group 1 ships — and resends of group 0 keep group_seq==0 — so the receiver
-    // always has the format before any header-less inner burst. Emitting the
-    // header only on group 0 drops ~1.4 s of redundant re-announcement per inner
-    // burst. RISK: inner bursts then carry no chirp, so the receiver must re-acquire
-    // them by warm-sync timing prediction + the group-start LTS marker alone.
-    // Opt-in via ULTRA_BURST_HEADER_ONCE=1 (default OFF = header every burst).
-    static const bool kBurstHeaderOnce = [] {
-        const char* env = std::getenv("ULTRA_BURST_HEADER_ONCE");
-        return env && env[0] == '1';
-    }();
-    const bool emit_descriptor_this_burst =
-        kBurstDescriptorEnabled && (!kBurstHeaderOnce || group_seq == 0);
-    if (emit_descriptor_this_burst && protocol::isOFDMMode(waveform_mode_)) {
+    // Every burst carries its descriptor.
+    if (protocol::isOFDMMode(waveform_mode_)) {
         streaming_encoder_->setBurstDescriptorEnabled(true);
         streaming_encoder_->setBurstDescriptorIdentity(protocol::v2::kBurstDescriptorIdentity,
                                                        protocol::v2::kBurstDescriptorIdentity);
@@ -668,13 +618,6 @@ std::vector<float> ModemEngine::transmitBurst(
                 return {};
             }
             declared_cw = header.total_cw;
-        }
-        if (burst_lifting_z_ == 81 && !emit_descriptor_this_burst) {
-            LOG_MODEM(ERROR,
-                      "[%s] TX Burst: Z=81 requires a BURST_HEADER on this "
-                      "physical group — refusing unannounced long LDPC",
-                      log_prefix_.c_str());
-            return {};
         }
         streaming_encoder_->setLDPCLiftingZ(burst_lifting_z_);
         if (declared_cw != 0) {
@@ -1324,7 +1267,7 @@ void ModemEngine::clearRxBuffer(bool for_tx_echo) {
     // transfers (task #55). The disc still resets on a true connection/mode reset (ModemEngine::reset).
     if (!streaming_decoder_) return;
 
-    // #67 WARM TURNAROUND (now DEFAULT-ON; opt-out ULTRA_WARM_TURNAROUND_OFF=1): the pre-TX
+    // WARM TURNAROUND: the pre-TX
     // half-duplex echo-clear (for_tx_echo) fires before EVERY ACK during a connected OFDM transfer.
     // The decoder reset() it triggers zeroes the ring timeline (total_fed_) and wipes the warm-sync
     // frame-arrival prediction, so every subsequent burst was COLD-re-acquired (min_search ~2.5 s)
@@ -1332,14 +1275,9 @@ void ModemEngine::clearRxBuffer(bool for_tx_echo) {
     // (setRxMuted + stopCapture + AudioEngine::clearRxBuffer) already prevents echo, so on this path
     // the decoder reset is harmful overkill. Skipping it makes the rig behave like OTASim, which never
     // runs this path at all (its sim-TX returns before the echo-clear) and keeps warm-sync alive across
-    // turnarounds. Correct by construction; worst case is a stale prediction → cold fallback (== the old
-    // behavior), never a stranded frame. Default-ON after rig-proven on BOTH Good (MPG@20: turnaround
-    // 2.71→1.54s median, −43%) AND Moderate (MPM@20: turnaround 1.59s, 0 stalls), all CRC-clean. The
-    // faithful OTASim gate cannot exercise this path (sim TX skips it), so the rig is the proving ground.
-    static const bool kWarmTurnaroundOff = [] {
-        const char* e = std::getenv("ULTRA_WARM_TURNAROUND_OFF");
-        return e && e[0] == '1';
-    }();
+    // turnarounds. Correct by construction; worst case is a stale prediction -> cold fallback (== the
+    // full reset), never a stranded frame. The faithful OTASim gate cannot exercise this path (sim TX
+    // skips it).
     // Each decoder by its own waveform (dual-listen runs one of each): an OFDM decoder keeps its
     // warm timeline across the turnaround, an MC-DPSK one is cleared.
     forEachRxDecoder([&](StreamingDecoder* d) {
@@ -1349,7 +1287,7 @@ void ModemEngine::clearRxBuffer(bool for_tx_echo) {
         const protocol::WaveformMode mode =
             streaming_decoder_.isPrimary(d) ? waveform_mode_.load()
                                             : listener_waveform_.load(std::memory_order_acquire);
-        if (for_tx_echo && !kWarmTurnaroundOff && connected_ && protocol::isOFDMMode(mode)) {
+        if (for_tx_echo && connected_ && protocol::isOFDMMode(mode)) {
             return;  // preserve warm-sync state + ring timeline across the turnaround
         }
         d->reset(/*reset_doppler_coherence=*/false);

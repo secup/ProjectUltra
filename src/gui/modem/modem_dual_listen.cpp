@@ -221,7 +221,6 @@ void ModemEngine::applyStoredDecoderSettings(StreamingDecoder* decoder) {
     decoder->setLogPrefix(decoder == streaming_decoder_.slot(1) ? log_prefix_ + "/listen"
                                                                  : log_prefix_);
     if (soft_combine_buffer_) decoder->setSoftCombineBuffer(soft_combine_buffer_);
-    if (harq_context_cb_) decoder->setHarqProvisionalContextCallback(harq_context_cb_);
     if (tone_ack_cb_) decoder->setToneBurstAckCallback(tone_ack_cb_);
     if (tone_ack_predicate_) decoder->setToneBurstAckAcceptancePredicate(tone_ack_predicate_);
     if (tone_ack_span_provider_) decoder->setToneBurstAckInFlightSpanProvider(tone_ack_span_provider_);

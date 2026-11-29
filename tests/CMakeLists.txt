@@ -582,9 +582,6 @@ target_link_libraries(test_streaming_config PRIVATE ultra_core ota_channel_core)
 add_test(NAME StreamingConfig COMMAND test_streaming_config)
 
 # BUG-BURST-STALE-GEOMETRY (2026-07-28): both defects on the burst group-start path.
-# Runs the knob=0 (pre-fix) and knob=1 (fixed) arms IN ONE PROCESS — which only works
-# because streaming_decode_policy::commandedGeometryEnabled() reads the env fresh
-# instead of latching it in a function-local static. Do not "optimize" that away.
 add_executable(test_burst_stale_geometry
     test_burst_stale_geometry.cpp
     ${ULTRA_STREAMING_DECODER_SOURCES}

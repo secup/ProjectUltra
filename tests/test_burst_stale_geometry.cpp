@@ -18,15 +18,13 @@
 //
 //   (B) STALE GEOMETRY — the defect that DESTROYS the group (0/N CWs on every frame).
 //       A missed BURST_HEADER descriptor after a rung switch leaves the receiver
-//       slicing with the PREVIOUS rung's constellation. The receiver is the rate
-//       AUTHORITY, so it already commanded the sender's next rung: slice with the
-//       COMMANDED rung's learned geometry instead of the latched one.
+//       slicing with the PREVIOUS rung's constellation. Only the same-rung case
+//       whose lifting Z moved (learned Z81, active Z27) is re-sliced from the
+//       commanded rung's learned geometry; a rung switch keeps the latched one.
 //
-// (A) is an unconditional correctness repair: both environment arms must hold and
-// recover the truncated group start. Only (B), the commanded-geometry experiment,
-// is controlled by ULTRA_COMMANDED_GEOMETRY (DEFAULT-OFF). Its two arms run in one
-// process, which requires streaming_decode_policy::commandedGeometryEnabled() to
-// read the environment fresh rather than latch it in a function-local static.
+// (A) is an unconditional correctness repair. For (B) the decoder re-slices only
+// the same-rung Z81 recovery case (B2-B6); a missed descriptor after a rung switch
+// keeps the latched geometry, and the adoption gates (C, D) stay inert.
 //
 // Harness: real StreamingEncoder -> in-memory samples -> real StreamingDecoder, fed
 // in 4800-sample chunks with one processBuffer() per chunk (single-threaded, no audio
@@ -90,14 +88,6 @@ ModemConfig ofdmGeometry(Modulation mod, CodeRate rate) {
     cfg.use_pilots = true;
     cfg.pilot_spacing = ofdm_link_adaptation::recommendedPilotSpacing(mod, rate);
     return cfg;
-}
-
-void setKnob(bool on) {
-#ifdef _WIN32
-    _putenv_s("ULTRA_COMMANDED_GEOMETRY", on ? "1" : "0");
-#else
-    setenv("ULTRA_COMMANDED_GEOMETRY", on ? "1" : "0", /*overwrite=*/1);
-#endif
 }
 
 struct BurstResult {
@@ -235,8 +225,7 @@ constexpr uint64_t kAnchoredBackstopWindowSamples =
 // check and the decode — exactly what a deferred profile apply, a GUI-thread
 // setFixedFrameCodewords, or (post-fix B) a commanded-rung change does in production,
 // where the two resolves are separated by one processBuffer iteration.
-BurstResult runTruncationTrial(bool knob_on) {
-    setKnob(knob_on);
+BurstResult runTruncationTrial() {
 
     // cw16 (the wide coherent rung) on the wire, cw4 latched at the receiver. The
     // gap has to be BIG for a reason that is itself informative: the full-anchor
@@ -359,8 +348,7 @@ struct MissedDescriptorSpec {
     bool await_anchored_backstop = false;
 };
 
-BurstResult runMissedDescriptorTrial(bool knob_on, const MissedDescriptorSpec& spec) {
-    setKnob(knob_on);
+BurstResult runMissedDescriptorTrial(const MissedDescriptorSpec& spec) {
 
     StreamingEncoder enc;
     enc.setMode(protocol::WaveformMode::OFDM_CHIRP);
@@ -1419,14 +1407,9 @@ int main(int argc, char** argv) {
         return g_failures == 0 ? 0 : 1;
     }
 
-    // Both environment arms run IN ONE PROCESS. For (A), both must exercise the
-    // unconditional alignment guard. For (B), the off/on pair remains live
-    // fail-before evidence for the separately gated commanded-geometry experiment.
     std::fprintf(stderr, "== (A) truncated group-start frame ==\n");
-    const BurstResult a_knob_off = runTruncationTrial(/*knob_on=*/false);
-    report("A knob=0 (guard on)", a_knob_off);
-    const BurstResult a_knob_on = runTruncationTrial(/*knob_on=*/true);
-    report("A knob=1 (guard on)", a_knob_on);
+    const BurstResult a_trial = runTruncationTrial();
+    report("A (guard on)", a_trial);
 
     // (B) The measured failure: a DEMOTE the sender took immediately, whose
     // descriptor we then missed. Wire = commanded = QPSK R1/4 cw4; latched = the
@@ -1438,10 +1421,8 @@ int main(int argc, char** argv) {
         Modulation::QPSK, CodeRate::R1_4, 4,
         /*observed_declining_descriptor=*/false};
     std::fprintf(stderr, "== (B) missed descriptor / commanded geometry ==\n");
-    const BurstResult b_broken = runMissedDescriptorTrial(/*knob_on=*/false, kAdopted);
-    report("B knob=0 (pre-fix)", b_broken);
-    const BurstResult b_fixed = runMissedDescriptorTrial(/*knob_on=*/true, kAdopted);
-    report("B knob=1 (fixed)", b_fixed);
+    const BurstResult b_latched = runMissedDescriptorTrial(kAdopted);
+    report("B latched geometry", b_latched);
 
     // (C) ADOPTION GATE — DECLINED. Same demote command, but a descriptor decoded
     // since then announced the OLD rung: direct wire evidence the sender has not
@@ -1456,8 +1437,8 @@ int main(int argc, char** argv) {
         Modulation::QPSK, CodeRate::R1_4, 4,
         /*observed_declining_descriptor=*/true};
     std::fprintf(stderr, "== (C) command DECLINED by the sender (must not arm) ==\n");
-    const BurstResult c_fixed = runMissedDescriptorTrial(/*knob_on=*/true, kDeclined);
-    report("C knob=1 declined", c_fixed);
+    const BurstResult c_declined = runMissedDescriptorTrial(kDeclined);
+    report("C declined", c_declined);
 
     // (D) ADOPTION GATE — CLIMB. An UP command is DEFERRED by the sender while its TX
     // window drains, and the receiver re-stamps it on every ACK, so it can stand
@@ -1469,8 +1450,8 @@ int main(int argc, char** argv) {
         Modulation::QPSK, CodeRate::R3_4, 8,
         /*observed_declining_descriptor=*/false};
     std::fprintf(stderr, "== (D) climb command still deferred (must not arm) ==\n");
-    const BurstResult d_fixed = runMissedDescriptorTrial(/*knob_on=*/true, kDeferredClimb);
-    report("D knob=1 deferred climb", d_fixed);
+    const BurstResult d_climb = runMissedDescriptorTrial(kDeferredClimb);
+    report("D deferred climb", d_climb);
 
     // (B2) SAME-RUNG Z RESTORATION. The live MPG@20 loss kept 8PSK R2/3 cw4
     // unchanged while the sender lifted Z27 -> Z81. A lost BURST_HEADER therefore
@@ -1487,8 +1468,8 @@ int main(int argc, char** argv) {
         /*learned_lifting_z=*/81};
     std::fprintf(stderr, "== (B2) missed descriptor / same-rung Z81 restore ==\n");
     const BurstResult e_same_rung_z81 =
-        runMissedDescriptorTrial(/*knob_on=*/false, kSameRungZ81);
-    report("B2 knob=0 safe Z81 restore", e_same_rung_z81);
+        runMissedDescriptorTrial(kSameRungZ81);
+    report("B2 safe Z81 restore", e_same_rung_z81);
 
     // The transfer-scoped QPSK R3/4 long profile has the same authority contract:
     // its logical cw8/Z27 rung is announced and learned on wire as physical
@@ -1505,8 +1486,8 @@ int main(int argc, char** argv) {
     std::fprintf(stderr,
                  "== (B3) missed descriptor / QPSK R3/4 cw3/Z81 restore ==\n");
     const BurstResult e_qpsk_r34_z81 =
-        runMissedDescriptorTrial(/*knob_on=*/false, kSameRungQpskR34Z81);
-    report("B3 knob=0 QPSK Z81 restore", e_qpsk_r34_z81);
+        runMissedDescriptorTrial(kSameRungQpskR34Z81);
+    report("B3 QPSK Z81 restore", e_qpsk_r34_z81);
 
     // (B4) BI1 + VARIABLE N. This is the exact live falsifier for the narrow
     // recovery path. The receiver previously learned the right cw4/Z81 profile and
@@ -1529,8 +1510,8 @@ int main(int argc, char** argv) {
     std::fprintf(stderr,
                  "== (B4) BI1 missed descriptor / variable N must fail closed ==\n");
     const BurstResult e_bi1_variable_n =
-        runMissedDescriptorTrial(/*knob_on=*/false, kSameRungZ81Bi1VariableN);
-    report("B4 knob=0 BI1 N7/N8 fail closed", e_bi1_variable_n);
+        runMissedDescriptorTrial(kSameRungZ81Bi1VariableN);
+    report("B4 BI1 N7/N8 fail closed", e_bi1_variable_n);
 
     // (B5) BI0 + VARIABLE N, inverse direction. A stale configured N7 must not
     // finalize while the sender's eighth member is still on air. BI0 can keep
@@ -1550,8 +1531,8 @@ int main(int argc, char** argv) {
     std::fprintf(stderr,
                  "== (B5) BI0 missed descriptor / N7 must grow to proven N8 ==\n");
     const BurstResult e_bi0_grow_n =
-        runMissedDescriptorTrial(/*knob_on=*/false, kSameRungZ81Bi0GrowN);
-    report("B5 knob=0 BI0 N8/N7 tail", e_bi0_grow_n);
+        runMissedDescriptorTrial(kSameRungZ81Bi0GrowN);
+    report("B5 BI0 N8/N7 tail", e_bi0_grow_n);
 
     auto kSameRungZ81Bi0BadTail = kSameRungZ81Bi0GrowN;
     kSameRungZ81Bi0BadTail.corrupt_wire_tail = true;
@@ -1559,8 +1540,8 @@ int main(int argc, char** argv) {
     std::fprintf(stderr,
                  "== (B6) BI0 unknown N / corrupt tail must fail closed ==\n");
     const BurstResult e_bi0_bad_tail =
-        runMissedDescriptorTrial(/*knob_on=*/false, kSameRungZ81Bi0BadTail);
-    report("B6 knob=0 BI0 bad tail", e_bi0_bad_tail);
+        runMissedDescriptorTrial(kSameRungZ81Bi0BadTail);
+    report("B6 BI0 bad tail", e_bi0_bad_tail);
 
     std::fprintf(stderr, "== (E) sign-only marker provenance ==\n");
     const MarkerProvenanceResult e_orphan =
@@ -1683,54 +1664,34 @@ int main(int argc, char** argv) {
                  e_wrong_z.callbacks, e_wrong_z.unknown_outcomes);
 
     // ---- (A) ---------------------------------------------------------------
-    // The alignment guard is correctness-critical and independent of the default-off
-    // commanded-geometry experiment. Both arms must defer the short slice and recover
-    // the same complete three-member group.
-    EXPECT(a_knob_off.fired);
-    EXPECT(a_knob_off.truncated_holds > 0);
-    EXPECT(a_knob_off.frames_recovered == 3);
-    EXPECT(a_knob_off.frame_mask == 0x07);
-    EXPECT(a_knob_off.all_ok);
-    EXPECT(a_knob_on.fired);
-    EXPECT(a_knob_on.truncated_holds > 0);
-    EXPECT(a_knob_on.frames_recovered == 3);
-    EXPECT(a_knob_on.frame_mask == 0x07);
-    EXPECT(a_knob_on.all_ok);
+    // The alignment guard is correctness-critical: it must defer the short slice and
+    // recover the complete three-member group.
+    EXPECT(a_trial.fired);
+    EXPECT(a_trial.truncated_holds > 0);
+    EXPECT(a_trial.frames_recovered == 3);
+    EXPECT(a_trial.frame_mask == 0x07);
+    EXPECT(a_trial.all_ok);
 
     // ---- (B) ---------------------------------------------------------------
-    // Pre-fix: sliced with the previous rung -> group destroyed.
-    EXPECT(b_broken.frames_recovered == 0);
-    // Post-fix: frames 2..5 decode. Frame 1 is a DELIBERATE erasure — it was
-    // demodulated with the old constellation before the deferred profile change
-    // could land, so its soft bits are pushed as zero-LLR (the SACK bitmap asks for
-    // it in the next round trip, instead of a full 17.5 s RTO for the whole group).
-    EXPECT(b_fixed.fired);
-    EXPECT(b_fixed.commanded_arms > 0);    // armed from the COMMANDED rung, not a fluke
-    EXPECT(b_broken.commanded_arms == 0);
-    EXPECT((b_fixed.frame_mask & 0x1E) == 0x1E);
-    EXPECT(b_fixed.frames_recovered >= 4);
-    // The mis-strided-finalize half: the stale (wider) geometry made the pre-fix arm
-    // consume a different amount of air before publishing its ack than the true
-    // group occupies. The commanded stride must change that accounting.
-    if (b_broken.fired) {
-        EXPECT(b_fixed.samples_at_callback != b_broken.samples_at_callback);
-    }
+    // A missed descriptor after a rung switch keeps the latched (previous) rung:
+    // the resolver does not arm, and the group is lost to ARQ.
+    EXPECT(b_latched.frames_recovered == 0);
+    EXPECT(b_latched.commanded_arms == 0);
 
     // ---- (C) and (D): the adoption gates -----------------------------------
     // BOTH must be COMPLETELY inert: the wire is the latched rung, so the group is
     // healthy and must decode 5/5 exactly as it does today. An arm here is the
     // regression that would make this feature a net loss on the air.
-    EXPECT(c_fixed.commanded_arms == 0);
-    EXPECT(c_fixed.fired);
-    EXPECT(c_fixed.frames_recovered == 5);
-    EXPECT(c_fixed.all_ok);
-    EXPECT(d_fixed.commanded_arms == 0);
-    EXPECT(d_fixed.fired);
-    EXPECT(d_fixed.frames_recovered == 5);
-    EXPECT(d_fixed.all_ok);
+    EXPECT(c_declined.commanded_arms == 0);
+    EXPECT(c_declined.fired);
+    EXPECT(c_declined.frames_recovered == 5);
+    EXPECT(c_declined.all_ok);
+    EXPECT(d_climb.commanded_arms == 0);
+    EXPECT(d_climb.fired);
+    EXPECT(d_climb.frames_recovered == 5);
+    EXPECT(d_climb.all_ok);
 
-    // ---- (B2): narrow default-active same-rung long-Z restoration ----------
-    // The broad commanded rung-switch experiment remains disabled in this arm.
+    // ---- (B2): same-rung long-Z restoration ---------------------------------
     // Prior wire-learned Z81 geometry must nevertheless restore the exact long
     // member stride after a missed descriptor, erasing only frame 1 as designed.
     EXPECT(e_same_rung_z81.fired);
@@ -1860,13 +1821,10 @@ int main(int argc, char** argv) {
     EXPECT(f_failed_anchor.before_reset > 0);
     EXPECT(f_failed_anchor.backstop_callbacks == 1);
     EXPECT(f_failed_anchor.after_reset == 0);
-    EXPECT(!a_knob_off.truncation_hold_active);
-    EXPECT(!a_knob_on.truncation_hold_active);
-    EXPECT(a_knob_off.air_remaining_at_callback == 0);
-    EXPECT(a_knob_on.air_remaining_at_callback == 0);
-    EXPECT(b_fixed.air_remaining_at_callback == 0);
-    EXPECT(c_fixed.air_remaining_at_callback == 0);
-    EXPECT(d_fixed.air_remaining_at_callback == 0);
+    EXPECT(!a_trial.truncation_hold_active);
+    EXPECT(a_trial.air_remaining_at_callback == 0);
+    EXPECT(c_declined.air_remaining_at_callback == 0);
+    EXPECT(d_climb.air_remaining_at_callback == 0);
 
     // ---- (G): exact physical-tail finalization -----------------------------
     EXPECT(g_physical_tail.callbacks == 1);

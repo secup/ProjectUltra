@@ -348,11 +348,6 @@ public:
     }
 
     void setSoftCombineBuffer(fec::SoftCombineBuffer* buffer) { harq_buffer_ = buffer; }
-    using HarqProvisionalContextCallback =
-        std::function<std::optional<fec::SoftCombineBuffer::ProvisionalContext>()>;
-    void setHarqProvisionalContextCallback(HarqProvisionalContextCallback cb) {
-        harq_context_callback_ = std::move(cb);
-    }
 
     // Burst-level long interleaver (N-frame groups)
     void setBurstInterleave(bool enable) { use_burst_interleave_ = enable; }
@@ -429,7 +424,7 @@ public:
     void setBurstTransportRxEnabled(bool enabled) { burst_transport_rx_ = enabled; }
     void setPingCallback(StreamingPingCallback callback) { ping_callback_ = callback; }
     void setDataSyncAcceptedCallback(DataSyncAcceptedCallback callback) { data_sync_accepted_callback_ = callback; }
-    // #70 stage 2: handshake-stage gate for ULTRA_ROBUST_IDLE_PING. TRUE when the
+    // #70 stage 2: handshake-stage gate for the robust idle PING. TRUE when the
     // local station next expects a BARE-CHIRP control frame (idle->PING, probing
     // ->PONG); set FALSE while it expects a DATA control frame (connecting->
     // CONNECT_ACK) so a badly-FADED CONNECT_ACK (low LLR -> trips false-lock reject)
@@ -1246,7 +1241,7 @@ private:
     // The legacy BurstInterleaver default is Z27/81 bytes per CW; relying on it inside
     // a cw4/Z81 group creates 2592 LLRs where deinterleave requires 7776.
     std::vector<float> makeActiveBurstErasure() const;
-    // LATE-JOIN (ULTRA_DESC_ARMED_ACCUM, docs/DESC_ARMED_ACCUMULATION_DESIGN_2026_07_05.md):
+    // LATE-JOIN (docs/DESC_ARMED_ACCUMULATION_DESIGN_2026_07_05.md):
     // arm accumulation from a mid-group member sync when the group HEAD died (the
     // BUG-BURST-HEADNULL-DROP recovery). Returns false when a full data frame is not
     // yet in the ring (caller keeps the legacy drop; the next member retries).
@@ -1395,13 +1390,6 @@ private:
     bool sync_from_full_anchor_fallback_ = false;
     // The current sync came from the structure detector (ULTRA_BURST_ACQ=structure).
     bool sync_from_structure_anchor_ = false;
-    // Lever #3 (ULTRA_CRATER_REANCHOR_HOLD): consecutive 0-CW crater re-anchor
-    // triggers since the last decoded frame. The sync layer forces a full
-    // chirp+LTS re-anchor on the FIRST crater; the RATE controller learned long ago
-    // (F122 two-crater rule) that a single crater is a fade the ARQ absorbs, not
-    // evidence — this counter gives the SYNC re-anchor the same discipline: hold warm
-    // sync through the first crater, re-anchor only on the second consecutive one.
-    int crater_reanchor_streak_ = 0;
     // warm_sync_phase_ + last_frame_* relocated into sync_controller_ (§7.4 shell-move A1,
     // 2026-05-31); accessed as sync_controller_.<field> until A2 moves the transition logic in.
 
@@ -1518,7 +1506,6 @@ private:
     // kTurboHarqSameReceptionMs is treated as the same reception.
     fec::SoftCombineBuffer::Key turbo_harq_last_key_{};
     std::chrono::steady_clock::time_point turbo_harq_last_time_{};
-    HarqProvisionalContextCallback harq_context_callback_;
 
     // Decoded frame queue
     std::queue<DecodeResult> frame_queue_;
@@ -1698,11 +1685,9 @@ private:
     int last_turbo_position_count_ = 0;
     uint32_t descriptor_known_bit_rescues_ = 0;
     uint32_t descriptors_consumed_ = 0;
-    // ULTRA_DESCRIPTOR_KNOWN_BITS (default on; "0" = plain decode only, for an A/B).
-    bool descriptor_known_bits_enabled_ = [] {
-        const char* e = std::getenv("ULTRA_DESCRIPTOR_KNOWN_BITS");
-        return !(e != nullptr && e[0] == '0' && e[1] == '\0');
-    }();
+    // The pinned second descriptor decode (INV-DESC-KNOWN-001). Always on; a test switches it
+    // off to measure what the rescue recovers.
+    bool descriptor_known_bits_enabled_ = true;
     BurstArmProvenance burst_arm_provenance_ = BurstArmProvenance::NONE;
     // A descriptorless group (UNPROVEN_MARKER / COMMANDED_GEOMETRY) proven by a decoded compact
     // member's position (noteBurstMemberPosition): its N is burst_position_count_. Reset at every
@@ -1718,23 +1703,8 @@ private:
     // transmitter-owned geometry; only a decoded descriptor or CRC-valid physical
     // tail may authorize a group outcome/reverse transmission.
     bool abandonUnprovenGeometryGroup(const char* reason);
-    // HARQ provisional keys (2026-07-01, restricted design — fable_analysis/09 §3.4):
-    // when a burst logical frame's CW0 peek fails, key its soft bits by the
-    // POSITION-PREDICTED seq (receiver's ARQ mirror, pulled once per group via
-    // harq_context_callback_) so the resend can chase-combine. The default-off
-    // experiment is restricted to descriptor-proven QPSK R3/4 or the measured
-    // 8PSK R2/3 cw4/Z81 tuple and non-interleaved groups. Tail headers may
-    // validate the prediction but never use a provisional key. Known warm
-    // cadence, one current-group identity match, prediction consistency and
-    // session context remain mandatory; late-join and timeout groups are excluded.
+    // The logical position of the burst member being decoded (-1 = none).
     int burst_logical_index_ = -1;
-    std::optional<fec::SoftCombineBuffer::ProvisionalContext> burst_harq_ctx_;
-    bool burst_harq_ctx_pulled_ = false;
-    bool burst_harq_prediction_invalid_ = false;
-    bool burst_harq_prediction_validated_ = false;
-    bool burst_harq_cadence_blocked_ = true;
-    uint32_t last_burst_src_hash_ = 0;
-    uint64_t last_descriptor_abs_sample_ = 0;  // sample-clock gap gate (D2)
 
     // ========================================================================
     // BUG-BURST-STALE-GEOMETRY (2026-07-28) — commanded-geometry fallback
@@ -1786,7 +1756,7 @@ private:
     int testing_lifting_z_override_ = 0;
 
     // Sample-clock stamp of the last GROUP START — NOT the last DESCRIPTOR. A run of
-    // missed descriptors would inflate last_descriptor_abs_sample_ past the RTO gap
+    // missed descriptors would inflate a descriptor stamp past the RTO gap
     // and mis-classify a steady-state group as a post-RTO resend, silently disarming
     // the fix in exactly the repeat case this bug produces.
     uint64_t last_group_start_abs_ = 0;

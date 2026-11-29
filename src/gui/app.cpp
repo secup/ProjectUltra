@@ -893,11 +893,11 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
             audio_.pauseInput();
         }
         modem_.setConnected(modem_connected);
-        // #70 stage 2: robust-idle-ping (ULTRA_ROBUST_IDLE_PING) is eligible only
+        // #70 stage 2: the robust idle PING is eligible only
         // when this station next expects a BARE-CHIRP control frame — idle (incoming
         // PING) or PROBING (the PONG). While CONNECTING it expects a CONNECT_ACK
         // (data frame); a badly-faded CONNECT_ACK must be retried-as-data, NOT mis-
-        // PONGed (the IONOS #27 regression). No-op unless the knob is set.
+        // PONGed (the IONOS #27 regression).
         modem_.setBareChirpExpected(
             state == protocol::ConnectionState::PROBING ||
             state == protocol::ConnectionState::DISCONNECTED);
@@ -2466,9 +2466,6 @@ void App::render() {
     // Scenario scripting: drive the real connect/accept/send actions.
     tickScenario();
 
-    // ACK repeat-if-silent (handoff §7.6): fire the decorrelated tone-ACK copy
-    // if its window elapsed AND the channel is quiet (see the stash site).
-    maybeFireAckRepeatIfSilent();
     maybeFireDeferredAck();
 
     // Drain bounded modem/protocol UI events on the GUI thread after protocol
@@ -2927,144 +2924,12 @@ std::string App::testCat(AppSettings settings) {
     return {};
 }
 
-// ACK repeat-if-silent (ULTRA_ACK_REPEAT_SILENT_MS; handoff §7.6, BUG-TONE-FADE
-// residual): fire the stashed decorrelated tone-ACK copy when its window elapsed,
-// ONLY if the channel is quiet. CCA-busy = the peer's next burst is arriving =
-// copy 1 was heard = repeat both unnecessary AND dangerous (our TX would blank the
-// incoming anchor). CCA-quiet = copy 1 likely died on air = the repeat rides a
-// fade draw decorrelated by >= the knob delay. Runs on the GUI tick; never touches
-// protocol_ (the §15.5 deadlock rule).
-void App::maybeFireAckRepeatIfSilent() {
-    if (disconnect_teardown_active_.load(std::memory_order_acquire)) {
-        clearPendingAckAudioForTeardown();
-        return;
-    }
-    // CONTINUOUS-QUIET gate (F100 correction): a single CCA sample at the deadline
-    // races the rig's 1.5-3 s turnaround — a momentarily-quiet instant fired 25
-    // redundant repeats in F100 and their TX blanked inbound burst heads (13
-    // craters). Sample the channel EVERY tick while pending: ANY busy reading
-    // between the ack and the deadline means something is (or was) inbound —
-    // copy 1 was heard — CANCEL. Only an unbroken silent window fires (a waiting
-    // sender is the only source of multi-second silence mid-transfer; an inbound
-    // 8-10 s burst cannot hide from continuous sampling).
-    {
-        std::lock_guard<std::mutex> lk(ack_repeat_mutex_);
-        if (!ack_repeat_pending_) return;
-        if (conn_state_cached_.load(std::memory_order_relaxed) !=
-            protocol::ConnectionState::CONNECTED) {
-            ack_repeat_pending_ = false;  // session ended — moot
-            return;
-        }
-        if (modem_.channelBusyForTx()) {
-            ack_repeat_pending_ = false;
-            guiLog("ACK-REPEAT-SILENT: canceled (channel activity in window — "
-                   "copy 1 evidently heard)");
-            return;
-        }
-        // F176 GEOMETRIC gate: declared burst airtime still arriving — hold the
-        // repeat (do NOT cancel: an in-flight inbound burst says nothing about
-        // whether ack copy 1 was heard; substantive evidence below decides).
-        if (modem_.burstAirSamplesRemaining() > 0) {
-            return;
-        }
-        // F227 MC-DPSK HOLD: only OFDM descriptor bursts publish an air-end, so
-        // an inbound MC-DPSK burst is invisible to the gate above — and CCA
-        // can't see it either on a quiet chain (burst RMS below the learned
-        // threshold). A broad RX-signal stamp (chirp/LTS sync) within the last
-        // frame-scale window means a frame is likely mid-air: HOLD, don't
-        // cancel (F147: idle-noise false locks must not kill the repeat — a
-        // hold only delays it past the frame's geometry; the substantive gate
-        // below still decides the cancel). F227 measured: repeat fired 1.3 s
-        // after the peer's burst SYNC, wiped frame 1, cost a 30.9 s RTO every
-        // other cycle (~3x MC-DPSK goodput).
-        {
-            const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count();
-            const int64_t sig_ms = modem_.lastRxSignalMs();
-            if (protocol::connection_policy::shouldHoldSilentAckRepeatForBroadSignal(
-                    modem_.getWaveformMode(), now_ms, sig_ms,
-                    ack_repeat_armed_signal_ms_)) {
-                return;
-            }
-        }
-        // F129 DECODER-EVIDENCE cancel, F143-corrected, F147-corrected again:
-        // count only SUBSTANTIVE evidence (accepted sync / consumed descriptor /
-        // decoded codewords) NEWER than the arm. The F143 broad-stamp version
-        // still died in the field: false-chirp-lock rejects on IDLE NOISE stamp
-        // the broad signal (they are decode attempts), so the repeat armed to
-        // save a one-way-faded ack canceled on "inbound transmission" with
-        // nothing on the air (F147: sender went RTO-deaf for 40 s). A NEW
-        // substantive decode after the arm = the peer really moved on.
-        if (modem_.lastRxSubstantiveMs() > ack_repeat_armed_rx_ms_ + 500) {
-            ack_repeat_pending_ = false;
-            guiLog("ACK-REPEAT-SILENT: canceled (decoder RX evidence — "
-                   "inbound transmission in progress)");
-            return;
-        }
-        if (std::chrono::steady_clock::now() < ack_repeat_fire_time_) return;
-    }
-    std::vector<float> copy;
-    {
-        std::lock_guard<std::mutex> lk(ack_repeat_mutex_);
-        if (!ack_repeat_pending_) return;
-        ack_repeat_pending_ = false;
-        copy.swap(ack_repeat_samples_);
-    }
-    guiLog("ACK-REPEAT-SILENT: firing (unbroken quiet window — copy 1 likely lost)");
-    if (queueRealTxSamples(copy, "TX tone-burst ACK repeat (silent-gated)",
-                           /*in_qso_data=*/false)) {
-        LOG_MODEM(INFO,
-                  "TX-AUDIO-COMMIT: tone-ack source=silent-repeat samples=%zu",
-                  copy.size());
-    }
-}
-
-// LISTEN-BEFORE-ACK submission tail: stash the repeat-if-silent copy (timed from
-// the ACTUAL send, not the protocol event) and queue the audio. Factored so the
-// immediate path and the CCA-deferred path share it exactly.
+// LISTEN-BEFORE-ACK submission tail: queue the audio. Factored so the immediate
+// path and the CCA-deferred path share it exactly.
 void App::submitToneAckSamples(const std::vector<float>& samples) {
     if (disconnect_teardown_active_.load(std::memory_order_acquire)) {
         clearPendingAckAudioForTeardown();
         return;
-    }
-    // ACK REPEAT-IF-SILENT (ULTRA_ACK_REPEAT_SILENT_MS, default OFF;
-    // BUG-TONE-FADE residual, handoff §7.6): stash a decorrelated copy; the GUI
-    // tick fires it only after an UNBROKEN quiet window (see
-    // maybeFireAckRepeatIfSilent).
-    static const uint32_t kAckRepeatSilentMs = [] {
-        return protocol::connection_policy::silentAckRepeatDelayMs(
-            std::getenv("ULTRA_ACK_REPEAT_SILENT_MS"));
-    }();
-    if (kAckRepeatSilentMs > 0) {
-        const auto airtime_ms = static_cast<int64_t>(samples.size()) * 1000 / 48000;
-        std::lock_guard<std::mutex> lk(ack_repeat_mutex_);
-        // F222 (MPG@10): one repeat per DISTINCT ack. Backstop re-confirms of
-        // the same window state arrive every ~15 s while the sender's
-        // undecodable bursts are invisible to every sensor — arming a repeat
-        // for each doubled the blind key-ups (ack+repeat pairs marching
-        // through the peer's resends). An identical ack already has the RTO
-        // and the backstop as its fallback; only NEW window state earns the
-        // tone-fade echo.
-        const bool distinct_ack = samples != ack_repeat_last_armed_samples_;
-        const int64_t broad_baseline_ms = modem_.lastRxSignalMs();
-        const int64_t substantive_baseline_ms = modem_.lastRxSubstantiveMs();
-        LOG_MODEM(INFO,
-                  "ACK-REPEAT-SILENT: arm eligible=%d delay=%u ms airtime=%lld ms "
-                  "broad_baseline=%lld substantive_baseline=%lld",
-                  distinct_ack ? 1 : 0, kAckRepeatSilentMs,
-                  static_cast<long long>(airtime_ms),
-                  static_cast<long long>(broad_baseline_ms),
-                  static_cast<long long>(substantive_baseline_ms));
-        if (distinct_ack) {
-            ack_repeat_last_armed_samples_ = samples;
-            ack_repeat_samples_ = samples;
-            ack_repeat_fire_time_ = std::chrono::steady_clock::now() +
-                                    std::chrono::milliseconds(
-                                        airtime_ms + kAckRepeatSilentMs);
-            ack_repeat_armed_rx_ms_ = substantive_baseline_ms;  // F143/F147 baseline
-            ack_repeat_armed_signal_ms_ = broad_baseline_ms;
-            ack_repeat_pending_ = true;
-        }
     }
     if (queueRealTxSamples(samples, "TX tone-burst ACK audio",
                            /*in_qso_data=*/false)) {
@@ -3178,12 +3043,6 @@ after_lock:
 
 void App::clearPendingAckAudioForTeardown() {
     std::lock_guard<std::mutex> lk(ack_repeat_mutex_);
-    ack_repeat_pending_ = false;
-    ack_repeat_samples_.clear();
-    ack_repeat_last_armed_samples_.clear();
-    ack_repeat_fire_time_ = {};
-    ack_repeat_armed_rx_ms_ = 0;
-    ack_repeat_armed_signal_ms_ = 0;
     ack_defer_pending_ = false;
     ack_defer_samples_.clear();
     ack_defer_deadline_ = {};

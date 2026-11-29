@@ -1127,11 +1127,6 @@ void test_z81_timeout_abort_restores_default_geometry_before_callback() {
 }
 
 void test_z81_headnull_abort_restores_default_geometry_before_callback() {
-#ifdef _WIN32
-    _putenv_s("ULTRA_DESC_ARMED_ACCUM", "0");
-#else
-    setenv("ULTRA_DESC_ARMED_ACCUM", "0", /*overwrite=*/1);
-#endif
     constexpr Modulation kMod = Modulation::QAM8;
     constexpr CodeRate kRate = CodeRate::R2_3;
     constexpr int kCw = 4;

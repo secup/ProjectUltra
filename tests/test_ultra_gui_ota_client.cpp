@@ -144,18 +144,9 @@ void checkSourceContains(const std::string& source,
 }
 
 void checkGuiHarqWiring() {
-    // The modem->protocol provisional-HARQ-context callback used to be an inline
-    // lambda duplicated in app.cpp and ultra_tnc.cpp. It is now wired ONCE in the
-    // shared wireModemToProtocol() (modem_protocol_binding.hpp) that both frontends
-    // call — so the guard checks: (1) each frontend enables the HARQ default +
-    // forwards the soft-combine buffer, (2) each frontend invokes the shared binding,
-    // (3) the shared binding wires the provisional context. This keeps the wiring
-    // from silently dropping without re-pinning it to a duplicated inline lambda.
-    const auto binding = readSourceFile("src/gui/modem/modem_protocol_binding.hpp");
-    checkSourceContains(binding,
-                        "return protocol.harqProvisionalContext();",
-                        "shared wireModemToProtocol() does not wire the provisional HARQ context");
-
+    // The guard checks: (1) each frontend enables the HARQ default + forwards the
+    // soft-combine buffer, (2) each frontend invokes the shared modem<->protocol
+    // binding (modem_protocol_binding.hpp).
     const auto gui_app = readSourceFile("src/gui/app.cpp");
     checkSourceContains(gui_app,
                         "protocol_.setSoftCombiningHARQ(true);",

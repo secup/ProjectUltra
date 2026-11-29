@@ -88,7 +88,6 @@ private:
     };
     std::deque<TxUnit> tx_units_;
     int hostBacklogFor(int modem_wire_backlog);
-    static constexpr uint32_t kDataTxFlushQuietMs = 200;
     static constexpr size_t kDataTxFlushSizeBytes = 64 * 1024;
     // Traffic-class boundary (PHY_ADAPTATION_DESIGN §3/§7). A flushed block at or below
     // this size is treated as INTERACTIVE (Winlink-B2F control exchange — banners,
@@ -118,14 +117,12 @@ private:
     static constexpr size_t kKeptTxTempUnits = 4;
     void removeTxTempFiles();
 
-    // ACCUMULATION (default on; opt out with ULTRA_TNC_ACCUM_DISABLE for the legacy
-    // per-chunk flush). The VARA data port delivers the host's byte stream in many small
+    // ACCUMULATION. The VARA data port delivers the host's byte stream in many small
     // TCP writes; rather than shipping each as its own short frame, we accumulate and
     // flush larger units — a burst-worth (kBurstFlushTargetBytes) when the TX path is
     // free, or whatever remains once the host goes idle. We report HONEST BUFFER
     // throughout (the host's own VARA flow control then paces how far ahead it runs), so
     // this is protocol-AGNOSTIC: it works for any VARA-HF host, not just Winlink/PAT.
-    bool bulk_accum_ = false;
     // SIZE TARGET for the burst-flush: once the staging buffer reaches this AND the modem
     // TX path is free, ship it as one burst transport unit instead of waiting for the
     // idle gap. Tunable; ~4 KB ≈ a few burst groups.

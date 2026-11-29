@@ -321,17 +321,9 @@ private:
     // lock-free off the modem RX path (after_rx_data) and read on the protocol's ACK callback,
     // which holds ProtocolEngineMutex (so it must not call protocol_). Shared with the TNC.
     ToneAckStaircase tone_ack_staircase_;
-    // ACK repeat-if-silent (ULTRA_ACK_REPEAT_SILENT_MS, 2026-07-05; handoff §7.6):
-    // the stashed decorrelated tone-ACK copy + its fire time. Written on the
-    // protocol callback (stash), consumed on the GUI tick (CCA-gated fire) —
-    // guarded by its own mutex, never held across protocol_ calls.
+    // Guards the deferred tone-ACK state below. Written on the protocol callback,
+    // consumed on the GUI tick; never held across protocol_ calls.
     std::mutex ack_repeat_mutex_;
-    std::vector<float> ack_repeat_samples_;
-    std::chrono::steady_clock::time_point ack_repeat_fire_time_{};
-    bool ack_repeat_pending_ = false;
-    int64_t ack_repeat_armed_rx_ms_ = 0;  // F143: decoder stamp AT arm; cancel only on NEWER evidence
-    int64_t ack_repeat_armed_signal_ms_ = 0;  // broad-stamp baseline; same group must not self-hold
-    void maybeFireAckRepeatIfSilent();
     // LISTEN-BEFORE-ACK (2026-07-05, F124 finding: 4 tone-ACKs keyed while the
     // sender's audio was actively arriving — a half-duplex violation that blanks
     // our own RX of the incoming group head and manufactures craters; the primary
@@ -339,7 +331,7 @@ private:
     // busy at ACK time, defer submission to the GUI tick. Decoder/geometry evidence
     // makes an asynchronous ACK drop at its deadline; energy-only busy may send at
     // the deadline because the adaptive floor can falsely classify ambient noise.
-    // Same mutex discipline as the repeat stash.
+    // Guarded by ack_repeat_mutex_.
     std::vector<float> ack_defer_samples_;
     std::chrono::steady_clock::time_point ack_defer_deadline_{};
     bool ack_defer_pending_ = false;
@@ -352,7 +344,6 @@ private:
     void submitToneAckSamples(const std::vector<float>& samples);
     void setDisconnectTeardownActive(bool active);
     void clearPendingAckAudioForTeardown();
-    std::vector<float> ack_repeat_last_armed_samples_;  // F222: one repeat per distinct ack
 
     // ── Software-ALC sender state (BUG-QAM16-RIG-LEVEL-BUDGET, 2026-07-02) ──
     // Closed-loop TX-drive: the peer's per-burst level verdict rides back on the

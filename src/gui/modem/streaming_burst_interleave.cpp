@@ -614,7 +614,7 @@ void StreamingDecoder::accumulateBurstFrames() {
     // fall through and resume next tick.
 }
 
-// LATE-JOIN (ULTRA_DESC_ARMED_ACCUM, docs/DESC_ARMED_ACCUMULATION_DESIGN_2026_07_05.md §3):
+// LATE-JOIN (docs/DESC_ARMED_ACCUMULATION_DESIGN_2026_07_05.md §3):
 // the group HEAD (marker frame / descriptor anchor) died in a fade, so accumulation never
 // armed — but THIS sync-accepted frame is a live group member carrying 1/N of every
 // logical codeword (cross-frame interleave) or one whole independent logical frame
@@ -1278,29 +1278,17 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
                   log_prefix_.c_str());
     }
     burst_soft_buffer_.push_back(std::move(soft));
-    // EARLY-FRAME-DECODE (2026-07-05, ULTRA_EARLY_FRAME_DECODE, default ON): for a
+    // EARLY-FRAME-DECODE: for a
     // NON-interleaved group this physical frame IS one logical frame — LDPC it NOW,
     // in the inter-frame idle, so finalize only decodes the group-start + erasure
     // frames before the ACK emits (decode-tail off the turnaround; also smooths RX
     // CPU — no LDPC burst at group end). Decoded with the CURRENT burst_cfo_
     // (per-frame-fresh; finalize would use the end-of-group value). Same HARQ
     // index/save-restore discipline as the finalize loop; frame stats are counted
-    // at finalize only (once per frame).
-    static const bool kEarlyFrameDecode = [] {
-        const char* e = std::getenv("ULTRA_EARLY_FRAME_DECODE");
-        return !(e && e[0] == '0');
-    }();
+    // at finalize only (once per frame). When descriptor geometry is absent, this
+    // decode is also how the receiver obtains the CRC-protected physical-tail proof.
     bool physical_tail = false;
-    // When descriptor geometry is absent, decoding continuations is also how the
-    // receiver obtains the CRC-protected physical-tail proof. Keep that correctness
-    // path live even if the diagnostic early-decode knob is disabled; descriptor-
-    // backed groups may still honor the knob because their N is already known.
-    const bool tail_probe_required =
-        burst_arm_provenance_ == BurstArmProvenance::UNPROVEN_MARKER ||
-        burst_arm_provenance_ == BurstArmProvenance::COMMANDED_GEOMETRY ||
-        burst_arm_provenance_ == BurstArmProvenance::DESCRIPTOR_LATE_JOIN;
-    if ((kEarlyFrameDecode || tail_probe_required) &&
-        !use_burst_interleave_ && burst_transport_rx_) {
+    if (!use_burst_interleave_ && burst_transport_rx_) {
         const int idx = static_cast<int>(burst_soft_buffer_.size()) - 1;
         const int saved_pending_total_cw = pending_total_cw_;
         pending_total_cw_ = fixed_frame_codewords_;
@@ -1608,8 +1596,6 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
         cfo_tracker_.applyBurstDecodeOutcome(/*logical_ok=*/0, burst_group_size);
         anchored_burst_backstop_armed_ = false;
         anchored_burst_payload_seen_ = false;
-        burst_harq_ctx_.reset();
-        burst_harq_ctx_pulled_ = false;
         {
             std::lock_guard<std::mutex> slock(stats_mutex_);
             stats_.frames_failed += burst_group_size;
@@ -1743,9 +1729,8 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
         } else {
             const int saved_pending_total_cw = pending_total_cw_;
             pending_total_cw_ = fixed_frame_codewords_;
-            // HARQ provisional keys: expose the logical position to buildHarqKey
-            // (same save/set/restore pattern as pending_total_cw_); -1 outside the
-            // burst finalize loop doubles as the burst-path-only gate.
+            // Expose the logical position to the decode (same save/set/restore
+            // pattern as pending_total_cw_); -1 outside the burst finalize loop.
             burst_logical_index_ = i;
             result = decodeFrame(logical_soft[i], burst_snr_, burst_cfo_);
             burst_logical_index_ = -1;
@@ -1998,10 +1983,6 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
                       static_cast<unsigned long long>(
                           prof.harq_lazy_frame_evaluation.max_us.load()));
         }
-        // Per-group provisional context is stale once the group is delivered
-        // (the ARQ state advances on this very delivery) — drop it.
-        burst_harq_ctx_.reset();
-        burst_harq_ctx_pulled_ = false;
         // §16.8 step 1: end-of-group warm-sync snapshot. Logs the
         // state we have RIGHT NOW, before the inter-group gap erodes
         // it. Pair with the BURST_HEADER-consume snapshot at

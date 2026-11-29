@@ -549,15 +549,14 @@ void StreamingDecoder::noteDescriptorRungObserved(Modulation mod, CodeRate rate)
 //   2. WOULD IT OBEY?    Connection::maybeObeyAuthorityCommand DEFERS a faster
 //      (UP) command while its TX window drains and re-checks on every re-carried
 //      ACK copy, but obeys a DEMOTE immediately ("a failing window never drains").
-//      So only a demote is promptly adopted  ->  the demote-only gate.
+//      So only a non-climb is promptly adopted; the one armed case (same rung,
+//      Z81 recovery) is never a climb by construction.
 //   3. HAS IT OBEYED?    Every decoded descriptor announces the rung actually being
 //      transmitted; one that disagrees with our standing command is direct wire
 //      evidence of non-adoption  ->  the declined gate (noteDescriptorRungObserved).
 StreamingDecoder::CommandedGeometry
 StreamingDecoder::resolveCommandedGeometry(bool is_ofdm, bool burst_latched) {
     CommandedGeometry cg;
-    const bool broad_commanded_geometry =
-        decode_policy::commandedGeometryEnabled();
     if (!waveform_ || !is_ofdm || !connected_ || !burst_latched) return cg;
     if (mode_ != protocol::WaveformMode::OFDM_CHIRP) return cg;  // wideband scope
     if (!(use_burst_interleave_ || burst_transport_rx_)) return cg;  // burst regime
@@ -574,9 +573,9 @@ StreamingDecoder::resolveCommandedGeometry(bool is_ofdm, bool burst_latched) {
 
     const auto pick = protocol::coherentRungFromIndex(idx);
     const int active_lifting_z = activeBurstLiftingZ();
-    // LIVE Z81 RECOVERY (2026-08-04): keep the broad commanded-rung experiment
-    // default-OFF, but do not let that knob disable this narrowly proven BI0
-    // geometry correction. The receiver has already decoded a descriptor for one
+    // LIVE Z81 RECOVERY: the only case this resolver arms (a broader commanded-rung
+    // variant, which also switched mod/rate/cw, was an experiment that never engaged
+    // on the rig and was removed). The receiver has already decoded a descriptor for one
     // of the two exact transfer-scoped long profiles and therefore learned Z81 from
     // the wire; its standing authority command names that same rung, and only the
     // current descriptor is missing. In that state Z27 is not an alternate policy
@@ -590,7 +589,7 @@ StreamingDecoder::resolveCommandedGeometry(bool is_ofdm, bool burst_latched) {
     // Reusing burst_group_size_ there fabricated stale N=8 for a live N=7 burst,
     // declared air-end 2.38 s early, and caused the ACK to be dropped into inbound
     // audio. BI1 recovery therefore needs an outer, independently decodable N/tail
-    // signal before this narrow default-active path can safely include it.
+    // signal before this path can safely include it.
     // All resolver gates above (connected wide burst, descriptor absent, authority,
     // learned entry, not-declined) and the cadence gate below still apply.
     const bool exact_long_file_profile =
@@ -604,38 +603,12 @@ StreamingDecoder::resolveCommandedGeometry(bool is_ofdm, bool burst_latched) {
         active_lifting_z == 27 &&
         pick.mod == current_modulation_ && pick.rate == code_rate_ &&
         static_cast<int>(learned.cw_per_frame) == fixed_frame_codewords_;
-    if (!broad_commanded_geometry && !same_rung_learned_z81_recovery) {
+    // Steady state never reaches here: the recovery case has the same mod/rate/cw as
+    // the latched geometry (so the commanded rung is never faster) and differs only in
+    // lifting Z (learned 81, active 27).
+    if (!same_rung_learned_z81_recovery) {
         return cg;
     }
-
-    // Inert in steady state: only a genuine switch boundary is worth arming. If the
-    // commanded rung IS what we are already configured for, the latched geometry is
-    // already correct and this must be a byte-identical no-op. Lifting Z is part of
-    // that identity: equal mod/rate/cw with learned Z81 and active Z27 is the live
-    // lost-descriptor recovery case, not steady state.
-    if (pick.mod == current_modulation_ && pick.rate == code_rate_ &&
-        static_cast<int>(learned.cw_per_frame) == fixed_frame_codewords_ &&
-        static_cast<int>(learned.lifting_z) == active_lifting_z) {
-        return cg;
-    }
-
-    // GATE 2 — DEMOTE ONLY. This is the sender's own obey asymmetry, not a heuristic:
-    // maybeObeyAuthorityCommand computes `faster = isFasterMode(cmd, current)` and,
-    // when faster, RETURNS WITHOUT ARMING DEDUP while its TX window has bytes in
-    // flight — an UP command can therefore stand un-adopted for many groups while the
-    // receiver keeps re-stamping it, which is precisely the state in which arming it
-    // would destroy a healthy group. A demote has no such path ("a failing window
-    // never drains — waiting would deadlock"), so it is on the air by the next group.
-    // Same predicate, same epsilon, as the sender: isFasterMode(), connection.cpp.
-    // Physics corroborates the asymmetry: a demote is issued INTO a degrading channel
-    // (where anchors are actually missed), while a climb is committed at a clean,
-    // freshly-turned-around boundary where the anchor is most likely to be heard.
-    constexpr float kModeEfficiencyEpsilonBps = 0.05f;  // isFasterMode's epsilon
-    const bool commanded_is_faster =
-        protocol::estimateWideOFDMRawBps(pick.mod, pick.rate) >
-        protocol::estimateWideOFDMRawBps(current_modulation_, code_rate_) +
-            kModeEfficiencyEpsilonBps;
-    if (commanded_is_faster) return cg;
 
     // CADENCE GUARD. The command rides in the tone-burst ack. If that ack was LOST
     // the sender never switched and is resending the OLD geometry — applying the
@@ -1152,31 +1125,18 @@ void StreamingDecoder::decodeCurrentFrame() {
     // frames must be accepted or rejected by the demodulator + CRC/FEC path.
     const bool allow_ping_detection = !connected_ && mode_ == protocol::WaveformMode::MC_DPSK;
 
-    // ROBUST LOW-SNR IDLE PING (#70): now DEFAULT-ON; opt OUT via ULTRA_ROBUST_IDLE_PING=0.
-    // The ping/connect classifier is level/ratio-based (kPingMaxDataToTrainingRMSRatio
-    // = 0.5, absolute floor 0.16). A bare PING is just a chirp with a SILENT data
-    // region; at low SNR the broadband noise floods that region (data/train RMS ratio
-    // rises to 0.68-0.88 well above 0.5) so a real PING reads as a faded CONNECT and
-    // is sent to wait for a 4-CW frame that never comes -> no PONG -> never connects
-    // (sim floor: never below ~15 dB Good, vs the chirp itself locking solidly at
-    // corr 0.6-0.75 to ~6 dB AWGN). When ON, a solid chirp-lock (corr >= floor, gap
-    // OK) emits the PING on the chirp signature alone, independent of the data-region
-    // level. SAFE-by-construction: only frames that ALREADY tripped the pre-LDPC
-    // false-lock reject (low LLR) reach the robust emit, so a cleanly decodable
-    // CONNECT/CONNECT_ACK (good LLR -> CW0 magic peek) is never short-circuited. Both
-    // starvation directions are now GATED: initiator #27 by bare_chirp_expected_=FALSE
-    // during CONNECTING, responder by STAGE2 (app.cpp: PONG -> expects-CONNECT window).
-    // PROMOTED default-ON 2026-07-01. A first flip regressed the good@20 sim gate — the
-    // ratio-based data_bearing test fired the robust emit on strong high-SNR false-syncs
-    // (data_rms ~0.3) as well as genuine flooded PINGs -> PING/PONG churn. Fixed by the
-    // high-SNR-safe emit gate below (then an absolute data_rms <= 0.16, now noise-relative; it separates the two;
-    // measured good@20 0.28-0.33 vs rig low-SNR 0.04-0.09). Now: good@20 PASS with the emit
-    // active; rig low-SNR connect (MPG@9/MPM@8) preserved. Both starvation directions gated
-    // (initiator #27 + responder STAGE2). Opt OUT via ULTRA_ROBUST_IDLE_PING=0.
-    static const bool robust_idle_ping = [] {
-        const char* v = std::getenv("ULTRA_ROBUST_IDLE_PING");
-        return !(v && v[0] == '0');  // default-ON; "0" opts out
-    }();
+    // ROBUST LOW-SNR IDLE PING (#70): the ping/connect classifier is level/ratio-based
+    // (kPingMaxDataToTrainingRMSRatio = 0.5). A bare PING is just a chirp with a SILENT
+    // data region; at low SNR the broadband noise floods that region (data/train RMS
+    // ratio rises to 0.68-0.88) so a real PING reads as a faded CONNECT and is sent to
+    // wait for a 4-CW frame that never comes -> no PONG -> never connects. A solid
+    // chirp-lock (corr >= floor, gap OK) therefore emits the PING on the chirp signature
+    // alone, independent of the data-region level. Only frames that ALREADY tripped the
+    // pre-LDPC false-lock reject (low LLR) reach the robust emit, so a cleanly decodable
+    // CONNECT/CONNECT_ACK is never short-circuited. Both starvation directions are gated:
+    // initiator #27 by bare_chirp_expected_=FALSE during CONNECTING, responder by the
+    // noise-relative data-bearing test below (strong high-SNR false-syncs read ~10x the
+    // floor and are rejected by the same test).
     const size_t mc_dpsk_symbol_samples =
         (allow_ping_detection && waveform_)
             ? static_cast<size_t>(std::max(1, waveform_->getSamplesPerSymbol()))
@@ -1197,8 +1157,8 @@ void StreamingDecoder::decodeCurrentFrame() {
         // RMS is measured through an identical FIR here. In the raw domain the
         // out-of-band noise fraction compresses payload-vs-noise separation to
         // ~1.5x at good@10 (a real CONNECT misclassified as PING); in-band the
-        // separation is sqrt(1+SNR_lin) ≈ 3.3x. Knob-off passes 0, which
-        // disables the noise arm inside evaluatePingFrame.
+        // separation is sqrt(1+SNR_lin) ≈ 3.3x. Passing 0 disables the
+        // noise arm inside evaluatePingFrame.
         float idle_noise_rms = 0.0f;
         float data_inband_rms = 0.0f;
         float training_inband_rms = 0.0f;
@@ -1212,8 +1172,7 @@ void StreamingDecoder::decodeCurrentFrame() {
         // frame is a plain decode failure -> retries/HARQ do their job. The old
         // pre-unification emit had exactly this gate; restore it at the single
         // choke point (idle_noise_rms=0 disables the arm in evaluatePingFrame).
-        if (robust_idle_ping &&
-            bare_chirp_expected_.load(std::memory_order_relaxed)) {
+        if (bare_chirp_expected_.load(std::memory_order_relaxed)) {
             // Reference preference: (1) THIS frame's inter-chirp-gap RMS —
             // burst-time, same channel-noise state and fade state as the frame
             // (S:N-holding channel sims scale idle noise differently from
@@ -1729,40 +1688,6 @@ void StreamingDecoder::decodeCurrentFrame() {
                                         ? static_cast<uint16_t>(
                                               descriptor_window_anchor.base_low & 0x3Fu)
                                         : hdr.seq;
-                                // HARQ provisional keys: reset per-group state at
-                                // descriptor consume. Gate D2 (timeout-batch resend,
-                                // whose fill rule differs from the steady-state
-                                // mirror) keys on the SAMPLE-CLOCK inter-descriptor
-                                // gap — the observable faithful to the mechanism:
-                                // steady-state groups arrive every burst+turnaround
-                                // (<= ~11.5 s worst case: 8.6 s duty-capped burst +
-                                // rig turnaround), while a timeout resend can only
-                                // arrive after the sender's ACK RTO (>= ~19 s of
-                                // silence). 15 s sits between the two populations.
-                                // Two prior gates FAILED here: expect_full_ofdm_anchor_
-                                // is armed by the routine full-chirp cadence (blocked
-                                // every group -> provisional=0), and sync-distress
-                                // counters fire exactly during the fades the feature
-                                // targets (blocked the target population).
-                                {
-                                    // ONE definition, shared with the
-                                    // commanded-geometry cadence guard
-                                    // (BUG-BURST-STALE-GEOMETRY) so the two cannot
-                                    // drift: streaming_decode_policy.hpp.
-                                    // Do not conflate an announced FULL anchor with
-                                    // an RTO gap. Selective SACK repairs deliberately
-                                    // use FULL acquisition at steady cadence, and are
-                                    // exactly where CW0-loss combining is valuable.
-                                    burst_harq_cadence_blocked_ =
-                                        decode_policy::burstCadenceBlocksProvisionalHarq(
-                                            last_descriptor_abs_sample_, frame_sync_abs);
-                                    last_descriptor_abs_sample_ = frame_sync_abs;
-                                }
-                                last_burst_src_hash_ = hdr.src_hash;
-                                burst_harq_ctx_.reset();
-                                burst_harq_ctx_pulled_ = false;
-                                burst_harq_prediction_invalid_ = false;
-                                burst_harq_prediction_validated_ = false;
                                 ++descriptors_consumed_;
                                 LOG_MODEM(INFO,
                                     "[%s] Burst descriptor RX: group=%u cw/frame=%u z=%u bi=%d cldpc=%d current_anchor=%s",
@@ -2100,17 +2025,12 @@ void StreamingDecoder::decodeCurrentFrame() {
         // Only re-search when we are genuinely mid-burst (a descriptor is active).
         if ((use_burst_interleave_ || burst_transport_rx_) && connected_ &&
             sync_controller_.have_burst_descriptor_) {
-            // LATE-JOIN recovery (ULTRA_DESC_ARMED_ACCUM, default OFF;
-            // docs/DESC_ARMED_ACCUMULATION_DESIGN_2026_07_05.md): instead of
+            // LATE-JOIN recovery (docs/DESC_ARMED_ACCUMULATION_DESIGN_2026_07_05.md): instead of
             // dropping this clean group-member, arm accumulation AT it using the
             // latched descriptor geometry; finalize tail-anchors with head
             // erasures. Falls through to the legacy drop when the member's full
             // data frame is not yet in the ring (the next member retries).
-            static const bool kDescArmedAccum = [] {
-                const char* e = std::getenv("ULTRA_DESC_ARMED_ACCUM");
-                return !(e && e[0] == '0');  // DEFAULT-ON 2026-07-05
-            }();
-            if (kDescArmedAccum && lateJoinBurstAccumulation(frame_sync_abs)) {
+            if (lateJoinBurstAccumulation(frame_sync_abs)) {
                 return;  // armed at this member; the slicer owns the rest of the group
             }
             // BUG-BURST-HEADNULL-DROP observability (2026-07-01): when the group
@@ -2121,7 +2041,7 @@ void StreamingDecoder::decodeCurrentFrame() {
             // re-search itself stays (the §14.24 estimate-poisoning guard is
             // load-bearing); this counter makes the drop measurable. Recovery
             // (enter accumulation from any group-member sync with the head
-            // erasure-marked) is LATE-JOIN above (knob-gated).
+            // erasure-marked) is LATE-JOIN above.
             ++headnull_resync_drop_count_;
             LOG_MODEM(INFO,
                       "[%s] [HEADNULL] sync-accepted frame consumed without decode "
@@ -2433,7 +2353,7 @@ void StreamingDecoder::decodeCurrentFrame() {
                 // BUG-PONG-JAMS-WEAK-CONNECT: only where the gap test can see a payload.
                 // Under a weak training a CONNECT's payload reads as noise too, and this
                 // emit fires while the frame is still on the air.
-                if (data_bearing_mcdpsk && robust_idle_ping &&
+                if (data_bearing_mcdpsk &&
                     frame_policy::pingVerdictBeforeDecodeAllowed(
                         reject_ping, connect_frame_plausible_.load(std::memory_order_relaxed)) &&
                     frame_policy::chirpSignatureReal(reject_ping.chirp_corr,
@@ -3545,7 +3465,6 @@ void StreamingDecoder::decodeCurrentFrame() {
     size_t next_search_abs = frame_sync_abs + consumed;
 
     if (result.success && connected_ && is_ofdm) {
-        crater_reanchor_streak_ = 0;  // lever #3: a decode proves warm sync is fine
         noteFrameArrivalSuccess(frame_sync_abs, next_search_abs);
         std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
         if (!is_non_data_frame) {
@@ -3558,12 +3477,10 @@ void StreamingDecoder::decodeCurrentFrame() {
             noteFrameArrivalSyncMissLocked();
             sync_from_warm_timed_window_ = false;
         }
-        // SELF-ECHO GUARD (2026-07-04, re-anchor-stall forensic wrp84o66o — the
-        // measured 2.50->1.44 gap; knob ULTRA_ECHO_REANCHOR_GATE, default-ON):
-        // while the tone-burst ACK monitor is ARMED we are the DATA-SENDER in our
-        // post-burst ACK-listen turnaround — the peer emits ONLY a tone-burst ACK,
-        // never OFDM data. A 0-CW OFDM "decode" here is our OWN transmitted burst
-        // echoing back through the medium (self-echo; corr 0.96-0.98 at sample
+        // SELF-ECHO GUARD: while the tone-burst ACK monitor is ARMED we are the
+        // DATA-SENDER in our post-burst ACK-listen turnaround — the peer emits ONLY a
+        // tone-burst ACK, never OFDM data. A 0-CW OFDM "decode" here is our OWN
+        // transmitted burst echoing back through the medium (self-echo; corr 0.96-0.98 at sample
         // positions inside our just-transmitted span). Forcing a full chirp+LTS
         // re-anchor on it re-arms a 120000-sample blind search that consumes the RX
         // path so we MISS the receiver's crater-demote tone-ACK (the fast path that
@@ -3573,74 +3490,14 @@ void StreamingDecoder::decodeCurrentFrame() {
         // the ACK, so the existing fast demote fires. A genuine receiver decoding
         // real peer OFDM data does NOT arm the monitor -> isArmed()==false ->
         // legitimate crater re-anchoring is untouched. Sender-local, no wire change.
-        static const bool kEchoReanchorGate = [] {
-            const char* e = std::getenv("ULTRA_ECHO_REANCHOR_GATE");
-            return !(e && e[0] == '0');  // default-ON; =0 restores legacy for A/B
-        }();
-        const bool ack_listen_self_echo =
-            kEchoReanchorGate && tone_burst_monitor_.isArmed();
-        // Lever #3 TWO-CRATER SYNC DISCIPLINE (ULTRA_CRATER_REANCHOR_HOLD, DEFAULT-ON
-        // 2026-07-21; =0 opts out): a deep fade is an AMPLITUDE event, not a lost sync —
-        // warm TIMING survives it (the samples are there, just attenuated). Forcing a
-        // full chirp+LTS re-anchor on the FIRST crater treats the fade as a sync loss:
-        // it delays the ACK (the RX is re-acquiring instead of signaling) and makes the
-        // sender prepend a ~1.2s chirp. The RATE controller already declines to react to
-        // a single crater (F122 two-crater rule); this gives the SYNC re-anchor the same
-        // restraint — hold warm sync through crater #1, re-anchor only on crater #2.
-        // Worst case is ONE extra warm-attempt group before the re-anchor (bounded), and
-        // crater #2 still re-centers a genuinely-walked CFO exactly as before. Rig A/B
-        // (F470-481, MPG@20): full re-anchors HALVED (25 vs 50), goodput +44% on
-        // delivered runs (1.87 vs 1.30 kbps), delivery tied 4/6 (no regression); the
-        // HOLD FAILs churned high re-anchors = correct fallback on sustained failure.
-        static const bool kCraterReanchorHold = [] {
-            const char* e = std::getenv("ULTRA_CRATER_REANCHOR_HOLD");
-            // default-OFF (reverted 2026-07-23; =1 opts in). Was DEFAULT-ON 2026-07-21 on
-            // the F470-481 A/B (re-anchors halved), but the aggregate all-levers-ON vs
-            // baseline reckoning (F580-591) was a WASH and the "hold" levers over-hold a
-            // failing rung (88s crater stalls). Kept behind the knob for measurement.
-            return e && e[0] == '1' && e[1] == '\0';
-        }();
-        // CHEAP RE-ANCHOR (ULTRA_CHEAP_REANCHOR, default-off): a full dual-chirp (~1.2s)
-        // re-acquires TIMING + CFO, but a fade only threatens the CFO (warm timing
-        // survives). So on a crater, HOLD warm timing and roll the CFO back to the last
-        // CERTIFIED value (last delivered group's proven CFO — un-poisons a walked CFO
-        // for free), and fire the expensive full chirp only PERIODICALLY (every
-        // kChirpEvery craters) as a "is sync really lost?" probe. A chirp that didn't
-        // recover the link (still cratering) means a FADE, not lost sync — more chirps
-        // won't help, so ride it warm. This attacks the ~8.4 re-anchors/run (each 1.2s)
-        // that the EMA-hold FEEDS by holding a high rung through fades (F520-531). Legacy
-        // lever #3 (below) chirps on crater #2; cheap drops that to 1 chirp per 4 craters.
-        static const bool kCheapReanchor = [] {
-            const char* e = std::getenv("ULTRA_CHEAP_REANCHOR");
-            return e && e[0] == '1' && e[1] == '\0';  // default-off
-        }();
-        constexpr int kChirpEvery = 4;  // cheap: 1 full chirp per N craters, warm between
-        ++crater_reanchor_streak_;
-        bool force_chirp;
-        if (!kCraterReanchorHold) {
-            force_chirp = true;  // legacy: full chirp on every crater
-        } else if (!kCheapReanchor) {
-            force_chirp = (crater_reanchor_streak_ >= 2);  // lever #3: hold #1 only
-        } else {
-            force_chirp = (crater_reanchor_streak_ % kChirpEvery == 0);  // periodic probe
-        }
-        if (protocol::isOFDMMode(mode_) && !ack_listen_self_echo &&
-            force_chirp) {
+        const bool ack_listen_self_echo = tone_burst_monitor_.isArmed();
+        if (protocol::isOFDMMode(mode_) && !ack_listen_self_echo) {
             resetFrameArrivalTrackingLocked();
             sync_controller_.expect_full_ofdm_anchor_ = true;
             sync_controller_.clearRejectStreak();
             LOG_MODEM(WARN,
                       "[%s] OFDM decode failed with 0/%d CWs; forcing full chirp+LTS re-anchor",
                       log_prefix_.c_str(), result.codewords_failed);
-        } else if (protocol::isOFDMMode(mode_) && !ack_listen_self_echo) {
-            // HOLD warm sync (no chirp). Cheap re-anchor: un-poison the CFO to the last
-            // certified value so the warm retry uses a proven CFO, not a fade-walked one.
-            const bool rolled = kCheapReanchor && cfo_tracker_.rollbackToCertified();
-            LOG_MODEM(INFO,
-                      "[%s] OFDM decode failed 0/%d CWs (crater #%d) — HOLDING warm sync%s "
-                      "(fade is not a sync loss)",
-                      log_prefix_.c_str(), result.codewords_failed, crater_reanchor_streak_,
-                      rolled ? " + CFO rollback-to-certified" : "");
         } else if (ack_listen_self_echo) {
             LOG_MODEM(INFO,
                       "[%s] SELF-ECHO 0-CW during ACK-listen (monitor armed) — "
@@ -5374,49 +5231,7 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
         // Use v2::decodeFixedFrame which handles frame + channel deinterleaving + LDPC decode
         // Channel deinterleaving restores the original bit order within each CW
         // Only enable for OFDM modes (MC-DPSK doesn't use channel interleaving)
-        bool built_key_provisional = false;  // set by buildHarqKey's fallback path
         bool harq_key_intentionally_ineligible = false;
-        std::optional<fec::SoftCombineBuffer::Key> provisional_key_used;
-        auto validateHarqPrediction =
-            [&](uint32_t actual_sender_hash, uint32_t actual_dst_hash,
-                uint16_t actual_seq,
-                int logical_index, bool count_mismatch) -> bool {
-            if (logical_index < 0 || !burst_harq_ctx_pulled_ ||
-                !burst_harq_ctx_ || !burst_harq_ctx_->valid() ||
-                static_cast<size_t>(logical_index) >=
-                    burst_harq_ctx_->predicted_seqs.size()) {
-                return false;
-            }
-            const uint16_t predicted_seq =
-                burst_harq_ctx_->predicted_seqs[static_cast<size_t>(logical_index)];
-            const bool matches =
-                streaming_decode_policy::provisionalHarqPredictionMatchesHeader(
-                    burst_harq_ctx_->sender_hash, burst_harq_ctx_->dst_hash,
-                    predicted_seq, actual_sender_hash, actual_dst_hash,
-                    actual_seq);
-            if (!matches) {
-                if (!burst_harq_prediction_invalid_) {
-                    burst_harq_prediction_invalid_ = true;
-                    if (count_mismatch) {
-                        ultra::timing::globalDecoderProfile()
-                            .harq_prediction_mismatch.fetch_add(
-                                1, std::memory_order_relaxed);
-                    }
-                    LOG_MODEM(INFO,
-                              "[%s] HARQ prediction mismatch at pos=%d: "
-                              "predicted src=0x%06X dst=0x%06X seq=%u, "
-                              "actual src=0x%06X dst=0x%06X seq=%u — "
-                              "provisional keys disabled for this group",
-                              log_prefix_.c_str(), logical_index,
-                              burst_harq_ctx_->sender_hash,
-                              burst_harq_ctx_->dst_hash, predicted_seq,
-                              actual_sender_hash, actual_dst_hash, actual_seq);
-                }
-                return false;
-            }
-            burst_harq_prediction_validated_ = true;
-            return true;
-        };
         auto buildHarqKey = [&](int cw_count, fec::SoftCombineBuffer::Key& out_key) -> bool {
             if (!harq_buffer_ || !harq_buffer_->enabled()) {
                 return false;
@@ -5465,42 +5280,6 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                 cw0_bits = channel_deinterleaver.deinterleave(cw0_bits);
             }
 
-            static const bool kProvisionalEnabled = [] {
-                const char* e = std::getenv("ULTRA_HARQ_PROVISIONAL");
-                return e && *e == '1';  // opt-IN
-            }();
-            // Exact DESCRIPTOR provenance only. A late-join group has a known
-            // declared size but not an independently proven absolute head
-            // position, so it is intentionally outside this experiment.
-            const bool exact_descriptor_proven =
-                burst_arm_provenance_ == BurstArmProvenance::DESCRIPTOR;
-            const bool provisional_harq_context_allowed =
-                streaming_decode_policy::allowProvisionalHarqContext(
-                    kProvisionalEnabled, burst_transport_rx_,
-                    exact_descriptor_proven, use_burst_interleave_,
-                    burst_harq_cadence_blocked_,
-                    burst_harq_prediction_invalid_,
-                    static_cast<bool>(harq_context_callback_),
-                    current_modulation_, rate, cw_count, active_lifting_z,
-                    burst_logical_index_, burst_group_size_);
-            // Pull before the first CW0 peek, not only after a failure. Every
-            // earlier header-verified position can then falsify a stale ARQ
-            // mirror before a later CW0-dead position would use it as a key.
-            if (provisional_harq_context_allowed && !burst_harq_ctx_pulled_) {
-                burst_harq_ctx_ = harq_context_callback_();
-                burst_harq_ctx_pulled_ = true;
-                LOG_MODEM(DEBUG,
-                          "[%s] [HARQKEY] ctx pulled: have=%d valid=%d pred_n=%zu "
-                          "src=0x%06X dst=0x%06X desc_src=0x%06X",
-                          log_prefix_.c_str(), burst_harq_ctx_ ? 1 : 0,
-                          (burst_harq_ctx_ && burst_harq_ctx_->valid()) ? 1 : 0,
-                          burst_harq_ctx_ ? burst_harq_ctx_->predicted_seqs.size()
-                                          : size_t{0},
-                          burst_harq_ctx_ ? burst_harq_ctx_->sender_hash : 0u,
-                          burst_harq_ctx_ ? burst_harq_ctx_->dst_hash : 0u,
-                          last_burst_src_hash_);
-            }
-
             auto [peek_ok, peek_data] = robustDecodeSingleCW(
                 cw0_bits.data(), cw0_bits.size(), rate, log_prefix_.c_str(),
                 ultra::timing::SingleCWCallSite::Cw0Peek,
@@ -5508,87 +5287,10 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
             const size_t bytes_per_fixed_cw =
                 v2::getBytesPerCodewordZ(rate, active_lifting_z);
             if (!peek_ok || peek_data.size() < bytes_per_fixed_cw) {
-                // CW0 undecodable -> no header-verified key. RESTRICTED provisional
-                // fallback (2026-07-01, design-review verdict — fable_analysis/09
-                // §3.4): key by the receiver's ARQ-mirror-predicted seq for this
-                // burst position so the resend can chase-combine. Blind
-                // receive-order guesses stay rejected (the original objection
-                // stands); the mirror is exact whenever the sender acted on our
-                // last SACK, and the gates + the finalize seq-match guard bound
-                // every divergence case. The experiment is restricted to the two
-                // measured constant-envelope profiles (QPSK R3/4 and 8PSK R2/3
-                // cw4/Z81), descriptor-proven, non-interleaved, and excludes the
-                // final physical member (whose hidden PHYSICAL_BURST_END bit changes
-                // the protected DATA bytes). Warm cadence excludes escalated timeout
-                // batches, prediction mismatch disables the rest of the group, and
-                // the callback supplies both session endpoint identities.
-                // DEFAULT-OFF (2026-07-01 rig verdict, flipped the same evening it
-                // shipped): on live IONOS MPG@20 the provisional path POISON-LOOPED —
-                // the stuck group re-failed 0/8 with 285 combines feeding it, while
-                // the ULTRA_HARQ_PROVISIONAL=0 falsification run made forward
-                // progress on the same channel. Mechanism: real-rig first-attempt
-                // fade LLRs are confidently-WRONG (not sim's near-zero nulls), the
-                // combine path REPLACES fresh LLRs with the sum (no standalone
-                // fallback, frame_v2.cpp decode loop), and mismatch=0 cannot
-                // exonerate an 0/N loop (detection requires a decode). Sim measured
-                // 0/212 mispredictions — the divergence is the LLR character, a
-                // sim-fidelity gap. The structural fix now exists:
-                // combine-then-fail retries the CW standalone (fresh-only), and a
-                // provisional double-fail retains fresh rather than a suspect sum.
-                // The knob remains opt-in until a matched real-rig A/B proves value.
-                // Gate trace ([HARQKEY]): three gate designs in a row measured
-                // provisional=0 — never debug this blind again.
-                LOG_MODEM(DEBUG,
-                          "[%s] [HARQKEY] cw0-peek FAIL pos=%d gates: en=%d cadence_block=%d "
-                          "invalid=%d validated=%d burst=%d exact_desc=%d interleave=%d mod=%d "
-                          "rate=%d group=%d cb=%d",
-                          log_prefix_.c_str(), burst_logical_index_,
-                          kProvisionalEnabled ? 1 : 0,
-                          burst_harq_cadence_blocked_ ? 1 : 0,
-                          burst_harq_prediction_invalid_ ? 1 : 0,
-                          burst_harq_prediction_validated_ ? 1 : 0,
-                          burst_transport_rx_ ? 1 : 0,
-                          exact_descriptor_proven ? 1 : 0,
-                          use_burst_interleave_ ? 1 : 0,
-                          static_cast<int>(current_modulation_),
-                          static_cast<int>(rate), burst_group_size_,
-                          harq_context_callback_ ? 1 : 0);
-                if (streaming_decode_policy::allowProvisionalHarqKey(
-                        provisional_harq_context_allowed,
-                        burst_harq_prediction_validated_, burst_logical_index_,
-                        burst_group_size_)) {
-                    // Source and destination hashes come from the SESSION context
-                    // (Connection remote/local calls). A descriptor-side src cross-check
-                    // was tried and REMOVED: the BURST_HEADER is a compact
-                    // ControlFrame whose bytes parse differently from a data
-                    // header, so the captured value never matched (measured
-                    // desc_src=0x001505 vs session 0x536C71 -> vetoed every key).
-                    if (streaming_decode_policy::
-                            provisionalHarqContextCoversPosition(
-                                burst_harq_ctx_ && burst_harq_ctx_->valid(),
-                                burst_logical_index_,
-                                burst_harq_ctx_
-                                    ? burst_harq_ctx_->predicted_seqs.size()
-                                    : size_t{0})) {
-                        const uint16_t predicted_seq =
-                            burst_harq_ctx_->predicted_seqs
-                                [static_cast<size_t>(burst_logical_index_)];
-                        if (fillKey(burst_harq_ctx_->sender_hash,
-                                    burst_harq_ctx_->dst_hash, predicted_seq,
-                                    cw_count, /*physical_burst_end=*/false)) {
-                            built_key_provisional = true;
-                            ultra::timing::globalDecoderProfile()
-                                .harq_key_build_provisional.fetch_add(
-                                    1, std::memory_order_relaxed);
-                            LOG_MODEM(DEBUG,
-                                      "[%s] HARQ provisional key: pos=%d seq=%u "
-                                      "(CW0 peek failed; ARQ-mirror predicted)",
-                                      log_prefix_.c_str(), burst_logical_index_,
-                                      predicted_seq);
-                            return true;
-                        }
-                    }
-                }
+                // CW0 undecodable -> no header-verified key, no chase combining for
+                // this reception. (Keying by the receiver's ARQ-mirror-predicted seq
+                // was tried and poison-looped on the rig: real first-attempt fade
+                // LLRs are confidently wrong, and the combine replaced fresh LLRs.)
                 return false;
             }
             if (peek_data.size() > bytes_per_fixed_cw) {
@@ -5606,9 +5308,8 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                 return false;
             }
 
-            // ULPAD is physical geometry, not an SR-ARQ member. It must not
-            // validate or invalidate the ARQ mirror and has no useful HARQ
-            // history of its own. Decode it fresh and keep all HARQ telemetry
+            // ULPAD is physical geometry, not an SR-ARQ member, and has no
+            // useful HARQ history of its own. Decode it fresh and keep all HARQ telemetry
             // and storage untouched.
             if (v2::isOFDMBurstPadHeader(hdr)) {
                 harq_key_intentionally_ineligible = true;
@@ -5619,14 +5320,6 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                           hdr.dst_hash);
                 return false;
             }
-
-            // Prefix consistency (provisional-key gate): a header-verified seq that
-            // contradicts the position prediction proves the mirror is wrong for
-            // this group (lost SACK / stale-ack divergence) — disable provisional
-            // keys for the REMAINING positions.
-            validateHarqPrediction(hdr.src_hash, hdr.dst_hash, hdr.seq,
-                                   burst_logical_index_,
-                                   /*count_mismatch=*/true);
 
             const bool physical_burst_end =
                 (peek_data[3] & v2::Flags::PHYSICAL_BURST_END) != 0;
@@ -5640,9 +5333,7 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                 // One turbo codeword over the whole frame (Stage 1). No CW0 peek / HARQ
                 // key: there is no independently decodable codeword 0 to read a header
                 // from. Same air bits, same status vector shape (see frame_v2.hpp).
-                built_key_provisional = false;
                 harq_key_intentionally_ineligible = true;
-                provisional_key_used.reset();
                 // Both layouts in one decode (INV-OFDM-FRAME-001): the compact one for this
                 // session's direction (peer -> us) and the v2 one.
                 const uint32_t session_peer = mc_compact_peer_hash_.load();
@@ -5762,9 +5453,7 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
             fec::SoftCombineBuffer::Key harq_key;
             fec::SoftCombineBuffer::Key* harq_key_ptr = nullptr;
             fec::SoftCombineBuffer* harq_buffer = nullptr;
-            built_key_provisional = false;
             harq_key_intentionally_ineligible = false;
-            provisional_key_used.reset();
             // Only count when HARQ is actually wanted (buffer enabled).
             // A "failed key build" only matters if HARQ would otherwise
             // have engaged — counting when HARQ is off would make every
@@ -5773,10 +5462,7 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
             if (buildHarqKey(cw_count, harq_key)) {
                 harq_key_ptr = &harq_key;
                 harq_buffer = harq_buffer_;
-                if (built_key_provisional) {
-                    provisional_key_used = harq_key;
-                }
-                if (harq_active && !built_key_provisional) {
+                if (harq_active) {
                     ultra::timing::globalDecoderProfile()
                         .harq_key_build_success.fetch_add(
                             1, std::memory_order_relaxed);
@@ -5797,50 +5483,10 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
             const int ldpc_z = active_lifting_z;
             return v2::decodeFixedFrame(soft_bits, rate, cw_count,
                                         apply_channel_deinterleave, bps,
-                                        harq_buffer, harq_key_ptr, ldpc_z,
-                                        built_key_provisional);
+                                        harq_buffer, harq_key_ptr, ldpc_z);
         };
         auto cw_status = decodeFixed(decode_cw_count);
 
-        auto validateRecoveredProvisionalHeader =
-            [&](const v2::CodewordStatus& status) {
-            if (!provisional_key_used || status.decoded.empty() ||
-                status.data.empty() || !status.decoded[0] ||
-                status.data[0].empty()) {
-                return;
-            }
-            const auto& cw0 = status.data[0];
-            const auto hdr = v2::parseHeader(cw0);
-            if (v2::isOFDMBurstPadHeader(hdr)) {
-                LOG_MODEM(INFO,
-                          "[%s] HARQ recovered physical ULPAD at pos=%d — "
-                          "ignored by ARQ prediction; provisional storage suppressed",
-                          log_prefix_.c_str(), burst_logical_index_);
-                return;
-            }
-            const bool actual_tail =
-                cw0.size() > 3 &&
-                (cw0[3] & v2::Flags::PHYSICAL_BURST_END) != 0;
-            const bool identity_matches =
-                hdr.valid && !hdr.is_control &&
-                fec::SoftCombineBuffer::provisionalHeaderIdentityMatchesKey(
-                    *provisional_key_used, hdr.src_hash, hdr.dst_hash, hdr.seq,
-                    hdr.total_cw, actual_tail);
-            if (!identity_matches) {
-                if (!burst_harq_prediction_invalid_) {
-                    burst_harq_prediction_invalid_ = true;
-                    // decodeFixedFrame's finalize guard owns the metric for a
-                    // recovered provisional header; do not double-count here.
-                    LOG_MODEM(INFO,
-                              "[%s] HARQ recovered-header identity mismatch at "
-                              "pos=%d — provisional keys disabled for this group",
-                              log_prefix_.c_str(), burst_logical_index_);
-                }
-                return;
-            }
-            burst_harq_prediction_validated_ = true;
-        };
-        validateRecoveredProvisionalHeader(cw_status);
 
         auto headerCwCount = [](const v2::CodewordStatus& status) -> int {
             if (status.decoded.empty() || status.data.empty() ||
@@ -5865,7 +5511,6 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                           log_prefix_.c_str(), header_cw_count, decode_cw_count);
                 decode_cw_count = header_cw_count;
                 cw_status = decodeFixed(decode_cw_count);
-                validateRecoveredProvisionalHeader(cw_status);
             }
         }
         copyCodewordDiagnostics(result, cw_status);

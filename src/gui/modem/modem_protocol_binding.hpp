@@ -15,7 +15,7 @@ namespace gui {
 // wireModemToProtocol — the SINGLE place the modem (ModemEngine) is bound to the protocol
 // (ProtocolEngine). BOTH frontends (the GUI app and headless ultra_tnc) call this, so the
 // modem->protocol forwarding lives in exactly ONE spot: RX-data, burst-group delivery,
-// data-sync acceptance, tone-burst GROUP_ACK, and HARQ provisional context.
+// data-sync acceptance and tone-burst GROUP_ACK.
 //
 // Why this exists: previously this glue lived inline in app.cpp ONLY. ultra_tnc owns a
 // ModemEngine too but re-wired a *subset* of the callbacks by hand, silently MISSING
@@ -39,11 +39,6 @@ struct ModemProtocolFrontendHooks {
 inline void wireModemToProtocol(ModemEngine& modem,
                                 protocol::ProtocolEngine& protocol,
                                 ModemProtocolFrontendHooks hooks = {}) {
-    // HARQ provisional context: the decoder pulls it from the protocol's soft-combine
-    // buffer when assembling provisional codewords.
-    modem.setHarqProvisionalContextCallback(
-        [&protocol]() { return protocol.harqProvisionalContext(); });
-
     // Core RX-data path: every decoded frame -> SNR/channel-quality measurement + onRxData.
     // The frontend hook observes afterwards (no duplication of the core forwarding).
     // (hooks captured by copy here AND in the burst-group binding below — both delivery

@@ -228,18 +228,12 @@ StreamingDecoder::StreamingDecoder(size_t buffer_capacity_samples)
         // with the (now 172.8 k) buffer. See the Config comment; the always-on
         // polling tests keep the legacy whole-buffer default.
         tba_cfg.tail_window_sweep = true;
-        // GAPLESS armed sweep (ULTRA_ACK_MONITOR_GAPLESS; BUG-POSTTX-ACK-MISS
-        // 2026-07-05): closes the tail-window coverage hole where one large
-        // feedAudio append (post-TX capture-resume backlog) exceeds a bin's tail
-        // window and a tone inside it is never scanned — the rig's
-        // first-ACK-after-own-keydown misses (F76/F77, ~19 s RTO each). See the
-        // monitor Config comment for the induction. DEFAULT-ON 2026-07-05
-        // (=0 opts out): correctness-by-construction + 10-run rig batch F78-F87
-        // (0 misses) + sim parity + tone-burst tests 5/5.
-        {
-            const char* e = std::getenv("ULTRA_ACK_MONITOR_GAPLESS");
-            tba_cfg.gapless_armed_sweep = !(e && e[0] == '0');
-        }
+        // GAPLESS armed sweep (BUG-POSTTX-ACK-MISS): closes the tail-window
+        // coverage hole where one large feedAudio append (post-TX capture-resume
+        // backlog) exceeds a bin's tail window and a tone inside it is never
+        // scanned (the first-ACK-after-own-keydown misses, ~19 s RTO each). See
+        // the monitor Config comment for the induction.
+        tba_cfg.gapless_armed_sweep = true;
         // Buffer DERIVED from the scan set (2026-07-04, R3/4 ACK-miss forensics):
         // it must hold one full burst at the SLOWEST scanned rung + the armed
         // detection cadence (4800) + sweep margin, or runDetectionPass silently
@@ -1007,14 +1001,7 @@ bool StreamingDecoder::resetFalseOFDMStateAfterRecoveredConnect(
     burst_next_pos_ = 0;
     burst_min_block_ = 0;
     burst_logical_index_ = -1;
-    burst_harq_ctx_.reset();
-    burst_harq_ctx_pulled_ = false;
-    burst_harq_prediction_invalid_ = false;
-    burst_harq_prediction_validated_ = false;
-    burst_harq_cadence_blocked_ = true;
-    last_burst_src_hash_ = 0;
     last_group_start_abs_ = 0;
-    last_descriptor_abs_sample_ = 0;
     last_decoded_sync_pos_ = SIZE_MAX;
     use_burst_interleave_ = false;
 
@@ -1794,8 +1781,7 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
 
     std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
 
-    // ANCHOR-WAIT PRESERVE (ULTRA_PRESERVE_ANCHOR_WAIT, default OFF; F98 forensic
-    // 2026-07-05): this reset also runs on the TX echo-clear path (clearRxBuffer
+    // ANCHOR-WAIT PRESERVE: this reset also runs on the TX echo-clear path (clearRxBuffer
     // fallthrough) — wiping expect_full_ofdm_anchor_ here silently DISARMS an armed
     // §16.4 / mode-hop full-anchor wait every time this station transmits a tone-ACK,
     // so the peer's next burst-head chirp gets only the light search and the anchor is
@@ -1803,12 +1789,8 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     // 54 s blackout; the §16.4 re-arm needs 4 light rejects, and the next ACK TX
     // disarmed it again). The ring wipe itself is correct (the capture gap holds no
     // audio); the ARMING must survive the turnaround.
-    static const bool kPreserveAnchorWait = [] {
-        const char* e = std::getenv("ULTRA_PRESERVE_ANCHOR_WAIT");
-        return !(e && e[0] == '0');  // DEFAULT-ON 2026-07-05
-    }();
     const bool preserve_anchor_wait =
-        kPreserveAnchorWait && connected_ && protocol::isOFDMMode(mode_) &&
+        connected_ && protocol::isOFDMMode(mode_) &&
         sync_controller_.expect_full_ofdm_anchor_;
 
     sync_controller_.ring_.write_pos_ = 0;
@@ -1845,17 +1827,7 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     // episode key is a ring position and must go with it (sync_position_ = 0 above
     // would otherwise collide with a stale key of 1).
     last_group_start_abs_ = 0;
-    // HARQ's cadence discriminator uses the same rewound sample clock. Clear
-    // both the reference and the per-group result so a lifecycle reset cannot
-    // compare a new low timestamp with the previous receive epoch.
-    last_descriptor_abs_sample_ = 0;
-    burst_harq_cadence_blocked_ = true;
-    burst_harq_ctx_.reset();
-    burst_harq_ctx_pulled_ = false;
-    burst_harq_prediction_invalid_ = false;
-    burst_harq_prediction_validated_ = false;
     burst_logical_index_ = -1;
-    last_burst_src_hash_ = 0;
     truncation_hold_sync_pos_ = 0;
     truncation_hold_frame_len_ = 0;
     cg_snapshot_ = CommandedGeometry{};

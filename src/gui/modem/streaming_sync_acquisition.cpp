@@ -44,71 +44,6 @@ bool qam16GenieTimingCfoEnabled() {
     return enabled;
 }
 
-// ULTRA_CONNECT_RATIOMETRIC_SNR (now DEFAULT-ON; opt-out via =0): route the ratiometric
-// MC-DPSK training-symbol SNR for the UN-connected handshake (PING/CONNECT/
-// CONNECT_ACK) control frames, not only for connected MC-DPSK data flow.
-//
-// WHY: the default connect-time rate decision consumes idle_in_band SNR, which
-// is 10*log10(kModemReferencePower / measured_noise) -- a NOISE-ONLY meter that
-// ASSUMES the received signal sits at the simulator's reference level
-// (kModemReferenceInBandRms = 0.30482664). In the faithful sim that holds (AWGN
-// is sized from encodePing() at exactly that RMS) so idle is correct. On a real
-// radio the RX operating level is several dB below that reference, so idle
-// credits signal power the link does not have and OVER-READS the SNR by the
-// level deficit -> too-aggressive connect-time rate picks (e.g. MPG@10 -> QPSK
-// R1/2 that stalls in the fades). The MC-DPSK training SNR
-// (updateTrainingSNREstimate: 10*log10(signal_power/residual_power), both terms
-// 50-2950 Hz in-band filtered) is a pure ratio of measured powers -> level-
-// invariant by construction (= 10log10(|H|^2/noise_var)), honest at any level,
-// and it is already populated for the inbound handshake preamble and already an
-// accepted rate-selection source (MCDPSK_IN_BAND). The ONLY thing suppressing
-// it during the handshake is the connected_ gate below; this knob relaxes it.
-//
-// PROMOTED to DEFAULT-ON 2026-07-01 after the multi-channel rig A/B this note demanded:
-// on the rig the idle meter over-reads (RX below the reference level) and mis-selects a
-// too-aggressive mode that STALLS on BOTH Good (#74, MPG@10) and Moderate (MPM@8, idle
-// -> OFDM QPSK R1/2 no-delivery), while ratiometric picks the correct robust mode and
-// delivers. The over-read is a LEVEL deficit, channel-independent -> generalizes to AWGN/
-// Poor. On the faithful gui_qso gate (level AT reference) the ~-0.45 dB scale offset can
-// nudge a pick at a ladder boundary but is more-conservative and never regresses delivery
-// (verified good@20 no-regress). See docs/CHANGELOG.md (BUG-CONNECT-SNR-LEVEL).
-bool connectRatiometricSnrEnabled() {
-    // #74/#71 (2026-07-01): now DEFAULT-ON; opt OUT via ULTRA_CONNECT_RATIOMETRIC_SNR=0.
-    // Promoted after multi-channel rig A/B showed the level-dependent idle meter OVER-READS
-    // on a real radio and mis-selects a too-aggressive mode that STALLS, while the
-    // level-invariant ratiometric SNR picks the correct robust mode and delivers:
-    //   MPG@10 (Good, #74): idle 13.1 -> QPSK R1/2 stall; ratiometric 8.0 -> robust rung.
-    //   MPM@8  (Moderate):  idle -> OFDM QPSK R1/2 STALL (0 ACKs, 8 timeout resends, no
-    //                       delivery); ratiometric ~1 dB -> MC-DPSK DBPSK R1/4 CRC-clean 0-retx.
-    // The over-read is a LEVEL deficit (RX below the 0.3048 sim reference), independent of
-    // channel type, so it generalizes to AWGN/Poor. On the faithful sim (level AT reference)
-    // the two estimators differ by only ~0.45 dB -- can nudge a pick at a ladder boundary but
-    // never regresses delivery (more conservative). See docs/CHANGELOG.md.
-    static const bool enabled = [] {
-        const char* value = std::getenv("ULTRA_CONNECT_RATIOMETRIC_SNR");
-        if (!value || value[0] == '\0') return true;      // default-ON
-        return !(value[0] == '0' && value[1] == '\0');    // "0" opts out
-    }();
-    return enabled;
-}
-
-// #58 BUG-CONNECT-SNR-VARIANCE (2026-07-02): when a decoded MC-DPSK frame also
-// carries a data-aided whole-frame SNR estimate, route THAT as MCDPSK_IN_BAND
-// instead of the ~170 ms training snapshot. Same basis (level-invariant,
-// in-band 50-2950 Hz ratio), lower variance: the training window is ONE fade
-// state (Tc ~ 4.2 s on Good -> rig connect snapshots spread ~10 dB), while the
-// frame's CWs span seconds, so the per-symbol average is fade-averaged by
-// construction. Decode-then-measure: only routed when THIS frame's LDPC decode
-// succeeded. Default-ON; opt OUT via ULTRA_CONNECT_DATA_AIDED_SNR=0.
-bool connectDataAidedSnrEnabled() {
-    static const bool enabled = [] {
-        const char* value = std::getenv("ULTRA_CONNECT_DATA_AIDED_SNR");
-        if (!value || value[0] == '\0') return true;      // default-ON
-        return !(value[0] == '0' && value[1] == '\0');    // "0" opts out
-    }();
-    return enabled;
-}
-
 }  // namespace
 
 void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
@@ -269,20 +204,22 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
             result.has_mcdpsk_data_aided_snr_db = true;
             result.mcdpsk_data_aided_snr_db = mc_waveform->getDataAidedSNRdB();
         }
-        // connected_ OR the opt-in knob: when ULTRA_CONNECT_RATIOMETRIC_SNR is
-        // set, the level-invariant MC-DPSK training SNR also routes for the
-        // un-connected handshake frames (so the connect-time rate decision uses
-        // an honest, level-agnostic SNR instead of the reference-assuming idle
-        // meter). Knob OFF => (connected_ || false) == connected_ => byte-identical.
-        if ((connected_ || connectRatiometricSnrEnabled()) &&
-            mode_ == protocol::WaveformMode::MC_DPSK && training_snr_valid) {
+        // The ratiometric MC-DPSK training SNR routes for connected data AND the
+        // un-connected handshake (PING/CONNECT/CONNECT_ACK) frames. The idle_in_band
+        // meter is noise-only and ASSUMES the received signal sits at the reference
+        // level (kModemReferenceInBandRms); on a real radio the RX level is several
+        // dB below it, so idle over-reads by the level deficit and picks a
+        // too-aggressive connect rate (BUG-CONNECT-SNR-LEVEL). The training SNR
+        // (10*log10(signal_power/residual_power), both in-band) is a pure ratio of
+        // measured powers -> level-invariant by construction.
+        if (mode_ == protocol::WaveformMode::MC_DPSK && training_snr_valid) {
             // #58 BUG-CONNECT-SNR-VARIANCE: prefer the whole-frame data-aided
             // fade-AVERAGED estimate over the single-fade-state training
             // snapshot when this frame's LDPC decode SUCCEEDED
             // (decode-then-measure). Same source tag: same basis, lower
-            // variance. Fall back to the training value otherwise.
-            const bool route_data_aided = connectDataAidedSnrEnabled() &&
-                                          result.success && data_aided_snr_valid;
+            // variance: the training window is ONE fade state, the frame's
+            // CWs span seconds. Fall back to the training value otherwise.
+            const bool route_data_aided = result.success && data_aided_snr_valid;
             result.snr_db = route_data_aided ? result.mcdpsk_data_aided_snr_db
                                              : result.mcdpsk_training_snr_db;
             result.snr_source = SNRSource::MCDPSK_IN_BAND;
@@ -399,22 +336,15 @@ void StreamingDecoder::clearProvisionalBurstAirGate() {
 void StreamingDecoder::searchForSync() {
     if (!waveform_) return;
 
-    // ACK-LISTEN tone-lock guard (ULTRA_ACKLISTEN_SUPPRESS_OFDM): while this station's
+    // ACK-LISTEN tone-lock guard: while this station's
     // tone-burst ACK monitor is armed (we sent a burst and await the peer's 4-FSK ACK —
     // half-duplex, the peer cannot be sending OFDM), suppress the warm DATA-sync
     // acceptance paths in the SyncController so the ACK tone cannot S&C-false-lock the
     // OFDM searcher and race the tone monitor for the same samples (the F73/F74
     // missed-ACK spirals). The dual-chirp path stays live. Refreshed every search
     // pass; disarms automatically with the monitor.
-    static const bool kAckListenSuppressOfdm = [] {
-        const char* e = std::getenv("ULTRA_ACKLISTEN_SUPPRESS_OFDM");
-        // DEFAULT-ON 2026-07-05 (=0 opts out): rig-proven — F75 record 2.62 kbps +
-        // 10-run batch F78-F87 (~280 ack exchanges, 0 misses, 0 expired-undetected);
-        // half-duplex-provably safe (the peer cannot send OFDM during our ACK window).
-        return !(e && e[0] == '0');
-    }();
     sync_controller_.setAckListenSuppressDataSync(
-        kAckListenSuppressOfdm && connected_ &&
+        connected_ &&
         protocol::isOFDMMode(mode_) && tone_burst_monitor_.isArmed());
 
     // Save generation counter - if reset() is called during our search,

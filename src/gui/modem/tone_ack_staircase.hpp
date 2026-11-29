@@ -5,11 +5,11 @@
 //
 // Rule.
 // - The reading: the median of the last kRing frame SNRs (one erasure-slot or trough snapshot cannot
-//   move it - BUG-STAIRCASE-SNAPSHOT-INPUT, ULTRA_ACK_SNR_MEDIAN), or the latest reading when that is
+//   move it - BUG-STAIRCASE-SNAPSHOT-INPUT), or the latest reading when that is
 //   lower: fast to lengthen, slow to shorten (BUG-ACK-STAIRCASE-SLOW-ON-DROP: after a 20 -> 5 dB drop
 //   the median held the pre-drop SNR for three frames and 12 ms ACKs were lost at 0.3-6 dB; a lost
 //   ACK costs the sender's whole round, 8-17 s, a needlessly long one at most ~3 s of air).
-// - The column: fading when the frames measured fading (>= kFadingAwgnMax, ULTRA_ACK_FADE_EDGE), on
+// - The column: fading when the frames measured fading (>= kFadingAwgnMax), on
 //   the median of the last kRing MEASURED fading indices (a frame without one, NaN, is skipped): one frame's index is noisy at
 //   low SNR (AWGN 3 dB: 0.00, then 0.35 on the next frame), and that single reading moved an AWGN
 //   link's ACK from 0.85 s to the 6.8 s fading floor, past the sender's retransmit timeout - every
@@ -33,7 +33,6 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
-#include <cstdlib>
 
 namespace ultra {
 namespace gui {
@@ -85,27 +84,23 @@ public:
         c.source = source_.load(std::memory_order_relaxed);
         c.snr_current = current_.load(std::memory_order_relaxed);
         c.fading_index = fading_.load(std::memory_order_relaxed);
-        c.snr_used = c.snr_current;
-        if (medianEnabled()) {
-            std::array<float, kRing> v;
-            for (size_t i = 0; i < kRing; ++i) v[i] = ring_[i].load(std::memory_order_relaxed);
-            std::sort(v.begin(), v.end());
-            c.snr_used = std::min(v[kRing / 2], c.snr_current);
-            // Over the frames seen so far (a new session's first frames are not diluted by
-            // placeholder zeros): the median of n, the mean of two, the frame itself alone.
-            const size_t n = std::min<size_t>(fading_idx_.load(std::memory_order_relaxed), kRing);
-            if (n >= 1) {
-                std::array<float, kRing> f;
-                for (size_t i = 0; i < n; ++i) f[i] = fading_ring_[i].load(std::memory_order_relaxed);
-                std::sort(f.begin(), f.begin() + n);
-                c.fading_index = (n == 2) ? 0.5f * (f[0] + f[1]) : f[n / 2];
-            }
+        std::array<float, kRing> v;
+        for (size_t i = 0; i < kRing; ++i) v[i] = ring_[i].load(std::memory_order_relaxed);
+        std::sort(v.begin(), v.end());
+        c.snr_used = std::min(v[kRing / 2], c.snr_current);
+        // Over the frames seen so far (a new session's first frames are not diluted by
+        // placeholder zeros): the median of n, the mean of two, the frame itself alone.
+        const size_t n = std::min<size_t>(fading_idx_.load(std::memory_order_relaxed), kRing);
+        if (n >= 1) {
+            std::array<float, kRing> f;
+            for (size_t i = 0; i < n; ++i) f[i] = fading_ring_[i].load(std::memory_order_relaxed);
+            std::sort(f.begin(), f.begin() + n);
+            c.fading_index = (n == 2) ? 0.5f * (f[0] + f[1]) : f[n / 2];
         }
         const bool ofdm_or_idle =
             c.source == SNRSource::IDLE_IN_BAND || c.source == SNRSource::OFDM_BROADBAND;
         if (ofdm_or_idle) {
-            c.fading_present =
-                fadeEdgeEnabled() && c.fading_index >= protocol::kFadingAwgnMax;
+            c.fading_present = c.fading_index >= protocol::kFadingAwgnMax;
             c.symbol_ms = waveform::tone_burst_ack::symbolMsForSNR(c.snr_used, c.fading_present);
         } else if (c.source == SNRSource::MCDPSK_IN_BAND) {
             c.fading_present = false;  // the fade-effective reading, AWGN column (see above)
@@ -128,21 +123,6 @@ public:
     }
 
 private:
-    static bool medianEnabled() {
-        static const bool on = [] {
-            const char* e = std::getenv("ULTRA_ACK_SNR_MEDIAN");
-            return !(e && e[0] == '0');  // default ON (2026-07-05)
-        }();
-        return on;
-    }
-    static bool fadeEdgeEnabled() {
-        static const bool on = [] {
-            const char* e = std::getenv("ULTRA_ACK_FADE_EDGE");
-            return !(e && *e == '0');
-        }();
-        return on;
-    }
-
     std::atomic<float> current_{12.0f};
     std::atomic<SNRSource> source_{SNRSource::NONE};
     std::atomic<float> fading_{0.0f};
