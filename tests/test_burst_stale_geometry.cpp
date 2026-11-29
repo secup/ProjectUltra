@@ -252,7 +252,7 @@ BurstResult runTruncationTrial() {
     BurstResult r;
     size_t fed = 0;
     dec.setBurstGroupCallback([&](uint16_t, const std::vector<Bytes>& got, bool all_ok,
-                                  float, uint16_t mask, bool, uint8_t gsize, bool) {
+                                  float, uint16_t mask, uint8_t gsize, bool) {
         if (r.fired) return;
         r.fired = true;
         r.frame_mask = mask;
@@ -339,7 +339,7 @@ BurstResult runMissedDescriptorTrial(const MissedDescriptorSpec& spec) {
         r.backstop_fed = fed;
     });
     dec.setBurstGroupCallback([&](uint16_t, const std::vector<Bytes>& got, bool all_ok,
-                                  float, uint16_t mask, bool, uint8_t gsize, bool) {
+                                  float, uint16_t mask, uint8_t gsize, bool) {
         if (r.fired) return;
         r.fired = true;
         r.frame_mask = mask;
@@ -448,7 +448,7 @@ MarkerProvenanceResult runMarkerProvenanceTrial(bool include_second_member,
     MarkerProvenanceResult r;
     dec.setBurstOutcomeUnknownCallback([&]() { ++r.unknown_outcomes; });
     dec.setBurstGroupCallback([&](uint16_t, const std::vector<Bytes>& got, bool all_ok,
-                                  float, uint16_t mask, bool, uint8_t gsize,
+                                  float, uint16_t mask, uint8_t gsize,
                                   bool geometry_proven) {
         ++r.callbacks;
         r.frame_mask = mask;
@@ -535,7 +535,7 @@ PhysicalTailGroupResult runMissedDescriptorPhysicalTailTrial(bool corrupt_tail =
     size_t fed = 0;
     dec.setBurstOutcomeUnknownCallback([&]() { ++r.unknown_outcomes; });
     dec.setBurstGroupCallback([&](uint16_t, const std::vector<Bytes>& got, bool all_ok,
-                                  float, uint16_t mask, bool, uint8_t gsize,
+                                  float, uint16_t mask, uint8_t gsize,
                                   bool geometry_proven) {
         ++r.callbacks;
         r.frame_mask = mask;
@@ -826,7 +826,7 @@ HintReplayResult runHintAfterDeliveredGroupTrial(bool send_hint, bool full_group
     HintReplayResult r;
     size_t fed = 0;
     dec.setBurstGroupCallback([&](uint16_t, const std::vector<Bytes>&, bool, float, uint16_t,
-                                  bool, uint8_t, bool) {
+                                  uint8_t, bool) {
         if (++r.group_callbacks == 1) {
             const int64_t since = dec.msSinceLastAnchor();
             if (since >= 0) r.implied_anchor_abs = static_cast<int64_t>(fed) - since * 48;

@@ -235,16 +235,12 @@ public:
 
     // §14.27 / §SR-ARQ: a decoded burst delivered by the decoder (group_seq, ordered
     // serialized DATA frames that decoded, all-logical-frames-decoded flag, per-frame
-    // SACK mask, interleaved flag). Two channel-adaptive modes:
-    //   - interleaved (Moderate/Poor): a partial group is undecodable → only all_ok is
-    //     delivered+ACKed; a partial is NACKed for a whole-burst resend.
-    //   - NOT interleaved (Good/AWGN SR-ARQ): each decoded frame is delivered immediately
-    //     (offset-keyed assembler) and the tone-burst ACK carries the true frame_mask so
-    //     the sender resends only the 0-bit frames + refills the burst.
-    // Inert unless use_burst_transport_.
+    // SACK mask, group size, geometry-proven flag). Each decoded frame goes back through
+    // the ARQ window, which delivers in order and emits the tone-burst ACK carrying the
+    // per-frame mask, so the sender resends only the frames that failed.
     void onBurstGroupReceived(uint16_t group_seq, const std::vector<Bytes>& frames,
                               bool all_ok, float quality, uint16_t frame_mask = 0xFFFF,
-                              bool interleaved = true, uint8_t group_size = 0,
+                              uint8_t group_size = 0,
                               bool geometry_proven = false);
 
     // §14.36 Phase 5c GUI observability: decode headroom of the most recent burst
@@ -1111,12 +1107,6 @@ private:
     CodeRate staged_timeout_rate_ = CodeRate::R1_4;
     int staged_timeout_cw_ = 0;
 
-    // "Burst framing on" — the unified arq_ path always bursts OFDM data
-    // (encodeBurstLight + BURST_HEADER descriptor). This flag is always true
-    // (it gates Z-selection / descriptor / CONNECT_ACK-rescue / rate); collapsing it to a
-    // constant is a follow-up cleanup (docs/REMOVAL_BACKLOG.md R1b).
-    bool use_burst_transport_ = true;
-
     // Half-duplex INTERACTIVE mode (the TNC / Winlink-B2F path). The default
     // one-way burst file push lets the sole sender bypass the ISS/IRS turn gate
     // (design §14.27: ALPHA sends, BRAVO only listens+ACKs). That is WRONG for a
@@ -1524,20 +1514,6 @@ private:
     // data — file_transfer_ enters RECEIVING before any FILE_DATA arrives.
     std::deque<Bytes> burst_metadata_queue_;
     size_t burst_pending_metadata_consumed_ = 0;
-    // §SR-ARQ (channel-adaptive): when the byte-interleave is OFF
-    // (Good/AWGN), each burst frame is independently decodable, so the transport
-    // runs Selective-Repeat at the FRAME granularity instead of whole-group
-    // stop-and-wait. burst_interleave_off_ selects that path (set at transfer
-    // start; cross-frame interleave is off). burst_inflight_frames_ are the exact
-    // serialized frames of the in-flight burst (position-aligned with the
-    // receiver's frame_mask); on a partial mask the 0-bit positions are pushed
-    // (identical bytes — no re-chunk/re-offset bookkeeping) into
-    // burst_resend_frames_ and drained into the next burst before new frames, so
-    // every burst stays full. Pads (filler) are never re-queued.
-    bool burst_interleave_off_ = false;
-    std::deque<Bytes> burst_resend_frames_;
-    std::vector<Bytes> burst_inflight_frames_;
-    std::vector<bool> burst_inflight_is_pad_;
     // §SR-ARQ correctness: the receiver's file assembler SILENTLY DROPS FILE_DATA
     // that arrives before the FILE_START metadata establishes RECEIVING. In a
     // partial burst the metadata frame can fail while data frames in the SAME burst

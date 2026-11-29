@@ -109,7 +109,7 @@ void ModemEngine::wireDecoderCoreCallbacks(StreamingDecoder* decoder) {
     // enabled on the decoder.
     decoder->setBurstGroupCallback(
         [this, decoder](uint16_t group_seq, const std::vector<Bytes>& frames, bool all_ok,
-                        float quality, uint16_t frame_mask, bool interleaved,
+                        float quality, uint16_t frame_mask,
                         uint8_t group_size, bool geometry_proven) {
             if (!streaming_decoder_.isPrimary(decoder)) {
                 if (!all_ok && frame_mask == 0) {
@@ -120,7 +120,7 @@ void ModemEngine::wireDecoderCoreCallbacks(StreamingDecoder* decoder) {
             updateStats([&](LoopbackStats& s) { s.synced = all_ok; });
             if (burst_group_callback_) {
                 burst_group_callback_(group_seq, frames, all_ok, quality, frame_mask,
-                                      interleaved, group_size, geometry_proven);
+                                      group_size, geometry_proven);
             }
             last_rx_complete_time_ = std::chrono::steady_clock::now();
         });

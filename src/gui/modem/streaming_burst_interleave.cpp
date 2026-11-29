@@ -402,7 +402,6 @@ void StreamingDecoder::accumulateBurstFrames() {
             finalizeGroupEvmSnr(geometry_proven, burst_group_size);
             burst_group_callback_(last_burst_group_seq_, std::vector<Bytes>{},
                                   /*all_ok=*/false, /*quality=*/0.0f, /*frame_mask=*/0,
-                                  /*interleaved=*/false,
                                   static_cast<uint8_t>(burst_group_size),
                                   geometry_proven);
         }
@@ -1793,7 +1792,7 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
         sync_controller_.noteGroupDelivered(
             last_burst_group_seq_, /*retransmission_required=*/!all_ok);
         burst_group_callback_(last_burst_group_seq_, burst_group_frames, all_ok, quality,
-                              frame_mask, /*interleaved=*/false,
+                              frame_mask,
                               static_cast<uint8_t>(burst_group_size),
                               geometry_proven);
     }

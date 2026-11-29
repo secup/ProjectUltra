@@ -92,7 +92,7 @@ inline void wireModemToProtocol(ModemEngine& modem,
     modem.setBurstGroupCallback(
         [&modem, &protocol, hooks](uint16_t group_seq, const std::vector<Bytes>& frames,
                                    bool all_ok, float quality, uint16_t frame_mask,
-                                   bool interleaved, uint8_t group_size,
+                                   uint8_t group_size,
                                    bool geometry_proven) {
             // BUG-ACK-STAIRCASE-FADE-BIN: burst-as-unit delivery bypasses
             // setRawDataCallback, so without this the frontend's SNR observation starves
@@ -157,7 +157,7 @@ inline void wireModemToProtocol(ModemEngine& modem,
             // ULTRA_RATE_EVM: the group's per-frame effective SNR for the rate selector.
             protocol.setBurstFrameEvms(modem.getLastGroupEvmSnrFrames());
             protocol.onBurstGroupReceived(group_seq, frames, all_ok, quality, frame_mask,
-                                          interleaved, group_size, geometry_proven);
+                                          group_size, geometry_proven);
         });
 
     // DESC-SWITCH Phase 1: a mode-hop BURST_HEADER

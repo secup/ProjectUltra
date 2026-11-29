@@ -135,7 +135,7 @@ public:
     // DATA frames, all-logical-frames-decoded) for the one-way burst transport.
     void onBurstGroupReceived(uint16_t group_seq, const std::vector<Bytes>& frames,
                               bool all_ok, float quality, uint16_t frame_mask = 0xFFFF,
-                              bool interleaved = true, uint8_t group_size = 0,
+                              uint8_t group_size = 0,
                               bool geometry_proven = false);
 
     // DESC-SWITCH Phase 1: the receiver's decoder

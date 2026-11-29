@@ -393,7 +393,7 @@ std::string findDefaultConfigFile() {
     if (const char* home = std::getenv("HOME")) {
         candidates.push_back(std::string(home) + "/.config/ultra_tnc/config");
     }
-    if (const char* appdata = std::getenv("APPDATA")) {        // Windows: %APPDATA%\ultra_tnc\
+    if (const char* appdata = std::getenv("APPDATA")) {        // Windows: %APPDATA%\ultra_tnc
         candidates.push_back(std::string(appdata) + "/ultra_tnc/config");
         candidates.push_back(std::string(appdata) + "/ultra_tnc/ultra_tnc.conf");
     }

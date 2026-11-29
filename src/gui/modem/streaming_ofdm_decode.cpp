@@ -1536,7 +1536,6 @@ void StreamingDecoder::decodeCurrentFrame() {
                     finalizeGroupEvmSnr(/*geometry_proven=*/true, declared);
                     burst_group_callback_(/*group_seq=*/0, {}, /*all_ok=*/false,
                                           /*quality=*/0.0f, /*frame_mask=*/0,
-                                          /*interleaved=*/false,
                                           static_cast<uint8_t>(declared),
                                           /*geometry_proven=*/true);
                 }

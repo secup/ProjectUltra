@@ -1356,7 +1356,7 @@ void test_all_failed_burst_group_is_not_handshake_evidence() {
 
     c.onBurstGroupReceived(
         /*group_seq=*/0, {}, /*all_ok=*/false, /*quality=*/0.0f,
-        /*frame_mask=*/0, /*interleaved=*/false, /*group_size=*/6,
+        /*frame_mask=*/0, /*group_size=*/6,
         /*geometry_proven=*/true);
 
     CHECK(!ConnectionAdaptiveTestAccess::handshakeConfirmed(c) && confirmed_callbacks == 0,
@@ -1375,7 +1375,7 @@ void test_only_established_peer_burst_frame_confirms_handshake() {
         "N0BAD", "K2DEF", 0, Bytes{0x41}, CodeRate::R1_4).serialize();
     c.onBurstGroupReceived(
         /*group_seq=*/0, {wrong_peer}, /*all_ok=*/true, /*quality=*/0.9f,
-        /*frame_mask=*/0x1, /*interleaved=*/false, /*group_size=*/1,
+        /*frame_mask=*/0x1, /*group_size=*/1,
         /*geometry_proven=*/true);
     CHECK(!ConnectionAdaptiveTestAccess::handshakeConfirmed(c) && confirmed_callbacks == 0,
           "a valid frame from another source must not confirm this peer's handshake");
@@ -1386,7 +1386,7 @@ void test_only_established_peer_burst_frame_confirms_handshake() {
         "W1ABC", "K2DEF", 0, Bytes{0x42}, CodeRate::R1_4).serialize();
     c.onBurstGroupReceived(
         /*group_seq=*/1, {peer_frame}, /*all_ok=*/true, /*quality=*/0.9f,
-        /*frame_mask=*/0x1, /*interleaved=*/false, /*group_size=*/1,
+        /*frame_mask=*/0x1, /*group_size=*/1,
         /*geometry_proven=*/true);
     CHECK(ConnectionAdaptiveTestAccess::handshakeConfirmed(c) && confirmed_callbacks == 1,
           "first CRC-valid burst frame from the established peer must confirm immediately");
@@ -1833,7 +1833,7 @@ void test_disconnect_teardown_phase_quarantines_rx_and_all_non_close_egress() {
                               /*physical_turn_complete=*/true);
     responder.onBurstGroupReceived(
         /*group_seq=*/0, {stale_data.serialize()}, /*all_ok=*/true,
-        /*quality=*/1.0f, /*frame_mask=*/0x1, /*interleaved=*/true,
+        /*quality=*/1.0f, /*frame_mask=*/0x1,
         /*group_size=*/1, /*geometry_proven=*/true);
     CHECK(tone_acks == 0 && tx_frames.size() == 1,
           "classic and grouped DATA must not manufacture an ACK during teardown");
@@ -5624,11 +5624,11 @@ void test_waiting_rebase_voice_has_per_outcome_event_identity() {
     receiver.onBurstGroupReceived(
         /*descriptor group_seq=*/0, {unanchoredMember(5, 0x55)},
         /*all_ok=*/true, /*quality=*/0.9f, /*frame_mask=*/0x1,
-        /*interleaved=*/false, /*group_size=*/1);
+        /*group_size=*/1);
     receiver.onBurstGroupReceived(
         /*descriptor group_seq=*/0, {unanchoredMember(6, 0x66)},
         /*all_ok=*/true, /*quality=*/0.9f, /*frame_mask=*/0x1,
-        /*interleaved=*/false, /*group_size=*/1);
+        /*group_size=*/1);
 
     CHECK(voices.size() == 2,
           "each unanchored physical group outcome must emit one WAITING-REBASE voice");
@@ -5854,7 +5854,7 @@ void test_tone_ack_callback_marks_only_group_boundary_as_physically_complete() {
         "K2DEF", "W1ABC", 0, Bytes{0x42}, CodeRate::R2_3);
     c.onBurstGroupReceived(/*group_seq=*/0, {grouped.serialize()},
                            /*all_ok=*/true, /*quality=*/0.95f,
-                           /*frame_mask=*/0x1, /*interleaved=*/false,
+                           /*frame_mask=*/0x1,
                            /*group_size=*/1, /*geometry_proven=*/true);
     CHECK(group_complete_contexts.size() == 1 && group_complete_contexts[0],
           "endGroupReceiveAndAck must mark its synchronous tone ACK as physically complete");
@@ -5862,7 +5862,7 @@ void test_tone_ack_callback_marks_only_group_boundary_as_physically_complete() {
     const size_t before_unproven = group_complete_contexts.size();
     c.onBurstGroupReceived(/*group_seq=*/1, {},
                            /*all_ok=*/false, /*quality=*/0.0f,
-                           /*frame_mask=*/0x0, /*interleaved=*/false,
+                           /*frame_mask=*/0x0,
                            /*group_size=*/1, /*geometry_proven=*/false);
     CHECK(group_complete_contexts.size() > before_unproven,
           "an unproven group outcome must still drive normal ARQ feedback");
@@ -5919,7 +5919,7 @@ void test_tone_ack_callback_marks_only_group_boundary_as_physically_complete() {
     final_grouped.flags |= v2::Flags::FINAL;
     c.onBurstGroupReceived(/*group_seq=*/4, {final_grouped.serialize()},
                            /*all_ok=*/true, /*quality=*/0.95f,
-                           /*frame_mask=*/0x1, /*interleaved=*/false,
+                           /*frame_mask=*/0x1,
                            /*group_size=*/1, /*geometry_proven=*/true);
     CHECK(group_complete_contexts.size() > before_final_group,
           "a FINAL member inside a completed burst must emit tone feedback");
@@ -5974,7 +5974,7 @@ void test_anchored_backstop_withholds_reconfirm_that_cannot_end_before_resend() 
         group.push_back(frame.serialize());
     }
     marginal.onBurstGroupReceived(/*group_seq=*/0, group, /*all_ok=*/true, /*quality=*/0.9f,
-                                  /*frame_mask=*/0xF, /*interleaved=*/false,
+                                  /*frame_mask=*/0xF,
                                   /*group_size=*/4, /*geometry_proven=*/true);
     const size_t before = marginal_acks.size();
     ConnectionAdaptiveTestAccess::makePeerIss(marginal);
@@ -6048,7 +6048,7 @@ void test_software_alc_uses_current_partial_group_delivery_provenance() {
             static_cast<int>(connection_policy::RxLevelVerdict::LOW), verdict_seq);
         c.onBurstGroupReceived(
             /*group_seq=*/0, twoDecodedFrames(), /*all_ok=*/false,
-            /*quality=*/0.0f, /*frame_mask=*/0x3, /*interleaved=*/false,
+            /*quality=*/0.0f, /*frame_mask=*/0x3,
             /*group_size=*/8, /*geometry_proven=*/true);
     };
 
@@ -6093,7 +6093,7 @@ void test_software_alc_uses_current_partial_group_delivery_provenance() {
         static_cast<int>(connection_policy::RxLevelVerdict::LOW), /*seq=*/3);
     c.onBurstGroupReceived(
         /*group_seq=*/0, {}, /*all_ok=*/false, /*quality=*/0.0f,
-        /*frame_mask=*/0, /*interleaved=*/false, /*group_size=*/8,
+        /*frame_mask=*/0, /*group_size=*/8,
         /*geometry_proven=*/true);
     CHECK(acks.back().drive_advisory ==
               ultra::waveform::tone_burst_ack::kDriveAdvisoryHold,
@@ -6114,7 +6114,7 @@ void test_software_alc_uses_current_partial_group_delivery_provenance() {
         static_cast<int>(connection_policy::RxLevelVerdict::CLIPPED), /*seq=*/6);
     c.onBurstGroupReceived(
         /*group_seq=*/0, twoDecodedFrames(), /*all_ok=*/false,
-        /*quality=*/0.0f, /*frame_mask=*/0x3, /*interleaved=*/false,
+        /*quality=*/0.0f, /*frame_mask=*/0x3,
         /*group_size=*/8, /*geometry_proven=*/true);
     CHECK(acks.back().drive_advisory ==
               ultra::waveform::tone_burst_ack::kDriveAdvisoryDown,

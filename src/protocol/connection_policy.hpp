@@ -280,14 +280,13 @@ inline constexpr size_t kHighThroughputOFDMWindowFrames = 16;
 // env-gated coherent override below are fully SACK-addressable. Changing it is
 // WIRE-BREAKING: both stations must agree (no version field on the tone-burst payload).
 inline constexpr size_t kToneBurstAckWindowCapFrames = 16;
-// Burst group size for the INTERLEAVE-ON (Moderate/Poor) path's whole-group ACK and the
-// partial-burst padding. The 16-bit SACK frame_mask allows up to 16; 6 is a
-// fade-diversity-vs-loss tradeoff that has not been swept wider. (The interleave-OFF SR
-// burst sizes itself by airtime/window and does not use this constant.)
-// A group larger than the mask width leaves trailing frames un-ACKable; keep it <= 16.
-// TX file-chunking, padding, and the encoder's declared group_size all use it (the RX
-// self-describes from the descriptor).
-inline constexpr size_t kBurstInterleaveGroupFrames = 6;
+// Burst group size: the encoder's declared group_size and the partial-burst padding
+// (shouldPadBurstGroup / shouldPadHighRateFadingBurst pad a partial burst to a multiple
+// of it). No cross-frame interleave is applied; each frame decodes on its own. The
+// 16-bit SACK frame_mask allows up to 16; 6 has not been swept wider. A group larger
+// than the mask width leaves trailing frames un-ACKable; keep it <= 16. The RX
+// self-describes the group from the descriptor.
+inline constexpr size_t kBurstGroupFrames = 6;
 
 // ═════════════════════ Software-ALC (closed-loop TX-drive control) ═════════════════════
 // BUG-QAM16-RIG-LEVEL-BUDGET: a link can be dominated by the receiver's chain noise while the
@@ -1564,10 +1563,10 @@ inline bool isSpeculativeHighRateOFDM(Modulation mod, CodeRate rate) {
     return risky_rate && (mod == Modulation::DQPSK || mod == Modulation::D8PSK);
 }
 
-inline bool isBurstInterleavedOFDMMode(Modulation mod, CodeRate rate) {
-    // Coherent 8PSK/16-QAM need the per-frame chirp/LTS channel reference: on Good
-    // fading, burst groups 2/4/8 lost to independent coherent frames because
-    // continuation timing failures dominate the diversity gain.
+inline bool isBurstGroupedOFDMMode(Modulation mod, CodeRate rate) {
+    // The modes whose fading bursts are padded to whole burst groups
+    // (shouldPadHighRateFadingBurst): the speculative differential high rates. Coherent
+    // modes are excluded. (Only the policy test calls this predicate.)
     return isSpeculativeHighRateOFDM(mod, rate);
 }
 
@@ -1625,14 +1624,14 @@ inline bool shouldPadHighRateFadingBurst(Modulation mod,
         return false;
     }
 
-    return (burst_frames % kBurstInterleaveGroupFrames) != 0;
+    return (burst_frames % kBurstGroupFrames) != 0;
 }
 
-inline bool shouldPadBurstInterleaveGroup(size_t burst_frames) {
+inline bool shouldPadBurstGroup(size_t burst_frames) {
     if (burst_frames <= 1) {
         return false;
     }
-    return (burst_frames % kBurstInterleaveGroupFrames) != 0;
+    return (burst_frames % kBurstGroupFrames) != 0;
 }
 
 inline uint32_t ofdmAckBatchSize(bool near_awgn_ofdm) {

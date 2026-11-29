@@ -451,7 +451,7 @@ public:
                   best_score, global_avg, (global_avg > 0) ? best_score/global_avg : 0.0f);
 
         // Estimate CFO for phase compensation
-        estimated_cfo_ = estimateCFOTolerant(samples, best_offset, symbol_len, preamble_symbols, expected_pattern);
+        estimated_cfo_ = estimateCFOTolerant(samples, best_offset, symbol_len, expected_pattern);
 
         // For CFO cases, the coarse differential search is already accurate
         // (CFO-tolerant), so skip matched filter which can find false peaks.
@@ -548,7 +548,7 @@ private:
     // Estimate CFO using CFO-tolerant pattern correlation
     // Returns the estimated CFO in Hz
     float estimateCFOTolerant(SampleSpan samples, int preamble_start, int symbol_len,
-                              int num_symbols, const std::vector<int>& expected_pattern) {
+                              const std::vector<int>& expected_pattern) {
         int num_diffs = expected_pattern.size();
 
         // Extract symbols and compute differential phases

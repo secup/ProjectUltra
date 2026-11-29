@@ -85,12 +85,10 @@ Connection::Connection(const ConnectionConfig& config)
     config_.fixed_frame_codewords = data_frame_cw_count_;
     arq_.setFixedFrameGeometry(data_frame_cw_count_, /*lifting_z=*/27);
 
-    // Burst transport is THE OFDM-wideband file path, unconditionally.
-    // `use_burst_transport_` is always true; the windowed-file `!use_burst_transport_`
-    // branches are dead code (docs/REMOVAL_BACKLOG.md R1). Burst is itself
-    // selective-repeat (GROUP_ACK carries
-    // the 16-bit SACK frame_mask) — SelectiveRepeatARQ (`arq_`) still serves MC-DPSK/
-    // narrow/control; this is NOT "remove SR-ARQ".
+    // Burst transport is THE OFDM-wideband file path, unconditionally. Burst is itself
+    // selective-repeat (the tone-burst ACK carries the 16-bit SACK frame_mask).
+    // SelectiveRepeatARQ (`arq_`) still serves MC-DPSK/narrow/control; this is NOT
+    // "remove SR-ARQ".
 
 
     // Wire up ARQ callbacks

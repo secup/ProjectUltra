@@ -476,12 +476,12 @@ size_t ProtocolEngine::toneBurstAckInFlightSpan() const {
 void ProtocolEngine::onBurstGroupReceived(uint16_t group_seq,
                                           const std::vector<Bytes>& frames, bool all_ok,
                                           float quality, uint16_t frame_mask,
-                                          bool interleaved, uint8_t group_size,
+                                          uint8_t group_size,
                                           bool geometry_proven) {
     {
         std::lock_guard<ProtocolEngineMutex> lock(mutex_);
         connection_.onBurstGroupReceived(group_seq, frames, all_ok, quality, frame_mask,
-                                         interleaved, group_size, geometry_proven);
+                                         group_size, geometry_proven);
     }
     dispatchPendingCallbacks();
 }

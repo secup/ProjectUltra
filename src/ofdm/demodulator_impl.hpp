@@ -168,10 +168,8 @@ struct OFDMDemodulator::Impl {
     float wiener_doppler_hz_override_ = 0.5f;
     float wiener_delay_spread_s_override_ = 1.0e-3f;
 
-
     // LDPC codeword block size for the "we have a codeword's worth" gate inside
-    // processPresynced (648 = one Z=27 codeword; settable through
-    // OFDMDemodulator::setActiveLDPCBlockSize).
+    // processPresynced: 648, one Z=27 codeword (N is fixed across rates; never changed).
     size_t active_ldpc_block_size = 648;
 
     // Output data

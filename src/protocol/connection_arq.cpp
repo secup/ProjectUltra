@@ -73,7 +73,7 @@ bool shouldPadPartialOFDMBurst(WaveformMode mode,
     }
     if (file_state != FileTransferState::SENDING) {
         return connection_policy::isHighThroughputOFDMMode(modulation, rate) &&
-               connection_policy::shouldPadBurstInterleaveGroup(burst_frames);
+               connection_policy::shouldPadBurstGroup(burst_frames);
     }
 
     return connection_policy::shouldPadHighRateFadingBurst(
@@ -95,17 +95,17 @@ bool isFinalDataFrame(const Bytes& frame_data) {
 
 void Connection::onBurstGroupReceived(uint16_t group_seq, const std::vector<Bytes>& frames,
                                       bool all_ok, float quality, uint16_t frame_mask,
-                                      bool interleaved, uint8_t group_size,
+                                      uint8_t group_size,
                                       bool geometry_proven) {
     notePeerHeard();
-    if (disconnect_teardown_active_ || !use_burst_transport_) {
+    if (disconnect_teardown_active_) {
         return;
     }
     // One seq space end to end: the sender formed these frames through arq_, so each
     // decoded frame goes back through the ARQ window (processArqFrame). arq_
     // dedups/reorders by the frames' own seqs, delivers in order, and emits the
     // tone-burst ack itself, which the sender's arq_ consumes (seqs match).
-    (void)all_ok; (void)frame_mask; (void)interleaved; (void)group_seq;
+    (void)all_ok; (void)frame_mask; (void)group_seq;
     // §14.43 closed-loop rate feedback + RECEIVER GUI "Adapt:" bar. THIS callback is where the
     // graded per-group decode headroom [0,1] is MEASURED (streaming_burst_interleave:
     // 1 - worst_CW_LDPC_iters/80). Record it so (a) BRAVO's Adapt bar shows it — the sender's
@@ -631,7 +631,7 @@ void Connection::onFrameReceived(const Bytes& frame_data,
 
 void Connection::noteAnchoredBurstNoGroup(bool payload_seen) {
     if (disconnect_teardown_active_ ||
-        state_ != ConnectionState::CONNECTED || !use_burst_transport_) {
+        state_ != ConnectionState::CONNECTED) {
         return;
     }
     // The peer originates DATA only while it holds the DATA turn (one ISS at a time). While this
@@ -1465,9 +1465,9 @@ void Connection::flushBurstBuffer(bool retransmission_required) {
                                   file_transfer_.getState(),
                                   real_frame_count)) {
         const size_t remainder =
-            real_frame_count % connection_policy::kBurstInterleaveGroupFrames;
+            real_frame_count % connection_policy::kBurstGroupFrames;
         const size_t pad_count =
-            connection_policy::kBurstInterleaveGroupFrames - remainder;
+            connection_policy::kBurstGroupFrames - remainder;
         const int pad_cw = data_frame_cw_count_;
         constexpr int pad_z = 27;
         for (size_t i = 0; i < pad_count; ++i) {

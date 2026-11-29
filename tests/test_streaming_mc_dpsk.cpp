@@ -819,7 +819,7 @@ bool runConnectedOFDMHalfOpenConnectFallback() {
     int false_group_callbacks = 0;
     decoder.setBurstGroupCallback(
         [&](uint16_t, const std::vector<Bytes>&, bool, float, uint16_t,
-            bool, uint8_t, bool) { ++false_group_callbacks; });
+            uint8_t, bool) { ++false_group_callbacks; });
 
     auto audio = withSilence(samples);
     feedInChunks(decoder, audio);

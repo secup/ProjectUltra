@@ -424,7 +424,7 @@ void test_per_request_full_anchor_matches_descriptor_and_phy() {
     bool light_descriptor_announced_full = false;
     light_decoder.setBurstGroupCallback(
         [&](uint16_t, const std::vector<Bytes>&, bool all_ok, float,
-            uint16_t frame_mask, bool, uint8_t, bool geometry_proven) {
+            uint16_t frame_mask, uint8_t, bool geometry_proven) {
             light_group_fired = true;
             light_group_ok = all_ok;
             light_group_mask = frame_mask;
@@ -555,7 +555,7 @@ void test_repair_burst_recovers_weaker_descriptor_before_stronger_full_group() {
     uint16_t group_mask = 0;
     decoder.setBurstGroupCallback(
         [&](uint16_t, const std::vector<Bytes>&, bool all_ok, float,
-            uint16_t frame_mask, bool, uint8_t, bool proven) {
+            uint16_t frame_mask, uint8_t, bool proven) {
             group_fired = true;
             group_ok = all_ok;
             group_mask = frame_mask;
@@ -654,7 +654,7 @@ void test_burst_descriptor_regrids_stale_8psk_cw_count() {
         std::vector<Bytes> decoded;
         decoder.setBurstGroupCallback(
             [&](uint16_t group_seq, const std::vector<Bytes>& frames,
-                bool group_ok, float, uint16_t frame_mask, bool interleaved,
+                bool group_ok, float, uint16_t frame_mask,
                 uint8_t group_size, bool proven) {
                 callback_fired = true;
                 callback_group_seq = group_seq;
@@ -662,7 +662,7 @@ void test_burst_descriptor_regrids_stale_8psk_cw_count() {
                 all_ok = group_ok;
                 callback_mask = frame_mask;
                 callback_group_size = group_size;
-                geometry_proven = proven && !interleaved;
+                geometry_proven = proven;
             });
 
         constexpr size_t kChunk = 4800;
@@ -756,7 +756,7 @@ void test_descriptor_mode_hop_preserves_live_geometry() {
     uint16_t group_mask = 0;
     decoder.setBurstGroupCallback(
         [&](uint16_t, const std::vector<Bytes>&, bool all_ok, float,
-            uint16_t frame_mask, bool, uint8_t, bool) {
+            uint16_t frame_mask, uint8_t, bool) {
             group_fired = true;
             group_ok = all_ok;
             group_mask = frame_mask;
@@ -826,7 +826,7 @@ void test_timeout_abort_retires_descriptor_before_callback() {
     bool warm_cfo_at_callback = true;
     decoder.setBurstGroupCallback(
         [&](uint16_t, const std::vector<Bytes>&, bool all_ok, float,
-            uint16_t, bool, uint8_t, bool geometry_proven) {
+            uint16_t, uint8_t, bool geometry_proven) {
             callback_fired = true;
             callback_ok = all_ok;
             callback_geometry_proven = geometry_proven;

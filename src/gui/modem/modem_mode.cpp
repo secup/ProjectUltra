@@ -432,7 +432,7 @@ void ModemEngine::setDataMode(Modulation mod, CodeRate rate) {
     // the HF fade is time-localized, so per-frame SR-ARQ SACK resends only the dead
     // frames.
     const int burst_group =
-        static_cast<int>(protocol::connection_policy::kBurstInterleaveGroupFrames);
+        static_cast<int>(protocol::connection_policy::kBurstGroupFrames);
     if (streaming_encoder_) {
         streaming_encoder_->setBurstGroupSize(burst_group);
     }

@@ -271,7 +271,7 @@ GroupOutcome runDescriptorlessGroup(bool compact) {
     decoder.expectFullOFDMAnchorOnce();
     GroupOutcome out;
     decoder.setBurstGroupCallback([&out](uint16_t, const std::vector<Bytes>& group_frames, bool, float,
-                                         uint16_t, bool, uint8_t, bool) {
+                                         uint16_t, uint8_t, bool) {
         ++out.callbacks;
         out.frames += group_frames.size();
     });

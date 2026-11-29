@@ -1169,8 +1169,8 @@ size_t Connection::getTxBacklogBytes() const {
 // =============================================================================
 
 bool Connection::sendFile(const std::string& filepath) {
-    LOG_MODEM(WARN, "Connection::sendFile() called path=%s state=%d use_burst=%d",
-              filepath.c_str(), static_cast<int>(state_), use_burst_transport_ ? 1 : 0);
+    LOG_MODEM(WARN, "Connection::sendFile() called path=%s state=%d",
+              filepath.c_str(), static_cast<int>(state_));
     if (state_ != ConnectionState::CONNECTED || disconnect_teardown_active_) {
         LOG_MODEM(WARN, "Connection: Cannot send file, link is not data-ready");
         return false;
@@ -1202,8 +1202,7 @@ bool Connection::sendFile(const std::string& filepath) {
     // is state-dispatched, so allowing a file to enter SENDING over message/binary
     // slots makes those older ACKs pop the file ledger (BUG-FILE-ACK-IDENTITY).
     const bool noninteractive_burst_bypass =
-        use_burst_transport_ && isOFDMMode(negotiated_mode_) &&
-        !half_duplex_interactive_;
+        isOFDMMode(negotiated_mode_) && !half_duplex_interactive_;
     const bool logical_operation_active =
         hasLocalOutboundDataTurn() || !pending_tx_fragments_.empty() ||
         !queued_payloads_.empty() || !outbound_message_tx_records_.empty() ||

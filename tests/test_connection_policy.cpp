@@ -431,18 +431,18 @@ void test_ofdm_profile_selection() {
           "R3/4 remains near-AWGN only for two burst groups");
     CHECK(ofdmWindowSize(Modulation::DQPSK, CodeRate::R1_2, false) == kHighThroughputOFDMWindowFrames,
           "R1/2 keeps the high-throughput OFDM window in fading");
-    CHECK(!isBurstInterleavedOFDMMode(Modulation::QAM16, CodeRate::R1_2),
+    CHECK(!isBurstGroupedOFDMMode(Modulation::QAM16, CodeRate::R1_2),
           "coherent QAM16 R1/2 should keep per-frame sync/channel tracking");
-    CHECK(!isBurstInterleavedOFDMMode(Modulation::QAM16, CodeRate::R3_4),
+    CHECK(!isBurstGroupedOFDMMode(Modulation::QAM16, CodeRate::R3_4),
           "coherent QAM16 R3/4 should keep per-frame sync/channel tracking");
-    CHECK(isBurstInterleavedOFDMMode(Modulation::DQPSK, CodeRate::R2_3),
-          "legacy speculative DQPSK high-rate burst interleaving should remain enabled");
-    CHECK(!isBurstInterleavedOFDMMode(Modulation::DQPSK, CodeRate::R1_2),
-          "non-speculative DQPSK R1/2 should keep existing burst-interleave behavior");
-    CHECK(!isBurstInterleavedOFDMMode(Modulation::QPSK, CodeRate::R2_3),
-          "non-QAM16 coherent modes should not inherit the QAM16 burst-interleave gate");
-    // Burst interleave-ON group size stays 6 (<= the 16-bit SACK frame_mask ceiling; the
-    // interleave-ON group is a fade-diversity tradeoff, not re-swept wider — see connection_policy).
+    CHECK(isBurstGroupedOFDMMode(Modulation::DQPSK, CodeRate::R2_3),
+          "speculative DQPSK high-rate stays a burst-grouped mode");
+    CHECK(!isBurstGroupedOFDMMode(Modulation::DQPSK, CodeRate::R1_2),
+          "non-speculative DQPSK R1/2 is not a burst-grouped mode");
+    CHECK(!isBurstGroupedOFDMMode(Modulation::QPSK, CodeRate::R2_3),
+          "coherent QPSK R2/3 is not a burst-grouped mode");
+    // Burst group size stays 6 (<= the 16-bit SACK frame_mask ceiling; not re-swept wider —
+    // see connection_policy).
     CHECK(!shouldPadHighRateFadingBurst(Modulation::DQPSK, CodeRate::R2_3, false, 1),
           "single high-rate fading frame should not be padded");
     CHECK(shouldPadHighRateFadingBurst(Modulation::DQPSK, CodeRate::R2_3, false, 2),
@@ -467,12 +467,12 @@ void test_ofdm_profile_selection() {
           "D8PSK R1/2 is high-throughput non-speculative, no padding");
     CHECK(!shouldPadHighRateFadingBurst(Modulation::QPSK, CodeRate::R2_3, false, 7),
           "non-(DQPSK/D8PSK) high-rate burst should not use padding policy");
-    CHECK(!shouldPadBurstInterleaveGroup(1),
-          "single frame does not need burst-interleaver padding");
-    CHECK(shouldPadBurstInterleaveGroup(7),
-          "partial burst-interleaver group should be padded");
-    CHECK(!shouldPadBurstInterleaveGroup(kBurstInterleaveGroupFrames),
-          "complete burst-interleaver group should not be padded");
+    CHECK(!shouldPadBurstGroup(1),
+          "single frame does not need burst-group padding");
+    CHECK(shouldPadBurstGroup(7),
+          "partial burst group should be padded");
+    CHECK(!shouldPadBurstGroup(kBurstGroupFrames),
+          "complete burst group should not be padded");
     CHECK(ofdmAckBatchSize(true) == 0, "near-AWGN ACK batch disabled");
     CHECK(ofdmAckBatchSize(false) == 0, "fading ACK batch sentinel");
 

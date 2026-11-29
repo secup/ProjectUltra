@@ -221,14 +221,14 @@ using DataSyncAcceptedCallback = std::function<void(float sync_correlation)>;
 // the receiver's BER-driven rate recommendation. Worst-codeword iteration headroom.
 // frame_mask: bit i = logical frame i of the group decoded OK, a true per-frame SACK:
 // the sender resends only the 0-bit frames + refills the burst. 16 bits end-to-end
-// (matches the tone-burst wire mask kPayloadFrameMaskBits). interleaved is always
-// false (no cross-frame interleave is ever applied).
+// (matches the tone-burst wire mask kPayloadFrameMaskBits).
+// No cross-frame interleave is applied: each frame decodes on its own.
 // geometry_proven is true only when group_size came from a decoded BURST_HEADER
 // descriptor or from a CRC-valid PHYSICAL_BURST_END DATA frame. A configured/stale
 // fallback size is carried for accounting but is not transmitter-owned evidence.
 using BurstGroupCallback =
     std::function<void(uint16_t group_seq, const std::vector<Bytes>& frames, bool all_ok,
-                       float quality, uint16_t frame_mask, bool interleaved,
+                       float quality, uint16_t frame_mask,
                        uint8_t group_size, bool geometry_proven)>;
 // DESC-SWITCH (Phase 1, docs/MODE_SWITCH_PIGGYBACK_
 // DESIGN_2026_07_03.md §5.1 step 4b): fired when a consumed BURST_HEADER descriptor

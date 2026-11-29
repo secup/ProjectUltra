@@ -1052,7 +1052,6 @@ void Connection::maybeEscapeStuckFrame() {
 bool Connection::retxPacingScopeActive() const {
     return state_ == ConnectionState::CONNECTED &&
            negotiated_mode_ == WaveformMode::OFDM_CHIRP &&
-           use_burst_transport_ &&
            file_transfer_.getState() == FileTransferState::SENDING &&
            arq_.getTxInFlightBytes() > 0;
 }

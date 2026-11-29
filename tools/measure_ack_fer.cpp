@@ -1312,7 +1312,7 @@ BurstCounts measureBurst(const Args& args) {
         decoder.setBurstGroupCallback(
             [&recovered](uint16_t /*group_seq*/, const std::vector<Bytes>& group_frames,
                          bool /*all_ok*/, float /*quality*/, uint16_t /*frame_mask*/,
-                         bool /*interleaved*/, uint8_t /*group_size*/,
+                         uint8_t /*group_size*/,
                          bool /*geometry_proven*/) {
                 for (const auto& f : group_frames) {
                     recovered.push_back(f);
