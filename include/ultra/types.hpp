@@ -75,7 +75,7 @@ enum class Modulation : uint8_t {
                  // the low-SNR rung; MultiCarrierDPSKConfig::mfsk_tones)
     MFSK16_FAST = 12, // 16-FSK whose compact session DATA frames carry the same payload in half the
                       // air bits (turbo code rate ~1/2 instead of 1/4): twice the rate of MFSK16,
-                      // the PHY identical (protocol/mcdpsk_frame.hpp airBitsFor, 2026-11-23)
+                      // the PHY identical (protocol/mcdpsk_frame.hpp airBitsFor)
     AUTO = 0xFF, // Let responder decide based on SNR (for CONNECT frame)
 };
 
@@ -298,10 +298,8 @@ struct ModemConfig {
 
     // Adaptive cyclic prefix (key performance lever!)
     // MEDIUM at 1024 FFT = 96 samples = 2.00 ms.
-    // CORRECTED 2026-07-28: this comment previously claimed "256 samples = 5.3ms" — wrong by
-    // 2.67x. getCyclicPrefix() computes base_cp * (fft_size/512) = 48*2 = 96. The false 5.3 ms
-    // figure matters: ITU Poor has a 2.0 ms second path, so production actually runs at ZERO
-    // CP margin there, not the ~3 ms of headroom the old comment implied.
+    // getCyclicPrefix() computes base_cp * (fft_size/512) = 48*2 = 96. ITU Poor has a 2.0 ms
+    // second path, so production runs at ZERO CP margin there.
     CyclicPrefixMode cp_mode = CyclicPrefixMode::MEDIUM;
     uint32_t symbol_guard = 0;         // No extra guard needed with longer CP
 
@@ -510,7 +508,7 @@ inline ModemConfig narrowbandOFDM() {
     cfg.pilot_spacing = 10;                 // Will be adjusted by PilotConfig
     cfg.chirp_f_start = 1250.0f;            // Narrowband chirp: 1250-1750 Hz
     cfg.chirp_f_end = 1750.0f;
-    // 500 ms sweeps (2026-11-10, was 1000 ms): time-bandwidth product 250, ~24 dB of
+    // 500 ms sweeps: time-bandwidth product 250, ~24 dB of
     // processing gain, far above any narrowband rung's floor; CFO resolution 48 samples/Hz (5x
     // the wideband chirp's). Every coherent narrowband burst carries this anchor, so the long
     // sweeps cost 1.1 s of each ~14 s burst. The narrowband MC-DPSK handshake chirp (dual-listen,

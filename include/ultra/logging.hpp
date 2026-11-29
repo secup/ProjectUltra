@@ -330,7 +330,7 @@ inline void log(LogLevel level, const char* category, const char* format, ...) {
     // blocking write() syscall on every log call, under g_log_mutex, on the
     // render/decode/audio hot path — which stalls the wall-clock loop on busy
     // transfers and manufactures timing-induced ARQ retransmissions (the
-    // "logging distorts processing" effect, 2026-05-23). Verbose levels now ride
+    // "logging distorts processing" effect). Verbose levels ride
     // the normal stdio file buffer (the C runtime flushes it on clean exit);
     // WARN/ERROR still flush immediately so crash-relevant lines stay durable.
     if (level <= LogLevel::WARN) {

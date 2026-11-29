@@ -94,7 +94,7 @@ public:
 
     // Radio-agnostic decision-directed EVM SNR (dB): measured from the scatter of the
     // equalized data constellation around its own hard decisions — no reference power,
-    // no noise-shape assumption, no per-bench offset. Parallel/logged in Stage 1.
+    // no noise-shape assumption, no per-bench offset.
     bool hasEvmSnr() const;
     float getEvmSnrDb() const;
     // Move the just-completed frame's finalized observation to the caller.

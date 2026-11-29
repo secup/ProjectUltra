@@ -27,15 +27,13 @@ inline int recommendedPilotSpacing(Modulation mod, CodeRate rate) {
     const bool coherent = isCoherentModulation(mod);
 
     if (coherent) {
-        // 2026-05-28 ADAPTIVE PILOT DENSITY: pilot density is now tied to rate.
-        // - High rate (R3/4 + R2/3): try sparser pilots (~6-8) for higher data
-        //   carrier count; rate controller already gates these to clean channels.
-        // - Low rate (R1/2 + R1/4): drop back to dense pilots (5/12). When the
+        // ADAPTIVE PILOT DENSITY: pilot density is tied to rate.
+        // - R3/4, R2/3, R1/2: one sparse grid (sp8) for a higher data-carrier
+        //   count; 32QAM/64QAM R3/4 use sp5.
+        // - R1/4, R1/3 (survival band): dense pilots for robust tracking. When the
         //   adaptive controller falls to these rates the channel is rough, so
-        //   the pilot-density saving is the WRONG trade — we want robust tracking.
-        // Earlier ULTRA_COH_PILOT_SPACING covered all non-R3/4 rates, which
-        // meant a rate-drop also lost pilot density on the bumpy channel. Now
-        // ULTRA_R23_PILOT_SPACING only applies at R2/3; rates below stay dense.
+        //   the pilot-density saving is the WRONG trade.
+        // ULTRA_R34/R23/R12_PILOT_SPACING override the per-rate default.
         const auto envSpacing = [](const char* name, int default_value) {
             if (const char* env = std::getenv(name)) {
                 const int v = std::atoi(env);
@@ -51,23 +49,19 @@ inline int recommendedPilotSpacing(Modulation mod, CodeRate rate) {
                 return envSpacing("ULTRA_R34_PILOT_SPACING", 8);
             case CodeRate::R2_3:
                 // Sparse pilots (8, matching R3/4) — the rate controller only sits at
-                // R2/3 on clean channels. GUI-measured 2026-06-14 (gui_qso_scenario,
-                // Good@20, 5 seeds {42,43,44,7,2}): vs the old dense default (5), sp8 is
-                // +45% on 16QAM R2/3 (873->1270, worst sp8 seed 1090 > best sp5 seed 950)
-                // and +3% / no-regress on QPSK R2/3 (1610->1664). The denser default was
-                // leaving data carriers (hence throughput) on the table without a
-                // worst-seed robustness payoff. ULTRA_R23_PILOT_SPACING still overrides.
+                // R2/3 on clean channels. GUI-measured (Good@20, 5 seeds): vs dense sp5,
+                // sp8 is +45% on 16QAM R2/3 (worst sp8 seed > best sp5 seed) and +3% on
+                // QPSK R2/3 — denser pilots cost data carriers with no worst-seed
+                // robustness payoff.
                 return envSpacing("ULTRA_R23_PILOT_SPACING", 8);
             case CodeRate::R1_2:
-                // FIXED-GRID BAND (2026-07-06): R1/2 joins the sp8 grid shared by
-                // R2/3/R3/4 across ALL coherent modulations. The 16QAM R1/2 rung is
-                // crossed on every mid-ladder climb/descent; at sp5 it was a GRID
-                // CHANGE forcing the full chirp+LTS re-anchor (~1.4 s + warm-state
-                // loss) on every trip — the switch-airtime bleed. sp8 was measured
-                // >= sp5 even where dense pilots were assumed to matter (2026-06-14
-                // five-seed: +45% at 16QAM R2/3, no worst-seed regression). The
-                // whole QPSK-R2/3..16QAM-R2/3 ladder is now ONE grid — switches
-                // within it are descriptor-only (commercial fixed-grid-band model).
+                // FIXED-GRID BAND: R1/2 shares the sp8 grid with R2/3/R3/4 across ALL
+                // coherent modulations. The 16QAM R1/2 rung is crossed on every
+                // mid-ladder climb/descent; a different grid there would force the full
+                // chirp+LTS re-anchor (~1.4 s + warm-state loss) on every trip. sp8
+                // measured >= sp5 even where dense pilots were assumed to matter, so the
+                // whole QPSK-R2/3..16QAM-R2/3 ladder is ONE grid and switches within it
+                // are descriptor-only.
                 return envSpacing("ULTRA_R12_PILOT_SPACING", 8);
             case CodeRate::R1_4:
             case CodeRate::R1_3:
@@ -125,7 +119,7 @@ inline int bitsPerOFDMSymbol(int total_carriers,
 }
 
 // ============================================================================
-// PURE FRAME-AIRTIME QUERY (BUG-BURST-STALE-GEOMETRY, 2026-07-28)
+// PURE FRAME-AIRTIME QUERY (BUG-BURST-STALE-GEOMETRY)
 // ============================================================================
 // Frame airtime in samples for an EXPLICIT geometry tuple. No live waveform
 // object, no configure() dependency — this is the SAME closed form
@@ -191,14 +185,11 @@ inline int recommendedBurstGroupSize(Modulation mod, CodeRate rate, float fading
 }
 
 inline int sanitizeBurstGroupSize(int value) {
-    // Ceiling raised 8 -> 32 (2026-05-26): the burst interleaver is the
-    // file-class fade-diversity keystone, and a Good HF fade (Tc ~= 4 s at
-    // 0.1 Hz Doppler) needs the group to span MULTIPLE coherence times to
-    // convert a slow deep fade into recoverable spread loss. N=8 ~= 1xTc is
-    // insufficient (see docs burst-interleaver diagnosis); the genie depth
-    // sweep (tests/bench_fade_interleave.cpp) shows the FER prize only opens
-    // up at D >= 16-32. Default group size stays 8; deeper groups are
-    // opt-in via setBurstGroupSize / --burst-group-size.
+    // Range 2..32: a Good HF fade (Tc ~= 4 s at 0.1 Hz Doppler) needs a group
+    // spanning MULTIPLE coherence times to turn a slow deep fade into
+    // recoverable spread loss; N=8 ~= 1xTc. The genie depth sweep
+    // (tests/bench_fade_interleave.cpp) shows the FER gain only at D >= 16-32.
+    // Default group size is 8; deeper groups are opt-in via setBurstGroupSize.
     return std::clamp(value, 2, 32);
 }
 

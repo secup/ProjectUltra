@@ -26,8 +26,8 @@ inline constexpr float kHardwareTxMaxPeakTarget = 0.7f;
 // sharply. 0.7 full scale is -3.1 dBFS.
 
 inline constexpr float kSoftwareAlcMaxPeakTarget = 0.85f;
-// Absolute digital ceiling for the CLOSED-LOOP software-ALC (2026-07-02,
-// BUG-QAM16-RIG-LEVEL-BUDGET). Higher than the 0.7 operator ceiling because the
+// Absolute digital ceiling for the CLOSED-LOOP software-ALC
+// (BUG-QAM16-RIG-LEVEL-BUDGET). Higher than the 0.7 operator ceiling because the
 // loop — unlike a blind static setting — is guarded by the receiver's per-burst
 // crest-factor clip detector, which pulls drive down -2 dB the moment the chain
 // clips. 0.85 is -1.4 dBFS: still real headroom below the 0.95 peak-warning /
@@ -61,7 +61,7 @@ struct TxBurstRmsMeasurement {
     // The burst's typical sustained in-band level: the median 50 ms window RMS over the active
     // region, near-silent windows excluded. A preamble shorter than half the burst (a chirp at
     // full peak over a DPSK payload ~5 dB below it) does not move it, so it is the level the
-    // peer's payload SNR reading is taken on (the TX PAPR offset compares these, 2026-11-22).
+    // peer's payload SNR reading is taken on (the TX PAPR offset compares these).
     float in_band_typical_rms = 0.0f;
     float gain_to_reference = 1.0f; // kModemReferenceInBandRms / in_band_rms
     float peak_after_gain = 0.0f;  // Max |x * gain| over the full burst

@@ -16,7 +16,7 @@
 // constellation to ±0.3 dB in D, because after the IDFT every constellation is Gaussian), and eta_r
 // is the rung's EVM decode threshold (protocol/evm_rate_selector.hpp). No per-modulation constant.
 //
-// Knob ULTRA_PEAK_CONTROL: ON by default since 2026-11-21; 0 = off. Same setting on both stations:
+// Knob ULTRA_PEAK_CONTROL: ON by default; 0 = off. Same setting on both stations:
 // the receiver's EVM rate selector carries each rung's clip floor (thresholdOnFramesOfRungDb). The
 // decode itself needs no receiver change: the first data symbol's channel estimate comes from the
 // comb pilots, which see the same Bussgang gain as the data (measured ±0.004).
@@ -42,7 +42,7 @@ const std::vector<CurvePoint>& wideband5PassCurve();
 const std::vector<CurvePoint>& mcDpsk8x1024Curve();
 
 // MC-DPSK decode threshold in the same tone-band domain: the measured in-band (3 kHz) AWGN floor
-// (DBPSK R1/4 -6 dB, GUI 2026-11-11; DQPSK +2.5 dB over DBPSK, the differential BPSK->QPSK gap,
+// (DBPSK R1/4 -6 dB on the GUI gate; DQPSK +2.5 dB over DBPSK, the differential BPSK->QPSK gap,
 // connection_policy.hpp) moved into the tones' bands, 10 log10(3000 / (carriers * 2 * baud)).
 float mcDpskToneBandThresholdDb(bool dqpsk, int carriers, int samples_per_symbol);
 
@@ -59,7 +59,7 @@ float curveGainAtDb(const std::vector<CurvePoint>& curve, float h_db);
 // How far above the control frames' reading scale a DBPSK DATA frame of the session reads: both are
 // the same 8-carrier DPSK payload, the data clipped at its own chooseHeadroom choice and the control
 // frame at kMcDpskControlHeadroomDb, so G(h_data) - G(h_control) on the MC-DPSK curve (+2.94 dB:
-// 5.62 at h=0 vs 2.68 at h=6; GUI 2026-11-23 at AWGN 3 dB: DBPSK data read -0.2 where the handshake
+// 5.62 at h=0 vs 2.68 at h=6; GUI gate at AWGN 3 dB: DBPSK data read -0.2 where the handshake
 // read -3.2). 0 with peak control off.
 float mcDpskDbpskDataOverControlReadingDb();
 
