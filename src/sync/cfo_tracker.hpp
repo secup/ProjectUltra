@@ -95,18 +95,6 @@ public:
         pilot_seeded_.store(false);
     }
 
-    // CHEAP RE-ANCHOR (ULTRA_CHEAP_REANCHOR): restore the last CERTIFIED CFO — the value
-    // a delivered group proved — WITHOUT a full dual-chirp re-anchor. A fade is an
-    // amplitude event: warm TIMING survives it; only the pilot-tracked CFO may have
-    // WALKED (noisy pilots ingested before the LDPC verdict, BUG-ANCHOR-CFO-KILL). The
-    // full chirp (~1.2 s) re-acquires timing too — overkill. Rolling the CFO back to the
-    // last proven value un-poisons it for free, so warm sync can retry the next group
-    // without the chirp tax. Returns false if nothing certified yet (keep current).
-    bool rollbackToCertified() {
-        std::lock_guard<std::mutex> lock(state_mutex_);
-        return rollbackToCertifiedLocked();
-    }
-
     // Reconcile mutable pilot tracking with the burst's authoritative LDPC
     // outcome.  Pilot residuals are published before the cross-frame decode
     // verdict, so a partial group can contain both useful frames and a late
@@ -309,6 +297,9 @@ private:
         return BurstOutcomeAction::REVOKED;
     }
 
+    // Restore the last CERTIFIED CFO (the value a delivered group proved). Warm
+    // timing survives a fade; only the pilot-tracked CFO may have walked, so rolling
+    // it back un-poisons it without a chirp re-anchor. False if nothing is certified.
     bool rollbackToCertifiedLocked() {
         if (!has_certified_.load()) return false;
         const float certified = certified_cfo_.load();

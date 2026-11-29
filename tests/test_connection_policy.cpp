@@ -1686,37 +1686,6 @@ void test_inflight_ack_timeout_scales_with_frames() {
     }
 }
 
-void test_silent_ack_repeat_broad_signal_hold_is_waveform_independent() {
-    constexpr int64_t now_ms = 20000;
-    constexpr int64_t fresh_signal_ms = 10000;
-    constexpr int64_t arm_baseline_ms = 9999;
-
-    CHECK(shouldHoldSilentAckRepeatForBroadSignal(
-              WaveformMode::MC_DPSK, now_ms, fresh_signal_ms, arm_baseline_ms),
-          "MC-DPSK must retain the broad-signal in-progress hold");
-    CHECK(shouldHoldSilentAckRepeatForBroadSignal(
-              WaveformMode::OFDM_CHIRP, now_ms, fresh_signal_ms, arm_baseline_ms),
-          "wide OFDM RX evidence must hold an opt-in silent ACK repeat");
-    CHECK(shouldHoldSilentAckRepeatForBroadSignal(
-              WaveformMode::OFDM_NARROW, now_ms, fresh_signal_ms, arm_baseline_ms),
-          "narrow OFDM RX evidence must hold an opt-in silent ACK repeat");
-    CHECK(!shouldHoldSilentAckRepeatForBroadSignal(
-              WaveformMode::OFDM_CHIRP, 12000, 10000, 10000),
-          "the just-decoded group at the arm baseline must not hold its own repeat");
-    CHECK(shouldHoldSilentAckRepeatForBroadSignal(
-              WaveformMode::OFDM_CHIRP, 12000, 10001, 10000),
-          "a single new post-arm broad signal stamp must retain the full safety hold");
-    CHECK(!shouldHoldSilentAckRepeatForBroadSignal(
-              WaveformMode::OFDM_CHIRP, 12000, 9999, 10000),
-          "an older pre-arm signal stamp must not hold the repeat");
-    CHECK(!shouldHoldSilentAckRepeatForBroadSignal(
-              WaveformMode::MC_DPSK, now_ms, 6000, 5000),
-          "an MC-DPSK signal stamp outside the hold window must expire");
-    CHECK(!shouldHoldSilentAckRepeatForBroadSignal(
-              WaveformMode::MC_DPSK, now_ms, now_ms + 1, arm_baseline_ms),
-          "a future signal timestamp must not hold the repeat");
-}
-
 void test_tone_ack_defer_uses_independent_rx_evidence() {
     CHECK(!shouldDeferToneBurstAck(false, 0, false, false),
           "a genuinely quiet receiver should transmit its ACK immediately");
@@ -1826,26 +1795,6 @@ void test_deferred_tone_ack_policy() {
               deferredToneAckBudgetMs(48ull * 4000) == 4500 &&
               deferredToneAckBudgetMs(48ull * 60000) == 12000,
           "defer budget covers the declared airtime, bounded at 12 s");
-}
-
-void test_silent_ack_repeat_is_explicit_opt_in() {
-    CHECK(silentAckRepeatDelayMs(nullptr) == 0,
-          "unset silent-repeat knob must be safety-default OFF");
-    CHECK(silentAckRepeatDelayMs("") == 0,
-          "empty silent-repeat knob must stay OFF");
-    CHECK(silentAckRepeatDelayMs("0") == 0,
-          "zero must remain an explicit opt-out");
-    CHECK(silentAckRepeatDelayMs("300") == 300,
-          "minimum supported explicit delay should enable the repeat");
-    CHECK(silentAckRepeatDelayMs("4000") == 4000,
-          "an explicit legacy 4 s delay should remain available for A/B");
-    CHECK(silentAckRepeatDelayMs("5000") == 5000,
-          "maximum supported explicit delay should enable the repeat");
-    CHECK(silentAckRepeatDelayMs("299") == 0 &&
-              silentAckRepeatDelayMs("5001") == 0,
-          "out-of-range repeat delays must fail closed");
-    CHECK(silentAckRepeatDelayMs("4000oops") == 0,
-          "malformed repeat delays must fail closed");
 }
 
 void test_silent_singleton_carries_descriptor_policy() {
@@ -1984,11 +1933,9 @@ int main() {
     test_connect_fading_pool_aggregate();
     test_stale_snr_sentinel_is_screened_from_decisions();
     test_inflight_ack_timeout_scales_with_frames();
-    test_silent_ack_repeat_broad_signal_hold_is_waveform_independent();
     test_tone_ack_defer_uses_independent_rx_evidence();
     test_deferred_tone_ack_policy();
     test_anchored_backstop_reconfirm_fit();
-    test_silent_ack_repeat_is_explicit_opt_in();
     test_anchored_backstop_payload_evidence_forbids_fake_crater();
     test_silent_singleton_carries_descriptor_policy();
     test_scripted_disconnect_quit_requires_protocol_completion();

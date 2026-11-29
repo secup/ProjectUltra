@@ -397,47 +397,6 @@ inline constexpr uint32_t kMCDPSKRobustLowAckTimeoutFloorMs = 36000;
 inline constexpr uint32_t kCarrierSenseSackCoalesceMs = 30;
 inline constexpr int kCarrierSenseAckRepeatCount = 1;
 
-// A silent ACK repeat is an optional diversity copy, never progress-critical.  If the
-// decoder has seen any recent RX signal, hold that copy in every waveform: descriptor-
-// lost OFDM bursts have no declared air-end, and the live MPG@20 trace proved that CCA
-// can call their faded tails idle.  False synchronizer accepts may postpone an opt-in
-// repeat, which is strictly safer than keying it over a possible inbound burst.
-inline bool shouldHoldSilentAckRepeatForBroadSignal(WaveformMode mode,
-                                                     int64_t now_ms,
-                                                     int64_t signal_ms,
-                                                     int64_t armed_signal_ms,
-                                                     int64_t hold_ms =
-                                                         kDescriptorLostReverseTxHoldMs) {
-    (void)mode;
-    // The signal that produced the ACK is necessarily fresh when the repeat is
-    // armed. It must not hold its own diversity copy for the full 13-second
-    // descriptor-loss guard (which can extend beyond the sender's RTO). Only a
-    // NEW post-arm broad stamp is evidence that another inbound waveform may be
-    // in progress. This mirrors the existing arm-relative substantive gate.
-    return signal_ms > armed_signal_ms && signal_ms > 0 &&
-           now_ms >= signal_ms && now_ms - signal_ms < hold_ms;
-}
-
-// ULTRA_ACK_REPEAT_SILENT_MS parser.  The diversity repeat is safety-default OFF;
-// only an explicit, wholly valid interval enables it.  Keep `0` as an explicit
-// opt-out and fail closed on malformed/out-of-range values.
-inline uint32_t silentAckRepeatDelayMs(const char* value) {
-    if (!value || value[0] == '\0') {
-        return 0u;
-    }
-    char* end = nullptr;
-    const long parsed = std::strtol(value, &end, 10);
-    if (end == value || *end != '\0') {
-        return 0u;
-    }
-    if (parsed == 0) {
-        return 0u;
-    }
-    return (parsed >= 300 && parsed <= 5000)
-        ? static_cast<uint32_t>(parsed)
-        : 0u;
-}
-
 // Primary tone-ACK listen-before-talk decision.  Decoder RX evidence is independent
 // of the energy CCA and the descriptor-derived air-end: it is the only surviving
 // signal in the descriptor/header-loss case where a valid classic DATA member arms
