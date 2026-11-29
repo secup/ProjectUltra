@@ -17,12 +17,11 @@ namespace gui {
 // modem->protocol forwarding lives in exactly ONE spot: RX-data, burst-group delivery,
 // data-sync acceptance and tone-burst GROUP_ACK.
 //
-// Why this exists: previously this glue lived inline in app.cpp ONLY. ultra_tnc owns a
-// ModemEngine too but re-wired a *subset* of the callbacks by hand, silently MISSING
-// setBurstGroupCallback + setToneBurstAckCallback -> it decoded burst frames it never
-// assembled/delivered/ACKed, so file transfer timed out. Centralizing the binding makes
-// that whole divergence class structurally impossible: add a forwarding here once, both
-// frontends get it.
+// Why this exists: the GUI and ultra_tnc both own a ModemEngine; a frontend that re-wires
+// a *subset* of the callbacks by hand (e.g. missing setBurstGroupCallback +
+// setToneBurstAckCallback) decodes burst frames it never assembles/delivers/ACKs, so file
+// transfer times out. Centralizing the binding makes that whole divergence class
+// structurally impossible: add a forwarding here once, both frontends get it.
 //
 // Frontend-specific REACTIONS are deliberately NOT in this binding — ping/status callbacks
 // stay frontend-owned (GUI: UI log lines; TNC: operator log), and the optional
@@ -49,9 +48,9 @@ inline void wireModemToProtocol(ModemEngine& modem,
             const float snr_db = stats.snr_db;
             const SNRSource snr_source = stats.snr_source;
             // A decoder that never measured a fading index (dual-listen's MC-DPSK decoder in a
-            // fallback spell) reports 0.0 = unmeasured; passed on, it told the connection the
-            // channel was AWGN and the up-crossing pick dropped its fading basis (GUI, ITU Good
-            // dip: the returned frame read 5.7 dB, physical 17.6, and stayed below the AWGN floor).
+            // fallback spell) reports 0.0 = unmeasured; passed on, it would tell the connection the
+            // channel was AWGN and the up-crossing pick would drop its fading basis (on an ITU Good
+            // dip a returned frame reading 5.7 dB, physical 17.6, would stay below the AWGN floor).
             const float fading = modem.getFadingIndex();
             const float measured_fading = modem.hasFadingIndex() ? fading : NAN;
             const bool use_quality = protocol.shouldUseRxFrameForChannelQuality(data);
@@ -95,15 +94,15 @@ inline void wireModemToProtocol(ModemEngine& modem,
                                    bool all_ok, float quality, uint16_t frame_mask,
                                    bool interleaved, uint8_t group_size,
                                    bool geometry_proven) {
-            // BUG-ACK-STAIRCASE-FADE-BIN layer 2 (2026-07-01): burst-as-unit delivery
-            // bypasses setRawDataCallback, so the frontend's SNR observation STARVED
-            // during file transfers — the GUI's §15.5 ACK-duration cache held the stale
+            // BUG-ACK-STAIRCASE-FADE-BIN: burst-as-unit delivery bypasses
+            // setRawDataCallback, so without this the frontend's SNR observation starves
+            // during file transfers — the GUI's ACK-duration cache would hold the stale
             // handshake reading (mcdpsk_in_band, an untrusted staircase source) and the
-            // fast ACK never engaged even at 19-22 dB broadband. Feed the hook from the
+            // fast ACK would never engage. Feed the hook from the
             // modem's per-frame decode stats — the group's logical frames updated them
             // (frame_callback_ fires per frame, streaming_burst_interleave.cpp ~704)
             // BEFORE this group callback. Must run BEFORE onBurstGroupReceived: that
-            // call emits THIS group's tone-burst ACK, whose §15.5 duration reads the
+            // call emits THIS group's tone-burst ACK, whose duration reads the
             // cache. Data payload is not re-forwarded (the protocol gets the frames
             // below); used_for_quality=false — protocol channel-quality/coherence stay
             // on their existing paths, this is frontend observation only.
@@ -133,7 +132,7 @@ inline void wireModemToProtocol(ModemEngine& modem,
             // timed-out group re-delivering the previous measurement).
             protocol.setRxLevelVerdict(modem.getRxLevelVerdict(),
                                        modem.getRxLevelVerdictSeq());
-            // RX-AUTHORITY (2026-07-05): feed the receiver's FRESH per-group channel
+            // RX-AUTHORITY: feed the receiver's FRESH per-group channel
             // measurements BEFORE onBurstGroupReceived — that call computes the rung
             // command this group's ACK will carry. The Connection's own copies
             // (measured_snr_db_/fading_index_/coherence) are fed only by the CLASSIC
@@ -141,7 +140,7 @@ inline void wireModemToProtocol(ModemEngine& modem,
             // live sources are the decoder's lock-free per-frame atomics.
             if (modem.hasLastOFDMBroadbandSNR()) {
                 // kOfdmLegacyAnchorScaleOffsetDb: the rung anchors were measured
-                // on the pre-2026-07-07 estimator scale — compensate until the
+                // on the earlier OFDM estimator scale — compensate until the
                 // anchor table is re-measured (see connection_policy.hpp).
                 protocol.setBurstChannelObservation(
                     modem.getLastOFDMBroadbandSNR() +

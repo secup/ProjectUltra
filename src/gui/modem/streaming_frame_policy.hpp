@@ -29,17 +29,15 @@ inline constexpr float kPingMaxDataToTrainingRMSRatio = 0.5f;
 // domain, out-of-band ambient noise adds equally to both measurements and
 // compresses the discriminant to sqrt(1 + SNR_lin*B_band/B_total) — measured
 // 1.49x at sim good@10, straddling this factor, which misclassified a real
-// CONNECT as a PING. Level-invariant. (The absolute 0.16 RMS "quiet enough to be a PING" arm
-// that preceded it was removed 2026-11-10, BUG-RX-ABSOLUTE-LEVEL: it was OR'd in always, so on a
-// quiet input, or at the simulator's own ~0.09 MC-DPSK level, any chirp-locked frame whose decode
-// failed read as payload-free. Without a noise reference the silence ratio alone decides.)
+// CONNECT as a PING. Level-invariant: no absolute "quiet enough to be a PING" level
+// (BUG-RX-ABSOLUTE-LEVEL); without a noise reference the silence ratio alone decides.
 inline constexpr float kPingNoiseGapFactor = 1.5f;
 // A noise-level gap proves "no payload" only where a payload WOULD have stood out (BUG-PONG-JAMS-
-// WEAK-CONNECT, 2026-11-13). The 1.5x RMS gate is a 2.25x power ratio: any payload under +1 dB in-band
+// WEAK-CONNECT). The 1.5x RMS gate is a 2.25x power ratio: any payload under +1 dB in-band
 // reads as noise there, and the MC-DPSK CONNECT decodes down to -6 dB AWGN / -3 dB Good. A PING
 // verdict reached before the frame could have ended keys the PONG over the rest of a weak CONNECT,
-// and a half-duplex radio is deaf while keyed (GUI, realistic radio at -4.5 dB in-band: all nine
-// CONNECT retries were destroyed by the responder's own PONG). The frame's own training is the
+// and a half-duplex radio is deaf while keyed (at -4.5 dB in-band every CONNECT retry can be
+// destroyed by the responder's own PONG). The frame's own training is the
 // yardstick - same transmitter, same channel moment, the payload's per-carrier power - so the gap
 // test is informative when the training's in-band RMS clears the gap threshold by this margin: 3 dB
 // = ~1.1 dB for three spreads of the three power estimates (training 9 symbols, gap 3, inter-chirp
@@ -49,21 +47,20 @@ inline constexpr float kPingNoiseGapFactor = 1.5f;
 // decodes the full frame first and classifies a PING only after that decode fails, so the PONG
 // leaves after the frame did.
 inline constexpr float kPingGapInformativeMarginDb = 3.0f;
-// A noise estimate exists (any measured floor above digital silence); was 1e-4 RMS, a level.
+// A noise estimate exists (any measured floor above digital silence) — not a level threshold.
 inline constexpr float kMinIdleNoiseRMSForPingGap = 1.0e-7f;
 // A chirp signature is real when the sync detector accepted it: both chirps cleared the detector's
 // threshold (the larger of its fixed floor and the noise-referenced level, about one false lock per
 // hour of noise, BUG-NB-CHIRP-FALSE-LOCK-FILTERED) and the up/down spacing implies a CFO inside the
-// acquisition range. A second, fixed correlation floor here (0.30 until 2026-11-22, set in 2026-06
-// when real chirps read 0.6-0.75) refused chirps the detector had proven: a wideband chirp reads
-// ~0.28 at -6 dB and ~0.19 at -10 dB in-band, so the responder never PONGed below about -5 dB
-// (GUI 2026-11-22, AWGN -6/-8/-10: every PING detected, none answered). 0 = no chirp detected.
+// acquisition range. No second, fixed correlation floor here: it would refuse chirps the detector
+// had proven (a wideband chirp reads ~0.28 at -6 dB and ~0.19 at -10 dB in-band, so a 0.30 floor
+// leaves the responder unable to PONG below about -5 dB). 0 = no chirp detected.
 inline constexpr float kPingCorrFloor = 0.0f;
 // A real dual chirp's up/down spacing implies a CFO inside the modem's acquisition range, +/-50 Hz.
 // The bound is in HERTZ because the same offset moves the pair by 2·CFO·fs/chirp_rate samples: 10
 // samples/Hz on the wideband chirp (2400 Hz in 500 ms) but 96 on the narrowband handshake chirp (500
-// Hz in 1 s). The old 1000-sample bound was +/-50 Hz on wideband and +/-5.2 Hz on narrowband, so a
-// 7.3 Hz narrowband link lost the low-SNR PING path (BUG-NARROW-PING-GAP, 2026-11-10).
+// Hz in 1 s). A sample bound would be +/-50 Hz on wideband but ~+/-5 Hz on narrowband, losing the
+// low-SNR PING path on a 7.3 Hz narrowband link (BUG-NARROW-PING-GAP).
 inline constexpr float kPingMaxChirpCfoHz = 50.0f;
 inline bool chirpSignatureReal(float chirp_corr, float chirp_cfo_hz) {
     return chirp_corr > kPingCorrFloor && std::abs(chirp_cfo_hz) <= kPingMaxChirpCfoHz;
@@ -150,10 +147,10 @@ inline PingFrameDecision evaluatePingFrame(
     const size_t check_len = std::min(count - check_start, rms_check_samples);
     decision.data_rms = rms(samples ? samples + check_start : nullptr, check_len);
 
-    // BUG-SYNC-CURSOR-AHEAD (2026-07-30): DIGITAL SILENCE IS UNWRITTEN MEMORY, NOT A PING.
+    // BUG-SYNC-CURSOR-AHEAD: DIGITAL SILENCE IS UNWRITTEN MEMORY, NOT A PING.
     //
     // A training window whose RMS is at or below kMinTrainingRMSForPingRatio (one 24-bit
-    // converter step since 2026-11-10; it was 0.001, a LEVEL) cannot come from a live receiver:
+    // converter step, not a level) cannot come from a live receiver:
     // even a disconnected input carries dither. The only way to read ~0.0 is to slice ring
     // memory that was never written — reset() zero-fills the whole 50 s buffer.
     //
@@ -251,7 +248,7 @@ inline bool payloadAbsenceProvenBeforeDecode(const PingFrameDecision& d) {
 // has itself called a frame a PING (and so PONGed it) no CONNECT can be on the air: a noise-level gap
 // is enough and first contact keeps its immediate PONG. Once it has, a CONNECT is expected, and the
 // verdict needs proof (payloadAbsenceProvenBeforeDecode) or the full decode - decode-first costs the
-// PONG ~3.4 s at low SNR, which first contact need not pay (GUI, AWGN -3..3 dB: connect 17 s against
+// PONG ~3.4 s at low SNR, which first contact need not pay (AWGN -3..3 dB: connect 17 s against
 // 21 s when every PING waited).
 inline bool pingVerdictBeforeDecodeAllowed(const PingFrameDecision& d, bool connect_plausible) {
     return payloadAbsenceProvenBeforeDecode(d) || (!connect_plausible && d.gap_is_noise);
@@ -345,10 +342,10 @@ inline bool shouldStampPhysicalBurstEnd(size_t frame_count,
     // the ACK was classified asynchronous, held for a whole maximum OFDM turn of decoder
     // evidence and dropped at its 2.5 s deadline every time (BUG-MCDPSK-ACK-DROPPED).
     if (mode == protocol::WaveformMode::MC_DPSK) return frame_count >= 1;
-    // OFDM singletons too (2026-11-12): their only other proof was the anchor - a frame decoded
-    // at an accepted full anchor read as standalone - and since frame-structure acquisition finds
-    // EVERY connected group start (no chirp search), an anchor can be a member that survived a
-    // lost head; that proof now needs a dual chirp (searchForSync), so the wire carries it.
+    // OFDM singletons too: their only other proof would be the anchor - a frame decoded
+    // at an accepted full anchor read as standalone - but frame-structure acquisition finds
+    // EVERY connected group start (no chirp search), so an anchor can be a member that survived a
+    // lost head; that proof needs a dual chirp (searchForSync), so the wire carries it.
     return frame_count >= 1 && protocol::isOFDMMode(mode) &&
            supports_data_preamble;
 }

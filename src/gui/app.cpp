@@ -538,10 +538,9 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
     };
     ultra::gui::wireModemToProtocol(modem_, protocol_, std::move(modem_hooks));
 
-    // BUG-MC-RETRY-SPURIOUS (2026-07-04): the MODE_CHANGE retry deadline holds while
-    // our TX is keyed — half-duplex: keyed time is not ACK-loss evidence (the E1
-    // forensics: the frame rode the tail of a ~10.6 s bundled key-down and the
-    // request-anchored deadline retried spuriously on every trough exchange).
+    // BUG-MC-RETRY-SPURIOUS: the MODE_CHANGE retry deadline holds while our TX is
+    // keyed — half-duplex: keyed time is not ACK-loss evidence (a frame riding the
+    // tail of a long bundled key-down would otherwise retry spuriously).
     // tx_in_progress_ is the app's atomic key-down truth; called from the engine
     // tick under its mutex — atomic read only.
     protocol_.setTxActiveProvider(
@@ -705,19 +704,18 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
                       staircase.fading_present ? 1 : 0);
             auto samples = modem_.transmitToneBurstAck(tba, symbol_ms);
             if (!samples.empty()) {
-                // LISTEN-BEFORE-ACK (2026-07-05, F124: 4 ACKs keyed over the
-                // sender's incoming audio — the primary ACK path had NO channel
-                // sense; keying blanks our own RX of the incoming group head and
-                // manufactures craters). If any independent inbound sensor says
+                // LISTEN-BEFORE-ACK: keying over the sender's incoming audio blanks
+                // our own RX of the incoming group head and manufactures craters,
+                // so the primary ACK path senses the channel. If any independent inbound sensor says
                 // unsafe, DEFER to the GUI tick. Confirmed quiet sends; at the
                 // deadline, decoder/geometry evidence drops the stale ACK while
                 // energy-only busy sends (the adaptive CCA floor can false-alarm).
-                // F176 GEOMETRIC ACK GATE: the decoder publishes the declared
+                // GEOMETRIC ACK GATE: the decoder publishes the declared
                 // air-end of the group being received (descriptor geometry, on
                 // the sample clock). Never key an ack before the burst we are
-                // acking has finished ARRIVING — the energy CCA alone proved
-                // fade-fragile four times tonight (mislearned floor read a live
-                // 0.06-0.13 RMS burst tail as idle=1 and keyed over it). The
+                // acking has finished ARRIVING — the energy CCA alone is
+                // fade-fragile (a mislearned floor can read a live burst tail
+                // as idle and key over it). The
                 // deadline covers the remaining airtime + margin, so the gate
                 // is bounded by the wire's own geometry, never open-ended.
                 const uint64_t air_rem = modem_.burstAirSamplesRemaining();
@@ -1131,7 +1129,7 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
         // Sync ModemEngine encoder/decoder to negotiated CW count from the
         // wire. DO NOT call protocol_.setForcedFrameCodewords here — the
         // engine mutex is held while this callback runs and re-entry will
-        // deadlock (caught 2026-05-04 in cli_simulator A/B with seed=1).
+        // deadlock.
         modem_.setFixedFrameCodewords(cw_count);
 
         // Local estimate for operator visibility/debugging.
@@ -1148,8 +1146,8 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
             snprintf(peer_fading_text, sizeof(peer_fading_text), "n/a");
         }
         const char* wf_name = waveformDisplayName(waveform);
-        // Source label fix (2026-07-03): the responder's connect-time notify carries
-        // its OWN local reading (peer_fading==local_fading was the tell) — only the
+        // Source label: the responder's connect-time notify carries
+        // its OWN local reading — only the
         // initiator's CONNECT_ACK and a received MODE_CHANGE are genuinely wire-
         // carried. Keep the line prefix stable (gui_qso_scenario.sh greps
         // "MODE_CHANGE: <waveform> <mod> "); only the parenthesized label varies.
@@ -2932,7 +2930,7 @@ void App::submitToneAckSamples(const std::vector<float>& samples) {
     }
 }
 
-// LISTEN-BEFORE-ACK tick poll (F124): a deferred ACK sends after confirmed quiet.
+// LISTEN-BEFORE-ACK tick poll: a deferred ACK sends after confirmed quiet.
 // At the deadline, energy-only busy is allowed through (protecting against a
 // mislearned CCA floor), but decoder/geometry evidence drops the stale ACK rather
 // than violating half duplex.  An asynchronous ACK (no completed-turn provenance)
@@ -2979,12 +2977,12 @@ void App::maybeFireDeferredAck() {
             return;
         }
         // Shared listen-before-ACK decision (connection_policy::decideDeferredToneAck):
-        // quiet on every sensor for 3 consecutive ticks sends (F127: one quiet sample
-        // races a fade null); at the deadline, decoder/geometry evidence DROPS (F127:
-        // 'send regardless' keyed over the sender's resend and blanked the frames that
-        // would have ended the exchange — WE DO NOT TRANSMIT WHILE SIGNAL IS ARRIVING),
-        // energy-only busy SENDS (F129: a mislearned CCA floor reading ambient noise;
-        // dropping cost two full RTO cycles). Decoder evidence means substantive
+        // quiet on every sensor for 3 consecutive ticks sends (one quiet sample
+        // races a fade null); at the deadline, decoder/geometry evidence DROPS
+        // ('send regardless' keys over the sender's resend and blanks the frames that
+        // would end the exchange — WE DO NOT TRANSMIT WHILE SIGNAL IS ARRIVING),
+        // energy-only busy SENDS (a mislearned CCA floor can read ambient noise as busy;
+        // dropping would cost two full RTO cycles). Decoder evidence means substantive
         // evidence NEWER than the decode that produced this ACK
         // (BUG-ASYNC-ACK-ALWAYS-DROPPED: the age of ANY evidence held every async ACK
         // through its deadline).
@@ -2994,7 +2992,7 @@ void App::maybeFireDeferredAck() {
                 modem_.lastRxSubstantiveMs(), ack_defer_armed_substantive_ms_,
                 modem_.rxSignalActive(
                     protocol::connection_policy::kDescriptorLostReverseTxHoldMs));
-        const bool air_arriving = modem_.burstAirSamplesRemaining() > 0;  // F176
+        const bool air_arriving = modem_.burstAirSamplesRemaining() > 0;  // geometric gate
         const bool channel_busy = modem_.channelBusyForTx();
         if (channel_busy || new_inbound || air_arriving) {
             ack_defer_quiet_ticks_ = 0;
@@ -3347,7 +3345,7 @@ void App::tickScenario() {
     }
 }
 
-// ─── Software-ALC (closed-loop TX drive, BUG-QAM16-RIG-LEVEL-BUDGET 2026-07-02) ───
+// ─── Software-ALC (closed-loop TX drive, BUG-QAM16-RIG-LEVEL-BUDGET) ───
 
 void App::resetSoftwareAlc(const char* reason) {
     const float baseline = settings_.tx_drive;
@@ -3377,19 +3375,18 @@ void App::handleDriveAdvisory(uint8_t advisory, uint8_t group_seq) {
     alc_last_advisory_ = advisory;
 
     const float baseline = settings_.tx_drive;
-    // ALC ceiling: per-hardware tunable (2026-07-04, F19-F22 forensics). The Pi5
-    // cheap card compresses above ~0.70 digital drive — 16QAM R3/4 craters cluster
-    // there, and the walk has no natural DOWN on TX-side compression (no RX clip
-    // signature), so the code ceiling IS the equilibrium. Radio-agnostic rule: the
-    // knee is a property of the attached card — ULTRA_ALC_MAX_DRIVE overrides the
-    // 0.85 default (clamped [0.3, kSoftwareAlcMaxPeakTarget]).
+    // ALC ceiling: per-hardware tunable. A cheap sound card compresses above ~0.70
+    // digital drive (dense-rung craters cluster there), and the walk has no natural
+    // DOWN on TX-side compression (no RX clip signature), so the code ceiling IS the
+    // equilibrium. The knee is a property of the attached card — ULTRA_ALC_MAX_DRIVE
+    // overrides the 0.70 default (clamped [0.3, kSoftwareAlcMaxPeakTarget]).
     static const float kAlcCeiling = [] {
         const float hard_max = ultra::sim::kSoftwareAlcMaxPeakTarget;  // 0.85 abs digital
         if (const char* e = std::getenv("ULTRA_ALC_MAX_DRIVE")) {
             const float v = std::strtof(e, nullptr);
             if (v >= 0.3f && v <= hard_max) return v;
         }
-        return 0.70f;  // DEFAULT 2026-07-05: rig-validated cap (cheap-card TX
+        return 0.70f;  // default: rig-validated cap (cheap-card TX
                        // compression craters dense rungs above ~0.70; env may
                        // raise toward the 0.85 hard max on clean hardware)
     }();
@@ -3756,7 +3753,7 @@ void App::noteTxBurstLevelForPapr(const std::vector<float>& normalized, const ch
     const auto state = conn_state_cached_.load(std::memory_order_relaxed);
     // Only an OFDM burst: an MC-DPSK session's data bursts share the "TX burst audio" context. A
     // 16-FSK-F burst (constant envelope, ~3 dB above OFDM) counted as OFDM data put the offset at
-    // -7.1 dB where OFDM measures -3.8 (GUI 2026-11-23); DBPSK data, near OFDM's level, had hidden it.
+    // -7.1 dB where OFDM measures -3.8.
     const bool ofdm_data = context && std::strcmp(context, "TX burst audio") == 0 &&
                            protocol::isOFDMMode(modem_.getWaveformMode());
     const bool handshake = context && std::strcmp(context, "TX audio") == 0 &&
@@ -3779,9 +3776,8 @@ void App::noteTxBurstLevelForPapr(const std::vector<float>& normalized, const ch
             slot = std::isfinite(slot) ? slot + 0.3f * (db - slot) : db;
         }
         // Signed: with peak control the OFDM payload rides ABOVE the 8-carrier DPSK payload (the
-        // reading's level), so OFDM is judged above the reading. Was clamped at 0 and measured on
-        // the whole burst, chirp included: +1.0 dB where OFDM measured +1.5-2 dB over the reading
-        // (GUI AWGN 6-8 dB, 2026-11-22).
+        // reading's level), so OFDM is judged above the reading. Measured on the payload, not the
+        // whole burst: the chirp would pull the offset toward 0.
         offset = (std::isfinite(tx_level_mcdpsk_db_) && std::isfinite(tx_level_ofdm_db_))
                      ? tx_level_mcdpsk_db_ - tx_level_ofdm_db_
                      : txPaprPriorDb();
@@ -3832,19 +3828,19 @@ bool App::doQueueRealTxSamples(const std::vector<float>& samples, const char* co
         // delivers only (tx_drive/PAPR) average power. The noise stays pinned to the fixed
         // reference, so the data frames' effective SNR drops by exactly their PAPR back-off
         // (~10.26 dB measured for coherent QPSK R2/3) — reproducing the IONOS burst stall
-        // rig-free. Knob off => byte-identical to today.
+        // rig-free.
         if (simPaprPenaltyEnabled()) {
             // ULTRA_SIM_TX_PEAK optionally overrides the peak target (default = the operator
             // tx_drive). Dialing it low (e.g. 0.12) reproduces the LOW RX operating level of a
             // weak/cheap TX (real IONOS Pi5 card) so the absolute-vs-relative erasure gate can
-            // be A/B'd rig-free; clamped into the hardware peak range by normalizeTxBurstForHardware.
+            // be tested rig-free; clamped into the hardware peak range by normalizeTxBurstForHardware.
             static const float kSimTxPeak = [] {
                 const char* e = std::getenv("ULTRA_SIM_TX_PEAK");
                 return (e && *e) ? static_cast<float>(std::atof(e)) : -1.0f;
             }();
             // Software-ALC: PAPR-penalty sim TX rides the same effective drive as the
             // hardware path (connected OFDM data bursts walk with the loop; everything
-            // else = configured baseline) so the loop is A/B-able rig-free. The DEFAULT
+            // else = configured baseline) so the loop is testable rig-free. The other
             // sim path below RMS-normalizes to reference and ignores drive entirely.
             const float peak_target = (kSimTxPeak > 0.0f)
                 ? kSimTxPeak : effectiveTxDriveForContext(context);

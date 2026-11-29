@@ -13,16 +13,16 @@ struct OFDMControlProfile {
 };
 
 inline OFDMControlProfile profileForDataMode(Modulation /*data_mod*/) {
-    // Coherent-only OFDM (thread A 2026-05-31): OFDM control frames always ride
+    // Coherent-only OFDM: OFDM control frames always ride
     // coherent QPSK R1/4, keeping warm sync, equalization, and pilot tracking in
     // the same receiver family as the (coherent) data. The robust R1/4 LDPC
-    // payload is preserved. The legacy DQPSK control profile is gone — differential
+    // payload. Differential modulation
     // lives in MC-DPSK, which has its own control path and does not use this
     // profile (CONNECT/CONNECT_ACK ride MC-DPSK control, a separate decoder).
     return {Modulation::QPSK, CodeRate::R1_4};
 }
 
-// #72 (2026-06-28): MC-DPSK control/handshake frames (CONNECT/CONNECT_ACK) ride a
+// MC-DPSK control/handshake frames (CONNECT/CONNECT_ACK) ride a
 // FIXED DBPSK R1/4 profile — the analog of OFDM's QPSK-R1/4 control profile. MC-DPSK
 // baud is standardized at sps=1024 (connection_policy ladder), so the encoder reaches
 // this profile with a plain configure(DBPSK, R1/4): the constellation swaps, the baud

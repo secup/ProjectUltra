@@ -52,8 +52,8 @@ public:
 
     // A decoded frame's in-band SNR, the estimator it came from and the frame's fading index.
     // Only an in-band SNR reading counts: a chirp-correlation score (SYNC_QUALITY, a control frame
-    // decoded off its chirp) is not an SNR - it read 14.8 "dB" on an AWGN 3 dB link - and it used to
-    // replace the last OFDM reading, so every ACK after a control frame fell back to the 25 ms
+    // decoded off its chirp) is not an SNR - it can read 14.8 "dB" on an AWGN 3 dB link - and letting it
+    // replace the last OFDM reading would make every ACK after a control frame fall back to the 25 ms
     // baseline, which a 3 dB link does not hear (BUG-ACK-STAIRCASE-NON-SNR-SOURCE).
     static bool isSnrReading(SNRSource source) {
         return source == SNRSource::IDLE_IN_BAND || source == SNRSource::OFDM_BROADBAND ||
@@ -104,8 +104,8 @@ public:
             c.symbol_ms = waveform::tone_burst_ack::symbolMsForSNR(c.snr_used, c.fading_present);
         } else if (c.source == SNRSource::MCDPSK_IN_BAND) {
             c.fading_present = false;  // the fade-effective reading, AWGN column (see above)
-            // Up to 100 ms the raw reading decides, as before 2026-11-22: on fading it carries the
-            // fade loss, the margin the AWGN column needs. The 200 ms floor (2026-11-22) is chosen on
+            // Up to 100 ms the raw reading decides: on fading it carries the
+            // fade loss, the margin the AWGN column needs. The 200 ms floor is chosen on
             // the channel scale its edge was measured on (the reading sits
             // kMcDpskReadingBelowChannelDb under it): read raw it keyed 6.8 s ACKs at AWGN -2 dB
             // (845 vs 731 s for 4 KB, 0 retx); mapping every rung shortened fading ACKs to 25 ms

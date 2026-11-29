@@ -10,9 +10,7 @@
 namespace ultra {
 namespace gui {
 
-// §7 C-FD-1: moved verbatim from StreamingDecoder::applyCFOPreCorrection (the Hilbert pre-corrector).
-// Same DSP, same 0.75 Hz skip threshold, same per-sample rotation, same log → byte-identical; only
-// pre_correction_cfo_ (now the member) and the log prefix (now a param) changed home.
+// Hilbert CFO pre-corrector (off by default, see below). The caller supplies the log prefix.
 float FrameDemodulator::applyCFOPreCorrection(std::vector<float>& samples, float cfo_hz,
                                               size_t absolute_start_sample, const char* log_prefix) {
     // The Hilbert pre-corrector operates on a finite frame whose first samples
@@ -21,7 +19,7 @@ float FrameDemodulator::applyCFOPreCorrection(std::vector<float>& samples, float
     // false per-carrier magnitude ripple on the LTS/pilots. Leave those small
     // offsets for the demodulator's complex baseband correction path.
     constexpr float kMinCFOForHilbertPreCorrectionHz = 0.75f;
-    // DEFAULT OFF since 2026-11-08 (ULTRA_CFO_PRECORRECT=1 restores it for a rig A/B). This
+    // OFF by default (ULTRA_CFO_PRECORRECT=1 enables it). This
     // pre-corrector builds its analytic signal with a 65-tap full-band Hilbert FIR whose
     // quadrature gain G is accurate only above ~fs*3/N = 2.2 kHz; across the modem band
     // (140-2906 Hz) every carrier keeps an image of relative level (1-G)/(1+G) — about -1.7 dB at
@@ -30,8 +28,8 @@ float FrameDemodulator::applyCFOPreCorrection(std::vector<float>& samples, float
     // frame by 32 samples and corrupts its first 32 with the filter start-up. The demodulator
     // applies CFO EXACTLY in its complex NCO (toBaseband), so the pre-correction is not needed.
     // Measured (measure_ack_fer, Good@20 QPSK R2/3, true CFO 7.3 Hz forced): 13.5 % FER with
-    // the pre-correction, 4.2 % without = the 0 Hz baseline. The GUI gate never ran it before
-    // 2026-11-08: OTASim had 0 Hz CFO and the pre-correction skips |CFO| < 0.75 Hz.
+    // the pre-correction, 4.2 % without = the 0 Hz baseline. A 0 Hz CFO test hides this: the
+    // pre-correction skips |CFO| < 0.75 Hz.
     static const bool kPreCorrect = [] {
         const char* e = std::getenv("ULTRA_CFO_PRECORRECT");
         return e && e[0] == '1';

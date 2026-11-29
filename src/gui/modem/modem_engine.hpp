@@ -158,10 +158,10 @@ public:
     // nominal cadence), 0 when not estimable. Rides the coherence feed into the protocol
     // for the retx trough-pacing deferral only (docs/RETX_PACING_DESIGN_2026_07_03.md).
     float getDopplerCoherenceDopplerHz() const;
-    // F129: decoder-evidence RX activity (sync/frame metrics within `within_ms`).
+    // Decoder-evidence RX activity (sync/frame metrics within `within_ms`).
     bool rxSignalActive(int64_t within_ms = 1600) const;
     int64_t lastRxSignalMs() const;
-    int64_t lastRxSubstantiveMs() const;  // F147: accepted-decode evidence only
+    int64_t lastRxSubstantiveMs() const;  // accepted-decode evidence only
     int64_t lastAnchoredBackstopMs() const;  // INV-TONE-ACK-005 provenance
     // Two-SNR model: last PHYSICAL in-band channel SNR (power ratio vs the
     // burst-time noise ref) measured at the connect sequence. BETA — see
@@ -758,8 +758,7 @@ private:
     //   - bootstrap admits any startup level (ceiling 2.0 ~ full scale):
     //     assume-idle-at-startup / listen-before-talk, so the floor seeds to
     //     whatever the real noise is regardless of absolute level.
-    // Validated live (real_hf_loop OTASim bed, 2026-05-23) at multiple noise
-    // levels; see docs/tools probe. Energy CCA is only consulted in OFDM mode
+    // Validated on OTASim at multiple noise levels. Energy CCA is only consulted in OFDM mode
     // (carrierSenseActiveForTx()) — at MC-DPSK SNRs the peer is at/below the
     // noise floor and is not energy-detectable.
     ultra::audio::ChannelBusyDetector channel_busy_detector_{
@@ -771,7 +770,7 @@ private:
     // Whether peer_cfo_hz_ holds a measurement (a decoded frame's CFO). Not |cfo| > epsilon: a
     // peer at 0 Hz is measured too (BUG-PEER-CFO-ZERO-SENTINEL).
     bool peer_cfo_known_ = false;
-    // M-FSK handshake frames (handshake_mfsk.hpp, 2026-11-22). The first CONNECT of an attempt goes
+    // M-FSK handshake frames (handshake_mfsk.hpp). The first CONNECT of an attempt goes
     // out as DBPSK (the connect pick's readings are calibrated on it, and a strong link needs
     // nothing else); every retry goes out as M-FSK: a CONNECT that drew no CONNECT_ACK says the link
     // is weak, where M-FSK reaches ~6 dB further in the same airtime. A CONNECT_ACK / CONNECT_NAK

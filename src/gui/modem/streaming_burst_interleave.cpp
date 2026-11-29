@@ -313,15 +313,14 @@ void StreamingDecoder::noteBurstMemberPosition(int accumulated_index, const Deco
 void StreamingDecoder::accumulateBurstFrames() {
     const int burst_group_size = std::max(2, burst_group_size_);
     const int collection_limit = burst_group_size;
-    // Group timeout — AIRTIME-DERIVED (2026-07-02, replaces the fixed
-    // BURST_TIMEOUT_MS_BASE x group/4 wall-clock constant, an adaptivity-rule
-    // violation: it ignored mod/rate/cw/z, over-budgeting short 16QAM frames
-    // and under-budgeting long DBPSK ones). The timer starts at the FIRST data
+    // Group timeout — AIRTIME-DERIVED, not a fixed wall-clock constant (which
+    // would ignore mod/rate/cw/z, over-budgeting short 16QAM frames and
+    // under-budgeting long DBPSK ones). The timer starts at the FIRST data
     // frame's decode, so the remaining span is (group-1) frames of airtime;
     // burst_min_block_ is THIS group's measured samples-per-frame (cached from
     // frame 1), so the budget is ratiometric across every waveform/modulation
     // by construction: remaining airtime x1.5 + 3 s decode/jitter margin,
-    // floored at the legacy 8 s so slow-CPU hosts keep their old slack.
+    // floored at BURST_TIMEOUT_MS_BASE (8 s) so slow-CPU hosts keep slack.
     const int burst_timeout_ms = [&]() -> int {
         if (burst_min_block_ > 0) {
             const float remaining_ms =
@@ -640,7 +639,7 @@ bool StreamingDecoder::lateJoinBurstAccumulation(size_t frame_sync_abs) {
     // Late join: no anchor evidence (the head was missed); the members still follow, and feed,
     // the session clock-drift model.
     scoBeginGroup(static_cast<double>(data_block), 0.0, /*anchor_reliable=*/false);
-    // F176/F221 ack gate (late-join: head unknown — conservative full-group
+    // Geometric ack gate (late-join: head unknown — conservative full-group
     // extent from THIS member's actual frame length; refreshed per frame).
     burst_data_start_abs_ = static_cast<uint64_t>(frame_sync_abs);
     burst_air_end_provisional_.store(false, std::memory_order_relaxed);
@@ -663,7 +662,7 @@ bool StreamingDecoder::lateJoinBurstAccumulation(size_t frame_sync_abs) {
 }
 
 void StreamingDecoder::refreshBurstAirEnd() {
-    // F221: geometry-true ack gate — N x the group's actual per-frame samples.
+    // Geometry-true ack gate — N x the group's actual per-frame samples.
     if (burst_data_start_abs_ == 0 || burst_min_block_ == 0) {
         return;
     }
@@ -726,15 +725,9 @@ void StreamingDecoder::finalizeGroupCarrierGammas() {
     }
     if (!bb.empty() && sum_all > 0.0) {
         std::nth_element(bb.begin(), bb.begin() + bb.size() / 2, bb.end());
-        // NO SCALE MARKUP (2026-08-01). This renormalisation used to add
-        // kOfdmLegacyAnchorScaleOffsetDb because the EESM anchor table it fed was measured
-        // on the pre-2026-07-07 estimator scale. The ONLY consumer of that table was the
-        // RX-authority predictive climb, which has been RETIRED (connection.cpp): it
-        // answered "will this rung decode" rather than "which rung delivers more bps", and
-        // when it disagreed with the map it downgraded 51x against 6x upgrades. With its
-        // reader gone there is no table left to be compatible with, so the markup is simply
-        // deleted rather than carried. The vector remains for the ULTRA_GAMMA_DOMAIN_LOG
-        // diagnostic and is now on the honest in-band scale throughout.
+        // NO SCALE MARKUP: no anchor table consumes this vector, so it carries no
+        // kOfdmLegacyAnchorScaleOffsetDb. It feeds the ULTRA_GAMMA_DOMAIN_LOG
+        // diagnostic and stays on the in-band scale throughout.
         const float med_db = bb[bb.size() / 2];
         const double target = std::pow(10.0, static_cast<double>(med_db) / 10.0);
         const double mean_lin = sum_all / static_cast<double>(mean.size());
@@ -743,9 +736,9 @@ void StreamingDecoder::finalizeGroupCarrierGammas() {
             for (auto& v : mean) v *= scale;
         }
     }
-    // 2026-07-29 diag: the PER calibration in calibration/ofdm_per_v1.csv was fitted
+    // Diagnostic: the PER calibration in calibration/ofdm_per_v1.csv was fitted
     // against RAW getCarrierGammaSnapshot() gamma while this vector is renormalized to the
-    // in-band scale. (It no longer carries any anchor-scale markup — see above.) Log both
+    // in-band scale (no anchor-scale markup — see above). Log both
     // means so the remaining domain shift stays MEASURED rather than assumed.
     if (std::getenv("ULTRA_GAMMA_DOMAIN_LOG") != nullptr) {
         double raw_sum = 0.0;
@@ -897,7 +890,7 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
         }
     }
 
-    // [RXLAG-DIAG / #56] A/B split discriminator (ULTRA_RX_LAG_DIAG=1, removable). ratio = how many
+    // [RXLAG-DIAG] backlog-vs-airtime discriminator (ULTRA_RX_LAG_DIAG=1, removable). ratio = how many
     // whole frames are ALREADY present at burst_next_pos_: ratio>=2 => the next frame(s) already
     // arrived = DRAINABLE backlog (the per-wake serialization is the lag); ratio~1 then WAITING =>
     // INHERENT airtime (the frame genuinely isn't on the wire yet, no drain can help). Decides whether
@@ -1307,19 +1300,17 @@ void StreamingDecoder::computeBurstLevelVerdict() {
     // not the latest window. `normalized_noise_rms` is whatever the MOST RECENT window measured,
     // so a single contaminated window becomes the reference instantly and sticks.
     //
-    // Measured 2026-07-25 (rig, MPG@20, xfer_1): data_rms held rock-steady at 0.073-0.085 while
-    // the reference ratcheted 0.0295 -> 0.0826 -> 0.0699 -> 0.1380 and LATCHED at 0.1380 for 18
-    // of 25 groups, driving headroom to -4.4 dB and a permanent false LOW verdict. At
-    // data_rms=0.0824 on a 20 dB S:N channel the true noise is ~0.0082, so 0.1380 was +24.5 dB
-    // above anything the channel could produce — it was SIGNAL: the contaminating windows come
-    // from the un-gated idle observation during an active transfer (own ACK tail, multipath echo
-    // of the burst just received, or a burst the search failed to lock). Cross-checked against
-    // the other meters on the same transfer: LTS usable 10.6-18.5 dB and EVM median 9.9 dB both
-    // healthy; the ALC was the only meter claiming a problem.
+    // Measured on the rig (ITU Good @20): with the latest window as reference, data_rms held
+    // steady at 0.073-0.085 while the reference ratcheted up to 0.1380 and latched there,
+    // driving headroom to -4.4 dB and a permanent false LOW verdict. On a 20 dB S:N channel the
+    // true noise is ~0.0082, so 0.1380 was +24.5 dB above anything the channel could produce —
+    // it was SIGNAL: contaminating windows come from idle observation during an active transfer
+    // (own ACK tail, multipath echo of the burst just received, or a burst the search failed to
+    // lock), while the LTS and EVM meters read healthy.
     //
     // A noise FLOOR is the correct statistic for exactly this reason: contamination can only ADD
     // power, so it can never pull a minimum down. The estimator already computes it
-    // (Snapshot::floor_noise_rms); this simply consumes the right field. Fall back to the legacy
+    // (Snapshot::floor_noise_rms); this consumes that field, falling back to the latest-window
     // field before the ring has populated. Erring toward OK is also the safe direction — a false
     // LOW makes the sender ramp drive into compression on a real radio, which actively harms.
     const float alc_noise_ref = (idle.floor_noise_rms > 0.0f) ? idle.floor_noise_rms
@@ -1343,7 +1334,7 @@ void StreamingDecoder::computeBurstLevelVerdict() {
     rx_level_verdict_.store(static_cast<int>(verdict), std::memory_order_relaxed);
     rx_level_verdict_seq_.fetch_add(1, std::memory_order_relaxed);
 
-    // Per-group measurement line (rig-greppable A/B trace).
+    // Per-group measurement line (greppable trace).
     LOG_MODEM(INFO,
               "[%s] [ALC-RX] data_rms=%.4f noise_rms=%.4f (latest %.4f) headroom_db=%.1f "
               "cf_db=%.1f peak=%.3f samples=%zu verdict=%s",
@@ -1491,7 +1482,7 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
     int logical_ok = 0;
     int logical_fail = 0;
     // Per-frame SACK: bit i set = logical frame i decoded OK.
-    // 16 bits (2026-07-02) — width matches the tone-burst wire mask
+    // 16 bits — width matches the tone-burst wire mask
     // (tone_burst_ack::kPayloadFrameMaskBits) end-to-end.
     uint16_t frame_mask = 0;
     // §14.36 Phase 5c: track the worst codeword's LDPC iteration count across the
@@ -1570,12 +1561,12 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
             else stats_.frames_failed++;
         }
         if (result.success) {
-            // F147: substantive peer-TX evidence (see stampRxSubstantive).
+            // Substantive peer-TX evidence (see stampRxSubstantive).
             stampRxSubstantive();
         }
         if (result.success) {
             ++logical_ok;
-            // Mask width = the tone-burst wire mask width (16 as of 2026-07-02);
+            // Mask width = the tone-burst wire mask width (16);
             // frames past it can't be selectively acked (window/group sizing keeps
             // groups within it — see kToneBurstAckWindowCapFrames).
             if (i < static_cast<int>(
@@ -1633,27 +1624,23 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
                 << " fading=" << result.lts_fading_index
                 << " sync_corr=" << result.sync_correlation;
 
-            // STALE-CONFIG CRATER SUSPECT (2026-07-29, diagnostic only, no behaviour change).
+            // STALE-CONFIG CRATER SUSPECT (diagnostic only, no behaviour change).
             //
-            // docs/F163_TIME_BUDGET_2026_07_06.md §3 sinks 1/3/4: a mode change announced on
-            // a 0.21 s LIGHT descriptor can be missed, after which the receiver decodes the
-            // whole group at its STALE config. Adoption then waits for a full-anchor RTO
-            // resend -- 24.5-25.8 s measured versus 3-7 s when the descriptor decodes. Three
-            // occurrences in one 51,200 B transfer cost ~129 s of a 435 s window, all flagged
-            // NEW (unfixed) there.
+            // A mode change announced on a 0.21 s LIGHT descriptor can be missed, after which
+            // the receiver decodes the whole group at its STALE config. Adoption then waits for
+            // a full-anchor RTO resend -- ~25 s versus 3-7 s when the descriptor decodes
+            // (docs/F163_TIME_BUDGET_2026_07_06.md §3).
             //
             // THE DISCRIMINATOR. A stale-config decode and a deep fade BOTH produce
             // all-codewords-failed, so a failure count cannot separate them. What separates
             // them is that a config mismatch keeps HEALTHY ACQUISITION while every codeword
             // dies, whereas a genuine fade takes the SNR and the correlation down with it.
             //
-            // FIELDS: use only ones this path actually populates. A first version of this
-            // check gated on `sync_quality_db >= 15` and `llr_mean_abs < 0.15`, taking both
-            // numbers from the F163 report -- and was DEAD BY CONSTRUCTION, because on this
-            // path sync_quality_db is 0 on every frame and llr_mean_abs runs 11-17, not
-            // 0.06-0.08. Those report values came from the rig's own log format, a different
-            // provenance. Measured here instead (Moderate @20, 22 frames): cratered frames
-            // carry ofdm_internal_snr_db ~18 dB and sync_corr ~0.86 while failing all 12 CWs.
+            // FIELDS: use only ones this path actually populates: on this path
+            // sync_quality_db is 0 on every frame and llr_mean_abs runs 11-17, so a gate on
+            // them would be dead by construction. Measured here (Moderate @20, 22 frames):
+            // cratered frames carry ofdm_internal_snr_db ~18 dB and sync_corr ~0.86 while
+            // failing all 12 CWs.
             //
             // NO LLR THRESHOLD ON PURPOSE. Cratered frames did show depressed llr_mean_abs
             // (11.46, 11.95) against 13.7-17.2 for partially-successful ones, but that is two
@@ -1684,7 +1671,7 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
     burst_air_end_provisional_.store(false, std::memory_order_relaxed);
     provisional_burst_anchor_abs_.store(0, std::memory_order_relaxed);
     provisional_burst_anchor_full_chirp_.store(false, std::memory_order_relaxed);
-    burst_air_end_abs_.store(0, std::memory_order_relaxed);  // F176: group over
+    burst_air_end_abs_.store(0, std::memory_order_relaxed);  // geometric gate: group over
     burst_data_start_abs_ = 0;
     // Deliver the whole burst as a unit. all_ok requires every logical frame of
     // the group to have decoded; frame_mask carries the per-frame SACK.
@@ -1721,7 +1708,7 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
         // BUG-ANCHOR-CFO-KILL: the authoritative three-way CFO transition above
         // runs before this callback. Pilot residuals arrive before LDPC verdicts;
         // no synchronous ACK/retry may observe their unreconciled mutable tail.
-        anchored_burst_backstop_armed_ = false;  // F165: standard ack path ran
+        anchored_burst_backstop_armed_ = false;  // standard ack path ran
         anchored_burst_payload_seen_ = false;
         // HARQ key telemetry (cumulative since start).
         {
@@ -1788,21 +1775,17 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
                   static_cast<unsigned long long>(sync_controller_.lastFrameEndSample()),
                   sync_controller_.expect_full_ofdm_anchor_ ? 1 : 0,
                   quality);
-        // Refresh warm-sync on ANY acquired group, not just all_ok (2026-05-29,
-        // shipped from the SyncV2 stabilization — this is the change that does the
-        // work). Reaching "delivered as unit" means BRAVO found this group's
-        // descriptor chirp AND demodulated all 6 frames — i.e. warm sync WORKED — even
-        // when the LDPC then failed the DATA (a deep-fade group; ARQ resends it). The
-        // old code refreshed only on all_ok, so a faded group left
-        // sync_controller_.frameArrivalConfidence() decaying (the per-frame state machine doesn't fire
-        // during the deinterleaved burst body, §16.11) until the narrow warm window
-        // deactivated → the next group's acquisition collapsed → ~90s stall or a dead
-        // transfer. An acquired-but-decode-failed group keeps warm sync HEALTHY; only
-        // a genuinely un-acquired group (no chirp found — never reaches here) cools it.
-        // Refresh warm-sync state on every delivered group — now unconditional
-        // (promoted past ULTRA_S16_WARM_HANDOFF).
-        // §7 C4: the warm-sync refresh + next-group anchor re-arm now lives on the controller
-        // (it owns those four warm-sync-prediction fields).
+        // Refresh warm-sync on ANY acquired group, not just all_ok. Reaching
+        // "delivered as unit" means the receiver found this group's descriptor AND
+        // demodulated its frames — i.e. warm sync WORKED — even when the LDPC then
+        // failed the DATA (a deep-fade group; ARQ resends it). Refreshing only on
+        // all_ok would leave sync_controller_.frameArrivalConfidence() decaying (the
+        // per-frame state machine doesn't fire during the burst body) until the
+        // narrow warm window deactivated → the next group's acquisition collapsed →
+        // a long stall or a dead transfer. An acquired-but-decode-failed group keeps
+        // warm sync HEALTHY; only a genuinely un-acquired group (never reaches here)
+        // cools it. The warm-sync refresh + next-group anchor re-arm live on the
+        // controller (it owns those warm-sync-prediction fields).
         // A failed/partial group keeps its proven WARM acquisition state, but its
         // descriptor's NEXT_LIGHT announcement is stale: the sender's reactive
         // resend is always full. Force the next descriptor search full so the

@@ -48,10 +48,10 @@ bool qam16GenieTimingCfoEnabled() {
 void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
                                              float residual_cfo_hz,
                                              bool channel_evidence_ok) const {
-    stampRxSignal();  // F129: decoder evidence of incoming signal (per-frame)
-    // Handoff §2: per-frame physical channel SNR from the waveform (power
-    // ratio over the exact training span vs THIS frame's burst-time noise
-    // ref) — replaces the old handshake-latched decoder-side computation.
+    stampRxSignal();  // decoder evidence of incoming signal (per-frame)
+    // Per-frame physical channel SNR from the waveform (power ratio over the
+    // exact training span vs THIS frame's burst-time noise ref) — never a
+    // handshake-latched value.
     if (!is_ofdm && waveform_ && waveform_->hasPhysicalSNR()) {
         const float phys = waveform_->getPhysicalSNRdB();
         last_physical_snr_db_.store(phys);
@@ -88,24 +88,21 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
         // (~1-2 s) — the lag at which Good (slow fading) and Moderate (fast) diverge. Hosting it
         // here (not in the demodulator) survives the per-group demodulator recreation.
         const float lts_mag = waveform_->getLastLTSChannelMagnitude();
-        // ESTIMATOR HYGIENE (F142): feed the coherence estimator ONLY from
+        // ESTIMATOR HYGIENE: feed the coherence estimator ONLY from
         // successful decodes. Failed/false-lock attempts (noise windows, our own
-        // deferred-ACK echo) contributed |H| snapshots of TONES (across-carrier
-        // CV ~3) — four such snapshots poisoned the cumulative lag-1 score below
-        // the Moderate threshold, coherenceAdjustedFadingIndex then PINNED
-        // effective fading at 0.85 while the real channel read 0.15-0.5, and the
-        // ladder ground to the R1/4 basement on a 24 dB link. The decode verdict
+        // deferred-ACK echo) contribute |H| snapshots of TONES (across-carrier
+        // CV ~3) — a few such snapshots poison the cumulative lag-1 score below
+        // the Moderate threshold, coherenceAdjustedFadingIndex then PINS
+        // effective fading high while the real channel reads low, and the
+        // ladder grinds to the R1/4 basement on a strong link. The decode verdict
         // is the admission ticket for channel-statistics evidence.
-        // STARVATION FIX (2026-07-25): `result.success` alone is FALSE by construction on
-        // the burst path — populateDecodeMetrics is handed a default-constructed metrics
-        // TEMPLATE built BEFORE the LDPC verdict exists. Since 1820987 (2026-07-06) that
-        // starved this estimator to ZERO snapshots on the wideband file path, so
-        // coherenceScore() returned a literal 0.0f, valid() stayed false, and
-        // coherenceAdjustedFadingIndex silently fell back to the blind CV for every
-        // rate decision (rig: 157/157 verdicts read coh=0.00 on BOTH channels).
-        // `channel_evidence_ok` carries the caller's REAL verdict where one exists. The
-        // F142 hygiene contract is unchanged — evidence is still admitted ONLY on a
-        // successful decode; this just lets the burst path say so truthfully.
+        // `result.success` alone is FALSE by construction on the burst path —
+        // populateDecodeMetrics is handed a default-constructed metrics TEMPLATE
+        // built BEFORE the LDPC verdict exists, which would starve this estimator
+        // to ZERO snapshots on the wideband file path (coherenceScore() 0.0f,
+        // valid() false, blind-CV fallback for every rate decision).
+        // `channel_evidence_ok` carries the caller's REAL verdict where one exists;
+        // evidence is still admitted ONLY on a successful decode.
         if ((result.success || channel_evidence_ok) &&
             std::isfinite(lts_mag) && lts_mag > 0.0f) {
             doppler_coherence_.addSnapshot(lts_mag * lts_mag);
@@ -265,23 +262,22 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
         // frame, never a latch. Margin 2.0 dB = the physical readout's known
         // −0.66 dB noise-ref residual + both estimators' per-frame variance;
         // tighten alongside the §2 residual fix. This exact invariant caught
-        // the pre-recalibration OFDM optimism from a single operator log line.
-        // ATTRIBUTION THRESHOLD (rig F238, 2026-07-13): the gate may only
+        // a miscalibrated OFDM estimator from a single operator log line.
+        // ATTRIBUTION THRESHOLD: the gate may only
         // EXCLUDE a reading when its physical reference is a DISTRIBUTION
         // (>=3 ring samples — the display's own trust bar), not a single
         // snapshot. At the handshake the ring holds 1-2 samples in an unknown
-        // fade state; excluding the connect frame's ONLY reading left the
+        // fade state; excluding the connect frame's ONLY reading would leave the
         // entry pick blind (protocol default 15.0/source-none -> DQPSK
         // fallback). Single-sample disagreement is logged by the WARN below
         // when it trips with n>=3; below that, silence — a snapshot cannot
         // convict a meter.
-        // F241 (2026-07-13): two hard-won rules for exclusion authority.
+        // Two rules for exclusion authority.
         // (1) NEVER pre-connected — at the handshake the physical entry CAP
         //     already bounds a hot reading physically, so exclusion buys
         //     nothing there and a false conviction blinds the entry pick
-        //     entirely (15.0/source-none default -> DQPSK fallback; F238/239/
-        //     241 all died this way, each against a single trough/ref-glitch
-        //     physical sample).
+        //     entirely (15.0/source-none default -> DQPSK fallback, against a
+        //     single trough/ref-glitch physical sample).
         // (2) Convict against the ring DISTRIBUTION (mean + spread + margin),
         //     never a single sample — on fading, usable and any one physical
         //     sample are different fade instants; the invariant usable<=channel
@@ -339,8 +335,8 @@ void StreamingDecoder::searchForSync() {
     // tone-burst ACK monitor is armed (we sent a burst and await the peer's 4-FSK ACK —
     // half-duplex, the peer cannot be sending OFDM), suppress the warm DATA-sync
     // acceptance paths in the SyncController so the ACK tone cannot S&C-false-lock the
-    // OFDM searcher and race the tone monitor for the same samples (the F73/F74
-    // missed-ACK spirals). The dual-chirp path stays live. Refreshed every search
+    // OFDM searcher and race the tone monitor for the same samples (missed-ACK
+    // spirals). The dual-chirp path stays live. Refreshed every search
     // pass; disarms automatically with the monitor.
     sync_controller_.setAckListenSuppressDataSync(
         connected_ &&
@@ -360,7 +356,7 @@ void StreamingDecoder::searchForSync() {
     constexpr size_t CHIRP_MAX_SEARCH = 120000;   // ~2.5s for dual chirp detection
     constexpr size_t LIGHT_SEARCH_SIZE = 9600;    // ~0.20s for connected LTS-only detection
 
-    // F165 ANCHORED-BURST ACK BACKSTOP: fire once when the sample clock passes
+    // ANCHORED-BURST ACK BACKSTOP: fire once when the sample clock passes
     // the max group window since an accepted expected anchor with nothing
     // framed (descriptor unreadable in a deep fade -> no group -> no ack -> the
     // sender RTO-starves at a pinned rung). ~12.5 s covers descriptor + anchor
@@ -408,12 +404,11 @@ void StreamingDecoder::searchForSync() {
     size_t chirp_min_search = std::min(preamble + 65000, CHIRP_MAX_SEARCH);
     bool connected_data_preamble = connected_ && waveform_->supportsDataPreamble();
     // Any connected OFDM waveform anchors its groups on a dual chirp (wideband 300-2700 Hz,
-    // narrowband 1250-1750 Hz). Until 2026-11-10 only OFDM_CHIRP searched for it, so a coherent
-    // OFDM_NARROW receiver never anchored a burst (BUG-NARROW-NO-ANCHOR).
+    // narrowband 1250-1750 Hz), so OFDM_NARROW searches for it too (BUG-NARROW-NO-ANCHOR).
     bool use_full_ofdm_anchor_search =
         connected_data_preamble && sync_controller_.expect_full_ofdm_anchor_ &&
         protocol::isOFDMMode(mode_);
-    // F147: each search attempt re-derives the expected-anchor mark; only the
+    // Each search attempt re-derives the expected-anchor mark; only the
     // connected full-anchor accept below sets it.
     last_sync_expected_full_anchor_ = false;
     bool use_light_search = connected_data_preamble && !use_full_ofdm_anchor_search;
@@ -436,8 +431,8 @@ void StreamingDecoder::searchForSync() {
     bool structure_anchor_search =
         structure_span > 0 && !handshake_confirmation_pending_.load(std::memory_order_acquire);
     bool used_structure_anchor = false;
-    // (R4: the adaptive short-chirp re-anchor was removed — superseded by warm-handoff,
-    // which is now the default. The light/full-anchor search are the only group-boundary paths.)
+    // (Warm-handoff covers group boundaries; the light/full-anchor search are the only
+    // group-boundary paths.)
     //
     // Buffer sizing by search type:
     //  - light LTS: small (latency-optimized; the LTS is ~1k samples).
@@ -710,9 +705,9 @@ void StreamingDecoder::searchForSync() {
                 // A narrowband lock switches this idle receiver to narrowband for good, so it must be
                 // a real narrowband dual chirp: correlation at the detection threshold and an offset
                 // inside the acquisition range. A wideband PONG's sweep crosses 1250-1750 Hz; a
-                // fragment of it matched at corr 0.039 with a 21 % gap error (58.9 Hz on the narrow
-                // chirp's 96 samples/Hz, under ChirpSync's 100 Hz sanity bound) and left the station
-                // deaf to every wideband caller (BUG-FALSE-NARROWBAND-LOCK, TNC 2026-11-23).
+                // fragment of it can match at very low corr with a large gap error (e.g. 58.9 Hz on
+                // the narrow chirp's 96 samples/Hz, under ChirpSync's 100 Hz sanity bound) and leave
+                // the station deaf to every wideband caller (BUG-FALSE-NARROWBAND-LOCK).
                 if (narrow_found &&
                     (narrow_result.correlation < CORR_DETECT_THRESHOLD ||
                      std::abs(narrow_result.cfo_hz) > streaming_frame_policy::kPingMaxChirpCfoHz)) {
@@ -863,7 +858,7 @@ void StreamingDecoder::searchForSync() {
         // Burst-time noise reference: in-band RMS of the silent inter-chirp gap
         // of THIS frame. Correct on constant-noise channels (real radio, OTASim)
         // AND on S:N-holding channel sims whose noise level tracks the signal
-        // (idle floor != burst floor there — F224). Center 60% of the gap only:
+        // (idle floor != burst floor there). Center 60% of the gap only:
         // the skipped leading edge doubles as FIR-transient priming and dodges
         // chirp ringing + multipath tails; the trailing edge dodges timing error.
         sync_noise_ref_rms_ = 0.0f;
@@ -892,13 +887,12 @@ void StreamingDecoder::searchForSync() {
                 sync_noise_ref_rms_ = static_cast<float>(
                     std::sqrt(sum_sq / static_cast<double>(meas_end - gs - skip)));
                 sync_noise_ref_samples_ = meas_end - gs - skip;
-                // Handoff §6 second half (F233 trough gap): the CHIRP span is
-                // a channel power sample that survives fade nulls — the
-                // data-span physical correctly abstains in a trough (its
-                // anti-noise gate), which left the entry cap blind exactly
-                // where the affine boost is most dangerous (F233 entered off
-                // a wire-0 trough with an empty ring). Every dual-chirp anchor
-                // (PING, PONG, CONNECT, CONNECT_ACK) now contributes one
+                // The CHIRP span is a channel power sample that survives fade
+                // nulls — the data-span physical correctly abstains in a trough
+                // (its anti-noise gate), which would leave the entry cap blind
+                // exactly where the affine boost is most dangerous (entry off a
+                // trough with an empty ring). Every dual-chirp anchor
+                // (PING, PONG, CONNECT, CONNECT_ACK) contributes one
                 // sample: in-band power of the up-chirp span vs THIS frame's
                 // gap noise ref, latched only ≥3 dB above it (a false lock on
                 // noise reads ~0 and is refused). Convention: chirp-referenced
@@ -942,11 +936,11 @@ void StreamingDecoder::searchForSync() {
                         }
                     }
                 }
-                // Handoff §2: hand THIS frame's burst-time noise reference to
+                // Hand THIS frame's burst-time noise reference to
                 // the waveform so its training-span decode computes the
                 // physical channel SNR (per-frame — no stale latch).
-                // ROBUSTIFIED (F231, measured on the IONOS bench): that box's
-                // S:N-tracking noise BREATHES around bursts — the inter-chirp
+                // ROBUST to S:N-tracking noise (measured on a bench): such noise
+                // BREATHES around bursts — the inter-chirp
                 // gap measured 0.021-0.035 vs a steady idle floor of 0.044
                 // (up to 6 dB quieter, 2x frame-to-frame swing), which made
                 // the physical readout unstable there. A noise estimate can
@@ -1102,10 +1096,10 @@ void StreamingDecoder::searchForSync() {
         // §7 C-CFO-2: the chirp-CFO drift clamp now lives on the tracker — it reads its own tracked
         // value as `known` and logs the clamp. On fading a multipath-distorted chirp can read a false
         // CFO, so the per-frame drift is clamped to the established estimate.
-        // BUG-ANCHOR-CFO-KILL (2026-07-05): the CONNECTED full-anchor re-anchor is a
+        // BUG-ANCHOR-CFO-KILL: the CONNECTED full-anchor re-anchor is a
         // TIMING event — once the tracker is pilot-refined, its warm CFO (<0.1 Hz)
         // beats the fade-jittered chirp gap estimate (sigma 0.3-1.15 Hz), whose
-        // sub-clamp phantoms killed 25% of full-anchor groups at 16QAM (0/N, all
+        // sub-clamp phantoms kill ~25% of full-anchor groups at 16QAM (0/N, all
         // frames, confident-but-rotated LLRs) vs 0% on the warm-LTS path. Cold /
         // idle / PING / MC-DPSK / narrow keep full chirp trust (other arm + the
         // pilot_seeded fallback inside).
@@ -1164,7 +1158,7 @@ void StreamingDecoder::searchForSync() {
         sync_from_structure_anchor_ = used_structure_anchor;
 
         state_ = DecoderState::SYNC_FOUND;
-        stampRxSignal();  // F129: sync itself is RX evidence
+        stampRxSignal();  // sync itself is RX evidence
 
         last_snr_.store(sync_snr_);
         if (!cfo_tracker_.established() && sync_result.correlation < CORR_DETECT_THRESHOLD) {
@@ -1199,14 +1193,13 @@ void StreamingDecoder::searchForSync() {
                       sync_controller_.consecutiveSyncMisses(),
                       sync_controller_.frameArrivalConfidence());
         }
-        // IDLE-NOISE ADMISSION GATE (2026-07-25). This branch runs when the sync search found
+        // IDLE-NOISE ADMISSION GATE. This branch runs when the sync search found
         // NO frame — which during an ACTIVE exchange does not mean the air is quiet. The buffer
         // can hold this station's own tone-burst ACK tail, the multipath echo of the burst just
         // received, or a burst the search simply failed to lock. Feeding those in as "idle
-        // noise" put SIGNAL into the floor: rig xfer_1 ratcheted the reference to 0.1380 —
-        // +24.5 dB above what a 20 dB S:N channel can physically produce — and pinned the ALC
-        // at a false LOW for the whole transfer, which drives the sender to ramp TX drive into
-        // compression on a real radio.
+        // noise" puts SIGNAL into the floor: the reference can ratchet ~24 dB above what a
+        // 20 dB S:N channel can physically produce and pin the ALC at a false LOW for the whole
+        // transfer, which drives the sender to ramp TX drive into compression on a real radio.
         //
         // Only observe when the decoder has seen NO RX activity recently. stampRxSignal() is
         // stamped on every sync/frame event, so this is decoder EVIDENCE of quiet, not a guess.

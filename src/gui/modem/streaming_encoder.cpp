@@ -121,8 +121,8 @@ void StreamingEncoder::applyPaprReductionIfNeeded(std::vector<float>& samples,
     }
 
     // Coherent OFDM transmits linear: a soft clip shared by pilots and data cost
-    // more EVM than it gained for 16QAM at every tested depth (sim A/B: 9 dB
-    // threshold 181 deinterleave failures vs 30 linear; 12 dB goodput 2210->1320).
+    // more EVM than it gained for 16QAM at every tested depth (measured: a 9 dB
+    // threshold gave 181 deinterleave failures vs 30 linear; goodput 2210->1320 at 12 dB).
     if (ofdm_link_adaptation::isCoherentModulation(modulation_)) {
         LOG_MODEM(DEBUG,
                   "[%s] PAPR reduction skipped for %s %s: coherent OFDM "
@@ -156,7 +156,7 @@ void StreamingEncoder::setBurstGroupSize(int size) {
     burst_group_size_ = ofdm_link_adaptation::sanitizeBurstGroupSize(size);
 }
 
-// R4: the adaptive short-chirp re-anchor was removed (superseded by warm-handoff, now default).
+// No adaptive short-chirp re-anchor: warm-handoff covers group boundaries.
 std::vector<float> StreamingEncoder::settlingLeadInFill(size_t samples) {
     if (!waveform_ || samples == 0) {
         return {};
@@ -647,23 +647,22 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
     // full chirp+LTS anchor and seeds the warm timing the group-start marker rides.
     if (emit_burst_descriptor_ && burst_groups > 0 &&
         protocol::isOFDMMode(mode_) && waveform_->supportsDataPreamble()) {
-        // #69 PERIODIC FULL ANCHOR + WARM-SKIP (ULTRA_ANCHOR_SKIP_K, default 1 = full chirp every
-        // group; K=2 explicitly opts into every-other-group reactive skip). The 2026-08-01 live
-        // integrity run invalidated the former default-on claim: 2/3 LIGHT descriptors were lost
-        // versus 1/30 chirp-bearing descriptors, producing 17-70 s recovery episodes.
-        // chirp every group). Research (project_chirp_anchor_skip_not_shrink): the chirp is
+        // PERIODIC FULL ANCHOR + WARM-SKIP (ULTRA_ANCHOR_SKIP_K). Under structure acquisition
+        // (the default) every warm descriptor goes chirp-less; without it the default K=1 sends a
+        // full chirp every group (LTS-only LIGHT descriptors are lost far more often than
+        // chirp-bearing ones), and K=2 opts into every-other-group reactive skip. The chirp is
         // near-optimal (TB=1200 = fade margin; shrinking it craters), so SKIP it on benign groups
         // instead of shrinking it. Emit the full chirp only when ordinal % K == 0; skipped groups
         // get a LIGHT (LTS-only, no chirp) descriptor. warm_descriptor excludes the session-first
         // burst + resends (cold-start / lost-tail keep the full chirp). The full chirp every K
-        // groups is the robustness BACKSTOP + drift reset. Enabled by the no-op turnaround fix
-        // (58eed53) which keeps the RX warm-sync state alive across the turnaround.
+        // groups is the robustness BACKSTOP + drift reset. Relies on the RX keeping its
+        // warm-sync state alive across the turnaround.
         //
-        // WIRE FLAG (refinement after K=3 crater): the descriptor ANNOUNCES the next group's anchor
-        // type (BURST_FLAG_NEXT_LIGHT_ANCHOR) so the RX full-searches chirp groups + light-searches
-        // skip groups IMMEDIATELY — no grinding through ~12 light rejects (the ~30 s/resend stall
-        // that crawled K=3). Resends are reactive (can't be announced); the RX's K-gated fast §16.4
-        // escalation catches those. Computed BEFORE makeBurstHeader so the flag lands in the payload.
+        // WIRE FLAG: the descriptor ANNOUNCES the next group's anchor type
+        // (BURST_FLAG_NEXT_LIGHT_ANCHOR) so the RX full-searches chirp groups + light-searches
+        // skip groups IMMEDIATELY — no grinding through ~12 light rejects (a ~30 s/resend stall).
+        // Resends are reactive (can't be announced); the RX's K-gated fast anchor escalation
+        // catches those. Computed BEFORE makeBurstHeader so the flag lands in the payload.
         const bool warm_descriptor =
             !(force_full_preamble_once_ || current_descriptor_full_anchor);
         static const int kAnchorSkipK = [] {
@@ -673,14 +672,13 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
             // the chirp to find a warm descriptor, so every warm descriptor goes chirp-less
             // (K effectively infinite; the full chirp stays for cold-start / resends / the
             // reactive gate below).
-            return sync::structureAcquisitionEnabled() ? (1 << 30) : 1;  // reliability default; =2 opt-in
+            return sync::structureAcquisitionEnabled() ? (1 << 30) : 1;  // 1 = full chirp every group; =2 opt-in
         }();
-        // REACTIVE GATE (2026-06-20, radio-agnostic) — the gate that lets the skip default-on safely.
-        // The IONOS rig DISPROVED a PREDICTED coherence label: a Moderate channel read clean-Good for
-        // a whole ~60 s transfer (coherence-area +0.20, raw acf lags 1-5 all +0.2-0.3), because a
-        // 60 s observation is too few fade cycles to pin Doppler and the channel is non-stationary.
-        // (docs/SCALE_INVARIANT_COHERENCE_DISC + project_disc_radio_agnostic_fuzzy_boundary.) So gate
-        // the skip on OBSERVED delivery, not a prediction: a resend / cold-start / §16.4 escalation
+        // REACTIVE GATE (radio-agnostic) — the gate that makes the skip safe. A PREDICTED
+        // coherence label cannot be trusted: a Moderate channel can read clean-Good for a whole
+        // ~60 s transfer, because 60 s is too few fade cycles to pin Doppler and the channel is
+        // non-stationary. So gate the skip on OBSERVED delivery, not a prediction: a resend /
+        // cold-start / anchor escalation
         // forces a full chirp (warm_descriptor==false) and RESETS the clean streak; only after
         // kReactiveCleanStreak consecutive clean (warm-delivered) groups do we begin skipping. The
         // half-duplex ACK turnaround means warm_descriptor==false reliably reflects the PRIOR group's
@@ -693,18 +691,16 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
             if (e && *e) return static_cast<uint32_t>(std::max(0, std::atoi(e)));
             // Under structure acquisition the descriptor is always the same control-profile
             // template, so a post-switch group is no harder to acquire: one clean group is
-            // enough evidence. The legacy LTS-only light sync needed 4.
+            // enough evidence. LTS-only light sync needs 4.
             return sync::structureAcquisitionEnabled() ? 1u : 4u;
         }();
-        // THE RECOOL DOES DOUBLE DUTY — do not "fix" it again (2026-07-26, measured
-        // HARMFUL; CHANGELOG). ULTRA_ANCHOR_SKIP_KEEP_STREAK_ON_SWITCH stays default OFF
-        // PERMANENTLY.
+        // THE RECOOL DOES DOUBLE DUTY — do not "fix" it (measured HARMFUL; see
+        // docs/CHANGELOG.md). ULTRA_ANCHOR_SKIP_KEEP_STREAK_ON_SWITCH stays default OFF.
         //
         // The obvious reading is that this streak is DELIVERY evidence, so a resend must
         // recool it while a descriptor mode/rate SWITCH — a mere configuration event —
-        // should not. That reading is true as far as it goes, and acting on it made
-        // everything worse: rig A/B (knob on the sender) measured chirp-skip rate FALLING
-        // 28.9% -> 7.7%, mean anchor prefix RISING 1.221 -> 1.733 s, craters 1.0 -> 2.0
+        // should not. Acting on that makes everything worse: on the rig the chirp-skip rate
+        // FELL 28.9% -> 7.7%, mean anchor prefix ROSE 1.221 -> 1.733 s, craters 1.0 -> 2.0
         // and resends 0.0 -> 1.0 per run.
         //
         // Because the recool is ALSO a POST-SWITCH ACQUISITION GUARD. Preserving the
@@ -735,9 +731,9 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
         // Credit the prior clean delivery represented by warm_descriptor before deciding what this
         // descriptor announces for the NEXT group.  The current group's own anchor decision above
         // intentionally uses the pre-credit streak: it may only go LIGHT when the PREVIOUS descriptor
-        // announced that fact.  Live IONOS caught the old boundary contradiction at ordinal 12 -> 13:
-        // ordinal 12 announced FULL from the pre-credit streak, the credit opened the gate, and ordinal
-        // 13 emitted LIGHT; the receiver correctly waited for a chirp and lost the whole group.
+        // announced that fact; otherwise ordinal n could announce FULL from the pre-credit streak,
+        // the credit open the gate, and ordinal n+1 emit LIGHT while the receiver waits for a chirp
+        // and loses the whole group.
         if (warm_descriptor) ++anchor_skip_clean_streak_;  // count the just-observed clean prior group
         const bool next_group_light =
             chirp_skip_allowed &&
@@ -796,37 +792,15 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
         Samples preamble;
         if (frame_is_group_start[i] && protocol::isOFDMMode(mode_) &&
             waveform_->supportsDataPreamble()) {
-            // 2026-05-28: FULL chirp+LTS preamble at group-start.
-            //
-            // Earlier we tried two lighter alternatives, neither worked:
-            //   - pure light LTS: stalled Group 1+ because bravo's warm-sync
-            //     went DEGRADED across the half-duplex BURST_HEADER → data
-            //     gap and the data sync corr stayed <0.52 (full-anchor
-            //     threshold), so bravo never re-acquired sync.
-            //   - 500 ms short re-anchor (chirp prefix + LTS): broke frame-
-            //     stride timing on group members — bravo's LTS phase slope
-            //     drifted 47°→126° per carrier over 4 frames, the demod
-            //     produced ~50% zero LLRs, and bravo died silently in the
-            //     demod code on frame 5/6.
-            //
-            // Full preamble (the legacy waveform_->generatePreamble() that
-            // every CONTROL frame uses) gives bravo a deterministic chirp+LTS
-            // anchor per group. Costs ~1.4 s airtime per group; we accept that
-            // for reliability and will reclaim the overhead later (likely via
-            // a proper FSK ACK channel + tightened warm-sync hand-off so the
-            // group-start can shrink back to light LTS).
-            //
-            // §16.8 step 2 (ULTRA_S16_WARM_HANDOFF): the design hypothesis
-            // is that the historical "pure light LTS" failure was caused by
-            // bravo throwing away the BURST_HEADER's warm-sync state in
-            // resetFrameArrivalTrackingLocked. With the matching bravo-side
-            // change in streaming_ofdm_decode.cpp (skip the reset, keep
-            // expect_full_ofdm_anchor_=false), the BURST_HEADER itself
-            // becomes the per-group anchor — no need for a second full
-            // chirp+LTS right after it. Saves ~1.4 s per group. Now UNCONDITIONAL
-            // (promoted past ULTRA_S16_WARM_HANDOFF, 2026-05-31; ~+16% goodput on the
-            // §17.1 baseline). Falls back to full anchor on the first group of a
-            // session (force_first_full_preamble).
+            // Group-start DATA frame preamble. The BURST_HEADER ahead of it is
+            // the per-group anchor and the receiver keeps its warm-sync state
+            // across it (streaming_ofdm_decode.cpp keeps
+            // expect_full_ofdm_anchor_=false), so the data frame needs only the
+            // connected light preamble — no second full chirp+LTS (~1.4 s per
+            // group saved). A short chirp-prefix re-anchor is NOT an option: it
+            // breaks frame-stride timing on group members. Falls back to the
+            // full chirp+LTS anchor on the first group of a session
+            // (force_first_full_preamble).
             if (!force_first_full_preamble) {
                 preamble = connectedDataPreambleForFrame();
                 LOG_MODEM(INFO,
@@ -1343,7 +1317,7 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
     // Every transmitted codeword is short LDPC (Z=27, n=648).
     constexpr int ldpc_z = 27;
 
-    // Stage 1 of the 2026-11-08 speed plan: ONE turbo codeword over the whole frame when the
+    // ONE turbo codeword over the whole frame when the
     // lockstep data-frame FEC is turbo (ULTRA_DATA_FEC / ULTRA_FAST); same air geometry and capacity.
     const bool turbo = v2::ofdmDataFrameFec() == v2::DataFrameFec::TURBO;
     // Compact layout inside a session (INV-OFDM-FRAME-001): an 8-byte header with this frame's

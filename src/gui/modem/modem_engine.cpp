@@ -461,8 +461,8 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
     auto processed = postProcessTx(samples);
     // A 16-FSK frame (the M-FSK handshake frame, or a session frame at the 16-FSK rung) is constant-
     // envelope: the clip has no crest to trade, and its band limit rings at the frame's transitions
-    // (GUI 2026-11-22: crest 2.28 -> 2.28 dB, peak 0.80 -> 0.97, so the hardware TX path scaled the
-    // payload ~1.7 dB down).
+    // (measured: crest 2.28 -> 2.28 dB, peak 0.80 -> 0.97, so peak control would make the hardware
+    // TX path scale the payload ~1.7 dB down for nothing).
     const bool constant_envelope = streaming_encoder_->lastFrameWasHandshakeMfsk() ||
                                    isMfskModulation(tx_modulation);
     if (!is_ofdm && !constant_envelope) applyControlPeakControl(processed);
@@ -533,10 +533,7 @@ std::vector<float> ModemEngine::transmitBurst(
     // where my group-boundary ack can't run). Each transmitBurst() IS exactly one
     // logical burst, so declare the group size = this burst's frame count: encodeBurst
     // then forms one self-describing group and stamps a BURST_HEADER(group=N). The RX
-    // adapts its own group size from that descriptor (streaming_ofdm_decode.cpp:713-714).
-    // TRANSPORT MERGE (2026-06-06): unified is THE OFDM path now — always size the group to
-    // this burst's frame count so encodeBurstLight forms exactly one self-describing group +
-    // BURST_HEADER(group=N), which the RX adapts to (streaming_ofdm_decode.cpp:713-714).
+    // adapts its own group size from that descriptor.
     if (protocol::isOFDMMode(waveform_mode_) && !frame_data_list.empty()) {
         streaming_encoder_->setBurstGroupSize(
             static_cast<int>(frame_data_list.size()));
@@ -1004,7 +1001,7 @@ LoopbackStats ModemEngine::getStats() const {
         std::lock_guard<std::mutex> lock(stats_mutex_);
         out = stats_;
     }
-    // LIVE OVERLAY (external review 2026-07-10, finding 3): the cache above is
+    // LIVE OVERLAY: the cache above is
     // refreshed only by the per-frame callback, which the burst transport
     // suppresses (frames deliver as a unit) — so during a file transfer every
     // getStats() consumer (GUI meters, polled TNC) froze at the handshake-era

@@ -207,10 +207,10 @@ StreamingDecoder::StreamingDecoder(size_t buffer_capacity_samples)
             ultra::waveform::tone_burst_ack::kStaircaseSymbolMs.begin(),
             ultra::waveform::tone_burst_ack::kStaircaseSymbolMs.end());
         tba_cfg.sweep_step_samples = 32;
-        // TAIL-WINDOW sweep (2026-07-04): production monitors run on constrained
-        // hosts (Pi5 ARM) at a 100 ms armed cadence — per-pass cost must not scale
-        // with the (now 172.8 k) buffer. See the Config comment; the always-on
-        // polling tests keep the legacy whole-buffer default.
+        // TAIL-WINDOW sweep: production monitors run on constrained hosts (Pi5
+        // ARM) at a 100 ms armed cadence — per-pass cost must not scale with the
+        // buffer. See the Config comment; the always-on polling tests keep the
+        // whole-buffer default.
         tba_cfg.tail_window_sweep = true;
         // GAPLESS armed sweep (BUG-POSTTX-ACK-MISS): closes the tail-window
         // coverage hole where one large feedAudio append (post-TX capture-resume
@@ -218,15 +218,12 @@ StreamingDecoder::StreamingDecoder(size_t buffer_capacity_samples)
         // scanned (the first-ACK-after-own-keydown misses, ~19 s RTO each). See
         // the monitor Config comment for the induction.
         tba_cfg.gapless_armed_sweep = true;
-        // Buffer DERIVED from the scan set (2026-07-04, R3/4 ACK-miss forensics):
-        // it must hold one full burst at the SLOWEST scanned rung + the armed
-        // detection cadence (4800) + sweep margin, or runDetectionPass silently
-        // skips that rung forever (`buffer_.size() < needed -> continue`). The old
-        // hand-tuned 120,000 could never hold the 100 ms rung (34×100×48=163,200)
-        // — the staircase's "a conservative choice is always decodable" contract
-        // was structurally false and every symbol_ms=100 ACK was missed (3/3 in
-        // the forensic run: clean delivery, idle window, 5× noise floor, undecoded
-        // -> full RTO resend each time). Cost of the fix: +240 KB float buffer.
+        // Buffer DERIVED from the scan set: it must hold one full burst at the
+        // SLOWEST scanned rung + the armed detection cadence (4800) + sweep
+        // margin, or runDetectionPass silently skips that rung forever
+        // (`buffer_.size() < needed -> continue`) and the staircase's "a
+        // conservative choice is always decodable" contract breaks (e.g. the
+        // 100 ms rung needs 34×100×48=163,200 samples).
         {
             uint32_t max_ms = 0;
             for (uint32_t ms : tba_cfg.symbol_durations_ms) max_ms = std::max(max_ms, ms);
@@ -267,7 +264,7 @@ StreamingDecoder::StreamingDecoder(size_t buffer_capacity_samples)
 }
 
 void StreamingDecoder::setToneBurstAckCallback(ToneBurstAckCallback cb) {
-    // BUG-POSTTX-ACK-MISS forensics (2026-07-05): chain a monitor-level INFO log
+    // BUG-POSTTX-ACK-MISS diagnostics: chain a monitor-level INFO log
     // in FRONT of the production callback (which replaces the construction-time
     // log-only default). Without this, production logs show only the SR-ARQ
     // consumption line — a detection dropped upstream (dedup/epoch/guards) is
@@ -341,24 +338,22 @@ void StreamingDecoder::applyPendingActiveBurstDescriptorGeometryReset() {
 }
 
 void StreamingDecoder::setBurstGroupSize(int size) {
-    // PHANTOM-FRAME fix (2026-07-04, R3/4 ACK-miss forensics): while a group is
-    // mid-collection the size in force came from THAT group's own BURST_HEADER
-    // descriptor (streaming_ofdm_decode.cpp ~752) — the receiver self-describes
-    // from the wire and must NOT be clobbered by a config/policy write racing in
-    // between descriptor consume and group end (the DESC-SWITCH adopt did exactly
-    // that: descriptor said 5, policy default 6 overwrote it 2 ms later, and the
-    // demod then read 1.2 s of post-burst noise as a phantom 6th frame whose
-    // noise-vs-noise "SNR" poisoned the ACK staircase; the 16QAM adopts got 9->6
-    // scrambled into 0/6 deinterleave failures the same way). Defer the config
-    // value to group end; the next group's descriptor overrides it anyway.
+    // While a group is mid-collection the size in force came from THAT group's
+    // own BURST_HEADER descriptor — the receiver self-describes from the wire and
+    // must NOT be overwritten by a config/policy write racing in between
+    // descriptor consume and group end (a smaller declared size overwritten by a
+    // larger default makes the demod read post-burst noise as a phantom frame
+    // whose noise-vs-noise "SNR" poisons the ACK staircase; a mismatched size
+    // also scrambles deinterleaving). Drop the config value while locked; the
+    // next group's descriptor overrides it anyway.
     const int sanitized = ofdm_link_adaptation::sanitizeBurstGroupSize(size);
     if (descriptor_group_size_locked_) {
         // Dropped, not stashed: every multi-frame group's own descriptor re-declares
         // the size (the config value is only the descriptor-missed fallback), so a
         // deferred config write would be overridden before it could ever matter.
-        // v2 (acceptance rerun caught v1): the lock spans BURST_HEADER consume ->
-        // group finalize/abort — a buffer-emptiness key missed the DESC-SWITCH
-        // adopt, which fires ~2 ms after the header, before any frame collects.
+        // The lock spans BURST_HEADER consume -> group finalize/abort — a
+        // buffer-emptiness key would miss the descriptor-switch adopt, which fires
+        // ~2 ms after the header, before any frame collects.
         LOG_MODEM(INFO,
                   "StreamingDecoder: burst group size cfg %d IGNORED — descriptor-"
                   "declared group (%d) in flight (%zu frames held); the wire "
@@ -440,7 +435,7 @@ void StreamingDecoder::feedAudio(const float* samples, size_t count) {
     // feedAudio is called from a single audio thread). The monitor's
     // callback fires synchronously here on the audio thread — keep it
     // cheap (log-only in 4b, lightweight queue-push in 4d).
-    // Carrier-offset prior for the tone-ACK detector (2026-11-08): the ACK arrives on the
+    // Carrier-offset prior for the tone-ACK detector: the ACK arrives on the
     // reverse link, whose dial offset the tracker holds from the peer's last chirp/frame. A
     // pilot-CERTIFIED value is searched alone; an uncertified dual-chirp value carries at most
     // the multipath phantom (dominant-path switch between the chirps: tau / (2 kappa), bounded
@@ -1075,19 +1070,18 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
     deferActiveBurstDescriptorGeometryResetLocked();
 
     if (waveform_mode_changed) {
-        // BUG-DISCONNECT-WAVEFORM-SWAP-SIGSEGV (root-caused 2026-07-29): assigning to
+        // BUG-DISCONNECT-WAVEFORM-SWAP-SIGSEGV: assigning to
         // waveform_ here DESTROYS the object the RX decode thread may be executing inside.
         // setMode() runs on the protocol/GUI thread (e.g. modem_mode.cpp disconnect:
         // reset() -> setMode(MC_DPSK,false) -> setDataMode()), while rxDecodeLoop is in
         // searchForSync() -> detectFullAnchorFallback() -> waveform->detectDataSync()
-        // (sync_controller.cpp:793) through a RAW IWaveform* and WITHOUT holding
+        // through a RAW IWaveform* and WITHOUT holding
         // ring_.buffer_mutex_. That mutex guards the ring buffer, not this pointer, so it
         // provides no protection: the decode thread lands in freed memory and null-derefs
-        // in HilbertTransform::process (ips 2026-07-28-220448, and the §14.36 crash before it).
+        // in HilbertTransform::process.
         //
-        // FIX = DEFERRED RECLAMATION, deliberately the smallest correct change. The swap
-        // itself still takes effect immediately, so mode-switch SEMANTICS ARE UNCHANGED —
-        // we only postpone the free. Any in-flight call keeps running on the old object
+        // DEFERRED RECLAMATION: the swap itself takes effect immediately (mode-switch
+        // semantics are those of a plain assignment); only the free is postponed. Any in-flight call keeps running on the old object
         // (which is what happens today anyway, minus the use-after-free), and the retired
         // objects are released at the top of processBuffer, on the decode thread, where no
         // waveform call can be in flight.
@@ -1371,10 +1365,10 @@ void StreamingDecoder::setConnectedOFDMMode(protocol::WaveformMode mode,
                                             const ModemConfig& config,
                                             Modulation mod,
                                             CodeRate rate) {
-    // §14.36 crash fix v3 (2026-05-28): defer the waveform_ reconstruction
-    // to the safe top-of-processBuffer boundary. Inline construction races
-    // the RX thread (which releases sync_controller_.ring_.buffer_mutex_ before searchForSync) and
-    // SIGSEGVs in HilbertTransform::process — same root cause as v2 setDataMode.
+    // Defer the waveform_ reconstruction to the safe top-of-processBuffer
+    // boundary. Inline construction races the RX thread (which releases
+    // sync_controller_.ring_.buffer_mutex_ before searchForSync) and SIGSEGVs in
+    // HilbertTransform::process — same root cause as setDataMode.
     std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
     pending_connected_ofdm_mode_ = mode;
     pending_connected_ofdm_config_ = config;
@@ -1393,10 +1387,10 @@ void StreamingDecoder::applyPendingConnectedOFDMMode() {
     const Modulation mod = pending_connected_ofdm_mod_;
     const CodeRate rate = pending_connected_ofdm_rate_;
 
-    // FIXED-GRID (2026-07-06): a connected same-grid OFDM reconfig (mode-hop that
+    // FIXED-GRID: a connected same-grid OFDM reconfig (mode-hop that
     // keeps FFT/carriers/pilot spacing) must NOT force the full-anchor expectation —
     // the sender sends no anchor for it. Preserve whatever expectation already
-    // stood; non-same-grid (initial connect, real grid change) keeps the old arm.
+    // stood; non-same-grid (initial connect, real grid change) arms it.
     const bool same_grid_reconfig =
         connected_ && mode == mode_ &&
         ofdm_carriers_ == static_cast<int>(config.num_carriers) &&
@@ -1451,7 +1445,7 @@ void StreamingDecoder::applyPendingConnectedOFDMMode() {
     constellation_mod_cache_valid_ = false;
     mc_burst_pending_frame_ = false;
     mc_burst_pending_soft_bits_.clear();
-    // MODE-HOP CURSOR FIX (2026-07-04, 16QAM zero-decode forensics): when this
+    // MODE-HOP CURSOR: when this
     // reconfig is the DESCRIPTOR-ADOPT's redundant second reset (a wire-declared
     // group is IN FLIGHT — descriptor_group_size_locked_), the BURST_HEADER
     // consume already parked correlation_pos_/search-floor EXACTLY at the group
@@ -1459,11 +1453,9 @@ void StreamingDecoder::applyPendingConnectedOFDMMode() {
     // here beheads that anchor by the decode lag (~9.7 k samples measured), after
     // which the 120 k chirp-FFT quota STARVES in equilibrium against the light
     // search's 4800-per-run shared-cursor advance, and first-group arming
-    // degenerates to the stochastic decayed-threshold fallback (the 18 s no-ACK
-    // RTO the operator watched; byte-exact counterfactual: cursor preserved ->
-    // the FFT runs at the next quota poll with its window starting AT the
-    // up-chirp). Preserve cursor + in-flight group state; KEEP the waveform
-    // rebuild, COLD demotion and expect_full_ofdm_anchor_ semantics. Legacy-path
+    // degenerates to the stochastic decayed-threshold fallback (a no-ACK RTO).
+    // Preserve cursor + in-flight group state; KEEP the waveform
+    // rebuild, COLD demotion and expect_full_ofdm_anchor_ semantics. Other
     // reconfigs (half-duplex turnaround, receiver idle, no group in flight) keep
     // the full reset — there the cursor jump is harmless by construction.
     if (!descriptor_group_size_locked_) {
@@ -1488,12 +1480,11 @@ void StreamingDecoder::applyPendingConnectedOFDMMode() {
 }
 
 void StreamingDecoder::setDataMode(Modulation mod, CodeRate rate) {
-    // §14.36 crash fix v2 (2026-05-28): processBuffer RELEASES sync_controller_.ring_.buffer_mutex_
-    // before calling searchForSync (line 493). If we apply configure() here
-    // (which replaces modulator_/demodulator_/chirp_sync_ unique_ptrs), the
-    // RX thread mid-searchForSync runs with stale pointers -> SIGSEGV in
-    // HilbertTransform::process (ultra_gui-2026-05-28-005140.ips, alpha
-    // adaptive R3/4->R2/3 at 45.138s, crashed at 45.142s).
+    // processBuffer RELEASES sync_controller_.ring_.buffer_mutex_ before calling
+    // searchForSync. If we applied configure() here (which replaces
+    // modulator_/demodulator_/chirp_sync_ unique_ptrs), the RX thread
+    // mid-searchForSync would run with stale pointers -> SIGSEGV in
+    // HilbertTransform::process.
     //
     // Route ALL configure() calls through the defer-pending channel — the
     // actual configure() runs at the TOP of processBuffer (post-wait, before
@@ -1688,11 +1679,10 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
 
     // ANCHOR-WAIT PRESERVE: this reset also runs on the TX echo-clear path (clearRxBuffer
     // fallthrough) — wiping expect_full_ofdm_anchor_ here silently DISARMS an armed
-    // §16.4 / mode-hop full-anchor wait every time this station transmits a tone-ACK,
+    // mode-hop full-anchor wait every time this station transmits a tone-ACK,
     // so the peer's next burst-head chirp gets only the light search and the anchor is
-    // lost (F98: three consecutive full anchors missed on a calm 22 dB channel — a
-    // 54 s blackout; the §16.4 re-arm needs 4 light rejects, and the next ACK TX
-    // disarmed it again). The ring wipe itself is correct (the capture gap holds no
+    // lost (repeatedly: the re-arm needs 4 light rejects, and the next ACK TX would
+    // disarm it again — a long blackout on a calm channel). The ring wipe itself is correct (the capture gap holds no
     // audio); the ARMING must survive the turnaround.
     const bool preserve_anchor_wait =
         connected_ && protocol::isOFDMMode(mode_) &&
@@ -1767,7 +1757,7 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     // (it guards the ring, not the waveform), so resetting the waveform in place from another
     // thread clears its buffers under a running process(): ultra_tnc SIGBUS in
     // MultiCarrierDPSKDemodulator::processGotChirp (memmove) when a disconnect's reset met an
-    // in-flight MC-DPSK first-frame retry (2026-11-23). Off the decode thread, the decode thread
+    // in-flight MC-DPSK first-frame retry. Off the decode thread, the decode thread
     // applies it at the top of its next iteration (processBuffer), where no waveform call is in
     // flight; on it, at once.
     if (waveform_) {
@@ -1783,8 +1773,8 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     // change) must not average against the previous channel's samples. Gated
     // on reset_doppler_coherence (the session-vs-echo discriminator, see
     // below): the MC-DPSK TX echo-clear calls reset(false) every turnaround,
-    // and wiping the ring there reduced the "session" distribution to one
-    // round's samples (external review 2026-07-10, finding 6).
+    // and wiping the ring there would reduce the "session" distribution to one
+    // round's samples.
     if (reset_doppler_coherence) {
         last_physical_snr_valid_.store(false);
         last_physical_snr_db_.store(0.0f);

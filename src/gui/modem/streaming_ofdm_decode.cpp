@@ -501,7 +501,7 @@ void StreamingDecoder::decodeCurrentFrame() {
     }
     size_t frame_len = requirement.samples;
 
-    // 2026-07-28 DIAGNOSTIC (ULTRA_EQ_TRACE=1)
+    // DIAGNOSTIC (ULTRA_EQ_TRACE=1)
     if (ultra::genie::eqTrace().enabled) {
         std::fprintf(stderr,
                      "[eqtrace] >>> decodeCurrentFrame sync_pos=%zu pending_cw=%d fixed_cw=%d "
@@ -554,23 +554,23 @@ void StreamingDecoder::decodeCurrentFrame() {
     // The damage is silent and structural: burst_next_pos_ and
     // burst_data_start_abs_ are both derived from frame_len, so a short slice
     // shifts the WHOLE group one partial frame early; refreshBurstAirEnd() then
-    // inherits it (burst_data_start_abs_ + N*burst_min_block_) and the F176
+    // inherits it (burst_data_start_abs_ + N*burst_min_block_) and the geometric
     // half-duplex ack interlock opens INSIDE the sender's own key-down — the ack
     // is transmitted into our peer's transmission, is lost, and the sender eats a
-    // full ARQ RTO (measured 17.5 s; 28.2 s between useful acks).
-    // FIX: do not decode a truncated burst frame at all. Return to SYNC_FOUND with
+    // full ARQ RTO.
+    // So: do not decode a truncated burst frame at all. Return to SYNC_FOUND with
     // sync_position_ untouched; checkIfReadyToDecode re-gates on the CURRENT
     // requirement and releases the frame again once the audio has arrived.
-    // BOUNDED BY PROGRESS, NOT BY A TIMER (2026-07-28 review fix). Holding until the
+    // BOUNDED BY PROGRESS, NOT BY A TIMER. Holding until the
     // readiness timeout expires would DROP the frame to SEARCHING, and on a missed
     // descriptor `have_burst_descriptor_` is false, so neither the group-abandonment
-    // backstop NACK nor the F165 anchored-burst backstop would fire — the group would
-    // vanish with NO tone-ack at all and the sender would eat the full ARQ RTO. That
-    // is the ❌ "refuse to arm" trap KNOWN_BUGS names explicitly, and it would be a
-    // strictly worse failure than the one being fixed. So: hold only while the missing
+    // backstop NACK nor the anchored-burst backstop would fire — the group would
+    // vanish with NO tone-ack at all and the sender would eat the full ARQ RTO (the
+    // "refuse to arm" trap in docs/KNOWN_BUGS.md), a strictly worse failure than the
+    // truncation. So: hold only while the missing
     // audio is still ARRIVING. The first hold that makes no progress means the peer
     // has stopped transmitting and the frame can never complete — fall through to the
-    // pre-fix truncated decode so the group ARMS and its ack still emits. processBuffer
+    // truncated decode so the group ARMS and its ack still emits. processBuffer
     // performs exactly one state step per audio wake-up, so a hold costs one wake-up.
     // SCOPE: connected wideband/narrow OFDM burst-regime frames only — the two
     // requirement modes that can arm a group (ConnectedOFDMBurst = marker-latched
@@ -709,25 +709,24 @@ void StreamingDecoder::decodeCurrentFrame() {
         float idle_noise_rms = 0.0f;
         float data_inband_rms = 0.0f;
         float training_inband_rms = 0.0f;
-        // #27 PROTOCOL-STATE GATE (rig F225 regression fix): the noise-relative
+        // PROTOCOL-STATE GATE: the noise-relative
         // chirp-lock arm may only classify PING when a bare chirp is PLAUSIBLE
         // (idle / probing — bare_chirp_expected_). While CONNECTING the only
         // chirp-locked frame we expect is the CONNECT_ACK; a deep fade makes its
         // payload read at the noise floor, and PONGing it away destroys the
-        // handshake the peer is retrying (F225: Pi5 PONG'd the Mac's faded
-        // CONNECT_ACK -> 10 CONNECT retries -> half-open). With the arm off the
-        // frame is a plain decode failure -> retries/HARQ do their job. The old
-        // pre-unification emit had exactly this gate; restore it at the single
-        // choke point (idle_noise_rms=0 disables the arm in evaluatePingFrame).
+        // handshake the peer is retrying (a PONG'd faded CONNECT_ACK -> CONNECT
+        // retries -> half-open). With the arm off the frame is a plain decode
+        // failure -> retries/HARQ do their job. Applied at the single choke point
+        // (idle_noise_rms=0 disables the arm in evaluatePingFrame).
         if (bare_chirp_expected_.load(std::memory_order_relaxed)) {
             // Reference preference: (1) THIS frame's inter-chirp-gap RMS —
             // burst-time, same channel-noise state and fade state as the frame
             // (S:N-holding channel sims scale idle noise differently from
-            // burst noise — F224); (2) fallback: idle min-statistics floor.
-            // A noise estimate can only read falsely LOW (the F231 bench's noise "breathes": its
-            // inter-chirp gap read up to 6 dB under the steady floor), so with both available the
-            // reference is the larger, as for the physical SNR at sync. The absolute 0.16 RMS arm
-            // that used to catch such PINGs read the level, not the noise (BUG-RX-ABSOLUTE-LEVEL).
+            // burst noise); (2) fallback: idle min-statistics floor.
+            // A noise estimate can only read falsely LOW (S:N-tracking noise "breathes": the
+            // inter-chirp gap can read up to 6 dB under the steady floor), so with both available the
+            // reference is the larger, as for the physical SNR at sync. No absolute RMS arm: it
+            // would read the level, not the noise (BUG-RX-ABSOLUTE-LEVEL).
             {
                 const auto ns = idle_noise_snr_estimator_.snapshot();
                 const float floor_rms = ns.valid ? ns.floor_noise_rms : 0.0f;
@@ -974,8 +973,8 @@ void StreamingDecoder::decodeCurrentFrame() {
                 // LLR pre-screen: skip the 1-CW decode (~85ms incl. retries)
                 // when the soft bits look like noise. Real ACKs cluster well
                 // above this threshold; false-sync attempts cluster near 1.
-                // NOT in a connected OFDM session (BUG-CONTROL-PRESCREEN-DROPS-DESCRIPTORS,
-                // 2026-11-12): its frames are found by frame-structure detection (one false
+                // NOT in a connected OFDM session (BUG-CONTROL-PRESCREEN-DROPS-DESCRIPTORS):
+                // its frames are found by frame-structure detection (one false
                 // alarm an hour) or an anchored search, and a real weak descriptor reads below
                 // the threshold - in measure_ack_fer desc_light, ITU Good, the prescreen kept
                 // only 37 % of the acquired descriptors at 5 dB and 49 % at 7 dB, where the
@@ -1051,30 +1050,29 @@ void StreamingDecoder::decodeCurrentFrame() {
                                   v2::frameTypeToString(hdr.type));
                     }
                     if (hdr.valid && hdr.total_cw == 1 && v2::isControlFrame(hdr.type)) {
-                        // BUG-CLASSIC-CFO-CERT (2026-08-04): the control-first path
+                        // BUG-CLASSIC-CFO-CERT: the control-first path
                         // returns before the common post-demod CFO feedback below.
-                        // That violated CFOTracker's feedback invariant and, more
-                        // importantly, left pilot_seeded=false after a preceding 0/N
+                        // Without this it would violate CFOTracker's feedback invariant
+                        // and leave pilot_seeded=false after a preceding 0/N
                         // group revoked the warm certificate.  A CRC/LDPC-valid
                         // connected OFDM control frame proves both this demodulation
                         // and its pilot-refined CFO.  Feed the residual back and
                         // certify it before BURST_HEADER hands off to the following
                         // DATA anchor (or a synchronous protocol callback can reset
                         // the decoder).
-                        // UNCLAMPED (2026-11-08): the per-update drift clamp guards the
+                        // UNCLAMPED: the per-update drift clamp guards the
                         // tracker against UNVERIFIED pilot residuals. This frame is CRC/LDPC
                         // valid, so the CFO it decoded with (pre-correction + LTS/pilot
                         // residual) is proven and is what gets certified. Clamping it first
-                        // certified an intermediate instead: an LTS-corrected 2.7 Hz dual-chirp
-                        // phantom was stored as 0.7 Hz (2.7 - 2.0 clamp) and certified, so the
-                        // group's DATA frames started 0.7-0.9 Hz off with a "certified" prior
-                        // that the LTS stage then (correctly) refused to correct.
-                        // BUG-CONTROL-CFO-CERT-PRECISION (2026-11-25): the CRC proves the
+                        // would certify an intermediate instead (e.g. an LTS-corrected 2.7 Hz
+                        // dual-chirp phantom stored as 0.7 Hz after a 2.0 Hz clamp), leaving the
+                        // group's DATA frames off with a "certified" prior that the LTS stage
+                        // then (correctly) refuses to correct.
+                        // BUG-CONTROL-CFO-CERT-PRECISION: the CRC proves the
                         // demodulation, not the CFO to a certificate's precision. With the
                         // per-symbol pilot CFO tracker off, the frame's CFO is its prior plus any
                         // LTS correction, and CPE correction lets one R1/4 codeword decode ~2 Hz
-                        // off (dial 0 Hz, ITU Good 15 dB: a 1.90 Hz prior certified, held for 83
-                        // frames). What the frame does measure is its common-phase slope
+                        // off. What the frame does measure is its common-phase slope
                         // (cpe_cfo.hpp): significant, it corrects the value; and the value is
                         // certified only when that measurement is fine enough for a certificate
                         // (K_LTS <= 0.1, cpe_cfo::certifies). A coarser frame keeps the value
@@ -1151,15 +1149,14 @@ void StreamingDecoder::decodeCurrentFrame() {
                                 // K and fails 0/8 on every adapted resend.
                                 if (bi.code_rate != code_rate_ ||
                                     bi.modulation != current_modulation_) {
-                                    // §14.36 crash fix: DEFER the configure() to
+                                    // DEFER the configure() to
                                     // the top of the NEXT processBuffer call via
                                     // pending_descriptor_*. Calling configure()
                                     // here (inside a downstream scoped lock that
                                     // doesn't cover the rest of the loop) swapped
                                     // modulator_/demodulator_/chirp_sync_ while
                                     // other paths still held references —
-                                    // SIGSEGV in HilbertTransform::process
-                                    // (ultra_gui-2026-05-28-000112.ips).
+                                    // SIGSEGV in HilbertTransform::process.
                                     LOG_MODEM(INFO,
                                         "[%s] Burst descriptor rate change pending: %s -> %s",
                                         log_prefix_.c_str(),
@@ -1190,10 +1187,10 @@ void StreamingDecoder::decodeCurrentFrame() {
                                 }
                                 sync_controller_.last_burst_descriptor_ = bi;
                                 sync_controller_.have_burst_descriptor_ = true;
-                                // Backstop-NACK window (2026-07-04): HEADNULL
+                                // Backstop-NACK window: HEADNULL
                                 // drops count PER descriptor-declared group.
                                 headnull_resync_drop_count_ = 0;
-                                // #69 anchor-skip: stash the sender's announcement of the NEXT
+                                // Anchor-skip: stash the sender's announcement of the NEXT
                                 // group's anchor type so noteGroupDelivered arms the right search
                                 // (full-search chirp groups, light-search announced-skip groups).
                                 sync_controller_.setNextGroupLightAnchor(bi.next_light_anchor);
@@ -1243,21 +1240,13 @@ void StreamingDecoder::decodeCurrentFrame() {
                             // detector re-locks the descriptor anchor and re-decodes it
                             // forever. Reset frame-arrival tracking and expect the
                             // group's anchor fresh, identical to the no-descriptor sync
-                            // path (mirrors the FILE_CANCEL control handling).
+                            // path (mirrors the FILE_CANCEL control handling) — unless
+                            // the warm handoff below keeps the descriptor's warm timing.
                             //
-                            // 2026-05-28: reliability first — keep sync_controller_.expect_full_ofdm_anchor_
-                            // armed so bravo waits for the full chirp+LTS that alpha now
-                            // emits at the start of each burst group (see streaming_encoder
-                            // group-start preamble change). The light-LTS-only path was
-                            // dropping Group 1+ because warm-sync goes DEGRADED across the
-                            // BURST_HEADER→data gap and the data sync corr stays <0.52.
-                            // Airtime overhead from the per-group full chirp is acceptable
-                            // until the warm-sync hand-off across the gap is hardened.
-                            //
-                            // F147: a consumed BURST_HEADER is SUBSTANTIVE peer-TX
+                            // A consumed BURST_HEADER is SUBSTANTIVE peer-TX
                             // evidence (a decoded descriptor cannot come from noise).
                             stampRxSubstantive();
-                            // F165: the standard group/ack path owns this burst now.
+                            // The standard group/ack path owns this burst now.
                             anchored_burst_backstop_armed_ = false;
                             anchored_burst_payload_seen_ = false;
                             // §16.8 step 1: BURST_HEADER-consume snapshot (instrumentation).
@@ -1267,7 +1256,7 @@ void StreamingDecoder::decodeCurrentFrame() {
                             // Pair with the end-of-group snapshot in
                             // streaming_burst_interleave.cpp to compute the gap delta
                             // (Δphase, Δconf, Δcfo, elapsed samples). Multi-group
-                            // file transfer trace = the §16.8 instrumentation deliverable.
+                            // file transfer trace.
                             LOG_MODEM(INFO,
                                 "[%s] s16-snapshot pre-reset (BURST_HEADER consumed) "
                                 "group_seq=%u phase=%s misses=%d conf=%.2f "
@@ -1284,40 +1273,28 @@ void StreamingDecoder::decodeCurrentFrame() {
                                 sync_controller_.expect_full_ofdm_anchor_ ? 1 : 0,
                                 static_cast<unsigned long long>(frame_sync_abs),
                                 frame_len);
-                            // §16.8 step 2 (warm-handoff, now always on): if the
-                            // BURST_HEADER's noteFrameArrivalSuccess promoted warm-sync
-                            // to WARM (which §16.11 confirmed happens every group on
-                            // Good@20), SKIP the reset. The warm timing seeded by the
-                            // BURST_HEADER (which arrived inside its own full chirp+LTS
-                            // anchor) carries into the data group that immediately
-                            // follows. Matching alpha-side change in streaming_encoder.cpp
+                            // Warm handoff: if the BURST_HEADER's noteFrameArrivalSuccess
+                            // promoted warm-sync to WARM (with positive confidence), SKIP
+                            // the reset. The warm timing seeded by the BURST_HEADER (which
+                            // arrived inside its own anchor) carries into the data group
+                            // that immediately follows; the sender (streaming_encoder.cpp)
                             // uses light LTS for group-start data instead of a redundant
-                            // second full chirp+LTS. Falls back to the legacy reset path
-                            // when warm-sync wasn't actually WARM (sync miss path), or when
+                            // second full chirp+LTS. Falls back to the reset path when
+                            // warm-sync isn't actually WARM (sync miss path), or when
                             // sync_controller_.expect_full_ofdm_anchor_ was already true going in
                             // (handshake / cold acquisition still pending).
-                            // Warm-handoff BURST_HEADER-consume keeper — now unconditional
-                            // (promoted past ULTRA_S16_WARM_HANDOFF). Still gated on actually
-                            // being WARM with positive confidence (else fall to the reset path).
                             //
-                            // DESC-SWITCH §5.1 step 4a (knob-gated, byte-identical OFF): a
-                            // MODE-HOP descriptor DEMOTES warm-handoff for the group that
+                            // A MODE-HOP descriptor DEMOTES warm-handoff for the group that
                             // follows — the mod/rate change moves the pilot/carrier geometry,
-                            // so the warm |H| estimate is stale-by-construction (the 06-09
-                            // unilateral-flip 0/8-forever arm). The reset path below arms
-                            // expect_full_ofdm_anchor_, matching the full chirp+LTS the
-                            // sender's commit one-shot guarantees on a mode-hop group.
-                            // F164 CONTRACT SYMMETRY (reverts the F142 fixed-grid
-                            // relaxation): the SENDER now arms a full chirp+LTS anchor
-                            // on EVERY mode commit (F163: missed light switch
-                            // descriptors cost 25 s each), so a mode-hop descriptor
-                            // means a FULL anchor is coming — the receiver MUST demote
-                            // warm-handoff and expect it. F164 proved the asymmetry
-                            // fatal the other way: receiver kept warm-light expectation,
-                            // the unexpected 1.2 s chirp shifted the group start, and
-                            // warm-predicted frame positions decoded garbage — 13
-                            // craters, 20-minute timeout. Same-mode headers (no hop)
-                            // still ride the warm path.
+                            // so the warm |H| estimate is stale by construction. CONTRACT
+                            // SYMMETRY: the SENDER arms a full chirp+LTS anchor on EVERY
+                            // mode commit, so a mode-hop descriptor means a FULL anchor is
+                            // coming — the receiver MUST demote warm-handoff and expect it
+                            // (the reset path below arms expect_full_ofdm_anchor_). Keeping
+                            // a warm-light expectation instead lets the unexpected chirp
+                            // shift the group start and warm-predicted frame positions
+                            // decode garbage. Same-mode headers (no hop) still ride the
+                            // warm path.
                             const bool warm_handoff_eligible =
                                 decode_policy::keepDescriptorWarmHandoff(
                                     sync_controller_.derivePhase() ==
@@ -1514,14 +1491,13 @@ void StreamingDecoder::decodeCurrentFrame() {
         // a multi-CW data decode (whose control-profile probe + double-demod
         // poisoned the *burst's shared* coherent channel estimate — §14.24/§14.25).
         //
-        // 2026-06-03 (BUG-TNC-B2F-001): gate on have_burst_descriptor_, NOT merely
-        // burst_transport_rx_. burst_transport_rx_ became the unconditional default
-        // (ULTRA_BURST_TRANSPORT gate removed 2026-06-02), which made EVERY connected
-        // station treat its non-burst interactive DATA (sendBinary → SR-ARQ z=27 short
+        // BUG-TNC-B2F-001: gate on have_burst_descriptor_, NOT merely
+        // burst_transport_rx_ (on by default). Otherwise EVERY connected
+        // station treats its non-burst interactive DATA (sendBinary → SR-ARQ z=27 short
         // LDPC, the chat/B2F path) as burst-regime noise: a non-burst multi-CW DATA
         // frame carries no descriptor → pending_total_cw_=0 → it enters the control
-        // peek, fails it (it is DATA, not control), and was re-searched away here →
-        // the receiver synced cleanly (corr=1.0) yet delivered NOTHING. The poisoning
+        // peek, fails it (it is DATA, not control), and is re-searched away here →
+        // the receiver syncs cleanly yet delivers NOTHING. The poisoning
         // hazard is specifically a burst's SHARED estimate; a standalone non-burst
         // frame has no group to poison, so it must fall through to the data decode.
         // Only re-search when we are genuinely mid-burst (a descriptor is active).
@@ -1535,11 +1511,11 @@ void StreamingDecoder::decodeCurrentFrame() {
             if (lateJoinBurstAccumulation(frame_sync_abs)) {
                 return;  // armed at this member; the slicer owns the rest of the group
             }
-            // BUG-BURST-HEADNULL-DROP observability (2026-07-01): when the group
+            // BUG-BURST-HEADNULL-DROP observability: when the group
             // HEAD (marker frame) is nulled, accumulation never arms and every
             // clean mid-group frame lands here and is re-searched away with no
-            // decode attempt and no ACK credit — previously with NO log at all
-            // (a 27 dB frame vanished silently; one such saga cost 83 s). The
+            // decode attempt and no ACK credit — without this log a strong frame
+            // vanishes silently. The
             // re-search itself stays (the §14.24 estimate-poisoning guard is
             // load-bearing); this counter makes the drop measurable. Recovery
             // (enter accumulation from any group-member sync with the head
@@ -1549,15 +1525,13 @@ void StreamingDecoder::decodeCurrentFrame() {
                       "[%s] [HEADNULL] sync-accepted frame consumed without decode "
                       "attempt (group not armed; drop #%u)",
                       log_prefix_.c_str(), headnull_resync_drop_count_);
-            // GROUP-ABANDONMENT BACKSTOP NACK (2026-07-04, 16QAM zero-decode
-            // forensics fix #5): when the drops exhaust the descriptor-declared
-            // group (every member frame consumed unarmed), the sender would
-            // otherwise hear NOTHING — no finalize, no ACK — and eat a full ~18 s
-            // burst-RTO. Synthesize an EMPTY finalize (mask 0) so the normal
+            // GROUP-ABANDONMENT BACKSTOP NACK: when the drops exhaust the
+            // descriptor-declared group (every member frame consumed unarmed), the
+            // sender would otherwise hear NOTHING — no finalize, no ACK — and eat a
+            // full burst-RTO. Synthesize an EMPTY finalize (mask 0) so the normal
             // group-ack path emits a fast NACK (~one group period instead of the
-            // RTO; this deliberately restores the fast-NACK latency the pre-fix
-            // premature finalize provided by accident, without its geometry
-            // corruption). group size >= 2 guaranteed by have_burst_descriptor_.
+            // RTO) without corrupting group geometry. group size >= 2 guaranteed
+            // by have_burst_descriptor_.
             {
                 const int declared = std::max(2, burst_group_size_);
                 if (static_cast<int>(headnull_resync_drop_count_) >= declared &&
@@ -1814,33 +1788,18 @@ void StreamingDecoder::decodeCurrentFrame() {
             if (!is_ofdm && allow_ping_detection) {
                 const auto reject_ping = evaluatePingDecision(false, false, false);
                 data_bearing_mcdpsk = !reject_ping.ping_by_silence;
-                // #70: when the data region only LOOKS data-bearing because low-SNR
+                // When the data region only LOOKS data-bearing because low-SNR
                 // noise floods a bare PING's silent gap, a solid chirp signature is the
                 // trustworthy discriminator (it carries the chirp's processing gain).
                 // Emit the PING on chirp-lock alone instead of waiting for a CONNECT.
-                // #70 HIGH-SNR-SAFE GATE (2026-07-01): the data/train RATIO cannot separate a
-                // flooded PING from a strong false-sync-on-data (BOTH read ratio ~1.0 —
-                // measured good@20 spurious 1.007-1.014 vs rig low-SNR 0.52-1.11). What DOES
-                // separate them is the ABSOLUTE data-region power: a noise-flooded PING is
-                // quiet (rig data_rms 0.04-0.09) while a false lock on a real high-SNR data
-                // frame is loud (good@20 data_rms 0.28-0.33). So require the data region to be
-                // quiet enough to be a PING — then an absolute 0.16 RMS (removed 2026-11-10), its documented
-                // purpose. This is what let default-ON regress the good@20 handshake (spurious
-                // emits -> PING/PONG churn). NOTE: an absolute level is fragile per #74's
-                // lesson (RX level varies on a real radio); a noise-floor-RELATIVE gate is the
-                // level-invariant refinement, but the observed margins here are 2-8x and
-                // bare_chirp_expected_ (STAGE2) backstops the residual low-SNR ambiguity.
-                // #70 STAGE-1.5 (F222, sim good@10): the NOISE-RELATIVE gate
-                // the 2026-07-01 note called for. A bare PING's gap IS the
-                // ambient noise (gap_rms/noise_rms ≈ 1) at EVERY level and SNR;
-                // a real CONNECT's 4-CW data rides ≥ ~3x above the floor even
-                // at 10 dB, and the good@20 spurious-lock class reads ~10x —
-                // both rejected by the same test. Level-invariant (#74 lesson:
-                // absolute thresholds break on real radios), high-SNR-safe by
-                // construction, and it replaces the STAGE2 bare_chirp_expected_
-                // gate that was never implemented (the knob was inert — sim
-                // good@10: responder heard corr 0.754 PINGs and never PONGed;
-                // initiator gave up after 5).
+                // HIGH-SNR-SAFE GATE: the data/train RATIO cannot separate a flooded
+                // PING from a strong false-sync-on-data (BOTH read ratio ~1.0), and an
+                // absolute data-region level breaks on real radios (RX level varies).
+                // The NOISE-RELATIVE gap test does: a bare PING's gap IS the ambient
+                // noise (gap_rms/noise_rms ≈ 1) at EVERY level and SNR; a real CONNECT's
+                // 4-CW data rides ≥ ~3x above the floor even at 10 dB, and a high-SNR
+                // spurious lock reads ~10x — both rejected by the same test.
+                // Level-invariant and high-SNR-safe by construction.
                 // BUG-PONG-JAMS-WEAK-CONNECT: only where the gap test can see a payload.
                 // Under a weak training a CONNECT's payload reads as noise too, and this
                 // emit fires while the frame is still on the air.
@@ -1870,24 +1829,23 @@ void StreamingDecoder::decodeCurrentFrame() {
                               reject_ping.training_inband_rms, reject_ping.idle_noise_rms);
                 }
             }
-            // F147 EXPECTED-ANCHOR IMMUNITY: this gate exists to kill false
+            // EXPECTED-ANCHOR IMMUNITY: this gate exists to kill false
             // chirp locks during IDLE search. A strong chirp match found by the
             // full-anchor search WE ARMED (sender resend expected at exactly
             // this boundary) is a different prior — mush LLRs there mean a
             // faded or cold-CFO group, and bouncing to re-search forfeits the
-            // whole group AND its ack (F147: corr=0.76 genuine anchors rejected
-            // twice; 2 bursts + 40 s + the ack channel lost). HOLD the lock and
+            // whole group AND its ack. HOLD the lock and
             // let the frames fail LDPC individually — the group/erasure/ARQ
             // machinery owns that failure mode and the group ack still emits.
             // 0.60 sits well above the chirp accept floor; noise does not
             // produce 0.6+ chirp correlations inside an armed window.
             constexpr float kExpectedAnchorHoldCorr = 0.60f;
-            // THE 0.60 FLOOR APPLIES HERE TOO (2026-07-28 review fix). The burst latch
+            // THE 0.60 FLOOR APPLIES HERE TOO. The burst latch
             // this arm rides on is a SIGN TEST on the marker metric — a coin flip on
             // noise — so exempting it from the correlation floor as well would let a
             // noise lock arm a burst group and queue a decoder reconfigure. The floor
-            // is what makes the exemption a PRIOR rather than a hole; the measured
-            // failure's own DATA-sync accept was corr=0.95, far above it.
+            // is what makes the exemption a PRIOR rather than a hole; genuine
+            // armed anchors read far above it.
             const bool hold_expected_anchor =
                 is_ofdm && connected_ &&
                 sync_correlation_ >= kExpectedAnchorHoldCorr &&
@@ -1958,10 +1916,10 @@ void StreamingDecoder::decodeCurrentFrame() {
         // time at the turnaround boundary.
         burst_predecoded_.emplace_back();
         burst_next_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + frame_len);
-        // F176/F221: data frames begin just past this header; the air-end is
+        // Geometric gate: data frames begin just past this header; the air-end is
         // published by refreshBurstAirEnd() once the group's ACTUAL per-frame
         // sample count is live (frame_len here is the HEADER's length — using
-        // it declared a 30 s R1/4 burst as 1.7 s and gutted the gate).
+        // it would declare a long low-rate burst as a fraction of its air).
         burst_data_start_abs_ =
             static_cast<uint64_t>(frame_sync_abs) + static_cast<uint64_t>(frame_len);
         burst_air_end_provisional_.store(false, std::memory_order_relaxed);
@@ -2024,8 +1982,7 @@ void StreamingDecoder::decodeCurrentFrame() {
         }
 
         state_ = DecoderState::BURST_ACCUMULATING;
-        // DELIBERATELY NO descriptor_mode_change_callback_ HERE (2026-07-28 review
-        // fix; an earlier revision of this patch fired it and it was fatal).
+        // DELIBERATELY NO descriptor_mode_change_callback_ HERE (firing it is fatal).
         // The REAL descriptor fires that callback and then goes straight to SEARCHING
         // — no group is armed under it. From here the chain is
         //   onDescriptorModeChange -> applyDataMode -> notifyDataModeChanged
@@ -2035,11 +1992,10 @@ void StreamingDecoder::decodeCurrentFrame() {
         // processBuffer rebuilds waveform_, forces state_ = SEARCHING and clears
         // pending_total_cw_. That tears down the group we just armed BEFORE
         // accumulateBurstFrames() ever runs, so neither its group timeout nor its
-        // FAST-NACK deliver fires and the group vanishes with NO tone-ack — strictly
-        // worse than the bug (a 0/N group at least NACKs). The ARQ-window follow-
-        // through stays with the real descriptor, which the sender re-announces on
-        // the next group; one group at the old window costs at most a below-window
-        // drop that ARQ resends, which is also exactly today's behaviour.
+        // FAST-NACK deliver fires and the group vanishes with NO tone-ack (a 0/N
+        // group at least NACKs). The ARQ-window follow-through stays with the real
+        // descriptor, which the sender re-announces on the next group; one group at
+        // the old window costs at most a below-window drop that ARQ resends.
         return;  // processBuffer() will call accumulateBurstFrames() on next iteration
     }
 
@@ -2081,12 +2037,12 @@ void StreamingDecoder::decodeCurrentFrame() {
         auto [peek_ok, peek_data] = frame_decoder_.codec_->decode(cw0);
 
         if (peek_ok && peek_data.size() >= 4 && peek_data[0] == 0x55 && peek_data[1] == 0x4C) {
-            // F227: a decoded CW0 with valid magic IS substantive peer-TX
-            // evidence (LDPC-decoded header — not an F147 false-lock reject).
-            // Without this stamp the MC-DPSK path was invisible to the
-            // ack-repeat evidence gate: the silent repeat keyed up over the
+            // A decoded CW0 with valid magic IS substantive peer-TX
+            // evidence (LDPC-decoded header — not a false-lock reject).
+            // Without this stamp the MC-DPSK path is invisible to the
+            // ack-repeat evidence gate: the silent repeat keys up over the
             // peer's already-arriving burst (CCA can't see a quiet-chain
-            // MC-DPSK burst), wiping frame 1 -> 30.9 s RTO every other cycle.
+            // MC-DPSK burst), wiping frame 1 -> a full RTO.
             stampRxSubstantive();
             auto hdr = v2::parseHeader(peek_data);
             if (hdr.valid && hdr.total_cw > 1) {
@@ -2132,11 +2088,11 @@ void StreamingDecoder::decodeCurrentFrame() {
                 // PATH2 can classify it — the responder half of the #70
                 // handshake floor.
                 //
-                // BUG-PONG-JAMS-WEAK-CONNECT (2026-11-13): the noise-relative arm decides
+                // BUG-PONG-JAMS-WEAK-CONNECT: the noise-relative arm decides
                 // here only where it can see a payload (gap_test_informative). The 1.5x
                 // gate calls every payload under +1 dB in-band noise; skipping the decode
-                // then put the PING verdict ~3.4 s into a 4.8 s CONNECT, and the PONG keyed
-                // over its last 1.6 s - the responder deafened itself to the frame it was
+                // would put the PING verdict ~3.4 s into a 4.8 s CONNECT, and the PONG would
+                // key over its last 1.6 s - the responder deafening itself to the frame it is
                 // judging, on every retry. Under a weak training the full frame is decoded
                 // first; PATH2 after that decode still calls a payload-free frame a PING,
                 // and its PONG leaves after the frame did (INV-HALF-DUPLEX-REPLY-001). Until
@@ -2248,10 +2204,9 @@ void StreamingDecoder::decodeCurrentFrame() {
         const size_t llr_count = std::min(soft_bits.size(), peek_ldpc_block);
         const float llr_abs_avg = signal_policy::meanAbsLLR(soft_bits.data(), llr_count);
         if (llr_abs_avg < signal_policy::kMinLLRForEscalation) {
-            // F165: EXPECTED-ANCHOR IMMUNITY covers this gate too — the F147
-            // fix held the lock at the LLR reject, then THIS peek gate dropped
-            // the held anchor anyway ("holding lock" at 143.9, peek-skip at
-            // 143.915, burst lost, no ack). With an armed expected anchor the
+            // EXPECTED-ANCHOR IMMUNITY covers this gate too — the lock held at
+            // the LLR reject must not be dropped here (burst lost, no ack).
+            // With an armed expected anchor the
             // decode must run ALL the way (LDPC is the arbiter; the group /
             // erasure / backstop-ack machinery owns the failure).
             const bool hold_expected =
@@ -2679,7 +2634,7 @@ void StreamingDecoder::decodeCurrentFrame() {
         !result.success && mode_ == protocol::WaveformMode::MC_DPSK &&
         result.has_partial_codewords;
     if (result.success || result.codewords_ok > 0) {
-        // F147: decoded codewords are SUBSTANTIVE peer-TX evidence (noise
+        // Decoded codewords are SUBSTANTIVE peer-TX evidence (noise
         // candidates never survive LDPC) — feeds the ack-repeat cancel gate.
         stampRxSubstantive();
         const bool physical_burst_end =
@@ -2846,8 +2801,8 @@ void StreamingDecoder::decodeCurrentFrame() {
         // positions inside our just-transmitted span). Forcing a full chirp+LTS
         // re-anchor on it re-arms a 120000-sample blind search that consumes the RX
         // path so we MISS the receiver's crater-demote tone-ACK (the fast path that
-        // resolves a 16QAM crater in ~3.5 s: F4/F6/F7/F10/F11), dropping us to a
-        // 2x-RTO collapse (~36 s: the F59/F21b outliers). Suppress the destructive
+        // resolves a 16QAM crater in ~3.5 s), dropping us to a
+        // 2x-RTO collapse (~36 s). Suppress the destructive
         // re-anchor during the ACK window; the tone monitor keeps running and hears
         // the ACK, so the existing fast demote fires. A genuine receiver decoding
         // real peer OFDM data does NOT arm the monitor -> isArmed()==false ->
@@ -3401,9 +3356,9 @@ size_t StreamingDecoder::mcDpskFullFirstFrameSamples() const {
                     longest = std::max(longest, mc->getCompactFrameSamplesAt(m, cw));
                 }
             }
-            // A frame at the configured rung itself: 16-FSK's is the longest (GUI 2026-11-22, AWGN
-            // -8 dB: a receiver commanded to 16-FSK peeked a 4-codeword DBPSK span, 324 symbols, at
-            // 486-symbol 16-FSK frames and lost every one).
+            // A frame at the configured rung itself: 16-FSK's is the longest (a receiver commanded
+            // to 16-FSK that peeked a 4-codeword DBPSK span, 324 symbols, at 486-symbol 16-FSK
+            // frames would lose every one).
             longest = std::max(longest, mc->getMinSamplesForCompactFrame(mcDpskCompactCodewords()));
             if (mc_mfsk_lookahead_pending_) {
                 longest = std::max(longest, mc->getCompactFrameSamplesAt(Modulation::MFSK16,
@@ -3632,7 +3587,7 @@ void StreamingDecoder::restoreMcDpskSessionProfile() {
 void StreamingDecoder::publishMcDpskCompactAirEnd(bool burst_continues, uint64_t frame_end_abs,
                                                   size_t frame_samples, int frames_left) {
     // Listen-before-ACK geometry for compact MC-DPSK bursts (the counterpart of an OFDM
-    // descriptor's declared air end, app.cpp F176 gates): frames have a fixed length and a burst
+    // descriptor's declared air end, app.cpp geometric gates): frames have a fixed length and a burst
     // holds at most the sender's window, so while a burst continues its latest possible end is
     // known (the receiver may already hold the next frame: the first frame's look-ahead covers a
     // whole frame at the slowest constellation). An ACK the protocol raises mid-burst (a
@@ -4591,7 +4546,7 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                             1, std::memory_order_relaxed);
                 }
             } else if (harq_active && !harq_key_intentionally_ineligible) {
-                // Codex review #17: HARQ misses every frame whose
+                // HARQ misses every frame whose
                 // first-attempt CW0 fails. Count these so we can
                 // measure whether a session-context fallback key
                 // would actually move the needle.

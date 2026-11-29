@@ -36,10 +36,9 @@ public:
         // kFloorWindowCount idle windows. The floor is what the channel reads
         // when NOTHING is there — real-channel "idle" audio is nonstationary
         // (static bursts, undetected signal tails, own-TX echo on hardware),
-        // so the last window's instantaneous RMS over-reads it by dBs (F223:
-        // last-window 0.067-0.077 vs true 0.048 → every CONNECT classified as
-        // noise). Consumers gating on "is this region noise-only" (#70
-        // gap_is_noise) MUST use this, not filtered_noise_rms.
+        // so the last window's instantaneous RMS over-reads it by dBs (enough
+        // to classify every CONNECT as noise). Consumers gating on "is this
+        // region noise-only" (gap_is_noise) MUST use this, not filtered_noise_rms.
         float floor_noise_rms = 0.0f;
         float normalized_noise_rms = 0.0f;
         double fir_energy = 0.0;

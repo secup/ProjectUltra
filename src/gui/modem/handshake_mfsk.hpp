@@ -1,5 +1,5 @@
 #pragma once
-// M-FSK handshake frames (2026-11-22): the CONNECT / CONNECT_ACK / CONNECT_NAK frame sent as
+// M-FSK handshake frames: the CONNECT / CONNECT_ACK / CONNECT_NAK frame sent as
 // kHandshakeMfskTones-FSK, one kHandshakeMfskRate codeword (protocol/frame_v2.hpp). Shared by the
 // encoder (what to send) and the decoder (what to try on a failed DBPSK CONNECT).
 #include "protocol/frame_v2.hpp"

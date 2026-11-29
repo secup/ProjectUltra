@@ -175,9 +175,8 @@ private:
     // C-Media USB-1.1 dongle test rig (avail_max running at 96% of buffer
     // capacity → drops on any jitter).
     //
-    // "LATENCY COST IS NEGLIGIBLE" — MEASURED FALSE 2026-07-30. That claim compared
-    // the buffer against one frame's duration, which is the wrong comparison. On a
-    // HALF-DUPLEX link this buffer is crossed FOUR times per turnaround (sender TX
+    // The latency cost is NOT negligible: compared against one frame's duration it
+    // looks small, but on a HALF-DUPLEX link this buffer is crossed FOUR times per turnaround (sender TX
     // out → receiver RX in → receiver ACK out → sender RX in), and turnaround is
     // 16-19% of wall clock. Rig decomposition on the sender's own clock put the gap
     // from burst-end to ACK-heard at 1.79-1.91 s, of which only ~760 ms is named
@@ -189,9 +188,9 @@ private:
     // ACK butts against the OFDM, sometimes ~2 s follows it: the delay depends on
     // where each event lands within the callback period.
     //
-    // ULTRA_AUDIO_BUFFER overrides it (samples, clamped 64..16384). Default UNCHANGED
-    // at 8192 — the Pi 5 XRUN finding above is real hardware evidence and this stays
-    // opt-in until a rig A/B says otherwise. macOS/CoreAudio is the safe end to test.
+    // ULTRA_AUDIO_BUFFER overrides it (samples, clamped 64..16384). Default 8192 —
+    // the Pi 5 XRUN finding above is real hardware evidence; a smaller buffer is
+    // opt-in. macOS/CoreAudio is the safe end to test.
     int buffer_size_ = [] {
         if (const char* e = std::getenv("ULTRA_AUDIO_BUFFER"); e && *e) {
             const int n = std::atoi(e);

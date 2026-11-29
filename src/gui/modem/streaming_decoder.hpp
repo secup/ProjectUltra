@@ -347,10 +347,10 @@ public:
 
     // Burst group size (frames per physical group) when no descriptor declares it.
     void setBurstGroupSize(int size);
-    // PHANTOM-FRAME fix (2026-07-04): BURST_HEADER consume path — the wire
-    // descriptor group size always wins immediately; the config setter above is
-    // the descriptor-missed FALLBACK, ignored while a descriptor-declared group
-    // is mid-collection (see .cpp comment for the DESC-SWITCH phantom incident).
+    // BURST_HEADER consume path — the wire descriptor group size always wins
+    // immediately; the config setter above is the descriptor-missed FALLBACK,
+    // ignored while a descriptor-declared group is mid-collection (a policy
+    // overwrite mid-group creates phantom frames / scrambles deinterleaving).
     void setBurstGroupSizeFromDescriptor(int size);
     int getBurstGroupSize() const { return burst_group_size_; }
 
@@ -536,14 +536,14 @@ public:
         return last_ofdm_broadband_snr_db_valid_.load();
     }
 
-    // F129: decoder-evidence RX activity (see last_rx_signal_ms_).
+    // Decoder-evidence RX activity (see last_rx_signal_ms_).
     bool rxSignalActiveWithin(int64_t within_ms) const {
         const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
                              std::chrono::steady_clock::now().time_since_epoch())
                              .count();
         return (now - last_rx_signal_ms_.load()) <= within_ms;
     }
-    // F143: raw stamp accessor — consumers comparing against an ARM time (repeat
+    // Raw stamp accessor — consumers comparing against an ARM time (repeat
     // cancel must count only evidence NEWER than the arm, not the decode of the
     // very group whose ack armed it).
     int64_t lastRxSignalMs() const { return last_rx_signal_ms_.load(); }
@@ -553,11 +553,11 @@ public:
                 std::chrono::steady_clock::now().time_since_epoch())
                 .count());
     }
-    // F147: SUBSTANTIVE evidence — proof a peer transmission is genuinely
+    // SUBSTANTIVE evidence — proof a peer transmission is genuinely
     // arriving (accepted sync, consumed descriptor, codewords decoding), as
     // opposed to the broad stamp above, which fires on every decode ATTEMPT
     // including false-lock rejects on idle noise. The ack-repeat cancel must
-    // use THIS one: in F147 the repeat (armed to save a one-way-faded ack) was
+    // use THIS one: otherwise the repeat (armed to save a one-way-faded ack) is
     // canceled by the decoder rejecting noise candidates in a silent gap —
     // "inbound transmission in progress" with nothing on the air. The broad
     // stamp stays for listen-before-ACK, where conservative deferral is right.
@@ -921,17 +921,16 @@ private:
     // replaces modulator_/demodulator_/chirp_sync_ unique_ptrs) runs at the TOP
     // of the NEXT processBuffer call — a clean boundary where no decode state
     // is mid-flight. Without this defer, the configure() ran inside processBuffer
-    // and the rest of the loop continued with internal state that the configure()
-    // had just replaced, crashing in HilbertTransport::process (SIGSEGV at
-    // /Users/mathieuvachon/.../ultra_gui-2026-05-28-000112.ips).
+    // and the rest of the loop would continue with internal state that the configure()
+    // had just replaced (SIGSEGV in HilbertTransform::process).
     bool pending_descriptor_rate_change_ = false;
     Modulation pending_descriptor_mod_ = Modulation::DQPSK;
     CodeRate pending_descriptor_rate_ = CodeRate::R1_4;
     void applyPendingDescriptorDataMode();  // called at top of processBuffer
     // setMCDPSKConfig/setMCDPSKCarriers rebuild the MC-DPSK waveform; like every waveform swap they
     // are deferred to the top of processBuffer (decode thread, buffer mutex held): a swap from the
-    // protocol/GUI thread freed the waveform under a running chirp search (SIGSEGV in
-    // ChirpSync::detectChirpTemplateFFT, 2026-11-11, once MC-DPSK changed constellation mid-session).
+    // protocol/GUI thread would free the waveform under a running chirp search (SIGSEGV in
+    // ChirpSync::detectChirpTemplateFFT when MC-DPSK changes constellation mid-session).
     void applyPendingMCDPSKConfig();
     MultiCarrierDPSKConfig pending_mc_dpsk_config_;
     bool pending_mc_dpsk_config_set_ = false;
@@ -950,12 +949,11 @@ private:
     void applyPendingActiveBurstDescriptorGeometryReset();
     std::atomic<bool> pending_active_burst_geometry_reset_{false};
 
-    // §14.36 crash fix v3 (2026-05-28): setConnectedOFDMMode also replaces
-    // waveform_ (constructs a new OFDMChirpWaveform). Same race as v2 — if
-    // it runs while RX is mid-searchForSync (which releases buffer_mutex_
-    // for the work), the destructor of the old waveform_ invalidates state
-    // the RX thread is still using -> SIGSEGV in HilbertTransform::process
-    // (ultra_gui-2026-05-28-033631.ips). Defer to safe boundary like v2.
+    // setConnectedOFDMMode also replaces waveform_ (constructs a new
+    // OFDMChirpWaveform). Same race as above — if it runs while RX is
+    // mid-searchForSync (which releases buffer_mutex_ for the work), the
+    // destructor of the old waveform_ invalidates state the RX thread is still
+    // using -> SIGSEGV in HilbertTransform::process. Deferred to the same safe boundary.
     bool pending_connected_ofdm_change_ = false;
     protocol::WaveformMode pending_connected_ofdm_mode_ = protocol::WaveformMode::OFDM_CHIRP;
     ModemConfig pending_connected_ofdm_config_;
@@ -1007,8 +1005,8 @@ private:
     // noise-referenced detector (about one false lock per hour of noise) at a spacing inside the
     // acquisition range, and nothing else in a session carries a chirp (no PING, tone ACKs have
     // none). Below ~-7 dB the data-energy test cannot tell: its noise reference is the 80 ms
-    // inter-chirp gap, whose spread needs a ~20 % power excess (GUI AWGN -8 dB, 2026-11-22: every
-    // failed DBPSK probe read as "no frame", so the receiver kept commanding it).
+    // inter-chirp gap, whose spread needs a ~20 % power excess (at AWGN -8 dB every failed DBPSK
+    // probe would read as "no frame", so the receiver would keep commanding it).
     bool mcDpskBurstProvenByChirp() const {
         return connected_ && mode_ == protocol::WaveformMode::MC_DPSK &&
                streaming_frame_policy::chirpSignatureReal(sync_correlation_, sync_chirp_cfo_hz_);
@@ -1276,8 +1274,8 @@ private:
     bool sync_from_full_anchor_fallback_ = false;
     // The current sync came from the structure detector (ULTRA_BURST_ACQ=structure).
     bool sync_from_structure_anchor_ = false;
-    // warm_sync_phase_ + last_frame_* relocated into sync_controller_ (§7.4 shell-move A1,
-    // 2026-05-31); accessed as sync_controller_.<field> until A2 moves the transition logic in.
+    // warm_sync_phase_ + last_frame_* live in sync_controller_ (accessed as
+    // sync_controller_.<field>).
 
     // The single owner of OFDM sync + burst-z state (refactor §7). Sync state is
     // being migrated into it member-by-member (shell-move §7.5#1); already holds the
@@ -1309,7 +1307,7 @@ private:
     WaveformFactory waveform_factory_;
     std::unique_ptr<IWaveform> waveform_;
 
-    // BUG-DISCONNECT-WAVEFORM-SWAP-SIGSEGV (2026-07-29). setMode() runs on the
+    // BUG-DISCONNECT-WAVEFORM-SWAP-SIGSEGV. setMode() runs on the
     // protocol/GUI thread and replaces waveform_ while the RX decode thread may be
     // executing INSIDE that object — detectFullAnchorFallback (sync_controller.cpp:793)
     // calls waveform->detectDataSync() through a raw IWaveform* and does NOT hold
@@ -1369,8 +1367,8 @@ private:
     // Burst descriptor / z-state (§14.17) now lives in sync_controller_ (refactor
     // §7.6): have_burst_descriptor_ / last_burst_descriptor_.
     // §14.27: group_seq of the in-flight burst (from the descriptor frame header seq).
-    // Burst-transport RX group-as-unit delivery is UNCONDITIONAL — burst is THE
-    // OFDM-wideband file path (2026-06-02; ULTRA_BURST_TRANSPORT gate removed). The
+    // Burst-transport RX group-as-unit delivery defaults ON — burst is THE
+    // OFDM-wideband file path. The
     // default is true so every StreamingDecoder owner (GUI ModemEngine, raw ultra_tnc/
     // measure_ack_fer) gets it without a separate enable call. The field + setter are
     // slated to fold away with the legacy windowed-file routing (R1 deletion).
@@ -1379,7 +1377,7 @@ private:
     // unified-seq path ignores the descriptor's group_seq (connection.cpp does
     // `(void)group_seq`), so last_burst_group_seq_ stays 0 for the whole transfer and
     // every group logs as "group_seq=0" — which reads as a WEDGED transfer during a
-    // live debug (it cost real time on 2026-07-25). This ordinal makes consecutive
+    // live debug. This ordinal makes consecutive
     // groups distinguishable without changing any behaviour.
     uint32_t burst_group_ordinal_ = 0;
     bool burst_transport_rx_ = true;
@@ -1414,24 +1412,23 @@ private:
     mutable std::atomic<bool> last_ofdm_broadband_snr_db_valid_{false};
     mutable std::atomic<bool> last_evm_snr_db_valid_{false};
     mutable std::atomic<float> last_evm_snr_db_{0.0f};
-    // RX-SIGNAL ACTIVITY (F129): steady-clock ms of the last decoder EVIDENCE of an
-    // incoming transmission (sync detection / per-frame metrics). The F129 census
-    // proved the energy CCA lies in both directions on the rig (threshold learns
-    // burst body as floor -> idle DURING bursts; learns AGC dips as floor -> busy
-    // on ambient) while the DECODER had already synced before every self-TX
-    // collision. Level-independent processing-gain evidence; consumers ask
+    // RX-SIGNAL ACTIVITY: steady-clock ms of the last decoder EVIDENCE of an
+    // incoming transmission (sync detection / per-frame metrics). The energy CCA
+    // errs in both directions on real hardware (threshold learns burst body as
+    // floor -> idle DURING bursts; learns AGC dips as floor -> busy on ambient)
+    // while the DECODER syncs before a self-TX collision would happen.
+    // Level-independent processing-gain evidence; consumers ask
     // rxSignalActiveWithin(~1600ms) — one frame interval plus slack.
     mutable std::atomic<int64_t> last_rx_signal_ms_{-1000000};
-    mutable std::atomic<int64_t> last_rx_substantive_ms_{-1000000};  // F147
+    mutable std::atomic<int64_t> last_rx_substantive_ms_{-1000000};  // substantive evidence
     mutable std::atomic<int64_t> last_anchored_backstop_ms_{-1000000};
-    // F147: the current lock came from the connected full-anchor search the
+    // The current lock came from the connected full-anchor search the
     // receiver ARMED (a sender resend was expected). The pre-LDPC false-lock
     // LLR gate must hold this lock instead of bouncing to re-search: rejecting
-    // a genuine armed anchor forfeits the whole group AND its ack (F147: two
-    // 8-frame bursts + 40 s lost after corr=0.76 anchors were rejected on
-    // faded first-frame LLRs).
+    // a genuine armed anchor on faded first-frame LLRs forfeits the whole
+    // group AND its ack.
     bool last_sync_expected_full_anchor_ = false;
-    // F165 ANCHORED-BURST ACK BACKSTOP: an ACCEPTED expected full anchor whose
+    // ANCHORED-BURST ACK BACKSTOP: an ACCEPTED expected full anchor whose
     // burst produces NO group (descriptor unreadable in a deep fade) leaves the
     // sender ack-starved — no group boundary, no endGroupReceiveAndAck, pure
     // RTO dead-air, no crater verdict, rung pins. Arm at the accept; disarm on
@@ -1516,7 +1513,7 @@ private:
     // The GUI's constellation view: captured on the decode thread (captureConstellationSnapshot),
     // which owns the waveform; the render thread reads only this, never the waveform, whose
     // demodulator the decode thread may rebuild mid-decode without the buffer lock (render-thread
-    // SIGSEGV in OFDMDemodulator::getConstellationSymbols, 2026-11-09 and 2026-11-11).
+    // SIGSEGV in OFDMDemodulator::getConstellationSymbols otherwise).
     mutable std::vector<std::complex<float>> constellation_cache_;
     mutable std::chrono::steady_clock::time_point constellation_cache_time_{};
     Modulation constellation_mod_cache_ = Modulation::QPSK;
@@ -1586,13 +1583,13 @@ private:
     // frame_len at the last hold of this episode. The deferral is bounded by
     // PROGRESS, not by a timer: hold only while the missing audio is still arriving.
     // Once a hold makes no progress the peer has stopped transmitting and the frame
-    // will never complete — proceed with the truncated decode (exact pre-fix
+    // will never complete — proceed with the truncated decode (plain
     // behaviour) so the group still ARMS and still emits its no-progress tone-ACK.
     // Silently dropping it instead would convert a ~9 s fast-NACK cycle into a full
     // ARQ RTO, which is the regression BUG-ANCHOR-WAIT-NO-ACK-STALL was fixed to
     // prevent.
     size_t truncation_hold_frame_len_ = 0;
-    // EARLY PING VERDICT (2026-11-10): sync_position_ + 1 of the disconnected MC-DPSK frame whose
+    // EARLY PING VERDICT: sync_position_ + 1 of the disconnected MC-DPSK frame whose
     // PING window was already judged "not a silent PING" (0 = none). Until then such a frame is
     // released at pingWindowSamples(), the only samples PATH1's silence test reads, instead of
     // after the full one-codeword control slot (1.6 s later at 1024 samples/symbol).
@@ -1634,7 +1631,7 @@ private:
     void accumulateBurstCarrierGamma();
     void finalizeGroupCarrierGammas();
     void finalizeGroupEvmSnr(bool geometry_proven, int expected_physical_frames);
-    // F176 GEOMETRIC ACK GATE: absolute sample at which the burst currently
+    // GEOMETRIC ACK GATE: absolute sample at which the burst currently
     // being received stops ARRIVING. An accepted expected full anchor first
     // publishes a conservative provisional ceiling; descriptor/marker-backed
     // group geometry replaces it with the exact end. The ack paths defer until
@@ -1653,13 +1650,12 @@ private:
     // Set by notePeerTurnCompletedElsewhere (any thread) when it dropped a live provisional gate;
     // the decode thread disarms the backstop that gate's anchor armed (its flags are thread-owned).
     std::atomic<bool> peer_turn_completed_elsewhere_{false};
-    // F221: absolute sample where the group's DATA frames begin (just past the
+    // Absolute sample where the group's DATA frames begin (just past the
     // consumed BURST_HEADER). The air-end derives from this + N x the group's
-    // ACTUAL per-frame sample count (burst_min_block_) — the first cut used the
-    // header frame's own length (10,080) and declared a 30 s R1/4 burst as
-    // 1.7 s of air: the gate opened immediately and every repeat/hole ack keyed
-    // into the sender's resend (operator-caught at MPG@10, where rung geometry
-    // diverges from the sp8 slot the gate was built on).
+    // ACTUAL per-frame sample count (burst_min_block_), never the header frame's
+    // own length: that would declare a long low-rate burst as a fraction of its
+    // air, open the gate immediately and key every repeat/hole ack into the
+    // sender's resend.
     uint64_t burst_data_start_abs_ = 0;
     void refreshBurstAirEnd();
     std::vector<BurstPhysicalDiag> burst_physical_diag_;
@@ -1694,11 +1690,10 @@ private:
     int rx_level_last_logged_verdict_ = -1;  // LEVEL ADVISORY log: once per change
     std::chrono::steady_clock::time_point burst_start_time_;  // timeout reference
     int burst_group_size_ = 8;
-    // PHANTOM-FRAME fix v2 (2026-07-04): TRUE from BURST_HEADER consume until the
-    // group finalizes/aborts (cleared at every burst_soft_buffer_ clear site).
-    // v1 keyed on buffer-non-empty — WRONG: the DESC-SWITCH adopt fires ~2 ms
-    // after header consume, BEFORE any frame is collected, so the policy clobber
-    // (5-&gt;6 phantom / 9-&gt;6 deinterleave scramble) walked past an empty buffer.
+    // TRUE from BURST_HEADER consume until the group finalizes/aborts (cleared at
+    // every burst_soft_buffer_ clear site). Not keyed on buffer-non-empty: the
+    // descriptor-switch adopt fires ~2 ms after header consume, BEFORE any frame is
+    // collected, so a buffer test would let the policy overwrite the group size.
     bool descriptor_group_size_locked_ = false;
     static constexpr int BURST_TIMEOUT_MS_BASE = 8000;  // 4 frames × ~0.7s + margin
 

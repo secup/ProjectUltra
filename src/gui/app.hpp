@@ -160,9 +160,9 @@ private:
     std::chrono::steady_clock::time_point tx_end_time_;  // When current TX finishes
     // The key-down end after queuing a transmission of `duration_ms`: one queued behind audio still
     // on the air plays after it, so the station stays keyed until the queue drains, never until
-    // this frame's length from now. (Until 2026-11-12 the sim path set now + length: a MODE_CHANGE
-    // queued behind a 6.4 s burst cleared tx_in_progress_ 5 s early and its retry deadline, held
-    // while keyed, ran out before the peer's ACK could be decoded.) +100 ms tail margin once.
+    // this frame's length from now (otherwise a MODE_CHANGE queued behind a long burst clears
+    // tx_in_progress_ early and its retry deadline, held while keyed, runs out before the peer's
+    // ACK can be decoded). +100 ms tail margin once.
     std::chrono::steady_clock::time_point keyedUntilAfterQueuing(size_t duration_ms) const {
         constexpr auto kTailMargin = std::chrono::milliseconds(100);
         const auto now = std::chrono::steady_clock::now();
@@ -324,10 +324,9 @@ private:
     // Guards the deferred tone-ACK state below. Written on the protocol callback,
     // consumed on the GUI tick; never held across protocol_ calls.
     std::mutex ack_repeat_mutex_;
-    // LISTEN-BEFORE-ACK (2026-07-05, F124 finding: 4 tone-ACKs keyed while the
-    // sender's audio was actively arriving — a half-duplex violation that blanks
-    // our own RX of the incoming group head and manufactures craters; the primary
-    // ACK path had no channel sense at all, only the repeat did). If CCA reads
+    // LISTEN-BEFORE-ACK: a tone-ACK keyed while the sender's audio is arriving
+    // is a half-duplex violation that blanks our own RX of the incoming group
+    // head and manufactures craters. If CCA reads
     // busy at ACK time, defer submission to the GUI tick. Decoder/geometry evidence
     // makes an asynchronous ACK drop at its deadline; energy-only busy may send at
     // the deadline because the adaptive floor can falsely classify ambient noise.
@@ -345,7 +344,7 @@ private:
     void setDisconnectTeardownActive(bool active);
     void clearPendingAckAudioForTeardown();
 
-    // ── Software-ALC sender state (BUG-QAM16-RIG-LEVEL-BUDGET, 2026-07-02) ──
+    // ── Software-ALC sender state (BUG-QAM16-RIG-LEVEL-BUDGET) ──
     // Closed-loop TX-drive: the peer's per-burst level verdict rides back on the
     // tone-burst ACK (drive_advisory bits [30..31]); handleDriveAdvisory() walks
     // this per-connection peak target within [settings_.tx_drive baseline,

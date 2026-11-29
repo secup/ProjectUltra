@@ -153,8 +153,7 @@ void ModemEngine::setWaveformMode(protocol::WaveformMode mode) {
 }
 
 // OFDM_NARROW is its own geometry (FFT 2048, 21 carriers, 1250-1750 Hz chirp), not a label on
-// the wideband one. Until 2026-11-10 only ultra_tnc switched to it; the GUI (and so `ultra ptx`)
-// ran OFDM_NARROW on the wideband 1024/59 geometry, which a TNC station could not decode
+// the wideband one; GUI, TNC and CLI all apply it here so they interoperate
 // (BUG-GUI-NARROW-WIDEBAND-GEOMETRY). The data mode (modulation, rate, pilots) carries over.
 void ModemEngine::applyOfdmGeometryFor(protocol::WaveformMode mode) {
     const bool narrow = mode == protocol::WaveformMode::OFDM_NARROW;
@@ -257,9 +256,9 @@ void ModemEngine::setConnected(bool connected) {
         handshake_complete_ = false;
         use_connected_waveform_once_ = false;  // Clear any leftover flag
 
-        // OFDM is coherent-only (thread A 2026-05-31): OFDM control frames always
-        // ride coherent QPSK R1/4 (profileForDataMode), so there is no longer a
-        // DQPSK-vs-coherent control profile to negotiate at setConnected().
+        // OFDM is coherent-only: OFDM control frames always ride coherent QPSK
+        // R1/4 (profileForDataMode), so there is no control profile to negotiate
+        // at setConnected().
         // CONNECT/CONNECT_ACK ride MC-DPSK (control_waveform_, a separate decoder).
 
         // Configure OFDM config FIRST so it's correct when propagated to decoder
@@ -316,7 +315,7 @@ void ModemEngine::setConnected(bool connected) {
         // Switching to disconnected state - use robust mode for RX
         decoder_->setRate(CodeRate::R1_4);
 
-        // SESSION SNR LIFECYCLE (external review 2026-07-10, finding 5): the
+        // SESSION SNR LIFECYCLE: the
         // LoopbackStats cache is refreshed only by decode events, so without
         // this the previous QSO's SNR/fading stayed visible on the meters and
         // could be attached to the next session's first PONG. Clear the
