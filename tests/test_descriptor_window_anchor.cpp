@@ -1,5 +1,5 @@
 // INV-DESC-WINDOW-001: the burst descriptor carries the sender's ARQ window anchor (move epoch +
-// tx base), and the receiver anchors to it at every group start (2026-11-12).
+// tx base), and the receiver anchors to it at every group start.
 //
 // The failure it removes (GUI, ITU Good 20 -> 5 dB drop, every run): the receiver commanded a
 // rate step-down, the sender re-cut its window (new move epoch) and the first burst at the new

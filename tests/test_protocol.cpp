@@ -1612,11 +1612,9 @@ int main() {
     test_binary_delivery_callback_can_reenter_protocol_engine();
 
     std::cout << "\nFile Transfer Tests:\n";
-    // NOTE (TRANSPORT MERGE 2026-06-06): the in-process SimulatedChannel file/binary-send
-    // tests (small-file, queue-during-guard, tx-backlog, receiver-cancel-retains-turn) were
-    // removed — the unified path bursts through the modem (on_transmit_burst_ ->
-    // encodeBurstLight -> RX burst_group_callback_), which a frame-level SimulatedChannel
-    // cannot carry. File transfer is gated on the faithful GUI/OTASim path (gui_qso_scenario.sh).
+    // File data bursts through the modem (on_transmit_burst_ -> encodeBurstLight -> RX
+    // burst_group_callback_), which a frame-level SimulatedChannel cannot carry, so file
+    // transfer itself is gated on the faithful GUI/OTASim path (gui_qso_scenario.sh).
     test_file_transfer_receiver_cancel_propagates_and_frees_link();
     test_file_transfer_sender_cancel_propagates_and_frees_link();
 

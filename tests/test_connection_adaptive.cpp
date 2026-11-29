@@ -1,20 +1,6 @@
-// Connection mode-change / handshake / ARQ-config regression tests.
-//
-// NOTE (2026-05-30): the adaptive-RATE-LADDER cases (test_adaptive_*, the
-// upgrade/downgrade hysteresis + post-downgrade lockout + timeout-repair
-// framing) were removed here. They had drifted out of sync with the
-// controller (14/281 checks were RED at this exact state AND at the
-// pre-session commit c384b6a — i.e. pre-existing legacy drift, not a
-// regression) and the adaptive ladder is being reworked. Proper ladder
-// coverage will be re-authored against the reworked controller. The cases
-// kept below exercise stable connection plumbing, not the ladder.
-//
-// NOTE (2026-06-09): the old in-Connection adaptive-mode controller
-// (updateAdaptiveModeController + adaptive_target_ hysteresis/lockout state)
-// has now been DELETED outright — rate adaptation lives in the EMA-smoothed
-// RateController (tests/test_rate_controller.cpp) and lands via the
-// synchronized requestModeChange() MODE_CHANGE handshake exercised below. The
-// dead test accessors for that machinery were removed with it.
+// Connection mode-change / handshake / ARQ-config regression tests. These exercise
+// connection plumbing (the synchronized requestModeChange() MODE_CHANGE handshake,
+// ARQ config, rate commands), not the rate-selection ladder itself.
 #include "env_compat.hpp"
 #include "protocol/connection.hpp"
 #include "protocol/connection_policy.hpp"
@@ -1015,9 +1001,8 @@ namespace {
 void test_local_mode_change_ack_reconfigures_arq() {
     Connection c;
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R1_2, 15.0f, 0.30f);
-    // R1/2 selects the high-throughput window (16). Since the 2026-07-02 8->16 mask widen
-    // the tone-burst SACK cap (kToneBurstAckWindowCapFrames=16) exactly covers it, so the
-    // window runs uncapped at 16 (pre-widen it was capped 16->8).
+    // R1/2 selects the high-throughput window (16). The 16-bit tone-burst SACK mask
+    // (kToneBurstAckWindowCapFrames=16) exactly covers it, so the window runs uncapped at 16.
     CHECK(ConnectionAdaptiveTestAccess::arqWindow(c) == connection_policy::kHighThroughputOFDMWindowFrames,
           "R1/2 high-throughput window fits the 16-bit tone-burst SACK mask");
     CHECK(ConnectionAdaptiveTestAccess::arqWindow(c) <= connection_policy::kToneBurstAckWindowCapFrames,
@@ -2080,15 +2065,14 @@ void test_descriptor_switch_commits_locally_at_clean_boundary() {
           "commit must count in descriptor_mode_switches");
     CHECK(ConnectionAdaptiveTestAccess::arqTxMoveEpoch(c) == epoch_before,
           "clean-boundary commit: EMPTY window -> no ARQ abort -> no epoch bump");
-    // F163 REVERSAL (2026-07-06): warm state still carries within-grid, but the
-    // switch DESCRIPTOR itself must ride a full anchor — three light-descriptor
-    // switches were missed on fading (25 s adoption latency each, ~130 s of the
-    // 424 s transfer). Every commit now arms the full anchor.
-    // 2026-07-26 REASON PLUMBING: a descriptor mode/rate switch must be reported as
+    // Warm state still carries within-grid, but the switch DESCRIPTOR itself must
+    // ride a full anchor — a light-descriptor switch missed on fading costs ~25 s of
+    // adoption latency. Every commit arms the full anchor.
+    // REASON PLUMBING: a descriptor mode/rate switch must be reported as
     // kAnchorReasonModeSwitch, NOT as a resend. The encoder uses the distinction to
-    // decide whether the #69 anchor-skip clean streak (DELIVERY evidence) recools; a
-    // config switch needs the chirp but is not evidence the channel stopped syncing.
-    // Reporting it as a resend is what made rate changes the dominant streak-resetter.
+    // decide whether the anchor-skip clean streak (DELIVERY evidence) recools; a
+    // config switch needs the chirp but is not evidence the channel stopped syncing,
+    // and reporting it as a resend would make every rate change reset the streak.
     for (size_t i = 0; i < burst_reasons.size(); ++i) {
         if (burst_reasons[i] != Connection::kAnchorReasonNone) {
             CHECK(burst_reasons[i] == Connection::kAnchorReasonModeSwitch,
@@ -2365,7 +2349,7 @@ void test_latent_rate_consumes_exact_group_geometry_and_resets_per_qso() {
           "connected entry must clear outcome state while preserving this QSO's pre-cap seed");
 }
 
-// BUG-UNPROVEN-HOLD-REVERSES-STEPDOWN (2026-11-12): the receiver commanded a step-down, the
+// BUG-UNPROVEN-HOLD-REVERSES-STEPDOWN: the receiver commanded a step-down, the
 // sender obeyed, and the switch's descriptor was lost, so the receiver still believes the old rung.
 // A verdict with no proven geometry (the anchored-burst backstop's) carries no evidence and must
 // keep the command this end issued - holding the physical rung re-commanded the rung that had
@@ -3395,7 +3379,7 @@ void test_midwindow_binary_geometry_change_regrids_block() {
     ConnectionAdaptiveTestAccess::deliverBinaryPayload(rx, block);
     CHECK(got.size() == 2 && got.back() == block,
           "a bare block from an older sender must still be delivered");
-    // The framing since 2026-11-23: a binary object in plain DATA frames reaches the data consumer
+    // A binary object in plain DATA frames reaches the data consumer
     // only - never the text-message callback - and its resend is suppressed too.
     std::vector<std::string> texts;
     rx.setMessageReceivedCallback([&](const std::string& t) { texts.push_back(t); });
@@ -3655,8 +3639,7 @@ void test_receiver_suppresses_duplicate_message_object() {
 
 // A receiver-commanded rate move (RX-AUTHORITY) during a multi-frame message regrids the rest of the
 // message at the new rung (BUG-MESSAGE-ABANDONED-ON-FOLLOW-FLAP: its regrid allowance is kept); it
-// must never fail the accepted message. (Until 2026-11-25 this tested the sender's own quality walk,
-// deleted with R10, which held the geometry instead.)
+// must never fail the accepted message.
 void test_commanded_rate_move_keeps_the_message() {
     Connection c;
     std::vector<Bytes> transmitted;
@@ -6020,7 +6003,7 @@ void test_anchored_backstop_withholds_reconfirm_that_cannot_end_before_resend() 
           "a backstop with decoded payload that fits acknowledges it");
 }
 
-// BUG-SENDER-BACKSTOP-STEALS-ACK (2026-11-12): while this end holds the DATA turn the peer sends no
+// BUG-SENDER-BACKSTOP-STEALS-ACK: while this end holds the DATA turn the peer sends no
 // group, so an anchored no-group event is a false chirp lock. The station must not answer it: its
 // "re-confirm" would key as its own burst ends - on top of the peer's ACK of that burst.
 void test_anchored_backstop_ignored_while_holding_the_data_turn() {

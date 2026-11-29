@@ -4,8 +4,7 @@
  * Tests the OFDM demodulator's sync detection to ensure it finds the
  * TRUE preamble start, not just "somewhere above threshold".
  *
- * This test was created to verify the fix for the ~118-sample sync offset
- * issue discovered during real audio testing (2026-01-17).
+ * It pins the ~118-sample sync offset once seen on real audio.
  *
  * Key insight: The STS correlation is broad (periodic signal), so coarse
  * search may land anywhere on the plateau. Fine-grained refinement is

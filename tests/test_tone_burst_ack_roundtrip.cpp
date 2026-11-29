@@ -331,7 +331,7 @@ void test_detect_and_decode_at_plus5_db_with_silence() {
     EXPECT(decoded_ok >= 18);  // 90%+
 }
 
-// BUG-TONE-ACK-CLEAN-MISS (2026-11-08): a payload that CONTAINS the Costas sequence has an
+// BUG-TONE-ACK-CLEAN-MISS: a payload that CONTAINS the Costas sequence has an
 // alias that scores like the preamble. With the candidate gate at 3x the window average, a
 // window the ACK mostly fills (the monitor's 12 ms tail window: burst + one 100 ms cadence +
 // one symbol) admitted only the global maximum, so when the alias outscored a slightly faded
@@ -394,7 +394,7 @@ void test_costas_alias_in_payload_does_not_hide_the_preamble() {
 
 }  // namespace
 
-// Narrowband band plan (2026-11-10): a narrowband session's ACK lies inside its 500 Hz channel
+// Narrowband band plan: a narrowband session's ACK lies inside its 500 Hz channel
 // (1250-1750 Hz), decodes on a narrowband detector with a dial offset reported as the dial offset,
 // and is not mistaken for a wideband ACK (nor the reverse).
 void test_narrowband_band_plan() {

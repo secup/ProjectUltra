@@ -9,11 +9,11 @@
 //  2. false alarms: noise-only buffers essentially never trigger (chi ~ Gamma(2,1));
 //  3. tone immunity: strong CW tones (the tone-burst ACK band) never trigger;
 //  4. CFO tolerance: a +/-3 Hz unknown residual CFO is still detected;
-//  5. regression (2026-11-08 GUI stall at 6%): structure mode must NOT touch detectDataSync —
-//     the in-group warm light-LTS lock on a 4416-sample window still works with the knob on;
-//  6. regression (2026-11-08 post-switch RTO loop): a GROUP-START frame carries the burst
+//  5. regression (a transfer stall): structure mode must NOT touch detectDataSync —
+//     the in-group warm light-LTS lock on a 4416-sample window still works with it on;
+//  6. regression (a post-switch RTO loop): a GROUP-START frame carries the burst
 //     marker (LTS1 negated); it must be detected AND reported as marked, and an unmarked frame
-//     must not be (the first statistic cancelled itself on marked frames and locked frame 2);
+//     must not be (a statistic that cancels itself on marked frames locks frame 2);
 //  7. settling lead-in (chirp-less burst start): the settling symbols alone never trigger, and
 //     a descriptor that directly follows them is still found inside its CP plateau;
 //  8. the burst's own CFO: searched cold (0 Hz) or at the tracked value, the detector measures

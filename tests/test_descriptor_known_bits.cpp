@@ -1,5 +1,5 @@
 // INV-DESC-KNOWN-001: a BURST_HEADER descriptor's protocol-fixed bits, and the receiver's second
-// decode with them pinned (BUG-CONTROL-PRESCREEN-DROPS-DESCRIPTORS, 2026-11-12).
+// decode with them pinned (BUG-CONTROL-PRESCREEN-DROPS-DESCRIPTORS).
 //
 // 1. The known-bit table is exact: every entry equals the corresponding information bit of the
 //    LDPC codeword a real descriptor is sent as, whatever geometry it declares.

@@ -276,7 +276,7 @@ bool test_ofdm_chirp_data_preamble_awgn_warm_sync() {
     return true;
 }
 
-// BUG-LTS-EARLY-EXIT (2026-11-10): inside a burst the LTS pair follows the previous frame's
+// BUG-LTS-EARLY-EXIT: inside a burst the LTS pair follows the previous frame's
 // data, and the two-symbol Schmidl-Cox peak is flat-topped: at 20-30 dB it sits around 0.95 from
 // tens of samples before the frame start to tens after, so the first point clearing the 0.95
 // first-peak level can land on either side of the start. The detector must report the start.

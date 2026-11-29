@@ -28,7 +28,7 @@ void test_pilot_spacing_policy() {
           "DQPSK R3/4 should reduce pilot overhead");
     CHECK(recommendedPilotSpacing(Modulation::D8PSK, CodeRate::R1_2) == 8,
           "D8PSK R1/2 should use denser pilots than DQPSK");
-    // FIXED-GRID BAND (2026-07-06): R1/2 joined the sp8 grid (see
+    // FIXED-GRID BAND: R1/2 rides the sp8 grid (see
     // ofdm_link_adaptation.hpp); only R1/4 keeps the dense survival grid.
     CHECK(recommendedPilotSpacing(Modulation::QPSK, CodeRate::R1_2) == 8,
           "Coherent QPSK R1/2 rides the fixed sp8 grid");

@@ -33,11 +33,11 @@ void test_ofdm_rate_thresholds() {
     //   GOOD (0.15..0.76): R1/2 (>=10), R2/3 (>=15), R3/4 (>=20). R1/4 below 10. QAM16 disabled.
     //   MODERATE (0.76..1.10): R1/4 (>=14), R1/2 (>=18), R2/3 (>=20). R3/4 / QAM16 disabled.
     //   POOR (>=1.10): R1/4 always (defensive; Poor routes to MC-DPSK upstream).
-    // AWGN R2/3/R3/4 enabled 2026-06-06 (measure_ack_fer data4_full floors R2/3~8,
+    // AWGN R2/3/R3/4 thresholds come from measure_ack_fer data4_full floors (R2/3~8,
     // R3/4~12 dB + margin); AWGN is flat so it sits BELOW the Good thresholds.
 
     // AWGN high SNR: top enabled AWGN rung is QAM8 R2/3 (QAM8 R3/4 auto-disabled
-    // 2026-07-06 — AWGN-only anchor, fading-poisonous; selectOFDMCodeRate returns
+    // — AWGN-only anchor, fading-poisonous; selectOFDMCodeRate returns
     // the picked rung's RATE, so these read R2/3 with mod QAM8).
     CHECK(selectOFDMCodeRate(25.0f, 0.00f) == CodeRate::R2_3,
           "AWGN in-band SNR25 -> QAM8 R2/3 rung (rate=R2/3)");
@@ -74,8 +74,8 @@ void test_ofdm_rate_thresholds() {
     CHECK(selectOFDMCodeRate(20.0f, 0.30f) == CodeRate::R2_3,
           "good fading in-band SNR=20 -> 16QAM R2/3 rung (DEFAULT ladder = psk8-exp since 2026-07-05)");
 
-    // Moderate fading: R1/2 gate at SNR >= 18 dB; R2/3 enabled at >= 20 dB (measured 2026-06-09,
-    // genuine moderate R2/3 9/9 PASS @20-24 dB, qso_sweep) — softens the Good/Moderate cliff so a
+    // Moderate fading: R1/2 gate at SNR >= 18 dB; R2/3 enabled at >= 20 dB (measured: genuine
+    // moderate R2/3 9/9 PASS @20-24 dB, qso_sweep) — softens the Good/Moderate cliff so a
     // misclassification costs 1 rung (R3/4->R2/3) not 2 (R3/4->R1/2). R3/4 stays disabled on moderate.
     CHECK(selectOFDMCodeRate(17.9f, 0.90f) == CodeRate::R1_4,
           "moderate fading in-band SNR=17.9 should stay R1/4 (just under R1/2 gate)");
@@ -96,7 +96,7 @@ void test_ofdm_rate_thresholds() {
 }
 
 void test_narrow_data_mode() {
-    // OFDM_NARROW (2026-11-10): the measured, fading-safe narrowband ladder
+    // OFDM_NARROW: the measured, fading-safe narrowband ladder
     // (kNarrowCoherentLadder): one threshold per rung for every channel class, since a flat fade
     // looks like AWGN to the narrowband fading index and the rate is fixed for the session.
     Modulation mod;
@@ -128,18 +128,17 @@ void test_narrow_data_mode() {
 }
 
 void test_coherent_ladder_selection() {
-    // COHERENT-ONLY LADDER (kCoherentLadder, 2026-06-02). The OFDM band auto-selects
-    // ALWAYS coherent QPSK now; QAM16 and the QPSK R3/4 rung are DISABLED on auto
-    // (kRungDisabledDb) — they are reachable only via ULTRA_FORCE_* (not set here).
-    // recommendDataMode walks the ladder high->low and returns the first rung the
-    // (snr, fading_class) clears. mod is ALWAYS QPSK for OFDM_CHIRP.
+    // COHERENT LADDER. The OFDM band auto-selects coherent rungs only; a rung whose
+    // threshold is kRungDisabledDb for a class is reachable there only via ULTRA_FORCE_*
+    // (not set here). recommendDataMode walks the ladder high->low and returns the first
+    // rung the (snr, fading_class) clears.
     Modulation mod;
     CodeRate rate;
 
-    // --- AWGN class (fading < 0.15): R1/4 (>=8), R1/2 (>=10), R2/3 (>=12), R3/4 (>=15);
-    //     QAM16 still OFF (2026-06-06 AWGN R2/3/R3/4 enable). ---
-    // DEFAULT ladder = kCoherentLadderPsk8Exp (2026-07-05 campaign flip): the QAM8
-    // rungs are auto-selectable (AWGN R3/4 @18, R2/3 @16); 16QAM stays Good-only.
+    // --- AWGN class (fading < 0.15): QPSK R1/4 (>=8), R1/2 (>=10), R2/3 (>=12), R3/4 (>=15);
+    //     16QAM OFF on AWGN. ---
+    // DEFAULT ladder = kCoherentLadderPsk8Exp: the QAM8 R2/3 rung is auto-selectable
+    // on AWGN (@16; R3/4 auto-disabled); 16QAM stays Good-only.
     recommendDataMode(20.0f, WaveformMode::OFDM_CHIRP, mod, rate, 0.05f);
     CHECK(mod == Modulation::QAM8, "AWGN in-band SNR=20 selects 8PSK (QAM8 R2/3 rung)");
     CHECK(rate == CodeRate::R2_3, "AWGN in-band SNR=20 -> QAM8 R2/3 (R3/4 auto-disabled 2026-07-06: AWGN-only anchor poisoned fading runs)");
@@ -165,10 +164,10 @@ void test_coherent_ladder_selection() {
           "AWGN in-band SNR=10 promotes to coherent QPSK R1/2");
 
     // --- GOOD class (0.15 <= fading < 0.76): R1/2 (>=10), R2/3 (>=15), R3/4 (>=20) ---
-    // 2026-07-26 ANCHORS RE-MEASURED ON FADING (docs/FADING_ANCHOR_MEASUREMENT_2026_07_26.md).
-    // Good@20 used to select 16QAM R2/3 on a G20 anchor. That anchor measured **51.4% FER** on
-    // ITU Good and 16QAM R2/3 NEVER overtakes 8PSK R2/3 in 16-24 dB (delivered @20: 1890 vs
-    // 2450). Its Good anchor moved 20 -> 26, so Good@20 now correctly selects 8PSK R2/3.
+    // ANCHORS MEASURED ON FADING (docs/FADING_ANCHOR_MEASUREMENT_2026_07_26.md).
+    // 16QAM R2/3 measures **51.4% FER** on ITU Good at 20 dB and NEVER overtakes 8PSK R2/3 in
+    // 16-24 dB (delivered @20: 1890 vs 2450), so its Good anchor is 26 and Good@20 selects
+    // 8PSK R2/3.
     recommendDataMode(20.0f, WaveformMode::OFDM_CHIRP, mod, rate, 0.40f);
     CHECK(mod == Modulation::QAM8, "good fading in-band SNR=20 selects 8PSK (measured best rung on fading)");
     CHECK(rate == CodeRate::R2_3,
@@ -226,11 +225,11 @@ void test_bootstrap_caps() {
     // FADING channels then also pin to R1/2 (the adaptive loop climbs from there once
     // ACK quality arrives — the chirp SNR can be optimistic on a fading channel). FLAT
     // AWGN (fading < kFadingAwgnMax) has NO R1/2 pin: the measured SNR is stable and the
-    // per-rung floors are reliable, so it starts at the ladder rate (2026-06-06). The
+    // per-rung floors are reliable, so it starts at the ladder rate. The
     // 4-arg overload returns candidate only when ULTRA_FORCE_DATA_RATE is set (unset here).
 
     // AWGN: starts at the ladder rate (no R1/2 pin) — ladder gives R3/4 at >=15.
-    // AWGN >=16 ladder rung is now QAM8 R2/3 (QAM8 R3/4 auto-disabled 2026-07-06)
+    // AWGN >=16 ladder rung is QAM8 R2/3 (QAM8 R3/4 auto-disabled)
     // -> ladder RATE is R2/3 and the cap min()s down to it.
     CHECK(capInitialOFDMRate(19.6f, 0.04f, CodeRate::R3_4) == CodeRate::R2_3,
           "AWGN@19.6 initial caps to the ladder rung rate (QAM8 R2/3)");
@@ -336,8 +335,8 @@ void test_entry_r23_basis_holds_for_data_aided_readings() {
 }
 
 void test_waveform_recommendations() {
-    // AWGN OFDM entry floor = ofdmEntryFloorAwgnDb(): 6 dB under ULTRA_FAST (default since
-    // 2026-11-09), 8 dB with ULTRA_FAST=0 (R1/4 clean @ AWGN 8, measured 2026-06-02).
+    // AWGN OFDM entry floor = ofdmEntryFloorAwgnDb(): 2.5 dB under ULTRA_FAST (the default),
+    // 8 dB with ULTRA_FAST=0 (R1/4 clean @ AWGN 8).
     const float awgn_ofdm_floor = ofdmEntryFloorAwgnDb();
     auto low = recommendWaveformAndRate(awgn_ofdm_floor - 0.1f, 0.00f);
     CHECK(low.waveform == WaveformMode::MC_DPSK, "AWGN below the OFDM entry floor should use MC-DPSK");
@@ -351,8 +350,8 @@ void test_waveform_recommendations() {
     CHECK(awgn.waveform == WaveformMode::OFDM_CHIRP, "AWGN in-band SNR10 should use OFDM_CHIRP");
     CHECK(awgn.rate == CodeRate::R1_2, "AWGN in-band SNR10 promotes to R1/2 (monotonicity, was R1/4)");
 
-    // Good entry floor = ofdmEntryFloorGoodDb(): 5 dB under ULTRA_FAST (GUI-measured 2026-11-12),
-    // 8 dB with ULTRA_FAST=0 (2026-07-07 sweep). Entry lands on the R1/4 floor rung either way.
+    // Good entry floor = ofdmEntryFloorGoodDb(): 5 dB under ULTRA_FAST (GUI-measured),
+    // 8 dB with ULTRA_FAST=0. Entry lands on the R1/4 floor rung either way.
     const float good_ofdm_floor = ofdmEntryFloorGoodDb();
     auto good_below_floor = recommendWaveformAndRate(good_ofdm_floor - 0.1f, 0.30f);
     CHECK(good_below_floor.waveform == WaveformMode::MC_DPSK,
@@ -378,22 +377,18 @@ void test_data_mode_policy() {
     Modulation mod = Modulation::AUTO;
     CodeRate rate = CodeRate::AUTO;
 
-    // COHERENT-ONLY LADDER (2026-06-02): the OFDM band always auto-selects QPSK.
-    // QAM16 / R3/4 / differential rungs are no longer auto-selected. High SNR no
-    // longer climbs into QAM16; it tops out per-class at R1/2 (AWGN/Moderate) or
-    // R2/3 (Good).
-
-    // DEFAULT ladder = psk8-exp (2026-07-05): high-SNR AWGN tops out at QAM8 R3/4
-    // (16QAM stays Good-only); high-SNR Good tops out at 16QAM R2/3 (G20 anchor).
+    // COHERENT LADDER: differential rungs are never auto-selected on OFDM.
+    // DEFAULT ladder = psk8-exp: high-SNR AWGN tops out at QAM8 R2/3 (R3/4 auto-disabled,
+    // 16QAM Good-only); high-SNR Good climbs into the dense (turbo-only) rungs below.
     recommendDataMode(37.0f, WaveformMode::OFDM_CHIRP, mod, rate, 0.00f);
     CHECK(mod == Modulation::QAM8, "high-SNR AWGN selects QAM8 (top enabled AWGN rung)");
     CHECK(rate == CodeRate::R2_3, "high-SNR AWGN -> QAM8 R2/3 (R3/4 auto-disabled 2026-07-06)");
 
-    // Turbo-only rungs (2026-11-10): 32QAM R2/3 from Good 28, 16QAM R3/4 from 27. With LDPC
+    // Turbo-only rungs: 32QAM R2/3 from Good 28, 16QAM R3/4 from 27. With LDPC
     // data frames (ULTRA_DATA_FEC=ldpc, CTest WaveformPolicyLdpc) they are holes and 16QAM R2/3
     // stays the top Good pick.
     const bool turbo = v2::ofdmDataFrameFec() == v2::DataFrameFec::TURBO;
-    // 64QAM (2026-11-21, turbo only): R3/4 from Good 32, R2/3 from 30.
+    // 64QAM (turbo only): R3/4 from Good 32, R2/3 from 30.
     recommendDataMode(32.0f, WaveformMode::OFDM_CHIRP, mod, rate, 0.30f);
     CHECK(turbo ? (mod == Modulation::QAM64 && rate == CodeRate::R3_4)
                 : (mod == Modulation::QAM16 && rate == CodeRate::R2_3),
@@ -502,7 +497,7 @@ void test_waveform_factory() {
 }  // namespace
 
 
-// FER-FLOOR TABLE ORDERING INVARIANT (2026-07-30).
+// FER-FLOOR TABLE ORDERING INVARIANT.
 //
 // Within a fading class, a rung with HIGHER spectral efficiency must require MORE SNR.
 // The predictive climb (connection.cpp) scans highest-rung-first and takes the FIRST that
@@ -534,7 +529,7 @@ void test_fer_floor_monotonic() {
     }
 }
 
-// The stuck-frame escape's one-rung step (moreRobustOfdmCodeRate, replaced RateController 2026-11-25).
+// The stuck-frame escape's one-rung step (moreRobustOfdmCodeRate).
 static void test_more_robust_ofdm_code_rate() {
     CHECK(moreRobustOfdmCodeRate(CodeRate::R3_4) == CodeRate::R2_3, "R3/4 steps to R2/3");
     CHECK(moreRobustOfdmCodeRate(CodeRate::R2_3) == CodeRate::R1_2, "R2/3 steps to R1/2");

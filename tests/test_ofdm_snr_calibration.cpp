@@ -51,16 +51,10 @@
 // knob can mask a genuine calibration defect.
 //
 // GATE: |mean(reading) - truth| <= tolerance at every swept point, with the
-// tolerance env-overridable: ULTRA_OFDM_SNR_CAL_TOL_DB (default 1.5 dB —
-// tightened 2026-07-08 after the estimator recalibration; post-fix bias is
-// -0.4..-0.2 dB across 6-20 dB).
-// WHY 4.0 TODAY: the estimator carried a known +2.5..+3.2 dB optimistic bias
-// (level-blind reference-power crediting + un-debiased LS signal power —
-// root-caused and fixed in the parallel 2026-07-07 calibration change in
-// channel_equalizer_lts.cpp); 4.0 dB passes both before that fix (bias
-// measured +2.5..+3.4 in this harness against the pre-fix estimator, +2.9 at
-// 10 dB) and after it (measured -0.2..-0.4). Follow-up tightens to 1.5 dB
-// once the fix is committed. The printed per-point table (truth, mean, bias)
+// tolerance env-overridable: ULTRA_OFDM_SNR_CAL_TOL_DB (default 1.5 dB; the
+// estimator's bias is -0.4..-0.2 dB across 6-20 dB, with no level-blind
+// reference-power crediting and a debiased LS signal power in
+// channel_equalizer_lts.cpp). The printed per-point table (truth, mean, bias)
 // is the calibration record.
 
 #include "gui/modem/streaming_decoder.hpp"
@@ -176,7 +170,7 @@ MeasuredSNR measureEstimatedSNR(float snr_db, uint32_t seed, const Bytes& payloa
     auto audio = withSilence(samples);
 
     if (colored) {
-        // COLORED-NOISE section (external review 2026-07-10, finding 1): real
+        // COLORED-NOISE section: real
         // SSB receive chains band-limit the noise (~50-2950 Hz); the guard
         // bins above the occupied band then read the FILTER SKIRT, not the
         // in-band noise — a guard-preferred meter over-reads by the whole

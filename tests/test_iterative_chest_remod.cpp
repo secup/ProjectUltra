@@ -10,9 +10,8 @@
 //
 // If that is off by one bit, one interleaver permutation, one pad byte, one carrier
 // rotation or one CarrierLDPC decision, then H = Y/X is a CONFIDENT, GEOMETRY-VALID,
-// COMPLETELY WRONG channel — the exact failure that produced months of bogus genie
-// numbers (2026-07-28: a nearest-symbol alias gave zero residual, correct geometry
-// and content agreement 0.25 = chance). Parity gating cannot catch it, because the
+// COMPLETELY WRONG channel (e.g. a nearest-symbol alias gives zero residual, correct
+// geometry and content agreement 0.25 = chance). Parity gating cannot catch it, because the
 // bits are right and the MAPPING is wrong. So it is pinned here, at zero channel
 // cost, before the path is ever wired to the estimator.
 //

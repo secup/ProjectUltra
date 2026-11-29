@@ -85,7 +85,7 @@ int main() {
               "another session's seed rejects the frame");
     }
 
-    // 16-FSK-F (MFSK16_FAST, 2026-11-23): the same information block in half the air bits, rounded
+    // 16-FSK-F (MFSK16_FAST): the same information block in half the air bits, rounded
     // up to the turbo codec's 8-bit granularity; the payload capacity is the session's (the rung
     // never changes what a frame carries, so a frame cut at one rung resends at another).
     CHECK(mcdpsk_frame::airBitsFor(3, Modulation::MFSK16_FAST) == 976 &&

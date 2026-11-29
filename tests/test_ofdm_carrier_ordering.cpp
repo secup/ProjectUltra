@@ -2,11 +2,9 @@
 // contract, including the DC gap.
 //
 // WHY. To compare a channel ESTIMATE against simulator TRUTH you must know which
-// frequency each element of the estimate corresponds to. Until 2026-07-29 nothing
-// in the tree performed that conversion -- the mapping lived implicitly in the
-// mixer and IFFT conventions and was re-derived by hand each time. A comparison
-// made in the wrong domain does not look like a bug, it looks like a RESULT, which
-// is exactly how two invalid channel-estimation oracles survived for months.
+// frequency each element of the estimate corresponds to. The mapping otherwise lives
+// implicitly in the mixer and IFFT conventions; a comparison made in the wrong domain
+// does not look like a bug, it looks like a RESULT.
 //
 // This pins:
 //   * the k -> fft_bin -> Hz chain, including the DC skip;
@@ -64,7 +62,7 @@ Pattern build(const ModemConfig& cfg, size_t symbol_index) {
 int main() {
     std::printf("=== OFDM carrier ordering contract (Phase 0) ===\n");
 
-    // Production wideband. Verified 2026-07-29 that BOTH GUI construction sites
+    // Production wideband. BOTH GUI construction sites
     // (modem_engine.cpp:43 and app.cpp:456) use presets::balanced(), which inherits
     // the 1024/59 defaults -- NOT the 512/30 in the OFDMChirpWaveform default ctor.
     ModemConfig cfg = ultra::presets::balanced();

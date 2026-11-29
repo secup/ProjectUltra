@@ -90,7 +90,7 @@ void test_closed_form_matches_receiver_estimator() {
 }
 
 void test_known_points() {
-    // The bias the selector corrects, at a true 12 dB (the 2026-11-10 measurement's numbers).
+    // The bias the selector corrects, at a true 12 dB (measured numbers).
     CHECK(std::fabs(dd_evm::expectedReadingDb(Modulation::QPSK, 12.0) - 12.26) < 0.05,
           "QPSK reads ~12.3 dB at a true 12 dB");
     CHECK(std::fabs(dd_evm::expectedReadingDb(Modulation::QAM16, 12.0) - 13.04) < 0.05,

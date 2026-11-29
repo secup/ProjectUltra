@@ -35,10 +35,9 @@ void test_fading_labels_and_capabilities() {
           "channel classifier should preserve AWGN threshold");
     CHECK(classifyChannel(0.15f) == ChannelClassification::GOOD,
           "channel classifier should enter Good at 0.15 fading index");
-    // BUG-MPG20-OVER-DEMOTE-R14 (2026-07-14): the Good/Moderate boundary moved to the
-    // ML midpoint of the cluster centers (kFadingGoodMax = 0.76). The ledger's Good
-    // upper tail (to 0.74 on a true-Good MPG@20 channel) now classes Good instead of
-    // false-Moderate -> QPSK R1/4.
+    // BUG-MPG20-OVER-DEMOTE-R14: the Good/Moderate boundary sits at the ML midpoint of
+    // the cluster centers (kFadingGoodMax = 0.76), so the Good upper tail (to 0.74 on a
+    // true-Good MPG@20 channel) classes Good instead of false-Moderate -> QPSK R1/4.
     CHECK(classifyChannel(0.74f) == ChannelClassification::GOOD,
           "0.74 (ledger true-Good max) classes Good under the 0.76 boundary");
     CHECK(classifyChannel(0.78f) == ChannelClassification::MODERATE,
@@ -86,7 +85,7 @@ void test_ladder_rung_selection() {
     CHECK(std::string(ladderRungIdToString(LadderRungId::ROBUST_LOW)) == "Robust-Low",
           "Robust-Low rung string");
 
-    // Below the DQPSK floor: the middle rung (ROBUST_MID: 16-FSK-F since 2026-11-23, DBPSK before)
+    // Below the DQPSK floor: the middle rung (ROBUST_MID: 16-FSK-F)
     // down to its crossover with 16-FSK (ROBUST_LOW) - channel AWGN -11 / fading -12 dB, readings
     // 5.4 dB lower (-16.4 / -17.4).
     CHECK(selectLadderRung(6.9f, ChannelClassification::MODERATE).id ==
@@ -144,8 +143,8 @@ void test_ladder_rung_selection() {
         CHECK(dqpsk_above_dbpsk, name << " ladder: DQPSK is never picked below the DBPSK-mid floor");
     };
     checkLadderShape(ChannelClassification::AWGN, ofdmEntryFloorAwgnDb(), 5.0f, "AWGN");
-    // Good OFDM entry floor = ofdmEntryFloorGoodDb(): 5 dB under ULTRA_FAST (GUI-measured
-    // 2026-11-12), 8 dB with ULTRA_FAST=0. #71: Good robust_mid_floor=6 ->
+    // Good OFDM entry floor = ofdmEntryFloorGoodDb(): 5 dB under ULTRA_FAST (GUI-measured),
+    // 8 dB with ULTRA_FAST=0. Good robust_mid_floor=6 ->
     // dqpsk_floor=min(6+1.0, ofdm_floor-0.5) (7.0 at the 8 dB floor, 4.5 at 5 dB). The checks
     // follow whichever floor is active.
     checkLadderShape(ChannelClassification::GOOD, ofdmEntryFloorGoodDb(), 6.0f, "Good");
@@ -155,7 +154,7 @@ void test_ladder_rung_selection() {
     CHECK(selectLadderRung(17.0f, ChannelClassification::POOR).id ==
               LadderRungId::ROBUST,
           "Poor fading keeps Robust below the OFDM_CHIRP floor");
-    // Coherent-only OFDM (thread A, 2026-05-31): Poor fading NEVER selects OFDM — it
+    // Coherent-only OFDM: Poor fading NEVER selects OFDM — it
     // routes to MC-DPSK at every SNR (kOFDMEntryFloorPoorDb is unreachable). Poor is
     // fast-fading differential territory; OFDM is coherent-only on AWGN/Good/Moderate.
     CHECK(selectLadderRung(18.0f, ChannelClassification::POOR).id ==
@@ -284,14 +283,14 @@ void test_wide_ofdm_timing_and_timeout() {
     CHECK(d8psk.ack_symbols == 7, "D8PSK R1/2 wide OFDM ACK symbols");
 
     auto qam8 = wideOFDMFrameTiming(Modulation::QAM8, CodeRate::R1_2, 8);
-    // FIXED-GRID BAND (2026-07-06): R1/2 joined the sp8 grid -> 51 data carriers
-    // (was sp5/47). 8 CW x 648 bits / (3 b/sym x 51 carriers) = 34 data + 2 training = 36.
+    // FIXED-GRID BAND: R1/2 rides the sp8 grid -> 51 data carriers.
+    // 8 CW x 648 bits / (3 b/sym x 51 carriers) = 34 data + 2 training = 36.
     CHECK(qam8.data_symbols == 36, "coherent 8PSK R1/2 8-CW wide OFDM data symbols");
     CHECK(qam8.ack_symbols == 7, "coherent 8PSK R1/2 wide OFDM ACK symbols");
 }
 
 void test_narrow_ofdm_timing_and_timeout() {
-    // Coherent OFDM_NARROW (2026-11-10): each rung's own pilot spacing on the 21 narrowband
+    // Coherent OFDM_NARROW: each rung's own pilot spacing on the 21 narrowband
     // carriers, as the waveform lays it out (sessions measured 74-symbol QPSK R1/2 frames and
     // 83-symbol QPSK R1/4 frames; the control frame is 23 symbols at the QPSK R1/4 profile).
     auto r12 = narrowOFDMFrameTiming(Modulation::QPSK, CodeRate::R1_2);
@@ -321,8 +320,8 @@ void test_narrow_ofdm_timing_and_timeout() {
     CHECK(w1 == 11218, "window=1: 1200 + 1073 + 3453 + 2146 + 120 + 1726 + 1500");
     CHECK(w2 > w1, "window=2 timeout scales above window=1");
     CHECK(w3 == 18124, "window=3 covers anchor + descriptor + 3 frames");
-    // A QPSK R1/4 burst is longer, and its timeout must cover it (the 2026-11-10 session whose
-    // R1/4 ACK arrived 0.4 s after a window sized for R1/2 frames).
+    // A QPSK R1/4 burst is longer, and its timeout must cover it (a window sized for R1/2
+    // frames expires ~0.4 s before the R1/4 ACK arrives).
     const uint32_t w3_r14 = computeNarrowOFDMAckTimeoutMs(Modulation::QPSK, CodeRate::R1_4, 4, 3);
     CHECK(w3_r14 >= kNarrowOFDMFullAnchorExtraMs + r14.ack_ms + 3 * r14.data_ms +
                        kToneBurstReceiverSackHoldMs,
@@ -460,8 +459,7 @@ void test_ofdm_profile_selection() {
           "near-AWGN high-rate burst should not be padded");
     CHECK(!shouldPadHighRateFadingBurst(Modulation::DQPSK, CodeRate::R1_2, false, 7),
           "R1/2 fading burst should not use speculative high-rate padding");
-    // After 2026-05-04 D8PSK ladder re-enable, D8PSK R2/3 is now a
-    // speculative high-rate OFDM mode (same window/padding policy as
+    // D8PSK R2/3 is a speculative high-rate OFDM mode (same window/padding policy as
     // DQPSK R2/3). Padding fires for partial high-rate fading bursts.
     CHECK(shouldPadHighRateFadingBurst(Modulation::D8PSK, CodeRate::R2_3, false, 7),
           "D8PSK R2/3 fading partial burst should pad like DQPSK R2/3");
@@ -490,7 +488,7 @@ void test_negotiated_mode_selection() {
                                WaveformMode::AUTO, 20.0f, 0.0f) == WaveformMode::MC_DPSK,
           "remote explicit preference should win when common");
 
-    // OFDM_NARROW returned as coherent OFDM (2026-11-10, REMOVAL_BACKLOG R3): a station that
+    // OFDM_NARROW (coherent OFDM): a station that
     // heard a narrowband chirp keeps the session narrowband, and a CONNECT that asks for it
     // gets it.
     CHECK(selectNegotiatedMode(all, all, WaveformMode::AUTO, WaveformMode::OFDM_NARROW,
@@ -535,16 +533,16 @@ void test_auto_data_mode_boundaries() {
     CHECK(waveform == WaveformMode::OFDM_CHIRP,
           "GOOD fading SNR20 auto-negotiates OFDM_CHIRP");
     recommendDataMode(20.0f, waveform, mod, rate, 0.30f);
-    // 2026-07-26: anchors re-measured on ITU Good fading. 16QAM R2/3's G20 anchor measured
-    // 51.4% FER and never beats 8PSK R2/3 in 16-24 dB, so it moved to G26; 8PSK R2/3 moved to
-    // G17 (its measured crossover vs QPSK R3/4). Good@20 therefore selects 8PSK R2/3.
+    // Anchors measured on ITU Good fading: 16QAM R2/3 at 20 dB measures 51.4% FER and never
+    // beats 8PSK R2/3 in 16-24 dB, so its anchor is G26; 8PSK R2/3 sits at G17 (its measured
+    // crossover vs QPSK R3/4). Good@20 therefore selects 8PSK R2/3.
     CHECK(mod == Modulation::QAM8, "GOOD fading SNR20 auto -> 8PSK (measured best rung on fading)");
     CHECK(rate == CodeRate::R2_3, "GOOD fading SNR20 auto -> 8PSK R2/3 (G17 anchor, measured crossover)");
 
-    // fading 0.79 is MODERATE class (>= kFadingGoodMax 0.76). R2/3 is now ENABLED on moderate at >= 20 dB
-    // (measured 2026-06-09: genuine moderate R2/3 9/9 PASS @20-24 dB) — so a moderate-classified
-    // channel at SNR20 gets R2/3, not R1/2. This is the SOFTENED Good/Moderate cliff: a
-    // good-channel misclassified as moderate now costs 1 rung (R3/4->R2/3) instead of 2.
+    // fading 0.79 is MODERATE class (>= kFadingGoodMax 0.76). R2/3 is ENABLED on moderate at >= 20 dB
+    // (measured: genuine moderate R2/3 9/9 PASS @20-24 dB) — so a moderate-classified
+    // channel at SNR20 gets R2/3, not R1/2. This SOFTENS the Good/Moderate cliff: a
+    // good channel misclassified as moderate costs 1 rung (R3/4->R2/3) instead of 2.
     recommendDataMode(20.0f, waveform, mod, rate, 0.79f);
     CHECK(mod == Modulation::QPSK && rate == CodeRate::R2_3,
           "moderate (fading 0.79) at SNR20 selects QPSK R2/3 — softened cliff (measured 2026-06-09)");
@@ -587,7 +585,7 @@ void test_auto_data_mode_boundaries() {
     CHECK(waveform == WaveformMode::OFDM_CHIRP,
           "AWGN SNR20 auto-negotiates OFDM_CHIRP");
     recommendDataMode(20.0f, waveform, mod, rate, 0.05f);
-    // QAM8 R3/4 auto-disabled 2026-07-06 (AWGN-only anchor, fading-poisonous).
+    // QAM8 R3/4 is auto-disabled (AWGN-only anchor, fading-poisonous).
     CHECK(mod == Modulation::QAM8 && rate == CodeRate::R2_3,
           "AWGN SNR20 selects QAM8 R2/3 (top enabled AWGN rung)");
 
@@ -600,8 +598,8 @@ void test_auto_data_mode_boundaries() {
     CHECK(mod == Modulation::QPSK && rate == CodeRate::R2_3,
           "Moderate fading SNR20 selects coherent QPSK R2/3 (enabled 2026-06-09, softened cliff)");
 
-    // Coherent-only OFDM (thread A, 2026-05-31): Poor fading routes to MC-DPSK at ALL
-    // SNRs (OFDM retired from Poor). MC-DPSK is differential — so Poor stays differential,
+    // Coherent-only OFDM: Poor fading routes to MC-DPSK at ALL SNRs. MC-DPSK is
+    // differential — so Poor stays differential,
     // just on the robust MC-DPSK waveform instead of OFDM.
     waveform = selectNegotiatedMode(
         all, all, WaveformMode::AUTO, WaveformMode::AUTO, WaveformMode::AUTO,
@@ -645,7 +643,7 @@ void test_recommend_cw_count() {
           "DBPSK does not alter OFDM CW policy");
 
     // ITU-R F.1487 Good = 0.1 Hz Doppler -> Clarke Tc = 0.423/fD ~= 4230 ms.
-    // (a1c9c34 mislabeled the 0.5 Hz Moderate value as "Good"; corrected 2026-05-26.)
+    // (0.5 Hz is the Moderate value, not Good.)
     CHECK(coherenceTimeMsForDoppler(kGoodHFDesignDopplerHz) == 4230,
           "Good-HF design Doppler (0.1 Hz) gives ~4230 ms Clarke coherence time");
     CHECK(coherenceTimeMsForDoppler(kModerateHFDesignDopplerHz) == 846,
@@ -656,9 +654,8 @@ void test_recommend_cw_count() {
                                      WaveformMode::OFDM_CHIRP, 0.50f, 20.0f) == 8,
           "Good coherent QPSK R2/3 keeps cw=8 inside the true Good coherence time");
     // Moderate (fading_index ~0.90): 0.5 Hz -> 846 ms coherence caps cw=8 (1272 ms at sp8)
-    // down to cw=5 (816 ms, fits) so a single fade event cannot take the whole frame. (Was cw=4
-    // at the old dense sp5 pilots; the 2026-06-14 R2/3 sp8 default shortens the frame, so the cap
-    // fits one more CW inside coherence — more Moderate throughput at the same robustness.)
+    // down to cw=5 (816 ms, fits) so a single fade event cannot take the whole frame. (The R2/3
+    // sp8 pilot grid keeps the frame short enough for 5 CW inside coherence.)
     CHECK(recommendCWCountForChannel(Modulation::QPSK, CodeRate::R2_3,
                                      WaveformMode::OFDM_CHIRP, 0.90f, 20.0f) == 5,
           "Moderate coherent QPSK R2/3 caps frame length inside coherence time");
@@ -762,12 +759,12 @@ void test_variable_frame_payload_capacity() {
     }
 }
 
-// 2026-06-19: the burst-transport ACK deadline (unifiedBurstAckTimeoutMs) must NEVER fire before
+// The burst-transport ACK deadline (unifiedBurstAckTimeoutMs) must NEVER fire before
 // the receiver can realistically return its tone-burst group-ACK, for EVERY mod/rate/cw/frame. The
 // half-duplex peer can only ACK after: burst fully on air (real-time airtime) + its deliberate
-// SACK-coalesce holdoff + LDPC decode + ack-return airtime. The bug this guards: the burst formula
-// omitted the receiver's SACK holdoff, so a full cw8 burst (IONOS MPG E5, seq63-67) timed out ~1-2 s
-// early and resent the whole group though 4/5 frames had decoded and the ACK was in flight.
+// SACK-coalesce holdoff + LDPC decode + ack-return airtime. The failure this guards: a formula
+// that omits the receiver's SACK holdoff times a full cw8 burst out ~1-2 s early and resends the
+// whole group though most frames decoded and the ACK is in flight.
 void test_unified_burst_ack_timeout() {
     const Modulation mods[] = {Modulation::DQPSK, Modulation::QPSK,
                                Modulation::QAM8, Modulation::QAM16};
@@ -788,8 +785,8 @@ void test_unified_burst_ack_timeout() {
                         const uint32_t to = unifiedBurstAckTimeoutMs(
                             m, r, cw, f, z, control_mod, cfg_sack);
                         const size_t frames = std::max<size_t>(1, f);
-                        // Hard lower bound the deadline MUST cover (2026-07-02 contract,
-                        // BUG-ACK-TIMEOUT-DOUBLECOUNT closed): the receiver cannot respond
+                        // Hard lower bound the deadline MUST cover
+                        // (BUG-ACK-TIMEOUT-DOUBLECOUNT): the receiver cannot respond
                         // later than (burst on air) + (its group-timeout fast-NACK budget:
                         // remaining-airtime/2 + 3000 ms — rig-calibrated: the clean-path
                         // SACK hold measured 0-1 ms over 124 groups) + (1-CW ack return).
@@ -815,9 +812,9 @@ void test_unified_burst_ack_timeout() {
           "unified burst ACK timeout must cover burst airtime + the receiver's fast-NACK "
           "response budget + ack return for EVERY mod/rate/cw/frame/z");
 
-    // DOUBLECOUNT regression (2026-07-02): the deadline must be COHERENT, not padded — for
-    // the live QPSK R2/3 cw8 g5 geometry it must sit well below the old ~24.5 s
-    // double-counted value while still covering the required floor above.
+    // DOUBLECOUNT regression: the deadline must be COHERENT, not padded — for the
+    // QPSK R2/3 cw8 g5 geometry it must sit well below a ~24.5 s double-counted
+    // value while still covering the required floor above.
     CHECK(unifiedBurstAckTimeoutMs(Modulation::QPSK, CodeRate::R2_3, 8, 5, 27,
                                    control_mod, cfg_sack) < 20000,
           "burst ACK deadline must not double-count burst airtime (was ~24.5 s pre-fix)");
@@ -877,7 +874,7 @@ void test_unified_burst_ack_timeout() {
 // (boundByPhysicalEvidenceDb). Checks of the basis MATH pass this one, high enough never to bind.
 constexpr float kNonBindingPhysicalDb = 60.0f;
 
-// Saturation bound (2026-07-02): on Moderate-class fading the data-aided
+// Saturation bound: on Moderate-class fading the data-aided
 // differential-EVM estimator saturates at the Doppler-EVM floor, so an
 // at/above-zone reading LOWER-BOUNDS true SNR and justifies OFDM entry. The
 // argument is estimator-specific: the training snapshot fade-crest OVER-reads
@@ -919,8 +916,8 @@ void test_connect_selection_saturation_bound() {
           "AWGN selection is the raw reading (training)");
 }
 
-// Calibrated affine entry-SNR basis (2026-07-03,
-// docs/CONNECT_ENTRY_CALIBRATION_2026_07_03.md §7). Golden-constant derivation:
+// Calibrated affine entry-SNR basis
+// (docs/CONNECT_ENTRY_CALIBRATION_2026_07_03.md §7). Golden-constant derivation:
 // 48 rig entries, EVERY one at known dial 20 (MPG@20 Watterson Good), data-aided
 // readings 6.2-19.4 (mean 12.38, sample sigma 3.14). Least squares of dial on
 // reading with a constant target is EXACT and DEGENERATE: slope a = 0, intercept
@@ -1034,7 +1031,7 @@ void test_connect_affine_basis() {
           "the 6.5 saturation-zone test stays keyed to the RAW reading");
 }
 
-// MC-DPSK rate change (2026-11-11): the command codec and the receiver's controller.
+// MC-DPSK rate change: the command codec and the receiver's controller.
 void test_mcdpsk_rate_controller() {
     // Codec: the session ladder word. 0 = no command, 11 + rung for MC-DPSK (above the OFDM rungs
     // 1..10); words outside a waveform's range carry no command for it.
@@ -1048,8 +1045,7 @@ void test_mcdpsk_rate_controller() {
               mcDpskRungIndexFor(Modulation::DQPSK) == 2 &&
               mcDpskRungIndexFor(Modulation::QPSK) == -1,
           "rung index of each constellation");
-    // 13..15 since 2026-11-22 (16-FSK at the bottom); 13, 14 = DBPSK, DQPSK from 2026-11-21 (64QAM
-    // took OFDM rungs 11, 12); 11, 12 before.
+    // MC-DPSK words 13..15 (16-FSK at the bottom), above the OFDM rungs 1..12.
     CHECK(encodeMcDpskRungCommand(0) == 13 && encodeMcDpskRungCommand(1) == 14 &&
               encodeMcDpskRungCommand(2) == 15 &&
               encodeMcDpskRungCommand(-1) == 0 && encodeMcDpskRungCommand(3) == 0,
@@ -1186,7 +1182,7 @@ void test_mcdpsk_rate_controller() {
               McDpskRateController::kMinFirstProbeAfterCleanBursts,
           "no rung above DQPSK: the minimum");
 
-    // Rungs: 0 = 16-FSK, 1 = DBPSK, 2 = DQPSK (2026-11-22); the walk below runs DBPSK <-> DQPSK.
+    // Rungs: 0 = 16-FSK, 1 = 16-FSK-F, 2 = DQPSK; the walk below runs between rungs 1 and 2.
     McDpskRateController c;
     c.reset(1, 2);
     CHECK(c.firstProbeAfterCleanBursts() == 2, "the run is the caller's");
@@ -1275,9 +1271,9 @@ void test_mcdpsk_inflight_timeout_table() {
     }
 }
 
-// BUG-CONNECT-BOOST-NO-EVIDENCE (2026-11-11): the fading basis is a bet calibrated on strong links.
+// BUG-CONNECT-BOOST-NO-EVIDENCE: the fading basis is a bet calibrated on strong links.
 // With no physical measurement to bound it, the reading (a lower bound on the channel SNR) is the
-// selection; with one, the boost stands up to physical mean + margin, exactly as before.
+// selection; with one, the boost stands up to physical mean + margin.
 void test_connect_selection_needs_physical_evidence() {
     // The failing GUI run (ITU Good -3 dB, seed 42): data-aided reading -3.9 dB, fading 0.53, no
     // physical sample (every producer needs signal power above the noise). The affine map turned
@@ -1582,7 +1578,7 @@ void test_stale_snr_sentinel_is_screened_from_decisions() {
           "the sentinel itself must be recognised");
     CHECK(isStaleSnrSentinel(std::numeric_limits<float>::quiet_NaN()),
           "a non-finite reading is equally 'no measurement'");
-    const float sentinel = kConnectSnrStaleSentinelDb;  // -20 dB since 2026-11-22 (was -10)
+    const float sentinel = kConnectSnrStaleSentinelDb;  // -20 dB
     CHECK(isStaleSnrSentinel(sentinel - 0.4f) && isStaleSnrSentinel(sentinel + 0.4f),
           "the 0.5 dB tolerance must match the GUI's n/a render, so display and "
           "decision agree on what counts as no-measurement");
@@ -1623,15 +1619,13 @@ void test_stale_snr_sentinel_is_screened_from_decisions() {
 
 
 // ── The ACK timeout must be a FUNCTION of frames outstanding ──
-// Operator observation 2026-07-30: "would have been a lot faster if it didn't hit a bunch
-// of timeout and retx at the end". The ARQ timeout is computed once per mode change with
-// arq_.getWindowSize(), so at the tail of a transfer — ONE frame outstanding, ~1.27 s of
-// airtime — the sender still waits the full-window value. One rig transfer spent 57 s
-// delivering the last ~1.4 KB of a 50 KB file with CCA reading idle=1 through the gap.
+// A timeout computed once per mode change from arq_.getWindowSize() makes the tail of a
+// transfer — ONE frame outstanding, ~1.27 s of airtime — still wait the full-window value
+// (a rig transfer spent 57 s delivering the last ~1.4 KB of a 50 KB file that way).
 //
 // This pins the properties the in-flight table depends on. It is a DIFFERENT defect from
-// the RTO clamp (ULTRA_ADAPTIVE_RTO): that one only stopped the configured value flooring
-// the RFC6298 estimate, and it does not help here because srtt is averaged over all round
+// an adaptive RTO floor: that only stops the configured value flooring the RFC6298
+// estimate, and it does not help here because srtt is averaged over all round
 // trips — mostly full bursts — so the estimator never learns the tail is cheap.
 void test_inflight_ack_timeout_scales_with_frames() {
     const auto mod = Modulation::QAM8;
@@ -1856,7 +1850,7 @@ void test_ladder_papr_correction() {
     CHECK(selectLadderRungPaprCorrected(awgn_floor - 2.0f, awgn, 3.4f).id ==
               selectLadderRung(awgn_floor - 2.0f, awgn).id,
           "PAPR correction: below the OFDM floor the MC-DPSK pick is the measured-SNR one");
-    // Peak control lifts the OFDM body above the DPSK payload (2026-11-22: offset -2.9 dB): OFDM
+    // Peak control lifts the OFDM body above the DPSK payload (offset -2.9 dB): OFDM
     // is judged ABOVE the reading, so a reading under the floor enters OFDM once reading + 2.9
     // clears it; below that the MC-DPSK pick is still the measured-SNR one.
     CHECK(selectLadderRung(awgn_floor - 2.0f, awgn).waveform == WaveformMode::MC_DPSK &&

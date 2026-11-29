@@ -226,10 +226,10 @@ void test_exact_production_geometry_and_no_eta_double_count() {
 }
 
 // ── 4. Ranking reproduces the measured waterfall ordering ─────────────────────
-// Default (2026-07) set: the ordering its 4-CW-harness measurement pinned.
+// Calibration (non-measured) set: the ordering its 4-CW-harness measurement pinned.
 void test_ranking_matches_measured_ordering() {
-    // The 2026-07 calibration set (the ULTRA_FAST=0 baseline); the measured set, the default
-    // since 2026-11-09, has its own ordering test below.
+    // The calibration set (the ULTRA_FAST=0 baseline); the measured set, the default,
+    // has its own ordering test below.
     setLatentMeasuredAnchorsForTesting(false);
     // At the bench's dial 20 the measured delivered throughput ordering is
     //   8PSK R2/3 (2450) > QPSK R3/4 (2066) > 16QAM R2/3 (1890) > 8PSK R3/4 (1618)
@@ -261,12 +261,11 @@ void test_ranking_matches_measured_ordering() {
 
 void test_ranking_matches_measured_ordering_measured_set() {
     setLatentMeasuredAnchorsForTesting(true);
-    // RE-MEASURED 2026-11-08 (production geometry, current PHY, ITU Good, 6 seeds x 24 frames;
+    // MEASURED (production geometry, ITU Good, 6 seeds x 24 frames;
     // latent_rate_controller.hpp "RE-MEASURED"): measured delivered useful bytes/s per rung,
     //   14 dB: QPSK R2/3 182 > QPSK R3/4 147
     //   18 dB: 8PSK R2/3 264 > 16QAM R2/3 234
-    //   22 dB: 16QAM R2/3 368 > 8PSK R2/3 324     (the 2026-07-26 4-CW harness had 8PSK
-    //                                             first at 20-22: superseded)
+    //   22 dB: 16QAM R2/3 368 > 8PSK R2/3 324
     // Points sit >= 2 dB from each measured switch (11.9 / 15.8 / 19.8 dB) so the check pins
     // the ordering, not a boundary.
     auto at = [](float x_p25) {
@@ -292,7 +291,7 @@ void test_ranking_matches_measured_ordering_measured_set() {
 
 // When EVERY rung is predicted dead the controller must still command the most robust one;
 // returning none made the caller hold the incumbent, freezing a dense rung on a collapsing
-// link (reachable since the 2026-11-08 measured thetas put QPSK R1/4's 10 % point at x ~ -0.5).
+// link (reachable: the measured thetas put QPSK R1/4's 10 % point at x ~ -0.5).
 void test_all_dead_falls_back_to_most_robust_rung() {
     setLatentMeasuredAnchorsForTesting(true);
     LatentRateController c;

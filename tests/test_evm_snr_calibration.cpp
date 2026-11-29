@@ -259,7 +259,7 @@ int main() {
     }
 
     std::cout << "\n";
-    // ── FADING ENSEMBLE (2026-07-26) ──────────────────────────────────────────────
+    // ── FADING ENSEMBLE ───────────────────────────────────────────────────────────
     // WHY: the whole table above is AWGN-only. The live rig reports EVM "usable" ~10 dB
     // while the IONOS dial says 20 on MPG (= ITU Good), and that 10 dB gap was being
     // attributed to hardware/implementation loss. A decision-directed estimator is
@@ -295,7 +295,7 @@ int main() {
             fading_bias.emplace_back(std::string(fr.name) + "@" + std::to_string((int)fr.snr),
                                      lin_db - fr.snr);
     }
-    // GATE (2026-07-26): the MEASURED fading bias is -1.8 dB at dial 10 and -5.2..-6.8 dB
+    // GATE: the MEASURED fading bias is -1.8 dB at dial 10 and -5.2..-6.8 dB
     // at dial 20 (16-seed ensembles). Two properties are pinned:
     //   (a) NEVER INFLATES on fading either -- the estimator's core safety claim must hold
     //       on a fading channel, not just AWGN;

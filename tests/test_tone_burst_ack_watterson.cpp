@@ -285,7 +285,7 @@ void test_good_no_fading_snr10_25ms_reference() {
 }
 
 // ============================================================================
-// Carrier offset (2026-11-08). An SSB dial offset shifts every tone by the same delta; the
+// Carrier offset. An SSB dial offset shifts every tone by the same delta; the
 // Goertzel main lobe is 2 / T wide, so an uncompensated 7.3 Hz offset costs the 100 ms rung
 // > 6 dB (measure_ack_staircase: -4 dB AWGN 15 % vs 100 % at 0 Hz). The receiver supplies a
 // prior (its tracked reverse-link CFO) and the detector searches its stated uncertainty on a

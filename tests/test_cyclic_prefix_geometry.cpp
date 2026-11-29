@@ -1,14 +1,12 @@
 // Pins the cyclic-prefix geometry so prose can never drift from the arithmetic again.
 //
-// WHY THIS EXISTS (2026-07-28). Three comments in include/ultra/types.hpp documented the
-// MEDIUM cyclic prefix as "256 samples = 5.3ms at 1024 FFT". The code computes
-// base_cp * (fft_size / 512) = 48 * 2 = 96 samples = 2.00 ms — wrong by 2.67x. That is not
+// WHY THIS EXISTS. The code computes the MEDIUM cyclic prefix as
+// base_cp * (fft_size / 512) = 48 * 2 = 96 samples = 2.00 ms at 1024 FFT. That is not
 // cosmetic: ITU Poor has a 2.0 ms second path, so production (presets::balanced -> MEDIUM)
-// actually runs with ZERO cyclic-prefix margin on Poor, while the false comment implied
-// ~3 ms of headroom. Anyone reasoning about out-of-CP ISI from the comment reached the
-// opposite conclusion from the truth.
+// runs with ZERO cyclic-prefix margin on Poor. A prose figure that drifts from this
+// arithmetic (e.g. "256 samples = 5.3 ms") leads to the opposite conclusion about out-of-CP ISI.
 //
-// It also pins the PRODUCTION-vs-HARNESS divergence that was found at the same time:
+// It also pins the PRODUCTION-vs-HARNESS divergence:
 // presets::balanced() (GUI / gui_qso / production) uses MEDIUM = 96 samples, while
 // tools/measure_ack_fer.cpp uses LONG = 128. Every FER floor and ladder anchor in the repo
 // was measured on the harness geometry, i.e. a 33% longer CP than production ships. This

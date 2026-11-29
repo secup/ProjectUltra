@@ -1,7 +1,7 @@
 // Every connected-OFDM control frame type, through the production encoder and a connected
-// StreamingDecoder over AWGN, must come out as that frame. Found 2026-11-24 (TNC pingpong, ITU Good
-// 8 dB seed 49): DISCONNECT copies whose single codeword decoded (LDPC converged in 12 iterations at
-// 2.8 dB LTS SNR) were still escalated as data and lost.
+// StreamingDecoder over AWGN, must come out as that frame: a DISCONNECT copy whose single codeword
+// decoded (e.g. LDPC converged in 12 iterations at 2.8 dB LTS SNR) must not be escalated as data
+// and lost.
 #include "gui/modem/streaming_decoder.hpp"
 #include "gui/modem/streaming_encoder.hpp"
 #include "ota_channel_core/channel.hpp"

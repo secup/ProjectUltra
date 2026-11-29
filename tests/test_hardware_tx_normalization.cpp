@@ -229,7 +229,7 @@ void proof2_operatorTargets() {
               "Proof2 sequential target measured");
     }
 
-    // 2026-07-02 software-ALC: the normalizer's upper clamp is the ALC ceiling
+    // Software ALC: the normalizer's upper clamp is the ALC ceiling
     // (kSoftwareAlcMaxPeakTarget = 0.85), not the 0.7 operator-settings ceiling —
     // the closed loop may legitimately request (0.7, 0.85] and is guarded by the
     // receiver's crest-factor clip detector. Operator settings stay clamped to

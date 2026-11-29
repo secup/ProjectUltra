@@ -1,10 +1,10 @@
 /**
- * RX-AUTHORITY regression suite (ULTRA_RX_RATE_AUTHORITY, 2026-07-05)
+ * RX-AUTHORITY regression suite
  *
  * The receiver measures, the receiver decides: per burst group it maps its fresh
  * channel observation through selectCoherentOFDM and commands the sender's next
  * rung (absolute canonical index in the ACK's [rate_hint|rung_cmd] bits). The
- * sender obeys; its own mid-transfer drivers are inert under the knob.
+ * sender obeys; it has no mid-transfer rate driver of its own.
  */
 
 #include "env_compat.hpp"
@@ -129,10 +129,6 @@ using TA = ConnectionAdaptiveTestAccess;
 
 // EESM self-calibration identity: on a FLAT channel the predictor must
 // reproduce the anchor table exactly — pass at the anchor, fail below it.
-// test_prediction_flat_identity / test_prediction_rejects_notched_channel — DELETED
-// 2026-08-01 with rungPredictedSustainable(). Its only production caller was the
-// RX-authority predictive climb (retired), so the predictor had no reader left outside
-// these tests. See docs/REMOVAL_BACKLOG.md R12.
 
 // Boundary asymmetry: with data in flight, an UP command defers (no mode change);
 // a DOWN command obeys immediately.
@@ -232,8 +228,8 @@ static bool test_operator_lock_overrides_authority() {
     return true;
 }
 
-// ── RADIO-AGNOSTIC EVM DEMOTE (ULTRA_EVM_DEMOTE, Stage 2) ───────────────────────
-// The measured OTASim AWGN anchor floors (2026-07-24): QPSK R2/3 9.4, R3/4 12.5,
+// ── RADIO-AGNOSTIC EVM DEMOTE ───────────────────────────────────────────────────
+// The measured OTASim AWGN anchor floors: QPSK R2/3 9.4, R3/4 12.5,
 // 8PSK R2/3 13.7, 16QAM R1/2 14.9, 16QAM R2/3 16.7 dB usable EVM. The table must
 // stay monotonic across the measured rungs, and highestRungSupportedByEvm must map a
 // usable EVM to the densest rung it clears (with the 1 dB hold margin).

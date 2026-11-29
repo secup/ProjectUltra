@@ -392,11 +392,10 @@ Bytes makeIncompressiblePayload(size_t size) {
     return data;
 }
 
-// Regression for the Moderate@20 ladder data-loss bug (2026-07-02): the requeue
-// resume offset was reconstructed as (chunks_acked_-1)*chunk_size_, which is
+// Requeue resume offset: a reconstruction as (chunks_acked_-1)*chunk_size_ is
 // wrong the moment chunk_size_ has changed mid-file (mid-stream rate/mod move) —
-// it jumped the cursor FORWARD 10 KB past unsent bytes and the sender declared
-// completion while the receiver held a permanent in-order hole. The ledger fix
+// it jumps the cursor FORWARD past unsent bytes and the sender declares
+// completion while the receiver holds a permanent in-order hole. The ledger
 // must resume exactly at the oldest un-retired chunk's offset.
 void test_requeue_resumes_exact_offset_across_chunk_size_changes() {
     TransferDirs dirs("ultra_file_transfer_requeue_test");
@@ -470,12 +469,11 @@ Bytes makeFileDataPayload(const Bytes& src, uint32_t offset, size_t len, uint8_t
     return p;
 }
 
-// Regression for the receiver half of the requeue story (review findings, 2026-07-02):
-// after a sender requeue resends on a CHANGED chunk grid, a resent chunk can start
-// below the receiver's contiguous edge and extend past it. The old code dropped any
-// offset < expected chunk in its entirety (losing the unseen tail forever) and the
-// old drain matched exact offsets only (stranding covered buffered entries, which
-// blocks compressed finalization). The receiver must tail-merge straddlers and
+// Receiver half of the requeue: after a sender requeue resends on a CHANGED chunk
+// grid, a resent chunk can start below the receiver's contiguous edge and extend past
+// it. Dropping any offset < expected chunk in its entirety loses the unseen tail
+// forever, and a drain that matches exact offsets only strands covered buffered
+// entries (which blocks compressed finalization). The receiver must tail-merge straddlers and
 // drop/tail-drain buffered entries the edge has overtaken.
 void test_receiver_merges_straddling_resend_and_drains_covered_buffered() {
     TransferDirs dirs("ultra_file_transfer_straddle_test");
@@ -529,14 +527,13 @@ void test_receiver_merges_straddling_resend_and_drains_covered_buffered() {
 
 }  // namespace
 
-// BUG-SACK-DURABILITY-RESIDUAL root cause (F181, 2026-07-07; fixed 2026-07-24).
-// Receiver byte coverage MUST be MONOTONE. chunk_size_ changes on every mid-stream
-// rate/mod move, so the SAME byte offset legitimately re-arrives with a SHORTER length
-// on the new grid. Both receive maps used a bare `map[offset] = Bytes(...)`, which
-// REPLACED a longer buffered/staged copy with the shorter re-grid and DESTROYED the
-// tail bytes. In F181 a 456 B chunk at offset 0 was overwritten by era-1's re-gridded
-// 408 B chunk, so [408,456) ceased to exist; with the sender-side range salvage on,
-// those bytes were then never re-sent => permanently stranded file (900 s, 0 progress).
+// BUG-SACK-DURABILITY-RESIDUAL: receiver byte coverage MUST be MONOTONE.
+// chunk_size_ changes on every mid-stream rate/mod move, so the SAME byte offset
+// legitimately re-arrives with a SHORTER length on the new grid. A bare
+// `map[offset] = Bytes(...)` REPLACES a longer buffered/staged copy with the shorter
+// re-grid and DESTROYS the tail bytes (e.g. a 456 B chunk at offset 0 overwritten by
+// a re-gridded 408 B chunk loses [408,456)); with the sender-side range salvage on,
+// those bytes are never re-sent => permanently stranded file.
 // Offsets are absolute into one immutable source, so the longest entry at an offset is
 // a strict superset of every shorter one: keep it.
 void test_receiver_coverage_never_shrinks_on_regrid_out_of_order() {
@@ -586,7 +583,7 @@ void test_receiver_coverage_never_shrinks_on_regrid_out_of_order() {
 }
 
 // Same invariant on the OTHER map: pre-FILE_START staging (rx_prestart_chunks_).
-// This is the exact F181 site — burst data arrives before FILE_START, gets staged by
+// Burst data can arrive before FILE_START, get staged by
 // byte offset, and a rate demote mid-staging re-grids the same offset shorter.
 void test_prestart_staging_coverage_never_shrinks_on_regrid() {
     TransferDirs dirs("ultra_file_transfer_regrid_prestart_test");
@@ -633,9 +630,9 @@ void test_prestart_staging_coverage_never_shrinks_on_regrid() {
     CHECK(readFile(received_path) == original, "received bytes are exact");
 }
 
-// BUG-FILE-CHUNK-CROSSES-TRANSFERS (TNC marathon, ITU Good 10 dB, 2026-11-23): an ARQ resend of a
-// finished transfer's chunks arrived below the window after it completed; the receiver staged them
-// as the NEXT transfer's first bytes, and that 4097-byte block failed its CRC. Every frame now names
+// BUG-FILE-CHUNK-CROSSES-TRANSFERS: an ARQ resend of a finished transfer's chunks can arrive
+// below the window after it completed; staged as the NEXT transfer's first bytes, they make that
+// block fail its CRC. Every frame names
 // its transfer: late frames of a finished one are dropped, a late FILE_START opens nothing, a late
 // FILE_BLOCK is not delivered twice, and the next transfer arrives intact.
 void test_late_frames_of_a_finished_transfer_never_reach_the_next() {

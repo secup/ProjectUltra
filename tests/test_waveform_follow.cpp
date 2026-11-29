@@ -1480,7 +1480,7 @@ void test_tail_demote_commits_by_descriptor() {
 // ACK newer than the commanding one keeps DQPSK (4 codewords: the entry pick's Robust rung). At the
 // 3 codewords almost every session uses both windows are 3 and nothing is capped.
 void test_mcdpsk_up_step_probes_small() {
-    // Rung indices by modulation (16-FSK became the bottom rung on 2026-11-22).
+    // Rung indices by modulation (16-FSK is the bottom rung).
     const int kDbpsk = connection_policy::mcDpskRungIndexFor(Modulation::MFSK16_FAST);
     const int kDqpsk = connection_policy::mcDpskRungIndexFor(Modulation::DQPSK);
     Connection c;

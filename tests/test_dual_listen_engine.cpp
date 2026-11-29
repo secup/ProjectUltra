@@ -117,8 +117,8 @@ std::vector<Heard> receive(bool dual_listen, const SenderAudio& audio,
         for (size_t i = 0; i < samples; i += kChunk) feed(silence.data(), kChunk);
     };
     // The GUI's render loop reads the constellation on its own thread while the decoder runs and
-    // the session crosses waveforms (a render-thread read of the waveform's demodulator crashed the
-    // GUI, 2026-11-09 and 2026-11-11). Under the sanitizer build this is the race check.
+    // the session crosses waveforms (an unsynchronized render-thread read of the waveform's
+    // demodulator crashes the GUI). Under the sanitizer build this is the race check.
     std::atomic<bool> stop{false};
     std::atomic<size_t> reads{0};
     std::thread render;

@@ -78,8 +78,8 @@ void test_presync_llr_quality() {
     CHECK_CLOSE(good.mean_abs, 2.0f, 0.0001f, "strong LLR mean");
     CHECK(!good.reject_as_false_lock, "strong LLR should not reject");
 
-    // SHAPE gate DEFAULT-ON (2026-07-05): a low-mean but ZERO-FREE population is a
-    // weak-but-REAL signal (the F92 16QAM head-frame class) — NOT a false lock.
+    // SHAPE gate: a low-mean but ZERO-FREE population is a weak-but-REAL signal
+    // (e.g. a weak 16QAM head frame) — NOT a false lock.
     std::vector<float> weak(648, 1.0f);
     auto weak_quality = evaluatePreSyncLLR(weak.data(), weak.size(), 648);
     CHECK(!weak_quality.reject_as_false_lock,
@@ -223,8 +223,8 @@ void test_cfo_drift_limit() {
     CHECK(phantom_ping.clamped, "low-corr phantom must clamp to an established value");
     CHECK_CLOSE(phantom_ping.accepted_cfo, 7.3f, 0.0001f, "phantom rejected to the measured value");
 
-    // 2026-11-08 (real dial offset): an UNESTABLISHED tracker holds the default 0 Hz, which is not
-    // a measurement. A low-confidence chirp must NOT be replaced by it: that turned a correct
+    // Real dial offset: an UNESTABLISHED tracker holds the default 0 Hz, which is not
+    // a measurement. A low-confidence chirp must NOT be replaced by it: that turns a correct
     // 7.3 Hz reading into a 7.3 Hz error on 27/48 Good@20 frames (62.5 % FER vs 4.2 %). A phantom
     // in an accepted chirp is corrected by the first OFDM frame's LTS (uncertified prior).
     auto unestablished = limitConnectedCFODrift(true, 7.3f, 0.0f, 0.80f, /*established=*/false);
@@ -264,7 +264,7 @@ void test_connected_anchor_cfo_seed() {
     CHECK_CLOSE(cold_phantom.accepted_cfo, 7.3f, 0.0001f,
                 "low-corr phantom clamped to the measured value on the cold arm");
     // (5) NOT pilot-seeded, NOTHING measured yet (fresh tracker): the chirp is the only
-    //     information and is accepted even at low correlation (the 2026-11-08 real-offset bug).
+    //     information and is accepted even at low correlation.
     auto cold_fresh = connectedAnchorCFOSeed(7.3f, 0.0f, 0.73f, false, /*established=*/false);
     CHECK_CLOSE(cold_fresh.accepted_cfo, 7.3f, 0.0001f,
                 "fresh tracker keeps the low-corr chirp instead of the default 0 Hz");

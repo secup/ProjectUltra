@@ -8,7 +8,7 @@
 //     a symbol's ENVELOPE peak stands far above the frame's RMS (the systematic header bits put one
 //     QPSK point on most carriers); whitened, no symbol is an outlier. The envelope is the robust
 //     measure: the real-sample peak is the envelope times the carrier phase at that instant, a
-//     lottery (offline 12.1 dB, but 15.3 dB in the 2026-11-10 GUI recording, behind the TX filter);
+//     lottery (offline 12.1 dB, but 15.3 dB in a GUI recording, behind the TX filter);
 //  5. the chirp-less burst's settling fill has no symbol peaking above a typical data symbol and sits at
 //     the data's level (it leads every chirp-less burst, so an outlier there set the burst's level).
 #include "gui/modem/frame_decoder.hpp"
@@ -186,7 +186,7 @@ int main() {
     }
 
     // 4. PAPR of the descriptor symbols, legacy vs whitened, for the descriptors the GUI gate sent
-    //    (ALPHA -> BRAVO; 2026-11-10 recording: QPSK R1/4 cw4 flags 0x02, then QPSK R3/4 cw8 0x06).
+    //    (ALPHA -> BRAVO: QPSK R1/4 cw4 flags 0x02, then QPSK R3/4 cw8 0x06).
     {
         SymbolPeaks legacy, whitened;
         for (uint16_t seq = 0; seq < 8; ++seq) {

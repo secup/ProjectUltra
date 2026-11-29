@@ -46,14 +46,12 @@ void test_rms_and_ping_detection() {
     CHECK(!data_decision.is_ping, "data energy after training should not be ping");
     CHECK_CLOSE(data_decision.ratio, 1.0f, 0.0001f, "data RMS ratio");
 
-    // CHANGED 2026-07-30 (BUG-SYNC-CURSOR-AHEAD). This previously asserted that an EMPTY
-    // buffer (nullptr, 0 samples) classifies as a PING — the same defect that deadlocked the
-    // rig, in miniature: "no data at all" was the strongest possible ping evidence, because
-    // rms()==0 forced ratio=0 which trivially clears kPingMaxDataToTrainingRMSRatio.
+    // BUG-SYNC-CURSOR-AHEAD: an EMPTY buffer (nullptr, 0 samples) must NOT classify as a
+    // PING. "No data at all" must not be the strongest possible ping evidence, which it is
+    // if rms()==0 forces ratio=0 and trivially clears kPingMaxDataToTrainingRMSRatio.
     //
-    // Safe to change: evaluatePingRMS has NO production callers (verified by grep across
-    // src/) — it is a test-only convenience wrapper. The single production entry point is
-    // evaluatePingFrame at streaming_ofdm_decode.cpp:843.
+    // evaluatePingRMS is a test-only convenience wrapper; the production entry point is
+    // evaluatePingFrame (streaming_ofdm_decode.cpp).
     auto silent = evaluatePingRMS(nullptr, 0);
     CHECK(silent.buffer_invalid, "an empty buffer is invalid input, not a signal");
     CHECK(!silent.is_ping,
@@ -337,9 +335,9 @@ void test_physical_burst_end_wire_policy() {
 
 
 // ── BUG-SYNC-CURSOR-AHEAD: an unwritten slice must never classify as a PING ────
-// Reproduces the exact rig failure of 2026-07-30 (Pi 5, IONOS). The sync cursor ran past
-// the write head, the decoder sliced ring memory that reset() had zero-filled, and the
-// classifier read the resulting digital silence as the STRONGEST POSSIBLE ping evidence:
+// Reproduces a rig failure: the sync cursor ran past the write head, the decoder sliced ring
+// memory that reset() had zero-filled, and the classifier read the resulting digital silence
+// as the STRONGEST POSSIBLE ping evidence:
 //
 //   [PI5] PING detected: path1=1 path2=0 ratio=0.000 chirp_corr=0.837 ldpc_ok=skipped
 //

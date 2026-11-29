@@ -26,8 +26,8 @@ namespace {
 
 // Under a sanitizer or coverage instrumentation (-O1 + counters) the DSP runs several times slower
 // than real time: the decode thread cannot keep up with the audio and the decode counts below are
-// not meaningful there (the races still are). Coverage CI 2026-11-22: OFDM phase 0 frames on one
-// run, the same commit passed on the run before.
+// not meaningful there (the races still are): a coverage run can decode 0 OFDM frames in phase 0
+// on a commit that passes elsewhere.
 #if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__) || defined(ULTRA_COVERAGE_BUILD)
 constexpr bool kSanitized = true;
 #elif defined(__has_feature)

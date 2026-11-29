@@ -247,7 +247,7 @@ int main() {
 
         checkPlain(truth_spread_db > 6.0,
                    "probe channel is strongly frequency-selective (test is not vacuous)");
-        // MEASURED 2026-07-29: 0.68 dB of noise spread across a band where |H| varies
+        // MEASURED: 0.68 dB of noise spread across a band where |H| varies
         // 10.20 dB. Both bounds are asserted -- the absolute one pins the measurement,
         // the relative one is the discriminating comparison (|H|^2-shaped noise would
         // show the channel's full spread).

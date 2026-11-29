@@ -1,14 +1,12 @@
 /**
- * BUG-TONEACK-FABRICATION regression suite (F116, 2026-07-05)
+ * BUG-TONEACK-FABRICATION regression suite
  *
- * F116 (IONOS rig, 50KB): a stale-audio re-decode at the wrong tone-ACK
- * symbol_ms rung fluked Costas+Hamming+CRC-12 into a phantom detection
- * (group_seq6=5). SelectiveRepeatARQ::onToneBurstAck nearest-mapped the 6-bit
- * value onto the seq space (base=69, a seq NEVER SENT), and the cumulative
- * walk retired all 6 undelivered in-flight frames — firing on_send_complete
- * (true) per frame, irreversibly popping the FileTransfer TX ledger. Bytes
- * 34944..38688 were silently lost; the receiver waited at expected=34944
- * forever while both ARQ ends stayed "consistent".
+ * A stale-audio re-decode at the wrong tone-ACK symbol_ms rung can fluke
+ * Costas+Hamming+CRC-12 into a phantom detection. Nearest-mapping its 6-bit
+ * value onto the seq space can land on a seq NEVER SENT, and a cumulative
+ * walk would then retire every undelivered in-flight frame — firing
+ * on_send_complete(true) per frame, irreversibly popping the FileTransfer TX
+ * ledger: bytes silently lost while both ARQ ends stay "consistent".
  *
  * Invariant under test: an ack can only reference seqs actually transmitted —
  * [tx_base-1, tx_next-1]. Anything outside decodes as corrupt and is DROPPED
@@ -89,7 +87,7 @@ struct Harness {
 
 }  // namespace
 
-// F116 exact reproduction: 6 in flight at base 57, phantom tone ack
+// Rig-failure reproduction: 6 in flight at base 57, phantom tone ack
 // group_seq6=5 (decodes 13 ahead of ref — outside the 6-seq support) must be
 // dropped with zero fabricated completes.
 static bool test_f116_phantom_dropped() {
@@ -218,7 +216,7 @@ static bool test_legit_tone_acks_still_work() {
     return true;
 }
 
-// BUG-ARQ-WINDOW-SHRINK-ACK-DROP (2026-11-22): a rate step down (DBPSK -> 16-FSK) shrinks
+// BUG-ARQ-WINDOW-SHRINK-ACK-DROP: a rate step down (DBPSK -> 16-FSK) shrinks
 // the timing-derived window 3 -> 1 with three frames still in flight. The receiver's
 // cumulative ACK through the last of them is legitimate (every seq in it was SENT), but the
 // far-future guard measured it against the NEW window and dropped it on every resend until

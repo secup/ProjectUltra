@@ -82,7 +82,7 @@ void checkMatchingOFDMGeometry(Modulation mod,
 // geometry expectations (spacing 10/15/8) no longer describe a live path. The
 // coherent cases below validate the geometry helper on the modes the ladder selects.
 void test_coherent_ofdm_config_match() {
-    // FIXED-GRID BAND (2026-07-06): R1/2 rides the sp8 grid -> 8 pilots, 51 data.
+    // FIXED-GRID BAND: R1/2 rides the sp8 grid -> 8 pilots, 51 data.
     checkMatchingOFDMGeometry(Modulation::QPSK, CodeRate::R1_2, 8, 51, 102);
     checkMatchingOFDMGeometry(Modulation::QPSK, CodeRate::R3_4, 8, 51, 102);
 }
@@ -98,7 +98,7 @@ void test_burst_group_clamps_match() {
 
     encoder.setBurstGroupSize(99);
     decoder.setBurstGroupSize(99);
-    // Ceiling raised 8 -> 32 (2026-05-26): deep burst groups span multiple
+    // Ceiling 32: deep burst groups span multiple
     // coherence times for file-class fade diversity (see sanitizeBurstGroupSize).
     CHECK(encoder.getBurstGroupSize() == 32, "encoder burst group should clamp high values");
     CHECK(decoder.getBurstGroupSize() == 32, "decoder burst group should clamp high values");

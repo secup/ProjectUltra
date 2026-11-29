@@ -26,7 +26,7 @@
 // timing, and a global complex scale is the ambiguity it absorbs in its phase
 // reference. So the honest comparison removes those TWO and nothing else.
 //
-// MEASURED 2026-07-29 (this test's own output):
+// MEASURED (this test's own output):
 //   * d = -64.00 samples exactly -- a 64-sample ADVANCE. The analytic front end is
 //     delay-compensated, so this is NOT the 1793-tap FIR's ~896-sample group delay.
 //   * global scale = 1.0000 at +0.00 deg (no scale or constant-phase offset).
@@ -205,7 +205,7 @@ int main() {
     check(worst_residual_deg < 2.0,
           "phase difference is a PURE linear ramp (a single delay describes it fully)");
 
-    // MEASURED 2026-07-29: exactly -64.00 samples (a 64-sample ADVANCE), with the
+    // MEASURED: exactly -64.00 samples (a 64-sample ADVANCE), with the
     // fitted constant phase landing on a full wrap (i.e. zero). The analytic front
     // end is delay-compensated, so this is NOT the 1793-tap FIR's ~896-sample group
     // delay. Pinned because a change here silently reinterprets every truth-vs-

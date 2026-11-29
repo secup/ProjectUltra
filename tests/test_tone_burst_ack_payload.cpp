@@ -150,7 +150,7 @@ void test_pack_unpack_round_trip() {
         cases.push_back(p);
     }
     {
-        // Full 16-bit mask (widened 8->16 2026-07-02): a value with bits set in
+        // Full 16-bit mask: a value with bits set in
         // BOTH bytes must round-trip intact — direct proof the high byte carries
         // data on the wire.
         ToneBurstAckPayload p;
@@ -175,9 +175,8 @@ void test_pack_unpack_round_trip() {
         cases.push_back(p);
     }
     {
-        // RUNG-CMD (2026-07-03 Phase 2, bits 42-43, ULTRA_RX_RATE_CMD): a non-zero
-        // command must round-trip intact even under the DEFAULT (knob-OFF) CRC span
-        // — the bits ride the wire regardless; only the coverage is knob-gated.
+        // RUNG-CMD (bits 42-43): a non-zero command must round-trip intact under the
+        // production CRC span (packPayload's parameter-less overload).
         ToneBurstAckPayload p;
         p.group_seq = 11; p.frame_mask = 0x0F0F; p.rate_hint = 0; p.type = AckType::Ack;
         p.drive_advisory = kDriveAdvisoryHold;
@@ -199,10 +198,9 @@ void test_pack_unpack_round_trip() {
         EXPECT_EQ(rt.rung_cmd, orig.rung_cmd);
     }
 
-    // MOVE-EPOCH knob-OFF byte-identity: two payloads differing ONLY in move_epoch
-    // must differ ONLY in bits 40-41 — identical CRC field (the epoch is
-    // deliberately OUTSIDE the CRC message) and identical everything else, so an
-    // epoch-0 (knob-OFF) payload is bit-identical to a pre-2026-07-03 build's.
+    // MOVE-EPOCH isolation: two payloads differing ONLY in move_epoch must differ
+    // ONLY in bits 40-41 — identical CRC field (the epoch is deliberately OUTSIDE
+    // the CRC message) and identical everything else.
     {
         ToneBurstAckPayload a;
         a.group_seq = 5; a.frame_mask = 0x0F0F; a.rate_hint = 2; a.type = AckType::Ack;
@@ -243,7 +241,7 @@ void test_pack_clamps_out_of_range_fields() {
     p.group_seq = 200;          // > 63 (6-bit) -> clamps
     p.frame_mask = 0xC5A3;      // bits set in both bytes: fits the WIDENED 16-bit frame_mask
                                 // (the uint16_t field can't exceed the 16-bit wire width, so
-                                // the frame_mask clamp is structurally a no-op since 2026-07-02)
+                                // the frame_mask clamp is structurally a no-op)
     p.rate_hint = 15;           // > 7 (3-bit) -> clamps
     p.type = AckType::Ack;
     p.drive_advisory = 7;       // > 3 (2-bit) -> clamps
@@ -252,9 +250,8 @@ void test_pack_clamps_out_of_range_fields() {
     const uint64_t raw = packPayload(p);
     EXPECT(verifyPayloadCRC(raw));
     const auto rt = unpackPayload(raw);
-    // group_seq (6-bit) and rate_hint (3-bit) still clamp; frame_mask is now 16-bit so
-    // 0xC5A3 round-trips intact — direct proof the high byte carries data after the
-    // 8->16 widen.
+    // group_seq (6-bit) and rate_hint (3-bit) still clamp; frame_mask is 16-bit so
+    // 0xC5A3 round-trips intact — direct proof the high byte carries data.
     EXPECT_EQ(rt.group_seq, static_cast<uint8_t>(200 & 0x3F));
     EXPECT_EQ(rt.frame_mask, static_cast<uint16_t>(0xC5A3));
     EXPECT_EQ(rt.rate_hint, static_cast<uint8_t>(15 & 0x07));
@@ -264,19 +261,15 @@ void test_pack_clamps_out_of_range_fields() {
 }
 
 // ============================================================================
-// RUNG-CMD (Phase 2, ULTRA_RX_RATE_CMD) — wire bits 42-43 + knob-conditional
-// CRC span. Uses the EXPLICIT-span overloads so the assertions are immune to
-// env ordering (the parameter-less overloads latch ULTRA_RX_RATE_CMD once,
-// process-wide).
+// RUNG-CMD — wire bits 42-43 + the CRC span parameter. Uses the EXPLICIT-span
+// overloads to test both spans (the parameter-less overloads always use the
+// covering production span, rungCmdCrcSpanEnabled()).
 // ============================================================================
 
 void test_rung_cmd_knob_off_span_is_byte_identical() {
     std::printf("[test] rung_cmd_knob_off_span_is_byte_identical\n");
-    // Knob-OFF span (28-bit CRC message): two payloads differing ONLY in rung_cmd
-    // must differ ONLY in bits 42-43 — identical CRC field. With the production
-    // knob-OFF emitter always writing rung_cmd=0, the packed payload is therefore
-    // bit-identical to a pre-Phase-2 build's (bits 42-43 were the transmitted
-    // Hamming zero-pad).
+    // Uncovered span (28-bit CRC message): two payloads differing ONLY in rung_cmd
+    // must differ ONLY in bits 42-43 — identical CRC field.
     ToneBurstAckPayload a;
     a.group_seq = 5; a.frame_mask = 0x0F0F; a.rate_hint = 2; a.type = AckType::Ack;
     a.drive_advisory = kDriveAdvisoryHold;
@@ -290,10 +283,8 @@ void test_rung_cmd_knob_off_span_is_byte_identical() {
               static_cast<uint64_t>(kRungCmdDownHard) << kBitOffsetRungCmd);
     EXPECT(verifyPayloadCRC(raw_a, false));
     EXPECT(verifyPayloadCRC(raw_b, false));
-    // Under the OFF span a flipped command bit is invisible to the CRC (Hamming-only,
-    // like move_epoch) — this documents WHY the knob-ON span must cover it: the
-    // knob-OFF consume side ignores the field entirely, so the exposure is nil OFF
-    // and CRC-closed ON.
+    // Under the uncovered span a flipped command bit is invisible to the CRC
+    // (Hamming-only, like move_epoch) — this is WHY the production span covers it.
     EXPECT(verifyPayloadCRC(raw_a ^ (1ull << kBitOffsetRungCmd), false));
 }
 
@@ -321,8 +312,8 @@ void test_rung_cmd_knob_on_span_covers_command() {
     const uint32_t crc_q = static_cast<uint32_t>(
         (raw_q >> kBitOffsetCRC) & ((1u << kPayloadCRCBits) - 1u));
     EXPECT(crc_p != crc_q);
-    // move_epoch stays OUTSIDE the CRC in BOTH spans (its own knob's byte-identity
-    // rationale is untouched by Phase 2): flipping it never fails either span.
+    // move_epoch stays OUTSIDE the CRC in BOTH spans: flipping it never fails
+    // either span.
     EXPECT(verifyPayloadCRC(raw ^ (1ull << kBitOffsetMoveEpoch), true));
 
     // Round-trip under the ON span, including the dibit codec (airtime-invariant:
@@ -382,8 +373,8 @@ void test_crc12_detects_single_bit_flips() {
         if (!verifyPayloadCRC(flipped)) ++caught;
     }
     EXPECT_EQ(caught, static_cast<int>(kPayloadUsefulBits));
-    // The drive-advisory bits [38..39] are inside the CRC coverage (widened
-    // 2026-07-02): a flipped advisory bit must also fail the CRC. 1ull — the
+    // The drive-advisory bits [38..39] are inside the CRC coverage: a flipped
+    // advisory bit must also fail the CRC. 1ull — the
     // advisory offset is past bit 31.
     int advisory_caught = 0;
     for (uint32_t i = 0; i < kPayloadDriveAdvisoryBits; ++i) {
@@ -588,7 +579,7 @@ void test_costas_autocorrelation_peak() {
 
 void test_symbol_ms_staircase() {
     std::printf("[test] symbol_ms_staircase\n");
-    // RE-MEASURED 2026-11-08 for the two-subband (frequency-diversity) ACK by
+    // MEASURED for the two-subband (frequency-diversity) ACK by
     // tools/measure_ack_staircase (production detectAndDecode, equal peak, 400-1000 trials per
     // short cell): 95 %-decode edges
     //
@@ -598,9 +589,7 @@ void test_symbol_ms_staircase() {
     //        50 ms  |  -6 dB |   0  |    +2
     //       100 ms  | -10 dB |  -2  |  (floor)
     //
-    // (2026-08-01 single-tone table, 24 trials/cell: AWGN -4/-8/-10, Good +10/+2/-2, with a
-    // 200 ms bottom rung the production monitor could never decode.) Edges below carry the
-    // +2 dB kAckEdgeMarginDb (the sweep omits real-radio impairment).
+    // Edges below carry the +2 dB kAckEdgeMarginDb (the sweep omits real-radio impairment).
     // AWGN column (fading_present defaults to false):
     EXPECT_EQ(symbolMsForSNR(25.0f), kSymbolMsHighSNR);
     EXPECT_EQ(symbolMsForSNR(2.0f), kSymbolMsHighSNR);    // measured 0 + 2 margin
@@ -608,12 +597,12 @@ void test_symbol_ms_staircase() {
     EXPECT_EQ(symbolMsForSNR(-2.0f), kSymbolMsMidSNR);    // measured -4 + 2
     EXPECT_EQ(symbolMsForSNR(-2.1f), kSymbolMsLowSNR);
     EXPECT_EQ(symbolMsForSNR(-4.0f), kSymbolMsLowSNR);    // measured -6 + 2
-    EXPECT_EQ(symbolMsForSNR(-4.1f), kSymbolMsWeakSNR);   // 100 ms edge -6 + 2 (2026-11-22)
-    EXPECT_EQ(symbolMsForSNR(-20.0f), kSymbolMsWeakSNR);  // 200 ms floor since 2026-11-22
+    EXPECT_EQ(symbolMsForSNR(-4.1f), kSymbolMsWeakSNR);   // 100 ms edge -6 + 2
+    EXPECT_EQ(symbolMsForSNR(-20.0f), kSymbolMsWeakSNR);  // 200 ms floor
 
     // FADING column — materially stricter: a deep null inside a short symbol is unrecoverable.
     EXPECT_EQ(symbolMsForSNR(25.0f, true), kSymbolMsHighSNR);
-    EXPECT_EQ(symbolMsForSNR(10.0f, true), kSymbolMsHighSNR);  // +8 + 2 (a 12 dB edge lost on the GUI, 2026-11-26)
+    EXPECT_EQ(symbolMsForSNR(10.0f, true), kSymbolMsHighSNR);  // +8 + 2 (a 12 dB edge measured slower on the GUI gate)
     EXPECT_EQ(symbolMsForSNR(9.9f,  true), kSymbolMsMidSNR);
     EXPECT_EQ(symbolMsForSNR(6.0f,  true), kSymbolMsMidSNR);   // Moderate +4 + 2
     EXPECT_EQ(symbolMsForSNR(5.9f,  true), kSymbolMsLowSNR);
@@ -621,7 +610,7 @@ void test_symbol_ms_staircase() {
     EXPECT_EQ(symbolMsForSNR(3.9f,  true), kSymbolMsMargSNR);
     EXPECT_EQ(symbolMsForSNR(2.0f,  true), kSymbolMsMargSNR);  // 100 ms edge 0 + 2
     EXPECT_EQ(symbolMsForSNR(1.9f,  true), kSymbolMsWeakSNR);
-    EXPECT_EQ(symbolMsForSNR(-20.0f, true), kSymbolMsWeakSNR); // 200 ms floor since 2026-11-22
+    EXPECT_EQ(symbolMsForSNR(-20.0f, true), kSymbolMsWeakSNR); // 200 ms floor
 
     // Every value the staircase can return is a rung the production monitor scans
     // (kStaircaseSymbolMs is its scan set): the 200 ms rung was a guaranteed miss.

@@ -1,4 +1,4 @@
-// Tone-ACK candidate floor from the false-ACK budget (tone_ack_false_alarm.hpp, 2026-11-22).
+// Tone-ACK candidate floor from the false-ACK budget (tone_ack_false_alarm.hpp).
 // Pins: the rule reproduces the old single floor at the widest span, lowers it as the protocol
 // predicate gets more selective, never leaves the measured range, keeps the old floor outside the
 // measured conditions (wide carrier search, no diversity), and the monitor applies it per pass

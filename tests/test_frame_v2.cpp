@@ -149,7 +149,7 @@ void test_channel_report_and_quantizers() {
         assert(std::strcmp(flutter.getConditionName(), "Flutter") == 0);
 
         assert(encodeSNR(-99.0f) == 0);
-        assert(std::abs(decodeSNR(0) - kSnrByteFloorDb) < 0.001f);  // -20 dB since 2026-11-22
+        assert(std::abs(decodeSNR(0) - kSnrByteFloorDb) < 0.001f);  // -20 dB
         assert(encodeSNR(99.0f) == 255);
         assert(std::abs(decodeSNR(encodeSNR(15.25f)) - 15.25f) < 0.001f);
 
@@ -515,8 +515,8 @@ void test_connect_frame_roundtrip_and_crc() {
 
         auto serialized = connect.serialize();
         assert(serialized.size() == DataFrame::HEADER_SIZE + ConnectFrame::PAYLOAD_SIZE + DataFrame::CRC_SIZE);
-        // 35 bytes in a fixed 2-codeword R1/4 frame (2026-11-10: the destination callsign is
-        // dst_hash only; 45 bytes in 4 codewords before).
+        // 35 bytes in a fixed 2-codeword R1/4 frame (the destination callsign is carried as
+        // dst_hash only).
         assert(serialized.size() == 35);
         assert(serialized[12] == kConnectFrameCodewords);
 

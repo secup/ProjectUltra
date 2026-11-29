@@ -16,10 +16,8 @@
 #include <string_view>
 #include <vector>
 
-// The two-station integration case (two ModemEngines pumping audio by hand, no channel) was
-// removed 2026-11-23: it predated OTASim and had been disabled since 2026-05-30. Two real
-// ultra_tnc stations over ota_simulator now cover it: tools/tnc_scenario.py (reconnect, short,
-// pingpong, abort, ...) and CTest UltraTncSimAudio.
+// Two-station behaviour is covered by two real ultra_tnc stations over ota_simulator:
+// tools/tnc_scenario.py (reconnect, short, pingpong, abort, ...) and CTest UltraTncSimAudio.
 
 using ultra::tnc::ModemAdapter;
 using ultra::tnc::ModemStats;
@@ -580,7 +578,7 @@ int main() {
         expectLines(h, {"BUFFER 0\r"});
     });
     runner.run("onModemBufferLevel(0) reports staging bytes when present", [] {
-        // Codex review #10: when the modem engine drains to 0 but
+        // When the modem engine drains to 0 but
         // local TCP staging (data_tx_buffer_) still holds bytes,
         // BUFFER 0 must NOT fire — Pat would believe transmission
         // completed and close the session before staged bytes go
@@ -854,7 +852,7 @@ int main() {
                "raw fallback is payload + 1-byte marker");
     });
     runner.run("flushDataTxBuffer keeps staging on engine reject", [] {
-        // Codex review #15: ModemAdapter::sendBinary now returns bool.
+        // ModemAdapter::sendBinary returns bool.
         // When the engine refuses (queue full, not CONNECTED, etc.)
         // staged TCP bytes must NOT be silently dropped — Pat trusts
         // BUFFER N to count them. The session keeps data_tx_buffer_

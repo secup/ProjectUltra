@@ -292,7 +292,7 @@ void test_thresholds_carried_between_constellations() {
     const float on16 = evmThresholdOnFramesDb(kRungIdxQam32R23, Modulation::QAM16);
     CHECK(on16 < own32 - 1.0f && on16 > own32 - 3.0f,
           "32QAM R2/3 on 16QAM frames: " << on16 << " vs own " << own32);
-    // Measured (measure_ack_fer AWGN, 2026-11-10): 16QAM frames read 15.2 dB at 18 dB, where
+    // Measured (measure_ack_fer AWGN): 16QAM frames read 15.2 dB at 18 dB, where
     // 32QAM R2/3 loses no frame, and 13.0 dB at 15 dB, where it loses every frame.
     EvmRateSelector at18;
     at18.observeGroup(kRungIdxQam16R23, frames(15.2f, 5), 5, 5);

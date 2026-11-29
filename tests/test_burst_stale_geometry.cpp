@@ -1,6 +1,6 @@
 // test_burst_stale_geometry.cpp
 //
-// BUG-BURST-STALE-GEOMETRY (2026-07-28) — regression gate for BOTH defects on the
+// BUG-BURST-STALE-GEOMETRY — regression gate for BOTH defects on the
 // burst group-start path. They are independent and this file pins each one:
 //
 //   (A) TRUNCATION / ALIGNMENT — the defect that produces the operator-visible
@@ -11,9 +11,9 @@
 //       `frame_len = std::min(frame_len, available)` silently TRUNCATES
 //       frame 1. burst_next_pos_ AND burst_data_start_abs_ are both derived from that
 //       length, so the whole group lands early; refreshBurstAirEnd() inherits the
-//       error and the F176 half-duplex ack interlock opens INSIDE the sender's own
+//       error and the half-duplex ack interlock opens INSIDE the sender's own
 //       key-down. The ack is transmitted into the peer's transmission, is lost, and
-//       the sender eats a full ARQ RTO (17.5 s measured; 28.2 s between useful acks).
+//       the sender eats a full ARQ RTO.
 //       FIX: never arm a burst group from a truncated frame — defer and retry.
 //
 //   (B) STALE GEOMETRY. A missed BURST_HEADER descriptor after a rung switch leaves
@@ -770,8 +770,8 @@ StructureMemberResult runStructureMemberAnchorTrial() {
     return r;
 }
 
-// BUG-HINT-REPLAYS-DECODED-BURST (2026-11-27): a group that starts with a full chirp anchor and is
-// acquired by frame structure (the production default) was decoded a SECOND time when the
+// BUG-HINT-REPLAYS-DECODED-BURST: a group that starts with a full chirp anchor and is
+// acquired by frame structure (the production default) must not be decoded a SECOND time when the
 // dual-listen MC-DPSK decoder's chirp lock on the same anchor arrived after the group was
 // delivered: the hint's "already decoded" test read only the search floor, which the burst path
 // does not advance. GUI ITU Good 8 dB seed 64: one 4-frame group delivered twice 80 ms apart (two

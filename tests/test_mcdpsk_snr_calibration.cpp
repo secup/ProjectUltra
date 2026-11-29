@@ -203,7 +203,7 @@ int main() {
         else std::cout << "  -- (no est)";
         std::cout << "\n";
         // GATE (AWGN): |mean err| <= 1.0 dB at every point 0..25 dB. Measured
-        // table at kDataAidedResidualCalDb = +0.5 (5 seeds/point, 2026-07-01):
+        // table at kDataAidedResidualCalDb = +0.5 (5 seeds/point):
         //   true   0    5    10   15   20   25
         //   err   +0.5 -0.1 -0.1 -0.0 +0.4 +0.1  (dB, estimate - true)
         // Calibration story (full derivation in multi_carrier_dpsk.hpp):
@@ -247,9 +247,9 @@ int main() {
     }
 
     // REGRESSION GATE 3 (BUG-MCDPSK-TRAINING-SNR-CFO): both estimates are invariant to the dial
-    // offset. The correlator removes the CFO, so the training fit must put it back; until
-    // 2026-11-11 it did not, and at +7.3 Hz the training estimate read -2.4 dB at ANY SNR (the
-    // fitted model kept its power but lost its phase). Gate: the mean estimate at each offset
+    // offset. The correlator removes the CFO, so the training fit must put it back; without it,
+    // at +7.3 Hz the training estimate reads -2.4 dB at ANY SNR (the fitted model keeps its
+    // power but loses its phase). Gate: the mean estimate at each offset
     // within 1 dB of the same seeds at 0 Hz, over MC-DPSK's operating range (6, 12 dB: the
     // training value is routed only for a failed MC-DPSK frame, below the OFDM entry floor plus
     // the crossing margin). 18-30 dB are printed, not gated: there the training estimate under-

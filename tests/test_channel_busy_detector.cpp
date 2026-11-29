@@ -351,8 +351,8 @@ void testRelearnsRisenNoiseFloorAfterLowSeed() {
 }
 
 // A half-duplex station hears digital silence while its own transmitter is keyed. Learned as noise,
-// an 8 s burst filled the 5 s floor window with zeros: floor 0, every real noise sample refused by
-// the 0 x 2 admission gate, busy until the 25 s relearn (GUI half-duplex gate, 2026-11-11).
+// an 8 s burst fills the 5 s floor window with zeros: floor 0, every real noise sample refused by
+// the 0 x 2 admission gate, busy until the 25 s relearn.
 void testDigitalSilenceIsNotNoise() {
     ChannelBusyDetectorConfig cfg = ultra::audio::ratiometricHfCarrierSenseConfig();
     cfg.quiet_hold_ms = 30;

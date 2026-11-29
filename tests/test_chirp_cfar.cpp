@@ -1,4 +1,4 @@
-// BUG-NB-CHIRP-FALSE-LOCK-FILTERED (2026-11-12): the dual-chirp detector's threshold must be
+// BUG-NB-CHIRP-FALSE-LOCK-FILTERED: the dual-chirp detector's threshold must be
 // referenced to the noise actually in the chirp's band.
 //
 // A normalized matched-filter correlation against noise has a spread set by the noise inside the

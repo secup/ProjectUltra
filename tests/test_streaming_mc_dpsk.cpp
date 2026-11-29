@@ -179,7 +179,7 @@ bool runLowAmplitudePing(const char* name,
     return true;
 }
 
-// MC-DPSK rate change (2026-11-11): the sender changes constellation between bursts and the
+// MC-DPSK rate change: the sender changes constellation between bursts and the
 // receiver may still be configured for the other one (a lost command, or its own data mode). The
 // burst's first frame is re-demodulated at the other constellation and the rest of the burst
 // follows it. Production geometry: 8 carriers, 1024 samples/symbol, R1/4.
@@ -346,7 +346,7 @@ bool runMfskBurstsAtDbpskReceiver() {
     return ok;
 }
 
-// BUG-MCDPSK-REBUILD-DROPS-MODULATION (TNC marathon, ITU Good 10 dB, 2026-11-23): a sender whose
+// BUG-MCDPSK-REBUILD-DROPS-MODULATION: a sender whose
 // follow crossed OFDM -> MC-DPSK got its data mode (16-FSK-F) and THEN a carrier/symbol config of
 // another bits-per-symbol; the config rebuilt the waveform at the config's constellation (DQPSK)
 // while the encoder still called it 16-FSK-F. Every frame went out 11 dB too weak and the peer
@@ -573,8 +573,8 @@ bool runCompactBurst(const char* name, Modulation tx_mod, bool corrupt_middle,
 
 // Per-frame physical SNR (handoff §2, per-frame semantics): every frame of a compact burst reports
 // the power ratio of ITS OWN span. The middle frame goes out 6 dB down; a receiver that re-publishes
-// the first frame's training snapshot for the continuations (the 2026-11-12 defect: "physical
-// 4.7 dB x3" on a 20 dB channel, GUI step-up seed 43) reads all three alike. Also through the
+// the first frame's training snapshot for the continuations (reading e.g. "physical
+// 4.7 dB x3" on a 20 dB channel) reads all three alike. Also through the
 // first-frame constellation retry (a DQPSK burst at a DBPSK receiver), whose re-demodulated first
 // frame must keep its own reading.
 bool runCompactBurstPhysicalPerFrame(Modulation tx_mod, Modulation rx_configured) {
@@ -1028,8 +1028,8 @@ int main() {
                      connect_serialized, v2::FrameType::CONNECT)) return 1;
     if (!runContinuousBurstLoopback()) return 1;
     if (!runConstellationChangeBurst(Modulation::DQPSK, Modulation::DBPSK)) return 1;
-    // (The DBPSK-burst-at-a-DQPSK-receiver case went with DBPSK as a data rung, 2026-11-23: the
-    // middle rung is 16-FSK-F, whose frames are compact-only - covered below.)
+    // (DBPSK is not a data rung: the middle rung is 16-FSK-F, whose frames are compact-only -
+    // covered below.)
     if (!runLostFrameReport()) return 1;
     if (!runListenerGateClearedByCompletedTurn(false)) return 1;  // the defect, reproduced
     if (!runListenerGateClearedByCompletedTurn(true)) return 1;
@@ -1039,7 +1039,7 @@ int main() {
     if (!runCompactBurst("compact burst", Modulation::DBPSK, false)) return 1;
     if (!runCompactBurst("compact burst, middle frame lost", Modulation::DBPSK, true)) return 1;
     if (!runCompactBurst("compact DQPSK burst at a DBPSK receiver", Modulation::DQPSK, false)) return 1;
-    // 16-FSK, the bottom rung (2026-11-22): at a receiver commanded there (its peek must cover a
+    // 16-FSK, the bottom rung: at a receiver commanded there (its peek must cover a
     // 486-symbol frame), and at a DBPSK receiver (the sender's timeout dropped it one rung: the
     // first frame fails in the DPSK-sized window and the receiver waits for a 16-FSK span).
     // A 16-FSK frame (3 codewords) is 10.4 s on air: the timing-derived window is one frame.
@@ -1062,7 +1062,7 @@ int main() {
     std::cout << "(look-ahead allowed, for reference:) ";
     runControlFrameAtListener(Modulation::MFSK16_FAST, 3.0f, 2, 7.3f, false, 1);
     if (!runControlFrameAtListener(Modulation::MFSK16_FAST, 3.0f, 2, 7.3f, true, 1)) return 1;
-    // 16-FSK-F, the middle rung (2026-11-23): half-length frames at its own receiver, under a DQPSK
+    // 16-FSK-F, the middle rung: half-length frames at its own receiver, under a DQPSK
     // receiver (the sender dropped one rung on a timeout; the DQPSK receiver's peek covers its
     // frame), and DQPSK above it (a probe the receiver commanded but has not configured yet).
     const uint16_t fast_window = static_cast<uint16_t>(

@@ -779,7 +779,7 @@ bool test_below_window_file_salvage() {
     if (channel.size() != 0)
         FAIL("In-order frame below batch threshold should not SACK yet");
 
-    // Below-window FILE_DATA (seq=0 again, DIFFERENT bytes — the W16 regrid case):
+    // Below-window FILE_DATA (seq=0 again, DIFFERENT bytes — the regrid case):
     // must be salvaged up the delivery callback AND still emit the recovery SACK.
     rx.onFrameReceived(v2::DataFrame::makeData("TX1", "RX1", 0, file_chunk_b).serialize());
     if (received.size() != 2)
@@ -882,9 +882,8 @@ bool test_move_epoch_bump_on_abort_and_stamp() {
     return true;
 }
 
-// TX side, second bump site (2026-07-04 fix, Phase-2 adversarial-review finding):
-// a mid-window regrid through the CW-change abort ALONE — same code rate, so
-// setCodeRate early-returns — must ALSO enter a new era. This is the Phase-2
+// TX side, second bump site: a mid-window regrid through the CW-change abort ALONE —
+// same code rate, so setCodeRate early-returns — must ALSO enter a new era. This is the
 // receiver-commanded QAM16 R3/4 -> QPSK R3/4 demote shape: without the bump the
 // receiver's in-order rx_base is stranded below the abandoned seqs with no
 // rebase-anchor (BUG-ARQ-SEQ-COLLISION by the other door).
@@ -934,7 +933,7 @@ bool test_move_epoch_bump_on_cw_abort_same_rate() {
     return true;
 }
 
-// RX side: the W16 regrid case. A below-window seq with a NEWER epoch and the
+// RX side: the regrid case. A below-window seq with a NEWER epoch and the
 // EPOCH_REBASE anchor is NOT a duplicate — the receiver adopts the era,
 // re-anchors rx_base to the rebase seq, and DELIVERS the re-gridded content
 // (TEXT payload here, proving it is the epoch machinery — not the FILE salvage —
@@ -955,7 +954,7 @@ bool test_move_epoch_regrid_resend_accepted() {
     rx.setDataReceivedCallback([&](const Bytes& data) { received.push_back(data); });
 
     // Era 0: deliver seqs 0..2 (one-way ACK loss at the sender is invisible here —
-    // the receiver's base simply runs ahead, the W16 precondition).
+    // the receiver's base simply runs ahead, the regrid precondition).
     for (uint16_t s = 0; s < 3; ++s) {
         rx.onFrameReceived(makeEpochData(s, Bytes{static_cast<uint8_t>(s)}, 0, s == 0));
     }
@@ -998,7 +997,7 @@ bool test_move_epoch_regrid_resend_accepted() {
 }
 
 // TX side: an ACK whose epoch echo predates the current TX epoch is IGNORED for
-// retirement (the W16 phantom-retire arm), and a current-epoch ACK then retires.
+// retirement (no phantom retire), and a current-epoch ACK then retires.
 bool test_move_epoch_stale_ack_ignored() {
     TEST("MOVE-EPOCH: stale-epoch ACK ignored, fresh-epoch ACK retires");
 
@@ -1024,7 +1023,7 @@ bool test_move_epoch_stale_ack_ignored() {
     if (tx.getAvailableSlots() != 1)
         FAIL("Expected 3 frames in flight after the post-abort refill");
 
-    // Stale-era ACK (epoch bits 0) cumulatively acking seqs 0..2 — the exact W16
+    // Stale-era ACK (epoch bits 0) cumulatively acking seqs 0..2 — an
     // out-of-window SACK. Must NOT retire anything.
     if (tx.onToneBurstAck(/*group_seq6=*/2, /*bitmap=*/0, /*move_epoch=*/0))
         FAIL("Stale-epoch tone ACK must report rejected to its Connection caller");
@@ -1113,12 +1112,10 @@ bool test_move_epoch_unanchored_wait_for_rebase() {
     return true;
 }
 
-// Pins the ADOPTION-group window arithmetic (written as the F144/F145 "lost
-// last frame" repro; the repro came back GREEN and exposed a LOG-CONVENTION
-// misread instead: the ack wire value is highest-received = rx_base-1, while
-// the adoption log prints next-expected — ack base=9 after group 5..9 is
-// CORRECT). Kept as the regression pin: a rewound epoch group must deliver
-// every frame and advance rx_base past its last seq.
+// Pins the ADOPTION-group window arithmetic: a rewound epoch group must deliver
+// every frame and advance rx_base past its last seq. (Log convention: the ack
+// wire value is highest-received = rx_base-1, while the adoption log prints
+// next-expected — ack base=9 after group 5..9 is CORRECT.)
 bool test_move_epoch_adoption_group_advances_past_last_frame() {
     TEST("MOVE-EPOCH: adoption group advances rx_base past its LAST frame");
 
@@ -1133,7 +1130,7 @@ bool test_move_epoch_adoption_group_advances_past_last_frame() {
     rx.setTransmitCallback([](const Bytes&) {});
 
     // Epoch-1 history: seqs 0..7 delivered in order, base -> 8 (the receiver's
-    // pre-switch state; F145 sat at base 8 when the rate change hit).
+    // pre-switch state when the rate change hits).
     rx.beginGroupReceive();
     for (uint16_t s = 0; s <= 7; ++s) {
         rx.onFrameReceived(makeEpochData(s, Bytes{static_cast<uint8_t>(s)}, 1, s == 0));
@@ -1161,11 +1158,11 @@ bool test_move_epoch_adoption_group_advances_past_last_frame() {
     return true;
 }
 
-// F168 SACKED-BYTES DURABILITY: buffered out-of-order FILE frames (SACKed —
+// SACKED-BYTES DURABILITY: buffered out-of-order FILE frames (SACKed —
 // the sender retires them and NEVER resends them) must
 // be DELIVERED to the file layer when an epoch adoption discards the RX
-// window, or the bytes are gone forever (F168: sender "complete" at 100%,
-// receiver stranded at 50%, 640 s wedge).
+// window, or the bytes are gone forever (sender "complete" at 100%,
+// receiver stranded).
 bool test_epoch_adoption_salvages_buffered_file_frames() {
     TEST("epoch adoption delivers buffered FILE frames before discarding");
 

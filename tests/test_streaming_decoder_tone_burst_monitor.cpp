@@ -201,7 +201,7 @@ void test_streaming_decoder_pure_silence_does_not_fire_monitor() {
     EXPECT_EQ(dec.toneBurstAcksDetected(), static_cast<uint64_t>(0));
 }
 
-// Carrier-offset prior (2026-11-08): the decoder hands the monitor its tracked reverse-link CFO
+// Carrier-offset prior: the decoder hands the monitor its tracked reverse-link CFO
 // as the detector's prior. This pins the SIGN convention end to end — the tracker reads the
 // physical shift of the received audio (rx = tx shifted by +cfo) and the detector probes f +
 // prior — on the rung where it matters: a 100 ms ACK shifted +7.3 Hz at -4 dB in-band decodes

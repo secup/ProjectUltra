@@ -339,7 +339,7 @@ void checkCfoInjectionPreservesBandEdgeTone() {
 
 }  // namespace
 
-// FrequencyShiftChannelModel (2026-11-08): the receiver-side dial offset must be CHUNK-INVARIANT
+// FrequencyShiftChannelModel: the receiver-side dial offset must be CHUNK-INVARIANT
 // (OTASim feeds ~tick-sized chunks: chunked output must equal a single-call output exactly —
 // that is what "no block-edge artifacts" means), and must move every in-band frequency by
 // exactly +cfo with the image (f - cfo) and the unshifted residual (f) far down. Also: cfo = 0
@@ -415,7 +415,7 @@ void checkStreamingCfoAcrossChunks() {
     }
 }
 
-// Receive IF filter (2026-11-10): a 500 Hz filter at 1500 Hz passes the band at unity gain,
+// Receive IF filter: a 500 Hz filter at 1500 Hz passes the band at unity gain,
 // rejects what lies outside, and is chunk-invariant.
 void checkRxBandpassFilter() {
     using ultra::ota_channel_core::RxBandpassChannelModel;
