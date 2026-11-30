@@ -55,7 +55,7 @@ fading at 15 dB, each loss an ~8.7 s timeout (BUG-SHORT-FRAME-FADE-LOSS). All 13
 | pingpong whole scenario | 166 s | 116 s |
 | bulk_then_short: bulk / reply / forward | 52.0 / 36.0 / 18.4 s | 51.8 / 9.1 / 9.1 s |
 | chunked 400 B | 36.6 s | 27.7 s |
-| marathon (5 sessions) | MAIN_GOOD_MARATHON | 1321 s |
+| marathon (5 sessions) | 1528 s | 1321 s |
 
 Single fading seeds carry ~30 s fade-loss timeouts in both builds (main: pingpong turn 6 35 s; this
 change: short b2a 5 B 41 s), so the Good column is a locator; the 20-seed table above is the measure.
