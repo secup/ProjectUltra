@@ -255,7 +255,8 @@ class Rig:
                      "--session-id", "lobby", "--callsign", call,
                      "--bind", "127.0.0.1", "--port", str(port),
                      "--log-level", "debug", "--log-category", "all",
-                     "--log-file", os.path.join(self.out, f"{name}.log")] + (
+                     "--log-file", os.path.join(self.out, f"{name}.log"),
+                     "--receive-dir", os.path.join(self.out, f"{name}_received")] + (
                         [] if self.args.vox_unannounced else station_vox_args(self.args.vox)),
                     stdout=stdout, stderr=subprocess.STDOUT, env=env)
                 deadline = time.monotonic() + 20
@@ -720,6 +721,70 @@ def sc_commands(rig):
     a.wait_line(lambda l: l == "IAMALIVE", 70, start=m, what="IAMALIVE")
 
 
+def sc_extensions(rig):
+    """TNC extensions: SENDMSG both ways with delivery receipts (and no stray data-port copy), a
+    SENDFILE that arrives byte for byte under its own name, then ordinary data-port traffic."""
+    a, b = rig.alpha, rig.bravo
+    setup(rig)
+    connect(rig)
+
+    def send_msg(src, dst, text, label):
+        ms, md = src.mark(), dst.mark()
+        t0 = src.now()
+        src.send(f"SENDMSG {text}")
+        _, q = src.wait_line(lambda l: l.startswith("MSG QUEUED") or l == "WRONG", 10, start=ms,
+                             what="MSG QUEUED")
+        if q == "WRONG":
+            raise Fail(f"{label}: SENDMSG refused")
+        msg_id = q.split()[2]
+        tr, line = dst.wait_line(lambda l: l.startswith("MSG RECEIVED"), rig.args.msg_timeout,
+                                 start=md, what=f"{label} MSG RECEIVED")
+        want = f"MSG RECEIVED {src.name} {text}"
+        if line != want:
+            raise Fail(f"{label}: got '{line}', want '{want}'")
+        td, _ = src.wait_line(lambda l: l == f"MSG DELIVERED {msg_id}", rig.args.msg_timeout,
+                              start=ms, what=f"{label} MSG DELIVERED {msg_id}")
+        rig.metric(f"{label}_received_s", f"{tr - t0:.1f}")
+        rig.metric(f"{label}_delivered_s", f"{td - t0:.1f}")
+
+    send_msg(a, b, "hello BRAVO, this is a chat line", "msg_a2b")
+    send_msg(b, a, "copy ALPHA 73", "msg_b2a")
+    for h in (a, b):
+        if len(h.data):
+            raise Fail(f"{h.name}: a text message also came out of the data port ({len(h.data)} B)")
+
+    # SENDFILE: an 8 KB binary file with a space in its name.
+    payload = bin_bytes(8000, 4242)
+    src_path = os.path.join(rig.out, "photo test.bin")
+    with open(src_path, "wb") as f:
+        f.write(payload)
+    ma, mb = a.mark(), b.mark()
+    t0 = a.now()
+    a.send(f"SENDFILE {src_path}")
+    _, q = a.wait_line(lambda l: l.startswith("FILE QUEUED") or l == "WRONG", 10, start=ma,
+                       what="FILE QUEUED")
+    if q != "FILE QUEUED 8000 photo test.bin":
+        raise Fail(f"SENDFILE -> '{q}'")
+    tr, line = b.wait_line(lambda l: l.startswith("FILE RECEIVED"), rig.args.bulk_timeout,
+                           start=mb, what="FILE RECEIVED")
+    parts = line.split(" ", 3)
+    if len(parts) < 4 or parts[2] != "8000" or not parts[3].endswith("photo test.bin"):
+        raise Fail(f"FILE RECEIVED line '{line}'")
+    with open(parts[3], "rb") as f:
+        if f.read() != payload:
+            raise Fail("received file differs from the sent one")
+    ts, _ = a.wait_line(lambda l: l == "FILE SENT photo test.bin", 60, start=ma, what="FILE SENT")
+    rig.metric("file_8000B_received_s", f"{tr - t0:.1f}")
+    rig.metric("file_8000B_sent_s", f"{ts - t0:.1f}")
+    if len(b.data):
+        raise Fail(f"BRAVO: the named file also came out of the data port ({len(b.data)} B)")
+
+    # The ordinary data port still works, both ways.
+    deliver(rig, a, b, msg_bytes(300, 77), "data_a2b_300B", rig.args.msg_timeout)
+    deliver(rig, b, a, msg_bytes(200, 78), "data_b2a_200B", rig.args.msg_timeout)
+    disconnect(rig, a)
+
+
 SCENARIOS = {
     "commands": sc_commands,
     "short": sc_short,
@@ -735,6 +800,7 @@ SCENARIOS = {
     "simultaneous": sc_simultaneous,
     "marathon": sc_marathon,
     "cancel": sc_cancel,
+    "extensions": sc_extensions,
 }
 
 

@@ -57,6 +57,9 @@ struct Config {
     // The radio's VOX delay when it keys on the audio (VOX / external PTT): it stays in transmit
     // this long after our audio ends. Announced to the peer (INV-TX-RELEASE-001). 0 = PTT keying.
     int vox_delay_ms = 0;
+    // Where a named file from the peer (SENDFILE / the GUI's Send File) is saved. Empty = the
+    // user's Downloads folder when it exists, else the current directory.
+    std::string receive_dir;
     ultra::LogLevel log_level = ultra::LogLevel::INFO;
     bool log_level_set = false;
     std::string log_categories;

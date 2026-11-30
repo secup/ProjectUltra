@@ -513,6 +513,21 @@ private:
         engine_.setLocalCallsign(cfg_.callsign);
         engine_.setOwnTxReleaseMs(ultra::protocol::connection_policy::ownTxReleaseMs(cfg_.vox_delay_ms));
         modem_.setOwnVoxKeying(cfg_.vox_delay_ms > 0);
+        {
+            std::string dir = cfg_.receive_dir;
+            if (dir.empty()) {
+                const char* home = std::getenv("HOME");
+                if (!home || !*home) home = std::getenv("USERPROFILE");
+                std::error_code ec;
+                if (home && *home && std::filesystem::is_directory(
+                                         std::filesystem::path(home) / "Downloads", ec)) {
+                    dir = (std::filesystem::path(home) / "Downloads").string();
+                } else {
+                    dir = std::filesystem::current_path(ec).string();
+                }
+            }
+            bridge_.setUserReceiveDirectory(dir);
+        }
         // Peak-limited TX PAPR correction: the hardware path scales every burst to the same peak,
         // so OFDM data rides below the MC-DPSK handshake the peer measures; --sim-audio scales to
         // the same average level (no gap). The measured prior; the GUI refines it live.

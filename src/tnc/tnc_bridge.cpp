@@ -10,9 +10,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <mutex>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -65,7 +67,15 @@ public:
     }
 
     bool sendFile(const std::string& path) override {
-        return engine_.sendFile(path);
+        return sendFileOfKind(path, FileKind::Stream);
+    }
+
+    bool sendNamedFile(const std::string& path) override {
+        return sendFileOfKind(path, FileKind::Named);
+    }
+
+    bool sendMessage(const std::string& text) override {
+        return engine_.sendMessage(text);
     }
 
     size_t getTxBacklogBytes() const override {
@@ -109,7 +119,19 @@ public:
     }
 
     void setConnectionChangedCallback(ConnectionChangedCallback cb) override {
-        engine_.setConnectionChangedCallback(std::move(cb));
+        if (!cb) {
+            engine_.setConnectionChangedCallback({});
+            return;
+        }
+        engine_.setConnectionChangedCallback(
+            [this, cb = std::move(cb)](protocol::ConnectionState state, const std::string& info) {
+                // A session's end drops its queued transfers: no completion is owed any more.
+                if (state == protocol::ConnectionState::DISCONNECTED) {
+                    std::lock_guard<std::mutex> lock(cb_mutex_);
+                    file_kinds_.clear();
+                }
+                cb(state, info);
+            });
     }
 
     void setIncomingCallCallback(IncomingCallCallback cb) override {
@@ -123,20 +145,34 @@ public:
     bool peerClosedGraceActive() const override { return engine_.peerClosedGraceActive(); }
 
     void setSendFailedCallback(std::function<void(const std::string&)> cb) override {
-        if (!cb) {
-            engine_.setFileSentCallback({});
-            engine_.setMessageTxStatusCallback({});
-            return;
+        {
+            std::lock_guard<std::mutex> lock(cb_mutex_);
+            send_failed_cb_ = std::move(cb);
         }
-        engine_.setFileSentCallback([cb](bool success, const std::string& error) {
-            if (!success) cb(error.empty() ? "file unit not delivered" : error);
-        });
-        engine_.setMessageTxStatusCallback(
-            [cb](const protocol::Connection::MessageTxStatusEvent& event) {
-                if (event.status == protocol::Connection::MessageTxStatus::FAILED) {
-                    cb("block not delivered");
-                }
-            });
+        installOutcomeCallbacks();
+    }
+
+    void setTextMessageStatusCallback(
+        std::function<void(bool delivered, const std::string& text)> cb) override {
+        {
+            std::lock_guard<std::mutex> lock(cb_mutex_);
+            text_status_cb_ = std::move(cb);
+        }
+        installOutcomeCallbacks();
+    }
+
+    void setNamedFileSentCallback(
+        std::function<void(bool success, const std::string& error)> cb) override {
+        {
+            std::lock_guard<std::mutex> lock(cb_mutex_);
+            named_file_cb_ = std::move(cb);
+        }
+        installOutcomeCallbacks();
+    }
+
+    void setMessageReceivedCallback(
+        std::function<void(const std::string& from, const std::string& text)> cb) override {
+        engine_.setMessageReceivedCallback(std::move(cb));
     }
 
     void setDataReceivedCallback(DataReceivedCallback cb) override {
@@ -148,7 +184,69 @@ public:
     }
 
 private:
+    // Which kind of file transfer each completion belongs to: the engine finishes them in the
+    // order they were handed over (one in flight, the next queued).
+    enum class FileKind { Stream, Named };
+
+    bool sendFileOfKind(const std::string& path, FileKind kind) {
+        {
+            std::lock_guard<std::mutex> lock(cb_mutex_);
+            file_kinds_.push_back(kind);
+        }
+        if (engine_.sendFile(path)) return true;
+        std::lock_guard<std::mutex> lock(cb_mutex_);
+        file_kinds_.pop_back();
+        return false;
+    }
+
+    // One engine callback per outcome, split here: a data-port block or staged unit that fails is
+    // the host's stream with a hole (send-failed); a text message or named file is reported on its
+    // own. Callbacks run under the engine lock, so they only call the stored functions.
+    void installOutcomeCallbacks() {
+        engine_.setFileSentCallback([this](bool success, const std::string& error) {
+            FileKind kind = FileKind::Stream;
+            std::function<void(const std::string&)> failed;
+            std::function<void(bool, const std::string&)> named;
+            {
+                std::lock_guard<std::mutex> lock(cb_mutex_);
+                if (!file_kinds_.empty()) {
+                    kind = file_kinds_.front();
+                    file_kinds_.pop_front();
+                }
+                failed = send_failed_cb_;
+                named = named_file_cb_;
+            }
+            if (kind == FileKind::Named) {
+                if (named) named(success, error);
+            } else if (!success && failed) {
+                failed(error.empty() ? "file unit not delivered" : error);
+            }
+        });
+        engine_.setMessageTxStatusCallback(
+            [this](const protocol::Connection::MessageTxStatusEvent& event) {
+                using Status = protocol::Connection::MessageTxStatus;
+                if (event.status == Status::SUBMITTED) return;
+                std::function<void(const std::string&)> failed;
+                std::function<void(bool, const std::string&)> text;
+                {
+                    std::lock_guard<std::mutex> lock(cb_mutex_);
+                    failed = send_failed_cb_;
+                    text = text_status_cb_;
+                }
+                if (event.binary) {
+                    if (event.status == Status::FAILED && failed) failed("block not delivered");
+                } else if (text) {
+                    text(event.status == Status::DELIVERED, event.text);
+                }
+            });
+    }
+
     protocol::ProtocolEngine& engine_;
+    std::mutex cb_mutex_;
+    std::deque<FileKind> file_kinds_;
+    std::function<void(const std::string&)> send_failed_cb_;
+    std::function<void(bool, const std::string&)> text_status_cb_;
+    std::function<void(bool, const std::string&)> named_file_cb_;
 };
 
 class TNCServerEventSink final : public TNCBridgeEventSink {
@@ -186,6 +284,10 @@ public:
 
     void postModemIncomingCall(std::string peer) override {
         server_.postModemIncomingCall(std::move(peer));
+    }
+
+    void postModemNotice(std::string line) override {
+        server_.postModemNotice(std::move(line));
     }
 
 private:
@@ -408,6 +510,110 @@ bool TNCBridge::sendFile(const std::string& path) {
     return engine_.sendFile(path);
 }
 
+int TNCBridge::sendMessage(const std::string& text) {
+    if (text.empty()) return 0;
+    int id = 0;
+    {
+        std::lock_guard<std::mutex> lock(ext_mutex_);
+        id = next_message_id_++;
+        if (next_message_id_ <= 0) next_message_id_ = 1;
+        pending_messages_.emplace_back(id, text);
+    }
+    if (engine_.sendMessage(text)) return id;
+    std::lock_guard<std::mutex> lock(ext_mutex_);
+    pending_messages_.pop_back();
+    return 0;
+}
+
+bool TNCBridge::sendNamedFile(const std::string& path) {
+    const std::string name = std::filesystem::path(path).filename().string();
+    {
+        std::lock_guard<std::mutex> lock(ext_mutex_);
+        pending_named_files_.push_back(name);
+    }
+    if (engine_.sendNamedFile(path)) return true;
+    std::lock_guard<std::mutex> lock(ext_mutex_);
+    pending_named_files_.pop_back();
+    return false;
+}
+
+void TNCBridge::setUserReceiveDirectory(const std::string& dir) {
+    std::lock_guard<std::mutex> lock(ext_mutex_);
+    user_receive_dir_ = dir;
+}
+
+void TNCBridge::postNotice(std::string line) {
+    if (auto sink = snapshotEventSink()) {
+        sink->postModemNotice(std::move(line));
+    }
+}
+
+namespace {
+// One command-port line: a CR or LF inside the text would end the line early.
+std::string singleLine(std::string text) {
+    for (char& c : text) {
+        if (c == '\r' || c == '\n') c = ' ';
+    }
+    return text;
+}
+}  // namespace
+
+void TNCBridge::onMessageReceived(const std::string& from, const std::string& text) {
+    {
+        std::lock_guard<std::mutex> lock(ext_mutex_);
+        suppress_data_text_ = text;  // the engine hands the same bytes to the data callback next
+    }
+    postNotice("MSG RECEIVED " + (from.empty() ? std::string("?") : from) + " " + singleLine(text));
+}
+
+void TNCBridge::onTextMessageStatus(bool delivered, const std::string& text) {
+    int id = 0;
+    {
+        std::lock_guard<std::mutex> lock(ext_mutex_);
+        for (auto it = pending_messages_.begin(); it != pending_messages_.end(); ++it) {
+            if (it->second == text) {
+                id = it->first;
+                pending_messages_.erase(it);
+                break;
+            }
+        }
+    }
+    if (id > 0) {
+        postNotice(std::string(delivered ? "MSG DELIVERED " : "MSG FAILED ") + std::to_string(id));
+    }
+}
+
+void TNCBridge::onNamedFileSent(bool success, const std::string& error) {
+    std::string name;
+    {
+        std::lock_guard<std::mutex> lock(ext_mutex_);
+        if (!pending_named_files_.empty()) {
+            name = pending_named_files_.front();
+            pending_named_files_.pop_front();
+        }
+    }
+    if (success) {
+        postNotice("FILE SENT " + name);
+    } else {
+        LOG_WARN("TNC", "named file %s not delivered: %s", name.c_str(), error.c_str());
+        postNotice("FILE FAILED " + name);
+    }
+}
+
+// The session ended: what is still pending was never confirmed delivered.
+void TNCBridge::failPendingExtensions() {
+    std::deque<std::pair<int, std::string>> messages;
+    std::deque<std::string> files;
+    {
+        std::lock_guard<std::mutex> lock(ext_mutex_);
+        messages.swap(pending_messages_);
+        files.swap(pending_named_files_);
+        suppress_data_text_.clear();
+    }
+    for (const auto& m : messages) postNotice("MSG FAILED " + std::to_string(m.first));
+    for (const auto& f : files) postNotice("FILE FAILED " + f);
+}
+
 int TNCBridge::getTxBackloggBytes() const {
     return getTxBacklogBytes();
 }
@@ -554,6 +760,12 @@ void TNCBridge::wirePECallbacks() {
     });
     engine_.setPeerClosedCallback([this]() { onPeerClosed(); });
     engine_.setSendFailedCallback([this](const std::string& what) { onSendFailed(what); });
+    engine_.setMessageReceivedCallback(
+        [this](const std::string& from, const std::string& text) { onMessageReceived(from, text); });
+    engine_.setTextMessageStatusCallback(
+        [this](bool delivered, const std::string& text) { onTextMessageStatus(delivered, text); });
+    engine_.setNamedFileSentCallback(
+        [this](bool success, const std::string& error) { onNamedFileSent(success, error); });
 }
 
 void TNCBridge::clearPECallbacks() {
@@ -563,6 +775,9 @@ void TNCBridge::clearPECallbacks() {
     engine_.setIncomingCallCallback({});
     engine_.setPeerClosedCallback({});
     engine_.setSendFailedCallback({});
+    engine_.setMessageReceivedCallback({});
+    engine_.setTextMessageStatusCallback({});
+    engine_.setNamedFileSentCallback({});
 }
 
 void TNCBridge::onConnectionChanged(protocol::ConnectionState state, const std::string& info) {
@@ -618,6 +833,7 @@ void TNCBridge::onConnectionChanged(protocol::ConnectionState state, const std::
         }
     } else if (state == protocol::ConnectionState::DISCONNECTED && previous != State::IDLE &&
                previous != State::READY && previous != State::LISTENING) {
+        failPendingExtensions();
         if (auto sink = snapshotEventSink()) {
             sink->postModemDisconnected();
         }
@@ -638,6 +854,17 @@ void TNCBridge::onDataReceived(const ultra::Bytes& bytes, bool more_data) {
     if (bytes.empty()) {
         return;
     }
+    {
+        // A text message reached the host as MSG RECEIVED; its raw copy is not data-port traffic.
+        std::lock_guard<std::mutex> lock(ext_mutex_);
+        if (!suppress_data_text_.empty() &&
+            bytes.size() == suppress_data_text_.size() &&
+            std::equal(bytes.begin(), bytes.end(), suppress_data_text_.begin())) {
+            suppress_data_text_.clear();
+            return;
+        }
+        suppress_data_text_.clear();
+    }
 
     if (auto sink = snapshotEventSink()) {
         sink->postModemDataReceived(bytes);
@@ -657,6 +884,38 @@ void TNCBridge::onFileReceived(const std::string& path, bool success,
         return;
     }
     if (path.empty()) {
+        return;
+    }
+    // A named file (SENDFILE from the far TNC, or the GUI's Send File): save it where the operator
+    // asked and tell the host. A TNC's own data-port units are staged as ultra_tnc_tx_<call>_...;
+    // everything else is a file somebody named.
+    const std::string name = std::filesystem::path(path).filename().string();
+    if (name.rfind("ultra_tnc_tx_", 0) != 0) {
+        std::string dir;
+        {
+            std::lock_guard<std::mutex> lock(ext_mutex_);
+            dir = user_receive_dir_;
+        }
+        std::error_code ec;
+        std::filesystem::path dest = path;
+        if (!dir.empty()) {
+            std::filesystem::create_directories(dir, ec);
+            dest = std::filesystem::path(dir) / name;
+            for (int n = 1; std::filesystem::exists(dest, ec) && n < 1000; ++n) {
+                dest = std::filesystem::path(dir) /
+                       (std::filesystem::path(name).stem().string() + "_" + std::to_string(n) +
+                        std::filesystem::path(name).extension().string());
+            }
+            std::filesystem::rename(path, dest, ec);
+            if (ec) {  // another volume: copy, then remove the staged copy
+                ec.clear();
+                std::filesystem::copy_file(path, dest, ec);
+                if (!ec) std::filesystem::remove(path, ec);
+                else dest = path;
+            }
+        }
+        const auto bytes = std::filesystem::file_size(dest, ec);
+        postNotice("FILE RECEIVED " + std::to_string(ec ? 0 : bytes) + " " + dest.string());
         return;
     }
     // Read the reconstructed transport unit (the wire bytes the far TNC staged for this

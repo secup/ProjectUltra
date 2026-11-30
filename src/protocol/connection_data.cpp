@@ -263,6 +263,7 @@ void Connection::emitMessageTxStatus(const OutboundMessageTxRecord& record,
     event.sequence_valid = record.first_seq_valid;
     event.remote_call = record.remote_call;
     event.text = record.text;
+    event.binary = record.binary;
     if (record.first_seq_valid) {
         const auto now = std::chrono::steady_clock::now();
         event.elapsed_ms = static_cast<uint32_t>(

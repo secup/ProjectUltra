@@ -51,6 +51,7 @@ The TNC shell accepts the Phase 1/2 command set:
 - `SN`
 - `BITRATE`
 - `STATS` (ProjectUltra extension; see below.)
+- `SENDMSG`, `SENDFILE` (ProjectUltra extensions; see below.)
 - `COMPRESSION`, `CHAT`, `CWID`
 - `PUBLIC`, `P2P`, client-mode probes, `IGNOREKISSDCD`, `RETRIES`, `CALLINT`
 
@@ -87,6 +88,38 @@ started in OFDM (BUG-TNC-BW-FORCES-OFDM). `BITRATE` reports the session rung's i
 
 Binary payload bytes are sent on the data port while connected. Received
 ProtocolEngine binary payloads are emitted on the data port.
+
+### Messages and files (ProjectUltra extensions)
+
+The data port is a byte stream: no message boundaries, no file names. These commands use the GUI's
+own message and file paths instead, so a client gets whole messages, named files and delivery
+receipts. They interoperate with the GUI (its chat and Send File) and with another `ultra_tnc`.
+Other clients never send them and never see their notices unless they use them.
+
+| Command (connected only) | Immediate reply | Later notices |
+|---|---|---|
+| `SENDMSG <text>` | `MSG QUEUED <id>` (or `WRONG`) | `MSG DELIVERED <id>` / `MSG FAILED <id>` |
+| `SENDFILE <path>` (quotes allowed, up to 16 MiB) | `FILE QUEUED <bytes> <name>` (or `WRONG`) | `FILE SENT <name>` / `FILE FAILED <name>` |
+
+On the receiving side:
+
+- `MSG RECEIVED <from> <text>`: one whole message (CR/LF inside it become spaces). It does not also
+  come out of the data port.
+- `FILE RECEIVED <bytes> <path>`: the file, saved under its own name (`name_1.ext` if taken) in
+  `--receive-dir` (default: `~/Downloads`, else the current directory).
+
+A session that ends with messages or files unconfirmed reports `MSG FAILED` / `FILE FAILED` for each
+before `DISCONNECTED`. `BUFFER` also counts these bytes while they are in flight. `--vox-delay-ms`:
+see `docs/CHANGELOG.md` (VOX-keyed radios).
+
+```text
+-> SENDMSG hello BRAVO
+<- MSG QUEUED 1
+<- MSG DELIVERED 1
+-> SENDFILE "/home/op/photo test.jpg"
+<- FILE QUEUED 8000 photo test.jpg
+<- FILE SENT photo test.jpg
+```
 
 ## Quick Check
 
@@ -133,8 +166,9 @@ VERSION 0.6.4.1
 and drives them through the command and data ports the way a messaging client does: short messages,
 turn-taking, simultaneous sends, chunked writes, a bulk body then short replies, back-to-back
 sessions, ABORT, a call nobody answers, a call to a station not listening, cancelling a call, two
-stations calling each other at the same moment. CTest runs a set of them on every build
-(`TncScenarioShort`, `TncScenarioTurns`, `TncScenarioSessions`, `TncScenarioListen`).
+stations calling each other at the same moment, and the `SENDMSG` / `SENDFILE` extensions. CTest runs
+a set of them on every build (`TncScenarioShort`, `TncScenarioTurns`, `TncScenarioSessions`,
+`TncScenarioListen`, `TncScenarioExtensions`).
 
 ```bash
 tools/tnc_scenario.py --scenario all --channel awgn --snr-db 10 --out /tmp/tnc_all

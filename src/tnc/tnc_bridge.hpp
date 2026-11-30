@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -31,6 +32,8 @@ public:
     virtual void postModemSNR(float db) = 0;
     virtual void postModemBitrate(int bps) = 0;
     virtual void postModemIncomingCall(std::string peer) = 0;
+    // A complete command-port line from the modem side (MSG / FILE notices of the TNC extensions).
+    virtual void postModemNotice(std::string line) { (void)line; }
 };
 
 class ProtocolEnginePort {
@@ -76,6 +79,17 @@ public:
     // Something the host wrote will never be delivered (a block the ARQ gave up on, a staged unit
     // whose transfer failed). Defaults for fakes: never.
     virtual void setSendFailedCallback(std::function<void(const std::string&)> cb) { (void)cb; }
+    // ProjectUltra TNC extensions (SENDMSG / SENDFILE). A text message on the engine's message path
+    // (the GUI's chat): its arrival and its delivery outcome. A named file on the engine's file path
+    // (the GUI's Send File): its outcome. Defaults for fakes: unsupported.
+    virtual bool sendMessage(const std::string& text) { (void)text; return false; }
+    virtual bool sendNamedFile(const std::string& path) { (void)path; return false; }
+    virtual void setMessageReceivedCallback(
+        std::function<void(const std::string& from, const std::string& text)> cb) { (void)cb; }
+    virtual void setTextMessageStatusCallback(
+        std::function<void(bool delivered, const std::string& text)> cb) { (void)cb; }
+    virtual void setNamedFileSentCallback(
+        std::function<void(bool success, const std::string& error)> cb) { (void)cb; }
     virtual bool peerClosedGraceActive() const { return false; }
     virtual void setDataReceivedCallback(DataReceivedCallback cb) = 0;
     virtual void setFileReceivedCallback(FileReceivedCallback cb) = 0;
@@ -114,6 +128,10 @@ public:
     void abort() override;
     bool sendBinary(const std::vector<uint8_t>& bytes) override;
     bool sendFile(const std::string& path) override;
+    int sendMessage(const std::string& text) override;
+    bool sendNamedFile(const std::string& path) override;
+    // Where a named file received from the peer is saved (SENDFILE from the far TNC or the GUI).
+    void setUserReceiveDirectory(const std::string& dir);
 
     int getTxBackloggBytes() const override;
     int getTxBacklogBytes() const;
@@ -140,6 +158,11 @@ private:
     // the temp file. This is the RX half of the bulk-stream-over-file-transport path.
     void onFileReceived(const std::string& path, bool success, const std::string& error);
     void onIncomingCall(const std::string& peer);
+    void onMessageReceived(const std::string& from, const std::string& text);
+    void onTextMessageStatus(bool delivered, const std::string& text);
+    void onNamedFileSent(bool success, const std::string& error);
+    void failPendingExtensions();
+    void postNotice(std::string line);
     void onPeerClosed();
     void onAudioQueueState(bool active, uint32_t elapsed_ms);
 
@@ -165,6 +188,16 @@ private:
     // potentially slow TCP I/O. External raw-pointer sinks are
     // wrapped with a no-op deleter so the bridge doesn't destroy
     // state it doesn't own.
+    // TNC extensions (SENDMSG / SENDFILE): messages awaiting their outcome, oldest first (id,
+    // text), named files in flight (name), and a received text message whose raw copy the engine
+    // also hands the data callback (suppressed: the host already got it as MSG RECEIVED).
+    std::mutex ext_mutex_;
+    std::deque<std::pair<int, std::string>> pending_messages_;
+    std::deque<std::string> pending_named_files_;
+    int next_message_id_ = 1;
+    std::string suppress_data_text_;
+    std::string user_receive_dir_;
+
     mutable std::mutex event_sink_mutex_;
     std::shared_ptr<TNCBridgeEventSink> event_sink_;
 

@@ -51,6 +51,12 @@ public:
     // accepted (same retry semantics as sendBinary).
     virtual bool sendFile(const std::string& path) = 0;
 
+    // ProjectUltra TNC extensions. SENDMSG: one text message on the GUI's message path; returns its
+    // id (> 0) for the MSG DELIVERED / MSG FAILED notice, 0 when refused. SENDFILE: a named file on
+    // the GUI's file path; the far TNC saves it and reports FILE RECEIVED. Defaults: unsupported.
+    virtual int sendMessage(const std::string& text) { (void)text; return 0; }
+    virtual bool sendNamedFile(const std::string& path) { (void)path; return false; }
+
     virtual int getTxBackloggBytes() const = 0;
     virtual int getCurrentSNR_db() const = 0;
     virtual int getCurrentBitrate_bps() const = 0;

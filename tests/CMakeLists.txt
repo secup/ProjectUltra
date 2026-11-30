@@ -966,7 +966,8 @@ if(TARGET ota_simulator)
                     "Short:short"
                     "Turns:pingpong,both"
                     "Sessions:reconnect,cancel"
-                    "Listen:not_listening,commands,simultaneous")
+                    "Listen:not_listening,commands,simultaneous"
+                    "Extensions:extensions")
                 string(REPLACE ":" ";" _tnc_pair "${_tnc_case}")
                 list(GET _tnc_pair 0 _tnc_name)
                 list(GET _tnc_pair 1 _tnc_scenarios)

@@ -10,6 +10,44 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-11-30 — TNC: SENDMSG and SENDFILE (whole messages, named files, delivery receipts)
+
+**Missing:** the TNC moved only a byte stream on its data port. A client got no message boundaries
+(two quick messages could arrive as one chunk), no file names, no delivery receipt per message, and
+nothing told it a file had finished. A GUI chat message to a TNC came out of its data port as raw
+bytes; a GUI file arrived as raw bytes too.
+
+**Changed (ProjectUltra extensions, `docs/TNC_INTERFACE.md`):**
+- `SENDMSG <text>` -> `MSG QUEUED <id>`, later `MSG DELIVERED <id>` / `MSG FAILED <id>`; the peer
+  gets `MSG RECEIVED <from> <text>`. It uses the GUI's message path (`ProtocolEngine::sendMessage`).
+- `SENDFILE <path>` -> `FILE QUEUED <bytes> <name>`, later `FILE SENT` / `FILE FAILED <name>`; the
+  peer saves the file under its own name in `--receive-dir` (default `~/Downloads`) and reports
+  `FILE RECEIVED <bytes> <path>`. It uses the GUI's file path (`ProtocolEngine::sendFile`).
+- A received text message reaches the host as `MSG RECEIVED` and no longer also comes out of the data
+  port. Data-port traffic (binary objects) is unchanged.
+- How it is wired:
+  - The engine's message-status event now says whether it is a binary block or a text message
+    (`MessageTxStatusEvent::binary`).
+  - The TNC's engine adapter splits the outcomes: a data-port block or staged unit that fails keeps
+    the old send-failed path, while text messages and named files are reported on their own.
+  - File completions are matched in the order the files were handed over.
+  - The receiver tells a named file from a data-port unit by name: the TNC stages its own units as
+    `ultra_tnc_tx_<call>_...`.
+  - Notices reach the command port as a new server event (`TNCEventType::Notice`).
+
+**Verified:**
+- `TncScenarioExtensions` (new, `tools/tnc_scenario.py --scenario extensions`), AWGN 10 dB, two real
+  `ultra_tnc` over OTASim, PASS:
+  - SENDMSG received in 4.0 s and confirmed at 5.1 s, the reply in 7.5 s.
+  - No stray copy came out of either data port.
+  - An 8000-byte file named `photo test.bin` arrived byte for byte in 42 s, with `FILE SENT` at 43 s.
+  - The data port still carried 300 B and 200 B afterwards.
+- `TNCSession` unit cases for the commands.
+- ctest 132/132.
+- Not yet tested against the GUI (its chat to a TNC, a TNC file to the GUI).
+
+---
+
 ## 2026-11-30 — VOX-keyed radios: answers wait out the peer's VOX delay; a trigger fill keeps frames whole (INV-TX-RELEASE-001)
 
 **Broken (BUG-VOX-REPLY-IN-HANG):** a radio keyed by VOX stays in transmit for its VOX delay after the

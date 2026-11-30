@@ -165,6 +165,7 @@ public:
         std::string remote_call;
         std::string text;
         uint32_t elapsed_ms = 0;
+        bool binary = false;  // a binary block (sendBinary), not a text message (sendMessage)
     };
     using MessageTxStatusCallback = std::function<void(const MessageTxStatusEvent& event)>;
     using IncomingCallCallback = std::function<void(const std::string& remote_call)>;

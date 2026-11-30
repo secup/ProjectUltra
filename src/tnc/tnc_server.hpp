@@ -47,6 +47,7 @@ public:
     void postModemSNR(float db);
     void postModemBitrate(int bps);
     void postModemIncomingCall(std::string peer);
+    void postModemNotice(std::string line);
 
 private:
     enum class PollTarget : uint8_t {

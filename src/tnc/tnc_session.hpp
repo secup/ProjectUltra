@@ -30,6 +30,7 @@ public:
     void onModemSNR(float db);
     void onModemBitrate(int bps);
     void onModemIncomingCall(const std::string& peer);
+    void onModemNotice(const std::string& line);
 
     void tick(uint32_t elapsed_ms);
 
@@ -115,6 +116,8 @@ private:
     // that matches them (BUG-TNC-TEMP-NAME-COLLISION).
     std::string tx_temp_token_;
     static constexpr size_t kKeptTxTempUnits = 4;
+    void cmdSendMsg(std::string_view args);
+    void cmdSendFile(std::string_view args);
     void removeTxTempFiles();
 
     // ACCUMULATION. The VARA data port delivers the host's byte stream in many small

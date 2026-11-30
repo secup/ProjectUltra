@@ -277,6 +277,13 @@ void TNCServer::postModemBitrate(int bps) {
     enqueueModemEvent(std::move(event));
 }
 
+void TNCServer::postModemNotice(std::string line) {
+    TNCEvent event;
+    event.type = TNCEventType::Notice;
+    event.peer = std::move(line);
+    enqueueModemEvent(std::move(event));
+}
+
 void TNCServer::postModemIncomingCall(std::string peer) {
     TNCEvent event;
     event.type = TNCEventType::IncomingCall;
@@ -759,6 +766,9 @@ void TNCServer::dispatchModemEvent(const TNCEvent& event) {
         break;
     case TNCEventType::IncomingCall:
         session_->onModemIncomingCall(event.peer);
+        break;
+    case TNCEventType::Notice:
+        session_->onModemNotice(event.peer);
         break;
     case TNCEventType::DataReceived:
         session_->onModemDataReceived(event.data);

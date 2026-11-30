@@ -12,6 +12,7 @@
 #include <initializer_list>
 #include <stdexcept>
 #include <sstream>
+#include <fstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -87,6 +88,18 @@ struct FakeModemAdapter : ModemAdapter {
     std::vector<std::string> send_file_calls;
     bool sendFile(const std::string& path) override {
         send_file_calls.push_back(path);
+        return !send_binary_should_fail;
+    }
+
+    std::vector<std::string> send_message_calls;
+    int sendMessage(const std::string& text) override {
+        send_message_calls.push_back(text);
+        return send_binary_should_fail ? 0 : static_cast<int>(send_message_calls.size());
+    }
+
+    std::vector<std::string> send_named_file_calls;
+    bool sendNamedFile(const std::string& path) override {
+        send_named_file_calls.push_back(path);
         return !send_binary_should_fail;
     }
 
@@ -1120,6 +1133,60 @@ int main() {
         Harness h;
         h.session.handleControlLine("CWID MAYBE");
         expectLines(h, {"WRONG\r"});
+    });
+
+    // TNC extensions (SENDMSG / SENDFILE / modem notices).
+    runner.run("SENDMSG outside a session is WRONG", [] {
+        Harness h;
+        enterReady(h);
+        h.session.handleControlLine("SENDMSG hello");
+        expectLines(h, {"WRONG\r"});
+        expect(h.modem.send_message_calls.empty(), "no message may reach the modem");
+    });
+    runner.run("SENDMSG keeps the text and answers MSG QUEUED", [] {
+        Harness h;
+        enterConnected(h);
+        h.session.handleControlLine("SENDMSG hello there, 73");
+        expectLines(h, {"MSG QUEUED 1\r"});
+        expect(h.modem.send_message_calls.size() == 1 &&
+                   h.modem.send_message_calls[0] == "hello there, 73",
+               "the whole text reaches the modem");
+    });
+    runner.run("SENDMSG refused by the modem is WRONG", [] {
+        Harness h;
+        enterConnected(h);
+        h.modem.send_binary_should_fail = true;
+        h.session.handleControlLine("SENDMSG x");
+        expectLines(h, {"WRONG\r"});
+    });
+    runner.run("SENDFILE of a missing file is WRONG", [] {
+        Harness h;
+        enterConnected(h);
+        h.session.handleControlLine("SENDFILE /nonexistent/nope.bin");
+        expectLines(h, {"WRONG\r"});
+        expect(h.modem.send_named_file_calls.empty(), "nothing may reach the modem");
+    });
+    runner.run("SENDFILE answers FILE QUEUED with size and name", [] {
+        Harness h;
+        enterConnected(h);
+        const auto path = std::filesystem::temp_directory_path() / "tnc session test file.bin";
+        {
+            std::ofstream out(path, std::ios::binary);
+            out << std::string(1234, 'x');
+        }
+        h.session.handleControlLine("SENDFILE \"" + path.string() + "\"");
+        expectLines(h, {"FILE QUEUED 1234 tnc session test file.bin\r"});
+        expect(h.modem.send_named_file_calls.size() == 1 &&
+                   h.modem.send_named_file_calls[0] == path.string(),
+               "the quoted path reaches the modem unquoted");
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    });
+    runner.run("a modem notice is one command-port line", [] {
+        Harness h;
+        enterConnected(h);
+        h.session.onModemNotice("MSG DELIVERED 1");
+        expectLines(h, {"MSG DELIVERED 1\r"});
     });
 
     std::cout << "\nTNCSession unit cases run: " << runner.tests_run << "\n";

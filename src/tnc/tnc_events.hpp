@@ -32,7 +32,8 @@ enum class TNCEventType : uint8_t {
     Bitrate,
     IAmAlive,
     IncomingCall,
-    DataReceived
+    DataReceived,
+    Notice  // a complete command-port line (TNC extensions: MSG / FILE), carried in `peer`
 };
 
 struct TNCEvent {

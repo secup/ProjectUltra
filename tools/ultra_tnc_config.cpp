@@ -213,6 +213,8 @@ void printUsage(std::ostream& out) {
         << "                              /dev/cu.usbserial-FT001 or COM5)\n"
         << "  --ptt-hamlib-baud <N>       Serial baud (default: 9600)\n"
         << "  --ptt-hamlib-ptt <m>        PTT method: vox | cat | dtr | rts\n"
+        << "  --receive-dir <dir>         where files sent with SENDFILE / the GUI are saved\n"
+        << "                              (default: ~/Downloads, else the current directory)\n"
         << "  --vox-delay-ms <ms>         the radio keys by VOX and holds TX this long after the\n"
         << "                              audio (its VOX delay); the peer waits it out (default 0)\n"
         << "                              (default: cat)\n"
@@ -330,6 +332,8 @@ bool applyConfigKey(const std::string& key, const std::string& value, Config& cf
         const std::string m = lower(value);
         if (m != "vox" && m != "cat" && m != "dtr" && m != "rts") return false;
         cfg.ptt_hamlib_ptt = m;
+    } else if (key == "receive_dir" || key == "receive-dir") {
+        cfg.receive_dir = value;
     } else if (key == "vox_delay_ms" || key == "vox-delay-ms") {
         if (!parsePositiveIntStrict(value, cfg.vox_delay_ms, 0, 2500)) return false;
     } else if (key == "log_level" || key == "log-level") {
@@ -663,6 +667,10 @@ bool parseArgs(int argc, char** argv, Config& cfg) {
                 return false;
             }
             cfg.ptt_hamlib_ptt = m;
+        } else if (arg == "--receive-dir") {
+            auto value = requireValue("--receive-dir");
+            if (!value) return false;
+            cfg.receive_dir = *value;
         } else if (arg == "--vox-delay-ms") {
             auto value = requireValue("--vox-delay-ms");
             if (!value || !parsePositiveIntStrict(*value, cfg.vox_delay_ms, 0, 2500)) {

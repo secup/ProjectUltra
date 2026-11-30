@@ -227,6 +227,10 @@ bool TNCSession::handleControlLine(std::string_view line) {
         cmdCompression(args);
     } else if (command == "CHAT") {
         cmdChat(args);
+    } else if (command == "SENDMSG") {
+        cmdSendMsg(args);
+    } else if (command == "SENDFILE") {
+        cmdSendFile(args);
     } else if (command == "CWID") {
         cmdCwid(args);
     } else if (command == "VERSION") {
@@ -459,6 +463,49 @@ void TNCSession::onModemSNR(float db) {
 void TNCSession::onModemBitrate(int bps) {
     last_bitrate_bps_ = bps;
     emitBitrate(bps);
+}
+
+void TNCSession::onModemNotice(const std::string& line) {
+    if (cmd_emit_ && !line.empty()) {
+        cmd_emit_(line + "\r");
+    }
+}
+
+// SENDMSG <text>: one text message on the GUI's message path (TNC extension). MSG QUEUED <id> now;
+// MSG DELIVERED <id> or MSG FAILED <id> when the peer acknowledges it or the session ends.
+void TNCSession::cmdSendMsg(std::string_view args) {
+    if (state_ != State::CONNECTED || args.empty()) {
+        emitWrong();
+        return;
+    }
+    const int id = modem_.sendMessage(std::string(args));
+    if (id <= 0) {
+        emitWrong();
+        return;
+    }
+    if (cmd_emit_) cmd_emit_("MSG QUEUED " + std::to_string(id) + "\r");
+}
+
+// SENDFILE <path>: a named file on the GUI's file path (TNC extension). FILE QUEUED <bytes> <name>
+// now; FILE SENT <name> or FILE FAILED <name> later. The far TNC saves it and reports FILE RECEIVED.
+void TNCSession::cmdSendFile(std::string_view args) {
+    std::string path(args);
+    if (path.size() >= 2 && path.front() == '"' && path.back() == '"') {
+        path = path.substr(1, path.size() - 2);
+    }
+    std::error_code ec;
+    const bool regular = !path.empty() && std::filesystem::is_regular_file(path, ec);
+    const auto bytes = regular ? std::filesystem::file_size(path, ec) : 0;
+    constexpr uintmax_t kMaxFileBytes = 0x00FFFFFFu;  // the file transfer's 24-bit size field
+    if (state_ != State::CONNECTED || !regular || ec || bytes == 0 || bytes > kMaxFileBytes ||
+        !modem_.sendNamedFile(path)) {
+        emitWrong();
+        return;
+    }
+    if (cmd_emit_) {
+        cmd_emit_("FILE QUEUED " + std::to_string(bytes) + " " +
+                  std::filesystem::path(path).filename().string() + "\r");
+    }
 }
 
 void TNCSession::onModemIncomingCall(const std::string& peer) {
