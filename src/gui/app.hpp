@@ -397,6 +397,10 @@ private:
     std::string radio_rx_active_device_;
     bool radio_rx_force_queue_mode_ = false;
     bool radio_rx_output_prime_attempted_ = false;
+    // RX could not start because the OS has no recording endpoint at all. While set, the render
+    // loop polls SDL's live endpoint count (no device I/O) and starts RX once one appears.
+    bool radio_rx_waiting_for_device_ = false;
+    uint32_t radio_rx_device_probe_ms_ = 0;
 
     // ARQ Protocol state
     protocol::ProtocolEngine protocol_;
@@ -477,6 +481,8 @@ private:
     // (held constant between bursts) is smoothed instead of snapping. Display-layer only.
     OperatorSNRDisplay updateSnrBallistics(const OperatorSNRDisplay& raw, bool connected);
     void initAudio();
+    void refreshAudioDeviceLists();
+    void pollRxDeviceArrival();
     void initOtaAudio();
     void stopOtaAudio();
     void pollOtaRx();

@@ -298,6 +298,17 @@ if(SDL2_FOUND)
     target_compile_definitions(test_tnc_bridge PRIVATE SDL_MAIN_HANDLED)
     target_link_libraries(test_tnc_bridge PRIVATE ultra_core)
     add_test(NAME TNCBridge COMMAND test_tnc_bridge)
+
+    add_executable(test_audio_device_policy
+        test_audio_device_policy.cpp
+        ../src/gui/audio_engine.cpp
+    )
+    target_include_directories(test_audio_device_policy PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    )
+    target_compile_definitions(test_audio_device_policy PRIVATE SDL_MAIN_HANDLED)
+    target_link_libraries(test_audio_device_policy PRIVATE ultra_core)
+    add_test(NAME AudioDevicePolicy COMMAND test_audio_device_policy)
 else()
     message(STATUS "test_tnc_bridge disabled: SDL2 not found")
 endif()

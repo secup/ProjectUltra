@@ -91,6 +91,13 @@ bool HamlibRigDriver::open() {
 bool HamlibRigDriver::startTelemetry() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (running_) {
+            // The running worker owns (re)opening: its poll path retries ensureRigOpen() with a
+            // 5-60 s backoff. The GUI calls this every frame until isOpen(); queuing an Open per
+            // call filled the 4-deep queue during the first rig_open ("command queue is full") and,
+            // on a rig that cannot open, retried rig_open back-to-back past that backoff.
+            return true;
+        }
         if (!startWorkerLocked()) {
             return false;
         }

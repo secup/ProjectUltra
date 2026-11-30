@@ -527,6 +527,10 @@ that loop may block on the display: no vsync swap interval, no `SDL_RENDERER_PRE
 loop paces itself (`main_gui.cpp`, ~60 Hz). SDL's Cocoa vsync waits on a CVDisplayLink that stops
 while the display sleeps — an unattended station's receiver froze
 (BUG-GUI-DISPLAY-SLEEP-STALL).
+The same holds for audio devices: never call `SDL_OpenAudioDevice` for the OS default when SDL counts
+zero endpoints in that direction (SDL 2.32 WASAPI blocks 8 s, then fails). `AudioEngine` enforces it
+through `gateAudioDeviceOpen()` (BUG-GUI-AUDIO-OPEN-NO-ENDPOINT-STALL); do not bypass it with a direct
+SDL open from the GUI.
 **Test:** `tools/gui_qso_scenario.sh` with the display asleep (`pmset displaysleepnow`, gate copy
 without `caffeinate -d/-u`).
 

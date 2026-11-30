@@ -10,6 +10,52 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-11-30 — GUI no longer freezes 16 s at startup without a recording device; Hamlib telemetry open no longer floods
+
+**Broken (BUG-GUI-AUDIO-OPEN-NO-ENDPOINT-STALL):** on a Windows PC with no active recording endpoint
+(USB radio interface unplugged, headset off), `ultra_gui` showed a blank window for ~8 s, drew once,
+froze another ~8 s, and came up OFFLINE ("manual audio init required"). Root cause, measured with SDL
+2.32.10 called directly: `SDL_OpenAudioDevice(NULL, capture)` blocks **8.001 s** in the WASAPI backend
+before failing "Element not found", while opening a present device takes 0.020 s and
+`SDL_GetNumAudioDevices(1)` already returned 0 at no cost. `startRadioRx()` makes that call from the
+render loop, which also drains RX audio and ticks the protocol (INV-GUI-LOOP-001); startup stage 2
+paid it twice. The same blocking open was reachable from Connect / Start RX, the settings callbacks,
+the no-data rearm and the TX output open.
+
+**Changed:**
+- `src/gui/audio_device_policy.hpp` (new): `gateAudioDeviceOpen(requested, live_count)` refuses an
+  OS-default open when SDL counts zero endpoints in that direction; a named device or an unknown
+  count (-1) is always attempted (SDL resolves names against its own list and fails at once).
+- `AudioEngine::openInput/openOutput` apply the gate before touching SDL;
+  `liveDeviceCount()` and `lastInputOpenNoEndpoint()` expose the result. Covers every GUI call site
+  and `ultra_tnc`.
+- `App`: an RX start that fails for lack of an endpoint sets `radio_rx_waiting_for_device_`; startup
+  stage 2 stops its 3 s retry loop; `pollRxDeviceArrival()` checks SDL's live count once a second and
+  starts RX when a recording device is connected (device lists refreshed). The OFFLINE line shows
+  "no recording device" with a tooltip.
+
+**Exposed and fixed (BUG-HAMLIB-TELEMETRY-OPEN-FLOOD):** once startup stopped stalling, every launch
+logged `PTT: Hamlib rig command queue is full` ~6 times. The GUI calls `startTelemetry()` every frame
+until the rig is open, and each call queued an `Open`: ~8 requests during the ~130 ms first `rig_open`
+against a 4-deep queue. On a rig that cannot open, those queued Opens also bypassed the worker's
+5-60 s backoff, so `rig_open` was retried back-to-back. `HamlibRigDriver::startTelemetry()` now
+returns at once when the worker is running (the worker's poll path owns reopening with backoff), the
+same contract `CatPttDriver::startTelemetry()` already had.
+
+**Verification:**
+- Windows 11, no recording endpoint, `build/Release/ultra_gui.exe`: before, RX start attempts at
+  8.280 s and 16.284 s, both failed; after, `no recording device present` at 0.290 s, window
+  responsive at 0.44 s, no queue-full errors.
+- CTest `AudioDevicePolicy` (new): gate truth table; AudioEngine on SDL's dummy driver (default
+  opens, an absent named device fails in < 1 s and is not reported as "no endpoint").
+- CTest `HamlibRigDriver`: new case calls `startTelemetry()` 100× during the first open; fails
+  without the fix ("command queue is full"), passes with it.
+- Full `ctest --test-dir build -C Release` on Windows/MSVC: 126/127 pass; `ChestNmseProvenance` is
+  Not Run (BAD_COMMAND: a bare `.sh` registered as the test command, which Windows cannot execute;
+  pre-existing, unrelated).
+
+---
+
 ## 2026-11-30 — release: v0.6.4.3-pre-alpha
 
 Release of main (47 commits since v0.6.4.2). The Windows zip ships `libz.dll` again: from 0.6.3 to

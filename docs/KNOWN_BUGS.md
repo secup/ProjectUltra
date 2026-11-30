@@ -243,6 +243,19 @@ Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
   primary decoder's last full anchor; a standalone frame acquired by light LTS does not stamp it. Moot for
   marked singletons (their ACK is a completed-turn ACK) but stale for unmarked asynchronous ACKs.
 
+### BUG-GUI-AUDIO-OPEN-NO-ENDPOINT-STALL (FIXED 2026-11-30) — was P1: GUI froze ~16 s at startup with no recording device
+With no active recording endpoint, SDL 2.32 WASAPI blocks 8.0 s in `SDL_OpenAudioDevice(NULL, capture)`
+before failing; the GUI made that call twice from the render loop (INV-GUI-LOOP-001) and came up
+OFFLINE. Fixed: `AudioEngine` skips a default open when SDL counts zero endpoints
+(`audio_device_policy.hpp`), and the GUI starts RX by itself when a device is connected. Not covered: a
+device unplugged between the count and the open still pays the 8 s once. CTest `AudioDevicePolicy`.
+
+### BUG-HAMLIB-TELEMETRY-OPEN-FLOOD (FIXED 2026-11-30) — was P3: per-frame telemetry start flooded the Hamlib queue
+The GUI calls `startTelemetry()` every frame until the rig opens; each call queued an `Open`, overflowing
+the 4-deep queue during the first `rig_open` and, on a rig that cannot open, retrying `rig_open`
+back-to-back past the worker's backoff. Fixed: a running worker makes `startTelemetry()` a no-op.
+CTest `HamlibRigDriver` (fails without the fix).
+
 ### BUG-WIN-BUNDLE-NO-ZLIB (FIXED 2026-11-30) — was P1: Windows ultra_gui/ultra_tnc did not start on a clean machine (GitHub #39)
 The 0.6.3 to 0.6.4.2 Windows zips have no `libz.dll`, which both programs import through gRPC. vcpkg's
 zlib 1.4 renamed its DLL, and the bundle script listed `z.dll` and skipped missing files. Fixed: the script

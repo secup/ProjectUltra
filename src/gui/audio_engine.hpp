@@ -67,6 +67,13 @@ public:
     bool hasOutputDevice() const { return output_device_ != 0; }
     bool hasInputDevice() const { return input_device_ != 0; }
 
+    // SDL's live endpoint count for one direction (hotplug-maintained, no device I/O).
+    // -1 when the audio subsystem is not initialized or the backend cannot tell.
+    int liveDeviceCount(bool capture) const;
+    // True when the last openInput() failed because the OS has no recording endpoint at all
+    // (nothing to retry until one is connected), as opposed to a device that failed to open.
+    bool lastInputOpenNoEndpoint() const { return last_input_open_no_endpoint_; }
+
     // TX: Queue samples to play
     void queueTxSamples(const std::vector<float>& samples);
     void clearTxQueue();
@@ -143,6 +150,7 @@ private:
     SDL_AudioDeviceID output_device_ = 0;
     SDL_AudioDeviceID input_device_ = 0;
     bool input_queue_mode_ = false;
+    bool last_input_open_no_endpoint_ = false;
     InputCaptureMode input_capture_mode_ = InputCaptureMode::Auto;
 
     // TX buffer (samples waiting to be played)

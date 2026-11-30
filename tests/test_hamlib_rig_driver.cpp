@@ -77,11 +77,38 @@ void test_dummy_rig_open_freq_and_ptt() {
     pass(name);
 }
 
+void test_telemetry_repeated_start_does_not_flood_queue() {
+    const char* name = "HamlibRigDriver: per-frame startTelemetry() queues one open, not one per call";
+
+    PttConfig config;
+    config.mode = PttMode::HamlibBuiltin;
+    config.hamlib_model_id = 1;
+    config.hamlib_rig_port = "";
+    config.hamlib_baud = 9600;
+    config.hamlib_ptt_method = HamlibPttMethod::Cat;
+    config.hamlib_frequency_poll_ms = 50;
+
+    HamlibRigDriver driver(config);
+    // The GUI calls startTelemetry() every render frame until isOpen(). These calls take
+    // microseconds, far inside the first rig_open, so a per-call Open overflowed the 4-deep queue.
+    for (int i = 0; i < 100; ++i) {
+        CHECK(driver.startTelemetry(), std::string("startTelemetry failed: ") + driver.lastError());
+    }
+    CHECK(driver.lastError().find("queue is full") == std::string::npos,
+          std::string("repeated startTelemetry overflowed the command queue: ") + driver.lastError());
+    CHECK(waitForFrequency(driver, std::chrono::seconds(2)),
+          "telemetry worker should open the dummy rig and read a frequency");
+    CHECK(driver.isOpen(), "telemetry worker should leave the rig open");
+    driver.close();
+    pass(name);
+}
+
 } // namespace
 
 int main() {
     test_rig_list_contains_dummy();
     test_dummy_rig_open_freq_and_ptt();
+    test_telemetry_repeated_start_does_not_flood_queue();
 
     std::cout << "\nHamlib rig driver tests: " << passed << " passed, "
               << failed << " failed\n";

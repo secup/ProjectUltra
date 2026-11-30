@@ -2,6 +2,7 @@
 #include <chrono>
 #include <cmath>
 #include "audio_engine.hpp"
+#include "audio_device_policy.hpp"
 #include "diagnostics/diagnostics_recorder.hpp"
 #include "sim/awgn.hpp"
 #include "ultra/logging.hpp"
@@ -92,6 +93,11 @@ std::vector<std::string> AudioEngine::getInputDevices() {
     return devices;
 }
 
+int AudioEngine::liveDeviceCount(bool capture) const {
+    if (!initialized_) return -1;
+    return SDL_GetNumAudioDevices(capture ? 1 : 0);
+}
+
 void AudioEngine::setRxCallback(RxCallback callback) {
     std::lock_guard<AudioEngineMutex> lock(rx_callback_mutex_);
     rx_callback_ = std::move(callback);
@@ -103,6 +109,12 @@ bool AudioEngine::openOutput(const std::string& device) {
     }
 
     closeOutput();
+
+    // Never block on an open SDL already knows cannot succeed (audio_device_policy.hpp).
+    if (gateAudioDeviceOpen(device, liveDeviceCount(false)) == AudioOpenGate::NoEndpoint) {
+        LOG_ERROR("AUDIO", "AudioEngine: no playback device present; not opening OUTPUT: Default");
+        return false;
+    }
 
     SDL_AudioSpec want, have;
     SDL_zero(want);
@@ -129,11 +141,19 @@ bool AudioEngine::openOutput(const std::string& device) {
 }
 
 bool AudioEngine::openInput(const std::string& device) {
+    last_input_open_no_endpoint_ = false;
     if (!initialized_) {
         if (!initialize()) return false;
     }
 
     closeInput();
+
+    // Never block on an open SDL already knows cannot succeed (audio_device_policy.hpp).
+    if (gateAudioDeviceOpen(device, liveDeviceCount(true)) == AudioOpenGate::NoEndpoint) {
+        last_input_open_no_endpoint_ = true;
+        LOG_ERROR("AUDIO", "AudioEngine: no recording device present; not opening INPUT: Default");
+        return false;
+    }
 
     SDL_AudioSpec want, have;
     SDL_zero(want);

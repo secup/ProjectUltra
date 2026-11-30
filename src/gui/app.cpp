@@ -1751,17 +1751,42 @@ void App::initAudio() {
         return;
     }
 
-    // Enumerate devices
+    refreshAudioDeviceLists();
+    audio_initialized_ = true;
+}
+
+void App::refreshAudioDeviceLists() {
+    // Lists include the "Default" pseudo-entry, so the device counts are size() - 1.
     input_devices_ = audio_.getInputDevices();
     output_devices_ = audio_.getOutputDevices();
 
     // Populate settings window device lists
     settings_window_.input_devices = input_devices_;
     settings_window_.output_devices = output_devices_;
-    guiLog("initAudio: enumerated %zu input device(s), %zu output device(s)",
-           input_devices_.size(), output_devices_.size());
+    guiLog("Audio devices: %zu recording, %zu playback",
+           input_devices_.size() - 1, output_devices_.size() - 1);
+}
 
-    audio_initialized_ = true;
+void App::pollRxDeviceArrival() {
+    if (!radio_rx_waiting_for_device_ || radio_rx_enabled_ ||
+        simulation_enabled_ || !audio_initialized_) {
+        return;
+    }
+    // SDL_GetNumAudioDevices reads SDL's hotplug-maintained list; once a second is plenty for
+    // an operator plugging in a cable.
+    const uint32_t now_ms = SDL_GetTicks();
+    if (radio_rx_device_probe_ms_ != 0 && now_ms - radio_rx_device_probe_ms_ < 1000) {
+        return;
+    }
+    radio_rx_device_probe_ms_ = now_ms;
+    if (audio_.liveDeviceCount(true) == 0) {
+        return;
+    }
+    guiLog("Recording device connected; starting RX capture");
+    refreshAudioDeviceLists();
+    // On failure startRadioRx() re-arms the wait only if the endpoint vanished again; a device
+    // that is present but fails to open is left to the operator (Start RX), not retried here.
+    startRadioRx();
 }
 
 void App::enqueueOperatorEvent(OperatorEvent event) {
@@ -2373,6 +2398,12 @@ void App::render() {
                 guiLog("Deferred audio stage 2/2 complete: RX capture started");
                 deferred_radio_rx_start_pending_ = false;
                 deferred_radio_rx_start_attempts_ = 0;
+            } else if (radio_rx_waiting_for_device_) {
+                // No recording endpoint: retrying the open cannot help. pollRxDeviceArrival()
+                // starts RX when one is connected.
+                guiLog("Deferred audio stage 2/2: no recording device; waiting for one to be connected");
+                deferred_radio_rx_start_pending_ = false;
+                deferred_radio_rx_start_attempts_ = 0;
             } else {
                 deferred_radio_rx_start_attempts_++;
                 if (now_ms >= deferred_radio_rx_start_timeout_ms_) {
@@ -2391,6 +2422,8 @@ void App::render() {
             }
         }
     }
+
+    pollRxDeviceArrival();
 
     // === DEBUG: Test signal keys (F1-F7) ===
     if (ImGui::IsKeyPressed(ImGuiKey_F1)) {
@@ -4024,10 +4057,17 @@ bool App::startRadioRx() {
         }
     }
     if (!audio_.openInput(input_dev)) {
-        guiLog("startRadioRx: openInput failed for '%s'",
-               input_dev.empty() ? "Default" : input_dev.c_str());
+        const bool no_endpoint = audio_.lastInputOpenNoEndpoint();
+        if (no_endpoint && !radio_rx_waiting_for_device_) {
+            guiLog("startRadioRx: no recording device present; RX starts when one is connected");
+        } else if (!no_endpoint) {
+            guiLog("startRadioRx: openInput failed for '%s'",
+                   input_dev.empty() ? "Default" : input_dev.c_str());
+        }
+        radio_rx_waiting_for_device_ = no_endpoint;
         return false;
     }
+    radio_rx_waiting_for_device_ = false;
 
     // Main thread polls captured samples via pollRadioRx().
     audio_.setRxCallback(AudioEngine::RxCallback{});
@@ -4658,6 +4698,14 @@ void App::renderOperateTab() {
         if (ImGui::SmallButton("Start RX")) {
             if (!audio_initialized_) initAudio();
             startRadioRx();
+        }
+        if (radio_rx_waiting_for_device_) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("no recording device");
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Windows/OS reports no audio input. Connect the radio's audio\n"
+                                  "interface; listening starts automatically when it appears.");
+            }
         }
     } else {
         ImVec4 state_color;
