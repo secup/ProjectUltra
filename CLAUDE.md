@@ -390,6 +390,12 @@ unvalidated on hardware" caveat.
    first non-zero sample, 50 ms tail + 20 ms T/R recovery after the last (`--full-duplex` turns it
    off for A/B). From 2026-05-30 until then a keyed GUI station still heard its peer - a sender could
    act on an ACK sent into its own burst, which no rig can do.
+8. **VOX-keyed radios** (2026-11-30): `--vox ATTACK_MS:HANG_MS` on both gate scripts (OTASim
+   `--lobby-vox-attack-ms/--lobby-vox-hang-ms`). The first ATTACK_MS of a transmission after silence
+   never reaches the air, and the transmitter stays keyed (receive deaf) HANG_MS after its last audio.
+   Until then every station keyed instantly and released ~70 ms after its audio, which hid that every
+   reply landed inside a VOX radio's hang (500 ms VOX: file transfers failed). The stations are told
+   the VOX delay (`--vox-delay-ms`) unless `--vox-unannounced` (the pre-fix A/B arm); INV-TX-RELEASE-001.
 
 ---
 

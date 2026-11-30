@@ -294,6 +294,8 @@ public:
     void setWaveformCrossingCallback(Connection::WaveformCrossingCallback cb);
     void setRobustControlOnceCallback(std::function<void(Modulation)> cb);
     void setLightControlOnceCallback(std::function<void()> cb);
+    void setOwnTxReleaseMs(uint32_t ms);
+    void setPeerTxReleaseCallback(std::function<void(uint32_t)> cb);
 
     // --- Ping/Pong (fast presence check) ---
 

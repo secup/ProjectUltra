@@ -549,6 +549,7 @@ void Connection::tick(uint32_t elapsed_ms) {
                                                                         static_cast<uint8_t>(outbound_forced_modulation_),
                                                                         static_cast<uint8_t>(outbound_forced_code_rate_),
                                                                         config_.forced_cw_count);
+                    connect_frame.tx_release_10ms = txRelease10ms();
                     transmitFrame(connect_frame.serialize());
                     // Random back-off like the PING retry (BUG-SIMULTANEOUS-CONNECT-LOCKSTEP): two
                     // stations whose CONNECTs crossed retried on the same fixed interval, each

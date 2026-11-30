@@ -68,6 +68,7 @@ public:
         std::string auto_connect;             // peer callsign to initiate a connection to
         int connect_delay_sec = 0;            // wait N s after startup before auto-connecting
         bool auto_accept = false;             // auto-accept the first incoming call
+        int vox_delay_ms = -1;                // --vox-delay-ms: overrides the setting (-1 = setting)
         std::string auto_send_file;           // file to send once CONNECTED (fires once)
         std::string auto_send_message;        // message to send once CONNECTED (fires once)
         int auto_message_start_delay_sec = 0; // wait N s after CONNECTED before first auto-message
@@ -106,6 +107,7 @@ private:
 
     // Persistent settings
     AppSettings settings_;
+    uint32_t announced_tx_release_ms_ = 0;
 
     // Real modem engine
     AudioEngine audio_;

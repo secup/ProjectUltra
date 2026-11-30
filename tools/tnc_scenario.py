@@ -26,6 +26,21 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.path.join(ROOT, "build")
 
 
+
+def station_vox_args(spec):
+    """ultra_tnc flags for --vox ATTACK_MS:HANG_MS: the operator sets the radio's VOX delay."""
+    if not spec:
+        return []
+    return ["--vox-delay-ms", spec.split(":")[1]]
+
+
+def vox_args(spec):
+    """ota_simulator flags for --vox ATTACK_MS:HANG_MS (none for PTT keying)."""
+    if not spec:
+        return []
+    attack, hang = spec.split(":")
+    return ["--lobby-vox-attack-ms", attack, "--lobby-vox-hang-ms", hang]
+
 class Fail(Exception):
     pass
 
@@ -209,7 +224,7 @@ class Rig:
              "--lobby-channel", a.channel, "--lobby-snr-db", str(a.snr_db),
              "--lobby-seed", str(a.seed),
              "--lobby-rx-cfo-hz", f"BRAVO:{cfo:g},ALPHA:{-cfo:g}",
-             "--shutdown-deadline-sec", "10"],
+             "--shutdown-deadline-sec", "10"] + vox_args(a.vox),
             stdout=serve_log, stderr=subprocess.STDOUT, env=env)
         self.procs.append(serve)
         grpc = None
@@ -240,7 +255,8 @@ class Rig:
                      "--session-id", "lobby", "--callsign", call,
                      "--bind", "127.0.0.1", "--port", str(port),
                      "--log-level", "debug", "--log-category", "all",
-                     "--log-file", os.path.join(self.out, f"{name}.log")],
+                     "--log-file", os.path.join(self.out, f"{name}.log")] + (
+                        [] if self.args.vox_unannounced else station_vox_args(self.args.vox)),
                     stdout=stdout, stderr=subprocess.STDOUT, env=env)
                 deadline = time.monotonic() + 20
                 up = False
@@ -771,6 +787,11 @@ def main():
     p.add_argument("--timeout", type=float, default=None,
                    help="whole scenario (s); default 1500, 4000 for marathon (five sessions at "
                         "ITU Good 10 dB take ~2400 s; the per-step timeouts catch a stall)")
+    p.add_argument("--vox", default=None, metavar="ATTACK_MS:HANG_MS",
+                   help="VOX-keyed radios: the first ATTACK_MS of a transmission never reaches the "
+                        "air, the transmitter holds HANG_MS after the last audio (default: PTT)")
+    p.add_argument("--vox-unannounced", action="store_true",
+                   help="with --vox: the stations are not told their VOX delay (the pre-fix A/B arm)")
     p.add_argument("--out", required=True)
     p.add_argument("--verbose", action="store_true")
     p.add_argument("--bin-dir", default=None,

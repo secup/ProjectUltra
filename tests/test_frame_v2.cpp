@@ -515,9 +515,10 @@ void test_connect_frame_roundtrip_and_crc() {
 
         auto serialized = connect.serialize();
         assert(serialized.size() == DataFrame::HEADER_SIZE + ConnectFrame::PAYLOAD_SIZE + DataFrame::CRC_SIZE);
-        // 35 bytes in a fixed 2-codeword R1/4 frame (the destination callsign is carried as
-        // dst_hash only).
-        assert(serialized.size() == 35);
+        // 36 bytes in a fixed 2-codeword R1/4 frame (40 bytes of capacity; the destination
+        // callsign is carried as dst_hash only).
+        assert(serialized.size() == 36);
+        assert(serialized.size() <= kConnectFrameCodewords * getBytesPerCodeword(CodeRate::R1_4));
         assert(serialized[12] == kConnectFrameCodewords);
 
         auto parsed = ConnectFrame::deserialize(serialized);
@@ -536,9 +537,12 @@ void test_connect_frame_roundtrip_and_crc() {
                                                 Modulation::DQPSK, CodeRate::R1_2,
                                                 15.25f, 0.62f, 8,
                                                 LadderRungId::OFDM_CHIRP);
+        ack.tx_release_10ms = 53;  // a 500 ms VOX delay + 30 ms T/R (INV-TX-RELEASE-001)
         auto ack_bytes = ack.serialize();
         auto ack_parsed = ConnectFrame::deserialize(ack_bytes);
         assert(ack_parsed.has_value());
+        assert(ack_parsed->tx_release_10ms == 53);
+        assert(parsed->tx_release_10ms == 0);
         assert(ack_parsed->type == FrameType::CONNECT_ACK);
         assert(std::abs(decodeSNR(ack_parsed->measured_snr) - 15.25f) < 0.001f);
         assert(std::abs(decodeFadingIndex(ack_parsed->mode_capabilities) - 0.62f) < 0.001f);

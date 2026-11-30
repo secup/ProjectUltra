@@ -587,6 +587,23 @@ on the classic path, replaces the descriptorless air ceiling with the turn's rea
 QPSK R1/4 4-codeword frame), and no frame told the receiver how long its burst was: a group whose
 descriptor and tail were lost could not be acknowledged even when its middle decoded.
 
+### INV-TX-RELEASE-001: no transmission starts its audio while the peer's transmitter is still keyed
+
+**Rule:** each station announces its transmit release in CONNECT / CONNECT_ACK (`tx_release_10ms`):
+how long its radio stays keyed - deaf - after its audio ends. A radio keyed by VOX holds TX for its
+VOX delay (operator setting: GUI "VOX delay (ms)", `ultra_tnc --vox-delay-ms`), plus the T/R switch
+(`connection_policy::ownTxReleaseMs`: delay + `kTxRelaySilentFloorMs`); PTT keying announces 0. The
+peer's announcement goes to `ModemEngine::setPeerTxReleaseMs`, and `postProcessTx` - the one path
+every transmission takes (data, ACK, control, handshake) - grows the silent TX lead-in to cover what
+is left of the peer's release since its audio ended (`peerTxReleaseRemainingMs`: the channel's last
+busy instant in OFDM, else the last completed decode).
+
+**Why:** a station answers ~150 ms after the peer's audio ends (the TX lead-in). A VOX radio stays
+keyed for its VOX delay after its audio stops, so every answer inside it was never heard: with a
+500 ms VOX delay every ACK was lost and a file transfer failed outright (GUI gate, Good 20 dB). The
+release is not observable from the far side (an SSB transmitter with no audio radiates nothing), so
+the station that knows it announces it.
+
 ### INV-LONE-RATE-001: a DATA frame sent on its own rides the lowest rate on the session's pilot grid that holds it
 
 **Rule:** a wideband OFDM DATA frame encoded on its own (`encodeFrame` / `encodeFrameLight`, not a burst

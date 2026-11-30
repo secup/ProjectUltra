@@ -464,7 +464,11 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
         LOG_MODEM(WARN, "TXLAT audio_ready us=%lld n=%zu",
                   static_cast<long long>(now_us), samples.size());
     }
-    auto processed = postProcessTx(samples);
+    // Our radio keys by VOX: it loses the first tens of ms of a transmission while the VOX keys,
+    // which wrecks the sync of a short (light-preamble) frame. Fill the lead-in after the silent
+    // relay floor with settling symbols - the VOX keys on them and the frame starts intact.
+    const std::vector<float> vox_fill = is_ofdm ? voxTriggerFill() : std::vector<float>{};
+    auto processed = postProcessTx(samples, -1, -1, vox_fill.empty() ? nullptr : &vox_fill);
     // A 16-FSK frame (the M-FSK handshake frame, or a session frame at the 16-FSK rung) is constant-
     // envelope: the clip has no crest to trade, and its band limit rings at the frame's transitions
     // (measured: crest 2.28 -> 2.28 dB, peak 0.80 -> 0.97, so peak control would make the hardware
@@ -641,7 +645,8 @@ std::vector<float> ModemEngine::transmitBurst(
     // Chirp-less burst start: fill the key-up lead-in (after the silent T/R-relay floor) with
     // settling symbols so a real radio's ALC / the peer's AGC settle before the first LTS.
     std::vector<float> settling_fill;
-    if (streaming_encoder_->lastBurstStartsChirpless()) {
+    if (streaming_encoder_->lastBurstStartsChirpless() ||
+        (own_vox_keying_.load(std::memory_order_relaxed) && protocol::isOFDMMode(waveform_mode_))) {
         const size_t lead = static_cast<size_t>(protocol::connection_policy::txGuardSamplesForMs(
             protocol::connection_policy::configuredTxLeadInMs()));
         const size_t floor = static_cast<size_t>(protocol::connection_policy::txGuardSamplesForMs(
@@ -784,6 +789,18 @@ std::vector<float> ModemEngine::transmitPong() {
 // TX POST-PROCESSING (lead-in, filter, scale, stats)
 // ============================================================================
 
+// Settling symbols for the lead-in after the silent T/R-relay floor, when our radio keys by VOX
+// (INV-TX-RELEASE-001): its VOX keys on them, so the frame that follows reaches the air whole.
+std::vector<float> ModemEngine::voxTriggerFill() {
+    if (!own_vox_keying_.load(std::memory_order_relaxed) || !streaming_encoder_) return {};
+    const size_t lead = static_cast<size_t>(protocol::connection_policy::txGuardSamplesForMs(
+        protocol::connection_policy::configuredTxLeadInMs()));
+    const size_t floor = static_cast<size_t>(protocol::connection_policy::txGuardSamplesForMs(
+        protocol::connection_policy::kTxRelaySilentFloorMs));
+    return lead > floor ? streaming_encoder_->settlingLeadInFill(lead - floor)
+                        : std::vector<float>{};
+}
+
 std::vector<float> ModemEngine::postProcessTx(const std::vector<float>& samples,
                                               int lead_in_ms, int tail_ms,
                                               const std::vector<float>* lead_in_fill) {
@@ -796,9 +813,18 @@ std::vector<float> ModemEngine::postProcessTx(const std::vector<float>& samples,
     // lead-in (the ACK path does — ACKs are tiny + low PA-thermal), or override globally via
     // ULTRA_TX_LEADIN_MS / ULTRA_TX_TAIL_MS. FIDELITY CAVEAT: the cheap-card rig has no real 100W
     // PA, so a reduction stays CONFIGURABLE + conservative-by-default until real-radio-proven.
-    const int eff_lead_in_ms = (lead_in_ms >= 0)
+    int eff_lead_in_ms = (lead_in_ms >= 0)
         ? lead_in_ms
         : protocol::connection_policy::configuredTxLeadInMs();
+    // INV-TX-RELEASE-001: the first audible sample never lands inside the peer's transmit release
+    // (its VOX still holds its transmitter keyed, so it cannot hear us). The lead-in is silence, so
+    // it is where the wait goes.
+    const uint32_t peer_release_left = peerTxReleaseRemainingMs();
+    if (peer_release_left > static_cast<uint32_t>(eff_lead_in_ms)) {
+        LOG_MODEM(INFO, "[%s] TX lead-in %d -> %u ms: the peer's transmitter is still keyed",
+                  log_prefix_.c_str(), eff_lead_in_ms, peer_release_left);
+        eff_lead_in_ms = static_cast<int>(peer_release_left);
+    }
     const int eff_tail_ms = (tail_ms >= 0)
         ? tail_ms
         : protocol::connection_policy::configuredTxTailMs();

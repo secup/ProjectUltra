@@ -683,3 +683,13 @@ turned out to rest on a raw-rate error corrected 2026-08-02 (pilots counted as p
 
 **Recovery.** Nothing is lost. The folder is in git history up to `a65d50b`; restore any file
 with `git show a65d50b:fable_analysis/<file>`.
+
+### R22. `ModemEngine::isTurnaroundActive` / `getTurnaroundRemaining` — `QUEUED 2026-11-30`
+
+**Scope:** the two methods in `src/gui/modem/modem_carrier_sense.cpp` and their declarations in
+`modem_engine.hpp`. Nothing calls them: the reply wait they suggest is now INV-TX-RELEASE-001
+(`peerTxReleaseRemainingMs`, the lead-in in `postProcessTx`).
+
+**KEEP:** `turnaround_delay_ms_` (it seeds the decoder's expected-arrival offset in `modem_engine.cpp`)
+and `last_rx_complete_time_` (read by `peerTxReleaseRemainingMs`).
+

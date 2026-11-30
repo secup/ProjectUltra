@@ -268,6 +268,7 @@ void Connection::acceptCall() {
     if (forced_rung) {
         ack.flags |= v2::Flags::CONNECT_FORCED_PROFILE;
     }
+    ack.tx_release_10ms = txRelease10ms();
     Bytes ack_data = ack.serialize();
     connect_ack_frame_ = ack_data;
     const uint32_t responder_handshake_failsafe_ms = responderHandshakeFailSafeMs();

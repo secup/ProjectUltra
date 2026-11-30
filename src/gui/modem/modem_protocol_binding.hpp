@@ -199,6 +199,7 @@ inline void wireModemToProtocol(ModemEngine& modem,
         [&modem](Modulation mod) { modem.transmitNextOnRobustWaveform(mod); });
     // A turn token to a warm peer goes behind the light preamble (wideband OFDM).
     protocol.setLightControlOnceCallback([&modem]() { modem.transmitNextLight(); });
+    protocol.setPeerTxReleaseCallback([&modem](uint32_t ms) { modem.setPeerTxReleaseMs(ms); });
     // Dual-listen: a frame arrived on the other wideband waveform - the connection follows the peer
     // to it before the frame is processed (the engine calls this first, then delivers).
     modem.setRxWaveformObservedCallback(

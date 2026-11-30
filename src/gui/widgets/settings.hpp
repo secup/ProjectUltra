@@ -54,6 +54,10 @@ struct AppSettings {
     char ptt_hamlib_port[128] = "";
     int ptt_hamlib_baud = 9600;
     int ptt_hamlib_method = 1;  // 0=VOX, 1=CAT, 2=DTR, 3=RTS
+    // The radio's VOX delay when it keys on our audio (rig "None (VOX/external)" or Hamlib VOX):
+    // it stays in transmit this long after the audio ends. Announced to the peer, which waits it
+    // out before answering (INV-TX-RELEASE-001). Ignored with PTT keying.
+    int vox_delay_ms = 0;
 
     // Audio Settings
     char input_device[128] = "Default";   // Selected input device name

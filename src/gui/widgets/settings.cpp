@@ -305,6 +305,7 @@ bool AppSettings::save(const std::string& path) const {
     file << "ptt_hamlib_port=" << ptt_hamlib_port << "\n";
     file << "ptt_hamlib_baud=" << ptt_hamlib_baud << "\n";
     file << "ptt_hamlib_method=" << hamlibPttMethodToConfigString(ptt_hamlib_method) << "\n";
+    file << "vox_delay_ms=" << vox_delay_ms << "\n";
 
     file << "\n[Audio]\n";
     file << "input_device=" << input_device << "\n";
@@ -419,6 +420,12 @@ bool AppSettings::load(const std::string& path) {
             }
         } else if (key == "ptt_hamlib_method") {
             ptt_hamlib_method = parseHamlibPttMethodString(value);
+        } else if (key == "vox_delay_ms") {
+            try {
+                vox_delay_ms = std::clamp(std::stoi(value), 0, 2500);
+            } catch (...) {
+                vox_delay_ms = 0;
+            }
         }
         // Audio settings
         else if (key == "input_device") {
@@ -677,6 +684,20 @@ void SettingsWindow::renderRadioTab(AppSettings& settings) {
     const bool serial_mode = mode == GuiPttMode::SerialRTS || mode == GuiPttMode::SerialDTR;
     const bool cat_mode = mode == GuiPttMode::Cat;
     const bool hamlib_builtin_mode = mode == GuiPttMode::HamlibBuiltin;
+
+    if (mode == GuiPttMode::None ||
+        (hamlib_builtin_mode && settings.ptt_hamlib_method == 0)) {
+        ImGui::Text("VOX delay (ms)");
+        ImGui::SetNextItemWidth(130);
+        if (ImGui::InputInt("##vox_delay_ms", &settings.vox_delay_ms, 50, 100)) {
+            settings.vox_delay_ms = std::clamp(settings.vox_delay_ms, 0, 2500);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("How long the radio stays in transmit after the audio stops (its VOX\n"
+                              "delay setting). The other station waits this long before answering.\n"
+                              "0 if the radio is keyed by PTT.");
+        }
+    }
 
     const char* bauds[] = { "4800", "9600", "19200", "38400", "57600", "115200" };
     int baud_values[] = { 4800, 9600, 19200, 38400, 57600, 115200 };

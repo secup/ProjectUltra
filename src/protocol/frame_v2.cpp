@@ -1248,7 +1248,7 @@ ConnectFrame ConnectFrame::makeConnectNakByHash(const std::string& src, uint32_t
 }
 
 Bytes ConnectFrame::serialize() const {
-    // DATA frame format: header (17B) + payload (16B) + CRC (2B) = 35 bytes, sent as a fixed
+    // DATA frame format: header (17B) + payload (17B) + CRC (2B) = 36 bytes, sent as a fixed
     // kConnectFrameCodewords R1/4 frame with frame-level interleaving.
     Bytes out;
     out.reserve(DataFrame::HEADER_SIZE + PAYLOAD_SIZE + DataFrame::CRC_SIZE);
@@ -1284,7 +1284,7 @@ Bytes ConnectFrame::serialize() const {
     out.push_back(hcrc & 0xFF);
 
     // Payload: src_callsign (10B) + caps (1B) + wfmode (1B) + mod (1B) + rate (1B)
-    //          + snr (1B) + cw_count (1B) = 16B. The destination is dst_hash only.
+    //          + snr (1B) + cw_count (1B) + tx release (1B) = 17B. The destination is dst_hash only.
     for (int i = 0; i < MAX_CALLSIGN_LEN; i++) {
         out.push_back(static_cast<uint8_t>(src_callsign[i]));
     }
@@ -1298,6 +1298,7 @@ Bytes ConnectFrame::serialize() const {
         type == FrameType::CONNECT_ACK ? ladder_rung_id : LadderRungId::UNKNOWN,
         type == FrameType::CONNECT_ACK && phy_mask_v1_capability);
     out.push_back(cw_count_wire);
+    out.push_back(tx_release_10ms);
 
     // Frame CRC (2 bytes)
     uint16_t fcrc = ControlFrame::calculateCRC(out.data(), out.size());
@@ -1365,6 +1366,7 @@ std::optional<ConnectFrame> ConnectFrame::deserialize(ByteSpan data) {
     f.initial_code_rate = data[field_offset + 3];
     f.measured_snr = data[field_offset + 4];
     const uint8_t cw_count_wire = data[field_offset + 5];
+    f.tx_release_10ms = data[field_offset + 6];
     if (f.type == FrameType::CONNECT_ACK) {
         f.phy_mask_v1_capability = (cw_count_wire & ModeCapabilities::PHY_MASK_V1) != 0;
         f.data_frame_cw_count = unpackCWCount(cw_count_wire);

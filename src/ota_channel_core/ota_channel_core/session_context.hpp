@@ -133,6 +133,15 @@ private:
     // Half-duplex radios: the session sample just past each station's last non-zero transmitted
     // sample (its PTT hang and T/R recovery run from there; the mixer forgets past blocks).
     std::map<std::string, uint64_t> own_tx_last_end_;
+    // VOX keying: per station, the sample the transmitter stays keyed until (last audio + hang)
+    // and the end of the current key-up delay (audio before it never reaches the air).
+    std::map<std::string, uint64_t> vox_keyed_until_;
+    std::map<std::string, uint64_t> vox_attack_end_;
+    // Each VOX key-up as [keyed from, keyed until): the transmitter is keyed (its receiver deaf)
+    // even where nothing it sends reaches the air, e.g. a burst shorter than the attack.
+    std::map<std::string, std::vector<std::pair<uint64_t, uint64_t>>> vox_key_intervals_;
+    void applyVoxKeyingLocked(const std::string& station_id, uint64_t start_sample,
+                              std::vector<float>& tx);
     void blankWhileKeyedLocked(const std::string& station_id, uint64_t start_sample,
                                std::vector<float>& rx);
     CaptureState capture_;

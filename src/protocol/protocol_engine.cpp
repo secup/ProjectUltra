@@ -913,6 +913,16 @@ void ProtocolEngine::setLightControlOnceCallback(std::function<void()> cb) {
     connection_.setLightControlOnceCallback(std::move(cb));
 }
 
+void ProtocolEngine::setOwnTxReleaseMs(uint32_t ms) {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    connection_.setOwnTxReleaseMs(ms);
+}
+
+void ProtocolEngine::setPeerTxReleaseCallback(std::function<void(uint32_t)> cb) {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    connection_.setPeerTxReleaseCallback(std::move(cb));
+}
+
 void ProtocolEngine::setSessionAddressesCallback(Connection::SessionAddressesCallback cb) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     connection_.setSessionAddressesCallback(std::move(cb));

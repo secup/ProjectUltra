@@ -95,6 +95,7 @@ void Connection::sendFullConnect() {
                                                         static_cast<uint8_t>(outbound_forced_modulation_),
                                                         static_cast<uint8_t>(outbound_forced_code_rate_),
                                                         config_.forced_cw_count);
+    connect_frame.tx_release_10ms = txRelease10ms();
     Bytes connect_data = connect_frame.serialize();
 
     LOG_MODEM(INFO, "Connection: Sending CONNECT via %s (%zu bytes, forced_mod=%d, forced_rate=%d, forced_cw=%d)",
@@ -131,7 +132,15 @@ void Connection::cancelOutboundConnect() {
 // CONNECT FRAME HANDLERS
 // =============================================================================
 
+void Connection::notePeerTxRelease(const v2::ConnectFrame& frame) {
+    peer_tx_release_ms_ = static_cast<uint32_t>(frame.tx_release_10ms) * 10u;
+    LOG_MODEM(INFO, "Connection: peer transmit release %u ms", peer_tx_release_ms_);
+    if (on_peer_tx_release_) on_peer_tx_release_(peer_tx_release_ms_);
+}
+
 void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string& src_call) {
+    // Before anything is answered: the CONNECT_ACK must not start inside the caller's release.
+    notePeerTxRelease(frame);
     // A CONNECT from the very station we are calling is the session we asked for: accept it even
     // when this station takes no unsolicited calls. A TNC turns acceptance off while it places a
     // call, so in a call collision both sides cancelled their own attempt in favour of the other's
@@ -515,6 +524,7 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
             if (phy_mask_v1_negotiated_) {
                 v2::setPhyMaskV1Capability(ack);
             }
+            ack.tx_release_10ms = txRelease10ms();
             ack_data = ack.serialize();
         } else {
             auto ack = v2::ConnectFrame::makeConnectAckByHash(local_call_, frame.src_hash,
@@ -528,6 +538,7 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
             if (phy_mask_v1_negotiated_) {
                 v2::setPhyMaskV1Capability(ack);
             }
+            ack.tx_release_10ms = txRelease10ms();
             ack_data = ack.serialize();
         }
         LOG_MODEM(INFO, "Connection: Sending CONNECT_ACK (%zu bytes, SNR=%.1f dB (%s))",
@@ -577,6 +588,7 @@ void Connection::handleConnectAck(const v2::ConnectFrame& frame, const std::stri
     // BUG-MC-RETRY-SPURIOUS fix 3: new session on the initiator side — clear the
     // MODE_CHANGE dedup tuple (see handleConnect for the responder-side clear).
     last_applied_mode_change_valid_ = false;
+    notePeerTxRelease(frame);
 
     // Get negotiated waveform mode from ConnectFrame
     WaveformMode mode = static_cast<WaveformMode>(frame.negotiated_mode);

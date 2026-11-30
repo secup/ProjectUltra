@@ -511,6 +511,8 @@ private:
 
     void configureModem() {
         engine_.setLocalCallsign(cfg_.callsign);
+        engine_.setOwnTxReleaseMs(ultra::protocol::connection_policy::ownTxReleaseMs(cfg_.vox_delay_ms));
+        modem_.setOwnVoxKeying(cfg_.vox_delay_ms > 0);
         // Peak-limited TX PAPR correction: the hardware path scales every burst to the same peak,
         // so OFDM data rides below the MC-DPSK handshake the peer measures; --sim-audio scales to
         // the same average level (no gap). The measured prior; the GUI refines it live.

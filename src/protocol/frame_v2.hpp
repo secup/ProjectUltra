@@ -704,9 +704,9 @@ struct DataFrame {
 //
 // Payload format:
 // ┌────────────┬──────┬──────┬─────┬──────┬─────┬────────┐
-// │ SRC_CALL   │ CAPS │ WFMOD│ MOD │ RATE │ SNR │ CW/RUNG│
-// │ 10B (null) │  1B  │  1B  │ 1B  │  1B  │ 1B  │   1B   │  = 16 bytes payload
-// └────────────┴──────┴──────┴─────┴──────┴─────┴────────┘
+// │ SRC_CALL   │ CAPS │ WFMOD│ MOD │ RATE │ SNR │ CW/RUNG│ RELEASE│
+// │ 10B (null) │  1B  │  1B  │ 1B  │  1B  │ 1B  │   1B   │   1B   │  = 17 bytes payload
+// └────────────┴──────┴──────┴─────┴──────┴─────┴────────┴────────┘
 //
 // CONNECT frame fields (dual meaning based on frame type):
 //   - mode_capabilities: CONNECT = our supported waveform modes (bitmap)
@@ -723,12 +723,12 @@ struct DataFrame {
 // When forced values are set (not 0xFF), responder MUST use them.
 // When AUTO (0xFF), responder chooses based on measured SNR.
 //
-// Total frame: 17B header + 16B payload + 2B CRC = 35 bytes, sent as a fixed
+// Total frame: 17B header + 17B payload + 2B CRC = 36 bytes, sent as a fixed
 // kConnectFrameCodewords (2) R1/4 frame with frame-level interleaving (4.8 s of DBPSK airtime
 // per handshake frame; a padded 4-codeword frame would take 8.3 s).
 struct ConnectFrame {
     static constexpr size_t MAX_CALLSIGN_LEN = 10;  // 9 chars + null terminator
-    static constexpr size_t PAYLOAD_SIZE = 16;       // 10 + 1 + 1 + 1 + 1 + 1 + 1 (cw_count)
+    static constexpr size_t PAYLOAD_SIZE = 17;       // 10 + 1 + 1 + 1 + 1 + 1 + 1 (cw_count) + 1 (release)
 
     FrameType type = FrameType::CONNECT;
     uint8_t flags = Flags::VERSION_V2;
@@ -752,6 +752,10 @@ struct ConnectFrame {
     uint8_t data_frame_cw_count = 0;
     LadderRungId ladder_rung_id = LadderRungId::UNKNOWN;
     bool phy_mask_v1_capability = false;
+    // The sender's transmit release in 10 ms units: how long its radio stays keyed (deaf) after
+    // its audio ends - a VOX delay, or the PTT tail plus T/R switching. The peer waits this long
+    // after the sender's audio before answering (INV-TX-RELEASE-001). 0 = no wait needed.
+    uint8_t tx_release_10ms = 0;
 
     // Factory methods
     static ConnectFrame makeConnect(const std::string& src, const std::string& dst,

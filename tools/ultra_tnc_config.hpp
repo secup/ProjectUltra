@@ -54,6 +54,9 @@ struct Config {
     std::string ptt_hamlib_port;
     int ptt_hamlib_baud = 9600;
     std::string ptt_hamlib_ptt = "cat";
+    // The radio's VOX delay when it keys on the audio (VOX / external PTT): it stays in transmit
+    // this long after our audio ends. Announced to the peer (INV-TX-RELEASE-001). 0 = PTT keying.
+    int vox_delay_ms = 0;
     ultra::LogLevel log_level = ultra::LogLevel::INFO;
     bool log_level_set = false;
     std::string log_categories;

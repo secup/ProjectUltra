@@ -447,6 +447,14 @@ public:
     // The next connected frame, if it is a turn token on wideband OFDM, goes behind the light
     // preamble: its peer is warm (Connection::setLightControlOnceCallback).
     void transmitNextLight() { light_control_once_ = true; }
+    // The peer's transmit release (INV-TX-RELEASE-001, from its CONNECT / CONNECT_ACK): its radio
+    // stays keyed - deaf - this long after its audio ends. No transmission starts its audio inside
+    // it: the TX lead-in grows to cover what is left (postProcessTx).
+    void setPeerTxReleaseMs(uint32_t ms) { peer_tx_release_ms_.store(ms, std::memory_order_relaxed); }
+    uint32_t peerTxReleaseRemainingMs() const;
+    // Our own radio keys by VOX: OFDM transmissions carry settling symbols in the lead-in so the
+    // VOX's key-up delay eats those, not the frame (voxTriggerFill).
+    void setOwnVoxKeying(bool on) { own_vox_keying_.store(on, std::memory_order_relaxed); }
 
     void setConnectWaveform(protocol::WaveformMode mode);
     protocol::WaveformMode getConnectWaveform() const { return connect_waveform_; }
@@ -745,6 +753,9 @@ private:
     // Half-duplex turnaround
     std::chrono::steady_clock::time_point last_rx_complete_time_;
     uint32_t turnaround_delay_ms_ = 200;
+    std::atomic<uint32_t> peer_tx_release_ms_{0};
+    std::atomic<bool> own_vox_keying_{false};
+    std::vector<float> voxTriggerFill();
 
     // Carrier sense (listen-before-talk): the shared adaptive detector, fed RX
     // audio in feedAudio(). Same component the simulator/TNC stations use.

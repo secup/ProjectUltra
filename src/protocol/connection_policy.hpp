@@ -88,6 +88,13 @@ inline constexpr int kDefaultTxTailMs = 50;
 // fill (chirp-less burst start): the slowest common transceiver T/R relay (IC-7300 ~15 ms,
 // FT-891 ~20 ms; 5-30 ms range) must never switch under RF.
 inline constexpr int kTxRelaySilentFloorMs = 30;
+// This station's transmit release (INV-TX-RELEASE-001): how long after its audio ends its receiver
+// is deaf. A radio keyed by VOX holds TX for its VOX delay, then switches T/R (the same slowest
+// common relay as above). PTT keying (vox_delay_ms 0) announces 0: the modem's own tail and the
+// peer's lead-in already cover a PTT release.
+inline uint32_t ownTxReleaseMs(int vox_delay_ms) {
+    return vox_delay_ms > 0 ? static_cast<uint32_t>(vox_delay_ms + kTxRelaySilentFloorMs) : 0u;
+}
 
 // ANCHORED-BURST BACKSTOP: an accepted anchor that frames no group (its descriptor lost)
 // fires this long after the anchor's TRAINING START on the sample clock - the longest group a

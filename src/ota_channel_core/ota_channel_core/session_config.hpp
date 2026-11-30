@@ -51,6 +51,15 @@ struct SessionConfig {
     float ptt_lead_ms = 150.0f;
     float ptt_tail_ms = 50.0f;
     float tr_recovery_ms = 20.0f;
+    // VOX keying (vox_attack_ms > 0): the radio keys on the transmitted audio, not on a PTT line.
+    // A transmission that starts after silence loses its first vox_attack_ms (the VOX has not keyed
+    // the transmitter yet, so that audio never reaches the air), and the transmitter stays keyed -
+    // its receiver deaf - vox_hang_ms after the last audio (the VOX delay), then tr_recovery_ms.
+    // Audio inside the hang keeps the transmitter keyed with no new attack. ptt_lead_ms and
+    // ptt_tail_ms (the modem's PTT guards) do not apply: there is no PTT line.
+    float vox_attack_ms = 0.0f;  // 0 = PTT keying
+    float vox_hang_ms = 0.0f;
+    bool voxKeying() const { return vox_attack_ms > 0.0f; }
 
     ChannelConfig channelConfig() const {
         return {.type = default_channel_model,

@@ -201,6 +201,8 @@ void printGuiUsage(const char* prog) {
     std::printf("  --auto-connect <peer>         Initiate a connection once the link is up\n");
     std::printf("  --connect-delay <s>           Wait N seconds after startup before auto-connect\n");
     std::printf("  --auto-accept                 Auto-accept the first incoming call\n");
+    std::printf("  --vox-delay-ms <ms>           The radio keys by VOX and holds TX this long after the\n"
+                "                                audio (overrides the setting); the peer waits it out\n");
     std::printf("  --auto-send-file <path>       Send file once CONNECTED\n");
     std::printf("  --auto-send-message <text>    Send message once CONNECTED\n");
     std::printf("  --auto-message-start-delay <s> Wait N seconds after CONNECTED before first auto-message\n");
@@ -593,6 +595,8 @@ int main(int argc, char* argv[]) {
             opts.connect_delay_sec = std::atoi(argv[++i]);
         } else if (arg == "--auto-accept") {
             opts.auto_accept = true;
+        } else if (arg == "--vox-delay-ms" && i + 1 < argc) {
+            opts.vox_delay_ms = std::clamp(std::atoi(argv[++i]), 0, 2500);
         } else if (arg == "--auto-send-file") {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "Missing value for --auto-send-file\n");

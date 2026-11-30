@@ -256,6 +256,13 @@ the 4-deep queue during the first `rig_open` and, on a rig that cannot open, ret
 back-to-back past the worker's backoff. Fixed: a running worker makes `startTelemetry()` a no-op.
 CTest `HamlibRigDriver` (fails without the fix).
 
+### BUG-VOX-REPLY-IN-HANG (FIXED 2026-11-30, INV-TX-RELEASE-001) — was P1: VOX-keyed radios could not hold a session
+Answers started ~150 ms after the peer's audio, inside a VOX radio's VOX delay (it stays keyed and
+deaf). GUI file transfer failed at 500 ms VOX, and lost 22 % at 200 ms; TNC message exchanges failed.
+The VOX key-up delay also clipped the start of short light-preamble frames. Fixed: the release is
+announced in CONNECT / CONNECT_ACK and every transmission waits it out; a VOX station puts settling
+symbols in its lead-in. Untested on real VOX radios: the simulator's 30 ms attack is an assumption.
+
 ### BUG-WIN-BUNDLE-NO-ZLIB (FIXED 2026-11-30) — was P1: Windows ultra_gui/ultra_tnc did not start on a clean machine (GitHub #39)
 The 0.6.3 to 0.6.4.2 Windows zips have no `libz.dll`, which both programs import through gRPC. vcpkg's
 zlib 1.4 renamed its DLL, and the bundle script listed `z.dll` and skipped missing files. Fixed: the script

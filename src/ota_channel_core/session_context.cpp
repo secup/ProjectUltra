@@ -117,6 +117,9 @@ bool SessionContext::leaveStation(std::string_view station_id) {
     audio_queues_.erase(std::string(station_id));
     rx_channels_.erase(std::string(station_id));
     own_tx_last_end_.erase(std::string(station_id));
+    vox_keyed_until_.erase(std::string(station_id));
+    vox_attack_end_.erase(std::string(station_id));
+    vox_key_intervals_.erase(std::string(station_id));
     appendEventLocked("station_left", std::string(station_id), 0);
     return true;
 }
@@ -159,12 +162,59 @@ void SessionContext::setChannel(ChannelConfig config) {
     appendEventLocked("channel_set", {}, 0);
 }
 
+void SessionContext::applyVoxKeyingLocked(const std::string& station_id, uint64_t start_sample,
+                                          std::vector<float>& tx) {
+    const auto samples_for = [&](float ms) {
+        return static_cast<uint64_t>(std::max(0.0f, ms) * static_cast<float>(config_.sample_rate) /
+                                     1000.0f);
+    };
+    const uint64_t attack = samples_for(config_.vox_attack_ms);
+    const uint64_t hang = samples_for(config_.vox_hang_ms);
+    uint64_t& keyed_until = vox_keyed_until_[station_id];
+    uint64_t& attack_end = vox_attack_end_[station_id];
+    auto& intervals = vox_key_intervals_[station_id];
+    for (size_t i = 0; i < tx.size(); ++i) {
+        const uint64_t abs = start_sample + i;
+        if (tx[i] != 0.0f) {
+            if (abs >= keyed_until) {  // a new key-up from silence
+                attack_end = abs + attack;
+                intervals.emplace_back(attack_end, attack_end);
+            }
+            keyed_until = abs + 1 + hang;
+            intervals.back().second = std::max(intervals.back().first, keyed_until);
+        }
+        if (abs < attack_end) tx[i] = 0.0f;  // not on the air yet
+    }
+    // Keep a bounded history: intervals that ended well before this audio cannot matter again.
+    const uint64_t horizon = start_sample > 10 * 48000 ? start_sample - 10 * 48000 : 0;
+    while (intervals.size() > 1 && intervals.front().second < horizon) {
+        intervals.erase(intervals.begin());
+    }
+}
+
 void SessionContext::blankWhileKeyedLocked(const std::string& station_id, uint64_t start_sample,
                                            std::vector<float>& rx) {
     const auto samples_for = [&](float ms) {
         return static_cast<uint64_t>(std::max(0.0f, ms) * static_cast<float>(config_.sample_rate) /
                                      1000.0f);
     };
+    // PTT: the modem keys ptt_lead_ms ahead of its audio and drops ptt_tail_ms after it. VOX: the
+    // transmitter keys on the (already attack-muted) audio itself and holds for the VOX delay.
+    if (config_.voxKeying()) {
+        // VOX: deaf while the VOX holds the transmitter keyed, then tr_recovery_ms more.
+        const uint64_t recovery = samples_for(config_.tr_recovery_ms);
+        const auto& intervals = vox_key_intervals_[station_id];
+        for (size_t i = 0; i < rx.size(); ++i) {
+            const uint64_t abs = start_sample + i;
+            for (const auto& [from, until] : intervals) {
+                if (abs >= from && abs < until + recovery) {
+                    rx[i] = 0.0f;
+                    break;
+                }
+            }
+        }
+        return;
+    }
     const uint64_t lead = samples_for(config_.ptt_lead_ms);
     const uint64_t hang = samples_for(config_.ptt_tail_ms + config_.tr_recovery_ms);
     const size_t n = rx.size();
@@ -254,8 +304,17 @@ bool SessionContext::submitTransmit(std::string_view station_id,
     if (stations_.find(std::string(station_id)) == stations_.end()) {
         return false;
     }
-    maybeSetChannelEpochLocked(start_sample, samples);
-    mixer_.submit(std::string(station_id), start_sample, samples);
+    if (config_.voxKeying()) {
+        // Scheduled audio arrives in stream order per station, so the VOX state carries across
+        // submissions the same way it does across queued ticks.
+        std::vector<float> keyed(samples.begin(), samples.end());
+        applyVoxKeyingLocked(std::string(station_id), start_sample, keyed);
+        maybeSetChannelEpochLocked(start_sample, keyed);
+        mixer_.submit(std::string(station_id), start_sample, keyed);
+    } else {
+        maybeSetChannelEpochLocked(start_sample, samples);
+        mixer_.submit(std::string(station_id), start_sample, samples);
+    }
     if (capture_.enabled) {
         capture_.tx_samples += samples.size();
     }
@@ -366,6 +425,7 @@ SessionClockTick SessionContext::advanceSessionClock() {
             queue.pop_front();
         }
         if (available > 0) {
+            if (config_.voxKeying()) applyVoxKeyingLocked(station_id, tick.start_sample, samples);
             maybeSetChannelEpochLocked(tick.start_sample, samples);
             if (capture_.enabled) {
                 capture_.tx_samples += samples.size();

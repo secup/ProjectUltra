@@ -10,6 +10,52 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-11-30 — VOX-keyed radios: answers wait out the peer's VOX delay; a trigger fill keeps frames whole (INV-TX-RELEASE-001)
+
+**Broken (BUG-VOX-REPLY-IN-HANG):** a radio keyed by VOX stays in transmit for its VOX delay after the
+audio stops and hears nothing meanwhile. Every answer here starts ~150 ms after the peer's audio
+(the TX lead-in), so it landed inside that delay. The simulator could not show it: every station keyed
+instantly and released ~70 ms after its audio. New OTASim VOX model (`--vox ATTACK_MS:HANG_MS`, both
+gate scripts), ITU Good 20 dB, 21 KB GUI file, PTT 2690 bps: VOX 200 ms 2110 bps, VOX 500 ms FAIL
+(BRAVO decoded every burst; each 408 ms tone ACK fell inside ALPHA's 500 ms hang). TNC pingpong, VOX
+500 ms: FAIL on AWGN 10 and Good 15.
+
+A second VOX effect: the VOX keys on the audio itself, so the first tens of ms of each transmission
+never reach the air. A light-preamble frame (0.21 s, turn tokens) lost its sync to that: with the wait
+alone, turn changes took 16-32 s instead of ~7.
+
+**Changed:**
+- **Wire:** CONNECT / CONNECT_ACK carry the sender's transmit release (`tx_release_10ms`, payload
+  16 -> 17 B, frame 36 B in the same 2 R1/4 codewords): VOX delay + 30 ms T/R, 0 for PTT
+  (`connection_policy::ownTxReleaseMs`).
+- **Wait:** `ModemEngine::postProcessTx`, the path of every transmission, grows the silent lead-in to
+  cover what is left of the peer's release since its audio ended (`peerTxReleaseRemainingMs`: the
+  channel's last busy instant on OFDM, else the last decode).
+- **Trigger fill:** a station whose own radio keys by VOX fills its OFDM lead-in after the 30 ms relay
+  floor with the existing settling symbols (`voxTriggerFill`), so the VOX keys on them, not the frame.
+- **Settings:** GUI "VOX delay (ms)" (shown for rig "None (VOX/external)" or Hamlib VOX) and
+  `ultra_gui --vox-delay-ms`; `ultra_tnc --vox-delay-ms`.
+- **Simulator:** OTASim `--lobby-vox-attack-ms/--lobby-vox-hang-ms` (both TX paths; a burst shorter
+  than the attack still keys the radio); the scripts pass the delay to the stations unless
+  `--vox-unannounced` (the pre-fix arm). Test `SessionHalfDuplexBlackout` (`checkVox`,
+  `checkVoxShortBurst`); `FrameV2` round-trips the release byte.
+
+**Wire change:** not compatible with v0.6.4.3 (CONNECT is 36 bytes).
+
+**Verified (1 seed per cell, attack 30 ms):**
+
+| | PTT | VOX 200 ms before / after | VOX 500 ms before / after | VOX 1 s after |
+|---|---|---|---|---|
+| GUI file, Good 20 dB, 21 KB | 2690 bps | 2110 / 2380 bps | FAIL / 2160 bps | 2020 bps |
+| TNC pingpong, AWGN 10 dB | 101 s | | FAIL / 136 s | |
+| TNC pingpong, Good 15 dB | 111 s | | FAIL / 124 s | |
+
+The gap to PTT is the waiting itself: a VOX radio really is deaf for its delay after every
+transmission. ctest 131/131. PTT unchanged on the final build: GUI file Good 20 2480 bps (the same seed
+gave 2490 and 2690 on the previous build: real-time run-to-run spread), TNC pingpong AWGN 10 101 s.
+
+---
+
 ## 2026-11-30 — A lone DATA frame rides the lowest rate on the session's pilot grid (INV-LONE-RATE-001)
 
 **Broken (BUG-SHORT-FRAME-FADE-LOSS):** a short message is one DATA frame at the session's rung, the

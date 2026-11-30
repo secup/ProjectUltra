@@ -53,6 +53,8 @@ struct ServeOptions {
     std::vector<channel::SnrProfilePoint> lobby_snr_profile;  // --lobby-snr-profile "0:-3,120:20"
     bool lobby_half_duplex = true;          // --lobby-full-duplex turns the radios' T/R blanking off
     float lobby_tr_recovery_ms = 20.0f;     // --lobby-tr-recovery-ms MS
+    float lobby_vox_attack_ms = 0.0f;       // --lobby-vox-attack-ms MS (0 = PTT keying)
+    float lobby_vox_hang_ms = 0.0f;         // --lobby-vox-hang-ms MS
     uint32_t shutdown_deadline_seconds = 60;
     std::filesystem::path noise_bed_wav;
 };
@@ -70,7 +72,10 @@ void usage() {
         << "      [--lobby-snr-profile T:DB,...]  the path's SNR over time (s since the first TX sample),\n"
         << "          piecewise linear; the noise floor stays at --lobby-snr-db (use the profile's maximum)\n"
         << "      [--lobby-full-duplex]  stations hear while they transmit (default: half-duplex radios,\n"
-        << "          receive blanked while keyed + --lobby-tr-recovery-ms MS, default 20)\n";
+        << "          receive blanked while keyed + --lobby-tr-recovery-ms MS, default 20)\n"
+        << "      [--lobby-vox-attack-ms MS --lobby-vox-hang-ms MS]  VOX-keyed radios: the first MS of a\n"
+        << "          transmission after silence never reaches the air; the transmitter holds HANG MS\n"
+        << "          after the last audio (default: PTT keying)\n";
 }
 
 void handleStopSignal(int signal) {
@@ -229,6 +234,16 @@ ServeOptions parseServeOptions(int argc, char** argv) {
             options.lobby_snr_profile = *parsed;
         } else if (arg == "--lobby-full-duplex") {
             options.lobby_half_duplex = false;
+        } else if (arg == "--lobby-vox-attack-ms") {
+            options.lobby_vox_attack_ms = std::stof(requireValue(i, argc, argv, arg));
+            if (!(options.lobby_vox_attack_ms >= 0.0f && options.lobby_vox_attack_ms <= 1000.0f)) {
+                throw std::runtime_error("--lobby-vox-attack-ms needs 0 <= MS <= 1000");
+            }
+        } else if (arg == "--lobby-vox-hang-ms") {
+            options.lobby_vox_hang_ms = std::stof(requireValue(i, argc, argv, arg));
+            if (!(options.lobby_vox_hang_ms >= 0.0f && options.lobby_vox_hang_ms <= 5000.0f)) {
+                throw std::runtime_error("--lobby-vox-hang-ms needs 0 <= MS <= 5000");
+            }
         } else if (arg == "--lobby-tr-recovery-ms") {
             options.lobby_tr_recovery_ms = std::stof(requireValue(i, argc, argv, arg));
             if (!(options.lobby_tr_recovery_ms >= 0.0f && options.lobby_tr_recovery_ms <= 500.0f)) {
@@ -292,6 +307,8 @@ int runServe(int argc, char** argv) {
     lobby.snr_profile = options.lobby_snr_profile;
     lobby.half_duplex_radios = options.lobby_half_duplex;
     lobby.tr_recovery_ms = options.lobby_tr_recovery_ms;
+    lobby.vox_attack_ms = options.lobby_vox_attack_ms;
+    lobby.vox_hang_ms = options.lobby_vox_hang_ms;
     for (const auto& point : options.lobby_snr_profile) {
         if (point.snr_db > options.lobby_snr_db) {
             std::cerr << "ota_simulator: --lobby-snr-profile reaches " << point.snr_db
@@ -361,6 +378,8 @@ int runServe(int argc, char** argv) {
               << " lobby_rx_gain_db=" << options.lobby_rx_gain_db
               << " lobby_radios=" << (options.lobby_half_duplex ? "half-duplex" : "full-duplex")
               << " lobby_tr_recovery_ms=" << options.lobby_tr_recovery_ms
+              << " lobby_vox_attack_ms=" << options.lobby_vox_attack_ms
+              << " lobby_vox_hang_ms=" << options.lobby_vox_hang_ms
               << " lobby_snr_profile=" << [&] {
                      std::string out;
                      for (const auto& point : options.lobby_snr_profile) {

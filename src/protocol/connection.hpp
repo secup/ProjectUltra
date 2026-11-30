@@ -500,6 +500,19 @@ public:
     void setLightControlOnceCallback(std::function<void()> cb) {
         on_light_control_once_ = std::move(cb);
     }
+    // Transmit release (INV-TX-RELEASE-001): how long a radio stays keyed - deaf - after its audio
+    // ends (a VOX delay, or the PTT tail plus T/R switching). This station announces its own in
+    // CONNECT / CONNECT_ACK; the peer's announcement goes to the modem, which then never starts
+    // audio inside the peer's release.
+    void setOwnTxReleaseMs(uint32_t ms) { own_tx_release_ms_ = ms; }
+    uint32_t ownTxReleaseMs() const { return own_tx_release_ms_; }
+    uint32_t peerTxReleaseMs() const { return peer_tx_release_ms_; }
+    void setPeerTxReleaseCallback(std::function<void(uint32_t)> cb) {
+        on_peer_tx_release_ = std::move(cb);
+    }
+    uint8_t txRelease10ms() const {
+        return static_cast<uint8_t>(std::min<uint32_t>(255u, (own_tx_release_ms_ + 9u) / 10u));
+    }
 
     // Callback when handshake is confirmed (safe to switch to negotiated waveform)
     // For initiator: called immediately after CONNECT_ACK received
@@ -1733,6 +1746,10 @@ private:
     WaveformCrossingCallback on_waveform_crossing_;
     std::function<void(Modulation)> on_robust_control_once_;
     std::function<void()> on_light_control_once_;
+    uint32_t own_tx_release_ms_ = 0;
+    uint32_t peer_tx_release_ms_ = 0;
+    std::function<void(uint32_t)> on_peer_tx_release_;
+    void notePeerTxRelease(const v2::ConnectFrame& frame);
     Modulation robustControlModulation() const;
     // Waveform agreement (waveform_agreement.hpp, state machine slice 3).
     CloseState close_;  // both sides of a session close (close_state.hpp, slice 5)

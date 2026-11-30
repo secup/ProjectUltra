@@ -2466,6 +2466,23 @@ void App::render() {
     uint32_t elapsed = (last_tick_time_ == 0) ? 0 : (now - last_tick_time_);
     last_tick_time_ = now;
 
+    // This station's transmit release, announced in CONNECT / CONNECT_ACK (INV-TX-RELEASE-001):
+    // the radio's VOX delay when it keys on our audio, else nothing to wait for.
+    {
+        const bool vox_keyed =
+            settings_.ptt_mode == static_cast<int>(GuiPttMode::None) ||
+            (settings_.ptt_mode == static_cast<int>(GuiPttMode::HamlibBuiltin) &&
+             settings_.ptt_hamlib_method == 0);
+        const int vox_delay = options_.vox_delay_ms >= 0 ? options_.vox_delay_ms
+                              : (vox_keyed ? settings_.vox_delay_ms : 0);
+        const uint32_t release = protocol::connection_policy::ownTxReleaseMs(vox_delay);
+        if (release != announced_tx_release_ms_) {
+            announced_tx_release_ms_ = release;
+            protocol_.setOwnTxReleaseMs(release);
+            modem_.setOwnVoxKeying(vox_delay > 0);
+        }
+    }
+
     if (elapsed > 0 && elapsed < 1000) {
         protocol_.tick(elapsed);
     }
