@@ -938,7 +938,12 @@ void Connection::handleTurnover(const v2::ControlFrame& frame, const std::string
     turn_request_holdoff_ms_ = 0;
     resetDataTurnFairness();
     arq_.clearPendingAckRepeats();
-    armDataTurnTxGuard(dataTurnControlGuardMs());
+    // The TURNOVER decoded only once its last sample arrived, and the peer sends nothing after
+    // it: it now waits for our first DATA (one TURNOVER, no repeat since ULTRA_TURNOVER_REPEAT was
+    // deleted). What is left of its key-down is the TX tail; our own TX lead-in then covers its
+    // T/R recovery (5-30 ms on a real rig). Until 2026-11-29 this held a whole full-anchored
+    // control frame (~1.4 s on wideband OFDM) before every first DATA of a turn.
+    armDataTurnTxGuard(static_cast<uint32_t>(connection_policy::kDefaultTxTailMs));
 
     LOG_MODEM(INFO, "Connection: RX TURNOVER from %s; local station is now ISS",
               src_call.empty() ? remote_call_.c_str() : src_call.c_str());

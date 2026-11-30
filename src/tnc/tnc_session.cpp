@@ -547,6 +547,14 @@ void TNCSession::flushDataTxBuffer() {
         data_tx_quiet_ms_ = 0;
         return;
     }
+    // The burst lock below keeps a body's tail behind its own bursted prefix. It only matters
+    // while that prefix is still in the modem: once the backlog is 0 every burst byte is
+    // acknowledged, so a short message sent now cannot overtake it. Until 2026-11-29 the lock
+    // lasted the whole connection, and every short message after a bulk went as a file
+    // transfer: two frames and ~1.5 s more airtime for 30 bytes (TNC Good 15 dB, 20 seeds).
+    if (bulk_burst_started_ && modem_.getTxBackloggBytes() == 0) {
+        bulk_burst_started_ = false;
+    }
     auto wire = encodePayloadForWire(data_tx_buffer_, compression_enabled_);
 
     // TRAFFIC-CLASS ROUTING (PHY_ADAPTATION_DESIGN §3/§7). Small interactive blocks — the
@@ -558,9 +566,10 @@ void TNCSession::flushDataTxBuffer() {
     // side already delivers both transports to the data port (TNCBridge wires BOTH
     // setDataReceivedCallback and setFileReceivedCallback to postModemDataReceived).
     // Route to burst when this flush is a burst-worth (> kInteractiveMaxBytes) OR the
-    // current feed already bursted (ORDERING INVARIANT: keep the whole body on one
-    // transport — a sub-target body tail must NOT drop to the interactive sendBinary
-    // path, or it reassembles out of order against the bursted prefix → corruption).
+    // current feed already bursted and is still in the modem (ORDERING INVARIANT: keep the
+    // whole body on one transport — a sub-target body tail must NOT drop to the interactive
+    // sendBinary path while its bursted prefix is unacknowledged, or it reassembles out of
+    // order against that prefix → corruption).
     const bool route_burst =
         wire.size() > kInteractiveMaxBytes || bulk_burst_started_;
 
