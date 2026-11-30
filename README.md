@@ -30,7 +30,7 @@ view.
 
 Website: **[secup.github.io/ProjectUltra](https://secup.github.io/ProjectUltra/)**
 
-*Updated 2026-11-28. Latest release: [`v0.6.4.2-pre-alpha`](https://github.com/secup/ProjectUltra/releases/tag/v0.6.4.2-pre-alpha).*
+*Updated 2026-11-30. Latest release: [`v0.6.4.3-pre-alpha`](https://github.com/secup/ProjectUltra/releases/tag/v0.6.4.3-pre-alpha).*
 
 ---
 

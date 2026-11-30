@@ -10,6 +10,18 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-11-30 — release: v0.6.4.3-pre-alpha
+
+Release of main (47 commits since v0.6.4.2). The Windows zip ships `libz.dll` again: from 0.6.3 to
+0.6.4.2, `ultra_gui.exe` and `ultra_tnc.exe` did not start on a clean Windows (GitHub #39, entry
+below). Also: short messages after a bulk go interactive, light turn tokens and a TURN_REQUEST retry
+priced by its waveform (Good 15, 20 seeds: reply median 11.7 -> 9.0 s, forward 13.2 -> 7.7 s), and
+the 2026-11-29 cleanup (96 dead experiment switches, ~8,500 lines). No intended wire change, but
+mixed 0.6.4.2/0.6.4.3 sessions are not tested: run the same version on both stations.
+CMakeLists VERSION 0.6.4.3; README and site latest-release lines.
+
+---
+
 ## 2026-11-30 — Windows bundle ships zlib (GitHub #39)
 
 **Broken:** since 0.6.3 the Windows `projectultra-windows.zip` had no zlib DLL. `ultra_gui.exe` and
