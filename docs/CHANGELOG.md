@@ -10,6 +10,24 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-11-30 — Windows bundle ships zlib (GitHub #39)
+
+**Broken:** since 0.6.3 the Windows `projectultra-windows.zip` had no zlib DLL. `ultra_gui.exe` and
+`ultra_tnc.exe` both import `libz.dll` (gRPC links zlib). On a clean Windows they exit at start with
+STATUS_DLL_NOT_FOUND (0xC0000135); `ultra.exe` does not import it and runs. Root cause: the CI vcpkg moved
+to zlib 1.4, whose DLL is `libz.dll` (CI log: `Found ZLIB: .../x64-windows-release/lib/libz.lib`). The
+bundle list in `packaging/package_operator_bundle.sh` named `z.dll` and skipped a missing file silently.
+
+**Changed:** the list now has `libz.dll`, `z.dll` and `zlib1.dll`. New `packaging/check_windows_imports.py`
+reads the PE import table (normal and delay-load) of every bundled .exe/.dll. It fails the package when an
+import is neither in the bundle nor part of Windows (API sets, or System32 minus the VC++ redistributables,
+which the runner has and a fresh Windows does not). A renamed dependency now fails CI instead of shipping.
+
+**Verified:** run on the released 0.6.4.2 zip, the checker reports exactly `MISSING libz.dll` for
+`ultra_gui.exe` and `ultra_tnc.exe`. CI_RESULT
+
+---
+
 ## 2026-11-30 — Light turn tokens; TURN_REQUEST retries priced by their waveform
 
 **Broken.** After the bulk-routing and TURNOVER-hold fixes (entry below) a direction change still

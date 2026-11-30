@@ -243,6 +243,11 @@ Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
   primary decoder's last full anchor; a standalone frame acquired by light LTS does not stamp it. Moot for
   marked singletons (their ACK is a completed-turn ACK) but stale for unmarked asynchronous ACKs.
 
+### BUG-WIN-BUNDLE-NO-ZLIB (FIXED 2026-11-30) — was P1: Windows ultra_gui/ultra_tnc did not start on a clean machine (GitHub #39)
+The 0.6.3 to 0.6.4.2 Windows zips have no `libz.dll`, which both programs import through gRPC. vcpkg's
+zlib 1.4 renamed its DLL, and the bundle script listed `z.dll` and skipped missing files. Fixed: the script
+copies `libz.dll` too, and `packaging/check_windows_imports.py` fails the package on any unresolved import.
+
 ### BUG-TURN-REQUEST-RETRY-WINDOW-RTO (FIXED 2026-11-30) — was P2: a lost TURN_REQUEST after a bulk waited 45 s for its retry
 
 `Connection::turnRequestRetransmitMs` took the max with `arq_.ackTimeoutForFrameCount(1)`, added for

@@ -263,7 +263,12 @@ if [[ "$TARGET" == "windows" ]]; then
     libcrypto-3-x64.dll
     libssl-3-x64.dll
     legacy.dll
+    # zlib's DLL name depends on the vcpkg port: libz.dll since zlib 1.4 (the CI runner's
+    # vcpkg as of 0.6.3), z.dll / zlib1.dll before. gRPC links it, so ultra_gui and ultra_tnc
+    # import it; a missing one is STATUS_DLL_NOT_FOUND at start (GitHub #39).
+    libz.dll
     z.dll
+    zlib1.dll
   )
 
   for dll in "${grpc_dependency_dlls[@]}"; do
@@ -343,6 +348,12 @@ if [[ "$TARGET" == "windows" ]]; then
       exit 1
     fi
   done
+
+  # Every DLL a bundled binary imports must be in the bundle or be part of Windows. The list above
+  # is by name and skips a missing file, so a renamed dependency (zlib -> libz.dll) shipped a
+  # bundle whose programs could not start (GitHub #39). Fail the package instead.
+  python_bin=$(command -v python3 || command -v python)
+  "$python_bin" "$SCRIPT_DIR/check_windows_imports.py" "$operator_root" "$dev_root"
 fi
 
 bundle_sdl2_runtime
