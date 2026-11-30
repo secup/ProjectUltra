@@ -976,6 +976,7 @@ void Connection::handleTurnRequest(const v2::ControlFrame& frame, const std::str
                       "Connection: RX TURN_REQUEST from %s while waiting for peer DATA; reasserting TURNOVER",
                       src_call.empty() ? remote_call_.c_str() : src_call.c_str());
             answerOnArrivalWaveform(ControlKind::Turnover, last_rx_frame_mcdpsk_, "TURNOVER (reasserted)", last_rx_frame_mcdpsk_mod_);
+            if (on_light_control_once_) on_light_control_once_();
             transmitFrame(turnover.serialize());
             turn_.setRequestPending(false);
             turn_request_retransmit_ms_ = 0;
@@ -1002,6 +1003,7 @@ void Connection::handleTurnRequest(const v2::ControlFrame& frame, const std::str
                   "Connection: RX TURN_REQUEST from %s with the turn orphaned; granting it (TURNOVER)",
                   src_call.empty() ? remote_call_.c_str() : src_call.c_str());
         answerOnArrivalWaveform(ControlKind::Turnover, last_rx_frame_mcdpsk_, "TURNOVER (orphaned turn)", last_rx_frame_mcdpsk_mod_);
+        if (on_light_control_once_) on_light_control_once_();
         transmitFrame(turnover.serialize());
         turn_.setYieldedWaiting(true);
         yielded_turn_wait_ms_ = 0;

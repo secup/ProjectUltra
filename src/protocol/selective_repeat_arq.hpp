@@ -305,6 +305,9 @@ public:
     // The retransmission timeout for a burst of `frames` in flight (the INFLIGHT-RTO table): both
     // ends build it for the rung, so a receiver can predict when the sender resends a group.
     uint32_t ackTimeoutForFrameCount(size_t frames) const { return ackTimeoutForFrames(frames); }
+    // True when the timeout depends on the outstanding-frame count (a table is installed, MC-DPSK).
+    // Without one, every count gets the full-window scalar.
+    bool hasPerFrameCountTimeouts() const { return ack_timeout_table_n_ > 0; }
     // Forget a pending (delayed) SACK without sending it: an ACK that could not reach the sender
     // before its resend is not keyed at all. What it would have reported rides the next ACK, which
     // is cumulative (base + hole bitmap).

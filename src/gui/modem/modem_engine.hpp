@@ -444,6 +444,9 @@ public:
         robust_waveform_once_ = true;
         robust_waveform_modulation_ = mod;
     }
+    // The next connected frame, if it is a turn token on wideband OFDM, goes behind the light
+    // preamble: its peer is warm (Connection::setLightControlOnceCallback).
+    void transmitNextLight() { light_control_once_ = true; }
 
     void setConnectWaveform(protocol::WaveformMode mode);
     protocol::WaveformMode getConnectWaveform() const { return connect_waveform_; }
@@ -613,6 +616,7 @@ private:
     bool handshake_complete_ = false;
     bool use_connected_waveform_once_ = false;
     bool robust_waveform_once_ = false;
+    bool light_control_once_ = false;
     Modulation robust_waveform_modulation_ = Modulation::MFSK16_FAST;
 
     // Data frame modulation (negotiated after probing)

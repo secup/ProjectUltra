@@ -293,6 +293,7 @@ public:
     void setSessionAddressesCallback(Connection::SessionAddressesCallback cb);
     void setWaveformCrossingCallback(Connection::WaveformCrossingCallback cb);
     void setRobustControlOnceCallback(std::function<void(Modulation)> cb);
+    void setLightControlOnceCallback(std::function<void()> cb);
 
     // --- Ping/Pong (fast presence check) ---
 

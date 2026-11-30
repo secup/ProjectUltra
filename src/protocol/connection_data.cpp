@@ -681,6 +681,8 @@ void Connection::sendTurnRequestIfNeeded(bool retry) {
     req.ofdm_round_trip_ms = turn_request_record_.ofdm_round_trip_ms;
     req.robust_round_trip_ms = turn_request_record_.robust_round_trip_ms;
     bool robust = false;
+    bool robust_once = false;
+    Modulation robust_once_mod = Modulation::AUTO;
     if (const ControlTxPlan plan = planControlTx(linkFacts(), req);
         plan.robust_once && on_robust_control_once_) {
         if (retry) {
@@ -694,6 +696,8 @@ void Connection::sendTurnRequestIfNeeded(bool retry) {
         }
         on_robust_control_once_(plan.robust_mod);
         robust = true;
+        robust_once = true;
+        robust_once_mod = plan.robust_mod;
     } else if (plan.step_down_to != Modulation::AUTO) {
         LOG_MODEM(INFO, "Connection: MC-DPSK TURN_REQUEST retry steps down %s -> %s (peer silent %u ms)",
                   modulationToString(data_modulation_), modulationToString(plan.step_down_to),
@@ -702,10 +706,18 @@ void Connection::sendTurnRequestIfNeeded(bool retry) {
         notifyDataModeChanged(measured_snr_db_, wireFadingIndex(), /*snr_is_wire=*/false);
         robust = true;  // the record's robust attempt: its round trip prices R9
     }
+    if (!retry && !robust && on_light_control_once_) on_light_control_once_();
     transmitFrame(request.serialize());
     noteTurnRequestSent(robust);
     turn_.setRequestPending(true);
     turn_request_retransmit_ms_ = turnRequestRetransmitMs();
+    // A request on the robust waveform is answered on it (R1): the next retry waits for that
+    // round trip, not the session's OFDM one - an 8.4 s retry keyed over every 4.9 s MC-DPSK
+    // TURNOVER and the turn never changed (TNC bulk_then_short, ITU Good 15 dB, seed 10293).
+    if (robust_once) {
+        turn_request_retransmit_ms_ =
+            std::max(turn_request_retransmit_ms_, robustControlRoundTripMs(robust_once_mod));
+    }
 }
 
 void Connection::noteTurnRequestSent(bool robust) {
@@ -788,6 +800,7 @@ bool Connection::maybeYieldDataTurn() {
               remote_call_.c_str(),
               static_cast<unsigned long long>(data_turn_payload_bytes_sent_),
               data_turn_contended_ms_, getTxBacklogBytes());
+    if (on_light_control_once_) on_light_control_once_();
     transmitFrame(turnover.serialize());
     turn_.yieldToPeer();
     turn_request_retransmit_ms_ = 0;

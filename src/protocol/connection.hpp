@@ -494,6 +494,12 @@ public:
     void setRobustControlOnceCallback(std::function<void(Modulation)> cb) {
         on_robust_control_once_ = std::move(cb);
     }
+    // The next frame this connection transmits is a turn token to a peer that is warm: it decoded
+    // one of our frames moments ago (a TURNOVER answering its TURN_REQUEST) or we just decoded
+    // its (a first-try TURN_REQUEST). Wideband OFDM sends it behind the light preamble.
+    void setLightControlOnceCallback(std::function<void()> cb) {
+        on_light_control_once_ = std::move(cb);
+    }
 
     // Callback when handshake is confirmed (safe to switch to negotiated waveform)
     // For initiator: called immediately after CONNECT_ACK received
@@ -1630,6 +1636,7 @@ private:
     uint32_t turnRequestHoldoffAfterDataMs() const;
     uint32_t turnRequestRetransmitMs() const;
     uint32_t turnRequestAckEmbeddedRetransmitMs() const;
+    uint32_t robustControlRoundTripMs(Modulation mod) const;
     uint32_t fileCancelTxGuardMs() const;
     uint32_t fileCancelConfirmDataGuardMs() const;
     uint32_t modeChangeRetryMs() const;
@@ -1725,6 +1732,7 @@ private:
     bool single_frame_payload_submit_ = false;
     WaveformCrossingCallback on_waveform_crossing_;
     std::function<void(Modulation)> on_robust_control_once_;
+    std::function<void()> on_light_control_once_;
     Modulation robustControlModulation() const;
     // Waveform agreement (waveform_agreement.hpp, state machine slice 3).
     CloseState close_;  // both sides of a session close (close_state.hpp, slice 5)

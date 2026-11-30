@@ -412,6 +412,22 @@ def sc_pingpong(rig):
     check_quiet_after(rig)
 
 
+def sc_idle_turns(rig):
+    """Replies after an operator's pause: each side answers the other after 20, 60 and 180 s of
+    silence. A turn token then goes to a peer that has heard nothing for that long."""
+    a, b = rig.alpha, rig.bravo
+    setup(rig)
+    connect(rig)
+    deliver(rig, a, b, msg_bytes(40, 500), "idle0_A_40B", rig.args.msg_timeout)
+    for i, (pause, n) in enumerate(((20, 30), (60, 50), (180, 20))):
+        src, dst = (b, a) if i % 2 == 0 else (a, b)
+        time.sleep(pause)
+        deliver(rig, src, dst, msg_bytes(n, 501 + i), f"idle{i + 1}_{pause}s_{src.name[0]}_{n}B",
+                rig.args.msg_timeout)
+    disconnect(rig, a)
+    check_quiet_after(rig)
+
+
 def sc_both(rig):
     """Both hosts write at the same moment; both messages must arrive intact."""
     a, b = rig.alpha, rig.bravo
@@ -692,6 +708,7 @@ SCENARIOS = {
     "commands": sc_commands,
     "short": sc_short,
     "pingpong": sc_pingpong,
+    "idle_turns": sc_idle_turns,
     "both": sc_both,
     "chunked": sc_chunked,
     "bulk_then_short": sc_bulk_then_short,

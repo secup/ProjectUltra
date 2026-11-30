@@ -141,6 +141,13 @@ struct ConnectionAdaptiveTestAccess {
     static uint32_t turnRequestRetransmitMs(const Connection& c) {
         return c.turnRequestRetransmitMs();
     }
+    static uint32_t robustControlRoundTripMs(const Connection& c, Modulation mod) {
+        return c.robustControlRoundTripMs(mod);
+    }
+    static void setArqWindow(Connection& c, size_t window, uint32_t timeout_ms) {
+        c.arq_.setWindowSize(window);
+        c.arq_.setAckTimeout(timeout_ms);
+    }
     static void notePeerHeard(Connection& c) { c.notePeerHeard(); }
     // A receiver-commanded rung requested by MODE_CHANGE, then applied when its ACK arrives.
     static void commandedModeChangeAcked(Connection& c, Modulation mod, CodeRate rate) {
@@ -1617,6 +1624,49 @@ void test_turn_request_retry_rides_robust_waveform_only_into_silence() {
     }
 }
 
+// BUG-TURN-REQUEST-RETRY-WINDOW-RTO: a wideband OFDM TURN_REQUEST retry waits for the token
+// exchange, not the ARQ's whole-window timeout (44.8 s at window 16 after a bulk). A retry on the
+// robust waveform waits for the MC-DPSK round trip its answer rides (an 8.4 s retry keyed over every
+// 4.9 s MC-DPSK TURNOVER). A first try goes light (its peer is warm); a retry keeps the full anchor.
+void test_turn_request_retry_intervals() {
+    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
+    Connection c;
+    unsetenv("ULTRA_WAVEFORM_FOLLOW");
+    int robust = 0;
+    int light = 0;
+    struct Sent { uint64_t t; int robust; int light; };
+    std::vector<Sent> sent;
+    uint64_t now = 0;
+    c.setTransmitCallback([&](const Bytes& f) {
+        const auto h = v2::parseHeader(f);
+        if (h.valid && h.type == v2::FrameType::TURN_REQUEST) sent.push_back({now, robust, light});
+    });
+    c.setRobustControlOnceCallback([&](Modulation) { ++robust; });
+    c.setLightControlOnceCallback([&]() { ++light; });
+    ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 15.0f, 0.5f, Modulation::QPSK);
+    ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
+    ConnectionAdaptiveTestAccess::setArqWindow(c, 16, 44750);
+    ConnectionAdaptiveTestAccess::makeLocalIrsWaitingForTurn(c);
+    const uint32_t retry_ms = ConnectionAdaptiveTestAccess::turnRequestRetransmitMs(c);
+    CHECK(retry_ms < 20000, "the OFDM retry interval is the token exchange, not the window RTO");
+    CHECK(c.sendMessage("after bulk"), "a message queues while the peer holds the turn");
+    for (int i = 0; i < 2000 && sent.size() < 3; ++i) {
+        c.tick(100);
+        now += 100;
+    }
+    CHECK(sent.size() >= 3, "the request is retried");
+    if (sent.size() < 3) return;
+    CHECK(sent[0].light == 1 && sent[0].robust == 0, "the first try goes light on the session waveform");
+    CHECK(sent[1].light == 1, "a retry keeps the full anchor");
+    CHECK(sent[1].t - sent[0].t <= retry_ms + 200, "the OFDM retry comes after one token exchange");
+    CHECK(sent[1].robust == 1, "the retry into silence rides MC-DPSK");
+    const uint32_t robust_rt =
+        ConnectionAdaptiveTestAccess::robustControlRoundTripMs(c, Modulation::AUTO);
+    CHECK(robust_rt > 2 * 4800, "a robust round trip covers two ~4.9 s 16-FSK-F frames");
+    CHECK(sent[2].t - sent[1].t + 200 >= robust_rt,
+          "the retry after a robust request waits out the MC-DPSK round trip");
+}
+
 // BUG-TURN-REQUEST-OFDM-AT-FLOOR: a session whose OFDM TURN_REQUEST went unanswered and whose robust
 // retry drew an MC-DPSK TURNOVER sends its NEXT first request on MC-DPSK (planControlTx R7).
 void test_turn_request_learns_the_faster_waveform() {
@@ -1845,6 +1895,7 @@ int main() {
     test_last_disconnect_retry_rides_robust_waveform();
     test_turn_request_retry_rides_robust_waveform_only_into_silence();
     test_turn_request_learns_the_faster_waveform();
+    test_turn_request_retry_intervals();
     test_control_reply_rides_the_arrival_waveform();
     test_message_survives_receiver_commanded_crossings();
     test_message_survives_commanded_mode_changes();

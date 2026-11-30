@@ -747,10 +747,39 @@ uint32_t Connection::turnRequestRetransmitMs() const {
     // session rung's span first), so the OFDM search window above is far short. With a 10 s
     // retransmit against an ~18 s round trip the request and the TURNOVER collided in lock step
     // and the turn never changed (TNC ping-pong, AWGN 0 dB, 400 s).
-    const uint64_t arq_round_trip_ms = static_cast<uint64_t>(arq_.ackTimeoutForFrameCount(1));
+    // Only where the ARQ has a one-frame timeout (MC-DPSK's table). Wideband OFDM's ARQ timeout is
+    // the whole window's burst round trip (44.8 s at window 16): a lost TURN_REQUEST after a bulk
+    // waited that long for its retry (TNC bulk_then_short, ITU Good 15 dB: 61.6 s for 30 bytes),
+    // when its round trip is the token exchange above.
+    // Narrowband keeps the ARQ term: its tokens' round trip is not measured without it.
+    const bool arq_timeout_is_one_frame =
+        arq_.hasPerFrameCountTimeouts() || negotiated_mode_ != WaveformMode::OFDM_CHIRP;
+    const uint64_t arq_round_trip_ms =
+        arq_timeout_is_one_frame ? static_cast<uint64_t>(arq_.ackTimeoutForFrameCount(1)) : 0;
     return static_cast<uint32_t>(std::max<uint64_t>(
         {static_cast<uint64_t>(TURN_REQUEST_RETRANSMIT_FLOOR_MS), guard_ms, round_trip_ms,
          arq_round_trip_ms}));
+}
+
+// One control frame and its answer on the robust waveform (MC-DPSK at the dual-listen listener's
+// geometry: 8 carriers, 1024 samples/symbol, ModemEngine::transmit's robust_once): each is a dual
+// chirp plus one codeword on the air (TX lead-in and tail around it), the receiver finds and decodes
+// each within about its own airtime again, and the same turnaround margin as the MC-DPSK ACK
+// timeout (computeMCDPSKAckTimeoutMs). 16-FSK-F: ~4.9 s per frame, ~22 s round trip.
+uint32_t Connection::robustControlRoundTripMs(Modulation mod) const {
+    // The constellation ModemEngine falls back to when the plan names none (ROBUST_MID's).
+    if (!isMcDpskModulation(mod)) {
+        mod = connection_policy::ladderRungForId(LadderRungId::ROBUST_MID).modulation;
+    }
+    const auto timing = connection_policy::mcDpskFrameTiming(mod, 8, 1024, 1);
+    const uint64_t frame_on_air_ms =
+        static_cast<uint64_t>(connection_policy::kDefaultTxLeadInMs) +
+        static_cast<uint64_t>(connection_policy::kMCDPSKDualChirpPreambleMs) +
+        static_cast<uint64_t>(timing.ack_ms) +
+        static_cast<uint64_t>(connection_policy::kDefaultTxTailMs);
+    constexpr uint64_t kTurnaroundMarginMs = 3000;
+    return static_cast<uint32_t>(std::min<uint64_t>(
+        4ULL * frame_on_air_ms + kTurnaroundMarginMs, 0xFFFFFFFFull));
 }
 
 uint32_t Connection::turnRequestAckEmbeddedRetransmitMs() const {

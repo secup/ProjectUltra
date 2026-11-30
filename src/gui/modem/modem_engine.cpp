@@ -348,9 +348,9 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
     const bool is_disconnect_teardown_ack = header.valid &&
         header.type == protocol::v2::FrameType::ACK &&
         header.seq == protocol::v2::DISCONNECT_SEQ;
-    // TURNOVER/TURN_REQUEST carry a full anchor like the other link-state tokens.
-    // A light-preamble variant was measured (a full-anchored 20-byte turn frame is
-    // 1.41 s vs 0.21 s light) but never adopted.
+    // TURNOVER/TURN_REQUEST carry a full anchor like the other link-state tokens unless the
+    // protocol marks the peer warm (light_control_once_, below): a full-anchored 20-byte turn
+    // frame is 1.41 s on the air, a light one 0.21 s.
     const bool is_turn_negotiation = header.valid &&
         (header.type == protocol::v2::FrameType::TURNOVER ||
          header.type == protocol::v2::FrameType::TURN_REQUEST);
@@ -400,10 +400,16 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
     // full anchor: the coordination tokens cross to a peer that is genuinely cold, and
     // MODE_CHANGE changes the physical geometry the peer would need the anchor to
     // re-acquire.
+    // A turn token to a warm peer (the protocol says so: a TURNOVER answering the request it just
+    // decoded, a first-try TURN_REQUEST) rides the light preamble on wideband OFDM, 0.21 s instead
+    // of 1.41 s. Narrowband keeps its chirp on every burst (no structure acquisition there).
+    const bool light_turn_token = light_control_once_ && is_turn_negotiation &&
+                                  tx_waveform_mode == protocol::WaveformMode::OFDM_CHIRP;
+    light_control_once_ = false;
     bool use_light = ((connected_ && handshake_complete_) || is_disconnect_ack) &&
                      is_ofdm &&
                      !is_data_frame &&
-                     !is_turn_control &&
+                     (!is_turn_control || light_turn_token) &&
                      !is_mode_change;
 
     if (is_turn_negotiation) {

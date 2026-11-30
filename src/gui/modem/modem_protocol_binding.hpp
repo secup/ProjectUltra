@@ -197,6 +197,8 @@ inline void wireModemToProtocol(ModemEngine& modem,
     // The last DISCONNECT retry of an OFDM session rides MC-DPSK (BUG-DISCONNECT-LOST-IN-FADE).
     protocol.setRobustControlOnceCallback(
         [&modem](Modulation mod) { modem.transmitNextOnRobustWaveform(mod); });
+    // A turn token to a warm peer goes behind the light preamble (wideband OFDM).
+    protocol.setLightControlOnceCallback([&modem]() { modem.transmitNextLight(); });
     // Dual-listen: a frame arrived on the other wideband waveform - the connection follows the peer
     // to it before the frame is processed (the engine calls this first, then delivers).
     modem.setRxWaveformObservedCallback(

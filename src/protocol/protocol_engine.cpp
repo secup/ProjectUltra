@@ -908,6 +908,11 @@ void ProtocolEngine::setRobustControlOnceCallback(std::function<void(Modulation)
     connection_.setRobustControlOnceCallback(std::move(cb));
 }
 
+void ProtocolEngine::setLightControlOnceCallback(std::function<void()> cb) {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    connection_.setLightControlOnceCallback(std::move(cb));
+}
+
 void ProtocolEngine::setSessionAddressesCallback(Connection::SessionAddressesCallback cb) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     connection_.setSessionAddressesCallback(std::move(cb));
