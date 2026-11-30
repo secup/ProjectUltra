@@ -10,6 +10,56 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-11-30 — Short messages: interactive after a bulk; no control-frame hold after TURNOVER
+
+**Broken.** A 30-40 byte TNC message took 11-13 s at ITU Good 15 dB (TNC `bulk_then_short`, 20 random
+seeds on main 852fb3be: reply median 11.7 s, forward 13.2 s). Two of the costs were not physics:
+1. `TNCSession` locked a connection onto the burst (file) transport once any bulk had bursted
+   (`bulk_burst_started_`, cleared only at connect), so every short message after a bulk went as a
+   file transfer: 2 frames, 4.1 s keyed for 30 bytes, instead of one 2.6 s frame. The lock exists to
+   keep a body's tail behind its bursted prefix; that only matters while the prefix is unacknowledged.
+2. `Connection::handleTurnover` held `dataTurnControlGuardMs()` (one full-anchored control frame,
+   ~1.4 s wideband) before the first DATA of the new turn. The decoded TURNOVER is the peer's last
+   transmission (its repeat was deleted with ULTRA_TURNOVER_REPEAT); only its TX tail remains, and
+   our TX lead-in covers its T/R recovery. No reason for the hold was recorded (it arrived in a May
+   ladder commit).
+
+**Changed.** `src/tnc/tnc_session.cpp` `flushDataTxBuffer`: the burst lock ends when the modem
+backlog is 0 (every burst byte acknowledged). `src/protocol/connection_handlers.cpp` `handleTurnover`:
+the guard is `kDefaultTxTailMs`.
+
+**Verified.** ctest 130/130. TNC `bulk_then_short`, ITU Good 15 dB, 7.3 Hz, hardware TX, the same 20
+random seeds (`scratchpad tnc_good15_seeds.txt`), sequential:
+
+| build | pass | bulk 6000 B median | reply 40 B median / mean | forward 30 B median / mean | session mean |
+|---|---|---|---|---|---|
+| main 852fb3be | 20/20 | 40.4 s | 11.7 / 11.6 s | 13.2 / 13.7 s | 99.0 s |
+| routing fix only | 20/20 | 35.2 s | 11.6 / 13.0 s | 11.7 / 15.4 s | 97.6 s |
+| both (this change) | 20/20 | 36.0 s | 10.2 / 11.8 s | 10.3 / 10.7 s | 92.3 s |
+
+The bulk is faster too: its sub-4096-byte tail now goes interactive once the first 4096-byte burst is
+acknowledged. The first DATA of a turn is lost about 1 time in 10 in every build (4/40 with the hold
+cut, 5/40 with it; main 0/20 on the one direction it sends interactively): a single QPSK R2/3 frame
+fading at 15 dB, each loss an ~8.7 s timeout (BUG-SHORT-FRAME-FADE-LOSS). All 13 TNC scenarios (`--scenario all`), one seed each, branch vs main, both
+13/13 PASS on both channels:
+
+| AWGN 10 dB (seed 42) | main | this change |
+|---|---|---|
+| pingpong B-turns (4 short replies) | 10.1-10.5 s | 8.7-8.8 s |
+| pingpong A-turns (90-300 B) | 11.4-13.1 s | 9.7-12.3 s |
+| bulk_then_short: bulk / reply / forward | 36.2 / 11.3 / 13.2 s | 32.5 / 9.8 / 10.2 s |
+| marathon (5 sessions) | 1013 s | 924 s |
+
+| ITU Good 10 dB (seed 43) | main | this change |
+|---|---|---|
+| pingpong whole scenario | 166 s | 116 s |
+| bulk_then_short: bulk / reply / forward | 52.0 / 36.0 / 18.4 s | 51.8 / 9.1 / 9.1 s |
+| chunked 400 B | 36.6 s | 27.7 s |
+| marathon (5 sessions) | MAIN_GOOD_MARATHON | 1321 s |
+
+Single fading seeds carry ~30 s fade-loss timeouts in both builds (main: pingpong turn 6 35 s; this
+change: short b2a 5 B 41 s), so the Good column is a locator; the 20-seed table above is the measure.
+
 ## 2026-11-29 — Docs: historical write-ups archived; docs/README is an index
 
 - **What was wrong:** `docs/` held 119 Markdown files, about 72 of them dated investigation

@@ -941,8 +941,10 @@ void Connection::handleTurnover(const v2::ControlFrame& frame, const std::string
     // The TURNOVER decoded only once its last sample arrived, and the peer sends nothing after
     // it: it now waits for our first DATA (one TURNOVER, no repeat since ULTRA_TURNOVER_REPEAT was
     // deleted). What is left of its key-down is the TX tail; our own TX lead-in then covers its
-    // T/R recovery (5-30 ms on a real rig). Until 2026-11-29 this held a whole full-anchored
-    // control frame (~1.4 s on wideband OFDM) before every first DATA of a turn.
+    // T/R recovery (5-30 ms on a real rig). Until 2026-11-30 this held a whole full-anchored
+    // control frame (~1.4 s on wideband OFDM) before every first DATA of a turn. TNC Good 15 dB,
+    // 20 paired seeds: the first DATA of a turn is lost at the same rate either way (4/40 vs
+    // 5/40 - fading on a single QPSK R2/3 frame), and a clean turn is 1.4 s shorter.
     armDataTurnTxGuard(static_cast<uint32_t>(connection_policy::kDefaultTxTailMs));
 
     LOG_MODEM(INFO, "Connection: RX TURNOVER from %s; local station is now ISS",

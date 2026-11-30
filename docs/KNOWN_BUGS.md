@@ -243,6 +243,15 @@ Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
   primary decoder's last full anchor; a standalone frame acquired by light LTS does not stamp it. Moot for
   marked singletons (their ACK is a completed-turn ACK) but stale for unmarked asynchronous ACKs.
 
+### BUG-SHORT-FRAME-FADE-LOSS (open, 2026-11-30) — P3: a lone short-message frame is lost ~10 % of the time at ITU Good 15 dB
+TNC `bulk_then_short`, ITU Good 15 dB, 7.3 Hz, 20 seeds x 2 builds: the first (and only) DATA frame of
+a short message fails in 9 of 80 turns, all 8 codewords, and each loss costs the ~8.7 s ARQ timeout
+plus a resend (a 10 s message becomes 20-30 s). The frame rides the session rung the bulk left behind
+(QPSK R2/3 or R3/4; LTS in-band 6-10 dB on the failures), and it is 8 codewords for a 41-byte message
+(~85 % padding), so a more robust code for a lone frame would cost little airtime. Not yet changed:
+the rung is shared with the burst path and the frame length with the compact layout. (A first reading
+blamed the shortened post-TURNOVER hold; the loss rate is the same with the 1.4 s hold, 5/40 vs 4/40.)
+
 ### BUG-DESC-LOSS-UNPROVEN-HOLD (open, 2026-11-29) — P3: a lost descriptor at AWGN 3 dB costs ~80 s on a 4 KB file
 GUI gate, AWGN 3 dB, 4 KB, 7.3 Hz CFO: about 1 run in 10 takes ~245 s instead of ~155 s. One group's
 BURST_HEADER descriptor fails its header CRC after "Robust CW0: RETRY OK", a false chirp lock is rejected
