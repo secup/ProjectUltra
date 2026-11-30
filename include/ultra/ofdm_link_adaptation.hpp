@@ -2,6 +2,7 @@
 
 #include "types.hpp"
 #include <algorithm>
+#include <vector>
 
 namespace ultra {
 namespace ofdm_link_adaptation {
@@ -94,6 +95,22 @@ inline int recommendedPilotSpacing(Modulation mod, CodeRate rate) {
         default:
             return 10;
     }
+}
+
+// Code rates below `session` that share its pilot grid, lowest first. On the same grid a frame has
+// the same carriers, symbols and length at every one of these rates: only the FEC differs. A DATA
+// frame sent on its own carries no burst descriptor to declare its rate, so the sender may code it
+// at one of these rates (a short message then gains the lower rate's margin in the same airtime)
+// and the receiver decodes the same soft bits at each until one passes its CRC (INV-LONE-RATE-001).
+inline std::vector<CodeRate> sameGridLowerRates(Modulation mod, CodeRate session) {
+    std::vector<CodeRate> out;
+    const int grid = recommendedPilotSpacing(mod, session);
+    for (CodeRate r : {CodeRate::R1_4, CodeRate::R1_3, CodeRate::R1_2, CodeRate::R2_3,
+                       CodeRate::R3_4, CodeRate::R5_6}) {
+        if (static_cast<uint8_t>(r) >= static_cast<uint8_t>(session)) break;
+        if (recommendedPilotSpacing(mod, r) == grid) out.push_back(r);
+    }
+    return out;
 }
 
 inline int pilotCount(int total_carriers, int pilot_spacing) {

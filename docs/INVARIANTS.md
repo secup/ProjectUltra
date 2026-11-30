@@ -587,6 +587,24 @@ on the classic path, replaces the descriptorless air ceiling with the turn's rea
 QPSK R1/4 4-codeword frame), and no frame told the receiver how long its burst was: a group whose
 descriptor and tail were lost could not be acknowledged even when its middle decoded.
 
+### INV-LONE-RATE-001: a DATA frame sent on its own rides the lowest rate on the session's pilot grid that holds it
+
+**Rule:** a wideband OFDM DATA frame encoded on its own (`encodeFrame` / `encodeFrameLight`, not a burst
+member) in the compact turbo layout is coded at the lowest rate in
+`ofdm_link_adaptation::sameGridLowerRates(mod, session_rate)` whose compact capacity holds its payload,
+else at the session rate (`StreamingEncoder::encodeStandaloneFrameBytes`). The same pilot grid means the
+same carriers, symbols and frame length: only the FEC differs. A connected wideband receiver whose
+session-rate decode of a frame outside a burst group (`burst_logical_index_ < 0`) fails, with the LTS
+showing a frame is there (pair chi >= ln 1000), decodes the same soft bits at each of those rates,
+lowest first, and keeps the first that passes its CRC. Burst members never change rate: their
+descriptor declares it.
+
+**Why:** a short message is one frame of the session's codewords, mostly padding (41 bytes in 8 QPSK
+R3/4 codewords that hold 486). At the session rate it was lost on a fade in ~1 turn in 8 at ITU Good
+15 dB, at ~10 s each. At R1/2 it has ~3 dB more margin in the same airtime (QPSK: R1/2 from 4 dB
+in-band, R3/4 from 6 dB), and no descriptor exists to announce the rate, so the receiver tries the
+grid's rates.
+
 ### INV-DESC-KNOWN-001: a connected receiver decodes every descriptor it acquires, and uses what the protocol fixes
 
 **Rule:** in a connected OFDM session the control-first decode of a one-codeword control frame never

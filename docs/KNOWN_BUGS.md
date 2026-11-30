@@ -274,7 +274,7 @@ TURNOVER, and the turn never changed (same seed: FAIL at 240 s, 43 tokens keyed)
 robust request now waits `robustControlRoundTripMs` (~22 s for 16-FSK-F). CTest
 `test_turn_request_retry_intervals` (WaveformFollow) fails with that pricing off.
 
-### BUG-SHORT-FRAME-FADE-LOSS (open, 2026-11-30) — P3: a lone short-message frame is lost ~10 % of the time at ITU Good 15 dB
+### BUG-SHORT-FRAME-FADE-LOSS (FIXED 2026-11-30, INV-LONE-RATE-001) — was P3: a lone short-message frame is lost ~10 % of the time at ITU Good 15 dB
 TNC `bulk_then_short`, ITU Good 15 dB, 7.3 Hz, 20 seeds x 2 builds: the first (and only) DATA frame of
 a short message fails in 9 of 80 turns, all 8 codewords, and each loss costs the ~8.7 s ARQ timeout
 plus a resend (a 10 s message becomes 20-30 s). The frame rides the session rung the bulk left behind
@@ -291,6 +291,10 @@ the descriptor already declares mod/rate/cw per group (`BurstHeaderInfo`, the re
 the declared parameters). To settle first: the receiver's descriptor mode-switch path
 (`tryDescriptorModeSwitch`) must not read such a frame as a session rate change, and the rate
 controller must not score it.
+
+Fixed: a lone frame is coded at the lowest rate on the session's pilot grid that holds it, and the
+receiver tries those rates (CHANGELOG 2026-11-30). 20 seeds: turns over 15 s 5/40 -> 1/40. The one left
+was at QPSK R1/2, the floor of its grid.
 
 ### BUG-LISTENER-LOCKS-OFDM-CHIRP (open, 2026-11-30) — P3: the dual-listen MC-DPSK decoder spends ~7 s on every OFDM chirp anchor, then sheds 4.9 s
 In an OFDM session the second (MC-DPSK) decoder takes the OFDM burst's dual chirp for an MC-DPSK

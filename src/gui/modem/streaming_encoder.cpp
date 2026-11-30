@@ -402,7 +402,7 @@ std::vector<float> StreamingEncoder::encodeFrame(const Bytes& frame_data, bool l
     }
 
     // Encode frame bytes (LDPC + interleaving)
-    Bytes encoded = encodeFrameBytes(frame_data);
+    Bytes encoded = encodeStandaloneFrameBytes(frame_data);
 
     // Generate preamble (full dual chirp, or the #69 light LTS-only descriptor for
     // ULTRA_ANCHOR_SKIP_K — no chirp; warm-acquired by the RX).
@@ -475,7 +475,7 @@ std::vector<float> StreamingEncoder::encodeFrameLight(const Bytes& frame_data) {
     }
 
     // Encode frame bytes
-    Bytes encoded = encodeFrameBytes(frame_data);
+    Bytes encoded = encodeStandaloneFrameBytes(frame_data);
 
     Samples preamble = connectedDataPreambleForFrame();
 
@@ -504,6 +504,46 @@ std::vector<float> StreamingEncoder::encodeFrameLight(const Bytes& frame_data) {
               log_prefix_.c_str(), frame_data.size(), result.size());
 
     return result;
+}
+
+// A frame encoded on its own (not a burst member) carries no descriptor to declare its rate, so a
+// DATA frame may ride a lower rate on the same pilot grid: same air time, more margin. The
+// receiver tries those rates in turn (INV-LONE-RATE-001).
+Bytes StreamingEncoder::encodeStandaloneFrameBytes(const Bytes& frame_data) {
+    const CodeRate lone_rate = loneDataFrameRate(frame_data);
+    if (lone_rate == code_rate_) return encodeFrameBytes(frame_data);
+    LOG_MODEM(INFO, "[%s] Lone DATA frame coded at %s (session %s, same pilot grid)",
+              log_prefix_.c_str(), codeRateToString(lone_rate), codeRateToString(code_rate_));
+    const CodeRate session_rate = code_rate_;
+    code_rate_ = lone_rate;
+    Bytes encoded = encodeFrameBytes(frame_data);
+    code_rate_ = session_rate;
+    last_frame_rate_ = lone_rate;
+    return encoded;
+}
+
+CodeRate StreamingEncoder::loneDataFrameRate(const Bytes& tx_data) const {
+    // Wideband only: the narrowband geometry sets its own pilot grid (applyOfdmGeometryFor).
+    if (mode_ != protocol::WaveformMode::OFDM_CHIRP) return code_rate_;
+    if (v2::ofdmDataFrameFec() != v2::DataFrameFec::TURBO ||
+        !ofdm_compact_frames_.load(std::memory_order_relaxed) ||
+        !v2::ofdmCompactDataFrameEnabled()) {
+        return code_rate_;
+    }
+    if (tx_data.size() < v2::DataFrame::HEADER_SIZE ||
+        tx_data[2] != static_cast<uint8_t>(v2::FrameType::DATA) ||
+        v2::isOFDMBurstPadHeader(v2::parseHeader(tx_data))) {
+        return code_rate_;
+    }
+    int cw_count = fixed_frame_codewords_;
+    if (tx_data[12] >= v2::kMinFixedFrameCodewords && tx_data[12] <= v2::kMaxFixedFrameCodewords) {
+        cw_count = tx_data[12];
+    }
+    constexpr int kLiftingZ = 27;
+    for (CodeRate r : ofdm_link_adaptation::sameGridLowerRates(modulation_, code_rate_)) {
+        if (protocol::ofdm_frame::fits(tx_data, r, cw_count, kLiftingZ)) return r;
+    }
+    return code_rate_;
 }
 
 std::vector<float> StreamingEncoder::encodeBurstLight(

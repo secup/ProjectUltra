@@ -42,6 +42,16 @@ size_t infoBytesFor(CodeRate rate, int cw_count, int lifting_z) {
     return v2::ofdmFixedFrameInfoBytes(rate, cw_count, lifting_z);
 }
 
+bool fits(ByteSpan v2_data_frame, CodeRate rate, int cw_count, int lifting_z) {
+    const auto frame = v2::DataFrame::deserialize(v2_data_frame);
+    if (!frame || frame->type != v2::FrameType::DATA) {
+        return false;
+    }
+    const size_t info = infoBytesFor(rate, v2::sanitizeFixedFrameCodewords(cw_count),
+                                     (lifting_z == 81) ? 81 : 27);
+    return info > kHeaderBytes && frame->payload.size() <= info - kHeaderBytes;
+}
+
 std::optional<Bytes> encode(ByteSpan v2_data_frame, CodeRate rate, int cw_count, int lifting_z,
                             const Position& position) {
     const auto frame = v2::DataFrame::deserialize(v2_data_frame);

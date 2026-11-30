@@ -10,6 +10,46 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-11-30 — A lone DATA frame rides the lowest rate on the session's pilot grid (INV-LONE-RATE-001)
+
+**Broken (BUG-SHORT-FRAME-FADE-LOSS):** a short message is one DATA frame at the session's rung, the
+bulk's QPSK R2/3 or R3/4. 41 bytes in 8 codewords that hold 486 at R3/4. On ITU Good 15 dB it was lost
+on a fade in 5 of 40 turns, and each loss cost the ~8.7 s ARQ timeout plus a resend.
+
+**Changed:** a wideband compact DATA frame sent on its own (`encodeFrame`/`encodeFrameLight`, not a
+burst member) is coded at the lowest rate on the session's pilot grid that holds its payload
+(`ofdm_link_adaptation::sameGridLowerRates`, `StreamingEncoder::encodeStandaloneFrameBytes`). Coherent
+modulations: R1/2 under R2/3 and R3/4 (all sp8); 32QAM/64QAM R3/4 (sp5) -> R1/4. Same carriers, symbols and
+length, so the same airtime. No descriptor carries a lone frame's rate, so a receiver whose session-rate
+decode of a non-burst frame fails (and whose LTS shows a frame, chi >= ln 1000) decodes the same soft
+bits at each of those rates, lowest first; the CRC picks. Burst members are unchanged.
+
+**Wire change:** a receiver without the retry (v0.6.4.3 and earlier) cannot decode a lone frame
+coded below the session rate.
+
+**Verified:**
+- `OfdmCompactFrame` (`testLoneFrameRate`): 40 B at a QPSK R3/4 session is coded R1/2, a payload too big
+  for R1/2 rides R2/3, one too big for R2/3 stays R3/4. A receiver set to R3/4 decodes all three.
+- With AWGN at 4.5 dB in-band, the R1/2 lone frame decodes 6/6 and the R3/4 frame 0/6 (measured: R1/2
+  from 4 dB, R3/4 from 6). The test fails with the TX rule off and with the RX retry off.
+- ctest 130/130.
+- TNC `bulk_then_short`, ITU Good 15 dB, the same 20 seeds as the light-token build (20/20 PASS both):
+
+| | light tokens (main) | + lone rate |
+|---|---|---|
+| Reply after bulk, median / mean / max | 9.0 / 10.7 / 24.9 s | 9.0 / 8.7 / 9.2 s |
+| Forward message, median / mean / max | 7.7 / 9.2 / 24.5 s | 7.8 / 8.3 / 19.4 s |
+| Turns over 15 s | 5 of 40 | 1 of 40 |
+| Session mean | 89.8 s | 87.2 s |
+| 6000 B bulk, median / mean | 35.8 / 39.8 s | 36.8 / 39.0 s |
+
+  33 lone frames were coded below the session rate, all decoded. The one slow turn (seed 94218) was
+  already at QPSK R1/2, which has no lower rate on its grid; its frame met a fade at EVM 5.3 dB.
+- GUI file gate (21 KB): Good 20 seeds 42/43 2490/2490 bps, AWGN 10 seed 44 1850 bps, all PASS,
+  identical to the light-token build.
+
+---
+
 ## 2026-11-30 — GUI no longer freezes 16 s at startup without a recording device; Hamlib telemetry open no longer floods
 
 **Broken (BUG-GUI-AUDIO-OPEN-NO-ENDPOINT-STALL):** on a Windows PC with no active recording endpoint

@@ -62,6 +62,9 @@ uint32_t sessionCrcSeed(uint32_t src_hash, uint32_t dst_hash);
 // Information bytes of the turbo codeword (the CRC-32C excluded): identical to the v2 turbo frame.
 size_t infoBytesFor(CodeRate rate, int cw_count, int lifting_z);
 
+// True when `v2_data_frame` is a v2 DATA frame whose payload fits the compact layout at this rate.
+bool fits(ByteSpan v2_data_frame, CodeRate rate, int cw_count, int lifting_z);
+
 // Encode a serialized v2 DATA frame into the frame's air bits (cw x 24 x Z bits, packed MSB-first,
 // air order). nullopt when the bytes are not a v2 DATA frame or the payload does not fit.
 std::optional<Bytes> encode(ByteSpan v2_data_frame, CodeRate rate, int cw_count, int lifting_z,

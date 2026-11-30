@@ -243,6 +243,10 @@ private:
 
     // Encode frame bytes to coded bytes (LDPC + interleaving)
     Bytes encodeFrameBytes(const Bytes& frame_data);
+    // The code rate for a DATA frame sent on its own (no burst descriptor): the lowest rate on the
+    // session's pilot grid that holds its payload, else the session rate (INV-LONE-RATE-001).
+    CodeRate loneDataFrameRate(const Bytes& tx_data) const;
+    Bytes encodeStandaloneFrameBytes(const Bytes& frame_data);
 
     // Calculate data carriers from OFDM config
     int calculateDataCarriers() const;

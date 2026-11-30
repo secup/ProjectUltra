@@ -6,6 +6,10 @@
 // 2. End to end (StreamingEncoder burst -> StreamingDecoder, clean channel): inside a session every
 //    member decodes at compact capacity and reports its place in the burst; without a session the
 //    encoder keeps the v2 layout.
+// 3. Lone frame rate (INV-LONE-RATE-001): a DATA frame sent on its own rides the lowest rate on the
+//    session's pilot grid that holds it (QPSK R3/4 session -> R1/2); a receiver set to the session
+//    rate decodes it; a payload too big for R1/2 stays at R3/4; with noise the lone frame survives
+//    where the session-rate frame fails.
 #include "gui/modem/streaming_decoder.hpp"
 #include "gui/modem/streaming_encoder.hpp"
 #include "gui/modem/streaming_frame_policy.hpp"
@@ -17,6 +21,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -298,6 +303,94 @@ void testDescriptorlessGroupIsProvenByPosition() {
     CHECK(compact.callbacks == 1 && compact.frames == 3,
           "the proven group is delivered with its three decoded frames");
 }
+
+// One frame sent on its own at a QPSK R3/4 session, through AWGN at `inband_snr_db` (3 kHz).
+struct LoneOutcome { CodeRate coded = CodeRate::AUTO; bool decoded = false; bool exact = false; };
+LoneOutcome runLoneFrame(size_t payload_bytes, float inband_snr_db, uint32_t noise_seed) {
+    const Modulation mod = Modulation::QPSK;
+    const CodeRate rate = CodeRate::R3_4;
+    const int cw = 8;
+    std::mt19937 rng(5);
+    const size_t capacity = v2::ofdmSessionPayloadCapacity(rate, cw, 27);
+    auto f = v2::makeFixedDataFrame("ALPHA", "BRAVO", 300, randomBytes(rng, payload_bytes), rate,
+                                    cw, 27, capacity);
+    f.flags = static_cast<uint8_t>(v2::Flags::VERSION_V2 | v2::Flags::FINAL);
+    const std::vector<Bytes> frames{f.serialize()};
+    StreamingEncoder encoder;
+    encoder.setMode(protocol::WaveformMode::OFDM_CHIRP);
+    encoder.setOFDMConfig(ofdmGeometry(mod, rate));
+    encoder.setDataMode(mod, rate);
+    encoder.setFixedFrameCodewords(cw);
+    encoder.setBurstDescriptorEnabled(true);
+    encoder.setOfdmCompactFrames(true);
+    BurstAnchorOptions anchor;
+    anchor.force_full_group_start = true;
+    auto tx = encoder.encodeBurstLight(frames, anchor);
+    const auto sent = gui::streaming_frame_policy::preparePhysicalBurstFrames(
+        frames, gui::streaming_frame_policy::shouldStampPhysicalBurstEnd(
+                    frames.size(), protocol::WaveformMode::OFDM_CHIRP, true));
+    LoneOutcome out;
+    out.coded = encoder.lastFrameCodeRate();
+
+    std::vector<float> audio(24000, 0.0f);
+    audio.insert(audio.end(), tx.begin(), tx.end());
+    audio.resize(audio.size() + 96000, 0.0f);
+    if (std::isfinite(inband_snr_db)) {
+        // White noise over 0-24 kHz; the in-band (3 kHz) share is 3/24 of its power.
+        double p = 0.0;
+        for (float v : tx) p += static_cast<double>(v) * v;
+        p /= static_cast<double>(tx.size());
+        const double sigma = std::sqrt(p / std::pow(10.0, inband_snr_db / 10.0) * (24.0 / 3.0));
+        std::mt19937 nrng(noise_seed);
+        std::normal_distribution<double> g(0.0, sigma);
+        for (auto& v : audio) v += static_cast<float>(g(nrng));
+    }
+    StreamingDecoder decoder;
+    decoder.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP, ofdmGeometry(mod, rate), mod, rate);
+    decoder.setKnownCFO(0.0f);
+    decoder.setFixedFrameCodewords(cw);
+    decoder.setMcDpskSessionAddresses(v2::hashCallsign("BRAVO"), v2::hashCallsign("ALPHA"));
+    decoder.setBurstTransportRxEnabled(false);
+    decoder.expectFullOFDMAnchorOnce();
+    for (size_t pos = 0; pos < audio.size(); pos += 4800) {
+        decoder.feedAudio(audio.data() + pos, std::min<size_t>(4800, audio.size() - pos));
+        decoder.processBuffer();
+        while (decoder.hasFrame()) {
+            auto r = decoder.getFrame();
+            if (r.success && v2::isDataFrame(r.frame_type)) {
+                out.decoded = true;
+                out.exact = r.frame_data == sent[0];
+            }
+        }
+    }
+    return out;
+}
+
+void testLoneFrameRate() {
+    const float clean = std::numeric_limits<float>::infinity();
+    const size_t r12_capacity = v2::ofdmSessionPayloadCapacity(CodeRate::R1_2, 8, 27);
+    const size_t r23_capacity = v2::ofdmSessionPayloadCapacity(CodeRate::R2_3, 8, 27);
+    const auto lone = runLoneFrame(40, clean, 0);
+    CHECK(lone.coded == CodeRate::R1_2, "a 40-byte lone frame at a QPSK R3/4 session is coded R1/2");
+    CHECK(lone.decoded && lone.exact, "a receiver set to R3/4 decodes the R1/2 lone frame");
+    const auto mid = runLoneFrame(r12_capacity + 20, clean, 0);
+    CHECK(mid.coded == CodeRate::R2_3, "a payload too big for R1/2 rides R2/3 (same grid)");
+    CHECK(mid.decoded && mid.exact, "a receiver set to R3/4 decodes the R2/3 lone frame");
+    const auto big = runLoneFrame(r23_capacity + 10, clean, 0);
+    CHECK(big.coded == CodeRate::R3_4, "a payload too big for R2/3 stays at R3/4");
+    CHECK(big.decoded && big.exact, "the R3/4 lone frame decodes");
+    int lone_ok = 0, big_ok = 0;
+    // Measured: QPSK R1/2 decodes from 4 dB in-band (0/6 at 3), R3/4 only from 6 dB.
+    const float snr_db = 4.5f;
+    for (uint32_t seed = 1; seed <= 6; ++seed) {
+        lone_ok += runLoneFrame(40, snr_db, seed).decoded ? 1 : 0;
+        big_ok += runLoneFrame(r23_capacity + 10, snr_db, seed).decoded ? 1 : 0;
+    }
+    std::cout << "lone frame at " << snr_db << " dB in-band: R1/2 " << lone_ok << "/6, R3/4 "
+              << big_ok << "/6\n";
+    CHECK(lone_ok == 6, "the R1/2 lone frame survives the noise every time");
+    CHECK(big_ok <= 1, "the R3/4 frame does not");
+}
 }  // namespace
 
 int main() {
@@ -305,6 +398,7 @@ int main() {
     testCodec();
     testEndToEnd();
     testDescriptorlessGroupIsProvenByPosition();
+    testLoneFrameRate();
     if (failures) {
         std::cout << "OfdmCompactFrame: " << failures << " failure(s)\n";
         return 1;

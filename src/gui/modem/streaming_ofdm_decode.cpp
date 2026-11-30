@@ -3401,11 +3401,33 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                 cw_status = decodeFixed(decode_cw_count);
             }
         }
+        // chi ~ Exp(1) under H0 (no aligned frame): P(chi >= T) = e^-T. T = ln(1e3)
+        // => 1e-3 chance of calling noise a real frame (a probability constant).
+        constexpr float kFrameEvidenceChi = 6.9077553f;  // ln(1000)
+        // A DATA frame outside a burst group has no descriptor to declare its rate: the sender
+        // codes a lone frame at the lowest rate on the session's pilot grid that holds it
+        // (INV-LONE-RATE-001). Same soft bits, so decode them at each of those rates, but only
+        // when the LTS says a frame is really there (no extra decodes on noise).
+        if (turbo_data_fec && !cw_status.allSuccess() && connected_ &&
+            burst_logical_index_ < 0 && mode_ == protocol::WaveformMode::OFDM_CHIRP &&
+            waveform_ && waveform_->getLastLTSPairChi() >= kFrameEvidenceChi) {
+            const CodeRate session_rate = rate;
+            for (CodeRate lone_rate :
+                 ofdm_link_adaptation::sameGridLowerRates(current_modulation_, session_rate)) {
+                rate = lone_rate;
+                auto lone_status = decodeFixed(decode_cw_count);
+                if (lone_status.allSuccess()) {
+                    LOG_MODEM(INFO, "[%s] Lone DATA frame decoded at %s (session %s)",
+                              log_prefix_.c_str(), codeRateToString(lone_rate),
+                              codeRateToString(session_rate));
+                    cw_status = std::move(lone_status);
+                    break;
+                }
+            }
+            if (!cw_status.allSuccess()) rate = session_rate;
+        }
         copyCodewordDiagnostics(result, cw_status);
         if (turbo_data_fec && !cw_status.allSuccess() && waveform_) {
-            // chi ~ Exp(1) under H0 (no aligned frame): P(chi >= T) = e^-T. T = ln(1e3)
-            // => 1e-3 chance of calling noise a real frame (a probability constant).
-            constexpr float kFrameEvidenceChi = 6.9077553f;  // ln(1000)
             result.frame_evidence = waveform_->getLastLTSPairChi() >= kFrameEvidenceChi;
         }
 
