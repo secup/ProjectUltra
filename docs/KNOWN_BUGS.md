@@ -243,6 +243,19 @@ Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
   primary decoder's last full anchor; a standalone frame acquired by light LTS does not stamp it. Moot for
   marked singletons (their ACK is a completed-turn ACK) but stale for unmarked asynchronous ACKs.
 
+### BUG-TURN-REQUEST-RETRY-WINDOW-RTO (FIXED 2026-11-30) — was P2: a lost TURN_REQUEST after a bulk waited 45 s for its retry
+
+`Connection::turnRequestRetransmitMs` took the max with `arq_.ackTimeoutForFrameCount(1)`, added for
+MC-DPSK (whose ARQ has a per-frame-count timeout table). Wideband OFDM installs no table, so the
+"one-frame" timeout was the whole window's: 24.4 s at window 8, 44.8 s at window 16 after a bulk. A
+lost TURN_REQUEST cost 61.6 s for a 30-byte reply (TNC `bulk_then_short`, ITU Good 15 dB, seed 10293).
+Fixed: the term applies only where the timeout is per-frame-count (`hasPerFrameCountTimeouts`) or off
+wideband OFDM. Shortening the interval exposed a second defect the long one hid: a retry on the
+robust waveform (MC-DPSK, 4.9 s on the air, answered on MC-DPSK) was retried every 8.4 s, over every
+TURNOVER, and the turn never changed (same seed: FAIL at 240 s, 43 tokens keyed). The retry after a
+robust request now waits `robustControlRoundTripMs` (~22 s for 16-FSK-F). CTest
+`test_turn_request_retry_intervals` (WaveformFollow) fails with that pricing off.
+
 ### BUG-SHORT-FRAME-FADE-LOSS (open, 2026-11-30) — P3: a lone short-message frame is lost ~10 % of the time at ITU Good 15 dB
 TNC `bulk_then_short`, ITU Good 15 dB, 7.3 Hz, 20 seeds x 2 builds: the first (and only) DATA frame of
 a short message fails in 9 of 80 turns, all 8 codewords, and each loss costs the ~8.7 s ARQ timeout
@@ -251,6 +264,25 @@ plus a resend (a 10 s message becomes 20-30 s). The frame rides the session rung
 (~85 % padding), so a more robust code for a lone frame would cost little airtime. Not yet changed:
 the rung is shared with the burst path and the frame length with the compact layout. (A first reading
 blamed the shortened post-TURNOVER hold; the loss rate is the same with the 1.4 s hold, 5/40 vs 4/40.)
+Light turn tokens build (2026-11-30, 20 seeds): 5 of 40 turns, the same. Example (seed 53813): the
+receiver acquires the frame (structure rho 0.73), LTS in-band 12.8 dB in a dip, EVM 7.7 dB, all 8 QPSK
+R3/4 codewords fail. Those 8 codewords hold 486 bytes at R3/4 and 162 at R1/4: the message fits at
+R1/4 in the same airtime with ~9 dB more margin (EVM threshold ~-1 vs ~8 dB). Proposed: a lone frame
+whose payload fits a lower rate in the session's frame length is sent at the lowest rate that fits;
+the descriptor already declares mod/rate/cw per group (`BurstHeaderInfo`, the receiver decodes from
+the declared parameters). To settle first: the receiver's descriptor mode-switch path
+(`tryDescriptorModeSwitch`) must not read such a frame as a session rate change, and the rate
+controller must not score it.
+
+### BUG-LISTENER-LOCKS-OFDM-CHIRP (open, 2026-11-30) — P3: the dual-listen MC-DPSK decoder spends ~7 s on every OFDM chirp anchor, then sheds 4.9 s
+In an OFDM session the second (MC-DPSK) decoder takes the OFDM burst's dual chirp for an MC-DPSK
+preamble (`MCDPSKWaveform: Chirp detected ... corr=0.770`), waits for a 2-CW CONNECT-sized span
+(175104 samples), fails every decode (MC-DPSK, M-FSK handshake), and by then it is 4.9 s behind:
+`searchForSync: LOAD-SHED 234k samples (4.9 s)`. Seen once per station in every TNC
+`bulk_then_short` run (40/40 logs, every build). The OFDM decoder is separate and unaffected; the cost
+is a 4.9 s window in which a robust (MC-DPSK) control frame from the peer would go unheard, plus the
+CPU. Not changed: the listener needs a test that rejects an OFDM anchor (its chirp follows an OFDM LTS,
+not MC-DPSK training) without losing a real robust frame.
 
 ### BUG-DESC-LOSS-UNPROVEN-HOLD (open, 2026-11-29) — P3: a lost descriptor at AWGN 3 dB costs ~80 s on a 4 KB file
 GUI gate, AWGN 3 dB, 4 KB, 7.3 Hz CFO: about 1 run in 10 takes ~245 s instead of ~155 s. One group's

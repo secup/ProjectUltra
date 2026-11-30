@@ -10,6 +10,46 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-11-30 — Light turn tokens; TURN_REQUEST retries priced by their waveform
+
+**Broken.** After the bulk-routing and TURNOVER-hold fixes (entry below) a direction change still
+cost ~4 s for the TURN_REQUEST -> TURNOVER round trip, two thirds of it two 1.2 s chirp anchors
+(each full-anchored 20-byte token 1.41 s on the air, 0.21 s with the light preamble). A light
+variant was measured on the rig in 2026-08 (handover 4/4 vs 1/4) and never adopted. And a lost
+TURN_REQUEST waited for the ARQ's whole-window timeout before its retry (BUG-TURN-REQUEST-RETRY-WINDOW-RTO,
+44.8 s at window 16: 61.6 s for a 30-byte reply).
+
+**Changed.**
+- `Connection::setLightControlOnceCallback` -> `ModemEngine::transmitNextLight`: a TURNOVER answering a
+  decoded TURN_REQUEST (its peer decoded our frames moments ago and is listening for the answer) and a
+  first-try TURN_REQUEST ride the light preamble on wideband OFDM. Retries, the B2F first-turn
+  TURNOVER (our first OFDM frame after the MC-DPSK handshake), narrowband and MC-DPSK keep the full
+  anchor.
+- `turnRequestRetransmitMs`: the ARQ one-frame timeout joins the bound only where it is per-frame-count
+  (MC-DPSK's table) or off wideband OFDM.
+- `sendTurnRequestIfNeeded`: after a request on the robust waveform, the retry waits
+  `robustControlRoundTripMs` (~22 s for 16-FSK-F), the round trip its MC-DPSK answer rides. Without
+  it the shorter interval keyed a retry over every TURNOVER (seed 10293: FAIL, 43 tokens keyed).
+- `tools/tnc_scenario.py`: `idle_turns`, replies after 20, 60 and 180 s of silence.
+
+**Verified.** ctest 130/130 (new `test_turn_request_retry_intervals`, fails with the robust pricing
+off). TNC `bulk_then_short`, ITU Good 15 dB, the same 20 seeds, 20/20 PASS:
+
+| build | reply 40 B median / mean | forward 30 B median / mean | session mean |
+|---|---|---|---|
+| main 852fb3be | 11.7 / 11.6 s | 13.2 / 13.7 s | 99.0 s |
+| ecae389a (entry below) | 10.2 / 11.8 s | 10.3 / 10.7 s | 92.3 s |
+| this change | 9.0 / 10.7 s | 7.7 / 9.2 s | 89.8 s |
+
+76 of 79 light turn tokens arrived; the three lost (all first-try requests) were retried on MC-DPSK and the turn
+changed in ~24 s each. Remaining outliers (19-25 s) are lost DATA frames (BUG-SHORT-FRAME-FADE-LOSS).
+`idle_turns` (light-token build, AWGN 10 / Good 10 / Good 15): every token after 20, 60 and 180 s of
+silence decoded first try; a reply after an idle gap takes 5.2-7.2 s.
+All 14 TNC scenarios pass on AWGN 10 (seed 42) and Good 10 (seed 43). pingpong 98 / 115 s (main 124 / 166),
+marathon 823 / 1387 s (main 1013 / 1528). One slower run: Good 10 reconnect 116 s (main 84). Its second PING
+was lost (24 s PING timeout, the handshake does not use light tokens), and its one reply DATA frame faded
+(BUG-SHORT-FRAME-FADE-LOSS). The turn change itself took 2.7 s.
+
 ## 2026-11-30 — Short messages: interactive after a bulk; no control-frame hold after TURNOVER
 
 **Broken.** A 30-40 byte TNC message took 11-13 s at ITU Good 15 dB (TNC `bulk_then_short`, 20 random
