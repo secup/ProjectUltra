@@ -10,6 +10,104 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-01 — Weak-link handshake: chirp at the burst peak (+6 dB PING/PONG), joint 16-FSK copy combining, no PONG for a failed CONNECT
+
+**Found on air.** The first real-HF test (a Caribbean station, FT-891 50-80 W, inverted V, 20m daytime,
+`~/ultra_onair/onair_run.sh`: CAT-keyed test sequences recorded on six public web SDRs at 950-3960 km,
+decoded with `ultra prx`) heard Ultra's sync chirps at four receivers and at a friend's ultra_tnc
+~6000 km away, but never a frame. A CW measurement on the same receivers put the station at -12..-16
+dB in 3 kHz (11-24 dB under the band's kilowatt stations, as 50 W into a wire predicts).
+
+**What was broken.**
+- **The MC-DPSK chirp rode 4-6 dB under the burst's peak** (BUG-MCDPSK-CHIRP-UNDER-PEAK). On a
+  peak-limited transmitter the training symbols (every carrier in phase, peak 1.0) set a PING's peak
+  while its chirp is generated at 0.5: chirp 6.0 dB under the peak in a PING/PONG, 3.7-4.0 dB in a
+  DBPSK CONNECT. Lab PING floor: -12 dB PEP-SNR.
+- **Bit-identical 16-FSK handshake retries were decoded one at a time** (BUG-HANDSHAKE-RETRIES-NOT-
+  COMBINED): up to nine CONNECT retries per attempt, each alone (floor -11 dB).
+- **A failed CONNECT was answered with a PONG** (BUG-PONG-ON-FAILED-CONNECT): the PING verdict calls a
+  chirp with nothing decodable after it a PING. The GUI's guard (20 s after its PONG) does not cover a
+  20-30 s retry interval, and the TNC never set it.
+
+**What changed.**
+- `ModemEngine::liftMcDpskChirpToBurstPeak` (INV-MCDPSK-CHIRP-PEAK-001): after the TX filter and the
+  clip, the chirp of every MC-DPSK burst goes to the peak of the rest of the burst and the burst back
+  to 0.8. The encoder records the chirp's span (`StreamingEncoder::takeMcDpskChirpSpan`, reset at
+  every encode entry). Fitting before the filter was tried and is wrong: the filter smooths a DPSK
+  payload's peaks, the chirp ended above them and the payload lost 2.2 dB.
+- Joint 16-FSK demodulation of failed handshake copies (INV-HANDSHAKE-COMBINE-001):
+  - `MultiCarrierDPSKDemodulator::jointMfskSoftBits` shares the sent-tone posterior across copies and
+    re-estimates each copy's amplitude from it (one copy gives `demodulateMfskSoft`'s bits exactly).
+    Summing per-copy bit LLRs, tried first, lost ~2 dB at four copies.
+  - `StreamingDecoder::combineHandshakeMfskCopies`: up to 8 copies within 150 s, all of them then each
+    leave-one-out; a later copy whose tones match a decoded frame's beyond 5 sigma of chance is that
+    frame again (the responder replays its CONNECT_ACK).
+  - `handshake_mfsk::signature` / `signatureZ`: the 29 tones every handshake frame sends, learned at
+    start by encoding random frames. z >= 3 keeps a failed copy for combining; z >= 6 makes a failed
+    frame "not a PING" (no PONG). Noise reads 0.01 +- 0.98 (max 4.8 in 2000 spans).
+  - `handshake_mfsk::wireBytes` is the M-FSK frame transformation, now shared by the encoder and the
+    signature.
+- `ultra ptx connect-fsk` emits the 16-FSK CONNECT retry (the on-air and lab tests use it).
+- `tools/gui_qso_scenario.sh` runs both stations with their own empty `HOME`
+  (BUG-GATE-READS-OPERATOR-SETTINGS: the operator's `tx_drive` 0.25 made every run 6 dB weaker than
+  its `--snr-db`).
+- None of this is a wire change: transmit levels and receive-side decoding only; older stations
+  decode the new frames and the new receiver decodes older ones.
+- Independent review before merge found, and this change fixes:
+  - retry recognition compared all 162 tones, so a call-back or a new caller's CONNECT (49-78
+    shared tones through common fields) would have been taken for the old frame: it now compares the
+    81 parity tones only (different frames 2-7, chance 5);
+  - a combined decode now stands only if the new copy carries the decoded codeword, and the copies
+    and reference are dropped at session end;
+  - positions use a monotonic sample clock (`reset()` restarts `total_fed_` after every
+    transmission), not the wall clock;
+  - the chirp span is read from the waveform that generated the preamble (the narrowband control
+    chirp is 2200 ms, not 1200: half of it would have stayed 6 dB down);
+  - `postProcessTx` returns the lead-in instead of leaving it in a member another thread could
+    overwrite.
+  The -15 dB gate then found two older defects in the M-FSK handshake attempt
+  (BUG-MFSK-HANDSHAKE-ATTEMPT-STALE-SPAN): a waveform in a 16-FSK session did not keep the frame's
+  samples (the attempt re-read a stale frame), and the attempt demodulated the whole session-length
+  span. A half-open responder therefore never recognized a CONNECT retry; fixed in
+  `MCDPSKWaveform` (samples kept for every frame; `mfskSoftBitsOfLastFrame(tones, data_symbols)`
+  reads only the handshake frame's span).
+  The receiver also measures the chirp's POWER (the physical-SNR ring behind the entry cap and the
+  SNR sanity test, and the idle SNR's reference), calibrated on the pre-lift chirp. Read lifted, the
+  ring went from 15.1 +- 2.1 to 19.3 +- 4.1 dB at AWGN 20 and the ITU Good 6 dB entry picked
+  8-codeword frames; the sync now takes the lift back off, measured as the chirp's excess over the
+  unlifted training beyond the pre-lift ratio N/4 (ring 14.0 +- 1.5 dB; DBPSK and 16-FSK frames read
+  2.0-2.9 dB conservative, PINGs exact). BUG-PHYSICAL-SNR-RING-MIXED-SCALES logs the convention mix
+  this exposed.
+  Under the simulator's non-default average-level TX model (`--tx-model sim`) the louder chirp lowers
+  the rest of a DBPSK burst by ~1 dB: compare A/Bs across this change on `hardware` only.
+
+**Verified.**
+- Lab (`ultra prx`, noise in 3 kHz referenced to the 0.8 transmit peak, 16 Hz dial offset, 6 seeds):
+  PING 1/6 at -13 dB before, 6/6 at -17 and 5/6 at -18 after. 16-FSK CONNECT through the decoder:
+  1 copy -11 dB; 4 copies 4/4 at -15; 6 copies 3/3 at -16. A 16 Hz offset costs nothing (an earlier
+  "2 dB" was the test script's: a frequency shift overshoots the peak; noise is now referenced to the
+  transmit peak).
+- `MfskJointCombining` (new): 1 / 2 / 4 / 8 copies decode at -11 / -13 / -15 / -16 dB.
+  `TxBurstHardwareNormalization` proof 8 (new; fails at -6.0 / -3.7 dB with the lift disabled).
+  ctest 133/133.
+- GUI gate, hermetic, AWGN -13 dB, 16 Hz, seed 1, one message: main FAIL (276 s: every CONNECT failed,
+  five PONGs for failed CONNECTs); this change PASS in 134-140 s (CONNECT decoded from 2 copies, the
+  CONNECT_ACK replayed on the recognized duplicate and decoded from 2 copies, message exact). At -15 dB
+  both stations connect (CONNECT from 4 copies, ACK from 3); the 16-FSK R1/4 data then fails, the
+  data rung's floor (~-12 dB), as expected.
+- No regression (hermetic GUI gate, main vs this change, same seeds): AWGN 20 dB 10 KB 2900 / 2890 bps;
+  ITU Good 15 dB 1560 / 1530 and 1210 / 1200; AWGN 3 dB 2 KB 210 / 220; Good -5 dB message PASS both.
+  ITU Good 9 dB 4 KB, six fresh seeds: 4150 / 4100 bps total (2 lower, 2 higher, 2 equal); Good 6/9 dB
+  runs vary up to 2x between repeats of the SAME binary and seed (two large gaps traced to a lost
+  DBPSK CONNECT_ACK and to a tone-ACK staircase taking a fade-trough reading), so single pairs there
+  decide nothing.
+- On air: re-decoding the 16:26 UTC 20m recording (80 W, twelve 16-FSK CONNECTs) at Bonaire (950 km),
+  the CONNECT decodes from 3 combined copies and three later copies are recognized as it:
+  the first Ultra frame decoded over a real ionosphere. Bermuda and Vermont kept 9 signed copies each
+  but did not decode (~-17 dB).
+
+---
+
 ## 2026-11-30 — TNC: SENDMSG and SENDFILE (whole messages, named files, delivery receipts)
 
 **Missing:** the TNC moved only a byte stream on its data port. A client got no message boundaries

@@ -510,6 +510,11 @@ void StreamingDecoder::decodeCurrentFrame() {
     {
         std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
         frame_sync_abs = sync_controller_.ring_.ringPosToAbsoluteLocked(sync_position_);
+        {
+            const uint64_t fed = sync_controller_.ring_.total_fed_;
+            const uint64_t behind = fed >= frame_sync_abs ? fed - frame_sync_abs : 0;
+            current_frame_stream_pos_ = lifetime_fed_ >= behind ? lifetime_fed_ - behind : 0;
+        }
 
         size_t available;
         if (sync_controller_.ring_.write_pos_ >= sync_position_) {
@@ -1554,6 +1559,7 @@ void StreamingDecoder::decodeCurrentFrame() {
     waveform_->setFrequencyOffset(decode_cfo);
 
     auto decode_start = std::chrono::steady_clock::now();
+    last_handshake_signature_z_ = 0.0;  // set by this frame's M-FSK handshake attempt, if any
     const int expected_codewords = expectedOFDMCodewordsForSamples(frame_buffer.size());
     ultra::genie::eqTrace().site = "data-main";
     bool ok = processWaveformForCodewords(
@@ -2563,7 +2569,16 @@ void StreamingDecoder::decodeCurrentFrame() {
                   ping_decision.ping_by_silence ? 1 : 0,
                   ping_decision.ping_by_chirp_lock ? 1 : 0);
 
-        if (ping_decision.is_ping) {
+        // A frame that carries the M-FSK handshake signature is a handshake frame that failed to
+        // decode (a weak CONNECT / CONNECT_ACK, kept for combining), not a PING: no PONG for it
+        // (INV-HANDSHAKE-COMBINE-001). In the decoder, so the GUI, the TNC and the tools all agree;
+        // the GUI's 20 s responder window (app.cpp) covered only the GUI and only one retry.
+        if (ping_decision.is_ping &&
+            last_handshake_signature_z_ >= handshake_mfsk::kSignatureFrameZ) {
+            LOG_MODEM(INFO, "[%s] Not a PING: the frame carries the M-FSK handshake signature "
+                            "(z=%.1f) - a handshake frame that did not decode",
+                      log_prefix_.c_str(), last_handshake_signature_z_);
+        } else if (ping_decision.is_ping) {
             emitPingFrame(ping_decision, true);
             return;
         }

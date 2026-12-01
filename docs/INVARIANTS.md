@@ -415,6 +415,55 @@ destination callsign and a padding codeword made the two connect frames 16.6 s o
 handshake. **Test:** `FrameV2` (35-byte roundtrip, `TOTAL_CW` = 2), `StreamingMCDPSK` (CONNECT
 loopback, half-open fallback), `UltraTncSimAudio` (two TNCs connect end to end).
 
+### INV-MCDPSK-CHIRP-PEAK-001: an MC-DPSK burst's chirp sits at the peak of the rest of the burst
+
+**Rule:** on the final transmit waveform (after the TX filter and the clip), the dual chirp that
+opens an MC-DPSK burst — PING, PONG, a DBPSK or 16-FSK handshake frame, an MC-DPSK frame or burst —
+has the same peak as the rest of the burst, and the burst sits at the transmit peak
+(`ModemEngine::liftMcDpskChirpToBurstPeak`, fed the chirp's span by
+`StreamingEncoder::takeMcDpskChirpSpan`). **Why:** a transmitter is limited by its PEAK. The chirp
+is generated at 0.5 while the training and reference symbols sum every carrier in phase (peak 1.0)
+and a DBPSK payload's filtered peaks sit elsewhere again, so on air a PING's chirp rode 6.0 dB and a
+DBPSK CONNECT's 3.7-4.0 dB under the burst's peak: every handshake was acquired that much later than
+the transmitter allowed. Lab (prx, noise referenced to the 0.8 transmit peak, 0 or 16 Hz dial offset
+alike, 6 seeds): PING 1/6 at -13 dB before (floor ~-12), 6/6 at -17 and 5/6 at -18 after. Fitting the chirp before the TX filter is wrong: the
+filter smooths a DPSK payload's peaks, the pre-filter fit then left the chirp ABOVE the burst and the
+payload lost 2.2 dB. Detection is a normalized correlation, but the chirp's POWER feeds the
+physical-SNR ring (the entry cap, the SNR sanity test) and the idle SNR's signal reference, all
+calibrated on the pre-lift chirp: the receiver takes the lift back off, measured as the chirp's excess
+over the unlifted training beyond the pre-lift design ratio N/4 (`streaming_sync_acquisition.cpp`).
+Uncompensated, the lifted reading raised the ITU Good 6 dB entry pick to 8-codeword frames and slowed
+4 of 6 fading A/B pairs (GUI gate 2026-12-01). **Test:** `TxBurstHardwareNormalization` proof 8 (PING,
+DBPSK CONNECT, 16-FSK CONNECT retry: chirp within 0.3 dB of the rest's peak, burst at 0.8; fails
+at -6.0 / -3.7 dB with the lift disabled).
+
+### INV-HANDSHAKE-COMBINE-001: failed 16-FSK handshake copies are demodulated jointly; a signed frame is not a PING
+
+**Rule:** every M-FSK CONNECT retry of an attempt and every CONNECT_ACK replay is bit-identical
+(seq 0, no counter, fixed-seed pad). When one fails to decode, the receiver (any front end: it is in
+`StreamingDecoder`) (1) keeps it only if it carries the handshake signature
+(`handshake_mfsk::signatureZ` >= `kSignatureStoreZ` = 3: the energy at the 29 tones every handshake
+frame sends, learned by encoding random frames), (2) demodulates it jointly with the held copies
+(`MultiCarrierDPSKDemodulator::jointMfskSoftBits`: the posterior of the sent tone is shared, each
+copy's amplitude re-estimated from it; summing per-copy BIT LLRs instead loses ~2 dB at 4 copies),
+all held copies then each leave-one-out, at most 8 copies within 150 s of the decoder's monotonic
+sample clock (`lifetime_fed_`; `reset()` restarts `total_fed_` on every TX echo clear), and accepts a
+combined decode only if the NEW copy's PARITY tones agree with the decoded codeword
+(`handshake_mfsk::parityAgreementZ` >= 3), (3) treats a copy whose parity tones match an
+already-decoded frame's beyond 5 sigma of the 1/16 chance rate as that frame again, so a responder
+replays its CONNECT_ACK (parity only: two different handshake frames between the same stations share
+49-78 of 162 tones through their common fields but 2-7 of 81 parity tones), (4) never calls a frame
+with `signatureZ` >= `kSignatureFrameZ` (6) a PING (16-FSK frames only: a failed DBPSK handshake
+frame, the first CONNECT of an attempt, can still read as a PING), and (5) drops the held copies and the reference
+when a session ends (`setMode` to disconnected). **Why:** one copy decodes down to -10..-11 dB PEP-SNR; 2 / 4 / 8 copies reach -12..-13 / -14..-15 / -16
+dB (isolated), and through the decoder 6 copies decode at -16 dB with a 16 Hz offset. A PONG for a
+failed CONNECT wasted airtime and could collide with the next retry; the GUI's 20 s window did not
+cover a retry interval and the TNC had none. **Test:** `MfskJointCombining` (one copy through the
+joint path is bit-identical to `demodulateMfskSoft`; four copies buy >= 4 dB; the signature reads
+noise below kSignatureFrameZ in 2000 trials and keeps >= 95 % of real frames down to -16 dB; a
+different handshake frame never reaches kCopyCarriesFrameZ while a real copy at -15 dB is recognized
+>= 36/40).
+
 ### INV-HANDSHAKE-002: only a silent PING is decided early
 
 **Rule:** a disconnected MC-DPSK frame is first released at `pingWindowSamples()` — exactly the

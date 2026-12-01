@@ -546,6 +546,7 @@ void StreamingDecoder::feedAudio(const float* samples, size_t count) {
     sync_controller_.ring_.writeSamplesToRingLocked(samples, count);
 
     sync_controller_.ring_.total_fed_ += count;
+    lifetime_fed_ += count;  // never reset: the handshake copies' clock (INV-HANDSHAKE-COMBINE-001)
 
     // Update backlog telemetry for UI/CLI diagnostics.
     const auto backlog = buffer_policy::computeBacklog(
@@ -1049,6 +1050,8 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
     mode_ = mode;
     connected_ = connected;
     if (ending_connected_session) {
+        // Handshake copies and the decoded-frame reference belong to this session's peer.
+        handshake_mfsk_clear_requested_.store(true, std::memory_order_release);
         // The clock offset belongs to this soundcard pair; the next session's peer has its own.
         sco_tracker_.reset();
     }

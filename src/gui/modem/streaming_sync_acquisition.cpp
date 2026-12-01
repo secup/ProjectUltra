@@ -928,11 +928,67 @@ void StreamingDecoder::searchForSync() {
                             static_cast<double>(sync_noise_ref_rms_) *
                             static_cast<double>(sync_noise_ref_rms_);
                         if (p_n > 0.0 && p_c > 2.0 * p_n) {
+                            // Since INV-MCDPSK-CHIRP-PEAK-001 a sender lifts its chirp to the
+                            // burst's peak: up to +6 dB over the level this sample and every
+                            // consumer of it (the entry cap, the SNR sanity test, the idle SNR)
+                            // were calibrated on. The training symbols are not lifted, so the
+                            // chirp's excess over the training, beyond the pre-lift design ratio
+                            // (old chirp at 0.5 against N carriers at 1/N: N/4, +3.0 dB for the
+                            // 8-carrier wideband profile), IS the sender's lift; it comes off
+                            // here, so a lifting and a pre-lift sender read alike. Measured on the
+                            // GUI gate before this: the lifted reading raised the Good-6 dB entry
+                            // pick to 8-codeword frames and slowed 4 of 6 fading A/B pairs.
+                            // Without a measurable training the largest lift is assumed
+                            // (conservative: the cap only gets stricter). Measured chirp/training
+                            // at the receiver: PING 2.97 dB pre-lift, 8.97 lifted (exact); a DBPSK
+                            // CONNECT 4.99 / 8.74 (its training is trimmed by the control clip) and a
+                            // 16-FSK CONNECT 5.88 / 5.88 read 2.0-2.9 dB under their pre-lift value:
+                            // the frame type is unknown here, and the error is left on the
+                            // conservative side.
+                            double lift = 4.0;  // 6.02 dB, the most a PING's chirp is lifted
+                            const auto* mcw =
+                                dynamic_cast<const MCDPSKWaveform*>(waveform_.get());
+                            const size_t carriers =
+                                mcw ? static_cast<size_t>(std::max(1, mcw->getConfig().num_carriers))
+                                    : 8;
+                            const size_t sps = mcw ? static_cast<size_t>(std::max(
+                                                         1, mcw->getConfig().samples_per_symbol))
+                                                   : 1024;
+                            const size_t training_len =
+                                (mcw ? static_cast<size_t>(std::max(
+                                           1, mcw->getConfig().training_symbols))
+                                     : 8) *
+                                sps;
+                            if (sync_result.start_sample >= 0) {
+                                const size_t ts = static_cast<size_t>(sync_result.start_sample);
+                                const size_t tskip = training_len / 10;
+                                if (ts + training_len <= search_buffer.size() &&
+                                    training_len > 2 * tskip) {
+                                    FIRFilter train_filter =
+                                        FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
+                                    for (size_t i = ts; i < ts + tskip; ++i) {
+                                        train_filter.process(search_buffer[i]);
+                                    }
+                                    double t_sq = 0.0;
+                                    for (size_t i = ts + tskip; i < ts + training_len; ++i) {
+                                        const float y = train_filter.process(search_buffer[i]);
+                                        t_sq += static_cast<double>(y) * y;
+                                    }
+                                    const double p_t =
+                                        t_sq / static_cast<double>(training_len - tskip);
+                                    if (p_t > 1.5 * p_n) {
+                                        const double design = static_cast<double>(carriers) / 4.0;
+                                        const double measured = (p_c - p_n) / (p_t - p_n);
+                                        lift = std::clamp(measured / design, 1.0, 4.0);
+                                    }
+                                }
+                            }
+                            const double p_sig = (p_c - p_n) / lift;
                             notePhysicalSnrSample(static_cast<float>(
-                                10.0 * std::log10((p_c - p_n) / p_n)));
+                                10.0 * std::log10(p_sig / p_n)));
                             // The peer's measured received power: the idle SNR's signal
                             // reference (no assumed transmit level, INV-RX-LEVEL-001).
-                            idle_noise_snr_estimator_.setSignalReferencePower(p_c - p_n);
+                            idle_noise_snr_estimator_.setSignalReferencePower(p_sig);
                         }
                     }
                 }

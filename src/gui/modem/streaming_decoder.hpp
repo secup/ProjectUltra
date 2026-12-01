@@ -414,6 +414,11 @@ public:
     // actually closes #27 on the initiator) and the GUI thread (protocol tick
     // CONNECT timeout). atomic/relaxed: a one-frame stale read is benign and the
     // gate only matters when the env knob is on.
+    // Session end: drop the held M-FSK handshake copies and the decoded-frame reference (applied by
+    // the decode thread at its next handshake attempt; INV-HANDSHAKE-COMBINE-001). Any thread.
+    void requestHandshakeMfskClear() {
+        handshake_mfsk_clear_requested_.store(true, std::memory_order_release);
+    }
     void setBareChirpExpected(bool v) {
         bare_chirp_expected_.store(v, std::memory_order_relaxed);
     }
@@ -1017,6 +1022,35 @@ private:
     // Consecutive connected MC-DPSK burst starts whose first frame decoded at no rung (reset by a
     // decoded first frame): the 16-FSK look-ahead is armed from the second (mcDpskMfskLookaheadWanted).
     int mc_first_frame_failures_in_row_ = 0;
+    // INV-HANDSHAKE-COMBINE-001: the observations of failed M-FSK handshake decodes, demodulated
+    // jointly with a new failed copy (handshake retries are bit-identical). Returns the combination
+    // that decoded (empty when none did); stores the new copy otherwise.
+    std::vector<float> combineHandshakeMfskCopies(
+        const std::vector<float>& current_soft,
+        const MultiCarrierDPSKDemodulator::MfskObservation& current);
+    struct HandshakeMfskCopy {
+        MultiCarrierDPSKDemodulator::MfskObservation observation;
+        uint64_t stream_pos = 0;  // the frame's position on the monotonic sample clock
+    };
+    std::vector<HandshakeMfskCopy> handshake_mfsk_copies_;
+    // The last M-FSK handshake frame decoded: its codeword tones and confident LLRs. A later copy
+    // whose PARITY tones match it far beyond chance is that frame again (a retry), decoded at once.
+    void noteHandshakeMfskDecoded(const Bytes& frame_bytes);
+    std::vector<int> handshake_mfsk_reference_tones_;
+    std::vector<float> handshake_mfsk_reference_soft_;
+    uint64_t handshake_mfsk_reference_pos_ = 0;
+    // The handshake signature of the frame being decoded (handshake_mfsk::signatureZ of its M-FSK
+    // attempt; 0 when none ran). A failed frame at >= kSignatureFrameZ is not a PING.
+    double last_handshake_signature_z_ = 0.0;
+    // Session end (setMode to disconnected, any thread): the decode thread drops the held copies and
+    // the reference at its next handshake attempt, so nothing crosses into another session.
+    std::atomic<bool> handshake_mfsk_clear_requested_{false};
+    void clearHandshakeMfskStateIfRequested();
+    // Samples ever fed, never reset (reset() restarts total_fed_ on every TX echo clear), under
+    // ring_.buffer_mutex_; and the position of the frame being decoded on that clock (decode thread).
+    uint64_t lifetime_fed_ = 0;
+    uint64_t current_frame_stream_pos_ = 0;
+
     DecodeResult decodeMCDPSKFrameImpl(const std::vector<float>& soft_bits,
                                         CodeRate rate, size_t bytes_per_cw,
                                         float snr, float cfo);

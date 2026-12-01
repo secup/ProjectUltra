@@ -434,6 +434,7 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
     }
     auto samples = use_light ? streaming_encoder_->encodeFrameLight(data)
                              : streaming_encoder_->encodeFrame(data);
+    const size_t mcdpsk_chirp_span = streaming_encoder_->takeMcDpskChirpSpan();
 
     if (samples.empty()) {
         LOG_MODEM(ERROR, "[%s] TX: StreamingEncoder returned empty samples", log_prefix_.c_str());
@@ -468,7 +469,9 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
     // which wrecks the sync of a short (light-preamble) frame. Fill the lead-in after the silent
     // relay floor with settling symbols - the VOX keys on them and the frame starts intact.
     const std::vector<float> vox_fill = is_ofdm ? voxTriggerFill() : std::vector<float>{};
-    auto processed = postProcessTx(samples, -1, -1, vox_fill.empty() ? nullptr : &vox_fill);
+    size_t lead_in_samples = 0;
+    auto processed = postProcessTx(samples, -1, -1, vox_fill.empty() ? nullptr : &vox_fill,
+                                   &lead_in_samples);
     // A 16-FSK frame (the M-FSK handshake frame, or a session frame at the 16-FSK rung) is constant-
     // envelope: the clip has no crest to trade, and its band limit rings at the frame's transitions
     // (measured: crest 2.28 -> 2.28 dB, peak 0.80 -> 0.97, so peak control would make the hardware
@@ -486,6 +489,7 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
         applyOfdmPeakControl(processed, streaming_encoder_->lastFrameModulation(),
                              streaming_encoder_->lastFrameCodeRate());
     }
+    liftMcDpskChirpToBurstPeak(processed, mcdpsk_chirp_span, lead_in_samples);
     if (is_ofdm && streaming_decoder_) {
         const size_t turn_samples =
             static_cast<size_t>(48000ULL * static_cast<uint64_t>(turnaround_delay_ms_) / 1000ULL);
@@ -608,9 +612,11 @@ std::vector<float> ModemEngine::transmitBurst(
     // size mismatch) is surfaced as an ERROR log rather than propagating through
     // the audio thread and silently killing the process.
     std::vector<float> samples;
+    size_t mcdpsk_chirp_span = 0;
     try {
         samples = streaming_encoder_->encodeBurstLight(frame_data_list,
                                                         anchor_options);
+        mcdpsk_chirp_span = streaming_encoder_->takeMcDpskChirpSpan();
     } catch (const std::exception& e) {
         LOG_MODEM(ERROR, "[%s] TX Burst: encodeBurstLight THREW '%s' (frames=%zu, cw=%d, mod=%s, rate=%s) — TX aborted, no samples",
                   log_prefix_.c_str(), e.what(), frame_data_list.size(),
@@ -655,8 +661,12 @@ std::vector<float> ModemEngine::transmitBurst(
             settling_fill = streaming_encoder_->settlingLeadInFill(lead - floor);
         }
     }
-    auto processed = postProcessTx(samples, -1, -1, settling_fill.empty() ? nullptr : &settling_fill);
+    size_t lead_in_samples = 0;
+    auto processed = postProcessTx(samples, -1, -1,
+                                   settling_fill.empty() ? nullptr : &settling_fill,
+                                   &lead_in_samples);
     applyPeakControl(processed);
+    liftMcDpskChirpToBurstPeak(processed, mcdpsk_chirp_span, lead_in_samples);
     if (protocol::isOFDMMode(waveform_mode_) && streaming_decoder_) {
         const size_t turn_samples =
             static_cast<size_t>(48000ULL * static_cast<uint64_t>(turnaround_delay_ms_) / 1000ULL);
@@ -737,11 +747,15 @@ void ModemEngine::applyOfdmPeakControl(std::vector<float>& samples, Modulation m
 std::vector<float> ModemEngine::transmitPing() {
     handshake_connect_tx_count_.store(0, std::memory_order_relaxed);
     auto samples = streaming_encoder_->encodePing();
+    const size_t mcdpsk_chirp_span = streaming_encoder_->takeMcDpskChirpSpan();
 
     LOG_MODEM(INFO, "[%s] TX PING (chirp): %zu samples",
               log_prefix_.c_str(), samples.size());
 
-    return postProcessTx(samples);
+    size_t lead_in_samples = 0;
+    auto processed = postProcessTx(samples, -1, -1, nullptr, &lead_in_samples);
+    liftMcDpskChirpToBurstPeak(processed, mcdpsk_chirp_span, lead_in_samples);
+    return processed;
 }
 
 std::vector<float> ModemEngine::transmitToneBurstAck(
@@ -801,9 +815,47 @@ std::vector<float> ModemEngine::voxTriggerFill() {
                         : std::vector<float>{};
 }
 
+// INV-MCDPSK-CHIRP-PEAK-001. A transmitter is limited by its PEAK, so on air every part of a burst
+// sits where the burst's peak puts it. The MC-DPSK chirp is generated at 0.5 while the training and
+// reference symbols sum every carrier in phase (peak 1.0) and a DBPSK payload's filtered, clipped
+// peaks land elsewhere again: before this the chirp rode 6.0 dB under a PING's peak and ~3.8 dB under
+// a DBPSK CONNECT's, so every PING, PONG and CONNECT was acquired that much later than the
+// transmitter allowed (measured: PING floor ~-12 dB PEP-SNR before, ~-18 dB after; a dial offset
+// does not matter).
+// The chirp goes to the peak of the rest of the burst, measured on the final waveform (after the
+// TX filter, which smooths a DPSK payload's peaks, and after the clip), and the burst then goes back
+// to the transmit peak postProcessTx set (0.8): neither the chirp nor anything after it stands above
+// the other. A 16-FSK frame is already there (gain ~1). Detection is a normalized correlation;
+// receivers that measure the chirp's POWER (the physical-SNR ring, the idle SNR's reference) take the
+// lift back off against the unlifted training (StreamingDecoder sync acquisition), so a lifting and a
+// pre-lift sender read alike there.
+void ModemEngine::liftMcDpskChirpToBurstPeak(std::vector<float>& burst, size_t chirp_span,
+                                              size_t lead_in_samples) const {
+    if (chirp_span == 0) return;
+    const size_t begin = lead_in_samples;
+    const size_t end = begin + chirp_span;  // includes the chirp's trailing gap (> the filter delay)
+    if (end >= burst.size()) return;
+    float chirp_peak = 0.0f;
+    float rest_peak = 0.0f;
+    for (size_t i = begin; i < end; ++i) chirp_peak = std::max(chirp_peak, std::fabs(burst[i]));
+    for (size_t i = end; i < burst.size(); ++i) rest_peak = std::max(rest_peak, std::fabs(burst[i]));
+    if (!(chirp_peak > 0.0f) || !(rest_peak > 0.0f)) return;
+    const float gain = rest_peak / chirp_peak;
+    for (size_t i = begin; i < end; ++i) burst[i] *= gain;
+    float peak = 0.0f;
+    for (float v : burst) peak = std::max(peak, std::fabs(v));
+    if (peak > 0.0f) {
+        const float scale = 0.8f / peak;
+        for (float& v : burst) v *= scale;
+    }
+    LOG_MODEM(DEBUG, "[%s] MC-DPSK chirp to the burst peak: %+.1f dB", log_prefix_.c_str(),
+              20.0f * std::log10(gain));
+}
+
 std::vector<float> ModemEngine::postProcessTx(const std::vector<float>& samples,
                                               int lead_in_ms, int tail_ms,
-                                              const std::vector<float>* lead_in_fill) {
+                                              const std::vector<float>* lead_in_fill,
+                                              size_t* lead_in_samples_out) {
     // TX guard timing (#68). The lead-in is purely TX/PA-side margin (PTT relay + PA ramp + ALC
     // settling) so the chirp/signal isn't clipped during key-up — the RECEIVER does not need it
     // (the chirp detector searches). The legacy fixed 150ms is early-project (Jan/Feb 2026)
@@ -834,6 +886,7 @@ std::vector<float> ModemEngine::postProcessTx(const std::vector<float>& samples,
         protocol::connection_policy::txGuardSamplesForMs(eff_lead_in_ms));
     const size_t TAIL_SAMPLES = static_cast<size_t>(
         protocol::connection_policy::txGuardSamplesForMs(eff_tail_ms));
+    if (lead_in_samples_out) *lead_in_samples_out = LEAD_IN_SAMPLES;
 
     std::vector<float> output;
     output.reserve(LEAD_IN_SAMPLES + samples.size() + TAIL_SAMPLES);

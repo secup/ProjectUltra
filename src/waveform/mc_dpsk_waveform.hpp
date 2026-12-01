@@ -73,7 +73,12 @@ public:
     // CRC, so a failed DPSK CONNECT is read again as M-FSK (protocol/frame_v2.hpp
     // kHandshakeMfsk*). The reading of that demodulation is held until the caller confirms the
     // decode (adoptPendingMfskReading), so a failed attempt leaves the frame's readings alone.
-    std::vector<float> mfskSoftBitsOfLastFrame(int tones);
+    // data_symbols > 0: demodulate only the training, reference and that many data symbols.
+    std::vector<float> mfskSoftBitsOfLastFrame(int tones, size_t data_symbols = 0);
+    // The observation behind the last mfskSoftBitsOfLastFrame (for joint combining of copies).
+    const MultiCarrierDPSKDemodulator::MfskObservation& lastMfskObservation() const {
+        return last_mfsk_observation_;
+    }
     void adoptPendingMfskReading(float reading_offset_db = 0.0f);
     void reset() override;
 
@@ -177,6 +182,7 @@ private:
     float last_data_aided_snr_ = 0.0f;
     std::vector<float> last_frame_samples_;
     bool pending_mfsk_snr_valid_ = false;
+    MultiCarrierDPSKDemodulator::MfskObservation last_mfsk_observation_;
     float pending_mfsk_snr_db_ = 0.0f;
     float pending_mfsk_fading_index_ = 0.0f;
     bool mfsk_fading_override_valid_ = false;

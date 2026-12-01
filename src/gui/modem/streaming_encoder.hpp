@@ -32,6 +32,7 @@
 #include <atomic>
 #include <vector>
 #include <memory>
+#include <utility>
 
 namespace ultra {
 namespace gui {
@@ -117,6 +118,10 @@ public:
     void setHandshakeMfskOnce(bool on) { handshake_mfsk_once_ = on; }
     // Whether the last encodeFrame call sent the M-FSK handshake frame (diagnostics, tests).
     bool lastFrameWasHandshakeMfsk() const { return last_frame_handshake_mfsk_; }
+    // Samples the last encoded burst's leading MC-DPSK dual chirp occupies (0: none), read once by
+    // the transmit chain to put the chirp at the burst's peak after its filter
+    // (INV-MCDPSK-CHIRP-PEAK-001). Reading it clears it.
+    size_t takeMcDpskChirpSpan() { return std::exchange(last_mcdpsk_chirp_span_, size_t{0}); }
     // The (modulation, code rate) the last encodeFrame call sent at: the data mode, or the control
     // profile for a control frame (ModemEngine keys a single frame's peak-control headroom on it).
     Modulation lastFrameModulation() const { return last_frame_mod_; }
@@ -326,6 +331,7 @@ private:
     bool force_full_preamble_once_ = false;
     bool handshake_mfsk_once_ = false;
     bool last_frame_handshake_mfsk_ = false;
+    size_t last_mcdpsk_chirp_span_ = 0;
     Modulation last_frame_mod_ = Modulation::AUTO;
     CodeRate last_frame_rate_ = CodeRate::R1_4;
     bool papr_reduction_enabled_ = phy::kPaprReductionDefaultEnabled;

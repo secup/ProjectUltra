@@ -206,9 +206,11 @@ bool MCDPSKWaveform::process(SampleSpan samples) {
     LOG_MODEM(DEBUG, "MCDPSKWaveform: process: setting CFO=%.1f Hz in demodulator", cfo_hz_);
     demodulator_->setChirpDetected(cfo_hz_);
     mfsk_fading_override_valid_ = false;
-    if (!config_.isMfsk()) {
-        last_frame_samples_.assign(samples.begin(), samples.end());
-    }
+    // Kept for the M-FSK handshake attempt (mfskSoftBitsOfLastFrame) on EVERY frame: a responder
+    // already in a session at the 16-FSK rung must still re-read a CONNECT retry as the handshake
+    // frame. Skipping it under M-FSK left that attempt on a stale frame, so a duplicate CONNECT was
+    // never recognized and the CONNECT_ACK never replayed (INV-HANDSHAKE-COMBINE-001).
+    last_frame_samples_.assign(samples.begin(), samples.end());
 
     // Process samples through demodulator
     bool ready = demodulator_->process(samples);
@@ -242,8 +244,9 @@ std::vector<float> MCDPSKWaveform::takeUntrackedSoftBits() {
     return demodulator_ ? demodulator_->takeUntrackedSoftBits() : std::vector<float>{};
 }
 
-std::vector<float> MCDPSKWaveform::mfskSoftBitsOfLastFrame(int tones) {
+std::vector<float> MCDPSKWaveform::mfskSoftBitsOfLastFrame(int tones, size_t data_symbols) {
     pending_mfsk_snr_valid_ = false;
+    last_mfsk_observation_ = {};
     if (last_frame_samples_.empty() || tones < 2) {
         return {};
     }
@@ -254,9 +257,21 @@ std::vector<float> MCDPSKWaveform::mfskSoftBitsOfLastFrame(int tones) {
         demod.setNoiseReferenceRMS(demodulator_->noiseReferenceRMS());
     }
     demod.setChirpDetected(cfo_hz_);
-    if (!demod.process(SampleSpan(last_frame_samples_.data(), last_frame_samples_.size()))) {
+    // The frame's own span only: a connected decoder waits for a session frame (a 16-FSK R1/4
+    // session frame is 3x the handshake's 162 symbols), and demodulating the noise after a
+    // handshake frame dilutes its amplitude estimate and misaligns its observation with every
+    // other copy's (training + reference precede the data: the external chirp put us at training).
+    size_t n = last_frame_samples_.size();
+    if (data_symbols > 0) {
+        const size_t span = (static_cast<size_t>(std::max(0, config_.training_symbols)) + 1 +
+                             data_symbols) *
+                            static_cast<size_t>(std::max(1, config_.samples_per_symbol));
+        n = std::min(n, span);
+    }
+    if (!demod.process(SampleSpan(last_frame_samples_.data(), n))) {
         return {};
     }
+    last_mfsk_observation_ = demod.lastMfskObservation();
     if (demod.hasDataAidedSNR()) {
         pending_mfsk_snr_valid_ = true;
         pending_mfsk_snr_db_ = demod.getDataAidedSNRdB();

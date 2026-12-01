@@ -61,11 +61,16 @@ echo "[rig]   serve READY"
 # ignored by Connection. Keep this general bidirectional scenario on production Z27.
 export ULTRA_LOCK_RATE=1
 
+# The stations run from their own empty HOME, never the operator's settings.ini (a real radio's TX
+# drive there made gate runs weaker than their --snr-db; BUG-GATE-READS-OPERATOR-SETTINGS).
+GUI_HOME="$OUT/gui_home"
+mkdir -p "$GUI_HOME/.config/ultra" "$GUI_HOME/Downloads"
+
 echo "[rig] launch BRAVO (auto-accept + send fileB) + ALPHA (connect + send fileA), both --half-duplex"
-"$ROOT/build/ultra_gui" -sim --ota-host "$GRPC" --token bravo_tok --station-id BRAVO --session-id lobby \
+HOME="$GUI_HOME" "$ROOT/build/ultra_gui" -sim --ota-host "$GRPC" --token bravo_tok --station-id BRAVO --session-id lobby \
   --auto-accept --auto-send-file "$OUT/fileB.bin" --half-duplex --exit-after "$EXIT" \
   --log-level info --log-category modem,operator,tnc --log-file "$OUT/bravo.log" >/dev/null 2>&1 &
-"$ROOT/build/ultra_gui" -sim --ota-host "$GRPC" --token alpha_tok --station-id ALPHA --session-id lobby \
+HOME="$GUI_HOME" "$ROOT/build/ultra_gui" -sim --ota-host "$GRPC" --token alpha_tok --station-id ALPHA --session-id lobby \
   --auto-connect BRAVO --connect-delay 3 --auto-send-file "$OUT/fileA.bin" --half-duplex --exit-after "$EXIT" \
   --log-level info --log-category modem,operator,tnc --log-file "$OUT/alpha.log" >/dev/null 2>&1 &
 sleep 6

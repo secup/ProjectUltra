@@ -23,6 +23,7 @@
 #include "ultra/ofdm_link_adaptation.hpp"
 #include "ultra/timing_profiler.hpp"
 #include <algorithm>
+#include <bitset>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -938,6 +939,132 @@ void StreamingDecoder::continueMCDPSKCompactBurst() {
     }
 }
 
+// INV-HANDSHAKE-COMBINE-001. Every M-FSK CONNECT retry of an attempt is bit-identical (seq 0, no
+// counter, a fixed-seed pad: frame_v2.cpp), and so is every replay of a CONNECT_ACK (the cached
+// bytes), so the receiver demodulates the copies it failed on JOINTLY: N copies are N times the
+// signal energy against N noise realizations, up to +10 log10(N) dB. Joint means the shared tone
+// posterior (MultiCarrierDPSKDemodulator::jointMfskSoftBits), not a sum of per-copy bit LLRs.
+//   - Only spans that carry the handshake signature are kept (handshake_mfsk::signatureZ; a PING's
+//     or PONG's span reads ~0, a real copy 7-16 sigma at -16..-12 dB).
+//   - The new copy is tried with all held copies, then with each leave-one-out. A combined decode
+//     stands only if the NEW copy carries the decoded codeword (parityAgreementZ): held copies of an
+//     older frame must not decode as that frame when a different frame arrives.
+//   - A copy whose parity tones match an already-decoded frame's (kSameFrameZ) is that frame's
+//     retry, decoded at once: a responder replays its CONNECT_ACK on every later CONNECT copy.
+//   - Positions are on the decoder's monotonic sample clock: a re-decode of the same reception is
+//     the same position; copies older than the window (four retry intervals of the slowest
+//     handshake) are forgotten; a session end (disconnect) clears everything.
+void StreamingDecoder::clearHandshakeMfskStateIfRequested() {
+    if (!handshake_mfsk_clear_requested_.exchange(false, std::memory_order_acq_rel)) return;
+    handshake_mfsk_copies_.clear();
+    handshake_mfsk_reference_tones_.clear();
+    handshake_mfsk_reference_soft_.clear();
+    handshake_mfsk_reference_pos_ = 0;
+}
+
+void StreamingDecoder::noteHandshakeMfskDecoded(const Bytes& frame_bytes) {
+    clearHandshakeMfskStateIfRequested();
+    handshake_mfsk_copies_.clear();
+    handshake_mfsk_reference_tones_ = handshake_mfsk::codewordTones(frame_bytes);
+    const Bytes coded = v2::encodeFixedFrame(handshake_mfsk::wireBytes(frame_bytes),
+                                             v2::kHandshakeMfskRate, v2::kHandshakeMfskCodewords);
+    handshake_mfsk_reference_soft_.clear();
+    for (uint8_t byte : coded) {
+        for (int b = 7; b >= 0; --b) {
+            handshake_mfsk_reference_soft_.push_back(((byte >> b) & 1) ? -20.0f : 20.0f);
+        }
+    }
+    handshake_mfsk_reference_pos_ = current_frame_stream_pos_;
+}
+
+std::vector<float> StreamingDecoder::combineHandshakeMfskCopies(
+    const std::vector<float>& current_soft,
+    const MultiCarrierDPSKDemodulator::MfskObservation& current) {
+    clearHandshakeMfskStateIfRequested();
+    if (current.symbols == 0 || current.E.empty()) return {};
+    // Eight copies (seven held + this one): the isolated floor goes -11 / -13 / -15 / -16 dB for
+    // 1 / 2 / 4 / 8 copies (test MfskJointCombining); a handshake attempt sends up to nine.
+    constexpr size_t kMaxStoredCopies = 7;
+    constexpr uint64_t kWindowSamples = 150ULL * 48000ULL;
+    constexpr uint64_t kSameReceptionSamples = 24000;  // retries are >= 20 s apart
+    const uint64_t now = current_frame_stream_pos_;
+    auto age = [now](uint64_t pos) { return now >= pos ? now - pos : UINT64_MAX; };
+
+    handshake_mfsk_copies_.erase(
+        std::remove_if(handshake_mfsk_copies_.begin(), handshake_mfsk_copies_.end(),
+                       [&](const HandshakeMfskCopy& c) {
+                           return age(c.stream_pos) > kWindowSamples ||
+                                  c.observation.symbols != current.symbols ||
+                                  c.observation.tones != current.tones;
+                       }),
+        handshake_mfsk_copies_.end());
+
+    if (!handshake_mfsk_reference_tones_.empty() &&
+        age(handshake_mfsk_reference_pos_) <= kWindowSamples &&
+        handshake_mfsk_reference_soft_.size() >= current_soft.size()) {
+        const double z = handshake_mfsk::parityAgreementZ(handshake_mfsk_reference_tones_, current);
+        if (z >= handshake_mfsk::kSameFrameZ) {
+            LOG_MODEM(INFO, "[%s] M-FSK handshake copy is the decoded frame again (parity agreement "
+                            "z=%.1f)",
+                      log_prefix_.c_str(), z);
+            return std::vector<float>(handshake_mfsk_reference_soft_.begin(),
+                                      handshake_mfsk_reference_soft_.begin() +
+                                          static_cast<std::ptrdiff_t>(current_soft.size()));
+        }
+    }
+
+    for (const auto& c : handshake_mfsk_copies_) {
+        if (age(c.stream_pos) < kSameReceptionSamples) return {};  // this reception, already held
+    }
+
+    const size_t n = handshake_mfsk_copies_.size();
+    std::vector<uint32_t> masks;
+    if (n > 0) {
+        const uint32_t all = (1u << n) - 1u;
+        masks.push_back(all);
+        for (size_t k = 0; n > 1 && k < n; ++k) masks.push_back(all & ~(1u << k));
+    }
+    const int bits_per_symbol = handshake_mfsk::bitsPerTone();
+    for (uint32_t m : masks) {
+        std::vector<const MultiCarrierDPSKDemodulator::MfskObservation*> group{&current};
+        for (size_t k = 0; k < n; ++k) {
+            if (m & (1u << k)) group.push_back(&handshake_mfsk_copies_[k].observation);
+        }
+        std::vector<float> sum =
+            MultiCarrierDPSKDemodulator::jointMfskSoftBits(group, bits_per_symbol);
+        if (sum.size() < current_soft.size()) continue;
+        sum.resize(current_soft.size());
+        auto status = v2::decodeFixedFrame(sum, v2::kHandshakeMfskRate,
+                                           v2::kHandshakeMfskCodewords);
+        if (!status.allSuccess()) continue;
+        const Bytes decoded = status.reassemble();
+        const auto hdr = v2::parseHeader(decoded);
+        if (!hdr.valid || !v2::isConnectFrame(hdr.type)) continue;
+        const double carries =
+            handshake_mfsk::parityAgreementZ(handshake_mfsk::codewordTones(decoded), current);
+        const size_t copies = std::bitset<32>(m).count() + 1;
+        if (carries < handshake_mfsk::kCopyCarriesFrameZ) {
+            LOG_MODEM(INFO, "[%s] M-FSK combined decode of %zu copies rejected: the new copy does "
+                            "not carry it (parity agreement z=%.1f)",
+                      log_prefix_.c_str(), copies, carries);
+            continue;
+        }
+        LOG_MODEM(INFO, "[%s] M-FSK handshake decoded by combining %zu copies (+%.1f dB, the new "
+                        "copy's parity agreement z=%.1f)",
+                  log_prefix_.c_str(), copies, 10.0 * std::log10(static_cast<double>(copies)),
+                  carries);
+        return sum;
+    }
+
+    if (handshake_mfsk_copies_.size() >= kMaxStoredCopies) {
+        handshake_mfsk_copies_.erase(handshake_mfsk_copies_.begin());
+    }
+    handshake_mfsk_copies_.push_back({current, now});
+    LOG_MODEM(INFO, "[%s] M-FSK handshake copy stored for combining (%zu held)",
+              log_prefix_.c_str(), handshake_mfsk_copies_.size());
+    return {};
+}
+
 DecodeResult StreamingDecoder::decodeMCDPSKFrameImpl(const std::vector<float>& soft_bits,
                                                      CodeRate rate, size_t bytes_per_cw,
                                                      float snr, float cfo) {
@@ -982,7 +1109,12 @@ DecodeResult StreamingDecoder::decodeMCDPSKFrameImpl(const std::vector<float>& s
             if (!mc || !handshake_mfsk::fits(mc_dpsk_config_)) {
                 return fixed;
             }
-            const auto mfsk_bits = mc->mfskSoftBitsOfLastFrame(v2::kHandshakeMfskTones);
+            const size_t handshake_symbols =
+                static_cast<size_t>(v2::kHandshakeMfskCodewords) *
+                static_cast<size_t>(v2::LDPC_CODEWORD_BITS) /
+                static_cast<size_t>(handshake_mfsk::bitsPerTone());
+            const auto mfsk_bits =
+                mc->mfskSoftBitsOfLastFrame(v2::kHandshakeMfskTones, handshake_symbols);
             const size_t mfsk_frame_bits = static_cast<size_t>(
                 fec::FrameInterleaver::totalFrameBits(v2::kHandshakeMfskCodewords));
             if (mfsk_bits.size() < mfsk_frame_bits) {
@@ -990,6 +1122,23 @@ DecodeResult StreamingDecoder::decodeMCDPSKFrameImpl(const std::vector<float>& s
             }
             auto mstatus = v2::decodeFixedFrame(mfsk_bits, v2::kHandshakeMfskRate,
                                                 v2::kHandshakeMfskCodewords);
+            if (!mstatus.allSuccess()) {
+                const double sig_z = handshake_mfsk::signatureZ(mc->lastMfskObservation());
+                last_handshake_signature_z_ = std::max(last_handshake_signature_z_, sig_z);
+                const std::vector<float> combined =
+                    sig_z >= handshake_mfsk::kSignatureStoreZ
+                        ? combineHandshakeMfskCopies(mfsk_bits, mc->lastMfskObservation())
+                        : std::vector<float>{};
+                if (sig_z < handshake_mfsk::kSignatureStoreZ) {
+                    LOG_MODEM(INFO, "[%s] M-FSK span without the handshake signature (z=%.1f): "
+                                    "not kept for combining",
+                              log_prefix_.c_str(), sig_z);
+                }
+                if (!combined.empty()) {
+                    mstatus = v2::decodeFixedFrame(combined, v2::kHandshakeMfskRate,
+                                                   v2::kHandshakeMfskCodewords);
+                }
+            }
             if (!mstatus.allSuccess()) {
                 LOG_MODEM(INFO, "[%s] M-FSK handshake decode failed too", log_prefix_.c_str());
                 return fixed;
@@ -999,6 +1148,7 @@ DecodeResult StreamingDecoder::decodeMCDPSKFrameImpl(const std::vector<float>& s
             if (!hdr.valid || !v2::isConnectFrame(hdr.type)) {
                 return fixed;
             }
+            noteHandshakeMfskDecoded(assembled);
             mc->adoptPendingMfskReading();
             DecodeResult mfsk_ok;
             mfsk_ok.snr_db = snr;

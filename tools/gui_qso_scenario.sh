@@ -326,6 +326,12 @@ fi
 
 mkdir -p "$OUT"
 TOKENS="$OUT/tokens.conf"
+# The stations run from their own empty HOME: the GUI reads its settings from
+# $HOME/.config/ultra/settings.ini, and an operator's real settings (2026-12-01: a TX drive of
+# 0.25 set for a real radio, 6 dB under the default 0.5 the gate's --snr-db is calibrated on) made
+# every run 6 dB weaker than its --snr-db. A gate never depends on the operator's machine.
+GUI_HOME="$OUT/gui_home"
+mkdir -p "$GUI_HOME/.config/ultra" "$GUI_HOME/Downloads"
 PAYLOAD="$OUT/qam16_${FILE_KB}KB.bin"
 MESSAGE_TX_CAPTURE="$OUT/message_alpha_tx.txt"
 MESSAGE_RX_CAPTURE="$OUT/message_bravo_rx.txt"
@@ -950,7 +956,7 @@ fi
 if [[ -n "$VOX" && "$VOX_UNANNOUNCED" -eq 0 ]]; then
   BRAVO_ARGS+=(--vox-delay-ms "${VOX##*:}")   # the operator sets the radio's VOX delay
 fi
-ULTRA_E2E_DEBUG_LOG="$E2E_BRAVO_LOG" "$ROOT/build/ultra_gui" "${BRAVO_ARGS[@]}" >/dev/null 2>&1 &
+HOME="$GUI_HOME" ULTRA_E2E_DEBUG_LOG="$E2E_BRAVO_LOG" "$ROOT/build/ultra_gui" "${BRAVO_ARGS[@]}" >/dev/null 2>&1 &
 BRAVO_PID=$!
 
 ALPHA_ARGS=(
@@ -988,7 +994,7 @@ fi
 if [[ -n "$VOX" && "$VOX_UNANNOUNCED" -eq 0 ]]; then
   ALPHA_ARGS+=(--vox-delay-ms "${VOX##*:}")
 fi
-ULTRA_E2E_DEBUG_LOG="$E2E_ALPHA_LOG" "$ROOT/build/ultra_gui" "${ALPHA_ARGS[@]}" >/dev/null 2>&1 &
+HOME="$GUI_HOME" ULTRA_E2E_DEBUG_LOG="$E2E_ALPHA_LOG" "$ROOT/build/ultra_gui" "${ALPHA_ARGS[@]}" >/dev/null 2>&1 &
 ALPHA_PID=$!
 
 sleep 12

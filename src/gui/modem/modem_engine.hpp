@@ -805,9 +805,16 @@ private:
     // The wideband coherent OFDM clip at the headroom of rung (mod, rate).
     void applyOfdmPeakControl(std::vector<float>& samples, Modulation mod, CodeRate rate) const;
     void applyControlPeakControl(std::vector<float>& samples) const;
+    // INV-MCDPSK-CHIRP-PEAK-001: the final MC-DPSK burst's leading dual chirp (chirp_span samples
+    // after the lead-in) at the peak of the rest of the burst, then the burst back at the transmit
+    // peak. Runs after the TX filter and the clip, on the waveform the transmitter sees.
+    void liftMcDpskChirpToBurstPeak(std::vector<float>& burst, size_t chirp_span,
+                                    size_t lead_in_samples) const;
+    // lead_in_samples_out: where the signal starts in the returned burst (the chirp lift's origin).
     std::vector<float> postProcessTx(const std::vector<float>& samples,
                                      int lead_in_ms = -1, int tail_ms = -1,
-                                     const std::vector<float>* lead_in_fill = nullptr);
+                                     const std::vector<float>* lead_in_fill = nullptr,
+                                     size_t* lead_in_samples_out = nullptr);
 };
 
 } // namespace gui

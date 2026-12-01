@@ -419,6 +419,52 @@ void proof7_disconnectAckUsesFullAnchor() {
           "Proof7 full teardown ACK classification must not leak into later ACKs");
 }
 
+// INV-MCDPSK-CHIRP-PEAK-001: an MC-DPSK burst's dual chirp sits at the peak of the rest of the
+// burst on the final waveform. Before, a PING's chirp rode 6.0 dB under its training's peak and a
+// DBPSK CONNECT's 3.8 dB under its payload's, which cost every handshake that much on a
+// peak-limited transmitter.
+void proof8_mcDpskChirpAtBurstPeak() {
+    const size_t lead = static_cast<size_t>(protocol::connection_policy::txGuardSamplesForMs(
+        protocol::connection_policy::configuredTxLeadInMs()));
+    // [up][gap 100 ms][down][gap 100 ms]: 500 ms chirps wideband, 1000 ms on the narrowband control.
+    auto check = [&](const std::string& label, const std::vector<float>& burst,
+                     size_t span = 2 * 24000 + 2 * 4800) {
+        CHECK(burst.size() > lead + span, label + " burst long enough");
+        if (burst.size() <= lead + span) return;
+        float chirp_peak = 0.0f;
+        float rest_peak = 0.0f;
+        for (size_t i = lead; i < lead + span; ++i) chirp_peak = std::max(chirp_peak, std::fabs(burst[i]));
+        for (size_t i = lead + span; i < burst.size(); ++i) rest_peak = std::max(rest_peak, std::fabs(burst[i]));
+        const double gap_db = 20.0 * std::log10(chirp_peak / std::max(rest_peak, 1e-9f));
+        CHECK(std::fabs(gap_db) <= 0.3,
+              label + " chirp at the rest's peak (chirp - rest " + std::to_string(gap_db) + " dB)");
+        CHECK(std::fabs(samplePeak(burst) - 0.8f) <= 1e-3f, label + " burst at the transmit peak");
+        // The whole chirp is lifted: its up and down halves have the same peak (a span from the
+        // other bandwidth's config left a 6 dB step inside the narrowband down-chirp).
+        float up_peak = 0.0f, down_peak = 0.0f;
+        for (size_t i = lead; i < lead + span / 2; ++i) up_peak = std::max(up_peak, std::fabs(burst[i]));
+        for (size_t i = lead + span / 2; i < lead + span; ++i) down_peak = std::max(down_peak, std::fabs(burst[i]));
+        const double step_db = 20.0 * std::log10(up_peak / std::max(down_peak, 1e-9f));
+        CHECK(std::fabs(step_db) <= 0.3,
+              label + " chirp halves at one level (up - down " + std::to_string(step_db) + " dB)");
+    };
+    {
+        gui::ModemEngine engine;
+        check("Proof8 PING", engine.transmitPing());
+    }
+    {
+        gui::ModemEngine engine;
+        engine.setNarrowbandControl(true);
+        check("Proof8 narrowband PING", engine.transmitPing(), 2 * 48000 + 2 * 4800);
+    }
+    {
+        gui::ModemEngine engine;
+        const auto connect = v2::ConnectFrame::makeConnect("ALPHA", "BRAVO", 0xFF, 0x00).serialize();
+        check("Proof8 DBPSK CONNECT", engine.transmit(connect));
+        check("Proof8 16-FSK CONNECT retry", engine.transmit(connect));
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -431,6 +477,7 @@ int main() {
     proof5_pathDisjointness();
     proof6_keyedDurationMatchesConnectionSampleModel();
     proof7_disconnectAckUsesFullAnchor();
+    proof8_mcDpskChirpAtBurstPeak();
 
     if (tests_failed == 0) {
         std::cout << "\nPASS: TxBurstHardwareNormalization (" << tests_run

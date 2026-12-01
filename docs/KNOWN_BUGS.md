@@ -243,6 +243,97 @@ Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
   primary decoder's last full anchor; a standalone frame acquired by light LTS does not stamp it. Moot for
   marked singletons (their ACK is a completed-turn ACK) but stale for unmarked asynchronous ACKs.
 
+### BUG-MCDPSK-CHIRP-UNDER-PEAK (FIXED 2026-12-01, INV-MCDPSK-CHIRP-PEAK-001) — was P1: every PING, PONG and CONNECT was acquired 4-6 dB later than the transmitter allowed
+On a peak-limited transmitter, an MC-DPSK burst's dual chirp rode 6.0 dB under a PING's peak and
+3.7-4.0 dB under a DBPSK CONNECT's: the chirp is generated at 0.5 while the training symbols sum
+every carrier in phase (peak 1.0). Found on air (a Caribbean station, FT-891 50 W): web SDR receivers at
+950-3600 km detected the chirps at a true -11..-6 dB but never the frames; lab PING floor -12 dB
+PEP-SNR. Fixed: the transmit chain lifts the chirp to the peak of the rest of the burst after the TX
+filter and the clip (`ModemEngine::liftMcDpskChirpToBurstPeak`). PING floor now -18 dB (5/6).
+
+### BUG-HANDSHAKE-RETRIES-NOT-COMBINED (FIXED 2026-12-01, INV-HANDSHAKE-COMBINE-001) — was P2: bit-identical 16-FSK handshake retries were decoded one at a time
+Up to nine 16-FSK CONNECT retries per attempt (and every CONNECT_ACK replay) carry the same bits, but
+each was decoded alone (floor -11 dB). Fixed: the receiver demodulates the failed copies jointly
+(-13 / -15 / -16 dB with 2 / 4 / 6-8 copies) and recognizes a retry of an already-decoded frame by
+its PARITY tones, so a responder replays its CONNECT_ACK on every later copy. (A first version
+compared all 162 tones and would have taken a call-back or a new caller's CONNECT for the old
+frame: different frames between the same stations share 49-78 of them; caught in review.)
+
+### BUG-PONG-ON-FAILED-CONNECT (FIXED 2026-12-01) — was P2: a weak CONNECT that failed to decode was answered with a PONG
+The PING verdict reads a chirp with nothing decodable after it as a PING, so a responder PONGed every
+failed CONNECT retry, and a caller could PONG a faded CONNECT_ACK. The GUI's guard (a 20 s window
+after its PONG, `app.cpp` `setBareChirpExpected`) covered one retry interval at most (retries come
+every 20-30 s) and the TNC never set it at all. Fixed in the decoder for every front end, for
+16-FSK frames (the CONNECT retries and their CONNECT_ACKs, i.e. every handshake frame on a weak
+link): a failed frame that carries the M-FSK handshake signature (`handshake_mfsk::signatureZ` >= 6,
+~1e-6 on noise) is a handshake frame, not a PING. Below that (a real frame at -16 dB reads >= 6 three
+times in four), and for a failed DBPSK frame (an attempt's first CONNECT), the PONG still goes out as
+before.
+
+### BUG-GATE-READS-OPERATOR-SETTINGS (FIXED 2026-12-01) — was P1 (test fidelity): `gui_qso_scenario.sh` stations read the operator's own GUI settings
+The simulated stations read `$HOME/.config/ultra/settings.ini`, so an operator's TX drive of 0.25
+(set for a real radio) made every gate run 6 dB weaker than its `--snr-db` (calibrated on the 0.5
+default); a run at "-13 dB" was really ~-18. Found when the gate's 16-FSK copies read the lab's -16..-20
+dB signature. Fixed: the script runs both stations with their own empty `HOME` (`$OUT/gui_home`).
+Gate numbers taken on 2026-12-01 between ~16:00 and ~19:30 UTC before this fix are 6 dB off.
+
+### BUG-RIG-LOW-CARRIERS-OUTSIDE-SSB-FILTER (open, 2026-12-01) — P2: the wideband OFDM band starts below a common radio's passband
+Measured on an FT-891 in DATA-U, 3000 Hz width: receive passband 350-2950 Hz (-3 dB; -6 dB at
+~250 Hz, -10 dB at ~175 Hz). The wideband OFDM occupies 140.6-2906 Hz, so its lowest 4-5 carriers
+arrive 5-15 dB down, and a radio's TX filter likely cuts them too: power spent where nothing passes
+and carriers the code must correct. The default gate has no radio filter (`--rx-filter` exists, off).
+Next: measure a radio's TX passband at a usable SNR, then move or trim the band; give the gate a
+realistic default filter.
+
+### BUG-SIM-NO-IMPULSIVE-NOISE (open, 2026-12-01) — P3: real band noise is impulsive, the simulator's is Gaussian
+20m in the Caribbean (FT-891, AGC off, 5 min): kurtosis 3.24, samples beyond 6 sigma 4000x the Gaussian
+rate, ~10 beyond 10 sigma in 5 min. Every LLR assumes Gaussian noise, so an impulse makes confident
+wrong bits. Next: a gate on the recorded noise (`ota_simulator serve --noise-bed-wav`, channel
+`real_hf_loop`, needs 48 kHz 16-bit mono) and an impulse blanker A/B. Recordings: ~/ultra_onair/.
+
+### BUG-MFSK-HANDSHAKE-ATTEMPT-STALE-SPAN (FIXED 2026-12-01) — was P2: a responder already in a 16-FSK session could not re-read a CONNECT retry
+Two defects in the M-FSK handshake attempt (`MCDPSKWaveform::mfskSoftBitsOfLastFrame`, since the M-FSK
+handshake frame landed, 2224ed1e): (1) the waveform kept a frame's samples only when it was NOT
+configured for M-FSK, so once a session ran at the 16-FSK rung (a half-open responder after its
+CONNECT_ACK) the attempt re-read a stale earlier frame; (2) it demodulated the whole span the decoder
+had waited for, a 16-FSK R1/4 session frame being 3x a handshake frame, so the observation held 486
+symbols of frame plus noise. A duplicate CONNECT was never recognized there and the CONNECT_ACK never
+replayed: GUI gate AWGN -15 dB, the responder recognized one retry and missed the next five, the
+caller failed after 10 attempts with two ACK copies held. Fixed: the samples are kept for every
+frame and the attempt reads only training + reference + the handshake frame's 162 symbols.
+
+### BUG-PHYSICAL-SNR-RING-MIXED-SCALES (open, 2026-12-01) — P3: the physical-SNR ring mixes chirp- and data-span-referenced samples, ~5 dB under the dial under a peak-limited TX
+The decoder's physical-SNR ring (the entry cap's "dial convention", the SNR sanity test) holds chirp
+samples (pre-lift chirp: 4-6 dB under the burst peak) and data-span / OFDM samples (average power
+under the peak by each waveform's crest). Under the gate's peak-limited TX model (`--tx-model
+hardware`, default since 2026-11-21) the ring reads ~5 dB under the dial at AWGN 20 dB (15.1 +- 2.1)
+and the entry cap, the fading basis and the codeword-count pick are tuned on that offset: reading the
+lifted chirp at the dial (19.3 +- 4.1) raised the ITU Good 6 dB entry to 8-codeword frames and lost
+throughput. INV-MCDPSK-CHIRP-PEAK-001 now keeps the chirp samples on the pre-lift convention. A
+principled fix references every sample to the transmit peak and re-measures the cap / basis / CW
+thresholds against it.
+
+### BUG-TOOLS-TX-CHAIN-NO-CHIRP-LIFT (open, 2026-12-01; found in review) — P3 (tools): hand-built TX chains miss INV-MCDPSK-CHIRP-PEAK-001
+Floor and measurement tools that encode with `StreamingEncoder` and normalize by hand (e.g.
+`tools/lowsnr_floor.cpp`) instead of `ModemEngine::transmit*` do not lift the MC-DPSK chirp, so their
+handshake floors are the pre-2026-12-01 ones (PING ~6 dB, DBPSK CONNECT ~4 dB pessimistic). Measure
+handshake floors with `ultra ptx` / `prx` or the GUI gate until those tools run the engine's TX path.
+
+### BUG-NARROW-CONNECT-RETRY-WIDEBAND-MFSK (open, 2026-12-01; found in review) — P3: a narrowband station's CONNECT retry goes out as the WIDEBAND 16-FSK frame
+`StreamingEncoder::encodeFrame` gates the M-FSK handshake frame on `handshake_mfsk::fits(mc_dpsk_config_)`
+and builds it from `handshake_mfsk::configFor(mc_dpsk_config_)`, the wideband config, even under
+`setNarrowbandControl(true)` (whose waveforms use the narrowband preset). So a narrowband CONNECT
+retry (and `ptx connect-fsk -w narrow`) is a wideband chirp + wideband 16-FSK frame, which a
+narrowband receiver behind a 500 Hz filter cannot hear. Narrowband is negotiated only when asked for;
+fix by gating on the control waveform's config (narrowband `fits()` is false: it keeps DBPSK).
+
+### BUG-HALF-OPEN-FALLBACK-STALE-MFSK (open, 2026-12-01; found in review) — P3: the half-open CONNECT fallback's M-FSK attempt reads the previous frame
+The half-open fallback (`streaming_decoder.cpp` ~850) demodulates its candidate on a local
+`mc_waveform` but `decodeMCDPSKFrame` runs the M-FSK attempt on the member `waveform_`, i.e. on the
+last frame that waveform processed, not the candidate. Harmless for combining (the stale copy is the
+same stream position as a held copy and is not stored again), but the fallback never tries its own
+span as 16-FSK.
+
 ### BUG-GUI-AUDIO-OPEN-NO-ENDPOINT-STALL (FIXED 2026-11-30) — was P1: GUI froze ~16 s at startup with no recording device
 With no active recording endpoint, SDL 2.32 WASAPI blocks 8.0 s in `SDL_OpenAudioDevice(NULL, capture)`
 before failing; the GUI made that call twice from the render loop (INV-GUI-LOOP-001) and came up

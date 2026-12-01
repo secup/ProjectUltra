@@ -340,6 +340,11 @@ void ModemEngine::setConnected(bool connected) {
         // the session boundary. Audio-engine pause/drain/resume is handled
         // by the App layer around this call (see app.cpp connection-changed
         // callback).
+        // Both decode slots, whatever their role now: the dual-listen listener also decodes
+        // handshake frames and holds its own copies and reference.
+        for (int k = 0; k < 2; ++k) {
+            if (StreamingDecoder* d = streaming_decoder_.slot(k)) d->requestHandshakeMfskClear();
+        }
         if (streaming_decoder_) {
             streaming_decoder_->setHandshakeConfirmationPending(false);
             streaming_decoder_->reset();

@@ -29,6 +29,16 @@ namespace v2 = protocol::v2;
 
 namespace {
 
+// The samples the dual chirp at the start of a frame from THIS waveform occupies, trailing gap
+// included ([up][gap][down][gap]): 1200 ms wideband, 2200 ms on the narrowband control waveform.
+// Read from the waveform that generated the preamble, never from a config that may be the other
+// bandwidth's. The transmit chain lifts the chirp to the peak of the rest of the burst after its
+// filter (INV-MCDPSK-CHIRP-PEAK-001, ModemEngine::liftMcDpskChirpToBurstPeak).
+size_t mcDpskChirpSpan(const IWaveform& waveform) {
+    return static_cast<size_t>(
+        std::lround(waveform.getCapabilities().preamble_duration_ms * 48000.0f / 1000.0f));
+}
+
 bool isControlFrameBytes(const Bytes& frame_data) {
     if (frame_data.size() < 3) {
         return false;
@@ -328,6 +338,7 @@ void StreamingEncoder::setNarrowbandControl(bool narrowband) {
 // ============================================================================
 
 std::vector<float> StreamingEncoder::encodeFrame(const Bytes& frame_data, bool light_preamble) {
+    last_mcdpsk_chirp_span_ = 0;
     if (!waveform_) {
         LOG_MODEM(ERROR, "[%s] No waveform!", log_prefix_.c_str());
         return {};
@@ -349,17 +360,7 @@ std::vector<float> StreamingEncoder::encodeFrame(const Bytes& frame_data, bool l
         frame_data.size() >= v2::DataFrame::HEADER_SIZE &&
         v2::isConnectFrame(static_cast<v2::FrameType>(frame_data[2])) &&
         handshake_mfsk::fits(mc_dpsk_config_)) {
-        Bytes tx = frame_data;
-        if (tx[12] != v2::kHandshakeMfskCodewords) {
-            tx[12] = static_cast<uint8_t>(v2::kHandshakeMfskCodewords);
-            const uint16_t hcrc = v2::ControlFrame::calculateCRC(tx.data(), 15);
-            tx[15] = (hcrc >> 8) & 0xFF;
-            tx[16] = hcrc & 0xFF;
-            const size_t fcrc_offset = tx.size() - 2;
-            const uint16_t fcrc = v2::ControlFrame::calculateCRC(tx.data(), fcrc_offset);
-            tx[fcrc_offset] = (fcrc >> 8) & 0xFF;
-            tx[fcrc_offset + 1] = fcrc & 0xFF;
-        }
+        const Bytes tx = handshake_mfsk::wireBytes(frame_data);
         const Bytes encoded = v2::encodeFixedFrame(tx, v2::kHandshakeMfskRate,
                                                    v2::kHandshakeMfskCodewords);
         MCDPSKWaveform mfsk(handshake_mfsk::configFor(mc_dpsk_config_));
@@ -370,6 +371,7 @@ std::vector<float> StreamingEncoder::encodeFrame(const Bytes& frame_data, bool l
         result.insert(result.end(), preamble.begin(), preamble.end());
         result.insert(result.end(), modulated.begin(), modulated.end());
         last_frame_handshake_mfsk_ = true;
+        last_mcdpsk_chirp_span_ = mcDpskChirpSpan(mfsk);
         LOG_MODEM(INFO, "[%s] M-FSK handshake frame: %zu bytes -> %d-FSK %s %d CW -> %zu samples",
                   log_prefix_.c_str(), frame_data.size(), v2::kHandshakeMfskTones,
                   codeRateToString(v2::kHandshakeMfskRate), v2::kHandshakeMfskCodewords,
@@ -427,6 +429,7 @@ std::vector<float> StreamingEncoder::encodeFrame(const Bytes& frame_data, bool l
     result.reserve(preamble.size() + modulated.size());
     result.insert(result.end(), preamble.begin(), preamble.end());
     result.insert(result.end(), modulated.begin(), modulated.end());
+    last_mcdpsk_chirp_span_ = is_mc_dpsk ? mcDpskChirpSpan(*waveform_) : 0;
 
     if (use_control_profile && (modulation_ != tx_mod || code_rate_ != tx_rate)) {
         waveform_->configure(modulation_, code_rate_);
@@ -441,6 +444,7 @@ std::vector<float> StreamingEncoder::encodeFrame(const Bytes& frame_data, bool l
 }
 
 std::vector<float> StreamingEncoder::encodeFrameLight(const Bytes& frame_data) {
+    last_mcdpsk_chirp_span_ = 0;
     if (force_full_preamble_once_) {
         force_full_preamble_once_ = false;
         LOG_MODEM(INFO, "[%s] Full preamble forced for OFDM timing anchor",
@@ -493,6 +497,9 @@ std::vector<float> StreamingEncoder::encodeFrameLight(const Bytes& frame_data) {
     result.reserve(preamble.size() + modulated.size());
     result.insert(result.end(), preamble.begin(), preamble.end());
     result.insert(result.end(), modulated.begin(), modulated.end());
+    if (is_mc_dpsk && !waveform_->supportsDataPreamble()) {
+        last_mcdpsk_chirp_span_ = mcDpskChirpSpan(*waveform_);
+    }
 
     if (use_control_profile && (modulation_ != tx_mod || code_rate_ != tx_rate)) {
         waveform_->configure(modulation_, code_rate_);
@@ -549,6 +556,7 @@ CodeRate StreamingEncoder::loneDataFrameRate(const Bytes& tx_data) const {
 std::vector<float> StreamingEncoder::encodeBurstLight(
     const std::vector<Bytes>& frame_data_list,
     BurstAnchorOptions anchor_options) {
+    last_mcdpsk_chirp_span_ = 0;
     if (frame_data_list.empty()) return {};
     if (!waveform_) {
         LOG_MODEM(ERROR, "[%s] No waveform!", log_prefix_.c_str());
@@ -617,6 +625,7 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
             Samples modulated = waveform_->modulate(encoded);
             result.insert(result.end(), modulated.begin(), modulated.end());
         }
+        last_mcdpsk_chirp_span_ = mcDpskChirpSpan(*waveform_);
 
         LOG_MODEM(INFO, "[%s] MC-DPSK continuous burst: %zu frames, %zu CWs -> %zu samples",
                   log_prefix_.c_str(), frame_data_list.size(), total_cw, result.size());
@@ -915,6 +924,7 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
 }
 
 std::vector<float> StreamingEncoder::encodePing() {
+    last_mcdpsk_chirp_span_ = 0;
     // PING is just the preamble (chirp) with no data
     // Always use MC-DPSK waveform for PING
     if (!control_waveform_) {
@@ -922,7 +932,9 @@ std::vector<float> StreamingEncoder::encodePing() {
     }
 
     auto preamble = control_waveform_->generatePreamble();
-    return std::vector<float>(preamble.begin(), preamble.end());
+    std::vector<float> ping(preamble.begin(), preamble.end());
+    last_mcdpsk_chirp_span_ = mcDpskChirpSpan(*control_waveform_);
+    return ping;
 }
 
 std::vector<float> StreamingEncoder::encodeToneBurstAck(
@@ -955,6 +967,7 @@ std::vector<float> StreamingEncoder::encodeToneBurstAck(
 }
 
 std::vector<float> StreamingEncoder::encodeDataOnly(const Bytes& frame_data) {
+    last_mcdpsk_chirp_span_ = 0;
     if (!waveform_) {
         LOG_MODEM(ERROR, "[%s] No waveform!", log_prefix_.c_str());
         return {};

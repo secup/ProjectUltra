@@ -611,6 +611,108 @@ public:
                         t * (-0.01647633 + t * 0.00392377))))))));
     }
 
+    // What one M-FSK frame's demodulation saw: every tone's correlator energy per symbol, the frame's
+    // noise s2 and frame-wide signal energy a2 (the EM prior). Copies of the same frame (handshake
+    // retries) are demodulated jointly from these (jointMfskSoftBits).
+    struct MfskObservation {
+        int tones = 0;
+        size_t symbols = 0;
+        std::vector<double> E, mag;  // [symbol * tones + tone]
+        double s2 = 0.0;
+        double a2 = 0.0;
+    };
+    const MfskObservation& lastMfskObservation() const { return last_mfsk_observation_; }
+
+    // INV-HANDSHAKE-COMBINE-001: noncoherent M-FSK demodulation of K copies of one frame. Every copy
+    // carries the same tone at each symbol, so the posterior of the sent tone is the product of the
+    // copies' likelihoods (sum of their log-I0 tone metrics), each copy's amplitudes are re-estimated
+    // from that joint posterior (the per-copy EM of demodulateMfskSoft, which at low SNR otherwise
+    // fits noise peaks), and the bit LLRs come from the summed tone metrics. Summing per-copy BIT
+    // LLRs instead throws away the joint tone structure (4 bits ride one tone) before combining.
+    // One copy gives demodulateMfskSoft's bits exactly.
+    static std::vector<float> jointMfskSoftBits(const std::vector<const MfskObservation*>& copies,
+                                                int bits_per_symbol) {
+        std::vector<float> soft_bits;
+        if (copies.empty() || copies[0] == nullptr) return soft_bits;
+        const size_t m_sz = static_cast<size_t>(copies[0]->tones);
+        const size_t nsym = copies[0]->symbols;
+        if (m_sz < 2 || nsym == 0) return soft_bits;
+        for (const auto* c : copies) {
+            if (!c || static_cast<size_t>(c->tones) != m_sz || c->symbols != nsym ||
+                c->E.size() != nsym * m_sz || !(c->s2 > 0.0)) {
+                return soft_bits;
+            }
+        }
+        const size_t K = copies.size();
+        const long M = static_cast<long>(m_sz);
+        constexpr long kWin = 12;
+        constexpr int kEmIterations = 2;
+        std::vector<std::vector<double>> amp(K);
+        for (size_t k = 0; k < K; ++k) amp[k].assign(nsym * m_sz, std::sqrt(copies[k]->a2));
+        std::vector<double> lam(m_sz), post(nsym * m_sz);
+        auto metrics = [&](size_t s) {
+            double mx = -1e300;
+            for (size_t m = 0; m < m_sz; ++m) {
+                const size_t i = s * m_sz + m;
+                double v = 0.0;
+                for (size_t k = 0; k < K; ++k) {
+                    const double a = amp[k][i];
+                    const double s2 = copies[k]->s2;
+                    v += logBesselI0(2.0 * a * copies[k]->mag[i] / s2) - a * a / s2;
+                }
+                lam[m] = v;
+                mx = std::max(mx, v);
+            }
+            return mx;
+        };
+        for (int it = 0; it < kEmIterations; ++it) {
+            for (size_t s = 0; s < nsym; ++s) {
+                const double mx = metrics(s);
+                double z = 0.0;
+                for (size_t m = 0; m < m_sz; ++m) z += std::exp(lam[m] - mx);
+                for (size_t m = 0; m < m_sz; ++m) post[s * m_sz + m] = std::exp(lam[m] - mx) / z;
+            }
+            for (size_t k = 0; k < K; ++k) {
+                const auto& E = copies[k]->E;
+                const double s2 = copies[k]->s2;
+                const double a2 = copies[k]->a2;
+                for (size_t s = 0; s < nsym; ++s) {
+                    for (size_t m = 0; m < m_sz; ++m) {
+                        double num = 0.0, den = 0.0;
+                        for (long ds = -kWin; ds <= kWin; ++ds) {
+                            const long ss = static_cast<long>(s) + ds;
+                            if (ss < 0 || ss >= static_cast<long>(nsym)) continue;
+                            for (long dm = -1; dm <= 1; ++dm) {
+                                const long mm = static_cast<long>(m) + dm;
+                                if (mm < 0 || mm >= M) continue;
+                                const size_t i = static_cast<size_t>(ss) * m_sz + static_cast<size_t>(mm);
+                                num += post[i] * (E[i] - s2);
+                                den += post[i];
+                            }
+                        }
+                        amp[k][s * m_sz + m] = std::sqrt(std::max((num + a2) / (den + 1.0), 0.01 * a2));
+                    }
+                }
+            }
+        }
+        const int bps = bits_per_symbol;
+        soft_bits.reserve(nsym * static_cast<size_t>(bps));
+        for (size_t s = 0; s < nsym; ++s) {
+            metrics(s);
+            for (int b = 0; b < bps; ++b) {
+                double l0 = -1e300, l1 = -1e300;
+                for (long m = 0; m < M; ++m) {
+                    double& acc = ((m >> (bps - 1 - b)) & 1) ? l1 : l0;
+                    const double v = lam[static_cast<size_t>(m)];
+                    acc = (acc < v) ? v + std::log1p(std::exp(acc - v))
+                                    : acc + std::log1p(std::exp(v - acc));
+                }
+                soft_bits.push_back(static_cast<float>(std::clamp(l0 - l1, -20.0, 20.0)));
+            }
+        }
+        return soft_bits;
+    }
+
     // M-FSK soft demodulation (config_.mfsk_tones). Per symbol time, the complex correlation with
     // every tone at tone + CFO (the same continuous-CFO correlator as the DPSK carriers). Under
     // noise each correlator is circular Gaussian with power s2 per symbol; one tone also carries
@@ -674,6 +776,12 @@ public:
         const double s2 = std::max(*mid / std::log(2.0), 1e-30);
         const double a2 = std::max(sum_all / static_cast<double>(nsym) - static_cast<double>(M) * s2,
                                    1e-3 * s2);
+        last_mfsk_observation_.tones = M;
+        last_mfsk_observation_.symbols = nsym;
+        last_mfsk_observation_.E = E;
+        last_mfsk_observation_.mag = mag;
+        last_mfsk_observation_.s2 = s2;
+        last_mfsk_observation_.a2 = a2;
         constexpr long kWin = 12;
         constexpr int kEmIterations = 2;
         std::vector<double> amp(nsym * m_sz, std::sqrt(a2));
@@ -1299,6 +1407,7 @@ public:
     }
 
 private:
+    MfskObservation last_mfsk_observation_;  // the last demodulateMfskSoft frame (joint combining)
     // Process in IDLE state - look for chirp
     bool processIdle() {
         // Need enough samples to search for chirp

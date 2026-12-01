@@ -57,6 +57,7 @@ void printUsage(const char* prog) {
     std::cerr << "  ptx [msg]       Protocol TX - send v2 frame:\n";
     std::cerr << "                    ptx ping         -> PING probe (~1 sec, MC-DPSK)\n";
     std::cerr << "                    ptx connect      -> CONNECT (MC-DPSK)\n";
+    std::cerr << "                    ptx connect-fsk  -> CONNECT retry (16-FSK, the weak-link handshake)\n";
     std::cerr << "                    ptx disconnect   -> DISCONNECT (MC-DPSK)\n";
     std::cerr << "                    ptx \"Hello\"      -> DATA (text message, -w/-m/-r)\n";
     std::cerr << "  prx [file]      Protocol RX - decode v2 frames (from file or stdin)\n";
@@ -212,6 +213,14 @@ int runProtocolTx(const char* message, const char* output_file,
         // CONNECT frame (MC-DPSK, as the connection sends it)
         frame_type = "CONNECT";
         auto frame = v2::ConnectFrame::makeConnect(src_call, dst_call, 0xFF, 0x00);
+        samples = modem.transmit(frame.serialize());
+
+    } else if (strcmp(message, "connect-fsk") == 0) {
+        // The CONNECT retry: the engine sends an attempt's first CONNECT as DBPSK and every
+        // retry as one 16-FSK codeword (handshake_mfsk.hpp), so emit the second one.
+        frame_type = "CONNECT (16-FSK retry)";
+        auto frame = v2::ConnectFrame::makeConnect(src_call, dst_call, 0xFF, 0x00);
+        (void)modem.transmit(frame.serialize());
         samples = modem.transmit(frame.serialize());
 
     } else if (strcmp(message, "disconnect") == 0) {
