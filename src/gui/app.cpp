@@ -501,15 +501,8 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
     // reactions to a decoded frame (monitor-mode log) ride the after_rx_data hook;
     // ping/status stay GUI-owned below.
     ModemProtocolFrontendHooks modem_hooks;
-    modem_hooks.after_rx_data = [this](const Bytes& data, float snr_db, float fading,
-                                       SNRSource snr_source, bool /*used_for_quality*/) {
-        // Cache the latest in-band decode SNR (lock-free) so the tone-burst ACK
-        // callback can pick its §15.5 staircase symbol duration without calling
-        // protocol_ (which holds its mutex while invoking that callback; re-entry
-        // self-deadlocks). The ACK callback gates on the source being trusted.
-        // Fading rides along: the staircase fast edge is basis-dependent
-        // (fade-effective SNR -> 16 dB edge; AWGN -> 18 dB).
-        tone_ack_staircase_.noteFrame(snr_db, snr_source, fading);
+    modem_hooks.after_rx_data = [this](const Bytes& data, float /*snr_db*/, float /*fading*/,
+                                       SNRSource /*snr_source*/, bool /*used_for_quality*/) {
         // Monitor mode: surface every decoded frame's payload in the RX log regardless of
         // addressing (the protocol layer would otherwise drop frames whose dst hash doesn't
         // match local call, making the GUI silent on OTA captures from peers).
@@ -536,22 +529,31 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
             }
         }
     };
-    ultra::gui::wireModemToProtocol(modem_, protocol_, std::move(modem_hooks));
-
-    // BUG-MC-RETRY-SPURIOUS: the MODE_CHANGE retry deadline holds while our TX is
-    // keyed — half-duplex: keyed time is not ACK-loss evidence (a frame riding the
-    // tail of a long bundled key-down would otherwise retry spuriously).
-    // tx_in_progress_ is the app's atomic key-down truth; called from the engine
-    // tick under its mutex — atomic read only.
-    protocol_.setTxActiveProvider(
-        [this] { return tx_in_progress_.load(std::memory_order_relaxed); });
-
-    // Keepalive ACK universal busy gate: don't re-emit an ACK while a burst is
-    // arriving (would collide). Mirrors the GUI's own listen-before-ACK signal.
-    protocol_.setChannelBusyQuery([this] {
-        return modem_.channelBusyForTx() ||
-               modem_.burstAirSamplesRemaining() > 0;
-    });
+    // The station's protocol <-> modem behaviour is the shared StationCore (gui/modem/
+    // station_core.hpp, the same one ultra_tnc runs): frames, bursts, PING/PONG, the tone ACK with
+    // listen-before-ACK, data mode, waveform, handshake, teardown and the modem's side of every
+    // connection change. The GUI supplies its transmitter (queueRealTxSamples: carrier sense,
+    // software ALC, OTASim), its key-down truth, and what it shows the operator.
+    ultra::gui::StationFrontend station_fe;
+    station_fe.queue_tx = [this](const std::vector<float>& samples, const char* context,
+                                 bool in_qso_data, bool disconnect_control) {
+        return queueRealTxSamples(samples, context, in_qso_data, disconnect_control);
+    };
+    station_fe.tx_active = [this] { return tx_in_progress_.load(std::memory_order_relaxed); };
+    station_fe.quiesce_input = [this](bool begin) {
+        if (begin) {
+            audio_.pauseInput();
+        } else {
+            audio_.drainInput();
+            audio_.resumeInput();
+        }
+    };
+    station_fe.log = [](const std::string& line) { guiLog("%s", line.c_str()); };
+    station_fe.on_drive_advisory = [this](uint8_t advisory, uint8_t group_seq) {
+        // Software-ALC sender side (BUG-QAM16-RIG-LEVEL-BUDGET); protocol mutex held:
+        // handleDriveAdvisory touches only the ALC atomics + logging, never protocol_.
+        handleDriveAdvisory(advisory, group_seq);
+    };
 
     // Set up status callback to show codeword progress in RX log
     modem_.setStatusCallback([this](const std::string& status) {
@@ -600,222 +602,8 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
         }
     }
 
-    // Set up protocol engine callbacks
-    protocol_.setTxDataCallback([this](const Bytes& data,
-                                       bool expect_full_ofdm_anchor_after_tx) {
-        const bool in_qso_data = isInQsoDataFrame(data);
-        const bool disconnect_control = isDisconnectTeardownControlFrame(data);
-        if (disconnect_teardown_active_.load(std::memory_order_acquire) &&
-            !disconnect_control) {
-            LOG_MODEM(WARN,
-                      "Teardown egress: dropped non-close protocol frame before encode");
-            return;
-        }
-        if (in_qso_data && shouldDeferInQsoDataForTx()) {
-            deferTxFrame(data, "TX audio", expect_full_ofdm_anchor_after_tx);
-            return;
-        }
-
-        // When protocol layer wants to transmit, convert to audio
-        auto samples = modem_.transmit(data);
-        if (!samples.empty()) {
-            queueRealTxSamples(samples, "TX audio", in_qso_data,
-                               disconnect_control);
-            if (expect_full_ofdm_anchor_after_tx) {
-                modem_.expectFullOFDMAnchorOnce();
-            }
-        }
-    });
-
-    // Burst TX callback - encode multiple frames as a single waveform burst
-    protocol_.setTransmitBurstCallback([this](const std::vector<Bytes>& frames,
-                                              uint16_t group_seq,
-                                              uint8_t anchor_reason) {
-        if (disconnect_teardown_active_.load(std::memory_order_acquire)) {
-            LOG_MODEM(WARN,
-                      "Teardown egress: dropped queued DATA burst before encode");
-            return;
-        }
-        // Bind the resend/mode-switch anchor to this exact physical request.
-        // A shared encoder latch cannot be armed before CCA deferral: an older
-        // queued burst could consume a newer repair's latch, or a purged request
-        // could leak it into an unrelated future burst.
-        const bool full_group_anchor =
-            anchor_reason == protocol::Connection::kAnchorReasonResend ||
-            anchor_reason == protocol::Connection::kAnchorReasonModeSwitch;
-        const BurstAnchorOptions anchor_options{
-            full_group_anchor,
-            anchor_reason == protocol::Connection::kAnchorReasonModeSwitch,
-            anchor_reason != protocol::Connection::kAnchorReasonNone};
-        const bool in_qso_data = std::any_of(
-            frames.begin(), frames.end(),
-            [](const Bytes& frame) { return isInQsoDataFrame(frame); });
-        if (in_qso_data && shouldDeferInQsoDataForTx()) {
-            deferTxBurst(frames, "TX burst audio", group_seq,
-                         anchor_options);
-            return;
-        }
-
-        auto samples = modem_.transmitBurst(frames, group_seq,
-                                            anchor_options);
-        if (!samples.empty()) {
-            queueRealTxSamples(samples, "TX burst audio", in_qso_data);
-        }
-    });
-
-    // §15 step 4d-iii: parallel tone-burst ACK emit. Fires from Connection's
-    // setSendGroupAck callback (alongside the existing OFDM GROUP_ACK
-    // transmitFrame). The OFDM ACK + tone-burst both go on the wire;
-    // receiver's tone-burst monitor wins on speed. After multi-seed GUI
-    // verification, a later commit drops the OFDM ACK emit to capture
-    // the actual goodput delta.
-    protocol_.setTransmitToneBurstAckCallback(
-        [this](const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& tba,
-               bool inbound_group_complete) {
-            if (disconnect_teardown_active_.load(std::memory_order_acquire)) {
-                return;
-            }
-            // §15.5 staircase (gui/modem/tone_ack_staircase.hpp, shared with the TNC): a
-            // shorter ACK at high SNR cuts the per-turnaround airtime, a longer one at low SNR
-            // adds matched-filter integration so it isn't missed (a missed ACK costs a full
-            // retransmit). Reads the LOCK-FREE readings the modem RX path wrote; NEVER call
-            // protocol_ here - this callback runs while protocol_ holds its mutex. The sender's
-            // monitor scans every staircase rung (kStaircaseSymbolMs), so any value is decodable.
-            const auto staircase = tone_ack_staircase_.choose();
-            // Capped so the ACK ends before the sender's resend (BUG-RTO-SHORTER-THAN-PEER-ACK);
-            // lock-free read, as this callback runs under the protocol mutex.
-            // The modeled cap, then the same deadline from the audio time measured since the group's
-            // anchor: a receiver decoding behind live audio keys later than the model budgets
-            // (BUG-ACK-OUTLIVES-RESEND).
-            const uint32_t symbol_ms = ultra::waveform::tone_burst_ack::capSymbolMsToRung(
-                staircase.symbol_ms,
-                std::min(protocol_.toneAckMaxSymbolMs(),
-                         protocol::connection_policy::toneAckSymbolMsCapSinceAnchor(
-                             modem_.msSinceLastGroupAnchor(), protocol_.toneAckPeerRtoMs(),
-                             ultra::waveform::tone_burst_ack::kTotalSymbols)));
-            // Staircase decision trace (BUG-ACK-STAIRCASE-FADE-BIN validation): the
-            // inputs behind every ACK duration — greppable on sim and rig.
-            LOG_MODEM(INFO,
-                      "ToneBurstAck staircase: symbol_ms=%u snr_used=%.1f "
-                      "snr_current=%.1f src=%s fading_index=%.2f "
-                      "fading_present=%d",
-                      symbol_ms, staircase.snr_used, staircase.snr_current,
-                      snrSourceToString(staircase.source), staircase.fading_index,
-                      staircase.fading_present ? 1 : 0);
-            auto samples = modem_.transmitToneBurstAck(tba, symbol_ms);
-            if (!samples.empty()) {
-                // LISTEN-BEFORE-ACK: keying over the sender's incoming audio blanks
-                // our own RX of the incoming group head and manufactures craters,
-                // so the primary ACK path senses the channel. If any independent inbound sensor says
-                // unsafe, DEFER to the GUI tick. Confirmed quiet sends; at the
-                // deadline, decoder/geometry evidence drops the stale ACK while
-                // energy-only busy sends (the adaptive CCA floor can false-alarm).
-                // GEOMETRIC ACK GATE: the decoder publishes the declared
-                // air-end of the group being received (descriptor geometry, on
-                // the sample clock). Never key an ack before the burst we are
-                // acking has finished ARRIVING — the energy CCA alone is
-                // fade-fragile (a mislearned floor can read a live burst tail
-                // as idle and key over it). The
-                // deadline covers the remaining airtime + margin, so the gate
-                // is bounded by the wire's own geometry, never open-ended.
-                const uint64_t air_rem = modem_.burstAirSamplesRemaining();
-                // The descriptor/header can be lost while a later classic DATA
-                // member still decodes and arms the delayed SACK timer.  In that
-                // state there is no declared air-end, and MPG@20 showed CCA reading
-                // the live faded burst as idle.  The decoder's recent sync/decode
-                // stamp is therefore an independent third listen-before-talk gate,
-                // but ONLY for asynchronous timer/standalone ACKs. A synchronous
-                // group-boundary ACK has equally fresh decoder evidence and is
-                // causally safe: the decoder just declared that physical turn done.
-                const bool rx_evidence = modem_.rxSignalActive(
-                    protocol::connection_policy::kDescriptorLostReverseTxHoldMs);
-                const bool channel_busy = modem_.channelBusyForTx();
-                if (protocol::connection_policy::shouldDeferToneBurstAck(
-                        channel_busy, air_rem, rx_evidence, inbound_group_complete)) {
-                    const uint32_t air_rem_ms =
-                        static_cast<uint32_t>(air_rem / 48);  // 48 kHz
-                    const uint32_t defer_ms =
-                        protocol::connection_policy::deferredToneAckBudgetMs(air_rem);
-                    LOG_MODEM(INFO,
-                              "ToneBurstAck: deferring up to %u ms (%s%s%u ms of "
-                              "burst still arriving)",
-                              defer_ms,
-                              channel_busy ? "channel busy; " :
-                              (rx_evidence ? "decoder RX evidence; " : ""),
-                              air_rem > 0 ? "" : "no ",
-                              air_rem_ms);
-                    std::lock_guard<std::mutex> lk(ack_repeat_mutex_);
-                    ack_defer_samples_ = std::move(samples);
-                    ack_defer_deadline_ =
-                        std::chrono::steady_clock::now() +
-                        std::chrono::milliseconds(defer_ms);
-                    // A newer cumulative ACK replaces the pending one.  Its
-                    // quiet-confirmation window must start over as well: carrying
-                    // two quiet ticks from the superseded ACK could transmit the
-                    // replacement after a single tick, inside the same peer burst
-                    // whose later frame generated it.
-                    ack_defer_quiet_ticks_ = 0;
-                    ack_defer_inbound_group_complete_ = inbound_group_complete;
-                    // The decode that produced this ACK: only substantive evidence
-                    // NEWER than it says the peer is still transmitting — unless the
-                    // ACK is the backstop TIMER's re-confirm, which keeps the age rule
-                    // (INV-TONE-ACK-005, BUG-BACKSTOP-RACES-RTO).
-                    ack_defer_armed_substantive_ms_ = modem_.lastRxSubstantiveMs();
-                    {
-                        const int64_t now_ms =
-                            std::chrono::duration_cast<std::chrono::milliseconds>(
-                                std::chrono::steady_clock::now().time_since_epoch())
-                                .count();
-                        ack_defer_timer_reconfirm_ =
-                            protocol::connection_policy::toneAckIsTimerReconfirm(
-                                now_ms, modem_.lastAnchoredBackstopMs());
-                    }
-                    ack_defer_pending_ = true;
-                } else {
-                    // A newer, causally-safe group-boundary ACK supersedes any
-                    // older deferred timer ACK. Leaving the old copy pending would
-                    // key stale cumulative state after this immediate transmission.
-                    {
-                        std::lock_guard<std::mutex> lk(ack_repeat_mutex_);
-                        ack_defer_pending_ = false;
-                        ack_defer_samples_.clear();
-                        ack_defer_quiet_ticks_ = 0;
-                        ack_defer_inbound_group_complete_ = false;
-                    }
-                    submitToneAckSamples(samples);
-                }
-            }
-        });
-
-    // §15 step 4d-late: when Connection just queued a data burst, arm
-    // the receiver's tone-burst monitor for the ACK window. The monitor
-    // runs detection at a tight cadence during the armed window and is
-    // idle otherwise — no audio-thread CPU outside the window, no
-    // waterfall jitter.
-    protocol_.setArmToneBurstAckMonitorCallback(
-        [this](uint32_t window_ms) {
-            // A Connection callback represents a newly committed stop-and-wait DATA
-            // round, so replace (rather than only extend) the prior round's deadline.
-            modem_.rearmToneBurstAckMonitor(window_ms);
-        });
-
-    // Software-ALC sender side (BUG-QAM16-RIG-LEVEL-BUDGET): the peer's per-burst
-    // RX level verdict rides back on the tone-burst ACK (drive_advisory bits).
-    // Runs under the ProtocolEngine mutex — handleDriveAdvisory touches only the
-    // ALC atomics + logging, NEVER protocol_ (same discipline as the tone-burst
-    // ACK TX callback above).
-    protocol_.setDriveAdvisoryCallback(
-        [this](uint8_t advisory, uint8_t group_seq) {
-            handleDriveAdvisory(advisory, group_seq);
-        });
-
-    // Message turn reversals use these anchor callbacks even when the stronger
-    // half-duplex-interactive burst gate is not requested. The first frame after
-    // acquiring the DATA turn must carry a full chirp+LTS anchor, and the yielding
-    // peer must cold-acquire it. Keep setHalfDuplexInteractive opt-in because it also
-    // changes file/B2F burst scheduling semantics.
-    protocol_.setDataTurnAcquiredCallback([this]() { modem_.forceNextFrameFullPreamble(); });
-    protocol_.setFullOFDMAnchorExpectedCallback([this]() { modem_.expectFullOFDMAnchorOnce(); });
+    // Half-duplex interactive is opt-in on the GUI (it changes file/B2F burst scheduling); the
+    // turn-reversal anchors themselves are always on (StationCore).
     if (options_.half_duplex_interactive) {
         protocol_.setHalfDuplexInteractive(true);
         guiLog("[scenario] half-duplex interactive enabled (bidirectional role-swap)");
@@ -832,20 +620,11 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
         enqueueMessageTxStatus(event);
     });
 
-    protocol_.setDisconnectTeardownCallback(
-        [this](bool active) { setDisconnectTeardownActive(active); });
-
-    protocol_.setConnectionChangedCallback([this](protocol::ConnectionState state, const std::string& info) {
-        // Cache for the carrier-sense gate (read on the TX-callback path where
-        // calling protocol_.getState() would re-enter the engine mutex).
-        conn_state_cached_.store(state, std::memory_order_relaxed);
-        // #70 STAGE2: any real transition out of DISCONNECTED (e.g. the initiator's CONNECT
-        // landed -> CONNECTED) resolves the responder's expects-CONNECT window, so clear the
-        // re-arm deadline; bare_chirp_expected_ is then set correctly by the state->flag
-        // mapping below (CONNECTED/CONNECTING -> false).
-        if (state != protocol::ConnectionState::DISCONNECTED) {
-            responder_connect_expected_until_ms_.store(0, std::memory_order_relaxed);
-        }
+    // The modem's side of every connection change (connected state, control-only receive,
+    // bare-chirp PING reception, the session-end reset with the capture path quiesced, the idle
+    // waveforms, the diagnostics session) is StationCore's; this is what the operator sees.
+    station_fe.on_connection_changed = [this](protocol::ConnectionState state,
+                                              const std::string& info, bool ended_session) {
         // Software-ALC is per-connection: latch the configured baseline at CONNECT
         // and drop back to it at DISCONNECT (the walked drive must never leak into
         // the next session's handshake or a different peer's link budget).
@@ -856,79 +635,21 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
         }
         guiLog("Connection state changed: %d (%s)", static_cast<int>(state), info.c_str());
 
-        // Update modem engine connection state (affects waveform selection)
-        // Stay "connected" during DISCONNECTING so we can receive the ACK via OFDM
-        bool modem_connected = (state == protocol::ConnectionState::CONNECTED ||
-                                state == protocol::ConnectionState::DISCONNECTING);
-
-        // DISCONNECTING still needs the negotiated coherent OFDM receiver for the
-        // peer's hardened QPSK R1/4 ACK, but it must no longer speculate that a
-        // failed control candidate is a multi-codeword DATA frame.  A false lock
-        // on the final ACK tail previously escalated to the connected data geometry
-        // and occupied the decoder across the real disconnect ACK.  Publish the
-        // teardown phase separately from the coarse connected bit.
-        modem_.setControlOnlyReceive(
-            state == protocol::ConnectionState::DISCONNECTING ||
-            disconnect_teardown_active_.load(std::memory_order_acquire));
-
-        // BUG-TNC-SESSION-001 fix (port from tools/ultra_tnc.cpp): on
-        // transition to DISCONNECTED, quiesce the audio input producer
-        // before the modem performs its decoder/encoder reset, then drain
-        // any kernel-queued capture samples and resume. Without this, a
-        // multi-megasample capture backlog can dump into the freshly
-        // reset decoder and bury the next session's CONNECT_ACK window.
-        const bool wrap_audio_quiesce =
-            (state == protocol::ConnectionState::DISCONNECTED) && was_modem_connected_;
-        if (wrap_audio_quiesce) {
-            audio_.pauseInput();
-        }
-        modem_.setConnected(modem_connected);
-        // #70 stage 2: the robust idle PING is eligible only
-        // when this station next expects a BARE-CHIRP control frame — idle (incoming
-        // PING) or PROBING (the PONG). While CONNECTING it expects a CONNECT_ACK
-        // (data frame); a badly-faded CONNECT_ACK must be retried-as-data, NOT mis-
-        // PONGed (the IONOS #27 regression).
-        modem_.setBareChirpExpected(
-            state == protocol::ConnectionState::PROBING ||
-            state == protocol::ConnectionState::DISCONNECTED);
-        if (wrap_audio_quiesce) {
-            audio_.drainInput();
-            audio_.resumeInput();
-        }
-        was_modem_connected_ = modem_connected;
-
         std::string msg;
         switch (state) {
             case protocol::ConnectionState::PROBING:
                 connected_peer_snr_valid_ = false;
                 msg = "[SYS] Probing " + info + "...";
-                {
-                    auto& diagnostics = ultra::diagnostics::DiagnosticsRecorder::instance();
-                    diagnostics.ensureSessionActive();
-                    diagnostics.emitText("session", "session.state", "{\"state\":\"probing\"}");
-                }
                 break;
             case protocol::ConnectionState::CONNECTING:
                 connected_peer_snr_valid_ = false;
                 msg = "[SYS] Connecting to " + info + "...";
-                {
-                    auto& diagnostics = ultra::diagnostics::DiagnosticsRecorder::instance();
-                    diagnostics.ensureSessionActive();
-                    diagnostics.emitText("session", "session.state", "{\"state\":\"connecting\"}");
-                }
                 break;
             case protocol::ConnectionState::CONNECTED:
                 msg = "[SYS] Connected to " + info;  // info contains remote callsign
-                {
-                    auto& diagnostics = ultra::diagnostics::DiagnosticsRecorder::instance();
-                    diagnostics.ensureSessionActive();
-                    diagnostics.emitText("session", "session.state", "{\"state\":\"connected\"}");
-                }
                 break;
             case protocol::ConnectionState::DISCONNECTING:
                 msg = "[SYS] Disconnecting...";
-                ultra::diagnostics::DiagnosticsRecorder::instance().emitText(
-                    "session", "session.state", "{\"state\":\"disconnecting\"}");
                 break;
             case protocol::ConnectionState::DISCONNECTED:
                 connected_peer_snr_valid_ = false;
@@ -938,9 +659,9 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
                 // acquisition plus the full control waveform can consume that entire
                 // delay before the peer's ACK even starts.  The callback may run on the
                 // RX thread, so publish a one-bit request for tickScenario() to consume.
-                // wrap_audio_quiesce proves this was a real connected session, not a
+                // ended_session proves this was a real connected session, not a
                 // failed connection attempt that never reached CONNECTED.
-                if (scenario_active_ && wrap_audio_quiesce) {
+                if (scenario_active_ && ended_session) {
                     scenario_disconnect_complete_pending_.store(
                         true, std::memory_order_relaxed);
                 }
@@ -972,34 +693,24 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
                            deferred_tx_.size());
                     deferred_tx_.clear();
                 }
-                // Reset waveform mode to OFDM when disconnected
-                modem_.setWaveformMode(protocol::WaveformMode::OFDM_CHIRP);
-                // Reset connect waveform to DPSK for next connection attempt
-                modem_.setConnectWaveform(protocol::WaveformMode::MC_DPSK);
-                {
-                    auto& diagnostics = ultra::diagnostics::DiagnosticsRecorder::instance();
-                    const std::string fields =
-                        std::string("{\"state\":\"disconnected\",\"reason\":\"") +
-                        ultra::diagnostics::jsonEscape(info) + "\"}";
-                    diagnostics.emitText("session", "session.state", fields.c_str());
-                    auto summary = diagnostics.finishSession(info);
-                    if (summary.ok) {
-                        diagnostics_last_summary_ = summary.text;
-                        diagnostics_last_summary_path_ = summary.path.string();
-                        std::snprintf(diagnostics_debrief_save_path_,
-                                      sizeof(diagnostics_debrief_save_path_),
-                                      "%s", diagnostics_last_summary_path_.c_str());
-                        diagnostics_debrief_status_.clear();
-                        diagnostics_debrief_popup_open_ = true;
-                        appendRxLogLine("[DIAG] Debrief saved: " + diagnostics_last_summary_path_);
-                    } else {
-                        appendRxLogLine("[DIAG] Debrief failed: " + summary.error);
-                    }
-                }
                 break;
         }
         appendRxLogLine(msg);
-    });
+    };
+    station_fe.on_session_debrief = [this](const ultra::diagnostics::SessionSummaryPath& summary) {
+        if (summary.ok) {
+            diagnostics_last_summary_ = summary.text;
+            diagnostics_last_summary_path_ = summary.path.string();
+            std::snprintf(diagnostics_debrief_save_path_,
+                          sizeof(diagnostics_debrief_save_path_),
+                          "%s", diagnostics_last_summary_path_.c_str());
+            diagnostics_debrief_status_.clear();
+            diagnostics_debrief_popup_open_ = true;
+            appendRxLogLine("[DIAG] Debrief saved: " + diagnostics_last_summary_path_);
+        } else {
+            appendRxLogLine("[DIAG] Debrief failed: " + summary.error);
+        }
+    };
 
     protocol_.setIncomingCallCallback([this](const std::string& from) {
         {
@@ -1010,45 +721,9 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
         appendRxLogLine(msg);
     });
 
-    // PING TX callback - protocol wants to send a fast presence probe
-    protocol_.setPingTxCallback([this]() {
-        guiLog("TX PING: Probing for remote station...");
-        ultra::diagnostics::DiagnosticsRecorder::instance().emitText(
-            "protocol", "ping.tx", "{\"kind\":\"ping\"}");
-        auto samples = modem_.transmitPing();
-        if (!samples.empty()) {
-            queueRealTxSamples(samples, "PING audio");
-        }
-    });
-
-    // PING received callback - someone is probing us
-    protocol_.setPingReceivedCallback([this]() {
-        guiLog("RX PING: Incoming probe, sending PONG...");
-        ultra::diagnostics::DiagnosticsRecorder::instance().emitText(
-            "protocol", "ping.tx", "{\"kind\":\"pong\"}");
-        auto samples = modem_.transmitPong();
-        if (!samples.empty()) {
-            queueRealTxSamples(samples, "PONG audio");
-        }
-        // #70 STAGE2: we just PONGed, so we are the RESPONDER and the initiator's CONNECT (a
-        // DATA frame) is now expected — disarm the robust bare-chirp PING emit exactly as the
-        // initiator does on PROBING->CONNECTING, so a badly-faded CONNECT is retried-as-data,
-        // not re-PONGed (the responder-side analogue of #27). Window covers one CONNECT
-        // reception + margin (the initiator sends CONNECT immediately on PONG; a 4-CW MC-DPSK
-        // frame + turnaround is ~10-15 s). SOUND FOR ANY WINDOW: if it re-arms mid-attempt and
-        // re-PONGs a still-faded CONNECT, the initiator is CONNECTING and half-duplex-TXing, so
-        // that PONG is a verified no-op (connection_handlers.cpp:39-48) and this same callback
-        // just re-armed the FALSE window — permanent starvation becomes occasional harmless
-        // waste. Shorter is chosen to bound the rare lost-PONG deafness (initiator re-PINGs from
-        // PROBING); the tick re-arms after the window. Rig-tunable. No-op unless the knob is on.
-        constexpr uint32_t kResponderConnectExpectedMs = 20000;  // ~1 CONNECT reception + margin
-        modem_.setBareChirpExpected(false);
-        responder_connect_expected_until_ms_.store(
-            SDL_GetTicks() + kResponderConnectExpectedMs, std::memory_order_relaxed);
-    });
-
-    // Wire up modem ping detection to protocol
-    modem_.setPingReceivedCallback([this](float snr) {
+    // The modem heard a PING / PONG chirp (StationCore then sets the narrowband override and
+    // tells the protocol); this is the operator's view of it. Not under the protocol mutex.
+    station_fe.on_ping_heard = [this](float snr) {
         // The PONG-detection `snr` is the chirp-correlation CONFIDENCE (SYNC_QUALITY) — it
         // over-reads and is NOT the link SNR (CLAUDE.md: operator-facing SNR = receiver in-band
         // SNR; only IDLE_IN_BAND/OFDM_BROADBAND are physical). Show the physical in-band SNR when
@@ -1078,25 +753,16 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
                       snr, phys.valid ? phys.snr_db : -1.0f, phys.valid ? "true" : "false");
         ultra::diagnostics::DiagnosticsRecorder::instance().emitText(
             "protocol", "ping.rx", diag_fields);
-        // If narrowband chirp detected, set session-scoped override so negotiateMode() picks OFDM_NARROW
-        if (modem_.isNarrowbandDetected()) {
-            protocol_.setNarrowbandOverride(protocol::WaveformMode::OFDM_NARROW);
-        }
-        protocol_.onPingReceived();
-    });
+    };
 
-    protocol_.setDataModeChangedCallback([this](Modulation mod, CodeRate rate,
-                                                 int cw_count,
-                                                 float snr_db, float peer_fading,
-                                                 int mc_dpsk_num_carriers,
-                                                 int mc_dpsk_samples_per_symbol,
-                                                 bool snr_is_wire) {
-        if (mc_dpsk_num_carriers > 0 && mc_dpsk_samples_per_symbol > 0) {
-            modem_.setMCDPSKProfile(mc_dpsk_num_carriers,
-                                    mc_dpsk_samples_per_symbol,
-                                    (mod == Modulation::DBPSK || isMfskModulation(mod)) ? 1 :
-                                    mod == Modulation::D8PSK ? 3 : 2);
-        }
+    // A committed data mode: StationCore has applied it to the modem (MC-DPSK profile, data mode,
+    // codeword count); this keeps the GUI's carrier-sense generation, stats and mode line.
+    station_fe.on_data_mode_changed = [this](Modulation mod, CodeRate rate,
+                                             int cw_count,
+                                             float snr_db, float peer_fading,
+                                             int /*mc_dpsk_num_carriers*/,
+                                             int /*mc_dpsk_samples_per_symbol*/,
+                                             bool snr_is_wire) {
         // BUG-MC-RETRY-SPURIOUS fix 4: the protocol layer just COMMITTED a data
         // mode. If the (mod, rate, cw) tuple actually changed, bump the data-mode
         // generation — any CCA/serialize-deferred DATA-class audio rendered under
@@ -1117,8 +783,6 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
             data_mode_gen_seen_cw_ = cw_count;
             data_mode_generation_.fetch_add(1, std::memory_order_release);
         }
-        // Update modem engine with new data mode
-        modem_.setDataMode(mod, rate);
         connected_peer_snr_valid_ = std::isfinite(snr_db) && snr_db >= 0.0f;
         if (connected_peer_snr_valid_) {
             connected_peer_snr_db_ = snr_db;
@@ -1126,12 +790,6 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
         }
         stats_.current_modulation = mod;
         stats_.current_code_rate = rate;
-        // Sync ModemEngine encoder/decoder to negotiated CW count from the
-        // wire. DO NOT call protocol_.setForcedFrameCodewords here — the
-        // engine mutex is held while this callback runs and re-entry will
-        // deadlock.
-        modem_.setFixedFrameCodewords(cw_count);
-
         // Local estimate for operator visibility/debugging.
         auto waveform = modem_.getWaveformMode();
         float local_fading = modem_.getFadingIndex();
@@ -1223,13 +881,12 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
                      local_fading, local_quality);
         }
         appendRxLogLine(buf);
-
-    });
+    };
     // PHY_MASK_V1 -> carrier-LDPC interleaver: wired in the shared wireModemToProtocol() (GUI and
     // ultra_tnc alike, BUG-TNC-PHY-MASK-NOT-WIRED).
 
     // Waveform mode negotiation callback.
-    protocol_.setModeNegotiatedCallback([this](protocol::WaveformMode mode) {
+    station_fe.on_mode_negotiated = [this](protocol::WaveformMode mode) {
         std::string mode_name;
         switch (mode) {
             case protocol::WaveformMode::MC_DPSK: mode_name = "MC-DPSK 8 carriers"; break;
@@ -1247,25 +904,11 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
         ultra::diagnostics::DiagnosticsRecorder::instance().emitText(
             "protocol", "waveform.negotiated", diag_fields);
 
-        // Update modem engine with new waveform mode
-        modem_.setWaveformMode(mode);
-
         std::string msg = "[WAVEFORM] " + mode_name;
         appendRxLogLine(msg);
-    });
+    };
 
-    // Connect waveform callback.
-    protocol_.setConnectWaveformChangedCallback([this](protocol::WaveformMode mode) {
-        const char* mode_name = (mode == protocol::WaveformMode::MFSK) ? "MFSK" : "DPSK";
-        guiLog("CONNECT_WAVEFORM: Switching to %s for connection attempts", mode_name);
-        modem_.setConnectWaveform(mode);
-    });
-
-    // Handshake confirmed callback - now safe to use negotiated waveform
-    protocol_.setHandshakeConfirmedCallback([this]() {
-        guiLog("HANDSHAKE: Confirmed, switching to negotiated waveform");
-        modem_.setHandshakeComplete(true);
-    });
+    station_.install(std::move(station_fe), std::move(modem_hooks));
 
     // File transfer callbacks
     protocol_.setFileProgressCallback([this](const protocol::FileTransferProgress& p) {
@@ -2486,26 +2129,11 @@ void App::render() {
         protocol_.tick(elapsed);
     }
 
-    // #70 STAGE2 re-arm: if we PONGed but the initiator's connect attempt elapsed with no
-    // CONNECT (still DISCONNECTED), go back to expecting a bare-chirp PING so future PINGs are
-    // still answered (a spurious PONG must not leave us permanently deaf). A successful
-    // CONNECT clears the deadline via the state callback (CONNECTED != DISCONNECTED).
-    {
-        const uint32_t deadline =
-            responder_connect_expected_until_ms_.load(std::memory_order_relaxed);
-        if (deadline != 0 && static_cast<int32_t>(now - deadline) >= 0) {
-            responder_connect_expected_until_ms_.store(0, std::memory_order_relaxed);
-            if (conn_state_cached_.load(std::memory_order_relaxed) ==
-                protocol::ConnectionState::DISCONNECTED) {
-                modem_.setBareChirpExpected(true);
-            }
-        }
-    }
-
     // Scenario scripting: drive the real connect/accept/send actions.
     tickScenario();
 
-    maybeFireDeferredAck();
+    // StationCore: listen-before-ACK for a deferred tone ACK, the responder's PING re-arm.
+    station_.tick();
 
     // Drain bounded modem/protocol UI events on the GUI thread after protocol
     // work for this frame. Formatting and log-file flushes happen here, never
@@ -2943,149 +2571,6 @@ std::string App::testCat(AppSettings settings) {
     return {};
 }
 
-// LISTEN-BEFORE-ACK submission tail: queue the audio. Factored so the immediate
-// path and the CCA-deferred path share it exactly.
-void App::submitToneAckSamples(const std::vector<float>& samples) {
-    if (disconnect_teardown_active_.load(std::memory_order_acquire)) {
-        clearPendingAckAudioForTeardown();
-        return;
-    }
-    if (queueRealTxSamples(samples, "TX tone-burst ACK audio",
-                           /*in_qso_data=*/false)) {
-        // transmitToneBurstAck() logs when audio is rendered.  This marker is
-        // later and authoritative: listen-before-ACK may defer, supersede, or
-        // drop a rendered candidate before it reaches the physical TX queue.
-        LOG_MODEM(INFO, "TX-AUDIO-COMMIT: tone-ack source=primary samples=%zu",
-                  samples.size());
-    }
-}
-
-// LISTEN-BEFORE-ACK tick poll: a deferred ACK sends after confirmed quiet.
-// At the deadline, energy-only busy is allowed through (protecting against a
-// mislearned CCA floor), but decoder/geometry evidence drops the stale ACK rather
-// than violating half duplex.  An asynchronous ACK (no completed-turn provenance)
-// counts only decoder evidence newer than its own decode; physically-complete
-// group ACKs ignore decoder evidence altogether.
-void App::maybeFireDeferredAck() {
-    if (disconnect_teardown_active_.load(std::memory_order_acquire)) {
-        clearPendingAckAudioForTeardown();
-        return;
-    }
-    {
-        std::lock_guard<std::mutex> lk(ack_repeat_mutex_);
-        if (!ack_defer_pending_) return;
-    }
-    // The resend deadline's inputs, read with no App lock held (the engine takes its own mutex; the
-    // ACK callback takes ack_repeat_mutex_ under it, so never the other way round).
-    const uint32_t peer_resend_ms = protocol_.expectedPeerResendMs();
-    const int64_t since_anchor_ms = modem_.msSinceLastGroupAnchor();
-    std::vector<float> copy;
-    std::vector<float> deadline_send;
-    {
-        std::lock_guard<std::mutex> lk(ack_repeat_mutex_);
-        if (!ack_defer_pending_) return;
-        if (conn_state_cached_.load(std::memory_order_relaxed) !=
-            protocol::ConnectionState::CONNECTED) {
-            ack_defer_pending_ = false;  // session ended — moot
-            ack_defer_samples_.clear();
-            ack_defer_inbound_group_complete_ = false;
-            return;
-        }
-        // BUG-DEFERRED-ACK-INTO-RESEND: keyed now, would this ACK still be on the air when the
-        // sender resends the group? Nobody would hear it, and keying it blanks our receive over
-        // the resend's head. A physically-complete group ACK keeps its own timing.
-        if (!ack_defer_inbound_group_complete_ &&
-            protocol::connection_policy::deferredToneAckCannotEndBeforeResend(
-                since_anchor_ms, static_cast<uint32_t>(ack_defer_samples_.size() / 48),
-                peer_resend_ms)) {
-            ack_defer_pending_ = false;
-            ack_defer_samples_.clear();
-            ack_defer_quiet_ticks_ = 0;
-            guiLog("LISTEN-BEFORE-ACK: the ACK could no longer end before the sender's resend "
-                   "(%lld ms after the group's anchor, resend %u ms after key-up) — DROPPED",
-                   static_cast<long long>(since_anchor_ms), peer_resend_ms);
-            return;
-        }
-        // Shared listen-before-ACK decision (connection_policy::decideDeferredToneAck):
-        // quiet on every sensor for 3 consecutive ticks sends (one quiet sample
-        // races a fade null); at the deadline, decoder/geometry evidence DROPS
-        // ('send regardless' keys over the sender's resend and blanks the frames that
-        // would end the exchange — WE DO NOT TRANSMIT WHILE SIGNAL IS ARRIVING),
-        // energy-only busy SENDS (a mislearned CCA floor can read ambient noise as busy;
-        // dropping would cost two full RTO cycles). Decoder evidence means substantive
-        // evidence NEWER than the decode that produced this ACK
-        // (BUG-ASYNC-ACK-ALWAYS-DROPPED: the age of ANY evidence held every async ACK
-        // through its deadline).
-        const bool new_inbound =
-            protocol::connection_policy::deferredToneAckSeesNewInbound(
-                ack_defer_inbound_group_complete_, ack_defer_timer_reconfirm_,
-                modem_.lastRxSubstantiveMs(), ack_defer_armed_substantive_ms_,
-                modem_.rxSignalActive(
-                    protocol::connection_policy::kDescriptorLostReverseTxHoldMs));
-        const bool air_arriving = modem_.burstAirSamplesRemaining() > 0;  // geometric gate
-        const bool channel_busy = modem_.channelBusyForTx();
-        if (channel_busy || new_inbound || air_arriving) {
-            ack_defer_quiet_ticks_ = 0;
-        } else {
-            ++ack_defer_quiet_ticks_;
-        }
-        const auto action = protocol::connection_policy::decideDeferredToneAck(
-            air_arriving, channel_busy, new_inbound, ack_defer_quiet_ticks_,
-            std::chrono::steady_clock::now() >= ack_defer_deadline_);
-        if (action == protocol::connection_policy::DeferredAckAction::HOLD) return;
-        ack_defer_pending_ = false;
-        ack_defer_quiet_ticks_ = 0;
-        ack_defer_inbound_group_complete_ = false;
-        if (action == protocol::connection_policy::DeferredAckAction::DROP) {
-            ack_defer_samples_.clear();
-            guiLog("LISTEN-BEFORE-ACK: inbound signal (new decoder evidence/"
-                   "declared airtime) through the defer window — ACK "
-                   "DROPPED (RTO covers)");
-            return;
-        }
-        if (channel_busy) {
-            deadline_send.swap(ack_defer_samples_);  // sent after unlock
-            goto after_lock;
-        }
-        copy.swap(ack_defer_samples_);
-    }
-    guiLog("LISTEN-BEFORE-ACK: channel clear (confirmed) — sending deferred ACK");
-    submitToneAckSamples(copy);
-    return;
-after_lock:
-    if (!deadline_send.empty()) {
-        guiLog("LISTEN-BEFORE-ACK: deadline with energy-only busy "
-               "(no decoder evidence = ambient noise) — sending ACK");
-        submitToneAckSamples(deadline_send);
-    }
-}
-
-void App::clearPendingAckAudioForTeardown() {
-    std::lock_guard<std::mutex> lk(ack_repeat_mutex_);
-    ack_defer_pending_ = false;
-    ack_defer_samples_.clear();
-    ack_defer_deadline_ = {};
-    ack_defer_quiet_ticks_ = 0;
-    ack_defer_inbound_group_complete_ = false;
-}
-
-void App::setDisconnectTeardownActive(bool active) {
-    const bool previous = disconnect_teardown_active_.exchange(
-        active, std::memory_order_acq_rel);
-    modem_.setControlOnlyReceive(active);
-    if (active) {
-        // These are App-owned secondary ACK paths, outside Connection's central
-        // egress gate. They must not leak into the responder grace or collide
-        // with the peer's close retry.
-        clearPendingAckAudioForTeardown();
-    }
-    if (previous != active) {
-        guiLog("Disconnect teardown phase: %s (control-only RX%s)",
-               active ? "entered" : "left",
-               active ? ", non-close App TX suppressed" : " disabled");
-    }
-}
-
 void App::tickScenario() {
     if (!scenario_active_) {
         return;
@@ -3459,7 +2944,7 @@ float App::effectiveTxDriveForContext(const char* context) const {
     if (!context || std::strcmp(context, "TX burst audio") != 0) {
         return settings_.tx_drive;
     }
-    if (conn_state_cached_.load(std::memory_order_relaxed) !=
+    if (station_.state() !=
         protocol::ConnectionState::CONNECTED) {
         return settings_.tx_drive;
     }
@@ -3474,7 +2959,7 @@ bool App::queueRealTxSamples(const std::vector<float>& samples, const char* cont
     if (samples.empty()) {
         return false;
     }
-    if (disconnect_teardown_active_.load(std::memory_order_acquire) &&
+    if (station_.teardownActive() &&
         !disconnect_control) {
         LOG_MODEM(WARN, "Teardown egress: dropped App TX audio (%s)",
                   context ? context : "unknown");
@@ -3483,7 +2968,7 @@ bool App::queueRealTxSamples(const std::vector<float>& samples, const char* cont
 
     // Carrier-sense gate is listen-before-call only. Once connected, DATA
     // access is owned by the protocol ISS/IRS turn state, not randomized CSMA.
-    const auto cca_state = conn_state_cached_.load(std::memory_order_relaxed);
+    const auto cca_state = station_.state();
     const bool pre_connection =
         (cca_state == protocol::ConnectionState::DISCONNECTED ||
          cca_state == protocol::ConnectionState::PROBING);
@@ -3497,10 +2982,6 @@ bool App::queueRealTxSamples(const std::vector<float>& samples, const char* cont
     }
 
     return doQueueRealTxSamples(samples, context, disconnect_control);
-}
-
-bool App::shouldDeferInQsoDataForTx() const {
-    return false;
 }
 
 uint32_t App::nextInQsoDataBackoffMs() {
@@ -3527,13 +3008,9 @@ void App::deferTxSamples(const std::vector<float>& samples, const char* context,
         deferred_tx_.pop_front();  // bounded memory: drop oldest
     }
     deferred_tx_.push_back(
-        DeferredTx{DeferredTxKind::Samples,
-                   std::vector<float>(samples.begin(), samples.end()),
-                   {},
-                   {},
+        DeferredTx{std::vector<float>(samples.begin(), samples.end()),
                    context ? std::string(context) : std::string("TX audio"),
                    in_qso_data,
-                   false,
                    earliest_flush});
     // Fix 4: this audio was rendered under the CURRENT data mode — stamp it so a
     // later mode commit invalidates it (purgeStaleDeferredDataTx).
@@ -3548,67 +3025,6 @@ void App::deferTxSamples(const std::vector<float>& samples, const char* context,
            modem_.channelRms(), modem_.channelQuietThreshold(),
            deferred_tx_.size(), static_cast<long long>(wait_ms),
            local_tx_serialized ? " local-tx-serialize" : "");
-}
-
-void App::deferTxFrame(const Bytes& frame, const char* context,
-                       bool expect_full_ofdm_anchor_after_tx) {
-    const auto now = std::chrono::steady_clock::now();
-    const uint32_t backoff_ms = nextInQsoDataBackoffMs();
-    if (deferred_tx_.empty()) {
-        deferred_tx_deadline_ = now + std::chrono::milliseconds(kMaxTxDeferMs);
-    }
-    if (deferred_tx_.size() >= kMaxDeferredTx) {
-        deferred_tx_.pop_front();
-    }
-    deferred_tx_.push_back(
-        DeferredTx{DeferredTxKind::Frame,
-                   {},
-                   Bytes(frame.begin(), frame.end()),
-                   {},
-                   context ? std::string(context) : std::string("TX audio"),
-                   true,
-                   expect_full_ofdm_anchor_after_tx,
-                   now + std::chrono::milliseconds(backoff_ms)});
-    // Fix 4: pre-encode defer — the frame BYTES were chunked under the current
-    // ARQ grid; a mode commit re-chunks them, so stamp the generation here too.
-    deferred_tx_.back().data_mode_gen =
-        data_mode_generation_.load(std::memory_order_acquire);
-    guiLog("CCA: deferred %s in-QSO DATA pre-encode (rms=%.4f thresh=%.4f depth=%zu backoff=%ums)",
-           context ? context : "TX audio",
-           modem_.channelRms(), modem_.channelQuietThreshold(),
-           deferred_tx_.size(), backoff_ms);
-}
-
-void App::deferTxBurst(const std::vector<Bytes>& frames, const char* context,
-                       uint16_t group_seq,
-                       BurstAnchorOptions anchor_options) {
-    const auto now = std::chrono::steady_clock::now();
-    const uint32_t backoff_ms = nextInQsoDataBackoffMs();
-    if (deferred_tx_.empty()) {
-        deferred_tx_deadline_ = now + std::chrono::milliseconds(kMaxTxDeferMs);
-    }
-    if (deferred_tx_.size() >= kMaxDeferredTx) {
-        deferred_tx_.pop_front();
-    }
-    deferred_tx_.push_back(
-        DeferredTx{DeferredTxKind::Burst,
-                   {},
-                   {},
-                   std::vector<Bytes>(frames.begin(), frames.end()),
-                   context ? std::string(context) : std::string("TX burst audio"),
-                   true,
-                   false,
-                   now + std::chrono::milliseconds(backoff_ms),
-                   group_seq,
-                   0,
-                   anchor_options});
-    // Fix 4: pre-encode burst defer — same staleness contract as deferTxFrame.
-    deferred_tx_.back().data_mode_gen =
-        data_mode_generation_.load(std::memory_order_acquire);
-    guiLog("CCA: deferred %s in-QSO DATA pre-encode (frames=%zu rms=%.4f thresh=%.4f depth=%zu backoff=%ums)",
-           context ? context : "TX burst audio",
-           frames.size(), modem_.channelRms(), modem_.channelQuietThreshold(),
-           deferred_tx_.size(), backoff_ms);
 }
 
 void App::purgeStaleDeferredDataTx() {
@@ -3627,22 +3043,11 @@ void App::purgeStaleDeferredDataTx() {
         return;
     }
     const uint32_t gen = data_mode_generation_.load(std::memory_order_acquire);
-    double dropped_audio_sec = 0.0;   // rendered (Samples) entries
-    size_t dropped_frames = 0;        // pre-encode (Frame/Burst) entries
+    double dropped_audio_sec = 0.0;
     size_t dropped_entries = 0;
     for (auto it = deferred_tx_.begin(); it != deferred_tx_.end();) {
         if (it->in_qso_data && it->data_mode_gen != gen) {
-            switch (it->kind) {
-                case DeferredTxKind::Samples:
-                    dropped_audio_sec += it->samples.size() / 48000.0;
-                    break;
-                case DeferredTxKind::Frame:
-                    dropped_frames += 1;
-                    break;
-                case DeferredTxKind::Burst:
-                    dropped_frames += it->frames.size();
-                    break;
-            }
+            dropped_audio_sec += it->samples.size() / 48000.0;
             ++dropped_entries;
             it = deferred_tx_.erase(it);
         } else {
@@ -3651,10 +3056,9 @@ void App::purgeStaleDeferredDataTx() {
     }
     if (dropped_entries > 0) {
         guiLog("CCA WARN: data-mode commit invalidated %zu deferred DATA TX entr%s "
-               "(%.1f s rendered audio, %zu pre-encode frame(s)) — dropped, ARQ "
-               "re-renders at the committed mode",
+               "(%.1f s rendered audio) — dropped, ARQ re-renders at the committed mode",
                dropped_entries, dropped_entries == 1 ? "y" : "ies",
-               dropped_audio_sec, dropped_frames);
+               dropped_audio_sec);
         if (deferred_tx_.empty()) {
             // Nothing left to guard; the deadline re-arms on the next deferral.
             deferred_tx_deadline_ = {};
@@ -3663,7 +3067,7 @@ void App::purgeStaleDeferredDataTx() {
 }
 
 void App::flushDeferredTxIfReady() {
-    if (disconnect_teardown_active_.load(std::memory_order_acquire)) {
+    if (station_.teardownActive()) {
         if (!deferred_tx_.empty()) {
             guiLog("Teardown egress: purging %zu deferred non-close TX entr%s",
                    deferred_tx_.size(), deferred_tx_.size() == 1 ? "y" : "ies");
@@ -3676,7 +3080,7 @@ void App::flushDeferredTxIfReady() {
     if (deferred_tx_.empty()) {
         return;
     }
-    const auto st = conn_state_cached_.load(std::memory_order_relaxed);
+    const auto st = station_.state();
     const bool pre_connection =
         (st == protocol::ConnectionState::DISCONNECTED ||
          st == protocol::ConnectionState::PROBING);
@@ -3731,22 +3135,7 @@ void App::flushDeferredTxIfReady() {
         // Re-arm the guard clock for the remaining queued bursts.
         deferred_tx_deadline_ = now + std::chrono::milliseconds(kMaxTxDeferMs);
     }
-    std::vector<float> samples;
-    switch (front.kind) {
-        case DeferredTxKind::Samples:
-            samples = std::move(front.samples);
-            break;
-        case DeferredTxKind::Frame:
-            samples = modem_.transmit(front.frame);
-            if (front.expect_full_ofdm_anchor_after_tx) {
-                modem_.expectFullOFDMAnchorOnce();
-            }
-            break;
-        case DeferredTxKind::Burst:
-            samples = modem_.transmitBurst(front.frames, front.group_seq,
-                                            front.burst_anchor_options);
-            break;
-    }
+    std::vector<float> samples = std::move(front.samples);
     if (samples.empty()) {
         guiLog("CCA: dropped deferred %s because encoder returned no samples",
                front.context.c_str());
@@ -3780,7 +3169,7 @@ void App::noteTxBurstLevelForPapr(const std::vector<float>& normalized, const ch
     // contexts) are the frames the peer measures the connect SNR on; "TX burst audio" is the OFDM
     // data that follows. The state is the atomic cache (this can run on the RX thread); a
     // DISCONNECT sent while DISCONNECTING is in the session's waveform and is not counted.
-    const auto state = conn_state_cached_.load(std::memory_order_relaxed);
+    const auto state = station_.state();
     // Only an OFDM burst: an MC-DPSK session's data bursts share the "TX burst audio" context. A
     // 16-FSK-F burst (constant envelope, ~3 dB above OFDM) counted as OFDM data put the offset at
     // -7.1 dB where OFDM measures -3.8.
@@ -3828,7 +3217,7 @@ bool App::doQueueRealTxSamples(const std::vector<float>& samples, const char* co
     }
     // Re-check at the final physical queue boundary. The teardown callback may
     // arrive on the RX thread after queueRealTxSamples() passed its first gate.
-    if (disconnect_teardown_active_.load(std::memory_order_acquire) &&
+    if (station_.teardownActive() &&
         !disconnect_control) {
         LOG_MODEM(WARN, "Teardown egress: blocked App TX at audio commit (%s)",
                   context ? context : "unknown");

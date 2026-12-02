@@ -85,6 +85,11 @@ public:
     void setMessageReceivedCallback(MessageReceivedCallback cb);
     void setMessageTxStatusCallback(MessageTxStatusCallback cb);
     void setConnectionChangedCallback(ConnectionChangedCallback cb);
+    // The station layer's view of the same transitions (gui/modem/station_core.hpp: the modem's
+    // connected state, receive modes, session-end reset), fired just before the front end's
+    // callback above from every place that fires it. Two slots because the front end's own (the
+    // TNC bridge, the GUI) is set independently of the station's.
+    void setStationConnectionChangedCallback(ConnectionChangedCallback cb);
     // Fine-grained close phase, including responder grace where ConnectionState
     // intentionally remains CONNECTED. Frontends use this to restrict the PHY
     // and their own egress queues to DISCONNECT / sentinel-ACK traffic only.
@@ -385,6 +390,9 @@ private:
     MessageReceivedCallback on_message_received_;
     MessageTxStatusCallback on_message_tx_status_;
     ConnectionChangedCallback on_connection_changed_;
+    ConnectionChangedCallback on_station_connection_changed_;
+    // Both connection-changed slots, station first (caller holds mutex_).
+    void notifyConnectionChanged(ConnectionState state, const std::string& info);
     DisconnectTeardownCallback on_disconnect_teardown_;
     IncomingCallCallback on_incoming_call_;
     PeerClosedCallback on_peer_closed_;

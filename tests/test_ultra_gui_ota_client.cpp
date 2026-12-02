@@ -155,8 +155,8 @@ void checkGuiHarqWiring() {
                         "modem_.setSoftCombineBuffer(protocol_.softCombineBuffer());",
                         "GUI modem decoder is not wired to protocol HARQ buffer");
     checkSourceContains(gui_app,
-                        "wireModemToProtocol(modem_, protocol_",
-                        "GUI does not invoke the shared modem<->protocol binding");
+                        "station_.install(",
+                        "GUI does not run the shared StationCore");
 
     const auto modem_engine = readSourceFile("src/gui/modem/modem_engine.cpp");
     // Every receive decoder (the dual-listen second decoder included) gets the buffer.
@@ -172,8 +172,29 @@ void checkGuiHarqWiring() {
                         "modem_.setSoftCombineBuffer(engine_.softCombineBuffer());",
                         "ultra_tnc modem decoder is not wired to protocol HARQ buffer");
     checkSourceContains(ultra_tnc,
-                        "wireModemToProtocol(modem_, engine_",
-                        "ultra_tnc does not invoke the shared modem<->protocol binding");
+                        "station_.install(",
+                        "ultra_tnc does not run the shared StationCore");
+
+    // StationCore (gui/modem/station_core.hpp) owns the modem<->protocol binding and every
+    // protocol->modem callback: no front end registers one of its own (each copy drifted:
+    // BUG-TNC-PHY-MASK-NOT-WIRED, the TNC's stale connect-time OFDM config, no 16-FSK connect).
+    const auto station_core = readSourceFile("src/gui/modem/station_core.cpp");
+    checkSourceContains(station_core,
+                        "wireModemToProtocol(modem_, protocol_",
+                        "StationCore does not invoke the shared modem<->protocol binding");
+    for (const char* owned : {"setTxDataCallback(", "setTransmitBurstCallback(",
+                              "setTransmitToneBurstAckCallback(", "setDataModeChangedCallback(",
+                              "setModeNegotiatedCallback(", "setConnectWaveformChangedCallback(",
+                              "setHandshakeConfirmedCallback(", "setDisconnectTeardownCallback(",
+                              "setPingTxCallback(", "setPingReceivedCallback(",
+                              "setStationConnectionChangedCallback(", "setChannelBusyQuery(",
+                              "setTxActiveProvider("}) {
+        checkSourceContains(station_core, std::string("protocol_.") + owned,
+                            std::string("StationCore does not register ") + owned);
+        check(gui_app.find(std::string("protocol_.") + owned) == std::string::npos &&
+                  ultra_tnc.find(std::string("engine_.") + owned) == std::string::npos,
+              std::string("a front end registers its own ") + owned + " (StationCore owns it)");
+    }
 
     // BUG-TNC-PHY-MASK-NOT-WIRED: PHY_MASK_V1 changes the OFDM bit order on the air, so the
     // carrier-LDPC interleaver must follow it in EVERY front end: the shared binding owns it and

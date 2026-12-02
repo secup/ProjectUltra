@@ -61,7 +61,9 @@ Website: **[secup.github.io/ProjectUltra](https://secup.github.io/ProjectUltra/)
 - **PTT or VOX.** Key the radio by CAT, a hardware line or VOX. A VOX station announces its delay
   in the handshake, so the other side never answers while it is still keyed.
 - **TNC and GUI.** `ultra_tnc` serves the TCP command (8300) and data (8301) ports used by HF
-  data clients; `ultra_gui` adds a waterfall, constellation, message log and ARQ health view.
+  data clients, and with `--console` lets you chat from its own terminal; `ultra_gui` adds a
+  waterfall, constellation, message log and ARQ health view. Both run the same station code, so a
+  GUI and a TNC talk to each other like two of either.
 - **Cross-platform.** Linux, macOS and Windows, including the Raspberry Pi 5.
 
 ---
@@ -159,6 +161,9 @@ then `cmake --build build --config Release`.
 ```bash
 # Headless TNC for an HF data client
 ./build/ultra_tnc --audio-output "USB Audio Device" --audio-input "USB Audio Device" --callsign N0CALL
+
+# The same TNC, chatting from this terminal (type a message; /connect CALL, /help)
+./build/ultra_tnc --audio-output "USB Audio Device" --audio-input "USB Audio Device" --callsign N0CALL --console
 
 # Desktop application
 ./build/ultra_gui

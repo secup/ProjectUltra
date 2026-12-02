@@ -243,6 +243,23 @@ Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
   primary decoder's last full anchor; a standalone frame acquired by light LTS does not stamp it. Moot for
   marked singletons (their ACK is a completed-turn ACK) but stale for unmarked asynchronous ACKs.
 
+### BUG-TNC-STATION-DRIFT (FIXED 2026-12-02) — was P1: ultra_tnc ran its own drifted copy of the GUI's station wiring
+
+Found while fixing BUG-TNC-PHY-MASK-NOT-WIRED, by reading ultra_tnc's protocol <-> modem wiring
+line by line against the GUI's (app.cpp), which the gates measure. Besides the PHY mask, the TNC:
+(1) never called `ModemEngine::setConnectWaveform`, so a CONNECT retry never moved to the 16-FSK
+handshake frame (the GUI's way in below ~-3 dB) - a TNC always called and answered with DBPSK;
+(2) never armed bare-chirp PING reception (`setBareChirpExpected`) nor the responder's CONNECT window
+after a PONG; (3) kept a private OFDM config built from its startup data mode (DQPSK) and pushed it to
+the encoder and primary decoder at connect, before the negotiated mode arrived, then reset the modem
+after the disconnect (clearing the DISCONNECT ACK's connected-waveform latch the GUI keeps); (4)
+deferred a tone ACK by its own rule (energy-busy counted only for an incomplete group; the GUI defers
+on busy always); (5) left the modem disconnected during DISCONNECTING; (6) fed the chirp correlation
+to the protocol as a SYNC_QUALITY SNR on every PING. Each copy agreed with itself, so TNC<->TNC tests
+passed. Fixed by moving the GUI's wiring into `ultra::gui::StationCore` (`gui/modem/station_core`),
+which both front ends now run (INV-STATION-CORE-001); the TNC keeps only its audio path, TCP host
+and console. See the CHANGELOG entry of the same date for the measurements.
+
 ### BUG-TNC-PHY-MASK-NOT-WIRED (FIXED 2026-12-02) — was P1: a GUI and a TNC never decoded each other's OFDM data frames
 
 Found with the new GUI<->TNC harness (`tools/gui_tnc_scenario.py`, AWGN 10 dB): the GUI's chat

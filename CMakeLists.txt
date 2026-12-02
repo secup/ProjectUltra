@@ -579,6 +579,7 @@ set(ULTRA_MODEM_ENGINE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/modem_mode.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/modem_dual_listen.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/modem_carrier_sense.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/station_core.cpp
     ${ULTRA_STREAMING_MODEM_SOURCES}
 )
 

@@ -34,9 +34,7 @@ ProtocolEngine::ProtocolEngine(const ConnectionConfig& config)
         // engine mutex is held (connectedAsInitiator() takes no lock).
         connected_as_initiator_.store(connection_.isInitiator() ? 1 : 0,
                                       std::memory_order_release);
-        if (on_connection_changed_) {
-            on_connection_changed_(ConnectionState::CONNECTED, connection_.getRemoteCallsign());
-        }
+        notifyConnectionChanged(ConnectionState::CONNECTED, connection_.getRemoteCallsign());
     });
 
     connection_.setDisconnectedCallback([this](const std::string& reason) {
@@ -57,9 +55,7 @@ ProtocolEngine::ProtocolEngine(const ConnectionConfig& config)
                       stats.arq.failed);
         ultra::diagnostics::DiagnosticsRecorder::instance().emitText(
             "protocol", "session.stats", fields);
-        if (on_connection_changed_) {
-            on_connection_changed_(ConnectionState::DISCONNECTED, reason);
-        }
+        notifyConnectionChanged(ConnectionState::DISCONNECTED, reason);
     });
 
     connection_.setMessageReceivedCallback([this](const std::string& text) {
@@ -99,9 +95,7 @@ ProtocolEngine::ProtocolEngine(const ConnectionConfig& config)
 
     // Forward internal state changes (like PROBING → CONNECTING)
     connection_.setStateChangedCallback([this](ConnectionState state, const std::string& info) {
-        if (on_connection_changed_) {
-            on_connection_changed_(state, info);
-        }
+        notifyConnectionChanged(state, info);
     });
 
     // This internal edge must exist even when a frontend does not subscribe to
@@ -173,6 +167,20 @@ void ProtocolEngine::setMessageTxStatusCallback(MessageTxStatusCallback cb) {
 void ProtocolEngine::setConnectionChangedCallback(ConnectionChangedCallback cb) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     on_connection_changed_ = std::move(cb);
+}
+
+void ProtocolEngine::setStationConnectionChangedCallback(ConnectionChangedCallback cb) {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    on_station_connection_changed_ = std::move(cb);
+}
+
+void ProtocolEngine::notifyConnectionChanged(ConnectionState state, const std::string& info) {
+    if (on_station_connection_changed_) {
+        on_station_connection_changed_(state, info);
+    }
+    if (on_connection_changed_) {
+        on_connection_changed_(state, info);
+    }
 }
 
 void ProtocolEngine::setDisconnectTeardownCallback(DisconnectTeardownCallback cb) {
@@ -268,9 +276,9 @@ void ProtocolEngine::dispatchPendingCallbacks() {
 bool ProtocolEngine::connect(const std::string& remote_call) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     bool result = connection_.connect(remote_call);
-    if (result && on_connection_changed_) {
+    if (result) {
         // Connection now starts with PROBING state (fast presence check)
-        on_connection_changed_(ConnectionState::PROBING, remote_call);
+        notifyConnectionChanged(ConnectionState::PROBING, remote_call);
     }
     return result;
 }
@@ -292,9 +300,8 @@ void ProtocolEngine::disconnect() {
         // disconnect() can complete synchronously (or be a no-op while already
         // disconnected). Never overwrite the terminal callback with a stale
         // DISCONNECTING notification after Connection has returned.
-        if (connection_.getState() == ConnectionState::DISCONNECTING &&
-            on_connection_changed_) {
-            on_connection_changed_(ConnectionState::DISCONNECTING, "");
+        if (connection_.getState() == ConnectionState::DISCONNECTING) {
+            notifyConnectionChanged(ConnectionState::DISCONNECTING, "");
         }
     }
     dispatchPendingCallbacks();

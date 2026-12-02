@@ -565,6 +565,32 @@ one frame reach kTryZ at ~2 dB under threshold; 2 copies ~1 dB under recover 100
 with the resend's flag; a decoded frame retires its copies; single copies are never handed up; a
 reception never combines with itself).
 
+
+### INV-STATION-CORE-001: one copy of the station's protocol <-> modem behaviour, for every front end
+
+**Rule:** the protocol <-> modem wiring of a station - the modem -> protocol binding
+(`wireModemToProtocol`), every protocol -> modem callback (TX frame, burst, PING, PONG, tone ACK and
+its listen-before-ACK deferral, drive advisory, data mode, waveform, connect waveform, handshake,
+teardown, channel-busy and transmitter-keyed queries), the modem's side of every connection-state
+change (connected through DISCONNECTING, control-only receive, bare-chirp PING reception, the
+session-end reset with capture quiesced, the idle waveforms) and the deferred-ACK / responder-re-arm
+tick - lives in `ultra::gui::StationCore` (`gui/modem/station_core.{hpp,cpp}`) only. A front end
+(ultra_gui, ultra_tnc, any future one) constructs it after its ModemEngine and ProtocolEngine, calls
+`install(StationFrontend, rx_hooks)` once and `tick()` from its main loop, and supplies only what is
+its own: `queue_tx` (its transmitter: carrier sense, ALC, OTASim or sound card), `tx_active`,
+`quiesce_input`, `log` and display observers. No front end registers one of the owned callbacks
+itself, and none keeps a private copy of modem state the engine owns (OFDM config, data mode,
+waveform). The station slot (`ProtocolEngine::setStationConnectionChangedCallback`) fires before the
+front end's `setConnectionChangedCallback`, from every place that fires it.
+**Why:** until 2026-12-02 ultra_gui and ultra_tnc each wired the engines themselves, and the copies
+drifted where no self-pair test could see it (GUI<->GUI and TNC<->TNC each agree with themselves):
+the TNC never switched the carrier-LDPC interleaver PHY_MASK_V1 negotiates, so a GUI and a TNC never
+decoded each other's OFDM data (BUG-TNC-PHY-MASK-NOT-WIRED); it never moved to the 16-FSK connect
+waveform on a CONNECT retry, never armed bare-chirp PING reception, set a stale DQPSK OFDM config at
+connect and reset the modem after the disconnect (BUG-TNC-STATION-DRIFT).
+**Enforced by:** CTest `UltraGuiOtaClient` (source guard: StationCore registers each owned callback;
+neither `app.cpp` nor `tools/ultra_tnc.cpp` does), `TncScenario*`, `tools/gui_tnc_scenario.py` (the
+mixed pair).
 ### INV-HANDSHAKE-002: only a silent PING is decided early
 
 **Rule:** a disconnected MC-DPSK frame is first released at `pingWindowSamples()` — exactly the

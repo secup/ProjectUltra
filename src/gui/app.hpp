@@ -10,7 +10,7 @@
 #include "image_util.hpp"
 #include "audio_engine.hpp"
 #include "otasim_client/ota_audio_backend.hpp"
-#include "modem/tone_ack_staircase.hpp"
+#include "modem/station_core.hpp"
 #include "modem/modem_engine.hpp"
 #include "ptt/ptt_driver.hpp"
 #include "protocol/protocol_engine.hpp"
@@ -113,12 +113,6 @@ private:
     AudioEngine audio_;
     ModemEngine modem_;
 
-    // BUG-TNC-SESSION-001 fix: track previous modem-connected state so the
-    // connection-changed callback can detect transitions to DISCONNECTED and
-    // wrap the audio input producer with pause/drain/resume around the
-    // decoder reset (see app.cpp connection-changed callback).
-    bool was_modem_connected_ = false;
-
     // Modem state
     ModemConfig config_;
     ultra::ModemStats stats_;  // From types.hpp for status widget
@@ -179,21 +173,14 @@ private:
     // only on the main thread (queueRealTxSamples runs from protocol_.tick(), and
     // flushDeferredTxIfReady() runs from the main render loop after pollRadioRx()),
     // so no locking is needed; only the detector reads are cross-thread (safe).
-    enum class DeferredTxKind {
-        Samples,
-        Frame,
-        Burst
-    };
+    // Rendered audio held by carrier sense (queueRealTxSamples): before a call while the channel
+    // is busy, or a DATA burst behind our own still-keyed transmission. (The pre-encode frame /
+    // burst deferral, never enabled, went with the move to StationCore, 2026-12-02.)
     struct DeferredTx {
-        DeferredTxKind kind = DeferredTxKind::Samples;
         std::vector<float> samples;
-        Bytes frame;
-        std::vector<Bytes> frames;
         std::string context;
         bool in_qso_data = false;
-        bool expect_full_ofdm_anchor_after_tx = false;
         std::chrono::steady_clock::time_point earliest_flush{};
-        uint16_t group_seq = 0;  // §14.27 burst group seq (re-emit stamps descriptor)
         // BUG-MC-RETRY-SPURIOUS fix 4: data_mode_generation_ at defer time. DATA-class
         // audio (in_qso_data) rendered under an OLDER generation is provably
         // undecodable after a mode/rate/CW commit — purged, never flushed (rig E1:
@@ -202,9 +189,6 @@ private:
         // while connected (queueRealTxSamples only defers pre-connection or
         // in_qso_data), so control frames are structurally exempt from the purge.
         uint32_t data_mode_gen = 0;
-        // Bound to this exact pre-encode burst.  Never represent this with the
-        // encoder's shared one-shot while the request is still CCA-deferred.
-        BurstAnchorOptions burst_anchor_options{};
     };
     std::deque<DeferredTx> deferred_tx_;
     std::chrono::steady_clock::time_point deferred_tx_deadline_{};
@@ -226,26 +210,6 @@ private:
     static constexpr uint32_t kFileCancelAudioDrainMs = 5000;
     std::chrono::steady_clock::time_point file_cancel_audio_drain_until_{};
     bool file_cancel_audio_drain_active_ = false;
-    // Cached connection state for the carrier-sense gate. queueRealTxSamples()
-    // runs inside protocol_ TX callbacks (during protocol_.tick(), which holds
-    // the engine mutex), so it must NOT call protocol_.getState() (re-entrant
-    // deadlock). The connection-changed callback updates this atomic instead.
-    std::atomic<protocol::ConnectionState> conn_state_cached_{
-        protocol::ConnectionState::DISCONNECTED};
-    // ConnectionState cannot represent the responder's post-DISCONNECT ACK
-    // grace (it deliberately remains CONNECTED). Connection publishes this
-    // finer phase so every App TX chokepoint can reject stale DATA/ACK audio
-    // while still permitting the DISCONNECT/sentinel-ACK close exchange.
-    std::atomic<bool> disconnect_teardown_active_{false};
-    // #70 STAGE2: after this station PONGs a PING it is a RESPONDER expecting the
-    // initiator's CONNECT (a DATA frame), so the robust bare-chirp PING emit is disarmed
-    // (bare_chirp_expected_=false) for the initiator's connect-attempt window — else a
-    // badly-faded CONNECT, indistinguishable from a bare PING to the chirp-lock gate, gets
-    // re-PONGed instead of decoded (the responder-side analogue of #27). SDL_GetTicks() ms
-    // deadline; 0 = not armed. Re-armed by the tick when the window elapses while still
-    // DISCONNECTED. Written on the decode thread (PONG) + main thread (tick), so atomic.
-    std::atomic<uint32_t> responder_connect_expected_until_ms_{0};
-
     // Scenario scripting state (see Options auto_* fields). tickScenario() runs
     // each render frame and drives the real UI actions at the right lifecycle
     // points. Wall-clock paced (this is a parity/visual harness, not a
@@ -319,33 +283,6 @@ private:
     std::atomic<uint64_t> operator_events_tx_delivered_{0};
     std::atomic<uint64_t> operator_events_tx_failed_{0};
 
-    // The tone-burst ACK's symbol duration from the decoded frames' SNRs (§15.5 staircase), fed
-    // lock-free off the modem RX path (after_rx_data) and read on the protocol's ACK callback,
-    // which holds ProtocolEngineMutex (so it must not call protocol_). Shared with the TNC.
-    ToneAckStaircase tone_ack_staircase_;
-    // Guards the deferred tone-ACK state below. Written on the protocol callback,
-    // consumed on the GUI tick; never held across protocol_ calls.
-    std::mutex ack_repeat_mutex_;
-    // LISTEN-BEFORE-ACK: a tone-ACK keyed while the sender's audio is arriving
-    // is a half-duplex violation that blanks our own RX of the incoming group
-    // head and manufactures craters. If CCA reads
-    // busy at ACK time, defer submission to the GUI tick. Decoder/geometry evidence
-    // makes an asynchronous ACK drop at its deadline; energy-only busy may send at
-    // the deadline because the adaptive floor can falsely classify ambient noise.
-    // Guarded by ack_repeat_mutex_.
-    std::vector<float> ack_defer_samples_;
-    std::chrono::steady_clock::time_point ack_defer_deadline_{};
-    bool ack_defer_pending_ = false;
-    int ack_defer_quiet_ticks_ = 0;
-    bool ack_defer_inbound_group_complete_ = false;
-    // lastRxSubstantiveMs() when the ACK was deferred (BUG-ASYNC-ACK-ALWAYS-DROPPED).
-    int64_t ack_defer_armed_substantive_ms_ = 0;
-    bool ack_defer_timer_reconfirm_ = false;  // requested by the backstop timer
-    void maybeFireDeferredAck();
-    void submitToneAckSamples(const std::vector<float>& samples);
-    void setDisconnectTeardownActive(bool active);
-    void clearPendingAckAudioForTeardown();
-
     // ── Software-ALC sender state (BUG-QAM16-RIG-LEVEL-BUDGET) ──
     // Closed-loop TX-drive: the peer's per-burst level verdict rides back on the
     // tone-burst ACK (drive_advisory bits [30..31]); handleDriveAdvisory() walks
@@ -406,6 +343,9 @@ private:
 
     // ARQ Protocol state
     protocol::ProtocolEngine protocol_;
+    // The station's protocol <-> modem behaviour, shared with ultra_tnc (gui/modem/station_core.hpp):
+    // connection state, teardown phase, listen-before-ACK. Declared after modem_ and protocol_.
+    ultra::gui::StationCore station_{modem_, protocol_};
     std::unique_ptr<ptt::IPttDriver> ptt_driver_;
     ptt::PttConfig ptt_config_;
     std::mutex ptt_driver_mutex_;
@@ -516,15 +456,9 @@ private:
     void noteTxBurstLevelForPapr(const std::vector<float>& normalized, const char* context);
     bool doQueueRealTxSamples(const std::vector<float>& samples, const char* context,
                               bool disconnect_control = false);
-    bool shouldDeferInQsoDataForTx() const;
     void deferTxSamples(const std::vector<float>& samples, const char* context,
                         bool in_qso_data,
                         std::chrono::steady_clock::time_point earliest_flush = {});
-    void deferTxFrame(const Bytes& frame, const char* context,
-                      bool expect_full_ofdm_anchor_after_tx);
-    void deferTxBurst(const std::vector<Bytes>& frames, const char* context,
-                      uint16_t group_seq = 0,
-                      BurstAnchorOptions anchor_options = {});
     uint32_t nextInQsoDataBackoffMs();
     void flushDeferredTxIfReady();
     // BUG-MC-RETRY-SPURIOUS fix 4: drop deferred DATA-class TX rendered under a

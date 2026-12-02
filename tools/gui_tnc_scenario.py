@@ -26,6 +26,9 @@ import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_spec = importlib.util.spec_from_file_location("tnc_scenario", os.path.join(ROOT, "tools", "tnc_scenario.py"))
+tnc = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(tnc)  # Host, ConsoleStation, Fail, free_port_pair
 
 
 class _Pass(Exception):
