@@ -22,7 +22,8 @@ receive impulse blanker and per-symbol noise (80m QRN 0 dB 269 -> 168 s; 16-FSK 
 entry below was measured before the follow kept its floors). Also: VOX-keyed radios, a lone DATA frame at the lowest
 rate on its pilot grid, TNC `SENDMSG`/`SENDFILE`, no 16 s GUI startup freeze without a recording
 device. **Wire change:** not compatible with v0.6.4.3 (36-byte CONNECT; lone frames coded below the
-session rate). CMakeLists VERSION 0.6.4.4; README and site latest-release lines.
+session rate). CMakeLists VERSION 0.6.4.4; README and site: latest release, OFDM entry thresholds
+in peak SNR, blanker / VOX / CFO / combined-handshake highlights, first one-way on-air test.
 
 ---
 

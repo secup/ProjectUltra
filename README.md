@@ -46,12 +46,19 @@ Website: **[secup.github.io/ProjectUltra](https://secup.github.io/ProjectUltra/)
 - **Efficient ARQ.** Selective repeat over multi-frame bursts, soft combining of repeated frames,
   and short tone-burst acknowledgements.
 - **Low overhead.** A sync chirp opens the connection; after that each burst is found from its
-  own structure. The receiver tracks the dial offset and the soundcard clock offset between the
-  two stations.
+  own structure. The receiver tracks the dial offset between the two stations (±100 Hz, and it
+  follows a sudden step such as a retune) and their soundcard clock offset.
 - **Low-SNR and crowded-band modes.** MC-DPSK, with constant-envelope 16-FSK rungs at the bottom,
-  carries the link down to about -12 dB SNR and through heavy multipath; a 500 Hz narrowband OFDM mode fits crowded bands.
+  carries the link down to about -12 dB SNR and through heavy multipath; repeated connection
+  attempts are combined, so a weak station still connects. A 500 Hz narrowband OFDM mode fits
+  crowded bands.
 - **Interference resilience.** Per-carrier erasure turns deep notches and in-band QRM into
   recoverable erasures instead of lost frames.
+- **Real HF noise.** An impulse blanker removes static crashes and clicks before decoding, and the
+  MC-DPSK modes measure the noise on every symbol, so a crash neither reads as fading nor turns
+  into confident wrong bits.
+- **PTT or VOX.** Key the radio by CAT, a hardware line or VOX. A VOX station announces its delay
+  in the handshake, so the other side never answers while it is still keyed.
 - **TNC and GUI.** `ultra_tnc` serves the TCP command (8300) and data (8301) ports used by HF
   data clients; `ultra_gui` adds a waterfall, constellation, message log and ARQ health view.
 - **Cross-platform.** Linux, macOS and Windows, including the Raspberry Pi 5.
@@ -209,8 +216,8 @@ before transmitting, use the minimum power needed, and be ready to move.
 1. **PING / PONG.** A short presence probe before committing to a connection.
 2. **CONNECT.** Callsign exchange over MC-DPSK, with each side's measured SNR and fading.
 3. **MODE CHANGE.** Both stations switch to the waveform and rate the channel supports: wideband
-   OFDM from 2.5 dB on a clean channel (5 dB on Good fading, 14 dB on Moderate), MC-DPSK below
-   that or on heavy multipath, narrowband OFDM on a 500 Hz channel. During the transfer the link
+   OFDM from about 3 dB peak SNR on a clean channel and about 2.5 dB on Good fading (higher on
+   Moderate fading), MC-DPSK below that or on heavy multipath, narrowband OFDM on a 500 Hz channel. During the transfer the link
    keeps moving between MC-DPSK and OFDM as the channel changes.
 4. **DATA.** Bursts of frames with selective-repeat ARQ. The receiver commands the rate for the
    next burst from what it measured on this one.
