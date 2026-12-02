@@ -73,6 +73,8 @@ public:
         Bytes v2_frame;  // the rebuilt v2 DATA frame (mcdpsk_frame::decode's), the new copy's flag
         int copies = 0;  // receptions combined
         double z = 0.0;  // the new copy's identity statistic against its likeliest held frame
+        bool stored = false;  // not recovered: the copy is held (false: not a usable copy)
+        bool joined = false;  // ... with copies of the same frame (else alone)
     };
 
     // A combined decode is tried with the kTryClusters likeliest clusters at z >= kTryZ (the CRC

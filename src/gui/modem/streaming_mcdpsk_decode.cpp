@@ -585,9 +585,10 @@ std::optional<Bytes> StreamingDecoder::recoverMcDpskDataFrame(const std::vector<
     if (g.src_hash == 0 || g.dst_hash == 0) return std::nullopt;
     const auto out = mc_data_combiner_.onFailed(g, soft, mc->lastDataMfskObservation(), stream_pos);
     if (!out.ok) {
-        if (mc_data_combiner_.heldCopies() > 0) {
-            LOG_MODEM(INFO, "[%s] MC-DPSK DATA frame held for combining (%zu held, best match z=%.1f)",
-                      log_prefix_.c_str(), mc_data_combiner_.heldCopies(), out.z);
+        if (out.stored) {
+            LOG_MODEM(INFO, "[%s] MC-DPSK DATA frame held for combining (%s, best match z=%.1f, %zu held)",
+                      log_prefix_.c_str(), out.joined ? "with copies of it" : "alone", out.z,
+                      mc_data_combiner_.heldCopies());
         }
         return std::nullopt;
     }

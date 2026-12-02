@@ -441,6 +441,7 @@ McDpskDataCombiner::Outcome McDpskDataCombiner::onFailed(
         if (c.copies.size() >= kMaxCopiesPerCluster) c.copies.erase(c.copies.begin());
         c.copies.push_back(std::move(fresh));
         rebase(c);
+        out.joined = true;
     } else {
         Cluster c;
         c.g = g;
@@ -448,6 +449,7 @@ McDpskDataCombiner::Outcome McDpskDataCombiner::onFailed(
         rebase(c);
         clusters_.push_back(std::move(c));
     }
+    out.stored = true;
     enforceCapacity();
     return out;
 }
