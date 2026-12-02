@@ -30,7 +30,7 @@ view.
 
 Website: **[secup.github.io/ProjectUltra](https://secup.github.io/ProjectUltra/)**
 
-*Updated 2026-12-02. Latest release: [`v0.6.4.4-pre-alpha`](https://github.com/secup/ProjectUltra/releases/tag/v0.6.4.4-pre-alpha).*
+*Updated 2026-12-02. Latest release: [`v0.6.4.5-pre-alpha`](https://github.com/secup/ProjectUltra/releases/tag/v0.6.4.5-pre-alpha).*
 
 ---
 
@@ -50,7 +50,8 @@ Website: **[secup.github.io/ProjectUltra](https://secup.github.io/ProjectUltra/)
   follows a sudden step such as a retune) and their soundcard clock offset.
 - **Low-SNR and crowded-band modes.** MC-DPSK, with constant-envelope 16-FSK rungs at the bottom,
   carries the link down to about -12 dB SNR and through heavy multipath; repeated connection
-  attempts are combined, so a weak station still connects. A 500 Hz narrowband OFDM mode fits
+  attempts and resent data frames are combined, so a weak station still connects and its
+  messages still arrive. A 500 Hz narrowband OFDM mode fits
   crowded bands.
 - **Interference resilience.** Per-carrier erasure turns deep notches and in-band QRM into
   recoverable erasures instead of lost frames.

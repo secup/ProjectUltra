@@ -24,7 +24,7 @@
   "license": "https://opensource.org/licenses/MIT",
   "url": "https://secup.github.io/ProjectUltra/",
   "codeRepository": "https://github.com/secup/ProjectUltra",
-  "softwareVersion": "0.6.4.4-pre-alpha",
+  "softwareVersion": "0.6.4.5-pre-alpha",
   "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}
 }
 </script>
@@ -97,7 +97,7 @@ footer { padding: 32px 0 48px; color: var(--muted); font-size: 14px; }
       <a class="btn" href="https://github.com/secup/ProjectUltra">Source on GitHub</a>
       <a class="btn" href="#testers">Become a tester</a>
     </div>
-    <div class="badge">Latest: v0.6.4.4-pre-alpha · MIT license · Linux, macOS, Windows, Raspberry Pi 5</div>
+    <div class="badge">Latest: v0.6.4.5-pre-alpha · MIT license · Linux, macOS, Windows, Raspberry Pi 5</div>
   </div>
 </header>
 
@@ -117,7 +117,7 @@ footer { padding: 32px 0 48px; color: var(--muted); font-size: 14px; }
     <h2>What it does</h2>
     <div class="grid">
       <div class="card"><h3>Adapts continuously</h3><p>Picks its waveform, modulation and code rate from what it measures, and changes them mid-transfer as the band fades in and out.</p></div>
-      <div class="card"><h3>Works when signals are weak</h3><p>Constant-envelope 16-FSK uses your transmitter's full power and keeps the link up near −10 dB SNR, where most data modes have given up. Repeated connection attempts are combined, so a weak station still gets through.</p></div>
+      <div class="card"><h3>Works when signals are weak</h3><p>Constant-envelope 16-FSK uses your transmitter's full power and keeps the link up near −10 dB SNR, where most data modes have given up. Repeated connection attempts and resent messages are combined, so a weak station still gets through.</p></div>
       <div class="card"><h3>Fast when the band is good</h3><p>59-carrier OFDM in 2.8 kHz, QPSK through 64QAM with turbo coding, around 5 kbps of delivered file data on a clean channel.</p></div>
       <div class="card"><h3>Reliable delivery</h3><p>Selective-repeat ARQ, soft combining of repeats and short tone acknowledgements. Files arrive byte-exact, CRC-checked.</p></div>
       <div class="card"><h3>Built for real radios</h3><p>Peak control for PEP-limited transmitters, PTT or VOX keying, half-duplex turn-taking, a blanker for static crashes, and tracking of dial offset (±100 Hz, including sudden steps) and sound-card clock drift between stations.</p></div>

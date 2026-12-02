@@ -10,6 +10,20 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-02 — release: v0.6.4.5-pre-alpha
+
+Release of main (3 commits since v0.6.4.4). Failed MC-DPSK DATA frames combine with their resends
+(INV-MCDPSK-DATA-COMBINE-001: matched by content on turbo encoder 2's parity, the end-of-turn flag's
+flip pattern applied, every decode judged by the 32-bit session CRC; GUI AWGN -14 dB, 3 messages:
+1/3 sessions delivered without it, 3/3 with it; AWGN -15 dB: 0 frames without, 9 recovered by
+combining with it), and a lost first frame no longer loses its burst
+(BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST). Receive-side only: the wire format is v0.6.4.4's, and a
+v0.6.4.4 station can talk to a v0.6.4.5 one (only the v0.6.4.5 side combines). Known limit: below
+about -14 dB the tone ACKs, not the data, end the session. CMakeLists VERSION 0.6.4.5; README and
+site: latest release, combining.
+
+---
+
 ## 2026-12-02 — Failed MC-DPSK DATA frames combine with their resends (INV-MCDPSK-DATA-COMBINE-001); a lost first frame no longer loses its burst
 
 **What broke.**
