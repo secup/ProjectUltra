@@ -60,6 +60,16 @@ struct SnrProfilePoint {
 };
 // "T:DB,T:DB,..." with T (seconds) strictly increasing from >= 0 and -60 <= DB <= 80.
 std::optional<std::vector<SnrProfilePoint>> parseSnrProfileSpec(std::string_view spec);
+// The dial offset over time (ChannelConfig::cfo_profile), piecewise linear between points and
+// constant outside them.
+struct CfoProfilePoint {
+    double t_s = 0.0;
+    float hz = 0.0f;
+};
+// "T:HZ,T:HZ,..." with T (seconds) strictly increasing from >= 0 and |HZ| <= 500.
+std::optional<std::vector<CfoProfilePoint>> parseCfoProfileSpec(std::string_view spec);
+// The profile's offset (Hz) at t_s; the profile must not be empty.
+float cfoProfileHzAt(const std::vector<CfoProfilePoint>& profile, double t_s);
 // The profile's SNR (dB) at t_s; the profile must not be empty.
 float snrProfileDbAt(const std::vector<SnrProfilePoint>& profile, double t_s);
 
@@ -73,6 +83,11 @@ struct ChannelConfig {
     // error minus the receiver's (SSB dial offset). 0 = no shift (byte-identical models). A
     // non-zero value wraps the model in FrequencyShiftChannelModel (streaming, continuous).
     float cfo_hz = 0.0f;
+    // That offset over channel time (non-empty: replaces cfo_hz), phase-continuous - an operator
+    // who retuned the dial or moved the clarifier, a receiver that corrected its clock (a web SDR's
+    // GPS correction moved one by 91 Hz in the middle of a 20m test, 2026-12-01), a rig drifting
+    // as it warms up. Empty = cfo_hz for good.
+    std::vector<CfoProfilePoint> cfo_profile;
     // Sample-clock offset (ppm) the RECEIVER sees on this path: the sender's soundcard clock
     // error minus the receiver's. 0 = no time scaling (byte-identical models). A non-zero value
     // wraps the model (outermost) in ClockOffsetChannelModel.
@@ -149,7 +164,8 @@ public:
     using IChannelModel::process;
 
     FrequencyShiftChannelModel(std::unique_ptr<IChannelModel> inner, float cfo_hz,
-                               uint32_t sample_rate);
+                               uint32_t sample_rate,
+                               std::vector<CfoProfilePoint> profile = {});
 
     void reset() override;
     void process(std::span<const float> input,
@@ -163,6 +179,8 @@ private:
     std::unique_ptr<IChannelModel> inner_;
     float cfo_hz_ = 0.0f;
     double phase_inc_ = 0.0;
+    std::vector<CfoProfilePoint> profile_;  // non-empty: the offset follows it (channel time)
+    double sample_rate_ = kDefaultSampleRate;
     double phase_ = 0.0;
     std::vector<float> g_inphase_;     // reversed taps (contiguous dot product)
     std::vector<float> g_quadrature_;

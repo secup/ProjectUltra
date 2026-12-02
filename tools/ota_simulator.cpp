@@ -45,6 +45,8 @@ struct ServeOptions {
     uint64_t lobby_seed = 42;
     uint32_t lobby_station_cap = 16;
     std::map<std::string, float> lobby_rx_cfo_hz;  // --lobby-rx-cfo-hz "BRAVO:2.5,ALPHA:-2.5"
+    std::vector<channel::CfoProfilePoint> lobby_cfo_profile;  // --lobby-cfo-profile "0:73,100:-18"
+    std::map<std::string, float> lobby_rx_cfo_profile_scale;  // --lobby-rx-cfo-profile-scale "BRAVO:1,ALPHA:-1"
     std::map<std::string, float> lobby_rx_clock_ppm;  // --lobby-rx-clock-ppm "BRAVO:50,ALPHA:-50"
     channel::TxPaConfig lobby_tx_pa;  // --lobby-tx-pa "pep=0.5,drive_db=3" (the senders' ALC/PA)
     float lobby_rx_filter_low_hz = 0.0f;   // --lobby-rx-filter LOW-HIGH (every receiver's IF filter)
@@ -66,6 +68,9 @@ void usage() {
         << "  ota_simulator serve --bind HOST:PORT --tokens FILE [--udp-bind HOST:PORT]\n"
         << "      [--noise-bed-wav FILE.wav]\n"
         << "      [--lobby-rx-cfo-hz RX:HZ,...] [--lobby-rx-clock-ppm RX:PPM,...]\n"
+        << "      [--lobby-cfo-profile T:HZ,... --lobby-rx-cfo-profile-scale RX:S,...]  the dial\n"
+        << "                          offset over channel time (piecewise linear, phase-continuous);\n"
+        << "                          each receiver hears it times S (replaces --lobby-rx-cfo-hz)\n"
         << "      [--lobby-tx-pa on|pep=0.5,drive_db=3,p=2,sat_db=3,attack_ms=2,release_ms=300]\n"
         << "      [--lobby-rx-filter LOW-HIGH]  receivers' IF filter passband in Hz, e.g. 1250-1750\n"
         << "      [--lobby-rx-gain-db G]  receivers' audio level in dB (AF/line/sound-card gain), e.g. -30\n"
@@ -164,8 +169,18 @@ ServeOptions parseServeOptions(int argc, char** argv) {
             options.lobby_snr_db = std::stof(requireValue(i, argc, argv, arg));
         } else if (arg == "--lobby-seed") {
             options.lobby_seed = parseUint64(requireValue(i, argc, argv, arg), arg);
-        } else if (arg == "--lobby-rx-cfo-hz") {
-            // Comma-separated RECEIVER:HZ pairs (receiver = station callsign).
+        } else if (arg == "--lobby-cfo-profile") {
+            const auto parsed = channel::parseCfoProfileSpec(requireValue(i, argc, argv, arg));
+            if (!parsed) {
+                throw std::runtime_error(
+                    "--lobby-cfo-profile expects T:HZ[,T:HZ...] with T (s) increasing from >= 0 "
+                    "and |HZ| <= 500");
+            }
+            options.lobby_cfo_profile = *parsed;
+        } else if (arg == "--lobby-rx-cfo-hz" || arg == "--lobby-rx-cfo-profile-scale") {
+            // Comma-separated RECEIVER:VALUE pairs (receiver = station callsign).
+            auto& target = arg == "--lobby-rx-cfo-hz" ? options.lobby_rx_cfo_hz
+                                                      : options.lobby_rx_cfo_profile_scale;
             std::string spec = requireValue(i, argc, argv, arg);
             size_t pos = 0;
             while (pos < spec.size()) {
@@ -174,9 +189,9 @@ ServeOptions parseServeOptions(int argc, char** argv) {
                     spec.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
                 const size_t colon = item.find(':');
                 if (colon == std::string::npos || colon == 0) {
-                    throw std::runtime_error("--lobby-rx-cfo-hz expects RECEIVER:HZ[,RECEIVER:HZ]");
+                    throw std::runtime_error(arg + " expects RECEIVER:HZ[,RECEIVER:HZ]");
                 }
-                options.lobby_rx_cfo_hz[item.substr(0, colon)] = std::stof(item.substr(colon + 1));
+                target[item.substr(0, colon)] = std::stof(item.substr(colon + 1));
                 if (comma == std::string::npos) break;
                 pos = comma + 1;
             }
@@ -299,6 +314,8 @@ int runServe(int argc, char** argv) {
     lobby.seed = options.lobby_seed;
     lobby.station_cap = options.lobby_station_cap;
     lobby.rx_cfo_hz = options.lobby_rx_cfo_hz;
+    lobby.cfo_profile = options.lobby_cfo_profile;
+    lobby.rx_cfo_profile_scale = options.lobby_rx_cfo_profile_scale;
     lobby.rx_clock_ppm = options.lobby_rx_clock_ppm;
     lobby.tx_pa = options.lobby_tx_pa;
     lobby.rx_filter_low_hz = options.lobby_rx_filter_low_hz;
@@ -359,6 +376,18 @@ int runServe(int argc, char** argv) {
                          out += rx + ":" + std::to_string(hz);
                      }
                      return out.empty() ? std::string("none") : out;
+                 }()
+              << " lobby_cfo_profile=" << [&] {
+                     if (options.lobby_cfo_profile.empty()) return std::string("none");
+                     std::string out;
+                     for (const auto& point : options.lobby_cfo_profile) {
+                         if (!out.empty()) out += ',';
+                         out += std::to_string(point.t_s) + ":" + std::to_string(point.hz);
+                     }
+                     for (const auto& [rx, scale] : options.lobby_rx_cfo_profile_scale) {
+                         out += " " + rx + "x" + std::to_string(scale);
+                     }
+                     return out;
                  }()
               << " lobby_rx_clock_ppm=" << [&] {
                      std::string out;

@@ -62,6 +62,7 @@
 #include <thread>
 #include <memory>
 #include <functional>
+#include <limits>
 #include <chrono>
 #include <optional>
 
@@ -992,6 +993,21 @@ private:
 
     // Chirp correlation confidence score, historically dB-scaled but not physical SNR.
     float chirpSyncQualityDb(float correlation, float noise_floor);
+    // The multipath CFO phantom bound of the chirp the current waveform syncs on
+    // (signal_policy::chirpMultipathPhantomBoundHz: 4.8 Hz wideband, 0.5 Hz narrowband OFDM).
+    float chirpPhantomBoundHz() const;
+    // The carrier-offset acquisition range of the chirp the current waveform syncs on
+    // (sync/cfo_acquisition.hpp: +-100 Hz wideband, +-50 Hz narrowband).
+    float cfoAcquisitionRangeHz() const;
+    // Reverse-link tone-ACK carrier offset (INV-CFO-007, sender side). An ACK carries no chirp, so
+    // after the link's frequency moved a sender's tracker keeps the old value until the peer sends
+    // a chirp frame, and the ACK search (+-4.8 Hz around it, or one hypothesis once certified)
+    // misses every ACK. A CRC-proven ACK decoded beyond the tracked value's phantom bound sets
+    // this prior (its offset, +- one hypothesis step) until the tracker catches up; an armed
+    // window that expired undetected searches the whole acquisition range next time. Audio
+    // thread only (feedAudio and the monitor callback it runs). NaN = none.
+    float tone_ack_offset_hz_ = std::numeric_limits<float>::quiet_NaN();
+    float tone_ack_offset_halfwidth_hz_ = 0.0f;
 
     // Decode soft bits into frame data
     DecodeResult decodeFrame(const std::vector<float>& soft_bits, float snr, float cfo);
@@ -1014,7 +1030,8 @@ private:
     // probe would read as "no frame", so the receiver would keep commanding it).
     bool mcDpskBurstProvenByChirp() const {
         return connected_ && mode_ == protocol::WaveformMode::MC_DPSK &&
-               streaming_frame_policy::chirpSignatureReal(sync_correlation_, sync_chirp_cfo_hz_);
+               streaming_frame_policy::chirpSignatureReal(sync_correlation_, sync_chirp_cfo_hz_,
+                                                          cfoAcquisitionRangeHz());
     }
     // A burst's first frame failed at the DPSK rungs with data energy: the next pass waits for a
     // 16-FSK frame's span (mcDpskControlPeekSamples) and tries every rung again.

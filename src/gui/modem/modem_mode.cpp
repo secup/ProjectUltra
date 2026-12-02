@@ -24,6 +24,8 @@ static const char* getModeDescription(Modulation mod, CodeRate rate) {
         case Modulation::QAM16: mod_name = "16QAM"; break;
         case Modulation::QAM32: mod_name = "32QAM"; break;
         case Modulation::QAM64: mod_name = "64QAM"; break;
+        case Modulation::MFSK16: mod_name = "16FSK"; break;
+        case Modulation::MFSK16_FAST: mod_name = "16FSK-F"; break;
         default: mod_name = "???"; break;
     }
     const char* rate_name;

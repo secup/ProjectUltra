@@ -41,6 +41,25 @@ inline constexpr float kMaxPilotCFODriftHz = 2.0f;
 // PROTOTYPE value; principled form derives it from a peak-position-variance significance test.
 inline constexpr float kChirpTrustCorr = 0.85f;
 
+// Upper bound (Hz) of the dual-chirp multipath CFO phantom: a dominant-path switch between the
+// up- and down-chirp moves one correlation peak by up to the delay spread tau, a CFO error of
+// tau / (2 kappa) with kappa = fs / chirp_rate samples per Hz (lts_cfo_update.hpp), i.e.
+// tau x chirp_rate / 2. tau is bounded by the ITU-R F.1487 Poor design delay (2 ms), the worst
+// channel any waveform is specified for: the wideband chirp (300 -> 2700 Hz in 500 ms, 4800 Hz/s)
+// gives 4.8 Hz, the narrowband one (500 Hz in 1 s) 0.5 Hz. Noise moves a peak far less (the
+// chirp's processing gain is its time-bandwidth product, 31 dB wideband).
+inline constexpr float chirpMultipathPhantomBoundHz(float f_start_hz, float f_end_hz,
+                                                    float duration_ms) {
+    constexpr double kDesignMaxDelaySpreadS = 2.0e-3;
+    const double sweep_hz = f_end_hz > f_start_hz ? double(f_end_hz) - double(f_start_hz)
+                                                  : double(f_start_hz) - double(f_end_hz);
+    const double rate_hz_per_s = duration_ms > 0.0f ? sweep_hz / (double(duration_ms) / 1000.0)
+                                                    : 0.0;
+    return static_cast<float>(kDesignMaxDelaySpreadS * rate_hz_per_s / 2.0);
+}
+inline constexpr float kWidebandChirpPhantomBoundHz =
+    chirpMultipathPhantomBoundHz(300.0f, 2700.0f, 500.0f);
+
 // A waveform sync detector reports the start of its TRAINING span, not necessarily a
 // sample already present in the window it searched.  A dual-chirp detector can legally
 // lock the down-chirp at the end of the copied window and announce training after the

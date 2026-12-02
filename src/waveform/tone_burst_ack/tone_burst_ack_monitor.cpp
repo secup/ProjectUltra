@@ -121,6 +121,7 @@ void ToneBurstAckMonitor::feedAudio(const float* samples, size_t count) {
         // protocol layer's existing ack_timeout will handle the
         // retransmit; we go idle until armed again.
         armed_ = false;
+        ++consecutive_expired_windows_;
         // Forensic INFO: an expired-undetected window is the missed-ACK
         // signature — log enough to classify it from a standard rig log
         // (fed_in_window ~0 = capture never resumed / deaf at audio layer;
@@ -342,6 +343,7 @@ void ToneBurstAckMonitor::runDetectionPass() {
 
         last_detection_stream_offset_ = detected_stream_offset;
         ++detections_emitted_;
+        consecutive_expired_windows_ = 0;
 
         // §15 step 4d-late: disarm on successful decode. The protocol
         // layer's burst transport advances and will arm() again before

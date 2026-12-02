@@ -1,6 +1,7 @@
 #pragma once
 
 #include "protocol/frame_v2.hpp"
+#include "sync/cfo_acquisition.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -56,14 +57,17 @@ inline constexpr float kMinIdleNoiseRMSForPingGap = 1.0e-7f;
 // had proven (a wideband chirp reads ~0.28 at -6 dB and ~0.19 at -10 dB in-band, so a 0.30 floor
 // leaves the responder unable to PONG below about -5 dB). 0 = no chirp detected.
 inline constexpr float kPingCorrFloor = 0.0f;
-// A real dual chirp's up/down spacing implies a CFO inside the modem's acquisition range, +/-50 Hz.
+// A real dual chirp's up/down spacing implies a CFO inside the modem's acquisition range
+// (sync/cfo_acquisition.hpp: +/-100 Hz wideband, +/-50 Hz narrowband; the caller passes its chirp's).
 // The bound is in HERTZ because the same offset moves the pair by 2·CFO·fs/chirp_rate samples: 10
 // samples/Hz on the wideband chirp (2400 Hz in 500 ms) but 96 on the narrowband handshake chirp (500
 // Hz in 1 s). A sample bound would be +/-50 Hz on wideband but ~+/-5 Hz on narrowband, losing the
-// low-SNR PING path on a 7.3 Hz narrowband link (BUG-NARROW-PING-GAP).
-inline constexpr float kPingMaxChirpCfoHz = 50.0f;
-inline bool chirpSignatureReal(float chirp_corr, float chirp_cfo_hz) {
-    return chirp_corr > kPingCorrFloor && std::abs(chirp_cfo_hz) <= kPingMaxChirpCfoHz;
+// low-SNR PING path on a 7.3 Hz narrowband link (BUG-NARROW-PING-GAP). Until 2026-12-01 every chirp
+// was held to 50 Hz, and a link 73 Hz off never answered a PING (BUG-CFO-ACQUISITION-50HZ).
+inline constexpr float kPingMaxChirpCfoHz = sync::kCfoAcquisitionRangeHz;
+inline bool chirpSignatureReal(float chirp_corr, float chirp_cfo_hz,
+                               float acquisition_range_hz = kPingMaxChirpCfoHz) {
+    return chirp_corr > kPingCorrFloor && std::abs(chirp_cfo_hz) <= acquisition_range_hz;
 }
 inline constexpr size_t kDefaultFalseLockAdvanceSamples = 1024;
 inline constexpr size_t kMinFalseLockAdvanceSamples = 512;
@@ -137,7 +141,8 @@ inline PingFrameDecision evaluatePingFrame(
     bool ldpc_decode_attempted = false,
     float idle_noise_rms = 0.0f,
     float data_inband_rms = 0.0f,
-    float training_inband_rms = 0.0f) {
+    float training_inband_rms = 0.0f,
+    float acquisition_range_hz = kPingMaxChirpCfoHz) {
     PingFrameDecision decision;
 
     const size_t train_len = std::min(training_skip_samples, count);
@@ -180,7 +185,8 @@ inline PingFrameDecision evaluatePingFrame(
     // real audio instead of fabricating one and walling off the region behind a search floor.
     decision.ping_by_silence =
         !decision.buffer_invalid && decision.ratio < kPingMaxDataToTrainingRMSRatio;
-    const bool chirp_signature_real = chirpSignatureReal(chirp_corr, chirp_cfo_hz);
+    const bool chirp_signature_real =
+        chirpSignatureReal(chirp_corr, chirp_cfo_hz, acquisition_range_hz);
     const bool no_valid_frame = !ldpc_decode_succeeded || !ldpc_magic_valid;
     // PATH2 is for chirp-only probes whose payload area was too weak/noisy to
     // justify an LDPC decode. Once a full LDPC attempt has been made on a

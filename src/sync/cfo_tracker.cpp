@@ -34,7 +34,7 @@ float CFOTracker::clampReference(const char* log_prefix) const {
 // clamp + its "CFO sanity" log. Returns measured when un-clamped, accepted when clamped. The caller
 // still applies the genie-timing diag override and stores the final value back into the tracker.
 float CFOTracker::seedFromChirp(float measured_cfo, float correlation, bool connected,
-                                const char* log_prefix) const {
+                                const char* log_prefix, float phantom_bound_hz) {
     const float known = clampReference(log_prefix);
     if (!std::isfinite(measured_cfo)) {
         LOG_MODEM(WARN, "[%s] CFO sanity: non-finite chirp estimate rejected", log_prefix);
@@ -43,6 +43,37 @@ float CFOTracker::seedFromChirp(float measured_cfo, float correlation, bool conn
     const auto decision =
         signal_policy::limitConnectedCFODrift(connected, measured_cfo, known, correlation,
                                               established_.load());
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (decision.clamped && phantom_bound_hz > 0.0f &&
+        std::abs(decision.diff_hz) > phantom_bound_hz) {
+        // INV-CFO-007: beyond the multipath phantom bound - a false peak or a real change.
+        if (!connected) {
+            pending_step_cfo_ = std::numeric_limits<float>::quiet_NaN();
+            LOG_MODEM(INFO,
+                      "[%s] CFO: chirp %.1f Hz is %.1f Hz from the last frame's %.1f Hz, beyond the "
+                      "%.1f Hz multipath phantom bound: taken (another transmitter or a retuned "
+                      "link; corr=%.2f)",
+                      log_prefix, measured_cfo, decision.diff_hz, known, phantom_bound_hz,
+                      correlation);
+            return measured_cfo;
+        }
+        if (confirmStepLocked(measured_cfo, phantom_bound_hz)) {
+            LOG_MODEM(INFO,
+                      "[%s] CFO step: two consecutive chirps read %.1f Hz, %.1f Hz from %.1f Hz "
+                      "(beyond the %.1f Hz phantom bound): the link's frequency moved - taken as "
+                      "the session's CFO (corr=%.2f)",
+                      log_prefix, measured_cfo, decision.diff_hz, known, phantom_bound_hz,
+                      correlation);
+            return measured_cfo;
+        }
+        LOG_MODEM(INFO,
+                  "[%s] CFO sanity: measured=%.1f, known=%.1f, corr=%.2f, diff=%.1f beyond the "
+                  "%.1f Hz phantom bound: held for one reading (a CFO step if the next agrees)",
+                  log_prefix, measured_cfo, known, correlation, decision.diff_hz,
+                  phantom_bound_hz);
+        return decision.accepted_cfo;
+    }
+    pending_step_cfo_ = std::numeric_limits<float>::quiet_NaN();
     if (decision.clamped) {
         LOG_MODEM(INFO,
                   "[%s] CFO sanity: measured=%.1f, known=%.1f, corr=%.2f, diff=%.1f > %.1f, using known",
@@ -80,13 +111,32 @@ signal_policy::PilotCFOUpdate CFOTracker::ingestPilotResidual(
 // signal_policy::connectedAnchorCFOSeed for the measured evidence: 25% of
 // full-anchor groups killed at 16QAM vs 0% of warm-LTS groups over 4 gate runs).
 float CFOTracker::seedFromChirpConnectedAnchor(float measured_cfo, float correlation,
-                                               const char* log_prefix) const {
+                                               const char* log_prefix, float phantom_bound_hz) {
     const float known = clampReference(log_prefix);
     std::lock_guard<std::mutex> lock(state_mutex_);
     if (!std::isfinite(measured_cfo)) {
         LOG_MODEM(WARN, "[%s] Full-anchor CFO: non-finite chirp estimate rejected", log_prefix);
         return std::isfinite(known) ? known : 0.0f;
     }
+    // INV-CFO-007: a reading beyond the phantom bound of the warm/known value is a false peak or a
+    // real change, never the fade jitter the warm-keep protects against.
+    if (established_.load() && phantom_bound_hz > 0.0f && std::isfinite(known) &&
+        std::abs(measured_cfo - known) > phantom_bound_hz) {
+        if (confirmStepLocked(measured_cfo, phantom_bound_hz)) {
+            LOG_MODEM(INFO,
+                      "[%s] Full-anchor CFO step: two consecutive chirps read %.1f Hz, %.1f Hz "
+                      "from %.1f Hz (beyond the %.1f Hz phantom bound): taken (corr=%.2f)",
+                      log_prefix, measured_cfo, measured_cfo - known, known, phantom_bound_hz,
+                      correlation);
+            return measured_cfo;
+        }
+        LOG_MODEM(INFO,
+                  "[%s] Full-anchor CFO: chirp %.2f Hz is beyond the %.1f Hz phantom bound of "
+                  "%.2f Hz: held for one reading (corr=%.2f)",
+                  log_prefix, measured_cfo, phantom_bound_hz, known, correlation);
+        return known;
+    }
+    pending_step_cfo_ = std::numeric_limits<float>::quiet_NaN();
     const auto seed = signal_policy::connectedAnchorCFOSeed(
         measured_cfo, known, correlation, pilot_seeded_.load(), established_.load());
     if (!seed.used_warm && seed.accepted_cfo != measured_cfo) {

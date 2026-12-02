@@ -569,8 +569,11 @@ DecodeResult StreamingDecoder::makeMcDpskCompactResult(Bytes v2_frame, float snr
     result.sync_quality_db = snr_db;
     result.cfo_hz = cfo_hz;
     // The callers route the frame's measured SNR (populateDecodeMetrics, MCDPSK_IN_BAND) before
-    // delivering it.
+    // delivering it. The rung is the waveform's at return: a first frame that decoded at another
+    // rung leaves the waveform configured at it.
+    result.decoded_mcdpsk = true;
     if (waveform_) {
+        result.decoded_mcdpsk_mod = waveform_->getModulation();
         last_mc_dpsk_rx_modulation_.store(static_cast<int>(waveform_->getModulation()),
                                           std::memory_order_relaxed);
     }
@@ -638,6 +641,32 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
             soft_bits = std::move(alt_bits);
             adoptGeometry(decoded_cw);
             return makeMcDpskCompactResult(std::move(decoded.v2_frame), sync_snr_, sync_cfo_);
+        }
+    }
+    // INV-CFO-007: this frame's own chirp read a CFO beyond the multipath phantom bound of the one
+    // the tracker held it at (a CFO step waiting for its second reading). The frame's timing came
+    // from that reading, so a decode at it is the step's proof: the receiver follows a link whose
+    // frequency moved (a receiver that corrected its clock, a retune) without losing this frame.
+    const float chirp_cfo = sync_chirp_cfo_hz_;
+    if (std::isfinite(chirp_cfo) && std::abs(chirp_cfo - decode_cfo) > chirpPhantomBoundHz()) {
+        for (const Modulation alt : protocol::connection_policy::kMcDpskRungModulations) {
+            mc->configure(alt, code_rate_);
+            mc->setFrequencyOffset(chirp_cfo);
+            if (!processWaveformForCodewords(frame, 1)) {
+                continue;
+            }
+            std::vector<float> step_bits = mc->getSoftBits();
+            decoded = attempt(step_bits, decoded_cw);
+            if (decoded.ok) {
+                LOG_MODEM(INFO, "[%s] MC-DPSK compact first frame decodes at its chirp's CFO %.1f Hz "
+                          "(held at %.1f Hz, %s): CFO step proven by the frame",
+                          log_prefix_.c_str(), chirp_cfo, decode_cfo, modulationToString(alt));
+                cfo_tracker_.adoptDecodedStep(chirp_cfo);
+                sync_cfo_ = chirp_cfo;
+                soft_bits = std::move(step_bits);
+                adoptGeometry(decoded_cw);
+                return makeMcDpskCompactResult(std::move(decoded.v2_frame), sync_snr_, chirp_cfo);
+            }
         }
     }
     mc->configure(configured, code_rate_);

@@ -509,6 +509,90 @@ void test_weak_chirp_does_not_establish() {
     CHECK_CLOSE(t.tracked(), 7.3f, 1e-3f, "weak evidence never overwrites a measurement");
 }
 
+// INV-CFO-007: beyond the chirp's multipath phantom bound a reading is a false peak or a real change
+// of the link's frequency. On air (20m, 2026-12-01) a web SDR's clock correction moved the link from
+// +73 to -18 Hz and the clamp held +73 for every later chirp (corr ~0.5 < 0.85): all data lost.
+void test_cfo_step() {
+    using ultra::sync::CFOTracker;
+    using ultra::sync::signal_policy::chirpMultipathPhantomBoundHz;
+    using ultra::sync::signal_policy::kWidebandChirpPhantomBoundHz;
+    CHECK_CLOSE(kWidebandChirpPhantomBoundHz, 4.8f, 1e-4f, "wideband chirp: 2 ms x 4800 Hz/s / 2");
+    CHECK_CLOSE(chirpMultipathPhantomBoundHz(1250.0f, 1750.0f, 1000.0f), 0.5f, 1e-4f,
+                "narrowband OFDM chirp: 500 Hz in 1 s");
+    const float bound = kWidebandChirpPhantomBoundHz;
+    {
+        CFOTracker t;  // a certified session at +73 Hz, then the link moves to -18 Hz
+        t.store(73.2f);
+        t.setSessionReference(73.2f);
+        t.applyBurstDecodeOutcome(4, 4);
+        CHECK_CLOSE(t.seedFromChirp(-13.7f, 0.51f, true, "test", bound), 73.2f, 1e-4f,
+                    "connected: one reading beyond the bound is held");
+        CHECK_CLOSE(t.seedFromChirp(-13.9f, 0.54f, true, "test", bound), -13.9f, 1e-4f,
+                    "the next agreeing reading proves the step");
+        CHECK(!t.pilotSeeded(), "the old certificate is dropped");
+        CHECK_CLOSE(t.tracked(), -13.9f, 1e-4f, "the tracker holds the new value");
+        CHECK_CLOSE(t.sessionReferenceCfoHz(), -13.9f, 1e-4f, "and so does the session reference");
+        CHECK_CLOSE(t.seedFromChirp(-16.0f, 0.5f, true, "test", bound), -13.9f, 1e-4f,
+                    "a phantom-sized wobble after the step is clamped to the new value");
+    }
+    {
+        CFOTracker t;  // false peaks: random, they do not agree
+        t.store(7.3f);
+        t.setSessionReference(7.3f);
+        CHECK_CLOSE(t.seedFromChirp(40.0f, 0.4f, true, "test", bound), 7.3f, 1e-4f, "held");
+        CHECK_CLOSE(t.seedFromChirp(-60.0f, 0.4f, true, "test", bound), 7.3f, 1e-4f,
+                    "two readings that disagree prove nothing");
+        CHECK_CLOSE(t.seedFromChirp(7.4f, 0.4f, true, "test", bound), 7.4f, 1e-4f,
+                    "a reading at the tracked value passes");
+        CHECK_CLOSE(t.seedFromChirp(-60.5f, 0.4f, true, "test", bound), 7.3f, 1e-4f,
+                    "a good reading in between clears the waiting one: no step from stale evidence");
+        CHECK_CLOSE(t.tracked(), 7.3f, 1e-4f, "the tracked value is untouched");
+    }
+    {
+        CFOTracker t;  // phantoms (inside the bound) are still clamped, forever
+        t.store(7.3f);
+        t.setSessionReference(7.3f);
+        CHECK_CLOSE(t.seedFromChirp(5.0f, 0.5f, true, "test", bound), 7.3f, 1e-4f, "phantom clamped");
+        CHECK_CLOSE(t.seedFromChirp(5.0f, 0.5f, true, "test", bound), 7.3f, 1e-4f,
+                    "repeated phantoms never step");
+    }
+    {
+        CFOTracker t;  // an idle receiver: the last frame may have been another station
+        t.store(73.2f);
+        const float taken = t.seedFromChirp(-18.0f, 0.5f, false, "test", bound);
+        CHECK_CLOSE(taken, -18.0f, 1e-4f, "idle: a reading beyond the bound is taken at once");
+        t.store(taken);  // the caller stores the accepted value (streaming_sync_acquisition.cpp)
+        CHECK_CLOSE(t.seedFromChirp(-16.0f, 0.5f, false, "test", bound), -18.0f, 1e-4f,
+                    "idle: a phantom-sized low-confidence jump is still clamped");
+    }
+    {
+        CFOTracker t;  // the connected OFDM full anchor: a certified warm value
+        t.store(7.32f);
+        t.applyBurstDecodeOutcome(4, 4);
+        CHECK_CLOSE(t.seedFromChirpConnectedAnchor(-20.0f, 0.9f, "test", bound), 7.32f, 1e-4f,
+                    "anchor: one reading beyond the bound is held");
+        CHECK_CLOSE(t.seedFromChirpConnectedAnchor(-20.3f, 0.9f, "test", bound), -20.3f, 1e-4f,
+                    "anchor: the second agreeing reading moves the warm value");
+        CHECK(!t.pilotSeeded(), "anchor step drops the certificate");
+        CHECK_CLOSE(t.seedFromChirpConnectedAnchor(-22.5f, 0.9f, "test", bound), -20.3f, 1e-4f,
+                    "anchor: back to the phantom rules around the new value");
+    }
+    {
+        CFOTracker t;  // a frame decoded at its own chirp's reading proves the step at once
+        t.store(73.2f);
+        t.setSessionReference(73.2f);
+        t.applyBurstDecodeOutcome(4, 4);
+        t.adoptDecodedStep(-18.0f);
+        CHECK_CLOSE(t.tracked(), -18.0f, 1e-4f, "decoded step: tracked");
+        CHECK_CLOSE(t.sessionReferenceCfoHz(), -18.0f, 1e-4f, "decoded step: session reference");
+        CHECK(!t.pilotSeeded(), "decoded step: no certificate from before the step");
+        CHECK_CLOSE(t.seedFromChirp(-16.0f, 0.5f, true, "test", bound), -18.0f, 1e-4f,
+                    "decoded step: the next phantom is clamped to the new value");
+        t.adoptDecodedStep(std::numeric_limits<float>::quiet_NaN());
+        CHECK_CLOSE(t.tracked(), -18.0f, 1e-4f, "a non-finite step is ignored");
+    }
+}
+
 int main() {
     test_mean_abs_llr();
     test_future_training_start_is_deferred_not_clamped();
@@ -521,6 +605,7 @@ int main() {
     test_pilot_cfo_update();
     test_burst_outcome_cfo_reconciliation();
     test_weak_chirp_does_not_establish();
+    test_cfo_step();
 
     if (tests_failed != 0) {
         std::cout << "StreamingSignalPolicy: " << (tests_run - tests_failed)

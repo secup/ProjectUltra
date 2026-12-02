@@ -14,7 +14,9 @@
 
 #include "gui/modem/modem_engine.hpp"
 #include "io/wav_io.hpp"
+#include "protocol/connection_policy.hpp"
 #include "protocol/frame_v2.hpp"
+#include "protocol/mcdpsk_frame.hpp"
 #include "protocol/waveform_selection.hpp"
 #include "sim/cli_enums.hpp"
 #include "sync/acquisition_mode.hpp"
@@ -74,7 +76,10 @@ void printUsage(const char* prog) {
     std::cerr << "                  the narrowband ladder's rungs). One ModemEngine receiver\n";
     std::cerr << "                  per state hears the whole recording, like the GUI\n";
     std::cerr << "  -m <mod>        OFDM data modulation: qpsk, 8psk, 16qam, 32qam\n";
-    std::cerr << "                  (ptx default: qpsk; prx default: every rung)\n";
+    std::cerr << "                  (ptx default: qpsk; prx default: every rung); ptx -w mcdpsk:\n";
+    std::cerr << "                  a session rung, 16fsk, 16fsk-f or dqpsk (compact frames)\n";
+    std::cerr << "  prx -s/-d       Sender and receiver callsigns: adds the MC-DPSK session\n";
+    std::cerr << "                  rungs' receivers (their frames' CRC is seeded from both)\n";
     std::cerr << "  -r <rate>       Code rate: r1_4, r1_2, r2_3, r3_4\n";
     std::cerr << "                  (ptx default: r1_4; prx default: every rung)\n";
     std::cerr << "  --log-level <error|warn|info|debug|trace>\n";
@@ -157,6 +162,37 @@ bool isOfdmDataModulation(Modulation mod) {
            mod == Modulation::QAM32;
 }
 
+// The MC-DPSK data rungs a session runs (connection_policy ladder: 16-FSK, 16-FSK-F, DQPSK).
+std::optional<protocol::connection_policy::LadderRung> mcDpskSessionRung(Modulation mod) {
+    using protocol::LadderRungId;
+    switch (mod) {
+        case Modulation::MFSK16:
+            return protocol::connection_policy::ladderRungForId(LadderRungId::ROBUST_LOW);
+        case Modulation::MFSK16_FAST:
+            return protocol::connection_policy::ladderRungForId(LadderRungId::ROBUST_MID);
+        case Modulation::DQPSK:
+            return protocol::connection_policy::ladderRungForId(LadderRungId::ROBUST);
+        default: return std::nullopt;
+    }
+}
+
+// Put `modem` in the state a connected MC-DPSK session is in at `rung` once its data mode is
+// committed (the GUI's data-mode callback, then the CONNECTED entry's session addresses): the
+// rung's profile and constellation, its frame size, and compact DATA frames whose CRC is seeded
+// from the direction's callsign hashes (INV-MCDPSK-FRAME-001).
+void joinMcDpskSessionRung(ModemEngine& modem, const protocol::connection_policy::LadderRung& rung,
+                           uint32_t local_hash, uint32_t peer_hash) {
+    const Modulation mod = rung.modulation;
+    modem.setMCDPSKProfile(rung.num_carriers, rung.samples_per_symbol,
+                           (mod == Modulation::DBPSK || isMfskModulation(mod)) ? 1
+                           : mod == Modulation::D8PSK                          ? 3
+                                                                               : 2);
+    modem.joinConnectedSession(protocol::WaveformMode::MC_DPSK, mod, rung.code_rate);
+    modem.setDataMode(mod, rung.code_rate);
+    modem.setFixedFrameCodewords(rung.cw_count);
+    modem.setMcDpskSessionAddresses(local_hash, peer_hash);
+}
+
 bool hasWavExtension(const std::string& path) {
     if (path.size() < 4) return false;
     std::string ext = path.substr(path.size() - 4);
@@ -182,10 +218,11 @@ int runProtocolTx(const char* message, const char* output_file,
     // Data modulation: OFDM is coherent-only; MC-DPSK data carries its preset's modulation.
     Modulation mod = Modulation::QPSK;
     if (waveform == WaveformType::DPSK) {
-        mod = mcDpskModulationForConfig(modem.getMCDPSKConfig());
-        if (mod_opt && *mod_opt != mod) {
-            std::cerr << "Error: MC-DPSK data uses the connection preset's "
-                      << modulationToString(mod) << "; -m applies to OFDM data\n";
+        // Without -m: the connection preset's modulation, a v2 frame chain. With -m: a session
+        // rung (16fsk, 16fsk-f, dqpsk) and the compact frames a session sends at it.
+        mod = mod_opt.value_or(mcDpskModulationForConfig(modem.getMCDPSKConfig()));
+        if (mod_opt && !mcDpskSessionRung(*mod_opt)) {
+            std::cerr << "Error: MC-DPSK data rungs are 16fsk, 16fsk-f and dqpsk\n";
             return 1;
         }
     } else {
@@ -236,9 +273,28 @@ int runProtocolTx(const char* message, const char* output_file,
         // frames are as long as their payload.
         frame_type = "DATA";
         const auto mode = toWaveformMode(waveform);
-        modem.joinConnectedSession(mode, mod, rate);
         const std::string text(message);
-        if (protocol::isOFDMMode(mode)) {
+        const auto mc_rung = (mode == protocol::WaveformMode::MC_DPSK && mod_opt)
+                                 ? mcDpskSessionRung(*mod_opt)
+                                 : std::nullopt;
+        if (mc_rung) {
+            joinMcDpskSessionRung(modem, *mc_rung, v2::hashCallsign(src_call),
+                                  v2::hashCallsign(dst_call));
+        } else {
+            modem.joinConnectedSession(mode, mod, rate);
+        }
+        if (mc_rung) {
+            const size_t capacity =
+                protocol::mcdpsk_frame::payloadCapacity(mc_rung->cw_count, mc_rung->code_rate);
+            if (text.size() > capacity) {
+                std::cerr << "Error: " << text.size() << " bytes do not fit one "
+                          << modulationToString(mc_rung->modulation) << " frame (" << capacity
+                          << " bytes)\n";
+                return 1;
+            }
+            auto frame = v2::DataFrame::makeData(src_call, dst_call, 1, text);
+            samples = modem.transmit(frame.serialize());
+        } else if (protocol::isOFDMMode(mode)) {
             const int cw = modem.getFixedFrameCodewords();
             const size_t capacity = v2::getFixedFramePayloadCapacity(rate, cw);
             if (text.size() > capacity) {
@@ -259,7 +315,8 @@ int runProtocolTx(const char* message, const char* output_file,
     std::cerr << "  Frame: " << frame_type;
     if (frame_type == "DATA") {
         std::cerr << " (" << waveformLabel(waveform) << " " << modulationToString(mod) << " "
-                  << codeRateToString(rate) << ")";
+                  << codeRateToString(waveform == WaveformType::DPSK ? CodeRate::R1_4 : rate)
+                  << ")";
     } else {
         std::cerr << (waveform == WaveformType::OFDM_NARROW ? " (narrowband MC-DPSK)" : " (MC-DPSK)");
     }
@@ -303,6 +360,11 @@ struct ReceiverState {
     std::optional<protocol::WaveformMode> session;  // empty: idle (PING / CONNECT / control)
     Modulation mod = Modulation::QPSK;
     CodeRate rate = CodeRate::R1_4;
+    // An MC-DPSK session rung (16-FSK, 16-FSK-F, DQPSK) and the direction's callsign hashes: its
+    // compact DATA frames check their CRC against them.
+    std::optional<protocol::connection_policy::LadderRung> mc_rung;
+    uint32_t local_hash = 0;
+    uint32_t peer_hash = 0;
 };
 
 struct Heard {
@@ -314,6 +376,8 @@ struct Heard {
     float cfo_hz = 0.0f;
     bool has_evm = false;
     float evm_db = 0.0f;
+    Modulation mcdpsk_mod = Modulation::AUTO;  // the MC-DPSK rung a session frame decoded at
+    std::string heard_by;                      // the receiver state's label
 };
 
 // Feed `audio` to a fresh ModemEngine in `state` the way the GUI feeds its own receiver in
@@ -325,7 +389,11 @@ std::vector<Heard> listen(const ReceiverState& state, const std::vector<float>& 
     // and with none set it takes the log label for one. A recording decoder hears every station.
     ModemEngine modem;
     modem.setSynchronousMode(true);
-    if (state.session) modem.joinConnectedSession(*state.session, state.mod, state.rate);
+    if (state.mc_rung) {
+        joinMcDpskSessionRung(modem, *state.mc_rung, state.local_hash, state.peer_hash);
+    } else if (state.session) {
+        modem.joinConnectedSession(*state.session, state.mod, state.rate);
+    }
 
     std::vector<Heard> heard;
     constexpr size_t kChunk = 960;                 // 20 ms
@@ -342,11 +410,21 @@ std::vector<Heard> listen(const ReceiverState& state, const std::vector<float>& 
         measured.cfo_hz = r.cfo_hz;
         measured.has_evm = r.has_evm_snr_db;
         measured.evm_db = r.evm_snr_db;
+        if (r.decoded_mcdpsk) measured.mcdpsk_mod = r.decoded_mcdpsk_mod;
     });
     modem.setRawDataCallback([&](const Bytes& data, bool /*physical_turn_complete*/) {
         Heard h = measured;
         h.time_s = now_s();
         h.receiver = state.label;
+        h.heard_by = state.label;
+        // A session receiver also re-demodulates a failed first frame at the other rungs: name the
+        // rung a DATA frame decoded at, not the receiver's (handshake and control frames ride their
+        // own fixed profiles).
+        const auto header = v2::parseHeader(data);
+        if (state.mc_rung && h.mcdpsk_mod != Modulation::AUTO && header.valid &&
+            header.type == v2::FrameType::DATA) {
+            h.receiver = std::string("MC-DPSK ") + modulationToString(h.mcdpsk_mod);
+        }
         h.data = data;
         heard.push_back(std::move(h));
     });
@@ -456,7 +534,8 @@ bool loadAudio(const char* input_file, std::vector<float>& audio) {
 }
 
 int runProtocolRx(const char* input_file, WaveformType waveform,
-                  std::optional<CodeRate> rate_opt, std::optional<Modulation> mod_opt) {
+                  std::optional<CodeRate> rate_opt, std::optional<Modulation> mod_opt,
+                  const std::optional<std::pair<std::string, std::string>>& session_calls) {
     std::cerr << "Protocol RX";
     if (input_file) std::cerr << " from " << input_file;
     std::cerr << "\n";
@@ -464,6 +543,9 @@ int runProtocolRx(const char* input_file, WaveformType waveform,
     if (mod_opt && !isOfdmDataModulation(*mod_opt)) {
         std::cerr << "Error: -m selects the OFDM data modulation: qpsk, 8psk, 16qam or 32qam\n";
         return 1;
+    }
+    if (session_calls && rate_opt) {
+        std::cerr << "Note: MC-DPSK session rungs run R1/4; -r applies to the OFDM receivers\n";
     }
 
     std::vector<float> audio;
@@ -478,6 +560,19 @@ int runProtocolRx(const char* input_file, WaveformType waveform,
     if (waveform == WaveformType::AUTO || waveform == WaveformType::DPSK) {
         states.push_back({"MC-DPSK", std::nullopt});                    // PING, CONNECT, control
         states.push_back({"MC-DPSK", protocol::WaveformMode::MC_DPSK});  // MC-DPSK data
+        // A session's compact MC-DPSK DATA frames check their CRC against the two callsigns
+        // (-s sender, -d receiver): one receiver per session rung.
+        if (session_calls && !mod_opt) {
+            for (const Modulation m :
+                 {Modulation::MFSK16, Modulation::MFSK16_FAST, Modulation::DQPSK}) {
+                ReceiverState st{std::string("MC-DPSK ") + modulationToString(m),
+                                 protocol::WaveformMode::MC_DPSK, m, CodeRate::R1_4};
+                st.mc_rung = mcDpskSessionRung(m);
+                st.local_hash = v2::hashCallsign(session_calls->second);
+                st.peer_hash = v2::hashCallsign(session_calls->first);
+                states.push_back(std::move(st));
+            }
+        }
     }
     struct OfdmPlan {
         protocol::WaveformMode mode;
@@ -529,20 +624,28 @@ int runProtocolRx(const char* input_file, WaveformType waveform,
     // MC-DPSK receivers, an OFDM control frame on every rung). Keep the first, earliest report.
     std::stable_sort(all.begin(), all.end(),
                      [](const Heard& a, const Heard& b) { return a.time_s < b.time_s; });
-    // A PING is a bare dual chirp, and every OFDM frame of a recording opens with one: an idle
-    // MC-DPSK receiver reads the chirp of a short OFDM frame followed by silence as a PING. Such
-    // a PING is that frame's preamble, not a frame of its own.
-    auto opensOfdmFrame = [&](const Heard& ping) {
+    // A PING is a bare dual chirp, and every OFDM frame and MC-DPSK session frame of a recording
+    // opens with one: an idle MC-DPSK receiver reads the chirp of a frame it cannot demodulate as a
+    // PING. Such a PING is that frame's preamble, not a frame of its own.
+    auto opensSessionFrame = [&](const Heard& ping) {
         return std::any_of(all.begin(), all.end(), [&](const Heard& o) {
-            return !o.ping && o.receiver.rfind("OFDM", 0) == 0 &&
-                   o.time_s >= ping.time_s - 0.5 && o.time_s - ping.time_s < 4.0;
+            const bool session_frame =
+                o.receiver.rfind("OFDM", 0) == 0 || o.receiver.rfind("MC-DPSK ", 0) == 0;
+            return !o.ping && session_frame && o.time_s >= ping.time_s - 0.5 &&
+                   o.time_s - ping.time_s < 4.0;
         });
     };
     std::vector<Heard> frames;
     for (auto& h : all) {
-        if (h.ping && opensOfdmFrame(h)) continue;
+        if (h.ping && opensSessionFrame(h)) continue;
+        // The same frame from two receivers: a session receiver that first tried its own rung
+        // reports a frame of another rung up to ~3.5 s after the matching receiver. One receiver
+        // reports a frame once, and repeats of a frame are at least a frame length apart (a 16-FSK
+        // CONNECT 5.6 s); PINGs carry no bytes, so two PINGs 3.2 s apart only merge within 1.5 s.
         const bool duplicate = std::any_of(frames.begin(), frames.end(), [&](const Heard& f) {
-            return f.ping == h.ping && f.data == h.data && std::fabs(f.time_s - h.time_s) < 1.5;
+            const double window = (f.heard_by == h.heard_by || h.ping) ? 1.5 : 4.5;
+            return f.ping == h.ping && f.data == h.data &&
+                   std::fabs(f.time_s - h.time_s) < window;
         });
         if (!duplicate) frames.push_back(std::move(h));
     }
@@ -591,6 +694,7 @@ int main(int argc, char* argv[]) {
     const char* input_file = nullptr;
     std::string src_call = "N0CALL";
     std::string dst_call = "CQ";
+    bool calls_given = false;  // prx: -s/-d name an MC-DPSK session's two stations
     WaveformType waveform = WaveformType::AUTO;
     std::optional<CodeRate> rate;
     std::optional<Modulation> mod;
@@ -603,8 +707,10 @@ int main(int argc, char* argv[]) {
             output_file = argv[++i];
         } else if (strcmp(argv[i], "-s") == 0 && i + 1 < argc) {
             src_call = argv[++i];
+            calls_given = true;
         } else if (strcmp(argv[i], "-d") == 0 && i + 1 < argc) {
             dst_call = argv[++i];
+            calls_given = true;
         } else if (strcmp(argv[i], "-w") == 0 && i + 1 < argc) {
             const char* value = argv[++i];
             auto parsed = parseWaveform(value);
@@ -616,9 +722,18 @@ int main(int argc, char* argv[]) {
             waveform = *parsed;
         } else if (strcmp(argv[i], "-m") == 0 && i + 1 < argc) {
             const char* value = argv[++i];
-            auto parsed = tools::cli::parseModulation(value);
+            const std::string token = tools::cli::normalizedToken(value);
+            std::optional<Modulation> parsed;
+            if (token == "16fsk") {
+                parsed = Modulation::MFSK16;
+            } else if (token == "16fsk_f") {
+                parsed = Modulation::MFSK16_FAST;
+            } else {
+                parsed = tools::cli::parseModulation(value);
+            }
             if (!parsed) {
-                std::cerr << "Unknown modulation: " << value << " (use qpsk, 8psk, 16qam, 32qam)\n";
+                std::cerr << "Unknown modulation: " << value
+                          << " (use qpsk, 8psk, 16qam, 32qam; MC-DPSK: 16fsk, 16fsk-f, dqpsk)\n";
                 return 1;
             }
             mod = *parsed;
@@ -695,7 +810,9 @@ int main(int argc, char* argv[]) {
         return runProtocolTx(input_file, output_file, src_call, dst_call, waveform, rate, mod);
     } else if (strcmp(command, "prx") == 0) {
         sync::preferChirpAcquisitionWithoutHandshake();
-        return runProtocolRx(input_file, waveform, rate, mod);
+        std::optional<std::pair<std::string, std::string>> session_calls;
+        if (calls_given) session_calls = std::make_pair(src_call, dst_call);
+        return runProtocolRx(input_file, waveform, rate, mod, session_calls);
     } else {
         std::cerr << "Unknown command: " << command << "\n";
         printUsage(argv[0]);

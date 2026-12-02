@@ -50,6 +50,17 @@ run_case(disconnect disconnect.f32 "disconnect" "-w;mcdpsk" "DISCONNECT" "1")
 run_case(mcdpsk_data mc_data.f32 "Hello MC;-w;mcdpsk" "-w;mcdpsk"
          "MC-DPSK +DATA from 0x[0-9A-F]+, 8 bytes: \"Hello MC\"" "1")
 
+# A session's MC-DPSK data rungs: compact frames (INV-MCDPSK-FRAME-001) whose CRC is seeded from the
+# two callsigns, so prx is told them (-s sender, -d receiver). Every frame is reported once, under
+# the rung it decoded at (a session receiver also re-demodulates a failed first frame at the other
+# rungs), and the 16-FSK frame's chirp is not also a PING.
+run_case(mcdpsk_16fsk mc_16fsk.f32 "Hello 16FSK;-w;mcdpsk;-m;16fsk" "-w;mcdpsk;-s;VE2ABC;-d;VE2XYZ"
+         "MC-DPSK 16FSK +DATA .*\"Hello 16FSK\"" "1")
+run_case(mcdpsk_16fsk_f mc_16fsk_f.f32 "Hello 16FSK-F;-w;mcdpsk;-m;16fsk-f" "-s;VE2ABC;-d;VE2XYZ"
+         "MC-DPSK 16FSK-F +DATA .*\"Hello 16FSK-F\"" "1")
+run_case(mcdpsk_dqpsk mc_dqpsk.f32 "Hello DQPSK;-w;mcdpsk;-m;dqpsk" "-w;mcdpsk;-s;VE2ABC;-d;VE2XYZ"
+         "MC-DPSK DQPSK +DATA .*\"Hello DQPSK\"" "1")
+
 # OFDM data, one frame per rung family. The QPSK frame runs every receiver (the default): the
 # frame's own chirp must not also be reported as a PING.
 run_case(ofdm_qpsk qpsk.wav "Hello QPSK;-w;ofdm;-m;qpsk;-r;r1_2" ""

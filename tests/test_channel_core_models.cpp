@@ -415,6 +415,81 @@ void checkStreamingCfoAcrossChunks() {
     }
 }
 
+// A dial-offset profile (ChannelConfig::cfo_profile) with a step: before it every frequency moves by
+// the first value, after it by the second, phase-continuous (no click: the shifted tone's
+// sample-to-sample change never exceeds the steady tone's), chunk-invariant; a profile starting at
+// 0 Hz still wraps the model; a ramp moves the tone by the interpolated offset. (A web SDR's GPS
+// clock correction stepped one receiver by 91 Hz mid-test; a rig drifts as it warms up.)
+void checkCfoStep() {
+    using ultra::ota_channel_core::FrequencyShiftChannelModel;
+    using ultra::ota_channel_core::parseCfoProfileSpec;
+    using ultra::ota_channel_core::cfoProfileHzAt;
+    constexpr double kBefore = 7.3, kAfter = -18.0, kStepS = 1.5, kTone = 1500.0;
+    assert(!parseCfoProfileSpec("1:5,1:6") && !parseCfoProfileSpec("0:600") &&
+           !parseCfoProfileSpec("-1:5") && !parseCfoProfileSpec(""));
+    const auto ramp = parseCfoProfileSpec("0:0,10:5");
+    assert(ramp && std::abs(cfoProfileHzAt(*ramp, 4.0) - 2.0f) < 1e-5f &&
+           cfoProfileHzAt(*ramp, 20.0) == 5.0f && cfoProfileHzAt(*ramp, 0.0) == 0.0f);
+    ChannelConfig cfg;
+    cfg.type = ChannelType::PASSTHROUGH;
+    cfg.cfo_profile = *parseCfoProfileSpec("0:7.3,1.5:7.3,1.501:-18");
+    RngRoot root(0x5151u);
+    auto chunked_model = createChannelModel(cfg, root, "cfo-step");
+    auto whole_model = createChannelModel(cfg, root, "cfo-step");
+    assert(dynamic_cast<FrequencyShiftChannelModel*>(chunked_model.get()) != nullptr);
+    const size_t n = static_cast<size_t>(3.0 * kSampleRate);
+    std::vector<float> tone(n);
+    for (size_t i = 0; i < n; ++i) {
+        tone[i] = static_cast<float>(std::sin(2.0 * M_PI * kTone * i / kSampleRate));
+    }
+    std::vector<float> chunked, whole;
+    size_t pos = 0;
+    while (pos < n) {
+        const size_t chunk = std::min<size_t>(n - pos, 977);
+        std::vector<float> in(tone.begin() + pos, tone.begin() + pos + chunk), o;
+        chunked_model->process(in, pos, o);
+        chunked.insert(chunked.end(), o.begin(), o.end());
+        pos += chunk;
+    }
+    whole_model->process(tone, 0, whole);
+    assert(chunked == whole);
+    const size_t delay = FrequencyShiftChannelModel::groupDelaySamples();
+    const size_t step = static_cast<size_t>(kStepS * kSampleRate);
+    const double before = probeDb(chunked, 2 * delay, step - 1, kTone + kBefore) -
+                          probeDb(chunked, 2 * delay, step - 1, kTone + kAfter);
+    const double after = probeDb(chunked, step + 1, n, kTone + kAfter) -
+                         probeDb(chunked, step + 1, n, kTone + kBefore);
+    double max_jump = 0.0;
+    for (size_t i = step - 200; i < step + 200; ++i) {
+        max_jump = std::max(max_jump, std::abs(static_cast<double>(chunked[i + 1]) - chunked[i]));
+    }
+    const double steady_jump = 2.0 * M_PI * (kTone + std::abs(kAfter)) / kSampleRate;
+    std::cout << "cfo_step before_db=" << before << " after_db=" << after
+              << " max_jump=" << max_jump << " steady_jump=" << steady_jump << "\n";
+    assert(before > 30.0 && after > 30.0);
+    assert(max_jump <= steady_jump * 1.05);
+    ChannelConfig zero = cfg;
+    zero.cfo_profile = *parseCfoProfileSpec("0:0,1:0,1.001:-18");
+    auto zero_model = createChannelModel(zero, root, "cfo-step-zero");
+    assert(dynamic_cast<FrequencyShiftChannelModel*>(zero_model.get()) != nullptr);
+    // A ramp 0 -> 20 Hz over 2 s: the tone at 1 s (+-0.1 s) sits at ~+10 Hz.
+    ChannelConfig drift;
+    drift.type = ChannelType::PASSTHROUGH;
+    drift.cfo_profile = *parseCfoProfileSpec("0:0,2:20");
+    auto drift_model = createChannelModel(drift, root, "cfo-ramp");
+    std::vector<float> drifted;
+    drift_model->process(tone, 0, drifted);
+    const size_t c0 = static_cast<size_t>(0.9 * kSampleRate) + delay;
+    const size_t c1 = static_cast<size_t>(1.1 * kSampleRate) + delay;
+    double peak_f = 0.0, peak_db = -1e9;
+    for (double f = kTone + 5.0; f <= kTone + 15.0; f += 0.1) {
+        const double d = probeDb(drifted, c0, c1, f);
+        if (d > peak_db) { peak_db = d; peak_f = f; }
+    }
+    std::cout << "cfo_ramp peak at 1 s: +" << (peak_f - kTone) << " Hz\n";
+    assert(std::abs(peak_f - kTone - 10.0) < 1.0);
+}
+
 // Receive IF filter: a 500 Hz filter at 1500 Hz passes the band at unity gain,
 // rejects what lies outside, and is chunk-invariant.
 void checkRxBandpassFilter() {
@@ -576,6 +651,7 @@ void checkSnrProfile() {
 
 int main() {
     checkStreamingCfoAcrossChunks();
+    checkCfoStep();
     checkRxBandpassFilter();
     checkRxGain();
     checkSnrProfile();

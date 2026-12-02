@@ -140,18 +140,12 @@ static void dumpBufferSnapshot(const std::vector<float>& buffer, size_t write_po
 
 namespace {
 
-// Upper bound (Hz) of the dual-chirp multipath CFO phantom: a dominant-path switch between the
-// up- and down-chirp moves one correlation peak by up to the delay spread tau, a CFO error of
-// tau / (2 kappa) with kappa = fs / chirp_rate samples per Hz (lts_cfo_update.hpp), i.e.
-// tau x chirp_rate / 2. tau is bounded by the ITU-R F.1487 Poor design delay (2 ms), the worst
-// channel any waveform is specified for; the production chirp (300 -> 2700 Hz, 500 ms,
-// 4800 Hz/s) gives 4.8 Hz.
+// The production chirp's multipath CFO phantom bound (signal_policy::chirpMultipathPhantomBoundHz:
+// 300 -> 2700 Hz in 500 ms, 4.8 Hz).
 float toneAckChirpPhantomBoundHz() {
-    constexpr double kDesignMaxDelaySpreadS = 2.0e-3;
     const sync::ChirpConfig chirp{};
-    const double rate_hz_per_s = std::abs(static_cast<double>(chirp.f_end - chirp.f_start)) /
-                                 (static_cast<double>(chirp.duration_ms) / 1000.0);
-    return static_cast<float>(kDesignMaxDelaySpreadS * rate_hz_per_s / 2.0);
+    return sync::signal_policy::chirpMultipathPhantomBoundHz(chirp.f_start, chirp.f_end,
+                                                             chirp.duration_ms);
 }
 
 using ultra::waveform::tone_burst_ack::kToneAckCfoAcquisitionHalfWidthHz;
@@ -294,6 +288,27 @@ void StreamingDecoder::setToneBurstAckCallback(ToneBurstAckCallback cb) {
                       static_cast<unsigned>(d.symbol_ms_used),
                       static_cast<unsigned long long>(d.detected_stream_offset),
                       d.frequency_offset_hz, d.frequency_prior_hz);
+            // INV-CFO-007 (sender side): a CRC-proven ACK beyond the tracked value's phantom
+            // bound is the reverse link's offset now, to within half a hypothesis step.
+            if (cfo_tracker_.established() &&
+                std::abs(d.frequency_offset_hz - cfo_tracker_.tracked()) >
+                    toneAckChirpPhantomBoundHz()) {
+                const float step_hz =
+                    ultra::waveform::tone_burst_ack::ToneBurstDetector::frequencyHypothesisStepHz(
+                        d.symbol_ms_used);
+                const bool moved = !std::isfinite(tone_ack_offset_hz_) ||
+                                   std::abs(d.frequency_offset_hz - tone_ack_offset_hz_) >
+                                       tone_ack_offset_halfwidth_hz_;
+                tone_ack_offset_hz_ = d.frequency_offset_hz;
+                tone_ack_offset_halfwidth_hz_ = step_hz;
+                if (moved) LOG_MODEM(INFO,
+                          "[%s] Tone ACK at %.1f Hz, beyond the %.1f Hz phantom bound of the "
+                          "tracked %.1f Hz: the next ACKs are searched there (+-%.1f Hz) until "
+                          "the tracker catches up",
+                          log_prefix_.c_str(), d.frequency_offset_hz,
+                          toneAckChirpPhantomBoundHz(), cfo_tracker_.tracked(),
+                          tone_ack_offset_halfwidth_hz_);
+            }
             if (cb) cb(d);
         });
 }
@@ -447,6 +462,30 @@ void StreamingDecoder::feedAudio(const float* samples, size_t count) {
         if (cfo_tracker_.established()) {
             prior_hz = cfo_tracker_.tracked();
             halfwidth_hz = cfo_tracker_.pilotSeeded() ? 0.0f : toneAckChirpPhantomBoundHz();
+        }
+        // INV-CFO-007 (sender side): an ACK proved the reverse link moved beyond the tracked
+        // value's bound; search around it until the tracker catches up (a chirp from the peer).
+        if (std::isfinite(tone_ack_offset_hz_)) {
+            const bool caught_up =
+                cfo_tracker_.established() &&
+                std::abs(cfo_tracker_.tracked() - tone_ack_offset_hz_) <=
+                    tone_ack_offset_halfwidth_hz_ + toneAckChirpPhantomBoundHz();
+            if (caught_up) {
+                tone_ack_offset_hz_ = std::numeric_limits<float>::quiet_NaN();
+            } else {
+                prior_hz = tone_ack_offset_hz_;
+                halfwidth_hz = tone_ack_offset_halfwidth_hz_;
+            }
+        }
+        // A window armed for an ACK expired undetected: the offset the search was centred on may
+        // be stale (the link's frequency moved), so the next window spans the whole acquisition
+        // range (and the prior, if it lies outside it). One window at the wider search costs a
+        // little sensitivity (more hypotheses, higher noise maxima: tone_ack_false_alarm.hpp).
+        if (tone_burst_monitor_.consecutiveExpiredWindows() > 0 &&
+            halfwidth_hz < kToneAckCfoAcquisitionHalfWidthHz) {
+            halfwidth_hz = std::max(kToneAckCfoAcquisitionHalfWidthHz,
+                                    std::abs(prior_hz) + halfwidth_hz);
+            prior_hz = 0.0f;
         }
         tone_burst_monitor_.setFrequencyPrior(prior_hz, halfwidth_hz);
         // The band plan of the ACKs to expect, set by the owner from the negotiated waveform
@@ -1805,6 +1844,7 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     // the pilot-refined mark, so the first anchor after a decoder reset keeps cold
     // chirp trust.
     cfo_tracker_.reset();
+    tone_ack_offset_hz_ = std::numeric_limits<float>::quiet_NaN();
     last_fading_index_.store(0.0f);
     last_fading_index_valid_.store(false);
     // Doppler-coherence disc: SLOW per-connection channel-state estimator (needs ~31 per-frame

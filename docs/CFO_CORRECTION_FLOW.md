@@ -20,7 +20,7 @@ Plus a **feedback loop** that propagates corrections back to the cached CFO.
                     ─────────                    ──────────────────────────
 
  Chirp Detection ──→ coarse CFO ──→ cached    ──→ LTS residual fix ──→ Pilot tracking
- (up/down gap)       (±50 Hz)      last_cfo_      (±5 Hz range)        (per-symbol)
+ (up/down gap)       (±100 Hz)     last_cfo_      (±5 Hz range)        (per-symbol)
                                       ↑                                      │
                                       └──────── CFO feedback loop ───────────┘
 ```

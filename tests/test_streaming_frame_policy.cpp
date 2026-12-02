@@ -73,7 +73,21 @@ void test_ping_chirp_lock_fallback() {
         kPingTrainingSkipSamples, kPingRMSCheckSamples,
         0.19f, kPingMaxChirpCfoHz + 0.1f,
         false, false);
-    CHECK(!wide_gap.is_ping, "chirp fallback should reject a dual chirp implying > 50 Hz CFO");
+    CHECK(!wide_gap.is_ping,
+          "chirp fallback should reject a dual chirp implying a CFO beyond the acquisition range");
+    // BUG-CFO-ACQUISITION-50HZ: a wideband link 73 Hz off (a 5 ppm receiver clock on 20m) is inside
+    // the +-100 Hz wideband range; the narrowband range stays +-50 Hz.
+    auto off73 = evaluatePingFrame(
+        busy_band.data(), busy_band.size(),
+        kPingTrainingSkipSamples, kPingRMSCheckSamples,
+        0.19f, 73.0f,
+        false, false, false);
+    CHECK(off73.ping_by_chirp_lock, "a 73 Hz wideband chirp is a real chirp signature");
+    CHECK(!chirpSignatureReal(0.19f, 73.0f, ultra::sync::kNarrowbandCfoAcquisitionRangeHz),
+          "a narrowband chirp implying 73 Hz is not");
+    CHECK(ultra::sync::cfoAcquisitionRangeHzForChirp(1250.0f, 1750.0f) == 50.0f &&
+              ultra::sync::cfoAcquisitionRangeHzForChirp(300.0f, 2700.0f) == 100.0f,
+          "the range follows the chirp's sweep");
 
     // BUG-NARROW-PING-GAP: the bound is an offset in Hz, whatever the chirp's sweep rate. A 7.3 Hz
     // narrowband handshake chirp (500 Hz in 1 s, 96 samples/Hz) spreads its up/down pair by 1402
@@ -90,7 +104,7 @@ void test_ping_chirp_lock_fallback() {
         kPingTrainingSkipSamples, kPingRMSCheckSamples,
         0.19f, -kPingMaxChirpCfoHz,
         false, false, false);
-    CHECK(edge.ping_by_chirp_lock, "exactly the 50 Hz acquisition range still counts");
+    CHECK(edge.ping_by_chirp_lock, "exactly the acquisition range still counts");
 
     auto valid_frame = evaluatePingFrame(
         busy_band.data(), busy_band.size(),

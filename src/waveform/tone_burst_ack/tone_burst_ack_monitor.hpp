@@ -205,6 +205,8 @@ public:
     // For tests + diagnostics.
     uint64_t totalSamplesFed() const { return total_samples_fed_; }
     uint64_t detectionsEmitted() const { return detections_emitted_; }
+    // Armed windows that expired without a decode since the last decode (the missed-ACK count).
+    uint32_t consecutiveExpiredWindows() const { return consecutive_expired_windows_; }
     uint64_t suppressedAttempts() const { return suppressed_attempts_; }
     uint64_t semanticCandidatesRejected() const {
         return semantic_candidates_rejected_;
@@ -238,6 +240,7 @@ private:
     uint64_t last_detection_stream_offset_ = static_cast<uint64_t>(-1);
 
     uint64_t detections_emitted_ = 0;
+    uint32_t consecutive_expired_windows_ = 0;
     uint64_t suppressed_attempts_ = 0;
     uint64_t semantic_candidates_rejected_ = 0;
     uint64_t last_semantic_rejection_stream_offset_ =

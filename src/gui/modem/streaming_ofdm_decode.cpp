@@ -779,7 +779,7 @@ void StreamingDecoder::decodeCurrentFrame() {
             frame_buffer.data(), frame_buffer.size(), ping_training_skip,
             ping_check_samples, sync_correlation_, sync_chirp_cfo_hz_,
             ldpc_decode_succeeded, ldpc_magic_valid, ldpc_attempted,
-            idle_noise_rms, data_inband_rms, training_inband_rms);
+            idle_noise_rms, data_inband_rms, training_inband_rms, cfoAcquisitionRangeHz());
     };
     auto emitPingFrame = [&](const frame_policy::PingFrameDecision& ping_decision,
                              bool ldpc_attempted) {
@@ -868,7 +868,7 @@ void StreamingDecoder::decodeCurrentFrame() {
                   log_prefix_.c_str(), ping_decision.ratio,
                   ping_decision.chirp_corr, frame_policy::kPingCorrFloor,
                   sync_gap_error_samples_, ping_decision.chirp_cfo_hz,
-                  frame_policy::kPingMaxChirpCfoHz,
+                  cfoAcquisitionRangeHz(),
                   reason,
                   ping_decision.data_inband_rms, ping_decision.idle_noise_rms,
                   ping_decision.training_inband_rms,
@@ -1803,7 +1803,8 @@ void StreamingDecoder::decodeCurrentFrame() {
                     frame_policy::pingVerdictBeforeDecodeAllowed(
                         reject_ping, connect_frame_plausible_.load(std::memory_order_relaxed)) &&
                     frame_policy::chirpSignatureReal(reject_ping.chirp_corr,
-                                                     reject_ping.chirp_cfo_hz)) {
+                                                     reject_ping.chirp_cfo_hz,
+                                                     cfoAcquisitionRangeHz())) {
                     LOG_MODEM(INFO, "[%s] robust idle PING by chirp-lock "
                               "(ratio=%.2f corr=%.2f chirp_cfo=%.2f Hz inband_rms=%.4f "
                               "noise_rms=%.4f) — gap is NOISE, not data",
@@ -2559,7 +2560,7 @@ void StreamingDecoder::decodeCurrentFrame() {
                   log_prefix_.c_str(), ping_decision.ratio,
                   ping_decision.chirp_corr, frame_policy::kPingCorrFloor,
                   sync_gap_error_samples_, ping_decision.chirp_cfo_hz,
-                  frame_policy::kPingMaxChirpCfoHz,
+                  cfoAcquisitionRangeHz(),
                   ping_decision.ldpc_decode_succeeded ? 1 : 0,
                   ping_decision.ldpc_magic_valid ? 1 : 0,
                   ping_decision.data_inband_rms, ping_decision.idle_noise_rms,
@@ -2764,8 +2765,12 @@ void StreamingDecoder::decodeCurrentFrame() {
         // compact frame): a decoded MC-DPSK frame advances by its own span.
         const int actual_cw = result.codewords_ok + result.codewords_failed;
         if (actual_cw > 0) {
-            consumed = std::min(consumed,
-                                static_cast<size_t>(waveform_->getMinSamplesForCWCount(actual_cw)));
+            const size_t own_span =
+                static_cast<size_t>(waveform_->getMinSamplesForCWCount(actual_cw));
+            LOG_MODEM(DEBUG, "[%s] Decoded MC-DPSK frame (%d CWs, %s): advancing min(%zu, %zu)",
+                      log_prefix_.c_str(), actual_cw, modulationToString(waveform_->getModulation()),
+                      consumed, own_span);
+            consumed = std::min(consumed, own_span);
         }
     }
     // A FAILED MC-DPSK decode proves nothing about the audio after its chirp: resume the search

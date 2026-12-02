@@ -965,8 +965,10 @@ size_t FrequencyShiftChannelModel::groupDelaySamples() {
 }
 
 FrequencyShiftChannelModel::FrequencyShiftChannelModel(std::unique_ptr<IChannelModel> inner,
-                                                       float cfo_hz, uint32_t sample_rate)
-    : inner_(std::move(inner)), cfo_hz_(cfo_hz) {
+                                                       float cfo_hz, uint32_t sample_rate,
+                                                       std::vector<CfoProfilePoint> profile)
+    : inner_(std::move(inner)), cfo_hz_(cfo_hz), profile_(std::move(profile)),
+      sample_rate_(static_cast<double>(sample_rate)) {
     const size_t taps = kFrequencyShiftTaps;
     std::vector<double> hi(taps, 0.0), hq(taps, 0.0);
     const double fs = static_cast<double>(sample_rate);
@@ -1035,7 +1037,12 @@ void FrequencyShiftChannelModel::process(std::span<const float> input,
         }
         idx_ = (idx_ + 1) % taps;
         output[s] = static_cast<float>(in_phase * std::cos(phase_) - quadrature * std::sin(phase_));
-        phase_ += phase_inc_;
+        if (profile_.empty()) {
+            phase_ += phase_inc_;
+        } else {
+            const double t = static_cast<double>(start_sample + s) / sample_rate_;
+            phase_ += 2.0 * M_PI * static_cast<double>(cfoProfileHzAt(profile_, t)) / sample_rate_;
+        }
         if (phase_ > M_PI) phase_ -= 2.0 * M_PI;
         else if (phase_ < -M_PI) phase_ += 2.0 * M_PI;
     }
@@ -1202,6 +1209,48 @@ std::optional<std::vector<SnrProfilePoint>> parseSnrProfileSpec(std::string_view
     }
     if (profile.empty()) return std::nullopt;
     return profile;
+}
+
+std::optional<std::vector<CfoProfilePoint>> parseCfoProfileSpec(std::string_view spec) {
+    std::vector<CfoProfilePoint> profile;
+    size_t pos = 0;
+    while (pos < spec.size()) {
+        const size_t comma = spec.find(',', pos);
+        const std::string_view item =
+            spec.substr(pos, comma == std::string_view::npos ? std::string_view::npos : comma - pos);
+        const size_t colon = item.find(':');
+        if (colon == std::string_view::npos || colon == 0) return std::nullopt;
+        const std::string t_text(item.substr(0, colon));
+        const std::string hz_text(item.substr(colon + 1));
+        char* end = nullptr;
+        const double t = std::strtod(t_text.c_str(), &end);
+        if (end == t_text.c_str() || *end != '\0' || !std::isfinite(t) || t < 0.0) {
+            return std::nullopt;
+        }
+        end = nullptr;
+        const float hz = std::strtof(hz_text.c_str(), &end);
+        if (end == hz_text.c_str() || *end != '\0' || !std::isfinite(hz) || std::abs(hz) > 500.0f) {
+            return std::nullopt;
+        }
+        if (!profile.empty() && t <= profile.back().t_s) return std::nullopt;
+        profile.push_back({t, hz});
+        if (comma == std::string_view::npos) break;
+        pos = comma + 1;
+    }
+    if (profile.empty()) return std::nullopt;
+    return profile;
+}
+
+float cfoProfileHzAt(const std::vector<CfoProfilePoint>& profile, double t_s) {
+    if (t_s <= profile.front().t_s) return profile.front().hz;
+    if (t_s >= profile.back().t_s) return profile.back().hz;
+    const auto next = std::upper_bound(
+        profile.begin(), profile.end(), t_s,
+        [](double t, const CfoProfilePoint& p) { return t < p.t_s; });
+    const auto& b = *next;
+    const auto& a = *(next - 1);
+    const double f = (t_s - a.t_s) / (b.t_s - a.t_s);
+    return static_cast<float>(static_cast<double>(a.hz) + f * static_cast<double>(b.hz - a.hz));
 }
 
 float snrProfileDbAt(const std::vector<SnrProfilePoint>& profile, double t_s) {
@@ -1378,9 +1427,10 @@ std::unique_ptr<IChannelModel> createChannelModel(const ChannelConfig& config,
         model = std::make_unique<TxPaAlcChannelModel>(std::move(model), config.tx_pa,
                                                       config.sample_rate);
     }
-    if (std::abs(config.cfo_hz) > 0.001f) {
+    if (std::abs(config.cfo_hz) > 0.001f || !config.cfo_profile.empty()) {
         model = std::make_unique<FrequencyShiftChannelModel>(std::move(model), config.cfo_hz,
-                                                             config.sample_rate);
+                                                             config.sample_rate,
+                                                             config.cfo_profile);
     }
     if (std::abs(config.clock_ppm) > 0.001f) {
         model = std::make_unique<ClockOffsetChannelModel>(std::move(model), config.clock_ppm,

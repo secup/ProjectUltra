@@ -45,6 +45,32 @@ bool qam16GenieTimingCfoEnabled() {
 
 }  // namespace
 
+float StreamingDecoder::cfoAcquisitionRangeHz() const {
+    if (const auto* ofdm = dynamic_cast<const OFDMChirpWaveform*>(waveform_.get())) {
+        const auto& c = ofdm->getConfig();
+        return sync::cfoAcquisitionRangeHzForChirp(c.chirp_f_start, c.chirp_f_end);
+    }
+    if (const auto* mc = dynamic_cast<const MCDPSKWaveform*>(waveform_.get())) {
+        const auto& c = mc->getConfig();
+        return sync::cfoAcquisitionRangeHzForChirp(c.chirp_f_start, c.chirp_f_end);
+    }
+    return sync::kCfoAcquisitionRangeHz;
+}
+
+float StreamingDecoder::chirpPhantomBoundHz() const {
+    if (const auto* ofdm = dynamic_cast<const OFDMChirpWaveform*>(waveform_.get())) {
+        const auto& c = ofdm->getConfig();
+        return signal_policy::chirpMultipathPhantomBoundHz(c.chirp_f_start, c.chirp_f_end,
+                                                           c.chirp_duration_ms);
+    }
+    if (const auto* mc = dynamic_cast<const MCDPSKWaveform*>(waveform_.get())) {
+        const auto& c = mc->getConfig();
+        return signal_policy::chirpMultipathPhantomBoundHz(c.chirp_f_start, c.chirp_f_end,
+                                                           c.chirp_duration_ms);
+    }
+    return signal_policy::kWidebandChirpPhantomBoundHz;
+}
+
 void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
                                              float residual_cfo_hz,
                                              bool channel_evidence_ok) const {
@@ -710,7 +736,7 @@ void StreamingDecoder::searchForSync() {
                 // the station deaf to every wideband caller (BUG-FALSE-NARROWBAND-LOCK).
                 if (narrow_found &&
                     (narrow_result.correlation < CORR_DETECT_THRESHOLD ||
-                     std::abs(narrow_result.cfo_hz) > streaming_frame_policy::kPingMaxChirpCfoHz)) {
+                     std::abs(narrow_result.cfo_hz) > sync::kNarrowbandCfoAcquisitionRangeHz)) {
                     LOG_MODEM(INFO,
                               "[%s] Dual-listen: narrowband candidate rejected (corr=%.3f, CFO=%.1f Hz)",
                               log_prefix_.c_str(), narrow_result.correlation, narrow_result.cfo_hz);
@@ -1180,11 +1206,15 @@ void StreamingDecoder::searchForSync() {
             !std::isfinite(sync_result.measured_cfo_hz)) {
             cfo_tracker_.noteTrustedChirp(sync_result.cfo_hz, sync_result.correlation);
         }
+        // A reading beyond the chirp's multipath phantom bound is a false peak or a real change of
+        // the link's frequency, never a phantom (INV-CFO-007).
+        const float phantom_bound_hz = chirpPhantomBoundHz();
         float new_cfo = use_full_ofdm_anchor_search
             ? cfo_tracker_.seedFromChirpConnectedAnchor(
-                  sync_result.cfo_hz, sync_result.correlation, log_prefix_.c_str())
+                  sync_result.cfo_hz, sync_result.correlation, log_prefix_.c_str(),
+                  phantom_bound_hz)
             : cfo_tracker_.seedFromChirp(sync_result.cfo_hz, sync_result.correlation,
-                                         connected_, log_prefix_.c_str());
+                                         connected_, log_prefix_.c_str(), phantom_bound_hz);
         if (timing_cfo_genie) {
             LOG_MODEM(WARN,
                       "[%s] DIAG genie-timing-cfo: forcing sync CFO %.2f Hz -> 0.00 Hz",

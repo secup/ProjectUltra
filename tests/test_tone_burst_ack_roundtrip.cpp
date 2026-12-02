@@ -473,6 +473,47 @@ void test_narrowband_band_plan() {
 // H0 bound behind kCostasNoiseRatioFloor (BUG-RX-ABSOLUTE-LEVEL): on noise alone no timing x
 // frequency candidate reaches the floor, at any symbol duration or offset-search width, so noise
 // is never handed to the CRC-12 through the floor.
+// BUG-CFO-ACQUISITION-50HZ: with no estimate of the reverse link, the ACK is searched over the
+// modem's acquisition range (+-100 Hz, cfo_acquisition.hpp), past the 75 Hz tone spacing. A wideband
+// ACK 90 Hz off - a whole tone plus 15 Hz - decodes at its own offset, not a tone away, at the fast
+// and the slow rungs; and 40 Hz off still decodes with the same search.
+void test_acquisition_range_offsets() {
+    std::printf("[test] acquisition_range_offsets\n");
+    for (uint32_t ms : {25u, 100u}) {
+        for (float offset : {90.0f, -90.0f, 40.0f}) {
+            ToneBurstDetector det;  // default wideband plan
+            det.setFrequencyPrior(0.0f, kToneAckCfoAcquisitionHalfWidthHz);
+            const auto orig = samplePayload(1);
+            const auto dibits = buildOnAirDibits(orig);
+            const uint32_t spp = (kSampleRate * ms) / 1000u;
+            std::vector<float> buf((kSampleRate * 150u) / 1000u, 0.0f);
+            double pa = 0.0, pb = 0.0;
+            for (uint8_t d : dibits) {
+                const double fa = kToneFreqHz[d] + offset;
+                const double fb = kToneFreqHzDiversity[d] + offset;
+                for (uint32_t n = 0; n < spp; ++n) {
+                    buf.push_back(det.diversity()
+                                      ? 0.5f * kToneAmplitude *
+                                            static_cast<float>(std::sin(pa) + std::sin(pb))
+                                      : kToneAmplitude * static_cast<float>(std::sin(pa)));
+                    pa += 2.0 * M_PI * fa / kSampleRate;
+                    pb += 2.0 * M_PI * fb / kSampleRate;
+                }
+            }
+            buf.insert(buf.end(), (kSampleRate * 150u) / 1000u, 0.0f);
+            std::mt19937 rng(11);
+            addAWGN(buf, sigmaForInBandSNR(10.0f, kToneAmplitude), rng);
+            const auto r = det.detectAndDecode(buf.data(), buf.size(), ms);
+            const bool ok = r.decode.payload.has_value() && payloadsEqual(*r.decode.payload, orig);
+            std::printf("  %3u ms, %+5.0f Hz: decoded=%d at %+.1f Hz (%d hypotheses)\n", ms, offset,
+                        ok ? 1 : 0, r.detected_frequency_offset_hz, r.frequency_hypotheses);
+            EXPECT(ok);
+            EXPECT(std::fabs(r.detected_frequency_offset_hz - offset) <=
+                   ToneBurstDetector::frequencyHypothesisStepHz(ms));
+        }
+    }
+}
+
 void test_noise_only_never_reaches_the_floor() {
     std::printf("[test] noise_only_never_reaches_the_floor\n");
     std::mt19937 rng(0x40F0);
@@ -480,7 +521,7 @@ void test_noise_only_never_reaches_the_floor() {
     float worst = 0.0f;
     int crc = 0;
     for (uint32_t ms : {12u, 25u, 50u, 100u}) {
-        for (float halfwidth : {0.0f, 50.0f}) {
+        for (float halfwidth : {0.0f, 50.0f, kToneAckCfoAcquisitionHalfWidthHz}) {
             const uint32_t spp = (kSampleRate * ms) / 1000u;
             const size_t n = static_cast<size_t>(kTotalSymbols) * spp * 5 / 4 + 9600;
             for (int r = 0; r < 12; ++r) {
@@ -551,6 +592,7 @@ int main() {
     test_awgn_0db_with_50ms_symbols();
     test_awgn_minus5db_with_100ms_symbols();
     test_detect_and_decode_with_leading_silence();
+    test_acquisition_range_offsets();
     test_detect_and_decode_at_plus5_db_with_silence();
     if (g_failures > 0) {
         std::fprintf(stderr, "\n%d test assertion(s) failed\n", g_failures);

@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include "sync/cfo_acquisition.hpp"
 #include "ultra/types.hpp"
 #include "ultra/dsp.hpp"
 #include "ultra/logging.hpp"
@@ -581,7 +582,7 @@ public:
         // ADD residual to existing CFO (don't replace)
         // This allows dual chirp to pre-set rough CFO, training refines it
         cfo_hz_ += residual_cfo;
-        cfo_hz_ = std::max(-50.0f, std::min(50.0f, cfo_hz_));
+        cfo_hz_ = std::clamp(cfo_hz_, -sync::kCfoAcquisitionRangeHz, sync::kCfoAcquisitionRangeHz);
     }
 
     void setReference(SampleSpan ref_symbol) {

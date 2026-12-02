@@ -496,9 +496,9 @@ count means one more carrier above DC than below (29/30), so the band is **not**
 
 | Mode | Sync | In-band floor | Max bps | CFO | Fading |
 |------|------|---------------|---------|-----|--------|
-| MC-DPSK | dual chirp | -6 dB AWGN | 938 | ±50 Hz | Good |
-| OFDM_NARROW | NB chirp + LTS | ~17 dB AWGN | ~450 (R1/2, w=3) | ±50 Hz | Good (R1/4) |
-| OFDM_CHIRP R1/4 | dual chirp at connect, structure-acquired descriptors, warm LTS data | ~3 dB AWGN / ~5 dB Good (GUI 2026-11-13) | 5.1 k (32QAM R2/3) | ±50 Hz | Good, Moderate, Poor at 15 dB |
+| MC-DPSK | dual chirp | -6 dB AWGN | 938 | ±100 Hz (`sync/cfo_acquisition.hpp`; a step beyond 4.8 Hz followed, INV-CFO-007) | Good |
+| OFDM_NARROW | NB chirp + LTS | ~17 dB AWGN | ~450 (R1/2, w=3) | ±50 Hz (500 Hz IF filter) | Good (R1/4) |
+| OFDM_CHIRP R1/4 | dual chirp at connect, structure-acquired descriptors, warm LTS data | ~3 dB AWGN / ~5 dB Good (GUI 2026-11-13) | 5.1 k (32QAM R2/3) | ±100 Hz | Good, Moderate, Poor at 15 dB |
 | SC-DPSK | Barker-13 | -8 to -3 dB | 125 | N/A | Good |
 
 (OFDM_COX removed — enum `0x00` reserved; was Schmidl-Cox, never auto-selected. Only the S-C sync primitive remains.)

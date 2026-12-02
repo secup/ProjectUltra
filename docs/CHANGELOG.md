@@ -10,6 +10,97 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-01 — CFO: follow a link whose frequency moved (INV-CFO-007); OTASim `--cfo-step`; ptx/prx MC-DPSK session rungs
+
+**What broke (found on air).** 40m and 20m tests from a Caribbean station (FT-891, 80 W) recorded
+on web SDRs: at Bonaire (950 km) 40m decoded every frame up to OFDM QPSK R3/4, the first Ultra data
+over a real ionosphere ("16FSK data test", 16-FSK, 16-FSK-F, DQPSK, OFDM QPSK R1/4). On 20m the same
+receiver decoded 14 CONNECTs and no data. Measured against the exact transmitted 16-FSK waveform
+(matched search over CFO x time, interferers notched), the link's CFO was +73 Hz for the first three
+blocks and -18 Hz after: the web SDR corrected its clock (5.2 ppm -> our FT-891's -1.3 ppm) between
+100 and 144 s. Every later chirp read -13.7 +- 0.2 Hz at correlation ~0.5 and the decoder logged
+`CFO sanity: measured=-13.7, known=73.2, corr=0.51, diff=-86.8 > 1.0, using known`: the drift clamp
+(`limitConnectedCFODrift`) replaces any reading more than 1 Hz from an established CFO when the
+chirp's correlation is under kChirpTrustCorr (0.85) or the receiver is connected, and only 0.85
+chirps vote in the session median. On air chirps lock at 0.36-0.6, so the first CFO was final
+(BUG-CFO-STEP-NEVER-FOLLOWED). An idle receiver did the same to a frame from another station.
+
+**What changed (INV-CFO-007).** A dual-chirp reading is within the multipath phantom bound of the
+truth (`signal_policy::chirpMultipathPhantomBoundHz`, the 2 ms design delay spread x sweep rate / 2:
+4.8 Hz wideband, 0.5 Hz narrowband OFDM; moved from `streaming_decoder.cpp`) or a false peak. The
+clamp still holds phantoms (inside the bound) exactly as before. Beyond it:
+- an idle receiver takes the reading (`CFOTracker::seedFromChirp`, unconnected arm);
+- a connected receiver holds it one reading; the next reading beyond the bound that agrees within
+  2 x the bound proves a CFO step: it becomes the measurement and the session reference, the
+  certificate and older readings are dropped (`confirmStepLocked` / `adoptStepLocked`; the same rule
+  in `seedFromChirpConnectedAnchor` for the OFDM full anchor);
+- a connected MC-DPSK compact first frame that fails at the held CFO is re-demodulated at its own
+  chirp's reading at every rung; a CRC pass adopts the step at once (`decodeMcDpskCompactFirstFrame`
+  -> `CFOTracker::adoptDecodedStep`).
+The decoder passes the active waveform's chirp bound (`StreamingDecoder::chirpPhantomBoundHz`).
+
+**Sender side (tone ACKs).** A connected OFDM sender keeps its tracker across turnarounds and an ACK
+carries no chirp: after the step its ACK search stayed on the old value (`cfo_prior=-7.30
+cfo_halfwidth=4.8`), two armed windows expired, the transfer stalled ~40 s (it recovered only
+because 25 ms tones leak 27 Hz; 200 ms tones would not). Now a CRC-proven ACK decoded beyond the
+tracked value's phantom bound re-centres the next ACK searches on its offset (+- one hypothesis step)
+until the tracker catches up, and an armed window that expired undetected widens the next search to
+the whole acquisition range (`StreamingDecoder::tone_ack_offset_hz_`,
+`ToneBurstAckMonitor::consecutiveExpiredWindows`). The ACK's offset never enters the tracker (half
+a Goertzel bin: +-10 Hz at 25 ms).
+
+**Acquisition range +-100 Hz (INV-CFO-008, BUG-CFO-ACQUISITION-50HZ).** The PING's chirp signature,
+the tone ACK's no-prior search and the MC-DPSK training clamp stopped at 50 Hz while the chirp
+accepts 100 Hz: GUI AWGN 0 dB at +73 Hz, BRAVO logged `PING check PATH2 ... chirp_cfo=73.00 Hz
+(max=50 Hz)` for every PING and never answered. One constant now (`sync/cfo_acquisition.hpp`):
++-100 Hz wideband (a TCXO rig against an un-compensated one, ~5-7 ppm at 14 MHz), +-50 Hz for a
+narrowband chirp (500 Hz IF filter; BUG-FALSE-NARROWBAND-LOCK's wideband-fragment pairs read 58.9 Hz),
+chosen from the active chirp (`StreamingDecoder::cfoAcquisitionRangeHz`,
+`cfoAcquisitionRangeHzForChirp`). The tone ACK's 75 Hz tone spacing is inside the wider search: a
+whole-tone hypothesis is resolved by the Costas pattern and the CRC (`test_acquisition_range_offsets`:
++-90 Hz decoded at 25 and 100 ms). False ACKs: `ack_noise_h0` at +-100 Hz, 0 CRC-passing noise
+decodes at z >= 1.9 (the wide search's floor is 2.2) in 20.8 armed hours at 25 ms and 9.4 at 100 ms
+(as at +-50: 0); the CRC-passing rate at low z did not grow (0.22 % vs 0.24 % of windows).
+
+**Simulator (fidelity).** `gui_qso_scenario.sh --cfo-profile T:HZ,...` (and the shortcut
+`--cfo-step T:HZ`) -> `ota_simulator serve --lobby-cfo-profile ... --lobby-rx-cfo-profile-scale
+BRAVO:1,ALPHA:-1`: the dial offset follows a piecewise-linear profile over channel time (a step: a
+retune, a clarifier, a receiver's clock correction; a ramp: a rig warming up), phase-continuous and
+chunk-invariant (`FrequencyShiftChannelModel`, `ChannelConfig::cfo_profile`).
+
+**Tools.** `ultra ptx MSG -w mcdpsk -m 16fsk|16fsk-f|dqpsk` sends a compact session DATA frame at
+that rung (`joinMcDpskSessionRung`); `ultra prx -s SENDER -d RECEIVER` adds a receiver per MC-DPSK
+session rung, labels a frame with the rung it decoded at (`makeMcDpskCompactResult` now sets
+`decoded_mcdpsk`/`decoded_mcdpsk_mod`, which compact frames never did; the protocol's
+`noteRxFrameMcDpsk` reads them, with no effect today since control frames set them before any reply),
+does not report an undecoded session frame's chirp as a PING, and merges one frame heard by two
+receivers. CTest `CliLoopback` gains 16-FSK, 16-FSK-F and DQPSK cases.
+
+**Verification.**
+- CTest `StreamingSignalPolicy` 173/173 (`test_cfo_step`: step on two agreeing readings, two
+  disagreeing false peaks prove nothing, phantoms still clamped, idle takes it, OFDM anchor step,
+  decode-proven step); `ChannelCoreModels` (`checkCfoStep`: frequency before/after > 120 dB apart,
+  no click, chunk-invariant, a 0 -> 20 Hz ramp at +10.4 Hz half-way, profile parsing); `CliLoopback`.
+- Recordings: the full 20m Bonaire recording now decodes 19 CONNECTs (was 14), 16-FSK 2/2,
+  16-FSK-F 2/2, OFDM QPSK R1/4 1 (was no data); 40m unchanged.
+- GUI gate, main vs this change (same seeds and channel; final build with the ACK side and the
+  +-100 Hz range):
+  - AWGN 0 dB MC-DPSK 2 KB, +73 Hz stepping to -18 Hz at 150 s (mid-transfer): main FAIL (never
+    answered a PING at 73 Hz), this change PASS 394 s (BRAVO held one reading, then took the step;
+    ALPHA re-centred its ACK search 7 times);
+  - AWGN 15 dB OFDM 8 KB, +7.3 -> -20 Hz at 40 s: main 491 s / 140 bps (8 ACK windows expired), this
+    change 113 s / 750 bps;
+  - ITU Good 15 dB OFDM 8 KB, +7.3 -> -30 Hz at 40 s: main FAIL (0 B in 390 s), this change PASS
+    97 s / 910 bps;
+  - static +90 Hz: AWGN 15 dB OFDM 2040 / 2050 bps (main's high-SNR PING path still answers); AWGN
+    0 dB MC-DPSK at -90 Hz: main FAIL, this change PASS 153 s;
+  - no step: AWGN 20 dB 2890 / 2890, ITU Good 15 dB at -23.5 Hz 1580 / 1570, Moderate 20 dB 1270 /
+    1270, Good 5 dB 230 / 240, AWGN 0 dB at 0 Hz 70 / 70 bps (main / this change);
+  - drift (`--cfo-profile`): AWGN 12 dB OFDM 16 KB +4.5 Hz in 2 min (inside the phantom bound) 2010 /
+    1910 bps; AWGN 2 dB MC-DPSK 2 KB +4.5 Hz in 3 min 285 s (8 ACK windows expired) / 259 s (1);
+    AWGN 12 dB OFDM 16 KB +30 Hz in 3 min 720 / 1180 bps; ITU Good 12 dB OFDM 12 KB +30 Hz in 3 min
+    main FAIL (0 B in 727 s, 66 clamps), this change PASS 293 s / 370 bps (9 steps).
+
 ## 2026-12-01 — Weak-link handshake: chirp at the burst peak (+6 dB PING/PONG), joint 16-FSK copy combining, no PONG for a failed CONNECT
 
 **Found on air.** The first real-HF test (a Caribbean station, FT-891 50-80 W, inverted V, 20m daytime,

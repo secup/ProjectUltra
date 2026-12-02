@@ -243,6 +243,68 @@ Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
   primary decoder's last full anchor; a standalone frame acquired by light LTS does not stamp it. Moot for
   marked singletons (their ACK is a completed-turn ACK) but stale for unmarked asynchronous ACKs.
 
+### BUG-CFO-STEP-NEVER-FOLLOWED (FIXED 2026-12-01, INV-CFO-007) — was P1: a link whose frequency moved was never followed; every later frame was demodulated at the old CFO
+The chirp drift clamp latched the first established CFO: any later reading more than 1 Hz away was
+replaced by it whenever the chirp's correlation was below kChirpTrustCorr (0.85) or the receiver was
+connected, and only 0.85-correlation chirps vote in the session median. On air chirps lock at
+0.36-0.6, so the first CFO was final. Found on air (20m, 2026-12-01): a web SDR's GPS clock
+correction moved the link from +73 to -18 Hz mid-test (true CFO measured against the transmitted
+16-FSK waveform: -18.0 Hz, score 60x the median); 30 consecutive chirps read -13.7 +- 0.2 Hz at
+corr ~0.5, each was clamped to +73.2, and the 16-FSK / 16-FSK-F data decoded only once the recording
+was cut after the step. Fixed: beyond the chirp's multipath phantom bound (4.8 Hz wideband) a
+reading is a false peak or a real change - idle receivers take it, connected ones take it when the
+next reading agrees (a CFO step: new session reference, certificate dropped), and a connected
+MC-DPSK first frame that fails at the held CFO is re-demodulated at its own chirp's reading (a CRC
+pass proves the step). The full 20m recording now decodes 16-FSK 2/2, 16-FSK-F 2/2 and OFDM QPSK
+R1/4 at Bonaire (was 0 data frames). GUI gate (`--cfo-step`, new): AWGN 0 dB +73 -> -18 Hz during
+the handshake: main never connected (FAIL), fixed PASS 222 s; AWGN 15 dB OFDM +7.3 -> -20 Hz
+mid-transfer: main 481 s / 140 bps, fixed 113 s / 740 bps.
+
+### BUG-MCDPSK-FRAME-AFTER-SHORT-FRAME-LOST (open, 2026-12-01; root cause found) — P3: a frame that arrives while the connected MC-DPSK decoder waits out a long look-ahead is load-shed
+Repro (`ultra prx`, synthetic): a DISCONNECT (or a PING) then, 0.8 s later, a compact 16-FSK DATA frame:
+the 16-FSK session receiver never decodes the data, at 3 or 30 dB, any CFO. Mechanism (debug log):
+the receiver syncs on the DISCONNECT's chirp, the staged slices (175104 samples) demodulate at the
+session rungs and do not see a control header (the DISCONNECT is DBPSK on the handshake profile), so
+it waits for the whole 16-FSK frame window (506880 samples, 10.56 s); then CW0 fails, the fixed
+CONNECT path decodes the 1-CW DISCONNECT and the advance is correct (`min(175104, 92160)`, floor
+before the data's chirp). But ~9 s of audio has piled up unsearched while it waited, and the search's
+LOAD-SHED (`SyncController` searchForSync, BUG-DECODE-BACKLOG-COLLISIONS: cap the backlog at ~2.5 s,
+"a radio that falls behind drops audio") discards the oldest 6.5 s - the data frame with it. The
+shed is meant for compute lag; this backlog is a deliberate frame-assembly wait. Impact: needs a
+frame from the same peer within ~10 s of a short frame with no transmission of ours in between
+(every TX clears the receive buffer); not seen in a GUI session yet. Fix direction: a decode that
+waited for samples hands the search the audio it held back (exempt it from the shed), or the
+staged slice recognizes a control frame on its own profile so the decoder never waits the 16-FSK span.
+
+### BUG-CFO-ACQUISITION-50HZ (FIXED 2026-12-01, INV-CFO-008) — was P2: a link more than 50 Hz off never connected
+`streaming_frame_policy::kPingMaxChirpCfoHz` (50 Hz) rejects a PING whose dual chirp implies a larger
+offset, and the tone ACK's no-prior search spans the same +-50 Hz (`kToneAckCfoAcquisitionHalfWidthHz`),
+while the chirp detector itself accepts +-100 Hz (`MAX_REASONABLE_CFO_HZ`). On air (20m, 2026-12-01) a
+web SDR heard us at +73 Hz (a 5.2 ppm receiver clock); rigs without a TCXO are specified at +-4-10
+ppm, i.e. 57-140 Hz between two of them at 14 MHz and twice that on 10 m. GUI gate AWGN 0 dB at
++73 Hz: BRAVO logged `PING check PATH2 ... chirp_cfo=73.00 Hz (max=50 Hz)` for all 5 PINGs and never
+answered (main and the INV-CFO-007 build alike). The range should follow the hardware (the radios'
+reference tolerance x carrier frequency) and the false-alarm cost of a wider window (a false chirp
+lock's CFO is spread over the detector's search span, so the window's width scales the false-PING
+rate), with every acquisition stage (PING, tone ACK, MC-DPSK/OFDM data) on one constant.
+Fixed: `sync/cfo_acquisition.hpp`, +-100 Hz wideband / +-50 Hz narrowband from the active chirp, for
+the chirp sanity bound, the PING signature, the tone ACK's no-prior search and the MC-DPSK training
+clamp. GUI AWGN 0 dB at -90 Hz: main FAIL, fixed PASS 153 s; `ack_noise_h0` at +-100 Hz: no
+CRC-passing noise decode at z >= 1.9 in 30 armed hours.
+
+### BUG-CFO-DRIFT-NOT-FOLLOWED-ON-AIR (open, 2026-12-01; downgraded by measurement) — P3: kChirpTrustCorr (0.85) is a simulator-SNR prototype
+`kChirpTrustCorr` gates the session median's vote (`CFOTracker::noteTrustedChirp`) and the
+low-confidence clamp. Chirps on air lock at 0.36-0.6 (noise, not multipath: the chirp's 31 dB
+processing gain keeps its timing to ~0.1 Hz of CFO even at -10 dB), so no on-air reading votes and a
+drift inside the 4.8 Hz phantom bound is clamped to the first value until it crosses the bound
+(INV-CFO-007 then takes it as a step). Measured (GUI `--cfo-profile`, 2026-12-01): the clamp is
+harmless there - the MC-DPSK DPSK demod fits and removes each frame's residual dial CFO (+-5.9 Hz
+DQPSK) and OFDM's pilot feedback follows it: AWGN 12 dB OFDM +4.5 Hz in 2 min 2010 / 1910 bps (main /
+fixed), AWGN 2 dB MC-DPSK +4.5 Hz in 3 min PASS both; a drift that crosses the bound is followed by
+steps (ITU Good 12 dB +30 Hz in 3 min: main FAIL, fixed 370 bps). Remaining: replace the raw
+correlation test by the peaks' significance against the correlation floor and the distortion
+against the noise-limited ceiling sqrt(s/(1+s)), so on-air chirps vote in the median.
+
 ### BUG-MCDPSK-CHIRP-UNDER-PEAK (FIXED 2026-12-01, INV-MCDPSK-CHIRP-PEAK-001) — was P1: every PING, PONG and CONNECT was acquired 4-6 dB later than the transmitter allowed
 On a peak-limited transmitter, an MC-DPSK burst's dual chirp rode 6.0 dB under a PING's peak and
 3.7-4.0 dB under a DBPSK CONNECT's: the chirp is generated at 0.5 while the training symbols sum

@@ -26,6 +26,11 @@ struct SessionConfig {
     // is shifted by this much (sender oscillator minus receiver oscillator). For two
     // transceivers whose oscillators differ by D: {B: +D, A: -D}. Absent = 0 Hz.
     std::map<std::string, float> rx_cfo_hz;
+    // The dial offset over channel time (empty = rx_cfo_hz for good): each receiver hears the
+    // profile times its rx_cfo_profile_scale (+1 / -1 for the two ends of one link; absent = 0)
+    // (ChannelConfig::cfo_profile).
+    std::vector<CfoProfilePoint> cfo_profile;
+    std::map<std::string, float> rx_cfo_profile_scale;
     // Per-RECEIVER sample-clock offset (station id -> ppm): sender soundcard clock minus the
     // receiver's. For two stations whose clocks differ by D ppm: {B: +D, A: -D}. Absent = 0.
     std::map<std::string, float> rx_clock_ppm;
@@ -73,6 +78,14 @@ struct SessionConfig {
         ChannelConfig c = channelConfig();
         const auto it = rx_cfo_hz.find(std::string(receiver_id));
         if (it != rx_cfo_hz.end()) c.cfo_hz = it->second;
+        if (!cfo_profile.empty()) {
+            const auto sc = rx_cfo_profile_scale.find(std::string(receiver_id));
+            const float scale = sc != rx_cfo_profile_scale.end() ? sc->second : 0.0f;
+            if (scale != 0.0f) {
+                c.cfo_profile = cfo_profile;
+                for (auto& point : c.cfo_profile) point.hz *= scale;
+            }
+        }
         const auto ck = rx_clock_ppm.find(std::string(receiver_id));
         if (ck != rx_clock_ppm.end()) c.clock_ppm = ck->second;
         c.tx_pa = tx_pa;

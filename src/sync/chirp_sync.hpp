@@ -17,6 +17,7 @@
 #include "ultra/types.hpp"
 #include "ultra/dsp.hpp"
 #include "ultra/logging.hpp"
+#include "sync/cfo_acquisition.hpp"
 #include <atomic>
 #include <vector>
 #include <algorithm>
@@ -576,9 +577,10 @@ public:
         LOG_SYNC(INFO, "ChirpSync: CFO estimate: %.2f Hz (cfo_to_samples=%.1f, correction=%.1f samples)",
                  result.cfo_hz, cfo_to_samples, result.cfo_hz * cfo_to_samples);
 
-        // Sanity check: reject if estimated CFO is unreasonably large
-        // Real HF radios have at most ±100 Hz frequency error
-        constexpr float MAX_REASONABLE_CFO_HZ = 100.0f;
+        // Sanity check: an offset beyond the acquisition range of this chirp (cfo_acquisition.hpp:
+        // +-100 Hz wideband, +-50 Hz narrowband) is not a pair of this chirp.
+        const float MAX_REASONABLE_CFO_HZ =
+            cfoAcquisitionRangeHzForChirp(config_.f_start, config_.f_end);
         if (std::abs(result.cfo_hz) > MAX_REASONABLE_CFO_HZ) {
             LOG_SYNC(WARN, "ChirpSync: Rejecting detection: CFO=%.1f Hz exceeds max reasonable (+/-%.0f Hz)",
                      result.cfo_hz, MAX_REASONABLE_CFO_HZ);

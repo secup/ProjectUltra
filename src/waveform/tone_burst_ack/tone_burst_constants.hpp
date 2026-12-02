@@ -42,6 +42,7 @@
 
 #pragma once
 
+#include "sync/cfo_acquisition.hpp"
 #include <array>
 #include <cstdint>
 #include <cstdlib>
@@ -116,10 +117,12 @@ inline bool toneDiversityFor(ToneAckBand band) {
 }
 
 // Carrier-offset search when the receiver holds NO estimate of the reverse-link dial offset:
-// the modem's specified acquisition range (+-50 Hz; the dual-chirp estimator itself spans
-// +-60 Hz, chirp_sync.hpp estimateCFO). Below the 75 Hz tone spacing, so a hypothesis one
-// tone away is resolved by the Costas pattern (<= 1 coincidence) and the CRC.
-inline constexpr float kToneAckCfoAcquisitionHalfWidthHz = 50.0f;
+// the modem's acquisition range (sync/cfo_acquisition.hpp, +-100 Hz). It reaches past the 75 Hz
+// tone spacing: a hypothesis a whole tone away lines the tones up with the wrong symbols, which the
+// Costas pattern resolves (a Costas array meets any non-zero time/frequency shift of itself in at
+// most one symbol) and the CRC confirms. More hypotheses raise the noise maxima, so a search this
+// wide stays on the conservative candidate floor (tone_ack_false_alarm.hpp).
+inline constexpr float kToneAckCfoAcquisitionHalfWidthHz = sync::kCfoAcquisitionRangeHz;
 
 inline constexpr uint32_t kToneSeparationHz = 75;
 inline constexpr uint32_t kNumTones = 4;

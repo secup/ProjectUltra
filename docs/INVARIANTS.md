@@ -150,6 +150,65 @@ descriptor) was never found at +7.3 Hz: mistimed fallback, group lost, resend re
 
 ---
 
+### INV-CFO-007: Beyond the chirp's multipath phantom bound, a reading is a false peak or a real change - never held forever (2026-12-01)
+
+**Rule:** a dual-chirp CFO reading is either within the multipath phantom bound of the truth
+(`signal_policy::chirpMultipathPhantomBoundHz`: design delay spread 2 ms x sweep rate / 2 = 4.8 Hz
+for the wideband chirp, 0.5 Hz narrowband OFDM) or a false peak (anywhere in +-100 Hz). The drift
+clamp (`limitConnectedCFODrift`, INV-CFO-005/006) defends the tracked value against PHANTOMS, i.e.
+inside the bound. A reading beyond it is not one: it is a false peak (random from frame to frame)
+or a real change of the link's frequency (repeated on every frame: a receiver that retuned or
+corrected its clock, an operator's clarifier, another transmitter). `CFOTracker`:
+- an idle (unconnected) receiver takes such a reading (the last frame may have come from another
+  station; a false pair broke the frame's timing anyway, so holding the CFO alone rescues nothing);
+- a connected one holds it ONE reading; when the next reading is also beyond the bound and agrees
+  with it within 2 x the bound, the link's frequency moved (CFO step): the new value becomes the
+  measurement and the session reference, and the old certificate and readings are dropped;
+- a connected MC-DPSK compact first frame that fails at the held value is re-demodulated at its own
+  chirp's reading (every rung); a CRC pass proves the step at once (`adoptDecodedStep`).
+
+**Why:** the drift clamp latched the first established CFO for good. Its trust test (correlation
+>= 0.85) is a simulator-SNR threshold: on air chirps lock at 0.36-0.6 at -6 to +2 dB, so no real
+chirp ever voted and every later reading more than 1 Hz away was replaced. On 20m (2026-12-01) a
+web SDR's GPS clock correction moved the link from +73 to -18 Hz mid-test: 30 consecutive chirps at
+corr ~0.5 read -13.7 +- 0.2 Hz, every one was clamped to +73.2 and all data was lost (16-FSK,
+16-FSK-F) until the recording was cut after the step. A step repeats; a phantom or a false peak does
+not: two false readings agreeing within 9.6 Hz over a +-100 Hz span happens ~5 % x p_false^2.
+
+**Sender side:** an ACK carries no chirp, so a sender learns the reverse link moved only from the
+peer's next chirp frame - and its tone-ACK search sits on the tracked value (+-4.8 Hz, or one
+hypothesis once certified). A CRC-proven ACK decoded beyond the tracked value's bound re-centres
+the following ACK searches on its offset (+- one hypothesis step) until the tracker catches up,
+and an armed ACK window that expired undetected widens the next search to the whole acquisition
+range (`StreamingDecoder::tone_ack_offset_hz_`, `ToneBurstAckMonitor::consecutiveExpiredWindows`).
+The ACK's offset is NOT stored in the tracker: its resolution is half a Goertzel bin (+-10 Hz at
+25 ms), coarser than the phantom bound.
+
+**Test:** `StreamingSignalPolicy` (CFO step), `ChannelCoreModels` (`checkCfoStep`: OTASim's
+`--cfo-profile` / `--cfo-step`), the GUI gate `--cfo-step T:HZ`.
+
+### INV-CFO-008: One acquisition range for every stage, per chirp (2026-12-01)
+
+**Rule:** every stage that searches for or accepts a dial offset it holds no estimate of uses
+`sync/cfo_acquisition.hpp`: the dual chirp's sanity bound (`ChirpSync::detectDualChirp`), the PING's
+chirp signature (`streaming_frame_policy::chirpSignatureReal`, from `StreamingDecoder::
+cfoAcquisitionRangeHz()`), the tone ACK's no-prior search (`kToneAckCfoAcquisitionHalfWidthHz`) and
+the MC-DPSK training refinement's clamp. Wideband +-100 Hz; narrowband (a chirp sweeping <= 500 Hz)
++-50 Hz. Never a second literal.
+
+**Why:** the stages disagreed (chirp +-100, PING / tone ACK / MC-DPSK +-50), so a link 73 Hz off (a
+5.2 ppm web SDR clock on 20m; un-compensated rigs are +-4-10 ppm) was detected and then never
+answered. Wideband: a TCXO rig against an un-compensated one is ~5-7 ppm, 70-100 Hz at 14 MHz, and
+the chirp and the OFDM band shifted 100 Hz stay inside a 3 kHz passband but for their outermost
+~100 Hz. Narrowband: a 500 Hz IF filter loses a tenth of the band at 50 Hz, and a wideband sweep's
+fragment reads as a narrowband pair at 58.9 Hz (BUG-FALSE-NARROWBAND-LOCK). The wider tone-ACK search
+stays on the conservative candidate floor (2.2): `ack_noise_h0` at +-100 Hz found no CRC-passing
+noise decode at z >= 1.9 in 20.8 armed hours (25 ms) and 9.4 (100 ms).
+
+**Test:** `StreamingFramePolicy` (73 Hz wideband PING, narrowband 50 Hz), `ToneBurstAckRoundTrip`
+(`test_acquisition_range_offsets`: +-90 Hz at 25 and 100 ms; noise at +-100 Hz), the GUI gate
+`--cfo-hz 90`.
+
 ### INV-CFO-002: CFO Must Be Applied BEFORE Demodulation
 
 **Rule:** Call `setFrequencyOffset()` BEFORE `process()`. Never after.

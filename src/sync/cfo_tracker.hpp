@@ -48,8 +48,18 @@ public:
     // PING, so a phantom never establishes — and an already-established CFO is additionally
     // protected on a connected link (signal_policy::limitConnectedCFODrift, logging the clamp).
     // Returns the accepted CFO; does NOT store (the caller applies any diag override, then stores).
+    //
+    // Beyond the chirp's multipath phantom bound (INV-CFO-007, `phantom_bound_hz`,
+    // signal_policy::chirpMultipathPhantomBoundHz) a reading is no phantom: it is a false peak
+    // (random, not repeated) or a real change of the link's frequency (a receiver that retuned or
+    // corrected its clock, an operator's clarifier, another station - repeated on every frame).
+    // Its pair fixed the frame's timing with its own CFO, so holding the CFO alone rescues
+    // nothing. An idle receiver takes it (the last frame may have been another transmitter); a
+    // connected one holds it once and takes the change when the next reading agrees with it
+    // (CFO step: the certificate and the session reference are the new value's).
     float seedFromChirp(float measured_cfo, float correlation, bool connected,
-                        const char* log_prefix) const;
+                        const char* log_prefix,
+                        float phantom_bound_hz = signal_policy::kWidebandChirpPhantomBoundHz);
 
     // BUG-ANCHOR-CFO-KILL: seed for a full dual-chirp re-anchor on a
     // CONNECTED OFDM link. Once the tracker has been pilot-refined since the last
@@ -59,8 +69,12 @@ public:
     // cold rules apply. Does NOT store (caller applies diag overrides, then
     // stores — a warm-kept seed stores tracked->tracked, a no-op, so the CFO
     // feedback invariant is untouched).
+    // A reading beyond the phantom bound of the warm value follows the same CFO-step rule as
+    // seedFromChirp's connected arm (two consecutive agreeing readings move the warm value).
     float seedFromChirpConnectedAnchor(float measured_cfo, float correlation,
-                                       const char* log_prefix) const;
+                                       const char* log_prefix,
+                                       float phantom_bound_hz =
+                                           signal_policy::kWidebandChirpPhantomBoundHz);
     // The value a chirp is clamped against (cfo_tracker.cpp).
     float clampReference(const char* log_prefix) const;
 
@@ -230,6 +244,14 @@ public:
         cfo_.store(cfo_hz);
     }
 
+    // A frame held at the tracked CFO failed and decoded at its own chirp's reading, beyond the
+    // phantom bound (INV-CFO-007): the CRC proves the CFO step without waiting for a second chirp.
+    void adoptDecodedStep(float cfo_hz) {
+        if (!std::isfinite(cfo_hz)) return;
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        adoptStepLocked(cfo_hz, std::numeric_limits<float>::quiet_NaN());
+    }
+
     // Reset to 0 for a new connection / mode change (clears the pilot-refined mark).
     void reset() {
         std::lock_guard<std::mutex> lock(state_mutex_);
@@ -242,9 +264,40 @@ public:
         session_reference_cfo_.store(0.0f);
         chirp_count_ = 0;
         chirp_head_ = 0;
+        pending_step_cfo_ = std::numeric_limits<float>::quiet_NaN();
     }
 
 private:
+    // CFO step (INV-CFO-007): a connected reading beyond the phantom bound of the reference.
+    // True when the previous reading was one too and agrees with this one within twice the
+    // bound (two readings of one true CFO differ by at most two phantoms): the tracker then
+    // takes the new value as its measurement, certificate and session reference. Otherwise
+    // the reading waits for the next one.
+    bool confirmStepLocked(float measured_cfo, float phantom_bound_hz) {
+        const float pending = pending_step_cfo_;
+        if (std::isfinite(pending) && std::abs(measured_cfo - pending) <= 2.0f * phantom_bound_hz) {
+            adoptStepLocked(measured_cfo, pending);
+            return true;
+        }
+        pending_step_cfo_ = measured_cfo;
+        return false;
+    }
+    // The link's frequency moved: the new value is the measurement and the session reference,
+    // and no certificate or reading from before the step outranks it.
+    void adoptStepLocked(float cfo_hz, float earlier_reading_hz) {
+        pending_step_cfo_ = std::numeric_limits<float>::quiet_NaN();
+        cfo_.store(cfo_hz);
+        established_.store(true);
+        pilot_seeded_.store(false);
+        has_certified_.store(false);
+        session_reference_cfo_.store(cfo_hz);
+        has_session_reference_.store(true);
+        chirp_count_ = 0;
+        chirp_head_ = 0;
+        if (std::isfinite(earlier_reading_hz)) pushChirpLocked(earlier_reading_hz);
+        pushChirpLocked(cfo_hz);
+    }
+
     bool certifyWarmLocked() {
         const float current = cfo_.load();
         if (!std::isfinite(current)) {
@@ -327,6 +380,9 @@ private:
     std::array<float, kChirpPoolSize> chirp_pool_{};
     int chirp_count_ = 0;
     int chirp_head_ = 0;
+    // The last connected chirp reading beyond the phantom bound, waiting for the next to confirm
+    // a CFO step (under state_mutex_); NaN when none.
+    float pending_step_cfo_ = std::numeric_limits<float>::quiet_NaN();
 };
 
 }  // namespace sync
