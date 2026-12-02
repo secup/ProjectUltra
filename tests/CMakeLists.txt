@@ -689,6 +689,15 @@ target_link_libraries(test_mfsk_joint_combining PRIVATE ultra_core)
 add_test(NAME MfskJointCombining COMMAND test_mfsk_joint_combining)
 set_tests_properties(MfskJointCombining PROPERTIES LABELS slow TIMEOUT 600)
 
+# INV-MCDPSK-DATA-COMBINE-001: failed compact MC-DPSK DATA frames matched by content and combined
+# (the end-of-turn flag's flip pattern, identity statistic, 16-FSK / DBPSK gain, resend recognition).
+add_executable(test_mcdpsk_data_combining test_mcdpsk_data_combining.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/gui/modem/mcdpsk_data_combiner.cpp)
+target_include_directories(test_mcdpsk_data_combining PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_link_libraries(test_mcdpsk_data_combining PRIVATE ultra_core)
+add_test(NAME McDpskDataCombining COMMAND test_mcdpsk_data_combining)
+set_tests_properties(McDpskDataCombining PROPERTIES TIMEOUT 600)
+
 # MC-DPSK sample-clock-offset (ppm) tolerance — proves the differential demod's
 # clock/CFO tracking recovers a frame that an untracked fixed symbol grid loses.
 add_executable(test_mcdpsk_clock_offset

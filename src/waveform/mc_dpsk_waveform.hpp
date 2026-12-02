@@ -79,6 +79,11 @@ public:
     const MultiCarrierDPSKDemodulator::MfskObservation& lastMfskObservation() const {
         return last_mfsk_observation_;
     }
+    // The observation behind the last frame process() / processDataOnly() demodulated at a 16-FSK
+    // rung (a session DATA frame; INV-MCDPSK-DATA-COMBINE-001). nullptr before any demodulator.
+    const MultiCarrierDPSKDemodulator::MfskObservation* lastDataMfskObservation() const {
+        return demodulator_ ? &demodulator_->lastMfskObservation() : nullptr;
+    }
     void adoptPendingMfskReading(float reading_offset_db = 0.0f);
     void reset() override;
 

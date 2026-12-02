@@ -1089,8 +1089,10 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
     mode_ = mode;
     connected_ = connected;
     if (ending_connected_session) {
-        // Handshake copies and the decoded-frame reference belong to this session's peer.
+        // Handshake copies and the decoded-frame reference belong to this session's peer, and so
+        // do held DATA frame copies (INV-MCDPSK-DATA-COMBINE-001).
         handshake_mfsk_clear_requested_.store(true, std::memory_order_release);
+        mc_data_combiner_clear_requested_.store(true, std::memory_order_release);
         // The clock offset belongs to this soundcard pair; the next session's peer has its own.
         sco_tracker_.reset();
     }

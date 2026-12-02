@@ -651,8 +651,17 @@ public:
     // fits noise peaks), and the bit LLRs come from the summed tone metrics. Summing per-copy BIT
     // LLRs instead throws away the joint tone structure (4 bits ride one tone) before combining.
     // One copy gives demodulateMfskSoft's bits exactly.
-    static std::vector<float> jointMfskSoftBits(const std::vector<const MfskObservation*>& copies,
-                                                int bits_per_symbol) {
+    //
+    // tone_masks (INV-MCDPSK-DATA-COMBINE-001): copies of one frame whose codewords differ by a KNOWN
+    // bit pattern (a DATA frame resent with another end-of-turn flag: the turbo code is linear, so the
+    // two codewords differ by a fixed pattern). (*tone_masks)[k], when non-null, holds one value per
+    // symbol: copy k sent tone (t XOR mask) where the first copy sent tone t (tones carry bits in
+    // natural binary, so a bit flip is an XOR of the tone index). The masks move only the tone LABELS:
+    // each copy's amplitudes are still estimated over its PHYSICAL neighbouring tones. The bits come
+    // out for the first copy's codeword. nullptr (or a null entry) = the same codeword.
+    static std::vector<float> jointMfskSoftBits(
+        const std::vector<const MfskObservation*>& copies, int bits_per_symbol,
+        const std::vector<const std::vector<uint8_t>*>* tone_masks = nullptr) {
         std::vector<float> soft_bits;
         if (copies.empty() || copies[0] == nullptr) return soft_bits;
         const size_t m_sz = static_cast<size_t>(copies[0]->tones);
@@ -664,6 +673,12 @@ public:
                 return soft_bits;
             }
         }
+        if (tone_masks && tone_masks->size() != copies.size()) return soft_bits;
+        auto maskOf = [&](size_t k, size_t s) -> size_t {
+            if (!tone_masks) return 0;
+            const std::vector<uint8_t>* mk = (*tone_masks)[k];
+            return (mk && s < mk->size()) ? static_cast<size_t>((*mk)[s]) % m_sz : 0;
+        };
         const size_t K = copies.size();
         const long M = static_cast<long>(m_sz);
         constexpr long kWin = 12;
@@ -674,9 +689,9 @@ public:
         auto metrics = [&](size_t s) {
             double mx = -1e300;
             for (size_t m = 0; m < m_sz; ++m) {
-                const size_t i = s * m_sz + m;
                 double v = 0.0;
                 for (size_t k = 0; k < K; ++k) {
+                    const size_t i = s * m_sz + (m ^ maskOf(k, s));  // copy k's physical tone
                     const double a = amp[k][i];
                     const double s2 = copies[k]->noiseAt(s);
                     v += logBesselI0(2.0 * a * copies[k]->mag[i] / s2) - a * a / s2;
@@ -706,9 +721,13 @@ public:
                             for (long dm = -1; dm <= 1; ++dm) {
                                 const long mm = static_cast<long>(m) + dm;
                                 if (mm < 0 || mm >= M) continue;
+                                // Physical tone mm of copy k; its posterior is that of the first
+                                // copy's tone label mm XOR mask.
                                 const size_t i = static_cast<size_t>(ss) * m_sz + static_cast<size_t>(mm);
-                                num += post[i] * (E[i] - obs.noiseAt(static_cast<size_t>(ss)));
-                                den += post[i];
+                                const size_t pi = static_cast<size_t>(ss) * m_sz +
+                                                  (static_cast<size_t>(mm) ^ maskOf(k, static_cast<size_t>(ss)));
+                                num += post[pi] * (E[i] - obs.noiseAt(static_cast<size_t>(ss)));
+                                den += post[pi];
                             }
                         }
                         amp[k][s * m_sz + m] = std::sqrt(std::max((num + a2) / (den + 1.0), 0.01 * a2));

@@ -43,6 +43,7 @@
 #include "ultra/fec.hpp"
 #include "fec/codec_factory.hpp"  // ICodec for FEC decoding
 #include "fec/soft_combine.hpp"
+#include "mcdpsk_data_combiner.hpp"   // INV-MCDPSK-DATA-COMBINE-001
 #include "sync/frame_arrival_policy.hpp"
 #include "sync/sync_controller.hpp"   // SyncController — sync/z state owner (refactor §7)
 #include "sync/sync_ring_buffer.hpp"  // SyncRingBuffer — the shared audio ring (refactor §7 C3)
@@ -419,6 +420,7 @@ public:
     // the decode thread at its next handshake attempt; INV-HANDSHAKE-COMBINE-001). Any thread.
     void requestHandshakeMfskClear() {
         handshake_mfsk_clear_requested_.store(true, std::memory_order_release);
+        mc_data_combiner_clear_requested_.store(true, std::memory_order_release);
     }
     void setBareChirpExpected(bool v) {
         bare_chirp_expected_.store(v, std::memory_order_relaxed);
@@ -1112,6 +1114,17 @@ private:
                                                               float decode_cfo,
                                                               std::vector<float>& soft_bits);
     DecodeResult makeMcDpskCompactResult(Bytes v2_frame, float snr_db, float cfo_hz);
+    // INV-MCDPSK-DATA-COMBINE-001: failed compact DATA frames, matched by content and combined with
+    // later copies of the same frame (and resends of decoded frames recognised). Decode thread only;
+    // a session end clears it at the next use (mc_data_combiner_clear_requested_, any thread).
+    McDpskDataCombiner mc_data_combiner_;
+    std::atomic<bool> mc_data_combiner_clear_requested_{false};
+    McDpskDataCombiner::Geometry mcDpskCombinerGeometry() const;
+    // A compact DATA frame failed alone (its air LLRs at the waveform's current rung, the frame's
+    // position on the monotonic sample clock): the v2 frame when combining recovers it.
+    std::optional<Bytes> recoverMcDpskDataFrame(const std::vector<float>& soft, uint64_t stream_pos);
+    // The monotonic sample-clock position of an absolute ring position (lifetime_fed_ - behind).
+    uint64_t streamPosOfAbs(uint64_t frame_abs);
     void deliverMcDpskCompactFirstFrame(DecodeResult result, size_t frame_sync_abs,
                                         uint32_t gen_at_start);
     void continueMCDPSKCompactBurst();

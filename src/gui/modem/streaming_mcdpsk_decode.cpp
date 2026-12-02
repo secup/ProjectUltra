@@ -556,8 +556,54 @@ size_t StreamingDecoder::mcDpskFullFirstFrameSamples() const {
     return waveform_ ? static_cast<size_t>(waveform_->getMinSamplesForControlFrame()) : 0;
 }
 
+McDpskDataCombiner::Geometry StreamingDecoder::mcDpskCombinerGeometry() const {
+    McDpskDataCombiner::Geometry g;
+    g.codewords = mcDpskCompactCodewords();
+    g.rate = code_rate_;
+    g.modulation = waveform_ ? waveform_->getModulation() : Modulation::DBPSK;
+    // The direction the frame travelled: the peer sent it to us (mcdpsk_frame::decode's order).
+    g.src_hash = mc_compact_peer_hash_.load();
+    g.dst_hash = mc_compact_local_hash_.load();
+    return g;
+}
+
+uint64_t StreamingDecoder::streamPosOfAbs(uint64_t frame_abs) {
+    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+    const uint64_t fed = sync_controller_.ring_.total_fed_;
+    const uint64_t behind = fed >= frame_abs ? fed - frame_abs : 0;
+    return lifetime_fed_ >= behind ? lifetime_fed_ - behind : 0;
+}
+
+std::optional<Bytes> StreamingDecoder::recoverMcDpskDataFrame(const std::vector<float>& soft,
+                                                              uint64_t stream_pos) {
+    if (mc_data_combiner_clear_requested_.exchange(false, std::memory_order_acq_rel)) {
+        mc_data_combiner_.clear();
+    }
+    auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
+    if (!mc || !connected_) return std::nullopt;
+    const auto g = mcDpskCombinerGeometry();
+    if (g.src_hash == 0 || g.dst_hash == 0) return std::nullopt;
+    const auto out = mc_data_combiner_.onFailed(g, soft, mc->lastDataMfskObservation(), stream_pos);
+    if (!out.ok) {
+        if (mc_data_combiner_.heldCopies() > 0) {
+            LOG_MODEM(INFO, "[%s] MC-DPSK DATA frame held for combining (%zu held, best match z=%.1f)",
+                      log_prefix_.c_str(), mc_data_combiner_.heldCopies(), out.z);
+        }
+        return std::nullopt;
+    }
+    LOG_MODEM(INFO, "[%s] MC-DPSK DATA frame decoded by combining %d copies (+%.1f dB, z=%.1f)",
+              log_prefix_.c_str(), out.copies,
+              10.0 * std::log10(static_cast<double>(std::max(1, out.copies))), out.z);
+    return out.v2_frame;
+}
+
 DecodeResult StreamingDecoder::makeMcDpskCompactResult(Bytes v2_frame, float snr_db,
                                                        float cfo_hz) {
+    if (mc_data_combiner_clear_requested_.exchange(false, std::memory_order_acq_rel)) {
+        mc_data_combiner_.clear();
+    }
+    // Held copies of this frame are done.
+    mc_data_combiner_.noteDecoded(mcDpskCombinerGeometry(), v2_frame, current_frame_stream_pos_);
     DecodeResult result;
     result.success = true;
     result.frame_data = std::move(v2_frame);
@@ -673,6 +719,10 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
     mc->setFrequencyOffset(decode_cfo);
     processWaveformForCodewords(frame, 1);
     soft_bits = mc->getSoftBits();
+    // INV-MCDPSK-DATA-COMBINE-001: a copy of a frame that failed before (or a resend of one decoded).
+    if (auto recovered = recoverMcDpskDataFrame(soft_bits, current_frame_stream_pos_)) {
+        return makeMcDpskCompactResult(std::move(*recovered), sync_snr_, sync_cfo_);
+    }
     return std::nullopt;
 }
 
@@ -922,6 +972,13 @@ void StreamingDecoder::continueMCDPSKCompactBurst() {
                                                   mc_compact_local_hash_.load());
     const size_t frame_pos = mc_burst_next_pos_;
     const size_t frame_abs = mc_burst_next_abs_;
+    if (!decoded.ok) {
+        // INV-MCDPSK-DATA-COMBINE-001: a copy of a frame that failed before (or a decoded one's resend).
+        if (auto recovered = recoverMcDpskDataFrame(soft, streamPosOfAbs(frame_abs))) {
+            decoded.ok = true;
+            decoded.v2_frame = std::move(*recovered);
+        }
+    }
     {
         std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
         mc_burst_next_pos_ = sync_controller_.ring_.wrapRingIndexLocked(mc_burst_next_pos_ + frame_samples);
