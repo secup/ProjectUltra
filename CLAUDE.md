@@ -111,7 +111,7 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
   callsign hashes; fixed length, so a failed frame no longer ends the burst. Control frames stay v2.
 - Multi-Carrier DPSK + chirp sync. ARQ selective-repeat with a **timing-derived window (1–5)** via `mcDpskWindowSizeForTiming` (not fixed window=1). Variable CWs, simple sequential. Control frames 20 B encoded as-is (no patching). Interleaving: NONE. Preamble: ALWAYS full chirp (no light sync). Key: `decodeMCDPSKFrame()` in streaming_decoder.cpp.
 
-### Mode 2: OFDM (wideband; entry floors under `ULTRA_FAST`: AWGN 2.5, Good 5, Moderate 14 dB on the selection SNR; ITU Poor reads as Good and enters OFDM)
+### Mode 2: OFDM (wideband; entry floors under `ULTRA_FAST`: AWGN 0.5, Good 2.0, Moderate 14 dB on the PAPR-judged selection SNR, re-measured 2026-12-01 on the peak-limited TX; ITU Poor reads as Good and enters OFDM)
 - OFDM + chirp sync (Schmidl-Cox removed as a mode; only the S-C correlation primitive remains for warm-LTS). ARQ selective-repeat: **window 8 default (`kWideOFDMWindowFrames`), up to 16 (`kHighThroughputOFDMWindowFrames`) on near-AWGN DQPSK/D8PSK ≥R1/2**. Fixed 4-CW data frames, 1-CW control. Data frames frame-interleaved (+optional channel interleaving); control 1 CW, no interleaving (fast ACK). Preamble: light (LTS only) for data after handshake; since 2026-11-09 (`ULTRA_FAST`) group starts carry NO chirp — the receiver finds each burst descriptor by frame-structure detection (chirp only at connect, the first groups and an RTO resend) — and data frames are ONE turbo codeword (`ULTRA_DATA_FEC`). Since 2026-11-12 a session's data frames
   use the compact layout (`protocol/ofdm_data_frame.hpp`, INV-OFDM-FRAME-001: an 8-byte header with the
   frame's index and count in its burst, CRC seeded from the callsign hashes, 11 more payload bytes per
@@ -141,7 +141,7 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
 ### Mode Selection Flow
 1. Connection starts in MC-DPSK for PING/PONG/CONNECT (wideband or narrowband chirp).
 2. Dual-listen detects chirp type → sets BandwidthMode (WIDE/NARROW).
-3. After CONNECT_ACK, SNR measured, mode negotiated on the selection SNR (`connectSelectionSnrDb`: the reading, plus the fading basis bounded by the physical measurement): below the class floor (AWGN 2.5 / Good 5 / Moderate 14 under `ULTRA_FAST`; 8 / 8 / 14 with `ULTRA_FAST=0`) stay MC-DPSK, at or above → OFDM_CHIRP; narrowband → OFDM_NARROW. The fading index cannot tell ITU Poor from Good (it reads ~0.5-0.65), so a Poor 15 dB channel selects ~17 dB and runs OFDM QPSK R1/2 (GUI 2026-11-13: 5/5 seeds, ~390 bps, the same with an 8 dB Good floor).
+3. After CONNECT_ACK, SNR measured, mode negotiated on the selection SNR (`connectSelectionSnrDb`: the reading, plus the fading basis bounded by the physical measurement): below the class floor (AWGN 0.5 / Good 2.0 / Moderate 14 under `ULTRA_FAST`, judged after the 2.9 dB PAPR correction: OFDM from dial ~3 dB on AWGN, ~2.5 dB on Good; 8 / 8 / 14 with `ULTRA_FAST=0`) stay MC-DPSK, at or above → OFDM_CHIRP; narrowband → OFDM_NARROW. The fading index cannot tell ITU Poor from Good (it reads ~0.5-0.65), so a Poor 15 dB channel selects ~17 dB and runs OFDM QPSK R1/2 (GUI 2026-11-13: 5/5 seeds, ~390 bps, the same with an 8 dB Good floor).
 4. Waveform follow (2026-11-11, INV-FOLLOW-001, default ON as dual-listen; `ULTRA_WAVEFORM_FOLLOW=0` off, `=1` agreement A/B): a connected wideband session
    then crosses between MC-DPSK and OFDM_CHIRP as the channel moves: the receiver commands the crossing in
    its tone ACK (session rung word 1..12 OFDM, 13..15 MC-DPSK 16-FSK/16-FSK-F/DQPSK), see docs/WAVEFORM_FOLLOW_DESIGN_2026_11_11.md.
@@ -186,8 +186,9 @@ Single-seed entries are floor *locators*, not statistical floors. Higher rates
 
 **Auto rate ladder:** `src/protocol/waveform_selection.hpp::selectOFDMCodeRate()`
 is the single source of truth for code-rate selection; wideband entry floors are
-in `src/protocol/connection_policy.hpp` (AWGN 2.5 and Good 5 via `ULTRA_FAST`, 8 and 8 with `ULTRA_FAST=0`; Moderate 14, Poor disabled — AWGN
-6 -> 2.5 and Good 8 -> 5 on 2026-11-12 from GUI floor A/Bs at a true 1-5 dB; the old 10/12/14/18 table is obsolete).
+in `src/protocol/waveform_selection.hpp` (AWGN 0.5 and Good 2.0 via `ULTRA_FAST`, 8 and 8 with `ULTRA_FAST=0`; Moderate 14, Poor disabled — AWGN
+6 -> 2.5 and Good 8 -> 5 on 2026-11-12 from GUI floor A/Bs on the old average-level TX model; 2.5 -> 0.5 and 5 -> 2.0 on
+2026-12-01 from forced OFDM / MC-DPSK crossovers on the peak-limited TX, the gate's default; the old 10/12/14/18 table is obsolete).
 Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.cpp`
 — don't duplicate the threshold table elsewhere.
 
@@ -503,7 +504,7 @@ count means one more carrier above DC than below (29/30), so the band is **not**
 
 (OFDM_COX removed — enum `0x00` reserved; was Schmidl-Cox, never auto-selected. Only the S-C sync primitive remains.)
 
-Selection (connect pick, then the waveform follow): below the class floor (AWGN 2.5 / Good 5 / Moderate 14 dB selection SNR) → MC-DPSK; at or above → OFDM_CHIRP; ITU Poor is classified Good (the fading index cannot separate them) and runs OFDM at 15 dB; OFDM_NARROW for narrowband-detected paths. OFDM_COX removed (enum 0x00 reserved); OTFS/MFSK reserved only.
+Selection (connect pick, then the waveform follow): below the class floor (AWGN 0.5 / Good 2.0 / Moderate 14 dB PAPR-judged selection SNR) → MC-DPSK; at or above → OFDM_CHIRP; ITU Poor is classified Good (the fading index cannot separate them) and runs OFDM at 15 dB; OFDM_NARROW for narrowband-detected paths. OFDM_COX removed (enum 0x00 reserved); OTFS/MFSK reserved only.
 
 ## Known Limitations
 1. OFDM_COX removed from the protocol enum (0x00 reserved); only the Schmidl-Cox sync primitive remains.

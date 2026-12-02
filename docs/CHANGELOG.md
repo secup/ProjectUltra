@@ -10,6 +10,96 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-02 — OFDM entry floors re-measured on the peak-limited TX; noise-effective MC-DPSK SNR; per-symbol up-step margin test
+
+**What broke.**
+1. The OFDM entry floors (AWGN 2.5, Good 5 dB under `ULTRA_FAST`) were measured on 2026-11-12 on the gate's
+   old average-level TX model. Since 2026-11-21 the gate runs the peak-limited model (every burst at the same
+   PEAK, as a real radio), on which MC-DPSK loses more than OFDM; the floors were never re-measured. Forced
+   OFDM against forced MC-DPSK (GUI gate, 2 KB, three seeds, 54 runs, all PASS) put the crossover at dial
+   ~2.5-3 dB on AWGN (total time OFDM/MC-DPSK: 1 dB 676/583 s, 3 dB 292/315, 5 dB 180/247, 7 dB 149/189)
+   and at or below 0 dB on ITU Good (0 dB 1382/1574 s, 2 dB 1224/2178, 4 dB 421/593, 6 dB 362/335,
+   8 dB 247/272), while the floors held links on MC-DPSK up to dial ~5 dB (AWGN) and ~5.5 dB (Good).
+2. With the per-symbol noise (2026-12-01), the 16-FSK reading became the ratio of the means: accurate, but
+   under atmospheric crashes it understates what a decoder that knows each symbol's noise extracts (the
+   quiet between crashes carries data), and an 80m QRN 0-3 dB link stayed on MC-DPSK where OFDM (blanked)
+   moved data faster.
+3. The up-step margin test re-decoded the frame with synthetic noise scaled on the ~60 ms inter-chirp gap,
+   the noise between crashes: under QRN it under-added and stepped up on frames with no margin.
+
+**What changed.**
+- `kOFDMEntryFloorAwgnMeasuredDb` 2.5 -> 0.5, `kOFDMEntryFloorGoodMeasuredDb` 5 -> 2.0 (`waveform_selection.hpp`,
+  derivation in the comments): on this TX the DBPSK CONNECT reads ~dial - 5.45 dB (AWGN) / the selection
+  ~dial - 3.5 dB (Good, fading basis included) and the OFDM judgment adds the 2.9 dB PAPR correction, so
+  OFDM is entered from dial ~3 dB (AWGN) and ~2.5 dB (Good), each slightly above its measured crossover
+  (a failed crossing costs more than a late one).
+- `NoiseLevelProfile::effectiveSnr` (INV-MCDPSK-NOISE-BINS-001 (c)): the 16-FSK reading and the DPSK
+  noise-bin SNR are the capacity-equivalent SNR 2^(mean_k log2(1 + gamma m / s^_k)) - 1 over the shrunk
+  per-symbol noise: the ratio of the means on steady noise and fading, above it under crashes (unit test:
+  +1.8 dB at 10x crashes 1/8 of the time, derivation +2.2), below the mean of the per-symbol ratios.
+- `mcDpskUpperRungMarginTest`: (f-1) x the noise the frame carried, symbol by symbol
+  (`MultiCarrierDPSKDemodulator::lastNoiseLevels` / `lastNoiseVariancePerSample`, `preambleSamples`); the gap
+  snapshot only when the frame has no profile.
+- Tried and reverted the same night (KNOWN_BUGS): the OFDM LTS fading noise term 1/(2 gamma_c M) (Rician
+  low-SNR moments and the demodulator's DD/LLR gates on that index - Good 5 dB 539 s against 153 s), and a
+  one-call connect-pool feed (BUG-CONNECT-POOL-DOUBLE-INSERT: it doubles every pool consumer's horizon).
+
+**Verification.** CTest `ConnectionPolicy` (the PAPR-correction test now places OFDM under the ACTIVE
+floor), `WaveformPolicy`, `McDpskNoiseBins` (effective SNR checks), full suite. GUI A/B against main
+(72337aab), same seeds, floors alone (env override on the candidate): AWGN 4 dB 137/119 -> 97/95 s,
+5 dB 82/76 -> 58/52 s, ITU Good 2 dB 565 -> 179 s, 4 dB 182 -> 159 s; AWGN 3 dB and Good 1 dB even.
+
+## 2026-12-01 — Per-symbol noise as the decoder sees it (INV-MCDPSK-NOISE-BINS-001); one in-band convention (INV-INBAND-001)
+
+**What broke (BUG-SNR-BLIND-TO-CRASHES).** Atmospheric noise is crashes of tens of ms over a quieter
+floor, under the blanker's threshold. Every MC-DPSK noise estimate saw the floor BETWEEN crashes: the
+DPSK fading index subtracted the median decided-step residual, so the crashes' power swings read as
+fading (0.26-0.44 at 0 / -4 dB on an 80m QRN bed: the Good class), and the connect pick added its fading
+basis (+6.6 dB) and entered OFDM at a true 0 dB (GUI: sel -3.0 -> 8.0, one frame resent 8+ times).
+The DPSK LLRs had one scale per frame (full confidence inside a crash); 16-FSK's noise was a frame-wide
+median (its reading sat near -10 dB whatever the QRN SNR). Separately, three in-band conventions
+coexisted: FIR-measured powers (the simulator's dial), a nominal "2900 Hz" in the MC-DPSK data-aided,
+16-FSK and margin-test conversions, and OFDM per-carrier; the reference FIR's noise bandwidth is
+2606.1 Hz, so the 2900 estimators read 0.46 dB low, and the DPSK data-aided carried a flat "+0.5 dB
+residual calibration" that was that gap (its measured error table was flat across SNR).
+
+**What changed.**
+- `MultiCarrierDPSKDemodulator`: every DPSK symbol is also correlated at nc + 1 Hann-windowed noise
+  frequencies between the carriers (m = floor(spacing/2) symbol-rate bins off each, orthogonal to the
+  nearer carrier, >= 2 bins from the other); 16-FSK takes the median of its non-maximal tones over the
+  exact order-statistic mean. One `NoiseLevelProfile` (the noise's mean, its own swing separated from
+  the estimation spread, per-symbol levels shrunk by empirical Bayes) gives: the temporal fading index
+  less what the noise explains, mean AND swing; per-symbol LLRs (DPSK frame scale x sqrt(w_k); 16-FSK
+  log-I0 metrics and EM at each symbol's noise; the joint handshake combiner carries the per-symbol
+  noise); the 16-FSK reading on the frame's mean noise (ratio of the means); a DPSK noise-referenced
+  SNR (logged, not routed yet). Steady noise keeps the former LLRs (shrinkage factor ~0).
+- `inBandNoiseBandwidthHz()` (include/ultra/dsp.hpp): the reference FIR's sum h^2 x fs/2, computed from
+  the filter; used by the data-aided (its +0.5 dB removed), 16-FSK and noise-bin SNRs, the up-step
+  margin test's synthetic noise (it added 0.46 dB less than its margin) and the burst-tail chi-square
+  tests. `kMfskOverDbpskReadingDb` 6.0 -> 6.5: its measured 5.7-6.5 dB compared a 16-FSK reading on
+  the 2900 convention with a DBPSK one already on the FIR's; on one convention the spread is 6.2-7.0
+  (published 16-FSK readings move < 0.05 dB).
+
+**Verification.** CTest `McDpskNoiseBins` (new): modem bandwidth = simulator's; the noise-bin SNR reads
+the FIR-referenced truth to 0.1 dB at 0-20 dB on three geometries; a steady channel under crashes reads
+no fading while a real 0.3 Hz fade reads its depth; a crash's LLRs <= 0.5x the clean ones.
+`MCDPSKSnrCalibration`: data-aided table unchanged (+0.4/-0.1/-0.1/0.0/+0.4/+0.1 dB). `MfskJointCombining`:
+one copy = single-frame bits; floors unchanged on Gaussian noise. Full CTest 135/135.
+`tools/lowsnr_floor` (decodes; old -> new; same seeds):
+
+| Frame | Noise | SNR | old | new |
+|---|---|---|---|---|
+| DBPSK CONNECT | 80m QRN | -10 dB | 4/48 | 18-20/48 |
+| DBPSK CONNECT | 40m power line | -9 dB | 30/48 | 39/48 |
+| 16-FSK handshake | 80m QRN | -14 / -12 dB | 3 / 21 of 40 | 13 / 28 of 40 |
+| 16-FSK R1/4 session | 80m QRN | -14 dB | 3/30 | 30/30 |
+| all | AWGN, ITU Good, Moderate, quiet 20m | cliff | - | within +-2/48 |
+
+GUI (fading-index part, same binary, noise bins off -> on): QRN 0 dB now MC-DPSK (was OFDM), QRN 3 dB
+180 -> 156 s, power line 0 dB 178 -> 139 s; AWGN 0, Good 5/15, Moderate 20 identical picks and
+throughput. On the GUI the CONNECT's noise-bin SNR read within ~1 dB of the truth on AWGN, Moderate,
+QRN and power line, where the routed data-aided reading read 2.4-4 dB high on the three real-noise beds.
+
 ## 2026-12-01 — Receive impulse blanker (INV-RX-BLANKER-001); gate on recorded noise (`--noise-bed-wav`); no dial readout
 
 **What broke.** Real HF noise is impulsive: 20m from a Caribbean station (FT-891, AGC off, 5 min) has

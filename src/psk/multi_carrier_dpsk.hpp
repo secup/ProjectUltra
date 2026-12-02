@@ -455,6 +455,14 @@ public:
     bool hasNoiseBinSNR() const { return last_noise_bin_snr_valid_; }
     float getNoiseBinSNRdB() const { return last_noise_bin_snr_db_; }
     float getNoiseLevelCV() const { return noise_bin_level_cv_; }
+    float getNoiseBinMeanSNRdB() const { return noise_bin_mean_snr_db_; }  // ratio of the means
+    // The last frame's noise as the decoder saw it: each data symbol's level over the frame mean
+    // (shrunk, NoiseLevelProfile) and the mean as a white-noise variance per sample at the carriers
+    // (empty / 0 when unmeasured). The up-step margin test adds noise shaped like it.
+    const std::vector<double>& lastNoiseLevels() const { return last_noise_levels_; }
+    double lastNoiseVariancePerSample() const { return last_noise_var_per_sample_; }
+    // Samples from the start of a frame span (training) to its first data symbol.
+    size_t preambleSamples() const { return training_samples_ + ref_samples_; }
     float getPhysicalSNRdB() const { return last_physical_snr_db_; }
 
     // Set CFO (from external estimation like dual chirp)
@@ -807,6 +815,13 @@ public:
         last_mfsk_observation_.s2_sym = s2_sym;
         last_mfsk_observation_.a2 = a2;
         noise_bin_level_cv_ = static_cast<float>(noise_prof.levelCv());
+        if (noise_prof.valid) {
+            // The tone correlator (an unnormalized sum over n samples) of white noise of variance v per
+            // sample has energy n v.
+            last_noise_var_per_sample_ = s2 / static_cast<double>(N);
+            last_noise_levels_.resize(s2_sym.size());
+            for (size_t k = 0; k < s2_sym.size(); ++k) last_noise_levels_[k] = s2_sym[k] / s2;
+        }
         constexpr long kWin = 12;
         constexpr int kEmIterations = 2;
         std::vector<double> amp(nsym * m_sz, std::sqrt(a2));
@@ -924,7 +939,10 @@ public:
         // (inBandNoiseBandwidthHz, the reference FIR's) - then reported DBPSK-EQUIVALENT (kMfskOverDbpskReadingDb):
         // every MC-DPSK threshold (the connect pick, the follow's crossings) is calibrated on the
         // DPSK frames' readings, and a 16-FSK frame carries more average power at the same peak.
-        const double snr_inband = (a2 / s2) * static_cast<double>(config_.getSymbolRate()) /
+        // At the noise-effective SNR of the frame's mean one (NoiseLevelProfile::effectiveSnr): the
+        // ratio of the means on steady noise, the capacity the per-symbol metrics extract under crashes.
+        const double snr_inband = noise_prof.effectiveSnr(a2 / s2) *
+                                  static_cast<double>(config_.getSymbolRate()) /
                                   inBandNoiseBandwidthHz(config_.sample_rate);
         last_data_aided_snr_valid_ = false;
         if (snr_inband > 0.0 && std::isfinite(snr_inband)) {
@@ -937,6 +955,8 @@ public:
     }
 
     std::vector<float> demodulateSoft(SampleSpan data) {
+        last_noise_levels_.clear();
+        last_noise_var_per_sample_ = 0.0;
         if (config_.isMfsk()) {
             return demodulateMfskSoft(data);
         }
@@ -2061,6 +2081,18 @@ private:
             return g * g * (true_var + true_sq) + 2.0 * a2 * g * mean;
         }
         double levelCv() const { return mean > 0.0 ? std::sqrt(true_var) / mean : 0.0; }
+        // The capacity-equivalent SNR of cells whose MEAN SNR is gamma_mean (signal over the frame's
+        // mean noise) when the noise follows this profile: 2^(mean_k log2(1 + gamma_mean m / s^_k)) - 1.
+        // A decoder that knows each symbol's noise (the LLRs above) extracts this much: the quiet
+        // between crashes carries what the mean noise hides. Equal to gamma_mean on steady noise (s^ ~
+        // m), above it under crashes, never above the mean of the per-symbol ratios; a fade does not
+        // enter (the signal is the frame's mean - the channel class carries fading).
+        double effectiveSnr(double gamma_mean) const {
+            if (!valid || shrunk.empty() || !(gamma_mean > 0.0)) return gamma_mean;
+            double mi = 0.0;
+            for (double s : shrunk) mi += std::log2(1.0 + gamma_mean * mean / std::max(s, 1e-6 * mean));
+            return std::exp2(mi / static_cast<double>(shrunk.size())) - 1.0;
+        }
     };
 
     static NoiseLevelProfile noiseLevelProfile(const std::vector<double>& n, size_t count, double r) {
@@ -2197,20 +2229,35 @@ private:
         }
         if (valid_carriers == 0 || !(noise_sum > 0.0)) return false;
         temporal_fading_index_ = static_cast<float>(temporal_cv_sum / valid_carriers);
+        // The carrier correlator (sum / n) of white noise of variance v per sample has power v / n.
+        last_noise_var_per_sample_ =
+            (noise_sum / valid_carriers) * static_cast<double>(config_.samples_per_symbol);
+        last_noise_levels_.resize(prof.shrunk.size());
+        for (size_t k = 0; k < prof.shrunk.size(); ++k) last_noise_levels_[k] = prof.shrunk[k] / prof.mean;
         noise_bin_level_cv_ = static_cast<float>(prof.levelCv());
         // In-band SNR: nc cells of the symbol rate against the band's noise density, over the
-        // reference FIR's noise bandwidth (inBandNoiseBandwidthHz).
-        const double snr_inband = (signal_sum / (noise_sum / valid_carriers)) *
+        // reference FIR's noise bandwidth (inBandNoiseBandwidthHz); each cell at the noise-effective
+        // SNR of its mean one (NoiseLevelProfile::effectiveSnr; = the ratio of the means on steady
+        // noise). The profile's levels span every symbol of the frame; the mean over the valid ones.
+        NoiseLevelProfile frame_prof = prof;
+        frame_prof.shrunk.resize(K);
+        const double gamma_mean = signal_sum / noise_sum;
+        const double gamma_eff = frame_prof.effectiveSnr(gamma_mean);
+        const double snr_inband = static_cast<double>(valid_carriers) * gamma_eff *
                                   static_cast<double>(config_.getSymbolRate()) /
                                   inBandNoiseBandwidthHz(config_.sample_rate);
+        noise_bin_mean_snr_db_ = static_cast<float>(
+            10.0 * std::log10(std::max(1e-12, static_cast<double>(valid_carriers) * gamma_mean *
+                                                  static_cast<double>(config_.getSymbolRate()) /
+                                                  inBandNoiseBandwidthHz(config_.sample_rate))));
         if (snr_inband > 0.0 && std::isfinite(snr_inband)) {
             last_noise_bin_snr_db_ = static_cast<float>(10.0 * std::log10(snr_inband));
             last_noise_bin_snr_valid_ = true;
         }
-        LOG_DEMOD(DEBUG, "MC-DPSK noise bins: SNR %.1f dB in-band (ratio of means), noise level CV %.2f "
-                  "(%zu symbols), temporal fading %.3f",
-                  last_noise_bin_snr_valid_ ? last_noise_bin_snr_db_ : -99.0f, noise_bin_level_cv_, K,
-                  temporal_fading_index_);
+        LOG_DEMOD(DEBUG, "MC-DPSK noise bins: SNR %.1f dB in-band (noise-effective; ratio of means %.1f), "
+                  "noise level CV %.2f (%zu symbols), temporal fading %.3f",
+                  last_noise_bin_snr_valid_ ? last_noise_bin_snr_db_ : -99.0f, noise_bin_mean_snr_db_,
+                  noise_bin_level_cv_, K, temporal_fading_index_);
         return true;
     }
 
@@ -2284,6 +2331,9 @@ private:
     bool last_noise_bin_snr_valid_ = false;
     float last_noise_bin_snr_db_ = 0.0f;
     float noise_bin_level_cv_ = 0.0f;
+    float noise_bin_mean_snr_db_ = 0.0f;  // the ratio of the means (diagnostic, beside the effective)
+    std::vector<double> last_noise_levels_;
+    double last_noise_var_per_sample_ = 0.0;
 
     // Precomputed sizes
     size_t chirp_samples_;

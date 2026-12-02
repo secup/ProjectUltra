@@ -684,20 +684,39 @@ bool StreamingDecoder::mcDpskUpperRungMarginTest(const std::vector<float>& frame
     // phase decision distance halves). The noise rides the real, faded signal, so the test needs
     // no channel model.
     auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
-    if (!mc || sync_noise_ref_rms_ <= 0.0f || frame_buffer.empty()) {
+    if (!mc || frame_buffer.empty() ||
+        (sync_noise_ref_rms_ <= 0.0f && !(mc->lastNoiseVariancePerSample() > 0.0))) {
         return false;
     }
     // In-band noise power P (through the reference FIR, noise bandwidth B = inBandNoiseBandwidthHz)
     // is a one-sided PSD of P/B; white noise of variance v at 48 kHz has PSD v/24000. Adding (f-1)x
     // the PSD: v = (f-1) P 24000/B. (Until 2026-12-01 B was a nominal 2900 Hz: the test added 0.46 dB
     // less noise than its margin.)
-    const double inband_power =
+    double inband_power =
         static_cast<double>(sync_noise_ref_rms_) * static_cast<double>(sync_noise_ref_rms_);
     const double margin_db = static_cast<double>(
         protocol::connection_policy::mcDpskUpMarginDbFor(mc->getModulation()));
     const double total_factor = std::pow(10.0, margin_db / 10.0);  // noise power, all of it
-    const double sigma =
+    double sigma =
         std::sqrt((total_factor - 1.0) * inband_power * 24000.0 / inBandNoiseBandwidthHz());
+    // The noise this frame itself carried, symbol by symbol (INV-MCDPSK-NOISE-BINS-001): every data
+    // symbol gets (f-1) x ITS noise, so each loses exactly the margin - a crash's symbols and the
+    // quiet ones alike. The gap's ~60 ms snapshot (the fallback) is the noise between crashes: under
+    // atmospheric noise it added too little and stepped up on frames that had no margin.
+    const std::vector<double>* levels = mc->lastNoiseLevels();
+    const double frame_var = mc->lastNoiseVariancePerSample();
+    const size_t data_start = mc->framePreambleSamples();
+    const size_t sps = static_cast<size_t>(std::max(1, mc_dpsk_config_.samples_per_symbol));
+    const bool shaped = levels && !levels->empty() && frame_var > 0.0;
+    if (shaped) {
+        inband_power = frame_var * inBandNoiseBandwidthHz() / 24000.0;
+        sigma = std::sqrt((total_factor - 1.0) * frame_var);
+    }
+    auto sigma_at = [&](size_t i) {
+        if (!shaped || i < data_start) return sigma;
+        const size_t k = (i - data_start) / sps;
+        return k < levels->size() ? sigma * std::sqrt((*levels)[k]) : sigma;
+    };
     std::vector<float> noisy(frame_buffer);
     for (size_t i = 0; i + 1 < noisy.size(); i += 2) {
         // Box-Muller from SplitMix64 (deterministic, platform-independent).
@@ -711,8 +730,8 @@ bool StreamingDecoder::mcDpskUpperRungMarginTest(const std::vector<float>& frame
         const double u1 = next_unit();
         const double u2 = next_unit();
         const double r = std::sqrt(-2.0 * std::log(u1));
-        noisy[i] += static_cast<float>(sigma * r * std::cos(2.0 * M_PI * u2));
-        noisy[i + 1] += static_cast<float>(sigma * r * std::sin(2.0 * M_PI * u2));
+        noisy[i] += static_cast<float>(sigma_at(i) * r * std::cos(2.0 * M_PI * u2));
+        noisy[i + 1] += static_cast<float>(sigma_at(i + 1) * r * std::sin(2.0 * M_PI * u2));
     }
     MCDPSKWaveform scratch(mc_dpsk_config_);
     scratch.configure(mc->getModulation(), code_rate_);

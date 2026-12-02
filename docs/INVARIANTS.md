@@ -1111,9 +1111,15 @@ Var(a^2) = Var(P) - Var(s^) - 2 a^2 s_mean - mean(s^^2) (J-1)/(J+1) (`noiseBinFa
 (b) each symbol's LLRs are scaled by its noise, w_k = 2 / (L^_k + L^_{k-1}), L^ shrunk toward the
 frame mean by the share of its spread that is real (`noiseLevelWeights`, empirical Bayes: steady noise
 keeps the former LLRs); the frame scale is measured per unit noise level;
-(c) the frame's noise-referenced in-band SNR (ratio of the means) is published
-(`getNoiseBinSNRdB`, diagnostic: the physical reading still uses the inter-chirp gap,
-BUG-SNR-BLIND-TO-CRASHES (3)). A geometry with no room between its carriers (512 samples per symbol)
+(c) the frame's NOISE-EFFECTIVE in-band SNR is published (`getNoiseBinSNRdB`; the ratio of the
+means beside it, `getNoiseBinMeanSNRdB`): each cell at 2^(mean_k log2(1 + gamma_mean m / s^_k)) - 1
+(`NoiseLevelProfile::effectiveSnr`, the capacity-equivalent SNR a decoder that knows each symbol's
+noise extracts). It equals the ratio of the means on steady noise and on fading (the signal is the
+frame's mean: the channel class carries fading), lies above it under crashes (the quiet between them
+carries data: +1.8 dB at 10x crashes 1/8 of the time, derivation +2.2) and below the mean of the
+per-symbol ratios. 16-FSK's reading is the same quantity on its tones. Why not the ratio of the means
+alone: with the blanker, OFDM frames between crashes decode, so on the GUI an 80m QRN 0 dB link moved
+data faster on OFDM than on 16-FSK-F; a mean-noise reading kept it on MC-DPSK. A geometry with no room between its carriers (512 samples per symbol)
 has no bins and keeps the median-residual estimators.
 **Why:** atmospheric noise is crashes over a quieter floor. The former noise (median decided-step
 residual) was the floor between crashes, so the crashes' power swings read as fading: 0.26-0.44 on an

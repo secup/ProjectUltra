@@ -371,6 +371,62 @@ wrong bits. Fixed: the gate runs on recorded noise (`gui_qso_scenario.sh --chann
 8 dB +5 %, power line and Gaussian neutral. The medium crashes under the blanker's threshold remain;
 see BUG-SNR-BLIND-TO-CRASHES.
 
+### BUG-CONNECT-POOL-DOUBLE-INSERT (open, 2026-12-01) — P3: every qualifying frame enters the connect SNR pool twice
+The binding's raw-data callback (`modem_protocol_binding.hpp`) calls `setMeasuredSNR` (scalar + pool reading
+without fading or physical SNR) and then `setChannelQuality` (scalar + pool reading WITH them) for the same
+frame. The clustered SNR mean, the fading and physical aggregates and the cluster counts are unchanged (the
+two entries are 0 ms apart and the fading/physical aggregates skip the entry without them), but the
+8-reading pool holds ~4 frames. A one-call fix doubles the horizon every pool consumer (entry pick, wire
+SNR, decisionSnrDb, the follow's burst window) was tuned on; tried 2026-12-01 inside a larger candidate,
+fading OFDM sessions on the GUI were 0-35 % slower in 3-4 of 7 pairs (inside this zone's spread, not
+attributed). Fix with the capacity halved (identical aggregates) or as its own A/B.
+
+### BUG-BLANKER-FADE-UP-LAG (open, 2026-12-01) — P3: a fast fade-up can outrun the blanker's envelope
+The receive blanker (INV-RX-BLANKER-001) judges |x| against a slow envelope (tau 85 ms). On ITU Poor
+(1 Hz Doppler) a fade recovering by 15-20 dB within ~100-200 ms leaves the envelope behind by up to
+~3x, so clipped-OFDM peaks (~3x the mean |x|) can cross 7.3x before the block median trips the 2x
+level-step re-seed. GUI ITU Poor 15 dB: 113 samples blanked in a 147 s session (76 at the first PING's
+arrival, ~2 events during data); Moderate 20 / Good 15: 56-61. Small, but it is signal, not noise.
+Candidate fixes: re-seed on a rising block median below 2x when the envelope is lagging (the median's
+own trend), or judge against max(envelope, block median x the Gaussian |x| ratio).
+
+### BUG-PING-CLASSIFIER-CRASH (open, 2026-12-01) — P2: an atmospheric crash after a PING's chirp makes it read as a frame; no PONG
+GUI gate, 80m QRN bed at 3 dB, seed 44: BRAVO heard ALPHA's PINGs at chirp correlation 0.96 and did not
+answer the first two (`PING check: ratio=1.585` / `1.461`, then the full decode, no verdict); the third
+PING landed in quiet noise and was PONGed at 60 s, and the confused initiator never connected (FAIL in
+125 s). The PING verdict asks whether the window after the chirp holds a payload: ratiometric silence
+(data / training RMS < 0.5, which a weak PING's training never gives) or a "gap reads as noise" test
+against the idle floor - the MINIMUM over fifteen 200 ms windows, the quiet between crashes - so a crash
+inside the 104 ms check window reads as payload energy. Principled fix (same family as INV-MCDPSK-NOISE-
+BINS-001): a payload concentrates its energy on its carriers / tones while noise, crashes included,
+spreads over every bin - test each symbol's spectral concentration (e.g. carrier-bin over noise-bin
+power, or the per-symbol spectral flatness against its chi-square distribution under noise), level-free
+and crash-blind.
+
+### BUG-OFDM-FADING-INDEX-READS-AWGN-AS-GOOD (open, 2026-12-01) — P2: the OFDM LTS fading index calls a flat channel fading
+On the GUI gate's AWGN channel (no fading at all) the OFDM fading index (`channel_equalizer_lts.cpp`,
+across-carrier CV of the LTS |H|) reads 0.21-0.26 at 8 dB and 0.10-0.12 at 20 dB - over the AWGN
+bound 0.15 at 8 dB, so an OFDM session on a clean link runs as ITU Good (staircase fading column,
+CW pick, follow floors, retx pacing). Two causes: (1) the noise term 0.25/(SNR M) is fed the IN-BAND
+SNR, but an LS estimate H + e (e ~ CN(0, N0), M LTS symbols averaged) has a magnitude variance of
+N0/(2M), i.e. CV^2 = 1/(2 gamma_c M) on the PER-CARRIER SNR: half the term on wideband, and on
+narrowband the in-band SNR is 7.24 dB under the per-carrier one (over-correction there); (2) the
+across-carrier CV measures static frequency response as well as fading: the TX filter's skirts on the
+edge carriers here (~0.1 at 20 dB), a radio's IF filter on air. Fading is variation in TIME (the
+Doppler coherence estimator measures it, after 24 readings). The MC-DPSK frequency CV
+(`getFrequencyFadingIndex`, mean |x| per carrier, no noise correction) carries the same static shape.
+The class thresholds (Good centre 0.62, Moderate 0.90) were measured on these definitions, so a fix
+re-measures them: a controlled sweep (OFDM LTS through the production demodulator, AWGN and Watterson,
+SNR 0-30 dB) before any change.
+TRIED AND REVERTED 2026-12-01: the high-SNR term 1/(2 gamma_c M) on the per-carrier SNR. At ~1 dB
+per-carrier SNR the magnitude is Rician and its noise variance tends to N0 (1 - pi/4), not N0/2, so the
+term over-corrected Good 5 dB frames to 0.000 (raw 0.42) - and this index is not only a class input:
+it gates the OFDM demodulator's decision-directed tracking and LLR fading scaling ("LLR > 0.15,
+two-pass > 0.30"). With it at 0 the DD tracker ran on a fading channel at 0 dB, the burst descriptor
+failed and every up-crossing died on "no ACK for the first OFDM burst" (GUI Good 5 dB: 539 s vs 153 s
+on main). A fix needs the exact Rician magnitude moments AND those demodulator gates re-validated
+(they were tuned on the current index), as one change.
+
 ### BUG-SNR-BLIND-TO-CRASHES (partly fixed 2026-12-01) — P2: the receiver's noise estimates miss atmospheric crashes
 Atmospheric noise (QRN) is crashes of tens of ms over a quieter floor; the blanker (INV-RX-BLANKER-001)
 removes only the impulses over 7.3x the envelope. Every noise estimate the connect pick used saw the

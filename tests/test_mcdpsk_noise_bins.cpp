@@ -50,7 +50,7 @@ double power(const ultra::Samples& x) {
 
 struct Result {
     bool snr_valid;
-    float snr_db, fading, level_cv;
+    float snr_db, mean_snr_db, fading, level_cv;
     std::vector<float> llr;
 };
 
@@ -71,6 +71,7 @@ Result run(const ultra::MultiCarrierDPSKConfig& cfg, const Frame& f, double v, L
     r.llr = demod.demodulateDataOnly(ultra::SampleSpan(data.data(), data.size()));
     r.snr_valid = demod.hasNoiseBinSNR();
     r.snr_db = demod.getNoiseBinSNRdB();
+    r.mean_snr_db = demod.getNoiseBinMeanSNRdB();
     r.fading = demod.getTemporalFadingIndex();
     r.level_cv = demod.getNoiseLevelCV();
     return r;
@@ -113,7 +114,8 @@ int main() {
                 }
             }
             const double mean = n ? sum / n : -99.0;
-            std::printf("  AWGN %4.0f dB: noise-bin SNR %.2f dB (%d/6)\n", snr, mean, n);
+            std::printf("  AWGN %4.0f dB: noise-bin SNR %.2f dB (%d/6; effective = mean on steady noise)\n",
+                        snr, mean, n);
             CHECK(n == 6 && std::abs(mean - snr) < (snr >= 20.0 ? 1.0 : 0.5),
                   "noise-bin SNR reads the true in-band SNR on Gaussian noise");
         }
@@ -132,10 +134,21 @@ int main() {
         const double crash_mean = (7.0 + 10.0) / 8.0;
         {
             const Result r = run(cfg, f, noise_var(0.0) / crash_mean, crash, flat, rng);
-            std::printf("  steady, crashes at 0 dB mean: fading %.3f, noise level CV %.2f\n", r.fading,
-                        r.level_cv);
+            std::printf("  steady, crashes at 0 dB mean: fading %.3f, noise level CV %.2f; SNR mean %.2f "
+                        "effective %.2f dB\n", r.fading, r.level_cv, r.mean_snr_db, r.snr_db);
             CHECK(r.fading < 0.08, "steady channel under crashes: no fading");
             CHECK(r.level_cv > 1.0, "crashes: the per-symbol noise level swings");
+            // Mean SNR: the true 0 dB. Effective: 7/8 of the symbols at 2.125x the mean SNR, 1/8 at
+            // 0.2125x; per cell gamma_mean = B/(nc Rs) -> 2^(7/8 log2(1+2.125 g) + 1/8 log2(1+0.2125 g)) - 1.
+            const double g = ultra::inBandNoiseBandwidthHz(cfg.sample_rate) /
+                             (cfg.num_carriers * cfg.getSymbolRate());
+            const double ge = std::exp2(7.0 / 8.0 * std::log2(1.0 + 2.125 * g) +
+                                        1.0 / 8.0 * std::log2(1.0 + 0.2125 * g)) - 1.0;
+            const double expect_db = 10.0 * std::log10(ge / g);
+            std::printf("    expected effective %.2f dB over the mean\n", expect_db);
+            CHECK(std::abs(r.mean_snr_db) < 0.6, "crashes: the ratio of the means reads the mean SNR");
+            CHECK(std::abs((r.snr_db - r.mean_snr_db) - expect_db) < 0.6,
+                  "crashes: the effective SNR credits the quiet between them, as derived");
         }
 
         // 4. A real slow fade (power 1 + 0.8 sin, 0.3 Hz) at 10 dB: amplitude CV = power CV / 2 =

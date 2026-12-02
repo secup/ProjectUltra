@@ -628,10 +628,12 @@ void test_waveform_follow_down_crossing_forgets_stale_evidence() {
               "a fade read at -1 dB never commands OFDM, whatever the channel was before it");
         ConnectionAdaptiveTestAccess::agePool(c, 19000);  // a 3-frame cycle
     }
-    // The fade's own physical measurement bounds the boost the same way.
-    c.setPhysicalChannelStats(1.5f, 2.0f, 3);
+    // The fade's own physical measurement bounds the boost the same way. (A fade is relative to the
+    // Good entry floor: the values were set under the 5 dB floor and follow the active one.)
+    const float fade_shift = protocol::ofdmEntryFloorGoodDb() - 5.0f;
+    c.setPhysicalChannelStats(1.5f + fade_shift, 2.0f, 3);
     for (int burst = 0; burst < 3; ++burst) {
-        ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, -1.0f, 0.6f, 1.5f);
+        ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, -1.0f + fade_shift, 0.6f, 1.5f + fade_shift);
         const uint8_t word = ConnectionAdaptiveTestAccess::mcDpskAckWord(c, true);
         CHECK(connection_policy::decodeOfdmRungCommand(word) == kRungIdxNone,
               "fresh physical evidence of the fade keeps the session in MC-DPSK");
@@ -1086,7 +1088,9 @@ void test_waveform_follow_return_reads_a_one_frame_burst() {
               c, connection_policy::encodeMcDpskRungCommand(0)),
           "the fade crosses down");
     bool stayed = true;
+    const float fade_shift = protocol::ofdmEntryFloorGoodDb() - 5.0f;  // fades follow the active floor
     for (float fade : {-3.0f, -5.0f, -1.0f}) {  // one-frame bursts in the fade, each acknowledged
+        fade += fade_shift;
         ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, fade, 0.6f, fade + 0.5f);
         stayed = stayed && connection_policy::decodeOfdmRungCommand(
                                ConnectionAdaptiveTestAccess::mcDpskAckWord(c, true)) == kRungIdxNone;
@@ -1105,7 +1109,8 @@ void test_waveform_follow_return_reads_a_one_frame_burst() {
 // spans the whole spell: after a dip it held the dip (mean 0.4 dB) and capped every returned burst at
 // 2.4 dB (GUI, ITU Good dip, seed 44: two bursts reading 10-15 dB stayed on MC-DPSK, +21 s).
 void test_waveform_follow_return_reads_the_burst_physical_evidence() {
-    for (const float burst_physical : {16.0f, 1.0f}) {
+    const float fade_shift = protocol::ofdmEntryFloorGoodDb() - 5.0f;  // fades follow the active floor
+    for (const float burst_physical : {16.0f, 1.0f + fade_shift}) {
         setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
         Connection c;
         unsetenv("ULTRA_WAVEFORM_FOLLOW");
@@ -1118,11 +1123,12 @@ void test_waveform_follow_return_reads_the_burst_physical_evidence() {
         // DPSK data readings (see test_waveform_follow_down_crossing_forgets_stale_evidence).
         ConnectionAdaptiveTestAccess::setDataMode(c, Modulation::DQPSK, CodeRate::R1_4);
         for (float fade : {-3.0f, -5.0f, -1.0f}) {
+            fade += fade_shift;
             ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, fade, 0.6f, fade + 0.5f);
             (void)ConnectionAdaptiveTestAccess::mcDpskAckWord(c, true);
             ConnectionAdaptiveTestAccess::agePool(c, 8500);
         }
-        c.setPhysicalChannelStats(0.4f, 1.5f, 8);  // the decoder's ring: the dip
+        c.setPhysicalChannelStats(0.4f + fade_shift, 1.5f, 8);  // the decoder's ring: the dip
         ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, 12.0f, 0.6f, burst_physical);
         const uint8_t rung = connection_policy::decodeOfdmRungCommand(
             ConnectionAdaptiveTestAccess::mcDpskAckWord(c, true));

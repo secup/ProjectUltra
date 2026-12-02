@@ -50,7 +50,15 @@ inline constexpr float kOFDMEntryFloorModerateDb = 14.0f;
 // boundary (sessions either climb to OFDM or stay); 1 dB stays on MC-DPSK.
 // Rig-dependent (a real radio's distortion moves the OFDM waterfall): a member of ULTRA_FAST
 // (default on; ULTRA_FAST=0 restores 8 dB). ULTRA_OFDM_FLOOR_AWGN_DB overrides. Read once.
-inline constexpr float kOFDMEntryFloorAwgnMeasuredDb = 2.5f;
+// RE-MEASURED 2026-12-01 on the peak-limited TX (`--tx-model hardware`, the gate's default since
+// 2026-11-21; the 2.5 dB above was measured on the old average-level model): forced OFDM against
+// forced MC-DPSK, 2 KB, two seeds - dial 1 dB MC-DPSK ahead (201/179 s against 349/206), 3 dB even
+// to OFDM (109/82 against 106/111), 5 dB OFDM (53/51 against 101/64), 7 dB OFDM (51/49 against
+// 63/64). On that TX the DBPSK CONNECT reads ~dial - 5.45 dB and the OFDM judgment adds the 2.9 dB
+// PAPR correction, so the crossover at dial ~3 dB is a judged 0.5 dB. The 2.5 dB floor kept dial
+// 3-5 dB links on MC-DPSK (GUI auto, same seeds: dial 4 dB 137 -> 97 s, 5 dB 82 -> 58 s, 2 dB
+// 210 -> 145 s with the follow crossing earlier).
+inline constexpr float kOFDMEntryFloorAwgnMeasuredDb = 0.5f;
 inline float ofdmEntryFloorAwgnDb() {
     static const float v = [] {
         if (const char* e = std::getenv("ULTRA_OFDM_FLOOR_AWGN_DB")) {
@@ -72,7 +80,13 @@ inline float ofdmEntryFloorAwgnDb() {
 // 3 dB), 32/32 PASS. Below the floor the follow still catches every reading that clears it. A
 // member of ULTRA_FAST like the AWGN floor (ULTRA_FAST=0 keeps 8 dB); ULTRA_OFDM_FLOOR_GOOD_DB
 // overrides. Read once.
-inline constexpr float kOFDMEntryFloorGoodMeasuredDb = 5.0f;
+// RE-MEASURED 2026-12-01 on the peak-limited TX (the 5 dB above predates it): forced OFDM against
+// forced MC-DPSK on ITU Good, 2 KB, three seeds - dial 0 dB OFDM 488/455/439 s against MC-DPSK
+// 542/604/428, 2 dB 442/293/489 against 521/536/1121, 4-8 dB even (152-173 against 113-221). The
+// selection value on Good reads ~dial - 3.5 dB at these SNRs (the fading basis included) and the
+// OFDM judgment adds 2.9, so a 2 dB floor enters OFDM from dial ~2.5 dB (GUI auto: dial 2 dB
+// 565 -> 179 s, 4 dB 182 -> 159 s).
+inline constexpr float kOFDMEntryFloorGoodMeasuredDb = 2.0f;
 inline float ofdmEntryFloorGoodDb() {
     static const float v = [] {
         if (const char* e = std::getenv("ULTRA_OFDM_FLOOR_GOOD_DB")) {
