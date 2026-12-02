@@ -1680,7 +1680,11 @@ void StreamingDecoder::decodeCurrentFrame() {
     // first frame whose first codeword fails here is re-demodulated at the other constellation
     // BEFORE the false-lock and PING verdicts: a DBPSK frame read as DQPSK has near-zero soft
     // bits and would be thrown away as a false lock.
-    const bool mc_staged_slice = !is_ofdm && connected_ &&
+    // BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST: set when this burst's first frame is a lost compact
+    // DATA frame (a frame's energy, no decode at any rung); the burst then continues at its fixed
+    // positions once the v2 path below has also failed (a 16-FSK control frame decodes there).
+    bool mc_lost_compact_first_frame = false;
+        const bool mc_staged_slice = !is_ofdm && connected_ &&
         mode_ == protocol::WaveformMode::MC_DPSK && !soft_bits.empty() &&
         requirement.mode == decode_policy::DecodeSampleMode::ControlPeek &&
         frame_len < mcDpskFullFirstFrameSamples();
@@ -1743,9 +1747,11 @@ void StreamingDecoder::decodeCurrentFrame() {
             return;
         }
         mc_mfsk_lookahead_pending_ = false;
-        retryMcDpskFirstFrameConstellation(frame_buffer, decode_cfo, soft_bits, frame_sync_abs);
+        const bool lost_data_frame =
+            retryMcDpskFirstFrameConstellation(frame_buffer, decode_cfo, soft_bits, frame_sync_abs);
         if (mcDpskCompactActive() && !mcDpskCw0IsFrameHeader(soft_bits, code_rate_)) {
             ++mc_first_frame_failures_in_row_;
+            mc_lost_compact_first_frame = lost_data_frame;
         }
     }
     if (soft_bits.empty()) {
@@ -2846,6 +2852,14 @@ void StreamingDecoder::decodeCurrentFrame() {
     if (can_continue_mc_dpsk) {
         startMCDPSKBurstContinuation(next_block_pos, next_search_abs,
                                      sync_snr_, sync_cfo_, /*next_slot_proven=*/true);
+        return;
+    }
+    // BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST: a lost compact DATA first frame (no v2 decode either)
+    // does not lose the rest of its burst: it continues at its fixed positions, as after a lost
+    // middle frame (INV-MCDPSK-FRAME-001).
+    if (!result.success && mc_lost_compact_first_frame &&
+        continueMcDpskCompactBurstAfterLostFirstFrame(frame_sync_abs, decode_cfo, next_block_pos,
+                                                      next_search_abs)) {
         return;
     }
     // Burst over (or non-burst) - skip past everything we decoded and return to SEARCHING

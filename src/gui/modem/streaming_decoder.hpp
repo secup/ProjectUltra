@@ -1078,10 +1078,26 @@ private:
     bool mcDpskCw0IsFrameHeader(const std::vector<float>& soft_bits, CodeRate rate);
     // MC-DPSK rate change: a connected burst's first frame whose first codeword fails at the
     // configured constellation is re-demodulated at the other data constellations; on success the
-    // waveform stays there (the rest of the burst shares it) and soft_bits are replaced.
-    void retryMcDpskFirstFrameConstellation(const std::vector<float>& frame_buffer,
+    // waveform stays there (the rest of the burst shares it) and soft_bits are replaced. Returns
+    // true when nothing decoded and the frame's data section carried a frame (energy above the
+    // burst's own inter-chirp noise, or a chirp that proves the burst): a lost DATA frame, not a
+    // bare chirp or a sync on noise.
+    bool retryMcDpskFirstFrameConstellation(const std::vector<float>& frame_buffer,
                                             float decode_cfo, std::vector<float>& soft_bits,
                                             size_t frame_sync_abs);
+    // BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST: a compact burst whose FIRST frame was lost (a real
+    // frame, not a header) continues at its fixed positions like one that lost a middle frame
+    // (INV-MCDPSK-FRAME-001). False when the session's window holds a single frame, and on a
+    // dual-listen listener (it never opened the burst: an OFDM frame's dual chirp is the same chirp).
+    // resume_pos/abs: where the chirp search resumes if no slot decodes (a failed decode proves
+    // nothing about the audio after its training, BUG-MCDPSK-FAILED-SPAN-SKIP).
+    bool continueMcDpskCompactBurstAfterLostFirstFrame(size_t frame_sync_abs, float decode_cfo,
+                                                       size_t resume_pos, size_t resume_abs);
+    size_t mc_first_frame_loss_reported_abs_ = SIZE_MAX;  // the reception last reported lost
+    // The last lost first frame's own data span read >= kLostFirstFrameStrongSnr in-band (0 dB, above
+    // every MC-DPSK rung's threshold; true over digital silence): it did not fail for lack of signal.
+    bool mc_lost_first_frame_strong_ = true;
+    static constexpr double kLostFirstFrameStrongSnr = 1.0;  // linear, 0 dB
     // Compact MC-DPSK DATA frames: active in a connected MC-DPSK session with both addresses set.
     bool mcDpskCompactActive() const;
     int mcDpskCompactCodewords() const;

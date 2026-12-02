@@ -243,6 +243,24 @@ Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
   primary decoder's last full anchor; a standalone frame acquired by light LTS does not stamp it. Moot for
   marked singletons (their ACK is a completed-turn ACK) but stale for unmarked asynchronous ACKs.
 
+### BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST (FIXED 2026-12-02, INV-MCDPSK-FRAME-001) — was P2: when a compact burst's FIRST frame fails, the burst's other frames are never demodulated
+
+A connected receiver starts the fixed-position burst continuation (INV-MCDPSK-FRAME-001) only after a
+DECODED first frame (`deliverMcDpskCompactFirstFrame`; a failed first frame falls through to the v2 path,
+whose `can_continue_mc_dpsk` needs `result.success`). A failure in the MIDDLE of a burst continues; a
+failure at its START loses every frame after it, which neither decode alone nor reach the combiner
+(INV-MCDPSK-DATA-COMBINE-001). GUI ITU Good -8 dB seed 12 (2026-12-02, combining A/B, both arms):
+a 16-FSK-F burst whose first frame faded at 394 s (`CW0 decode failed`, `M-FSK handshake decode failed
+too`) left the whole window lost until the timeout resend at 446 s. Bursts are one frame at 16-FSK
+(window 1, AWGN -13 dB), so this costs most at the 16-FSK-F / DQPSK rungs (windows 2-3) on fading.
+Fixed: a lost compact first frame (no rung, no v2 decode, a frame's energy, its own span under 0 dB
+in-band) continues the burst at the session rung's fixed positions on the primary decoder; until a slot
+decodes, the search would resume just past its training. Two traps found on the way: the last pass over
+a lost first frame is the fixed-CONNECT attempt at the handshake's DBPSK profile (frame positions must
+come from the saved session rung), and a strong foreign frame (an OFDM frame's dual chirp on the
+MC-DPSK primary) must not open a continuation (StreamingMCDPSK DISCONNECT-behind-OFDM cases). Also
+fixed: a lost first frame reached the rate controller twice (once per pass; idempotent there, but wrong).
+
 ### BUG-CFO-STEP-NEVER-FOLLOWED (FIXED 2026-12-01, INV-CFO-007) — was P1: a link whose frequency moved was never followed; every later frame was demodulated at the old CFO
 The chirp drift clamp latched the first established CFO: any later reading more than 1 Hz away was
 replaced by it whenever the chirp's correlation was below kChirpTrustCorr (0.85) or the receiver was

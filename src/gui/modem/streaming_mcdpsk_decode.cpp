@@ -364,13 +364,13 @@ bool StreamingDecoder::mcDpskCw0IsFrameHeader(const std::vector<float>& soft_bit
             (data[0] == v2::kWhitenedMagic0 && data[1] == v2::kWhitenedMagic1));
 }
 
-void StreamingDecoder::retryMcDpskFirstFrameConstellation(const std::vector<float>& frame_buffer,
+bool StreamingDecoder::retryMcDpskFirstFrameConstellation(const std::vector<float>& frame_buffer,
                                                           float decode_cfo,
                                                           std::vector<float>& soft_bits,
                                                           size_t frame_sync_abs) {
     auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
     if (!mc || frame_buffer.empty() || mcDpskCw0IsFrameHeader(soft_bits, code_rate_)) {
-        return;
+        return false;
     }
     const Modulation configured = mc->getModulation();
     const SampleSpan frame(frame_buffer.data(), frame_buffer.size());
@@ -390,7 +390,7 @@ void StreamingDecoder::retryMcDpskFirstFrameConstellation(const std::vector<floa
                       log_prefix_.c_str(), modulationToString(alt),
                       modulationToString(configured));
             soft_bits = std::move(alt_bits);
-            return;
+            return false;
         }
     }
     // Nothing decodes: restore the configured constellation and its demodulation, so the
@@ -405,26 +405,108 @@ void StreamingDecoder::retryMcDpskFirstFrameConstellation(const std::vector<floa
     // noise, reads as noise there). Same test as the continuation's burst-tail check.
     const size_t data_start = static_cast<size_t>(
         std::max(0, mc->getMinSamplesForCWCount(1) - mc->getDataOnlySamplesForCWCount(1)));
-    if (sync_noise_ref_rms_ > 0.0f && sync_noise_ref_samples_ > 0 &&
-        frame_buffer.size() > data_start + 200) {
-        FIRFilter band = FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
-        const size_t prime = 100;
-        for (size_t i = data_start; i < data_start + prime; ++i) band.process(frame_buffer[i]);
-        double sum_sq = 0.0;
-        size_t measured = 0;
-        for (size_t i = data_start + prime; i < frame_buffer.size(); ++i, ++measured) {
-            const float y = band.process(frame_buffer[i]);
-            sum_sq += static_cast<double>(y) * static_cast<double>(y);
-        }
-        const double window_power = sum_sq / static_cast<double>(measured);
-        const double noise_power =
-            static_cast<double>(sync_noise_ref_rms_) * static_cast<double>(sync_noise_ref_rms_);
-        if (mcDpskBurstProvenByChirp() ||
-            !frame_policy::inBandPowerReadsAsNoise(window_power, measured, noise_power,
-                                                   sync_noise_ref_samples_, inBandNoiseBandwidthHz(), 48000.0)) {
-            noteMcDpskFrameLost(-1);
+    if (frame_buffer.size() <= data_start + 200) return false;
+    FIRFilter band = FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
+    const size_t prime = 100;
+    for (size_t i = data_start; i < data_start + prime; ++i) band.process(frame_buffer[i]);
+    double sum_sq = 0.0;
+    size_t measured = 0;
+    for (size_t i = data_start + prime; i < frame_buffer.size(); ++i, ++measured) {
+        const float y = band.process(frame_buffer[i]);
+        sum_sq += static_cast<double>(y) * static_cast<double>(y);
+    }
+    const double window_power = sum_sq / static_cast<double>(measured);
+    // The first frame's OWN data span at the configured rung (the window may run on over the
+    // burst's next frames): its in-band SNR says whether it failed for lack of signal.
+    const size_t frame_data = std::min<size_t>(
+        measured, static_cast<size_t>(std::max(0, mc->getDataOnlySamplesForCompactFrame(
+                      mcDpskCompactCodewords()))));
+    double frame_sum_sq = 0.0;
+    {
+        FIRFilter fband = FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
+        for (size_t i = data_start; i < data_start + prime; ++i) fband.process(frame_buffer[i]);
+        for (size_t i = data_start + prime; i < data_start + prime + frame_data; ++i) {
+            const float y = fband.process(frame_buffer[i]);
+            frame_sum_sq += static_cast<double>(y) * static_cast<double>(y);
         }
     }
+    const double frame_power = frame_data ? frame_sum_sq / static_cast<double>(frame_data) : 0.0;
+    bool carried = false;
+    mc_lost_first_frame_strong_ = true;
+    if (!(sync_noise_ref_rms_ > 0.0f) || sync_noise_ref_samples_ == 0) {
+        // The inter-chirp gap read digital silence (no noise reference): any energy is signal (the
+        // only absolute test, INV-RX-LEVEL-001; mcDpskMfskLookaheadWanted reads it the same way),
+        // and a frame over silence did not fail for lack of signal.
+        carried = window_power > 0.0;
+    } else {
+        const double noise_power =
+            static_cast<double>(sync_noise_ref_rms_) * static_cast<double>(sync_noise_ref_rms_);
+        carried = mcDpskBurstProvenByChirp() ||
+                  !frame_policy::inBandPowerReadsAsNoise(window_power, measured, noise_power,
+                                                         sync_noise_ref_samples_,
+                                                         inBandNoiseBandwidthHz(), 48000.0);
+        // In-band SNR of the frame's own span: (P - N) / N. Every MC-DPSK rung decodes from <= -3 dB
+        // (DQPSK, the top one); a frame that failed at >= 0 dB was not a fade of our frame.
+        mc_lost_first_frame_strong_ = frame_power - noise_power >= kLostFirstFrameStrongSnr * noise_power;
+    }
+    // One report per reception: a lost first frame is decoded again by the fixed-CONNECT pass.
+    if (carried && frame_sync_abs != mc_first_frame_loss_reported_abs_) {
+        mc_first_frame_loss_reported_abs_ = frame_sync_abs;
+        noteMcDpskFrameLost(-1);
+    }
+    return carried;
+}
+
+bool StreamingDecoder::continueMcDpskCompactBurstAfterLostFirstFrame(size_t frame_sync_abs,
+                                                                     float decode_cfo,
+                                                                     size_t resume_pos,
+                                                                     size_t resume_abs) {
+    auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
+    // A listener (mfsk_lookahead_allowed_ false, ModemEngine::configureListener) locks every OFDM
+    // frame's dual chirp and fails it: it never continues a burst it could not open
+    // (BUG-LISTENER-MFSK-LOOKAHEAD-BLIND, the same reasoning as the 16-FSK look-ahead).
+    if (!mc || !mcDpskCompactActive() || !mfsk_lookahead_allowed_.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    // A first frame that failed with its own span strong in-band (an OFDM frame's dual chirp on this
+    // decoder, interference) is not a fade of a burst of ours: no continuation, no delayed search.
+    if (mc_lost_first_frame_strong_) return false;
+    // The frame was demodulated at the configured rung (the retry restored it): the burst's other
+    // frames sit at that rung's fixed positions. A sender on another rung puts noise or another
+    // frame there; the continuation's CRC and burst-tail test end it.
+    const int codewords = mcDpskCompactCodewords();
+    // The session's rung: the last pass over a lost first frame is the fixed-CONNECT attempt, which
+    // holds the waveform at the handshake profile (DBPSK) until it returns.
+    const Modulation rung = mc_handshake_profile_frame_ ? mc_handshake_saved_waveform_mod_
+                                                        : mc->getModulation();
+    const int window = static_cast<int>(protocol::connection_policy::mcDpskWindowSizeForTiming(
+        protocol::connection_policy::mcDpskFrameTiming(rung, mc_dpsk_config_.num_carriers,
+                                                      mc_dpsk_config_.samples_per_symbol, codewords)));
+    if (window <= 1) return false;
+    const size_t consumed = static_cast<size_t>(mc->getCompactFrameSamplesAt(rung, codewords));
+    size_t next_pos = 0;
+    {
+        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        next_pos = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + consumed);
+    }
+    const size_t next_abs = frame_sync_abs + consumed;
+    // Listen-before-ACK: the rest of the window may still be on the air.
+    publishMcDpskCompactAirEnd(true, next_abs,
+                               static_cast<size_t>(mc->getCompactDataSamplesAt(rung, codewords)),
+                               window - 1);
+    pending_total_cw_ = 0;
+    // next_slot_proven=false: no flag says a frame follows, so the burst-tail test decides each slot.
+    startMCDPSKBurstContinuation(next_pos, next_abs, sync_snr_, decode_cfo, /*next_slot_proven=*/false);
+    mc_burst_compact_ = true;
+    // Until a slot decodes (which proves the burst and clears this), the search would resume just
+    // past the lost frame's training: a burst that was not one hides no chirp from the search.
+    mc_burst_compact_fail_pos_ = resume_pos;
+    mc_burst_compact_fail_abs_ = resume_abs;
+    mc_burst_compact_window_ = window;
+    LOG_MODEM(INFO, "[%s] MC-DPSK compact first frame lost at %s: continuing the burst at its fixed "
+                    "positions (window %d)",
+              log_prefix_.c_str(), modulationToString(rung), window);
+    return true;
 }
 
 // ─────────────── Compact MC-DPSK DATA frames (protocol/mcdpsk_frame.hpp) ───────────────
@@ -580,7 +662,9 @@ std::optional<Bytes> StreamingDecoder::recoverMcDpskDataFrame(const std::vector<
         mc_data_combiner_.clear();
     }
     auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
-    if (!mc || !connected_) return std::nullopt;
+    // Not during the fixed-CONNECT pass: the waveform is at the handshake profile, so its reading of
+    // a data frame is not at the session's rung (it would evict the reception's real copy).
+    if (!mc || !connected_ || mc_handshake_profile_frame_) return std::nullopt;
     const auto g = mcDpskCombinerGeometry();
     if (g.src_hash == 0 || g.dst_hash == 0) return std::nullopt;
     const auto out = mc_data_combiner_.onFailed(g, soft, mc->lastDataMfskObservation(), stream_pos);

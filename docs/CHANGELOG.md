@@ -10,6 +10,59 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-02 — Failed MC-DPSK DATA frames combine with their resends (INV-MCDPSK-DATA-COMBINE-001); a lost first frame no longer loses its burst
+
+**What broke.**
+1. A compact MC-DPSK DATA frame that failed was thrown away: every resend had to decode on its own,
+   so a link 1-3 dB under 16-FSK's single-copy threshold delivered almost nothing. That is where real
+   stations sit on daytime paths: on air the same day, 80 W into a wire from a Caribbean station read
+   -11..-19 dB at 850-2200 km (FT8 reports, web SDR decodes). The OFDM path has combined resends for
+   months (`fec::SoftCombineBuffer`, keyed by seq); a compact MC-DPSK frame carries its seq inside the
+   one turbo codeword that failed, so it could not be keyed.
+2. BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST: a burst whose FIRST frame failed was abandoned, its other
+   frames never demodulated (GUI ITU Good -8 dB: a faded first frame cost a 3-frame 16-FSK-F burst and a
+   50 s timeout). A failure mid-burst already continued.
+
+**What changed.**
+- `McDpskDataCombiner` (`gui/modem/mcdpsk_data_combiner.{hpp,cpp}`), fed by both failure points of the
+  compact decode: failed frames are held and matched by CONTENT - sign agreement of t = tanh(LLR/2)
+  over turbo encoder 2's parity positions - and combined with later copies (DPSK: LLR sum; 16-FSK: the
+  joint tone posterior of `jointMfskSoftBits`, which gained `tone_masks`). The end-of-turn flag is the
+  only byte a resend may change; the code is affine, so the two codewords differ by one fixed pattern
+  (`turnEndFlipPattern`), applied as flipped LLRs / a tone-index XOR. z only proposes: the 32-bit session
+  CRC judges every decode, and the new copy must carry the result.
+  - Rejected on measurement: matching on systematic bits or encoder 1's parity (different frames of a
+    constant-byte file reached z 12-16: encoder 1 reads the fields in order and the 8-state RSC's
+    response is periodic, so two early-field differences look alike), and recognising a decoded frame's
+    resend on z alone (no CRC to check it: a different frame could be taken for it on every resend).
+  - Found in the GUI A/B and fixed: the fixed-CONNECT pass re-reads a failed frame at the handshake's
+    DBPSK profile; that reading replaced the reception's real 16-FSK copy (11-13 copies held at AWGN
+    -15 dB, none ever matched). Nothing is stored in that pass, and same-reception replacement stays
+    within one rung.
+- A lost compact first frame continues its burst at the session rung's fixed positions (primary
+  decoder only), when no rung and no v2 decode recover it and its own span carried a frame under 0 dB
+  in-band (every MC-DPSK rung decodes from <= -3 dB: a stronger failed frame - an OFDM frame's dual
+  chirp - is not a fade of ours). Until a slot decodes the search would resume just past its training
+  (BUG-MCDPSK-FAILED-SPAN-SKIP). A lost first frame now reaches the rate controller once, not once per
+  pass.
+- `ULTRA_MCDPSK_DATA_COMBINE=0` turns the combiner off (A/B); receive-side only, not a wire change.
+
+**Verification.**
+- CTest `McDpskDataCombining` (new; PEP-referenced SNR, the real modulator/demodulator/turbo codec): the
+  flag's flip pattern is one pattern for every content at every rung; different frames (random and
+  constant-byte) stay under kJoinZ while copies of one frame reach kTryZ ~2 dB under threshold; one copy
+  decodes from ~-13.5 dB (16-FSK) / ~-0.7 dB (DBPSK): 2 copies 1-1.3 dB under recover 100 % / 96 % of
+  failed frames, 4 copies 2.5-2.8 dB under 79 % / 96 % (all-copies oracle 100 %); mixed flags combine
+  with the resend's flag; a reception never combines with itself. `StreamingMCDPSK` (`compact burst,
+  first frame lost`: first frame 40 dB down under channel noise, frames 2-3 decoded, one loss report;
+  every DISCONNECT-at-the-listener case still decodes). `MfskJointCombining` unchanged.
+- GUI A/B, same binary, combining off / on, 3 messages per run, AWGN -14 dB, seeds 21-23: off 1/3 PASS
+  (475 s FAIL, 392 s PASS, 406 s FAIL), on 3/3 PASS (247, 318, 429 s; 4 frames recovered by combining).
+  File transfers at AWGN -12/-13 dB and ITU Good -8 dB (6 pairs): combining never engaged (every lost
+  frame's resend decoded alone); AWGN even, Good -8 two pairs slower with combining on, traced to a
+  chirp at correlation 0.19 missed in one run's noise realization (the runs diverged before any combiner
+  activity).
+
 ## 2026-12-02 — release: v0.6.4.4-pre-alpha
 
 Release of main (10 commits since v0.6.4.3), driven by the first on-air tests (40m and 20m from a

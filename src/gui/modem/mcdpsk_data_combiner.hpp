@@ -142,7 +142,9 @@ private:
     static std::vector<float> combine(const Cluster& c, const Copy* extra, size_t skip);
     static void rebase(Cluster& c);
     void expire(uint64_t now);
-    void dropSameReception(uint64_t now);
+    // A re-demodulation of this reception at the same geometry replaces its copy (another rung is
+    // another hypothesis and stays).
+    void dropSameReception(const Geometry& g, uint64_t now);
     void enforceCapacity();
 
     std::vector<Cluster> clusters_;

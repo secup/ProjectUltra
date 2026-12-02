@@ -468,8 +468,13 @@ bool runControlFrameAtListener(Modulation tx_mod, float snr_db, int ofdm_frames_
     return got;
 }
 
+// corrupt_frame: the frame (0-based) replaced by noise of its own power (corrupt_middle = 1).
+// Frame 0 lost (BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST): the burst continues at its fixed positions.
 bool runCompactBurst(const char* name, Modulation tx_mod, bool corrupt_middle,
-                     Modulation rx_mod = Modulation::DBPSK, uint16_t n_frames = 3) {
+                     Modulation rx_mod = Modulation::DBPSK, uint16_t n_frames = 3,
+                     int corrupt_frame = -1) {
+    if (corrupt_middle) corrupt_frame = 1;
+    const bool corrupt = corrupt_frame >= 0;
     const uint32_t alpha = v2::hashCallsign("ALPHA");
     const uint32_t bravo = v2::hashCallsign("BRAVO");
     StreamingEncoder encoder;
@@ -500,8 +505,28 @@ bool runCompactBurst(const char* name, Modulation tx_mod, bool corrupt_middle,
         std::cout << "FAIL: " << name << ": burst shorter than three frames\n";
         return false;
     }
-    if (corrupt_middle) {
-        const size_t start = samples.size() - 2 * frame_samples;
+    if (corrupt && corrupt_frame == 0) {
+        // A fade (BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST): the first frame 40 dB down, the burst
+        // under white noise 10 dB below the frames' level per sample (~19 dB in-band: the frame reads
+        // ~-21 dB), so it fails for lack of signal while its neighbours decode.
+        const size_t start = samples.size() - static_cast<size_t>(n_frames) * frame_samples;
+        double power = 0.0;
+        for (size_t i = start; i < samples.size(); ++i) power += samples[i] * samples[i];
+        const double rms = std::sqrt(power / static_cast<double>(samples.size() - start));
+        for (size_t i = start; i < start + frame_samples; ++i) samples[i] *= 0.01f;  // -40 dB
+        uint32_t lcg = 4242u;
+        auto gauss = [&lcg]() {
+            double acc = 0.0;
+            for (int k = 0; k < 12; ++k) {
+                lcg = lcg * 1664525u + 1013904223u;
+                acc += static_cast<double>((lcg >> 8) & 0xFFFF) / 65535.0;
+            }
+            return acc - 6.0;  // ~N(0, 1)
+        };
+        samples = withSilence(samples);
+        for (auto& v : samples) v += static_cast<float>(rms * 0.316 * gauss());  // -10 dB
+    } else if (corrupt) {
+        const size_t start = samples.size() - static_cast<size_t>(n_frames - corrupt_frame) * frame_samples;
         double power = 0.0;
         for (size_t i = start; i < start + frame_samples; ++i) power += samples[i] * samples[i];
         const float rms = static_cast<float>(std::sqrt(power / static_cast<double>(frame_samples)));
@@ -529,8 +554,8 @@ bool runCompactBurst(const char* name, Modulation tx_mod, bool corrupt_middle,
             air_remaining_at_frame.push_back(decoder.burstAirSamplesRemaining());
         }
     });
-    feedInChunks(decoder, withSilence(samples));
-    if (!corrupt_middle && n_frames == 3 &&
+    feedInChunks(decoder, (corrupt && corrupt_frame == 0) ? samples : withSilence(samples));
+    if (!corrupt && n_frames == 3 &&
         (air_remaining_at_frame.size() != 3 || air_remaining_at_frame[0] == 0 ||
          air_remaining_at_frame[1] == 0 || air_remaining_at_frame[2] != 0)) {
         std::cout << "FAIL: " << name << ": burst air end not published per frame (";
@@ -560,9 +585,9 @@ bool runCompactBurst(const char* name, Modulation tx_mod, bool corrupt_middle,
     }
     std::vector<uint16_t> want;
     for (uint16_t i = 0; i < n_frames; ++i) {
-        if (!(corrupt_middle && i == 1)) want.push_back(static_cast<uint16_t>(300 + i));
+        if (!(corrupt && i == corrupt_frame)) want.push_back(static_cast<uint16_t>(300 + i));
     }
-    if (seqs != want || (corrupt_middle && lost != 1) || (!corrupt_middle && lost != 0)) {
+    if (seqs != want || (corrupt && lost != 1) || (!corrupt && lost != 0)) {
         std::cout << "FAIL: " << name << ": decoded " << seqs.size() << " frame(s), " << lost
                   << " loss report(s)\n";
         return false;
@@ -1038,6 +1063,8 @@ int main() {
     if (!runListenerGateClearedByCompletedTurn(true, 500)) return 1;
     if (!runCompactBurst("compact burst", Modulation::DBPSK, false)) return 1;
     if (!runCompactBurst("compact burst, middle frame lost", Modulation::DBPSK, true)) return 1;
+    if (!runCompactBurst("compact burst, first frame lost", Modulation::DBPSK, false,
+                         Modulation::DBPSK, 3, /*corrupt_frame=*/0)) return 1;
     if (!runCompactBurst("compact DQPSK burst at a DBPSK receiver", Modulation::DQPSK, false)) return 1;
     // 16-FSK, the bottom rung: at a receiver commanded there (its peek must cover a
     // 486-symbol frame), and at a DBPSK receiver (the sender's timeout dropped it one rung: the

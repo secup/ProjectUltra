@@ -250,12 +250,13 @@ void McDpskDataCombiner::expire(uint64_t now) {
                     clusters_.end());
 }
 
-void McDpskDataCombiner::dropSameReception(uint64_t now) {
+void McDpskDataCombiner::dropSameReception(const Geometry& g, uint64_t now) {
     auto same = [now](uint64_t pos) {
         const uint64_t d = now > pos ? now - pos : pos - now;
         return d < kSameReceptionSamples;
     };
     for (auto& c : clusters_) {
+        if (!(c.g == g)) continue;
         const size_t before = c.copies.size();
         c.copies.erase(std::remove_if(c.copies.begin(), c.copies.end(),
                                       [&](const Copy& k) { return same(k.pos); }),
@@ -324,7 +325,7 @@ McDpskDataCombiner::Outcome McDpskDataCombiner::onFailed(
     if (flip.size() != bits || parity.empty()) return out;
 
     expire(stream_pos);
-    dropSameReception(stream_pos);
+    dropSameReception(g, stream_pos);
 
     Copy fresh;
     fresh.soft.assign(soft.begin(), soft.begin() + static_cast<std::ptrdiff_t>(bits));

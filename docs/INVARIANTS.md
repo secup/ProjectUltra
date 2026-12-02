@@ -523,6 +523,48 @@ noise below kSignatureFrameZ in 2000 trials and keeps >= 95 % of real frames dow
 different handshake frame never reaches kCopyCarriesFrameZ while a real copy at -15 dB is recognized
 >= 36/40).
 
+### INV-MCDPSK-DATA-COMBINE-001: failed compact MC-DPSK DATA frames are combined by content; the CRC judges
+
+**Rule:** a compact MC-DPSK DATA frame (INV-MCDPSK-FRAME-001) that fails alone, in a burst's first
+frame (`decodeMcDpskCompactFirstFrame`, after every rung/CFO retry, at the configured rung) or in a
+continuation (`continueMCDPSKCompactBurst`), goes to `McDpskDataCombiner::onFailed`
+(`gui/modem/mcdpsk_data_combiner`) with its air LLRs, its 16-FSK observation
+(`MCDPSKWaveform::lastDataMfskObservation`) and its position on the monotonic sample clock. The seq
+rides inside the failed codeword, so copies are matched by CONTENT: (1) the identity statistic
+z = sum(t_a t_b)/sqrt(sum(t_a^2 t_b^2)), t = tanh(LLR/2), over the air positions of turbo ENCODER 2's
+parity only (`parityPositions`): the systematic bits and encoder 1's parity confuse frames of a
+constant-byte file (different frames measured z 12-16: encoder 1 reads the fields in order and the
+8-state RSC's response is periodic); (2) every match is tried as sent and with the end-of-turn flag
+flipped: PHYSICAL_BURST_END is the only byte a resend may change, and the code is affine, so the two
+codewords differ by one fixed pattern (`turnEndFlipPattern`; DPSK: negated LLRs, 16-FSK: tone-index
+XOR through `jointMfskSoftBits`' `tone_masks`); (3) z only PROPOSES: the copy is combined with the
+3 likeliest clusters at z >= `kTryZ` (2.5), then for the likeliest each leave-one-out, then with all
+of them together (weak copies of one frame often never recognise each other), and every decode must
+pass the 32-bit session CRC AND be carried by the new copy (`kCopyCarriesZ` 3); (4) a copy that
+decodes nothing joins a cluster at `kJoinZ` (4), else waits alone; DPSK copies add LLRs, 16-FSK copies
+are demodulated jointly (shared tone posterior); (5) a combined frame comes up with the NEW copy's
+end-of-turn flag; (6) a re-demodulation of one reception (within `kSameReceptionSamples`) replaces its
+copy, never combines with it - at the SAME geometry only (another rung is another hypothesis), and
+nothing is stored during the fixed-CONNECT pass (`mc_handshake_profile_frame_`: the waveform then holds
+the handshake's DBPSK, and its reading of a 16-FSK frame evicted the reception's real copy on every
+resend - GUI AWGN -15 dB, 11-13 copies held, none ever matched); copies age out after 300 s; at most 24
+copies, 8 per cluster; a decoded
+frame retires its held copies (`noteDecoded`, z >= `kDropZ` 5, from `makeMcDpskCompactResult`); a
+session end clears all (`mc_data_combiner_clear_requested_`, set with the handshake clear). A failed
+resend of an already-decoded frame is NOT recognised on z alone (no CRC to check it: a different frame
+of a constant file could be taken for it every time). `ULTRA_MCDPSK_DATA_COMBINE=0` = off (A/B).
+**Why:** a DATA frame lost at the bottom rung was resent from scratch: each resend had to decode alone,
+so a link 1-3 dB under 16-FSK's single-copy threshold (where real 50-100 W stations on daytime paths
+sit: on air 2026-12-02, -11..-19 dB at 850-2200 km) delivered almost nothing. Combining makes every
+resend add energy: N copies up to +10 log10 N dB, and copies a resend round apart fade independently.
+Encoder-1 / systematic matching, and recognising decoded frames' resends by z, were rejected for the
+false matches above. **Test:** `McDpskDataCombining` (the flag's flip pattern is one pattern for every
+content at every rung; different frames - random and constant-byte - stay under kJoinZ while copies of
+one frame reach kTryZ at ~2 dB under threshold; 2 copies ~1 dB under recover 100 % (16-FSK) / 96 %
+(DBPSK), 4 copies ~2.5 dB under 79 % / 96 % against an all-copies oracle of 100 %; mixed flags combine
+with the resend's flag; a decoded frame retires its copies; single copies are never handed up; a
+reception never combines with itself).
+
 ### INV-HANDSHAKE-002: only a silent PING is decided early
 
 **Rule:** a disconnected MC-DPSK frame is first released at `pingWindowSamples()` — exactly the
@@ -1184,7 +1226,20 @@ the first position of any trailing failures.
 burst; a fixed length lets the end-of-turn frame still arrive, so the sender gets a SACK with the hole
 instead of waiting out its timeout. The window cap and the search hand-back keep the decoder from
 eating the next burst, which the sender queues back to back.
-**Test:** `StreamingMCDPSK` (`compact burst, middle frame lost`), `MCDPSKFrame`.
+A LOST FIRST frame continues the burst too (BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST, 2026-12-02): when
+no rung decodes it, the v2 path (a 16-FSK control frame decodes there) fails as well, and its own data
+span carried a frame (`retryMcDpskFirstFrameConstellation` returns true: energy over the burst's noise,
+or a proving chirp) yet read under 0 dB in-band (`mc_lost_first_frame_strong_` false: every MC-DPSK
+rung decodes from <= -3 dB, so a stronger frame that failed was not a fade of ours - an OFDM frame's dual
+chirp, interference; over digital silence it counts as strong), the primary decoder (never a dual-listen
+listener) continues at the session rung's fixed positions (`continueMcDpskCompactBurstAfterLostFirstFrame`;
+the session rung, not the handshake profile the last pass holds) with `next_slot_proven` false, and
+until a slot decodes the search would resume just past the lost frame's training
+(BUG-MCDPSK-FAILED-SPAN-SKIP). Cost when the frame was not ours: the search resumes up to one window
+later (latency, not loss: StreamingMCDPSK's reference DISCONNECT behind OFDM frames decodes with 20 s of
+trailing audio). One loss report per reception (`mc_first_frame_loss_reported_abs_`).
+**Test:** `StreamingMCDPSK` (`compact burst, middle frame lost`, `compact burst, first frame lost`: the
+first frame 40 dB down under channel noise, frames 2-3 decoded, one loss report), `MCDPSKFrame`.
 
 ### INV-MCDPSK-TAIL-001: a burst continuation trusts a decoded frame's flags over a power test
 **Rule:** a continuation never runs the in-band burst-tail test on a slot the previous frame proved: a
