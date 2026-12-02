@@ -18,7 +18,8 @@ joint combining of 16-FSK handshake retries (lab PING floor -13 -> -17 dB, CONNE
 six copies), no PONG for a failed CONNECT, CFO steps followed and +-100 Hz acquisition. Real noise: a
 receive impulse blanker and per-symbol noise (80m QRN 0 dB 269 -> 168 s; 16-FSK R1/4 at -14 dB QRN 3/30
 -> 30/30 frames), one in-band SNR convention, OFDM entry floors re-measured on the peak-limited TX
-(GUI, AWGN and ITU fading: -20 % total time). Also: VOX-keyed radios, a lone DATA frame at the lowest
+(GUI, final build against 72337aab, 9 pairs at 0-5 dB: 1461 -> 1260 s total, -14 %; the -20.6 % in the
+entry below was measured before the follow kept its floors). Also: VOX-keyed radios, a lone DATA frame at the lowest
 rate on its pilot grid, TNC `SENDMSG`/`SENDFILE`, no 16 s GUI startup freeze without a recording
 device. **Wire change:** not compatible with v0.6.4.3 (36-byte CONNECT; lone frames coded below the
 session rate). CMakeLists VERSION 0.6.4.4; README and site latest-release lines.
