@@ -1837,6 +1837,23 @@ void test_ladder_papr_correction() {
           "PAPR correction: AWGN 7 dB with OFDM judged under its floor stays MC-DPSK, at DQPSK");
     CHECK(selectLadderRungPaprCorrected(awgn_floor + 3.5f, awgn, 3.4f).id == LadderRungId::OFDM_CHIRP,
           "PAPR correction: OFDM still entered once it clears its floor after the offset");
+    // The waveform follow judges against its own floors (validated on the session's data-scale
+    // readings): between the entry floor and the follow floor the connect pick enters OFDM and the
+    // follow stays on MC-DPSK.
+    {
+        const float shift = ofdmFollowFloorShiftDb(awgn);
+        CHECK(std::fabs(awgn_floor + shift - (fastProfileEnabled() ? kOFDMFollowFloorAwgnDb
+                                                                   : awgn_floor)) < 1e-4f,
+              "follow floor shift: the AWGN follow floor is the validated 2.5 dB under ULTRA_FAST");
+        if (shift > 0.5f) {
+            const float judged_between = awgn_floor + 0.5f * shift;  // over the entry, under the follow
+            CHECK(selectLadderRungPaprCorrected(judged_between, awgn, 0.0f, 0.0f).id ==
+                          LadderRungId::OFDM_CHIRP &&
+                      selectLadderRungPaprCorrected(judged_between, awgn, 0.0f, shift).waveform ==
+                          WaveformMode::MC_DPSK,
+                  "follow floor shift: the entry enters OFDM where the follow keeps MC-DPSK");
+        }
+    }
     CHECK(selectLadderRungPaprCorrected(ofdmEntryFloorGoodDb() + 2.0f, good, 3.4f).waveform ==
                   WaveformMode::MC_DPSK &&
               selectLadderRungPaprCorrected(ofdmEntryFloorGoodDb() + 4.0f, good, 3.4f).waveform ==

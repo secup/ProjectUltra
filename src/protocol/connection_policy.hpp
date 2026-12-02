@@ -1495,14 +1495,20 @@ inline float peakNormalizedOfdmBelowMcDpskPriorDb() {
 }
 
 inline LadderRung selectLadderRungPaprCorrected(float snr_db, float fading_index,
-                                                float ofdm_offset_db) {
+                                                float ofdm_offset_db,
+                                                float ofdm_floor_shift_db = 0.0f) {
     const ChannelClassification channel = classifyChannel(fading_index);
     const LadderRung measured = selectLadderRung(snr_db, channel);
-    if (ofdm_offset_db == 0.0f || !std::isfinite(ofdm_offset_db)) return measured;
+    if ((ofdm_offset_db == 0.0f || !std::isfinite(ofdm_offset_db)) && ofdm_floor_shift_db == 0.0f) {
+        return measured;
+    }
     // OFDM judged at the SNR its own payload will see: below the reading when it rides lower
     // (offset > 0), above when it rides higher (offset < 0, peak-controlled OFDM over the
-    // 8-carrier DPSK payload the reading measured).
-    const LadderRung corrected = selectLadderRung(snr_db - ofdm_offset_db, channel);
+    // 8-carrier DPSK payload the reading measured). A floor shift raises the OFDM floor for this
+    // decision only (the waveform follow's own floors, ofdmFollowFloorShiftDb).
+    const float offset = std::isfinite(ofdm_offset_db) ? ofdm_offset_db : 0.0f;
+    const LadderRung corrected =
+        selectLadderRung(snr_db - offset - ofdm_floor_shift_db, channel);
     if (isOFDMMode(corrected.waveform)) return corrected;
     if (!isOFDMMode(measured.waveform)) return measured;
     // OFDM would land below its floor: the best MC-DPSK rung at the MEASURED SNR, on the MC-DPSK

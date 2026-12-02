@@ -371,6 +371,17 @@ wrong bits. Fixed: the gate runs on recorded noise (`gui_qso_scenario.sh --chann
 8 dB +5 %, power line and Gaussian neutral. The medium crashes under the blanker's threshold remain;
 see BUG-SNR-BLIND-TO-CRASHES.
 
+### BUG-FOLLOW-ENTRY-TWO-SCALES (open, 2026-12-02) — P2: the connect pick and the waveform follow judge OFDM on two scales
+The entry floors (0.5 AWGN / 2.0 Good since 2026-12-02) are measured on the CONNECT's reading, a DBPSK
+CONTROL frame (h = 6 control clip). The follow (`Connection::sessionLadderPick`) judges on the session's
+DPSK DATA readings (h = 0, ~2.9 dB higher at the same channel, `mcDpskDbpskDataOverControlReadingDb`) and
+carries 16-FSK readings UP to that scale; it keeps the old floors (2.5 / 5, `ofdmFollowFloorShiftDb`), so it
+crosses at dial ~2 dB on AWGN while the connect pick enters at ~3 dB. Neither crossing point was measured
+on the follow itself: a forced-MC-DPSK arm is NOT pure MC-DPSK (the follow still crosses), so the
+2026-12-02 crossover campaign measured entry decisions only. Fix: put the follow's readings on the
+control scale and measure its crossover (sessions held on MC-DPSK by a follow-only force, against OFDM
+from the start), then use one floor table.
+
 ### BUG-CONNECT-POOL-DOUBLE-INSERT (open, 2026-12-01) — P3: every qualifying frame enters the connect SNR pool twice
 The binding's raw-data callback (`modem_protocol_binding.hpp`) calls `setMeasuredSNR` (scalar + pool reading
 without fading or physical SNR) and then `setChannelQuality` (scalar + pool reading WITH them) for the same
@@ -387,8 +398,15 @@ The receive blanker (INV-RX-BLANKER-001) judges |x| against a slow envelope (tau
 ~3x, so clipped-OFDM peaks (~3x the mean |x|) can cross 7.3x before the block median trips the 2x
 level-step re-seed. GUI ITU Poor 15 dB: 113 samples blanked in a 147 s session (76 at the first PING's
 arrival, ~2 events during data); Moderate 20 / Good 15: 56-61. Small, but it is signal, not noise.
-Candidate fixes: re-seed on a rising block median below 2x when the envelope is lagging (the median's
-own trend), or judge against max(envelope, block median x the Gaussian |x| ratio).
+TRIED 2026-12-01, not shipped: judging against max(envelope, block median x E|x|/median|x| of Gaussian
+audio = 1.183). A synthetic test (clipped OFDM rising 25 dB in 120 ms, once a second) went from 710
+blanked samples to 0, and ITU Poor GUI sessions from ~155 to 0-58 - but the Poor transfer times did not
+improve (3 seed pairs: 102 / 122 / 101 s with the envelope, 114 / 157 / 152 s with the median), and QRN
+0 / 3 dB got slower too (124 -> 233 s, 111 -> 173 s), while the 80m QRN bed lost 77 % of its blanking (0.596 -> 0.135 % of samples: inside a crash
+the block median rises and the impulses in it are no longer cut). The cost of these false blanks on
+fading is not established (GUI fading OFDM sessions with 20-48 blanked samples had 1-3 more resends in
+2 pairs). A fix must keep blanking inside crashes - e.g. cap how fast the reference may rise at the
+fastest physical fade (ITU Poor's Doppler) - and needs a paired multi-seed measurement.
 
 ### BUG-PING-CLASSIFIER-CRASH (open, 2026-12-01) — P2: an atmospheric crash after a PING's chirp makes it read as a frame; no PONG
 GUI gate, 80m QRN bed at 3 dB, seed 44: BRAVO heard ALPHA's PINGs at chirp correlation 0.96 and did not

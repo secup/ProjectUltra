@@ -1117,9 +1117,10 @@ means beside it, `getNoiseBinMeanSNRdB`): each cell at 2^(mean_k log2(1 + gamma_
 noise extracts). It equals the ratio of the means on steady noise and on fading (the signal is the
 frame's mean: the channel class carries fading), lies above it under crashes (the quiet between them
 carries data: +1.8 dB at 10x crashes 1/8 of the time, derivation +2.2) and below the mean of the
-per-symbol ratios. 16-FSK's reading is the same quantity on its tones. Why not the ratio of the means
-alone: with the blanker, OFDM frames between crashes decode, so on the GUI an 80m QRN 0 dB link moved
-data faster on OFDM than on 16-FSK-F; a mean-noise reading kept it on MC-DPSK. A geometry with no room between its carriers (512 samples per symbol)
+per-symbol ratios. It is a diagnostic: a PUBLISHED reading (16-FSK's, on its tones) is the RATIO OF THE
+MEANS, because readings decide OFDM entry and the up-crossing and OFDM's decoder knows no per-symbol
+noise - the capacity-equivalent credit sent a 40m power-line 0 dB session into OFDM (GUI: 304 s against
+177 s on main). The effective SNR is the measure for MC-DPSK-internal decisions (none consume it yet). A geometry with no room between its carriers (512 samples per symbol)
 has no bins and keeps the median-residual estimators.
 **Why:** atmospheric noise is crashes over a quieter floor. The former noise (median decided-step
 residual) was the floor between crashes, so the crashes' power swings read as fading: 0.26-0.44 on an

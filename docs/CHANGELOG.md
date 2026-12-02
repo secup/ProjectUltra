@@ -22,8 +22,9 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
    8 dB 247/272), while the floors held links on MC-DPSK up to dial ~5 dB (AWGN) and ~5.5 dB (Good).
 2. With the per-symbol noise (2026-12-01), the 16-FSK reading became the ratio of the means: accurate, but
    under atmospheric crashes it understates what a decoder that knows each symbol's noise extracts (the
-   quiet between crashes carries data), and an 80m QRN 0-3 dB link stayed on MC-DPSK where OFDM (blanked)
-   moved data faster.
+   quiet between crashes carries data). Publishing that capacity-equivalent value as the reading was tried
+   the same night and withdrawn: the reading decides OFDM entry and the up-crossing, OFDM's decoder knows
+   no per-symbol noise, and the credit sent a 40m power-line 0 dB session into OFDM (304 s against 177 s).
 3. The up-step margin test re-decoded the frame with synthetic noise scaled on the ~60 ms inter-chirp gap,
    the noise between crashes: under QRN it under-added and stepped up on frames with no margin.
 
@@ -33,10 +34,18 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
   ~dial - 3.5 dB (Good, fading basis included) and the OFDM judgment adds the 2.9 dB PAPR correction, so
   OFDM is entered from dial ~3 dB (AWGN) and ~2.5 dB (Good), each slightly above its measured crossover
   (a failed crossing costs more than a late one).
-- `NoiseLevelProfile::effectiveSnr` (INV-MCDPSK-NOISE-BINS-001 (c)): the 16-FSK reading and the DPSK
-  noise-bin SNR are the capacity-equivalent SNR 2^(mean_k log2(1 + gamma m / s^_k)) - 1 over the shrunk
-  per-symbol noise: the ratio of the means on steady noise and fading, above it under crashes (unit test:
-  +1.8 dB at 10x crashes 1/8 of the time, derivation +2.2), below the mean of the per-symbol ratios.
+- `NoiseLevelProfile::effectiveSnr` (INV-MCDPSK-NOISE-BINS-001 (c)): the capacity-equivalent SNR
+  2^(mean_k log2(1 + gamma m / s^_k)) - 1 over the shrunk per-symbol noise - the ratio of the means on
+  steady noise and fading, above it under crashes (unit test: +1.8 dB at 10x crashes 1/8 of the time,
+  derivation +2.2). A diagnostic (the DPSK noise-bin log line); the 16-FSK reading stays the ratio of the
+  means, the quantity OFDM decisions need.
+- The waveform follow keeps its own floors (`ofdmFollowFloorShiftDb`, `kOFDMFollowFloorAwgnDb` 2.5 /
+  `kOFDMFollowFloorGoodDb` 5, the previous values, passed to `selectLadderRungPaprCorrected` as a floor
+  shift in `Connection::sessionLadderPick`): its judgment runs on the session's DPSK DATA-scale readings,
+  ~2.9 dB above the CONNECT's control scale the entry floors were re-measured on. Judged against the new
+  floors it crossed at dial ~0 dB (GUI: 40m power line 0 dB 304 s against 177 s, AWGN 2 dB 214 against
+  135 s, both from a crossing that failed); moved onto the control scale with them it stopped crossing at
+  AWGN 3 dB (212 s against 104). One scale for both is BUG-FOLLOW-ENTRY-TWO-SCALES.
 - `mcDpskUpperRungMarginTest`: (f-1) x the noise the frame carried, symbol by symbol
   (`MultiCarrierDPSKDemodulator::lastNoiseLevels` / `lastNoiseVariancePerSample`, `preambleSamples`); the gap
   snapshot only when the frame has no profile.
@@ -48,6 +57,12 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 floor), `WaveformPolicy`, `McDpskNoiseBins` (effective SNR checks), full suite. GUI A/B against main
 (72337aab), same seeds, floors alone (env override on the candidate): AWGN 4 dB 137/119 -> 97/95 s,
 5 dB 82/76 -> 58/52 s, ITU Good 2 dB 565 -> 179 s, 4 dB 182 -> 159 s; AWGN 3 dB and Good 1 dB even.
+Whole night against main, 32 pairs (follow on the entry floors, before the follow floors): AWGN, ITU
+Good / Moderate / Poor -20.6 % total time (AWGN 5 dB 75/74 -> 55/60 s, Good 2 dB 485/459 -> 133/338 s,
+Good 8 dB seed 83 168 -> 85 s; AWGN 0/20 dB and Moderate 20 dB identical), recorded beds +20 % from
+premature follow crossings (40m power line 0 dB 177 -> 304 s) - fixed by the follow floors, then re-run:
+power line 0 dB 150 -> 141 s (no crossing), QRN 0 dB 176 -> 118 s, AWGN 2 / 3 / 5 dB 182 / 180 / 74 ->
+150 / 110 / 58 s, Good 2 dB 316 -> 229 s. Every run PASS.
 
 ## 2026-12-01 — Per-symbol noise as the decoder sees it (INV-MCDPSK-NOISE-BINS-001); one in-band convention (INV-INBAND-001)
 

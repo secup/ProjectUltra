@@ -129,6 +129,20 @@ inline constexpr float kFadingAwgnMax = 0.15f;
 // the class label.)
 inline constexpr float kFadingGoodMax = (kFadingCenterGood + kFadingCenterModerate) * 0.5f;  // 0.76
 inline constexpr float kFadingModerateMax = 1.10f;
+// The WAVEFORM FOLLOW's OFDM floors (the up-crossing in a session): 2.5 / 5 dB, the entry floors as
+// validated through 2026-11-23 on the session's DPSK DATA-scale readings (Connection::sessionLadderPick).
+// The entry floors above were re-measured 2026-12-02 on the CONNECT's control-frame reading; the
+// follow judged against them crossed at dial ~0 dB, so it keeps its own until its crossover is
+// measured on one scale with the entry's. Returned as the shift over the active entry floor for the
+// class (0 with ULTRA_FAST=0, where both are 8 dB).
+inline constexpr float kOFDMFollowFloorAwgnDb = 2.5f;
+inline constexpr float kOFDMFollowFloorGoodDb = 5.0f;
+inline float ofdmFollowFloorShiftDb(float fading_index) {
+    if (!fastProfileEnabled()) return 0.0f;
+    if (fading_index < kFadingAwgnMax) return std::max(0.0f, kOFDMFollowFloorAwgnDb - ofdmEntryFloorAwgnDb());
+    if (fading_index < kFadingGoodMax) return std::max(0.0f, kOFDMFollowFloorGoodDb - ofdmEntryFloorGoodDb());
+    return 0.0f;
+}
 
 enum class FadingClass { AWGN = 0, GOOD = 1, MODERATE = 2 };
 inline FadingClass classifyFading(float fading_index) {

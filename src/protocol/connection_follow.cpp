@@ -283,14 +283,20 @@ Connection::SessionPick Connection::sessionLadderPick() const {
     // rung they replace (16-FSK-F takes DBPSK's); the MC-DPSK rungs keep the control
     // scale their crossovers were set on. Without it a true AWGN 3-4 dB link stays on 16-FSK-F
     // until a DQPSK burst reads high enough.
+    // The judgment is made against the FOLLOW's floors (ofdmFollowFloorShiftDb), validated on this
+    // data scale; the entry floors were re-measured 2026-12-02 on the CONNECT's control scale. Judged
+    // against those, the follow crossed at dial ~0 dB (GUI: 40m power line 0 dB 304 s against 177 s,
+    // AWGN 2 dB 214 against 135); put on the control scale with them, it stopped crossing at AWGN 3 dB
+    // (212 s against 104). One scale for both needs the follow's crossover measured on it.
     const float mfsk_to_data_db = isMfskModulation(rx_mcdpsk_last_modulation_)
                                       ? peak_control::mcDpskDbpskDataOverControlReadingDb()
                                       : 0.0f;
     const float papr_offset_db = txPaprOffsetDb() - mfsk_to_data_db;
     pick.rate_fading = rate_fading;
     pick.papr_offset_db = papr_offset_db;
-    pick.rung = connection_policy::selectLadderRungPaprCorrected(pick.selection_snr_db,
-                                                                 rate_fading, papr_offset_db);
+    pick.rung = connection_policy::selectLadderRungPaprCorrected(
+        pick.selection_snr_db, rate_fading, papr_offset_db,
+        ofdmFollowFloorShiftDb(rate_fading));
     pick.mod = pick.rung.modulation;
     pick.rate = pick.rung.code_rate;
     if (pick.rung.waveform == WaveformMode::OFDM_CHIRP) {

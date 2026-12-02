@@ -629,8 +629,8 @@ void test_waveform_follow_down_crossing_forgets_stale_evidence() {
         ConnectionAdaptiveTestAccess::agePool(c, 19000);  // a 3-frame cycle
     }
     // The fade's own physical measurement bounds the boost the same way. (A fade is relative to the
-    // Good entry floor: the values were set under the 5 dB floor and follow the active one.)
-    const float fade_shift = protocol::ofdmEntryFloorGoodDb() - 5.0f;
+    // follow's Good floor, kOFDMFollowFloorGoodDb: the values were set under a 5 dB floor.)
+    const float fade_shift = protocol::kOFDMFollowFloorGoodDb - 5.0f;
     c.setPhysicalChannelStats(1.5f + fade_shift, 2.0f, 3);
     for (int burst = 0; burst < 3; ++burst) {
         ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, -1.0f + fade_shift, 0.6f, 1.5f + fade_shift);
@@ -1088,7 +1088,7 @@ void test_waveform_follow_return_reads_a_one_frame_burst() {
               c, connection_policy::encodeMcDpskRungCommand(0)),
           "the fade crosses down");
     bool stayed = true;
-    const float fade_shift = protocol::ofdmEntryFloorGoodDb() - 5.0f;  // fades follow the active floor
+    const float fade_shift = protocol::kOFDMFollowFloorGoodDb - 5.0f;  // fades follow the follow's floor
     for (float fade : {-3.0f, -5.0f, -1.0f}) {  // one-frame bursts in the fade, each acknowledged
         fade += fade_shift;
         ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, fade, 0.6f, fade + 0.5f);
@@ -1109,7 +1109,7 @@ void test_waveform_follow_return_reads_a_one_frame_burst() {
 // spans the whole spell: after a dip it held the dip (mean 0.4 dB) and capped every returned burst at
 // 2.4 dB (GUI, ITU Good dip, seed 44: two bursts reading 10-15 dB stayed on MC-DPSK, +21 s).
 void test_waveform_follow_return_reads_the_burst_physical_evidence() {
-    const float fade_shift = protocol::ofdmEntryFloorGoodDb() - 5.0f;  // fades follow the active floor
+    const float fade_shift = protocol::kOFDMFollowFloorGoodDb - 5.0f;  // fades follow the follow's floor
     for (const float burst_physical : {16.0f, 1.0f + fade_shift}) {
         setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
         Connection c;

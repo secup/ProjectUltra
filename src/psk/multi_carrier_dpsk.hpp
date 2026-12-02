@@ -939,10 +939,12 @@ public:
         // (inBandNoiseBandwidthHz, the reference FIR's) - then reported DBPSK-EQUIVALENT (kMfskOverDbpskReadingDb):
         // every MC-DPSK threshold (the connect pick, the follow's crossings) is calibrated on the
         // DPSK frames' readings, and a 16-FSK frame carries more average power at the same peak.
-        // At the noise-effective SNR of the frame's mean one (NoiseLevelProfile::effectiveSnr): the
-        // ratio of the means on steady noise, the capacity the per-symbol metrics extract under crashes.
-        const double snr_inband = noise_prof.effectiveSnr(a2 / s2) *
-                                  static_cast<double>(config_.getSymbolRate()) /
+        // The RATIO OF THE MEANS (mean signal over the frame's mean noise, crashes at their power). The
+        // reading decides OFDM entry and the up-crossing, and OFDM's decoder knows no per-symbol noise:
+        // under crashes its effective SNR is the mean, not the capacity-equivalent one these metrics
+        // extract (NoiseLevelProfile::effectiveSnr, which credited a 40m power-line bed's quiet into a
+        // premature crossing: GUI 0 dB 304 s against 177 s on MC-DPSK).
+        const double snr_inband = (a2 / s2) * static_cast<double>(config_.getSymbolRate()) /
                                   inBandNoiseBandwidthHz(config_.sample_rate);
         last_data_aided_snr_valid_ = false;
         if (snr_inband > 0.0 && std::isfinite(snr_inband)) {
