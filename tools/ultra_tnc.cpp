@@ -10,6 +10,7 @@
 #include "protocol/frame_v2.hpp"
 #include "protocol/protocol_engine.hpp"
 #include "tnc/tnc_bridge.hpp"
+#include "tnc/tnc_console.hpp"
 #include "tnc/tnc_server.hpp"
 #include "ultra/ofdm_link_adaptation.hpp"
 #include "ultra/build_info.hpp"
@@ -30,6 +31,7 @@
 #include <cstdlib>
 #include <cctype>
 #include <cstring>
+#include <deque>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -37,6 +39,16 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#include <io.h>
+#define ULTRA_ISATTY(fd) _isatty(fd)
+#define ULTRA_FILENO(f) _fileno(f)
+#else
+#include <unistd.h>
+#define ULTRA_ISATTY(fd) isatty(fd)
+#define ULTRA_FILENO(f) fileno(f)
+#endif
 
 namespace {
 
@@ -169,6 +181,167 @@ bool configureLogging(const Config& cfg, LogFileHandle& log_file) {
     }
     return true;
 }
+
+// ultra_tnc --console: the operator's terminal as a second command host (src/tnc/tnc_console.hpp
+// translates and formats; TNCServer runs the lines in the same session a TCP host talks to).
+// Threads: a detached stdin reader fills `input_` (shared_ptr: it may outlive this object, blocked
+// in a read at exit); the main loop applies typed lines (pump); the server's reactor thread calls
+// the observers, which print. `out_mutex_` guards stdout and the console's state.
+class ConsoleTerminal {
+public:
+    explicit ConsoleTerminal(std::string mycall) : mycall_(std::move(mycall)) {
+        for (auto& c : mycall_) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+
+    void attach(ultra::tnc::TNCServer& server) {
+        server.setLineObserver([this](std::string_view line) { onTncLine(line); });
+        server.setHostObserver([this](bool attached) { return onHostChange(attached); });
+    }
+
+    // After server.start(): the console's settings, then the reader.
+    void start(ultra::tnc::TNCServer& server, const std::string& log_path) {
+        {
+            std::lock_guard<std::mutex> lk(out_mutex_);
+            std::cout << "\nultra_tnc console - callsign " << mycall_
+                      << ", listening for calls.\n"
+                      << "Type a message and press Enter; /help for commands, /quit to leave.\n";
+            if (mycall_ == "NOCALL") {
+                std::cout << "Set your callsign first: /mycall CALLSIGN (or start with --callsign).\n";
+            }
+            if (!log_path.empty()) std::cout << "Log: " << log_path << "\n";
+            std::cout << std::endl;
+        }
+        for (const auto& line : settingsLines()) server.postHostLine(line);
+        auto input = input_;
+        const bool tty = ULTRA_ISATTY(ULTRA_FILENO(stdin)) != 0;
+        std::thread([input, tty] {
+            std::string line;
+            while (std::getline(std::cin, line)) {
+                std::lock_guard<std::mutex> lk(input->mutex);
+                input->lines.push_back(line);
+            }
+            // Ctrl-D at a terminal quits; the end of piped input only ends the input.
+            std::lock_guard<std::mutex> lk(input->mutex);
+            input->eof_quits = tty;
+            input->eof = true;
+        }).detach();
+    }
+
+    // Main loop, every tick: run what was typed. False = leave the program.
+    bool pump(ultra::tnc::TNCServer& server) {
+        std::deque<std::string> lines;
+        bool eof_quit = false;
+        {
+            std::lock_guard<std::mutex> lk(input_->mutex);
+            lines.swap(input_->lines);
+            eof_quit = input_->eof && input_->eof_quits;
+        }
+        for (const auto& typed : lines) {
+            std::string mycall;
+            {
+                std::lock_guard<std::mutex> lk(out_mutex_);
+                mycall = mycall_;
+            }
+            const auto action = ultra::tnc::console::translate(typed, mycall);
+            using Kind = ultra::tnc::console::Action::Kind;
+            switch (action.kind) {
+            case Kind::None:
+                break;
+            case Kind::Help:
+                print(ultra::tnc::console::helpText());
+                break;
+            case Kind::Error:
+                print("  " + action.text);
+                break;
+            case Kind::Quit:
+                eof_quit = true;
+                break;
+            case Kind::Commands:
+                for (const auto& cmd : action.commands) {
+                    noteOwnCommand(cmd);
+                    server.postHostLine(cmd);
+                }
+                break;
+            }
+        }
+        if (eof_quit && !quitting_) {
+            quitting_ = true;
+            quit_deadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+            bool connected = false;
+            {
+                std::lock_guard<std::mutex> lk(out_mutex_);
+                connected = connected_;
+            }
+            if (connected) {
+                print("*** Disconnecting before leaving (Ctrl-C to leave now)");
+                server.postHostLine("DISCONNECT");
+            }
+        }
+        if (quitting_) {
+            std::lock_guard<std::mutex> lk(out_mutex_);
+            return connected_ && std::chrono::steady_clock::now() < quit_deadline_;
+        }
+        return true;
+    }
+
+private:
+    struct Input {
+        std::mutex mutex;
+        std::deque<std::string> lines;
+        bool eof = false;
+        bool eof_quits = false;
+    };
+
+    void print(const std::string& text) {
+        std::lock_guard<std::mutex> lk(out_mutex_);
+        std::cout << text;
+        if (text.empty() || text.back() != '\n') std::cout << '\n';
+        std::cout.flush();
+    }
+
+    // What the console set itself, re-applied when a TCP host leaves (its session is fresh).
+    std::vector<std::string> settingsLines() {
+        std::lock_guard<std::mutex> lk(out_mutex_);
+        return {"MYCALL " + mycall_, listen_ ? "LISTEN ON" : "LISTEN OFF"};
+    }
+
+    void noteOwnCommand(const std::string& cmd) {
+        std::lock_guard<std::mutex> lk(out_mutex_);
+        if (cmd.rfind("MYCALL ", 0) == 0) mycall_ = cmd.substr(7);
+        if (cmd == "LISTEN ON") listen_ = true;
+        if (cmd == "LISTEN OFF") listen_ = false;
+    }
+
+    void onTncLine(std::string_view line) {
+        std::string mycall;
+        {
+            std::lock_guard<std::mutex> lk(out_mutex_);
+            std::string_view l = line;
+            while (!l.empty() && (l.back() == '\r' || l.back() == '\n')) l.remove_suffix(1);
+            if (l.rfind("CONNECTED ", 0) == 0) connected_ = true;
+            if (l == "DISCONNECTED") connected_ = false;
+            mycall = mycall_;
+        }
+        if (auto text = ultra::tnc::console::format(line, mycall)) print(*text);
+    }
+
+    std::vector<std::string> onHostChange(bool attached) {
+        if (attached) {
+            print("*** A host program connected to the command port; it runs the TNC now");
+            return {};
+        }
+        print("*** The host program left; the console runs the TNC again");
+        return settingsLines();
+    }
+
+    std::shared_ptr<Input> input_ = std::make_shared<Input>();
+    std::mutex out_mutex_;
+    std::string mycall_;
+    bool listen_ = true;
+    bool connected_ = false;
+    bool quitting_ = false;
+    std::chrono::steady_clock::time_point quit_deadline_{};
+};
 #endif
 
 class UltraTNCStation {
@@ -1148,6 +1321,13 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    // The console owns the terminal: logs go to a file (the operator's own --log-file, else one
+    // per callsign in the temp directory, printed at start).
+    if (cfg.console && cfg.log_file.empty() && !cfg.help && !cfg.version && !cfg.list_audio) {
+        std::error_code ec;
+        cfg.log_file = (std::filesystem::temp_directory_path(ec) /
+                        ("ultra_tnc_" + cfg.callsign + ".log")).string();
+    }
     LogFileHandle log_file(nullptr);
     if (!configureLogging(cfg, log_file)) {
         return 1;
@@ -1302,6 +1482,11 @@ int main(int argc, char** argv) {
     ultra::tnc::TNCServer server(bridge, server_cfg);
 
     bridge.attachServer(&server);
+    std::unique_ptr<ConsoleTerminal> console;
+    if (cfg.console) {
+        console = std::make_unique<ConsoleTerminal>(cfg.callsign);
+        console->attach(server);
+    }
 
     if (!station.start()) {
         return 1;
@@ -1321,6 +1506,9 @@ int main(int argc, char** argv) {
     LOG_INFO("OPERATOR", "Listening: cmd=%s:%u data=%u",
              cfg.bind_address.c_str(), static_cast<unsigned>(server.getCmdPort()),
              static_cast<unsigned>(server.getDataPort()));
+    if (console) {
+        console->start(server, cfg.log_file);
+    }
 
     auto last_tick = std::chrono::steady_clock::now();
     while (!g_stop_requested.load(std::memory_order_acquire)) {
@@ -1330,6 +1518,9 @@ int main(int argc, char** argv) {
         last_tick = now;
         const uint32_t elapsed_ms = static_cast<uint32_t>(std::clamp<int64_t>(elapsed, 1, 1000));
         station.tick(elapsed_ms);
+        if (console && !console->pump(server)) {
+            break;
+        }
         if (g_report_requested.exchange(false, std::memory_order_acq_rel)) {
             ultra::diagnostics::ReportOptions options;
             options.note = "SIGUSR1 manual TNC snapshot";

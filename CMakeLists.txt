@@ -468,6 +468,7 @@ add_library(ultra_core STATIC
     #  AudioEngine, so it cannot live in the unconditional ultra_core
     #  sources. Builds without SDL2 still get session + server.)
     src/tnc/tnc_session.cpp
+    src/tnc/tnc_console.cpp
     src/tnc/socket_compat.cpp
     src/tnc/tnc_server.cpp
     # Waveform abstraction layer

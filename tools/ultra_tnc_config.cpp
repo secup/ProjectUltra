@@ -173,6 +173,8 @@ void printUsage(std::ostream& out) {
         << "                              dir (so Winlink Express / Pat can launch it bare).\n"
         << "  --audio-output <name>       SDL audio output device, or none\n"
         << "  --audio-input <name>        SDL audio input device, or none\n"
+        << "  --console                   Chat and run the TNC from this terminal (type a\n"
+        << "                              message, /help for commands); logs go to a file\n"
         << "  --sim-audio                 Use OTASim audio instead of SDL devices\n"
         << "  --ota-host <host:port>      OTASim gRPC endpoint for --sim-audio\n"
         << "  --ota-udp-host <host:port>  Optional OTASim UDP endpoint override\n"
@@ -258,6 +260,8 @@ bool applyConfigKey(const std::string& key, const std::string& value, Config& cf
         cfg.audio_input = value;
     } else if (key == "sim_audio" || key == "sim-audio") {
         if (!parseBoolStrict(value, cfg.sim_audio)) return false;
+    } else if (key == "console") {
+        if (!parseBoolStrict(value, cfg.console)) return false;
     } else if (key == "ota_host" || key == "ota-host") {
         if (value.empty()) return false;
         cfg.ota_host = value;
@@ -490,6 +494,8 @@ bool parseArgs(int argc, char** argv, Config& cfg) {
             cfg.audio_input = *value;
         } else if (arg == "--sim-audio") {
             cfg.sim_audio = true;
+        } else if (arg == "--console") {
+            cfg.console = true;
         } else if (arg == "--ota-host") {
             auto value = requireValue("--ota-host");
             if (!value || value->empty()) {

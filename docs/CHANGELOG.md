@@ -10,6 +10,36 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-02 — ultra_tnc --console: chat and run the TNC from its own terminal
+
+**What was missing.** A TNC operator without a host program had no way to chat: the TNC speaks a
+host protocol on a TCP port (commands run on CR, replies end in a bare CR), so a plain terminal client
+never ran a command and printed replies over each other.
+
+**What changed.**
+- `ultra_tnc --console` (config `console = true`): the terminal is a second command host. Plain text
+  is a chat message (`SENDMSG`); `/connect`, `/disconnect`, `/listen on|off`, `/send PATH`,
+  `/mycall`, `/status`, `/abort`, `/raw`, `/help`, `/quit` (disconnects first, 30 s limit). Calls,
+  messages (`<CALL> text`), delivery receipts, link rate and files print one per line; host chatter
+  (OK, IAMALIVE, BUFFER, PTT, SN) does not. It starts with MYCALL and LISTEN ON; logs go to a file
+  (`--log-file`, else `<temp>/ultra_tnc_<call>.log`, printed at start).
+- `src/tnc/tnc_console.{hpp,cpp}`: the pure translation and formatting (CTest `TNCConsole`).
+- `TNCServer`: `postHostLine` (a command line run in the session on the reactor thread, as if the
+  TCP host sent it), `setLineObserver` (every line the TNC writes to its host, connected or not),
+  `setHostObserver` (a TCP host attaching takes the session; when it leaves, the console's MYCALL /
+  LISTEN are re-applied to the fresh session on the reactor thread, so they never land in a later
+  host's session).
+- `tools/tnc_scenario.py --scenario console` (CTest `TncScenarioConsole`): an operator at BRAVO's
+  console answers ALPHA's call, a message each way, `/disconnect`, `/quit` exits 0, no chatter
+  printed. `tools/gui_tnc_scenario.py --console`: the same with a GUI caller.
+
+**Verification.** `TNCConsole`, `TNCServer`, `TNCSession` pass; `tnc_scenario.py --scenario console`
+(AWGN 10 dB) PASS: connect 17.3 s, ALPHA -> console 4.1 s, console -> ALPHA 8.5 s; `gui_tnc_scenario.py
+--console --messages 2` PASS (both messages printed exactly, the typed reply delivered and shown in
+the GUI).
+
+---
+
 ## 2026-12-02 — GUI and TNC decode each other's OFDM data (BUG-TNC-PHY-MASK-NOT-WIRED); GUI<->TNC harness; TNC chat client
 
 **What broke.** A GUI and a TNC never decoded each other's OFDM data frames: every multi-codeword OFDM

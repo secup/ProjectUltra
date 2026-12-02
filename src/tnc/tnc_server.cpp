@@ -284,6 +284,22 @@ void TNCServer::postModemNotice(std::string line) {
     enqueueModemEvent(std::move(event));
 }
 
+void TNCServer::postHostLine(std::string line) {
+    {
+        std::lock_guard<std::mutex> lock(queue_mutex_);
+        host_lines_.push_back(std::move(line));
+    }
+    wakeReactor();
+}
+
+void TNCServer::setLineObserver(LineObserver observer) {
+    line_observer_ = std::move(observer);
+}
+
+void TNCServer::setHostObserver(HostObserver observer) {
+    host_observer_ = std::move(observer);
+}
+
 void TNCServer::postModemIncomingCall(std::string peer) {
     TNCEvent event;
     event.type = TNCEventType::IncomingCall;
@@ -435,13 +451,16 @@ void TNCServer::onCmdListenerReady() {
             continue;
         }
 
-        evictCmdClient();
+        evictCmdClient(/*host_left=*/false);
         resetSession();
         cmd_client_fd_ = fd;
         cmd_line_buffer_.clear();
         real_tick_accum_ms_ = 0;
         iamalive_override_accum_ms_ = 0;
         buffer_override_accum_ms_ = 0;
+        if (host_observer_) {
+            host_observer_(true);
+        }
     }
 }
 
@@ -542,12 +561,13 @@ void TNCServer::onTimerTick(uint32_t elapsed_ms) {
     }
 }
 
-void TNCServer::evictCmdClient() {
+void TNCServer::evictCmdClient(bool host_left) {
     // The host that owned the radio session is gone (closed, or replaced by a new connection):
     // abort the session, drop its queued audio and unkey. Making only a fresh TNCSession would
     // leave the connect retries running underneath it, and the next host's CONNECT would be
     // refused with "state=CONNECTING" until a restart (GitHub #38).
-    if (!isInvalidSocket(cmd_client_fd_)) {
+    const bool had_client = !isInvalidSocket(cmd_client_fd_);
+    if (had_client) {
         modem_.abort();
     }
     closeClientFd(cmd_client_fd_);
@@ -559,6 +579,13 @@ void TNCServer::evictCmdClient() {
     real_tick_accum_ms_ = 0;
     iamalive_override_accum_ms_ = 0;
     buffer_override_accum_ms_ = 0;
+    // The TCP host left: the console (if any) restores its own settings in the fresh session,
+    // here on the reactor thread so they land in this session and no later host's.
+    if (had_client && host_left && host_observer_) {
+        for (const std::string& line : host_observer_(false)) {
+            session_->handleControlLine(line);
+        }
+    }
 }
 
 void TNCServer::evictDataClient() {
@@ -567,7 +594,13 @@ void TNCServer::evictDataClient() {
 }
 
 void TNCServer::emitToCmdClient(std::string_view line) {
-    if (isInvalidSocket(cmd_client_fd_) || line.empty()) {
+    if (line.empty()) {
+        return;
+    }
+    if (line_observer_) {
+        line_observer_(line);
+    }
+    if (isInvalidSocket(cmd_client_fd_)) {
         return;
     }
     // Trace the host<-TNC side of the VARA-HF command dialogue for debugging Winlink/Pat.
@@ -734,9 +767,16 @@ void TNCServer::drainWakeupPipe() {
 
 void TNCServer::drainModemQueue() {
     std::deque<TNCEvent> local_events;
+    std::deque<std::string> host_lines;
     {
         std::lock_guard<std::mutex> lock(queue_mutex_);
         local_events.swap(modem_events_);
+        host_lines.swap(host_lines_);
+    }
+
+    for (const std::string& line : host_lines) {
+        LOG_INFO("TNC", "console->tnc: %s", line.c_str());
+        session_->handleControlLine(line);
     }
 
     for (const TNCEvent& event : local_events) {

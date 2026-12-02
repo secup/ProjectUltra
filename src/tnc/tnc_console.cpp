@@ -1,0 +1,175 @@
+#include "tnc_console.hpp"
+
+#include <algorithm>
+#include <cctype>
+
+namespace ultra::tnc::console {
+
+namespace {
+
+std::string_view trim(std::string_view s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
+    return s;
+}
+
+std::string upper(std::string_view s) {
+    std::string out(s);
+    std::transform(out.begin(), out.end(), out.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    return out;
+}
+
+bool startsWith(std::string_view s, std::string_view prefix) {
+    return s.size() >= prefix.size() && s.substr(0, prefix.size()) == prefix;
+}
+
+// "word rest..." -> {word, rest}
+std::pair<std::string_view, std::string_view> splitFirst(std::string_view s) {
+    s = trim(s);
+    const auto space = s.find_first_of(" \t");
+    if (space == std::string_view::npos) return {s, {}};
+    return {s.substr(0, space), trim(s.substr(space + 1))};
+}
+
+// A callsign the TNC will take: letters, digits, '/', '-' (an SSID), nothing else.
+bool plausibleCall(std::string_view call) {
+    if (call.empty() || call.size() > 16) return false;
+    return std::all_of(call.begin(), call.end(), [](unsigned char c) {
+        return std::isalnum(c) || c == '/' || c == '-';
+    });
+}
+
+Action commands(std::vector<std::string> lines) {
+    Action a;
+    a.kind = Action::Kind::Commands;
+    a.commands = std::move(lines);
+    return a;
+}
+
+Action error(std::string text) {
+    Action a;
+    a.kind = Action::Kind::Error;
+    a.text = std::move(text);
+    return a;
+}
+
+}  // namespace
+
+Action translate(std::string_view typed, const std::string& mycall) {
+    const std::string_view line = trim(typed);
+    if (line.empty()) return {};
+    if (line.front() != '/') {
+        // A chat message. CR/LF cannot be in it (one typed line), and the TNC reads a command per
+        // CR, so the text goes as-is.
+        return commands({"SENDMSG " + std::string(line)});
+    }
+    const auto [verb_raw, rest] = splitFirst(line.substr(1));
+    const std::string verb = upper(verb_raw);
+    if (verb == "QUIT" || verb == "EXIT" || verb == "Q") {
+        Action a;
+        a.kind = Action::Kind::Quit;
+        return a;
+    }
+    if (verb == "HELP" || verb == "H" || verb == "?") {
+        Action a;
+        a.kind = Action::Kind::Help;
+        return a;
+    }
+    if (verb == "CONNECT" || verb == "C" || verb == "CALL") {
+        const std::string call = upper(rest);
+        if (!plausibleCall(call)) return error("usage: /connect CALLSIGN");
+        if (mycall.empty() || upper(mycall) == "NOCALL") {
+            return error("set your callsign first: /mycall CALLSIGN (or start with --callsign)");
+        }
+        return commands({"CONNECT " + mycall + " " + call});
+    }
+    if (verb == "DISCONNECT" || verb == "D" || verb == "BYE") return commands({"DISCONNECT"});
+    if (verb == "ABORT") return commands({"ABORT"});
+    if (verb == "LISTEN") {
+        const std::string arg = upper(rest);
+        if (arg != "ON" && arg != "OFF") return error("usage: /listen on|off");
+        return commands({"LISTEN " + arg});
+    }
+    if (verb == "SEND" || verb == "SENDFILE" || verb == "FILE") {
+        if (rest.empty()) return error("usage: /send PATH");
+        std::string path(rest);
+        // The TNC takes a quoted path as one argument (spaces allowed).
+        if (path.front() != '"') path = "\"" + path + "\"";
+        return commands({"SENDFILE " + path});
+    }
+    if (verb == "MYCALL") {
+        const std::string call = upper(rest);
+        if (!plausibleCall(call)) return error("usage: /mycall CALLSIGN");
+        return commands({"MYCALL " + call});
+    }
+    if (verb == "STATUS" || verb == "STATS") return commands({"STATS"});
+    if (verb == "RAW") {
+        if (rest.empty()) return error("usage: /raw TNC-COMMAND");
+        return commands({std::string(rest)});
+    }
+    return error("unknown command /" + std::string(verb_raw) + " (/help lists them)");
+}
+
+std::optional<std::string> format(std::string_view tnc_line, const std::string& mycall) {
+    const std::string_view line = trim(tnc_line);
+    if (line.empty()) return std::nullopt;
+    // Protocol chatter for a host program, not for a person.
+    if (line == "OK" || line == "IAMALIVE" || line == "PTT ON" || line == "PTT OFF" ||
+        startsWith(line, "BUFFER ") || startsWith(line, "SN ")) {
+        return std::nullopt;
+    }
+    if (startsWith(line, "MSG RECEIVED ")) {
+        const auto [from, text] = splitFirst(line.substr(13));
+        return "<" + std::string(from) + "> " + std::string(text);
+    }
+    if (startsWith(line, "MSG QUEUED ")) return std::nullopt;  // the delivery receipt follows
+    if (startsWith(line, "MSG DELIVERED ")) return std::string("  [delivered]");
+    if (startsWith(line, "MSG FAILED ")) return std::string("  [NOT delivered - the session ended first]");
+    if (startsWith(line, "CONNECTED ")) {
+        const auto [src, rest] = splitFirst(line.substr(10));
+        const auto [dst, bw] = splitFirst(rest);
+        const std::string me = upper(mycall);
+        const std::string peer = (upper(src) == me) ? std::string(dst) : std::string(src);
+        return "*** Connected to " + peer + " - type to chat, /disconnect to end";
+    }
+    if (line == "DISCONNECTED") return std::string("*** Disconnected");
+    if (line == "PENDING") return std::string("*** Incoming call...");
+    if (line == "CANCELPENDING") return std::nullopt;  // the call did not happen (or a PENDING follows)
+    if (startsWith(line, "BITRATE ")) {
+        // "BITRATE (0) 550 BPS" -> "[link: 550 bps]"
+        const auto close = line.find(')');
+        std::string_view rate = close == std::string_view::npos ? line.substr(8) : line.substr(close + 1);
+        rate = trim(rate);
+        if (rate.size() > 4 && rate.substr(rate.size() - 4) == " BPS") rate.remove_suffix(4);
+        return "  [link: " + std::string(rate) + " bps]";
+    }
+    if (startsWith(line, "FILE QUEUED ")) {
+        const auto [bytes, name] = splitFirst(line.substr(12));
+        return "  [sending " + std::string(name) + ", " + std::string(bytes) + " bytes]";
+    }
+    if (startsWith(line, "FILE SENT ")) return "  [file delivered: " + std::string(line.substr(10)) + "]";
+    if (startsWith(line, "FILE FAILED ")) return "  [file NOT delivered: " + std::string(line.substr(12)) + "]";
+    if (startsWith(line, "FILE RECEIVED ")) {
+        const auto [bytes, path] = splitFirst(line.substr(14));
+        return "*** File received (" + std::string(bytes) + " bytes): " + std::string(path);
+    }
+    if (line == "WRONG") return std::string("  [the TNC refused that - not connected, or a bad argument]");
+    return "  " + std::string(line);
+}
+
+std::string helpText() {
+    return "Type a line and press Enter to send it to the station you are connected to.\n"
+           "Commands:\n"
+           "  /connect CALL     call a station\n"
+           "  /disconnect       end the session\n"
+           "  /listen on|off    answer calls or not (on at start)\n"
+           "  /send PATH        send a file\n"
+           "  /mycall CALL      change your callsign\n"
+           "  /status           link statistics\n"
+           "  /abort            stop everything now (unkey)\n"
+           "  /raw LINE         send any TNC command\n"
+           "  /quit             leave ultra_tnc\n";
+}
+
+}  // namespace ultra::tnc::console

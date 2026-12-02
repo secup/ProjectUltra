@@ -1,0 +1,99 @@
+// ultra_tnc --console: what a typed line becomes, and how a command-port line reads to a person
+// (src/tnc/tnc_console.hpp). The end-to-end check is tools/gui_tnc_scenario.py --console.
+
+#include "tnc/tnc_console.hpp"
+
+#include <cstdio>
+#include <string>
+
+using ultra::tnc::console::Action;
+using ultra::tnc::console::format;
+using ultra::tnc::console::translate;
+
+namespace {
+
+int g_failures = 0;
+
+void check(bool ok, const std::string& what) {
+    if (!ok) {
+        std::printf("FAIL: %s\n", what.c_str());
+        ++g_failures;
+    }
+}
+
+void expectCommands(const std::string& typed, const std::string& mycall,
+                    const std::vector<std::string>& want) {
+    const Action a = translate(typed, mycall);
+    check(a.kind == Action::Kind::Commands && a.commands == want,
+          "'" + typed + "' -> " + (want.empty() ? std::string("()") : want.front()) +
+              (a.kind == Action::Kind::Commands && !a.commands.empty() ? " (got " + a.commands.front() + ")"
+                                                                       : " (got no commands)"));
+}
+
+void expectKind(const std::string& typed, const std::string& mycall, Action::Kind kind) {
+    check(translate(typed, mycall).kind == kind, "'" + typed + "' kind");
+}
+
+void expectFormat(const std::string& line, const std::string& mycall, const char* want) {
+    const auto got = format(line, mycall);
+    if (!want) {
+        check(!got.has_value(), "'" + line + "' should print nothing (got '" + got.value_or("") + "')");
+    } else {
+        check(got.has_value() && *got == want,
+              "'" + line + "' -> '" + want + "' (got '" + got.value_or("<nothing>") + "')");
+    }
+}
+
+}  // namespace
+
+int main() {
+    // Typed lines.
+    expectCommands("Hello there", "N0CALL", {"SENDMSG Hello there"});
+    expectCommands("  spaced  ", "N0CALL", {"SENDMSG spaced"});
+    expectCommands("/connect w1aw", "N0CALL", {"CONNECT N0CALL W1AW"});
+    expectCommands("/C W1AW-7", "N0CALL", {"CONNECT N0CALL W1AW-7"});
+    expectCommands("/disconnect", "N0CALL", {"DISCONNECT"});
+    expectCommands("/listen off", "N0CALL", {"LISTEN OFF"});
+    expectCommands("/LISTEN on", "N0CALL", {"LISTEN ON"});
+    expectCommands("/send /tmp/a b.txt", "N0CALL", {"SENDFILE \"/tmp/a b.txt\""});
+    expectCommands("/send \"/tmp/q.txt\"", "N0CALL", {"SENDFILE \"/tmp/q.txt\""});
+    expectCommands("/mycall k1abc", "N0CALL", {"MYCALL K1ABC"});
+    expectCommands("/status", "N0CALL", {"STATS"});
+    expectCommands("/raw VERSION", "N0CALL", {"VERSION"});
+    expectCommands("/abort", "N0CALL", {"ABORT"});
+    expectKind("", "N0CALL", Action::Kind::None);
+    expectKind("   ", "N0CALL", Action::Kind::None);
+    expectKind("/quit", "N0CALL", Action::Kind::Quit);
+    expectKind("/help", "N0CALL", Action::Kind::Help);
+    expectKind("/connect", "N0CALL", Action::Kind::Error);           // no callsign
+    expectKind("/connect W1AW; rm", "N0CALL", Action::Kind::Error);  // not a callsign
+    expectKind("/connect W1AW", "NOCALL", Action::Kind::Error);      // ours is unset
+    expectKind("/connect W1AW", "", Action::Kind::Error);
+    expectKind("/listen maybe", "N0CALL", Action::Kind::Error);
+    expectKind("/send", "N0CALL", Action::Kind::Error);
+    expectKind("/bogus", "N0CALL", Action::Kind::Error);
+
+    // TNC lines as the operator reads them (the TNC ends each with a bare CR).
+    expectFormat("MSG RECEIVED W1AW Hello there\r", "N0CALL", "<W1AW> Hello there");
+    expectFormat("CONNECTED N0CALL W1AW 2300\r", "N0CALL",
+                 "*** Connected to W1AW - type to chat, /disconnect to end");
+    expectFormat("CONNECTED W1AW N0CALL 2300\r", "n0call",
+                 "*** Connected to W1AW - type to chat, /disconnect to end");
+    expectFormat("DISCONNECTED\r", "N0CALL", "*** Disconnected");
+    expectFormat("PENDING\r", "N0CALL", "*** Incoming call...");
+    expectFormat("MSG DELIVERED 3\r", "N0CALL", "  [delivered]");
+    expectFormat("MSG FAILED 3\r", "N0CALL", "  [NOT delivered - the session ended first]");
+    expectFormat("BITRATE (0) 550 BPS\r", "N0CALL", "  [link: 550 bps]");
+    expectFormat("FILE QUEUED 8000 photo.jpg\r", "N0CALL", "  [sending photo.jpg, 8000 bytes]");
+    expectFormat("FILE RECEIVED 8000 /home/op/photo.jpg\r", "N0CALL",
+                 "*** File received (8000 bytes): /home/op/photo.jpg");
+    expectFormat("WRONG\r", "N0CALL", "  [the TNC refused that - not connected, or a bad argument]");
+    expectFormat("VERSION 0.6.4.5\r", "N0CALL", "  VERSION 0.6.4.5");
+    for (const char* chatter : {"OK\r", "IAMALIVE\r", "BUFFER 0\r", "BUFFER 120\r", "PTT ON\r",
+                                "PTT OFF\r", "SN 12.5\r", "MSG QUEUED 1\r", "CANCELPENDING\r", "\r"}) {
+        expectFormat(chatter, "N0CALL", nullptr);
+    }
+
+    if (g_failures == 0) std::printf("TNCConsole: all checks passed\n");
+    return g_failures == 0 ? 0 : 1;
+}

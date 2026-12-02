@@ -123,9 +123,36 @@ see `docs/CHANGELOG.md` (VOX-keyed radios).
 
 ## Chatting from a terminal
 
-The TNC runs a command when it receives a carriage return (`\r`) and ignores line feeds, and its own
-lines end with a bare carriage return. A plain `nc` or `telnet` session therefore never runs a command
-(Enter sends a line feed) and prints replies on top of each other. Use the bundled client instead:
+Run the TNC with `--console` and use the terminal it runs in:
+
+```bash
+./build/ultra_tnc --callsign N0CALL --audio-output "USB Audio Device" --audio-input "USB Audio Device" --console
+```
+
+```text
+ultra_tnc console - callsign N0CALL, listening for calls.
+Type a message and press Enter; /help for commands, /quit to leave.
+Log: /tmp/ultra_tnc_N0CALL.log
+
+*** Incoming call...
+*** Connected to W1AW - type to chat, /disconnect to end
+<W1AW> Hello from the GUI
+Hello back
+  [delivered]
+```
+
+It listens for calls from the start. Type a line to send it to the connected station; commands are
+`/connect CALL`, `/disconnect`, `/listen on|off`, `/send PATH` (a file), `/mycall CALL`, `/status`,
+`/abort`, `/raw LINE` (any TNC command below) and `/quit` (disconnects first). Logs go to the file
+printed at start (or `--log-file`). The command port stays open: a host program that connects runs
+the TNC until it disconnects, then the console takes over again with its own callsign and listen
+setting. `console = true` in `ultra_tnc.conf` does the same as the flag.
+
+To chat with a TNC that is already running (started by Winlink Express, or as a service), connect to
+its command port. The TNC runs a command when it receives a carriage return (`\r`) and ignores line
+feeds, and its own lines end with a bare carriage return. A plain `nc` or `telnet` session therefore
+never runs a command (Enter sends a line feed) and prints replies on top of each other. Use the
+bundled client instead:
 
 ```bash
 python3 tools/tnc_chat.py --call N0CALL                 # wait for calls, show messages

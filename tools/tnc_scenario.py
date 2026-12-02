@@ -187,8 +187,44 @@ class Host:
             return [(t, l) for t, l in self.lines[start:] if pred(l)]
 
 
+class ConsoleStation:
+    """A station run by an operator at `ultra_tnc --console`: reads what the console prints (its
+    stdout file), types into its stdin. Same wait_line shape as Host."""
+
+    def __init__(self, name, proc, stdout_path, log, t0):
+        self.name, self.proc, self.path, self.log, self.t0 = name, proc, stdout_path, log, t0
+        self.seen = 0  # lines already consumed by wait_line
+
+    def now(self):
+        return time.monotonic() - self.t0
+
+    def lines(self):
+        with open(self.path, errors="replace") as f:
+            return [l.rstrip("\n") for l in f]
+
+    def wait_line(self, pred, timeout, what="line"):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            ls = self.lines()
+            for i in range(self.seen, len(ls)):
+                if pred(ls[i]):
+                    self.seen = i + 1
+                    self.log(f"{self.now():8.2f} {self.name} console> {ls[i]}")
+                    return self.now(), ls[i]
+            if self.proc.poll() is not None:
+                raise Fail(f"{self.name}: ultra_tnc exited while waiting for {what}")
+            time.sleep(0.2)
+        raise Fail(f"{self.name}: timeout waiting for {what} on the console")
+
+    def type(self, text):
+        self.log(f"{self.now():8.2f} {self.name} typed: {text}")
+        self.proc.stdin.write((text + "\n").encode())
+        self.proc.stdin.flush()
+
+
 class Rig:
-    def __init__(self, args, outdir):
+    def __init__(self, args, outdir, console=()):
+        self.console = set(console)  # stations run as `ultra_tnc --console` (no host program)
         self.args = args
         self.out = outdir
         os.makedirs(outdir, exist_ok=True)
@@ -257,7 +293,9 @@ class Rig:
                      "--log-level", "debug", "--log-category", "all",
                      "--log-file", os.path.join(self.out, f"{name}.log"),
                      "--receive-dir", os.path.join(self.out, f"{name}_received")] + (
-                        [] if self.args.vox_unannounced else station_vox_args(self.args.vox)),
+                        [] if self.args.vox_unannounced else station_vox_args(self.args.vox))
+                    + (["--console"] if name in self.console else []),
+                    stdin=subprocess.PIPE if name in self.console else subprocess.DEVNULL,
                     stdout=stdout, stderr=subprocess.STDOUT, env=env)
                 deadline = time.monotonic() + 20
                 up = False
@@ -281,8 +319,14 @@ class Rig:
             else:
                 raise Fail(f"{name} TNC did not come up")
         self.t0 = time.monotonic()
-        self.alpha = Host("ALPHA", self.ports["alpha"], self.log, self.t0)
-        self.bravo = Host("BRAVO", self.ports["bravo"], self.log, self.t0)
+
+        def station(name, call):
+            if name in self.console:
+                proc = next(p for p in self.procs if "--console" in p.args and call in p.args)
+                return ConsoleStation(call, proc, os.path.join(self.out, f"{name}.stdout"), self.log, self.t0)
+            return Host(call, self.ports[name], self.log, self.t0)
+        self.alpha = station("alpha", "ALPHA")
+        self.bravo = station("bravo", "BRAVO")
 
     def stop(self):
         for p in reversed(self.procs):
@@ -785,6 +829,56 @@ def sc_extensions(rig):
     disconnect(rig, a)
 
 
+def sc_console(rig):
+    """BRAVO is an operator at `ultra_tnc --console` (no host program): ALPHA's host calls it, a
+    message each way, the operator types /disconnect, then /quit ends ultra_tnc cleanly. Nothing a
+    host program needs but a person does not (OK, IAMALIVE, BUFFER, PTT) reaches the console."""
+    a, b = rig.alpha, rig.bravo
+    b.wait_line(lambda l: l.startswith("ultra_tnc console - callsign BRAVO"), 10, "the console banner")
+    _, r = a.command("MYCALL ALPHA")
+    if r != "OK":
+        raise Fail(f"ALPHA: MYCALL -> {r}")
+    m = a.mark()
+    t_start = a.now()
+    _, r = a.command("CONNECT ALPHA BRAVO")
+    if r != "OK":
+        raise Fail(f"ALPHA: CONNECT -> {r}")
+    a.wait_line(lambda l: l.startswith("CONNECTED"), 120, start=m, what="CONNECTED at ALPHA")
+    rig.metric("connect_s", f"{a.now() - t_start:.1f}")
+    b.wait_line(lambda l: l.startswith("*** Connected to ALPHA"), 30, "the connected line")
+
+    t_start = a.now()
+    a.send("SENDMSG Hello console")
+    b.wait_line(lambda l: l == "<ALPHA> Hello console", 120, "the message")
+    rig.metric("to_console_s", f"{a.now() - t_start:.1f}")
+
+    m = a.mark()
+    t_start = a.now()
+    b.type("Hello from the console")
+    a.wait_line(lambda l: l == "MSG RECEIVED BRAVO Hello from the console", 120, start=m,
+                what="the console's message at ALPHA")
+    rig.metric("from_console_s", f"{a.now() - t_start:.1f}")
+    b.wait_line(lambda l: l == "  [delivered]", 60, "[delivered]")
+
+    m = a.mark()
+    b.type("/disconnect")
+    a.wait_line(lambda l: l.startswith("DISCONNECTED"), 60, start=m, what="DISCONNECTED at ALPHA")
+    b.wait_line(lambda l: l == "*** Disconnected", 30, "the disconnected line")
+
+    b.type("/quit")
+    try:
+        code = b.proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        raise Fail("BRAVO: /quit did not end ultra_tnc")
+    if code != 0:
+        raise Fail(f"BRAVO: ultra_tnc exited {code} after /quit")
+    rig.procs.remove(b.proc)
+    chatter = [l for l in b.lines() if l.strip() in ("OK", "IAMALIVE", "PTT ON", "PTT OFF")
+               or l.startswith(("BUFFER", "SN "))]
+    if chatter:
+        raise Fail(f"BRAVO: protocol chatter on the console: {chatter[:3]}")
+
+
 SCENARIOS = {
     "commands": sc_commands,
     "short": sc_short,
@@ -801,6 +895,7 @@ SCENARIOS = {
     "marathon": sc_marathon,
     "cancel": sc_cancel,
     "extensions": sc_extensions,
+    "console": sc_console,
 }
 
 
@@ -808,7 +903,7 @@ def run_one(args, name):
     outdir = os.path.join(args.out, name)
     if os.path.isdir(outdir):
         shutil.rmtree(outdir)
-    rig = Rig(args, outdir)
+    rig = Rig(args, outdir, console=("bravo",) if name == "console" else ())
     result, reason = "PASS", ""
     t0 = time.monotonic()
     timeout = args.timeout if args.timeout is not None else (4000 if name == "marathon" else 1500)

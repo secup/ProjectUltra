@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -49,6 +50,19 @@ public:
     void postModemIncomingCall(std::string peer);
     void postModemNotice(std::string line);
 
+    // A second host at the TNC's own terminal (ultra_tnc --console). postHostLine() runs one
+    // command line (no CR) in the session exactly as if the command-port host had sent it;
+    // thread-safe, executed on the reactor thread. The line observer sees every line the TNC
+    // writes to its command-port host (whether or not one is connected); the host observer hears
+    // a TCP host attach (true) or leave (false) - each resets the session - and, on leave, returns
+    // the lines that restore the console's own settings in the fresh session. Set both before
+    // start(); both run on the reactor thread.
+    using LineObserver = std::function<void(std::string_view line)>;
+    using HostObserver = std::function<std::vector<std::string>(bool host_attached)>;
+    void postHostLine(std::string line);
+    void setLineObserver(LineObserver observer);
+    void setHostObserver(HostObserver observer);
+
 private:
     enum class PollTarget : uint8_t {
         CmdListener,
@@ -66,7 +80,7 @@ private:
     void onDataClientReady();
     void onTimerTick(uint32_t elapsed_ms);
 
-    void evictCmdClient();
+    void evictCmdClient(bool host_left = true);
     void evictDataClient();
     void emitToCmdClient(std::string_view line);
     void emitToDataClient(const std::vector<uint8_t>& bytes);
@@ -110,6 +124,9 @@ private:
 
     std::mutex queue_mutex_;
     std::deque<TNCEvent> modem_events_;
+    std::deque<std::string> host_lines_;  // postHostLine, guarded by queue_mutex_
+    LineObserver line_observer_;
+    HostObserver host_observer_;
 
     uint32_t real_tick_accum_ms_ = 0;
     uint32_t iamalive_override_accum_ms_ = 0;

@@ -28,6 +28,9 @@ struct Config {
     std::string audio_output;
     std::string audio_input;
     bool sim_audio = false;
+    // An operator at this terminal: chat and commands typed here, events printed readably
+    // (src/tnc/tnc_console.hpp). The command port stays open for a host program alongside.
+    bool console = false;
     std::string ota_host;
     std::string ota_udp_host;
     std::string token;

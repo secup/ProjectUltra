@@ -265,6 +265,10 @@ add_executable(test_tnc_server test_tnc_server.cpp)
 target_link_libraries(test_tnc_server PRIVATE ultra_core)
 add_test(NAME TNCServer COMMAND test_tnc_server)
 
+add_executable(test_tnc_console test_tnc_console.cpp)
+target_link_libraries(test_tnc_console PRIVATE ultra_core)
+add_test(NAME TNCConsole COMMAND test_tnc_console)
+
 add_executable(test_diagnostics test_diagnostics.cpp)
 target_include_directories(test_diagnostics PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
@@ -994,7 +998,8 @@ if(TARGET ota_simulator)
                     "Turns:pingpong,both"
                     "Sessions:reconnect,cancel"
                     "Listen:not_listening,commands,simultaneous"
-                    "Extensions:extensions")
+                    "Extensions:extensions"
+                    "Console:console")
                 string(REPLACE ":" ";" _tnc_pair "${_tnc_case}")
                 list(GET _tnc_pair 0 _tnc_name)
                 list(GET _tnc_pair 1 _tnc_scenarios)

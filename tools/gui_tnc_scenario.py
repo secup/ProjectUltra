@@ -7,8 +7,11 @@ only says MYCALL and LISTEN ON - a friend leaving a TNC listening. Checks, from 
   1. BRAVO's host gets every message once, exactly, as `MSG RECEIVED ALPHA <text>`, and none of
      them on the data port;
   2. BRAVO's host answers with `SENDMSG`, sees `MSG DELIVERED`, and ALPHA's GUI shows the reply.
+With --console, BRAVO is an operator at `ultra_tnc --console` instead (no host program): the
+messages must print as `<ALPHA> <text>`, and the reply is typed at the console.
 
   tools/gui_tnc_scenario.py --channel awgn --snr-db 10 --out /tmp/gui_tnc
+  tools/gui_tnc_scenario.py --console --channel awgn --snr-db 10 --out /tmp/gui_tnc_console
   tools/gui_tnc_scenario.py --channel good --snr-db -8 --messages 2 --timeout 1500 --out /tmp/x
 
 Writes <out>/{summary.txt,events.log,alpha.log,bravo.log,serve.log}; RESULT=PASS|FAIL.
@@ -23,9 +26,10 @@ import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_spec = importlib.util.spec_from_file_location("tnc_scenario", os.path.join(ROOT, "tools", "tnc_scenario.py"))
-tnc = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(tnc)  # Host, Fail, free_port_pair
+
+
+class _Pass(Exception):
+    pass
 
 
 def main():
@@ -39,6 +43,8 @@ def main():
     p.add_argument("--reply", default="Hello back from the TNC")
     p.add_argument("--timeout", type=float, default=600.0, help="seconds for the whole exchange")
     p.add_argument("--record", action="store_true", help="record the GUI's TX/RX audio (<out>/alpha_*.f32)")
+    p.add_argument("--console", action="store_true",
+                   help="BRAVO is an operator at ultra_tnc --console (no host program)")
     p.add_argument("--build-dir", default=os.path.join(ROOT, "build"))
     p.add_argument("--out", required=True)
     a = p.parse_args()
@@ -91,21 +97,29 @@ def main():
              "--callsign", "BRAVO", "--bind", "127.0.0.1", "--port", str(port),
              "--log-level", "debug", "--log-category", "all",
              "--log-file", os.path.join(a.out, "bravo.log"),
-             "--receive-dir", os.path.join(a.out, "bravo_received")],
+             "--receive-dir", os.path.join(a.out, "bravo_received")]
+            + (["--console"] if a.console else []),
+            stdin=subprocess.PIPE if a.console else subprocess.DEVNULL,
             stdout=open(bravo_out, "w"), stderr=subprocess.STDOUT, env=env))
         deadline = time.monotonic() + 20
+        ready = "ultra_tnc console" if a.console else "ultra_tnc listening"
         while True:
             text = open(bravo_out).read()
-            if "ultra_tnc listening" in text and "[otasim] Connected" in text:
+            if ready in text and "[otasim] Connected" in text:
                 break
             if procs[-1].poll() is not None or time.monotonic() > deadline:
                 raise tnc.Fail("BRAVO TNC did not come up")
             time.sleep(0.2)
-        host = tnc.Host("BRAVO", port, log, t0)
-        for cmd in ("MYCALL BRAVO", "LISTEN ON"):
-            _, r = host.command(cmd)
-            if r != "OK":
-                raise tnc.Fail(f"BRAVO: {cmd} -> {r}")
+        if a.console:
+            host = None
+            operator = tnc.ConsoleStation("BRAVO", procs[-1], bravo_out, log, t0)
+        else:
+            operator = None
+            host = tnc.Host("BRAVO", port, log, t0)
+            for cmd in ("MYCALL BRAVO", "LISTEN ON"):
+                _, r = host.command(cmd)
+                if r != "OK":
+                    raise tnc.Fail(f"BRAVO: {cmd} -> {r}")
 
         # ALPHA: the GUI, calling BRAVO and sending the messages.
         alpha_log = os.path.join(a.out, "alpha.log")
@@ -126,6 +140,28 @@ def main():
         start = 0
         got = []
         end = time.monotonic() + a.timeout
+        if operator:
+            # The console operator: each message printed once, exactly; the reply typed.
+            for k in range(1, a.messages + 1):
+                want = f"<ALPHA> {a.text} #{k}"
+                t, line = operator.wait_line(lambda l: l.startswith("<"), max(1.0, end - time.monotonic()),
+                                             what=f"message {k}")
+                got.append((t, line))
+                if line != want:
+                    raise tnc.Fail(f"message {k} printed as {line!r}, want {want!r}")
+            operator.type(a.reply)
+            operator.wait_line(lambda l: "[delivered]" in l, max(1.0, end - time.monotonic()),
+                               what="[delivered] for the reply")
+            deadline = min(end, time.monotonic() + 120)
+            while time.monotonic() < deadline:
+                if os.path.exists(alpha_log) and f"[RX BRAVO] {a.reply}" in open(alpha_log, errors="replace").read():
+                    break
+                time.sleep(1.0)
+            else:
+                raise tnc.Fail("the GUI never showed the console's reply")
+            if any(l.startswith(("OK", "IAMALIVE", "BUFFER", "PTT")) for l in operator.lines()):
+                raise tnc.Fail("protocol chatter printed on the console")
+            raise _Pass()
         for k in range(1, a.messages + 1):
             want = f"MSG RECEIVED ALPHA {a.text} #{k}"
             t, line = host.wait_line(lambda l: l.startswith("MSG RECEIVED"), max(1.0, end - time.monotonic()),
@@ -148,6 +184,8 @@ def main():
             time.sleep(1.0)
         else:
             raise tnc.Fail("the GUI never showed the TNC's reply")
+        raise _Pass()
+    except _Pass:
         result = "PASS"
         reason = "; ".join(f"msg{k} at {t:.0f} s" for k, (t, _) in enumerate(got, 1))
     except tnc.Fail as e:
