@@ -10,6 +10,47 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-01 — Receive impulse blanker (INV-RX-BLANKER-001); gate on recorded noise (`--noise-bed-wav`); no dial readout
+
+**What broke.** Real HF noise is impulsive: 20m from a Caribbean station (FT-891, AGC off, 5 min) has
+kurtosis 3.24 and 4000x the Gaussian rate of samples beyond 6 sigma. Every LLR in the modem assumes
+Gaussian noise, so a crash makes confident wrong bits, and the simulator's noise was Gaussian only
+(BUG-SIM-NO-IMPULSIVE-NOISE).
+
+**What changed.**
+- `tools/gui_qso_scenario.sh --noise-bed-wav FILE` (with `--channel real_hf_loop`): OTASim adds a
+  recorded noise bed at the run's SNR (48 kHz 16-bit mono loop; beds from web SDRs: an 80m
+  atmospheric QRN night, a 40m power-line buzz, a quiet 20m day).
+- `dsp/impulse_blanker.hpp`, run by `ModemEngine::feedAudio` before both decoders and carrier sense:
+  a sample over Z x a slow |x| envelope (tau 85 ms) is zeroed with an 8-sample guard (0.4/B for a
+  2.4 kHz IF filter). Z = 7.30 solves erfc(Z/sqrt(pi)) = one false blank per hour on Gaussian audio;
+  the envelope clips each block's magnitudes at 3x itself so a burst does not raise it; a block
+  whose median is over 2x the envelope - or the rest of a block after a hit - is a station keying
+  up and re-seeds the envelope. Nothing absolute (INV-RX-LEVEL-001). `ULTRA_RX_BLANKER=0` = off.
+- The GUI's SNR meter shows the receiver's in-band SNR only: the "dial" readout
+  (`evidenceBoundedDialEquivalentSnrDb`) is gone. It converted a fading reading to a dial value
+  through the connect pick's basis, which no operator can check against anything.
+
+**Verification.** CTest `ImpulseBlanker` (new): Gaussian 120 s never blanked; 2 ms bursts blanked
+with no collateral beyond the guard; a +40 dB keying station and a +9 dB mid-block onset never
+blanked (the onset test fails without the look-ahead: 156 samples); tone and clipped OFDM never
+blanked. GUI gate, 1-6 KB, `--cfo-hz 7.3`, blanker off -> on (same build):
+
+| Noise | SNR | off | on |
+|---|---|---|---|
+| 80m QRN | 20 dB | 2660 bps | 2880 bps (2.5/B guard) |
+| 80m QRN | 8 dB | 1030 bps | 1080 bps |
+| 80m QRN | 0 dB | 269 s | 168 s |
+| 40m power line | 8 dB | 1200 bps | 1170 bps |
+| 40m power line | 0 dB | 140 s | 139 s |
+| 20m quiet | 0 dB | 153 s | 153 s |
+| AWGN | 20 / 8 / 0 dB | 2900 / 1160 / 152 s | 2890 / 1240 / 152 s |
+| ITU Good | 15 / 5 dB | 1200 / 134 s | 1200 / 132 s |
+| ITU Moderate | 20 dB | 1270 bps | 1270 bps |
+
+The first guard (2.5/B, 50 samples) blanked 15 % of the power-line bed and doubled its 0 dB time
+(140 -> 288 s); 1/B (20) still cost 14 % at 8 dB; 0.4/B is neutral there and best on QRN.
+
 ## 2026-12-01 — CFO: follow a link whose frequency moved (INV-CFO-007); OTASim `--cfo-step`; ptx/prx MC-DPSK session rungs
 
 **What broke (found on air).** 40m and 20m tests from a Caribbean station (FT-891, 80 W) recorded

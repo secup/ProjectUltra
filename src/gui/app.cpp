@@ -2622,28 +2622,9 @@ void App::render() {
         selectOperatorSNRDisplay(mstats, status_connected), status_connected);
     char status_snr_text[80];
     if (status_snr.valid) {
-        // The measured value is EFFECTIVE (fade-state) SNR — physically honest but
-        // it under-reads the operator's AWGN-equivalent dial on a fading channel
-        // (Watterson Good at dial 20 reads ~11-15 effective; the calibrated
-        // selection basis maps between the two). Show the dial-equivalent
-        // alongside so the meter matches the knob the operator actually set.
-        const float fading_now = modem_.getFadingIndex();
-        if (fading_now >= protocol::kFadingAwgnMax) {
-            // dialEquivalentSnrDb = the SAME helper the entry selection uses (the
-            // calibrated affine map) — one source of truth for reading->dial.
-            float phys_mean_db = 0.0f, phys_spread_db = 0.0f;
-            const size_t phys_n = modem_.physicalSnrStats(phys_mean_db, phys_spread_db);
-            snprintf(status_snr_text, sizeof(status_snr_text),
-                     "%.1f dB eff (~%.0f dial, %s)", status_snr.snr_db,
-                     protocol::connection_policy::evidenceBoundedDialEquivalentSnrDb(
-                         status_snr.snr_db, fading_now,
-                         /*affine_enabled=*/true,
-                         phys_mean_db, static_cast<uint32_t>(phys_n)),
-                     snrSourceToString(status_snr.source));
-        } else {
-            snprintf(status_snr_text, sizeof(status_snr_text), "%.1f dB (%s)",
-                     status_snr.snr_db, snrSourceToString(status_snr.source));
-        }
+        // The measured SNR and its estimator (no simulator-dial equivalent: see the sidebar meter).
+        snprintf(status_snr_text, sizeof(status_snr_text), "%.1f dB (%s)",
+                 status_snr.snr_db, snrSourceToString(status_snr.source));
     } else if (connected_peer_snr_valid_) {
         snprintf(status_snr_text, sizeof(status_snr_text), "%.1f dB (wire_peer)",
                  connected_peer_snr_db_);
@@ -4524,26 +4505,9 @@ void App::renderCompactChannelStatus(const LoopbackStats& stats, Modulation data
         ImGui::PushStyleColor(ImGuiCol_PlotHistogram, snr_color);
         char snr_text[40];
         if (connected_snr_valid) {
-            // Same dial-equivalent presentation as the bottom status bar: the
-            // measured value is EFFECTIVE (fade-state) SNR, which under-reads the
-            // operator's AWGN-equivalent dial on a fading channel — show the
-            // calibrated dial-equivalent alongside (the same +basis the rate
-            // selection applies) so the meter matches the knob the operator set.
-            const float sidebar_fading = modem_.getFadingIndex();
-            if (sidebar_fading >= protocol::kFadingAwgnMax) {
-                // Same one-source-of-truth helper as the bottom status bar and the
-                // entry selection (the calibrated affine map).
-                float phys_mean_db = 0.0f, phys_spread_db = 0.0f;
-                const size_t phys_n = modem_.physicalSnrStats(phys_mean_db, phys_spread_db);
-                snprintf(snr_text, sizeof(snr_text), "%.1f eff (~%.0f dial)",
-                         connected_snr_db,
-                         protocol::connection_policy::evidenceBoundedDialEquivalentSnrDb(
-                             connected_snr_db, sidebar_fading,
-                             /*affine_enabled=*/true,
-                             phys_mean_db, static_cast<uint32_t>(phys_n)));
-            } else {
-                snprintf(snr_text, sizeof(snr_text), "%.1f dB", connected_snr_db);
-            }
+            // The measured SNR, nothing else: the "~X dial" companion mapped it to the simulator's
+            // dial (the gate's --snr-db), a calibration convention with no meaning on a radio.
+            snprintf(snr_text, sizeof(snr_text), "%.1f dB", connected_snr_db);
         } else {
             snprintf(snr_text, sizeof(snr_text), "-- dB");
         }

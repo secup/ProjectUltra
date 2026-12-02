@@ -191,7 +191,7 @@ void StreamingDecoder::continueMCDPSKBurst() {
             const double noise_power =
                 static_cast<double>(sync_noise_ref_rms_) * static_cast<double>(sync_noise_ref_rms_);
             if (frame_policy::inBandPowerReadsAsNoise(window_power, measured, noise_power,
-                                                      sync_noise_ref_samples_, 2900.0,
+                                                      sync_noise_ref_samples_, inBandNoiseBandwidthHz(),
                                                       static_cast<double>(kSampleRateHz))) {
                 LOG_MODEM(INFO, "[%s] MC-DPSK continuous burst tail: in-band RMS=%.4g vs gap "
                           "noise %.4g, frames=%d",
@@ -421,7 +421,7 @@ void StreamingDecoder::retryMcDpskFirstFrameConstellation(const std::vector<floa
             static_cast<double>(sync_noise_ref_rms_) * static_cast<double>(sync_noise_ref_rms_);
         if (mcDpskBurstProvenByChirp() ||
             !frame_policy::inBandPowerReadsAsNoise(window_power, measured, noise_power,
-                                                   sync_noise_ref_samples_, 2900.0, 48000.0)) {
+                                                   sync_noise_ref_samples_, inBandNoiseBandwidthHz(), 48000.0)) {
             noteMcDpskFrameLost(-1);
         }
     }
@@ -500,7 +500,7 @@ bool StreamingDecoder::mcDpskMfskLookaheadWanted(const std::vector<float>& frame
     const double noise_power =
         static_cast<double>(sync_noise_ref_rms_) * static_cast<double>(sync_noise_ref_rms_);
     return !frame_policy::inBandPowerReadsAsNoise(window_power, measured, noise_power,
-                                                  sync_noise_ref_samples_, 2900.0, 48000.0);
+                                                  sync_noise_ref_samples_, inBandNoiseBandwidthHz(), 48000.0);
 }
 
 std::vector<size_t> StreamingDecoder::mcDpskFirstFrameStages(size_t longest) const {
@@ -687,14 +687,17 @@ bool StreamingDecoder::mcDpskUpperRungMarginTest(const std::vector<float>& frame
     if (!mc || sync_noise_ref_rms_ <= 0.0f || frame_buffer.empty()) {
         return false;
     }
-    // In-band noise power P over 2900 Hz is a one-sided PSD of P/2900; white noise of variance v
-    // at 48 kHz has PSD v/24000. Adding 3x the PSD: v = 3 P 24000/2900.
+    // In-band noise power P (through the reference FIR, noise bandwidth B = inBandNoiseBandwidthHz)
+    // is a one-sided PSD of P/B; white noise of variance v at 48 kHz has PSD v/24000. Adding (f-1)x
+    // the PSD: v = (f-1) P 24000/B. (Until 2026-12-01 B was a nominal 2900 Hz: the test added 0.46 dB
+    // less noise than its margin.)
     const double inband_power =
         static_cast<double>(sync_noise_ref_rms_) * static_cast<double>(sync_noise_ref_rms_);
     const double margin_db = static_cast<double>(
         protocol::connection_policy::mcDpskUpMarginDbFor(mc->getModulation()));
     const double total_factor = std::pow(10.0, margin_db / 10.0);  // noise power, all of it
-    const double sigma = std::sqrt((total_factor - 1.0) * inband_power * 24000.0 / 2900.0);
+    const double sigma =
+        std::sqrt((total_factor - 1.0) * inband_power * 24000.0 / inBandNoiseBandwidthHz());
     std::vector<float> noisy(frame_buffer);
     for (size_t i = 0; i + 1 < noisy.size(); i += 2) {
         // Box-Muller from SplitMix64 (deterministic, platform-independent).
@@ -881,7 +884,7 @@ void StreamingDecoder::continueMCDPSKCompactBurst() {
         const double noise_power =
             static_cast<double>(sync_noise_ref_rms_) * static_cast<double>(sync_noise_ref_rms_);
         if (frame_policy::inBandPowerReadsAsNoise(sum_sq / static_cast<double>(measured), measured,
-                                                  noise_power, sync_noise_ref_samples_, 2900.0,
+                                                  noise_power, sync_noise_ref_samples_, inBandNoiseBandwidthHz(),
                                                   static_cast<double>(kSampleRateHz))) {
             LOG_MODEM(INFO, "[%s] MC-DPSK compact burst tail after %d frame(s)",
                       log_prefix_.c_str(), mc_burst_frames_decoded_);

@@ -23,6 +23,16 @@ add_executable(test_channel_core_rng test_channel_core_rng.cpp)
 target_link_libraries(test_channel_core_rng PRIVATE ota_channel_core)
 add_test(NAME ChannelCoreRNG COMMAND test_channel_core_rng)
 
+add_executable(test_impulse_blanker test_impulse_blanker.cpp)
+target_include_directories(test_impulse_blanker PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME ImpulseBlanker COMMAND test_impulse_blanker)
+
+# INV-MCDPSK-NOISE-BINS-001: per-symbol noise between the MC-DPSK carriers (SNR, fading, LLR weights).
+add_executable(test_mcdpsk_noise_bins test_mcdpsk_noise_bins.cpp)
+target_include_directories(test_mcdpsk_noise_bins PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_mcdpsk_noise_bins PRIVATE ultra_core ota_channel_core)
+add_test(NAME McDpskNoiseBins COMMAND test_mcdpsk_noise_bins)
+
 add_executable(test_channel_core_models test_channel_core_models.cpp)
 target_link_libraries(test_channel_core_models PRIVATE ota_channel_core)
 add_test(NAME ChannelCoreModels COMMAND test_channel_core_models)

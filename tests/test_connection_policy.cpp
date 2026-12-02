@@ -1286,9 +1286,6 @@ void test_connect_selection_needs_physical_evidence() {
     CHECK(std::fabs(connectSelectionSnrDb(-3.9f, 0.53f, true, /*affine=*/false, 0.0f, 0) -
                     (-3.9f)) < 1e-4f,
           "no physical measurement: the reading is the selection (flat basis)");
-    CHECK(std::fabs(evidenceBoundedDialEquivalentSnrDb(-3.9f, 0.53f, true, 0.0f, 0) - (-3.9f)) <
-              1e-4f,
-          "the operator's dial readout follows the same rule");
 
     // With a physical measurement the boost stands, capped at physical + margin (unchanged path).
     CHECK(std::fabs(connectSelectionSnrDb(12.4f, 0.50f, true, true, 15.3f, 3) -
@@ -1297,9 +1294,6 @@ void test_connect_selection_needs_physical_evidence() {
     CHECK(std::fabs(connectSelectionSnrDb(12.4f, 0.50f, true, true, 25.0f, 3) -
                     kConnectAffineDialEquivDb) < 1e-4f,
           "a non-binding physical cap keeps the calibrated boost");
-    CHECK(std::fabs(evidenceBoundedDialEquivalentSnrDb(12.4f, 0.50f, true, 15.3f, 3) -
-                    (15.3f + kPhysicalEntryCapMarginDb)) < 1e-4f,
-          "the dial readout shows the capped value the selection uses");
 
     // A bound derived from the reading itself needs no physical measurement.
     CHECK(std::fabs(connectSelectionSnrDb(7.7f, 0.85f, true, true, 0.0f, 0) -

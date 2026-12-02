@@ -1336,18 +1336,6 @@ inline float connectSelectionSnrDb(float measured_snr_db, float fading_index,
                                  /*affine_basis_enabled=*/true);
 }
 
-// Operator readout ("~X dial") under the same evidence rule as the selection, so the meter never
-// shows a boost the entry pick would not use.
-inline float evidenceBoundedDialEquivalentSnrDb(float reading_db, float fading_index,
-                                                bool affine_enabled, float physical_mean_db,
-                                                uint32_t physical_n) {
-    if (fading_index < kFadingAwgnMax) {
-        return reading_db;
-    }
-    return boundByPhysicalEvidenceDb(dialEquivalentSnrDb(reading_db, fading_index, affine_enabled),
-                                     reading_db, physical_mean_db, physical_n);
-}
-
 // The wideband OFDM entry floor per channel class (dB, in-band SNR of the OFDM data itself).
 inline float ofdmEntryFloorFor(ChannelClassification channel) {
     switch (channel) {

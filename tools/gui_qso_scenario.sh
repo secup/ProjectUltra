@@ -38,6 +38,7 @@ SNR_DB="20"
 CFO_HZ="0"
 CFO_STEP=""
 CFO_PROFILE=""
+NOISE_BED_WAV=""
 CLOCK_PPM="0"
 TX_PA=""
 RX_FILTER=""
@@ -80,6 +81,8 @@ usage() {
   printf '  --snr-db DB                    OTASim SNR (default: 20)\n'
   printf '  --cfo-hz HZ                    Dial offset between the two radios: ALPHA hears BRAVO\n'
   printf '                                 at -HZ, BRAVO hears ALPHA at +HZ (default: 0)\n'
+  printf '  --noise-bed-wav FILE.wav       Recorded band noise (16-bit mono 48 kHz) for --channel\n'
+  printf '                                 real_hf_loop: replaces the Gaussian noise, scaled to --snr-db\n'
   printf '  --cfo-profile T:HZ,...         The dial offset over time (channel time, piecewise linear,\n'
   printf '                                 phase-continuous; replaces --cfo-hz): a rig warming up\n'
   printf '  --cfo-step T:HZ                Shortcut: --cfo-hz until T s, then HZ (a retune, a clarifier,\n'
@@ -231,6 +234,7 @@ while [[ $# -gt 0 ]]; do
     --cfo-hz) CFO_HZ="${2:?}"; shift 2 ;;
     --cfo-step) CFO_STEP="${2:?}"; shift 2 ;;
     --cfo-profile) CFO_PROFILE="${2:?}"; shift 2 ;;
+    --noise-bed-wav) NOISE_BED_WAV="${2:?}"; shift 2 ;;
     --clock-ppm) CLOCK_PPM="${2:?}"; shift 2 ;;
     --tx-model) TX_MODEL="${2:?}"; shift 2 ;;
     --tx-pa) TX_PA="${2:?}"; shift 2 ;;
@@ -764,6 +768,7 @@ write_summary() {
     echo "CFO_HZ=$CFO_HZ"
     echo "CFO_STEP=$CFO_STEP"
     echo "CFO_PROFILE=$CFO_PROFILE"
+    echo "NOISE_BED_WAV=$NOISE_BED_WAV"
     echo "CLOCK_PPM=$CLOCK_PPM"
     echo "TX_MODEL=$TX_MODEL"
     echo "TX_PA=$TX_PA"
@@ -923,6 +928,7 @@ ULTRA_E2E_DEBUG_LOG="$E2E_SERVER_LOG" "$ROOT/build/ota_simulator" serve \
   --lobby-seed "$SEED" \
   --lobby-rx-cfo-hz "BRAVO:${CFO_HZ},ALPHA:$(awk -v c="$CFO_HZ" 'BEGIN{printf "%g", -c}')" \
   $([[ -n "$CFO_PROFILE" ]] && echo --lobby-cfo-profile "$CFO_PROFILE" --lobby-rx-cfo-profile-scale "BRAVO:1,ALPHA:-1") \
+  ${NOISE_BED_WAV:+--noise-bed-wav "$NOISE_BED_WAV"} \
   --lobby-rx-clock-ppm "ALPHA:${CLOCK_PPM},BRAVO:$(awk -v c="$CLOCK_PPM" 'BEGIN{printf "%g", -c}')" \
   ${TX_PA:+--lobby-tx-pa "$TX_PA"} \
   ${RX_FILTER:+--lobby-rx-filter "$RX_FILTER"} \

@@ -55,6 +55,23 @@ FIRFilter FIRFilter::highpass(size_t taps, float cutoff, float sample_rate) {
     return FIRFilter(std::move(coeffs));
 }
 
+double inBandNoiseBandwidthHz(double sample_rate) {
+    // The reference FIR's sum h^2 (its response to a unit impulse), cached per rate.
+    static thread_local double cached_rate = 0.0;
+    static thread_local double cached_bw = 0.0;
+    if (sample_rate == cached_rate && cached_bw > 0.0) return cached_bw;
+    FIRFilter f = FIRFilter::bandpass(kInBandFirTaps, kInBandLowHz, kInBandHighHz,
+                                      static_cast<float>(sample_rate));
+    double s2 = 0.0;
+    for (size_t i = 0; i < kInBandFirTaps; ++i) {
+        const double h = f.process(i == 0 ? 1.0f : 0.0f);
+        s2 += h * h;
+    }
+    cached_rate = sample_rate;
+    cached_bw = s2 * sample_rate / 2.0;
+    return cached_bw;
+}
+
 FIRFilter FIRFilter::bandpass(size_t taps, float low, float high, float sample_rate) {
     std::vector<Sample> coeffs(taps);
     float fc_low = low / sample_rate;

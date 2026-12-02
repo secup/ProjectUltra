@@ -7,6 +7,7 @@
 #include "ultra/types.hpp"
 #include "ultra/ofdm.hpp"
 #include "ultra/fec.hpp"  // Interleaver, ChannelInterleaver
+#include "dsp/impulse_blanker.hpp"
 #include <algorithm>
 #include "fec/codec_factory.hpp"  // ICodec, CodecFactory
 #include "ultra/dsp.hpp"  // FIRFilter
@@ -779,6 +780,13 @@ private:
     ultra::audio::ChannelBusyDetector channel_busy_detector_{
         ultra::audio::ratiometricHfCarrierSenseConfig()};
     uint64_t cca_samples_since_log_ = 0;
+    // Impulse blanker on everything received (INV-RX-BLANKER-001); ULTRA_RX_BLANKER=0 turns it
+    // off (A/B). Audio thread only.
+    dsp::ImpulseBlanker rx_blanker_;
+    bool rx_blanker_enabled_ = true;
+    std::vector<float> rx_blank_buf_;
+    uint64_t rx_blank_samples_since_log_ = 0;
+    uint64_t rx_blanked_at_last_log_ = 0;
 
     // Estimated CFO from peer (detected during connection, persists for connected mode)
     float peer_cfo_hz_ = 0.0f;

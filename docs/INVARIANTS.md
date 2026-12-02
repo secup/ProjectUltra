@@ -1067,6 +1067,71 @@ connected and moved no data, at -40 dB it never connected (BUG-RX-ABSOLUTE-LEVEL
 `ToneBurstAckRoundTrip` (`test_detection_is_level_invariant`, `test_noise_only_never_reaches_the_floor`),
 `ChannelIdleNoiseSNRCalibration` (`checkLevelInvariance`), `ChannelBusyDetector` (-70 .. -10 dBFS).
 
+### INV-RX-BLANKER-001: the receive impulse blanker cuts bursts and nothing the modem sends (2026-12-01)
+**Rule:** `ModemEngine::feedAudio` passes the audio through `dsp::ImpulseBlanker` before both decoders
+and carrier sense. It zeroes a sample whose magnitude exceeds Z x a slow |x| envelope (tau 85 ms),
+plus a guard of 0.4/B either side (B = 2.4 kHz, the narrowest common IF filter: 8 samples at 48 kHz).
+Every parameter is derived: Z = 7.30 solves erfc(Z/sqrt(pi)) = one false blank per hour on Gaussian
+audio (|x| of Gaussian noise has mean sigma sqrt(2/pi)); the envelope ignores a burst (each block's
+magnitudes clipped at 3x the envelope); a block whose median is more than 2x the envelope - or the
+rest of a block after a hit, when its median is - is a station keying up and re-seeds the envelope
+instead of being blanked. No absolute level anywhere (INV-RX-LEVEL-001). `ULTRA_RX_BLANKER=0` turns
+it off (A/B only).
+**Why:** real HF noise is impulsive (20m, a Caribbean station: kurtosis 3.24, samples beyond 6 sigma
+4000x the Gaussian rate) and every LLR assumes Gaussian noise, so a crash makes confident wrong bits.
+GUI gate on recorded noise beds (`--channel real_hf_loop --noise-bed-wav`, 1 KB-6 KB, 2026-12-01):
+80m atmospheric QRN 8 dB 1030 -> 1080 bps, 0 dB 269 -> 168 s; 20 dB 2660 -> 2880 bps; power-line
+noise and Gaussian noise neutral. A 2.5/B guard blanked 15 % of a power-line bed and halved its
+throughput at 0 dB (140 -> 288 s); 1/B still cost 14 % at 8 dB.
+**Test:** `ImpulseBlanker` (Gaussian never blanked, bursts blanked with no collateral beyond the
+guard, a +40 dB keying station and a mid-block +9 dB onset never blanked, tone and clipped OFDM
+never blanked, digital silence untouched).
+
+### INV-INBAND-001: one in-band convention (2026-12-01)
+**Rule:** an in-band power is power through the reference 101-tap 50-2950 Hz FIR
+(`FIRFilter::bandpass`, the simulator's dial filter), and any estimator converting a per-symbol or
+per-carrier Es/N0 to in-band SNR divides by that filter's noise bandwidth `inBandNoiseBandwidthHz()`
+(sum h^2 x fs/2 = 2606.1 Hz at 48 kHz). No literal bandwidth anywhere.
+**Why:** three conventions coexisted (FIR powers, a nominal "2900 Hz", OFDM per-carrier); the 2900
+estimators read 0.46 dB low against every FIR-measured power, and the MC-DPSK data-aided SNR carried a
+flat "+0.5 dB residual calibration" that was that gap, while 16-FSK did not (so the measured
+16-FSK/DBPSK offset absorbed it).
+**Test:** `McDpskNoiseBins` (modem bandwidth = simulator's `kModemInBandNoisePowerFraction` x fs/2; the
+noise-bin SNR reads the FIR-referenced truth to 0.1 dB), `MCDPSKSnrCalibration`.
+
+### INV-MCDPSK-NOISE-BINS-001: MC-DPSK measures each symbol's noise between its carriers (2026-12-01)
+**Rule:** the DPSK demodulator (`MultiCarrierDPSKDemodulator::demodulateSoft`) correlates every symbol
+at nc + 1 noise frequencies - m symbol-rate bins above each carrier and below the lowest, m =
+floor(spacing / 2 bins), Hann-windowed (`noiseBinPlan`, `noiseBinPowers`): an integer number of bins
+from the nearer carrier, where the window's spectrum is zero, and >= 2 bins from the other (-49 dB at
+3.1). Their power on the carrier correlator's noise scale (exact window factor (sum w)^2 / (n sum w^2),
+no calibration constant) is the noise every cell of that symbol carries. From it:
+(a) the temporal fading index subtracts the noise's mean AND its own swing:
+Var(a^2) = Var(P) - Var(s^) - 2 a^2 s_mean - mean(s^^2) (J-1)/(J+1) (`noiseBinFadingAndSnr`);
+(b) each symbol's LLRs are scaled by its noise, w_k = 2 / (L^_k + L^_{k-1}), L^ shrunk toward the
+frame mean by the share of its spread that is real (`noiseLevelWeights`, empirical Bayes: steady noise
+keeps the former LLRs); the frame scale is measured per unit noise level;
+(c) the frame's noise-referenced in-band SNR (ratio of the means) is published
+(`getNoiseBinSNRdB`, diagnostic: the physical reading still uses the inter-chirp gap,
+BUG-SNR-BLIND-TO-CRASHES (3)). A geometry with no room between its carriers (512 samples per symbol)
+has no bins and keeps the median-residual estimators.
+**Why:** atmospheric noise is crashes over a quieter floor. The former noise (median decided-step
+residual) was the floor between crashes, so the crashes' power swings read as fading: 0.26-0.44 on an
+80m QRN bed at 0 / -4 dB, a Good class, and the connect pick added the fading basis and entered OFDM at
+a true 0 dB (GUI: sel -3.0 -> 8.0). And one LLR scale per frame gave a crash's symbols full confidence.
+16-FSK measures it in the tones: the median of the M-1 non-maximal tones of each symbol over its exact
+order-statistic mean (`mfskNoiseProfile`), feeding the same profile: its log-I0 metrics and EM run at
+each symbol's noise, its data-aided SNR on the frame's MEAN noise, its fading index subtracts the
+noise's swing, and the joint handshake combiner carries the per-symbol noise
+(`MfskObservation::s2_sym`, so one copy still gives the single-frame bits exactly).
+**Measured** (`tools/lowsnr_floor`, 80m QRN bed): DBPSK CONNECT -10 dB 4/48 -> 18-20/48, power line
+-9 dB 30 -> 39/48; 16-FSK handshake frame -14 dB 3 -> 13/40, 16-FSK R1/4 session frame -14 dB
+3 -> 30/30; AWGN, ITU Good, Moderate and a quiet 20m bed unchanged within +-2/48.
+**Test:** `McDpskNoiseBins` (noise-bin SNR = true in-band SNR to 0.1 dB at 0-20 dB, three geometries;
+steady channel under crashes reads no fading; a real 0.3 Hz fade reads its depth; a crash's LLRs <=
+0.5x the clean ones; no bins at 512 samples per symbol), `MfskJointCombining` (one copy = single-frame
+bits; combining floors unchanged on Gaussian noise).
+
 ### INV-TX-LEVEL-001: every OFDM geometry leaves the modulator at the same per-symbol power
 **Rule:** the modulator scales by `output_scale` x N/1024 x sqrt(59/Ncar) (Parseval with the 1/N
 inverse FFT), so a symbol's average power does not depend on FFT size or carrier count; the wideband

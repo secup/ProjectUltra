@@ -346,12 +346,51 @@ arrive 5-15 dB down, and a radio's TX filter likely cuts them too: power spent w
 and carriers the code must correct. The default gate has no radio filter (`--rx-filter` exists, off).
 Next: measure a radio's TX passband at a usable SNR, then move or trim the band; give the gate a
 realistic default filter.
+Measured cost (GUI gate 2026-12-01, `--rx-filter`, 10 KB, CFO 7.3 Hz, seed 31, single runs; 59
+carriers = production, 51 carriers = a 328-2719 Hz prototype on the same grid):
 
-### BUG-SIM-NO-IMPULSIVE-NOISE (open, 2026-12-01) — P3: real band noise is impulsive, the simulator's is Gaussian
+| filter | AWGN 20 dB (59 / 51) | AWGN 10 dB (59 / 51) | ITU Good 15 dB (59 / 51) |
+|---|---|---|---|
+| none | 2900 / 2750 | 1770 / 1550 | 1150 / 1070 |
+| 300-2700 (2.4 kHz) | 2360 / 2700 | 1350 / 1500 | 1190 / 1040 |
+| 350-2950 (FT-891 3 kHz) | 2360 / 2700 | 1360 / 1600 | 1000 / 1150 |
+| 400-2600 (2.2 kHz) | 1420 / 2110 | 1300 / 1230 | 930 / 1000 |
+
+Behind a 2.4-3 kHz filter the 59-carrier band loses 19-24 % on a clean channel and the narrower band
+gets 11-18 % of it back; with no filter the narrower band costs 5-12 %; fading (single runs, +-15 %)
+does not resolve either way. Decision 2026-12-01 (operator): keep 59 carriers for now. Design for
+later: two geometries, a 2.3 kHz one (~49 carriers, ~375-2672 Hz, inside a 2.4 kHz filter with
+margin) as the default or picked by measuring the link's passband, and the current 2.75 kHz one when
+both radios pass it; the TNC already receives the host's BW2300 / BW2750 commands.
+
+### BUG-SIM-NO-IMPULSIVE-NOISE (FIXED 2026-12-01) — was P3: real band noise is impulsive, the simulator's was Gaussian only
 20m in the Caribbean (FT-891, AGC off, 5 min): kurtosis 3.24, samples beyond 6 sigma 4000x the Gaussian
 rate, ~10 beyond 10 sigma in 5 min. Every LLR assumes Gaussian noise, so an impulse makes confident
-wrong bits. Next: a gate on the recorded noise (`ota_simulator serve --noise-bed-wav`, channel
-`real_hf_loop`, needs 48 kHz 16-bit mono) and an impulse blanker A/B. Recordings: ~/ultra_onair/.
+wrong bits. Fixed: the gate runs on recorded noise (`gui_qso_scenario.sh --channel real_hf_loop
+--noise-bed-wav FILE`) and the receiver blanks impulses (INV-RX-BLANKER-001): 80m QRN 0 dB 269 -> 168 s,
+8 dB +5 %, power line and Gaussian neutral. The medium crashes under the blanker's threshold remain;
+see BUG-SNR-BLIND-TO-CRASHES.
+
+### BUG-SNR-BLIND-TO-CRASHES (partly fixed 2026-12-01) — P2: the receiver's noise estimates miss atmospheric crashes
+Atmospheric noise (QRN) is crashes of tens of ms over a quieter floor; the blanker (INV-RX-BLANKER-001)
+removes only the impulses over 7.3x the envelope. Every noise estimate the connect pick used saw the
+floor BETWEEN crashes: (1) the MC-DPSK fading index subtracted the median decided-step residual, so the
+crashes' power swings read as fading (0.26-0.44 at 0 / -4 dB on an 80m QRN bed, a Good class), and the
+pick added the fading basis (+6.6 dB) and entered OFDM at a true 0 dB (GUI: one frame resent 8+
+times, 1 KB in 168-269 s); (2) the data-aided reading averages per-block SNRs over 0.2 s blocks (the
+mean of the ratios, ruled by the clean blocks) with a bounded phase error, ~2 dB high on QRN; (3) the
+physical reading's noise is the ~60 ms inter-chirp gap, one snapshot, 4-8 dB high at a true 0 dB;
+(4) the DPSK LLRs carried one scale per frame, full confidence inside a crash.
+FIXED (1), (4) and (5): the noise bins between the DPSK carriers and the non-maximal 16-FSK tones
+measure each symbol's noise (INV-MCDPSK-NOISE-BINS-001); the fading index subtracts the noise's own
+variance, each symbol's LLRs carry its own noise, and the 16-FSK reading uses the frame's mean noise. OPEN (2), (3): the noise-bin SNR (ratio of the means) reads AWGN
+within 0.5-1.9 dB of the calibrated reading where the gap-referenced physical reads 2-8 dB low
+(17.4 vs 25.4 at 25 dB), so it is the principled physical reference - but the entry cap, the fading
+basis and the codeword-count pick are tuned on the old offset (BUG-PHYSICAL-SNR-RING-MIXED-SCALES)
+and move together with it. On the GUI the CONNECT's noise-bin SNR read within ~1 dB of the truth on
+AWGN, Moderate, QRN and power-line noise where the data-aided reading read +2.4..+4 dB high on the
+three real-noise beds (QRN 8 dB: 6.5 vs 2.55) - it is the candidate MC-DPSK reading once the connect
+pick's fading basis (which exists to lift the fade-effective reading) goes with it.
 
 ### BUG-MFSK-HANDSHAKE-ATTEMPT-STALE-SPAN (FIXED 2026-12-01) — was P2: a responder already in a 16-FSK session could not re-read a CONNECT retry
 Two defects in the M-FSK handshake attempt (`MCDPSKWaveform::mfskSoftBitsOfLastFrame`, since the M-FSK

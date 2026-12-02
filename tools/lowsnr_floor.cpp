@@ -15,8 +15,12 @@
 #include "ultra/logging.hpp"
 #include "ultra/tx_burst_normalization.hpp"
 #include "ultra/peak_control.hpp"
+#include "dsp/impulse_blanker.hpp"
 
+#include <cmath>
 #include <cstdlib>
+#include <memory>
+#include <span>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -42,6 +46,11 @@ struct Case {
 // handshake-state (not connected) decoder.
 static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_type,
                       const std::vector<float>& snrs) {
+    std::shared_ptr<const std::vector<float>> noise_loop;
+    if (const char* w = std::getenv("LOW_NOISE_WAV")) {
+        noise_loop = std::make_shared<const std::vector<float>>(
+            ota_channel_core::loadRealHfLoopNoiseBedWav(w));
+    }
     const Bytes ser = v2::ConnectFrame::makeConnect("ALPHA", "BRAVO", 0x0F, 0xFF).serialize();
     std::printf("CONNECT decode rate (production encoder + control clip h=6, 0.5 peak), "
                 "CFO %.1f Hz, %d trials\n%-14s %6s |", cfo, trials, "frame", "air_s");
@@ -53,7 +62,8 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
         auto cfg = ultra::mc_dpsk_presets::level8();
         cfg.samples_per_symbol = 1024;
         std::vector<int> ok(snrs.size(), 0), via_mfsk(snrs.size(), 0), nfade(snrs.size(), 0);
-        std::vector<double> snr_sum(snrs.size(), 0.0), fade_sum(snrs.size(), 0.0);
+        std::vector<double> snr_sum(snrs.size(), 0.0), fade_sum(snrs.size(), 0.0), phys_sum(snrs.size(), 0.0);
+        std::vector<int> nphys(snrs.size(), 0);
         double air = 0;
         for (size_t si = 0; si < snrs.size(); ++si) {
             for (int t = 1; t <= trials; ++t) {
@@ -81,10 +91,19 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
                 audio.resize(audio.size() + 96000, 0.0f);
                 ota_channel_core::SimulatedChannel ch;
                 ch.setSeed(uint64_t(t) * 1000 + si);
-                ch.configure(snrs[si], ch_type);
+                ch.configure(noise_loop ? snrs[si] + 60.0f : snrs[si], ch_type);
                 ch.setTxCFO(cfo);
                 ch.transmitFromA(audio);
                 audio = ch.receiveForB(audio.size());
+                // LOW_NOISE_WAV: a recorded noise bed at the SNR (the channel's own noise 60 dB down),
+                // as OTASim's real_hf_loop; the receiver blanks as ModemEngine does unless LOW_BLANK=0.
+                if (noise_loop) {
+                    ota_channel_core::RealHfLoopChannelModel bed(snrs[si], noise_loop,
+                                                                 uint64_t(t) * 7919 + si + 1);
+                    std::vector<float> y;
+                    bed.process(std::span<const float>(audio), 0, y);
+                    audio.swap(y);
+                }
                 {
                     static const auto taps = ota_channel_core::modemBandpassFirCoefficients();
                     std::vector<float> y(audio.size(), 0.0f);
@@ -98,6 +117,10 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
                         y[n] = float(acc);
                     }
                     audio.swap(y);
+                }
+                if (!(std::getenv("LOW_BLANK") && std::getenv("LOW_BLANK")[0] == '0')) {
+                    ultra::dsp::ImpulseBlanker blk;
+                    blk.process(audio.data(), audio.data(), audio.size());
                 }
                 gui::StreamingDecoder dec;
                 dec.setLogPrefix("LOW");
@@ -115,6 +138,7 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
                         ++ok[si];
                         via_mfsk[si] += r.handshake_mfsk;
                         snr_sum[si] += r.has_mcdpsk_data_aided_snr_db ? r.mcdpsk_data_aided_snr_db : -99;
+                        if (r.has_physical_snr_db) { phys_sum[si] += std::pow(10.0, r.physical_snr_db / 10.0); ++nphys[si]; }
                         break;
                     }
                 }
@@ -128,6 +152,9 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
         for (size_t i = 0; i < snrs.size(); ++i) std::printf(" %.1f", ok[i] ? snr_sum[i] / ok[i] : -99.0);
         std::printf("  fading:");
         for (size_t i = 0; i < snrs.size(); ++i) std::printf(" %.2f", nfade[i] ? fade_sum[i] / nfade[i] : -1.0);
+        std::printf("  physical(lin mean, n):");
+        for (size_t i = 0; i < snrs.size(); ++i)
+            std::printf(" %.1f/%d", nphys[i] ? 10.0 * std::log10(phys_sum[i] / nphys[i]) : -99.0, nphys[i]);
         std::printf("\n");
         std::fflush(stdout);
     }
@@ -166,12 +193,25 @@ int main(int argc, char** argv) {
     const bool compact = std::getenv("LOW_COMPACT") != nullptr;
     std::vector<float> snrs = {-14, -12, -10, -8, -6, -4, -2, 0};
     if (const char* e = std::getenv("LOW_SNR")) snrs = {float(std::atof(e))};
+    if (const char* e = std::getenv("LOW_SNRS")) {  // comma list, e.g. LOW_SNRS=0,10,20
+        snrs.clear();
+        for (const char* q = e; *q;) {
+            snrs.push_back(float(std::atof(q)));
+            while (*q && *q != ',') ++q;
+            if (*q == ',') ++q;
+        }
+    }
     if (connect_mode) return runConnect(trials, cfo, ch_type, snrs);
     std::printf("Frame decode rate, production encoder/decoder, peak-limited TX (0.5 peak), "
                 "channel %s, CFO %.1f Hz, %d trials\n%-14s %6s |", ch_name.c_str(), cfo, trials,
                 "payload", "air_s");
     for (float s : snrs) std::printf(" %4.0f", s);
     std::printf("\n");
+    std::shared_ptr<const std::vector<float>> data_noise_loop;
+    if (const char* w = std::getenv("LOW_NOISE_WAV")) {
+        data_noise_loop = std::make_shared<const std::vector<float>>(
+            ota_channel_core::loadRealHfLoopNoiseBedWav(w));
+    }
     for (const auto& c : cases) {
         if (only && std::string(c.name).find(only) == std::string::npos) continue;
         auto cfg = ultra::mc_dpsk_presets::level8();
@@ -205,10 +245,17 @@ int main(int argc, char** argv) {
                 audio.resize(audio.size() + (compact ? 480000 : 96000), 0.0f);
                 ota_channel_core::SimulatedChannel ch;
                 ch.setSeed(uint64_t(t) * 1000 + si);
-                ch.configure(snrs[si], ch_type);
+                ch.configure(data_noise_loop ? snrs[si] + 60.0f : snrs[si], ch_type);
                 ch.setTxCFO(cfo);
                 ch.transmitFromA(audio);
                 audio = ch.receiveForB(audio.size());
+                if (data_noise_loop) {
+                    ota_channel_core::RealHfLoopChannelModel bed(snrs[si], data_noise_loop,
+                                                                 uint64_t(t) * 7919 + si + 1);
+                    std::vector<float> y;
+                    bed.process(std::span<const float>(audio), 0, y);
+                    audio.swap(y);
+                }
                 // SimulatedChannel's noise is white over the whole 24 kHz stream; a radio's IF
                 // filter (and OTASim's AWGN, which adds its noise band-limited) leaves only the
                 // ~3 kHz passband. The in-band SNR is the same either way, but the chirp detector's
@@ -227,6 +274,10 @@ int main(int argc, char** argv) {
                         y[n] = float(acc);
                     }
                     audio.swap(y);
+                }
+                if (!(std::getenv("LOW_BLANK") && std::getenv("LOW_BLANK")[0] == '0')) {
+                    ultra::dsp::ImpulseBlanker blk;
+                    blk.process(audio.data(), audio.data(), audio.size());
                 }
                 gui::StreamingDecoder dec;
                 dec.setLogPrefix("LOW");

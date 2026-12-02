@@ -38,6 +38,17 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+// THE in-band convention - one for every estimator, display and threshold in the modem and its
+// simulator: power through the reference 101-tap 50-2950 Hz FIR (FIRFilter::bandpass, Blackman).
+// White noise of one-sided density N0 (variance v per sample at fs) leaves v * sum h^2 = N0 * B in
+// band, B = sum h^2 * fs / 2 its noise bandwidth: 2606.1 Hz at 48 kHz (the filter's skirts), not the
+// nominal 2900. An estimator converting a per-symbol Es/N0 to in-band SNR divides by B; using 2900
+// read 0.46 dB low against every FIR-measured power (and the sim's dial).
+inline constexpr size_t kInBandFirTaps = 101;
+inline constexpr float kInBandLowHz = 50.0f;
+inline constexpr float kInBandHighHz = 2950.0f;
+double inBandNoiseBandwidthHz(double sample_rate = 48000.0);
+
 /**
  * FIR Filter
  */

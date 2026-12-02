@@ -4,6 +4,7 @@
 #include "modem_engine.hpp"
 #include "modem_rx_constants.hpp"
 #include "ultra/logging.hpp"
+#include <cstdlib>
 #include <fstream>
 
 namespace ultra {
@@ -156,6 +157,34 @@ void ModemEngine::stopRxListenerThread() {
 
 void ModemEngine::feedAudio(const float* samples, size_t count) {
     if (count == 0 || samples == nullptr) return;
+
+    // INV-RX-BLANKER-001: atmospheric / man-made bursts are cut before anything reads the audio
+    // (sync, noise and SNR estimates, fading index, demodulation, carrier sense).
+    static const bool blanker_env_on = [] {
+        const char* e = std::getenv("ULTRA_RX_BLANKER");
+        return !(e && e[0] == '0');
+    }();
+    if (blanker_env_on && rx_blanker_enabled_) {
+        rx_blank_buf_.resize(count);
+        rx_blanker_.process(samples, rx_blank_buf_.data(), count);
+        samples = rx_blank_buf_.data();
+        rx_blank_samples_since_log_ += count;
+        if (rx_blank_samples_since_log_ >= 10 * 48000) {
+            const uint64_t blanked = rx_blanker_.blankedSamples();
+            if (blanked != rx_blanked_at_last_log_) {
+                LOG_MODEM(INFO, "[%s] RX blanker: %llu samples blanked in the last %.0f s "
+                          "(%.2f %%; threshold %.1f x envelope)",
+                          log_prefix_.c_str(),
+                          static_cast<unsigned long long>(blanked - rx_blanked_at_last_log_),
+                          rx_blank_samples_since_log_ / 48000.0,
+                          100.0 * static_cast<double>(blanked - rx_blanked_at_last_log_) /
+                              static_cast<double>(rx_blank_samples_since_log_),
+                          rx_blanker_.threshold());
+            }
+            rx_blanked_at_last_log_ = blanked;
+            rx_blank_samples_since_log_ = 0;
+        }
+    }
 
     // Lazy-start async decode thread on first audio, instead of in constructor.
     if (!synchronous_mode_ && !rx_decode_running_) {
