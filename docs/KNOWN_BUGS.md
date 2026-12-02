@@ -243,6 +243,28 @@ Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
   primary decoder's last full anchor; a standalone frame acquired by light LTS does not stamp it. Moot for
   marked singletons (their ACK is a completed-turn ACK) but stale for unmarked asynchronous ACKs.
 
+### BUG-TNC-PHY-MASK-NOT-WIRED (FIXED 2026-12-02) — was P1: a GUI and a TNC never decoded each other's OFDM data frames
+
+Found with the new GUI<->TNC harness (`tools/gui_tnc_scenario.py`, AWGN 10 dB): the GUI's chat
+messages reached the TNC 30-40 s apart instead of ~5 s, and the TNC logged every OFDM data frame from
+the GUI as `Decode failed (cw_ok=0, cw_fail=4)` at an OFDM SNR of 6 dB - while GUI<->GUI and
+TNC<->TNC sessions decoded the same frames at once. Every session fell back to MC-DPSK after two silent
+OFDM rounds. Instrumented: the TNC's OFDM decoder had the right session addresses, rate, geometry and
+2592 soft bits, and its turbo decoder ran 16 iterations without converging (a coding failure, not a
+CRC one); the GUI failed the TNC's OFDM frames the same way. Root cause: when CONNECT_ACK negotiates
+PHY_MASK_V1 (every session between current builds), the carrier-LDPC interleaver must be switched on
+at both ends - it reorders every multi-codeword OFDM data frame's bits on the air (1-CW control frames
+keep the legacy order, so TURNOVER/DISCONNECT always got through). Only the GUI's app.cpp registered
+`setPhyMaskV1NegotiatedCallback`; ultra_tnc never did. Fixed by moving the callback into the shared
+`wireModemToProtocol` (GUI and TNC bind identically; neither registers its own - guarded in CTest
+`UltraGuiOtaClient`). After: the same GUI->TNC run delivers 3 messages at 9, 13 and 15 s after
+connect (was 30, 70 and 78 s), the TNC's reply in 9 s (was 34 s), every OFDM decode OK, no fallback.
+Wire note: a fixed TNC and an older TNC now disagree on OFDM data the same way (update both). The
+infrastructure map called this interleaver "default-off, likely removal candidate" - wrong, corrected.
+Side finding: the TNC also builds its OFDM config at connect from its startup data mode (DQPSK) before
+the negotiated mode arrives (its main decoder's OFDM config stays DQPSK; harmless today because the
+dual-listen listener decodes OFDM with the session's own config), see ultra_tnc.cpp setConnected.
+
 ### BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST (FIXED 2026-12-02, INV-MCDPSK-FRAME-001) — was P2: when a compact burst's FIRST frame fails, the burst's other frames are never demodulated
 
 A connected receiver starts the fixed-position burst continuation (INV-MCDPSK-FRAME-001) only after a

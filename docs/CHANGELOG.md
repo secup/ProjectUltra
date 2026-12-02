@@ -10,6 +10,40 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-02 — GUI and TNC decode each other's OFDM data (BUG-TNC-PHY-MASK-NOT-WIRED); GUI<->TNC harness; TNC chat client
+
+**What broke.** A GUI and a TNC never decoded each other's OFDM data frames: every multi-codeword OFDM
+data frame failed at the other end (16 turbo iterations, no convergence, at 6 dB), so each message
+waited out two silent OFDM rounds and crossed to MC-DPSK (GUI -> TNC chat at AWGN 10 dB: messages 30-
+40 s apart). Root cause: PHY_MASK_V1, negotiated in every current session, switches on the carrier-
+LDPC interleaver, which reorders multi-codeword OFDM frames on the air; only the GUI followed it
+(app.cpp), ultra_tnc never did.
+
+**What changed.**
+- `wireModemToProtocol` (`gui/modem/modem_protocol_binding.hpp`) registers the PHY_MASK_V1 callback
+  for every front end; the GUI's own copy is removed. CTest `UltraGuiOtaClient` guards that the binding
+  owns it and no front end registers its own.
+- `tools/gui_tnc_scenario.py` (new): a scripted `ultra_gui` station calls an `ultra_tnc` station whose
+  host only says MYCALL / LISTEN ON, sends chat messages, and the TNC's host answers with SENDMSG;
+  checks every `MSG RECEIVED` line exactly, nothing on the data port, `MSG DELIVERED`, and the reply in
+  the GUI. `--record` keeps the GUI's audio.
+- `tools/tnc_chat.py` (new): a terminal chat client for ultra_tnc (MYCALL, LISTEN ON, messages in and
+  out). The TNC executes a command on a carriage return and ignores line feeds, and ends its own
+  lines with a bare CR, so plain `nc` never ran a command and printed replies over each other.
+- `StreamingDecoder`: a DEBUG line per OFDM turbo decode (session addresses, rate, geometry, iterations).
+- Map: the carrier-LDPC interleaver is active on every current session (was "default-off, likely
+  removal candidate").
+
+**Verification.** GUI -> TNC, AWGN 10 dB, 3 messages + a reply (`gui_tnc_scenario.py`): before, the
+messages arrived 30 / 70 / 78 s after connect and the reply took 34 s, 0 OFDM decodes; after, 9 / 13 /
+15 s and 9 s, every OFDM decode OK, no waveform fallback. CTest `UltraGuiOtaClient`, `TncScenario*`
+(all five, TNC<->TNC with the interleaver now on at both ends), `UltraTncSimAudio`, `DualListen*`,
+`StreamingMCDPSK`, `McDpskDataCombining`, `OfdmCarrierMaskPlumbing` pass. **Wire note:** a TNC with
+this fix and an older TNC disagree on OFDM data (run the same build on both); a GUI of any recent
+version and a fixed TNC agree.
+
+---
+
 ## 2026-12-02 — release: v0.6.4.5-pre-alpha
 
 Release of main (3 commits since v0.6.4.4). Failed MC-DPSK DATA frames combine with their resends

@@ -174,6 +174,20 @@ void checkGuiHarqWiring() {
     checkSourceContains(ultra_tnc,
                         "wireModemToProtocol(modem_, engine_",
                         "ultra_tnc does not invoke the shared modem<->protocol binding");
+
+    // BUG-TNC-PHY-MASK-NOT-WIRED: PHY_MASK_V1 changes the OFDM bit order on the air, so the
+    // carrier-LDPC interleaver must follow it in EVERY front end: the shared binding owns it and
+    // no front end registers its own (the GUI alone did; GUI<->TNC OFDM data never decoded).
+    const auto binding = readSourceFile("src/gui/modem/modem_protocol_binding.hpp");
+    checkSourceContains(binding,
+                        "protocol.setPhyMaskV1NegotiatedCallback(",
+                        "the shared binding does not follow PHY_MASK_V1 negotiation");
+    checkSourceContains(binding,
+                        "modem.setCarrierLdpcInterleaver(enabled)",
+                        "the shared binding does not switch the carrier-LDPC interleaver");
+    check(gui_app.find("setPhyMaskV1NegotiatedCallback(") == std::string::npos &&
+              ultra_tnc.find("setPhyMaskV1NegotiatedCallback(") == std::string::npos,
+          "a front end registers its own PHY_MASK_V1 callback (the shared binding owns it)");
 }
 
 std::string valueFor(const std::string& line, const std::string& key) {

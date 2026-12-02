@@ -182,7 +182,7 @@ Rate→K (per `getCodeParams`, `ldpc_encoder.cpp:39`): R1/4=162, R1/2=324, R2/3=
 | DATA_START/CONT/END (0x31–33) | `frame_v2.hpp` | 🔴 scaffolding (file-segment types not fully used) |
 | **FrameInterleaver** (intra-frame across CWs) | `frame_interleaver.*`; TX `frame_v2.cpp:1944` | 🟢 **always on for OFDM** (skipped when cw=1) |
 | **ChannelInterleaver** (within-CW time×freq) | `include/ultra/fec.hpp:133`; `frame_v2.cpp:1914` | 🟢 **default ON** |
-| **carrier_ldpc_interleaver** (air-grid carrier spread V1) | `carrier_ldpc_interleaver.*`; `ofdm_chirp_waveform.cpp:73` | 🟡 default-OFF, **auto-engages on masked carriers** (likely removal candidate) |
+| **carrier_ldpc_interleaver** (air-grid carrier spread V1) | `carrier_ldpc_interleaver.*`; `ofdm_chirp_waveform.cpp` (`carrier_ldpc_active`: enabled OR masked carriers, multi-codeword frames only; 1-CW control frames keep the legacy order); switched by PHY_MASK_V1 negotiation in the SHARED `wireModemToProtocol` (`gui/modem/modem_protocol_binding.hpp`, GUI and ultra_tnc alike since 2026-12-02) | 🟢 ACTIVE on every multi-codeword OFDM data frame of a PHY_MASK_V1 session (every session between current builds). It changes the bit order on the air: a front end that does not follow the negotiation cannot decode the other's OFDM data (BUG-TNC-PHY-MASK-NOT-WIRED: ultra_tnc never did until 2026-12-02). NOT a removal candidate. |
 | **BurstInterleaver** (cross-frame N-group byte permute) | `burst_interleaver.*`; TX `streaming_encoder.cpp:530`, RX `streaming_burst_interleave.cpp:496` | 🟡 **DEFAULT-OFF for ALL mods** via `burstCrossFrameInterleaveOn(mod)` (2026-07-21, flipped from ≥16QAM-ON). Interleave couples time-localized deep fades across all codewords → whole-group craters; rig A/B MPG@20 (F440-449) interleave-OFF +37% goodput, 5/5 vs 4/5, 5× fewer full craters. Contradicts the 2026-06-14 Good@20 +47% (calmer epoch). Now per-frame SR-ARQ SACK everywhere. `ULTRA_BURST_INTERLEAVE=1` re-enables (A/B the Good@20 claim). Mechanism preserved, only the default flipped. |
 
 **ARQ-profile INVARIANT** — `connection_policy::burstCrossFrameInterleaveOn()`
@@ -521,8 +521,9 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
    the S-C correlation primitives** (`ofdm_sync.cpp`) reused by warm-LTS.
 3. Reserved enum stubs: `CodecType::{LDPC_5G,CONVOLUTIONAL,TURBO,POLAR}`; waveform
    OTFS_EQ/OTFS_RAW/MFSK; FrameType DATA_START/CONT/END (or finish file-segment impl).
-4. `carrier_ldpc_interleaver` — default-off, auto-on only on masked carriers; most likely
-   removable diversity layer (confirm masked-carrier path first).
+4. ~~`carrier_ldpc_interleaver` — default-off, auto-on only on masked carriers; most likely
+   removable~~ WRONG (corrected 2026-12-02): PHY_MASK_V1 switches it on for every multi-codeword
+   OFDM data frame of every current session; removing it is a wire change (both ends at once).
 5. `StreamingDecoder::setFixedFrameHeaderDiscovery` (`streaming_decoder.hpp:323`, consumers
    `streaming_ofdm_decode.cpp:2735,4262`; pass-through `modem_engine.hpp`) — no caller since
    2026-11-10 (the old `ultra prx` was the only one; it now decodes at the session's negotiated

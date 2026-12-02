@@ -182,6 +182,14 @@ inline void wireModemToProtocol(ModemEngine& modem,
     // The peer's MC-DPSK frames arrived at another geometry than the session's (it fell back).
     modem.setMcDpskGeometryCallback(
         [&protocol](int cw_count) { protocol.noteRxMcDpskGeometry(cw_count); });
+    // PHY_MASK_V1 (negotiated in CONNECT_ACK): the carrier-LDPC interleaver spreads each OFDM
+    // codeword across the carriers, on the encoder AND every decoder. It changes the bit order on
+    // the air, so both stations must switch it together. This lived in the GUI's app.cpp alone:
+    // ultra_tnc never switched it on, so every OFDM data frame between a GUI and a TNC failed both
+    // ways at any SNR (16 turbo iterations, no decode) while GUI<->GUI and TNC<->TNC sessions
+    // worked; the session survived only by falling back to MC-DPSK (BUG-TNC-PHY-MASK-NOT-WIRED).
+    protocol.setPhyMaskV1NegotiatedCallback(
+        [&modem](bool enabled) { modem.setCarrierLdpcInterleaver(enabled); });
     // Compact MC-DPSK DATA frames: the session's addresses, set on every CONNECTED entry.
     protocol.setSessionAddressesCallback(
         [&modem](uint32_t local_hash, uint32_t remote_hash) {

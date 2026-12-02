@@ -121,6 +121,21 @@ see `docs/CHANGELOG.md` (VOX-keyed radios).
 <- FILE SENT photo test.jpg
 ```
 
+## Chatting from a terminal
+
+The TNC runs a command when it receives a carriage return (`\r`) and ignores line feeds, and its own
+lines end with a bare carriage return. A plain `nc` or `telnet` session therefore never runs a command
+(Enter sends a line feed) and prints replies on top of each other. Use the bundled client instead:
+
+```bash
+python3 tools/tnc_chat.py --call N0CALL                 # wait for calls, show messages
+python3 tools/tnc_chat.py --call N0CALL --connect W1AW  # call a station
+```
+
+It sends `MYCALL` and `LISTEN ON`, prints calls, `MSG RECEIVED` lines and delivery receipts one per
+line, and sends each typed line as `SENDMSG`. Commands: `/connect CALL`, `/disconnect`, `/raw LINE`
+(any TNC command), `/quit`.
+
 ## Quick Check
 
 ```bash

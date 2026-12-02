@@ -3270,6 +3270,12 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                 auto st = protocol::ofdm_frame::decodeStatus(
                     soft_bits, rate, cw_count, active_lifting_z, session_peer, session_local,
                     session_known, &frame_detail);
+                LOG_MODEM(DEBUG, "[%s] OFDM turbo decode: %s, session peer=0x%06X local=0x%06X "
+                          "known=%d, rate=%s cw=%d z=%d, %zu soft bits, %d iterations",
+                          log_prefix_.c_str(), st.allSuccess() ? "OK" : "FAILED",
+                          session_peer & 0xFFFFFFu, session_local & 0xFFFFFFu, session_known ? 1 : 0,
+                          codeRateToString(rate), cw_count, active_lifting_z, soft_bits.size(),
+                          frame_detail.iterations);
                 last_turbo_position_index_ = -1;
                 last_turbo_position_count_ = 0;
                 if (frame_detail.ok && frame_detail.compact && frame_detail.position.known()) {

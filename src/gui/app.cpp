@@ -1225,9 +1225,8 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
         appendRxLogLine(buf);
 
     });
-    protocol_.setPhyMaskV1NegotiatedCallback([this](bool enabled) {
-        modem_.setCarrierLdpcInterleaver(enabled);
-    });
+    // PHY_MASK_V1 -> carrier-LDPC interleaver: wired in the shared wireModemToProtocol() (GUI and
+    // ultra_tnc alike, BUG-TNC-PHY-MASK-NOT-WIRED).
 
     // Waveform mode negotiation callback.
     protocol_.setModeNegotiatedCallback([this](protocol::WaveformMode mode) {

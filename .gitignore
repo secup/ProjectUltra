@@ -61,3 +61,4 @@ recordings/*
 
 build_tsan/
 build_gui3/
+__pycache__/
