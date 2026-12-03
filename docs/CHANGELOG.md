@@ -10,6 +10,31 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-03 (evening) — 500 Hz bursts without the 1.2 s chirp anchor (ULTRA_NARROW_CHIRPLESS, default on)
+
+**Overhead measured** (GUI, 8PSK R2/3, 2 x 8-codeword frames): a 500 Hz round was ~12.9 s for 9.0 s of
+payload: chirp anchor 1.20 s (two 500 ms sweeps every burst), descriptor 1.07 s, frame LTS 0.19 s, tone ACK
+and turnarounds ~1.6 s - 69 % payload. The wideband dropped the per-burst chirp on 2026-11-09 (structure
+acquisition); the 500 Hz path kept it because "its detector is wideband-only".
+
+**Changed:** the chi frame-structure detector builds its templates from the waveform's own geometry
+(FFT, carriers, pilot pattern), so it runs on the 2048/21 grid as is. `sync::narrowStructureAcquisition
+Enabled()` (`ULTRA_NARROW_CHIRPLESS`, default on, =0 off; needs `ULTRA_BURST_ACQ=structure`) lets the
+encoder's reactive gate send warm 500 Hz descriptors chirp-less (`chirp_skip_allowed`) and the receiver run
+the structure search on 500 Hz group starts (`structure_span`). One fix the first A/B needed: a descriptor
+that announces a full chirp for its data group (a resend, a switch) left the receiver running the structure
+detector, which missed the first frame behind the chirp; the resend group completed after the sender's
+timeout, three times in a row (Good 10 dB). `SyncController::announced_chirp_anchor_` makes a 500 Hz
+receiver search that chirp.
+
+**Verification:** a 500 Hz round 12.9 -> 11.4 s (9 of 11 bursts chirp-less at Good 20). GUI A/B, same
+binary both arms, 8 KB, 500 Hz IF filter, off -> on: AWGN 10 430 -> 460, AWGN 20 460 -> 500, Good 10 230 ->
+260 and 350 -> 370, Good 15 410 -> 440, 400 -> 480 and 380 -> 440, Good 20 460 -> 490, Moderate 15 210 ->
+250, Moderate 20 310 -> 390 and 380 -> 490: 4020 -> 4570 bps (+14 %), every case up. At Good 10 dB 2 of 9
+chirp-less starts were missed and resent with the chirp (few known cells on 21 carriers). Wideband
+unchanged (its paths are untouched). CTest 138/138. (Process note: one case of the first A/B overlapped a
+rebuild in its tree; it was rerun on the final build.)
+
 ## 2026-12-03 (afternoon) — GUI: a Bandwidth selector (2.8 kHz / 500 Hz) on the main screen
 
 **Before:** a 500 Hz QSO was reached only through Settings -> Expert -> Forced Waveform -> "OFDM Narrow",

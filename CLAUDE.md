@@ -126,8 +126,11 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
   waveform, or the responder heard a narrowband chirp); automatic sessions never pick it. The GUI's
   main-screen Bandwidth selector ("2.8 kHz / 500 Hz", `App::applyBandwidthSelection`, 2026-12-03) and
   the TNC's `BW500` are the operator's way in; the answering station follows the chirp it hears.
-- Same burst transport as wideband (descriptor + light LTS members) but EVERY burst
-  carries a chirp anchor: no structure acquisition on narrowband (its detector is wideband-only).
+- Same burst transport as wideband (descriptor + light LTS members). Since 2026-12-03 warm 500 Hz
+  bursts go WITHOUT the 1.2 s chirp anchor too (`ULTRA_NARROW_CHIRPLESS`, default on, lockstep): the
+  receiver finds the group start with the wideband's chi structure detector on the 500 Hz grid; the
+  chirp stays at connect, on resends / switches (searched on the chirp when the descriptor announces
+  it) and after unclean groups. GUI A/B +14 % (4020 -> 4570 bps over 11 cases, all up).
   Since 2026-12-03 a burst is TWO 8-codeword frames (16 codewords, as the 4 x 4 before;
   `kNarrowOFDMFrameCodewords`, `narrowOFDMBurstFrames(cw)`: one longer turbo codeword per frame,
   lower FER on AWGN/Good/Moderate-8PSK), and a lone data frame always leaves padded to a two-frame

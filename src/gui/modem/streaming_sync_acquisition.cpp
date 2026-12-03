@@ -451,11 +451,20 @@ void StreamingDecoder::searchForSync() {
     // (and its sender never omits the chirp, streaming_encoder.cpp burst anchor rule).
     const size_t structure_span =
         (use_full_ofdm_anchor_search && sync::structureAcquisitionEnabled() &&
-         mode_ == protocol::WaveformMode::OFDM_CHIRP)
+         (mode_ == protocol::WaveformMode::OFDM_CHIRP ||
+          (mode_ == protocol::WaveformMode::OFDM_NARROW &&
+           sync::narrowStructureAcquisitionEnabled())))
             ? waveform_->frameStructureSpanSamples()
             : 0;
+    // A 500 Hz data group whose descriptor announced a full chirp (a resend, a mode switch) is
+    // found on that chirp: the structure detector has few known cells on the 21-carrier grid and
+    // missed the first frame behind the chirp (GUI Good 10 dB, ULTRA_NARROW_CHIRPLESS: the resend
+    // group completed past the sender's timeout, three resends in a row).
+    const bool announced_narrow_chirp =
+        mode_ == protocol::WaveformMode::OFDM_NARROW && sync_controller_.announced_chirp_anchor_;
     bool structure_anchor_search =
-        structure_span > 0 && !handshake_confirmation_pending_.load(std::memory_order_acquire);
+        structure_span > 0 && !announced_narrow_chirp &&
+        !handshake_confirmation_pending_.load(std::memory_order_acquire);
     bool used_structure_anchor = false;
     // (Warm-handoff covers group boundaries; the light/full-anchor search are the only
     // group-boundary paths.)
@@ -805,6 +814,7 @@ void StreamingDecoder::searchForSync() {
     }
 
     if (found) {
+        sync_controller_.announced_chirp_anchor_ = false;  // consumed by this acquisition
         if (narrow_sync_found) {
             detected_bandwidth_ = BandwidthMode::NARROW;
             // Switch only after the training position is live. A deferred lock

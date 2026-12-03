@@ -335,6 +335,11 @@ public:
     bool     next_expected_frame_sample_valid_ = false;
     size_t   expected_frame_gap_samples_ = 0;        // cadence gap
     bool     expect_full_ofdm_anchor_ = false;       // force a full chirp on the next anchor
+    // The last descriptor ANNOUNCED a full chirp+LTS for its data group (BURST_FLAG_CURRENT_GROUP_
+    // FULL_ANCHOR: a resend or a mode switch): the chirp is known to be on the air, so a 500 Hz
+    // receiver searches for it rather than run the structure detector (StreamingDecoder::
+    // searchForSync). Cleared on the next accepted sync.
+    bool     announced_chirp_anchor_ = false;
     // BUG-DECODE-BACKLOG load-shed applies ONLY to real-time audio (GUI/rig/
     // OTASim). Batch decode (tests, file tools) legitimately feeds faster than
     // real time and must never shed. Default OFF; the production engine opts in.

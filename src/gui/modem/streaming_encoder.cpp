@@ -770,9 +770,12 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
         const bool reactive_skip_enabled =
             kAnchorSkipK > 1 && anchor_skip_clean_streak_ >= kReactiveCleanStreak;
         const uint32_t anchor_ordinal = burst_anchor_ordinal_++;
-        // Only wideband groups may go chirp-less: OFDM_NARROW has no structure detector, so its
-        // receiver finds every group on the chirp (streaming_sync_acquisition.cpp).
-        const bool chirp_skip_allowed = mode_ == protocol::WaveformMode::OFDM_CHIRP;
+        // Wideband groups may go chirp-less; 500 Hz groups only under ULTRA_NARROW_CHIRPLESS (its
+        // receiver then runs the structure detector on the 500 Hz grid, streaming_sync_acquisition.cpp).
+        const bool chirp_skip_allowed =
+            mode_ == protocol::WaveformMode::OFDM_CHIRP ||
+            (mode_ == protocol::WaveformMode::OFDM_NARROW &&
+             sync::narrowStructureAcquisitionEnabled());
         const bool skip_chirp_descriptor =
             chirp_skip_allowed && reactive_skip_enabled && warm_descriptor &&
             (static_cast<int>(anchor_ordinal % static_cast<uint32_t>(kAnchorSkipK)) != 0);

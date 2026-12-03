@@ -1314,6 +1314,8 @@ void StreamingDecoder::decodeCurrentFrame() {
                                     sync_from_warm_timed_window_ = false;
                                     resetFrameArrivalTrackingLocked();
                                     sync_controller_.expect_full_ofdm_anchor_ = true;
+                                    sync_controller_.announced_chirp_anchor_ =
+                                        descriptor_current_group_full_anchor;
                                     sync_controller_.clearRejectStreak();
                                     sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(
                                         sync_position_ + frame_len);

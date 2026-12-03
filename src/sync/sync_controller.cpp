@@ -20,6 +20,7 @@ namespace ultra {
 namespace sync {
 
 void SyncController::reset(protocol::WaveformMode mode, IWaveform* wf, bool is_coherent) {
+    announced_chirp_anchor_ = false;
     waveform_mode_ = mode;
     waveform_ = wf;
     is_coherent_ = is_coherent;
