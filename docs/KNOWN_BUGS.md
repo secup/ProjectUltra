@@ -1077,7 +1077,7 @@ addressed-away pad frame, so the descriptor rides it
 on wideband a cross-modulation switch usually regrids, which re-queues frames, so the singleton is
 rarer there. CTest `ConnectionPolicy`.
 
-### BUG-NARROW-CONNECT-PICK-SCATTER (open, 2026-12-02) — P2: the narrowband session's fixed rate comes from one noisy CONNECT reading
+### BUG-NARROW-CONNECT-PICK-SCATTER (partly fixed 2026-12-03, AWGN class) — P2: the narrowband session's start rate came from a distortion-capped CONNECT reading
 
 The narrowband connect pick (`recommendDataModeForWaveform`, `kNarrowCoherentLadder`) reads ONE
 4-carrier MC-DPSK CONNECT's data-aided SNR (+2.9 dB PAPR correction) and the session keeps that rate
@@ -1109,6 +1109,18 @@ narrowband ladder re-measured on the 8-codeword frames (its thresholds QPSK R1/2
 8PSK R2/3 17 dB are cw4, Moderate-driven; the cw8 data put 8PSK R2/3 best from ~10 dB on Good and
 ~14 dB on Moderate). Meanwhile climb-only narrowband adaptation (`flatFadingRungCommand`) rescues a
 low pick from the decoded frames' EVM, which the filter does not distort.
+
+**2026-12-03, AWGN class fixed by the selection.** In the GUI (OTASim's noise and the idle-floor reference)
+the physical reading behind the filter is close: 12.8 / 17.7 / 21.2 dB at dial 10 / 15 / 20, where the
+data-aided read 4.6 / 9.3 / 14.1. `connectSelectionSnrDb` now takes the physical mean on an AWGN-class
+reading when the data-aided one sits more than the two error budgets (kPhysicalEntryCapMarginDb +
+kDataAidedAwgnToleranceDb, 3 dB) below it AND the physical readings themselves hold still (n >= 2, spread
+<= kPhysicalEntryCapMarginDb; a fading channel read as AWGN has crest and trough snapshots). GUI (8 KB,
+500 Hz IF filter): dial 10 QPSK R1/4 -> QPSK R3/4 pick, dial 15 QPSK R2/3 -> 8PSK R2/3, dial 20 -> 8PSK R2/3
+(2 seeds), 430-460 bps; wideband AWGN 3 / 10 / 20 and Good 10 unchanged (the rule does not fire:
+reading and physical agree). Still open: the physical mean over-reads behind the filter (selection
+24.5-25.5 at dial 20: its noise reference is the 50-2950 Hz power, the filter removed most of it), which
+an in-band noise reference would fix; on fading the pick still lands on 8PSK R2/3 through the fade basis.
 
 ### BUG-NARROW-NO-ADAPT (open, 2026-11-10) — P2: a narrowband session keeps its connect-time rate
 

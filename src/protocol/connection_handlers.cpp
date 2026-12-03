@@ -276,7 +276,8 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
             connection_policy::connectSelectionSnrDb(snr_db, entry_fading,
                                                      selection_snr_data_aided,
                                                      physical_channel_mean_db_,
-                                                     physical_channel_n_);
+                                                     physical_channel_n_,
+                                                     physical_channel_spread_db_);
 
         const Modulation forced_mod = static_cast<Modulation>(frame.initial_modulation);
         const CodeRate forced_rate = static_cast<CodeRate>(frame.initial_code_rate);
@@ -1446,7 +1447,8 @@ WaveformMode Connection::negotiateMode(uint8_t remote_caps, WaveformMode remote_
         ? connection_policy::connectSelectionSnrDb(rateSelectionSnrDb(), entry_fading,
                                                    rateSelectionSnrDataAided(),
                                                    physical_channel_mean_db_,
-                                                   physical_channel_n_)
+                                                   physical_channel_n_,
+                                                   physical_channel_spread_db_)
         : 0.0f;
     WaveformMode selected = connection_policy::selectNegotiatedMode(
         config_.mode_capabilities,

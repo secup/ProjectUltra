@@ -1835,6 +1835,27 @@ void test_flat_fading_rung_command_is_climb_only() {
           "hold / no command / no incumbent pass unchanged");
 }
 
+void test_awgn_selection_takes_physical_over_distorted_reading() {
+    // AWGN class (fading 0): within the two error budgets the reading stands.
+    CHECK(std::fabs(connectSelectionSnrDb(9.0f, 0.0f, true, false, 11.5f, 3, 1.0f) - 9.0f) < 1e-4f,
+          "a reading within 3 dB of the physical stands");
+    CHECK(std::fabs(connectSelectionSnrDb(9.0f, 0.0f, true, false, 9.5f, 3, 1.0f) - 9.0f) < 1e-4f,
+          "agreeing readings: unchanged");
+    // The 500 Hz handshake behind an IF filter (GUI): data-aided 4.6 against physical 12.8.
+    CHECK(std::fabs(connectSelectionSnrDb(4.6f, 0.0f, true, false, 12.8f, 3, 1.0f) - 12.8f) < 1e-4f,
+          "a distortion-limited reading yields to the physical channel SNR");
+    CHECK(std::fabs(connectSelectionSnrDb(4.6f, 0.0f, true, false, 0.0f, 0, 1.0f) - 4.6f) < 1e-4f,
+          "no physical evidence: the reading stands");
+    CHECK(std::fabs(connectSelectionSnrDb(4.6f, 0.0f, true, false, 12.8f, 1, 0.0f) - 4.6f) < 1e-4f,
+          "one physical sample proves no steadiness: the reading stands");
+    CHECK(std::fabs(connectSelectionSnrDb(4.6f, 0.0f, true, false, 12.8f, 3, 6.0f) - 4.6f) < 1e-4f,
+          "scattered physical samples (a fade read as AWGN): the reading stands");
+    CHECK(std::fabs(connectSelectionSnrDb(4.6f, 0.0f, true, false, 12.8f, 3) - 4.6f) < 1e-4f,
+          "no spread given (the follow's pick): the rule is off");
+    CHECK(std::fabs(connectSelectionSnrDb(12.0f, 0.0f, true, false, 8.0f, 3, 1.0f) - 12.0f) < 1e-4f,
+          "a physical BELOW the reading never lowers an AWGN selection");
+}
+
 void test_anchored_backstop_payload_evidence_forbids_fake_crater() {
     CHECK(shouldGradeAnchoredBackstopAsCrater(/*payload_seen=*/false),
           "an anchored timeout with no decoded payload may retain zero-progress recovery");
@@ -1977,6 +1998,7 @@ int main() {
     test_silent_singleton_carries_descriptor_policy();
     test_unconfirmed_rung_singleton_carries_descriptor_policy();
     test_flat_fading_rung_command_is_climb_only();
+    test_awgn_selection_takes_physical_over_distorted_reading();
     test_scripted_disconnect_quit_requires_protocol_completion();
 
     if (tests_failed != 0) {

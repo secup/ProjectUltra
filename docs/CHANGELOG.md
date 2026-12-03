@@ -10,6 +10,27 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-03 (afternoon) — 500 Hz AWGN connect pick reads the physical SNR when the handshake reading is distortion-capped (BUG-NARROW-CONNECT-PICK-SCATTER)
+
+**Broken:** behind a 500 Hz receive IF filter the 4-carrier 500 Hz handshake's phase-based SNR readings
+are distortion-capped (the filter breaks the carriers' orthogonality): GUI data-aided 4.6 / 9.3 / 14.1 dB
+at dial 10 / 15 / 20, physical power ratio 12.8 / 17.7 / 21.2. On an AWGN-class reading the connect pick
+used the capped reading as is: QPSK R1/4 at dial 10, QPSK R1/2-R3/4 at dial 20.
+
+**Changed:** `connection_policy::connectSelectionSnrDb` (AWGN branch) returns the physical mean when the
+reading is more than kPhysicalEntryCapMarginDb + kDataAidedAwgnToleranceDb (3 dB, the two estimators'
+error budgets) below it and the physical readings hold still (n >= 2, spread <= 2 dB): every phase-based
+reading only adds error, so it is a lower bound, and the physical ratio measures the channel the OFDM
+data (cyclic prefix, per-carrier equalization) sees. The connect-time callers pass the physical ring's
+spread; the waveform follow's pick passes none (rule off). Fading-class readings are unchanged.
+
+**Verification:** CTest `ConnectionPolicy` (the rule, its steadiness gate, no-evidence and fade-read-as-
+AWGN cases), `WaveformFollow` (a crest snapshot does not lift a follow's AWGN reading). GUI, 8 KB, 500 Hz
+IF filter: dial 10 pick QPSK R3/4 (was R1/4), dial 15 8PSK R2/3 (was QPSK R2/3), dial 20 8PSK R2/3 x 2;
+430-460 bps. Wideband AWGN 3 / 10 / 20 and Good 10: 370 / 1890 / 3890 / 1210 bps, the rule never fired.
+Also measured today, on main a5ee1796: climbing above 8PSK R2/3 (`ULTRA_NARROW_RUNG_CAP=12`) +26-37 % on
+AWGN, -9..-41 % on Good (report §7e) - the cap stays.
+
 ## 2026-12-03 — 500 Hz: two 8-codeword frames per burst; climb-only rate adaptation on by default; lone frames no longer stall or deadlock
 
 **What was broken / measured.**

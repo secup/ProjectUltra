@@ -1305,6 +1305,8 @@ inline float connectAffineCorrectionDb(float reading_db) {
 // Margin of the physical entry cap (handoff §6): the payload-referenced definition's ~0.5 dB
 // offset from dial + ~1.5 dB single/few-frame measurement spread.
 inline constexpr float kPhysicalEntryCapMarginDb = 2.0f;
+// The data-aided MC-DPSK reading's AWGN tolerance (MCDPSKSnrCalibration gate: within 1 dB, 0-25 dB).
+inline constexpr float kDataAidedAwgnToleranceDb = 1.0f;
 
 // EVIDENCE RULE for the fading basis (BUG-CONNECT-BOOST-NO-EVIDENCE). The data-aided
 // reading is a LOWER bound on the channel SNR: measurement error only adds to the EVM. Raising it
@@ -1348,7 +1350,8 @@ inline float connectSelectionSnrDb(float measured_snr_db, float fading_index,
                                    bool snr_is_data_aided,
                                    bool affine_basis_enabled,
                                    float physical_mean_db = 0.0f,
-                                   uint32_t physical_n = 0) {
+                                   uint32_t physical_n = 0,
+                                   float physical_spread_db = -1.0f) {
     if (fading_index >= kFadingAwgnMax) {
         float sel = dialEquivalentSnrDb(measured_snr_db, fading_index,
                                         affine_basis_enabled && snr_is_data_aided);
@@ -1394,14 +1397,33 @@ inline float connectSelectionSnrDb(float measured_snr_db, float fading_index,
         // applied (boundByPhysicalEvidenceDb above).
         return boundByPhysicalEvidenceDb(sel, reading_bound, physical_mean_db, physical_n);
     }
+    // AWGN class: reading and thresholds share the basis - unless the reading is DISTORTION-
+    // limited. Every phase-based reading only ADDS error, so it is a lower bound; the physical
+    // power ratio (training span over the burst-time noise, dial convention) measures the channel.
+    // Without distortion they agree within their error budgets (data-aided within 1 dB on AWGN,
+    // MCDPSKSnrCalibration; physical kPhysicalEntryCapMarginDb). A larger deficit is the waveform's
+    // own distortion, which the OFDM data (cyclic prefix, per-carrier equalization) does not
+    // suffer: behind a 500 Hz IF filter the 500 Hz handshake read 4.6 / 9.3 / 14.1 dB data-aided at
+    // dial 10 / 15 / 20 against a physical 12.8 / 17.7 / 21.2 (GUI 2026-12-03,
+    // BUG-NARROW-CONNECT-PICK-SCATTER) and picked QPSK R1/4 at dial 10. The channel is then the
+    // physical reading - when the physical readings THEMSELVES say the channel holds still: two or
+    // more of them, spread within their measurement budget. A fading channel read as AWGN has crest
+    // and trough snapshots (a follow's returned frame: data-aided at the AWGN floor, physical
+    // samples -4.5 .. 17.6 dB), and one crest must not lift the selection.
+    if (physical_n >= 2 && physical_spread_db >= 0.0f &&
+        physical_spread_db <= kPhysicalEntryCapMarginDb &&
+        physical_mean_db - measured_snr_db > kPhysicalEntryCapMarginDb + kDataAidedAwgnToleranceDb) {
+        return physical_mean_db;
+    }
     return measured_snr_db;  // AWGN: reading and thresholds share the basis already
 }
 inline float connectSelectionSnrDb(float measured_snr_db, float fading_index,
                                    bool snr_is_data_aided,
-                                   float physical_mean_db, uint32_t physical_n) {
+                                   float physical_mean_db, uint32_t physical_n,
+                                   float physical_spread_db = -1.0f) {
     return connectSelectionSnrDb(measured_snr_db, fading_index, snr_is_data_aided,
                                  /*affine_basis_enabled=*/true,
-                                 physical_mean_db, physical_n);
+                                 physical_mean_db, physical_n, physical_spread_db);
 }
 
 inline float connectSelectionSnrDb(float measured_snr_db, float fading_index,

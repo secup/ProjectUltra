@@ -339,6 +339,18 @@ frame pad) against the shipped defaults (last column): 2490 -> 3000 bps, +20 %; 
 both with the two-burst window: 2510 -> 2570 on fading (+2 %, run-to-run noise is +-20 % per case), and
 `measure_ack_fer` shows the 8-codeword frames' lower FER at every rung but Moderate 16QAM (§7b).
 
+## 7e. Climbing above 8PSK R2/3 (GUI, 2026-12-03, on main a5ee1796)
+
+Same binary both arms, 8 KB, 500 Hz IF filter, climb-only adaptation; cap 8PSK R2/3 (default) against
+`ULTRA_NARROW_RUNG_CAP=12`, bps: AWGN 20 430 / 540 and 430 / 590, AWGN 15 430 / 540 (each climbed to
+16QAM R3/4, none higher); Good 20 460 / 270 and 460 / 420, Good 15 410 / 410 and 460 / 390. On AWGN the
+open ceiling is worth +26-37 %; on fading one group's EVM certified 16QAM R3/4 (8PSK R2/3 -> 16QAM R3/4
+in one move), the next fades failed it, and climb-only cannot come back unless the rung is dead. The
+ceiling stays at 8PSK R2/3. Open design: let the climb pass 8PSK only on a channel that HOLDS STILL -
+the narrowband fading index separates AWGN (median 0.11-0.13) from Good (0.21-0.25) only on medians,
+and the window's per-frame EVM spread mixes constellations; a per-constellation spread or a temporal
+fade statistic over two groups is the candidate.
+
 ## 8. Plan, in order of measured gain per risk
 
 1. ~~Narrowband peak control~~ — DONE, on by default (§6).

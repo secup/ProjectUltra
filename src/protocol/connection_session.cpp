@@ -113,7 +113,8 @@ void Connection::acceptCall() {
         connection_policy::connectSelectionSnrDb(snr_db, entry_fading,
                                                  accept_snr_data_aided,
                                                  physical_channel_mean_db_,
-                                                 physical_channel_n_);
+                                                 physical_channel_n_,
+                                                 physical_channel_spread_db_);
     recommendDataMode(accept_selection_snr_db, negotiated_mode_, rec_mod, rec_rate, entry_fading);
 
     // Bootstrap safety: the connect-time reading can overestimate first OFDM frame
