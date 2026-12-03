@@ -1033,6 +1033,50 @@ SECONDS (coherence time), not a per-rung count; matching wideband's 187 ms gives
 Wire-visible (both stations must agree). Matrix across rungs and channels in progress
 (`/tmp/phy500/pilot.sh`).
 
+### BUG-NARROW-SINGLETON-RESEND-UNANSWERED (fixed in source 2026-12-03, GUI re-check pending) — P1 on 500 Hz: a lone resend after a lost ACK went unanswered for a minute
+
+GUI 2026-12-03, 500 Hz (2 x 8-codeword frames), ITU Good 15 seed 43, fixed rung: 150 bps where the same
+configuration ran 400. Two stalls of 60 and 77 s, each after a one-frame burst: the receiver decoded the
+frame and sent its tone ACK, the sender's monitor missed that ACK (a fade), and the sender resent the frame
+alone three times on its 17.5 s timeout. Each resend (full chirp + LTS, no descriptor) reached a WARM
+receiver, which locked on its LTS as a light group-start marker, accumulated for a second member and
+abandoned the "burst" (`Unproven burst marker abandoned ... no descriptor/CRC tail; no group callback/
+synchronous ACK emitted`): no ACK, so no recovery until a resend happened to sync differently. With
+two frames per burst the window is blocked by one hole twice as often, so lone resends are common.
+
+The same run's climb-only arm (Moderate 15, 150 bps against 290): one frame resent alone after a NACK and
+then on five timeouts, 70 s - so a FIRST lone frame fails too: the 500 Hz receiver is WARM after nearly
+every group (it waits for the next group's light LTS; no structure acquisition on 500 Hz).
+
+Fix: (1) the wideband rule that a one-frame round after a silent round carries a descriptor
+(`silentSingletonCarriesDescriptor`, BUG-LATENT-CRATER-ONE-RUNG: padded to two frames with the
+addressed-away pad frame) covers every OFDM burst transport, and on a link with no down-crossing
+(500 Hz) the bottom rung too; (2) on 500 Hz EVERY lone data frame is padded
+(`appendSilentSingletonDescriptorPad`), so the receiver takes it through the descriptor path. Cost: one
+pad frame per lone round (~1 round in 8 at 15 % FER). Better use of that slot, later: a second copy of
+the frame (time diversity on a flat fade) instead of the pad.
+
+### BUG-SWITCH-SINGLETON-NO-DESCRIPTOR (fixed in source 2026-12-03, GUI re-check pending) — P1: a rung switch riding a one-frame burst deadlocked the transfer
+
+GUI 2026-12-03, 500 Hz (`ULTRA_NARROW_RATE_ADAPT=1`), ITU Good 15 dB seed 46: the receiver commanded
+16QAM R2/3 -> 8PSK R2/3 in an ACK that acknowledged three of the window's four frames. The sender
+committed the switch (`tryDescriptorModeSwitch`: the file still held many frames), but the selective-
+repeat window [base, base+4) held only the lost base frame, and 16QAM R2/3 and 8PSK R2/3 carry the same
+R2/3 payload, so no regrid re-queued anything: the next burst was ONE frame. A one-frame burst carries
+no BURST_HEADER (`encodeBurstLight`), so the switch was never announced; the receiver decoded the lone
+8PSK frame at 16QAM R2/3, failed, and every resend was again that one frame - nothing delivered for
+14 minutes (FAIL at the 900 s limit). The commit guard counted the file's remaining bytes, not the next
+burst's frames.
+
+Fix: after `commitLocalModeSwitch` the rung is UNCONFIRMED until an ACK with progress answers a burst
+sent after the commit (its frames were on the new rung, so the peer decoded them there,
+`Connection::noteArqRoundOutcome`); until then a one-frame data burst is padded to two with the
+addressed-away pad frame, so the descriptor rides it
+(`connection_policy::unconfirmedRungSingletonCarriesDescriptor`, applied in
+`appendSilentSingletonDescriptorPad` on both the flush and the RTO paths). Every OFDM burst transport;
+on wideband a cross-modulation switch usually regrids, which re-queues frames, so the singleton is
+rarer there. CTest `ConnectionPolicy`.
+
 ### BUG-NARROW-CONNECT-PICK-SCATTER (open, 2026-12-02) — P2: the narrowband session's fixed rate comes from one noisy CONNECT reading
 
 The narrowband connect pick (`recommendDataModeForWaveform`, `kNarrowCoherentLadder`) reads ONE
@@ -1043,6 +1087,28 @@ The narrowband connect pick (`recommendDataModeForWaveform`, `kNarrowCoherentLad
 dial 10 -> 2.0. The reading's average sits under the peak on a peak-limited TX like the wideband
 CONNECT's (AWGN 10 wideband reads 3.9), but the single-frame scatter (~6 dB) decides the whole
 session. Rate adaptation (`ULTRA_NARROW_RATE_ADAPT=1`) makes the start rung matter far less.
+
+**Root cause (2026-12-03): the receive IF filter, which every 500 Hz station will have.** The scatter
+is not reading noise. A calibration harness (the `MCDPSKSnrCalibration` method on the narrowband
+preset, AWGN, 4 seeds; scratch, not committed) shows the 4-carrier estimators exact without a filter
+(training / data-aided within 0.1 / 0.5 dB from -3 to 30 dB) and CAPPED behind a 500 Hz IF filter
+(OTASim's `RxBandpassChannelModel` 1250-1750): true 10 / 20 / 30 dB read 12.3 / 14.3 / 14.6 (training)
+and 7.0 / 9.6 / 10.0 (data-aided). The filter reshapes the rectangular handshake symbols, so the
+carriers stop being orthogonal and leak into each other - a distortion floor in every phase-based
+reading (a per-carrier arithmetic average instead of the pooled one was tried: 10.8 at true 20, no
+fix). The power-ratio "physical" reading goes the other way: its noise reference is the
+50-2950 Hz power, and the filter removes the noise outside 500 Hz, so it reads ~6.5 dB HIGH (26.5 at
+true 20). The OFDM data decodes through the same filter (cyclic prefix, per-carrier equalization),
+so only the readings are wrong. On fading the connect pick's fade basis lifts the capped reading and
+lands near 8PSK R2/3 by accident; on AWGN the reading is used as is (GUI: dial 20 -> 5.1 dB ->
+QPSK R1/2, 260 bps against 530 for the adapting arm).
+Fix, in order: (1) a noise reference in the band the signal occupies, scaled to the in-band
+convention (white noise: identical to today; behind any filter at least as wide as the signal:
+correct), so the physical reading is filter-invariant; (2) the narrowband pick consumes it; (3) the
+narrowband ladder re-measured on the 8-codeword frames (its thresholds QPSK R1/2 8, R2/3 12, R3/4 15,
+8PSK R2/3 17 dB are cw4, Moderate-driven; the cw8 data put 8PSK R2/3 best from ~10 dB on Good and
+~14 dB on Moderate). Meanwhile climb-only narrowband adaptation (`flatFadingRungCommand`) rescues a
+low pick from the decoded frames' EVM, which the filter does not distort.
 
 ### BUG-NARROW-NO-ADAPT (open, 2026-11-10) — P2: a narrowband session keeps its connect-time rate
 
@@ -1089,6 +1155,24 @@ receiver authority and the EVM selector price rungs with narrowband frame timing
 are per rung, not per geometry - re-check on narrowband frames); (3) default it for narrowband only
 after a GUI campaign (forced narrowband, AWGN/Good/Moderate 12-25 dB, with and without
 `--rx-filter 1250-1750`, n >= 3 seeds) beats the fixed column everywhere.
+
+**2026-12-03: narrowband link model.** Multi-seed A/B with peak control on in both arms (cap 8PSK R2/3):
+fading level to -16 % (Good 15 four seeds 320/380/440/340 -> 290/380/440/300, Moderate 20 320 -> 270),
+the whole gain the AWGN rescue of a bad connect pick (110 -> 440). Raising the cap to 64QAM R3/4 (both
+arms adapting): AWGN 20 +21-41 % (to 550-570 bps, stopped at 16QAM R3/4), fading 0 to -7 %. Two causes,
+both fixed in source (`docs/NARROWBAND_500HZ_2026_12_02.md` §5):
+1. The latent controller's link model was the wideband one. Re-measured on 500 Hz (every rung, ITU
+   Good, production TX, 6 seeds x 16 frames x 15 SNRs): slope 0.29 /dB against 0.41 - a flat fade is
+   an outage curve - so one lost frame in four says less about the channel. `LatentLinkGeometry`
+   selects the 500 Hz table for an OFDM_NARROW session (`latentNarrowThetaForRung`,
+   `kLatentSlopePerDbNarrow`). The GUI's Good 15 trace replays exactly on the wideband model (8PSK R2/3
+   -> QPSK R3/4 after one 3/4 group, x_p25 17.5) and holds 8PSK R2/3 on the 500 Hz one (CTest
+   `LatentRateController`).
+2. With that fixed, the EVM selector's hold-must-pay rule demoted on the FIRST group instead (GUI,
+   Good 15 seed 43: one 3/4 group priced 8PSK R2/3 at P 0.71 against QPSK R3/4's 0.90). One 500 Hz
+   group is one fade realization; a window demotion against the posterior on a flat-fading link now
+   waits for two groups, the bar a multi-rung climb already had (`EvmRateSelector::demotionReady`).
+   Wideband unchanged.
 
 ### BUG-IDLE-PING-FROM-OFDM-CHIRP (open, 2026-11-10) — P3: an idle receiver reports the chirp of a short OFDM frame as a PING
 

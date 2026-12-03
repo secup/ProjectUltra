@@ -261,9 +261,34 @@ inline constexpr uint32_t kNarrowOFDMCarriers = 21;
 // every burst descriptor (its receiver has no structure detector).
 inline constexpr uint32_t kNarrowOFDMChirpDurationMs = 500;  // = presets::narrowbandOFDM() (test-pinned)
 inline constexpr uint32_t kNarrowOFDMChirpGapMs = 100;
-// A narrowband burst's frames: the selective-repeat window (configureArqForCurrentDataMode) and the
-// frames the rate selector prices per cycle (latentRateCandidateGeometryFor).
-inline constexpr size_t kNarrowOFDMWindowFrames = 4;
+// A narrowband burst's DATA: 16 codewords, on every rung (2026-12-03; it was 4 frames of 4). A
+// 500 Hz data frame is ONE turbo codeword of cw x 648 bits, and a longer codeword decodes lower and
+// averages over more of a fade: measure_ack_fer (narrow, production TX, 7.3 Hz) at 4 / 8 / 16
+// codewords per frame - AWGN waterfalls ~1-1.5 dB lower (64QAM R2/3 at 15 dB 83 / 12 / 0 % FER,
+// 32QAM R2/3 at 12 dB 100 / 62 / 4 %), ITU Good FER down at every SNR (8PSK R2/3 at 14 dB 23 / 10 / 8 %,
+// 16QAM R3/4 at 18 dB 31 / 23 / 21 %, 32QAM R2/3 at 22 dB 27 / 19 %), and two LTS symbols per frame
+// instead of per four codewords. The burst keeps its 16 codewords, so its airtime and the round's
+// fixed cost (anchor, descriptor, tone ACK) are what they were; the frames are fewer and longer.
+inline constexpr int kNarrowOFDMBurstCodewords = 16;
+inline constexpr int kNarrowOFDMFrameCodewords = 8;
+// A narrowband burst's frames: what one key-down carries (prepareUnifiedBurstWindow, the timeout
+// repair cap) and what the rate selector prices per cycle (latentRateCandidateGeometryFor), for
+// frames of cw codewords. Two at the default 8: every burst is a group, so it carries the descriptor.
+inline constexpr size_t narrowOFDMBurstFrames(int cw_count) {
+    return cw_count > 0 && cw_count < kNarrowOFDMBurstCodewords
+               ? static_cast<size_t>(kNarrowOFDMBurstCodewords / cw_count)
+               : size_t{1};
+}
+inline constexpr size_t kNarrowOFDMBurstFrames = narrowOFDMBurstFrames(kNarrowOFDMFrameCodewords);
+// The selective-repeat WINDOW is two bursts: a round's holes (at most a burst) plus a burst of new
+// frames, so a hole rides the next burst with new data instead of leaving it a lone frame. With the
+// window equal to the burst (2 x 8), one lost base frame blocked the window and the next round
+// carried that frame alone (GUI 2026-12-03, Moderate 20: 7 lone rounds, each padded with a 4.6 s pad
+// frame so its descriptor rides it, 310 -> 250 bps). The wideband path is built the same way (window
+// 8, the burst capped by airtime).
+inline constexpr size_t narrowOFDMArqWindowFrames(int cw_count) {
+    return 2 * narrowOFDMBurstFrames(cw_count);
+}
 inline constexpr uint32_t kNarrowOFDMFullAnchorExtraMs =
     2 * kNarrowOFDMChirpDurationMs + 2 * kNarrowOFDMChirpGapMs;
 inline constexpr uint32_t kLDPCBitsPerCodeword = 648;  // z=27 (n=648) short LDPC
@@ -744,10 +769,15 @@ inline bool waveformFollowEnabled() { return waveformFollowSetting() != 0; }
 // narrowband session keeps its connect-time rung, from a ladder capped at 8PSK R2/3 for Moderate
 // fading, while AWGN / ITU Good hold 16QAM R3/4 from ~9 dB and 32QAM R2/3 from ~12-14 dB in 500 Hz
 // (measure_ack_fer, kNarrowCoherentLadder). Both stations must run the same setting.
+// DEFAULT ON since 2026-12-03 as CLIMB-ONLY (flatFadingRungCommand) under the 8PSK R2/3 cap: the
+// GUI A/B (6 KB, 500 Hz IF filter, 13 cases) left every fading session that starts on 8PSK R2/3
+// unchanged (7 cases: 2650 against 2660 bps) and lifted low connect picks on AWGN (10 dB 90 -> 290,
+// 15 dB 300 -> 430; BUG-NARROW-CONNECT-PICK-SCATTER). With demotions free it lost on fading (Moderate
+// 20 -32 %: a lower 500 Hz rung loses as many frames). ULTRA_NARROW_RATE_ADAPT=0 turns it off.
 inline bool narrowRateAdaptationEnabled() {
     static const bool on = [] {
         const char* e = std::getenv("ULTRA_NARROW_RATE_ADAPT");
-        return e != nullptr && e[0] == '1';
+        return e == nullptr || e[0] != '0';
     }();
     return on;
 }
@@ -755,6 +785,20 @@ inline bool narrowRateAdaptationEnabled() {
 // measurements; on 2048/21 the default stops at 8PSK R2/3, the narrowband ladder's top.
 // ULTRA_NARROW_RUNG_CAP=<rung index 1..12> raises it for an A/B (9 = 16QAM R3/4, which the
 // narrowband clip decodes from AWGN 12 dB). Same setting on both stations.
+// CLIMB-ONLY on a flat-fading (500 Hz) link (2026-12-03). The receiver's command may go below
+// the incumbent rung only when the incumbent is DEAD (the EVM window, two groups in it, predicts it
+// under LatentRateController::kDeadProb). Measured on the GUI gate (500 Hz IF filter): a lower rung
+// buys no robustness there - Moderate 20 sent 42 frames for the same file on 8PSK R2/3 and on QPSK
+// R3/4 (~28 % lost either way), the QPSK frames 1.5x longer: 340 against 230 bps; Moderate 15 -16 %,
+// Good 20 -7 %, Good 10 -11 % - while a rung below its waterfall (a dead one) still has to go. Climbs
+// rest on the decoded frames' own EVM (calibrated on 500 Hz frames within ~0.2 dB of the wideband
+// thresholds) and rescue a low connect pick (AWGN: QPSK R1/2 -> 8PSK R2/3, +104 %).
+inline uint8_t flatFadingRungCommand(uint8_t incumbent, uint8_t command, bool incumbent_dead) {
+    if (command == kRungIdxNone || incumbent == kRungIdxNone || command >= incumbent) {
+        return command;
+    }
+    return incumbent_dead ? command : incumbent;
+}
 inline uint8_t narrowRungCap() {
     static const uint8_t cap = [] {
         const char* e = std::getenv("ULTRA_NARROW_RUNG_CAP");
@@ -2132,14 +2176,15 @@ inline uint32_t retxTroughDeferMs(float doppler_hz, float fading_index,
 //   preamble/header overhead amortized over twice the payload).
 //   R1/4 stays at default 4 (low-SNR robustness, no measured win wider).
 //
-// Narrow OFDM (OFDM_NARROW): always 4. Narrow R1/2 frames are already
-// ~6 s at CW=8 with the 21-carrier geometry; window=3 burst would be
-// ~18 s — longer than typical narrow good-fading coherence (~10 s), so
-// the bigger frame becomes a single fade event's victim (CW=8 failed
-// seeds at SNR=8 Good fading where CW=4 passed).
+// Narrow OFDM (OFDM_NARROW): kNarrowOFDMFrameCodewords (8) on every rung, two frames per burst
+// (narrowOFDMBurstFrames): the burst's 16 codewords as before, in longer turbo codewords - measured
+// lower FER on AWGN and ITU Good alike (kNarrowOFDMBurstCodewords). It was 4 from an LDPC-era sim
+// A/B in which CW=8 frames in THREE-frame bursts (~18 s of data at QPSK R1/2) failed one seed in
+// three; the burst length, not the frame length, is what that run changed, and it stays as it was.
 inline int recommendCWCount(CodeRate rate, WaveformMode waveform) {
     if (waveform == WaveformMode::OFDM_NARROW) {
-        return v2::kDefaultFixedFrameCodewords;  // 4 — fade-coherence cap
+        (void)rate;
+        return kNarrowOFDMFrameCodewords;
     }
     if (const auto* descriptor = ofdmCodeRateDescriptor(rate)) {
         return descriptor->wide_cw_count;
@@ -2643,14 +2688,30 @@ inline constexpr bool shouldGradeAnchoredBackstopAsCrater(bool payload_seen) {
 // control profile well below any data rung, the receiver grades the crater and commands its rung,
 // and a rung switch can ride the next descriptor. Only after a silent round (a lost ACK on a clean
 // link costs one pad frame per lost ACK), and not at the bottom coherent rung, where silence is the
-// down-crossing's evidence and an empty group's ACK would hold it off.
-inline constexpr bool silentSingletonCarriesDescriptor(bool wide_ofdm_burst_transport,
+// down-crossing's evidence and an empty group's ACK would hold it off. A link with no down-crossing
+// (500 Hz: the waveform follow is wideband-only) pads at the bottom rung too.
+inline constexpr bool silentSingletonCarriesDescriptor(bool ofdm_burst_transport,
                                                        std::size_t physical_frames,
                                                        uint8_t rung_idx,
-                                                       int rto_rounds_since_peer_ack) {
-    return wide_ofdm_burst_transport && physical_frames == 1 &&
-           rto_rounds_since_peer_ack >= 1 && rung_idx > kRungIdxQpskR14 &&
+                                                       int rto_rounds_since_peer_ack,
+                                                       bool silence_is_crossing_evidence = true) {
+    return ofdm_burst_transport && physical_frames == 1 &&
+           rto_rounds_since_peer_ack >= 1 &&
+           (rung_idx > kRungIdxQpskR14 ||
+            (!silence_is_crossing_evidence && rung_idx == kRungIdxQpskR14)) &&
            rung_idx < kRungIdxCount;
+}
+
+// A one-frame burst carries no descriptor (the encoder emits BURST_HEADER only for a group), so a
+// rung switch the peer has not yet confirmed cannot ride it: the peer decodes the lone frame at its
+// old rung, fails, and the resend is again one frame - forever (GUI 2026-12-03, 500 Hz, Good 15:
+// 16QAM R2/3 -> 8PSK R2/3 with three of the window's four frames acknowledged; same R2/3 payload,
+// so no regrid added frames; nothing delivered for 14 minutes). The singleton is padded to two
+// frames until an ACK confirms the new rung. Every OFDM burst transport, wideband and 500 Hz.
+inline constexpr bool unconfirmedRungSingletonCarriesDescriptor(bool ofdm_burst_transport,
+                                                                std::size_t physical_frames,
+                                                                bool rung_switch_unconfirmed) {
+    return ofdm_burst_transport && physical_frames == 1 && rung_switch_unconfirmed;
 }
 
 inline uint32_t computeNarrowOFDMAckTimeoutMs(

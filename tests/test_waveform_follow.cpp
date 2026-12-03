@@ -1343,16 +1343,28 @@ void test_ofdm_single_frame_ends_its_turn() {
         const char* which = narrow ? "narrow" : "wide";
         CHECK(ConnectionAdaptiveTestAccess::sendBufferedSingleFrame(c, Bytes(40, 0x5A)),
               "one OFDM DATA frame in flight");
-        CHECK(sent.size() == 1, "the single frame goes out on its own");
-        if (!sent.empty()) {
-            const auto first = v2::DataFrame::deserialize(sent.back());
-            CHECK(first && (first->flags & v2::Flags::PHYSICAL_BURST_END) != 0,
-                  std::string(which) + ": the single frame carries the end-of-turn marker");
+        if (narrow) {
+            // 500 Hz: a lone data frame always leaves as a two-frame group (frame + addressed-away
+            // pad) so the descriptor carries it: the warm 500 Hz receiver read a full-anchor singleton
+            // as a group-start marker and never answered it (BUG-NARROW-SINGLETON-RESEND-UNANSWERED).
+            CHECK(sent.size() == 2 && burst_frames == 2 &&
+                      v2::isOFDMBurstPadHeader(v2::parseHeader(sent.back())),
+                  "narrow: the single frame leaves as a padded group");
+        } else {
+            CHECK(sent.size() == 1, "the single frame goes out on its own");
+            if (!sent.empty()) {
+                const auto first = v2::DataFrame::deserialize(sent.back());
+                CHECK(first && (first->flags & v2::Flags::PHYSICAL_BURST_END) != 0,
+                      std::string(which) + ": the single frame carries the end-of-turn marker");
+            }
         }
         const size_t before = sent.size();
         for (int ms = 0; ms < 120000 && sent.size() == before; ms += 100) c.tick(100);
         CHECK(sent.size() > before, "the retransmission timeout resends it");
-        if (sent.size() > before && !narrow) {
+        if (sent.size() > before && narrow) {
+            CHECK(burst_frames == 2 && v2::isOFDMBurstPadHeader(v2::parseHeader(sent.back())),
+                  "narrow: the resend leaves as a padded group too");
+        } else if (sent.size() > before && !narrow) {
             // Wide QPSK R1/2 is above the bottom rung: the resend after a silent round is a
             // two-frame group (frame + addressed-away pad) so a descriptor carries it
             // (BUG-LATENT-CRATER-ONE-RUNG); the burst encoder stamps that group's end.

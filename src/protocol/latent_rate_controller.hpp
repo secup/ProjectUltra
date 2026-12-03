@@ -254,6 +254,77 @@ inline float latentSeedXForRung(uint8_t idx) {
     return latentThetaForRung(idx) + std::log(p / (1.0f - p)) / latentSlopePerDb();
 }
 
+// ── 500 Hz LINK MODEL (OFDM_NARROW) ─────────────────────────────────────────
+//
+// The table above is a WIDEBAND measurement: 59 carriers over 2.8 kHz, where a fade takes part of
+// the band and the frame's other carriers carry it. A 500 Hz channel fades FLAT, so a rung's FER
+// against the channel SNR is an outage curve (the code's AWGN threshold against the instantaneous
+// fade) rather than a waterfall: a shallower slope and the AWGN-like SPACING of the codes, not the
+// fading-shaped one. The latent x absorbs a common offset, never a spacing or a slope, so the
+// narrowband session needs its own table (BUG-NARROW-NO-ADAPT: with the wideband one, one faded
+// 8PSK R2/3 group dropped the controller three rungs and the session crawled back on 3.45 s QPSK
+// frames). Measured the way the wideband set was: tools/measure_ack_fer --waveform narrow
+// --geometry production --config data4_full --preroll-ms 200 --cfo-hz 7.3 --tx-peak 0.5
+// --peak-control (the production TX), ITU Good, 6 seeds x 16 frames per point, 0-28 dB in 2 dB;
+// theta and slope by maximum likelihood with the controller's own success clamps.
+//
+//     rung          theta  free fit (theta / slope)   FER % at 0 / 8 / 16 / 24 dB
+//     QPSK R1/4     -2.0    -1.6 / 0.32               40 /  4 /  0 /  0
+//     QPSK R1/2      0.2     0.2 / 0.28               52 / 10 /  1 /  0
+//     QPSK R2/3      2.8     2.6 / 0.28               68 / 19 /  1 /  0
+//     QPSK R3/4      4.4     4.2 / 0.25               77 / 27 /  5 /  0
+//     8PSK R2/3      7.4     7.4 / 0.33               98 / 39 /  9 /  0
+//     8PSK R3/4      9.4     9.4 / 0.29              100 / 52 / 15 /  5
+//     16QAM R1/2     7.8     7.8 / 0.35               98 / 40 /  9 /  0
+//     16QAM R2/3    11.0    10.8 / 0.33              100 / 67 / 17 /  5
+//     16QAM R3/4    13.0    12.8 / 0.31              100 / 83 / 24 / 10
+//     32QAM R2/3    17.8    17.8 / 0.29              100 /100 / 53 / 16
+//     64QAM R2/3    19.6    19.6 / 0.29              100 /100 / 66 / 24
+//     64QAM R3/4    22.0    22.0 / 0.29              100 /100 / 84 / 36
+//
+// theta is refitted at the shared slope 0.29 (the median of the twelve free fits, 0.25-0.35; the
+// wideband set's 0.41). Against QPSK R1/2 the SPACING is close to the wideband set's up to 16QAM
+// R2/3 (8PSK R2/3 +7.2 against +7.4, 16QAM R2/3 +10.8 against +10.5) and wider above it (64QAM R3/4
+// +21.8 against +18.4); the SLOPE is the difference that matters: a flat fade is an outage, whose
+// FER falls one decade per 10 dB (logistic slope ln(10)/10 = 0.23 /dB in the tail) - QPSK R1/4
+// loses 40 % at 0 dB where the Rayleigh outage of its threshold predicts ~36 %. One lost frame in a
+// group therefore says less about x than on wideband, and the posterior moves less per group.
+inline constexpr float kLatentSlopePerDbNarrow = 0.29f;
+inline float latentNarrowThetaForRung(uint8_t idx) {
+    switch (idx) {
+        case kRungIdxQpskR14: return -2.0f;
+        case kRungIdxQpskR12: return  0.2f;
+        case kRungIdxQpskR23: return  2.8f;
+        case kRungIdxQpskR34: return  4.4f;
+        case kRungIdxQam8R23: return  7.4f;
+        case kRungIdxQam8R34: return  9.4f;
+        case kRungIdxQam16R12: return  7.8f;
+        case kRungIdxQam16R23: return 11.0f;
+        case kRungIdxQam16R34: return 13.0f;
+        case kRungIdxQam32R23: return 17.8f;
+        case kRungIdxQam64R23: return 19.6f;
+        case kRungIdxQam64R34: return 22.0f;
+        default: return 99.0f;
+    }
+}
+
+enum class LatentLinkGeometry : uint8_t { Wideband = 0, Narrowband = 1 };
+
+inline float latentThetaForRung(uint8_t idx, LatentLinkGeometry g) {
+    return g == LatentLinkGeometry::Narrowband ? latentNarrowThetaForRung(idx)
+                                               : latentThetaForRung(idx);
+}
+inline float latentSlopePerDb(LatentLinkGeometry g) {
+    return g == LatentLinkGeometry::Narrowband ? kLatentSlopePerDbNarrow : latentSlopePerDb();
+}
+// The seed's rule is the measured set's (the connect pick succeeds with p = 0.9) on both
+// geometries: the narrowband table is a measured 50 %-FER set.
+inline float latentSeedXForRung(uint8_t idx, LatentLinkGeometry g) {
+    if (g == LatentLinkGeometry::Wideband) return latentSeedXForRung(idx);
+    const float p = kLatentSeedSuccessMeasured;
+    return latentNarrowThetaForRung(idx) + std::log(p / (1.0f - p)) / kLatentSlopePerDbNarrow;
+}
+
 // ULTRA_LATENT_ANCHORS=measured (or 1) selects the measured set; read once, with a
 // test override. A WIRE-INVISIBLE but behaviour-defining choice: set it on both stations (the
 // receiver holds rate authority).
@@ -328,6 +399,7 @@ public:
     void reset() {
         for (int i = 0; i < kBins; ++i) logp_[i] = 0.0f;
         normalise();
+        geometry_ = LatentLinkGeometry::Wideband;
         have_prior_ = false;
         observations_ = 0;
         decisions_ = 0;
@@ -336,6 +408,17 @@ public:
     // Seed from the connect-time pick. Minstrel starts from ignorance because at 2000 pkt/s
     // it can afford to; we get one observation per 9.5 s and cannot. sigma is the measured
     // connect-snapshot spread (+-2-3 dB, a single fade snapshot).
+    // The link model the posterior is fitted against (one per waveform geometry). Set it
+    // before the first seedPrior/observe of a QSO; reset() returns to wideband.
+    void setLinkGeometry(LatentLinkGeometry g) { geometry_ = g; }
+    LatentLinkGeometry linkGeometry() const { return geometry_; }
+    float thetaFor(uint8_t rung) const { return latentThetaForRung(rung, geometry_); }
+    float seedXFor(uint8_t rung) const { return latentSeedXForRung(rung, geometry_); }
+    // P(frame decodes on rung r | x) under this controller's link model.
+    float successProbFor(float x, uint8_t rung) const {
+        return successProb(x, thetaFor(rung), latentSlopePerDb(geometry_));
+    }
+
     void seedPrior(float x0, float sigma_db = 3.0f) {
         const float s2 = std::max(0.25f, sigma_db * sigma_db);
         for (int i = 0; i < kBins; ++i) {
@@ -355,10 +438,9 @@ public:
     void observe(uint8_t rung, int k, int M, float n_eff_per_group = 2.2f) {
         if (M <= 0 || rung >= kRungIdxCount) return;
         k = std::clamp(k, 0, M);
-        const float theta = latentThetaForRung(rung);
         const float w = std::clamp(n_eff_per_group / static_cast<float>(M), 0.05f, 1.0f);
         for (int i = 0; i < kBins; ++i) {
-            const float p = successProb(binX(i), theta);
+            const float p = successProbFor(binX(i), rung);
             logp_[i] += w * (static_cast<float>(k) * std::log(p) +
                              static_cast<float>(M - k) * std::log(1.0f - p));
         }
@@ -441,7 +523,7 @@ public:
             if (ceiling != kRungIdxNone && r > ceiling) continue;
             const auto& physical = geometry[r];
             if (!physical.valid()) continue;
-            float p = successProb(out.x_used, latentThetaForRung(r));
+            float p = successProbFor(out.x_used, r);
             if (p > robust_p) {
                 robust_p = p;
                 robust = r;
@@ -496,7 +578,10 @@ public:
     int decisions() const { return decisions_; }
 
     static float successProb(float x, float theta) {
-        const float z = latentSlopePerDb() * (x - theta);
+        return successProb(x, theta, latentSlopePerDb());
+    }
+    static float successProb(float x, float theta, float slope_per_db) {
+        const float z = slope_per_db * (x - theta);
         const float p = 1.0f / (1.0f + std::exp(-std::clamp(z, -40.0f, 40.0f)));
         return std::clamp(p, kLatentMinSuccess, kLatentMaxSuccess);
     }
@@ -513,6 +598,7 @@ private:
     }
 
     float logp_[kBins] = {};
+    LatentLinkGeometry geometry_ = LatentLinkGeometry::Wideband;
     bool have_prior_ = false;
     int observations_ = 0;
     int decisions_ = 0;

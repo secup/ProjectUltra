@@ -1109,6 +1109,8 @@ void Connection::enterConnected(bool automatic_rate_allowed) {
     follow_fallback_age_ms_ = 0;
     ms_since_rx_burst_verdict_ = UINT64_MAX;
     rto_rounds_since_peer_ack_ = 0;
+    rung_switch_unconfirmed_ = false;
+    rung_switch_burst_sent_ = false;
     escape_silence_hold_logged_ = false;
     probation_.reset();
     up_crossing_held_groups_ = -1;

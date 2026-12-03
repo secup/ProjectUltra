@@ -1296,6 +1296,13 @@ private:
     // Retransmission-timeout rounds since the peer was last heard (any ACK round resets it): the
     // escapes need the latest round to have drawn an ACK (escapeHasPeerEvidence).
     int rto_rounds_since_peer_ack_ = 0;
+    // A descriptor-committed rung switch the peer has not yet confirmed (BUG-SWITCH-SINGLETON-NO-
+    // DESCRIPTOR): set at commitLocalModeSwitch, cleared by the first ACK with progress for a burst
+    // sent after the commit (its frames were on the new rung, so the peer decoded them there).
+    // Until then a one-frame burst is padded so the descriptor that announces the rung rides it.
+    bool rung_switch_unconfirmed_ = false;
+    bool rung_switch_burst_sent_ = false;
+    void noteRungSwitchBurstEgress(const std::vector<Bytes>& frames);
     bool escape_silence_hold_logged_ = false;
     bool waveform_follow_enabled_ = connection_policy::waveformFollowEnabled();  // the knob
     bool waveform_follow_dual_listen_ = connection_policy::waveformFollowDualListen();  // "=2"

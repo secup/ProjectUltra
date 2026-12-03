@@ -10,6 +10,69 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-03 — 500 Hz: two 8-codeword frames per burst; climb-only rate adaptation on by default; lone frames no longer stall or deadlock
+
+**What was broken / measured.**
+1. **500 Hz frames were short codewords.** A narrowband burst was 4 frames of 4 codewords, each frame
+   one 2592-bit turbo codeword with its own 2 LTS symbols - a cap from an LDPC-era sim A/B. Measured on
+   today's turbo frames (`measure_ack_fer --waveform narrow --frame-cw 4|8|16 --cp medium`, production
+   TX, 7.3 Hz, frame 0 of each run dropped): longer frames decode ~1-1.5 dB lower on AWGN (64QAM R2/3 at
+   15 dB 83 / 12 / 0 % FER at 4 / 8 / 16 codewords; 32QAM R2/3 at 12 dB 100 / 62 / 4 %) and lose fewer
+   frames on ITU Good at every SNR (8PSK R2/3 at 14 dB 23 / 10 / 8 %; 16QAM R3/4 at 18 dB 31 / 23 / 21 %;
+   32QAM R2/3 at 22 dB 27 / 19 %): a longer codeword averages over more of the fade.
+2. **BUG-SWITCH-SINGLETON-NO-DESCRIPTOR (P1, with `ULTRA_NARROW_RATE_ADAPT=1`).** A receiver-commanded
+   rung switch committed on a burst the selective-repeat window cut to one frame (three of four
+   acknowledged, same R2/3 payload so no regrid); a one-frame burst carries no descriptor, the peer
+   decoded every resend at its old rung, and the transfer delivered nothing for 14 minutes.
+3. **The rate adaptation's link model was the wideband one** (BUG-NARROW-NO-ADAPT): re-measured on 500 Hz
+   frames, every rung on ITU Good, the FER slope is 0.29 /dB against the wideband 0.41 - a flat fade is
+   an outage. And the EVM window demoted on ONE 500 Hz group, which is one fade realization.
+
+**What changed.**
+- `connection_policy::kNarrowOFDMFrameCodewords` = 8 (`recommendCWCount` narrow branch),
+  `narrowOFDMBurstFrames(cw)` = 16 / cw (2): the burst keeps its 16 codewords and its airtime
+  (`prepareUnifiedBurstWindow` and the timeout-repair cap now bound a 500 Hz key-down to it, as the
+  airtime budget does on wideband); the selective-repeat window is two bursts
+  (`narrowOFDMArqWindowFrames`, 4), so a round's holes ride the next burst with new frames - with the
+  window equal to the burst, one lost base frame left the next round a lone frame (GUI Moderate 20:
+  7 padded lone rounds, 310 -> 250 bps). The rate selector prices one burst per cycle.
+- `Connection::rung_switch_unconfirmed_`: set at `commitLocalModeSwitch`, cleared by the first ACK with
+  progress for a burst sent after it (`noteArqRoundOutcome`, `noteRungSwitchBurstEgress`); meanwhile a
+  one-frame data burst is padded to two so the descriptor rides it
+  (`connection_policy::unconfirmedRungSingletonCarriesDescriptor`, both the flush and the RTO path;
+  every OFDM burst transport).
+- `LatentLinkGeometry` + `latentNarrowThetaForRung` / `kLatentSlopePerDbNarrow` (500 Hz table, 6 seeds x
+  16 frames x 15 SNRs per rung), selected at the seed for an OFDM_NARROW session;
+  `EvmRateSelector::setFlatFadingLink` / `demotionReady`: on a 500 Hz link the window demotes against
+  the posterior only with two groups in it. Wideband unchanged.
+- `connection_policy::flatFadingRungCommand`: on a flat-fading (500 Hz) link the receiver's command
+  goes below the incumbent only when the EVM window (two groups) predicts the incumbent dead;
+  climbs pass (they rest on the decoded frames' EVM, which a receive IF filter does not distort).
+- **BUG-NARROW-SINGLETON-RESEND-UNANSWERED (P1):** a lone 500 Hz data frame (full anchor, no descriptor)
+  reached a warm receiver as a group-start marker and was abandoned unanswered: 60-77 s stalls (GUI Good
+  15 fixed rung 150 against 400 bps; Moderate 15 70 s on one frame). Every 500 Hz lone data frame now
+  leaves as a two-frame group with the pad frame (`appendSilentSingletonDescriptorPad`), and the
+  after-silence pad (`silentSingletonCarriesDescriptor`) covers every OFDM burst transport (500 Hz: the
+  bottom rung too, no down-crossing there).
+- **`ULTRA_NARROW_RATE_ADAPT` default ON, climb-only.** Before the climb-only rule, with all of the above, the GUI A/B (6 KB, `--rx-filter
+  1250-1750`) gains on AWGN, where the connect pick is wrong (+29 %, +104 %, +45 %), and loses on fading
+  (Good 20 -7 %, Moderate 15 -16 %, Moderate 20 -32 %): on a flat-fading 500 Hz channel a lower rung
+  loses as many frames (Moderate 20: 42 frames sent for the file in both arms) on slower frames.
+  Climb-only (same binary both arms, 2 x 8 frames, 6 KB): the 7 fading cases that start on 8PSK R2/3
+  2650 -> 2660 bps (no switch, identical by construction); AWGN 10 90 -> 290, AWGN 15 300 -> 430, AWGN 20
+  rescued from QPSK R1/2 and R1/4 picks; two no-switch cases swung either way on the lone-frame stall above.
+- `tools/sc_narrow_bench` unchanged; report `docs/NARROWBAND_500HZ_2026_12_02.md` §5 and §7.
+
+**Verification.** CTest 138/138 (`LatentRateController`: the GUI's Good 15 trace replays the wideband
+model's demotion exactly and holds 8PSK R2/3 on the 500 Hz one; `EvmRateSelector`; `ConnectionPolicy`:
+the burst keeps 16 codewords at any frame size, the unconfirmed-rung singleton rule, the flat-fading
+climb-only rule). GUI frame-structure A/B (fixed rung, 6 KB, 500 Hz IF filter, 4 x 4 -> 2 x 8, same-start
+pairs): Good 15/20 2010 -> 2110 bps (5 pairs), Good 10 220 -> 290, Moderate 20 680 -> 770 (2 pairs),
+Moderate 15 270 -> 210, AWGN 10/15 460 -> 420 (6 KB quantization: 8 bursts against 9); total +4.4 %
+(report §7b). Final GUI A/B, one binary, 8 KB (report §7d): the old shape (4 x 4, window = burst, fixed
+rung) against the shipped defaults (2 x 8, window = two bursts, climb-only, lone frames padded) on 8
+cases 2490 -> 3000 bps (+20 %); AWGN 10 110 -> 420 (climb from the filter-capped QPSK R1/4 pick).
+
 ## 2026-12-02 (night) — 500 Hz: narrowband peak control and rate adaptation behind switches, measurement fixes, single-carrier verdict
 
 **What broke / what was found** (docs/NARROWBAND_500HZ_2026_12_02.md has the numbers):
@@ -90,7 +153,7 @@ data burst) up to a 2 dB reading although it bought no reliability there (gate h
 - Narrowband rate adaptation (BUG-NARROW-NO-ADAPT) implemented behind `ULTRA_NARROW_RATE_ADAPT=1`,
   default off: `Connection::ofdmRateLadderActive` opens the receiver authority, the sender's obey, the
   descriptor switch and its adoption to OFDM_NARROW; `latentRateCandidateGeometryFor` prices
-  narrowband rungs with narrowband timing (`kNarrowOFDMWindowFrames`).
+  narrowband rungs with narrowband timing (`kNarrowOFDMBurstFrames`).
 - `tools/sc_narrow_bench` (new, bench only): a single-carrier 500 Hz PHY prototype (400 baud RRC,
   preamble + unique words, T/2 RLS-DFE, APSK labelled by binary switching, turbo frames of
   OFDM_NARROW's 2592 air bits, normalized to the hardware TX peak). `measure_ack_fer --tx-peak P`

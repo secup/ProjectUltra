@@ -124,19 +124,29 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
   FFT=2048, 21 carriers (1265.6-1757.8 Hz), the geometry applied inside ModemEngine
   (`applyOfdmGeometryFor`) for GUI, TNC and CLI alike. Negotiated only when asked for (forced
   waveform, or the responder heard a narrowband chirp); automatic sessions never pick it.
-- Same burst transport as wideband (descriptor + 4-CW frames, light LTS members) but EVERY burst
+- Same burst transport as wideband (descriptor + light LTS members) but EVERY burst
   carries a chirp anchor: no structure acquisition on narrowband (its detector is wideband-only).
-  ARQ selective-repeat **window=4**; timing from `narrowOFDMFrameTiming(mod, rate, cw)` incl. the
+  Since 2026-12-03 a burst is TWO 8-codeword frames (16 codewords, as the 4 x 4 before;
+  `kNarrowOFDMFrameCodewords`, `narrowOFDMBurstFrames(cw)`: one longer turbo codeword per frame,
+  lower FER on AWGN/Good/Moderate-8PSK), and a lone data frame always leaves padded to a two-frame
+  group (a warm receiver ignored lone full-anchor frames, BUG-NARROW-SINGLETON-RESEND-UNANSWERED).
+  Each key-down carries one burst (16 / cw frames, `narrowOFDMBurstFrames`, **2**); the selective-repeat
+  window is two bursts (`narrowOFDMArqWindowFrames`, **4**) so a round's holes ride the next burst with
+  new frames; timing from `narrowOFDMFrameTiming(mod, rate, cw)` incl. the
   2.2 s anchor + descriptor (ACK timeout ~19-21 s). Tone ACKs use the narrowband band plan
   (1375-1600 Hz, no diversity). The narrowband handshake (MC-DPSK) is 4 orthogonal carriers
   1289-1711 Hz, 1024-sample symbols. Per-carrier SNR is 7.5 dB above wideband at the same in-band
   SNR (the modulator keeps the per-symbol power across geometries since 2026-11-10), but a 500 Hz
-  channel fades FLAT (no frequency diversity). 500 ms anchor sweeps, 4 frames per burst. Measured
+  channel fades FLAT (no frequency diversity). 500 ms anchor sweeps. Measured
   (GUI, 4 KB): 8PSK R2/3 430 bps at AWGN 20 and Good 20, 390 at Moderate 20; QPSK R3/4 340 bps behind
-  a 500 Hz IF filter (`gui_qso_scenario.sh --rx-filter 1250-1750`). Rate: fixed per session
-  (adaptation is wideband-only, BUG-NARROW-NO-ADAPT) from the measured `kNarrowCoherentLadder`
-  (QPSK R1/2 8, R2/3 12, R3/4 15, 8PSK R2/3 17 dB; one column for every channel class, capped below
-  16QAM which fails on Moderate).
+  a 500 Hz IF filter (`gui_qso_scenario.sh --rx-filter 1250-1750`). Rate: the connect pick from
+  `kNarrowCoherentLadder` (QPSK R1/2 8, R2/3 12, R3/4 15, 8PSK R2/3 17 dB; one column for every
+  channel class), then CLIMB-ONLY adaptation (default ON since 2026-12-03, `ULTRA_NARROW_RATE_ADAPT=0`
+  off): the receiver climbs on its decoded frames' EVM up to 8PSK R2/3 and commands a lower rung only
+  when the incumbent is dead (`flatFadingRungCommand`) - a lower 500 Hz rung loses as many frames on a
+  flat fade, on slower frames. The connect reading is WRONG behind a 500 Hz IF filter (phase readings
+  cap at ~10-14 dB, the power-ratio reading runs ~6.5 dB high; BUG-NARROW-CONNECT-PICK-SCATTER): the
+  climb rescues a low pick. The latent controller uses its 500 Hz link model there (`LatentLinkGeometry`).
 
 ### Mode Selection Flow
 1. Connection starts in MC-DPSK for PING/PONG/CONNECT (wideband or narrowband chirp).
@@ -155,7 +165,7 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
    Crossings rest on evidence: the sender crosses down only at a round's timeout with the peer unheard
    for two rounds; the receiver crosses up only on a reading from the acknowledged burst that carries
    a physical SNR.
-5. `enterConnected()` → `configureArqForCurrentDataMode()` sets ARQ window per mode: MC-DPSK timing-derived 1–5, OFDM_NARROW 4, wideband OFDM 8 default / up to 16. (Only `BurstStopAndWaitController` on the burst-transport path is true window=1.)
+5. `enterConnected()` → `configureArqForCurrentDataMode()` sets ARQ window per mode: MC-DPSK timing-derived 1–5, OFDM_NARROW two bursts (4 at the default 8-codeword frame; a burst is 2), wideband OFDM 8 default / up to 16. (Only `BurstStopAndWaitController` on the burst-transport path is true window=1.)
 6. StreamingEncoder/Decoder check `mode_`; `isOFDMMode()` unifies the OFDM family.
 
 ### NEVER MIX THESE:

@@ -106,6 +106,33 @@ LatentRateController::RungGeometryTable mpg20SelectorGeometry(uint8_t incumbent)
     return table;
 }
 
+// The receiver authority's 500 Hz pricing (Connection::latentRateCandidateGeometryFor,
+// OFDM_NARROW branch): every burst carries the anchor and the descriptor, then four 4-codeword
+// frames; the round adds the tone ACK, the median non-data time and the receiver's SACK hold.
+LatentRateController::RungGeometryTable narrowGeometry() {
+    LatentRateController::RungGeometryTable table{};
+    for (uint8_t r = kRungIdxQpskR14; r < kRungIdxCount; ++r) {
+        const auto c = coherentRungFromIndex(r);
+        if (!coherentRungLocallyEnabled(c.mod, c.rate)) continue;
+        const int cw = connection_policy::receiverRateCommandCandidateCWCount(
+            c.mod, c.rate, WaveformMode::OFDM_NARROW);
+        const size_t payload = v2::ofdmSessionPayloadCapacity(c.rate, cw, 27);
+        if (payload <= FileTransferController::FILE_DATA_OVERHEAD) continue;
+        const auto timing = connection_policy::narrowOFDMFrameTiming(c.mod, c.rate, cw);
+        const int frames = static_cast<int>(connection_policy::kNarrowOFDMBurstFrames);
+        const uint32_t burst_ms = connection_policy::kNarrowOFDMFullAnchorExtraMs +
+                                  timing.ack_ms + timing.data_ms * static_cast<uint32_t>(frames);
+        table[r] = {
+            static_cast<float>(payload - FileTransferController::FILE_DATA_OVERHEAD),
+            frames,
+            static_cast<float>(burst_ms + kNonDataCycleMs +
+                               connection_policy::kToneBurstReceiverSackHoldMs) / 1000.0f,
+        };
+        table[r].frame_airtime_s = static_cast<float>(timing.data_ms) / 1000.0f;
+    }
+    return table;
+}
+
 LatentRateController::Pick pick(LatentRateController& c, int frames = kFramesPerGroup) {
     return c.best(productionGeometry(frames), kRungIdxNone);
 }
@@ -456,12 +483,62 @@ void test_operator_constraints_cover_latent_early_return() {
           "automatic startup exploration is available when no operator pin exists");
 }
 
+
+// ── 500 Hz link model (BUG-NARROW-NO-ADAPT) ──────────────────────────────────
+void test_narrowband_link_model_is_selected_and_reset() {
+    LatentRateController c;
+    CHECK(c.linkGeometry() == LatentLinkGeometry::Wideband, "a fresh controller is wideband");
+    c.setLinkGeometry(LatentLinkGeometry::Narrowband);
+    CHECK(std::fabs(c.successProbFor(latentNarrowThetaForRung(kRungIdxQam8R23), kRungIdxQam8R23) -
+                    0.5f) < 1e-4f,
+          "narrowband theta is the 50 % point of the narrowband model");
+    const float x = latentNarrowThetaForRung(kRungIdxQam8R23) + 3.0f;
+    const float expect = 1.0f / (1.0f + std::exp(-kLatentSlopePerDbNarrow * 3.0f));
+    CHECK(std::fabs(c.successProbFor(x, kRungIdxQam8R23) - expect) < 1e-4f,
+          "narrowband model uses the narrowband slope");
+    c.reset();
+    CHECK(c.linkGeometry() == LatentLinkGeometry::Wideband, "reset() returns to the wideband model");
+}
+
+// The GUI trace (2026-12-02, Good 15 dB, seed 43, 500 Hz IF filter): connect pick 8PSK R2/3, first
+// group 3/4. On the wideband model the authority went 8PSK R2/3 -> QPSK R3/4 on that one group, then
+// 2/4 took it to QPSK R2/3, and the session crawled back on 3.45 s QPSK frames (290 bps against the
+// fixed rung's 320). On a 500 Hz channel one lost frame in four is the outage tail of a rung that is
+// still the best: measured FER at 14-16 dB 8PSK R2/3 9-12 %, QPSK R3/4 5-9 %, and 8PSK carries 1.5x the
+// bits per second of air.
+void test_narrowband_one_lossy_group_keeps_the_rung() {
+    const auto geometry = narrowGeometry();
+    CHECK(geometry[kRungIdxQam8R23].valid() && geometry[kRungIdxQpskR34].valid(),
+          "precondition: narrowband geometry prices 8PSK R2/3 and QPSK R3/4");
+
+    LatentRateController wide;
+    wide.seedPrior(wide.seedXFor(kRungIdxQam8R23), 3.0f);
+    wide.observe(kRungIdxQam8R23, 3, 4);
+    wide.relax(0.35f);
+    const auto wide_pick = wide.best(geometry);
+
+    LatentRateController narrow;
+    narrow.setLinkGeometry(LatentLinkGeometry::Narrowband);
+    narrow.seedPrior(narrow.seedXFor(kRungIdxQam8R23), 3.0f);
+    narrow.observe(kRungIdxQam8R23, 3, 4);
+    narrow.relax(0.35f);
+    const auto narrow_pick = narrow.best(geometry);
+    std::cout << "  narrow trace: wide model -> idx " << int(wide_pick.rung) << " (x_p25 "
+              << wide_pick.x_used << "), narrow model -> idx " << int(narrow_pick.rung)
+              << " (x_p25 " << narrow_pick.x_used << ")\n";
+    CHECK(wide_pick.rung < kRungIdxQam8R23,
+          "precondition (the bug): the wideband model demotes 8PSK R2/3 on one 3/4 group");
+    CHECK(narrow_pick.rung >= kRungIdxQam8R23,
+          "the narrowband model keeps 8PSK R2/3 (or higher) after one 3/4 group");
+}
 }  // namespace
 
 int main() {
     std::cout << "=== Latent Rate Controller Tests ===\n";
     unsetenv("ULTRA_MAX_BURST_AIRTIME_MS");
     test_evidence_survives_rung_change();
+    test_narrowband_link_model_is_selected_and_reset();
+    test_narrowband_one_lossy_group_keeps_the_rung();
     test_common_mode_calibration_error_cancels();
     test_exact_production_geometry_and_no_eta_double_count();
     test_ranking_matches_measured_ordering();

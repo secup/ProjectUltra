@@ -264,7 +264,14 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
             latent_bootstrap_rung_ != kRungIdxNone
                 ? latent_bootstrap_rung_
                 : cur;
-        latent_ctl_.seedPrior(latentSeedXForRung(seed_rung), 3.0f);
+        // A 500 Hz session fits its posterior against the narrowband link model: the
+        // wideband table's rung spacing and slope are measured where a fade takes part of
+        // 59 carriers, and a 500 Hz channel fades flat.
+        const bool narrow_link = negotiated_mode_ == WaveformMode::OFDM_NARROW;
+        latent_ctl_.setLinkGeometry(narrow_link ? LatentLinkGeometry::Narrowband
+                                                : LatentLinkGeometry::Wideband);
+        evm_selector_.setFlatFadingLink(narrow_link);
+        latent_ctl_.seedPrior(latent_ctl_.seedXFor(seed_rung), 3.0f);
         latent_bootstrap_rung_ = kRungIdxNone;
     }
 
@@ -411,7 +418,7 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
                 evm_pick.rung = cur;
                 evm_pick.goodput = evmPredictedGoodput(geometry, cur);
                 evm_decided = true;
-            } else if (latent_rung != kRungIdxNone &&
+            } else if (latent_rung != kRungIdxNone && evm_selector_.demotionReady() &&
                        evm_selector_.successProb(latent_rung) <
                            LatentRateController::kDeadProb) {
                 // DEAD-RUNG VETO, the climb's mirror. The posterior learns only from
@@ -436,7 +443,8 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
                 evm_decided = evm_pick.rung < latent_rung;
                 if (!evm_decided) evm_pick = {};
             } else if (latent_rung != kRungIdxNone && latent_rung > kRungIdxQpskR14 &&
-                       latent_rung < kRungIdxCount && geometry[latent_rung].valid()) {
+                       latent_rung < kRungIdxCount && geometry[latent_rung].valid() &&
+                       evm_selector_.demotionReady()) {
                 // HOLD MUST PAY (BUG-LATENT-CRATER-ONE-RUNG), the climb-must-pay
                 // rule's mirror. A 0/M crater moves the posterior about one rung (its
                 // likelihood is flat far below theta), so after a sudden drop it would hold
@@ -490,8 +498,8 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
     const bool target_enabled =
         snapRungIndexDownToEnabled(startup_target) == startup_target &&
         (latent_ceiling == kRungIdxNone || startup_target <= latent_ceiling);
-    const float target_p_at_decision = LatentRateController::successProb(
-        best.x_used, latentThetaForRung(startup_target));
+    const float target_p_at_decision =
+        latent_ctl_.successProbFor(best.x_used, startup_target);
     const char* startup_note = "";
 
     const bool automatic_rate_allowed =
@@ -619,6 +627,22 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
     if (negotiated_mode_ == WaveformMode::OFDM_NARROW && lat_cmd != kRungIdxNone &&
         (lat_cmd & 0x0F) > connection_policy::narrowRungCap()) {
         lat_cmd = connection_policy::narrowRungCap();
+    }
+    // Climb-only on a flat-fading link: down only off a dead rung (connection_policy::
+    // flatFadingRungCommand).
+    if (evm_selector_.flatFadingLink() && cur < kRungIdxCount) {
+        const bool incumbent_dead = evm_selector_.ready() && evm_selector_.demotionReady() &&
+                                    evm_selector_.successProb(cur) <
+                                        LatentRateController::kDeadProb;
+        const uint8_t held = connection_policy::flatFadingRungCommand(cur, lat_cmd, incumbent_dead);
+        if (held != lat_cmd) {
+            LOG_MODEM(INFO,
+                      "Connection: flat-fading link holds idx %u (command %u, incumbent P %.2f "
+                      "not dead)",
+                      static_cast<unsigned>(cur), static_cast<unsigned>(lat_cmd),
+                      evm_selector_.ready() ? evm_selector_.successProb(cur) : -1.0f);
+            lat_cmd = held;
+        }
     }
     rx_authority_cmd_ = lat_cmd;
     std::string evm_note;
@@ -1255,6 +1279,11 @@ void Connection::noteArqRoundOutcome(int progress_frames, const char* origin) {
             // command MC-DPSK), not a dead link.
             follow_silent_rounds_ = 0;
         }
+    }
+    if (progress_frames > 0 && rung_switch_burst_sent_) {
+        // The peer decoded frames of a burst sent on the new rung: it has adopted it.
+        rung_switch_unconfirmed_ = false;
+        rung_switch_burst_sent_ = false;
     }
     if (progress_frames > 0) {
         noteFollowOfdmDelivery(progress_frames);  // what OFDM delivers, for the down-crossing
@@ -1960,6 +1989,8 @@ void Connection::commitLocalModeSwitch(Modulation mod, CodeRate rate, int cw_cou
     // across a switch it is total loss. So: FULL anchor on EVERY commit — the
     // +1.2 s of chirp+LTS is the cheapest insurance in the whole budget.
     desc_switch_full_anchor_pending_ = true;
+    rung_switch_unconfirmed_ = true;
+    rung_switch_burst_sent_ = false;
     if (new_spacing != old_spacing) {
         LOG_MODEM(INFO,
                   "Connection: DESC-SWITCH grid change (pilot sp %d -> %d) — full "

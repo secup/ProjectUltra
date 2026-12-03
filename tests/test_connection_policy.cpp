@@ -623,14 +623,24 @@ void test_recommend_cw_count() {
               v2::kDefaultFixedFrameCodewords,
           "wide R1/4 stays at default 4 (low-SNR robustness)");
 
-    // OFDM_NARROW: always default 4. Narrow R1/2 frames are ~6 s at CW=8;
-    // window=3 burst would be ~18 s, exceeding typical narrow good-fading
-    // coherence (~10 s). 3-seed sim A/B at SNR=8 R1/2 confirmed CW=8
-    // hit 1/3 catastrophic FAIL (240 s timeout) while CW=4 was 3/3 PASS.
+    // OFDM_NARROW: 8 codewords per frame on every rung, two frames per burst - the burst keeps
+    // its 16 codewords (airtime unchanged), each frame is one longer turbo codeword
+    // (kNarrowOFDMBurstCodewords: measured lower FER on AWGN and ITU Good).
     for (auto rate : {CodeRate::R1_4, CodeRate::R1_2, CodeRate::R2_3, CodeRate::R3_4}) {
-        CHECK(recommendCWCount(rate, WaveformMode::OFDM_NARROW) ==
-                  v2::kDefaultFixedFrameCodewords,
-              "narrow always caps at default 4 (fade-coherence limit)");
+        CHECK(recommendCWCount(rate, WaveformMode::OFDM_NARROW) == kNarrowOFDMFrameCodewords,
+              "narrow frames carry kNarrowOFDMFrameCodewords");
+    }
+    CHECK(kNarrowOFDMFrameCodewords == 8 && narrowOFDMBurstFrames(8) == 2 &&
+              kNarrowOFDMBurstFrames == 2,
+          "a narrow burst is two 8-codeword frames");
+    CHECK(narrowOFDMBurstFrames(4) == 4 && narrowOFDMBurstFrames(16) == 1 &&
+              narrowOFDMBurstFrames(0) == 1,
+          "the burst keeps 16 codewords whatever the frame size (forced CW)");
+    for (int cw : {4, 8, 16}) {
+        CHECK(static_cast<int>(narrowOFDMBurstFrames(cw)) * cw == kNarrowOFDMBurstCodewords,
+              "burst codewords constant across frame sizes");
+        CHECK(narrowOFDMArqWindowFrames(cw) == 2 * narrowOFDMBurstFrames(cw),
+              "the ARQ window holds a burst of holes plus a burst of new frames");
     }
 
     CHECK(recommendCWCount(Modulation::DBPSK, CodeRate::R1_4, WaveformMode::MC_DPSK) == 3,
@@ -1790,7 +1800,39 @@ void test_silent_singleton_carries_descriptor_policy() {
     CHECK(!silentSingletonCarriesDescriptor(true, 2, kRungIdxQpskR23, 2),
           "a group already carries one");
     CHECK(!silentSingletonCarriesDescriptor(false, 1, kRungIdxQpskR23, 2),
-          "MC-DPSK / narrow / no burst transport: unchanged");
+          "MC-DPSK / no burst transport: unchanged (wideband and 500 Hz OFDM both pad)");
+    CHECK(silentSingletonCarriesDescriptor(true, 1, kRungIdxQpskR14, 2,
+                                           /*silence_is_crossing_evidence=*/false),
+          "a link with no down-crossing (500 Hz) pads at the bottom rung too");
+}
+
+void test_unconfirmed_rung_singleton_carries_descriptor_policy() {
+    using ultra::protocol::connection_policy::unconfirmedRungSingletonCarriesDescriptor;
+    CHECK(unconfirmedRungSingletonCarriesDescriptor(true, 1, true),
+          "a singleton on a rung the peer has not confirmed carries the descriptor");
+    CHECK(!unconfirmedRungSingletonCarriesDescriptor(true, 1, false),
+          "once an ACK confirms the rung, singletons stay descriptor-less");
+    CHECK(!unconfirmedRungSingletonCarriesDescriptor(true, 2, true),
+          "a group already carries one");
+    CHECK(!unconfirmedRungSingletonCarriesDescriptor(false, 1, true),
+          "MC-DPSK / no burst transport: unchanged");
+}
+
+void test_flat_fading_rung_command_is_climb_only() {
+    using ultra::protocol::kRungIdxNone;
+    using ultra::protocol::kRungIdxQpskR34;
+    using ultra::protocol::kRungIdxQam8R23;
+    using ultra::protocol::kRungIdxQam16R23;
+    CHECK(flatFadingRungCommand(kRungIdxQam8R23, kRungIdxQpskR34, false) == kRungIdxQam8R23,
+          "a live incumbent is held against a demotion");
+    CHECK(flatFadingRungCommand(kRungIdxQam8R23, kRungIdxQpskR34, true) == kRungIdxQpskR34,
+          "a dead incumbent is left");
+    CHECK(flatFadingRungCommand(kRungIdxQpskR34, kRungIdxQam8R23, false) == kRungIdxQam8R23,
+          "climbs pass");
+    CHECK(flatFadingRungCommand(kRungIdxQam8R23, kRungIdxQam8R23, false) == kRungIdxQam8R23 &&
+              flatFadingRungCommand(kRungIdxQam8R23, kRungIdxNone, false) == kRungIdxNone &&
+              flatFadingRungCommand(kRungIdxNone, kRungIdxQam16R23, false) == kRungIdxQam16R23,
+          "hold / no command / no incumbent pass unchanged");
 }
 
 void test_anchored_backstop_payload_evidence_forbids_fake_crater() {
@@ -1933,6 +1975,8 @@ int main() {
     test_anchored_backstop_reconfirm_fit();
     test_anchored_backstop_payload_evidence_forbids_fake_crater();
     test_silent_singleton_carries_descriptor_policy();
+    test_unconfirmed_rung_singleton_carries_descriptor_policy();
+    test_flat_fading_rung_command_is_climb_only();
     test_scripted_disconnect_quit_requires_protocol_completion();
 
     if (tests_failed != 0) {

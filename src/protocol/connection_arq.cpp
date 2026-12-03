@@ -1063,13 +1063,17 @@ void Connection::configureArqForCurrentDataMode() {
                   config_.mc_dpsk_num_carriers,
                   config_.mc_dpsk_samples_per_symbol);
     } else if (negotiated_mode_ == WaveformMode::OFDM_NARROW) {
-        // Selective-repeat window=4. Every coherent narrowband burst pays a chirp anchor, a
-        // descriptor and a turnaround (~3.4 s at 500 ms chirps) whatever its length; at 3
-        // frames that is 30 % of the cycle. A fade that hits several frames costs the same
-        // retransmissions at any window under selective repeat; the window only sets how
-        // often the fixed cost is paid. The ACK timeout scales with it
+        // A burst is 16 codewords in frames of this session's size (narrowOFDMBurstFrames: 2 at
+        // the default 8; prepareUnifiedBurstWindow caps each key-down to it), and the selective-
+        // repeat window is two bursts (narrowOFDMArqWindowFrames), so a round's holes ride the next
+        // burst with new frames. Every coherent narrowband burst pays a chirp anchor, a descriptor
+        // and a turnaround (~3.4 s at 500 ms chirps) whatever its length; the burst's codeword count
+        // sets how often that fixed cost is paid. The ACK timeout is one burst's
         // (computeNarrowOFDMAckTimeoutMs).
-        constexpr size_t kNarrowWindow = connection_policy::kNarrowOFDMWindowFrames;
+        const size_t kNarrowWindow =
+            connection_policy::narrowOFDMArqWindowFrames(data_frame_cw_count_);
+        const size_t kNarrowBurst =
+            connection_policy::narrowOFDMBurstFrames(data_frame_cw_count_);
         arq_.setWindowSize(kNarrowWindow);
         arq_.setMaxRetries(15);
         arq_.setSackDelay(connection_policy::kCarrierSenseSackCoalesceMs);
@@ -1081,7 +1085,7 @@ void Connection::configureArqForCurrentDataMode() {
         const auto timing = connection_policy::narrowOFDMFrameTiming(
             data_modulation_, data_code_rate_, data_frame_cw_count_);
         uint32_t timeout_ms = connection_policy::computeNarrowOFDMAckTimeoutMs(
-            data_modulation_, data_code_rate_, data_frame_cw_count_, kNarrowWindow,
+            data_modulation_, data_code_rate_, data_frame_cw_count_, kNarrowBurst,
             arq_.getSackDelay());
         arq_.setAckTimeout(timeout_ms);
 
@@ -1240,7 +1244,7 @@ LatentRateCandidateGeometry Connection::latentRateCandidateGeometryFor(
             return out;
         }
         const auto timing = connection_policy::narrowOFDMFrameTiming(mod, rate, out.cw_count);
-        out.frames_per_cycle = connection_policy::kNarrowOFDMWindowFrames;
+        out.frames_per_cycle = connection_policy::narrowOFDMBurstFrames(out.cw_count);
         out.burst_airtime_ms = connection_policy::kNarrowOFDMFullAnchorExtraMs + timing.ack_ms +
                                timing.data_ms * static_cast<uint32_t>(out.frames_per_cycle);
         constexpr uint32_t kMedianNonDataCycleMs = 1790;
@@ -1303,13 +1307,28 @@ void Connection::appendSilentSingletonDescriptorPad(std::vector<Bytes>& frames) 
         const auto header = v2::parseHeader(frames.front());
         return header.valid && !header.is_control;
     }();
-    if (!data_singleton ||
-        !connection_policy::silentSingletonCarriesDescriptor(
-            negotiated_mode_ == WaveformMode::OFDM_CHIRP && on_transmit_burst_ != nullptr,
-            frames.size(), coherentRungIndexFor(data_modulation_, data_code_rate_),
-            rto_rounds_since_peer_ack_)) {
-        return;
-    }
+    if (!data_singleton) return;
+    // Every OFDM burst transport. On 500 Hz (since 2026-12-03, two frames per burst) the lone
+    // resend after a lost ACK is common, and its full-anchor frame reached a WARM receiver as a
+    // group-start marker: it accumulated for a second member, abandoned the "burst" with no
+    // descriptor and no CRC tail, and sent no ACK - three resends unanswered, 60-77 s per stall
+    // (GUI, Good 15 dB, the fixed-rung arm).
+    const bool after_silence = connection_policy::silentSingletonCarriesDescriptor(
+        isOFDMMode(negotiated_mode_) && on_transmit_burst_ != nullptr,
+        frames.size(), coherentRungIndexFor(data_modulation_, data_code_rate_),
+        rto_rounds_since_peer_ack_,
+        /*silence_is_crossing_evidence=*/negotiated_mode_ == WaveformMode::OFDM_CHIRP);
+    const bool unconfirmed_rung = connection_policy::unconfirmedRungSingletonCarriesDescriptor(
+        isOFDMMode(negotiated_mode_) && on_transmit_burst_ != nullptr, frames.size(),
+        rung_switch_unconfirmed_);
+    // 500 Hz: EVERY lone data frame. Its receiver is WARM after nearly every group (no structure
+    // acquisition: it waits for the next group's light LTS), and a full-anchor singleton read as a
+    // group-start marker was abandoned unanswered whether it followed a silent round or a NACK
+    // (GUI 2026-12-03, Moderate 15: 70 s on one frame). As a two-frame group it takes the
+    // descriptor path. Costs one pad frame per lone round (~1 round in 8 at 15 % FER).
+    const bool narrow_singleton =
+        negotiated_mode_ == WaveformMode::OFDM_NARROW && on_transmit_burst_ != nullptr;
+    if (!after_silence && !unconfirmed_rung && !narrow_singleton) return;
     const int cw = data_frame_cw_count_;
     constexpr int z = 27;
     frames.push_back(v2::makeFixedDataFrame(
@@ -1317,10 +1336,20 @@ void Connection::appendSilentSingletonDescriptorPad(std::vector<Bytes>& frames) 
         makeOFDMBurstPadPayload(data_code_rate_, cw, /*pad_index=*/0, z),
         data_code_rate_, cw, z).serialize());
     LOG_MODEM(INFO,
-              "Connection: singleton after %d silent round(s) padded 1 -> 2 frames so a "
-              "descriptor carries it (%s %s)",
-              rto_rounds_since_peer_ack_, modulationToString(data_modulation_),
-              codeRateToString(data_code_rate_));
+              "Connection: singleton %s padded 1 -> 2 frames so a descriptor carries it (%s %s)",
+              unconfirmed_rung ? "on an unconfirmed rung switch"
+              : after_silence  ? "after a silent round"
+                               : "on a 500 Hz link",
+              modulationToString(data_modulation_), codeRateToString(data_code_rate_));
+}
+
+void Connection::noteRungSwitchBurstEgress(const std::vector<Bytes>& frames) {
+    if (!rung_switch_unconfirmed_) return;
+    const bool carries_data = std::any_of(frames.begin(), frames.end(), [](const Bytes& f) {
+        const auto header = v2::parseHeader(f);
+        return header.valid && !header.is_control;
+    });
+    if (carries_data) rung_switch_burst_sent_ = true;
 }
 
 size_t Connection::burstAirtimeBudgetFrames(
@@ -1409,6 +1438,10 @@ uint32_t Connection::unifiedBurstAckTimeoutMs(size_t burst_frames) const {
 }
 
 size_t Connection::prepareUnifiedBurstWindow(bool repair_turn) {
+    if (negotiated_mode_ == WaveformMode::OFDM_NARROW) {
+        // One burst's codewords (narrowOFDMBurstFrames); the window holds two bursts' worth.
+        return connection_policy::narrowOFDMBurstFrames(data_frame_cw_count_);
+    }
     if (negotiated_mode_ != WaveformMode::OFDM_CHIRP) {
         return std::numeric_limits<size_t>::max();  // other waveforms: fill the whole window
     }
@@ -1516,6 +1549,7 @@ void Connection::flushBurstBuffer(bool retransmission_required) {
     }
 
     appendSilentSingletonDescriptorPad(burst_tx_buffer_);
+    noteRungSwitchBurstEgress(burst_tx_buffer_);
 
     // This is the first point where the physical round geometry is exact: optional
     // interleave padding has been appended, and nothing else below changes the frame
@@ -1713,10 +1747,13 @@ void Connection::flushStagedArqTimeoutBatch() {
 
     std::vector<Bytes> intents;
     intents.swap(staged_timeout_batch_);
-    if (negotiated_mode_ == WaveformMode::OFDM_CHIRP) {
+    if (negotiated_mode_ == WaveformMode::OFDM_CHIRP ||
+        negotiated_mode_ == WaveformMode::OFDM_NARROW) {
         const size_t repair_cap =
-            burstAirtimeBudgetFrames(arq_.getWindowSize(),
-                                     /*force_full_group_start=*/true);
+            negotiated_mode_ == WaveformMode::OFDM_NARROW
+                ? connection_policy::narrowOFDMBurstFrames(data_frame_cw_count_)
+                : burstAirtimeBudgetFrames(arq_.getWindowSize(),
+                                           /*force_full_group_start=*/true);
         if (intents.size() > repair_cap) {
             LOG_MODEM(INFO,
                       "Connection: Capping full-anchor timeout repair %zu -> %zu "
@@ -1791,6 +1828,7 @@ void Connection::transmitFrameBatch(const std::vector<Bytes>& frame_data_list,
     }
     // After the accounting: this resend is itself the answer to a silent round.
     appendSilentSingletonDescriptorPad(physical_frames);
+    noteRungSwitchBurstEgress(physical_frames);
     const bool burst_capable_mode =
         isOFDMMode(negotiated_mode_) || negotiated_mode_ == WaveformMode::MC_DPSK;
     const bool force_full_group_start =

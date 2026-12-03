@@ -216,6 +216,19 @@ public:
     // 8PSK R2/3 -> 32QAM R2/3 after a waveform crossing reset the window, and the next 32QAM
     // group failed whole (GUI, ITU Good 20 dB, two seeds: ~13 s each).
     static constexpr size_t kMinGroupsForMultiRungClimb = 2;
+    // The same bar for a DEMOTION against the latent posterior (dead-rung veto, hold-must-pay)
+    // on a FLAT-FADING link. A wideband group spans 59 carriers over 2.8 kHz - several coherence
+    // bandwidths - so even one group averages over many fades. A 500 Hz group does not: the whole
+    // band fades together, and a group's four frames are one or two fade realizations. One lossy
+    // 500 Hz group then priced 8PSK R2/3 at its own 3/4 (P 0.71) against QPSK R3/4 at 0.90 and
+    // demoted - on a channel where 8PSK R2/3 loses 9-12 % of frames and carries 1.5x the bits per
+    // second (GUI, Good 15 dB, 500 Hz IF filter). The posterior, fitted on the 500 Hz link model,
+    // already weighs one group; the window overrides it only once it holds two.
+    void setFlatFadingLink(bool flat) { flat_fading_link_ = flat; }
+    bool flatFadingLink() const { return flat_fading_link_; }
+    bool demotionReady() const {
+        return !flat_fading_link_ || groupsInWindow() >= kMinGroupsForMultiRungClimb;
+    }
     // Outer-loop step: dB of margin per unit of per-frame residual (predicted - delivered)/M.
     // A group whose EVMs predicted 5/5 that delivers 0/5 moves the margin by this much; a
     // perfectly calibrated link moves it by zero on average.
@@ -236,6 +249,7 @@ public:
         rung_margin_db_.fill(0.0f);
         rung_margin_seen_.fill(false);
         groups_ = 0;
+        flat_fading_link_ = false;
     }
 
     static float frameSuccess(float evm_db, uint8_t rung, float margin_db) {
@@ -499,6 +513,7 @@ private:
     std::array<int, kWindowFrames> ring_group_{};  // observeGroup ordinal of each frame
     size_t next_ = 0;
     size_t count_ = 0;
+    bool flat_fading_link_ = false;
     float margin_db_ = 0.0f;
     std::array<float, kRungIdxCount> rung_margin_db_{};
     std::array<bool, kRungIdxCount> rung_margin_seen_{};

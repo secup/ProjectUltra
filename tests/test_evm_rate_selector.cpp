@@ -339,6 +339,25 @@ void test_multi_rung_climb_needs_two_groups() {
     CHECK(s.groupsInWindow() == 0, "a reset (a waveform crossing) empties it");
 }
 
+
+// A 500 Hz link fades flat: one group is one fade realization, so a window demotion against the
+// posterior waits for two groups there. Wideband (many coherence bandwidths per group) is unchanged.
+void test_flat_fading_demotion_needs_two_groups() {
+    EvmRateSelector wide;
+    wide.observeGroup(kRungIdxQam8R23, frames(9.0f, 4), 3, 4);
+    CHECK(!wide.flatFadingLink() && wide.demotionReady(),
+          "wideband: one group may demote (unchanged)");
+    EvmRateSelector narrow;
+    narrow.setFlatFadingLink(true);
+    CHECK(!narrow.demotionReady(), "flat link, empty window: no demotion");
+    narrow.observeGroup(kRungIdxQam8R23, frames(9.0f, 4), 3, 4);
+    CHECK(!narrow.demotionReady(), "flat link, one group: no demotion against the posterior");
+    narrow.observeGroup(kRungIdxQam8R23, frames(9.0f, 4), 3, 4);
+    CHECK(narrow.demotionReady(), "flat link, two groups: the window may demote");
+    narrow.reset();
+    CHECK(!narrow.flatFadingLink(), "reset returns to the wideband rule (set per QSO)");
+}
+
 int main() {
     std::cout << "=== EVM Rate Selector Tests ===\n";
     test_margin_is_visible_from_any_rung();
@@ -349,6 +368,7 @@ int main() {
     test_time_to_finish_objective();
     test_climb_mode_only_takes_reliable_rungs();
     test_multi_rung_climb_needs_two_groups();
+    test_flat_fading_demotion_needs_two_groups();
     test_thresholds_are_ordered();
     test_hold_must_pay_demotes_to_a_lower_rung_that_delivers_more();
     test_thresholds_carried_between_constellations();
