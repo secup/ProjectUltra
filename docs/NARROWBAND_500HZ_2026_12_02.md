@@ -410,4 +410,8 @@ refused once fewer than 10 frames remained (the wideband group budget). Steady s
    estimate can SMOOTH instead: a two-pass frame equalizer (all of the frame's pilots into the
    history first, then each cell from pilots on both sides). Experiment first: the same measure_ack_fer
    points with a two-pass estimator; wideband on fast fading would gain too.
+   **DONE 2026-12-03** (`ULTRA_WIENER_SMOOTHING`, default on): the frame's pilots pre-filled into the
+   history before equalizing. Moderate 22 dB 16QAM R3/4 FER 42 -> 22 % (still above the genie single
+   carrier's 6.7 %), Moderate 18 8PSK R2/3 12 -> 7 %; GUI 500 Hz Moderate 20 +9 % on both seeds,
+   wideband fading +17 %.
 5. The narrowband connect pick from more than one reading (matters less once 2 is on).

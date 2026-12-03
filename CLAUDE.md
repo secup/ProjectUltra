@@ -245,7 +245,11 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
   tracks the signal). Before blaming a waveform's PAPR, record the TX (`--record`) and find which
   symbol sets the burst's peak.
 - Per-symbol pilot tracking is active in `channel_equalizer.cpp` (LS pilot H update,
-  alpha-smoothed, residual CFO + timing recovery; pilots ~every 10 carriers).
+  alpha-smoothed, residual CFO + timing recovery; pilots ~every 10 carriers). The Wiener time
+  interpolation is TWO-SIDED since 2026-12-03 (`ULTRA_WIENER_SMOOTHING`, default on): every pilot of a
+  frame enters the history before its symbols are equalized (`prefillWienerPilots`), so cells are
+  interpolated between pilots, not predicted past the last one (GUI wideband fading +17 %, ITU Poor
+  15 dB +35-63 %; 500 Hz Moderate 16QAM FER 42 -> 22 %).
 - **Recommendation:** OFDM_CHIRP with DQPSK; rate auto via `selectOFDMCodeRate()`.
 - **OFDM_COX:** REMOVED — enum value `0x00` is reserved (`frame_v2.hpp:30` "formerly
   OFDM_COX — removed"); it was a Schmidl-Cox experiment never auto-selected and is **not

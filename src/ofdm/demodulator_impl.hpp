@@ -457,6 +457,11 @@ struct OFDMDemodulator::Impl {
     void updatePilotFadingStats(const std::vector<Complex>& h_ls_all);
     float computePilotFadingIndexFromStats() const;
     void resetWienerPilotHistory();
+    // ULTRA_WIENER_SMOOTHING (A/B, default off): before a frame's data symbols are equalized, put
+    // EVERY pilot of the frame into the Wiener history, so each cell's time estimate draws on pilots
+    // on both sides of it (interpolation) instead of the past ones only (prediction). A frame is
+    // decoded only once it is whole, so the future pilots are already in hand.
+    void prefillWienerPilots(const float* data, size_t n_symbols);
     void seedWienerPilotHistoryFromCurrentChannel(int64_t symbol_index);
     void addWienerPilotObservation(size_t logical_carrier,
                                    int64_t symbol_index,

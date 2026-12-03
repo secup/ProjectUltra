@@ -745,6 +745,18 @@ target_include_directories(test_ofdm_snr_calibration PRIVATE
 target_link_libraries(test_ofdm_snr_calibration PRIVATE ultra_core ota_channel_core)
 add_test(NAME OFDMSnrCalibration COMMAND test_ofdm_snr_calibration)
 
+add_executable(test_wiener_smoothing
+    test_wiener_smoothing.cpp
+    ${ULTRA_STREAMING_DECODER_SOURCES}
+    ../src/gui/modem/streaming_encoder.cpp
+)
+target_include_directories(test_wiener_smoothing PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+target_link_libraries(test_wiener_smoothing PRIVATE ultra_core ota_channel_core)
+add_test(NAME WienerSmoothing COMMAND test_wiener_smoothing)
+set_tests_properties(WienerSmoothing PROPERTIES LABELS slow TIMEOUT 600)
+
 add_executable(test_evm_snr_calibration
     test_evm_snr_calibration.cpp
     ${ULTRA_STREAMING_DECODER_SOURCES}

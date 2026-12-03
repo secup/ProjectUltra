@@ -2,6 +2,7 @@
 // Part of OFDMDemodulator::Impl
 
 #define _USE_MATH_DEFINES
+#include "wiener_smoothing.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -29,6 +30,11 @@ namespace {
 constexpr float kRobustDelaySpreadS = 1.0e-3f;
 constexpr float kRobustDopplerHz = 0.5f;
 constexpr size_t kWienerMaxHistoryPerCarrier = 6;
+// Two-sided (smoothing) pilot interpolation (ofdm_wiener::wienerSmoothingEnabled). The history then
+// holds a whole frame's pilots per carrier (500 Hz: ~12 at a revisit of 8 symbols; wideband fewer);
+// estimate1D still uses the kWienerMaxTimeObs nearest, now on both sides of the target.
+constexpr size_t kWienerSmoothingHistoryPerCarrier = 64;
+using ::ultra::ofdm_wiener::wienerSmoothingEnabled;
 constexpr size_t kWienerMaxTimeObs = 4;
 constexpr size_t kWienerMaxFreqObs = 16;
 
@@ -111,19 +117,69 @@ void OFDMDemodulator::Impl::addWienerPilotObservation(size_t logical_carrier,
     }
 
     auto& history = wiener_pilot_history_[logical_carrier];
+    // One observation per (carrier, symbol): a pre-filled frame (prefillWienerPilots) meets the same
+    // pilot again in the equalizing pass, which must replace it, not count it twice.
+    auto same = history.end();
     if (!history.empty() && history.back().symbol_index == symbol_index) {
-        history.back().h = h;
-        history.back().noise_norm = std::clamp(noise_norm, 1.0e-5f, 10.0f);
+        same = history.end() - 1;
+    } else if (wienerSmoothingEnabled()) {
+        same = std::find_if(history.begin(), history.end(), [&](const WienerPilotHistorySample& x) {
+            return x.symbol_index == symbol_index;
+        });
+    }
+    if (same != history.end()) {
+        same->h = h;
+        same->noise_norm = std::clamp(noise_norm, 1.0e-5f, 10.0f);
     } else {
         history.push_back(WienerPilotHistorySample{
             symbol_index,
             h,
             std::clamp(noise_norm, 1.0e-5f, 10.0f)});
     }
-    while (history.size() > kWienerMaxHistoryPerCarrier) {
+    const size_t cap = wienerSmoothingEnabled() ? kWienerSmoothingHistoryPerCarrier
+                                                : kWienerMaxHistoryPerCarrier;
+    while (history.size() > cap) {
         history.erase(history.begin());
     }
     wiener_time_symbol_index_ = -999999;
+}
+
+void OFDMDemodulator::Impl::prefillWienerPilots(const float* data, size_t n_symbols) {
+    if (!wienerSmoothingEnabled() || wiener_history_flat_ || data == nullptr || n_symbols == 0 ||
+        symbol_samples == 0 || !ofdm_pilots::scatteredPilotsActive(config)) {
+        return;
+    }
+    // The equalizing pass converts each symbol with the running mixer and CFO phase; the pre-pass
+    // must leave both where it found them.
+    const NCO saved_mixer = mixer;
+    const float saved_cfo_phase = freq_correction_phase;
+    const size_t saved_symbol = current_data_symbol_index_;
+    for (size_t s = 0; s < n_symbols; ++s) {
+        current_data_symbol_index_ = s;
+        activateCarrierPattern(s);
+        if (pilot_carrier_indices.empty()) continue;
+        SampleSpan sym(data + s * symbol_samples, symbol_samples);
+        const auto& bb = toBaseband(sym);
+        const auto& fd = extractSymbol(bb, 0);
+        // The same observation updateChannelEstimate stores: the pilot's LS ratio, on the same
+        // noise normalization (noise variance over this symbol's mean pilot power).
+        std::vector<Complex> h(pilot_carrier_indices.size());
+        float power = 0.0f;
+        for (size_t i = 0; i < pilot_carrier_indices.size(); ++i) {
+            h[i] = fd[pilot_carrier_indices[i]] / pilot_sequence[i] * carrier_phase_correction;
+            power += std::norm(h[i]);
+        }
+        power /= static_cast<float>(h.size());
+        const float noise_norm = noise_variance / std::max(power, MIN_CARRIER_NOISE_VAR);
+        for (size_t i = 0; i < h.size() && i < pilot_logical_carrier_indices.size(); ++i) {
+            addWienerPilotObservation(pilot_logical_carrier_indices[i],
+                                      wiener_symbol_base_ + static_cast<int64_t>(s), h[i],
+                                      noise_norm);
+        }
+    }
+    mixer = saved_mixer;
+    freq_correction_phase = saved_cfo_phase;
+    current_data_symbol_index_ = saved_symbol;
 }
 
 // ---------------------------------------------------------------------------

@@ -1111,6 +1111,7 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
             ? (impl_->constellation_capacity_air_bits_ / impl_->active_ldpc_block_size) * impl_->active_ldpc_block_size
             : 0;
 
+    impl_->prefillWienerPilots(ptr, complete_data_symbols);
     while (remaining - data_offset >= impl_->symbol_samples) {
         timing::ScopedTimer _profile_(timing::globalDecoderProfile().data_symbol_loop);
 

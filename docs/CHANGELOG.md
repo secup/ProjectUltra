@@ -10,6 +10,33 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-03 (night) — two-sided Wiener pilot interpolation: each cell estimated between pilots, not predicted past them (both bandwidths)
+
+**Why.** The separable Wiener estimator interpolates each carrier in time from its pilot history, then
+across frequency. The history held only the pilots of symbols already equalized, so every data cell's
+estimate was a PREDICTION from the past: on a 500 Hz frame a carrier's last pilot is up to 7 x 46.7 =
+327 ms old, a full correlation time at ITU Moderate's 0.5 Hz Doppler (the 500 Hz report's leading
+hypothesis for the Moderate 16QAM floor). A frame is decoded only once it is whole, so its later pilots
+are already in hand.
+
+**Changed** (`ULTRA_WIENER_SMOOTHING`, default on, =0 off; receive-only, not lockstep):
+`OFDMDemodulator::Impl::prefillWienerPilots` runs before `processPresynced`'s data loop: every symbol's
+pilot LS ratio enters the history at its symbol index (the observation `updateChannelEstimate` stores,
+on the same noise normalization), and the mixer and CFO phase are restored for the equalizing pass.
+`estimate1D` already takes the nearest observations by distance, so each cell now interpolates between
+pilots on both sides. The history holds a whole frame per carrier while it is on (64, was 6), and the
+equalizing pass replaces a pre-filled observation instead of counting it twice. The knob lives in
+`ofdm/wiener_smoothing.hpp` with a test override.
+
+**Measured.** `measure_ack_fer` (100 frames a point, same seeds): 500 Hz Moderate 22 dB 16QAM R3/4 FER
+42 -> 22 %, Moderate 18 8PSK R2/3 12 -> 7 %, Good 16 8PSK R2/3 9 -> 7 %; wideband Poor 15 QPSK R1/2
+68 -> 54 %. GUI A/B (same binary, knob only): wideband Poor 15 380 -> 620 and 370 -> 500 (ACK timeouts
+16 -> 4), Good 10 1040 -> 1350 and 1100 -> 1050, Moderate 20 1730 -> 1890 (fading total +17 %); 500 Hz
+Moderate 20 440 -> 480 and 450 -> 490, Good 15 480 -> 480 and 350 -> 380, Good 10 280 -> 280; AWGN
+controls 700 -> 700 (500 Hz) and 3560 -> 3460 (wideband: the frame EVM rose 0.4 dB and the session
+climbed to 32QAM R2/3 instead of 16QAM R3/4, 2 s slower on a 16 KB file). Decode lag unchanged.
+CTest `WienerSmoothing`: frame EVM +1.07 dB on ITU Poor 30 dB, +0.93 dB on Moderate, +0.15 dB on AWGN.
+
 ## 2026-12-03 (night) — measure_ack_fer synced no 500 Hz frame since the chirp-less default
 
 **Broke:** `ULTRA_NARROW_CHIRPLESS` (default on since 799ef62e) makes a connected 500 Hz receiver look for

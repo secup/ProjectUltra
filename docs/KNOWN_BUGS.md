@@ -1033,6 +1033,12 @@ SECONDS (coherence time), not a per-rung count; matching wideband's 187 ms gives
 Wire-visible (both stations must agree). Matrix across rungs and channels in progress
 (`/tmp/phy500/pilot.sh`).
 
+**Update 2026-12-03.** The staleness this entry measured is answered by two-sided interpolation
+instead of denser pilots: `ULTRA_WIENER_SMOOTHING` (default on) pre-fills every pilot of the frame
+into the Wiener history, so a cell's nearest pilot in time is at most half the revisit away and it is
+interpolated, not predicted. Moderate 22 dB 16QAM R3/4 FER 42 -> 22 % with no pilot added. Kept open:
+the residual gap to the genie single carrier (6.7 % at 26 dB) is not explained yet.
+
 ### BUG-NARROW-SINGLETON-RESEND-UNANSWERED (fixed in source 2026-12-03, GUI re-check pending) — P1 on 500 Hz: a lone resend after a lost ACK went unanswered for a minute
 
 GUI 2026-12-03, 500 Hz (2 x 8-codeword frames), ITU Good 15 seed 43, fixed rung: 150 bps where the same
