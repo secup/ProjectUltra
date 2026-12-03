@@ -3659,9 +3659,9 @@ void App::applyBandwidthSelection(bool narrow_500hz) {
     protocol_.setPreferredMode(static_cast<protocol::WaveformMode>(settings_.forced_waveform));
     modem_.setNarrowbandControl(settings_.forced_waveform == narrow);
     settings_.save();
-    guiLog("BANDWIDTH: %s", narrow_500hz ? "500 Hz" : "2.3 kHz");
+    guiLog("BANDWIDTH: %s", narrow_500hz ? "500 Hz" : "2.8 kHz");
     appendRxLogLine(narrow_500hz ? "[SYS] Bandwidth 500 Hz (OFDM 500 Hz)"
-                                 : "[SYS] Bandwidth 2.3 kHz (automatic)");
+                                 : "[SYS] Bandwidth 2.8 kHz (automatic)");
 }
 
 void App::stopTxNow(const char* reason) {
@@ -4133,7 +4133,7 @@ void App::renderOperateTab() {
         const bool narrow_selected =
             settings_.forced_waveform == static_cast<uint8_t>(protocol::WaveformMode::OFDM_NARROW);
         int bw_idx = narrow_selected ? 1 : 0;
-        const char* bw_items[] = {"2.3 kHz", "500 Hz"};
+        const char* bw_items[] = {"2.8 kHz", "500 Hz"};
         ImGui::BeginDisabled(conn_state != protocol::ConnectionState::DISCONNECTED);
         ImGui::SetNextItemWidth(80);
         if (ImGui::Combo("##bandwidth", &bw_idx, bw_items, 2)) {
@@ -4143,7 +4143,8 @@ void App::renderOperateTab() {
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             ImGui::SetTooltip(
                 "Bandwidth of the QSO you call.\n"
-                "2.3 kHz: automatic - fastest when the band has room.\n"
+                "2.8 kHz: automatic - the full SSB channel (OFDM data 140-2906 Hz),\n"
+                "fastest when the band has room.\n"
                 "500 Hz: the handshake and the data stay inside 500 Hz - for a crowded\n"
                 "band or a narrow IF filter (set the radio's passband to ~1250-1750 Hz\n"
                 "audio). The rate still adapts within 500 Hz.\n"

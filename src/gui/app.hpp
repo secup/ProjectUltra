@@ -432,9 +432,9 @@ private:
     std::deque<std::string> snapshotRxLog() const;
     void clearRxLog();
     void stopTxNow(const char* reason);
-    // Main-screen Bandwidth selector (2.3 kHz / 500 Hz): the TNC's BW command for the GUI. 500 Hz
+    // Main-screen Bandwidth selector (2.8 kHz / 500 Hz): the TNC's BW command for the GUI. 500 Hz
     // requests OFDM_NARROW (the handshake's chirps and the data stay inside 500 Hz; the rate adapts
-    // within it); 2.3 kHz returns a 500 Hz request to AUTO and leaves an Expert-forced waveform alone.
+    // within it); 2.8 kHz returns a 500 Hz request to AUTO and leaves an Expert-forced waveform alone.
     void applyBandwidthSelection(bool narrow_500hz);
     void cancelActiveFileTransfer();
     void beginFileCancelAudioDrain(const char* reason);
