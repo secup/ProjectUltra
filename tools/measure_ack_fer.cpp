@@ -510,6 +510,11 @@ TrialOutcome runFrame(gui::StreamingDecoder& decoder,
     }
     if (expect_full_anchor) {
         decoder.expectFullOFDMAnchorOnce();
+        // A standalone chirp-anchored frame: on 500 Hz the receiver otherwise runs the structure
+        // detector (ULTRA_NARROW_CHIRPLESS), built for group starts, and syncs no standalone
+        // frame (2026-12-03: AWGN 22 dB 16QAM R3/4, 0/6 synced). Production announces such a
+        // chirp in the group's descriptor; the wideband ignores the flag.
+        decoder.announceChirpAnchorOnce();
     }
     // Band noise before the burst, as a real receiver hears it (see Args::preroll_ms). AWGN adds its
     // noise on receive; a fading model adds it only to what is transmitted through it, so the

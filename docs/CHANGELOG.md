@@ -10,6 +10,20 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-03 (night) — measure_ack_fer synced no 500 Hz frame since the chirp-less default
+
+**Broke:** `ULTRA_NARROW_CHIRPLESS` (default on since 799ef62e) makes a connected 500 Hz receiver look for
+an expected full anchor with the frame-structure detector, built for group starts (descriptor or marker).
+`measure_ack_fer` sends standalone chirp-anchored frames (`data4_full`) and expects a full anchor: on 500 Hz
+it synced none (AWGN 22 dB 16QAM R3/4: 0/6; 5/6 with `ULTRA_NARROW_CHIRPLESS=0`). Production was not
+affected - a chirp-anchored 500 Hz group is announced by its descriptor, which switches the search to the
+chirp (`SyncController::announced_chirp_anchor_`).
+
+**Fix:** `StreamingDecoder::announceChirpAnchorOnce()` sets that flag the way a decoded descriptor does;
+the tool calls it with every expected full anchor (the wideband ignores it). 500 Hz `data4_full` syncs
+again (AWGN 22 5/6, the same as chirp-less off). Reminder for every tool and harness: a default flip in
+the receive path is checked against the tools that drive it, not only the GUI gate.
+
 ## 2026-12-03 (night) — 500 Hz on a steady channel: dense rungs (16QAM-64QAM) and descriptor-less bursts; climbs no longer refused in a file's second half
 
 **Why.** At 500 Hz the 8PSK R2/3 ceiling holds a clean link to ~540 bps (file level), ~690 bps steady

@@ -504,6 +504,11 @@ public:
     // Expect the next connected OFDM frame to carry full chirp+LTS preamble.
     // This bootstraps OFDM-specific timing after an MC-DPSK handshake.
     void expectFullOFDMAnchorOnce();
+    // The next expected full anchor is a CHIRP, as a 500 Hz descriptor announces for a resend or a
+    // switch (SyncController::announced_chirp_anchor_): the group-start search waits for the chirp
+    // instead of running the structure detector. For tools that send standalone chirp-anchored
+    // frames (measure_ack_fer data4_full) - production sets it from the decoded descriptor.
+    void announceChirpAnchorOnce();
     void clearFullOFDMAnchorExpectation();
     bool expectsFullOFDMAnchorForTesting() const;
 

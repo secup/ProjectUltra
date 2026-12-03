@@ -1220,6 +1220,11 @@ void StreamingDecoder::setCarrierLdpcInterleaver(bool enable) {
     }
 }
 
+void StreamingDecoder::announceChirpAnchorOnce() {
+    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+    sync_controller_.announced_chirp_anchor_ = true;
+}
+
 void StreamingDecoder::expectFullOFDMAnchorOnce() {
     std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
     if (!connected_ || !protocol::isOFDMMode(mode_)) {
