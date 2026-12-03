@@ -1112,6 +1112,8 @@ void Connection::enterConnected(bool automatic_rate_allowed) {
     rto_rounds_since_peer_ack_ = 0;
     rung_switch_unconfirmed_ = false;
     rung_switch_burst_sent_ = false;
+    rx_steady_channel_ = false;
+    peer_reports_steady_ = false;
     escape_silence_hold_logged_ = false;
     probation_.reset();
     up_crossing_held_groups_ = -1;

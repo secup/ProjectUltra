@@ -326,6 +326,14 @@ public:
     static constexpr uint8_t kAnchorReasonNone = 0;
     static constexpr uint8_t kAnchorReasonResend = 1;      // delivery evidence -> recool
     static constexpr uint8_t kAnchorReasonModeSwitch = 2;  // config event -> keep streak
+    // OR-ed into the anchor reason (the low bits keep their meaning): the peer's last ACK reported a
+    // steady channel (kDriveAdvisorySteadyHold), so a steady 500 Hz burst may omit its descriptor
+    // (sync::narrowDescriptorSkipEnabled, StreamingEncoder::encodeBurstLight). The sender's own clean
+    // streak was tried first and is no predictor: fades of seconds swallow whole 9 s groups after any
+    // run of clean rounds (GUI Good 15 dB: 3 of 7 descriptor-less groups lost whole, each a 17 s ACK
+    // timeout instead of an empty ACK).
+    static constexpr uint8_t kAnchorFlagSteadyDelivery = 0x80;
+    static constexpr uint8_t kAnchorReasonMask = 0x7F;
     using TransmitBurstCallback =
         std::function<void(const std::vector<Bytes>&, uint16_t group_seq,
                            uint8_t anchor_reason)>;
@@ -1300,6 +1308,10 @@ private:
     // DESCRIPTOR): set at commitLocalModeSwitch, cleared by the first ACK with progress for a burst
     // sent after the commit (its frames were on the new rung, so the peer decoded them there).
     // Until then a one-frame burst is padded so the descriptor that announces the rung rides it.
+    // 500 Hz steadiness: this end's receive-side verdict (EvmRateSelector::steadyChannel, set in
+    // updateRxAuthorityCommand, sent as kDriveAdvisorySteadyHold) and the peer's for our bursts.
+    bool rx_steady_channel_ = false;
+    bool peer_reports_steady_ = false;
     bool rung_switch_unconfirmed_ = false;
     bool rung_switch_burst_sent_ = false;
     void noteRungSwitchBurstEgress(const std::vector<Bytes>& frames);

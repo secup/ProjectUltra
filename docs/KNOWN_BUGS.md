@@ -1122,6 +1122,44 @@ reading and physical agree). Still open: the physical mean over-reads behind the
 24.5-25.5 at dial 20: its noise reference is the 50-2950 Hz power, the filter removed most of it), which
 an in-band noise reference would fix; on fading the pick still lands on 8PSK R2/3 through the fade basis.
 
+### BUG-NARROW-DESCLESS-ACQ-FADING (open, 2026-12-03) — P3: a 500 Hz group without its descriptor is acquired late or lost on a fading channel
+
+**Found** by the ungated descriptor-skip A/B (GUI, 500 Hz IF filter, 8 KB; `ULTRA_NARROW_DESC_SKIP=1` with
+the sender's own one-clean-group gate): AWGN +6-8 %, but every fading case lost - Good 15 440 -> 320 /
+480 -> 390 / 440 -> 280, Moderate 20 380 -> 280 / 490 -> 250, Good 10 260 -> 210 - with 4-10 ACK
+timeouts per run against 0-2 with descriptors. The losses are NOT fading losses the descriptor would also
+have suffered: the descriptor arm lost 0-1 whole groups per run, and on Good 15 seed 44 it lost no frame
+at all while the skip arm abandoned two groups ("Unproven burst marker abandoned (declared span contained
+no CRC physical tail)") and acquired one group start 5.6 s late (normally 1.07 s after the key-up). Most
+of the timeouts follow groups the receiver never framed. In two runs the THIRD descriptor-less group in a
+row was the one lost (aging warm state without the descriptor's re-anchor is a candidate, not verified).
+
+**Also found.** The anchored-burst backstop (the re-confirm ACK for an anchor that framed no group) fires
+on 500 Hz but is always withheld: its fit test prices the longest tone ACK (3.4 s) after the fixed
+`kAnchoredBackstopWindowMs` (14.6 s, the wideband's longest group), which ends after a 500 Hz sender's
+17.5 s RTO. A 500 Hz QPSK two-frame group with its descriptor (~14 s) also approaches that window.
+
+**Mitigation in place.** The skip is gated on the RECEIVER's steadiness verdict
+(`kDriveAdvisorySteadyHold`), which no fading case reached: the gated A/B is identical to the descriptor
+arm on every fading case. **Fix direction:** derive the backstop window from the session's own group
+geometry (500 Hz: two frames at the current rung), then find why a descriptor-less group start is
+missed or late (data-frame marker template vs the descriptor's).
+
+### BUG-NARROW-CLIMB-TAIL-HOLD-WIDE-GROUP (fixed in source 2026-12-03, GUI A/B running) — P2 on 500 Hz: every climb was refused in the second half of a file
+
+**Symptom.** GUI 500 Hz AWGN 20 dB, 8 KB: the receiver commanded 16QAM R3/4 on three groups in a row
+(92-113 s) and the sender stayed on 8PSK R2/3, logging `RX-AUTHORITY tail hold 8PSK R2/3 -> 16QAM R3/4
+(5 prospective target frame(s) < post-ACK target group 10)`.
+
+**Cause.** `Connection::authorityClimbHasSufficientPayload` refuses a climb when the file's remaining
+bytes cannot fill one target-rung group (a short tail would pay the switch's full anchor for a partial
+group). It priced that group with the WIDEBAND budget (`wideOFDMBurstFrameBudget`: window and airtime
+ceiling, 10 frames here). A 500 Hz burst is `narrowOFDMBurstFrames(cw)` = 2 frames, so every 500 Hz climb
+(the climb-only adaptation on main, 2026-12-03, and the steady-channel dense rungs) was refused once fewer
+than 10 frames remained: the second half of an 8 KB file, all of a 4 KB one.
+
+**Fix.** OFDM_NARROW prices the target group as `narrowOFDMBurstFrames(physical_cw)`.
+
 ### BUG-NARROW-NO-ADAPT (open, 2026-11-10) — P2: a narrowband session keeps its connect-time rate
 
 Rate adaptation (latent/EVM controller, descriptor mode switch, retransmission pacing) is wideband-only

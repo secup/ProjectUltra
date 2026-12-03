@@ -1624,7 +1624,12 @@ void Connection::flushBurstBuffer(bool retransmission_required) {
         // the encoder's delivery-earned skip streak is recooled.  A resend takes
         // precedence over the weaker mode-switch reason when both coincide.
         // The descriptor names this end's window anchor (INV-DESC-WINDOW-001).
-        on_transmit_burst_(committed_frames, burstWindowAnchorWord(), anchor_reason);
+        uint8_t wire_anchor = anchor_reason;
+        if (negotiated_mode_ == WaveformMode::OFDM_NARROW &&
+            anchor_reason == kAnchorReasonNone && peer_reports_steady_) {
+            wire_anchor = static_cast<uint8_t>(wire_anchor | kAnchorFlagSteadyDelivery);
+        }
+        on_transmit_burst_(committed_frames, burstWindowAnchorWord(), wire_anchor);
     } else if (on_transmit_) {
         // Fallback: send individually
         for (const auto& frame : committed_frames) {

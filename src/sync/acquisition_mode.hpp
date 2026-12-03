@@ -63,5 +63,26 @@ inline bool narrowStructureAcquisitionEnabled() {
     return on;
 }
 
+// 500 Hz descriptor-less steady bursts (2026-12-03, default on, ULTRA_NARROW_DESC_SKIP=0 off). A chirp-less
+// 500 Hz burst at the rate, frame size and group size its last descriptor declared also omits the
+// 1.07 s descriptor (23 symbols for ~20 changing bits) while the PEER reports a steady channel
+// (Connection::peer_reports_steady_, from the reserved drive advisory kDriveAdvisorySteadyHold on its
+// ACKs): its first data frame carries the group-start marker (negated first LTS symbol), the structure
+// detector has a data-frame template, and every compact frame header carries its position and the frame
+// count (INV-OFDM-FRAME-001), which proves the group's N without the descriptor
+// (StreamingDecoder::noteBurstMemberPosition). The descriptor stays on resends, switches, lone frames
+// and after any unclean group (the chirp gate). Negotiated, not lockstep: only a receiver that acquires
+// chirp-less 500 Hz groups (narrowStructureAcquisitionEnabled) reports steadiness, and a station without
+// this code never does, so its peer keeps sending descriptors. Gated on the receiver's verdict because a
+// descriptor-less group is lost whole on a fading channel far more often than a descriptor'd one
+// (BUG-NARROW-DESCLESS-ACQ-FADING; the sender's own clean streak as the gate lost 9-49 % on every fading
+// GUI case).
+inline bool narrowDescriptorSkipEnabled() {
+    static const bool on = [] {
+        const char* e = std::getenv("ULTRA_NARROW_DESC_SKIP");
+        return narrowStructureAcquisitionEnabled() && (e == nullptr || e[0] != '0');
+    }();
+    return on;
+}
 }  // namespace sync
 }  // namespace ultra

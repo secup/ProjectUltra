@@ -379,6 +379,11 @@ inline constexpr uint8_t kDriveAdvisoryHold = 0;
 inline constexpr uint8_t kDriveAdvisoryUp = 1;    // receiver chain-noise-limited: raise drive
 inline constexpr uint8_t kDriveAdvisoryDown = 2;  // receiver sees clip signature: drop drive
 inline constexpr uint8_t kDriveAdvisoryReserved = 3;  // treat as hold
+// The reserved value, on a 500 Hz ACK (2026-12-03): HOLD, and the receiver's channel holds still
+// (EvmRateSelector::steadyChannel: the incumbent constellation's frames steady over three groups, the
+// last two clean). The sender may then omit its steady bursts' descriptor. Every receiver of the
+// advisory treats it as hold.
+inline constexpr uint8_t kDriveAdvisorySteadyHold = kDriveAdvisoryReserved;
 
 // Rung-command wire values. On an ACK the 2 bits are the low part of the absolute
 // rung word (see the layout above); the relative DownOne/DownHard values are no

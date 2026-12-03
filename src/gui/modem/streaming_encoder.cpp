@@ -802,12 +802,38 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
             static_cast<uint8_t>(fixed_frame_codewords_),
             modulation_, code_rate_, flags);
         Bytes descriptor_bytes = descriptor.serialize();
+        // 500 Hz steady burst (sync::narrowDescriptorSkipEnabled): a chirp-less group (warm, after a
+        // clean group) at the geometry the last emitted descriptor declared, with at least two frames
+        // (their headers prove N), goes without the descriptor. The bookkeeping above still runs.
+        const bool same_declared_geometry =
+            last_desc_mod_ == static_cast<int>(modulation_) &&
+            last_desc_rate_ == static_cast<int>(code_rate_) &&
+            last_desc_cw_ == fixed_frame_codewords_ && last_desc_group_ == BURST_GROUP_SIZE;
+        const bool skip_descriptor =
+            mode_ == protocol::WaveformMode::OFDM_NARROW &&
+            sync::narrowDescriptorSkipEnabled() && skip_chirp_descriptor &&
+            anchor_options.steady_delivery && same_declared_geometry &&
+            encoded_frames.size() >= 2 && !current_group_full_anchor;
         // DIAGNOSTIC (ULTRA_GENIE_DATA_AIDED, default off): the descriptor is emitted
         // INTO result, so its data symbols sit at result.size() + its own preamble.
         genie_stream_base_ = static_cast<long long>(result.size());
         std::vector<float> descriptor_samples =
-            encodeFrame(descriptor_bytes, /*light_preamble=*/skip_chirp_descriptor);
+            skip_descriptor
+                ? std::vector<float>{}
+                : encodeFrame(descriptor_bytes, /*light_preamble=*/skip_chirp_descriptor);
         genie_stream_base_ = 0;
+        if (skip_descriptor) {
+            LOG_MODEM(INFO,
+                      "[%s] TX Burst: descriptor omitted (steady 500 Hz group, %s %s cw=%d, %zu "
+                      "frames; their headers carry N)",
+                      log_prefix_.c_str(), modulationToString(modulation_),
+                      codeRateToString(code_rate_), fixed_frame_codewords_, encoded_frames.size());
+        } else if (!descriptor_samples.empty()) {
+            last_desc_mod_ = static_cast<int>(modulation_);
+            last_desc_rate_ = static_cast<int>(code_rate_);
+            last_desc_cw_ = fixed_frame_codewords_;
+            last_desc_group_ = BURST_GROUP_SIZE;
+        }
         if (kAnchorSkipK > 1) {
             const char* anchor_kind = skip_chirp_descriptor ? "LIGHT(no-chirp)" : "FULL-chirp";
             LOG_MODEM(INFO, "[%s] #69 anchor: ordinal=%u K=%d streak=%u/%u reactive=%s -> %s (announce next=%s)",
@@ -817,7 +843,9 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
                       anchor_kind,
                       next_group_light ? "LIGHT" : "FULL");
         }
-        if (!descriptor_samples.empty()) {
+        if (skip_descriptor) {
+            // nothing ahead of the group: its first frame's light LTS (group-start marker) leads
+        } else if (!descriptor_samples.empty()) {
             result.insert(result.end(), descriptor_samples.begin(), descriptor_samples.end());
             LOG_MODEM(INFO,
                       "[%s] TX Burst descriptor: group=%d cw/frame=%d %s %s flags=0x%02x "

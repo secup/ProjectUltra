@@ -94,11 +94,14 @@ void StationCore::install(StationFrontend frontend, ModemProtocolFrontendHooks r
         }
         // The resend / mode-switch anchor belongs to this exact physical request (a shared encoder
         // latch armed before a carrier-sense deferral could leak into another burst).
-        const bool full_group_anchor = anchor_reason == protocol::Connection::kAnchorReasonResend ||
-                                       anchor_reason == protocol::Connection::kAnchorReasonModeSwitch;
-        const BurstAnchorOptions anchor_options{
-            full_group_anchor, anchor_reason == protocol::Connection::kAnchorReasonModeSwitch,
-            anchor_reason != protocol::Connection::kAnchorReasonNone};
+        const uint8_t reason = anchor_reason & protocol::Connection::kAnchorReasonMask;
+        const bool full_group_anchor = reason == protocol::Connection::kAnchorReasonResend ||
+                                       reason == protocol::Connection::kAnchorReasonModeSwitch;
+        BurstAnchorOptions anchor_options{
+            full_group_anchor, reason == protocol::Connection::kAnchorReasonModeSwitch,
+            reason != protocol::Connection::kAnchorReasonNone};
+        anchor_options.steady_delivery =
+            (anchor_reason & protocol::Connection::kAnchorFlagSteadyDelivery) != 0;
         const bool in_qso_data = std::any_of(frames.begin(), frames.end(),
                                              [](const Bytes& f) { return isInQsoDataFrame(f); });
         auto samples = modem_.transmitBurst(frames, group_seq, anchor_options);

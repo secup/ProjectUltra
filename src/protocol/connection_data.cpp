@@ -1756,6 +1756,9 @@ bool Connection::onToneBurstAck(
         // the advisory simply doesn't arrive and the next group's ACK re-derives it.
         {
             const uint8_t advisory = detection.payload.drive_advisory;
+            // The receiver's steadiness verdict for this direction (kDriveAdvisorySteadyHold).
+            peer_reports_steady_ =
+                advisory == ultra::waveform::tone_burst_ack::kDriveAdvisorySteadyHold;
             if (connection_policy::softwareAlcEnabled() && on_drive_advisory_ &&
                 (advisory == ultra::waveform::tone_burst_ack::kDriveAdvisoryUp ||
                  advisory == ultra::waveform::tone_burst_ack::kDriveAdvisoryDown)) {

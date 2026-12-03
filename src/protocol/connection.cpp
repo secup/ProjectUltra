@@ -293,6 +293,15 @@ Connection::Connection(const ConnectionConfig& config)
                         ultra::waveform::tone_burst_ack::kDriveAdvisoryUp;
                 }
             }
+            // A steady 500 Hz channel (the receiver's own measurement) rides the reserved advisory
+            // value on an ACK whose level verdict is hold: the sender may omit its steady bursts'
+            // descriptor (kDriveAdvisorySteadyHold).
+            if (negotiated_mode_ == WaveformMode::OFDM_NARROW && rx_steady_channel_ &&
+                sync::narrowStructureAcquisitionEnabled() &&
+                tba.type == ultra::waveform::tone_burst_ack::AckType::Ack &&
+                tba.drive_advisory == ultra::waveform::tone_burst_ack::kDriveAdvisoryHold) {
+                tba.drive_advisory = ultra::waveform::tone_burst_ack::kDriveAdvisorySteadyHold;
+            }
             publishToneAckAirtimeCap();
             on_transmit_tone_burst_ack_(
                 tba, tone_ack_group_complete_context_);

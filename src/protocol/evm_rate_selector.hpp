@@ -295,6 +295,51 @@ public:
 
     bool ready() const { return count_ >= kMinFrames; }
     size_t frames() const { return count_; }
+    // STEADY CHANNEL (500 Hz dense-rung gate, 2026-12-03): the window's frames of one constellation
+    // spread no more than max_spread_db over at least min_groups groups. A frame's EVM SNR is an
+    // estimate from its N data cells with a relative power error ~1/sqrt(N) (4.34/sqrt(N) dB: 0.10 dB at
+    // the 1728 cells of a 500 Hz 8-codeword 8PSK frame); a channel that holds still spreads its frames
+    // by that alone - measured 0.09-0.17 dB on AWGN at 10 and 20 dB - while a fading 500 Hz channel moves
+    // them 1.0-2.8 dB group to group (GUI, Good 10-20 and Moderate 20). Each constellation is judged
+    // about its own mean (each reads its own DD-EVM bias); requiring the INCUMBENT's frames alone
+    // closed the ceiling one group after every climb (GUI AWGN 20: 16QAM R3/4 adopted at 71.8 s, the
+    // ceiling "fading" at 81.2 s on its first, clean group, back to 8PSK).
+    bool steadyChannel(float max_spread_db, size_t min_groups) const {
+        // Each constellation's frames about their OWN mean (a climb shifts the EVM by the rungs'
+        // clipping/geometry difference, not by the channel), pooled: the deviations of every
+        // constellation with >= 2 frames, over (n - constellations) degrees of freedom. A climb keeps
+        // the window's earlier groups as evidence; a fade spreads the frames of whatever constellation
+        // it hits.
+        std::array<Modulation, kWindowFrames> mods{};
+        std::array<double, kWindowFrames> sum{}, sumsq{};
+        std::array<size_t, kWindowFrames> cnt{};
+        size_t n_mods = 0;
+        for (size_t i = 0; i < count_; ++i) {
+            size_t m = 0;
+            while (m < n_mods && mods[m] != ring_mod_[i]) ++m;
+            if (m == n_mods) mods[n_mods++] = ring_mod_[i];
+            sum[m] += ring_[i];
+            sumsq[m] += static_cast<double>(ring_[i]) * ring_[i];
+            ++cnt[m];
+        }
+        double ss = 0.0;
+        size_t dof = 0;
+        std::array<int, kWindowFrames> seen_groups{};
+        size_t distinct = 0;
+        for (size_t m = 0; m < n_mods; ++m) {
+            if (cnt[m] < 2) continue;
+            ss += std::max(0.0, sumsq[m] - sum[m] * sum[m] / static_cast<double>(cnt[m]));
+            dof += cnt[m] - 1;
+            for (size_t i = 0; i < count_; ++i) {
+                if (ring_mod_[i] != mods[m]) continue;
+                bool seen = false;
+                for (size_t g = 0; g < distinct && !seen; ++g) seen = seen_groups[g] == ring_group_[i];
+                if (!seen && distinct < seen_groups.size()) seen_groups[distinct++] = ring_group_[i];
+            }
+        }
+        if (distinct < min_groups || dof == 0) return false;
+        return std::sqrt(ss / static_cast<double>(dof)) <= static_cast<double>(max_spread_db);
+    }
     // Distinct groups among the window's frames (independent fade realizations, at most).
     size_t groupsInWindow() const {
         size_t distinct = 0;

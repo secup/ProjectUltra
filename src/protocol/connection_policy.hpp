@@ -275,11 +275,14 @@ inline constexpr int kNarrowOFDMFrameCodewords = 8;
 // repair cap) and what the rate selector prices per cycle (latentRateCandidateGeometryFor), for
 // frames of cw codewords. Two at the default 8: every burst is a group, so it carries the descriptor.
 inline constexpr size_t narrowOFDMBurstFrames(int cw_count) {
-    return cw_count > 0 && cw_count < kNarrowOFDMBurstCodewords
-               ? static_cast<size_t>(kNarrowOFDMBurstCodewords / cw_count)
-               : size_t{1};
+    // Two frames from the default size up (the dense rungs' longer frames keep ~9 s of data per
+    // burst); a smaller forced frame keeps the burst's 16 codewords.
+    return cw_count >= kNarrowOFDMFrameCodewords ? size_t{2}
+           : cw_count > 0 ? static_cast<size_t>(kNarrowOFDMBurstCodewords / cw_count)
+                          : size_t{1};
 }
 inline constexpr size_t kNarrowOFDMBurstFrames = narrowOFDMBurstFrames(kNarrowOFDMFrameCodewords);
+
 // The selective-repeat WINDOW is two bursts: a round's holes (at most a burst) plus a burst of new
 // frames, so a hole rides the next burst with new data instead of leaving it a lone frame. With the
 // window equal to the burst (2 x 8), one lost base frame blocked the window and the next round
@@ -799,13 +802,31 @@ inline uint8_t flatFadingRungCommand(uint8_t incumbent, uint8_t command, bool in
     }
     return incumbent_dead ? command : incumbent;
 }
-inline uint8_t narrowRungCap() {
+// The operator's ULTRA_NARROW_RUNG_CAP=<1..12> (0 = none set).
+inline uint8_t narrowRungCapOverride() {
     static const uint8_t cap = [] {
         const char* e = std::getenv("ULTRA_NARROW_RUNG_CAP");
         const int v = e ? std::atoi(e) : 0;
-        return static_cast<uint8_t>(v >= 1 && v <= 12 ? v : 5);  // 5 = kRungIdxQam8R23
+        return static_cast<uint8_t>(v >= 1 && v <= 12 ? v : 0);
     }();
     return cap;
+}
+// The highest rung a 500 Hz receiver commands: 8PSK R2/3 on a channel that fades (climbing above it
+// lost 9-41 % on ITU Good: one group's EVM certified 16QAM R3/4 and the next fades failed it), the
+// whole ladder on a channel that HOLDS STILL (EvmRateSelector::steadyChannel, the climb above 8PSK
+// R2/3 was worth +26-37 % on AWGN). The operator's override wins.
+inline uint8_t narrowRungCap(bool steady_channel = false) {
+    if (const uint8_t o = narrowRungCapOverride()) return o;
+    return steady_channel ? kRungIdxQam64R34 : kRungIdxQam8R23;
+}
+// The steadiness bound for one frame's EVM SNR: kSteadyEvmSigmas x the estimate's own spread,
+// 4.34 / sqrt(cells) dB (relative power error 1/sqrt(N) of an N-cell estimate). 5 sigmas: ~0.5 dB at the
+// 1728 cells of a 500 Hz 8PSK frame, against 0.09-0.17 dB measured on AWGN and 1.0-2.8 dB on fading.
+inline constexpr float kSteadyEvmSigmas = 5.0f;
+inline float steadyEvmSpreadBoundDb(Modulation mod, int cw_count) {
+    const float bits = static_cast<float>(std::max<uint32_t>(1, getBitsPerSymbol(mod)));
+    const float cells = static_cast<float>(std::max(1, cw_count)) * 648.0f / bits;
+    return kSteadyEvmSigmas * 4.343f / std::sqrt(cells);
 }
 inline bool waveformFollowDualListen() { return waveformFollowSetting() == 2; }
 
@@ -2252,6 +2273,18 @@ inline int recommendCWCount(Modulation mod, CodeRate rate, WaveformMode waveform
     if (waveform == WaveformMode::OFDM_CHIRP &&
         (mod == Modulation::QAM32 || mod == Modulation::QAM64)) {
         return v2::kMaxFixedFrameCodewords;
+    }
+    // 500 Hz: the dense constellations keep the 8PSK R2/3 frame's AIRTIME (kNarrowOFDMFrameCodewords
+    // codewords at 3 bits), so a burst of two frames stays ~9 s of data and the round's fixed cost is
+    // paid as rarely: 16QAM 11, 32QAM 13, 64QAM 16 codewords (the frame-duration rule the wideband uses,
+    // QPSK 8 / 8PSK 12 / 16QAM 16; capped at kMaxFixedFrameCodewords). One longer turbo codeword also
+    // decodes lower: 64QAM R2/3 at AWGN 15 dB 83 / 12 / 0 % FER at 4 / 8 / 16 codewords.
+    if (waveform == WaveformMode::OFDM_NARROW) {
+        const int bits = static_cast<int>(getBitsPerSymbol(mod));
+        if (bits > 3) {
+            return std::min(v2::kMaxFixedFrameCodewords,
+                            (kNarrowOFDMFrameCodewords * bits + 1) / 3);
+        }
     }
     return recommendCWCount(rate, waveform);
 }

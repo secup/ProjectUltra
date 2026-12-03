@@ -351,13 +351,49 @@ the narrowband fading index separates AWGN (median 0.11-0.13) from Good (0.21-0.
 and the window's per-frame EVM spread mixes constellations; a per-constellation spread or a temporal
 fade statistic over two groups is the candidate.
 
+## 7f. Lean rounds and the steady-channel ceiling (GUI, 2026-12-03 evening/night)
+
+**Chirp-less bursts** (`ULTRA_NARROW_CHIRPLESS`, on main 799ef62e): the round loses its 1.2 s chirp
+anchor (12.9 -> ~11.4 s for ~9.1 s of data); 11 cases 4020 -> 4570 bps summed, all up.
+
+**Steadiness.** A frame's EVM estimate scatters 4.34/sqrt(N) dB from its N data cells alone (0.10 dB at
+1728); a channel that holds still adds nothing (AWGN 0.09-0.17 dB measured), a fading 500 Hz channel
+moves frames 1.0-2.8 dB group to group. `EvmRateSelector::steadyChannel` takes the window's frames, each
+constellation about its own mean, pooled, against 5 sigmas (~0.5 dB) over three groups (the last two
+clean). The 500 Hz ceiling is 8PSK R2/3 without that verdict and the whole ladder with it; dense frames
+keep the 8PSK frame's airtime (16QAM 11, 32QAM 13, 64QAM 16 codewords), two per burst.
+
+**Descriptor-less bursts.** The steady receiver reports it on its ACK (reserved drive advisory 3), and
+the sender drops the 1.07 s descriptor of a burst at the declared geometry (-> ~10.1 s rounds for 9.1 s
+of data, 90 %). Gated on the receiver because the sender's own clean streak lost on every fading case
+(Good 15 440 -> 320, Moderate 20 490 -> 250, 4-10 ACK timeouts per run): a descriptor-less group start
+is missed or found late on fading (BUG-NARROW-DESCLESS-ACQ-FADING), and the anchored backstop that would
+recover it is priced for the wideband and always withheld at 500 Hz.
+
+**GUI A/B** (8 KB, OFF = main + chirp-less, ON = steady ceiling + receiver-gated skip):
+
+| Case | OFF | ON | ON path |
+|------|-----|----|---------|
+| AWGN 20 s42 | 500 | 700 | 8PSK -> 16QAM R3/4 -> 32QAM R2/3 |
+| AWGN 15 s43 / s44 | 500 / 500 | 700 / 700 | 16QAM R3/4 |
+| AWGN 10 s44 | 460 | 570 | QPSK R3/4 -> 8PSK -> 16QAM R2/3 |
+| Good 15 s44 / s46 | 480 / 410 | 480 / 410 | never steady |
+| Good 20 s44 | 490 | 490 | never steady |
+| Moderate 20 s43 / s44 | 390 / 450 | 400 / 490 | never steady |
+| Good 10 s43 | 250 | 270 | never steady |
+
+0 ACK timeouts in every ON run. On the way, BUG-NARROW-CLIMB-TAIL-HOLD-WIDE-GROUP: every 500 Hz climb was
+refused once fewer than 10 frames remained (the wideband group budget). Steady state at 32QAM R2/3:
+2 x ~690 B per 10.1 s round, ~1090 bps; the 8 KB file spends ~45 s connecting.
+
 ## 8. Plan, in order of measured gain per risk
 
 1. ~~Narrowband peak control~~ — DONE, on by default (§6).
 2. ~~Narrowband rate adaptation~~ — DONE 2026-12-03 as climb-only, default on (§5, §7d), with the
    500 Hz latent model, 2 x 8-codeword frames (§7b) and a window of two bursts.
-3. Leaner rounds: chirp-less burst starts (the warm position gate already exists; -1.2 s per round) and
-   the descriptor folded into the first frame (-1 s per round): 74 % -> ~90 % data.
+3. ~~Leaner rounds~~ — DONE 2026-12-03 (§7f): chirp-less starts on every warm burst, the descriptor
+   dropped on a steady channel. Left: descriptor-less groups on fading (BUG-NARROW-DESCLESS-ACQ-FADING)
+   and the round's ACK cycle (~1.15 s: 0.38 s to the receiver's verdict, 0.41 s ACK, ~0.36 s detect).
 4. The Moderate 16QAM floor: 30-55 % FER at every SNR from 18 to 26 dB, where a genie-decision single
    carrier gets 6.7 % at 26 dB — an estimation defect, not the channel. Denser pilots are not it
    (spacing 5: still 27-33 %, and the longer frames cost more than they save, BUG-NARROW-PILOT-REVISIT),

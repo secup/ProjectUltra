@@ -633,15 +633,27 @@ void test_recommend_cw_count() {
     CHECK(kNarrowOFDMFrameCodewords == 8 && narrowOFDMBurstFrames(8) == 2 &&
               kNarrowOFDMBurstFrames == 2,
           "a narrow burst is two 8-codeword frames");
-    CHECK(narrowOFDMBurstFrames(4) == 4 && narrowOFDMBurstFrames(16) == 1 &&
-              narrowOFDMBurstFrames(0) == 1,
-          "the burst keeps 16 codewords whatever the frame size (forced CW)");
-    for (int cw : {4, 8, 16}) {
-        CHECK(static_cast<int>(narrowOFDMBurstFrames(cw)) * cw == kNarrowOFDMBurstCodewords,
-              "burst codewords constant across frame sizes");
+    CHECK(narrowOFDMBurstFrames(4) == 4 && narrowOFDMBurstFrames(16) == 2 &&
+              narrowOFDMBurstFrames(11) == 2 && narrowOFDMBurstFrames(0) == 1,
+          "two frames per burst from the default size up; a smaller forced frame keeps 16 codewords");
+    for (int cw : {4, 8, 11, 13, 16}) {
         CHECK(narrowOFDMArqWindowFrames(cw) == 2 * narrowOFDMBurstFrames(cw),
               "the ARQ window holds a burst of holes plus a burst of new frames");
     }
+    // The dense constellations keep the 8PSK frame's airtime: 8 codewords x bits / 3.
+    CHECK(recommendCWCount(Modulation::QAM8, CodeRate::R2_3, WaveformMode::OFDM_NARROW) == 8 &&
+              recommendCWCount(Modulation::QPSK, CodeRate::R3_4, WaveformMode::OFDM_NARROW) == 8 &&
+              recommendCWCount(Modulation::QAM16, CodeRate::R3_4, WaveformMode::OFDM_NARROW) == 11 &&
+              recommendCWCount(Modulation::QAM32, CodeRate::R2_3, WaveformMode::OFDM_NARROW) == 13 &&
+              recommendCWCount(Modulation::QAM64, CodeRate::R2_3, WaveformMode::OFDM_NARROW) == 16,
+          "500 Hz frame size per constellation (airtime-normalized)");
+    // The ceiling: 8PSK R2/3 while the channel fades, the whole ladder while it holds still.
+    CHECK(narrowRungCap(false) == ultra::protocol::kRungIdxQam8R23 &&
+              narrowRungCap(true) == ultra::protocol::kRungIdxQam64R34,
+          "500 Hz ceiling opens only on a steady channel");
+    const float bound = steadyEvmSpreadBoundDb(Modulation::QAM8, 8);
+    CHECK(bound > 0.45f && bound < 0.6f,
+          "steadiness bound ~5 sigmas of a 1728-cell EVM estimate (~0.52 dB)");
 
     CHECK(recommendCWCount(Modulation::DBPSK, CodeRate::R1_4, WaveformMode::MC_DPSK) == 3,
           "Robust-Low MC-DPSK DBPSK uses 3-CW variable frames");

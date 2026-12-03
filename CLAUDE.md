@@ -147,8 +147,12 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
   a 500 Hz IF filter (`gui_qso_scenario.sh --rx-filter 1250-1750`). Rate: the connect pick from
   `kNarrowCoherentLadder` (QPSK R1/2 8, R2/3 12, R3/4 15, 8PSK R2/3 17 dB; one column for every
   channel class), then CLIMB-ONLY adaptation (default ON since 2026-12-03, `ULTRA_NARROW_RATE_ADAPT=0`
-  off): the receiver climbs on its decoded frames' EVM up to 8PSK R2/3 and commands a lower rung only
-  when the incumbent is dead (`flatFadingRungCommand`) - a lower 500 Hz rung loses as many frames on a
+  off): the receiver climbs on its decoded frames' EVM up to 8PSK R2/3 while the channel fades, and to
+  the dense rungs (16QAM-64QAM, frames of the 8PSK frame's airtime) while its frame EVMs hold within ~0.5 dB
+  over three groups (`EvmRateSelector::steadyChannel`, `narrowRungCap(steady)`, 2026-12-03: AWGN 10-20
+  +24-40 %, ~1090 bps steady state at 32QAM R2/3; fading cases unchanged); it commands a lower rung only
+  when the incumbent is dead (`flatFadingRungCommand`). A steady receiver says so on its ACK and the
+  sender then drops the 1.07 s descriptor too (`ULTRA_NARROW_DESC_SKIP`, default on, negotiated) - a lower 500 Hz rung loses as many frames on a
   flat fade, on slower frames. The connect reading is WRONG behind a 500 Hz IF filter (phase readings
   cap at ~10-14 dB, the power-ratio reading runs ~6.5 dB high; BUG-NARROW-CONNECT-PICK-SCATTER): the
   climb rescues a low pick. The latent controller uses its 500 Hz link model there (`LatentLinkGeometry`).

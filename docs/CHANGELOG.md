@@ -10,6 +10,44 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-03 (night) — 500 Hz on a steady channel: dense rungs (16QAM-64QAM) and descriptor-less bursts; climbs no longer refused in a file's second half
+
+**Why.** At 500 Hz the 8PSK R2/3 ceiling holds a clean link to ~540 bps (file level), ~690 bps steady
+state. Above 8PSK the ungated climb gained 26-37 % on AWGN and lost 9-41 % on ITU Good (report §7e): a
+500 Hz channel fades FLAT, so a dense rung's frames die together in a fade. The ceiling has to know
+whether the channel holds still.
+
+**Changed.**
+- *Steadiness, measured* (`EvmRateSelector::steadyChannel`): the window's frame EVMs, each constellation
+  about its own mean, pooled, within `steadyEvmSpreadBoundDb` = 5 x 4.34/sqrt(data cells) dB (~0.5 dB:
+  the estimate's own scatter is 0.10 dB at 1728 cells), over at least three groups, the last two clean.
+  Measured spread: AWGN 0.09-0.17 dB; Good/Moderate 1.0-2.8 dB.
+- *Dynamic ceiling* (`connection_policy::narrowRungCap(steady)`): 8PSK R2/3 while the channel fades, the
+  whole ladder (64QAM R3/4) while it holds still, applied after the climb-only rule.
+  `ULTRA_NARROW_RUNG_CAP` still overrides.
+- *Dense frames keep the 8PSK frame's airtime* (`recommendCWCount`, 500 Hz): 16QAM 11, 32QAM 13, 64QAM
+  16 codewords; two frames per burst from 8 codewords up (`narrowOFDMBurstFrames`).
+- *Descriptor-less steady bursts* (`ULTRA_NARROW_DESC_SKIP`, default on, =0 off): the receiver reports
+  its steadiness on its ACK as the reserved drive advisory (`kDriveAdvisorySteadyHold` = 3; every station
+  treats it as hold), and the sender omits the 1.07 s descriptor of a chirp-less burst at the geometry its
+  last descriptor declared while the peer reports steady (`kAnchorFlagSteadyDelivery` ->
+  `BurstAnchorOptions::steady_delivery`). Negotiated: a station without this code never reports steady.
+- *Fix, BUG-NARROW-CLIMB-TAIL-HOLD-WIDE-GROUP:* the climb's tail hold priced a 500 Hz target group with
+  the wideband budget (10 frames) and refused every 500 Hz climb once fewer than 10 frames remained.
+
+**Gate design, measured.** The sender's own clean streak as the skip gate lost on every fading case
+(Good 15 440 -> 320 / 480 -> 390 / 440 -> 280, Moderate 20 380 -> 280 / 490 -> 250, Good 10 260 ->
+210; 4-10 ACK timeouts per run): a descriptor-less group is lost whole far more often than a descriptor'd
+one on fading (BUG-NARROW-DESCLESS-ACQ-FADING, open). The steadiness gate on the first build closed the
+ceiling one group after each climb (the incumbent's frames alone were judged): pooled per constellation.
+
+**GUI A/B** (500 Hz IF filter, 8 KB, OFF = main, ON = this change):
+AWGN 20 s42 500 -> 700 (16QAM R3/4 -> 32QAM R2/3), AWGN 15 s43 500 -> 700, s44 500 -> 700 (16QAM R3/4),
+AWGN 10 s44 460 -> 570 (8PSK -> 16QAM R2/3); ITU Good 15 s44 480 -> 480, s46 410 -> 410, Good 20 s44
+490 -> 490, Moderate 20 s43 390 -> 400 (the receiver never reported steady: no skip, ceiling shut).
+0 ACK timeouts in every ON run. At 32QAM R2/3 a round carries 2 x ~690 B in 10.1 s: ~1090 bps steady
+state (the 8 KB file spends ~45 s connecting).
+
 ## 2026-12-03 (evening) — 500 Hz bursts without the 1.2 s chirp anchor (ULTRA_NARROW_CHIRPLESS, default on)
 
 **Overhead measured** (GUI, 8PSK R2/3, 2 x 8-codeword frames): a 500 Hz round was ~12.9 s for 9.0 s of

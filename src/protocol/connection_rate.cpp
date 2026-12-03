@@ -624,12 +624,9 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
     // geometry; on 2048/21 every rung above kNarrowCoherentLadder's top (8PSK R2/3) failed its
     // measure_ack_fer run, and an AWGN 20 dB session commanded 64QAM R3/4 and lost its groups.
     static_assert(kRungIdxQam8R23 == 5, "narrowRungCap's default names 8PSK R2/3 by index");
-    if (negotiated_mode_ == WaveformMode::OFDM_NARROW && lat_cmd != kRungIdxNone &&
-        (lat_cmd & 0x0F) > connection_policy::narrowRungCap()) {
-        lat_cmd = connection_policy::narrowRungCap();
-    }
     // Climb-only on a flat-fading link: down only off a dead rung (connection_policy::
-    // flatFadingRungCommand).
+    // flatFadingRungCommand). Applied BEFORE the cap, so a closing ceiling still brings a dense rung
+    // down when the channel stops holding still.
     if (evm_selector_.flatFadingLink() && cur < kRungIdxCount) {
         const bool incumbent_dead = evm_selector_.ready() && evm_selector_.demotionReady() &&
                                     evm_selector_.successProb(cur) <
@@ -642,6 +639,29 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
                       static_cast<unsigned>(cur), static_cast<unsigned>(lat_cmd),
                       evm_selector_.ready() ? evm_selector_.successProb(cur) : -1.0f);
             lat_cmd = held;
+        }
+    }
+    if (negotiated_mode_ == WaveformMode::OFDM_NARROW && lat_cmd != kRungIdxNone) {
+        // The ceiling opens above 8PSK R2/3 only on a channel that holds still: the incumbent
+        // constellation's frames steady over three groups and the last two groups clean.
+        const bool steady =
+            rx_auth_clean_streak_ >= 2 &&
+            evm_selector_.steadyChannel(
+                connection_policy::steadyEvmSpreadBoundDb(data_modulation_, data_frame_cw_count_),
+                /*min_groups=*/3);
+        rx_steady_channel_ = steady;
+        const uint8_t cap = connection_policy::narrowRungCap(steady);
+        if ((lat_cmd & 0x0F) > cap) {
+            if (cap > kRungIdxQam8R23 || cur > cap) {
+                LOG_MODEM(INFO, "Connection: 500 Hz ceiling idx %u (%s) caps command %u",
+                          static_cast<unsigned>(cap), steady ? "steady channel" : "fading",
+                          static_cast<unsigned>(lat_cmd));
+            }
+            lat_cmd = cap;
+        }
+        if (steady && (lat_cmd & 0x0F) > kRungIdxQam8R23) {
+            LOG_MODEM(INFO, "Connection: 500 Hz channel holds still - ceiling open (command %u)",
+                      static_cast<unsigned>(lat_cmd));
         }
     }
     rx_authority_cmd_ = lat_cmd;
@@ -814,8 +834,14 @@ bool Connection::authorityClimbHasSufficientPayload(
             negotiated_mode_, target_mod, fading_index_)
             ? connection_policy::wideOFDMShortReanchorChirpDurationMs()
             : 0;
+    // A 500 Hz burst is narrowOFDMBurstFrames(cw) frames whatever the window (two from the default
+    // frame size up). Pricing it with the wideband budget asked for a 10-frame group and refused every
+    // 500 Hz climb once fewer than 10 frames remained - the second half of an 8 KB file (GUI AWGN 20:
+    // "tail hold 8PSK R2/3 -> 16QAM R3/4 (5 prospective target frame(s) < post-ACK target group 10)").
     const size_t target_group_frames =
-        connection_policy::wideOFDMBurstFrameBudget(
+        negotiated_mode_ == WaveformMode::OFDM_NARROW
+        ? connection_policy::narrowOFDMBurstFrames(physical_cw)
+        : connection_policy::wideOFDMBurstFrameBudget(
             target_mod, target_rate, physical_cw, target_window, target_ceiling_ms,
             target_reanchor_ms, lifting_z,
             // A descriptor-committed climb's first target group is deliberately

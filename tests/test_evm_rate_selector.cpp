@@ -358,6 +358,29 @@ void test_flat_fading_demotion_needs_two_groups() {
     CHECK(!narrow.flatFadingLink(), "reset returns to the wideband rule (set per QSO)");
 }
 
+// The 500 Hz dense-rung gate: a constellation's frames holding within the bound over three groups.
+void test_steady_channel() {
+    EvmRateSelector awgn;
+    for (int g = 0; g < 3; ++g) awgn.observeGroup(kRungIdxQam8R23, {13.4f, 13.5f}, 2, 2);
+    CHECK(awgn.steadyChannel(0.52f, 3), "AWGN-like frames (0.1 dB) are steady");
+    // A climb: the new constellation reads its own (higher) EVM; its first group keeps the verdict.
+    awgn.observeGroup(kRungIdxQam16R34, {16.1f, 16.0f}, 2, 2);
+    CHECK(awgn.steadyChannel(0.52f, 3), "a climb's first clean group keeps a steady verdict");
+    EvmRateSelector lone;
+    lone.observeGroup(kRungIdxQam8R23, {13.4f}, 1, 1);
+    lone.observeGroup(kRungIdxQam16R34, {16.0f}, 1, 1);
+    lone.observeGroup(kRungIdxQpskR34, {12.0f}, 1, 1);
+    CHECK(!lone.steadyChannel(0.52f, 3), "one frame per constellation proves nothing");
+    EvmRateSelector two;
+    for (int g = 0; g < 2; ++g) two.observeGroup(kRungIdxQam8R23, {13.4f, 13.5f}, 2, 2);
+    CHECK(!two.steadyChannel(0.52f, 3), "two groups are too few");
+    EvmRateSelector fade;
+    fade.observeGroup(kRungIdxQam8R23, {13.0f, 12.5f}, 2, 2);
+    fade.observeGroup(kRungIdxQam8R23, {9.5f, 10.2f}, 2, 2);
+    fade.observeGroup(kRungIdxQam8R23, {12.0f, 11.1f}, 2, 2);
+    CHECK(!fade.steadyChannel(0.52f, 3), "fading frames (1-2 dB) are not steady");
+}
+
 int main() {
     std::cout << "=== EVM Rate Selector Tests ===\n";
     test_margin_is_visible_from_any_rung();
@@ -369,6 +392,7 @@ int main() {
     test_climb_mode_only_takes_reliable_rungs();
     test_multi_rung_climb_needs_two_groups();
     test_flat_fading_demotion_needs_two_groups();
+    test_steady_channel();
     test_thresholds_are_ordered();
     test_hold_must_pay_demotes_to_a_lower_rung_that_delivers_more();
     test_thresholds_carried_between_constellations();

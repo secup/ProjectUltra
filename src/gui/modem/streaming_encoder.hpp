@@ -66,6 +66,9 @@ struct BurstAnchorOptions {
     // force_full_group_start so an exact, progress-bearing partial-SACK repair can
     // re-establish the receiver's acquisition state at one anchor cost.
     bool force_full_descriptor = false;
+    // The sender's last rounds were fully clean (Connection::kAnchorFlagSteadyDelivery): a steady
+    // 500 Hz burst may omit its descriptor.
+    bool steady_delivery = false;
 };
 
 class StreamingEncoder {
@@ -317,6 +320,12 @@ private:
     // (warm_descriptor==false) resets it to 0; the skip engages only once it reaches the configured
     // streak. Radio-agnostic delivery-driven gate — replaces the rig-disproven predicted disc label.
     uint32_t anchor_skip_clean_streak_ = 0;
+    // The geometry the last EMITTED burst descriptor declared (a descriptor-less 500 Hz burst may
+    // only follow at the same mod/rate/cw/group size, sync::narrowDescriptorSkipEnabled).
+    int last_desc_mod_ = -1;
+    int last_desc_rate_ = -1;
+    int last_desc_cw_ = -1;
+    int last_desc_group_ = -1;
     bool emit_burst_descriptor_ = false;   // §14.17 self-describing BURST_HEADER head
     uint16_t burst_group_seq_ = 0;         // §14.27 group seq stamped into descriptor
     std::string burst_descriptor_src_;
