@@ -123,7 +123,9 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
 - Disabled 2026-05-31 with differential OFDM; RETURNED 2026-11-10 as **coherent** OFDM (QPSK) on
   FFT=2048, 21 carriers (1265.6-1757.8 Hz), the geometry applied inside ModemEngine
   (`applyOfdmGeometryFor`) for GUI, TNC and CLI alike. Negotiated only when asked for (forced
-  waveform, or the responder heard a narrowband chirp); automatic sessions never pick it.
+  waveform, or the responder heard a narrowband chirp); automatic sessions never pick it. The GUI's
+  main-screen Bandwidth selector ("2.3 kHz / 500 Hz", `App::applyBandwidthSelection`, 2026-12-03) and
+  the TNC's `BW500` are the operator's way in; the answering station follows the chirp it hears.
 - Same burst transport as wideband (descriptor + light LTS members) but EVERY burst
   carries a chirp anchor: no structure acquisition on narrowband (its detector is wideband-only).
   Since 2026-12-03 a burst is TWO 8-codeword frames (16 codewords, as the 4 x 4 before;

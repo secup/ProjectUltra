@@ -1134,7 +1134,7 @@ void SettingsWindow::renderExpertTab(AppSettings& settings) {
     ImGui::SetNextItemWidth(200);
 
     // Current waveform display string
-    const char* waveform_items[] = { "AUTO", "OFDM", "OFDM Narrow", "DPSK" };
+    const char* waveform_items[] = { "AUTO", "OFDM", "OFDM 500 Hz", "DPSK" };
     int waveform_idx = 0;  // AUTO
     if (settings.forced_waveform == 0x05) waveform_idx = 1;       // OFDM (OFDM_CHIRP)
     else if (settings.forced_waveform == 0x06) waveform_idx = 2;  // OFDM Narrow
@@ -1150,7 +1150,7 @@ void SettingsWindow::renderExpertTab(AppSettings& settings) {
         changed = true;
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("OFDM=recommended, Narrow=low SNR, DPSK=robust");
+    ImGui::TextDisabled("OFDM=wideband, 500 Hz=narrow channel (main-screen Bandwidth), DPSK=low SNR");
 
     ImGui::Spacing();
 
@@ -1228,7 +1228,7 @@ void SettingsWindow::renderExpertTab(AppSettings& settings) {
             case 0x00: return "OFDM HiSpeed";
             case 0x04: return "DPSK";
             case 0x05: return "OFDM";
-            case 0x06: return "OFDM Narrow";
+            case 0x06: return "OFDM 500 Hz";
             case 0xFF: return "AUTO";
             default: return "Unknown";
         }

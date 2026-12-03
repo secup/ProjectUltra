@@ -301,7 +301,7 @@ static const char* waveformDisplayName(protocol::WaveformMode mode) {
         case protocol::WaveformMode::MFSK: return "MFSK";
         case protocol::WaveformMode::OTFS_EQ:
         case protocol::WaveformMode::OTFS_RAW: return "OTFS";
-        case protocol::WaveformMode::OFDM_NARROW: return "OFDM Narrow";
+        case protocol::WaveformMode::OFDM_NARROW: return "OFDM 500 Hz";
         case protocol::WaveformMode::OFDM_CHIRP:
         default: return "OFDM";
     }
@@ -894,7 +894,7 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
             case protocol::WaveformMode::OTFS_EQ: mode_name = "OTFS"; break;
             case protocol::WaveformMode::OTFS_RAW: mode_name = "OTFS"; break;
             case protocol::WaveformMode::OFDM_CHIRP: mode_name = "OFDM"; break;
-            case protocol::WaveformMode::OFDM_NARROW: mode_name = "OFDM Narrow"; break;
+            case protocol::WaveformMode::OFDM_NARROW: mode_name = "OFDM 500 Hz"; break;
             default: mode_name = "OFDM"; break;
         }
         guiLog("WAVEFORM_CHANGE: %s", mode_name.c_str());
@@ -3648,6 +3648,22 @@ void App::pollRadioRx() {
     }
 }
 
+void App::applyBandwidthSelection(bool narrow_500hz) {
+    const uint8_t narrow = static_cast<uint8_t>(protocol::WaveformMode::OFDM_NARROW);
+    if (narrow_500hz) {
+        settings_.forced_waveform = narrow;
+    } else if (settings_.forced_waveform == narrow) {
+        settings_.forced_waveform = 0xFF;  // AUTO; an Expert-forced OFDM / DPSK stays forced
+    }
+    // The same application as the Expert tab's forced waveform (used on the next connect).
+    protocol_.setPreferredMode(static_cast<protocol::WaveformMode>(settings_.forced_waveform));
+    modem_.setNarrowbandControl(settings_.forced_waveform == narrow);
+    settings_.save();
+    guiLog("BANDWIDTH: %s", narrow_500hz ? "500 Hz" : "2.3 kHz");
+    appendRxLogLine(narrow_500hz ? "[SYS] Bandwidth 500 Hz (OFDM 500 Hz)"
+                                 : "[SYS] Bandwidth 2.3 kHz (automatic)");
+}
+
 void App::stopTxNow(const char* reason) {
     // Abort protocol-level retransmit/resend timers before clearing audio queues
     // so no new outbound frames are scheduled after operator stop.
@@ -3961,7 +3977,9 @@ void App::renderCompactChannelStatus(const LoopbackStats& stats, Modulation data
         // Show default connect waveform (DPSK R1/4)
         auto connect_wf = protocol_.getConnectWaveform();
         const char* wf_str = waveformDisplayName(connect_wf);
-        ImGui::TextDisabled("%s R1/4 (default)", wf_str);
+        const bool narrow_selected =
+            settings_.forced_waveform == static_cast<uint8_t>(protocol::WaveformMode::OFDM_NARROW);
+        ImGui::TextDisabled("%s R1/4 (default)%s", wf_str, narrow_selected ? " - 500 Hz" : "");
     } else if (conn_state == protocol::ConnectionState::CONNECTING) {
         // Show actual waveform being used for connection attempt (always R1/4)
         auto connect_wf = protocol_.getConnectWaveform();
@@ -4110,7 +4128,29 @@ void App::renderOperateTab() {
         ImGui::TextDisabled("My: %s", settings_.callsign);
     }
 
-    // Connect to row
+    // Connect to row: [Bandwidth] [callsign] [Connect] [Disconnect] [STOP TX]
+    {
+        const bool narrow_selected =
+            settings_.forced_waveform == static_cast<uint8_t>(protocol::WaveformMode::OFDM_NARROW);
+        int bw_idx = narrow_selected ? 1 : 0;
+        const char* bw_items[] = {"2.3 kHz", "500 Hz"};
+        ImGui::BeginDisabled(conn_state != protocol::ConnectionState::DISCONNECTED);
+        ImGui::SetNextItemWidth(80);
+        if (ImGui::Combo("##bandwidth", &bw_idx, bw_items, 2)) {
+            applyBandwidthSelection(bw_idx == 1);
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip(
+                "Bandwidth of the QSO you call.\n"
+                "2.3 kHz: automatic - fastest when the band has room.\n"
+                "500 Hz: the handshake and the data stay inside 500 Hz - for a crowded\n"
+                "band or a narrow IF filter (set the radio's passband to ~1250-1750 Hz\n"
+                "audio). The rate still adapts within 500 Hz.\n"
+                "An incoming call is answered in whatever bandwidth it arrives.");
+        }
+        ImGui::SameLine();
+    }
     ImGui::SetNextItemWidth(120);
     ImGui::InputText("##remotecall", remote_callsign_, sizeof(remote_callsign_),
                      ImGuiInputTextFlags_CharsUppercase);

@@ -10,6 +10,26 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-03 (afternoon) — GUI: a Bandwidth selector (2.3 kHz / 500 Hz) on the main screen
+
+**Before:** a 500 Hz QSO was reached only through Settings -> Expert -> Forced Waveform -> "OFDM Narrow",
+under "Leave as AUTO if you are unsure", with the hint "Narrow=low SNR" (wrong: below the OFDM floor the
+wideband MC-DPSK rungs are the robust choice; 500 Hz is for a narrow channel - a crowded band or a narrow
+IF filter).
+
+**Changed:** `App::applyBandwidthSelection` and a "2.3 kHz / 500 Hz" combo at the start of the Connect
+row (disabled outside DISCONNECTED; tooltip). The same mapping as the TNC's `BW` command
+(`TNCBridge::waveformForBandwidth`): 500 Hz requests OFDM_NARROW (narrowband handshake chirps,
+`ModemEngine::setNarrowbandControl`), 2.3 kHz returns a 500 Hz request to AUTO and leaves an
+Expert-forced OFDM / DPSK alone; stored as the existing `forced_waveform` setting, so the Expert tab shows
+the same choice. The answering station needs no setting (dual-listen follows the chirp it hears). The
+waveform is shown as "OFDM 500 Hz" (status, [WAVEFORM] log line, Expert list); the Expert hint reads
+"OFDM=wideband, 500 Hz=narrow channel (main-screen Bandwidth), DPSK=low SNR".
+
+**Verification:** build; hermetic `ultra_gui --screenshot` with `forced_waveform=6` shows "500 Hz" in the
+Connect row; the click path calls the same `setPreferredMode` / `setNarrowbandControl` the Expert setting
+and every 500 Hz GUI A/B (ULTRA_FORCE_WAVEFORM) use. CTest 138/138.
+
 ## 2026-12-03 (afternoon) — 500 Hz AWGN connect pick reads the physical SNR when the handshake reading is distortion-capped (BUG-NARROW-CONNECT-PICK-SCATTER)
 
 **Broken:** behind a 500 Hz receive IF filter the 4-carrier 500 Hz handshake's phase-based SNR readings
