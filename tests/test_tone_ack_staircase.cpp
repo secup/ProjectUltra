@@ -43,21 +43,23 @@ int main() {
         CHECK(s.choose().symbol_ms == 12, "a clean fading channel at 20 dB: 12 ms");
         s.noteFrame(5.0f, SNRSource::OFDM_BROADBAND, 0.5f);
         const auto c = s.choose();
-        CHECK(c.symbol_ms == 50 && c.snr_used == 5.0f,
-              "the first reading after the drop lengthens the ACK at once (5 dB fading: 50 ms), "
+        CHECK(c.symbol_ms == 25 && c.snr_used == 5.0f,
+              "the first reading after the drop lengthens the ACK at once (5 dB fading: 25 ms), "
               "though the median still reads 20 dB");
         s.noteFrame(20.0f, SNRSource::OFDM_BROADBAND, 0.5f);
         CHECK(s.choose().symbol_ms == 12, "a lone trough lengthened one ACK only");
         s.noteFrame(1.0f, SNRSource::OFDM_BROADBAND, 0.5f);
-        CHECK(s.choose().symbol_ms == 200,
-              "1 dB on fading: the 200 ms floor (100 ms needs 0 + 2 dB, re-measured 2026-11-22)");
+        CHECK(s.choose().symbol_ms == 50,
+              "1 dB on fading: 50 ms (expected airtime, tone_burst_constants.hpp, 2026-12-02)");
+        s.noteFrame(-5.0f, SNRSource::OFDM_BROADBAND, 0.5f);
+        CHECK(s.choose().symbol_ms == 200, "-5 dB on fading: the 200 ms floor");
     }
     {
         // A single high reading after a run of low ones does not shorten the ACK (the median holds).
         ToneAckStaircase s;
         for (int i = 0; i < 5; ++i) s.noteFrame(3.0f, SNRSource::OFDM_BROADBAND, 0.5f);
         s.noteFrame(20.0f, SNRSource::OFDM_BROADBAND, 0.5f);
-        CHECK(s.choose().symbol_ms == 100, "one crest after a low run: still the low run's ACK");
+        CHECK(s.choose().symbol_ms == 50, "one crest after a low run: still the low run's ACK");
     }
     {
         ToneAckStaircase s;

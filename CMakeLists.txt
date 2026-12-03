@@ -626,6 +626,15 @@ if(ULTRA_BUILD_TOOLS)
     )
     target_link_libraries(measure_ack_fer PRIVATE ultra_core ota_channel_core)
 
+    # Single-carrier 500 Hz PHY prototype (bench only, not a product binary): FER vs SNR on the
+    # project's channels against OFDM_NARROW's frame size, code and peak-limited TX.
+    add_executable(sc_narrow_bench tools/sc_narrow_bench.cpp)
+    target_include_directories(sc_narrow_bench PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools
+    )
+    target_link_libraries(sc_narrow_bench PRIVATE ultra_core ota_channel_core)
+
     add_executable(papr_tx_measure
         tools/papr_tx_measure.cpp
         ${ULTRA_STREAMING_MODEM_SOURCES}

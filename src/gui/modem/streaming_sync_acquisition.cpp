@@ -666,8 +666,12 @@ void StreamingDecoder::searchForSync() {
         // §7 C3 Phase 3b: the connected-data light-LTS DETECTION + acceptance + §16.4 escalation
         // now lives on the controller (detectConnectedLightSync); the decoder passes its current
         // waveform + the search window and fires the data-sync-accepted callback on success.
+        // The window's ABSOLUTE start: the WARM position gate compares it with the absolute
+        // next-expected sample. The ring position passed here until 2026-12-02 matched it only
+        // until the 50 s ring first wrapped, so the gate never fired after the first 50 s of a
+        // session (BUG-POSITION-GATE-RING-VS-ABS).
         found = sync_controller_.detectConnectedLightSync(
-            waveform_.get(), search_buffer.data(), search_buffer.size(), search_start,
+            waveform_.get(), search_buffer.data(), search_buffer.size(), search_start_abs,
             is_coherent, connected_, mode_, light_sync_thresholds, CORR_DETECT_THRESHOLD,
             cfo_tracker_.tracked(), sync_result);
         // Short re-anchor fallback is enabled only by negotiated fading class;

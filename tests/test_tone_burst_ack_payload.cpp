@@ -600,16 +600,17 @@ void test_symbol_ms_staircase() {
     EXPECT_EQ(symbolMsForSNR(-4.1f), kSymbolMsWeakSNR);   // 100 ms edge -6 + 2
     EXPECT_EQ(symbolMsForSNR(-20.0f), kSymbolMsWeakSNR);  // 200 ms floor
 
-    // FADING column — materially stricter: a deep null inside a short symbol is unrecoverable.
+    // FADING column: the 12 ms edge as GUI-tuned, the rest by expected airtime (T + P_loss x RTO,
+    // tone_burst_constants.hpp): 25 ms from +4 dB, 50 ms from 0, 100 ms from -4, 200 ms below.
     EXPECT_EQ(symbolMsForSNR(25.0f, true), kSymbolMsHighSNR);
     EXPECT_EQ(symbolMsForSNR(10.0f, true), kSymbolMsHighSNR);  // +8 + 2 (a 12 dB edge measured slower on the GUI gate)
     EXPECT_EQ(symbolMsForSNR(9.9f,  true), kSymbolMsMidSNR);
-    EXPECT_EQ(symbolMsForSNR(6.0f,  true), kSymbolMsMidSNR);   // Moderate +4 + 2
-    EXPECT_EQ(symbolMsForSNR(5.9f,  true), kSymbolMsLowSNR);
-    EXPECT_EQ(symbolMsForSNR(4.0f,  true), kSymbolMsLowSNR);   // Moderate +2 + 2
-    EXPECT_EQ(symbolMsForSNR(3.9f,  true), kSymbolMsMargSNR);
-    EXPECT_EQ(symbolMsForSNR(2.0f,  true), kSymbolMsMargSNR);  // 100 ms edge 0 + 2
-    EXPECT_EQ(symbolMsForSNR(1.9f,  true), kSymbolMsWeakSNR);
+    EXPECT_EQ(symbolMsForSNR(4.0f,  true), kSymbolMsMidSNR);
+    EXPECT_EQ(symbolMsForSNR(3.9f,  true), kSymbolMsLowSNR);
+    EXPECT_EQ(symbolMsForSNR(0.0f,  true), kSymbolMsLowSNR);
+    EXPECT_EQ(symbolMsForSNR(-0.1f, true), kSymbolMsMargSNR);
+    EXPECT_EQ(symbolMsForSNR(-4.0f, true), kSymbolMsMargSNR);
+    EXPECT_EQ(symbolMsForSNR(-4.1f, true), kSymbolMsWeakSNR);
     EXPECT_EQ(symbolMsForSNR(-20.0f, true), kSymbolMsWeakSNR); // 200 ms floor
 
     // Every value the staircase can return is a rung the production monitor scans

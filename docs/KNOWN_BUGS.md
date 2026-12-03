@@ -8,6 +8,41 @@ Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
 
 ## Active Issues
 
+### BUG-POSITION-GATE-RING-VS-ABS (FIXED 2026-12-02) — was P0 at low SNR: a burst whose data start sat in a fade was lost outright after a session's first 50 s
+
+`StreamingDecoder::searchForSync` passed `detectConnectedLightSync` the search window's RING position
+(`search_start`), and `SyncController::acceptLightSyncCandidate`'s WARM position gate compared it
+with `next_expected_frame_sample_`, an ABSOLUTE sample count. The two agree only until the 2.4 M
+sample (50 s) ring first wraps: in ~600 gate logs the gate ("WARM position-gated: processing
+predicted frame") never fired past absolute sample 2,228,119 (46 s). After that, a burst whose
+descriptor decoded (`Burst descriptor RX: group=4`) but whose data-group light LTS read below the
+correlation floor in a fade (`warm-sync: no LTS in narrow expected window`) was abandoned: no group,
+no ACK, and the sender waited out its retransmission timeout (~16 s). Measured at ITU Good 5 dB (4
+seeds x 2 builds): of 83 timed-out rounds, the receiver had seen the burst in 69 (83 %). Fixed by
+passing `search_start_abs` (the parameter is renamed `search_start_abs` in the controller API);
+CTest `SyncControllerPhase` pins the gate at a session's 500th second. Results in the CHANGELOG.
+
+### BUG-FOLLOW-UPCROSS-FADING-COINFLIP (OPEN 2026-12-02) — ITU Good 5 dB seed 44: 8 KB never finishes (both main and the StationCore branch)
+
+GUI gate `--channel good --snr-db 5 --seed 44 --file-kb 8`: FAIL at 1200 s on main 6e6a1331 and on the
+branch alike (identical step by step). The connect reading is low (0.7 dB in-band, raw fading 0.20,
+shrunk to 0.07 "AWGN" by `entryClassificationFadingIndex`), OFDM QPSK R1/4 is entered, two empty
+groups cross the session down to MC-DPSK 16-FSK-F (which delivers ~9 B/s), and then the receiver's
+up-crossing pick keeps commanding OFDM - `sel -2.7 dB` + fading basis + the TX PAPR offset (-2.9) +
+the 16-FSK-to-data scale (-2.9) judge OFDM at ~+7 dB on a burst whose physical SNR reads -0.4 dB -
+and every first OFDM burst goes unacknowledged (~17 s each, plus the requeue).
+Measured over ~600 past gate runs (226 commanded up-crossings): AWGN up-crossings at a physical
+-4..+6 dB succeed ~95 %; ITU Good below a 2 dB physical reading fail 31/62 (50 %), 2-8 dB ~25 %.
+Tried and REJECTED (2026-12-02): shrinking the entry fading index toward the Good centre instead of
+always down (seed 44's raw 0.20 then classifies Good). It did not fix seed 44 (the Good class's fading
+basis lifts the selection 0.7 -> 3.0 dB, above Good's 2.0 entry floor, so OFDM is entered anyway) and
+it cost the recorded-noise channel (`real_hf_loop`, no fading, but impulsive noise reads 0.15-0.28):
+8 dB 1140 -> 810, 3 dB 230 -> 180 and 380 -> 130 bps; Good 12 dB 680 -> 940, Good 15 dB equal.
+Next: an expected-throughput rule for the up-crossing (a success buys OFDM until the next fade, a
+failure costs one burst + one timeout + the requeue), in the same terms as the rate model's missing
+empty-round cost (LATENT-RATE prices every round at the cycle time; a fully lost round costs the
+sender's full timeout).
+
 ### TNC host-facing gaps found 2026-11-23 (`tools/tnc_scenario.py`, open) — P2/P3
 - **BUG-HANDSHAKE-CFO-SEED-STALE** (P1, FIXED 2026-11-25, see CHANGELOG): every session's CFO seed was
   the frame BEFORE the one that completed the handshake. setConnected seeds the decoders from
@@ -247,16 +282,19 @@ Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
 
 Found while fixing BUG-TNC-PHY-MASK-NOT-WIRED, by reading ultra_tnc's protocol <-> modem wiring
 line by line against the GUI's (app.cpp), which the gates measure. Besides the PHY mask, the TNC:
-(1) never called `ModemEngine::setConnectWaveform`, so a CONNECT retry never moved to the 16-FSK
-handshake frame (the GUI's way in below ~-3 dB) - a TNC always called and answered with DBPSK;
-(2) never armed bare-chirp PING reception (`setBareChirpExpected`) nor the responder's CONNECT window
-after a PONG; (3) kept a private OFDM config built from its startup data mode (DQPSK) and pushed it to
-the encoder and primary decoder at connect, before the negotiated mode arrived, then reset the modem
-after the disconnect (clearing the DISCONNECT ACK's connected-waveform latch the GUI keeps); (4)
-deferred a tone ACK by its own rule (energy-busy counted only for an incomplete group; the GUI defers
-on busy always); (5) left the modem disconnected during DISCONNECTING; (6) fed the chirp correlation
-to the protocol as a SYNC_QUALITY SNR on every PING. Each copy agreed with itself, so TNC<->TNC tests
-passed. Fixed by moving the GUI's wiring into `ultra::gui::StationCore` (`gui/modem/station_core`),
+(1) never called `setBareChirpExpected`, so the decoder's noise-relative chirp-lock PING
+classification stayed armed (its default) while CONNECTING and while waiting for the CONNECT after its
+own PONG - a deeply faded CONNECT_ACK or CONNECT could be read as a PING and answered with a PONG
+(the #27 half-open the GUI gates off); (2) kept a private OFDM config built from its startup data mode
+(DQPSK) and pushed it to the encoder and primary decoder at connect, before the negotiated mode
+arrived, then reset the modem after the disconnect (clearing the one-shot latch that sends the close
+on the session's waveform); (3) deferred a tone ACK by its own rule (energy-busy counted only for an
+incomplete group; the GUI defers on busy always); (4) did not restrict receive to control frames
+during DISCONNECTING (only in the teardown phase); (5) fed the chirp correlation to the protocol as a
+SYNC_QUALITY SNR on every PING; (6) never applied the protocol's connect waveform (harmless: the only
+value it carries is MC-DPSK, the modem's default - the 16-FSK CONNECT retry is chosen elsewhere, and
+the old TNC sent it: measured at AWGN -8 dB, old and new TNC connect identically, 37.7 s, on the
+16-FSK retry). Each copy agreed with itself, so TNC<->TNC tests passed. Fixed by moving the GUI's wiring into `ultra::gui::StationCore` (`gui/modem/station_core`),
 which both front ends now run (INV-STATION-CORE-001); the TNC keeps only its audio path, TCP host
 and console. See the CHANGELOG entry of the same date for the measurements.
 
@@ -974,6 +1012,11 @@ first group at QPSK R1/2 - and nothing climbs from there: the authority's comman
 through the descriptor switch (`tryDescriptorModeSwitch`), which is wideband-only, and narrowband
 keeps the MODE_CHANGE exchange (2.2 s anchors each way). A narrowband ladder needs its own command
 path (descriptor switch on the narrowband burst, whose every burst already carries an anchor).
+
+**2026-12-02: implemented behind `ULTRA_NARROW_RATE_ADAPT=1` (default off, A/B pending)** - the receiver
+authority prices narrowband rungs with narrowband timing and commands them through the tone ACK; the
+descriptor switch and its adoption accept OFDM_NARROW (`Connection::ofdmRateLadderActive`). A
+single-carrier 500 Hz PHY is being benched as the longer-term replacement (`tools/sc_narrow_bench`).
 
 **Plan (not started).** The prize, from the measured narrowband curves above `kNarrowCoherentLadder`:
 on AWGN/Good, 16QAM R3/4 and 32QAM R2/3 hold at 20 dB (32QAM R2/3 3.33 bits per carrier against

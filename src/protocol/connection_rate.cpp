@@ -58,10 +58,15 @@ bool Connection::rateAdaptationActive() const {
     if (!latent_startup_probe_allowed_ || environmentForcesDataProfile()) return false;
     const char* l = std::getenv("ULTRA_LOCK_RATE");
     if (l != nullptr && std::atoi(l) != 0) return false;  // operator pin always wins
-    // Connected wideband OFDM adapts (the fade-riding ladder). MC-DPSK and OFDM_NARROW
-    // keep their fixed negotiated rate (their adaptation is unvalidated on the faithful
-    // gate; MC-DPSK has its own rung commands).
-    return negotiated_mode_ == WaveformMode::OFDM_CHIRP;
+    // Connected wideband OFDM adapts (the fade-riding ladder); narrowband with its switch.
+    // MC-DPSK has its own rung commands.
+    return ofdmRateLadderActive();
+}
+
+bool Connection::ofdmRateLadderActive() const {
+    return negotiated_mode_ == WaveformMode::OFDM_CHIRP ||
+           (negotiated_mode_ == WaveformMode::OFDM_NARROW &&
+            connection_policy::narrowRateAdaptationEnabled());
 }
 
 // Shared escape ACTION (§RETX_PACING_DESIGN_2026_07_03 §2.2 — refactored out of
@@ -206,8 +211,7 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
                                           uint8_t delivered_frames,
                                           uint8_t group_size,
                                           bool geometry_proven) {
-    if (state_ != ConnectionState::CONNECTED ||
-        negotiated_mode_ != WaveformMode::OFDM_CHIRP) {
+    if (state_ != ConnectionState::CONNECTED || !ofdmRateLadderActive()) {
         rx_authority_cmd_ = kRungIdxNone;
         return;
     }
@@ -842,8 +846,7 @@ void Connection::maybeObeyAuthorityCommand(uint8_t cmd_idx,
                   "geometry cannot form one trusted four-frame target group");
         return;
     }
-    if (state_ != ConnectionState::CONNECTED ||
-        negotiated_mode_ != WaveformMode::OFDM_CHIRP) return;
+    if (state_ != ConnectionState::CONNECTED || !ofdmRateLadderActive()) return;
     // The operator pin is the final authority. Receiver authority replaces the
     // adaptive controller, but it must not bypass ULTRA_LOCK_RATE.
     if (!rateAdaptationActive()) return;
@@ -1864,7 +1867,9 @@ void Connection::commitPendingModeChange(const char* outcome) {
 bool Connection::tryDescriptorModeSwitch(Modulation mod, CodeRate rate,
                                          float measured_snr, uint8_t reason) {
     if (state_ != ConnectionState::CONNECTED) return false;
-    if (negotiated_mode_ != WaveformMode::OFDM_CHIRP) return false;  // wideband ladder only
+    // The OFDM ladders: wideband, and narrowband (every narrowband burst carries a chirp anchor
+    // and the descriptor, so a descriptor-committed rung is as safe there).
+    if (!ofdmRateLadderActive()) return false;
     if (mode_change_pending_) return false;  // a legacy exchange is already in flight
 
     // CW pick: IDENTICAL to requestModeChange (operator --cw-count override preserved,
@@ -1987,7 +1992,7 @@ void Connection::commitLocalModeSwitch(Modulation mod, CodeRate rate, int cw_cou
 void Connection::onDescriptorModeChange(Modulation mod, CodeRate rate, int cw_per_frame) {
     if (disconnect_teardown_active_) return;
     if (state_ != ConnectionState::CONNECTED) return;
-    if (negotiated_mode_ != WaveformMode::OFDM_CHIRP) return;  // wideband-OFDM scope
+    if (!ofdmRateLadderActive()) return;  // the OFDM ladders' scope
     if (mod == data_modulation_ && rate == data_code_rate_ &&
         (cw_per_frame <= 0 || cw_per_frame == data_frame_cw_count_)) {
         return;  // already adopted (re-announced descriptor on a resend) — idempotent

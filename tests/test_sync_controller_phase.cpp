@@ -133,6 +133,32 @@ void test_failed_group_forces_full_anchor_without_cooling_sync() {
           "group requiring retransmission must override stale NEXT_LIGHT and search full");
 }
 
+// BUG-POSITION-GATE-RING-VS-ABS: the WARM position gate (process the predicted frame when its
+// light LTS reads at the noise floor) works on the ABSOLUTE sample clock, so it fires the same in a
+// session's 500th second as in its first. Its caller passed the 50 s ring buffer's position until
+// 2026-12-02, which equals the absolute position only before the ring first wraps: past 50 s the
+// gate never fired, and a burst whose descriptor decoded but whose data LTS sat in a fade was lost
+// outright (the sender then waited out its whole retransmission timeout).
+void test_position_gate_absolute_past_the_ring() {
+    SyncController sc;
+    sc.reset(protocol::WaveformMode::OFDM_CHIRP, /*wf=*/nullptr, /*is_coherent=*/true);
+    sc.resetFrameArrivalTracking();
+    const size_t now_abs = 10u * 2400000u;  // 500 s into a session, ten ring lengths
+    sc.seedArrivalAfterDelay(now_abs, /*delay_samples=*/4800, /*confidence=*/0.8f);
+    expectPhase(sc, Phase::WARM, "position-gate seed");
+    sync::signal_policy::LightSyncThresholds th;
+    th.narrow_expected_window = true;
+    const size_t expected_abs = now_abs + 4800;
+    const auto gated = sc.acceptLightSyncCandidate(
+        /*detector_found=*/false, /*correlation=*/0.10f, /*is_coherent=*/true, /*connected=*/true,
+        /*known_cfo=*/0.0f, /*search_start_abs=*/expected_abs - 1000, /*window=*/4416, th);
+    CHECK(gated.found && gated.position_gated && gated.position_gate_abs == expected_abs,
+          "WARM narrow window past the ring: the predicted frame is processed (position gate)");
+    const auto elsewhere = sc.acceptLightSyncCandidate(
+        false, 0.10f, true, true, 0.0f, /*search_start_abs=*/expected_abs + 100, 4416, th);
+    CHECK(!elsewhere.position_gated, "a window that does not hold the predicted frame: no gate");
+}
+
 }  // namespace
 
 int main() {
@@ -144,6 +170,7 @@ int main() {
     test_reset_returns_cold();
     test_clean_group_honors_announced_light_anchor();
     test_failed_group_forces_full_anchor_without_cooling_sync();
+    test_position_gate_absolute_past_the_ring();
 
     std::cout << (tests_failed == 0 ? "PASS" : "FAIL") << ": " << (tests_run - tests_failed)
               << "/" << tests_run << " sync-controller phase checks\n";

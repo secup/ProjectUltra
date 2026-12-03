@@ -11,6 +11,7 @@
 #include "ultra/logging.hpp"
 #include "ultra/ofdm_link_adaptation.hpp"
 #include "ultra/types.hpp"
+#include "ultra/tx_burst_normalization.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -24,6 +25,12 @@
 #include <vector>
 
 namespace {
+
+// --tx-peak P: every transmitted burst normalized to peak P before the channel, as a
+// peak-limited radio sends it (normalizeTxBurstForHardware; the GUI gate's --tx-model hardware).
+// 0 = the encoder's native level (the tool's historical behaviour).
+float g_tx_peak = 0.0f;
+
 
 using ultra::Bytes;
 namespace gui = ultra::gui;
@@ -288,6 +295,8 @@ Args parseArgs(int argc, char** argv) {
             args.geometry_production = (g == "production");
         } else if (key == "--cfo-hz") {
             args.cfo_hz = std::stof(requireValue("--cfo-hz"));
+        } else if (key == "--tx-peak") {
+            g_tx_peak = std::stof(requireValue("--tx-peak"));
         } else if (key == "--preroll-ms") {
             args.preroll_ms = std::max(0, std::stoi(requireValue("--preroll-ms")));
         } else if (key == "--fixed-budget") {
@@ -501,7 +510,13 @@ TrialOutcome runFrame(gui::StreamingDecoder& decoder,
     const auto initial_stats = decoder.getStats();
     const uint64_t initial_frames_failed = initial_stats.frames_failed;
 
-    channel.transmitFromA(tx_samples);
+    if (g_tx_peak > 0.0f) {
+        std::vector<float> peak_limited(tx_samples);
+        ultra::sim::normalizeTxBurstForHardware(peak_limited, g_tx_peak);
+        channel.transmitFromA(peak_limited);
+    } else {
+        channel.transmitFromA(tx_samples);
+    }
 
     const size_t min_search = full_preamble ? kFullSearchSamples : kLightSearchSamples;
     const size_t target_samples = std::max(tx_samples.size() + 4 * kPumpChunkSamples,

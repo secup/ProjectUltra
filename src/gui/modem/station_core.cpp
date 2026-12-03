@@ -297,17 +297,22 @@ void StationCore::onToneBurstAck(const waveform::tone_burst_ack::ToneBurstAckPay
     // Capped so the ACK ends before the sender's resend: the modelled cap, then the same deadline
     // from the audio time measured since the group's anchor (a receiver decoding behind live audio
     // keys later than the model budgets, BUG-ACK-OUTLIVES-RESEND).
+    const uint32_t model_cap_ms = protocol_.toneAckMaxSymbolMs();
+    const int64_t since_anchor_ms = modem_.msSinceLastGroupAnchor();
+    const uint32_t peer_rto_ms = protocol_.toneAckPeerRtoMs();
+    const uint32_t anchor_cap_ms = cp::toneAckSymbolMsCapSinceAnchor(
+        since_anchor_ms, peer_rto_ms, waveform::tone_burst_ack::kTotalSymbols);
     const uint32_t symbol_ms = waveform::tone_burst_ack::capSymbolMsToRung(
-        staircase.symbol_ms,
-        std::min(protocol_.toneAckMaxSymbolMs(),
-                 cp::toneAckSymbolMsCapSinceAnchor(modem_.msSinceLastGroupAnchor(),
-                                                   protocol_.toneAckPeerRtoMs(),
-                                                   waveform::tone_burst_ack::kTotalSymbols)));
+        staircase.symbol_ms, std::min(model_cap_ms, anchor_cap_ms));
     LOG_MODEM(INFO,
-              "ToneBurstAck staircase: symbol_ms=%u snr_used=%.1f snr_current=%.1f src=%s "
-              "fading_index=%.2f fading_present=%d",
-              symbol_ms, staircase.snr_used, staircase.snr_current,
-              snrSourceToString(staircase.source), staircase.fading_index,
+              "ToneBurstAck staircase: symbol_ms=%u (picked %u, model cap %d, anchor cap %d: "
+              "%lld ms since the group anchor, sender resend %u ms) snr_used=%.1f "
+              "snr_current=%.1f src=%s fading_index=%.2f fading_present=%d",
+              symbol_ms, staircase.symbol_ms,
+              model_cap_ms == UINT32_MAX ? -1 : static_cast<int>(model_cap_ms),
+              anchor_cap_ms == UINT32_MAX ? -1 : static_cast<int>(anchor_cap_ms),
+              static_cast<long long>(since_anchor_ms), peer_rto_ms, staircase.snr_used,
+              staircase.snr_current, snrSourceToString(staircase.source), staircase.fading_index,
               staircase.fading_present ? 1 : 0);
     auto samples = modem_.transmitToneBurstAck(payload, symbol_ms);
     if (samples.empty()) return;

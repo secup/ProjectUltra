@@ -10,6 +10,109 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-02 — Low-SNR fading: a faded group start is decoded again after a session's first 50 s (BUG-POSITION-GATE-RING-VS-ABS); fading tone ACKs by expected airtime; narrowband rate adaptation behind a switch; single-carrier 500 Hz bench
+
+**What broke.** At ITU Good 3-5 dB an 8 KB transfer took 5-15 minutes, most of it waiting out
+retransmission timeouts: of 83 timed-out rounds in eight runs the receiver had seen the burst in 69
+(83 %). The pattern: the burst descriptor decodes (`Burst descriptor RX: group=4`), the data group's
+light LTS sits in a fade (`warm-sync: no LTS in narrow expected window`), and the group is
+abandoned - no frames, no ACK, a 16 s RTO. The decoder has the fallback for exactly this (the WARM
+position gate: process the predicted frame and let the code decide), but it never fired after the
+first 50 s of a session: `searchForSync` passed `detectConnectedLightSync` the search window's RING
+position while the gate compares it with `next_expected_frame_sample_`, an ABSOLUTE count. They agree
+until the 2.4 M-sample ring first wraps; in ~600 gate logs the gate never fired past absolute sample
+2,228,119. Separately, the tone ACK's fading column kept the 200 ms rung (a 6.8 s ACK, as long as the
+data burst) up to a 2 dB reading although it bought no reliability there (gate history, Good 0-2 dB:
+200 ms lost 8 % of 207 ACKs, 100 ms 10 % of 83).
+
+**What changed.**
+- `StreamingDecoder::searchForSync` passes `search_start_abs` (the controller API names it
+  `search_start_abs`); CTest `SyncControllerPhase` pins the gate at a session's 500th second.
+- Tone ACK fading column below the 12 ms rung by expected airtime, cost = T + P_loss x RTO, from a
+  new `measure_ack_staircase` run (100 trials per cell, 7.3 Hz CFO with the monitor's prior, worst of
+  Good/Moderate) at C = 12-20 s: 25 ms from +4 dB, 50 ms from 0 dB, 100 ms from -4 dB, 200 ms below
+  (`kAck25/50/100msFadingFromDb`; was 6 / 4 / 2 dB). The 12 ms edge keeps its GUI tuning.
+- Diagnostics: the staircase log line carries the pick, the modelled and the anchor caps, the time
+  since the group anchor and the sender's resend; a delivered group logs its decode lag.
+- Narrowband rate adaptation (BUG-NARROW-NO-ADAPT) implemented behind `ULTRA_NARROW_RATE_ADAPT=1`,
+  default off: `Connection::ofdmRateLadderActive` opens the receiver authority, the sender's obey, the
+  descriptor switch and its adoption to OFDM_NARROW; `latentRateCandidateGeometryFor` prices
+  narrowband rungs with narrowband timing (`kNarrowOFDMWindowFrames`).
+- `tools/sc_narrow_bench` (new, bench only): a single-carrier 500 Hz PHY prototype (400 baud RRC,
+  preamble + unique words, T/2 RLS-DFE, APSK labelled by binary switching, turbo frames of
+  OFDM_NARROW's 2592 air bits, normalized to the hardware TX peak). `measure_ack_fer --tx-peak P`
+  normalizes every burst to peak P for the matching OFDM baseline.
+- Rejected tonight: shrinking the entry fading index toward the Good centre (it hurt the recorded-noise
+  channel; BUG-FOLLOW-UPCROSS-FADING-COINFLIP).
+
+**Verification.** GUI gate, old = main 6e6a1331, new = this tree, run side by side (8 KB; Good 3 dB
+4 KB):
+- ITU Good 5 dB seeds 42/43/45/46: 160 / 230 / 170 / 140 -> **640 / 350 / 420 / 230 bps** (the gate
+  fired 6-9 times per run, 0-2 before, all within the first 50 s).
+- ITU Good 3 dB seed 42: 40 -> 150 bps; seed 43: 60 -> 40 bps (the run spent 86 % of its time in
+  MC-DPSK timeouts across 8 waveform crossings - the open follow oscillation; the same seed went
+  927 -> 471 s with the ACK change alone).
+- ITU Good 10 dB seed 42: 780 -> 1110 bps (seed 43 with both changes: 490 -> 1130); AWGN 10 dB 1600
+  vs 1580 (the gate never fires there).
+- ACK table alone (an earlier arm): Good 3 dB 602 -> 428 s and 927 -> 471 s; Good 5 dB 4 seeds
+  neutral (timeouts dominated - the gate fix above).
+- ctest: 126/126 (`-LE slow`).
+
+---
+
+## 2026-12-02 — StationCore: the GUI and the TNC run one copy of the station (BUG-TNC-STATION-DRIFT)
+
+**What broke.** ultra_gui and ultra_tnc each wired the ProtocolEngine to the ModemEngine themselves
+(app.cpp, tools/ultra_tnc.cpp), and the TNC's copy had drifted from the GUI's - the one the gates
+measure - in ways no self-pair test could see: besides the PHY_MASK_V1 interleaver (fixed earlier
+today) it never disarmed the decoder's chirp-lock PING classification while a CONNECT / CONNECT_ACK
+was due (a deeply faded one could be answered with a PONG, the #27 half-open), pushed a private
+DQPSK OFDM config to the modem at connect and reset the modem after the disconnect, never restricted
+receive to control frames during DISCONNECTING, and deferred tone ACKs by its own rule.
+
+**What changed.**
+- `src/gui/modem/station_core.{hpp,cpp}` (new): `ultra::gui::StationCore` holds the GUI's station
+  wiring, moved unchanged - the modem -> protocol binding and the tone-ACK staircase, every protocol ->
+  modem callback (frames, bursts, PING/PONG, tone ACK with listen-before-ACK, drive advisory, data
+  mode, waveform, connect waveform, handshake, teardown, channel-busy, transmitter-keyed), the modem's
+  side of every connection change, and `tick()` (deferred-ACK poll, responder PING re-arm). A front end
+  supplies `StationFrontend`: its transmitter (`queue_tx`), `tx_active`, `quiesce_input`, `log` and
+  display hooks.
+- `ProtocolEngine::setStationConnectionChangedCallback`: a second connection-changed slot for the
+  station, fired before the front end's from every place that fires it (the TNC bridge owns the
+  front end's slot).
+- ultra_gui: its callbacks became display hooks; the deferred-ACK state, staircase, teardown flag,
+  cached state and responder window moved to the core; the never-enabled pre-encode frame/burst
+  carrier-sense deferral (`shouldDeferInQsoDataForTx` was `return false`) is removed.
+- ultra_tnc: runs the core; keeps its audio path (OTASim / sound card, half-duplex blanking, PTT),
+  TCP host and console. Its private OFDM config, data mode, waveform copies, its own deferred-ACK
+  poll, connect-time `setConnectedOFDMMode`, the modem reset after a session and the PING
+  SYNC_QUALITY SNR feed are gone; its idle modem state is the GUI's. It now tracks its transmitter's
+  key-down (`tx_active`: the MODE_CHANGE retry deadline holds while keyed, BUG-MC-RETRY-SPURIOUS).
+- CTest `UltraGuiOtaClient` guards INV-STATION-CORE-001: StationCore registers each owned callback;
+  neither front end does.
+
+**Verification.** Old = main 6e6a1331, new = this commit, same gate script, run side by side.
+- GUI <-> GUI (`gui_qso_scenario.sh`, 8 KB, AWGN 10 dB, seeds 42/43/44): old 1580 / 1660 / 1590
+  bps, new 1580 / 1580 / 1660 bps, all PASS (QPSK R2/3). ITU Good 5 dB 8 KB, seeds 42/43/44: old 210 / 190 / FAIL, new 160 /
+  170 / FAIL bps. Seed 44 runs identically to the millisecond on both builds (every crossing at the
+  same time), so the core is behaviour-neutral; seed 42's difference traces to one burst descriptor
+  the old run recovered by a marginal pinned-bits rescue (fading phase, runs keyed tens of ms apart).
+  Seed 44 failing on both is a pre-existing bug (see BUG-FOLLOW-UPCROSS-FADING-COINFLIP).
+- TNC <-> TNC, ITU Good -3 dB, connect + one message, seeds 42-46: identical, 5/5 PASS on both
+  (connect 37.7-41.7 s, message 14.6-25.4 s); AWGN -8 dB seed 42: identical (connect 37.7 s). Both
+  connect on the 16-FSK CONNECT retry after the DBPSK first attempt times out - the old TNC did send
+  that retry (the commit message's "never used the 16-FSK connect waveform" is wrong: the connect
+  waveform callback only ever carries MC-DPSK; the retry's modulation is chosen in ModemEngine).
+- TNC suites (`TncScenario*` x6 incl. Console, `UltraTncSimAudio`): 7/7 PASS, per-message times
+  equal to before (Short: connect 17.2 s, 1-900 B deliveries within +-0.2 s).
+- GUI -> TNC (`gui_tnc_scenario.py`, AWGN 10 dB, 3 messages + reply): host program PASS, console
+  PASS, messages 9 / 12 / 15 s after connect (as after the PHY_MASK_V1 fix).
+- CTest `UltraGuiOtaClient` (the INV-STATION-CORE-001 guard), `Protocol`, `TNCSession`,
+  `TNCServer`, `TNCConsole` PASS.
+
+---
+
 ## 2026-12-02 — ultra_tnc --console: chat and run the TNC from its own terminal
 
 **What was missing.** A TNC operator without a host program had no way to chat: the TNC speaks a

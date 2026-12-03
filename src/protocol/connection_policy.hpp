@@ -261,6 +261,9 @@ inline constexpr uint32_t kNarrowOFDMCarriers = 21;
 // every burst descriptor (its receiver has no structure detector).
 inline constexpr uint32_t kNarrowOFDMChirpDurationMs = 500;  // = presets::narrowbandOFDM() (test-pinned)
 inline constexpr uint32_t kNarrowOFDMChirpGapMs = 100;
+// A narrowband burst's frames: the selective-repeat window (configureArqForCurrentDataMode) and the
+// frames the rate selector prices per cycle (latentRateCandidateGeometryFor).
+inline constexpr size_t kNarrowOFDMWindowFrames = 4;
 inline constexpr uint32_t kNarrowOFDMFullAnchorExtraMs =
     2 * kNarrowOFDMChirpDurationMs + 2 * kNarrowOFDMChirpGapMs;
 inline constexpr uint32_t kLDPCBitsPerCodeword = 648;  // z=27 (n=648) short LDPC
@@ -733,6 +736,21 @@ inline int waveformFollowSetting() {
     return 2;
 }
 inline bool waveformFollowEnabled() { return waveformFollowSetting() != 0; }
+
+// NARROWBAND RATE ADAPTATION (BUG-NARROW-NO-ADAPT, 2026-12-02; ULTRA_NARROW_RATE_ADAPT=1). An
+// OFDM_NARROW session runs the wideband receiver authority: the receiver measures every frame (EVM
+// and outcomes), commands a rung in its tone ACK, and the sender commits it in the next burst's
+// descriptor - which every narrowband burst carries, behind its own chirp anchor. Without it a
+// narrowband session keeps its connect-time rung, from a ladder capped at 8PSK R2/3 for Moderate
+// fading, while AWGN / ITU Good hold 16QAM R3/4 from ~9 dB and 32QAM R2/3 from ~12-14 dB in 500 Hz
+// (measure_ack_fer, kNarrowCoherentLadder). Both stations must run the same setting.
+inline bool narrowRateAdaptationEnabled() {
+    static const bool on = [] {
+        const char* e = std::getenv("ULTRA_NARROW_RATE_ADAPT");
+        return e != nullptr && e[0] == '1';
+    }();
+    return on;
+}
 inline bool waveformFollowDualListen() { return waveformFollowSetting() == 2; }
 
 // The receiver's evidence for an UP-crossing (MC-DPSK -> OFDM): after each clean MC-DPSK burst the

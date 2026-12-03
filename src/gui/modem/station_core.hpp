@@ -6,8 +6,8 @@
 // ModemEngine, a transmitter and a receiver. Until 2026-12-02 each wired the two engines itself
 // (app.cpp, tools/ultra_tnc.cpp) and the copies drifted: the TNC never switched the carrier-LDPC
 // interleaver PHY_MASK_V1 negotiates (a GUI and a TNC could not decode each other's OFDM data), never
-// moved to the 16-FSK connect waveform on a CONNECT retry, never armed bare-chirp PING reception, and
-// listened-before-ACK by a different rule. StationCore is the single copy - the GUI's, which the
+// disarmed the chirp-lock PING classification while a CONNECT / CONNECT_ACK was due (a deeply faded
+// one could be answered with a PONG), and listened-before-ACK by a different rule. StationCore is the single copy - the GUI's, which the
 // gates measure - and a front end supplies only what is its own: how audio reaches its transmitter,
 // whether that transmitter is keyed, and what it shows the operator (StationFrontend).
 //

@@ -199,7 +199,7 @@ void SyncController::noteFrameArrivalSyncMiss() {
 // sync_result (start_sample/cfo_hz/correlation); this owns the sync_reject_streak_ update.
 LightSyncAcceptance SyncController::acceptLightSyncCandidate(
     bool detector_found, float correlation, bool is_coherent, bool connected,
-    float known_cfo, size_t search_start, size_t search_window_len,
+    float known_cfo, size_t search_start_abs, size_t search_window_len,
     const signal_policy::LightSyncThresholds& thresholds) {
     LightSyncAcceptance result;
 
@@ -263,8 +263,8 @@ LightSyncAcceptance SyncController::acceptLightSyncCandidate(
         derivePhase() == frame_arrival_policy::WarmSyncPhase::WARM &&
         thresholds.narrow_expected_window &&
         next_expected_frame_sample_valid_ &&
-        next_expected_frame_sample_ >= search_start &&
-        (next_expected_frame_sample_ - search_start) < search_window_len) {
+        next_expected_frame_sample_ >= search_start_abs &&
+        (next_expected_frame_sample_ - search_start_abs) < search_window_len) {
         result.position_gated = true;
         result.position_gate_abs = next_expected_frame_sample_;
         result.position_gate_cfo = known_cfo;
@@ -683,7 +683,7 @@ SearchWindowResult SyncController::acquireSearchWindow(
 // StreamingDecoder::searchForSync): detector call, acceptance + position-gate, light-reject
 // escalation. Returns found; the decoder fires data_sync_accepted_callback_.
 bool SyncController::detectConnectedLightSync(
-    IWaveform* waveform, const float* search_data, size_t search_len, size_t search_start,
+    IWaveform* waveform, const float* search_data, size_t search_len, size_t search_start_abs,
     bool is_coherent, bool connected, protocol::WaveformMode mode,
     const signal_policy::LightSyncThresholds& thresholds, float corr_detect_threshold,
     float known_cfo, SyncResult& sync_result) {
@@ -711,11 +711,11 @@ bool SyncController::detectConnectedLightSync(
 
     auto accept = acceptLightSyncCandidate(
         found, sync_result.correlation, is_coherent, connected,
-        known_cfo, search_start, search_len,
+        known_cfo, search_start_abs, search_len,
         thresholds);
     if (accept.position_gated) {
         sync_result.start_sample =
-            static_cast<int>(accept.position_gate_abs - search_start);
+            static_cast<int>(accept.position_gate_abs - search_start_abs);
         sync_result.cfo_hz = accept.position_gate_cfo;
         sync_result.correlation = 0.0f;  // position-gated, not correlation-found
     }

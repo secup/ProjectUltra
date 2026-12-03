@@ -163,7 +163,7 @@ public:
     // sync_result. `connected`/`is_coherent` mirror the decoder's connected_ / coherent-data flag.
     LightSyncAcceptance acceptLightSyncCandidate(
         bool detector_found, float correlation, bool is_coherent, bool connected,
-        float known_cfo, size_t search_start, size_t search_window_len,
+        float known_cfo, size_t search_start_abs, size_t search_window_len,
         const signal_policy::LightSyncThresholds& thresholds);
 
     // The warm-window PLANNING decision (for StreamingDecoder::searchForSync). Computes the expected search anchor from the owned
@@ -196,8 +196,10 @@ public:
     // re-anchor (owns expect_full_ofdm_anchor_ / sync_reject_streak_). The waveform is PASSED (the
     // decoder's current one — the controller's own member could be stale across dual-listen swaps).
     // Returns found; the decoder fires its data_sync_accepted_callback_ when found.
+    // search_start_abs: the window's first sample on the ABSOLUTE sample clock (the position gate
+    // compares it with next_expected_frame_sample_, which is absolute).
     bool detectConnectedLightSync(
-        IWaveform* waveform, const float* search_data, size_t search_len, size_t search_start,
+        IWaveform* waveform, const float* search_data, size_t search_len, size_t search_start_abs,
         bool is_coherent, bool connected, protocol::WaveformMode mode,
         const signal_policy::LightSyncThresholds& thresholds, float corr_detect_threshold,
         float known_cfo, SyncResult& sync_result);

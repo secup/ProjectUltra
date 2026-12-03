@@ -216,13 +216,42 @@ inline uint32_t capSymbolMsToRung(uint32_t symbol_ms, uint32_t max_symbol_ms) {
     return best;
 }
 
+// FADING column below the 12 ms rung: chosen by EXPECTED AIRTIME, not by a reliability edge
+// (2026-12-02). An ACK costs its own airtime T plus, when the sender misses it, one retransmission
+// timeout C (the group is resent): cost = T + P_loss x C. The "95 % edge + 2 dB" rule kept 6.8 s
+// ACKs (200 ms) up to a 2 dB reading, where they bought nothing measurable - GUI gate history, ITU
+// Good, reading 0-2 dB: 200 ms lost 17/207 sent ACKs (8 %), 100 ms 8/83 (10 %) - and cost the
+// 6.8 s a 7 s burst's round could least afford. Measured by tools/measure_ack_staircase (100 trials
+// per cell, diversity on, 7.3 Hz CFO with a 0.5 Hz-off prior, the monitor's 4.8 Hz search),
+// success %, Good / Moderate:
+//
+//     SNR dB |  25 ms   |  50 ms   |  100 ms  |  200 ms
+//        -6  | 29 / 20  | 63 / 48  | 70 / 74  | 91 / 93
+//        -4  | 60 / 40  | 77 / 67  | 85 / 88  | 97 / 97
+//        -2  | 74 / 62  | 86 / 76  | 89 / 95  | 99 / 99
+//         0  | 89 / 83  | 89 / 89  | 93 / 95  | 99 / 99
+//        +2  | 95 / 89  | 96 / 97  | 97 / 98  | 100 / 100
+//        +4  | 98 / 97  | 96 / 99  | 98 / 100 | 100 / 100
+//
+// Argmin over the rungs of the WORSE of the two classes (fading_present cannot tell them apart),
+// for C = 12, 16 and 20 s (the wideband OFDM group timeouts the logs show): 25 ms from +4 dB,
+// 50 ms from 0 dB, 100 ms from -4 dB (C = 12-16 s say -6; C = 20 s says -4, the cautious side),
+// 200 ms below. The SNR axis is the channel generator's in-band SNR, applied to the receiver's OFDM
+// reading of the forward link with no offset credit: the gate data reads the ACK above the
+// reading (50 ms at a 4-6 dB reading lost 2 % against the sweep's 4 % at 4 dB), which keeps the
+// table on the safe side and leaves margin for a reverse link noisier than the forward one. The
+// 12 ms rung keeps its GUI-gate-tuned edge (kAck12msFadingEdgeDb).
+inline constexpr float kAck25msFadingFromDb = 4.0f;
+inline constexpr float kAck50msFadingFromDb = 0.0f;
+inline constexpr float kAck100msFadingFromDb = -4.0f;
+
 inline constexpr uint32_t symbolMsForSNR(float snr_db, bool fading_present = false) {
     if (fading_present) {
         if (snr_db >= kAck12msFadingEdgeDb + kAckEdgeMarginDb) return kSymbolMsHighSNR;  // 12 ms -> 408 ms
-        if (snr_db >= 4.0f + kAckEdgeMarginDb) return kSymbolMsMidSNR;   // 25 ms -> 850 ms
-        if (snr_db >= 2.0f + kAckEdgeMarginDb) return kSymbolMsLowSNR;   // 50 ms -> 1.7 s
-        if (snr_db >= kAck100msFadingEdgeDb + kAckEdgeMarginDb) return kSymbolMsMargSNR;  // 3.4 s
-        return kSymbolMsWeakSNR;                                         // 200 ms floor, 6.8 s
+        if (snr_db >= kAck25msFadingFromDb) return kSymbolMsMidSNR;    // 25 ms -> 850 ms
+        if (snr_db >= kAck50msFadingFromDb) return kSymbolMsLowSNR;    // 50 ms -> 1.7 s
+        if (snr_db >= kAck100msFadingFromDb) return kSymbolMsMargSNR;  // 100 ms -> 3.4 s
+        return kSymbolMsWeakSNR;                                       // 200 ms floor, 6.8 s
     }
     if (snr_db >=  0.0f + kAckEdgeMarginDb) return kSymbolMsHighSNR;
     if (snr_db >= -4.0f + kAckEdgeMarginDb) return kSymbolMsMidSNR;

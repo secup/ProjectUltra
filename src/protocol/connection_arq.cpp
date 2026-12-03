@@ -1069,7 +1069,7 @@ void Connection::configureArqForCurrentDataMode() {
         // retransmissions at any window under selective repeat; the window only sets how
         // often the fixed cost is paid. The ACK timeout scales with it
         // (computeNarrowOFDMAckTimeoutMs).
-        constexpr size_t kNarrowWindow = 4;
+        constexpr size_t kNarrowWindow = connection_policy::kNarrowOFDMWindowFrames;
         arq_.setWindowSize(kNarrowWindow);
         arq_.setMaxRetries(15);
         arq_.setSackDelay(connection_policy::kCarrierSenseSackCoalesceMs);
@@ -1226,6 +1226,34 @@ LatentRateCandidateGeometry Connection::latentRateCandidateGeometryFor(
     Modulation mod, CodeRate rate, bool force_full_group_start) const {
     LatentRateCandidateGeometry out;
     out.force_full_group_start = force_full_group_start;
+    if (negotiated_mode_ == WaveformMode::OFDM_NARROW) {
+        // A narrowband burst, priced from the same timing its ARQ timeout is built on: every burst
+        // carries the chirp anchor and the descriptor, then the window's 4-codeword frames; the
+        // round adds the tone ACK, the receiver's SACK hold and the turnaround (the wideband median
+        // non-data time plus the hold). A rung switch costs no extra anchor: every burst has one.
+        out.force_full_group_start = false;
+        out.cw_count = connection_policy::receiverRateCommandCandidateCWCount(
+            mod, rate, WaveformMode::OFDM_NARROW, config_.forced_cw_count);
+        constexpr int lifting_z = 27;
+        const size_t arq_payload = v2::ofdmSessionPayloadCapacity(rate, out.cw_count, lifting_z);
+        if (arq_payload <= FileTransferController::FILE_DATA_OVERHEAD) {
+            return out;
+        }
+        const auto timing = connection_policy::narrowOFDMFrameTiming(mod, rate, out.cw_count);
+        out.frames_per_cycle = connection_policy::kNarrowOFDMWindowFrames;
+        out.burst_airtime_ms = connection_policy::kNarrowOFDMFullAnchorExtraMs + timing.ack_ms +
+                               timing.data_ms * static_cast<uint32_t>(out.frames_per_cycle);
+        constexpr uint32_t kMedianNonDataCycleMs = 1790;
+        out.value = {
+            static_cast<float>(arq_payload - FileTransferController::FILE_DATA_OVERHEAD),
+            static_cast<int>(out.frames_per_cycle),
+            static_cast<float>(out.burst_airtime_ms + kMedianNonDataCycleMs +
+                               connection_policy::kToneBurstReceiverSackHoldMs) /
+                1000.0f,
+        };
+        out.value.frame_airtime_s = static_cast<float>(timing.data_ms) / 1000.0f;
+        return out;
+    }
     out.cw_count = connection_policy::receiverRateCommandCandidateCWCount(
         mod, rate, WaveformMode::OFDM_CHIRP, config_.forced_cw_count);
     constexpr int lifting_z = 27;

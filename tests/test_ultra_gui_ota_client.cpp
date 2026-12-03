@@ -177,7 +177,7 @@ void checkGuiHarqWiring() {
 
     // StationCore (gui/modem/station_core.hpp) owns the modem<->protocol binding and every
     // protocol->modem callback: no front end registers one of its own (each copy drifted:
-    // BUG-TNC-PHY-MASK-NOT-WIRED, the TNC's stale connect-time OFDM config, no 16-FSK connect).
+    // BUG-TNC-PHY-MASK-NOT-WIRED, BUG-TNC-STATION-DRIFT).
     const auto station_core = readSourceFile("src/gui/modem/station_core.cpp");
     checkSourceContains(station_core,
                         "wireModemToProtocol(modem_, protocol_",

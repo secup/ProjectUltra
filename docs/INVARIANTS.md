@@ -585,9 +585,9 @@ front end's `setConnectionChangedCallback`, from every place that fires it.
 **Why:** until 2026-12-02 ultra_gui and ultra_tnc each wired the engines themselves, and the copies
 drifted where no self-pair test could see it (GUI<->GUI and TNC<->TNC each agree with themselves):
 the TNC never switched the carrier-LDPC interleaver PHY_MASK_V1 negotiates, so a GUI and a TNC never
-decoded each other's OFDM data (BUG-TNC-PHY-MASK-NOT-WIRED); it never moved to the 16-FSK connect
-waveform on a CONNECT retry, never armed bare-chirp PING reception, set a stale DQPSK OFDM config at
-connect and reset the modem after the disconnect (BUG-TNC-STATION-DRIFT).
+decoded each other's OFDM data (BUG-TNC-PHY-MASK-NOT-WIRED); it never disarmed the chirp-lock PING
+classification while a CONNECT / CONNECT_ACK was due, set a stale DQPSK OFDM config at connect, reset
+the modem after the disconnect and deferred ACKs by its own rule (BUG-TNC-STATION-DRIFT).
 **Enforced by:** CTest `UltraGuiOtaClient` (source guard: StationCore registers each owned callback;
 neither `app.cpp` nor `tools/ultra_tnc.cpp` does), `TncScenario*`, `tools/gui_tnc_scenario.py` (the
 mixed pair).

@@ -1151,6 +1151,9 @@ private:
     // Mid-transfer rate/mod MOVES are live for connected wideband OFDM; pin with
     // ULTRA_LOCK_RATE=1. This gates the rate physically changing.
     bool rateAdaptationActive() const;
+    // The OFDM rung ladder this session adapts on: wideband OFDM, and narrowband with
+    // ULTRA_NARROW_RATE_ADAPT (connection_policy::narrowRateAdaptationEnabled).
+    bool ofdmRateLadderActive() const;
     // Whether this session's rate adapts after connect (wideband OFDM only).
     // The entry caps that start low for the controller to climb from
     // (capInitialOFDMRate, the RX-authority first-group probe) apply only then: a narrowband

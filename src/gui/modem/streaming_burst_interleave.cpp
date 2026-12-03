@@ -1699,11 +1699,21 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
         // group_seq is 0 for every group on the unified-seq path, so the ordinal is what
         // tells you the transfer is ADVANCING rather than wedged.
         ++burst_group_ordinal_;
+        // How far behind the live audio the group is delivered: the ACK can key no earlier, so
+        // every millisecond here is turnaround the sender waits through.
+        long long decode_lag_ms = -1;
+        {
+            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+            const uint64_t fed = sync_controller_.ring_.total_fed_;
+            if (delivered_group_hi_abs_ > 0 && fed >= delivered_group_hi_abs_) {
+                decode_lag_ms = static_cast<long long>((fed - delivered_group_hi_abs_) / 48);
+            }
+        }
         LOG_MODEM(INFO,
                   "[%s] Burst #%u (group_seq=%u) delivered as unit: %d/%d logical OK (all_ok=%d) "
-                  "max_iters=%d quality=%.2f",
+                  "max_iters=%d quality=%.2f decode_lag=%lld ms",
                   log_prefix_.c_str(), burst_group_ordinal_, last_burst_group_seq_, logical_ok,
-                  burst_group_size, all_ok ? 1 : 0, group_max_iters, quality);
+                  burst_group_size, all_ok ? 1 : 0, group_max_iters, quality, decode_lag_ms);
         // BUG-ANCHOR-CFO-KILL: the authoritative three-way CFO transition above
         // runs before this callback. Pilot residuals arrive before LDPC verdicts;
         // no synchronous ACK/retry may observe their unreconciled mutable tail.
