@@ -91,6 +91,7 @@ struct ConnectionAdaptiveTestAccess {
         c.connect_ack_frame_ = Bytes(35, 0x01);
     }
     static uint32_t connectRetryIntervalMs(const Connection& c) { return c.connectRetryIntervalMs(); }
+    static uint32_t connectControlAirtimeMs(const Connection& c) { return c.connectControlFrameAirtimeMs(); }
     static void makeRetryDueNow(Connection& c) { c.timeout_remaining_ms_ = 1; }
     static uint32_t publishToneAckCap(Connection& c, size_t frames) {
         c.last_rx_group_frames_ = frames;
@@ -1438,6 +1439,30 @@ void test_duplicate_connect_replays_cached_connect_ack_without_confirming() {
           "duplicate CONNECT must retain cached CONNECT_ACK for later reactive retries");
     CHECK(!ConnectionAdaptiveTestAccess::handshakeConfirmed(c),
           "duplicate CONNECT means CONNECT_ACK was lost and must not confirm responder handshake");
+}
+
+// BUG-NARROW-HANDSHAKE-AIRTIME-MODEL: a 500 Hz session's handshake rides the narrowband MC-DPSK
+// profile (4 carriers, two 1000 ms chirps): its CONNECT is 446592 samples = 9304 ms on the air (GUI log,
+// "Encoded frame: 36 bytes -> 162 coded -> 446592 samples"), = 2200 ms preamble + (9 + 2 x 162) symbols
+// x 21.33 ms. The timers priced it as the wideband's 8-carrier frame (~5 s), so the initiator's
+// CONNECT_ACK wait (4 x airtime) ended ~0.8 s after a prompt ACK.
+void test_narrowband_connect_airtime_is_narrowband_profile() {
+    Connection wide;
+    const uint32_t wide_ms = ConnectionAdaptiveTestAccess::connectControlAirtimeMs(wide);
+    CHECK(wide_ms > 4800 && wide_ms < 5300, "wideband CONNECT airtime stays ~5.05 s (8 carriers)");
+
+    Connection forced;
+    forced.setPreferredMode(WaveformMode::OFDM_NARROW);
+    const uint32_t forced_ms = ConnectionAdaptiveTestAccess::connectControlAirtimeMs(forced);
+    CHECK(forced_ms >= 9304 && forced_ms <= 9304 + 2 * 100 + 50,
+          "a forced 500 Hz initiator prices its CONNECT at the narrowband frame (9.3 s + guards)");
+    CHECK(ConnectionAdaptiveTestAccess::connectRetryIntervalMs(forced) >= 4 * 9304,
+          "the CONNECT_ACK wait covers a narrowband CONNECT, the peer's turn and its CONNECT_ACK");
+
+    Connection heard;
+    heard.setNarrowbandOverride(WaveformMode::OFDM_NARROW);
+    CHECK(ConnectionAdaptiveTestAccess::connectControlAirtimeMs(heard) == forced_ms,
+          "a responder that heard a narrowband chirp prices the same narrowband frame");
 }
 
 void test_connect_retry_interval_is_control_airtime_derived() {
@@ -6250,6 +6275,7 @@ int main() {
     test_only_established_peer_classic_frame_confirms_handshake();
     test_duplicate_connect_replays_cached_connect_ack_without_confirming();
     test_connect_retry_interval_is_control_airtime_derived();
+    test_narrowband_connect_airtime_is_narrowband_profile();
     test_disconnect_lost_ack_recovers_without_retry_grace_phase_lock();
     test_disconnect_timing_scope_and_timeout_budget();
     test_disconnect_retries_and_ack_copies_obey_half_duplex_gates();

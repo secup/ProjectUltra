@@ -1128,7 +1128,24 @@ reading and physical agree). Still open: the physical mean over-reads behind the
 24.5-25.5 at dial 20: its noise reference is the 50-2950 Hz power, the filter removed most of it), which
 an in-band noise reference would fix; on fading the pick still lands on 8PSK R2/3 through the fade basis.
 
-### BUG-NARROW-DESCLESS-ACQ-FADING (open, 2026-12-03) — P3: a 500 Hz group without its descriptor is acquired late or lost on a fading channel
+### BUG-NARROW-HANDSHAKE-AIRTIME-MODEL (FIXED in source 2026-12-03) — P2 on 500 Hz: the handshake timers priced a narrowband CONNECT as a wideband one
+
+**Found** reading the handshake path for a shorter CONNECT. `Connection::connectControlFrameAirtimeMs`
+(the base of the initiator's CONNECT_ACK wait and retry interval, 4 x airtime; the listen-before-talk
+window; the responder's fail-safe) built the CONNECT from `config_.mc_dpsk_num_carriers` = 8 and the
+wideband 1.2 s chirp preamble: ~5.05 s. Nothing ever set the narrowband profile into the protocol
+(`ProtocolEngine::setMCDPSKConfig` has no caller). A 500 Hz CONNECT is 4 carriers and a 2.2 s preamble:
+446592 samples = 9.3 s (GUI log). The CONNECT_ACK wait (>= 20.2 s plus jitter) ended ~0.8 s after a
+prompt ACK arrived (CONNECT -> CONNECT_ACK measured 19.4 s): any listen-before-talk deferral at the
+responder would have keyed the initiator's retry over the incoming ACK. 0 of 72 500 Hz GUI runs hit a
+retry (the jitter covered the margin on quiet simulated channels).
+
+**Fix.** A narrowband session (forced `OFDM_NARROW`, or `narrowband_override_` from a heard narrowband
+chirp) prices the narrowband preset: `kNarrowMCDPSKControlCarriers` 4, `kNarrowMCDPSKControlSamplesPerSymbol`
+1024, `kNarrowMCDPSKDualChirpPreambleMs` 2200 (test-pinned to `mc_dpsk_presets::narrowband()`);
+`mcDpskBurstAirtimeMs` takes the preamble. Narrow airtime 9.5 s, retry wait ~38 s; wideband unchanged.
+
+### BUG-NARROW-DESCLESS-ACQ-FADING (root cause found 2026-12-03; by design: descriptors stay on fading) — P3: a 500 Hz group without its descriptor is acquired late or lost on a fading channel
 
 **Found** by the ungated descriptor-skip A/B (GUI, 500 Hz IF filter, 8 KB; `ULTRA_NARROW_DESC_SKIP=1` with
 the sender's own one-clean-group gate): AWGN +6-8 %, but every fading case lost - Good 15 440 -> 320 /
@@ -1144,6 +1161,18 @@ row was the one lost (aging warm state without the descriptor's re-anchor is a c
 on 500 Hz but is always withheld: its fit test prices the longest tone ACK (3.4 s) after the fixed
 `kAnchoredBackstopWindowMs` (14.6 s, the wideband's longest group), which ends after a 500 Hz sender's
 17.5 s RTO. A 500 Hz QPSK two-frame group with its descriptor (~14 s) also approaches that window.
+
+**Root cause (Good 15 seed 44, the group sent at 134.4 s).** A descriptor-less group stands on its first
+frame's group-start marker: two LTS symbols, ~93 ms. That marker arrived in a fade (the receiver's input
+read rms 0.028, against 0.12 a second later); the structure search ran every second from 134.4 to 139.7 s
+and found nothing until the SECOND frame's ordinary LTS at 140.0 s. That frame decoded standalone and its
+compact header (index 1 of 2) let the receiver ACK the hole correctly (mask 0x0002) - the position proof
+works. The loss is the marker's: 93 ms of known signal is not fade-tolerant at 500 Hz, where a fade is
+flat and lasts seconds. The descriptor (a whole 1.07 s robust codeword with 82 known bits) is what makes a
+group start survive a fade, so it stays on any channel that fades. In the current code a hole resets the
+receiver's clean streak before its ACK is sent, so that ACK no longer reports steady and the sender's
+next burst carries its descriptor again. A fade-tolerant descriptor-less start would need a longer
+marker, which costs what the descriptor costs.
 
 **Mitigation in place.** The skip is gated on the RECEIVER's steadiness verdict
 (`kDriveAdvisorySteadyHold`), which no fading case reached: the gated A/B is identical to the descriptor

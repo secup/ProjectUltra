@@ -1,3 +1,4 @@
+#include "psk/multi_carrier_dpsk.hpp"
 #include <algorithm>
 #include "env_compat.hpp"
 #include "protocol/connection_policy.hpp"
@@ -648,6 +649,17 @@ void test_recommend_cw_count() {
               recommendCWCount(Modulation::QAM64, CodeRate::R2_3, WaveformMode::OFDM_NARROW) == 16,
           "500 Hz frame size per constellation (airtime-normalized)");
     // The ceiling: 8PSK R2/3 while the channel fades, the whole ladder while it holds still.
+    // The handshake timers' 500 Hz profile is the narrowband MC-DPSK preset (BUG-NARROW-HANDSHAKE-
+    // AIRTIME-MODEL): carriers, symbol length and chirp pinned to mc_dpsk_presets::narrowband().
+    {
+        const auto nb = ultra::mc_dpsk_presets::narrowband();
+        CHECK(kNarrowMCDPSKControlCarriers == nb.num_carriers &&
+                  kNarrowMCDPSKControlSamplesPerSymbol == nb.samples_per_symbol &&
+                  kNarrowMCDPSKChirpMs == static_cast<uint32_t>(nb.chirp_duration_ms),
+              "narrowband handshake airtime constants match the narrowband MC-DPSK preset");
+        CHECK(kNarrowMCDPSKDualChirpPreambleMs == 2200,
+              "narrowband dual-chirp preamble: two 1000 ms chirps + the wideband's gaps");
+    }
     CHECK(narrowRungCap(false) == ultra::protocol::kRungIdxQam8R23 &&
               narrowRungCap(true) == ultra::protocol::kRungIdxQam64R34,
           "500 Hz ceiling opens only on a steady channel");

@@ -410,6 +410,15 @@ inline constexpr float kAlcDownStepFactor = 0.7943f;  // 10^(-2/20)
 
 inline constexpr uint32_t kResponderHandshakeFailSafeMs = 2200;
 inline constexpr uint32_t kMCDPSKDualChirpPreambleMs = 1200;
+// The 500 Hz handshake profile (mc_dpsk_presets::narrowband(), test-pinned): 4 carriers, 1024-sample
+// symbols, two 1000 ms chirps with the same 100 ms gaps - a 2200 ms preamble. Its CONNECT is 9.3 s of
+// air against the wideband's ~5 s; the handshake timers priced it as wideband until 2026-12-03
+// (BUG-NARROW-HANDSHAKE-AIRTIME-MODEL).
+inline constexpr int kNarrowMCDPSKControlCarriers = 4;
+inline constexpr int kNarrowMCDPSKControlSamplesPerSymbol = 1024;
+inline constexpr uint32_t kNarrowMCDPSKChirpMs = 1000;
+inline constexpr uint32_t kNarrowMCDPSKDualChirpPreambleMs =
+    2 * kNarrowMCDPSKChirpMs + (kMCDPSKDualChirpPreambleMs - 2 * 500);
 inline constexpr uint32_t kMCDPSKInterFrameGuardMs = 100;
 inline constexpr uint32_t kMCDPSKRobustLowAckTimeoutFloorMs = 36000;
 inline constexpr uint32_t kCarrierSenseSackCoalesceMs = 30;
@@ -2544,10 +2553,11 @@ inline MCDPSKFrameTiming mcDpskFrameTiming(Modulation mod,
 }
 
 inline uint32_t mcDpskBurstAirtimeMs(const MCDPSKFrameTiming& timing,
-                                     size_t window_size) {
+                                     size_t window_size,
+                                     uint32_t chirp_preamble_ms = kMCDPSKDualChirpPreambleMs) {
     if (window_size == 0) return 0;
     const uint64_t burst_ms =
-        static_cast<uint64_t>(kMCDPSKDualChirpPreambleMs) +
+        static_cast<uint64_t>(chirp_preamble_ms) +
         static_cast<uint64_t>(timing.overhead_ms) +
         static_cast<uint64_t>(window_size) * timing.data_only_ms;
     return static_cast<uint32_t>(

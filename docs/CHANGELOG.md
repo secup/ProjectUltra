@@ -10,6 +10,24 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-03 (late night) — 500 Hz handshake timers priced the 9.3 s narrowband CONNECT as a 5 s wideband one (BUG-NARROW-HANDSHAKE-AIRTIME-MODEL)
+
+**Broke:** `Connection::connectControlFrameAirtimeMs` built the CONNECT from the default 8-carrier
+profile and the wideband 1.2 s preamble on every session; a 500 Hz CONNECT is 4 carriers and a 2.2 s
+preamble, 9.3 s. The initiator's CONNECT_ACK wait (4 x 5.05 s + jitter) ended ~0.8 s after a prompt
+ACK, and listen-before-talk watched half a CONNECT.
+**Fix:** narrowband sessions (forced or heard) price the narrowband preset (constants test-pinned to
+`mc_dpsk_presets::narrowband()`; `mcDpskBurstAirtimeMs` takes the preamble). INV-HANDSHAKE-001 extended.
+**Tests:** `ConnectionAdaptive` (wideband 5.05 s, forced and heard narrowband 9.5 s, retry >= 4 x 9.3 s),
+`ConnectionPolicy` (preset pin).
+
+**Also measured (no change):** the 500 Hz fading ceiling opened again WITH two-sided smoothing (GUI,
+8 KB): Good 20 500 -> 530 and 480 -> 590, Good 15 480 -> 390 and 350 -> 330, Moderate 20 480 -> 310 and
+490 -> 480, Moderate 15 420 -> 210 (14 ACK timeouts), Good 10 270 -> 280 - the climb-only rule cannot come back from a dense rung that loses more than 8PSK did; the
+ceiling stays (a probe-and-revert climb on fading is the open idea). More Wiener time observations (6, 8
+instead of 4) decode fewer frames (500 Hz Moderate 16QAM 78 -> 70 -> 64 of 100); the residual frame CFO
+is not the Moderate 16QAM limit (78/100 at 7.3 Hz and at 0 Hz).
+
 ## 2026-12-03 (night) — two-sided Wiener pilot interpolation: each cell estimated between pilots, not predicted past them (both bandwidths)
 
 **Why.** The separable Wiener estimator interpolates each carrier in time from its pilot history, then
@@ -87,7 +105,9 @@ AWGN 20 s42 500 -> 700 (16QAM R3/4 -> 32QAM R2/3), AWGN 15 s43 500 -> 700, s44 5
 AWGN 10 s44 460 -> 570 (8PSK -> 16QAM R2/3); ITU Good 15 s44 480 -> 480, s46 410 -> 410, Good 20 s44
 490 -> 490, Moderate 20 s43 390 -> 400 (the receiver never reported steady: no skip, ceiling shut).
 0 ACK timeouts in every ON run. At 32QAM R2/3 a round carries 2 x ~690 B in 10.1 s: ~1090 bps steady
-state (the 8 KB file spends ~45 s connecting).
+state. (Corrected: the gate's goodput runs from CONNECTED to the transfer's end; an 8 KB transfer
+reads 700 because it spends three groups at 8PSK R2/3 before the receiver can call the channel steady and
+then climbs through 16QAM R3/4. A 24 KB transfer read 950.)
 
 ## 2026-12-03 (evening) — 500 Hz bursts without the 1.2 s chirp anchor (ULTRA_NARROW_CHIRPLESS, default on)
 

@@ -473,6 +473,13 @@ connect airtime and retry interval — uses that constant, never `kDefaultFixedF
 destination callsign and a padding codeword made the two connect frames 16.6 s of a 24 s
 handshake. **Test:** `FrameV2` (35-byte roundtrip, `TOTAL_CW` = 2), `StreamingMCDPSK` (CONNECT
 loopback, half-open fallback), `UltraTncSimAudio` (two TNCs connect end to end).
+**Airtime (2026-12-03):** the connect airtime the protocol's handshake timers derive from (CONNECT_ACK
+wait / retry interval = 4 x airtime, listen-before-talk window, responder fail-safe) prices the
+profile the handshake actually rides: the narrowband MC-DPSK preset (`kNarrowMCDPSKControlCarriers`,
+`kNarrowMCDPSKControlSamplesPerSymbol`, `kNarrowMCDPSKDualChirpPreambleMs`, test-pinned to
+`mc_dpsk_presets::narrowband()`) whenever the session is narrowband (forced `OFDM_NARROW` or a heard
+narrowband chirp), the 8-carrier wideband profile otherwise. **Test:** `ConnectionAdaptive`
+(`test_narrowband_connect_airtime_is_narrowband_profile`), `ConnectionPolicy`.
 
 ### INV-MCDPSK-CHIRP-PEAK-001: an MC-DPSK burst's chirp sits at the peak of the rest of the burst
 

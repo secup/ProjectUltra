@@ -384,7 +384,9 @@ recover it is priced for the wideband and always withheld at 500 Hz.
 
 0 ACK timeouts in every ON run. On the way, BUG-NARROW-CLIMB-TAIL-HOLD-WIDE-GROUP: every 500 Hz climb was
 refused once fewer than 10 frames remained (the wideband group budget). Steady state at 32QAM R2/3:
-2 x ~690 B per 10.1 s round, ~1090 bps; the 8 KB file spends ~45 s connecting.
+2 x ~690 B per 10.1 s round, ~1090 bps. The gate's goodput runs from CONNECTED to the transfer's
+end (the ~25 s 500 Hz handshake is outside it): an 8 KB transfer spends three groups at 8PSK R2/3 before the
+receiver calls the channel steady, then climbs; a 24 KB transfer read 570 -> 950 (64QAM R2/3).
 
 ## 8. Plan, in order of measured gain per risk
 
@@ -393,7 +395,13 @@ refused once fewer than 10 frames remained (the wideband group budget). Steady s
    500 Hz latent model, 2 x 8-codeword frames (§7b) and a window of two bursts.
 3. ~~Leaner rounds~~ — DONE 2026-12-03 (§7f): chirp-less starts on every warm burst, the descriptor
    dropped on a steady channel. Left: descriptor-less groups on fading (BUG-NARROW-DESCLESS-ACQ-FADING)
-   and the round's ACK cycle (~1.15 s: 0.38 s to the receiver's verdict, 0.41 s ACK, ~0.36 s detect).
+   and the round's ACK cycle, measured on the 24 KB AWGN 20 run (14 rounds): 0.38-0.40 s from the burst's
+   last sample to the receiver's verdict (incl. the burst's 150 ms lead-in + 50 ms tail) and 0.66-0.78 s
+   from the verdict to the sender's detection (the ACK's 408 ms of tones plus its own 200 ms of guards,
+   then ~0.13 s to detect): ~1.13 s, of which 0.40 s is T/R guard (sized for CAT/relay keying: PTT over
+   CAT alone is 100-500 ms on real rigs), 0.41 s ACK tones (a 225 Hz ACK band leaves no room for shorter
+   symbols) and ~0.3 s receive latency and detection. At most ~3 % is left in processing latency; not
+   pursued.
 4. The Moderate 16QAM floor: 30-55 % FER at every SNR from 18 to 26 dB, where a genie-decision single
    carrier gets 6.7 % at 26 dB — an estimation defect, not the channel. Denser pilots are not it
    (spacing 5: still 27-33 %, and the longer frames cost more than they save, BUG-NARROW-PILOT-REVISIT),
