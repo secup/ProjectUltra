@@ -90,6 +90,10 @@ struct DecodeOptions {
     // seeded, and the v2 layout, plain, in one decode; DecodeResult says which matched).
     bool check_alt_crc_seed = false;
     uint32_t alt_crc_seed = 0;
+    // Fill DecodeResult::air_posterior: the a-posteriori LLR of every AIR bit (the decoder's
+    // belief after its last iteration, channel evidence included) - what an iterative receiver
+    // feeds back to its equalizer. Off: no extra work on the production path.
+    bool want_air_posterior = false;
 };
 
 struct DecodeResult {
@@ -104,6 +108,9 @@ struct DecodeResult {
     // even when the CRC fails (a fade) versus noise / a misaligned window (~0.5).
     float extrinsic_agreement = 0.5f;
     bool alt_crc_seed_matched = false;  // the CRC verified with DecodeOptions::alt_crc_seed
+    // DecodeOptions::want_air_posterior only: one LLR per air bit, positive = 0, in air order.
+    // Every bit (systematic, parity, tail) carries the last iteration's APP.
+    std::vector<float> air_posterior;
 };
 
 DecodeResult decode(std::span<const float> air_llrs, size_t info_bytes,

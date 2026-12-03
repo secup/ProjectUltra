@@ -751,6 +751,18 @@ inline bool narrowRateAdaptationEnabled() {
     }();
     return on;
 }
+// The highest rung a narrowband session's receiver commands. The latent/EVM thresholds are wideband
+// measurements; on 2048/21 the default stops at 8PSK R2/3, the narrowband ladder's top.
+// ULTRA_NARROW_RUNG_CAP=<rung index 1..12> raises it for an A/B (9 = 16QAM R3/4, which the
+// narrowband clip decodes from AWGN 12 dB). Same setting on both stations.
+inline uint8_t narrowRungCap() {
+    static const uint8_t cap = [] {
+        const char* e = std::getenv("ULTRA_NARROW_RUNG_CAP");
+        const int v = e ? std::atoi(e) : 0;
+        return static_cast<uint8_t>(v >= 1 && v <= 12 ? v : 5);  // 5 = kRungIdxQam8R23
+    }();
+    return cap;
+}
 inline bool waveformFollowDualListen() { return waveformFollowSetting() == 2; }
 
 // The receiver's evidence for an UP-crossing (MC-DPSK -> OFDM): after each clean MC-DPSK burst the

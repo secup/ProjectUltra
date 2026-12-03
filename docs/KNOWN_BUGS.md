@@ -995,6 +995,55 @@ Worth: wideband 0 dB (its data peaks already set the 0.8 peak), narrowband ~1 dB
 under the chirp's 0.8). The receiver reads no level (SNR from ratios), and the simulator's 0.3048
 in-band reference is a noise convention of the simulator only.
 
+### BUG-NARROW-NO-PEAK-CONTROL (FIXED 2026-12-02, default on) — P2: narrowband OFDM data keyed down at ~12 dB PAPR
+
+`ModemEngine::applyPeakControl` returns unless the waveform is `OFDM_CHIRP` ("narrowband keeps its
+linear TX (its curve is not measured)"), so every OFDM_NARROW data burst reaches a peak-limited
+transmitter at its raw crest: 11.8 (8PSK R2/3) - 12.7 dB (QPSK R3/4) PAPR (`measure_ack_fer
+--waveform narrow --geometry production --tx-peak 0.5`, `MEASURE_PRINT_FRAME_LEN=1`). The production
+peak control with the narrowband band edges brings it to 7.1 / 7.7 dB (`--peak-control`): ~4.5 dB of
+average power at the same PEP, about two narrowband rungs. Not enabled yet: the wideband headroom curve
+(`wideband5PassCurve`, 59 carriers) is not the 21-carrier one. First measurement at a 0.5 peak, AWGN
+10 dB, 30 frames: linear, every 8PSK R2/3 and 16QAM R3/4 frame failed to sync; clipped, 29/30 and
+25/30 decoded. GUI A/B (11 cases, adaptation on both arms): +14 % total (AWGN 6 dB +56 %, Good 10
++60 %, Moderate 15 +42 %, Moderate 20 +26 %, Good 20 +17 %, none lower than 10 bps): ON by default,
+`ULTRA_NARROW_PEAK_CONTROL=0` off. Every narrowband threshold
+(`kNarrowCoherentLadder`) was measured on `measure_ack_fer`'s average-level channel, which never
+saw the 12 dB crest: until 2026-12-02 `SimulatedChannel` re-leveled every burst to the reference
+average even under `--tx-peak` (now off under it).
+
+### BUG-NARROW-PILOT-REVISIT (open, 2026-12-02) — P3: narrowband pilots revisit each carrier every 373 ms (measured: small net effect)
+
+`recommendedPilotSpacing(mod, rate)` picks the scattered-pilot spacing per rung (8 for every coherent
+rung up to R3/4, 5 for 32/64QAM R3/4), the same on both geometries. A scattered grid of spacing d
+revisits each carrier every d symbols: 8 x 23.3 ms = 187 ms on wideband, 8 x 46.7 ms = 373 ms on
+narrowband, whose symbols are twice as long. Light frames without a pre-roll on ITU Moderate
+(0.5 Hz Doppler) put clipped 16QAM R3/4 at a 31-41 % FER floor from 18 to 26 dB, while a genie-
+decision single carrier on the same channel reaches 6.7 % at 26 dB: the floor is mostly the estimate,
+not the channel. PRELIMINARY spacing test (light frames WITH a noise pre-roll, a method later found to
+mislock light sync on fading, see CHANGELOG 2026-12-02 night): spacing 8 53 % FER, 6 30 %, 5 23 %
+(frames 13 % longer). Re-measured with full-preamble frames after a noise pre-roll (30 frames,
+clipped, equal peak; best rung's goodput, spacing 8 -> 5): Moderate 16 / 20 / 26 dB 557 -> 565,
+606 -> 635, 654 -> 699 bps (+1..+7 %); Good 14 / 20 dB 654 -> 609, 934 -> 889 (-5..-7 %); AWGN 14 dB
+1078 -> 953 (-12 %). Denser pilots lower the FER (Moderate 20 dB 16QAM R3/4 57 -> 33 %, 8PSK R2/3
+17 -> 7 %) but pay for it in airtime; a fixed change loses. Worth at most ~7 % as a channel-adaptive
+density (receiver-commanded on Moderate-like fading). The Moderate 16QAM floor survives it (27-33 % at
+spacing 5): its cause is elsewhere. The rule should be the revisit time in
+SECONDS (coherence time), not a per-rung count; matching wideband's 187 ms gives d = 4 on narrowband.
+Wire-visible (both stations must agree). Matrix across rungs and channels in progress
+(`/tmp/phy500/pilot.sh`).
+
+### BUG-NARROW-CONNECT-PICK-SCATTER (open, 2026-12-02) — P2: the narrowband session's fixed rate comes from one noisy CONNECT reading
+
+The narrowband connect pick (`recommendDataModeForWaveform`, `kNarrowCoherentLadder`) reads ONE
+4-carrier MC-DPSK CONNECT's data-aided SNR (+2.9 dB PAPR correction) and the session keeps that rate
+(BUG-NARROW-NO-ADAPT). GUI 2026-12-02, AWGN, `--rx-filter 1250-1750`, seed 42: dial 20 -> data-aided
+13.9 dB (QPSK R3/4); dial 15 -> 4.1 dB on one station, 9.8 on the other (-> QPSK R1/4: 110 bps,
+476 s for 6 KB; the same session with rate adaptation climbed to 8PSK R2/3 and ran 450 bps);
+dial 10 -> 2.0. The reading's average sits under the peak on a peak-limited TX like the wideband
+CONNECT's (AWGN 10 wideband reads 3.9), but the single-frame scatter (~6 dB) decides the whole
+session. Rate adaptation (`ULTRA_NARROW_RATE_ADAPT=1`) makes the start rung matter far less.
+
 ### BUG-NARROW-NO-ADAPT (open, 2026-11-10) — P2: a narrowband session keeps its connect-time rate
 
 Rate adaptation (latent/EVM controller, descriptor mode switch, retransmission pacing) is wideband-only
@@ -1017,6 +1066,17 @@ path (descriptor switch on the narrowband burst, whose every burst already carri
 authority prices narrowband rungs with narrowband timing and commands them through the tone ACK; the
 descriptor switch and its adoption accept OFDM_NARROW (`Connection::ofdmRateLadderActive`). A
 single-carrier 500 Hz PHY is being benched as the longer-term replacement (`tools/sc_narrow_bench`).
+
+GUI A/B 2026-12-02 (same binary both arms, 6 KB, `ULTRA_FORCE_WAVEFORM=OFDM_NARROW`, `--rx-filter
+1250-1750`, command capped at 8PSK R2/3; off -> on, bps): AWGN 20 380 -> 460 and 260 -> 440, AWGN 15
+110 -> 450, AWGN 10 110 -> 400, Moderate 20 240 -> 330, Good 20 340 -> 320 and 360 -> 360, **Good 15
+370 -> 230**. Total +38 %. The Good 15 loss: the first 8PSK R2/3 group lost 2 of 4 frames in a fade and
+the latent controller went 8PSK R2/3 -> QPSK R1/2 on that one observation (x_p25 16.5, obs=1), then
+settled at QPSK R2/3/R3/4 while the fixed arm held 8PSK R2/3 through its fades. The latent anchors
+(`latent_rate_controller.hpp`) are WIDEBAND measurements, where a fade takes part of 59 carriers; a
+500 Hz channel fades flat (no frequency diversity), so the same mean reading means a different frame
+loss. Next: narrowband anchors measured on the narrowband geometry (and more Good seeds before any
+default flip).
 
 **Plan (not started).** The prize, from the measured narrowband curves above `kNarrowCoherentLadder`:
 on AWGN/Good, 16QAM R3/4 and 32QAM R2/3 hold at 20 dB (32QAM R2/3 3.33 bits per carrier against

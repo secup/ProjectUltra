@@ -12,6 +12,9 @@
 #include "ultra/ofdm_link_adaptation.hpp"
 #include "ultra/types.hpp"
 #include "ultra/tx_burst_normalization.hpp"
+#include "ultra/peak_control.hpp"
+#include "protocol/evm_rate_selector.hpp"
+#include "protocol/waveform_selection.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -30,6 +33,12 @@ namespace {
 // peak-limited radio sends it (normalizeTxBurstForHardware; the GUI gate's --tx-model hardware).
 // 0 = the encoder's native level (the tool's historical behaviour).
 float g_tx_peak = 0.0f;
+// --peak-control: the production OFDM peak control (ModemEngine::applyOfdmPeakControl: headroom
+// from the rung's EVM threshold, band = the occupied carriers +-3 bins) before the TX peak.
+bool g_peak_control = false;
+float g_pc_lo_hz = 0.0f, g_pc_hi_hz = 0.0f;
+ultra::Modulation g_pc_mod = ultra::Modulation::QPSK;
+ultra::CodeRate g_pc_rate = ultra::CodeRate::R1_2;
 
 
 using ultra::Bytes;
@@ -295,6 +304,8 @@ Args parseArgs(int argc, char** argv) {
             args.geometry_production = (g == "production");
         } else if (key == "--cfo-hz") {
             args.cfo_hz = std::stof(requireValue("--cfo-hz"));
+        } else if (key == "--peak-control") {
+            g_peak_control = true;
         } else if (key == "--tx-peak") {
             g_tx_peak = std::stof(requireValue("--tx-peak"));
         } else if (key == "--preroll-ms") {
@@ -359,6 +370,13 @@ bool usesFullPreamble(MeasureConfig config) {
 
 void configureEncoder(gui::StreamingEncoder& encoder, const Args& args) {
     const auto ofdm = makeOFDMConfig(args.mod, args.rate, args.cp_name, args.waveform);
+    {
+        const float df = static_cast<float>(ofdm.sample_rate) / static_cast<float>(ofdm.fft_size);
+        g_pc_lo_hz = ultra::ofdm_pilots::carrierFrequencyHzForLogical(ofdm, 0) - 3.0f * df;
+        g_pc_hi_hz = ultra::ofdm_pilots::carrierFrequencyHzForLogical(ofdm, ofdm.num_carriers - 1) + 3.0f * df;
+        g_pc_mod = args.mod;
+        g_pc_rate = args.rate;
+    }
     encoder.setMode(args.waveform);
     encoder.setOFDMConfig(ofdm);
     encoder.setDataMode(args.mod, args.rate);
@@ -493,7 +511,17 @@ TrialOutcome runFrame(gui::StreamingDecoder& decoder,
     if (expect_full_anchor) {
         decoder.expectFullOFDMAnchorOnce();
     }
-    // Band noise before the burst, as a real receiver hears it (see Args::preroll_ms).
+    // Band noise before the burst, as a real receiver hears it (see Args::preroll_ms). AWGN adds its
+    // noise on receive; a fading model adds it only to what is transmitted through it, so the
+    // pre-roll goes out as silence through the model - otherwise it is digital silence, the decoder
+    // reads a zero noise floor and every fading frame fails (2026-12-02: Moderate 26 dB 16QAM R3/4
+    // decoded 0/12 with a silent pre-roll, 7/12 without one). Caveat: with real noise ahead of it a
+    // standalone LIGHT frame on fading mislocks its blind LTS search when the LTS is in a fade (the
+    // silent gap had given it an energy-onset cue); measure fading decode with data4_full.
+    if (preroll_samples > 0 && channel.channelType() != ultra::ota_channel_core::ChannelType::AWGN &&
+        channel.channelType() != ultra::ota_channel_core::ChannelType::PASSTHROUGH) {
+        channel.transmitFromA(std::vector<float>(preroll_samples, 0.0f));
+    }
     for (size_t fed = 0; fed < preroll_samples;) {
         const size_t take = std::min(kPumpChunkSamples, preroll_samples - fed);
         auto rx = channel.receiveForB(take);
@@ -510,13 +538,40 @@ TrialOutcome runFrame(gui::StreamingDecoder& decoder,
     const auto initial_stats = decoder.getStats();
     const uint64_t initial_frames_failed = initial_stats.frames_failed;
 
-    if (g_tx_peak > 0.0f) {
-        std::vector<float> peak_limited(tx_samples);
-        ultra::sim::normalizeTxBurstForHardware(peak_limited, g_tx_peak);
-        channel.transmitFromA(peak_limited);
-    } else {
-        channel.transmitFromA(tx_samples);
+    std::vector<float> tx_air(tx_samples);
+    if (g_peak_control) {
+        const uint8_t rung = ultra::protocol::coherentRungIndexFor(g_pc_mod, g_pc_rate);
+        if (rung != ultra::protocol::kRungIdxNone) {
+            const auto choice = ultra::peak_control::chooseHeadroom(ultra::protocol::evmDecodeThresholdDb(rung));
+            if (choice.h_db >= 0.0f) {
+                ultra::peak_control::apply(tx_air, choice.h_db, static_cast<float>(kSampleRate), g_pc_lo_hz,
+                                           g_pc_hi_hz);
+            }
+        }
     }
+    static bool printed_len = false;
+    if (!printed_len && std::getenv("MEASURE_PRINT_FRAME_LEN")) {
+        printed_len = true;
+        double pk = 0.0, pw = 0.0;
+        size_t act = 0;
+        for (float v : tx_air) {
+            pk = std::max(pk, static_cast<double>(std::abs(v)));
+            if (std::abs(v) > 1e-6f) {
+                pw += static_cast<double>(v) * v;
+                ++act;
+            }
+        }
+        std::cerr << "tx frame samples " << tx_air.size() << " (" << tx_air.size() / 48.0
+                  << " ms) PAPR " << 10.0 * std::log10(pk * pk / (pw / std::max<size_t>(1, act))) << " dB\n";
+    }
+    if (g_tx_peak > 0.0f) ultra::sim::normalizeTxBurstForHardware(tx_air, g_tx_peak);
+    // MEASURE_LEAD_ZEROS_MS: silence prepended to the burst in the SAME transmit call (the channel
+    // model's state and filter delay run continuously through it) - a check on the pre-roll path.
+    if (const char* lz = std::getenv("MEASURE_LEAD_ZEROS_MS")) {
+        const size_t n = static_cast<size_t>(std::atoi(lz)) * 48;
+        tx_air.insert(tx_air.begin(), n, 0.0f);
+    }
+    channel.transmitFromA(tx_air);
 
     const size_t min_search = full_preamble ? kFullSearchSamples : kLightSearchSamples;
     const size_t target_samples = std::max(tx_samples.size() + 4 * kPumpChunkSamples,
@@ -885,6 +940,10 @@ Counts measure(const Args& args) {
     configureDecoder(decoder, args);
 
     ultra::ota_channel_core::SimulatedChannel channel;
+    // --tx-peak models a peak-limited transmitter: the channel must not re-level each burst to the
+    // reference AVERAGE (its default, the gate's old --tx-model sim), or the peak normalization is
+    // undone and every waveform is scored at the same average power whatever its crest.
+    if (g_tx_peak > 0.0f) channel.setTxBurstNormalizationEnabled(false);
     channel.setSeed(args.seed);
     channel.configure(args.snr_db, args.channel);
     channel.setTxCFO(args.cfo_hz);
@@ -1192,6 +1251,10 @@ BurstCounts measureBurst(const Args& args) {
     // Persistent channel: the Watterson fade advances continuously across chunks
     // so successive chunks sample different fade phases (a real distribution).
     ultra::ota_channel_core::SimulatedChannel channel;
+    // --tx-peak models a peak-limited transmitter: the channel must not re-level each burst to the
+    // reference AVERAGE (its default, the gate's old --tx-model sim), or the peak normalization is
+    // undone and every waveform is scored at the same average power whatever its crest.
+    if (g_tx_peak > 0.0f) channel.setTxBurstNormalizationEnabled(false);
     channel.setSeed(args.seed);
     channel.configure(args.snr_db, args.channel);
     channel.setTxCFO(args.cfo_hz);

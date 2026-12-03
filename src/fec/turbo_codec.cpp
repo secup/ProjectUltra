@@ -237,8 +237,10 @@ void rscEncode(const std::vector<uint8_t>& bits, const std::vector<uint32_t>* pe
 }
 
 // Max-log-MAP SISO over K info steps + 3 terminating steps.
-// sys/par hold K+3 LLRs (positive = 0). Writes the a-posteriori LLR of each info bit.
-void siso(const float* sys, const float* par, int K, float* app, std::vector<float>& alpha) {
+// sys/par hold K+3 LLRs (positive = 0). Writes the a-posteriori LLR of each info bit; with
+// par_app (K+3 entries) of each parity bit, and with sys_tail_app (3) of the tail's systematic bits.
+void siso(const float* sys, const float* par, int K, float* app, std::vector<float>& alpha,
+          float* par_app = nullptr, float* sys_tail_app = nullptr) {
     const int T = K + 3;
     alpha.assign(static_cast<size_t>(T + 1) * 8, kNeg);
     alpha[0] = 0.0f;
@@ -272,6 +274,7 @@ void siso(const float* sys, const float* par, int K, float* app, std::vector<flo
         const float hs = 0.5f * sys[t], hp = 0.5f * par[t];
         const bool tail = t >= K;
         float m0 = kNeg, m1 = kNeg;
+        float p0 = kNeg, p1 = kNeg;
         for (int s = 0; s < 8; ++s) {
             float b = kNeg;
             for (int u = 0; u < 2; ++u) {
@@ -280,15 +283,21 @@ void siso(const float* sys, const float* par, int K, float* app, std::vector<flo
                 const float bn = bnext[kTrellis.next[s][u]];
                 if (bn <= kNeg * 0.5f) continue;
                 b = std::max(b, g + bn);
-                if (!tail && a[s] > kNeg * 0.5f) {
+                if (a[s] > kNeg * 0.5f && (!tail || par_app)) {
                     const float metric = a[s] + g + bn;
                     if (u == 0) m0 = std::max(m0, metric);
                     else m1 = std::max(m1, metric);
+                    if (kTrellis.par[s][u]) p1 = std::max(p1, metric);
+                    else p0 = std::max(p0, metric);
                 }
             }
             beta[s] = b;
         }
         if (!tail) app[t] = m0 - m1;
+        // A tail step's input is forced by the state, so one of m0/m1 may be empty: clamp to
+        // the decoder's LLR range instead of letting kNeg leak out.
+        if (par_app) par_app[t] = std::clamp(p0 - p1, -1.0e4f, 1.0e4f);
+        if (tail && sys_tail_app) sys_tail_app[t - K] = std::clamp(m0 - m1, -1.0e4f, 1.0e4f);
         float m = kNeg;
         for (int s = 0; s < 8; ++s) m = std::max(m, beta[s]);
         for (int s = 0; s < 8; ++s) {
@@ -388,6 +397,9 @@ DecodeResult decode(std::span<const float> air_llrs, size_t info_bytes,
     const Tables& tb = tables(K, N);
 
     thread_local std::vector<float> L, Ls, sys1, par1, sys2, par2, La1, Le1, app1, app2, alpha;
+    thread_local std::vector<float> papp1, papp2;
+    float tail_sys1[3] = {0, 0, 0}, tail_sys2[3] = {0, 0, 0};
+    const bool post = opts.want_air_posterior;
     thread_local std::vector<uint8_t> hard, prev_hard;
     L.assign(static_cast<size_t>(3 * K + kTailSlots), 0.0f);
     double abs_sum = 0.0;
@@ -426,6 +438,10 @@ DecodeResult decode(std::span<const float> air_llrs, size_t info_bytes,
     Le1.assign(static_cast<size_t>(K), 0.0f);
     app1.assign(static_cast<size_t>(K), 0.0f);
     app2.assign(static_cast<size_t>(K), 0.0f);
+    if (post) {
+        papp1.assign(T, 0.0f);
+        papp2.assign(T, 0.0f);
+    }
     hard.assign(static_cast<size_t>(K), 0);
     prev_hard.assign(static_cast<size_t>(K), 2);
 
@@ -435,7 +451,8 @@ DecodeResult decode(std::span<const float> air_llrs, size_t info_bytes,
     const float scale = opts.extrinsic_scale;
     for (int it = 1; it <= std::max(1, opts.max_iterations); ++it) {
         for (int i = 0; i < K; ++i) sys1[static_cast<size_t>(i)] = Ls[static_cast<size_t>(i)] + La1[static_cast<size_t>(i)];
-        siso(sys1.data(), par1.data(), K, app1.data(), alpha);
+        siso(sys1.data(), par1.data(), K, app1.data(), alpha, post ? papp1.data() : nullptr,
+             post ? tail_sys1 : nullptr);
         for (int i = 0; i < K; ++i) {
             Le1[static_cast<size_t>(i)] = scale * (app1[static_cast<size_t>(i)] - sys1[static_cast<size_t>(i)]);
         }
@@ -443,7 +460,8 @@ DecodeResult decode(std::span<const float> air_llrs, size_t info_bytes,
             const uint32_t j = tb.pi[static_cast<size_t>(i)];
             sys2[static_cast<size_t>(i)] = Ls[j] + Le1[j];
         }
-        siso(sys2.data(), par2.data(), K, app2.data(), alpha);
+        siso(sys2.data(), par2.data(), K, app2.data(), alpha, post ? papp2.data() : nullptr,
+             post ? tail_sys2 : nullptr);
         int flips = 0;
         int agree = 0, voted = 0;
         for (int i = 0; i < K; ++i) {
@@ -487,6 +505,29 @@ DecodeResult decode(std::span<const float> air_llrs, size_t info_bytes,
         res.stop = Stop::MaxIterations;
     }
     for (size_t i = 0; i < info_bytes; ++i) res.info_bytes[i] = static_cast<uint8_t>(bytes[i] ^ w[i]);
+    if (post) {
+        // Decoder 1's parity and tail posteriors are from the start of the last iteration (before
+        // decoder 2's extrinsic): one more half-iteration with the final a-priori refreshes them.
+        for (int i = 0; i < K; ++i) sys1[static_cast<size_t>(i)] = Ls[static_cast<size_t>(i)] + La1[static_cast<size_t>(i)];
+        siso(sys1.data(), par1.data(), K, app1.data(), alpha, papp1.data(), tail_sys1);
+        // Slot posteriors: systematic from decoder 2's APP (de-interleaved), parity from each
+        // constituent's APP, each tail from its own constituent's trellis; then each air bit reads
+        // its slot.
+        std::vector<float> slot(L.size(), 0.0f);
+        for (int i = 0; i < K; ++i) slot[tb.pi[static_cast<size_t>(i)]] = app2[static_cast<size_t>(i)];
+        for (int i = 0; i < K; ++i) {
+            slot[static_cast<size_t>(K + i)] = papp1[static_cast<size_t>(i)];
+            slot[static_cast<size_t>(2 * K + i)] = papp2[static_cast<size_t>(i)];
+        }
+        for (int i = 0; i < 3; ++i) {
+            slot[static_cast<size_t>(3 * K + 2 * i)] = tail_sys1[i];
+            slot[static_cast<size_t>(3 * K + 2 * i + 1)] = papp1[static_cast<size_t>(K + i)];
+            slot[static_cast<size_t>(3 * K + 6 + 2 * i)] = tail_sys2[i];
+            slot[static_cast<size_t>(3 * K + 6 + 2 * i + 1)] = papp2[static_cast<size_t>(K + i)];
+        }
+        res.air_posterior.resize(static_cast<size_t>(N));
+        for (int a = 0; a < N; ++a) res.air_posterior[static_cast<size_t>(a)] = slot[tb.air_slot[static_cast<size_t>(a)]];
+    }
     return res;
 }
 

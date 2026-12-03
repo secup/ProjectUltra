@@ -33,6 +33,7 @@
 #include "ultra/tx_burst_normalization.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <array>
 #include <cmath>
 #include <complex>
@@ -77,6 +78,13 @@ struct Params {
     int nff = 12;                   // feedforward taps, T/2 spaced
     int nfb = 4;                    // feedback taps, T spaced
     bool verbose = false;
+    bool pll = false;               // a DD phase loop ahead of the RLS (off: the RLS tracks phase)
+    double q = 0.0;                 // random-walk process noise added to P's diagonal per symbol
+    bool genie = false;             // feed back the true data symbols (bounds error propagation's cost)
+    bool noise_llr = true;          // per-symbol LLR variance from the measured noise x the FF taps' gain
+    int passes = 1;                 // equalizer passes; >1 feeds the decoder's posterior back
+    bool uw_anchor = true;          // LS complex-gain re-anchor of the equalizer on each unique word
+    bool nis_reset = true;          // widen P when a known symbol's innovation fails the chi-square test
 };
 
 // ----------------------------------------------------------------------------- constellations
@@ -98,7 +106,7 @@ std::vector<cf> bsaLabel(const std::vector<cf>& pts_in, int bits, double sigma2)
         for (int i = 0; i < M; ++i) {
             for (int j = i + 1; j < M; ++j) {
                 const double d2 = std::norm(cd(pts_in[i]) - cd(pts_in[j]));
-                c += __builtin_popcount(static_cast<unsigned>(lab[i] ^ lab[j])) *
+                c += std::popcount(static_cast<unsigned>(static_cast<unsigned>(lab[i] ^ lab[j]))) *
                      std::exp(-d2 / (4.0 * sigma2));
             }
         }
@@ -348,6 +356,12 @@ struct RlsDfe {
     double lambda;
     std::vector<cd> w;
     std::vector<cd> P;   // n x n
+    double q = 0.0;
+    double traceP() const {
+        double t = 0.0;
+        for (int i = 0; i < n; ++i) t += P[static_cast<size_t>(i) * n + i].real();
+        return t;
+    }
     RlsDfe(int nff_, int nfb_, double lambda_) : nff(nff_), nfb(nfb_), n(nff_ + nfb_), lambda(lambda_) {
         w.assign(n, cd(0, 0));
         P.assign(static_cast<size_t>(n) * n, cd(0, 0));
@@ -358,6 +372,7 @@ struct RlsDfe {
         for (int i = 0; i < n; ++i) y += std::conj(w[i]) * u[i];
         return y;
     }
+    double r = 0.0;  // Kalman measurement-noise variance (0: exponentially weighted RLS)
     void update(const std::vector<cd>& u, cd desired) {
         // k = P u / (lambda + u^H P u); e = d - w^H u; w += k e*; P = (P - k u^H P)/lambda
         std::vector<cd> Pu(n, cd(0, 0));
@@ -366,7 +381,7 @@ struct RlsDfe {
             for (int j = 0; j < n; ++j) s += P[static_cast<size_t>(i) * n + j] * u[j];
             Pu[i] = s;
         }
-        cd denom(lambda, 0);
+        cd denom(r > 0.0 ? r : lambda, 0);
         for (int i = 0; i < n; ++i) denom += std::conj(u[i]) * Pu[i];
         std::vector<cd> k(n);
         for (int i = 0; i < n; ++i) k[i] = Pu[i] / denom;
@@ -376,14 +391,28 @@ struct RlsDfe {
         for (int i = 0; i < n; ++i) {
             for (int j = 0; j < n; ++j) {
                 P[static_cast<size_t>(i) * n + j] =
-                    (P[static_cast<size_t>(i) * n + j] - k[i] * std::conj(Pu[j])) / lambda;
+                    (P[static_cast<size_t>(i) * n + j] - k[i] * std::conj(Pu[j])) / (r > 0.0 ? 1.0 : lambda);
             }
+        }
+        // Keep P Hermitian (round-off otherwise breaks positive definiteness over thousands of updates).
+        for (int i = 0; i < n; ++i) {
+            for (int j = i + 1; j < n; ++j) {
+                const cd a = P[static_cast<size_t>(i) * n + j], b = P[static_cast<size_t>(j) * n + i];
+                const cd m = 0.5 * (a + std::conj(b));
+                P[static_cast<size_t>(i) * n + j] = m;
+                P[static_cast<size_t>(j) * n + i] = std::conj(m);
+            }
+            P[static_cast<size_t>(i) * n + i] = cd(P[static_cast<size_t>(i) * n + i].real(), 0.0);
+        }
+        if (q > 0.0) {
+            for (int i = 0; i < n; ++i) P[static_cast<size_t>(i) * n + i] += q;
         }
     }
 };
 
 struct RxResult {
     bool ok = false;
+    int passes = 1;
     float evm_db = 0.0f;
 };
 
@@ -414,7 +443,7 @@ RxResult receive(const Params& p, const Constellation& c, const FrameLayout& f,
     // channel and the IF filter add group delay; search +-40 ms).
     const auto m = mSequence63();
     const long nominal = static_cast<long>(lead_samples + rrc.size() / 2);
-    const long search = kFs / 25;
+    const long search = kFs / 8;  // +-125 ms: the channel models' analytic filters delay up to ~62 ms
     long best_t = nominal;
     double best_v = -1.0;
     for (long t0 = nominal - search; t0 <= nominal + search; ++t0) {
@@ -444,6 +473,10 @@ RxResult receive(const Params& p, const Constellation& c, const FrameLayout& f,
     }
     const double dphi = std::arg(corr);
     const double fine_hz = dphi / (2.0 * kPi * 63.0 / p.baud);
+    if (p.verbose) {
+        std::fprintf(stderr, "timing %+ld samples from nominal, corr %.3g, fine CFO %+.2f Hz\n",
+                     best_t - nominal, best_v, fine_hz);
+    }
     // Derotate.
     for (size_t i = 0; i < n; ++i) {
         const double ph = -2.0 * kPi * fine_hz * static_cast<double>(i) / kFs;
@@ -461,57 +494,189 @@ RxResult receive(const Params& p, const Constellation& c, const FrameLayout& f,
     amp /= 126.0;
     const double g = amp > 1e-9 ? 1.0 / amp : 1.0;
 
-    RlsDfe eq(p.nff, p.nfb, p.rls_lambda);
-    eq.w[p.nff / 2] = cd(1.0, 0.0);
-    std::vector<cd> fb_hist(p.nfb, cd(0, 0));
-    std::vector<cd> u(p.nff + p.nfb);
-    double train_err = 0.0;
-    int train_n = 0;
-    double block_err = 1e-2;  // running error variance from training symbols
-    // Second-order DD phase tracker.
-    double ph = 0.0, freq = 0.0;
-    const double kp = 0.05, ki = 0.002;
-    std::vector<cf> data_out;
-    std::vector<float> data_var;
-    data_out.reserve(f.data_index.size());
-    const int total = static_cast<int>(f.symbols.size());
-    for (int k = 0; k < total; ++k) {
-        const long t = best_t + static_cast<long>(k) * sps;
-        for (int i = 0; i < p.nff; ++i) {
-            const long idx = t + static_cast<long>(i - p.nff / 2) * half_sps;
-            u[i] = sampleAt(idx) * g * std::polar(1.0, -ph);
-        }
-        for (int i = 0; i < p.nfb; ++i) u[p.nff + i] = fb_hist[i];
-        const cd y = eq.output(u);
-        cd decided;
-        if (f.known[k]) {
-            decided = cd(f.symbols[k]);
-            const double e2 = std::norm(decided - y);
-            if (k >= 30) {  // past the equalizer's first convergence
-                train_err += e2;
-                ++train_n;
-                block_err = 0.9 * block_err + 0.1 * e2;
-            }
-        } else {
-            decided = cd(c.pts[slice(c, cf(y))]);
-            data_out.push_back(cf(y));
-            data_var.push_back(static_cast<float>(block_err));
-        }
-        // Phase tracking on the decision.
-        const double perr = std::arg(y * std::conj(decided));
-        freq += ki * perr;
-        ph += kp * perr + freq;
-        eq.update(u, decided);
-        for (int i = p.nfb - 1; i > 0; --i) fb_hist[i] = fb_hist[i - 1];
-        if (p.nfb > 0) fb_hist[0] = decided;
+    // Noise at the matched-filter output, measured on the silence before the burst (a receiver
+    // measures its noise between transmissions), and its correlation across the T/2 taps.
+    double noise_mf = 0.0;
+    {
+        const long lo = static_cast<long>(rrc.size());
+        const long hi = std::max(lo + 1, best_t - 2 * static_cast<long>(rrc.size()));
+        for (long i = lo; i < hi; ++i) noise_mf += std::norm(cd(mf[i]));
+        noise_mf = noise_mf / static_cast<double>(hi - lo) * g * g;
     }
-    res.evm_db = train_n > 0 ? static_cast<float>(-10.0 * std::log10(train_err / train_n + 1e-12)) : 0.0f;
-    std::vector<float> llr;
-    llr.reserve(data_out.size() * c.bits);
-    for (size_t i = 0; i < data_out.size(); ++i) demap(c, data_out[i], data_var[i], llr);
-    llr.resize(static_cast<size_t>(p.air_bits));
-    const auto dec = ultra::fec::turbo::decode(llr, info_bytes);
-    res.ok = dec.crc_ok;
+    std::vector<double> ncorr(static_cast<size_t>(p.nff), 0.0);  // c[d], d = |i - j| in T/2 steps
+    {
+        double e0 = 0.0;
+        for (float t : rrc) e0 += static_cast<double>(t) * t;
+        for (int d = 0; d < p.nff; ++d) {
+            double acc = 0.0;
+            for (size_t t = 0; t + static_cast<size_t>(d * half_sps) < rrc.size(); ++t) {
+                acc += static_cast<double>(rrc[t]) * rrc[t + static_cast<size_t>(d * half_sps)];
+            }
+            ncorr[static_cast<size_t>(d)] = acc / e0;
+        }
+    }
+    auto ffNoiseGain = [&](const std::vector<cd>& w) {
+        cd acc(0, 0);
+        for (int i = 0; i < p.nff; ++i) {
+            for (int j = 0; j < p.nff; ++j) {
+                acc += std::conj(w[i]) * w[j] * ncorr[static_cast<size_t>(std::abs(i - j))];
+            }
+        }
+        return acc.real();
+    };
+    double excess = 0.0;  // training error beyond the predicted noise (ISI, tracking lag), smoothed
+
+    std::vector<int> fb_label;  // empty: decision-directed (pass 1)
+    int blk_wrong = 0, blk_n = 0;
+    double blk_var = 0.0, blk_pow = 0.0;
+    const int passes = std::max(1, p.passes);
+    for (int pass = 0; pass < passes; ++pass) {
+        RlsDfe eq(p.nff, p.nfb, p.rls_lambda);
+        eq.q = p.q;
+        eq.w[p.nff / 2] = cd(1.0, 0.0);
+        std::vector<cd> fb_hist(p.nfb, cd(0, 0));
+        std::vector<cd> u(p.nff + p.nfb);
+        double train_err = 0.0;
+        int train_n = 0;
+        double block_err = 1e-2;  // running error variance from training symbols
+        // Second-order DD phase tracker.
+        double ph = 0.0, freq = 0.0;
+        const double kp = p.pll ? 0.05 : 0.0, ki = p.pll ? 0.002 : 0.0;
+        std::vector<cf> data_out;
+        std::vector<float> data_var;
+        data_out.reserve(f.data_index.size());
+        const int total = static_cast<int>(f.symbols.size());
+        for (int k = 0; k < total; ++k) {
+            const long t = best_t + static_cast<long>(k) * sps;
+            for (int i = 0; i < p.nff; ++i) {
+                const long idx = t + static_cast<long>(i - p.nff / 2) * half_sps;
+                u[i] = sampleAt(idx) * g * std::polar(1.0, -ph);
+            }
+            const bool uw_start = k >= f.preamble_len &&
+                                  (k - f.preamble_len) % (p.uw_len + p.block_data) == 0;
+            if (p.uw_anchor && uw_start && !p.genie) {
+                // The equalizer's output over this unique word with the weights frozen; the LS
+                // complex gain a = sum d y* / sum |y|^2 maps it onto the known symbols. Applying
+                // it (w <- conj(a) w) undoes a rotation slip or a gain error since the last word.
+                cd num(0, 0);
+                double den = 0.0;
+                std::vector<cd> hist(fb_hist), uu(u.size());
+                for (int j = 0; j < p.uw_len && k + j < total; ++j) {
+                    const long tj = best_t + static_cast<long>(k + j) * sps;
+                    for (int i = 0; i < p.nff; ++i) {
+                        uu[i] = sampleAt(tj + static_cast<long>(i - p.nff / 2) * half_sps) * g * std::polar(1.0, -ph);
+                    }
+                    for (int i = 0; i < p.nfb; ++i) uu[p.nff + i] = hist[i];
+                    const cd yj = eq.output(uu);
+                    const cd dj = cd(f.symbols[k + j]);
+                    num += dj * std::conj(yj);
+                    den += std::norm(yj);
+                    for (int i = p.nfb - 1; i > 0; --i) hist[i] = hist[i - 1];
+                    if (p.nfb > 0) hist[0] = dj;
+                }
+                if (den > 1e-12) {
+                    const cd a = num / den;
+                    for (auto& wi : eq.w) wi *= std::conj(a);
+                }
+            }
+            for (int i = 0; i < p.nfb; ++i) u[p.nff + i] = fb_hist[i];
+            const cd y = eq.output(u);
+            cd decided;
+            if (f.known[k]) {
+                decided = cd(f.symbols[k]);
+                const double e2 = std::norm(decided - y);
+                if (p.nis_reset && p.q > 0.0 && k >= f.preamble_len) {
+                    // Normalized innovation squared of a KNOWN symbol: e2 / (u^H P u + R) is
+                    // chi-square with 2 degrees of freedom while the tracker is right. Past
+                    // -2 ln(0.001) the weights are wrong by about e2 / |u|^2 per tap: add that.
+                    cd uPu(0, 0);
+                    for (int i = 0; i < eq.n; ++i) {
+                        cd row(0, 0);
+                        for (int j = 0; j < eq.n; ++j) row += eq.P[static_cast<size_t>(i) * eq.n + j] * u[j];
+                        uPu += std::conj(u[i]) * row;
+                    }
+                    const double r_now = std::max(noise_mf * ffNoiseGain(eq.w) + excess, 1e-4);
+                    const double nis = e2 / (uPu.real() + r_now);
+                    if (nis > -2.0 * std::log(0.001)) {
+                        double un = 0.0;
+                        for (const auto& ui : u) un += std::norm(ui);
+                        const double add = e2 / std::max(un, 1e-9);
+                        for (int i = 0; i < eq.n; ++i) eq.P[static_cast<size_t>(i) * eq.n + i] += add;
+                    }
+                }
+                if (p.verbose && k >= f.preamble_len && (k - f.preamble_len) % (p.uw_len + p.block_data) == p.uw_len - 1) {
+                    double upow = 0.0;
+                    for (int i = 0; i < p.nff; ++i) upow += std::norm(u[i]);
+                    std::fprintf(stderr, "  sym %d: |e|^2 %.3f  |y| %.2f  in-pow %.3f  trP %.3g\n", k,
+                                 std::norm(cd(f.symbols[k]) - y), std::abs(y), upow / p.nff, eq.traceP());
+                }
+                if (k >= 30) {  // past the equalizer's first convergence
+                    train_err += e2;
+                    ++train_n;
+                    block_err = 0.9 * block_err + 0.1 * e2;
+                    excess = 0.9 * excess + 0.1 * std::max(0.0, e2 - noise_mf * ffNoiseGain(eq.w));
+                }
+            } else {
+                if (p.genie) decided = cd(f.symbols[k]);
+            else if (!fb_label.empty()) decided = cd(c.pts[fb_label[data_out.size()]]);
+            else decided = cd(c.pts[slice(c, cf(y))]);
+            if (p.verbose && pass == 0) {
+                const bool wrong = std::norm(decided - cd(f.symbols[k])) > 1e-6;
+                blk_wrong += wrong ? 1 : 0;
+                ++blk_n;
+                blk_var += noise_mf * ffNoiseGain(eq.w) + excess;
+                blk_pow += std::norm(eq.w[p.nff / 2]);
+                if (blk_n == p.block_data) {
+                    std::fprintf(stderr, "  block ending sym %d: SER %5.1f%%  pred-var %.3f (%.1f dB)  |w_c|^2 %.2f\n", k,
+                                 100.0 * blk_wrong / blk_n, blk_var / blk_n,
+                                 -10.0 * std::log10(blk_var / blk_n + 1e-12), blk_pow / blk_n);
+                    blk_wrong = blk_n = 0;
+                    blk_var = blk_pow = 0.0;
+                }
+            }
+                data_out.push_back(cf(y));
+                data_var.push_back(static_cast<float>(
+                    p.noise_llr ? noise_mf * ffNoiseGain(eq.w) + excess : block_err));
+            }
+            // Phase tracking on the decision.
+            const double perr = std::arg(y * std::conj(decided));
+            freq += ki * perr;
+            ph += kp * perr + freq;
+            if (p.q > 0.0) eq.r = std::max(p.noise_llr ? noise_mf * ffNoiseGain(eq.w) + excess : block_err, 1e-4);
+            eq.update(u, decided);
+            for (int i = p.nfb - 1; i > 0; --i) fb_hist[i] = fb_hist[i - 1];
+            if (p.nfb > 0) fb_hist[0] = decided;
+        }
+        res.evm_db = train_n > 0 ? static_cast<float>(-10.0 * std::log10(train_err / train_n + 1e-12)) : 0.0f;
+        std::vector<float> llr;
+        llr.reserve(data_out.size() * c.bits);
+        for (size_t i = 0; i < data_out.size(); ++i) demap(c, data_out[i], data_var[i], llr);
+        llr.resize(static_cast<size_t>(p.air_bits));
+        ultra::fec::turbo::DecodeOptions dopt;
+        dopt.want_air_posterior = pass + 1 < passes;
+        const auto dec = ultra::fec::turbo::decode(llr, info_bytes, dopt);
+        res.passes = pass + 1;
+        if (dec.crc_ok || pass + 1 >= passes) {
+            res.ok = dec.crc_ok;
+            break;
+        }
+        // The decoder's belief about every data symbol becomes the next pass's decisions:
+        // the equalizer adapts and feeds back on them instead of on its own slicer.
+        fb_label.assign(data_out.size(), 0);
+        for (size_t d = 0; d < data_out.size(); ++d) {
+            int lab = 0;
+            bool all_air = true;
+            for (int b = 0; b < c.bits; ++b) {
+                const size_t bit = d * static_cast<size_t>(c.bits) + static_cast<size_t>(b);
+                if (bit >= dec.air_posterior.size()) {
+                    all_air = false;
+                    break;
+                }
+                lab = (lab << 1) | (dec.air_posterior[bit] < 0.0f ? 1 : 0);
+            }
+            fb_label[d] = all_air ? lab : slice(c, data_out[d]);
+        }
+    }
     return res;
 }
 
@@ -654,6 +819,14 @@ int main(int argc, char** argv) {
         else if (a == "--nfb") p.nfb = std::stoi(next());
         else if (a == "--no-rx-filter") p.rx_filter = false;
         else if (a == "--air-bits") p.air_bits = std::stoi(next());
+        else if (a == "--verbose") p.verbose = true;
+        else if (a == "--pll") p.pll = true;
+        else if (a == "--q") p.q = std::stod(next());
+        else if (a == "--genie") p.genie = true;
+        else if (a == "--passes") p.passes = std::stoi(next());
+        else if (a == "--no-uw-anchor") p.uw_anchor = false;
+        else if (a == "--no-nis-reset") p.nis_reset = false;
+        else if (a == "--block-llr") p.noise_llr = false;
         else {
             std::fprintf(stderr, "unknown option %s\n", a.c_str());
             return 2;

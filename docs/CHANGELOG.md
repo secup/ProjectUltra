@@ -10,6 +10,59 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-02 (night) — 500 Hz: narrowband peak control and rate adaptation behind switches, measurement fixes, single-carrier verdict
+
+**What broke / what was found** (docs/NARROWBAND_500HZ_2026_12_02.md has the numbers):
+- Narrowband OFDM data keyed down linear at an 11.8-12.7 dB crest: `applyPeakControl` clipped wideband
+  only (BUG-NARROW-NO-PEAK-CONTROL). At equal peak, AWGN 10 dB, every 8PSK R2/3 / 16QAM R3/4 frame
+  failed to sync linear; clipped 29/30 and 25/30 decoded.
+- A narrowband session kept the rung of one noisy CONNECT reading for the whole QSO
+  (BUG-NARROW-NO-ADAPT, BUG-NARROW-CONNECT-PICK-SCATTER).
+- Narrowband pilots revisit each carrier every 373 ms (the wideband per-rung spacing on 46.7 ms
+  symbols; BUG-NARROW-PILOT-REVISIT): Moderate 26 dB 16QAM R3/4 53 % FER at spacing 8, 23 % at 5.
+- Two measurement bugs in `measure_ack_fer`: `SimulatedChannel` re-leveled every burst to the
+  reference AVERAGE level, undoing `--tx-peak` (every waveform scored at the same average power,
+  crest invisible); and `--preroll-ms` on a fading channel fed digital silence (fading models add
+  noise only to what is transmitted), so the decoder read a zero noise floor (Moderate 26 dB 16QAM
+  R3/4: 0/12 decoded with the pre-roll, 7/12 without). With real noise ahead of it, a STANDALONE light
+  frame (`data4_light`) on a fading channel mislocks its blind light-LTS search when the LTS sits in a
+  fade (wideband Good 20 dB 16QAM R2/3: 3 % FER after silence, 50 % after 200 ms of noise; full-
+  preamble frames 13 % -> 7 %; AWGN unaffected): without noise, `data4_light` on fading was being synced
+  on the onset of energy after digital silence, a cue no radio gets. Production slices burst members
+  at the descriptor's stride, so neither is its sync; for frame-decode performance on fading use
+  `data4_full --preroll-ms 200` and price the light-frame airtime.
+
+**What changed.**
+- Narrowband peak control, DEFAULT ON (`ULTRA_NARROW_PEAK_CONTROL=0` off): the production per-rung clip
+  on OFDM_NARROW bursts and single frames, on the narrowband band (`peak_control::narrowbandEnabled`,
+  `ModemEngine`). GUI A/B, 11 cases, adaptation on both arms (off -> on bps): AWGN 6 250 -> 390, Good 10
+  150 -> 240, Moderate 15 190 -> 270, Moderate 20 270 -> 340, Good 20 350 -> 410, Good 15 230 -> 260 and
+  290 -> 290, AWGN 10 360 -> 390 and 400 -> 390, AWGN 15 450 -> 440, AWGN 20 400 -> 390 (those four
+  sit at the 8PSK R2/3 cap in both arms); +14 % total.
+- `ULTRA_NARROW_RATE_ADAPT=1` (default off): the command is capped at 8PSK R2/3, the narrowband
+  ladder's top (the wideband thresholds commanded 64QAM R3/4 at AWGN 20 and lost the groups).
+- `turbo::DecodeOptions::want_air_posterior`: every air bit's a-posteriori LLR (systematic, parity and
+  tail, with a final decoder-1 half-iteration); off on every production call. CTest `TurboCodec`.
+- `measure_ack_fer`: `--tx-peak P` (peak-limited TX; turns the channel's average re-leveling off),
+  `--peak-control` (the production clip), the pre-roll goes through fading models as silence,
+  `MEASURE_PRINT_FRAME_LEN=1` prints the frame's airtime and crest.
+- `tools/sc_narrow_bench`: the single-carrier prototype grew a Kalman tap tracker (the λ<1 RLS wound up
+  on the T/2 null band), a unique-word LS re-anchor, a chi-square innovation reset and an iterative
+  receiver on the turbo posterior; `std::popcount` (MSVC).
+
+**Verdict on the single carrier** (equal peak, 30 frames per point): OFDM with the clip wins or ties on
+AWGN 10-26 dB and on Good 8-26 dB (Good 18 dB 1004 vs 607 bps), and is even on Moderate from 14 dB; no
+case for a new PHY. Narrowband OFDM carries 386 data symbols/s in 492 Hz against the single carrier's
+333 in 480 Hz, clipped it has the lower crest (7.7 vs 8.1 dB), and its pilots do not depend on decisions
+in a flat fade (genie decisions took the single carrier from 81 % to 6 % FER on Moderate 14 dB).
+
+**Verification.** GUI A/B narrowband rate adaptation (same binary both arms, 6 KB, `--rx-filter
+1250-1750`, off -> on bps): AWGN 20 380 -> 460 and 260 -> 440, AWGN 15 110 -> 450, AWGN 10 110 -> 400,
+Moderate 20 240 -> 330, Good 20 340 -> 320 and 360 -> 360, Good 15 370 -> 230 (one faded first group
+dropped the wideband-anchored controller three rungs). ctest TurboCodec.
+
+---
+
 ## 2026-12-02 — Low-SNR fading: a faded group start is decoded again after a session's first 50 s (BUG-POSITION-GATE-RING-VS-ABS); fading tone ACKs by expected airtime; narrowband rate adaptation behind a switch; single-carrier 500 Hz bench
 
 **What broke.** At ITU Good 3-5 dB an 8 KB transfer took 5-15 minutes, most of it waiting out

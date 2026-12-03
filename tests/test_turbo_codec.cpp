@@ -217,6 +217,60 @@ int main() {
         std::printf("      K=7712 decode: %d iterations in %.2f ms (crc_ok=%d)\n", r.iterations, ms, r.crc_ok ? 1 : 0);
     }
 
+    // Air-bit posterior (DecodeOptions::want_air_posterior, what an iterative receiver feeds back to
+    // its equalizer): one LLR per air bit; with clean channel LLRs its hard decisions are the
+    // transmitted air word (systematic, both parities, repeats, tails); in the waterfall they correct
+    // channel errors (fewer wrong signs than the channel LLRs); and asking for it changes nothing else.
+    {
+        std::mt19937_64 rng(77);
+        for (const auto& g : {kGeos[1], kGeos[3], kGeos[8]}) {
+            const size_t info = static_cast<size_t>(g.cw * g.bytes_per_cw);
+            const int N = g.cw * 648;
+            const Bytes payload = randomBytes(rng, info);
+            const Bytes air = tc::encode(payload, N);
+            const double rate = static_cast<double>(tc::infoBitsForBytes(info)) / N;
+            const auto clean = bpskLlrs(air, static_cast<float>(std::pow(10.0, 0.6) * rate), rng, true);
+            tc::DecodeOptions o;
+            o.want_air_posterior = true;
+            const auto r = tc::decode(clean, info, o);
+            const auto r_plain = tc::decode(clean, info);
+            int wrong = 0;
+            for (int a = 0; a < N; ++a) {
+                const int bit = (air[static_cast<size_t>(a) / 8] >> (7 - (a % 8))) & 1;
+                if ((r.air_posterior[static_cast<size_t>(a)] < 0.0f ? 1 : 0) != bit) ++wrong;
+            }
+            char msg[160];
+            std::snprintf(msg, sizeof(msg), "%s: posterior has N entries and decodes the air word at 6 dB (%d wrong)",
+                          g.name, wrong);
+            check(r.crc_ok && r.air_posterior.size() == static_cast<size_t>(N) && wrong == 0, msg);
+            std::snprintf(msg, sizeof(msg), "%s: the posterior option leaves the decode unchanged", g.name);
+            check(r.crc_ok == r_plain.crc_ok && r.info_bytes == r_plain.info_bytes &&
+                      r.iterations == r_plain.iterations && r_plain.air_posterior.empty(),
+                  msg);
+        }
+        // Waterfall: R1/2 cw8 at Eb/N0 0.8 dB - count channel sign errors vs posterior sign errors.
+        int ch_wrong = 0, post_wrong = 0;
+        for (int f = 0; f < 10; ++f) {
+            const size_t info = 8 * 40;
+            const int N = 8 * 648;
+            const Bytes payload = randomBytes(rng, info);
+            const Bytes air = tc::encode(payload, N);
+            const double rate = static_cast<double>(tc::infoBitsForBytes(info)) / N;
+            const auto llr = bpskLlrs(air, static_cast<float>(std::pow(10.0, 0.08) * rate), rng, true);
+            tc::DecodeOptions o;
+            o.want_air_posterior = true;
+            const auto r = tc::decode(llr, info, o);
+            for (int a = 0; a < N; ++a) {
+                const int bit = (air[static_cast<size_t>(a) / 8] >> (7 - (a % 8))) & 1;
+                ch_wrong += (llr[static_cast<size_t>(a)] < 0.0f ? 1 : 0) != bit;
+                post_wrong += (r.air_posterior[static_cast<size_t>(a)] < 0.0f ? 1 : 0) != bit;
+            }
+        }
+        std::printf("      posterior at Eb/N0 0.8 dB: %d channel sign errors -> %d after decoding\n", ch_wrong,
+                    post_wrong);
+        check(post_wrong < ch_wrong, "posterior has fewer sign errors than the channel in the waterfall");
+    }
+
     if (g_fail == 0) {
         std::printf("PASS: turbo codec\n");
         return 0;

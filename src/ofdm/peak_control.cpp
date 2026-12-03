@@ -214,4 +214,16 @@ bool enabled() {
     return on;
 }
 
+bool narrowbandEnabled() {
+    static const bool on = [] {
+        // OFDM_NARROW (21 carriers, 1265-1758 Hz) keyed linear until 2026-12-02: 11.8-12.7 dB crest
+        // against 7.1-7.7 dB with the clip (BUG-NARROW-NO-PEAK-CONTROL). Default ON since the GUI A/B
+        // (11 cases, +14 % total: AWGN 6 dB +56 %, Good 10 +60 %, Moderate 15 +42 %, none lower);
+        // ULTRA_NARROW_PEAK_CONTROL=0 turns it off. Same setting on both stations.
+        const char* v = std::getenv("ULTRA_NARROW_PEAK_CONTROL");
+        return enabled() && !(v && v[0] == '0');
+    }();
+    return on;
+}
+
 }  // namespace ultra::peak_control

@@ -485,7 +485,9 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
     // bursts. TNC AWGN 6 dB: the peer read singletons at LTS signal ~350 against 730-820 for the
     // bursts and lost 9 of 11. It gets the clip of the rung it is encoded at (the control profile's
     // for a control frame), the same per-rung headroom as a burst.
-    if (tx_waveform_mode == protocol::WaveformMode::OFDM_CHIRP) {
+    if (tx_waveform_mode == protocol::WaveformMode::OFDM_CHIRP ||
+        (tx_waveform_mode == protocol::WaveformMode::OFDM_NARROW &&
+         peak_control::narrowbandEnabled())) {
         applyOfdmPeakControl(processed, streaming_encoder_->lastFrameModulation(),
                              streaming_encoder_->lastFrameCodeRate());
     }
@@ -692,8 +694,10 @@ std::vector<float> ModemEngine::transmitBurst(
 // Peak control (ULTRA_PEAK_CONTROL, docs/PEAK_CONTROL_DESIGN_2026_11_21.md): clip the whole key-down
 // of a wideband coherent OFDM data burst at the headroom its rung's EVM threshold calls for. Runs on
 // the final waveform (after the settling lead-in and the TX filter) so nothing regrows its peak
-// before the transmitter's peak normalization. Narrowband keeps its linear TX (its curve is not
-// measured).
+// before the transmitter's peak normalization. Narrowband (OFDM_NARROW) gets the same per-rung clip
+// on its own band (default since 2026-12-02, ULTRA_NARROW_PEAK_CONTROL=0 off; BUG-NARROW-NO-PEAK-CONTROL:
+// linear, it keyed at an 11.8-12.7 dB crest and lost every 8PSK/16QAM frame at AWGN 10 dB that the
+// clip decoded).
 void ModemEngine::applyPeakControl(std::vector<float>& samples) const {
     if (!peak_control::enabled()) return;
     // MC-DPSK data bursts on the session geometry the curve was measured on (8 carriers, 1024-sample
@@ -717,6 +721,14 @@ void ModemEngine::applyPeakControl(std::vector<float>& samples) const {
             LOG_MODEM(INFO, "[%s] Peak control MC-DPSK %s: h=%.0f dB crest %.2f -> %.2f dB (predicted %+.2f dB, D %.1f dB)",
                       log_prefix_.c_str(), dqpsk ? "DQPSK" : "DBPSK", choice.h_db, r.pre_crest_db,
                       r.post_crest_db, choice.gain_db, choice.sdr_db);
+        }
+        return;
+    }
+    if (waveform_mode_ == protocol::WaveformMode::OFDM_NARROW) {
+        // The narrowband burst gets the wideband rung headroom on its own band (config_ is the
+        // narrowband geometry here): the 21-carrier crest is the same Gaussian-like tail.
+        if (peak_control::narrowbandEnabled()) {
+            applyOfdmPeakControl(samples, data_modulation_, data_code_rate_);
         }
         return;
     }

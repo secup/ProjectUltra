@@ -612,6 +612,14 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
             }
         }
     }
+    // Narrowband (ULTRA_NARROW_RATE_ADAPT): the latent and EVM thresholds were measured on the wideband
+    // geometry; on 2048/21 every rung above kNarrowCoherentLadder's top (8PSK R2/3) failed its
+    // measure_ack_fer run, and an AWGN 20 dB session commanded 64QAM R3/4 and lost its groups.
+    static_assert(kRungIdxQam8R23 == 5, "narrowRungCap's default names 8PSK R2/3 by index");
+    if (negotiated_mode_ == WaveformMode::OFDM_NARROW && lat_cmd != kRungIdxNone &&
+        (lat_cmd & 0x0F) > connection_policy::narrowRungCap()) {
+        lat_cmd = connection_policy::narrowRungCap();
+    }
     rx_authority_cmd_ = lat_cmd;
     std::string evm_note;
     if (evm_rate) {

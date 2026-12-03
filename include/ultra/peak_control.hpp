@@ -100,5 +100,8 @@ Result apply(std::vector<float>& samples, float h_db, float fs, float lo_hz, flo
 
 // ULTRA_PEAK_CONTROL (read once).
 bool enabled();
+// The clip on OFDM_NARROW data bursts and single frames (default on, ULTRA_NARROW_PEAK_CONTROL=0 off;
+// needs enabled()).
+bool narrowbandEnabled();
 
 }  // namespace ultra::peak_control
