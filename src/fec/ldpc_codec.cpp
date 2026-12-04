@@ -1,4 +1,5 @@
 #include "ldpc_codec.hpp"
+#include "ldpc_rate_blocks.hpp"
 #include <stdexcept>
 
 namespace ultra {
@@ -32,16 +33,9 @@ namespace fec {
 //   - For SNR < 0 dB on fading channels, consider convolutional codes
 // ============================================================================
 
-// Info bits per code rate (matches ldpc_encoder.cpp)
+// Info bits per code rate: the one table (ldpc_rate_blocks.hpp) at the frame lifting size.
 size_t LDPCCodec::getInfoBitsForRate(CodeRate rate) {
-    switch (rate) {
-        case CodeRate::R1_4: return 162;
-        case CodeRate::R1_2: return 324;
-        case CodeRate::R2_3: return 432;
-        case CodeRate::R3_4: return 486;
-        case CodeRate::R5_6: return 540;
-        default: return 324;
-    }
+    return static_cast<size_t>(ldpc_rate_blocks::rateBlocks(rate).info * ldpc_rate_blocks::kLiftingZ);
 }
 
 LDPCCodec::LDPCCodec(CodeRate rate)

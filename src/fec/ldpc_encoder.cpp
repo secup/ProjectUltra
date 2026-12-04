@@ -27,29 +27,7 @@ constexpr int SUBBLOCK_SIZE = 27;
 constexpr int BLOCK_COLS = 24;
 constexpr int BLOCK_LENGTH = SUBBLOCK_SIZE * BLOCK_COLS;
 
-struct CodeParams {
-    int info_bits;
-    int parity_bits;
-    int num_check_rows;
-};
-
-// Dimensions in units of the lifting size Z (block counts of the 24-column
-// base matrix). info_blocks + parity_blocks = 24 for every rate. Multiplying
-// by Z gives the bit counts: Z=27 -> n=648 (default), Z=81 -> n=1944.
-CodeParams getCodeParams(CodeRate rate, int Z) {
-    int info_blk, par_blk;
-    switch (rate) {
-        case CodeRate::R1_4: info_blk = 6;  par_blk = 18; break;  // {162,486} @Z27
-        case CodeRate::R1_2: info_blk = 12; par_blk = 12; break;  // {324,324} @Z27
-        case CodeRate::R2_3: info_blk = 16; par_blk = 8;  break;  // {432,216} @Z27
-        case CodeRate::R3_4: info_blk = 18; par_blk = 6;  break;  // {486,162} @Z27
-        case CodeRate::R5_6: info_blk = 20; par_blk = 4;  break;  // {540,108} @Z27
-        default:             info_blk = 12; par_blk = 12; break;
-    }
-    const int k = info_blk * Z;
-    const int m = par_blk * Z;
-    return {k, m, m};
-}
+using ldpc_802_11n::CodeParams;
 
 } // anonymous namespace
 
@@ -65,7 +43,7 @@ struct LDPCEncoder::Impl {
     // For random codes (R1/4): same as H_data rows (since H = [H_data | I])
     std::vector<std::vector<int>> encoding_rows;
 
-    Impl(CodeRate r, int Z) : rate(r), lifting_size(Z), params(getCodeParams(r, Z)) {
+    Impl(CodeRate r, int Z) : rate(r), lifting_size(Z), params(ldpc_802_11n::codeParams(r, Z)) {
         buildMatrix();
     }
 
@@ -208,7 +186,7 @@ void LDPCEncoder::setRate(CodeRate rate) {
     // why this matters — same hot-path issue on the encoder side.
     if (impl_->rate == rate) return;
     impl_->rate = rate;
-    impl_->params = getCodeParams(rate, impl_->lifting_size);
+    impl_->params = ldpc_802_11n::codeParams(rate, impl_->lifting_size);
     impl_->buildMatrix();
 }
 

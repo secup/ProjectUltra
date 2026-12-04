@@ -10,6 +10,16 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04: one table of the LDPC code's dimensions (no behaviour change)
+
+The rate -> information-bits table existed four times (`ldpc_encoder.cpp` and `ldpc_decoder.cpp`
+`getCodeParams`, `LDPCCodec::getInfoBitsForRate`, `frame_v2.hpp` `infoBlocksForRateBaseMatrix`), plus an
+unread K / coded-bits column in the rate descriptors. Now `src/fec/ldpc_rate_blocks.hpp` `rateBlocks(rate)`
+(base-matrix information / parity block columns, `kLiftingZ` = 27) is the only one; the encoder and
+decoder read it through `ldpc_802_11n::codeParams`, the codec and the frame sizing directly; the dead
+descriptor columns are deleted. Map §7 items 5 (done) and 6 (already single-source, marked). FrameV2
+(frame sizing == codec k for every rate), full ctest, replay corpus IDENTICAL.
+
 ## 2026-12-04: the shared decision-directed tracker loses its 16QAM names (no behaviour change)
 
 `dd_qam16_reliability_`, `dd_qam16_channel_var_`, `dd_qam16_measurement_var_`,

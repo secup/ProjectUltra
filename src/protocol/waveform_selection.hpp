@@ -168,23 +168,21 @@ inline constexpr uint32_t kOFDMWideSymbolSamples = 1024 + 128;
 inline constexpr uint32_t kOFDMWideCarriers = 59;
 
 // Per-rate METADATA only — selection is the coherent ladder below, not per-rate gates.
-// Kept for frame sizing (info/coded bits, cw count) and the adaptive climb/drop
+// Kept for the frame's codeword count and the adaptive climb/drop
 // (next/previousOFDMRateDescriptor walk these by code_rate).
 struct OFDMCodeRateDescriptor {
     CodeRate rate = CodeRate::R1_4;
     float code_rate = 0.25f;
-    uint32_t info_bits_per_codeword = 162;
-    uint32_t coded_bits_per_codeword = v2::LDPC_CODEWORD_BITS;
     int wide_cw_count = v2::kDefaultFixedFrameCodewords;
 };
 
 inline constexpr std::array<OFDMCodeRateDescriptor, 5> kOFDMCodeRateDescriptors{{
-    // rate           code_rate    K    coded                    cw
-    {CodeRate::R1_4, 0.25f,       162, v2::LDPC_CODEWORD_BITS, v2::kDefaultFixedFrameCodewords},
-    {CodeRate::R1_2, 0.50f,       324, v2::LDPC_CODEWORD_BITS, 8},
-    {CodeRate::R2_3, 2.0f / 3.0f, 432, v2::LDPC_CODEWORD_BITS, 8},
-    {CodeRate::R3_4, 0.75f,       486, v2::LDPC_CODEWORD_BITS, 8},
-    {CodeRate::R5_6, 5.0f / 6.0f, 540, v2::LDPC_CODEWORD_BITS, 8},
+    // rate           code_rate    cw
+    {CodeRate::R1_4, 0.25f,       v2::kDefaultFixedFrameCodewords},
+    {CodeRate::R1_2, 0.50f,       8},
+    {CodeRate::R2_3, 2.0f / 3.0f, 8},
+    {CodeRate::R3_4, 0.75f,       8},
+    {CodeRate::R5_6, 5.0f / 6.0f, 8},
 }};
 
 inline const OFDMCodeRateDescriptor* ofdmCodeRateDescriptor(CodeRate rate) {

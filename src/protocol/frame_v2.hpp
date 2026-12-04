@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ultra/types.hpp"
+#include "fec/ldpc_rate_blocks.hpp"
 #include <string>
 #include <optional>
 #include <cstdint>
@@ -933,17 +934,10 @@ inline constexpr bool isRequestableCodeRate(CodeRate rate) {
     return rate == CodeRate::AUTO || isImplementedCodeRate(rate);
 }
 
-// Number of info-block columns in the 802.11n base matrix per rate (k = blocks x 27).
-// Matches LDPCEncoder/Decoder getCodeParams, including its R1/2-sized default.
+// Number of info-block columns in the 802.11n base matrix per rate (k = blocks x 27): the one table
+// (fec/ldpc_rate_blocks.hpp) the codec reads too.
 inline int infoBlocksForRateBaseMatrix(CodeRate r) {
-    switch (r) {
-        case CodeRate::R1_4: return 6;
-        case CodeRate::R1_2: return 12;
-        case CodeRate::R2_3: return 16;
-        case CodeRate::R3_4: return 18;
-        case CodeRate::R5_6: return 20;
-        default:             return 12;
-    }
+    return ldpc_rate_blocks::rateBlocks(r).info;
 }
 
 // Information bits per 648-bit codeword: R1/4=162, R1/2=324, R2/3=432, R3/4=486, R5/6=540.

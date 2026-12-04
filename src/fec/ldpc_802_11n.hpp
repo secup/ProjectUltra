@@ -12,6 +12,7 @@
 // The full H matrix is (mb*Z) × (24*Z) = (mb*27) × 648.
 
 #include "ultra/types.hpp"
+#include "ldpc_rate_blocks.hpp"
 #include <vector>
 #include <cassert>
 #include <cstdint>
@@ -22,9 +23,20 @@
 namespace ultra {
 namespace ldpc_802_11n {
 
-static constexpr int Z = 27;    // Lifting/circulant size
+static constexpr int Z = ldpc_rate_blocks::kLiftingZ;  // Lifting/circulant size
 static constexpr int NB = 24;   // Number of block columns
 static constexpr int N = Z * NB; // 648 codeword bits
+
+// A rate's information / parity bit counts and check rows at lifting size z (ldpc_rate_blocks.hpp).
+struct CodeParams {
+    int info_bits;
+    int parity_bits;
+    int num_check_rows;
+};
+inline constexpr CodeParams codeParams(CodeRate rate, int z) {
+    const auto b = ldpc_rate_blocks::rateBlocks(rate);
+    return {b.info * z, b.parity * z, b.parity * z};
+}
 
 // ============================================================================
 // Base matrices from IEEE 802.11n-2009

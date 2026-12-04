@@ -153,16 +153,15 @@ min-sum factor 0.75 default / **0.9375 on fixed-frame path** (`frame_v2.cpp:23` 
 intentional). Max iters rate-dependent (`ldpc_codec.hpp:86`: R1/4→50 … R1/2→80). `setRate()`
 skips rebuild when unchanged (hot-path, ~75 ms/rebuild on Pi 5).
 
-Rate→K (per `getCodeParams`, `ldpc_encoder.cpp:39`): R1/4=162, R1/2=324, R2/3=432, R3/4=486,
-**R5/6=540**, of 648. ⚠️ **Table duplicated** (`ldpc_encoder.cpp` / `ldpc_decoder.cpp`
-`getCodeParams`, `ldpc_codec.cpp`, `frame_v2.hpp` `infoBlocksForRateBaseMatrix`; the `frame_v2.cpp`
-copy went 2026-12-04) — consolidate. The copies AGREE for every `CodeRate` value since 2026-12-04
-(BUG-R13-FRAME-SIZE-VS-CODEC fixed): `frame_v2.hpp` `getInfoBitsForRate` is
-`infoBlocksForRateBaseMatrix x 27` (R1/3 was a separate 216-bit entry; a rate with no base matrix -
-R1/3, R7/8 - now gets the codec's own R1/2-sized fallback), `ldpcInfoBytesPerCodeword` (identical
-since) is deleted, and `v2::isImplementedCodeRate` names the five rates with a code (the
-`ULTRA_FORCE_DATA_RATE` parser and `sameGridLowerRates` admit only those; CTest `FrameV2`
-`frame info sizing == LDPC codec k`).
+Rate→K: R1/4=162, R1/2=324, R2/3=432, R3/4=486, **R5/6=540**, of 648. ONE table since 2026-12-04:
+`src/fec/ldpc_rate_blocks.hpp` `rateBlocks(rate)` (information / parity block columns of the 802.11n base
+matrix; `kLiftingZ` = 27), read by the encoder and decoder (`ldpc_802_11n::codeParams`), the codec
+(`LDPCCodec::getInfoBitsForRate`) and the frame sizing (`v2::infoBlocksForRateBaseMatrix` ->
+`getInfoBitsForRate`, which also sizes the turbo data frame). Rates with no base matrix (R1/3, R7/8, AUTO)
+get the R1/2 geometry everywhere (BUG-R13-FRAME-SIZE-VS-CODEC); `v2::isImplementedCodeRate` names the five
+with a code (CTest `FrameV2` checks frame sizing == codec k for every rate). The four copies
+(`ldpc_encoder.cpp`/`ldpc_decoder.cpp` `getCodeParams`, `ldpc_codec.cpp`, `frame_v2.hpp`) and the rate
+descriptors' unread K / coded-bits columns are gone.
 
 | FEC/framing component | Where | Class |
 |-----------------------|-------|-------|
@@ -613,9 +612,9 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
    `kTimeoutBatchGapSamples` and the commanded-geometry cadence guard now share
    `streaming_decode_policy::kBurstCadenceRtoGapSamples`. Justified in-comment (steady-state
    groups ≤ ~11.5 s vs ack-RTO ≥ ~19 s; rig-measured 7.00-13.33 vs 19.43/20.01, disjoint).
-5. Rate→K table — 5 copies (§3). One source.
-6. Entry-SNR floor table (10/12/14/18) — 2 copies: `waveform_selection.hpp:458` vs
-   `connection_policy.hpp:212`.
+5. ~~Rate→K table — 5 copies (§3)~~ — **DONE 2026-12-04**: one table, `fec/ldpc_rate_blocks.hpp`.
+6. ~~Entry-SNR floor table — 2 copies~~ — **DONE** (found 2026-12-04): one source,
+   `connection_policy::ofdmEntryFloorFor` over the `waveform_selection.hpp` floors (the 10/12/14/18 table is gone).
 7. `ULTRA_LDPC_Z` — **DONE 2026-12-04: Z=27 is the only protocol geometry.** The knob went
    2026-08-02, the Z=81 receive paths 2026-11-29, the last lifting parameters / Z=81 branches
    (frame_v2, ofdm_data_frame, connection_policy airtime/timeout, SR-ARQ geometry, HARQ key,
