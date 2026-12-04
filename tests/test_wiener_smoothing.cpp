@@ -10,9 +10,9 @@
 //     1 ms) at high SNR - where the estimate, not the noise, limits the frame - the decoded frames'
 //     decision-directed EVM rises: interpolation between pilots beats prediction past the last one.
 //     Same seeds both arms, so each pair sees the same fade realization.
-//  2. On a channel that holds still (AWGN) nothing moves between pilots: the frames' EVM may not
-//     move more than the estimate's own scatter (the pre-pass must leave the mixer and CFO phase
-//     exactly where the equalizing pass expects them - a phase slip would show here first).
+//  2. On a channel that holds still (AWGN) nothing moves between pilots: the frames' EVM may not fall
+//     (the pre-pass must leave the mixer and CFO phase exactly where the equalizing pass expects them -
+//     a phase slip would show here first).
 // The evidence that motivated it (measure_ack_fer, 100 frames a point, 2026-12-03): 500 Hz Moderate
 // 22 dB 16QAM R3/4 FER 42 -> 22 %, wideband Poor 15 dB QPSK R1/2 68 -> 54 %.
 
@@ -170,8 +170,38 @@ int main() {
         std::printf("AWGN 20 dB 16QAM R2/3: mean frame EVM %.2f -> %.2f dB over %d seeds\n",
                     awgn.off, awgn.on, awgn.n);
         CHECK(awgn.n >= 3, "AWGN: frames decoded with an EVM reading in both arms");
-        CHECK(std::fabs(awgn.on - awgn.off) <= 0.3,
-              "AWGN: smoothing moves the mean frame EVM by <= 0.3 dB (no phase slip)");
+        // A phase slip from the pre-pass (mixer / CFO phase not restored) would LOWER the EVM; with the
+        // per-frame Doppler estimate (part of the pre-pass) a still channel also keeps more averaging.
+        CHECK(awgn.on >= awgn.off - 0.3,
+              "AWGN: smoothing does not lower the mean frame EVM (no phase slip)");
+    }
+
+    // 3. The per-frame Doppler estimate (ofdm_wiener::wienerDopplerEstimateEnabled) on top of smoothing:
+    //    a still channel with a residual CFO (the frame's 7.3 Hz dial is corrected to a residual) must
+    //    not lose EVM - the estimate reads the COMPLEX correlation, so rotation counts as motion - and a
+    //    moving channel must not either (its correlation keeps the robust prior).
+    {
+        auto evm_with = [](Channel ch, float snr, Modulation mod, CodeRate rate, int est) {
+            ofdm_wiener::setWienerSmoothingForTesting(1);
+            ofdm_wiener::setWienerDopplerEstimateForTesting(est);
+            double sum = 0.0;
+            int n = 0;
+            for (uint32_t s = 1; s <= 4; ++s) {
+                const float e = frameEvmDb(ch, snr, s, mod, rate);
+                if (std::isfinite(e)) { sum += e; ++n; }
+            }
+            ofdm_wiener::setWienerDopplerEstimateForTesting(-1);
+            ofdm_wiener::setWienerSmoothingForTesting(-1);
+            return n > 0 ? sum / n : std::nan("");
+        };
+        const double awgn_off = evm_with(Channel::AWGN, 20.0f, Modulation::QAM16, CodeRate::R2_3, 0);
+        const double awgn_on = evm_with(Channel::AWGN, 20.0f, Modulation::QAM16, CodeRate::R2_3, 1);
+        std::printf("AWGN 20 dB 16QAM R2/3, Doppler estimate off/on: %.2f / %.2f dB\n", awgn_off, awgn_on);
+        CHECK(awgn_on >= awgn_off - 0.1, "AWGN: the Doppler estimate never lowers the frame EVM");
+        const double mod_off = evm_with(Channel::MODERATE, 30.0f, Modulation::QPSK, CodeRate::R1_2, 0);
+        const double mod_on = evm_with(Channel::MODERATE, 30.0f, Modulation::QPSK, CodeRate::R1_2, 1);
+        std::printf("ITU Moderate 30 dB QPSK R1/2, Doppler estimate off/on: %.2f / %.2f dB\n", mod_off, mod_on);
+        CHECK(mod_on >= mod_off - 0.3, "Moderate: the Doppler estimate costs no EVM on a moving channel");
     }
 
     std::printf(g_fail == 0 ? "PASS\n" : "FAIL: %d check(s)\n", g_fail);

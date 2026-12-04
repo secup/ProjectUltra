@@ -144,6 +144,9 @@ struct OFDMDemodulator::Impl {
     // no Moderate/Poor ripple (FLAT_OR_GOOD / GOOD), the robust 2 ms otherwise (no reading, or a
     // selective channel). <= 0: the robust default.
     float frame_delay_prior_s_ = -1.0f;
+    // This frame's Doppler prior from its own pilots (ULTRA_WIENER_DOPPLER_EST, prefillWienerPilots);
+    // <= 0: the robust default.
+    float frame_doppler_prior_hz_ = -1.0f;
     // Public channel-quality fading index. Coherent modes keep this on the
     // payload-independent LTS estimate; differential modes can use pilot-only
     // frequency CV plus temporal CV.

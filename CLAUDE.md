@@ -252,7 +252,10 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
   15 dB +35-63 %; 500 Hz Moderate 16QAM FER 42 -> 22 %). Its correlation priors (2026-12-03,
   BUG-WIENER-PRIOR-TOO-NARROW): robust 2 ms / 1 Hz (ITU Poor), 1 ms on a frame whose LTS reads flat or
   Good, 0.1 Hz / 1 ms on a confident Good verdict - a two-path channel tau apart needs a uniform prior
-  ~sqrt(3) tau wide (wideband Poor 15 dB 46 -> 88 decoded frames of 100).
+  ~sqrt(3) tau wide (wideband Poor 15 dB 46 -> 88 decoded frames of 100). Each frame's TIME prior comes
+  from its own pilots (`ULTRA_WIENER_DOPPLER_EST`, default on): the real part of their complex lag-1
+  correlation inverted through Jakes, x2, in [0.1, 1] Hz - a still 500 Hz channel (pilots 373 ms apart)
+  keeps its averaging (AWGN 20 64QAM again, 710 -> 800 bps).
 - **Recommendation:** OFDM_CHIRP with DQPSK; rate auto via `selectOFDMCodeRate()`.
 - **OFDM_COX:** REMOVED — enum value `0x00` is reserved (`frame_v2.hpp:30` "formerly
   OFDM_COX — removed"); it was a Schmidl-Cox experiment never auto-selected and is **not

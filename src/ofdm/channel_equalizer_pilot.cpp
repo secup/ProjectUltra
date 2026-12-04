@@ -151,6 +151,7 @@ void OFDMDemodulator::Impl::addWienerPilotObservation(size_t logical_carrier,
 }
 
 void OFDMDemodulator::Impl::prefillWienerPilots(const float* data, size_t n_symbols) {
+    frame_doppler_prior_hz_ = -1.0f;
     if (!wienerSmoothingEnabled() || wiener_history_flat_ || data == nullptr || n_symbols == 0 ||
         symbol_samples == 0 || !ofdm_pilots::scatteredPilotsActive(config)) {
         return;
@@ -160,6 +161,14 @@ void OFDMDemodulator::Impl::prefillWienerPilots(const float* data, size_t n_symb
     const NCO saved_mixer = mixer;
     const float saved_cfo_phase = freq_correction_phase;
     const size_t saved_symbol = current_data_symbol_index_;
+    // Per-frame Doppler estimate (ULTRA_WIENER_DOPPLER_EST): each logical carrier's successive pilot
+    // readings, complex lag-1 products and powers, with the symbol gap between them.
+    const bool estimate_doppler = ofdm_wiener::wienerDopplerEstimateEnabled();
+    std::vector<Complex> d_prev(config.num_carriers, Complex(0, 0));
+    std::vector<long> d_prev_sym(config.num_carriers, -1);
+    Complex d_r1(0, 0);
+    double d_r0 = 0.0, d_gap_sum = 0.0;
+    long d_pairs = 0;
     for (size_t s = 0; s < n_symbols; ++s) {
         current_data_symbol_index_ = s;
         activateCarrierPattern(s);
@@ -181,7 +190,38 @@ void OFDMDemodulator::Impl::prefillWienerPilots(const float* data, size_t n_symb
             addWienerPilotObservation(pilot_logical_carrier_indices[i],
                                       wiener_symbol_base_ + static_cast<int64_t>(s), h[i],
                                       noise_norm);
+            if (estimate_doppler) {
+                const size_t k = pilot_logical_carrier_indices[i];
+                if (k < d_prev.size()) {
+                    if (d_prev_sym[k] >= 0) {
+                        d_r1 += h[i] * std::conj(d_prev[k]);
+                        d_r0 += 0.5 * (std::norm(h[i]) + std::norm(d_prev[k]));
+                        d_gap_sum += static_cast<double>(static_cast<long>(s) - d_prev_sym[k]);
+                        ++d_pairs;
+                    }
+                    d_prev[k] = h[i];
+                    d_prev_sym[k] = static_cast<long>(s);
+                }
+            }
         }
+    }
+    if (estimate_doppler && d_pairs >= 8 && d_r0 > 0.0) {
+        const float rho = static_cast<float>(d_r1.real() / d_r0);
+        const float symbol_s = static_cast<float>(config.getSymbolDuration()) /
+                               static_cast<float>(config.sample_rate);
+        const float tau = static_cast<float>(d_gap_sum / d_pairs) * symbol_s;
+        // Invert J0 on its monotone branch [0, 2.405] by bisection; below J0(2 pi 1 Hz tau) keep robust.
+        float fd = kRobustDopplerHz;
+        if (tau > 0.0f && rho > ofdm_wiener::besselJ0(2.0f * ofdm_wiener::kPi * kRobustDopplerHz * tau)) {
+            float lo = 0.0f, hi = 2.405f;
+            for (int it = 0; it < 30; ++it) {
+                const float mid = 0.5f * (lo + hi);
+                if (ofdm_wiener::besselJ0(mid) > rho) lo = mid; else hi = mid;
+            }
+            fd = 0.5f * (lo + hi) / (2.0f * ofdm_wiener::kPi * tau);
+        }
+        frame_doppler_prior_hz_ =
+            std::clamp(fd * ofdm_wiener::kWienerDopplerEstimateMargin, 0.1f, kRobustDopplerHz);
     }
     mixer = saved_mixer;
     freq_correction_phase = saved_cfo_phase;
@@ -384,7 +424,8 @@ Complex OFDMDemodulator::Impl::estimateWienerChannel(size_t logical_carrier,
                 [&](float delta_symbols) {
                     const float doppler = wiener_params_override_active_
                                               ? wiener_doppler_hz_override_
-                                              : kRobustDopplerHz;
+                                              : (frame_doppler_prior_hz_ > 0.0f ? frame_doppler_prior_hz_
+                                                                                : kRobustDopplerHz);
                     return ofdm_wiener::timeCorrelation(
                         delta_symbols, symbol_period_s, doppler);
                 });

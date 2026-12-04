@@ -1128,7 +1128,7 @@ reading and physical agree). Still open: the physical mean over-reads behind the
 24.5-25.5 at dial 20: its noise reference is the 50-2950 Hz power, the filter removed most of it), which
 an in-band noise reference would fix; on fading the pick still lands on 8PSK R2/3 through the fade basis.
 
-### BUG-NARROW-ROBUST-DOPPLER-STILL-EVM (open, 2026-12-04) — P3: on a still 500 Hz channel the robust 1 Hz Doppler prior costs dense frames ~1.5 dB of EVM
+### BUG-NARROW-ROBUST-DOPPLER-STILL-EVM (FIXED in source 2026-12-04, per-frame Doppler estimate) — P3: on a still 500 Hz channel the robust 1 Hz Doppler prior costs dense frames ~1.5 dB of EVM
 
 The robust Wiener prior (1 Hz / 2 ms, BUG-WIENER-PRIOR-TOO-NARROW) is right for fading at both
 bandwidths, but a 500 Hz carrier's pilots are 373 ms apart, where a 1 Hz Jakes prior calls them nearly
@@ -1141,8 +1141,9 @@ Tried and reverted: a per-frame Doppler prior from the frame's |H| motion (0.1 H
 dip) - |H| is blind to a residual-CFO phase rotation, and wideband AWGN 17 dB 16QAM R3/4 fell from 89 to
 63 decoded frames of 100. Measured split (500 Hz Moderate 22 dB 16QAM R3/4, decoded of 100): 0.1 Hz /
 1 ms 26, 0.5 / 1 ms 78, 1.0 / 1 ms 77, 0.5 / 2 ms 87, 1.0 / 2 ms 92.
-**Fix direction:** estimate each frame's effective Doppler from the COMPLEX lag-1 correlation of its
-pilots (which sees phase rotation), invert the Jakes model for the prior, bounded to [0.1, 1] Hz.
+**Fixed** as that: each frame's effective Doppler from the real part of its pilots' complex lag-1
+correlation, inverted through Jakes, x2, within [0.1, 1] Hz (`ULTRA_WIENER_DOPPLER_EST`, default on).
+GUI 500 Hz AWGN 20 710 -> 800 bps (64QAM R2/3 again); decoding unchanged at every measured point.
 
 ### BUG-PILOT-TEMPORAL-CV-PER-SLOT (open, 2026-12-04) — P3: the fading index's "temporal" CV is accumulated per pilot SLOT, mixing carriers
 

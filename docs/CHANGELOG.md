@@ -10,6 +10,36 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — each frame's Doppler prior from its own pilots (BUG-NARROW-ROBUST-DOPPLER-STILL-EVM)
+
+**Broke:** the robust Wiener prior (1 Hz) is right for fading, but a 500 Hz carrier's pilots are 373 ms
+apart, where 1 Hz Jakes calls them uncorrelated (J0(2.34) = 0.04): a still 500 Hz channel lost its time
+averaging - dense frames ~1.5 dB lower EVM, 64QAM R2/3 never certified at AWGN 20 dB (790 -> 710 bps).
+**Changed** (`ULTRA_WIENER_DOPPLER_EST`, default on, =0 off; receive-only): the smoothing pre-pass
+(`prefillWienerPilots`) correlates each logical carrier's successive pilot readings; the real part of the
+pooled complex lag-1 correlation (a residual-CFO rotation counts against it) is inverted through the
+Jakes model at the actual revisit interval, x2 margin, bounded to [0.1, 1] Hz, as the frame's time
+prior (`frame_doppler_prior_hz_`). Noise lowers the correlation, so a noisy frame keeps the robust prior.
+A first try with a magnitude-only motion test (0.1 Hz on frames within a 1 dB dip) was blind to the
+residual rotation: wideband AWGN 17 dB 16QAM R3/4 fell from 89 to 63 decoded frames - reverted.
+**Measured.** measure_ack_fer (decoded of 100, robust -> estimate): wideband AWGN 17 16QAM R3/4 89 / 89,
+Poor 15 QPSK R1/2 88 / 88, Moderate 18 16QAM R2/3 41 / 41, Good 10 QPSK R2/3 50 / 50, Good 14 QPSK R3/4
+74 / 74; 500 Hz Moderate 22 16QAM R3/4 92 / 93, Good 16 8PSK 94 / 94, Good 12 QPSK R3/4 89 / 90; 500 Hz
+AWGN 20 32QAM frame EVM 19.4 -> 20.3 dB. GUI (same binary): 500 Hz AWGN 20 710 -> 800 (64QAM R2/3), AWGN
+15 700 = 700, Moderate 20 480 = 480, Good 15 440 -> 410; wideband Poor 15 770 -> 760, Moderate 20 2330 =
+2330, AWGN 20 3770 = 3770, Good 10 1420 -> 1320 (the same case ran 1300-1420 on the old prior; decoding
+on Good is identical). CTest `WienerSmoothing` (estimate off/on: AWGN 20 15.35 -> 15.46 dB, Moderate 30
+14.57 -> 14.59).
+
+## 2026-12-04 — measured, no change: the wideband Moderate OFDM entry floor (14 dB)
+
+With the new estimator (two-sided smoothing, robust priors) wideband ITU Moderate decodes OFDM QPSK
+R1/4 82 / 93 / 97 of 100 frames at 8 / 10 / 12 dB (QPSK R1/2 46 / 72 / 87; measure_ack_fer), well under the
+14 dB class floor. GUI, same binary, 4 KB, a session started on MC-DPSK (the floor's choice) against one
+started on OFDM: Moderate 8 390 / 430 and 390 / 400, 10 630 / 620 and 490 / 430, 12 610 / 620 and 750 /
+810 bps - 3260 against 3310 over six cases. The waveform follow already crosses a Moderate session to
+OFDM after its first MC-DPSK burst; the floor moves at most that one burst. Not changed.
+
 ## 2026-12-04 — Wiener priors matched to the ITU channels (BUG-WIENER-PRIOR-TOO-NARROW); 500 Hz steadiness also within the frame
 
 **Broke.** The channel estimator's correlation model (uniform delay profile, sinc(pi df T); Jakes

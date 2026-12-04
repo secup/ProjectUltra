@@ -35,6 +35,37 @@ inline bool wienerSmoothingEnabled() {
     return on;
 }
 
+// PER-FRAME DOPPLER ESTIMATE (default on, ULTRA_WIENER_DOPPLER_EST=0 off, 2026-12-04): the frame's own
+// pilots give the effective Doppler for its time prior - the real part of their complex lag-1
+// correlation (a residual CFO rotation by theta per revisit leaves cos(theta) of it for a real-valued
+// model), inverted through the Jakes model J0(2 pi fd tau) at the revisit interval tau, times a margin
+// (2), within [0.1, 1] Hz. Noise lowers the correlation, so a noisy frame errs toward the robust prior.
+// Why: on 500 Hz a carrier's pilots are 373 ms apart, which the robust 1 Hz prior calls uncorrelated,
+// so a still channel lost its time averaging (dense frames ~1.5 dB EVM, 64QAM never certified; GUI
+// AWGN 20 710 -> 800 bps with the estimate). measure_ack_fer: decoding unchanged at every point (wideband
+// AWGN 17 89, Poor 15 88, Moderate 18 41; 500 Hz Moderate 22 92-93, Good 16 94) - unlike a magnitude-only
+// motion test, which is blind to a residual-CFO rotation (wideband AWGN 17 fell to 63).
+inline std::atomic<int>& wienerDopplerEstimateOverride() {
+    static std::atomic<int> value{-1};
+    return value;
+}
+inline bool wienerDopplerEstimateEnabled() {
+    const int forced = wienerDopplerEstimateOverride().load(std::memory_order_relaxed);
+    if (forced >= 0) return forced != 0;
+    static const bool on = [] {
+        const char* e = std::getenv("ULTRA_WIENER_DOPPLER_EST");
+        return e == nullptr || e[0] != '0';
+    }();
+    return on;
+}
+inline void setWienerDopplerEstimateForTesting(int value) {
+    wienerDopplerEstimateOverride().store(value, std::memory_order_relaxed);
+}
+// The margin over the Jakes-equivalent Doppler: the ITU channels' Gaussian Doppler spectra decorrelate
+// differently from Jakes at the revisit lag, and a wider prior only costs averaging. 1.5, 2 and 3 decoded
+// identically at every measured point; 2.
+inline constexpr float kWienerDopplerEstimateMargin = 2.0f;
+
 // Tests compare both estimators in one process: 1 on, 0 off, -1 back to the environment.
 inline void setWienerSmoothingForTesting(int value) {
     wienerSmoothingOverride().store(value, std::memory_order_relaxed);
