@@ -8,6 +8,29 @@ Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
 
 ## Active Issues
 
+### BUG-WARM-HANDOFF-LIGHT-SEARCH-GRINDS (open, 2026-12-04) — P2: after a warm descriptor, a missed group start costs 12 light-LTS rejects before the structure search takes over
+
+After a descriptor kept warm (`decode_policy::keepDescriptorWarmHandoff`) the receiver looks for its
+group start with LIGHT-LTS windows (`use_light_search`, 9 600 samples) instead of the frame-structure
+detector, and only after 12 rejects (`kConnectedOFDMReanchorEscalateStreak`) arms the full search.
+GUI ITU Good 5 dB seed 42 (head, 8 KB): 8 such escalations and 8 retransmission timeouts; 119 of the
+122 rejects read correlation 0.16-0.17 - no LTS in the window at all (the start was not where the
+warm prediction put it), so lowering a threshold would not help. Since R15 the structure detector is
+the receiver's group-start detector everywhere else; the warm hand-off's light path is the remaining
+special case. To decide in the acquisition state machine (simplification phase 4): structure search
+in the hand-off too, or the light search bounded by the descriptor's declared span.
+
+### BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION (open, 2026-12-04) — P3: the light-LTS acceptance threshold is keyed on the data modulation
+
+`signal_policy::lightSyncThresholds(is_coherent, ...)` with `is_coherent = (current_modulation_ ==
+QPSK || == BPSK)` (streaming_sync_acquisition.cpp ~630): QPSK/BPSK sessions accept a light LTS at
+0.90 (weak 0.85), every other connected rung - 8PSK through 64QAM, all coherent - at 0.52 (weak
+0.45). The LTS is the same known sequence whatever the data constellation, so its detection
+statistic's noise distribution does not depend on the modulation; the threshold should come from a
+false-alarm budget over the window (as the structure detector's Gamma law does). Low measured
+impact today (Good 5 dB: 3 of 122 rejects at 0.53 against the 0.90 bar), but it is the
+single-modulation special case CLAUDE.md's adaptivity rule forbids, and QPSK - the low-SNR rung -
+carries the strictest bar.
 ### BUG-R13-FRAME-SIZE-VS-CODEC (open, 2026-12-04) — P3: a forced R1/3 sizes frames for a code the LDPC codec does not have
 
 The LDPC codec implements R1/4, R1/2, R2/3, R3/4 and R5/6 (`LDPCEncoder` base matrices;
@@ -30,17 +53,6 @@ resend, after an unclean group, 500 Hz low-rung switch) lengthens every warm key
 and changes PA duty, the ACK deadlines and group loss per fade: it needs a GUI A/B on fading (Good
 5-15, Moderate 15-20, several seeds), not a mechanical change. Found while fixing the narrower case
 below (BUG-REPAIR-TURN-PHANTOM-ANCHOR).
-
-### BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT (open, 2026-12-04) — P2: after a lost group, the next descriptor waits out a full data frame before it is decoded
-
-`StreamingDecoder` readiness (streaming_sync_acquisition.cpp, "Structure acquisition: a structure lock
-lands ~0.45 s into a frame"): an unmarked structure lock while `have_burst_descriptor_` is set is taken
-for a member found after a missed head, and waits for a whole data frame before decoding. The flag means
-"descriptor geometry active", not "the declared group is still on the air": after a lost group it stays
-set, and the next group's DESCRIPTOR (also an unmarked structure lock) is decoded a full data frame late
-(500 Hz QPSK R1/2: 6.1 s). Its consequence - the load-shed skipping the declared group - is fixed
-(BUG-LOADSHED-SKIPS-DESCRIPTOR-GROUP); the delay remains. Fix direction: bound the wait by the declared
-group's air span (descriptor end + anchor + N member strides): a lock past it cannot be its member.
 
 ### BUG-POSITION-GATE-RING-VS-ABS (FIXED 2026-12-02) — was P0 at low SNR: a burst whose data start sat in a fade was lost outright after a session's first 50 s
 
@@ -3729,6 +3741,21 @@ Current blockers:
 
 ## Fixed Bugs
 
+### BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT (FIXED 2026-12-04) — P2: after a lost group, the next descriptor waits out a full data frame before it is decoded
+
+`StreamingDecoder` readiness (streaming_sync_acquisition.cpp, "Structure acquisition: a structure lock
+lands ~0.45 s into a frame"): an unmarked structure lock while `have_burst_descriptor_` is set is taken
+for a member found after a missed head, and waits for a whole data frame before decoding. The flag means
+"descriptor geometry active", not "the declared group is still on the air": after a lost group it stays
+set, and the next group's DESCRIPTOR (also an unmarked structure lock) is decoded a full data frame late
+(500 Hz QPSK R1/2: 6.1 s). Its consequence - the load-shed skipping the declared group - is fixed
+(BUG-LOADSHED-SKIPS-DESCRIPTOR-GROUP); the delay remains. Fix direction: bound the wait by the declared
+group's air span (descriptor end + anchor + N member strides): a lock past it cannot be its member.
+**Fix.** At each decoded descriptor the decoder records its group's span (start = descriptor end +
+the full anchor; frame count), and the member wait applies only to a lock before start + (N+1)
+member strides (`streaming_decode_policy::structureLockInDeclaredGroup`, CTest
+StreamingDecodePolicy). `have_burst_descriptor_` keeps its meaning (the transfer's geometry latch).
+
 ### BUG-REPAIR-TURN-PHANTOM-ANCHOR (FIXED 2026-12-04) — P2: an ACK-revealed repair group went out short by a phantom 1.2 s anchor reserve
 
 **Symptom.** Wideband OFDM, ITU fading: every turn that repaired holes from a partial ACK (and every
@@ -3749,7 +3776,7 @@ both arms of an A/B. Each resend carried a chirp anchor that BRAVO never found (
 in every window; the session's first anchor read 0.93 at the same SNR).
 **Cause.** After a lost group the decoder's "descriptor-declared group in flight" flag stays set, so the
 next descriptor - an unmarked structure lock - is taken for a member found after a missed head and its
-readiness waits out a full data frame (BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT, open): it was decoded ~6 s
+readiness waited out a full data frame (BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT, fixed 2026-12-04): it was decoded ~6 s
 late. Its consume then put the search cursor (correctly) at the group's start, 5.8 s behind live, and
 the real-time LOAD-SHED - a guard for a search that fell behind on CPU - jumped it 3.2 s forward, past
 the group's chirp, LTS and first member. Every resend repeated it.

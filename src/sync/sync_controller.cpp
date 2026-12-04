@@ -22,6 +22,8 @@ void SyncController::reset() {
     next_expected_frame_sample_valid_ = false;
     have_burst_descriptor_ = false;
     last_burst_descriptor_ = {};
+    declared_group_start_abs_ = 0;
+    declared_group_frames_ = 0;
 }
 
 // Refresh warm-sync state on every delivered group: the single writer of consecutive_sync_misses_ /

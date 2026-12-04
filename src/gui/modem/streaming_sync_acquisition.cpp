@@ -1316,9 +1316,28 @@ void StreamingDecoder::checkIfReadyToDecode() {
     // in the ring, so wait for it here instead of failing the join and dropping every member
     // (measured Moderate@20: one missed head -> 4 HEADNULL drops). Readiness only: the decode
     // slice and the group geometry are unchanged.
+    // Only inside the declared group's air span: a lock past it is the next turn (its
+    // descriptor), which waited a whole data frame here (BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT).
     if (sync_from_structure_anchor_ && !burst_latched &&
         sync_controller_.have_burst_descriptor_ && full_frame_samples > requirement.samples) {
-        requirement.samples = full_frame_samples;
+        uint64_t lock_abs = 0;
+        {
+            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+            lock_abs = sync_controller_.ring_.ringPosToAbsoluteLocked(sync_position_);
+        }
+        if (decode_policy::structureLockInDeclaredGroup(
+                lock_abs, sync_controller_.declared_group_start_abs_,
+                sync_controller_.declared_group_frames_, full_frame_samples)) {
+            requirement.samples = full_frame_samples;
+        } else if (structure_wait_logged_sync_pos_ != sync_position_ + 1) {
+            structure_wait_logged_sync_pos_ = sync_position_ + 1;
+            LOG_MODEM(INFO,
+                      "[%s] Structure lock past the declared group (%d frames from abs %llu, lock "
+                      "abs %llu): no member wait",
+                      log_prefix_.c_str(), sync_controller_.declared_group_frames_,
+                      static_cast<unsigned long long>(sync_controller_.declared_group_start_abs_),
+                      static_cast<unsigned long long>(lock_abs));
+        }
     }
     // EARLY PING VERDICT: a disconnected MC-DPSK frame is first released once its PING window
     // has arrived (PATH1's silence test reads nothing else), so a bare chirp is answered ~1.6 s

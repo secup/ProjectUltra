@@ -1082,6 +1082,14 @@ void StreamingDecoder::decodeCurrentFrame() {
                                 }
                                 sync_controller_.last_burst_descriptor_ = bi;
                                 sync_controller_.have_burst_descriptor_ = true;
+                                // Its group: right after this descriptor, behind at most a full
+                                // chirp+LTS anchor (BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT).
+                                sync_controller_.declared_group_start_abs_ =
+                                    static_cast<uint64_t>(frame_sync_abs) + frame_len +
+                                    static_cast<uint64_t>(
+                                        std::max(0, waveform_->getPreambleSamples()));
+                                sync_controller_.declared_group_frames_ =
+                                    static_cast<int>(bi.group_size);
                                 // Backstop-NACK window: HEADNULL
                                 // drops count PER descriptor-declared group.
                                 headnull_resync_drop_count_ = 0;

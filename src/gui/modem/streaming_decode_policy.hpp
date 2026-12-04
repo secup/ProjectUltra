@@ -78,6 +78,21 @@ inline constexpr bool frameWaitTimedOut(size_t available_samples, size_t require
     return available_samples < required_samples && elapsed_ms > timeout_ms;
 }
 
+// An unmarked structure lock while a descriptor-declared group is known is taken for a member
+// found after a missed head, and its readiness waits for the member's whole frame. That holds
+// only inside the declared group's air span: the descriptor's end plus its group-start anchor
+// (group_start_abs) and one member stride per declared frame, plus one stride for clock drift
+// and the turn's lead-in. A lock past it is the NEXT turn - typically the next group's
+// descriptor, a control frame - and waiting a data frame for it cost 6.1 s at 500 Hz QPSK R1/2
+// (BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT). No span known (frames <= 0): keep the member wait.
+inline constexpr bool structureLockInDeclaredGroup(uint64_t lock_abs, uint64_t group_start_abs,
+                                                   int declared_frames, size_t member_samples) {
+    if (declared_frames <= 0 || member_samples == 0) return true;
+    const uint64_t span = static_cast<uint64_t>(declared_frames + 1) *
+                          static_cast<uint64_t>(member_samples);
+    return lock_abs < group_start_abs + span;
+}
+
 inline bool hasSubFixedFrameSoftBits(size_t soft_bits,
                                      int fixed_frame_codewords,
                                      size_t ldpc_block_bits) {

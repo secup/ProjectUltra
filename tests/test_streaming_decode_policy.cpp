@@ -21,6 +21,23 @@ int tests_failed = 0;
         } \
     } while (0)
 
+// BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT: an unmarked structure lock waits for a member's whole frame
+// only inside the declared group's span (start + (N+1) strides); past it, it is the next turn.
+void test_structure_lock_member_wait_is_bounded_by_the_declared_group() {
+    constexpr uint64_t start = 1000000;
+    constexpr size_t member = 48000;  // a 1 s member frame
+    CHECK(structureLockInDeclaredGroup(start + 2 * member, start, 4, member),
+          "a lock among the declared members waits for its frame");
+    CHECK(structureLockInDeclaredGroup(start + 4 * member + 100, start, 4, member),
+          "one stride of drift past the last member still counts as a member");
+    CHECK(!structureLockInDeclaredGroup(start + 5 * member, start, 4, member),
+          "past the group plus one stride: the next turn, no member wait");
+    CHECK(!structureLockInDeclaredGroup(start + 60 * member, start, 4, member),
+          "a lock a minute later is never a member of an old group");
+    CHECK(structureLockInDeclaredGroup(start + 60 * member, start, 0, member),
+          "no declared span known: keep the member wait");
+}
+
 // The frame wait times out only while samples are missing (BUG-MCDPSK-CONNECT-AFTER-DQPSK-PICK:
 // a fixed CONNECT re-armed after a 7.1 s first-frame slice, its 175104 samples already in the ring).
 void test_frame_wait_times_out_only_on_missing_audio() {
@@ -156,6 +173,7 @@ void test_descriptor_current_anchor_controls_warm_handoff() {
 
 int main() {
     test_frame_wait_times_out_only_on_missing_audio();
+    test_structure_lock_member_wait_is_bounded_by_the_declared_group();
     test_robust_ofdm_control_samples();
     test_decode_sample_requirement_selection();
     test_qam16_control_peek_is_subfixed();

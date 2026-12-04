@@ -1792,6 +1792,7 @@ private:
     std::chrono::steady_clock::time_point sync_start_time_;
     size_t sync_wait_fed_ = 0;
     size_t sync_fed_at_sync_ = 0;  // the feed when sync was found: the wait's audio-time bound
+    size_t structure_wait_logged_sync_pos_ = 0;  // ring pos + 1 of the last "no member wait" log
     static constexpr int FRAME_TIMEOUT_MS = 5000;  // Give up after 5 seconds
 
     // Constants - Buffer sizes

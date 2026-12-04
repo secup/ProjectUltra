@@ -298,6 +298,11 @@ public:
     // declared z); reset() → COLD clears it.
     bool have_burst_descriptor_ = false;
     protocol::v2::ControlFrame::BurstHeaderInfo last_burst_descriptor_{};
+    // The last decoded descriptor's group span (streaming_decode_policy::
+    // structureLockInDeclaredGroup): where its group starts (descriptor end + group-start anchor)
+    // and how many frames it declared. Unlike have_burst_descriptor_ this describes ONE group.
+    uint64_t declared_group_start_abs_ = 0;
+    int declared_group_frames_ = 0;
 
 private:
     // Warm-sync prediction state (the decoder reads them via syncRejectStreak()/consecutiveSyncMisses()/frameArrivalConfidence(),

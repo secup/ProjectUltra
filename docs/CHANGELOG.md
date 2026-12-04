@@ -10,6 +10,22 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — a structure lock past the declared group no longer waits a data frame (BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT)
+
+An unmarked structure lock while a descriptor-declared group is known is taken for a member found
+after a missed head, and its readiness waits for that member's whole frame. `have_burst_descriptor_`
+(the transfer's geometry latch) stays set for the whole transfer, so after a lost group the NEXT
+group's descriptor - also an unmarked structure lock - waited a full data frame before it was decoded
+(500 Hz QPSK R1/2: 6.1 s). At each decoded descriptor the decoder now records its group's span (start
+= descriptor end + the full anchor; frame count), and the member wait applies only to a lock before
+start + (N+1) member strides (`streaming_decode_policy::structureLockInDeclaredGroup`, CTest
+StreamingDecodePolicy; one stride of margin for clock drift and the turn's lead-in). The decoder logs
+"Structure lock past the declared group" when it skips the wait. GUI A/B (4 KB, 500 Hz AWGN 0 seeds
+42/43, Good 10 seed 43, plus wideband Good 5 / Moderate 15): the condition did not arise in those runs
+(no skip logged), so their differences are run-to-run spread on identical behaviour; the fix is
+carried by its mechanism (the 6.1 s log) and the policy test.
+Also logged: BUG-WARM-HANDOFF-LIGHT-SEARCH-GRINDS and BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION.
+
 ## 2026-12-04 — ModemEngine's receive queue no longer grows for a whole session
 
 `ModemEngine::deliverFrame` pushed every decoded frame into `rx_data_queue_` under `rx_mutex_`, and
