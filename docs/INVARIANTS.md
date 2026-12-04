@@ -1338,9 +1338,10 @@ DQPSK never replayed its CONNECT_ACK and the connection failed after ten attempt
 through `Connection::applyWaveformCrossing`, which fires the crossing callback (modem: waveform first,
 then data mode and frame geometry, `ModemEngine::crossConnectedWaveform`) BEFORE the data-mode
 callback; `StreamingDecoder::setMode` to a non-OFDM mode cancels a queued connected-OFDM
-reconfiguration. The command is a session rung word in the tone ACK (1..10 OFDM, 11/12 MC-DPSK); the
-receiver crosses on the tick after that ACK leaves, the sender when it reads it. An up-crossing is on
-probation until the first OFDM burst (docs/WAVEFORM_FOLLOW_DESIGN_2026_11_11.md).
+reconfiguration. The command is a session rung word in the tone ACK (1..12 OFDM, 13..15 MC-DPSK); the
+sender crosses when it reads it, the receiver when the peer's frames arrive on the other waveform
+(dual-listen, INV-DUAL-LISTEN-001; crossing by agreement was deleted 2026-12-04). The sender's
+up-crossing is on probation until an ACK for OFDM data (docs/WAVEFORM_FOLLOW_DESIGN_2026_11_11.md).
 **Why:** the decoder applies a connected-OFDM reconfiguration later (top of `processBuffer`) while a
 switch to MC-DPSK takes effect at once: a data-mode call made while the modem was still OFDM would put
 the decoder back into OFDM after the switch. And a crossing applied inside the ARQ's ACK callback
@@ -1375,7 +1376,7 @@ ConnectionAdaptive pins the authority off), `ConnectionPolicy` (word codec, gate
 
 ### INV-DUAL-LISTEN-001: a listener's failures never reach the protocol; its successes switch first (2026-11-11)
 
-**Rule:** with `ULTRA_WAVEFORM_FOLLOW=2` the engine's second decoder (the listener, on the wideband
+**Rule:** with waveform follow on (`ULTRA_WAVEFORM_FOLLOW` unset or not `0`) the engine's second decoder (the listener, on the wideband
 waveform the session is not running) delivers only frames and groups that decoded; every failure
 report (MC-DPSK frame lost, anchored burst without a group, burst outcome unknown, descriptor, data
 sync, PING, decode-failure diagnostics) comes from the primary alone (`wireDecoderRoleCallbacks`,

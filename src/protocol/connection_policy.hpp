@@ -758,21 +758,16 @@ inline uint8_t decodeOfdmRungCommand(uint8_t word) {
 }
 
 // ULTRA_WAVEFORM_FOLLOW (same setting on both stations): a session crosses between MC-DPSK and
-// wideband OFDM as the channel changes (docs/WAVEFORM_FOLLOW_DESIGN_2026_11_11.md). "1": crossing by
-// agreement (the receiver commands and switches, probation checks the sender followed). "2": the
-// same with dual-listen receivers (docs/DUAL_LISTEN_DESIGN_2026_11_11.md): the receiver decodes
-// either waveform at any time and follows what arrives; only the sender switches. Read once per
-// Connection / ModemEngine, at construction.
-// Default (unset): "2", dual-listen follow (INV-DUAL-LISTEN-001); "0" turns follow off,
-// "1" keeps crossing by agreement. Any other value reads as the default.
-inline int waveformFollowSetting() {
+// wideband OFDM as the channel changes (docs/WAVEFORM_FOLLOW_DESIGN_2026_11_11.md), with dual-listen
+// receivers (docs/DUAL_LISTEN_DESIGN_2026_11_11.md, INV-DUAL-LISTEN-001): the receiver decodes either
+// waveform at any time and follows what arrives; only the sender switches. "0" turns follow (and the
+// second decoder) off; anything else, or unset, is on. Read once per Connection / ModemEngine, at
+// construction. (Crossing by agreement, "1", was deleted 2026-12-04: the receiver commanded and
+// switched itself, and a probation checked that the sender followed.)
+inline bool waveformFollowEnabled() {
     const char* e = std::getenv("ULTRA_WAVEFORM_FOLLOW");
-    if (e == nullptr || e[0] == '\0' || e[1] != '\0') return 2;
-    if (e[0] == '0') return 0;
-    if (e[0] == '1') return 1;
-    return 2;
+    return !(e != nullptr && e[0] == '0' && e[1] == '\0');
 }
-inline bool waveformFollowEnabled() { return waveformFollowSetting() != 0; }
 
 // NARROWBAND RATE ADAPTATION (BUG-NARROW-NO-ADAPT, 2026-12-02; ULTRA_NARROW_RATE_ADAPT=1). An
 // OFDM_NARROW session runs the wideband receiver authority: the receiver measures every frame (EVM
@@ -852,7 +847,6 @@ inline float steadyEvmSpreadBoundDb(Modulation mod, int cw_count) {
     const float cells = static_cast<float>(std::max(1, cw_count)) * 648.0f / bits;
     return kSteadyEvmSigmas * 4.343f / std::sqrt(cells);
 }
-inline bool waveformFollowDualListen() { return waveformFollowSetting() == 2; }
 
 // The receiver's evidence for an UP-crossing (MC-DPSK -> OFDM): after each clean MC-DPSK burst the
 // connect-time pick runs on the readings of the current MC-DPSK spell; when it names an OFDM rung
@@ -1853,34 +1847,6 @@ inline uint64_t wideOFDMWireBurstSamples(
 // samples at 48 kHz): an anchor that straddles one window is found in the next.
 inline constexpr uint32_t kFullAnchorSearchWindowMs = 2500;
 
-// Waveform follow: how long a receiver that commanded an up-crossing waits for the sender's first
-// OFDM burst before concluding the command was lost - every part at its slowest: the tone ACK that
-// carried the command (ack_ms), the sender's TX lead-in, the burst head (full chirp anchor, the
-// descriptor, the first data frame at the target rung) and two search windows. A sender that missed
-// the command resends on MC-DPSK only when its retransmission timeout expires, later than this, so
-// the receiver is back on MC-DPSK in time to hear it.
-inline uint32_t upCrossingRevertMs(Modulation mod, CodeRate rate, int cw_count, uint32_t ack_ms) {
-    const uint64_t head =
-        static_cast<uint64_t>(kWideOFDMFullAnchorExtraSamples) +
-        wideOFDMWireFrameSamplesForCodewords(Modulation::QPSK, CodeRate::R1_4, 1, 27) +
-        wideOFDMWireFrameSamplesForCodewords(mod, rate, cw_count, 27);
-    const uint32_t head_ms =
-        static_cast<uint32_t>((head * 1000 + kOFDMSampleRate - 1) / kOFDMSampleRate);
-    return ack_ms + static_cast<uint32_t>(kDefaultTxLeadInMs) + head_ms +
-           2 * kFullAnchorSearchWindowMs;
-}
-
-// Waveform follow, OFDM receiver that hears nothing: one sender round at its longest (the key-down
-// ceiling, the slowest tone ACK, a full anchor). The receiver goes back to MC-DPSK after 1.5 rounds
-// of silence: past one whole missed resend (no fade lasts that long) and before the sender's own
-// rule (two silent rounds) moves it, so the sender's first MC-DPSK burst finds the receiver there.
-inline uint32_t followSilentRoundMs(uint32_t ack_ms) {
-    return kMaxBurstAirtimeCeilingMs + ack_ms + kWideOFDMFullAnchorExtraMs;
-}
-inline uint32_t followReceiverSilenceMs(uint32_t ack_ms) {
-    const uint32_t round = followSilentRoundMs(ack_ms);
-    return round + round / 2;
-}
 // The sender's rule: this many rounds in a row without progress at one rung (the collapse
 // escape's own evidence, Connection::zero_progress_rounds_: timeouts and empty ACKs alike, reset by
 // any progress and by any rung change, so a ladder that is still moving keeps its chance).

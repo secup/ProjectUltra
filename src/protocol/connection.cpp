@@ -863,8 +863,8 @@ void Connection::tick(uint32_t elapsed_ms) {
             }
 
             maybeFallBackMcDpskRungOnTimeout(elapsed_ms);
-            // Waveform follow: a crossing this end commanded, the receiver's revert deadline, and
-            // the sender's first-burst timeout - all before the ARQ tick resends anything.
+            // Waveform follow: the spell clocks and the sender's first-burst timeout - before the
+            // ARQ tick resends anything.
             tickWaveformFollow(elapsed_ms);
             maybeAbandonCrossingOnTimeout(elapsed_ms);
             arq_tick_in_progress_ = true;

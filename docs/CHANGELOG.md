@@ -10,6 +10,20 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — waveform follow by agreement (`ULTRA_WAVEFORM_FOLLOW=1`) deleted
+
+Operator decision (remove the rig-A/B baselines). Dual-listen, the default since 2026-11-11, is the
+only follow mode: the receiver commands a crossing in its tone ACK and follows when the peer's frames
+arrive on the other waveform; only the sender switches on the command. `ULTRA_WAVEFORM_FOLLOW` is now
+on/off (`0` off). Deleted with the agreement mode: the receiver applying its own command on the next
+tick, its probation and revert window (`upCrossingRevertMs`, `noteRxOfdmBurstAfterCrossing`,
+`CrossingProbation`'s receiver side), the receiver's silence crossing (`followReceiverSilenceMs`,
+`rx_follow_silence_ms_`), `dualListenActive()` (now `waveformFollowActive()`). The tick's agreement
+tail also ran whenever follow was INACTIVE with a down command still stamped (e.g. during a disconnect
+teardown), where it would have applied a crossing; that path is gone. No behaviour change under the
+defaults otherwise. Tests: four agreement-only WaveformFollow cases and the revert-window policy check
+deleted; the remaining agreement-era cases run under dual-listen.
+
 ## 2026-12-04 — R15: the chirp-per-group acquisition mode deleted
 
 Operator decision (remove the rig-A/B baselines). Structure acquisition is the only connected

@@ -20,46 +20,26 @@ public:
         None,      // no crossing on probation
         Sender,    // this end crossed up on the receiver's command; the peer has not yet ACKed OFDM
                    // data - its PRIMARY decoder is still MC-DPSK at returnMod()
-        Receiver,  // this end commanded the crossing and crossed; waiting for the first OFDM burst
     };
 
     Side side() const { return side_; }
     bool active() const { return side_ != Side::None; }
     bool sender() const { return side_ == Side::Sender; }
-    bool receiver() const { return side_ == Side::Receiver; }
     // The MC-DPSK rung the crossing left. Kept after the probation ends (as the field it replaces).
     Modulation returnMod() const { return return_mod_; }
 
     void beginSender(Modulation left) {
         side_ = Side::Sender;
-        revert_ms_ = 0;
         return_mod_ = left;
-    }
-    void beginReceiver(Modulation left, uint32_t revert_ms) {
-        side_ = Side::Receiver;
-        return_mod_ = left;
-        revert_ms_ = revert_ms;
     }
     void end() {
         side_ = Side::None;
         launch_ack_valid_ = false;
-        revert_ms_ = 0;
     }
     void reset() {
         end();
         launch_ack_seq_ = 0;
         launch_ack_mask_ = 0;
-    }
-
-    // Receiver side: time left for the sender's first OFDM burst to show.
-    uint32_t revertMs() const { return revert_ms_; }
-    // Count down; true while time remains (the old `revert > elapsed` branch).
-    bool consumeRevert(uint32_t elapsed_ms) {
-        if (revert_ms_ > elapsed_ms) {
-            revert_ms_ -= elapsed_ms;
-            return true;
-        }
-        return false;
     }
 
     // Sender side: the tone ACK that launched the crossing (its repeats must not open a second group).
@@ -76,7 +56,6 @@ public:
 private:
     Side side_ = Side::None;
     Modulation return_mod_ = Modulation::DBPSK;
-    uint32_t revert_ms_ = 0;
     bool launch_ack_valid_ = false;
     uint8_t launch_ack_seq_ = 0;
     uint16_t launch_ack_mask_ = 0;

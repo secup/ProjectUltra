@@ -588,7 +588,9 @@ guards; `ingestDataAidedGrid`; `rereferenceCarriedHistoryPhase`;
   eligibility, pilot rotation) — valuable regardless of whether the estimator lever ships.
   Only the last two knob-specific cases would go.
 
-## Conditional removal — waveform follow by agreement, `ULTRA_WAVEFORM_FOLLOW=1` (added 2026-11-11)
+## DONE 2026-12-04 — waveform follow by agreement, `ULTRA_WAVEFORM_FOLLOW=1` (added 2026-11-11)
+
+**Done** (operator decision: remove the rig-A/B baselines): `waveformFollowSetting()` became the boolean `waveformFollowEnabled()` (`0` off, anything else dual-listen), `waveformFollowDualListen()` / `waveform_follow_dual_listen_` / `dualListenActive()` folded into `waveformFollowActive()`; the receiver's probation (`CrossingProbation::Side::Receiver`, `beginReceiver`, the revert countdown), `noteRxOfdmBurstAfterCrossing`, `upCrossingRevertMs`, `followReceiverSilenceMs` / `followSilentRoundMs`, `rx_follow_silence_ms_` and the agreement tail of `tickWaveformFollow` deleted; `endCrossingProbe()` lost its `held` flag (only the sender has a probation). Four agreement-only WaveformFollow tests deleted, the rest run under dual-listen. The KEEP list below held.
 
 Superseded by dual-listen (`=2`, the default since 2026-11-11): the receiver hears both waveforms and
 follows what arrives, so the receiver-side crossing by agreement is only an A/B arm. Remove it once a

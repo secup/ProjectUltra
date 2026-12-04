@@ -480,7 +480,7 @@ public:
     using WaveformCrossingCallback =
         std::function<void(WaveformMode mode, Modulation mod, CodeRate rate, int cw_count,
                            int mc_dpsk_num_carriers, int mc_dpsk_samples_per_symbol)>;
-    // Dual-listen (ULTRA_WAVEFORM_FOLLOW=2): a frame or group arrived on `mode` while this session
+    // Dual-listen (waveform follow): a frame or group arrived on `mode` while this session
     // ran the other wideband waveform - the peer switched; follow it before the frame is processed.
     void noteRxWaveform(WaveformMode mode);
     void setWaveformCrossingCallback(WaveformCrossingCallback cb) {
@@ -1299,10 +1299,9 @@ private:
     // into 16-FSK waits for the second, maybeFallBackMcDpskRungOnTimeout).
     int mcdpsk_silent_timeouts_above_mfsk_ = 0;
     // Waveform follow state. The receiver commands a crossing in the ACK it sends from inside the
-    // ARQ and applies it on the next tick (a crossing reconfigures the ARQ). An up-crossing is on
-    // probation until its first OFDM burst: the receiver reverts if none shows by the deadline
-    // (the sender likely missed the command) and commands MC-DPSK if the first burst delivers
-    // nothing; the sender returns on its first timeout. A failed probation backs the gate off.
+    // ARQ and follows when the peer's frames arrive on the other waveform (noteRxWaveform, its
+    // second decoder). The sender's up-crossing is on probation until an ACK comes back for OFDM
+    // data; it returns on its first timeout. An up-crossing that does not hold backs the gate off.
     connection_policy::UpCrossingGate up_crossing_gate_;
     // The tone ACK that launched this end's up-crossing (its repeats are consumed while the first
     // OFDM group is on air).
@@ -1322,12 +1321,10 @@ private:
     void noteRungSwitchBurstEgress(const std::vector<Bytes>& frames);
     bool escape_silence_hold_logged_ = false;
     bool waveform_follow_enabled_ = connection_policy::waveformFollowEnabled();  // the knob
-    bool waveform_follow_dual_listen_ = connection_policy::waveformFollowDualListen();  // "=2"
     bool waveform_follow_allowed_ = false;    // this QSO lets the ladder cross (no operator pin)
     int rx_follow_crater_streak_ = 0;        // OFDM receiver: groups in a row that delivered nothing
-    int up_crossing_held_groups_ = -1;      // delivering OFDM groups since the last up-crossing's
-                                            // probation (-1 = not counting); 2 reset the backoff
-    uint32_t rx_follow_silence_ms_ = 0;       // OFDM receiver: time since the peer's last decoded frame
+    int up_crossing_held_groups_ = -1;      // delivering OFDM groups since the last up-crossing
+                                            // (-1 = not counting); 2 reset the backoff
     uint8_t rx_follow_crater_rung_ = 0;       // OFDM receiver: the rung of the last empty group
     // Down-crossing economics (connection_policy::followSkiRentalMs): what the current OFDM spell
     // delivered, on this end's clock. A delivery = an ACK with progress (sender) or a delivering
@@ -1437,14 +1434,12 @@ private:
     // Sender: a command word that crosses waveforms; true when it was obeyed.
     bool maybeObeyCrossingCommand(uint8_t command_word, const char* reason);
     // Receiver, OFDM session: a burst arrived after an up-crossing (true = something decoded).
-    void noteRxOfdmBurstAfterCrossing(bool decoded_any);
     // Sender, OFDM session: an RTO while the up-crossing is on probation returns to MC-DPSK.
     void maybeAbandonCrossingOnTimeout(uint32_t elapsed_ms);
     void tickWaveformFollow(uint32_t elapsed_ms);
-    void endCrossingProbe(bool held);
+    void endCrossingProbe();
     // OFDM receiver: a group (or anchored burst) and what it delivered - the floor-crater rule.
     void noteRxOfdmGroupForFollow(bool delivered_any);
-    bool dualListenActive() const;
     // Down-crossing economics: feed and read the OFDM spell meter, and the silent time after which a
     // down-crossing pays (ski rental, capped where the ARQ would abandon a frame; the receiver's is
     // half a round earlier so it listens when the sender's first MC-DPSK burst comes).

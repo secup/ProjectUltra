@@ -588,7 +588,7 @@ void Connection::noteDataTurnPayloadStarted(size_t payload_bytes) {
 
 // The peer runs an MC-DPSK listener beside its OFDM decoder (dual-listen follow on both ends: the same
 // setting on both stations), so a control frame on MC-DPSK reaches it 10+ dB below OFDM.
-// Not dualListenActive(): a close has already made the follow inactive here, the peer still listens.
+// Not waveformFollowActive(): a close has already made the follow inactive here, the peer still listens.
 // The constellation the peer's MC-DPSK decoder demodulates at. A dual-listen listener runs the
 // robust profile (ROBUST_MID); but right after this end crossed up and before the peer showed it
 // followed (the crossing's probation), the peer's MC-DPSK decoder is still its PRIMARY, at the
@@ -611,7 +611,7 @@ float Connection::evmPredictedGoodput(const LatentRateController::RungGeometryTa
 
 bool Connection::peerDecodesRobustControl() const {
     const uint8_t mc_bit = connection_policy::modeToCapabilityBit(WaveformMode::MC_DPSK);
-    return waveform_follow_dual_listen_ && waveform_follow_enabled_ && waveform_follow_allowed_ &&
+    return waveform_follow_enabled_ && waveform_follow_allowed_ &&
            (config_.mode_capabilities & mc_bit) != 0;
 }
 
@@ -1716,8 +1716,7 @@ bool Connection::onToneBurstAck(
                 static_cast<uint8_t>((detection.payload.rate_hint & 0x7) |
                                      ((detection.payload.rung_cmd & 0x3) << 3)),
                 detection.payload.group_seq);
-            if (negotiated_mode_ == WaveformMode::OFDM_CHIRP && probation_.active() &&
-                !probation_.receiver()) {
+            if (negotiated_mode_ == WaveformMode::OFDM_CHIRP && probation_.active()) {
                 // This ACK launched an up-crossing: its repeats must not open a second group.
                 probation_.markLaunchAck(detection.payload.group_seq,
                                          detection.payload.frame_mask);
@@ -1727,8 +1726,8 @@ bool Connection::onToneBurstAck(
                 (detection.payload.rate_hint & 0x7) |
                 ((detection.payload.rung_cmd & 0x3) << 3));
             if (negotiated_mode_ == WaveformMode::OFDM_CHIRP && probation_.active() &&
-                !probation_.receiver() && arq_.lastAckProgressFrames() > 0) {
-                endCrossingProbe(/*held=*/true);  // OFDM data got through after an up-crossing
+                arq_.lastAckProgressFrames() > 0) {
+                endCrossingProbe();  // OFDM data got through after an up-crossing
             }
             if (maybeObeyCrossingCommand(cmd_word, "receiver command")) {
                 // Down-crossing (an MC-DPSK rung in an OFDM session): the ladder's own

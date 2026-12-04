@@ -394,7 +394,7 @@ void Connection::disconnect() {
                 // A down-crossing lands on ROBUST_MID; the peer's primary still runs the rung the
                 // session left, so the close goes out at that constellation.
                 const Modulation back_to = probation_.returnMod();
-                endCrossingProbe(/*held=*/false);
+                endCrossingProbe();
                 applyMcDpskTxModulation(back_to, "close before the peer heard the up-crossing");
             }
         }
@@ -1121,7 +1121,6 @@ void Connection::enterConnected(bool automatic_rate_allowed) {
     probation_.reset();
     up_crossing_held_groups_ = -1;
     rx_follow_crater_streak_ = 0;
-    rx_follow_silence_ms_ = 0;
     resetFollowOfdmSpell();
     // Doppler-coherence verdict is per-connection: setChannelCoherence holds the last VALID
     // verdict while CONNECTED (BUG-DOPPLER-COHERENCE-MODECHANGE-WIPE), so it must start

@@ -1184,19 +1184,6 @@ void test_mcdpsk_rate_controller() {
                   followFallbackSmallWindowMs(207.0, 5376, 1920, 1, 52, 400) == 0,
               "nothing delivered, or a one-frame window: no single-frame phase");
     }
-    // Revert window after an up-crossing: ACK + lead-in + burst head + two search windows. At
-    // 8PSK R2/3 x 12 codewords with the slowest (3.4 s) ACK: longer than the head and the ACK,
-    // and well inside a DBPSK sender's one-frame retransmission timeout (22.0 s).
-    {
-        const uint32_t ack_ms = 34 * 100;
-        const uint32_t revert = upCrossingRevertMs(Modulation::QAM8, CodeRate::R2_3, 12, ack_ms);
-        const uint32_t floor_ms = ack_ms + static_cast<uint32_t>(kDefaultTxLeadInMs) +
-                                  kWideOFDMFullAnchorExtraMs + 2 * kFullAnchorSearchWindowMs;
-        CHECK(revert > floor_ms && revert < 15000,
-              "up-crossing revert window covers the burst head and stays short");
-        CHECK(upCrossingRevertMs(Modulation::QPSK, CodeRate::R1_4, 8, ack_ms) > floor_ms,
-              "revert window at the OFDM floor rung");
-    }
 
     // The first probe follows as many clean bursts as a failed probe costs. Production geometry
     // (8 carriers, 1024 samples/symbol). A DBPSK session's frames have 3 codewords (kept across the

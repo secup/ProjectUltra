@@ -216,9 +216,10 @@ void Connection::maybeObeyMcDpskRungCommand(uint8_t command_word, uint8_t group_
 // ─────────────── Waveform follow (ULTRA_WAVEFORM_FOLLOW) ───────────────
 // One session crosses between MC-DPSK and wideband OFDM as the channel changes, the way the
 // MC-DPSK constellation changes: the receiver decides (it measures the forward channel) and puts
-// the target rung in its tone ACK, then switches itself; the sender switches when it reads the
-// command. No exchange, no extra airtime. A crossing that does not take is caught by probation:
-// see the state block in connection.hpp. docs/WAVEFORM_FOLLOW_DESIGN_2026_11_11.md.
+// the target rung in its tone ACK; the sender switches when it reads the command. The receiver
+// runs a second decoder on the other waveform (dual-listen) and follows whatever arrives
+// (noteRxWaveform). No exchange, no extra airtime. docs/WAVEFORM_FOLLOW_DESIGN_2026_11_11.md,
+// docs/DUAL_LISTEN_DESIGN_2026_11_11.md.
 
 bool Connection::waveformFollowActive() const {
     const uint8_t mc = connection_policy::modeToCapabilityBit(WaveformMode::MC_DPSK);
@@ -307,12 +308,8 @@ Connection::SessionPick Connection::sessionLadderPick() const {
     return pick;
 }
 
-bool Connection::dualListenActive() const {
-    return waveform_follow_dual_listen_ && waveformFollowActive();
-}
-
 void Connection::noteRxWaveform(WaveformMode mode) {
-    if (!dualListenActive() || mode == negotiated_mode_) {
+    if (!waveformFollowActive() || mode == negotiated_mode_) {
         return;
     }
     if ((mode != WaveformMode::MC_DPSK && mode != WaveformMode::OFDM_CHIRP) ||
@@ -416,7 +413,6 @@ bool Connection::applyWaveformCrossing(uint8_t session_word, const char* reason)
         return false;
     }
     rx_follow_crater_streak_ = 0;
-    rx_follow_silence_ms_ = 0;
     resetFollowOfdmSpell();
     if (mode_change_pending_) {
         // A MODE_CHANGE describes a data mode of the waveform being left: the crossing supersedes
@@ -561,10 +557,7 @@ uint8_t Connection::upCrossingWordForAck(bool clean) {
     if (!waveformFollowActive() || negotiated_mode_ != WaveformMode::MC_DPSK) {
         return 0;
     }
-    if (rx_command_.pending() && !dualListenActive()) {
-        return rx_command_.word();  // a repeat of the ACK that carries the command
-    }
-    if (dualListenActive() && rx_command_.upCommanded() && clean) {
+    if (rx_command_.upCommanded() && clean) {
         // This end commanded OFDM and the peer's next burst is MC-DPSK again: it did not cross
         // (missed the command, or its OFDM burst failed and it fell back). The next run is longer.
         up_crossing_gate_.crossingFailed();
@@ -600,14 +593,10 @@ uint8_t Connection::upCrossingWordForAck(bool clean) {
     if (command == kRungIdxNone) {
         return 0;
     }
-    if (dualListenActive()) {
-        // Dual-listen: the command rides this ACK; the switch happens when OFDM arrives
-        // (noteRxWaveform). Every burst recomputes it.
-        rx_command_.setWord(command);
-        rx_command_.markUpCommanded();
-        return command;
-    }
-    rx_command_.stampPending(command);
+    // The command rides this ACK; the switch happens when OFDM arrives (noteRxWaveform). Every
+    // burst recomputes it.
+    rx_command_.setWord(command);
+    rx_command_.markUpCommanded();
     return command;
 }
 
@@ -638,43 +627,23 @@ bool Connection::maybeObeyCrossingCommand(uint8_t command_word, const char* reas
         // Sender side of an up-crossing: on probation until an ACK comes back for OFDM data.
         probation_.beginSender(from_mod);
     } else if (probation_.active()) {
-        endCrossingProbe(/*held=*/false);  // the receiver called the up-crossing off
+        endCrossingProbe();  // the receiver called the up-crossing off
     }
     return true;
-}
-
-void Connection::noteRxOfdmBurstAfterCrossing(bool decoded_any) {
-    if (!probation_.active() || !probation_.receiver() ||
-        negotiated_mode_ != WaveformMode::OFDM_CHIRP) {
-        return;
-    }
-    if (decoded_any) {
-        LOG_MODEM(INFO, "Connection: WAVEFORM FOLLOW rx: first OFDM burst decoded, crossing holds");
-        endCrossingProbe(/*held=*/true);
-        return;
-    }
-    // The sender crossed (its burst arrived) but OFDM carries nothing here: call the crossing off
-    // in this burst's ACK and return to MC-DPSK.
-    LOG_MODEM(INFO,
-              "Connection: WAVEFORM FOLLOW rx: first OFDM burst delivered nothing, commanding "
-              "MC-DPSK");
-    rx_command_.stampPending(connection_policy::encodeMcDpskRungCommand(
-        std::max(0, connection_policy::mcDpskRungIndexFor(probation_.returnMod()))));
-    endCrossingProbe(/*held=*/false);
 }
 
 void Connection::maybeAbandonCrossingOnTimeout(uint32_t elapsed_ms) {
     if (negotiated_mode_ != WaveformMode::OFDM_CHIRP || !arq_.timeoutRetransmitDue(elapsed_ms)) {
         return;
     }
-    if (!probation_.active() || probation_.receiver()) {
+    if (!probation_.active()) {
         return;  // outside the sender's probation: maybeCrossDownOnCollapse owns timeouts
     }
     // No ACK at all for the first OFDM burst: the receiver either never saw it or could not decode
-    // it, and it returns to MC-DPSK by itself either way (revert deadline / its own command).
+    // it; its MC-DPSK decoder still listens (dual-listen), so the sender returns.
     const uint8_t word = connection_policy::encodeMcDpskRungCommand(
         std::max(0, connection_policy::mcDpskRungIndexFor(probation_.returnMod())));
-    endCrossingProbe(/*held=*/false);
+    endCrossingProbe();
     applyWaveformCrossing(word, "no ACK for the first OFDM burst");
 }
 
@@ -694,25 +663,11 @@ bool Connection::isCrossingLaunchAckCopy(
            std::chrono::steady_clock::now() < last_data_burst_end_;
 }
 
-void Connection::endCrossingProbe(bool held) {
-    if (!probation_.active()) {
-        return;
-    }
-    const bool receiver_side = probation_.receiver();
+void Connection::endCrossingProbe() {
+    // The sender's probation: an ACK for OFDM data ends it, and so does a fall-back or a receiver
+    // that called the crossing off. The receiver has no probation: it follows what arrives
+    // (noteRxWaveform) and backs off in noteRxOfdmGroupForFollow / crossDownLocally.
     probation_.end();
-    if (receiver_side) {
-        if (held) {
-            // The backoff resets only once OFDM has delivered UpCrossingGate::kHeldGroups groups
-            // (noteRxOfdmGroupForFollow): a crossing that holds one group and fails the next is a
-            // failed crossing, or a marginal session would cycle at the first run.
-            up_crossing_held_groups_ = 0;
-        } else {
-            up_crossing_gate_.crossingFailed();
-            up_crossing_held_groups_ = -1;
-        }
-        LOG_MODEM(INFO, "Connection: WAVEFORM FOLLOW up-crossing %s (run %d)",
-                  held ? "decoded its first OFDM burst" : "failed", up_crossing_gate_.run());
-    }
 }
 
 void Connection::noteRxOfdmGroupForFollow(bool delivered_any) {
@@ -721,9 +676,8 @@ void Connection::noteRxOfdmGroupForFollow(bool delivered_any) {
     }
     if (delivered_any) {
         rx_follow_crater_streak_ = 0;
-        rx_follow_silence_ms_ = 0;
-        rx_follow_empty_since_ms_ = 0;
-        if (dualListenActive() && rx_command_.pending()) {
+            rx_follow_empty_since_ms_ = 0;
+        if (waveformFollowActive() && rx_command_.pending()) {
             // OFDM delivers again: withdraw the down command this end was stamping on its ACKs.
             rx_command_.clearPending();
         }
@@ -743,8 +697,7 @@ void Connection::noteRxOfdmGroupForFollow(bool delivered_any) {
     if (rx_follow_empty_since_ms_ == 0) {
         rx_follow_empty_since_ms_ = std::max<uint64_t>(1, follow_clock_ms_);
     }
-    if (!waveformFollowActive() || probation_.active() ||
-        (rx_command_.pending() && !dualListenActive())) {
+    if (!waveformFollowActive() || probation_.active()) {
         return;
     }
     // The economics as for silence: a link that was delivering waits for the empty streak to
@@ -783,14 +736,13 @@ void Connection::crossDownLocally(const char* reason) {
     // two delivering groups - failed, and the next one waits longer. Losing an OFDM link that held
     // is the channel moving, not a wrong pick: no backoff.
     if (probation_.active()) {
-        endCrossingProbe(/*held=*/false);  // backs off on the receiver side
+        endCrossingProbe();
     } else if (up_crossing_held_groups_ >= 0) {
         up_crossing_gate_.crossingFailed();
     }
     up_crossing_held_groups_ = -1;
     applyWaveformCrossing(connection_policy::encodeMcDpskRungCommand(0), reason);
     rx_follow_crater_streak_ = 0;
-    rx_follow_silence_ms_ = 0;
 }
 
 void Connection::resetFollowOfdmSpell() {
@@ -909,71 +861,8 @@ void Connection::tickWaveformFollow(uint32_t elapsed_ms) {
          !rx_reassembly_buffer_.empty())) {
         follow_ofdm_busy_ms_ += elapsed_ms;  // the down-crossing's clock: busy time only
     }
-    if (dualListenActive()) {
-        // Dual-listen: this end hears both waveforms; it switches when the peer's frames arrive
-        // on the other one (noteRxWaveform), never on its own command or on silence.
-        return;
-    }
-    if (rx_command_.pending()) {
-        // The ACK carrying the command is out: this end crosses now.
-        const uint8_t word = rx_command_.word();
-        rx_command_.clearPending();
-        const WaveformMode from = negotiated_mode_;
-        const Modulation from_mod = data_modulation_;
-        if (applyWaveformCrossing(word, "receiver decision") && from == WaveformMode::MC_DPSK) {
-            // The sender's first OFDM burst has had every chance to show by then
-            // (connection_policy::upCrossingRevertMs; the ACK at the slowest staircase rung).
-            namespace tba = ultra::waveform::tone_burst_ack;
-            probation_.beginReceiver(from_mod,
-                                     connection_policy::upCrossingRevertMs(
-                                         data_modulation_, data_code_rate_, data_frame_cw_count_,
-                                         tba::kTotalSymbols * tba::kStaircaseSymbolMs.back()));
-            LOG_MODEM(INFO, "Connection: WAVEFORM FOLLOW rx: waiting %u ms for the first OFDM burst",
-                      probation_.revertMs());
-        }
-        return;
-    }
-    if (probation_.receiver() && probation_.revertMs() > 0) {
-        if (probation_.consumeRevert(elapsed_ms)) {
-            return;
-        }
-        // No OFDM burst: the sender most likely missed the command and is still on MC-DPSK.
-        const uint8_t word = connection_policy::encodeMcDpskRungCommand(
-            std::max(0, connection_policy::mcDpskRungIndexFor(probation_.returnMod())));
-        endCrossingProbe(/*held=*/false);
-        applyWaveformCrossing(word, "no OFDM burst after the crossing");
-        return;
-    }
-    // OFDM receiver in the middle of an incoming object that hears nothing decodable: the sender
-    // is either unheard on OFDM or already on MC-DPSK (its own rule); go first so its MC-DPSK burst
-    // finds this end listening. Incoming = the peer committed to sending more: a file in progress,
-    // or a payload partly reassembled (the TNC's messages travel as payloads, not files). An idle
-    // peer holding the turn leaves both empty, and its silence means nothing.
-    const bool incoming_object = file_transfer_.getState() == FileTransferState::RECEIVING ||
-                                 !rx_reassembly_buffer_.empty();
-    if (negotiated_mode_ == WaveformMode::OFDM_CHIRP && incoming_object &&
-        waveformFollowActive() && !probation_.active() && !rx_command_.pending()) {
-        rx_follow_silence_ms_ = (rx_follow_silence_ms_ > UINT32_MAX - elapsed_ms)
-                                    ? UINT32_MAX
-                                    : rx_follow_silence_ms_ + elapsed_ms;
-        namespace tba = ultra::waveform::tone_burst_ack;
-        const uint64_t limit = std::max<uint64_t>(
-            connection_policy::followReceiverSilenceMs(
-                tba::kTotalSymbols * tba::kStaircaseSymbolMs.back()),
-            followDownCrossingMs(/*receiver_side=*/true));
-        if (rx_follow_silence_ms_ >= limit) {
-            LOG_MODEM(INFO,
-                      "Connection: WAVEFORM FOLLOW rx: nothing decoded for %u ms of an incoming "
-                      "%s (limit %llu, OFDM delivered %.1f B/s) -> MC-DPSK",
-                      rx_follow_silence_ms_,
-                      file_transfer_.getState() == FileTransferState::RECEIVING ? "file"
-                                                                                 : "payload",
-                      static_cast<unsigned long long>(limit), followOfdmBytesPerSecond());
-            crossDownLocally("receiver heard nothing");
-        }
-    } else {
-        rx_follow_silence_ms_ = 0;
-    }
+    // The receiver hears both waveforms: it switches when the peer's frames arrive on the other
+    // one (noteRxWaveform), never on its own command or on silence.
 }
 
 } // namespace protocol

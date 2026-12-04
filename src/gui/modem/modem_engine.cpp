@@ -84,7 +84,7 @@ ModemEngine::ModemEngine(const MultiCarrierDPSKConfig& mc_dpsk_config) {
 
     // The callbacks every decoder slot gets (modem_dual_listen.cpp): the frame, burst-group,
     // data-sync and PING paths into the engine.
-    dual_listen_enabled_ = protocol::connection_policy::waveformFollowDualListen();
+    dual_listen_enabled_ = protocol::connection_policy::waveformFollowEnabled();
     wireDecoderCoreCallbacks(streaming_decoder_.slot(0));
     wireDecoderRoleCallbacks();
 

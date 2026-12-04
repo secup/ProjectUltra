@@ -136,9 +136,6 @@ void Connection::onBurstGroupReceived(uint16_t group_seq, const std::vector<Byte
         tone_ack_burst_frames_ = group_size;
         tone_ack_group_sized_ = true;
     }
-    // Waveform follow: the first OFDM group after an up-crossing settles it, before this
-    // group's ACK is stamped (a group that delivered nothing calls the crossing off in it).
-    noteRxOfdmBurstAfterCrossing(all_ok || frame_mask != 0);
     noteFollowOfdmDelivery(all_ok ? static_cast<int>(group_size)
                                   : std::popcount(static_cast<uint32_t>(frame_mask)));
     noteRxOfdmGroupForFollow(all_ok || frame_mask != 0);
@@ -472,12 +469,10 @@ void Connection::onFrameReceived(const Bytes& frame_data,
             "first CRC-valid classic frame from established initiator");
     }
 
-    // Waveform follow: any CRC-valid frame from the peer ends this end's silence, as a receiver
-    // (rx_follow_silence_ms_) and as a sender (the down-crossing's silent rounds): a link that
-    // carries the peer's frames is not dead. Otherwise an escape's MODE_CHANGE ACK arriving after
+    // Waveform follow: any CRC-valid frame from the peer ends this end's silence as a sender (the
+    // down-crossing's silent rounds): a link that carries the peer's frames is not dead. Otherwise an escape's MODE_CHANGE ACK arriving after
     // a long trough can be followed by a down-crossing on silent rounds counted inside the trough.
     if (!remote_call_.empty() && v2::hashCallsign(remote_call_) == header.src_hash) {
-        rx_follow_silence_ms_ = 0;
         follow_silent_rounds_ = 0;
     }
 
@@ -665,8 +660,6 @@ void Connection::noteAnchoredBurstNoGroup(bool payload_seen) {
     // probe command before every ACK variant, including payload_seen=true where the
     // selector observation itself is intentionally withheld.
     failClosedLatentStartupProbeUnknown("anchored no-group backstop");
-    // Waveform follow: an anchored OFDM burst after an up-crossing proves the sender crossed.
-    noteRxOfdmBurstAfterCrossing(payload_seen);
     noteFollowOfdmDelivery(payload_seen ? 1 : 0);
     noteRxOfdmGroupForFollow(payload_seen);
     // Crater verdict BEFORE the ack so the command rides it (same ordering as
