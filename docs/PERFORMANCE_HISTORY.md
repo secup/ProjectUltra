@@ -9,6 +9,30 @@ entries are floor *locators*, not statistical floors.
 
 ---
 
+## Benchmark: main a51a65ee against v0.6.4.5-pre-alpha (GUI gate, 2026-12-04)
+
+Same gate script (`tools/gui_qso_scenario.sh`, peak-limited TX, 7.3 Hz CFO off by default), one seed per
+cell unless noted; wideband 16 KB, 500 Hz 8 KB behind a 1250-1750 Hz IF filter. Goodput bps
+(CONNECTED -> transfer end), connect = auto-connect -> CONNECTED.
+
+| Cell | v0.6.4.5 | a51a65ee | ACK timeouts |
+|------|----------|----------|--------------|
+| Wideband AWGN 3 | 110 | **670** | 166 -> 8 |
+| Wideband AWGN 10 / 20 | 1830 / 3560 | 1900 / 3770 | 0 |
+| Wideband Good 5 (seeds 42 / 43 / 44) | 150 / 180 / FAIL (no file in 1500 s) | 110 / **740** / **390** | 110 / 71 / 20 -> 17 / 0 / 36 (seed 42: the session crossed to MC-DPSK after an early fade) |
+| Wideband Good 10 / 20 | 970 / 2260 | **1330** / 2220 | 0 |
+| Wideband Moderate 15 / 20 | 1280 / 2020 | **1620 / 2240** | 0 |
+| Wideband Poor 15 | 270 | **1140** | 36 -> 0 |
+| 500 Hz AWGN 15 / 20 | 360 / 390 | **700 / 790** | 0 |
+| 500 Hz Good 15 | 240 | **480** | 14 -> 0 |
+| 500 Hz Moderate 20 | 330 | 350 | 0 -> 4 |
+
+Wideband connect 17.0 -> 14.5 s wherever the PING arrives clear of the noise (AWGN 20, Good 20,
+Moderate 15/20, Poor 15); 500 Hz connect 25 s unchanged. What moved it (CHANGELOG 2026-12-03/04):
+two-sided Wiener smoothing, the ITU-matched robust priors with per-frame delay and Doppler priors, the
+500 Hz steady-channel dense rungs and descriptor-less bursts (with within-frame steadiness), chirp-less
+500 Hz bursts, the climb tail-hold fix, the in-band PING silence test.
+
 ## Ladder rework — confirmed efficient rungs (2026-05-30, IN PROGRESS)
 
 Re-establishing the auto rate ladder under the **NEW architecture: burst transport default
