@@ -622,19 +622,12 @@ void StreamingDecoder::decodeCurrentFrame() {
         connected_ &&
         current_modulation_ == Modulation::QAM16;
     if (timing_cfo_genie) {
-        frame_demodulator_.resetPreCorrection();
-        LOG_MODEM(WARN,
-                  "[%s] DIAG genie-timing-cfo: bypassing CFO pre-correction "
-                  "and forcing demod CFO to 0 Hz",
+        LOG_MODEM(WARN, "[%s] DIAG genie-timing-cfo: forcing demod CFO to 0 Hz",
                   log_prefix_.c_str());
-    } else if (is_ofdm && !frame_buffer.empty()) {
-        frame_demodulator_.applyCFOPreCorrection(frame_buffer, sync_cfo_, frame_sync_abs, log_prefix_.c_str());
     }
-
-    // After pre-correction, tell waveform CFO=0 (already removed from samples).
-    // For non-OFDM (MC-DPSK), no pre-correction — pass original sync_cfo_.
-    const float decode_cfo = timing_cfo_genie ? 0.0f
-        : ((is_ofdm && std::abs(frame_demodulator_.preCorrectionCfo()) > 0.01f) ? 0.0f : sync_cfo_);
+    // The demodulator removes the CFO exactly in its complex NCO (toBaseband); there is no
+    // sample-domain pre-correction (the Hilbert pre-corrector was removed 2026-12-04, R16).
+    const float decode_cfo = timing_cfo_genie ? 0.0f : sync_cfo_;
 
     if (frame_buffer.empty()) {
         {
@@ -1113,9 +1106,8 @@ void StreamingDecoder::decodeCurrentFrame() {
                             (control_cpe_significant
                                  ? static_cast<float>(control_measured.cpe.cfo_hz) : 0.0f);
                         const float control_current_cfo = cfo_tracker_.tracked();
-                        const auto control_cfo_update = cfo_tracker_.ingestPilotResidual(
-                            frame_demodulator_.preCorrectionCfo(), control_residual_cfo,
-                            control_current_cfo, /*clamp_drift=*/false);
+                        const auto control_cfo_update = cfo_tracker_.ingestPilotCfo(
+                            control_residual_cfo, control_current_cfo, /*clamp_drift=*/false);
                         sync_cfo_ = control_cfo_update.accepted_cfo;
                         const bool control_certifies =
                             cpe_cfo::certifies(control_measured) &&
@@ -1126,12 +1118,11 @@ void StreamingDecoder::decodeCurrentFrame() {
                         }
                         LOG_MODEM(INFO,
                                   "[%s] Classic OFDM control CFO %s: %.2f Hz "
-                                  "(pre_corr=%.2f residual=%.2f, CPE %+.2f +- %.2f Hz over %d "
+                                  "(measured=%.2f, CPE %+.2f +- %.2f Hz over %d "
                                   "symbols%s, LTS sigma %.2f Hz)",
                                   log_prefix_.c_str(),
                                   control_certifies ? "certified" : "kept uncertified",
-                                  sync_cfo_, frame_demodulator_.preCorrectionCfo(),
-                                  control_residual_cfo, control_measured.cpe.cfo_hz,
+                                  sync_cfo_, control_residual_cfo, control_measured.cpe.cfo_hz,
                                   control_measured.cpe.sigma_hz, control_measured.cpe.symbols,
                                   control_cpe_significant ? " applied" : "",
                                   control_measured.lts_sigma_hz);
@@ -1672,8 +1663,6 @@ void StreamingDecoder::decodeCurrentFrame() {
             }
 
             if (have_corrected_frame) {
-                frame_demodulator_.applyCFOPreCorrection(frame_buffer, sync_cfo_, corrected_sync_abs, log_prefix_.c_str());
-
                 // The marker flag was consumed by the first process() call.
                 // Normalize the first LTS symbol manually for this retry so
                 // channel estimation sees two same-polarity training symbols.
@@ -1973,11 +1962,13 @@ void StreamingDecoder::decodeCurrentFrame() {
         // and a stale pending count must not leak onto the next post-burst frame.
         pending_total_cw_ = 0;
 
-        // Initialize accumulation state with first frame's soft bits
+        // Initialize accumulation state with first frame's soft bits (a fresh marker-armed group is
+        // never a late-join, whatever an earlier exit left behind).
         burst_soft_buffer_.clear();
         burst_predecoded_.clear();
         descriptor_group_size_locked_ = false;  // group ended/aborted — cfg writes may apply again
         burst_metric_templates_.clear();
+        late_join_head_missing_ = false;
         const bool descriptor_provenance = sync_controller_.have_burst_descriptor_;
         burst_arm_provenance_ = descriptor_provenance
             ? BurstArmProvenance::DESCRIPTOR
@@ -2016,15 +2007,15 @@ void StreamingDecoder::decodeCurrentFrame() {
         burst_cfo_ = sync_cfo_;
         burst_start_time_ = std::chrono::steady_clock::now();
 
-        // Feed back CFO from first frame (add pre-correction amount back)
+        // Feed back the first frame's measured CFO
         const float residual_cfo = waveform_->estimatedCFO();
         DecodeResult first_metrics;
         populateDecodeMetrics(first_metrics, is_ofdm, residual_cfo);
         burst_metric_templates_.push_back(first_metrics);
         accumulateBurstCarrierGamma();
         const float current_cfo = cfo_tracker_.tracked();
-        const auto cfo_update = cfo_tracker_.ingestPilotResidual(
-            frame_demodulator_.preCorrectionCfo(), residual_cfo, current_cfo, /*clamp_drift=*/true);
+        const auto cfo_update = cfo_tracker_.ingestPilotCfo(
+            residual_cfo, current_cfo, /*clamp_drift=*/true);
         burst_cfo_ = cfo_update.accepted_cfo;
         const float anchor_rms = sampleRMS(frame_buffer);
         burst_anchor_rms_ = anchor_rms;  // relative-erasure-gate reference for this group
@@ -2035,9 +2026,7 @@ void StreamingDecoder::decodeCurrentFrame() {
         burst_level_sample_count_ = 0;
         burst_level_peak_ = 0.0f;
         beginBurstDiagnosticsGroup(frame_sync_abs, burst_soft_buffer_.back(),
-                                   anchor_rms,
-                                   frame_demodulator_.preCorrectionCfo(), residual_cfo,
-                                   cfo_update.accepted_cfo);
+                                   anchor_rms, residual_cfo, cfo_update.accepted_cfo);
 
         // LTS autocorrelation can lock early on later marked groups inside a
         // long burst. The marker frame is retried above; keep this as a guard
@@ -2086,13 +2075,10 @@ void StreamingDecoder::decodeCurrentFrame() {
     // Feed back pilot-corrected CFO to cached value (OFDM only).
     // MC-DPSK does not have pilot-based tracking; keep chirp-derived CFO.
     if (is_ofdm) {
-        // After pre-correction, the demodulator sees near-zero CFO.
-        // waveform_->estimatedCFO() returns the RESIDUAL (pre-correction error).
-        // Add back the pre-correction amount to get the true total CFO.
+        // The demodulator ran at the sync CFO in its NCO; estimatedCFO() is the frame's total CFO.
         const float residual_cfo = waveform_->estimatedCFO();
         const float current_cfo = cfo_tracker_.tracked();
-        const auto cfo_update = cfo_tracker_.ingestPilotResidual(
-            frame_demodulator_.preCorrectionCfo(), residual_cfo, current_cfo, connected_);
+        const auto cfo_update = cfo_tracker_.ingestPilotCfo(residual_cfo, current_cfo, connected_);
         if (cfo_update.clamped) {
             LOG_MODEM(WARN, "[%s] Pilot CFO drift clamped: %.2f → %.2f Hz (drift=%.2f, max=%.1f)",
                       log_prefix_.c_str(), current_cfo, cfo_update.unclamped_cfo,
@@ -2100,9 +2086,8 @@ void StreamingDecoder::decodeCurrentFrame() {
         }
 
         if (std::abs(cfo_update.accepted_cfo - current_cfo) > 0.1f) {
-            LOG_MODEM(INFO, "[%s] CFO updated: %.2f → %.2f Hz (pre_corr=%.2f + residual=%.2f)",
-                      log_prefix_.c_str(), current_cfo, cfo_update.accepted_cfo,
-                      frame_demodulator_.preCorrectionCfo(), residual_cfo);
+            LOG_MODEM(INFO, "[%s] CFO updated: %.2f → %.2f Hz (measured %.2f)",
+                      log_prefix_.c_str(), current_cfo, cfo_update.accepted_cfo, residual_cfo);
         }
         sync_cfo_ = cfo_update.accepted_cfo;
     }
@@ -2564,11 +2549,6 @@ void StreamingDecoder::decodeCurrentFrame() {
                     retry_abs = ringPosToAbsoluteLocked(retry_sync);
                 }
 
-                // Pre-correct CFO on retry buffer too
-                if (is_ofdm && std::abs(frame_demodulator_.preCorrectionCfo()) > 0.01f) {
-                    frame_demodulator_.applyCFOPreCorrection(retry_buffer, sync_cfo_, retry_abs, log_prefix_.c_str());
-                }
-
                 waveform_->reset();
                 waveform_->setAbsoluteTrainingPosition(retry_abs);
                 waveform_->setFrequencyOffset(decode_cfo);
@@ -2601,8 +2581,7 @@ void StreamingDecoder::decodeCurrentFrame() {
                 // Keep CFO tracking consistent with the accepted retry candidate.
                 const float residual_cfo = waveform_->estimatedCFO();
                 const float current_cfo = cfo_tracker_.tracked();
-                const auto cfo_update = cfo_tracker_.ingestPilotResidual(
-                    frame_demodulator_.preCorrectionCfo(), residual_cfo, current_cfo, connected_);
+                const auto cfo_update = cfo_tracker_.ingestPilotCfo(residual_cfo, current_cfo, connected_);
                 sync_cfo_ = cfo_update.accepted_cfo;
 
                 sync_position_ = retry_sync;

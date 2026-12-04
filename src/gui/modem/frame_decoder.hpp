@@ -55,8 +55,8 @@ inline fec::CodecPtr withControlUnwhitening(fec::CodecPtr inner) {
 // FrameDecoder — the "soft bits -> frame" FEC decode stage, carved out of the StreamingDecoder
 // god-class [component-decomposition-plan].
 //
-// Concern split: demodulation ("samples -> soft bits": the CFO pre-correction + the waveform's
-// baseband/FFT/equalize) is FrameDemodulator's job; FEC decode ("soft bits -> frame": deinterleave +
+// Concern split: demodulation ("samples -> soft bits": the waveform's baseband/FFT/equalize, CFO
+// removed in its NCO) is the waveform's job; FEC decode ("soft bits -> frame": deinterleave +
 // LDPC, the rate/interleave strategy) is a distinct concern and lives here. FrameDecoder owns the
 // decode PRIMITIVES — the rate-switchable LDPC codec + the channel interleaver — and grows to own the
 // decode ORCHESTRATION (decodeFrame / decodeMCDPSKFrame), driven by a FrameDecodeContext the decoder

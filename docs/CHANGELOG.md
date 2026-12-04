@@ -10,6 +10,47 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — one exit path for a burst group (fixes a late-join flag leaking into the next group)
+
+A burst group ends five ways (delivered on member silence, delivered on its tail, delivered whole, timed
+out, aborted on a hard failure) plus the unproven-geometry abandon, and each cleared the per-group
+accumulators by hand, differently: the timeout and hard-failure exits did not clear
+`late_join_head_missing_` (nor the gamma accumulator), so after a late-joined group timed out, the next
+ordinary group finalized on member silence and lost its exact N on PHYSICAL_TAIL (found by an inventory
+of the receiver's acquisition state, 2026-12-04). Now every exit calls
+`StreamingDecoder::discardBurstGroupAccumulators()`, and arming a marker group clears the late-join flag
+too. `reset()` also clears the PING-window and MC-DPSK-stage ring-position keys (the same stale-key
+collision `truncation_hold_sync_pos_` was already guarded against).
+
+## 2026-12-04 — dead receiver state removed
+
+`SyncController`: the never-wired single-entry dispatch (`detect`, `reportFrameOutcome`,
+`noteGroupBoundary`, `SyncDecision`, `SyncMode`, `mode()`, `isWarm()`, `kReacquireAfterMisses`) and the
+fields only the test-only `reset()` wrote (`reset()` takes no arguments now); the frame-gap state
+(`expected_frame_gap_samples_`, its setter on both classes and the snapshot field: nothing ever set a gap,
+contiguous frames use the last frame's span). `StreamingDecoder`: `samples_since_sync_` (written, never
+read), `mode_switch_write_pos_` (declared only). `ModemEngine::isTurnaroundActive` /
+`getTurnaroundRemaining` (R22, no callers). The `ULTRA_LLR_NOISE_EMP_FLOOR` diagnostic (single-symbol
+hard-decision LLR floor, measured net-negative 2026-06-12; R14's first item). No behaviour change.
+
+## 2026-12-04 — R17: the tone-ACK diversity opt-out deleted
+
+`ULTRA_TONE_ACK_DIVERSITY` (`toneAckDiversityEnabled`) is gone: a wideband tone ACK always carries the
+second subband, a 500 Hz one never does (`toneDiversityFor(band)`). The backlog's wider scope (delete the
+single-subband branches) is obsolete - the 500 Hz band plan runs them. No behaviour change under the
+defaults.
+
+## 2026-12-04 — R16: the Hilbert CFO pre-corrector deleted
+
+Operator decision (2026-12-04): remove the rig-A/B baselines. The pre-corrector (`FrameDemodulator`,
+`ULTRA_CFO_PRECORRECT`, off by default since 2026-11-08) is gone with its plumbing at every decode site
+(classic, control-first, burst member, late-join, timing retries, sync recovery) and its pre-CFO
+diagnostics field. With no pre-shift the demodulator's estimate is the frame's total CFO, so the
+feedback API says so: `CFOTracker::ingestPilotCfo(measured, current, clamp_drift)` and
+`signal_policy::combinePilotCFO(measured, reference, clamp_drift)`. Behaviour under the defaults is
+unchanged (every site already passed pre-correction 0). Tests: full CTest, `StreamingSignalPolicy`
+rewritten for the two-argument combine.
+
 ## 2026-12-04 — fast first CONNECT: one R1/2 codeword when the PONG shows margin (connect -3.4 / -6.9 s)
 
 **What:** a handshake frame (CONNECT / CONNECT_ACK / NAK) is 36 bytes; the DBPSK frame carried them as two

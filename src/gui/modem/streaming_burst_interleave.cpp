@@ -80,10 +80,23 @@ void StreamingDecoder::clearBurstDiagnostics() {
     burst_diag_group_start_abs_ = 0;
 }
 
+// Every way a burst group ends - delivered, timed out, aborted, abandoned - discards the same per-group
+// accumulators here (one place, so no exit can leak a flag into the next group: a timed-out late-join
+// left late_join_head_missing_ set, and the next ordinary group lost its exact N, 2026-12-04).
+void StreamingDecoder::discardBurstGroupAccumulators() {
+    burst_soft_buffer_.clear();
+    burst_predecoded_.clear();
+    burst_metric_templates_.clear();
+    burst_gamma_sum_.clear();
+    burst_gamma_frames_ = 0;
+    descriptor_group_size_locked_ = false;  // group ended/aborted - cfg writes may apply again
+    late_join_head_missing_ = false;
+    clearBurstDiagnostics();
+}
+
 void StreamingDecoder::beginBurstDiagnosticsGroup(size_t abs_start_sample,
                                                   const std::vector<float>& soft_bits,
                                                   float rms,
-                                                  float pre_cfo_hz,
                                                   float residual_cfo_hz,
                                                   float accepted_cfo_hz) {
     if (!ultra::phyDiagnosticsEnabled()) {
@@ -106,15 +119,13 @@ void StreamingDecoder::beginBurstDiagnosticsGroup(size_t abs_start_sample,
     ultra::phyDiagLine(oss.str());
 
     appendBurstPhysicalDiagnostics(abs_start_sample, soft_bits, rms,
-                                   pre_cfo_hz, residual_cfo_hz,
-                                   accepted_cfo_hz,
+                                   residual_cfo_hz, accepted_cfo_hz,
                                    /*erasure=*/false, /*process_ok=*/true);
 }
 
 void StreamingDecoder::appendBurstPhysicalDiagnostics(size_t abs_start_sample,
                                                       const std::vector<float>& soft_bits,
                                                       float rms,
-                                                      float pre_cfo_hz,
                                                       float residual_cfo_hz,
                                                       float accepted_cfo_hz,
                                                       bool erasure,
@@ -126,7 +137,6 @@ void StreamingDecoder::appendBurstPhysicalDiagnostics(size_t abs_start_sample,
     BurstPhysicalDiag diag;
     diag.abs_start_sample = abs_start_sample;
     diag.rms = rms;
-    diag.pre_cfo_hz = pre_cfo_hz;
     diag.residual_cfo_hz = residual_cfo_hz;
     diag.accepted_cfo_hz = accepted_cfo_hz;
     diag.erasure = erasure;
@@ -160,7 +170,6 @@ void StreamingDecoder::appendBurstPhysicalDiagnostics(size_t abs_start_sample,
         << " llr_near_zero=" << diag.near_zero_fraction
         << " erasure=" << boolDigit(diag.erasure)
         << " process_ok=" << boolDigit(diag.process_ok)
-        << " pre_cfo_hz=" << diag.pre_cfo_hz
         << " residual_cfo_hz=" << diag.residual_cfo_hz
         << " accepted_cfo_hz=" << diag.accepted_cfo_hz
         << " fading=" << diag.fading_index
@@ -241,14 +250,7 @@ bool StreamingDecoder::abandonUnprovenGeometryGroup(const char* reason) {
     if (waveform_) {
         waveform_->setDataAidedFeedbackEnabled(false);
     }
-    burst_soft_buffer_.clear();
-    burst_predecoded_.clear();
-    burst_metric_templates_.clear();
-    burst_gamma_sum_.clear();
-    burst_gamma_frames_ = 0;
-    descriptor_group_size_locked_ = false;
-    late_join_head_missing_ = false;
-    clearBurstDiagnostics();
+    discardBurstGroupAccumulators();
     {
         std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
         sync_controller_.ring_.correlation_pos_ = burst_next_pos_;
@@ -353,11 +355,7 @@ void StreamingDecoder::accumulateBurstFrames() {
                       log_prefix_.c_str(), static_cast<long long>(member_idle_ms),
                       frame_ms, burst_soft_buffer_.size());
             finalizeBurstGroup();
-            burst_soft_buffer_.clear();
-            burst_predecoded_.clear();
-            descriptor_group_size_locked_ = false;
-            burst_metric_templates_.clear();
-            clearBurstDiagnostics();
+            discardBurstGroupAccumulators();
             {
                 std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
                 sync_controller_.ring_.correlation_pos_ = burst_next_pos_;
@@ -410,11 +408,7 @@ void StreamingDecoder::accumulateBurstFrames() {
             std::lock_guard<std::mutex> slock(stats_mutex_);
             stats_.frames_failed += burst_group_size;
         }
-        burst_soft_buffer_.clear();
-        burst_predecoded_.clear();
-        descriptor_group_size_locked_ = false;  // group ended/aborted — cfg writes may apply again
-        burst_metric_templates_.clear();
-        clearBurstDiagnostics();
+        discardBurstGroupAccumulators();
         {
             std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
             sync_controller_.ring_.correlation_pos_ = burst_next_pos_;
@@ -455,11 +449,7 @@ void StreamingDecoder::accumulateBurstFrames() {
                 stats_.frames_failed += burst_group_size;
             }
             clearActiveBurstDescriptorGeometry();
-            burst_soft_buffer_.clear();
-            burst_predecoded_.clear();
-            descriptor_group_size_locked_ = false;  // group ended/aborted — cfg writes may apply again
-            burst_metric_templates_.clear();
-            clearBurstDiagnostics();
+            discardBurstGroupAccumulators();
             {
                 std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
                 sync_controller_.ring_.correlation_pos_ = burst_next_pos_;
@@ -490,11 +480,7 @@ void StreamingDecoder::accumulateBurstFrames() {
                       log_prefix_.c_str(), collected, burst_group_size,
                       late_join_head_missing_ ? " (descriptor late-join N retained)" : "");
             finalizeBurstGroup(exact_group_size);
-            burst_soft_buffer_.clear();
-            burst_predecoded_.clear();
-            descriptor_group_size_locked_ = false;
-            burst_metric_templates_.clear();
-            clearBurstDiagnostics();
+            discardBurstGroupAccumulators();
             {
                 std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
                 sync_controller_.ring_.correlation_pos_ = burst_next_pos_;
@@ -515,11 +501,7 @@ void StreamingDecoder::accumulateBurstFrames() {
                 return;
             }
             finalizeBurstGroup();
-            burst_soft_buffer_.clear();
-            burst_predecoded_.clear();
-            descriptor_group_size_locked_ = false;  // group ended/aborted — cfg writes may apply again
-            burst_metric_templates_.clear();
-            clearBurstDiagnostics();
+            discardBurstGroupAccumulators();
             {
                 std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
                 sync_controller_.ring_.correlation_pos_ = burst_next_pos_;
@@ -577,10 +559,8 @@ bool StreamingDecoder::lateJoinBurstAccumulation(size_t frame_sync_abs) {
     const float join_rms = std::sqrt(sum_sq / static_cast<float>(block.size()));
 
     const float tracked_cfo = cfo_tracker_.tracked();
-    const float pre_cfo = frame_demodulator_.applyCFOPreCorrection(
-        block, tracked_cfo, frame_sync_abs, log_prefix_.c_str());
     waveform_->setAbsoluteTrainingPosition(frame_sync_abs);
-    waveform_->setFrequencyOffset((std::abs(pre_cfo) > 0.01f) ? 0.0f : tracked_cfo);
+    waveform_->setFrequencyOffset(tracked_cfo);
     ultra::genie::eqTrace().site = "late-join";
     const bool ok = processWaveformForCodewords(
         SampleSpan(block.data(), block.size()), fixed_frame_codewords_);
@@ -610,8 +590,7 @@ bool StreamingDecoder::lateJoinBurstAccumulation(size_t frame_sync_abs) {
     auto soft = ok ? waveform_->getSoftBits() : std::vector<float>{};
     if (ok && !soft.empty()) {
         const float residual = waveform_->estimatedCFO();
-        const auto cfo_update = cfo_tracker_.ingestPilotResidual(
-            pre_cfo, residual, tracked_cfo, /*clamp_drift=*/true);
+        const auto cfo_update = cfo_tracker_.ingestPilotCfo(residual, tracked_cfo, /*clamp_drift=*/true);
         burst_cfo_ = cfo_update.accepted_cfo;
         burst_soft_buffer_.push_back(std::move(soft));
         burst_substantive_members_ = 1;
@@ -621,7 +600,7 @@ bool StreamingDecoder::lateJoinBurstAccumulation(size_t frame_sync_abs) {
         burst_metric_templates_.push_back(m);
         accumulateBurstCarrierGamma();
         beginBurstDiagnosticsGroup(frame_sync_abs, burst_soft_buffer_.back(), join_rms,
-                                   pre_cfo, residual, burst_cfo_);
+                                   residual, burst_cfo_);
     } else {
         burst_soft_buffer_.push_back(makeActiveBurstErasure());
         burst_predecoded_.emplace_back();  // erasure: no pre-decode
@@ -629,7 +608,7 @@ bool StreamingDecoder::lateJoinBurstAccumulation(size_t frame_sync_abs) {
         populateDecodeMetrics(m, protocol::isOFDMMode(mode_), 0.0f);
         burst_metric_templates_.push_back(m);
         beginBurstDiagnosticsGroup(frame_sync_abs, burst_soft_buffer_.back(), join_rms,
-                                   pre_cfo, 0.0f, burst_cfo_);
+                                   0.0f, burst_cfo_);
     }
     late_join_head_missing_ = true;
     headnull_resync_drop_count_ = 0;
@@ -1008,7 +987,7 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
         burst_predecoded_.emplace_back();  // erasure: no pre-decode
         pushMetricTemplate(0.0f);
         appendBurstPhysicalDiagnostics(abs_burst, burst_soft_buffer_.back(), next_rms,
-                                       0.0f, 0.0f, burst_cfo_,
+                                       0.0f, burst_cfo_,
                                        /*erasure=*/true, /*process_ok=*/false);
         burst_next_pos_ = scoAdvanceSlice(burst_next_pos_);
         refreshBurstAirEnd();
@@ -1032,16 +1011,8 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
         burst_level_peak_ = peak;
     }
 
-    // Pre-correct CFO on burst block
-    bool is_ofdm_burst = protocol::isOFDMMode(mode_);
-    float burst_pre_cfo = 0.0f;
-    if (is_ofdm_burst) {
-        burst_pre_cfo = frame_demodulator_.applyCFOPreCorrection(block, burst_cfo_, abs_burst, log_prefix_.c_str());
-    }
-
-    // Demodulate (CFO=0 after pre-correction, or original burst_cfo_ if no pre-correction)
-    float burst_decode_cfo = (std::abs(burst_pre_cfo) > 0.01f) ? 0.0f : burst_cfo_;
-    waveform_->setFrequencyOffset(burst_decode_cfo);
+    // Demodulate at the burst's tracked CFO (removed in the demodulator's NCO).
+    waveform_->setFrequencyOffset(burst_cfo_);
 
     // ULTRA_ITERATIVE_CHEST (default OFF) — post-FEC data-aided channel estimation.
     // Latched per group (knob read in startBurstDataAidedChest()); armed only on the
@@ -1070,7 +1041,7 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
         burst_predecoded_.emplace_back();  // erasure: no pre-decode
         pushMetricTemplate(0.0f);
         appendBurstPhysicalDiagnostics(abs_burst, burst_soft_buffer_.back(), next_rms,
-                                       burst_pre_cfo, 0.0f, burst_cfo_,
+                                       0.0f, burst_cfo_,
                                        /*erasure=*/true, /*process_ok=*/false);
         burst_next_pos_ = scoAdvanceSlice(burst_next_pos_);
         refreshBurstAirEnd();
@@ -1130,10 +1101,8 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
         }
 
         if (have_corrected_block) {
-            burst_pre_cfo = is_ofdm_burst ? frame_demodulator_.applyCFOPreCorrection(block, burst_cfo_, corrected_abs, log_prefix_.c_str()) : 0.0f;
-            burst_decode_cfo = (std::abs(burst_pre_cfo) > 0.01f) ? 0.0f : burst_cfo_;
             waveform_->setAbsoluteTrainingPosition(corrected_abs);
-            waveform_->setFrequencyOffset(burst_decode_cfo);
+            waveform_->setFrequencyOffset(burst_cfo_);
             // The retry re-slices the SAME frame at a corrected position; the
             // retained receive grid is rebuilt, so re-announce its origin.
             waveform_->setChannelHistoryFrameOrigin(static_cast<long long>(corrected_abs));
@@ -1164,7 +1133,6 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
         pushMetricTemplate(waveform_ ? waveform_->estimatedCFO() : 0.0f);
         accumulateBurstCarrierGamma();
         appendBurstPhysicalDiagnostics(abs_burst, burst_soft_buffer_.back(), next_rms,
-                                       burst_pre_cfo,
                                        waveform_ ? waveform_->estimatedCFO() : 0.0f,
                                        burst_cfo_,
                                        /*erasure=*/true, /*process_ok=*/true);
@@ -1173,10 +1141,9 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
         return BurstFrameResult::SUCCESS;
     }
 
-    // Update CFO from pilot tracking (add pre-correction amount back)
+    // Update CFO from pilot tracking (the frame's measured total CFO)
     const float residual_cfo = waveform_->estimatedCFO();
-    const auto cfo_update = cfo_tracker_.ingestPilotResidual(
-        burst_pre_cfo, residual_cfo, burst_cfo_, /*clamp_drift=*/true);
+    const auto cfo_update = cfo_tracker_.ingestPilotCfo(residual_cfo, burst_cfo_, /*clamp_drift=*/true);
     burst_cfo_ = cfo_update.accepted_cfo;
     noteFadingIndex(waveform_->getFadingIndex());
 
@@ -1253,7 +1220,7 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
     pushMetricTemplate(residual_cfo, frame_evidence_ok);
     accumulateBurstCarrierGamma();
     appendBurstPhysicalDiagnostics(abs_burst, burst_soft_buffer_.back(), next_rms,
-                                   burst_pre_cfo, residual_cfo, cfo_update.accepted_cfo,
+                                   residual_cfo, cfo_update.accepted_cfo,
                                    /*erasure=*/false, /*process_ok=*/true);
     burst_next_pos_ = scoAdvanceSlice(block_start_pos);
 

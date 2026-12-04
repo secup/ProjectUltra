@@ -405,8 +405,6 @@ public:
     // Half-duplex turnaround delay
     void setTurnaroundDelay(uint32_t delay_ms) { turnaround_delay_ms_ = delay_ms; }
     uint32_t getTurnaroundDelay() const { return turnaround_delay_ms_; }
-    bool isTurnaroundActive() const;
-    uint32_t getTurnaroundRemaining() const;
 
     // Carrier sense (listen-before-talk). Energy detection is only meaningful in
     // the OFDM regime: at MC-DPSK SNRs the peer sits at/below the noise floor and

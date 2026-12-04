@@ -79,9 +79,8 @@ inline constexpr std::array<float, 4> kToneFreqHz = {{
 // cos^2(pi * df * tau); 1325 Hz minimizes the WORST correlation over the ITU-R F.1487 delays
 // (Good 0.5 ms 0.24, Moderate 1 ms 0.27, Poor 2 ms 0.21), on the 25 Hz grid, with both
 // subbands inside a 300-2700 Hz SSB passband. Cost on AWGN: equal-peak two-tone ACK -> each
-// branch -6 dB, combined -3 dB (PAPR 3 -> 6 dB). ULTRA_TONE_ACK_DIVERSITY=0 opts out; a
-// single-subband peer still decodes (its RX sees branch A at -6 dB; a combining RX sums a
-// noise-only branch B).
+// branch -6 dB, combined -3 dB (PAPR 3 -> 6 dB). Wideband ACKs always carry it (the
+// ULTRA_TONE_ACK_DIVERSITY opt-out was deleted 2026-12-04, R17); the narrowband plan has none.
 inline constexpr uint32_t kDiversityOffsetHz = 1325;
 inline constexpr std::array<float, 4> kToneFreqHzDiversity = {{
     2400.0f - kDiversityOffsetHz,  // 1075 Hz
@@ -89,14 +88,6 @@ inline constexpr std::array<float, 4> kToneFreqHzDiversity = {{
     2550.0f - kDiversityOffsetHz,  // 1225 Hz
     2625.0f - kDiversityOffsetHz,  // 1300 Hz
 }};
-
-inline bool toneAckDiversityEnabled() {
-    static const bool on = [] {
-        const char* e = std::getenv("ULTRA_TONE_ACK_DIVERSITY");
-        return !(e && e[0] == '0');
-    }();
-    return on;
-}
 
 // BAND PLAN. A narrowband session (OFDM_NARROW, the 500 Hz channel 1250-1750 Hz)
 // keeps its ACKs inside that channel: a radio's 500 Hz filter passes nothing of the wideband
@@ -113,7 +104,7 @@ inline float toneShiftHzFor(ToneAckBand band) {
     return band == ToneAckBand::Narrowband ? kNarrowbandToneShiftHz : 0.0f;
 }
 inline bool toneDiversityFor(ToneAckBand band) {
-    return band == ToneAckBand::Wideband && toneAckDiversityEnabled();
+    return band == ToneAckBand::Wideband;
 }
 
 // Carrier-offset search when the receiver holds NO estimate of the reverse-link dial offset:

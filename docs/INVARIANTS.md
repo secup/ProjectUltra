@@ -59,8 +59,8 @@ admission gates calibrate against impossible silence.
 ```
 
 **2026-11-08 corollary (the bug this rule replaced):** never gate the LTS correction on the
-MAGNITUDE of the prior CFO or on channel flatness. The decoder pre-corrects every OFDM frame and
-hands the demod 0 Hz, so a "|seed| ≥ 0.75 Hz" test is dead code, and a flatness test is false on
+MAGNITUDE of the prior CFO or on channel flatness. (Then the decoder pre-corrected every OFDM frame
+and handed the demod 0 Hz, so a "|seed| ≥ 0.75 Hz" test was dead code; and a flatness test is false on
 every fading channel — together they left a wrong chirp CFO uncorrected on fading (measured
 Moderate QPSK R1/2 14.6 % FER vs 0.0 % with the true CFO). The decision depends only on the
 prior's STATE (certified or not) and the measurement's own significance.

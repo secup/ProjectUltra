@@ -422,14 +422,13 @@ struct PilotCFOUpdate {
     bool clamped = false;
 };
 
-inline PilotCFOUpdate combinePilotCFO(float pre_correction_cfo,
-                                      float residual_cfo,
+inline PilotCFOUpdate combinePilotCFO(float measured_cfo,
                                       float reference_cfo,
                                       bool clamp_drift,
                                       float max_drift_hz = kMaxPilotCFODriftHz) {
     PilotCFOUpdate update;
-    update.residual_cfo = residual_cfo;
-    update.unclamped_cfo = pre_correction_cfo + residual_cfo;
+    update.residual_cfo = measured_cfo;
+    update.unclamped_cfo = measured_cfo;
     update.accepted_cfo = update.unclamped_cfo;
     update.drift_hz = update.unclamped_cfo - reference_cfo;
 

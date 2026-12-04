@@ -47,7 +47,7 @@ void expectPhase(SyncController& sc, Phase expected, const char* where) {
 
 void test_phase_march() {
     SyncController sc;
-    sc.reset(protocol::WaveformMode::OFDM_CHIRP, /*wf=*/nullptr, /*is_coherent=*/true);
+    sc.reset();
     sc.resetFrameArrivalTracking();
     expectPhase(sc, Phase::COLD, "after-reset");
 
@@ -70,22 +70,22 @@ void test_phase_march() {
 
 void test_recovery_back_to_warm() {
     SyncController sc;
-    sc.reset(protocol::WaveformMode::OFDM_CHIRP, nullptr, true);
+    sc.reset();
     sc.resetFrameArrivalTracking();
     sc.seedArrivalAfterDelay(48000, 4800, 0.8f);
     for (int i = 0; i < 4; ++i) sc.noteFrameArrivalSyncMiss();  // -> RECOVERY
     expectPhase(sc, Phase::RECOVERY, "pre-recover");
 
     // A successful frame must snap straight back to WARM (misses reset to 0). The
-    // success path early-returns unless there is a prediction/anchor/gap; give it a gap.
-    sc.setExpectedFrameGapSamples(100);
+    // success path early-returns unless there is a prediction or an anchor; arm the anchor.
+    sc.expect_full_ofdm_anchor_ = true;
     sc.noteFrameArrivalSuccess(/*frame_start_abs=*/96000, /*frame_end_abs=*/100000);
     expectPhase(sc, Phase::WARM, "after-success-recover");
 }
 
 void test_reset_returns_cold() {
     SyncController sc;
-    sc.reset(protocol::WaveformMode::OFDM_CHIRP, nullptr, true);
+    sc.reset();
     sc.resetFrameArrivalTracking();
     sc.seedArrivalAfterDelay(48000, 4800, 0.8f);
     sc.noteFrameArrivalSyncMiss();
@@ -97,7 +97,7 @@ void test_reset_returns_cold() {
 
 void test_clean_group_honors_announced_light_anchor() {
     SyncController sc;
-    sc.reset(protocol::WaveformMode::OFDM_CHIRP, nullptr, true);
+    sc.reset();
     sc.resetFrameArrivalTracking();
     sc.seedArrivalAfterDelay(48000, 4800, 0.8f);
     sc.noteFrameArrivalSyncMiss();
@@ -116,7 +116,7 @@ void test_clean_group_honors_announced_light_anchor() {
 
 void test_failed_group_forces_full_anchor_without_cooling_sync() {
     SyncController sc;
-    sc.reset(protocol::WaveformMode::OFDM_CHIRP, nullptr, true);
+    sc.reset();
     sc.resetFrameArrivalTracking();
     sc.seedArrivalAfterDelay(48000, 4800, 0.8f);
     sc.noteFrameArrivalSyncMiss();
@@ -141,7 +141,7 @@ void test_failed_group_forces_full_anchor_without_cooling_sync() {
 // outright (the sender then waited out its whole retransmission timeout).
 void test_position_gate_absolute_past_the_ring() {
     SyncController sc;
-    sc.reset(protocol::WaveformMode::OFDM_CHIRP, /*wf=*/nullptr, /*is_coherent=*/true);
+    sc.reset();
     sc.resetFrameArrivalTracking();
     const size_t now_abs = 10u * 2400000u;  // 500 s into a session, ten ring lengths
     sc.seedArrivalAfterDelay(now_abs, /*delay_samples=*/4800, /*confidence=*/0.8f);
@@ -167,7 +167,7 @@ void test_position_gate_absolute_past_the_ring() {
 void test_load_shed_holds_at_a_late_descriptors_group() {
     for (const bool protect : {false, true}) {
         SyncController sc;
-        sc.reset(protocol::WaveformMode::OFDM_NARROW, /*wf=*/nullptr, /*is_coherent=*/true);
+        sc.reset();
         sc.resetFrameArrivalTracking();
         sc.real_time_audio_ = true;
         constexpr size_t kFs = 48000;

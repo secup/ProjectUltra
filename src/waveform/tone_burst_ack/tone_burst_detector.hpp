@@ -103,10 +103,10 @@ inline constexpr float kCostasNoiseRatioFloor = 2.2f;
 
 class ToneBurstDetector {
 public:
-    ToneBurstDetector() : diversity_(toneAckDiversityEnabled()) {}
+    ToneBurstDetector() : diversity_(toneDiversityFor(ToneAckBand::Wideband)) {}
 
     // Square-law combine the diversity subband (kToneFreqHzDiversity) into every tone
-    // statistic. Defaults to toneAckDiversityEnabled().
+    // statistic. Defaults to the wideband plan's (on); setBand sets it per plan.
     void setDiversity(bool on) { diversity_ = on; }
     bool diversity() const { return diversity_; }
 

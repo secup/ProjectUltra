@@ -353,7 +353,7 @@ weight learned from the data. Several earlier patches attacked the same over-con
 per-modulation heuristics and are now either redundant or subsumed.
 
 **Scope (delete):**
-- `ULTRA_LLR_NOISE_EMP_FLOOR` (single-symbol hard-decision floor; measured net-negative
+- DONE 2026-12-04: `ULTRA_LLR_NOISE_EMP_FLOOR` (single-symbol hard-decision floor; measured net-negative
   2026-06-12) and its block in `channel_equalizer_equalize.cpp`.
 
 **Scope (re-evaluate, delete only on a measured null):** `relativeFadeNoiseInflation`
@@ -389,7 +389,7 @@ cold re-anchor); the LTS pair and the group-start marker (LTS1 negated); the Sch
 correlation primitive (warm LTS); `CFOTracker` + the CFO feedback loop; the anchored-burst
 backstop; the `BURST_FLAG_CURRENT_GROUP_FULL_ANCHOR` mode-hop demotion contract (F164).
 
-### R16. The Hilbert CFO pre-corrector, after one rig A/B — `QUEUED 2026-11-08`
+### R16. The Hilbert CFO pre-corrector — `DONE 2026-12-04` (operator decision: remove the rig-A/B baselines; `FrameDemodulator`, `ULTRA_CFO_PRECORRECT`, the pre-correction plumbing at every decode site deleted; `CFOTracker::ingestPilotCfo(measured, current, clamp)` / `combinePilotCFO(measured, reference, clamp)`)
 
 **Why.** `FrameDemodulator::applyCFOPreCorrection` builds an analytic signal with a 65-tap
 full-band Hilbert FIR (image down to −1.7 dB at 140 Hz, 32-sample delay) and is now inert by
@@ -404,7 +404,7 @@ the six decode sites (`decode_cfo` then always = the sync/burst CFO).
 `CFOTracker::ingestPilotResidual` (with pre-correction 0 it is the absolute-CFO feedback); the
 MC-DPSK correlator CFO term (`corr_cfo_hz_`); `HilbertTransform` itself (detectors use it).
 
-### R17. The single-tone tone-burst ACK, after one rig A/B of the two-subband ACK — `QUEUED 2026-11-08`
+### R17. The single-tone tone-burst ACK — `DONE 2026-12-04` (operator decision; only the `ULTRA_TONE_ACK_DIVERSITY` knob was deleted: the single-subband branches are LIVE for the 500 Hz band plan, `toneDiversityFor(Narrowband) == false`, so the scope below is obsolete)
 
 **Why.** `ULTRA_TONE_ACK_DIVERSITY=0` restores the single-subband ACK, kept only so a rig can A/B
 the two-subband ACK's real-PA behaviour (6 dB PAPR at the same PEP; IMD3 lands out of band by
@@ -684,7 +684,7 @@ turned out to rest on a raw-rate error corrected 2026-08-02 (pilots counted as p
 **Recovery.** Nothing is lost. The folder is in git history up to `a65d50b`; restore any file
 with `git show a65d50b:fable_analysis/<file>`.
 
-### R22. `ModemEngine::isTurnaroundActive` / `getTurnaroundRemaining` — `QUEUED 2026-11-30`
+### R22. `ModemEngine::isTurnaroundActive` / `getTurnaroundRemaining` — `DONE 2026-12-04`
 
 **Scope:** the two methods in `src/gui/modem/modem_carrier_sense.cpp` and their declarations in
 `modem_engine.hpp`. Nothing calls them: the reply wait they suggest is now INV-TX-RELEASE-001

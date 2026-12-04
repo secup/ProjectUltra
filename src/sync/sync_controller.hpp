@@ -1,27 +1,16 @@
 #pragma once
 
-// SyncController — the single owner of OFDM sync STATE and the acquisition DECISION.
-//
-// Design: docs/SYNC_ACQUISITION_FIX_PLAN_2026_05_31.md §7 and docs/SYNC_SUBSYSTEM_AUDIT_2026_05_29.md
-// §9. ONE object with a 3-state machine, the detectors it CALLS, and one acceptance rulebook, instead
-// of sync state and policy spread across the decoder, the waveforms and the policy headers.
-//
-// What it OWNS:        the SyncMode, the timing prediction, confidence, miss counters, last_cfo,
-//                      the which-detector/which-window/accept-or-not decision, the acceptance rule.
-// What it does NOT own: the DSP detectors (IWaveform::detectSync / detectDataSync, chirp_sync —
-//                      it CALLS them) and the demod + LDPC decode (the loop runs those and reports
-//                      the outcome back via reportFrameOutcome).
-//
-// The core fix lives here, expressed once: in WARM contiguous-data, acceptance is
-// position + LDPC (the `tentative` + reportFrameOutcome pair), NOT an LTS-correlation gate. The
-// 0.90/0.52/0.50 correlation thresholds apply only to COLD / RE_ACQUIRE. MC-DPSK needs no special
-// case: supportsDataPreamble()==false ⇒ the WARM "light LTS" call falls back to the full chirp.
-//
-// The controller OWNS the sync state + the policy decisions (acceptLightSyncCandidate /
-// planWarmSearch / the noteFrameArrival* + seedArrivalAfterDelay transition machine + the derived
-// phase). The decode loop calls these from StreamingDecoder::searchForSync; detect()/
-// reportFrameOutcome() are the not-yet-wired single-entry dispatch. The warm-handoff path is
-// unconditional.
+// SyncController — the OFDM sync STATE and the policy decisions over it: the audio ring and its
+// search cursor / floor, the warm-sync timing prediction (confidence, misses, the derived
+// WarmSyncPhase), the anchor expectations, the light-sync acceptance rule (acceptLightSyncCandidate),
+// the search-window plan (acquireSearchWindow, incl. the real-time load-shed) and the group-start
+// detector calls (detectStructureAnchor / detectFullAnchorFallback / detectConnectedLightSync).
+// It does NOT own the DSP detectors (IWaveform::detectSync / detectDataSync / detectFrameStructure,
+// chirp_sync - it calls them) nor the demod + LDPC decode: StreamingDecoder::searchForSync drives it
+// and reports frame arrivals back (noteFrameArrival*, seedArrivalAfterDelay, noteGroupDelivered).
+// Design history: docs/SYNC_ACQUISITION_FIX_PLAN_2026_05_31.md §7, docs/SYNC_SUBSYSTEM_AUDIT_2026_05_29.md
+// §9 (the single-entry detect()/reportFrameOutcome() dispatch planned there was never wired and was
+// deleted 2026-12-04).
 
 #include "waveform/waveform_interface.hpp"   // IWaveform, SyncResult, SampleSpan
 #include "protocol/frame_v2.hpp"             // protocol::WaveformMode
@@ -36,27 +25,6 @@
 
 namespace ultra {
 namespace sync {
-
-// The three (and only three) acquisition states. Collapses the frame_arrival_policy::WarmSyncPhase
-// {COLD,WARM,DEGRADED,RECOVERY} 4-state machine (DEGRADED→WARM, RECOVERY→RE_ACQUIRE) — derived by
-// mode() from (warm_sync_active_, consecutive_sync_misses_). NOTE: expect_full_ofdm_anchor_ is a
-// SEPARATE "next search uses the full chirp anchor" flag — it is set in HEALTHY per-group contexts
-// (the BURST_HEADER descriptor re-arm), NOT only on sync loss, so it does NOT fold into RE_ACQUIRE.
-enum class SyncMode {
-    COLD,        // no timing lock — full chirp+LTS, wide window, strict threshold
-    WARM,        // locked + predicting — group boundary re-anchors on the descriptor chirp;
-                 // contiguous data accepted by position + LDPC (no correlation gate)
-    RE_ACQUIRE,  // lost (LDPC failed N× at the predicted position) — force a full chirp next anchor
-};
-
-// One detect() tick's decision for the decode loop.
-struct SyncDecision {
-    bool   found     = false;  // a real lock happened (COLD / group-boundary chirp)
-    bool   tentative = false;  // WARM contiguous: process at `pos`, let LDPC judge (NOT accepted yet)
-    size_t pos       = 0;      // absolute sample position where the frame starts
-    float  cfo       = 0.0f;   // carrier-frequency offset to apply
-    SyncMode mode    = SyncMode::COLD;
-};
 
 // The connected-data ("light LTS") acceptance verdict for one detect tick.
 // Returned by acceptLightSyncCandidate(): folds signal_policy::evaluateLightSyncCandidate,
@@ -111,23 +79,8 @@ public:
     explicit SyncController(size_t ring_capacity = SyncRingBuffer::kDefaultBufferSamples)
         : ring_(ring_capacity) {}
 
-    // Reset to COLD for a new connection / mode change. `wf` is the active waveform whose detectors
-    // we call; `is_coherent` selects the COLD/RE_ACQUIRE strict thresholds.
-    void reset(protocol::WaveformMode mode, IWaveform* wf, bool is_coherent);
-
-    // Per decode-loop tick: decide which detector/window and run it.
-    //  COLD / group boundary : found=true only on a real chirp lock.
-    //  WARM contiguous       : tentative=true at the predicted position (the loop demods there;
-    //                          LDPC is the real accept/reject).
-    SyncDecision detect(SampleSpan buffer, size_t buffer_len, size_t buffer_abs_start);
-
-    // The loop calls this AFTER it demods + LDPC-decodes the frame at SyncDecision.pos.
-    // This is the position+LDPC acceptance + the state transitions (advance prediction on ok;
-    // count a miss and escalate WARM→RE_ACQUIRE after N consecutive failures).
-    void reportFrameOutcome(bool ldpc_ok, size_t frame_end_abs);
-
-    // A new burst group started (fresh descriptor anchor expected); seeds the WARM cadence.
-    void noteGroupBoundary(size_t descriptor_end_abs, size_t expected_frame_gap_samples);
+    // Reset the sync state to COLD (tests; StreamingDecoder resets the fields it owns itself).
+    void reset();
 
     // A burst group was DELIVERED as a unit (descriptor acquired + all frames demodulated — i.e.
     // warm sync WORKED — even if LDPC then failed the DATA and ARQ resends). Refreshes warm-sync to
@@ -248,26 +201,11 @@ public:
 
     void setLogPrefix(const std::string& prefix) { log_prefix_ = prefix; }
 
-    // The live 3-state acquisition mode, DERIVED from the same
-    // (warm_sync_active_, consecutive_sync_misses_) state as derivePhase() — the 4-state
-    // WarmSyncPhase collapses COLD→COLD, (WARM|DEGRADED)→WARM, RECOVERY→RE_ACQUIRE. No stored
-    // mode_ field: like the phase, it can never drift from the miss counter.
-    SyncMode mode() const {
-        switch (derivePhase()) {
-            case frame_arrival_policy::WarmSyncPhase::COLD:     return SyncMode::COLD;
-            case frame_arrival_policy::WarmSyncPhase::WARM:
-            case frame_arrival_policy::WarmSyncPhase::DEGRADED: return SyncMode::WARM;
-            case frame_arrival_policy::WarmSyncPhase::RECOVERY: return SyncMode::RE_ACQUIRE;
-        }
-        return SyncMode::COLD;
-    }
-    bool isWarm() const { return mode() == SyncMode::WARM; }
-
     // The 4-state WarmSyncPhase is a PURE FUNCTION of (warm_sync_active_, consecutive_sync_misses_):
     // active is cleared exactly when misses hits kWarmSyncMissesBeforeRecovery, so no stored phase
-    // can drift from the miss counter (test_sync_controller_phase). It is the basis for the 3-state
-    // SyncMode (phase==WARM ⟺ active && misses<kWarmSyncMissesBeforeDegraded;
-    // DEGRADED wide-window ⟺ misses>=that; RECOVERY ⟺ !active && misses>=kWarmSyncMissesBeforeRecovery).
+    // can drift from the miss counter (test_sync_controller_phase): WARM ⟺ active &&
+    // misses<kWarmSyncMissesBeforeDegraded; DEGRADED wide-window ⟺ misses>=that; RECOVERY ⟺ !active &&
+    // misses>=kWarmSyncMissesBeforeRecovery.
     frame_arrival_policy::WarmSyncPhase derivePhase() const {
         if (!warm_sync_active_) {
             return consecutive_sync_misses_ >= frame_arrival_policy::kWarmSyncMissesBeforeRecovery
@@ -282,8 +220,6 @@ public:
     }
 
     // --- accessors for the decoder-side orchestration ---------------------------
-    size_t expectedFrameGapSamples() const { return expected_frame_gap_samples_; }
-    void setExpectedFrameGapSamples(size_t samples) { expected_frame_gap_samples_ = samples; }
 
     // Last-frame arrival memory (read-only; written only by noteFrameArrival* / seedArrivalAfterDelay
     // / resetFrameArrivalTracking). Accessors let the decoder build its FrameArrivalSnapshot and log
@@ -339,7 +275,6 @@ public:
 
     size_t   next_expected_frame_sample_ = 0;        // predicted next-frame absolute sample
     bool     next_expected_frame_sample_valid_ = false;
-    size_t   expected_frame_gap_samples_ = 0;        // cadence gap
     bool     expect_full_ofdm_anchor_ = false;       // force a full chirp on the next anchor
     // The last descriptor ANNOUNCED a full chirp+LTS for its data group (BURST_FLAG_CURRENT_GROUP_
     // FULL_ANCHOR: a resend or a mode switch): the chirp is known to be on the air, so a 500 Hz
@@ -396,14 +331,6 @@ private:
     size_t   last_frame_end_sample_ = 0;
     bool     last_frame_arrival_error_valid_ = false;
     int64_t  last_frame_arrival_error_samples_ = 0;
-
-    // The single home for this state; mode() derives the SyncMode, like the phase.
-    protocol::WaveformMode waveform_mode_ = protocol::WaveformMode::OFDM_CHIRP;
-    IWaveform* waveform_ = nullptr;        // borrowed; detectors live here (NOT owned)
-    bool  is_coherent_ = false;
-
-    // WARM→RE_ACQUIRE escalation threshold (consecutive predicted-position LDPC failures).
-    static constexpr int kReacquireAfterMisses = 2;
 
     // Log prefix mirrored from StreamingDecoder (e.g. "[BRAVO]") so warm-sync log lines keep
     // their station tag now that the transition logic emits them from here.

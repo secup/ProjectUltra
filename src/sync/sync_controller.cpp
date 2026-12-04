@@ -8,54 +8,20 @@
 #include <cstdlib>
 #include <utility>
 
-// SyncController.
-//
-// detect() and reportFrameOutcome() are inert stubs that nothing calls: the detector dispatch
-// still lives in streaming_sync_acquisition.cpp (docs/SYNC_ACQUISITION_FIX_PLAN_2026_05_31.md §7.5):
-//   1. detect()             — the detector dispatch
-//   2. reportFrameOutcome() — the WARM position+LDPC acceptance + COLD/WARM/RE_ACQUIRE transitions
-//   3. noteGroupBoundary()  — the descriptor-anchor re-arm + cadence seed
-
 namespace ultra {
 namespace sync {
 
-void SyncController::reset(protocol::WaveformMode mode, IWaveform* wf, bool is_coherent) {
+void SyncController::reset() {
     announced_chirp_anchor_ = false;
     shed_protect_valid_ = false;
     shed_protect_until_abs_ = 0;
-    waveform_mode_ = mode;
-    waveform_ = wf;
-    is_coherent_ = is_coherent;
     // (The CFO lives in the decoder's CFOTracker, reset via cfo_tracker_.reset().)
     frame_arrival_confidence_ = 0.0f;
     consecutive_sync_misses_ = 0;
     next_expected_frame_sample_ = 0;
     next_expected_frame_sample_valid_ = false;
-    expected_frame_gap_samples_ = 0;
     have_burst_descriptor_ = false;
     last_burst_descriptor_ = {};
-}
-
-SyncDecision SyncController::detect(SampleSpan buffer, size_t buffer_len, size_t buffer_abs_start) {
-    // Stub: the detector dispatch lives in the decoder — returns "no decision".
-    (void)buffer;
-    (void)buffer_len;
-    (void)buffer_abs_start;
-    SyncDecision d;
-    d.mode = mode();
-    return d;
-}
-
-void SyncController::reportFrameOutcome(bool ldpc_ok, size_t frame_end_abs) {
-    // Stub: position+LDPC acceptance + state transitions are not routed here.
-    (void)ldpc_ok;
-    (void)frame_end_abs;
-}
-
-void SyncController::noteGroupBoundary(size_t descriptor_end_abs, size_t expected_frame_gap_samples) {
-    next_expected_frame_sample_ = descriptor_end_abs;
-    expected_frame_gap_samples_ = expected_frame_gap_samples;
-    next_expected_frame_sample_valid_ = true;
 }
 
 // Refresh warm-sync state on every delivered group: the single writer of consecutive_sync_misses_ /
@@ -115,9 +81,7 @@ void SyncController::resetFrameArrivalTracking() {
 }
 
 void SyncController::noteFrameArrivalSuccess(size_t frame_start_abs, size_t frame_end_abs) {
-    if (!next_expected_frame_sample_valid_ &&
-        !expect_full_ofdm_anchor_ &&
-        expectedFrameGapSamples() == 0) {
+    if (!next_expected_frame_sample_valid_ && !expect_full_ofdm_anchor_) {
         return;
     }
 
@@ -128,7 +92,7 @@ void SyncController::noteFrameArrivalSuccess(size_t frame_start_abs, size_t fram
         frame_arrival_confidence_,
         frame_start_abs,
         frame_end_abs,
-        expectedFrameGapSamples());
+        /*expected_gap_samples=*/0);  // contiguous frames
 
     next_expected_frame_sample_valid_ = true;
     warm_sync_active_ = true;
@@ -173,7 +137,7 @@ void SyncController::noteFrameArrivalSyncMiss() {
             last_frame_end_sample_ >= last_frame_start_sample_
                 ? (last_frame_end_sample_ - last_frame_start_sample_)
                 : 0;
-        const size_t cadence = last_duration + expectedFrameGapSamples();
+        const size_t cadence = last_duration;  // contiguous frames
         if (cadence > 0) {
             next_expected_frame_sample_ += cadence;
         }

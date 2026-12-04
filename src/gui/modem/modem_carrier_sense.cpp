@@ -12,21 +12,6 @@
 namespace ultra {
 namespace gui {
 
-bool ModemEngine::isTurnaroundActive() const {
-    if (turnaround_delay_ms_ == 0) return false;
-    auto now = std::chrono::steady_clock::now();
-    auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_rx_complete_time_).count();
-    return elapsed < turnaround_delay_ms_;
-}
-
-uint32_t ModemEngine::getTurnaroundRemaining() const {
-    if (turnaround_delay_ms_ == 0) return 0;
-    auto now = std::chrono::steady_clock::now();
-    auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_rx_complete_time_).count();
-    if (elapsed >= turnaround_delay_ms_) return 0;
-    return static_cast<uint32_t>(turnaround_delay_ms_ - elapsed);
-}
-
 uint32_t ModemEngine::peerTxReleaseRemainingMs() const {
     const uint32_t release = peer_tx_release_ms_.load(std::memory_order_relaxed);
     if (release == 0) return 0;

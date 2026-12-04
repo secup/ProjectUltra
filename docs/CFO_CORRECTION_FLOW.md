@@ -92,9 +92,10 @@ tracked value (`CFOTracker::established()`); a fresh tracker accepts it. The con
 window starts κ·100 Hz = 1000 samples before the post-frame floor (INV-CHIRP-003): a positive CFO
 moves the up-chirp peak EARLIER than the chirp's first sample.
 
-**No pre-shift (2026-11-08, INV-CFO-004):** the decoder no longer Hilbert-pre-shifts OFDM frames
-(`ULTRA_CFO_PRECORRECT` default OFF); the demodulator's NCO applies the full CFO. MC-DPSK removes
-it inside its per-carrier correlator.
+**No pre-shift (2026-11-08, INV-CFO-004):** the decoder does not pre-shift OFDM frames; the
+demodulator's NCO applies the full CFO, and its pilot/LTS estimate is the frame's total CFO
+(`CFOTracker::ingestPilotCfo`). The Hilbert pre-corrector and its `ULTRA_CFO_PRECORRECT` knob were
+deleted 2026-12-04 (R16). MC-DPSK removes the CFO inside its per-carrier correlator.
 
 **Storage path:**
 ```
@@ -151,8 +152,8 @@ mistuned further keeps chirp acquisition (`preferChirpAcquisitionWithoutHandshak
 6. After a correction the training symbols are re-processed with the corrected CFO.
 
 **Why the old rule was replaced.** The old rule applied r only when `|chirp CFO| ≥ 0.75 Hz` or
-the across-carrier CV < 0.20. The decoder pre-corrects every OFDM frame and passes 0 Hz to the
-demod, so the first branch never fired; the second is false on every fading channel. On
+the across-carrier CV < 0.20. The decoder then pre-corrected every OFDM frame and passed 0 Hz to
+the demod, so the first branch never fired; the second is false on every fading channel. On
 multipath, the dual-chirp estimate reads CFO from the up/down peak POSITIONS, and when the
 dominant path differs between the two chirps (0.6 s apart) one peak moves by the delay spread:
 a phantom of up to τ/(2κ) Hz (2.4 Hz for ITU Moderate's 1 ms). That error was never corrected.

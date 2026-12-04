@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sync/signal_policy.hpp"   // PilotCFOUpdate (return type of ingestPilotResidual)
+#include "sync/signal_policy.hpp"   // PilotCFOUpdate (return type of ingestPilotCfo)
 
 #include <algorithm>
 #include <array>
@@ -27,7 +27,7 @@ namespace sync {
 // CW failures on fading. Never drop the store-after-demod.
 //
 // `tracked()`/`store()`/`reset()` are plain load/store/zero of the cached value; the chirp-seed and
-// pilot-feedback arbitration live in `seedFromChirp()` / `ingestPilotResidual()` so the policy-fn
+// pilot-feedback arbitration live in `seedFromChirp()` / `ingestPilotCfo()` so the policy-fn
 // calls + the store sit here instead of being woven through the decode paths.
 class CFOTracker {
 public:
@@ -209,13 +209,13 @@ public:
         return chirp_count_;
     }
 
-    // Ingest the per-frame pilot/LTS residual — combine it (and the pre-correction that
-    // was applied to the demod) with `current` via signal_policy::combinePilotCFO, then STORE the
-    // accepted result as the new tracked CFO (this IS the feedback invariant — centralized here so a
-    // call site can't drop the store). Returns the full update so the caller does its own logging /
-    // sync_cfo_ / burst_cfo_ tail. `current` is the per-site baseline (tracked()/burst_cfo_/sync_cfo_).
-    signal_policy::PilotCFOUpdate ingestPilotResidual(
-        float pre_correction, float residual, float current, bool clamp_drift);
+    // Ingest a frame's measured CFO (the demodulator ran at the decode CFO in its NCO, so its pilot/LTS
+    // estimate is the frame's total CFO) — arbitrate it against `current` via
+    // signal_policy::combinePilotCFO, then STORE the accepted result as the new tracked CFO (this IS the
+    // feedback invariant — centralized here so a call site can't drop the store). Returns the full
+    // update so the caller does its own logging / sync_cfo_ / burst_cfo_ tail. `current` is the
+    // per-site baseline (tracked()/burst_cfo_/sync_cfo_).
+    signal_policy::PilotCFOUpdate ingestPilotCfo(float measured, float current, bool clamp_drift);
 
     // Store a CFO value — the chirp seed, or the post-demod pilot-corrected feedback (the invariant).
     // ATOMIC: touched by the RX + control threads, exactly like the former SyncController::last_cfo_.

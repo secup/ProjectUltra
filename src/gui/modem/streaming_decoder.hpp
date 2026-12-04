@@ -49,7 +49,6 @@
 #include "sync/sync_ring_buffer.hpp"  // SyncRingBuffer — the shared audio ring (refactor §7 C3)
 #include "sync/cfo_tracker.hpp"       // CFOTracker — the tracked-CFO state (refactor §7 C-CFO)
 #include "sync/sco_tracker.hpp"       // ScoTracker — session clock-drift model for member slicing
-#include "frame_demodulator.hpp"      // FrameDemodulator — per-frame demod stage(s) (refactor §7 C-FD)
 #include "frame_decoder.hpp"          // FrameDecoder — soft-bits→frame FEC decode (refactor §7 C-FDec)
 #include "streaming_decode_policy.hpp"
 #include "streaming_frame_policy.hpp"  // commandedGeometryEnabled / cadence constant
@@ -823,14 +822,11 @@ public:
         size_t last_frame_end_sample = 0;
         bool has_last_arrival_error = false;
         int64_t last_arrival_error_samples = 0;
-        size_t expected_frame_gap_samples = 0;
     };
 
-    // Passive warm-sync timing state. The decoder derives this only from
-    // successfully decoded OFDM frames; protocol code may set a known TX-turn
-    // gap, but no ARQ coupling is required for contiguous OFDM bursts.
+    // Passive warm-sync timing state, derived only from successfully decoded OFDM frames
+    // (contiguous frames: the cadence is the last frame's own span, no separate gap).
     FrameArrivalSnapshot getFrameArrivalSnapshot() const;
-    void setExpectedFrameGapSamples(size_t samples);
     void seedExpectedFrameArrivalAfterSamples(size_t delay_samples,
                                               float confidence = 0.50f);
 
@@ -1204,7 +1200,6 @@ private:
         float rms = 0.0f;
         float mean_abs_llr = 0.0f;
         float near_zero_fraction = 1.0f;
-        float pre_cfo_hz = 0.0f;
         float residual_cfo_hz = 0.0f;
         float accepted_cfo_hz = 0.0f;
         float fading_index = 0.0f;
@@ -1236,16 +1231,15 @@ private:
     // measurement per completed group) — the burst-group callback chain then
     // carries it to the Connection BEFORE this group's tone-burst ACK is emitted.
     void computeBurstLevelVerdict();
+    void discardBurstGroupAccumulators();
     void beginBurstDiagnosticsGroup(size_t abs_start_sample,
                                     const std::vector<float>& soft_bits,
                                     float rms,
-                                    float pre_cfo_hz,
                                     float residual_cfo_hz,
                                     float accepted_cfo_hz);
     void appendBurstPhysicalDiagnostics(size_t abs_start_sample,
                                         const std::vector<float>& soft_bits,
                                         float rms,
-                                        float pre_cfo_hz,
                                         float residual_cfo_hz,
                                         float accepted_cfo_hz,
                                         bool erasure,
@@ -1338,7 +1332,6 @@ private:
         HalfOpenMeasurementSnapshot measurements;
     } pending_handshake_mcdpsk_connect_;
     std::atomic<bool> handshake_confirmation_pending_{false};
-    size_t samples_since_sync_ = 0;   // How many samples collected since sync
     float sync_cfo_ = 0.0f;           // CFO from sync detection
     float sync_snr_ = 0.0f;           // Chirp sync-quality score
     float sync_correlation_ = 0.0f;   // LTS/light-sync confidence for current frame
@@ -1386,10 +1379,8 @@ private:
     // last_cfo_). The chirp/LTS/pilot estimators feed it; acquisition reads it as the known CFO and
     // the per-frame demod feedback stores the pilot-corrected value back (the feedback invariant).
     sync::CFOTracker cfo_tracker_;
-    // §7 C-FD-1: the per-frame demod stage (CFO pre-correction; grows to own the demod orchestration).
-    FrameDemodulator frame_demodulator_;
     // §7 C-FDec-1: the FEC decode stage. Owns the decode primitives (codec + channel interleaver);
-    // grows to own decodeFrame/decodeMCDPSKFrame. Distinct concern from FrameDemodulator.
+    // grows to own decodeFrame/decodeMCDPSKFrame.
     FrameDecoder frame_decoder_;
 
     // Reset generation counter - incremented on reset(), checked after slow operations
@@ -1453,10 +1444,8 @@ private:
     Modulation current_modulation_ = Modulation::DQPSK;  // Current modulation for interleaver
     CodeRate code_rate_ = CodeRate::R1_4;  // Code rate for FEC decode
     fec::CodecType codec_type_ = fec::CodecType::LDPC;  // FEC codec type
-    size_t mode_switch_write_pos_ = 0;  // write_pos at mode switch (skip old data)
 
-    // Interleaver + FEC codec moved into frame_demodulator_ (§7 C-FD-2a) — accessed as
-    // frame_demodulator_.interleaver_ / .codec_.
+    // Interleaver + FEC codec live in frame_decoder_ (.interleaver_ / .codec_).
     bool use_channel_interleave_ = true;
     uint64_t carrier_mask_ = UINT64_MAX;
     bool use_carrier_ldpc_interleaver_ = false;
@@ -1611,7 +1600,6 @@ private:
     // recreation that burst transport performs). Fed one per-frame |H|^2 snapshot from the
     // OFDM LTS channel magnitude in populateDecodeMetrics. See the design doc.
     mutable DopplerCoherenceEstimator doppler_coherence_;
-    // (§7 C-FD-1: pre_correction_cfo_ moved into frame_demodulator_ — read via preCorrectionCfo().)
     uint64_t overflow_events_ = 0;
 
     // Constellation cache (protected by buffer_mutex_)

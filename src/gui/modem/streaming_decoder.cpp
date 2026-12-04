@@ -975,7 +975,6 @@ bool StreamingDecoder::resetFalseOFDMStateAfterRecoveredConnect(
     // outcome or tone ACK for it.
     state_ = DecoderState::SEARCHING;
     pending_total_cw_ = 0;
-    samples_since_sync_ = 0;
     deferred_future_sync_ = {};
     sync_from_warm_timed_window_ = false;
     sync_from_full_anchor_fallback_ = false;
@@ -989,14 +988,7 @@ bool StreamingDecoder::resetFalseOFDMStateAfterRecoveredConnect(
         waveform_->setDataAidedFeedbackEnabled(false);
         waveform_->reset();
     }
-    burst_soft_buffer_.clear();
-    burst_predecoded_.clear();
-    burst_metric_templates_.clear();
-    burst_gamma_sum_.clear();
-    burst_gamma_frames_ = 0;
-    descriptor_group_size_locked_ = false;
-    late_join_head_missing_ = false;
-    clearBurstDiagnostics();
+    discardBurstGroupAccumulators();
     burst_arm_provenance_ = BurstArmProvenance::NONE;
     burst_substantive_members_ = 0;
     burst_unproven_start_abs_ = 0;
@@ -1631,13 +1623,7 @@ StreamingDecoder::FrameArrivalSnapshot StreamingDecoder::getFrameArrivalSnapshot
     snapshot.last_frame_end_sample = sync_controller_.lastFrameEndSample();
     snapshot.has_last_arrival_error = sync_controller_.lastFrameArrivalErrorValid();
     snapshot.last_arrival_error_samples = sync_controller_.lastFrameArrivalErrorSamples();
-    snapshot.expected_frame_gap_samples = sync_controller_.expectedFrameGapSamples();
     return snapshot;
-}
-
-void StreamingDecoder::setExpectedFrameGapSamples(size_t samples) {
-    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-    sync_controller_.setExpectedFrameGapSamples(samples);
 }
 
 void StreamingDecoder::seedExpectedFrameArrivalAfterSamples(size_t delay_samples,
@@ -1747,7 +1733,6 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     sync_correlation_ = 0.0f;
     sync_gap_error_samples_ = 0.0f;
     sync_chirp_cfo_hz_ = 0.0f;
-    samples_since_sync_ = 0;
     sync_controller_.ring_.total_fed_ = 0;
     // Absolute positions restart with total_fed_: a load-shed protection from the previous epoch
     // would hold the shed until the new count reached its old position (BUG-LOADSHED-SKIPS-
@@ -1774,6 +1759,9 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     // a stale key of 1).
     burst_logical_index_ = -1;
     truncation_hold_sync_pos_ = 0;
+    // The other ring-position episode keys too (the same collision).
+    ping_window_checked_sync_pos_ = 0;
+    mc_stage_sync_pos_ = 0;
     truncation_hold_frame_len_ = 0;
     deferActiveBurstDescriptorGeometryResetLocked();
     burst_soft_buffer_.clear();

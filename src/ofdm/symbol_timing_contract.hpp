@@ -105,9 +105,10 @@
 // setAbsoluteTrainingPosition() is NOT called on the normal burst-continuation
 // path (streaming_burst_interleave.cpp:692-725), so absolute_training_start_sample_
 // retains the GROUP-HEAD value for frames 2..N of a burst group. Consequences:
-// initial_phase_rad (ofdm_chirp_waveform.cpp:961) uses a stale reference -- benign
-// when Hilbert pre-correction fires, live when |CFO| < 0.75 Hz and it is skipped
-// (frame_demodulator.cpp:22-26); and genie::passContext().abs_train is wrong for
+// initial_phase_rad (ofdm_chirp_waveform.cpp:961) uses a stale reference -- live on
+// every continuation frame since there is no sample-domain CFO pre-correction (removed
+// 2026-12-04, R16; it was off by default from 2026-11-08), benign in practice because each
+// frame's own LTS estimate absorbs a constant phase; and genie::passContext().abs_train is wrong for
 // continuation frames, so [eqtrace] abs= values and the genie anchor at
 // channel_equalizer_equalize.cpp:466-469 are correct ONLY for group-head frames.
 //

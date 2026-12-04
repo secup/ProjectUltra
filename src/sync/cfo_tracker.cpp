@@ -88,9 +88,9 @@ float CFOTracker::seedFromChirp(float measured_cfo, float correlation, bool conn
 // combinePilotCFO + the store(accepted). Doing the store here makes the feedback invariant
 // (docs/CFO_CORRECTION_FLOW.md) un-droppable. The caller keeps its site-specific tail (logs /
 // sync_cfo_ / burst_cfo_) using the returned update.
-signal_policy::PilotCFOUpdate CFOTracker::ingestPilotResidual(
-    float pre_correction, float residual, float current, bool clamp_drift) {
-    auto update = signal_policy::combinePilotCFO(pre_correction, residual, current, clamp_drift);
+signal_policy::PilotCFOUpdate CFOTracker::ingestPilotCfo(float measured, float current,
+                                                         bool clamp_drift) {
+    auto update = signal_policy::combinePilotCFO(measured, current, clamp_drift);
     if (!std::isfinite(update.accepted_cfo)) {
         const float tracked_now = tracked();
         update.accepted_cfo = std::isfinite(current)

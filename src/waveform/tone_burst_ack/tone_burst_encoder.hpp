@@ -33,10 +33,10 @@ using Samples = std::vector<float>;
 // boundary, phase carries over; only the increment changes.
 class ToneBurstEncoder {
 public:
-    ToneBurstEncoder() : diversity_(toneAckDiversityEnabled()) {}
+    ToneBurstEncoder() : diversity_(toneDiversityFor(ToneAckBand::Wideband)) {}
 
     // Frequency diversity (kToneFreqHzDiversity): each symbol on both subbands at half
-    // amplitude each (same peak). Defaults to toneAckDiversityEnabled().
+    // amplitude each (same peak). Defaults to the wideband plan's (on); setBand sets it per plan.
     void setDiversity(bool on) { diversity_ = on; }
     bool diversity() const { return diversity_; }
 

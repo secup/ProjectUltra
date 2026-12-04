@@ -505,7 +505,8 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
     // ULTRA_HERR_LLR_K (default 1.0 = ON; set =0 to DISABLE) scales the
     // pilot-anchored Wiener error_var into the noise NUMERATOR: nv =
     // (sigma^2 + k*err_var*|H|^2)/(|H|^2+sigma^2). QPSK/QAM8 ONLY (gated !soft_gray_zone_csi).
-    // Pilot-anchored, unlike the single-symbol ULTRA_LLR_NOISE_EMP_FLOOR diag (net-negative).
+    // Pilot-anchored (a single-symbol hard-decision floor, ULTRA_LLR_NOISE_EMP_FLOOR, measured
+    // net-negative and was deleted 2026-12-04).
     // k=1.0 is the measured optimum: a k-tune (0.5/1.0/2.0) on 16QAM R2/3 sp8 Good@20 peaks at
     // 1.0; k=2.0 over-inflates (suppresses good carriers -> LDPC starves, CW-fails spike), k=0.5
     // under-weights. The Wiener error_var IS a calibrated variance, so trust it 1:1.
@@ -663,35 +664,6 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
                 oss << "]";
             }
             LOG_DEMOD(WARN, "[NULLDIAG] %s", oss.str().c_str());
-        }
-    }
-
-    // DIAG (ULTRA_LLR_NOISE_EMP_FLOOR): empirical post-eq noise-variance
-    // FLOOR. The analytic MMSE carrier_noise_var above is a |H|²/thermal model; the
-    // FAILURE_ATTRIBUTION eq_diag showed it under-estimates the true post-eq residual
-    // by ~4-14x on Good@20 (un-modeled phase ramp / residual CFO / ISI / estimate
-    // error), so demapQAM16 (scale=2/noise_var) emits over-confident, confident-WRONG
-    // LLRs that poison the LDPC — fatal for tight 16QAM, absorbed by QPSK's margins.
-    // Floor noise_var at k*|equalized - hardDecision|^2: on a clean carrier this ≈
-    // the true residual (calibrates the LLR); on a deep null the equalized point lands
-    // far from EVERY constellation point so the residual is huge → auto-erasure. Only
-    // RAISES noise_var (never lowers), so it cannot make a well-calibrated carrier
-    // over-confident. Default off (k=0); measured net-negative. The production form is the
-    // pilot-anchored ULTRA_HERR_LLR_K term above, not single-symbol hard-decision.
-    static const float kLLREmpFloor = []() {
-        if (const char* env = std::getenv("ULTRA_LLR_NOISE_EMP_FLOOR")) {
-            const float v = static_cast<float>(std::atof(env));
-            if (v > 0.0f) return v;
-        }
-        return 0.0f;
-    }();
-    if (kLLREmpFloor > 0.0f && equalized.size() == carrier_noise_var.size()) {
-        for (size_t i = 0; i < equalized.size(); ++i) {
-            const Complex dec = hardDecision(equalized[i], mod);
-            const float emp = std::norm(equalized[i] - dec);  // |eq - decision|^2
-            carrier_noise_var[i] = std::min(
-                MAX_CARRIER_NOISE_VAR,
-                std::max(carrier_noise_var[i], kLLREmpFloor * emp));
         }
     }
 

@@ -285,7 +285,7 @@ int main(int argc, char** argv) {
     const bool fading_only = (argc > 2) && std::atoi(argv[2]) != 0;
     const float snr_lo = (argc > 3) ? static_cast<float>(std::atof(argv[3])) : -10.0f;
     const float snr_hi = (argc > 4) ? static_cast<float>(std::atof(argv[4])) : 26.0f;
-    const bool diversity = (argc > 5) ? std::atoi(argv[5]) != 0 : toneAckDiversityEnabled();
+    const bool diversity = (argc > 5) ? std::atoi(argv[5]) != 0 : toneDiversityFor(ToneAckBand::Wideband);
     const int rung_sel = (argc > 6) ? std::atoi(argv[6]) : 0;
     const float cfo_hz = (argc > 7) ? static_cast<float>(std::atof(argv[7])) : 0.0f;
     const float prior_err_hz = (argc > 8) ? static_cast<float>(std::atof(argv[8])) : 0.0f;
