@@ -891,10 +891,10 @@ void StreamingDecoder::decodeCurrentFrame() {
         const auto ping_decision = evaluatePingDecision(false, true, true);
 
         LOG_MODEM(INFO, "[%s] PING check: RMS=%.4f, train_RMS=%.4f, "
-                  "ratio=%.3f (threshold=%.1f), chirp_corr=%.3f, "
+                  "ratio=%.3f in-band=%.3f (threshold=%.1f), chirp_corr=%.3f, "
                   "gap_error=%.1f, path1=%d, skip=%zu, sync_pos=%zu",
                   log_prefix_.c_str(), ping_decision.data_rms,
-                  ping_decision.training_rms, ping_decision.ratio,
+                  ping_decision.training_rms, ping_decision.ratio, ping_decision.inband_ratio,
                   frame_policy::kPingMaxDataToTrainingRMSRatio,
                   ping_decision.chirp_corr, sync_gap_error_samples_,
                   ping_decision.ping_by_silence ? 1 : 0,

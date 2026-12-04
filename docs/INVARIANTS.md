@@ -608,6 +608,12 @@ fixed-CONNECT decode, the pre-LDPC guards and PATH2 never see a shorter slice th
 **Why:** the verdict used to wait for a whole one-codeword slot (1.92 s) it never reads; PING and
 PONG each cost 1.6 s more than their content. **Test:** `PingDetector`, `StreamingMCDPSK`,
 `UltraTncSimAudio`; GUI gate PONG at 3.5 s instead of 6.7 s.
+**Silence in the band (2026-12-04):** PATH1's silence test passes on the raw gap/training ratio OR
+the same ratio through the signal-band FIR (`PingFrameDecision::inband_ratio`). An unfiltered receive
+path (an SDR, a wide sound-card path, the OTASim wideband default) let broadband noise lift the raw
+ratio of a silent gap to 0.58-0.95 at 20 dB in-band SNR, so the early verdict never fired on wideband
+and every PING and PONG waited for PATH2 again (connect 17.0 s). **Test:** `StreamingFramePolicy`
+(`test_ping_silence_in_band`); GUI wideband connect 17.0 -> 14.5 s at AWGN 20 and Moderate 15.
 
 ### INV-HALF-DUPLEX-REPLY-001: no reply is keyed over a frame that may still be arriving (2026-11-13)
 

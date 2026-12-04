@@ -106,6 +106,8 @@ struct PingFrameDecision {
     float training_rms = 0.0f;
     float data_rms = 0.0f;
     float ratio = 0.0f;
+    // The same ratio through the signal-band FIR (0 = not measured): out-of-band noise does not count.
+    float inband_ratio = 0.0f;
     float chirp_corr = 0.0f;
     float chirp_cfo_hz = std::numeric_limits<float>::infinity();  // CFO implied by the dual chirp's spacing
     bool ldpc_decode_attempted = false;
@@ -183,8 +185,21 @@ inline PingFrameDecision evaluatePingFrame(
     // An invalid buffer can never be evidence FOR a ping. Suppress both ping paths and
     // the final verdict; the caller then treats this as "no frame here" and keeps searching
     // real audio instead of fabricating one and walling off the region behind a search floor.
+    // Silence, ratiometric, on the raw samples OR in the signal band. The raw ratio counts every
+    // out-of-band noise watt the receive path lets through: an unfiltered audio path (an SDR, a wide
+    // sound-card path, the OTASim wideband default) put a silent PING gap at 0.58-0.95 of the training
+    // at 20 dB in-band SNR, the pre-decode verdict failed, and every wideband PING / PONG waited a
+    // codeword for PATH2 (~1.6 s at each end of the handshake). In the band a silent gap reads
+    // 1/sqrt(1 + SNR) of the training (under 0.5 from ~5 dB); a payload at the training's level reads
+    // ~1. This pre-decode verdict is consulted only while a bare chirp is plausible: after a PONG the
+    // full CONNECT is decoded before any PING verdict (INV-HALF-DUPLEX-REPLY-001).
+    if (data_inband_rms > 0.0f && training_inband_rms > kMinTrainingRMSForPingRatio) {
+        decision.inband_ratio = data_inband_rms / training_inband_rms;
+    }
     decision.ping_by_silence =
-        !decision.buffer_invalid && decision.ratio < kPingMaxDataToTrainingRMSRatio;
+        !decision.buffer_invalid &&
+        (decision.ratio < kPingMaxDataToTrainingRMSRatio ||
+         (decision.inband_ratio > 0.0f && decision.inband_ratio < kPingMaxDataToTrainingRMSRatio));
     const bool chirp_signature_real =
         chirpSignatureReal(chirp_corr, chirp_cfo_hz, acquisition_range_hz);
     const bool no_valid_frame = !ldpc_decode_succeeded || !ldpc_magic_valid;

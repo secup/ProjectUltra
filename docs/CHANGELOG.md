@@ -10,6 +10,23 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — wideband connect 17.0 -> 14.5 s: the early PING verdict reads silence in the signal band
+
+**Broke:** INV-HANDSHAKE-002's early PING verdict (PATH1) tests the gap after the chirp's training for
+silence with the RAW RMS ratio gap / training < 0.5. Through an unfiltered receive path (an SDR, a wide
+sound-card path, the OTASim wideband default) broadband noise lifted a silent gap to 0.58-0.95 of the
+training at 20 dB in-band SNR, so on wideband the early verdict essentially never fired and every PING
+and PONG waited a codeword for PATH2 (~1.6 s at each end). 500 Hz sessions behind an IF filter read
+0.11 and were unaffected.
+**Fix:** silence passes on the raw ratio OR the same ratio through the signal-band FIR the decoder
+already runs for PATH2 (`PingFrameDecision::inband_ratio`; a silent gap reads 1/sqrt(1 + SNR), a
+payload at the training's level ~1). The early verdict is consulted only while a bare chirp is
+plausible; after a PONG the full CONNECT is decoded first (INV-HALF-DUPLEX-REPLY-001).
+**GUI** (2 KB, connect = auto-connect to CONNECTED): wideband AWGN 20 17.0 -> 14.5 s (two seeds),
+Moderate 15 17.1 -> 14.5 s; Good 10 17.1 -> 17.0 (a peak-limited PING at dial 10 averages only a few dB
+over the noise: in-band 0.555, PATH2 as before), AWGN 3 and Good 3 unchanged at 17.0 s; 500 Hz 24.9 /
+25.0 unchanged; no CONNECT retry and no false PING anywhere. CTest `StreamingFramePolicy`.
+
 ## 2026-12-04 — each frame's Doppler prior from its own pilots (BUG-NARROW-ROBUST-DOPPLER-STILL-EVM)
 
 **Broke:** the robust Wiener prior (1 Hz) is right for fading, but a 500 Hz carrier's pilots are 373 ms

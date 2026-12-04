@@ -136,6 +136,29 @@ void test_ping_chirp_lock_fallback() {
           "measured SNR15 fallback should depend on chirp lock");
 }
 
+// A silent PING gap through an UNFILTERED receive path: broadband noise lifts the raw gap/training
+// ratio over the threshold (0.58-0.95 measured on the wideband GUI at 20 dB), while in the signal band
+// the gap reads 1/sqrt(1 + SNR). The in-band ratio proves silence; a payload at the training's level
+// does not pass either way.
+void test_ping_silence_in_band() {
+    std::vector<float> flooded(kPingTrainingSkipSamples + kPingRMSCheckSamples, 0.0f);
+    for (size_t i = 0; i < kPingTrainingSkipSamples; ++i) flooded[i] = 1.0f;
+    for (size_t i = kPingTrainingSkipSamples; i < flooded.size(); ++i) flooded[i] = 0.6f;  // raw 0.6
+    auto ping = evaluatePingFrame(flooded.data(), flooded.size(), kPingTrainingSkipSamples,
+                                  kPingRMSCheckSamples, 0.97f, 0.0f, false, true, false,
+                                  /*idle_noise_rms=*/0.0f, /*data_inband_rms=*/0.1f,
+                                  /*training_inband_rms=*/1.0f);
+    CHECK(ping.ratio > kPingMaxDataToTrainingRMSRatio, "the raw ratio reads the flooded gap as busy");
+    CHECK(ping.ping_by_silence, "the in-band ratio proves the gap silent (20 dB: ~0.1)");
+    auto payload = evaluatePingFrame(flooded.data(), flooded.size(), kPingTrainingSkipSamples,
+                                     kPingRMSCheckSamples, 0.97f, 0.0f, false, true, false, 0.0f,
+                                     /*data_inband_rms=*/0.95f, /*training_inband_rms=*/1.0f);
+    CHECK(!payload.ping_by_silence, "a payload at the training's level is not silence in the band");
+    auto unmeasured = evaluatePingFrame(flooded.data(), flooded.size(), kPingTrainingSkipSamples,
+                                        kPingRMSCheckSamples, 0.97f, 0.0f, false, true, false);
+    CHECK(!unmeasured.ping_by_silence, "without an in-band reading the raw ratio decides as before");
+}
+
 void test_false_lock_advance() {
     CHECK(falseOFDMLockAdvanceSamples(10000, 0) == kDefaultFalseLockAdvanceSamples,
           "missing preamble estimate should use default false-lock advance");
@@ -490,6 +513,7 @@ void test_weak_connect_is_not_a_ping_before_decode() {
 int main() {
     test_rms_and_ping_detection();
     test_ping_chirp_lock_fallback();
+    test_ping_silence_in_band();
     test_false_lock_advance();
     test_control_first_peek_policy();
     test_sync_recovery_gate();
