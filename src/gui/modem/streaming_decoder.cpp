@@ -44,11 +44,6 @@ namespace decode_policy = streaming_decode_policy;
 
 namespace {
 
-bool isFixedFrameCwCount(int cw_count) {
-    return cw_count >= v2::kMinFixedFrameCodewords &&
-           cw_count <= v2::kMaxFixedFrameCodewords;
-}
-
 size_t mcDpskBitsPerSymbol(const MultiCarrierDPSKConfig& config) {
     return static_cast<size_t>(config.bitsPerSymbolTime());
 }

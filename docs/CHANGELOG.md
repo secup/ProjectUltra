@@ -10,6 +10,14 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04: six never-read Connection members and an unused decoder helper deleted
+
+`burst_file_payload_`, `burst_file_cursor_`, `burst_pending_advance_`, `burst_chunk_seq_` (the old
+chunk-at-rate file cursor of `startBurstFileTransfer`, itself long gone), `burst_metadata_queue_`,
+`burst_pending_metadata_consumed_` (connection.hpp: declared, never read or written), and
+`isFixedFrameCwCount` in streaming_decoder.cpp (its twin in streaming_ofdm_decode.cpp is the live one).
+Found by the single-block removal. Build + ctest.
+
 ## 2026-12-04: BUG-BURST-BUDGET-COUNTS-ABSENT-CHIRP closed without a change (measured)
 
 Charging the warm descriptor's absent 1.2 s chirp out of the sender's group size and round timing was

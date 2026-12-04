@@ -1527,20 +1527,6 @@ private:
     void ladderTelemetryStart();
     void ladderTelemetryNoteRung(Modulation mod, CodeRate rate, bool count_move);
     void ladderTelemetryFinish(bool success);
-    // Raw file payload (TYPE+OFFSET headers stripped) + a byte cursor used by the
-    // chunk-at-rate form fn. Populated by startBurstFileTransfer when adaptive
-    // rate is on; the cursor advances by burst_pending_advance_ only on ACK.
-    std::vector<uint8_t> burst_file_payload_;
-    size_t burst_file_cursor_ = 0;
-    size_t burst_pending_advance_ = 0;
-    uint16_t burst_chunk_seq_ = 0;
-    // FILE_START metadata chunks held intact (different header from
-    // FILE_DATA's TYPE+OFFSET — must NOT be byte-stripped or chunked at-rate).
-    // Drained into the FIRST burst group's frame slots (one chunk per frame) so
-    // the receiver picks them up via the same burst-deinterleave path as file
-    // data — file_transfer_ enters RECEIVING before any FILE_DATA arrives.
-    std::deque<Bytes> burst_metadata_queue_;
-    size_t burst_pending_metadata_consumed_ = 0;
     // §SR-ARQ correctness: the receiver's file assembler SILENTLY DROPS FILE_DATA
     // that arrives before the FILE_START metadata establishes RECEIVING. In a
     // partial burst the metadata frame can fail while data frames in the SAME burst
