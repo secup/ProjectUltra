@@ -10,6 +10,22 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04: `tools/radio_passband.py` and the radio bench checklist
+
+- New tool: a radio's audio passband at the modem's own tones, from recordings. `probe` writes 60 s of
+  band-limited white noise (50-3800 Hz, ~11 dB crest so a peak-limited transmitter's ALC stays quiet);
+  `analyze --rx X.wav` reports the Welch PSD response (dB re the 500-2500 Hz median) at each of the 59
+  wideband and 21 narrowband tones, the -3 / -10 dB edges and the equivalent `--rx-filter LO-HI`;
+  `--ref Y.wav` (the receiver's band noise) divides the receive filter out of a recording of another
+  radio's transmitted probe, leaving the transmit filter. Reads 16/24/32-bit PCM and float WAV at any
+  rate, numpy only.
+- Checked: one rig's DATA-mode band-noise recording (2026-12-01) reads 363-2941 Hz at -3 dB, 5 of 59
+  wideband tones below -3 dB, 141 Hz at -13.8 dB - the passband measured by hand that day. Synthetic
+  chain (TX 300-2700 through an RX 352-2953 filter, with --ref) reads the TX filter back as
+  316-2684 Hz at -3 dB.
+- `docs/RADIO_BENCH_CHECKLIST.md`: measuring two radios' passbands and a two-radio bench session
+  through dummy loads (what it tests and what it does not).
+
 ## 2026-12-04: the single-carrier DPSK module deleted (R8); cleanup register brought up to date
 
 - `src/psk/dpsk.hpp` (1169 lines: `DPSKModulator`, `DPSKDemodulator` with a Barker-13 preamble,
