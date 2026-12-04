@@ -1434,7 +1434,6 @@ void test_binary_fragments_fit_the_v2_frame() {
         }
         CHECK(frames.size() >= 2, "a 900-byte block should go out as several fragments");
         const int cw = ConnectionAdaptiveTestAccess::physicalDataFrameCWCount(c);
-        constexpr int z = 27;
         for (const auto& f : frames) {
             const auto header = v2::parseHeader(f);
             CHECK(header.valid && header.type == v2::FrameType::DATA,
@@ -1442,7 +1441,7 @@ void test_binary_fragments_fit_the_v2_frame() {
             protocol::ofdm_frame::Position position;
             position.index = 0;
             position.count = 1;
-            CHECK(protocol::ofdm_frame::encode(f, rate, cw, z, position).has_value(),
+            CHECK(protocol::ofdm_frame::encode(f, rate, cw, position).has_value(),
                   "every binary fragment must fit the compact frame the encoder sends it in");
         }
     }

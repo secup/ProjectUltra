@@ -577,9 +577,8 @@ CodeRate StreamingEncoder::loneDataFrameRate(const Bytes& tx_data) const {
     if (tx_data[12] >= v2::kMinFixedFrameCodewords && tx_data[12] <= v2::kMaxFixedFrameCodewords) {
         cw_count = tx_data[12];
     }
-    constexpr int kLiftingZ = 27;
     for (CodeRate r : ofdm_link_adaptation::sameGridLowerRates(modulation_, code_rate_)) {
-        if (protocol::ofdm_frame::fits(tx_data, r, cw_count, kLiftingZ)) return r;
+        if (protocol::ofdm_frame::fits(tx_data, r, cw_count)) return r;
     }
     return code_rate_;
 }
@@ -1340,9 +1339,6 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
         ofdm_config_.use_pilots,
         static_cast<int>(ofdm_config_.pilot_spacing),
         modulation_));
-    // Every transmitted codeword is short LDPC (Z=27, n=648).
-    constexpr int ldpc_z = 27;
-
     // ONE turbo codeword over the whole frame when the
     // lockstep data-frame FEC is turbo (ULTRA_DATA_FEC / ULTRA_FAST); same air geometry and capacity.
     const bool turbo = v2::ofdmDataFrameFec() == v2::DataFrameFec::TURBO;
@@ -1356,7 +1352,7 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
         protocol::ofdm_frame::Position position;
         position.index = next_physical_index_;
         position.count = next_physical_count_;
-        if (auto air = protocol::ofdm_frame::encode(tx_data, code_rate_, frame_cw_count, ldpc_z,
+        if (auto air = protocol::ofdm_frame::encode(tx_data, code_rate_, frame_cw_count,
                                                     position)) {
             LOG_MODEM(DEBUG, "[%s] OFDM compact DATA: %zu bytes -> %d CWs (frame %d of %d)",
                       log_prefix_.c_str(), tx_data.size(), frame_cw_count, position.index + 1,
@@ -1366,21 +1362,19 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
         LOG_MODEM(WARN, "[%s] OFDM compact DATA: %zu bytes do not fit %d CWs, sending the v2 "
                   "layout", log_prefix_.c_str(), tx_data.size(), frame_cw_count);
     }
-    if (tx_data.size() > v2::ofdmFixedFrameInfoBytes(code_rate_, frame_cw_count, ldpc_z)) {
+    if (tx_data.size() > v2::ofdmFixedFrameInfoBytes(code_rate_, frame_cw_count)) {
         LOG_MODEM(ERROR, "[%s] OFDM DATA: %zu bytes exceed the v2 layout of %d CWs - truncated",
                   log_prefix_.c_str(), tx_data.size(), frame_cw_count);
     }
     Bytes encoded = turbo
-        ? v2::encodeTurboFixedFrame(tx_data, code_rate_, frame_cw_count, ldpc_z)
+        ? v2::encodeTurboFixedFrame(tx_data, code_rate_, frame_cw_count)
         : v2::encodeFixedFrame(tx_data, code_rate_, frame_cw_count,
-                               use_channel_interleave_, bps,
-                               ldpc_z);
+                               use_channel_interleave_, bps);
 
-    LOG_MODEM(DEBUG, "[%s] OFDM data: %zu bytes -> %d CWs (%zu coded, frame_interleave=%s, channel_interleave=%s, ldpc_z=%d)",
+    LOG_MODEM(DEBUG, "[%s] OFDM data: %zu bytes -> %d CWs (%zu coded, frame_interleave=%s, channel_interleave=%s)",
               log_prefix_.c_str(), tx_data.size(), frame_cw_count, encoded.size(),
               use_frame_interleave_ ? "yes" : "no",
-              use_channel_interleave_ ? "yes" : "no",
-              ldpc_z);
+              use_channel_interleave_ ? "yes" : "no");
 
     return encoded;
 }

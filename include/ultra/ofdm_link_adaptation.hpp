@@ -158,7 +158,6 @@ inline int bitsPerOFDMSymbol(int total_carriers,
 // modulator's is correct for slicing.
 inline int minSamplesForCWCountExplicit(int num_cw,
                                         Modulation mod,
-                                        int lifting_z,
                                         int total_carriers,
                                         bool use_pilots,
                                         int pilot_spacing,
@@ -166,8 +165,7 @@ inline int minSamplesForCWCountExplicit(int num_cw,
     if (samples_per_symbol <= 0) return 0;
     const int training_samples = 2 * samples_per_symbol;
     if (num_cw <= 0 || total_carriers <= 0) return training_samples;
-    // Active codeword length for the current burst: z=27 -> n=648, z=81 -> n=1944.
-    const int codeword_bits = (lifting_z == 81) ? 1944 : 648;
+    const int codeword_bits = 648;  // n=648 LDPC-sized codewords
     const int bits_per_symbol =
         bitsPerOFDMSymbol(total_carriers, use_pilots, pilot_spacing, mod);
     if (bits_per_symbol <= 0) return training_samples;
@@ -182,10 +180,9 @@ inline int minSamplesForCWCountExplicit(int num_cw,
 inline int minSamplesForCWCount(int num_cw,
                                 Modulation mod,
                                 CodeRate rate,
-                                int lifting_z,
                                 int total_carriers,
                                 int samples_per_symbol) {
-    return minSamplesForCWCountExplicit(num_cw, mod, lifting_z, total_carriers,
+    return minSamplesForCWCountExplicit(num_cw, mod, total_carriers,
                                         /*use_pilots=*/true,
                                         recommendedPilotSpacing(mod, rate),
                                         samples_per_symbol);

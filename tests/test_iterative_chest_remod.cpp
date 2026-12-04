@@ -127,7 +127,6 @@ struct Case {
     Modulation mod;
     CodeRate rate;
     int cw_count;
-    int lifting_z;
     bool channel_interleave;
     bool carrier_ldpc;
     bool short_payload;
@@ -136,7 +135,7 @@ struct Case {
 std::string describe(const Case& c) {
     std::ostringstream os;
     os << modName(c.mod) << " " << rateName(c.rate) << " cw=" << c.cw_count
-       << " z=" << c.lifting_z << " chan_il=" << (c.channel_interleave ? 1 : 0)
+       << " chan_il=" << (c.channel_interleave ? 1 : 0)
        << " carrier_ldpc=" << (c.carrier_ldpc ? 1 : 0)
        << " payload=" << (c.short_payload ? "short" : "full");
     return os.str();
@@ -146,7 +145,7 @@ std::string describe(const Case& c) {
 // the transmitter would hand to encodeFixedFrame().
 Bytes buildFrameBytes(const Case& c, std::mt19937& rng) {
     const size_t bytes_per_cw =
-        v2::getBytesPerCodewordZ(c.rate, c.lifting_z);
+        v2::ldpcInfoBytesPerCodeword(c.rate);
     const size_t capacity = bytes_per_cw * static_cast<size_t>(c.cw_count);
     require(capacity > v2::DataFrame::HEADER_SIZE + v2::DataFrame::CRC_SIZE,
             "rung capacity too small for a data frame");
@@ -194,8 +193,7 @@ size_t runRoundTrip(const Case& c, std::mt19937& rng) {
     // ---- TRANSMIT ----------------------------------------------------------
     const Bytes frame_bytes = buildFrameBytes(c, rng);
     const Bytes encoded = v2::encodeFixedFrame(frame_bytes, c.rate, c.cw_count,
-                                               c.channel_interleave, bits_per_symbol,
-                                               c.lifting_z);
+                                               c.channel_interleave, bits_per_symbol);
     require(!encoded.empty(), "encodeFixedFrame produced nothing");
     (void)tx.modulate(encoded);
     const Symbol tx_grid = tx.getLastDataCarrierSymbolsForTesting();
@@ -206,7 +204,7 @@ size_t runRoundTrip(const Case& c, std::mt19937& rng) {
     // ---- RECEIVE (noiseless LLRs — this test is about the MAPPING, not the PHY) --
     auto status = v2::decodeFixedFrame(bytesToSoftBits(encoded), c.rate, c.cw_count,
                                        c.channel_interleave, bits_per_symbol,
-                                       nullptr, nullptr, c.lifting_z);
+                                       nullptr, nullptr);
     require(status.allSuccess(), "noiseless decode failed");
     require(!status.usedAnyPerturbation(), "noiseless decode needed perturbation");
 
@@ -218,7 +216,7 @@ size_t runRoundTrip(const Case& c, std::mt19937& rng) {
     // ---- RE-ENCODE + RE-MODULATE (what the feature actually does) -----------
     const Bytes re_encoded = v2::encodeFixedFrame(reassembled, c.rate, c.cw_count,
                                                   c.channel_interleave,
-                                                  bits_per_symbol, c.lifting_z);
+                                                  bits_per_symbol);
     require(re_encoded == encoded,
             "re-encoded air bytes differ from the transmitted air bytes");
 
@@ -258,11 +256,10 @@ int main() {
             for (Modulation mod : {Modulation::QPSK, Modulation::QAM8, Modulation::QAM16}) {
                 for (CodeRate rate : {CodeRate::R1_2, CodeRate::R2_3, CodeRate::R3_4}) {
                     for (int cw : {1, 2, 4, 8}) {
-                        constexpr int z = 27;  // every data codeword is short LDPC
                         for (bool chan_il : {false, true}) {
                             for (bool carrier_ldpc : {false, true}) {
                                 for (bool short_payload : {false, true}) {
-                                    Case c{mod, rate, cw, z, chan_il,
+                                    Case c{mod, rate, cw, chan_il,
                                            carrier_ldpc, short_payload};
                                     try {
                                         symbols_compared += runRoundTrip(c, rng);
@@ -291,7 +288,7 @@ int main() {
     //    differ. Without this the sweep above could be passing vacuously.
     // -------------------------------------------------------------------------
     TEST("a single corrupted information byte changes the re-modulated X") {
-        const Case c{Modulation::QAM16, CodeRate::R2_3, 4, 27, false, false, false};
+        const Case c{Modulation::QAM16, CodeRate::R2_3, 4, false, false, false};
         const ModemConfig cfg = makeConfig(c.mod, c.rate);
         OFDMChirpWaveform tx(cfg);
         tx.configure(c.mod, c.rate);
@@ -303,7 +300,7 @@ int main() {
         Bytes frame_bytes = buildFrameBytes(c, rng);
         const Bytes encoded = v2::encodeFixedFrame(frame_bytes, c.rate, c.cw_count,
                                                    c.channel_interleave,
-                                                   bits_per_symbol, c.lifting_z);
+                                                   bits_per_symbol);
         (void)tx.modulate(encoded);
         const Symbol tx_grid = tx.getLastDataCarrierSymbolsForTesting();
 
@@ -312,7 +309,7 @@ int main() {
         corrupted[40] = static_cast<uint8_t>(corrupted[40] ^ 0x01u);
         const Bytes bad_encoded = v2::encodeFixedFrame(corrupted, c.rate, c.cw_count,
                                                        c.channel_interleave,
-                                                       bits_per_symbol, c.lifting_z);
+                                                       bits_per_symbol);
         require(bad_encoded != encoded, "corruption did not change the air bytes");
 
         OFDMChirpWaveform rx(cfg);

@@ -127,26 +127,6 @@ void test_qam16_control_peek_is_subfixed() {
           "two complete CWs should still escalate for a 4-CW fixed frame");
     CHECK(!hasSubFixedFrameSoftBits(FIXED_CW * LDPC_BLOCK, FIXED_CW, LDPC_BLOCK),
           "a full fixed-frame soft-bit buffer should not be treated as a peek");
-
-    // Long-LDPC regression: one Z=81 codeword is 1944 bits.  For the nearest
-    // QPSK R3/4 physical geometry (cw3/Z81), that first codeword must trigger
-    // the same wait/escalation as the short-code peek above.  Passing the old
-    // hardcoded 648-bit block size makes 1944 look exactly like a full cw3
-    // frame and was the mechanism behind the streaming 0/0 decode.
-    constexpr size_t LONG_LDPC_BLOCK = 1944;
-    constexpr int LONG_FIXED_CW = 3;
-    CHECK(hasSubFixedFrameSoftBits(LONG_LDPC_BLOCK,
-                                   LONG_FIXED_CW,
-                                   LONG_LDPC_BLOCK),
-          "one Z81 codeword must remain a sub-frame peek for cw3/Z81");
-    CHECK(!hasSubFixedFrameSoftBits(LONG_LDPC_BLOCK,
-                                    LONG_FIXED_CW,
-                                    LDPC_BLOCK),
-          "regression control: the old Z27 constant misclassifies cw3/Z81 as complete");
-    CHECK(!hasSubFixedFrameSoftBits(LONG_FIXED_CW * LONG_LDPC_BLOCK,
-                                    LONG_FIXED_CW,
-                                    LONG_LDPC_BLOCK),
-          "three Z81 codewords are the complete cw3/Z81 frame");
 }
 
 void test_descriptor_current_anchor_controls_warm_handoff() {

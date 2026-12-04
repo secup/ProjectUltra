@@ -1,8 +1,8 @@
 #pragma once
 
 // Traffic-class PHY profiles — the per-frame structural overrides that let a
-// FILE transfer run an aggressive high-throughput PHY (long LDPC + deep time
-// interleave + thin pilots) while chat messages and ACK/control frames stay on
+// FILE transfer run an aggressive high-throughput PHY (deep time interleave +
+// thin pilots) while chat messages and ACK/control frames stay on
 // the responsive default. The discriminator is the FRAME TYPE plus, for a plain
 // DATA frame, whether a file transfer is active:
 //
@@ -53,24 +53,23 @@ inline TrafficClass classifyTraffic(v2::FrameType type, bool file_transfer_activ
 // Structural PHY knobs that the traffic class overrides. Modulation/code-rate
 // stay with SNR negotiation and are intentionally NOT here.
 struct TrafficProfile {
-    int  ldpc_lifting_z;    // 27 -> n=648 codeword, 81 -> n=1944 long codeword
     int  pilot_spacing;     // smaller = denser pilots (better CSI, fewer data carriers)
     bool deep_interleave;   // cross-frame time interleave (fade diversity)
     int  interleave_depth;  // # frames spanned when deep_interleave (else 1)
 };
 
-// Target profiles. Control/Chat are today's proven defaults (n=648, dense
-// pilots, no cross-frame interleave). File is the coupled high-throughput
+// Target profiles. Control/Chat are today's proven defaults (dense pilots, no
+// cross-frame interleave). File is the coupled high-throughput
 // config; its knobs are activated + measured incrementally in later steps.
 inline TrafficProfile profileFor(TrafficClass cls) {
     switch (cls) {
         case TrafficClass::File:
-            return TrafficProfile{ /*z=*/81, /*pilot_spacing=*/10,
+            return TrafficProfile{ /*pilot_spacing=*/10,
                                    /*deep_interleave=*/true, /*interleave_depth=*/16 };
         case TrafficClass::Control:
         case TrafficClass::Chat:
         default:
-            return TrafficProfile{ /*z=*/27, /*pilot_spacing=*/5,
+            return TrafficProfile{ /*pilot_spacing=*/5,
                                    /*deep_interleave=*/false, /*interleave_depth=*/1 };
     }
 }

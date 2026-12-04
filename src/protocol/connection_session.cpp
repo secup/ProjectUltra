@@ -550,10 +550,8 @@ void Connection::setForcedFrameCodewords(int cw_count, bool forced) {
 
     const bool bounded_variable_mc_dpsk = usesBoundedVariableMCDPSKFrames();
     if (isOFDMMode(negotiated_mode_) || bounded_variable_mc_dpsk) {
-        // Re-evaluate the complete physical tuple even when the logical CW is
-        // unchanged. A newly forced logical count disables either experimental
-        // Z81 substitution; returning early here could leave ARQ on the old long
-        // tuple while the PHY reverts to the descriptor's logical/Z27 policy.
+        // Re-evaluate the ARQ's physical geometry and timing even when the
+        // logical CW is unchanged.
         configureArqForCurrentDataMode();
     }
 
@@ -1231,9 +1229,9 @@ void Connection::enterDisconnected(const std::string& reason) {
     deferred_arq_failure_seq_valid_ = false;
     arq_.reset();
     // SelectiveRepeatARQ::reset intentionally preserves negotiated geometry.
-    // A session boundary does not: no transfer-scoped Z=81 state may leak into
+    // A session boundary does not: no transfer-scoped geometry may leak into
     // descriptor-less traffic in the next connection attempt.
-    arq_.setFixedFrameGeometry(data_frame_cw_count_, /*lifting_z=*/27);
+    arq_.setFixedFrameCodewords(data_frame_cw_count_);
     soft_combine_harq_.clear();
     file_transfer_.cancel();
     queued_file_path_.reset();

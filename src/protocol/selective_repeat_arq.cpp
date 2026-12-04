@@ -339,27 +339,15 @@ void SelectiveRepeatARQ::setCodeRate(CodeRate rate) {
     }
 }
 
-void SelectiveRepeatARQ::setFixedFrameGeometry(int cw_count, int lifting_z) {
+void SelectiveRepeatARQ::setFixedFrameCodewords(int cw_count) {
     cw_count = v2::sanitizeFixedFrameCodewords(cw_count);
-    lifting_z = (lifting_z == 81) ? 81 : 27;
-    if (cw_count == fixed_frame_codewords_ &&
-        lifting_z == fixed_frame_lifting_z_) {
+    if (cw_count == fixed_frame_codewords_) {
         return;
     }
 
     fixed_frame_codewords_ = cw_count;
-    fixed_frame_lifting_z_ = lifting_z;
     abortPendingTx();
-    LOG_MODEM(INFO, "SR-ARQ: Fixed frame geometry set to cw=%d z=%d",
-              fixed_frame_codewords_, fixed_frame_lifting_z_);
-}
-
-void SelectiveRepeatARQ::setFixedFrameCodewords(int cw_count) {
-    setFixedFrameGeometry(cw_count, fixed_frame_lifting_z_);
-}
-
-void SelectiveRepeatARQ::setFixedFrameLiftingZ(int lifting_z) {
-    setFixedFrameGeometry(fixed_frame_codewords_, lifting_z);
+    LOG_MODEM(INFO, "SR-ARQ: Fixed frame geometry set to cw=%d", fixed_frame_codewords_);
 }
 
 bool SelectiveRepeatARQ::sendData(const Bytes& data) {
@@ -474,16 +462,16 @@ bool SelectiveRepeatARQ::sendFixedDataWithTypeAndFlags(const Bytes& data,
 
     // The session's OFDM DATA layout decides how much one frame carries (INV-OFDM-FRAME-001).
     const size_t capacity = v2::ofdmSessionPayloadCapacity(
-        code_rate_, fixed_frame_codewords_, fixed_frame_lifting_z_);
+        code_rate_, fixed_frame_codewords_);
     if (data.size() > capacity) {
         // makeFixedDataFrame() is a general helper with legacy truncation
         // semantics. Production ARQ must never inherit that behavior: accepting
         // an old-geometry chunk after a rate/CW shrink would report delivery for
         // bytes that were never put on wire.
         LOG_MODEM(ERROR,
-                  "SR-ARQ: Refusing oversized fixed payload (%zu > %zu bytes, %s cw=%d z=%d)",
+                  "SR-ARQ: Refusing oversized fixed payload (%zu > %zu bytes, %s cw=%d)",
                   data.size(), capacity, codeRateToString(code_rate_),
-                  fixed_frame_codewords_, fixed_frame_lifting_z_);
+                  fixed_frame_codewords_);
         return false;
     }
 
@@ -491,8 +479,7 @@ bool SelectiveRepeatARQ::sendFixedDataWithTypeAndFlags(const Bytes& data,
     size_t slot = seqToSlot(seq);
 
     auto frame = v2::makeFixedDataFrame(local_call_, remote_call_, seq, data,
-                                        code_rate_, fixed_frame_codewords_,
-                                        fixed_frame_lifting_z_, capacity);
+                                        code_rate_, fixed_frame_codewords_, capacity);
     frame.type = frame_type;
     frame.flags = stampMoveEpochFlags(dataFrameFlags(flags), seq);
 
@@ -525,9 +512,8 @@ bool SelectiveRepeatARQ::sendFixedDataWithTypeAndFlags(const Bytes& data,
     tx_in_flight_++;
     rearmOutstandingTimeouts();
 
-    LOG_MODEM(DEBUG, "SR-ARQ: Sent fixed %s seq=%d slot=%zu cw=%d z=%d, window=[%d,%d)",
+    LOG_MODEM(DEBUG, "SR-ARQ: Sent fixed %s seq=%d slot=%zu cw=%d, window=[%d,%d)",
               v2::frameTypeToString(frame_type), seq, slot, fixed_frame_codewords_,
-              fixed_frame_lifting_z_,
               tx_base_seq_, tx_next_seq_);
     if (ultra::phyDiagnosticsEnabled()) {
         std::ostringstream oss;
@@ -541,7 +527,6 @@ bool SelectiveRepeatARQ::sendFixedDataWithTypeAndFlags(const Bytes& data,
             << " payload_bytes=" << data.size()
             << " frame_bytes=" << tx_window_[slot].frame_data.size()
             << " cw=" << fixed_frame_codewords_
-            << " z=" << fixed_frame_lifting_z_
             << " in_flight=" << tx_in_flight_
             << " window=" << config_.window_size
             << " timeout_ms=" << tx_window_[slot].timeout_ms;

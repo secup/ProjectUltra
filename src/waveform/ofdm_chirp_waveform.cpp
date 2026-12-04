@@ -1422,14 +1422,9 @@ bool OFDMChirpWaveform::process(SampleSpan samples) {
             soft_bits_.insert(soft_bits_.end(), chunk.begin(), chunk.end());
         }
 
-        // CarrierLDPC interleaves in 648-bit AIR-BLOCK units (kLdpcCodewordBits),
-        // NOT LDPC z-codewords. TX computes Ncw = encoded_bytes / 81 (line 393),
-        // so a z=81 (1944-bit) codeword is THREE 648-bit air blocks. RX MUST count
-        // the same way or the de-interleave length + permutation diverge from TX:
-        // z=81 2-CW frame is 3888 air bits = Ncw 6 (NOT 2). Dividing by codeword_bits
-        // (=1944) would give Ncw 2 → applyCarrierLdpcInverse builds out(1296) and drops
-        // 2/3 of the LLRs with the wrong permutation. For z=27 the two agree
-        // (soft_bits / 648).
+        // CarrierLDPC interleaves in 648-bit AIR-BLOCK units (LDPC_CODEWORD_BITS); TX
+        // computes Ncw = encoded_bytes / 81, so RX counts the same blocks (soft_bits / 648)
+        // or the de-interleave length + permutation diverge from TX.
         const size_t codeword_count = soft_bits_.size() / LDPC_CODEWORD_BITS;
         const bool eligible = carrierLdpcPlumbingEligible() &&
             !soft_bits_.empty() &&
@@ -1711,11 +1706,9 @@ int OFDMChirpWaveform::getMinSamplesForCWCount(int num_cw) const {
     // cannot apply mod/rate inline). Delegating here (rather than copying the
     // arithmetic) makes the live-object path and the pure query ONE implementation;
     // they cannot drift.
-    // Every data codeword is short LDPC (Z=27, n=648).
     return ofdm_link_adaptation::minSamplesForCWCountExplicit(
         num_cw,
         config_.modulation,
-        /*lifting_z=*/27,
         static_cast<int>(config_.num_carriers),
         config_.use_pilots,
         static_cast<int>(config_.pilot_spacing),

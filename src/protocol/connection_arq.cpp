@@ -42,13 +42,10 @@ uint32_t ackRepeatDelayForControlAirtimeMs(uint32_t control_airtime_ms) {
            connection_policy::kCarrierSenseSackCoalesceMs;
 }
 
-Bytes makeOFDMBurstPadPayload(CodeRate rate, int cw_count, size_t pad_index,
-                              int lifting_z = 27) {
+Bytes makeOFDMBurstPadPayload(CodeRate rate, int cw_count, size_t pad_index) {
     // A pad frame keeps the v2 layout (the compact encoder sends only frames addressed to the
     // peer), so it is sized by the v2 capacity.
-    const size_t capacity = (lifting_z == 81)
-        ? v2::getFixedFramePayloadCapacityZ(rate, cw_count, 81)
-        : v2::getFixedFramePayloadCapacity(rate, cw_count);
+    const size_t capacity = v2::getFixedFramePayloadCapacity(rate, cw_count);
     Bytes payload(capacity);
     if (payload.empty()) {
         return payload;
@@ -955,10 +952,9 @@ void Connection::configureArqForCurrentDataMode() {
     arq_.setAckTimeoutTable(nullptr, 0);
     arq_.setTxInFlightCap(0);  // only a young MC-DPSK fallback spell caps it (below)
     arq_.setCodeRate(data_code_rate_);
-    // Fixed DATA serialization and the PHY descriptor consume the same (cw, Z) tuple.
+    // Fixed DATA serialization and the PHY descriptor consume the same codeword count.
     const int physical_data_cw = data_frame_cw_count_;
-    constexpr int physical_data_z = 27;
-    arq_.setFixedFrameGeometry(physical_data_cw, physical_data_z);
+    arq_.setFixedFrameCodewords(physical_data_cw);
     arq_.setAckBatchThroughMoreFrag(false);
     arq_.setSackDelaySlidesOnData(false);
 
@@ -1099,14 +1095,13 @@ void Connection::configureArqForCurrentDataMode() {
         arq_.setAckBatchSize(connection_policy::ofdmAckBatchSize(near_awgn_ofdm));
 
         const auto timing = connection_policy::wideOFDMFrameTiming(
-            data_modulation_, data_code_rate_, physical_data_cw,
-            physical_data_z);
+            data_modulation_, data_code_rate_, physical_data_cw);
         const auto control_timing = connection_policy::wideOFDMFrameTiming(
             wideOFDMControlModulationForData(data_modulation_), CodeRate::R1_4);
         const uint32_t control_ack_airtime_ms = control_timing.ack_ms;
         const uint32_t burst_airtime_ms = connection_policy::wideOFDMBurstAirtimeMs(
             data_modulation_, data_code_rate_, arq_.getWindowSize(),
-            physical_data_cw, physical_data_z);
+            physical_data_cw);
         // The tone-burst group-ack fires ONE prompt ack per received burst; a lost ack is
         // backstopped by the sender's ARQ retransmit (which re-sends the group, and the
         // receiver re-acks). Repeating it would key the receiver down for seconds of
@@ -1127,20 +1122,14 @@ void Connection::configureArqForCurrentDataMode() {
         arq_.setAckRepeatPeerBurstGuardMs(arq_.getSackDelay());
         arq_.setAckRepeatDelay(ackRepeatDelayForControlAirtimeMs(control_ack_airtime_ms));
 
-        const uint32_t ack_timeout_ms = physical_data_z == 81
-            ? connection_policy::unifiedBurstAckTimeoutMs(
-                  data_modulation_, data_code_rate_, physical_data_cw,
-                  arq_.getWindowSize(), physical_data_z,
-                  wideOFDMControlModulationForData(data_modulation_),
-                  arq_.getSackDelay())
-            : connection_policy::computeWideOFDMAckTimeoutMs(
-                  data_modulation_, data_code_rate_, arq_.getWindowSize(),
-                  arq_.getSackDelay(), kWideOFDMAckRepeatCount,
-                  physical_data_cw);
+        const uint32_t ack_timeout_ms = connection_policy::computeWideOFDMAckTimeoutMs(
+            data_modulation_, data_code_rate_, arq_.getWindowSize(),
+            arq_.getSackDelay(), kWideOFDMAckRepeatCount,
+            physical_data_cw);
         arq_.setAckTimeout(ack_timeout_ms);
 
         LOG_MODEM(INFO,
-                  "Connection: ARQ window=%zu, timeout=%.2fs (data=%ums, burst=%ums, ack=%ums/control=%ums x%d), max_retries=%d, ack_batch=%u, sack_delay=%ums, sack_slides=%d, physical_sack_hold=%ums, tail_sack=%ums, ack_repeat=%d, ack_repeat_delay=%ums, ack_repeat_guard=%ums, cw=%d, z=%d (OFDM %s %s)",
+                  "Connection: ARQ window=%zu, timeout=%.2fs (data=%ums, burst=%ums, ack=%ums/control=%ums x%d), max_retries=%d, ack_batch=%u, sack_delay=%ums, sack_slides=%d, physical_sack_hold=%ums, tail_sack=%ums, ack_repeat=%d, ack_repeat_delay=%ums, ack_repeat_guard=%ums, cw=%d (OFDM %s %s)",
                   arq_.getWindowSize(),
                   ack_timeout_ms / 1000.0f,
                   timing.data_ms,
@@ -1158,7 +1147,6 @@ void Connection::configureArqForCurrentDataMode() {
                   arq_.getAckRepeatDelay(),
                   arq_.getAckRepeatPeerBurstGuardMs(),
                   physical_data_cw,
-                  physical_data_z,
                   modulationToString(data_modulation_),
                   codeRateToString(data_code_rate_));
     }
@@ -1189,8 +1177,7 @@ LatentRateCandidateGeometry Connection::latentRateCandidateGeometryFor(
         out.force_full_group_start = false;
         out.cw_count = connection_policy::receiverRateCommandCandidateCWCount(
             mod, rate, WaveformMode::OFDM_NARROW, config_.forced_cw_count);
-        constexpr int lifting_z = 27;
-        const size_t arq_payload = v2::ofdmSessionPayloadCapacity(rate, out.cw_count, lifting_z);
+        const size_t arq_payload = v2::ofdmSessionPayloadCapacity(rate, out.cw_count);
         if (arq_payload <= FileTransferController::FILE_DATA_OVERHEAD) {
             return out;
         }
@@ -1211,10 +1198,9 @@ LatentRateCandidateGeometry Connection::latentRateCandidateGeometryFor(
     }
     out.cw_count = connection_policy::receiverRateCommandCandidateCWCount(
         mod, rate, WaveformMode::OFDM_CHIRP, config_.forced_cw_count);
-    constexpr int lifting_z = 27;
 
     const size_t arq_payload = v2::ofdmSessionPayloadCapacity(
-        rate, out.cw_count, lifting_z);
+        rate, out.cw_count);
     if (arq_payload <= FileTransferController::FILE_DATA_OVERHEAD) {
         return out;
     }
@@ -1228,12 +1214,12 @@ LatentRateCandidateGeometry Connection::latentRateCandidateGeometryFor(
     const uint32_t candidate_ceiling = connection_policy::burstAirtimeCeilingMs(
         mod, rate, /*sender_clean_group_streak=*/0);
     out.frames_per_cycle = connection_policy::wideOFDMBurstFrameBudget(
-        mod, rate, out.cw_count, candidate_window, candidate_ceiling, lifting_z,
+        mod, rate, out.cw_count, candidate_window, candidate_ceiling,
         force_full_group_start
             ? connection_policy::kWideOFDMFullAnchorExtraMs
             : 0u);
     out.burst_airtime_ms = connection_policy::wideOFDMBurstAirtimeMs(
-        mod, rate, out.frames_per_cycle, out.cw_count, lifting_z);
+        mod, rate, out.frames_per_cycle, out.cw_count);
     if (force_full_group_start && out.frames_per_cycle > 1) {
         out.burst_airtime_ms += connection_policy::kWideOFDMFullAnchorExtraMs;
     }
@@ -1246,7 +1232,7 @@ LatentRateCandidateGeometry Connection::latentRateCandidateGeometryFor(
     };
     out.value.frame_airtime_s =
         static_cast<float>(connection_policy::wideOFDMFrameTiming(
-                               mod, rate, out.cw_count, lifting_z).data_ms) /
+                               mod, rate, out.cw_count).data_ms) /
         1000.0f;
     return out;
 }
@@ -1279,11 +1265,10 @@ void Connection::appendSilentSingletonDescriptorPad(std::vector<Bytes>& frames) 
         negotiated_mode_ == WaveformMode::OFDM_NARROW && on_transmit_burst_ != nullptr;
     if (!after_silence && !unconfirmed_rung && !narrow_singleton) return;
     const int cw = data_frame_cw_count_;
-    constexpr int z = 27;
     frames.push_back(v2::makeFixedDataFrame(
         local_call_, v2::kOFDMBurstPadCallsign, v2::kOFDMBurstPadSeq,
-        makeOFDMBurstPadPayload(data_code_rate_, cw, /*pad_index=*/0, z),
-        data_code_rate_, cw, z).serialize());
+        makeOFDMBurstPadPayload(data_code_rate_, cw, /*pad_index=*/0),
+        data_code_rate_, cw).serialize());
     LOG_MODEM(INFO,
               "Connection: singleton %s padded 1 -> 2 frames so a descriptor carries it (%s %s)",
               unconfirmed_rung ? "on an unconfirmed rung switch"
@@ -1354,16 +1339,14 @@ size_t Connection::burstAirtimeBudgetFrames(
         data_modulation_, data_code_rate_, trusted_clean_streak);
     return connection_policy::wideOFDMBurstFrameBudget(
         data_modulation_, data_code_rate_, data_frame_cw_count_, max_frames,
-        ceiling_ms, /*lifting_z=*/27,
+        ceiling_ms,
         force_full_group_start
             ? connection_policy::kWideOFDMFullAnchorExtraMs
             : 0u);
 }
 
 uint32_t Connection::unifiedBurstAckTimeoutMs(size_t burst_frames) const {
-    // DATA and control frames are both short LDPC (z=27).
-    constexpr int data_z = 27;
-    // Single source of truth (testable across the whole mod/rate/cw/z matrix):
+    // Single source of truth (testable across the whole mod/rate/cw matrix):
     // connection_policy::unifiedBurstAckTimeoutMs. It budgets burst airtime + the receiver's
     // SACK-coalesce holdoff (omit it and the sender times out before the receiver's held ACK)
     // + decode jitter + ack-return + turnaround + the
@@ -1372,7 +1355,7 @@ uint32_t Connection::unifiedBurstAckTimeoutMs(size_t burst_frames) const {
     // guarantees coverage of the receiver's full physical hold (the sender's own configured value is
     // its shorter sliding delay, not necessarily the peer's full-burst coalesce hold).
     return connection_policy::unifiedBurstAckTimeoutMs(
-        data_modulation_, data_code_rate_, data_frame_cw_count_, burst_frames, data_z,
+        data_modulation_, data_code_rate_, data_frame_cw_count_, burst_frames,
         wideOFDMControlModulationForData(data_modulation_), arq_.getSackDelay());
 }
 
@@ -1473,16 +1456,14 @@ void Connection::flushBurstBuffer() {
         const size_t pad_count =
             connection_policy::kBurstGroupFrames - remainder;
         const int pad_cw = data_frame_cw_count_;
-        constexpr int pad_z = 27;
         for (size_t i = 0; i < pad_count; ++i) {
             auto pad_frame = v2::makeFixedDataFrame(
                 local_call_,
                 v2::kOFDMBurstPadCallsign,
                 static_cast<uint16_t>(v2::kOFDMBurstPadSeq - i),
-                makeOFDMBurstPadPayload(data_code_rate_, pad_cw, i, pad_z),
+                makeOFDMBurstPadPayload(data_code_rate_, pad_cw, i),
                 data_code_rate_,
-                pad_cw,
-                pad_z).serialize();
+                pad_cw).serialize();
             burst_tx_buffer_.push_back(pad_frame);
         }
         LOG_MODEM(INFO,

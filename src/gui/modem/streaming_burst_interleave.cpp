@@ -388,7 +388,7 @@ void StreamingDecoder::accumulateBurstFrames() {
         // "missing logic from the original burst path"). Drop the descriptor latch so the
         // next BURST_HEADER re-sets it.
         // The callback may synchronously trigger the next half-duplex action.
-        // Drop both copies of the old group's lifting geometry before it runs.
+        // Drop both copies of the old group's descriptor geometry before it runs.
         clearActiveBurstDescriptorGeometry();
         if (burst_transport_rx_ && burst_group_callback_) {
             const bool geometry_proven =
@@ -1269,7 +1269,7 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
                 members * burst_min_block_ +
                 protocol::connection_policy::kWideOFDMFullAnchorExtraSamples +
                 protocol::connection_policy::wideOFDMWireFrameSamplesForCodewords(
-                    Modulation::QPSK, CodeRate::R1_4, 1, 27);
+                    Modulation::QPSK, CodeRate::R1_4, 1);
             if (end > to_anchor) noteDeliveredGroupAnchorAbs(end - to_anchor, end);
         }
     }

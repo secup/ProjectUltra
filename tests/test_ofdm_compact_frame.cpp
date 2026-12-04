@@ -60,35 +60,35 @@ void testCodec() {
     const uint32_t alpha = v2::hashCallsign("ALPHA"), bravo = v2::hashCallsign("BRAVO");
     for (CodeRate rate : {CodeRate::R1_4, CodeRate::R1_2, CodeRate::R2_3, CodeRate::R3_4}) {
         for (int cw : {1, 4, 5, 8, 16}) {
-            const size_t info = of::infoBytesFor(rate, cw, 27);
+            const size_t info = of::infoBytesFor(rate, cw);
             const size_t capacity = info - of::kHeaderBytes;
             CHECK(capacity == v2::getFixedFramePayloadCapacity(rate, cw) + 11,
                   "compact capacity is the v2 one + 11 bytes (cw " << cw << ")");
             auto frame = v2::makeFixedDataFrame("ALPHA", "BRAVO", 0x1234, randomBytes(rng, capacity),
-                                                rate, cw, 27, capacity);
+                                                rate, cw, capacity);
             frame.flags = static_cast<uint8_t>(v2::Flags::VERSION_V2 | v2::Flags::MORE_FRAG);
             const Bytes v2_bytes = frame.serialize();
             of::Position pos;
             pos.index = cw % 3;
             pos.count = 3;
-            const auto air = of::encode(v2_bytes, rate, cw, 27, pos);
+            const auto air = of::encode(v2_bytes, rate, cw, pos);
             CHECK(air.has_value(), "a full compact frame encodes");
             if (!air) continue;
             const size_t bits = static_cast<size_t>(cw) * 648;
             CHECK(air->size() * 8 == bits, "same air geometry as the v2 frame");
             const auto llr = llrsFor(*air, bits);
-            const auto d = of::decode(llr, rate, cw, 27, alpha, bravo, /*session_known=*/true);
+            const auto d = of::decode(llr, rate, cw, alpha, bravo, /*session_known=*/true);
             CHECK(d.ok && d.compact, "decodes as compact");
             CHECK(d.frame == v2_bytes, "rebuilds the v2 frame byte for byte (cw " << cw << ")");
             CHECK(d.position.index == pos.index && d.position.count == 3, "carries its position");
-            const auto other = of::decode(llr, rate, cw, 27, alpha, v2::hashCallsign("CHARLIE"), true);
+            const auto other = of::decode(llr, rate, cw, alpha, v2::hashCallsign("CHARLIE"), true);
             CHECK(!other.ok, "another session's receiver rejects it");
-            const auto unknown = of::decode(llr, rate, cw, 27, 0, 0, /*session_known=*/false);
+            const auto unknown = of::decode(llr, rate, cw, 0, 0, /*session_known=*/false);
             CHECK(!unknown.ok, "a receiver outside the session cannot verify it");
             // The v2 layout still decodes, through the same call.
             if (v2_bytes.size() > info) continue;  // the compact capacity does not fit v2
-            const auto v2_air = v2::encodeTurboFixedFrame(v2_bytes, rate, cw, 27);
-            const auto dv = of::decode(llrsFor(v2_air, bits), rate, cw, 27, alpha, bravo, true);
+            const auto v2_air = v2::encodeTurboFixedFrame(v2_bytes, rate, cw);
+            const auto dv = of::decode(llrsFor(v2_air, bits), rate, cw, alpha, bravo, true);
             CHECK(dv.ok && !dv.compact, "the v2 layout is accepted too");
         }
     }
@@ -96,8 +96,8 @@ void testCodec() {
     {
         auto frame = v2::makeFixedDataFrame("ALPHA", "BRAVO", 9, randomBytes(rng, 40), CodeRate::R1_2, 5);
         const Bytes v2_bytes = frame.serialize();
-        const auto v2_air = v2::encodeTurboFixedFrame(v2_bytes, CodeRate::R1_2, 5, 27);
-        const auto st = of::decodeStatus(llrsFor(v2_air, 5 * 648), CodeRate::R1_2, 5, 27, alpha, bravo, true);
+        const auto v2_air = v2::encodeTurboFixedFrame(v2_bytes, CodeRate::R1_2, 5);
+        const auto st = of::decodeStatus(llrsFor(v2_air, 5 * 648), CodeRate::R1_2, 5, alpha, bravo, true);
         CHECK(st.allSuccess() && st.reassemble() == v2_bytes, "v2 layout through decodeStatus");
     }
     // Position byte.
@@ -116,25 +116,24 @@ void testCodec() {
     {
         const CodeRate rate = CodeRate::R1_4;
         const int cw = 4;
-        const size_t capacity = of::infoBytesFor(rate, cw, 27) - of::kHeaderBytes;
-        auto frame = v2::makeFixedDataFrame("ALPHA", "BRAVO", 77, randomBytes(rng, capacity), rate, cw,
-                                            27, capacity);
+        const size_t capacity = of::infoBytesFor(rate, cw) - of::kHeaderBytes;
+        auto frame = v2::makeFixedDataFrame("ALPHA", "BRAVO", 77, randomBytes(rng, capacity), rate, cw, capacity);
         of::Position pos;
         pos.index = 1;
         pos.count = 2;
-        const auto air = of::encode(frame.serialize(), rate, cw, 27, pos);
-        const auto d = of::decode(llrsFor(*air, cw * 648), rate, cw, 27, alpha, bravo, true);
+        const auto air = of::encode(frame.serialize(), rate, cw, pos);
+        const auto d = of::decode(llrsFor(*air, cw * 648), rate, cw, alpha, bravo, true);
         Bytes info = d.hard_info;
         CHECK(info.size() > of::kHeaderBytes + 10, "the decode exposes its information bytes");
         if (info.size() > of::kHeaderBytes + 10) {
             info[of::kHeaderBytes + 5] ^= 0x5A;  // a payload error
-            const auto h = of::parseHeader(info, rate, cw, 27, alpha, bravo);
+            const auto h = of::parseHeader(info, rate, cw, alpha, bravo);
             CHECK(h && h->seq == 77 && h->position.index == 1 && h->position.count == 2,
                   "a frame with payload errors is still identified by its header CRC");
-            CHECK(!of::parseHeader(info, rate, cw, 27, alpha, v2::hashCallsign("CHARLIE")),
+            CHECK(!of::parseHeader(info, rate, cw, alpha, v2::hashCallsign("CHARLIE")),
                   "the header CRC is session-seeded");
             info[1] ^= 0x01;  // a header error
-            CHECK(!of::parseHeader(info, rate, cw, 27, alpha, bravo),
+            CHECK(!of::parseHeader(info, rate, cw, alpha, bravo),
                   "a header error fails the header CRC");
         }
     }
@@ -162,10 +161,10 @@ std::vector<Member> runBurst(bool session, int n, size_t payload_bytes, std::vec
     const int cw = 5;
     std::mt19937 rng(3);
     std::vector<Bytes> frames;
-    const size_t capacity = v2::ofdmSessionPayloadCapacity(rate, cw, 27);
+    const size_t capacity = v2::ofdmSessionPayloadCapacity(rate, cw);
     for (int i = 0; i < n; ++i) {
         auto f = v2::makeFixedDataFrame("ALPHA", "BRAVO", static_cast<uint16_t>(100 + i),
-                                        randomBytes(rng, payload_bytes), rate, cw, 27, capacity);
+                                        randomBytes(rng, payload_bytes), rate, cw, capacity);
         f.flags = static_cast<uint8_t>(v2::Flags::VERSION_V2 |
                                        (i + 1 < n ? v2::Flags::MORE_FRAG : v2::Flags::FINAL));
         frames.push_back(f.serialize());
@@ -216,7 +215,7 @@ std::vector<Member> runBurst(bool session, int n, size_t payload_bytes, std::vec
 void testEndToEnd() {
     const int n = 4;
     std::vector<Bytes> sent;
-    const size_t compact_capacity = v2::ofdmSessionPayloadCapacity(CodeRate::R1_2, 5, 27);
+    const size_t compact_capacity = v2::ofdmSessionPayloadCapacity(CodeRate::R1_2, 5);
     const auto got = runBurst(/*session=*/true, n, compact_capacity, sent);
     CHECK(static_cast<int>(got.size()) == n, "every member of a compact burst decodes (" << got.size() << ")");
     for (size_t i = 0; i < got.size() && i < sent.size(); ++i) {
@@ -311,9 +310,9 @@ LoneOutcome runLoneFrame(size_t payload_bytes, float inband_snr_db, uint32_t noi
     const CodeRate rate = CodeRate::R3_4;
     const int cw = 8;
     std::mt19937 rng(5);
-    const size_t capacity = v2::ofdmSessionPayloadCapacity(rate, cw, 27);
+    const size_t capacity = v2::ofdmSessionPayloadCapacity(rate, cw);
     auto f = v2::makeFixedDataFrame("ALPHA", "BRAVO", 300, randomBytes(rng, payload_bytes), rate,
-                                    cw, 27, capacity);
+                                    cw, capacity);
     f.flags = static_cast<uint8_t>(v2::Flags::VERSION_V2 | v2::Flags::FINAL);
     const std::vector<Bytes> frames{f.serialize()};
     StreamingEncoder encoder;
@@ -368,8 +367,8 @@ LoneOutcome runLoneFrame(size_t payload_bytes, float inband_snr_db, uint32_t noi
 
 void testLoneFrameRate() {
     const float clean = std::numeric_limits<float>::infinity();
-    const size_t r12_capacity = v2::ofdmSessionPayloadCapacity(CodeRate::R1_2, 8, 27);
-    const size_t r23_capacity = v2::ofdmSessionPayloadCapacity(CodeRate::R2_3, 8, 27);
+    const size_t r12_capacity = v2::ofdmSessionPayloadCapacity(CodeRate::R1_2, 8);
+    const size_t r23_capacity = v2::ofdmSessionPayloadCapacity(CodeRate::R2_3, 8);
     const auto lone = runLoneFrame(40, clean, 0);
     CHECK(lone.coded == CodeRate::R1_2, "a 40-byte lone frame at a QPSK R3/4 session is coded R1/2");
     CHECK(lone.decoded && lone.exact, "a receiver set to R3/4 decodes the R1/2 lone frame");

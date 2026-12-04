@@ -19,9 +19,10 @@ namespace ultra {
  */
 class LDPCEncoder {
 public:
-    // lifting_size Z selects the codeword length: Z=27 -> n=648 (default,
-    // production), Z=81 -> n=1944 (long file-class code). The base matrix and
-    // shifts are identical; the larger Z lifts the same girth->=6 structure.
+    // lifting_size Z selects the codeword length: Z=27 -> n=648 (default; every
+    // production codeword). Any other Z lifts the same base matrix and shifts
+    // (Z=81 -> n=1944); no production path constructs one since 2026-12-04, the
+    // LongLiftLDPC CTest still verifies the lift.
     explicit LDPCEncoder(CodeRate rate, int lifting_size = 27);
     ~LDPCEncoder();
 
@@ -50,7 +51,7 @@ private:
  */
 class LDPCDecoder {
 public:
-    // lifting_size Z must match the encoder (Z=27 -> n=648 default, Z=81 -> n=1944).
+    // lifting_size Z must match the encoder (Z=27 -> n=648, the production code).
     explicit LDPCDecoder(CodeRate rate, int lifting_size = 27);
     ~LDPCDecoder();
 

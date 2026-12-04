@@ -42,28 +42,19 @@ int codeRateCacheIndex(CodeRate rate) {
     }
 }
 
-LDPCEncoder& fixedFrameEncoderForRate(CodeRate rate, int lifting_z) {
+LDPCEncoder& fixedFrameEncoderForRate(CodeRate rate) {
     struct EncoderCacheEntry {
         CodeRate rate = CodeRate::AUTO;
-        int lifting_z = 0;
         std::unique_ptr<LDPCEncoder> encoder;
     };
 
-    // Expanding the QC-LDPC matrix is substantially more expensive at Z=81.
-    // A long-code burst previously paid that setup cost once per logical frame,
-    // delaying five frames by roughly half a second on the live Pi path.  Keep
-    // one encoder per rate/lifting geometry and reuse it on this worker thread.
-    lifting_z = (lifting_z == 81) ? 81 : 27;
-    constexpr size_t kLiftingVariants = 2;
-    thread_local std::array<EncoderCacheEntry, 7 * kLiftingVariants> cache;
-    const size_t cache_index =
-        static_cast<size_t>(codeRateCacheIndex(rate)) * kLiftingVariants +
-        static_cast<size_t>(lifting_z == 81 ? 1 : 0);
-    EncoderCacheEntry& entry = cache[cache_index];
-    if (!entry.encoder || entry.rate != rate || entry.lifting_z != lifting_z) {
-        entry.encoder = std::make_unique<LDPCEncoder>(rate, lifting_z);
+    // Expanding the QC-LDPC matrix is expensive (tens of milliseconds on the Pi).
+    // Keep one encoder per rate and reuse it on this worker thread.
+    thread_local std::array<EncoderCacheEntry, 7> cache;
+    EncoderCacheEntry& entry = cache[static_cast<size_t>(codeRateCacheIndex(rate))];
+    if (!entry.encoder || entry.rate != rate) {
+        entry.encoder = std::make_unique<LDPCEncoder>(rate);
         entry.rate = rate;
-        entry.lifting_z = lifting_z;
     }
 
     LDPCEncoder& encoder = *entry.encoder;
@@ -71,29 +62,21 @@ LDPCEncoder& fixedFrameEncoderForRate(CodeRate rate, int lifting_z) {
     return encoder;
 }
 
-LDPCDecoder& fixedFrameDecoderForRate(CodeRate rate, int lifting_z) {
+LDPCDecoder& fixedFrameDecoderForRate(CodeRate rate) {
     struct DecoderCacheEntry {
         CodeRate rate = CodeRate::AUTO;
-        int lifting_z = 0;
         std::unique_ptr<LDPCDecoder> decoder;
     };
 
     // Matrix expansion is expensive (tens of milliseconds on the Pi).  Rebuilding
-    // the 3x-larger Z=81 graph for every logical frame pushes the receive worker
-    // behind real time and causes sync load-shedding.  Cache both supported lifting geometries with
-    // the rate as part of the identity; retry code may mutate only runtime
-    // knobs, which are reset below on every checkout.
-    lifting_z = (lifting_z == 81) ? 81 : 27;
-    constexpr size_t kLiftingVariants = 2;
-    thread_local std::array<DecoderCacheEntry, 7 * kLiftingVariants> cache;
-    const size_t cache_index =
-        static_cast<size_t>(codeRateCacheIndex(rate)) * kLiftingVariants +
-        static_cast<size_t>(lifting_z == 81 ? 1 : 0);
-    DecoderCacheEntry& entry = cache[cache_index];
-    if (!entry.decoder || entry.rate != rate || entry.lifting_z != lifting_z) {
-        entry.decoder = std::make_unique<LDPCDecoder>(rate, lifting_z);
+    // the graph for every logical frame pushes the receive worker behind real
+    // time and causes sync load-shedding.  Cache one decoder per rate; retry code
+    // may mutate only runtime knobs, which are reset below on every checkout.
+    thread_local std::array<DecoderCacheEntry, 7> cache;
+    DecoderCacheEntry& entry = cache[static_cast<size_t>(codeRateCacheIndex(rate))];
+    if (!entry.decoder || entry.rate != rate) {
+        entry.decoder = std::make_unique<LDPCDecoder>(rate);
         entry.rate = rate;
-        entry.lifting_z = lifting_z;
     }
 
     LDPCDecoder& decoder = *entry.decoder;
@@ -106,24 +89,17 @@ LDPCDecoder& fixedFrameDecoderForRate(CodeRate rate, int lifting_z) {
 // Diagnostic fresh-shadow decoding must not mutate the production decoder's
 // min-sum state or last-result telemetry. Keep a physically separate cache;
 // it is instantiated only when the default-OFF shadow experiment is enabled.
-LDPCDecoder& shadowFixedFrameDecoderForRate(CodeRate rate, int lifting_z) {
+LDPCDecoder& shadowFixedFrameDecoderForRate(CodeRate rate) {
     struct DecoderCacheEntry {
         CodeRate rate = CodeRate::AUTO;
-        int lifting_z = 0;
         std::unique_ptr<LDPCDecoder> decoder;
     };
 
-    lifting_z = (lifting_z == 81) ? 81 : 27;
-    constexpr size_t kLiftingVariants = 2;
-    thread_local std::array<DecoderCacheEntry, 7 * kLiftingVariants> cache;
-    const size_t cache_index =
-        static_cast<size_t>(codeRateCacheIndex(rate)) * kLiftingVariants +
-        static_cast<size_t>(lifting_z == 81 ? 1 : 0);
-    DecoderCacheEntry& entry = cache[cache_index];
-    if (!entry.decoder || entry.rate != rate || entry.lifting_z != lifting_z) {
-        entry.decoder = std::make_unique<LDPCDecoder>(rate, lifting_z);
+    thread_local std::array<DecoderCacheEntry, 7> cache;
+    DecoderCacheEntry& entry = cache[static_cast<size_t>(codeRateCacheIndex(rate))];
+    if (!entry.decoder || entry.rate != rate) {
+        entry.decoder = std::make_unique<LDPCDecoder>(rate);
         entry.rate = rate;
-        entry.lifting_z = lifting_z;
     }
 
     LDPCDecoder& decoder = *entry.decoder;
@@ -650,7 +626,7 @@ ControlFrame ControlFrame::makeBurstHeader(const std::string& src, const std::st
     f.payload[2] = static_cast<uint8_t>(mod);
     f.payload[3] = static_cast<uint8_t>(rate);
     f.payload[4] = interleave_flags;
-    // The data group's LDPC lifting Z: every data codeword is Z=27 (n=648).
+    // The LDPC lifting size of every data codeword (Z=27, n=648); receivers do not read it.
     f.payload[5] = 27;
     return f;
 }
@@ -2059,25 +2035,7 @@ CodewordInfo identifyCodeword(const Bytes& cw_data) {
 // ============================================================================
 
 namespace {
-// Info-block counts of the 24-column 802.11n base matrix (k = info_blocks * Z).
-// Matches LDPCEncoder/Decoder getCodeParams. Used to size the file-class long
-// codeword (Z=81) without touching the rate-only getBytesPerCodeword() used by
-// the default (Z=27) path and its many capacity-math callers.
-inline int infoBlocksForRate(CodeRate r) {
-    switch (r) {
-        case CodeRate::R1_4: return 6;
-        case CodeRate::R1_2: return 12;
-        case CodeRate::R2_3: return 16;
-        case CodeRate::R3_4: return 18;
-        case CodeRate::R5_6: return 20;
-        default:             return 12;
-    }
-}
-// Info bytes per codeword at lifting size Z. Z=27 must equal getBytesPerCodeword().
-inline size_t infoBytesPerCodewordZ(CodeRate r, int lifting_z) {
-    return static_cast<size_t>(infoBlocksForRate(r)) * static_cast<size_t>(lifting_z) / 8;
-}
-constexpr int kLdpcBlockCols = 24;  // n = kLdpcBlockCols * Z (648 @ Z27, 1944 @ Z81)
+constexpr int kLdpcCodewordBits = static_cast<int>(LDPC_CODEWORD_BITS);  // n = 648 (Z=27)
 }  // namespace
 
 Bytes padFixedFrameInfo(const Bytes& frame_data, size_t total_info_bytes) {
@@ -2120,15 +2078,8 @@ DataFrameFec ofdmDataFrameFec() {
     return fec;
 }
 
-namespace {
-size_t fixedFrameInfoBytesPerCodeword(CodeRate rate, int lifting_z) {
-    return (lifting_z == 27) ? getBytesPerCodeword(rate) : infoBytesPerCodewordZ(rate, lifting_z);
-}
-}  // namespace
-
-size_t ofdmFixedFrameInfoBytes(CodeRate rate, int cw_count, int lifting_z) {
-    return static_cast<size_t>(sanitizeFixedFrameCodewords(cw_count)) *
-           fixedFrameInfoBytesPerCodeword(rate, (lifting_z == 81) ? 81 : 27);
+size_t ofdmFixedFrameInfoBytes(CodeRate rate, int cw_count) {
+    return static_cast<size_t>(sanitizeFixedFrameCodewords(cw_count)) * getBytesPerCodeword(rate);
 }
 
 bool ofdmCompactDataFrameEnabled() {
@@ -2137,29 +2088,24 @@ bool ofdmCompactDataFrameEnabled() {
     return on;
 }
 
-size_t ofdmSessionPayloadCapacity(CodeRate rate, int cw_count, int lifting_z) {
+size_t ofdmSessionPayloadCapacity(CodeRate rate, int cw_count) {
     if (ofdmCompactDataFrameEnabled()) {
-        const size_t info = ofdmFixedFrameInfoBytes(rate, cw_count, lifting_z);
+        const size_t info = ofdmFixedFrameInfoBytes(rate, cw_count);
         return info > kOfdmCompactHeaderBytes ? info - kOfdmCompactHeaderBytes : 0;
     }
-    return (lifting_z == 81) ? getFixedFramePayloadCapacityZ(rate, cw_count, 81)
-                             : getFixedFramePayloadCapacity(rate, cw_count);
+    return getFixedFramePayloadCapacity(rate, cw_count);
 }
 
-Bytes encodeTurboFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count, int lifting_z) {
+Bytes encodeTurboFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count) {
     cw_count = sanitizeFixedFrameCodewords(cw_count);
-    lifting_z = (lifting_z == 81) ? 81 : 27;
-    const size_t total_info_bytes =
-        static_cast<size_t>(cw_count) * fixedFrameInfoBytesPerCodeword(rate, lifting_z);
-    const int air_bits = cw_count * kLdpcBlockCols * lifting_z;
+    const size_t total_info_bytes = ofdmFixedFrameInfoBytes(rate, cw_count);
+    const int air_bits = cw_count * kLdpcCodewordBits;
     return fec::turbo::encode(padFixedFrameInfo(frame_data, total_info_bytes), air_bits);
 }
 
-CodewordStatus turboFrameStatusShell(const std::vector<float>& air_soft, int cw_count,
-                                     int lifting_z) {
+CodewordStatus turboFrameStatusShell(const std::vector<float>& air_soft, int cw_count) {
     cw_count = sanitizeFixedFrameCodewords(cw_count);
-    lifting_z = (lifting_z == 81) ? 81 : 27;
-    const size_t block = static_cast<size_t>(kLdpcBlockCols * lifting_z);
+    const size_t block = static_cast<size_t>(kLdpcCodewordBits);
     const size_t air_bits = static_cast<size_t>(cw_count) * block;
     const size_t n = static_cast<size_t>(cw_count);
 
@@ -2194,17 +2140,16 @@ CodewordStatus turboFrameStatusShell(const std::vector<float>& air_soft, int cw_
 }
 
 CodewordStatus decodeTurboFixedFrame(const std::vector<float>& air_soft, CodeRate rate,
-                                     int cw_count, int lifting_z, Bytes* hard_info_bytes) {
+                                     int cw_count, Bytes* hard_info_bytes) {
     cw_count = sanitizeFixedFrameCodewords(cw_count);
-    lifting_z = (lifting_z == 81) ? 81 : 27;
-    const size_t air_bits = static_cast<size_t>(cw_count * kLdpcBlockCols * lifting_z);
+    const size_t air_bits = static_cast<size_t>(cw_count * kLdpcCodewordBits);
     const size_t n = static_cast<size_t>(cw_count);
-    CodewordStatus status = turboFrameStatusShell(air_soft, cw_count, lifting_z);
+    CodewordStatus status = turboFrameStatusShell(air_soft, cw_count);
     if (air_soft.size() < air_bits) {
         return status;
     }
 
-    const size_t total_info_bytes = n * fixedFrameInfoBytesPerCodeword(rate, lifting_z);
+    const size_t total_info_bytes = n * getBytesPerCodeword(rate);
     const auto r = fec::turbo::decode(std::span<const float>(air_soft.data(), air_bits),
                                       total_info_bytes);
     std::fill(status.iterations.begin(), status.iterations.end(), r.iterations);
@@ -2230,22 +2175,19 @@ CodewordStatus decodeTurboFixedFrame(const std::vector<float>& air_soft, CodeRat
 }
 
 Bytes encodeFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count,
-                       bool use_channel_interleave, size_t bits_per_symbol,
-                       int lifting_z) {
+                       bool use_channel_interleave, size_t bits_per_symbol) {
     using namespace fec;
 
     cw_count = sanitizeFixedFrameCodewords(cw_count);
-    lifting_z = (lifting_z == 81) ? 81 : 27;
-    const int codeword_bits = kLdpcBlockCols * lifting_z;  // 648 or 1944
-    size_t bytes_per_cw = (lifting_z == 27) ? getBytesPerCodeword(rate)
-                                            : infoBytesPerCodewordZ(rate, lifting_z);
+    const int codeword_bits = kLdpcCodewordBits;
+    size_t bytes_per_cw = getBytesPerCodeword(rate);
     size_t total_info_bytes = static_cast<size_t>(cw_count) * bytes_per_cw;
 
     // Pad frame data to exactly N CWs worth of info bytes.
     Bytes padded = padFixedFrameInfo(frame_data, total_info_bytes);
 
     // Split into fixed-size info chunks and LDPC encode each
-    LDPCEncoder& encoder = fixedFrameEncoderForRate(rate, lifting_z);
+    LDPCEncoder& encoder = fixedFrameEncoderForRate(rate);
     std::vector<std::vector<uint8_t>> coded_codewords;
     coded_codewords.reserve(static_cast<size_t>(cw_count));
 
@@ -2299,14 +2241,13 @@ Bytes encodeFixedFrame(const Bytes& frame_data, CodeRate rate) {
 CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, CodeRate rate, int cw_count,
                                 bool use_channel_deinterleave, size_t bits_per_symbol,
                                 fec::SoftCombineBuffer* harq_buffer,
-                                const fec::SoftCombineBuffer::Key* harq_key,
-                                int lifting_z) {
+                                const fec::SoftCombineBuffer::Key* harq_key) {
     using namespace fec;
     ultra::timing::ScopedTimer _profile_(
         ultra::timing::globalDecoderProfile().decode_fixed_frame_total);
 
     cw_count = sanitizeFixedFrameCodewords(cw_count);
-    const int codeword_bits = kLdpcBlockCols * lifting_z;  // 648 @ Z27, 1944 @ Z81
+    const int codeword_bits = kLdpcCodewordBits;
     const size_t total_frame_bits =
         static_cast<size_t>(FrameInterleaver::totalFrameBits(cw_count, codeword_bits));
 
@@ -2354,12 +2295,11 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
 
     // Decode each codeword
     // Use min-sum factor 0.9375 (closer to BP) as default — empirically best
-    // for DQPSK differential LLRs on fading channels. Both supported lifting
-    // geometries use the same rate/Z-keyed thread-local cache; rebuilding the
-    // Z=81 matrix per frame is too expensive for the live audio deadline.
-    LDPCDecoder& decoder = fixedFrameDecoderForRate(rate, lifting_z);
-    size_t bytes_per_cw = (lifting_z == 27) ? getBytesPerCodeword(rate)
-                                            : infoBytesPerCodewordZ(rate, lifting_z);
+    // for DQPSK differential LLRs on fading channels. The decoder comes from a
+    // rate-keyed thread-local cache; rebuilding the matrix per frame is too
+    // expensive for the live audio deadline.
+    LDPCDecoder& decoder = fixedFrameDecoderForRate(rate);
+    size_t bytes_per_cw = getBytesPerCodeword(rate);
 
     std::vector<std::vector<float>> decoder_soft_bits(static_cast<size_t>(cw_count));
     std::vector<int> harq_attempts(static_cast<size_t>(cw_count), 1);
@@ -2536,7 +2476,7 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
                     ultra::timing::globalDecoderProfile()
                         .harq_shadow_fresh_decode);
                 LDPCDecoder& shadow_decoder =
-                    shadowFixedFrameDecoderForRate(rate, lifting_z);
+                    shadowFixedFrameDecoderForRate(rate);
                 shadow = decodeWithFullFixedFrameSchedule(
                     shadow_decoder, fresh_cw_bits, /*profile_timing=*/false);
             }
@@ -2749,7 +2689,7 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
                     ultra::timing::globalDecoderProfile()
                         .harq_lazy_fresh_decode);
                 LDPCDecoder& counterfactual_decoder =
-                    shadowFixedFrameDecoderForRate(rate, lifting_z);
+                    shadowFixedFrameDecoderForRate(rate);
                 fresh_result = decodeWithFullFixedFrameSchedule(
                     counterfactual_decoder, harq_fresh_observations[idx],
                     /*profile_timing=*/false);
@@ -2799,7 +2739,7 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
         {
             ultra::timing::ScopedTimer timer(frame_eval_stats);
             LDPCDecoder& all_fresh_recovery_decoder =
-                shadowFixedFrameDecoderForRate(rate, lifting_z);
+                shadowFixedFrameDecoderForRate(rate);
             all_fresh_frame_valid = recoverFrameCandidate(
                 all_fresh_status, all_fresh_soft_bits,
                 "all-fresh HARQ baseline", all_fresh_recovery_decoder,
@@ -2901,13 +2841,9 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
 
 DataFrame makeFixedDataFrame(const std::string& src, const std::string& dst,
                               uint16_t seq, const Bytes& payload, CodeRate rate,
-                              int cw_count, int lifting_z, size_t payload_capacity) {
+                              int cw_count, size_t payload_capacity) {
     cw_count = sanitizeFixedFrameCodewords(cw_count);
-    // Z-aware capacity: getFixedFramePayloadCapacity is the Z=27 size, so a z=81
-    // frame must size its payload from the long-LDPC capacity or it truncates.
     const size_t capacity = payload_capacity > 0 ? payload_capacity
-        : (lifting_z == 81)
-        ? getFixedFramePayloadCapacityZ(rate, cw_count, 81)
         : getFixedFramePayloadCapacity(rate, cw_count);
 
     // Truncate or use as-is

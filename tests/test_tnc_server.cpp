@@ -664,7 +664,7 @@ int main() {
         TestClient data(harness.server.getDataPort());
         enterConnected(harness, cmd);
         // A burst-worth (> kInteractiveMaxBytes = 4 KB) accumulated block is a BULK transfer:
-        // staged to a temp file and shipped via sendFile() (Z=81 burst-file path), NOT the
+        // staged to a temp file and shipped via sendFile() (the burst-file path), NOT the
         // interactive sendBinary route. 8 KB clears the threshold with margin so a single
         // recv chunk already trips the size trigger.
         std::vector<uint8_t> bulk(8192, 0xAB);

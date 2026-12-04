@@ -729,8 +729,7 @@ void test_candidate_specific_burst_geometry() {
           "8PSK R2/3 candidate fits five normalized frames at the base ceiling");
     CHECK(wideOFDMBurstFrameBudget(
               Modulation::QAM8, CodeRate::R2_3, qam8_r23_cw, 16,
-              kBaseCeilingMs,
-              /*data_lifting_z=*/27, kWideOFDMFullAnchorExtraMs) == 4,
+              kBaseCeilingMs, kWideOFDMFullAnchorExtraMs) == 4,
           "8PSK full-anchor repair fits only four frames at the base ceiling");
 
     CHECK(burstAirtimeCeilingMs(Modulation::QPSK, CodeRate::R1_2, 2) ==
@@ -745,8 +744,7 @@ void test_candidate_specific_burst_geometry() {
           "the escalated 8PSK candidate fits eight frames, not observed-M frames");
     CHECK(wideOFDMBurstFrameBudget(
               Modulation::QAM8, CodeRate::R2_3, qam8_r23_cw, 16,
-              dense_ceiling,
-              /*data_lifting_z=*/27, kWideOFDMFullAnchorExtraMs) == 7,
+              dense_ceiling, kWideOFDMFullAnchorExtraMs) == 7,
           "the escalated full-anchor repair fits seven frames, not eight");
 
     // Receiver-local fading is not part of a tone-ACK rate command.  In the fixed04
@@ -808,7 +806,6 @@ void test_unified_burst_ack_timeout() {
                               CodeRate::R2_3, CodeRate::R3_4};
     const int cws[] = {1, 4, 5, 6, 8};
     const size_t frame_counts[] = {1, 3, 5, 8, 16};
-    const int z_values[] = {27, 81};
     const Modulation control_mod = Modulation::DQPSK;  // robust control (matches production)
     const uint32_t cfg_sack = kCarrierSenseSackCoalesceMs;
     int cells = 0;
@@ -816,54 +813,53 @@ void test_unified_burst_ack_timeout() {
     for (Modulation m : mods)
         for (CodeRate r : rates)
             for (int cw : cws)
-                for (size_t f : frame_counts)
-                    for (int z : z_values) {
-                        const uint32_t to = unifiedBurstAckTimeoutMs(
-                            m, r, cw, f, z, control_mod, cfg_sack);
-                        const size_t frames = std::max<size_t>(1, f);
-                        // Hard lower bound the deadline MUST cover
-                        // (BUG-ACK-TIMEOUT-DOUBLECOUNT): the receiver cannot respond
-                        // later than (burst on air) + (its group-timeout fast-NACK budget:
-                        // remaining-airtime/2 + 3000 ms — rig-calibrated: the clean-path
-                        // SACK hold measured 0-1 ms over 124 groups) + (1-CW ack return).
-                        // decode margin / turnaround slack are headroom on top.
-                        const uint32_t burst =
-                            wideOFDMBurstAirtimeMs(m, r, frames, cw, z);
-                        const uint32_t data_ms =
-                            wideOFDMFrameTiming(m, r, cw, z).data_ms;
-                        const uint32_t rx_response =
-                            (frames > 1 ? static_cast<uint32_t>(
-                                              (frames - 1) *
-                                              static_cast<size_t>(data_ms) / 2)
-                                        : 0u) +
-                            3000u;
-                        const uint32_t ack_ret =
-                            wideOFDMFrameTiming(control_mod, CodeRate::R1_4).ack_ms;
-                        const uint32_t required = burst + rx_response + ack_ret;
-                        if (to < required) all_cover = false;
-                        ++cells;
-                    }
-    CHECK(cells == 4 * 4 * 5 * 5 * 2, "burst ACK timeout matrix fully swept");
+                for (size_t f : frame_counts) {
+                    const uint32_t to = unifiedBurstAckTimeoutMs(
+                        m, r, cw, f, control_mod, cfg_sack);
+                    const size_t frames = std::max<size_t>(1, f);
+                    // Hard lower bound the deadline MUST cover
+                    // (BUG-ACK-TIMEOUT-DOUBLECOUNT): the receiver cannot respond
+                    // later than (burst on air) + (its group-timeout fast-NACK budget:
+                    // remaining-airtime/2 + 3000 ms — rig-calibrated: the clean-path
+                    // SACK hold measured 0-1 ms over 124 groups) + (1-CW ack return).
+                    // decode margin / turnaround slack are headroom on top.
+                    const uint32_t burst =
+                        wideOFDMBurstAirtimeMs(m, r, frames, cw);
+                    const uint32_t data_ms =
+                        wideOFDMFrameTiming(m, r, cw).data_ms;
+                    const uint32_t rx_response =
+                        (frames > 1 ? static_cast<uint32_t>(
+                                          (frames - 1) *
+                                          static_cast<size_t>(data_ms) / 2)
+                                    : 0u) +
+                        3000u;
+                    const uint32_t ack_ret =
+                        wideOFDMFrameTiming(control_mod, CodeRate::R1_4).ack_ms;
+                    const uint32_t required = burst + rx_response + ack_ret;
+                    if (to < required) all_cover = false;
+                    ++cells;
+                }
+    CHECK(cells == 4 * 4 * 5 * 5, "burst ACK timeout matrix fully swept");
     CHECK(all_cover,
           "unified burst ACK timeout must cover burst airtime + the receiver's fast-NACK "
-          "response budget + ack return for EVERY mod/rate/cw/frame/z");
+          "response budget + ack return for EVERY mod/rate/cw/frame");
 
     // DOUBLECOUNT regression: the deadline must be COHERENT, not padded — for the
     // QPSK R2/3 cw8 g5 geometry it must sit well below a ~24.5 s double-counted
     // value while still covering the required floor above.
-    CHECK(unifiedBurstAckTimeoutMs(Modulation::QPSK, CodeRate::R2_3, 8, 5, 27,
+    CHECK(unifiedBurstAckTimeoutMs(Modulation::QPSK, CodeRate::R2_3, 8, 5,
                                    control_mod, cfg_sack) < 20000,
           "burst ACK deadline must not double-count burst airtime (was ~24.5 s pre-fix)");
 
-    // E5 regression: the exact live case (QPSK R2/3, cw8, 5-frame burst, z=27). Pre-06-19 the
+    // E5 regression: the exact live case (QPSK R2/3, cw8, 5-frame burst). Pre-06-19 the
     // deadline fired before the receiver's in-flight SACK and resent seq63-67 prematurely. The
     // deadline must exceed burst airtime + the worst receiver response (fast-NACK budget).
     const uint32_t e5_to = unifiedBurstAckTimeoutMs(
-        Modulation::QPSK, CodeRate::R2_3, 8, 5, 27, control_mod, cfg_sack);
+        Modulation::QPSK, CodeRate::R2_3, 8, 5, control_mod, cfg_sack);
     const uint32_t e5_burst =
-        wideOFDMBurstAirtimeMs(Modulation::QPSK, CodeRate::R2_3, 5, 8, 27);
+        wideOFDMBurstAirtimeMs(Modulation::QPSK, CodeRate::R2_3, 5, 8);
     const uint32_t e5_data_ms =
-        wideOFDMFrameTiming(Modulation::QPSK, CodeRate::R2_3, 8, 27).data_ms;
+        wideOFDMFrameTiming(Modulation::QPSK, CodeRate::R2_3, 8).data_ms;
     const uint32_t e5_rx_response =
         static_cast<uint32_t>(4 * static_cast<size_t>(e5_data_ms) / 2) + 3000u;
     CHECK(e5_to > e5_burst + e5_rx_response,

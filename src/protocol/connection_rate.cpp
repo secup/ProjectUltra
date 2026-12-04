@@ -821,9 +821,8 @@ bool Connection::startupProbeHasSufficientPayload() const {
               // catastrophic channel. See connection_policy::decisionSnrFromWire.
               decisionSnrDb());
     const int physical_cw = cw;
-    constexpr int lifting_z = 27;
     const size_t frame_payload =
-        v2::ofdmSessionPayloadCapacity(CodeRate::R2_3, physical_cw, lifting_z);
+        v2::ofdmSessionPayloadCapacity(CodeRate::R2_3, physical_cw);
     if (frame_payload <= FileTransferController::FILE_DATA_OVERHEAD) return false;
 
     // Four bytes-worth of prospective frames is not enough: all four must fit in
@@ -842,7 +841,7 @@ bool Connection::startupProbeHasSufficientPayload() const {
     const size_t target_group_frames =
         connection_policy::wideOFDMBurstFrameBudget(
             Modulation::QPSK, CodeRate::R2_3, physical_cw, target_window,
-            target_ceiling_ms, lifting_z);
+            target_ceiling_ms);
     if (target_group_frames < kMinTrustedProbeFrames) return false;
 
     const size_t chunk = frame_payload - FileTransferController::FILE_DATA_OVERHEAD;
@@ -875,9 +874,8 @@ bool Connection::authorityClimbHasSufficientPayload(
               // catastrophic channel. See connection_policy::decisionSnrFromWire.
               decisionSnrDb());
     const int physical_cw = cw;
-    constexpr int lifting_z = 27;
     const size_t frame_payload =
-        v2::ofdmSessionPayloadCapacity(target_rate, physical_cw, lifting_z);
+        v2::ofdmSessionPayloadCapacity(target_rate, physical_cw);
     if (frame_payload <= FileTransferController::FILE_DATA_OVERHEAD) return false;
 
     size_t target_window = connection_policy::ofdmWindowSizeForChannel(
@@ -894,7 +892,7 @@ bool Connection::authorityClimbHasSufficientPayload(
         negotiated_mode_ == WaveformMode::OFDM_NARROW
         ? connection_policy::narrowOFDMBurstFrames(physical_cw)
         : connection_policy::wideOFDMBurstFrameBudget(
-            target_mod, target_rate, physical_cw, target_window, target_ceiling_ms, lifting_z,
+            target_mod, target_rate, physical_cw, target_window, target_ceiling_ms,
             // A descriptor-committed climb's first target group is deliberately
             // full-anchored. Price the group that can actually be emitted, not its
             // later warm steady-state shape.
@@ -1187,8 +1185,9 @@ Connection::PhysicalDataRoundTiming Connection::physicalDataRoundTiming(
         return result;
     }
 
-    // Every transmitted DATA codeword is short LDPC (Z=27).
-    constexpr int fixed_lifting_z = 27;
+    // Every transmitted DATA codeword is n=648 LDPC-sized: a frame's airtime follows its total_cw.
+    // StreamingEncoder::encodeFrameBytes routes large variable DATA and DATA_REPAIR through
+    // encodeFrameWithLDPC/encodeInfoCodewordsWithLDPC, the same 648-bit codewords.
     uint64_t data_samples = 0;
     uint64_t remaining_data_samples = 0;
     uint32_t max_frame_ms = 0;
@@ -1196,21 +1195,13 @@ Connection::PhysicalDataRoundTiming Connection::physicalDataRoundTiming(
     for (size_t i = 0; i < transmitted_frames.size(); ++i) {
         const auto header = v2::parseHeader(transmitted_frames[i]);
         int codewords = data_frame_cw_count_;
-        int lifting_z = fixed_lifting_z;
         if (header.valid && !header.is_control && header.total_cw > 0) {
             codewords = header.total_cw;
-            // StreamingEncoder::encodeFrameBytes routes large variable DATA and
-            // DATA_REPAIR through encodeFrameWithLDPC/encodeInfoCodewordsWithLDPC,
-            // whose wire codewords are always the short z=27 LDPC geometry.
-            if (codewords > v2::kMaxFixedFrameCodewords ||
-                header.type == v2::FrameType::DATA_REPAIR) {
-                lifting_z = 27;
-            }
         }
 
         const uint64_t frame_samples =
             connection_policy::wideOFDMWireFrameSamplesForCodewords(
-                data_modulation_, data_code_rate_, codewords, lifting_z);
+                data_modulation_, data_code_rate_, codewords);
         const uint32_t frame_ms =
             connection_policy::sampleDurationCeilMs(frame_samples);
         data_samples += frame_samples;
@@ -1236,7 +1227,7 @@ Connection::PhysicalDataRoundTiming Connection::physicalDataRoundTiming(
         burst_samples +=
             connection_policy::wideOFDMWireFrameSamplesForCodewords(
                 wideOFDMControlModulationForData(data_modulation_),
-                CodeRate::R1_4, 1, 27);
+                CodeRate::R1_4, 1);
         if (force_full_group_start) {
             // encodeBurstLight(..., force_full_preamble=true) emits a reliability
             // group-start chirp+LTS in addition to the descriptor anchor already
@@ -1462,8 +1453,7 @@ void Connection::setRxLevelVerdict(int verdict, uint32_t seq) {
 
 size_t Connection::currentDataPayloadCapacity() const {
     if (isOFDMMode(negotiated_mode_)) {
-        return v2::ofdmSessionPayloadCapacity(data_code_rate_, data_frame_cw_count_,
-                                              /*lifting_z=*/27);
+        return v2::ofdmSessionPayloadCapacity(data_code_rate_, data_frame_cw_count_);
     }
     if (usesBoundedVariableMCDPSKFrames()) {
         return mcdpsk_frame::payloadCapacity(data_frame_cw_count_, data_code_rate_);
@@ -1612,8 +1602,8 @@ void Connection::applyDataMode(Modulation mod, CodeRate rate, int cw_count,
     // below. NOTE: this drives the soft_combine_harq_.clear() below (stale old-constellation LLRs
     // would corrupt HARQ) and, only when the ARQ really abandons its in-flight frames, the file
     // layer's requeuePendingChunks(). The ARQ-window rewind lives in setCodeRate() /
-    // setFixedFrameGeometry() (via configureArqForCurrentDataMode), which early-return on an
-    // unchanged rate/CW/Z: a modulation-only transition keeps the in-flight frames (their byte
+    // setFixedFrameCodewords() (via configureArqForCurrentDataMode), which early-return on an
+    // unchanged rate/CW: a modulation-only transition keeps the in-flight frames (their byte
     // capacity is LDPC K x cw_count, not modulation-derived) and retransmits them at the new
     // constellation. That transition IS on the default path - 32QAM R2/3 <-> 16QAM R2/3, both
     // 16 codewords (the earlier note that it only occurred under ULTRA_QAM16_R34 was false since
@@ -2013,7 +2003,7 @@ bool Connection::tryDescriptorModeSwitch(Modulation mod, CodeRate rate,
     const size_t requeued_bytes = arq_.getTxInFlightBytes();
     const size_t remaining_bytes = unchunked_bytes + requeued_bytes;
     if (remaining_bytes == 0) return false;
-    const size_t frame_payload = v2::ofdmSessionPayloadCapacity(rate, cw, /*lifting_z=*/27);
+    const size_t frame_payload = v2::ofdmSessionPayloadCapacity(rate, cw);
     const size_t chunk_bytes =
         (frame_payload > FileTransferController::FILE_DATA_OVERHEAD)
             ? frame_payload - FileTransferController::FILE_DATA_OVERHEAD

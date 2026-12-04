@@ -1958,84 +1958,6 @@ bool test_single_fixed_tail_retry_preserves_12cw_geometry() {
     return true;
 }
 
-bool test_long_lifting_fixed_frame_preserves_full_payload() {
-    TEST("fixed ARQ serializer preserves cw4/Z81 payload capacity and retry bytes");
-
-    ARQConfig config;
-    config.window_size = 4;
-    config.ack_timeout_ms = 100;
-    config.max_retries = 4;
-
-    SelectiveRepeatARQ tx(config);
-    tx.setCallsigns("TX1", "RX1");
-    tx.setCodeRate(CodeRate::R2_3);
-    tx.setFixedFrameGeometry(/*cw_count=*/4, /*lifting_z=*/81);
-
-    const size_t capacity =
-        v2::getFixedFramePayloadCapacityZ(CodeRate::R2_3, 4, 81);
-    if (capacity != 629)
-        FAIL("test precondition: R2/3 cw4/Z81 capacity should be 629 bytes");
-
-    Bytes payload(capacity, 0xA5);
-    std::vector<Bytes> transmitted;
-    tx.setTransmitCallback([&](const Bytes& data) { transmitted.push_back(data); });
-    if (!tx.sendFixedDataWithFlags(payload, v2::Flags::FINAL))
-        FAIL("failed to send fixed cw4/Z81 DATA frame");
-
-    if (transmitted.size() != 1)
-        FAIL("expected one initial cw4/Z81 frame");
-    auto initial = v2::DataFrame::deserialize(transmitted.front());
-    if (!initial || initial->total_cw != 4 || initial->payload.size() != capacity ||
-        initial->payload != payload)
-        FAIL("ARQ serializer truncated or changed the cw4/Z81 payload");
-    if (tx.getFixedFrameCodewords() != 4 || tx.getFixedFrameLiftingZ() != 81)
-        FAIL("ARQ did not retain the complete fixed-frame geometry");
-
-    tx.tick(101);
-    if (transmitted.size() != 2 || transmitted[1] != transmitted[0])
-        FAIL("cw4/Z81 retry did not preserve the exact serialized frame");
-
-    PASS();
-    return true;
-}
-
-bool test_lifting_only_geometry_change_aborts_old_window() {
-    TEST("lifting-only fixed geometry change aborts the old ARQ window");
-
-    ARQConfig config;
-    config.window_size = 2;
-    config.ack_timeout_ms = 100;
-    config.max_retries = 4;
-
-    SelectiveRepeatARQ tx(config);
-    tx.setCallsigns("TX1", "RX1");
-    tx.setCodeRate(CodeRate::R2_3);
-    tx.setFixedFrameGeometry(/*cw_count=*/4, /*lifting_z=*/27);
-
-    std::vector<Bytes> transmitted;
-    tx.setTransmitCallback([&](const Bytes& data) { transmitted.push_back(data); });
-    if (!tx.sendFixedDataWithFlags(Bytes(100, 0x27), v2::Flags::NONE))
-        FAIL("failed to seed the short-Z ARQ window");
-
-    tx.setFixedFrameGeometry(/*cw_count=*/4, /*lifting_z=*/81);
-    if (tx.getFixedFrameCodewords() != 4 || tx.getFixedFrameLiftingZ() != 81)
-        FAIL("lifting-only regrid did not adopt cw4/Z81 atomically");
-    if (tx.txMoveEpoch() != 1)
-        FAIL("lifting-only regrid dropping live payload must bump move epoch");
-
-    tx.tick(1000);
-    if (transmitted.size() != 1)
-        FAIL("old Z=27 identity retransmitted after the lifting-only regrid");
-    if (!tx.sendFixedDataWithFlags(Bytes(629, 0x81), v2::Flags::FINAL))
-        FAIL("failed to send a fresh long-Z identity after regrid");
-    auto fresh = v2::DataFrame::deserialize(transmitted.back());
-    if (!fresh || fresh->payload.size() != 629 || fresh->total_cw != 4)
-        FAIL("post-regrid identity did not serialize at cw4/Z81");
-
-    PASS();
-    return true;
-}
-
 bool test_transmit_round_timeout_shrinks_live_tail_after_rtt_sample() {
     TEST("actual one-frame round timeout overrides adaptive/full-burst state");
 
@@ -3128,8 +3050,6 @@ int main() {
     test_tone_sack_final_gap_uses_one_feedback_plane();
     test_unready_tone_sack_transport_falls_back_to_legacy();
     test_single_fixed_tail_retry_preserves_12cw_geometry();
-    test_long_lifting_fixed_frame_preserves_full_payload();
-    test_lifting_only_geometry_change_aborts_old_window();
     test_transmit_round_timeout_shrinks_live_tail_after_rtt_sample();
     test_changed_ack_timeout_restarts_rtt_estimator();
     test_transmitted_frame_timeout_does_not_rearm_unsent_hole();

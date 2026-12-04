@@ -36,8 +36,7 @@ public:
     static constexpr int TOTAL_FRAME_BITS = NUM_CODEWORDS * BITS_PER_CODEWORD;  // 2592
 
     static int sanitizeCodewordCount(int codeword_count);
-    // bits_per_codeword defaults to 648 (n=648 LDPC). Pass 1944 for the
-    // file-class long code (Z=81). Default keeps every existing caller identical.
+    // bits_per_codeword defaults to 648 (n=648 LDPC).
     static int totalFrameBits(int codeword_count, int bits_per_codeword = BITS_PER_CODEWORD);
     static int totalFrameBytes(int codeword_count, int bits_per_codeword = BITS_PER_CODEWORD);
 

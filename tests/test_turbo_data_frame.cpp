@@ -89,7 +89,7 @@ int main() {
             const auto r1 = bpsk(air, esn0, rng);
             const auto r2 = bpsk(air, esn0, rng);
             Bytes hard;
-            const auto s1 = v2::decodeTurboFixedFrame(r1, rate, cw, 27, &hard);
+            const auto s1 = v2::decodeTurboFixedFrame(r1, rate, cw, &hard);
             const auto s2 = v2::decodeTurboFixedFrame(r2, rate, cw);
             if (s1.allSuccess() || s2.allSuccess()) continue;
             ++both_fail_pairs;

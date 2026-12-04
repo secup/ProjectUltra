@@ -83,7 +83,7 @@ Connection::Connection(const ConnectionConfig& config)
 {
     data_frame_cw_count_ = v2::sanitizeFixedFrameCodewords(config_.fixed_frame_codewords);
     config_.fixed_frame_codewords = data_frame_cw_count_;
-    arq_.setFixedFrameGeometry(data_frame_cw_count_, /*lifting_z=*/27);
+    arq_.setFixedFrameCodewords(data_frame_cw_count_);
 
     // Burst transport is THE OFDM-wideband file path, unconditionally. Burst is itself
     // selective-repeat (the tone-burst ACK carries the 16-bit SACK frame_mask).
@@ -1272,7 +1272,7 @@ void Connection::reset() {
     deferred_arq_failure_abort_ = false;
     deferred_arq_failure_seq_valid_ = false;
     arq_.reset();
-    arq_.setFixedFrameGeometry(data_frame_cw_count_, /*lifting_z=*/27);
+    arq_.setFixedFrameCodewords(data_frame_cw_count_);
     soft_combine_harq_.clear();
     file_transfer_.cancel();
     queued_file_path_.reset();

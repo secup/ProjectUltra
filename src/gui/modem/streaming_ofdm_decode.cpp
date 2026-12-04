@@ -141,7 +141,7 @@ size_t StreamingDecoder::pingWindowSamples() const {
 static std::pair<bool, Bytes> robustDecodeSingleCW(
     const float* cw_data, size_t cw_size, CodeRate rate, const char* log_prefix = nullptr,
     ultra::timing::SingleCWCallSite call_site = ultra::timing::SingleCWCallSite::Default,
-    int max_retries = 4, int lifting_z = 27)
+    int max_retries = 4)
 {
     ultra::timing::ScopedTimer _profile_(
         ultra::timing::globalDecoderProfile().single_cw_decode_total);
@@ -158,14 +158,11 @@ static std::pair<bool, Bytes> robustDecodeSingleCW(
     struct CachedDecoder {
         std::unique_ptr<LDPCDecoder> decoder;
         CodeRate rate = static_cast<CodeRate>(-1);
-        int lifting_z = 0;
     };
     static thread_local CachedDecoder cache;
-    lifting_z = (lifting_z == 81) ? 81 : 27;
-    if (!cache.decoder || cache.rate != rate || cache.lifting_z != lifting_z) {
-        cache.decoder = std::make_unique<LDPCDecoder>(rate, lifting_z);
+    if (!cache.decoder || cache.rate != rate) {
+        cache.decoder = std::make_unique<LDPCDecoder>(rate);
         cache.rate = rate;
-        cache.lifting_z = lifting_z;
     }
     LDPCDecoder& decoder = *cache.decoder;
     decoder.setMaxIterations(fec::LDPCCodec::getRecommendedIterations(rate));
@@ -2100,7 +2097,6 @@ void StreamingDecoder::decodeCurrentFrame() {
     // 10368-sample peek, so the old "< 2 CW" guard skipped escalation and the
     // fixed-frame decoder returned cw_ok=0/cw_fail=0 with insufficient bits.
     // ========================================================================
-    constexpr int peek_lifting_z = 27;
     constexpr size_t peek_ldpc_block = LDPC_BLOCK;
     const bool legacy_single_cw_peek =
         soft_bits.size() >= peek_ldpc_block &&
@@ -2122,7 +2118,7 @@ void StreamingDecoder::decodeCurrentFrame() {
                 std::vector<float>(soft_bits.begin(),
                                    soft_bits.begin() + peek_ldpc_block));
             const size_t bytes_per_cw =
-                v2::getBytesPerCodewordZ(rate, peek_lifting_z);
+                v2::ldpcInfoBytesPerCodeword(rate);
             if (peek_ok && peek_data.size() >= bytes_per_cw) {
                 if (peek_data.size() > bytes_per_cw) {
                     peek_data.resize(bytes_per_cw);
@@ -2998,7 +2994,6 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                 ? probed_fixed_cw_count
             : fixed_frame_codewords_.load();
         size_t bps = static_cast<size_t>(ofdm_data_carriers_) * getBitsPerSymbol(current_modulation_);
-        constexpr int active_lifting_z = 27;
         constexpr int active_codeword_bits = static_cast<int>(v2::LDPC_CODEWORD_BITS);
 
         auto discoverFixedFrameCwCount = [&](int preferred_cw) -> int {
@@ -3021,7 +3016,7 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
             }
 
             const size_t bytes_per_fixed_cw =
-                v2::getBytesPerCodewordZ(rate, active_lifting_z);
+                v2::ldpcInfoBytesPerCodeword(rate);
             for (int candidate_cw : candidates) {
                 const size_t frame_bits =
                     static_cast<size_t>(fec::FrameInterleaver::totalFrameBits(
@@ -3052,7 +3047,7 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                 auto [peek_ok, peek_data] = robustDecodeSingleCW(
                     cw0_bits.data(), cw0_bits.size(), rate, log_prefix_.c_str(),
                     ultra::timing::SingleCWCallSite::Cw0Peek,
-                    /*max_retries=*/4, active_lifting_z);
+                    /*max_retries=*/4);
                 if (!peek_ok || peek_data.size() < bytes_per_fixed_cw) {
                     continue;
                 }
@@ -3131,7 +3126,6 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                 ki.seq = seq;
                 ki.rate = rate;
                 ki.cw_count = static_cast<uint8_t>(v2::sanitizeFixedFrameCodewords(total_cw));
-                ki.lifting_z = active_lifting_z;
                 ki.modulation = current_modulation_;
                 ki.channel_interleave = apply_channel_deinterleave;
                 ki.physical_burst_end = physical_burst_end;
@@ -3151,9 +3145,9 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
             auto [peek_ok, peek_data] = robustDecodeSingleCW(
                 cw0_bits.data(), cw0_bits.size(), rate, log_prefix_.c_str(),
                 ultra::timing::SingleCWCallSite::Cw0Peek,
-                /*max_retries=*/4, active_lifting_z);
+                /*max_retries=*/4);
             const size_t bytes_per_fixed_cw =
-                v2::getBytesPerCodewordZ(rate, active_lifting_z);
+                v2::ldpcInfoBytesPerCodeword(rate);
             if (!peek_ok || peek_data.size() < bytes_per_fixed_cw) {
                 // CW0 undecodable -> no header-verified key, no chase combining for
                 // this reception. (Keying by the receiver's ARQ-mirror-predicted seq
@@ -3209,13 +3203,13 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                 const bool session_known = session_peer != 0 && session_local != 0;
                 protocol::ofdm_frame::DecodeResult frame_detail;
                 auto st = protocol::ofdm_frame::decodeStatus(
-                    soft_bits, rate, cw_count, active_lifting_z, session_peer, session_local,
+                    soft_bits, rate, cw_count, session_peer, session_local,
                     session_known, &frame_detail);
                 LOG_MODEM(DEBUG, "[%s] OFDM turbo decode: %s, session peer=0x%06X local=0x%06X "
-                          "known=%d, rate=%s cw=%d z=%d, %zu soft bits, %d iterations",
+                          "known=%d, rate=%s cw=%d, %zu soft bits, %d iterations",
                           log_prefix_.c_str(), st.allSuccess() ? "OK" : "FAILED",
                           session_peer & 0xFFFFFFu, session_local & 0xFFFFFFu, session_known ? 1 : 0,
-                          codeRateToString(rate), cw_count, active_lifting_z, soft_bits.size(),
+                          codeRateToString(rate), cw_count, soft_bits.size(),
                           frame_detail.iterations);
                 last_turbo_position_index_ = -1;
                 last_turbo_position_count_ = 0;
@@ -3227,8 +3221,8 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                 // Whole-frame chase combining. FRESH decode first (above), so a stored
                 // history can never block a decode the fresh reception manages alone.
                 const size_t air_bits =
-                    static_cast<size_t>(v2::sanitizeFixedFrameCodewords(cw_count)) * 24u *
-                    static_cast<size_t>(active_lifting_z);
+                    static_cast<size_t>(v2::sanitizeFixedFrameCodewords(cw_count)) *
+                    v2::LDPC_CODEWORD_BITS;
                 if (!harq_buffer_ || !harq_buffer_->enabled() || soft_bits.size() < air_bits) {
                     return st;
                 }
@@ -3244,7 +3238,7 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                 std::optional<KeyHeader> kh;
                 if (session_known && (!st.allSuccess() || frame_detail.compact)) {
                     if (const auto ch = protocol::ofdm_frame::parseHeader(
-                            hard_info, rate, cw_count, active_lifting_z, session_peer,
+                            hard_info, rate, cw_count, session_peer,
                             session_local)) {
                         kh = KeyHeader{session_peer & 0xFFFFFFu, session_local & 0xFFFFFFu,
                                        ch->seq, ch->header_crc, ch->flags};
@@ -3274,7 +3268,6 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                 ki.rate = rate;
                 ki.cw_count = static_cast<uint8_t>(v2::sanitizeFixedFrameCodewords(cw_count));
                 ki.cw_index = fec::SoftCombineBuffer::kWholeFrameCwIndex;
-                ki.lifting_z = active_lifting_z;
                 ki.modulation = current_modulation_;
                 ki.channel_interleave = false;
                 ki.physical_burst_end = (kh->flags & v2::Flags::PHYSICAL_BURST_END) != 0;
@@ -3301,7 +3294,7 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                 if (attempts > 1) {
                     protocol::ofdm_frame::DecodeResult detail2;
                     auto st2 = protocol::ofdm_frame::decodeStatus(
-                        combined, rate, cw_count, active_lifting_z, session_peer, session_local,
+                        combined, rate, cw_count, session_peer, session_local,
                         session_known, &detail2);
                     if (st2.allSuccess()) {
                         const auto h2 = v2::parseHeader(st2.data[0]);
@@ -3352,7 +3345,7 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
             }
             return v2::decodeFixedFrame(soft_bits, rate, cw_count,
                                         apply_channel_deinterleave, bps,
-                                        harq_buffer, harq_key_ptr, active_lifting_z);
+                                        harq_buffer, harq_key_ptr);
         };
         auto cw_status = decodeFixed(decode_cw_count);
 
@@ -3468,12 +3461,11 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                 // confident poison for the estimate.
                 if (data_aided_chest_enabled_ && burst_logical_index_ >= 0 &&
                     !cw_status.usedAnyPerturbation()) {
-                    constexpr int ldpc_z_da = 27;
                     result.data_aided_air_bytes = turbo_data_fec
                         ? v2::encodeTurboFixedFrame(result.frame_data, rate,
-                                                    decode_cw_count, ldpc_z_da)
+                                                    decode_cw_count)
                         : v2::encodeFixedFrame(result.frame_data, rate, decode_cw_count,
-                                               apply_channel_deinterleave, bps, ldpc_z_da);
+                                               apply_channel_deinterleave, bps);
                 }
             }
 

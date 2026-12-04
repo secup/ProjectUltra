@@ -11,7 +11,7 @@ namespace protocol {
 namespace ofdm_frame {
 
 namespace {
-constexpr int kBlockCols = 24;  // a 648-bit (Z=27) or 1944-bit (Z=81) air block = 24 x Z bits
+constexpr int kAirBlockBits = static_cast<int>(v2::LDPC_CODEWORD_BITS);  // 648 air bits per codeword
 
 uint16_t headerCrc(const uint8_t* header6, uint32_t seed) {
     return static_cast<uint16_t>(v2::ControlFrame::calculateCRC(header6, 6) ^ (seed & 0xFFFFu));
@@ -38,29 +38,27 @@ uint32_t sessionCrcSeed(uint32_t src_hash, uint32_t dst_hash) {
     return seed != 0 ? seed : 1u;
 }
 
-size_t infoBytesFor(CodeRate rate, int cw_count, int lifting_z) {
-    return v2::ofdmFixedFrameInfoBytes(rate, cw_count, lifting_z);
+size_t infoBytesFor(CodeRate rate, int cw_count) {
+    return v2::ofdmFixedFrameInfoBytes(rate, cw_count);
 }
 
-bool fits(ByteSpan v2_data_frame, CodeRate rate, int cw_count, int lifting_z) {
+bool fits(ByteSpan v2_data_frame, CodeRate rate, int cw_count) {
     const auto frame = v2::DataFrame::deserialize(v2_data_frame);
     if (!frame || frame->type != v2::FrameType::DATA) {
         return false;
     }
-    const size_t info = infoBytesFor(rate, v2::sanitizeFixedFrameCodewords(cw_count),
-                                     (lifting_z == 81) ? 81 : 27);
+    const size_t info = infoBytesFor(rate, v2::sanitizeFixedFrameCodewords(cw_count));
     return info > kHeaderBytes && frame->payload.size() <= info - kHeaderBytes;
 }
 
-std::optional<Bytes> encode(ByteSpan v2_data_frame, CodeRate rate, int cw_count, int lifting_z,
+std::optional<Bytes> encode(ByteSpan v2_data_frame, CodeRate rate, int cw_count,
                             const Position& position) {
     const auto frame = v2::DataFrame::deserialize(v2_data_frame);
     if (!frame || frame->type != v2::FrameType::DATA) {
         return std::nullopt;
     }
     cw_count = v2::sanitizeFixedFrameCodewords(cw_count);
-    lifting_z = (lifting_z == 81) ? 81 : 27;
-    const size_t info = infoBytesFor(rate, cw_count, lifting_z);
+    const size_t info = infoBytesFor(rate, cw_count);
     if (info <= kHeaderBytes || frame->payload.size() > info - kHeaderBytes) {
         return std::nullopt;
     }
@@ -77,10 +75,10 @@ std::optional<Bytes> encode(ByteSpan v2_data_frame, CodeRate rate, int cw_count,
     block[7] = static_cast<uint8_t>(hcrc & 0xFF);
     block.insert(block.end(), frame->payload.begin(), frame->payload.end());
     return fec::turbo::encode(v2::padFixedFrameInfo(block, info),
-                              cw_count * kBlockCols * lifting_z, seed);
+                              cw_count * kAirBlockBits, seed);
 }
 
-std::optional<Header> parseHeader(const Bytes& info, CodeRate rate, int cw_count, int lifting_z,
+std::optional<Header> parseHeader(const Bytes& info, CodeRate rate, int cw_count,
                                   uint32_t src_hash, uint32_t dst_hash) {
     if (info.size() < kHeaderBytes) return std::nullopt;
     const uint32_t seed = sessionCrcSeed(src_hash, dst_hash);
@@ -92,19 +90,17 @@ std::optional<Header> parseHeader(const Bytes& info, CodeRate rate, int cw_count
     h.position = unpackPosition(info[3]);
     h.length = static_cast<uint16_t>((info[4] << 8) | info[5]);
     h.header_crc = got;
-    const size_t capacity = infoBytesFor(rate, v2::sanitizeFixedFrameCodewords(cw_count),
-                                         (lifting_z == 81) ? 81 : 27);
+    const size_t capacity = infoBytesFor(rate, v2::sanitizeFixedFrameCodewords(cw_count));
     if (capacity <= kHeaderBytes || h.length > capacity - kHeaderBytes) return std::nullopt;
     return h;
 }
 
-DecodeResult decode(std::span<const float> air_llrs, CodeRate rate, int cw_count, int lifting_z,
+DecodeResult decode(std::span<const float> air_llrs, CodeRate rate, int cw_count,
                     uint32_t src_hash, uint32_t dst_hash, bool session_known) {
     DecodeResult out;
     cw_count = v2::sanitizeFixedFrameCodewords(cw_count);
-    lifting_z = (lifting_z == 81) ? 81 : 27;
-    const size_t info = infoBytesFor(rate, cw_count, lifting_z);
-    const size_t air_bits = static_cast<size_t>(cw_count * kBlockCols * lifting_z);
+    const size_t info = infoBytesFor(rate, cw_count);
+    const size_t air_bits = static_cast<size_t>(cw_count * kAirBlockBits);
     if (info <= kHeaderBytes || air_llrs.size() < air_bits) {
         return out;
     }
@@ -126,7 +122,7 @@ DecodeResult decode(std::span<const float> air_llrs, CodeRate rate, int cw_count
         out.frame = r.info_bytes;  // the v2 frame as sent (+ pad); the caller validates it
         return out;
     }
-    const auto h = parseHeader(r.info_bytes, rate, cw_count, lifting_z, src_hash, dst_hash);
+    const auto h = parseHeader(r.info_bytes, rate, cw_count, src_hash, dst_hash);
     if (!h) {
         return out;  // CRC-32C passed but the header is inconsistent: reject
     }
@@ -148,11 +144,11 @@ DecodeResult decode(std::span<const float> air_llrs, CodeRate rate, int cw_count
 }
 
 v2::CodewordStatus decodeStatus(const std::vector<float>& air_soft, CodeRate rate, int cw_count,
-                                int lifting_z, uint32_t src_hash, uint32_t dst_hash,
+                                uint32_t src_hash, uint32_t dst_hash,
                                 bool session_known, DecodeResult* detail) {
-    v2::CodewordStatus status = v2::turboFrameStatusShell(air_soft, cw_count, lifting_z);
+    v2::CodewordStatus status = v2::turboFrameStatusShell(air_soft, cw_count);
     DecodeResult d = decode(std::span<const float>(air_soft.data(), air_soft.size()), rate,
-                            cw_count, lifting_z, src_hash, dst_hash, session_known);
+                            cw_count, src_hash, dst_hash, session_known);
     std::fill(status.iterations.begin(), status.iterations.end(), d.iterations);
     if (d.ok) {
         status.data[0] = d.frame;

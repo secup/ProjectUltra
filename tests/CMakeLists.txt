@@ -381,9 +381,9 @@ add_executable(test_multiblock_ldpc test_multiblock_ldpc.cpp)
 target_link_libraries(test_multiblock_ldpc PRIVATE ultra_core)
 add_test(NAME MultiblockLDPC COMMAND test_multiblock_ldpc)
 
-# Long-code lift verifier: proves the n=1944 (Z=81) file-class LDPC expands to
-# valid, girth>=6 codewords and round-trips through the production
-# encoder/decoder, while the n=648 (Z=27) default path stays unchanged.
+# Lift verifier: the production n=648 (Z=27) code encodes valid, girth>=6
+# codewords and round-trips through the production encoder/decoder; the codec's
+# n=1944 (Z=81) lift (no production caller since 2026-12-04) is checked too.
 add_executable(test_ldpc_long_lift test_ldpc_long_lift.cpp)
 target_link_libraries(test_ldpc_long_lift PRIVATE ultra_core)
 add_test(NAME LongLiftLDPC COMMAND test_ldpc_long_lift)

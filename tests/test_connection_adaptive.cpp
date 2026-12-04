@@ -618,10 +618,6 @@ struct ConnectionAdaptiveTestAccess {
         return c.arq_.onToneBurstAck(group_seq, bitmap, move_epoch);
     }
 
-    static int arqFixedFrameLiftingZ(const Connection& c) {
-        return c.arq_.getFixedFrameLiftingZ();
-    }
-
     static int arqFixedFrameCodewords(const Connection& c) {
         return c.arq_.getFixedFrameCodewords();
     }
@@ -894,7 +890,6 @@ struct ConnectionAdaptiveTestAccess {
             clean_streak >= 0 ? clean_streak : c.burst_clean_group_streak_);
         return connection_policy::wideOFDMBurstFrameBudget(
             mod, rate, cw, window, ceiling_ms,
-            /*lifting_z=*/27,
             connection_policy::kWideOFDMFullAnchorExtraMs);
     }
 
@@ -4403,7 +4398,7 @@ void test_full_repair_timing_uses_encoder_samples_and_respects_ceiling() {
         for (size_t i = 0; i < count; ++i) {
             result.push_back(v2::makeFixedDataFrame(
                 "W1ABC", "K2DEF", static_cast<uint16_t>(i), Bytes{0x5A},
-                kRate, kCW, 27).serialize());
+                kRate, kCW).serialize());
         }
         return result;
     };
@@ -4471,7 +4466,7 @@ void test_variable_cw_single_frame_uses_advertised_physical_geometry() {
     ConnectionAdaptiveTestAccess::disableAdaptiveRate(c);
 
     // The single-block file path deliberately bypasses fixed-frame chunking; a
-    // standalone frame physically goes through ModemEngine::transmit() at z=27.
+    // standalone frame physically goes through ModemEngine::transmit().
     const bool submitted = ConnectionAdaptiveTestAccess::sendVariableData(
         c, Bytes(2300, 0x5A), v2::Flags::FINAL);
     const Bytes serialized = transmitted.empty() ? Bytes{} : transmitted.front();
@@ -4481,9 +4476,7 @@ void test_variable_cw_single_frame_uses_advertised_physical_geometry() {
     const uint32_t exact_airtime =
         ConnectionAdaptiveTestAccess::physicalRoundAirtime(c, transmitted);
     const auto short_timing = connection_policy::wideOFDMFrameTimingForCodewords(
-        Modulation::QPSK, CodeRate::R2_3, header.total_cw, 27);
-    const auto wrong_long_timing = connection_policy::wideOFDMFrameTimingForCodewords(
-        Modulation::QPSK, CodeRate::R2_3, header.total_cw, 81);
+        Modulation::QPSK, CodeRate::R2_3, header.total_cw);
     const uint32_t fixed_timeout =
         ConnectionAdaptiveTestAccess::unifiedBurstTimeout(c, 1);
 
@@ -4501,14 +4494,12 @@ void test_variable_cw_single_frame_uses_advertised_physical_geometry() {
         connection_policy::postProcessedTxDurationFromSamplesMs(
             connection_policy::kWideOFDMFullAnchorExtraSamples +
             connection_policy::wideOFDMWireFrameSamplesForCodewords(
-                Modulation::QPSK, CodeRate::R2_3, header.total_cw, 27));
+                Modulation::QPSK, CodeRate::R2_3, header.total_cw));
     CHECK(exact_airtime == expected_keyed_ms,
           "singleton key-down must include 45 short CW, its full anchor, and "
           "the shared audio guards");
     CHECK(exact_airtime == 8120,
           "45-CW variable singleton should occupy exactly 8120 ms after guards");
-    CHECK(exact_airtime < wrong_long_timing.data_ms,
-          "standalone variable DATA must remain z=27 even when burst policy forces z=81");
     CHECK(exact_timeout > fixed_timeout,
           "variable frame RTO must exceed the stale fixed-frame RTO");
     CHECK(ack_monitor_windows.size() == 1 &&

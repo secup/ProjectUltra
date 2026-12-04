@@ -377,11 +377,11 @@ void proof6_keyedDurationMatchesConnectionSampleModel() {
     const uint64_t model_n5 =
         protocol::connection_policy::postProcessedTxSamples(
             protocol::connection_policy::wideOFDMWireBurstSamples(
-                kMod, kRate, 5, kCW, 27, false, ultra::Modulation::QPSK));
+                kMod, kRate, 5, kCW, false, ultra::Modulation::QPSK));
     const uint64_t model_n8_full =
         protocol::connection_policy::postProcessedTxSamples(
             protocol::connection_policy::wideOFDMWireBurstSamples(
-                kMod, kRate, 8, kCW, 27, true, ultra::Modulation::QPSK));
+                kMod, kRate, 8, kCW, true, ultra::Modulation::QPSK));
     CHECK(model_n5 == light_n5.size() && model_n8_full == full_n8.size(),
           "Proof6 shared policy helper matches ModemEngine returned sample counts");
 }

@@ -60,14 +60,14 @@ Position unpackPosition(uint8_t byte);
 uint32_t sessionCrcSeed(uint32_t src_hash, uint32_t dst_hash);
 
 // Information bytes of the turbo codeword (the CRC-32C excluded): identical to the v2 turbo frame.
-size_t infoBytesFor(CodeRate rate, int cw_count, int lifting_z);
+size_t infoBytesFor(CodeRate rate, int cw_count);
 
 // True when `v2_data_frame` is a v2 DATA frame whose payload fits the compact layout at this rate.
-bool fits(ByteSpan v2_data_frame, CodeRate rate, int cw_count, int lifting_z);
+bool fits(ByteSpan v2_data_frame, CodeRate rate, int cw_count);
 
-// Encode a serialized v2 DATA frame into the frame's air bits (cw x 24 x Z bits, packed MSB-first,
+// Encode a serialized v2 DATA frame into the frame's air bits (cw x 648 bits, packed MSB-first,
 // air order). nullopt when the bytes are not a v2 DATA frame or the payload does not fit.
-std::optional<Bytes> encode(ByteSpan v2_data_frame, CodeRate rate, int cw_count, int lifting_z,
+std::optional<Bytes> encode(ByteSpan v2_data_frame, CodeRate rate, int cw_count,
                             const Position& position);
 
 struct Header {
@@ -80,7 +80,7 @@ struct Header {
 
 // The compact header of `info` (decoded or hard-decision information bytes) when its header CRC
 // passes for the direction src -> dst and the length fits; nullopt otherwise.
-std::optional<Header> parseHeader(const Bytes& info, CodeRate rate, int cw_count, int lifting_z,
+std::optional<Header> parseHeader(const Bytes& info, CodeRate rate, int cw_count,
                                   uint32_t src_hash, uint32_t dst_hash);
 
 struct DecodeResult {
@@ -94,13 +94,13 @@ struct DecodeResult {
 
 // One turbo decode that accepts the compact layout for the direction src -> dst (when
 // `session_known`) and the v2 layout. src_hash: the sender (the receiver's peer); dst_hash: us.
-DecodeResult decode(std::span<const float> air_llrs, CodeRate rate, int cw_count, int lifting_z,
+DecodeResult decode(std::span<const float> air_llrs, CodeRate rate, int cw_count,
                     uint32_t src_hash, uint32_t dst_hash, bool session_known);
 
 // The decoder's view: decode() wrapped in the LDPC-era CodewordStatus contract of
 // v2::decodeTurboFixedFrame (success => every entry decoded, data[0] = the v2 frame).
 v2::CodewordStatus decodeStatus(const std::vector<float>& air_soft, CodeRate rate, int cw_count,
-                                int lifting_z, uint32_t src_hash, uint32_t dst_hash,
+                                uint32_t src_hash, uint32_t dst_hash,
                                 bool session_known, DecodeResult* detail = nullptr);
 
 }  // namespace ofdm_frame

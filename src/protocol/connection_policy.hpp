@@ -291,15 +291,9 @@ inline constexpr size_t narrowOFDMArqWindowFrames(int cw_count) {
 }
 inline constexpr uint32_t kNarrowOFDMFullAnchorExtraMs =
     2 * kNarrowOFDMChirpDurationMs + 2 * kNarrowOFDMChirpGapMs;
-inline constexpr uint32_t kLDPCBitsPerCodeword = 648;  // z=27 (n=648) short LDPC
-
-// Coded bits per LDPC codeword for a given lifting size. The 802.11n base matrix has
-// 24 columns, so N = z × 24: z=27 → 648 (short, default), z=81 → 1944 (long, ~3 dB more
-// FEC margin for fading). Airtime scales with TOTAL coded bits (cw × N), so any airtime/
-// timeout derived from codeword count MUST know z or it under-counts a z=81 frame ~3×.
-inline constexpr uint32_t ldpcCodewordBits(int lifting_z) {
-    return (lifting_z == 81) ? 1944u : kLDPCBitsPerCodeword;
-}
+// Coded bits per LDPC codeword (802.11n, Z=27: n=648). Airtime scales with the TOTAL
+// coded bits of a frame (cw x 648).
+inline constexpr uint32_t kLDPCBitsPerCodeword = 648;
 inline constexpr uint32_t kFixedFrameCodewords = v2::kDefaultFixedFrameCodewords;
 inline constexpr uint32_t kOFDMBurstAckBatchFrames = 4;
 inline constexpr size_t kWideOFDMWindowFrames = 8;
@@ -1780,15 +1774,12 @@ inline uint32_t bitsPerOFDMSymbol(uint32_t carriers,
         static_cast<int>(carriers), include_pilots, pilot_spacing, mod));
 }
 
-inline uint32_t wideOFDMSymbolsForCodewords(Modulation mod, CodeRate rate, int codewords,
-                                            int lifting_z = 27) {
+inline uint32_t wideOFDMSymbolsForCodewords(Modulation mod, CodeRate rate, int codewords) {
     const int pilot_spacing = ofdm_link_adaptation::recommendedPilotSpacing(mod, rate);
     const uint32_t bits_per_symbol = bitsPerOFDMSymbol(
         kWideOFDMCarriers, true, pilot_spacing, mod);
-    // z-AWARE: coded bits per codeword is N = z×24 (648 at z=27, 1944 at z=81). A z=81
-    // frame carries ~3× the coded bits per codeword, so it occupies ~3× the data symbols.
     const uint32_t frame_bits =
-        static_cast<uint32_t>(codewords) * ldpcCodewordBits(lifting_z);
+        static_cast<uint32_t>(codewords) * kLDPCBitsPerCodeword;
     const uint32_t data_symbols = (frame_bits + bits_per_symbol - 1) / bits_per_symbol;
     return 2 + data_symbols;
 }
@@ -1799,10 +1790,9 @@ inline uint32_t wideOFDMSymbolsForCodewords(Modulation mod, CodeRate rate, int c
 inline uint64_t wideOFDMWireFrameSamplesForCodewords(
         Modulation mod,
         CodeRate rate,
-        int codewords,
-        int lifting_z = 27) {
+        int codewords) {
     return static_cast<uint64_t>(wideOFDMSymbolsForCodewords(
-               mod, rate, std::clamp(codewords, 1, 255), lifting_z)) *
+               mod, rate, std::clamp(codewords, 1, 255))) *
            kWideOFDMWireSymbolSamples;
 }
 
@@ -1815,7 +1805,6 @@ inline uint64_t wideOFDMWireBurstSamples(
         CodeRate data_rate,
         size_t frame_count,
         int cw_count = v2::kDefaultFixedFrameCodewords,
-        int data_lifting_z = 27,
         bool force_full_group_start = false,
         Modulation control_mod = Modulation::QPSK) {
     if (frame_count == 0) return 0;
@@ -1823,11 +1812,11 @@ inline uint64_t wideOFDMWireBurstSamples(
     uint64_t samples = kWideOFDMFullAnchorExtraSamples;
     if (frame_count > 1) {
         samples += wideOFDMWireFrameSamplesForCodewords(
-            control_mod, CodeRate::R1_4, 1, 27);
+            control_mod, CodeRate::R1_4, 1);
     }
     samples += static_cast<uint64_t>(frame_count) *
                wideOFDMWireFrameSamplesForCodewords(
-                   data_mod, data_rate, cw_count, data_lifting_z);
+                   data_mod, data_rate, cw_count);
     if (frame_count > 1 && force_full_group_start) {
         samples += kWideOFDMFullAnchorExtraSamples;
     }
@@ -1931,18 +1920,16 @@ inline uint64_t followSkiRentalMs(double ofdm_bytes_per_s, const FollowReturnCos
 // file path uses variable-CW frames larger than the fixed/interleaved 16-CW ceiling.
 inline OFDMFrameTiming wideOFDMFrameTimingForCodewords(Modulation mod,
                                                        CodeRate rate,
-                                                       int cw_count,
-                                                       int data_lifting_z = 27) {
+                                                       int cw_count) {
     cw_count = std::clamp(cw_count, 1, 255);
     constexpr float symbol_ms =
         (1000.0f * static_cast<float>(kWideOFDMSymbolSamples)) /
         static_cast<float>(kOFDMSampleRate);
 
     OFDMFrameTiming timing;
-    // DATA frames carry the negotiated lifting z (27 short / 81 long); the ACK/control
-    // frame is ALWAYS a 1-CW short (z=27) frame, so its airtime is z-independent.
-    timing.data_symbols = wideOFDMSymbolsForCodewords(mod, rate, cw_count, data_lifting_z);
-    timing.ack_symbols = wideOFDMSymbolsForCodewords(mod, rate, 1, /*lifting_z=*/27);
+    // The ACK/control frame is ALWAYS a 1-CW frame.
+    timing.data_symbols = wideOFDMSymbolsForCodewords(mod, rate, cw_count);
+    timing.ack_symbols = wideOFDMSymbolsForCodewords(mod, rate, 1);
     timing.data_ms = static_cast<uint32_t>(timing.data_symbols * symbol_ms + 0.5f);
     timing.ack_ms = static_cast<uint32_t>(timing.ack_symbols * symbol_ms + 0.5f);
     return timing;
@@ -1950,10 +1937,9 @@ inline OFDMFrameTiming wideOFDMFrameTimingForCodewords(Modulation mod,
 
 inline OFDMFrameTiming wideOFDMFrameTiming(Modulation mod,
                                            CodeRate rate,
-                                           int cw_count = v2::kDefaultFixedFrameCodewords,
-                                           int data_lifting_z = 27) {
+                                           int cw_count = v2::kDefaultFixedFrameCodewords) {
     return wideOFDMFrameTimingForCodewords(
-        mod, rate, v2::sanitizeFixedFrameCodewords(cw_count), data_lifting_z);
+        mod, rate, v2::sanitizeFixedFrameCodewords(cw_count));
 }
 
 // Conservative receiver-side extent after accepting the training position of
@@ -1963,21 +1949,20 @@ inline OFDMFrameTiming wideOFDMFrameTiming(Modulation mod,
 // A group-start anchor without a descriptor is shorter, so this remains safe.
 inline uint32_t maxWideOFDMPhysicalTurnAfterAnchorTrainingMs() {
     const OFDMFrameTiming descriptor =
-        wideOFDMFrameTiming(Modulation::QPSK, CodeRate::R1_4, 1, 27);
+        wideOFDMFrameTiming(Modulation::QPSK, CodeRate::R1_4, 1);
     return kMaxBurstAirtimeCeilingMs + descriptor.ack_ms;
 }
 
 inline uint32_t wideOFDMBurstAirtimeMs(Modulation mod,
                                        CodeRate rate,
                                        size_t frame_count,
-                                       int cw_count = v2::kDefaultFixedFrameCodewords,
-                                       int data_lifting_z = 27) {
+                                       int cw_count = v2::kDefaultFixedFrameCodewords) {
     if (frame_count == 0) {
         return 0;
     }
 
     const OFDMFrameTiming timing =
-        wideOFDMFrameTiming(mod, rate, cw_count, data_lifting_z);
+        wideOFDMFrameTiming(mod, rate, cw_count);
     // Every nonempty physical OFDM turn has one full chirp+LTS anchor. In
     // particular, encodeBurstLight({one frame}) deliberately calls encodeFrame()
     // rather than encodeFrameLight(), so omitting this term for a singleton makes
@@ -1998,7 +1983,6 @@ inline size_t wideOFDMBurstFrameBudget(Modulation mod,
                                        int cw_count,
                                        size_t max_frames,
                                        uint32_t ceiling_ms,
-                                       int data_lifting_z = 27,
                                        uint32_t group_start_extra_ms = 0) {
     if (max_frames <= 1) {
         return std::max<size_t>(1, max_frames);
@@ -2006,7 +1990,7 @@ inline size_t wideOFDMBurstFrameBudget(Modulation mod,
     size_t frames = 1;
     while (frames < max_frames) {
         const uint32_t airtime_ms = wideOFDMBurstAirtimeMs(
-            mod, rate, frames + 1, cw_count, data_lifting_z);
+            mod, rate, frames + 1, cw_count);
         const uint64_t physical_signal_ms =
             static_cast<uint64_t>(airtime_ms) + group_start_extra_ms;
         if (physical_signal_ms > ceiling_ms) {
@@ -2333,8 +2317,8 @@ inline uint32_t computeWideOFDMAckTimeoutMs(Modulation mod,
 // tone-burst group-ACK before resending the WHOLE burst. A half-duplex peer cannot ACK until it
 // has (1) physically received the multi-frame burst (real-time airtime), (2) held off for its
 // deliberate SACK-coalesce delay, (3) decoded, then (4) keyed up to return the 1-CW tone-burst.
-// EVERY term is mod/rate/cw/z-derived, so the deadline is correct for the whole modulation family
-// by construction (QPSK..16QAM, R1/4..R3/4, any cw/frame-count, z=27/81).
+// EVERY term is mod/rate/cw-derived, so the deadline is correct for the whole modulation family
+// by construction (QPSK..16QAM, R1/4..R3/4, any cw/frame-count).
 // Conservative by design: an over-long deadline only delays a genuinely-lost ACK's resend
 // slightly; an under-long one fires before the receiver's ACK can arrive and triggers a spurious
 // whole-burst resend (far worse).
@@ -2370,17 +2354,16 @@ inline uint32_t unifiedBurstAckTimeoutMs(Modulation data_mod,
                                          CodeRate data_rate,
                                          int cw_count,
                                          size_t burst_frames,
-                                         int data_lifting_z,
                                          Modulation control_mod,
                                          uint32_t configured_sack_delay_ms) {
     const int sanitized_cw = v2::sanitizeFixedFrameCodewords(cw_count);
     const size_t frames = std::max<size_t>(1, burst_frames);
     const uint64_t frame_samples = wideOFDMWireFrameSamplesForCodewords(
-        data_mod, data_rate, sanitized_cw, data_lifting_z);
+        data_mod, data_rate, sanitized_cw);
     // (1) exact default StreamingEncoder output plus ModemEngine's configured
     // lead/tail samples. This includes the descriptor control frame for N>1.
     const uint64_t waveform_samples = wideOFDMWireBurstSamples(
-        data_mod, data_rate, frames, sanitized_cw, data_lifting_z,
+        data_mod, data_rate, frames, sanitized_cw,
         /*force_full_group_start=*/false, control_mod);
     const uint32_t burst_ms =
         postProcessedTxDurationFromSamplesMs(waveform_samples);
@@ -2793,10 +2776,10 @@ inline uint32_t sessionDataRateBps(WaveformMode mode, Modulation mod, CodeRate r
     size_t payload_bytes = 0;
     uint32_t frame_ms = 0;
     if (mode == WaveformMode::OFDM_CHIRP) {
-        payload_bytes = v2::ofdmSessionPayloadCapacity(rate, cw_count, 27);
+        payload_bytes = v2::ofdmSessionPayloadCapacity(rate, cw_count);
         frame_ms = wideOFDMFrameTiming(mod, rate, cw_count).data_ms;
     } else if (mode == WaveformMode::OFDM_NARROW) {
-        payload_bytes = v2::ofdmSessionPayloadCapacity(rate, cw_count, 27);
+        payload_bytes = v2::ofdmSessionPayloadCapacity(rate, cw_count);
         frame_ms = narrowOFDMFrameTiming(mod, rate, cw_count).data_ms;
     } else if (mode == WaveformMode::MC_DPSK) {
         if (mc_dpsk_carriers <= 0 || mc_dpsk_samples_per_symbol <= 0) return 0;

@@ -10,6 +10,61 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — the dead Z=81 lifting plumbing deleted
+
+The `ULTRA_LDPC_Z` knob went 2026-08-02 and the unreachable Z=81 receive paths 2026-11-29, but ~280
+places still carried a lifting size: `lifting_z` parameters through frame sizing, the frame
+encode/decode helpers, the compact OFDM frame, the ARQ's fixed-frame geometry, the airtime and
+timeout formulas and the HARQ key, each with a `lifting_z == 81 ? ... : ...` branch. Every source of
+the value was the constant 27: `physical_data_z` in `configureArqForCurrentDataMode`, the
+`lifting_z`/`z`/`pad_z`/`data_z` constants in connection_arq.cpp and connection_rate.cpp, the four
+`setFixedFrameGeometry(cw, 27)` calls (the ARQ normalised anything else to 27 or 81 and only tests
+passed 81), `kLiftingZ`/`ldpc_z` in StreamingEncoder, `active_lifting_z`/`peek_lifting_z`/`ldpc_z_da`
+in the OFDM decode, the literal 27 in OFDMChirpWaveform's frame sizing. The only 81 outside tests was
+`TrafficProfile`'s file class, a header no production file includes. So Z=27 is now simply the code:
+
+- **Deleted:** every `lifting_z`/`data_lifting_z` parameter and Z=81 branch in frame_v2
+  (`encodeFixedFrame`, `decodeFixedFrame`, the turbo frame helpers, `ofdmFixedFrameInfoBytes`,
+  `ofdmSessionPayloadCapacity`, `makeFixedDataFrame`, the encoder/decoder caches now keyed by rate
+  only), `ofdm_frame::*`, `connection_policy` (`ldpcCodewordBits`, the wide-OFDM symbol/sample/
+  timing/airtime/budget functions, `unifiedBurstAckTimeoutMs`), `minSamplesForCWCount*`,
+  `robustDecodeSingleCW`, `makeOFDMBurstPadPayload`; `getFixedFramePayloadCapacityZ` (callers use
+  `getFixedFramePayloadCapacity`, equal for every 802.11n rate); `SelectiveRepeatARQ::
+  setFixedFrameGeometry`/`setFixedFrameLiftingZ`/`getFixedFrameLiftingZ` (`setFixedFrameCodewords`
+  holds the abort-on-change logic); the HARQ key's `lifting_z` (constant in every key, so key
+  equality is unchanged) and `TrafficProfile::ldpc_lifting_z`; the constant `z=` field of the log
+  lines that printed it (SR-ARQ, the Connection ARQ setup line, OFDM encode / turbo decode,
+  HARQ_DEBUG, the `arq_data_tx` diag line; no script parses it). The Z=81 arm of the OFDM ACK
+  timeout (`physical_data_z == 81 ? unifiedBurstAckTimeoutMs : computeWideOFDMAckTimeoutMs`) folded
+  to the Z=27 arm.
+- **Renamed:** `getBytesPerCodewordZ(rate, 27)` -> `ldpcInfoBytesPerCodeword(rate)`, same value
+  (the codec's k / 8); it differs from `getBytesPerCodeword` only for R1/3 and R7/8, whose
+  `getInfoBitsForRate` entries disagree with the codec (it runs R1/2's matrix) - kept as found.
+- **Parameters dropped mid-signature** (`makeFixedDataFrame`, `decodeTurboFixedFrame`,
+  `ofdm_frame::encode/parseHeader/decode/decodeStatus`, `wideOFDMWireBurstSamples`,
+  `wideOFDMBurstFrameBudget`, `unifiedBurstAckTimeoutMs`, `minSamplesForCWCountExplicit`): every call
+  was rewritten by argument position with a script that asserted the dropped argument was a lifting
+  value (27 or a known lifting constant) and stopped on anything else; a re-scan after the build
+  shows every call's argument at the old lifting position is now the following parameter
+  (capacity, `&hard`, the anchor extra, the control modulation, ...).
+- **Kept:** the LDPC codec's lift (`LDPCEncoder/LDPCDecoder(rate, lifting_size = 27)`,
+  `ldpc_802_11n::expand(rate, Zp)`, `hasFourCycle`, ~20 lines of parameterisation, no Z=81 table):
+  no production path constructs Z=81 any more, but CTest `LongLiftLDPC` is also the Z=27 girth and
+  encoder/decoder round-trip regression and `MultiblockLDPC` never used Z=81, so neither test exists
+  only for it. BURST_HEADER byte 5 is still written as 27 (air bytes unchanged). The generic
+  `FrameInterleaver`/`hasSubFixedFrameSoftBits` codeword-length parameters stay.
+- **Tests:** deleted the Z=81-only cases (FrameV2 cw4/Z81 and R3/4 cw3/Z81 round trips,
+  SelectiveRepeat cw4/Z81 serializer and lifting-only regrid, SoftCombine lifting partition,
+  StreamingDecodePolicy cw3/Z81 peek, TrafficProfile n=1944 frame round trips, ConnectionAdaptive's
+  "wrong long timing" check, the Z=81 cells of ConnectionPolicy's ACK-timeout matrix and of FrameV2's
+  encoder-cache case). LatentRateController's MPG@20 table priced its 8PSK R2/3 rung as cw4/Z81; a
+  cw12/Z27 frame has the same coded (7776) and information (648 B) bits, so the table is unchanged.
+- **No behaviour change:** no air byte, timing, capacity or decode changed (every removed branch was
+  the 81 arm of a value that was always 27). Build: no new warnings. CTest subset
+  `Frame|Ldpc|LDPC|Selective|Soft|Traffic|Iterative|Latent|Decode|Connection|Streaming|Burst|Waveform|Turbo|Evm|Policy|Protocol|Arq|ARQ`:
+  46/46 passed (the same 46 tests as at the base, all passing there too). GUI gate not run: nothing on
+  the air or in any timing changed.
+
 ## 2026-12-04 — the dead carrier-gamma pipeline deleted (and the unused LTS-noise getter)
 
 Every OFDM data frame of a burst group had its per-carrier |H_k|^2/sigma^2 snapshot copied out of the

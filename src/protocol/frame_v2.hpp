@@ -508,8 +508,8 @@ struct ControlFrame {
     static ControlFrame makeFileCancel(const std::string& src, const std::string& dst);
     // Burst descriptor (§14.17): declares the decode params of the data group that follows.
     // interleave_flags: bit0 reserved (0), bit1 = carrier-LDPC interleave, bit2 = next
-    // descriptor is light, bit3 = following DATA group starts with a full chirp+LTS anchor. payload[5] always carries 27 (the data
-    // group's LDPC lifting Z); receivers do not read it.
+    // descriptor is light, bit3 = following DATA group starts with a full chirp+LTS anchor. payload[5] always carries 27 (the
+    // LDPC lifting size of every data codeword, n=648); receivers do not read it.
     static ControlFrame makeBurstHeader(const std::string& src, const std::string& dst,
                                         uint16_t seq, uint8_t group_size, uint8_t cw_per_frame,
                                         Modulation mod, CodeRate rate, uint8_t interleave_flags);
@@ -1212,11 +1212,8 @@ inline size_t getFixedFramePayloadCapacity(CodeRate rate, int cw_count) {
     return total_info_bytes - FIXED_FRAME_OVERHEAD;
 }
 
-// Number of info-block columns in the 802.11n base matrix per rate.
-//   k_per_lifting = infoBlocksForRate(rate) * Z.
-// Mirrors the file-local helper frame_v2.cpp::infoBlocksForRate.
-// Exposed here so capacity callers in the connection layer can size chunks at
-// the active lifting (Z=27 -> legacy k; Z=81 -> 3x k for the long-LDPC path).
+// Number of info-block columns in the 802.11n base matrix per rate (k = blocks x 27).
+// Matches LDPCEncoder/Decoder getCodeParams, including its R1/2-sized default.
 inline int infoBlocksForRateBaseMatrix(CodeRate r) {
     switch (r) {
         case CodeRate::R1_4: return 6;
@@ -1228,27 +1225,12 @@ inline int infoBlocksForRateBaseMatrix(CodeRate r) {
     }
 }
 
-// Z-aware info bytes per codeword. Lifting Z=27 reproduces getBytesPerCodeword.
-// Z=81 gives 3x as many info bytes per CW — the actual long-LDPC capacity.
-inline size_t getBytesPerCodewordZ(CodeRate rate, int lifting_z) {
-    return static_cast<size_t>(infoBlocksForRateBaseMatrix(rate))
-           * static_cast<size_t>(lifting_z) / 8;
-}
-
-/**
- * Z-aware payload capacity for a fixed frame. The legacy getFixedFramePayloadCapacity
- * computes from getBytesPerCodeword() which uses hardcoded Z=27 info bit counts —
- * that's correct only on the legacy z=27 ladder. The long-LDPC z=81 path produces
- * frames with ~3x more info bytes per CW (e.g. R3/4 cw=2: 96 B legacy -> 345 B at z=81).
- * Pass lifting_z=27 for legacy; pass 81 for the long-LDPC data path so the chunker
- * fills the full frame instead of zero-padding 70% of every burst.
- */
-inline size_t getFixedFramePayloadCapacityZ(CodeRate rate, int cw_count, int lifting_z) {
-    cw_count = sanitizeFixedFrameCodewords(cw_count);
-    size_t total_info_bytes = static_cast<size_t>(cw_count) * getBytesPerCodewordZ(rate, lifting_z);
-    return total_info_bytes > FIXED_FRAME_OVERHEAD
-        ? total_info_bytes - FIXED_FRAME_OVERHEAD
-        : 0;
+// Info bytes the n=648 LDPC codec returns per codeword (k = info blocks x 27 bits, rounded
+// down to bytes). Equal to getBytesPerCodeword() for the five 802.11n rates; for a rate with
+// no base matrix of its own (R1/3, R7/8) the codec's k is R1/2's while getInfoBitsForRate()
+// carries a different table entry.
+inline size_t ldpcInfoBytesPerCodeword(CodeRate rate) {
+    return static_cast<size_t>(infoBlocksForRateBaseMatrix(rate)) * 27u / 8u;
 }
 
 /**
@@ -1296,14 +1278,13 @@ inline size_t getFixedFramePayloadCapacity(CodeRate rate) {
  * @return Interleaved coded bits (N × 648 bits)
  */
 Bytes encodeFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count,
-                       bool use_channel_interleave, size_t bits_per_symbol = 106,
-                       int lifting_z = 27);  // 27 -> n=648 (default), 81 -> n=1944 (file class)
+                       bool use_channel_interleave, size_t bits_per_symbol = 106);
 Bytes encodeFixedFrame(const Bytes& frame_data, CodeRate rate, bool use_channel_interleave, size_t bits_per_symbol = 106);
 
 /**
  * OFDM DATA-frame FEC selection.
  *
- * LDPC: N independent 648-bit (or 1944-bit) codewords per frame.
+ * LDPC: N independent 648-bit codewords per frame.
  * TURBO: ONE turbo codeword over the whole frame (fec/turbo_codec.hpp). The air
  *        geometry is identical (cw x 648 coded bits, same symbols/frame, same payload
  *        capacity); only the code changes. Applies to OFDM data frames ONLY — control
@@ -1319,7 +1300,7 @@ DataFrameFec ofdmDataFrameFec();
 Bytes padFixedFrameInfo(const Bytes& frame_data, size_t total_info_bytes);
 
 /** Information bytes of an OFDM fixed frame: cw x the rate's information bytes per air block. */
-size_t ofdmFixedFrameInfoBytes(CodeRate rate, int cw_count, int lifting_z);
+size_t ofdmFixedFrameInfoBytes(CodeRate rate, int cw_count);
 
 /**
  * OFDM DATA frame layout of a session (INV-OFDM-FRAME-001). With turbo data frames
@@ -1331,13 +1312,13 @@ inline constexpr size_t kOfdmCompactHeaderBytes = 8;
 bool ofdmCompactDataFrameEnabled();
 
 /**
- * Payload bytes one OFDM DATA frame of a session carries at (rate, cw, Z): what the chunker cuts
+ * Payload bytes one OFDM DATA frame of a session carries at (rate, cw): what the chunker cuts
  * and the ARQ accepts. The compact layout's when it is in force, the v2 layout's otherwise.
  */
-size_t ofdmSessionPayloadCapacity(CodeRate rate, int cw_count, int lifting_z);
+size_t ofdmSessionPayloadCapacity(CodeRate rate, int cw_count);
 
-/** Turbo encode of an OFDM data frame: returns cw x (24*Z) coded bits, air order. */
-Bytes encodeTurboFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count, int lifting_z = 27);
+/** Turbo encode of an OFDM data frame: returns cw x 648 coded bits, air order. */
+Bytes encodeTurboFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count);
 
 /**
  * Turbo decode of an OFDM data frame. CodewordStatus contract (vectors have length
@@ -1347,13 +1328,11 @@ Bytes encodeTurboFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count
  * success / 1 on failure.
  */
 CodewordStatus decodeTurboFixedFrame(const std::vector<float>& air_soft, CodeRate rate,
-                                     int cw_count, int lifting_z = 27,
-                                     Bytes* hard_info_bytes = nullptr);
+                                     int cw_count, Bytes* hard_info_bytes = nullptr);
 
 /** The status of a turbo data frame before its decode (vectors sized cw, failed; per-air-block
  *  pre-FEC |LLR| summaries filled). */
-CodewordStatus turboFrameStatusShell(const std::vector<float>& air_soft, int cw_count,
-                                     int lifting_z = 27);
+CodewordStatus turboFrameStatusShell(const std::vector<float>& air_soft, int cw_count);
 
 /**
  * Encode without channel interleaving for an explicit CW count.
@@ -1383,8 +1362,7 @@ Bytes encodeFixedFrame(const Bytes& frame_data, CodeRate rate);
 CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, CodeRate rate, int cw_count,
                                 bool use_channel_deinterleave, size_t bits_per_symbol = 106,
                                 fec::SoftCombineBuffer* harq_buffer = nullptr,
-                                const fec::SoftCombineBuffer::Key* harq_key = nullptr,
-                                int lifting_z = 27);  // 27 -> n=648 (default), 81 -> n=1944 (file class)
+                                const fec::SoftCombineBuffer::Key* harq_key = nullptr);
 CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, CodeRate rate, bool use_channel_deinterleave, size_t bits_per_symbol = 106);
 
 /**
@@ -1414,7 +1392,6 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
 DataFrame makeFixedDataFrame(const std::string& src, const std::string& dst,
                               uint16_t seq, const Bytes& payload, CodeRate rate,
                               int cw_count = kDefaultFixedFrameCodewords,
-                              int lifting_z = 27,   // 27 -> n=648, 81 -> n=1944
                               // payload limit; 0 = the v2 layout's capacity (the ARQ passes
                               // ofdmSessionPayloadCapacity: a compact frame carries more)
                               size_t payload_capacity = 0);

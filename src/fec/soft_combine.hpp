@@ -19,9 +19,6 @@ public:
         CodeRate rate = CodeRate::R1_4;
         uint8_t cw_count = 0;
         uint8_t cw_index = 0;
-        // LDPC lifting changes both the LLR vector length and bit geometry.
-        // It is part of the physical retransmission identity, not metadata.
-        uint8_t lifting_z = 27;
         // PHY parameters that change LLR scaling and bit ordering. If
         // any of these differ between attempts, stored LLRs aren't
         // comparable and combining would corrupt the decode. Including
@@ -51,7 +48,6 @@ public:
                    rate == other.rate &&
                    cw_count == other.cw_count &&
                    cw_index == other.cw_index &&
-                   lifting_z == other.lifting_z &&
                    modulation == other.modulation &&
                    channel_interleave == other.channel_interleave &&
                    physical_burst_end == other.physical_burst_end &&
@@ -79,7 +75,6 @@ public:
         CodeRate rate = CodeRate::R1_4;
         uint8_t cw_count = 0;
         uint8_t cw_index = 0;
-        int lifting_z = 27;
         Modulation modulation = Modulation::DQPSK;
         bool channel_interleave = false;
         bool physical_burst_end = false;

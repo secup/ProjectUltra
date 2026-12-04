@@ -298,7 +298,7 @@ public:
     // state lives in the decoder's sync::CFOTracker: the detect* methods take the known CFO as a
     // param; the chirp seed + pilot feedback store route through CFOTracker.
 
-    // Burst z-state: the transfer's declared LDPC-lifting descriptor. Latch
+    // Burst descriptor state: the transfer's declared group geometry. Latch
     // PERSISTS across the transfer (a fade-lost descriptor still decodes at the
     // declared z); reset() → COLD clears it.
     bool have_burst_descriptor_ = false;

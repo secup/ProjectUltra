@@ -46,11 +46,11 @@ LatentRateController::RungGeometryTable productionGeometry(int frames) {
         if (!coherentRungLocallyEnabled(candidate.mod, candidate.rate)) continue;
         const int cw = connection_policy::recommendCWCount(
             candidate.mod, candidate.rate, WaveformMode::OFDM_CHIRP);
-        const size_t capacity = v2::getFixedFramePayloadCapacityZ(
-            candidate.rate, cw, 27);
+        const size_t capacity = v2::getFixedFramePayloadCapacity(
+            candidate.rate, cw);
         if (capacity <= FileTransferController::FILE_DATA_OVERHEAD) continue;
         const uint32_t burst_ms = connection_policy::wideOFDMBurstAirtimeMs(
-            candidate.mod, candidate.rate, static_cast<size_t>(frames), cw, 27);
+            candidate.mod, candidate.rate, static_cast<size_t>(frames), cw);
         table[r] = {
             static_cast<float>(capacity - FileTransferController::FILE_DATA_OVERHEAD),
             frames,
@@ -62,36 +62,32 @@ LatentRateController::RungGeometryTable productionGeometry(int frames) {
 
 LatentRateController::RungGeometryTable mpg20SelectorGeometry(uint8_t incumbent) {
     // Exact selector policy for the completed 8PSK MPG@20 run: its runner set the
-    // base PA ceiling to 11.5 s (and ran an 8PSK long-LDPC experiment since removed;
-    // QPSK R3/4 remained cw8/Z27). Alternatives include the descriptor-switch full
-    // group-start anchor; the incumbent does not.
+    // base PA ceiling to 11.5 s. That run's 8PSK R2/3 frames were a long-LDPC
+    // experiment since removed (cw4 x 1944 bits); a cw12 x 648-bit frame carries the
+    // same coded and information bits, so the table below is the run's geometry.
+    // Alternatives include the descriptor-switch full group-start anchor; the
+    // incumbent does not.
     constexpr uint32_t kCampaignBaseCeilingMs = 11500;
     LatentRateController::RungGeometryTable table{};
     for (uint8_t rung = kRungIdxQpskR14; rung < kRungIdxCount; ++rung) {
         const auto candidate = coherentRungFromIndex(rung);
         if (!coherentRungLocallyEnabled(candidate.mod, candidate.rate)) continue;
 
-        const int logical_cw = connection_policy::recommendCWCount(
+        const int physical_cw = connection_policy::recommendCWCount(
             candidate.mod, candidate.rate, WaveformMode::OFDM_CHIRP);
-        int physical_cw = logical_cw;
-        int lifting_z = 27;
-        if (rung == kRungIdxQam8R23 && logical_cw == 12) {
-            physical_cw = 4;
-            lifting_z = 81;
-        }
         const bool force_full_group_start = rung != incumbent;
         const size_t window = connection_policy::ofdmWindowSize(
             candidate.mod, candidate.rate, /*near_awgn_ofdm=*/false);
         const size_t frames = connection_policy::wideOFDMBurstFrameBudget(
             candidate.mod, candidate.rate, physical_cw, window,
-            kCampaignBaseCeilingMs, lifting_z,
+            kCampaignBaseCeilingMs,
             force_full_group_start
                 ? connection_policy::kWideOFDMFullAnchorExtraMs
                 : 0u);
-        const size_t capacity = v2::getFixedFramePayloadCapacityZ(
-            candidate.rate, physical_cw, lifting_z);
+        const size_t capacity = v2::getFixedFramePayloadCapacity(
+            candidate.rate, physical_cw);
         uint32_t burst_ms = connection_policy::wideOFDMBurstAirtimeMs(
-            candidate.mod, candidate.rate, frames, physical_cw, lifting_z);
+            candidate.mod, candidate.rate, frames, physical_cw);
         if (force_full_group_start && frames > 1) {
             burst_ms += connection_policy::kWideOFDMFullAnchorExtraMs;
         }
@@ -114,7 +110,7 @@ LatentRateController::RungGeometryTable narrowGeometry() {
         if (!coherentRungLocallyEnabled(c.mod, c.rate)) continue;
         const int cw = connection_policy::receiverRateCommandCandidateCWCount(
             c.mod, c.rate, WaveformMode::OFDM_NARROW);
-        const size_t payload = v2::ofdmSessionPayloadCapacity(c.rate, cw, 27);
+        const size_t payload = v2::ofdmSessionPayloadCapacity(c.rate, cw);
         if (payload <= FileTransferController::FILE_DATA_OVERHEAD) continue;
         const auto timing = connection_policy::narrowOFDMFrameTiming(c.mod, c.rate, cw);
         const int frames = static_cast<int>(connection_policy::kNarrowOFDMBurstFrames);

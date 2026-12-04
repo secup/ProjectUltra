@@ -222,19 +222,10 @@ public:
     // head-of-burst slot that kept failing). All standard pacing/dedup applies.
     void expireBaseSlotTimerForRebase();
 
-    // Set the complete fixed-OFDM DATA geometry. Lifting Z is part of the
-    // serializer contract, not only the PHY contract: cw4/Z81 and cw4/Z27 have
-    // different payload capacities even though their frame headers carry the
-    // same total_cw value. Changing either coordinate aborts pending TX so one
-    // ARQ window can never mix serialized geometries.
-    void setFixedFrameGeometry(int cw_count, int lifting_z);
-
-    // Compatibility setters for callers that change one coordinate at a time.
-    // New connection-layer code should prefer setFixedFrameGeometry().
+    // Set the fixed-OFDM DATA geometry (codewords per frame). Changing it aborts
+    // pending TX so one ARQ window can never mix serialized geometries.
     void setFixedFrameCodewords(int cw_count);
     int getFixedFrameCodewords() const { return fixed_frame_codewords_; }
-    void setFixedFrameLiftingZ(int lifting_z);
-    int getFixedFrameLiftingZ() const { return fixed_frame_lifting_z_; }
 
     // Set window size (1 = stop-and-wait behavior for MC-DPSK)
     void setWindowSize(size_t size) {
@@ -486,7 +477,6 @@ private:
     ARQConfig config_;
     CodeRate code_rate_ = CodeRate::R1_4;  // Default R1/4, updated when connected
     int fixed_frame_codewords_ = v2::kDefaultFixedFrameCodewords;
-    int fixed_frame_lifting_z_ = 27;
 
     // Callsigns
     std::string local_call_;

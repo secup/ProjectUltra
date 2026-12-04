@@ -940,63 +940,16 @@ void test_fixed_frame_variable_cw_roundtrip_per_rate() {
     }
 }
 
-void test_fixed_frame_long_lift_repeated_roundtrip() {
-    TEST("fixed frame cw4/Z81 repeated decoder-cache roundtrip") {
-        constexpr CodeRate rate = CodeRate::R2_3;
-        constexpr int cw_count = 4;
-        constexpr int lifting_z = 81;
-        const size_t capacity = getFixedFramePayloadCapacityZ(
-            rate, cw_count, lifting_z);
-
-        // Repeated calls exercise the cached decoder after its retry-mutated
-        // runtime state has been checked back in.  Payload and sequence change
-        // each time so this cannot pass by accidentally reusing prior output.
-        for (uint16_t seq = 200; seq < 204; ++seq) {
-            Bytes payload(capacity);
-            for (size_t i = 0; i < payload.size(); ++i) {
-                payload[i] = static_cast<uint8_t>((i * 29 + seq) & 0xFF);
-            }
-
-            auto frame = makeFixedDataFrame("VA2MVR", "W1AW", seq, payload,
-                                            rate, cw_count, lifting_z);
-            auto serialized = frame.serialize();
-            auto encoded = encodeFixedFrame(serialized, rate, cw_count,
-                                            /*use_channel_interleave=*/false,
-                                            /*bits_per_symbol=*/153, lifting_z);
-            auto soft_bits = bytesToSoftBits(encoded);
-            auto status = decodeFixedFrame(
-                soft_bits, rate, cw_count,
-                /*use_channel_deinterleave=*/false,
-                /*bits_per_symbol=*/153,
-                /*harq_buffer=*/nullptr, /*harq_key=*/nullptr, lifting_z);
-
-            assert(status.fixed_frame);
-            assert(status.decoded.size() == static_cast<size_t>(cw_count));
-            assert(status.allSuccess());
-            assert(status.reassemble() == serialized);
-            auto parsed = DataFrame::deserialize(status.reassemble());
-            assert(parsed.has_value());
-            assert(parsed->seq == seq);
-            assert(parsed->payload == payload);
-        }
-
-        PASS();
-    } catch (const std::exception& e) {
-        FAIL(e.what());
-    }
-}
-
 void test_ofdm_burst_pad_header_classification() {
     TEST("ULPAD header classification") {
         constexpr CodeRate rate = CodeRate::R1_2;
         constexpr int cw_count = 4;
-        constexpr int lifting_z = 27;
         const size_t payload_capacity =
-            getFixedFramePayloadCapacityZ(rate, cw_count, lifting_z);
+            getFixedFramePayloadCapacity(rate, cw_count);
 
         auto pad = makeFixedDataFrame("K2DEF", kOFDMBurstPadCallsign,
                                       kOFDMBurstPadSeq, Bytes(payload_capacity, 0x5A),
-                                      rate, cw_count, lifting_z);
+                                      rate, cw_count);
         pad.flags |= Flags::PHYSICAL_BURST_END;
         const auto pad_header = parseHeader(pad.serialize());
         assert(pad_header.valid);
@@ -1005,7 +958,7 @@ void test_ofdm_burst_pad_header_classification() {
         // The reserved-looking sequence alone is not padding.
         auto normal_reserved_seq = makeFixedDataFrame(
             "K2DEF", "W1ABC", kOFDMBurstPadSeq, Bytes(payload_capacity, 0x33),
-            rate, cw_count, lifting_z);
+            rate, cw_count);
         assert(!isOFDMBurstPadHeader(parseHeader(normal_reserved_seq.serialize())));
         assert(!isOFDMBurstPadHeader(HeaderInfo{}));
 
@@ -1019,18 +972,17 @@ void test_harq_frame_validated_counterfactual() {
     TEST("HARQ frame-validated all-fresh counterfactual") {
         constexpr auto rate = CodeRate::R3_4;
         constexpr int cw_count = 1;
-        constexpr int lifting_z = 27;
         constexpr size_t bits_per_symbol = 106;
         const std::string sender = "W1ABC";
         const std::string local = "VA2MVR";
 
         Bytes payload(24, 0xA5);
         const auto frame = makeFixedDataFrame(
-            sender, local, /*seq=*/91, payload, rate, cw_count, lifting_z);
+            sender, local, /*seq=*/91, payload, rate, cw_count);
         const Bytes serialized = frame.serialize();
         const Bytes encoded = encodeFixedFrame(
             serialized, rate, cw_count,
-            /*use_channel_interleave=*/false, bits_per_symbol, lifting_z);
+            /*use_channel_interleave=*/false, bits_per_symbol);
         const auto clean = bytesToSoftBits(encoded);
         std::vector<float> zero(clean.size(), 0.0f);
         auto inverted = clean;
@@ -1045,7 +997,6 @@ void test_harq_frame_validated_counterfactual() {
         key.rate = rate;
         key.cw_count = cw_count;
         key.cw_index = 0;
-        key.lifting_z = lifting_z;
         key.modulation = Modulation::QPSK;
         key.channel_interleave = 0;
         key.physical_burst_end = 0;
@@ -1090,7 +1041,7 @@ void test_harq_frame_validated_counterfactual() {
             const auto result = decodeFixedFrame(
                 incoming, rate, cw_count,
                 /*use_channel_deinterleave=*/false, bits_per_symbol,
-                &buffer, &key, lifting_z);
+                &buffer, &key);
             if (buffer_size_after) {
                 *buffer_size_after = buffer.size();
             }
@@ -1175,11 +1126,11 @@ void test_harq_frame_validated_counterfactual() {
             Bytes multi_payload(64, 0x3C);
             const auto multi_frame = makeFixedDataFrame(
                 sender, local, /*seq=*/92, multi_payload, rate,
-                multi_cw_count, lifting_z);
+                multi_cw_count);
             const Bytes multi_serialized = multi_frame.serialize();
             const Bytes multi_encoded = encodeFixedFrame(
                 multi_serialized, rate, multi_cw_count,
-                /*use_channel_interleave=*/false, bits_per_symbol, lifting_z);
+                /*use_channel_interleave=*/false, bits_per_symbol);
             const auto multi_clean = bytesToSoftBits(multi_encoded);
             const auto multi_fresh_cws =
                 ultra::fec::FrameInterleaver::deinterleave(
@@ -1203,7 +1154,7 @@ void test_harq_frame_validated_counterfactual() {
             const auto multi_status = decodeFixedFrame(
                 multi_clean, rate, multi_cw_count,
                 /*use_channel_deinterleave=*/false, bits_per_symbol,
-                &multi_buffer, &multi_key, lifting_z);
+                &multi_buffer, &multi_key);
             after = snapshot();
             assert(multi_status.allSuccess());
             assert(multi_status.reassemble() == multi_serialized);
@@ -1220,74 +1171,26 @@ void test_harq_frame_validated_counterfactual() {
     }
 }
 
-void test_fixed_frame_r34_long_lift_roundtrip() {
-    TEST("fixed frame QPSK-rate R3/4 cw3/Z81 clean roundtrip") {
-        constexpr CodeRate rate = CodeRate::R3_4;
-        constexpr int cw_count = 3;
-        constexpr int lifting_z = 81;
-        const size_t capacity = getFixedFramePayloadCapacityZ(
-            rate, cw_count, lifting_z);
-
-        Bytes payload(capacity);
-        for (size_t i = 0; i < payload.size(); ++i) {
-            payload[i] = static_cast<uint8_t>((i * 37 + 0x5A) & 0xFF);
-        }
-
-        auto frame = makeFixedDataFrame("VA2MVR", "W1AW", 234, payload,
-                                        rate, cw_count, lifting_z);
-        const auto serialized = frame.serialize();
-        const auto encoded = encodeFixedFrame(
-            serialized, rate, cw_count,
-            /*use_channel_interleave=*/false,
-            /*bits_per_symbol=*/102, lifting_z);
-        const auto soft_bits = bytesToSoftBits(encoded);
-        const auto status = decodeFixedFrame(
-            soft_bits, rate, cw_count,
-            /*use_channel_deinterleave=*/false,
-            /*bits_per_symbol=*/102,
-            /*harq_buffer=*/nullptr, /*harq_key=*/nullptr, lifting_z);
-
-        assert(status.fixed_frame);
-        assert(status.decoded.size() == static_cast<size_t>(cw_count));
-        assert(status.allSuccess());
-        assert(status.reassemble() == serialized);
-        const auto parsed = DataFrame::deserialize(status.reassemble());
-        assert(parsed.has_value());
-        assert(parsed->seq == 234);
-        assert(parsed->payload == payload);
-
-        PASS();
-    } catch (const std::exception& e) {
-        FAIL(e.what());
-    }
-}
-
 void test_fixed_frame_encoder_cache_wire_identity() {
-    TEST("fixed frame encoder cache preserves rate/Z wire identity") {
+    TEST("fixed frame encoder cache preserves rate wire identity") {
         struct EncoderCase {
             CodeRate rate;
-            int lifting_z;
             uint8_t salt;
         };
-        const std::array<EncoderCase, 11> cases{{
-            {CodeRate::R1_4, 27,  0x11},
-            {CodeRate::R1_4, 81,  0x22},
-            {CodeRate::R1_2, 27,  0x33},
-            {CodeRate::R1_2, 81,  0x44},
-            {CodeRate::R2_3, 27,  0x55},
-            {CodeRate::R2_3, 81,  0x66},
-            {CodeRate::R3_4, 27,  0x77},
-            {CodeRate::R3_4, 81,  0x88},
-            {CodeRate::R5_6, 27,  0x99},
-            {CodeRate::R5_6, 81,  0xAA},
-            {CodeRate::R2_3, 81,  0xBB},
+        const std::array<EncoderCase, 6> cases{{
+            {CodeRate::R1_4, 0x11},
+            {CodeRate::R1_2, 0x33},
+            {CodeRate::R2_3, 0x55},
+            {CodeRate::R3_4, 0x77},
+            {CodeRate::R5_6, 0x99},
+            {CodeRate::R2_3, 0xBB},
         }};
 
-        // Alternate rates and lifting geometries, including a return to a
-        // previously-used cache slot.  Compare against an independent fresh
-        // encoder so a matching decoder-cache error cannot hide a bad key.
+        // Alternate rates, including a return to a previously-used cache
+        // slot.  Compare against an independent fresh encoder so a matching
+        // decoder-cache error cannot hide a bad key.
         for (const auto& tc : cases) {
-            const size_t info_bytes = getBytesPerCodewordZ(tc.rate, tc.lifting_z);
+            const size_t info_bytes = ldpcInfoBytesPerCodeword(tc.rate);
             Bytes info(info_bytes);
             for (size_t i = 0; i < info.size(); ++i) {
                 info[i] = static_cast<uint8_t>((i * 37u + tc.salt) & 0xFFu);
@@ -1296,8 +1199,8 @@ void test_fixed_frame_encoder_cache_wire_identity() {
             const Bytes cached = encodeFixedFrame(
                 info, tc.rate, /*cw_count=*/1,
                 /*use_channel_interleave=*/false,
-                /*bits_per_symbol=*/153, tc.lifting_z);
-            ultra::LDPCEncoder fresh(tc.rate, tc.lifting_z);
+                /*bits_per_symbol=*/153);
+            ultra::LDPCEncoder fresh(tc.rate);
             const Bytes expected = fresh.encode(info);
             assert(cached == expected);
         }
@@ -1823,10 +1726,8 @@ int main() {
     test_fixed_frame_helpers();
     test_fixed_frame_reassemble_preserves_marker_boundary_byte();
     test_fixed_frame_variable_cw_roundtrip_per_rate();
-    test_fixed_frame_long_lift_repeated_roundtrip();
     test_ofdm_burst_pad_header_classification();
     test_harq_frame_validated_counterfactual();
-    test_fixed_frame_r34_long_lift_roundtrip();
     test_fixed_frame_encoder_cache_wire_identity();
     test_codeword_status();
     test_frame_type_helpers();

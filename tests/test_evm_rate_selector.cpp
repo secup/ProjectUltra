@@ -42,10 +42,10 @@ LatentRateController::RungGeometryTable productionGeometry() {
         if (!coherentRungLocallyEnabled(candidate.mod, candidate.rate)) continue;
         const int cw = connection_policy::recommendCWCount(
             candidate.mod, candidate.rate, WaveformMode::OFDM_CHIRP);
-        const size_t capacity = v2::getFixedFramePayloadCapacityZ(candidate.rate, cw, 27);
+        const size_t capacity = v2::getFixedFramePayloadCapacity(candidate.rate, cw);
         if (capacity <= FileTransferController::FILE_DATA_OVERHEAD) continue;
         const uint32_t burst_ms = connection_policy::wideOFDMBurstAirtimeMs(
-            candidate.mod, candidate.rate, 5, cw, 27);
+            candidate.mod, candidate.rate, 5, cw);
         table[r] = {static_cast<float>(capacity - FileTransferController::FILE_DATA_OVERHEAD),
                     5, static_cast<float>(burst_ms + 1790) / 1000.0f};
     }

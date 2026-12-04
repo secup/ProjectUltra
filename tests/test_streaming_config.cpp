@@ -454,7 +454,6 @@ void test_repair_burst_recovers_weaker_descriptor_before_stronger_full_group() {
     constexpr CodeRate kRate = CodeRate::R3_4;
     constexpr int kGroup = 2;
     constexpr int kCw = 3;
-    constexpr uint8_t kZ = 27;
     auto cfg = makeOFDMConfig(kMod, kRate);
     cfg.cp_mode = CyclicPrefixMode::MEDIUM;
 
@@ -472,7 +471,7 @@ void test_repair_burst_recovers_weaker_descriptor_before_stronger_full_group() {
     for (uint16_t seq = 0; seq < kGroup; ++seq) {
         frames.push_back(protocol::v2::makeFixedDataFrame(
             "ALPHA", "BRAVO", seq,
-            Bytes(24, static_cast<uint8_t>(0x70 + seq)), kRate, kCw, kZ)
+            Bytes(24, static_cast<uint8_t>(0x70 + seq)), kRate, kCw)
                              .serialize());
     }
     auto repair = encoder.encodeBurstLight(
@@ -585,7 +584,6 @@ void test_burst_descriptor_regrids_stale_8psk_cw_count() {
     constexpr CodeRate kRate = CodeRate::R2_3;
     struct Geometry {
         int cw;
-        uint8_t z;
         int stale_rx_cw;
     };
 
@@ -593,7 +591,7 @@ void test_burst_descriptor_regrids_stale_8psk_cw_count() {
     // stale receiver CW count: the receiver must consume cw_per_frame from the
     // descriptor.
     const Geometry geometries[] = {
-        {12, 27, 4},
+        {12, 4},
     };
 
     auto normalize_physical_tail = [](const Bytes& bytes) {
@@ -621,7 +619,7 @@ void test_burst_descriptor_regrids_stale_8psk_cw_count() {
             auto frame = protocol::v2::makeFixedDataFrame(
                 "ALPHA", "BRAVO", seq,
                 Bytes(48, static_cast<uint8_t>(0x50 + seq)), kRate,
-                geometry.cw, geometry.z);
+                geometry.cw);
             expected.push_back(frame.serialize());
         }
 
@@ -696,7 +694,6 @@ void test_descriptor_mode_hop_preserves_live_geometry() {
     constexpr Modulation kTargetMod = Modulation::QAM8;
     constexpr CodeRate kTargetRate = CodeRate::R2_3;
     constexpr int kCw = 4;
-    constexpr uint8_t kZ = 27;
     constexpr int kGroup = 2;
     const auto target_cfg = makeOFDMConfig(kTargetMod, kTargetRate);
 
@@ -715,7 +712,7 @@ void test_descriptor_mode_hop_preserves_live_geometry() {
         frames.push_back(protocol::v2::makeFixedDataFrame(
             "ALPHA", "BRAVO", seq,
             Bytes(48, static_cast<uint8_t>(0x60 + seq)), kTargetRate,
-            kCw, kZ).serialize());
+            kCw).serialize());
     }
     const auto burst = encoder.encodeBurstLight(frames);
     CHECK(!burst.empty(), "mode-hop burst must encode");
@@ -780,7 +777,6 @@ void test_timeout_abort_retires_descriptor_before_callback() {
     constexpr Modulation kMod = Modulation::QAM8;
     constexpr CodeRate kRate = CodeRate::R2_3;
     constexpr int kCw = 4;
-    constexpr uint8_t kZ = 27;
     constexpr int kGroup = 2;
     const auto cfg = makeOFDMConfig(kMod, kRate);
 
@@ -797,7 +793,7 @@ void test_timeout_abort_retires_descriptor_before_callback() {
     std::vector<Bytes> frames;
     for (uint16_t seq = 0; seq < kGroup; ++seq) {
         frames.push_back(protocol::v2::makeFixedDataFrame(
-            "ALPHA", "BRAVO", seq, Bytes(32, 0x72), kRate, kCw, kZ)
+            "ALPHA", "BRAVO", seq, Bytes(32, 0x72), kRate, kCw)
                              .serialize());
     }
     const auto burst = encoder.encodeBurstLight(frames);

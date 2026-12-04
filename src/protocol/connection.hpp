@@ -1184,8 +1184,8 @@ private:
         size_t variable_frames = 0;
     };
     // For OFDM_CHIRP, read each serialized frame's advertised total_cw and derive the exact physical
-    // airtime/RTO. Variable frames (>16 CW) and every standalone frame use the
-    // encoder's z=27 path; fixed multi-frame bursts use the active burst lifting Z.
+    // airtime/RTO. Variable frames (>16 CW), standalone frames and fixed multi-frame bursts all
+    // carry 648-bit codewords.
     PhysicalDataRoundTiming physicalDataRoundTiming(
         const std::vector<Bytes>& transmitted_frames,
         bool force_full_group_start = false) const;
