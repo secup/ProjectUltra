@@ -5108,6 +5108,48 @@ void test_ack_revealed_hole_refill_is_a_warm_group() {
           "acquiring (only the RTO resend, with no ACK evidence, re-anchors on a chirp)");
 }
 
+// An ACK-revealed repair turn is a warm group (no group-start anchor), so it fills the same
+// key-down as any other group. Until 2026-12-04 prepareUnifiedBurstWindow reserved a second
+// 1.2 s chirp for every repair turn (the deleted chirp-per-group rule) and the repair group
+// went out a frame short.
+void test_ack_revealed_repair_turn_fills_the_normal_budget() {
+    Connection c;
+    std::vector<std::vector<Bytes>> bursts;
+    c.setTransmitBurstCallback(
+        [&](const std::vector<Bytes>& frames, uint16_t, uint8_t) { bursts.push_back(frames); });
+    c.setTransmitToneBurstAckCallback(
+        [](const ultra::waveform::tone_burst_ack::ToneBurstAckPayload&) {});
+    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
+        c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
+    ConnectionAdaptiveTestAccess::disableAdaptiveRate(c);
+
+    const size_t frame_count = ConnectionAdaptiveTestAccess::burstFrameBudget(c);
+    CHECK(ConnectionAdaptiveTestAccess::burstFrameBudget(c, /*force_full_group_start=*/true) <
+              frame_count,
+          "fixture: at this rung a 1.2 s anchor reserve costs a frame");
+    const size_t capacity = ConnectionAdaptiveTestAccess::dataPayloadCapacity(c);
+    CHECK(c.sendMessage(std::string((3 * frame_count) * capacity, 'r')),
+          "a message of three groups enters the sender");
+    CHECK(bursts.size() == 1 && bursts.front().size() == frame_count,
+          "the first group fills the budget");
+
+    ToneBurstAckDetection partial_ack;
+    partial_ack.payload.group_seq = 0x3F;
+    // The group's LAST two frames are the holes, so the selective-repeat window (based at the
+    // oldest hole) does not bound the next group: only the key-down budget does.
+    partial_ack.payload.frame_mask = static_cast<uint16_t>(
+        ((1u << frame_count) - 1u) & ~(0x3u << (frame_count - 2)));
+    partial_ack.payload.rate_hint = 7;
+    partial_ack.payload.type = AckType::Ack;
+    partial_ack.payload.move_epoch = 0;
+    partial_ack.payload.rung_cmd = kRungCmdNone;
+    ConnectionAdaptiveTestAccess::simulatePreviousBurstAired(c);
+    CHECK(c.onToneBurstAck(partial_ack), "the partial ACK is a fresh turn boundary");
+    CHECK(bursts.size() == 2 && bursts.back().size() == frame_count,
+          "the repair turn (two holes + new data) fills the same budget as a normal group (got "
+              << (bursts.size() == 2 ? bursts.back().size() : 0) << " of " << frame_count << ")");
+}
+
 void test_fragment_tail_hole_repairs_immediately_and_uses_one_frame_rto() {
     Connection c;
     std::vector<std::vector<Bytes>> bursts;
@@ -6330,6 +6372,7 @@ int main() {
     test_connect_retry_hears_the_peer_through_the_decoder();
     test_unconfirmed_responder_asks_for_turn();
     test_ack_revealed_hole_refill_is_a_warm_group();
+    test_ack_revealed_repair_turn_fills_the_normal_budget();
     test_fragment_tail_hole_repairs_immediately_and_uses_one_frame_rto();
     test_file_tail_identical_keepalive_sack_retries_hole();
     test_terminal_tail_failure_aborts_suspended_window_and_rebases_next_payload();

@@ -10,6 +10,22 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — a repair group fills the key-down (BUG-REPAIR-TURN-PHANTOM-ANCHOR)
+
+`Connection::prepareUnifiedBurstWindow(repair_turn)` sized every wideband turn that repaired holes (and
+every turn after a rung switch) with a second 1.2 s group-start chirp reserved - the chirp-per-group
+rule. Under structure acquisition those turns go warm (only the RTO path anchors, and it sizes its own
+group), so the repair group went out 1-2 frames short: QPSK R2/3 9 of 11 frames (new CTest case
+`test_ack_revealed_repair_turn_fills_the_normal_budget`, which fails without the fix). The unified
+window is now sized for a warm group; the argument is gone.
+GUI A/B (8 KB, transfer seconds, head -> fix): AWGN 20 46 -> 46; Good 10 seeds 42/43/44 84/86/106 ->
+86/86/104; Moderate 15 seeds 42/43 84/59 -> 73/77; Good 5 seed 42 248 (8 timeouts) -> 109 (0). The
+logs show the mechanism (Good 10 seed 42 repair groups 4,4,4,3 -> 5,5,5,5); the per-case times are a
+wash within run-to-run spread except the Good 5 run, one seed, where the head collapsed. Landed as a
+correctness fix: the budget now matches what is sent. The larger version of the same error - every
+warm group still sized for the descriptor chirp it no longer carries - is open
+(BUG-BURST-BUDGET-COUNTS-ABSENT-CHIRP) and needs its own A/B.
+
 ## 2026-12-04 — R11: the phantom short re-anchor term deleted from every airtime formula
 
 `shouldUseWideOFDMShortReanchor` has returned false since 2026-07-07 (the encoder's 100 ms

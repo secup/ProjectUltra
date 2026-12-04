@@ -321,10 +321,7 @@ size_t Connection::sendNextFragment() {
     // (one budget-sized group per key-down, ack timeout sized to it) — so a large
     // message and a file transfer key down identically. SIZE_MAX (no cap) off wideband
     // OFDM, where a message fills the whole window.
-    const bool repair_turn =
-        is_ofdm && burst_mode_active_ &&
-        arq_.getTxInFlightBytes() > 0;
-    const size_t burst_frame_cap = prepareUnifiedBurstWindow(repair_turn);
+    const size_t burst_frame_cap = prepareUnifiedBurstWindow();
     size_t submitted_this_call = 0;
     size_t retransmitted_frames = 0;
 
@@ -1397,7 +1394,7 @@ uint32_t Connection::unifiedBurstAckTimeoutMs(size_t burst_frames) const {
         wideOFDMControlModulationForData(data_modulation_), arq_.getSackDelay());
 }
 
-size_t Connection::prepareUnifiedBurstWindow(bool repair_turn) {
+size_t Connection::prepareUnifiedBurstWindow() {
     if (negotiated_mode_ == WaveformMode::OFDM_NARROW) {
         // One burst's codewords (narrowOFDMBurstFrames); the window holds two bursts' worth.
         return connection_policy::narrowOFDMBurstFrames(data_frame_cw_count_);
@@ -1407,8 +1404,12 @@ size_t Connection::prepareUnifiedBurstWindow(bool repair_turn) {
     }
     // Logical submission keeps the conservative mode-wide slot timeout. The physical
     // egress commits an exact deadline only to frames that really go on air.
-    return burstAirtimeBudgetFrames(
-        arq_.getWindowSize(), repair_turn || desc_switch_full_anchor_pending_);
+    // A turn built here is a warm group: an ACK-revealed repair and a wideband rung switch go
+    // without a group-start anchor (flushBurstBuffer; rateSwitchCarriesAnchor is false off
+    // 500 Hz). Only the RTO path anchors, and it sizes its own group (transmitFrameBatch).
+    // Until 2026-12-04 a repair turn and a switch turn reserved a second 1.2 s chirp here -
+    // the chirp-per-group mode's rule - and went out a frame short of the key-down ceiling.
+    return burstAirtimeBudgetFrames(arq_.getWindowSize(), /*force_full_group_start=*/false);
 }
 
 uint32_t Connection::finalizeUnifiedBurstWindow(

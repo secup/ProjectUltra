@@ -448,7 +448,7 @@ public:
     // returns only the per-burst frame cap (= airtime budget). Physical egress later
     // commits the exact timer once padding and the final frame vector are known. Returns
     // SIZE_MAX (no cap, legacy behavior) off the unified wide-OFDM path.
-    size_t prepareUnifiedBurstWindow(bool repair_turn = false);
+    size_t prepareUnifiedBurstWindow();
 
     // Commit a wide-OFDM deadline derived from the physical frame vector that will actually go
     // on air (including interleave pads) plus any modeled audio queue delay. Only exact

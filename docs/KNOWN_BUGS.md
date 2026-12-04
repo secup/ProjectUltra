@@ -8,6 +8,20 @@ Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
 
 ## Active Issues
 
+### BUG-BURST-BUDGET-COUNTS-ABSENT-CHIRP (open, 2026-12-04) — P2: every warm wideband group is sized as if its descriptor carried the 1.2 s chirp
+
+`connection_policy::wideOFDMBurstAirtimeMs` adds `kWideOFDMFullAnchorExtraMs` (2 x 500 ms chirp +
+2 x 100 ms gap) to every burst ("every nonempty physical OFDM turn has one full chirp+LTS anchor").
+Since structure acquisition became the default (2026-11-09) a warm descriptor goes chirp-less, so the
+key-down ceiling (8 600 ms base, 11 500 escalated) is effectively 1.2 s shorter than designed on every
+warm group, and the ACK timeouts priced from the same model are 1.2 s long. The ceiling values were
+tuned with the chirp in the burst (GROUP_SIZE_LEVER 2026-07-07: "1392 ms/frame + 1200 ms dual-chirp
+anchor: 5 frames = 8560 ms"). The fix (charge the chirp only where it is sent: session start, RTO
+resend, after an unclean group, 500 Hz low-rung switch) lengthens every warm key-down by ~1 frame
+and changes PA duty, the ACK deadlines and group loss per fade: it needs a GUI A/B on fading (Good
+5-15, Moderate 15-20, several seeds), not a mechanical change. Found while fixing the narrower case
+below (BUG-REPAIR-TURN-PHANTOM-ANCHOR).
+
 ### BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT (open, 2026-12-04) — P2: after a lost group, the next descriptor waits out a full data frame before it is decoded
 
 `StreamingDecoder` readiness (streaming_sync_acquisition.cpp, "Structure acquisition: a structure lock
@@ -3705,6 +3719,18 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-REPAIR-TURN-PHANTOM-ANCHOR (FIXED 2026-12-04) — P2: an ACK-revealed repair group went out short by a phantom 1.2 s anchor reserve
+
+**Symptom.** Wideband OFDM, ITU fading: every turn that repaired holes from a partial ACK (and every
+turn after a wideband rung switch) carried fewer frames than a normal group. QPSK R2/3: 9 frames
+instead of 11 (CTest ConnectionAdaptive `test_ack_revealed_repair_turn_fills_the_normal_budget`).
+**Root cause.** `Connection::prepareUnifiedBurstWindow(repair_turn)` reserved a second 1.2 s
+group-start chirp whenever the turn repaired holes or a descriptor switch was pending - the
+chirp-per-group mode's rule, where those turns did carry one. Under structure acquisition (the only
+mode since R15) both go warm: only the RTO path anchors, and it sizes its own group
+(`transmitFrameBatch`). **Fix.** The unified window is sized for a warm group; the `repair_turn`
+argument is gone. GUI A/B in the CHANGELOG entry.
 
 ### BUG-LOADSHED-SKIPS-DESCRIPTOR-GROUP (FIXED 2026-12-04) — P1 at the 500 Hz floor: the real-time load-shed skipped the group a late-decoded descriptor had just declared
 

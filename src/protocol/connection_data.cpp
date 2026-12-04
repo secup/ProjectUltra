@@ -1415,10 +1415,7 @@ void Connection::sendNextFileChunk() {
     // outliving its own tone-burst ack window). DERIVED per rung (mod/rate/cw/fading),
     // not a fixed count. OFDM only (the airtime model is OFDM); MC-DPSK keeps its own
     // timing-derived window.
-    const bool repair_turn =
-        is_ofdm && burst_mode_active_ &&
-        arq_.getTxInFlightBytes() > 0;
-    const size_t burst_frame_cap = prepareUnifiedBurstWindow(repair_turn);
+    const size_t burst_frame_cap = prepareUnifiedBurstWindow();
 
     // STOP-AND-WAIT, keep-the-pipe-full: this burst = [in-flight holes] + [new chunks],
     // filled to the budget, as ONE group. First RESEND the frames the receiver is still
