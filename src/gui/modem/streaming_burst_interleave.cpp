@@ -1529,54 +1529,6 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
         // no synchronous ACK/retry may observe their unreconciled mutable tail.
         anchored_burst_backstop_armed_ = false;  // standard ack path ran
         anchored_burst_payload_seen_ = false;
-        // HARQ key telemetry (cumulative since start).
-        {
-            const auto& prof = ultra::timing::globalDecoderProfile();
-            LOG_MODEM(INFO,
-                      "[%s] [HARQ] keys real=%llu failed=%llu "
-                      "fresh_rescue=%llu shadow_both=%llu "
-                      "shadow_combine_only=%llu double_fail=%llu "
-                      "allfresh_rescue=%llu "
-                      "shadow_eligible=%llu "
-                      "shadow_divergent=%llu shadow_decode=%llu/%llu/%llu "
-                      "shadow_frame=%llu/%llu/%llu "
-                      "lazy_decode=%llu/%llu/%llu lazy_frame=%llu/%llu/%llu",
-                      log_prefix_.c_str(),
-                      static_cast<unsigned long long>(prof.harq_key_build_success.load()),
-                      static_cast<unsigned long long>(prof.harq_key_build_failed.load()),
-                      static_cast<unsigned long long>(prof.harq_fresh_rescue.load()),
-                      static_cast<unsigned long long>(prof.harq_shadow_both_pass.load()),
-                      static_cast<unsigned long long>(prof.harq_shadow_combine_only.load()),
-                      static_cast<unsigned long long>(prof.harq_double_fail.load()),
-                      static_cast<unsigned long long>(
-                          prof.harq_all_fresh_frame_rescue.load()),
-                      static_cast<unsigned long long>(prof.harq_shadow_eligible.load()),
-                      static_cast<unsigned long long>(prof.harq_shadow_divergent.load()),
-                      static_cast<unsigned long long>(
-                          prof.harq_shadow_fresh_decode.count.load()),
-                      static_cast<unsigned long long>(
-                          prof.harq_shadow_fresh_decode.total_us.load()),
-                      static_cast<unsigned long long>(
-                          prof.harq_shadow_fresh_decode.max_us.load()),
-                      static_cast<unsigned long long>(
-                          prof.harq_shadow_frame_evaluation.count.load()),
-                      static_cast<unsigned long long>(
-                          prof.harq_shadow_frame_evaluation.total_us.load()),
-                      static_cast<unsigned long long>(
-                          prof.harq_shadow_frame_evaluation.max_us.load()),
-                      static_cast<unsigned long long>(
-                          prof.harq_lazy_fresh_decode.count.load()),
-                      static_cast<unsigned long long>(
-                          prof.harq_lazy_fresh_decode.total_us.load()),
-                      static_cast<unsigned long long>(
-                          prof.harq_lazy_fresh_decode.max_us.load()),
-                      static_cast<unsigned long long>(
-                          prof.harq_lazy_frame_evaluation.count.load()),
-                      static_cast<unsigned long long>(
-                          prof.harq_lazy_frame_evaluation.total_us.load()),
-                      static_cast<unsigned long long>(
-                          prof.harq_lazy_frame_evaluation.max_us.load()));
-        }
         // §16.8 step 1: end-of-group warm-sync snapshot. Logs the
         // state we have RIGHT NOW, before the inter-group gap erodes
         // it. Pair with the BURST_HEADER-consume snapshot at

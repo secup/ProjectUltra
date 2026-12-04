@@ -1,5 +1,5 @@
 #include "frame_v2.hpp"
-#include "ultra/fec.hpp"  // LDPC encoder/decoder + ChannelInterleaver
+#include "ultra/fec.hpp"  // LDPC encoder/decoder
 #include "../fec/frame_interleaver.hpp"  // Frame-level interleaving
 #include "../fec/ldpc_codec.hpp"  // For getRecommendedIterations
 #include "../fec/turbo_codec.hpp"  // One turbo codeword per OFDM data frame
@@ -86,82 +86,6 @@ LDPCDecoder& fixedFrameDecoderForRate(CodeRate rate) {
     return decoder;
 }
 
-// Diagnostic fresh-shadow decoding must not mutate the production decoder's
-// min-sum state or last-result telemetry. Keep a physically separate cache;
-// it is instantiated only when the default-OFF shadow experiment is enabled.
-LDPCDecoder& shadowFixedFrameDecoderForRate(CodeRate rate) {
-    struct DecoderCacheEntry {
-        CodeRate rate = CodeRate::AUTO;
-        std::unique_ptr<LDPCDecoder> decoder;
-    };
-
-    thread_local std::array<DecoderCacheEntry, 7> cache;
-    DecoderCacheEntry& entry = cache[static_cast<size_t>(codeRateCacheIndex(rate))];
-    if (!entry.decoder || entry.rate != rate) {
-        entry.decoder = std::make_unique<LDPCDecoder>(rate);
-        entry.rate = rate;
-    }
-
-    LDPCDecoder& decoder = *entry.decoder;
-    decoder.setRate(rate);
-    decoder.setMaxIterations(fec::LDPCCodec::getRecommendedIterations(rate));
-    decoder.setMinSumFactor(kFixedFrameDefaultMinSumFactor);
-    return decoder;
-}
-
-bool harqShadowFreshEnabled() {
-    // Deliberately not cached: diagnostic tests and one-process harnesses run
-    // OFF/ON arms sequentially. A static first-read would make arm order alter
-    // behavior and invalidate the comparison.
-    const char* value = std::getenv("ULTRA_HARQ_SHADOW_FRESH");
-    return value && value[0] != '\0' &&
-           !(value[0] == '0' && value[1] == '\0');
-}
-
-bool harqDebugLogEnabled() {
-    static const bool enabled = [] {
-        const char* value = std::getenv("ULTRA_HARQ_DEBUG_LOG");
-        return value && value[0] != '\0' && !(value[0] == '0' && value[1] == '\0');
-    }();
-    return enabled;
-}
-
-int harqDebugFilter(const char* name) {
-    const char* value = std::getenv(name);
-    if (!value || value[0] == '\0') {
-        return -1;
-    }
-    char* end = nullptr;
-    const long parsed = std::strtol(value, &end, 0);
-    return (end && *end == '\0') ? static_cast<int>(parsed) : -1;
-}
-
-bool harqDebugKeySelected(const fec::SoftCombineBuffer::Key& key) {
-    if (!harqDebugLogEnabled()) {
-        return false;
-    }
-    const int seq_filter = harqDebugFilter("ULTRA_HARQ_DEBUG_SEQ");
-    if (seq_filter >= 0 && static_cast<int>(key.seq) != seq_filter) {
-        return false;
-    }
-    const int cw_filter = harqDebugFilter("ULTRA_HARQ_DEBUG_CW");
-    if (cw_filter >= 0 && static_cast<int>(key.cw_index) != cw_filter) {
-        return false;
-    }
-    return true;
-}
-
-float meanAbsLlr(const std::vector<float>& llrs) {
-    if (llrs.empty()) {
-        return 0.0f;
-    }
-    double sum = 0.0;
-    for (float llr : llrs) {
-        sum += std::abs(llr);
-    }
-    return static_cast<float>(sum / static_cast<double>(llrs.size()));
-}
-
 uint32_t fixedFramePerturbationSeed(const std::vector<float>& llrs) {
     uint32_t data_hash = 0;
     for (size_t j = 0; j < std::min(llrs.size(), size_t(16)); ++j) {
@@ -183,19 +107,14 @@ struct FullScheduleDecodeResult {
     int attempts = 1;
 };
 
-// Decode one observation with the exact production search budget: primary,
-// four deterministic factor retries, then five deterministic perturbations.
-// Fresh rescue and diagnostic shadow use this common implementation so their
-// verdict cannot drift from what the uncombined production input would get.
+// Decode one observation with the production search budget: primary, four
+// deterministic factor retries, then five deterministic perturbations.
 FullScheduleDecodeResult decodeWithFullFixedFrameSchedule(
-    LDPCDecoder& decoder, const std::vector<float>& llrs, bool profile_timing) {
+    LDPCDecoder& decoder, const std::vector<float>& llrs) {
     FullScheduleDecodeResult result;
     auto decode_once = [&](const std::vector<float>& input) {
-        if (profile_timing) {
-            ultra::timing::ScopedTimer timer(
-                ultra::timing::globalDecoderProfile().ldpc_cw_total);
-            return decoder.decodeSoft(input);
-        }
+        ultra::timing::ScopedTimer timer(
+            ultra::timing::globalDecoderProfile().ldpc_cw_total);
         return decoder.decodeSoft(input);
     };
 
@@ -1964,36 +1883,13 @@ Bytes padFixedFrameInfo(const Bytes& frame_data, size_t total_info_bytes) {
     return padded;
 }
 
-DataFrameFec ofdmDataFrameFec() {
-    static const DataFrameFec fec = [] {
-        if (const char* e = std::getenv("ULTRA_DATA_FEC")) {
-            const std::string s(e);
-            if (s == "turbo" || s == "TURBO") return DataFrameFec::TURBO;
-            if (s == "ldpc" || s == "LDPC") return DataFrameFec::LDPC;
-            LOG_MODEM(WARN, "ULTRA_DATA_FEC='%s' not recognised (ldpc|turbo); using default", e);
-        }
-        // Unset (or unrecognised): turbo (the default since 2026-11-09).
-        return DataFrameFec::TURBO;
-    }();
-    return fec;
-}
-
 size_t ofdmFixedFrameInfoBytes(CodeRate rate, int cw_count) {
     return static_cast<size_t>(sanitizeFixedFrameCodewords(cw_count)) * getBytesPerCodeword(rate);
 }
 
-bool ofdmCompactDataFrameEnabled() {
-    // One turbo codeword per frame; the LDPC data frames keep the v2 layout.
-    static const bool on = ofdmDataFrameFec() == DataFrameFec::TURBO;
-    return on;
-}
-
 size_t ofdmSessionPayloadCapacity(CodeRate rate, int cw_count) {
-    if (ofdmCompactDataFrameEnabled()) {
-        const size_t info = ofdmFixedFrameInfoBytes(rate, cw_count);
-        return info > kOfdmCompactHeaderBytes ? info - kOfdmCompactHeaderBytes : 0;
-    }
-    return getFixedFramePayloadCapacity(rate, cw_count);
+    const size_t info = ofdmFixedFrameInfoBytes(rate, cw_count);
+    return info > kOfdmCompactHeaderBytes ? info - kOfdmCompactHeaderBytes : 0;
 }
 
 Bytes encodeTurboFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count) {
@@ -2074,14 +1970,13 @@ CodewordStatus decodeTurboFixedFrame(const std::vector<float>& air_soft, CodeRat
     return status;
 }
 
-Bytes encodeFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count,
-                       bool use_channel_interleave, size_t bits_per_symbol) {
+Bytes encodeFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count) {
     using namespace fec;
 
     cw_count = sanitizeFixedFrameCodewords(cw_count);
     const int codeword_bits = kLdpcCodewordBits;
-    size_t bytes_per_cw = getBytesPerCodeword(rate);
-    size_t total_info_bytes = static_cast<size_t>(cw_count) * bytes_per_cw;
+    const size_t bytes_per_cw = getBytesPerCodeword(rate);
+    const size_t total_info_bytes = static_cast<size_t>(cw_count) * bytes_per_cw;
 
     // Pad frame data to exactly N CWs worth of info bytes.
     Bytes padded = padFixedFrameInfo(frame_data, total_info_bytes);
@@ -2090,58 +1985,23 @@ Bytes encodeFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count,
     LDPCEncoder& encoder = fixedFrameEncoderForRate(rate);
     std::vector<std::vector<uint8_t>> coded_codewords;
     coded_codewords.reserve(static_cast<size_t>(cw_count));
-
-    // Create channel interleaver if enabled
-    std::unique_ptr<ChannelInterleaver> interleaver;
-    if (use_channel_interleave) {
-        interleaver = std::make_unique<ChannelInterleaver>(bits_per_symbol, codeword_bits);
-    }
-
     for (int cw = 0; cw < cw_count; ++cw) {
-        // Extract info bytes for this CW
         Bytes info_chunk(padded.begin() + cw * bytes_per_cw,
                          padded.begin() + (cw + 1) * bytes_per_cw);
-
-        // LDPC encode → 81 bytes (648 bits)
-        auto coded = encoder.encode(info_chunk);
-
-        // Apply channel interleaving if enabled
-        if (use_channel_interleave && interleaver) {
-            coded = interleaver->interleave(coded);
-        }
-
-        coded_codewords.push_back(std::move(coded));
+        coded_codewords.push_back(encoder.encode(info_chunk));  // 81 bytes (648 bits)
     }
 
-    // Apply frame-level interleaving — spreads bits ACROSS the frame's codewords.
-    // When cw_count==1 there is no other codeword to spread bits across, so the
-    // frame-level interleaver step is omitted (the result is just the lone
-    // codeword's coded bytes). The ChannelInterleaver (within-CW across OFDM
-    // symbols) still applies.
+    // Frame-level interleaving spreads bits ACROSS the frame's codewords. When
+    // cw_count==1 there is no other codeword to spread bits across, so the step
+    // is omitted (the result is just the lone codeword's coded bytes).
     if (cw_count == 1) {
         return coded_codewords.empty() ? Bytes{} : coded_codewords[0];
     }
     return FrameInterleaver::interleave(coded_codewords, cw_count, codeword_bits);
 }
 
-Bytes encodeFixedFrame(const Bytes& frame_data, CodeRate rate, bool use_channel_interleave, size_t bits_per_symbol) {
-    return encodeFixedFrame(frame_data, rate, kDefaultFixedFrameCodewords,
-                            use_channel_interleave, bits_per_symbol);
-}
-
-Bytes encodeFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count) {
-    return encodeFixedFrame(frame_data, rate, cw_count, false);
-}
-
-// Default: no channel interleaving (backward compatible)
-Bytes encodeFixedFrame(const Bytes& frame_data, CodeRate rate) {
-    return encodeFixedFrame(frame_data, rate, false);
-}
-
-CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, CodeRate rate, int cw_count,
-                                bool use_channel_deinterleave, size_t bits_per_symbol,
-                                fec::SoftCombineBuffer* harq_buffer,
-                                const fec::SoftCombineBuffer::Key* harq_key) {
+CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, CodeRate rate,
+                                int cw_count) {
     using namespace fec;
     ultra::timing::ScopedTimer _profile_(
         ultra::timing::globalDecoderProfile().decode_fixed_frame_total);
@@ -2170,13 +2030,9 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
         return status;  // All failed - not enough data
     }
 
-    const bool harq_has_key =
-        harq_buffer && harq_key && harq_key->sender_hash != 0;
-    const bool harq_active = harq_has_key && harq_buffer->enabled();
-
-    // Deinterleave to restore original CW order (frame-level),
-    // symmetric with the encoder — when cw_count==1 the frame-level interleaver
-    // is skipped, so the incoming soft bits ARE the lone codeword's soft bits.
+    // Deinterleave to restore original CW order (frame-level), symmetric with the
+    // encoder — when cw_count==1 the frame-level interleaver is skipped, so the
+    // incoming soft bits ARE the lone codeword's soft bits.
     std::vector<std::vector<float>> cw_soft_bits;
     if (cw_count == 1) {
         cw_soft_bits.emplace_back(interleaved_soft.begin(),
@@ -2187,556 +2043,115 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
         cw_soft_bits = FrameInterleaver::deinterleave(interleaved_soft, cw_count, codeword_bits);
     }
 
-    // Create channel interleaver for deinterleaving if enabled
-    std::unique_ptr<ChannelInterleaver> interleaver;
-    if (use_channel_deinterleave) {
-        interleaver = std::make_unique<ChannelInterleaver>(bits_per_symbol, codeword_bits);
-    }
-
-    // Decode each codeword
-    // Use min-sum factor 0.9375 (closer to BP) as default — empirically best
-    // for DQPSK differential LLRs on fading channels. The decoder comes from a
-    // rate-keyed thread-local cache; rebuilding the matrix per frame is too
-    // expensive for the live audio deadline.
+    // Decode each codeword. Min-sum factor 0.9375 (closer to BP) is the default. The
+    // decoder comes from a rate-keyed thread-local cache; rebuilding the matrix per
+    // frame is too expensive for the live audio deadline.
     LDPCDecoder& decoder = fixedFrameDecoderForRate(rate);
-    size_t bytes_per_cw = getBytesPerCodeword(rate);
-
-    std::vector<std::vector<float>> decoder_soft_bits(static_cast<size_t>(cw_count));
-    std::vector<int> harq_attempts(static_cast<size_t>(cw_count), 1);
-    // Preserve the actual uncombined observation for every true combine hit.
-    // It is decoded eagerly only for a failed sum or the default-OFF shadow;
-    // on a frame-CRC failure it is decoded lazily to enforce the all-fresh
-    // production fallback without taxing successful normal traffic.
-    std::vector<std::vector<float>> harq_fresh_observations(
-        static_cast<size_t>(cw_count));
-    std::vector<std::vector<float>> harq_combined_observations(
-        static_cast<size_t>(cw_count));
-    std::vector<bool> harq_fresh_evaluated(static_cast<size_t>(cw_count), false);
-    std::vector<bool> harq_fresh_decoded(static_cast<size_t>(cw_count), false);
-    std::vector<Bytes> harq_fresh_data(static_cast<size_t>(cw_count));
-    std::vector<int> harq_fresh_iterations(static_cast<size_t>(cw_count), 0);
-    std::vector<int> harq_fresh_unsatisfied(static_cast<size_t>(cw_count), -1);
-    std::vector<uint8_t> harq_fresh_used_perturbation(
-        static_cast<size_t>(cw_count), 0);
-    std::vector<bool> harq_selected_fresh(static_cast<size_t>(cw_count), false);
-
-    auto keyForCodeword = [&](int cw) {
-        fec::SoftCombineBuffer::Key cw_key = *harq_key;
-        cw_key.cw_index = static_cast<uint8_t>(std::clamp(cw, 0, 255));
-        return cw_key;
-    };
-
-    auto finalize_harq = [&](const CodewordStatus& final_status) {
-        if (!harq_has_key) {
-            return;
-        }
-        for (int cw = 0; cw < cw_count; ++cw) {
-            const auto cw_key = keyForCodeword(cw);
-            if (cw < static_cast<int>(final_status.decoded.size()) &&
-                final_status.decoded[static_cast<size_t>(cw)]) {
-                if (harqDebugKeySelected(cw_key)) {
-                    LOG_MODEM(WARN,
-                              "HARQ_DEBUG finalize action=drop seq=%u cw=%d/%u frame_all_success=%d decoded=1",
-                              cw_key.seq, cw, cw_key.cw_count, final_status.allSuccess() ? 1 : 0);
-                }
-                harq_buffer->drop(cw_key);
-            } else if (harq_active &&
-                       cw < static_cast<int>(decoder_soft_bits.size()) &&
-                       !decoder_soft_bits[static_cast<size_t>(cw)].empty()) {
-                if (harqDebugKeySelected(cw_key)) {
-                    LOG_MODEM(WARN,
-                              "HARQ_DEBUG finalize action=retain seq=%u cw=%d/%u frame_all_success=%d decoded=0 mean_abs=%.3f",
-                              cw_key.seq, cw, cw_key.cw_count,
-                              final_status.allSuccess() ? 1 : 0,
-                              meanAbsLlr(decoder_soft_bits[static_cast<size_t>(cw)]));
-                }
-                harq_buffer->retain(cw_key, decoder_soft_bits[static_cast<size_t>(cw)]);
-            }
-        }
-    };
+    const size_t bytes_per_cw = getBytesPerCodeword(rate);
 
     for (int cw = 0; cw < cw_count; ++cw) {
-        auto cw_bits = cw_soft_bits[cw];
+        const auto& cw_bits = cw_soft_bits[static_cast<size_t>(cw)];
 
-        // Apply channel deinterleaving if enabled
-        if (use_channel_deinterleave && interleaver) {
-            cw_bits = interleaver->deinterleave(cw_bits);
-        }
-
-        // Fresh-only copy of THIS attempt's LLRs, kept whenever combining
-        // replaces cw_bits — the combined sum can be POISONED (a stored copy
-        // with confidently-wrong LLRs actively fights a good fresh copy and can
-        // loop forever), so a combined-and-failed CW gets one
-        // standalone pass on the fresh bits below. This makes combining
-        // harm-free by construction regardless of stored-copy quality.
-        std::vector<float> fresh_cw_bits;
-        if (harq_active) {
-            std::vector<float> combined_cw_bits;
-            const auto cw_key = keyForCodeword(cw);
-            const int attempts = harq_buffer->combine(cw_key, cw_bits, combined_cw_bits);
-            harq_attempts[static_cast<size_t>(cw)] = attempts;
-            // combine() intentionally returns the incoming vector on a miss.
-            // Only attempts>1 proves that stored state actually replaced it;
-            // treating a miss as a combine needlessly ran the fresh fallback
-            // on every ordinary first attempt.
-            if (attempts > 1 && !combined_cw_bits.empty()) {
-                fresh_cw_bits = cw_bits;  // preserve the un-combined copy
-                harq_fresh_observations[static_cast<size_t>(cw)] = cw_bits;
-                harq_combined_observations[static_cast<size_t>(cw)] =
-                    combined_cw_bits;
-                cw_bits = std::move(combined_cw_bits);
-            }
-            if (attempts > 1) {
-                LOG_MODEM(INFO,
-                          "HARQ: combining attempt %d for seq=%u cw=%d/%u (sender_hash=0x%06X)",
-                          attempts, harq_key->seq, cw, harq_key->cw_count,
-                          harq_key->sender_hash);
-            }
-        }
-        decoder_soft_bits[static_cast<size_t>(cw)] = cw_bits;
-
-        // Debug: check LLR statistics for this CW
         float llr_sum = 0.0f;
         for (float llr : cw_bits) {
             llr_sum += llr;
         }
-        float llr_avg = cw_bits.empty() ? 0.0f : llr_sum / cw_bits.size();
-        auto llr_summary = summarizeAbsLlrs(cw_bits);
+        const float llr_avg = cw_bits.empty() ? 0.0f : llr_sum / cw_bits.size();
+        const auto llr_summary = summarizeAbsLlrs(cw_bits);
 
-        auto sum_result = decodeWithFullFixedFrameSchedule(
-            decoder, cw_bits, /*profile_timing=*/true);
-        std::vector<uint8_t> decoded = std::move(sum_result.decoded);
-        bool success = sum_result.success && decoded.size() >= bytes_per_cw;
-        int iterations = sum_result.iterations;
-        int final_unsatisfied = sum_result.unsatisfied_checks;
-        bool used_perturbation = sum_result.used_perturbation;
-        const bool combined_sum_success = !fresh_cw_bits.empty() && success;
-
-        if (success && sum_result.attempts > 1) {
+        auto result = decodeWithFullFixedFrameSchedule(decoder, cw_bits);
+        const bool success = result.success && result.decoded.size() >= bytes_per_cw;
+        if (success && result.attempts > 1) {
             LOG_MODEM(INFO,
-                      "CW[%d]: RETRY OK (factor=%.4f sigma=%.1f attempts=%d "
-                      "iters=%d)",
-                      cw, sum_result.winning_factor,
-                      sum_result.winning_sigma, sum_result.attempts, iterations);
+                      "CW[%d]: RETRY OK (factor=%.4f sigma=%.1f attempts=%d iters=%d)",
+                      cw, result.winning_factor, result.winning_sigma, result.attempts,
+                      result.iterations);
         }
-
-        // Phase F — exact FRESH-ONLY rescue. The previous three-pass subset
-        // could still make combining harmful: an ordinary fresh observation
-        // receives primary + four factor + five perturbation attempts, while a
-        // fresh copy behind a failed sum did not. Use the identical schedule so
-        // enabling HARQ cannot suppress a decode the normal path would find.
-        if (!success && !fresh_cw_bits.empty()) {
-            auto fresh_result = decodeWithFullFixedFrameSchedule(
-                decoder, fresh_cw_bits, /*profile_timing=*/true);
-            iterations = fresh_result.iterations;
-            final_unsatisfied = fresh_result.unsatisfied_checks;
-            const bool fresh_has_bytes =
-                fresh_result.success && fresh_result.decoded.size() >= bytes_per_cw;
-            harq_fresh_evaluated[static_cast<size_t>(cw)] = true;
-            harq_fresh_decoded[static_cast<size_t>(cw)] = fresh_has_bytes;
-            harq_fresh_iterations[static_cast<size_t>(cw)] = fresh_result.iterations;
-            harq_fresh_unsatisfied[static_cast<size_t>(cw)] =
-                fresh_result.unsatisfied_checks;
-            harq_fresh_used_perturbation[static_cast<size_t>(cw)] =
-                fresh_result.used_perturbation ? 1 : 0;
-            if (fresh_has_bytes) {
-                harq_fresh_data[static_cast<size_t>(cw)].assign(
-                    fresh_result.decoded.begin(),
-                    fresh_result.decoded.begin() + bytes_per_cw);
-                decoded = std::move(fresh_result.decoded);
-                success = true;
-                used_perturbation = fresh_result.used_perturbation;
-                decoder_soft_bits[static_cast<size_t>(cw)] = fresh_cw_bits;
-                harq_selected_fresh[static_cast<size_t>(cw)] = true;
-                llr_sum = 0.0f;
-                for (float llr : fresh_cw_bits) {
-                    llr_sum += llr;
-                }
-                llr_avg = fresh_cw_bits.empty()
-                              ? 0.0f
-                              : llr_sum / fresh_cw_bits.size();
-                llr_summary = summarizeAbsLlrs(fresh_cw_bits);
-                LOG_MODEM(INFO,
-                          "CW[%d]: FRESH-ONLY CANDIDATE (sum syndrome failed; "
-                          "fresh syndrome passed factor=%.4f sigma=%.1f "
-                          "iters=%d) — awaiting frame CRC",
-                          cw, fresh_result.winning_factor,
-                          fresh_result.winning_sigma, iterations);
-            }
-        }
-
-        // Default-OFF causal shadow. A successful combined sum alone does not
-        // prove HARQ helped because the fresh observation may also have passed.
-        // This only captures the candidate here; classification is deferred to
-        // full header+frame-CRC validation below.
-        if (combined_sum_success && harqShadowFreshEnabled()) {
-            FullScheduleDecodeResult shadow;
-            {
-                ultra::timing::ScopedTimer timer(
-                    ultra::timing::globalDecoderProfile()
-                        .harq_shadow_fresh_decode);
-                LDPCDecoder& shadow_decoder =
-                    shadowFixedFrameDecoderForRate(rate);
-                shadow = decodeWithFullFixedFrameSchedule(
-                    shadow_decoder, fresh_cw_bits, /*profile_timing=*/false);
-            }
-            const bool fresh_has_bytes =
-                shadow.success && shadow.decoded.size() >= bytes_per_cw;
-            harq_fresh_evaluated[static_cast<size_t>(cw)] = true;
-            harq_fresh_decoded[static_cast<size_t>(cw)] = fresh_has_bytes;
-            harq_fresh_iterations[static_cast<size_t>(cw)] = shadow.iterations;
-            harq_fresh_unsatisfied[static_cast<size_t>(cw)] =
-                shadow.unsatisfied_checks;
-            harq_fresh_used_perturbation[static_cast<size_t>(cw)] =
-                shadow.used_perturbation ? 1 : 0;
-            if (fresh_has_bytes) {
-                harq_fresh_data[static_cast<size_t>(cw)].assign(
-                    shadow.decoded.begin(), shadow.decoded.begin() + bytes_per_cw);
-            }
-            const auto cw_key = keyForCodeword(cw);
-            LOG_MODEM(INFO,
-                      "HARQ_SHADOW seq=%u cw=%d/%u attempts=%d sum_pass=1 "
-                      "fresh_syndrome=%d fresh_iters=%d "
-                      "class=pending_frame_crc",
-                      cw_key.seq, cw, cw_key.cw_count,
-                      harq_attempts[static_cast<size_t>(cw)],
-                      fresh_has_bytes ? 1 : 0,
-                      shadow.iterations);
-        }
-
-        const int final_iterations = iterations;
-
         LOG_MODEM(INFO, "CW[%d]: %s (iters=%d, unsat=%d, llr_avg=%.2f, |llr|=mean %.2f p10 %.2f p50 %.2f p90 %.2f)",
-                  cw, success ? "OK" : "FAIL", final_iterations, final_unsatisfied,
+                  cw, success ? "OK" : "FAIL", result.iterations, result.unsatisfied_checks,
                   llr_avg, llr_summary.mean, llr_summary.p10,
                   llr_summary.p50, llr_summary.p90);
-        if (harq_active) {
-            const auto cw_key = keyForCodeword(cw);
-            if (harq_attempts[static_cast<size_t>(cw)] > 1 && harqDebugKeySelected(cw_key)) {
-                const char* winner = combined_sum_success
-                                         ? "sum"
-                                         : (harq_selected_fresh[static_cast<size_t>(cw)]
-                                                ? "fresh"
-                                                : "none");
-                LOG_MODEM(WARN,
-                          "HARQ_DEBUG decode_after_combine seq=%u cw=%d/%u "
-                          "attempts=%d sum_success=%d final_success=%d "
-                          "winner=%s iters=%d selected_mean_abs=%.3f "
-                          "perturbation=%d",
-                          cw_key.seq, cw, cw_key.cw_count,
-                          harq_attempts[static_cast<size_t>(cw)],
-                          combined_sum_success ? 1 : 0, success ? 1 : 0,
-                          winner, iterations,
-                          meanAbsLlr(decoder_soft_bits[static_cast<size_t>(cw)]),
-                          used_perturbation ? 1 : 0);
-            }
-        }
 
-        status.decoded[cw] = success;
-        status.iterations[static_cast<size_t>(cw)] = final_iterations;
-        status.unsatisfied_checks[static_cast<size_t>(cw)] = final_unsatisfied;
-        status.llr_abs_mean[static_cast<size_t>(cw)] = llr_summary.mean;
-        status.llr_abs_min[static_cast<size_t>(cw)] = llr_summary.min;
-        status.llr_abs_p10[static_cast<size_t>(cw)] = llr_summary.p10;
-        status.llr_abs_p50[static_cast<size_t>(cw)] = llr_summary.p50;
-        status.llr_abs_p90[static_cast<size_t>(cw)] = llr_summary.p90;
-        status.used_perturbation[static_cast<size_t>(cw)] =
-            used_perturbation ? static_cast<uint8_t>(1) : static_cast<uint8_t>(0);
-        status.harq_attempts[static_cast<size_t>(cw)] =
-            harq_attempts[static_cast<size_t>(cw)];
-        if (success && decoded.size() >= bytes_per_cw) {
-            // Take exactly bytes_per_cw bytes
-            status.data[cw].assign(decoded.begin(), decoded.begin() + bytes_per_cw);
+        const size_t i = static_cast<size_t>(cw);
+        status.decoded[i] = success;
+        status.iterations[i] = result.iterations;
+        status.unsatisfied_checks[i] = result.unsatisfied_checks;
+        status.llr_abs_mean[i] = llr_summary.mean;
+        status.llr_abs_min[i] = llr_summary.min;
+        status.llr_abs_p10[i] = llr_summary.p10;
+        status.llr_abs_p50[i] = llr_summary.p50;
+        status.llr_abs_p90[i] = llr_summary.p90;
+        status.used_perturbation[i] = result.used_perturbation ? 1 : 0;
+        status.harq_attempts[i] = 1;
+        if (success) {
+            status.data[i].assign(result.decoded.begin(), result.decoded.begin() + bytes_per_cw);
         }
     }
 
     // ========================================================================
-    // FRAME-VALIDATED FALSE-POSITIVE RECOVERY + HARQ COUNTERFACTUAL
+    // FRAME-VALIDATED FALSE-POSITIVE RECOVERY
     // ========================================================================
-    // LDPC syndrome success is not payload correctness. Every production and
-    // all-fresh verdict below is gated by the complete header and frame CRC.
-    // This helper is the historical frame-level recovery, parameterized by the
-    // observation set so the HARQ counterfactual receives exactly the same
-    // treatment as the normal path.
-    auto recoverFrameCandidate = [&](CodewordStatus& candidate,
-                                     const std::vector<std::vector<float>>& soft_bits,
-                                     const char* label,
-                                     LDPCDecoder& recovery_decoder,
-                                     ultra::timing::PhaseStats* recovery_timing) -> bool {
-        if (!candidate.allSuccess()) {
-            return false;
-        }
-        if (fixedFramePayloadIsValid(candidate.reassemble())) {
-            return true;
-        }
+    // LDPC syndrome success is not payload correctness: the verdict is gated by
+    // the complete header and frame CRC.
+    if (!status.allSuccess() || fixedFramePayloadIsValid(status.reassemble())) {
+        return status;
+    }
 
-        int candidate_perturbed_cws = 0;
-        for (uint8_t used : candidate.used_perturbation) {
-            candidate_perturbed_cws += used != 0 ? 1 : 0;
-        }
-        LOG_MODEM(WARN,
-                  "LDPC false positive (%s): all CW syndromes passed but frame "
-                  "CRC failed (perturbed_cws=%d)",
-                  label, candidate_perturbed_cws);
+    int perturbed_cws = 0;
+    for (uint8_t used : status.used_perturbation) {
+        perturbed_cws += used != 0 ? 1 : 0;
+    }
+    LOG_MODEM(WARN,
+              "LDPC false positive: all CW syndromes passed but frame CRC failed "
+              "(perturbed_cws=%d)",
+              perturbed_cws);
 
-        // A perturbation-produced wrong codeword is random code-space output;
-        // preserve the existing integrity rule and never search around it.
-        if (candidate_perturbed_cws > 0) {
-            LOG_MODEM(WARN,
-                      "LDPC false positive (%s): perturbation involved; "
-                      "marking frame failed",
-                      label);
-            for (auto&& decoded_ok : candidate.decoded) {
-                decoded_ok = false;
-            }
-            return false;
-        }
-
-        // Bit-flip salvage remains deliberately removed: a syndrome-valid
-        // wrong LDPC codeword differs by at least the code distance, while the
-        // old CRC-syndrome search delivered a byte-corrupt file. Re-decoding
-        // an entire CW under four deterministic factors is the only fallback.
+    // A perturbation-produced wrong codeword is random code-space output; never
+    // search around it.
+    if (perturbed_cws == 0) {
+        // Bit-flip salvage remains deliberately removed: a syndrome-valid wrong
+        // LDPC codeword differs by at least the code distance, while the old
+        // CRC-syndrome search delivered a byte-corrupt file. Re-decoding an entire
+        // CW under four deterministic factors is the only fallback.
         static constexpr std::array<float, 4> recovery_factors = {
             0.75f, 0.625f, 0.5f, 0.875f};
         for (float factor : recovery_factors) {
             for (int cw = 0; cw < cw_count; ++cw) {
-                const auto& candidate_bits = soft_bits[static_cast<size_t>(cw)];
-                const auto original_data = candidate.data[static_cast<size_t>(cw)];
-                recovery_decoder.setMinSumFactor(factor);
+                const auto& candidate_bits = cw_soft_bits[static_cast<size_t>(cw)];
+                const auto original_data = status.data[static_cast<size_t>(cw)];
+                decoder.setMinSumFactor(factor);
                 std::vector<uint8_t> re_decoded;
-                if (recovery_timing) {
-                    // The caller times the complete counterfactual frame
-                    // evaluation, including cache construction, CRC, and every
-                    // recovery call. Do not double-count individual LDPC calls.
-                    re_decoded = recovery_decoder.decodeSoft(candidate_bits);
-                } else {
+                {
                     ultra::timing::ScopedTimer timer(
                         ultra::timing::globalDecoderProfile().ldpc_cw_total);
-                    re_decoded = recovery_decoder.decodeSoft(candidate_bits);
+                    re_decoded = decoder.decodeSoft(candidate_bits);
                 }
-                if (!recovery_decoder.lastDecodeSuccess() ||
-                    re_decoded.size() < bytes_per_cw) {
+                if (!decoder.lastDecodeSuccess() || re_decoded.size() < bytes_per_cw) {
                     continue;
                 }
-                Bytes replacement(re_decoded.begin(),
-                                  re_decoded.begin() + bytes_per_cw);
+                Bytes replacement(re_decoded.begin(), re_decoded.begin() + bytes_per_cw);
                 if (replacement == original_data) {
                     continue;
                 }
-                candidate.data[static_cast<size_t>(cw)] = std::move(replacement);
-                if (fixedFramePayloadIsValid(candidate.reassemble())) {
-                    recovery_decoder.setMinSumFactor(
-                        kFixedFrameDefaultMinSumFactor);
-                    LOG_MODEM(INFO,
-                              "CW[%d]: FALSE POSITIVE RECOVERED (%s factor=%.3f)",
-                              cw, label, factor);
-                    return true;
+                status.data[static_cast<size_t>(cw)] = std::move(replacement);
+                if (fixedFramePayloadIsValid(status.reassemble())) {
+                    decoder.setMinSumFactor(kFixedFrameDefaultMinSumFactor);
+                    LOG_MODEM(INFO, "CW[%d]: FALSE POSITIVE RECOVERED (factor=%.3f)",
+                              cw, factor);
+                    return status;
                 }
-                candidate.data[static_cast<size_t>(cw)] = original_data;
+                status.data[static_cast<size_t>(cw)] = original_data;
             }
         }
-        recovery_decoder.setMinSumFactor(kFixedFrameDefaultMinSumFactor);
-
-        LOG_MODEM(WARN,
-                  "LDPC false positive (%s): recovery FAILED, marking frame "
-                  "as decode failure",
-                  label);
-        for (auto&& decoded_ok : candidate.decoded) {
-            decoded_ok = false;
-        }
-        return false;
-    };
-
-    const bool had_combine_hit = std::any_of(
-        harq_fresh_observations.begin(), harq_fresh_observations.end(),
-        [](const auto& bits) { return !bits.empty(); });
-    // Avoid deep-copying every CW LLR vector on the default/no-hit path. These
-    // snapshots exist only to build a real HARQ counterfactual.
-    CodewordStatus pre_recovery_status;
-    std::vector<std::vector<float>> pre_recovery_soft_bits;
-    if (had_combine_hit) {
-        pre_recovery_status = status;
-        pre_recovery_soft_bits = decoder_soft_bits;
+        decoder.setMinSumFactor(kFixedFrameDefaultMinSumFactor);
+        LOG_MODEM(WARN, "LDPC false positive: recovery FAILED, marking frame as decode failure");
+    } else {
+        LOG_MODEM(WARN, "LDPC false positive: perturbation involved; marking frame failed");
     }
-    bool production_frame_valid =
-        recoverFrameCandidate(status, decoder_soft_bits, "production",
-                              decoder,
-                              /*recovery_timing=*/nullptr);
-
-    const bool selected_fresh_candidate =
-        had_combine_hit && std::any_of(
-                               harq_selected_fresh.begin(),
-                               harq_selected_fresh.end(),
-                               [](bool selected) { return selected; });
-    const bool evaluate_all_fresh =
-        had_combine_hit && (!production_frame_valid || harqShadowFreshEnabled());
-
-    CodewordStatus all_fresh_status;
-    std::vector<std::vector<float>> all_fresh_soft_bits;
-    bool all_fresh_frame_valid = false;
-    if (evaluate_all_fresh) {
-        // Complete any counterfactual CWs not already evaluated by failed-sum
-        // fallback or the eager default-OFF shadow diagnostic.
-        for (int cw = 0; cw < cw_count; ++cw) {
-            const size_t idx = static_cast<size_t>(cw);
-            if (harq_fresh_observations[idx].empty() ||
-                harq_fresh_evaluated[idx]) {
-                continue;
-            }
-            FullScheduleDecodeResult fresh_result;
-            {
-                ultra::timing::ScopedTimer timer(
-                    ultra::timing::globalDecoderProfile()
-                        .harq_lazy_fresh_decode);
-                LDPCDecoder& counterfactual_decoder =
-                    shadowFixedFrameDecoderForRate(rate);
-                fresh_result = decodeWithFullFixedFrameSchedule(
-                    counterfactual_decoder, harq_fresh_observations[idx],
-                    /*profile_timing=*/false);
-            }
-            const bool fresh_has_bytes =
-                fresh_result.success && fresh_result.decoded.size() >= bytes_per_cw;
-            harq_fresh_evaluated[idx] = true;
-            harq_fresh_decoded[idx] = fresh_has_bytes;
-            harq_fresh_iterations[idx] = fresh_result.iterations;
-            harq_fresh_unsatisfied[idx] = fresh_result.unsatisfied_checks;
-            harq_fresh_used_perturbation[idx] =
-                fresh_result.used_perturbation ? 1 : 0;
-            if (fresh_has_bytes) {
-                harq_fresh_data[idx].assign(
-                    fresh_result.decoded.begin(),
-                    fresh_result.decoded.begin() + bytes_per_cw);
-            }
-        }
-
-        all_fresh_status = pre_recovery_status;
-        all_fresh_soft_bits = pre_recovery_soft_bits;
-        for (int cw = 0; cw < cw_count; ++cw) {
-            const size_t idx = static_cast<size_t>(cw);
-            if (harq_fresh_observations[idx].empty()) {
-                continue;
-            }
-            all_fresh_soft_bits[idx] = harq_fresh_observations[idx];
-            all_fresh_status.decoded[idx] = harq_fresh_decoded[idx];
-            all_fresh_status.data[idx] = harq_fresh_data[idx];
-            all_fresh_status.iterations[idx] = harq_fresh_iterations[idx];
-            all_fresh_status.unsatisfied_checks[idx] = harq_fresh_unsatisfied[idx];
-            all_fresh_status.used_perturbation[idx] =
-                harq_fresh_used_perturbation[idx];
-            const auto summary =
-                summarizeAbsLlrs(harq_fresh_observations[idx]);
-            all_fresh_status.llr_abs_mean[idx] = summary.mean;
-            all_fresh_status.llr_abs_min[idx] = summary.min;
-            all_fresh_status.llr_abs_p10[idx] = summary.p10;
-            all_fresh_status.llr_abs_p50[idx] = summary.p50;
-            all_fresh_status.llr_abs_p90[idx] = summary.p90;
-        }
-        auto& frame_eval_stats = production_frame_valid
-                                     ? ultra::timing::globalDecoderProfile()
-                                           .harq_shadow_frame_evaluation
-                                     : ultra::timing::globalDecoderProfile()
-                                           .harq_lazy_frame_evaluation;
-        {
-            ultra::timing::ScopedTimer timer(frame_eval_stats);
-            LDPCDecoder& all_fresh_recovery_decoder =
-                shadowFixedFrameDecoderForRate(rate);
-            all_fresh_frame_valid = recoverFrameCandidate(
-                all_fresh_status, all_fresh_soft_bits,
-                "all-fresh HARQ baseline", all_fresh_recovery_decoder,
-                &frame_eval_stats);
-        }
+    for (auto&& decoded_ok : status.decoded) {
+        decoded_ok = false;
     }
-
-    auto& harq_profile = ultra::timing::globalDecoderProfile();
-    auto count = [](std::atomic<uint64_t>& total) {
-        total.fetch_add(1, std::memory_order_relaxed);
-    };
-
-    bool used_all_fresh_frame_rescue = false;
-    if (had_combine_hit && selected_fresh_candidate && production_frame_valid) {
-        // At least one combined sum had no valid LDPC codeword, and replacing
-        // it with the exact fresh baseline produced a CRC-valid frame.
-        count(harq_profile.harq_fresh_rescue);
-        LOG_MODEM(INFO,
-                  "HARQ_FRAME class=fresh_rescue seq=%u "
-                  "reason=sum_syndrome_failed",
-                  harq_key->seq);
-    } else if (had_combine_hit && !production_frame_valid &&
-               all_fresh_frame_valid) {
-        // Covers the subtle wrong-but-syndrome-valid sum: production failed
-        // complete frame validation, while the lazily evaluated all-fresh path
-        // passed the same decoder and frame-recovery schedule.
-        status = std::move(all_fresh_status);
-        decoder_soft_bits = std::move(all_fresh_soft_bits);
-        production_frame_valid = true;
-        used_all_fresh_frame_rescue = true;
-        count(harq_profile.harq_fresh_rescue);
-        count(harq_profile.harq_all_fresh_frame_rescue);
-        LOG_MODEM(INFO,
-                  "HARQ_FRAME class=fresh_rescue seq=%u "
-                  "reason=combined_frame_crc_failed",
-                  harq_key->seq);
-    } else if (had_combine_hit && !production_frame_valid &&
-               evaluate_all_fresh && !all_fresh_frame_valid) {
-        count(harq_profile.harq_double_fail);
-        // A fresh syndrome candidate may have temporarily replaced the
-        // selected decode input before the complete frame CRC failed. The
-        // header-verified Chase identity is authoritative: retain the
-        // accumulated sum, never silently downgrade it to one fresh
-        // observation on a hybrid-frame double failure.
-        for (int cw = 0; cw < cw_count; ++cw) {
-            const size_t idx = static_cast<size_t>(cw);
-            if (!harq_combined_observations[idx].empty()) {
-                decoder_soft_bits[idx] = harq_combined_observations[idx];
-            }
-        }
-        LOG_MODEM(INFO, "HARQ_FRAME class=double_fail seq=%u", harq_key->seq);
-    }
-
-    // Only frames whose production decision used successful sums throughout
-    // are eligible for the shadow both/combine-only question. Fresh-rescued
-    // production frames answer the opposite direction and are counted above.
-    if (had_combine_hit && harqShadowFreshEnabled() &&
-        !selected_fresh_candidate && production_frame_valid &&
-        evaluate_all_fresh && !used_all_fresh_frame_rescue) {
-        count(harq_profile.harq_shadow_eligible);
-        const Bytes production_bytes = status.reassemble();
-        const Bytes fresh_bytes =
-            all_fresh_frame_valid ? all_fresh_status.reassemble() : Bytes{};
-        if (!all_fresh_frame_valid) {
-            count(harq_profile.harq_shadow_combine_only);
-            LOG_MODEM(INFO, "HARQ_FRAME class=combine_only seq=%u",
-                      harq_key->seq);
-        } else if (fresh_bytes == production_bytes) {
-            count(harq_profile.harq_shadow_both_pass);
-            LOG_MODEM(INFO, "HARQ_FRAME class=both_pass seq=%u",
-                      harq_key->seq);
-        } else {
-            // Two distinct CRC-valid frames are not causal evidence; preserve
-            // production but flag the ambiguity rather than calling it a win.
-            count(harq_profile.harq_shadow_divergent);
-            LOG_MODEM(ERROR, "HARQ_FRAME class=divergent_valid seq=%u",
-                      harq_key->seq);
-        }
-    }
-
-    finalize_harq(status);
     return status;
-}
-
-CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, CodeRate rate,
-                                bool use_channel_deinterleave, size_t bits_per_symbol) {
-    return decodeFixedFrame(interleaved_soft, rate, kDefaultFixedFrameCodewords,
-                            use_channel_deinterleave, bits_per_symbol);
-}
-
-CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, CodeRate rate, int cw_count) {
-    return decodeFixedFrame(interleaved_soft, rate, cw_count, false);
-}
-
-// Default: no channel deinterleaving (backward compatible)
-CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, CodeRate rate) {
-    return decodeFixedFrame(interleaved_soft, rate, false);
 }
 
 DataFrame makeFixedDataFrame(const std::string& src, const std::string& dst,

@@ -101,7 +101,6 @@ StreamingEncoder::StreamingEncoder() {
 
     // Create default MC-DPSK waveform
     createWaveform();
-    updateInterleaver();
 
     LOG_MODEM(INFO, "StreamingEncoder: Initialized (mode=%s, carriers=%d)",
               protocol::waveformModeToString(mode_), ofdm_config_.num_carriers);
@@ -215,7 +214,6 @@ void StreamingEncoder::setMode(protocol::WaveformMode mode) {
 
     mode_ = mode;
     createWaveform();
-    updateInterleaver();
 
     LOG_MODEM(INFO, "[%s] Mode changed to %s",
               log_prefix_.c_str(), protocol::waveformModeToString(mode));
@@ -237,9 +235,6 @@ void StreamingEncoder::setDataMode(Modulation mod, CodeRate rate) {
         if (spacing > 0) ofdm_config_.pilot_spacing = spacing;
     }
 
-    // Update interleaver (bits_per_symbol may change with modulation)
-    updateInterleaver();
-
     LOG_MODEM(INFO, "[%s] Data mode: %s R%s",
               log_prefix_.c_str(),
               mod == Modulation::DQPSK ? "DQPSK" :
@@ -256,7 +251,6 @@ void StreamingEncoder::setOFDMConfig(const ModemConfig& config) {
 
     // Recreate waveform with new config
     createWaveform();
-    updateInterleaver();
 
     LOG_MODEM(INFO, "[%s] OFDM config updated: FFT=%d, carriers=%d, pilots=%s spacing=%d",
               log_prefix_.c_str(), config.fft_size, config.num_carriers,
@@ -556,9 +550,7 @@ Bytes StreamingEncoder::encodeStandaloneFrameBytes(const Bytes& frame_data) {
 CodeRate StreamingEncoder::loneDataFrameRate(const Bytes& tx_data) const {
     // Wideband only: the narrowband geometry sets its own pilot grid (applyOfdmGeometryFor).
     if (mode_ != protocol::WaveformMode::OFDM_CHIRP) return code_rate_;
-    if (v2::ofdmDataFrameFec() != v2::DataFrameFec::TURBO ||
-        !ofdm_compact_frames_.load(std::memory_order_relaxed) ||
-        !v2::ofdmCompactDataFrameEnabled()) {
+    if (!ofdm_compact_frames_.load(std::memory_order_relaxed)) {
         return code_rate_;
     }
     if (tx_data.size() < v2::DataFrame::HEADER_SIZE ||
@@ -957,8 +949,6 @@ EncoderConfig StreamingEncoder::getConfig() const {
         cfg.use_pilots = ofdm_config_.use_pilots;
         cfg.pilot_spacing = ofdm_config_.pilot_spacing;
     }
-    cfg.use_channel_interleave = use_channel_interleave_;
-    cfg.use_frame_interleave = use_frame_interleave_;
     return cfg;
 }
 
@@ -1015,30 +1005,6 @@ void StreamingEncoder::createWaveform() {
 
     LOG_MODEM(DEBUG, "[%s] Created waveform: %s",
               log_prefix_.c_str(), protocol::waveformModeToString(mode_));
-}
-
-void StreamingEncoder::updateInterleaver() {
-    if (mode_ == protocol::WaveformMode::MC_DPSK) {
-        // No channel interleaving for MC-DPSK
-        channel_interleaver_.reset();
-        return;
-    }
-
-    // Calculate bits per OFDM symbol
-    int data_carriers = calculateDataCarriers();
-    int bits_per_carrier = static_cast<int>(getBitsPerSymbol(modulation_));
-    int bits_per_symbol = ofdm_link_adaptation::bitsPerOFDMSymbol(
-        static_cast<int>(ofdm_config_.num_carriers),
-        ofdm_config_.use_pilots,
-        static_cast<int>(ofdm_config_.pilot_spacing),
-        modulation_);
-
-    // Create channel interleaver (one LDPC codeword, n=648 bits, per block).
-    channel_interleaver_ = std::make_unique<ChannelInterleaver>(
-        bits_per_symbol, v2::LDPC_CODEWORD_BITS);
-
-    LOG_MODEM(INFO, "[%s] Channel interleaver: %d data carriers × %d bits = %d bits/symbol",
-              log_prefix_.c_str(), data_carriers, bits_per_carrier, bits_per_symbol);
 }
 
 int StreamingEncoder::calculateDataCarriers() const {
@@ -1175,7 +1141,7 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
     // OFDM: Check if this is a control frame or data/connect frame
     // Control frames (ACK, NACK, MODE_CHANGE, DISCONNECT, etc.) are 20 bytes = 1 CW, no interleaving
     // Connect handshake frames are always MC-DPSK and do not reach this path.
-    // Data frames use fixed-CW frame encoding with frame interleaving
+    // Data frames are one turbo codeword over the fixed-CW frame
     bool is_variable_cw_frame = false;
     if (tx_data.size() >= 3) {
         uint8_t frame_type = tx_data[2];
@@ -1183,7 +1149,6 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
         if (v2::isControlFrame(ft)) {
             is_variable_cw_frame = true;
         }
-        // Non-control frames go through encodeFixedFrame() for fixed-CW interleaving
     }
 
     if (is_variable_cw_frame) {
@@ -1234,9 +1199,8 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
     }
 
     // Large OFDM block frames explicitly advertise a size beyond the fixed
-    // aggregation range and use
-    // variable-CW encoding. The fixed-frame path remains the default for normal
-    // ARQ chunks so they keep frame-level interleaving.
+    // aggregation range and use variable-CW LDPC encoding. Normal ARQ chunks
+    // take the fixed-frame (turbo) path below.
     if (tx_data.size() >= v2::DataFrame::HEADER_SIZE &&
         tx_data[12] > v2::kMaxFixedFrameCodewords) {
         auto cws = v2::encodeFrameWithLDPC(tx_data, code_rate_);
@@ -1257,21 +1221,11 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
         frame_cw_count = tx_data[12];
     }
 
-    // Data frames: fixed-CW frame encoding with frame interleaving
-    // Channel interleaving is controlled by use_channel_interleave_ flag
-    size_t bps = static_cast<size_t>(ofdm_link_adaptation::bitsPerOFDMSymbol(
-        static_cast<int>(ofdm_config_.num_carriers),
-        ofdm_config_.use_pilots,
-        static_cast<int>(ofdm_config_.pilot_spacing),
-        modulation_));
-    // ONE turbo codeword over the whole frame when the
-    // lockstep data-frame FEC is turbo (ULTRA_DATA_FEC / ULTRA_FAST); same air geometry and capacity.
-    const bool turbo = v2::ofdmDataFrameFec() == v2::DataFrameFec::TURBO;
-    // Compact layout inside a session (INV-OFDM-FRAME-001): an 8-byte header with this frame's
-    // physical position, the CRC seeded from the session's hashes. A pad frame (addressed away)
-    // or a frame that does not fit keeps the v2 layout; receivers accept both.
-    if (turbo && ofdm_compact_frames_.load(std::memory_order_relaxed) &&
-        v2::ofdmCompactDataFrameEnabled() && tx_data.size() >= 3 &&
+    // Data frames: ONE turbo codeword over the whole frame (cw x 648 air bits), the only OFDM
+    // data-frame code. Compact layout inside a session (INV-OFDM-FRAME-001): an 8-byte header with
+    // this frame's physical position, the CRC seeded from the session's hashes. A pad frame
+    // (addressed away) or a frame that does not fit keeps the v2 layout; receivers accept both.
+    if (ofdm_compact_frames_.load(std::memory_order_relaxed) && tx_data.size() >= 3 &&
         tx_data[2] == static_cast<uint8_t>(v2::FrameType::DATA) &&
         !v2::isOFDMBurstPadHeader(v2::parseHeader(tx_data))) {
         protocol::ofdm_frame::Position position;
@@ -1291,15 +1245,10 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
         LOG_MODEM(ERROR, "[%s] OFDM DATA: %zu bytes exceed the v2 layout of %d CWs - truncated",
                   log_prefix_.c_str(), tx_data.size(), frame_cw_count);
     }
-    Bytes encoded = turbo
-        ? v2::encodeTurboFixedFrame(tx_data, code_rate_, frame_cw_count)
-        : v2::encodeFixedFrame(tx_data, code_rate_, frame_cw_count,
-                               use_channel_interleave_, bps);
+    Bytes encoded = v2::encodeTurboFixedFrame(tx_data, code_rate_, frame_cw_count);
 
-    LOG_MODEM(DEBUG, "[%s] OFDM data: %zu bytes -> %d CWs (%zu coded, frame_interleave=%s, channel_interleave=%s)",
-              log_prefix_.c_str(), tx_data.size(), frame_cw_count, encoded.size(),
-              use_frame_interleave_ ? "yes" : "no",
-              use_channel_interleave_ ? "yes" : "no");
+    LOG_MODEM(DEBUG, "[%s] OFDM data: %zu bytes -> %d CWs (%zu coded)",
+              log_prefix_.c_str(), tx_data.size(), frame_cw_count, encoded.size());
 
     return encoded;
 }

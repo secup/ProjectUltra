@@ -21,8 +21,8 @@ static int g_fail = 0;
 namespace v2 = ultra::protocol::v2;
 
 // Full frame-level round-trip through encodeFixedFrame -> clean-channel soft LLRs
-// -> decodeFixedFrame (n=648 codewords).
-static bool frameRoundTrip(ultra::CodeRate rate, int cw_count, size_t bps) {
+// -> decodeFixedFrame (n=648 LDPC codewords, frame-interleaved: the MC-DPSK CONNECT frame).
+static bool frameRoundTrip(ultra::CodeRate rate, int cw_count) {
     const size_t bytes_per_cw = v2::getBytesPerCodeword(rate);
     const int codeword_bits = static_cast<int>(v2::LDPC_CODEWORD_BITS);
     std::vector<uint8_t> data(bytes_per_cw * cw_count);
@@ -30,7 +30,7 @@ static bool frameRoundTrip(ultra::CodeRate rate, int cw_count, size_t bps) {
     std::uniform_int_distribution<int> bytev(0, 255);
     for (auto& b : data) b = (uint8_t)bytev(rng);
 
-    auto coded = v2::encodeFixedFrame(data, rate, cw_count, /*channel_interleave=*/true, bps);
+    auto coded = v2::encodeFixedFrame(data, rate, cw_count);
     // Clean channel: byte bits -> strong LLR (bit1 -> -, bit0 -> +).
     std::vector<float> soft;
     soft.reserve(coded.size() * 8);
@@ -38,7 +38,7 @@ static bool frameRoundTrip(ultra::CodeRate rate, int cw_count, size_t bps) {
         for (int i = 7; i >= 0; --i) soft.push_back(((b >> i) & 1) ? -8.0f : +8.0f);
     soft.resize((size_t)cw_count * codeword_bits);
 
-    auto st = v2::decodeFixedFrame(soft, rate, cw_count, /*channel_deinterleave=*/true, bps);
+    auto st = v2::decodeFixedFrame(soft, rate, cw_count);
     // Verify the LDPC+interleaver codec recovered the exact info bytes. We check
     // st.data (the recovered payload), NOT st.decoded:
     // decodeFixedFrame also runs a frame-HEADER validity check that (correctly)
@@ -104,7 +104,7 @@ int main() {
     CHECK(frameInterleaverRoundTrip(1, 1944), "FrameInterleaver round-trip 1x1944");
 
     // --- full frame codec round-trip (n=648) ---
-    CHECK(frameRoundTrip(ultra::CodeRate::R2_3, 4, 94), "encode/decodeFixedFrame R2/3 4x648 (default)");
+    CHECK(frameRoundTrip(ultra::CodeRate::R2_3, 4), "encode/decodeFixedFrame R2/3 4x648 (default)");
 
     printf("%s (%d failure%s)\n", g_fail ? "FAILED" : "PASSED", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;

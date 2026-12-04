@@ -488,7 +488,7 @@ int main(int argc, char** argv) {
         const int pk_cls_u = int(std::max_element(pk_u, pk_u + 3) - pk_u);
 
         const uint8_t idx = protocol::coherentRungIndexFor(r.mod, r.rate);
-        const double eta_db = protocol::evmDecodeThresholdTurboDb(idx);
+        const double eta_db = protocol::evmDecodeThresholdDb(idx);
         const double eta = std::pow(10.0, eta_db / 10.0);
 
         std::printf("== %s  cw=%d  symbols=%zu  LTS pairs=%zu  align=%.5f  eta=%.2f dB\n",

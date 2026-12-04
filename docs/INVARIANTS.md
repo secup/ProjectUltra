@@ -672,9 +672,9 @@ connected at AWGN 0 dB before: it PONGed over even the first CONNECT).
 
 ### INV-RATE-EVM-001: EVM decode thresholds belong to ONE PHY configuration
 
-**Rule:** `evmDecodeThresholdLdpcDb` / `evmDecodeThresholdTurboDb` are the per-frame EVM SNR at
-which each rung's frame decodes half the time, for the CURRENT pilot pattern, codeword geometry,
-equalizer and LLR model, per data-frame FEC. Any change to one of those moves them: re-measure
+**Rule:** `evmDecodeThresholdDb` is the per-frame EVM SNR at which each rung's frame decodes half
+the time, for the CURRENT pilot pattern, codeword geometry, equalizer, LLR model and data-frame
+code (the turbo frame, the only one since 2026-12-04). Any change to one of those moves them: re-measure
 with `measure_ack_fer --frame-log` (Good fits) AND the GUI gate's own burst frames (the only
 source for turbo, BUG-HARNESS-TURBO-NO-RESULT) before trusting `ULTRA_RATE_EVM`. Never derive
 them from the channel-SNR waterfall: EVM and channel SNR differ by fading- and rung-dependent
@@ -704,13 +704,15 @@ comparison left 32QAM R2/3 unreachable from 16QAM frames on channels where it lo
 
 ### INV-RATE-RUNG-001: a ladder rung exists only on the PHY it was measured on (2026-11-10)
 
-**Rule:** `CoherentRung::turbo_only` rows (16QAM R3/4, 32QAM R2/3) are holes unless OFDM data
-frames are turbo (`ofdmDataFrameFec()`); every consumer of the ladder (connect pick, locally
-enabled, calibration and class anchors) goes through `coherentRungUsableWithDataFec`. Canonical
+**Rule:** a ladder row exists only for a PHY it was measured on. The dense rows (16QAM R3/4, 32QAM
+R2/3, 64QAM R2/3 and R3/4) and the 500 Hz 8PSK R2/3 row were measured only on the turbo data frame;
+since 2026-12-04 that is the only OFDM data-frame code, so every row is usable
+(`CoherentRung::turbo_only`, `coherentRungUsableWithDataFec` and `ULTRA_DATA_FEC` were deleted).
+A future data-frame code must re-measure the ladder or mark the rows it has not measured. Canonical
 rung indices stay below `kRungAuthorityStartupProbeFlag` (the tone-ACK command carries 4 bits).
-**Why:** with LDPC data frames 16QAM R3/4 has a 20 % error floor on ITU Good and 32QAM was never
-measured; `ULTRA_FAST=0` must stay the untouched baseline of the pending rig A/B.
-**Test:** `WaveformPolicy` and `WaveformPolicyLdpc` (the same checks with `ULTRA_DATA_FEC=ldpc`).
+**Why:** with LDPC data frames 16QAM R3/4 had a 20 % error floor on ITU Good and 32QAM was never
+measured.
+**Test:** `WaveformPolicy` (the dense-rung picks and `coherentRungLocallyEnabled`).
 
 ### INV-RATE-PRICE-001: price only the anchors the sender will actually emit
 
@@ -756,7 +758,8 @@ without `caffeinate -d/-u`).
 
 The `ULTRA_FAST` umbrella was deleted (R19); its members' defaults are unconditional and the
 member knobs `ULTRA_BURST_ACQ` (R15) and `ULTRA_LATENT_ANCHORS` (R18) are gone too.
-`ULTRA_DATA_FEC`, `ULTRA_RATE_EVM` and `ULTRA_OFDM_FLOOR_AWGN_DB` remain as independent knobs.
+`ULTRA_RATE_EVM` and `ULTRA_OFDM_FLOOR_AWGN_DB` remain as independent knobs (`ULTRA_DATA_FEC` was
+deleted 2026-12-04: turbo is the only OFDM data-frame code).
 A test that encodes a non-default contract still pins it explicitly (ctest `ENVIRONMENT`), never
 by relying on the process default.
 
@@ -786,7 +789,7 @@ it from a `--tx-model hardware --record` TX recording whenever a burst's opening
 
 ### INV-OFDM-FRAME-001: a session's OFDM DATA frame says where it sits in its physical turn
 
-**Rule:** with turbo data frames, a sender inside a session (ModemEngine has the session's addresses)
+**Rule:** a sender inside a session (ModemEngine has the session's addresses)
 sends OFDM DATA frames in the compact layout (`protocol/ofdm_data_frame.hpp`: FLAGS SEQ POS LEN HCRC +
 payload, CRC-32C seeded from the direction's callsign hashes), each with its true physical position
 (index among the turn's DATA frames, and their count) set by `encodeBurstLight` per frame and 0/1 for a

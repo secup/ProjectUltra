@@ -58,14 +58,6 @@ false-alarm budget over the window (as the structure detector's Gamma law does).
 impact today (Good 5 dB: 3 of 122 rejects at 0.53 against the 0.90 bar), but it is the
 single-modulation special case CLAUDE.md's adaptivity rule forbids, and QPSK - the low-SNR rung -
 carries the strictest bar.
-### BUG-R13-FRAME-SIZE-VS-CODEC (open, 2026-12-04) — P3: a forced R1/3 sizes frames for a code the LDPC codec does not have
-
-The LDPC codec implements R1/4, R1/2, R2/3, R3/4 and R5/6 (`LDPCEncoder` base matrices;
-`LDPCCodec::getInfoBitsForRate` falls back to 324 bits for anything else), but
-`v2::getInfoBitsForRate` sizes R1/3 at 216 information bits (and R7/8 falls to 162). No automatic
-path selects R1/3; `ULTRA_FORCE_DATA_RATE=R1_3` (waveform_selection.hpp) can, and the ConnectionAdaptive
-8-byte-capacity fixtures force it under their LDPC pin. Fix with the LDPC data-frame removal: the force
-parser accepts only implemented rates, and one rate table (the codec's) sizes both.
 
 ### BUG-BURST-BUDGET-COUNTS-ABSENT-CHIRP (open, 2026-12-04) — P2: every warm wideband group is sized as if its descriptor carried the 1.2 s chirp
 
@@ -1419,41 +1411,6 @@ spell of its 20-frame (~35 s) window, and the next group is on average worse —
 mean, i.e. the window is short against Good's slow fade epochs. The shipped use is `=climb`
 (an upward move only when the higher rung is predicted to decode >= 90 % of recent frames). A fix
 for FULL needs a longer memory or a posterior over the EVM distribution, not a shorter window.
-
-### BUG-TEST-GAP-FAST-DEFAULT (open, 2026-11-09) — P2
-
-**What.** Flipping `ULTRA_FAST` on by default left two suites testing the pre-flip baseline only:
-ConnectionAdaptive runs with `ULTRA_FAST=0` and BurstStaleGeometry with
-`ULTRA_BURST_ACQ=chirp;ULTRA_DATA_FEC=ldpc` (ctest `ENVIRONMENT`, tests/CMakeLists.txt). Their
-contracts are chirp-mode anchor rules (full anchor on every DESC-SWITCH / ACK-revealed repair,
-0/N crater repairs), July-set probe and prior timing, and per-codeword LDPC decode accounting,
-which the new default changes by design (structure acquisition anchors only on an RTO; the
-measured set seeds the prior at theta + logit(0.9)/slope; turbo decodes the frame as one block).
-The shipping path's equivalents have no unit test: the structure-mode anchor policy
-(connection.cpp `structure_acq` in the burst flush), the measured-set startup-probe behaviour
-("one trusted clean R1/2 group must not launch the startup probe" fails under the new default)
-and turbo decode-call accounting in the stale-geometry machinery. They are covered only by the
-GUI gate.
-
-**Fix.** Write the new-default contracts as tests (a second registration of each suite or new
-cases), decide the startup-probe question on evidence, then drop the pins.
-**2026-12-04:** R19 deleted the `ULTRA_FAST` umbrella; the two suites now pin the member knobs their
-contracts need (`ULTRA_BURST_ACQ=chirp;ULTRA_DATA_FEC=ldpc`). Under the real defaults ConnectionAdaptive
-fails 9 checks (chirp-mode anchors, the startup probe, LDPC payload geometry) and BurstStaleGeometry 7;
-they get rewritten when R15 (chirp acquisition) and the LDPC data-frame baseline are deleted.
-**2026-12-04 (R15):** the chirp half is closed. Those counts were low: the suite's `CHECK` returns
-from the test function on its first failure, so a failing contract hides every later one in the same
-function (run it with the early return removed to see them all). Under structure acquisition the
-whole startup-probe contract (16 checks) failed, not one: a prior seeded at the bootstrap's own R1/2
-steps to R2/3 after one clean group by itself (no switch anchor to price), so the probe never
-launched. The fixture now seeds a pessimistic R1/4 prior - the regime the probe exists for, reached
-on air after a lossy first group (a GUI Good 10 dB run launched and fail-closed it) - and all 16
-hold. The three chirp-mode anchor contracts were rewritten for structure (a wideband DESC-SWITCH and
-an ACK-revealed refill go warm). BurstStaleGeometry runs its trials on the handshake-less receiver's
-chirp search (`sync::preferChirpAcquisitionWithoutHandshake`, still live for `ultra prx` and the
-monitor). **Still open:** both suites pin `ULTRA_DATA_FEC=ldpc`; under turbo frames
-ConnectionAdaptive fails ~27 payload-geometry checks (the 8-byte capacity fixtures, the default
-selector's cw/payload table) and BurstStaleGeometry its per-codeword decode accounting.
 
 ### BUG-LATENT-CLASS-SPACING (open, 2026-11-08; MITIGATED 2026-11-09 within `ULTRA_FAST`) — P2
 
@@ -3780,6 +3737,78 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-R13-FRAME-SIZE-VS-CODEC (FIXED 2026-12-04) — was P3: a forced R1/3 sizes frames for a code the LDPC codec does not have
+
+The LDPC codec implements R1/4, R1/2, R2/3, R3/4 and R5/6 (`LDPCEncoder` base matrices;
+`LDPCCodec::getInfoBitsForRate` falls back to 324 bits for anything else), but
+`v2::getInfoBitsForRate` sizes R1/3 at 216 information bits (and R7/8 falls to 162). No automatic
+path selects R1/3; `ULTRA_FORCE_DATA_RATE=R1_3` (waveform_selection.hpp) can, and the ConnectionAdaptive
+8-byte-capacity fixtures force it under their LDPC pin. Fix with the LDPC data-frame removal: the force
+parser accepts only implemented rates, and one rate table (the codec's) sizes both.
+**Fix (2026-12-04, with the LDPC data-frame removal).** One table sizes every frame:
+`v2::getInfoBitsForRate` is now `infoBlocksForRateBaseMatrix(rate) x 27`, the codec's own k for every
+`CodeRate` value (R1/3 and R7/8, which have no base matrix, get the codec's R1/2-sized fallback instead
+of a size of their own; not 0, because a peer-declared rate reaches `splitIntoCodewords`, which writes
+a codeword header into a buffer of that size). `ldpcInfoBytesPerCodeword`, identical since, is deleted.
+`v2::isImplementedCodeRate` names the five rates with a code; `ULTRA_FORCE_DATA_RATE` accepts only those
+(R1/3 is malformed, like a typo) and the lone-frame rate list (`sameGridLowerRates`) drops R1/3. The
+ConnectionAdaptive tiny-capacity fixtures moved to QPSK R1/4 x 1 codeword (12 bytes in the compact turbo
+frame), and so did the `Protocol` suite's tiny-capacity message test. Tests: `FrameV2` (`frame info sizing ==
+LDPC codec k for every code rate`, against `LDPCCodec::getInfoBits` and an actual `LDPCDecoder` decode),
+`WaveformPolicy` (`test_environment_force_validity`: R1_3 rejected, the five accepted).
+
+### BUG-TEST-GAP-FAST-DEFAULT (FIXED 2026-12-04) — was P2
+
+**What.** Flipping `ULTRA_FAST` on by default left two suites testing the pre-flip baseline only:
+ConnectionAdaptive runs with `ULTRA_FAST=0` and BurstStaleGeometry with
+`ULTRA_BURST_ACQ=chirp;ULTRA_DATA_FEC=ldpc` (ctest `ENVIRONMENT`, tests/CMakeLists.txt). Their
+contracts are chirp-mode anchor rules (full anchor on every DESC-SWITCH / ACK-revealed repair,
+0/N crater repairs), July-set probe and prior timing, and per-codeword LDPC decode accounting,
+which the new default changes by design (structure acquisition anchors only on an RTO; the
+measured set seeds the prior at theta + logit(0.9)/slope; turbo decodes the frame as one block).
+The shipping path's equivalents have no unit test: the structure-mode anchor policy
+(connection.cpp `structure_acq` in the burst flush), the measured-set startup-probe behaviour
+("one trusted clean R1/2 group must not launch the startup probe" fails under the new default)
+and turbo decode-call accounting in the stale-geometry machinery. They are covered only by the
+GUI gate.
+
+**Fix.** Write the new-default contracts as tests (a second registration of each suite or new
+cases), decide the startup-probe question on evidence, then drop the pins.
+**2026-12-04:** R19 deleted the `ULTRA_FAST` umbrella; the two suites now pin the member knobs their
+contracts need (`ULTRA_BURST_ACQ=chirp;ULTRA_DATA_FEC=ldpc`). Under the real defaults ConnectionAdaptive
+fails 9 checks (chirp-mode anchors, the startup probe, LDPC payload geometry) and BurstStaleGeometry 7;
+they get rewritten when R15 (chirp acquisition) and the LDPC data-frame baseline are deleted.
+**2026-12-04 (R15):** the chirp half is closed. Those counts were low: the suite's `CHECK` returns
+from the test function on its first failure, so a failing contract hides every later one in the same
+function (run it with the early return removed to see them all). Under structure acquisition the
+whole startup-probe contract (16 checks) failed, not one: a prior seeded at the bootstrap's own R1/2
+steps to R2/3 after one clean group by itself (no switch anchor to price), so the probe never
+launched. The fixture now seeds a pessimistic R1/4 prior - the regime the probe exists for, reached
+on air after a lossy first group (a GUI Good 10 dB run launched and fail-closed it) - and all 16
+hold. The three chirp-mode anchor contracts were rewritten for structure (a wideband DESC-SWITCH and
+an ACK-revealed refill go warm). BurstStaleGeometry runs its trials on the handshake-less receiver's
+chirp search (`sync::preferChirpAcquisitionWithoutHandshake`, still live for `ultra prx` and the
+monitor). **Still open:** both suites pin `ULTRA_DATA_FEC=ldpc`; under turbo frames
+ConnectionAdaptive fails ~27 payload-geometry checks (the 8-byte capacity fixtures, the default
+selector's cw/payload table) and BurstStaleGeometry its per-codeword decode accounting.
+**2026-12-04 (closed, with the LDPC data-frame removal):** the last pins are gone (no CTest sets
+`ENVIRONMENT` for a FAST member). ConnectionAdaptive under turbo frames, run with the `CHECK` early
+return stripped, failed 26 checks (one printed twice), all payload geometry: the forced R1/3 cw1
+8-byte fixtures (the LDPC v2 layout: 27 - 19 bytes), the re-grid fixtures cut at 8 bytes, the oversized
+stale-geometry chunk (9 bytes) and the selector's cw/payload table (QPSK R3/4 cw8 456 B, 8PSK R2/3 cw12
+624 B). Rewritten against the compact turbo frame, every size from the production helpers
+(`ofdmSessionPayloadCapacity`, `ofdmFixedFrameInfoBytes`, `FILE_DATA_OVERHEAD`): the smallest geometry
+is QPSK R1/4 cw1 at 12 bytes (467 / 635 B for the selector rows). Two contracts could not keep their
+trigger and were rewritten to what they protect: (1) no production geometry is below FILE_START's 11
+bytes any more (the compact frame carries >= 12), so "reject a file that cannot carry FILE_START" became
+a sweep that every implemented rate x 1..16 codewords (OFDM and MC-DPSK compact) carries FILE_START -
+the guards in `sendFile` / `startFileTransferNow` are unreachable defensive code; (2) the queued-file
+terminal failure is now triggered by the file vanishing before the turn opens (`startSend` fails), after
+checking that a shrink to the smallest geometry keeps the request queued. BurstStaleGeometry's
+"exactly 4 frame decodes" now counts turbo frame decodes: `ofdm_frame::decodeStatus` samples the
+profiler's `decode_fixed_frame_total` like `decodeFixedFrame` does (4 decodes, unchanged contract).
+ConnectionAdaptive 944/944 with the early return stripped; both suites pass at the production defaults.
 
 ### BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT (FIXED 2026-12-04) — P2: after a lost group, the next descriptor waits out a full data frame before it is decoded
 

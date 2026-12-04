@@ -5,6 +5,7 @@
 #include "protocol/connection.hpp"
 #include "protocol/connection_policy.hpp"
 #include "protocol/frame_v2.hpp"
+#include "protocol/mcdpsk_frame.hpp"
 #include "gui/modem/streaming_frame_policy.hpp"
 #include "waveform/tone_burst_ack/tone_burst_ack_monitor.hpp"
 #include "helpers/temp_dir.hpp"
@@ -2965,50 +2966,62 @@ void test_startup_probe_sender_guards_and_timeout_rollback() {
 
 }
 
-void test_forced_r1_3_cw1_rejects_file_before_wire_tx() {
+// The smallest production data geometry, QPSK R1/4 x 1 codeword, carries the compact OFDM frame's
+// cw x getBytesPerCodeword(R1/4) - 8 = 12 payload bytes. Every implemented rate and codeword count
+// carries FILE_START (MIN_FILE_START_PAYLOAD, 11 bytes), so the FILE_START-capacity guards in
+// sendFile/startFileTransferNow are unreachable from any production geometry (the LDPC data frame's
+// v2 layout reached them: R1/4 cw1 carried 1 byte). A tiny geometry must still carry a message by
+// fragmenting it.
+void test_smallest_geometry_carries_file_start_and_fragments_messages() {
+    for (CodeRate rate : {CodeRate::R1_4, CodeRate::R1_2, CodeRate::R2_3, CodeRate::R3_4,
+                          CodeRate::R5_6}) {
+        CHECK(v2::isImplementedCodeRate(rate), "the sweep covers implemented rates only");
+        for (int cw = v2::kMinFixedFrameCodewords; cw <= v2::kMaxFixedFrameCodewords; ++cw) {
+            CHECK(v2::ofdmSessionPayloadCapacity(rate, cw) >=
+                      FileTransferController::MIN_FILE_START_PAYLOAD,
+                  "every OFDM data geometry carries FILE_START (" << codeRateToString(rate)
+                      << " cw" << cw << ")");
+            CHECK(mcdpsk_frame::payloadCapacity(cw, rate) >=
+                      FileTransferController::MIN_FILE_START_PAYLOAD,
+                  "every MC-DPSK compact data geometry carries FILE_START ("
+                      << codeRateToString(rate) << " cw" << cw << ")");
+        }
+    }
+
     Connection c;
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        c, CodeRate::R1_3, 20.0f, 0.30f, Modulation::QPSK);
+        c, CodeRate::R1_4, 20.0f, 0.30f, Modulation::QPSK);
     ConnectionAdaptiveTestAccess::setDataGeometry(
-        c, Modulation::QPSK, CodeRate::R1_3, /*logical_cw=*/1);
+        c, Modulation::QPSK, CodeRate::R1_4, /*logical_cw=*/1);
     c.setHalfDuplexInteractive(true);
-    ConnectionAdaptiveTestAccess::setDataTurnTxGuard(c, 1000);
 
-    CHECK(ConnectionAdaptiveTestAccess::currentPayloadCapacity(c) == 8,
-          "forced R1/3 cw1 must reproduce the 8-byte physical payload boundary");
+    const size_t capacity = ConnectionAdaptiveTestAccess::currentPayloadCapacity(c);
+    CHECK(capacity == v2::ofdmFixedFrameInfoBytes(CodeRate::R1_4, 1) -
+                          v2::kOfdmCompactHeaderBytes &&
+              capacity == 12,
+          "QPSK R1/4 cw1 carries one R1/4 air block of information (20 B) minus the 8-byte "
+          "compact header");
 
     std::vector<Bytes> tx_frames;
     c.setTransmitCallback([&](const Bytes& frame) { tx_frames.push_back(frame); });
-    TempPayloadFile payload("r1_3_cw1_file_start_reject", 32);
-    CHECK(!payload.path.empty(), "create forced R1/3 cw1 source file");
-
-    CHECK(!c.sendFile(payload.path),
-          "forced R1/3 cw1 must reject a file that cannot carry FILE_START");
-    CHECK(tx_frames.empty(),
-          "insufficient FILE_START capacity must fail before any wire transmission");
-    CHECK(!c.isFileTransferInProgress(),
-          "rejected forced profile must leave no queued or active file transfer");
-
-    // FILE_START needs 11 bytes of metadata, but a text message has no such
-    // minimum: it must remain usable by fragmenting over this tiny geometry.
-    ConnectionAdaptiveTestAccess::setDataTurnTxGuard(c, 0);
-    const std::string message = "message-over-eight-bytes";
+    // A text message has no FILE_START minimum: it fragments over the tiny geometry.
+    const std::string message = "message-over-one-tiny-frame";
     CHECK(c.sendMessage(message),
-          "the same 8-byte profile must accept a fragmented operator message");
+          "the smallest profile must accept a fragmented operator message");
     // The fragmented object is the WIRE object: text plus the message-object
     // identity prefix that makes a re-grid resend idempotent.
     const size_t wire_bytes = message.size() + kMessageObjectPrefixBytes;
-    CHECK(tx_frames.size() == (wire_bytes + 7) / 8,
-          "message must split into the exact number of 8-byte DATA frames");
+    CHECK(tx_frames.size() == (wire_bytes + capacity - 1) / capacity,
+          "message must split into the exact number of capacity-sized DATA frames");
     for (const auto& bytes : tx_frames) {
         const auto frame = v2::DataFrame::deserialize(bytes);
         CHECK(frame && frame->type == v2::FrameType::DATA &&
-                  frame->payload.size() <= 8,
+                  frame->payload.size() <= capacity,
               "every tiny-profile message fragment must be bounded DATA");
     }
 }
 
-void test_queued_file_geometry_shrink_reports_terminal_start_failure() {
+void test_queued_file_start_failure_reports_terminal_result() {
     Connection c;
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
         c, CodeRate::R1_2, 20.0f, 0.30f, Modulation::QPSK);
@@ -3029,8 +3042,8 @@ void test_queued_file_geometry_shrink_reports_terminal_start_failure() {
         sent_errors.push_back(error);
     });
 
-    TempPayloadFile payload("queued_file_start_geometry_shrink", 32);
-    CHECK(!payload.path.empty(), "create queued geometry-shrink source file");
+    TempPayloadFile payload("queued_file_start_failure", 32);
+    CHECK(!payload.path.empty(), "create queued-start source file");
     CHECK(c.sendFile(payload.path),
           "FILE_START-capable profile should accept the deferred file request");
     CHECK(c.isFileTransferInProgress(),
@@ -3038,23 +3051,32 @@ void test_queued_file_geometry_shrink_reports_terminal_start_failure() {
     CHECK(sent_results.empty(),
           "queue acceptance alone must not emit a terminal file callback");
 
-    // Reproduce the asynchronous edge: adaptation changes the physical profile
-    // before the ISS turn opens. The accepted request must be failed exactly once,
-    // never erased silently by tryStartQueuedFileIfReady().
+    // Adaptation changes the physical profile before the ISS turn opens. Down to the
+    // smallest production geometry the request still carries FILE_START, so it stays queued.
     ConnectionAdaptiveTestAccess::setDataGeometry(
-        c, Modulation::QPSK, CodeRate::R1_3, /*logical_cw=*/1);
-    CHECK(ConnectionAdaptiveTestAccess::currentPayloadCapacity(c) == 8,
-          "queued geometry-shrink fixture must land below FILE_START minimum");
+        c, Modulation::QPSK, CodeRate::R1_4, /*logical_cw=*/1);
+    CHECK(ConnectionAdaptiveTestAccess::currentPayloadCapacity(c) >=
+              FileTransferController::MIN_FILE_START_PAYLOAD &&
+              c.isFileTransferInProgress() && sent_results.empty(),
+          "a geometry shrink to the smallest production profile keeps the queued request");
+
+    // The start itself fails when the turn opens (the operator removed the file while it
+    // waited). The accepted request must be failed exactly once, never erased silently by
+    // tryStartQueuedFileIfReady().
+    std::error_code ec;
+    std::filesystem::remove(payload.path, ec);
+    CHECK(!ec && !std::filesystem::exists(payload.path),
+          "queued-start fixture must remove the source file");
     ConnectionAdaptiveTestAccess::setDataTurnTxGuard(c, 0);
     CHECK(!ConnectionAdaptiveTestAccess::tryStartQueuedFileIfReady(c),
-          "undersized queued request must fail instead of entering the sender");
+          "a queued request that cannot start must fail instead of entering the sender");
     CHECK(sent_results.size() == 1 && !sent_results.front() &&
               sent_errors.size() == 1 && !sent_errors.front().empty(),
           "accepted queued request must report one explicit terminal failure");
     CHECK(!c.isFileTransferInProgress(),
           "terminal queued-start failure must clear queued and controller state");
     CHECK(tx_frames.empty(),
-          "queued FILE_START capacity failure must occur before wire transmission");
+          "queued FILE_START failure must occur before wire transmission");
 }
 
 void test_empty_message_requests_are_rejected_atomically() {
@@ -3260,9 +3282,9 @@ void test_midwindow_message_geometry_change_regrids_object_and_delivers_once() {
     ConnectionAdaptiveTestAccess::setDataGeometry(
         c, Modulation::QPSK, CodeRate::R3_4, /*logical_cw=*/4);
 
-    // Six characters + the two-byte identity prefix == the eight-byte payload the
-    // post-demotion geometry can carry, so the object survives the re-cut whole and
-    // the round trip stays one frame at both geometries.
+    // Six characters + the two-byte identity prefix (8 bytes) fit the smallest
+    // post-demotion geometry (QPSK R1/4 cw1, 12 bytes), so the object survives the re-cut
+    // whole and the round trip stays one frame at both geometries.
     const std::string message = "REGRID";
     CHECK(c.sendMessage(message) && transmitted.size() == 1,
           "regrid fixture must put one live message frame on the wire");
@@ -3280,7 +3302,7 @@ void test_midwindow_message_geometry_change_regrids_object_and_delivers_once() {
     // Model an unavoidable receiver-commanded/stuck-frame demotion while the
     // message slot is live.
     ConnectionAdaptiveTestAccess::applyDataMode(
-        c, Modulation::QPSK, CodeRate::R1_3, /*cw_count=*/1);
+        c, Modulation::QPSK, CodeRate::R1_4, /*cw_count=*/1);
     CHECK(!ConnectionAdaptiveTestAccess::fragmentedMessagePending(c) &&
               ConnectionAdaptiveTestAccess::outboundMessageRecordCount(c) == 1 &&
               ConnectionAdaptiveTestAccess::queuedPayloadCount(c) == 1 &&
@@ -3294,12 +3316,14 @@ void test_midwindow_message_geometry_change_regrids_object_and_delivers_once() {
           "a re-gridded object must not publish any terminal result");
     CHECK(ConnectionAdaptiveTestAccess::arqTxMoveEpoch(c) != epoch_before,
           "abandoning the old slots must enter a fresh move epoch so the peer drops the stale prefix");
-    CHECK(ConnectionAdaptiveTestAccess::currentPayloadCapacity(c) == 8,
-          "forced demotion fixture must establish the smaller eight-byte capacity");
+    const size_t new_capacity = ConnectionAdaptiveTestAccess::currentPayloadCapacity(c);
+    CHECK(new_capacity == v2::ofdmSessionPayloadCapacity(CodeRate::R1_4, 1) &&
+              new_capacity < v2::ofdmSessionPayloadCapacity(CodeRate::R3_4, 4),
+          "forced demotion fixture must establish the smaller QPSK R1/4 cw1 capacity");
 
     const size_t wire_before_resume = transmitted.size();
     CHECK(!ConnectionAdaptiveTestAccess::sendFixedData(
-              c, Bytes(9, 0xA5), v2::Flags::FINAL) &&
+              c, Bytes(new_capacity + 1, 0xA5), v2::Flags::FINAL) &&
               transmitted.size() == wire_before_resume,
           "production ARQ must refuse an oversized stale-geometry chunk before wire serialization");
 
@@ -3309,7 +3333,7 @@ void test_midwindow_message_geometry_change_regrids_object_and_delivers_once() {
               transmitted.size() == wire_before_resume + 1,
           "the re-admitted object must go back on the wire at the new geometry");
     const auto resumed = v2::DataFrame::deserialize(transmitted.back());
-    CHECK(resumed && resumed->payload.size() <= 8 &&
+    CHECK(resumed && resumed->payload.size() <= new_capacity &&
               resumed->payload[0] ==
                   static_cast<uint8_t>(PayloadType::TEXT_MESSAGE_OBJECT) &&
               resumed->payload[1] == object_id,
@@ -3359,7 +3383,7 @@ void test_midwindow_binary_geometry_change_regrids_block() {
     const uint8_t object_id = first ? first->payload[1] : 0;
 
     ConnectionAdaptiveTestAccess::applyDataMode(
-        c, Modulation::QPSK, CodeRate::R1_3, /*cw_count=*/1);
+        c, Modulation::QPSK, CodeRate::R1_4, /*cw_count=*/1);
     CHECK(ConnectionAdaptiveTestAccess::queuedPayloadCount(c) == 1,
           "a geometry change must re-admit the in-flight binary block, not drop it");
     const size_t before = transmitted.size();
@@ -3433,7 +3457,10 @@ void test_binary_geometry_regrid_resumes_from_confirmed_prefix() {
     CHECK(c.onToneBurstAck(ack), "the first fragment's ACK must be accepted");
 
     ConnectionAdaptiveTestAccess::applyDataMode(
-        c, Modulation::QPSK, CodeRate::R1_3, /*cw_count=*/1);
+        c, Modulation::QPSK, CodeRate::R1_4, /*cw_count=*/1);
+    const size_t new_cap = ConnectionAdaptiveTestAccess::currentPayloadCapacity(c);
+    CHECK(new_cap == v2::ofdmSessionPayloadCapacity(CodeRate::R1_4, 1) && new_cap < cap,
+          "the re-grid lands on the smaller QPSK R1/4 cw1 capacity");
     const Bytes resume = ConnectionAdaptiveTestAccess::queuedPayloadData(c, 0);
     CHECK(ConnectionAdaptiveTestAccess::queuedPayloadCount(c) == 1 && resume.size() >= 6 &&
               resume[0] == static_cast<uint8_t>(PayloadType::OBJECT_RESUME) &&
@@ -3458,7 +3485,6 @@ void test_binary_geometry_regrid_resumes_from_confirmed_prefix() {
     ConnectionAdaptiveTestAccess::deliverDataPayload(
         rx, Bytes(wire.begin() + cap, wire.begin() + 2 * cap), true);
     const uint8_t new_epoch = v2::epochToFlags(1);
-    const size_t new_cap = 8;
     for (size_t off = 0; off < resume.size(); off += new_cap) {
         const size_t n = std::min(new_cap, resume.size() - off);
         const bool more = off + n < resume.size();
@@ -3511,7 +3537,11 @@ void test_message_geometry_regrid_recuts_fragments_at_new_capacity() {
 
     const size_t wire_before_resume = transmitted.size();
     ConnectionAdaptiveTestAccess::applyDataMode(
-        c, Modulation::QPSK, CodeRate::R1_3, /*cw_count=*/1);
+        c, Modulation::QPSK, CodeRate::R1_4, /*cw_count=*/1);
+    const size_t new_capacity = ConnectionAdaptiveTestAccess::currentPayloadCapacity(c);
+    CHECK(new_capacity == v2::ofdmSessionPayloadCapacity(CodeRate::R1_4, 1) &&
+              new_capacity < old_capacity,
+          "the re-cut fixture must land on the smaller QPSK R1/4 cw1 capacity");
     CHECK(ConnectionAdaptiveTestAccess::queuedPayloadCount(c) == 1 &&
               ConnectionAdaptiveTestAccess::queuedPayloadText(c, 0) == long_message,
           "the whole logical object must be re-admitted, not the leftover fragments");
@@ -3521,8 +3551,8 @@ void test_message_geometry_regrid_recuts_fragments_at_new_capacity() {
               transmitted.size() > wire_before_resume,
           "the re-admitted object must re-fragment and resume transmission");
     const auto resumed = v2::DataFrame::deserialize(transmitted[wire_before_resume]);
-    CHECK(resumed && resumed->payload.size() == 8,
-          "re-fragmentation must cut to the NEW eight-byte capacity, not the old one");
+    CHECK(resumed && resumed->payload.size() == new_capacity,
+          "re-fragmentation must cut to the NEW capacity, not the old one");
     CHECK(resumed->payload[0] ==
               static_cast<uint8_t>(PayloadType::TEXT_MESSAGE_OBJECT) &&
               resumed->payload[1] == object_id,
@@ -3531,7 +3561,7 @@ void test_message_geometry_regrid_recuts_fragments_at_new_capacity() {
     // reaching the smaller frame builder is the failure this escape exists to avoid.
     for (size_t i = wire_before_resume; i < transmitted.size(); ++i) {
         const auto frame = v2::DataFrame::deserialize(transmitted[i]);
-        CHECK(frame && frame->payload.size() <= 8,
+        CHECK(frame && frame->payload.size() <= new_capacity,
               "no resumed frame may exceed the new payload capacity");
     }
     c.abortTxNow();
@@ -3560,7 +3590,7 @@ void test_message_geometry_regrid_is_bounded_then_fails_closed() {
 
     // A message that re-cuts forever on a flapping ladder is worse for the operator
     // than one honest failure, so the escape is budgeted.
-    const CodeRate ladder[] = {CodeRate::R1_3, CodeRate::R1_2, CodeRate::R2_3};
+    const CodeRate ladder[] = {CodeRate::R1_4, CodeRate::R1_2, CodeRate::R2_3};
     for (size_t attempt = 0; attempt < 2; ++attempt) {
         ConnectionAdaptiveTestAccess::applyDataMode(
             c, Modulation::QPSK, ladder[attempt], /*cw_count=*/1);
@@ -6219,7 +6249,8 @@ void test_physical_tail_acks_prior_orphan_payload_cumulatively() {
 }
 
 void test_latent_candidate_geometry_matches_receiver_configured_wire_profile() {
-    // Candidate pricing is the production logical Z27 representation.
+    // Candidate pricing is the production wire profile: the compact turbo frame's payload
+    // (ofdmSessionPayloadCapacity) less the FILE_DATA header, at the default cw per rung.
     Connection baseline_rx;
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
         baseline_rx, CodeRate::R3_4, 20.0f, 0.30f, Modulation::QPSK);
@@ -6229,12 +6260,21 @@ void test_latent_candidate_geometry_matches_receiver_configured_wire_profile() {
     const auto baseline_8psk = ConnectionAdaptiveTestAccess::latentCandidateGeometry(
         baseline_rx, Modulation::QAM8, CodeRate::R2_3,
         /*force_full_group_start=*/true);
+    // QPSK R3/4 cw8: 8 x 60 - 8 - 5 = 467 B; 8PSK R2/3 cw12: 12 x 54 - 8 - 5 = 635 B.
+    const auto useful = [](CodeRate rate, int cw) {
+        return static_cast<long>(v2::ofdmSessionPayloadCapacity(rate, cw) -
+                                 FileTransferController::FILE_DATA_OVERHEAD);
+    };
     CHECK(baseline_qpsk.cw_count == 8 &&
-              std::lround(baseline_qpsk.value.useful_bytes_per_frame) == 456,
-          "default selector candidate must remain QPSK R3/4 cw8/Z27/456B");
+              std::lround(baseline_qpsk.value.useful_bytes_per_frame) ==
+                  useful(CodeRate::R3_4, 8),
+          "default selector candidate must remain QPSK R3/4 cw8 at the compact frame's "
+          "useful bytes");
     CHECK(baseline_8psk.cw_count == 12 &&
-              std::lround(baseline_8psk.value.useful_bytes_per_frame) == 624,
-          "default selector candidate must remain 8PSK R2/3 cw12/Z27/624B");
+              std::lround(baseline_8psk.value.useful_bytes_per_frame) ==
+                  useful(CodeRate::R2_3, 12),
+          "default selector candidate must remain 8PSK R2/3 cw12 at the compact frame's "
+          "useful bytes");
 }
 
 } // namespace
@@ -6317,8 +6357,8 @@ int main() {
     test_forced_connect_ack_conflict_fails_closed();
     test_startup_probe_sender_guards_and_timeout_rollback();
     test_authority_climb_prices_the_real_file_tail();
-    test_forced_r1_3_cw1_rejects_file_before_wire_tx();
-    test_queued_file_geometry_shrink_reports_terminal_start_failure();
+    test_smallest_geometry_carries_file_start_and_fragments_messages();
+    test_queued_file_start_failure_reports_terminal_result();
     test_empty_message_requests_are_rejected_atomically();
     test_deferred_queue_refuses_newest_and_abort_fails_every_accepted_message();
     test_reset_terminal_fails_accepted_queued_message();

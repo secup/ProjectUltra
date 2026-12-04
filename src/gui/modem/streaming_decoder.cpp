@@ -99,8 +99,6 @@ using ultra::waveform::tone_burst_ack::kToneAckCfoAcquisitionHalfWidthHz;
 StreamingDecoder::StreamingDecoder(size_t buffer_capacity_samples)
     : sync_controller_(buffer_capacity_samples) {  // owns sync_controller_.ring_; its ctor validates + sizes the buffer
     waveform_ = WaveformFactory::createMCDPSK(mc_dpsk_config_);
-    frame_decoder_.interleaver_ = std::make_unique<ChannelInterleaver>(
-        mcDpskBitsPerSymbol(mc_dpsk_config_), v2::LDPC_CODEWORD_BITS);
     frame_decoder_.codec_ = withControlUnwhitening(
         fec::CodecFactory::create(fec::CodecType::LDPC, CodeRate::R1_4));
 
@@ -261,28 +259,16 @@ StreamingDecoder::~StreamingDecoder() {
     stop();
 }
 
-void StreamingDecoder::rebuildFrameDecoderInterleaver() {
-    size_t bps = mcDpskBitsPerSymbol(mc_dpsk_config_);
-    if (protocol::isOFDMMode(mode_)) {
-        bps = static_cast<size_t>(std::max(1, ofdm_data_carriers_)) *
-              getBitsPerSymbol(current_modulation_);
-    }
-    frame_decoder_.interleaver_ =
-        std::make_unique<ChannelInterleaver>(std::max<size_t>(1, bps),
-                                             v2::LDPC_CODEWORD_BITS);
-}
-
 void StreamingDecoder::clearActiveBurstDescriptorGeometry() {
     sync_controller_.have_burst_descriptor_ = false;
     descriptor_group_size_locked_ = false;
-    rebuildFrameDecoderInterleaver();
 }
 
 void StreamingDecoder::deferActiveBurstDescriptorGeometryResetLocked() {
     // Do not touch the frame decoder here: lifecycle and audio-ingest callers can
     // race a decode-thread call even though they hold ring_.buffer_mutex_.
     // Clearing the latch makes public/logical geometry immediately honest; the
-    // interleaver is rebuilt before the next decode work is allowed to start.
+    // decode thread completes the reset before its next decode work starts.
     sync_controller_.have_burst_descriptor_ = false;
     descriptor_group_size_locked_ = false;
     pending_active_burst_geometry_reset_.store(true, std::memory_order_release);
@@ -1020,13 +1006,6 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
         if (waveform_) {
             waveform_->setCarrierMask(carrier_mask_);
         }
-
-        size_t bps = mcDpskBitsPerSymbol(mc_dpsk_config_);
-        if (protocol::isOFDMMode(mode)) {
-            bps = 60;
-        }
-        frame_decoder_.interleaver_ =
-            std::make_unique<ChannelInterleaver>(bps, v2::LDPC_CODEWORD_BITS);
     }
 
     state_ = DecoderState::SEARCHING;
@@ -1225,8 +1204,6 @@ void StreamingDecoder::applyPendingMCDPSKConfig() {
     mc_dpsk_carriers_ = config.num_carriers;
     if (mode_ == protocol::WaveformMode::MC_DPSK) {
         waveform_ = WaveformFactory::createMCDPSK(mc_dpsk_config_);
-        frame_decoder_.interleaver_ = std::make_unique<ChannelInterleaver>(
-            mcDpskBitsPerSymbol(mc_dpsk_config_), v2::LDPC_CODEWORD_BITS);
         // The rebuilt waveform keeps the session's constellation, not the config's bits per
         // symbol (BUG-MCDPSK-REBUILD-DROPS-MODULATION).
         if (waveform_ && isMcDpskModulation(current_modulation_)) {
@@ -1273,10 +1250,6 @@ void StreamingDecoder::setOFDMConfig(const ModemConfig& config) {
     if (waveform_) {
         waveform_->setCarrierMask(carrier_mask_);
     }
-
-    // Update interleaver for new carrier count (using current modulation)
-    size_t bps = static_cast<size_t>(ofdm_data_carriers_) * getBitsPerSymbol(current_modulation_);
-    frame_decoder_.interleaver_ = std::make_unique<ChannelInterleaver>(bps, v2::LDPC_CODEWORD_BITS);
 }
 
 void StreamingDecoder::setConnectedOFDMMode(protocol::WaveformMode mode,
@@ -1346,11 +1319,8 @@ void StreamingDecoder::applyPendingConnectedOFDMMode() {
     int pilot_spacing = waveform_ ? waveform_->getPilotSpacing() : 0;
     ofdm_data_carriers_ = ofdm_link_adaptation::dataCarrierCount(
         ofdm_carriers_, pilot_spacing > 0, pilot_spacing);
-
-    size_t bps = static_cast<size_t>(ofdm_link_adaptation::bitsPerOFDMSymbol(
+    const size_t bps = static_cast<size_t>(ofdm_link_adaptation::bitsPerOFDMSymbol(
         ofdm_carriers_, pilot_spacing > 0, pilot_spacing, mod));
-    frame_decoder_.interleaver_ =
-        std::make_unique<ChannelInterleaver>(bps, v2::LDPC_CODEWORD_BITS);
 
     state_ = DecoderState::SEARCHING;
     pending_total_cw_ = 0;
@@ -1450,15 +1420,6 @@ void StreamingDecoder::applyDataModeUnlocked(Modulation mod, CodeRate rate) {
         ofdm_data_carriers_ = ofdm_link_adaptation::dataCarrierCount(
             ofdm_carriers_, pilot_spacing > 0, pilot_spacing);
     }
-
-    // Update interleaver for new modulation
-    // Use data carriers (not total) to account for pilot overhead
-    int carriers = (mode_ == protocol::WaveformMode::MC_DPSK) ? mc_dpsk_carriers_ : ofdm_data_carriers_;
-    size_t bps = static_cast<size_t>(carriers) * getBitsPerSymbol(mod);
-    frame_decoder_.interleaver_ =
-        std::make_unique<ChannelInterleaver>(bps, v2::LDPC_CODEWORD_BITS);
-    LOG_MODEM(INFO, "StreamingDecoder: interleaver updated for %s (%zu bits/symbol)",
-              modulationToString(mod), bps);
 }
 
 
@@ -1501,10 +1462,6 @@ StreamingDecoder::DecoderConfig StreamingDecoder::getConfig() const {
     // Get pilot config from waveform (coherent modes use denser pilots)
     cfg.use_pilots = true;
     cfg.pilot_spacing = waveform_ ? waveform_->getPilotSpacing() : 10;
-
-    // Interleaving settings
-    cfg.use_channel_interleave = use_channel_interleave_;
-    cfg.use_frame_interleave = protocol::isOFDMMode(mode_);
 
     return cfg;
 }

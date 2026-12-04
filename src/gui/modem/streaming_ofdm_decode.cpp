@@ -201,8 +201,6 @@ static std::pair<bool, Bytes> robustDecodeSingleCW(
         switch (call_site) {
             case ultra::timing::SingleCWCallSite::ControlFirst:
                 hist = &dp.robust_cw_control_first; break;
-            case ultra::timing::SingleCWCallSite::Cw0Peek:
-                hist = &dp.robust_cw_cw0_peek; break;
             case ultra::timing::SingleCWCallSite::Default:
             default:
                 hist = &dp.robust_cw_default; break;
@@ -2126,7 +2124,7 @@ void StreamingDecoder::decodeCurrentFrame() {
                 std::vector<float>(soft_bits.begin(),
                                    soft_bits.begin() + peek_ldpc_block));
             const size_t bytes_per_cw =
-                v2::ldpcInfoBytesPerCodeword(rate);
+                v2::getBytesPerCodeword(rate);
             if (peek_ok && peek_data.size() >= bytes_per_cw) {
                 if (peek_data.size() > bytes_per_cw) {
                     peek_data.resize(bytes_per_cw);
@@ -2845,21 +2843,9 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
     size_t bytes_per_cw = v2::getBytesPerCodeword(rate);
     frame_decoder_.codec_->setRate(rate);
 
-    // Channel interleaving only applies to OFDM modes, NOT MC-DPSK
-    bool is_ofdm = protocol::isOFDMMode(mode_);
-    bool apply_channel_deinterleave = use_channel_interleave_ && is_ofdm;
-
-    // Helper to deinterleave a codeword if needed
-    auto deinterleave_cw = [&](const std::vector<float>& cw) -> std::vector<float> {
-        if (apply_channel_deinterleave) {
-            return frame_decoder_.interleaver_->deinterleave(cw);
-        }
-        return cw;
-    };
-
     // ========================================================================
     // MC-DPSK: Simple sequential decode (no frame interleaving ever)
-    // OFDM: "Try Both" strategy with frame interleaving for fixed-CW frames
+    // OFDM: a 1-CW LDPC control frame first, else the fixed-CW turbo DATA frame
     // ========================================================================
 
     // For MC-DPSK, ALWAYS use simple sequential decode - skip all frame interleaving logic
@@ -2889,11 +2875,11 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
     }
 
     // ========================================================================
-    // OFDM: "Try Both" Strategy for Frame Interleaving
+    // OFDM: control frame first, then the fixed-CW DATA frame
     // ========================================================================
-    // 1. First, try to decode first 648 bits as non-interleaved CW0
+    // 1. First, try to decode the first 648 bits as an LDPC codeword (CW0)
     // 2. If it's a valid 1-CW control frame → done
-    // 3. If decode fails OR it's a fixed-CW frame → try frame-interleaved decode
+    // 3. If decode fails OR it's a fixed-CW frame → decode the turbo DATA frame
     // ========================================================================
 
     // Skip single-CW control probes when we already know this is a fixed-CW data
@@ -2933,10 +2919,9 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
         frame_decoder_.codec_->setRate(rate);
     }
 
-    // Step 1: Try to decode CW0 RAW (no channel deinterleave)
-    // Control frames (ACK etc.) are never channel-interleaved, so probe without it.
-    // If this is a fixed-CW data frame (which IS interleaved), CW0 will likely fail here
-    // and we'll fall through to decodeFixedFrame() which handles deinterleaving internally.
+    // Step 1: Try to decode CW0 as an LDPC codeword at the session rate.
+    // A fixed-CW DATA frame is one turbo codeword, so CW0 fails here and we fall
+    // through to the turbo decode below.
     //
     // Skip the probe entirely when a prior CW0 peek already set pending_total_cw_ to a
     // fixed-frame CW count (the frame is fixed-CW data, never a control frame).
@@ -2946,7 +2931,7 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
     if (known_fixed_cw) {
         ultra::timing::globalDecoderProfile()
             .raw_cw0_probe_skipped.fetch_add(1, std::memory_order_relaxed);
-        // Fall through directly to frame-interleaved decode below.
+        // Fall through directly to the fixed-CW frame decode below.
     } else {
         std::vector<float> cw0_bits(soft_bits.begin(), soft_bits.begin() + LDPC_BLOCK);
         {
@@ -2994,366 +2979,145 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
         try_frame_interleave = true;
     }
 
-    // Step 2: Try frame-interleaved decode if needed
+    // Step 2: decode the fixed-CW DATA frame: ONE turbo codeword over cw x 648 air bits.
     if (try_frame_interleave) {
         int decode_cw_count = pending_fixed_cw
             ? pending_total_cw_
             : (probed_fixed_cw_count > 0)
                 ? probed_fixed_cw_count
             : fixed_frame_codewords_.load();
-        size_t bps = static_cast<size_t>(ofdm_data_carriers_) * getBitsPerSymbol(current_modulation_);
-        constexpr int active_codeword_bits = static_cast<int>(v2::LDPC_CODEWORD_BITS);
 
-        auto discoverFixedFrameCwCount = [&](int preferred_cw) -> int {
-            std::vector<int> candidates;
-            auto addCandidate = [&](int cw) {
-                if (!isFixedFrameCwCount(cw)) {
-                    return;
-                }
-                if (std::find(candidates.begin(), candidates.end(), cw) == candidates.end()) {
-                    candidates.push_back(cw);
-                }
-            };
-
-            addCandidate(preferred_cw);
-            for (int cw = preferred_cw - 1; cw >= v2::kMinFixedFrameCodewords; --cw) {
-                addCandidate(cw);
-            }
-            for (int cw = preferred_cw + 1; cw <= v2::kMaxFixedFrameCodewords; ++cw) {
-                addCandidate(cw);
-            }
-
-            const size_t bytes_per_fixed_cw =
-                v2::ldpcInfoBytesPerCodeword(rate);
-            for (int candidate_cw : candidates) {
-                const size_t frame_bits =
-                    static_cast<size_t>(fec::FrameInterleaver::totalFrameBits(
-                        candidate_cw, active_codeword_bits));
-                if (soft_bits.size() < frame_bits) {
-                    continue;
-                }
-
-                std::vector<float> cw0_bits;
-                try {
-                    auto cw_soft = fec::FrameInterleaver::deinterleave(
-                        soft_bits, candidate_cw, active_codeword_bits);
-                    if (cw_soft.empty() ||
-                        cw_soft[0].size() < static_cast<size_t>(active_codeword_bits)) {
-                        continue;
-                    }
-                    cw0_bits = std::move(cw_soft[0]);
-                } catch (const std::exception&) {
-                    continue;
-                }
-
-                if (apply_channel_deinterleave) {
-                    ChannelInterleaver channel_deinterleaver(
-                        bps, static_cast<size_t>(active_codeword_bits));
-                    cw0_bits = channel_deinterleaver.deinterleave(cw0_bits);
-                }
-
-                auto [peek_ok, peek_data] = robustDecodeSingleCW(
-                    cw0_bits.data(), cw0_bits.size(), rate, log_prefix_.c_str(),
-                    ultra::timing::SingleCWCallSite::Cw0Peek,
-                    /*max_retries=*/4);
-                if (!peek_ok || peek_data.size() < bytes_per_fixed_cw) {
-                    continue;
-                }
-                if (peek_data.size() > bytes_per_fixed_cw) {
-                    peek_data.resize(bytes_per_fixed_cw);
-                }
-
-                auto hdr = v2::parseHeader(peek_data);
-                if (!hdr.valid || hdr.is_control || !isFixedFrameCwCount(hdr.total_cw)) {
-                    continue;
-                }
-
-                if (hdr.total_cw != candidate_cw) {
-                    LOG_MODEM(WARN, "[%s] Fixed-frame CW discovery rejected mismatch: candidate=%d header=%d",
-                              log_prefix_.c_str(), candidate_cw, hdr.total_cw);
-                    continue;
-                }
-
-                LOG_MODEM(INFO, "[%s] Fixed-frame CW discovery: header total_cw=%d",
-                          log_prefix_.c_str(), hdr.total_cw);
-                return hdr.total_cw;
-            }
-
-            return 0;
-        };
-
-        if (fixed_frame_header_discovery_ && probed_fixed_cw_count == 0) {
-            const int header_cw_count = discoverFixedFrameCwCount(decode_cw_count);
-            if (header_cw_count > 0 && header_cw_count != decode_cw_count) {
-                LOG_MODEM(INFO, "[%s] Fixed-frame CW discovery selected %d CWs (was %d)",
-                          log_prefix_.c_str(), header_cw_count, decode_cw_count);
-                decode_cw_count = header_cw_count;
-                pending_total_cw_ = header_cw_count;
-            }
-        }
-
-        size_t frame_interleave_bits =
-            static_cast<size_t>(fec::FrameInterleaver::totalFrameBits(
-                decode_cw_count, active_codeword_bits));
-        if (soft_bits.size() < frame_interleave_bits) {
+        const size_t frame_air_bits =
+            static_cast<size_t>(v2::sanitizeFixedFrameCodewords(decode_cw_count)) * LDPC_BLOCK;
+        if (soft_bits.size() < frame_air_bits) {
             return result;
         }
-        LOG_MODEM(DEBUG, "[%s] Attempting %d-CW frame deinterleave decode",
+        LOG_MODEM(DEBUG, "[%s] Attempting %d-CW frame decode",
                   log_prefix_.c_str(), decode_cw_count);
 
-        // Use v2::decodeFixedFrame which handles frame + channel deinterleaving + LDPC decode
-        // Channel deinterleaving restores the original bit order within each CW
-        // Only enable for OFDM modes (MC-DPSK doesn't use channel interleaving)
-        bool harq_key_intentionally_ineligible = false;
-        auto buildHarqKey = [&](int cw_count, fec::SoftCombineBuffer::Key& out_key) -> bool {
-            if (!harq_buffer_ || !harq_buffer_->enabled()) {
-                return false;
-            }
-
-            cw_count = v2::sanitizeFixedFrameCodewords(cw_count);
-            const size_t frame_bits =
-                static_cast<size_t>(fec::FrameInterleaver::totalFrameBits(
-                    cw_count, active_codeword_bits));
-            if (soft_bits.size() < frame_bits) {
-                return false;
-            }
-
-            auto cw_soft = fec::FrameInterleaver::deinterleave(
-                soft_bits, cw_count, active_codeword_bits);
-            if (cw_soft.empty() ||
-                cw_soft[0].size() < static_cast<size_t>(active_codeword_bits)) {
-                return false;
-            }
-
-            auto fillKey = [&](uint32_t sender_hash, uint32_t dst_hash,
-                               uint16_t seq, int total_cw,
-                               bool physical_burst_end) -> bool {
-                fec::SoftCombineBuffer::HarqKeyInputs ki;
-                ki.sender_hash = sender_hash;
-                ki.dst_hash = dst_hash;
-                ki.seq = seq;
-                ki.rate = rate;
-                ki.cw_count = static_cast<uint8_t>(v2::sanitizeFixedFrameCodewords(total_cw));
-                ki.modulation = current_modulation_;
-                ki.channel_interleave = apply_channel_deinterleave;
-                ki.physical_burst_end = physical_burst_end;
-                ki.waveform_mode = static_cast<int>(mode_);
-                ki.ofdm_data_carriers = ofdm_data_carriers_;
-                out_key = fec::SoftCombineBuffer::makeKey(ki);
-                return out_key.sender_hash != 0;
-            };
-
-            std::vector<float> cw0_bits = std::move(cw_soft[0]);
-            if (apply_channel_deinterleave) {
-                ChannelInterleaver channel_deinterleaver(
-                    bps, static_cast<size_t>(active_codeword_bits));
-                cw0_bits = channel_deinterleaver.deinterleave(cw0_bits);
-            }
-
-            auto [peek_ok, peek_data] = robustDecodeSingleCW(
-                cw0_bits.data(), cw0_bits.size(), rate, log_prefix_.c_str(),
-                ultra::timing::SingleCWCallSite::Cw0Peek,
-                /*max_retries=*/4);
-            const size_t bytes_per_fixed_cw =
-                v2::ldpcInfoBytesPerCodeword(rate);
-            if (!peek_ok || peek_data.size() < bytes_per_fixed_cw) {
-                // CW0 undecodable -> no header-verified key, no chase combining for
-                // this reception. (Keying by the receiver's ARQ-mirror-predicted seq
-                // was tried and poison-looped on the rig: real first-attempt fade
-                // LLRs are confidently wrong, and the combine replaced fresh LLRs.)
-                return false;
-            }
-            if (peek_data.size() > bytes_per_fixed_cw) {
-                peek_data.resize(bytes_per_fixed_cw);
-            }
-
-            auto hdr = v2::parseHeader(peek_data);
-            if (!hdr.valid || hdr.is_control || !isFixedFrameCwCount(hdr.total_cw)) {
-                return false;
-            }
-            if (hdr.total_cw != cw_count) {
-                LOG_MODEM(WARN,
-                          "[%s] HARQ key rejected: header total_cw=%d does not match decode cw_count=%d",
-                          log_prefix_.c_str(), hdr.total_cw, cw_count);
-                return false;
-            }
-
-            // ULPAD is physical geometry, not an SR-ARQ member, and has no
-            // useful HARQ history of its own. Decode it fresh and keep all HARQ telemetry
-            // and storage untouched.
-            if (v2::isOFDMBurstPadHeader(hdr)) {
-                harq_key_intentionally_ineligible = true;
-                LOG_MODEM(DEBUG,
-                          "[%s] [HARQKEY] physical ULPAD ignored at pos=%d "
-                          "seq=%u dst=0x%06X",
-                          log_prefix_.c_str(), burst_logical_index_, hdr.seq,
-                          hdr.dst_hash);
-                return false;
-            }
-
-            const bool physical_burst_end =
-                (peek_data[3] & v2::Flags::PHYSICAL_BURST_END) != 0;
-            return fillKey(hdr.src_hash, hdr.dst_hash, hdr.seq, hdr.total_cw,
-                           physical_burst_end);
-        };
         const auto _profile_fs_start_ = std::chrono::steady_clock::now();
-        const bool turbo_data_fec = v2::ofdmDataFrameFec() == v2::DataFrameFec::TURBO;
         auto decodeFixed = [&](int cw_count) {
-            if (turbo_data_fec) {
-                // One turbo codeword over the whole frame (Stage 1). No CW0 peek / HARQ
-                // key: there is no independently decodable codeword 0 to read a header
-                // from. Same air bits, same status vector shape (see frame_v2.hpp).
-                harq_key_intentionally_ineligible = true;
-                // Both layouts in one decode (INV-OFDM-FRAME-001): the compact one for this
-                // session's direction (peer -> us) and the v2 one.
-                const uint32_t session_peer = mc_compact_peer_hash_.load();
-                const uint32_t session_local = mc_compact_local_hash_.load();
-                const bool session_known = session_peer != 0 && session_local != 0;
-                protocol::ofdm_frame::DecodeResult frame_detail;
-                auto st = protocol::ofdm_frame::decodeStatus(
-                    soft_bits, rate, cw_count, session_peer, session_local,
-                    session_known, &frame_detail);
-                LOG_MODEM(DEBUG, "[%s] OFDM turbo decode: %s, session peer=0x%06X local=0x%06X "
-                          "known=%d, rate=%s cw=%d, %zu soft bits, %d iterations",
-                          log_prefix_.c_str(), st.allSuccess() ? "OK" : "FAILED",
-                          session_peer & 0xFFFFFFu, session_local & 0xFFFFFFu, session_known ? 1 : 0,
-                          codeRateToString(rate), cw_count, soft_bits.size(),
-                          frame_detail.iterations);
-                last_turbo_position_index_ = -1;
-                last_turbo_position_count_ = 0;
-                if (frame_detail.ok && frame_detail.compact && frame_detail.position.known()) {
-                    last_turbo_position_index_ = frame_detail.position.index;
-                    last_turbo_position_count_ = frame_detail.position.count;
-                }
-                const Bytes& hard_info = frame_detail.hard_info;
-                // Whole-frame chase combining. FRESH decode first (above), so a stored
-                // history can never block a decode the fresh reception manages alone.
-                const size_t air_bits =
-                    static_cast<size_t>(v2::sanitizeFixedFrameCodewords(cw_count)) *
-                    v2::LDPC_CODEWORD_BITS;
-                if (!harq_buffer_ || !harq_buffer_->enabled() || soft_bits.size() < air_bits) {
-                    return st;
-                }
-                // Key from the decoded frame on success, or from the failed decode's hard
-                // decisions when their header passes its own CRC (v2: magic + 16-bit HCRC;
-                // compact: the session-seeded header CRC). Both receptions of one frame must
-                // build the same key, so a compact frame keys on its compact header either way.
-                struct KeyHeader {
-                    uint32_t src = 0, dst = 0;
-                    uint16_t seq = 0, hcrc = 0;
-                    uint8_t flags = 0;
-                };
-                std::optional<KeyHeader> kh;
-                if (session_known && (!st.allSuccess() || frame_detail.compact)) {
-                    if (const auto ch = protocol::ofdm_frame::parseHeader(
-                            hard_info, rate, cw_count, session_peer,
-                            session_local)) {
-                        kh = KeyHeader{session_peer & 0xFFFFFFu, session_local & 0xFFFFFFu,
-                                       ch->seq, ch->header_crc, ch->flags};
-                    }
-                }
-                if (!kh) {
-                    const Bytes& hsrc = st.allSuccess() ? st.data[0] : hard_info;
-                    if (hsrc.size() >= v2::DataFrame::HEADER_SIZE) {
-                        const auto hdr = v2::parseHeader(hsrc);
-                        if (hdr.valid && !hdr.is_control &&
-                            hdr.total_cw == v2::sanitizeFixedFrameCodewords(cw_count) &&
-                            !v2::isOFDMBurstPadHeader(hdr)) {
-                            kh = KeyHeader{hdr.src_hash, hdr.dst_hash, hdr.seq,
-                                           static_cast<uint16_t>(
-                                               (static_cast<uint16_t>(hsrc[15]) << 8) | hsrc[16]),
-                                           hsrc[3]};
-                        }
-                    }
-                }
-                if (!kh) {
-                    return st;
-                }
-                fec::SoftCombineBuffer::HarqKeyInputs ki;
-                ki.sender_hash = kh->src;
-                ki.dst_hash = kh->dst;
-                ki.seq = kh->seq;
-                ki.rate = rate;
-                ki.cw_count = static_cast<uint8_t>(v2::sanitizeFixedFrameCodewords(cw_count));
-                ki.cw_index = fec::SoftCombineBuffer::kWholeFrameCwIndex;
-                ki.modulation = current_modulation_;
-                ki.channel_interleave = false;
-                ki.physical_burst_end = (kh->flags & v2::Flags::PHYSICAL_BURST_END) != 0;
-                ki.waveform_mode = static_cast<int>(mode_);
-                ki.ofdm_data_carriers = ofdm_data_carriers_;
-                ki.header_crc = kh->hcrc;
-                const auto key = fec::SoftCombineBuffer::makeKey(ki);
-                if (st.allSuccess()) {
-                    harq_buffer_->drop(key);
-                    return st;
-                }
-                constexpr auto kTurboHarqSameReceptionMs = std::chrono::milliseconds(3000);
-                const auto now = std::chrono::steady_clock::now();
-                if (key == turbo_harq_last_key_ &&
-                    now - turbo_harq_last_time_ < kTurboHarqSameReceptionMs) {
-                    return st;  // same reception (timing retry) — never self-combine
-                }
-                turbo_harq_last_key_ = key;
-                turbo_harq_last_time_ = now;
-                std::vector<float> fresh(soft_bits.begin(),
-                                         soft_bits.begin() + static_cast<std::ptrdiff_t>(air_bits));
-                std::vector<float> combined;
-                const int attempts = harq_buffer_->combine(key, fresh, combined);
-                if (attempts > 1) {
-                    protocol::ofdm_frame::DecodeResult detail2;
-                    auto st2 = protocol::ofdm_frame::decodeStatus(
-                        combined, rate, cw_count, session_peer, session_local,
-                        session_known, &detail2);
-                    if (st2.allSuccess()) {
-                        const auto h2 = v2::parseHeader(st2.data[0]);
-                        if (h2.valid && h2.seq == kh->seq && h2.src_hash == kh->src &&
-                            h2.dst_hash == kh->dst) {
-                            harq_buffer_->drop(key);
-                            std::fill(st2.harq_attempts.begin(), st2.harq_attempts.end(), attempts);
-                            if (detail2.compact && detail2.position.known()) {
-                                last_turbo_position_index_ = detail2.position.index;
-                                last_turbo_position_count_ = detail2.position.count;
-                            }
-                            LOG_MODEM(INFO, "[%s] Turbo HARQ: seq=%u recovered from %d combined receptions",
-                                      log_prefix_.c_str(), static_cast<unsigned>(kh->seq), attempts);
-                            return st2;
-                        }
-                    }
-                    harq_buffer_->retain(key, std::move(combined));
-                } else {
-                    harq_buffer_->retain(key, std::move(fresh));
-                }
+            // One turbo codeword over the whole frame. Same air bits, same status vector shape
+            // as a per-codeword decode (see frame_v2.hpp). Both layouts in one decode
+            // (INV-OFDM-FRAME-001): the compact one for this session's direction (peer -> us)
+            // and the v2 one.
+            const uint32_t session_peer = mc_compact_peer_hash_.load();
+            const uint32_t session_local = mc_compact_local_hash_.load();
+            const bool session_known = session_peer != 0 && session_local != 0;
+            protocol::ofdm_frame::DecodeResult frame_detail;
+            auto st = protocol::ofdm_frame::decodeStatus(
+                soft_bits, rate, cw_count, session_peer, session_local,
+                session_known, &frame_detail);
+            LOG_MODEM(DEBUG, "[%s] OFDM turbo decode: %s, session peer=0x%06X local=0x%06X "
+                      "known=%d, rate=%s cw=%d, %zu soft bits, %d iterations",
+                      log_prefix_.c_str(), st.allSuccess() ? "OK" : "FAILED",
+                      session_peer & 0xFFFFFFu, session_local & 0xFFFFFFu, session_known ? 1 : 0,
+                      codeRateToString(rate), cw_count, soft_bits.size(),
+                      frame_detail.iterations);
+            last_turbo_position_index_ = -1;
+            last_turbo_position_count_ = 0;
+            if (frame_detail.ok && frame_detail.compact && frame_detail.position.known()) {
+                last_turbo_position_index_ = frame_detail.position.index;
+                last_turbo_position_count_ = frame_detail.position.count;
+            }
+            const Bytes& hard_info = frame_detail.hard_info;
+            // Whole-frame chase combining. FRESH decode first (above), so a stored
+            // history can never block a decode the fresh reception manages alone.
+            const size_t air_bits =
+                static_cast<size_t>(v2::sanitizeFixedFrameCodewords(cw_count)) *
+                v2::LDPC_CODEWORD_BITS;
+            if (!harq_buffer_ || !harq_buffer_->enabled() || soft_bits.size() < air_bits) {
                 return st;
             }
-            fec::SoftCombineBuffer::Key harq_key;
-            fec::SoftCombineBuffer::Key* harq_key_ptr = nullptr;
-            fec::SoftCombineBuffer* harq_buffer = nullptr;
-            harq_key_intentionally_ineligible = false;
-            // Only count when HARQ is actually wanted (buffer enabled).
-            // A "failed key build" only matters if HARQ would otherwise
-            // have engaged — counting when HARQ is off would make every
-            // MC-DPSK or non-fixed-frame decode look like a HARQ miss.
-            const bool harq_active = harq_buffer_ && harq_buffer_->enabled();
-            if (buildHarqKey(cw_count, harq_key)) {
-                harq_key_ptr = &harq_key;
-                harq_buffer = harq_buffer_;
-                if (harq_active) {
-                    ultra::timing::globalDecoderProfile()
-                        .harq_key_build_success.fetch_add(
-                            1, std::memory_order_relaxed);
+            // Key from the decoded frame on success, or from the failed decode's hard
+            // decisions when their header passes its own CRC (v2: magic + 16-bit HCRC;
+            // compact: the session-seeded header CRC). Both receptions of one frame must
+            // build the same key, so a compact frame keys on its compact header either way.
+            struct KeyHeader {
+                uint32_t src = 0, dst = 0;
+                uint16_t seq = 0, hcrc = 0;
+                uint8_t flags = 0;
+            };
+            std::optional<KeyHeader> kh;
+            if (session_known && (!st.allSuccess() || frame_detail.compact)) {
+                if (const auto ch = protocol::ofdm_frame::parseHeader(
+                        hard_info, rate, cw_count, session_peer,
+                        session_local)) {
+                    kh = KeyHeader{session_peer & 0xFFFFFFu, session_local & 0xFFFFFFu,
+                                   ch->seq, ch->header_crc, ch->flags};
                 }
-            } else if (harq_active && !harq_key_intentionally_ineligible) {
-                // HARQ misses every frame whose
-                // first-attempt CW0 fails. Count these so we can
-                // measure whether a session-context fallback key
-                // would actually move the needle.
-                ultra::timing::globalDecoderProfile()
-                    .harq_key_build_failed.fetch_add(
-                        1, std::memory_order_relaxed);
             }
-            return v2::decodeFixedFrame(soft_bits, rate, cw_count,
-                                        apply_channel_deinterleave, bps,
-                                        harq_buffer, harq_key_ptr);
+            if (!kh) {
+                const Bytes& hsrc = st.allSuccess() ? st.data[0] : hard_info;
+                if (hsrc.size() >= v2::DataFrame::HEADER_SIZE) {
+                    const auto hdr = v2::parseHeader(hsrc);
+                    if (hdr.valid && !hdr.is_control &&
+                        hdr.total_cw == v2::sanitizeFixedFrameCodewords(cw_count) &&
+                        !v2::isOFDMBurstPadHeader(hdr)) {
+                        kh = KeyHeader{hdr.src_hash, hdr.dst_hash, hdr.seq,
+                                       static_cast<uint16_t>(
+                                           (static_cast<uint16_t>(hsrc[15]) << 8) | hsrc[16]),
+                                       hsrc[3]};
+                    }
+                }
+            }
+            if (!kh) {
+                return st;
+            }
+            fec::SoftCombineBuffer::HarqKeyInputs ki;
+            ki.sender_hash = kh->src;
+            ki.dst_hash = kh->dst;
+            ki.seq = kh->seq;
+            ki.rate = rate;
+            ki.cw_count = static_cast<uint8_t>(v2::sanitizeFixedFrameCodewords(cw_count));
+            ki.cw_index = fec::SoftCombineBuffer::kWholeFrameCwIndex;
+            ki.modulation = current_modulation_;
+            ki.physical_burst_end = (kh->flags & v2::Flags::PHYSICAL_BURST_END) != 0;
+            ki.waveform_mode = static_cast<int>(mode_);
+            ki.ofdm_data_carriers = ofdm_data_carriers_;
+            ki.header_crc = kh->hcrc;
+            const auto key = fec::SoftCombineBuffer::makeKey(ki);
+            if (st.allSuccess()) {
+                harq_buffer_->drop(key);
+                return st;
+            }
+            constexpr auto kTurboHarqSameReceptionMs = std::chrono::milliseconds(3000);
+            const auto now = std::chrono::steady_clock::now();
+            if (key == turbo_harq_last_key_ &&
+                now - turbo_harq_last_time_ < kTurboHarqSameReceptionMs) {
+                return st;  // same reception (timing retry) — never self-combine
+            }
+            turbo_harq_last_key_ = key;
+            turbo_harq_last_time_ = now;
+            std::vector<float> fresh(soft_bits.begin(),
+                                     soft_bits.begin() + static_cast<std::ptrdiff_t>(air_bits));
+            std::vector<float> combined;
+            const int attempts = harq_buffer_->combine(key, fresh, combined);
+            if (attempts > 1) {
+                protocol::ofdm_frame::DecodeResult detail2;
+                auto st2 = protocol::ofdm_frame::decodeStatus(
+                    combined, rate, cw_count, session_peer, session_local,
+                    session_known, &detail2);
+                if (st2.allSuccess()) {
+                    const auto h2 = v2::parseHeader(st2.data[0]);
+                    if (h2.valid && h2.seq == kh->seq && h2.src_hash == kh->src &&
+                        h2.dst_hash == kh->dst) {
+                        harq_buffer_->drop(key);
+                        std::fill(st2.harq_attempts.begin(), st2.harq_attempts.end(), attempts);
+                        if (detail2.compact && detail2.position.known()) {
+                            last_turbo_position_index_ = detail2.position.index;
+                            last_turbo_position_count_ = detail2.position.count;
+                        }
+                        LOG_MODEM(INFO, "[%s] Turbo HARQ: seq=%u recovered from %d combined receptions",
+                                  log_prefix_.c_str(), static_cast<unsigned>(kh->seq), attempts);
+                        return st2;
+                    }
+                }
+                harq_buffer_->retain(key, std::move(combined));
+            } else {
+                harq_buffer_->retain(key, std::move(fresh));
+            }
+            return st;
         };
         auto cw_status = decodeFixed(decode_cw_count);
 
@@ -3374,8 +3138,7 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
         const int header_cw_count = headerCwCount(cw_status);
         if (header_cw_count > 0 && header_cw_count != decode_cw_count) {
             const size_t header_frame_bits =
-                static_cast<size_t>(fec::FrameInterleaver::totalFrameBits(
-                    header_cw_count, active_codeword_bits));
+                static_cast<size_t>(header_cw_count) * LDPC_BLOCK;
             if (soft_bits.size() >= header_frame_bits) {
                 LOG_MODEM(INFO, "[%s] Fixed-frame header says %d CWs; retrying decode (was %d)",
                           log_prefix_.c_str(), header_cw_count, decode_cw_count);
@@ -3390,7 +3153,7 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
         // codes a lone frame at the lowest rate on the session's pilot grid that holds it
         // (INV-LONE-RATE-001). Same soft bits, so decode them at each of those rates, but only
         // when the LTS says a frame is really there (no extra decodes on noise).
-        if (turbo_data_fec && !cw_status.allSuccess() && connected_ &&
+        if (!cw_status.allSuccess() && connected_ &&
             burst_logical_index_ < 0 && mode_ == protocol::WaveformMode::OFDM_CHIRP &&
             waveform_ && waveform_->getLastLTSPairChi() >= kFrameEvidenceChi) {
             const CodeRate session_rate = rate;
@@ -3409,13 +3172,13 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
             if (!cw_status.allSuccess()) rate = session_rate;
         }
         copyCodewordDiagnostics(result, cw_status);
-        if (turbo_data_fec && !cw_status.allSuccess() && waveform_) {
+        if (!cw_status.allSuccess() && waveform_) {
             result.frame_evidence = waveform_->getLastLTSPairChi() >= kFrameEvidenceChi;
         }
 
         // Record duration into failed_4cw_after_peek if this attempt failed.
-        // Note: this duration also counts inside decode_fixed_frame_total
-        // (and ldpc_cw_total inside that) — it's an approximate subset.
+        // Note: this duration also counts inside decode_fixed_frame_total — it's an
+        // approximate subset.
         if (!cw_status.allSuccess()) {
             const uint64_t _profile_fs_us_ = static_cast<uint64_t>(
                 std::chrono::duration_cast<std::chrono::microseconds>(
@@ -3437,16 +3200,16 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
         if (cw_status.allSuccess()) {
             result.success = true;
             result.frame_data = cw_status.reassemble();
-            if (turbo_data_fec && last_turbo_position_count_ > 0) {
+            if (last_turbo_position_count_ > 0) {
                 // A compact frame's place in its physical turn (INV-OFDM-FRAME-001).
                 result.physical_index = last_turbo_position_index_;
                 result.physical_count = last_turbo_position_count_;
             }
 
             if (result.frame_data.empty()) {
-                // LDPC said all CWs were OK but reassemble failed — likely LDPC false positive
+                // The turbo CRC passed but reassemble failed (bad header)
                 result.success = false;
-                LOG_MODEM(WARN, "[%s] Frame deinterleave: %d/%zu CWs OK but reassemble FAILED (LDPC false positive?)",
+                LOG_MODEM(WARN, "[%s] Frame decode: %d/%zu CWs OK but reassemble FAILED",
                           log_prefix_.c_str(), result.codewords_ok, cw_status.decoded.size());
             } else {
                 // Parse header to get frame type
@@ -3455,25 +3218,16 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                 }
 
                 // ULTRA_ITERATIVE_CHEST (default OFF): this frame is now VERIFIED —
-                // every codeword satisfied its LDPC parity check AND the frame CRC
-                // deserialised (decodeFixedFrame's own false-positive block nulls
-                // decoded[] otherwise, and reassemble() returns empty on a bad
-                // header). So we know EXACTLY what the transmitter sent, and
-                // re-running the production encoder on the reassembled bytes
-                // reproduces its air stream bit-for-bit: encodeFixedFrame pads to
-                // the same length with the same deterministic PRBS, so no pad
-                // bookkeeping is needed. Anything less than all-CWs-good is
-                // deliberately NOT fed back — a partially decoded frame determines
-                // ZERO 16QAM carriers anyway (FrameInterleaver spreads each carrier
-                // across all four codewords), and an unverified codeword is
+                // the turbo CRC-32C passed and the frame's own header/CRC deserialised. So we
+                // know what the transmitter sent, and re-running the production encoder on the
+                // reassembled bytes reproduces its air stream: encodeTurboFixedFrame pads to the
+                // same length with the same deterministic PRBS, so no pad bookkeeping is needed.
+                // A failed frame is deliberately NOT fed back: an unverified codeword is
                 // confident poison for the estimate.
                 if (data_aided_chest_enabled_ && burst_logical_index_ >= 0 &&
                     !cw_status.usedAnyPerturbation()) {
-                    result.data_aided_air_bytes = turbo_data_fec
-                        ? v2::encodeTurboFixedFrame(result.frame_data, rate,
-                                                    decode_cw_count)
-                        : v2::encodeFixedFrame(result.frame_data, rate, decode_cw_count,
-                                               apply_channel_deinterleave, bps);
+                    result.data_aided_air_bytes =
+                        v2::encodeTurboFixedFrame(result.frame_data, rate, decode_cw_count);
                 }
             }
 
@@ -3485,7 +3239,7 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
             LOG_MODEM(DEBUG, "[%s] Frame deinterleave decode FAILED (%d/%zu CWs)",
                       log_prefix_.c_str(), result.codewords_ok, cw_status.decoded.size());
 
-            // Step 2b: If frame deinterleave failed, check if it's a 1-CW control frame
+            // Step 2b: If the frame decode failed, check if it's a 1-CW control frame
             // Catches ACK frames that were escalated to fixed-frame decode by a failed peek
             // Try R1/4 first (control frames hardened), then code_rate_ fallback
             {
@@ -3521,8 +3275,9 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
         }
     }
 
-    // Step 3: Legacy decode path (non-interleaved multi-CW frames)
-    // This handles old-format frames or when frame interleaving is disabled
+    // Step 3: Legacy decode path (sequential multi-CW LDPC frames: multi-CW control frames
+    // and the variable-CW large OFDM block). Their codewords are neither frame- nor
+    // channel-interleaved.
     if (ok0 && data0.size() >= 2 && data0[0] == 0x55 && data0[1] == 0x4C) {
         if (data0.size() > bytes_per_cw) data0.resize(bytes_per_cw);
         result.codewords_ok = 1;
@@ -3533,8 +3288,6 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
         result.frame_type = hdr.type;
         int total_cw = hdr.total_cw;
         int avail_cw = static_cast<int>(soft_bits.size() / LDPC_BLOCK);
-        const bool variable_ofdm_frame =
-            is_ofdm && total_cw > v2::kMaxFixedFrameCodewords;
 
         if (avail_cw < total_cw) {
             result.frame_data = data0;
@@ -3550,9 +3303,6 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
         for (int i = 1; i < total_cw; i++) {
             size_t off = i * LDPC_BLOCK;
             std::vector<float> bits(soft_bits.begin() + off, soft_bits.begin() + off + LDPC_BLOCK);
-            if (!variable_ofdm_frame) {
-                bits = deinterleave_cw(bits);
-            }
 
             auto [ok, data] = frame_decoder_.codec_->decode(bits);
             if (ok && data.size() >= bytes_per_cw) {

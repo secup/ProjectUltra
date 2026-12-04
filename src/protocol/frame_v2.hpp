@@ -1,7 +1,6 @@
 #pragma once
 
 #include "ultra/types.hpp"
-#include "fec/soft_combine.hpp"
 #include <string>
 #include <optional>
 #include <cstdint>
@@ -923,18 +922,45 @@ struct CodewordStatus {
 constexpr size_t LDPC_CODEWORD_BITS = 648;  // n = total bits per codeword (all rates)
 constexpr size_t LDPC_CODEWORD_BYTES = 81;  // n/8 = bytes per encoded codeword
 
-// Get info bits per codeword for a given rate
-// R1/4=162, R1/2=324, R2/3=432, R3/4=486, R5/6=540
-inline size_t getInfoBitsForRate(CodeRate rate) {
+// The code rates that have a code: the five n=648 802.11n LDPC base matrices. The turbo data frame
+// is sized from the same table (its information block is cw x getBytesPerCodeword), so these are
+// also the rates an OFDM data frame implements. R1/3 and R7/8 have no base matrix (the LDPC codec
+// would build an unstructured R1/2-sized code for them) and are never selected or forced.
+inline constexpr bool isImplementedCodeRate(CodeRate rate) {
     switch (rate) {
-        case CodeRate::R1_4: return 162;
-        case CodeRate::R1_3: return 216;
-        case CodeRate::R1_2: return 324;
-        case CodeRate::R2_3: return 432;
-        case CodeRate::R3_4: return 486;
-        case CodeRate::R5_6: return 540;
-        default: return 162;  // Default to R1/4
+        case CodeRate::R1_4:
+        case CodeRate::R1_2:
+        case CodeRate::R2_3:
+        case CodeRate::R3_4:
+        case CodeRate::R5_6:
+            return true;
+        default:
+            return false;
     }
+}
+
+// Number of info-block columns in the 802.11n base matrix per rate (k = blocks x 27).
+// Matches LDPCEncoder/Decoder getCodeParams, including its R1/2-sized default.
+inline int infoBlocksForRateBaseMatrix(CodeRate r) {
+    switch (r) {
+        case CodeRate::R1_4: return 6;
+        case CodeRate::R1_2: return 12;
+        case CodeRate::R2_3: return 16;
+        case CodeRate::R3_4: return 18;
+        case CodeRate::R5_6: return 20;
+        default:             return 12;
+    }
+}
+
+// Information bits per 648-bit codeword: R1/4=162, R1/2=324, R2/3=432, R3/4=486, R5/6=540.
+// ONE table, the LDPC codec's own k (base-matrix info blocks x Z=27), sizes every frame of both
+// codes - LDPC codewords and the turbo data frame. A rate without a code (!isImplementedCodeRate)
+// gets the codec's own fallback geometry, never a size of its own: frame sizing can then never
+// disagree with what the codec produces (BUG-R13-FRAME-SIZE-VS-CODEC: R1/3 was sized at 216 bits
+// for a codec that builds 324). Not 0: a peer-declared rate reaches splitIntoCodewords, which
+// writes a codeword header into a buffer of this size.
+inline size_t getInfoBitsForRate(CodeRate rate) {
+    return static_cast<size_t>(infoBlocksForRateBaseMatrix(rate)) * 27u;
 }
 
 // Get bytes per codeword for a given rate (info bits / 8, rounded down)
@@ -1114,29 +1140,28 @@ struct KnownCodewordBit {
 const std::vector<KnownCodewordBit>& burstDescriptorKnownBits();
 
 // ============================================================================
-// Fixed-Codeword Frame with Frame-Level Interleaving
+// Fixed-Codeword Frames
 // ============================================================================
 //
-// For OFDM data frames, use a fixed-size codeword structure with interleaving
-// across all codewords. The default remains 4 codewords for compatibility, but
-// the count is runtime-selectable for aggregation experiments. This provides:
+// A fixed frame spans a configured number of 648-bit air blocks ("codewords", cw); peers carry
+// the count in connection state while a v2 header still advertises TOTAL_CW.
 //
-// 1. FADING RESISTANCE: Burst errors spread across all CWs, so each sees only
-//    a fraction of the errors instead of one CW being completely corrupted.
+// OFDM DATA frames are ONE turbo codeword over the whole frame (encodeTurboFixedFrame; compact
+// layout inside a session, protocol/ofdm_data_frame.hpp): cw x 648 air bits carrying
+// cw x getBytesPerCodeword(rate) information bytes. Turbo is the only OFDM data-frame code since
+// 2026-12-04 (the LDPC data-frame baseline, N independent LDPC codewords with frame and channel
+// interleaving, was deleted).
 //
-// 2. SIMPLE RECEIVER: Peers carry the configured fixed-frame CW count in
-//    connection state while the frame header still advertises TOTAL_CW.
+// The LDPC fixed frame (encodeFixedFrame / decodeFixedFrame: N LDPC codewords, coded bits
+// interleaved across them by the FrameInterleaver) carries the MC-DPSK CONNECT family (R1/4,
+// kConnectFrameCodewords) and the 16-FSK handshake frame (kHandshakeMfskRate).
 //
-// 3. PREDICTABLE TIMING: Frame duration is derived from the configured count.
-//
-// Payload capacity varies by code rate and CW count. With the default 4 CWs:
+// v2-layout payload capacity (getFixedFramePayloadCapacity), default 4 CWs:
 //   R1/4: 4 × 20 bytes = 80 bytes - 19 overhead = 61 bytes usable
 //   R1/2: 4 × 40 bytes = 160 bytes - 19 overhead = 141 bytes usable
 //   R2/3: 4 × 54 bytes = 216 bytes - 19 overhead = 197 bytes usable
 //   R3/4: 4 × 60 bytes = 240 bytes - 19 overhead = 221 bytes usable
-//
-// Frame structure (same as DataFrame but with a fixed configured CW count):
-//   [HEADER 17B][PAYLOAD][CRC 2B] → LDPC encode → N CWs → Interleave → TX
+// A session's compact OFDM frame carries 11 bytes more (ofdmSessionPayloadCapacity).
 //
 // ============================================================================
 
@@ -1190,29 +1215,10 @@ inline int sanitizeFixedFrameCodewords(int cw_count) {
  */
 inline size_t getFixedFramePayloadCapacity(CodeRate rate, int cw_count) {
     cw_count = sanitizeFixedFrameCodewords(cw_count);
-    size_t total_info_bytes = static_cast<size_t>(cw_count) * getBytesPerCodeword(rate);
-    return total_info_bytes - FIXED_FRAME_OVERHEAD;
-}
-
-// Number of info-block columns in the 802.11n base matrix per rate (k = blocks x 27).
-// Matches LDPCEncoder/Decoder getCodeParams, including its R1/2-sized default.
-inline int infoBlocksForRateBaseMatrix(CodeRate r) {
-    switch (r) {
-        case CodeRate::R1_4: return 6;
-        case CodeRate::R1_2: return 12;
-        case CodeRate::R2_3: return 16;
-        case CodeRate::R3_4: return 18;
-        case CodeRate::R5_6: return 20;
-        default:             return 12;
-    }
-}
-
-// Info bytes the n=648 LDPC codec returns per codeword (k = info blocks x 27 bits, rounded
-// down to bytes). Equal to getBytesPerCodeword() for the five 802.11n rates; for a rate with
-// no base matrix of its own (R1/3, R7/8) the codec's k is R1/2's while getInfoBitsForRate()
-// carries a different table entry.
-inline size_t ldpcInfoBytesPerCodeword(CodeRate rate) {
-    return static_cast<size_t>(infoBlocksForRateBaseMatrix(rate)) * 27u / 8u;
+    const size_t total_info_bytes = static_cast<size_t>(cw_count) * getBytesPerCodeword(rate);
+    return total_info_bytes > static_cast<size_t>(FIXED_FRAME_OVERHEAD)
+        ? total_info_bytes - FIXED_FRAME_OVERHEAD
+        : 0;
 }
 
 /**
@@ -1244,39 +1250,21 @@ inline size_t getFixedFramePayloadCapacity(CodeRate rate) {
 }
 
 /**
- * Encode a data frame with fixed-CW structure and frame-level interleaving.
- *
- * Steps:
- * 1. Serialize frame (header + payload + CRC)
- * 2. Pad to exactly N codewords worth of info bytes
- * 3. LDPC encode each codeword
- * 4. Optionally channel interleave each codeword (for fading resistance)
- * 5. Interleave coded bits across all N CWs
- *
- * @param frame_data Serialized frame data (from DataFrame::serialize())
- * @param rate Code rate for LDPC encoding
- * @param use_channel_interleave If true, apply channel interleaving within each CW
- * @param bits_per_symbol Bits per OFDM symbol (data_carriers × bits_per_carrier) for interleaver geometry
- * @return Interleaved coded bits (N × 648 bits)
+ * Encode an LDPC fixed frame: pad to cw codewords' worth of information bytes (deterministic
+ * PRBS), LDPC-encode each codeword, interleave the coded bits across the cw codewords
+ * (FrameInterleaver; none for cw == 1). Returns cw x 648 coded bits. Used by the MC-DPSK CONNECT
+ * family and the 16-FSK handshake frame; OFDM DATA frames are turbo (encodeTurboFixedFrame).
  */
-Bytes encodeFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count,
-                       bool use_channel_interleave, size_t bits_per_symbol = 106);
-Bytes encodeFixedFrame(const Bytes& frame_data, CodeRate rate, bool use_channel_interleave, size_t bits_per_symbol = 106);
+Bytes encodeFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count);
 
 /**
- * OFDM DATA-frame FEC selection.
- *
- * LDPC: N independent 648-bit codewords per frame.
- * TURBO: ONE turbo codeword over the whole frame (fec/turbo_codec.hpp). The air
- *        geometry is identical (cw x 648 coded bits, same symbols/frame, same payload
- *        capacity); only the code changes. Applies to OFDM data frames ONLY — control
- *        frames, BURST_HEADER, ACK, DATA_REPAIR and the MC-DPSK fixed CONNECT stay LDPC.
- *
- * Lockstep knob ULTRA_DATA_FEC=ldpc|turbo (read once; BOTH stations must agree —
- * there is no negotiation by design decision).
+ * Decode an LDPC fixed frame (the inverse of encodeFixedFrame): frame-deinterleave, LDPC-decode
+ * each codeword with the full retry schedule, then validate the reassembled frame's header and
+ * CRC (a syndrome-valid but CRC-invalid frame is re-decoded under other min-sum factors, else
+ * failed). Returns the per-codeword status of all cw codewords.
  */
-enum class DataFrameFec : uint8_t { LDPC = 0, TURBO = 1 };
-DataFrameFec ofdmDataFrameFec();
+CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, CodeRate rate,
+                                int cw_count);
 
 /** Pads frame_data to total_info_bytes with the deterministic fixed-frame PRBS. */
 Bytes padFixedFrameInfo(const Bytes& frame_data, size_t total_info_bytes);
@@ -1285,26 +1273,29 @@ Bytes padFixedFrameInfo(const Bytes& frame_data, size_t total_info_bytes);
 size_t ofdmFixedFrameInfoBytes(CodeRate rate, int cw_count);
 
 /**
- * OFDM DATA frame layout of a session (INV-OFDM-FRAME-001). With turbo data frames
- * the sender uses the compact layout (protocol/ofdm_data_frame.hpp: an 8-byte header with the
- * frame's physical position, the CRC seeded from the callsign hashes). Receivers accept both
- * layouts.
+ * OFDM DATA frame layouts (INV-OFDM-FRAME-001). Inside a session the sender uses the compact
+ * layout (protocol/ofdm_data_frame.hpp: an 8-byte header with the frame's physical position, the
+ * CRC seeded from the callsign hashes); a burst pad frame and a frame that does not fit keep the
+ * v2 layout. Receivers accept both.
  */
 inline constexpr size_t kOfdmCompactHeaderBytes = 8;
-bool ofdmCompactDataFrameEnabled();
 
 /**
  * Payload bytes one OFDM DATA frame of a session carries at (rate, cw): what the chunker cuts
- * and the ARQ accepts. The compact layout's when it is in force, the v2 layout's otherwise.
+ * and the ARQ accepts - the compact layout's, cw x getBytesPerCodeword(rate) - 8.
  */
 size_t ofdmSessionPayloadCapacity(CodeRate rate, int cw_count);
 
-/** Turbo encode of an OFDM data frame: returns cw x 648 coded bits, air order. */
+/**
+ * Turbo encode of an OFDM data frame: ONE turbo codeword (fec/turbo_codec.hpp) over the whole
+ * frame, cw x 648 coded bits in air order. The only OFDM DATA-frame code; control frames,
+ * BURST_HEADER, ACK, DATA_REPAIR and the MC-DPSK fixed CONNECT are LDPC.
+ */
 Bytes encodeTurboFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count);
 
 /**
  * Turbo decode of an OFDM data frame. CodewordStatus contract (vectors have length
- * cw so every LDPC-era consumer keeps its indexing): success => decoded all true,
+ * cw so every per-air-block consumer keeps its indexing): success => decoded all true,
  * data[0] = the full de-whitened info bytes, data[1..] empty; failure => all false.
  * iterations[] carries the turbo iteration count, unsatisfied_checks[] = 0 on
  * success / 1 on failure.
@@ -1315,47 +1306,6 @@ CodewordStatus decodeTurboFixedFrame(const std::vector<float>& air_soft, CodeRat
 /** The status of a turbo data frame before its decode (vectors sized cw, failed; per-air-block
  *  pre-FEC |LLR| summaries filled). */
 CodewordStatus turboFrameStatusShell(const std::vector<float>& air_soft, int cw_count);
-
-/**
- * Encode without channel interleaving for an explicit CW count.
- */
-Bytes encodeFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count);
-
-/**
- * Encode without channel interleaving (backward compatible).
- */
-Bytes encodeFixedFrame(const Bytes& frame_data, CodeRate rate);
-
-/**
- * Decode a fixed-CW frame with frame-level deinterleaving.
- *
- * Steps:
- * 1. Deinterleave soft bits to restore original CW order (frame-level)
- * 2. Optionally channel deinterleave each CW (restore within-CW order)
- * 3. LDPC decode each codeword
- * 4. Reassemble into frame data
- *
- * @param interleaved_soft Soft bits from demodulator (2592 floats)
- * @param rate Code rate for LDPC decoding
- * @param use_channel_deinterleave If true, apply channel deinterleaving within each CW
- * @param bits_per_symbol Bits per OFDM symbol (data_carriers × bits_per_carrier) for interleaver geometry
- * @return CodewordStatus with decode results for all configured CWs
- */
-CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, CodeRate rate, int cw_count,
-                                bool use_channel_deinterleave, size_t bits_per_symbol = 106,
-                                fec::SoftCombineBuffer* harq_buffer = nullptr,
-                                const fec::SoftCombineBuffer::Key* harq_key = nullptr);
-CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, CodeRate rate, bool use_channel_deinterleave, size_t bits_per_symbol = 106);
-
-/**
- * Decode without channel deinterleaving for an explicit CW count.
- */
-CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, CodeRate rate, int cw_count);
-
-/**
- * Decode without channel deinterleaving (backward compatible).
- */
-CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, CodeRate rate);
 
 /**
  * Create a fixed-size data frame.

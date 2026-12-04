@@ -10,6 +10,84 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — R23: turbo is the only OFDM data-frame FEC (the LDPC data-frame baseline `ULTRA_DATA_FEC=ldpc` deleted); BUG-R13-FRAME-SIZE-VS-CODEC fixed
+
+Operator decision (remove the rig-A/B baselines). Turbo data frames were the default since 2026-11-09;
+the LDPC data frame (N independent 648-bit LDPC codewords, frame- and channel-interleaved) was the
+other arm of `ULTRA_DATA_FEC`.
+
+**What changed.**
+- `frame_v2`: `DataFrameFec` / `ofdmDataFrameFec()` and `ofdmCompactDataFrameEnabled()` deleted; inside a
+  session the compact layout is unconditional and `ofdmSessionPayloadCapacity` is its capacity
+  (cw x info bytes - 8). `encodeFixedFrame` / `decodeFixedFrame` (the LDPC fixed frame, still the MC-DPSK
+  CONNECT family and the 16-FSK handshake frame) lose the channel-interleave and HARQ parameters and
+  their bool / 2-argument overloads (`(frame, rate, cw)` only). `decodeFixedFrame`'s per-codeword chase
+  combining - fresh-only rescue, all-fresh counterfactual, `ULTRA_HARQ_SHADOW_FRESH`, the shadow decoder
+  cache, its HARQ debug copy - is gone (only the OFDM LDPC data path passed a buffer); the frame-CRC
+  false-positive recovery stays.
+- Encoder (`streaming_encoder`): the OFDM DATA frame is always one turbo codeword; `loneDataFrameRate`
+  no longer asks for the FEC. Deleted: `use_channel_interleave_`, `use_frame_interleave_`,
+  `channel_interleaver_`, `updateInterleaver()` (it built an interleaver nothing used), the
+  `EncoderConfig` interleave fields.
+- Decoder (`streaming_ofdm_decode.cpp` `decodeFrame`): the fixed-frame decode is the turbo one (and its
+  whole-frame chase); the per-codeword LDPC branch, its CW0-peek HARQ key, the LDPC CW0-header CW-count
+  discovery (behind the uncalled `setFixedFrameHeaderDiscovery`) and the LDPC re-encode for the
+  data-aided estimator are gone. `use_channel_interleave_`, `FrameDecoder::interleaver_` and its six
+  rebuild sites, `rebuildFrameDecoderInterleaver`, `DecoderConfig`'s interleave fields deleted. The
+  `ChannelInterleaver` class (its only users were these) deleted from `ultra/fec.hpp`.
+- Profiler: the `harq_*` counters/phases of `DecoderProfile` (written only by the deleted code), the
+  per-group `[HARQ] keys` log line and `SingleCWCallSite::Cw0Peek` with its histogram (its two callers
+  were the deleted LDPC CW0 peeks) deleted. `ofdm_frame::decodeStatus` now samples
+  `decode_fixed_frame_total` (one sample per OFDM data-frame decode, as `decodeFixedFrame` counts LDPC
+  fixed frames; the bucket had read 0 for every turbo frame).
+- `SoftCombineBuffer::Key` / `HarqKeyInputs` lose `channel_interleave` (always 0 since turbo).
+- Rate tables: `CoherentRung::turbo_only` and `coherentRungUsableWithDataFec` deleted (every row is
+  usable); `evmDecodeThresholdLdpcDb` deleted, the turbo table is `evmDecodeThresholdDb`
+  (`evmDecodeThresholdTurboDb` callers in `test_peak_control` / `tools/peak_control_measure` renamed).
+- BUG-R13-FRAME-SIZE-VS-CODEC: `v2::getInfoBitsForRate` = `infoBlocksForRateBaseMatrix(rate) x 27`, the
+  codec's k for every `CodeRate` value (R1/3 was a 216-bit entry for a codec that builds 324; R1/3, R7/8
+  and AUTO now get the codec's own R1/2-sized fallback - not 0: a peer-declared rate reaches
+  `splitIntoCodewords`, which writes a codeword header into a buffer of that size);
+  `ldpcInfoBytesPerCodeword` (identical since) deleted; `v2::isImplementedCodeRate` (the five 802.11n
+  rates); `ULTRA_FORCE_DATA_RATE` accepts only those (R1_3 is malformed); `sameGridLowerRates` drops R1/3.
+  `getFixedFramePayloadCapacity` no longer underflows below 19 info bytes (none of the five rates did).
+
+**Kept.** The LDPC fixed frame and FrameInterleaver (MC-DPSK CONNECT, 16-FSK handshake), 1-CW LDPC
+control frames with the R1/4 fast path and the control salvage (`robustDecodeSingleCW`), the burst
+descriptor and its known-bit decode, the sequential multi-CW LDPC path of `decodeFrame` (multi-CW control
+frames, the variable-CW large OFDM block), the carrier-LDPC interleaver (PHY_MASK_V1, also on turbo
+frames), DATA_REPAIR, MC-DPSK frames, `SoftCombineBuffer` (the turbo chase) and `ULTRA_HARQ_DEBUG_*`
+(`soft_combine.cpp`), the v2 data-frame layout (pad frames, a frame that does not fit the compact one).
+
+**Behaviour.** None under the defaults (every deleted branch was the `ldpc` arm or unreachable from it).
+Off the defaults: the sequential multi-CW LDPC path no longer channel-deinterleaves codewords 1.. of a
+frame whose header gives a fixed-range count (no encoder ever channel-interleaved such a frame: the only
+sequential multi-CW OFDM frames are control frames and the variable-CW block); a frame-layer size for
+R1/3 / R7/8 / AUTO is the codec's 324 bits.
+
+**Tests.** The last ctest `ENVIRONMENT` pins are gone (BUG-TEST-GAP-FAST-DEFAULT closed).
+ConnectionAdaptive under turbo frames, run with its `CHECK` early return stripped, failed 26 checks, all
+LDPC v2 payload geometry; rewritten, sizes from the production helpers (`ofdmSessionPayloadCapacity`,
+`ofdmFixedFrameInfoBytes`, `FILE_DATA_OVERHEAD`): the forced R1/3 cw1 8-byte fixtures moved to the
+smallest production geometry, QPSK R1/4 cw1 (12 bytes); the stale-geometry oversize chunk is capacity
++ 1; the selector rows are QPSK R3/4 cw8 467 B and 8PSK R2/3 cw12 635 B (were 456 / 624 with the 19-byte
+v2 header). No production geometry is below FILE_START's 11 bytes any more, so "reject a file that
+cannot carry FILE_START" became a sweep (every implemented rate x 1..16 codewords, OFDM and MC-DPSK
+compact, carries FILE_START) and the queued-file terminal failure is triggered by the file vanishing
+before the turn opens. 944/944 with the early return stripped. BurstStaleGeometry: its "exactly 4 frame
+decodes" contract counts turbo decodes (above). WaveformPolicy: LDPC arms folded, `WaveformPolicyLdpc`
+deleted, force-parser R1/3 rejection added. FrameV2: the LDPC HARQ counterfactual case deleted, `frame
+info sizing == LDPC codec k for every code rate` added (fails on the base: R1/3 216 vs 324).
+IterativeChestRemod: the round trip runs on the turbo frame (the production re-encode; 144 cases, the
+channel-interleave axis gone). TurboDataFrame (air size = cw x 81 bytes), TrafficProfile, SoftCombine,
+Protocol (tiny geometry QPSK R1/4 cw1), PeakControl updated.
+
+**Verification.** Build clean, no new warnings. `ctest --test-dir build -j3 -E
+"TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`: 132/132 passed. Replay corpus
+(`tools/replay_corpus.sh`, 15 cases / 30 bundles - the 14 of the corpus plus `wb_good5_s44_misses`,
+added meanwhile - fingerprinted with the base e81adb89 and with this change): IDENTICAL, every bundle
+decodes to the same frame sequence.
+
 ## 2026-12-04 — one LLR reliability model for every constellation (R14): up to ~1 dB at the low-SNR floor, fewer frame losses on fading
 
 The OFDM LLR noise per carrier came from three per-modulation pieces: the channel-estimate-error term

@@ -325,9 +325,6 @@ public:
     // Set FEC codec type (for dynamic codec switching based on SNR)
     // Recreates the codec if type changes
 
-    void setChannelInterleave(bool enable) { use_channel_interleave_ = enable; }
-    bool getChannelInterleave() const { return use_channel_interleave_; }
-
     void setCarrierMask(uint64_t active_mask);
     uint64_t getCarrierMask() const { return carrier_mask_; }
     void setCarrierLdpcInterleaver(bool enable);
@@ -372,7 +369,7 @@ public:
     void resetDetectedBandwidth() { detected_bandwidth_ = BandwidthMode::WIDE; }
 
     // Get current configuration (for comparison with encoder)
-    // Returns: mode, modulation, code_rate, carriers, interleaving settings
+    // Returns: mode, modulation, code_rate, carriers
     struct DecoderConfig {
         protocol::WaveformMode mode = protocol::WaveformMode::MC_DPSK;
         Modulation modulation = Modulation::DQPSK;
@@ -382,8 +379,6 @@ public:
         int bits_per_symbol = 106;
         bool use_pilots = true;
         int pilot_spacing = 10;
-        bool use_channel_interleave = false;
-        bool use_frame_interleave = true;
     };
     DecoderConfig getConfig() const;
 
@@ -931,10 +926,8 @@ private:
     bool pending_mc_dpsk_config_set_ = false;
 
     // End the active burst descriptor: clear the descriptor latch and the
-    // descriptor-owned group-size lock, and rebuild the frame decoder's channel
-    // interleaver for the current profile. This synchronous form is DECODE-THREAD-ONLY.
+    // descriptor-owned group-size lock. This synchronous form is DECODE-THREAD-ONLY.
     void clearActiveBurstDescriptorGeometry();
-    void rebuildFrameDecoderInterleaver();
 
     // feedAudio(), reset(), and setMode() may run while the decode thread is
     // inside a waveform method. They clear the logical descriptor latch under
@@ -1416,12 +1409,11 @@ private:
     int mc_dpsk_carriers_ = 8;  // MC-DPSK carrier count (default 8)
     MultiCarrierDPSKConfig mc_dpsk_config_ = mc_dpsk_presets::level8();
     int ofdm_carriers_ = 30;    // OFDM carrier count (default 30 for standard mode)
-    int ofdm_data_carriers_ = 30;  // Data carriers after pilot allocation (for interleaver)
-    Modulation current_modulation_ = Modulation::DQPSK;  // Current modulation for interleaver
+    int ofdm_data_carriers_ = 30;  // Data carriers after pilot allocation
+    Modulation current_modulation_ = Modulation::DQPSK;  // Current data modulation
     CodeRate code_rate_ = CodeRate::R1_4;  // Code rate for FEC decode
 
-    // Interleaver + FEC codec live in frame_decoder_ (.interleaver_ / .codec_).
-    bool use_channel_interleave_ = true;
+    // The FEC codec lives in frame_decoder_ (.codec_).
     uint64_t carrier_mask_ = UINT64_MAX;
     bool use_carrier_ldpc_interleaver_ = false;
     // ULTRA_ITERATIVE_CHEST (default OFF). Latched once per burst group from the

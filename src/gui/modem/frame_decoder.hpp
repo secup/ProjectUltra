@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ultra/fec.hpp"             // ChannelInterleaver
+#include "ultra/fec.hpp"             // LDPC codec types
 #include "fec/codec_factory.hpp"     // fec::CodecPtr (ICodec)
 #include "protocol/frame_v2.hpp"     // unwhitenControlCodeword (INV-FRAME-WHITEN-001)
 
@@ -57,19 +57,18 @@ inline fec::CodecPtr withControlUnwhitening(fec::CodecPtr inner) {
 //
 // Concern split: demodulation ("samples -> soft bits": the waveform's baseband/FFT/equalize, CFO
 // removed in its NCO) is the waveform's job; FEC decode ("soft bits -> frame": deinterleave +
-// LDPC, the rate/interleave strategy) is a distinct concern and lives here. FrameDecoder owns the
-// decode PRIMITIVES — the rate-switchable LDPC codec + the channel interleaver — and grows to own the
+// LDPC, the rate strategy) is a distinct concern and lives here. FrameDecoder owns the
+// decode PRIMITIVE — the rate-switchable LDPC codec — and grows to own the
 // decode ORCHESTRATION (decodeFrame / decodeMCDPSKFrame), driven by a FrameDecodeContext the decoder
 // passes in (so FrameDecoder stays decoupled from the decoder's config).
 //
 // §7 C-FDec-1 (relocation): these primitives are transitional-public — the decode methods still live
-// on the decoder and drive them as frame_decoder_.codec_/interleaver_, and the mode/rate machinery
+// on the decoder and drive them as frame_decoder_.codec_, and the mode/rate machinery
 // reconfigures them in place. They privatize behind FrameDecoder methods once decodeFrame moves in.
 // codec_ is always assigned through withControlUnwhitening().
 class FrameDecoder {
 public:
     fec::CodecPtr codec_;
-    std::unique_ptr<ChannelInterleaver> interleaver_;
 };
 
 }  // namespace gui

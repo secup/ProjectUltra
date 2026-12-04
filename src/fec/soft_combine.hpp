@@ -24,7 +24,6 @@ public:
         // comparable and combining would corrupt the decode. Including
         // them in the key forces a fresh entry instead of mis-combining.
         Modulation modulation = Modulation::DQPSK;
-        uint8_t channel_interleave = 0;  // 0 = off, 1 = on
         // A physical-tail DATA retry is not byte-identical to a non-tail retry
         // of the same ARQ seq (header CRC and frame CRC both change). Partition
         // their LLR histories so regrouping can never corrupt chase combining.
@@ -37,8 +36,8 @@ public:
         uint16_t carrier_count_hash = 0;
         // Whole-frame (turbo) entries only: the frame's 16-bit header CRC. A turbo frame
         // is ONE codeword over the whole info block, so ANY header change (flags, length,
-        // tail status) is a different codeword and must never chase-combine. 0 for every
-        // LDPC per-codeword key (unchanged behaviour).
+        // tail status) is a different codeword and must never chase-combine. 0 for a
+        // per-codeword key.
         uint16_t header_crc = 0;
 
         bool operator==(const Key& other) const {
@@ -49,13 +48,12 @@ public:
                    cw_count == other.cw_count &&
                    cw_index == other.cw_index &&
                    modulation == other.modulation &&
-                   channel_interleave == other.channel_interleave &&
                    physical_burst_end == other.physical_burst_end &&
                    carrier_count_hash == other.carrier_count_hash &&
                    header_crc == other.header_crc;
         }
     };
-    // cw_index marking a whole-frame (one turbo codeword) entry; LDPC keys use 0..15.
+    // cw_index marking a whole-frame (one turbo codeword) entry; a per-codeword key uses 0..15.
     static constexpr uint8_t kWholeFrameCwIndex = 0xFE;
 
     struct KeyHash {
@@ -76,7 +74,6 @@ public:
         uint8_t cw_count = 0;
         uint8_t cw_index = 0;
         Modulation modulation = Modulation::DQPSK;
-        bool channel_interleave = false;
         bool physical_burst_end = false;
         int waveform_mode = 0;          // protocol::WaveformMode underlying byte
         int ofdm_data_carriers = 0;

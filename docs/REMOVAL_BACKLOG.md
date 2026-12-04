@@ -446,7 +446,7 @@ Moderate (GUI −5.8 %) and no rig A/B exists yet.
 **2026-11-09:** BUG-LATENT-CLASS-SPACING is mitigated within `ULTRA_FAST` (R19); the remaining
 blocker is the rig A/B.
 
-### R19. The `ULTRA_FAST` umbrella — `DONE 2026-12-04` (operator decision; `include/ultra/fast_profile.hpp` and its seven call sites deleted, member defaults unconditional; ConnectionAdaptive and BurstStaleGeometry now pin the two member knobs their contracts need - `ULTRA_BURST_ACQ=chirp;ULTRA_DATA_FEC=ldpc` - until R15 and the LDPC data-frame baseline go, BUG-TEST-GAP-FAST-DEFAULT)
+### R19. The `ULTRA_FAST` umbrella — `DONE 2026-12-04` (operator decision; `include/ultra/fast_profile.hpp` and its seven call sites deleted, member defaults unconditional; ConnectionAdaptive and BurstStaleGeometry now pin the two member knobs their contracts need - `ULTRA_BURST_ACQ=chirp;ULTRA_DATA_FEC=ldpc` - until R15 and the LDPC data-frame baseline go, BUG-TEST-GAP-FAST-DEFAULT; both went 2026-12-04, see R23)
 
 **Why.** `include/ultra/fast_profile.hpp` exists only to make the rig A/B one switch on both
 stations. The defaults were flipped ahead of the A/B on 2026-11-09 (operator decision: no deployed
@@ -657,6 +657,7 @@ _(none currently — R7 done, see Completed removals)_
 | 2026-11-11 | Unused `ultra::AGC` class (`include/ultra/dsp.hpp`, `src/dsp/filters.cpp`) and its `DSPPrimitives` test | _local_ |
 | 2026-11-23 | Dead OTASim scripted-scenario leftovers of the 2026-05-30 removal: 7 CTests behind `ULTRA_RUN_SLOW_SCENARIO_TESTS` (their `ota_simulator run` path no longer existed), 9 `tests/fixtures/ota_simulator/*.json` + `clips/peer_ping.*`, `tools/ota_simulator/scenario.*` + `session_log.*`. KEEP: `ota_simulator serve`/`gen`, `clip_gen.*`, `tests/fixtures/ota_ping/*` (real-radio PING captures, CTest PingDetector). Replaced by `tools/tnc_scenario.py` (CTest TncScenario*). | this change |
 | 2026-11-23 | TNCSession's in-process two-engine integration case (`TwoSessionsSameEnginePairBothSucceed`, disabled since 2026-05-30) and `Connection::pending_tx_fragment_types_` (binary blocks ride DATA frames now; DATA_START/CONT/END stay RX-only) | this change |
+| 2026-12-04 | **R23** The LDPC OFDM data-frame baseline (`ULTRA_DATA_FEC=ldpc`): the LDPC data-frame encode/decode arms, the channel interleaver, the per-codeword LDPC HARQ in `decodeFixedFrame` (+ `ULTRA_HARQ_SHADOW_FRESH`), `CoherentRung::turbo_only`, the LDPC EVM table, `WaveformPolicyLdpc` and the last ctest `ENVIRONMENT` pins. KEEP: the LDPC fixed frame for MC-DPSK CONNECT / 16-FSK handshake, control frames, descriptor, carrier-LDPC interleaver (see R23) | this change |
 | 2026-12-04 | The dead LDPC Z=81 lifting plumbing of the protocol/modem layers: every `lifting_z`/`data_lifting_z` parameter and `== 81` branch (frame_v2 frame sizing/encode/decode, `ofdm_frame::*`, `connection_policy` airtime/timeout formulas and `ldpcCodewordBits`, `minSamplesForCWCount*`, `robustDecodeSingleCW`), `getBytesPerCodewordZ` (now `ldpcInfoBytesPerCodeword`) and `getFixedFramePayloadCapacityZ`, `SelectiveRepeatARQ::setFixedFrameGeometry`/`setFixedFrameLiftingZ`/`getFixedFrameLiftingZ`, the HARQ key's `lifting_z`, `TrafficProfile::ldpc_lifting_z`, and the Z=81-only tests. Nothing produced Z=81 (every source was the constant 27). **KEEP:** the codec's lift (`LDPCEncoder/LDPCDecoder(rate, lifting_size)`, `ldpc_802_11n::expand(rate, Zp)`, `hasFourCycle`) and CTest `LongLiftLDPC` (also the Z=27 girth/round-trip regression); `MultiblockLDPC` (Z=27 only); BURST_HEADER byte 5 = 27 (air bytes). | this change |
 
 ## R11 (2026-07-07): wideOFDM short-reanchor charge machinery — `DONE 2026-12-04`
@@ -720,4 +721,37 @@ with `git show a65d50b:fable_analysis/<file>`.
 
 **KEEP:** `turnaround_delay_ms_` (it seeds the decoder's expected-arrival offset in `modem_engine.cpp`)
 and `last_rx_complete_time_` (read by `peerTxReleaseRemainingMs`).
+
+### R23. The LDPC OFDM data-frame baseline (`ULTRA_DATA_FEC=ldpc`) — `DONE 2026-12-04`
+
+Operator decision (2026-12-04: remove the rig-A/B baselines). Turbo data frames were the default since
+2026-11-09; turbo is now the only OFDM data-frame code.
+
+**Deleted:** `v2::DataFrameFec` / `ofdmDataFrameFec()` (`ULTRA_DATA_FEC`) and `ofdmCompactDataFrameEnabled()`
+(the compact layout is unconditional inside a session; `ofdmSessionPayloadCapacity` is the compact
+capacity); the LDPC arm of the OFDM data-frame encode (`StreamingEncoder::encodeFrameBytes`) and of
+`loneDataFrameRate`; in `StreamingDecoder::decodeFrame` the per-codeword LDPC data-frame decode, its
+CW0-peek HARQ key (`buildHarqKey`), the LDPC CW0-header CW-count discovery and the LDPC re-encode for the
+data-aided estimator; the channel interleaver everywhere (`ChannelInterleaver` class, encoder and decoder
+`use_channel_interleave_`, `FrameDecoder::interleaver_` and its six rebuild sites,
+`StreamingEncoder::updateInterleaver`, `Encoder/DecoderConfig::use_channel_interleave` and
+`use_frame_interleave`, the encoder's `channel_interleaver_`); `encodeFixedFrame` / `decodeFixedFrame`'s
+channel-interleave and HARQ parameters and their 2-arg/bool overloads; the per-codeword HARQ machinery in
+`decodeFixedFrame` (fresh-only rescue, all-fresh counterfactual, `ULTRA_HARQ_SHADOW_FRESH`, the shadow
+decoder cache and HARQ debug copy in `frame_v2.cpp`), the `harq_*` counters of `DecoderProfile`, the
+per-group `[HARQ] keys` log line and `SingleCWCallSite::Cw0Peek` (its callers were the LDPC CW0 peeks); `SoftCombineBuffer::Key::channel_interleave`; `CoherentRung::turbo_only`
+and `coherentRungUsableWithDataFec`; `evmDecodeThresholdLdpcDb` (the turbo table is
+`evmDecodeThresholdDb`); `ldpcInfoBytesPerCodeword` (BUG-R13-FRAME-SIZE-VS-CODEC); CTest
+`WaveformPolicyLdpc` and the `ULTRA_DATA_FEC=ldpc` pins of ConnectionAdaptive and BurstStaleGeometry
+(their contracts rewritten for turbo frames, BUG-TEST-GAP-FAST-DEFAULT closed); the LDPC-only HARQ case
+of FrameV2.
+
+**KEEP (anti-footgun):** `encodeFixedFrame` / `decodeFixedFrame` themselves (N LDPC codewords + the
+FrameInterleaver: the MC-DPSK CONNECT family and the 16-FSK handshake frame), the FrameInterleaver, the
+1-CW LDPC control frame, its R1/4 fast path and the control salvage (`robustDecodeSingleCW`), the burst
+descriptor (and its known-bit decode), the sequential multi-CW LDPC path of `decodeFrame` (multi-CW
+control frames, the variable-CW large OFDM block), the carrier-LDPC interleaver (PHY_MASK_V1: it applies
+to turbo frames too), DATA_REPAIR, MC-DPSK frames, `SoftCombineBuffer` (the turbo frame's whole-frame
+chase) and `CodewordStatus::harq_attempts` (turbo fills it), `ULTRA_HARQ_DEBUG_*` (read by
+`soft_combine.cpp`), the v2 data-frame layout (pad frames and a frame that does not fit the compact one).
 

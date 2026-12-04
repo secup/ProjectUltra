@@ -1,5 +1,5 @@
 // Turbo OFDM data frame (frame_v2 encodeTurboFixedFrame / decodeTurboFixedFrame):
-// air-geometry parity with LDPC, the CodewordStatus contract, header recovery from a
+// the frame's air geometry (cw x 648 coded bits), the CodewordStatus contract, header recovery from a
 // failed decode, and whole-frame chase combining through SoftCombineBuffer.
 #include "fec/soft_combine.hpp"
 #include "protocol/frame_v2.hpp"
@@ -50,11 +50,12 @@ int main() {
     // 1. Air-geometry parity + noiseless round trip + status contract.
     for (const auto& g : geos) {
         const Bytes frame = makeFrame(g.rate, g.cw, 7, rng);
-        const Bytes ldpc = v2::encodeFixedFrame(frame, g.rate, g.cw, true, 102);
         const Bytes turbo = v2::encodeTurboFixedFrame(frame, g.rate, g.cw);
+        // The frame fills exactly its cw air blocks of 648 coded bits (the OFDM frame geometry).
+        const size_t air_bytes = static_cast<size_t>(g.cw) * v2::LDPC_CODEWORD_BYTES;
         char m[128];
-        std::snprintf(m, sizeof(m), "%s: turbo air size == LDPC air size (%zu bytes)", g.name, ldpc.size());
-        check(turbo.size() == ldpc.size(), m);
+        std::snprintf(m, sizeof(m), "%s: turbo air size == cw x 81 bytes (%zu bytes)", g.name, air_bytes);
+        check(turbo.size() == air_bytes, m);
         std::vector<float> llr(turbo.size() * 8);
         for (size_t a = 0; a < llr.size(); ++a) llr[a] = ((turbo[a / 8] >> (7 - a % 8)) & 1) ? -12.f : 12.f;
         const auto st = v2::decodeTurboFixedFrame(llr, g.rate, g.cw);

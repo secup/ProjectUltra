@@ -101,7 +101,6 @@ void test_narrow_data_mode() {
     // looks like AWGN to the narrowband fading index and the rate is fixed for the session.
     Modulation mod;
     CodeRate rate;
-    const bool turbo = v2::ofdmDataFrameFec() == v2::DataFrameFec::TURBO;
     struct Case { float snr; Modulation mod; CodeRate rate; };
     const Case cases[] = {
         {6.0f, Modulation::QPSK, CodeRate::R1_4},
@@ -111,8 +110,8 @@ void test_narrow_data_mode() {
         {12.0f, Modulation::QPSK, CodeRate::R2_3},
         {15.4f, Modulation::QPSK, CodeRate::R3_4},  // the 500 Hz-filtered GUI session
         {16.9f, Modulation::QPSK, CodeRate::R3_4},
-        {17.0f, turbo ? Modulation::QAM8 : Modulation::QPSK, turbo ? CodeRate::R2_3 : CodeRate::R3_4},
-        {30.0f, turbo ? Modulation::QAM8 : Modulation::QPSK, turbo ? CodeRate::R2_3 : CodeRate::R3_4},
+        {17.0f, Modulation::QAM8, CodeRate::R2_3},
+        {30.0f, Modulation::QAM8, CodeRate::R2_3},
     };
     for (const auto& c : cases) {
         for (float fading : {0.0f, 0.4f, 0.8f}) {  // AWGN, Good, Moderate: one column
@@ -323,6 +322,21 @@ void test_environment_force_validity() {
                              Modulation::QPSK) == CodeRate::R1_2,
           "invalid forced-rate text does not bypass automatic bootstrap cap");
 
+    // BUG-R13-FRAME-SIZE-VS-CODEC: only a rate the data-frame code implements can be forced.
+    // R1/3 has no code (no 802.11n base matrix; the frame layer sizes it like the codec, R1/2):
+    // forcing it is malformed, exactly like a typo.
+    unsetenv("ULTRA_FORCE_DATA_MOD");
+    setenv("ULTRA_FORCE_DATA_RATE", "R1_3", 1);
+    const EnvironmentForcedDataProfile r13 = forcedDataProfileFromEnvironment();
+    CHECK(r13.malformed && r13.code_rate == CodeRate::AUTO && !environmentForcesDataProfile(),
+          "ULTRA_FORCE_DATA_RATE=R1_3 (no code implements it) is rejected as malformed");
+    for (const char* text : {"R1_4", "R1_2", "R2_3", "R3_4", "R5_6"}) {
+        setenv("ULTRA_FORCE_DATA_RATE", text, 1);
+        const EnvironmentForcedDataProfile ok = forcedDataProfileFromEnvironment();
+        CHECK(!ok.malformed && v2::isImplementedCodeRate(ok.code_rate),
+              "ULTRA_FORCE_DATA_RATE=" << text << " is an implemented rate and is accepted");
+    }
+
     unsetenv("ULTRA_FORCE_DATA_MOD");
     unsetenv("ULTRA_FORCE_DATA_RATE");
 }
@@ -379,43 +393,35 @@ void test_data_mode_policy() {
 
     // COHERENT LADDER: differential rungs are never auto-selected on OFDM.
     // DEFAULT ladder = psk8-exp: high-SNR AWGN tops out at QAM8 R2/3 (R3/4 auto-disabled,
-    // 16QAM Good-only); high-SNR Good climbs into the dense (turbo-only) rungs below.
+    // 16QAM Good-only); high-SNR Good climbs into the dense rungs below.
     recommendDataMode(37.0f, WaveformMode::OFDM_CHIRP, mod, rate, 0.00f);
     CHECK(mod == Modulation::QAM8, "high-SNR AWGN selects QAM8 (top enabled AWGN rung)");
     CHECK(rate == CodeRate::R2_3, "high-SNR AWGN -> QAM8 R2/3 (R3/4 auto-disabled 2026-07-06)");
 
-    // Turbo-only rungs: 32QAM R2/3 from Good 28, 16QAM R3/4 from 27. With LDPC
-    // data frames (ULTRA_DATA_FEC=ldpc, CTest WaveformPolicyLdpc) they are holes and 16QAM R2/3
-    // stays the top Good pick.
-    const bool turbo = v2::ofdmDataFrameFec() == v2::DataFrameFec::TURBO;
-    // 64QAM (turbo only): R3/4 from Good 32, R2/3 from 30.
+    // The dense rungs (measured on the turbo data frame): 64QAM R3/4 from Good 32, R2/3 from 30,
+    // 32QAM R2/3 from 28, 16QAM R3/4 from 27.
     recommendDataMode(32.0f, WaveformMode::OFDM_CHIRP, mod, rate, 0.30f);
-    CHECK(turbo ? (mod == Modulation::QAM64 && rate == CodeRate::R3_4)
-                : (mod == Modulation::QAM16 && rate == CodeRate::R2_3),
-          "good-fading in-band SNR32 selects 64QAM R3/4 with turbo (G32 anchor), 16QAM R2/3 with LDPC");
+    CHECK(mod == Modulation::QAM64 && rate == CodeRate::R3_4,
+          "good-fading in-band SNR32 selects 64QAM R3/4 (G32 anchor)");
     recommendDataMode(30.0f, WaveformMode::OFDM_CHIRP, mod, rate, 0.30f);
-    CHECK(turbo ? (mod == Modulation::QAM64 && rate == CodeRate::R2_3)
-                : (mod == Modulation::QAM16 && rate == CodeRate::R2_3),
-          "good-fading in-band SNR30 selects 64QAM R2/3 with turbo (G30 anchor), 16QAM R2/3 with LDPC");
+    CHECK(mod == Modulation::QAM64 && rate == CodeRate::R2_3,
+          "good-fading in-band SNR30 selects 64QAM R2/3 (G30 anchor)");
     for (float snr : {29.0f, 28.0f}) {
         recommendDataMode(snr, WaveformMode::OFDM_CHIRP, mod, rate, 0.30f);
-        if (turbo) {
-            CHECK(mod == Modulation::QAM32 && rate == CodeRate::R2_3,
-                  "good-fading in-band SNR" << snr << " selects 32QAM R2/3 (turbo, G28 anchor)");
-        } else {
-            CHECK(mod == Modulation::QAM16 && rate == CodeRate::R2_3,
-                  "good-fading in-band SNR" << snr << " selects 16QAM R2/3 (LDPC: no 32QAM)");
-        }
+        CHECK(mod == Modulation::QAM32 && rate == CodeRate::R2_3,
+              "good-fading in-band SNR" << snr << " selects 32QAM R2/3 (G28 anchor)");
     }
     recommendDataMode(27.0f, WaveformMode::OFDM_CHIRP, mod, rate, 0.30f);
-    CHECK(mod == Modulation::QAM16 && rate == (turbo ? CodeRate::R3_4 : CodeRate::R2_3),
-          "good-fading in-band SNR27 selects 16QAM R3/4 with turbo, R2/3 with LDPC");
+    CHECK(mod == Modulation::QAM16 && rate == CodeRate::R3_4,
+          "good-fading in-band SNR27 selects 16QAM R3/4 (G27 anchor)");
     recommendDataMode(26.5f, WaveformMode::OFDM_CHIRP, mod, rate, 0.30f);
     CHECK(mod == Modulation::QAM16 && rate == CodeRate::R2_3,
           "good-fading in-band SNR26.5 still selects 16QAM R2/3 (G26 anchor, unchanged)");
-    CHECK(coherentRungLocallyEnabled(Modulation::QAM32, CodeRate::R2_3) == turbo &&
-              coherentRungLocallyEnabled(Modulation::QAM16, CodeRate::R3_4) == turbo,
-          "32QAM R2/3 and 16QAM R3/4 exist exactly when data frames are turbo");
+    CHECK(coherentRungLocallyEnabled(Modulation::QAM32, CodeRate::R2_3) &&
+              coherentRungLocallyEnabled(Modulation::QAM16, CodeRate::R3_4) &&
+              coherentRungLocallyEnabled(Modulation::QAM64, CodeRate::R2_3) &&
+              coherentRungLocallyEnabled(Modulation::QAM64, CodeRate::R3_4),
+          "the dense rungs (32QAM R2/3, 16QAM R3/4, 64QAM R2/3 and R3/4) are locally enabled");
     CHECK(coherentRungIndexFor(Modulation::QAM32, CodeRate::R2_3) == kRungIdxQam32R23 &&
               coherentRungFromIndex(kRungIdxQam32R23).mod == Modulation::QAM32 &&
               coherentRungFromIndex(kRungIdxQam32R23).rate == CodeRate::R2_3 &&

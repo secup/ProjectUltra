@@ -102,10 +102,11 @@ inline int recommendedPilotSpacing(Modulation mod, CodeRate rate) {
 // frame sent on its own carries no burst descriptor to declare its rate, so the sender may code it
 // at one of these rates (a short message then gains the lower rate's margin in the same airtime)
 // and the receiver decodes the same soft bits at each until one passes its CRC (INV-LONE-RATE-001).
+// Only rates with a code are candidates (R1/3 and R7/8 have none: BUG-R13-FRAME-SIZE-VS-CODEC).
 inline std::vector<CodeRate> sameGridLowerRates(Modulation mod, CodeRate session) {
     std::vector<CodeRate> out;
     const int grid = recommendedPilotSpacing(mod, session);
-    for (CodeRate r : {CodeRate::R1_4, CodeRate::R1_3, CodeRate::R1_2, CodeRate::R2_3,
+    for (CodeRate r : {CodeRate::R1_4, CodeRate::R1_2, CodeRate::R2_3,
                        CodeRate::R3_4, CodeRate::R5_6}) {
         if (static_cast<uint8_t>(r) >= static_cast<uint8_t>(session)) break;
         if (recommendedPilotSpacing(mod, r) == grid) out.push_back(r);

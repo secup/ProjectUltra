@@ -1235,7 +1235,7 @@ bool test_forced_tiny_capacity_text_message_roundtrip_and_status() {
     stationA.setLocalCallsign("W1ABC");
     stationB.setLocalCallsign("K2DEF");
     stationA.setForcedModulation(Modulation::QPSK);
-    stationA.setForcedCodeRate(CodeRate::R1_3);
+    stationA.setForcedCodeRate(CodeRate::R1_4);  // QPSK R1/4 cw1: the smallest production geometry
     stationA.setForcedFrameCodewords(1, true);
 
     std::vector<std::pair<std::string, std::string>> received;
@@ -1255,7 +1255,7 @@ bool test_forced_tiny_capacity_text_message_roundtrip_and_status() {
     if (!stationA.isConnected() || !stationB.isConnected()) {
         FAIL("Connection not established");
     }
-    if (stationA.getDataCodeRate() != CodeRate::R1_3 ||
+    if (stationA.getDataCodeRate() != CodeRate::R1_4 ||
         stationA.getForcedFrameCodewords() != 1) {
         FAIL("Tiny forced data geometry was not negotiated");
     }

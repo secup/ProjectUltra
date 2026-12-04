@@ -1160,6 +1160,9 @@ int main(int argc, char** argv) {
     EXPECT(g_physical_tail.samples_at_callback >= g_physical_tail.physical_end_sample);
     EXPECT(g_physical_tail.samples_at_callback <=
            g_physical_tail.physical_end_sample + 4800);
+    // Exactly one data-frame decode per physical member (the turbo frame decode,
+    // ofdm_frame::decodeStatus, counted in decode_fixed_frame_total): no guessed fifth or
+    // sixth member is decoded over the trailing silence.
     EXPECT(g_physical_tail.fixed_decode_calls == 4);
     // Same physical N=4 and stale configured N=6, but destroy the CRC tail while
     // retaining a substantive final OFDM member. With neither a decoded descriptor

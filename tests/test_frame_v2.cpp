@@ -7,8 +7,7 @@
 #include <utility>
 #include <vector>
 #include "ultra/fec.hpp"
-#include "ultra/timing_profiler.hpp"
-#include "../src/fec/frame_interleaver.hpp"
+#include "../src/fec/ldpc_codec.hpp"
 #include "../src/protocol/frame_v2.hpp"
 #include "../src/protocol/file_stream_header.hpp"
 #include "env_compat.hpp"
@@ -857,11 +856,11 @@ void test_fixed_frame_reassemble_preserves_marker_boundary_byte() {
         assert(serialized[bytes_per_cw] == DATA_CW_MARKER);
         assert(serialized[bytes_per_cw + 1] == 0x99);
 
-        auto encoded = encodeFixedFrame(serialized, rate, false);
+        auto encoded = encodeFixedFrame(serialized, rate, FIXED_FRAME_CODEWORDS);
         auto soft_bits = bytesToSoftBits(encoded);
         assert(soft_bits.size() == FIXED_FRAME_CODEWORDS * LDPC_CODEWORD_BITS);
 
-        auto status = decodeFixedFrame(soft_bits, rate, false);
+        auto status = decodeFixedFrame(soft_bits, rate, FIXED_FRAME_CODEWORDS);
         assert(status.fixed_frame);
         assert(status.allSuccess());
 
@@ -913,13 +912,13 @@ void test_fixed_frame_variable_cw_roundtrip_per_rate() {
                 assert(header.valid);
                 assert(header.total_cw == cw_count);
 
-                auto encoded = encodeFixedFrame(serialized, rate, cw_count, false);
+                auto encoded = encodeFixedFrame(serialized, rate, cw_count);
                 assert(encoded.size() == static_cast<size_t>(cw_count) * LDPC_CODEWORD_BYTES);
 
                 auto soft_bits = bytesToSoftBits(encoded);
                 assert(soft_bits.size() == static_cast<size_t>(cw_count) * LDPC_CODEWORD_BITS);
 
-                auto status = decodeFixedFrame(soft_bits, rate, cw_count, false);
+                auto status = decodeFixedFrame(soft_bits, rate, cw_count);
                 assert(status.fixed_frame);
                 assert(status.decoded.size() == static_cast<size_t>(cw_count));
                 assert(status.allSuccess());
@@ -968,209 +967,6 @@ void test_ofdm_burst_pad_header_classification() {
     }
 }
 
-void test_harq_frame_validated_counterfactual() {
-    TEST("HARQ frame-validated all-fresh counterfactual") {
-        constexpr auto rate = CodeRate::R3_4;
-        constexpr int cw_count = 1;
-        constexpr size_t bits_per_symbol = 106;
-        const std::string sender = "W1ABC";
-        const std::string local = "VA2MVR";
-
-        Bytes payload(24, 0xA5);
-        const auto frame = makeFixedDataFrame(
-            sender, local, /*seq=*/91, payload, rate, cw_count);
-        const Bytes serialized = frame.serialize();
-        const Bytes encoded = encodeFixedFrame(
-            serialized, rate, cw_count,
-            /*use_channel_interleave=*/false, bits_per_symbol);
-        const auto clean = bytesToSoftBits(encoded);
-        std::vector<float> zero(clean.size(), 0.0f);
-        auto inverted = clean;
-        for (float& llr : inverted) {
-            llr = -llr;
-        }
-
-        ultra::fec::SoftCombineBuffer::Key key;
-        key.sender_hash = hashCallsign(sender);
-        key.dst_hash = hashCallsign(local);
-        key.seq = 91;
-        key.rate = rate;
-        key.cw_count = cw_count;
-        key.cw_index = 0;
-        key.modulation = Modulation::QPSK;
-        key.channel_interleave = 0;
-        key.physical_burst_end = 0;
-        key.carrier_count_hash = 0x4242;
-
-        struct Snapshot {
-            uint64_t eligible;
-            uint64_t both;
-            uint64_t combine_only;
-            uint64_t rescue;
-            uint64_t allfresh_rescue;
-            uint64_t double_fail;
-            uint64_t shadow_calls;
-        };
-        auto snapshot = [] {
-            const auto& p = ultra::timing::globalDecoderProfile();
-            return Snapshot{
-                p.harq_shadow_eligible.load(),
-                p.harq_shadow_both_pass.load(),
-                p.harq_shadow_combine_only.load(),
-                p.harq_fresh_rescue.load(),
-                p.harq_all_fresh_frame_rescue.load(),
-                p.harq_double_fail.load(),
-                p.harq_shadow_fresh_decode.count.load()};
-        };
-
-        auto decode_arm = [&](const std::vector<float>* retained,
-                              const std::vector<float>& incoming,
-                              bool shadow,
-                              size_t* buffer_size_after = nullptr,
-                              std::vector<float>* retained_probe = nullptr) {
-            if (shadow) {
-                setenv("ULTRA_HARQ_SHADOW_FRESH", "1", 1);
-            } else {
-                unsetenv("ULTRA_HARQ_SHADOW_FRESH");
-            }
-            ultra::fec::SoftCombineBuffer buffer;
-            buffer.setEnabled(true);
-            if (retained) {
-                buffer.retain(key, *retained);
-            }
-            const auto result = decodeFixedFrame(
-                incoming, rate, cw_count,
-                /*use_channel_deinterleave=*/false, bits_per_symbol,
-                &buffer, &key);
-            if (buffer_size_after) {
-                *buffer_size_after = buffer.size();
-            }
-            if (retained_probe && buffer.size() != 0) {
-                std::vector<float> zero_probe(incoming.size(), 0.0f);
-                const int attempts =
-                    buffer.combine(key, zero_probe, *retained_probe);
-                assert(attempts > 1);
-            }
-            return result;
-        };
-
-        // A combine miss returns the incoming vector but is not a combine hit:
-        // no fallback, shadow, or counterfactual timing may run.
-        auto before = snapshot();
-        const auto miss = decode_arm(nullptr, clean, /*shadow=*/true);
-        auto after = snapshot();
-        assert(miss.allSuccess());
-        assert(miss.reassemble() == serialized);
-        assert(miss.harq_attempts[0] == 1);
-        assert(after.eligible == before.eligible);
-        assert(after.shadow_calls == before.shadow_calls);
-
-        // Retained zero evidence leaves the clean observation unchanged. Both
-        // complete frames pass and contain identical bytes.
-        before = snapshot();
-        const auto both = decode_arm(&zero, clean, /*shadow=*/true);
-        after = snapshot();
-        assert(both.allSuccess());
-        assert(both.reassemble() == serialized);
-        assert(both.harq_attempts[0] > 1);
-        assert(after.eligible - before.eligible == 1);
-        assert(after.both - before.both == 1);
-        assert(after.combine_only == before.combine_only);
-
-        // Fresh all-zero LLRs decode to the all-zero LDPC codeword (valid
-        // syndrome, invalid frame CRC), while retained clean evidence makes the
-        // sum exact. This is a frame-proven combine-only result, not merely a
-        // per-CW syndrome comparison.
-        before = snapshot();
-        const auto combine_only = decode_arm(
-            &clean, zero, /*shadow=*/true);
-        after = snapshot();
-        assert(combine_only.allSuccess());
-        assert(combine_only.reassemble() == serialized);
-        assert(after.eligible - before.eligible == 1);
-        assert(after.combine_only - before.combine_only == 1);
-
-        // Exact regression for the wrong-syndrome hole: retained inverted LLRs
-        // cancel the clean fresh observation to all-zero. The sum reports a
-        // valid LDPC codeword but fails frame CRC; with shadow OFF, the lazy
-        // production all-fresh baseline must still recover the exact frame.
-        before = snapshot();
-        const auto rescued = decode_arm(
-            &inverted, clean, /*shadow=*/false);
-        after = snapshot();
-        assert(rescued.allSuccess());
-        assert(rescued.reassemble() == serialized);
-        assert(after.rescue - before.rescue == 1);
-        assert(after.allfresh_rescue - before.allfresh_rescue == 1);
-        assert(after.eligible == before.eligible);
-
-        // Distinct-vector retention is part of the safety contract. If both
-        // complete frames fail, the key retains its accumulated Chase sum.
-        size_t retained_after = 0;
-        std::vector<float> verified_retained;
-        before = snapshot();
-        const auto verified_failed = decode_arm(
-            &inverted, zero, /*shadow=*/false,
-            &retained_after, &verified_retained);
-        after = snapshot();
-        assert(!verified_failed.allSuccess());
-        assert(after.double_fail - before.double_fail == 1);
-        assert(retained_after == 1);
-        assert(verified_retained == inverted);
-
-        // Multi-CW hybrid: only CW0 has stored evidence, while CW1 is a normal
-        // combine miss. Cancelling CW0 to zero must still reconstruct the exact
-        // two-CW frame through the all-fresh path without disturbing CW1.
-        {
-            constexpr int multi_cw_count = 2;
-            Bytes multi_payload(64, 0x3C);
-            const auto multi_frame = makeFixedDataFrame(
-                sender, local, /*seq=*/92, multi_payload, rate,
-                multi_cw_count);
-            const Bytes multi_serialized = multi_frame.serialize();
-            const Bytes multi_encoded = encodeFixedFrame(
-                multi_serialized, rate, multi_cw_count,
-                /*use_channel_interleave=*/false, bits_per_symbol);
-            const auto multi_clean = bytesToSoftBits(multi_encoded);
-            const auto multi_fresh_cws =
-                ultra::fec::FrameInterleaver::deinterleave(
-                    multi_clean, multi_cw_count,
-                    ultra::fec::FrameInterleaver::BITS_PER_CODEWORD);
-            auto retained_cw0 = multi_fresh_cws[0];
-            for (float& llr : retained_cw0) {
-                llr = -llr;
-            }
-
-            auto multi_key = key;
-            multi_key.seq = 92;
-            multi_key.cw_count = multi_cw_count;
-            multi_key.cw_index = 0;
-            ultra::fec::SoftCombineBuffer multi_buffer;
-            multi_buffer.setEnabled(true);
-            multi_buffer.retain(multi_key, retained_cw0);
-
-            unsetenv("ULTRA_HARQ_SHADOW_FRESH");
-            before = snapshot();
-            const auto multi_status = decodeFixedFrame(
-                multi_clean, rate, multi_cw_count,
-                /*use_channel_deinterleave=*/false, bits_per_symbol,
-                &multi_buffer, &multi_key);
-            after = snapshot();
-            assert(multi_status.allSuccess());
-            assert(multi_status.reassemble() == multi_serialized);
-            assert(multi_status.harq_attempts[0] > 1);
-            assert(multi_status.harq_attempts[1] == 1);
-            assert(after.rescue - before.rescue == 1);
-        }
-
-        unsetenv("ULTRA_HARQ_SHADOW_FRESH");
-        PASS();
-    } catch (const std::exception& e) {
-        unsetenv("ULTRA_HARQ_SHADOW_FRESH");
-        FAIL(e.what());
-    }
-}
-
 void test_fixed_frame_encoder_cache_wire_identity() {
     TEST("fixed frame encoder cache preserves rate wire identity") {
         struct EncoderCase {
@@ -1190,21 +986,47 @@ void test_fixed_frame_encoder_cache_wire_identity() {
         // slot.  Compare against an independent fresh encoder so a matching
         // decoder-cache error cannot hide a bad key.
         for (const auto& tc : cases) {
-            const size_t info_bytes = ldpcInfoBytesPerCodeword(tc.rate);
+            const size_t info_bytes = getBytesPerCodeword(tc.rate);
             Bytes info(info_bytes);
             for (size_t i = 0; i < info.size(); ++i) {
                 info[i] = static_cast<uint8_t>((i * 37u + tc.salt) & 0xFFu);
             }
 
-            const Bytes cached = encodeFixedFrame(
-                info, tc.rate, /*cw_count=*/1,
-                /*use_channel_interleave=*/false,
-                /*bits_per_symbol=*/153);
+            const Bytes cached = encodeFixedFrame(info, tc.rate, /*cw_count=*/1);
             ultra::LDPCEncoder fresh(tc.rate);
             const Bytes expected = fresh.encode(info);
             assert(cached == expected);
         }
 
+        PASS();
+    } catch (const std::exception& e) {
+        FAIL(e.what());
+    }
+}
+
+// BUG-R13-FRAME-SIZE-VS-CODEC: ONE rate table sizes every frame, and it is the codec's. For
+// every CodeRate value - the five with a code and the two without (R1/3, R7/8) - the frame
+// layer's information bytes per codeword equal what the LDPC codec actually returns, so no
+// frame is ever sized for a codeword the codec does not produce.
+void test_frame_sizing_matches_ldpc_codec() {
+    TEST("frame info sizing == LDPC codec k for every code rate") {
+        const CodeRate all[] = {CodeRate::R1_4, CodeRate::R1_3, CodeRate::R1_2, CodeRate::R2_3,
+                                CodeRate::R3_4, CodeRate::R5_6, CodeRate::R7_8};
+        for (CodeRate rate : all) {
+            assert(getInfoBitsForRate(rate) == ultra::fec::LDPCCodec(rate).getInfoBits());
+            ultra::LDPCDecoder decoder(rate);
+            const std::vector<float> clean(LDPC_CODEWORD_BITS, 10.0f);  // all-zero codeword
+            const auto info = decoder.decodeSoft(clean);
+            assert(decoder.lastDecodeSuccess());
+            // decodeSoft packs the codec's k information bits MSB-first into ceil(k / 8) bytes.
+            assert(info.size() == (getInfoBitsForRate(rate) + 7) / 8);
+        }
+        // Exactly the five 802.11n base-matrix rates have a code.
+        assert(isImplementedCodeRate(CodeRate::R1_4) && isImplementedCodeRate(CodeRate::R1_2) &&
+               isImplementedCodeRate(CodeRate::R2_3) && isImplementedCodeRate(CodeRate::R3_4) &&
+               isImplementedCodeRate(CodeRate::R5_6));
+        assert(!isImplementedCodeRate(CodeRate::R1_3) && !isImplementedCodeRate(CodeRate::R7_8) &&
+               !isImplementedCodeRate(CodeRate::AUTO));
         PASS();
     } catch (const std::exception& e) {
         FAIL(e.what());
@@ -1727,8 +1549,8 @@ int main() {
     test_fixed_frame_reassemble_preserves_marker_boundary_byte();
     test_fixed_frame_variable_cw_roundtrip_per_rate();
     test_ofdm_burst_pad_header_classification();
-    test_harq_frame_validated_counterfactual();
     test_fixed_frame_encoder_cache_wire_identity();
+    test_frame_sizing_matches_ldpc_codec();
     test_codeword_status();
     test_frame_type_helpers();
     test_large_text_message();

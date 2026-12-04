@@ -8,7 +8,7 @@
 //
 //     encode -> transmit -> decode -> re-encode -> re-modulate  ==  the original X
 //
-// If that is off by one bit, one interleaver permutation, one pad byte, one carrier
+// If that is off by one bit, one code permutation, one pad byte, one carrier
 // rotation or one CarrierLDPC decision, then H = Y/X is a CONFIDENT, GEOMETRY-VALID,
 // COMPLETELY WRONG channel (e.g. a nearest-symbol alias gives zero residual, correct
 // geometry and content agreement 0.25 = chance). Parity gating cannot catch it, because the
@@ -19,10 +19,13 @@
 // same mapBits() on the very same floats, so any difference at all is a bug rather
 // than a numerical question.
 //
+// The frame is the production OFDM DATA frame: ONE turbo codeword over cw x 648 air bits
+// (encodeTurboFixedFrame, the only OFDM data-frame code since 2026-12-04).
+//
 // Coverage is the whole waveform family, not the 16QAM cell that motivated the work
 // (CLAUDE.md adaptivity rule; BUG-8PSK-001 is what a modulation-specific path costs):
 //   {QPSK, 8PSK, 16QAM} x {R1/2, R2/3, R3/4} x {1, 2, 4, 8 codewords}
-//   x {channel interleave on/off} x {CarrierLDPC on/off}
+//   x {CarrierLDPC on/off}
 //   x {full payload, short payload (exercises the PRBS pad regeneration)}
 //
 // Negative and partial cases prove the test has teeth.
@@ -127,7 +130,6 @@ struct Case {
     Modulation mod;
     CodeRate rate;
     int cw_count;
-    bool channel_interleave;
     bool carrier_ldpc;
     bool short_payload;
 };
@@ -135,18 +137,15 @@ struct Case {
 std::string describe(const Case& c) {
     std::ostringstream os;
     os << modName(c.mod) << " " << rateName(c.rate) << " cw=" << c.cw_count
-       << " chan_il=" << (c.channel_interleave ? 1 : 0)
        << " carrier_ldpc=" << (c.carrier_ldpc ? 1 : 0)
        << " payload=" << (c.short_payload ? "short" : "full");
     return os.str();
 }
 
 // Build a real DataFrame sized for this rung, serialise it, and return the bytes
-// the transmitter would hand to encodeFixedFrame().
+// the transmitter would hand to encodeTurboFixedFrame().
 Bytes buildFrameBytes(const Case& c, std::mt19937& rng) {
-    const size_t bytes_per_cw =
-        v2::ldpcInfoBytesPerCodeword(c.rate);
-    const size_t capacity = bytes_per_cw * static_cast<size_t>(c.cw_count);
+    const size_t capacity = v2::ofdmFixedFrameInfoBytes(c.rate, c.cw_count);
     require(capacity > v2::DataFrame::HEADER_SIZE + v2::DataFrame::CRC_SIZE,
             "rung capacity too small for a data frame");
     const size_t max_payload =
@@ -182,19 +181,13 @@ size_t runRoundTrip(const Case& c, std::mt19937& rng) {
     rx.configure(c.mod, c.rate);
     rx.setCarrierLdpcInterleaverEnabled(c.carrier_ldpc);
 
-    // bits_per_symbol drives the ChannelInterleaver's geometry. The receiver derives
-    // it from its own carrier count and modulation; use the same expression so the
-    // test exercises the production agreement rather than papering over it.
     const size_t data_carriers = dataCarriers(tx);
     require(data_carriers > 0, "no data carriers");
-    const size_t bits_per_symbol =
-        data_carriers * static_cast<size_t>(getBitsPerSymbol(c.mod));
 
     // ---- TRANSMIT ----------------------------------------------------------
     const Bytes frame_bytes = buildFrameBytes(c, rng);
-    const Bytes encoded = v2::encodeFixedFrame(frame_bytes, c.rate, c.cw_count,
-                                               c.channel_interleave, bits_per_symbol);
-    require(!encoded.empty(), "encodeFixedFrame produced nothing");
+    const Bytes encoded = v2::encodeTurboFixedFrame(frame_bytes, c.rate, c.cw_count);
+    require(!encoded.empty(), "encodeTurboFixedFrame produced nothing");
     (void)tx.modulate(encoded);
     const Symbol tx_grid = tx.getLastDataCarrierSymbolsForTesting();
     require(!tx_grid.empty(), "transmit produced an empty data-carrier grid");
@@ -202,9 +195,7 @@ size_t runRoundTrip(const Case& c, std::mt19937& rng) {
             "transmit grid is not symbol-aligned");
 
     // ---- RECEIVE (noiseless LLRs — this test is about the MAPPING, not the PHY) --
-    auto status = v2::decodeFixedFrame(bytesToSoftBits(encoded), c.rate, c.cw_count,
-                                       c.channel_interleave, bits_per_symbol,
-                                       nullptr, nullptr);
+    auto status = v2::decodeTurboFixedFrame(bytesToSoftBits(encoded), c.rate, c.cw_count);
     require(status.allSuccess(), "noiseless decode failed");
     require(!status.usedAnyPerturbation(), "noiseless decode needed perturbation");
 
@@ -214,9 +205,7 @@ size_t runRoundTrip(const Case& c, std::mt19937& rng) {
             "reassembled frame bytes differ from the transmitted frame bytes");
 
     // ---- RE-ENCODE + RE-MODULATE (what the feature actually does) -----------
-    const Bytes re_encoded = v2::encodeFixedFrame(reassembled, c.rate, c.cw_count,
-                                                  c.channel_interleave,
-                                                  bits_per_symbol);
+    const Bytes re_encoded = v2::encodeTurboFixedFrame(reassembled, c.rate, c.cw_count);
     require(re_encoded == encoded,
             "re-encoded air bytes differ from the transmitted air bytes");
 
@@ -256,25 +245,23 @@ int main() {
             for (Modulation mod : {Modulation::QPSK, Modulation::QAM8, Modulation::QAM16}) {
                 for (CodeRate rate : {CodeRate::R1_2, CodeRate::R2_3, CodeRate::R3_4}) {
                     for (int cw : {1, 2, 4, 8}) {
-                        for (bool chan_il : {false, true}) {
-                            for (bool carrier_ldpc : {false, true}) {
-                                for (bool short_payload : {false, true}) {
-                                    Case c{mod, rate, cw, chan_il,
-                                           carrier_ldpc, short_payload};
-                                    try {
-                                        symbols_compared += runRoundTrip(c, rng);
-                                        ++case_count;
-                                    } catch (const std::exception& e) {
-                                        failure = describe(c) + ": " + e.what();
-                                        throw std::runtime_error(failure);
-                                    }
+                        for (bool carrier_ldpc : {false, true}) {
+                            for (bool short_payload : {false, true}) {
+                                Case c{mod, rate, cw, carrier_ldpc, short_payload};
+                                try {
+                                    symbols_compared += runRoundTrip(c, rng);
+                                    ++case_count;
+                                } catch (const std::exception& e) {
+                                    failure = describe(c) + ": " + e.what();
+                                    throw std::runtime_error(failure);
                                 }
                             }
                         }
                     }
                 }
             }
-            require(case_count >= 200, "sweep did not cover enough cases");
+            // 3 modulations x 3 rates x 4 codeword counts x CarrierLDPC x payload length.
+            require(case_count == 3 * 3 * 4 * 2 * 2, "sweep did not cover every case");
             std::cout << "(" << case_count << " cases, " << symbols_compared
                       << " carrier symbols) ";
             PASS();
@@ -288,28 +275,21 @@ int main() {
     //    differ. Without this the sweep above could be passing vacuously.
     // -------------------------------------------------------------------------
     TEST("a single corrupted information byte changes the re-modulated X") {
-        const Case c{Modulation::QAM16, CodeRate::R2_3, 4, false, false, false};
+        const Case c{Modulation::QAM16, CodeRate::R2_3, 4, false, false};
         const ModemConfig cfg = makeConfig(c.mod, c.rate);
         OFDMChirpWaveform tx(cfg);
         tx.configure(c.mod, c.rate);
-        const size_t data_carriers = dataCarriers(tx);
-        const size_t bits_per_symbol =
-            data_carriers * static_cast<size_t>(getBitsPerSymbol(c.mod));
 
         std::mt19937 rng(4242u);
         Bytes frame_bytes = buildFrameBytes(c, rng);
-        const Bytes encoded = v2::encodeFixedFrame(frame_bytes, c.rate, c.cw_count,
-                                                   c.channel_interleave,
-                                                   bits_per_symbol);
+        const Bytes encoded = v2::encodeTurboFixedFrame(frame_bytes, c.rate, c.cw_count);
         (void)tx.modulate(encoded);
         const Symbol tx_grid = tx.getLastDataCarrierSymbolsForTesting();
 
         Bytes corrupted = frame_bytes;
         require(corrupted.size() > 40, "frame too small to corrupt meaningfully");
         corrupted[40] = static_cast<uint8_t>(corrupted[40] ^ 0x01u);
-        const Bytes bad_encoded = v2::encodeFixedFrame(corrupted, c.rate, c.cw_count,
-                                                       c.channel_interleave,
-                                                       bits_per_symbol);
+        const Bytes bad_encoded = v2::encodeTurboFixedFrame(corrupted, c.rate, c.cw_count);
         require(bad_encoded != encoded, "corruption did not change the air bytes");
 
         OFDMChirpWaveform rx(cfg);

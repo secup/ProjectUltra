@@ -216,15 +216,7 @@ struct CoherentRung {
     Modulation mod;
     CodeRate rate;
     float min_snr_db[3];  // indexed by FadingClass: [AWGN, GOOD, MODERATE]
-    // Usable only with the one-codeword turbo data frame (ULTRA_DATA_FEC=turbo, the ULTRA_FAST
-    // default), the PHY on which the rung was measured; with LDPC data frames it is a hole.
-    bool turbo_only = false;
 };
-
-// A ladder row exists for the active data-frame FEC (see CoherentRung::turbo_only).
-inline bool coherentRungUsableWithDataFec(const CoherentRung& row) {
-    return !row.turbo_only || v2::ofdmDataFrameFec() == v2::DataFrameFec::TURBO;
-}
 
 // OFDM_NARROW ladder (coherent). ONE fading-safe threshold per rung, used for every
 // channel class, because (1) a 500 Hz channel fades FLAT (no frequency diversity) and a flat fade
@@ -240,11 +232,10 @@ inline bool coherentRungUsableWithDataFec(const CoherentRung& row) {
 // R2/3 reaches 12 % at 18 dB. Each threshold is where the rung's Moderate FER is down to ~10-18 %
 // (QPSK R1/2 5 % at 10 dB, R2/3 18 % at 10 and 7 % at 14, R3/4 12 % at 14, 8PSK R2/3 18 % at 14
 // and 12 % at 18); the ladder stops at 8PSK R2/3 until narrowband sessions adapt their rate. On
-// AWGN and Good this leaves capacity unused (32QAM R2/3 from ~14 dB on Good). The 8PSK rung was
-// measured only on the turbo data frame (turbo_only).
+// AWGN and Good this leaves capacity unused (32QAM R2/3 from ~14 dB on Good).
 inline constexpr CoherentRung kNarrowCoherentLadder[] = {
     // mod              rate            AWGN    GOOD    MODERATE (one column, see above)
-    {Modulation::QAM8,  CodeRate::R2_3, {17.0f, 17.0f, 17.0f}, /*turbo_only=*/true},
+    {Modulation::QAM8,  CodeRate::R2_3, {17.0f, 17.0f, 17.0f}},
     {Modulation::QPSK,  CodeRate::R3_4, {15.0f, 15.0f, 15.0f}},
     {Modulation::QPSK,  CodeRate::R2_3, {12.0f, 12.0f, 12.0f}},
     {Modulation::QPSK,  CodeRate::R1_2, {8.0f, 8.0f, 8.0f}},
@@ -275,7 +266,7 @@ inline constexpr CoherentRung kCoherentLadder[] = {
 
 inline constexpr CoherentRung kCoherentLadderPsk8Exp[] = {
     // mod              rate            AWGN             GOOD             MODERATE
-    // 32QAM R2/3 and 16QAM R3/4 (TURBO ONLY). Measured on the turbo PHY
+    // 32QAM R2/3 and 16QAM R3/4. Measured on the turbo data frame
     // (measure_ack_fer, production geometry, 3 seeds x 40 frames; FER %):
     //                 AWGN 50 % point    ITU Good  20 / 22 / 24 / 26 / 28    Moderate 24 / 28 / 32
     //   16QAM R2/3        11.7 dB                   8 /  2 /  0 /  0 /  0          14 /  6 /  2
@@ -290,17 +281,17 @@ inline constexpr CoherentRung kCoherentLadderPsk8Exp[] = {
     // anchors matter only for a CONNECT-time pick without RX authority, and sit above 16QAM
     // R2/3's 26.0 so that pick is unchanged below 27 dB: each rung loses <= 2 % of Good frames
     // there. AWGN and Moderate stay disabled for the classifier hazard documented below.
-    // 64QAM R2/3 and R3/4 (TURBO ONLY, cw16). measure_ack_fer, production geometry,
+    // 64QAM R2/3 and R3/4 (cw16). measure_ack_fer, production geometry,
     // 3 seeds x 20 frames: AWGN 50 % points 16QAM R2/3 9.7, 32QAM R2/3 13.3, 64QAM R2/3 14.6,
     // 64QAM R3/4 15.9 dB (the harness's scale); ITU Good 16QAM R2/3 12.1, 64QAM R2/3 18.8, R3/4
     // 20.0 dB with error floors (pass at 30-32 dB: 88 % / 83 %). Delivered bits per carrier on
     // Good at 26 dB: 64QAM R2/3 3.47 vs 32QAM R2/3 3.27; R3/4 pays only above ~30 dB there. Like
     // 32QAM, the rows exist for the rate controllers (RX authority climbs on measured EVM); the
     // Good anchors sit above 32QAM's 28 so the CONNECT-time pick is unchanged below 30 dB.
-    {Modulation::QAM64, CodeRate::R3_4, {kRungDisabledDb, 32.0f,           kRungDisabledDb}, true},
-    {Modulation::QAM64, CodeRate::R2_3, {kRungDisabledDb, 30.0f,           kRungDisabledDb}, true},
-    {Modulation::QAM32, CodeRate::R2_3, {kRungDisabledDb, 28.0f,           kRungDisabledDb}, true},
-    {Modulation::QAM16, CodeRate::R3_4, {kRungDisabledDb, 27.0f,           kRungDisabledDb}, true},
+    {Modulation::QAM64, CodeRate::R3_4, {kRungDisabledDb, 32.0f,           kRungDisabledDb}},
+    {Modulation::QAM64, CodeRate::R2_3, {kRungDisabledDb, 30.0f,           kRungDisabledDb}},
+    {Modulation::QAM32, CodeRate::R2_3, {kRungDisabledDb, 28.0f,           kRungDisabledDb}},
+    {Modulation::QAM16, CodeRate::R3_4, {kRungDisabledDb, 27.0f,           kRungDisabledDb}},
     {Modulation::QAM16, CodeRate::R2_3, {kRungDisabledDb, 26.0f,           kRungDisabledDb}},  // GOOD 26.0: at 20 dB this rung measures 51.4% FER on ITU Good and never overtakes 8PSK R2/3 in 16-24 dB (delivered @20 1890 vs 2450; @24 2700 vs 2754); anchoring it lower selects a rung that fails half its frames (crater/demote churn). 26.0 is EXTRAPOLATED above the highest measured point where 8PSK still wins (the curves converge) — re-measure above 24 dB before trusting it. AWGN column DELIBERATELY DISABLED although the rung works on AWGN (forced 16QAM R2/3 on OTASim AWGN passes at dials 12-20 with zero craters, +33.7% over 8PSK R2/3 at 20 dB): the HAZARD IS THE CLASSIFIER, NOT THE RUNG — a calm fading stretch can classify AWGN (BUG-FADING-INDEX-BLIND) and unlock a rung that fails half its frames on Good. UNLOCK CONDITION: a trustworthy sustained-AWGN classification (or an effective-SINR/PER selector that predicts PER from the measured per-carrier grid instead of a channel-class label). Reproduce: ULTRA_FORCE_DATA_MOD=QAM16 ULTRA_FORCE_DATA_RATE=R2_3 ULTRA_LOCK_RATE=1 tools/gui_qso_scenario.sh --channel awgn --snr-db 12 --expect-mod 16QAM --expect-rate R2/3.
     {Modulation::QAM8,  CodeRate::R3_4, {kRungDisabledDb, kRungDisabledDb, kRungDisabledDb}},  // KEEP DISABLED — DOMINATED: on the turbo PHY it decodes on fading (ITU Good 24/13/7/2 % FER at 16/18/20/22 dB, Moderate 25 % at 20) but 16QAM R2/3 delivers more at every swept SNR on both (Good 20 dB: 2.45 vs 2.09 bits per carrier). Its AWGN-only anchor also exposes it to the classifier hazard above (a calm fading stretch classifying AWGN). docs/FADING_ANCHOR_MEASUREMENT_2026_07_26.md. Forceable for measurement.
     {Modulation::QAM8,  CodeRate::R2_3, {16.0f,           17.0f,           kRungDisabledDb}},  // GOOD 17.0 (MEASURED): the anchor sits at the THROUGHPUT CROSSOVER, not the FER<=10% floor -- a denser rung carrying more retx still wins while rate x (1-FER) is higher. Swept on ITU Good (= MPG), delivered bps: @16 QPSK R3/4 1686 vs 8PSK R2/3 1499; @18 1914 vs 2106; @20 2066 vs 2450; @22 2096 vs 2673; @24 2111 vs 2754. Interpolated crossover 17.0 dB, and 8PSK R2/3 wins at every higher swept point. Only the GOOD column is measured; AWGN 16.0 is a geometry estimate (QPSK R2/3 anchor +3.6 dB).
@@ -328,7 +319,6 @@ inline CoherentPick selectNarrowCoherentOFDM(float snr_db, float fading_index) {
         return {Modulation::QPSK, CodeRate::R1_4};
     }
     for (const auto& row : kNarrowCoherentLadder) {
-        if (!coherentRungUsableWithDataFec(row)) continue;
         if (snr_db >= row.min_snr_db[0]) {
             return {row.mod, row.rate};
         }
@@ -344,7 +334,6 @@ inline CoherentPick selectCoherentOFDM(float snr_db, float fading_index) {
     }
     const int cls = static_cast<int>(classifyFading(fading_index));
     for (const auto& rung : kCoherentLadderPsk8Exp) {
-        if (!coherentRungUsableWithDataFec(rung)) continue;
         if (snr_db >= rung.min_snr_db[cls]) {
             return {rung.mod, rung.rate};
         }
@@ -372,9 +361,9 @@ enum : uint8_t {
     kRungIdxQam16R12 = 7,
     kRungIdxQam16R23 = 8,
     kRungIdxQam16R34 = 9,
-    kRungIdxQam32R23 = 10,  // turbo only; rectangular 4 x 8 32QAM, cw16
-    kRungIdxQam64R23 = 11,  // turbo only; square 64QAM, cw16
-    kRungIdxQam64R34 = 12,  // turbo only
+    kRungIdxQam32R23 = 10,  // rectangular 4 x 8 32QAM, cw16
+    kRungIdxQam64R23 = 11,  // square 64QAM, cw16
+    kRungIdxQam64R34 = 12,
     kRungIdxCount = 13,  // first unassigned
 };
 
@@ -470,13 +459,21 @@ inline EnvironmentForcedDataProfile forcedDataProfileFromEnvironment() {
     if (const char* env = std::getenv("ULTRA_FORCE_DATA_RATE")) {
         profile.code_rate_present = true;
         const std::string s(env);
+        // Only a rate the data-frame code implements (v2::isImplementedCodeRate): R1/3 has no
+        // code, and forcing it sized frames for a codeword the codec does not produce
+        // (BUG-R13-FRAME-SIZE-VS-CODEC). An unimplemented rate is malformed like a typo.
         if      (s == "R1_4" || s == "r1_4") profile.code_rate = CodeRate::R1_4;
-        else if (s == "R1_3" || s == "r1_3") profile.code_rate = CodeRate::R1_3;
         else if (s == "R1_2" || s == "r1_2") profile.code_rate = CodeRate::R1_2;
         else if (s == "R2_3" || s == "r2_3") profile.code_rate = CodeRate::R2_3;
         else if (s == "R3_4" || s == "r3_4") profile.code_rate = CodeRate::R3_4;
         else if (s == "R5_6" || s == "r5_6") profile.code_rate = CodeRate::R5_6;
         else                                    profile.malformed = true;
+        static_assert(v2::isImplementedCodeRate(CodeRate::R1_4) &&
+                      v2::isImplementedCodeRate(CodeRate::R1_2) &&
+                      v2::isImplementedCodeRate(CodeRate::R2_3) &&
+                      v2::isImplementedCodeRate(CodeRate::R3_4) &&
+                      v2::isImplementedCodeRate(CodeRate::R5_6),
+                      "every forceable rate has a code");
     }
     if (profile.malformed) {
         // Fail the environment override as one unit; never preserve a valid half next
@@ -518,13 +515,11 @@ inline CoherentPick capRxAuthorityInitialRung(Modulation mod,
     return {Modulation::QPSK, CodeRate::R1_2};
 }
 
-// A commanded rung is obeyable only if the LOCAL ladder knows it (the data FEC may
-// differ across ends): clamp defensively rather than transmit a rung the local
-// tables never validated.
+// A commanded rung is obeyable only if the LOCAL ladder knows it: clamp defensively
+// rather than transmit a rung the local tables never validated.
 inline bool coherentRungLocallyEnabled(Modulation mod, CodeRate rate) {
     for (const auto& rung : kCoherentLadderPsk8Exp) {
         if (rung.mod == mod && rung.rate == rate) {
-            if (!coherentRungUsableWithDataFec(rung)) return false;
             for (int c = 0; c < 3; ++c) {
                 if (rung.min_snr_db[c] < kRungDisabledDb) return true;
             }

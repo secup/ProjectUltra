@@ -110,12 +110,14 @@ inline void setEvmRateSelectionForTesting(bool on) {
     setEvmRateSelectionModeForTesting(on ? EvmRateMode::Full : EvmRateMode::Off);
 }
 
-// eta_r: the EVM SNR (dB) at which a frame of rung r decodes with probability 1/2. Measured per
-// frame: tools/measure_ack_fer --frame-log (production geometry, 7.3 Hz dial offset, ITU Good,
-// 3 SNR points x 3 seeds x 24 frames around each waterfall) and the GUI gate's own frames for
-// the rungs the controller visits (docs/EVM_RATE_SELECTION_2026_11_08.md):
+// eta_r: the EVM SNR (dB) at which a frame of rung r decodes with probability 1/2.
 //
-//     rung        harness Good   GUI Good / Moderate
+// Measured first on the LDPC data frame (deleted 2026-12-04), per frame: tools/measure_ack_fer
+// --frame-log (production geometry, 7.3 Hz dial offset, ITU Good, 3 SNR points x 3 seeds x 24
+// frames around each waterfall) and the GUI gate's own frames for the rungs the controller visits
+// (docs/EVM_RATE_SELECTION_2026_11_08.md):
+//
+//     rung        harness Good   GUI Good / Moderate    (LDPC data frames)
 //     QPSK R1/4      4.8            -
 //     QPSK R1/2      5.5            5.85 / -
 //     QPSK R2/3      6.5            6.5 / 6.3
@@ -126,10 +128,16 @@ inline void setEvmRateSelectionForTesting(bool on) {
 //     16QAM R2/3    12.55          12.1 (10-12 dB: 5 %, 12-14 dB: 96 %)
 //     16QAM R3/4    13.9            -
 //
-// 16QAM R3/4 and 32QAM R2/3 (turbo): measure_ack_fer AWGN, production geometry
-// (both cw16), 3 seeds x 40 frames per dB; a failed turbo frame reports no EVM, so eta is the
-// decoded frames' EVM interpolated at the 50 %-FER SNR, taken RELATIVE to 16QAM R2/3 measured the
-// same way (11.38 there): 16QAM R3/4 +0.55 dB, 32QAM R2/3 +3.76 dB.
+// The turbo data frame (the only OFDM data-frame code) moves the same waterfalls by the code's
+// measured gain. GUI gate frames give 8PSK R2/3 -0.44 dB and 16QAM R2/3 -0.52 dB in the EVM
+// domain, matching the measured AWGN FER-10 % gains (8PSK R2/3 0.69, 16QAM R2/3 0.55, QPSK R1/2
+// 0.88, R2/3 0.45, R1/4 > 1 dB); the unmeasured R3/4 rungs take their modulation's R2/3 shift.
+// (The classic-path harness emits no result for a failed turbo frame, so it cannot fit these.)
+//
+// 16QAM R3/4 and 32QAM R2/3: measure_ack_fer AWGN, production geometry (both cw16), 3 seeds x 40
+// frames per dB; a failed turbo frame reports no EVM, so eta is the decoded frames' EVM
+// interpolated at the 50 %-FER SNR, taken RELATIVE to 16QAM R2/3 measured the same way (11.38
+// there): 16QAM R3/4 +0.55 dB, 32QAM R2/3 +3.76 dB.
 //
 // CROSS-RUNG USE. The EVM a frame reads also depends on the rung it was sent on: each rung's
 // pilot/codeword geometry sets its own channel-estimation ceiling (AWGN fits: QPSK ~21.7 dB,
@@ -137,26 +145,7 @@ inline void setEvmRateSelectionForTesting(bool on) {
 // higher than QPSK frames. Below ~15 dB thermal noise dominates and the rungs agree to within
 // 0.1-0.3 dB — and every threshold above sits there — so a frame measured on one rung predicts
 // another's waterfall without a per-rung correction where the decision is made.
-inline float evmDecodeThresholdLdpcDb(uint8_t rung) {
-    switch (rung) {
-        case kRungIdxQpskR14: return 4.8f;
-        case kRungIdxQpskR12: return 5.6f;
-        case kRungIdxQpskR23: return 6.5f;
-        case kRungIdxQpskR34: return 7.1f;
-        case kRungIdxQam8R23: return 9.6f;
-        case kRungIdxQam8R34: return 10.5f;
-        case kRungIdxQam16R12: return 11.4f;
-        case kRungIdxQam16R23: return 12.3f;   // harness 12.55, GUI 12.1
-        case kRungIdxQam16R34: return 13.9f;
-        default: return 99.0f;
-    }
-}
-// TURBO data frames (ULTRA_DATA_FEC=turbo): the same waterfalls shifted by the code's measured
-// gain. GUI gate frames give 8PSK R2/3 -0.44 dB and 16QAM R2/3 -0.52 dB in the EVM domain,
-// matching the measured AWGN FER-10 % gains (8PSK R2/3 0.69, 16QAM R2/3 0.55, QPSK R1/2 0.88,
-// R2/3 0.45, R1/4 > 1 dB); the unmeasured R3/4 rungs take their modulation's R2/3 shift. (The
-// classic-path harness emits no result for a failed turbo frame, so it cannot fit these.)
-inline float evmDecodeThresholdTurboDb(uint8_t rung) {
+inline float evmDecodeThresholdDb(uint8_t rung) {
     switch (rung) {
         case kRungIdxQpskR14: return 3.8f;
         case kRungIdxQpskR12: return 4.7f;
@@ -174,10 +163,6 @@ inline float evmDecodeThresholdTurboDb(uint8_t rung) {
         case kRungIdxQam64R34: return 17.95f;
         default: return 99.0f;
     }
-}
-inline float evmDecodeThresholdDb(uint8_t rung) {
-    return v2::ofdmDataFrameFec() == v2::DataFrameFec::TURBO ? evmDecodeThresholdTurboDb(rung)
-                                                             : evmDecodeThresholdLdpcDb(rung);
 }
 
 // CROSS-CONSTELLATION THRESHOLDS. Each eta_r above is measured on rung r's OWN frames,

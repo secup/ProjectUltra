@@ -6,7 +6,7 @@
 #include "modem_types.hpp"
 #include "ultra/types.hpp"
 #include "ultra/ofdm.hpp"
-#include "ultra/fec.hpp"  // Interleaver, ChannelInterleaver
+#include "ultra/fec.hpp"  // Interleaver
 #include "dsp/impulse_blanker.hpp"
 #include <algorithm>
 #include "fec/codec_factory.hpp"  // ICodec, CodecFactory

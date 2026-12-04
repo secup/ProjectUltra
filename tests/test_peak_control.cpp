@@ -39,7 +39,7 @@ int main() {
     float prev_h = -1.0f;
     bool monotone = true, positive = true;
     for (uint8_t r = protocol::kRungIdxQpskR14; r < protocol::kRungIdxCount; ++r) {
-        const float eta = protocol::evmDecodeThresholdTurboDb(r);
+        const float eta = protocol::evmDecodeThresholdDb(r);
         const auto c = pc::chooseHeadroom(eta);
         std::printf("  rung %u eta %.2f -> h %.0f dB, gain %+.2f dB, D %.1f dB\n", r, eta, c.h_db,
                     c.gain_db, c.sdr_db);
@@ -54,9 +54,9 @@ int main() {
     bool inverse = true, identity = true;
     for (uint8_t a = protocol::kRungIdxQpskR14; a < protocol::kRungIdxCount; ++a) {
         for (uint8_t b = protocol::kRungIdxQpskR14; b < protocol::kRungIdxCount; ++b) {
-            const auto ca = pc::chooseHeadroom(protocol::evmDecodeThresholdTurboDb(a));
-            const auto cb = pc::chooseHeadroom(protocol::evmDecodeThresholdTurboDb(b));
-            const float eta_b = protocol::evmDecodeThresholdTurboDb(b);
+            const auto ca = pc::chooseHeadroom(protocol::evmDecodeThresholdDb(a));
+            const auto cb = pc::chooseHeadroom(protocol::evmDecodeThresholdDb(b));
+            const float eta_b = protocol::evmDecodeThresholdDb(b);
             const float on_a = pc::thresholdOnFramesOfRungDb(eta_b, ca, cb);
             if (on_a >= 99.0f) continue;
             const float back = pc::predictEvmAcrossRungsDb(on_a, ca, cb);
@@ -71,9 +71,9 @@ int main() {
     // frames: thermal needed at 16QAM 1/(1/11.75dB - 1/18.45dB) = 12.79 dB, +1.30 dB power
     // difference = 14.09 dB at QPSK, read through QPSK's floor = 10.42 dB (hand calculation).
     {
-        const auto q = pc::chooseHeadroom(protocol::evmDecodeThresholdTurboDb(protocol::kRungIdxQpskR12));
-        const auto m = pc::chooseHeadroom(protocol::evmDecodeThresholdTurboDb(protocol::kRungIdxQam16R23));
-        const float eta = protocol::evmDecodeThresholdTurboDb(protocol::kRungIdxQam16R23);
+        const auto q = pc::chooseHeadroom(protocol::evmDecodeThresholdDb(protocol::kRungIdxQpskR12));
+        const auto m = pc::chooseHeadroom(protocol::evmDecodeThresholdDb(protocol::kRungIdxQam16R23));
+        const float eta = protocol::evmDecodeThresholdDb(protocol::kRungIdxQam16R23);
         const float on_q = pc::thresholdOnFramesOfRungDb(eta, q, m);
         std::printf("  16QAM R2/3 threshold %.2f dB on its own frames, %.2f dB on QPSK R1/2 frames\n",
                     eta, on_q);
@@ -118,7 +118,7 @@ int main() {
     const float df = float(cfg.sample_rate) / float(cfg.fft_size);
     const float lo = ofdm_pilots::carrierFrequencyHzForLogical(cfg, 0) - 3 * df;
     const float hi = ofdm_pilots::carrierFrequencyHzForLogical(cfg, cfg.num_carriers - 1) + 3 * df;
-    const auto choice = pc::chooseHeadroom(protocol::evmDecodeThresholdTurboDb(protocol::kRungIdxQpskR12));
+    const auto choice = pc::chooseHeadroom(protocol::evmDecodeThresholdDb(protocol::kRungIdxQpskR12));
     const auto r = pc::apply(burst, choice.h_db, float(cfg.sample_rate), lo, hi);
     std::printf("  QPSK R1/2 burst: h %.0f dB, crest %.2f -> %.2f dB\n", choice.h_db, r.pre_crest_db,
                 r.post_crest_db);

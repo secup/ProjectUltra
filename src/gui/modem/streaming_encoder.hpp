@@ -49,8 +49,6 @@ struct EncoderConfig {
     int bits_per_symbol = 106;      // data_carriers * bits_per_carrier (DQPSK=2)
     bool use_pilots = true;
     int pilot_spacing = 10;
-    bool use_channel_interleave = true;   // Spreads coded bits across carriers for fading resistance
-    bool use_frame_interleave = true;
 };
 
 // Per-encode ownership for the DATA group's group-start anchor.  Keeping this
@@ -179,20 +177,14 @@ public:
     IWaveform* getWaveform() { return waveform_.get(); }
 
     // ========================================================================
-    // INTERLEAVING CONTROL
+    // CARRIER / FRAME GEOMETRY CONTROL
     // ========================================================================
-
-    void setChannelInterleave(bool enable) { use_channel_interleave_ = enable; }
-    bool getChannelInterleave() const { return use_channel_interleave_; }
 
     void setCarrierMask(uint64_t active_mask);
     uint64_t getCarrierMask() const { return carrier_mask_; }
 
     void setCarrierLdpcInterleaver(bool enable);
     bool getCarrierLdpcInterleaver() const { return use_carrier_ldpc_interleaver_; }
-
-    // Frame interleaving is always enabled for OFDM
-    bool getFrameInterleave() const { return use_frame_interleave_; }
 
     void setFixedFrameCodewords(int cw_count) {
         fixed_frame_codewords_ = v2::sanitizeFixedFrameCodewords(cw_count);
@@ -239,10 +231,7 @@ private:
     // Create/recreate waveform based on current mode
     void createWaveform();
 
-    // Create channel interleaver with correct parameters
-    void updateInterleaver();
-
-    // Encode frame bytes to coded bytes (LDPC + interleaving)
+    // Encode frame bytes to coded air bytes (control: LDPC; OFDM DATA: one turbo codeword)
     Bytes encodeFrameBytes(const Bytes& frame_data);
     // The code rate for a DATA frame sent on its own (no burst descriptor): the lowest rate on the
     // session's pilot grid that holds its payload, else the session rate (INV-LONE-RATE-001).
@@ -286,10 +275,6 @@ private:
     MultiCarrierDPSKConfig mc_dpsk_config_ = mc_dpsk_presets::level8();
     bool narrowband_control_ = false;  // Use narrowband MC-DPSK for control/handshake
 
-    // Interleaving
-    std::unique_ptr<ChannelInterleaver> channel_interleaver_;
-    bool use_channel_interleave_ = true;
-    bool use_frame_interleave_ = true;     // Always on for OFDM
     uint64_t carrier_mask_ = UINT64_MAX;
     // Enabled only after both peers negotiate PHY_MASK_V1. A local-only
     // CarrierLDPC permutation is a different wire image and is not decodable

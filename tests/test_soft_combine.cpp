@@ -415,25 +415,20 @@ void test_phy_field_disambiguation() {
     base.rate = CodeRate::R1_2;
     base.cw_count = 4;
     base.modulation = ultra::Modulation::DQPSK;
-    base.channel_interleave = 0;
     base.carrier_count_hash = 0xAA;
 
     auto with_mod = base; with_mod.modulation = ultra::Modulation::QAM16;
-    auto with_il = base;  with_il.channel_interleave = 1;
     auto with_cc = base;  with_cc.carrier_count_hash = 0xBB;
 
     buffer.combine(base, {2.0f}, out); buffer.retain(base, out);
     buffer.combine(with_mod, {3.0f}, out); buffer.retain(with_mod, out);
-    buffer.combine(with_il,  {4.0f}, out); buffer.retain(with_il, out);
     buffer.combine(with_cc,  {5.0f}, out); buffer.retain(with_cc, out);
 
-    CHECK(buffer.size() == 4, "modulation/interleave/carrier_count must each disambiguate");
+    CHECK(buffer.size() == 3, "modulation/carrier_count must each disambiguate");
     CHECK(buffer.combine(base, {1.0f}, out) == 2 && vecNear(out, {3.0f}),
           "base entry stays isolated from PHY-variant siblings");
     CHECK(buffer.combine(with_mod, {1.0f}, out) == 2 && vecNear(out, {4.0f}),
           "different modulation must not cross-pollinate");
-    CHECK(buffer.combine(with_il,  {1.0f}, out) == 2 && vecNear(out, {5.0f}),
-          "different channel_interleave must not cross-pollinate");
     CHECK(buffer.combine(with_cc,  {1.0f}, out) == 2 && vecNear(out, {6.0f}),
           "different carrier_count_hash must not cross-pollinate");
     pass("phy field disambiguation");
@@ -541,7 +536,6 @@ void test_makeKey_basic_field_propagation() {
     in.cw_count = 4;
     in.cw_index = 3;
     in.modulation = ultra::Modulation::QPSK;
-    in.channel_interleave = true;
     in.physical_burst_end = true;
     in.waveform_mode = 0x05;       // OFDM_CHIRP
     in.ofdm_data_carriers = 30;
@@ -553,10 +547,9 @@ void test_makeKey_basic_field_propagation() {
     CHECK(k.cw_count == 4, "cw_count");
     CHECK(k.cw_index == 3, "cw_index");
     CHECK(k.modulation == ultra::Modulation::QPSK, "modulation");
-    CHECK(k.channel_interleave == 1, "channel_interleave true → 1");
     CHECK(k.physical_burst_end == 1, "physical_burst_end true → 1");
     CHECK(k.carrier_count_hash != 0, "carrier_count_hash nonzero");
-    pass("makeKey populates all fields and channel_interleave bool→byte");
+    pass("makeKey populates all fields and physical_burst_end bool→byte");
 }
 
 void test_makeKey_carrier_hash_distinguishes_waveform_mode() {
@@ -600,7 +593,7 @@ void test_makeKey_carrier_hash_stable_for_same_inputs() {
 
 void test_makeKey_zero_sender_hash_preserved() {
     // Zero sender_hash is the "HARQ disabled for this frame" sentinel
-    // (see combine() / streaming_decoder buildHarqKey return value).
+    // (see combine()).
     // makeKey must not synthesize a nonzero hash from other fields.
     SoftCombineBuffer::HarqKeyInputs in;
     in.sender_hash = 0;
@@ -611,15 +604,6 @@ void test_makeKey_zero_sender_hash_preserved() {
     auto k = SoftCombineBuffer::makeKey(in);
     CHECK(k.sender_hash == 0, "sender_hash zero must propagate (HARQ-disabled sentinel)");
     pass("makeKey preserves zero sender_hash sentinel");
-}
-
-void test_makeKey_channel_interleave_false_is_zero() {
-    SoftCombineBuffer::HarqKeyInputs in;
-    in.sender_hash = 1;
-    in.channel_interleave = false;
-    auto k = SoftCombineBuffer::makeKey(in);
-    CHECK(k.channel_interleave == 0, "channel_interleave false → 0");
-    pass("channel_interleave false maps to 0");
 }
 
 void test_makeKey_physical_tail_variant_separates_llr_history() {
@@ -677,7 +661,6 @@ int main() {
     test_makeKey_carrier_hash_distinguishes_data_carriers();
     test_makeKey_carrier_hash_stable_for_same_inputs();
     test_makeKey_zero_sender_hash_preserved();
-    test_makeKey_channel_interleave_false_is_zero();
     test_makeKey_physical_tail_variant_separates_llr_history();
 
     std::cout << "\nSoftCombineBuffer tests: " << tests_passed << " passed, "

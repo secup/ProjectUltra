@@ -3,6 +3,7 @@
 
 #include "fec/turbo_codec.hpp"
 #include "mcdpsk_frame.hpp"
+#include "ultra/timing_profiler.hpp"
 
 #include <algorithm>
 
@@ -146,6 +147,10 @@ DecodeResult decode(std::span<const float> air_llrs, CodeRate rate, int cw_count
 v2::CodewordStatus decodeStatus(const std::vector<float>& air_soft, CodeRate rate, int cw_count,
                                 uint32_t src_hash, uint32_t dst_hash,
                                 bool session_known, DecodeResult* detail) {
+    // One OFDM DATA-frame decode: the receiver's fixed-frame decode bucket (one sample per frame
+    // decode attempt, as decodeFixedFrame counts the LDPC fixed frames).
+    ultra::timing::ScopedTimer _profile_(
+        ultra::timing::globalDecoderProfile().decode_fixed_frame_total);
     v2::CodewordStatus status = v2::turboFrameStatusShell(air_soft, cw_count);
     DecodeResult d = decode(std::span<const float>(air_soft.data(), air_soft.size()), rate,
                             cw_count, src_hash, dst_hash, session_known);

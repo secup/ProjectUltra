@@ -98,7 +98,6 @@ struct SingleCWHistogram {
 enum class SingleCWCallSite {
     Default,        // code-rate fallback, small-frame recovery, salvage
     ControlFirst,   // control-first ACK path (streaming_decoder.cpp:1098)
-    Cw0Peek,        // CW0 peek path (streaming_decoder.cpp:1294)
 };
 
 // |LLR|_avg distribution for 1-CW probes, split by decode outcome.
@@ -145,24 +144,13 @@ struct DecoderProfile {
     PhaseStats cw0_peek_1cw;
     PhaseStats ofdm_cw0_probe_decode;
     PhaseStats failed_4cw_after_peek;
-    // Default-OFF HARQ counterfactual decoder-region timing. Each sample is
-    // one full-schedule CW call (including cache construction); frame-evaluation
-    // samples cover assembly, CRC, cache lookup, and any factor recovery for one
-    // counterfactual frame. The outer decode_fixed_frame_total remains the
-    // authoritative end-to-end RX-worker wall time including all bookkeeping.
-    PhaseStats harq_shadow_fresh_decode;
-    PhaseStats harq_shadow_frame_evaluation;
-    PhaseStats harq_lazy_fresh_decode;
-    PhaseStats harq_lazy_frame_evaluation;
     std::atomic<uint64_t> low_llr_escalation_skipped{0};
 
     // Per-call-site retry-attempt histograms for robustDecodeSingleCW().
-    // Three sites of interest (rest grouped under "default"):
+    // Two sites of interest (rest grouped under "default"):
     //   control_first — ACK decode path at streaming_decoder.cpp:1098
-    //   cw0_peek      — CW0 peek path at streaming_decoder.cpp:1294
     //   default       — code-rate fallback, small-frame recovery, salvage
     SingleCWHistogram robust_cw_control_first;
-    SingleCWHistogram robust_cw_cw0_peek;
     SingleCWHistogram robust_cw_default;
 
     // Probe-skip counter (Step 3: skip raw CW0 probe on known-4-CW data frames).
@@ -178,30 +166,6 @@ struct DecoderProfile {
     LLRHistogram llr_dist_control_first;
     LLRHistogram llr_dist_cw0_peek;
 
-    // HARQ key-build outcomes: a key is built only from a decoded header.
-    std::atomic<uint64_t> harq_key_build_success{0};
-    std::atomic<uint64_t> harq_key_build_failed{0};
-    // Frame-validated fresh-only rescue: at least one failed combined CW was
-    // replaced by its exact fresh schedule and the resulting (possibly hybrid)
-    // frame passed complete header+CRC. Counted per frame, never on syndrome
-    // alone. all_fresh_frame_rescue is the strict all-fresh subset where the
-    // production frame failed CRC and the complete all-fresh baseline passed.
-    std::atomic<uint64_t> harq_fresh_rescue{0};
-    std::atomic<uint64_t> harq_all_fresh_frame_rescue{0};
-    // Default-OFF causal shadow: after a combined sum decodes, run the exact
-    // production schedule on the fresh observation with a separate decoder.
-    // These counters distinguish "both would pass" from a proven
-    // combine-only win without changing the production verdict; two distinct
-    // CRC-valid byte strings are reported as divergent/inconclusive.
-    std::atomic<uint64_t> harq_shadow_eligible{0};
-    std::atomic<uint64_t> harq_shadow_both_pass{0};
-    std::atomic<uint64_t> harq_shadow_combine_only{0};
-    std::atomic<uint64_t> harq_shadow_divergent{0};
-    // Neither production nor the exact all-fresh counterfactual produced a
-    // valid frame. Recorded lazily on failed combined frames even with the
-    // shadow diagnostic off.
-    std::atomic<uint64_t> harq_double_fail{0};
-
     void reset() {
         detect_data_sync.reset();
         ofdm_process_total.reset();
@@ -214,28 +178,14 @@ struct DecoderProfile {
         cw0_peek_1cw.reset();
         ofdm_cw0_probe_decode.reset();
         failed_4cw_after_peek.reset();
-        harq_shadow_fresh_decode.reset();
-        harq_shadow_frame_evaluation.reset();
-        harq_lazy_fresh_decode.reset();
-        harq_lazy_frame_evaluation.reset();
         low_llr_escalation_skipped.store(0);
         robust_cw_control_first.reset();
-        robust_cw_cw0_peek.reset();
         robust_cw_default.reset();
         raw_cw0_probe_skipped.store(0);
         low_llr_1cw_skipped_control_first.store(0);
         low_llr_1cw_skipped_cw0_peek.store(0);
         llr_dist_control_first.reset();
         llr_dist_cw0_peek.reset();
-        harq_key_build_success.store(0);
-        harq_key_build_failed.store(0);
-        harq_fresh_rescue.store(0);
-        harq_all_fresh_frame_rescue.store(0);
-        harq_shadow_eligible.store(0);
-        harq_shadow_both_pass.store(0);
-        harq_shadow_combine_only.store(0);
-        harq_shadow_divergent.store(0);
-        harq_double_fail.store(0);
     }
 };
 
