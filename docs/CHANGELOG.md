@@ -10,6 +10,23 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — infrastructure map reconciled with the code (knob inventory)
+
+An audit of every `ULTRA_*` read in src/ and include/ against `docs/MODEM_INFRASTRUCTURE_MAP.md`
+found the map wrong in three ways. (1) Sixteen knobs that the 2026-11-28/29 cleanup froze at their
+defaults still had 🟢 ACTIVE / 🟡 EXPERIMENTAL rows (`ASYNC_ACK_NOVELTY`, `BURST_ESC_STREAK`,
+`CHEAP_REANCHOR`, `COMMANDED_GEOMETRY`, `CONTROL_WHITEN`, `CRATER_REANCHOR_HOLD`,
+`DESCRIPTOR_KNOWN_BITS`, `DESCRIPTOR_WINDOW_ANCHOR`, `ENTRY_PROBE`, `INFLIGHT_RTO`,
+`LATENT_RELAX_DB`, `NOTCH_NV`, `OFDM_COMPACT_FRAME`, `SACK_SALVAGE`, `SCO_TRACK`,
+`ZF_LLR_UNBIAS`), plus `LDPC_Z`, `LEGACY_OFDM_GROUP_ACK` and `TNC_BULK_ACCUM`, removed long ago:
+all now say REMOVED with the commit. (2) Duplicate rows folded (`ADAPTIVE_RTO`, `AUDIO_BUFFER` x3,
+`MAX_BURST_AIRTIME_MS`, `TXLAT_DIAG` - one of which claimed the knob was not in the tree). (3) Live
+knobs with no row got one (`ALC_MAX_DRIVE`, `CHANNEL_DELAY_MS`, the GUI operator-event knobs,
+`HARQ_DEBUG_SEQ/_CW`, `HARQ_SHADOW_FRESH`, `PHY_DIAG_LOG`, `R12/R23/R34_PILOT_SPACING`,
+`NARROW_RUNG_CAP`, `TNC_ACCUM_PROBE`, `TNC_FLUSH_LOG`); stale file:line fixed
+(`FORCE_DATA_MOD/_RATE`, `CHANNEL_DOPPLER_HZ`, `GENIE_DATA_AIDED`, which only tools read). The §6
+"kept on purpose" list no longer names deleted knobs. Docs only.
+
 ## 2026-12-04 — waveform follow by agreement (`ULTRA_WAVEFORM_FOLLOW=1`) deleted
 
 Operator decision (remove the rig-A/B baselines). Dual-listen, the default since 2026-11-11, is the
