@@ -899,6 +899,20 @@ peaked 15.3 dB over the burst RMS against the data's own 12.3-13.3 dB, holding e
 codewords untouched, the codec wrapper, descriptor envelope peak 13.1 -> 10.3 dB, fill bound).
 ---
 
+## Addressing Invariants (2026-12-04)
+
+### INV-ADDR-HASH-001: no callsign takes a reserved address
+
+The 24-bit callsign hash (`v2::hashCallsign`, DJB2) never returns 0 (`kNoAddressHash`: "no address /
+no session" - `ModemEngine::setMcDpskSessionAddresses(0, 0)`, the compact-frame gates, the data and
+chase combiners, the handshake's responder check) or 0xFFFFFF (`kBroadcastHash`: accepted by every
+station). A reserved DJB2 result takes one more round with a fixed byte (`isAssignableCallsignHash`).
+Until 2026-12-04 real-format callsigns hashed onto both (KM0FBW -> 0: compact frames, MC-DPSK data
+combining and OFDM chase combining off for the whole session, and an OFDM file chunk cut at the compact
+capacity never fit the v2 layout; FP6AVM -> 0xFFFFFF: read as broadcast; BUG-CALLSIGN-HASH-RESERVED).
+Any new sentinel address must be added to `isAssignableCallsignHash`, never tested ad hoc. Test:
+FrameV2 `no callsign hashes to a reserved address`.
+
 ## Sample Position Invariants
 
 ### INV-POS-001: detectSync() Returns TRAINING Start, Not Data Start

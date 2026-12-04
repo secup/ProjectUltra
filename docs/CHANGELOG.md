@@ -10,6 +10,20 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04: no callsign hashes to a reserved address (BUG-CALLSIGN-HASH-RESERVED)
+
+**Broken:** the 24-bit callsign hash put real-format callsigns on 0 (KM0FBW, AD4GTG, ...: read as "no
+session" by the compact-frame gates and the combiners, so those sessions ran on v2 codeword chains, and
+OFDM file chunks cut at the compact capacity could not be carried) and on 0xFFFFFF (FP6AVM, ...: the
+broadcast address).
+
+**Changed:** `v2::hashCallsign` gives a reserved result one more DJB2 round
+(`v2::isAssignableCallsignHash`, `kNoAddressHash`, `kBroadcastHash`; INV-ADDR-HASH-001). Other callsigns
+are unchanged; the twelve affected ones are not compatible with older builds.
+
+**Verify:** FrameV2 test (fails without the fix); `ultra ptx -s KM0FBW` sends the compact frame, `ultra
+prx` decodes it.
+
 ## 2026-12-04: six never-read Connection members and an unused decoder helper deleted
 
 `burst_file_payload_`, `burst_file_cursor_`, `burst_pending_advance_`, `burst_chunk_seq_` (the old

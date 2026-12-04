@@ -1585,10 +1585,37 @@ void test_wire_data_mode_validation() {
     }
 }
 
+void test_callsign_hash_never_reserved() {
+    TEST("no callsign hashes to a reserved address (0 = no session, 0xFFFFFF = broadcast)") {
+        auto require = [](bool ok, const std::string& what) {
+            if (!ok) throw std::runtime_error(what);
+        };
+        // Plain DJB2 maps these real-format callsigns to 0 or to 0xFFFFFF.
+        for (const char* call : {"KM0FBW", "KZ6ADG", "AD4GTG", "FP6ASW", "GG3KGZ", "GT3NAJ",
+                                 "TW5OVJ", "VR4DIX", "XH6BYX", "FP6AVM", "GG3KHJ", "GT3NNZ"}) {
+            const uint32_t h = hashCallsign(call);
+            require(isAssignableCallsignHash(h) && h <= 0xFFFFFF,
+                    std::string(call) + " hashes to a reserved address");
+            require(hashCallsign(call) == h, "hash must be deterministic");
+        }
+        // Every other callsign keeps its hash (the extra round runs only on a reserved value).
+        require(hashCallsign("VA2MVR") == ((static_cast<uint32_t>([] {
+                    uint32_t x = 5381;
+                    for (char c : std::string("VA2MVR")) x = ((x << 5) + x) ^ static_cast<uint8_t>(c);
+                    return x;
+                }())) & 0xFFFFFF),
+                "an ordinary callsign's hash is unchanged");
+        PASS();
+    } catch (const std::exception& e) {
+        FAIL(e.what());
+    }
+}
+
 int main() {
     std::cout << "=== ULTRA Protocol v2 Frame Tests ===\n\n";
 
     test_callsign_hashing();
+    test_callsign_hash_never_reserved();
     test_callsign_validation_and_ping();
     test_channel_report_and_quantizers();
     test_control_frame_size();

@@ -290,10 +290,20 @@ namespace v2 {
 // ============================================================================
 // Callsign hashing (DJB2, 24-bit)
 // ============================================================================
+// Two 24-bit values are RESERVED and no callsign may hash to them: 0 means "no address" (a decoder
+// or combiner without a session, ModemEngine::setMcDpskSessionAddresses) and 0xFFFFFF is the
+// broadcast destination every station accepts. Plain DJB2 maps real callsigns onto both (KM0FBW and
+// AD4GTG hash to 0, which turned compact frames, data combining and chase combining off for the
+// whole session; FP6AVM and GG3KHJ to 0xFFFFFF, every frame to them read as broadcast). A reserved
+// result takes one more DJB2 round with a fixed byte; one round always leaves the reserved set
+// (low 24 bits 0 -> 0x2F, 0xFFFFFF -> 33 x 0xFFFFFF ^ 0x2F = 0xFFFFF0), so no loop.
 uint32_t hashCallsign(const std::string& callsign) {
     uint32_t hash = 5381;
     for (char c : callsign) {
         hash = ((hash << 5) + hash) ^ static_cast<uint8_t>(std::toupper(c));
+    }
+    if (!isAssignableCallsignHash(hash & 0xFFFFFF)) {
+        hash = ((hash << 5) + hash) ^ 0x2Fu;
     }
     return hash & 0xFFFFFF;  // 24 bits
 }

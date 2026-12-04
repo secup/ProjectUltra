@@ -320,7 +320,15 @@ inline constexpr uint8_t epochToFlags(uint8_t epoch) {
 }
 
 // 24-bit callsign hash (DJB2 algorithm, truncated)
+// 24-bit callsign hash (DJB2). Never returns a reserved address (isAssignableCallsignHash).
 uint32_t hashCallsign(const std::string& callsign);
+
+// The 24-bit address values no callsign may take: 0 = no address / no session, 0xFFFFFF = broadcast.
+inline constexpr uint32_t kNoAddressHash = 0;
+inline constexpr uint32_t kBroadcastHash = 0xFFFFFF;
+inline constexpr bool isAssignableCallsignHash(uint32_t hash24) {
+    return hash24 != kNoAddressHash && hash24 != kBroadcastHash;
+}
 
 // Check if a type is a control frame (1 codeword = 20 bytes)
 // DISCONNECT is treated as a control frame so it gets the hardened 1-CW

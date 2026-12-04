@@ -3724,6 +3724,27 @@ Current blockers:
 
 ## Fixed Bugs
 
+### BUG-CALLSIGN-HASH-RESERVED (FIXED 2026-12-04) — was P1 for the affected operators: a callsign hashing to 0 ran its sessions without compact frames; one hashing to 0xFFFFFF was read as broadcast
+
+`v2::hashCallsign` (24-bit DJB2) maps real-format callsigns onto the two reserved addresses: KM0FBW,
+KZ6ADG, AD4GTG, FP6ASW, GG3KGZ, GT3NAJ, TW5OVJ, VR4DIX, XH6BYX onto 0 and FP6AVM, GG3KHJ, GT3NNZ onto
+0xFFFFFF (a brute force over 1-2 letters, a digit, 1-3 letters; ~1 in 8 million calls each). Every
+compact-frame gate reads 0 as "no session" (`ModemEngine::setMcDpskSessionAddresses`,
+`StreamingDecoder::mcDpskCompactActive`, the OFDM `session_known`), as do the MC-DPSK data combiner, the
+OFDM chase combiner (`soft_combine.cpp`) and the handshake's authoritative-responder check: such a
+session ran MC-DPSK on v2 codeword chains (`ultra ptx -s KM0FBW`: "30 bytes -> 2 CWs" instead of the
+compact frame) and, on OFDM, cut chunks at the compact capacity that the v2 layout cannot carry (the
+encoder truncates them: a file transfer should never complete; read from the code, not run). 0xFFFFFF is
+the broadcast destination every station accepts. Found by the DATA_REPAIR reachability audit (the
+multi-codeword repair path is reachable only through this).
+
+**Fixed:** a reserved DJB2 result takes one more round (`isAssignableCallsignHash`, INV-ADDR-HASH-001);
+every other callsign keeps its hash. `ultra ptx -s KM0FBW` now sends the compact frame and `ultra prx`
+decodes it from 0x00002F. Not over-the-air compatible with older builds for the twelve callsigns above.
+Test: FrameV2 `no callsign hashes to a reserved address` (fails "KM0FBW hashes to a reserved address"
+without the fix).
+
+
 ### BUG-BURST-BUDGET-COUNTS-ABSENT-CHIRP (CLOSED 2026-12-04, no change: the phantom chirp is load-bearing margin) — warm groups are sized and timed as if their descriptor carried the 1.2 s chirp
 
 `connection_policy::wideOFDMBurstAirtimeMs` and `Connection::physicalDataRoundTiming` add the 1.2 s chirp
