@@ -303,7 +303,6 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
 
     // Reset state but preserve config
     impl_->soft_bits.clear();
-    impl_->demod_data.clear();
     impl_->rx_buffer.clear();
     impl_->synced_symbol_count.store(0);
     impl_->mixer.reset();
@@ -602,7 +601,6 @@ void OFDMDemodulator::reset() {
     impl_->synced_symbol_count.store(0);
     impl_->rx_buffer.clear();
     impl_->soft_bits.clear();
-    impl_->demod_data.clear();
     std::fill(impl_->channel_estimate.begin(), impl_->channel_estimate.end(), Complex(1, 0));
     impl_->snr_symbol_count = 0;
     impl_->estimated_snr_linear = 1.0f;

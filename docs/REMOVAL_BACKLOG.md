@@ -155,7 +155,7 @@ here causes a wrong deletion later. Move finished items to *Completed* with the 
   cleanup may consolidate shared fragment code only with byte-exact text/binary/file and
   half-duplex turn regressions in place; it must not revive this removal item.
 
-### R3. Differential on the OFDM band — `DONE` (selection + RX demod/control code removal); TX-modulator differential is the remaining follow-up
+### R3a. Differential on the OFDM band — `DONE` (selection + RX demod/control code removal); TX-modulator differential is the remaining follow-up
 - **What:** retire differential modulation from the **wideband OFDM_CHIRP** band. SNR ≥ 10
   (AWGN/Good/Moderate) → coherent QPSK; Poor → MC-DPSK.
 - **Why:** mode selection routes SNR<10 / Poor → MC-DPSK (differential, its real home) and SNR≥10 →
@@ -502,8 +502,10 @@ Sourced from `MODEM_INFRASTRUCTURE_MAP.md §7` (file:line authoritative there):
   wire-compat (reserved values): `WaveformMode` and `FrameType` values are NOT deleted.
 - **R5 — OBSOLETE 2026-11-29: 32QAM and 64QAM are live rungs now; keep the mappers.** Dead constellation mappers — QAM32/64/256 in `modulator.cpp:85` (`mapBits`):
   no auto rung reaches them. Confirm no forced-mod test path first.
-- **R6. `carrier_ldpc_interleaver`** — default-off diversity layer, auto-on only on masked
-  carriers; likely removable. Confirm the masked-carrier path is truly unused first.
+- **R6 — OBSOLETE 2026-12-04: the carrier-LDPC interleaver is LIVE.** It is negotiated in every
+  CONNECT_ACK whose two stations carry PHY_MASK_V1 (`Connection::setPhyMaskV1Negotiated`, wired for the
+  GUI and the TNC in `modem_protocol_binding.hpp`, BUG-TNC-PHY-MASK-NOT-WIRED) and spreads each codeword
+  across the carriers on every OFDM data frame, turbo included. Not a removal candidate.
 - **R20 — DONE 2026-11-24.** `OFDMDemodulator::Impl::huntForCodeword` (`ofdm_sync.cpp`, declared in
   `demodulator_impl.hpp`) — no callers (2026-11-10). It recognizes a frame only by the RAW magic
   `55 4C`, so it would also miss whitened OFDM control frames (INV-FRAME-WHITEN-001) if revived.

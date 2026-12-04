@@ -247,7 +247,6 @@ float MyWaveform::getEstimatedCFO() const {
 #include "waveform_factory.hpp"
 #include "mc_dpsk_waveform.hpp"
 #include "ofdm_chirp_waveform.hpp"
-#include "ofdm_cox_waveform.hpp"
 #include "my_waveform.hpp"  // ADD THIS
 
 namespace ultra {
@@ -403,8 +402,7 @@ Reference these existing implementations:
 | File | Waveform | Sync Method | Notes |
 |------|----------|-------------|-------|
 | `mc_dpsk_waveform.cpp` | MC-DPSK | Dual chirp | Good example for chirp sync |
-| `ofdm_chirp_waveform.cpp` | OFDM+DQPSK | Dual chirp | OFDM with chirp |
-| `ofdm_cox_waveform.cpp` | OFDM | Schmidl-Cox | Different sync method |
+| `ofdm_chirp_waveform.cpp` | coherent OFDM (QPSK-64QAM) | Dual chirp at connect, frame structure / light LTS after | The wideband and 500 Hz OFDM waveform |
 
 ---
 

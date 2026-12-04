@@ -181,7 +181,6 @@ struct OFDMDemodulator::Impl {
     size_t active_ldpc_block_size = 648;
 
     // Output data
-    Bytes demod_data;
     std::vector<float> soft_bits;
 
     // Constellation display (latest equalized symbols)

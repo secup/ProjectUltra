@@ -36,7 +36,7 @@ brew install sdl2                              # macOS
 ```bash
 cmake .. -DULTRA_BUILD_GUI=OFF -DULTRA_BUILD_TESTS=OFF
 make -j4
-# Builds only: ultra, cli_simulator, test tools
+# Builds only: ultra, ultra_tnc, ota_simulator, measurement tools
 ```
 
 ---
@@ -85,8 +85,6 @@ make -j4
 |--------|--------|--------------|---------|
 | `ultra` | main.cpp + modem_engine | ultra_core | CLI tool |
 | `ultra_gui` | gui/*.cpp + imgui | ultra_core, SDL2, OpenGL | GUI app |
-| `cli_simulator` | cli_simulator.cpp | ultra_core | Protocol simulator |
-| `test_waveform_simple` | test_waveform_simple.cpp | ultra_core | Waveform smoke test |
 
 ### Unit/Integration Test Targets (`tests/`)
 
@@ -259,8 +257,6 @@ build/
 ├── libultra_core.a      # Core library
 ├── ultra                 # CLI tool
 ├── ultra_gui             # GUI app (if SDL2+OpenGL)
-├── cli_simulator         # Protocol simulator
-├── test_waveform_simple  # Waveform smoke test
 ├── tests/*               # Test executables from tests/CMakeLists.txt
 ├── compile_commands.json # IDE integration
 └── CMakeFiles/

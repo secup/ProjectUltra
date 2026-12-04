@@ -10,6 +10,15 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — R3 leftovers: an unused sync interface, a never-read buffer, a constant parameter
+
+`src/sync/sync_interface.hpp` (`ISyncMethod`, naming classes that never existed) was included nowhere;
+`OFDMDemodulator::Impl::demod_data` was only ever cleared; `createOFDMSymbol`'s `include_pilots` was
+`true` at both remaining calls. Deleted. Docs: ADDING_NEW_WAVEFORM no longer lists the removed
+`ofdm_cox_waveform`; BUILD_SYSTEM no longer lists the retired `cli_simulator` / `test_waveform_simple`;
+REMOVAL_BACKLOG R6 marked obsolete (the carrier-LDPC interleaver is live: PHY_MASK_V1 negotiation) and
+the second "R3" renamed R3a. No behaviour change.
+
 ## 2026-12-04 — R3 finished: the test-only Schmidl-Cox chain deleted
 
 The Schmidl-Cox (S-C) OFDM preamble and its self-synchronizing receive chain had no production

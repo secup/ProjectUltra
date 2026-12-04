@@ -224,7 +224,6 @@ struct OFDMModulator::Impl {
     }
 
     const std::vector<Complex>& createOFDMSymbol(const std::vector<Complex>& data_symbols,
-                                                bool include_pilots = true,
                                                 uint64_t active_carrier_mask = UINT64_MAX,
                                                 bool carrier_mask_enabled = false,
                                                 bool genie_capture = false) {
@@ -240,12 +239,10 @@ struct OFDMModulator::Impl {
         }
 
         // Add pilots
-        if (include_pilots) {
-            for (size_t i = 0; i < pilot_carrier_indices.size(); ++i) {
-                const bool active = !carrier_mask_enabled ||
-                    carrierMaskActive(active_carrier_mask, pilot_logical_carrier_indices[i]);
-                freq_domain[pilot_carrier_indices[i]] = active ? pilot_sequence[i] : Complex(0, 0);
-            }
+        for (size_t i = 0; i < pilot_carrier_indices.size(); ++i) {
+            const bool active = !carrier_mask_enabled ||
+                carrierMaskActive(active_carrier_mask, pilot_logical_carrier_indices[i]);
+            freq_domain[pilot_carrier_indices[i]] = active ? pilot_sequence[i] : Complex(0, 0);
         }
 
         // Diag (ULTRA_GENIE_DATA_AIDED): capture the exact transmitted
@@ -405,7 +402,7 @@ Samples OFDMModulator::modulate(ByteSpan data, Modulation mod,
         }
 
         // Create OFDM symbol
-        const auto& complex_symbol = impl_->createOFDMSymbol(symbol_data, true,
+        const auto& complex_symbol = impl_->createOFDMSymbol(symbol_data,
                                                             active_carrier_mask,
                                                             carrier_mask_enabled,
                                                             /*genie_capture=*/true);
@@ -470,7 +467,7 @@ Samples OFDMModulator::generateTrainingSymbols(int count) {
     // (complexToReal advances the mixer, so we can't reuse the same samples)
     // Note: createOFDMSymbol already adds the cyclic prefix
     for (int i = 0; i < count; ++i) {
-        const auto& long_sym = impl_->createOFDMSymbol(lts_data, true);  // Returns CP + FFT samples
+        const auto& long_sym = impl_->createOFDMSymbol(lts_data);  // Returns CP + FFT samples
         const auto& lts_real = impl_->complexToReal(long_sym);
         training.insert(training.end(), lts_real.begin(), lts_real.end());
 
