@@ -3,9 +3,11 @@
 // DIAGNOSTIC ONLY (ULTRA_GENIE_DATA_AIDED). Per-symbol "data-aided" channel genie: the
 // OFDM modulator captures the exact transmitted frequency-domain symbol X[k] per data
 // OFDM symbol; the demodulator's equalizer then overrides its channel estimate with
-// H[k] = Y[k] / X[k]. CAUTION: this is circular — through the MMSE combiner it returns X
-// with the noise divided out, i.e. a NOISELESS SYMBOL ORACLE, not perfect CSI (see
-// src/ofdm/iterative_chest.hpp; the valid perfect-CSI oracle is genie_true_h.hpp).
+// H[k] = Y[k] / X[k]. CAUTION: this is circular — through the MMSE combiner
+// conj(H)Y/(|H|^2+nv) it returns X|Y|^2/(|Y|^2+nv|X|^2), the transmitted symbol with the
+// noise divided out, i.e. a NOISELESS SYMBOL ORACLE, not perfect CSI (proof by capacity:
+// at -6 dB in-band it decoded QPSK R3/4, 1.5 info bits/carrier, where Shannon allows 0.32;
+// the valid perfect-CSI oracle is genie_true_h.hpp).
 // Single-process harness (measure_ack_fer) only; not wired into any production path.
 //
 // ---------------------------------------------------------------------------

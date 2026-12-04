@@ -530,9 +530,6 @@ public:
     void clearFullOFDMAnchorExpectation() {
         if (streaming_decoder_) streaming_decoder_->clearFullOFDMAnchorExpectation();
     }
-    void setFixedFrameHeaderDiscovery(bool enable) {
-        if (streaming_decoder_) streaming_decoder_->setFixedFrameHeaderDiscovery(enable);
-    }
     void setCarrierLdpcInterleaver(bool enable) {
         carrier_ldpc_interleaver_ = enable;
         carrier_ldpc_interleaver_set_ = true;

@@ -589,9 +589,33 @@ Sourced from `MODEM_INFRASTRUCTURE_MAP.md §7` (file:line authoritative there):
   `setActiveLDPCBlockSize` comment fixed (the setter was already gone). STILL TO DO:
   `adaptive_rate_enabled_` (test seam only; ~23 tests use `disableAdaptiveRate()`).
 
-## Conditional removal — `ULTRA_ITERATIVE_CHEST` (added 2026-07-29)
+## DONE 2026-12-04 — `ULTRA_ITERATIVE_CHEST` (added 2026-07-29)
 
-Not decided-dead; logged here so the decision point is not lost.
+**Done** (operator decision: remove the rig-A/B baselines; it was also broken on today's frames - it
+re-encoded the rebuilt v2 bytes as the reference symbols while a session's data frames go out in the
+compact layout, so the reference never matched the air). Deleted: `src/ofdm/iterative_chest.hpp`, the
+five `IWaveform` virtuals and their `OFDMChirpWaveform` / `OFDMDemodulator` counterparts,
+`OFDMChirpWaveform::remodulateDataCarrierSymbols`, `DecodeResult::data_aided_air_bytes`, the decoder's
+arm/origin/ingest block and group-end resets, `ingestDataAidedGrid`, `rereferenceCarriedHistoryPhase`,
+every `da_*` member and `data_aided_enabled_`. **Scope note - the two-sided Wiener smoothing
+(`prefillWienerPilots`, 2026-12-03) post-dates this list and reads `wiener_symbol_base_` (its time
+axis) and `wiener_history_flat_` (its guard); the seed reads `wiener_carry_armed_`.** All three were
+constants on every knob-off write path (0 / false / false: `processPresynced` set the base to 0 on any
+pass without the knob, `wiener_history_flat_` was written only by `setDataAidedFeedbackEnabled(true)`,
+the carry only by `armChannelHistoryCarry` AND the knob), so they were FOLDED to those constants, not
+kept: the Wiener time axis is the frame-relative data-symbol index (LTS at -1), the history is stored
+sloped and de-sloped by the frequency stage, and it resets every frame - what the knob-off path always
+did. KEPT for the smoothing: `resetWienerPilotHistory`, `addWienerPilotObservation` (with its
+one-observation-per-(carrier, symbol) replacement), `seedWienerPilotHistoryFromCurrentChannel`, the
+per-frame reset in `processPresynced`. The KEEP list below held: `usedAnyPerturbation()` stays;
+`signedBinForLogicalCarrier()` stays and now computes the frequency stage's de-slope bin in
+`estimateWienerChannel` (its open-coded twin, identical arithmetic); the round trip stays (CTest
+`IterativeChestRemod`, 144 cases + the negative control), its re-modulation now a test-local helper
+(`modulate()` + `getLastDataCarrierSymbolsForTesting()`); the knob case and the "inert until enabled"
+case went. `ULTRA_GENIE_DATA_AIDED` / the genie TX capture stay (a diagnostic oracle of
+`measure_ack_fer` / `peak_control_measure`, not part of the estimator).
+
+Was: not decided-dead; logged here so the decision point is not lost.
 
 **Scope if it loses its A/B** (it is default-OFF and unproven for reliability — see
 BUG-GUI-GATE-EARLY-EXIT-FLAKE): `src/ofdm/iterative_chest.hpp`; the `da_*` /

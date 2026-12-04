@@ -1,19 +1,21 @@
 // =============================================================================
-// ULTRA_ITERATIVE_CHEST — RE-MODULATION ROUND-TRIP (the load-bearing correctness pin)
+// OFDM TX/RX MAPPING ROUND-TRIP (a standing guard on the transmit/receive agreement)
 // =============================================================================
 //
-// Post-FEC data-aided channel estimation computes H = Y / X, where X is recovered
-// by RE-ENCODING a decoded frame and replaying the transmit chain. Everything the
-// feature does rests on one claim:
+// Pins one claim across the whole waveform family:
 //
 //     encode -> transmit -> decode -> re-encode -> re-modulate  ==  the original X
 //
 // If that is off by one bit, one code permutation, one pad byte, one carrier
-// rotation or one CarrierLDPC decision, then H = Y/X is a CONFIDENT, GEOMETRY-VALID,
-// COMPLETELY WRONG channel (e.g. a nearest-symbol alias gives zero residual, correct
-// geometry and content agreement 0.25 = chance). Parity gating cannot catch it, because the
-// bits are right and the MAPPING is wrong. So it is pinned here, at zero channel
-// cost, before the path is ever wired to the estimator.
+// rotation or one CarrierLDPC decision, the transmitter and the receiver disagree
+// about the mapping (interleavers, PRBS pad, CarrierLDPC eligibility, pilot
+// rotation) in a way parity gating cannot catch: the bits are right and the
+// MAPPING is wrong.
+//
+// Written for the post-FEC data-aided channel estimator (ULTRA_ITERATIVE_CHEST,
+// deleted 2026-12-04), which formed H = Y/X from a re-modulated verified frame; the
+// round trip is kept for the mapping agreement it pins. The re-modulation is the
+// production modulate() of a second (receive-side) waveform object.
 //
 // The comparison is EXACT complex equality, not a tolerance: both sides run the very
 // same mapBits() on the very same floats, so any difference at all is a bug rather
@@ -28,15 +30,12 @@
 //   x {CarrierLDPC on/off}
 //   x {full payload, short payload (exercises the PRBS pad regeneration)}
 //
-// Negative and partial cases prove the test has teeth.
+// A negative case proves the test has teeth.
 
 #include "waveform/ofdm_chirp_waveform.hpp"
 #include "protocol/frame_v2.hpp"
 #include "ultra/types.hpp"
 #include "ultra/ofdm_link_adaptation.hpp"
-#include "ofdm/iterative_chest.hpp"
-
-#include <cstdlib>
 
 #include <cstdint>
 #include <iostream>
@@ -45,7 +44,6 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include "env_compat.hpp"
 
 using namespace ultra;
 namespace v2 = ultra::protocol::v2;
@@ -114,6 +112,15 @@ const char* rateName(CodeRate r) {
         case CodeRate::R3_4: return "R3/4";
         default: return "?";
     }
+}
+
+// Replay the production transmit chain on already-encoded air bytes and return the
+// data-carrier constellation grid it produced (symbol-major, captured before the IFFT).
+// The same modulate() the sender ran: CarrierLDPC eligibility, carrier mask,
+// scattered-pilot rotation and mapBits() cannot drift from the transmitter.
+Symbol remodulate(OFDMChirpWaveform& w, const Bytes& encoded_air_bytes) {
+    (void)w.modulate(encoded_air_bytes);
+    return w.getLastDataCarrierSymbolsForTesting();
 }
 
 // The receiver derives its data-carrier count exactly this way
@@ -204,12 +211,12 @@ size_t runRoundTrip(const Case& c, std::mt19937& rng) {
     require(reassembled == frame_bytes,
             "reassembled frame bytes differ from the transmitted frame bytes");
 
-    // ---- RE-ENCODE + RE-MODULATE (what the feature actually does) -----------
+    // ---- RE-ENCODE + RE-MODULATE --------------------------------------------
     const Bytes re_encoded = v2::encodeTurboFixedFrame(reassembled, c.rate, c.cw_count);
     require(re_encoded == encoded,
             "re-encoded air bytes differ from the transmitted air bytes");
 
-    const Symbol rx_grid = rx.remodulateDataCarrierSymbols(re_encoded);
+    const Symbol rx_grid = remodulate(rx, re_encoded);
     require(rx_grid.size() == tx_grid.size(),
             "re-modulated grid has a different symbol count");
     for (size_t i = 0; i < tx_grid.size(); ++i) {
@@ -228,12 +235,11 @@ size_t runRoundTrip(const Case& c, std::mt19937& rng) {
 }  // namespace
 
 int main() {
-    std::cout << "=== ULTRA_ITERATIVE_CHEST re-modulation round-trip ===\n\n";
+    std::cout << "=== OFDM TX/RX re-modulation round-trip ===\n\n";
 
     // -------------------------------------------------------------------------
-    // 1. The family sweep. This is the adaptivity gate: the genie table shows the
-    //    estimator limits QPSK and 8PSK too (QPSK R3/4 @14: 69.8 -> 98.8), so a
-    //    16QAM-only reconstruction would be BUG-8PSK-001 all over again.
+    // 1. The family sweep (the adaptivity gate: a 16QAM-only check would be
+    //    BUG-8PSK-001 all over again).
     // -------------------------------------------------------------------------
     {
         std::mt19937 rng(20260728u);
@@ -294,7 +300,7 @@ int main() {
 
         OFDMChirpWaveform rx(cfg);
         rx.configure(c.mod, c.rate);
-        const Symbol bad_grid = rx.remodulateDataCarrierSymbols(bad_encoded);
+        const Symbol bad_grid = remodulate(rx, bad_encoded);
         require(bad_grid.size() == tx_grid.size(), "grid size changed unexpectedly");
         bool differs = false;
         for (size_t i = 0; i < tx_grid.size() && !differs; ++i) {
@@ -302,48 +308,6 @@ int main() {
         }
         require(differs, "a corrupted frame re-modulated to the SAME X — the "
                          "round-trip check has no teeth");
-        PASS();
-    } catch (const std::exception& e) {
-        FAIL(e.what());
-    }
-
-    // -------------------------------------------------------------------------
-    // 3. The knob itself. It must NOT be a latching function-local static const:
-    //    one binary has to run both A/B arms and a test has to toggle it.
-    // -------------------------------------------------------------------------
-    TEST("ULTRA_ITERATIVE_CHEST is default-off and re-readable in-process") {
-        ::unsetenv("ULTRA_ITERATIVE_CHEST");
-        require(!ultra::ofdm::iterativeChestEnabled(), "knob is not default-off");
-        ::setenv("ULTRA_ITERATIVE_CHEST", "1", 1);
-        require(ultra::ofdm::iterativeChestEnabled(), "knob did not turn on");
-        ::setenv("ULTRA_ITERATIVE_CHEST", "0", 1);
-        require(!ultra::ofdm::iterativeChestEnabled(),
-                "knob latched — a function-local static const cannot be A/B'd");
-        ::unsetenv("ULTRA_ITERATIVE_CHEST");
-        require(!ultra::ofdm::iterativeChestEnabled(), "knob did not return to off");
-        PASS();
-    } catch (const std::exception& e) {
-        FAIL(e.what());
-    }
-
-    // -------------------------------------------------------------------------
-    // 4. Feature is INERT when the knob is off: no receive grid is retained, and an
-    //    ingest attempt does nothing. (The byte-identity of the decode path itself
-    //    is proven separately by the full CTest suite running knob-off.)
-    // -------------------------------------------------------------------------
-    TEST("data-aided path is inert until explicitly enabled") {
-        const ModemConfig cfg = makeConfig(Modulation::QAM16, CodeRate::R2_3);
-        OFDMChirpWaveform rx(cfg);
-        rx.configure(Modulation::QAM16, CodeRate::R2_3);
-        Bytes junk(81 * 4, 0xA5);
-        require(rx.ingestDataAidedFrame(junk) == 0,
-                "ingest was not inert with the feature disabled");
-        rx.setDataAidedFeedbackEnabled(true);
-        // Still 0: no frame has been demodulated, so there is no retained receive
-        // grid and no origin to match. "Degrade to baseline, never to garbage."
-        require(rx.ingestDataAidedFrame(junk) == 0,
-                "ingest fabricated observations with no retained receive grid");
-        rx.setDataAidedFeedbackEnabled(false);
         PASS();
     } catch (const std::exception& e) {
         FAIL(e.what());

@@ -165,14 +165,6 @@ struct DecodeResult {
     bool has_partial_codewords = false;  // MC-DPSK only: CW0 parsed, frame incomplete.
     v2::PartialFrameCodewords partial_codewords;
 
-    // ULTRA_ITERATIVE_CHEST (default OFF, src/ofdm/iterative_chest.hpp). The exact
-    // air bytes this frame was transmitted as, recovered by re-encoding a frame
-    // that passed LDPC parity on EVERY codeword AND the frame CRC. Empty unless
-    // the knob is on and the frame is fully verified. Consumed by the burst path,
-    // which re-modulates them to X and forms H = Y/X against the receive grid the
-    // demodulator still holds for THIS frame.
-    Bytes data_aided_air_bytes;
-
     // Failure-attribution diagnostics. Populated for OFDM fixed-codeword
     // decode attempts; unused by normal receive behavior.
     std::vector<uint8_t> cw_decoded;
@@ -334,7 +326,6 @@ public:
         fixed_frame_codewords_ = v2::sanitizeFixedFrameCodewords(cw_count);
     }
     int getFixedFrameCodewords() const { return fixed_frame_codewords_; }
-    void setFixedFrameHeaderDiscovery(bool enable) { fixed_frame_header_discovery_ = enable; }
 
     // Tone-burst ACK band plan (tone_burst_constants.hpp ToneAckBand): narrowband sessions keep
     // their ACKs inside the 500 Hz channel. Any thread; the monitor picks it up on its next feed.
@@ -1416,14 +1407,9 @@ private:
     // The FEC codec lives in frame_decoder_ (.codec_).
     uint64_t carrier_mask_ = UINT64_MAX;
     bool use_carrier_ldpc_interleaver_ = false;
-    // ULTRA_ITERATIVE_CHEST (default OFF). Latched once per burst group from the
-    // environment — deliberately NOT a function-local `static const`, so a test can
-    // toggle the knob in-process. Read once per group, never on a hot path.
-    bool data_aided_chest_enabled_ = false;
     // Written by the engine's thread (setFixedFrameCodewords), read by the decode thread to size
     // every fixed and compact frame (ThreadSanitizer: a plain int raced, EngineConcurrency).
     std::atomic<int> fixed_frame_codewords_{v2::kDefaultFixedFrameCodewords};
-    bool fixed_frame_header_discovery_ = false;
 
     // Burst descriptor / z-state (§14.17) now lives in sync_controller_ (refactor
     // §7.6): have_burst_descriptor_ / last_burst_descriptor_.

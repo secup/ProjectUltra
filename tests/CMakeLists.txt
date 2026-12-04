@@ -428,11 +428,11 @@ add_executable(test_ofdm_carrier_mask_plumbing test_ofdm_carrier_mask_plumbing.c
 target_link_libraries(test_ofdm_carrier_mask_plumbing PRIVATE ultra_core)
 add_test(NAME OFDMCarrierMaskPlumbing COMMAND test_ofdm_carrier_mask_plumbing)
 
-# ULTRA_ITERATIVE_CHEST: pins encode -> decode -> re-encode -> re-modulate == the
-# original transmitted X, bit-exactly, across the whole modulation/rate/interleaver
-# family. This is the correctness foundation of post-FEC data-aided channel
-# estimation — a mis-mapping there yields a confident, geometry-valid, WRONG channel
-# that parity gating cannot catch.
+# Pins encode -> decode -> re-encode -> re-modulate == the original transmitted X,
+# bit-exactly, across the whole modulation/rate/interleaver family: a standing guard
+# on the TX/RX mapping agreement (interleavers, PRBS pad, CarrierLDPC eligibility,
+# pilot rotation). Written for the post-FEC data-aided estimator
+# (ULTRA_ITERATIVE_CHEST, deleted 2026-12-04); kept for the mapping guard.
 add_executable(test_iterative_chest_remod test_iterative_chest_remod.cpp)
 target_link_libraries(test_iterative_chest_remod PRIVATE ultra_core)
 add_test(NAME IterativeChestRemod COMMAND test_iterative_chest_remod)

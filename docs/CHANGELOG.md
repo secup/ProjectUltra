@@ -10,6 +10,78 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — the iterative channel estimator (`ULTRA_ITERATIVE_CHEST`) and dead decode paths deleted
+
+Operator decision (remove the rig-A/B baselines). `ULTRA_ITERATIVE_CHEST` (default off since 2026-07-29,
+a measured null) re-encoded a verified OFDM data frame, re-modulated it to X and carried `H = Y/X` into
+the next frame's Wiener history. It was also broken on today's frames: it re-encoded the rebuilt v2
+bytes as the reference symbols, while a session's data frames go out in the compact layout (8-byte
+header, session-seeded CRC), so the reference never matched the air.
+
+**What changed.**
+- Deleted: `src/ofdm/iterative_chest.hpp`; the decoder hooks (`streaming_burst_interleave.cpp`: the
+  per-frame arm/origin/carry block, the post-decode ingest, the two `setDataAidedFeedbackEnabled(false)`
+  group resets; `streaming_decoder.cpp`: the reset-time one; `streaming_ofdm_decode.cpp`: the
+  verified-frame re-encode), `DecodeResult::data_aided_air_bytes`,
+  `StreamingDecoder::data_aided_chest_enabled_`; the five `IWaveform` virtuals
+  (`setDataAidedFeedbackEnabled`, `setChannelHistoryFrameOrigin`, `armChannelHistoryCarry`,
+  `clearChannelHistory`, `ingestDataAidedFrame`), their `OFDMChirpWaveform` overrides and state, and
+  `OFDMChirpWaveform::remodulateDataCarrierSymbols`; the matching `OFDMDemodulator` API
+  (`include/ultra/ofdm.hpp`, incl. `ingestDataAidedGrid`); in `OFDMDemodulator::Impl` the receive-grid
+  retention (`da_rx_grid_`, `da_logical_`, `da_grid_origin_`, `da_pending_origin_`, `da_noise_norm_`,
+  `da_lts_phase_slope_`, `data_aided_enabled_`), `ingestDataAidedGrid`, `rereferenceCarriedHistoryPhase`
+  and the flat-storage-domain branches.
+- Folded to their knob-off constants (every write on the default path set them so, see Kept):
+  `wiener_symbol_base_` (0), `wiener_history_flat_` (false), `wiener_carry_armed_` (false). The Wiener
+  time axis is the frame-relative data-symbol index (the LTS seeds it at -1), the history is stored
+  sloped and de-sloped by the frequency stage, and it is reset every frame (`processPresynced`, the LTS
+  seed) - what the knob-off path always did.
+- `setFixedFrameHeaderDiscovery` (no caller since 2026-11-10): the `StreamingDecoder` setter and member,
+  the `ModemEngine` pass-through, and the rate/codeword reprocess in `decodeCurrentFrame` it enabled.
+- Profiler: `DecoderProfile::cw0_peek_1cw`, `low_llr_1cw_skipped_cw0_peek`, `llr_dist_cw0_peek`
+  (declared and reset, never written or read).
+
+**Kept.**
+- The two-sided Wiener smoothing (`prefillWienerPilots`, 2026-12-03) and what it needs:
+  `resetWienerPilotHistory`, `addWienerPilotObservation` with its one-observation-per-(carrier, symbol)
+  replacement, `seedWienerPilotHistoryFromCurrentChannel`, the per-frame history reset. The smoothing
+  READ the three folded members - `wiener_symbol_base_ + s` as its time stamp, `wiener_history_flat_` in
+  its early-return guard - but only ever at their constants: `processPresynced` set the base to 0 on
+  every pass without the knob, `wiener_history_flat_` was written only by
+  `setDataAidedFeedbackEnabled(true)`, the carry only by `armChannelHistoryCarry(true)` with the knob on.
+  `setChannelHistoryFrameOrigin` stored an origin that only a knob-on pass consumed (`da_pass`), so the
+  smoothing's time axis never depended on it.
+- `signedBinForLogicalCarrier()` (backlog KEEP): it now computes the frequency stage's de-slope bin in
+  `estimateWienerChannel`, its open-coded twin (identical arithmetic; the loop bounds the index).
+- `CodewordStatus::usedAnyPerturbation()` (backlog KEEP).
+- CTest `IterativeChestRemod` (`tests/test_iterative_chest_remod.cpp`): the encode -> decode -> re-encode
+  -> re-modulate round trip over the family (144 cases) and its negative control, a standing TX/RX
+  mapping guard. The re-modulation is a test-local helper (`modulate()` +
+  `getLastDataCarrierSymbolsForTesting()`, what `remodulateDataCarrierSymbols` did minus the genie-capture
+  suppression a test does not need). The knob case and the "inert until enabled" case deleted.
+- `ULTRA_GENIE_DATA_AIDED` and the genie TX capture: a diagnostic oracle `measure_ack_fer` and
+  `peak_control_measure` drive on their own, not part of the estimator (its only coupling, the capture
+  suppression inside `remodulateDataCarrierSymbols`, went with it). The noiseless-symbol-oracle warning
+  that lived in `iterative_chest.hpp` moved into `genie_tx_capture.hpp`; `genie_true_h.hpp` has the proof.
+- The variable-codeword OFDM block path - the encoder's `tx_data[12] > kMaxFixedFrameCodewords` branch,
+  the receiver's raw CW0 "variable" peek and partial-header wait, `decodeFrame`'s legacy multi-CW step.
+  NOT dead: `Connection::startFileTransferNow` sends a file whose FILE_BLOCK payload fits 2300 bytes as
+  one variable-CW v2 DataFrame (`SelectiveRepeatARQ::sendVariableDataWithFlags`, `total_cw =
+  DataFrame::calculateCodewords`) when `shouldUseSingleOFDMFileBlock` holds (fading index < 0.15,
+  selection SNR >= 25 dB, rate >= R2/3); past ~815 payload bytes at R2/3 that is more than 16 codewords.
+  Map §3 gained a row for it.
+
+**Behaviour.** None under the defaults: every deleted branch was knob-on only or uncalled, and the
+folded members were constants on the default path.
+
+**Verification.** Build clean, no new warnings. `ctest --test-dir build -j3 -E
+"TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`: 129/129 passed (IterativeChestRemod
+144 cases + the negative control). Replay corpus (`tools/replay_corpus.sh`, 15 cases / 30 bundles,
+base db8f0d37 vs this change): IDENTICAL, every bundle decodes to the same frame sequence.
+`measure_ack_fer --config burst_chunk --seed 11 --n 24 --rate r2_3`, same CSV line before and after:
+8PSK Good 16 dB `16,burst_chunk,good,qam8,r2_3,8,11,24,192,163,19,0`; QPSK AWGN 4 dB
+`4,burst_chunk,awgn,qpsk,r2_3,8,11,24,192,191,23,0`.
+
 ## 2026-12-04: a peer's data mode outside the protocol's modes is a malformed frame
 
 **Broken:** MODE_CHANGE, the burst descriptor and CONNECT/CONNECT_ACK cast their modulation and

@@ -2206,83 +2206,6 @@ void StreamingDecoder::decodeCurrentFrame() {
         }
     }
 
-    if (!result.success && fixed_frame_header_discovery_ && is_ofdm && connected_
-        && pending_total_cw_ > v2::kMinFixedFrameCodewords && waveform_) {
-        const int saved_pending_total_cw = pending_total_cw_;
-        const CodeRate saved_code_rate = code_rate_;
-        const Modulation saved_modulation = current_modulation_;
-
-        std::vector<CodeRate> candidate_rates;
-        auto addRate = [&](CodeRate candidate_rate) {
-            if (std::find(candidate_rates.begin(), candidate_rates.end(), candidate_rate) ==
-                candidate_rates.end()) {
-                candidate_rates.push_back(candidate_rate);
-            }
-        };
-        addRate(saved_code_rate);
-        addRate(CodeRate::R1_4);
-        addRate(CodeRate::R1_2);
-        addRate(CodeRate::R2_3);
-        addRate(CodeRate::R3_4);
-
-        for (CodeRate candidate_rate : candidate_rates) {
-            if (code_rate_ != candidate_rate || current_modulation_ != saved_modulation) {
-                setDataMode(saved_modulation, candidate_rate);
-            }
-
-            for (int candidate_cw = saved_pending_total_cw - 1;
-                 candidate_cw >= v2::kMinFixedFrameCodewords; --candidate_cw) {
-                const size_t exact_size =
-                    static_cast<size_t>(waveform_->getMinSamplesForCWCount(candidate_cw));
-                if (exact_size == 0 || exact_size >= frame_buffer.size()) {
-                    continue;
-                }
-
-                std::vector<float> exact_buffer(frame_buffer.begin(),
-                                                frame_buffer.begin() + exact_size);
-                waveform_->reset();
-                waveform_->setAbsoluteTrainingPosition(frame_sync_abs);
-                waveform_->setFrequencyOffset(decode_cfo);
-                pending_total_cw_ = candidate_cw;
-
-                LOG_MODEM(INFO, "[%s] Fixed-frame CW discovery: reprocessing %d-CW audio at %s (%zu samples)",
-                          log_prefix_.c_str(), candidate_cw, codeRateToString(candidate_rate), exact_size);
-
-                ultra::genie::eqTrace().site = "cw-discovery";
-                if (!processWaveformForCodewords(
-                        SampleSpan(exact_buffer.data(), exact_buffer.size()), candidate_cw)) {
-                    continue;
-                }
-
-                captureConstellationSnapshot();
-                auto candidate_bits = waveform_->getSoftBits();
-                if (candidate_bits.empty()) {
-                    continue;
-                }
-
-                auto candidate_result = decodeFrame(candidate_bits, sync_snr_, sync_cfo_);
-                if (candidate_result.success) {
-                    result = std::move(candidate_result);
-                    frame_len = exact_size;
-                    LOG_MODEM(INFO, "[%s] Fixed-frame CW discovery decoded %d-CW %s frame",
-                              log_prefix_.c_str(), candidate_cw, codeRateToString(candidate_rate));
-                    break;
-                }
-            }
-
-            if (result.success) {
-                break;
-            }
-        }
-
-        if (!result.success) {
-            pending_total_cw_ = saved_pending_total_cw;
-            if (code_rate_ != saved_code_rate || current_modulation_ != saved_modulation) {
-                setDataMode(saved_modulation, saved_code_rate);
-            }
-        }
-    }
-
     // ========================================================================
     // Small-frame recovery for OFDM connected mode:
     // If full fixed-frame buffer decode failed, the frame might be a small non-data
@@ -3215,19 +3138,6 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                 // Parse header to get frame type
                 if (result.frame_data.size() >= 3) {
                     result.frame_type = static_cast<v2::FrameType>(result.frame_data[2]);
-                }
-
-                // ULTRA_ITERATIVE_CHEST (default OFF): this frame is now VERIFIED —
-                // the turbo CRC-32C passed and the frame's own header/CRC deserialised. So we
-                // know what the transmitter sent, and re-running the production encoder on the
-                // reassembled bytes reproduces its air stream: encodeTurboFixedFrame pads to the
-                // same length with the same deterministic PRBS, so no pad bookkeeping is needed.
-                // A failed frame is deliberately NOT fed back: an unverified codeword is
-                // confident poison for the estimate.
-                if (data_aided_chest_enabled_ && burst_logical_index_ >= 0 &&
-                    !cw_status.usedAnyPerturbation()) {
-                    result.data_aided_air_bytes =
-                        v2::encodeTurboFixedFrame(result.frame_data, rate, decode_cw_count);
                 }
             }
 

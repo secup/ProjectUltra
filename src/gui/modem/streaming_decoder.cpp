@@ -846,7 +846,6 @@ bool StreamingDecoder::resetFalseOFDMStateAfterRecoveredConnect(
 
     clearActiveBurstDescriptorGeometry();
     if (waveform_) {
-        waveform_->setDataAidedFeedbackEnabled(false);
         waveform_->reset();
     }
     discardBurstGroupAccumulators();

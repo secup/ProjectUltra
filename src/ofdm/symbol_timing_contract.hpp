@@ -53,12 +53,12 @@
 //     baseline on a channel with no fading at all.
 //
 // C2. THE WIENER TIME AXIS IS FRAME-RELATIVE, NOT ABSOLUTE.
-//     Observations are stamped wiener_symbol_base_ + current_data_symbol_index_
-//     (channel_equalizer_pilot.cpp:796-797, read back at :1208-1212), but
-//     wiener_symbol_base_ is 0 in production -- it is only made non-zero under
-//     ULTRA_ITERATIVE_CHEST, which is default-OFF (src/ofdm/iterative_chest.hpp).
-//     So the effective time index RESTARTS AT 0 EVERY FRAME. Any reasoning that
-//     treats it as a session-absolute clock is wrong today.
+//     Observations are stamped current_data_symbol_index_ (the frame's LTS at -1;
+//     channel_equalizer_pilot.cpp updateChannelEstimate / prefillWienerPilots, read
+//     back by estimateWienerChannel), and the history is reset every frame. So the
+//     time index RESTARTS AT 0 EVERY FRAME. Any reasoning that treats it as a
+//     session-absolute clock is wrong. (The absolute base that the post-FEC
+//     data-aided estimator ULTRA_ITERATIVE_CHEST needed was deleted with it, 2026-12-04.)
 //
 // C3. ABSOLUTE SAMPLE INDICES ARE PER-EPOCH, NOT SESSION-MONOTONE.
 //     StreamingDecoder::reset() sets total_fed_ = 0 (streaming_decoder.cpp:1349),
@@ -70,12 +70,12 @@
 // ============================================================================
 //
 // Per frame (the common case, and the reason estimator state does NOT accumulate
-// across a burst group unless ULTRA_ITERATIVE_CHEST is on):
-//   ofdm_stream_processor.cpp:920-1001  processPresynced() -- runs for EVERY OFDM
+// across a burst group):
+//   ofdm_stream_processor.cpp processPresynced() -- runs for EVERY OFDM
 //       data/control frame. Clears channel_estimate to (1,0), SNR state,
 //       noise_variance to 0.1, pilot fading stats, previous pilot phases, LMS/RLS,
-//       carrier erasure/EMA, all dd_qam16_*, Wiener history (SKIPPED iff
-//       wiener_carry_armed_), the data-aided grid, carrier phase, constellation.
+//       carrier erasure/EMA, all dd_qam16_*, Wiener history, carrier phase,
+//       constellation.
 //       CFO and phase are DELIBERATELY preserved (:940-947).
 //
 // Full demodulator reset:

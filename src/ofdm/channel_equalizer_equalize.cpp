@@ -178,8 +178,8 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
     // Diag (ULTRA_GENIE_DATA_AIDED): per-symbol channel genie. Overwrite
     // channel_estimate with H[k] = Y[k]/X[k] using the actual transmitted constellation
     // captured from the modulator (see genie_tx_capture.hpp). CAUTION: through the MMSE
-    // combiner this is a NOISELESS SYMBOL ORACLE, not perfect CSI
-    // (src/ofdm/iterative_chest.hpp); genie_true_h.hpp is the valid CSI bound.
+    // combiner this is a NOISELESS SYMBOL ORACLE, not perfect CSI; genie_true_h.hpp
+    // carries the proof and is the valid CSI bound.
     //
     // ALIGNMENT. The capture is addressed by ABSOLUTE SAMPLE POSITION, never by a FIFO
     // cursor: this decoder equalizes the same physical symbol 2-6 times per frame

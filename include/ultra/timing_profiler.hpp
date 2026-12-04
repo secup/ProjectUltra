@@ -141,7 +141,6 @@ struct DecoderProfile {
     PhaseStats ldpc_cw_total;
     PhaseStats single_cw_decode_total;
     PhaseStats control_first_1cw;
-    PhaseStats cw0_peek_1cw;
     PhaseStats ofdm_cw0_probe_decode;
     PhaseStats failed_4cw_after_peek;
     std::atomic<uint64_t> low_llr_escalation_skipped{0};
@@ -159,12 +158,10 @@ struct DecoderProfile {
     // LLR pre-screen counters (skip robustDecodeSingleCW when LLRs look like
     // noise — saves the ~85ms decode-and-fail cost on false-sync attempts).
     std::atomic<uint64_t> low_llr_1cw_skipped_control_first{0};
-    std::atomic<uint64_t> low_llr_1cw_skipped_cw0_peek{0};
 
     // |LLR|_avg distribution split by decode outcome — for picking the
     // pre-screen threshold from data instead of guessing.
     LLRHistogram llr_dist_control_first;
-    LLRHistogram llr_dist_cw0_peek;
 
     void reset() {
         detect_data_sync.reset();
@@ -175,7 +172,6 @@ struct DecoderProfile {
         ldpc_cw_total.reset();
         single_cw_decode_total.reset();
         control_first_1cw.reset();
-        cw0_peek_1cw.reset();
         ofdm_cw0_probe_decode.reset();
         failed_4cw_after_peek.reset();
         low_llr_escalation_skipped.store(0);
@@ -183,9 +179,7 @@ struct DecoderProfile {
         robust_cw_default.reset();
         raw_cw0_probe_skipped.store(0);
         low_llr_1cw_skipped_control_first.store(0);
-        low_llr_1cw_skipped_cw0_peek.store(0);
         llr_dist_control_first.reset();
-        llr_dist_cw0_peek.reset();
     }
 };
 

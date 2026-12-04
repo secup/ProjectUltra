@@ -11,7 +11,6 @@
 #include "fec/frame_interleaver.hpp"
 #include "ultra/fec.hpp"
 #include "fec/ldpc_codec.hpp"
-#include "ofdm/iterative_chest.hpp"
 #include "ultra/logging.hpp"
 #include "ultra/ofdm_link_adaptation.hpp"
 #include "ultra/phy_diagnostics.hpp"
@@ -245,9 +244,6 @@ bool StreamingDecoder::abandonUnprovenGeometryGroup(const char* reason) {
     burst_air_end_abs_.store(0, std::memory_order_relaxed);
     burst_data_start_abs_ = 0;
     clearActiveBurstDescriptorGeometry();
-    if (waveform_) {
-        waveform_->setDataAidedFeedbackEnabled(false);
-    }
     discardBurstGroupAccumulators();
     {
         std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
@@ -909,23 +905,6 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
     // Demodulate at the burst's tracked CFO (removed in the demodulator's NCO).
     waveform_->setFrequencyOffset(burst_cfo_);
 
-    // ULTRA_ITERATIVE_CHEST (default OFF) — post-FEC data-aided channel estimation.
-    // Latched per group (knob read in startBurstDataAidedChest()); armed only on the
-    // burst-transport path, where each PHYSICAL frame IS one logical frame.
-    // The origin is the frame's absolute sample position: it both sets the ABSOLUTE
-    // Wiener time axis (a carried observation must not appear at dt = 0) and binds
-    // the retained receive grid to this frame so a stale Y can never meet a fresh X.
-    {
-        // Knob re-read once per frame (~350-650 ms of airtime): never a hot path,
-        // and NOT a function-local `static const`, so a test can toggle it live.
-        data_aided_chest_enabled_ = ultra::ofdm::iterativeChestEnabled();
-        const bool da_on = data_aided_chest_enabled_ &&
-                           burst_transport_rx_ && protocol::isOFDMMode(mode_);
-        waveform_->setDataAidedFeedbackEnabled(da_on);
-        waveform_->setChannelHistoryFrameOrigin(static_cast<long long>(abs_burst));
-        // Nothing to carry into the first frame we demodulate for this group.
-        waveform_->armChannelHistoryCarry(da_on && !burst_soft_buffer_.empty());
-    }
     ultra::genie::eqTrace().site = "burst-frame";
     bool ok = processWaveformForCodewords(
         SampleSpan(block.data(), block.size()), fixed_frame_codewords_);
@@ -1027,21 +1006,6 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
         noteBurstMemberPosition(idx, pre.result);
         burst_logical_index_ = -1;
         pending_total_cw_ = saved_pending_total_cw;
-        // ULTRA_ITERATIVE_CHEST: the verdict for THIS frame is in and the
-        // demodulator still holds THIS frame's receive grid — the only moment the
-        // two exist together. Re-modulate the verified bytes to X, form H = Y/X and
-        // push it into the channel history so the NEXT frame of the group starts
-        // from a measured channel instead of from its own LTS alone. Refused
-        // silently (returns 0) unless the frame origin matches, so a late/finalize
-        // decode can never pair a stale Y with a fresh X.
-        if (!pre.result.data_aided_air_bytes.empty()) {
-            const size_t obs =
-                waveform_->ingestDataAidedFrame(pre.result.data_aided_air_bytes);
-            LOG_MODEM(DEBUG,
-                      "[%s] ITERATIVE_CHEST: frame %zu fed back %zu data-aided "
-                      "channel observations",
-                      log_prefix_.c_str(), burst_soft_buffer_.size(), obs);
-        }
         burst_predecoded_.push_back(std::move(pre));
     } else {
         burst_predecoded_.emplace_back();  // finalize decodes it
@@ -1215,14 +1179,6 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
             if (end > to_anchor) noteDeliveredGroupAnchorAbs(end - to_anchor, end);
         }
     }
-    // ULTRA_ITERATIVE_CHEST: a data-aided observation is only valid inside one
-    // continuous acquisition. The group is over — drop the retained grid and the
-    // carried history so nothing leaks into the next group's estimate. No-op when
-    // the feature was never armed.
-    if (waveform_) {
-        waveform_->setDataAidedFeedbackEnabled(false);
-    }
-
     const int burst_group_size = exact_physical_group_size > 0
         ? std::max(2, exact_physical_group_size)
         : std::max(2, burst_group_size_);

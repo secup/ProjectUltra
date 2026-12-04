@@ -632,7 +632,7 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
             // INTERNALLY INCONSISTENT with its numerator. That is a candidate explanation
             // for part of the LTS-freeze genie (deleted 2026-12-04) measuring WORSE than baseline (2/30 vs
             // 14/30, Good@20 s7) — though that oracle is NOT perfect CSI (one noisy LTS
-            // snapshot, see iterative_chest.hpp): with the noise term mis-scaled by 2x,
+            // snapshot, see genie_true_h.hpp): with the noise term mis-scaled by 2x,
             // conj(H)Y/(|H|^2+nv) uses a denominator that no longer matches its numerator.
             //
             // The no-second-LTS fallback at :774 (signal_power / DEFAULT_SNR_LINEAR) already
@@ -939,10 +939,9 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
     }
 
     // Mark that we have a valid channel estimate (for smoothing factor selection)
-    // Time axis is ABSOLUTE when the data-aided carry is armed (see
-    // demodulator_impl.hpp: wiener_symbol_base_); -1 places the LTS one symbol
-    // before this frame's first data symbol either way.
-    seedWienerPilotHistoryFromCurrentChannel(wiener_symbol_base_ - 1);
+    // -1 places the LTS one symbol before this frame's first data symbol (the Wiener
+    // time axis is the frame-relative data-symbol index).
+    seedWienerPilotHistoryFromCurrentChannel(-1);
     snr_symbol_count = num_symbols;
 
     // Diag (genie_true_h): pair the captured LTS H with the noise variance that was

@@ -239,51 +239,6 @@ bool OFDMDemodulator::hasPendingData() const {
     return impl_->rx_buffer.size() >= impl_->symbol_samples;
 }
 
-// =============================================================================
-// POST-FEC DATA-AIDED CHANNEL ESTIMATION (ULTRA_ITERATIVE_CHEST, default OFF)
-// Rationale, adaptivity derivation and safety argument: src/ofdm/iterative_chest.hpp
-// =============================================================================
-
-void OFDMDemodulator::setDataAidedFeedbackEnabled(bool enabled) {
-    if (impl_->data_aided_enabled_ == enabled) return;
-    impl_->data_aided_enabled_ = enabled;
-    // The storage domain must be uniform across the whole history (never a mix of
-    // sloped and flat samples at one carrier), so it is switched with the feature
-    // and the existing history is dropped at the switch.
-    impl_->wiener_history_flat_ = enabled;
-    impl_->resetWienerPilotHistory();
-    impl_->da_rx_grid_.clear();
-    impl_->da_logical_.clear();
-    impl_->da_grid_origin_ = -1;
-    impl_->da_pending_origin_ = -1;
-    if (!enabled) {
-        impl_->wiener_carry_armed_ = false;
-        impl_->wiener_symbol_base_ = 0;
-    }
-}
-
-void OFDMDemodulator::setChannelHistoryFrameOrigin(long long abs_sample) {
-    impl_->da_pending_origin_ = abs_sample;
-}
-
-void OFDMDemodulator::armChannelHistoryCarry(bool armed) {
-    impl_->wiener_carry_armed_ = armed && impl_->data_aided_enabled_;
-}
-
-void OFDMDemodulator::clearChannelHistory() {
-    impl_->resetWienerPilotHistory();
-    impl_->da_rx_grid_.clear();
-    impl_->da_logical_.clear();
-    impl_->da_grid_origin_ = -1;
-    impl_->da_pending_origin_ = -1;
-    impl_->wiener_symbol_base_ = 0;
-}
-
-size_t OFDMDemodulator::ingestDataAidedGrid(const Symbol& x_grid,
-                                            long long expect_origin) {
-    return impl_->ingestDataAidedGrid(x_grid, expect_origin);
-}
-
 bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols) {
     // Process samples after external sync (chirp preamble)
     //
@@ -342,43 +297,15 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
     impl_->dd_qam16_measurement_var_.clear();
     impl_->dd_qam16_reliability_.clear();
     impl_->dd_qam16_channel_var_.clear();
-    // ULTRA_ITERATIVE_CHEST: with the carry armed the previous frame's VERIFIED
-    // data-aided observations must survive this frame boundary — that transfer is
-    // the entire lever (a frame's own decoded bits cannot refine its own channel:
-    // FrameInterleaver spreads every 16QAM carrier across all four codewords).
-    // Unarmed (the default) this resets exactly as before.
-    //
-    // A pass with NO FRESH absolute origin (the origin is announced per burst data
-    // frame and consumed below) has no trustworthy place on the absolute time axis
-    // — a control peek or an out-of-band probe would otherwise inherit the previous
-    // frame's timestamp and its observations would land at the wrong age. Such a
-    // pass is treated as unarmed: full reset, base 0, i.e. exactly the production
-    // behaviour. Safe because the decoder re-arms before EVERY burst data frame.
-    const bool da_pass = impl_->data_aided_enabled_ &&
-                         impl_->da_pending_origin_ >= 0 &&
-                         impl_->symbol_samples > 0;
-    if (!da_pass) {
-        impl_->wiener_carry_armed_ = false;
-    }
-    if (!impl_->wiener_carry_armed_) {
-        impl_->resetWienerPilotHistory();
-    }
-    impl_->da_rx_grid_.clear();
-    impl_->da_logical_.clear();
-    impl_->da_grid_origin_ = -1;
+    // Every frame starts its Wiener history from its own LTS (seeded at symbol -1 of this
+    // frame's time axis, the frame-relative data-symbol index).
+    impl_->resetWienerPilotHistory();
     impl_->current_data_symbol_index_ = 0;
     impl_->carrier_phase_initialized = false;
     impl_->carrier_phase_correction = Complex(1, 0);
     impl_->constellation_air_bit_index_ = 0;
     impl_->constellation_valid_air_bits_ = static_cast<size_t>(-1);
     impl_->constellation_capacity_air_bits_ = 0;
-
-    // The absolute symbol origin of THIS frame, latched before any LTS/pilot
-    // observation is pushed so every sample in the history shares one time axis.
-    impl_->wiener_symbol_base_ =
-        da_pass ? (impl_->da_pending_origin_ /
-                   static_cast<long long>(impl_->symbol_samples))
-                : 0;
 
     // Clear constellation symbols so we only show the current frame's data
     {
@@ -495,35 +422,6 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
         const auto& bb = impl_->toBaseband(sym_samples);
         const auto& fd = impl_->extractSymbol(bb, 0);
 
-        // ULTRA_ITERATIVE_CHEST: retain the raw receive grid Y at this symbol's data
-        // carriers. `freq_domain_scratch` is a single reused buffer overwritten every
-        // symbol, so without this the frame's Y is gone by the time LDPC returns a
-        // verdict. Cost is ~51 complex + 51 uint16 per symbol (~6-12 KB/frame) and
-        // NOTHING is retained while the knob is off. The logical index is stored per
-        // symbol because activateCarrierPattern() ROTATES the scattered pilots, so
-        // data carrier c is a different logical carrier from one symbol to the next.
-        if (impl_->data_aided_enabled_) {
-            impl_->da_rx_grid_.emplace_back();
-            impl_->da_logical_.emplace_back();
-            auto& y_row = impl_->da_rx_grid_.back();
-            auto& l_row = impl_->da_logical_.back();
-            const size_t nd = impl_->data_carrier_indices.size();
-            y_row.reserve(nd);
-            l_row.reserve(nd);
-            for (size_t c = 0; c < nd; ++c) {
-                const int fft_idx = impl_->data_carrier_indices[c];
-                if (fft_idx < 0 || static_cast<size_t>(fft_idx) >= fd.size() ||
-                    c >= impl_->data_logical_carrier_indices.size()) {
-                    y_row.clear();
-                    l_row.clear();
-                    break;
-                }
-                y_row.push_back(fd[fft_idx]);
-                l_row.push_back(static_cast<uint16_t>(
-                    impl_->data_logical_carrier_indices[c]));
-            }
-        }
-
         // Per-symbol pilot tracking: update channel estimate from pilot observations.
         // For differential modes: update only |H| (magnitude) to track fading depth,
         // while keeping phase frozen from LTS. This gives MMSE accurate amplitude
@@ -539,16 +437,6 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
         ++data_symbol_index;
         ++impl_->synced_symbol_count;
     }
-
-    // Bind the retained receive grid to the frame it came from. ingestDataAidedGrid
-    // refuses any origin but this one, which is what makes "stale Y meets fresh X"
-    // structurally impossible rather than merely unlikely.
-    impl_->da_grid_origin_ =
-        (da_pass && !impl_->da_rx_grid_.empty()) ? impl_->da_pending_origin_ : -1;
-    // CONSUME the origin. The next pass must be told its own absolute position or
-    // it is not eligible for the carry (see da_pass above) — this is what stops a
-    // stale timestamp from silently mislabelling an out-of-band pass.
-    impl_->da_pending_origin_ = -1;
 
     if (data_offset < remaining) {
         impl_->rx_buffer.assign(ptr + data_offset, ptr + remaining);
@@ -634,12 +522,6 @@ void OFDMDemodulator::reset() {
     impl_->dd_qam16_reliability_.clear();
     impl_->dd_qam16_channel_var_.clear();
     impl_->resetWienerPilotHistory();
-    // A full reset is a re-acquisition: a carried data-aided observation is only
-    // valid inside one continuous acquisition, so drop it unconditionally here.
-    impl_->da_rx_grid_.clear();
-    impl_->da_logical_.clear();
-    impl_->da_grid_origin_ = -1;
-    impl_->wiener_symbol_base_ = 0;
     impl_->current_data_symbol_index_ = 0;
     impl_->carrier_phase_initialized = false;
     impl_->carrier_phase_correction = Complex(1, 0);

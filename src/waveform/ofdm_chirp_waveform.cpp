@@ -455,68 +455,6 @@ Samples OFDMChirpWaveform::modulate(const Bytes& encoded_data) {
     return modulator_->modulate(span, config_.modulation, effective_mask, mask_enabled);
 }
 
-// =============================================================================
-// POST-FEC DATA-AIDED CHANNEL ESTIMATION (ULTRA_ITERATIVE_CHEST, default OFF)
-// See src/ofdm/iterative_chest.hpp for the rationale and the adaptivity argument.
-// =============================================================================
-
-Symbol OFDMChirpWaveform::remodulateDataCarrierSymbols(const Bytes& encoded_air_bytes) {
-    if (!modulator_ || encoded_air_bytes.empty()) {
-        return Symbol{};
-    }
-    // Replay the PRODUCTION transmit path — the same modulate() the sender used, so
-    // the CarrierLDPC eligibility predicate, the carrier mask, the scattered-pilot
-    // rotation and mapBits() cannot drift from the transmitter by construction. A
-    // second, parallel implementation of the bit->carrier mapping here is exactly
-    // the BUG-8PSK-001 failure mode (a private copy that silently diverges), so
-    // there is not one. The generated audio is discarded; the grid is captured
-    // before the IFFT, hence it is independent of the modulator's NCO phase.
-    // Suppress the diagnostic TX capture — this is a RECEIVE-side replay and must not
-    // be pushed as a transmitted symbol. Guarded so that in production (genie off,
-    // always) the receive thread performs NO write to the process-global at all.
-    const bool genie_was_enabled = ultra::genie::txCapture().enabled;
-    if (genie_was_enabled) ultra::genie::txCapture().enabled = false;
-    (void)modulate(encoded_air_bytes);
-    if (genie_was_enabled) ultra::genie::txCapture().enabled = true;
-    return modulator_->getLastDataCarrierSymbolsForTesting();
-}
-
-void OFDMChirpWaveform::setDataAidedFeedbackEnabled(bool enabled) {
-    data_aided_feedback_enabled_ = enabled;
-    if (demodulator_) {
-        demodulator_->setDataAidedFeedbackEnabled(enabled);
-    }
-}
-
-void OFDMChirpWaveform::setChannelHistoryFrameOrigin(long long abs_sample) {
-    if (demodulator_) {
-        demodulator_->setChannelHistoryFrameOrigin(abs_sample);
-    }
-    data_aided_frame_origin_ = abs_sample;
-}
-
-void OFDMChirpWaveform::armChannelHistoryCarry(bool armed) {
-    if (demodulator_) {
-        demodulator_->armChannelHistoryCarry(armed);
-    }
-}
-
-void OFDMChirpWaveform::clearChannelHistory() {
-    if (demodulator_) {
-        demodulator_->clearChannelHistory();
-    }
-    data_aided_frame_origin_ = -1;
-}
-
-size_t OFDMChirpWaveform::ingestDataAidedFrame(const Bytes& encoded_air_bytes) {
-    if (!data_aided_feedback_enabled_ || !demodulator_ || encoded_air_bytes.empty()) {
-        return 0;
-    }
-    const Symbol x_grid = remodulateDataCarrierSymbols(encoded_air_bytes);
-    if (x_grid.empty()) return 0;
-    return demodulator_->ingestDataAidedGrid(x_grid, data_aided_frame_origin_);
-}
-
 void OFDMChirpWaveform::setCarrierMask(uint64_t active_mask) {
     carrier_mask_ = active_mask;
 }

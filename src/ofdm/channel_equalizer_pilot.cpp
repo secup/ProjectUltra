@@ -91,15 +91,6 @@ void OFDMDemodulator::Impl::addWienerPilotObservation(size_t logical_carrier,
         !std::isfinite(h.real()) || !std::isfinite(h.imag())) {
         return;
     }
-    // FLAT STORAGE DOMAIN (ULTRA_ITERATIVE_CHEST only). Observations that will be
-    // read by a LATER frame must not carry this frame's LTS timing ramp, so store
-    // them already de-sloped; estimateWienerChannel() then skips its de-slope and
-    // re-slopes only at the target. Off => untouched.
-    if (wiener_history_flat_) {
-        const float phase =
-            -lts_phase_slope * static_cast<float>(signedBinForLogicalCarrier(logical_carrier));
-        h *= Complex(std::cos(phase), std::sin(phase));
-    }
     if (wiener_pilot_history_.size() != config.num_carriers) {
         wiener_pilot_history_.resize(config.num_carriers);
     }
@@ -134,7 +125,7 @@ void OFDMDemodulator::Impl::addWienerPilotObservation(size_t logical_carrier,
 
 void OFDMDemodulator::Impl::prefillWienerPilots(const float* data, size_t n_symbols) {
     frame_doppler_prior_hz_ = -1.0f;
-    if (!wienerSmoothingEnabled() || wiener_history_flat_ || data == nullptr || n_symbols == 0 ||
+    if (!wienerSmoothingEnabled() || data == nullptr || n_symbols == 0 ||
         symbol_samples == 0 || !ofdm_pilots::scatteredPilotsActive(config)) {
         return;
     }
@@ -170,8 +161,7 @@ void OFDMDemodulator::Impl::prefillWienerPilots(const float* data, size_t n_symb
         const float noise_norm = noise_variance / std::max(power, MIN_CARRIER_NOISE_VAR);
         for (size_t i = 0; i < h.size() && i < pilot_logical_carrier_indices.size(); ++i) {
             addWienerPilotObservation(pilot_logical_carrier_indices[i],
-                                      wiener_symbol_base_ + static_cast<int64_t>(s), h[i],
-                                      noise_norm);
+                                      static_cast<int64_t>(s), h[i], noise_norm);
             if (estimate_doppler) {
                 const size_t k = pilot_logical_carrier_indices[i];
                 if (k < d_prev.size()) {
@@ -210,78 +200,8 @@ void OFDMDemodulator::Impl::prefillWienerPilots(const float* data, size_t n_symb
     current_data_symbol_index_ = saved_symbol;
 }
 
-// ---------------------------------------------------------------------------
-// COMMON-PHASE RE-REFERENCING for carried channel observations
-// (ULTRA_ITERATIVE_CHEST only; called just before the new frame's LTS seed).
-//
-// Each frame is acquired independently: its mixer is reset, its CFO phase
-// reference is re-derived from the frame's own absolute position, and its timing
-// is re-solved from its own LTS. So the channel estimate of frame k and frame k+1
-// describe the SAME physical channel in two different phase references:
-//
-//     H_k(f) = H_true(f) * exp(j*phi_k)      phi_k arbitrary per frame
-//
-// De-sloping removes the part of that which is LINEAR in carrier index (the
-// timing ramp). It does NOT remove the COMMON phase, and averaging observations
-// that differ by an unknown common phase destroys the estimate rather than
-// improving it — the carried sample becomes confidently wrong, which is exactly
-// what 16QAM's absolute-amplitude ring bit cannot absorb.
-//
-// The correction is the maximum-likelihood estimate of that single unknown:
-// phi = arg( sum_k H_new(k) * conj(H_carried(k)) ) over every carrier where both
-// exist. One complex accumulator, one atan2 — a 1-parameter LS fit, no threshold,
-// no tuned constant, no per-modulation branch. Degenerate case (|sum| == 0, i.e.
-// no overlap or a dead band) leaves the history untouched.
-void OFDMDemodulator::Impl::rereferenceCarriedHistoryPhase() {
-    if (wiener_pilot_history_.empty()) return;
-    const size_t n = std::min<size_t>(config.num_carriers, all_carrier_fft_indices.size());
-    Complex acc(0.0f, 0.0f);
-    size_t overlap = 0;
-    for (size_t logical = 0; logical < n && logical < wiener_pilot_history_.size();
-         ++logical) {
-        const auto& hist = wiener_pilot_history_[logical];
-        if (hist.empty()) continue;
-        const int idx = all_carrier_fft_indices[logical];
-        Complex h_new = channel_estimate[idx];
-        if (wiener_history_flat_) {
-            const float phase =
-                -lts_phase_slope * static_cast<float>(signedBinForLogicalCarrier(logical));
-            h_new *= Complex(std::cos(phase), std::sin(phase));
-        }
-        acc += h_new * std::conj(hist.back().h);
-        ++overlap;
-    }
-    const float mag = std::abs(acc);
-    if (!(mag > 0.0f) || overlap == 0) return;
-    const Complex rot = acc / mag;
-
-    static std::atomic<int> log_count{0};
-    if (log_count < 12) {
-        LOG_DEMOD(INFO,
-                  "ITERATIVE_CHEST: re-referencing %zu carried carriers by %+.1f deg "
-                  "(|sum|=%.4f)",
-                  overlap, std::arg(acc) * 180.0f / static_cast<float>(M_PI), mag);
-        ++log_count;
-    }
-
-    for (auto& hist : wiener_pilot_history_) {
-        for (auto& sample : hist) {
-            sample.h *= rot;
-        }
-    }
-    wiener_time_symbol_index_ = -999999;  // invalidate the cached time stage
-}
-
 void OFDMDemodulator::Impl::seedWienerPilotHistoryFromCurrentChannel(int64_t symbol_index) {
-    // With the carry armed (ULTRA_ITERATIVE_CHEST) the previous frame's verified
-    // data-aided observations are the whole point — do NOT wipe them here; the new
-    // LTS simply joins the history as the freshest observation and the Wiener's own
-    // rho(dt) decides how much each one is worth. Unarmed => reset as before.
-    if (!wiener_carry_armed_) {
-        resetWienerPilotHistory();
-    } else {
-        rereferenceCarriedHistoryPhase();
-    }
+    resetWienerPilotHistory();
     const size_t n = std::min<size_t>(config.num_carriers, all_carrier_fft_indices.size());
     for (size_t logical = 0; logical < n; ++logical) {
         const int idx = all_carrier_fft_indices[logical];
@@ -362,18 +282,10 @@ Complex OFDMDemodulator::Impl::estimateWienerChannel(size_t logical_carrier,
         if (!wiener_time_valid_[logical]) {
             continue;
         }
-        const int fft_idx = all_carrier_fft_indices[logical];
-        const int k = (fft_idx <= half_fft)
-            ? fft_idx
-            : fft_idx - static_cast<int>(config.fft_size);
-        // Samples stored in the FLAT domain were already de-sloped at capture (see
-        // addWienerPilotObservation) — de-sloping again would inject the ramp twice.
-        const float phase = -lts_phase_slope * static_cast<float>(k);
+        const float phase =
+            -lts_phase_slope * static_cast<float>(signedBinForLogicalCarrier(logical));
         const Complex desloped =
-            wiener_history_flat_
-                ? wiener_time_estimate_[logical]
-                : wiener_time_estimate_[logical] *
-                      Complex(std::cos(phase), std::sin(phase));
+            wiener_time_estimate_[logical] * Complex(std::cos(phase), std::sin(phase));
         freq_obs.push_back(ofdm_wiener::Observation1D{
             static_cast<float>(logical),
             desloped,
@@ -801,17 +713,11 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
     float signal_power = signal_power_sum / pilot_carrier_indices.size();
     const float wiener_noise_norm =
         noise_variance / std::max(signal_power, MIN_CARRIER_NOISE_VAR);
-    // Data-aided observations must be pushed on the SAME normalisation as the pilot
-    // observations they will be combined with, or the Wiener's relative weighting is
-    // meaningless. Latch the pilot-referenced value; the per-carrier 1/|X|^2 factor
-    // is applied at ingest (iterative_chest.hpp).
-    da_noise_norm_ = wiener_noise_norm;
     for (size_t i = 0;
          i < h_ls_all.size() && i < pilot_logical_carrier_indices.size();
          ++i) {
         addWienerPilotObservation(pilot_logical_carrier_indices[i],
-                                  wiener_symbol_base_ +
-                                      static_cast<int64_t>(current_data_symbol_index_),
+                                  static_cast<int64_t>(current_data_symbol_index_),
                                   h_ls_all[i],
                                   wiener_noise_norm);
     }
@@ -1106,8 +1012,7 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
                 dc < data_logical_carrier_indices.size()) {
                 pilot_h = estimateWienerChannel(
                     data_logical_carrier_indices[dc],
-                    wiener_symbol_base_ +
-                        static_cast<int64_t>(current_data_symbol_index_),
+                    static_cast<int64_t>(current_data_symbol_index_),
                     wiener_noise_norm,
                     pilot_h,
                     &wiener_error_var);
@@ -1318,73 +1223,5 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
 // CHANNEL INTERPOLATION
 // =============================================================================
 
-
-// =============================================================================
-// POST-FEC DATA-AIDED CHANNEL OBSERVATIONS (ULTRA_ITERATIVE_CHEST, default OFF)
-// =============================================================================
-//
-// x_grid is the EXACT transmitted data-carrier constellation of the frame whose
-// receive grid is retained here, recovered by re-encoding the frame's verified
-// bytes and replaying the production transmit chain (see
-// OFDMChirpWaveform::remodulateDataCarrierSymbols). H_dd = Y/X is then the exact
-// per-carrier per-symbol channel, noise-limited and model-free — the achievable
-// form of the ULTRA_GENIE_DATA_AIDED genie.
-//
-// Every safety property lives here or in the caller:
-//   * caller gates on LDPC parity for EVERY codeword AND the frame CRC (an
-//     LDPC false positive is a LEGAL but wrong codeword, i.e. confident poison);
-//   * expect_origin must match the retained grid's origin, so a stale Y can never
-//     be divided by a fresh X;
-//   * geometry must match symbol-for-symbol and carrier-for-carrier;
-//   * |X|^2 > 0 (skips masked carriers and the last symbol's zero pad);
-//   * the noise weight is DERIVED (noise_norm/|X|^2), not branched per modulation.
-// Any failure leaves the production estimate untouched: degrade to baseline,
-// never to garbage.
-size_t OFDMDemodulator::Impl::ingestDataAidedGrid(const Symbol& x_grid,
-                                                  long long expect_origin) {
-    if (!data_aided_enabled_ || da_rx_grid_.empty()) return 0;
-    if (da_grid_origin_ < 0 || da_grid_origin_ != expect_origin) return 0;
-
-    // The transmit grid is symbol-major with a CONSTANT number of data carriers per
-    // symbol (the scattered pattern rotates position, never count), so the receive
-    // grid's own per-symbol width is the only legal stride.
-    const size_t carriers = da_rx_grid_[0].size();
-    if (carriers == 0) return 0;
-    const size_t tx_symbols = x_grid.size() / carriers;
-    if (tx_symbols == 0 || x_grid.size() % carriers != 0) return 0;
-
-    // A short transmit grid means the re-encode produced fewer symbols than were
-    // demodulated (or vice versa) — a geometry disagreement, not a partial frame.
-    const size_t n = std::min(tx_symbols, da_rx_grid_.size());
-
-    size_t pushed = 0;
-    for (size_t s = 0; s < n; ++s) {
-        const auto& y = da_rx_grid_[s];
-        const auto& logical = da_logical_[s];
-        if (y.size() != carriers || logical.size() != carriers) break;
-        const int64_t sym_index = wiener_symbol_base_ + static_cast<int64_t>(s);
-        for (size_t c = 0; c < carriers; ++c) {
-            const Complex x = x_grid[s * carriers + c];
-            const float x_pow = std::norm(x);
-            if (!(x_pow > 1.0e-12f)) continue;  // masked carrier / trailing zero pad
-            const Complex h = y[c] / x;
-            if (!std::isfinite(h.real()) || !std::isfinite(h.imag())) continue;
-            // ADAPTIVITY: H_dd = H + N/X, so the observation noise scales by
-            // 1/|X|^2. Every constellation in mapBits() is unit-AVERAGE-power, so
-            // this single expression is exactly right for QPSK/8PSK (unit modulus,
-            // factor 1) and for the 16/32/64/256-QAM rings (+7.0 dB on the 16QAM
-            // inner points, -2.6 dB on its corners) with no per-modulation branch.
-            const float noise_norm = da_noise_norm_ / x_pow;
-            addWienerPilotObservation(logical[c], sym_index, h, noise_norm);
-            ++pushed;
-        }
-    }
-    // One generation only: the grid is consumed so a frame can never be fed back
-    // twice, and a later frame's ingest cannot resurrect this one's Y.
-    da_rx_grid_.clear();
-    da_logical_.clear();
-    da_grid_origin_ = -1;
-    return pushed;
-}
 
 } // namespace ultra
