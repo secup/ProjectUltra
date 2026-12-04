@@ -109,6 +109,9 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
 - DATA frames in a session are compact (2026-11-11, `ULTRA_MCDPSK_COMPACT_FRAME`, INV-MCDPSK-FRAME-001):
   one turbo codeword of the session's codewords x 648 bits, 4-byte header, CRC seeded from the two
   callsign hashes; fixed length, so a failed frame no longer ends the burst. Control frames stay v2.
+- Fast first CONNECT (2026-12-04, `ULTRA_FAST_HANDSHAKE`, default auto): when the PONG read >= 6 dB the
+  initiator's first CONNECT is one R1/2 codeword on DBPSK (half the symbols); retries robust, replies mirror,
+  every receiver tries it (INV-HANDSHAKE-FAST-001). Connect 14.4 -> 11.0 s wideband, 24.9 -> 18.0 s 500 Hz.
 - Multi-Carrier DPSK + chirp sync. ARQ selective-repeat with a **timing-derived window (1–5)** via `mcDpskWindowSizeForTiming` (not fixed window=1). Variable CWs, simple sequential. Control frames 20 B encoded as-is (no patching). Interleaving: NONE. Preamble: ALWAYS full chirp (no light sync). Key: `decodeMCDPSKFrame()` in streaming_decoder.cpp.
 
 ### Mode 2: OFDM (wideband; entry floors under `ULTRA_FAST`: AWGN 0.5, Good 2.0, Moderate 14 dB on the PAPR-judged selection SNR, re-measured 2026-12-01 on the peak-limited TX; ITU Poor reads as Good and enters OFDM)

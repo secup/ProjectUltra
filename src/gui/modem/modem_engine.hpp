@@ -804,6 +804,13 @@ private:
     // answers in the modulation of the CONNECT it answers. Counted per PING cycle.
     std::atomic<int> handshake_connect_tx_count_{0};
     std::atomic<bool> peer_handshake_mfsk_{false};
+    // The peer's last handshake frame was the FAST frame: the reply mirrors it.
+    std::atomic<bool> peer_handshake_fast_{false};
+    // The operator in-band SNR (selectOperatorSNRDisplay) when the last chirp probe (PING / PONG) was
+    // heard: the margin an initiator's first CONNECT may spend on the FAST frame.
+    std::atomic<float> last_probe_snr_db_{0.0f};
+    std::atomic<bool> last_probe_snr_valid_{false};
+    bool fastHandshakeForFirstConnect() const;
 
     // Helper methods
     void rebuildFilters();

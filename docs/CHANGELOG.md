@@ -10,6 +10,31 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — fast first CONNECT: one R1/2 codeword when the PONG shows margin (connect -3.4 / -6.9 s)
+
+**What:** a handshake frame (CONNECT / CONNECT_ACK / NAK) is 36 bytes; the DBPSK frame carried them as two
+R1/4 codewords (162 symbols wideband, 324 on 500 Hz). The FAST frame is the M-FSK handshake frame's single
+R1/2 codeword on the same DBPSK carriers (half the symbols). `ULTRA_FAST_HANDSHAKE` (default 1 = auto, 0
+off, 2 always): an initiator sends its FIRST CONNECT fast when the PONG read >= 6 dB in band
+(`ModemEngine::fastHandshakeForFirstConnect`, the operator reading at the probe callback); retries stay
+robust; a reply mirrors (`peer_handshake_fast_`). Every receiver tries it (the knob gates sending): a
+disconnected MC-DPSK decoder whose first-codeword peek fails with payload energy waits ONE DBPSK codeword at
+the handshake profile and tries the fast frame (`mc_handshake_fast_stage_`), then the 2-codeword frame.
+INV-HANDSHAKE-FAST-001.
+**Measured:** harness (PING first, AWGN, 10 seeds): the fast frame decodes down to -6 dB like the robust one
+(robust 5/10 at -8, fast 0/10): ~1-2 dB, not the 4 dB a coding-budget estimate gave. GUI, fast forced: the
+fast frame decoded at a PONG reading of -5 dB (wideband AWGN 0). GUI A/B auto vs off (same binary): wideband
+connect 14.4 -> 11.0 s (AWGN 20, Moderate 15), 15.4 -> 12.0 s (Good 10, Good 15); 500 Hz 24.9 -> 18.0 s
+(AWGN 20, Good 10); robust where the PONG read < 6 dB (wideband AWGN 10, Good 5, Good 10 s42; 500 Hz AWGN
+0). Total session time equal or shorter in all 10 cases.
+**Two defects the gate caught in the first drafts:** the fast stage was keyed on the handshake-profile
+switch, which a wideband idle decoder (already DBPSK) never makes - the stage was dropped and the
+2-codeword wait never came: no handshake at all with the knob on; and a CONNECTED listener staged too, so
+after a lost fast CONNECT_ACK every CONNECT retry went unanswered (ITU Good 5). CTest `FastHandshake`
+(fails on both drafts).
+**Interop:** a receiver from before this change cannot read the fast frame: one CONNECT timeout, then the
+robust retry (wideband 16-FSK).
+
 ## 2026-12-04 — 500 Hz works at its floor: PING verdict at the window, climb on frames, load-shed hold, anchored switches
 
 A 500 Hz floor probe (GUI, 500 Hz IF filter, 2 KB) found the handshake decoding at AWGN -3 dB at the

@@ -119,6 +119,10 @@ public:
     // The next MC-DPSK CONNECT / CONNECT_ACK / CONNECT_NAK goes out as the M-FSK handshake frame
     // (handshake_mfsk.hpp) when the profile allows it; one-shot, cleared by encodeFrame.
     void setHandshakeMfskOnce(bool on) { handshake_mfsk_once_ = on; }
+    // The next MC-DPSK handshake frame goes out as the FAST frame (handshake_mfsk::fastHandshakeMode):
+    // one R1/2 codeword on the DBPSK control carriers. One-shot; the M-FSK frame takes precedence.
+    void setHandshakeFastOnce(bool on) { handshake_fast_once_ = on; }
+    bool lastFrameWasHandshakeFast() const { return last_frame_handshake_fast_; }
     // Whether the last encodeFrame call sent the M-FSK handshake frame (diagnostics, tests).
     bool lastFrameWasHandshakeMfsk() const { return last_frame_handshake_mfsk_; }
     // Samples the last encoded burst's leading MC-DPSK dual chirp occupies (0: none), read once by
@@ -340,6 +344,8 @@ private:
     bool force_full_preamble_once_ = false;
     bool handshake_mfsk_once_ = false;
     bool last_frame_handshake_mfsk_ = false;
+    bool handshake_fast_once_ = false;
+    bool last_frame_handshake_fast_ = false;
     size_t last_mcdpsk_chirp_span_ = 0;
     Modulation last_frame_mod_ = Modulation::AUTO;
     CodeRate last_frame_rate_ = CodeRate::R1_4;

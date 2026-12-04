@@ -1767,6 +1767,8 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     resetFrameArrivalTrackingLocked();
     state_ = DecoderState::SEARCHING;
     pending_total_cw_ = 0;
+    mc_handshake_fast_stage_ = false;
+    mc_handshake_fast_frame_.clear();
     // The per-frame truncation-hold episode key is a ring position and must be
     // cleared with the ring (sync_position_ = 0 above would otherwise collide with
     // a stale key of 1).

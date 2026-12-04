@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include "modem_engine.hpp"
+#include "handshake_mfsk.hpp"
 #include "diagnostics/diagnostics_recorder.hpp"
 #include "protocol/connection_policy.hpp"
 #include "protocol/evm_rate_selector.hpp"
@@ -421,10 +422,19 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
         (header.type == protocol::v2::FrameType::CONNECT ||
          header.type == protocol::v2::FrameType::CONNECT_ACK ||
          header.type == protocol::v2::FrameType::CONNECT_NAK)) {
+        const int connect_tx_index = header.type == protocol::v2::FrameType::CONNECT
+            ? handshake_connect_tx_count_.fetch_add(1, std::memory_order_relaxed)
+            : -1;
         const bool mfsk = header.type == protocol::v2::FrameType::CONNECT
-            ? handshake_connect_tx_count_.fetch_add(1, std::memory_order_relaxed) >= 1
+            ? connect_tx_index >= 1
             : peer_handshake_mfsk_.load(std::memory_order_relaxed);
+        // FAST frame: an initiator's first CONNECT on a link with margin; a reply mirrors the peer.
+        const bool fast = !mfsk &&
+            (header.type == protocol::v2::FrameType::CONNECT
+                 ? connect_tx_index == 0 && fastHandshakeForFirstConnect()
+                 : peer_handshake_fast_.load(std::memory_order_relaxed));
         streaming_encoder_->setHandshakeMfskOnce(mfsk);
+        streaming_encoder_->setHandshakeFastOnce(fast);
         if (mfsk) {
             LOG_MODEM(INFO, "[%s] TX %s as the M-FSK handshake frame (%s)", log_prefix_.c_str(),
                       protocol::v2::frameTypeToString(header.type),
@@ -754,6 +764,22 @@ void ModemEngine::applyOfdmPeakControl(std::vector<float>& samples, Modulation m
                   log_prefix_.c_str(), modulationToString(mod), codeRateToString(rate),
                   choice.h_db, r.pre_crest_db, r.post_crest_db, choice.gain_db, choice.sdr_db);
     }
+}
+
+// The FAST handshake frame for this initiator's first CONNECT (handshake_mfsk::fastHandshakeMode): mode 2
+// always; mode 1 when the probe it heard read at least kFastHandshakeMinProbeSnrDb in band (the operator
+// reading, selectOperatorSNRDisplay - never the chirp-correlation proxy). The PONG and the CONNECT cross
+// the same channel in opposite directions. Measured (GUI, fast forced on both stations): the fast frame
+// decoded at a PONG reading of -5 dB (wideband AWGN 0; 500 Hz AWGN 0 read +3), and the one loss was a fast
+// CONNECT_ACK in an ITU Good 5 dB fade where the PONG gave no reading at all. 6 dB leaves ~11 dB (wideband)
+// and >= 3 dB (500 Hz, whose IF filter lifts the reading ~8 dB) over the working point for fades and a
+// link that is not reciprocal. A miss costs one CONNECT timeout; the retry is the robust frame.
+bool ModemEngine::fastHandshakeForFirstConnect() const {
+    const int mode = handshake_mfsk::fastHandshakeMode();
+    if (mode == 2) return true;
+    if (mode != 1 || !last_probe_snr_valid_.load(std::memory_order_relaxed)) return false;
+    constexpr float kFastHandshakeMinProbeSnrDb = 6.0f;
+    return last_probe_snr_db_.load(std::memory_order_relaxed) >= kFastHandshakeMinProbeSnrDb;
 }
 
 std::vector<float> ModemEngine::transmitPing() {

@@ -773,6 +773,18 @@ target_link_libraries(test_pilot_fading_stats PRIVATE ultra_core ota_channel_cor
 add_test(NAME PilotFadingStats COMMAND test_pilot_fading_stats)
 set_tests_properties(PilotFadingStats PROPERTIES TIMEOUT 300)
 
+add_executable(test_fast_handshake
+    test_fast_handshake.cpp
+    ${ULTRA_STREAMING_DECODER_SOURCES}
+    ../src/gui/modem/streaming_encoder.cpp
+)
+target_include_directories(test_fast_handshake PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+target_link_libraries(test_fast_handshake PRIVATE ultra_core ota_channel_core)
+add_test(NAME FastHandshake COMMAND test_fast_handshake)
+set_tests_properties(FastHandshake PROPERTIES TIMEOUT 300)
+
 add_executable(test_evm_snr_calibration
     test_evm_snr_calibration.cpp
     ${ULTRA_STREAMING_DECODER_SOURCES}

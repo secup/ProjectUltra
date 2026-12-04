@@ -83,6 +83,7 @@ void ModemEngine::wireDecoderCoreCallbacks(StreamingDecoder* decoder) {
                 result.frame_type == v2::FrameType::CONNECT_ACK ||
                 result.frame_type == v2::FrameType::CONNECT_NAK) {
                 peer_handshake_mfsk_.store(result.handshake_mfsk, std::memory_order_relaxed);
+                peer_handshake_fast_.store(result.handshake_fast, std::memory_order_relaxed);
                 if (result.frame_type != v2::FrameType::CONNECT) {
                     handshake_connect_tx_count_.store(0, std::memory_order_relaxed);
                 }
@@ -141,6 +142,12 @@ void ModemEngine::wireDecoderCoreCallbacks(StreamingDecoder* decoder) {
                 streaming_encoder_->setNarrowbandControl(true);
             }
             LOG_MODEM(INFO, "Narrowband chirp detected, switching control waveform");
+        }
+        {
+            // The physical in-band reading the operator sees, never the chirp-correlation proxy.
+            const auto phys = selectOperatorSNRDisplay(getStats());
+            last_probe_snr_valid_.store(phys.valid, std::memory_order_relaxed);
+            last_probe_snr_db_.store(phys.valid ? phys.snr_db : 0.0f, std::memory_order_relaxed);
         }
         if (ping_observer_) ping_observer_(snr_db, cfo_hz);
         if (ping_received_callback_) {

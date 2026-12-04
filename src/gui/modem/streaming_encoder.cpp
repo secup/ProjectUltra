@@ -378,6 +378,37 @@ std::vector<float> StreamingEncoder::encodeFrame(const Bytes& frame_data, bool l
                   result.size());
         return result;
     }
+    // FAST handshake frame: the M-FSK frame's single R1/2 codeword on the DBPSK control carriers.
+    const bool want_fast = handshake_fast_once_;
+    handshake_fast_once_ = false;
+    last_frame_handshake_fast_ = false;
+    if (want_fast && is_mc_dpsk && frame_data.size() > v2::ControlFrame::SIZE &&
+        frame_data.size() >= v2::DataFrame::HEADER_SIZE &&
+        v2::isConnectFrame(static_cast<v2::FrameType>(frame_data[2]))) {
+        const auto handshake_profile = streaming_control_profile::profileForMCDPSK();
+        waveform_->configure(handshake_profile.modulation, v2::kHandshakeMfskRate);
+        const Bytes encoded = v2::encodeFixedFrame(handshake_mfsk::wireBytes(frame_data),
+                                                   v2::kHandshakeMfskRate,
+                                                   v2::kHandshakeMfskCodewords);
+        const Samples preamble = waveform_->generatePreamble();
+        const Samples modulated = waveform_->modulate(encoded);
+        std::vector<float> result;
+        result.reserve(preamble.size() + modulated.size());
+        result.insert(result.end(), preamble.begin(), preamble.end());
+        result.insert(result.end(), modulated.begin(), modulated.end());
+        last_mcdpsk_chirp_span_ = mcDpskChirpSpan(*waveform_);
+        waveform_->configure(modulation_, code_rate_);
+        last_frame_mod_ = handshake_profile.modulation;
+        last_frame_rate_ = v2::kHandshakeMfskRate;
+        last_frame_handshake_fast_ = true;
+        applyPaprReductionIfNeeded(result, /*is_ofdm=*/false, /*control=*/true, "frame");
+        LOG_MODEM(INFO, "[%s] FAST handshake frame: %zu bytes -> %s %s %d CW -> %zu samples",
+                  log_prefix_.c_str(), frame_data.size(),
+                  modulationToString(handshake_profile.modulation),
+                  codeRateToString(v2::kHandshakeMfskRate), v2::kHandshakeMfskCodewords,
+                  result.size());
+        return result;
+    }
     bool use_control_profile =
         (is_ofdm && isControlFrameBytes(frame_data)) ||
         (is_mc_dpsk && isHandshakeNegotiationFrameBytes(frame_data));

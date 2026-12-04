@@ -132,6 +132,8 @@ struct DecodeResult {
     float mcdpsk_training_snr_db = 0.0f;
     // The frame was the M-FSK handshake frame (handshake_mfsk.hpp): its reply goes out the same way.
     bool handshake_mfsk = false;
+    // The frame was the FAST handshake frame (one R1/2 codeword on DBPSK): its reply goes out the same way.
+    bool handshake_fast = false;
     bool has_mcdpsk_data_aided_snr_db = false;
     float mcdpsk_data_aided_snr_db = 0.0f;
     // True when snr_db carries the data-aided (fade-averaged differential-EVM)
@@ -1069,6 +1071,11 @@ private:
     // whose PARITY tones match it far beyond chance is that frame again (a retry), decoded at once.
     void noteHandshakeMfskDecoded(const Bytes& frame_bytes);
     std::vector<int> handshake_mfsk_reference_tones_;
+    // A FAST handshake frame the disconnected first-codeword peek decoded (handshake_mfsk::
+    // fastHandshakeMode): the frame decode that follows returns it instead of waiting for a 2-CW frame.
+    Bytes mc_handshake_fast_frame_;
+    // The fixed-CONNECT wait is at its first stage: one DBPSK codeword, for the FAST handshake frame.
+    bool mc_handshake_fast_stage_ = false;
     std::vector<float> handshake_mfsk_reference_soft_;
     uint64_t handshake_mfsk_reference_pos_ = 0;
     // The handshake signature of the frame being decoded (handshake_mfsk::signatureZ of its M-FSK

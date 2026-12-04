@@ -1271,6 +1271,21 @@ DecodeResult StreamingDecoder::decodeMCDPSKFrameImpl(const std::vector<float>& s
 
     if (soft_bits.size() < LDPC_BLOCK) return result;
 
+    // The FAST handshake frame the first-codeword peek already decoded (one R1/2 codeword on DBPSK).
+    if (!mc_handshake_fast_frame_.empty()) {
+        Bytes frame = std::move(mc_handshake_fast_frame_);
+        mc_handshake_fast_frame_.clear();
+        const auto hdr = v2::parseHeader(frame);
+        result.success = true;
+        result.handshake_fast = true;
+        result.codewords_ok = v2::kHandshakeMfskCodewords;
+        result.frame_type = hdr.type;
+        result.frame_data = std::move(frame);
+        LOG_MODEM(INFO, "[%s] FAST handshake frame decode SUCCESS (DBPSK %s, 1 CW)",
+                  log_prefix_.c_str(), codeRateToString(v2::kHandshakeMfskRate));
+        return result;
+    }
+
     frame_decoder_.codec_->setRate(rate);
 
     auto tryFixedConnectFrame = [&]() -> DecodeResult {

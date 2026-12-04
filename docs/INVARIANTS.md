@@ -503,6 +503,25 @@ Uncompensated, the lifted reading raised the ITU Good 6 dB entry pick to 8-codew
 DBPSK CONNECT, 16-FSK CONNECT retry: chirp within 0.3 dB of the rest's peak, burst at 0.8; fails
 at -6.0 / -3.7 dB with the lift disabled).
 
+### INV-HANDSHAKE-FAST-001: only an initiator's first CONNECT may be the fast frame; a reply mirrors (2026-12-04)
+
+**Rule:** the FAST handshake frame (`handshake_mfsk::fastHandshakeMode`, `ULTRA_FAST_HANDSHAKE`) is the
+M-FSK handshake frame's single R1/2 codeword (`handshake_mfsk::wireBytes`, header codeword count 1) on the
+DBPSK control carriers - half the symbols of the 2-codeword R1/4 frame. (1) Only an initiator's FIRST
+CONNECT is sent fast (`ModemEngine::fastHandshakeForFirstConnect`: mode 2 always, mode 1 when the PONG's
+operator in-band reading is >= 6 dB); every retry is the robust frame (wideband: 16-FSK). (2) A
+CONNECT_ACK / NAK mirrors the peer's last handshake frame (`peer_handshake_fast_`, like
+`peer_handshake_mfsk_`). (3) A DISCONNECTED MC-DPSK receiver whose first-codeword peek fails with payload
+energy first waits ONE DBPSK codeword at the handshake profile and tries the fast frame - always, the
+knob gates sending only, so every receiver of this version reads a peer's fast frame
+(`mc_handshake_fast_stage_`), then the 2-codeword frame; the stage is honoured only while live (MC-DPSK,
+disconnected, exactly one codeword awaited). A CONNECTED listener never stages: CONNECT retries (half-open
+replay) are never fast, and staging there dropped every retry (GUI ITU Good 5, no connection).
+**Why:** ~3.4 s off a wideband connect and ~6.9 s off a 500 Hz one where the link has margin; a robust
+receiver of an old version cannot read the fast frame and costs the initiator one CONNECT timeout.
+**Test:** `FastHandshake` (both frames, DBPSK-idle decoder, connected listener; the last two fail on the
+first drafts' staging).
+
 ### INV-HANDSHAKE-COMBINE-001: failed 16-FSK handshake copies are demodulated jointly; a signed frame is not a PING
 
 **Rule:** every M-FSK CONNECT retry of an attempt and every CONNECT_ACK replay is bit-identical

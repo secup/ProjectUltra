@@ -1925,6 +1925,44 @@ void StreamingDecoder::decodeCurrentFrame() {
     LOG_MODEM(INFO, "[%s] Got %zu soft bits (%zu samples), proceeding to decode",
               log_prefix_.c_str(), soft_bits.size(), frame_buffer.size());
 
+    // FAST handshake frame stage (set by the fixed-CONNECT wait below): the slice is one DBPSK
+    // codeword at the handshake profile. A decode is the whole frame; otherwise wait for the 2-CW one.
+    // Honoured only while provably live - a disconnected MC-DPSK decoder awaiting exactly the one
+    // codeword the stage asked for - so a stage left over by a reset elsewhere never resizes an
+    // unrelated frame. Not keyed on the handshake-profile switch: a wideband idle decoder already runs
+    // DBPSK and never switches (keyed on it, the stage was dropped there, the 1-CW slice decoded at
+    // R1/4 and the 2-CW wait never came: every CONNECT failed, M-FSK retries included - GUI, knob on).
+    const bool fast_stage_live = mc_handshake_fast_stage_ && !is_ofdm && !connected_ &&
+                                 pending_total_cw_ == v2::kHandshakeMfskCodewords;
+    mc_handshake_fast_stage_ = false;
+    if (fast_stage_live) {
+        mc_handshake_fast_frame_.clear();
+        constexpr size_t kFastBits = v2::LDPC_CODEWORD_BITS;
+        if (soft_bits.size() >= kFastBits) {
+            std::vector<float> cw(soft_bits.begin(), soft_bits.begin() + kFastBits);
+            auto fstatus = v2::decodeFixedFrame(cw, v2::kHandshakeMfskRate,
+                                                v2::kHandshakeMfskCodewords);
+            if (fstatus.allSuccess()) {
+                Bytes assembled = fstatus.reassemble();
+                const auto fhdr = v2::parseHeader(assembled);
+                if (fhdr.valid && v2::isConnectFrame(fhdr.type)) {
+                    mc_handshake_fast_frame_ = std::move(assembled);
+                    stampRxSubstantive();
+                }
+            }
+        }
+        if (mc_handshake_fast_frame_.empty()) {
+            pending_total_cw_ = v2::kConnectFrameCodewords;
+            state_ = DecoderState::SYNC_FOUND;
+            LOG_MODEM(INFO, "[%s] No FAST handshake frame at one codeword; waiting for the %d-CW "
+                            "fixed CONNECT frame (%d samples)",
+                      log_prefix_.c_str(), pending_total_cw_,
+                      waveform_->getMinSamplesForCWCount(pending_total_cw_));
+            return;
+        }
+        LOG_MODEM(INFO, "[%s] FAST handshake frame decoded at one codeword", log_prefix_.c_str());
+    }
+
     if (burst_marker) {
         LOG_MODEM(INFO, "[%s] Burst group-start marker detected, entering accumulation",
                   log_prefix_.c_str());
@@ -2162,6 +2200,16 @@ void StreamingDecoder::decodeCurrentFrame() {
                     mc_handshake_saved_session_mod_ = current_modulation_;
                     mc->configure(handshake.modulation, handshake.rate);
                     mc_handshake_profile_frame_ = true;
+                }
+                // FAST handshake frame first (handshake_mfsk::fastHandshakeMode): one R1/2 codeword on
+                // the same DBPSK carriers is due at the first codeword's span; the 2-CW frame after.
+                // Only on a disconnected decoder: only an initiator's FIRST CONNECT goes fast, and a
+                // connected listener waits for CONNECT retries (half-open replay) - staged there, the
+                // stage was dropped and the retry never decoded (GUI wideband Good 5, knob on: the fast
+                // CONNECT_ACK faded, every 16-FSK retry went unanswered, no connection).
+                if (!connected_) {  // receiving is always on; ULTRA_FAST_HANDSHAKE gates sending only
+                    pending_total_cw_ = v2::kHandshakeMfskCodewords;
+                    mc_handshake_fast_stage_ = true;
                 }
                 state_ = DecoderState::SYNC_FOUND;
                 LOG_MODEM(INFO,

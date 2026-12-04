@@ -6,6 +6,7 @@
 #include "psk/multi_carrier_dpsk.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -56,6 +57,23 @@ inline Bytes wireBytes(const Bytes& frame_data) {
         tx[fcrc_offset + 1] = fcrc & 0xFF;
     }
     return tx;
+}
+
+// FAST HANDSHAKE FRAME (2026-12-04, ULTRA_FAST_HANDSHAKE): the same one-codeword R1/2 handshake frame
+// (wireBytes + encodeFixedFrame(kHandshakeMfskRate, kHandshakeMfskCodewords)) on the DBPSK control carriers
+// instead of 16-FSK tones: half the symbols of the 2-codeword R1/4 DBPSK frame (wideband 81 vs 162, 500 Hz
+// 162 vs 324). An initiator sends its FIRST CONNECT fast only when the PONG it heard read a large in-band
+// margin; the answer mirrors the CONNECT. A receiver that fails the R1/4 first-codeword peek tries this
+// frame on the same soft bits (both CRCs gate it) - always, whatever this knob says: the knob gates SENDING
+// only, so every receiver of this version reads a peer's fast frame. 0 = off, 1 = auto (PONG margin,
+// the default), 2 = always (tests).
+inline int fastHandshakeMode() {
+    static const int mode = [] {
+        const char* e = std::getenv("ULTRA_FAST_HANDSHAKE");
+        if (e == nullptr || e[0] == '\0') return 1;  // auto by default since 2026-12-04
+        return std::clamp(std::atoi(e), 0, 2);
+    }();
+    return mode;
 }
 
 inline int bitsPerTone() {
