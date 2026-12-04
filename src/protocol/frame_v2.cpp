@@ -1000,23 +1000,6 @@ ConnectFrame ConnectFrame::makeConnectNak(const std::string& src, const std::str
     return f;
 }
 
-ConnectFrame ConnectFrame::makeDisconnect(const std::string& src, const std::string& dst) {
-    ConnectFrame f;
-    f.type = FrameType::DISCONNECT;
-    f.flags = Flags::VERSION_V2;
-    f.seq = DISCONNECT_SEQ;  // Unique seq to distinguish from data ACKs
-    f.src_hash = hashCallsign(src);
-    f.dst_hash = hashCallsign(dst);
-
-    std::strncpy(f.src_callsign, src.c_str(), MAX_CALLSIGN_LEN - 1);
-    f.src_callsign[MAX_CALLSIGN_LEN - 1] = '\0';
-
-    f.mode_capabilities = 0;
-    f.negotiated_mode = 0;
-    f.phy_mask_v1_capability = false;
-    return f;
-}
-
 ConnectFrame ConnectFrame::makeConnectAckByHash(const std::string& src, uint32_t dst_hash,
                                                  uint8_t neg_mode, Modulation init_mod, CodeRate init_rate,
                                                  float snr_db, float fading_index,

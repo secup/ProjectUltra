@@ -761,7 +761,6 @@ struct ConnectFrame {
                                         uint8_t cw_count,
                                         LadderRungId rung_id = LadderRungId::UNKNOWN);
     static ConnectFrame makeConnectNak(const std::string& src, const std::string& dst);
-    static ConnectFrame makeDisconnect(const std::string& src, const std::string& dst);
 
     // Hash-based factory (for responding when only hash is known, fills in our callsign)
     static ConnectFrame makeConnectAckByHash(const std::string& src, uint32_t dst_hash,

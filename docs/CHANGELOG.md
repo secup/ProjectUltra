@@ -10,6 +10,20 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04: the ConnectFrame DISCONNECT and its OFDM total_cw patch deleted; carrier masking evaluated, not pursued
+
+- `ConnectFrame::makeDisconnect` (a 44-byte DISCONNECT) had no caller outside test_protocol.cpp; every
+  DISCONNECT is a 20-byte `ControlFrame`. The OFDM encoder's ConnectFrame total_cw patch (a control-type
+  frame larger than 20 bytes) could only be reached by it. Both deleted; the OFDM control path is now
+  exactly one-codeword 20-byte control frames.
+- Carrier masking behind an SSB filter (receiver tells the sender which carriers are dead): measured as
+  an upper bound with a hand-set mask on both GUI stations (test-only patch, not committed): the live
+  carriers read +0.6..0.8 dB (the dead carriers' power redistributed on the peak-limited TX), and the
+  transfers ran at the same rung and time (300-2700 Hz AWGN 15 / Good 15, FT-891 shape AWGN 15). ~0.7 dB
+  is worth ~3-5 % behind narrow filters and nothing behind wide ones; with the per-carrier rate selection
+  recovering most of the filter loss it does not pay for a wire-protocol change. The encoder/decoder/
+  waveform `setCarrierMask` plumbing stays (tested, no production caller).
+
 ## 2026-12-04: StopAndWaitARQ and the dead multi-codeword OFDM LDPC decode deleted (operator simplification)
 
 **Broken (dead code, no behaviour):**

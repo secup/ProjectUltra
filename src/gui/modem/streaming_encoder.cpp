@@ -1121,22 +1121,13 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
         return encoded;
     }
 
-    // OFDM: Check if this is a control frame or data/connect frame
-    // Control frames (ACK, NACK, MODE_CHANGE, DISCONNECT, etc.) are 20 bytes = 1 CW, no interleaving
-    // Connect handshake frames are always MC-DPSK and do not reach this path.
-    // Data frames are one turbo codeword over the fixed-CW frame
-    bool is_variable_cw_frame = false;
-    if (tx_data.size() >= 3) {
-        uint8_t frame_type = tx_data[2];
-        auto ft = static_cast<v2::FrameType>(frame_type);
-        if (v2::isControlFrame(ft)) {
-            is_variable_cw_frame = true;
-        }
-    }
+    // OFDM: a control frame (ACK, NACK, MODE_CHANGE, DISCONNECT, ...: v2::isControlFrame, 20 bytes)
+    // is ONE LDPC codeword; connect handshake frames are always MC-DPSK and do not reach this path;
+    // data frames are one turbo codeword over the fixed-CW frame (below).
+    const bool is_control_frame =
+        tx_data.size() >= 3 && v2::isControlFrame(static_cast<v2::FrameType>(tx_data[2]));
 
-    if (is_variable_cw_frame) {
-        // Variable-CW encoding (no frame interleaving needed)
-        // Control frames = 1 CW
+    if (is_control_frame) {
         // Control frames always use R1/4: exact fit (20 bytes = 162 info bits / 8)
         // and maximum LDPC redundancy for fading resilience
         // INV-FRAME-WHITEN-001: a one-codeword control frame is whitened before LDPC encoding so
@@ -1145,32 +1136,6 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
         const bool whiten_control = tx_data.size() == v2::ControlFrame::SIZE;
         auto cws = v2::encodeFrameWithLDPC(
             whiten_control ? v2::whitenControlFrame(tx_data) : tx_data, CodeRate::R1_4);
-        uint8_t actual_cw = static_cast<uint8_t>(cws.size());
-
-        // Patch total_cw for ConnectFrames (CONNECT, DISCONNECT, etc.)
-        // ConnectFrame::serialize() hardcodes total_cw=4 at byte 12, but actual
-        // encoding may produce fewer CWs (e.g. 2 at R1/2 for 44-byte ConnectFrame)
-        // ControlFrames (20 bytes) don't have total_cw field — parseHeader() returns 1
-        auto ft = static_cast<v2::FrameType>(tx_data[2]);
-        if (v2::isConnectFrame(ft) &&
-            tx_data.size() > v2::ControlFrame::SIZE &&
-            tx_data[12] != actual_cw) {
-            LOG_MODEM(INFO, "[%s] OFDM: Patching ConnectFrame total_cw %d -> %d",
-                      log_prefix_.c_str(), tx_data[12], actual_cw);
-            tx_data[12] = actual_cw;
-            // Recalculate header CRC (bytes 0..14 → CRC at 15-16)
-            uint16_t hcrc = v2::ControlFrame::calculateCRC(tx_data.data(), 15);
-            tx_data[15] = (hcrc >> 8) & 0xFF;
-            tx_data[16] = hcrc & 0xFF;
-            // Recalculate frame CRC (last 2 bytes cover everything before them)
-            size_t fcrc_offset = tx_data.size() - 2;
-            uint16_t fcrc = v2::ControlFrame::calculateCRC(tx_data.data(), fcrc_offset);
-            tx_data[fcrc_offset] = (fcrc >> 8) & 0xFF;
-            tx_data[fcrc_offset + 1] = fcrc & 0xFF;
-            // Re-encode with patched header (always R1/4 for control frames)
-            cws = v2::encodeFrameWithLDPC(tx_data, CodeRate::R1_4);
-        }
-
         Bytes encoded;
         for (const auto& cw : cws) {
             encoded.insert(encoded.end(), cw.begin(), cw.end());
