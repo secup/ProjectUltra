@@ -10,6 +10,15 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04: BUG-BURST-BUDGET-COUNTS-ABSENT-CHIRP closed without a change (measured)
+
+Charging the warm descriptor's absent 1.2 s chirp out of the sender's group size and round timing was
+A/B'd on the GUI gate in two forms (size + timing: 19 pairs, even at mid SNR, slower at Good 5 dB; timing
+only: 5 pairs, slower at Good 5 / Moderate 20). 1.6 % of 5996 acknowledged rounds in the retained gate
+logs were acknowledged in the deadline's last 1.2 s: the phantom chirp covers the low-SNR tone ACK's
+airtime, and the receiver's ACK cap models the sender's deadline with it. Both forms rejected; details in
+KNOWN_BUGS.
+
 ## 2026-12-04 — files always go in burst groups (the single OFDM block route deleted)
 
 Operator-requested simplification: burst groups are THE wideband OFDM file method. A second route sent

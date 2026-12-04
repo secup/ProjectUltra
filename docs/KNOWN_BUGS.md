@@ -59,20 +59,6 @@ impact today (Good 5 dB: 3 of 122 rejects at 0.53 against the 0.90 bar), but it 
 single-modulation special case CLAUDE.md's adaptivity rule forbids, and QPSK - the low-SNR rung -
 carries the strictest bar.
 
-### BUG-BURST-BUDGET-COUNTS-ABSENT-CHIRP (open, 2026-12-04) — P2: every warm wideband group is sized as if its descriptor carried the 1.2 s chirp
-
-`connection_policy::wideOFDMBurstAirtimeMs` adds `kWideOFDMFullAnchorExtraMs` (2 x 500 ms chirp +
-2 x 100 ms gap) to every burst ("every nonempty physical OFDM turn has one full chirp+LTS anchor").
-Since structure acquisition became the default (2026-11-09) a warm descriptor goes chirp-less, so the
-key-down ceiling (8 600 ms base, 11 500 escalated) is effectively 1.2 s shorter than designed on every
-warm group, and the ACK timeouts priced from the same model are 1.2 s long. The ceiling values were
-tuned with the chirp in the burst (GROUP_SIZE_LEVER 2026-07-07: "1392 ms/frame + 1200 ms dual-chirp
-anchor: 5 frames = 8560 ms"). The fix (charge the chirp only where it is sent: session start, RTO
-resend, after an unclean group, 500 Hz low-rung switch) lengthens every warm key-down by ~1 frame
-and changes PA duty, the ACK deadlines and group loss per fade: it needs a GUI A/B on fading (Good
-5-15, Moderate 15-20, several seeds), not a mechanical change. Found while fixing the narrower case
-below (BUG-REPAIR-TURN-PHANTOM-ANCHOR).
-
 ### BUG-REPLAY-BARE-DECODER (FIXED 2026-12-04) — was P1 (tooling): `ultra_replay` decoded nothing of a current session
 
 The runner drove a bare `StreamingDecoder` configured by hand from the journal. Replaying a gate
@@ -3737,6 +3723,31 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-BURST-BUDGET-COUNTS-ABSENT-CHIRP (CLOSED 2026-12-04, no change: the phantom chirp is load-bearing margin) — warm groups are sized and timed as if their descriptor carried the 1.2 s chirp
+
+`connection_policy::wideOFDMBurstAirtimeMs` and `Connection::physicalDataRoundTiming` add the 1.2 s chirp
+anchor to every burst although a warm descriptor goes chirp-less (structure acquisition, since 2026-11-09):
+a warm group is one frame short of its 8.6 s ceiling and its modelled play-head and ACK deadline run 1.2 s
+past the air.
+
+**Tried and measured (GUI gate, same base, both rejected):**
+- Charge the chirp only when the encoder sends it, in the group SIZE and the round TIMING (the encoder's
+  decision exposed to the sender as a query): 19 pairs - mid SNR even (1159 -> 1146 s over 16 cases), ITU
+  Good 5 dB slower (434 -> 465 s, 3 seeds).
+- TIMING only (size unchanged): 5 pairs, slower at Good 5 dB and Moderate 20 (574 -> 653 s).
+
+**Why the 1.2 s must stay (mechanism, from 5996 acknowledged rounds in 2936 retained gate logs):** 95
+rounds (1.6 %, mostly ITU Good 3-5 dB) were acknowledged in the LAST 1.2 s before the sender's deadline.
+The deadline's ACK term is the 216 ms OFDM control ACK, but a low-SNR tone ACK lasts seconds (its
+staircase symbol up to ~270 ms), and the receiver sizes that ACK to end before the sender's resend using
+ITS model of the sender's deadline, which includes the chirp ("sender resend 19438 ms" in the staircase
+log). Shortening the sender's deadline alone breaks that agreement: late ACKs become spurious whole-group
+resends. A truthful model must move both ends together (the receiver knows whether the descriptor it
+acquired carried a chirp) and price the tone ACK's real airtime; the gain is at most 1.2 s per lost group
+and the frame-count change was measured even-to-worse, so it is not pursued. The rejected change is in
+the PU-dbg stash.
+
 
 ### BUG-R13-FRAME-SIZE-VS-CODEC (FIXED 2026-12-04) — was P3: a forced R1/3 sizes frames for a code the LDPC codec does not have
 
