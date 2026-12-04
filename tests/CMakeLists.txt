@@ -471,6 +471,11 @@ add_executable(test_dd_evm_model test_dd_evm_model.cpp)
 target_link_libraries(test_dd_evm_model PRIVATE ultra_core)
 add_test(NAME DdEvmModel COMMAND test_dd_evm_model)
 
+# Multi-carrier effective SNR + the BICM mutual-information table it reads (src/ofdm/effective_snr.hpp).
+add_executable(test_effective_snr test_effective_snr.cpp)
+target_link_libraries(test_effective_snr PRIVATE ultra_core)
+add_test(NAME EffectiveSnr COMMAND test_effective_snr)
+
 # Pins CP geometry so prose cannot drift from the arithmetic (2026-07-28: three comments
 # claimed MEDIUM@1024 = "256 samples / 5.3ms"; actual is 96 / 2.00 ms).
 add_executable(test_cyclic_prefix_geometry test_cyclic_prefix_geometry.cpp)

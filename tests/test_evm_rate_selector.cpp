@@ -381,9 +381,56 @@ void test_steady_channel() {
     CHECK(!fade.steadyChannel(0.52f, 3), "fading frames (1-2 dB) are not steady");
 }
 
+// MULTI-CARRIER EFFECTIVE SNR (ofdm/effective_snr.hpp) + the code family's mutual-information decode
+// model (miDecodeProbability, INV-RATE-EVM-003): given each frame's effective SNR, the selector judges
+// a rung on the mutual information its code would see of the frame's carriers.
+void test_effective_readings_judge_each_rung() {
+    namespace es = ultra::effective_snr;
+    auto eff_frames = [](const es::Readings& r, int n) { return std::vector<es::Readings>(n, r); };
+    // 1. Flat channel: each rung's 50 % point sits at its measured AWGN decode threshold (true SNR,
+    //    measure_ack_fer burst groups 2026-12-04, AWGN only; the gaps were fitted on AWGN + Good).
+    struct Point { uint8_t rung; double measured_db; };
+    const Point points[] = {{kRungIdxQpskR12, 0.6}, {kRungIdxQpskR23, 2.6}, {kRungIdxQpskR34, 3.6},
+                            {kRungIdxQam8R23, 6.7}, {kRungIdxQam16R23, 8.3}};
+    double worst = 0.0;
+    for (const auto& pt : points) {
+        const CoherentPick cp = coherentRungFromIndex(pt.rung);
+        const double eta = es::snrForMiDb(cp.mod, exactCodeRate(cp.rate) + miCodeGapBits(pt.rung));
+        worst = std::max(worst, std::fabs(eta - pt.measured_db));
+        const float p = miDecodeProbability(pt.rung, eta);
+        CHECK(std::fabs(p - 0.5f) < 0.01f, "the MI model is 50 % at its own threshold");
+    }
+    std::cout << "  flat channel: worst |MI-model threshold - measured AWGN threshold| " << worst << " dB\n";
+    CHECK(worst < 0.6, "the MI model's flat-channel thresholds match the measured ones (+-0.6 dB)");
+
+    // 2. Erased carriers (a quarter of them: an SSB filter's stop band and transition): the pooled
+    //    reading skips erased cells and reads only the healthy carriers; the effective SNR counts the
+    //    erased carriers' bits as lost. At a true 20 dB, 64QAM R3/4 cannot carry 3/4 of 44/59 of its
+    //    bits; 16QAM R2/3 and QPSK R1/2 still can.
+    const float good = static_cast<float>(es::readingAtTrueSnrDb(Modulation::QPSK, 20.0));
+    std::vector<es::CarrierReading> carriers(44, {good, 1.0});
+    for (int i = 0; i < 15; ++i) carriers.push_back({good, 0.0});
+    const auto eff = es::effectiveSnrsDb(Modulation::QPSK, carriers);
+    EvmRateSelector pooled_only, effective;
+    pooled_only.observeGroup(kRungIdxQpskR12, frames(good, 5), 5, 5);
+    effective.observeGroup(kRungIdxQpskR12, frames(good, 5), 5, 5, eff_frames(eff, 5));
+    std::cout << "  15 of 59 carriers erased at 20 dB: P(64QAM R3/4) pooled "
+              << pooled_only.successProb(kRungIdxQam64R34) << " effective "
+              << effective.successProb(kRungIdxQam64R34) << "; P(16QAM R2/3) "
+              << pooled_only.successProb(kRungIdxQam16R23) << " / "
+              << effective.successProb(kRungIdxQam16R23) << "\n";
+    CHECK(pooled_only.successProb(kRungIdxQam64R34) > 0.9f &&
+              effective.successProb(kRungIdxQam64R34) < 0.1f,
+          "erased carriers: 64QAM R3/4 fails on the bits it lost (the pooled reading never saw them)");
+    CHECK(effective.successProb(kRungIdxQam16R23) > 0.9f &&
+              effective.successProb(kRungIdxQpskR12) > 0.99f,
+          "erased carriers: 16QAM R2/3 and QPSK R1/2 still carry their rate");
+}
+
 int main() {
     std::cout << "=== EVM Rate Selector Tests ===\n";
     test_margin_is_visible_from_any_rung();
+    test_effective_readings_judge_each_rung();
     test_fade_is_rung_independent();
     test_margin_moves_on_calibration_error_only();
     test_rung_margins_do_not_cancel();

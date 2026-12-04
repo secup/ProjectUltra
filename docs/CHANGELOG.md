@@ -10,6 +10,30 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04: the rate controller judges each rung on the mutual information of every carrier (BUG-RATE-EVM-POOLED-ACROSS-CARRIERS)
+
+**Broken:** one pooled EVM per frame (a harmonic-style mean over carriers) decided every rung. Behind a
+radio's SSB filter the weak edge carriers dragged it down and the link ran 7-25 % slower than it could.
+
+**Changed:**
+- `src/ofdm/constellation_map.hpp`: the transmitter's constellations and labels, moved out of
+  `modulator.cpp` (one definition).
+- `src/ofdm/bicm_mi_compute.hpp`, `tools/gen_bicm_mi.cpp` -> `src/ofdm/bicm_mi_table.hpp` (GENERATED):
+  BICM mutual information per coded bit of QPSK/8PSK/16/32/64QAM, -10..40 dB.
+- `src/ofdm/effective_snr.hpp`: per-carrier decision-directed readings -> true SNR (dd_evm model) ->
+  mean MI (erased cells 0) -> effective SNR per constellation.
+- Equalizer: per-carrier S_dd/S_ee/S_de sums next to the pooled ones; `OFDMDemodulator::takeEffectiveEvm`
+  -> `IWaveform::takeEffectiveEvm` -> `DecodeResult::eff_evm_db` -> group -> `ModemEngine` ->
+  `Connection::setBurstFrameEvms(evm, eff)` -> `EvmRateSelector::observeGroup`.
+- `EvmRateSelector::frameSuccessOn`: `miDecodeProbability(r, snr)` = logistic((I_m - R - gap_r)/0.012),
+  gap_r measured per rung (`miCodeGapBits`); the pooled path stays as the fallback.
+- `measure_ack_fer`: `--frame-log` logs burst groups (pooled + effective per frame with the group
+  outcome); `--rx-filter LOW-HIGH` (OTASim's RxBandpassChannelModel on the receive side).
+
+**Verify:** `EffectiveSnr` (table vs fresh computation, flat-channel identity, dead/erased carriers),
+`EvmRateSelector` (thresholds vs measured AWGN within 0.3 dB; 15 of 59 carriers erased: 64QAM R3/4 fails,
+16QAM R2/3 holds); full ctest; replay corpus IDENTICAL (decoding untouched); GUI A/B (KNOWN_BUGS).
+
 ## 2026-12-04: MC-DPSK control frames go out byte-identical (TURNOVER / TURN_REQUEST / FILE_CANCEL)
 
 **Broken:** the MC-DPSK encoder kept a v2 DATA chain's total_cw patch (rewrite byte 12 + the CRCs) for

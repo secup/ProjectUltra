@@ -701,6 +701,10 @@ if(ULTRA_BUILD_TOOLS)
     )
     target_link_libraries(ultra_replay_lib PUBLIC ultra_modem_engine_tools ultra_tool_wav_io)
 
+    # Generator of src/ofdm/bicm_mi_table.hpp (BICM mutual information of the OFDM constellations).
+    add_executable(gen_bicm_mi tools/gen_bicm_mi.cpp)
+    target_include_directories(gen_bicm_mi PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/include)
+
     add_executable(ultra_replay
         tools/ultra_replay.cpp
     )

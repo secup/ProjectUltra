@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include "types.hpp"
 #include <memory>
 #include <string>
@@ -85,6 +86,10 @@ public:
     // Move the just-completed frame's finalized observation to the caller.
     // One-shot by design: a later erasure/no-process path cannot reuse it.
     bool takeEvmSnr(float& evm_snr_db, size_t& carrier_count);
+    // This pass's multi-carrier effective SNR (true SNR, dB), one per coherent constellation in the
+    // order of effective_snr::kModulations (QPSK, 8PSK, 16QAM, 32QAM, 64QAM); one-shot like
+    // takeEvmSnr. False when not measured.
+    bool takeEffectiveEvm(std::array<float, 5>& readings_db);
 
     // Get estimated frequency offset in Hz (from pilot phase tracking)
     float getFrequencyOffset() const;

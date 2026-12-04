@@ -3724,6 +3724,24 @@ Current blockers:
 
 ## Fixed Bugs
 
+### BUG-RATE-EVM-POOLED-ACROSS-CARRIERS (FIXED 2026-12-04) — was P2: behind a radio's SSB filter the rate controller ran one or two rungs too low
+
+The EVM rate selector judged every rung on one pooled decision-directed EVM per frame: total signal over
+total error across all carriers, a harmonic-style mean that a few weak carriers dominate and erased
+cells escape. Behind a 300-2700 Hz IF filter (9 of 59 carriers outside it; OTASim `--rx-filter`, first
+modelled 2026-12-04) the reading fell 2-4 dB while the frames still decoded, and the link ran 7-25 %
+slower than without the filter (GUI gate, AWGN/Good 10-20 dB, 8 KB). The per-rung pooled thresholds also
+moved with the filter (8PSK R2/3 by 1.2 dB): the metric was not what the code sees. A real FT-891
+(DATA-U, 3000 Hz) cuts only the low edge, 141 Hz -14 dB .. 375 Hz -3 dB (measured from its band noise).
+
+**Fixed:** the multi-carrier effective SNR (ofdm/effective_snr.hpp, per-carrier sums in the equalizer)
+and the mutual-information decode model (`miDecodeProbability`, per-rung measured gaps; INV-RATE-EVM-003).
+Adapts to any filter shape (low cut, high cut, narrow, IF shift, notches) with no setting.
+**Verified:** `measure_ack_fer --frame-log` calibration (log-loss 2252 -> 1550 over five rungs x four
+conditions; filter moves no rung's threshold > 0.2 dB); GUI A/B behind the filter AWGN +7..+14 %, Good
+even; without a filter even. `EffectiveSnr`, `EvmRateSelector` tests.
+
+
 ### BUG-CALLSIGN-HASH-RESERVED (FIXED 2026-12-04) — was P1 for the affected operators: a callsign hashing to 0 ran its sessions without compact frames; one hashing to 0xFFFFFF was read as broadcast
 
 `v2::hashCallsign` (24-bit DJB2) maps real-format callsigns onto the two reserved addresses: KM0FBW,

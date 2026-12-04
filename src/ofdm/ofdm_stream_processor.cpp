@@ -14,10 +14,22 @@
 #include "demodulator_impl.hpp"
 #include "demodulator_constants.hpp"
 #include "genie_tx_capture.hpp"
+#include "effective_snr.hpp"
 
 namespace ultra {
 
 using namespace demod_constants;
+
+namespace {
+void clearPerCarrierEvm(std::vector<double>& dd, std::vector<double>& ee, std::vector<double>& de,
+                        std::vector<uint32_t>& used, std::vector<uint32_t>& cells) {
+    std::fill(dd.begin(), dd.end(), 0.0);
+    std::fill(ee.begin(), ee.end(), 0.0);
+    std::fill(de.begin(), de.end(), 0.0);
+    std::fill(used.begin(), used.end(), 0u);
+    std::fill(cells.begin(), cells.end(), 0u);
+}
+}  // namespace
 
 void OFDMDemodulator::Impl::beginEvmSnrFrame() {
     evm_dd_accum_ = 0.0;
@@ -27,6 +39,8 @@ void OFDMDemodulator::Impl::beginEvmSnrFrame() {
     last_evm_snr_valid_ = false;
     last_evm_snr_db_ = 0.0f;
     last_evm_carrier_count_ = 0;
+    clearPerCarrierEvm(evm_pc_dd_, evm_pc_ee_, evm_pc_de_, evm_pc_used_, evm_pc_cells_);
+    last_eff_evm_valid_ = false;
 }
 
 void OFDMDemodulator::Impl::finalizeAndResetEvmSnr() {
@@ -40,7 +54,37 @@ void OFDMDemodulator::Impl::finalizeAndResetEvmSnr() {
         last_evm_carrier_count_ = evm_carrier_count_;
         LOG_DEMOD(INFO, "EVM SNR estimate: %.1f dB (decision-directed, %zu carriers)",
                   last_evm_snr_db_, evm_carrier_count_);
+        // The multi-carrier effective SNR of the same cells (effective_snr.hpp): each carrier's
+        // gain-corrected reading, weighted by the fraction of its cells that were usable.
+        std::vector<effective_snr::CarrierReading> carriers;
+        carriers.reserve(64);
+        for (size_t b = 0; b < evm_pc_cells_.size(); ++b) {
+            if (evm_pc_cells_[b] == 0) continue;
+            effective_snr::CarrierReading c;
+            if (evm_pc_used_[b] >= 2 && evm_pc_ee_[b] > 0.0) {
+                const double noise =
+                    evm_pc_dd_[b] - (evm_pc_de_[b] * evm_pc_de_[b]) / evm_pc_ee_[b];
+                c.reading_db = noise > 0.0 ? 10.0 * std::log10(evm_pc_dd_[b] / noise) : 60.0;
+                c.weight = static_cast<double>(evm_pc_used_[b]) / evm_pc_cells_[b];
+            }
+            carriers.push_back(c);
+        }
+        const auto eff = effective_snr::effectiveSnrsDb(evm_frame_mod_, carriers);
+        last_eff_evm_valid_ = false;
+        for (size_t m = 0; m < eff.size(); ++m) {
+            last_eff_evm_db_[m] = eff[m];
+            last_eff_evm_valid_ = last_eff_evm_valid_ || std::isfinite(eff[m]);
+        }
+        if (last_eff_evm_valid_) {
+            LOG_DEMOD(INFO,
+                      "EVM effective SNR (%zu carriers): QPSK %.1f 8PSK %.1f 16QAM %.1f 32QAM %.1f "
+                      "64QAM %.1f dB true (pooled reading %.1f = true %.1f, %s)",
+                      carriers.size(), eff[0], eff[1], eff[2], eff[3], eff[4], last_evm_snr_db_,
+                      effective_snr::trueSnrAtReadingDb(evm_frame_mod_, last_evm_snr_db_),
+                      modulationToString(evm_frame_mod_));
+        }
     }
+    clearPerCarrierEvm(evm_pc_dd_, evm_pc_ee_, evm_pc_de_, evm_pc_used_, evm_pc_cells_);
     evm_dd_accum_ = 0.0;
     evm_ee_accum_ = 0.0;
     evm_de_accum_ = 0.0;
@@ -109,6 +153,15 @@ bool OFDMDemodulator::hasEvmSnr() const {
 
 float OFDMDemodulator::getEvmSnrDb() const {
     return impl_->last_evm_snr_db_;
+}
+
+bool OFDMDemodulator::takeEffectiveEvm(std::array<float, 5>& readings_db) {
+    if (!impl_->last_eff_evm_valid_) {
+        return false;
+    }
+    readings_db = impl_->last_eff_evm_db_;
+    impl_->last_eff_evm_valid_ = false;
+    return true;
 }
 
 bool OFDMDemodulator::takeEvmSnr(float& evm_snr_db, size_t& carrier_count) {

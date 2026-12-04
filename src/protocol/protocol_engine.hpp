@@ -150,7 +150,8 @@ public:
     // State-only notification: the decoder abandoned a marker-armed candidate
     // without wire-proven group geometry. No ACK or selector sample is emitted.
     void onBurstOutcomeUnknown();
-    void setBurstFrameEvms(const std::vector<float>& evm_db);  // ULTRA_RATE_EVM
+    void setBurstFrameEvms(const std::vector<float>& evm_db,
+                           const std::vector<std::array<float, 5>>& eff_db = {});  // ULTRA_RATE_EVM
     void setBurstFrameTemporalCvs(const std::vector<float>& tcv);  // 500 Hz steadiness
     // Lock-free on purpose (atomic store in Connection): callable from the TX path while a
     // Connection callback holds the engine mutex.

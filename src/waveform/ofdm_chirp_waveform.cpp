@@ -1470,6 +1470,10 @@ float OFDMChirpWaveform::getEvmSnrDbEstimate() const {
     return demodulator_ ? demodulator_->getEvmSnrDb() : 0.0f;
 }
 
+bool OFDMChirpWaveform::takeEffectiveEvm(std::array<float, 5>& readings_db) {
+    return demodulator_ && demodulator_->takeEffectiveEvm(readings_db);
+}
+
 bool OFDMChirpWaveform::takeEvmSnrEstimate(float& evm_snr_db,
                                            size_t& carrier_count) {
     return demodulator_ && demodulator_->takeEvmSnr(evm_snr_db, carrier_count);

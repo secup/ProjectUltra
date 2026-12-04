@@ -2,6 +2,7 @@
 #include "gui/modem/streaming_encoder.hpp"
 #include "gui/modem/streaming_frame_policy.hpp"
 #include "ota_channel_core/channel.hpp"
+#include "ota_channel_core/models.hpp"
 #include "ofdm/genie_tx_capture.hpp"
 #include "ofdm/genie_true_h.hpp"
 #include "ofdm/pilot_pattern.hpp"
@@ -20,7 +21,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
+#include <bitset>
 #include <fstream>
+#include <limits>
 #include <iostream>
 #include <random>
 #include <stdexcept>
@@ -93,6 +96,10 @@ struct Args {
     // (identical channel samples per frame => paired comparison).
     bool fixed_budget = false;
     std::string frame_log;   // --frame-log PATH: one "evm_db,has_evm,pass" line per frame
+    // --rx-filter LOW-HIGH: the receiver's IF filter (OTASim's RxBandpassChannelModel, the same
+    // 2047-tap linear-phase FIR) after the channel and its noise. burst_chunk only.
+    float rx_filter_low_hz = 0.0f;
+    float rx_filter_high_hz = 0.0f;
     std::string mod_name = "qpsk";
     std::string rate_name = "r1_4";
     std::string channel_name = "awgn";
@@ -287,6 +294,12 @@ Args parseArgs(int argc, char** argv) {
             args.chest_nmse = std::stoi(requireValue("--chest-nmse")) != 0;
         } else if (key == "--genie-clean-snr") {
             args.genie_clean_snr_db = std::stof(requireValue("--genie-clean-snr"));
+        } else if (key == "--rx-filter") {
+            const std::string spec = requireValue("--rx-filter");
+            const auto dash = spec.find('-');
+            if (dash == std::string::npos) throw std::runtime_error("--rx-filter expects LOW-HIGH");
+            args.rx_filter_low_hz = std::stof(spec.substr(0, dash));
+            args.rx_filter_high_hz = std::stof(spec.substr(dash + 1));
         } else if (key == "--waveform") {
             const std::string w = requireValue("--waveform");
             if (w == "wide" || w == "ofdm") {
@@ -644,7 +657,8 @@ bool bytesMatch(const Bytes& a, const Bytes& b) {
 }
 
 // Per-frame effective-SNR log (--frame-log): the decision-directed EVM the demodulator
-// measured on this frame, and whether the frame decoded. Feeds the EVM-domain decode
+// measured on this frame, whether the frame decoded, its pilot motion, and its multi-carrier
+// effective SNR per constellation (ofdm/effective_snr.hpp). Feeds the EVM-domain decode
 // thresholds of the rate selector (protocol/evm_rate_selector.hpp).
 std::ofstream& frameLog() {
     static std::ofstream f;
@@ -659,7 +673,15 @@ void classify(const TrialOutcome& outcome, const Bytes& expected, Counts& counts
         frameLog() << (has ? outcome.result.evm_snr_db : 0.0f) << "," << (has ? 1 : 0)
                    << "," << (pass ? 1 : 0) << ","
                    << (outcome.saw_result ? outcome.result.pilot_temporal_cv : -1.0f) << ","
-                   << (outcome.saw_result ? outcome.result.pilot_temporal_autocov : -1.0f) << "\n";
+                   << (outcome.saw_result ? outcome.result.pilot_temporal_autocov : -1.0f);
+        // The frame's multi-carrier effective SNR (true dB) for QPSK, 8PSK, 16QAM, 32QAM, 64QAM.
+        for (size_t m = 0; m < 5; ++m) {
+            frameLog() << ","
+                       << (outcome.saw_result && outcome.result.has_eff_evm
+                               ? outcome.result.eff_evm_db[m]
+                               : std::numeric_limits<float>::quiet_NaN());
+        }
+        frameLog() << "\n";
     }
     if (outcome.saw_result) {
         if (outcome.result.success && bytesMatch(outcome.result.frame_data, expected)) {
@@ -1395,12 +1417,28 @@ BurstCounts measureBurst(const Args& args) {
         // FAILED" in the DEBUG trace, and frames_recovered = 0/32. The decode was
         // perfect; the harness was not listening.
         decoder.setBurstGroupCallback(
-            [&recovered](uint16_t /*group_seq*/, const std::vector<Bytes>& group_frames,
-                         bool /*all_ok*/, float /*quality*/, uint16_t /*frame_mask*/,
-                         uint8_t /*group_size*/,
-                         bool /*geometry_proven*/) {
+            [&recovered, &decoder](uint16_t group_seq, const std::vector<Bytes>& group_frames,
+                                   bool /*all_ok*/, float /*quality*/, uint16_t frame_mask,
+                                   uint8_t /*group_size*/, bool /*geometry_proven*/) {
                 for (const auto& f : group_frames) {
                     recovered.push_back(f);
+                }
+                // --frame-log for burst groups: one line per physical frame, tagged with its
+                // group's outcome (frames are interleaved across the group, so a frame's decode
+                // is the group's): "G,group_seq,frame,frames,decoded,pooled_evm_db,eff QPSK..64QAM".
+                if (frameLog().is_open()) {
+                    const auto& pooled = decoder.getLastGroupEvmSnrFrames();
+                    const auto& eff = decoder.getLastGroupEffectiveEvmFrames();
+                    const int decoded = static_cast<int>(std::bitset<16>(frame_mask).count());
+                    for (size_t i = 0; i < pooled.size(); ++i) {
+                        frameLog() << "G," << group_seq << "," << i << "," << pooled.size() << ","
+                                   << decoded << "," << pooled[i];
+                        for (size_t m = 0; m < 5; ++m) {
+                            frameLog() << "," << (i < eff.size() ? eff[i][m]
+                                                                 : std::numeric_limits<float>::quiet_NaN());
+                        }
+                        frameLog() << "\n";
+                    }
                 }
             });
 
@@ -1411,8 +1449,24 @@ BurstCounts measureBurst(const Args& args) {
         // Pump one real channel interval first: this advances the fading/noise model
         // and initializes the decoder cursor while the medium is idle, then leaves
         // the descriptor chirp wholly searchable from its first sample.
+        // The receiver's IF filter (--rx-filter), one stream per trial.
+        std::unique_ptr<ultra::ota_channel_core::RxBandpassChannelModel> rx_filter;
+        if (args.rx_filter_high_hz > args.rx_filter_low_hz && args.rx_filter_low_hz > 0.0f) {
+            rx_filter = std::make_unique<ultra::ota_channel_core::RxBandpassChannelModel>(
+                std::make_unique<ultra::ota_channel_core::PassthroughChannelModel>(),
+                args.rx_filter_low_hz, args.rx_filter_high_hz, 48000u);
+        }
+        uint64_t filtered_samples = 0;
+        auto filterRx = [&](std::vector<float>& rx) {
+            if (!rx_filter) return;
+            std::vector<float> out;
+            rx_filter->process(std::span<const float>(rx.data(), rx.size()), filtered_samples, out);
+            filtered_samples += rx.size();
+            rx.swap(out);
+        };
         channel.transmitFromA(preburst_idle);
         auto idle_rx = channel.receiveForB(preburst_idle.size());
+        filterRx(idle_rx);
         decoder.feedAudio(idle_rx.data(), idle_rx.size());
         decoder.processBuffer();
 
@@ -1439,6 +1493,7 @@ BurstCounts measureBurst(const Args& args) {
         while (received < target) {
             const size_t take = std::min(kPumpChunkSamples, target - received);
             auto rx = channel.receiveForB(take);
+            filterRx(rx);
             decoder.feedAudio(rx.data(), rx.size());
             decoder.processBuffer();
             any_sync = any_sync || decoder.isSynced();

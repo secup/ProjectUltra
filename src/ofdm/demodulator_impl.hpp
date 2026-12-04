@@ -3,6 +3,7 @@
 // OFDMDemodulator::Impl - Private implementation struct
 // Split across multiple .cpp files for maintainability
 
+#include <array>
 #include "carrier_motion.hpp"
 #include "ultra/ofdm.hpp"
 #include "ultra/dsp.hpp"
@@ -94,6 +95,15 @@ struct OFDMDemodulator::Impl {
     bool last_evm_snr_valid_ = false;
     float last_evm_snr_db_ = 0.0f;
     size_t last_evm_carrier_count_ = 0;
+    // The same sums per carrier (keyed by FFT bin), for the multi-carrier effective SNR
+    // (effective_snr.hpp): a code sees the mutual information of each carrier, not the pooled
+    // error. evm_pc_cells_ counts every data cell of the carrier, erased ones included (an erased
+    // cell carries nothing); evm_pc_used_ the cells that entered the sums.
+    std::vector<double> evm_pc_dd_, evm_pc_ee_, evm_pc_de_;
+    std::vector<uint32_t> evm_pc_used_, evm_pc_cells_;
+    Modulation evm_frame_mod_ = Modulation::AUTO;
+    bool last_eff_evm_valid_ = false;
+    std::array<float, 5> last_eff_evm_db_{};  // effective_snr::Readings
     // EVM SNR (dB) from the live accumulation.  This helper is private to the
     // frame finalizer: public readers only see last_evm_snr_db_ after the pass
     // that produced it has reached its own completion boundary.

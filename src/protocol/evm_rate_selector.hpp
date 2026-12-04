@@ -31,7 +31,14 @@
 // in a deep fade has a low EVM and is predicted to fail on every rung.
 //
 // THE SELECTOR. For every rung, the counterfactual success over the last kWindowFrames frames:
-//     P_r = mean_f logistic(s * (e_f - eta_r - m))
+//     P_r = mean_f logistic(s * (e_f,r - eta_r - m))
+// e_f,r is frame f as rung r's code would see it: the frame's multi-carrier effective SNR for r's
+// constellation (ofdm/effective_snr.hpp, the mean BICM mutual information of its carriers) on the
+// frame's reading scale (INV-RATE-EVM-003). On a flat channel it IS the frame's pooled EVM; across
+// carriers of different SNR (a frequency-selective fade, an SSB filter's edges, erased deep nulls)
+// the pooled EVM is a harmonic-style mean the weak carriers dominate and the erased ones escape.
+// Measured on burst-group outcomes (AWGN/Good/Moderate): the effective SNR predicts them better
+// (log-loss QPSK R1/2 267 -> 197, 8PSK R2/3 486 -> 471, 16QAM R2/3 299 -> 276) at the same thresholds.
 // i.e. the fraction of what was just received that rung r WOULD have decoded. The window
 // (~4 groups ~ 35 s) spans several coherence times on Good (Tc 4.2 s) while tracking
 // propagation change over half a minute. The value is the same delivered-bytes-per-cycle
@@ -66,6 +73,7 @@
 
 #include "frame_v2.hpp"
 #include "ofdm/dd_evm_model.hpp"
+#include "ofdm/effective_snr.hpp"
 #include "ultra/peak_control.hpp"
 #include "latent_rate_controller.hpp"
 #include "waveform_selection.hpp"
@@ -188,6 +196,59 @@ inline float evmThresholdOnFramesDb(uint8_t rung, Modulation frame_mod) {
 // keeps a little width for the estimator's own per-frame noise.
 inline constexpr float kEvmDecodeSlopePerDb = 3.0f;
 
+// THE DECODE MODEL ON A FRAME'S MUTUAL INFORMATION (INV-RATE-EVM-003). Rung r = (constellation m,
+// code rate R) decodes a frame whose carriers carry a mean I_m per coded bit (its multi-carrier
+// effective SNR, ofdm/effective_snr.hpp) with probability
+//     P = logistic((I_m - R - gap_r) / kMiWaterfallBits)
+// gap_r is the turbo data frame's distance from the constellation's capacity at that rate, measured
+// over every condition at once (measure_ack_fer burst groups, 3 seeds, 3861 groups, 2026-12-04: AWGN,
+// ITU Good, ITU Moderate on the rungs marked M, and a 300-2700 Hz IF filter on those marked F):
+//     QPSK R1/4 0.090 (1.7 dB above capacity: the low-SNR end), QPSK R1/2 0.050 F, R2/3 0.040 F,
+//     R3/4 0.035 F, 8PSK R2/3 0.055 F M, 16QAM R2/3 0.040 F M, R3/4 0.035, 32QAM R2/3 0.050 F,
+//     64QAM R2/3 0.030, 64QAM R3/4 0.030 (R2/3's value: its AWGN-only fit, -0.005, sits below
+//     capacity - an estimation bias at the top end - and fading adds gap on every other rung).
+// Per condition, fading needs 0.02-0.05 bit more than AWGN (Good and Moderate alike) and the filter
+// moves no rung's gap by more than 0.02; the session's outer-loop margin absorbs the rest. A rung not
+// measured takes the joint fit, 0.045.
+// In this domain the IF filter moves no rung's threshold by more than 0.2 dB (the pooled EVM's moved up
+// to 1.2), and the group outcomes' log-loss over the five F rungs is 2252 with per-rung pooled-EVM
+// thresholds, 1550 with one joint gap and 1504 per rung.
+inline constexpr double kMiCodeGapJointBits = 0.045;
+inline constexpr double kMiWaterfallBits = 0.012;
+inline double miCodeGapBits(uint8_t rung) {
+    switch (rung) {
+        case kRungIdxQpskR14: return 0.090;
+        case kRungIdxQpskR12: return 0.050;
+        case kRungIdxQpskR23: return 0.040;
+        case kRungIdxQpskR34: return 0.035;
+        case kRungIdxQam8R23: return 0.055;
+        case kRungIdxQam16R23: return 0.040;
+        case kRungIdxQam16R34: return 0.035;
+        case kRungIdxQam32R23: return 0.050;
+        case kRungIdxQam64R23: return 0.030;
+        case kRungIdxQam64R34: return 0.030;
+        default: return kMiCodeGapJointBits;
+    }
+}
+inline double exactCodeRate(CodeRate rate) {
+    switch (rate) {
+        case CodeRate::R1_4: return 0.25;
+        case CodeRate::R1_2: return 0.5;
+        case CodeRate::R2_3: return 2.0 / 3.0;
+        case CodeRate::R3_4: return 0.75;
+        case CodeRate::R5_6: return 5.0 / 6.0;
+        default: return static_cast<double>(getCodeRateValue(rate));
+    }
+}
+inline float miDecodeProbability(uint8_t rung, double effective_snr_db) {
+    if (rung < kRungIdxQpskR14 || rung >= kRungIdxCount) return 0.0f;
+    const CoherentPick cp = coherentRungFromIndex(rung);
+    const double mi = effective_snr::miPerBit(cp.mod, effective_snr_db);
+    if (!std::isfinite(mi)) return 0.0f;
+    const double z = (mi - exactCodeRate(cp.rate) - miCodeGapBits(rung)) / kMiWaterfallBits;
+    return static_cast<float>(1.0 / (1.0 + std::exp(-std::clamp(z, -40.0, 40.0))));
+}
+
 class EvmRateSelector {
 public:
     static constexpr size_t kWindowFrames = 20;
@@ -223,6 +284,7 @@ public:
 
     void reset() {
         ring_.fill(0.0f);
+        ring_eff_.fill(effective_snr::unmeasured());
         ring_mod_.fill(Modulation::AUTO);
         ring_rung_.fill(kRungIdxNone);
         ring_group_.fill(0);
@@ -235,8 +297,24 @@ public:
         flat_fading_link_ = false;
     }
 
-    static float frameSuccess(float evm_db, uint8_t rung, float margin_db) {
-        return successAt(evm_db, evmDecodeThresholdDb(rung), margin_db);
+    // Rung r's success on one received frame. With the frame's multi-carrier effective SNR for r's
+    // constellation: the code family's mutual-information model (miDecodeProbability), the SNR shifted
+    // by r's calibration margin and by the peak-control carry between the frame's rung and r (both dB).
+    // Without it: the pooled reading against r's threshold on the frame's reading scale.
+    float frameSuccessOn(float pooled_db, Modulation frame_mod, const effective_snr::Readings& eff,
+                         uint8_t rung, uint8_t frame_rung, float margin_db) const {
+        const float eta_on_frames = thresholdOnFrames(rung, frame_mod);
+        const float eta_peak = peakAdjusted(eta_on_frames, rung, frame_rung);
+        if (rung >= kRungIdxQpskR14 && rung < kRungIdxCount) {
+            const CoherentPick cp = coherentRungFromIndex(rung);
+            const int m = effective_snr::indexOf(cp.mod);
+            if (m >= 0 && std::isfinite(eff[static_cast<size_t>(m)])) {
+                const double snr = static_cast<double>(eff[static_cast<size_t>(m)]) - margin_db -
+                                   (eta_peak - eta_on_frames);
+                return miDecodeProbability(rung, snr);
+            }
+        }
+        return successAt(pooled_db, eta_peak, margin_db);
     }
     static float successAt(float evm_db, float eta_db, float margin_db) {
         const float z = kEvmDecodeSlopePerDb * (evm_db - eta_db - margin_db);
@@ -245,16 +323,25 @@ public:
 
     // One received group: its rung, each data frame's EVM (non-finite = not measured), and how
     // many of its `frames` decoded. Unmeasured frames are skipped, not counted as fades.
-    void observeGroup(uint8_t rung, const std::vector<float>& evm_db, int delivered, int frames) {
+    // eff_db: the same frames' multi-carrier effective readings (empty or NaN where unmeasured).
+    void observeGroup(uint8_t rung, const std::vector<float>& evm_db, int delivered, int frames,
+                      const std::vector<effective_snr::Readings>& eff_db = {}) {
         int measured = 0;
         float predicted = 0.0f;
         const bool coherent_rung = rung >= kRungIdxQpskR14 && rung < kRungIdxCount;
         const Modulation frame_mod =
             coherent_rung ? coherentRungFromIndex(rung).mod : Modulation::AUTO;
-        for (float e : evm_db) {
+        for (size_t f = 0; f < evm_db.size(); ++f) {
+            const float e = evm_db[f];
             if (!std::isfinite(e)) continue;
             ++measured;
-            if (rung < kRungIdxCount) predicted += frameSuccess(e, rung, marginFor(rung));
+            const effective_snr::Readings eff =
+                f < eff_db.size() ? eff_db[f] : effective_snr::unmeasured();
+            if (rung < kRungIdxCount) {
+                predicted += frameSuccessOn(e, frame_mod, eff, rung, coherent_rung ? rung : kRungIdxNone,
+                                            marginFor(rung));
+            }
+            ring_eff_[next_] = eff;
             ring_[next_] = e;
             ring_mod_[next_] = frame_mod;
             ring_rung_[next_] = coherent_rung ? rung : kRungIdxNone;
@@ -354,9 +441,8 @@ public:
         if (count_ == 0) return 0.0f;
         float s = 0.0f;
         for (size_t i = 0; i < count_; ++i) {
-            s += successAt(ring_[i], peakAdjusted(thresholdOnFrames(rung, ring_mod_[i]), rung,
-                                                  ring_rung_[i]),
-                           marginFor(rung));
+            s += frameSuccessOn(ring_[i], ring_mod_[i], ring_eff_[i], rung, ring_rung_[i],
+                                marginFor(rung));
         }
         return s / static_cast<float>(count_);
     }
@@ -536,6 +622,9 @@ private:
     mutable std::array<std::array<CrossThreshold, 5>, kRungIdxCount> cross_{};
 
     std::array<float, kWindowFrames> ring_{};
+    // Each frame's multi-carrier effective SNR per constellation (effective_snr.hpp, true dB; NaN
+    // where not measured): what rung r's code would see of that frame's carriers.
+    std::array<effective_snr::Readings, kWindowFrames> ring_eff_{};
     std::array<Modulation, kWindowFrames> ring_mod_{};
     std::array<uint8_t, kWindowFrames> ring_rung_{};  // coherent rung each frame was sent on
     std::array<int, kWindowFrames> ring_group_{};  // observeGroup ordinal of each frame

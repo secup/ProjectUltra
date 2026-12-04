@@ -387,7 +387,19 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
     // (Sum|decision|^2) and the MMSE scalar gain is fit out, so the ratio is the true
     // usable SNR on ANY radio/noise shape — no reference level, no offset.
     if (equalized.size() == data_carrier_indices.size()) {
+        const size_t bins = static_cast<size_t>(config.fft_size);
+        if (evm_pc_cells_.size() != bins) {
+            evm_pc_dd_.assign(bins, 0.0);
+            evm_pc_ee_.assign(bins, 0.0);
+            evm_pc_de_.assign(bins, 0.0);
+            evm_pc_used_.assign(bins, 0u);
+            evm_pc_cells_.assign(bins, 0u);
+        }
+        evm_frame_mod_ = mod;
         for (size_t i = 0; i < equalized.size(); ++i) {
+            const size_t bin = static_cast<size_t>(data_carrier_indices[i]);
+            const bool have_bin = bin < bins;
+            if (have_bin) ++evm_pc_cells_[bin];
             if (i < carrier_erasure_flags_.size() && carrier_erasure_flags_[i] != 0) {
                 continue;  // deep-null carrier: not usable, excluded from the SNR
             }
@@ -395,6 +407,13 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
             const float dp = std::norm(decision);
             if (dp <= 1.0e-9f) {
                 continue;  // no valid decision (origin / dead carrier)
+            }
+            if (have_bin) {
+                evm_pc_dd_[bin] += dp;
+                evm_pc_ee_[bin] += static_cast<double>(std::norm(equalized[i]));
+                evm_pc_de_[bin] += static_cast<double>(decision.real() * equalized[i].real() +
+                                                       decision.imag() * equalized[i].imag());
+                ++evm_pc_used_[bin];
             }
             // Gain-corrected EVM sums: S_dd, S_ee, S_de. The finalizer removes the MMSE
             // scalar gain-shrinkage (g = S_de/S_ee) so only genuine scatter counts as noise.

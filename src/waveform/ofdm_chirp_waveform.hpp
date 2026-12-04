@@ -99,6 +99,7 @@ public:
     bool hasEvmSnrEstimate() const override;
     float getEvmSnrDbEstimate() const override;
     bool takeEvmSnrEstimate(float& evm_snr_db, size_t& carrier_count) override;
+    bool takeEffectiveEvm(std::array<float, 5>& readings_db) override;
     float estimatedCFO() const override;
     float getFadingIndex() const override;  // From demodulator pilot variance
     float getLastPilotFrequencyCV() const override;

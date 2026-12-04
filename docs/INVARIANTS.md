@@ -681,6 +681,27 @@ them from the channel-SNR waterfall: EVM and channel SNR differ by fading- and r
 amounts, and only the EVM-domain threshold is channel-independent.
 **Test:** `EvmRateSelector` (`test_thresholds_are_ordered`).
 
+### INV-RATE-EVM-003: a rung is judged on the mutual information its code would see
+
+**Rule:** for a frame with per-carrier sums, rung r = (constellation m, rate R) succeeds with
+`miDecodeProbability(r, snr) = logistic((I_m(snr) - R - gap_r) / kMiWaterfallBits)`, where snr is the
+frame's multi-carrier effective SNR for m (`effective_snr::effectiveSnrsDb`: each carrier's
+decision-directed reading mapped to a true SNR through the frame constellation's decision model, the
+carriers' BICM mutual information per bit averaged with erased cells at zero, inverted) shifted by r's
+outer-loop margin and the peak-control carry (`EvmRateSelector::frameSuccessOn`). gap_r
+(`miCodeGapBits`) is measured, per rung, over AWGN, Good, Moderate and an IF filter together. The pooled
+reading against the per-rung pooled threshold stays only as the fallback for a frame without per-carrier
+sums. Never judge a rung on a pooled reading across carriers of different SNR: it is a harmonic-style mean
+the weak carriers dominate and the erased ones escape, and its thresholds move with the filter (up to 1.2
+dB), the MI model's do not (<= 0.2 dB). The MI table (`bicm_mi_table.hpp`) is GENERATED from the
+transmitter's constellations (`tools/gen_bicm_mi`); a change of constellation, labels or data-frame code
+regenerates the table and re-measures the gaps (`measure_ack_fer --frame-log`, burst groups, `--rx-filter`).
+**Measured (2026-12-04):** group-outcome log-loss over QPSK R1/2..R3/4, 8PSK R2/3, 16QAM R2/3 with and
+without a 300-2700 Hz filter: pooled per-rung thresholds 2252, MI model 1550 (joint gap) / 1504 (per rung).
+GUI gate A/B behind the filter: AWGN 10/15/20 dB +14/+14/+7 %, Good even; without a filter even (9
+cases within +-4 %).
+**Test:** `EffectiveSnr`, `EvmRateSelector` (`test_effective_readings_judge_each_rung`).
+
 ### INV-RATE-EVM-002: the outer-loop margin calibrates; it never tracks fades
 
 **Rule:** the margin moves only by a group's residual between delivered frames and the success

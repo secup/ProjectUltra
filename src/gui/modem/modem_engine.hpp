@@ -144,6 +144,7 @@ public:
     // ULTRA_RATE_EVM: every data frame's EVM SNR of the group just delivered to the
     // group callback (NaN where unmeasured). Decode-thread / group-callback scope.
     std::vector<float> getLastGroupEvmSnrFrames() const;
+    std::vector<std::array<float, 5>> getLastGroupEffectiveEvmFrames() const;
     // The group's frames' within-frame pilot magnitude variation (-1 where unmeasured).
     std::vector<float> getLastGroupTemporalCvFrames() const;
     bool getDopplerCoherenceValid() const;

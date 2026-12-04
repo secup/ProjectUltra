@@ -487,9 +487,10 @@ void ProtocolEngine::setBurstFrameTemporalCvs(const std::vector<float>& tcv) {
     connection_.setBurstFrameTemporalCvs(tcv);
 }
 
-void ProtocolEngine::setBurstFrameEvms(const std::vector<float>& evm_db) {
+void ProtocolEngine::setBurstFrameEvms(const std::vector<float>& evm_db,
+                                       const std::vector<std::array<float, 5>>& eff_db) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
-    connection_.setBurstFrameEvms(evm_db);
+    connection_.setBurstFrameEvms(evm_db, eff_db);
 }
 
 void ProtocolEngine::onAnchoredBurstNoGroup(bool payload_seen) {
