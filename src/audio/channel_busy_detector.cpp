@@ -16,7 +16,7 @@ namespace {
 
 // ULTRA_CARRIER_SENSE_DEBUG=1 enables per-event logging at WARN level
 // for state transitions and waits. Off by default (production silent).
-// Matches the pattern of ULTRA_HARQ_DEBUG_LOG / ULTRA_CFO_DEBUG_LOG.
+// Matches the pattern of ULTRA_HARQ_DEBUG_LOG.
 bool csDebugEnabled() {
     static const bool enabled = [] {
         const char* env = std::getenv("ULTRA_CARRIER_SENSE_DEBUG");

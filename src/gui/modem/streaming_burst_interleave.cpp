@@ -420,9 +420,10 @@ void StreamingDecoder::accumulateBurstFrames() {
     // #56 BURST-ACC DRAIN: demodulate ALL already-arrived in-group frames this wake instead of one
     // per ~50ms processBuffer() tick. Within a burst the sender keys down ONCE and streams the group
     // contiguously, so after the frozen-anchor SYNC the group can already be in the ring; consuming
-    // one frame per wake then leaves it un-drained, trailing live audio (the measured [RXLAG] BURST_ACC
-    // backlog → late ACK → rig turnaround ~3.1s vs OTASim ~0.8s). tryDemodulateNextBurstFrame()'s
-    // WAITING return is the exact write_pos_-gated "next frame not on the wire yet" sentinel, so
+    // one frame per wake then leaves it un-drained, trailing live audio (the BURST_ACC backlog measured
+    // by the since-deleted RX-lag diagnostic → late ACK → rig turnaround ~3.1s vs OTASim ~0.8s).
+    // tryDemodulateNextBurstFrame()'s WAITING return is the exact write_pos_-gated "next frame not
+    // on the wire yet" sentinel, so
     // draining until WAITING NEVER reads unarrived audio (it is inert/correct when the lag is inherent).
     // Guardrails: bounded by group size; every state-changing terminal returns immediately; a ~30ms
     // wall-budget yields so the audio feed thread is never starved (one LDPC frame is ~88ms, so the
@@ -697,43 +698,16 @@ void StreamingDecoder::finalizeGroupCarrierGammas() {
             bb.push_back(m.ofdm_broadband_snr_db);
         }
     }
-    std::vector<float> mean_raw_for_diag;
-    if (std::getenv("ULTRA_GAMMA_DOMAIN_LOG") != nullptr) {
-        mean_raw_for_diag = mean;   // snapshot BEFORE renormalization
-    }
     if (!bb.empty() && sum_all > 0.0) {
         std::nth_element(bb.begin(), bb.begin() + bb.size() / 2, bb.end());
         // NO SCALE MARKUP: no anchor table consumes this vector, so it carries no
-        // kOfdmLegacyAnchorScaleOffsetDb. It feeds the ULTRA_GAMMA_DOMAIN_LOG
-        // diagnostic and stays on the in-band scale throughout.
+        // kOfdmLegacyAnchorScaleOffsetDb and stays on the in-band scale throughout.
         const float med_db = bb[bb.size() / 2];
         const double target = std::pow(10.0, static_cast<double>(med_db) / 10.0);
         const double mean_lin = sum_all / static_cast<double>(mean.size());
         if (mean_lin > 1e-12) {
             const float scale = static_cast<float>(target / mean_lin);
             for (auto& v : mean) v *= scale;
-        }
-    }
-    // Diagnostic: the PER calibration in calibration/ofdm_per_v1.csv was fitted
-    // against RAW getCarrierGammaSnapshot() gamma while this vector is renormalized to the
-    // in-band scale (no anchor-scale markup — see above). Log both
-    // means so the remaining domain shift stays MEASURED rather than assumed.
-    if (std::getenv("ULTRA_GAMMA_DOMAIN_LOG") != nullptr) {
-        double raw_sum = 0.0;
-        for (size_t i = 0; i < mean_raw_for_diag.size(); ++i) {
-            raw_sum += mean_raw_for_diag[i];
-        }
-        double norm_sum = 0.0;
-        for (float v : mean) {
-            norm_sum += v;
-        }
-        const size_t n = mean.size();
-        if (n > 0 && !mean_raw_for_diag.empty()) {
-            const double raw_db =
-                10.0 * std::log10(std::max(raw_sum / mean_raw_for_diag.size(), 1e-12));
-            const double norm_db = 10.0 * std::log10(std::max(norm_sum / n, 1e-12));
-            LOG_MODEM(WARN, "GAMMA-DOMAIN raw_mean=%.2f dB norm_mean=%.2f dB shift=%+.2f dB",
-                      raw_db, norm_db, norm_db - raw_db);
         }
     }
     last_group_carrier_gammas_ = std::move(mean);
@@ -874,25 +848,6 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
             next_available = sync_controller_.ring_.write_pos_ - burst_next_pos_;
         } else {
             next_available = sync_controller_.ring_.buffer_capacity_samples_ - burst_next_pos_ + sync_controller_.ring_.write_pos_;
-        }
-    }
-
-    // [RXLAG-DIAG] backlog-vs-airtime discriminator (ULTRA_RX_LAG_DIAG=1, removable). ratio = how many
-    // whole frames are ALREADY present at burst_next_pos_: ratio>=2 => the next frame(s) already
-    // arrived = DRAINABLE backlog (the per-wake serialization is the lag); ratio~1 then WAITING =>
-    // INHERENT airtime (the frame genuinely isn't on the wire yet, no drain can help). Decides whether
-    // the burst drain below is the lever. Per-frame (~8/burst) — no rate limit needed.
-    {
-        static const bool kRxLagDiag = [] {
-            const char* e = std::getenv("ULTRA_RX_LAG_DIAG");
-            return e && e[0] == '1';
-        }();
-        if (kRxLagDiag && burst_min_block_ > 0) {
-            LOG_MODEM(INFO, "[BURST_DRAIN] next_available=%.0fms ratio=%.2f frame=%zu/%d",
-                      static_cast<double>(next_available) / 48.0,
-                      static_cast<double>(next_available) /
-                          static_cast<double>(burst_min_block_),
-                      burst_soft_buffer_.size() + 1, burst_group_size);
         }
     }
 

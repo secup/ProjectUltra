@@ -420,7 +420,6 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
                options_.auto_disconnect_after_sec, options_.exit_after_sec);
     }
     operator_log_file_suppressed_ = envFlagEnabled("ULTRA_GUI_OPERATOR_LOG_SUPPRESS");
-    operator_log_slow_ms_ = envUInt("ULTRA_GUI_OPERATOR_LOG_SLOW_MS", 0);
     operator_event_drain_limit_ =
         static_cast<size_t>(envUInt("ULTRA_GUI_OPERATOR_EVENT_DRAIN_LIMIT", 128));
     operator_event_queue_limit_ = std::clamp<size_t>(
@@ -428,12 +427,11 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
                                     static_cast<uint32_t>(MAX_OPERATOR_EVENTS))),
         1,
         MAX_OPERATOR_EVENTS);
-    if (operator_log_file_suppressed_ || operator_log_slow_ms_ > 0 ||
+    if (operator_log_file_suppressed_ ||
         operator_event_drain_limit_ != 128 ||
         operator_event_queue_limit_ != MAX_OPERATOR_EVENTS) {
-        guiLog("OPERATOR_EVENT_QUEUE mode: suppress_file=%d slow_ms=%u drain_limit=%zu limit=%zu max=%zu",
+        guiLog("OPERATOR_EVENT_QUEUE mode: suppress_file=%d drain_limit=%zu limit=%zu max=%zu",
                operator_log_file_suppressed_ ? 1 : 0,
-               operator_log_slow_ms_,
                operator_event_drain_limit_,
                operator_event_queue_limit_,
                MAX_OPERATOR_EVENTS);
@@ -1615,10 +1613,6 @@ void App::drainOperatorEvents(bool flush_all) {
                 }
                 break;
         }
-
-        if (operator_log_slow_ms_ > 0 && !flush_all) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(operator_log_slow_ms_));
-        }
     }
 }
 
@@ -1630,7 +1624,7 @@ void App::logOperatorEventStats(const char* reason) {
     }
     guiLog("OPERATOR_EVENT_STATS reason=%s log_lines=%llu rx_messages=%llu tx_submitted=%llu "
            "tx_delivered=%llu tx_failed=%llu dropped=%llu queued=%llu suppress_file=%d "
-           "slow_ms=%u drain_limit=%zu queue_limit=%zu max=%zu",
+           "drain_limit=%zu queue_limit=%zu max=%zu",
            reason ? reason : "n/a",
            static_cast<unsigned long long>(operator_events_log_lines_.load(std::memory_order_relaxed)),
            static_cast<unsigned long long>(operator_events_rx_messages_.load(std::memory_order_relaxed)),
@@ -1640,7 +1634,6 @@ void App::logOperatorEventStats(const char* reason) {
            static_cast<unsigned long long>(operator_events_dropped_.load(std::memory_order_relaxed)),
            static_cast<unsigned long long>(queued),
            operator_log_file_suppressed_ ? 1 : 0,
-           operator_log_slow_ms_,
            operator_event_drain_limit_,
            operator_event_queue_limit_,
            MAX_OPERATOR_EVENTS);

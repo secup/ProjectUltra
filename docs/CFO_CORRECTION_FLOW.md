@@ -243,39 +243,12 @@ Example:
   --mod dqpsk --rate r1_2 --tx-cfo 50 --seed 42 --test
 ```
 
-### Internal pre/post correction dumps
+### Internal pre/post correction dumps (removed)
 
-**File:** `src/ofdm/channel_equalizer.cpp` (inside `toBaseband()`)
-
-Set environment variables before running simulator:
-
-```bash
-ULTRA_DUMP_CFO_PREFIX=/tmp/cfo_chain_dump
-ULTRA_DUMP_CFO_CALLS=6
-```
-
-For each dump index `i`, the demod path writes:
-- `<prefix>_<i>_pre.cf32` (after mixer/downconversion, before CFO correction)
-- `<prefix>_<i>_post.cf32` (after CFO correction)
-- `<prefix>_<i>_meta.txt` (sample rate, CFO, phase info)
-
-### One-command verification harness
-
-**Files:**
-- `tests/verify_cfo_chain.sh`
-- `tools/verify_cfo_chain_dump.py`
-
-Run:
-
-```bash
-./tests/verify_cfo_chain.sh --cfo 50 --channel awgn --snr 20 --seed 42
-```
-
-The Python verifier estimates applied correction from:
-- `post * conj(pre)` phase slope
-
-Expected result:
-- Applied correction near `-expected_cfo` (within tolerance), for all dumped frames.
+The `toBaseband()` pre/post-CFO sample dump (`ULTRA_DUMP_CFO_PREFIX` / `ULTRA_DUMP_CFO_CALLS`) was
+deleted 2026-12-04 (CHANGELOG). Its verification harness (`tests/verify_cfo_chain.sh`,
+`tools/verify_cfo_chain_dump.py`) had already gone with `cli_simulator` (207a0af1). CFO handling is
+exercised end to end by the GUI gate's `--cfo-hz` / `--cfo-profile`.
 
 ---
 

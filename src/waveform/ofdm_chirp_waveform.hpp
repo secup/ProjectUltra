@@ -133,7 +133,6 @@ public:
     cpe_cfo::FrameMeasurement getFrameCfoMeasurement() const override;
     float getLastLTSPairChi() const override;
     void setWienerChannelParams(float doppler_hz, float delay_spread_s) override;
-    std::string getFailureAttributionDiagnosticsText() const override;
     std::vector<std::complex<float>> getConstellationSymbols() const override;
     Modulation getConstellationModulation() const override;
 

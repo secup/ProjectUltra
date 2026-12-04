@@ -5,7 +5,6 @@
 #include "streaming_buffer_policy.hpp"
 #include "streaming_decode_policy.hpp"
 #include "streaming_decoder_debug.hpp"
-#include "sync/frame_arrival_policy.hpp"
 #include "streaming_frame_policy.hpp"
 #include "sync/signal_policy.hpp"
 #include "waveform/mc_dpsk_waveform.hpp"
@@ -30,20 +29,7 @@ namespace ultra {
 namespace gui {
 
 namespace decode_policy = streaming_decode_policy;
-namespace arrival_policy = ::ultra::sync::frame_arrival_policy;
 namespace signal_policy = ::ultra::sync::signal_policy;
-
-namespace {
-
-bool qam16GenieTimingCfoEnabled() {
-    static const bool enabled = [] {
-        const char* value = std::getenv("ULTRA_QAM16_GENIE_TIMING_CFO");
-        return value && value[0] != '\0' && !(value[0] == '0' && value[1] == '\0');
-    }();
-    return enabled;
-}
-
-}  // namespace
 
 float StreamingDecoder::cfoAcquisitionRangeHz() const {
     if (const auto* ofdm = dynamic_cast<const OFDMChirpWaveform*>(waveform_.get())) {
@@ -133,23 +119,6 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
         if ((result.success || channel_evidence_ok) &&
             std::isfinite(lts_mag) && lts_mag > 0.0f) {
             doppler_coherence_.addSnapshot(lts_mag * lts_mag);
-            // COH-DIAG (read-only diagnostic, env ULTRA_COH_DIAG=1, default OFF): per-frame
-            // raw disc inputs for the noise-floor / Doppler-discriminator investigation —
-            // snap=|H|^2, h_mag=mean_c|H_c|, lts_noise_var=E|H1-H0|^2/4, lts_sig_pow=mean_c|H_c|^2.
-            // Used to classify whether the snapshot decorrelation is LTS estimation noise
-            // (de-biasable) vs common-mode cheap-card wander. Gated so it does not spam logs.
-            static const bool kCohDiag = [] {
-                const char* e = std::getenv("ULTRA_COH_DIAG");
-                return e && e[0] != '\0' && !(e[0] == '0' && e[1] == '\0');
-            }();
-            if (kCohDiag) {
-                const float lts_noise_var = waveform_->getLastLTSNoiseVariance();
-                const float lts_sig_pow = waveform_->getLastLTSSignalPower();
-                LOG_MODEM(INFO,
-                          "[%s] COH-DIAG snap=%.6g h_mag=%.6g lts_noise_var=%.6g lts_sig_pow=%.6g",
-                          log_prefix_.c_str(), lts_mag * lts_mag, lts_mag, lts_noise_var,
-                          lts_sig_pow);
-            }
         }
         result.doppler_coherence_score = doppler_coherence_.coherenceScore();
         result.doppler_hz = doppler_coherence_.dopplerHz();
@@ -1074,28 +1043,6 @@ void StreamingDecoder::searchForSync() {
         sync_position_ = sync_controller_.ring_.absoluteToRingLocked(
             training_start.detected_abs);
 
-        const bool timing_cfo_genie =
-            qam16GenieTimingCfoEnabled() &&
-            connected_data_preamble &&
-            current_modulation_ == Modulation::QAM16 &&
-            use_light_search &&
-            used_warm_timed_window &&
-            sync_controller_.next_expected_frame_sample_valid_;
-        if (timing_cfo_genie) {
-            const size_t detected_abs = sync_controller_.ring_.ringPosToAbsoluteLocked(sync_position_);
-            const size_t expected_abs = sync_controller_.next_expected_frame_sample_;
-            sync_position_ = sync_controller_.ring_.absoluteToRingLocked(expected_abs);
-            LOG_MODEM(WARN,
-                      "[%s] DIAG genie-timing-cfo: overriding light-LTS sync "
-                      "detected_abs=%zu expected_abs=%zu delta=%lld corr=%.3f",
-                      log_prefix_.c_str(),
-                      detected_abs,
-                      expected_abs,
-                      static_cast<long long>(
-                          arrival_policy::signedSampleError(detected_abs, expected_abs)),
-                      sync_result.correlation);
-        }
-
         // Anti-replay: reject sync at same position as last decoded frame (circular distance)
         if (last_decoded_sync_pos_ != SIZE_MAX) {
             size_t d1 = (sync_position_ >= last_decoded_sync_pos_)
@@ -1232,12 +1179,6 @@ void StreamingDecoder::searchForSync() {
                   phantom_bound_hz)
             : cfo_tracker_.seedFromChirp(sync_result.cfo_hz, sync_result.correlation,
                                          connected_, log_prefix_.c_str(), phantom_bound_hz);
-        if (timing_cfo_genie) {
-            LOG_MODEM(WARN,
-                      "[%s] DIAG genie-timing-cfo: forcing sync CFO %.2f Hz -> 0.00 Hz",
-                      log_prefix_.c_str(), new_cfo);
-            new_cfo = 0.0f;
-        }
         // DIAG (ULTRA_DIAG_FORCE_SYNC_CFO=<Hz>, unset = inert): force every sync CFO to a known
         // value — the simulator's true CFO — so a CFO-ESTIMATION error can be separated from a
         // channel limit (the genie arm that root-caused BUG-LTS-CFO-SEED-GATE). Never on a radio.

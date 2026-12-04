@@ -3,12 +3,8 @@
 #define _USE_MATH_DEFINES
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <cstdio>
-#include <iomanip>
-#include <limits>
 #include <memory>
-#include <sstream>
 #include <vector>
 #include "ultra/ofdm.hpp"
 #include "cpe_cfo.hpp"
@@ -22,15 +18,6 @@
 namespace ultra {
 
 using namespace demod_constants;
-
-namespace {
-
-bool envFlagEnabled(const char* name) {
-    const char* value = std::getenv(name);
-    return value && value[0] != '\0' && !(value[0] == '0' && value[1] == '\0');
-}
-
-}  // namespace
 
 void OFDMDemodulator::Impl::beginEvmSnrFrame() {
     evm_dd_accum_ = 0.0;
@@ -58,195 +45,6 @@ void OFDMDemodulator::Impl::finalizeAndResetEvmSnr() {
     evm_ee_accum_ = 0.0;
     evm_de_accum_ = 0.0;
     evm_carrier_count_ = 0;
-}
-
-void OFDMDemodulator::Impl::resetFailureAttributionDiagnostics() {
-    current_data_symbol_index_ = 0;
-    failure_diag_carriers_.clear();
-    failure_diag_symbols_.clear();
-    failure_diag_evm_.clear();
-    failure_diag_norm_evm_.clear();
-    failure_diag_empirical_var_sum_ = 0.0;
-    failure_diag_empirical_var_count_ = 0;
-    failure_diag_last_symbol_empirical_var_ = 0.0f;
-    failure_diag_last_symbol_empirical_valid_ = false;
-    failure_diag_llr_sigma2_sum_ = 0.0;
-    failure_diag_llr_sigma2_count_ = 0;
-    failure_diag_llr_base_sigma2_sum_ = 0.0;
-    failure_diag_inner_evm2_sum_ = 0.0;
-    failure_diag_inner_evm2_count_ = 0;
-    failure_diag_outer_evm2_sum_ = 0.0;
-    failure_diag_outer_evm2_count_ = 0;
-}
-
-bool OFDMDemodulator::Impl::qam16FailureAttributionDiagEnabled() const {
-    return envFlagEnabled("ULTRA_FAILURE_ATTRIBUTION");
-}
-
-bool OFDMDemodulator::Impl::qam16GenieSigmaEmpiricalEnabled() const {
-    return envFlagEnabled("ULTRA_QAM16_GENIE_SIGMA_EMPIRICAL");
-}
-
-bool OFDMDemodulator::Impl::qam16GenieChannelTwoPathEnabled() const {
-    return envFlagEnabled("ULTRA_QAM16_GENIE_CHANNEL_TWOPATH_LS");
-}
-
-bool OFDMDemodulator::Impl::genieLtsFreezeEnabled() const {
-    return envFlagEnabled("ULTRA_GENIE_LTS_FREEZE");
-}
-
-std::string OFDMDemodulator::Impl::getFailureAttributionDiagnosticsText() const {
-    auto percentile = [](std::vector<float> values, double q) -> float {
-        if (values.empty()) {
-            return 0.0f;
-        }
-        std::sort(values.begin(), values.end());
-        const double pos = q * static_cast<double>(values.size() - 1);
-        const size_t lo = static_cast<size_t>(std::floor(pos));
-        const size_t hi = std::min(lo + 1, values.size() - 1);
-        const double frac = pos - static_cast<double>(lo);
-        return static_cast<float>(values[lo] * (1.0 - frac) + values[hi] * frac);
-    };
-
-    std::ostringstream oss;
-    oss << std::fixed << std::setprecision(3);
-
-    if (failure_diag_symbols_.empty() || failure_diag_evm_.empty()) {
-        oss << "eq_diag=empty";
-        return oss.str();
-    }
-
-    double evm_sum = 0.0;
-    double norm_evm_sum = 0.0;
-    double inside_noise = 0.0;
-    double min_abs_h = std::numeric_limits<double>::max();
-    double mean_abs_h_sum = 0.0;
-    double mean_snr_db_sum = 0.0;
-    double cpe_abs_sum = 0.0;
-    double phase_ramp_abs_sum = 0.0;
-    double phase_slope_abs_sum = 0.0;
-    double edge_evm_sum = 0.0;
-    double edge_norm_evm_sum = 0.0;
-    size_t edge_samples = 0;
-
-    const size_t last_symbol = failure_diag_symbols_.empty()
-        ? 0
-        : failure_diag_symbols_.back().symbol_index;
-    for (const auto& symbol : failure_diag_symbols_) {
-        if (symbol.samples == 0) {
-            continue;
-        }
-        evm_sum += symbol.evm_sum;
-        norm_evm_sum += symbol.norm_evm_sum;
-        inside_noise += static_cast<double>(symbol.inside_noise);
-        min_abs_h = std::min(min_abs_h, static_cast<double>(symbol.min_abs_h));
-        mean_abs_h_sum += symbol.mean_abs_h;
-        mean_snr_db_sum += symbol.mean_snr_db;
-        cpe_abs_sum += std::abs(symbol.cpe_rad);
-        phase_ramp_abs_sum += std::abs(symbol.phase_ramp_edge_rad);
-        phase_slope_abs_sum += std::abs(symbol.phase_slope_rad_per_bin);
-
-        const bool edge_symbol = symbol.symbol_index < 2 ||
-                                 symbol.symbol_index + 2 >= last_symbol;
-        if (edge_symbol) {
-            edge_evm_sum += symbol.evm_sum;
-            edge_norm_evm_sum += symbol.norm_evm_sum;
-            edge_samples += symbol.samples;
-        }
-    }
-
-    const double sample_count = static_cast<double>(failure_diag_evm_.size());
-    const double symbol_count = static_cast<double>(failure_diag_symbols_.size());
-    const double edge_count = static_cast<double>(std::max<size_t>(edge_samples, 1));
-    const double abs_h_min = std::isfinite(min_abs_h) ? min_abs_h : 0.0;
-    const double empirical_sigma2 =
-        failure_diag_empirical_var_count_ > 0
-            ? failure_diag_empirical_var_sum_ /
-                  static_cast<double>(failure_diag_empirical_var_count_)
-            : 0.0;
-    const double llr_sigma2 =
-        failure_diag_llr_sigma2_count_ > 0
-            ? failure_diag_llr_sigma2_sum_ /
-                  static_cast<double>(failure_diag_llr_sigma2_count_)
-            : 0.0;
-    const double llr_base_sigma2 =
-        failure_diag_llr_sigma2_count_ > 0
-            ? failure_diag_llr_base_sigma2_sum_ /
-                  static_cast<double>(failure_diag_llr_sigma2_count_)
-            : 0.0;
-    const double sigma2_ratio =
-        empirical_sigma2 > 0.0 ? llr_sigma2 / empirical_sigma2 : 0.0;
-    const double inner_evm2 =
-        failure_diag_inner_evm2_count_ > 0
-            ? failure_diag_inner_evm2_sum_ /
-                  static_cast<double>(failure_diag_inner_evm2_count_)
-            : 0.0;
-    const double outer_evm2 =
-        failure_diag_outer_evm2_count_ > 0
-            ? failure_diag_outer_evm2_sum_ /
-                  static_cast<double>(failure_diag_outer_evm2_count_)
-            : 0.0;
-
-    oss << "eq_diag samples=" << failure_diag_evm_.size()
-        << " symbols=" << failure_diag_symbols_.size()
-        << " carriers=" << failure_diag_carriers_.size()
-        << " evm_mean=" << (evm_sum / sample_count)
-        << " evm_p95=" << percentile(failure_diag_evm_, 0.95)
-        << " norm_evm_mean=" << (norm_evm_sum / sample_count)
-        << " norm_evm_p95=" << percentile(failure_diag_norm_evm_, 0.95)
-        << " inside_noise_frac=" << (inside_noise / sample_count)
-        << " mean_absH=" << (mean_abs_h_sum / symbol_count)
-        << " min_absH=" << abs_h_min
-        << " mean_carrier_snr_db=" << (mean_snr_db_sum / symbol_count)
-        << " llr_sigma2_mean=" << llr_sigma2
-        << " llr_base_sigma2_mean=" << llr_base_sigma2
-        << " empirical_posteq_sigma2=" << empirical_sigma2
-        << " llr_to_empirical_sigma2=" << sigma2_ratio
-        << " cpe_abs_mean_deg=" << (cpe_abs_sum / symbol_count) * 180.0 / M_PI
-        << " phase_slope_abs_mean_mrad_per_bin="
-        << (phase_slope_abs_sum / symbol_count) * 1000.0
-        << " phase_ramp_edge_abs_mean_deg="
-        << (phase_ramp_abs_sum / symbol_count) * 180.0 / M_PI
-        << " inner_evm2_mean=" << inner_evm2
-        << " outer_evm2_mean=" << outer_evm2
-        << " outer_to_inner_evm2="
-        << (inner_evm2 > 0.0 ? outer_evm2 / inner_evm2 : 0.0)
-        << " edge_evm_mean=" << (edge_evm_sum / edge_count)
-        << " edge_norm_evm_mean=" << (edge_norm_evm_sum / edge_count);
-
-    oss << " symbol_metrics=[";
-    for (size_t i = 0; i < failure_diag_symbols_.size(); ++i) {
-        if (i) oss << ",";
-        const auto& symbol = failure_diag_symbols_[i];
-        const double count = static_cast<double>(std::max<size_t>(symbol.samples, 1));
-        oss << symbol.symbol_index
-            << ":evm=" << (symbol.evm_sum / count)
-            << ":nEvm=" << (symbol.norm_evm_sum / count)
-            << ":inside=" << (static_cast<double>(symbol.inside_noise) / count)
-            << ":minH=" << symbol.min_abs_h
-            << ":meanH=" << symbol.mean_abs_h
-            << ":snr=" << symbol.mean_snr_db
-            << ":cpeDeg=" << (symbol.cpe_rad * 180.0f / static_cast<float>(M_PI))
-            << ":rampDeg=" << (symbol.phase_ramp_edge_rad * 180.0f / static_cast<float>(M_PI));
-    }
-    oss << "]";
-
-    oss << " carrier_metrics=[";
-    for (size_t i = 0; i < failure_diag_carriers_.size(); ++i) {
-        if (i) oss << ",";
-        const auto& carrier = failure_diag_carriers_[i];
-        const double count = static_cast<double>(std::max<size_t>(carrier.samples, 1));
-        oss << carrier.logical_carrier
-            << ":bin=" << carrier.fft_index
-            << ":evm=" << (carrier.evm_sum / count)
-            << ":nEvm=" << (carrier.norm_evm_sum / count)
-            << ":absH=" << (carrier.abs_h_sum / count)
-            << ":snr=" << (carrier.snr_db_sum / count)
-            << ":inside=" << (static_cast<double>(carrier.inside_noise) / count);
-    }
-    oss << "]";
-
-    return oss.str();
 }
 
 // =============================================================================
@@ -406,7 +204,7 @@ bool OFDMDemodulator::process(SampleSpan samples) {
                 impl_->dd_qam16_reliability_.clear();
                 impl_->dd_qam16_channel_var_.clear();
                 impl_->resetWienerPilotHistory();
-                impl_->resetFailureAttributionDiagnostics();
+                impl_->current_data_symbol_index_ = 0;
                 impl_->carrier_phase_initialized = false;
                 impl_->carrier_phase_correction = Complex(1, 0);
                 impl_->timing_offset_samples = 0.0f;
@@ -495,7 +293,7 @@ bool OFDMDemodulator::process(SampleSpan samples) {
                     impl_->dd_qam16_reliability_.clear();
                     impl_->dd_qam16_channel_var_.clear();
                     impl_->resetWienerPilotHistory();
-                    impl_->resetFailureAttributionDiagnostics();
+                    impl_->current_data_symbol_index_ = 0;
                     impl_->carrier_phase_initialized = false;
                     impl_->carrier_phase_correction = Complex(1, 0);
                     impl_->constellation_air_bit_index_ = 0;
@@ -794,10 +592,6 @@ cpe_cfo::FrameMeasurement OFDMDemodulator::getFrameCfoMeasurement() const {
     return m;
 }
 
-std::string OFDMDemodulator::getFailureAttributionDiagnosticsText() const {
-    return impl_->getFailureAttributionDiagnosticsText();
-}
-
 void OFDMDemodulator::setRXCarrierErasureEnabled(bool enabled) {
     impl_->rx_carrier_erasure_enabled_ = enabled;
 }
@@ -997,7 +791,7 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
     impl_->da_rx_grid_.clear();
     impl_->da_logical_.clear();
     impl_->da_grid_origin_ = -1;
-    impl_->resetFailureAttributionDiagnostics();
+    impl_->current_data_symbol_index_ = 0;
     impl_->carrier_phase_initialized = false;
     impl_->carrier_phase_correction = Complex(1, 0);
     impl_->constellation_air_bit_index_ = 0;
@@ -1274,7 +1068,7 @@ void OFDMDemodulator::reset() {
     impl_->da_logical_.clear();
     impl_->da_grid_origin_ = -1;
     impl_->wiener_symbol_base_ = 0;
-    impl_->resetFailureAttributionDiagnostics();
+    impl_->current_data_symbol_index_ = 0;
     impl_->carrier_phase_initialized = false;
     impl_->carrier_phase_correction = Complex(1, 0);
     impl_->constellation_air_bit_index_ = 0;

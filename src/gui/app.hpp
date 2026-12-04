@@ -308,7 +308,6 @@ private:
     float effectiveTxDriveForContext(const char* context) const;
 
     bool operator_log_file_suppressed_ = false;
-    uint32_t operator_log_slow_ms_ = 0;
     size_t operator_event_drain_limit_ = 128;
     static constexpr size_t MAX_OPERATOR_EVENTS = 1024;
     size_t operator_event_queue_limit_ = MAX_OPERATOR_EVENTS;

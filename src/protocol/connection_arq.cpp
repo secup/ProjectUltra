@@ -733,24 +733,6 @@ void Connection::processArqFrame(const Bytes& frame_data) {
     if (const auto h = v2::parseHeader(frame_data); h.valid && !h.is_control) {
         ++tone_ack_frames_since_ack_;
     }
-    // TEST HOOK (env ULTRA_DROP_RX_SEQ=N): drop the FIRST receipt of the DATA frame with
-    // seq=N to prove SELECTIVE repeat — the ack bitmap must then show only that hole and
-    // the sender must resend ONLY that frame. One-shot: the resend is accepted.
-    static const long kDropRxSeq = [] {
-        const char* e = std::getenv("ULTRA_DROP_RX_SEQ");
-        return e ? std::atol(e) : -1L;
-    }();
-    if (kDropRxSeq >= 0) {
-        static std::atomic<bool> dropped_once{false};
-        auto hdr = v2::parseHeader(frame_data);
-        if (!dropped_once && hdr.valid && !hdr.is_control &&
-            hdr.seq == static_cast<uint16_t>(kDropRxSeq)) {
-            dropped_once = true;
-            LOG_MODEM(WARN, "Connection: TEST-DROP RX DATA seq=%u (one-shot, proving selective repeat)",
-                      hdr.seq);
-            return;
-        }
-    }
 
     const bool outermost = !arq_callback_defer_refill_;
     if (outermost) {

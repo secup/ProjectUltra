@@ -10,6 +10,46 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — obsolete diagnostic and genie knobs deleted
+
+Operator-requested dead-code cleanup of the real-time receive paths. Every knob below was default-off,
+and no CTest, script, CI job or tool set it; each knob's getenv, helpers, gated branches, state and log
+lines are gone. No behaviour change with the knobs unset: every line that ran without them is kept.
+
+- `ULTRA_QAM16_GENIE_TIMING_CFO`, `ULTRA_QAM16_GENIE_CHANNEL_TWOPATH_LS`,
+  `ULTRA_QAM16_GENIE_CHANNEL_DELAY_SAMPLES`, `ULTRA_QAM16_GENIE_SIGMA_EMPIRICAL`: driven only by the
+  retired cli_simulator, and named for one modulation (timing/CFO override in sync acquisition and
+  decode, a two-path LS channel oracle in the pilot tracker, a measured-sigma override in the demapper).
+- `ULTRA_GENIE_LTS_FREEZE`: documented as an invalid oracle (one noisy LTS snapshot held over the frame,
+  not perfect CSI; `genie_true_h.hpp`, `iterative_chest.hpp`). Its frozen LTS copy went with it.
+- `ULTRA_FAILURE_ATTRIBUTION`: the FAIL_ATTR frame log and the per-symbol/per-carrier equalizer
+  attribution behind it (`recordFailureAttributionSymbol`, `getFailureAttributionDiagnosticsText` on
+  `OFDMDemodulator` and `IWaveform`). The recorder ran on every QAM symbol even with the knob unset (its
+  results were read only by the log), and the demapper called `getenv` uncached per carrier per symbol.
+  `current_data_symbol_index_` (the scattered-pilot pattern index) was reset in the attribution reset;
+  the four call sites now reset it directly.
+- `ULTRA_RX_LAG_DIAG`: marked TEMPORARY (streaming decoder and burst drain).
+- `ULTRA_PSYM_DIAG`, `ULTRA_COH_DIAG`, `ULTRA_NULL_DIAG`, `ULTRA_GAMMA_DOMAIN_LOG`,
+  `ULTRA_CONSTELLATION_DIAG`: per-symbol / per-carrier / per-frame logs from closed June investigations.
+  The group's renormalized carrier gammas are still computed and forwarded; only the log went.
+- `ULTRA_DUMP_CFO_PREFIX` / `ULTRA_DUMP_CFO_CALLS`: the `toBaseband` pre/post-CFO sample dump; its lazy
+  init was not thread-safe.
+- `ULTRA_DROP_RX_SEQ` (a one-shot ARQ receive drop) and `ULTRA_GUI_OPERATOR_LOG_SLOW_MS` (a sleep in the
+  GUI operator-event drain): driven by nothing. The OPERATOR_EVENT log lines lose their `slow_ms` field;
+  the other three `ULTRA_GUI_OPERATOR_*` knobs stay.
+
+Also: the stale "CFO pre-correction" comment in `streaming_ofdm_decode.cpp` now describes the code (each
+demodulator is handed the frame's total CFO; no pre-correction), `channel_busy_detector.cpp` no longer
+cites the removed `ULTRA_CFO_DEBUG_LOG`, and `docs/CFO_CORRECTION_FLOW.md` marks its dump section
+removed (the dump's verification harness had already gone with cli_simulator). Kept:
+`ULTRA_GENIE_DATA_AIDED` and its TX capture (used by `measure_ack_fer` and `peak_control_measure`),
+`genie_true_h`, `ULTRA_PHY_DIAG_LOG`, `ULTRA_HARQ_*`, `ULTRA_E2E_DEBUG_LOG`, `ULTRA_ITERATIVE_CHEST`,
+`ULTRA_CHEST_NOISE_SCALE`.
+
+Tests: build clean (no new warnings); `ctest -R "OFDM|Ofdm|Equaliz|Pilot|Chest|Demap|Burst|Streaming|Sync|Connection|Frame|Waveform|Turbo|Cfo|CFO|Snr|SNR|Dual|Evm|Latent"`
+-> 100% of 52 passed. No GUI gate: the deleted code ran only with a knob set (the attribution recorder
+ran unconditionally but fed nothing but the log).
+
 ## 2026-12-04 — a repair group fills the key-down (BUG-REPAIR-TURN-PHANTOM-ANCHOR)
 
 `Connection::prepareUnifiedBurstWindow(repair_turn)` sized every wideband turn that repaired holes (and

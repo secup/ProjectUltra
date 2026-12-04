@@ -530,13 +530,6 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
     LOG_DEMOD(INFO, "LTS channel estimate: %zu data + %zu pilot carriers",
               data_carrier_indices.size(), pilot_carrier_indices.size());
 
-    // Diag (ULTRA_GENIE_LTS_FREEZE): snapshot the full-band LTS channel
-    // estimate so the genie test can hold it across this frame's data symbols
-    // instead of re-interpolating from sparse pilots. See demodulator_impl.hpp.
-    if (genieLtsFreezeEnabled()) {
-        genie_lts_h_ = channel_estimate;
-    }
-
     // Diag (genie_true_h): on the CLEAN pass the received signal is
     // H(x)X with negligible noise, so this LTS estimate IS the true H, already
     // in the equalizer's own domain and scaling. Store it for the noisy pass.
@@ -637,7 +630,7 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
             //
             // WHY THIS MIGHT MATTER MORE THAN IT LOOKS: it makes the MMSE denominator
             // INTERNALLY INCONSISTENT with its numerator. That is a candidate explanation
-            // for part of ULTRA_GENIE_LTS_FREEZE measuring WORSE than baseline (2/30 vs
+            // for part of the LTS-freeze genie (deleted 2026-12-04) measuring WORSE than baseline (2/30 vs
             // 14/30, Good@20 s7) — though that oracle is NOT perfect CSI (one noisy LTS
             // snapshot, see iterative_chest.hpp): with the noise term mis-scaled by 2x,
             // conj(H)Y/(|H|^2+nv) uses a denominator that no longer matches its numerator.

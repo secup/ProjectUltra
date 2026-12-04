@@ -242,10 +242,6 @@ public:
     // leave this disabled.
     void setRXCarrierErasureEnabled(bool enabled);
 
-    // Compact post-equalizer diagnostics for the most recently demodulated
-    // frame. Intended for failure attribution logging only.
-    std::string getFailureAttributionDiagnosticsText() const;
-
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

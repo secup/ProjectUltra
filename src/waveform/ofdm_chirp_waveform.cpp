@@ -1640,13 +1640,6 @@ float OFDMChirpWaveform::getLastLTSResidualCFOHz() const {
     return 0.0f;
 }
 
-std::string OFDMChirpWaveform::getFailureAttributionDiagnosticsText() const {
-    if (demodulator_) {
-        return demodulator_->getFailureAttributionDiagnosticsText();
-    }
-    return {};
-}
-
 std::vector<std::complex<float>> OFDMChirpWaveform::getConstellationSymbols() const {
     if (demodulator_) {
         return demodulator_->getConstellationSymbols();

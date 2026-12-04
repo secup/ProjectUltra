@@ -57,12 +57,6 @@ struct OFDMDemodulator::Impl {
     // populated in updateChannelEstimate, consumed in equalize() as the eps_H LLR term
     // (ULTRA_HERR_LLR_K). Indexed by fft carrier, parallel to channel_estimate.
     std::vector<float> per_carrier_h_error_var_;
-    // Diag (ULTRA_GENIE_LTS_FREEZE): a frozen copy of the full-band LTS channel
-    // estimate, re-applied to every data symbol to bypass sparse-pilot
-    // re-interpolation. Only on a frozen NOISELESS channel is the LTS H the exact
-    // true H; at finite SNR it is one noisy snapshot, not a perfect-CSI genie
-    // (src/ofdm/iterative_chest.hpp).
-    std::vector<Complex> genie_lts_h_;
     float noise_variance = 0.1f;
 
     // SNR estimation (from pilots)
@@ -338,47 +332,10 @@ struct OFDMDemodulator::Impl {
     float da_noise_norm_ = 1.0f;
     float da_lts_phase_slope_ = 0.0f;
 
-    // Diagnostic-only failure attribution for coherent OFDM frames. These
-    // fields are reset per received frame and never feed decode decisions.
-    struct FailureAttributionCarrier {
-        int logical_carrier = 0;
-        int fft_index = 0;
-        size_t samples = 0;
-        double evm_sum = 0.0;
-        double norm_evm_sum = 0.0;
-        double abs_h_sum = 0.0;
-        double snr_db_sum = 0.0;
-        size_t inside_noise = 0;
-    };
-    struct FailureAttributionSymbol {
-        size_t symbol_index = 0;
-        size_t samples = 0;
-        double evm_sum = 0.0;
-        double norm_evm_sum = 0.0;
-        size_t inside_noise = 0;
-        float min_abs_h = 0.0f;
-        float mean_abs_h = 0.0f;
-        float mean_snr_db = 0.0f;
-        float cpe_rad = 0.0f;
-        float phase_slope_rad_per_bin = 0.0f;
-        float phase_ramp_edge_rad = 0.0f;
-    };
+    // Index of the data symbol being demodulated (it selects the symbol's scattered-pilot
+    // pattern): frame-relative on the presynced path, the running synced_symbol_count on
+    // the streaming path; reset to 0 with the per-frame state.
     size_t current_data_symbol_index_ = 0;
-    std::vector<FailureAttributionCarrier> failure_diag_carriers_;
-    std::vector<FailureAttributionSymbol> failure_diag_symbols_;
-    std::vector<float> failure_diag_evm_;
-    std::vector<float> failure_diag_norm_evm_;
-    double failure_diag_empirical_var_sum_ = 0.0;
-    size_t failure_diag_empirical_var_count_ = 0;
-    float failure_diag_last_symbol_empirical_var_ = 0.0f;
-    bool failure_diag_last_symbol_empirical_valid_ = false;
-    double failure_diag_llr_sigma2_sum_ = 0.0;
-    size_t failure_diag_llr_sigma2_count_ = 0;
-    double failure_diag_llr_base_sigma2_sum_ = 0.0;
-    double failure_diag_inner_evm2_sum_ = 0.0;
-    size_t failure_diag_inner_evm2_count_ = 0;
-    double failure_diag_outer_evm2_sum_ = 0.0;
-    size_t failure_diag_outer_evm2_count_ = 0;
 
     // LTS time-domain reference for fine timing (passband templates)
     std::vector<float> lts_passband_I;
@@ -494,14 +451,6 @@ struct OFDMDemodulator::Impl {
                                   Complex fallback,
                                   float* out_error_var);
     Complex hardDecision(Complex sym, Modulation mod) const;
-    void resetFailureAttributionDiagnostics();
-    void recordFailureAttributionSymbol(const std::vector<Complex>& equalized, Modulation mod);
-    std::string getFailureAttributionDiagnosticsText() const;
-    bool qam16FailureAttributionDiagEnabled() const;
-    bool qam16GenieSigmaEmpiricalEnabled() const;
-    bool qam16GenieChannelTwoPathEnabled() const;
-    bool genieLtsFreezeEnabled() const;
-    void applyDiagnosticTwoPathChannelOracle(const std::vector<Complex>& h_ls_all);
     void lmsUpdate(int idx, Complex received, Complex reference);
     void rlsUpdate(int idx, Complex received, Complex reference);
     const std::vector<Complex>& equalize(const std::vector<Complex>& freq_domain, Modulation mod);

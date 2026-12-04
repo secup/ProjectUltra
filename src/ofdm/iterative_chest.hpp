@@ -14,8 +14,8 @@
 // not perfect CSI. Proof by capacity: at −6 dB in-band it decodes QPSK R3/4
 // (1.5 info bits/carrier) where Shannon allows 0.32 — a bug, not a measurement.
 //
-// ULTRA_GENIE_LTS_FREEZE is not perfect CSI either: its validity condition is a
-// NOISELESS frozen channel, and at finite SNR on fading it holds ONE noisy LTS snapshot
+// The LTS-freeze genie (an env knob, deleted 2026-12-04) was not perfect CSI either: its
+// validity condition is a NOISELESS frozen channel, and at finite SNR on fading it held ONE noisy LTS snapshot
 // across the whole frame in place of per-symbol pilot tracking that averages estimation
 // noise down. Its harm is that lost averaging (staleness is excluded: at ITU Good's
 // 0.1 Hz Doppler the correlation over a 0.35 s frame is J0(2*pi*0.1*0.35) ~= 0.988; on

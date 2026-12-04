@@ -3,11 +3,8 @@
 
 #define _USE_MATH_DEFINES
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <cstdio>
-#include <limits>
-#include <sstream>
 #include "demodulator_impl.hpp"
 #include "demodulator_constants.hpp"
 #include "genie_tx_capture.hpp"
@@ -43,13 +40,6 @@ float qam16MinAbsLLRNoClip(Complex sym, float noise_var) {
 
 float psk8MinAbsLLRNoClip(Complex sym, float noise_var) {
     return soft_demap::psk8MinAbsLLRNoClip(sym, noise_var);
-}
-
-bool failureAttributionEligible(Modulation mod) {
-    return mod == Modulation::QAM8 ||
-           mod == Modulation::QAM16 ||
-           mod == Modulation::QAM32 ||
-           mod == Modulation::QAM64;
 }
 
 bool useSoftGrayZoneCsi(Modulation mod) {
@@ -96,12 +86,6 @@ float softGrayZoneNoiseInflation(float h_power, float noise_var) {
     const float gamma = h_power / noise_var;
     const float inflation = (gamma + kGamma0) / std::max(gamma, 1.0e-6f);
     return std::clamp(inflation, 1.0f, kMaxInflation);
-}
-
-float wrapPi(float phase) {
-    while (phase > static_cast<float>(M_PI)) phase -= 2.0f * static_cast<float>(M_PI);
-    while (phase < -static_cast<float>(M_PI)) phase += 2.0f * static_cast<float>(M_PI);
-    return phase;
 }
 
 } // namespace
@@ -182,157 +166,6 @@ Complex OFDMDemodulator::Impl::hardDecision(Complex sym, Modulation mod) const {
             return Complex(sym.real() > 0 ? 0.7071f : -0.7071f,
                           sym.imag() > 0 ? 0.7071f : -0.7071f);
     }
-}
-
-void OFDMDemodulator::Impl::recordFailureAttributionSymbol(
-    const std::vector<Complex>& equalized,
-    Modulation mod) {
-    const bool deep_diag =
-        qam16FailureAttributionDiagEnabled() ||
-        qam16GenieSigmaEmpiricalEnabled();
-    const bool psk_diag =
-        deep_diag && (mod == Modulation::BPSK || mod == Modulation::QPSK);
-    if (!(failureAttributionEligible(mod) || psk_diag) ||
-        equalized.size() != data_carrier_indices.size() ||
-        carrier_noise_var.size() != data_carrier_indices.size()) {
-        return;
-    }
-
-    if (failure_diag_carriers_.size() != data_carrier_indices.size()) {
-        failure_diag_carriers_.clear();
-        failure_diag_carriers_.reserve(data_carrier_indices.size());
-        for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
-            FailureAttributionCarrier carrier;
-            carrier.logical_carrier = static_cast<int>(i);
-            carrier.fft_index = data_carrier_indices[i];
-            failure_diag_carriers_.push_back(carrier);
-        }
-    }
-
-    FailureAttributionSymbol symbol;
-    symbol.symbol_index = current_data_symbol_index_;
-    symbol.samples = equalized.size();
-    symbol.min_abs_h = std::numeric_limits<float>::max();
-
-    double abs_h_sum = 0.0;
-    double snr_db_sum = 0.0;
-    double evm2_sum = 0.0;
-    double phase_unit_re = 0.0;
-    double phase_unit_im = 0.0;
-    std::vector<float> phase_errors;
-    std::vector<float> phase_bins;
-    const float ce_margin = soft_demap::getCEErrorMargin(mod);
-    const float noise_ref = std::max(noise_variance, MIN_CARRIER_NOISE_VAR);
-    if (deep_diag) {
-        phase_errors.reserve(equalized.size());
-        phase_bins.reserve(equalized.size());
-    }
-
-    for (size_t i = 0; i < equalized.size(); ++i) {
-        const int idx = data_carrier_indices[i];
-        const Complex decision = hardDecision(equalized[i], mod);
-        const float evm2 = std::norm(equalized[i] - decision);
-        const float evm = std::sqrt(evm2);
-        const float effective_noise =
-            std::max(carrier_noise_var[i] * ce_margin, MIN_CARRIER_NOISE_VAR);
-        const float norm_evm = (evm * evm) / effective_noise;
-        const float abs_h = std::abs(channel_estimate[idx]);
-        const float gamma = std::norm(channel_estimate[idx]) / noise_ref;
-        const float snr_db = 10.0f * std::log10(std::max(gamma, 1.0e-6f));
-        const bool inside_noise_model = norm_evm <= kQam16DecisionChiSq95;
-
-        FailureAttributionCarrier& carrier = failure_diag_carriers_[i];
-        ++carrier.samples;
-        carrier.evm_sum += evm;
-        carrier.norm_evm_sum += norm_evm;
-        carrier.abs_h_sum += abs_h;
-        carrier.snr_db_sum += snr_db;
-        if (inside_noise_model) {
-            ++carrier.inside_noise;
-            ++symbol.inside_noise;
-        }
-
-        symbol.evm_sum += evm;
-        symbol.norm_evm_sum += norm_evm;
-        symbol.min_abs_h = std::min(symbol.min_abs_h, abs_h);
-        abs_h_sum += abs_h;
-        snr_db_sum += snr_db;
-        evm2_sum += evm2;
-        failure_diag_evm_.push_back(evm);
-        failure_diag_norm_evm_.push_back(norm_evm);
-
-        if (deep_diag && std::norm(decision) > 1.0e-6f) {
-            const Complex phase_ratio = equalized[i] * std::conj(decision);
-            const float phase_mag = std::abs(phase_ratio);
-            if (phase_mag > 1.0e-6f) {
-                const float phase = std::arg(phase_ratio);
-                phase_unit_re += std::cos(phase);
-                phase_unit_im += std::sin(phase);
-                const int half_fft = config.fft_size / 2;
-                const int signed_bin = (idx <= half_fft) ? idx : idx - config.fft_size;
-                phase_bins.push_back(static_cast<float>(signed_bin));
-                phase_errors.push_back(phase);
-            }
-        }
-
-        if (mod == Modulation::QAM16) {
-            const bool outer_point =
-                std::abs(decision.real()) > 0.6f ||
-                std::abs(decision.imag()) > 0.6f;
-            if (outer_point) {
-                failure_diag_outer_evm2_sum_ += evm2;
-                ++failure_diag_outer_evm2_count_;
-            } else {
-                failure_diag_inner_evm2_sum_ += evm2;
-                ++failure_diag_inner_evm2_count_;
-            }
-        }
-    }
-
-    if (symbol.samples > 0) {
-        const double inv = 1.0 / static_cast<double>(symbol.samples);
-        symbol.mean_abs_h = static_cast<float>(abs_h_sum * inv);
-        symbol.mean_snr_db = static_cast<float>(snr_db_sum * inv);
-        failure_diag_last_symbol_empirical_var_ =
-            static_cast<float>(evm2_sum * inv);
-        failure_diag_last_symbol_empirical_valid_ = true;
-        failure_diag_empirical_var_sum_ += failure_diag_last_symbol_empirical_var_;
-        ++failure_diag_empirical_var_count_;
-    } else {
-        symbol.min_abs_h = 0.0f;
-        failure_diag_last_symbol_empirical_valid_ = false;
-    }
-
-    if (deep_diag && phase_errors.size() >= 2) {
-        const float cpe = std::atan2(static_cast<float>(phase_unit_im),
-                                     static_cast<float>(phase_unit_re));
-        double x_sum = 0.0;
-        double y_sum = 0.0;
-        double xx_sum = 0.0;
-        double xy_sum = 0.0;
-        float min_bin = std::numeric_limits<float>::max();
-        float max_bin = -std::numeric_limits<float>::max();
-        for (size_t i = 0; i < phase_errors.size(); ++i) {
-            const float x = phase_bins[i];
-            const float y = wrapPi(phase_errors[i] - cpe);
-            x_sum += x;
-            y_sum += y;
-            xx_sum += static_cast<double>(x) * x;
-            xy_sum += static_cast<double>(x) * y;
-            min_bin = std::min(min_bin, x);
-            max_bin = std::max(max_bin, x);
-        }
-        const double n = static_cast<double>(phase_errors.size());
-        const double denom = n * xx_sum - x_sum * x_sum;
-        float slope = 0.0f;
-        if (std::abs(denom) > 1.0e-9) {
-            slope = static_cast<float>((n * xy_sum - x_sum * y_sum) / denom);
-        }
-        symbol.cpe_rad = cpe;
-        symbol.phase_slope_rad_per_bin = slope;
-        symbol.phase_ramp_edge_rad = slope * (max_bin - min_bin);
-    }
-    failure_diag_symbols_.push_back(symbol);
 }
 
 // =============================================================================
@@ -539,21 +372,6 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
         frame_mean_h_power /= static_cast<float>(data_carrier_indices.size());
     }
 
-    // ULTRA_NULL_DIAG (fading-null forensics, default off): per-relative-depth-bin
-    // reliability summary on the RX. Reveals whether carriers in relative nulls get an
-    // appropriately HIGH noise-var (-> erasure LLRs) or stay overconfident, and whether the
-    // eps_H error_var actually flags them. Bins by |H|^2 / frame-mean-|H|^2.
-    static const bool null_diag = []() {
-        const char* e = std::getenv("ULTRA_NULL_DIAG");
-        return e && e[0] && !(e[0] == '0' && e[1] == '\0');
-    }();
-    float diag_mean_h_power = frame_mean_h_power;
-    if (null_diag && diag_mean_h_power <= 0.0f && !data_carrier_indices.empty()) {
-        for (int didx : data_carrier_indices) diag_mean_h_power += std::norm(channel_estimate[didx]);
-        diag_mean_h_power /= static_cast<float>(data_carrier_indices.size());
-    }
-    double nd_cnt[5] = {0}, nd_err[5] = {0}, nd_therm[5] = {0}, nd_eps[5] = {0}, nd_tot[5] = {0};
-
     for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
         int idx = data_carrier_indices[i];
         Complex received = freq_domain[idx];
@@ -631,49 +449,13 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
             carrier_erasure_flags_[i] = 1;
             carrier_noise_var[i] = MAX_CARRIER_NOISE_VAR;
         }
-
-        if (null_diag && diag_mean_h_power > 0.0f) {
-            const float depth = h_power / diag_mean_h_power;  // |H|^2 relative to frame mean
-            const int b = depth < 0.1f ? 0 : depth < 0.3f ? 1 : depth < 0.7f ? 2
-                          : depth < 1.5f ? 3 : 4;
-            const float denom = h_power + noise_variance;
-            const float ev = (static_cast<size_t>(idx) < per_carrier_h_error_var_.size())
-                                 ? per_carrier_h_error_var_[idx] : 0.0f;
-            nd_cnt[b] += 1.0;
-            nd_err[b] += ev;                                  // eps_H normalized error_var
-            nd_therm[b] += noise_variance / denom;            // thermal nv part
-            nd_eps[b] += kHerrLlrK * ev * h_power / denom;    // eps_H nv contribution
-            nd_tot[b] += carrier_noise_var[i];                // final nv (post all inflations)
-        }
     }
-
-    if (null_diag && diag_mean_h_power > 0.0f) {
-        static std::atomic<int> nd_symcount{0};
-        if ((++nd_symcount % 20) == 1) {  // throttle ~every 20th symbol
-            std::ostringstream oss;
-            const char* nm[5] = {"deep", "null", "fade", "norm", "strong"};
-            oss << "mod=" << static_cast<int>(mod) << " mean_hp=" << diag_mean_h_power;
-            for (int b = 0; b < 5; ++b) {
-                oss << " " << nm[b] << "[n=" << static_cast<int>(nd_cnt[b]);
-                if (nd_cnt[b] > 0) {
-                    oss << " ev=" << (nd_err[b] / nd_cnt[b])
-                        << " therm=" << (nd_therm[b] / nd_cnt[b])
-                        << " eps=" << (nd_eps[b] / nd_cnt[b])
-                        << " tot=" << (nd_tot[b] / nd_cnt[b]);
-                }
-                oss << "]";
-            }
-            LOG_DEMOD(WARN, "[NULLDIAG] %s", oss.str().c_str());
-        }
-    }
-
-    recordFailureAttributionSymbol(equalized, mod);
 
     // ── Radio-agnostic decision-directed EVM SNR accumulation ──
     // Sum the gain-corrected EVM statistics (S_dd, S_ee, S_de) of the equalized data
     // constellation against its own hard decisions, over the NON-ERASED data carriers.
-    // Always on (unlike the diagnostics above); finalized per burst in
-    // resetFailureAttributionDiagnostics. Constant-free: signal power is measured
+    // Always on; finalized per demodulation pass in finalizeAndResetEvmSnr
+    // (ofdm_stream_processor.cpp). Constant-free: signal power is measured
     // (Sum|decision|^2) and the MMSE scalar gain is fit out, so the ratio is the true
     // usable SNR on ANY radio/noise shape — no reference level, no offset.
     if (equalized.size() == data_carrier_indices.size()) {

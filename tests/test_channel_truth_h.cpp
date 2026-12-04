@@ -5,7 +5,7 @@
 // limiter?" has been answered twice from oracles that turned out to be invalid:
 //   * ULTRA_GENIE_DATA_AIDED sets H=Y/X, which makes the MMSE combiner return X
 //     exactly -- circular (it decoded at ~4.7x Shannon capacity).
-//   * ULTRA_GENIE_LTS_FREEZE was cited as "perfect frequency CSI" but holds ONE
+//   * The LTS-freeze genie (deleted 2026-12-04) was cited as "perfect frequency CSI" but held ONE
 //     noisy LTS snapshot across a frame; its harm is lost noise-averaging.
 // Both were believed because nothing checked them against ground truth. So the
 // truth source itself must be validated against the implementation, not merely

@@ -87,55 +87,6 @@ bool hasCleanFadingMeasurementTiming(const DecodeResult& result) {
            result.pilot_symbol_mean_cv <= kStaticSelectivityMaxSymbolMeanCV;
 }
 
-bool failureAttributionEnabled() {
-    static const bool enabled = [] {
-        const char* value = std::getenv("ULTRA_FAILURE_ATTRIBUTION");
-        return value && value[0] != '\0' && !(value[0] == '0' && value[1] == '\0');
-    }();
-    return enabled;
-}
-
-bool qam16GenieTimingCfoEnabled() {
-    static const bool enabled = [] {
-        const char* value = std::getenv("ULTRA_QAM16_GENIE_TIMING_CFO");
-        return value && value[0] != '\0' && !(value[0] == '0' && value[1] == '\0');
-    }();
-    return enabled;
-}
-
-std::string formatU8Vector(const std::vector<uint8_t>& values) {
-    std::ostringstream oss;
-    oss << "[";
-    for (size_t i = 0; i < values.size(); ++i) {
-        if (i) oss << ",";
-        oss << static_cast<int>(values[i]);
-    }
-    oss << "]";
-    return oss.str();
-}
-
-std::string formatIntVector(const std::vector<int>& values) {
-    std::ostringstream oss;
-    oss << "[";
-    for (size_t i = 0; i < values.size(); ++i) {
-        if (i) oss << ",";
-        oss << values[i];
-    }
-    oss << "]";
-    return oss.str();
-}
-
-std::string formatFloatVector(const std::vector<float>& values) {
-    std::ostringstream oss;
-    oss << std::fixed << std::setprecision(2) << "[";
-    for (size_t i = 0; i < values.size(); ++i) {
-        if (i) oss << ",";
-        oss << values[i];
-    }
-    oss << "]";
-    return oss.str();
-}
-
 void copyCodewordDiagnostics(DecodeResult& result, const v2::CodewordStatus& status) {
     result.cw_decoded.clear();
     result.cw_decoded.reserve(status.decoded.size());
@@ -151,66 +102,6 @@ void copyCodewordDiagnostics(DecodeResult& result, const v2::CodewordStatus& sta
     result.cw_llr_abs_p90 = status.llr_abs_p90;
     result.cw_used_perturbation = status.used_perturbation;
     result.cw_harq_attempts = status.harq_attempts;
-}
-
-void logFailureAttributionFrame(const char* prefix,
-                                const DecodeResult& result,
-                                IWaveform* waveform,
-                                bool is_ofdm,
-                                bool connected,
-                                size_t frame_sync_abs,
-                                size_t frame_len,
-                                Modulation modulation,
-                                CodeRate rate,
-                                float sync_correlation) {
-    if (!failureAttributionEnabled() || !is_ofdm || !connected) {
-        return;
-    }
-    const int attempted_codewords = result.codewords_ok + result.codewords_failed;
-    if (attempted_codewords < v2::kMinFixedFrameCodewords || result.cw_decoded.empty()) {
-        return;
-    }
-
-    const char* outcome = result.success ? "PASS" : "FAIL";
-    const auto cw_decoded = formatU8Vector(result.cw_decoded);
-    const auto cw_iters = formatIntVector(result.cw_iterations);
-    const auto cw_unsat = formatIntVector(result.cw_unsatisfied_checks);
-    const auto cw_llr_mean = formatFloatVector(result.cw_llr_abs_mean);
-    const auto cw_llr_min = formatFloatVector(result.cw_llr_abs_min);
-    const auto cw_llr_p10 = formatFloatVector(result.cw_llr_abs_p10);
-    const auto cw_llr_p50 = formatFloatVector(result.cw_llr_abs_p50);
-    const auto cw_llr_p90 = formatFloatVector(result.cw_llr_abs_p90);
-    const auto perturb = formatU8Vector(result.cw_used_perturbation);
-    const auto harq_attempts = formatIntVector(result.cw_harq_attempts);
-
-    if (result.success) {
-        LOG_MODEM(WARN,
-                  "[%s] FAIL_ATTR frame outcome=%s mod=%s rate=%s sync_abs=%zu frame_len=%zu cw_ok=%d cw_fail=%d snr=%.2f snr_src=%s cfo=%.2f corr=%.3f "
-                  "cw_decoded=%s cw_iters=%s cw_unsat=%s cw_llr_mean=%s cw_llr_min=%s cw_llr_p10=%s cw_llr_p50=%s cw_llr_p90=%s perturb=%s harq_attempts=%s",
-                  prefix, outcome, modulationToString(modulation), codeRateToString(rate),
-                  frame_sync_abs, frame_len, result.codewords_ok, result.codewords_failed,
-                  result.snr_db, snrSourceToString(result.snr_source), result.cfo_hz,
-                  sync_correlation, cw_decoded.c_str(), cw_iters.c_str(),
-                  cw_unsat.c_str(), cw_llr_mean.c_str(), cw_llr_min.c_str(),
-                  cw_llr_p10.c_str(), cw_llr_p50.c_str(), cw_llr_p90.c_str(),
-                  perturb.c_str(), harq_attempts.c_str());
-    } else {
-        LOG_MODEM(WARN,
-                  "[%s] FAIL_ATTR frame outcome=%s mod=%s rate=%s sync_abs=%zu frame_len=%zu cw_ok=%d cw_fail=%d snr=%.2f snr_src=%s cfo=%.2f corr=%.3f "
-                  "cw_decoded=%s cw_iters=%s cw_unsat=%s cw_llr_mean=%s cw_llr_min=%s cw_llr_p10=%s cw_llr_p50=%s cw_llr_p90=%s perturb=%s harq_attempts=%s",
-                  prefix, outcome, modulationToString(modulation), codeRateToString(rate),
-                  frame_sync_abs, frame_len, result.codewords_ok, result.codewords_failed,
-                  result.snr_db, snrSourceToString(result.snr_source), result.cfo_hz,
-                  sync_correlation, cw_decoded.c_str(), cw_iters.c_str(),
-                  cw_unsat.c_str(), cw_llr_mean.c_str(), cw_llr_min.c_str(),
-                  cw_llr_p10.c_str(), cw_llr_p50.c_str(), cw_llr_p90.c_str(),
-                  perturb.c_str(), harq_attempts.c_str());
-    }
-
-    if (!result.success && waveform) {
-        const auto eq_diag = waveform->getFailureAttributionDiagnosticsText();
-        LOG_MODEM(WARN, "[%s] FAIL_ATTR %s", prefix, eq_diag.c_str());
-    }
 }
 
 }  // namespace
@@ -613,21 +504,10 @@ void StreamingDecoder::decodeCurrentFrame() {
         truncation_hold_frame_len_ = 0;
     }
 
-    // CFO pre-correction: remove known CFO from raw samples so the entire
-    // demodulation chain sees a clean, CFO-free signal.  The waveform/demodulator
-    // is then told CFO=0 and only needs to handle small residuals.
-    const bool timing_cfo_genie =
-        qam16GenieTimingCfoEnabled() &&
-        is_ofdm &&
-        connected_ &&
-        current_modulation_ == Modulation::QAM16;
-    if (timing_cfo_genie) {
-        LOG_MODEM(WARN, "[%s] DIAG genie-timing-cfo: forcing demod CFO to 0 Hz",
-                  log_prefix_.c_str());
-    }
-    // The demodulator removes the CFO exactly in its complex NCO (toBaseband); there is no
-    // sample-domain pre-correction (the Hilbert pre-corrector was removed 2026-12-04, R16).
-    const float decode_cfo = timing_cfo_genie ? 0.0f : sync_cfo_;
+    // Each demodulator below is handed the frame's total CFO (sync_cfo_) and removes it
+    // itself; the OFDM demodulator does so exactly in its complex NCO (toBaseband). There is
+    // no sample-domain pre-correction (the Hilbert pre-corrector was removed 2026-12-04, R16).
+    const float decode_cfo = sync_cfo_;
 
     if (frame_buffer.empty()) {
         {
@@ -2672,10 +2552,6 @@ void StreamingDecoder::decodeCurrentFrame() {
     } else {
         populateDecodeMetrics(result, is_ofdm, sync_cfo_);
     }
-
-    logFailureAttributionFrame(log_prefix_.c_str(), result, waveform_.get(),
-                               is_ofdm, connected_, frame_sync_abs, frame_len,
-                               current_modulation_, code_rate_, sync_correlation_);
 
     const bool is_non_data_frame = frame_policy::isNonDataFrame(
         result.success, result.frame_data.data(), result.frame_data.size());

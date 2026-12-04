@@ -5,21 +5,21 @@
 
 // Diagnostic: a VALID perfect-CSI oracle.
 //
-// WHY THIS EXISTS. The other two oracles in the tree cannot tell whether channel
-// estimation is the throughput limiter:
+// WHY THIS EXISTS. The other two oracles (the second deleted 2026-12-04) cannot tell
+// whether channel estimation is the throughput limiter:
 //
 //   1. ULTRA_GENIE_DATA_AIDED (H = Y/X_true) is circular. Substituting it into
 //      the MMSE combiner conj(H)Y/(|H|^2+nv) reconstructs X exactly, noise and
 //      all -- it reports a near-zero FER that says nothing about estimation.
 //
-//   2. ULTRA_GENIE_LTS_FREEZE holds the frame's LTS channel estimate across the
-//      data symbols. Its own comment states the validity condition -- "on a
-//      NOISELESS frozen channel the stored LTS H is the exact true H" -- but it
-//      is run on ITU Good at finite SNR, where the LTS estimate carries full
-//      estimation noise. It therefore replaces per-symbol pilot tracking (fresh
-//      pilots every symbol, noise averaged down by the EMA) with a SINGLE noisy
-//      snapshot held for the whole frame. Measured on ITU Good @20,
-//      seeds 7/11/23/42, n=100: it is dramatically WORSE than baseline
+//   2. The LTS-freeze genie (an env knob, deleted 2026-12-04) held the frame's
+//      LTS channel estimate across the data symbols. Its own comment stated the
+//      validity condition -- "on a NOISELESS frozen channel the stored LTS H is
+//      the exact true H" -- but it was run on ITU Good at finite SNR, where the
+//      LTS estimate carries full estimation noise. It therefore replaced per-symbol
+//      pilot tracking (fresh pilots every symbol, noise averaged down by the EMA)
+//      with a SINGLE noisy snapshot held for the whole frame. Measured on ITU Good
+//      @20, seeds 7/11/23/42, n=100: it was dramatically WORSE than baseline
 //      (QPSK R3/4 93.5 -> 76.8, 16QAM R2/3 51.0 -> 27.2). That harm is fully
 //      explained by un-averaged estimation noise. Channel correlation across a
 //      frame at ITU Good's 0.1 Hz Doppler is J0(2*pi*0.1*0.35) ~= 0.988, so

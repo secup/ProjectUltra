@@ -59,24 +59,6 @@ bool coherentPublicFadingUsesLTS(Modulation mod) {
     }
 }
 
-int diagnosticTwoPathDelaySamples() {
-    // Read-once (genie/diag oracle, off by default): getenv is not thread-safe and
-    // this sits on the equalizer hot path.
-    static const int cached = []() {
-        const char* value = std::getenv("ULTRA_QAM16_GENIE_CHANNEL_DELAY_SAMPLES");
-        if (!value || value[0] == '\0') {
-            return 24;  // Good channel: 0.5 ms at 48 kHz.
-        }
-        char* end = nullptr;
-        const long parsed = std::strtol(value, &end, 10);
-        if (end == value || parsed < 0 || parsed > 512) {
-            return 24;
-        }
-        return static_cast<int>(parsed);
-    }();
-    return cached;
-}
-
 }  // namespace
 
 void OFDMDemodulator::Impl::resetWienerPilotHistory() {
@@ -307,77 +289,6 @@ void OFDMDemodulator::Impl::seedWienerPilotHistoryFromCurrentChannel(int64_t sym
         const float signal_ref = std::max(std::norm(h), MIN_CARRIER_NOISE_VAR);
         const float noise_norm = noise_variance / signal_ref;
         addWienerPilotObservation(logical, symbol_index, h, noise_norm);
-    }
-}
-
-void OFDMDemodulator::Impl::applyDiagnosticTwoPathChannelOracle(
-        const std::vector<Complex>& h_ls_all) {
-    // Genie two-path channel oracle for QAM16 and QAM8: tests whether the LTS+pilot H
-    // estimate is what breaks the rung on Good fading (test-only, env-gated by
-    // ULTRA_QAM16_GENIE_CHANNEL_TWOPATH_LS).
-    if (!qam16GenieChannelTwoPathEnabled() ||
-        (config.modulation != Modulation::QAM16 &&
-         config.modulation != Modulation::QAM8) ||
-        h_ls_all.size() != pilot_carrier_indices.size() ||
-        h_ls_all.size() < 2) {
-        return;
-    }
-
-    const int delay_samples = diagnosticTwoPathDelaySamples();
-    const float fft_size_f = static_cast<float>(config.fft_size);
-    const float phase_per_bin =
-        -2.0f * static_cast<float>(M_PI) *
-        static_cast<float>(delay_samples) / fft_size_f;
-
-    Complex s01(0.0f, 0.0f);
-    Complex rhs0(0.0f, 0.0f);
-    Complex rhs1(0.0f, 0.0f);
-    const int half_fft = config.fft_size / 2;
-    for (size_t i = 0; i < h_ls_all.size(); ++i) {
-        const int idx = pilot_carrier_indices[i];
-        const int signed_bin = (idx <= half_fft) ? idx : idx - config.fft_size;
-        const Complex p = std::exp(Complex(0.0f, phase_per_bin * signed_bin));
-        s01 += p;
-        rhs0 += h_ls_all[i];
-        rhs1 += std::conj(p) * h_ls_all[i];
-    }
-
-    const float n = static_cast<float>(h_ls_all.size());
-    const Complex s00(n, 0.0f);
-    const Complex s11(n, 0.0f);
-    const Complex s10 = std::conj(s01);
-    const Complex det = s00 * s11 - s01 * s10;
-    if (std::abs(det) < 1.0e-6f) {
-        return;
-    }
-
-    const Complex tap0 = (rhs0 * s11 - s01 * rhs1) / det;
-    const Complex tap1 = (s00 * rhs1 - s10 * rhs0) / det;
-
-    auto model_h = [&](int idx) {
-        const int signed_bin = (idx <= half_fft) ? idx : idx - config.fft_size;
-        const Complex p = std::exp(Complex(0.0f, phase_per_bin * signed_bin));
-        return tap0 + tap1 * p;
-    };
-
-    for (int idx : data_carrier_indices) {
-        channel_estimate[idx] = model_h(idx);
-    }
-    for (int idx : pilot_carrier_indices) {
-        channel_estimate[idx] = model_h(idx);
-    }
-
-    static std::atomic<int> log_count{0};
-    if (log_count < 8) {
-        LOG_DEMOD(WARN,
-                  "DIAG genie-channel two-path LS applied: delay=%d samples "
-                  "symbol=%zu pilots=%zu tap0=%.3f%+.3fj tap1=%.3f%+.3fj",
-                  delay_samples,
-                  current_data_symbol_index_,
-                  h_ls_all.size(),
-                  tap0.real(), tap0.imag(),
-                  tap1.real(), tap1.imag());
-        ++log_count;
     }
 }
 
@@ -686,21 +597,6 @@ void OFDMDemodulator::Impl::updatePilotFadingStats(const std::vector<Complex>& h
     }
     const float symbol_mag_mean =
         symbol_mag_sum / static_cast<float>(h_ls_all.size());
-    // PSYM-DIAG (read-only, env ULTRA_PSYM_DIAG): per-symbol carrier-averaged |H| for the
-    // within-frame coherence redesign (task #57 / WITHIN_FRAME_COHERENCE_DESIGN_2026_06_17).
-    // Symbol-cadence |H|(t) to find the discriminating sub-frame lag (~0.5-0.85s) that
-    // separates Good from Moderate where per-frame snapshots can't. Frame boundaries are
-    // recovered offline from the interleaved per-frame COH-DIAG lines in the same log.
-    {
-        static const bool kPsymDiag = [] {
-            const char* e = std::getenv("ULTRA_PSYM_DIAG");
-            return e && e[0] != '\0' && !(e[0] == '0' && e[1] == '\0');
-        }();
-        if (kPsymDiag && std::isfinite(symbol_mag_mean)) {
-            static thread_local unsigned long long psym_counter = 0;
-            LOG_DEMOD(INFO, "PSYM-DIAG sym=%llu hmag=%.6g", psym_counter++, symbol_mag_mean);
-        }
-    }
     if (symbol_mag_mean <= 0.01f || !std::isfinite(symbol_mag_mean)) {
         public_fading_index = last_fading_index;
         return;
@@ -1310,21 +1206,11 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
         }
     }
 
-    applyDiagnosticTwoPathChannelOracle(h_ls_all);
-
-    // Diag (ULTRA_GENIE_LTS_FREEZE): overwrite the sparse-pilot-interpolated data-symbol
-    // estimate with the frozen full-band LTS H. Only on a NOISELESS frozen channel is the
-    // stored LTS H the exact true H; at finite SNR it is one noisy snapshot replacing
-    // per-symbol pilot averaging, so it is NOT a perfect-CSI genie (iterative_chest.hpp).
-    if (genieLtsFreezeEnabled() && genie_lts_h_.size() == channel_estimate.size()) {
-        channel_estimate = genie_lts_h_;
-    }
-
     // Diag (genie_true_h): overwrite the data-symbol estimate with the
     // NOISELESS H captured from the clean pass over the same fade realization.
-    // Unlike GENIE_LTS_FREEZE above, the stored H here carries no estimation
-    // noise, so this is a genuine perfect-CSI bound. The data path's own noise is
-    // untouched. See src/ofdm/genie_true_h.hpp.
+    // Unlike the LTS-freeze genie (deleted 2026-12-04, one noisy LTS snapshot), the
+    // stored H here carries no estimation noise, so this is a genuine perfect-CSI
+    // bound. The data path's own noise is untouched. See src/ofdm/genie_true_h.hpp.
     if (ultra::ofdm::genie_true_h::mode() == ultra::ofdm::genie_true_h::Mode::Inject) {
         if (ultra::ofdm::genie_true_h::haveTrueH(channel_estimate.size())) {
             // Diagnostic: how far is the injected H from the estimate it replaces?
