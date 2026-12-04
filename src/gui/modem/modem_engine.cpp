@@ -34,8 +34,7 @@ ModemEngine::ModemEngine(const MultiCarrierDPSKConfig& mc_dpsk_config) {
     // DQPSK is differential and doesn't need pilots for channel estimation
     config_.use_pilots = false;
 
-    decoder_ = fec::CodecFactory::create(fec::CodecType::LDPC, CodeRate::R1_4);
-    // NOTE: TX uses streaming_encoder_, RX uses streaming_decoder_
+    // TX uses streaming_encoder_, RX uses streaming_decoder_ (each owns its codec).
 
     // DPSK config (used by StreamingDecoder, kept here for API compatibility)
     dpsk_config_ = dpsk_presets::medium();
@@ -147,11 +146,6 @@ void ModemEngine::setConfig(const ModemConfig& config) {
     // A config set from outside is the wideband geometry; OFDM_NARROW keeps its preset.
     narrow_geometry_ = false;
     applyOfdmGeometryFor(waveform_mode_);
-
-    // BUG FIX: Don't change decoder rate here - it should stay at R1_4 for disconnected mode
-    // The decoder rate should only change when setConnected(true) is called
-    LOG_MODEM(INFO, "setConfig: decoder_rate=%d (decoder unchanged for disconnected)",
-              static_cast<int>(decoder_->getRate()));
 
     // Propagate OFDM config to StreamingEncoder
     if (streaming_encoder_) {

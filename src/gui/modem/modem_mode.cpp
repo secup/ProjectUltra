@@ -271,7 +271,6 @@ void ModemEngine::setConnected(bool connected) {
         config_.pilot_spacing =
             ofdm_link_adaptation::recommendedPilotSpacing(data_modulation_, data_code_rate_);
 
-        decoder_->setRate(data_code_rate_);
 
         // CRITICAL: Update StreamingDecoder when entering connected state
         // Config must be set above BEFORE propagating here
@@ -315,7 +314,6 @@ void ModemEngine::setConnected(bool connected) {
                   config_.use_pilots ? 1 : 0, config_.pilot_spacing);
     } else {
         // Switching to disconnected state - use robust mode for RX
-        decoder_->setRate(CodeRate::R1_4);
 
         // SESSION SNR LIFECYCLE: the
         // LoopbackStats cache is refreshed only by decode events, so without
@@ -406,7 +404,6 @@ void ModemEngine::setDataMode(Modulation mod, CodeRate rate) {
 
     // If already connected, update both TX and RX to match
     if (connected_) {
-        decoder_->setRate(rate);
 
         LOG_MODEM(INFO, "TX/RX OFDM config updated: mod=%d, rate=%d, use_pilots=%d, pilot_spacing=%d",
                   static_cast<int>(mod), static_cast<int>(rate),
@@ -498,74 +495,8 @@ void ModemEngine::setDPSKMode(DPSKModulation mod, int samples_per_symbol) {
               dpsk_config_.raw_bps());
 }
 
-void ModemEngine::setCodecType(fec::CodecType type) {
-    if (codec_type_ == type) return;  // No change
 
-    codec_type_ = type;
 
-    // Recreate decoder with new codec type (encoder is managed by StreamingEncoder)
-    decoder_ = fec::CodecFactory::create(type, data_code_rate_);
-
-    // Update the StreamingDecoders to use the same codec
-    forEachRxDecoder([&](StreamingDecoder* d) { d->setCodecType(type); });
-
-    LOG_MODEM(INFO, "Codec type set to: %s", decoder_->getName().c_str());
-}
-
-fec::CodecType ModemEngine::recommendCodecType(float snr_db) {
-    // Codec selection based on SNR:
-    // - LDPC: Works well at moderate-high in-band SNR (>15 dB), steep waterfall curve
-    // - Convolutional: Better at very low in-band SNR (<15 dB), graceful degradation
-    // - Turbo: Excellent near Shannon limit, but high latency
-    //
-    // For now, always use LDPC since it's the only implemented codec.
-    // When convolutional codec is implemented, use it for in-band SNR < 15 dB.
-
-    if (snr_db < 15.0f) {
-        // Low SNR: Would prefer convolutional, but LDPC is all we have
-        // return fec::CodecType::CONVOLUTIONAL;  // Future
-        return fec::CodecType::LDPC;
-    } else {
-        // Moderate to high SNR: LDPC is optimal
-        return fec::CodecType::LDPC;
-    }
-}
-
-fec::CodecType ModemEngine::getCodecForWaveform(protocol::WaveformMode mode) {
-    // Map waveform modes to optimal codec types:
-    // - MC-DPSK (low SNR): Would benefit from convolutional (when implemented)
-    // - OFDM_CHIRP (medium/high SNR): LDPC with R1/4 up through higher rates
-    //
-    // For now, always return LDPC since it's the only implemented codec.
-
-    switch (mode) {
-        case protocol::WaveformMode::MC_DPSK:
-            // Low SNR waveform - would prefer convolutional
-            // return fec::CodecType::CONVOLUTIONAL;  // Future
-            return fec::CodecType::LDPC;
-
-        case protocol::WaveformMode::OFDM_CHIRP:
-        case protocol::WaveformMode::OFDM_NARROW:
-        default:
-            return fec::CodecType::LDPC;
-    }
-}
-
-int ModemEngine::recommendMCDPSKCarriers(float snr_db, float fading_index) {
-    // MC-DPSK is used for roughly in-band SNR 10-20 dB range
-    // (above 20 dB switches to OFDM)
-    // Testing with 20Hz CFO shows 8 carriers is optimal for this range:
-    //   - 8 carriers: 100% at legacy SNR 5 (about 15 dB in-band),
-    //     moderate fading, 20Hz CFO
-    //   - 9+ carriers: 40-60% at same conditions
-    //
-    // Always use 8 carriers for MC-DPSK - it's the most robust choice
-    // for the challenging conditions where MC-DPSK is selected.
-    (void)snr_db;       // Unused - always 8
-    (void)fading_index; // Unused - always 8
-
-    return 8;
-}
 
 } // namespace gui
 } // namespace ultra

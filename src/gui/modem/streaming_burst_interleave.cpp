@@ -953,71 +953,13 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
     }
     LOG_MODEM(DEBUG, "[%s] SCO-PT member dt=%.0f applied=%ld measured=%.1f stride=%zu",
               log_prefix_.c_str(), sco_slice_dt_, sco_applied_, timing_offset, burst_min_block_);
-    // Per-frame timing correction is DISABLED within a burst group. The group is
-    // contiguous and sliced at a FIXED stride (burst_min_block_) off the single
-    // group-start anchor, so each frame's own LTS phase-slope timing estimate —
-    // unreliable on a faded frame — must NOT re-slice that frame. A noisy estimate
-    // on a deep-fade frame re-sliced the FFT window to a wrong position, corrupting
-    // that physical frame (~50% burst loss on Good fading, §14.25). Trusting the
-    // fixed stride instead turns a faded frame into a clean zero-LLR erasure that
-    // ARQ resends.
-    constexpr bool kBurstPerFrameTimingRetry = false;
-    constexpr float kBurstContinuationRetryThreshold = 48.0f;
-    constexpr float kBurstContinuationRetryMax = 320.0f;
-    if (kBurstPerFrameTimingRetry &&
-        std::abs(timing_offset) >= kBurstContinuationRetryThreshold &&
-        std::abs(timing_offset) <= kBurstContinuationRetryMax) {
-        const int sample_correction = static_cast<int>(std::lround(timing_offset));
-        const size_t corrected_pos = sync_controller_.ring_.wrapRingIndexLocked(
-            block_start_pos + sync_controller_.ring_.buffer_capacity_samples_ + sample_correction);
-        const size_t corrected_abs =
-            (sample_correction >= 0)
-                ? abs_burst + static_cast<size_t>(sample_correction)
-                : (abs_burst > static_cast<size_t>(-sample_correction)
-                       ? abs_burst - static_cast<size_t>(-sample_correction)
-                       : 0);
-
-        bool have_corrected_block = false;
-        {
-            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-            size_t corrected_available;
-            if (sync_controller_.ring_.write_pos_ >= corrected_pos) {
-                corrected_available = sync_controller_.ring_.write_pos_ - corrected_pos;
-            } else {
-                corrected_available = sync_controller_.ring_.buffer_capacity_samples_ - corrected_pos + sync_controller_.ring_.write_pos_;
-            }
-            have_corrected_block = corrected_available >= burst_min_block_;
-            if (have_corrected_block) {
-                block.assign(burst_min_block_, 0.0f);
-                for (size_t i = 0; i < burst_min_block_; i++) {
-                    block[i] = sync_controller_.ring_.buffer_[sync_controller_.ring_.wrapRingIndexLocked(corrected_pos + i)];
-                }
-            }
-        }
-
-        if (have_corrected_block) {
-            waveform_->setAbsoluteTrainingPosition(corrected_abs);
-            waveform_->setFrequencyOffset(burst_cfo_);
-            // The retry re-slices the SAME frame at a corrected position; the
-            // retained receive grid is rebuilt, so re-announce its origin.
-            waveform_->setChannelHistoryFrameOrigin(static_cast<long long>(corrected_abs));
-            ultra::genie::eqTrace().site = "burst-timing-retry";
-            bool retry_ok = processWaveformForCodewords(
-                SampleSpan(block.data(), block.size()), fixed_frame_codewords_);
-            if (retry_ok) {
-                block_start_pos = corrected_pos;
-                abs_burst = corrected_abs;
-                LOG_MODEM(WARN, "[%s] Burst continuation timing retry frame %zu/%d: %.1f samples",
-                          log_prefix_.c_str(), burst_soft_buffer_.size() + 1,
-                          burst_group_size, timing_offset);
-                captureConstellationSnapshot();
-            } else {
-                LOG_MODEM(WARN, "[%s] Burst continuation timing retry failed frame %zu/%d: %.1f samples",
-                          log_prefix_.c_str(), burst_soft_buffer_.size() + 1,
-                          burst_group_size, timing_offset);
-            }
-        }
-    }
+    // No per-frame re-slicing within a burst group (INV-SCO-001). The group is contiguous and
+    // sliced at a FIXED stride (burst_min_block_) plus the session drift model off the single
+    // group-start anchor, so a member's own LTS phase-slope timing estimate - unreliable on a
+    // faded frame - never re-slices it: on a deep fade it moved the FFT window to a wrong
+    // position and corrupted the frame (~50% burst loss on Good fading, §14.25). A faded frame
+    // stays a clean zero-LLR erasure that ARQ resends. (The disabled retry path that re-sliced
+    // on |offset| 48..320 samples was deleted 2026-12-04.)
 
     auto soft = waveform_->getSoftBits();
     if (soft.empty()) {

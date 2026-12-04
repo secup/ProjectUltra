@@ -1538,12 +1538,6 @@ void StreamingDecoder::applyDataModeUnlocked(Modulation mod, CodeRate rate) {
               modulationToString(mod), bps);
 }
 
-void StreamingDecoder::setCodecType(fec::CodecType type) {
-    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-    if (codec_type_ == type) return;
-    codec_type_ = type;
-    frame_decoder_.codec_ = withControlUnwhitening(fec::CodecFactory::create(type, code_rate_));
-}
 
 // ============================================================================
 // STATUS

@@ -227,7 +227,6 @@ void ModemEngine::applyStoredDecoderSettings(StreamingDecoder* decoder) {
     if (tone_ack_predicate_) decoder->setToneBurstAckAcceptancePredicate(tone_ack_predicate_);
     if (tone_ack_span_provider_) decoder->setToneBurstAckInFlightSpanProvider(tone_ack_span_provider_);
     decoder->setMcDpskSessionAddresses(mcdpsk_local_hash_, mcdpsk_peer_hash_);
-    decoder->setCodecType(codec_type_);
     decoder->setBurstTransportRxEnabled(burst_transport_rx_enabled_);
     if (carrier_ldpc_interleaver_set_) decoder->setCarrierLdpcInterleaver(carrier_ldpc_interleaver_);
 }

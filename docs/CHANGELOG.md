@@ -10,6 +10,18 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — the engine's codec scaffold and the disabled member re-slice deleted
+
+`ModemEngine` kept an LDPC `ICodec` (`decoder_`) that it created and re-rated on every mode change
+and never decoded with (each StreamingDecoder owns its codec), plus `setCodecType` /
+`getCodecType` (no caller), `recommendCodecType` and `getCodecForWaveform` (no caller; every branch
+returned LDPC "until convolutional is implemented") and `recommendMCDPSKCarriers` (no caller; always
+8 - the tests use `WaveformFactory`'s). `StreamingDecoder::setCodecType` was only ever called with
+the LDPC type it already held (a no-op). All deleted; `fec::CodecFactory` and its CTest stay.
+The burst member path also carried a `constexpr bool kBurstPerFrameTimingRetry = false` block - ~50
+lines re-slicing a member on its own LTS timing estimate, the behaviour INV-SCO-001 forbids (§14.25)
+- deleted, the rule kept as the comment. No behaviour change.
+
 ## 2026-12-04 — the dead Z=81 lifting plumbing deleted
 
 The `ULTRA_LDPC_Z` knob went 2026-08-02 and the unreachable Z=81 receive paths 2026-11-29, but ~280

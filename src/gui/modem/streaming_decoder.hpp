@@ -324,8 +324,6 @@ public:
 
     // Set FEC codec type (for dynamic codec switching based on SNR)
     // Recreates the codec if type changes
-    void setCodecType(fec::CodecType type);
-    fec::CodecType getCodecType() const { return codec_type_; }
 
     void setChannelInterleave(bool enable) { use_channel_interleave_ = enable; }
     bool getChannelInterleave() const { return use_channel_interleave_; }
@@ -1440,7 +1438,6 @@ private:
     int ofdm_data_carriers_ = 30;  // Data carriers after pilot allocation (for interleaver)
     Modulation current_modulation_ = Modulation::DQPSK;  // Current modulation for interleaver
     CodeRate code_rate_ = CodeRate::R1_4;  // Code rate for FEC decode
-    fec::CodecType codec_type_ = fec::CodecType::LDPC;  // FEC codec type
 
     // Interleaver + FEC codec live in frame_decoder_ (.interleaver_ / .codec_).
     bool use_channel_interleave_ = true;

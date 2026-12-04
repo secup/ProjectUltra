@@ -532,9 +532,6 @@ public:
         setMCDPSKConfig(mc_dpsk_config_);
     }
 
-    // Recommend MC-DPSK carrier count based on channel conditions
-    // Returns 8 for fading/low SNR, up to 13 for stable/high SNR
-    static int recommendMCDPSKCarriers(float snr_db, float fading_index);
 
     // Force fixed-frame codeword count on encoder + decoder. Used by
     // the GUI's monitor-mode override so the decoder doesn't default
@@ -589,11 +586,6 @@ public:
         if (streaming_encoder_) streaming_encoder_->forceNextFrameFullPreamble();
     }
 
-    // FEC codec control
-    void setCodecType(fec::CodecType type);
-    fec::CodecType getCodecType() const { return codec_type_; }
-    static fec::CodecType recommendCodecType(float snr_db);
-    static fec::CodecType getCodecForWaveform(protocol::WaveformMode mode);
 
 private:
     ModemConfig config_;
@@ -628,14 +620,11 @@ private:
     // Data frame modulation (negotiated after probing)
     Modulation data_modulation_ = Modulation::DBPSK;
     CodeRate data_code_rate_ = CodeRate::R1_4;
-    fec::CodecType codec_type_ = fec::CodecType::LDPC;  // FEC codec type
 
     // TX chain - StreamingEncoder (unified encoding for all waveform types)
     std::unique_ptr<StreamingEncoder> streaming_encoder_;
 
-    // RX chain - OFDM
-    fec::CodecPtr decoder_;  // ICodec for decoding (currently LDPC) - mostly unused, StreamingDecoder handles RX
-    // NOTE: RX uses streaming_decoder_ (which has its own waveform) - no separate demodulator
+    // RX chain: streaming_decoder_ (its own waveform and codec); no separate demodulator here.
 
     // DPSK config (used by StreamingDecoder, kept here for API compatibility)
     DPSKConfig dpsk_config_;
