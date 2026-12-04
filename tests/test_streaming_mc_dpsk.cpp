@@ -285,8 +285,10 @@ bool runControlFrameConstellationRetry(Modulation tx_mod, Modulation rx_configur
     encoder.setMode(protocol::WaveformMode::MC_DPSK);
     encoder.setMCDPSKConfig(mc_dpsk_presets::robust());
     encoder.setDataMode(tx_mod, CodeRate::R1_4);
-    const auto samples =
-        encoder.encodeFrame(v2::ControlFrame::makeTurnRequest("ALPHA", "BRAVO").serialize());
+    // The frame must arrive byte-identical, payload included (a hand-written control list once let
+    // a dead v2 DATA patch rewrite TURNOVER / TURN_REQUEST / FILE_CANCEL payload bytes).
+    const Bytes sent = v2::ControlFrame::makeTurnRequest("ALPHA", "BRAVO").serialize();
+    const auto samples = encoder.encodeFrame(sent);
     if (samples.empty()) {
         std::cout << "FAIL: constellation retry: encoder produced no samples\n";
         return false;
@@ -308,7 +310,7 @@ bool runControlFrameConstellationRetry(Modulation tx_mod, Modulation rx_configur
         const auto ctrl = v2::ControlFrame::deserialize(r.frame_data);
         if (r.success && ctrl && ctrl->type == v2::FrameType::TURN_REQUEST &&
             ctrl->src_hash == v2::hashCallsign("ALPHA") &&
-            ctrl->dst_hash == v2::hashCallsign("BRAVO")) {
+            ctrl->dst_hash == v2::hashCallsign("BRAVO") && r.frame_data == sent) {
             got = true;
         }
     }

@@ -10,6 +10,20 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04: MC-DPSK control frames go out byte-identical (TURNOVER / TURN_REQUEST / FILE_CANCEL)
+
+**Broken:** the MC-DPSK encoder kept a v2 DATA chain's total_cw patch (rewrite byte 12 + the CRCs) for
+any 20-byte frame not on a hand-written control list (types 0x10-0x21, 0x40). The list missed TURNOVER,
+TURN_REQUEST and FILE_CANCEL, so their payload bytes 0 and 3-4 were rewritten (CRC recomputed, so they
+still decoded). No DATA frame reaches that code any more (refused or compact above it); its only effect
+was this, and any payload those frames carry later would have been silently corrupted.
+
+**Changed:** the patch is deleted; a 20-byte frame there is a control frame (`v2::isControlFrame`) and is
+encoded as-is. On-air bytes of the three frame types change (receivers read none of them).
+
+**Verify:** StreamingMCDPSK `runControlFrameConstellationRetry` now requires the TURN_REQUEST to arrive
+byte-identical (fails on the old encoder: "lost").
+
 ## 2026-12-04: the codeword-level repair path deleted; `ultra ptx -w mcdpsk` sends at a session rung
 
 Operator-requested simplification, zero change for real sessions.

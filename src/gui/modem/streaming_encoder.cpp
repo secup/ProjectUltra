@@ -1100,44 +1100,14 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
             return {};
         }
 
-        // Check if this is a control frame (20 bytes, type 0x10-0x21 or 0x40)
-        bool is_control_frame = false;
-        if (tx_data.size() == 20 && tx_data.size() >= 3) {
-            uint8_t frame_type = tx_data[2];
-            // Control frame types: PROBE(0x10), PROBE_ACK(0x11), CONNECT(0x12),
-            // CONNECT_ACK(0x13), CONNECT_NAK(0x14), DISCONNECT(0x15), KEEPALIVE(0x16),
-            // MODE_CHANGE(0x17), ACK(0x20), NACK(0x21), BEACON(0x40)
-            is_control_frame = (frame_type >= 0x10 && frame_type <= 0x21) ||
-                               (frame_type == 0x40);
-        }
-
+        // A 20-byte frame here is a control frame (v2::isControlFrame): DATA was refused or sent
+        // compact above. It is encoded as-is. (A v2 DATA chain's total_cw patch used to run here and,
+        // with a hand-written type list that missed TURNOVER / TURN_REQUEST / FILE_CANCEL, rewrote
+        // their payload bytes 0 and 3-4.)
+        const bool is_control_frame =
+            tx_data.size() == v2::ControlFrame::SIZE &&
+            v2::isControlFrame(static_cast<v2::FrameType>(tx_data[2]));
         auto cws = v2::encodeFrameWithLDPC(tx_data, code_rate_);
-
-        // The v2 DATA chain's total_cw patch (byte 12, header CRC at 15-16, frame CRC). No DATA
-        // frame reaches this point (refused or compact above), but a 20-byte control frame whose
-        // type is not on the list above (TURNOVER, TURN_REQUEST, FILE_CANCEL: 0x22-0x27) still
-        // does, and has its payload bytes 0 and 3-4 rewritten here (payload[0] = 1 when it was
-        // not). Their receivers read no payload; kept so the frames on the air stay bit-identical.
-        if (!is_control_frame && tx_data.size() >= 17) {
-            uint8_t actual_cw = static_cast<uint8_t>(cws.size());
-            if (tx_data[12] != actual_cw) {
-                LOG_MODEM(DEBUG, "[%s] Patching total_cw %d -> %d",
-                          log_prefix_.c_str(), tx_data[12], actual_cw);
-                tx_data[12] = actual_cw;
-                // Recalculate header CRC (over first 15 bytes for DATA frames)
-                uint16_t hcrc = v2::ControlFrame::calculateCRC(tx_data.data(), 15);
-                tx_data[15] = (hcrc >> 8) & 0xFF;
-                tx_data[16] = hcrc & 0xFF;
-                // Recalculate frame CRC (covers patched bytes 12, 15-16)
-                if (tx_data.size() >= v2::DataFrame::HEADER_SIZE + v2::DataFrame::CRC_SIZE) {
-                    uint16_t fcrc = v2::ControlFrame::calculateCRC(tx_data.data(), tx_data.size() - 2);
-                    tx_data[tx_data.size() - 2] = (fcrc >> 8) & 0xFF;
-                    tx_data[tx_data.size() - 1] = fcrc & 0xFF;
-                }
-                // Re-encode with corrected header and frame CRC
-                cws = v2::encodeFrameWithLDPC(tx_data, code_rate_);
-            }
-        }
 
         // Concatenate codewords
         Bytes encoded;
