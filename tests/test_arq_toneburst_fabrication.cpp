@@ -14,7 +14,6 @@
  * frame the receiver did not confirm, and tx_base never passes tx_next.
  */
 
-#include "protocol/arq_interface.hpp"
 #include "protocol/selective_repeat_arq.hpp"
 #include "protocol/frame_v2.hpp"
 #include <algorithm>

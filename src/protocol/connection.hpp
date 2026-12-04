@@ -1,7 +1,6 @@
 #pragma once
 
 #include "frame_v2.hpp"
-#include "arq.hpp"
 #include "selective_repeat_arq.hpp"
 #include "connection_policy.hpp"
 #include "link_control_plan.hpp"

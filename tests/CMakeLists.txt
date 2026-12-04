@@ -359,12 +359,6 @@ add_executable(test_soft_combine test_soft_combine.cpp)
 target_link_libraries(test_soft_combine PRIVATE ultra_core)
 add_test(NAME SoftCombine COMMAND test_soft_combine)
 
-# Stop-and-wait ARQ remains available through the ARQ factory. Keep direct
-# coverage so this lower-throughput compatibility path cannot silently regress.
-add_executable(test_stop_wait_arq test_stop_wait_arq.cpp)
-target_link_libraries(test_stop_wait_arq PRIVATE ultra_core)
-add_test(NAME StopWaitARQ COMMAND test_stop_wait_arq)
-
 # Multi-codeword LDPC test (file transfer reliability)
 add_executable(test_multiblock_ldpc test_multiblock_ldpc.cpp)
 target_link_libraries(test_multiblock_ldpc PRIVATE ultra_core)
@@ -1080,7 +1074,6 @@ ultra_enable_test_warnings(
     test_interleaver.cpp
     test_codec_factory.cpp
     test_soft_combine.cpp
-    test_stop_wait_arq.cpp
     test_multiblock_ldpc.cpp
     test_selective_repeat.cpp
     test_selective_repeat_policy.cpp

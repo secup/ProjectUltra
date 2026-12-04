@@ -10,6 +10,51 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04: StopAndWaitARQ and the dead multi-codeword OFDM LDPC decode deleted (operator simplification)
+
+**Broken (dead code, no behaviour):**
+- `StopAndWaitARQ` (`src/protocol/arq.{hpp,cpp}`) was reachable only through `createARQController`
+  (`arq_interface.cpp`), whose only callers were CTests (`StopWaitARQ`, one `SelectiveRepeatARQ` case).
+  `Connection` holds `SelectiveRepeatARQ arq_` by value, and nothing called through the `IARQController`
+  interface polymorphically; SelectiveRepeatARQ was its only other implementation.
+- `StreamingDecoder::decodeFrame` Step 3 decoded a 2..16-codeword LDPC frame one codeword at a time after
+  CW0 at the session rate named the count in a v2 header; the raw CW0 LDPC peek at the session rate in
+  `decodeCurrentFrame` sized such a frame ("OFDM fixed CW0"); Step 1 handed that count to the turbo
+  decode (`probed_fixed_cw_count`); the small-frame recovery re-sliced a 2..3-codeword one
+  ("smallframe-exact"). No OFDM sender emits a multi-codeword LDPC frame: `encodeFrameBytes` LDPC-encodes
+  only `isControlFrame` types, all 20-byte `ControlFrame`s = one R1/4 codeword (DISCONNECT included:
+  `ControlFrame::makeDisconnect` at both production sites; the 36-byte `ConnectFrame::makeDisconnect` is
+  called only by `test_protocol.cpp`), and every other frame - DATA, pad frames, `ultra ptx` DATA, the
+  CONNECT family should one leave on OFDM - is ONE turbo codeword, whose first 648 bits are
+  no LDPC codeword. And `parseHeader` reads every control type as 1 codeword with its CRC at bytes 18-19,
+  so only a NON-control LDPC v2 header ever reached Step 3.
+
+**Changed:**
+- `src/protocol/arq.{hpp,cpp}`, `src/protocol/arq_interface.{hpp,cpp}`, `tests/test_stop_wait_arq.cpp`
+  deleted (`ARQMode`, `arqModeToString`, `createARQController`, `IARQController`, the `ARQController`
+  alias; CTest `StopWaitARQ`). `ARQConfig` / `ARQStats` moved unchanged into `selective_repeat_arq.hpp`;
+  `SelectiveRepeatARQ` is a concrete class with its own callback types (no `override`, no `getMode`).
+  `test_create_sr_arq` constructs it directly.
+- `streaming_ofdm_decode.cpp`: Step 3 and `probed_fixed_cw_count` deleted; Step 2 (the turbo decode) is
+  no longer nested under `try_frame_interleave` (always true by then). A CW0 that decodes with the magic
+  returns as before: a 1-CW control frame succeeds; a header that fails returns with one codeword counted
+  (what Step 3 returned for it); any other header returns failed ("no such OFDM frame"). The raw CW0
+  peek's LDPC decode deleted (the LLR pre-empt and the escalation to the session's fixed frame stay); the
+  small-frame recovery keeps its 1-CW control retry only.
+- Docs: MODEM_INFRASTRUCTURE_MAP §3 row "Multi-codeword OFDM LDPC decode", §4 ARQ bullet, §7 item 5
+  closed; REMOVAL_BACKLOG completed rows; COVERAGE_MAP ARQ row.
+
+**CPU (the peek):** `DecoderProfile::ofdm_cw0_probe_decode` over the 30-bundle replay corpus (a
+temporary, uncommitted dump in `ultra_replay`): 12 decodes / 4.9 ms before, 0 after - every one was the
+peek; the other buckets' counts are unchanged (raw_cw0_probe_skipped 244 both). 4.9 ms of ~180 s of
+replay CPU: the change is a deletion, not a speed-up (most connected frames are sized by the burst
+descriptor or structure acquisition and never reach the peek).
+
+**Verify:** build clean (no new warnings); `ctest -E "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`
+129/129 pass; `tools/replay_corpus.sh --compare /tmp/fp_dead3_before /tmp/fp_dead3_after` IDENTICAL.
+Still on the TX side, unreachable (candidate): `ConnectFrame::makeDisconnect` and the OFDM encoder's
+ConnectFrame `total_cw` patch (`streaming_encoder.cpp:1150-1172`).
+
 ## 2026-12-04: one table of the LDPC code's dimensions (no behaviour change)
 
 The rate -> information-bits table existed four times (`ldpc_encoder.cpp` and `ldpc_decoder.cpp`

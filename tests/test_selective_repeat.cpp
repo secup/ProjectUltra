@@ -10,7 +10,6 @@
  */
 
 #include "env_compat.hpp"
-#include "protocol/arq_interface.hpp"
 #include "protocol/selective_repeat_arq.hpp"
 #include "protocol/frame_v2.hpp"
 #include "protocol/file_transfer.hpp"
@@ -126,12 +125,9 @@ bool test_create_sr_arq() {
     ARQConfig config;
     config.window_size = 4;
 
-    auto arq = createARQController(ARQMode::SELECTIVE_REPEAT, config);
+    SelectiveRepeatARQ arq(config);
 
-    if (arq->getMode() != ARQMode::SELECTIVE_REPEAT)
-        FAIL("Wrong ARQ mode");
-
-    if (arq->getAvailableSlots() != 4)
+    if (arq.getAvailableSlots() != 4)
         FAIL("Wrong available slots");
 
     PASS();

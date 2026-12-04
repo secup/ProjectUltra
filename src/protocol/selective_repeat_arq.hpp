@@ -1,12 +1,12 @@
 #pragma once
 
-#include "arq_interface.hpp"
 #include "frame_v2.hpp"
 #include "selective_repeat_arq_policy.hpp"
 #include <algorithm>
 #include <deque>
 #include <functional>
 #include <optional>
+#include <string>
 #include <array>
 #include <cstdint>
 #include <utility>
@@ -14,6 +14,59 @@
 
 namespace ultra {
 namespace protocol {
+
+// ARQ configuration
+struct ARQConfig {
+    uint32_t ack_timeout_ms = 8000;     // Time to wait for ACK (8s for faster retries on fading)
+    uint32_t turnaround_ms = 500;       // TX to RX switch time
+    int max_retries = 10;               // Max retransmission attempts (more retries for fading)
+
+    // Selective Repeat specific
+    size_t window_size = 4;             // TX window size (SR only)
+    size_t rx_buffer_size = 8;          // RX reorder buffer size (SR only)
+    uint32_t sack_delay_ms = 2000;      // Delay before sending SACK (wait for burst to complete)
+    // ACK batch size: send SACK after this many in-order data frames received.
+    // 0 = "track window_size" (preserves prior behavior). Must be <= window_size
+    // when nonzero; setWindowSize() clamps it down on shrink.
+    uint32_t ack_batch_size = 0;
+};
+
+// ARQ statistics
+struct ARQStats {
+    int frames_sent = 0;
+    int frames_received = 0;
+    int acks_sent = 0;
+    int acks_received = 0;
+    int retransmissions = 0;
+    int retransmissions_timeout = 0;
+    int retransmissions_fast_hole = 0;
+    int retransmissions_hole_probe = 0;
+    int retransmissions_nack = 0;
+    int timeouts = 0;
+    int failed = 0;                     // Exceeded max retries
+    int out_of_order = 0;               // Out-of-order frames (SR)
+    int sacks_sent = 0;                 // Selective ACKs sent (SR)
+    int sacks_received = 0;             // Sender-valid ACK/SACKs received, incl. valid duplicates (SR)
+    int hole_events = 0;                // ACK hole indications observed
+    int stale_acks_ignored = 0;         // ACK rejected as too old
+    int future_acks_ignored = 0;        // ACK rejected as implausibly ahead
+    int fabricated_acks_dropped = 0;    // ack referenced a seq NEVER SENT — corrupt/aliased/foreign, dropped
+    int duplicate_acks_ignored = 0;     // ACK suppressed by dedup window
+    // SACK trigger-reason counters (Phase 2 instrumentation, exclusive bumps —
+    // each SACK send increments exactly one of these so the four sum equals
+    // sacks_sent). Used to identify the dominant trigger before tuning.
+    int sack_trigger_threshold = 0;     // frames_since_ack reached batch limit
+    int sack_trigger_out_of_order = 0;  // hole detected (immediate, safety valve)
+    int sack_trigger_timer = 0;         // sack_delay_ms timer flushed pending
+    int sack_trigger_out_of_window = 0; // DATA arrived outside RX window
+    int ack_repeat_jobs_coalesced = 0;  // Pending ACK repeat jobs replaced
+    int ack_repeat_jobs_dropped = 0;    // Pending ACK repeat jobs dropped on overflow
+    int stale_epoch_acks_ignored = 0;   // ACK ignored: move-epoch != current TX epoch
+                                        // (BUG-ARQ-SEQ-COLLISION)
+    int descriptor_anchor_adoptions = 0;  // RX anchored to the peer's era/base from a burst
+                                          // descriptor (INV-DESC-WINDOW-001)
+    int descriptor_anchor_rejected = 0;   // descriptor anchor outside the peer's possible span
+};
 
 /**
  * Selective Repeat ARQ Controller
@@ -34,7 +87,7 @@ namespace protocol {
  * - Frame duration
  * - Target throughput
  */
-class SelectiveRepeatARQ : public IARQController {
+class SelectiveRepeatARQ {
 public:
     struct DeferredTimeoutCommitResult {
         std::vector<Bytes> frames;
@@ -43,21 +96,22 @@ public:
 
     explicit SelectiveRepeatARQ(const ARQConfig& config = ARQConfig{});
 
-    // --- IARQController Interface ---
+    // Callback types - frames are v2 serialized bytes
+    using TransmitCallback = std::function<void(const Bytes&)>;
+    using DataReceivedCallback = std::function<void(const Bytes& data)>;
+    using SendCompleteCallback = std::function<void(bool success)>;
 
-    ARQMode getMode() const override { return ARQMode::SELECTIVE_REPEAT; }
+    void setCallsigns(const std::string& local, const std::string& remote);
 
-    void setCallsigns(const std::string& local, const std::string& remote) override;
-
-    bool sendData(const Bytes& data) override;
-    bool sendData(const std::string& text) override;
-    bool sendDataWithFlags(const Bytes& data, uint8_t flags) override;
+    bool sendData(const Bytes& data);
+    bool sendData(const std::string& text);
+    bool sendDataWithFlags(const Bytes& data, uint8_t flags);
     bool sendDataWithTypeAndFlags(const Bytes& data, v2::FrameType frame_type, uint8_t flags);
     bool sendFixedDataWithFlags(const Bytes& data, uint8_t flags);
     bool sendFixedDataWithTypeAndFlags(const Bytes& data, v2::FrameType frame_type, uint8_t flags);
 
-    bool isReadyToSend() const override;
-    size_t getAvailableSlots() const override;
+    bool isReadyToSend() const;
+    size_t getAvailableSlots() const;
     size_t getTxInFlightBytes() const;
     // True when tick(elapsed_ms) will retransmit at least one frame on TIMEOUT (same conditions as
     // tick: an active unacked slot whose timer expires, not suspended). Lets
@@ -70,8 +124,8 @@ public:
     // The most ACK rounds any in-flight frame has been missing from (heard_miss_count).
     int maxInFlightHeardMissCount() const;
 
-    bool lastRxHadMoreData() const override { return last_rx_more_data_; }
-    uint8_t lastRxFlags() const override { return last_rx_flags_; }
+    bool lastRxHadMoreData() const { return last_rx_more_data_; }
+    uint8_t lastRxFlags() const { return last_rx_flags_; }
     v2::FrameType lastRxFrameType() const { return last_rx_frame_type_; }
 
     // §RETX-PACING (docs/RETX_PACING_DESIGN_2026_07_03.md §1.1): forward progress of the
@@ -94,13 +148,13 @@ public:
     // state and the receiver role are untouched.
     void deferPendingRetransmits(uint32_t ms);
 
-    void onFrameReceived(const Bytes& frame_data) override;
+    void onFrameReceived(const Bytes& frame_data);
 
-    void tick(uint32_t elapsed_ms) override;
+    void tick(uint32_t elapsed_ms);
 
-    void setTransmitCallback(TransmitCallback cb) override;
-    void setDataReceivedCallback(DataReceivedCallback cb) override;
-    void setSendCompleteCallback(SendCompleteCallback cb) override;
+    void setTransmitCallback(TransmitCallback cb);
+    void setDataReceivedCallback(DataReceivedCallback cb);
+    void setSendCompleteCallback(SendCompleteCallback cb);
 
     using TransmitBatchCallback = std::function<void(const std::vector<Bytes>&)>;
     void setTransmitBatchCallback(TransmitBatchCallback cb);
@@ -180,10 +234,10 @@ public:
     // "received" progress advances on ANY frame, not just contiguous ones.
     size_t bufferedRxFrameCount() const;
 
-    ARQStats getStats() const override { return stats_; }
-    void resetStats() override { stats_ = ARQStats{}; }
+    ARQStats getStats() const { return stats_; }
+    void resetStats() { stats_ = ARQStats{}; }
 
-    void reset() override;
+    void reset();
     // Drop all pending TX slots and advance to a fresh sequence boundary. A terminal
     // frame failure has already removed the failed slot before Connection can unwind,
     // so callers handling that event must force the move-epoch bump even when no other
