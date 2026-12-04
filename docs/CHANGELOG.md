@@ -10,6 +10,39 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04: the peak-control clip is carried per carrier, before the MI pooling (BUG-MI-PEAK-CARRY-AFTER-POOLING)
+
+**Broken:** the EVM rate selector judges every rung on the frames it received, which were sent at the
+current rung. Peak control clips each rung at its own headroom (a QPSK R1/2 frame: h 1 dB, clip floor
+D 12.85 dB, +6.84 dB power; 64QAM R3/4: h 6 dB, D 24.94 dB, +4.10 dB), so the selector carries the
+frame's SNR to the target rung's clip. The multi-carrier effective SNR (INV-RATE-EVM-004) pooled the
+carriers' mutual information FIRST and then shifted the pooled SNR by the carry (-3.72 dB threshold
+shift for 64QAM R3/4 on QPSK R1/2 frames). The pooling is nonlinear: the shift credited carriers a
+filter or a fade erased with what only the live ones gain. CTest with production peak control, 15 of
+59 carriers erased at a true 20 dB: P(64QAM R3/4) 0.9999 (found by the 2026-12-04 knob-cleanup
+agent: EvmRateSelector only passed with ULTRA_PEAK_CONTROL=0).
+
+**Changed:** the frame's carriers travel to the selector instead of five pooled numbers
+(`FrameCarrierReadings`, ultra/types.hpp: per-carrier DD reading + usable weight + the frame's
+constellation; `OFDMDemodulator::takeFrameCarriers` -> `IWaveform::takeFrameCarriers` ->
+`DecodeResult::frame_carriers` -> `last_group_frame_carriers_` -> `ModemEngine::getLastGroupFrameCarriers`
+-> `Connection::setBurstFrameEvms` -> `EvmRateSelector::observeGroup`). `observeGroup` computes every
+rung's effective SNR per frame (`rungReadings`): each carrier's true SNR is carried to the target rung's
+clip (`effective_snr::ClipCarry`: 1/theta = (1/gamma - 1/D_f) G_f/G_r, gamma_r = 1/(1/theta + 1/D_r);
+`peak_control::invSdrLinear` / `powerGainLinear`) and then pooled. The window ring holds per-rung
+readings; `frameSuccessOn` applies no further carry. Identity on the frame's own rung and with peak
+control off, so the calibrated gaps (measured on each rung's own frames) are untouched.
+`measure_ack_fer --frame-log` logs the same five uncarried columns as before.
+
+**Verified:** new CTest EvmRateSelectorClipped (production peak control): flat frame = the clip model
+(QPSK R1/2 12.59 dB true -> 64QAM R3/4 20.39, model 20.39); P(64QAM R3/4) 1.0 all carriers live, 0.011
+with 15 of 59 erased (was 0.9999); QPSK R1/2 still 1.0. ctest 130/130; replay corpus IDENTICAL (the
+change is in rate selection only). GUI race old (015752ee) vs new, 8 KB seed 42, FT-891 shape
+352-2953 / 300-2700 / no filter x AWGN 15, AWGN 10, Good 15, Moderate 20: the same rung decisions in
+all 12 pairs; 10 within 0-3 s; Moderate 20 no filter 53 -> 71 s on one lost tone ACK (BRAVO sent it at
+44.2 s, ALPHA timed out at 55.6 s), not a rate decision. Neutral on these cases: the over-prediction
+needs erased carriers while the link sits several rungs below the target.
+
 ## 2026-12-04: an MC-DPSK control frame at another rung decodes at the control stage (BUG-MCDPSK-OTHER-RUNG-CONTROL-WAITS)
 
 **Broken:** the staged first slice of a connected compact MC-DPSK sync (2026-11-27) tried a frame

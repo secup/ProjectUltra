@@ -3741,6 +3741,13 @@ Current blockers:
 
 ## Fixed Bugs
 
+### BUG-MI-PEAK-CARRY-AFTER-POOLING (FIXED 2026-12-04) — P2: the clip carry shifted the pooled effective SNR, crediting erased carriers
+The EVM rate selector carried a frame of another rung to the target rung's peak-control clip by
+shifting the frame's pooled multi-carrier effective SNR. The MI pooling is nonlinear, so erased carriers
+received the live carriers' gain: P(64QAM R3/4) 0.9999 on a QPSK R1/2 frame with 15 of 59 carriers
+erased. Fix: the carry per carrier before the pooling (`effective_snr::ClipCarry`,
+`EvmRateSelector::rungReadings`; CHANGELOG 2026-12-04). Test: EvmRateSelectorClipped (0.011).
+
 ### BUG-MCDPSK-OTHER-RUNG-CONTROL-WAITS (FIXED 2026-12-04) — P3: a control frame at another MC-DPSK rung waited ~7 s for the 16-FSK look-ahead
 The staged first slice tried a frame header at the configured rung only; a control frame keyed at
 another rung (lost rung command) failed every stage and every DPSK rung at the full span and waited a
