@@ -199,17 +199,6 @@ Bytes LDPCEncoder::encode(ByteSpan data) {
     return output;
 }
 
-size_t LDPCEncoder::getCodedSize(size_t input_size) const {
-    int k = impl_->params.info_bits;
-    int n = k + impl_->params.parity_bits;
-
-    size_t input_bits = input_size * 8;
-    size_t num_blocks = (input_bits + k - 1) / k;
-    size_t output_bits = num_blocks * n;
-
-    return (output_bits + 7) / 8;
-}
-
 CodeRate LDPCEncoder::getRate() const {
     return impl_->rate;
 }

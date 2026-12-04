@@ -104,9 +104,9 @@ it's post-decode delivery/routing only.
 | ~~Differential encoder (DBPSK/DQPSK/D8PSK)~~ | ~~`modulator.cpp:454`~~ | — | ❌ **REMOVED** thread A (commit `65b27b6`) — OFDM is coherent-only; the TX differential branches + `dbpsk_prev_symbols` are gone (the RX twin `lts_carrier_phases`/`lts_phase_offset` removed in `2f3c2ce`). MC-DPSK keeps its own differential modulator (`multi_carrier_dpsk.hpp`). |
 | OFDM symbol builder (map→pilots→IFFT→CP) | `modulator.cpp:232` (`createOFDMSymbol`) | every TX symbol | 🟢 |
 | `generateTrainingSymbols(count)` — **production LTS source** | `modulator.cpp:608` | preamble gen, always **count=2** | 🟢 |
-| `generatePreamble()` — Schmidl-Cox STS×4+LTS×2 | `modulator.cpp:551` | — | 🔴 **DEAD** (test tools only; OFDM_COX legacy) |
-| `createSchmidlCoxSTS()` | `modulator.cpp:332` | — | 🔴 DEAD (only caller is dead `generatePreamble`) |
-| `generateProbe()` | `modulator.cpp:662` | — | 🔴 likely DEAD (no production caller — verify) |
+| `generatePreamble()` — Schmidl-Cox STS×4+LTS×2 | `modulator.cpp:505` | — | 🔴 **DEAD in production** (OFDM_COX legacy). KEPT 2026-12-04: it is the TX half of the test-only S-C chain - CTests SyncDetection, WavLoopback, Throughput, ComprehensiveModem, Layers and OFDM feed it to `OFDMDemodulator::process()` (§7 item 2); goes with that chain (R3) |
+| `createSchmidlCoxSTS()` | `modulator.cpp:348` | — | 🔴 DEAD in production (only caller is `generatePreamble`; same R3 decision) |
+| ~~`generateProbe()`~~ | — | — | ❌ **DELETED 2026-12-04** (no caller anywhere; R3) |
 | **Full chirp preamble** `[chirp][LTS×2]` | `ofdm_chirp_waveform.cpp:336` | PING/CONNECT, first frame, group-start, RESEND anchor | 🟢 |
 | **Light data preamble** `[LTS×2]` | `ofdm_chirp_waveform.cpp:353` | connected DATA / burst members | 🟢 (saves ~1.2 s/frame) |
 | **Settling lead-in fill** (chirp-less burst start: 30 ms silent T/R floor `kTxRelaySilentFloorMs`, then the rest of the lead-in = random-data OFDM symbols at the data profile, 5 ms raised-cosine ramp; airtime unchanged) | `ofdm_chirp_waveform.cpp` `generateSettlingSymbols`; `streaming_encoder.cpp` `settlingLeadInFill` + `last_burst_starts_chirpless_`; `modem_engine.cpp` `transmitBurst` → `postProcessTx(..., lead_in_fill)` | only when a burst starts with a LIGHT descriptor (structure mode / `ULTRA_ANCHOR_SKIP_K`>1) | 🟡 EXPERIMENTAL 2026-11-08 — real-radio ALC/AGC settle (the job the chirp did); the sim cannot validate it (no ALC/AGC model) |
@@ -178,7 +178,7 @@ Rate→K (per `getCodeParams`, `ldpc_encoder.cpp:39`): R1/4=162, R1/2=324, R2/3=
 | **Transmit release** (INV-TX-RELEASE-001: each station announces how long its radio stays keyed after its audio - VOX delay + T/R, 0 for PTT - in CONNECT / CONNECT_ACK; every transmission waits out what is left of the peer's) | wire `ConnectFrame::tx_release_10ms` (`frame_v2.{hpp,cpp}`, payload 17 B, frame 36 B); own value `connection_policy::ownTxReleaseMs`, `Connection::setOwnTxReleaseMs` / `txRelease10ms` / `notePeerTxRelease` (`connection_handlers.cpp`); `ModemEngine::setPeerTxReleaseMs`, `peerTxReleaseRemainingMs` (`modem_carrier_sense.cpp`), the lead-in in `postProcessTx` (`modem_engine.cpp`); settings GUI "VOX delay (ms)" (`AppSettings::vox_delay_ms`, `ultra_gui --vox-delay-ms`), `ultra_tnc --vox-delay-ms`; test `FrameV2` | 🟢 **ACTIVE 2026-11-30**, no knob (0 = nothing waits). Wire change: CONNECT is 36 bytes |
 | **TNC SENDMSG / SENDFILE** (ProjectUltra TNC extensions: whole messages with delivery receipts, named files saved under `--receive-dir`; notices `MSG ...` / `FILE ...` on the command port) | `TNCSession::cmdSendMsg` / `cmdSendFile` / `onModemNotice` (`src/tnc/tnc_session.cpp`); `TNCBridge::sendMessage` / `sendNamedFile` / `onMessageReceived` / `onTextMessageStatus` / `onNamedFileSent` / `failPendingExtensions`, the named-file branch of `onFileReceived` (`tnc_bridge.cpp`); outcome split in `RealProtocolEnginePort::installOutcomeCallbacks`; `TNCEventType::Notice`; `MessageTxStatusEvent::binary` (`connection.hpp`); tests `TNCSession`, `TncScenarioExtensions` | 🟢 **ACTIVE 2026-11-30**, no knob |
 | `LDPCCodec`/`ICodec`/`CodecFactory` wrapper | `ldpc_codec.*`, `codec_factory.*` | 🟢 thin/partly vestigial (RX calls `LDPCDecoder` directly for `setMinSumFactor`) |
-| `CodecType::{LDPC_5G,CONVOLUTIONAL,TURBO,POLAR}` | `codec_factory.hpp:22` | 🔴 reserved enum stubs |
+| ~~`CodecType::{LDPC_5G,CONVOLUTIONAL,TURBO,POLAR,REED_SOLOMON}`~~ | `codec_factory.hpp` | ❌ **DELETED 2026-12-04** (R4): `CodecType` is `LDPC` only, the registry has one row |
 | **StationCore** (2026-12-02: one radio station's protocol <-> modem behaviour for every front end - the modem -> protocol binding + tone-ACK staircase, every protocol -> modem callback (frames, bursts, PING/PONG, tone ACK with listen-before-ACK, data mode, waveform, connect waveform, handshake, teardown, channel-busy and transmitter-keyed queries), the modem's side of each connection change (connected through DISCONNECTING, control-only receive, bare-chirp PING reception, the session-end reset with the capture path quiesced, idle waveforms, diagnostics session), `tick()` (deferred-ACK poll, responder PING re-arm). A front end supplies `StationFrontend`: `queue_tx`, `tx_active`, `quiesce_input`, `log` and display hooks. The GUI's code is the one kept; the TNC's drifted copy is gone (it never followed PHY_MASK_V1, never disarmed the chirp-lock PING classification while a CONNECT / CONNECT_ACK was due, set a stale DQPSK OFDM config at connect and reset its modem after a session, deferred ACKs by its own rule)) | `src/gui/modem/station_core.{hpp,cpp}`; `ProtocolEngine::setStationConnectionChangedCallback` (fires before the front end's `setConnectionChangedCallback`); front ends `App::App` (`station_fe`), `UltraTNCStation::setupCallbacks`; guard CTest `UltraGuiOtaClient` (only StationCore registers these callbacks) | 🟢 ACTIVE, no knob (INV-STATION-CORE-001) |
 | **WARM position gate** (a WARM narrow-window group start whose light LTS reads at the noise floor is processed at the cadence-predicted position; LDPC/turbo validates) | `SyncController::acceptLightSyncCandidate` (`sync_controller.cpp`), fed `search_start_abs` by `StreamingDecoder::searchForSync` (`streaming_sync_acquisition.cpp`) | 🟢 ACTIVE. Dead after a session's first 50 s until 2026-12-02 (the caller passed the ring position; BUG-POSITION-GATE-RING-VS-ABS) |
 | **sc_narrow_bench** (single-carrier 500 Hz PHY prototype: RRC 400 baud, preamble + unique-word blocks, T/2 Kalman DFE (`--q`; the λ<1 RLS winds up on the T/2 null band), UW least-squares re-anchor, chi-square innovation P-reset, iterative passes on the turbo posterior (`--passes`), APSK, turbo; FER vs SNR on the project channels at the hardware TX peak) | `tools/sc_narrow_bench.cpp`; baseline `measure_ack_fer --tx-peak P [--peak-control]` (since 2026-12-02 `--tx-peak` also turns off `SimulatedChannel`'s per-burst re-leveling to the reference average, which had silently undone it) | 🟡 EXPERIMENTAL tool (bench only, not a product path) |
@@ -380,9 +380,9 @@ auto modes `getAvailableModes` = {MC_DPSK, OFDM_CHIRP, OFDM_NARROW}.
 | OTFS_EQ/OTFS_RAW (`0x01/0x02`), MFSK (`0x03`) | — | 🔴 reserved; factory returns nullptr+WARN; not in `ModeCapabilities::ALL` |
 | SC-DPSK (Barker-13) | `src/psk/dpsk.hpp` | 🟠 not an IWaveform, not in factory (CLAUDE.md table lists it — stale) |
 
-Stale factory heuristics `WaveformFactory::recommendMode/getMinSNR/getMaxThroughput`
-(`waveform_factory.cpp:112`) — legacy SNR-only tables superseded by `waveform_selection.hpp` +
-`connection_policy.hpp`.
+Stale factory heuristics `WaveformFactory::getMinSNR/getMaxThroughput`
+(`waveform_factory.cpp`, read only by CTest WaveformPolicy) — legacy SNR-only tables superseded by
+`waveform_selection.hpp` + `connection_policy.hpp` (`recommendMode` had no caller, deleted 2026-12-04).
 
 ---
 
@@ -548,13 +548,19 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
 > its scope + KEEP caveat.
 
 **Safe-to-remove / dead (verify no test-tool dependency first):**
-1. Schmidl-Cox TX: `modulator.cpp` `generatePreamble()` `:551`, `createSchmidlCoxSTS()` `:332`,
-   `g_logged_tx_pilots` `:122` — test-tool-only, OFDM_COX is gone. `generateProbe()` `:662`
-   likely dead (verify).
+1. Schmidl-Cox TX: `modulator.cpp` `generatePreamble()` `:505`, `createSchmidlCoxSTS()` `:348`,
+   `g_logged_tx_pilots` `:124` — test-tool-only, OFDM_COX is gone (`generateProbe()` deleted
+   2026-12-04). The test tools are the S-C RX chain's tests (item 2), so these go together with it.
 2. Schmidl-Cox RX plateau state machine `ofdm_stream_processor.cpp:243` — forced-only; **keep
-   the S-C correlation primitives** (`ofdm_sync.cpp`) reused by warm-LTS.
-3. Reserved enum stubs: `CodecType::{LDPC_5G,CONVOLUTIONAL,TURBO,POLAR}`; waveform
-   OTFS_EQ/OTFS_RAW/MFSK; FrameType DATA_START/CONT/END (or finish file-segment impl).
+   the S-C correlation primitives** (`ofdm_sync.cpp`) reused by warm-LTS. (Checked 2026-12-04:
+   `measureCorrelation` / `measureSchmidlCoxCorrelation` / `estimateCoarseCFO` / `refineLTSTiming` /
+   `hasMinimumEnergy` are reached only from `OFDMDemodulator::process()` - called by tests and
+   `tools/test_throughput.cpp` only - and `OFDMDemodulator::searchForSync` - no caller; the warm-LTS
+   detector in `ofdm_chirp_waveform.cpp` has its own correlation. `Impl::detectSync` has no caller.
+   Production reaches `estimateCFOFromTraining` and `toAnalytic` via `processPresynced`. Re-decide
+   the keep.)
+3. Reserved enum stubs: ~~`CodecType::{LDPC_5G,CONVOLUTIONAL,TURBO,POLAR}`~~ (deleted 2026-12-04,
+   R4); waveform OTFS_EQ/OTFS_RAW/MFSK; FrameType DATA_START/CONT/END stay reserved (wire values).
 4. ~~`carrier_ldpc_interleaver` — default-off, auto-on only on masked carriers; most likely
    removable~~ WRONG (corrected 2026-12-02): PHY_MASK_V1 switches it on for every multi-codeword
    OFDM data frame of every current session; removing it is a wire change (both ends at once).

@@ -416,27 +416,6 @@ bool OFDMDemodulator::process(SampleSpan samples) {
     return false;
 }
 
-Bytes OFDMDemodulator::getData() {
-    Bytes data;
-    uint8_t byte = 0;
-    int bit_count = 0;
-
-    for (float llr : impl_->soft_bits) {
-        uint8_t bit = (llr > 0) ? 1 : 0;
-        byte = (byte << 1) | bit;
-        ++bit_count;
-
-        if (bit_count == 8) {
-            data.push_back(byte);
-            byte = 0;
-            bit_count = 0;
-        }
-    }
-
-    impl_->soft_bits.clear();
-    return data;
-}
-
 std::vector<float> OFDMDemodulator::getSoftBits() {
     LOG_DEMOD(DEBUG, "getSoftBits: buffer has %zu soft bits", impl_->soft_bits.size());
 
@@ -633,10 +612,6 @@ size_t OFDMDemodulator::getLastSyncOffset() const {
     return impl_->last_sync_offset;
 }
 
-void OFDMDemodulator::setTimingOffset(int offset) {
-    impl_->manual_timing_offset = offset;
-}
-
 // =============================================================================
 // POST-FEC DATA-AIDED CHANNEL ESTIMATION (ULTRA_ITERATIVE_CHEST, default OFF)
 // Rationale, adaptivity derivation and safety argument: src/ofdm/iterative_chest.hpp
@@ -680,14 +655,6 @@ void OFDMDemodulator::clearChannelHistory() {
 size_t OFDMDemodulator::ingestDataAidedGrid(const Symbol& x_grid,
                                             long long expect_origin) {
     return impl_->ingestDataAidedGrid(x_grid, expect_origin);
-}
-
-size_t OFDMDemodulator::dataAidedRetainedSymbolCount() const {
-    return impl_->da_rx_grid_.size();
-}
-
-size_t OFDMDemodulator::dataAidedRetainedCarrierCount() const {
-    return impl_->da_rx_grid_.empty() ? 0 : impl_->da_rx_grid_[0].size();
 }
 
 bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols) {

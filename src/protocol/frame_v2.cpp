@@ -536,20 +536,6 @@ ControlFrame ControlFrame::makeProbe(const std::string& src, const std::string& 
     return f;
 }
 
-ControlFrame ControlFrame::makeProbeAck(const std::string& src, const std::string& dst,
-                                         uint8_t snr_db, uint8_t recommended_rate) {
-    ControlFrame f;
-    f.type = FrameType::PROBE_ACK;
-    f.flags = Flags::VERSION_V2;
-    f.seq = 0;
-    f.src_hash = hashCallsign(src);
-    f.dst_hash = hashCallsign(dst);
-    std::memset(f.payload, 0, PAYLOAD_SIZE);
-    f.payload[0] = snr_db;
-    f.payload[1] = recommended_rate;
-    return f;
-}
-
 ControlFrame ControlFrame::makeAck(const std::string& src, const std::string& dst, uint16_t seq) {
     ControlFrame f;
     f.type = FrameType::ACK;
@@ -645,30 +631,6 @@ ControlFrame ControlFrame::makeGroupAck(const std::string& src, const std::strin
     return f;
 }
 
-ControlFrame ControlFrame::makeGroupNack(const std::string& src, const std::string& dst,
-                                         uint16_t group_seq) {
-    ControlFrame f;
-    f.type = FrameType::GROUP_NACK;
-    f.flags = Flags::VERSION_V2;
-    f.seq = group_seq;
-    f.src_hash = hashCallsign(src);
-    f.dst_hash = hashCallsign(dst);
-    f.payload[0] = static_cast<uint8_t>(group_seq & 0xFF);
-    f.payload[1] = static_cast<uint8_t>((group_seq >> 8) & 0xFF);
-    return f;
-}
-
-ControlFrame ControlFrame::makeBeacon(const std::string& src) {
-    ControlFrame f;
-    f.type = FrameType::BEACON;
-    f.flags = Flags::VERSION_V2;
-    f.seq = 0;
-    f.src_hash = hashCallsign(src);
-    f.dst_hash = 0xFFFFFF;  // Broadcast
-    std::memset(f.payload, 0, PAYLOAD_SIZE);
-    return f;
-}
-
 ControlFrame ControlFrame::makeKeepalive(const std::string& src, const std::string& dst) {
     ControlFrame f;
     f.type = FrameType::KEEPALIVE;
@@ -702,26 +664,6 @@ ControlFrame ControlFrame::makeModeChange(const std::string& src, const std::str
     f.seq = seq;
     f.src_hash = hashCallsign(src);
     f.dst_hash = hashCallsign(dst);
-    f.payload[0] = static_cast<uint8_t>(new_mod);
-    f.payload[1] = static_cast<uint8_t>(new_rate);
-    f.payload[2] = encodeSNR(snr_db);
-    f.payload[3] = reason;
-    f.payload[4] = encodeFadingIndex(fading_index);
-    f.payload[5] = packCWCountAndRung(cw_count, rung_id);
-    return f;
-}
-
-ControlFrame ControlFrame::makeModeChangeByHash(const std::string& src, uint32_t dst_hash,
-                                                 uint16_t seq, Modulation new_mod, CodeRate new_rate,
-                                                 float snr_db, float fading_index, uint8_t reason,
-                                                 uint8_t cw_count,
-                                                 LadderRungId rung_id) {
-    ControlFrame f;
-    f.type = FrameType::MODE_CHANGE;
-    f.flags = Flags::VERSION_V2;
-    f.seq = seq;
-    f.src_hash = hashCallsign(src);
-    f.dst_hash = dst_hash & 0xFFFFFF;
     f.payload[0] = static_cast<uint8_t>(new_mod);
     f.payload[1] = static_cast<uint8_t>(new_rate);
     f.payload[2] = encodeSNR(snr_db);
@@ -770,20 +712,6 @@ ControlFrame ControlFrame::makeConnectNak(const std::string& src, const std::str
 }
 
 // Hash-based factory methods (for responding when callsign is unknown)
-ControlFrame ControlFrame::makeProbeAckByHash(const std::string& src, uint32_t dst_hash,
-                                               uint8_t snr_db, uint8_t recommended_rate) {
-    ControlFrame f;
-    f.type = FrameType::PROBE_ACK;
-    f.flags = Flags::VERSION_V2;
-    f.seq = 0;
-    f.src_hash = hashCallsign(src);
-    f.dst_hash = dst_hash & 0xFFFFFF;  // Ensure 24-bit
-    std::memset(f.payload, 0, PAYLOAD_SIZE);
-    f.payload[0] = snr_db;
-    f.payload[1] = recommended_rate;
-    return f;
-}
-
 ControlFrame ControlFrame::makeConnectAckByHash(const std::string& src, uint32_t dst_hash,
                                                  uint8_t negotiated_mode) {
     ControlFrame f;
@@ -805,34 +733,6 @@ ControlFrame ControlFrame::makeConnectNakByHash(const std::string& src, uint32_t
     f.src_hash = hashCallsign(src);
     f.dst_hash = dst_hash & 0xFFFFFF;
     std::memset(f.payload, 0, PAYLOAD_SIZE);
-    return f;
-}
-
-ControlFrame ControlFrame::makeAckByHash(const std::string& src, uint32_t dst_hash, uint16_t seq) {
-    ControlFrame f;
-    f.type = FrameType::ACK;
-    f.flags = Flags::VERSION_V2;
-    f.seq = seq;
-    f.src_hash = hashCallsign(src);
-    f.dst_hash = dst_hash & 0xFFFFFF;
-    std::memset(f.payload, 0, PAYLOAD_SIZE);
-    return f;
-}
-
-ControlFrame ControlFrame::makeNackByHash(const std::string& src, uint32_t dst_hash,
-                                           uint16_t seq, uint32_t cw_bitmap) {
-    ControlFrame f;
-    f.type = FrameType::NACK;
-    f.flags = Flags::VERSION_V2;
-    f.seq = seq;
-    f.src_hash = hashCallsign(src);
-    f.dst_hash = dst_hash & 0xFFFFFF;
-
-    NackPayload np;
-    np.frame_seq = seq;
-    np.cw_bitmap = cw_bitmap;
-    np.encode(f.payload);
-
     return f;
 }
 

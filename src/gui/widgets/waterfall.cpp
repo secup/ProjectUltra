@@ -87,44 +87,6 @@ WaterfallPalette WaterfallPalette::createDefault() {
     return p;
 }
 
-WaterfallPalette WaterfallPalette::createGrayscale() {
-    WaterfallPalette p;
-    for (int i = 0; i < NUM_COLORS; i++) {
-        uint8_t v = static_cast<uint8_t>(i);
-        p.colors[i] = 0xFF000000 | (v << 16) | (v << 8) | v;
-    }
-    return p;
-}
-
-WaterfallPalette WaterfallPalette::createHeat() {
-    WaterfallPalette p;
-    for (int i = 0; i < NUM_COLORS; i++) {
-        float t = static_cast<float>(i) / (NUM_COLORS - 1);
-        uint8_t r, g, b;
-
-        // Black -> Red -> Yellow -> White
-        if (t < 0.33f) {
-            float s = t / 0.33f;
-            r = static_cast<uint8_t>(s * 255);
-            g = 0;
-            b = 0;
-        } else if (t < 0.67f) {
-            float s = (t - 0.33f) / 0.34f;
-            r = 255;
-            g = static_cast<uint8_t>(s * 255);
-            b = 0;
-        } else {
-            float s = (t - 0.67f) / 0.33f;
-            r = 255;
-            g = 255;
-            b = static_cast<uint8_t>(s * 255);
-        }
-
-        p.colors[i] = 0xFF000000 | (b << 16) | (g << 8) | r;
-    }
-    return p;
-}
-
 // --- WaterfallWidget implementation ---
 
 WaterfallWidget::WaterfallWidget() {
@@ -175,11 +137,6 @@ void WaterfallWidget::setFrequencyRange(float min_hz, float max_hz) {
 void WaterfallWidget::setDynamicRange(float min_db, float max_db) {
     min_db_ = min_db;
     max_db_ = max_db;
-}
-
-void WaterfallWidget::setPalette(const WaterfallPalette& palette) {
-    palette_ = palette;
-    texture_dirty_ = true;
 }
 
 void WaterfallWidget::setRadioFrequency(std::optional<int64_t> frequency_hz, bool stale) {

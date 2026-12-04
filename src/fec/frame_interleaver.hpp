@@ -38,7 +38,6 @@ public:
     static int sanitizeCodewordCount(int codeword_count);
     // bits_per_codeword defaults to 648 (n=648 LDPC).
     static int totalFrameBits(int codeword_count, int bits_per_codeword = BITS_PER_CODEWORD);
-    static int totalFrameBytes(int codeword_count, int bits_per_codeword = BITS_PER_CODEWORD);
 
     /**
      * Interleave coded bits for transmission.

@@ -1466,33 +1466,9 @@ void StreamingDecoder::applyDataModeUnlocked(Modulation mod, CodeRate rate) {
 // STATUS
 // ============================================================================
 
-float StreamingDecoder::getBufferFillPercent() const {
-    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-    size_t used = std::min(sync_controller_.ring_.total_fed_.load(), sync_controller_.ring_.buffer_capacity_samples_);
-    return 100.0f * used / sync_controller_.ring_.buffer_capacity_samples_;
-}
-
 DecoderStats StreamingDecoder::getStats() const {
     std::lock_guard<std::mutex> lock(stats_mutex_);
     return stats_;
-}
-
-StreamingDecoder::FrameArrivalSnapshot StreamingDecoder::getFrameArrivalSnapshot() const {
-    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-
-    FrameArrivalSnapshot snapshot;
-    snapshot.warm_sync_active = sync_controller_.warmSyncActive();
-    snapshot.warm_sync_phase = sync_controller_.derivePhase();
-    snapshot.has_prediction = sync_controller_.next_expected_frame_sample_valid_;
-    snapshot.next_expected_frame_sample = sync_controller_.next_expected_frame_sample_;
-    snapshot.frame_arrival_confidence = sync_controller_.frameArrivalConfidence();
-    snapshot.consecutive_sync_misses = sync_controller_.consecutiveSyncMisses();
-    snapshot.has_last_frame = sync_controller_.lastFrameArrivalValid();
-    snapshot.last_frame_start_sample = sync_controller_.lastFrameStartSample();
-    snapshot.last_frame_end_sample = sync_controller_.lastFrameEndSample();
-    snapshot.has_last_arrival_error = sync_controller_.lastFrameArrivalErrorValid();
-    snapshot.last_arrival_error_samples = sync_controller_.lastFrameArrivalErrorSamples();
-    return snapshot;
 }
 
 void StreamingDecoder::seedExpectedFrameArrivalAfterSamples(size_t delay_samples,

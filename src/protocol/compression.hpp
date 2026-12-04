@@ -41,12 +41,6 @@ public:
      * Returns true if data is large enough and compressible
      */
     static bool shouldCompress(const Bytes& input);
-
-    /**
-     * Get maximum compressed size for given input size
-     * Useful for pre-allocating buffers
-     */
-    static size_t maxCompressedSize(size_t input_size);
 };
 
 } // namespace protocol

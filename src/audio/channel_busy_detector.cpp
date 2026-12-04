@@ -93,13 +93,6 @@ void ChannelBusyDetector::observeRms(float rms,
     observeRmsLocked(rms, local_rx_blackout, now);
 }
 
-void ChannelBusyDetector::setNoiseFloorEstimateRmsCeiling(float ceiling) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    config_.noise_floor_estimate_rms_ceiling = std::isfinite(ceiling)
-        ? std::max(0.0f, ceiling)
-        : 0.0f;
-}
-
 void ChannelBusyDetector::observeRmsLocked(float rms,
                                            bool local_rx_blackout,
                                            TimePoint now) {

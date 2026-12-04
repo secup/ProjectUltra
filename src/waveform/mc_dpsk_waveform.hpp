@@ -159,9 +159,6 @@ public:
     // MC-DPSK Specific
     // ========================================================================
 
-    // Set number of carriers (3-20)
-    void setCarrierCount(int carriers);
-
     // Get configuration
     const MultiCarrierDPSKConfig& getConfig() const { return config_; }
 

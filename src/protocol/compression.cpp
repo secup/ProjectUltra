@@ -96,9 +96,5 @@ bool Compression::shouldCompress(const Bytes& input) {
     return ratio < 0.9f;
 }
 
-size_t Compression::maxCompressedSize(size_t input_size) {
-    return mz_compressBound(input_size);
-}
-
 } // namespace protocol
 } // namespace ultra

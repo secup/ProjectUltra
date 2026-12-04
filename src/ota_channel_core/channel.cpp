@@ -22,17 +22,6 @@ using Complex = std::complex<float>;
 
 constexpr float kPi = 3.14159265358979323846f;
 
-float rms(std::span<const float> samples) {
-    if (samples.empty()) {
-        return 0.0f;
-    }
-    double sum_sq = 0.0;
-    for (float sample : samples) {
-        sum_sq += static_cast<double>(sample) * static_cast<double>(sample);
-    }
-    return static_cast<float>(std::sqrt(sum_sq / static_cast<double>(samples.size())));
-}
-
 }  // namespace
 
 SimulatedChannel::SimulatedChannel() {
@@ -54,7 +43,6 @@ void SimulatedChannel::configure(float snr_db, ChannelType channel_type) {
         ? modemReferenceNoiseStddev(snr_db_)
         : 0.0f;
     cfo_phase_a_to_b_ = 0.0f;
-    cfo_phase_b_to_a_ = 0.0f;
     {
         std::lock_guard<std::mutex> lock(rng_mutex_);
         awgn_rng_.seed(static_cast<uint32_t>(seed_));
@@ -62,83 +50,15 @@ void SimulatedChannel::configure(float snr_db, ChannelType channel_type) {
     rebuildModels();
 }
 
-void SimulatedChannel::setSignalCaptureEnabled(bool enabled) {
-    capture_enabled_.store(enabled);
-}
-
-void SimulatedChannel::setSignalCaptureMaxSamples(size_t max_samples) {
-    std::lock_guard<std::mutex> lock(capture_mutex_);
-    capture_max_samples_ = max_samples;
-}
-
-void SimulatedChannel::clearCapturedSignals() {
-    std::lock_guard<std::mutex> lock(capture_mutex_);
-    captured_ = CapturedSignals{};
-    captured_.max_samples = capture_max_samples_;
-}
-
-SimulatedChannel::CapturedSignals SimulatedChannel::getCapturedSignals() const {
-    std::lock_guard<std::mutex> lock(capture_mutex_);
-    return captured_;
-}
-
-void SimulatedChannel::setNoiseOverlay(std::vector<float> bed,
-                                       bool loop,
-                                       float target_rms) {
-    if (!bed.empty() && target_rms > 0.0f) {
-        const float current = rms(bed);
-        if (current > 0.0f) {
-            const float gain = target_rms / current;
-            for (float& sample : bed) {
-                sample *= gain;
-            }
-        }
-    }
-
-    noise_overlay_ = std::move(bed);
-    noise_overlay_loop_ = loop;
-    has_noise_overlay_ = !noise_overlay_.empty();
-    noise_overlay_cursor_a_ = 0;
-    noise_overlay_cursor_b_ = 0;
-}
-
 void SimulatedChannel::transmitFromA(const std::vector<float>& samples) {
     auto normalized = normalizeTxBurst(samples, "A->B");
     auto with_cfo = applyTxCFO(normalized, cfo_phase_a_to_b_);
     auto processed = applyChannel(with_cfo, *channel_a_to_b_);
-    captureTxIfEnabled(normalized, true);
 
     std::lock_guard<std::mutex> lock(mutex_b_rx_);
     for (float sample : processed) {
         buffer_b_rx_.push(sample);
     }
-}
-
-void SimulatedChannel::transmitFromB(const std::vector<float>& samples) {
-    auto normalized = normalizeTxBurst(samples, "B->A");
-    auto with_cfo = applyTxCFO(normalized, cfo_phase_b_to_a_);
-    auto processed = applyChannel(with_cfo, *channel_b_to_a_);
-    captureTxIfEnabled(normalized, false);
-
-    std::lock_guard<std::mutex> lock(mutex_a_rx_);
-    for (float sample : processed) {
-        buffer_a_rx_.push(sample);
-    }
-}
-
-std::vector<float> SimulatedChannel::receiveForA(size_t count) {
-    std::lock_guard<std::mutex> lock(mutex_a_rx_);
-    std::vector<float> result(count, 0.0f);
-    for (size_t i = 0; i < count; ++i) {
-        if (!buffer_a_rx_.empty()) {
-            result[i] = buffer_a_rx_.front();
-            buffer_a_rx_.pop();
-        }
-    }
-    addReceiveNoise(result, true);
-    applyOverlay(result, noise_overlay_cursor_a_);
-    captureRxIfEnabled(result, true);
-    return result;
 }
 
 std::vector<float> SimulatedChannel::receiveForB(size_t count) {
@@ -151,8 +71,6 @@ std::vector<float> SimulatedChannel::receiveForB(size_t count) {
         }
     }
     addReceiveNoise(result, false);
-    applyOverlay(result, noise_overlay_cursor_b_);
-    captureRxIfEnabled(result, false);
     return result;
 }
 
@@ -197,10 +115,8 @@ void SimulatedChannel::rebuildModels() {
             }
         }
         channel_a_to_b_ = std::make_unique<WattersonChannelModel>(cfg, seed_);
-        channel_b_to_a_ = std::make_unique<WattersonChannelModel>(cfg, seed_ + 1);
     } else {
         channel_a_to_b_ = createChannelModel(path_config, root, "path:a_to_b");
-        channel_b_to_a_ = createChannelModel(path_config, root, "path:b_to_a");
     }
 }
 
@@ -245,65 +161,6 @@ void SimulatedChannel::addReceiveNoise(std::vector<float>& samples, bool for_a) 
     std::lock_guard<std::mutex> lock(rng_mutex_);
     for (float& sample : samples) {
         sample += noise_stddev_ * noise_dist_(awgn_rng_);
-    }
-}
-
-void SimulatedChannel::applyOverlay(std::vector<float>& out, uint64_t& cursor) {
-    if (!has_noise_overlay_ || noise_overlay_.empty()) {
-        return;
-    }
-
-    for (float& sample : out) {
-        if (cursor < noise_overlay_.size()) {
-            sample += noise_overlay_[static_cast<size_t>(cursor)];
-        } else if (noise_overlay_loop_) {
-            sample += noise_overlay_[
-                static_cast<size_t>(cursor % noise_overlay_.size())];
-        }
-        ++cursor;
-    }
-}
-
-void SimulatedChannel::captureTxIfEnabled(std::span<const float> tx_raw, bool from_a) {
-    if (!capture_enabled_.load()) {
-        return;
-    }
-
-    std::lock_guard<std::mutex> lock(capture_mutex_);
-    captured_.max_samples = capture_max_samples_;
-    appendLimited(from_a ? captured_.a_tx_raw : captured_.b_tx_raw, tx_raw);
-}
-
-void SimulatedChannel::captureRxIfEnabled(std::span<const float> rx_raw, bool for_a) {
-    if (!capture_enabled_.load()) {
-        return;
-    }
-
-    std::lock_guard<std::mutex> lock(capture_mutex_);
-    captured_.max_samples = capture_max_samples_;
-    appendLimited(for_a ? captured_.a_rx_raw : captured_.b_rx_raw, rx_raw);
-}
-
-void SimulatedChannel::appendLimited(std::vector<float>& dst, std::span<const float> src) {
-    if (src.empty()) {
-        return;
-    }
-
-    if (capture_max_samples_ == 0) {
-        dst.insert(dst.end(), src.begin(), src.end());
-        return;
-    }
-
-    if (dst.size() >= capture_max_samples_) {
-        captured_.truncated = true;
-        return;
-    }
-
-    const size_t room = capture_max_samples_ - dst.size();
-    const size_t take = std::min(room, src.size());
-    dst.insert(dst.end(), src.begin(), src.begin() + static_cast<std::ptrdiff_t>(take));
-    if (take < src.size()) {
-        captured_.truncated = true;
     }
 }
 

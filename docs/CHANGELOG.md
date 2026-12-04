@@ -10,6 +10,65 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — dead functions deleted (name-count audit)
+
+A name-count scan over `src/ include/ tools/ tests/` listed functions mentioned only by their own
+declaration and definition. Each was re-checked by hand (bare-name grep over the whole tree incl.
+python/shell tools, CMake and docs; no virtual override, no function pointer / `std::function` /
+gRPC / TNC / ImGui binding) and deleted with the state and helpers only it used. No behaviour change:
+nothing called any of it.
+
+- **Audio / DSP / FEC:** `ChannelBusyDetector::setNoiseFloorEstimateRmsCeiling` (the config field
+  stays); `FFT::inverseReal`; `FrameInterleaver::totalFrameBytes`; `LDPCEncoder::getCodedSize`.
+- **GUI:** `App::ensurePttReady` (`ensurePttReadyLocked` stays); `WaterfallPalette::createGrayscale` /
+  `createHeat`, `WaterfallWidget::setPalette`.
+- **ModemEngine:** `setFilterEnabled`, `isPaprReductionEnabled` (and the encoder getter
+  `getPaprReductionEnabled` it alone read), `transmitRawOFDM`, `hasReceivedData`, `getReceivedText`
+  (and `getReceivedData`, read only by it), `getCurrentSNR`, `getChannelQuality` (returned a default),
+  `recommendWaveformMode`, `setDPSKMode`.
+- **StreamingDecoder / StreamingEncoder / SyncController:** `getBufferFillPercent`,
+  `getFrameArrivalSnapshot` + `FrameArrivalSnapshot` and the five `SyncController` accessors only it
+  read (`warmSyncActive`, `lastFrameArrivalValid`, `lastFrameStartSample`,
+  `lastFrameArrivalErrorValid`, `lastFrameArrivalErrorSamples`); `setPaprReductionThresholdDb` (the
+  threshold member keeps its default), `encodeDataOnly`, `verifyConfigMatch`.
+- **OFDM:** `OFDMModulator::generateProbe` + its scratch buffer; `OFDMDemodulator::getData`,
+  `setTimingOffset`, `dataAidedRetainedSymbolCount` / `dataAidedRetainedCarrierCount` (the data-aided
+  estimator itself is untouched); `Impl::measureRealCorrelation` (+ `MIN_ENERGY_THRESHOLD`, its only
+  user) and `Impl::trialDemodulate` (+ the unused `HUNT_NEED_MORE_SAMPLES` and the hunting-mode
+  `ultra/fec.hpp` include, R20 leftovers); the `ChannelEstimator` class (`ultra/ofdm.hpp`, never
+  constructed).
+- **Simulator / OTASim client:** `SimulatedChannel` signal capture (`setSignalCaptureEnabled`,
+  `setSignalCaptureMaxSamples`, `clearCapturedSignals`, `getCapturedSignals`, `CapturedSignals`, the
+  capture members and helpers - capture was never enabled), `setNoiseOverlay` (+ the overlay state and
+  `applyOverlay`, never armed), and the unused B->A direction (`transmitFromB`, `receiveForA`, the
+  B->A model, queue, mutex and CFO phase; every user drives A->B); `WattersonChannel::fadingMagnitude`;
+  `OtaAudioBackend::waitForRxSamples` and its condition variable (the two `notify_all` had no waiter).
+- **Protocol / waveform:** `Compression::maxCompressedSize`; `FileTransferController::calculateCRC32File`
+  (+ `calculateCRC32(std::istream&)`, read only by it); `ControlFrame::makeProbeAck`, `makeGroupNack`,
+  `makeBeacon`, `makeModeChangeByHash`, `makeProbeAckByHash`, `makeAckByHash`, `makeNackByHash` (the
+  `FrameType` wire values stay); `MCDPSKWaveform::setCarrierCount`; `WaveformFactory::recommendMode`.
+- **R4 (REMOVAL_BACKLOG):** the never-implemented `fec::CodecType` entries `LDPC_5G`, `CONVOLUTIONAL`,
+  `TURBO`, `POLAR`, `REED_SOLOMON` and their factory registry rows; `CodecType::LDPC` and the factory
+  API stay; CTest CodecFactory now expects a one-row registry ("polar" throws as an unknown name).
+- **R3 (REMOVAL_BACKLOG), partial:** `generateProbe` went (above). The Schmidl-Cox preamble generator
+  (`generatePreamble`, `createSchmidlCoxSTS`, `g_logged_tx_pilots`) stays: it has no production caller,
+  but it feeds the S-C receive chain (`OFDMDemodulator::process()`) in six CTests (SyncDetection,
+  WavLoopback, Throughput, ComprehensiveModem, Layers, OFDM), the only tests of the S-C primitives the
+  backlog keeps. That chain itself has no production caller either (production uses
+  `processPresynced`; `OFDMDemodulator::searchForSync` and `Impl::detectSync` have no caller), so R3
+  is to be finished together with it (map §7 item 2).
+
+Kept although the scan listed it: `OFDMDemodulator::setActiveLDPCBlockSize` (the LDPC block-size /
+Z=81 lifecycle belongs to another change).
+
+**Docs:** `MODEM_INFRASTRUCTURE_MAP.md` (Schmidl-Cox TX rows, `CodecType` row, factory heuristics, §7
+items 1-3), `REMOVAL_BACKLOG.md` (R3 partial, R4 done).
+
+**Verification:** Release build, no new warnings (same set as the parent commit). `ultra/dsp.hpp`,
+`ultra/fec.hpp` and `ultra/ofdm.hpp` reach nearly every target, so every CTest ran except the six
+real-time `TncScenario*` and the three that launch `ota_simulator` (`OtasimServeSmoke`,
+`UltraGuiOtaClient`, `UltraTncSimAudio`; they build): 133/133 passed.
+
 ## 2026-12-04 — dead debug dumps and the per-search warm-window trace deleted
 
 `g_debug_dumps_enabled` (streaming_decoder_debug.hpp) was never set true anywhere, so the decoder's

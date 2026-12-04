@@ -114,13 +114,6 @@ void StreamingEncoder::setPaprReductionEnabled(bool enable) {
     last_papr_reduction_ = {};
 }
 
-void StreamingEncoder::setPaprReductionThresholdDb(float threshold_db) {
-    if (!std::isfinite(threshold_db) || !(threshold_db > 0.0f)) {
-        threshold_db = phy::kOfdmPaprReductionDefaultThresholdDb;
-    }
-    papr_reduction_threshold_db_ = threshold_db;
-}
-
 void StreamingEncoder::applyPaprReductionIfNeeded(std::vector<float>& samples,
                                                   bool is_ofdm,
                                                   bool is_control_frame,
@@ -938,20 +931,6 @@ std::vector<float> StreamingEncoder::encodeToneBurstAck(
     return samples;
 }
 
-std::vector<float> StreamingEncoder::encodeDataOnly(const Bytes& frame_data) {
-    last_mcdpsk_chirp_span_ = 0;
-    if (!waveform_) {
-        LOG_MODEM(ERROR, "[%s] No waveform!", log_prefix_.c_str());
-        return {};
-    }
-
-    // Encode and modulate without preamble
-    Bytes encoded = encodeFrameBytes(frame_data);
-    Samples modulated = waveform_->modulate(encoded);
-
-    return std::vector<float>(modulated.begin(), modulated.end());
-}
-
 // ============================================================================
 // CONFIGURATION ACCESS
 // ============================================================================
@@ -981,60 +960,6 @@ EncoderConfig StreamingEncoder::getConfig() const {
     cfg.use_channel_interleave = use_channel_interleave_;
     cfg.use_frame_interleave = use_frame_interleave_;
     return cfg;
-}
-
-std::string StreamingEncoder::verifyConfigMatch(const EncoderConfig& other) const {
-    auto mine = getConfig();
-    std::string mismatches;
-
-    if (mine.mode != other.mode) {
-        mismatches += "mode mismatch; ";
-    }
-    if (mine.modulation != other.modulation) {
-        mismatches += "modulation mismatch; ";
-    }
-    if (mine.code_rate != other.code_rate) {
-        mismatches += "code_rate mismatch; ";
-    }
-    if (mine.num_carriers != other.num_carriers) {
-        char buf[64];
-        snprintf(buf, sizeof(buf), "num_carriers: TX=%d RX=%d; ",
-                 mine.num_carriers, other.num_carriers);
-        mismatches += buf;
-    }
-    if (mine.data_carriers != other.data_carriers) {
-        char buf[64];
-        snprintf(buf, sizeof(buf), "data_carriers: TX=%d RX=%d; ",
-                 mine.data_carriers, other.data_carriers);
-        mismatches += buf;
-    }
-    if (mine.bits_per_symbol != other.bits_per_symbol) {
-        char buf[64];
-        snprintf(buf, sizeof(buf), "bits_per_symbol: TX=%d RX=%d; ",
-                 mine.bits_per_symbol, other.bits_per_symbol);
-        mismatches += buf;
-    }
-    if (mine.use_pilots != other.use_pilots) {
-        mismatches += "use_pilots mismatch; ";
-    }
-    if (mine.pilot_spacing != other.pilot_spacing) {
-        char buf[64];
-        snprintf(buf, sizeof(buf), "pilot_spacing: TX=%d RX=%d; ",
-                 mine.pilot_spacing, other.pilot_spacing);
-        mismatches += buf;
-    }
-    if (mine.use_channel_interleave != other.use_channel_interleave) {
-        char buf[64];
-        snprintf(buf, sizeof(buf), "channel_interleave: TX=%s RX=%s; ",
-                 mine.use_channel_interleave ? "yes" : "no",
-                 other.use_channel_interleave ? "yes" : "no");
-        mismatches += buf;
-    }
-    if (mine.use_frame_interleave != other.use_frame_interleave) {
-        mismatches += "frame_interleave mismatch; ";
-    }
-
-    return mismatches;
 }
 
 // ============================================================================

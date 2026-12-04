@@ -379,11 +379,6 @@ int MCDPSKWaveform::getPreambleSamples() const {
                                                    : chirp_samples + gap_samples);
 }
 
-void MCDPSKWaveform::setCarrierCount(int carriers) {
-    config_.num_carriers = std::max(3, std::min(20, carriers));
-    initComponents();
-}
-
 int MCDPSKWaveform::getMinSamplesForFrame() const {
     // The handshake / control peek: one codeword at DBPSK (one bit per carrier) whatever is
     // configured - a DQPSK data frame has at least two codewords, the same span, so it waits no

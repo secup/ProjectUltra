@@ -149,7 +149,6 @@ struct OFDMModulator::Impl {
     std::vector<Complex> symbol_with_cp_scratch;
     std::vector<Complex> symbol_data_scratch;
     std::vector<Complex> lts_data_scratch;
-    std::vector<Complex> probe_data_scratch;
     Samples real_signal_scratch;
 
     Impl(const ModemConfig& cfg)
@@ -174,7 +173,6 @@ struct OFDMModulator::Impl {
         symbol_with_cp_scratch.resize(config.fft_size + cp_len);
         symbol_data_scratch.reserve(data_carrier_indices.size());
         lts_data_scratch.resize(data_carrier_indices.size());
-        probe_data_scratch.resize(data_carrier_indices.size());
         real_signal_scratch.reserve(config.fft_size + cp_len);
     }
 
@@ -610,23 +608,6 @@ Samples OFDMModulator::generateTrainingSymbols(int count) {
     }
 
     return training;
-}
-
-Samples OFDMModulator::generateProbe() {
-    // Channel probe: known sequence across all carriers
-    // Used for channel quality measurement
-
-    impl_->activateCarrierPattern(0);
-    auto& probe_data = impl_->probe_data_scratch;
-    probe_data.resize(impl_->data_carrier_indices.size());
-    for (size_t i = 0; i < probe_data.size(); ++i) {
-        // Chirp-like pattern for good correlation
-        float phase = M_PI * i * i / probe_data.size();
-        probe_data[i] = Complex(std::cos(phase), std::sin(phase));
-    }
-
-    const auto& complex_probe = impl_->createOFDMSymbol(probe_data, true);
-    return impl_->complexToReal(complex_probe);
 }
 
 } // namespace ultra

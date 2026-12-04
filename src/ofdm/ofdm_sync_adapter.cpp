@@ -1,9 +1,8 @@
-// OFDM sync adapter and standalone channel estimator
+// OFDM sync adapter
 
 #define _USE_MATH_DEFINES
 #include <algorithm>
 #include <cmath>
-#include <memory>
 #include "ultra/ofdm.hpp"
 #include "ultra/dsp.hpp"
 #include "ultra/logging.hpp"
@@ -115,55 +114,5 @@ bool OFDMDemodulator::searchForSync(SampleSpan samples, size_t& out_position, fl
 
     return found_sync;
 }
-
-// =============================================================================
-// CHANNEL ESTIMATOR (standalone class)
-// =============================================================================
-
-struct ChannelEstimator::Impl {
-    ModemConfig config;
-    std::vector<Complex> h_estimate;
-    ChannelQuality quality;
-
-    Impl(const ModemConfig& cfg)
-        : config(cfg)
-        , h_estimate(cfg.fft_size, Complex(1, 0))
-    {}
-};
-
-ChannelEstimator::ChannelEstimator(const ModemConfig& config)
-    : impl_(std::make_unique<Impl>(config)) {}
-
-ChannelEstimator::~ChannelEstimator() = default;
-
-void ChannelEstimator::updateFromPilots(const Symbol& received, const Symbol& expected) {
-    for (size_t i = 0; i < received.size() && i < expected.size(); ++i) {
-        if (std::norm(expected[i]) > 1e-10f) {
-            Complex h = received[i] / expected[i];
-            impl_->h_estimate[i] = 0.5f * h + 0.5f * impl_->h_estimate[i];
-        }
-    }
-}
-
-Symbol ChannelEstimator::equalize(const Symbol& received) {
-    Symbol output(received.size());
-    for (size_t i = 0; i < received.size(); ++i) {
-        if (std::norm(impl_->h_estimate[i]) > 1e-10f) {
-            output[i] = received[i] / impl_->h_estimate[i];
-        } else {
-            output[i] = received[i];
-        }
-    }
-    return output;
-}
-
-ChannelQuality ChannelEstimator::getQuality() const {
-    return impl_->quality;
-}
-
-void ChannelEstimator::interpolate() {
-    // Simple linear interpolation
-}
-
 
 } // namespace ultra

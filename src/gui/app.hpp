@@ -470,7 +470,6 @@ private:
     void purgeStaleDeferredDataTx();
     ptt::PttConfig pttConfigFromSettings(const AppSettings& settings) const;
     bool ensurePttReadyLocked(const AppSettings& settings);
-    bool ensurePttReady();
     bool setPtt(bool asserted, const char* reason);
     void releasePtt(const char* reason);
     void closePtt();

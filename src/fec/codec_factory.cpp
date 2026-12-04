@@ -31,61 +31,6 @@ const std::vector<CodecInfo>& getCodecRegistry() {
             true,   // supports soft decode
             true    // implemented
         },
-        {
-            CodecType::LDPC_5G,
-            "ldpc5g",
-            "5G NR LDPC",
-            "LDPC codes from 3GPP 5G NR standard. Variable block sizes, "
-            "optimized for high throughput.",
-            {CodeRate::R1_4, CodeRate::R1_3, CodeRate::R1_2, CodeRate::R2_3, CodeRate::R3_4, CodeRate::R5_6},
-            0,      // variable codeword size
-            true,
-            false   // not implemented
-        },
-        {
-            CodecType::CONVOLUTIONAL,
-            "conv",
-            "K=7 Convolutional",
-            "Constraint length 7 convolutional code with Viterbi decoder. "
-            "G1=0171, G2=0133. Good for streaming, lower latency than block codes.",
-            {CodeRate::R1_2, CodeRate::R2_3, CodeRate::R3_4},
-            0,      // streaming (no fixed block)
-            true,
-            false   // not implemented
-        },
-        {
-            CodecType::TURBO,
-            "turbo",
-            "3GPP Turbo",
-            "Parallel concatenated convolutional code from 3GPP LTE. "
-            "Excellent performance at very low SNR, higher complexity.",
-            {CodeRate::R1_3, CodeRate::R1_2, CodeRate::R2_3, CodeRate::R3_4},
-            0,
-            true,
-            false   // not implemented
-        },
-        {
-            CodecType::POLAR,
-            "polar",
-            "5G Polar",
-            "Polar codes from 3GPP 5G NR for control channels. "
-            "Theoretically optimal for short blocks, uses successive cancellation.",
-            {CodeRate::R1_4, CodeRate::R1_2, CodeRate::R2_3, CodeRate::R3_4},
-            0,
-            true,
-            false   // not implemented
-        },
-        {
-            CodecType::REED_SOLOMON,
-            "rs",
-            "Reed-Solomon",
-            "RS(255,223) byte-oriented code. Best as outer code in concatenated "
-            "schemes for burst error correction.",
-            {CodeRate::R1_2, CodeRate::R2_3, CodeRate::R3_4},
-            0,
-            false,  // hard decision only
-            false   // not implemented
-        },
     };
     return registry;
 }
@@ -100,13 +45,6 @@ CodecPtr CodecFactory::create(CodecType type, CodeRate rate) {
     switch (type) {
         case CodecType::LDPC:
             return std::make_unique<LDPCCodec>(rate);
-
-        case CodecType::LDPC_5G:
-        case CodecType::CONVOLUTIONAL:
-        case CodecType::TURBO:
-        case CodecType::POLAR:
-        case CodecType::REED_SOLOMON:
-            throw std::runtime_error("Codec type '" + typeToName(type) + "' is not yet implemented");
 
         default:
             throw std::runtime_error("Unknown codec type");

@@ -785,10 +785,6 @@ std::complex<float> WattersonChannel::trueFrequencyResponse(float freq_hz) const
     return config_.path1_gain * tap1 + config_.path2_gain * tap2 * delay_term;
 }
 
-float WattersonChannel::fadingMagnitude() const {
-    return std::abs(fading1_);
-}
-
 void WattersonChannel::stepFadingForDiagnostics() {
     updateFading();
 }

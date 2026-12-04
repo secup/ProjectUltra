@@ -480,13 +480,23 @@ at the station's normal level and one deliberately ~25 dB quieter, both completi
 
 Sourced from `MODEM_INFRASTRUCTURE_MAP.md §7` (file:line authoritative there):
 
-- **R3. Schmidl-Cox TX preamble generators** — `modulator.cpp` `generatePreamble():551`,
-  `createSchmidlCoxSTS():332`, `g_logged_tx_pilots:122`, `generateProbe():662` (verify).
+- **R3 — PARTIAL 2026-12-04** (`generateProbe` deleted: no caller anywhere). `generatePreamble`,
+  `createSchmidlCoxSTS` and `g_logged_tx_pilots` STAY: the "test-tool dependency" this section
+  says to verify exists - CTests SyncDetection, WavLoopback, Throughput, ComprehensiveModem, Layers
+  and OFDM feed the S-C preamble to `OFDMDemodulator::process()`, the S-C RX chain the KEEP below
+  protects, and those are its only tests. Finish R3 together with that chain (map §7 item 2), not
+  before. Original entry: **R3. Schmidl-Cox TX preamble generators** — `modulator.cpp`
+  `generatePreamble():505`, `createSchmidlCoxSTS():348`, `g_logged_tx_pilots:124`.
   Test-tool-only; OFDM_COX is gone. **KEEP the S-C *correlation primitives*** in
-  `ofdm_sync.cpp` — reused by warm-LTS sync.
-- **R4. Reserved enum stubs** — `CodecType::{LDPC_5G,CONVOLUTIONAL,TURBO,POLAR}`;
-  waveform `OTFS_EQ/OTFS_RAW/MFSK`; FrameType `DATA_START/CONT/END` (or finish the
-  file-segment impl). Unreachable in production. Mind wire-compat (reserved values).
+  `ofdm_sync.cpp` — reused by warm-LTS sync. (Checked 2026-12-04: they are reached only from
+  `process()` and the caller-less `OFDMDemodulator::searchForSync`; the warm-LTS detector in
+  `ofdm_chirp_waveform.cpp` has its own correlation - the reason for this KEEP looks stale.)
+- **R4 — DONE 2026-12-04** (`CodecType` is `LDPC` only: LDPC_5G, CONVOLUTIONAL, TURBO, POLAR,
+  REED_SOLOMON and their factory registry rows deleted, CTest CodecFactory updated; the wire enums
+  stay reserved by decision). Original entry: **R4. Reserved enum stubs** —
+  `CodecType::{LDPC_5G,CONVOLUTIONAL,TURBO,POLAR}`; waveform `OTFS_EQ/OTFS_RAW/MFSK`; FrameType
+  `DATA_START/CONT/END` (or finish the file-segment impl). Unreachable in production. Mind
+  wire-compat (reserved values): `WaveformMode` and `FrameType` values are NOT deleted.
 - **R5 — OBSOLETE 2026-11-29: 32QAM and 64QAM are live rungs now; keep the mappers.** Dead constellation mappers — QAM32/64/256 in `modulator.cpp:85` (`mapBits`):
   no auto rung reaches them. Confirm no forced-mod test path first.
 - **R6. `carrier_ldpc_interleaver`** — default-off diversity layer, auto-on only on masked

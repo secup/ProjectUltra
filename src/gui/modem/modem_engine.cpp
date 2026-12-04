@@ -182,18 +182,10 @@ void ModemEngine::setFilterConfig(const FilterConfig& config) {
     rebuildFilters();
 }
 
-void ModemEngine::setFilterEnabled(bool enabled) {
-    filter_config_.enabled = enabled;
-}
-
 void ModemEngine::setPaprReductionEnabled(bool enabled) {
     if (streaming_encoder_) {
         streaming_encoder_->setPaprReductionEnabled(enabled);
     }
-}
-
-bool ModemEngine::isPaprReductionEnabled() const {
-    return streaming_encoder_ && streaming_encoder_->getPaprReductionEnabled();
 }
 
 void ModemEngine::setMCDPSKConfig(const MultiCarrierDPSKConfig& config) {
@@ -1037,89 +1029,9 @@ std::vector<float> ModemEngine::transmitTestPattern(int pattern) {
     return postProcessTx(samples);
 }
 
-std::vector<float> ModemEngine::transmitRawOFDM(int pattern) {
-    // Generate raw OFDM test (no LDPC) for layer-by-layer debugging
-    size_t test_size = 81;  // Size of one R1/4 encoded codeword
-    Bytes test_data(test_size);
-
-    switch (pattern) {
-        case 0:
-            for (size_t i = 0; i < test_size; i++) {
-                test_data[i] = (i % 2 == 0) ? 0xAA : 0x55;
-            }
-            LOG_MODEM(INFO, "TX Raw OFDM: AA/55 alternating (%zu bytes)", test_size);
-            break;
-        case 1:
-            {
-                uint8_t deadbeef[] = {0xDE, 0xAD, 0xBE, 0xEF};
-                for (size_t i = 0; i < test_size; i++) {
-                    test_data[i] = deadbeef[i % 4];
-                }
-            }
-            LOG_MODEM(INFO, "TX Raw OFDM: DEADBEEF (%zu bytes)", test_size);
-            break;
-        default:
-            std::fill(test_data.begin(), test_data.end(), 0xAA);
-            LOG_MODEM(INFO, "TX Raw OFDM: ALL 0xAA (%zu bytes)", test_size);
-    }
-
-    // Use StreamingEncoder's waveform directly for raw (no LDPC) modulation
-    streaming_encoder_->setMode(protocol::WaveformMode::OFDM_CHIRP);
-    streaming_encoder_->setDataMode(Modulation::DQPSK, CodeRate::R1_4);
-    IWaveform* wfm = streaming_encoder_->getWaveform();
-    if (!wfm) {
-        LOG_MODEM(ERROR, "TX Raw OFDM: Failed to create waveform");
-        return {};
-    }
-
-    Samples preamble = wfm->generatePreamble();
-    Samples modulated = wfm->modulate(test_data);
-
-    std::vector<float> output;
-    output.reserve(preamble.size() + modulated.size());
-    output.insert(output.end(), preamble.begin(), preamble.end());
-    output.insert(output.end(), modulated.begin(), modulated.end());
-
-    // Scale for audio output
-    float max_val = 0.0f;
-    for (float s : output) max_val = std::max(max_val, std::abs(s));
-    if (max_val > 0.0f) {
-        float scale = 0.8f / max_val;
-        for (float& s : output) s *= scale;
-    }
-
-    LOG_MODEM(INFO, "TX Raw OFDM: %zu bytes -> %zu samples",
-              test_size, output.size());
-    return output;
-}
-
 // ============================================================================
 // STATUS & DATA ACCESS
 // ============================================================================
-
-bool ModemEngine::hasReceivedData() const {
-    std::lock_guard<std::mutex> lock(rx_mutex_);
-    return !rx_data_queue_.empty();
-}
-
-std::string ModemEngine::getReceivedText() {
-    Bytes data = getReceivedData();
-    std::string text(data.begin(), data.end());
-    text.erase(std::remove(text.begin(), text.end(), '\0'), text.end());
-    return text;
-}
-
-Bytes ModemEngine::getReceivedData() {
-    std::lock_guard<std::mutex> lock(rx_mutex_);
-
-    if (rx_data_queue_.empty()) {
-        return {};
-    }
-
-    Bytes data = rx_data_queue_.front();
-    rx_data_queue_.pop();
-    return data;
-}
 
 LoopbackStats ModemEngine::getStats() const {
     LoopbackStats out;
@@ -1166,11 +1078,6 @@ bool ModemEngine::isSynced() const {
         return streaming_decoder_->isSynced();
     }
     return false;
-}
-
-float ModemEngine::getCurrentSNR() const {
-    std::lock_guard<std::mutex> lock(stats_mutex_);
-    return stats_.snr_db;
 }
 
 float ModemEngine::getFadingIndex() const {
@@ -1265,12 +1172,6 @@ float ModemEngine::getLastEvmSnrDb() const {
 
 bool ModemEngine::isFading() const {
     return getFadingIndex() > 0.65f;
-}
-
-ChannelQuality ModemEngine::getChannelQuality() const {
-    // ChannelQuality not exposed through streaming_decoder_ yet
-    // Return default for now
-    return ChannelQuality{};
 }
 
 void ModemEngine::setKnownCFO(float cfo_hz) {

@@ -403,7 +403,6 @@ struct OFDMDemodulator::Impl {
     // ==========================================================================
     bool hasMinimumEnergy(size_t offset, size_t window_len);
     std::vector<Complex> toAnalytic(const float* samples, size_t len);
-    float measureRealCorrelation(size_t offset, float* out_energy = nullptr);
     float measureSchmidlCoxCorrelation(size_t offset, Complex* out_P = nullptr, float* out_energy = nullptr);
     float measureAnalyticCorrelation(size_t offset, Complex* out_P = nullptr, float* out_energy = nullptr);
     float measureCorrelation(size_t offset, float* out_energy = nullptr);
@@ -411,7 +410,6 @@ struct OFDMDemodulator::Impl {
     float estimateCoarseCFO(size_t sync_offset);
     float estimateCFOFromTraining(const float* samples, size_t num_symbols, float coarse_cfo_hz = 0.0f);
     size_t refineLTSTiming(size_t coarse_sts_start);
-    std::vector<float> trialDemodulate(size_t data_start_offset, size_t num_symbols);
 
     // ==========================================================================
     // CHANNEL ESTIMATION & EQUALIZATION (channel_equalizer.cpp)

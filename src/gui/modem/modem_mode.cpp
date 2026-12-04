@@ -454,17 +454,6 @@ void ModemEngine::setDataMode(Modulation mod, CodeRate rate) {
 
 // NOTE: recommendDataMode() removed - use protocol::recommendDataMode() from waveform_selection.hpp
 
-protocol::WaveformMode ModemEngine::recommendWaveformMode(float snr_db) {
-    // Legacy SNR-only selection (use recommendWaveformAndRate for better results)
-    // DPSK works down to -11 dB SNR (tested), so we use it for low SNR
-    // OFDM requires ~27 dB on the unified in-band meter for reliable sync detection
-    if (snr_db < 27.0f) {
-        return protocol::WaveformMode::MC_DPSK;
-    } else {
-        return protocol::WaveformMode::OFDM_CHIRP;
-    }
-}
-
 ModemEngine::WaveformRecommendation ModemEngine::recommendWaveformAndRate(float snr_db, float fading_index) {
     // Delegate to shared algorithm in protocol namespace
     auto rec = protocol::recommendWaveformAndRate(snr_db, fading_index);
@@ -474,25 +463,6 @@ ModemEngine::WaveformRecommendation ModemEngine::recommendWaveformAndRate(float 
               codeRateToString(rec.rate),
               rec.estimated_throughput_bps);
     return rec;
-}
-
-void ModemEngine::setDPSKMode(DPSKModulation mod, int samples_per_symbol) {
-    // Configure DPSK based on modulation type and symbol rate
-    dpsk_config_.modulation = mod;
-    dpsk_config_.samples_per_symbol = samples_per_symbol;
-
-    const char* mod_name = "DQPSK";
-    switch (mod) {
-        case DPSKModulation::DBPSK: mod_name = "DBPSK"; break;
-        case DPSKModulation::DQPSK: mod_name = "DQPSK"; break;
-        case DPSKModulation::D8PSK: mod_name = "D8PSK"; break;
-    }
-
-    LOG_MODEM(INFO, "DPSK mode set: %s, %d samples/sym (%.1f baud), %.1f bps",
-              mod_name,
-              dpsk_config_.samples_per_symbol,
-              dpsk_config_.symbol_rate(),
-              dpsk_config_.raw_bps());
 }
 
 

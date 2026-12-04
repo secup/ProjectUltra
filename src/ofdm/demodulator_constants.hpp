@@ -57,7 +57,6 @@ constexpr size_t PLATEAU_SEARCH_WINDOW = 300;
 constexpr size_t MIN_PLATEAU_SAMPLES = 15;
 
 // Energy thresholds
-constexpr float MIN_ENERGY_THRESHOLD = 0.1f;  // For correlation normalization
 constexpr float MIN_ABSOLUTE_ENERGY = 1e-10f;  // Very small - let noise floor tracking do its job
 constexpr float ENERGY_RATIO_THRESHOLD = 4.0f;  // Signal should be 4x above noise floor (~6 dB)
 

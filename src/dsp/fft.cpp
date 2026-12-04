@@ -68,11 +68,4 @@ void FFT::forwardReal(const Sample* in, Complex* out) {
     );
 }
 
-void FFT::inverseReal(const Complex* in, Sample* out) {
-    pocketfft::c2r<float>(
-        impl_->shape, impl_->complex_stride, impl_->real_stride, impl_->axes,
-        pocketfft::BACKWARD, in, out, 1.0f / static_cast<float>(size_)
-    );
-}
-
 } // namespace ultra

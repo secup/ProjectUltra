@@ -798,30 +798,11 @@ public:
         return rx_level_verdict_seq_.load(std::memory_order_relaxed);
     }
 
-    // Get buffer fill level (0-100%)
-    float getBufferFillPercent() const;
-
     // Get decoder statistics
     DecoderStats getStats() const;
 
-    struct FrameArrivalSnapshot {
-        bool warm_sync_active = false;
-        sync::frame_arrival_policy::WarmSyncPhase warm_sync_phase =
-            sync::frame_arrival_policy::WarmSyncPhase::COLD;
-        bool has_prediction = false;
-        size_t next_expected_frame_sample = 0;
-        float frame_arrival_confidence = 0.0f;
-        int consecutive_sync_misses = 0;
-        bool has_last_frame = false;
-        size_t last_frame_start_sample = 0;
-        size_t last_frame_end_sample = 0;
-        bool has_last_arrival_error = false;
-        int64_t last_arrival_error_samples = 0;
-    };
-
-    // Passive warm-sync timing state, derived only from successfully decoded OFDM frames
-    // (contiguous frames: the cadence is the last frame's own span, no separate gap).
-    FrameArrivalSnapshot getFrameArrivalSnapshot() const;
+    // Seed the passive warm-sync timing state (derived only from successfully decoded OFDM
+    // frames; contiguous frames: the cadence is the last frame's own span, no separate gap).
     void seedExpectedFrameArrivalAfterSamples(size_t delay_samples,
                                               float confidence = 0.50f);
 

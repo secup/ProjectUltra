@@ -29,9 +29,6 @@ public:
     // Encode data block, returns coded bits
     Bytes encode(ByteSpan data);
 
-    // Get output size for given input size
-    size_t getCodedSize(size_t input_size) const;
-
     // Get code rate
     CodeRate getRate() const;
 

@@ -41,9 +41,6 @@ public:
     // Resets mixer so training + data are phase-coherent
     Samples generateTrainingSymbols(int count = 2);
 
-    // Generate channel probe signal
-    Samples generateProbe();
-
     // Get samples per symbol (including CP)
     size_t samplesPerSymbol() const;
 
@@ -72,9 +69,6 @@ public:
 
     // Process incoming samples, returns true if frame ready
     bool process(SampleSpan samples);
-
-    // Get demodulated data (call after process returns true)
-    Bytes getData();
 
     // Get soft bits for FEC decoder (better than hard decisions)
     std::vector<float> getSoftBits();
@@ -141,10 +135,6 @@ public:
     // Returns the sample offset where sync was detected in the input buffer
     size_t getLastSyncOffset() const;
 
-    // Set timing offset adjustment (samples to skip after preamble)
-    // Positive = start symbols later, Negative = start symbols earlier
-    void setTimingOffset(int offset);
-
     // ========================================================================
     // POST-FEC DATA-AIDED CHANNEL ESTIMATION (ULTRA_ITERATIVE_CHEST, default OFF)
     // Full rationale, adaptivity derivation and safety argument:
@@ -170,10 +160,6 @@ public:
     // receive grid is retained (expect_origin must match, or this is a no-op).
     // Returns the number of accepted per-carrier observations.
     size_t ingestDataAidedGrid(const Symbol& x_grid, long long expect_origin);
-
-    // Retained-grid geometry (tests/diagnostics).
-    size_t dataAidedRetainedSymbolCount() const;
-    size_t dataAidedRetainedCarrierCount() const;
 
     // Runtime-settable LDPC codeword bit count used as the "we have a codeword's
     // worth of soft bits" gate inside processPresynced and getSoftBits
@@ -233,35 +219,6 @@ public:
     // frames. Callers that know they are decoding a 1-CW control frame must
     // leave this disabled.
     void setRXCarrierErasureEnabled(bool enabled);
-
-private:
-    struct Impl;
-    std::unique_ptr<Impl> impl_;
-};
-
-/**
- * Channel Estimator
- *
- * Estimates and tracks HF channel response using pilots.
- * Critical for good performance on fading channels.
- */
-class ChannelEstimator {
-public:
-    explicit ChannelEstimator(const ModemConfig& config);
-    ~ChannelEstimator();
-
-    // Update estimate from received pilots
-    void updateFromPilots(const Symbol& received_pilots,
-                          const Symbol& expected_pilots);
-
-    // Equalize a received symbol
-    Symbol equalize(const Symbol& received);
-
-    // Get channel quality metrics
-    ChannelQuality getQuality() const;
-
-    // Interpolate channel between pilots
-    void interpolate();
 
 private:
     struct Impl;

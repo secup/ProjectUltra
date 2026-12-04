@@ -73,10 +73,8 @@ public:
 
     void setFilterConfig(const FilterConfig& config);
     const FilterConfig& getFilterConfig() const { return filter_config_; }
-    void setFilterEnabled(bool enabled);
     bool isFilterEnabled() const { return filter_config_.enabled; }
     void setPaprReductionEnabled(bool enabled);
-    bool isPaprReductionEnabled() const;
 
     // ========================================================================
     // TX: Convert data to audio samples
@@ -110,7 +108,6 @@ public:
     // Test signal generation
     std::vector<float> generateTestTone(float duration_sec = 1.0f);
     std::vector<float> transmitTestPattern(int pattern = 0);
-    std::vector<float> transmitRawOFDM(int pattern = 0);
 
     // ========================================================================
     // RX: Audio input (thread-safe, non-blocking)
@@ -133,20 +130,12 @@ public:
     // Inject test signal from file (for debugging/testing)
     size_t injectSignalFromFile(const std::string& filepath);
 
-    // Check if we have decoded data ready (for polling if not using callbacks)
-    bool hasReceivedData() const;
-
-    // Get received data (clears the buffer) - use callbacks instead when possible
-    std::string getReceivedText();
-    Bytes getReceivedData();
-
     // ========================================================================
     // STATUS & CALLBACKS
     // ========================================================================
     LoopbackStats getStats() const;
     DecoderStats getDecoderStats() const;
     bool isSynced() const;
-    float getCurrentSNR() const;
     float getFadingIndex() const;  // Fading index from per-carrier variance (0-1)
     // Whether the primary decoder ever measured one (StreamingDecoder::hasLastFadingIndex).
     bool hasFadingIndex() const;
@@ -176,7 +165,6 @@ public:
     size_t physicalSnrStats(float& mean_db, float& spread_db) const;
     // MC-DPSK rate change: the constellation the last decoded MC-DPSK frame used.
     Modulation lastMcDpskRxModulation() const;
-    ChannelQuality getChannelQuality() const;
     // Live OFDM in-band (broadband) SNR from the decoder's lock-free last-estimate
     // atomics — updated per logical frame on BOTH delivery paths (incl. burst-as-unit,
     // which bypasses the stats-queue drain). The honest feed for the §15.5 ACK
@@ -489,17 +477,12 @@ public:
     Modulation getDataModulation() const { return data_modulation_; }
     CodeRate getDataCodeRate() const { return data_code_rate_; }
 
-    // NOTE: For modulation/rate selection, use protocol::recommendDataMode()
-    // from waveform_selection.hpp instead
-    static protocol::WaveformMode recommendWaveformMode(float snr_db);
-
     // Waveform + rate recommendation based on SNR AND fading
     // This is the primary recommendation function - uses both metrics
     // Delegates to protocol::recommendWaveformAndRate() for the algorithm
     using WaveformRecommendation = protocol::WaveformRecommendation;
     static WaveformRecommendation recommendWaveformAndRate(float snr_db, float fading_index);
 
-    void setDPSKMode(DPSKModulation mod, int samples_per_symbol = 384);
     DPSKModulation getDPSKModulation() const { return dpsk_config_.modulation; }
     const DPSKConfig& getDPSKConfig() const { return dpsk_config_; }
 

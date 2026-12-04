@@ -25,10 +25,6 @@ int FrameInterleaver::totalFrameBits(int codeword_count, int bits_per_codeword) 
     return sanitizeCodewordCount(codeword_count) * bits_per_codeword;
 }
 
-int FrameInterleaver::totalFrameBytes(int codeword_count, int bits_per_codeword) {
-    return (totalFrameBits(codeword_count, bits_per_codeword) + 7) / 8;
-}
-
 void FrameInterleaver::buildTables(int codeword_count,
                                    int bits_per_codeword,
                                    std::vector<int>& interleave_table,

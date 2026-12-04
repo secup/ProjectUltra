@@ -16,14 +16,9 @@
 namespace ultra {
 namespace fec {
 
-// Supported codec types
+// Supported codec types (the never-implemented reserved entries were deleted 2026-12-04, R4)
 enum class CodecType {
     LDPC,           // 802.11n LDPC (default, implemented)
-    LDPC_5G,        // 5G NR LDPC (future)
-    CONVOLUTIONAL,  // K=7 convolutional + Viterbi (future)
-    TURBO,          // 3GPP Turbo codes (future)
-    POLAR,          // 5G Polar codes (future)
-    REED_SOLOMON,   // RS for outer code in concatenated schemes (future)
 };
 
 // Information about a codec type
@@ -49,8 +44,7 @@ public:
     // Throws std::runtime_error if codec type is not implemented
     static CodecPtr create(CodecType type, CodeRate rate = CodeRate::R1_2);
 
-    // Create a codec by name (case-insensitive)
-    // Names: "ldpc", "conv", "turbo", "polar", "rs"
+    // Create a codec by name (case-insensitive): "ldpc" or its display name
     // Throws std::runtime_error if name is not recognized or not implemented
     static CodecPtr createByName(const std::string& name, CodeRate rate = CodeRate::R1_2);
 

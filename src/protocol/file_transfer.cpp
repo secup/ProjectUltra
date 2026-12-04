@@ -954,25 +954,6 @@ bool FileTransferController::processFileBlock(const Bytes& payload) {
     return true;
 }
 
-uint32_t FileTransferController::calculateCRC32(std::istream& stream) {
-    uint32_t crc = 0xFFFFFFFF;
-    char buffer[4096];
-
-    while (stream.read(buffer, sizeof(buffer)) || stream.gcount() > 0) {
-        crc = updateCRC32(crc, reinterpret_cast<uint8_t*>(buffer), stream.gcount());
-    }
-
-    return crc ^ 0xFFFFFFFF;
-}
-
-uint32_t FileTransferController::calculateCRC32File(const std::string& filepath) {
-    std::ifstream file(filepath, std::ios::binary);
-    if (!file.good()) {
-        return 0;
-    }
-    return calculateCRC32(file);
-}
-
 void FileTransferController::resetTxState() {
     tx_filepath_.clear();
     tx_filename_.clear();

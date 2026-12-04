@@ -5,7 +5,6 @@
 #include <cmath>
 #include "demodulator_impl.hpp"
 #include "demodulator_constants.hpp"
-#include "ultra/fec.hpp"  // For LDPCDecoder in hunting mode
 #include "ultra/logging.hpp"
 #include <algorithm>
 
@@ -86,33 +85,6 @@ std::vector<Complex> OFDMDemodulator::Impl::toAnalytic(const float* samples, siz
 // =============================================================================
 // CORRELATION FUNCTIONS
 // =============================================================================
-
-float OFDMDemodulator::Impl::measureRealCorrelation(size_t offset, float* out_energy) {
-    if (offset + symbol_samples * 2 > rx_buffer.size()) return 0.0f;
-
-    size_t len = config.fft_size + config.getCyclicPrefix();
-
-    float P = 0.0f;
-    float E1 = 0.0f;
-    float E2 = 0.0f;
-
-    for (size_t i = 0; i < len; ++i) {
-        float s1 = rx_buffer[offset + i];
-        float s2 = rx_buffer[offset + i + len];
-        P += s1 * s2;
-        E1 += s1 * s1;
-        E2 += s2 * s2;
-    }
-
-    if (out_energy) *out_energy = E2;
-
-    if (E1 < MIN_ENERGY_THRESHOLD || E2 < MIN_ENERGY_THRESHOLD) {
-        return 0.0f;
-    }
-
-    float normalization = std::sqrt(E1 * E2);
-    return P / normalization;
-}
 
 // Schmidl-Cox correlation: correlate first half with second half of FFT portion
 float OFDMDemodulator::Impl::measureSchmidlCoxCorrelation(size_t offset, Complex* out_P, float* out_energy) {
@@ -482,115 +454,5 @@ size_t OFDMDemodulator::Impl::refineLTSTiming(size_t coarse_sts_start) {
 
     return best_offset;
 }
-
-// =============================================================================
-// DECODE HUNTING (LDPC-based timing validation)
-// =============================================================================
-
-static constexpr int HUNT_NEED_MORE_SAMPLES = -9999;
-
-std::vector<float> OFDMDemodulator::Impl::trialDemodulate(size_t data_start_offset, size_t num_symbols) {
-    std::vector<float> trial_soft_bits;
-
-    size_t samples_needed = num_symbols * symbol_samples;
-    if (data_start_offset + samples_needed > rx_buffer.size()) {
-        return trial_soft_bits;
-    }
-
-    NCO trial_mixer(config.center_freq, config.sample_rate);
-    std::vector<Complex> trial_channel_estimate(config.fft_size, Complex(1, 0));
-    bool channel_initialized = false;
-    std::vector<Complex> trial_prev_equalized;
-
-    for (size_t sym = 0; sym < num_symbols; ++sym) {
-        size_t sym_offset = data_start_offset + sym * symbol_samples;
-
-        // Mix to baseband
-        std::vector<Complex> baseband(symbol_samples);
-        for (size_t i = 0; i < symbol_samples; ++i) {
-            Complex osc = trial_mixer.next();
-            baseband[i] = rx_buffer[sym_offset + i] * std::conj(osc);
-        }
-
-        // Extract symbol
-        size_t cp_len = config.getCyclicPrefix();
-        std::vector<Complex> symbol(config.fft_size);
-        for (size_t i = 0; i < config.fft_size; ++i) {
-            symbol[i] = baseband[cp_len + i];
-        }
-        std::vector<Complex> freq_domain;
-        fft.forward(symbol, freq_domain);
-
-        // Update channel estimate from pilots (simplified)
-        if (!channel_initialized) {
-            for (size_t i = 0; i < pilot_carrier_indices.size(); ++i) {
-                int idx = pilot_carrier_indices[i];
-                Complex rx_pilot = freq_domain[idx];
-                Complex tx_pilot = pilot_sequence[i];
-                if (std::abs(tx_pilot) > 1e-6f) {
-                    trial_channel_estimate[idx] = rx_pilot / tx_pilot;
-                }
-            }
-            // Interpolate to data carriers (nearest pilot)
-            for (int idx : data_carrier_indices) {
-                int nearest = pilot_carrier_indices[0];
-                int min_dist = std::abs(idx - nearest);
-                for (int pidx : pilot_carrier_indices) {
-                    int dist = std::abs(idx - pidx);
-                    if (dist < min_dist) {
-                        min_dist = dist;
-                        nearest = pidx;
-                    }
-                }
-                trial_channel_estimate[idx] = trial_channel_estimate[nearest];
-            }
-            channel_initialized = true;
-        }
-
-        // Equalize data carriers
-        std::vector<Complex> equalized;
-        equalized.reserve(data_carrier_indices.size());
-        for (int idx : data_carrier_indices) {
-            Complex H = trial_channel_estimate[idx];
-            float H_mag_sq = std::norm(H);
-            if (H_mag_sq < 1e-6f) H_mag_sq = 1e-6f;
-            Complex eq = freq_domain[idx] * std::conj(H) / H_mag_sq;
-            equalized.push_back(eq);
-        }
-
-        // DQPSK demodulation
-        if (config.modulation == Modulation::DQPSK) {
-            if (!trial_prev_equalized.empty()) {
-                for (size_t i = 0; i < equalized.size() && i < trial_prev_equalized.size(); ++i) {
-                    Complex diff = equalized[i] * std::conj(trial_prev_equalized[i]);
-                    float phase = std::atan2(diff.imag(), diff.real());
-                    float signal_power = std::abs(equalized[i]) * std::abs(trial_prev_equalized[i]);
-
-                    if (signal_power < 1e-6f) {
-                        trial_soft_bits.push_back(0.0f);
-                        trial_soft_bits.push_back(0.0f);
-                    } else {
-                        float scale = 2.0f * signal_power / noise_variance;
-                        static const float pi = 3.14159265358979f;
-                        trial_soft_bits.push_back(std::max(-10.0f, std::min(10.0f,
-                            scale * std::sin(phase + pi/4))));
-                        trial_soft_bits.push_back(std::max(-10.0f, std::min(10.0f,
-                            scale * std::cos(2 * phase))));
-                    }
-                }
-            }
-            trial_prev_equalized = equalized;
-        } else {
-            // BPSK fallback
-            for (const auto& eq : equalized) {
-                float llr = -2.0f * eq.real() / noise_variance;
-                trial_soft_bits.push_back(std::max(-10.0f, std::min(10.0f, llr)));
-            }
-        }
-    }
-
-    return trial_soft_bits;
-}
-
 
 } // namespace ultra

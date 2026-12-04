@@ -2403,11 +2403,6 @@ bool App::ensurePttReadyLocked(const AppSettings& settings) {
     return true;
 }
 
-bool App::ensurePttReady() {
-    std::lock_guard<std::mutex> lock(ptt_driver_mutex_);
-    return ensurePttReadyLocked(settings_);
-}
-
 void App::updateWaterfallFrequencyDisplay() {
     if (!waterfall_) {
         return;

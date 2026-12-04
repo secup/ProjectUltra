@@ -52,11 +52,7 @@ public:
     // MODE SELECTION
     // ========================================================================
 
-    // Recommend a waveform mode based on measured SNR
-    // Uses conservative thresholds calibrated for real HF channels
-    static protocol::WaveformMode recommendMode(float snr_db);
-
-    // NOTE: For modulation/rate selection, use protocol::recommendDataMode()
+    // NOTE: For waveform/modulation/rate selection, use protocol::recommendDataMode()
     // from waveform_selection.hpp instead
 
     // Get minimum SNR for a mode to work reliably

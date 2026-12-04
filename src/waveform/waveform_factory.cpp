@@ -120,20 +120,6 @@ std::string WaveformFactory::getModeName(protocol::WaveformMode mode) {
     }
 }
 
-protocol::WaveformMode WaveformFactory::recommendMode(float snr_db) {
-    // Legacy SNR-only thresholds on the unified in-band SNR convention.
-    // HF has multipath fading that requires margin vs AWGN
-
-    if (snr_db < 20.0f) {
-        // Low SNR: Use MC-DPSK with chirp sync
-        // Reliable from ~7 dB to 20 dB in-band
-        return protocol::WaveformMode::MC_DPSK;
-    } else {
-        // Mid/high SNR: OFDM with chirp sync (coherent modulation at high SNR)
-        return protocol::WaveformMode::OFDM_CHIRP;
-    }
-}
-
 // NOTE: recommendDataMode() removed - use protocol::recommendDataMode() from waveform_selection.hpp
 
 float WaveformFactory::getMinSNR(protocol::WaveformMode mode) {

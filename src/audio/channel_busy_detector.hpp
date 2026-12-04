@@ -100,7 +100,6 @@ public:
     void observeRms(float rms,
                     bool local_rx_blackout,
                     TimePoint now = Clock::now());
-    void setNoiseFloorEstimateRmsCeiling(float ceiling);
 
     bool isIdle() const;
     bool isIdleFor(std::chrono::milliseconds guard) const;

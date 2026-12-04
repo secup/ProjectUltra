@@ -17,8 +17,6 @@ struct WaterfallPalette {
     uint32_t colors[NUM_COLORS];  // ABGR format for OpenGL
 
     static WaterfallPalette createDefault();
-    static WaterfallPalette createGrayscale();
-    static WaterfallPalette createHeat();
 };
 
 class WaterfallWidget {
@@ -32,7 +30,6 @@ public:
     void setSampleRate(float rate);
     void setFrequencyRange(float min_hz, float max_hz);
     void setDynamicRange(float min_db, float max_db);
-    void setPalette(const WaterfallPalette& palette);
     void setRadioFrequency(std::optional<int64_t> frequency_hz, bool stale);
 
     // Feed audio samples (called from audio thread or main thread)

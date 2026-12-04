@@ -27,9 +27,6 @@ public:
     // Real forward FFT: N real -> N/2+1 complex
     void forwardReal(const Sample* in, Complex* out);
 
-    // Real inverse FFT: N/2+1 complex -> N real
-    void inverseReal(const Complex* in, Sample* out);
-
     size_t size() const { return size_; }
 
 private:

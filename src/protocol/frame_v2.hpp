@@ -498,8 +498,6 @@ struct ControlFrame {
 
     // Factory methods (by callsign)
     static ControlFrame makeProbe(const std::string& src, const std::string& dst);
-    static ControlFrame makeProbeAck(const std::string& src, const std::string& dst,
-                                      uint8_t snr_db, uint8_t recommended_rate);
     static ControlFrame makeAck(const std::string& src, const std::string& dst, uint16_t seq);
     static ControlFrame makeNack(const std::string& src, const std::string& dst,
                                   uint16_t seq, uint32_t cw_bitmap);
@@ -523,12 +521,6 @@ struct ControlFrame {
     // ACK -> sender holds rate.
     static ControlFrame makeGroupAck(const std::string& src, const std::string& dst,
                                      uint16_t group_seq, uint8_t quality_q = 0xFF);
-    // Whole-burst NACK (§14.30): the receiver decoded the descriptor but the
-    // interleaved group failed (0/8) — tell the sender to resend group_seq NOW
-    // rather than waiting out the group-ACK timeout (fast fade recovery).
-    static ControlFrame makeGroupNack(const std::string& src, const std::string& dst,
-                                      uint16_t group_seq);
-    static ControlFrame makeBeacon(const std::string& src);
     static ControlFrame makeKeepalive(const std::string& src, const std::string& dst);
     static ControlFrame makeDisconnect(const std::string& src, const std::string& dst);
     static ControlFrame makeModeChange(const std::string& src, const std::string& dst,
@@ -536,11 +528,6 @@ struct ControlFrame {
                                         float snr_db, float fading_index, uint8_t reason,
                                         uint8_t cw_count = 0,
                                         LadderRungId rung_id = LadderRungId::UNKNOWN);
-    static ControlFrame makeModeChangeByHash(const std::string& src, uint32_t dst_hash,
-                                              uint16_t seq, Modulation new_mod, CodeRate new_rate,
-                                              float snr_db, float fading_index, uint8_t reason,
-                                              uint8_t cw_count = 0,
-                                              LadderRungId rung_id = LadderRungId::UNKNOWN);
     static ControlFrame makeConnect(const std::string& src, const std::string& dst,
                                      uint8_t mode_capabilities, uint8_t preferred_mode);
     static ControlFrame makeConnectAck(const std::string& src, const std::string& dst,
@@ -548,14 +535,9 @@ struct ControlFrame {
     static ControlFrame makeConnectNak(const std::string& src, const std::string& dst);
 
     // Factory methods (by hash - for responding to frames when callsign is unknown)
-    static ControlFrame makeProbeAckByHash(const std::string& src, uint32_t dst_hash,
-                                            uint8_t snr_db, uint8_t recommended_rate);
     static ControlFrame makeConnectAckByHash(const std::string& src, uint32_t dst_hash,
                                               uint8_t negotiated_mode);
     static ControlFrame makeConnectNakByHash(const std::string& src, uint32_t dst_hash);
-    static ControlFrame makeAckByHash(const std::string& src, uint32_t dst_hash, uint16_t seq);
-    static ControlFrame makeNackByHash(const std::string& src, uint32_t dst_hash,
-                                        uint16_t seq, uint32_t cw_bitmap);
 
     // Serialize to exactly 20 bytes
     Bytes serialize() const;

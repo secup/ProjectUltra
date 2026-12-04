@@ -462,7 +462,6 @@ public:
     size_t multipathDelaySamples() const { return delay_samples_; }
 
     float actualCFO() const { return actual_cfo_hz_; }
-    float fadingMagnitude() const;
     std::complex<float> fadingTap1ForDiagnostics() const { return fading1_; }
     std::complex<float> fadingTap2ForDiagnostics() const { return fading2_; }
     float fadingAlphaForDiagnostics() const { return fading_alpha_; }

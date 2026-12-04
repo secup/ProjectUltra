@@ -222,22 +222,17 @@ public:
     // --- accessors for the decoder-side orchestration ---------------------------
 
     // Last-frame arrival memory (read-only; written only by noteFrameArrival* / seedArrivalAfterDelay
-    // / resetFrameArrivalTracking). Accessors let the decoder build its FrameArrivalSnapshot and log
-    // without touching the private fields.
-    bool    lastFrameArrivalValid() const { return last_frame_arrival_valid_; }
-    size_t  lastFrameStartSample() const { return last_frame_start_sample_; }
+    // / resetFrameArrivalTracking). The accessor lets the decoder log without touching the private
+    // fields.
     size_t  lastFrameEndSample() const { return last_frame_end_sample_; }
-    bool    lastFrameArrivalErrorValid() const { return last_frame_arrival_error_valid_; }
-    int64_t lastFrameArrivalErrorSamples() const { return last_frame_arrival_error_samples_; }
 
     // Warm-sync prediction state (PRIVATE — the decoder reads
-    // them via these getters for diagnostics/snapshot, and mutates them only through the controller's
+    // them via these getters for diagnostics, and mutates them only through the controller's
     // methods: noteGroupDelivered (force-WARM refresh), noteFrameArrival* (the cadence machine), and
     // clearRejectStreak (clear the COLD/RE_ACQUIRE light-sync reject counter on a fresh lock/reset)).
     uint64_t syncRejectStreak() const { return sync_reject_streak_; }
     int      consecutiveSyncMisses() const { return consecutive_sync_misses_; }
     float    frameArrivalConfidence() const { return frame_arrival_confidence_; }
-    bool     warmSyncActive() const { return warm_sync_active_; }
     void     clearRejectStreak() { sync_reject_streak_ = 0; }
 
     // ACK-LISTEN tone-lock guard.
@@ -305,7 +300,7 @@ public:
     protocol::v2::ControlFrame::BurstHeaderInfo last_burst_descriptor_{};
 
 private:
-    // Warm-sync prediction state (the decoder reads them via syncRejectStreak()/consecutiveSyncMisses()/frameArrivalConfidence()/warmSyncActive(),
+    // Warm-sync prediction state (the decoder reads them via syncRejectStreak()/consecutiveSyncMisses()/frameArrivalConfidence(),
     // and mutates them only through noteGroupDelivered / the noteFrameArrival* cadence machine /
     // clearRejectStreak). The controller's own methods + derivePhase() use them directly.
     uint64_t sync_reject_streak_ = 0;        // consecutive COLD/RE_ACQUIRE light-sync rejects
@@ -318,7 +313,7 @@ private:
     bool ack_listen_suppress_logged_ = false;    // once-per-window log throttle
 
     // Last-frame arrival memory (written only by noteFrameArrival* / seedArrivalAfterDelay /
-    // resetFrameArrivalTracking; read by the decoder via the lastFrame* accessors).
+    // resetFrameArrivalTracking; the decoder reads lastFrameEndSample()).
     bool     last_frame_arrival_valid_ = false;
     size_t   last_frame_start_sample_ = 0;
     size_t   last_frame_end_sample_ = 0;

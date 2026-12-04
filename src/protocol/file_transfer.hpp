@@ -324,8 +324,6 @@ private:
     void drainPendingChunks();  // overlap-aware: covered entries drop, straddlers tail-append
     bool processFileBlock(const Bytes& payload);
     void checkAndFinalizeReceive();  // CRC-check + write + callback once data is complete
-    uint32_t calculateCRC32(std::istream& stream);
-    uint32_t calculateCRC32File(const std::string& filepath);
     void resetTxState();
     void resetRxState();
     void notifyProgress();

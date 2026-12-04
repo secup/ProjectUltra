@@ -161,9 +161,6 @@ public:
         uint32_t symbol_ms =
             ultra::waveform::tone_burst_ack::kBaselineSymbolMs);
 
-    // Encode just the data portion (no preamble) - for testing
-    std::vector<float> encodeDataOnly(const Bytes& frame_data);
-
     // ========================================================================
     // CONFIGURATION ACCESS (for verification with decoder)
     // ========================================================================
@@ -180,9 +177,6 @@ public:
 
     // Get the waveform (for advanced use)
     IWaveform* getWaveform() { return waveform_.get(); }
-
-    // Verify config matches a decoder config (returns mismatch description or empty string)
-    std::string verifyConfigMatch(const EncoderConfig& decoder_config) const;
 
     // ========================================================================
     // INTERLEAVING CONTROL
@@ -233,8 +227,6 @@ public:
 
 
     void setPaprReductionEnabled(bool enable);
-    bool getPaprReductionEnabled() const { return papr_reduction_enabled_; }
-    void setPaprReductionThresholdDb(float threshold_db);
     float getPaprReductionThresholdDb() const { return papr_reduction_threshold_db_; }
     const phy::PaprReductionMeasurement& getLastPaprReductionMeasurement() const {
         return last_papr_reduction_;
