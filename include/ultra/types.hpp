@@ -79,6 +79,20 @@ enum class Modulation : uint8_t {
     AUTO = 0xFF, // Let responder decide based on SNR (for CONNECT frame)
 };
 
+// One OFDM frame's carriers as the receiver measured them (ofdm/effective_snr.hpp): per carrier its
+// decision-directed reading (dB, gain-corrected) and the fraction of its cells that were usable
+// (0: every cell erased, the carrier carried nothing), with the constellation whose decisions
+// produced the readings. The rate selector turns them into each rung's effective SNR.
+struct CarrierReading {
+    double reading_db = 0.0;
+    double weight = 0.0;
+};
+struct FrameCarrierReadings {
+    Modulation frame_mod = Modulation::AUTO;
+    std::vector<CarrierReading> carriers;  // empty: the frame was not measured
+    bool measured() const { return !carriers.empty(); }
+};
+
 // The 16-FSK family (one tone of 16 per symbol time, constant envelope).
 inline bool isMfskModulation(Modulation mod) {
     return mod == Modulation::MFSK16 || mod == Modulation::MFSK16_FAST;

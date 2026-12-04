@@ -307,10 +307,10 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
     // This group's frames join the effective-SNR window (and calibrate its margin against what
     // they delivered). Consumed once per group.
     if (geometry_known) {
-        evm_selector_.observeGroup(cur, burst_obs_frame_evm_db_, k, M, burst_obs_frame_eff_evm_db_);
+        evm_selector_.observeGroup(cur, burst_obs_frame_evm_db_, k, M, burst_obs_frame_carriers_);
     }
     burst_obs_frame_evm_db_.clear();
-    burst_obs_frame_eff_evm_db_.clear();
+    burst_obs_frame_carriers_.clear();
     // This group's worst within-frame variation joins the steadiness record (any unmeasured frame
     // makes the group's entry -1: it proves nothing).
     if (geometry_known) {
@@ -2167,7 +2167,7 @@ void Connection::resetAdaptiveDecisionState() {
     latent_ctl_.reset();
     evm_selector_.reset();
     burst_obs_frame_evm_db_.clear();
-    burst_obs_frame_eff_evm_db_.clear();
+    burst_obs_frame_carriers_.clear();
     latent_startup_probe_allowed_ = true;
     latent_startup_probe_waiting_ = false;
     latent_startup_probe_spent_ = false;

@@ -149,9 +149,9 @@ inline void wireModemToProtocol(ModemEngine& modem,
                     modem.getDopplerCoherenceScore(), modem.getDopplerCoherenceValid(),
                     modem.getDopplerCoherenceDopplerHz());
             }
-            // The group's per-frame effective SNR for the EVM rate selector.
+            // The group's per-frame EVM and carriers for the EVM rate selector.
             protocol.setBurstFrameEvms(modem.getLastGroupEvmSnrFrames(),
-                                       modem.getLastGroupEffectiveEvmFrames());
+                                       modem.getLastGroupFrameCarriers());
             protocol.setBurstFrameTemporalCvs(modem.getLastGroupTemporalCvFrames());
             protocol.onBurstGroupReceived(group_seq, frames, all_ok, quality, frame_mask,
                                           group_size, geometry_proven);

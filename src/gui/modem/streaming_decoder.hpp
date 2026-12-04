@@ -119,10 +119,9 @@ struct DecodeResult {
     bool has_evm_snr_db = false;
     float evm_snr_db = 0.0f;                 // Radio-agnostic decision-directed EVM SNR (Stage 1).
     size_t evm_carrier_count = 0;             // Fresh post-EQ decisions behind evm_snr_db.
-    // The same frame's multi-carrier effective SNR per coherent constellation (true SNR, dB;
-    // ofdm/effective_snr.hpp, order effective_snr::kModulations); NaN unmeasured.
-    bool has_eff_evm = false;
-    std::array<float, 5> eff_evm_db{};
+    // The same frame's carriers as measured (ofdm/effective_snr.hpp: the rate selector's
+    // per-rung effective SNR); empty when unmeasured.
+    FrameCarrierReadings frame_carriers;
     // This frame's physical channel SNR (training-span power vs its burst-time noise), when the
     // waveform measured one: per-reading physical evidence for the waveform-follow pick.
     bool has_physical_snr_db = false;
@@ -755,8 +754,8 @@ public:
     const std::vector<float>& getLastGroupEvmSnrFrames() const {
         return last_group_evm_snr_frames_;  // decode-thread/group-callback scope
     }
-    const std::vector<std::array<float, 5>>& getLastGroupEffectiveEvmFrames() const {
-        return last_group_eff_evm_frames_;  // decode-thread/group-callback scope
+    const std::vector<FrameCarrierReadings>& getLastGroupFrameCarriers() const {
+        return last_group_frame_carriers_;  // decode-thread/group-callback scope
     }
     // The group's frames' within-frame channel motion (normalized lag-1 autocovariance of each
     // carrier's pilot |H|, OFDMDemodulator getLastPilotTemporalAutocov; -1 where unmeasured).
@@ -1669,8 +1668,8 @@ private:
     // provenance is retained as NaN at its physical position; the group scalar
     // is published only with complete, geometry-proven coverage.
     std::vector<float> last_group_evm_snr_frames_;
-    // The same frames' multi-carrier effective readings (DecodeResult::eff_evm_db; NaN unmeasured).
-    std::vector<std::array<float, 5>> last_group_eff_evm_frames_;
+    // The same frames' carriers (DecodeResult::frame_carriers; empty where unmeasured).
+    std::vector<FrameCarrierReadings> last_group_frame_carriers_;
     std::vector<float> last_group_temporal_cv_frames_;
     std::vector<size_t> last_group_evm_carrier_counts_;
     void finalizeGroupEvmSnr(bool geometry_proven, int expected_physical_frames);

@@ -244,9 +244,8 @@ public:
     // did not run the demodulator from inheriting a prior frame's value.
     virtual bool takeEvmSnrEstimate(float& /*evm_snr_db*/,
                                     size_t& /*carrier_count*/) { return false; }
-    // This pass's multi-carrier effective SNR per coherent constellation (OFDMDemodulator::
-    // takeEffectiveEvm); one-shot.
-    virtual bool takeEffectiveEvm(std::array<float, 5>& /*readings_db*/) { return false; }
+    // This pass's carriers as measured (OFDMDemodulator::takeFrameCarriers); one-shot.
+    virtual bool takeFrameCarriers(FrameCarrierReadings& /*out*/) { return false; }
 
     // Estimated CFO from current signal (Hz)
     virtual float estimatedCFO() const = 0;

@@ -151,7 +151,7 @@ public:
     // without wire-proven group geometry. No ACK or selector sample is emitted.
     void onBurstOutcomeUnknown();
     void setBurstFrameEvms(const std::vector<float>& evm_db,
-                           const std::vector<std::array<float, 5>>& eff_db = {});  // EVM rate selector
+                           const std::vector<FrameCarrierReadings>& carriers = {});  // EVM rate selector
     void setBurstFrameTemporalCvs(const std::vector<float>& tcv);  // 500 Hz steadiness
     // Lock-free on purpose (atomic store in Connection): callable from the TX path while a
     // Connection callback holds the engine mutex.

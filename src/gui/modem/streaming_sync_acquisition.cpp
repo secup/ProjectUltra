@@ -87,7 +87,7 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
         // frame's EVM, and the group tail is available before its callback.
         result.has_evm_snr_db = waveform_->takeEvmSnrEstimate(
             result.evm_snr_db, result.evm_carrier_count);
-        result.has_eff_evm = waveform_->takeEffectiveEvm(result.eff_evm_db);
+        waveform_->takeFrameCarriers(result.frame_carriers);
         result.lts_fading_index = waveform_->getFadingIndex();
         result.lts_timing_offset_samples = waveform_->getLastTimingOffsetSamples();
         result.pilot_frequency_cv = waveform_->getLastPilotFrequencyCV();

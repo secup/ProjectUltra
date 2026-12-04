@@ -677,12 +677,8 @@ void StreamingDecoder::finalizeGroupEvmSnr(bool geometry_proven,
     last_group_temporal_cv_frames_.assign(
         static_cast<size_t>(std::max(0, expected_physical_frames)),
         std::numeric_limits<float>::quiet_NaN());
-    {
-        std::array<float, 5> unmeasured;
-        unmeasured.fill(std::numeric_limits<float>::quiet_NaN());
-        last_group_eff_evm_frames_.assign(
-            static_cast<size_t>(std::max(0, expected_physical_frames)), unmeasured);
-    }
+    last_group_frame_carriers_.assign(static_cast<size_t>(std::max(0, expected_physical_frames)),
+                                      FrameCarrierReadings{});
     for (size_t i = 0; i < burst_metric_templates_.size() && i < last_group_temporal_cv_frames_.size();
          ++i) {
         const float ac = burst_metric_templates_[i].pilot_temporal_autocov;
@@ -705,9 +701,7 @@ void StreamingDecoder::finalizeGroupEvmSnr(bool geometry_proven,
             return;
         }
         last_group_evm_snr_frames_[static_cast<size_t>(i)] = metric.evm_snr_db;
-        if (metric.has_eff_evm) {
-            last_group_eff_evm_frames_[static_cast<size_t>(i)] = metric.eff_evm_db;
-        }
+        last_group_frame_carriers_[static_cast<size_t>(i)] = metric.frame_carriers;
         last_group_evm_carrier_counts_[static_cast<size_t>(i)] =
             metric.evm_carrier_count;
         const double error_ratio =

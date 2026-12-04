@@ -85,6 +85,11 @@ float predictEvmAcrossRungsDb(float evm_a_db, const Choice& a, const Choice& b);
 // 1/e = (G_b/G_a)(1/eta_b - 1/D_b) + 1/D_a. 99 when rung b cannot decode at any SNR (D_b <= eta_b).
 float thresholdOnFramesOfRungDb(float eta_b_db, const Choice& a, const Choice& b);
 
+// The two numbers of a Choice those models use, linear: 1/D (0 unclipped) and G (1 unclipped). The
+// multi-carrier rate selector applies the same model carrier by carrier (effective_snr::ClipCarry).
+double invSdrLinear(const Choice& c);
+double powerGainLinear(const Choice& c);
+
 struct Result {
     bool applied = false;
     float h_db = 0.0f;

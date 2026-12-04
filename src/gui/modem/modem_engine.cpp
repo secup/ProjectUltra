@@ -1091,9 +1091,9 @@ std::vector<float> ModemEngine::getLastGroupTemporalCvFrames() const {
                               : std::vector<float>{};
 }
 
-std::vector<std::array<float, 5>> ModemEngine::getLastGroupEffectiveEvmFrames() const {
-    return streaming_decoder_ ? streaming_decoder_->getLastGroupEffectiveEvmFrames()
-                              : std::vector<std::array<float, 5>>{};
+std::vector<FrameCarrierReadings> ModemEngine::getLastGroupFrameCarriers() const {
+    return streaming_decoder_ ? streaming_decoder_->getLastGroupFrameCarriers()
+                              : std::vector<FrameCarrierReadings>{};
 }
 
 std::vector<float> ModemEngine::getLastGroupEvmSnrFrames() const {

@@ -102,8 +102,8 @@ struct OFDMDemodulator::Impl {
     std::vector<double> evm_pc_dd_, evm_pc_ee_, evm_pc_de_;
     std::vector<uint32_t> evm_pc_used_, evm_pc_cells_;
     Modulation evm_frame_mod_ = Modulation::AUTO;
-    bool last_eff_evm_valid_ = false;
-    std::array<float, 5> last_eff_evm_db_{};  // effective_snr::Readings
+    // The last finalized frame's carriers (effective_snr.hpp); one-shot via takeFrameCarriers.
+    FrameCarrierReadings last_frame_carriers_;
     // EVM SNR (dB) from the live accumulation.  This helper is private to the
     // frame finalizer: public readers only see last_evm_snr_db_ after the pass
     // that produced it has reached its own completion boundary.

@@ -674,13 +674,12 @@ void classify(const TrialOutcome& outcome, const Bytes& expected, Counts& counts
                    << "," << (pass ? 1 : 0) << ","
                    << (outcome.saw_result ? outcome.result.pilot_temporal_cv : -1.0f) << ","
                    << (outcome.saw_result ? outcome.result.pilot_temporal_autocov : -1.0f);
-        // The frame's multi-carrier effective SNR (true dB) for QPSK, 8PSK, 16QAM, 32QAM, 64QAM.
-        for (size_t m = 0; m < 5; ++m) {
-            frameLog() << ","
-                       << (outcome.saw_result && outcome.result.has_eff_evm
-                               ? outcome.result.eff_evm_db[m]
-                               : std::numeric_limits<float>::quiet_NaN());
-        }
+        // The frame's multi-carrier effective SNR (true dB, no clip carry) for QPSK, 8PSK, 16QAM,
+        // 32QAM, 64QAM.
+        const auto eff = outcome.saw_result
+                             ? ultra::effective_snr::effectiveSnrsDb(outcome.result.frame_carriers)
+                             : ultra::effective_snr::unmeasured();
+        for (size_t m = 0; m < eff.size(); ++m) frameLog() << "," << eff[m];
         frameLog() << "\n";
     }
     if (outcome.saw_result) {
@@ -1428,15 +1427,15 @@ BurstCounts measureBurst(const Args& args) {
                 // is the group's): "G,group_seq,frame,frames,decoded,pooled_evm_db,eff QPSK..64QAM".
                 if (frameLog().is_open()) {
                     const auto& pooled = decoder.getLastGroupEvmSnrFrames();
-                    const auto& eff = decoder.getLastGroupEffectiveEvmFrames();
+                    const auto& carriers = decoder.getLastGroupFrameCarriers();
                     const int decoded = static_cast<int>(std::bitset<16>(frame_mask).count());
                     for (size_t i = 0; i < pooled.size(); ++i) {
                         frameLog() << "G," << group_seq << "," << i << "," << pooled.size() << ","
                                    << decoded << "," << pooled[i];
-                        for (size_t m = 0; m < 5; ++m) {
-                            frameLog() << "," << (i < eff.size() ? eff[i][m]
-                                                                 : std::numeric_limits<float>::quiet_NaN());
-                        }
+                        const auto eff = i < carriers.size()
+                                             ? ultra::effective_snr::effectiveSnrsDb(carriers[i])
+                                             : ultra::effective_snr::unmeasured();
+                        for (size_t m = 0; m < eff.size(); ++m) frameLog() << "," << eff[m];
                         frameLog() << "\n";
                     }
                 }

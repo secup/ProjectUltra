@@ -710,12 +710,12 @@ public:
     // The EVM rate selector: every data frame's EVM SNR for THIS group (decoder-ordered; NaN where a
     // frame was not measured). Fed BEFORE onBurstGroupReceived so the rung command this
     // group's ACK carries uses it; consumed once.
-    // eff_db: the same frames' multi-carrier effective readings per coherent constellation
-    // (ofdm/effective_snr.hpp; empty when the receiver measured none).
+    // carriers: the same frames' carriers as measured (ofdm/effective_snr.hpp; empty when the
+    // receiver measured none).
     void setBurstFrameEvms(const std::vector<float>& evm_db,
-                           const std::vector<std::array<float, 5>>& eff_db = {}) {
+                           const std::vector<FrameCarrierReadings>& carriers = {}) {
         burst_obs_frame_evm_db_ = evm_db;
-        burst_obs_frame_eff_evm_db_ = eff_db;
+        burst_obs_frame_carriers_ = carriers;
     }
     // The same group's frames' power-weighted raw temporal CV^2 of the pilot magnitudes (-1 where
     // unmeasured); with the frames' EVM, the 500 Hz steadiness test (connection_policy::
@@ -1443,7 +1443,7 @@ private:
     // This group's per-data-frame EVM SNR (dB, NaN = not measured), fed by the modem binding
     // before onBurstGroupReceived and consumed by the selector exactly once.
     std::vector<float> burst_obs_frame_evm_db_;
-    std::vector<std::array<float, 5>> burst_obs_frame_eff_evm_db_;
+    std::vector<FrameCarrierReadings> burst_obs_frame_carriers_;
     std::vector<float> burst_obs_frame_tcv_;
     // The last three groups' worst within-frame variation (-1: a group with an unmeasured frame).
     std::array<float, 3> recent_group_max_tcv_{{-1.0f, -1.0f, -1.0f}};

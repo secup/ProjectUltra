@@ -681,14 +681,18 @@ them from the channel-SNR waterfall: EVM and channel SNR differ by fading- and r
 amounts, and only the EVM-domain threshold is channel-independent.
 **Test:** `EvmRateSelector` (`test_thresholds_are_ordered`).
 
-### INV-RATE-EVM-003: a rung is judged on the mutual information its code would see
+### INV-RATE-EVM-004: a rung is judged on the mutual information its code would see
 
 **Rule:** for a frame with per-carrier sums, rung r = (constellation m, rate R) succeeds with
 `miDecodeProbability(r, snr) = logistic((I_m(snr) - R - gap_r) / kMiWaterfallBits)`, where snr is the
 frame's multi-carrier effective SNR for m (`effective_snr::effectiveSnrsDb`: each carrier's
 decision-directed reading mapped to a true SNR through the frame constellation's decision model, the
 carriers' BICM mutual information per bit averaged with erased cells at zero, inverted) shifted by r's
-outer-loop margin and the peak-control carry (`EvmRateSelector::frameSuccessOn`). gap_r
+outer-loop margin (`EvmRateSelector::frameSuccessOn`). A frame of another rung is carried to r's
+transmitter clip CARRIER BY CARRIER, before the pooling (`effective_snr::ClipCarry`,
+`EvmRateSelector::rungReadings`: 1/theta = (1/gamma - 1/D_frame) G_frame/G_r, gamma_r = 1/(1/theta +
+1/D_r)); never shift the pooled SNR by the carry - the pooling is nonlinear, and a pooled shift credits
+erased carriers with what only the live ones gain (BUG-MI-PEAK-CARRY-AFTER-POOLING). gap_r
 (`miCodeGapBits`) is measured, per rung, over AWGN, Good, Moderate and an IF filter together. The pooled
 reading against the per-rung pooled threshold stays only as the fallback for a frame without per-carrier
 sums. Never judge a rung on a pooled reading across carriers of different SNR: it is a harmonic-style mean
@@ -700,7 +704,8 @@ regenerates the table and re-measures the gaps (`measure_ack_fer --frame-log`, b
 without a 300-2700 Hz filter: pooled per-rung thresholds 2252, MI model 1550 (joint gap) / 1504 (per rung).
 GUI gate A/B behind the filter: AWGN 10/15/20 dB +14/+14/+7 %, Good even; without a filter even (9
 cases within +-4 %).
-**Test:** `EffectiveSnr`, `EvmRateSelector` (`test_effective_readings_judge_each_rung`).
+**Test:** `EffectiveSnr`, `EvmRateSelector` (`test_effective_readings_judge_each_rung`),
+`EvmRateSelectorClipped` (production peak control: `test_clip_carry_is_per_carrier`).
 
 ### INV-RATE-EVM-002: the outer-loop margin calibrates; it never tracks fades
 

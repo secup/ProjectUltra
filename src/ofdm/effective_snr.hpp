@@ -28,6 +28,9 @@
 // constellation's decode thresholds, so the inversion is exact where decisions are made; above
 // saturation snr_eff is clamped to it, which no threshold reaches.
 //
+// A transmitter that clips each rung at its own headroom changes every carrier's SNR between rungs;
+// ClipCarry applies that per carrier before the pooling (the rate selector's per-rung readings).
+//
 // Pure functions; the two reading tables are built once (thread-safe statics) from dd_evm.
 #include <algorithm>
 #include <array>
@@ -163,36 +166,86 @@ inline double trueSnrAtReadingDb(Modulation mod, double reading_db) {
                                   detail::kTrueStepDb, reading_db);
 }
 
-// One carrier of a frame: its decision-directed reading (dB) and the fraction of its cells that
-// were usable (0 = every cell erased: the carrier carried nothing).
-struct CarrierReading {
-    double reading_db = 0.0;
-    double weight = 0.0;
-};
+// One carrier of a frame and one frame's carriers (ultra/types.hpp).
+using CarrierReading = ultra::CarrierReading;
+using FrameCarriers = ultra::FrameCarrierReadings;
 
-// The frame's effective SNR (true, dB) for every constellation, from its carriers (frame_mod: the
-// constellation the frame was sent on, whose decisions produced the readings). Unmeasured (NaN)
-// when the frame's constellation has no decision model or no carrier was usable.
-inline Readings effectiveSnrsDb(Modulation frame_mod, const std::vector<CarrierReading>& carriers) {
-    Readings out = unmeasured();
-    if (carriers.empty() || !detail::readingTable(frame_mod).valid) return out;
-    std::vector<double> true_snr(carriers.size());
+// A frame's carriers on the true-SNR scale: each reading mapped back through the frame
+// constellation's decision model, each weight clamped to [0, 1]. usable = the sum of the weights
+// (0: nothing to pool).
+struct CarrierSnrs {
+    std::vector<double> snr_db;
+    std::vector<double> weight;
     double usable = 0.0;
+};
+inline CarrierSnrs trueCarrierSnrs(Modulation frame_mod, const std::vector<CarrierReading>& carriers) {
+    CarrierSnrs out;
+    if (carriers.empty() || !detail::readingTable(frame_mod).valid) return out;
+    out.snr_db.resize(carriers.size());
+    out.weight.resize(carriers.size());
     for (size_t k = 0; k < carriers.size(); ++k) {
-        true_snr[k] = trueSnrAtReadingDb(frame_mod, carriers[k].reading_db);
-        usable += carriers[k].weight;
-    }
-    if (!(usable > 0.0)) return out;
-    for (size_t m = 0; m < kCount; ++m) {
-        const Modulation target = kModulations[m];
-        double mi = 0.0;
-        for (size_t k = 0; k < carriers.size(); ++k) {
-            mi += std::clamp(carriers[k].weight, 0.0, 1.0) * miPerBit(target, true_snr[k]);
-        }
-        mi /= static_cast<double>(carriers.size());
-        out[m] = static_cast<float>(snrForMiDb(target, mi));
+        out.snr_db[k] = trueSnrAtReadingDb(frame_mod, carriers[k].reading_db);
+        out.weight[k] = std::clamp(carriers[k].weight, 0.0, 1.0);
+        out.usable += out.weight[k];
     }
     return out;
+}
+
+// A transmitter that clips each rung at its own headroom (ultra/peak_control.hpp) gives a frame's
+// carriers the clip floor and power gain of the frame's rung; a candidate rung's frames would carry
+// its own. On every carrier 1/gamma = 1/theta + 1/D (theta the thermal SNR at the rung's power, D the
+// clip's signal-to-distortion ratio, linear), and theta scales with the clip's power gain G:
+//
+//     1/theta_r = (1/gamma_f - 1/D_f) G_f / G_r,        gamma_r = 1 / (1/theta_r + 1/D_r)
+//
+// (peak_control::predictEvmAcrossRungsDb's model). It is applied per carrier, BEFORE the mutual
+// information is pooled: the pooling is nonlinear, so a shift of the pooled SNR credits carriers a
+// filter or a fade erased with what only the live ones gain (BUG-MI-PEAK-CARRY-AFTER-POOLING). A
+// carrier at or above the frame's clip floor (scatter around it) has no thermal part left: theta is
+// infinite and the carrier reads the target's floor.
+struct ClipCarry {
+    double inv_sdr_frame = 0.0;           // 1/D_f (0: the frame was not clipped)
+    double inv_sdr_target = 0.0;          // 1/D_r
+    double gain_frame_over_target = 1.0;  // G_f / G_r, linear power
+    bool identity() const {
+        return inv_sdr_frame == 0.0 && inv_sdr_target == 0.0 && gain_frame_over_target == 1.0;
+    }
+};
+inline double carryTrueSnrDb(double snr_db, const ClipCarry& c) {
+    if (c.identity()) return snr_db;
+    const double inv_theta =
+        std::max(0.0, std::pow(10.0, -snr_db / 10.0) - c.inv_sdr_frame) * c.gain_frame_over_target;
+    const double inv_gamma = inv_theta + c.inv_sdr_target;
+    return inv_gamma > 0.0 ? -10.0 * std::log10(inv_gamma) : static_cast<double>(dd_evm::kMaxTrueSnrDb);
+}
+
+// The effective SNR (true, dB) of constellation `target` over a frame's carriers, each carried to the
+// target rung's clip first. NaN when the constellation has no table or no carrier was usable.
+inline float effectiveSnrDb(const CarrierSnrs& c, Modulation target, const ClipCarry& carry = {}) {
+    if (!(c.usable > 0.0) || !detail::miTable(target)) {
+        return std::numeric_limits<float>::quiet_NaN();
+    }
+    double mi = 0.0;
+    for (size_t k = 0; k < c.snr_db.size(); ++k) {
+        if (c.weight[k] > 0.0) mi += c.weight[k] * miPerBit(target, carryTrueSnrDb(c.snr_db[k], carry));
+    }
+    mi /= static_cast<double>(c.snr_db.size());
+    return static_cast<float>(snrForMiDb(target, mi));
+}
+
+// The frame's effective SNR (true, dB) for every constellation, from its carriers as they are (no
+// clip carry; frame_mod: the constellation the frame was sent on, whose decisions produced the
+// readings). Unmeasured (NaN) when the frame's constellation has no decision model or no carrier
+// was usable.
+inline Readings effectiveSnrsDb(Modulation frame_mod, const std::vector<CarrierReading>& carriers) {
+    Readings out = unmeasured();
+    const CarrierSnrs c = trueCarrierSnrs(frame_mod, carriers);
+    if (!(c.usable > 0.0)) return out;
+    for (size_t m = 0; m < kCount; ++m) out[m] = effectiveSnrDb(c, kModulations[m]);
+    return out;
+}
+inline Readings effectiveSnrsDb(const FrameCarriers& frame) {
+    return effectiveSnrsDb(frame.frame_mod, frame.carriers);
 }
 
 }  // namespace effective_snr

@@ -40,7 +40,7 @@ void OFDMDemodulator::Impl::beginEvmSnrFrame() {
     last_evm_snr_db_ = 0.0f;
     last_evm_carrier_count_ = 0;
     clearPerCarrierEvm(evm_pc_dd_, evm_pc_ee_, evm_pc_de_, evm_pc_used_, evm_pc_cells_);
-    last_eff_evm_valid_ = false;
+    last_frame_carriers_ = {};
 }
 
 void OFDMDemodulator::Impl::finalizeAndResetEvmSnr() {
@@ -56,11 +56,11 @@ void OFDMDemodulator::Impl::finalizeAndResetEvmSnr() {
                   last_evm_snr_db_, evm_carrier_count_);
         // The multi-carrier effective SNR of the same cells (effective_snr.hpp): each carrier's
         // gain-corrected reading, weighted by the fraction of its cells that were usable.
-        std::vector<effective_snr::CarrierReading> carriers;
+        std::vector<CarrierReading> carriers;
         carriers.reserve(64);
         for (size_t b = 0; b < evm_pc_cells_.size(); ++b) {
             if (evm_pc_cells_[b] == 0) continue;
-            effective_snr::CarrierReading c;
+            CarrierReading c;
             if (evm_pc_used_[b] >= 2 && evm_pc_ee_[b] > 0.0) {
                 const double noise =
                     evm_pc_dd_[b] - (evm_pc_de_[b] * evm_pc_de_[b]) / evm_pc_ee_[b];
@@ -70,12 +70,12 @@ void OFDMDemodulator::Impl::finalizeAndResetEvmSnr() {
             carriers.push_back(c);
         }
         const auto eff = effective_snr::effectiveSnrsDb(evm_frame_mod_, carriers);
-        last_eff_evm_valid_ = false;
-        for (size_t m = 0; m < eff.size(); ++m) {
-            last_eff_evm_db_[m] = eff[m];
-            last_eff_evm_valid_ = last_eff_evm_valid_ || std::isfinite(eff[m]);
-        }
-        if (last_eff_evm_valid_) {
+        bool any = false;
+        for (const float e : eff) any = any || std::isfinite(e);
+        last_frame_carriers_ = {};
+        if (any) {
+            last_frame_carriers_.frame_mod = evm_frame_mod_;
+            last_frame_carriers_.carriers = carriers;
             LOG_DEMOD(INFO,
                       "EVM effective SNR (%zu carriers): QPSK %.1f 8PSK %.1f 16QAM %.1f 32QAM %.1f "
                       "64QAM %.1f dB true (pooled reading %.1f = true %.1f, %s)",
@@ -155,12 +155,12 @@ float OFDMDemodulator::getEvmSnrDb() const {
     return impl_->last_evm_snr_db_;
 }
 
-bool OFDMDemodulator::takeEffectiveEvm(std::array<float, 5>& readings_db) {
-    if (!impl_->last_eff_evm_valid_) {
+bool OFDMDemodulator::takeFrameCarriers(FrameCarrierReadings& out) {
+    if (!impl_->last_frame_carriers_.measured()) {
         return false;
     }
-    readings_db = impl_->last_eff_evm_db_;
-    impl_->last_eff_evm_valid_ = false;
+    out = std::move(impl_->last_frame_carriers_);
+    impl_->last_frame_carriers_ = {};
     return true;
 }
 

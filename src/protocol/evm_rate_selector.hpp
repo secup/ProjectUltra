@@ -66,6 +66,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include "frame_v2.hpp"
@@ -255,7 +256,7 @@ public:
 
     void reset() {
         ring_.fill(0.0f);
-        ring_eff_.fill(effective_snr::unmeasured());
+        ring_eff_.fill(unmeasuredRungs());
         ring_mod_.fill(Modulation::AUTO);
         ring_rung_.fill(kRungIdxNone);
         ring_group_.fill(0);
@@ -268,23 +269,52 @@ public:
         flat_fading_link_ = false;
     }
 
-    // Rung r's success on one received frame. With the frame's multi-carrier effective SNR for r's
-    // constellation: the code family's mutual-information model (miDecodeProbability), the SNR shifted
-    // by r's calibration margin and by the peak-control carry between the frame's rung and r (both dB).
-    // Without it: the pooled reading against r's threshold on the frame's reading scale.
-    float frameSuccessOn(float pooled_db, Modulation frame_mod, const effective_snr::Readings& eff,
-                         uint8_t rung, uint8_t frame_rung, float margin_db) const {
-        const float eta_on_frames = thresholdOnFrames(rung, frame_mod);
-        const float eta_peak = peakAdjusted(eta_on_frames, rung, frame_rung);
-        if (rung >= kRungIdxQpskR14 && rung < kRungIdxCount) {
-            const CoherentPick cp = coherentRungFromIndex(rung);
-            const int m = effective_snr::indexOf(cp.mod);
-            if (m >= 0 && std::isfinite(eff[static_cast<size_t>(m)])) {
-                const double snr = static_cast<double>(eff[static_cast<size_t>(m)]) - margin_db -
-                                   (eta_peak - eta_on_frames);
-                return miDecodeProbability(rung, snr);
-            }
+    // Each frame's effective SNR for every rung (true dB, NaN where not measured): rung r's
+    // constellation over the frame's carriers, each carrier first carried from the frame's rung's
+    // clip to r's (effective_snr::ClipCarry).
+    using RungReadings = std::array<float, kRungIdxCount>;
+    static RungReadings unmeasuredRungs() {
+        RungReadings r;
+        r.fill(std::numeric_limits<float>::quiet_NaN());
+        return r;
+    }
+    // The peak-control clip model between a frame of rung `frame_rung` and rung `target`, both at
+    // their own chooseHeadroom choice (identity with peak control off or on the frame's own rung).
+    static effective_snr::ClipCarry clipCarry(uint8_t frame_rung, uint8_t target) {
+        const auto coherent = [](uint8_t r) { return r >= kRungIdxQpskR14 && r < kRungIdxCount; };
+        if (!peak_control::enabled() || frame_rung == target || !coherent(frame_rung) ||
+            !coherent(target)) {
+            return {};
         }
+        const auto a = peak_control::chooseHeadroom(evmDecodeThresholdDb(frame_rung));
+        const auto b = peak_control::chooseHeadroom(evmDecodeThresholdDb(target));
+        return {peak_control::invSdrLinear(a), peak_control::invSdrLinear(b),
+                peak_control::powerGainLinear(a) / peak_control::powerGainLinear(b)};
+    }
+    // A frame of rung `frame_rung` (kRungIdxNone: not a coherent rung) as every rung would see it.
+    static RungReadings rungReadings(uint8_t frame_rung, const FrameCarrierReadings& frame) {
+        RungReadings out = unmeasuredRungs();
+        if (!frame.measured()) return out;
+        const auto snrs = effective_snr::trueCarrierSnrs(frame.frame_mod, frame.carriers);
+        if (!(snrs.usable > 0.0)) return out;
+        for (uint8_t r = kRungIdxQpskR14; r < kRungIdxCount; ++r) {
+            const Modulation m = coherentRungFromIndex(r).mod;
+            if (effective_snr::indexOf(m) < 0) continue;
+            out[r] = effective_snr::effectiveSnrDb(snrs, m, clipCarry(frame_rung, r));
+        }
+        return out;
+    }
+
+    // Rung r's success on one received frame. With the frame's effective SNR for r: the code family's
+    // mutual-information model (miDecodeProbability), the SNR shifted by r's calibration margin.
+    // Without it: the pooled reading against r's threshold on the frame's reading scale, carried
+    // between the two rungs' clips.
+    float frameSuccessOn(float pooled_db, Modulation frame_mod, const RungReadings& eff,
+                         uint8_t rung, uint8_t frame_rung, float margin_db) const {
+        if (rung >= kRungIdxQpskR14 && rung < kRungIdxCount && std::isfinite(eff[rung])) {
+            return miDecodeProbability(rung, static_cast<double>(eff[rung]) - margin_db);
+        }
+        const float eta_peak = peakAdjusted(thresholdOnFrames(rung, frame_mod), rung, frame_rung);
         return successAt(pooled_db, eta_peak, margin_db);
     }
     static float successAt(float evm_db, float eta_db, float margin_db) {
@@ -294,9 +324,9 @@ public:
 
     // One received group: its rung, each data frame's EVM (non-finite = not measured), and how
     // many of its `frames` decoded. Unmeasured frames are skipped, not counted as fades.
-    // eff_db: the same frames' multi-carrier effective readings (empty or NaN where unmeasured).
+    // carriers: the same frames' carriers as measured (empty where unmeasured).
     void observeGroup(uint8_t rung, const std::vector<float>& evm_db, int delivered, int frames,
-                      const std::vector<effective_snr::Readings>& eff_db = {}) {
+                      const std::vector<FrameCarrierReadings>& carriers = {}) {
         int measured = 0;
         float predicted = 0.0f;
         const bool coherent_rung = rung >= kRungIdxQpskR14 && rung < kRungIdxCount;
@@ -306,8 +336,9 @@ public:
             const float e = evm_db[f];
             if (!std::isfinite(e)) continue;
             ++measured;
-            const effective_snr::Readings eff =
-                f < eff_db.size() ? eff_db[f] : effective_snr::unmeasured();
+            const RungReadings eff =
+                f < carriers.size() ? rungReadings(coherent_rung ? rung : kRungIdxNone, carriers[f])
+                                    : unmeasuredRungs();
             if (rung < kRungIdxCount) {
                 predicted += frameSuccessOn(e, frame_mod, eff, rung, coherent_rung ? rung : kRungIdxNone,
                                             marginFor(rung));
@@ -544,9 +575,9 @@ private:
     mutable std::array<std::array<CrossThreshold, 5>, kRungIdxCount> cross_{};
 
     std::array<float, kWindowFrames> ring_{};
-    // Each frame's multi-carrier effective SNR per constellation (effective_snr.hpp, true dB; NaN
-    // where not measured): what rung r's code would see of that frame's carriers.
-    std::array<effective_snr::Readings, kWindowFrames> ring_eff_{};
+    // Each frame's effective SNR per rung (rungReadings; NaN where not measured): what rung r's code
+    // would see of that frame's carriers.
+    std::array<RungReadings, kWindowFrames> ring_eff_{};
     std::array<Modulation, kWindowFrames> ring_mod_{};
     std::array<uint8_t, kWindowFrames> ring_rung_{};  // coherent rung each frame was sent on
     std::array<int, kWindowFrames> ring_group_{};  // observeGroup ordinal of each frame

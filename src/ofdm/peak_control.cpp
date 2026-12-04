@@ -117,6 +117,9 @@ double inv(const Choice& c) { return c.h_db < 0.0f ? 0.0 : invDb(c.sdr_db); }  /
 double g(const Choice& c) { return c.h_db < 0.0f ? 1.0 : std::pow(10.0, c.curve_g_db / 10.0); }
 }  // namespace
 
+double invSdrLinear(const Choice& c) { return inv(c); }
+double powerGainLinear(const Choice& c) { return g(c); }
+
 float predictEvmAcrossRungsDb(float evm_a_db, const Choice& a, const Choice& b) {
     const double th_a = invDb(evm_a_db) - inv(a);  // 1/gamma_thermal at rung a
     if (!(th_a > 0.0)) return -99.0f;

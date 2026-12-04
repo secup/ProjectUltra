@@ -19,6 +19,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <string>
 #include <vector>
 
 using namespace ultra;
@@ -336,7 +337,6 @@ void test_steady_channel() {
 // a rung on the mutual information its code would see of the frame's carriers.
 void test_effective_readings_judge_each_rung() {
     namespace es = ultra::effective_snr;
-    auto eff_frames = [](const es::Readings& r, int n) { return std::vector<es::Readings>(n, r); };
     // 1. Flat channel: each rung's 50 % point sits at its measured AWGN decode threshold (true SNR,
     //    measure_ack_fer burst groups 2026-12-04, AWGN only; the gaps were fitted on AWGN + Good).
     struct Point { uint8_t rung; double measured_db; };
@@ -360,10 +360,11 @@ void test_effective_readings_judge_each_rung() {
     const float good = static_cast<float>(es::readingAtTrueSnrDb(Modulation::QPSK, 20.0));
     std::vector<es::CarrierReading> carriers(44, {good, 1.0});
     for (int i = 0; i < 15; ++i) carriers.push_back({good, 0.0});
-    const auto eff = es::effectiveSnrsDb(Modulation::QPSK, carriers);
+    const FrameCarrierReadings frame{Modulation::QPSK, carriers};
     EvmRateSelector pooled_only, effective;
     pooled_only.observeGroup(kRungIdxQpskR12, frames(good, 5), 5, 5);
-    effective.observeGroup(kRungIdxQpskR12, frames(good, 5), 5, 5, eff_frames(eff, 5));
+    effective.observeGroup(kRungIdxQpskR12, frames(good, 5), 5, 5,
+                           std::vector<FrameCarrierReadings>(5, frame));
     std::cout << "  15 of 59 carriers erased at 20 dB: P(64QAM R3/4) pooled "
               << pooled_only.successProb(kRungIdxQam64R34) << " effective "
               << effective.successProb(kRungIdxQam64R34) << "; P(16QAM R2/3) "
@@ -377,7 +378,77 @@ void test_effective_readings_judge_each_rung() {
           "erased carriers: 16QAM R2/3 and QPSK R1/2 still carry their rate");
 }
 
-int main() {
+// Peak control ON (CTest EvmRateSelectorClipped, the production default): a frame of QPSK R1/2
+// (clipped hard, a low clip floor and the largest power gain) judged for 64QAM R3/4 (clipped
+// lightly). The clip carry is applied per carrier BEFORE the mutual information is pooled
+// (BUG-MI-PEAK-CARRY-AFTER-POOLING): until 2026-12-04 the selector pooled first and then shifted the
+// pooled SNR by the clip carry, which credited erased carriers with what only the live ones gain
+// (P(64QAM R3/4) 0.9999 on a frame whose quarter of carriers carried nothing).
+void test_clip_carry_is_per_carrier() {
+    std::cout << "test_clip_carry_is_per_carrier\n";
+    namespace es = effective_snr;
+    CHECK(peak_control::enabled(), "run with production peak control");
+    const auto a = peak_control::chooseHeadroom(evmDecodeThresholdDb(kRungIdxQpskR12));
+    const auto b = peak_control::chooseHeadroom(evmDecodeThresholdDb(kRungIdxQam64R34));
+    CHECK(a.sdr_db < b.sdr_db && a.curve_g_db > b.curve_g_db,
+          "QPSK R1/2 clips harder than 64QAM R3/4 (lower floor, more power)");
+    // Every live carrier at a thermal 25 dB at QPSK R1/2's power: on its clipped frame it reads the
+    // thermal noise plus the clip's distortion.
+    const double thermal_db = 25.0;
+    const double gamma_frame_db =
+        -10.0 * std::log10(std::pow(10.0, -thermal_db / 10.0) + peak_control::invSdrLinear(a));
+    const double reading = es::readingAtTrueSnrDb(Modulation::QPSK, gamma_frame_db);
+    FrameCarrierReadings full{Modulation::QPSK, std::vector<CarrierReading>(59, {reading, 1.0})};
+    FrameCarrierReadings cut = full;
+    for (int k = 0; k < 15; ++k) cut.carriers[static_cast<size_t>(k)].weight = 0.0;
+
+    // A flat frame: the carry is the clip model on the one SNR (the effective SNR's identity).
+    const auto carry = EvmRateSelector::clipCarry(kRungIdxQpskR12, kRungIdxQam64R34);
+    const double gamma_target_db = es::carryTrueSnrDb(gamma_frame_db, carry);
+    const double model_db =
+        -10.0 * std::log10(std::pow(10.0, -(thermal_db - (a.curve_g_db - b.curve_g_db)) / 10.0) +
+                           peak_control::invSdrLinear(b));
+    const auto rr_full = EvmRateSelector::rungReadings(kRungIdxQpskR12, full);
+    std::cout << "  QPSK R1/2 frame " << gamma_frame_db << " dB true -> 64QAM R3/4 frame "
+              << gamma_target_db << " dB (model " << model_db << "), effective "
+              << rr_full[kRungIdxQam64R34] << " dB\n";
+    CHECK(std::fabs(gamma_target_db - model_db) < 0.01,
+          "the carry moves the thermal SNR by the power difference and swaps the clip floors");
+    CHECK(std::fabs(rr_full[kRungIdxQam64R34] - gamma_target_db) < 0.1,
+          "flat frame: the effective SNR is the carried SNR");
+    CHECK(std::fabs(rr_full[kRungIdxQpskR12] - gamma_frame_db) < 0.1,
+          "flat frame on its own rung: no carry");
+
+    EvmRateSelector s_full, s_cut;
+    s_full.observeGroup(kRungIdxQpskR12, frames(static_cast<float>(reading), 5), 5, 5,
+                        std::vector<FrameCarrierReadings>(5, full));
+    s_cut.observeGroup(kRungIdxQpskR12, frames(static_cast<float>(reading), 5), 5, 5,
+                       std::vector<FrameCarrierReadings>(5, cut));
+    const auto rr_cut = EvmRateSelector::rungReadings(kRungIdxQpskR12, cut);
+    std::cout << "  P(64QAM R3/4): every carrier live " << s_full.successProb(kRungIdxQam64R34)
+              << ", 15 of 59 erased " << s_cut.successProb(kRungIdxQam64R34) << " (effective "
+              << rr_cut[kRungIdxQam64R34] << " dB); P(QPSK R1/2) erased "
+              << s_cut.successProb(kRungIdxQpskR12) << "\n";
+    CHECK(s_full.successProb(kRungIdxQam64R34) > 0.9f,
+          "every carrier live: 64QAM R3/4 decodes at its own clip floor");
+    CHECK(s_cut.successProb(kRungIdxQam64R34) < 0.1f,
+          "erased carriers stay erased at the target rung's clip");
+    CHECK(s_cut.successProb(kRungIdxQpskR12) > 0.99f, "erased carriers: QPSK R1/2 still carries");
+    // Per carrier the erased quarter carries no bits at any clip: the pooled MI is at most the live
+    // fraction of the live carriers' MI at the target's floor.
+    const double mi_cut = es::miPerBit(Modulation::QAM64, rr_cut[kRungIdxQam64R34]);
+    CHECK(mi_cut <= 44.0 / 59.0 * es::miPerBit(Modulation::QAM64, gamma_target_db) + 1e-3,
+          "the erased carriers add no mutual information");
+}
+
+int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "--clipped") {
+        std::cout << "=== EVM Rate Selector Tests (peak control on) ===\n";
+        test_clip_carry_is_per_carrier();
+        std::cout << (tests_failed == 0 ? "PASS" : "FAIL") << ": "
+                  << (tests_run - tests_failed) << "/" << tests_run << " checks\n";
+        return tests_failed == 0 ? 0 : 1;
+    }
     std::cout << "=== EVM Rate Selector Tests ===\n";
     test_margin_is_visible_from_any_rung();
     test_effective_readings_judge_each_rung();

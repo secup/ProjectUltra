@@ -10,7 +10,7 @@ Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
 
 ### BUG-MI-RATE-FAST-FADING-OPTIMISTIC (open, 2026-12-04) — P3: the per-carrier effective SNR averages each carrier over the whole frame, so fast fading inside a frame reads optimistic
 
-The multi-carrier effective SNR (INV-RATE-EVM-003) measures one SNR per carrier per frame. On fast fading
+The multi-carrier effective SNR (INV-RATE-EVM-004) measures one SNR per carrier per frame. On fast fading
 the channel moves inside the frame and the code sees the mean of the per-cell mutual information, not the
 mutual information of the frame-averaged SNR (concave: Jensen), so the measured decode gap is 0.02-0.05
 bit larger on Good/Moderate than on AWGN (measure_ack_fer, 3861 groups) and one gap per rung over-predicts
@@ -3759,7 +3759,7 @@ moved with the filter (8PSK R2/3 by 1.2 dB): the metric was not what the code se
 (DATA-U, 3000 Hz) cuts only the low edge, 141 Hz -14 dB .. 375 Hz -3 dB (measured from its band noise).
 
 **Fixed:** the multi-carrier effective SNR (ofdm/effective_snr.hpp, per-carrier sums in the equalizer)
-and the mutual-information decode model (`miDecodeProbability`, per-rung measured gaps; INV-RATE-EVM-003).
+and the mutual-information decode model (`miDecodeProbability`, per-rung measured gaps; INV-RATE-EVM-004).
 Adapts to any filter shape (low cut, high cut, narrow, IF shift, notches) with no setting.
 **Verified:** `measure_ack_fer --frame-log` calibration (log-loss 2252 -> 1550 over five rungs x four
 conditions; filter moves no rung's threshold > 0.2 dB); GUI A/B behind the filter AWGN +7..+14 %, Good
