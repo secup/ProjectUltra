@@ -59,15 +59,14 @@ bool Connection::rateAdaptationActive() const {
     if (!latent_startup_probe_allowed_ || environmentForcesDataProfile()) return false;
     const char* l = std::getenv("ULTRA_LOCK_RATE");
     if (l != nullptr && std::atoi(l) != 0) return false;  // operator pin always wins
-    // Connected wideband OFDM adapts (the fade-riding ladder); narrowband with its switch.
+    // Connected wideband and narrowband OFDM adapt (the fade-riding ladder).
     // MC-DPSK has its own rung commands.
     return ofdmRateLadderActive();
 }
 
 bool Connection::ofdmRateLadderActive() const {
     return negotiated_mode_ == WaveformMode::OFDM_CHIRP ||
-           (negotiated_mode_ == WaveformMode::OFDM_NARROW &&
-            connection_policy::narrowRateAdaptationEnabled());
+           negotiated_mode_ == WaveformMode::OFDM_NARROW;
 }
 
 // Shared escape ACTION (§RETX_PACING_DESIGN_2026_07_03 §2.2 — refactored out of
@@ -305,10 +304,9 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
     if (geometry_known) {
         latent_ctl_.observe(cur, k, M);
     }
-    // ULTRA_RATE_EVM: this group's frames join the effective-SNR window (and calibrate
-    // its margin against what they delivered). Consumed once per group.
-    const bool evm_rate = evmRateSelectionEnabled();
-    if (evm_rate && geometry_known) {
+    // This group's frames join the effective-SNR window (and calibrate its margin against what
+    // they delivered). Consumed once per group.
+    if (geometry_known) {
         evm_selector_.observeGroup(cur, burst_obs_frame_evm_db_, k, M, burst_obs_frame_eff_evm_db_);
     }
     burst_obs_frame_evm_db_.clear();
@@ -376,108 +374,95 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
     }
     const uint8_t latent_ceiling = latentConfiguredRungCeiling();
     const auto best = latent_ctl_.best(geometry, latent_ceiling);
-    // EFFECTIVE-SNR DECISION (ULTRA_RATE_EVM): when the window holds enough measured
-    // frames, the rung comes from every rung's counterfactual success on them, priced on
-    // the same geometry. The latent posterior keeps learning and remains the fallback.
+    // EFFECTIVE-SNR DECISION (evm_rate_selector.hpp, CLIMB): when the window holds enough
+    // measured frames, every rung's counterfactual success on them, priced on the same
+    // geometry, may lift the latent pick, hold a climb that does not pay, veto a dead rung or
+    // demote a hold that does not pay. The latent posterior keeps learning and remains the
+    // fallback.
     bool evm_decided = false;
     LatentRateController::Pick evm_pick;
-    if (evm_rate && evm_selector_.ready()) {
-        // What is left of this transfer, when the receiver knows it: the selector then
-        // minimises the time to deliver it (tail rounds included) instead of the long-run
-        // rate, which over-values a lossy rung on a transfer of a few groups.
-        float remaining = 0.0f;
-        if (file_transfer_.getState() == FileTransferState::RECEIVING) {
-            const auto progress = file_transfer_.getProgress();
-            if (progress.total_bytes > progress.received_bytes) {
-                remaining = static_cast<float>(progress.total_bytes - progress.received_bytes);
+    if (evm_selector_.ready()) {
+        // CLIMB: lift the latent pick only to a rung the recent frames say decodes as
+        // reliably as the controller ever credits any rung.
+        const uint8_t latent_rung = best.rung != kRungIdxNone ? best.rung : cur;
+        // One group is one fade realization: until the window holds two, climb at most
+        // to the next enabled rung (EvmRateSelector::kMinGroupsForMultiRungClimb).
+        uint8_t climb_ceiling = latent_ceiling;
+        if (!evm_selector_.multiRungClimbReady()) {
+            const uint8_t next_up = snapRungIndexUpToEnabled(std::max(cur, latent_rung));
+            if (next_up != kRungIdxNone &&
+                (climb_ceiling == kRungIdxNone || next_up < climb_ceiling)) {
+                climb_ceiling = next_up;
             }
         }
-        if (evmRateSelectionMode() == EvmRateMode::Full) {
-            evm_pick = evm_selector_.best(geometry, latent_ceiling, remaining);
-            evm_decided = evm_pick.rung != kRungIdxNone;
-        } else {
-            // CLIMB: lift the latent pick only to a rung the recent frames say decodes as
-            // reliably as the controller ever credits any rung.
-            const uint8_t latent_rung = best.rung != kRungIdxNone ? best.rung : cur;
-            // One group is one fade realization: until the window holds two, climb at most
-            // to the next enabled rung (EvmRateSelector::kMinGroupsForMultiRungClimb).
-            uint8_t climb_ceiling = latent_ceiling;
-            if (!evm_selector_.multiRungClimbReady()) {
-                const uint8_t next_up = snapRungIndexUpToEnabled(std::max(cur, latent_rung));
-                if (next_up != kRungIdxNone &&
-                    (climb_ceiling == kRungIdxNone || next_up < climb_ceiling)) {
-                    climb_ceiling = next_up;
-                }
-            }
-            const uint8_t up = evm_selector_.bestReliable(
-                geometry, climb_ceiling, LatentRateController::kCapProb);
-            if (up != kRungIdxNone && up > latent_rung) {
-                evm_pick.rung = up;
-                evm_pick.goodput = geometry[up].useful_bytes_per_frame *
-                                   static_cast<float>(geometry[up].frames_per_cycle) *
-                                   LatentRateController::kCapProb / geometry[up].cycle_s;
+        const uint8_t up = evm_selector_.bestReliable(
+            geometry, climb_ceiling, LatentRateController::kCapProb);
+        if (up != kRungIdxNone && up > latent_rung) {
+            evm_pick.rung = up;
+            evm_pick.goodput = geometry[up].useful_bytes_per_frame *
+                               static_cast<float>(geometry[up].frames_per_cycle) *
+                               LatentRateController::kCapProb / geometry[up].cycle_s;
+            evm_decided = true;
+        } else if (latent_rung != kRungIdxNone && cur < kRungIdxCount &&
+                   latent_rung > cur && geometry[latent_rung].valid() &&
+                   geometry[cur].valid() &&
+                   evmPredictedGoodput(geometry, latent_rung) <
+                       evmPredictedGoodput(geometry, cur)) {
+            // CLIMB MUST PAY (BUG-LATENT-RATE-CLIMB-NO-BACKOFF). The latent
+            // posterior prices rungs with ONE slope (0.41 /dB, fitted on fading) and the
+            // ITU Good thetas, so on a steady channel - where a code's waterfall is ~1 dB
+            // wide and adjacent QPSK rates sit 1.4 dB apart, not 2.4 - clean R1/4 groups
+            // ("x is well above 4.9") and failing R1/2 groups ("x is below 7.3") settle
+            // where it predicts R1/2 at ~50 % and, at twice the bytes, commands it:
+            // R1/4 <-> R1/2 flaps with every R1/2 group 0/4, each switch aborting the
+            // frames in flight. The window's own frames
+            // measure the margin the outcome model cannot (channel-independent effective
+            // SNR): an upward move it predicts to DELIVER LESS than the incumbent is
+            // held. The mirror of the climb above, which lifts only at no reliability
+            // cost; demotions stay with the posterior and the dead-rung veto below.
+            evm_pick.rung = cur;
+            evm_pick.goodput = evmPredictedGoodput(geometry, cur);
+            evm_decided = true;
+        } else if (latent_rung != kRungIdxNone && evm_selector_.demotionReady() &&
+                   evm_selector_.successProb(latent_rung) <
+                       LatentRateController::kDeadProb) {
+            // DEAD-RUNG VETO, the climb's mirror. The posterior learns only from
+            // outcomes and, seeded high, can hold a rung whose measured frames
+            // predict a few % success for whole groups. The window's own
+            // frames say it is DEAD by the criterion the controller itself uses
+            // (p < kDeadProb: "dead, not merely bad"), so command the best rung below
+            // it they do not rule out, or the most robust one when they rule out all.
+            const uint8_t below = latent_rung > kRungIdxQpskR14
+                                      ? static_cast<uint8_t>(latent_rung - 1)
+                                      : kRungIdxQpskR14;
+            const uint8_t down = evm_selector_.bestReliable(
+                geometry, below, LatentRateController::kDeadProb);
+            evm_pick.rung = down != kRungIdxNone ? down : kRungIdxQpskR14;
+            evm_pick.goodput = geometry[evm_pick.rung].valid()
+                ? geometry[evm_pick.rung].useful_bytes_per_frame *
+                      static_cast<float>(geometry[evm_pick.rung].frames_per_cycle) *
+                      std::min(evm_selector_.successProb(evm_pick.rung),
+                               LatentRateController::kCapProb) /
+                      geometry[evm_pick.rung].cycle_s
+                : 0.0f;
+            evm_decided = evm_pick.rung < latent_rung;
+            if (!evm_decided) evm_pick = {};
+        } else if (latent_rung != kRungIdxNone && latent_rung > kRungIdxQpskR14 &&
+                   latent_rung < kRungIdxCount && geometry[latent_rung].valid() &&
+                   evm_selector_.demotionReady()) {
+            // HOLD MUST PAY (BUG-LATENT-CRATER-ONE-RUNG), the climb-must-pay
+            // rule's mirror. A 0/M crater moves the posterior about one rung (its
+            // likelihood is flat far below theta), so after a sudden drop it would hold
+            // a rung the window's frames measure as bad but not dead, until the sender's
+            // escape much later.
+            // The same metric that holds an upward move delivering less moves down when a
+            // lower rung is predicted to deliver more (long-run rate, dead rungs excluded),
+            // so the two rules cannot flap against each other.
+            const uint8_t lower = evm_selector_.demoteIfLowerPays(geometry, latent_rung);
+            if (lower != kRungIdxNone) {
+                evm_pick.rung = lower;
+                evm_pick.goodput = evmPredictedGoodput(geometry, lower);
                 evm_decided = true;
-            } else if (latent_rung != kRungIdxNone && cur < kRungIdxCount &&
-                       latent_rung > cur && geometry[latent_rung].valid() &&
-                       geometry[cur].valid() &&
-                       evmPredictedGoodput(geometry, latent_rung) <
-                           evmPredictedGoodput(geometry, cur)) {
-                // CLIMB MUST PAY (BUG-LATENT-RATE-CLIMB-NO-BACKOFF). The latent
-                // posterior prices rungs with ONE slope (0.41 /dB, fitted on fading) and the
-                // ITU Good thetas, so on a steady channel - where a code's waterfall is ~1 dB
-                // wide and adjacent QPSK rates sit 1.4 dB apart, not 2.4 - clean R1/4 groups
-                // ("x is well above 4.9") and failing R1/2 groups ("x is below 7.3") settle
-                // where it predicts R1/2 at ~50 % and, at twice the bytes, commands it:
-                // R1/4 <-> R1/2 flaps with every R1/2 group 0/4, each switch aborting the
-                // frames in flight. The window's own frames
-                // measure the margin the outcome model cannot (channel-independent effective
-                // SNR): an upward move it predicts to DELIVER LESS than the incumbent is
-                // held. The mirror of the climb above, which lifts only at no reliability
-                // cost; demotions stay with the posterior and the dead-rung veto below.
-                evm_pick.rung = cur;
-                evm_pick.goodput = evmPredictedGoodput(geometry, cur);
-                evm_decided = true;
-            } else if (latent_rung != kRungIdxNone && evm_selector_.demotionReady() &&
-                       evm_selector_.successProb(latent_rung) <
-                           LatentRateController::kDeadProb) {
-                // DEAD-RUNG VETO, the climb's mirror. The posterior learns only from
-                // outcomes and, seeded high, can hold a rung whose measured frames
-                // predict a few % success for whole groups. The window's own
-                // frames say it is DEAD by the criterion the controller itself uses
-                // (p < kDeadProb: "dead, not merely bad"), so command the best rung below
-                // it they do not rule out, or the most robust one when they rule out all.
-                const uint8_t below = latent_rung > kRungIdxQpskR14
-                                          ? static_cast<uint8_t>(latent_rung - 1)
-                                          : kRungIdxQpskR14;
-                const uint8_t down = evm_selector_.bestReliable(
-                    geometry, below, LatentRateController::kDeadProb);
-                evm_pick.rung = down != kRungIdxNone ? down : kRungIdxQpskR14;
-                evm_pick.goodput = geometry[evm_pick.rung].valid()
-                    ? geometry[evm_pick.rung].useful_bytes_per_frame *
-                          static_cast<float>(geometry[evm_pick.rung].frames_per_cycle) *
-                          std::min(evm_selector_.successProb(evm_pick.rung),
-                                   LatentRateController::kCapProb) /
-                          geometry[evm_pick.rung].cycle_s
-                    : 0.0f;
-                evm_decided = evm_pick.rung < latent_rung;
-                if (!evm_decided) evm_pick = {};
-            } else if (latent_rung != kRungIdxNone && latent_rung > kRungIdxQpskR14 &&
-                       latent_rung < kRungIdxCount && geometry[latent_rung].valid() &&
-                       evm_selector_.demotionReady()) {
-                // HOLD MUST PAY (BUG-LATENT-CRATER-ONE-RUNG), the climb-must-pay
-                // rule's mirror. A 0/M crater moves the posterior about one rung (its
-                // likelihood is flat far below theta), so after a sudden drop it would hold
-                // a rung the window's frames measure as bad but not dead, until the sender's
-                // escape much later.
-                // The same metric that holds an upward move delivering less moves down when a
-                // lower rung is predicted to deliver more (long-run rate, dead rungs excluded),
-                // so the two rules cannot flap against each other.
-                const uint8_t lower = evm_selector_.demoteIfLowerPays(geometry, latent_rung);
-                if (lower != kRungIdxNone) {
-                    evm_pick.rung = lower;
-                    evm_pick.goodput = evmPredictedGoodput(geometry, lower);
-                    evm_decided = true;
-                }
             }
         }
     }
@@ -679,7 +664,7 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
             }
         }
     }
-    // Narrowband (ULTRA_NARROW_RATE_ADAPT): the latent and EVM thresholds were measured on the wideband
+    // Narrowband: the latent and EVM thresholds were measured on the wideband
     // geometry; on 2048/21 every rung above kNarrowCoherentLadder's top (8PSK R2/3) failed its
     // measure_ack_fer run, and an AWGN 20 dB session commanded 64QAM R3/4 and lost its groups.
     static_assert(kRungIdxQam8R23 == 5, "narrowRungCap's default names 8PSK R2/3 by index");
@@ -728,22 +713,19 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
         }
     }
     rx_authority_cmd_ = lat_cmd;
-    std::string evm_note;
-    if (evm_rate) {
-        char buf[160];
-        std::snprintf(buf, sizeof(buf),
-                      " EVM-RATE%s n=%zu m=%+.1f P[Q12 %.2f Q23 %.2f Q34 %.2f 8P23 %.2f "
-                      "16Q23 %.2f]",
-                      evm_decided ? "" : (evm_selector_.ready() ? "(latent)" : "(not ready)"),
-                      evm_selector_.frames(),
-                      evm_selector_.marginDb(),
-                      evm_selector_.successProb(kRungIdxQpskR12),
-                      evm_selector_.successProb(kRungIdxQpskR23),
-                      evm_selector_.successProb(kRungIdxQpskR34),
-                      evm_selector_.successProb(kRungIdxQam8R23),
-                      evm_selector_.successProb(kRungIdxQam16R23));
-        evm_note = buf;
-    }
+    char evm_buf[160];
+    std::snprintf(evm_buf, sizeof(evm_buf),
+                  " EVM-RATE%s n=%zu m=%+.1f P[Q12 %.2f Q23 %.2f Q34 %.2f 8P23 %.2f "
+                  "16Q23 %.2f]",
+                  evm_decided ? "" : (evm_selector_.ready() ? "(latent)" : "(not ready)"),
+                  evm_selector_.frames(),
+                  evm_selector_.marginDb(),
+                  evm_selector_.successProb(kRungIdxQpskR12),
+                  evm_selector_.successProb(kRungIdxQpskR23),
+                  evm_selector_.successProb(kRungIdxQpskR34),
+                  evm_selector_.successProb(kRungIdxQam8R23),
+                  evm_selector_.successProb(kRungIdxQam16R23));
+    const std::string evm_note = evm_buf;
     LOG_MODEM(INFO,
               "Connection: LATENT-RATE idx %u -> %u  x_p25=%.1f mean=%.1f sd=%.1f "
               "obs=%d  k=%d/%d  group=%.1fs  candidate_CW=%d "

@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <functional>
 #include <optional>
 #include <map>
@@ -116,14 +115,6 @@ MultiCarrierDPSKDemodulator::MfskObservation cutObservation(
 std::mutex g_table_mutex;
 
 }  // namespace
-
-bool McDpskDataCombiner::enabled() {
-    static const bool on = [] {
-        const char* v = std::getenv("ULTRA_MCDPSK_DATA_COMBINE");
-        return !(v && v[0] == '0' && v[1] == '\0');
-    }();
-    return on;
-}
 
 const std::vector<uint8_t>& McDpskDataCombiner::turnEndFlipPattern(int codewords, CodeRate rate,
                                                                    Modulation modulation) {
@@ -294,7 +285,7 @@ void McDpskDataCombiner::clear() { clusters_.clear(); }
 
 void McDpskDataCombiner::noteDecoded(const Geometry& g, const Bytes& v2_frame,
                                      uint64_t /*stream_pos*/) {
-    if (!enabled() || g.codewords <= 0 || clusters_.empty()) return;
+    if (g.codewords <= 0 || clusters_.empty()) return;
     const size_t bits = airBits(g);
     const auto air = mcf::encode(v2_frame, g.codewords, g.rate, g.modulation);
     if (!air || air->size() * 8 < bits) return;
@@ -317,7 +308,7 @@ McDpskDataCombiner::Outcome McDpskDataCombiner::onFailed(
     const Geometry& g, const std::vector<float>& soft,
     const MultiCarrierDPSKDemodulator::MfskObservation* mfsk, uint64_t stream_pos) {
     Outcome out;
-    if (!enabled() || g.codewords <= 0) return out;
+    if (g.codewords <= 0) return out;
     const size_t bits = airBits(g);
     if (bits == 0 || soft.size() < bits) return out;
     const auto& flip = turnEndFlipPattern(g.codewords, g.rate, g.modulation);

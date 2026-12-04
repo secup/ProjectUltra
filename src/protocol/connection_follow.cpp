@@ -213,7 +213,7 @@ void Connection::maybeObeyMcDpskRungCommand(uint8_t command_word, uint8_t group_
     applyMcDpskTxModulation(connection_policy::kMcDpskRungModulations[rung], "receiver command");
 }
 
-// ─────────────── Waveform follow (ULTRA_WAVEFORM_FOLLOW) ───────────────
+// ─────────────── Waveform follow ───────────────
 // One session crosses between MC-DPSK and wideband OFDM as the channel changes, the way the
 // MC-DPSK constellation changes: the receiver decides (it measures the forward channel) and puts
 // the target rung in its tone ACK; the sender switches when it reads the command. The receiver
@@ -226,8 +226,7 @@ bool Connection::waveformFollowActive() const {
     const uint8_t ofdm = connection_policy::modeToCapabilityBit(WaveformMode::OFDM_CHIRP);
     const char* lock = std::getenv("ULTRA_LOCK_RATE");
     // The crossing commands are the receiver authority's rung word.
-    return waveform_follow_enabled_ && waveform_follow_allowed_ &&
-           state_ == ConnectionState::CONNECTED && !disconnect_teardown_active_ &&
+    return waveform_follow_allowed_ && state_ == ConnectionState::CONNECTED && !disconnect_teardown_active_ &&
            (negotiated_mode_ == WaveformMode::MC_DPSK ||
             negotiated_mode_ == WaveformMode::OFDM_CHIRP) &&
            // This end's own capabilities only: the initiator never learns the responder's (they

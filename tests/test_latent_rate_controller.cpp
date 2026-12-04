@@ -122,7 +122,6 @@ LatentRateController::RungGeometryTable narrowGeometry() {
             static_cast<float>(burst_ms + kNonDataCycleMs +
                                connection_policy::kToneBurstReceiverSackHoldMs) / 1000.0f,
         };
-        table[r].frame_airtime_s = static_cast<float>(timing.data_ms) / 1000.0f;
     }
     return table;
 }

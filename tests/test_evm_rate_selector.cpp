@@ -1,4 +1,4 @@
-// Tests for the effective-SNR rate selector (ULTRA_RATE_EVM, protocol/evm_rate_selector.hpp).
+// Tests for the effective-SNR rate selector (protocol/evm_rate_selector.hpp).
 //
 // Properties under test — the ones the outcome-only latent controller lacks:
 //   1. Margin is visible from ANY rung: frames received on QPSK R1/2 predict 16QAM R2/3.
@@ -157,56 +157,6 @@ void test_window_and_unmeasured_frames() {
     CHECK(sel.frames() == EvmRateSelector::kWindowFrames, "the window holds kWindowFrames");
     sel.reset();
     CHECK(sel.frames() == 0 && !sel.ready() && sel.marginDb() == 0.0f, "reset clears all");
-}
-
-void test_time_to_finish_objective() {
-    // Exact when every frame decodes: ceil(n/N) rounds, the last one short.
-    const float full = 8.0f, frame = 1.2f;
-    const float t10 = EvmRateSelector::expectedTimeToDeliver(10, 4, 1.0f, full, frame);
-    const float expect10 = 2.0f * full + (full - 2.0f * frame);   // 4 + 4 + 2 frames
-    CHECK(std::fabs(t10 - expect10) < 1e-3f,
-          "p=1: two full rounds and a two-frame round (" << t10 << " vs " << expect10 << ")");
-    // Losses cost time, monotonically.
-    float prev = t10;
-    bool mono = true;
-    for (float p = 0.95f; p > 0.2f; p -= 0.1f) {
-        const float t = EvmRateSelector::expectedTimeToDeliver(10, 4, p, full, frame);
-        mono = mono && t > prev;
-        prev = t;
-    }
-    CHECK(mono, "lower frame success always takes longer");
-    // One frame at p: a geometric number of one-frame rounds.
-    const float t1 = EvmRateSelector::expectedTimeToDeliver(1, 4, 0.5f, full, frame);
-    CHECK(std::fabs(t1 - 2.0f * (full - 3.0f * frame)) < 1e-3f,
-          "a single frame at p=0.5 takes two one-frame rounds on average (" << t1 << ")");
-
-    // The decision: frames that make 16QAM R2/3 ~80 % and 8PSK R2/3 ~100 %.
-    auto geometry = productionGeometry();
-    for (auto& g : geometry) {
-        if (g.valid()) g.frame_airtime_s = 1.2f;
-    }
-    // On 8PSK frames: four well above 16QAM R2/3's threshold as 8PSK frames read it, one 1 dB
-    // above 8PSK R2/3's own (1 in 5 below 16QAM's cliff).
-    const float t16 = evmThresholdOnFramesDb(kRungIdxQam16R23, Modulation::QAM8);
-    const float t8 = evmDecodeThresholdDb(kRungIdxQam8R23);
-    EvmRateSelector sel;
-    for (int g = 0; g < 4; ++g) {
-        const float hi = t16 + 1.5f, lo = t8 + 1.0f;
-        std::vector<float> e = {hi, hi, hi, hi, lo};
-        sel.observeGroup(kRungIdxQam8R23, e, 5, 5);
-    }
-    CHECK(sel.successProb(kRungIdxQam16R23) > 0.7f && sel.successProb(kRungIdxQam16R23) < 0.85f &&
-              sel.successProb(kRungIdxQam8R23) > 0.98f,
-          "fixture: 16QAM ~80 %, 8PSK ~100 % (" << sel.successProb(kRungIdxQam16R23) << ", "
-                                                 << sel.successProb(kRungIdxQam8R23) << ")");
-    const auto long_xfer = sel.best(geometry, kRungIdxNone, 1.0e6f);
-    CHECK(long_xfer.rung == kRungIdxQam16R23,
-          "a 1 MB transfer takes the higher long-run rate (got "
-              << static_cast<int>(long_xfer.rung) << ")");
-    const auto last_frame = sel.best(geometry, kRungIdxNone, 500.0f);
-    CHECK(last_frame.rung != kRungIdxQam16R23,
-          "the last frame of a transfer does not gamble on an 80 % rung (got "
-              << static_cast<int>(last_frame.rung) << ")");
 }
 
 void test_climb_mode_only_takes_reliable_rungs() {
@@ -435,7 +385,6 @@ int main() {
     test_margin_moves_on_calibration_error_only();
     test_rung_margins_do_not_cancel();
     test_window_and_unmeasured_frames();
-    test_time_to_finish_objective();
     test_climb_mode_only_takes_reliable_rungs();
     test_multi_rung_climb_needs_two_groups();
     test_flat_fading_demotion_needs_two_groups();

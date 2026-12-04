@@ -1,8 +1,9 @@
 # Effective-SNR rate selection: measurement and design (2026-11-08)
 
-`src/protocol/evm_rate_selector.hpp`, knob `ULTRA_RATE_EVM` (receiver = rate authority; same setting
-on both stations). `=climb` is the default since 2026-11-09 through `ULTRA_FAST` (§4, arm F3);
-`=1` (FULL) is an experiment, `=0` off. Supersedes the per-channel-class theta idea filed as
+`src/protocol/evm_rate_selector.hpp`, knob `ULTRA_RATE_EVM` (receiver = rate authority). `=climb` was the
+default from 2026-11-09 through `ULTRA_FAST` (§4, arm F3); `=1` (FULL) was an experiment, `=0` off. Since
+2026-12-04 the climb is the only mode: the knob, FULL and off were deleted (the measurements below name
+the arms as they were run). Supersedes the per-channel-class theta idea filed as
 BUG-LATENT-CLASS-SPACING: the selector needs no channel classifier.
 
 ## 1. The measurement

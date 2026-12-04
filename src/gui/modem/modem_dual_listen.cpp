@@ -285,7 +285,7 @@ void ModemEngine::updateDualListen() {
     // initiator, and if the session started on a waveform the channel cannot carry, the initiator's
     // follow crossing to the other waveform is that first frame - which only the listener hears
     // (BUG-LISTENER-WAITS-FOR-CONFIRMATION: half-open timeout after 240 s, GUI Good +5 dB).
-    const bool want = dual_listen_enabled_ && connected_ && wideband;
+    const bool want = connected_ && wideband;
     if (!want) {
         if (streaming_decoder_.listenerActive()) {
             // The other slot is no longer fed; its thread idles on its own condition variable.

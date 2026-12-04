@@ -1,7 +1,7 @@
 #pragma once
 // ============================================================================
-// EFFECTIVE-SNR RATE SELECTION  (ULTRA_RATE_EVM=climb is the default, =1 FULL is an experiment,
-// =0 off)
+// EFFECTIVE-SNR RATE SELECTION  (the CLIMB rule is the only mode since 2026-12-04: the switch
+// ULTRA_RATE_EVM, its =1 FULL experiment and =0 off were deleted)
 // ============================================================================
 //
 // WHAT WAS MEASURED. Every burst data frame carries the demodulator's decision-directed,
@@ -64,11 +64,8 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
-#include <cstring>
 #include <vector>
 
 #include "frame_v2.hpp"
@@ -81,42 +78,16 @@
 namespace ultra {
 namespace protocol {
 
-inline std::atomic<int>& evmRateSelectionFlag() {
-    static std::atomic<int> flag{-1};
-    return flag;
-}
-// ULTRA_RATE_EVM: read once, with a test override. Wire-invisible: it runs on the receiver
-// (rate authority) only, but set it on both stations so either can lead.
-//   =1      FULL: the effective-SNR selector decides every rung.
-//   =climb  CLIMB: the latent controller decides; the selector may only lift its pick to a
-//           higher rung whose predicted success is at least LatentRateController::kCapProb
-//           (the most the controller ever credits any rung) — an upward move that costs no
-//           reliability. Demotions stay with the outcome-fitted posterior, except that a
-//           pick its window's frames predict DEAD (p < LatentRateController::kDeadProb) is
-//           vetoed down to the best rung they do not rule out (connection.cpp).
-enum class EvmRateMode : int { Off = 0, Full = 1, Climb = 2 };
-inline EvmRateMode evmRateSelectionMode() {
-    int v = evmRateSelectionFlag().load(std::memory_order_relaxed);
-    if (v < 0) {
-        // Explicit ULTRA_RATE_EVM wins; unset, CLIMB (default since 2026-11-09).
-        const char* e = std::getenv("ULTRA_RATE_EVM");
-        v = 2;
-        if (e != nullptr) {
-            v = 0;
-            if (std::strcmp(e, "1") == 0) v = 1;
-            if (std::strcmp(e, "climb") == 0) v = 2;
-        }
-        evmRateSelectionFlag().store(v, std::memory_order_relaxed);
-    }
-    return static_cast<EvmRateMode>(v);
-}
-inline bool evmRateSelectionEnabled() { return evmRateSelectionMode() != EvmRateMode::Off; }
-inline void setEvmRateSelectionModeForTesting(EvmRateMode mode) {
-    evmRateSelectionFlag().store(static_cast<int>(mode), std::memory_order_relaxed);
-}
-inline void setEvmRateSelectionForTesting(bool on) {
-    setEvmRateSelectionModeForTesting(on ? EvmRateMode::Full : EvmRateMode::Off);
-}
+// HOW THE RECEIVER USES IT (Connection::updateRxAuthorityCommand; wire-invisible, the receiver is
+// the rate authority). CLIMB: the latent controller decides; the selector may only lift its pick
+// to a higher rung whose predicted success is at least LatentRateController::kCapProb (the most the
+// controller ever credits any rung) — an upward move that costs no reliability. Demotions stay with
+// the outcome-fitted posterior, except that a pick its window's frames predict DEAD
+// (p < LatentRateController::kDeadProb) is vetoed down to the best rung they do not rule out, and a
+// held pick the window prices below a lower rung is demoted to it (demoteIfLowerPays). The FULL
+// experiment (the selector deciding every rung, with a time-to-finish objective for a known transfer
+// tail) lost to it on fading (BUG-EVM-FULL-CHASES-WINDOW: Good@20 -11..-15 %) and was deleted
+// 2026-12-04 with the switch.
 
 // eta_r: the EVM SNR (dB) at which a frame of rung r decodes with probability 1/2.
 //
@@ -486,54 +457,18 @@ public:
                    static_cast<float>(geometry[r].frames_per_cycle) *
                    std::min(successProb(r), LatentRateController::kCapProb) / geometry[r].cycle_s;
         };
-        const auto lower = best(geometry, static_cast<uint8_t>(incumbent - 1), 0.0f);
+        const auto lower = best(geometry, static_cast<uint8_t>(incumbent - 1));
         if (lower.rung == kRungIdxNone || lower.rung >= incumbent) return kRungIdxNone;
         return goodput(lower.rung) > goodput(incumbent) ? lower.rung : kRungIdxNone;
     }
 
-    // EXPECTED TIME TO DELIVER n FRAMES at success p, `per_round` frames per round, each round
-    // lasting round_s(m) for its m frames. Exact for independent frame outcomes:
-    //     T(n) = [ round_s(m) + sum_{k=1..m} Binom(k; m, p) T(n-k) ] / (1 - (1-p)^m),
-    //     m = min(n, per_round).
-    // The tail is in it: the last frames of a transfer go in short rounds that still pay the
-    // round's fixed overhead, and every frame lost near the end costs another round.
-    static float expectedTimeToDeliver(int n_frames, int per_round, float p, float full_round_s,
-                                       float frame_airtime_s) {
-        if (n_frames <= 0 || per_round <= 0 || !(full_round_s > 0.0f)) return 0.0f;
-        const float fixed_s =
-            std::max(0.0f, full_round_s - static_cast<float>(per_round) * frame_airtime_s);
-        auto round_s = [&](int m) {
-            return frame_airtime_s > 0.0f ? fixed_s + static_cast<float>(m) * frame_airtime_s
-                                          : full_round_s;
-        };
-        const double q = 1.0 - static_cast<double>(std::clamp(p, 1.0e-3f, 1.0f));
-        std::vector<double> t(static_cast<size_t>(n_frames) + 1, 0.0);
-        for (int n = 1; n <= n_frames; ++n) {
-            const int m = std::min(n, per_round);
-            double acc = round_s(m);
-            double b = std::pow(q, m);          // Binom(0; m, p)
-            const double b0 = b;
-            for (int k = 1; k <= m; ++k) {
-                // Binom(k) = Binom(k-1) * (m-k+1)/k * p/q, written to stay finite as q -> 0.
-                b = std::exp(std::lgamma(m + 1.0) - std::lgamma(k + 1.0) -
-                             std::lgamma(m - k + 1.0) + k * std::log(1.0 - q) +
-                             (m - k) * std::log(std::max(q, 1e-300)));
-                acc += b * t[static_cast<size_t>(n - k)];
-            }
-            t[static_cast<size_t>(n)] = acc / std::max(1.0 - b0, 1e-12);
-        }
-        return static_cast<float>(t[static_cast<size_t>(n_frames)]);
-    }
-
-    // remaining_bytes > 0 (the receiver knows what is left of the transfer): choose the rung
-    // that delivers it soonest. Otherwise the long-run delivered rate, with Minstrel's cap.
+    // The rung with the highest long-run delivered rate (success capped at kCapProb, dead rungs
+    // excluded; the likeliest rung when every one is dead). demoteIfLowerPays' lower-rung pick.
     LatentRateController::Pick best(const LatentRateController::RungGeometryTable& geometry,
-                                    uint8_t ceiling = kRungIdxNone,
-                                    float remaining_bytes = 0.0f) const {
+                                    uint8_t ceiling = kRungIdxNone) const {
         LatentRateController::Pick out;
         uint8_t robust = kRungIdxNone;
         float robust_p = -1.0f, robust_g = 0.0f;
-        float best_time = 0.0f;
         for (uint8_t r = kRungIdxQpskR14; r < kRungIdxCount; ++r) {
             const CoherentPick cp = coherentRungFromIndex(r);
             if (!coherentRungLocallyEnabled(cp.mod, cp.rate)) continue;
@@ -549,19 +484,6 @@ public:
                 robust_g = bytes * p / physical.cycle_s;
             }
             if (p < LatentRateController::kDeadProb) continue;
-            if (remaining_bytes > 0.0f) {
-                const int frames_needed = static_cast<int>(
-                    std::ceil(remaining_bytes / physical.useful_bytes_per_frame));
-                const float t = expectedTimeToDeliver(
-                    std::min(frames_needed, 4096), physical.frames_per_cycle, p,
-                    physical.cycle_s, physical.frame_airtime_s);
-                if (t > 0.0f && (out.rung == kRungIdxNone || t < best_time)) {
-                    best_time = t;
-                    out.rung = r;
-                    out.goodput = remaining_bytes / t;
-                }
-                continue;
-            }
             p = std::min(p, LatentRateController::kCapProb);
             const float g = bytes * p / physical.cycle_s;
             if (g > out.goodput) {

@@ -1,6 +1,7 @@
 #pragma once
 
-// Measured total-error LLR noise model (ULTRA_LLR_MEASURED_NV).
+// Measured total-error LLR noise model (the only LLR noise path since 2026-12-04; its A/B switch
+// ULTRA_LLR_MEASURED_NV was deleted).
 //
 // The LLR noise variance comes from the frame's own decision residual instead of a
 // thermal model, as a Gaussian SCALE MIXTURE so that heavy-tailed

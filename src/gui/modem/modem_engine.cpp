@@ -83,7 +83,6 @@ ModemEngine::ModemEngine(const MultiCarrierDPSKConfig& mc_dpsk_config) {
 
     // The callbacks every decoder slot gets (modem_dual_listen.cpp): the frame, burst-group,
     // data-sync and PING paths into the engine.
-    dual_listen_enabled_ = protocol::connection_policy::waveformFollowEnabled();
     wireDecoderCoreCallbacks(streaming_decoder_.slot(0));
     wireDecoderRoleCallbacks();
 
@@ -482,8 +481,7 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
     // bursts and lost 9 of 11. It gets the clip of the rung it is encoded at (the control profile's
     // for a control frame), the same per-rung headroom as a burst.
     if (tx_waveform_mode == protocol::WaveformMode::OFDM_CHIRP ||
-        (tx_waveform_mode == protocol::WaveformMode::OFDM_NARROW &&
-         peak_control::narrowbandEnabled())) {
+        tx_waveform_mode == protocol::WaveformMode::OFDM_NARROW) {
         applyOfdmPeakControl(processed, streaming_encoder_->lastFrameModulation(),
                              streaming_encoder_->lastFrameCodeRate());
     }
@@ -691,9 +689,10 @@ std::vector<float> ModemEngine::transmitBurst(
 // of a wideband coherent OFDM data burst at the headroom its rung's EVM threshold calls for. Runs on
 // the final waveform (after the settling lead-in and the TX filter) so nothing regrows its peak
 // before the transmitter's peak normalization. Narrowband (OFDM_NARROW) gets the same per-rung clip
-// on its own band (default since 2026-12-02, ULTRA_NARROW_PEAK_CONTROL=0 off; BUG-NARROW-NO-PEAK-CONTROL:
-// linear, it keyed at an 11.8-12.7 dB crest and lost every 8PSK/16QAM frame at AWGN 10 dB that the
-// clip decoded).
+// on its own band (since 2026-12-02, BUG-NARROW-NO-PEAK-CONTROL: linear, it keyed at an 11.8-12.7 dB
+// crest against 7.1-7.7 dB with the clip and lost every 8PSK/16QAM frame at AWGN 10 dB that the clip
+// decoded; GUI A/B 11 cases +14 %: AWGN 6 dB +56 %, Good 10 +60 %, Moderate 15 +42 %, none lower. Its
+// own switch ULTRA_NARROW_PEAK_CONTROL was deleted 2026-12-04; ULTRA_PEAK_CONTROL covers both).
 void ModemEngine::applyPeakControl(std::vector<float>& samples) const {
     if (!peak_control::enabled()) return;
     // MC-DPSK data bursts on the session geometry the curve was measured on (8 carriers, 1024-sample
@@ -723,9 +722,7 @@ void ModemEngine::applyPeakControl(std::vector<float>& samples) const {
     if (waveform_mode_ == protocol::WaveformMode::OFDM_NARROW) {
         // The narrowband burst gets the wideband rung headroom on its own band (config_ is the
         // narrowband geometry here): the 21-carrier crest is the same Gaussian-like tail.
-        if (peak_control::narrowbandEnabled()) {
-            applyOfdmPeakControl(samples, data_modulation_, data_code_rate_);
-        }
+        applyOfdmPeakControl(samples, data_modulation_, data_code_rate_);
         return;
     }
     if (waveform_mode_ != protocol::WaveformMode::OFDM_CHIRP) return;
@@ -752,18 +749,16 @@ void ModemEngine::applyOfdmPeakControl(std::vector<float>& samples, Modulation m
     }
 }
 
-// The FAST handshake frame for this initiator's first CONNECT (handshake_mfsk::fastHandshakeMode): mode 2
-// always; mode 1 when the probe it heard read at least kFastHandshakeMinProbeSnrDb in band (the operator
-// reading, selectOperatorSNRDisplay - never the chirp-correlation proxy). The PONG and the CONNECT cross
+// The FAST handshake frame for this initiator's first CONNECT (handshake_mfsk.hpp): when the probe it heard
+// read at least kFastHandshakeMinProbeSnrDb in band (the operator reading, selectOperatorSNRDisplay - never
+// the chirp-correlation proxy). The PONG and the CONNECT cross
 // the same channel in opposite directions. Measured (GUI, fast forced on both stations): the fast frame
 // decoded at a PONG reading of -5 dB (wideband AWGN 0; 500 Hz AWGN 0 read +3), and the one loss was a fast
 // CONNECT_ACK in an ITU Good 5 dB fade where the PONG gave no reading at all. 6 dB leaves ~11 dB (wideband)
 // and >= 3 dB (500 Hz, whose IF filter lifts the reading ~8 dB) over the working point for fades and a
 // link that is not reciprocal. A miss costs one CONNECT timeout; the retry is the robust frame.
 bool ModemEngine::fastHandshakeForFirstConnect() const {
-    const int mode = handshake_mfsk::fastHandshakeMode();
-    if (mode == 2) return true;
-    if (mode != 1 || !last_probe_snr_valid_.load(std::memory_order_relaxed)) return false;
+    if (!last_probe_snr_valid_.load(std::memory_order_relaxed)) return false;
     constexpr float kFastHandshakeMinProbeSnrDb = 6.0f;
     return last_probe_snr_db_.load(std::memory_order_relaxed) >= kFastHandshakeMinProbeSnrDb;
 }

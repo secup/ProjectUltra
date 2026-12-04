@@ -1,4 +1,4 @@
-// Waveform follow (ULTRA_WAVEFORM_FOLLOW): a session crosses between MC-DPSK and OFDM as the channel
+// Waveform follow: a session crosses between MC-DPSK and OFDM as the channel
 // moves (docs/WAVEFORM_FOLLOW_DESIGN_2026_11_11.md, INV-FOLLOW-001).
 //
 // Its own binary because follow rides the receiver-authority ACK word: the commands are the
@@ -15,7 +15,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
-#include "env_compat.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -378,14 +377,12 @@ struct ConnectionAdaptiveTestAccess {
 
 namespace {
 
-// ─────────────── Waveform follow (ULTRA_WAVEFORM_FOLLOW) ───────────────
+// ─────────────── Waveform follow ───────────────
 
 // Sender: an OFDM rung in an MC-DPSK session crosses up, an MC-DPSK rung in an OFDM session
 // crosses down; the modem hears the waveform switch BEFORE the data mode of the same change.
 void test_waveform_follow_sender_crossings_switch_modem_first() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     ConnectionAdaptiveTestAccess::makeConnectedMCDPSK(c);
     ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
     std::vector<std::string> events;
@@ -461,34 +458,11 @@ void test_ofdm_probe_does_not_punish_mcdpsk_rung() {
     }
 }
 
-// Knob off (the default): crossing words change nothing.
-void test_waveform_follow_knob_off_ignores_crossing_words() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "0", 1);
-    Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
-    ConnectionAdaptiveTestAccess::makeConnectedMCDPSK(c);
-    ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
-    int crossings = 0;
-    c.setWaveformCrossingCallback(
-        [&](WaveformMode, Modulation, CodeRate, int, int, int) { ++crossings; });
-    CHECK(!ConnectionAdaptiveTestAccess::obeyCrossing(c, kRungIdxQam8R23) && crossings == 0 &&
-              ConnectionAdaptiveTestAccess::negotiatedMode(c) == WaveformMode::MC_DPSK,
-          "knob off: an OFDM rung does not move an MC-DPSK session");
-    ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, 22.0f, 0.05f, 23.0f);
-    for (int i = 0; i < 4; ++i) {
-        const uint8_t word = ConnectionAdaptiveTestAccess::mcDpskAckWord(c, true);
-        CHECK(connection_policy::decodeOfdmRungCommand(word) == kRungIdxNone,
-              "knob off: the receiver never commands OFDM");
-    }
-}
-
 // Receiver, OFDM session: two empty groups with the second at the floor rung command MC-DPSK;
 // above the floor the ladder steps down first; a delivering group resets the count.
 void test_waveform_follow_receiver_empty_floor_commands_down() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection floor_rx;
     Connection upper_rx;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(floor_rx, CodeRate::R1_4, 3.0f, 0.05f,
                                                     Modulation::QPSK);
     ConnectionAdaptiveTestAccess::allowWaveformFollow(floor_rx);
@@ -527,9 +501,7 @@ void test_waveform_follow_receiver_empty_floor_commands_down() {
 // readings of the fade: before the fix, two clean bursts read at -1 dB on Good fading were selected
 // as 10 dB (-1 + 11, capped at 20 + 2) and commanded OFDM into the fade. Fresh evidence decides.
 void test_waveform_follow_down_crossing_forgets_stale_evidence() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 20.0f, 0.6f,
                                                     Modulation::QAM8);
     ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
@@ -570,9 +542,7 @@ void test_waveform_follow_down_crossing_forgets_stale_evidence() {
 // draws a re-ACK in the middle of the burst. Those ACKs close no turn and report no hole: no burst
 // verdict, so they must not reset the up-crossing run. An ACK that reports a hole is a loss.
 void test_waveform_follow_mid_burst_acks_are_no_verdict() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     ConnectionAdaptiveTestAccess::makeConnectedMCDPSK(c);
     ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
     ConnectionAdaptiveTestAccess::failUpCrossing(c);  // a backed-off run of 2 bursts
@@ -589,9 +559,7 @@ void test_waveform_follow_mid_burst_acks_are_no_verdict() {
               ConnectionAdaptiveTestAccess::mcDpskAckWord(c, true)) != kRungIdxNone,
           "mid-burst re-ACKs did not reset the run: the second clean burst commands OFDM");
 
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection holes_rx;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     ConnectionAdaptiveTestAccess::makeConnectedMCDPSK(holes_rx);
     ConnectionAdaptiveTestAccess::allowWaveformFollow(holes_rx);
     ConnectionAdaptiveTestAccess::failUpCrossing(holes_rx);
@@ -606,9 +574,7 @@ void test_waveform_follow_mid_burst_acks_are_no_verdict() {
 // The same economics for empty groups (bursts the receiver syncs to but cannot decode): a link that
 // was delivering does not leave OFDM on two empty groups; one that never delivered does.
 void test_waveform_follow_empty_groups_follow_the_economics() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection rx;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(rx, CodeRate::R1_4, 10.0f, 0.6f,
                                                     Modulation::QPSK);
     ConnectionAdaptiveTestAccess::allowWaveformFollow(rx);
@@ -645,10 +611,8 @@ void test_waveform_follow_empty_groups_follow_the_economics() {
 // delivered, waits the ski-rental time on one that did, and crosses regardless when a frame is about
 // to be abandoned.
 void test_waveform_follow_sender_waits_out_a_fade() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection fresh;
     Connection delivering;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(fresh, CodeRate::R2_3, 20.0f, 0.6f,
                                                     Modulation::QAM8);
     ConnectionAdaptiveTestAccess::allowWaveformFollow(fresh);
@@ -685,10 +649,8 @@ void test_waveform_follow_sender_waits_out_a_fade() {
 // any CRC-valid frame from the peer, ends that silence: two timeouts, then a MODE_CHANGE ACK, is a
 // live link (GUI QSB seed 44 crossed 0.2 s after one); two more timeouts in a row cross.
 void test_waveform_follow_sender_silence_ends_when_the_peer_is_heard() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection framed;
     Connection acked;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     for (Connection* c : {&framed, &acked}) {
         ConnectionAdaptiveTestAccess::makeConnectedOFDM(*c, CodeRate::R2_3, 20.0f, 0.6f,
                                                         Modulation::QAM8);
@@ -722,16 +684,14 @@ void test_waveform_follow_sender_silence_ends_when_the_peer_is_heard() {
           "two timeouts in a row after it: MC-DPSK");
 }
 
-// Dual-listen (ULTRA_WAVEFORM_FOLLOW=2): the receiver hears both waveforms. It commands an
+// Dual-listen: the receiver hears both waveforms. It commands an
 // up-crossing but does not switch; a repeat of that ACK carries the same command; it switches when
 // OFDM arrives, to the commanded rung; two delivering groups hold the crossing.
 void test_dual_listen_receiver_commands_up_and_follows_the_peer() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     ConnectionAdaptiveTestAccess::makeConnectedMCDPSK(c);
     ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
-    CHECK(ConnectionAdaptiveTestAccess::dualListen(c), "knob 2 latches dual-listen");
+    CHECK(ConnectionAdaptiveTestAccess::dualListen(c), "the follow is active (dual-listen)");
     for (int i = 0; i < 4; ++i) ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, 22.0f, 0.05f, 23.0f);
     const uint8_t word = ConnectionAdaptiveTestAccess::mcDpskAckWord(c, true);
     const uint8_t rung = connection_policy::decodeOfdmRungCommand(word);
@@ -757,9 +717,7 @@ void test_dual_listen_receiver_commands_up_and_follows_the_peer() {
 // OFDM (GUI 2-minute dip, seed 42: an 18.6 dB pre-fade reading commanded OFDM at 0 dB, the crossing
 // failed and doubled the run). A burst that reads well then does.
 void test_dual_listen_up_crossing_needs_a_reading_from_the_burst() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 18.6f, 0.6f,
                                                     Modulation::QAM8);
     ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
@@ -785,9 +743,7 @@ void test_dual_listen_up_crossing_needs_a_reading_from_the_burst() {
 // Dual-listen receiver in OFDM: empty groups command MC-DPSK on its ACKs, it does not switch; a
 // delivering group withdraws the command; silence never moves it; MC-DPSK arriving does.
 void test_dual_listen_receiver_commands_down_and_follows_the_peer() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R1_4, 3.0f, 0.05f,
                                                     Modulation::QPSK);
     ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
@@ -813,9 +769,7 @@ void test_dual_listen_receiver_commands_down_and_follows_the_peer() {
 // did not happen (missed command, or the OFDM burst failed and the sender fell back): the next
 // up-crossing waits twice as long.
 void test_dual_listen_missed_up_crossing_backs_off() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     ConnectionAdaptiveTestAccess::makeConnectedMCDPSK(c);
     ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
     for (int i = 0; i < 4; ++i) ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, 22.0f, 0.05f, 23.0f);
@@ -839,9 +793,7 @@ void test_dual_listen_missed_up_crossing_backs_off() {
 // there (3 codewords), the receiver follows: same geometry as the sender, and the failed up-crossing
 // makes the next one wait longer.
 void test_receiver_follows_the_peer_to_the_fallback_geometry() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     ConnectionAdaptiveTestAccess::makeConnectedMCDPSK(c);
     ConnectionAdaptiveTestAccess::setDataFrameCodewords(c, 4);
     ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
@@ -867,9 +819,7 @@ void test_receiver_follows_the_peer_to_the_fallback_geometry() {
 // next retry went out on MC-DPSK, the peer acknowledged it and the sender committed it - its
 // connection back on OFDM while its modem stayed on MC-DPSK (GUI, dual-listen dip, seed 44).
 void test_waveform_follow_crossing_supersedes_mode_change() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 20.0f, 0.6f,
                                                     Modulation::QAM8);
     ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
@@ -899,9 +849,7 @@ void test_waveform_follow_crossing_supersedes_mode_change() {
 // readings (-5..-1 dB) dragged the returned channel's (14 dB on Good, dial 20) down: every return
 // landed on QPSK R1/4..R2/3, below the pre-fade rung (GUI, dual-listen, 6 seeds).
 void test_waveform_follow_return_reads_the_latest_burst() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 20.0f, 0.6f,
                                                     Modulation::QAM8);
     ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
@@ -928,9 +876,7 @@ void test_waveform_follow_return_reads_the_latest_burst() {
 // ACK + hold, ~24 s) still held the dip's last two one-frame bursts (a cycle is ~8.5 s), and the
 // return read the fade again; the readings since this end's previous verdict are the burst's own.
 void test_waveform_follow_return_reads_a_one_frame_burst() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 20.0f, 0.6f,
                                                     Modulation::QAM8);
     ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
@@ -962,9 +908,7 @@ void test_waveform_follow_return_reads_a_one_frame_burst() {
 void test_waveform_follow_return_reads_the_burst_physical_evidence() {
     const float fade_shift = protocol::kOFDMFollowFloorGoodDb - 5.0f;  // fades follow the follow's floor
     for (const float burst_physical : {16.0f, 1.0f + fade_shift}) {
-        setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
         Connection c;
-        unsetenv("ULTRA_WAVEFORM_FOLLOW");
         ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 20.0f, 0.6f,
                                                         Modulation::QAM8);
         ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
@@ -999,9 +943,7 @@ void test_waveform_follow_return_reads_the_burst_physical_evidence() {
 // the test places it just under whichever AWGN floor is active).
 void test_waveform_follow_spell_keeps_the_measured_channel_class() {
     for (const bool read_as_awgn : {false, true}) {
-        setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
         Connection c;
-        unsetenv("ULTRA_WAVEFORM_FOLLOW");
         ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 20.0f, 0.6f,
                                                         Modulation::QAM8);
         ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
@@ -1040,9 +982,7 @@ void test_waveform_follow_spell_keeps_the_measured_channel_class() {
 // shrunk by the entry classification to 0.08, read AWGN, and the way back up waited for a lucky
 // data-aided reading (GUI drop to 5 dB, seed 45: 586 s, then 745 s to the end, on MC-DPSK).
 void test_waveform_follow_spell_class_is_pooled_over_the_ofdm_spell() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 20.0f, 0.4f,
                                                     Modulation::QAM8);
     ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
@@ -1065,10 +1005,8 @@ void test_waveform_follow_spell_class_is_pooled_over_the_ofdm_spell() {
 // latency: dips cost 8-27 s waiting for a clean 3-frame burst), the full window once it has lasted; a
 // link that delivered nothing in OFDM gets the full window at once.
 void test_waveform_follow_fallback_spell_starts_with_single_frames() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection delivering;
     Connection fresh;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(delivering, CodeRate::R2_3, 20.0f, 0.6f,
                                                     Modulation::QAM8);
     ConnectionAdaptiveTestAccess::allowWaveformFollow(delivering);
@@ -1110,9 +1048,7 @@ void test_waveform_follow_fallback_spell_starts_with_single_frames() {
 // first (GUI, seed 44). It must be rejected as a candidate, not consumed: the monitor disarms on the
 // detection it delivers, and the group's own ACK then went unheard (GUI, seed 42: crossing abandoned).
 void test_waveform_follow_crossing_ack_copy_is_not_a_candidate() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     std::vector<Bytes> sent;
     c.setTransmitCallback([&](const Bytes& frame) { sent.push_back(frame); });
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 20.0f, 0.6f,
@@ -1234,9 +1170,7 @@ void test_ofdm_single_frame_ends_its_turn() {
 // the rung by one, not by three. One group certified 8PSK R2/3 -> 32QAM R2/3 and the next 32QAM group
 // failed whole (GUI, ITU Good 20 dB, two seeds). A second group that agrees may jump.
 void test_first_ofdm_group_climbs_one_rung() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 22.0f, 0.5f,
                                                     Modulation::QAM8);
     c.setBurstChannelObservation(22.0f, 0.5f, 0.9f, true, 0.1f);
@@ -1461,9 +1395,7 @@ void test_binary_fragments_fit_the_v2_frame() {
 // is sending, and a robust frame would pull its dual-listen receiver down mid-transfer).
 void test_turn_request_retry_rides_robust_waveform_only_into_silence() {
     for (const bool peer_heard : {false, true}) {
-        setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
         Connection c;
-        unsetenv("ULTRA_WAVEFORM_FOLLOW");
         int robust = 0;
         std::vector<int> robust_at_request;
         c.setTransmitCallback([&](const Bytes& f) {
@@ -1497,9 +1429,7 @@ void test_turn_request_retry_rides_robust_waveform_only_into_silence() {
 // robust waveform waits for the MC-DPSK round trip its answer rides (an 8.4 s retry keyed over every
 // 4.9 s MC-DPSK TURNOVER). A first try goes light (its peer is warm); a retry keeps the full anchor.
 void test_turn_request_retry_intervals() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     int robust = 0;
     int light = 0;
     struct Sent { uint64_t t; int robust; int light; };
@@ -1538,9 +1468,7 @@ void test_turn_request_retry_intervals() {
 // BUG-TURN-REQUEST-OFDM-AT-FLOOR: a session whose OFDM TURN_REQUEST went unanswered and whose robust
 // retry drew an MC-DPSK TURNOVER sends its NEXT first request on MC-DPSK (planControlTx R7).
 void test_turn_request_learns_the_faster_waveform() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     int robust = 0;
     std::vector<int> robust_at_request;
     c.setTransmitCallback([&](const Bytes& f) {
@@ -1576,9 +1504,7 @@ void test_turn_request_learns_the_faster_waveform() {
 void test_control_reply_rides_the_arrival_waveform() {
     for (const bool arrived_mcdpsk : {true, false}) {
         for (const v2::FrameType req : {v2::FrameType::DISCONNECT, v2::FrameType::TURN_REQUEST}) {
-            setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
             Connection c;
-            unsetenv("ULTRA_WAVEFORM_FOLLOW");
             int robust = 0;
             int robust_at_reply = -1;
             const v2::FrameType want = req == v2::FrameType::DISCONNECT ? v2::FrameType::ACK
@@ -1614,9 +1540,7 @@ void test_control_reply_rides_the_arrival_waveform() {
 // receiver commands; only failure-driven geometry changes spend its regrid allowance (TNC pingpong,
 // ITU Good 8 dB: the third crossing abandoned a 180-byte message on a delivering link).
 void test_message_survives_receiver_commanded_crossings() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     int failed = 0;
     c.setMessageTxStatusCallback([&](const Connection::MessageTxStatusEvent& e) {
         if (e.status == Connection::MessageTxStatus::FAILED) ++failed;
@@ -1642,9 +1566,7 @@ void test_message_survives_receiver_commanded_crossings() {
 // ROBUST_MID normally, the rung the session left while this end's up-crossing is unconfirmed (the
 // peer's MC-DPSK decoder is still its primary there). TNC reconnect, AWGN 3 dB seed 301.
 void test_robust_control_targets_the_peer_mcdpsk_decoder() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     std::vector<Modulation> sent;
     c.setRobustControlOnceCallback([&](Modulation m) { sent.push_back(m); });
     ConnectionAdaptiveTestAccess::makeConnectedMCDPSK(c);
@@ -1662,9 +1584,7 @@ void test_robust_control_targets_the_peer_mcdpsk_decoder() {
     for (int i = 0; i < 4; ++i) c.tick(retry_ms);
     CHECK(sent.empty(), "every copy is MC-DPSK already: no robust-once switch is needed");
 
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection d;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     std::vector<Modulation> sent_d;
     d.setRobustControlOnceCallback([&](Modulation m) { sent_d.push_back(m); });
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(d, CodeRate::R1_2, 15.0f, 0.10f, Modulation::QPSK);
@@ -1701,9 +1621,7 @@ void test_mcdpsk_close_retries_step_down() {
 // The commanded rung applied at its MODE_CHANGE ACK keeps the receiver-command provenance (TNC short,
 // ITU Good 15 dB seed 412: the third such change abandoned a 900-byte message).
 void test_message_survives_commanded_mode_changes() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     int failed = 0;
     c.setMessageTxStatusCallback([&](const Connection::MessageTxStatusEvent& e) {
         if (e.status == Connection::MessageTxStatus::FAILED) ++failed;
@@ -1722,9 +1640,7 @@ void test_message_survives_commanded_mode_changes() {
 }
 
 void test_last_disconnect_retry_rides_robust_waveform() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);  // the follow knob latches per Connection
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     int robust = 0;
     std::vector<int> robust_at_copy;
     int copies = 0;
@@ -1756,9 +1672,7 @@ void test_last_disconnect_retry_rides_robust_waveform() {
 // 73 bytes, an OFDM QPSK R1/4 cw4 compact frame 72): every DATA frame sent after the crossing fits the
 // OFDM frame it goes out in.
 void test_up_crossing_frames_fit_the_ofdm_frame() {
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     Connection c;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     std::vector<Bytes> sent;
     c.setTransmitCallback([&](const Bytes& f) { sent.push_back(f); });
     c.setTransmitBurstCallback([&](const std::vector<Bytes>& fs, uint16_t, uint8_t) {
@@ -1805,12 +1719,7 @@ void test_up_crossing_frames_fit_the_ofdm_frame() {
 }
 
 int main() {
-    // Production defaults on purpose (see the header); only the follow knob is set per test.
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
-    if (!connection_policy::waveformFollowEnabled()) {
-        std::cout << "WaveformFollow: the default must be dual-listen follow\n";
-        return 1;
-    }
+    // Production defaults on purpose (see the header).
     test_waveform_follow_sender_crossings_switch_modem_first();
     test_ofdm_probe_does_not_punish_mcdpsk_rung();
     test_last_disconnect_retry_rides_robust_waveform();
@@ -1823,7 +1732,6 @@ int main() {
     test_up_crossing_frames_fit_the_ofdm_frame();
     test_robust_control_targets_the_peer_mcdpsk_decoder();
     test_mcdpsk_close_retries_step_down();
-    test_waveform_follow_knob_off_ignores_crossing_words();
     test_waveform_follow_receiver_empty_floor_commands_down();
     test_waveform_follow_down_crossing_forgets_stale_evidence();
     test_waveform_follow_mid_burst_acks_are_no_verdict();

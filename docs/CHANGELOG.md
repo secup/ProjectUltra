@@ -37,6 +37,74 @@ case at 2.5 s. Replay corpus IDENTICAL against 8177bf73 (no corpus bundle carrie
 another rung; in 74 recent GUI gate runs the only rung-mismatched first frame was a data frame, so the
 gain is on TNC short-message turns).
 
+## 2026-12-04: the default is the only path for 12 proven features (13 A/B switches deleted)
+
+**Why:** operator decision (2026-12-04): defaults are the only path. The rig-A/B baselines went this
+morning (R15-R19, R23); these are the remaining A/B / experiment switches of default-on features whose
+default path is what ships. Zero behaviour change under the defaults.
+
+**Deleted (each feature now unconditional; the getenv, the off/experiment branches and the helpers only
+they reached):**
+- `ULTRA_WIENER_SMOOTHING` - two-sided Wiener pilot interpolation is the only time estimator
+  (`prefillWienerPilots`); the causal path's 6-observation history cap (`kWienerMaxHistoryPerCarrier`),
+  `ofdm_wiener::wienerSmoothingEnabled` and `setWienerSmoothingForTesting` gone.
+- `ULTRA_WIENER_DOPPLER_EST` - the per-frame Doppler prior always runs in the pre-pass;
+  `wienerDopplerEstimateEnabled` and `setWienerDopplerEstimateForTesting` gone.
+  (`src/ofdm/wiener_smoothing.hpp` now holds the two features' documentation and
+  `kWienerDopplerEstimateMargin`.)
+- `ULTRA_HERR_LLR_K` - the eps_H LLR term always applies; k is the named constant `kHerrLlrK = 1.0f`
+  (`channel_equalizer_equalize.cpp`, the measured optimum of the 0.5/1.0/2.0 k-tune).
+- `ULTRA_LLR_MEASURED_NV` - the measured total-error LLR noise always runs (end of `equalize()`).
+- `ULTRA_MCDPSK_DATA_COMBINE` - `McDpskDataCombiner::enabled` gone; failed compact MC-DPSK DATA frames
+  are always combined.
+- `ULTRA_NARROW_CHIRPLESS` - 500 Hz warm groups go chirp-less like wideband ones and the 500 Hz receiver
+  always runs the structure detector; `sync::narrowStructureAcquisitionEnabled` gone.
+- `ULTRA_NARROW_DESC_SKIP` - descriptor-less steady 500 Hz bursts apply whenever their (receiver-
+  reported) gate holds; `sync::narrowDescriptorSkipEnabled` gone.
+- `ULTRA_NARROW_PEAK_CONTROL` - `peak_control::narrowbandEnabled` gone; OFDM_NARROW bursts and single
+  frames get the per-rung clip whenever `ULTRA_PEAK_CONTROL` is on (`applyOfdmPeakControl` checks it).
+- `ULTRA_NARROW_RATE_ADAPT` - `connection_policy::narrowRateAdaptationEnabled` gone;
+  `Connection::ofdmRateLadderActive` is every OFDM mode.
+- `ULTRA_NARROW_RUNG_CAP` - the A/B override of the 500 Hz ceiling (`narrowRungCapOverride`) gone;
+  `narrowRungCap(steady)` is pure.
+- `ULTRA_RATE_EVM` - the CLIMB is the only EVM rate mode. Gone: `EvmRateMode`, `evmRateSelectionMode`,
+  `evmRateSelectionEnabled`, the two test overrides, the `=1` FULL branch in `updateRxAuthorityCommand`
+  (and its remaining-transfer computation), `EvmRateSelector::expectedTimeToDeliver`, the time-to-finish
+  objective of `EvmRateSelector::best` (its `remaining_bytes` parameter; `best` stays - hold-must-pay's
+  lower-rung pick) and `LatentRateController::RungGeometry::frame_airtime_s` (read only by it).
+  BUG-EVM-FULL-CHASES-WINDOW closed with it.
+- `ULTRA_WAVEFORM_FOLLOW` - dual-listen follow always: `connection_policy::waveformFollowEnabled`,
+  `Connection::waveform_follow_enabled_`, `ModemEngine::dual_listen_enabled_` gone
+  (`Connection::waveformFollowActive` still gates it per QSO: operator pin, `ULTRA_LOCK_RATE`, forced
+  profile).
+- `ULTRA_FAST_HANDSHAKE` - auto is the only behaviour (`ModemEngine::fastHandshakeForFirstConnect`:
+  PONG >= 6 dB); `handshake_mfsk::fastHandshakeMode` and its `0` off / `2` always modes gone. Nothing in
+  the GUI or TNC exposed it.
+
+**Kept (candidates examined, not deleted):**
+- `ULTRA_CHEST_NOISE_SCALE` - default OFF (an experiment, not an off switch of a default-on feature): it
+  documents a real 3.01 dB decode-path noise-scale inconsistency measured as a wash; deleting it is a
+  separate decision.
+- `ULTRA_MCDPSK_WINDOW_CAP` - a diagnostic cap on the MC-DPSK window (unset = no-op, the map's FORCE/DIAG
+  class, like `ULTRA_FORCE_*`), not a switch of a feature.
+- Untouched as instructed: operator/rig settings, `ULTRA_PEAK_CONTROL` / `ULTRA_PAPR_SNR_CORRECTION`
+  (bench switches), `ULTRA_RX_BLANKER`, `ULTRA_SOFTWARE_ALC`, simulator and diagnostic knobs.
+
+**Tests:** WienerSmoothing rewritten for the default path (frames decode on ITU Poor / Moderate 30 dB
+QPSK R1/2 and AWGN 20 dB 16QAM R2/3, counting decoded frames; its on/off EVM comparisons had no off arm
+left - the measured gains stay in `wiener_smoothing.hpp`). EvmRateSelector: the FULL-only time-to-finish
+case deleted. WaveformFollow: the knob-off case and 32 knob pins deleted. DualListenEngine: the
+single-decoder control arm deleted. FastHandshake no longer sets the knob. No gate script, tool or CTest
+`ENVIRONMENT` set any of the deleted knobs.
+
+**Docs:** MODEM_INFRASTRUCTURE_MAP §1/§4 rows, §6/§7 knob rows (REMOVED), §8; REMOVAL_BACKLOG DONE
+section + completed row (R14 / R19 KEEP notes); CLAUDE.md; INVARIANTS.md; the follow / dual-listen /
+EVM design docs' knob lines; KNOWN_BUGS BUG-EVM-FULL-CHASES-WINDOW.
+
+**Verify:** build clean (no new warnings); `ctest --test-dir build -j3 -E
+"TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"` 129/129 passed; replay corpus
+(`tools/replay_corpus.sh`, 15 cases / 30 bundles, base 8177bf73 vs this change): IDENTICAL.
+
 ## 2026-12-04: the ConnectFrame DISCONNECT and its OFDM total_cw patch deleted; carrier masking evaluated, not pursued
 
 - `ConnectFrame::makeDisconnect` (a 44-byte DISCONNECT) had no caller outside test_protocol.cpp; every

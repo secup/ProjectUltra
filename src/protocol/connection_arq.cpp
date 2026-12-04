@@ -1167,7 +1167,6 @@ LatentRateCandidateGeometry Connection::latentRateCandidateGeometryFor(
                                connection_policy::kToneBurstReceiverSackHoldMs) /
                 1000.0f,
         };
-        out.value.frame_airtime_s = static_cast<float>(timing.data_ms) / 1000.0f;
         return out;
     }
     out.cw_count = connection_policy::receiverRateCommandCandidateCWCount(
@@ -1204,10 +1203,6 @@ LatentRateCandidateGeometry Connection::latentRateCandidateGeometryFor(
         static_cast<int>(out.frames_per_cycle),
         static_cast<float>(out.burst_airtime_ms + kMedianNonDataCycleMs) / 1000.0f,
     };
-    out.value.frame_airtime_s =
-        static_cast<float>(connection_policy::wideOFDMFrameTiming(
-                               mod, rate, out.cw_count).data_ms) /
-        1000.0f;
     return out;
 }
 

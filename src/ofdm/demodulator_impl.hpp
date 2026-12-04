@@ -55,7 +55,7 @@ struct OFDMDemodulator::Impl {
     // Per-carrier NORMALIZED channel-estimate error variance (the
     // Wiener interpolator's MMSE residual in [0,1], or the 0.04 non-Wiener fallback),
     // populated in updateChannelEstimate, consumed in equalize() as the eps_H LLR term
-    // (ULTRA_HERR_LLR_K). Indexed by fft carrier, parallel to channel_estimate.
+    // (kHerrLlrK). Indexed by fft carrier, parallel to channel_estimate.
     std::vector<float> per_carrier_h_error_var_;
     float noise_variance = 0.1f;
 
@@ -147,7 +147,7 @@ struct OFDMDemodulator::Impl {
     // no Moderate/Poor ripple (FLAT_OR_GOOD / GOOD), the robust 2 ms otherwise (no reading, or a
     // selective channel). <= 0: the robust default.
     float frame_delay_prior_s_ = -1.0f;
-    // This frame's Doppler prior from its own pilots (ULTRA_WIENER_DOPPLER_EST, prefillWienerPilots);
+    // This frame's Doppler prior from its own pilots (prefillWienerPilots, wiener_smoothing.hpp);
     // <= 0: the robust default.
     float frame_doppler_prior_hz_ = -1.0f;
     // Public channel-quality fading index. Coherent modes keep this on the
@@ -303,7 +303,7 @@ struct OFDMDemodulator::Impl {
     // Per-carrier noise variance after equalization
     std::vector<float> carrier_noise_var;
 
-    // Measured total-error LLR noise model (ULTRA_LLR_MEASURED_NV, equalize(),
+    // Measured total-error LLR noise model (end of equalize(),
     // math in measured_llr_noise.hpp). Running per-pass sums, reset with the
     // other per-frame equalizer state (ofdm_stream_processor.cpp):
     //   residual: received-domain decision residual |Y_k - H_k * xhat_k|^2
@@ -367,7 +367,7 @@ struct OFDMDemodulator::Impl {
     void updatePilotFadingStats(const std::vector<Complex>& h_ls_all);
     float computePilotFadingIndexFromStats() const;
     void resetWienerPilotHistory();
-    // ULTRA_WIENER_SMOOTHING (A/B, default off): before a frame's data symbols are equalized, put
+    // Two-sided Wiener smoothing (wiener_smoothing.hpp): before a frame's data symbols are equalized, put
     // EVERY pilot of the frame into the Wiener history, so each cell's time estimate draws on pilots
     // on both sides of it (interpolation) instead of the past ones only (prediction). A frame is
     // decoded only once it is whole, so the future pilots are already in hand.

@@ -115,7 +115,7 @@ public:
     // The next MC-DPSK CONNECT / CONNECT_ACK / CONNECT_NAK goes out as the M-FSK handshake frame
     // (handshake_mfsk.hpp) when the profile allows it; one-shot, cleared by encodeFrame.
     void setHandshakeMfskOnce(bool on) { handshake_mfsk_once_ = on; }
-    // The next MC-DPSK handshake frame goes out as the FAST frame (handshake_mfsk::fastHandshakeMode):
+    // The next MC-DPSK handshake frame goes out as the FAST frame (handshake_mfsk.hpp):
     // one R1/2 codeword on the DBPSK control carriers. One-shot; the M-FSK frame takes precedence.
     void setHandshakeFastOnce(bool on) { handshake_fast_once_ = on; }
     bool lastFrameWasHandshakeFast() const { return last_frame_handshake_fast_; }
@@ -294,7 +294,7 @@ private:
     // The last burst descriptor was warm (not forced to a chirp): this one may go chirp-less.
     bool previous_descriptor_warm_ = false;
     // The geometry the last EMITTED burst descriptor declared (a descriptor-less 500 Hz burst may
-    // only follow at the same mod/rate/cw/group size, sync::narrowDescriptorSkipEnabled).
+    // only follow at the same mod/rate/cw/group size, sync/acquisition_mode.hpp).
     int last_desc_mod_ = -1;
     int last_desc_rate_ = -1;
     int last_desc_cw_ = -1;

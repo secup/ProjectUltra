@@ -8,7 +8,7 @@
 > training after it tells them apart), so the sender picks the waveform per burst and nothing has to be
 > agreed over a failing link. This document describes the agreement design it replaces.
 
-Knob `ULTRA_WAVEFORM_FOLLOW` (same setting on both stations; read once per Connection). Invariant
+Knob `ULTRA_WAVEFORM_FOLLOW` (historical: deleted 2026-12-04, the follow is always on, dual-listen). Invariant
 INV-FOLLOW-001.
 
 ## Problem

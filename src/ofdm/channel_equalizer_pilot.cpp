@@ -35,12 +35,10 @@ namespace {
 // WienerInterpolator (two-path MSE). Was 0.5 Hz / 1 ms ("Moderate-HF").
 constexpr float kRobustDelaySpreadS = 2.0e-3f;
 constexpr float kRobustDopplerHz = 1.0f;
-constexpr size_t kWienerMaxHistoryPerCarrier = 6;
-// Two-sided (smoothing) pilot interpolation (ofdm_wiener::wienerSmoothingEnabled). The history then
-// holds a whole frame's pilots per carrier (500 Hz: ~12 at a revisit of 8 symbols; wideband fewer);
-// estimate1D still uses the kWienerMaxTimeObs nearest, now on both sides of the target.
+// Two-sided (smoothing) pilot interpolation (wiener_smoothing.hpp). The history holds a whole
+// frame's pilots per carrier (500 Hz: ~12 at a revisit of 8 symbols; wideband fewer); estimate1D
+// uses the kWienerMaxTimeObs nearest, on both sides of the target.
 constexpr size_t kWienerSmoothingHistoryPerCarrier = 64;
-using ::ultra::ofdm_wiener::wienerSmoothingEnabled;
 constexpr size_t kWienerMaxTimeObs = 4;
 constexpr size_t kWienerMaxFreqObs = 16;
 
@@ -101,7 +99,7 @@ void OFDMDemodulator::Impl::addWienerPilotObservation(size_t logical_carrier,
     auto same = history.end();
     if (!history.empty() && history.back().symbol_index == symbol_index) {
         same = history.end() - 1;
-    } else if (wienerSmoothingEnabled()) {
+    } else {
         same = std::find_if(history.begin(), history.end(), [&](const WienerPilotHistorySample& x) {
             return x.symbol_index == symbol_index;
         });
@@ -115,9 +113,7 @@ void OFDMDemodulator::Impl::addWienerPilotObservation(size_t logical_carrier,
             h,
             std::clamp(noise_norm, 1.0e-5f, 10.0f)});
     }
-    const size_t cap = wienerSmoothingEnabled() ? kWienerSmoothingHistoryPerCarrier
-                                                : kWienerMaxHistoryPerCarrier;
-    while (history.size() > cap) {
+    while (history.size() > kWienerSmoothingHistoryPerCarrier) {
         history.erase(history.begin());
     }
     wiener_time_symbol_index_ = -999999;
@@ -125,7 +121,7 @@ void OFDMDemodulator::Impl::addWienerPilotObservation(size_t logical_carrier,
 
 void OFDMDemodulator::Impl::prefillWienerPilots(const float* data, size_t n_symbols) {
     frame_doppler_prior_hz_ = -1.0f;
-    if (!wienerSmoothingEnabled() || data == nullptr || n_symbols == 0 ||
+    if (data == nullptr || n_symbols == 0 ||
         symbol_samples == 0 || !ofdm_pilots::scatteredPilotsActive(config)) {
         return;
     }
@@ -134,9 +130,8 @@ void OFDMDemodulator::Impl::prefillWienerPilots(const float* data, size_t n_symb
     const NCO saved_mixer = mixer;
     const float saved_cfo_phase = freq_correction_phase;
     const size_t saved_symbol = current_data_symbol_index_;
-    // Per-frame Doppler estimate (ULTRA_WIENER_DOPPLER_EST): each logical carrier's successive pilot
+    // Per-frame Doppler estimate (wiener_smoothing.hpp): each logical carrier's successive pilot
     // readings, complex lag-1 products and powers, with the symbol gap between them.
-    const bool estimate_doppler = ofdm_wiener::wienerDopplerEstimateEnabled();
     std::vector<Complex> d_prev(config.num_carriers, Complex(0, 0));
     std::vector<long> d_prev_sym(config.num_carriers, -1);
     Complex d_r1(0, 0);
@@ -162,22 +157,20 @@ void OFDMDemodulator::Impl::prefillWienerPilots(const float* data, size_t n_symb
         for (size_t i = 0; i < h.size() && i < pilot_logical_carrier_indices.size(); ++i) {
             addWienerPilotObservation(pilot_logical_carrier_indices[i],
                                       static_cast<int64_t>(s), h[i], noise_norm);
-            if (estimate_doppler) {
-                const size_t k = pilot_logical_carrier_indices[i];
-                if (k < d_prev.size()) {
-                    if (d_prev_sym[k] >= 0) {
-                        d_r1 += h[i] * std::conj(d_prev[k]);
-                        d_r0 += 0.5 * (std::norm(h[i]) + std::norm(d_prev[k]));
-                        d_gap_sum += static_cast<double>(static_cast<long>(s) - d_prev_sym[k]);
-                        ++d_pairs;
-                    }
-                    d_prev[k] = h[i];
-                    d_prev_sym[k] = static_cast<long>(s);
+            const size_t k = pilot_logical_carrier_indices[i];
+            if (k < d_prev.size()) {
+                if (d_prev_sym[k] >= 0) {
+                    d_r1 += h[i] * std::conj(d_prev[k]);
+                    d_r0 += 0.5 * (std::norm(h[i]) + std::norm(d_prev[k]));
+                    d_gap_sum += static_cast<double>(static_cast<long>(s) - d_prev_sym[k]);
+                    ++d_pairs;
                 }
+                d_prev[k] = h[i];
+                d_prev_sym[k] = static_cast<long>(s);
             }
         }
     }
-    if (estimate_doppler && d_pairs >= 8 && d_r0 > 0.0) {
+    if (d_pairs >= 8 && d_r0 > 0.0) {
         const float rho = static_cast<float>(d_r1.real() / d_r0);
         const float symbol_s = static_cast<float>(config.getSymbolDuration()) /
                                static_cast<float>(config.sample_rate);
@@ -1020,10 +1013,9 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
             }
 
             // Persist the per-carrier normalized H-estimate error
-            // variance for the eps_H LLR term in equalize() (ULTRA_HERR_LLR_K). Wiener
+            // variance for the eps_H LLR term in equalize() (kHerrLlrK). Wiener
             // returns the normalized MMSE residual in [0,1]; the non-Wiener path uses the
-            // same 0.04 (=0.20^2) floor the DD-Kalman fallback uses below. Always written
-            // (the consume side gates on the env knob, default ON).
+            // same 0.04 (=0.20^2) floor the DD-Kalman fallback uses below.
             if (info.fft_idx >= 0 &&
                 static_cast<size_t>(info.fft_idx) < per_carrier_h_error_var_.size()) {
                 per_carrier_h_error_var_[info.fft_idx] =

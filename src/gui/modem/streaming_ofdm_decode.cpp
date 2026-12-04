@@ -2069,13 +2069,13 @@ void StreamingDecoder::decodeCurrentFrame() {
                     mc->configure(handshake.modulation, handshake.rate);
                     mc_handshake_profile_frame_ = true;
                 }
-                // FAST handshake frame first (handshake_mfsk::fastHandshakeMode): one R1/2 codeword on
+                // FAST handshake frame first (handshake_mfsk.hpp): one R1/2 codeword on
                 // the same DBPSK carriers is due at the first codeword's span; the 2-CW frame after.
                 // Only on a disconnected decoder: only an initiator's FIRST CONNECT goes fast, and a
                 // connected listener waits for CONNECT retries (half-open replay) - staged there, the
-                // stage was dropped and the retry never decoded (GUI wideband Good 5, knob on: the fast
+                // stage was dropped and the retry never decoded (GUI wideband Good 5: the fast
                 // CONNECT_ACK faded, every 16-FSK retry went unanswered, no connection).
-                if (!connected_) {  // receiving is always on; ULTRA_FAST_HANDSHAKE gates sending only
+                if (!connected_) {
                     pending_total_cw_ = v2::kHandshakeMfskCodewords;
                     mc_handshake_fast_stage_ = true;
                 }

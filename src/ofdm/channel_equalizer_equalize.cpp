@@ -289,8 +289,7 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
     // fading channel the true post-eq residual is dominated by per-carrier H-ESTIMATE
     // error, which the demapper otherwise asserts at full confidence -> confident-wrong
     // LLRs that poison the LDPC (fatal for tight 16QAM, absorbed by QPSK's margins).
-    // ULTRA_HERR_LLR_K (default 1.0 = ON; set =0 to DISABLE) scales the
-    // pilot-anchored Wiener error_var into the noise NUMERATOR: nv =
+    // kHerrLlrK scales the pilot-anchored Wiener error_var into the noise NUMERATOR: nv =
     // (sigma^2 + k*err_var*|H|^2)/(|H|^2+sigma^2), for every constellation. Until 2026-12-04 it
     // was QPSK/QAM8 only and two per-modulation heuristics stood in for it: a "soft gray zone"
     // inflation (gamma+0.5)/gamma for QAM16+ and a relative-fade inflation (frame-mean |H|^2
@@ -303,17 +302,10 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
     // k=1.0 is the measured optimum: a k-tune (0.5/1.0/2.0) on 16QAM R2/3 sp8 Good@20 peaks at
     // 1.0; k=2.0 over-inflates (suppresses good carriers -> LDPC starves, CW-fails spike), k=0.5
     // under-weights. The Wiener error_var IS a calibrated variance, so trust it 1:1.
-    static const float kHerrLlrK = []() {
-        if (const char* env = std::getenv("ULTRA_HERR_LLR_K")) {
-            const float v = static_cast<float>(std::atof(env));
-            if (v >= 0.0f) return v;  // env wins, including 0 to DISABLE
-        }
-        // DEFAULT ON: feed the calibrated per-carrier Wiener estimate-error variance into
-        // the LLR noise. Measured (moderate@20, only this knob): confident-wrong CW-fails -86%,
-        // failed groups -75%. Uses a variance the RX already computes; ~0 on flat/AWGN, so no
-        // AWGN regression by construction.
-        return 1.0f;
-    }();
+    // Measured against k=0 (moderate@20): confident-wrong CW-fails -86 %, failed groups -75 %.
+    // Uses a variance the RX already computes; ~0 on flat/AWGN, so no AWGN regression by
+    // construction. (Its switch ULTRA_HERR_LLR_K was deleted 2026-12-04: k is this constant.)
+    constexpr float kHerrLlrK = 1.0f;
 
     for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
         int idx = data_carrier_indices[i];
@@ -358,12 +350,11 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
             } else {
                 equalized[i] = std::conj(h) * received / mmse_denom;
                 // MMSE post-equalization noise variance: σ²/(|H|²+σ²), plus the optional
-                // per-carrier eps_H estimate-error term (ULTRA_HERR_LLR_K; k=0 -> unchanged).
+                // per-carrier eps_H estimate-error term (kHerrLlrK).
                 float h_err_var = 0.0f;
                 // (Stacked on the old QAM16 gray-zone inflation it double-counted - QAM16 good@24
                 // 2720 -> 2020 bps - which is why that inflation went, not eps_H.)
-                if (kHerrLlrK > 0.0f &&
-                    static_cast<size_t>(idx) < per_carrier_h_error_var_.size()) {
+                if (static_cast<size_t>(idx) < per_carrier_h_error_var_.size()) {
                     h_err_var = kHerrLlrK * per_carrier_h_error_var_[idx] * h_power;
                 }
                 carrier_noise_var[i] = (noise_variance + h_err_var) / mmse_denom;
@@ -546,7 +537,7 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
         }
     }
 
-    // ── MEASURED TOTAL-ERROR LLR NOISE (ULTRA_LLR_MEASURED_NV, default ON) ──
+    // ── MEASURED TOTAL-ERROR LLR NOISE (the only path; its switch ULTRA_LLR_MEASURED_NV went 2026-12-04) ──
     // LLR noise from the frame's own decision residual, as a Gaussian scale
     // mixture — derivation in measured_llr_noise.hpp.
     //
@@ -578,13 +569,7 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
     // Modulation-agnostic by construction: hardDecision of the in-scope
     // constellation, no per-mod constant, no tuned constant. Runs LAST so the DD
     // tracker gates and EVM meter above see today's statistics.
-    static const bool kMeasuredNv = [] {
-        if (const char* e = std::getenv("ULTRA_LLR_MEASURED_NV")) {
-            return !(e[0] == '0' && e[1] == '\0');
-        }
-        return true;
-    }();
-    if (kMeasuredNv && equalized.size() == data_carrier_indices.size() &&
+    if (equalized.size() == data_carrier_indices.size() &&
         carrier_noise_var.size() == data_carrier_indices.size()) {
         const size_t nd = data_carrier_indices.size();
         measured_cell_r2_.assign(nd, -1.0f);

@@ -1,6 +1,6 @@
 # Dual-listen: the receiver hears both waveforms (2026-11-11)
 
-Knob `ULTRA_WAVEFORM_FOLLOW`: dual-listen (`2`) is the default since 2026-11-11; `0` turns follow off, `1` keeps crossing by agreement for A/B. Same setting on both stations.
+Knob `ULTRA_WAVEFORM_FOLLOW` (historical): dual-listen (`2`) was the default from 2026-11-11; `0` turned follow off, `1` kept crossing by agreement for A/B. Both were deleted 2026-12-04: dual-listen follow is the only behaviour.
 Builds on waveform follow (docs/WAVEFORM_FOLLOW_DESIGN_2026_11_11.md, commit 1d695ab).
 
 ## Why

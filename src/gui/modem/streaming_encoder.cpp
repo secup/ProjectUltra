@@ -739,12 +739,10 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
         // chirp goes again (a post-switch / post-resend group is the riskiest to acquire cold).
         const bool warm_descriptor =
             !(force_full_preamble_once_ || current_descriptor_full_anchor);
-        // Wideband groups go chirp-less; 500 Hz groups under ULTRA_NARROW_CHIRPLESS (its
-        // receiver then runs the structure detector on the 500 Hz grid, streaming_sync_acquisition.cpp).
-        const bool chirp_skip_allowed =
-            mode_ == protocol::WaveformMode::OFDM_CHIRP ||
-            (mode_ == protocol::WaveformMode::OFDM_NARROW &&
-             sync::narrowStructureAcquisitionEnabled());
+        // Wideband and 500 Hz groups go chirp-less (the 500 Hz receiver runs the structure detector
+        // on its own grid, streaming_sync_acquisition.cpp).
+        const bool chirp_skip_allowed = mode_ == protocol::WaveformMode::OFDM_CHIRP ||
+                                        mode_ == protocol::WaveformMode::OFDM_NARROW;
         const bool skip_chirp_descriptor =
             chirp_skip_allowed && warm_descriptor && previous_descriptor_warm_;
         previous_descriptor_warm_ = warm_descriptor;
@@ -760,7 +758,7 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
             static_cast<uint8_t>(fixed_frame_codewords_),
             modulation_, code_rate_, flags);
         Bytes descriptor_bytes = descriptor.serialize();
-        // 500 Hz steady burst (sync::narrowDescriptorSkipEnabled): a chirp-less group (warm, after a
+        // 500 Hz steady burst (sync/acquisition_mode.hpp): a chirp-less group (warm, after a
         // clean group) at the geometry the last emitted descriptor declared, with at least two frames
         // (their headers prove N), goes without the descriptor. The bookkeeping above still runs.
         const bool same_declared_geometry =
@@ -768,8 +766,7 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
             last_desc_rate_ == static_cast<int>(code_rate_) &&
             last_desc_cw_ == fixed_frame_codewords_ && last_desc_group_ == BURST_GROUP_SIZE;
         const bool skip_descriptor =
-            mode_ == protocol::WaveformMode::OFDM_NARROW &&
-            sync::narrowDescriptorSkipEnabled() && skip_chirp_descriptor &&
+            mode_ == protocol::WaveformMode::OFDM_NARROW && skip_chirp_descriptor &&
             anchor_options.steady_delivery && same_declared_geometry &&
             encoded_frames.size() >= 2 && !current_group_full_anchor;
         // DIAGNOSTIC (ULTRA_GENIE_DATA_AIDED, default off): the descriptor is emitted

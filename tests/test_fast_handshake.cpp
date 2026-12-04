@@ -1,4 +1,4 @@
-// test_fast_handshake.cpp - the FAST handshake frame (handshake_mfsk::fastHandshakeMode, 2026-12-04).
+// test_fast_handshake.cpp - the FAST handshake frame (handshake_mfsk.hpp, 2026-12-04).
 //
 // The same ConnectFrame as one R1/2 codeword on the DBPSK control carriers (half the symbols of the
 // 2-codeword R1/4 DBPSK frame). What must hold:
@@ -9,7 +9,6 @@
 //  3. Measurement (printed): success over SNR for both frames, wideband and 500 Hz, on the same channel
 //     model - the fast frame's floor sits above the robust one's (half the energy per information bit).
 
-#include "env_compat.hpp"
 #include "gui/modem/streaming_decoder.hpp"
 #include "gui/modem/streaming_encoder.hpp"
 #include "ota_channel_core/channel.hpp"
@@ -97,7 +96,6 @@ Outcome sendConnect(const MultiCarrierDPSKConfig& cfg, bool fast, float snr_db, 
 }  // namespace
 
 int main() {
-    setenv("ULTRA_FAST_HANDSHAKE", "1", 1);  // the receiver tries the fast frame
     setLogLevel(std::getenv("TEST_LOG") ? LogLevel::INFO : LogLevel::ERROR);
 
     const auto wide = mc_dpsk_presets::robust_mid();  // the production handshake profile

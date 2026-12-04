@@ -42,7 +42,8 @@
 //     and over.
 //
 // Copies age out (kWindowSamples), a re-demodulation of the same reception replaces its copy (no
-// self-combining), and the session's end clears everything. ULTRA_MCDPSK_DATA_COMBINE=0 = off (A/B).
+// self-combining), and the session's end clears everything. Always on (its A/B switch
+// ULTRA_MCDPSK_DATA_COMBINE was deleted 2026-12-04).
 #include "protocol/mcdpsk_frame.hpp"
 #include "psk/multi_carrier_dpsk.hpp"
 #include "ultra/types.hpp"
@@ -107,9 +108,6 @@ public:
 
     void clear();
     size_t heldCopies() const;
-
-    // ULTRA_MCDPSK_DATA_COMBINE: anything but "0" (or unset) = on.
-    static bool enabled();
 
     // Exposed for tests.
     // The air-bit pattern by which a frame with PHYSICAL_BURST_END differs from the same frame

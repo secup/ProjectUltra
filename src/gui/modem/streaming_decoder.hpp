@@ -1032,8 +1032,8 @@ private:
     // whose PARITY tones match it far beyond chance is that frame again (a retry), decoded at once.
     void noteHandshakeMfskDecoded(const Bytes& frame_bytes);
     std::vector<int> handshake_mfsk_reference_tones_;
-    // A FAST handshake frame the disconnected first-codeword peek decoded (handshake_mfsk::
-    // fastHandshakeMode): the frame decode that follows returns it instead of waiting for a 2-CW frame.
+    // A FAST handshake frame the disconnected first-codeword peek decoded (handshake_mfsk.hpp): the
+    // frame decode that follows returns it instead of waiting for a 2-CW frame.
     Bytes mc_handshake_fast_frame_;
     // The fixed-CONNECT wait is at its first stage: one DBPSK codeword, for the FAST handshake frame.
     bool mc_handshake_fast_stage_ = false;

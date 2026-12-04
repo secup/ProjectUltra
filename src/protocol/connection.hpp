@@ -316,7 +316,7 @@ public:
     static constexpr uint8_t kAnchorReasonModeSwitch = 2;
     // OR-ed into the anchor reason (the low bits keep their meaning): the peer's last ACK reported a
     // steady channel (kDriveAdvisorySteadyHold), so a steady 500 Hz burst may omit its descriptor
-    // (sync::narrowDescriptorSkipEnabled, StreamingEncoder::encodeBurstLight). The sender's own clean
+    // (sync/acquisition_mode.hpp, StreamingEncoder::encodeBurstLight). The sender's own clean
     // streak was tried first and is no predictor: fades of seconds swallow whole 9 s groups after any
     // run of clean rounds (GUI Good 15 dB: 3 of 7 descriptor-less groups lost whole, each a 17 s ACK
     // timeout instead of an empty ACK).
@@ -472,7 +472,7 @@ public:
     using ModeNegotiatedCallback = std::function<void(WaveformMode mode)>;
     void setModeNegotiatedCallback(ModeNegotiatedCallback cb) { on_mode_negotiated_ = cb; }
 
-    // Waveform follow (ULTRA_WAVEFORM_FOLLOW): the connected session crossed between MC-DPSK and
+    // Waveform follow: the connected session crossed between MC-DPSK and
     // wideband OFDM. The modem must switch its waveform FIRST and then take the data mode (a
     // queued OFDM reconfiguration must not outlive a switch to MC-DPSK); mc_dpsk_num_carriers /
     // mc_dpsk_samples_per_symbol are the MC-DPSK geometry (0 for OFDM). Fired before the
@@ -707,7 +707,7 @@ public:
         burst_obs_doppler_hz_ = doppler_hz;
     }
 
-    // ULTRA_RATE_EVM: every data frame's EVM SNR for THIS group (decoder-ordered; NaN where a
+    // The EVM rate selector: every data frame's EVM SNR for THIS group (decoder-ordered; NaN where a
     // frame was not measured). Fed BEFORE onBurstGroupReceived so the rung command this
     // group's ACK carries uses it; consumed once.
     // eff_db: the same frames' multi-carrier effective readings per coherent constellation
@@ -1145,8 +1145,7 @@ private:
     // Mid-transfer rate/mod MOVES are live for connected wideband OFDM; pin with
     // ULTRA_LOCK_RATE=1. This gates the rate physically changing.
     bool rateAdaptationActive() const;
-    // The OFDM rung ladder this session adapts on: wideband OFDM, and narrowband with
-    // ULTRA_NARROW_RATE_ADAPT (connection_policy::narrowRateAdaptationEnabled).
+    // The OFDM rung ladder this session adapts on: wideband and narrowband OFDM.
     bool ofdmRateLadderActive() const;
     // Whether this session's rate adapts after connect (wideband OFDM only).
     // The entry caps that start low for the controller to climb from
@@ -1310,7 +1309,6 @@ private:
     bool rung_switch_burst_sent_ = false;
     void noteRungSwitchBurstEgress(const std::vector<Bytes>& frames);
     bool escape_silence_hold_logged_ = false;
-    bool waveform_follow_enabled_ = connection_policy::waveformFollowEnabled();  // the knob
     bool waveform_follow_allowed_ = false;    // this QSO lets the ladder cross (no operator pin)
     int rx_follow_crater_streak_ = 0;        // OFDM receiver: groups in a row that delivered nothing
     int up_crossing_held_groups_ = -1;      // delivering OFDM groups since the last up-crossing
@@ -1369,7 +1367,7 @@ private:
     void resetAdaptiveDecisionState();
     void resetOfdmLadderState();
 
-    // ── Waveform follow (ULTRA_WAVEFORM_FOLLOW, docs/WAVEFORM_FOLLOW_DESIGN_2026_11_11.md) ──
+    // ── Waveform follow (docs/WAVEFORM_FOLLOW_DESIGN_2026_11_11.md) ──
     // The connect-time pick on the session's pooled readings: the rung, and for wideband OFDM the
     // entry modulation/rate derived exactly as handleConnect derives them.
     struct SessionPick {
@@ -1439,7 +1437,7 @@ private:
     // ULTRA_LATENT_RATE: outcome-fitted latent state; consumes no SNR, so no calibration
     // offset can reach the rate decision.
     LatentRateController latent_ctl_;
-    // ULTRA_RATE_EVM: effective-SNR selector — per-rung counterfactual success from the
+    // Effective-SNR selector (evm_rate_selector.hpp) — per-rung counterfactual success from the
     // decision-directed EVM of recently received frames (evm_rate_selector.hpp).
     EvmRateSelector evm_selector_;
     // This group's per-data-frame EVM SNR (dB, NaN = not measured), fed by the modem binding

@@ -598,8 +598,7 @@ float Connection::evmPredictedGoodput(const LatentRateController::RungGeometryTa
 
 bool Connection::peerDecodesRobustControl() const {
     const uint8_t mc_bit = connection_policy::modeToCapabilityBit(WaveformMode::MC_DPSK);
-    return waveform_follow_enabled_ && waveform_follow_allowed_ &&
-           (config_.mode_capabilities & mc_bit) != 0;
+    return waveform_follow_allowed_ && (config_.mode_capabilities & mc_bit) != 0;
 }
 
 // BUG-REPLY-ON-WRONG-WAVEFORM: an OFDM session's control frame that arrived on MC-DPSK (the peer's

@@ -17,7 +17,6 @@
 #include <cmath>
 #include <random>
 #include <cstdlib>
-#include "env_compat.hpp"
 #include <string>
 #include <vector>
 
@@ -80,12 +79,9 @@ std::string payloadText(const Bytes& frame) {
 // processRxBuffer 20 ms at a time (the GUI's synchronous receive loop).
 // handshake_confirmed=false: a responder connected (it sent CONNECT_ACK) whose handshake is not yet
 // confirmed by a frame from the initiator.
-std::vector<Heard> receive(bool dual_listen, const SenderAudio& audio,
-                           std::vector<WaveformMode>& reports, bool render_reads = false,
-                           bool handshake_confirmed = true) {
-    setenv("ULTRA_WAVEFORM_FOLLOW", dual_listen ? "2" : "0", 1);
+std::vector<Heard> receive(const SenderAudio& audio, std::vector<WaveformMode>& reports,
+                           bool render_reads = false, bool handshake_confirmed = true) {
     ModemEngine rx;  // no callsign, no label: it hears every station (the CLI's prx does the same)
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     rx.setSynchronousMode(true);
     rx.joinConnectedSession(WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_4);
     if (!handshake_confirmed) rx.setHandshakeComplete(false);
@@ -327,9 +323,7 @@ std::vector<std::string> robustSessionHearsFallbackAfterUpCrossing() {
     tx.crossConnectedWaveform(WaveformMode::MC_DPSK, Modulation::MFSK16_FAST, CodeRate::R1_4, 3, 8, 1024);
     const auto down = tx.transmit(v2::DataFrame::makeData("ALPHA", "BRAVO", 2, down_text).serialize());
 
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     ModemEngine rx;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     rx.setLogPrefix("BRAVO");
     rx.setSynchronousMode(true);
     rx.joinConnectedSession(WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_4);
@@ -395,9 +389,7 @@ FallbackHeard robustSessionHearsFallbackWithoutTheOfdmBurst() {
     tx.crossConnectedWaveform(WaveformMode::MC_DPSK, Modulation::MFSK16_FAST, CodeRate::R1_4, 3, 8, 1024);
     const auto down = tx.transmit(v2::DataFrame::makeData("ALPHA", "BRAVO", 2, down_text).serialize());
 
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     ModemEngine rx;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     rx.setLogPrefix("BRAVO");
     rx.setSynchronousMode(true);
     rx.joinConnectedSession(WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_4);
@@ -460,9 +452,7 @@ float listenerThroughOfdmSpellMeasuresFallbackPhysical() {
     p_sig /= static_cast<double>(std::max<size_t>(1, n_sig));
     const double sigma = std::sqrt(p_sig / std::pow(10.0, 0.7) * 24000.0 / 2900.0);
 
-    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
     ModemEngine rx;
-    unsetenv("ULTRA_WAVEFORM_FOLLOW");
     rx.setLogPrefix("BRAVO");
     rx.setSynchronousMode(true);
     rx.joinConnectedSession(WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_4);
@@ -556,7 +546,7 @@ int main() {
     check(!audio.mcdpsk.empty() && !audio.ofdm.empty(), "the sender produced both bursts");
 
     std::vector<WaveformMode> reports;
-    const auto heard = receive(/*dual_listen=*/true, audio, reports, /*render_reads=*/true);
+    const auto heard = receive(audio, reports, /*render_reads=*/true);
     check(heard.size() == 2, "dual-listen: both frames delivered");
     if (heard.size() == 2) {
         check(heard[0].text == kMcText && heard[0].receiver_waveform == WaveformMode::MC_DPSK,
@@ -579,16 +569,11 @@ int main() {
     // frame - the follow crossing that would confirm it. The listener used to wait for the
     // confirmation, so the crossing was never heard (half-open timeout after 240 s).
     std::vector<WaveformMode> pending_reports;
-    const auto pending = receive(/*dual_listen=*/true, audio, pending_reports,
+    const auto pending = receive(audio, pending_reports,
                                  /*render_reads=*/false, /*handshake_confirmed=*/false);
     std::printf("unconfirmed responder: %zu frame(s) heard\n", pending.size());
     check(!pending.empty() && pending[0].text == kMcText,
           "a responder awaiting handshake confirmation hears the initiator's MC-DPSK frame");
-
-    std::vector<WaveformMode> no_reports;
-    const auto single = receive(/*dual_listen=*/false, audio, no_reports);
-    check(single.size() == 1 && single[0].text == kOfdmText && no_reports.empty(),
-          "without dual-listen an OFDM receiver misses the MC-DPSK frame (the control)");
 
     std::printf("%s\n", failures == 0 ? "DualListenEngine: PASS" : "DualListenEngine: FAIL");
     return failures == 0 ? 0 : 1;

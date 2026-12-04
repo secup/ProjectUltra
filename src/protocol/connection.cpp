@@ -11,7 +11,6 @@
 #include "mcdpsk_frame.hpp"
 #include "connection_policy.hpp"
 #include "descriptor_window_anchor.hpp"
-#include "sync/acquisition_mode.hpp"
 #include "waveform_selection.hpp"
 #include "ultra/logging.hpp"
 #include <algorithm>
@@ -294,7 +293,6 @@ Connection::Connection(const ConnectionConfig& config)
             // value on an ACK whose level verdict is hold: the sender may omit its steady bursts'
             // descriptor (kDriveAdvisorySteadyHold).
             if (negotiated_mode_ == WaveformMode::OFDM_NARROW && rx_steady_channel_ &&
-                sync::narrowStructureAcquisitionEnabled() &&
                 tba.type == ultra::waveform::tone_burst_ack::AckType::Ack &&
                 tba.drive_advisory == ultra::waveform::tone_burst_ack::kDriveAdvisoryHold) {
                 tba.drive_advisory = ultra::waveform::tone_burst_ack::kDriveAdvisorySteadyHold;

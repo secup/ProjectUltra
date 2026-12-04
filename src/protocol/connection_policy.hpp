@@ -726,7 +726,7 @@ inline int mcDpskRungIndexFor(Modulation mod) {
 //   13..15   MC-DPSK 16-FSK, 16-FSK-F, DQPSK (kMcDpskRungModulations) at the session's MC-DPSK
 //            geometry
 // So an MC-DPSK session reads an OFDM value as an up-crossing and an OFDM session reads an MC-DPSK
-// value as a down-crossing (ULTRA_WAVEFORM_FOLLOW); a constellation change stays within 13..15.
+// value as a down-crossing (waveform follow); a constellation change stays within 13..15.
 inline constexpr uint8_t kSessionRungWordMcDpskBase = 13;
 static_assert(kSessionRungWordMcDpskBase >= kRungIdxCount &&
                   kSessionRungWordMcDpskBase + kMcDpskRungCount - 1 <= kRungAuthorityIndexMask,
@@ -748,41 +748,29 @@ inline uint8_t decodeOfdmRungCommand(uint8_t word) {
     return (index > kRungIdxNone && index < kRungIdxCount) ? index : kRungIdxNone;
 }
 
-// ULTRA_WAVEFORM_FOLLOW (same setting on both stations): a session crosses between MC-DPSK and
-// wideband OFDM as the channel changes (docs/WAVEFORM_FOLLOW_DESIGN_2026_11_11.md), with dual-listen
-// receivers (docs/DUAL_LISTEN_DESIGN_2026_11_11.md, INV-DUAL-LISTEN-001): the receiver decodes either
-// waveform at any time and follows what arrives; only the sender switches. "0" turns follow (and the
-// second decoder) off; anything else, or unset, is on. Read once per Connection / ModemEngine, at
-// construction. (Crossing by agreement, "1", was deleted 2026-12-04: the receiver commanded and
-// switched itself, and a probation checked that the sender followed.)
-inline bool waveformFollowEnabled() {
-    const char* e = std::getenv("ULTRA_WAVEFORM_FOLLOW");
-    return !(e != nullptr && e[0] == '0' && e[1] == '\0');
-}
+// WAVEFORM FOLLOW: a session crosses between MC-DPSK and wideband OFDM as the channel changes
+// (docs/WAVEFORM_FOLLOW_DESIGN_2026_11_11.md), with dual-listen receivers
+// (docs/DUAL_LISTEN_DESIGN_2026_11_11.md, INV-DUAL-LISTEN-001): the receiver decodes either waveform
+// at any time and follows what arrives; only the sender switches. Always on (Connection::
+// waveformFollowActive gates it per QSO: an operator pin, ULTRA_LOCK_RATE or a forced profile keeps
+// a session on its waveform). Its switch ULTRA_WAVEFORM_FOLLOW was deleted 2026-12-04 ("0" off; the
+// crossing by agreement, "1", went earlier the same day).
 
-// NARROWBAND RATE ADAPTATION (BUG-NARROW-NO-ADAPT, 2026-12-02; ULTRA_NARROW_RATE_ADAPT=1). An
-// OFDM_NARROW session runs the wideband receiver authority: the receiver measures every frame (EVM
-// and outcomes), commands a rung in its tone ACK, and the sender commits it in the next burst's
-// descriptor - which every narrowband burst carries, behind its own chirp anchor. Without it a
-// narrowband session keeps its connect-time rung, from a ladder capped at 8PSK R2/3 for Moderate
+// NARROWBAND RATE ADAPTATION (BUG-NARROW-NO-ADAPT, 2026-12-02; the only path since 2026-12-04, when its
+// switch ULTRA_NARROW_RATE_ADAPT was deleted - Connection::ofdmRateLadderActive). An OFDM_NARROW session
+// runs the wideband receiver authority: the receiver measures every frame (EVM and outcomes), commands
+// a rung in its tone ACK, and the sender commits it in the next burst's descriptor. Without it a
+// narrowband session kept its connect-time rung, from a ladder capped at 8PSK R2/3 for Moderate
 // fading, while AWGN / ITU Good hold 16QAM R3/4 from ~9 dB and 32QAM R2/3 from ~12-14 dB in 500 Hz
-// (measure_ack_fer, kNarrowCoherentLadder). Both stations must run the same setting.
-// DEFAULT ON since 2026-12-03 as CLIMB-ONLY (flatFadingRungCommand) under the 8PSK R2/3 cap: the
-// GUI A/B (6 KB, 500 Hz IF filter, 13 cases) left every fading session that starts on 8PSK R2/3
-// unchanged (7 cases: 2650 against 2660 bps) and lifted low connect picks on AWGN (10 dB 90 -> 290,
-// 15 dB 300 -> 430; BUG-NARROW-CONNECT-PICK-SCATTER). With demotions free it lost on fading (Moderate
-// 20 -32 %: a lower 500 Hz rung loses as many frames). ULTRA_NARROW_RATE_ADAPT=0 turns it off.
-inline bool narrowRateAdaptationEnabled() {
-    static const bool on = [] {
-        const char* e = std::getenv("ULTRA_NARROW_RATE_ADAPT");
-        return e == nullptr || e[0] != '0';
-    }();
-    return on;
-}
-// The highest rung a narrowband session's receiver commands. The latent/EVM thresholds are wideband
-// measurements; on 2048/21 the default stops at 8PSK R2/3, the narrowband ladder's top.
-// ULTRA_NARROW_RUNG_CAP=<rung index 1..12> raises it for an A/B (9 = 16QAM R3/4, which the
-// narrowband clip decodes from AWGN 12 dB). Same setting on both stations.
+// (measure_ack_fer, kNarrowCoherentLadder). CLIMB-ONLY (flatFadingRungCommand) under narrowRungCap:
+// the GUI A/B against the fixed connect rung (6 KB, 500 Hz IF filter, 13 cases) left every fading
+// session that starts on 8PSK R2/3 unchanged (7 cases: 2650 against 2660 bps) and lifted low connect
+// picks on AWGN (10 dB 90 -> 290, 15 dB 300 -> 430; BUG-NARROW-CONNECT-PICK-SCATTER). With demotions
+// free it lost on fading (Moderate 20 -32 %: a lower 500 Hz rung loses as many frames).
+//
+// The highest rung a narrowband session's receiver commands (narrowRungCap below). The latent/EVM
+// thresholds are wideband measurements; on 2048/21 the fading ceiling is 8PSK R2/3, the narrowband
+// ladder's top. (The A/B override ULTRA_NARROW_RUNG_CAP was deleted 2026-12-04.)
 // CLIMB-ONLY on a flat-fading (500 Hz) link (2026-12-03). The receiver's command may go below
 // the incumbent rung only when the incumbent is DEAD (the EVM window, two groups in it, predicts it
 // under LatentRateController::kDeadProb). Measured on the GUI gate (500 Hz IF filter): a lower rung
@@ -797,21 +785,11 @@ inline uint8_t flatFadingRungCommand(uint8_t incumbent, uint8_t command, bool in
     }
     return incumbent_dead ? command : incumbent;
 }
-// The operator's ULTRA_NARROW_RUNG_CAP=<1..12> (0 = none set).
-inline uint8_t narrowRungCapOverride() {
-    static const uint8_t cap = [] {
-        const char* e = std::getenv("ULTRA_NARROW_RUNG_CAP");
-        const int v = e ? std::atoi(e) : 0;
-        return static_cast<uint8_t>(v >= 1 && v <= 12 ? v : 0);
-    }();
-    return cap;
-}
 // The highest rung a 500 Hz receiver commands: 8PSK R2/3 on a channel that fades (climbing above it
 // lost 9-41 % on ITU Good: one group's EVM certified 16QAM R3/4 and the next fades failed it), the
 // whole ladder on a channel that HOLDS STILL (EvmRateSelector::steadyChannel, the climb above 8PSK
-// R2/3 was worth +26-37 % on AWGN). The operator's override wins.
+// R2/3 was worth +26-37 % on AWGN).
 inline uint8_t narrowRungCap(bool steady_channel = false) {
-    if (const uint8_t o = narrowRungCapOverride()) return o;
     return steady_channel ? kRungIdxQam64R34 : kRungIdxQam8R23;
 }
 // WITHIN-FRAME steadiness (2026-12-03): a frame's EVM is an average over its 4.6 s; ITU Moderate fades

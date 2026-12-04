@@ -506,7 +506,7 @@ at -6.0 / -3.7 dB with the lift disabled).
 
 ### INV-HANDSHAKE-FAST-001: only an initiator's first CONNECT may be the fast frame; a reply mirrors (2026-12-04)
 
-**Rule:** the FAST handshake frame (`handshake_mfsk::fastHandshakeMode`, `ULTRA_FAST_HANDSHAKE`) is the
+**Rule:** the FAST handshake frame (`handshake_mfsk.hpp`, `ModemEngine::fastHandshakeForFirstConnect`; its switch `ULTRA_FAST_HANDSHAKE` was deleted 2026-12-04, auto is the only behaviour) is the
 M-FSK handshake frame's single R1/2 codeword (`handshake_mfsk::wireBytes`, header codeword count 1) on the
 DBPSK control carriers - half the symbols of the 2-codeword R1/4 frame. (1) Only an initiator's FIRST
 CONNECT is sent fast (`ModemEngine::fastHandshakeForFirstConnect`: mode 2 always, mode 1 when the PONG's
@@ -579,7 +579,7 @@ copies, 8 per cluster; a decoded
 frame retires its held copies (`noteDecoded`, z >= `kDropZ` 5, from `makeMcDpskCompactResult`); a
 session end clears all (`mc_data_combiner_clear_requested_`, set with the handshake clear). A failed
 resend of an already-decoded frame is NOT recognised on z alone (no CRC to check it: a different frame
-of a constant file could be taken for it every time). `ULTRA_MCDPSK_DATA_COMBINE=0` = off (A/B).
+of a constant file could be taken for it every time). Always on (its A/B switch `ULTRA_MCDPSK_DATA_COMBINE` was deleted 2026-12-04).
 **Why:** a DATA frame lost at the bottom rung was resent from scratch: each resend had to decode alone,
 so a link 1-3 dB under 16-FSK's single-copy threshold (where real 50-100 W stations on daytime paths
 sit: on air 2026-12-02, -11..-19 dB at 850-2200 km) delivered almost nothing. Combining makes every
@@ -676,7 +676,7 @@ connected at AWGN 0 dB before: it PONGed over even the first CONNECT).
 the time, for the CURRENT pilot pattern, codeword geometry, equalizer, LLR model and data-frame
 code (the turbo frame, the only one since 2026-12-04). Any change to one of those moves them: re-measure
 with `measure_ack_fer --frame-log` (Good fits) AND the GUI gate's own burst frames (the only
-source for turbo, BUG-HARNESS-TURBO-NO-RESULT) before trusting `ULTRA_RATE_EVM`. Never derive
+source for turbo, BUG-HARNESS-TURBO-NO-RESULT) before trusting the EVM rate selector. Never derive
 them from the channel-SNR waterfall: EVM and channel SNR differ by fading- and rung-dependent
 amounts, and only the EVM-domain threshold is channel-independent.
 **Test:** `EvmRateSelector` (`test_thresholds_are_ordered`).
@@ -779,8 +779,8 @@ without `caffeinate -d/-u`).
 
 The `ULTRA_FAST` umbrella was deleted (R19); its members' defaults are unconditional and the
 member knobs `ULTRA_BURST_ACQ` (R15) and `ULTRA_LATENT_ANCHORS` (R18) are gone too.
-`ULTRA_RATE_EVM` and `ULTRA_OFDM_FLOOR_AWGN_DB` remain as independent knobs (`ULTRA_DATA_FEC` was
-deleted 2026-12-04: turbo is the only OFDM data-frame code).
+`ULTRA_OFDM_FLOOR_AWGN_DB` remains as an independent knob (`ULTRA_DATA_FEC` was deleted 2026-12-04:
+turbo is the only OFDM data-frame code; `ULTRA_RATE_EVM` the same day: the climb is the only mode).
 A test that encodes a non-default contract still pins it explicitly (ctest `ENVIRONMENT`), never
 by relying on the process default.
 
@@ -1381,7 +1381,7 @@ DQPSK never replayed its CONNECT_ACK and the connection failed after ten attempt
 **Test:** `DualListenEngine` (connected DQPSK responder decodes a repeated CONNECT).
 
 ### INV-FOLLOW-001: a waveform crossing switches the modem's waveform before its data mode
-**Rule:** with `ULTRA_WAVEFORM_FOLLOW`, a session crosses between MC-DPSK and wideband OFDM only
+**Rule:** with waveform follow (always on since 2026-12-04, when its switch `ULTRA_WAVEFORM_FOLLOW` was deleted), a session crosses between MC-DPSK and wideband OFDM only
 through `Connection::applyWaveformCrossing`, which fires the crossing callback (modem: waveform first,
 then data mode and frame geometry, `ModemEngine::crossConnectedWaveform`) BEFORE the data-mode
 callback; `StreamingDecoder::setMode` to a non-OFDM mode cancels a queued connected-OFDM
@@ -1423,7 +1423,7 @@ ConnectionAdaptive pins the authority off), `ConnectionPolicy` (word codec, gate
 
 ### INV-DUAL-LISTEN-001: a listener's failures never reach the protocol; its successes switch first (2026-11-11)
 
-**Rule:** with waveform follow on (`ULTRA_WAVEFORM_FOLLOW` unset or not `0`) the engine's second decoder (the listener, on the wideband
+**Rule:** with waveform follow (always on since 2026-12-04) the engine's second decoder (the listener, on the wideband
 waveform the session is not running) delivers only frames and groups that decoded; every failure
 report (MC-DPSK frame lost, anchored burst without a group, burst outcome unknown, descriptor, data
 sync, PING, decode-failure diagnostics) comes from the primary alone (`wireDecoderRoleCallbacks`,

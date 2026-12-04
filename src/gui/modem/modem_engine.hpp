@@ -141,7 +141,7 @@ public:
     bool isFading() const;         // True if fading_index > 0.65
     // Doppler coherence (Good/Moderate discriminator) from the OFDM demodulator.
     float getDopplerCoherenceScore() const;
-    // ULTRA_RATE_EVM: every data frame's EVM SNR of the group just delivered to the
+    // EVM rate selector: every data frame's EVM SNR of the group just delivered to the
     // group callback (NaN where unmeasured). Decode-thread / group-callback scope.
     std::vector<float> getLastGroupEvmSnrFrames() const;
     std::vector<std::array<float, 5>> getLastGroupEffectiveEvmFrames() const;
@@ -623,10 +623,9 @@ private:
     // `->` and the boolean test address the PRIMARY (the session's current waveform); with
     // dual-listen the pair also holds a listener on the other waveform (rx_decoder_pair.hpp).
     RxDecoderPair streaming_decoder_;
-    // Dual-listen (waveform follow, ULTRA_WAVEFORM_FOLLOW != 0): the second decoder slot runs the other waveform while
+    // Dual-listen (waveform follow): the second decoder slot runs the other waveform while
     // a wideband session is connected (modem_dual_listen.cpp). Stored here so a decoder created or
     // re-roled later gets the same callbacks and settings as the first.
-    bool dual_listen_enabled_ = false;  // set in the constructor from the knob
     std::function<void(bool)> anchored_no_group_cb_;
     std::function<void(bool)> mcdpsk_margin_cb_;
     std::function<void(int)> mcdpsk_geometry_cb_;

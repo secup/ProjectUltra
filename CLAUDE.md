@@ -109,7 +109,7 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
 - DATA frames in a session are compact (2026-11-11, `ULTRA_MCDPSK_COMPACT_FRAME`, INV-MCDPSK-FRAME-001):
   one turbo codeword of the session's codewords x 648 bits, 4-byte header, CRC seeded from the two
   callsign hashes; fixed length, so a failed frame no longer ends the burst. Control frames stay v2.
-- Fast first CONNECT (2026-12-04, `ULTRA_FAST_HANDSHAKE`, default auto): when the PONG read >= 6 dB the
+- Fast first CONNECT (2026-12-04; auto is the only behaviour since its switch `ULTRA_FAST_HANDSHAKE` was deleted the same day): when the PONG read >= 6 dB the
   initiator's first CONNECT is one R1/2 codeword on DBPSK (half the symbols); retries robust, replies mirror,
   every receiver tries it (INV-HANDSHAKE-FAST-001). Connect 14.4 -> 11.0 s wideband, 24.9 -> 18.0 s 500 Hz.
 - Multi-Carrier DPSK + chirp sync. ARQ selective-repeat with a **timing-derived window (1–5)** via `mcDpskWindowSizeForTiming` (not fixed window=1). Variable CWs, simple sequential. Control frames 20 B encoded as-is (no patching). Interleaving: NONE. Preamble: ALWAYS full chirp (no light sync). Key: `decodeMCDPSKFrame()` in streaming_decoder.cpp.
@@ -130,7 +130,7 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
   main-screen Bandwidth selector ("2.8 kHz / 500 Hz", `App::applyBandwidthSelection`, 2026-12-03) and
   the TNC's `BW500` are the operator's way in; the answering station follows the chirp it hears.
 - Same burst transport as wideband (descriptor + light LTS members). Since 2026-12-03 warm 500 Hz
-  bursts go WITHOUT the 1.2 s chirp anchor too (`ULTRA_NARROW_CHIRPLESS`, default on, lockstep): the
+  bursts go WITHOUT the 1.2 s chirp anchor too (the only path since 2026-12-04, `ULTRA_NARROW_CHIRPLESS` deleted): the
   receiver finds the group start with the wideband's chi structure detector on the 500 Hz grid; the
   chirp stays at connect, on resends / switches (searched on the chirp when the descriptor announces
   it) and after unclean groups. GUI A/B +14 % (4020 -> 4570 bps over 11 cases, all up).
@@ -149,13 +149,13 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
   (GUI, 4 KB): 8PSK R2/3 430 bps at AWGN 20 and Good 20, 390 at Moderate 20; QPSK R3/4 340 bps behind
   a 500 Hz IF filter (`gui_qso_scenario.sh --rx-filter 1250-1750`). Rate: the connect pick from
   `kNarrowCoherentLadder` (QPSK R1/2 8, R2/3 12, R3/4 15, 8PSK R2/3 17 dB; one column for every
-  channel class), then CLIMB-ONLY adaptation (default ON since 2026-12-03, `ULTRA_NARROW_RATE_ADAPT=0`
-  off): the receiver climbs on its decoded frames' EVM up to 8PSK R2/3 while the channel fades, and to
+  channel class), then CLIMB-ONLY adaptation (on since 2026-12-03; the only path since 2026-12-04, when
+  `ULTRA_NARROW_RATE_ADAPT` and the cap override `ULTRA_NARROW_RUNG_CAP` were deleted): the receiver climbs on its decoded frames' EVM up to 8PSK R2/3 while the channel fades, and to
   the dense rungs (16QAM-64QAM, frames of the 8PSK frame's airtime) while its frame EVMs hold within ~0.5 dB
   over three groups (`EvmRateSelector::steadyChannel`, `narrowRungCap(steady)`, 2026-12-03: AWGN 10-20
   +24-40 %, ~1090 bps steady state at 32QAM R2/3; fading cases unchanged); it commands a lower rung only
   when the incumbent is dead (`flatFadingRungCommand`). A steady receiver says so on its ACK and the
-  sender then drops the 1.07 s descriptor too (`ULTRA_NARROW_DESC_SKIP`, default on, negotiated) - a lower 500 Hz rung loses as many frames on a
+  sender then drops the 1.07 s descriptor too (negotiated; the only path since 2026-12-04, `ULTRA_NARROW_DESC_SKIP` deleted) - a lower 500 Hz rung loses as many frames on a
   flat fade, on slower frames. The connect reading is WRONG behind a 500 Hz IF filter (phase readings
   cap at ~10-14 dB, the power-ratio reading runs ~6.5 dB high; BUG-NARROW-CONNECT-PICK-SCATTER): the
   climb rescues a low pick. The latent controller uses its 500 Hz link model there (`LatentLinkGeometry`).
@@ -169,7 +169,7 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
 1. Connection starts in MC-DPSK for PING/PONG/CONNECT (wideband or narrowband chirp).
 2. Dual-listen detects chirp type → sets BandwidthMode (WIDE/NARROW).
 3. After CONNECT_ACK, SNR measured, mode negotiated on the selection SNR (`connectSelectionSnrDb`: the reading, plus the fading basis bounded by the physical measurement): below the class floor (AWGN 0.5 / Good 2.0 / Moderate 14, judged after the 2.9 dB PAPR correction: OFDM from dial ~3 dB on AWGN, ~2.5 dB on Good; the follow's up-crossing keeps 2.5 / 5 on its data-scale readings, BUG-FOLLOW-ENTRY-TWO-SCALES) stay MC-DPSK, at or above → OFDM_CHIRP; narrowband → OFDM_NARROW. The fading index cannot tell ITU Poor from Good (it reads ~0.5-0.65), so a Poor 15 dB channel selects ~17 dB and runs OFDM QPSK R1/2 (GUI 2026-11-13: 5/5 seeds, ~390 bps, the same with an 8 dB Good floor).
-4. Waveform follow (2026-11-11, INV-FOLLOW-001, default ON as dual-listen; `ULTRA_WAVEFORM_FOLLOW=0` off; crossing by agreement deleted 2026-12-04): a connected wideband session
+4. Waveform follow (2026-11-11, INV-FOLLOW-001, dual-listen; always on since 2026-12-04, when crossing by agreement and then the `ULTRA_WAVEFORM_FOLLOW` switch were deleted): a connected wideband session
    then crosses between MC-DPSK and OFDM_CHIRP as the channel moves: the receiver commands the crossing in
    its tone ACK (session rung word 1..12 OFDM, 13..15 MC-DPSK 16-FSK/16-FSK-F/DQPSK), see docs/WAVEFORM_FOLLOW_DESIGN_2026_11_11.md.
    Dual-listen (the default, INV-DUAL-LISTEN-001): the receiver runs a second decoder on the other waveform
@@ -254,14 +254,14 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
   symbol sets the burst's peak.
 - Per-symbol pilot tracking is active in `channel_equalizer.cpp` (LS pilot H update,
   alpha-smoothed, residual CFO + timing recovery; pilots ~every 10 carriers). The Wiener time
-  interpolation is TWO-SIDED since 2026-12-03 (`ULTRA_WIENER_SMOOTHING`, default on): every pilot of a
+  interpolation is TWO-SIDED since 2026-12-03 (the only path since 2026-12-04, `ULTRA_WIENER_SMOOTHING` deleted): every pilot of a
   frame enters the history before its symbols are equalized (`prefillWienerPilots`), so cells are
   interpolated between pilots, not predicted past the last one (GUI wideband fading +17 %, ITU Poor
   15 dB +35-63 %; 500 Hz Moderate 16QAM FER 42 -> 22 %). Its correlation priors (2026-12-03,
   BUG-WIENER-PRIOR-TOO-NARROW): robust 2 ms / 1 Hz (ITU Poor), 1 ms on a frame whose LTS reads flat or
   Good, 0.1 Hz / 1 ms on a confident Good verdict - a two-path channel tau apart needs a uniform prior
   ~sqrt(3) tau wide (wideband Poor 15 dB 46 -> 88 decoded frames of 100). Each frame's TIME prior comes
-  from its own pilots (`ULTRA_WIENER_DOPPLER_EST`, default on): the real part of their complex lag-1
+  from its own pilots (the only path since 2026-12-04, `ULTRA_WIENER_DOPPLER_EST` deleted): the real part of their complex lag-1
   correlation inverted through Jakes, x2, in [0.1, 1] Hz - a still 500 Hz channel (pilots 373 ms apart)
   keeps its averaging (AWGN 20 64QAM again, 710 -> 800 bps).
 - **Recommendation:** OFDM_CHIRP with DQPSK; rate auto via `selectOFDMCodeRate()`.

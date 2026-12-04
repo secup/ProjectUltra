@@ -1401,7 +1401,11 @@ LDPC EVM thresholds are only slightly affected (they agree with the GUI's burst-
 GUI-gate frames (`docs/EVM_RATE_SELECTION_2026_11_08.md`). Fix: publish the frame's metrics
 (EVM included) on the failure path too.
 
-### BUG-EVM-FULL-CHASES-WINDOW (open, 2026-11-09) — P3, experimental knob only
+### BUG-EVM-FULL-CHASES-WINDOW (CLOSED 2026-12-04: the FULL mode was deleted) — P3, experimental knob only
+
+**Closed 2026-12-04** without a fix: `ULTRA_RATE_EVM` was deleted with its `=1` FULL experiment and `=0`
+off (operator decision: defaults are the only path); the climb, which this bug never affected, is the only
+mode. A future selector that decides every rung needs the longer memory described below.
 
 `ULTRA_RATE_EVM=1` (the effective-SNR selector deciding every rung) measured Good@20 -11..-15 %
 against the latent controller on the GUI gate although its per-rung forecasts are calibrated on

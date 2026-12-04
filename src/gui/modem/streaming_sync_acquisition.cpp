@@ -419,18 +419,17 @@ void StreamingDecoder::searchForSync() {
     // after a 2.5 s chirp-search window. In-group frames keep the warm light-LTS path unchanged.
     // The handshake-confirmation window keeps the chirp search: the half-open MC-DPSK CONNECT
     // fallback needs a real dual-chirp lock (MC-DPSK has no OFDM structure to detect).
-    // OFDM_NARROW runs it on the 2048/21 grid under ULTRA_NARROW_CHIRPLESS. A receiver that joined
+    // OFDM_NARROW runs it on the 2048/21 grid. A receiver that joined
     // without a handshake (sync::chirpGroupAcquisition) waits for a dual chirp instead.
     const size_t structure_span =
         (use_full_ofdm_anchor_search && !sync::chirpGroupAcquisition() &&
          (mode_ == protocol::WaveformMode::OFDM_CHIRP ||
-          (mode_ == protocol::WaveformMode::OFDM_NARROW &&
-           sync::narrowStructureAcquisitionEnabled())))
+          mode_ == protocol::WaveformMode::OFDM_NARROW))
             ? waveform_->frameStructureSpanSamples()
             : 0;
     // A 500 Hz data group whose descriptor announced a full chirp (a resend, a mode switch) is
     // found on that chirp: the structure detector has few known cells on the 21-carrier grid and
-    // missed the first frame behind the chirp (GUI Good 10 dB, ULTRA_NARROW_CHIRPLESS: the resend
+    // missed the first frame behind the chirp (GUI Good 10 dB, chirp-less 500 Hz groups: the resend
     // group completed past the sender's timeout, three resends in a row).
     const bool announced_narrow_chirp =
         mode_ == protocol::WaveformMode::OFDM_NARROW && sync_controller_.announced_chirp_anchor_;
