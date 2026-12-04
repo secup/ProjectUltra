@@ -2487,9 +2487,6 @@ void StreamingDecoder::decodeCurrentFrame() {
                   result.pilot_symbol_mean_cv);
     }
 
-    const bool deliver_partial_mc_dpsk =
-        !result.success && mode_ == protocol::WaveformMode::MC_DPSK &&
-        result.has_partial_codewords;
     if (result.success || result.codewords_ok > 0) {
         // Decoded codewords are SUBSTANTIVE peer-TX evidence (noise
         // candidates never survive LDPC) — feeds the ack-repeat cancel gate.
@@ -2502,8 +2499,7 @@ void StreamingDecoder::decodeCurrentFrame() {
                 result.success, connected_, mode_ == protocol::WaveformMode::MC_DPSK,
                 result.frame_data);
         if (result.success && anchored_burst_backstop_armed_ &&
-            v2::isDataFrame(result.frame_type) &&
-            result.frame_type != v2::FrameType::DATA_REPAIR) {
+            v2::isDataFrame(result.frame_type)) {
             // Descriptor/group framing can fail while independently-decodable
             // Good-channel DATA survives. Preserve that positive evidence for
             // the timer fallback: it may still owe an async cumulative SACK if
@@ -2553,7 +2549,7 @@ void StreamingDecoder::decodeCurrentFrame() {
         if (mode_ == protocol::WaveformMode::MC_DPSK) {
             captureConstellationSnapshot();  // the GUI's view (OFDM paths capture their own)
         }
-        if ((result.success || deliver_partial_mc_dpsk) && frame_callback_) {
+        if (result.success && frame_callback_) {
             frame_callback_(result);
         }
         if (resetDuringDecode()) {
@@ -2684,21 +2680,9 @@ void StreamingDecoder::decodeCurrentFrame() {
         }
     }
 
-    // A frame marked as its turn's last (PHYSICAL_BURST_END) has no continuation to wait
-    // for; MORE_FRAG only says the FILE continues.
-    const bool can_continue_mc_dpsk =
-        result.success &&
-        connected_ &&
-        mode_ == protocol::WaveformMode::MC_DPSK &&
-        v2::isDataFrame(result.frame_type) &&
-        result.frame_type != v2::FrameType::DATA_REPAIR &&
-        decodedFrameHasMoreFrag(result) &&
-        !result.physical_turn_complete;
-    if (can_continue_mc_dpsk) {
-        startMCDPSKBurstContinuation(next_block_pos, next_search_abs,
-                                     sync_snr_, sync_cfo_, /*next_slot_proven=*/true);
-        return;
-    }
+    // An MC-DPSK burst continues only behind a compact DATA first frame
+    // (deliverMcDpskCompactFirstFrame) or a lost one (below): this path decodes no MC-DPSK DATA
+    // (decodeMCDPSKFrameImpl: control and handshake frames only).
     // BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST: a lost compact DATA first frame (no v2 decode either)
     // does not lose the rest of its burst: it continues at its fixed positions, as after a lost
     // middle frame (INV-MCDPSK-FRAME-001).

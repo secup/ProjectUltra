@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <vector>
 
 using namespace ultra;
@@ -41,6 +42,8 @@ bool feedInChunks(StreamingDecoder& decoder, const std::vector<float>& audio) {
     return decoder.hasFrame();
 }
 
+// A DATA frame rides the session's compact frame (INV-MCDPSK-FRAME-001): the encoder refuses
+// MC-DPSK DATA outside a session, so both ends are given the session's addresses.
 bool runLoopback(const char* name,
                  const MultiCarrierDPSKConfig& mc_config,
                  Modulation modulation,
@@ -48,10 +51,12 @@ bool runLoopback(const char* name,
                  v2::FrameType expected_type,
                  bool awgn_channel = false,
                  float channel_snr_db = 20.0f) {
+    const bool data_frame = expected_type == v2::FrameType::DATA;
     StreamingEncoder encoder;
     encoder.setMode(protocol::WaveformMode::MC_DPSK);
     encoder.setMCDPSKConfig(mc_config);
     encoder.setDataMode(modulation, CodeRate::R1_4);
+    encoder.setMcDpskCompactFrames(data_frame);
 
     auto samples = encoder.encodeFrame(serialized);
     if (samples.empty()) {
@@ -72,6 +77,9 @@ bool runLoopback(const char* name,
                                   expected_type == v2::FrameType::CONNECT_ACK);
     decoder.setDataMode(handshake_frame ? Modulation::DBPSK : modulation,
                         CodeRate::R1_4);
+    if (data_frame) {
+        decoder.setMcDpskSessionAddresses(v2::hashCallsign("BRAVO"), v2::hashCallsign("ALPHA"));
+    }
 
     bool callback_seen = false;
     DecodeResult decoded;
@@ -110,9 +118,14 @@ bool runLoopback(const char* name,
         return false;
     }
 
-    if (expected_type == v2::FrameType::DATA && decoded.frame_data != serialized) {
-        std::cout << "FAIL: " << name << " frame payload mismatch\n";
-        return false;
+    if (data_frame) {
+        const auto sent = v2::DataFrame::deserialize(serialized);
+        const auto got = v2::DataFrame::deserialize(decoded.frame_data);
+        if (!sent || !got || got->payload != sent->payload || got->seq != sent->seq ||
+            got->src_hash != sent->src_hash || got->dst_hash != sent->dst_hash) {
+            std::cout << "FAIL: " << name << " frame payload mismatch\n";
+            return false;
+        }
     }
     if (expected_type == v2::FrameType::CONNECT &&
         !v2::ConnectFrame::deserialize(decoded.frame_data)) {
@@ -261,66 +274,50 @@ bool runNoisyPingEarlyVerdict() {
     return ok;
 }
 
-// MC-DPSK rate change: the sender changes constellation between bursts and the
-// receiver may still be configured for the other one (a lost command, or its own data mode). The
-// burst's first frame is re-demodulated at the other constellation and the rest of the burst
-// follows it. Production geometry: 8 carriers, 1024 samples/symbol, R1/4.
-bool runConstellationChangeBurst(Modulation tx_mod, Modulation rx_configured) {
-    const char* name = (tx_mod == Modulation::DQPSK) ? "DQPSK burst at a DBPSK receiver"
-                                                     : "16-FSK-F burst at a DQPSK receiver";
+// INV-MCDPSK-RATE-001: the sender changes constellation between bursts on the receiver's command,
+// and a lost command leaves the receiver configured for another rung. A control frame (a turn token
+// here; the session's DATA is compact and has its own rung search, "compact DQPSK burst at a DBPSK
+// receiver") whose first codeword fails at the configured rung is re-demodulated at the other rungs
+// (retryMcDpskFirstFrameConstellation) and decodes. Until 2026-12-04 this was a 3-frame v2 DATA
+// burst; the v2 DATA chain is gone, the retry serves control frames.
+bool runControlFrameConstellationRetry(Modulation tx_mod, Modulation rx_configured) {
     StreamingEncoder encoder;
     encoder.setMode(protocol::WaveformMode::MC_DPSK);
     encoder.setMCDPSKConfig(mc_dpsk_presets::robust());
     encoder.setDataMode(tx_mod, CodeRate::R1_4);
-
-    std::vector<Bytes> serialized_frames;
-    for (uint16_t i = 0; i < 3; ++i) {
-        Bytes payload(50);
-        for (size_t j = 0; j < payload.size(); ++j) {
-            payload[j] = static_cast<uint8_t>(0x41 + i * 13 + j);
-        }
-        auto frame = v2::DataFrame::makeData("ALPHA", "BRAVO", static_cast<uint16_t>(60 + i),
-                                             payload, CodeRate::R1_4);
-        frame.flags = static_cast<uint8_t>(
-            v2::Flags::VERSION_V2 | (i + 1 < 3 ? v2::Flags::MORE_FRAG : v2::Flags::NONE));
-        serialized_frames.push_back(frame.serialize());
-    }
-    auto samples = encoder.encodeBurstLight(serialized_frames);
+    const auto samples =
+        encoder.encodeFrame(v2::ControlFrame::makeTurnRequest("ALPHA", "BRAVO").serialize());
     if (samples.empty()) {
-        std::cout << "FAIL: " << name << ": encoder produced no samples\n";
+        std::cout << "FAIL: constellation retry: encoder produced no samples\n";
         return false;
     }
-
     StreamingDecoder decoder;
     decoder.setLogPrefix("TEST");
     decoder.setMode(protocol::WaveformMode::MC_DPSK, true);
     decoder.setMCDPSKConfig(mc_dpsk_presets::robust());
     decoder.setDataMode(rx_configured, CodeRate::R1_4);
-
-    feedInChunks(decoder, withSilence(samples));
-    size_t decoded = 0;
+    decoder.setMcDpskSessionAddresses(v2::hashCallsign("BRAVO"), v2::hashCallsign("ALPHA"));
+    // A connected receiver's first-frame window covers the longest compact frame the peer may send
+    // (~7 s): give it that much audio after the frame, as a live stream would.
+    auto audio = withSilence(samples);
+    audio.resize(audio.size() + 8 * 48000, 0.0f);
+    feedInChunks(decoder, audio);
+    bool got = false;
     while (decoder.hasFrame()) {
-        auto result = decoder.getFrame();
-        if (result.success && v2::isDataFrame(result.frame_type)) {
-            ++decoded;
+        const auto r = decoder.getFrame();
+        const auto ctrl = v2::ControlFrame::deserialize(r.frame_data);
+        if (r.success && ctrl && ctrl->type == v2::FrameType::TURN_REQUEST &&
+            ctrl->src_hash == v2::hashCallsign("ALPHA") &&
+            ctrl->dst_hash == v2::hashCallsign("BRAVO")) {
+            got = true;
         }
     }
-    if (decoded != serialized_frames.size()) {
-        std::cout << "FAIL: " << name << ": decoded " << decoded << " of "
-                  << serialized_frames.size() << " frames\n";
-        return false;
-    }
-    // v2 frames (not compact) are full length at either 16-FSK rung: the PHY cannot tell them apart.
-    const bool same_rung = decoder.lastMcDpskRxModulation() == tx_mod ||
-                           (isMfskModulation(tx_mod) &&
-                            isMfskModulation(decoder.lastMcDpskRxModulation()));
-    if (!same_rung) {
-        std::cout << "FAIL: " << name << ": recorded constellation "
-                  << modulationToString(decoder.lastMcDpskRxModulation()) << "\n";
-        return false;
-    }
-    std::cout << name << ": all " << decoded << " frames decoded\n";
-    return true;
+    const bool rung_ok = decoder.lastMcDpskRxModulation() == tx_mod;
+    std::cout << (got && rung_ok ? "" : "FAIL: ") << "TURN_REQUEST at "
+              << modulationToString(tx_mod) << " at a " << modulationToString(rx_configured)
+              << " receiver: " << (got ? "decoded" : "lost") << " (recorded rung "
+              << modulationToString(decoder.lastMcDpskRxModulation()) << ")\n";
+    return got && rung_ok;
 }
 
 // MC-DPSK rate change: a frame the receiver cannot decode is reported, with the burst's
@@ -330,6 +327,8 @@ bool runLostFrameReport() {
     encoder.setMode(protocol::WaveformMode::MC_DPSK);
     encoder.setMCDPSKConfig(mc_dpsk_presets::robust());
     encoder.setDataMode(Modulation::DBPSK, CodeRate::R1_4);
+    encoder.setFixedFrameCodewords(3);
+    encoder.setMcDpskCompactFrames(true);
     std::vector<Bytes> serialized_frames;
     for (uint16_t i = 0; i < 3; ++i) {
         Bytes payload(50, static_cast<uint8_t>(0x20 + i));
@@ -357,6 +356,8 @@ bool runLostFrameReport() {
     decoder.setMode(protocol::WaveformMode::MC_DPSK, true);
     decoder.setMCDPSKConfig(mc_dpsk_presets::robust());
     decoder.setDataMode(Modulation::DBPSK, CodeRate::R1_4);
+    decoder.setFixedFrameCodewords(3);
+    decoder.setMcDpskSessionAddresses(v2::hashCallsign("BRAVO"), v2::hashCallsign("ALPHA"));
     std::vector<int> lost;
     decoder.setMcDpskFrameLostCallback([&](int modulation) { lost.push_back(modulation); });
     feedInChunks(decoder, withSilence(samples));
@@ -810,6 +811,7 @@ bool runContinuousBurstLoopback() {
     encoder.setMode(protocol::WaveformMode::MC_DPSK);
     encoder.setMCDPSKConfig(mc_dpsk_presets::level8());
     encoder.setDataMode(Modulation::DQPSK, CodeRate::R1_4);
+    encoder.setMcDpskCompactFrames(true);
 
     const std::vector<size_t> payload_sizes{32, 50, 50};
     std::vector<Bytes> serialized_frames;
@@ -838,6 +840,7 @@ bool runContinuousBurstLoopback() {
     decoder.setMode(protocol::WaveformMode::MC_DPSK, true);
     decoder.setMCDPSKConfig(mc_dpsk_presets::level8());
     decoder.setDataMode(Modulation::DQPSK, CodeRate::R1_4);
+    decoder.setMcDpskSessionAddresses(v2::hashCallsign("BRAVO"), v2::hashCallsign("ALPHA"));
 
     auto audio = withSilence(samples);
     feedInChunks(decoder, audio);
@@ -862,7 +865,10 @@ bool runContinuousBurstLoopback() {
     const auto expected_wire = streaming_frame_policy::preparePhysicalBurstFrames(
         serialized_frames, /*stamp_physical_end=*/true);
     for (size_t i = 0; i < serialized_frames.size(); ++i) {
-        if (decoded_frames[i] != expected_wire[i]) {
+        const auto want = v2::DataFrame::deserialize(expected_wire[i]);
+        const auto got = v2::DataFrame::deserialize(decoded_frames[i]);
+        if (!want || !got || got->payload != want->payload || got->seq != want->seq ||
+            got->flags != want->flags) {
             std::cout << "FAIL: continuous burst frame " << i << " mismatch\n";
             return false;
         }
@@ -875,6 +881,56 @@ bool runContinuousBurstLoopback() {
     }
 
     return true;
+}
+
+// MC-DPSK DATA goes on the air only as the session's compact frame. Until 2026-12-04 a DATA frame
+// outside a session, or one larger than the compact frame, went out as a v2 codeword chain (the
+// only producer of the deleted per-codeword repair path); now the encoder refuses it (no samples,
+// so no bare preamble either), alone or in a burst. Control frames are not DATA: unaffected.
+bool runEncoderRefusesDataOutsideCompact() {
+    auto data = [](size_t payload_bytes, uint16_t seq) {
+        auto f = v2::DataFrame::makeData("ALPHA", "BRAVO", seq, Bytes(payload_bytes, 0x5A),
+                                         CodeRate::R1_4);
+        f.flags = static_cast<uint8_t>(v2::Flags::VERSION_V2 | v2::Flags::MORE_FRAG);
+        return f.serialize();
+    };
+    auto encoderFor = [](bool session) {
+        auto e = std::make_unique<StreamingEncoder>();
+        e->setMode(protocol::WaveformMode::MC_DPSK);
+        e->setMCDPSKConfig(mc_dpsk_presets::robust());
+        e->setDataMode(Modulation::DQPSK, CodeRate::R1_4);
+        e->setFixedFrameCodewords(3);
+        e->setMcDpskCompactFrames(session);
+        return e;
+    };
+    const size_t capacity = protocol::mcdpsk_frame::payloadCapacity(3, CodeRate::R1_4);
+    bool ok = true;
+    auto expect = [&](bool cond, const char* what) {
+        if (!cond) {
+            std::cout << "FAIL: encoder refusal: " << what << "\n";
+            ok = false;
+        }
+    };
+    auto sessionless = encoderFor(false);
+    expect(sessionless->encodeFrame(data(20, 1)).empty(),
+           "DATA outside a session (no addresses) is refused");
+    expect(sessionless->encodeBurstLight({data(20, 1), data(20, 2)}).empty(),
+           "a burst of DATA outside a session is refused");
+    expect(!sessionless->encodeFrame(v2::ControlFrame::makeAck("ALPHA", "BRAVO", 1).serialize())
+                .empty(),
+           "a control frame outside a session still encodes");
+    auto session = encoderFor(true);
+    expect(!session->encodeFrame(data(capacity, 1)).empty(),
+           "a session DATA frame at the compact capacity encodes");
+    expect(session->encodeFrame(data(capacity + 1, 1)).empty(),
+           "a session DATA frame one byte over the compact capacity is refused");
+    expect(session->encodeBurstLight({data(capacity, 1), data(capacity + 1, 2)}).empty(),
+           "a burst holding an oversized session DATA frame is refused");
+    if (ok) {
+        std::cout << "encoder refusal: sessionless and oversized MC-DPSK DATA refused (capacity "
+                  << capacity << " bytes)\n";
+    }
+    return ok;
 }
 
 bool runConnectedOFDMHalfOpenConnectFallback() {
@@ -1134,10 +1190,12 @@ int main() {
                      data_serialized, v2::FrameType::DATA)) return 1;
     if (!runLoopback("robust connect", mc_dpsk_presets::robust(), Modulation::DQPSK,
                      connect_serialized, v2::FrameType::CONNECT)) return 1;
+    if (!runEncoderRefusesDataOutsideCompact()) return 1;
     if (!runContinuousBurstLoopback()) return 1;
-    if (!runConstellationChangeBurst(Modulation::DQPSK, Modulation::DBPSK)) return 1;
-    // (DBPSK is not a data rung: the middle rung is 16-FSK-F, whose frames are compact-only -
-    // covered below.)
+    if (!runControlFrameConstellationRetry(Modulation::DQPSK, Modulation::DBPSK)) return 1;
+    if (!runControlFrameConstellationRetry(Modulation::DQPSK, Modulation::MFSK16_FAST)) return 1;
+    // (A DATA burst at another constellation than the receiver's: "compact DQPSK burst at a DBPSK
+    // receiver" below.)
     if (!runLostFrameReport()) return 1;
     if (!runListenerGateClearedByCompletedTurn(false)) return 1;  // the defect, reproduced
     if (!runListenerGateClearedByCompletedTurn(true)) return 1;

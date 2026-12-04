@@ -77,9 +77,12 @@ void printUsage(const char* prog) {
     std::cerr << "                  per state hears the whole recording, like the GUI\n";
     std::cerr << "  -m <mod>        OFDM data modulation: qpsk, 8psk, 16qam, 32qam\n";
     std::cerr << "                  (ptx default: qpsk; prx default: every rung); ptx -w mcdpsk:\n";
-    std::cerr << "                  a session rung, 16fsk, 16fsk-f or dqpsk (compact frames)\n";
+    std::cerr << "                  the session rung, 16fsk, 16fsk-f or dqpsk (default: dqpsk,\n";
+    std::cerr << "                  the connect pick's default rung); a session's compact frames,\n";
+    std::cerr << "                  CRC seeded from -s and -d\n";
     std::cerr << "  prx -s/-d       Sender and receiver callsigns: adds the MC-DPSK session\n";
-    std::cerr << "                  rungs' receivers (their frames' CRC is seeded from both)\n";
+    std::cerr << "                  rungs' receivers (their frames' CRC is seeded from both);\n";
+    std::cerr << "                  MC-DPSK DATA decodes only with them\n";
     std::cerr << "  -r <rate>       Code rate: r1_4, r1_2, r2_3, r3_4\n";
     std::cerr << "                  (ptx default: r1_4; prx default: every rung)\n";
     std::cerr << "  --log-level <error|warn|info|debug|trace>\n";
@@ -95,6 +98,9 @@ void printUsage(const char* prog) {
     std::cerr << "  " << prog << " ptx ping -s MYCALL | aplay -f FLOAT_LE -r 48000\n\n";
     std::cerr << "  # 16QAM R2/3 data frame to a WAV file\n";
     std::cerr << "  " << prog << " ptx \"Hello\" -s MYCALL -m 16qam -r r2_3 -o hello.wav\n\n";
+    std::cerr << "  # MC-DPSK data frame (DQPSK session rung) and its decode\n";
+    std::cerr << "  " << prog << " ptx \"Hello\" -w mcdpsk -s MYCALL -d THEIRCALL -o mc.wav\n";
+    std::cerr << "  " << prog << " prx -w mcdpsk -s MYCALL -d THEIRCALL mc.wav\n\n";
     std::cerr << "  # Decode a recording (any frame, any rung)\n";
     std::cerr << "  " << prog << " prx recording.wav\n\n";
     std::cerr << "  # Loopback test\n";
@@ -176,6 +182,16 @@ std::optional<protocol::connection_policy::LadderRung> mcDpskSessionRung(Modulat
     }
 }
 
+// The rung `ptx -w mcdpsk` sends DATA at without -m: the one a session's MC-DPSK data starts on
+// when the connect pick has no measurement to choose by (Connection::handleConnect selects
+// LadderRungId::ROBUST without a rate-selection SNR): DQPSK R1/4, 8 carriers at 1024 samples per
+// symbol, 4-codeword compact frames. The top MC-DPSK rung, and the constellation the CLI's
+// sessionless v2 frame used before 2026-12-04 (no MC-DPSK DATA goes on the air outside a
+// session's compact frames now).
+protocol::connection_policy::LadderRung defaultMcDpskSessionRung() {
+    return protocol::connection_policy::ladderRungForId(protocol::LadderRungId::ROBUST);
+}
+
 // Put `modem` in the state a connected MC-DPSK session is in at `rung` once its data mode is
 // committed (the GUI's data-mode callback, then the CONNECTED entry's session addresses): the
 // rung's profile and constellation, its frame size, and compact DATA frames whose CRC is seeded
@@ -215,13 +231,13 @@ int runProtocolTx(const char* message, const char* output_file,
     ModemEngine modem;
     modem.setLogPrefix("TX");
 
-    // Data modulation: OFDM is coherent-only; MC-DPSK data carries its preset's modulation.
+    // Data modulation: OFDM is coherent-only; MC-DPSK data rides a session rung.
     Modulation mod = Modulation::QPSK;
     if (waveform == WaveformType::DPSK) {
-        // Without -m: the connection preset's modulation, a v2 frame chain. With -m: a session
-        // rung (16fsk, 16fsk-f, dqpsk) and the compact frames a session sends at it.
-        mod = mod_opt.value_or(mcDpskModulationForConfig(modem.getMCDPSKConfig()));
-        if (mod_opt && !mcDpskSessionRung(*mod_opt)) {
+        // A session rung (16fsk, 16fsk-f, dqpsk; without -m the default rung) and the compact
+        // frames a session sends at it.
+        mod = mod_opt.value_or(defaultMcDpskSessionRung().modulation);
+        if (!mcDpskSessionRung(mod)) {
             std::cerr << "Error: MC-DPSK data rungs are 16fsk, 16fsk-f and dqpsk\n";
             return 1;
         }
@@ -270,12 +286,12 @@ int runProtocolTx(const char* message, const char* output_file,
         // DATA frame with a text message, sent from the state a session is in after
         // MODE_CHANGE to this waveform and rung. OFDM data frames are fixed-size frames of the
         // session's codeword count, built the way the connection builds them; MC-DPSK data
-        // frames are as long as their payload.
+        // frames are the session rung's compact frames, their CRC seeded from -s and -d.
         frame_type = "DATA";
         const auto mode = toWaveformMode(waveform);
         const std::string text(message);
-        const auto mc_rung = (mode == protocol::WaveformMode::MC_DPSK && mod_opt)
-                                 ? mcDpskSessionRung(*mod_opt)
+        const auto mc_rung = (mode == protocol::WaveformMode::MC_DPSK)
+                                 ? mcDpskSessionRung(mod)
                                  : std::nullopt;
         if (mc_rung) {
             joinMcDpskSessionRung(modem, *mc_rung, v2::hashCallsign(src_call),
@@ -306,10 +322,12 @@ int runProtocolTx(const char* message, const char* output_file,
             auto frame = v2::makeFixedDataFrame(src_call, dst_call, 1,
                                                 Bytes(text.begin(), text.end()), rate, cw);
             samples = modem.transmit(frame.serialize());
-        } else {
-            auto frame = v2::DataFrame::makeData(src_call, dst_call, 1, text);
-            samples = modem.transmit(frame.serialize());
         }
+    }
+
+    if (samples.empty()) {
+        std::cerr << "Error: the modem refused the " << frame_type << " frame (see the log)\n";
+        return 1;
     }
 
     std::cerr << "  Frame: " << frame_type;
@@ -559,9 +577,10 @@ int runProtocolRx(const char* input_file, WaveformType waveform,
     std::vector<ReceiverState> states;
     if (waveform == WaveformType::AUTO || waveform == WaveformType::DPSK) {
         states.push_back({"MC-DPSK", std::nullopt});                    // PING, CONNECT, control
-        states.push_back({"MC-DPSK", protocol::WaveformMode::MC_DPSK});  // MC-DPSK data
+        states.push_back({"MC-DPSK", protocol::WaveformMode::MC_DPSK});  // a session's control
         // A session's compact MC-DPSK DATA frames check their CRC against the two callsigns
-        // (-s sender, -d receiver): one receiver per session rung.
+        // (-s sender, -d receiver): one receiver per session rung. Without them no MC-DPSK DATA
+        // frame decodes (no MC-DPSK DATA goes on the air outside a session's compact frames).
         if (session_calls && !mod_opt) {
             for (const Modulation m :
                  {Modulation::MFSK16, Modulation::MFSK16_FAST, Modulation::DQPSK}) {

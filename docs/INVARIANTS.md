@@ -1293,15 +1293,23 @@ first-frame look-ahead covers one DBPSK codeword (`MCDPSKWaveform::getMinSamples
 **Why:** a lost ACK would otherwise leave the two ends on different constellations with no way
 back. A mid-burst change would need per-codeword trial decoding (continuation frames carry no
 preamble), and changing the codeword count aborts in-flight frames (`setFixedFrameGeometry`).
-**Test:** `StreamingMCDPSK` (`DQPSK burst at a DBPSK receiver` and the reverse; disabling the retry
-fails it), `ConnectionPolicy` `test_mcdpsk_rate_controller`.
+**Test:** `StreamingMCDPSK` (`TURN_REQUEST at DQPSK at a DBPSK receiver` and at a 16-FSK-F
+receiver: a control frame through `retryMcDpskFirstFrameConstellation`, disabling the retry fails it,
+verified 2026-12-04; `compact DQPSK burst at a DBPSK receiver` and the reverse: a DATA burst through
+the compact first frame's own rung search), `ConnectionPolicy` `test_mcdpsk_rate_controller`. (Until
+2026-12-04 the retry was proven on a 3-frame v2 DATA burst; MC-DPSK DATA is compact-only now.)
 
 ### INV-MCDPSK-FRAME-001: a compact MC-DPSK DATA frame's length is fixed for the session
 **Rule:** in a connected MC-DPSK session every DATA frame is ONE turbo codeword of exactly the
 session's codewords x 648 air bits (`protocol/mcdpsk_frame`), at any constellation; its CRC-32C is
 seeded from the direction's callsign hashes (the sender takes them from the v2 frame, the receiver
 from `setMcDpskSessionAddresses`), and the receiver rebuilds the v2 DATA frame for the protocol.
-Control frames keep the v2 codeword chain. The receiver decodes a burst at fixed frame positions past
+MC-DPSK DATA goes on the air in NO other form (2026-12-04): the encoder refuses DATA outside a session
+or larger than the compact frame (`StreamingEncoder::encodeFrameBytes`, an empty encode, so nothing is
+keyed), and the receiver's v2 path decodes one-codeword control frames and the handshake only
+(`decodeMCDPSKFrameImpl`). Control frames keep the v2 one-codeword frame. The v2 DATA codeword chain
+and its codeword repair (DATA_REPAIR, codeword NACKs, partial RX slots) are deleted. The receiver
+decodes a burst at fixed frame positions past
 a failure, at most the sender's window (`mcDpskWindowSizeForTiming`), and hands the chirp search back
 the first position of any trailing failures.
 **Why:** a frame whose length lives in its own first codeword makes one failure lose the rest of the

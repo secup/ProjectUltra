@@ -333,7 +333,6 @@ const char* frameTypeToString(FrameType type) {
         case FrameType::DATA_START:  return "DATA_START";
         case FrameType::DATA_CONT:   return "DATA_CONT";
         case FrameType::DATA_END:    return "DATA_END";
-        case FrameType::DATA_REPAIR: return "DATA_REPAIR";
         default:                     return "UNKNOWN";
     }
 }
@@ -1259,192 +1258,6 @@ int NackPayload::countFailed() const {
 }
 
 // ============================================================================
-// DataRepairFrame implementation
-// ============================================================================
-
-namespace {
-
-uint8_t countBits16(uint16_t value) {
-    uint8_t count = 0;
-    while (value != 0) {
-        count += static_cast<uint8_t>(value & 1u);
-        value >>= 1;
-    }
-    return count;
-}
-
-} // namespace
-
-DataRepairFrame DataRepairFrame::make(const std::string& src, const std::string& dst,
-                                      uint16_t target_seq, uint8_t original_total_cw,
-                                      uint32_t repair_bitmap, CodeRate rate,
-                                      const std::vector<Bytes>& repair_codewords) {
-    DataRepairFrame frame;
-    frame.flags = Flags::VERSION_V2;
-    frame.target_seq = target_seq;
-    frame.src_hash = hashCallsign(src);
-    frame.dst_hash = hashCallsign(dst);
-    frame.original_total_cw = original_total_cw;
-    frame.repair_bitmap = static_cast<uint16_t>(repair_bitmap & 0xFFFFu);
-    frame.repair_count = static_cast<uint8_t>(repair_codewords.size());
-    frame.rate = rate;
-    frame.repair_codewords = repair_codewords;
-    return frame;
-}
-
-bool DataRepairFrame::valid() const {
-    if (original_total_cw == 0 || original_total_cw > MAX_REPAIR_CW) {
-        return false;
-    }
-    const uint16_t expected_mask = original_total_cw >= 16
-        ? 0xFFFFu
-        : static_cast<uint16_t>((1u << original_total_cw) - 1u);
-    if (repair_bitmap == 0 || (repair_bitmap & ~expected_mask) != 0) {
-        return false;
-    }
-    if (repair_count == 0 || repair_count != countBits16(repair_bitmap)) {
-        return false;
-    }
-    if (repair_codewords.size() != repair_count) {
-        return false;
-    }
-    const size_t bytes_per_cw = getBytesPerCodeword(rate);
-    if (bytes_per_cw < HEADER_BYTES) {
-        return false;
-    }
-    for (const auto& cw : repair_codewords) {
-        if (cw.empty() || cw.size() > bytes_per_cw) {
-            return false;
-        }
-    }
-    return true;
-}
-
-std::vector<uint8_t> DataRepairFrame::repairIndices() const {
-    std::vector<uint8_t> indices;
-    for (uint8_t i = 0; i < original_total_cw && i < MAX_REPAIR_CW; ++i) {
-        if ((repair_bitmap & (1u << i)) != 0) {
-            indices.push_back(i);
-        }
-    }
-    return indices;
-}
-
-Bytes DataRepairFrame::headerCodeword() const {
-    const size_t bytes_per_cw = std::max(getBytesPerCodeword(rate), HEADER_BYTES);
-    Bytes out(bytes_per_cw, 0);
-
-    out[0] = (MAGIC_V2 >> 8) & 0xFF;
-    out[1] = MAGIC_V2 & 0xFF;
-    out[2] = static_cast<uint8_t>(FrameType::DATA_REPAIR);
-    out[3] = flags;
-    out[4] = (target_seq >> 8) & 0xFF;
-    out[5] = target_seq & 0xFF;
-    out[6] = (src_hash >> 16) & 0xFF;
-    out[7] = (src_hash >> 8) & 0xFF;
-    out[8] = src_hash & 0xFF;
-    out[9] = (dst_hash >> 16) & 0xFF;
-    out[10] = (dst_hash >> 8) & 0xFF;
-    out[11] = dst_hash & 0xFF;
-    out[12] = original_total_cw;
-    out[13] = (repair_bitmap >> 8) & 0xFF;
-    out[14] = repair_bitmap & 0xFF;
-    out[15] = repair_count;
-    out[16] = static_cast<uint8_t>(rate);
-    out[17] = 0;  // reserved
-
-    const uint16_t crc = ControlFrame::calculateCRC(out.data(), 18);
-    out[18] = (crc >> 8) & 0xFF;
-    out[19] = crc & 0xFF;
-    return out;
-}
-
-std::vector<Bytes> DataRepairFrame::infoCodewords() const {
-    std::vector<Bytes> codewords;
-    if (!valid()) {
-        return codewords;
-    }
-    const size_t bytes_per_cw = getBytesPerCodeword(rate);
-    codewords.push_back(headerCodeword());
-    for (auto cw : repair_codewords) {
-        cw.resize(bytes_per_cw, 0);
-        codewords.push_back(std::move(cw));
-    }
-    return codewords;
-}
-
-Bytes DataRepairFrame::serialize() const {
-    Bytes out;
-    auto codewords = infoCodewords();
-    const size_t bytes_per_cw = getBytesPerCodeword(rate);
-    out.reserve(codewords.size() * bytes_per_cw);
-    for (const auto& cw : codewords) {
-        out.insert(out.end(), cw.begin(), cw.end());
-    }
-    return out;
-}
-
-std::optional<DataRepairFrame> DataRepairFrame::parseHeader(ByteSpan first_codeword) {
-    if (first_codeword.size() < HEADER_BYTES) {
-        return std::nullopt;
-    }
-    const uint16_t magic = (static_cast<uint16_t>(first_codeword[0]) << 8) | first_codeword[1];
-    if (magic != MAGIC_V2 || first_codeword[2] != static_cast<uint8_t>(FrameType::DATA_REPAIR)) {
-        return std::nullopt;
-    }
-    const uint16_t received_crc =
-        (static_cast<uint16_t>(first_codeword[18]) << 8) | first_codeword[19];
-    const uint16_t calculated_crc = ControlFrame::calculateCRC(first_codeword.data(), 18);
-    if (received_crc != calculated_crc) {
-        return std::nullopt;
-    }
-
-    DataRepairFrame frame;
-    frame.flags = first_codeword[3];
-    frame.target_seq = (static_cast<uint16_t>(first_codeword[4]) << 8) | first_codeword[5];
-    frame.src_hash = (static_cast<uint32_t>(first_codeword[6]) << 16) |
-                     (static_cast<uint32_t>(first_codeword[7]) << 8) |
-                     first_codeword[8];
-    frame.dst_hash = (static_cast<uint32_t>(first_codeword[9]) << 16) |
-                     (static_cast<uint32_t>(first_codeword[10]) << 8) |
-                     first_codeword[11];
-    frame.original_total_cw = first_codeword[12];
-    frame.repair_bitmap = (static_cast<uint16_t>(first_codeword[13]) << 8) |
-                          first_codeword[14];
-    frame.repair_count = first_codeword[15];
-    frame.rate = static_cast<CodeRate>(first_codeword[16]);
-    return frame;
-}
-
-std::optional<DataRepairFrame> DataRepairFrame::deserialize(ByteSpan data) {
-    auto frame = parseHeader(data);
-    if (!frame) {
-        return std::nullopt;
-    }
-    const size_t bytes_per_cw = getBytesPerCodeword(frame->rate);
-    if (bytes_per_cw < HEADER_BYTES) {
-        return std::nullopt;
-    }
-    const size_t expected_size =
-        static_cast<size_t>(frame->repair_count + 1) * bytes_per_cw;
-    if (data.size() < expected_size) {
-        return std::nullopt;
-    }
-
-    frame->repair_codewords.clear();
-    frame->repair_codewords.reserve(frame->repair_count);
-    for (uint8_t i = 0; i < frame->repair_count; ++i) {
-        const size_t offset = static_cast<size_t>(i + 1) * bytes_per_cw;
-        frame->repair_codewords.emplace_back(data.begin() + offset,
-                                             data.begin() + offset + bytes_per_cw);
-    }
-    if (!frame->valid()) {
-        return std::nullopt;
-    }
-    return frame;
-}
-
-// ============================================================================
 // Codeword helpers
 // ============================================================================
 
@@ -1679,21 +1492,6 @@ std::vector<Bytes> encodeFrameWithLDPC(const Bytes& frame_data, CodeRate rate) {
     return encoded_codewords;
 }
 
-std::vector<Bytes> encodeInfoCodewordsWithLDPC(const std::vector<Bytes>& info_codewords,
-                                               CodeRate rate) {
-    const size_t bytes_per_cw = getBytesPerCodeword(rate);
-    LDPCEncoder encoder(rate);
-
-    std::vector<Bytes> encoded_codewords;
-    encoded_codewords.reserve(info_codewords.size());
-    for (auto cw : info_codewords) {
-        cw.resize(bytes_per_cw, 0);
-        auto encoded = encoder.encode(cw);
-        encoded_codewords.push_back(std::move(encoded));
-    }
-    return encoded_codewords;
-}
-
 std::pair<bool, Bytes> decodeSingleCodeword(const std::vector<float>& soft_bits) {
     // Default to R1/4 for control frames
     return decodeSingleCodeword(soft_bits, CodeRate::R1_4);
@@ -1822,13 +1620,6 @@ HeaderInfo parseHeader(const Bytes& first_codeword_data) {
             return info;  // CRC failed
         }
         info.total_cw = 1;
-        info.payload_len = 0;
-    } else if (info.type == FrameType::DATA_REPAIR) {
-        auto repair = DataRepairFrame::parseHeader(first_codeword_data);
-        if (!repair) {
-            return info;
-        }
-        info.total_cw = static_cast<uint8_t>(repair->repair_count + 1);
         info.payload_len = 0;
     } else {
         // Data frame: read TOTAL_CW and LEN, verify header CRC

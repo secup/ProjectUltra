@@ -111,9 +111,7 @@ Connection::Connection(const ConnectionConfig& config)
         const bool unified_group_is_buffering =
             burst_mode_active_ && static_cast<bool>(on_transmit_burst_);
         uint32_t explicit_timeout_ms = 0;
-        const bool is_slot_data =
-            expects_data_ack && header.type != v2::FrameType::DATA_REPAIR;
-        if (!unified_group_is_buffering && is_slot_data) {
+        if (!unified_group_is_buffering && expects_data_ack) {
             // A descriptor-less singleton cannot carry exact group k/M provenance
             // for the descriptor-only repair experiment.
             const uint32_t queue_delay_ms = noteDataBurstKeydown({data});
@@ -136,13 +134,12 @@ Connection::Connection(const ConnectionConfig& config)
         // (BUG-SINGLE-FRAME-MESSAGE-UNMARKED). Only that submission: frames
         // the ARQ emits back to back without burst buffering are not each a turn end.
         transmitFrame((single_frame_payload_submit_ && !unified_group_is_buffering &&
-                       is_slot_data)
+                       expects_data_ack)
                           ? physicalTurnEndWireCopy(data)
                           : data);
         // A buffered group is finalized once, after its exact frame+padding count is
-        // known. A standalone new send/NACK repair/RTO resend is finalized above and
-        // armed once at the transport handoff boundary. DATA_REPAIR keeps its existing
-        // repair-guard/scalar timer but still arms; control frames expect no DATA ACK.
+        // known. A standalone new send/NACK resend/RTO resend is finalized above and
+        // armed once at the transport handoff boundary; control frames expect no DATA ACK.
     });
 
     arq_.setDataReceivedCallback([this](const Bytes& data) {

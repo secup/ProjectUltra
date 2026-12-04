@@ -8,7 +8,7 @@
 //
 //   ACK / control                       -> Control profile  (lean, instant)
 //   DATA (chat text message)            -> Chat profile     (low latency)
-//   DATA_START/CONT/END/REPAIR (file)   -> File profile     (throughput + fade
+//   DATA_START/CONT/END (file)          -> File profile     (throughput + fade
 //                                                            survival, latency OK)
 //   DATA + file_transfer_active         -> File profile
 //
@@ -39,7 +39,6 @@ inline TrafficClass classifyTraffic(v2::FrameType type, bool file_transfer_activ
         case FT::DATA_START:
         case FT::DATA_CONT:
         case FT::DATA_END:
-        case FT::DATA_REPAIR:
             return TrafficClass::File;          // bulk file segments
         case FT::DATA:
             // A plain DATA frame is an interactive text message UNLESS it is

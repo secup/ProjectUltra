@@ -423,6 +423,13 @@ std::vector<float> StreamingEncoder::encodeFrame(const Bytes& frame_data, bool l
 
     // Encode frame bytes (LDPC + interleaving)
     Bytes encoded = encodeStandaloneFrameBytes(frame_data);
+    if (encoded.empty()) {
+        // A frame encodeFrameBytes refused (it logs why): no preamble goes out on its own.
+        if (use_control_profile && (modulation_ != tx_mod || code_rate_ != tx_rate)) {
+            waveform_->configure(modulation_, code_rate_);
+        }
+        return {};
+    }
 
     // Generate preamble (full dual chirp, or the light LTS-only descriptor of a warm group -
     // no chirp; the receiver acquires it by its frame structure).
@@ -498,6 +505,13 @@ std::vector<float> StreamingEncoder::encodeFrameLight(const Bytes& frame_data) {
 
     // Encode frame bytes
     Bytes encoded = encodeStandaloneFrameBytes(frame_data);
+    if (encoded.empty()) {
+        // A frame encodeFrameBytes refused (it logs why): no preamble goes out on its own.
+        if (use_control_profile && (modulation_ != tx_mod || code_rate_ != tx_rate)) {
+            waveform_->configure(modulation_, code_rate_);
+        }
+        return {};
+    }
 
     Samples preamble = connectedDataPreambleForFrame();
 
@@ -652,6 +666,15 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
         next_physical_index_ = static_cast<int>(i);
         next_physical_count_ = static_cast<int>(wire_frame_data_list.size());
         encoded_frames.push_back(encodeFrameBytes(wire_frame_data_list[i]));
+        if (encoded_frames.back().empty()) {
+            // A frame encodeFrameBytes refused (it logs why): the burst does not go out with a
+            // hole in it (the MC-DPSK burst above does the same).
+            next_physical_index_ = 0;
+            next_physical_count_ = 1;
+            LOG_MODEM(WARN, "[%s] OFDM burst: frame %zu of %zu refused, burst dropped",
+                      log_prefix_.c_str(), i + 1, wire_frame_data_list.size());
+            return {};
+        }
     }
     next_physical_index_ = 0;
     next_physical_count_ = 1;
@@ -1020,9 +1043,8 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
     bool is_ofdm = protocol::isOFDMMode(mode_);
 
     if (!is_ofdm) {
-        // MC-DPSK: Simple variable CW encoding (no frame interleaving)
-        // Control frames (20 bytes): ACK, NACK, etc. - encode as-is, no patching
-        // Data frames (>20 bytes): May need total_cw patching
+        // MC-DPSK: the fixed CONNECT family (frame-interleaved), compact DATA frames, and
+        // one-codeword control frames (20 bytes, no frame interleaving).
 
         bool is_connect_frame = false;
         if (tx_data.size() >= 3) {
@@ -1053,31 +1075,19 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
             return encoded;
         }
 
-        if (tx_data.size() >= 3 &&
-            tx_data[2] == static_cast<uint8_t>(v2::FrameType::DATA_REPAIR)) {
-            auto repair = v2::DataRepairFrame::deserialize(tx_data);
-            if (!repair) {
-                LOG_MODEM(WARN, "[%s] MC-DPSK: dropping invalid DATA_REPAIR frame",
-                          log_prefix_.c_str());
+        // DATA: the compact MC-DPSK frame (INV-MCDPSK-FRAME-001), one turbo codeword with a
+        // 4-byte header at the session's fixed frame size, or nothing. The protocol cuts every
+        // chunk to that capacity (Connection::currentDataPayloadCapacity) and re-cuts on any
+        // geometry change, so a frame that does not fit, or DATA outside a session (no addresses
+        // to seed its CRC), is a caller bug: REFUSED (empty result, the caller sends nothing).
+        // Until 2026-12-04 such a frame went out as a v2 codeword chain, the only producer of the
+        // per-codeword repair path (DATA_REPAIR, codeword NACKs), deleted with it.
+        if (tx_data.size() >= 3 && v2::isDataFrame(static_cast<v2::FrameType>(tx_data[2]))) {
+            if (!mc_dpsk_compact_frames_.load(std::memory_order_relaxed)) {
+                LOG_MODEM(ERROR, "[%s] MC-DPSK DATA outside a session (no addresses): %zu bytes "
+                          "refused", log_prefix_.c_str(), tx_data.size());
                 return {};
             }
-            auto cws = v2::encodeInfoCodewordsWithLDPC(repair->infoCodewords(), repair->rate);
-            Bytes encoded;
-            for (const auto& cw : cws) {
-                encoded.insert(encoded.end(), cw.begin(), cw.end());
-            }
-            LOG_MODEM(INFO, "[%s] MC-DPSK DATA_REPAIR: seq=%d bitmap=0x%04X repair_cw=%d (%zu coded)",
-                      log_prefix_.c_str(), repair->target_seq, repair->repair_bitmap,
-                      repair->repair_count, encoded.size());
-            return encoded;
-        }
-
-        // Compact MC-DPSK DATA frame: one turbo codeword with a 4-byte
-        // header, the session's fixed frame size. The protocol cuts chunks to its capacity; a frame
-        // that does not fit (cut before the session's geometry was known) keeps the v2 chain.
-        if (mc_dpsk_compact_frames_.load(std::memory_order_relaxed) &&
-            tx_data.size() >= 3 &&
-            tx_data[2] == static_cast<uint8_t>(v2::FrameType::DATA)) {
             // At the session rung: MFSK16_FAST carries the same block in half the air bits.
             if (auto air = protocol::mcdpsk_frame::encode(tx_data, fixed_frame_codewords_,
                                                           code_rate_, modulation_)) {
@@ -1085,9 +1095,9 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
                           log_prefix_.c_str(), tx_data.size(), fixed_frame_codewords_);
                 return *air;
             }
-            LOG_MODEM(WARN, "[%s] MC-DPSK compact DATA: %zu bytes do not fit %d codewords, "
-                      "sending the v2 codeword chain", log_prefix_.c_str(), tx_data.size(),
-                      fixed_frame_codewords_);
+            LOG_MODEM(ERROR, "[%s] MC-DPSK compact DATA: %zu bytes do not fit %d codewords: "
+                      "refused", log_prefix_.c_str(), tx_data.size(), fixed_frame_codewords_);
+            return {};
         }
 
         // Check if this is a control frame (20 bytes, type 0x10-0x21 or 0x40)
@@ -1103,8 +1113,11 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
 
         auto cws = v2::encodeFrameWithLDPC(tx_data, code_rate_);
 
-        // Only patch DATA frames (not control frames)
-        // DATA frames have total_cw at byte 12, header_crc at bytes 15-16
+        // The v2 DATA chain's total_cw patch (byte 12, header CRC at 15-16, frame CRC). No DATA
+        // frame reaches this point (refused or compact above), but a 20-byte control frame whose
+        // type is not on the list above (TURNOVER, TURN_REQUEST, FILE_CANCEL: 0x22-0x27) still
+        // does, and has its payload bytes 0 and 3-4 rewritten here (payload[0] = 1 when it was
+        // not). Their receivers read no payload; kept so the frames on the air stay bit-identical.
         if (!is_control_frame && tx_data.size() >= 17) {
             uint8_t actual_cw = static_cast<uint8_t>(cws.size());
             if (tx_data[12] != actual_cw) {
@@ -1207,8 +1220,12 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
 
     // Data frames: ONE turbo codeword over the whole frame (cw x 648 air bits), the only OFDM
     // data-frame code. Compact layout inside a session (INV-OFDM-FRAME-001): an 8-byte header with
-    // this frame's physical position, the CRC seeded from the session's hashes. A pad frame
-    // (addressed away) or a frame that does not fit keeps the v2 layout; receivers accept both.
+    // this frame's physical position, the CRC seeded from the session's hashes. A session DATA
+    // frame that does not fit is REFUSED (empty result): the protocol cuts every chunk to the
+    // compact capacity (SelectiveRepeatARQ::sendFixedDataWithTypeAndFlags refuses a larger one).
+    // A burst pad frame (addressed away) and DATA outside a session (no addresses: the CLI's ptx)
+    // keep the v2 layout; receivers accept both. Nothing is truncated: a frame larger than the v2
+    // layout is refused too.
     if (ofdm_compact_frames_.load(std::memory_order_relaxed) && tx_data.size() >= 3 &&
         tx_data[2] == static_cast<uint8_t>(v2::FrameType::DATA) &&
         !v2::isOFDMBurstPadHeader(v2::parseHeader(tx_data))) {
@@ -1222,12 +1239,14 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
                       position.count);
             return *air;
         }
-        LOG_MODEM(WARN, "[%s] OFDM compact DATA: %zu bytes do not fit %d CWs, sending the v2 "
-                  "layout", log_prefix_.c_str(), tx_data.size(), frame_cw_count);
+        LOG_MODEM(ERROR, "[%s] OFDM compact DATA: %zu bytes do not fit %d CWs: refused",
+                  log_prefix_.c_str(), tx_data.size(), frame_cw_count);
+        return {};
     }
     if (tx_data.size() > v2::ofdmFixedFrameInfoBytes(code_rate_, frame_cw_count)) {
-        LOG_MODEM(ERROR, "[%s] OFDM DATA: %zu bytes exceed the v2 layout of %d CWs - truncated",
+        LOG_MODEM(ERROR, "[%s] OFDM DATA: %zu bytes exceed the v2 layout of %d CWs: refused",
                   log_prefix_.c_str(), tx_data.size(), frame_cw_count);
+        return {};
     }
     Bytes encoded = v2::encodeTurboFixedFrame(tx_data, code_rate_, frame_cw_count);
 

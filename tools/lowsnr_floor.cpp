@@ -187,10 +187,11 @@ int main(int argc, char** argv) {
         {"DQPSK  R1/4", Modulation::DQPSK, CodeRate::R1_4, 0, 30},
         {"16FSK-F", Modulation::MFSK16_FAST, CodeRate::R1_4, 0, 30},
     };
-    // LOW_COMPACT=1: the session's compact DATA frame (one turbo codeword of 3 x 648 air bits, half
-    // for 16-FSK-F; 52 payload bytes, the production MC-DPSK geometry) instead of the v2 LDPC chain:
-    // what a connected session actually sends at each rung.
-    const bool compact = std::getenv("LOW_COMPACT") != nullptr;
+    // The session's compact DATA frame (one turbo codeword of 3 x 648 air bits, half for 16-FSK-F;
+    // 52 payload bytes, the production MC-DPSK geometry): what a connected session sends at each
+    // rung. (LOW_COMPACT used to choose it over the v2 LDPC codeword chain; since 2026-12-04 the
+    // encoder refuses MC-DPSK DATA in any other form, so it is the only frame measured.)
+    const bool compact = true;
     std::vector<float> snrs = {-14, -12, -10, -8, -6, -4, -2, 0};
     if (const char* e = std::getenv("LOW_SNR")) snrs = {float(std::atof(e))};
     if (const char* e = std::getenv("LOW_SNRS")) {  // comma list, e.g. LOW_SNRS=0,10,20

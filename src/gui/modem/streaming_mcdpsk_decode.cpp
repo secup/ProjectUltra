@@ -1,4 +1,4 @@
-// StreamingDecoder module - MC-DPSK burst continuation, compact frames, frame decode
+// StreamingDecoder module - MC-DPSK compact frames and their burst continuation, control-frame decode
 // Split from streaming_ofdm_decode.cpp (code move only).
 
 #include "ofdm/genie_tx_capture.hpp"
@@ -56,9 +56,6 @@ void StreamingDecoder::startMCDPSKBurstContinuation(size_t next_pos, size_t next
     mc_burst_snr_ = snr_db;
     mc_burst_cfo_ = cfo_hz;
     mc_burst_frames_decoded_ = 1;
-    mc_burst_pending_frame_ = false;
-    mc_burst_pending_soft_bits_.clear();
-    mc_burst_compact_ = false;
     mc_burst_wait_start_time_ = std::chrono::steady_clock::now();
     mc_burst_wait_fed_ = sync_controller_.ring_.total_fed_;
     state_ = DecoderState::MCDPSK_BURST_CONTINUING;
@@ -69,10 +66,7 @@ void StreamingDecoder::startMCDPSKBurstContinuation(size_t next_pos, size_t next
 
 void StreamingDecoder::finishMCDPSKBurstContinuation(size_t search_pos, size_t search_abs) {
     mc_burst_next_slot_proven_ = false;
-    mc_burst_pending_frame_ = false;
-    mc_burst_pending_soft_bits_.clear();
     mc_burst_frames_decoded_ = 0;
-    mc_burst_compact_ = false;
     mc_burst_compact_fail_pos_ = SIZE_MAX;
 
     {
@@ -84,258 +78,10 @@ void StreamingDecoder::finishMCDPSKBurstContinuation(size_t search_pos, size_t s
     state_ = DecoderState::SEARCHING;
 }
 
-void StreamingDecoder::continueMCDPSKBurst() {
-    if (mc_burst_compact_) {
-        continueMCDPSKCompactBurst();
-        return;
-    }
-    auto* mc_waveform = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
-    if (!mc_waveform) {
-        finishMCDPSKBurstContinuation(mc_burst_next_pos_, mc_burst_next_abs_);
-        return;
-    }
-
-    constexpr size_t LDPC_BLOCK = v2::LDPC_CODEWORD_BITS;
-    constexpr int kSampleRateHz = 48000;
-
-    const int one_cw_samples_i = mc_waveform->getDataOnlySamplesForCWCount(1);
-    if (one_cw_samples_i <= 0) {
-        finishMCDPSKBurstContinuation(mc_burst_next_pos_, mc_burst_next_abs_);
-        return;
-    }
-    const size_t one_cw_samples = static_cast<size_t>(one_cw_samples_i);
-
-    auto availableFrom = [&](size_t pos) -> size_t {
-        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-        if (sync_controller_.ring_.write_pos_ >= pos) {
-            return sync_controller_.ring_.write_pos_ - pos;
-        }
-        return sync_controller_.ring_.buffer_capacity_samples_ - pos + sync_controller_.ring_.write_pos_;
-    };
-
-    auto copyFrom = [&](size_t pos, size_t len) -> std::vector<float> {
-        std::vector<float> out(len);
-        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-        for (size_t i = 0; i < len; ++i) {
-            out[i] = sync_controller_.ring_.buffer_[sync_controller_.ring_.wrapRingIndexLocked(pos + i)];
-        }
-        return out;
-    };
-
-    auto timedOutWaitingFor = [&](size_t samples_needed) -> bool {
-        return mcBurstAudioStalled(samples_needed);
-    };
-
-    auto deliverContinuationResult = [&](DecodeResult& result) {
-        populateDecodeMetrics(result, false, mc_burst_cfo_);
-        {
-            std::lock_guard<std::mutex> slock(stats_mutex_);
-            if (result.success) {
-                stats_.frames_decoded++;
-            } else {
-                stats_.frames_failed++;
-            }
-        }
-
-        const bool deliver_partial =
-            !result.success && result.has_partial_codewords;
-        if (result.success || result.codewords_ok > 0) {
-            {
-                std::lock_guard<std::mutex> qlock(queue_mutex_);
-                frame_queue_.push(result);
-            }
-            captureConstellationSnapshot();  // the GUI's view of this MC-DPSK frame
-            if ((result.success || deliver_partial) && frame_callback_) {
-                frame_callback_(result);
-            }
-        }
-    };
-
-    const size_t frame_start_pos = mc_burst_pending_frame_
-        ? mc_burst_pending_start_pos_
-        : mc_burst_next_pos_;
-    const size_t frame_start_abs = mc_burst_pending_frame_
-        ? mc_burst_pending_start_abs_
-        : mc_burst_next_abs_;
-
-    if (!mc_burst_pending_frame_) {
-        const size_t available = availableFrom(mc_burst_next_pos_);
-        if (available < one_cw_samples) {
-            if (timedOutWaitingFor(one_cw_samples)) {
-                LOG_MODEM(INFO, "[%s] MC-DPSK continuous burst ended after %d frame(s)",
-                          log_prefix_.c_str(), mc_burst_frames_decoded_);
-                finishMCDPSKBurstContinuation(mc_burst_next_pos_, mc_burst_next_abs_);
-            }
-            return;
-        }
-
-        std::vector<float> cw0_samples = copyFrom(mc_burst_next_pos_, one_cw_samples);
-        // BURST TAIL = the next frame's window reads as THIS burst's own noise, measured in the
-        // inter-chirp gap through the same in-band filter (BUG-RX-ABSOLUTE-LEVEL). It was an
-        // absolute 0.012 RMS: about 17 dB under the simulator's MC-DPSK level, so a station
-        // hearing its peer 17 dB quieter ended every burst after its first frame. Without a gap
-        // reference the decode attempt decides (a failure ends the burst). A slot the previous
-        // frame proved holds a frame skips the test (mc_burst_next_slot_proven_).
-        if (!mc_burst_next_slot_proven_ && sync_noise_ref_rms_ > 0.0f &&
-            sync_noise_ref_samples_ > 0) {
-            FIRFilter band = FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
-            const size_t prime = std::min<size_t>(100, cw0_samples.size());
-            for (size_t i = 0; i < prime; ++i) band.process(cw0_samples[i]);
-            double sum_sq = 0.0;
-            for (size_t i = prime; i < cw0_samples.size(); ++i) {
-                const float y = band.process(cw0_samples[i]);
-                sum_sq += static_cast<double>(y) * static_cast<double>(y);
-            }
-            const size_t measured = cw0_samples.size() - prime;
-            const double window_power = measured > 0 ? sum_sq / static_cast<double>(measured) : 0.0;
-            const double noise_power =
-                static_cast<double>(sync_noise_ref_rms_) * static_cast<double>(sync_noise_ref_rms_);
-            if (frame_policy::inBandPowerReadsAsNoise(window_power, measured, noise_power,
-                                                      sync_noise_ref_samples_, inBandNoiseBandwidthHz(),
-                                                      static_cast<double>(kSampleRateHz))) {
-                LOG_MODEM(INFO, "[%s] MC-DPSK continuous burst tail: in-band RMS=%.4g vs gap "
-                          "noise %.4g, frames=%d",
-                          log_prefix_.c_str(), std::sqrt(window_power), sync_noise_ref_rms_,
-                          mc_burst_frames_decoded_);
-                finishMCDPSKBurstContinuation(mc_burst_next_pos_, mc_burst_next_abs_);
-                return;
-            }
-        }
-
-        if (!mc_waveform->processDataOnly(SampleSpan(cw0_samples.data(), cw0_samples.size()))) {
-            LOG_MODEM(INFO, "[%s] MC-DPSK continuation demod failed at pos=%zu",
-                      log_prefix_.c_str(), mc_burst_next_pos_);
-            finishMCDPSKBurstContinuation(mc_burst_next_pos_, mc_burst_next_abs_);
-            return;
-        }
-
-        auto soft = mc_waveform->getSoftBits();
-        if (soft.size() < LDPC_BLOCK) {
-            finishMCDPSKBurstContinuation(mc_burst_next_pos_, mc_burst_next_abs_);
-            return;
-        }
-
-        frame_decoder_.codec_->setRate(code_rate_);
-        std::vector<float> cw0_bits(soft.begin(), soft.begin() + LDPC_BLOCK);
-        auto [peek_ok, peek_data] = frame_decoder_.codec_->decode(cw0_bits);
-        const size_t bytes_per_cw = v2::getBytesPerCodeword(code_rate_);
-        if (!peek_ok || peek_data.size() < bytes_per_cw ||
-            peek_data[0] != 0x55 || peek_data[1] != 0x4C) {
-            LOG_MODEM(INFO, "[%s] MC-DPSK continuous burst stop: no continuation header at pos=%zu",
-                      log_prefix_.c_str(), mc_burst_next_pos_);
-            // A frame was due (the previous one said more follow) and carried energy: lost.
-            noteMcDpskFrameLost(static_cast<int>(mc_waveform->getModulation()));
-            finishMCDPSKBurstContinuation(mc_burst_next_pos_, mc_burst_next_abs_);
-            return;
-        }
-        if (peek_data.size() > bytes_per_cw) {
-            peek_data.resize(bytes_per_cw);
-        }
-
-        auto hdr = v2::parseHeader(peek_data);
-        if (!hdr.valid || !v2::isDataFrame(hdr.type) ||
-            hdr.type == v2::FrameType::DATA_REPAIR ||
-            hdr.total_cw == 0 || hdr.total_cw > 32) {
-            LOG_MODEM(INFO, "[%s] MC-DPSK continuous burst stop: header type=%s valid=%d cw=%d",
-                      log_prefix_.c_str(), v2::frameTypeToString(hdr.type),
-                      hdr.valid ? 1 : 0, hdr.total_cw);
-            finishMCDPSKBurstContinuation(mc_burst_next_pos_, mc_burst_next_abs_);
-            return;
-        }
-
-        mc_burst_pending_frame_ = true;
-        mc_burst_pending_type_ = hdr.type;
-        mc_burst_pending_total_cw_ = hdr.total_cw;
-        mc_burst_pending_start_pos_ = mc_burst_next_pos_;
-        mc_burst_pending_start_abs_ = mc_burst_next_abs_;
-        mc_burst_pending_total_samples_ = static_cast<size_t>(
-            mc_waveform->getDataOnlySamplesForCWCount(hdr.total_cw));
-        mc_burst_pending_consumed_samples_ = one_cw_samples;
-        mc_burst_pending_soft_bits_ = std::move(soft);
-        mc_burst_next_pos_ = sync_controller_.ring_.wrapRingIndexLocked(mc_burst_next_pos_ + one_cw_samples);
-        mc_burst_next_abs_ += one_cw_samples;
-        mc_burst_wait_start_time_ = std::chrono::steady_clock::now();
-        mc_burst_wait_fed_ = sync_controller_.ring_.total_fed_;
-    }
-
-    const size_t remaining_samples =
-        mc_burst_pending_total_samples_ > mc_burst_pending_consumed_samples_
-            ? mc_burst_pending_total_samples_ - mc_burst_pending_consumed_samples_
-            : 0;
-
-    if (remaining_samples > 0) {
-        const size_t available = availableFrom(mc_burst_next_pos_);
-        if (available < remaining_samples) {
-            if (timedOutWaitingFor(remaining_samples)) {
-                DecodeResult partial = decodeMCDPSKFrame(
-                    mc_burst_pending_soft_bits_, code_rate_,
-                    v2::getBytesPerCodeword(code_rate_), mc_burst_snr_, mc_burst_cfo_);
-                deliverContinuationResult(partial);
-                if (!partial.success) {
-                    noteMcDpskFrameLost(static_cast<int>(mc_waveform->getModulation()));
-                }
-                LOG_MODEM(WARN, "[%s] MC-DPSK continuous burst partial timeout: %s cw=%d",
-                          log_prefix_.c_str(), v2::frameTypeToString(mc_burst_pending_type_),
-                          mc_burst_pending_total_cw_);
-                finishMCDPSKBurstContinuation(mc_burst_next_pos_, mc_burst_next_abs_);
-            }
-            return;
-        }
-
-        std::vector<float> rest = copyFrom(mc_burst_next_pos_, remaining_samples);
-        if (!mc_waveform->processDataOnly(SampleSpan(rest.data(), rest.size()))) {
-            finishMCDPSKBurstContinuation(frame_start_pos, frame_start_abs);
-            return;
-        }
-        auto rest_soft = mc_waveform->getSoftBits();
-        mc_burst_pending_soft_bits_.insert(mc_burst_pending_soft_bits_.end(),
-                                          rest_soft.begin(), rest_soft.end());
-        mc_burst_next_pos_ = sync_controller_.ring_.wrapRingIndexLocked(mc_burst_next_pos_ + remaining_samples);
-        mc_burst_next_abs_ += remaining_samples;
-    }
-
-    DecodeResult result = decodeMCDPSKFrame(
-        mc_burst_pending_soft_bits_, code_rate_, v2::getBytesPerCodeword(code_rate_),
-        mc_burst_snr_, mc_burst_cfo_);
-    // The sender marks its turn's last frame (BUG-MCDPSK-ACK-DROPPED): say so BEFORE the
-    // callback, so the ACK it triggers carries completed-turn provenance.
-    result.physical_turn_complete = frame_policy::hasMcDpskTurnEndMarker(
-        result.success, connected_, /*is_mc_dpsk=*/true, result.frame_data);
-    if (!result.success) {
-        noteMcDpskFrameLost(static_cast<int>(mc_waveform->getModulation()));
-    }
-    deliverContinuationResult(result);
-
-    const bool more_frag = decodedFrameHasMoreFrag(result);
-    const int total_cw = mc_burst_pending_total_cw_;
-    // Only a CRC-valid frame proves the next slot (a partial frame's end marker is unknown); the
-    // burst ends below when the frame says no frame follows.
-    mc_burst_next_slot_proven_ = result.success;
-    mc_burst_pending_frame_ = false;
-    mc_burst_pending_soft_bits_.clear();
-    mc_burst_frames_decoded_++;
-    mc_burst_wait_start_time_ = std::chrono::steady_clock::now();
-    mc_burst_wait_fed_ = sync_controller_.ring_.total_fed_;
-
-    LOG_MODEM(INFO, "[%s] MC-DPSK continuous burst frame %d decoded: %s %d/%d CW",
-              log_prefix_.c_str(), mc_burst_frames_decoded_,
-              result.success ? "OK" : "partial",
-              result.codewords_ok, result.codewords_ok + result.codewords_failed);
-
-    if (!result.success && result.codewords_ok == 0) {
-        finishMCDPSKBurstContinuation(frame_start_pos, frame_start_abs);
-        return;
-    }
-
-    if (!more_frag || result.physical_turn_complete ||
-        mc_burst_frames_decoded_ >= MC_DPSK_MAX_BURST_FRAMES) {
-        LOG_MODEM(INFO, "[%s] MC-DPSK continuous burst complete: frames=%d last_cw=%d",
-                  log_prefix_.c_str(), mc_burst_frames_decoded_, total_cw);
-        finishMCDPSKBurstContinuation(mc_burst_next_pos_, mc_burst_next_abs_);
-    }
-}
 // ============================================================================
-// MC-DPSK: Simple sequential codeword decode (no frame interleaving)
+// MC-DPSK v2 frames: one-codeword control frames and the handshake (fixed CONNECT family, the
+// FAST and M-FSK handshake frames). DATA never rides a v2 frame here: a session's DATA frames are
+// compact (decodeMcDpskCompactFirstFrame / continueMCDPSKCompactBurst).
 // ============================================================================
 DecodeResult StreamingDecoder::decodeMCDPSKFrame(const std::vector<float>& soft_bits,
                                                    CodeRate rate, size_t bytes_per_cw,
@@ -497,7 +243,6 @@ bool StreamingDecoder::continueMcDpskCompactBurstAfterLostFirstFrame(size_t fram
     pending_total_cw_ = 0;
     // next_slot_proven=false: no flag says a frame follows, so the burst-tail test decides each slot.
     startMCDPSKBurstContinuation(next_pos, next_abs, sync_snr_, decode_cfo, /*next_slot_proven=*/false);
-    mc_burst_compact_ = true;
     // Until a slot decodes (which proves the burst and clears this), the search would resume just
     // past the lost frame's training: a burst that was not one hides no chirp from the search.
     mc_burst_compact_fail_pos_ = resume_pos;
@@ -932,7 +677,6 @@ void StreamingDecoder::deliverMcDpskCompactFirstFrame(DecodeResult result, size_
     if (!result.physical_turn_complete && decodedFrameHasMoreFrag(result)) {
         startMCDPSKBurstContinuation(next_pos, next_abs, sync_snr_, sync_cfo_,
                                      /*next_slot_proven=*/true);
-        mc_burst_compact_ = true;
         mc_burst_compact_fail_pos_ = SIZE_MAX;
         mc_burst_compact_window_ = window;
         return;
@@ -1443,139 +1187,20 @@ DecodeResult StreamingDecoder::decodeMCDPSKFrameImpl(const std::vector<float>& s
     }
 
     result.frame_type = hdr.type;
+
+    // A one-codeword control frame (ACK, NACK, TURNOVER, DISCONNECT, ...). A header naming more
+    // codewords, or a DATA frame, is no MC-DPSK frame since 2026-12-04: the v2 DATA codeword chain
+    // (decoded codeword by codeword here, its partial decodes repaired by DATA_REPAIR) lost its
+    // last sender, and a session's DATA rides compact frames (INV-MCDPSK-FRAME-001).
+    if (hdr.total_cw != 1 || v2::isDataFrame(hdr.type)) {
+        LOG_MODEM(INFO, "[%s] MC-DPSK: %s header declares %d CWs - no such MC-DPSK frame",
+                  log_prefix_.c_str(), v2::frameTypeToString(hdr.type), hdr.total_cw);
+        return result;
+    }
+    result.success = true;
     result.codewords_ok = 1;
-
-    if (hdr.type == v2::FrameType::DATA_REPAIR) {
-        auto repair_header = v2::DataRepairFrame::parseHeader(data0);
-        if (!repair_header) {
-            LOG_MODEM(INFO, "[%s] MC-DPSK: DATA_REPAIR header invalid", log_prefix_.c_str());
-            return result;
-        }
-
-        const int total_cw = static_cast<int>(repair_header->repair_count) + 1;
-        const int avail_cw = static_cast<int>(soft_bits.size() / LDPC_BLOCK);
-        auto repair_indices = repair_header->repairIndices();
-
-        result.partial_codewords.type = v2::FrameType::DATA;
-        result.partial_codewords.flags = v2::Flags::VERSION_V2;
-        result.partial_codewords.seq = repair_header->target_seq;
-        result.partial_codewords.src_hash = repair_header->src_hash;
-        result.partial_codewords.dst_hash = repair_header->dst_hash;
-        result.partial_codewords.total_cw = repair_header->original_total_cw;
-        result.partial_codewords.decoded_bitmap = 0;
-        result.partial_codewords.from_repair = true;
-        result.partial_codewords.data.resize(repair_header->original_total_cw);
-
-        v2::DataRepairFrame decoded_repair = *repair_header;
-        decoded_repair.repair_codewords.clear();
-
-        bool all_repair_cws_ok = avail_cw >= total_cw;
-        const int decodable_repair_cw = std::min<int>(
-            static_cast<int>(repair_indices.size()), std::max(0, avail_cw - 1));
-        for (int i = 0; i < decodable_repair_cw; ++i) {
-            const int cw_num = i + 1;
-            const size_t off = static_cast<size_t>(cw_num) * LDPC_BLOCK;
-            std::vector<float> bits(soft_bits.begin() + off, soft_bits.begin() + off + LDPC_BLOCK);
-            auto [ok, data] = frame_decoder_.codec_->decode(bits);
-            const uint8_t original_cw = repair_indices[static_cast<size_t>(i)];
-            if (ok && data.size() >= bytes_per_cw) {
-                data.resize(bytes_per_cw);
-                result.partial_codewords.decoded_bitmap |= (1u << original_cw);
-                result.partial_codewords.data[original_cw] = data;
-                decoded_repair.repair_codewords.push_back(data);
-                result.codewords_ok++;
-            } else {
-                all_repair_cws_ok = false;
-                result.codewords_failed++;
-            }
-        }
-        if (avail_cw < total_cw) {
-            result.codewords_failed += total_cw - avail_cw;
-        }
-
-        if (all_repair_cws_ok &&
-            decoded_repair.repair_codewords.size() == repair_indices.size()) {
-            result.success = true;
-            result.frame_data = decoded_repair.serialize();
-            LOG_MODEM(INFO, "[%s] MC-DPSK: DATA_REPAIR seq=%d bitmap=0x%04X decoded",
-                      log_prefix_.c_str(), repair_header->target_seq,
-                      repair_header->repair_bitmap);
-        } else {
-            result.has_partial_codewords = result.partial_codewords.valid();
-            LOG_MODEM(INFO, "[%s] MC-DPSK: DATA_REPAIR seq=%d partial bitmap=0x%08X/%04X",
-                      log_prefix_.c_str(), repair_header->target_seq,
-                      result.partial_codewords.decoded_bitmap,
-                      repair_header->repair_bitmap);
-        }
-        return result;
-    }
-
-    // 1-CW frame (control frame like ACK, PROBE, etc.)
-    if (hdr.total_cw == 1) {
-        result.success = true;
-        result.frame_data = data0;
-        LOG_MODEM(DEBUG, "[%s] MC-DPSK: Control frame (1 CW) decoded", log_prefix_.c_str());
-        return result;
-    }
-
-    // Multi-CW frame - decode remaining codewords sequentially
-    int total_cw = hdr.total_cw;
-    int avail_cw = static_cast<int>(soft_bits.size() / LDPC_BLOCK);
-
-    result.partial_codewords.type = hdr.type;
-    result.partial_codewords.flags = data0.size() >= 4 ? data0[3] : v2::Flags::VERSION_V2;
-    result.partial_codewords.seq = hdr.seq;
-    result.partial_codewords.src_hash = hdr.src_hash;
-    result.partial_codewords.dst_hash = hdr.dst_hash;
-    result.partial_codewords.total_cw = static_cast<uint8_t>(std::clamp(total_cw, 0, 32));
-    result.partial_codewords.decoded_bitmap = 0x1u;
-    result.partial_codewords.data.resize(static_cast<size_t>(std::max(total_cw, 0)));
-    result.partial_codewords.data[0] = data0;
-
-    if (avail_cw < total_cw) {
-        // Not enough codewords available
-        result.frame_data = data0;
-        result.codewords_failed = std::max(0, total_cw - avail_cw);
-        result.has_partial_codewords = result.partial_codewords.valid();
-        LOG_MODEM(DEBUG, "[%s] MC-DPSK: Need %d CWs, have %d - partial", log_prefix_.c_str(), total_cw, avail_cw);
-        return result;
-    }
-
-    // Set up codeword status for reassembly
-    v2::CodewordStatus cw_status;
-    cw_status.decoded.resize(total_cw, false);
-    cw_status.data.resize(total_cw);
-    cw_status.decoded[0] = true;
-    cw_status.data[0] = data0;
-
-    // Decode CW1+
-    for (int i = 1; i < total_cw; i++) {
-        size_t off = i * LDPC_BLOCK;
-        std::vector<float> bits(soft_bits.begin() + off, soft_bits.begin() + off + LDPC_BLOCK);
-
-        auto [ok, data] = frame_decoder_.codec_->decode(bits);
-        if (ok && data.size() >= bytes_per_cw) {
-            data.resize(bytes_per_cw);
-            cw_status.decoded[i] = true;
-            cw_status.data[i] = data;
-            result.partial_codewords.decoded_bitmap |= (1u << i);
-            result.partial_codewords.data[static_cast<size_t>(i)] = data;
-            result.codewords_ok++;
-        } else {
-            result.codewords_failed++;
-        }
-    }
-
-    if (cw_status.allSuccess()) {
-        result.success = true;
-        result.frame_data = cw_status.reassemble();
-        LOG_MODEM(DEBUG, "[%s] MC-DPSK: %d/%d CWs decoded OK", log_prefix_.c_str(), total_cw, total_cw);
-    } else {
-        result.has_partial_codewords = result.partial_codewords.valid();
-        LOG_MODEM(DEBUG, "[%s] MC-DPSK: %d/%d CWs failed", log_prefix_.c_str(),
-                  result.codewords_failed, total_cw);
-    }
-
+    result.frame_data = data0;
+    LOG_MODEM(DEBUG, "[%s] MC-DPSK: Control frame (1 CW) decoded", log_prefix_.c_str());
     return result;
 }
 

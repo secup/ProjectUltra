@@ -324,7 +324,6 @@ void StreamingDecoder::observeIdleNoiseCandidate(const float* samples, size_t co
     // is active, the samples are not an idle-noise observation.
     if (state_ != DecoderState::SEARCHING ||
         pending_total_cw_ != 0 ||
-        mc_burst_pending_frame_ ||
         !idle_noise_learning_.load(std::memory_order_relaxed)) {
         return;
     }
@@ -484,8 +483,6 @@ void StreamingDecoder::feedAudio(const float* samples, size_t count) {
             burst_predecoded_.clear();
             descriptor_group_size_locked_ = false;  // group ended/aborted — cfg writes may apply again
             burst_metric_templates_.clear();
-            mc_burst_pending_frame_ = false;
-            mc_burst_pending_soft_bits_.clear();
             reset_decode_state = true;
         }
 
@@ -655,7 +652,7 @@ void StreamingDecoder::processBuffer() {
             break;
 
         case DecoderState::MCDPSK_BURST_CONTINUING:
-            continueMCDPSKBurst();
+            continueMCDPSKCompactBurst();
             break;
     }
 }
@@ -861,8 +858,6 @@ bool StreamingDecoder::resetFalseOFDMStateAfterRecoveredConnect(
     anchored_burst_backstop_armed_ = false;
     anchored_burst_backstop_arm_abs_ = 0;
     anchored_burst_payload_seen_ = false;
-    mc_burst_pending_frame_ = false;
-    mc_burst_pending_soft_bits_.clear();
 
     // Any pilot updates extracted from the MC body were false OFDM evidence.
     // Revoke them and retain only the common dual-chirp CFO as a cold seed; the
@@ -1034,8 +1029,6 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
     anchored_burst_backstop_arm_abs_ = 0;
     anchored_burst_payload_seen_ = false;
     burst_data_start_abs_ = 0;
-    mc_burst_pending_frame_ = false;
-    mc_burst_pending_soft_bits_.clear();
 
     // CRITICAL: Reset sync_controller_.ring_.correlation_pos_ to current write position
     // Otherwise we'll search old data from previous mode
@@ -1325,8 +1318,6 @@ void StreamingDecoder::applyPendingConnectedOFDMMode() {
     constellation_cache_.clear();
     constellation_cache_time_ = std::chrono::steady_clock::time_point{};
     constellation_mod_cache_valid_ = false;
-    mc_burst_pending_frame_ = false;
-    mc_burst_pending_soft_bits_.clear();
     // MODE-HOP CURSOR: when this
     // reconfig is the DESCRIPTOR-ADOPT's redundant second reset (a wire-declared
     // group is IN FLIGHT — descriptor_group_size_locked_), the BURST_HEADER
@@ -1581,12 +1572,10 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     anchored_burst_backstop_arm_abs_ = 0;
     anchored_burst_payload_seen_ = false;
     burst_data_start_abs_ = 0;
-    mc_burst_pending_frame_ = false;
     mc_mfsk_lookahead_pending_ = false;
     external_anchor_valid_ = false;  // its absolute position belongs to the rewound clock
     delivered_group_lo_abs_ = 0;
     delivered_group_hi_abs_ = 0;
-    mc_burst_pending_soft_bits_.clear();
     constellation_cache_.clear();
     constellation_cache_time_ = std::chrono::steady_clock::time_point{};
     constellation_mod_cache_valid_ = false;

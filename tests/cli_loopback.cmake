@@ -47,13 +47,16 @@ endfunction()
 run_case(ping ping.wav "ping" "-w;mcdpsk" "MC-DPSK +PING" "1")
 run_case(connect connect.f32 "connect" "-w;mcdpsk" "CONNECT from VE2ABC" "1")
 run_case(disconnect disconnect.f32 "disconnect" "-w;mcdpsk" "DISCONNECT" "1")
-run_case(mcdpsk_data mc_data.f32 "Hello MC;-w;mcdpsk" "-w;mcdpsk"
-         "MC-DPSK +DATA from 0x[0-9A-F]+, 8 bytes: \"Hello MC\"" "1")
 
 # A session's MC-DPSK data rungs: compact frames (INV-MCDPSK-FRAME-001) whose CRC is seeded from the
 # two callsigns, so prx is told them (-s sender, -d receiver). Every frame is reported once, under
 # the rung it decoded at (a session receiver also re-demodulates a failed first frame at the other
 # rungs), and the 16-FSK frame's chirp is not also a PING.
+# Without -m, ptx sends at the default session rung (DQPSK, the connect pick's default): until
+# 2026-12-04 it sent a v2 codeword chain outside any session, the last producer of the codeword
+# repair path; a session's DATA is compact only, so prx decodes it only with the two callsigns.
+run_case(mcdpsk_data mc_data.f32 "Hello MC;-w;mcdpsk" "-w;mcdpsk;-s;VE2ABC;-d;VE2XYZ"
+         "MC-DPSK DQPSK +DATA from 0x[0-9A-F]+, 8 bytes: \"Hello MC\"" "1")
 run_case(mcdpsk_16fsk mc_16fsk.f32 "Hello 16FSK;-w;mcdpsk;-m;16fsk" "-w;mcdpsk;-s;VE2ABC;-d;VE2XYZ"
          "MC-DPSK 16FSK +DATA .*\"Hello 16FSK\"" "1")
 run_case(mcdpsk_16fsk_f mc_16fsk_f.f32 "Hello 16FSK-F;-w;mcdpsk;-m;16fsk-f" "-s;VE2ABC;-d;VE2XYZ"

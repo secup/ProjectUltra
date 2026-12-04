@@ -2849,79 +2849,12 @@ bool test_sack_delay_short_zero_sentinel_preserves_legacy() {
     return true;
 }
 
-bool test_partial_mc_dpsk_cw_nack_and_merge() {
-    TEST("Partial MC-DPSK CW state sends NACK and merges later CWs");
-
-    ARQConfig config;
-    config.window_size = 4;
-    config.ack_timeout_ms = 1000;
-
-    SelectiveRepeatARQ rx(config);
-    rx.setCallsigns("RX1", "TX1");
-
-    ByteChannel channel;
-    Bytes delivered;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
-    rx.setDataReceivedCallback([&](const Bytes& data) { delivered = data; });
-
-    Bytes payload(50, 0x42);
-    auto frame = v2::DataFrame::makeData("TX1", "RX1", 0, payload, CodeRate::R1_4);
-    auto serialized = frame.serialize();
-    auto cws = v2::splitIntoCodewords(serialized);
-    if (cws.size() != 4) {
-        FAIL("test fixture expected a 4-CW MC-DPSK frame");
-    }
-
-    v2::PartialFrameCodewords first;
-    first.type = frame.type;
-    first.flags = frame.flags;
-    first.seq = frame.seq;
-    first.src_hash = frame.src_hash;
-    first.dst_hash = frame.dst_hash;
-    first.total_cw = static_cast<uint8_t>(cws.size());
-    first.data.assign(cws.size(), Bytes{});
-    first.decoded_bitmap = (1u << 0) | (1u << 2);
-    first.data[0] = cws[0];
-    first.data[2] = cws[2];
-
-    rx.onPartialFrame(first);
-
-    if (channel.size() != 1) {
-        FAIL("partial frame should emit one CW_NACK");
-    }
-    auto nack = v2::ControlFrame::deserialize(channel.receive());
-    if (!nack || nack->type != v2::FrameType::NACK) {
-        FAIL("partial frame response was not a NACK");
-    }
-    auto np = v2::NackPayload::decode(nack->payload);
-    if (np.frame_seq != 0 || np.cw_bitmap != 0x0A) {
-        FAIL("CW_NACK bitmap should request CW1 and CW3");
-    }
-    if (!delivered.empty()) {
-        FAIL("partial frame delivered payload before all CWs arrived");
-    }
-
-    v2::PartialFrameCodewords second = first;
-    second.decoded_bitmap = (1u << 0) | (1u << 1) | (1u << 3);
-    second.data[1] = cws[1];
-    second.data[3] = cws[3];
-
-    rx.onPartialFrame(second);
-
-    if (delivered != payload) {
-        FAIL("merged partial CWs did not deliver original payload");
-    }
-    auto stats = rx.getStats();
-    if (stats.partial_frames_completed != 1 || stats.cw_nacks_sent != 1) {
-        FAIL("partial completion/NACK stats not updated");
-    }
-
-    PASS();
-    return true;
-}
-
-bool test_cw_nack_triggers_compact_data_repair_phase2() {
-    TEST("CW_NACK triggers compact DATA_REPAIR in Phase 2");
+// A NACK asks for the whole frame. Until 2026-12-04 a NACK carrying a nonzero codeword bitmap drew
+// a DATA_REPAIR (the failed codewords of an MC-DPSK v2 DATA chain) and suppressed the full-frame
+// resend while it was in flight; that path is deleted (no v2 DATA chain goes on the air), so any
+// NACK, whatever its bitmap, resends the frame itself, at once, and nothing holds the RTO back.
+bool test_nack_with_bitmap_resends_the_whole_frame() {
+    TEST("NACK with a nonzero bitmap resends the whole frame (no codeword repair)");
 
     ARQConfig config;
     config.window_size = 4;
@@ -2939,88 +2872,36 @@ bool test_cw_nack_triggers_compact_data_repair_phase2() {
     if (channel.size() != 1) {
         FAIL("initial DATA was not transmitted");
     }
-    Bytes full_frame = channel.receive();
-    auto original = v2::DataFrame::deserialize(full_frame);
-    if (!original) {
-        FAIL("initial DATA frame did not deserialize");
-    }
-    auto original_cws = v2::splitIntoCodewords(full_frame);
-    if (original_cws.size() != 4) {
-        FAIL("test fixture expected a 4-CW initial frame");
-    }
+    const Bytes original = channel.receive();
 
     auto nack = v2::ControlFrame::makeNack("RX1", "TX1", 0, 0x0A);
     tx.onFrameReceived(nack.serialize());
-
     if (channel.size() != 1) {
-        FAIL("CW_NACK should emit one DATA_REPAIR frame");
+        FAIL("a NACK must resend exactly one frame");
     }
-    auto repair = v2::DataRepairFrame::deserialize(channel.receive());
-    if (!repair) {
-        FAIL("CW_NACK response was not a valid DATA_REPAIR frame");
+    const Bytes resent = channel.receive();
+    if (resent != original) {
+        FAIL("a NACK must resend the original DATA frame byte for byte");
     }
-    if (repair->target_seq != 0 || repair->repair_bitmap != 0x0A ||
-        repair->repair_count != 2 || repair->repair_codewords.size() != 2) {
-        FAIL("DATA_REPAIR header did not carry requested CW bitmap/count");
-    }
-    if (repair->repair_codewords[0] != original_cws[1] ||
-        repair->repair_codewords[1] != original_cws[3]) {
-        FAIL("DATA_REPAIR did not carry the original missing info CWs");
+    if (resent.size() >= 3 && resent[2] == 0x34) {
+        FAIL("frame type 0x34 (the deleted DATA_REPAIR) was sent");
     }
     auto stats = tx.getStats();
-    if (stats.cw_nacks_received != 1 || stats.retransmissions_nack != 1 ||
-        stats.data_repairs_sent != 1 || stats.data_repair_cws_sent != 2) {
-        FAIL("DATA_REPAIR retransmission stats not updated");
+    if (stats.retransmissions_nack != 1 || stats.retransmissions != 1) {
+        FAIL("expected exactly one NACK retransmission");
     }
-    tx.onFrameReceived(nack.serialize());
-    if (channel.size() != 0) {
-        FAIL("duplicate CW_NACK should not emit a second DATA_REPAIR or full DATA frame");
-    }
+
+    // No repair guard: the slot's RTO runs from the resend, a full ACK timeout.
     tx.tick(999);
     if (channel.size() != 0) {
-        FAIL("DATA_REPAIR guard should suppress shadow full-frame retx before cooldown");
+        FAIL("resent before the ACK timeout");
     }
     tx.tick(10000);
     if (channel.size() != 1) {
-        FAIL("DATA_REPAIR guard expiry should permit full-frame fallback");
+        FAIL("the RTO did not resend the frame after the NACK resend");
     }
-    auto fallback = v2::DataFrame::deserialize(channel.receive());
-    if (!fallback || fallback->seq != original->seq || fallback->payload != original->payload) {
-        FAIL("full-frame fallback after DATA_REPAIR guard was invalid");
-    }
-
-    SelectiveRepeatARQ rx(config);
-    rx.setCallsigns("RX1", "TX1");
-    Bytes delivered;
-    rx.setDataReceivedCallback([&](const Bytes& data) { delivered = data; });
-    ByteChannel rx_channel;
-    rx.setTransmitCallback([&](const Bytes& data) { rx_channel.send(data); });
-
-    v2::PartialFrameCodewords first;
-    first.type = original->type;
-    first.flags = original->flags;
-    first.seq = original->seq;
-    first.src_hash = original->src_hash;
-    first.dst_hash = original->dst_hash;
-    first.total_cw = static_cast<uint8_t>(original_cws.size());
-    first.data.assign(original_cws.size(), Bytes{});
-    first.decoded_bitmap = (1u << 0) | (1u << 2);
-    first.data[0] = original_cws[0];
-    first.data[2] = original_cws[2];
-    rx.onPartialFrame(first);
-    if (rx_channel.size() != 1) {
-        FAIL("receiver partial state should emit one CW_NACK before repair");
-    }
-    (void)rx_channel.receive();
-
-    rx.onFrameReceived(repair->serialize());
-    if (delivered != Bytes(50, 0x24)) {
-        FAIL("DATA_REPAIR did not merge and deliver original payload");
-    }
-    auto rx_stats = rx.getStats();
-    if (rx_stats.data_repairs_received != 1 || rx_stats.data_repair_cws_merged != 2 ||
-        rx_stats.partial_frames_completed != 1) {
-        FAIL("DATA_REPAIR receive/merge stats not updated");
+    if (channel.receive() != original) {
+        FAIL("the RTO resend is not the original frame");
     }
 
     PASS();
@@ -3075,8 +2956,7 @@ int main() {
     test_sack_delay_short_zero_sentinel_preserves_legacy();
 
     std::cout << "\nARQ Boundary/Property Tests:\n";
-    test_partial_mc_dpsk_cw_nack_and_merge();
-    test_cw_nack_triggers_compact_data_repair_phase2();
+    test_nack_with_bitmap_resends_the_whole_frame();
     test_stale_ack_older_than_base_minus_one_is_ignored();
     test_future_ack_too_far_ahead_is_ignored();
     test_duplicate_sack_hole_is_suppressed_without_duplicate_retx_accounting();

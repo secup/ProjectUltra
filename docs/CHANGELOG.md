@@ -10,6 +10,87 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04: the codeword-level repair path deleted; `ultra ptx -w mcdpsk` sends at a session rung
+
+Operator-requested simplification, zero change for real sessions.
+
+**What it was:** an MC-DPSK DATA frame that missed the compact layout (INV-MCDPSK-FRAME-001) went on
+the air as a v2 DATA codeword chain (a 17-byte header codeword, `0xD5`-marked continuation codewords,
+decoded codeword by codeword). Around it grew a repair path: the receiver kept partial RX slots of the
+codewords it decoded and sent codeword NACKs (a nonzero `NackPayload` bitmap), the sender answered
+with `DATA_REPAIR` (type 0x34: the missing info codewords) and held its full-frame resend behind a
+repair guard. Its producers were gone: callsign hashes of 0 (fixed by 13865f3a, INV-ADDR-HASH-001) and
+`ultra ptx MSG -w mcdpsk` without `-m` (a v2 chain outside any session; CliLoopback `mcdpsk_data`
+decoded it through the v2 multi-codeword path). Re-checked against the code: every DATA chunk is cut at
+`Connection::currentDataPayloadCapacity` (messages, fragments, file chunks; re-cut on reconfiguration);
+`applyDataMode` aborts the ARQ on any rate / codeword change and keeps in-flight frames only on a
+modulation-only change at equal capacity; a crossing keeps them only with rate and codewords unchanged,
+where the MC-DPSK compact capacity is >= the OFDM one (3 codewords R1/4: 52 / 52 bytes, 4: 73 / 72); no
+DATA before CONNECTED, and the session addresses are set on CONNECTED entry. The partial delivery was
+dead upstream anyway: `ModemEngine` delivers only `result.success` frames, and
+`ProtocolEngine::onMCDPSKPartialFrame` had no caller.
+
+**Changed:**
+- CLI: `ultra ptx MSG -w mcdpsk` without `-m` sends the compact frame at `LadderRungId::ROBUST`
+  (DQPSK R1/4, 8 carriers x 1024 samples, 4 codewords), session addresses from `-s`/`-d` like the `-m`
+  path. ROBUST is the rung a session's MC-DPSK data starts on when the connect pick has no
+  rate-selection SNR (`Connection::handleConnect`), the top MC-DPSK rung, and the DQPSK constellation
+  the old sessionless frame used. `prx` decodes MC-DPSK DATA only with `-s`/`-d` (usage updated);
+  `ptx` exits 1 when the modem sends nothing. `ping`, `connect`, `connect-fsk`, `disconnect` unchanged.
+- Encoder (`StreamingEncoder::encodeFrameBytes`): MC-DPSK DATA outside a session, or larger than the
+  compact frame, is REFUSED (ERROR log, empty encode); a session OFDM DATA frame that does not fit the
+  compact layout is refused (it went out in the v2 layout, 8 bytes less room, tail truncated); any
+  OFDM DATA larger than the v2 layout is refused instead of truncated. `encodeFrame` /
+  `encodeFrameLight` now return no samples for a refused frame (they keyed a bare preamble before) and
+  `encodeBurstLight` drops an OFDM burst that holds one (as the MC-DPSK burst already did); ModemEngine
+  logs and sends nothing. Outside a session OFDM DATA keeps the v2 layout: burst pad frames use it in
+  every session, and `ultra ptx -w ofdm` and `measure_ack_fer` send it.
+- Deleted on both ends: `DATA_REPAIR` (0x34 stays RESERVED, `isDataFrame` = 0x30..0x33),
+  `v2::DataRepairFrame`, `encodeInfoCodewordsWithLDPC`, `v2::PartialFrameCodewords`,
+  `SelectiveRepeatARQ::sendDataRepair` / `computeRepairGuardMs` / `suppressFullRetransmitForRepair`
+  and the "suppressed while DATA_REPAIR in flight" paths, `TXSlot::info_codewords` and its four repair
+  fields, `maybeSendCwNack` / `sendCwNack`, `handlePartialFrame` / `handleDataRepairFrame` /
+  `tryCompletePartialRXSlot` / `clearPartialRXSlot` / `onPartialFrame`, the `RXSlot` partial fields and
+  `PARTIAL_RX_TTL_MS`, `Connection` / `ProtocolEngine::onMCDPSKPartialFrame`, the ten repair/partial
+  `ARQStats` counters, `DecodeResult::has_partial_codewords` / `partial_codewords` and every
+  `deliver_partial*`, the MC-DPSK decoder's multi-codeword v2 DATA decode (`decodeMCDPSKFrameImpl`
+  now decodes a one-codeword control frame or the handshake; a DATA or multi-codeword header is "no
+  such MC-DPSK frame") and its non-compact burst continuation (`continueMCDPSKBurst`'s v2 half,
+  `can_continue_mc_dpsk`, `mc_burst_pending_*`, `mc_burst_compact_`; every continuation is compact).
+  A NACK resends the whole frame whatever its bitmap.
+- Kept: frame-level NACK / SACK (`NackPayload` is the ACK's SACK bitmap), the tone ACK bitmap, MC-DPSK
+  and OFDM compact DATA, one-codeword control frames, `tryFixedConnectFrame` (2-codeword CONNECT
+  family), the FAST and 16-FSK handshake frames, `retryMcDpskFirstFrameConstellation`, the burst
+  descriptor, `mcdpsk_data_combiner`, `SoftCombineBuffer`, frame-level selective repeat,
+  `DataFrame` / `splitIntoCodewords` / `encodeFrameWithLDPC` (the compact frame's source bytes,
+  control frames). `decodeFrame`'s Step 3 (OFDM sequential multi-codeword LDPC frames) is kept: no
+  producer of a multi-codeword control frame was found (OFDM control frames are one codeword,
+  `ConnectFrame::makeDisconnect` has no production caller) - a separate deletion candidate.
+- The MC-DPSK encoder's total_cw patch is kept as is: no DATA reaches it now, but it still rewrites
+  payload bytes 0 and 3-4 of a 20-byte TURNOVER / TURN_REQUEST / FILE_CANCEL (types 0x22-0x27 are not
+  on its control list); their receivers read no payload. Kept for bit-identical frames on the air.
+- Tools that sent sessionless MC-DPSK DATA now send the compact frame: `tools/lowsnr_floor` (compact
+  only, `LOW_COMPACT` gone), `peak_control_measure` (MC-DPSK SNR section), `ota_simulator gen --frame
+  DATA`.
+
+**Tests:** `SelectiveRepeatARQ`: the two codeword-repair cases replaced by "NACK with a nonzero bitmap
+resends the whole frame". `StreamingMCDPSK`: the v2 DATA loopbacks, the continuous burst and the
+lost-frame report run on compact frames; the v2 constellation-change burst became a control-frame
+case (`TURN_REQUEST at DQPSK at a DBPSK receiver` / `at a 16-FSK-F receiver`; with the retry disabled it
+fails); new `runEncoderRefusesDataOutsideCompact`. `OfdmCompactFrame`: new
+`testEncoderRefusesWhatDoesNotFit` (oversized session frame alone and in a burst, pad frame keeps the
+v2 layout, sessionless over-v2 frame refused). `MCDPSKSnrCalibration` and `MCDPSKClockOffset` measure a
+6-codeword compact frame (the same 6 x 648 air bits as the 96-byte v2 chain); calibration within its
+bounds (AWGN data-aided 0-25 dB within 0.5 dB); the clock-offset gate holds, but with the turbo frame
+tracking OFF now also decodes at +-1500 ppm (the report-only rows no longer separate ON from OFF).
+`CliLoopback` `mcdpsk_data`: `ptx` without `-m`, `prx -s/-d`, expects "MC-DPSK DQPSK DATA" (fails on the
+base binary: it decoded the sessionless v2 chain on the unaddressed receiver). The refusal checks fail
+against the old fallbacks (gates temporarily restored to v2 chain / v2 layout / truncation).
+
+**Verify:** `cmake --build build -j3` (no new warnings);
+`ctest --test-dir build -j3 -E "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`:
+129/129 passed; `tools/replay_corpus.sh` before/after (30 bundles): IDENTICAL.
+
 ## 2026-12-04: DescriptorKnownBits given statistical power (Linux CI failure)
 
 The test required the pinned-bit descriptor decode to recover >= 3 more of 24 descriptors at AWGN 2 dB

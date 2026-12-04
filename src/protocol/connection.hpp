@@ -231,7 +231,6 @@ public:
     // Process received frame data (v2 serialized bytes)
     void onFrameReceived(const Bytes& frame_data,
                          bool physical_turn_complete = false);
-    void onMCDPSKPartialFrame(const v2::PartialFrameCodewords& partial);
     void onAcceptedOFDMDataSync(float sync_correlation);
 
     // §14.27 / §SR-ARQ: a decoded burst delivered by the decoder (group_seq, ordered

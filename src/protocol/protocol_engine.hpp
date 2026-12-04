@@ -134,7 +134,6 @@ public:
     // --- Modem Interface ---
 
     void onRxData(const Bytes& data, bool physical_turn_complete = false);
-    void onMCDPSKPartialFrame(const v2::PartialFrameCodewords& partial);
     void onAcceptedOFDMDataSync(float sync_correlation);
     // §14.27: a decoded interleaved burst delivered as a unit (group_seq, ordered
     // DATA frames, all-logical-frames-decoded) for the one-way burst transport.

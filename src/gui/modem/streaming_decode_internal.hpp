@@ -14,9 +14,6 @@ inline bool decodedFrameHasMoreFrag(const DecodeResult& result) {
     if (result.frame_data.size() >= 4) {
         return (result.frame_data[3] & v2::Flags::MORE_FRAG) != 0;
     }
-    if (result.has_partial_codewords) {
-        return (result.partial_codewords.flags & v2::Flags::MORE_FRAG) != 0;
-    }
     return false;
 }
 

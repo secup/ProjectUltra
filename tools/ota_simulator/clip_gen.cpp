@@ -115,6 +115,9 @@ int generateClip(const ClipGenOptions& options) {
     encoder.setMCDPSKConfig(mc_dpsk_presets::level8());
     encoder.setMode(protocol::WaveformMode::MC_DPSK);
     encoder.setDataMode(Modulation::DQPSK, CodeRate::R1_4);
+    // A DATA clip is the session's compact frame (CRC seeded from --callsign -> --peer-callsign):
+    // the encoder refuses MC-DPSK DATA in any other form.
+    encoder.setMcDpskCompactFrames(frame == "DATA");
 
     std::vector<float> samples;
     if (frame == "PING" || frame == "PONG") {

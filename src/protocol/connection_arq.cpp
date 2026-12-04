@@ -744,32 +744,6 @@ void Connection::processArqFrame(const Bytes& frame_data) {
     }
 }
 
-void Connection::onMCDPSKPartialFrame(const v2::PartialFrameCodewords& partial) {
-    if (disconnect_teardown_active_ || state_ != ConnectionState::CONNECTED ||
-        negotiated_mode_ != WaveformMode::MC_DPSK) {
-        return;
-    }
-    if (!partial.valid()) {
-        return;
-    }
-    const uint32_t our_hash = v2::hashCallsign(local_call_);
-    if (partial.dst_hash != our_hash && partial.dst_hash != 0xFFFFFF) {
-        return;
-    }
-
-    const bool outermost = !arq_callback_defer_refill_;
-    if (outermost) {
-        arq_callback_defer_refill_ = true;
-    }
-
-    arq_.onPartialFrame(partial);
-
-    if (outermost) {
-        arq_callback_defer_refill_ = false;
-        runDeferredArqRefill();
-    }
-}
-
 void Connection::onAcceptedOFDMDataSync(float sync_correlation) {
     notePeerHeard();
     if (disconnect_teardown_active_ || state_ != ConnectionState::CONNECTED || is_initiator_ ||
@@ -1708,8 +1682,7 @@ Bytes Connection::physicalTurnEndWireCopy(const Bytes& frame) const {
         return frame;
     }
     auto parsed = v2::DataFrame::deserialize(frame);
-    if (!parsed || !v2::isDataFrame(parsed->type) ||
-        parsed->type == v2::FrameType::DATA_REPAIR) {
+    if (!parsed || !v2::isDataFrame(parsed->type)) {
         return frame;
     }
     parsed->flags = static_cast<uint8_t>(parsed->flags | v2::Flags::PHYSICAL_BURST_END);

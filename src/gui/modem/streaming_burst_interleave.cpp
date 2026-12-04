@@ -991,8 +991,7 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
         pre.result = decodeFrame(burst_soft_buffer_.back(), burst_snr_, burst_cfo_);
         pre.valid = true;
         if (pre.result.success && anchored_burst_backstop_armed_ &&
-            v2::isDataFrame(pre.result.frame_type) &&
-            pre.result.frame_type != v2::FrameType::DATA_REPAIR) {
+            v2::isDataFrame(pre.result.frame_type)) {
             // Descriptorless BI0 accumulation has decoded exact DATA even though
             // its physical N is still unknowable.  Preserve the same positive
             // evidence used by the classic fallback: if the CRC tail dies, the

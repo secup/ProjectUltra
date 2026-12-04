@@ -118,15 +118,20 @@ MultiCarrierDPSKConfig connectGeometry(bool track) {
 
 // Encode a multi-codeword MC-DPSK DATA frame (identical demodulateSoft PHY path as
 // CONNECT, sized for a multi-second frame), apply `impair`, push through AWGN, decode.
+// The frame is a session's compact DATA frame of six codewords (MC-DPSK DATA goes on the air in no
+// other form since 2026-12-04): the 6 x 648 air bits the 96-byte v2 codeword chain took.
 bool decodes(const Impair& impair, float snr_db, bool track, const Bytes& payload,
              uint32_t noise_seed = 0x5a17u) {
     auto frame = v2::DataFrame::makeData("ALPHA", "BRAVO", 7, payload, CodeRate::R1_4);
     const Bytes serialized = frame.serialize();
 
+    constexpr int kFrameCodewords = 6;
     StreamingEncoder encoder;
     encoder.setMode(protocol::WaveformMode::MC_DPSK);
     encoder.setMCDPSKConfig(connectGeometry(track));
     encoder.setDataMode(Modulation::DQPSK, CodeRate::R1_4);
+    encoder.setFixedFrameCodewords(kFrameCodewords);
+    encoder.setMcDpskCompactFrames(true);
     auto samples = encoder.encodeFrame(serialized);
     if (samples.empty()) return false;
 
@@ -143,12 +148,15 @@ bool decodes(const Impair& impair, float snr_db, bool track, const Bytes& payloa
     decoder.setMode(protocol::WaveformMode::MC_DPSK, true);
     decoder.setMCDPSKConfig(connectGeometry(track));
     decoder.setDataMode(Modulation::DQPSK, CodeRate::R1_4);
+    decoder.setFixedFrameCodewords(kFrameCodewords);
+    decoder.setMcDpskSessionAddresses(v2::hashCallsign("BRAVO"), v2::hashCallsign("ALPHA"));
 
     feedInChunks(decoder, audio);
     while (decoder.hasFrame()) {
         auto result = decoder.getFrame();
-        if (result.success && result.frame_type == v2::FrameType::DATA &&
-            result.frame_data == serialized) {
+        if (!result.success || result.frame_type != v2::FrameType::DATA) continue;
+        const auto got = v2::DataFrame::deserialize(result.frame_data);
+        if (got && got->seq == frame.seq && got->payload == frame.payload) {
             return true;
         }
     }

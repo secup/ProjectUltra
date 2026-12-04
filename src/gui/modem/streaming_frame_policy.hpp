@@ -360,8 +360,7 @@ inline std::vector<Bytes> preparePhysicalBurstFrames(
     std::vector<Bytes> wire_frames = frames;
     for (size_t i = 0; i < wire_frames.size(); ++i) {
         auto frame = protocol::v2::DataFrame::deserialize(wire_frames[i]);
-        if (!frame || frame->type == protocol::v2::FrameType::DATA_REPAIR ||
-            !protocol::v2::isDataFrame(frame->type)) {
+        if (!frame || !protocol::v2::isDataFrame(frame->type)) {
             continue;
         }
         frame->flags = static_cast<uint8_t>(
@@ -387,7 +386,6 @@ inline bool hasPhysicalBurstEndMarker(bool decode_success,
     const auto header = protocol::v2::parseHeader(frame_data);
     return header.valid && !header.is_control &&
            protocol::v2::isDataFrame(header.type) &&
-           header.type != protocol::v2::FrameType::DATA_REPAIR &&
            (frame_data[3] & protocol::v2::Flags::PHYSICAL_BURST_END) != 0;
 }
 
@@ -404,7 +402,6 @@ inline bool hasMcDpskTurnEndMarker(bool decode_success,
     const auto header = protocol::v2::parseHeader(frame_data);
     return header.valid && !header.is_control &&
            protocol::v2::isDataFrame(header.type) &&
-           header.type != protocol::v2::FrameType::DATA_REPAIR &&
            (frame_data[3] & protocol::v2::Flags::PHYSICAL_BURST_END) != 0;
 }
 

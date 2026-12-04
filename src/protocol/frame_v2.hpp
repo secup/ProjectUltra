@@ -171,14 +171,19 @@ inline constexpr const char* kOFDMBurstPadCallsign = "ULPAD";
 inline constexpr uint16_t kOFDMBurstPadSeq = 0xFFFE;
 
 // ============================================================================
-// ULTRA Protocol v2 - Optimized for per-codeword recovery
+// ULTRA Protocol v2
 // ============================================================================
 //
 // Design goals:
 // 1. Control frames fit in 1 LDPC codeword (≤20 bytes)
 // 2. Data frames signal total codeword count in header
-// 3. Per-codeword LDPC decode tracking enables selective retransmit
-// 4. 24-bit callsign hashes for compact addressing
+// 3. 24-bit callsign hashes for compact addressing
+//
+// A session's DATA frames go on the air in the compact layouts (protocol/mcdpsk_frame.hpp,
+// protocol/ofdm_data_frame.hpp): one turbo codeword per frame, retransmitted whole by the
+// selective-repeat ARQ. The v2 DATA frame below is their source bytes (and the layout of an OFDM
+// burst pad frame); since 2026-12-04 no v2 DATA codeword chain goes on the air, and nothing
+// repairs single codewords of a frame.
 //
 // Frame structure:
 //
@@ -248,7 +253,7 @@ enum class FrameType : uint8_t {
     KEEPALIVE   = 0x16,  // Maintain connection
     MODE_CHANGE = 0x17,  // Request modulation/rate change
     ACK         = 0x20,  // Acknowledge frame
-    NACK        = 0x21,  // Request retransmit (with codeword bitmap)
+    NACK        = 0x21,  // Request retransmit of a frame (selective repeat)
     TURNOVER    = 0x22,  // Current ISS yields DATA turn to peer
     TURN_REQUEST = 0x23, // Current IRS requests the next DATA turn
     FILE_CANCEL = 0x24,  // Abort the active file transfer on both peers
@@ -266,7 +271,8 @@ enum class FrameType : uint8_t {
     DATA_START  = 0x31,  // First segment of large transfer
     DATA_CONT   = 0x32,  // Continuation segment
     DATA_END    = 0x33,  // Final segment
-    DATA_REPAIR = 0x34,  // MC-DPSK partial-CW repair for an in-flight DATA seq
+    // 0x34 reserved (formerly DATA_REPAIR - removed 2026-12-04: the MC-DPSK repair of single
+    // codewords of a v2 DATA codeword chain; no such chain goes on the air any more).
 };
 
 // Flags byte
@@ -396,10 +402,10 @@ inline bool isConnectFrame(FrameType type) {
            type == FrameType::CONNECT_NAK || type == FrameType::DISCONNECT;
 }
 
-// Check if a type is a data frame (variable codewords)
+// Check if a type is a data frame (DATA, DATA_START, DATA_CONT, DATA_END; 0x34 is reserved)
 inline bool isDataFrame(FrameType type) {
     uint8_t t = static_cast<uint8_t>(type);
-    return t >= 0x30 && t <= 0x34;
+    return t >= 0x30 && t <= 0x33;
 }
 
 // Frame type to string
@@ -778,11 +784,15 @@ bool hasPhyMaskV1Capability(const ConnectFrame& frame);
 void setPhyMaskV1Capability(ConnectFrame& frame);
 
 // ============================================================================
-// NACK payload structure (for per-codeword recovery)
+// NACK / SACK payload (ControlFrame::makeNack): a sequence number and a 32-bit bitmap
 // ============================================================================
+// An ACK frame built by makeNack carries the selective-repeat SACK bitmap here (bits 0-15 the
+// window, 16-17 the move-epoch echo; selective_repeat_arq_policy::decodeSackBitmap). A frame
+// NACK carries 0: it asks for the whole frame. (Until 2026-12-04 a nonzero bitmap on a NACK named
+// failed codewords of an MC-DPSK v2 DATA chain and drew a DATA_REPAIR; frame type 0x34 is reserved.)
 struct NackPayload {
     uint16_t frame_seq;      // Which frame had errors
-    uint32_t cw_bitmap;      // Bit i = codeword i failed/missing (up to 32 CWs)
+    uint32_t cw_bitmap;      // The SACK bitmap on an ACK; 0 on a frame NACK
 
     // Encode to 6 bytes (fits in control frame payload)
     void encode(uint8_t* out) const;
@@ -795,69 +805,6 @@ struct NackPayload {
 
     // Helper: check if codeword i failed
     bool isFailed(int i) const { return (cw_bitmap >> i) & 1; }
-};
-
-// MC-DPSK compact repair frame. The serialized form is a sequence of raw LDPC
-// info codewords: CW0 is this 20-byte header, CW1..CWk are the original DATA
-// frame info codewords named by repair_bitmap in ascending bit order.
-struct DataRepairFrame {
-    static constexpr size_t HEADER_BYTES = 20;
-    static constexpr uint8_t MAX_REPAIR_CW = 16;
-
-    uint8_t flags = Flags::VERSION_V2;
-    uint16_t target_seq = 0;
-    uint32_t src_hash = 0;
-    uint32_t dst_hash = 0;
-    uint8_t original_total_cw = 0;
-    uint16_t repair_bitmap = 0;
-    uint8_t repair_count = 0;
-    CodeRate rate = CodeRate::R1_4;
-    std::vector<Bytes> repair_codewords;
-
-    static DataRepairFrame make(const std::string& src, const std::string& dst,
-                                uint16_t target_seq, uint8_t original_total_cw,
-                                uint32_t repair_bitmap, CodeRate rate,
-                                const std::vector<Bytes>& repair_codewords);
-
-    bool valid() const;
-    std::vector<uint8_t> repairIndices() const;
-    Bytes headerCodeword() const;
-    std::vector<Bytes> infoCodewords() const;
-    Bytes serialize() const;
-
-    static std::optional<DataRepairFrame> parseHeader(ByteSpan first_codeword);
-    static std::optional<DataRepairFrame> deserialize(ByteSpan data);
-};
-
-// Partial MC-DPSK data-frame decode. CW0 must have decoded successfully, so
-// seq/addressing are known. ARQ uses this to slot good CWs across full-frame
-// retransmissions; the wire data frame itself is unchanged.
-struct PartialFrameCodewords {
-    FrameType type = FrameType::DATA;
-    uint8_t flags = Flags::VERSION_V2;
-    uint16_t seq = 0;
-    uint32_t src_hash = 0;
-    uint32_t dst_hash = 0;
-    uint8_t total_cw = 0;
-    uint32_t decoded_bitmap = 0;  // Bit i = CW i decoded and data[i] is valid.
-    std::vector<Bytes> data;      // Decoded info bytes, indexed by CW.
-    bool from_repair = false;     // DATA_REPAIR may omit CW0 when only CW1+ failed.
-
-    bool valid() const {
-        return total_cw > 0 && total_cw <= 32 &&
-               data.size() >= total_cw &&
-               (from_repair ? decoded_bitmap != 0 : (decoded_bitmap & 0x1u) != 0);
-    }
-
-    uint32_t expectedBitmap() const {
-        if (total_cw == 0) return 0;
-        if (total_cw >= 32) return 0xFFFFFFFFu;
-        return (1u << total_cw) - 1u;
-    }
-
-    uint32_t missingBitmap() const {
-        return expectedBitmap() & ~decoded_bitmap;
-    }
 };
 
 // ============================================================================
@@ -1025,12 +972,6 @@ std::vector<Bytes> encodeFrameWithLDPC(const Bytes& frame_data);
 
 // Encode a v2 frame into LDPC codewords with specified rate (for DATA frames)
 std::vector<Bytes> encodeFrameWithLDPC(const Bytes& frame_data, CodeRate rate);
-
-// Encode already-formed LDPC info codewords without adding DATA_CW markers.
-// DATA_REPAIR uses this because CW1.. are original frame info CWs, not a
-// reserialized payload stream.
-std::vector<Bytes> encodeInfoCodewordsWithLDPC(const std::vector<Bytes>& info_codewords,
-                                               CodeRate rate);
 
 // Decode LDPC codewords into frame data with per-codeword status
 // Input: vector of soft bit vectors (648 floats per codeword)
@@ -1322,7 +1263,9 @@ size_t ofdmFixedFrameInfoBytes(CodeRate rate, int cw_count);
 /**
  * OFDM DATA frame layouts (INV-OFDM-FRAME-001). Inside a session the sender uses the compact
  * layout (protocol/ofdm_data_frame.hpp: an 8-byte header with the frame's physical position, the
- * CRC seeded from the callsign hashes); a burst pad frame and a frame that does not fit keep the
+ * CRC seeded from the callsign hashes); a burst pad frame keeps the v2 layout, and a session DATA
+ * frame that does not fit the compact one is refused (StreamingEncoder::encodeFrameBytes), never
+ * sent in the v2 layout or truncated. Outside a session (no addresses: ultra ptx) DATA keeps the
  * v2 layout. Receivers accept both.
  */
 inline constexpr size_t kOfdmCompactHeaderBytes = 8;
@@ -1336,7 +1279,7 @@ size_t ofdmSessionPayloadCapacity(CodeRate rate, int cw_count);
 /**
  * Turbo encode of an OFDM data frame: ONE turbo codeword (fec/turbo_codec.hpp) over the whole
  * frame, cw x 648 coded bits in air order. The only OFDM DATA-frame code; control frames,
- * BURST_HEADER, ACK, DATA_REPAIR and the MC-DPSK fixed CONNECT are LDPC.
+ * BURST_HEADER, ACK and the MC-DPSK fixed CONNECT are LDPC.
  */
 Bytes encodeTurboFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count);
 

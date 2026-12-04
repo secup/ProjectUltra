@@ -61,6 +61,9 @@ void feedInChunks(StreamingDecoder& decoder, const std::vector<float>& audio) {
     }
 }
 
+// Codewords per measurement frame (a compact DATA frame of a session).
+constexpr int kFrameCodewords = 6;
+
 // CONNECT-class geometry: 8 carriers, 1024 samples/symbol (46.875 baud), DQPSK.
 MultiCarrierDPSKConfig connectGeometry() {
     MultiCarrierDPSKConfig cfg = mc_dpsk_presets::level8();
@@ -85,10 +88,14 @@ MeasuredSNR measureEstimatedSNR(float snr_db, uint32_t seed, const Bytes& payloa
     auto frame = v2::DataFrame::makeData("ALPHA", "BRAVO", 7, payload, CodeRate::R1_4);
     const Bytes serialized = frame.serialize();
 
+    // A session's compact DATA frame (MC-DPSK DATA goes on the air in no other form since
+    // 2026-12-04): six codewords, the 6 x 648 air bits the 96-byte v2 codeword chain took.
     StreamingEncoder encoder;
     encoder.setMode(protocol::WaveformMode::MC_DPSK);
     encoder.setMCDPSKConfig(connectGeometry());
     encoder.setDataMode(Modulation::DQPSK, CodeRate::R1_4);
+    encoder.setFixedFrameCodewords(kFrameCodewords);
+    encoder.setMcDpskCompactFrames(true);
     auto samples = encoder.encodeFrame(serialized);
     if (samples.empty()) return out;
 
@@ -114,6 +121,8 @@ MeasuredSNR measureEstimatedSNR(float snr_db, uint32_t seed, const Bytes& payloa
     decoder.setMode(protocol::WaveformMode::MC_DPSK, true);  // connected -> routes MCDPSK_IN_BAND
     decoder.setMCDPSKConfig(connectGeometry());
     decoder.setDataMode(Modulation::DQPSK, CodeRate::R1_4);
+    decoder.setFixedFrameCodewords(kFrameCodewords);
+    decoder.setMcDpskSessionAddresses(v2::hashCallsign("BRAVO"), v2::hashCallsign("ALPHA"));
 
     feedInChunks(decoder, audio);
     while (decoder.hasFrame()) {

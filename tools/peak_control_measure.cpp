@@ -274,10 +274,12 @@ int runMcDpskSnr() {
         for (float snr : snrs) {
             double st = 0, sd = 0; int nt = 0, nd = 0, ok = 0;
             for (uint32_t seed = 1; seed <= n_seeds; ++seed) {
+                // A session's compact DATA frame: MC-DPSK DATA goes on the air in no other form.
                 ultra::gui::StreamingEncoder enc;
                 enc.setMode(protocol::WaveformMode::MC_DPSK);
                 enc.setMCDPSKConfig(cfg);
                 enc.setDataMode(Modulation::DQPSK, CodeRate::R1_4);
+                enc.setMcDpskCompactFrames(true);
                 auto frame = enc.encodeFrame(ser);
                 if (h >= 0.0) {
                     // a peak-limited transmitter: the clipped frame goes out at the SAME PEAK
@@ -299,6 +301,7 @@ int runMcDpskSnr() {
                 dec.setMode(protocol::WaveformMode::MC_DPSK, true);
                 dec.setMCDPSKConfig(cfg);
                 dec.setDataMode(Modulation::DQPSK, CodeRate::R1_4);
+                dec.setMcDpskSessionAddresses(v2::hashCallsign("BRAVO"), v2::hashCallsign("ALPHA"));
                 for (size_t pos = 0; pos < audio.size(); pos += 4800) {
                     dec.feedAudio(audio.data() + pos, std::min<size_t>(4800, audio.size() - pos));
                     dec.processBuffer();

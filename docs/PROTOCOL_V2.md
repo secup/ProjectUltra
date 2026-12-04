@@ -133,6 +133,7 @@ Special value:
 | `DATA_START` | `0x31` | Data | Defined, not emitted in current app flow |
 | `DATA_CONT` | `0x32` | Data | Defined, not emitted in current app flow |
 | `DATA_END` | `0x33` | Data | Defined, not emitted in current app flow |
+| (reserved) | `0x34` | - | **Reserved, never reuse.** Was `DATA_REPAIR` (MC-DPSK repair of single codewords of a v2 DATA codeword chain), removed 2026-12-04 with the chain itself; `isDataFrame` is `0x30..0x33` |
 | `BEACON` | `0x40` | Control | Defined, not used in current flow |
 
 ## Flags
@@ -267,6 +268,22 @@ cw x the rate's bytes per 648-bit block, a CRC-32C seeded from the direction's c
   rebuilds the v2 frame, so the protocol above the modem is unchanged. A decoded member's `POS`
   gives a group whose descriptor was lost its N (and its end time); a lone member's `POS` sets the
   turn's air end. `ULTRA_OFDM_COMPACT_FRAME=0` makes a sender keep the v2 layout.
+- Since 2026-12-04 a session DATA frame that does not fit the compact layout is REFUSED by the
+  encoder (an empty encode: nothing goes on the air), never sent in the v2 layout (8 bytes less
+  room: its tail was truncated). The protocol cuts every chunk to the compact capacity
+  (`ofdmSessionPayloadCapacity`). A burst pad frame keeps the v2 layout, and so does DATA outside a
+  session (no addresses: `ultra ptx`, `measure_ack_fer`); a frame larger than the v2 layout is
+  refused, not truncated.
+
+MC-DPSK DATA frames (INV-MCDPSK-FRAME-001, `protocol/mcdpsk_frame.hpp`) go on the air only as the
+session's compact frame: one turbo codeword of the session's codewords x 648 air bits, a 4-byte
+header (`FLAGS SEQ(2) LEN`), a CRC-32C seeded from the direction's callsign hashes. Since 2026-12-04
+the encoder refuses MC-DPSK DATA outside a session or larger than that frame (an empty encode); the
+v2 DATA codeword chain it fell back to (a 17-byte header codeword, `0xD5`-marked continuation
+codewords) is gone on both ends, and with it the codeword repair (`DATA_REPAIR`, type `0x34` now
+reserved; NACK codeword bitmaps; the receiver's partial-frame slots). An MC-DPSK v2 frame is a
+one-codeword control frame or the handshake (the fixed CONNECT family, the FAST and 16-FSK handshake
+frames).
 
 4. The burst descriptor's header seq is the sender's window anchor (2026-11-12,
 INV-DESC-WINDOW-001, `protocol/descriptor_window_anchor.hpp`). It was always 0 on the unified-seq
@@ -293,8 +310,11 @@ Sender behavior:
 ### NACK meaning
 
 - `NACK.seq` references sequence
-- In SR path, NACK currently triggers retransmit of that frame sequence
-- Per-codeword bitmap exists in payload format, but SR main path is frame-oriented
+- A NACK triggers the retransmit of that whole frame (selective repeat at frame level)
+- The payload's 32-bit bitmap field (`NackPayload::cw_bitmap`) is 0 on a NACK; on an ACK built by
+  `makeNack` it carries the SACK bitmap. Until 2026-12-04 a nonzero bitmap on a NACK named failed
+  codewords of an MC-DPSK v2 DATA chain and drew a `DATA_REPAIR` (0x34, now reserved); a receiver no
+  longer sends one, and a sender resends the whole frame whatever the bitmap
 
 ### Runtime ARQ configuration by mode
 

@@ -162,8 +162,6 @@ struct DecodeResult {
     bool ping_ldpc_attempted = false;
     bool ping_ldpc_decode_succeeded = false;
     bool ping_ldpc_magic_valid = false;
-    bool has_partial_codewords = false;  // MC-DPSK only: CW0 parsed, frame incomplete.
-    v2::PartialFrameCodewords partial_codewords;
 
     // Failure-attribution diagnostics. Populated for OFDM fixed-codeword
     // decode attempts; unused by normal receive behavior.
@@ -1210,7 +1208,6 @@ private:
     // (mc_burst_next_slot_proven_).
     void startMCDPSKBurstContinuation(size_t next_pos, size_t next_abs,
                                       float snr_db, float cfo_hz, bool next_slot_proven);
-    void continueMCDPSKBurst();
     void finishMCDPSKBurstContinuation(size_t search_pos, size_t search_abs);
 
     // ========================================================================
@@ -1496,10 +1493,9 @@ private:
     bool mcDpskUpperRungMarginTest(const std::vector<float>& frame_buffer, float decode_cfo);
     std::atomic<uint32_t> mc_compact_local_hash_{0};
     std::atomic<uint32_t> mc_compact_peer_hash_{0};
-    // Compact burst continuation: fixed-length frames, decoded past a failure up to the sender's
-    // window; trailing failures hand the search back their first position (the next burst's
-    // chirp may sit there).
-    bool mc_burst_compact_ = false;
+    // Compact burst continuation (every MC-DPSK burst continuation): fixed-length frames, decoded
+    // past a failure up to the sender's window; trailing failures hand the search back their first
+    // position (the next burst's chirp may sit there).
     int mc_burst_compact_window_ = 0;
     // The slot a burst continuation reads next holds a frame by proof: the frame before it decoded
     // CRC-valid with MORE_FRAG and without PHYSICAL_BURST_END, which the sender stamps on the last
@@ -1741,14 +1737,6 @@ private:
     float mc_burst_snr_ = 0.0f;
     float mc_burst_cfo_ = 0.0f;
     int mc_burst_frames_decoded_ = 0;
-    bool mc_burst_pending_frame_ = false;
-    v2::FrameType mc_burst_pending_type_ = v2::FrameType::DATA;
-    int mc_burst_pending_total_cw_ = 0;
-    size_t mc_burst_pending_start_pos_ = 0;
-    size_t mc_burst_pending_start_abs_ = 0;
-    size_t mc_burst_pending_total_samples_ = 0;
-    size_t mc_burst_pending_consumed_samples_ = 0;
-    std::vector<float> mc_burst_pending_soft_bits_;
     std::chrono::steady_clock::time_point mc_burst_wait_start_time_;
     // The audio fed when mc_burst_wait_start_time_ was last stamped. The continuation's "no more
     // audio" timeout runs from the last time the feed ADVANCED, not from when the wait began: a

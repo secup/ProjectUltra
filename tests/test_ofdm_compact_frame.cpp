@@ -10,6 +10,9 @@
 //    session's pilot grid that holds it (QPSK R3/4 session -> R1/2); a receiver set to the session
 //    rate decodes it; a payload too big for R1/2 stays at R3/4; with noise the lone frame survives
 //    where the session-rate frame fails.
+// 4. Refusal: a session DATA frame larger than the compact layout is refused (no v2-layout
+//    fallback), alone or in a burst; outside a session a frame larger than the v2 layout is refused
+//    (it was truncated); a burst pad frame keeps the v2 layout inside a session.
 #include "gui/modem/streaming_decoder.hpp"
 #include "gui/modem/streaming_encoder.hpp"
 #include "gui/modem/streaming_frame_policy.hpp"
@@ -22,6 +25,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <random>
 #include <vector>
 
@@ -365,6 +369,54 @@ LoneOutcome runLoneFrame(size_t payload_bytes, float inband_snr_db, uint32_t noi
     return out;
 }
 
+// A session DATA frame that does not fit the compact layout is REFUSED (empty encode, no bare
+// preamble): until 2026-12-04 it went out in the v2 layout, which carries 8 bytes fewer, so its
+// tail was truncated on the air. Outside a session (no addresses) the v2 layout stays, but a frame
+// larger than it is refused instead of truncated. A burst pad frame (addressed away) keeps the v2
+// layout inside a session.
+void testEncoderRefusesWhatDoesNotFit() {
+    const Modulation mod = Modulation::QPSK;
+    const CodeRate rate = CodeRate::R1_2;
+    const int cw = 5;
+    const size_t compact_capacity = v2::ofdmSessionPayloadCapacity(rate, cw);
+    const size_t v2_capacity = v2::getFixedFramePayloadCapacity(rate, cw);
+    auto data = [&](size_t payload_bytes, uint16_t seq) {
+        auto f = v2::DataFrame::makeData("ALPHA", "BRAVO", seq, Bytes(payload_bytes, 0x3C), rate);
+        f.total_cw = static_cast<uint8_t>(cw);
+        f.flags = static_cast<uint8_t>(v2::Flags::VERSION_V2 | v2::Flags::FINAL);
+        return f.serialize();
+    };
+    auto encoderFor = [&](bool session) {
+        auto e = std::make_unique<StreamingEncoder>();
+        e->setMode(protocol::WaveformMode::OFDM_CHIRP);
+        e->setOFDMConfig(ofdmGeometry(mod, rate));
+        e->setDataMode(mod, rate);
+        e->setFixedFrameCodewords(cw);
+        e->setBurstGroupSize(2);
+        e->setBurstDescriptorEnabled(false);
+        e->setOfdmCompactFrames(session);
+        return e;
+    };
+    auto session = encoderFor(true);
+    CHECK(!session->encodeFrame(data(compact_capacity, 1)).empty(),
+          "a session DATA frame at the compact capacity encodes");
+    CHECK(session->encodeFrame(data(compact_capacity + 1, 1)).empty(),
+          "a session DATA frame one byte over the compact capacity is refused");
+    CHECK(session->encodeBurstLight({data(compact_capacity, 1), data(compact_capacity + 1, 2)})
+              .empty(),
+          "a burst holding an oversized session DATA frame is refused");
+    const Bytes pad = v2::makeFixedDataFrame("ALPHA", v2::kOFDMBurstPadCallsign,
+                                             v2::kOFDMBurstPadSeq, Bytes(v2_capacity, 0x7F), rate,
+                                             cw, v2_capacity)
+                          .serialize();
+    CHECK(!session->encodeFrame(pad).empty(), "a pad frame keeps the v2 layout in a session");
+    auto sessionless = encoderFor(false);
+    CHECK(!sessionless->encodeFrame(data(v2_capacity, 1)).empty(),
+          "DATA outside a session at the v2 capacity encodes (v2 layout)");
+    CHECK(sessionless->encodeFrame(data(v2_capacity + 1, 1)).empty(),
+          "DATA outside a session over the v2 capacity is refused, not truncated");
+}
+
 void testLoneFrameRate() {
     const float clean = std::numeric_limits<float>::infinity();
     const size_t r12_capacity = v2::ofdmSessionPayloadCapacity(CodeRate::R1_2, 8);
@@ -398,6 +450,7 @@ int main() {
     testEndToEnd();
     testDescriptorlessGroupIsProvenByPosition();
     testLoneFrameRate();
+    testEncoderRefusesWhatDoesNotFit();
     if (failures) {
         std::cout << "OfdmCompactFrame: " << failures << " failure(s)\n";
         return 1;

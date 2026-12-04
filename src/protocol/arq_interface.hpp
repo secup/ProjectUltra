@@ -61,16 +61,6 @@ struct ARQStats {
     int sack_trigger_out_of_window = 0; // DATA arrived outside RX window
     int ack_repeat_jobs_coalesced = 0;  // Pending ACK repeat jobs replaced
     int ack_repeat_jobs_dropped = 0;    // Pending ACK repeat jobs dropped on overflow
-    int partial_frames_received = 0;    // Partial MC-DPSK frames with CW0 decoded
-    int partial_frames_completed = 0;   // Partial frames completed by later retransmission
-    int partial_frame_crc_failed = 0;   // All CWs present but frame CRC rejected
-    int partial_frame_expired = 0;      // Stale partial RX slots cleared
-    int cw_nacks_sent = 0;              // Per-CW missing bitmap NACKs sent
-    int cw_nacks_received = 0;          // Per-CW missing bitmap NACKs received
-    int data_repairs_sent = 0;          // Compact DATA_REPAIR frames sent
-    int data_repairs_received = 0;      // Compact DATA_REPAIR frames received
-    int data_repair_cws_sent = 0;       // Original info CWs carried in repairs
-    int data_repair_cws_merged = 0;     // Repair CWs accepted into partial RX slots
     int stale_epoch_acks_ignored = 0;   // ACK ignored: move-epoch != current TX epoch
                                         // (BUG-ARQ-SEQ-COLLISION)
     int descriptor_anchor_adoptions = 0;  // RX anchored to the peer's era/base from a burst
