@@ -144,6 +144,7 @@ struct DecodeResult {
     float lts_timing_offset_samples = 0.0f;  // LTS phase-slope timing diagnostic.
     float pilot_frequency_cv = 0.0f;  // Data-pilot corroboration of static selectivity.
     float pilot_temporal_cv = 0.0f;
+    float pilot_temporal_autocov = -1.0f;  // normalized lag-1 autocov of |H| (500 Hz steadiness)
     float pilot_symbol_mean_cv = 0.0f;
     float sync_correlation = 0.0f;  // Light/full preamble sync correlation
     float lts_residual_cfo_hz = 0.0f;  // Residual CFO reported by OFDM waveform
@@ -767,6 +768,11 @@ public:
     }
     const std::vector<float>& getLastGroupEvmSnrFrames() const {
         return last_group_evm_snr_frames_;  // decode-thread/group-callback scope
+    }
+    // The group's frames' within-frame channel motion (normalized lag-1 autocovariance of each
+    // carrier's pilot |H|, OFDMDemodulator getLastPilotTemporalAutocov; -1 where unmeasured).
+    const std::vector<float>& getLastGroupTemporalCvFrames() const {
+        return last_group_temporal_cv_frames_;  // decode-thread/group-callback scope
     }
     const std::vector<size_t>& getLastGroupEvmCarrierCounts() const {
         return last_group_evm_carrier_counts_;  // decode-thread/group-callback scope
@@ -1712,6 +1718,7 @@ private:
     // provenance is retained as NaN at its physical position; the group scalar
     // is published only with complete, geometry-proven coverage.
     std::vector<float> last_group_evm_snr_frames_;
+    std::vector<float> last_group_temporal_cv_frames_;
     std::vector<size_t> last_group_evm_carrier_counts_;
     void accumulateBurstCarrierGamma();
     void finalizeGroupCarrierGammas();

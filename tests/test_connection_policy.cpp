@@ -660,6 +660,14 @@ void test_recommend_cw_count() {
         CHECK(kNarrowMCDPSKDualChirpPreambleMs == 2200,
               "narrowband dual-chirp preamble: two 1000 ms chirps + the wideband's gaps");
     }
+    // Within-frame steadiness: a 1 dB amplitude dip inside a frame (CV 0.109) is the bound.
+    CHECK(steadyMaxTemporalCv() > 0.10f && steadyMaxTemporalCv() < 0.115f,
+          "within-frame bound = the temporal CV of a 1 dB amplitude dip");
+    CHECK(withinFrameSteady(0.062f) && withinFrameSteady(0.0f),
+          "AWGN frames (measured max 0.062) are within-frame steady");
+    CHECK(!withinFrameSteady(0.22f) && !withinFrameSteady(0.32f),
+          "ITU Good (median 0.22) and Moderate (min 0.32) frames are not");
+    CHECK(!withinFrameSteady(-1.0f), "an unmeasured frame proves nothing");
     CHECK(narrowRungCap(false) == ultra::protocol::kRungIdxQam8R23 &&
               narrowRungCap(true) == ultra::protocol::kRungIdxQam64R34,
           "500 Hz ceiling opens only on a steady channel");

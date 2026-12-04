@@ -209,6 +209,9 @@ public:
     float getFadingIndex() const;
     float getLastPilotFrequencyCV() const;
     float getLastPilotTemporalCV() const;
+    // Normalized lag-1 autocovariance of each carrier's pilot magnitudes, power-weighted (-1 unmeasured):
+    // the 500 Hz steadiness statistic only.
+    float getLastPilotTemporalAutocov() const;
     float getLastPilotSymbolMeanCV() const;
 
     // Last LTS channel-estimation metrics from processPresynced().

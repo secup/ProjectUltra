@@ -11,6 +11,7 @@
 #include "connection_policy.hpp"
 #include "descriptor_window_anchor.hpp"
 #include "sync/acquisition_mode.hpp"
+#include "ofdm/carrier_motion.hpp"
 #include "waveform_selection.hpp"
 #include "ultra/logging.hpp"
 #include <algorithm>
@@ -311,6 +312,25 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
         evm_selector_.observeGroup(cur, burst_obs_frame_evm_db_, k, M);
     }
     burst_obs_frame_evm_db_.clear();
+    // This group's worst within-frame variation joins the steadiness record (any unmeasured frame
+    // makes the group's entry -1: it proves nothing).
+    if (geometry_known) {
+        // Each frame's within-frame channel motion: sqrt of its normalized lag-1 autocovariance of
+        // the pilot magnitudes (white impairments contribute nothing; NaN: unmeasured).
+        float worst = burst_obs_frame_tcv_.empty() ? -1.0f : 0.0f;
+        for (const float ac : burst_obs_frame_tcv_) {
+            const float motion = std::isfinite(ac) ? ofdm::CarrierMotionAccumulator::motion(ac) : -1.0f;
+            if (motion < 0.0f) { worst = -1.0f; break; }
+            worst = std::max(worst, motion);
+        }
+        recent_group_max_tcv_[recent_group_tcv_count_ % recent_group_max_tcv_.size()] = worst;
+        ++recent_group_tcv_count_;
+        if (negotiated_mode_ == WaveformMode::OFDM_NARROW) {
+            LOG_MODEM(INFO, "Connection: group within-frame variation %.3f (bound %.3f)", worst,
+                      connection_policy::steadyMaxTemporalCv());
+        }
+    }
+    burst_obs_frame_tcv_.clear();
     // Forget at the rate the ionosphere actually moves. THE ONE FREE PARAMETER; see the
     // header. Too small freezes the controller and looks perfect on OTASim (stationary
     // Watterson, no ITV) while failing on the rig.
@@ -644,8 +664,12 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
     if (negotiated_mode_ == WaveformMode::OFDM_NARROW && lat_cmd != kRungIdxNone) {
         // The ceiling opens above 8PSK R2/3 only on a channel that holds still: the incumbent
         // constellation's frames steady over three groups and the last two groups clean.
+        bool within_frame_steady = recent_group_tcv_count_ >= recent_group_max_tcv_.size();
+        for (const float v : recent_group_max_tcv_) {
+            within_frame_steady = within_frame_steady && connection_policy::withinFrameSteady(v);
+        }
         const bool steady =
-            rx_auth_clean_streak_ >= 2 &&
+            rx_auth_clean_streak_ >= 2 && within_frame_steady &&
             evm_selector_.steadyChannel(
                 connection_policy::steadyEvmSpreadBoundDb(data_modulation_, data_frame_cw_count_),
                 /*min_groups=*/3);

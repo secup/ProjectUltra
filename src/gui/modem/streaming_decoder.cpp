@@ -1177,6 +1177,7 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
     descriptor_group_size_locked_ = false;  // group ended/aborted — cfg writes may apply again
     burst_metric_templates_.clear();
     last_group_evm_snr_frames_.clear();
+    last_group_temporal_cv_frames_.clear();
     last_group_evm_carrier_counts_.clear();
     burst_arm_provenance_ = BurstArmProvenance::NONE;
     burst_substantive_members_ = 0;
@@ -1772,6 +1773,7 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     descriptor_group_size_locked_ = false;  // group ended/aborted — cfg writes may apply again
     burst_metric_templates_.clear();
     last_group_evm_snr_frames_.clear();
+    last_group_temporal_cv_frames_.clear();
     last_group_evm_carrier_counts_.clear();
     burst_arm_provenance_ = BurstArmProvenance::NONE;
     burst_substantive_members_ = 0;

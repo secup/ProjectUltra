@@ -657,7 +657,9 @@ void classify(const TrialOutcome& outcome, const Bytes& expected, Counts& counts
                           bytesMatch(outcome.result.frame_data, expected);
         const bool has = outcome.saw_result && outcome.result.has_evm_snr_db;
         frameLog() << (has ? outcome.result.evm_snr_db : 0.0f) << "," << (has ? 1 : 0)
-                   << "," << (pass ? 1 : 0) << "\n";
+                   << "," << (pass ? 1 : 0) << ","
+                   << (outcome.saw_result ? outcome.result.pilot_temporal_cv : -1.0f) << ","
+                   << (outcome.saw_result ? outcome.result.pilot_temporal_autocov : -1.0f) << "\n";
     }
     if (outcome.saw_result) {
         if (outcome.result.success && bytesMatch(outcome.result.frame_data, expected)) {

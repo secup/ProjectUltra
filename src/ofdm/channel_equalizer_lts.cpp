@@ -785,8 +785,16 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
             : ofdm::measureFrequencySelectivitySegmented(seg_ptr.data(), seg_len.data(),
                                                          seg_ptr.size(), df_hz);
         last_freq_selectivity = fs;
+        frame_delay_prior_s_ = -1.0f;  // robust unless this frame's LTS reads flat
         if (fs.valid) {
             const auto cls = ofdm::classifySelectivity(fs);
+            // No Moderate/Poor ripple in this frame's LTS: ITU Good at most, whose two paths 0.5 ms
+            // apart decorrelate like a uniform delay profile ~sqrt(3) x 0.5 ms wide (equal curvature
+            // of cos and sinc at f = 0) - 1 ms (CTest WienerInterpolator: MSE 0.008 against 0.020 at
+            // 0.5 ms). A selective or unread frame keeps the robust 2 ms.
+            if (cls == ofdm::SelectivityClass::FLAT_OR_GOOD || cls == ofdm::SelectivityClass::GOOD) {
+                frame_delay_prior_s_ = 1.0e-3f;
+            }
             LOG_DEMOD(INFO,
                       "LTS freq-selectivity: S_gm=%+.3f (lag %d dof %zu) S_mp=%+.3f (lag %d dof %zu) "
                       "N=%zu segs=%zu df=%.2f Hz -> class=%s",

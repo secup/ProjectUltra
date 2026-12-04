@@ -388,6 +388,35 @@ refused once fewer than 10 frames remained (the wideband group budget). Steady s
 end (the ~25 s 500 Hz handshake is outside it): an 8 KB transfer spends three groups at 8PSK R2/3 before the
 receiver calls the channel steady, then climbs; a 24 KB transfer read 570 -> 950 (64QAM R2/3).
 
+## 7g. Above 8PSK on a fading 500 Hz link, after two-sided smoothing (GUI, 2026-12-03 night)
+
+Same binary both arms, 8 KB, 500 Hz IF filter.
+- **Open ceiling, climb-only kept** (`ULTRA_NARROW_RUNG_CAP=12`): Good 20 500 -> 530 / 480 -> 590, Good 15
+  480 -> 390 / 350 -> 330, Moderate 20 480 -> 310 / 490 -> 480, Moderate 15 420 -> 210 (14 ACK timeouts),
+  Good 10 270 -> 280. A dense rung that loses more than 8PSK R2/3 never comes back down.
+- **Open ceiling, descent allowed above 8PSK R2/3** (an A/B knob, removed): the EVM window's success
+  probability brings a dense rung back (Good 20: 16QAM -> 64QAM -> 16QAM). Good 20 500 -> 530 / 480 ->
+  490 (five 16QAM <-> 8PSK switches), Good 15 480 -> 510 / 440 -> 360, Moderate 20 490 -> 440 (one
+  probe, two groups lost) and 490 -> 420 / Moderate 15 350 -> 410 with no switch in either arm (the same
+  binary on the same seed spreads +-15 % on fading). Net about even: each probe and each switch (a full
+  anchor) costs about what the dense rung wins. Not kept; the ceiling stays at 8PSK R2/3 on fading.
+- **AWGN control, same knob:** 700 -> 810 (+16 %): it climbed before the three-group steadiness proof.
+  That proof is the price of not climbing into a slow fade (ITU Good fades over ~10 s, so one 9 s group
+  cannot tell it from AWGN); the handshake gives the data receiver one physical reading, not a spread.
+
+## 7h. The estimator's correlation priors (2026-12-04, both bandwidths)
+
+The Wiener interpolator assumed a 1 ms uniform delay profile and 0.5 Hz Jakes Doppler (0.5 ms / 0.1 Hz on
+a confident Good verdict). ITU channels are two equal paths tau apart; a uniform profile must be ~sqrt(3)
+tau wide to match their frequency correlation, so the priors were too narrow for Good, Moderate and Poor
+alike (BUG-WIENER-PRIOR-TOO-NARROW). Now: robust 2 ms / 1 Hz (ITU Poor), 1 ms on a frame whose LTS reads
+flat (wideband only), 0.1 Hz / 1 ms on a confident Good verdict. 500 Hz has no per-frame selectivity
+reading and runs the robust prior: Moderate 22 dB 16QAM R3/4 FER 22 -> 8 % (measure_ack_fer, with
+smoothing). It also smoothed Moderate's frame-average EVMs into the steadiness bound - Moderate fades
+several times inside one 4.6 s frame - so the steadiness test now also requires each frame's pilot
+magnitudes to hold within a 1 dB dip (noise-corrected temporal CV <= 0.109; AWGN max 0.062, Good median
+0.22, Moderate min 0.32).
+
 ## 8. Plan, in order of measured gain per risk
 
 1. ~~Narrowband peak control~~ — DONE, on by default (§6).

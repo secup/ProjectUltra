@@ -723,6 +723,10 @@ public:
     void setBurstFrameEvms(const std::vector<float>& evm_db) {
         burst_obs_frame_evm_db_ = evm_db;
     }
+    // The same group's frames' power-weighted raw temporal CV^2 of the pilot magnitudes (-1 where
+    // unmeasured); with the frames' EVM, the 500 Hz steadiness test (connection_policy::
+    // withinFrameSteady). Consumed once per group.
+    void setBurstFrameTemporalCvs(const std::vector<float>& tcv) { burst_obs_frame_tcv_ = tcv; }
 
     // PEAK-LIMITED TX (connection_policy::selectLadderRungPaprCorrected): how much weaker this
     // station's OFDM data bursts leave its transmitter than its MC-DPSK handshake frames, in dB of
@@ -1462,6 +1466,10 @@ private:
     // This group's per-data-frame EVM SNR (dB, NaN = not measured), fed by the modem binding
     // before onBurstGroupReceived and consumed by the selector exactly once.
     std::vector<float> burst_obs_frame_evm_db_;
+    std::vector<float> burst_obs_frame_tcv_;
+    // The last three groups' worst within-frame variation (-1: a group with an unmeasured frame).
+    std::array<float, 3> recent_group_max_tcv_{{-1.0f, -1.0f, -1.0f}};
+    size_t recent_group_tcv_count_ = 0;
     std::atomic<float> tx_papr_offset_db_{0.0f};
     // The automatic connect selector's coherent rung BEFORE the conservative
     // first-group cap.  The cap controls only what goes on air; it must not tell

@@ -1114,6 +1114,9 @@ void Connection::enterConnected(bool automatic_rate_allowed) {
     rung_switch_burst_sent_ = false;
     rx_steady_channel_ = false;
     peer_reports_steady_ = false;
+    burst_obs_frame_tcv_.clear();
+    recent_group_max_tcv_ = {{-1.0f, -1.0f, -1.0f}};
+    recent_group_tcv_count_ = 0;
     escape_silence_hold_logged_ = false;
     probation_.reset();
     up_crossing_held_groups_ = -1;

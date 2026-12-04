@@ -23,12 +23,18 @@ using namespace demod_constants;
 
 namespace {
 
-// Wiener correlation-model defaults: Moderate-HF assumptions (1 ms delay spread,
-// 0.5 Hz Doppler), used until the decoder pushes a channel-class-derived override
-// (wiener_params_override_active_). Pessimistic on Good HF (0.5 ms / 0.1 Hz): older
-// pilot observations are forgotten faster than the channel decorrelates.
-constexpr float kRobustDelaySpreadS = 1.0e-3f;
-constexpr float kRobustDopplerHz = 0.5f;
+// The Wiener correlation prior when no measurement says otherwise (a confident Good-channel Doppler
+// verdict sets 0.1 Hz / 0.5 ms, streaming_sync_acquisition.cpp). ROBUST since 2026-12-03: ITU-R
+// F.1487 Poor, the harshest channel the modem supports - 1 Hz Doppler spread, two paths 2 ms apart
+// (also the wideband cyclic prefix, 96 samples). A prior narrower than the channel smooths across a
+// channel that moves (a bias), a wider one only gives up some noise averaging. Two equal paths tau
+// apart decorrelate in frequency as cos(pi df tau), faster than the uniform model's sinc of the same
+// tau, so even ITU Moderate (1 ms) is better served by 2 ms. Measured: measure_ack_fer (100 frames a
+// point) wideband Poor 15 dB QPSK R1/2 46 -> 89 decoded, Moderate 18 16QAM R2/3 25 -> 43, 500 Hz
+// Moderate 22 16QAM R3/4 78 -> 92; Good and AWGN unchanged (93/94, 72/74, 96/96, 100/100); CTest
+// WienerInterpolator (two-path MSE). Was 0.5 Hz / 1 ms ("Moderate-HF").
+constexpr float kRobustDelaySpreadS = 2.0e-3f;
+constexpr float kRobustDopplerHz = 1.0f;
 constexpr size_t kWienerMaxHistoryPerCarrier = 6;
 // Two-sided (smoothing) pilot interpolation (ofdm_wiener::wienerSmoothingEnabled). The history then
 // holds a whole frame's pilots per carrier (500 Hz: ~12 at a revisit of 8 symbols; wideband fewer);
@@ -434,7 +440,8 @@ Complex OFDMDemodulator::Impl::estimateWienerChannel(size_t logical_carrier,
         [&](float delta_logical) {
             const float delay = wiener_params_override_active_
                                     ? wiener_delay_spread_s_override_
-                                    : kRobustDelaySpreadS;
+                                    : (frame_delay_prior_s_ > 0.0f ? frame_delay_prior_s_
+                                                                   : kRobustDelaySpreadS);
             return ofdm_wiener::frequencyCorrelation(
                 delta_logical, carrier_spacing_hz, delay);
         });
@@ -455,11 +462,13 @@ Complex OFDMDemodulator::Impl::estimateWienerChannel(size_t logical_carrier,
 void OFDMDemodulator::Impl::resetPilotFadingStats() {
     pilot_mag_sum_.clear();
     pilot_mag_sq_sum_.clear();
+    carrier_motion_.clear();
     pilot_symbol_mean_sum_ = 0.0f;
     pilot_symbol_mean_sq_sum_ = 0.0f;
     pilot_fading_symbol_count_ = 0;
     last_pilot_frequency_cv = 0.0f;
     last_pilot_temporal_cv = 0.0f;
+    last_pilot_temporal_autocov = -1.0f;
     last_pilot_symbol_mean_cv = 0.0f;
     public_fading_index = 0.0f;
 }
@@ -551,6 +560,10 @@ float OFDMDemodulator::Impl::computePilotFadingIndexFromStats() const {
     const float fading_index = freq_cv + temporal_cv;
     last_pilot_frequency_cv = freq_cv;
     last_pilot_temporal_cv = temporal_cv;
+    // The 500 Hz steadiness statistic (ofdm/carrier_motion.hpp): power-weighted normalized lag-1
+    // autocovariance of each logical carrier's pilot magnitudes. Separate from temporal_cv (fading
+    // index, DD gating, LLR scaling), which is keyed per pilot slot (BUG-PILOT-TEMPORAL-CV-PER-SLOT).
+    last_pilot_temporal_autocov = carrier_motion_.autocovariance();
     last_pilot_symbol_mean_cv = symbol_mean_cv_raw;
     // Diag (genie_true_h): publish the intra-frame time-selectivity measure. LAST-write-wins
     // is correct here (the stats accumulate across the frame); see genie_true_h.hpp.
@@ -642,6 +655,11 @@ void OFDMDemodulator::Impl::updatePilotFadingStats(const std::vector<Complex>& h
         const float mag = std::abs(h_ls_all[i]);
         pilot_mag_sum_[i] += mag;
         pilot_mag_sq_sum_[i] += mag * mag;
+    }
+    // Steadiness statistic: the same carrier's successive pilot readings (by logical carrier).
+    if (carrier_motion_.carriers() != config.num_carriers) carrier_motion_.reset(config.num_carriers);
+    for (size_t i = 0; i < h_ls_all.size() && i < pilot_logical_carrier_indices.size(); ++i) {
+        carrier_motion_.add(pilot_logical_carrier_indices[i], std::abs(h_ls_all[i]));
     }
     pilot_symbol_mean_sum_ += symbol_mag_mean;
     pilot_symbol_mean_sq_sum_ += symbol_mag_mean * symbol_mag_mean;

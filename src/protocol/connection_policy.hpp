@@ -828,6 +828,21 @@ inline uint8_t narrowRungCap(bool steady_channel = false) {
     if (const uint8_t o = narrowRungCapOverride()) return o;
     return steady_channel ? kRungIdxQam64R34 : kRungIdxQam8R23;
 }
+// WITHIN-FRAME steadiness (2026-12-03): a frame's EVM is an average over its 4.6 s; ITU Moderate fades
+// at 0.5 Hz, several fades inside one frame, so frame-average EVMs can hold within the across-frame bound
+// while errors cluster in the fades (GUI 500 Hz Moderate 20 with the robust Wiener prior: frame EVMs
+// 11.3-12.9 dB, "steady", climbed to 16QAM R2/3, two ACK timeouts). A dense rung's margin over the rung
+// below is about half a ladder step, ~1 dB: a within-frame dip deeper than that puts part of the frame
+// under the rung's threshold. The frame's pilot |H| temporal CV (noise-corrected) of a 1 dB amplitude
+// dip is 1 - 10^(-1/20) = 0.109. Measured (measure_ack_fer, 500 Hz 8PSK cw8): AWGN 12/20/25 dB max
+// 0.000/0.062/0.003; ITU Good 20 dB median 0.22 (min 0.10), Good 12 median 0.29; Moderate 20 median
+// 0.43 (min 0.32). An unmeasured frame (< 0) proves nothing.
+inline constexpr float kSteadyMaxWithinFrameDipDb = 1.0f;
+inline float steadyMaxTemporalCv() { return 1.0f - std::pow(10.0f, -kSteadyMaxWithinFrameDipDb / 20.0f); }
+static_assert(kSteadyMaxWithinFrameDipDb == 1.0f, "ofdm::stillFrameMaxMotion() is the same 1 dB dip");
+inline bool withinFrameSteady(float group_max_temporal_cv) {
+    return group_max_temporal_cv >= 0.0f && group_max_temporal_cv <= steadyMaxTemporalCv();
+}
 // The steadiness bound for one frame's EVM SNR: kSteadyEvmSigmas x the estimate's own spread,
 // 4.34 / sqrt(cells) dB (relative power error 1/sqrt(N) of an N-cell estimate). 5 sigmas: ~0.5 dB at the
 // 1728 cells of a 500 Hz 8PSK frame, against 0.09-0.17 dB measured on AWGN and 1.0-2.8 dB on fading.

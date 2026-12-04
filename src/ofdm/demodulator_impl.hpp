@@ -3,6 +3,7 @@
 // OFDMDemodulator::Impl - Private implementation struct
 // Split across multiple .cpp files for maintainability
 
+#include "carrier_motion.hpp"
 #include "ultra/ofdm.hpp"
 #include "ultra/dsp.hpp"
 #include "demodulator_constants.hpp"
@@ -138,6 +139,11 @@ struct OFDMDemodulator::Impl {
     // its variance, so it can separate Good from Moderate (which the CV provably cannot —
     // BUG-FADING-INDEX-BLIND). Read-only; not consumed by any decision yet.
     ofdm::FrequencySelectivity last_freq_selectivity{};
+    // This frame's frequency-correlation prior (Wiener), set at its LTS (channel_equalizer_lts.cpp):
+    // 1 ms (ITU Good's two 0.5 ms-apart paths, sqrt(3)-equivalent uniform profile) when the LTS reads
+    // no Moderate/Poor ripple (FLAT_OR_GOOD / GOOD), the robust 2 ms otherwise (no reading, or a
+    // selective channel). <= 0: the robust default.
+    float frame_delay_prior_s_ = -1.0f;
     // Public channel-quality fading index. Coherent modes keep this on the
     // payload-independent LTS estimate; differential modes can use pilot-only
     // frequency CV plus temporal CV.
@@ -148,22 +154,24 @@ struct OFDMDemodulator::Impl {
     float last_delay_spread_ms = 0.0f;
     std::vector<float> pilot_mag_sum_;
     std::vector<float> pilot_mag_sq_sum_;
+    // The 500 Hz steadiness statistic over the frame, per LOGICAL carrier (ofdm/carrier_motion.hpp).
+    ofdm::CarrierMotionAccumulator carrier_motion_;
     float pilot_symbol_mean_sum_ = 0.0f;
     float pilot_symbol_mean_sq_sum_ = 0.0f;
     size_t pilot_fading_symbol_count_ = 0;
     mutable float last_pilot_frequency_cv = 0.0f;
     mutable float last_pilot_temporal_cv = 0.0f;
+    mutable float last_pilot_temporal_autocov = -1.0f;  // steadiness: normalized lag-1 autocov of |H|
     mutable float last_pilot_symbol_mean_cv = 0.0f;
     // NOTE: the Doppler-coherence (Good/Moderate) estimator is hosted in the StreamingDecoder,
     // NOT here — burst transport rebuilds this demodulator every group, which would wipe the
     // pool. The decoder feeds it one per-frame |H|^2 snapshot from getLastLTSChannelMagnitude().
     // See docs/CHANNEL_DISCRIMINATOR_DESIGN_2026_06_15.md.
 
-    // Wiener correlation-model parameters. Default to the Moderate-HF assumptions
-    // (kRobustDopplerHz / kRobustDelaySpreadS, 0.5 Hz / 1.0 ms). When the decoder has a valid Doppler-
-    // coherence verdict it pushes the channel-class-derived values here (Good => 0.1 Hz / 0.5 ms,
-    // less pessimistic forgetting), closing ADAPTIVITY_AUDIT Case #2. override_active_ false =>
-    // use the Moderate-HF default.
+    // Wiener correlation-model parameters. Default to the ROBUST prior (kRobustDopplerHz /
+    // kRobustDelaySpreadS: ITU Poor, 1 Hz / 2 ms, since 2026-12-03; was 0.5 Hz / 1 ms). When the
+    // decoder has a confident Good Doppler-coherence verdict it pushes 0.1 Hz / 1 ms here (less
+    // forgetting), closing ADAPTIVITY_AUDIT Case #2. override_active_ false => the robust default.
     bool wiener_params_override_active_ = false;
     float wiener_doppler_hz_override_ = 0.5f;
     float wiener_delay_spread_s_override_ = 1.0e-3f;

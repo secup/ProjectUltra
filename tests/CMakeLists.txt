@@ -745,6 +745,10 @@ target_include_directories(test_ofdm_snr_calibration PRIVATE
 target_link_libraries(test_ofdm_snr_calibration PRIVATE ultra_core ota_channel_core)
 add_test(NAME OFDMSnrCalibration COMMAND test_ofdm_snr_calibration)
 
+add_executable(test_carrier_motion test_carrier_motion.cpp)
+target_include_directories(test_carrier_motion PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME CarrierMotion COMMAND test_carrier_motion)
+
 add_executable(test_wiener_smoothing
     test_wiener_smoothing.cpp
     ${ULTRA_STREAMING_DECODER_SOURCES}

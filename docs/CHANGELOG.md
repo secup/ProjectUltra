@@ -10,6 +10,56 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — Wiener priors matched to the ITU channels (BUG-WIENER-PRIOR-TOO-NARROW); 500 Hz steadiness also within the frame
+
+**Broke.** The channel estimator's correlation model (uniform delay profile, sinc(pi df T); Jakes
+Doppler) defaulted to 1 ms / 0.5 Hz and switched to 0.5 ms / 0.1 Hz on a confident Good verdict. ITU-R
+F.1487 channels are two equal paths tau apart, cos(pi df tau): a uniform profile must be ~sqrt(3) tau wide
+to match, so the priors were too narrow for every ITU channel - a smoothing bias no averaging recovers.
+Wideband Poor 15 dB decoded 46 of 100 QPSK R1/2 frames.
+
+**Changed.**
+- Robust default 2 ms / 1 Hz (ITU Poor, the harshest supported channel; the wideband CP is 2 ms).
+- Per frame, when its LTS frequency-selectivity reading shows no Moderate/Poor ripple (FLAT_OR_GOOD /
+  GOOD; wideband only - the 500 Hz grid gives no reading), 1 ms (`frame_delay_prior_s_`): static
+  channels keep their averaging (the all-2 ms prior cost 0.2 dB of usable SNR on AWGN and failed
+  `EVMSnrCalibration` at 16QAM 20 dB, -2.0 dB).
+- The confident-Good override 0.1 Hz / 1 ms (was 0.5 ms; two-path MSE 0.020 -> 0.008).
+- 500 Hz steadiness also WITHIN the frame: the robust prior smoothed ITU Moderate's frame-average EVMs
+  into the across-frame bound (0.5 dB) and opened the dense rungs on a 0.5 Hz fade (GUI Moderate 20:
+  16QAM R2/3, two ACK timeouts, 490 -> 380). The receiver now also requires the last three groups'
+  frames to show no channel motion beyond a 1 dB dip (motion <= 0.109 = 1 - 10^(-1/20),
+  `connection_policy::withinFrameSteady`). The measure (`ofdm/carrier_motion.hpp`,
+  `getLastPilotTemporalAutocov`): each LOGICAL carrier's CENTRED lag-1 autocovariance of its successive
+  pilot magnitudes over the frame (first and last readings kept: the uncentred form leaves an edge term
+  as large as the motion on ~12 readings), normalized and power-weighted across carriers; motion =
+  sqrt(max(0, .)). A moving channel contributes its |H|
+  variance times its lag-1 correlation (readings a pilot revisit apart, 0.37 s on 500 Hz); noise,
+  peak-control clipping and an IF filter's intersymbol interference are white symbol to symbol and
+  contribute nothing - no noise model. Plumbed per frame decoder -> ModemEngine -> shared binding ->
+  `Connection::setBurstFrameTemporalCvs`; the fading index's temporal CV is untouched. Three measures
+  failed first on the GUI's filtered, clipped frames (AWGN 20 never read steady: 790 -> 500): the
+  global 0.25/SNR noise correction, a per-carrier LTS-noise correction, and an EVM-based one - all three
+  read the frame per pilot SLOT, and scattered pilots rotate across carriers, so behind a 500 Hz IF
+  filter a static channel's edge/centre |H| difference read as ~0.10 of motion
+  (BUG-PILOT-TEMPORAL-CV-PER-SLOT, the fading index keeps it). Measured (measure_ack_fer, 500 Hz,
+  motion): AWGN 9-20 dB max 0.035 (median 0); ITU Good 12-20 dB median 0.28-0.32; Moderate 14-20 dB
+  min 0.20, median 0.35-0.37; Poor 20 dB median 0.22. CTest `CarrierMotion` (static band behind a
+  500 Hz filter shape at 12/20 dB below the bound; 0.25/0.5 Hz swings above it every frame).
+
+**Measured.** measure_ack_fer (100 frames a point, old -> new): wideband Poor 15 QPSK R1/2 46 -> 88,
+Moderate 18 16QAM R2/3 25 -> 41, Good 14 QPSK R3/4 72 -> 74, AWGN 17 16QAM R3/4 85 -> 89; 500 Hz
+Moderate 22 16QAM R3/4 78 -> 92. GUI (all-2 ms prior, same binary): wideband Poor 15 460 -> 1090 and
+390 -> 630, Moderate 20 1890 -> 2330 and 2190 -> 2250, Good 10 1300 -> 1330, AWGN 20 3770 = 3770; 500 Hz
+Moderate 20 450 -> 480 and 400 -> 540, Good 15 390 -> 350, AWGN 15 700 = 700. GUI (per-frame prior vs
+old): wideband Poor 15 650 -> 900 and 380 -> 1040 (21 ACK timeouts -> 0), Moderate 20 1980 -> 2270, Good 10
+1310 -> 1350, AWGN 20 3780 = 3780. 500 Hz with the within-frame steadiness (old prior -> new prior +
+steadiness): AWGN 20 790 -> 710 (steady both; 64QAM R2/3 not certified, BUG-NARROW-ROBUST-DOPPLER-
+STILL-EVM), AWGN 15 700 = 700, AWGN 10 570 = 570 (steady both), Moderate 20 490 -> 440 / 470 -> 490, Good
+20 480 = 480, Good 15 380 -> 350 (never steady). CTest `WienerInterpolator` (two-path MSE
+per prior), `EVMSnrCalibration` (AWGN 16QAM 20 dB -1.9 dB; ITU Good 16.1 dB, was 15.9),
+`ConnectionPolicy` (within-frame bound).
+
 ## 2026-12-03 (late night) — 500 Hz handshake timers priced the 9.3 s narrowband CONNECT as a 5 s wideband one (BUG-NARROW-HANDSHAKE-AIRTIME-MODEL)
 
 **Broke:** `Connection::connectControlFrameAirtimeMs` built the CONNECT from the default 8-carrier

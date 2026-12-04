@@ -153,6 +153,7 @@ public:
     void onBurstOutcomeUnknown();
     void setBurstCarrierGammas(const std::vector<float>& gammas);
     void setBurstFrameEvms(const std::vector<float>& evm_db);  // ULTRA_RATE_EVM
+    void setBurstFrameTemporalCvs(const std::vector<float>& tcv);  // 500 Hz steadiness
     // Lock-free on purpose (atomic store in Connection): callable from the TX path while a
     // Connection callback holds the engine mutex.
     void setTxPaprOffsetDb(float db) { connection_.setTxPaprOffsetDb(db); }

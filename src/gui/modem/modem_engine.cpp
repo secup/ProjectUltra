@@ -1155,6 +1155,11 @@ bool ModemEngine::hasFadingIndex() const {
     return streaming_decoder_ && streaming_decoder_->hasLastFadingIndex();
 }
 
+std::vector<float> ModemEngine::getLastGroupTemporalCvFrames() const {
+    return streaming_decoder_ ? streaming_decoder_->getLastGroupTemporalCvFrames()
+                              : std::vector<float>{};
+}
+
 std::vector<float> ModemEngine::getLastGroupEvmSnrFrames() const {
     return streaming_decoder_ ? streaming_decoder_->getLastGroupEvmSnrFrames()
                               : std::vector<float>{};

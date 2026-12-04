@@ -106,6 +106,7 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
         result.lts_timing_offset_samples = waveform_->getLastTimingOffsetSamples();
         result.pilot_frequency_cv = waveform_->getLastPilotFrequencyCV();
         result.pilot_temporal_cv = waveform_->getLastPilotTemporalCV();
+        result.pilot_temporal_autocov = waveform_->getLastPilotTemporalAutocov();
         result.pilot_symbol_mean_cv = waveform_->getLastPilotSymbolMeanCV();
         result.lts_residual_cfo_hz = waveform_->getLastLTSResidualCFOHz();
         // Good/Moderate discriminator: feed one per-frame |H|^2 snapshot (the LTS channel
@@ -166,7 +167,10 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
             // confident Good (slower 0.1 Hz / 0.5 ms keeps more pilot history -> better
             // estimate). Uncertain / Moderate keep the env-aware Moderate-HF default — and the
             // per-group demod rebuild resets the override, so we never strand a stale Good.
-            if (confident_good) waveform_->setWienerChannelParams(0.1f, 0.5e-3f);
+            // 1 ms, not ITU Good's 0.5 ms path spacing: two paths tau apart decorrelate in frequency
+            // like a uniform profile ~sqrt(3) tau wide (CTest WienerInterpolator: at 0.5 ms the MSE
+            // on an ITU Good channel is 2.5x that at 1 ms; this override was 0.5 ms until 2026-12-03).
+            if (confident_good) waveform_->setWienerChannelParams(0.1f, 1.0e-3f);
             // Stage A (read-only): the scale-invariant coherence-AREA verdict, logged alongside the
             // legacy lag-1 score for live cross-platform validation (the area is the radio-agnostic
             // discriminator; threshold ~0.19, hysteresis enter 0.20/exit 0.12 — see

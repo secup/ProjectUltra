@@ -785,6 +785,15 @@ void StreamingDecoder::finalizeGroupEvmSnr(bool geometry_proven,
         std::numeric_limits<float>::quiet_NaN());
     last_group_evm_carrier_counts_.assign(
         static_cast<size_t>(std::max(0, expected_physical_frames)), 0);
+    last_group_temporal_cv_frames_.assign(
+        static_cast<size_t>(std::max(0, expected_physical_frames)),
+        std::numeric_limits<float>::quiet_NaN());
+    for (size_t i = 0; i < burst_metric_templates_.size() && i < last_group_temporal_cv_frames_.size();
+         ++i) {
+        const float ac = burst_metric_templates_[i].pilot_temporal_autocov;
+        // -1 is the demodulator's "unmeasured"; a measured autocovariance may be slightly negative.
+        if (std::isfinite(ac) && ac > -0.5f) last_group_temporal_cv_frames_[i] = ac;
+    }
 
     if (!geometry_proven || expected_physical_frames <= 0 ||
         burst_metric_templates_.size() !=

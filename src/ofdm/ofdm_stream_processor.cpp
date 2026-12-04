@@ -729,6 +729,10 @@ float OFDMDemodulator::getLastPilotFrequencyCV() const {
     return impl_->last_pilot_frequency_cv;
 }
 
+float OFDMDemodulator::getLastPilotTemporalAutocov() const {
+    return impl_->last_pilot_temporal_autocov;
+}
+
 float OFDMDemodulator::getLastPilotTemporalCV() const {
     return impl_->last_pilot_temporal_cv;
 }

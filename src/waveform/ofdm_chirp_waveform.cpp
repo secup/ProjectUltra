@@ -1572,6 +1572,10 @@ float OFDMChirpWaveform::getLastPilotFrequencyCV() const {
     return 0.0f;
 }
 
+float OFDMChirpWaveform::getLastPilotTemporalAutocov() const {
+    return demodulator_ ? demodulator_->getLastPilotTemporalAutocov() : -1.0f;
+}
+
 float OFDMChirpWaveform::getLastPilotTemporalCV() const {
     if (demodulator_) {
         return demodulator_->getLastPilotTemporalCV();

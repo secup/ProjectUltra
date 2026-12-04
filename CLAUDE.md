@@ -249,7 +249,10 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
   interpolation is TWO-SIDED since 2026-12-03 (`ULTRA_WIENER_SMOOTHING`, default on): every pilot of a
   frame enters the history before its symbols are equalized (`prefillWienerPilots`), so cells are
   interpolated between pilots, not predicted past the last one (GUI wideband fading +17 %, ITU Poor
-  15 dB +35-63 %; 500 Hz Moderate 16QAM FER 42 -> 22 %).
+  15 dB +35-63 %; 500 Hz Moderate 16QAM FER 42 -> 22 %). Its correlation priors (2026-12-03,
+  BUG-WIENER-PRIOR-TOO-NARROW): robust 2 ms / 1 Hz (ITU Poor), 1 ms on a frame whose LTS reads flat or
+  Good, 0.1 Hz / 1 ms on a confident Good verdict - a two-path channel tau apart needs a uniform prior
+  ~sqrt(3) tau wide (wideband Poor 15 dB 46 -> 88 decoded frames of 100).
 - **Recommendation:** OFDM_CHIRP with DQPSK; rate auto via `selectOFDMCodeRate()`.
 - **OFDM_COX:** REMOVED — enum value `0x00` is reserved (`frame_v2.hpp:30` "formerly
   OFDM_COX — removed"); it was a Schmidl-Cox experiment never auto-selected and is **not

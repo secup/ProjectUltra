@@ -1128,6 +1128,54 @@ reading and physical agree). Still open: the physical mean over-reads behind the
 24.5-25.5 at dial 20: its noise reference is the 50-2950 Hz power, the filter removed most of it), which
 an in-band noise reference would fix; on fading the pick still lands on 8PSK R2/3 through the fade basis.
 
+### BUG-NARROW-ROBUST-DOPPLER-STILL-EVM (open, 2026-12-04) — P3: on a still 500 Hz channel the robust 1 Hz Doppler prior costs dense frames ~1.5 dB of EVM
+
+The robust Wiener prior (1 Hz / 2 ms, BUG-WIENER-PRIOR-TOO-NARROW) is right for fading at both
+bandwidths, but a 500 Hz carrier's pilots are 373 ms apart, where a 1 Hz Jakes prior calls them nearly
+uncorrelated (J0(2.34) = 0.04): a still channel loses its time averaging. GUI 500 Hz AWGN 20 dB: 32QAM
+frame EVMs 16.6-17.8 dB against 17.3-19.4 with the old 0.5 Hz / 1 ms prior; 64QAM R2/3 was never
+certified (790 -> 710 bps on 8 KB). Decoding itself is unchanged (measure_ack_fer AWGN 20 64QAM R2/3
+96/100 under every prior). The 500 Hz grid gives no per-frame LTS selectivity reading, and the Doppler
+coherence verdict (the confident-Good override) does not run on 500 Hz.
+Tried and reverted: a per-frame Doppler prior from the frame's |H| motion (0.1 Hz when within a 1 dB
+dip) - |H| is blind to a residual-CFO phase rotation, and wideband AWGN 17 dB 16QAM R3/4 fell from 89 to
+63 decoded frames of 100. Measured split (500 Hz Moderate 22 dB 16QAM R3/4, decoded of 100): 0.1 Hz /
+1 ms 26, 0.5 / 1 ms 78, 1.0 / 1 ms 77, 0.5 / 2 ms 87, 1.0 / 2 ms 92.
+**Fix direction:** estimate each frame's effective Doppler from the COMPLEX lag-1 correlation of its
+pilots (which sees phase rotation), invert the Jakes model for the prior, bounded to [0.1, 1] Hz.
+
+### BUG-PILOT-TEMPORAL-CV-PER-SLOT (open, 2026-12-04) — P3: the fading index's "temporal" CV is accumulated per pilot SLOT, mixing carriers
+
+`OFDMDemodulator::Impl::updatePilotFadingStats` accumulates `pilot_mag_sum_[i]` / `pilot_mag_sq_sum_[i]`
+by the pilot's position `i` in the symbol's pilot list. With scattered pilots (`activateCarrierPattern`
+rotates them every symbol) slot `i` visits a different carrier each symbol, so its "temporal" CV also
+carries the band's frequency selectivity: behind a 500 Hz IF filter a static AWGN channel read ~0.10 of
+temporal motion (GUI), and on ITU Good/Moderate part of the frequency ripple is counted as time
+variation. Found while building the 500 Hz steadiness statistic, which now accumulates per LOGICAL
+carrier in separate accumulators (`stc_*`). Not changed here: `temporal_cv` feeds the fading index and
+its consumers (decision-directed tracking gate, LLR fading scaling, rate decisions; see
+feedback on the fading index's hidden consumers) - re-keying it needs its own whole-matrix A/B.
+
+### BUG-WIENER-PRIOR-TOO-NARROW (FIXED in source 2026-12-03) — P1 on fading: the channel estimator's frequency prior was narrower than the ITU channels it was meant for
+
+**Symptom.** Wideband ITU Poor 15 dB decoded 46 of 100 QPSK R1/2 frames (measure_ack_fer); GUI Poor
+15 dB ran 390-460 bps with 4-16 ACK timeouts; 500 Hz Moderate 22 dB 16QAM R3/4 lost 22 % of frames.
+
+**Cause.** The Wiener interpolator's correlation model is a uniform delay profile (frequency
+correlation sinc(pi df T)) and Jakes Doppler. Its default was T = 1 ms, 0.5 Hz ("Moderate-HF"), and a
+confident Good Doppler verdict switched it to 0.1 Hz / 0.5 ms. The ITU-R F.1487 channels are TWO equal
+paths tau apart, whose frequency correlation is cos(pi df tau): equal curvature at df = 0 needs a
+uniform profile ~sqrt(3) tau wide. So 1 ms under-models ITU Moderate (tau 1 ms) and badly ITU Poor (tau
+2 ms), and 0.5 ms under-models ITU Good (tau 0.5 ms; two-path MSE 0.020 against 0.008 at 1 ms). A prior
+narrower than the channel smooths across a channel that moves - a bias no averaging recovers.
+
+**Fix.** Robust default 2 ms / 1 Hz (ITU Poor, the harshest supported channel; also the wideband CP);
+per frame, when the LTS frequency-selectivity reading shows no Moderate/Poor ripple (FLAT_OR_GOOD /
+GOOD), 1 ms; the confident-Good override 0.1 Hz / 1 ms. measure_ack_fer (100 frames a point, old ->
+new): wideband Poor 15 QPSK R1/2 46 -> 88, Moderate 18 16QAM R2/3 25 -> 41, Good 14 QPSK R3/4 72 -> 74,
+AWGN 17 16QAM R3/4 85 -> 89; 500 Hz Moderate 22 16QAM R3/4 78 -> 92 (no LTS selectivity reading on 500 Hz:
+robust 2 ms). CTest `WienerInterpolator` (two-path MSE), `EVMSnrCalibration` (AWGN 16QAM 20 dB -1.9 dB).
+
 ### BUG-NARROW-HANDSHAKE-AIRTIME-MODEL (FIXED in source 2026-12-03) — P2 on 500 Hz: the handshake timers priced a narrowband CONNECT as a wideband one
 
 **Found** reading the handshake path for a shorter CONNECT. `Connection::connectControlFrameAirtimeMs`

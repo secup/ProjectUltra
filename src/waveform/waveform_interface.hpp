@@ -286,6 +286,7 @@ public:
     virtual float getFadingIndex() const { return 0.0f; }
     virtual float getLastPilotFrequencyCV() const { return 0.0f; }
     virtual float getLastPilotTemporalCV() const { return 0.0f; }
+    virtual float getLastPilotTemporalAutocov() const { return -1.0f; }
     virtual float getLastPilotSymbolMeanCV() const { return 0.0f; }
 
     // Last OFDM LTS channel metrics. Non-OFDM waveforms return safe defaults.
