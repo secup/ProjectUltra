@@ -9,6 +9,7 @@
 //  3. Measurement (printed): success over SNR for both frames, wideband and 500 Hz, on the same channel
 //     model - the fast frame's floor sits above the robust one's (half the energy per information bit).
 
+#include "env_compat.hpp"
 #include "gui/modem/streaming_decoder.hpp"
 #include "gui/modem/streaming_encoder.hpp"
 #include "ota_channel_core/channel.hpp"
