@@ -18,9 +18,9 @@ using namespace demod_constants;
 
 namespace {
 
-constexpr float kQam16MinPosteriorOdds = 2.1972246f;   // ln(9): >= 9:1 bit odds.
-constexpr float kQam16FullPosteriorOdds = 4.5951199f;  // ln(99): near-certain DD.
-constexpr float kQam16DecisionChiSq95 = 2.9957323f;    // 95% radius for 2-D Gaussian EVM.
+constexpr float kDdMinPosteriorOdds = 2.1972246f;   // ln(9): >= 9:1 bit odds.
+constexpr float kDdFullPosteriorOdds = 4.5951199f;  // ln(99): near-certain DD.
+constexpr float kDdDecisionChiSq95 = 2.9957323f;    // 95% radius for 2-D Gaussian EVM.
 
 float clamp01(float x) {
     return std::max(0.0f, std::min(1.0f, x));
@@ -438,9 +438,9 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
     const bool use_coherent_dd =
         (mod == Modulation::QAM8 || mod == Modulation::QAM16);
     if (use_coherent_dd && data_carrier_indices.size() == equalized.size()) {
-        dd_qam16_channel_observations_.assign(config.fft_size, Complex(0, 0));
-        dd_qam16_measurement_var_.assign(config.fft_size, 0.0f);
-        dd_qam16_reliability_.assign(config.fft_size, 0.0f);
+        dd_channel_observations_.assign(config.fft_size, Complex(0, 0));
+        dd_measurement_var_.assign(config.fft_size, 0.0f);
+        dd_reliability_.assign(config.fft_size, 0.0f);
 
         float norm_evm_sum = 0.0f;
         size_t norm_evm_count = 0;
@@ -474,33 +474,33 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
             const float min_abs_llr = (mod == Modulation::QAM8)
                 ? psk8MinAbsLLRNoClip(equalized[i], effective_noise)
                 : qam16MinAbsLLRNoClip(equalized[i], effective_noise);
-            const bool inside_noise_model = norm_evm <= kQam16DecisionChiSq95;
+            const bool inside_noise_model = norm_evm <= kDdDecisionChiSq95;
             const bool inside_decision_cell = evm2 <= decision_cell_guard2;
-            const bool enough_posterior_margin = min_abs_llr >= kQam16MinPosteriorOdds;
+            const bool enough_posterior_margin = min_abs_llr >= kDdMinPosteriorOdds;
             if (!inside_noise_model || !inside_decision_cell || !enough_posterior_margin) {
                 continue;
             }
 
-            const float evm_reliability = clamp01(1.0f - norm_evm / kQam16DecisionChiSq95);
+            const float evm_reliability = clamp01(1.0f - norm_evm / kDdDecisionChiSq95);
             const float llr_reliability = clamp01(
-                (min_abs_llr - kQam16MinPosteriorOdds) /
-                (kQam16FullPosteriorOdds - kQam16MinPosteriorOdds));
+                (min_abs_llr - kDdMinPosteriorOdds) /
+                (kDdFullPosteriorOdds - kDdMinPosteriorOdds));
             const float reliability = std::min(evm_reliability, llr_reliability);
             if (reliability <= 0.0f) {
                 continue;
             }
 
             const size_t state_idx = static_cast<size_t>(idx);
-            dd_qam16_channel_observations_[state_idx] = freq_domain[idx] / decision;
-            dd_qam16_measurement_var_[state_idx] =
+            dd_channel_observations_[state_idx] = freq_domain[idx] / decision;
+            dd_measurement_var_[state_idx] =
                 std::max(noise_variance / decision_power, MIN_CARRIER_NOISE_VAR);
-            dd_qam16_reliability_[state_idx] = reliability;
+            dd_reliability_[state_idx] = reliability;
             ++reliable_count;
         }
 
         const float mean_norm_evm = (norm_evm_count > 0)
             ? norm_evm_sum / static_cast<float>(norm_evm_count)
-            : kQam16DecisionChiSq95 + 1.0f;
+            : kDdDecisionChiSq95 + 1.0f;
         const size_t min_reliable_carriers = std::max(
             pilot_carrier_indices.size(),
             static_cast<size_t>(1));
@@ -508,15 +508,15 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
         // If the whole symbol is outside the documented noise model and the
         // number of reliable decisions is below the pilot anchor density, freeze
         // DD for this symbol and let the next update use pilot interpolation.
-        if (mean_norm_evm > kQam16DecisionChiSq95 &&
+        if (mean_norm_evm > kDdDecisionChiSq95 &&
             reliable_count < min_reliable_carriers) {
-            std::fill(dd_qam16_reliability_.begin(), dd_qam16_reliability_.end(), 0.0f);
+            std::fill(dd_reliability_.begin(), dd_reliability_.end(), 0.0f);
         }
     } else if (!use_coherent_dd) {
-        dd_qam16_channel_observations_.clear();
-        dd_qam16_measurement_var_.clear();
-        dd_qam16_reliability_.clear();
-        dd_qam16_channel_var_.clear();
+        dd_channel_observations_.clear();
+        dd_measurement_var_.clear();
+        dd_reliability_.clear();
+        dd_channel_var_.clear();
     }
 
     // Decision-directed per-carrier phase tracking for coherent modes.

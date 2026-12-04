@@ -346,10 +346,10 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
     impl_->carrier_eq_mag_ema_.clear();
     impl_->resetMeasuredResidual();
     impl_->carrier_eq_mag_var_.clear();
-    impl_->dd_qam16_channel_observations_.clear();
-    impl_->dd_qam16_measurement_var_.clear();
-    impl_->dd_qam16_reliability_.clear();
-    impl_->dd_qam16_channel_var_.clear();
+    impl_->dd_channel_observations_.clear();
+    impl_->dd_measurement_var_.clear();
+    impl_->dd_reliability_.clear();
+    impl_->dd_channel_var_.clear();
     // Every frame starts its Wiener history from its own LTS (seeded at symbol -1 of this
     // frame's time axis, the frame-relative data-symbol index).
     impl_->resetWienerPilotHistory();
@@ -570,10 +570,10 @@ void OFDMDemodulator::reset() {
     impl_->carrier_eq_mag_ema_.clear();
     impl_->resetMeasuredResidual();
     impl_->carrier_eq_mag_var_.clear();
-    impl_->dd_qam16_channel_observations_.clear();
-    impl_->dd_qam16_measurement_var_.clear();
-    impl_->dd_qam16_reliability_.clear();
-    impl_->dd_qam16_channel_var_.clear();
+    impl_->dd_channel_observations_.clear();
+    impl_->dd_measurement_var_.clear();
+    impl_->dd_reliability_.clear();
+    impl_->dd_channel_var_.clear();
     impl_->resetWienerPilotHistory();
     impl_->current_data_symbol_index_ = 0;
     impl_->carrier_phase_initialized = false;

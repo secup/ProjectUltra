@@ -647,8 +647,11 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
    are un-generalized special-cases. Simplify after 3000 (per memory).
 
 **Rename (the adaptivity "tell"):**
-9. `dd_qam16_*` on the shared coherent-DD path — functionally generalized to QAM8/QAM16, still
-   16QAM-named (`channel_equalizer_equalize.cpp:648`, `channel_equalizer_pilot.cpp:940`).
+9. ~~`dd_qam16_*` on the shared coherent-DD path~~ — **DONE 2026-12-04**: renamed `dd_reliability_`,
+   `dd_channel_var_`, `dd_measurement_var_`, `dd_channel_observations_` and the geometry-free constants
+   `kDdMinPosteriorOdds` (ln 9), `kDdFullPosteriorOdds` (ln 99), `kDdDecisionChiSq95`; replay corpus
+   IDENTICAL. Still open (a real adaptivity question, not a name): the tracker runs for QAM8/QAM16 only
+   (`channel_equalizer_equalize.cpp` `mod == Modulation::QAM8 || mod == Modulation::QAM16`), not 32/64QAM.
 
 **Codify (env scaffolding → code-derived, per ADAPT bucket):**
 9b. `ULTRA_RETX_TROUGH_PACING` / `ULTRA_TROUGH_DEFER_TC_FRAC` (`ULTRA_COLLAPSE_ESCAPE_ROUNDS` removed 2026-11-25, R10) —

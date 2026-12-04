@@ -74,7 +74,7 @@
 //   ofdm_stream_processor.cpp processPresynced() -- runs for EVERY OFDM
 //       data/control frame. Clears channel_estimate to (1,0), SNR state,
 //       noise_variance to 0.1, pilot fading stats, previous pilot phases, LMS/RLS,
-//       carrier erasure/EMA, all dd_qam16_*, Wiener history, carrier phase,
+//       carrier erasure/EMA, all dd_* (decision-directed tracker), Wiener history, carrier phase,
 //       constellation.
 //       CFO and phase are DELIBERATELY preserved (:940-947).
 //

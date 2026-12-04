@@ -268,10 +268,10 @@ struct OFDMDemodulator::Impl {
     // data symbol. The receiver loop updates pilots before equalization, so the
     // DD H=Y/X_hat observations are produced in equalize() and consumed once by
     // the next updateChannelEstimate() call after pilot interpolation.
-    std::vector<Complex> dd_qam16_channel_observations_;
-    std::vector<float> dd_qam16_measurement_var_;
-    std::vector<float> dd_qam16_reliability_;
-    std::vector<float> dd_qam16_channel_var_;
+    std::vector<Complex> dd_channel_observations_;
+    std::vector<float> dd_measurement_var_;
+    std::vector<float> dd_reliability_;
+    std::vector<float> dd_channel_var_;
 
     // Höher/Kaiser/Robertson-style separable 2-D Wiener pilot interpolation.
     // History is keyed by logical carrier so scattered pilots can be combined

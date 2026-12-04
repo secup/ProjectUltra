@@ -10,6 +10,14 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04: the shared decision-directed tracker loses its 16QAM names (no behaviour change)
+
+`dd_qam16_reliability_`, `dd_qam16_channel_var_`, `dd_qam16_measurement_var_`,
+`dd_qam16_channel_observations_` -> `dd_*`, and the geometry-free constants `kQam16MinPosteriorOdds` (ln 9),
+`kQam16FullPosteriorOdds` (ln 99), `kQam16DecisionChiSq95` -> `kDd*`: the tracker serves every coherent
+constellation it runs for, and the name was the adaptivity tell CLAUDE.md warns about (BUG-8PSK-001). Map
+§7 item 9. Replay corpus IDENTICAL.
+
 ## 2026-12-04: a climb the file's tail cannot fill goes part-way instead of holding
 
 **Broken:** at a clean boundary the sender refuses a receiver-commanded climb whose target group would

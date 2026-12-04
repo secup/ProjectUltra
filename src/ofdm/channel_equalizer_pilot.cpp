@@ -939,9 +939,9 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
          config.modulation == Modulation::QAM16);
     const bool have_qam16_dd =
         use_coherent_dd &&
-        dd_qam16_channel_observations_.size() == config.fft_size &&
-        dd_qam16_measurement_var_.size() == config.fft_size &&
-        dd_qam16_reliability_.size() == config.fft_size;
+        dd_channel_observations_.size() == config.fft_size &&
+        dd_measurement_var_.size() == config.fft_size &&
+        dd_reliability_.size() == config.fft_size;
 
     {
         // Coherent pilot interpolation: phase-slope-compensated complex interpolation
@@ -951,8 +951,8 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
         // de-slope is identity — complex interpolation still preserves phase info that
         // magnitude-only interpolation would discard.
         int half_fft = config.fft_size / 2;
-        if (use_coherent_dd && dd_qam16_channel_var_.size() != config.fft_size) {
-            dd_qam16_channel_var_.assign(
+        if (use_coherent_dd && dd_channel_var_.size() != config.fft_size) {
+            dd_channel_var_.assign(
                 config.fft_size,
                 std::max(noise_variance, MIN_CARRIER_NOISE_VAR));
         }
@@ -1068,10 +1068,10 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
 
                 float prior_var = pilot_measurement_var;
                 const size_t state_idx = static_cast<size_t>(info.fft_idx);
-                if (state_idx < dd_qam16_channel_var_.size() &&
-                    std::isfinite(dd_qam16_channel_var_[state_idx]) &&
-                    dd_qam16_channel_var_[state_idx] > 0.0f) {
-                    prior_var = dd_qam16_channel_var_[state_idx] + process_var;
+                if (state_idx < dd_channel_var_.size() &&
+                    std::isfinite(dd_channel_var_[state_idx]) &&
+                    dd_channel_var_[state_idx] > 0.0f) {
+                    prior_var = dd_channel_var_[state_idx] + process_var;
                 }
 
                 const float pilot_gain = prior_var / (prior_var + pilot_measurement_var);
@@ -1079,16 +1079,16 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
                 float tracked_var = (1.0f - pilot_gain) * prior_var;
 
                 if (have_qam16_dd &&
-                    state_idx < dd_qam16_reliability_.size() &&
-                    dd_qam16_reliability_[state_idx] > 0.0f) {
-                    const float reliability = std::max(dd_qam16_reliability_[state_idx], 0.05f);
+                    state_idx < dd_reliability_.size() &&
+                    dd_reliability_[state_idx] > 0.0f) {
+                    const float reliability = std::max(dd_reliability_[state_idx], 0.05f);
                     const float measurement_var =
-                        std::max(dd_qam16_measurement_var_[state_idx] / reliability,
+                        std::max(dd_measurement_var_[state_idx] / reliability,
                                  MIN_CARRIER_NOISE_VAR);
                     const float kalman_gain =
                         tracked_var / (tracked_var + measurement_var);
 
-                    Complex step = dd_qam16_channel_observations_[state_idx] - tracked_h;
+                    Complex step = dd_channel_observations_[state_idx] - tracked_h;
                     const float step_mag = std::abs(step);
                     const float max_step = kMaxDdStepFrac * h_ref_mag;
                     if (step_mag > max_step && step_mag > 1.0e-6f) {
@@ -1099,8 +1099,8 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
                     tracked_var *= (1.0f - kalman_gain);
                 }
 
-                if (state_idx < dd_qam16_channel_var_.size()) {
-                    dd_qam16_channel_var_[state_idx] =
+                if (state_idx < dd_channel_var_.size()) {
+                    dd_channel_var_[state_idx] =
                         std::max(tracked_var, MIN_CARRIER_NOISE_VAR);
                 }
 
@@ -1141,7 +1141,7 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
     }
 
     if (have_qam16_dd) {
-        std::fill(dd_qam16_reliability_.begin(), dd_qam16_reliability_.end(), 0.0f);
+        std::fill(dd_reliability_.begin(), dd_reliability_.end(), 0.0f);
     }
 
     // Apply DD (decision-directed) phase corrections from previous symbol.
