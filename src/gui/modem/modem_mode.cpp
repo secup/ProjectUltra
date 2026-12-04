@@ -129,15 +129,14 @@ void ModemEngine::setWaveformMode(protocol::WaveformMode mode) {
 
     switch (mode) {
         case protocol::WaveformMode::MC_DPSK:
-            LOG_MODEM(INFO, "DPSK mode active: %d-PSK, %d samples/sym, %.1f bps",
-                      dpsk_config_.num_phases(),
-                      dpsk_config_.samples_per_symbol,
-                      dpsk_config_.raw_bps());
+            LOG_MODEM(INFO, "MC-DPSK mode active: %d carriers, %d samples/sym, %s",
+                      mc_dpsk_config_.num_carriers, mc_dpsk_config_.samples_per_symbol,
+                      modulationToString(data_modulation_));
             break;
 
         case protocol::WaveformMode::OFDM_CHIRP:
-            LOG_MODEM(INFO, "OFDM_CHIRP mode active: %d carriers, DQPSK (differential)",
-                      config_.num_carriers);
+            LOG_MODEM(INFO, "OFDM_CHIRP mode active: %d carriers, %s",
+                      config_.num_carriers, modulationToString(data_modulation_));
             break;
 
         case protocol::WaveformMode::OFDM_NARROW:
@@ -235,13 +234,6 @@ void ModemEngine::setConnectWaveform(protocol::WaveformMode mode) {
 
     // Clear any leftover flag from previous disconnect - we're starting fresh
     use_connected_waveform_once_ = false;
-
-    // Configure DPSK for medium preset (DQPSK 62b R1/4) for connection attempts
-    if (mode == protocol::WaveformMode::MC_DPSK) {
-        dpsk_config_ = dpsk_presets::medium();  // DQPSK 62.5 baud
-        LOG_MODEM(INFO, "DPSK connect mode: %d-PSK, %.1f baud",
-                  dpsk_config_.num_phases(), dpsk_config_.symbol_rate());
-    }
 }
 
 void ModemEngine::setConnected(bool connected) {

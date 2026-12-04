@@ -391,7 +391,7 @@ auto modes `getAvailableModes` = {MC_DPSK, OFDM_CHIRP, OFDM_NARROW}.
 | ToneBurstEncoder | — (not IWaveform) | 🟡 4-FSK reverse ACK |
 | OFDM_COX / Schmidl-Cox | enum `0x00` **removed** | 🔴 enum gone; the STS generator and the S-C receive chain were deleted 2026-12-04 (R3) |
 | OTFS_EQ/OTFS_RAW (`0x01/0x02`), MFSK (`0x03`) | — | 🔴 reserved; factory returns nullptr+WARN; not in `ModeCapabilities::ALL` |
-| SC-DPSK (Barker-13) | `src/psk/dpsk.hpp` | 🟠 not an IWaveform, not in factory (CLAUDE.md table lists it — stale) |
+| ~~SC-DPSK (Barker-13)~~ | ~~`src/psk/dpsk.hpp`~~ | 🔴 DELETED 2026-12-04: never an IWaveform; its only use was a `DPSKConfig` member of ModemEngine that fed two misleading log lines |
 
 Stale factory heuristics `WaveformFactory::getMinSNR/getMaxThroughput`
 (`waveform_factory.cpp`, read only by CTest WaveformPolicy) — legacy SNR-only tables superseded by
@@ -645,15 +645,11 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
    the discovery override inside the policy. No-regression proven (cli short-msg + default
    `--file` at Z=27). **REMAINING: faithful GUI proof of the Z=81 burst flip** (use_burst=1) +
    Codex — cli's burst harness is "not the faithful gate".
-7b. **`have_burst_descriptor_` stale-TRUE leaks (FOUND 2026-07-28, NOT fixed — orthogonal).**
-   Three paths bypass the normal clear and leave the latch TRUE: the `accumulateBurstFrames`
-   hard-failure abort and the two deinterleave-throw early returns
-   (`streaming_burst_interleave.cpp`); and the group-timeout clear sits inside an
-   `if (burst_transport_rx_ && burst_group_callback_)` gate. Effect: they SUPPRESS the
-   `ULTRA_COMMANDED_GEOMETRY` guard (which requires `!have_burst_descriptor_`), so a rig run may
-   show fewer commanded arms than missed descriptors. Fail-safe (suppression = pre-fix
-   behaviour), cheap to fix, but it changes burst-abort semantics so it was deliberately kept
-   out of the BUG-BURST-STALE-GEOMETRY change.
+7b. ~~**`have_burst_descriptor_` stale-TRUE leaks**~~ — **CLOSED (verified 2026-12-04).** The guard they
+   suppressed (`ULTRA_COMMANDED_GEOMETRY`) was frozen at its default OFF 2026-11-29 (f3818be2), and every
+   exit now clears the latch: the hard-failure abort (`streaming_burst_interleave.cpp:446`), the group
+   timeout (`:388`), group-end (`:1535`) all call `clearActiveBurstDescriptorGeometry`; the
+   deinterleave-throw early returns no longer exist.
 8. Rate picker (`selectOFDMCodeRate`/`recommendDataMode`) — the "4 gate arrays × 3 passes"
    over-complexity is real (4 gate arrays/descriptor + QPSK/QAM16/D8PSK/DQPSK passes +
    bootstrap cap + adaptive climb). Per-channel hardcoded D8PSK `if`s `waveform_selection.hpp:612`
@@ -667,40 +663,21 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
    (`channel_equalizer_equalize.cpp` `mod == Modulation::QAM8 || mod == Modulation::QAM16`), not 32/64QAM.
 
 **Codify (env scaffolding → code-derived, per ADAPT bucket):**
-9b. `ULTRA_RETX_TROUGH_PACING` / `ULTRA_TROUGH_DEFER_TC_FRAC` (`ULTRA_COLLAPSE_ESCAPE_ROUNDS` removed 2026-11-25, R10) —
-    2026-07-03 A/B scaffolding for the retx trough-pacing lever
-    (`docs/RETX_PACING_DESIGN_2026_07_03.md`; UNVALIDATED edits-only at landing). After the §5.2
-    A/B matrix: graduate (flip defaults ON, keep frac as the one tunable or drop it) or delete the
-    whole mechanism. The deferral itself is already channel-derived (Tc from measured/design
-    Doppler), so graduation is a default flip, not a codify rewrite. KEEP either way: the
-    `executeEscapeDrop` refactor (shared escape action) and the `lastAckProgressFrames` ARQ
-    accessor + `setChannelCoherence(score, hz, valid)` doppler plumb (general-purpose observability).
-9c. `ULTRA_BELOW_WINDOW_FILE_SALVAGE` — 2026-07-03 interim receiver-side mitigation for
-    BUG-ARQ-SEQ-COLLISION (rate-change abort under one-way ACK loss destroys regridded FILE
-    resends at the seq-keyed dedup). Labeled prototype by design: the principled fix is the
-    move-epoch on DATA frames echoed in ACKs — now IMPLEMENTED knob-gated as
-    `ULTRA_ARQ_MOVE_EPOCH` (9d), rig-validation-pending. After the epoch fix validates:
-    either keep salvage default-ON as defense-in-depth UNDER the structural fix (it still
-    covers pre-epoch peers and the mod-4 wrap blind spot), or delete once the move-epoch
-    makes below-window new-content frames impossible. KEEP either way: the file layer's
-    straddle-merge/overlap-drain (it serves the legitimate same-epoch regrid resend path).
-9d. `ULTRA_ARQ_MOVE_EPOCH` — 2026-07-03 STRUCTURAL fix for BUG-ARQ-SEQ-COLLISION (see the
-    §6 row), edits-only/UNVALIDATED, default-OFF byte-identical. Graduation path: rig-validate
-    with BOTH stations knob-ON (lockstep — wire/semantics-breaking when ON), then flip
-    default-ON and decide the salvage knob's fate (9c). Residuals documented in KNOWN_BUGS:
-    mod-4 epoch wrap (4 blind aborts), tone-ACK epoch outside the CRC (Hamming-only,
-    fails safe), GROUP_ACK/NACK legacy control frames carry no epoch (retransmit-only,
-    never retirement). KEEP either way: the `stale_epoch_acks_ignored` stat and the
-    `epochFromFlags`/`epochToFlags` helpers if the wire bits stay.
-9e. `ULTRA_DESCRIPTOR_MODE_SWITCH` — 2026-07-03 Phase 1 of the descriptor-committed mode
-    switch (docs/MODE_SWITCH_PIGGYBACK_DESIGN_2026_07_03.md, §6 row), edits-only/UNVALIDATED,
-    default-OFF byte-identical. Graduation path: §7.2 paired faithful-gate sweep (knob-OFF/ON,
-    Good@20 ×5 seeds + Moderate@18 ×3) then the §7.3 rig campaign (W4 reproduction: MODE_CHANGE
-    receptions per switch → 0). Phase 2 (escape-path commits via move-epoch + `ULTRA_RX_RATE_CMD`
-    tone-ACK steering bits 42-43) is HARD-GATED on 9d rig-validating first. If Phase 1 graduates
-    default-ON, log a REMOVAL_BACKLOG candidate for the wideband-ladder MODE_CHANGE retry
-    machinery ONLY after the §6.5 deaf-peer fallback proves unneeded (the frame type + handler
-    stay for connect-time/USER_REQUEST/MC-DPSK/narrow regardless).
+9b. ~~`ULTRA_RETX_TROUGH_PACING` / `ULTRA_TROUGH_DEFER_TC_FRAC`~~ — **DONE: frozen at their defaults
+    2026-11-29 (8fe92b8f, pacing ON).** The trough deferral is permanent
+    (`connection_policy::retxTroughDeferMs`, called from `connection_rate.cpp:1421`); its Tc comes from
+    the measured/design Doppler. KEEP: `executeEscapeDrop`, `lastAckProgressFrames`,
+    `setChannelCoherence(score, hz, valid)`.
+9c. ~~`ULTRA_BELOW_WINDOW_FILE_SALVAGE`~~ — **DONE: frozen at its default ON 2026-11-29 (8fe92b8f)**;
+    the salvage stays as defense in depth under the move-epoch (9d). KEEP: the file layer's
+    straddle-merge/overlap-drain.
+9d. ~~`ULTRA_ARQ_MOVE_EPOCH`~~ — **DONE: frozen at its default ON 2026-11-29 (8fe92b8f)**; the
+    move-epoch on DATA frames echoed in ACKs is permanent (`epochFromFlags`/`epochToFlags`,
+    `frame_v2.hpp`; `stale_epoch_acks_ignored`, `selective_repeat_arq.cpp`). Residuals in KNOWN_BUGS
+    (mod-4 wrap, tone-ACK epoch outside the CRC, GROUP_ACK/NACK carry no epoch).
+9e. ~~`ULTRA_DESCRIPTOR_MODE_SWITCH`~~ — **DONE: frozen at its default ON 2026-11-29 (8fe92b8f)**:
+    the descriptor-committed mode switch (DESC-SWITCH Phase 1) is the only switch path for bursts;
+    MODE_CHANGE stays for connect time, USER_REQUEST, MC-DPSK and narrowband.
 9f. `ULTRA_RX_RATE_AUTHORITY` — 🔴 **KNOB REMOVED 2026-11-25 (R10): the authority is permanent.** Its `=0` opt-out, the sender-side walk it gated (`applyAdaptiveRateFeedback`, `maybeApplyRxRateCommand`, `maybeTroughAmnesty`, `maybeCollapseEscape`, `updateRxRateCommandFromGroup`, `noteQam16Demoted`) and the knobs read only there (`ULTRA_COLLAPSE_ESCAPE_ROUNDS`, `ULTRA_ESCAPE_EPISODE_CAP`, `ULTRA_TROUGH_AMNESTY`, `ULTRA_QAM16_CLIMB`, `ULTRA_QAM16_CLIMB_STREAK`, `ULTRA_QAM16_CALM_FADING`, `ULTRA_R34_CALM_FADING`, `ULTRA_R34_FAST_CREST`, `ULTRA_QAM16_RECLIMB_COOLDOWN`) are deleted. `RateController` is deleted too (2026-11-25, with `ULTRA_RATE_CLIMB_STREAK` / `ULTRA_PROMOTE_EMA_CARRY` and CTest RateController): the stuck-frame escape's one-rung step is the pure `moreRobustOfdmCodeRate`. History: 2026-07-05 🟢 DEFAULT-ON (campaign flip). Receiver-commanded
 | `shouldUseWideOFDMShortReanchor` (fn, not knob) | 🔴 DELETED 2026-12-04 (R11) with `wideOFDMShortReanchorChirpDurationMs`, `kWideOFDMShortReanchor*Ms` and the `continuation_reanchor_ms` / `reanchor_ms` parameters of the airtime, SACK and ACK-timeout formulas | — | — |
 | `ULTRA_SACK_SALVAGE` | 🔴 KNOB REMOVED 2026-11-29 (8fe92b8f, the cleanup-night freeze): frozen at its default (OFF); the code keeps only that path. | — | REMOVED |
@@ -786,13 +763,14 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
     channel/radio-specific settings only. Test baselines updated the same day
     (waveform/connection policy suites now assert the psk8-exp ladder picks; knob-OFF
     tests pin `=0` explicitly).
-10. `ULTRA_WIENER_*`, `ULTRA_REL_FADE_*`, `ULTRA_DD_FADING_MAX` — channel-adaptive params. NOTE
-    (2026-05-30): their *defaults* are NOT derived today — `robustDelaySpreadS()`/`robustDopplerHz()`
-    return hardcoded Moderate-HF constants (1e-3 s / 0.5 Hz) with no channel input; the comment in
-    `channel_equalizer_pilot.cpp:23` admits this is wrong on Good HF (0.5 ms / 0.1 Hz). So "codify"
-    here means *replace the constant with a derivation* `f(negotiated coherence time/BW)` — NOT
-    freeze the env default into a `constexpr`. This is a proof-gated PHY change, not mechanical
-    cleanup; blocked on the estimate work (tasks #8/#9). Until then they stay env-overridable.
+10. ~~`ULTRA_WIENER_*`, `ULTRA_REL_FADE_*`, `ULTRA_DD_FADING_MAX`~~ — **DONE.** The knobs were frozen
+    2026-11-28 (be47cff0; the relative-fade inflation itself was deleted 2026-12-04, R14). The Wiener
+    priors are derived now: the TIME prior from each frame's own pilots (lag-1 correlation through
+    Jakes, `channel_equalizer_pilot.cpp:179-189`, bounded by `kRobustDopplerHz` 1 Hz), the delay-spread
+    prior from the frame's LTS verdict (robust 2 ms, `kRobustDelaySpreadS`; 1 ms flat/Good; 0.1 Hz /
+    1 ms on a confident Good verdict; BUG-WIENER-PRIOR-TOO-NARROW). Still a constant: the DD tracker's
+    flat-channel gate (`dd_fading_max` 0.15, `channel_equalizer_pilot.cpp`), with the tracker itself
+    under measurement 2026-12-04 (item 9).
 
 **Hot-path getenv (DONE 2026-05-30, behavior-neutral):** `robustDelaySpreadS()`/`robustDopplerHz()`
 were called per-carrier inside the Wiener loop (`:243/:287`), and the DD knobs per pilot-interp call
@@ -864,8 +842,8 @@ These are wrong in the current top-level docs and should be fixed:
   R1b transport merge; there is no longer a separate window=1 group controller.)
 - **pilot_spacing=10 is a default, not a constant** — overwritten per-rung by
   `recommendedPilotSpacing(mod,rate)`.
-- **SC-DPSK** is listed in the CLAUDE.md waveform table but is not an `IWaveform` and not in the
-  factory.
+- ~~**SC-DPSK** in the CLAUDE.md waveform table~~ — fixed 2026-12-04: the row and `src/psk/dpsk.hpp`
+  are deleted.
 - **`decode_bench` + `DecodeBenchReplay` RETIRED 2026-05-30** (commit pending): the headless
   WAV-fixture A/B tool + its replay CTest are gone, along with the 6 `fixtures/ofdm_chirp_*dqpsk*.wav`
   fixtures. The replay path had drifted from the live streaming decoder (`frames_decoded=0` on

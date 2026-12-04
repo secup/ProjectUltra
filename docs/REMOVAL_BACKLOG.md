@@ -700,8 +700,11 @@ _(none currently — R7 done, see Completed removals)_
 
 ## Doc-only stale (not a code deletion)
 
-- **R8. SC-DPSK** is listed in the CLAUDE.md waveform table but is not an `IWaveform` and
-  not in the factory — fix the doc, no code to remove.
+- ~~**R8. SC-DPSK**~~ — **DONE 2026-12-04**, and it was not doc-only: `src/psk/dpsk.hpp` (1169 lines,
+  `DPSKModulator`/`DPSKDemodulator`, Barker-13 preamble, `dpsk_presets`) was still compiled in through
+  `modem_engine.hpp`; its only use was `ModemEngine::dpsk_config_` (`dpsk_presets::medium()`), read by
+  two log lines that printed the unused single-carrier settings as the MC-DPSK mode. Header, member and
+  CLAUDE.md row deleted; the log lines print the MC-DPSK config and the data modulation.
 
 ---
 

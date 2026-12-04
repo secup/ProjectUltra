@@ -11,7 +11,6 @@
 #include <algorithm>
 #include "fec/codec_factory.hpp"  // ICodec, CodecFactory
 #include "ultra/dsp.hpp"  // FIRFilter
-#include "psk/dpsk.hpp"   // DPSKModulator, DPSKDemodulator
 #include "psk/multi_carrier_dpsk.hpp"  // MultiCarrierDPSK for fading channels
 #include "sync/chirp_sync.hpp"  // ChirpSync for robust fading channel detection
 #include "fec/soft_combine.hpp"
@@ -602,9 +601,6 @@ private:
     std::unique_ptr<StreamingEncoder> streaming_encoder_;
 
     // RX chain: streaming_decoder_ (its own waveform and codec); no separate demodulator here.
-
-    // DPSK config (used by StreamingDecoder, kept here for API compatibility)
-    DPSKConfig dpsk_config_;
 
     // Multi-Carrier DPSK config (actual modulation done by IWaveform via StreamingDecoder)
     MultiCarrierDPSKConfig mc_dpsk_config_;

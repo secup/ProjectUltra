@@ -36,9 +36,6 @@ ModemEngine::ModemEngine(const MultiCarrierDPSKConfig& mc_dpsk_config) {
 
     // TX uses streaming_encoder_, RX uses streaming_decoder_ (each owns its codec).
 
-    // DPSK config (used by StreamingDecoder, kept here for API compatibility)
-    dpsk_config_ = dpsk_presets::medium();
-
     // Chirp sync for robust presence detection on fading channels
     // Dual chirp (up + down) enables CFO estimation via radar technique
     sync::ChirpConfig chirp_cfg;

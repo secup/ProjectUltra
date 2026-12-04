@@ -10,6 +10,26 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04: the single-carrier DPSK module deleted (R8); cleanup register brought up to date
+
+- `src/psk/dpsk.hpp` (1169 lines: `DPSKModulator`, `DPSKDemodulator` with a Barker-13 preamble,
+  `dpsk_presets`) was never an `IWaveform` and no path modulated or demodulated with it. It was still
+  compiled into every ModemEngine user through `modem_engine.hpp`, for one member,
+  `ModemEngine::dpsk_config_` (`dpsk_presets::medium()`), which two log lines read: "DPSK mode active:
+  4-PSK, ... bps" and "DPSK connect mode" printed the unused single-carrier preset while the session ran
+  MC-DPSK. The header, the member and its two assignments are deleted. The MC-DPSK log line now prints
+  the MC-DPSK carriers, symbol length and data modulation, and the OFDM_CHIRP line no longer calls the
+  coherent OFDM "DQPSK (differential)" (wrong since 2026-05-31) but prints the data modulation.
+  CLAUDE.md's waveform table loses its SC-DPSK row.
+- MODEM_INFRASTRUCTURE_MAP §7: items 7b, 9b-9e and 10 still described knobs that were frozen
+  2026-11-28/29 (be47cff0, 8fe92b8f) as open work. Each is re-verified against the code and marked done
+  with what is live: the trough deferral, the below-window salvage, the move-epoch and the
+  descriptor-committed mode switch are permanent. The Wiener priors are derived per frame (Doppler from
+  the frame's pilots, delay spread from the LTS verdict). The `have_burst_descriptor_` leak paths all
+  clear the latch now.
+
+**Verify:** build clean; ctest 130/130; replay corpus IDENTICAL against e45c8356 (`/tmp/fp_mi_carry`).
+
 ## 2026-12-04: the peak-control clip is carried per carrier, before the MI pooling (BUG-MI-PEAK-CARRY-AFTER-POOLING)
 
 **Broken:** the EVM rate selector judges every rung on the frames it received, which were sent at the
