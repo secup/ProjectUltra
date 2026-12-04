@@ -124,7 +124,11 @@ void testPinnedDecodeRecoversWeakDescriptors() {
     if (tx.empty()) return;
 
     // Same channel realizations in both arms: only the pinned second decode differs.
-    constexpr int kTrials = 24;
+    // 60 trials: at 24 the margin was one descriptor (macOS +3, Linux +2 after the unified LLR
+    // model made the plain decode stronger, 2026-12-04). Measured at 60: plain 9, pinned 19 (+10),
+    // a rescue rate ~17 %; binomial(60, 0.17) has sd ~2.9, so +4 sits two sd under it and a
+    // platform's libm moving a trial or two cannot flip the check.
+    constexpr int kTrials = 60;
     constexpr float kSnrDb = 2.0f;
     const ArmResult plain = runArm(tx, mod, rate, kSnrDb, kTrials, /*pinned=*/false);
     const ArmResult pinned = runArm(tx, mod, rate, kSnrDb, kTrials, /*pinned=*/true);
@@ -132,7 +136,7 @@ void testPinnedDecodeRecoversWeakDescriptors() {
               << plain.consumed << ", with the fixed bits pinned " << pinned.consumed << " ("
               << pinned.rescued << " recovered by the second decode)\n";
     CHECK(plain.rescued == 0, "no rescue when the pinned decode is off");
-    CHECK(pinned.consumed >= plain.consumed + 3,
+    CHECK(pinned.consumed >= plain.consumed + 4,
           "pinning the fixed bits recovers descriptors the plain decode loses");
     CHECK(pinned.consumed - plain.consumed == pinned.rescued,
           "every extra descriptor is a pinned-decode rescue");

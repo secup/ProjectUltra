@@ -10,6 +10,13 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04: DescriptorKnownBits given statistical power (Linux CI failure)
+
+The test required the pinned-bit descriptor decode to recover >= 3 more of 24 descriptors at AWGN 2 dB
+than the plain decode. After the unified LLR model (394acf41) strengthened the plain decode the margin
+was one descriptor: macOS +3 (pass), Linux CI +2 (fail; libm moves a trial). Now 60 trials (measured
+plain 9, pinned 19) and >= +4, two binomial sd under the measured rescue rate. No code change.
+
 ## 2026-12-04: no callsign hashes to a reserved address (BUG-CALLSIGN-HASH-RESERVED)
 
 **Broken:** the 24-bit callsign hash put real-format callsigns on 0 (KM0FBW, AD4GTG, ...: read as "no
