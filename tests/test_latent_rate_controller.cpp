@@ -253,41 +253,7 @@ void test_exact_production_geometry_and_no_eta_double_count() {
 }
 
 // ── 4. Ranking reproduces the measured waterfall ordering ─────────────────────
-// Calibration (non-measured) set: the ordering its 4-CW-harness measurement pinned.
-void test_ranking_matches_measured_ordering() {
-    // The calibration set (the ULTRA_FAST=0 baseline); the measured set, the default,
-    // has its own ordering test below.
-    setLatentMeasuredAnchorsForTesting(false);
-    // At the bench's dial 20 the measured delivered throughput ordering is
-    //   8PSK R2/3 (2450) > QPSK R3/4 (2066) > 16QAM R2/3 (1890) > 8PSK R3/4 (1618)
-    // so a posterior concentrated near 20 must prefer 8PSK R2/3.
-    LatentRateController c;
-    c.seedPrior(20.0f, 1.0f);
-    const auto p = pick(c);
-    CHECK(p.rung == kRungIdxQam8R23,
-          "at x~20 the controller picks 8PSK R2/3, the measured best rung (got "
-              << static_cast<int>(p.rung) << ")");
-
-    // A poor link must fall back, and a strong one must not sit at the floor.
-    LatentRateController lo, hi;
-    lo.seedPrior(6.0f, 1.0f);
-    hi.seedPrior(24.0f, 1.0f);
-    CHECK(pick(lo).rung < kRungIdxQam8R23, "a weak link drops below 8PSK R2/3");
-    CHECK(pick(hi).rung >= kRungIdxQam8R23, "a strong link does not sit below it");
-
-    // These are the two points where the retired eta-squared proxy disagreed with exact
-    // production bytes/timing in the audit. Pin them so the algebra cannot regress.
-    LatentRateController x16, x22;
-    x16.seedPrior(16.2f, 0.2f);  // p25 ~= 16 dB
-    x22.seedPrior(22.2f, 0.2f);  // p25 ~= 22 dB
-    CHECK(pick(x16).rung == kRungIdxQpskR23,
-          "exact geometry at x~16 stays on reliable QPSK R2/3");
-    CHECK(pick(x22).rung == kRungIdxQam8R23,
-          "exact geometry at x~22 prefers 8PSK R2/3 over fragile 16QAM R2/3");
-}
-
 void test_ranking_matches_measured_ordering_measured_set() {
-    setLatentMeasuredAnchorsForTesting(true);
     // MEASURED (production geometry, ITU Good, 6 seeds x 24 frames;
     // latent_rate_controller.hpp "RE-MEASURED"): measured delivered useful bytes/s per rung,
     //   14 dB: QPSK R2/3 182 > QPSK R3/4 147
@@ -313,14 +279,12 @@ void test_ranking_matches_measured_ordering_measured_set() {
     hi.seedPrior(24.0f, 1.0f);
     CHECK(pick(lo).rung < kRungIdxQam8R23, "a weak link drops below 8PSK R2/3");
     CHECK(pick(hi).rung >= kRungIdxQam8R23, "a strong link does not sit below it");
-    setLatentMeasuredAnchorsForTesting(false);
 }
 
 // When EVERY rung is predicted dead the controller must still command the most robust one;
 // returning none made the caller hold the incumbent, freezing a dense rung on a collapsing
 // link (reachable: the measured thetas put QPSK R1/4's 10 % point at x ~ -0.5).
 void test_all_dead_falls_back_to_most_robust_rung() {
-    setLatentMeasuredAnchorsForTesting(true);
     LatentRateController c;
     c.seedPrior(-4.0f, 0.25f);
     const auto p = pick(c);
@@ -331,7 +295,6 @@ void test_all_dead_falls_back_to_most_robust_rung() {
                                             latentThetaForRung(kRungIdxQpskR14)) <
               LatentRateController::kDeadProb,
           "the scenario really is all-dead (else this test checks nothing)");
-    setLatentMeasuredAnchorsForTesting(false);
 }
 
 // ── 5. Minstrel's two clamps, and why ─────────────────────────────────────────
@@ -541,7 +504,6 @@ int main() {
     test_narrowband_one_lossy_group_keeps_the_rung();
     test_common_mode_calibration_error_cancels();
     test_exact_production_geometry_and_no_eta_double_count();
-    test_ranking_matches_measured_ordering();
     test_ranking_matches_measured_ordering_measured_set();
     test_all_dead_falls_back_to_most_robust_rung();
     test_dead_and_capped_probabilities();

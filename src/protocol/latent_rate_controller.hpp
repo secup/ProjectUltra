@@ -75,7 +75,6 @@
 #include <cstdint>
 #include <cstdlib>
 
-#include "ultra/fast_profile.hpp"
 #include "waveform_selection.hpp"
 
 namespace ultra {
@@ -180,56 +179,32 @@ inline bool latentStartupProbeAllowedByOperator() {
 // AWGN 12 dB 65 -> 74 %, 16 dB 55 -> 85 %; Moderate 15-24 dB 96-100 % -> 97-99 % (more rung
 // switches there, which the rung-change anchor cost in the production geometry damps).
 //
-// SELECTION: the measured set is the default via ULTRA_FAST (ULTRA_FAST=0, or
-// ULTRA_LATENT_ANCHORS set to anything but "measured"/"1", selects the July set; set it on both
-// stations). The measured set — this table, slope 0.41 and the anchor-consistent prior seed
-// below — is one coherent calibration and switches as a unit: the table without the seed
-// regresses every cell. On Moderate alone the Good thetas over-state 8PSK R2/3 (the
+// SELECTION: the measured set is the only set (the July set and ULTRA_LATENT_ANCHORS were deleted
+// 2026-12-04, R18). It - this table, slope 0.41 and the anchor-consistent prior seed below - is one
+// coherent calibration: the table without the seed regresses every cell. On Moderate alone the Good thetas over-state 8PSK R2/3 (the
 // class-dependent spacing above): the posterior settles where it still looks as good as QPSK
 // R3/4. Inside the ULTRA_FAST stack (structure acquisition + turbo + EVM climb) that costs no
 // throughput. Measured comparisons: docs/LATENT_ANCHOR_MEASUREMENT_2026_11_08.md.
-inline bool latentMeasuredAnchorsEnabled();
-
-inline constexpr float kLatentSlopePerDbJuly2026 = 0.35f;  // July set: per-rung fits 0.15-0.45
 inline constexpr float kLatentSlopePerDbMeasured = 0.41f;  // median of the 8 usable measured fits
                                                             // (0.37-0.49; 16QAM R3/4's 0.13 = floor)
-inline float latentSlopePerDb() {
-    return latentMeasuredAnchorsEnabled() ? kLatentSlopePerDbMeasured : kLatentSlopePerDbJuly2026;
-}
+inline float latentSlopePerDb() { return kLatentSlopePerDbMeasured; }
 
 inline float latentThetaForRung(uint8_t idx) {
-    if (latentMeasuredAnchorsEnabled()) {
-        switch (idx) {  // measured for every rung (table above)
-            case kRungIdxQpskR14: return  4.9f;
-            case kRungIdxQpskR12: return  7.3f;
-            case kRungIdxQpskR23: return 10.3f;
-            case kRungIdxQpskR34: return 12.3f;
-            case kRungIdxQam8R23: return 14.7f;
-            case kRungIdxQam8R34: return 17.1f;
-            case kRungIdxQam16R12: return 13.7f;
-            case kRungIdxQam16R23: return 17.8f;
-            case kRungIdxQam16R34: return 19.5f;  // turbo: 16QAM R2/3 + 1.7 (LDPC: 22.0, floor)
-            case kRungIdxQam32R23: return 22.3f;  // turbo: 16QAM R2/3 + 4.5
-            // 16QAM R2/3 + the ITU Good spacing measured in one sweep (16QAM R2/3
-            // 12.1, 64QAM R2/3 18.8, R3/4 20.0 dB 50 %-FER points): +6.7 and +7.9 dB.
-            case kRungIdxQam64R23: return 24.5f;
-            case kRungIdxQam64R34: return 25.7f;
-            default: return 99.0f;
-        }
-    }
-    switch (idx) {  // July set (ULTRA_FAST=0): 4 measured on the 4-CW harness, the rest derived
-        case kRungIdxQpskR14: return -2.0f;   // derived: R1/2 - 5 dB (ladder spacing)
-        case kRungIdxQpskR12: return  3.0f;   // derived: R3/4 - 10 dB
-        case kRungIdxQpskR23: return  8.0f;   // derived: R3/4 - 5 dB
-        case kRungIdxQpskR34: return 13.0f;   // measured
-        case kRungIdxQam8R23: return 15.9f;   // measured
-        case kRungIdxQam8R34: return 20.5f;   // measured
-        case kRungIdxQam16R12: return 17.0f;  // derived: between 8PSK R2/3 and 8PSK R3/4
-        case kRungIdxQam16R23: return 20.3f;  // measured
-        case kRungIdxQam16R34: return 22.0f;  // derived: 16QAM R2/3 + the turbo spacing 1.7
-        case kRungIdxQam32R23: return 24.8f;  // derived: 16QAM R2/3 + the turbo spacing 4.5
-        case kRungIdxQam64R23: return 27.0f;  // derived: 16QAM R2/3 + the measured Good spacing 6.7
-        case kRungIdxQam64R34: return 28.2f;  // derived: + 7.9
+    switch (idx) {  // measured for every rung (table above); the July 2026 set was deleted 2026-12-04 (R18)
+        case kRungIdxQpskR14: return  4.9f;
+        case kRungIdxQpskR12: return  7.3f;
+        case kRungIdxQpskR23: return 10.3f;
+        case kRungIdxQpskR34: return 12.3f;
+        case kRungIdxQam8R23: return 14.7f;
+        case kRungIdxQam8R34: return 17.1f;
+        case kRungIdxQam16R12: return 13.7f;
+        case kRungIdxQam16R23: return 17.8f;
+        case kRungIdxQam16R34: return 19.5f;  // turbo: 16QAM R2/3 + 1.7 (LDPC: 22.0, floor)
+        case kRungIdxQam32R23: return 22.3f;  // turbo: 16QAM R2/3 + 4.5
+        // 16QAM R2/3 + the ITU Good spacing measured in one sweep (16QAM R2/3
+        // 12.1, 64QAM R2/3 18.8, R3/4 20.0 dB 50 %-FER points): +6.7 and +7.9 dB.
+        case kRungIdxQam64R23: return 24.5f;
+        case kRungIdxQam64R34: return 25.7f;
         default: return 99.0f;
     }
 }
@@ -244,12 +219,10 @@ inline float latentThetaForRung(uint8_t idx) {
 // QSO. The consistent seed
 // is the x at which the pick succeeds with the anchor's probability:
 //     x0 = theta(pick) + logit(p) / slope.
-// With the measured set the seed uses p = 0.9 (x0 = theta + 5.4 dB); the July set keeps
-// x0 = theta(pick), the rule its relative thetas were tuned with.
+// The seed uses p = 0.9 (x0 = theta + 5.4 dB).
 inline constexpr float kLatentSeedSuccessMeasured = 0.9f;
 
 inline float latentSeedXForRung(uint8_t idx) {
-    if (!latentMeasuredAnchorsEnabled()) return latentThetaForRung(idx);
     const float p = kLatentSeedSuccessMeasured;
     return latentThetaForRung(idx) + std::log(p / (1.0f - p)) / latentSlopePerDb();
 }
@@ -325,30 +298,6 @@ inline float latentSeedXForRung(uint8_t idx, LatentLinkGeometry g) {
     return latentNarrowThetaForRung(idx) + std::log(p / (1.0f - p)) / kLatentSlopePerDbNarrow;
 }
 
-// ULTRA_LATENT_ANCHORS=measured (or 1) selects the measured set; read once, with a
-// test override. A WIRE-INVISIBLE but behaviour-defining choice: set it on both stations (the
-// receiver holds rate authority).
-inline std::atomic<int>& latentMeasuredAnchorsFlag() {
-    static std::atomic<int> flag{-1};
-    return flag;
-}
-inline bool latentMeasuredAnchorsEnabled() {
-    int v = latentMeasuredAnchorsFlag().load(std::memory_order_relaxed);
-    if (v < 0) {
-        // Explicit ULTRA_LATENT_ANCHORS wins; unset, the ULTRA_FAST profile selects measured.
-        const char* e = std::getenv("ULTRA_LATENT_ANCHORS");
-        if (e != nullptr) {
-            v = (std::strcmp(e, "measured") == 0 || std::strcmp(e, "1") == 0) ? 1 : 0;
-        } else {
-            v = fastProfileEnabled() ? 1 : 0;
-        }
-        latentMeasuredAnchorsFlag().store(v, std::memory_order_relaxed);
-    }
-    return v == 1;
-}
-inline void setLatentMeasuredAnchorsForTesting(bool on) {
-    latentMeasuredAnchorsFlag().store(on ? 1 : 0, std::memory_order_relaxed);
-}
 
 // FADING ERROR FLOOR. On a Rayleigh channel no rung reaches P=1: deep nulls destroy frames
 // regardless of margin (CLAUDE.md: "fading loss is irreducible"). The measured waterfall

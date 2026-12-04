@@ -10,6 +10,18 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — R19 + R18: the ULTRA_FAST umbrella and the July latent anchors deleted
+
+Operator decision (2026-12-04): remove the rig-A/B baselines. `include/ultra/fast_profile.hpp` is gone;
+its members' defaults are unconditional (structure acquisition, turbo data frames, the EVM climb, the
+measured entry floors 0.5 / 2.0 dB); each member knob still overrides. The July 2026 latent set is gone
+with `ULTRA_LATENT_ANCHORS`: the measured table, slope 0.41 and the anchor-consistent seed are the only
+calibration. Tests: the July ranking test deleted (and the July set no longer leaks into the rest of
+LatentRateController - its tests reset it to July on exit); ConnectionAdaptive's bootstrap reference
+seeds like production; ConnectionAdaptive and BurstStaleGeometry pin `ULTRA_BURST_ACQ=chirp;
+ULTRA_DATA_FEC=ldpc` (BUG-TEST-GAP-FAST-DEFAULT, until R15 and the LDPC data-frame baseline go).
+No behaviour change under the defaults.
+
 ## 2026-12-04 — one exit path for a burst group (fixes a late-join flag leaking into the next group)
 
 A burst group ends five ways (delivered on member silence, delivered on its tail, delivered whole, timed

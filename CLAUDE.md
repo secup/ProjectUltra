@@ -114,7 +114,7 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
   every receiver tries it (INV-HANDSHAKE-FAST-001). Connect 14.4 -> 11.0 s wideband, 24.9 -> 18.0 s 500 Hz.
 - Multi-Carrier DPSK + chirp sync. ARQ selective-repeat with a **timing-derived window (1–5)** via `mcDpskWindowSizeForTiming` (not fixed window=1). Variable CWs, simple sequential. Control frames 20 B encoded as-is (no patching). Interleaving: NONE. Preamble: ALWAYS full chirp (no light sync). Key: `decodeMCDPSKFrame()` in streaming_decoder.cpp.
 
-### Mode 2: OFDM (wideband; entry floors under `ULTRA_FAST`: AWGN 0.5, Good 2.0, Moderate 14 dB on the PAPR-judged selection SNR, re-measured 2026-12-01 on the peak-limited TX; ITU Poor reads as Good and enters OFDM)
+### Mode 2: OFDM (wideband; entry floors: AWGN 0.5, Good 2.0, Moderate 14 dB on the PAPR-judged selection SNR, re-measured 2026-12-01 on the peak-limited TX; ITU Poor reads as Good and enters OFDM)
 - OFDM + chirp sync (Schmidl-Cox removed as a mode; only the S-C correlation primitive remains for warm-LTS). ARQ selective-repeat: **window 8 default (`kWideOFDMWindowFrames`), up to 16 (`kHighThroughputOFDMWindowFrames`) on near-AWGN DQPSK/D8PSK ≥R1/2**. Fixed 4-CW data frames, 1-CW control. Data frames frame-interleaved (+optional channel interleaving); control 1 CW, no interleaving (fast ACK). Preamble: light (LTS only) for data after handshake; since 2026-11-09 (`ULTRA_FAST`) group starts carry NO chirp — the receiver finds each burst descriptor by frame-structure detection (chirp only at connect, the first groups and an RTO resend) — and data frames are ONE turbo codeword (`ULTRA_DATA_FEC`). Since 2026-11-12 a session's data frames
   use the compact layout (`protocol/ofdm_data_frame.hpp`, INV-OFDM-FRAME-001: an 8-byte header with the
   frame's index and count in its burst, CRC seeded from the callsign hashes, 11 more payload bytes per
@@ -213,7 +213,7 @@ Single-seed entries are floor *locators*, not statistical floors. Higher rates
 
 **Auto rate ladder:** `src/protocol/waveform_selection.hpp::selectOFDMCodeRate()`
 is the single source of truth for code-rate selection; wideband entry floors are
-in `src/protocol/waveform_selection.hpp` (AWGN 0.5 and Good 2.0 via `ULTRA_FAST`, 8 and 8 with `ULTRA_FAST=0`; Moderate 14, Poor disabled — AWGN
+in `src/protocol/waveform_selection.hpp` (AWGN 0.5 and Good 2.0; Moderate 14, Poor disabled — AWGN
 6 -> 2.5 and Good 8 -> 5 on 2026-11-12 from GUI floor A/Bs on the old average-level TX model; 2.5 -> 0.5 and 5 -> 2.0 on
 2026-12-01 from forced OFDM / MC-DPSK crossovers on the peak-limited TX, the gate's default; the old 10/12/14/18 table is obsolete).
 Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.cpp`
@@ -448,9 +448,9 @@ unvalidated on hardware" caveat.
 **Priority 2.5 (rate selection truth, 2026-11-09):** `docs/EVM_RATE_SELECTION_2026_11_08.md` — a burst frame
 decodes iff its decision-directed EVM SNR clears a per-rung threshold that is the SAME on ITU Good and Moderate
 (0.1-0.3 dB); channel-SNR thresholds differ 2-4 dB between classes. Rate logic that needs a channel class is in the
-wrong domain. GUI-gate speed stack `ULTRA_FAST` is ON by default since 2026-11-09 (structure
-acquisition, measured anchors, turbo, EVM climb, 6 dB AWGN floor); `ULTRA_FAST=0` is the pre-flip
-baseline for the pending rig A/B. Same setting on both stations.
+wrong domain. The speed stack (structure acquisition, measured anchors, turbo, EVM climb, measured
+entry floors) is the only path since 2026-12-04: the `ULTRA_FAST` umbrella and its `=0` baseline were
+deleted (R19, operator decision to drop the rig-A/B baselines).
 
 **Priority 2.5 (hardware truth):** `docs/ANALOG_CHAIN_VERIFIED_2026_07_26.md` — the Pi5→IONOS→Mac
 analog chain MEASURED CLEAN (tilt 0.7 dB, SNDR 30.7 dB = 0.36 dB at dial 20, PAPR 9.7 dB normal).

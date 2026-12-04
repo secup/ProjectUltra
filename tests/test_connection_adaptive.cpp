@@ -2281,7 +2281,7 @@ void test_latent_rate_consumes_exact_group_geometry_and_resets_per_qso() {
 
     const uint8_t rung = coherentRungIndexFor(Modulation::QPSK, CodeRate::R2_3);
     // Seeded exactly like production (latentSeedXForRung), so the check is about the 6/8
-    // geometry and holds under either latent calibration set.
+    // geometry.
     LatentRateController exact_reference;
     exact_reference.seedPrior(latentSeedXForRung(rung), 3.0f);
     exact_reference.observe(rung, /*k=*/6, /*M=*/8);
@@ -2318,7 +2318,7 @@ void test_latent_rate_consumes_exact_group_geometry_and_resets_per_qso() {
         coherentRungIndexFor(Modulation::QPSK, CodeRate::R3_4);
     ConnectionAdaptiveTestAccess::setLatentBootstrapRung(capped, automatic_rung);
     LatentRateController bootstrap_reference;
-    bootstrap_reference.seedPrior(latentThetaForRung(automatic_rung), 3.0f);
+    bootstrap_reference.seedPrior(latentSeedXForRung(automatic_rung), 3.0f);  // production seed
     bootstrap_reference.observe(
         coherentRungIndexFor(Modulation::QPSK, CodeRate::R1_2), 5, 5);
     bootstrap_reference.relax(0.35f);

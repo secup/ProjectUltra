@@ -15,7 +15,6 @@
 #include <cstddef>
 #include <cstdlib>
 #include <string>
-#include "ultra/fast_profile.hpp"
 
 namespace ultra {
 namespace protocol {
@@ -26,8 +25,9 @@ namespace protocol {
 // reference these, so the OFDM-vs-MC-DPSK entry decision cannot drift between the
 // two call sites. Classification thresholds: <0.15 AWGN, <kFadingGoodMax (0.76) Good,
 // <1.10 Moderate.
-// kOFDMEntryFloorAwgnDb / kOFDMEntryFloorGoodDb are the conservative floors used with
-// ULTRA_FAST=0 (the measured floors below apply under ULTRA_FAST).
+// kOFDMEntryFloorAwgnDb / kOFDMEntryFloorGoodDb: the conservative 8 dB floors, now only the QPSK R1/4
+// row thresholds of the ladders (the entry decisions use the measured floors below; the ULTRA_FAST=0
+// arm that used these as entry floors was deleted 2026-12-04, R19).
 inline constexpr float kOFDMEntryFloorAwgnDb = 8.0f;    // QPSK R1/4 decodes clean at AWGN 8
 inline constexpr float kOFDMEntryFloorGoodDb = 8.0f;    // measure_ack_fer floor sweep (2 seeds x 150):
                                                         // QPSK R1/4 Good@8 FER 17% (ARQ-viable, ~8x MC-DPSK's delivered rate in this band);
@@ -49,7 +49,7 @@ inline constexpr float kOFDMEntryFloorModerateDb = 14.0f;
 // QPSK R1/2 at 550-620 bps, 2 KB in 54-57 s against 207-209 s on MC-DPSK. A true 2 dB sits at the
 // boundary (sessions either climb to OFDM or stay); 1 dB stays on MC-DPSK.
 // Rig-dependent (a real radio's distortion moves the OFDM waterfall): a member of ULTRA_FAST
-// (default on; ULTRA_FAST=0 restores 8 dB). ULTRA_OFDM_FLOOR_AWGN_DB overrides. Read once.
+// ULTRA_OFDM_FLOOR_AWGN_DB overrides. Read once.
 // RE-MEASURED 2026-12-01 on the peak-limited TX (`--tx-model hardware`, the gate's default since
 // 2026-11-21; the 2.5 dB above was measured on the old average-level model): forced OFDM against
 // forced MC-DPSK, 2 KB, two seeds - dial 1 dB MC-DPSK ahead (201/179 s against 349/206), 3 dB even
@@ -65,7 +65,7 @@ inline float ofdmEntryFloorAwgnDb() {
             const float f = std::strtof(e, nullptr);
             if (f >= 0.0f && f <= 20.0f) return f;
         }
-        return fastProfileEnabled() ? kOFDMEntryFloorAwgnMeasuredDb : kOFDMEntryFloorAwgnDb;
+        return kOFDMEntryFloorAwgnMeasuredDb;
     }();
     return v;
 }
@@ -78,7 +78,7 @@ inline float ofdmEntryFloorAwgnDb() {
 // where they spend minutes before climbing - while OFDM QPSK R1/2 holds at a true 1-5 dB. Floor
 // 5 against 8, interleaved: faster at every true SNR from 1 to 5 dB (-11 % at 5 dB, -40 % at
 // 3 dB), 32/32 PASS. Below the floor the follow still catches every reading that clears it. A
-// member of ULTRA_FAST like the AWGN floor (ULTRA_FAST=0 keeps 8 dB); ULTRA_OFDM_FLOOR_GOOD_DB
+// measured floor like the AWGN one; ULTRA_OFDM_FLOOR_GOOD_DB
 // overrides. Read once.
 // RE-MEASURED 2026-12-01 on the peak-limited TX (the 5 dB above predates it): forced OFDM against
 // forced MC-DPSK on ITU Good, 2 KB, three seeds - dial 0 dB OFDM 488/455/439 s against MC-DPSK
@@ -93,7 +93,7 @@ inline float ofdmEntryFloorGoodDb() {
             const float f = std::strtof(e, nullptr);
             if (f >= 0.0f && f <= 20.0f) return f;
         }
-        return fastProfileEnabled() ? kOFDMEntryFloorGoodMeasuredDb : kOFDMEntryFloorGoodDb;
+        return kOFDMEntryFloorGoodMeasuredDb;
     }();
     return v;
 }
@@ -134,11 +134,10 @@ inline constexpr float kFadingModerateMax = 1.10f;
 // The entry floors above were re-measured 2026-12-02 on the CONNECT's control-frame reading; the
 // follow judged against them crossed at dial ~0 dB, so it keeps its own until its crossover is
 // measured on one scale with the entry's. Returned as the shift over the active entry floor for the
-// class (0 with ULTRA_FAST=0, where both are 8 dB).
+// class.
 inline constexpr float kOFDMFollowFloorAwgnDb = 2.5f;
 inline constexpr float kOFDMFollowFloorGoodDb = 5.0f;
 inline float ofdmFollowFloorShiftDb(float fading_index) {
-    if (!fastProfileEnabled()) return 0.0f;
     if (fading_index < kFadingAwgnMax) return std::max(0.0f, kOFDMFollowFloorAwgnDb - ofdmEntryFloorAwgnDb());
     if (fading_index < kFadingGoodMax) return std::max(0.0f, kOFDMFollowFloorGoodDb - ofdmEntryFloorGoodDb());
     return 0.0f;

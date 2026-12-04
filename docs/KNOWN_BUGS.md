@@ -1361,7 +1361,11 @@ and turbo decode-call accounting in the stale-geometry machinery. They are cover
 GUI gate.
 
 **Fix.** Write the new-default contracts as tests (a second registration of each suite or new
-cases), decide the startup-probe question on evidence, then drop the pins with R19.
+cases), decide the startup-probe question on evidence, then drop the pins.
+**2026-12-04:** R19 deleted the `ULTRA_FAST` umbrella; the two suites now pin the member knobs their
+contracts need (`ULTRA_BURST_ACQ=chirp;ULTRA_DATA_FEC=ldpc`). Under the real defaults ConnectionAdaptive
+fails 9 checks (chirp-mode anchors, the startup probe, LDPC payload geometry) and BurstStaleGeometry 7;
+they get rewritten when R15 (chirp acquisition) and the LDPC data-frame baseline are deleted.
 
 ### BUG-LATENT-CLASS-SPACING (open, 2026-11-08; MITIGATED 2026-11-09 within `ULTRA_FAST`) — P2
 

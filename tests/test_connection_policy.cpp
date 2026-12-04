@@ -1937,9 +1937,8 @@ void test_ladder_papr_correction() {
     // follow stays on MC-DPSK.
     {
         const float shift = ofdmFollowFloorShiftDb(awgn);
-        CHECK(std::fabs(awgn_floor + shift - (fastProfileEnabled() ? kOFDMFollowFloorAwgnDb
-                                                                   : awgn_floor)) < 1e-4f,
-              "follow floor shift: the AWGN follow floor is the validated 2.5 dB under ULTRA_FAST");
+        CHECK(std::fabs(awgn_floor + shift - kOFDMFollowFloorAwgnDb) < 1e-4f,
+              "follow floor shift: the AWGN follow floor is the validated 2.5 dB");
         if (shift > 0.5f) {
             const float judged_between = awgn_floor + 0.5f * shift;  // over the entry, under the follow
             CHECK(selectLadderRungPaprCorrected(judged_between, awgn, 0.0f, 0.0f).id ==

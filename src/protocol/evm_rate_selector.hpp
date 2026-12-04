@@ -66,7 +66,6 @@
 
 #include "frame_v2.hpp"
 #include "ofdm/dd_evm_model.hpp"
-#include "ultra/fast_profile.hpp"
 #include "ultra/peak_control.hpp"
 #include "latent_rate_controller.hpp"
 #include "waveform_selection.hpp"
@@ -91,14 +90,13 @@ enum class EvmRateMode : int { Off = 0, Full = 1, Climb = 2 };
 inline EvmRateMode evmRateSelectionMode() {
     int v = evmRateSelectionFlag().load(std::memory_order_relaxed);
     if (v < 0) {
-        // Explicit ULTRA_RATE_EVM wins; unset, the ULTRA_FAST profile selects CLIMB.
+        // Explicit ULTRA_RATE_EVM wins; unset, CLIMB (default since 2026-11-09).
         const char* e = std::getenv("ULTRA_RATE_EVM");
-        v = 0;
+        v = 2;
         if (e != nullptr) {
+            v = 0;
             if (std::strcmp(e, "1") == 0) v = 1;
             if (std::strcmp(e, "climb") == 0) v = 2;
-        } else if (fastProfileEnabled()) {
-            v = 2;
         }
         evmRateSelectionFlag().store(v, std::memory_order_relaxed);
     }

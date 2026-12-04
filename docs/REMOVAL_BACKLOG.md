@@ -420,7 +420,7 @@ and the detector's band loop (bands becomes the constant 2), the `combine` facto
 square-law combiner, the carrier-offset prior and the prefix-sum sweep (both independent of
 diversity), `kSymbolMsWeakSNR` (detector-level tests only — never a staircase rung).
 
-### R18. The 2026-07 latent-anchor set, after a rig A/B of the measured set — `BLOCKED 2026-11-08` (on BUG-LATENT-CLASS-SPACING + a rig A/B)
+### R18. The 2026-07 latent-anchor set — `DONE 2026-12-04` (operator decision: remove the rig-A/B baselines; the July `switch`, slope, seed branch, `ULTRA_LATENT_ANCHORS` and `setLatentMeasuredAnchorsForTesting` deleted; the July ranking test deleted, ConnectionAdaptive's bootstrap reference seeds like production)
 
 **Why.** `latentThetaForRung`'s default table (4 rungs measured on the 4-CW harness, 5 derived at
 5 dB per QPSK code rate), `kLatentSlopePerDbJuly2026` and the theta(pick) seed are superseded by
@@ -437,7 +437,7 @@ Moderate (GUI −5.8 %) and no rig A/B exists yet.
 **2026-11-09:** BUG-LATENT-CLASS-SPACING is mitigated within `ULTRA_FAST` (R19); the remaining
 blocker is the rig A/B.
 
-### R19. The `ULTRA_FAST` umbrella, once its rig A/B passes — `DEFAULTS FLIPPED 2026-11-09; deletion BLOCKED` (on a rig A/B of the default vs `ULTRA_FAST=0`, MPG@20 + MPM@20, n >= 8 interleaved pairs)
+### R19. The `ULTRA_FAST` umbrella — `DONE 2026-12-04` (operator decision; `include/ultra/fast_profile.hpp` and its seven call sites deleted, member defaults unconditional; ConnectionAdaptive and BurstStaleGeometry now pin the two member knobs their contracts need - `ULTRA_BURST_ACQ=chirp;ULTRA_DATA_FEC=ldpc` - until R15 and the LDPC data-frame baseline go, BUG-TEST-GAP-FAST-DEFAULT)
 
 **Why.** `include/ultra/fast_profile.hpp` exists only to make the rig A/B one switch on both
 stations. The defaults were flipped ahead of the A/B on 2026-11-09 (operator decision: no deployed

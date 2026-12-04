@@ -13,12 +13,11 @@
 #include <cstdlib>
 #include <string>
 
-#include "ultra/fast_profile.hpp"
 
 namespace ultra {
 namespace sync {
 
-// Explicit ULTRA_BURST_ACQ wins; unset, the ULTRA_FAST profile selects structure.
+// Explicit ULTRA_BURST_ACQ wins; unset, structure (the default since 2026-11-09).
 inline bool structureAcquisitionEnabled();
 
 // A receiver that joins without a handshake (the GUI's OFDM --monitor mode, `ultra prx`) has no
@@ -41,7 +40,7 @@ inline bool structureAcquisitionEnabled() {
     static const bool on = [] {
         const char* e = std::getenv("ULTRA_BURST_ACQ");
         if (e != nullptr) return std::string(e) == "structure";
-        return fastProfileEnabled();
+        return true;  // structure acquisition (default since 2026-11-09)
     }();
     return on;
 }
