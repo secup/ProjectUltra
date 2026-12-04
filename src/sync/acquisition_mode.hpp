@@ -17,6 +17,7 @@
 // (BUG-STRUCTURE-ACQ-DROPS-CFO), so it waits for group starts that carry a chirp.
 
 #include <atomic>
+#include <cstdlib>
 
 namespace ultra {
 namespace sync {
