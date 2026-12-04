@@ -3737,6 +3737,13 @@ Current blockers:
 
 ## Fixed Bugs
 
+### BUG-MCDPSK-OTHER-RUNG-CONTROL-WAITS (FIXED 2026-12-04) — P3: a control frame at another MC-DPSK rung waited ~7 s for the 16-FSK look-ahead
+The staged first slice tried a frame header at the configured rung only; a control frame keyed at
+another rung (lost rung command) failed every stage and every DPSK rung at the full span and waited a
+16-FSK frame's span (~10.5 s from the sync) before the constellation retry decoded it. Fix: the
+control stage tries every rung (`decodeMcDpskFrameAtOtherRung`, CHANGELOG 2026-12-04). Test:
+`StreamingMCDPSK` with 2.5 s of audio after the frame (was 8 s).
+
 ### BUG-RATE-EVM-POOLED-ACROSS-CARRIERS (FIXED 2026-12-04) — was P2: behind a radio's SSB filter the rate controller ran one or two rungs too low
 
 The EVM rate selector judged every rung on one pooled decision-directed EVM per frame: total signal over

@@ -278,7 +278,7 @@ bool runNoisyPingEarlyVerdict() {
 // and a lost command leaves the receiver configured for another rung. A control frame (a turn token
 // here; the session's DATA is compact and has its own rung search, "compact DQPSK burst at a DBPSK
 // receiver") whose first codeword fails at the configured rung is re-demodulated at the other rungs
-// (retryMcDpskFirstFrameConstellation) and decodes. Until 2026-12-04 this was a 3-frame v2 DATA
+// (decodeMcDpskFrameAtOtherRung) and decodes. Until 2026-12-04 this was a 3-frame v2 DATA
 // burst; the v2 DATA chain is gone, the retry serves control frames.
 bool runControlFrameConstellationRetry(Modulation tx_mod, Modulation rx_configured) {
     StreamingEncoder encoder;
@@ -299,10 +299,11 @@ bool runControlFrameConstellationRetry(Modulation tx_mod, Modulation rx_configur
     decoder.setMCDPSKConfig(mc_dpsk_presets::robust());
     decoder.setDataMode(rx_configured, CodeRate::R1_4);
     decoder.setMcDpskSessionAddresses(v2::hashCallsign("BRAVO"), v2::hashCallsign("ALPHA"));
-    // A connected receiver's first-frame window covers the longest compact frame the peer may send
-    // (~7 s): give it that much audio after the frame, as a live stream would.
+    // The other rungs are tried BEFORE the receiver waits a 16-FSK frame's span (~7 s of audio) for
+    // a lost 16-FSK data frame: 2.5 s of audio after the frame is enough (the wait-first order needed
+    // ~8 s, every rung mismatch cost a turnaround that long).
     auto audio = withSilence(samples);
-    audio.resize(audio.size() + 8 * 48000, 0.0f);
+    audio.resize(audio.size() + 5 * 48000 / 2, 0.0f);
     feedInChunks(decoder, audio);
     bool got = false;
     while (decoder.hasFrame()) {

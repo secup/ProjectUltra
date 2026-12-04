@@ -10,6 +10,33 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04: an MC-DPSK control frame at another rung decodes at the control stage (BUG-MCDPSK-OTHER-RUNG-CONTROL-WAITS)
+
+**Broken:** the staged first slice of a connected compact MC-DPSK sync (2026-11-27) tried a frame
+header only at the receiver's configured rung. A control frame keyed at another rung of the ladder (a
+TURN_REQUEST / TURNOVER / DISCONNECT at the sender's rung when the receiver's command was lost, or the
+receiver has not configured it yet) failed the control stage and the data stage, then failed every
+DPSK rung at the full span with energy in its data section, so the decoder waited a 16-FSK frame's
+span (~10.5 s of audio from the sync) before the constellation retry found it. The 2026-11-27 entry
+said such a frame "loses nothing but one LDPC decode"; it lost ~7 s. `StreamingMCDPSK` hid it by
+feeding 8 s of audio after the frame.
+
+**Changed:** `StreamingDecoder::decodeMcDpskFrameAtOtherRung` (streaming_mcdpsk_decode.cpp), the
+constellation loop taken out of `retryMcDpskFirstFrameConstellation`: the first codeword at the
+configured rung, then at every other rung of `kMcDpskRungModulations`; on a header the waveform stays
+at that rung, else the configured demodulation is restored as before. The control stage
+(`decodeCurrentFrame`, staged slice) and the full-span path call it before the 16-FSK look-ahead. What
+was left of the retry is the lost-frame judgment, renamed `mcDpskFirstFrameLostWithData`. A rung whose 1-codeword frame is longer
+than the slice (16-FSK, or DBPSK under a DQPSK receiver) fails `processWaveformForCodewords` and is
+found at a later stage, as before. Cost on a data burst: up to three 1-codeword demodulations and
+LDPC decodes at the control stage.
+
+**Verified:** `StreamingMCDPSK` PASS with 2.5 s of audio after the frame (`TURN_REQUEST at DQPSK at a
+DBPSK receiver` and `at a 16-FSK-F receiver`, recorded rung DQPSK); the old decoder loses the DBPSK
+case at 2.5 s. Replay corpus IDENTICAL against 8177bf73 (no corpus bundle carries a control frame at
+another rung; in 74 recent GUI gate runs the only rung-mismatched first frame was a data frame, so the
+gain is on TNC short-message turns).
+
 ## 2026-12-04: the ConnectFrame DISCONNECT and its OFDM total_cw patch deleted; carrier masking evaluated, not pursued
 
 - `ConnectFrame::makeDisconnect` (a 44-byte DISCONNECT) had no caller outside test_protocol.cpp; every

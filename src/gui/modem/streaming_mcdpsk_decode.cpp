@@ -110,14 +110,17 @@ bool StreamingDecoder::mcDpskCw0IsFrameHeader(const std::vector<float>& soft_bit
             (data[0] == v2::kWhitenedMagic0 && data[1] == v2::kWhitenedMagic1));
 }
 
-bool StreamingDecoder::retryMcDpskFirstFrameConstellation(const std::vector<float>& frame_buffer,
-                                                          float decode_cfo,
-                                                          std::vector<float>& soft_bits,
-                                                          size_t frame_sync_abs) {
+// A one-codeword frame (a control frame, the handshake's) keyed at another rung of the session's
+// ladder: demodulate the first codeword at each other rung; on a frame header, leave the waveform at
+// that rung with its soft bits in soft_bits and return true. Otherwise restore the configured rung and
+// its demodulation (the false-lock test, the PING decision and the metrics downstream see what they
+// saw before) and return false.
+bool StreamingDecoder::decodeMcDpskFrameAtOtherRung(const std::vector<float>& frame_buffer,
+                                                    float decode_cfo,
+                                                    std::vector<float>& soft_bits) {
     auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
-    if (!mc || frame_buffer.empty() || mcDpskCw0IsFrameHeader(soft_bits, code_rate_)) {
-        return false;
-    }
+    if (!mc || frame_buffer.empty()) return false;
+    if (mcDpskCw0IsFrameHeader(soft_bits, code_rate_)) return true;
     const Modulation configured = mc->getModulation();
     const SampleSpan frame(frame_buffer.data(), frame_buffer.size());
     for (const Modulation alt : protocol::connection_policy::kMcDpskRungModulations) {
@@ -136,15 +139,23 @@ bool StreamingDecoder::retryMcDpskFirstFrameConstellation(const std::vector<floa
                       log_prefix_.c_str(), modulationToString(alt),
                       modulationToString(configured));
             soft_bits = std::move(alt_bits);
-            return false;
+            return true;
         }
     }
-    // Nothing decodes: restore the configured constellation and its demodulation, so the
-    // false-lock test, the PING decision and the metrics downstream see what they saw before.
     mc->configure(configured, code_rate_);
     mc->setFrequencyOffset(decode_cfo);
     processWaveformForCodewords(frame, 1);
     soft_bits = mc->getSoftBits();
+    return false;
+}
+
+bool StreamingDecoder::mcDpskFirstFrameLostWithData(const std::vector<float>& frame_buffer,
+                                                    const std::vector<float>& soft_bits,
+                                                    size_t frame_sync_abs) {
+    auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
+    if (!mc || frame_buffer.empty() || mcDpskCw0IsFrameHeader(soft_bits, code_rate_)) {
+        return false;
+    }
 
     // Loss evidence for the rate controller, but only for a burst that carried data: the data
     // section must read above this burst's own inter-chirp noise (a bare PING chirp, or a sync on

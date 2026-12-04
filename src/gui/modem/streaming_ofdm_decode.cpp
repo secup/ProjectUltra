@@ -1601,10 +1601,11 @@ void StreamingDecoder::decodeCurrentFrame() {
         frame_len < mcDpskFullFirstFrameSamples();
     if (mc_staged_slice) {
         // BUG-MCDPSK-CONTROL-WAITS-DATA-SPAN / BUG-MCDPSK-FIRST-FRAME-LOOKAHEAD-LATENCY: a slice
-        // shorter than the longest frame the peer may send. A frame header goes on to the v2 path
+        // shorter than the longest frame the peer may send. A frame header (at the configured rung or
+        // another of the ladder: a control frame keyed at the sender's rung) goes on to the v2 path
         // (a control frame); a compact data frame that decodes is delivered; anything else waits
         // for the next stage and is decoded there as before.
-        if (mcDpskCw0IsFrameHeader(soft_bits, code_rate_)) {
+        if (decodeMcDpskFrameAtOtherRung(frame_buffer, decode_cfo, soft_bits)) {
             LOG_MODEM(INFO, "[%s] MC-DPSK control frame decoded from its own span (%zu samples)",
                       log_prefix_.c_str(), frame_len);
         } else {
@@ -1646,10 +1647,14 @@ void StreamingDecoder::decodeCurrentFrame() {
                 return;
             }
         }
+        // A one-codeword frame (a control frame) keyed at another rung decodes at once: try the other
+        // rungs before waiting a 16-FSK frame's span (~7 s of audio) for a lost 16-FSK data frame.
+        const bool other_rung_frame =
+            decodeMcDpskFrameAtOtherRung(frame_buffer, decode_cfo, soft_bits);
         // The frame failed at every DPSK rung in a DPSK-sized window. If the session can drop to
         // 16-FSK below the configured rung and the data section carries energy, wait for a 16-FSK
         // frame's span and try again (the compact first-frame decode iterates every rung).
-        if (!mc_mfsk_lookahead_pending_ && mcDpskCompactActive() &&
+        if (!other_rung_frame && !mc_mfsk_lookahead_pending_ && mcDpskCompactActive() &&
             mcDpskMfskLookaheadWanted(frame_buffer)) {
             mc_mfsk_lookahead_pending_ = true;
             state_ = DecoderState::SYNC_FOUND;
@@ -1659,7 +1664,7 @@ void StreamingDecoder::decodeCurrentFrame() {
         }
         mc_mfsk_lookahead_pending_ = false;
         const bool lost_data_frame =
-            retryMcDpskFirstFrameConstellation(frame_buffer, decode_cfo, soft_bits, frame_sync_abs);
+            !other_rung_frame && mcDpskFirstFrameLostWithData(frame_buffer, soft_bits, frame_sync_abs);
         if (mcDpskCompactActive() && !mcDpskCw0IsFrameHeader(soft_bits, code_rate_)) {
             ++mc_first_frame_failures_in_row_;
             mc_lost_compact_first_frame = lost_data_frame;

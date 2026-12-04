@@ -1058,14 +1058,16 @@ private:
     // magic, or a whitened control frame's).
     bool mcDpskCw0IsFrameHeader(const std::vector<float>& soft_bits, CodeRate rate);
     // MC-DPSK rate change: a connected burst's first frame whose first codeword fails at the
-    // configured constellation is re-demodulated at the other data constellations; on success the
-    // waveform stays there (the rest of the burst shares it) and soft_bits are replaced. Returns
-    // true when nothing decoded and the frame's data section carried a frame (energy above the
-    // burst's own inter-chirp noise, or a chirp that proves the burst): a lost DATA frame, not a
-    // bare chirp or a sync on noise.
-    bool retryMcDpskFirstFrameConstellation(const std::vector<float>& frame_buffer,
-                                            float decode_cfo, std::vector<float>& soft_bits,
-                                            size_t frame_sync_abs);
+    // configured constellation is re-demodulated at the other data constellations; on a frame
+    // header the waveform stays there (the rest of the burst shares it), soft_bits are replaced and
+    // the result is true. Otherwise the configured demodulation is restored (soft_bits with it).
+    bool decodeMcDpskFrameAtOtherRung(const std::vector<float>& frame_buffer, float decode_cfo,
+                                      std::vector<float>& soft_bits);
+    // After decodeMcDpskFrameAtOtherRung found nothing: true when the frame's data section carried
+    // a frame (energy above the burst's own inter-chirp noise, or a chirp that proves the burst) -
+    // a lost DATA frame, not a bare chirp or a sync on noise. Reported once per reception.
+    bool mcDpskFirstFrameLostWithData(const std::vector<float>& frame_buffer,
+                                      const std::vector<float>& soft_bits, size_t frame_sync_abs);
     // BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST: a compact burst whose FIRST frame was lost (a real
     // frame, not a header) continues at its fixed positions like one that lost a middle frame
     // (INV-MCDPSK-FRAME-001). False when the session's window holds a single frame, and on a

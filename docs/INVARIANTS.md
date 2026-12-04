@@ -1309,13 +1309,14 @@ on the receiver's command in a tone ACK, or one rung down before an ARQ tick tha
 shares sps, code rate and codewords per frame (`kMcDpskRungModulations`), so the ARQ geometry and
 the frames already cut stay valid. The receiver never assumes the sender heard its command: a
 connected burst's first frame whose first codeword fails is re-demodulated at the other
-constellation before any false-lock or PING verdict (`retryMcDpskFirstFrameConstellation`), and the
+constellation before any false-lock or PING verdict (`decodeMcDpskFrameAtOtherRung`, at the control
+stage already since BUG-MCDPSK-OTHER-RUNG-CONTROL-WAITS), and the
 first-frame look-ahead covers one DBPSK codeword (`MCDPSKWaveform::getMinSamplesForFrame`).
 **Why:** a lost ACK would otherwise leave the two ends on different constellations with no way
 back. A mid-burst change would need per-codeword trial decoding (continuation frames carry no
 preamble), and changing the codeword count aborts in-flight frames (`setFixedFrameGeometry`).
 **Test:** `StreamingMCDPSK` (`TURN_REQUEST at DQPSK at a DBPSK receiver` and at a 16-FSK-F
-receiver: a control frame through `retryMcDpskFirstFrameConstellation`, disabling the retry fails it,
+receiver: a control frame through `decodeMcDpskFrameAtOtherRung`, disabling the retry fails it,
 verified 2026-12-04; `compact DQPSK burst at a DBPSK receiver` and the reverse: a DATA burst through
 the compact first frame's own rung search), `ConnectionPolicy` `test_mcdpsk_rate_controller`. (Until
 2026-12-04 the retry was proven on a 3-frame v2 DATA burst; MC-DPSK DATA is compact-only now.)
@@ -1339,7 +1340,7 @@ instead of waiting out its timeout. The window cap and the search hand-back keep
 eating the next burst, which the sender queues back to back.
 A LOST FIRST frame continues the burst too (BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST, 2026-12-02): when
 no rung decodes it, the v2 path (a 16-FSK control frame decodes there) fails as well, and its own data
-span carried a frame (`retryMcDpskFirstFrameConstellation` returns true: energy over the burst's noise,
+span carried a frame (`mcDpskFirstFrameLostWithData` returns true: energy over the burst's noise,
 or a proving chirp) yet read under 0 dB in-band (`mc_lost_first_frame_strong_` false: every MC-DPSK
 rung decodes from <= -3 dB, so a stronger frame that failed was not a fade of ours - an OFDM frame's dual
 chirp, interference; over digital silence it counts as strong), the primary decoder (never a dual-listen
