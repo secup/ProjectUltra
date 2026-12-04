@@ -8,6 +8,15 @@ Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
 
 ## Active Issues
 
+### BUG-R13-FRAME-SIZE-VS-CODEC (open, 2026-12-04) — P3: a forced R1/3 sizes frames for a code the LDPC codec does not have
+
+The LDPC codec implements R1/4, R1/2, R2/3, R3/4 and R5/6 (`LDPCEncoder` base matrices;
+`LDPCCodec::getInfoBitsForRate` falls back to 324 bits for anything else), but
+`v2::getInfoBitsForRate` sizes R1/3 at 216 information bits (and R7/8 falls to 162). No automatic
+path selects R1/3; `ULTRA_FORCE_DATA_RATE=R1_3` (waveform_selection.hpp) can, and the ConnectionAdaptive
+8-byte-capacity fixtures force it under their LDPC pin. Fix with the LDPC data-frame removal: the force
+parser accepts only implemented rates, and one rate table (the codec's) sizes both.
+
 ### BUG-BURST-BUDGET-COUNTS-ABSENT-CHIRP (open, 2026-12-04) — P2: every warm wideband group is sized as if its descriptor carried the 1.2 s chirp
 
 `connection_policy::wideOFDMBurstAirtimeMs` adds `kWideOFDMFullAnchorExtraMs` (2 x 500 ms chirp +
