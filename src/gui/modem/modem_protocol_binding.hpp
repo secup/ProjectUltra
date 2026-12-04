@@ -149,11 +149,6 @@ inline void wireModemToProtocol(ModemEngine& modem,
                     modem.getDopplerCoherenceScore(), modem.getDopplerCoherenceValid(),
                     modem.getDopplerCoherenceDopplerHz());
             }
-            // RX-AUTHORITY PREDICTIVE: the group's per-carrier SNR snapshot —
-            // delivered AND cratered groups alike (constellation-independent;
-            // the survivor-bias kill). Must land BEFORE onBurstGroupReceived:
-            // the verdict this group's ACK carries consumes it.
-            protocol.setBurstCarrierGammas(modem.getLastGroupCarrierGammas());
             // ULTRA_RATE_EVM: the group's per-frame effective SNR for the rate selector.
             protocol.setBurstFrameEvms(modem.getLastGroupEvmSnrFrames());
             protocol.setBurstFrameTemporalCvs(modem.getLastGroupTemporalCvFrames());

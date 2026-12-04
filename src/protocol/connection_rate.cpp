@@ -2151,9 +2151,6 @@ void Connection::resetOfdmLadderState() {
     rx_authority_cmd_ = 0;
     tx_authority_last_obeyed_ = 0;
     rx_auth_clean_streak_ = 0;
-    rx_auth_gamma_count_ = 0;
-    rx_auth_gamma_next_ = 0;
-    for (auto& v : rx_auth_gamma_ring_) v.clear();
     burst_obs_snr_db_ = -1.0f;
     burst_obs_fading_ = -1.0f;
     burst_obs_coh_valid_ = false;

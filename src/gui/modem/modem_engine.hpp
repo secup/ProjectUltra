@@ -247,11 +247,6 @@ public:
         }
         return remaining;
     }
-    const std::vector<float>& getLastGroupCarrierGammas() const {
-        static const std::vector<float> kEmpty;
-        return streaming_decoder_ ? streaming_decoder_->getLastGroupCarrierGammas()
-                                  : kEmpty;
-    }
     // Decoder callbacks the protocol installs. They are stored and wired on every decoder through
     // wireDecoderRoleCallbacks: a decoder that is not the primary (dual-listen's listener) never
     // reports its failures (docs/DUAL_LISTEN_DESIGN_2026_11_11.md).

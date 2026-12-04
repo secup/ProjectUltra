@@ -686,9 +686,6 @@ public:
         }
         return end > fed ? end - fed : 0;
     }
-    const std::vector<float>& getLastGroupCarrierGammas() const {
-        return last_group_carrier_gammas_;  // decode-thread only (group callback)
-    }
     void setRealTimeAudio(bool v) { sync_controller_.real_time_audio_ = v; }
     void setAnchoredBurstNoGroupCallback(std::function<void(bool payload_seen)> cb) {
         anchored_burst_no_group_callback_ = std::move(cb);
@@ -1707,23 +1704,12 @@ private:
         DecodeResult result;
     };
     std::vector<PredecodedFrame> burst_predecoded_;
-    // RX-AUTHORITY PREDICTIVE (docs/RX_AUTHORITY_PREDICTIVE_2026_07_07.md):
-    // per-carrier linear-SNR accumulator across the current group's successfully
-    // demodulated frames (constellation-independent — craters contribute too;
-    // hosted here because the demodulator is recreated per group). Consumed into
-    // last_group_carrier_gammas_ (normalized to the in-band scale) just before
-    // the group callback fires; the binding forwards it to the Connection.
-    std::vector<double> burst_gamma_sum_;
-    size_t burst_gamma_frames_ = 0;
-    std::vector<float> last_group_carrier_gammas_;
     // Per-physical-frame finalized EVM observations for the last group. Missing
     // provenance is retained as NaN at its physical position; the group scalar
     // is published only with complete, geometry-proven coverage.
     std::vector<float> last_group_evm_snr_frames_;
     std::vector<float> last_group_temporal_cv_frames_;
     std::vector<size_t> last_group_evm_carrier_counts_;
-    void accumulateBurstCarrierGamma();
-    void finalizeGroupCarrierGammas();
     void finalizeGroupEvmSnr(bool geometry_proven, int expected_physical_frames);
     // GEOMETRIC ACK GATE: absolute sample at which the burst currently
     // being received stops ARRIVING. An accepted expected full anchor first

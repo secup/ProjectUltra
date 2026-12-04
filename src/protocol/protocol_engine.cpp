@@ -493,11 +493,6 @@ void ProtocolEngine::onBurstGroupReceived(uint16_t group_seq,
     dispatchPendingCallbacks();
 }
 
-void ProtocolEngine::setBurstCarrierGammas(const std::vector<float>& gammas) {
-    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
-    connection_.setBurstCarrierGammas(gammas);
-}
-
 void ProtocolEngine::setBurstFrameTemporalCvs(const std::vector<float>& tcv) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     connection_.setBurstFrameTemporalCvs(tcv);

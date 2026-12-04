@@ -127,8 +127,6 @@ public:
     float getLastPilotSymbolMeanCV() const override;
     float getLastLTSSignalPower() const override;
     float getLastLTSChannelMagnitude() const override;
-    std::vector<float> getCarrierGammaSnapshot() const override;
-    float getLastLTSNoiseVariance() const override;
     float getLastLTSResidualCFOHz() const override;
     cpe_cfo::FrameMeasurement getFrameCfoMeasurement() const override;
     float getLastLTSPairChi() const override;

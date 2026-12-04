@@ -733,18 +733,6 @@ public:
                    : 0.0f;
     }
 
-    // RX-AUTHORITY PREDICTIVE: the group's per-carrier linear-SNR snapshot
-    // (in-band-normalized), delivered AND cratered groups (survivor-bias kill).
-    // Ring of the last kRxAuthGammaRing snapshots; an up-jump target must pass
-    // EESM prediction on ALL fresh ones (docs/RX_AUTHORITY_PREDICTIVE_2026_07_07.md).
-    void setBurstCarrierGammas(const std::vector<float>& gammas) {
-        if (gammas.empty()) return;
-        rx_auth_gamma_ring_[rx_auth_gamma_next_] = gammas;
-        rx_auth_gamma_time_[rx_auth_gamma_next_] = std::chrono::steady_clock::now();
-        rx_auth_gamma_next_ = (rx_auth_gamma_next_ + 1) % kRxAuthGammaRing;
-        if (rx_auth_gamma_count_ < kRxAuthGammaRing) ++rx_auth_gamma_count_;
-    }
-
     // Software-ALC sender side: fires when a decoded tone-burst ACK carries a
     // non-hold drive advisory (1=up, 2=down) while we have in-flight data. Runs
     // under the ProtocolEngine mutex — the host must NOT call back into the
@@ -1364,13 +1352,6 @@ private:
     // Consecutive clean (all_ok) group verdicts at the receiver: burst-ceiling prediction and
     // the latent selector's escalation evidence.
     int rx_auth_clean_streak_ = 0;
-    // RX-AUTHORITY PREDICTIVE state (see setBurstCarrierGammas).
-    static constexpr size_t kRxAuthGammaRing = 4;
-    static constexpr int64_t kRxAuthGammaMaxAgeMs = 180000;
-    std::array<std::vector<float>, kRxAuthGammaRing> rx_auth_gamma_ring_;
-    std::array<std::chrono::steady_clock::time_point, kRxAuthGammaRing> rx_auth_gamma_time_;
-    size_t rx_auth_gamma_next_ = 0;
-    size_t rx_auth_gamma_count_ = 0;
     // GROUP-SIZE LEVER: consecutive clean (full-retire, no-hole) ack rounds at
     // the current rung; >=2 unlocks the escalated burst-airtime ceiling.
     int burst_clean_group_streak_ = 0;

@@ -292,9 +292,6 @@ public:
     // Last OFDM LTS channel metrics. Non-OFDM waveforms return safe defaults.
     virtual float getLastLTSSignalPower() const { return 1.0f; }
     virtual float getLastLTSChannelMagnitude() const { return 1.0f; }
-    // RX-AUTHORITY PREDICTIVE: per-data-carrier linear SNR snapshot (OFDM only).
-    virtual std::vector<float> getCarrierGammaSnapshot() const { return {}; }
-    virtual float getLastLTSNoiseVariance() const { return 0.0f; }
     virtual float getLastLTSResidualCFOHz() const { return 0.0f; }
     // What the last frame measured about its own CFO error (OFDM; src/ofdm/cpe_cfo.hpp).
     virtual cpe_cfo::FrameMeasurement getFrameCfoMeasurement() const { return {}; }

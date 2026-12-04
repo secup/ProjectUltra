@@ -10,6 +10,20 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — the dead carrier-gamma pipeline deleted (and the unused LTS-noise getter)
+
+Every OFDM data frame of a burst group had its per-carrier |H_k|^2/sigma^2 snapshot copied out of the
+demodulator (`getCarrierGammaSnapshot`), summed per group in the decoder, renormalized to the in-band
+SNR at the group's end, handed through the binding and `ProtocolEngine` to
+`Connection::setBurstCarrierGammas`, and stored in a four-deep ring - which nothing read. Its consumer
+(the "RX-authority predictive" EESM up-jump gate, docs/RX_AUTHORITY_PREDICTIVE_2026_07_07.md) went
+with the legacy SNR-anchor ladder (R14, 2026-11-25); the code's own comment said only the
+`ULTRA_GAMMA_DOMAIN_LOG` diagnostic fed on it, deleted today. Deleted: the accumulator, the finalize
+step, the getters on the decoder, engine, waveform and demodulator, the binding call, the
+`ProtocolEngine`/`Connection` setters and the ring. `getLastLTSNoiseVariance` lost its last caller
+with `ULTRA_COH_DIAG` and went too. `protocol/link_abstraction.hpp` (EESM model, used by
+`measure_ack_fer` and its test) stays. No behaviour change: nothing read the values.
+
 ## 2026-12-04 — obsolete diagnostic and genie knobs deleted
 
 Operator-requested dead-code cleanup of the real-time receive paths. Every knob below was default-off,

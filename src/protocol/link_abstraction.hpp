@@ -29,7 +29,8 @@
 // ---------------------------------------------------------------------------
 // THE GAMMA CONVENTION, AND WHY ITS ABSOLUTE SCALE DOES NOT MATTER
 // ---------------------------------------------------------------------------
-// The input grid is OFDMDemodulator::getCarrierGammaSnapshot(): per data carrier,
+// The input grid is per data carrier (the caller builds it from the demodulator's channel
+// estimate; the decoder-side snapshot and its dead consumer were deleted 2026-12-04):
 //     gamma_k = |H_k|^2 / noise_variance
 // Both terms are receiver-internal, and the value is known to sit ~11 dB above
 // the dial (the +8.70 dB legacy anchor offset plus the sigma^2_bin/2 factor
