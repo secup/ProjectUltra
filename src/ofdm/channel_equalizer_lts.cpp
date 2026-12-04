@@ -6,7 +6,6 @@
 #include "lts_cfo_update.hpp"
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include "demodulator_impl.hpp"
 #include "demodulator_constants.hpp"
 #include "sim/channel_calibration.hpp"
@@ -17,20 +16,6 @@
 namespace ultra {
 
 using namespace demod_constants;
-
-namespace {
-
-// ULTRA_CHEST_NOISE_SCALE — corrects the 3.01 dB decode-path noise-scale error (see the
-// derivation at the assignment site). DEFAULT-OFF. Deliberately NOT a function-local
-// `static const`: that latches the env on first call, so one process could only ever see one
-// value and an in-process comparison would be impossible. This is read once per LTS
-// estimate, never on a per-symbol hot path.
-bool chestNoiseScaleFixEnabled() {
-    const char* e = std::getenv("ULTRA_CHEST_NOISE_SCALE");
-    return e != nullptr && e[0] != '\0' && e[0] != '0';
-}
-
-}  // namespace
 
 void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power,
                                                   float noise_power,
@@ -614,7 +599,8 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
             float lts_snr = lts_signal_power / std::max(lts_noise_var, 1e-10f);
             lts_snr = std::max(3.16f, std::min(10000.0f, lts_snr));
 
-            // ULTRA_CHEST_NOISE_SCALE (DEFAULT-OFF) — the 3.01 dB scale error.
+            // THE 3.01 dB DECODE-PATH SCALE (a known, measured inconsistency; I1 in
+            // noise_variance_contract.hpp).
             //
             // `lts_noise_var` is NOT the per-symbol data noise. With h0 = H + n0 and
             // h1 = H + n1 (E|n|² = σ²_bin each), diff = n1 - n0 so E|diff|² = 2σ²_bin, and
@@ -622,23 +608,25 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
             // variance of the AVERAGED two-LTS channel estimate (σ²_Havg). The meter path
             // already knows this and doubles it (`lts_diff_single_symbol_var` below). The
             // DECODE path does not, so every consumer receives a value 3.01 dB optimistic:
-            //   equalize.cpp:612,639  MMSE denominator h_power + noise_variance  (under-
-            //                         regularised, worst exactly in the nulls that matter)
-            //   equalize.cpp:619,690  carrier_noise_var -> LLR sigma^2  (over-confident LLRs)
-            //   equalize.cpp:541      reliability_noise_var -> softGrayZone + erasure gate
+            //   equalize()  MMSE denominator h_power + noise_variance  (under-regularised,
+            //               worst exactly in the nulls that matter)
+            //   equalize()  carrier_noise_var -> LLR sigma^2  (over-confident LLRs)
+            //   equalize()  reliability_noise_var -> carrier erasure gate
             // All three want single-symbol sigma^2_bin = 2 * lts_noise_var.
             //
-            // WHY THIS MIGHT MATTER MORE THAN IT LOOKS: it makes the MMSE denominator
-            // INTERNALLY INCONSISTENT with its numerator. That is a candidate explanation
-            // for part of the LTS-freeze genie (deleted 2026-12-04) measuring WORSE than baseline (2/30 vs
-            // 14/30, Good@20 s7) — though that oracle is NOT perfect CSI (one noisy LTS
-            // snapshot, see genie_true_h.hpp): with the noise term mis-scaled by 2x,
-            // conj(H)Y/(|H|^2+nv) uses a denominator that no longer matches its numerator.
+            // What bounds it: the LLR sigma^2 is floored by the measured total-error noise
+            // (measured_llr_noise.hpp, always on: v_c = max(model, measured residual floor) at
+            // the end of equalize()), so an optimistic model cannot make the LLRs more
+            // confident than the frame's own decision residual allows. The doubled value
+            // (formerly the default-off experiment ULTRA_CHEST_NOISE_SCALE, deleted 2026-12-04)
+            // measured a wash before that floor existed (ITU Good @20, 4 seeds x n=100: QPSK
+            // R3/4 93.5->93.5, 8PSK R2/3 82.2->81.0, 16QAM R2/3 51.0->49.8, R3/4 27.8->26.8):
+            // the MMSE regulariser is not the binding constraint. Changing the scale here is a
+            // behaviour change and needs its own measurement.
             //
-            // The no-second-LTS fallback at :774 (signal_power / DEFAULT_SNR_LINEAR) already
-            // carries data-noise semantics and is untouched.
-            noise_variance = chestNoiseScaleFixEnabled() ? (2.0f * lts_noise_var)
-                                                         : lts_noise_var;
+            // The no-second-LTS fallback below (signal_power / DEFAULT_SNR_LINEAR) already
+            // carries data-noise semantics.
+            noise_variance = lts_noise_var;
             estimated_snr_linear = lts_snr;
             // NOISE SOURCE: the meter
             // must measure noise IN THE OCCUPIED BAND. The guard bins sit just

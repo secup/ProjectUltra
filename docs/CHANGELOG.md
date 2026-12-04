@@ -79,6 +79,52 @@ all 12 pairs; 10 within 0-3 s; Moderate 20 no filter 53 -> 71 s on one lost tone
 44.2 s, ALPHA timed out at 55.6 s), not a rate decision. Neutral on these cases: the over-prediction
 needs erased carriers while the link sits several rungs below the target.
 
+## 2026-12-04: the last PHY A/B switches deleted (pilot spacing, chest noise scale); every remaining knob classified
+
+**Why:** operator decision (2026-12-04): defaults are the only path. The 12-feature cleanup earlier
+today (015752ee) left two candidates; a scan of every `getenv("ULTRA_...")` in src/ and include/ found
+no other A/B / experiment switch. Zero behaviour change under the defaults.
+
+**Deleted (the getenv, the off/experiment branch and the helpers only it reached):**
+- `ULTRA_R12_PILOT_SPACING`, `ULTRA_R23_PILOT_SPACING`, `ULTRA_R34_PILOT_SPACING` - the coherent pilot
+  grid is the per-rate default of `ofdm_link_adaptation::recommendedPilotSpacing` only (sp8 at R1/2,
+  R2/3, R3/4; sp5 at 32/64QAM R3/4 and in the R1/4-R1/3 survival band; differential grids unchanged);
+  the `envSpacing` lambda (no other caller) is gone. The grid is part of the air format (both stations
+  derive it from the signaled mod/rate), so the override was a lockstep A/B lever only. The per-rate
+  switch stays: it is not one constant for every rate.
+- `ULTRA_CHEST_NOISE_SCALE` - the default-off experiment that doubled the decode-path LTS noise;
+  `chestNoiseScaleFixEnabled` and the `<cstdlib>` include it alone needed are gone,
+  `noise_variance = lts_noise_var` (`channel_equalizer_lts.cpp:629`) is the only assignment. The 3.01
+  dB decode-path scale is still a fact of the shipped path and stays documented (assignment site; I1
+  in `noise_variance_contract.hpp`): the LTS-difference estimate is the averaged two-LTS variance
+  sigma_bin^2/2, the meter path doubles it, the decode path does not. Its effect on the LLRs is bounded
+  by the always-on measured total-error noise (`measured_llr_noise.hpp`: each cell's LLR sigma^2 is
+  max(model, measured residual floor)); the MMSE regulariser and erasure gate still see the halved
+  value, which measured a wash (2026-07-29, before that floor existed). Not "fixed": that is a
+  behaviour change that needs its own measurement. The contract's register file:line (all stale) were
+  refreshed and a `softGrayZone` consumer that no longer exists was dropped.
+
+**Kept (every other `ULTRA_*` read in src/ and include/, by class):**
+
+| Class | Knobs |
+|---|---|
+| Operator / rig setting | `ULTRA_AUDIO_BUFFER`, `ULTRA_TX_LEADIN_MS`, `ULTRA_TX_TAIL_MS`, `ULTRA_TX_ACK_LEADIN_MS`, `ULTRA_ALC_MAX_DRIVE`; rig calibrations of measured thresholds: `ULTRA_ALC_LOW_DB`, `ULTRA_ALC_CLIP_CF_DB`, `ULTRA_OFDM_FLOOR_AWGN_DB`, `ULTRA_OFDM_FLOOR_GOOD_DB` (a real radio's distortion moves the OFDM waterfall) |
+| Bench switch | `ULTRA_PEAK_CONTROL`, `ULTRA_PAPR_SNR_CORRECTION`, `ULTRA_RX_BLANKER`, `ULTRA_SOFTWARE_ALC` |
+| Forced mode / diagnostic override | `ULTRA_FORCE_WAVEFORM`, `ULTRA_FORCE_DATA_MOD`, `ULTRA_FORCE_DATA_RATE`, `ULTRA_FORCE_MCDPSK_RUNG`, `ULTRA_LOCK_RATE`, `ULTRA_FRAME_CW`, `ULTRA_MAX_OFDM_RATE`, `ULTRA_MAX_BURST_AIRTIME_MS`, `ULTRA_MCDPSK_WINDOW_CAP`, `ULTRA_DIAG_FORCE_SYNC_CFO` |
+| Simulator | `ULTRA_SIM_PAPR_PENALTY`, `ULTRA_SIM_TX_PEAK`, `ULTRA_CHANNEL_DELAY_MS`, `ULTRA_CHANNEL_DOPPLER_HZ` |
+| Logging / diagnostic | `ULTRA_PHY_DIAG_LOG`, `ULTRA_BURST_RMS_DIAG`, `ULTRA_CARRIER_SENSE_DEBUG`, `ULTRA_E2E_DEBUG_LOG`, `ULTRA_EQ_TRACE`, `ULTRA_GENIE_DEBUG`, `ULTRA_GENIE_VERIFY`, `ULTRA_HARQ_DEBUG_LOG` (+ `_SEQ` / `_CW` filters), `ULTRA_TONE_ACK_TRACE`, `ULTRA_TXLAT_DIAG`, `ULTRA_DIAGNOSTICS_DIR`, `ULTRA_GUI_OPERATOR_EVENT_DRAIN_LIMIT` / `_EVENT_QUEUE_LIMIT` / `_LOG_SUPPRESS`, `ULTRA_TNC_ACCUM_PROBE`, `ULTRA_TNC_FLUSH_LOG` |
+
+**Tests:** none set, pinned or exercised either knob; no gate script, tool or CTest `ENVIRONMENT` set
+them. Nothing to rewrite.
+
+**Docs:** MODEM_INFRASTRUCTURE_MAP §6 intro and the two knob rows (REMOVED, with the surviving
+default's file:line), §8; REMOVAL_BACKLOG DONE section + completed row (and the earlier KEEP note on
+`ULTRA_CHEST_NOISE_SCALE`); `noise_variance_contract.hpp` I1 and register. CLAUDE.md never named them.
+
+**Verify:** build clean (no new warnings); `ctest --test-dir build -j2 -E
+"TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"` 129/129 passed; replay corpus
+(`tools/replay_corpus.sh`, 15 cases / 30 bundles, base 015752ee vs this change): IDENTICAL.
+
 ## 2026-12-04: an MC-DPSK control frame at another rung decodes at the control stage (BUG-MCDPSK-OTHER-RUNG-CONTROL-WAITS)
 
 **Broken:** the staged first slice of a connected compact MC-DPSK sync (2026-11-27) tried a frame

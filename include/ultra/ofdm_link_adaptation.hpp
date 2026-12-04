@@ -34,27 +34,22 @@ inline int recommendedPilotSpacing(Modulation mod, CodeRate rate) {
         // - R1/4, R1/3 (survival band): dense pilots for robust tracking. When the
         //   adaptive controller falls to these rates the channel is rough, so
         //   the pilot-density saving is the WRONG trade.
-        // ULTRA_R34/R23/R12_PILOT_SPACING override the per-rate default.
-        const auto envSpacing = [](const char* name, int default_value) {
-            if (const char* env = std::getenv(name)) {
-                const int v = std::atoi(env);
-                if (v >= 5 && v <= 20) return v;
-            }
-            return default_value;
-        };
+        // The grid is part of the air format (both stations derive it from the signaled
+        // mod/rate), so it has no runtime override (the lockstep A/B switches
+        // ULTRA_R12/R23/R34_PILOT_SPACING were deleted 2026-12-04).
         switch (rate) {
             case CodeRate::R3_4:
                 if (mod == Modulation::QAM32 || mod == Modulation::QAM64) {
                     return 5;
                 }
-                return envSpacing("ULTRA_R34_PILOT_SPACING", 8);
+                return 8;
             case CodeRate::R2_3:
                 // Sparse pilots (8, matching R3/4) — the rate controller only sits at
                 // R2/3 on clean channels. GUI-measured (Good@20, 5 seeds): vs dense sp5,
                 // sp8 is +45% on 16QAM R2/3 (worst sp8 seed > best sp5 seed) and +3% on
                 // QPSK R2/3 — denser pilots cost data carriers with no worst-seed
                 // robustness payoff.
-                return envSpacing("ULTRA_R23_PILOT_SPACING", 8);
+                return 8;
             case CodeRate::R1_2:
                 // FIXED-GRID BAND: R1/2 shares the sp8 grid with R2/3/R3/4 across ALL
                 // coherent modulations. The 16QAM R1/2 rung is crossed on every
@@ -63,7 +58,7 @@ inline int recommendedPilotSpacing(Modulation mod, CodeRate rate) {
                 // measured >= sp5 even where dense pilots were assumed to matter, so the
                 // whole QPSK-R2/3..16QAM-R2/3 ladder is ONE grid and switches within it
                 // are descriptor-only.
-                return envSpacing("ULTRA_R12_PILOT_SPACING", 8);
+                return 8;
             case CodeRate::R1_4:
             case CodeRate::R1_3:
             default:

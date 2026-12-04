@@ -689,10 +689,39 @@ longer sets the knob. No tool, gate script or CTest `ENVIRONMENT` set any of the
 
 **KEEP (anti-footgun):** `ULTRA_PEAK_CONTROL` (a bench switch: a bench whose noise tracks the signal,
 and the EvmRateSelector / PeakControl tests' off arm), `ULTRA_CHEST_NOISE_SCALE` (default OFF; it
-documents a real 3.01 dB scale inconsistency measured as a wash - deleting it is a separate decision),
+documents a real 3.01 dB scale inconsistency measured as a wash - deleting it is a separate decision;
+deleted later the same day, see the next section),
 `ULTRA_MCDPSK_WINDOW_CAP` (a diagnostic window cap, a no-op unset; FORCE/DIAG like `ULTRA_FORCE_*`),
 `EvmRateSelector::best()` (hold-must-pay's lower-rung pick), the documentation blocks of the deleted
 switches (kept in `wiener_smoothing.hpp`, `acquisition_mode.hpp`, `handshake_mfsk.hpp`).
+
+## DONE 2026-12-04 — the last PHY A/B / experiment switches (pilot spacing, chest noise scale)
+
+Operator decision (2026-12-04): the shipped default is the only code path. Deleted, zero behaviour
+change under the defaults (replay corpus IDENTICAL):
+- `ULTRA_R12_PILOT_SPACING`, `ULTRA_R23_PILOT_SPACING`, `ULTRA_R34_PILOT_SPACING` - the per-rate grid of
+  `ofdm_link_adaptation::recommendedPilotSpacing` is the only one (sp8 at coherent R1/2-R3/4, sp5 at
+  32/64QAM R3/4 and R1/4-R1/3); the `envSpacing` lambda (no other caller) gone. The grid is part of the
+  air format, so the override was a lockstep A/B lever only.
+- `ULTRA_CHEST_NOISE_SCALE` - the default-off experiment that doubled the decode-path LTS noise;
+  `chestNoiseScaleFixEnabled` gone, `noise_variance = lts_noise_var` the only assignment. The 3.01 dB
+  decode-path scale stays documented as a fact (assignment site in `channel_equalizer_lts.cpp`, I1 in
+  `noise_variance_contract.hpp`, whose register file:line were refreshed), bounded on the LLRs by the
+  always-on measured total-error noise floor (`measured_llr_noise.hpp`).
+
+No test, tool, gate script or CTest `ENVIRONMENT` set any of them; no test pinned them.
+
+Scan of every remaining `getenv("ULTRA_...")` in src/ and include/ (CHANGELOG 2026-12-04 has the
+table): no A/B / experiment switch of a feature is left. What remains is operator/rig settings, bench
+switches, forced-mode/diagnostic overrides, simulator knobs and logging/diagnostic switches.
+
+**KEEP (anti-footgun):** the bench switches `ULTRA_PEAK_CONTROL`, `ULTRA_PAPR_SNR_CORRECTION`,
+`ULTRA_RX_BLANKER`, `ULTRA_SOFTWARE_ALC`; the rig-dependent calibrations `ULTRA_OFDM_FLOOR_AWGN_DB` /
+`ULTRA_OFDM_FLOOR_GOOD_DB` (a real radio's distortion moves the OFDM waterfall) and `ULTRA_ALC_LOW_DB`
+/ `ULTRA_ALC_CLIP_CF_DB`; the forced pins (`ULTRA_FORCE_*`, `ULTRA_LOCK_RATE`, `ULTRA_FRAME_CW`,
+`ULTRA_MAX_OFDM_RATE`, `ULTRA_MAX_BURST_AIRTIME_MS`, `ULTRA_MCDPSK_WINDOW_CAP`); the 3.01 dB
+documentation (do not "fix" the scale without a measurement: it is a behaviour change); the per-rate
+switch in `recommendedPilotSpacing` (it is not one constant: R1/4-R1/3 and 32/64QAM R3/4 are sp5).
 
 ## Deprecate (divergent, not yet removed)
 
@@ -727,6 +756,7 @@ _(none currently — R7 done, see Completed removals)_
 | 2026-12-04 | The single OFDM file block route and the variable-codeword (> 16 CW) OFDM DATA frame on both ends (operator simplification: files always go in burst groups). TX: `shouldUseSingleOFDMFileBlock` / `kOFDMFileBlockPayloadLimit` and its branch in `Connection::startFileTransferNow`, `FileTransferController::getSingleBlockPayload` / `buildSingleBlockPayload`, `SelectiveRepeatARQ::sendVariableDataWithFlags`, the encoder's `tx_data[12] > kMaxFixedFrameCodewords` LDPC branch. RX: `FileTransferController::processFileBlock` + `FILE_BLOCK_FIXED_OVERHEAD`, the raw CW0 "variable" peek branch, the partial-header wait after `decodeFrame`, `decodeFrame`'s sequential decode of a header past 16 CW (rejected now). Also `PhysicalDataRoundTiming::variable_frames`. **KEEP:** `PayloadType::FILE_BLOCK` 0x03 as a reserved value; the CW0 peek's fixed-count branch and `decodeFrame` Step 3 for 2..16-CW LDPC frames (multi-CW control frames); `DataFrame::makeData` / `sendDataWithTypeAndFlags` / `info_codewords` / DATA_REPAIR (MC-DPSK); `encodeFrameWithLDPC`; the CONNECT 2-CW LDPC fixed frame, 16-FSK handshake, descriptor | this change |
 | 2026-12-04 | The codeword-level repair path of the MC-DPSK v2 DATA codeword chain, on both ends (operator simplification; its last producers were gone: callsign hashes are never 0 since INV-ADDR-HASH-001, and `ultra ptx -w mcdpsk` without `-m` now sends at the default session rung). TX: the encoder's `DATA_REPAIR` branch, `SelectiveRepeatARQ::sendDataRepair` + `computeRepairGuardMs` + `suppressFullRetransmitForRepair` ("suppressed while DATA_REPAIR in flight"), `TXSlot::info_codewords` and its four repair fields, `v2::DataRepairFrame`, `encodeInfoCodewordsWithLDPC`, the NACK's codeword-bitmap branch. RX: `maybeSendCwNack` / `sendCwNack`, `handlePartialFrame` / `handleDataRepairFrame` / `tryCompletePartialRXSlot` / `clearPartialRXSlot` / `onPartialFrame` and the `RXSlot` partial fields + `PARTIAL_RX_TTL_MS`, `v2::PartialFrameCodewords`, `Connection` / `ProtocolEngine::onMCDPSKPartialFrame` (no caller), `DecodeResult::has_partial_codewords` / `partial_codewords` and every `deliver_partial*`, the MC-DPSK decoder's multi-codeword v2 DATA decode (CW0 header of a DATA chain, sequential codewords, repair merge) and its non-compact burst continuation (`continueMCDPSKBurst`'s v2 half, `can_continue_mc_dpsk`, `mc_burst_pending_*`, `mc_burst_compact_`), the ten repair/partial `ARQStats` counters, the `DATA_REPAIR` cases of `parseHeader` / `ProtocolEngine::processRxBuffer` / the traffic profile. The compact encoders now REFUSE (empty encode) a session DATA frame that does not fit and MC-DPSK DATA outside a session. Supersedes the `info_codewords` / DATA_REPAIR KEEP entries of the rows above. **KEEP:** FrameType 0x34 RESERVED (never renumber; `isDataFrame` = 0x30..0x33); `NackPayload` (the ACK's SACK bitmap) and frame-level NACK/SACK; the tone ACK bitmap; MC-DPSK and OFDM compact DATA; 1-codeword control frames and the MC-DPSK v2 path's control/handshake decode (`tryFixedConnectFrame`, the FAST and 16-FSK handshake frames, `retryMcDpskFirstFrameConstellation`); the OFDM v2 layout (pad frames, sessionless `ultra ptx` / `measure_ack_fer` DATA); `mcdpsk_data_combiner`; `SoftCombineBuffer`; `DataFrame` / `splitIntoCodewords` / `encodeFrameWithLDPC` (compact source bytes, control frames); `decodeFrame` Step 3 (no producer found, a separate candidate) | this change |
 | 2026-12-04 | The A/B switches of 12 default-on features (13 knobs: `ULTRA_WIENER_SMOOTHING`, `ULTRA_WIENER_DOPPLER_EST`, `ULTRA_HERR_LLR_K`, `ULTRA_LLR_MEASURED_NV`, `ULTRA_MCDPSK_DATA_COMBINE`, `ULTRA_NARROW_CHIRPLESS`, `ULTRA_NARROW_DESC_SKIP`, `ULTRA_NARROW_PEAK_CONTROL`, `ULTRA_NARROW_RATE_ADAPT`, `ULTRA_NARROW_RUNG_CAP`, `ULTRA_RATE_EVM` incl. FULL, `ULTRA_WAVEFORM_FOLLOW`, `ULTRA_FAST_HANDSHAKE`) and the helpers only their other arms reached; see the DONE section above. **KEEP:** `ULTRA_PEAK_CONTROL`, `ULTRA_CHEST_NOISE_SCALE`, `ULTRA_MCDPSK_WINDOW_CAP`, `EvmRateSelector::best()` | this change |
+| 2026-12-04 | The last PHY A/B / experiment switches: `ULTRA_R12_PILOT_SPACING`, `ULTRA_R23_PILOT_SPACING`, `ULTRA_R34_PILOT_SPACING` (+ `envSpacing`) and `ULTRA_CHEST_NOISE_SCALE` (+ `chestNoiseScaleFixEnabled`); see the DONE section above. **KEEP:** the bench switches, rig calibrations and forced/diagnostic overrides listed there; the 3.01 dB documentation (I1) | this change |
 | 2026-12-04 | `StopAndWaitARQ` (`src/protocol/arq.{hpp,cpp}`, alias `ARQController`), the `IARQController` interface, `createARQController` / `ARQMode` / `arqModeToString` (`src/protocol/arq_interface.{hpp,cpp}`) and CTest `StopWaitARQ` (`test_stop_wait_arq.cpp`). `Connection` holds `SelectiveRepeatARQ` by value; the factory and the interface had no caller outside tests (`test_stop_wait_arq`, one `test_selective_repeat` case, now a direct construction). **KEEP:** `SelectiveRepeatARQ` (frame-level NACK/SACK, the tone ACK bitmap) - now a concrete class with its callback types; `ARQConfig` / `ARQStats` moved into `selective_repeat_arq.hpp` unchanged. | this change |
 | 2026-12-04 | The multi-codeword OFDM LDPC decode: `decodeFrame` Step 3 (sequential 2..16-codeword LDPC frames), Step 1's `probed_fixed_cw_count` hand-off, the raw CW0 LDPC peek at the session rate in `decodeCurrentFrame` ("OFDM fixed CW0") and the small-frame recovery's 2..3-codeword re-slice ("smallframe-exact"). No OFDM sender emits a multi-codeword LDPC frame (control frames: 20 bytes = 1 R1/4 codeword; everything else: one turbo codeword) and `parseHeader` reads every control type as 1 codeword, so only a non-control LDPC header could reach it. Replay corpus IDENTICAL. Supersedes the Step 3 / CW0-peek KEEP entries of the rows above. **KEEP:** the R1/4 control fast path and Step 1's 1-CW control decode (and its decoded-but-invalid-header return, `codewords_ok = 1`), the LLR pre-empt + escalation to the session's fixed frame, the turbo decode with its chase combining and lone-rate retries, Step 2b salvage, the small-frame 1-CW retry; the MC-DPSK CW0 peek and `tryFixedConnectFrame`; `encodeFrameWithLDPC`. Still a candidate (TX, unreachable): `ConnectFrame::makeDisconnect` and the OFDM encoder's ConnectFrame `total_cw` patch. | this change |
 
