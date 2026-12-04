@@ -683,7 +683,7 @@ StandaloneGateResult runLaterLightFallbackGateTrial(bool physical_tail) {
 // A detected expected anchor with an unreadable body is the precondition for
 // later light duplicates taking the classic callback path. Pin both the initial
 // provisional arm and its reset lifecycle with a real chirp/LTS encode.
-// Frame-structure acquisition (ULTRA_BURST_ACQ=structure, the production default) locks on ANY
+// Frame-structure acquisition (the production group-start search) locks on ANY
 // frame's LTS pair: after a fade takes a group's head, on a member in mid-burst. Only a dual chirp
 // proves a STANDALONE frame at the anchor (a single OFDM frame always goes out behind one), so a
 // member decoded at a structure anchor must keep the physical air gate - no immediate ACK - and the

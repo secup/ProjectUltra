@@ -1544,7 +1544,7 @@ inline LadderRung mcDpskLadderRung(float snr_db, ChannelClassification channel, 
             // fallback.
             //
             // Never below the ROBUST_MID floor it is a margin over: when the OFDM entry floor
-            // sits under it (Good 5 dB under ULTRA_FAST) the sub-band is ROBUST_MID / ROBUST_LOW
+            // sits under it (the measured Good floor, ofdmEntryFloorGoodDb) the sub-band is ROBUST_MID / ROBUST_LOW
             // up to the OFDM floor.
             robust_dqpsk_floor = std::max(
                 robust_mid_floor, std::min(robust_mid_floor + 1.0f, ofdm_floor - 0.5f));

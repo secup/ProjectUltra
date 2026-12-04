@@ -179,7 +179,7 @@ public:
     // = 48000 / 4800 = 10 samples per Hz) and ChirpSync accepts |CFO| <= 100 Hz -> 1000 samples.
     static constexpr size_t kChirpCfoPeakLeadSamples = 10 * 100;
 
-    // Window for the connected group-start STRUCTURE search (ULTRA_BURST_ACQ=structure). The
+    // Window for the connected group-start STRUCTURE search (the only connected group-start search). The
     // first pass whose RMS probe sees a frame has the cursor in (x - probe, x - probe + step]
     // for a frame starting at x, so the frame can begin up to backtrack + probe samples into
     // the extracted window; the window must still hold the detector's whole template span

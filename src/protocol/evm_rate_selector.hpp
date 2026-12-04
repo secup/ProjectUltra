@@ -1,7 +1,7 @@
 #pragma once
 // ============================================================================
-// EFFECTIVE-SNR RATE SELECTION  (ULTRA_RATE_EVM=climb is the default via ULTRA_FAST,
-// =1 FULL is an experiment, =0 off)
+// EFFECTIVE-SNR RATE SELECTION  (ULTRA_RATE_EVM=climb is the default, =1 FULL is an experiment,
+// =0 off)
 // ============================================================================
 //
 // WHAT WAS MEASURED. Every burst data frame carries the demodulator's decision-directed,

@@ -112,8 +112,8 @@ void test_ladder_rung_selection() {
               LadderRungId::OFDM_CHIRP,
           "Moderate in-band 14 dB boundary selects OFDM_CHIRP");
 
-    // The ladder's shape around a class's OFDM entry floor, whichever floor is active (AWGN 4 and
-    // Good 5 under ULTRA_FAST, 8 and 8 with ULTRA_FAST=0): OFDM at the floor, MC-DPSK just below
+    // The ladder's shape around a class's OFDM entry floor (the measured floors, AWGN 0.5 and
+    // Good 2.0 dB, or a rig's ULTRA_OFDM_FLOOR_* override): OFDM at the floor, MC-DPSK just below
     // it, the MC-DPSK rungs only more robust as the reading falls, and DQPSK (a margin over
     // DBPSK-mid, #71) never under the DBPSK-mid floor (AWGN 5, Good 6).
     auto checkLadderShape = [](ChannelClassification ch, float ofdm_floor, float dbpsk_mid_floor,
@@ -144,10 +144,9 @@ void test_ladder_rung_selection() {
         CHECK(dqpsk_above_dbpsk, name << " ladder: DQPSK is never picked below the DBPSK-mid floor");
     };
     checkLadderShape(ChannelClassification::AWGN, ofdmEntryFloorAwgnDb(), 5.0f, "AWGN");
-    // Good OFDM entry floor = ofdmEntryFloorGoodDb(): 5 dB under ULTRA_FAST (GUI-measured),
-    // 8 dB with ULTRA_FAST=0. Good robust_mid_floor=6 ->
-    // dqpsk_floor=min(6+1.0, ofdm_floor-0.5) (7.0 at the 8 dB floor, 4.5 at 5 dB). The checks
-    // follow whichever floor is active.
+    // Good OFDM entry floor = ofdmEntryFloorGoodDb() (2.0 dB measured, ULTRA_OFDM_FLOOR_GOOD_DB
+    // overrides). Good robust_mid_floor=6 -> dqpsk_floor=max(6, min(6+1.0, ofdm_floor-0.5)) (7.0 at
+    // an 8 dB floor, 6.0 under it). The checks follow whichever floor is active.
     checkLadderShape(ChannelClassification::GOOD, ofdmEntryFloorGoodDb(), 6.0f, "Good");
     CHECK(selectLadderRung(16.9f, ChannelClassification::POOR).id ==
               LadderRungId::ROBUST_MID,

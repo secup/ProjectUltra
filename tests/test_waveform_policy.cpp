@@ -349,8 +349,8 @@ void test_entry_r23_basis_holds_for_data_aided_readings() {
 }
 
 void test_waveform_recommendations() {
-    // AWGN OFDM entry floor = ofdmEntryFloorAwgnDb(): 2.5 dB under ULTRA_FAST (the default),
-    // 8 dB with ULTRA_FAST=0 (R1/4 clean @ AWGN 8).
+    // AWGN OFDM entry floor = ofdmEntryFloorAwgnDb(): 0.5 dB measured on the peak-limited TX
+    // (ULTRA_OFDM_FLOOR_AWGN_DB overrides).
     const float awgn_ofdm_floor = ofdmEntryFloorAwgnDb();
     auto low = recommendWaveformAndRate(awgn_ofdm_floor - 0.1f, 0.00f);
     CHECK(low.waveform == WaveformMode::MC_DPSK, "AWGN below the OFDM entry floor should use MC-DPSK");
@@ -364,8 +364,8 @@ void test_waveform_recommendations() {
     CHECK(awgn.waveform == WaveformMode::OFDM_CHIRP, "AWGN in-band SNR10 should use OFDM_CHIRP");
     CHECK(awgn.rate == CodeRate::R1_2, "AWGN in-band SNR10 promotes to R1/2 (monotonicity, was R1/4)");
 
-    // Good entry floor = ofdmEntryFloorGoodDb(): 5 dB under ULTRA_FAST (GUI-measured),
-    // 8 dB with ULTRA_FAST=0. Entry lands on the R1/4 floor rung either way.
+    // Good entry floor = ofdmEntryFloorGoodDb(): 2.0 dB measured on the peak-limited TX
+    // (ULTRA_OFDM_FLOOR_GOOD_DB overrides). Entry lands on the R1/4 floor rung.
     const float good_ofdm_floor = ofdmEntryFloorGoodDb();
     auto good_below_floor = recommendWaveformAndRate(good_ofdm_floor - 0.1f, 0.30f);
     CHECK(good_below_floor.waveform == WaveformMode::MC_DPSK,

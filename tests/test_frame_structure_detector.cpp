@@ -1,5 +1,5 @@
 // Preamble-less structure acquisition (OFDMChirpWaveform::detectFrameStructure,
-// ULTRA_BURST_ACQ=structure). Uses the PRODUCTION wideband geometry (presets::balanced():
+// the connected group-start search). Uses the PRODUCTION wideband geometry (presets::balanced():
 // FFT 1024, 59 carriers, MEDIUM CP) and a real control-profile (QPSK R1/4) light frame —
 // the burst descriptor shape — so the template is checked against the modulator itself.
 //

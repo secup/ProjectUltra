@@ -653,7 +653,7 @@ StructTemplate buildStructTemplate(const ModemConfig& g, const std::vector<int>&
 }
 }  // namespace
 
-// PREAMBLE-LESS STRUCTURE ACQUISITION (ULTRA_BURST_ACQ=structure, on under ULTRA_FAST).
+// PREAMBLE-LESS STRUCTURE ACQUISITION (the only connected group-start search since 2026-12-04, R15).
 // Finds a connected-mode light frame — in particular the burst
 // descriptor that opens every group — WITHOUT a chirp. Called only for the connected
 // GROUP-START search (StreamingDecoder::searchForSync, where the dual-chirp search runs in

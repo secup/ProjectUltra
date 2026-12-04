@@ -3,7 +3,7 @@
 //
 // Its own binary because follow rides the receiver-authority ACK word: the commands are the
 // authority's rung bits. This binary runs the production defaults
-// (authority on, ULTRA_FAST on), the configuration follow ships in.
+// (authority on, the production stack), the configuration follow ships in.
 
 #include "protocol/connection.hpp"
 #include "protocol/connection_policy.hpp"

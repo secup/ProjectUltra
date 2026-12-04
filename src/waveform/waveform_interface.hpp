@@ -166,7 +166,7 @@ public:
 
     // (R4: detectShortDataSync removed — short re-anchor superseded by warm-handoff.)
 
-    // Preamble-less FRAME-STRUCTURE acquisition (ULTRA_BURST_ACQ=structure): finds a
+    // Preamble-less FRAME-STRUCTURE acquisition (the connected group-start search): finds a
     // connected-mode light frame (LTS pair + data symbols) anywhere in `samples` without a
     // chirp, for a GROUP START whose arrival time is uncertain (the role the dual chirp plays
     // in chirp mode). In-group frames keep detectDataSync. `false_alarm_budget` is the

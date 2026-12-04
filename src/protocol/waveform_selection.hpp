@@ -48,7 +48,7 @@ inline constexpr float kOFDMEntryFloorModerateDb = 14.0f;
 // GUI gate at a true AWGN 3 dB (readings 2.5-2.8, the OFDM receiver's own LTS estimate 2.9 dB):
 // QPSK R1/2 at 550-620 bps, 2 KB in 54-57 s against 207-209 s on MC-DPSK. A true 2 dB sits at the
 // boundary (sessions either climb to OFDM or stay); 1 dB stays on MC-DPSK.
-// Rig-dependent (a real radio's distortion moves the OFDM waterfall): a member of ULTRA_FAST
+// Rig-dependent (a real radio's distortion moves the OFDM waterfall):
 // ULTRA_OFDM_FLOOR_AWGN_DB overrides. Read once.
 // RE-MEASURED 2026-12-01 on the peak-limited TX (`--tx-model hardware`, the gate's default since
 // 2026-11-21; the 2.5 dB above was measured on the old average-level model): forced OFDM against

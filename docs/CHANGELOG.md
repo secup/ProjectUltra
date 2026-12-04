@@ -10,6 +10,16 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04: stale references to the deleted rig-A/B knobs corrected (docs and comments only)
+
+The map's `ULTRA_OFDM_FLOOR_GOOD_DB` / `ULTRA_OFDM_FLOOR_AWGN_DB` rows gave their defaults as 5 / 2.5 dB
+"via `ULTRA_FAST`" (8 with `ULTRA_FAST=0`); the code's defaults are 2.0 / 0.5 dB and `ULTRA_FAST` was
+deleted this morning (R19). The structure-acquisition and `ULTRA_RATE_EVM` rows still described
+`ULTRA_BURST_ACQ` / `ULTRA_FAST` as live switches. Fixed there, and in the source and test comments that
+still named `ULTRA_FAST`, `ULTRA_BURST_ACQ=structure` or the old floors (latent_rate_controller.hpp,
+evm_rate_selector.hpp, waveform_selection.hpp, connection_policy.hpp, the structure-detector headers,
+test_connection_policy.cpp, test_waveform_policy.cpp and three test headers). No code change.
+
 ## 2026-12-04 — the iterative channel estimator (`ULTRA_ITERATIVE_CHEST`) and dead decode paths deleted
 
 Operator decision (remove the rig-A/B baselines). `ULTRA_ITERATIVE_CHEST` (default off since 2026-07-29,

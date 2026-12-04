@@ -165,7 +165,7 @@ private:
     std::vector<Complex> data_sync_analytic_scratch_;
     // detectDataSync: (offset, matched-filter score) of every coarse point of one scan.
     std::vector<std::pair<int, float>> data_sync_coarse_mf_scratch_;
-    // Preamble-less structure acquisition (ULTRA_BURST_ACQ=structure): see
+    // Preamble-less structure acquisition (the connected group-start search): see
     // detectFrameStructure() in the .cpp for the statistic and its noise law.
     std::unique_ptr<FFT> structure_fft_;
     std::vector<Complex> structure_fft_in_, structure_fft_out_;
