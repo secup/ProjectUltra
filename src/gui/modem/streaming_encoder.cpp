@@ -1198,22 +1198,6 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
         return encoded;
     }
 
-    // Large OFDM block frames explicitly advertise a size beyond the fixed
-    // aggregation range and use variable-CW LDPC encoding. Normal ARQ chunks
-    // take the fixed-frame (turbo) path below.
-    if (tx_data.size() >= v2::DataFrame::HEADER_SIZE &&
-        tx_data[12] > v2::kMaxFixedFrameCodewords) {
-        auto cws = v2::encodeFrameWithLDPC(tx_data, code_rate_);
-        Bytes encoded;
-        for (const auto& cw : cws) {
-            encoded.insert(encoded.end(), cw.begin(), cw.end());
-        }
-
-        LOG_MODEM(INFO, "[%s] OFDM variable data: %zu bytes -> %zu CWs (%zu coded)",
-                  log_prefix_.c_str(), tx_data.size(), cws.size(), encoded.size());
-        return encoded;
-    }
-
     int frame_cw_count = fixed_frame_codewords_;
     if (tx_data.size() >= v2::DataFrame::HEADER_SIZE &&
         tx_data[12] >= v2::kMinFixedFrameCodewords &&

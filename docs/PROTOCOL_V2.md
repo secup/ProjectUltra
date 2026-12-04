@@ -359,7 +359,8 @@ On DISCONNECT reception:
 All file transfer uses `FrameType::DATA` and a payload type byte:
 - `0x01` `FILE_START`: flags, transfer id (8 bits) + original size (24 bits), CRC32, filename
 - `0x02` `FILE_DATA`: transfer id (8 bits) + offset (24 bits) + data chunk
-- `0x03` `FILE_BLOCK`: as FILE_START, transfer id in the original-size field, plus the whole file
+- `0x03`: reserved (was `FILE_BLOCK`, the whole file in one variable-length OFDM frame; sender and
+  receiver deleted 2026-12-04 - every file is FILE_START + FILE_DATA in burst groups)
 - Transfer id 1..255 per sender, 0 = an older sender without identity (2026-11-23,
   BUG-FILE-CHUNK-CROSSES-TRANSFERS). The receiver drops frames of the last 8 transfers it finished
   this session; a transfer is at most 16 MiB.

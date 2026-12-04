@@ -18,7 +18,10 @@ enum class PayloadType : uint8_t {
     TEXT_MESSAGE = 0x00,  // Legacy bare text object (no identity) — RX-only
     FILE_START   = 0x01,  // File metadata: flags, size, crc32, filename
     FILE_DATA    = 0x02,  // File chunk: offset + data
-    FILE_BLOCK   = 0x03,  // Single-frame file block: metadata + full payload
+    // Reserved, never reuse: the single-frame file block (metadata + whole file in one variable-
+    // length OFDM frame), deleted 2026-12-04 with its sender and receiver. Every file is FILE_START
+    // + FILE_DATA in burst groups; a payload led by 0x03 is no file payload.
+    FILE_BLOCK   = 0x03,
     // Text message object carrying a logical identity: {0x04, object_id, text...}.
     // The id makes a re-send IDEMPOTENT, which is what lets a mandatory geometry
     // escape re-fragment an in-flight message instead of destroying it
@@ -57,7 +60,7 @@ constexpr uint32_t kObjectResumeMaxOffset = 0xFFFFFFu;
 constexpr uint8_t kUnresumableObjectMarker = 0xFF;
 
 // Transfer identity (BUG-FILE-CHUNK-CROSSES-TRANSFERS): the top byte of FILE_DATA's
-// 32-bit offset and of FILE_START's / FILE_BLOCK's original-size field names the transfer; the low
+// 32-bit offset and of FILE_START's original-size field names the transfer; the low
 // 24 bits are the offset / size (a transfer is at most 16 MiB - 7 h at 5 kbps). 0 = an older sender
 // without identity. A late copy of a finished transfer's frame (an ARQ resend below the window, an
 // era change's salvage) would be staged as the NEXT file's first bytes and corrupt it. The
@@ -130,7 +133,6 @@ public:
     // FILE_START has no explicit filename length; at least one filename byte is
     // required because the receiver rejects payloads shorter than 11 bytes.
     static constexpr size_t MIN_FILE_START_PAYLOAD = FILE_START_FIXED_OVERHEAD + 1;
-    static constexpr size_t FILE_BLOCK_FIXED_OVERHEAD = 15;  // TYPE+FLAGS+SIZE+TX_SIZE+CRC+NAME_LEN
 
     // Callbacks
     using ProgressCallback = std::function<void(const FileTransferProgress&)>;
@@ -158,10 +160,6 @@ public:
     // Get the next chunk payload (includes type byte).
     // Returns empty if nothing to send.
     Bytes getNextChunk();
-
-    // Build a complete single-frame file payload if it fits max_payload.
-    // Returns empty when the file must use the chunked FILE_START/FILE_DATA path.
-    Bytes getSingleBlockPayload(size_t max_payload);
 
     // Check if there are more chunks to send
     bool hasMoreChunks() const;
@@ -273,7 +271,7 @@ private:
     // Moderate@20 ladder cell).
     struct PendingTxChunk {
         uint32_t offset = 0;
-        bool metadata = false;  // FILE_START / single block: requeue rebuilds from scratch
+        bool metadata = false;  // FILE_START: requeue rebuilds from scratch
     };
     std::deque<PendingTxChunk> tx_pending_ledger_;
 
@@ -318,11 +316,9 @@ private:
     // Helpers
     Bytes buildMetadataPayload();
     Bytes buildDataPayload();
-    Bytes buildSingleBlockPayload(size_t max_payload);
     bool processFileStart(const Bytes& payload);
     bool processFileData(const Bytes& payload, bool more_data);
     void drainPendingChunks();  // overlap-aware: covered entries drop, straddlers tail-append
-    bool processFileBlock(const Bytes& payload);
     void checkAndFinalizeReceive();  // CRC-check + write + callback once data is complete
     void resetTxState();
     void resetRxState();

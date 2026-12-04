@@ -1246,8 +1246,8 @@ void StreamingDecoder::checkIfReadyToDecode() {
         }
     }
 
-    // Check elapsed time after selecting the sample requirement. Large variable
-    // OFDM frames can be longer than the legacy 5s fixed-frame wait.
+    // Check elapsed time after selecting the sample requirement: the wait follows the
+    // frame's own length, which can exceed the base FRAME_TIMEOUT_MS wait.
     // Wall time since the feed last ADVANCED: late audio is not absent audio.
     auto now = std::chrono::steady_clock::now();
     if (const size_t fed = sync_controller_.ring_.total_fed_; fed != sync_wait_fed_) {

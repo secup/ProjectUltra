@@ -591,8 +591,9 @@ struct ConnectionAdaptiveTestAccess {
         return c.arq_.sendFixedDataWithFlags(payload, flags);
     }
 
-    static bool sendVariableData(Connection& c, const Bytes& payload, uint8_t flags) {
-        return c.arq_.sendVariableDataWithFlags(payload, flags);
+    // The MC-DPSK sender's v2 DATA frame (Connection::sendArqPayloadFrame, fixed_frame=false).
+    static bool sendMcDpskData(Connection& c, const Bytes& payload, uint8_t flags) {
+        return c.arq_.sendDataWithFlags(payload, flags);
     }
 
     static size_t rearmExactDataRound(Connection& c,
@@ -4482,72 +4483,73 @@ void test_full_repair_timing_uses_encoder_samples_and_respects_ceiling() {
           "operator-pinned 8PSK must not reinterpret two clean groups as N8 evidence");
 }
 
-void test_variable_cw_single_frame_uses_advertised_physical_geometry() {
-    Connection c;
-    std::vector<Bytes> transmitted;
-    std::vector<uint32_t> ack_monitor_windows;
-    c.setTransmitCallback(
-        [&](const Bytes& frame) { transmitted.push_back(frame); });
-    c.setArmToneBurstAckMonitorCallback(
-        [&](uint32_t window_ms) { ack_monitor_windows.push_back(window_ms); });
+// A file is burst groups of session-geometry frames on every OFDM channel. Until 2026-12-04 a
+// small file (<= 2300 bytes on the wire) started near-AWGN (fading < 0.15, selection SNR >= 25 dB)
+// with the data rate at R2/3 or above left as ONE variable-length DATA frame (the "single OFDM
+// block" route): no gate ever ran it, a block of more than 16 codewords needed its own sequential
+// LDPC decode on the receiver, and a block of 16 or fewer went on the compact turbo path at its own
+// codeword count while the receiver decodes at the session's.
+void test_small_near_awgn_file_goes_in_burst_groups() {
+    constexpr float kFading = 0.0f;
+    constexpr float kSnrDb = 30.0f;
+    CHECK(connection_policy::isNearAwgnOFDM(kFading, kSnrDb),
+          "fixture must sit on a near-AWGN OFDM channel");
+    // One file whose old single block fit in one fixed frame's codewords, one that did not.
+    for (const size_t file_bytes : {size_t{64}, size_t{2048}}) {
+        for (const CodeRate rate : {CodeRate::R2_3, CodeRate::R3_4}) {
+            Connection c;
+            std::vector<Bytes> standalone;
+            std::vector<std::vector<Bytes>> bursts;
+            c.setTransmitCallback([&](const Bytes& frame) { standalone.push_back(frame); });
+            c.setTransmitBurstCallback(
+                [&](const std::vector<Bytes>& frames, uint16_t, uint8_t) {
+                    bursts.push_back(frames);
+                });
+            ConnectionAdaptiveTestAccess::makeConnectedOFDM(
+                c, rate, kSnrDb, kFading, Modulation::QPSK);
+            ConnectionAdaptiveTestAccess::disableAdaptiveRate(c);
 
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
-    ConnectionAdaptiveTestAccess::disableAdaptiveRate(c);
+            // Incompressible bytes, so the file's wire size is its size.
+            ultra::test::TempDir dir("near_awgn_small_file");
+            CHECK(dir.valid(), "temp directory must be created");
+            const auto path = dir.path() / "small.bin";
+            {
+                std::ofstream out(path, std::ios::binary);
+                uint32_t x = 0x2545F491u;
+                for (size_t i = 0; i < file_bytes; ++i) {
+                    x = x * 1664525u + 1013904223u;
+                    out.put(static_cast<char>(x >> 24));
+                }
+            }
+            CHECK(c.sendFile(path.string()), "the small file must enter the sender");
 
-    // The single-block file path deliberately bypasses fixed-frame chunking; a
-    // standalone frame physically goes through ModemEngine::transmit().
-    const bool submitted = ConnectionAdaptiveTestAccess::sendVariableData(
-        c, Bytes(2300, 0x5A), v2::Flags::FINAL);
-    const Bytes serialized = transmitted.empty() ? Bytes{} : transmitted.front();
-    const auto header = v2::parseHeader(serialized);
-    const uint32_t exact_timeout =
-        ConnectionAdaptiveTestAccess::physicalRoundTimeout(c, transmitted);
-    const uint32_t exact_airtime =
-        ConnectionAdaptiveTestAccess::physicalRoundAirtime(c, transmitted);
-    const auto short_timing = connection_policy::wideOFDMFrameTimingForCodewords(
-        Modulation::QPSK, CodeRate::R2_3, header.total_cw);
-    const uint32_t fixed_timeout =
-        ConnectionAdaptiveTestAccess::unifiedBurstTimeout(c, 1);
-
-    CHECK(submitted, "large variable DATA should enter the ARQ sender");
-    CHECK(transmitted.size() == 1,
-          "variable DATA should produce exactly one physical frame");
-    CHECK(header.valid && header.type == v2::FrameType::DATA &&
-              header.total_cw > v2::kMaxFixedFrameCodewords,
-          "fixture must advertise a variable total_cw above the fixed ceiling");
-    CHECK(header.total_cw == 45,
-          "2300-byte R2/3 variable frame should serialize to exactly 45 CW");
-    CHECK(short_timing.data_symbols == 288 && short_timing.data_ms == 6912,
-          "45-CW QPSK R2/3 z27 wire geometry should be 288 symbols / 6912 ms");
-    const uint32_t expected_keyed_ms =
-        connection_policy::postProcessedTxDurationFromSamplesMs(
-            connection_policy::kWideOFDMFullAnchorExtraSamples +
-            connection_policy::wideOFDMWireFrameSamplesForCodewords(
-                Modulation::QPSK, CodeRate::R2_3, header.total_cw));
-    CHECK(exact_airtime == expected_keyed_ms,
-          "singleton key-down must include 45 short CW, its full anchor, and "
-          "the shared audio guards");
-    CHECK(exact_airtime == 8120,
-          "45-CW variable singleton should occupy exactly 8120 ms after guards");
-    CHECK(exact_timeout > fixed_timeout,
-          "variable frame RTO must exceed the stale fixed-frame RTO");
-    CHECK(ack_monitor_windows.size() == 1 &&
-              ack_monitor_windows.front() == std::max<uint32_t>(8000u, exact_timeout),
-          "tone ACK monitor must use the same exact variable-frame geometry");
-
-    // Prove the ARQ slot itself was rearmed from that geometry: the old fixed timeout
-    // must not launch an overlapping resend while the long frame/response is in flight.
-    ConnectionAdaptiveTestAccess::simulatePreviousBurstAired(c);
-    c.tick(fixed_timeout);
-    CHECK(transmitted.size() == 1 && c.getStats().arq.timeouts == 0,
-          "variable DATA must not retry at the configured fixed-frame deadline");
-    c.tick(exact_timeout - fixed_timeout - 1);
-    CHECK(transmitted.size() == 1 && c.getStats().arq.timeouts == 0,
-          "variable DATA must remain live until its exact physical deadline");
-    c.tick(1);
-    CHECK(transmitted.size() == 2 && c.getStats().arq.timeouts == 1,
-          "variable DATA should retry exactly at its physical deadline");
+            for (const auto& frame : standalone) {
+                const auto header = v2::parseHeader(frame);
+                CHECK(!(header.valid && !header.is_control),
+                      "a file's DATA must never leave as one standalone frame");
+            }
+            CHECK(!bursts.empty(), "the small file must leave as a burst group");
+            const int session_cw = ConnectionAdaptiveTestAccess::dataFrameCWCount(c);
+            bool first_data = true;
+            for (const auto& group : bursts) {
+                CHECK(group.size() >= 2, "a burst group carries a descriptor and two or more frames");
+                for (const auto& frame : group) {
+                    const auto header = v2::parseHeader(frame);
+                    if (!header.valid || header.is_control) continue;
+                    CHECK(header.total_cw == session_cw,
+                          "every DATA frame of the file is a session-geometry fixed frame");
+                    if (first_data) {
+                        const auto data = v2::DataFrame::deserialize(frame);
+                        CHECK(data && !data->payload.empty() &&
+                                  data->payload[0] ==
+                                      static_cast<uint8_t>(PayloadType::FILE_START),
+                              "the file opens with FILE_START, not a single block");
+                        first_data = false;
+                    }
+                }
+            }
+        }
+    }
 }
 
 void test_narrow_ofdm_keeps_its_waveform_specific_timeout() {
@@ -4629,7 +4631,7 @@ void test_mcdpsk_data_arms_one_waveform_specific_monitor_per_physical_turn() {
     ConnectionAdaptiveTestAccess::makeConnectedMCDPSK(singleton);
     const uint32_t singleton_timeout =
         ConnectionAdaptiveTestAccess::arqAckTimeout(singleton);
-    CHECK(ConnectionAdaptiveTestAccess::sendVariableData(
+    CHECK(ConnectionAdaptiveTestAccess::sendMcDpskData(
               singleton, Bytes{0x4D, 0x43}, v2::Flags::FINAL),
           "MC-DPSK singleton DATA should enter the ARQ sender");
     CHECK(standalone.size() == 1 && singleton_monitor_windows.size() == 1,
@@ -6383,7 +6385,7 @@ int main() {
     test_arq_control_feedback_does_not_arm_data_ack_monitor();
     test_data_ack_monitor_arms_before_synchronous_transport_callback();
     test_full_repair_timing_uses_encoder_samples_and_respects_ceiling();
-    test_variable_cw_single_frame_uses_advertised_physical_geometry();
+    test_small_near_awgn_file_goes_in_burst_groups();
     test_narrow_ofdm_keeps_its_waveform_specific_timeout();
     test_mcdpsk_data_arms_one_waveform_specific_monitor_per_physical_turn();
     test_synchronous_burst_ack_cannot_overwrite_outer_committed_frames();

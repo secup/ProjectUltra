@@ -272,39 +272,6 @@ void test_duplicate_filename_in_dotted_receive_directory() {
           "duplicate-name original file preserved");
 }
 
-void test_single_block_payload_round_trip() {
-    TransferDirs dirs("ultra_file_transfer_block_test");
-    CHECK(dirs.ready, "create temp directories");
-
-    const Bytes original = {'b', 'l', 'o', 'c', 'k', 0, 1, 2, 3, 4};
-    const std::filesystem::path src_path = dirs.tx_dir / "block.bin";
-    CHECK(writeFile(src_path, original), "write block source file");
-
-    FileTransferController tx;
-    CHECK(tx.startSend(src_path.string()), "start block send");
-    Bytes block = tx.getSingleBlockPayload(1024);
-    CHECK(!block.empty(), "single block payload fits");
-    CHECK(block[0] == static_cast<uint8_t>(PayloadType::FILE_BLOCK),
-          "single block uses FILE_BLOCK type");
-    CHECK(!tx.hasMoreChunks(), "single block consumes tx chunks");
-
-    FileTransferController rx;
-    rx.setReceiveDirectory(dirs.rx_dir.string());
-    bool callback_called = false;
-    bool callback_success = false;
-    std::string received_path;
-    rx.setReceivedCallback([&](const std::string& path, bool success, const std::string&) {
-        callback_called = true;
-        callback_success = success;
-        received_path = path;
-    });
-
-    CHECK(rx.processPayload(block, false), "block payload accepted");
-    CHECK(callback_called, "block receiver callback fired");
-    CHECK(callback_success, "block transfer succeeded");
-    CHECK(readFile(received_path) == original, "block received content matches");
-}
-
 void test_file_start_requires_eleven_bytes_but_later_data_may_use_eight() {
     TransferDirs dirs("ultra_file_transfer_min_metadata_test");
     CHECK(dirs.ready, "create minimum-metadata temp directories");
@@ -633,8 +600,8 @@ void test_prestart_staging_coverage_never_shrinks_on_regrid() {
 // BUG-FILE-CHUNK-CROSSES-TRANSFERS: an ARQ resend of a finished transfer's chunks can arrive
 // below the window after it completed; staged as the NEXT transfer's first bytes, they make that
 // block fail its CRC. Every frame names
-// its transfer: late frames of a finished one are dropped, a late FILE_START opens nothing, a late
-// FILE_BLOCK is not delivered twice, and the next transfer arrives intact.
+// its transfer: late frames of a finished one are dropped, a late FILE_START opens nothing, a small
+// file resent whole is not delivered twice, and the next transfer arrives intact.
 void test_late_frames_of_a_finished_transfer_never_reach_the_next() {
     TransferDirs dirs("ultra_file_transfer_identity_test");
     CHECK(dirs.ready, "create temp directories");
@@ -676,19 +643,19 @@ void test_late_frames_of_a_finished_transfer_never_reach_the_next() {
     CHECK(readFile(received[1].second) == second, "the second transfer is exact");
     tx.cancel();
 
-    // A single-frame block resent after delivery is not delivered again.
+    // A small file (FILE_START + one FILE_DATA) resent whole after delivery is not delivered again.
     const auto small_path = dirs.tx_dir / "small.bin";
     CHECK(writeFile(small_path, Bytes{1, 2, 3}), "write a small source");
-    CHECK(tx.startSend(small_path.string()), "start a single-block transfer");
-    const Bytes block = tx.getSingleBlockPayload(312);
-    CHECK(!block.empty(), "a 3-byte file fits one block");
-    rx.processPayload(block, false);
-    rx.processPayload(block, false);
-    CHECK(received.size() == 3, "a resent FILE_BLOCK must not be delivered twice");
+    CHECK(tx.startSend(small_path.string()), "start a small transfer");
+    const auto s = collectChunks(tx);
+    CHECK(s.size() == 2, "a 3-byte file is FILE_START + one FILE_DATA");
+    for (const auto& c : s) rx.processPayload(c.payload, c.more_data);
+    for (const auto& c : s) rx.processPayload(c.payload, c.more_data);
+    CHECK(received.size() == 3 && received[2].first, "a resent small file must not be delivered twice");
 
     // A new session forgets the identities (a new peer's transfer 1 is not a duplicate).
     rx.beginSession();
-    rx.processPayload(block, false);
+    for (const auto& c : s) rx.processPayload(c.payload, c.more_data);
     CHECK(received.size() == 4, "after a new session the same identity is a new transfer");
 }
 
@@ -699,7 +666,6 @@ int main() {
     test_prestart_staging_coverage_never_shrinks_on_regrid();
     test_compressed_final_chunk_out_of_order_finalizes();
     test_duplicate_filename_in_dotted_receive_directory();
-    test_single_block_payload_round_trip();
     test_file_start_requires_eleven_bytes_but_later_data_may_use_eight();
     test_requeue_resumes_exact_offset_across_chunk_size_changes();
     test_receiver_merges_straddling_resend_and_drains_covered_buffered();

@@ -1916,8 +1916,10 @@ inline uint64_t followSkiRentalMs(double ofdm_bytes_per_s, const FollowReturnCos
 
 
 // Exact physical timing for a serialized DATA frame. Unlike wideOFDMFrameTiming(),
-// this deliberately accepts the full uint8_t total_cw wire range: the single-block
-// file path uses variable-CW frames larger than the fixed/interleaved 16-CW ceiling.
+// this does not sanitize to the fixed-frame range: it times whatever total_cw the
+// frame's own header carries (1..255, the uint8_t wire range). Since 2026-12-04 no
+// sender emits a DATA frame past the fixed 16-CW ceiling (the single OFDM block was
+// deleted), so production counts are 1..16.
 inline OFDMFrameTiming wideOFDMFrameTimingForCodewords(Modulation mod,
                                                        CodeRate rate,
                                                        int cw_count) {
@@ -2324,8 +2326,8 @@ inline uint32_t computeWideOFDMAckTimeoutMs(Modulation mod,
 // whole-burst resend (far worse).
 //
 // Finish the unified DATA-round timeout from exact physical geometry. This is shared
-// by the homogeneous fixed-frame policy below and Connection's heterogeneous/variable-
-// CW wire inspection, so both retain the same receiver, decode, ACK and turnaround
+// by the homogeneous fixed-frame policy below and Connection's per-frame (heterogeneous
+// CW) wire inspection, so both retain the same receiver, decode, ACK and turnaround
 // margins. remaining_data_ms is the data airtime after the first frame; the receiver's
 // group-timeout envelope is half that remainder plus 3 seconds. Multi-frame encoder
 // reliability mode can add a second full group-start anchor beyond the descriptor's

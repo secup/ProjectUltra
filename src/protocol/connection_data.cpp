@@ -23,19 +23,6 @@
 namespace ultra {
 namespace protocol {
 
-namespace {
-constexpr size_t kOFDMFileBlockPayloadLimit = 2300;
-
-bool shouldUseSingleOFDMFileBlock(float fading_index, float snr_db, CodeRate rate) {
-    const auto* descriptor = ofdmCodeRateDescriptor(rate);
-    const auto* single_block_floor = ofdmCodeRateDescriptor(CodeRate::R2_3);
-    return connection_policy::isNearAwgnOFDM(fading_index, snr_db) &&
-           descriptor != nullptr && single_block_floor != nullptr &&
-           descriptor->code_rate >= single_block_floor->code_rate;
-}
-
-}
-
 // =============================================================================
 // DATA TRANSFER
 // =============================================================================
@@ -1287,28 +1274,12 @@ bool Connection::startFileTransferNow(const std::string& filepath) {
     // [LADDER] per-transfer telemetry (time-in-rung + move count, logged at completion).
     ladderTelemetryStart();
 
-    // The unified arq_ path is the only OFDM file transport — it bursts via
-    // sendNextFileChunk() -> flushBurstBuffer() over ONE 16-bit seq space, one
-    // tone-burst ack, one retransmit window.
-    // Selection-flavored consumer: the connect-SNR pool aggregate (not the
-    // single-snapshot scalar) so one trough reading can't flip the block strategy
-    // for the whole transfer.
-    if (is_ofdm &&
-        shouldUseSingleOFDMFileBlock(
-            fading_index_, rateSelectionSnrDb(), data_code_rate_)) {
-        Bytes block = file_transfer_.getSingleBlockPayload(kOFDMFileBlockPayloadLimit);
-        if (!block.empty()) {
-            LOG_MODEM(INFO, "Connection: Sending file as single OFDM block (%zu bytes payload)",
-                      block.size());
-            if (!arq_.sendVariableDataWithFlags(block, v2::Flags::FINAL)) {
-                file_transfer_.onSendFailed();
-                return false;
-            }
-            noteDataTurnPayloadStarted(block.size());
-            return true;
-        }
-    } else if (is_ofdm) {
-        LOG_MODEM(INFO, "Connection: Using interleaved OFDM chunks for file (SNR=%.1f (%s), fading=%.2f, rate=%s)",
+    // Every file goes in burst groups: sendNextFileChunk() -> flushBurstBuffer() over ONE
+    // 16-bit seq space, one tone-burst ACK, one retransmit window, on every channel. (A small
+    // file near AWGN once left as one variable-length DATA frame, the "single OFDM block":
+    // deleted 2026-12-04.)
+    if (is_ofdm) {
+        LOG_MODEM(INFO, "Connection: Sending file in burst groups (SNR=%.1f (%s), fading=%.2f, rate=%s)",
                   measured_snr_db_, snrSourceToString(measured_snr_source_),
                   fading_index_, codeRateToString(data_code_rate_));
     }

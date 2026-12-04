@@ -55,7 +55,6 @@ public:
     bool sendDataWithTypeAndFlags(const Bytes& data, v2::FrameType frame_type, uint8_t flags);
     bool sendFixedDataWithFlags(const Bytes& data, uint8_t flags);
     bool sendFixedDataWithTypeAndFlags(const Bytes& data, v2::FrameType frame_type, uint8_t flags);
-    bool sendVariableDataWithFlags(const Bytes& data, uint8_t flags);
 
     bool isReadyToSend() const override;
     size_t getAvailableSlots() const override;

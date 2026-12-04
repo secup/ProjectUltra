@@ -2113,9 +2113,11 @@ void StreamingDecoder::decodeCurrentFrame() {
     if (pending_total_cw_ == 0 && is_ofdm && connected_
         && (legacy_single_cw_peek || ofdm_subfixed_peek)) {
 
-        // Large OFDM FILE_BLOCK frames use variable-CW encoding without the
-        // fixed-frame interleaver. Give raw CW0 one chance to declare the
-        // true frame length before defaulting to the fixed-frame path.
+        // Give raw CW0 at the session rate one chance to declare a fixed frame length (a
+        // multi-codeword LDPC frame's v2 header) before defaulting to the session's fixed
+        // frame. A turbo DATA frame is not an LDPC codeword: its CW0 fails here. (The
+        // variable-length OFDM DATA frame this peek also sized, > 16 codewords, has had no
+        // sender since 2026-12-04.)
         frame_decoder_.codec_->setRate(rate);
         {
             ultra::timing::ScopedTimer _profile_(
@@ -2135,15 +2137,6 @@ void StreamingDecoder::decodeCurrentFrame() {
                     pending_total_cw_ = hdr.total_cw;
                     state_ = DecoderState::SYNC_FOUND;
                     LOG_MODEM(INFO, "[%s] OFDM fixed CW0: need %d CWs, waiting for %d samples",
-                              log_prefix_.c_str(), pending_total_cw_,
-                              waveform_->getMinSamplesForCWCount(pending_total_cw_));
-                    return;
-                }
-                if (hdr.valid && !hdr.is_control &&
-                    hdr.total_cw > v2::kMaxFixedFrameCodewords) {
-                    pending_total_cw_ = hdr.total_cw;
-                    state_ = DecoderState::SYNC_FOUND;
-                    LOG_MODEM(INFO, "[%s] OFDM variable CW0: need %d CWs, waiting for %d samples",
                               log_prefix_.c_str(), pending_total_cw_,
                               waveform_->getMinSamplesForCWCount(pending_total_cw_));
                     return;
@@ -2191,20 +2184,6 @@ void StreamingDecoder::decodeCurrentFrame() {
 
     // Decode the frame using the soft bits
     DecodeResult result = decodeFrame(soft_bits, sync_snr_, sync_cfo_);
-
-    if (!result.success && result.codewords_ok == 1 && is_ofdm && connected_
-        && !result.frame_data.empty()) {
-        auto partial_hdr = v2::parseHeader(result.frame_data);
-        if (partial_hdr.valid && !partial_hdr.is_control &&
-            partial_hdr.total_cw > v2::kMaxFixedFrameCodewords) {
-            pending_total_cw_ = partial_hdr.total_cw;
-            state_ = DecoderState::SYNC_FOUND;
-            LOG_MODEM(INFO, "[%s] OFDM variable frame: need %d CWs, waiting for %d samples",
-                      log_prefix_.c_str(), pending_total_cw_,
-                      waveform_->getMinSamplesForCWCount(pending_total_cw_));
-            return;
-        }
-    }
 
     // ========================================================================
     // Small-frame recovery for OFDM connected mode:
@@ -2891,9 +2870,12 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                 probed_fixed_cw_count = hdr.total_cw;
                 try_frame_interleave = true;
             } else {
-                // === Larger multi-CW frame - old/variable format, no frame interleaving ===
-                // Fall through to legacy decode path
-                LOG_MODEM(DEBUG, "[%s] Multi-CW frame (%d CWs) - legacy decode", log_prefix_.c_str(), hdr.total_cw);
+                // A header naming no codeword count a frame can have (0, or more than a fixed
+                // frame holds): nothing sends one. The variable-length OFDM DATA frame (> 16
+                // codewords, sequential LDPC) lost its last sender on 2026-12-04.
+                LOG_MODEM(DEBUG, "[%s] CW0 header declares %d CWs - no such OFDM frame",
+                          log_prefix_.c_str(), hdr.total_cw);
+                return result;
             }
         }
     } else {
@@ -3185,8 +3167,8 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
         }
     }
 
-    // Step 3: Legacy decode path (sequential multi-CW LDPC frames: multi-CW control frames
-    // and the variable-CW large OFDM block). Their codewords are neither frame- nor
+    // Step 3: sequential multi-CW LDPC frames (multi-CW control frames, 2..16 codewords - a
+    // header past that returned above). Their codewords are neither frame- nor
     // channel-interleaved.
     if (ok0 && data0.size() >= 2 && data0[0] == 0x55 && data0[1] == 0x4C) {
         if (data0.size() > bytes_per_cw) data0.resize(bytes_per_cw);

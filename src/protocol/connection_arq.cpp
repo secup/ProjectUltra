@@ -1396,10 +1396,10 @@ uint32_t Connection::finalizeUnifiedBurstWindow(
         arq_.rearmTransmittedDataFrames(transmitted_frames, timeout_ms);
     LOG_MODEM(INFO,
               "Connection: Finalized DATA round: physical=%zu, ARQ=%zu, "
-              "cw_total=%u, cw_max=%u, variable=%zu, waveform=%ums, keyed=%ums, "
+              "cw_total=%u, cw_max=%u, waveform=%ums, keyed=%ums, "
               "queue=%ums, timeout=%ums",
               physical_frame_count, rearmed, timing.total_codewords,
-              static_cast<unsigned>(timing.max_codewords), timing.variable_frames,
+              static_cast<unsigned>(timing.max_codewords),
               timing.waveform_airtime_ms, timing.airtime_ms, queue_delay_ms,
               timeout_ms);
     return timeout_ms;

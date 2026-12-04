@@ -1183,11 +1183,9 @@ private:
         uint32_t ack_timeout_ms = 0;
         uint32_t total_codewords = 0;
         uint8_t max_codewords = 0;
-        size_t variable_frames = 0;
     };
     // For OFDM_CHIRP, read each serialized frame's advertised total_cw and derive the exact physical
-    // airtime/RTO. Variable frames (>16 CW), standalone frames and fixed multi-frame bursts all
-    // carry 648-bit codewords.
+    // airtime/RTO. Standalone frames and fixed multi-frame bursts all carry 648-bit codeword spans.
     PhysicalDataRoundTiming physicalDataRoundTiming(
         const std::vector<Bytes>& transmitted_frames,
         bool force_full_group_start = false) const;
@@ -1536,7 +1534,7 @@ private:
     size_t burst_file_cursor_ = 0;
     size_t burst_pending_advance_ = 0;
     uint16_t burst_chunk_seq_ = 0;
-    // FILE_START / FILE_BLOCK metadata chunks held intact (different header from
+    // FILE_START metadata chunks held intact (different header from
     // FILE_DATA's TYPE+OFFSET — must NOT be byte-stripped or chunked at-rate).
     // Drained into the FIRST burst group's frame slots (one chunk per frame) so
     // the receiver picks them up via the same burst-deinterleave path as file

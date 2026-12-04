@@ -10,6 +10,70 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — files always go in burst groups (the single OFDM block route deleted)
+
+Operator-requested simplification: burst groups are THE wideband OFDM file method. A second route sent
+a small file (FILE_BLOCK payload <= 2300 bytes) as ONE variable-length v2 DATA frame when the link was
+near AWGN (fading index < 0.15, selection SNR >= 25 dB) and the CURRENT data rate was R2/3 or above.
+Every session's first coherent group runs QPSK R1/2, so in practice only a second small file in a
+session reached it, and no GUI gate log ever printed "Sending file as single OFDM block": it was
+untested. It also carried a latent mismatch: a block of 16 or fewer codewords went on the compact
+turbo path at its own codeword count (`tx_data[12]`), while the receiver decodes a frame at the
+session's / descriptor's count. Deleting the route removes that hazard.
+
+**What changed.**
+- TX: `shouldUseSingleOFDMFileBlock` / `kOFDMFileBlockPayloadLimit` and their branch in
+  `Connection::startFileTransferNow` (`connection_data.cpp`): every file now goes FILE_START + FILE_DATA
+  through `sendNextFileChunk()` (logged "Sending file in burst groups"). Deleted with it:
+  `FileTransferController::getSingleBlockPayload` / `buildSingleBlockPayload`,
+  `SelectiveRepeatARQ::sendVariableDataWithFlags` (its only caller), and - now senderless - the
+  encoder's `tx_data[12] > kMaxFixedFrameCodewords` LDPC branch (`StreamingEncoder::encodeFrameBytes`).
+- RX (senderless now): `FileTransferController::processFileBlock` and `FILE_BLOCK_FIXED_OVERHEAD`
+  (`PayloadType::FILE_BLOCK` 0x03 stays as a reserved value; `processPayload` returns false for it, so a
+  0x03-led payload is dropped as an unknown message discriminator, as any foreign byte is); in
+  `decodeCurrentFrame` the raw CW0 peek's "variable" branch (a valid DATA header past 16 codewords) and
+  the partial-header wait after `decodeFrame`; in `decodeFrame` a CW0 header declaring a codeword count
+  no frame has (0, or past 16) now returns a failed decode instead of entering the sequential LDPC step
+  (with 0 that step indexed an empty vector).
+- `Connection::PhysicalDataRoundTiming::variable_frames` and the `variable=` field of the "Finalized
+  DATA round" log (always 0 now); stale comments (`wideOFDMFrameTimingForCodewords`, the decode-wait
+  timeout, `burst_metadata_queue_`, `PendingTxChunk::metadata`).
+
+**Kept (caller evidence).** The CW0 peek's fixed-count branch and `decodeFrame` Step 3 for 2..16-codeword
+LDPC frames (multi-CW LDPC control frames, e.g. the ConnectFrame family, whose header `parseHeader` reads
+for its codeword count; the previous change found Step 3 still serves them); `DataFrame::makeData`,
+`SelectiveRepeatARQ::sendDataWithTypeAndFlags`, `TXSlot::info_codewords` and DATA_REPAIR (the MC-DPSK
+sender: `Connection::sendArqPayloadFrame(..., fixed_frame=false)` and `sendNextFileChunk`'s MC-DPSK
+arm); `encodeFrameWithLDPC` (control frames, MC-DPSK); `wideOFDMFrameTimingForCodewords` /
+`wideOFDMWireFrameSamplesForCodewords` keep their 1..255 range (they time a frame's own header);
+`isNearAwgnOFDM` (window sizing, `connection_arq.cpp`, `connection_policy.hpp`).
+
+**Behaviour.** A small file at >= 25 dB near AWGN with the data rate at R2/3 or above now goes in burst
+groups of session-geometry frames, like every other file. Nothing else: no other sender produced a
+DATA frame past 16 codewords (`ultra ptx` builds OFDM DATA with `makeFixedDataFrame`), and the receive
+paths deleted were reachable only by such frames.
+
+**Tests.** New `ConnectionAdaptive` check `test_small_near_awgn_file_goes_in_burst_groups`: a 64-byte and
+a 2048-byte incompressible file, data rate R2/3 and R3/4, QPSK, fading 0, 30 dB (the fixture asserts
+`isNearAwgnOFDM`) - the file must leave through the burst-transmit callback, no DATA frame on the
+standalone callback, every DATA frame at the session's codeword count, the first one FILE_START. On the
+base (3364c8ea) it fails all four cases (8 checks: the file left as one standalone frame, no burst).
+Deleted: `test_variable_cw_single_frame_uses_advertised_physical_geometry` (ConnectionAdaptive; the
+fixed-frame singleton/round timing stays covered by the one-frame repair and N5/N8 tests),
+`test_single_block_payload_round_trip` (FileTransferController). Rewritten: the late-duplicate part of
+`test_late_frames_of_a_finished_transfer_never_reach_the_next` (a small file resent whole as FILE_START
++ FILE_DATA instead of a resent FILE_BLOCK), the MC-DPSK singleton of
+`test_mcdpsk_data_arms_one_waveform_specific_monitor_per_physical_turn` (the MC-DPSK sender,
+`sendDataWithFlags`), `test_data_flags_preserve_version_bit` (SelectiveRepeat: the two remaining senders).
+
+**Verification.** Build clean, no new warnings. `ctest --test-dir build -j3 -E
+"TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`: 129/129 passed (ConnectionAdaptive
+979/979 with every check run). Replay corpus (`tools/replay_corpus.sh`, 15 cases / 30 bundles, base
+3364c8ea vs this change): IDENTICAL, every bundle decodes to the same frame sequence (the corpus has no
+single-block send). Not gate-run: the change only removes a route no gate run took.
+
+---
+
 ## 2026-12-04: stale references to the deleted rig-A/B knobs corrected (docs and comments only)
 
 The map's `ULTRA_OFDM_FLOOR_GOOD_DB` / `ULTRA_OFDM_FLOOR_AWGN_DB` rows gave their defaults as 5 / 2.5 dB

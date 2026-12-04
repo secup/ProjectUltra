@@ -1185,9 +1185,8 @@ Connection::PhysicalDataRoundTiming Connection::physicalDataRoundTiming(
         return result;
     }
 
-    // Every transmitted DATA codeword is n=648 LDPC-sized: a frame's airtime follows its total_cw.
-    // StreamingEncoder::encodeFrameBytes routes large variable DATA and DATA_REPAIR through
-    // encodeFrameWithLDPC/encodeInfoCodewordsWithLDPC, the same 648-bit codewords.
+    // Every transmitted DATA frame is a whole number of 648-bit codeword spans: its airtime
+    // follows its header's total_cw (a frame cut at an older geometry keeps its own count).
     uint64_t data_samples = 0;
     uint64_t remaining_data_samples = 0;
     uint32_t max_frame_ms = 0;
@@ -1212,9 +1211,6 @@ Connection::PhysicalDataRoundTiming Connection::physicalDataRoundTiming(
         result.total_codewords += static_cast<uint32_t>(std::clamp(codewords, 1, 255));
         result.max_codewords = std::max<uint8_t>(
             result.max_codewords, static_cast<uint8_t>(std::clamp(codewords, 1, 255)));
-        if (codewords > v2::kMaxFixedFrameCodewords) {
-            ++result.variable_frames;
-        }
     }
 
     // Sample-exact default StreamingEncoder shape. A singleton is

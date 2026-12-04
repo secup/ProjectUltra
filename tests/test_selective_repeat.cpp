@@ -198,8 +198,6 @@ bool test_data_flags_preserve_version_bit() {
         FAIL("sendDataWithFlags failed");
     if (!tx.sendFixedDataWithFlags(Bytes{0x02}, v2::Flags::MORE_FRAG))
         FAIL("sendFixedDataWithFlags failed");
-    if (!tx.sendVariableDataWithFlags(Bytes{0x03}, v2::Flags::MORE_FRAG))
-        FAIL("sendVariableDataWithFlags failed");
 
     while (channel.hasData()) {
         auto parsed = v2::DataFrame::deserialize(channel.receive());
