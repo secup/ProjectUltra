@@ -267,7 +267,8 @@ cw x the rate's bytes per 648-bit block, a CRC-32C seeded from the direction's c
 - The receiver accepts both layouts in one turbo decode (seeded CRC = compact, plain = v2) and
   rebuilds the v2 frame, so the protocol above the modem is unchanged. A decoded member's `POS`
   gives a group whose descriptor was lost its N (and its end time); a lone member's `POS` sets the
-  turn's air end. `ULTRA_OFDM_COMPACT_FRAME=0` makes a sender keep the v2 layout.
+  turn's air end. (`ULTRA_OFDM_COMPACT_FRAME`, which kept the v2 layout, was removed 2026-11-29; burst pad
+  frames and sessionless senders still use the v2 layout, which every receiver accepts.)
 - Since 2026-12-04 a session DATA frame that does not fit the compact layout is REFUSED by the
   encoder (an empty encode: nothing goes on the air), never sent in the v2 layout (8 bytes less
   room: its tail was truncated). The protocol cuts every chunk to the compact capacity
