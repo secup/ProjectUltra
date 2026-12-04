@@ -10,6 +10,25 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04: a peer's data mode outside the protocol's modes is a malformed frame
+
+**Broken:** MODE_CHANGE, the burst descriptor and CONNECT/CONNECT_ACK cast their modulation and
+code-rate bytes straight into the enums. A peer bug or another build naming R1/3, R7/8 or an
+undefined constellation (9) got a mode the codec and modulator size by their defaults (one bit per
+symbol, an R1/2-sized codeword): the receiver reconfigured and decoded something the sender never
+sent. A hand-edited settings.ini `forced_code_rate=1` (R1/3) went onto the wire in every CONNECT.
+
+**Changed:** `v2::isWireModulation` / `isWireDataMode` (frame_v2.hpp, next to
+`isImplementedCodeRate`): a defined constellation and a rate with a code. `ControlFrame::deserialize`
+refuses a MODE_CHANGE or BURST_HEADER outside it, `ConnectFrame::deserialize` a profile that is
+neither AUTO nor one (`isRequestableModulation` / `isRequestableCodeRate`), like a CRC failure, so
+no reader sees the value. `Connection::setForcedModulation` / `setForcedCodeRate` (GUI settings,
+TNC) turn a value with no mode into AUTO with a warning.
+
+**Verify:** FrameV2 `a data mode outside the protocol's modes is a malformed frame` (fails with the
+deserialize checks removed: "MODE_CHANGE with R1/3 accepted"); full ctest; replay corpus IDENTICAL
+(no frame production sends is refused).
+
 ## 2026-12-04 — R23: turbo is the only OFDM data-frame FEC (the LDPC data-frame baseline `ULTRA_DATA_FEC=ldpc` deleted); BUG-R13-FRAME-SIZE-VS-CODEC fixed
 
 Operator decision (remove the rig-A/B baselines). Turbo data frames were the default since 2026-11-09;

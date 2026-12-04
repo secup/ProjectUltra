@@ -939,6 +939,45 @@ inline constexpr bool isImplementedCodeRate(CodeRate rate) {
     }
 }
 
+// A constellation the protocol defines (the modulator and demappers have a case for it).
+inline constexpr bool isWireModulation(Modulation mod) {
+    switch (mod) {
+        case Modulation::DBPSK:
+        case Modulation::BPSK:
+        case Modulation::DQPSK:
+        case Modulation::QPSK:
+        case Modulation::D8PSK:
+        case Modulation::QAM8:
+        case Modulation::QAM16:
+        case Modulation::QAM32:
+        case Modulation::QAM64:
+        case Modulation::QAM256:
+        case Modulation::MFSK16:
+        case Modulation::MFSK16_FAST:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// A data mode a peer may name on the wire (MODE_CHANGE, the burst descriptor, CONNECT_ACK's
+// committed profile): a defined constellation and a rate with a code. A byte outside that set is
+// a malformed frame - a peer bug or another build - and deserialize() refuses it like a CRC
+// failure: cast into the enums, it would be sized by the codec's and modulator's defaults (one
+// bit per symbol, an R1/2-sized codeword) and decoded as something the sender never sent.
+inline constexpr bool isWireDataMode(Modulation mod, CodeRate rate) {
+    return isWireModulation(mod) && isImplementedCodeRate(rate);
+}
+
+// A requested profile field (CONNECT's forced modulation/rate, the operator's forced setting):
+// AUTO ("the responder decides") or a wire value. Anything else means AUTO.
+inline constexpr bool isRequestableModulation(Modulation mod) {
+    return mod == Modulation::AUTO || isWireModulation(mod);
+}
+inline constexpr bool isRequestableCodeRate(CodeRate rate) {
+    return rate == CodeRate::AUTO || isImplementedCodeRate(rate);
+}
+
 // Number of info-block columns in the 802.11n base matrix per rate (k = blocks x 27).
 // Matches LDPCEncoder/Decoder getCodeParams, including its R1/2-sized default.
 inline int infoBlocksForRateBaseMatrix(CodeRate r) {

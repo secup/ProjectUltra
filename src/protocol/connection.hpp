@@ -414,8 +414,10 @@ public:
     void setNarrowbandOverride(WaveformMode mode) { narrowband_override_ = mode; }
 
     // Forced data mode - operator can override SNR-based selection
-    void setForcedModulation(Modulation mod) { config_.forced_modulation = mod; }
-    void setForcedCodeRate(CodeRate rate) { config_.forced_code_rate = rate; }
+    // A value the protocol has no mode for (a hand-edited settings.ini) means AUTO: forced onto the
+    // wire it would make every CONNECT malformed (v2::isRequestableModulation / CodeRate).
+    void setForcedModulation(Modulation mod);
+    void setForcedCodeRate(CodeRate rate);
     void setMCDPSKConfig(int num_carriers, int samples_per_symbol);
     // forced=true marks this as an operator override: the initiator will
     // embed it in CONNECT.data_frame_cw_count and the responder will

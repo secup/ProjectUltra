@@ -1121,6 +1121,24 @@ void Connection::setTransmitBurstCallback(TransmitBurstCallback cb) {
     }
 }
 
+void Connection::setForcedModulation(Modulation mod) {
+    if (!v2::isRequestableModulation(mod)) {
+        LOG_MODEM(WARN, "Connection: forced modulation %u has no mode; using AUTO",
+                  static_cast<unsigned>(mod));
+        mod = Modulation::AUTO;
+    }
+    config_.forced_modulation = mod;
+}
+
+void Connection::setForcedCodeRate(CodeRate rate) {
+    if (!v2::isRequestableCodeRate(rate)) {
+        LOG_MODEM(WARN, "Connection: forced code rate %u has no code; using AUTO",
+                  static_cast<unsigned>(rate));
+        rate = CodeRate::AUTO;
+    }
+    config_.forced_code_rate = rate;
+}
+
 void Connection::setMCDPSKConfig(int num_carriers, int samples_per_symbol) {
     config_.mc_dpsk_num_carriers = std::clamp(num_carriers, 1, 64);
     config_.mc_dpsk_samples_per_symbol = std::clamp(samples_per_symbol, 1, 8192);

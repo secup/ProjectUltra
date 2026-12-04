@@ -723,6 +723,18 @@ std::optional<ControlFrame> ControlFrame::deserialize(ByteSpan data) {
                  data[11];
     std::memcpy(f.payload, data.data() + 12, PAYLOAD_SIZE);
 
+    // The two control frames that name a data mode carry one the protocol has (isWireDataMode).
+    if (f.type == FrameType::MODE_CHANGE &&
+        !isWireDataMode(static_cast<Modulation>(f.payload[0]),
+                        static_cast<CodeRate>(f.payload[1]))) {
+        return std::nullopt;
+    }
+    if (f.type == FrameType::BURST_HEADER &&
+        !isWireDataMode(static_cast<Modulation>(f.payload[2]),
+                        static_cast<CodeRate>(f.payload[3]))) {
+        return std::nullopt;
+    }
+
     return f;
 }
 
@@ -1158,6 +1170,11 @@ std::optional<ConnectFrame> ConnectFrame::deserialize(ByteSpan data) {
     f.negotiated_mode = data[field_offset + 1];
     f.initial_modulation = data[field_offset + 2];
     f.initial_code_rate = data[field_offset + 3];
+    // A forced (CONNECT) or committed (CONNECT_ACK) profile is AUTO or a mode the protocol has.
+    if (!isRequestableModulation(static_cast<Modulation>(f.initial_modulation)) ||
+        !isRequestableCodeRate(static_cast<CodeRate>(f.initial_code_rate))) {
+        return std::nullopt;
+    }
     f.measured_snr = data[field_offset + 4];
     const uint8_t cw_count_wire = data[field_offset + 5];
     f.tx_release_10ms = data[field_offset + 6];

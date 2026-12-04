@@ -1515,6 +1515,76 @@ void test_codeword_out_of_order_recovery() {
     }
 }
 
+void test_wire_data_mode_validation() {
+    TEST("a data mode outside the protocol's modes is a malformed frame") {
+        auto require = [](bool ok, const char* what) {
+            if (!ok) throw std::runtime_error(what);
+        };
+        const Modulation undefined_mod = static_cast<Modulation>(9);  // the gap below QAM256
+
+        // MODE_CHANGE: payload[0] modulation, payload[1] rate.
+        auto mc = [](Modulation m, CodeRate r) {
+            return ControlFrame::deserialize(
+                ControlFrame::makeModeChange("VA2MVR", "W1AW", 3, m, r, 12.0f, 0.2f, 0).serialize());
+        };
+        require(mc(Modulation::QAM16, CodeRate::R2_3).has_value(), "valid MODE_CHANGE refused");
+        require(mc(Modulation::MFSK16_FAST, CodeRate::R1_4).has_value(), "MC-DPSK MODE_CHANGE refused");
+        require(!mc(Modulation::QPSK, CodeRate::R1_3).has_value(), "MODE_CHANGE with R1/3 accepted");
+        require(!mc(Modulation::QPSK, CodeRate::R7_8).has_value(), "MODE_CHANGE with R7/8 accepted");
+        require(!mc(Modulation::QPSK, CodeRate::AUTO).has_value(), "MODE_CHANGE with AUTO rate accepted");
+        require(!mc(undefined_mod, CodeRate::R1_2).has_value(), "MODE_CHANGE with modulation 9 accepted");
+        require(!mc(Modulation::AUTO, CodeRate::R1_2).has_value(), "MODE_CHANGE with AUTO modulation accepted");
+
+        // Burst descriptor: payload[2] modulation, payload[3] rate.
+        auto bh = [](Modulation m, CodeRate r) {
+            return ControlFrame::deserialize(
+                ControlFrame::makeBurstHeader("VA2MVR", "W1AW", 1, 8, 4, m, r, 0).serialize());
+        };
+        require(bh(Modulation::QAM64, CodeRate::R3_4).has_value(), "valid descriptor refused");
+        require(!bh(Modulation::QPSK, CodeRate::R1_3).has_value(), "descriptor with R1/3 accepted");
+        require(!bh(undefined_mod, CodeRate::R1_2).has_value(), "descriptor with modulation 9 accepted");
+
+        // Other control frames carry no mode: their payload bytes are not judged as one.
+        auto ack = ControlFrame::makeGroupAck("VA2MVR", "W1AW", /*group_seq=*/0x0109, 0xFF);
+        require(ControlFrame::deserialize(ack.serialize()).has_value(), "GROUP_ACK refused");
+
+        // CONNECT: AUTO or a protocol mode; CONNECT_ACK: the committed profile.
+        auto con = [](uint8_t m, uint8_t r) {
+            return ConnectFrame::deserialize(
+                ConnectFrame::makeConnect("VA2MVR", "W1AW", 0x07, 0xFF, m, r).serialize());
+        };
+        require(con(0xFF, 0xFF).has_value(), "AUTO CONNECT refused");
+        require(con(static_cast<uint8_t>(Modulation::QPSK),
+                    static_cast<uint8_t>(CodeRate::R1_2)).has_value(), "forced CONNECT refused");
+        require(!con(0xFF, static_cast<uint8_t>(CodeRate::R1_3)).has_value(),
+                "CONNECT forcing R1/3 accepted");
+        require(!con(9, 0xFF).has_value(), "CONNECT forcing modulation 9 accepted");
+        auto ack_frame = [](CodeRate r) {
+            return ConnectFrame::deserialize(
+                ConnectFrame::makeConnectAck("W1AW", "VA2MVR", 0x01, Modulation::QPSK, r,
+                                             10.0f, 0.1f, 4).serialize());
+        };
+        require(ack_frame(CodeRate::R1_2).has_value(), "valid CONNECT_ACK refused");
+        require(!ack_frame(CodeRate::R1_3).has_value(), "CONNECT_ACK committing R1/3 accepted");
+
+        // The enum's every implemented value is a wire mode (keeps the predicate in step with
+        // the enum and isImplementedCodeRate).
+        for (int r = 0; r <= 6; ++r) {
+            const auto rate = static_cast<CodeRate>(r);
+            require(isWireDataMode(Modulation::QPSK, rate) == isImplementedCodeRate(rate),
+                    "isWireDataMode disagrees with isImplementedCodeRate");
+        }
+        for (int m = 0; m <= 12; ++m) {
+            const auto mod = static_cast<Modulation>(m);
+            require(isWireModulation(mod) == (m != 9), "isWireModulation disagrees with the enum");
+        }
+
+        PASS();
+    } catch (const std::exception& e) {
+        FAIL(e.what());
+    }
+}
+
 int main() {
     std::cout << "=== ULTRA Protocol v2 Frame Tests ===\n\n";
 
@@ -1524,6 +1594,7 @@ int main() {
     test_control_frame_size();
     test_control_frame_roundtrip();
     test_burst_header_roundtrip();
+    test_wire_data_mode_validation();
     test_file_stream_header_roundtrip();
     test_control_frame_crc();
     test_control_frame_magic();
