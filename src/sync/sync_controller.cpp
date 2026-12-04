@@ -348,33 +348,6 @@ SearchWindowResult SyncController::acquireSearchWindow(
             min_search = warm_plan.search_size_samples;
             search_start = ring_.absoluteToRingLocked(warm_plan.search_start_abs);
         }
-        // Diagnostic: log the warm-window decision once per
-        // search invocation. ULTRA_S16_TRACE_WARM_WINDOW=1 enables.
-        {
-            const char* trace = std::getenv("ULTRA_S16_TRACE_WARM_WINDOW");
-            if (trace && std::atoi(trace) != 0) {
-                LOG_MODEM(INFO,
-                    "[%s] s16-warm-window: active=%d wait=%d lower_threshold=%d "
-                    "phase=%s active_flag=%d has_pred=%d expected=%llu "
-                    "conf=%.2f misses=%d use_light=%d total=%llu "
-                    "search[%llu..%llu] span=%zu",
-                    log_prefix_.c_str(),
-                    warm_plan.active ? 1 : 0,
-                    warm_plan.wait_for_more_samples ? 1 : 0,
-                    warm_plan.lower_threshold ? 1 : 0,
-                    frame_arrival_policy::warmSyncPhaseName(derivePhase()),
-                    warm_sync_active_ ? 1 : 0,
-                    next_expected_frame_sample_valid_ ? 1 : 0,
-                    static_cast<unsigned long long>(next_expected_frame_sample_),
-                    frame_arrival_confidence_,
-                    consecutive_sync_misses_,
-                    use_light_search ? 1 : 0,
-                    static_cast<unsigned long long>(ring_.total_fed_),
-                    static_cast<unsigned long long>(warm_plan.search_start_abs),
-                    static_cast<unsigned long long>(warm_plan.search_end_abs),
-                    warm_plan.candidate_span_samples);
-            }
-        }
 
         // Need minimum samples before we can search
         if (ring_.total_fed_ < min_search) {
@@ -779,18 +752,6 @@ FullAnchorFallbackResult SyncController::detectFullAnchorFallback(
     }
 
     // Instrumentation: detectSync failed to lock the descriptor chirp.
-    // sync_result.correlation holds the peak dual-chirp correlation (max up/down) even on failure.
-    // Logging it disambiguates a THRESHOLD miss (peak just under thr) from a NO-CHIRP-IN-WINDOW miss
-    // (peak ≈ 0 → search window misaligned). ULTRA_S16_TRACE_WARM_WINDOW gates it.
-    if (const char* t = std::getenv("ULTRA_S16_TRACE_WARM_WINDOW");
-        t && std::atoi(t) != 0) {
-        LOG_MODEM(INFO,
-            "[%s] s16-phase5: detectSync MISS chirp_peak=%.3f (thr=%.2f) "
-            "corr_pos=%zu total=%zu search_start=%zu min_search=%zu",
-            log_prefix_.c_str(), sync_result.correlation,
-            corr_detect_threshold, ring_.correlation_pos_, ring_.total_fed_.load(),
-            search_start, min_search);
-    }
     SyncResult light_sync_result;
     // known_cfo is the tracked CFO (passed in from the decoder's CFOTracker).
     const bool light_found = waveform->detectDataSync(

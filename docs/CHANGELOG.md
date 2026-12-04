@@ -10,6 +10,13 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — dead debug dumps and the per-search warm-window trace deleted
+
+`g_debug_dumps_enabled` (streaming_decoder_debug.hpp) was never set true anywhere, so the decoder's
+buffer snapshots at 24k/48k/72k/96k samples and the search-buffer dump were unreachable; the header
+and both dumps are gone. `ULTRA_S16_TRACE_WARM_WINDOW` (two logs in `SyncController`, from the June
+warm-sync investigation) called `getenv` uncached on every search pass; deleted. No behaviour change.
+
 ## 2026-12-04 — the engine's codec scaffold and the disabled member re-slice deleted
 
 `ModemEngine` kept an LDPC `ICodec` (`decoder_`) that it created and re-rated on every mode change

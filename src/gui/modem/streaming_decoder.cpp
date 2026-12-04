@@ -16,7 +16,6 @@
 #include <thread>
 #include "streaming_buffer_policy.hpp"
 #include "streaming_decode_policy.hpp"
-#include "streaming_decoder_debug.hpp"
 #include "sync/frame_arrival_policy.hpp"
 #include "streaming_frame_policy.hpp"
 #include "sync/signal_policy.hpp"
@@ -82,61 +81,6 @@ size_t getOFDMControlFrameSamples(IWaveform* waveform,
 }
 
 }  // namespace
-
-// ============================================================================
-// DEBUG: Buffer snapshot for external analysis
-// ============================================================================
-// Dumps buffer contents to .f32 files at key sample counts
-// Use: sox -t f32 -r 48000 -c 1 snapshot_*.f32 snapshot_*.wav
-// Or: audacity can import raw 32-bit float
-
-static void dumpBufferSnapshot(const std::vector<float>& buffer, size_t write_pos,
-                                size_t total_fed, const std::string& label) {
-    if (!g_debug_dumps_enabled) return;
-
-    // Create filename with label and sample count
-    char filename[256];
-    snprintf(filename, sizeof(filename), "%s_%s_%zu.f32", g_dump_prefix, label.c_str(), total_fed);
-
-    std::ofstream file(filename, std::ios::binary);
-    if (!file) {
-        LOG_MODEM(WARN, "StreamingDecoder: Failed to create dump file: %s", filename);
-        return;
-    }
-
-    // Dump entire buffer in linear order (unwrap circular buffer)
-    // Start from oldest data (write_pos) and wrap around
-    size_t buf_size = buffer.size();
-    size_t valid_samples = std::min(total_fed, buf_size);
-
-    // For simplicity, dump from position 0 to write_pos (most recent data)
-    // This is what the search sees
-    if (total_fed < buf_size) {
-        // Buffer hasn't wrapped yet - dump from 0 to write_pos
-        file.write(reinterpret_cast<const char*>(buffer.data()), write_pos * sizeof(float));
-    } else {
-        // Buffer wrapped - dump from write_pos to end, then 0 to write_pos
-        file.write(reinterpret_cast<const char*>(buffer.data() + write_pos),
-                   (buf_size - write_pos) * sizeof(float));
-        file.write(reinterpret_cast<const char*>(buffer.data()),
-                   write_pos * sizeof(float));
-    }
-
-    file.close();
-
-    // Also compute and log some stats
-    float rms = 0, max_val = 0;
-    for (size_t i = 0; i < valid_samples && i < 10000; i++) {
-        size_t idx = (total_fed < buf_size) ? i : ((write_pos + i) % buf_size);
-        float s = buffer[idx];
-        rms += s * s;
-        max_val = std::max(max_val, std::abs(s));
-    }
-    rms = std::sqrt(rms / std::min(valid_samples, size_t(10000)));
-
-    LOG_MODEM(DEBUG, "StreamingDecoder: Dumped %s: %zu samples to %s (RMS=%.4f, peak=%.4f)",
-              label.c_str(), valid_samples, filename, rms, max_val);
-}
 
 namespace {
 
@@ -598,27 +542,6 @@ void StreamingDecoder::feedAudio(const float* samples, size_t count) {
         stats_.backlog_ms = backlog.backlog_ms;
         stats_.peak_backlog_ms = std::max(stats_.peak_backlog_ms, backlog.backlog_ms);
         stats_.buffer_fill_percent = backlog.fill_percent;
-    }
-
-    // DEBUG: Dump buffer snapshots at key sample counts
-    // These help analyze what audio is actually in the buffer
-    // Chirp structure: 7200 lead-in + 24000 up + 4800 gap + 24000 down + 4800 trail = 64800
-    // So we should have full chirp around 72000 samples (64800 + margin)
-    auto crossedThreshold = [prev_total, this](size_t threshold) {
-        return prev_total < threshold && sync_controller_.ring_.total_fed_ >= threshold;
-    };
-
-    if (crossedThreshold(24000)) {
-        dumpBufferSnapshot(sync_controller_.ring_.buffer_, sync_controller_.ring_.write_pos_, sync_controller_.ring_.total_fed_, "early_24k");
-    }
-    if (crossedThreshold(48000)) {
-        dumpBufferSnapshot(sync_controller_.ring_.buffer_, sync_controller_.ring_.write_pos_, sync_controller_.ring_.total_fed_, "mid_48k");
-    }
-    if (crossedThreshold(72000)) {
-        dumpBufferSnapshot(sync_controller_.ring_.buffer_, sync_controller_.ring_.write_pos_, sync_controller_.ring_.total_fed_, "full_chirp_72k");
-    }
-    if (crossedThreshold(96000)) {
-        dumpBufferSnapshot(sync_controller_.ring_.buffer_, sync_controller_.ring_.write_pos_, sync_controller_.ring_.total_fed_, "late_96k");
     }
 
     // Log at key thresholds to track audio arrival

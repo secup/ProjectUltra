@@ -4,7 +4,6 @@
 #include "sync/acquisition_mode.hpp"
 #include "streaming_buffer_policy.hpp"
 #include "streaming_decode_policy.hpp"
-#include "streaming_decoder_debug.hpp"
 #include "streaming_frame_policy.hpp"
 #include "sync/signal_policy.hpp"
 #include "waveform/mc_dpsk_waveform.hpp"
@@ -581,35 +580,6 @@ void StreamingDecoder::searchForSync() {
         warm_narrow_end_abs = win.warm_narrow_end_abs;
         warm_narrow_candidate_span_samples = win.warm_narrow_candidate_span_samples;
         pre_floor_lead = std::min(win.pre_floor_lead_samples, search_buffer.size());
-    }
-
-    // DEBUG: Dump the search buffer on first few searches
-    static std::atomic<int> search_dump_count{0};
-    if (g_debug_dumps_enabled && search_dump_count < 5) {
-        char label[64];
-        snprintf(label, sizeof(label), "search_%d_pos%zu", search_dump_count.load(), search_start);
-
-        // Dump search buffer to file
-        char filename[256];
-        snprintf(filename, sizeof(filename), "%s_%s.f32", g_dump_prefix, label);
-        std::ofstream file(filename, std::ios::binary);
-        if (file) {
-            file.write(reinterpret_cast<const char*>(search_buffer.data()),
-                       search_buffer.size() * sizeof(float));
-            file.close();
-
-            // Compute stats
-            float rms = 0, max_val = 0;
-            for (size_t i = 0; i < std::min(search_buffer.size(), size_t(10000)); i++) {
-                rms += search_buffer[i] * search_buffer[i];
-                max_val = std::max(max_val, std::abs(search_buffer[i]));
-            }
-            rms = std::sqrt(rms / std::min(search_buffer.size(), size_t(10000)));
-
-            LOG_MODEM(DEBUG, "StreamingDecoder: Search #%d: dumped %zu samples to %s (start=%zu, RMS=%.4f, peak=%.4f)",
-                      search_dump_count.load(), search_buffer.size(), filename, search_start, rms, max_val);
-        }
-        search_dump_count++;
     }
 
     // Search for sync (no lock held - this is the slow part)
