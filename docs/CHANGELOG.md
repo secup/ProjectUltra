@@ -10,6 +10,22 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04: a climb the file's tail cannot fill goes part-way instead of holding
+
+**Broken:** at a clean boundary the sender refuses a receiver-commanded climb whose target group would
+outlast the file's tail (`authorityClimbHasSufficientPayload`: the latent price assumed a full target
+group). It refused the whole command, even when a rung between the current one and the command filled a
+whole group of its own. GUI, AWGN 15 dB behind an IF filter, 8 KB: 16QAM R2/3 commanded with 4.9 KB
+left, the link held QPSK R2/3 to the end while the baseline's 8PSK R2/3 command passed (11 % slower).
+
+**Changed:** `maybeObeyAuthorityCommand`: when the commanded rung fails the tail check, it climbs to the
+highest enabled rung between the current one and the command that passes it (at least as reliable as the
+command the receiver priced); with none, the hold is unchanged.
+
+**Verify:** ConnectionAdaptive `test_authority_climb_prices_the_real_file_tail`: an 8PSK command over a
+tail that fills a QPSK R3/4 group climbs to QPSK R3/4 by descriptor; a one-frame tail still holds (no
+switch, no MODE_CHANGE, no dedup latch). 984/984.
+
 ## 2026-12-04: the rate controller judges each rung on the mutual information of every carrier (BUG-RATE-EVM-POOLED-ACROSS-CARRIERS)
 
 **Broken:** one pooled EVM per frame (a harmonic-style mean over carriers) decided every rung. Behind a

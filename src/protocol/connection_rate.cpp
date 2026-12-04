@@ -1069,7 +1069,41 @@ void Connection::maybeObeyAuthorityCommand(uint8_t cmd_idx,
                 (accepted_clean_round ? 1 : 0);
             if (!authorityClimbHasSufficientPayload(
                     mod, rate, post_ack_clean_streak)) {
-                return;
+                // The commanded rung's group would outlast the file's tail. A rung between the
+                // current one and the command fills a whole group of its own and is at least as
+                // reliable as the rung the receiver commanded: climb to the highest such rung rather
+                // than hold (GUI, AWGN 15 dB behind an IF filter, 8 KB: 16QAM R2/3 commanded with
+                // 4.9 KB left, held on QPSK R2/3 to the end while 8PSK R2/3 filled its group).
+                const uint8_t current_idx =
+                    coherentRungIndexFor(data_modulation_, data_code_rate_);
+                bool partial = false;
+                if (current_idx < kRungIdxCount) {
+                    for (int r = static_cast<int>(cmd_idx) - 1; r > static_cast<int>(current_idx);
+                         --r) {
+                        const CoherentPick cp = coherentRungFromIndex(static_cast<uint8_t>(r));
+                        if (!coherentRungLocallyEnabled(cp.mod, cp.rate) ||
+                            !isFasterMode(cp.mod, cp.rate, data_modulation_, data_code_rate_)) {
+                            continue;
+                        }
+                        if (!authorityClimbHasSufficientPayload(cp.mod, cp.rate,
+                                                                post_ack_clean_streak)) {
+                            continue;
+                        }
+                        LOG_MODEM(INFO,
+                                  "Connection: RX-AUTHORITY tail climb %s %s -> %s %s "
+                                  "(commanded %s %s does not fill a group)",
+                                  modulationToString(data_modulation_),
+                                  codeRateToString(data_code_rate_),
+                                  modulationToString(cp.mod), codeRateToString(cp.rate),
+                                  modulationToString(mod), codeRateToString(rate));
+                        cmd_idx = static_cast<uint8_t>(r);
+                        mod = cp.mod;
+                        rate = cp.rate;
+                        partial = true;
+                        break;
+                    }
+                }
+                if (!partial) return;
             }
         }
     }

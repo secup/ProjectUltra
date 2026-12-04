@@ -4063,16 +4063,49 @@ void test_authority_climb_prices_the_real_file_tail() {
               short_tail, Modulation::QAM8, CodeRate::R2_3,
               kPostAckCleanStreak),
           "N-1 prospective target frames must fail the full-group price invariant");
+    // The commanded 8PSK R2/3 group would outlast the tail, but QPSK R3/4 (between the
+    // current QPSK R2/3 and the command, at least as reliable) fills a whole group of its own
+    // from the same tail: the sender climbs part-way instead of holding.
+    CHECK(ConnectionAdaptiveTestAccess::authorityClimbHasSufficientPayload(
+              short_tail, Modulation::QPSK, CodeRate::R3_4, kPostAckCleanStreak),
+          "fixture: the same tail fills a QPSK R3/4 group");
     ConnectionAdaptiveTestAccess::obeyAuthorityAtCleanAckBoundary(
         short_tail, psk8_r23);
     CHECK(short_tail.getDataModulation() == Modulation::QPSK &&
+              short_tail.getDataCodeRate() == CodeRate::R3_4 &&
               !ConnectionAdaptiveTestAccess::modeChangePending(short_tail) &&
-              short_tail.getStats().descriptor_mode_switches == 0 &&
-              short_controls == 0 && short_bursts == 1 &&
-              ConnectionAdaptiveTestAccess::txAuthorityLastObeyed(short_tail) !=
-                  psk8_r23,
-          "short-tail UP hold must avoid switch egress/dedup while normal current-rung "
-          "refill continues");
+              short_tail.getStats().descriptor_mode_switches == 1 && short_controls == 0 &&
+              ConnectionAdaptiveTestAccess::txAuthorityLastObeyed(short_tail) ==
+                  kRungIdxQpskR34,
+          "short tail: climb to the highest rung below the command that fills a whole group "
+          "(QPSK R3/4), by descriptor, never past it");
+
+    // A tail too short for any rung between the current one and the command: a real HOLD,
+    // with neither descriptor DATA at a new rung nor a MODE_CHANGE, and no dedup latch.
+    Connection tiny_tail;
+    int tiny_controls = 0;
+    tiny_tail.setTransmitCallback([&](const Bytes& b) {
+        const auto h = v2::parseHeader(b);
+        if (h.valid && h.is_control) ++tiny_controls;
+    });
+    tiny_tail.setTransmitBurstCallback([](const std::vector<Bytes>&, uint16_t, uint8_t) {});
+    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
+        tiny_tail, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
+    ConnectionAdaptiveTestAccess::setBurstCleanGroupStreak(tiny_tail, kPreAckCleanStreak);
+    TempPayloadFile tiny_payload("authority_tiny_tail", target_chunk);
+    ConnectionAdaptiveTestAccess::startFile(tiny_tail, tiny_payload.path);
+    CHECK(ConnectionAdaptiveTestAccess::retireFileMetadata(tiny_tail),
+          "tiny-tail fixture must retire FILE_START before pricing DATA frames");
+    CHECK(!ConnectionAdaptiveTestAccess::authorityClimbHasSufficientPayload(
+              tiny_tail, Modulation::QPSK, CodeRate::R3_4, kPostAckCleanStreak),
+          "fixture: one frame of tail fills no intermediate group");
+    ConnectionAdaptiveTestAccess::obeyAuthorityAtCleanAckBoundary(tiny_tail, psk8_r23);
+    CHECK(tiny_tail.getDataModulation() == Modulation::QPSK &&
+              tiny_tail.getDataCodeRate() == CodeRate::R2_3 &&
+              !ConnectionAdaptiveTestAccess::modeChangePending(tiny_tail) &&
+              tiny_tail.getStats().descriptor_mode_switches == 0 && tiny_controls == 0 &&
+              ConnectionAdaptiveTestAccess::txAuthorityLastObeyed(tiny_tail) != psk8_r23,
+          "a tail no intermediate rung can fill holds: no switch egress, no dedup latch");
 
     // Exactly one complete target group still permits the normal descriptor climb.
     Connection full_group;
