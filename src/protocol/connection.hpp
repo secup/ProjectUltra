@@ -310,22 +310,12 @@ public:
     // window anchor (INV-DESC-WINDOW-001, protocol/descriptor_window_anchor.hpp - bit 15
     // present, bits 13-14 move epoch, bits 0-12 tx base mod 8192), or 0 for none.
     // anchor_reason selects descriptor and DATA-group anchor ownership for this exact
-    // physical request. RESEND and MODE_SWITCH robustly anchor both the descriptor and
-    // the following DATA group. PROVEN_PARTIAL_REPAIR robustly anchors the descriptor
-    // but keeps the DATA group on its announced light LTS handoff; it is emitted only
-    // by a strict default-off experiment with exact completed-group provenance.
-    //
-    // The REASON matters to the #69 anchor-skip clean streak, which is DELIVERY
-    // evidence ("this channel syncs fine without a chirp"). A resend is genuine
-    // negative delivery evidence and must recool the streak. A descriptor-committed
-    // MODE/RATE SWITCH is a CONFIGURATION event — it legitimately needs one full
-    // anchor for the geometry change, but it says nothing about whether the channel
-    // still supports skipping, so erasing the streak there throws away evidence and
-    // makes the skip arm far less often than it could.
-    // uint8_t rather than an enum class so existing bool call sites still convert.
+    // physical request: RESEND (the RTO path, transmitFrameBatch: no ACK evidence) and
+    // MODE_SWITCH (a 500 Hz switch to a low rung, rateSwitchCarriesAnchor) anchor both the
+    // descriptor and the following DATA group on a full chirp+LTS; NONE sends a warm group.
     static constexpr uint8_t kAnchorReasonNone = 0;
-    static constexpr uint8_t kAnchorReasonResend = 1;      // delivery evidence -> recool
-    static constexpr uint8_t kAnchorReasonModeSwitch = 2;  // config event -> keep streak
+    static constexpr uint8_t kAnchorReasonResend = 1;
+    static constexpr uint8_t kAnchorReasonModeSwitch = 2;
     // OR-ed into the anchor reason (the low bits keep their meaning): the peer's last ACK reported a
     // steady channel (kDriveAdvisorySteadyHold), so a steady 500 Hz burst may omit its descriptor
     // (sync::narrowDescriptorSkipEnabled, StreamingEncoder::encodeBurstLight). The sender's own clean
@@ -1712,7 +1702,7 @@ private:
                             bool account_rto_round = true);
     // A group containing ACK-revealed holes carries the same full-anchor evidence as
     // an RTO repair.
-    void flushBurstBuffer(bool retransmission_required = false);
+    void flushBurstBuffer();
     void processArqFrame(const Bytes& frame_data);
     void runDeferredArqRefill();
     bool drainDeferredArqFailureAbort();

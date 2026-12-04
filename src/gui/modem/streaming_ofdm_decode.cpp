@@ -1208,10 +1208,6 @@ void StreamingDecoder::decodeCurrentFrame() {
                                 // Backstop-NACK window: HEADNULL
                                 // drops count PER descriptor-declared group.
                                 headnull_resync_drop_count_ = 0;
-                                // Anchor-skip: stash the sender's announcement of the NEXT
-                                // group's anchor type so noteGroupDelivered arms the right search
-                                // (full-search chirp groups, light-search announced-skip groups).
-                                sync_controller_.setNextGroupLightAnchor(bi.next_light_anchor);
                                 // The descriptor's header seq carries the sender's
                                 // window anchor (INV-DESC-WINDOW-001): its move epoch
                                 // and tx base, handed to the protocol below. The group

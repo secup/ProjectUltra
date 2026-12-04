@@ -1426,10 +1426,9 @@ void Connection::sendNextFileChunk() {
     // were SACKed, so the holes are few — they ride the next group instead of going out
     // as a lonely 1-frame resend, and the rest of the key-down carries new data. (OFDM
     // only; the resend buffers into the open burst via transmitFrame.)
-    size_t retransmitted_frames = 0;
     const bool repair_holes_on_ack = is_ofdm;
     if (repair_holes_on_ack && burst_mode_active_) {
-        retransmitted_frames = arq_.retransmitInFlightUnacked(burst_frame_cap);
+        arq_.retransmitInFlightUnacked(burst_frame_cap);
         if (deferred_arq_failure_abort_) {
             // retransmitInFlightUnacked can reach max_retries synchronously. Do not
             // top up or flush a physical group after the logical transfer has failed;
@@ -1471,7 +1470,7 @@ void Connection::sendNextFileChunk() {
     // Flush burst buffer
     if ((is_ofdm || is_mc_dpsk) && on_transmit_burst_) {
         burst_mode_active_ = false;
-        flushBurstBuffer(retransmitted_frames > 0);
+        flushBurstBuffer();
     }
 }
 

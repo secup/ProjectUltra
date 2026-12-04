@@ -338,11 +338,9 @@ void test_per_request_full_anchor_matches_descriptor_and_phy() {
     const auto normal = request_encoder.encodeBurstLight(frames);
     const auto descriptor_only_repair = request_encoder.encodeBurstLight(
         frames, BurstAnchorOptions{/*force_full_group_start=*/false,
-                                   /*keep_skip_streak=*/false,
                                    /*force_full_descriptor=*/true});
     const auto repair = request_encoder.encodeBurstLight(
-        frames, BurstAnchorOptions{/*force_full_group_start=*/true,
-                                   /*keep_skip_streak=*/false});
+        frames, BurstAnchorOptions{/*force_full_group_start=*/true});
     const auto next_normal = request_encoder.encodeBurstLight(frames);
 
     CHECK(!normal.empty() && !descriptor_only_repair.empty() && !repair.empty(),
@@ -478,8 +476,7 @@ void test_repair_burst_recovers_weaker_descriptor_before_stronger_full_group() {
                              .serialize());
     }
     auto repair = encoder.encodeBurstLight(
-        frames, BurstAnchorOptions{/*force_full_group_start=*/true,
-                                   /*keep_skip_streak=*/false});
+        frames, BurstAnchorOptions{/*force_full_group_start=*/true});
     CHECK(!repair.empty(), "full-anchor repair burst must encode");
 
     // Weaken only the descriptor's dual chirp.  Its LTS/control payload remains

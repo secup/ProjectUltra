@@ -10,6 +10,33 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — R15: the chirp-per-group acquisition mode deleted
+
+Operator decision (remove the rig-A/B baselines). Structure acquisition is the only connected
+group-start search. Deleted: `ULTRA_BURST_ACQ`; the sender's anchor-skip schedule
+(`ULTRA_ANCHOR_SKIP_K`, `ULTRA_ANCHOR_SKIP_CLEAN_STREAK`, `ULTRA_ANCHOR_SKIP_KEEP_STREAK_ON_SWITCH`,
+the group ordinal and clean streak - replaced by the one rule they reduced to under structure: a warm
+descriptor goes chirp-less after one warm descriptor, `previous_descriptor_warm_`); the descriptor's
+`BURST_FLAG_NEXT_LIGHT_ANCHOR` (it was SET on the wire under the defaults, but no receiver read it:
+bit 0x04 is now reserved 0 - a payload geometry byte, not one of the descriptor's pinned known bits);
+the receiver's announcement stash and its K-gated fast re-anchor escalation; the chirp-mode anchor
+forcing of ACK-revealed refills and every DESC-SWITCH (`flushBurstBuffer` lost its
+`retransmission_required` argument); `BurstAnchorOptions::keep_skip_streak`. No behaviour change
+under the defaults (each deleted branch was the non-default arm).
+
+Kept: a receiver that joins without a handshake (`ultra prx`, the GUI OFDM monitor) still acquires
+group starts on their chirps - it has no session CFO and the structure detector's own CFO aliases
+beyond +-21.4 Hz - now a process flag (`sync::preferChirpAcquisitionWithoutHandshake()` /
+`chirpGroupAcquisition()`) instead of an env value. INV-FAST-001 retired.
+
+Tests: ConnectionAdaptive and BurstStaleGeometry no longer pin `ULTRA_BURST_ACQ=chirp`.
+ConnectionAdaptive's three chirp-mode anchor contracts were rewritten for structure (a wideband
+DESC-SWITCH and an ACK-revealed refill go warm), and its startup-probe fixture seeds a pessimistic
+R1/4 prior: under structure pricing an R1/2-seeded prior climbs by itself and the probe never
+launched, which the suite's return-on-first-failure `CHECK` had hidden (16 checks failed, 1 showed).
+BurstStaleGeometry runs its trials on the handshake-less chirp search. The anchor-skip unit tests
+were deleted or rewritten (SyncControllerPhase, StreamingFramePolicy).
+
 ## 2026-12-04 — R19 + R18: the ULTRA_FAST umbrella and the July latent anchors deleted
 
 Operator decision (2026-12-04): remove the rig-A/B baselines. `include/ultra/fast_profile.hpp` is gone;

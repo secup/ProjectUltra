@@ -29,6 +29,7 @@
 // are GEOMETRY defects, and a clean channel makes the fail/pass split structural
 // rather than statistical.
 
+#include "sync/acquisition_mode.hpp"
 #include "gui/modem/streaming_decoder.hpp"
 #include "gui/modem/streaming_decode_policy.hpp"
 #include "gui/modem/streaming_encoder.hpp"
@@ -232,8 +233,7 @@ BurstResult runTruncationTrial() {
 
     const auto frames = makeGroupFrames(kGroup, CodeRate::R3_4, kCw);
     const auto audio = withSilence(enc.encodeBurstLight(
-        frames, BurstAnchorOptions{/*force_full_group_start=*/true,
-                                   /*keep_skip_streak=*/false}));
+        frames, BurstAnchorOptions{/*force_full_group_start=*/true}));
 
     StreamingDecoder dec;
     dec.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP,
@@ -317,8 +317,7 @@ BurstResult runMissedDescriptorTrial(const MissedDescriptorSpec& spec) {
 
     const auto frames = makeGroupFrames(kGroup, spec.wire_rate, spec.wire_cw);
     const auto audio = withSilence(enc.encodeBurstLight(
-        frames, BurstAnchorOptions{/*force_full_group_start=*/true,
-                                   /*keep_skip_streak=*/false}));
+        frames, BurstAnchorOptions{/*force_full_group_start=*/true}));
 
     StreamingDecoder dec;
     dec.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP,
@@ -396,8 +395,7 @@ MarkerProvenanceResult runMarkerProvenanceTrial(bool include_second_member,
 
     const auto frames = makeGroupFrames(kGroup, CodeRate::R1_4, kCw);
     auto burst = enc.encodeBurstLight(
-        frames, BurstAnchorOptions{/*force_full_group_start=*/true,
-                                   /*keep_skip_streak=*/false});
+        frames, BurstAnchorOptions{/*force_full_group_start=*/true});
     EXPECT(!burst.empty());
 
     // The second member is exactly one light [LTS + data] block. Therefore the
@@ -498,8 +496,7 @@ PhysicalTailGroupResult runMissedDescriptorPhysicalTailTrial(bool corrupt_tail =
 
     const auto frames = makeGroupFrames(kWireGroup, CodeRate::R1_4, kCw);
     auto burst = enc.encodeBurstLight(
-        frames, BurstAnchorOptions{/*force_full_group_start=*/true,
-                                   /*keep_skip_streak=*/false});
+        frames, BurstAnchorOptions{/*force_full_group_start=*/true});
     EXPECT(!burst.empty());
     if (corrupt_tail) {
         const size_t member_samples = static_cast<size_t>(
@@ -717,8 +714,7 @@ StructureMemberResult runStructureMemberAnchorTrial() {
     enc.setFixedFrameCodewords(kCw);
     const auto frames = makeGroupFrames(kGroup, CodeRate::R1_2, kCw);
     auto burst = enc.encodeBurstLight(
-        frames, BurstAnchorOptions{/*force_full_group_start=*/false,
-                                   /*keep_skip_streak=*/false});
+        frames, BurstAnchorOptions{/*force_full_group_start=*/false});
     const size_t member_samples = static_cast<size_t>(
         enc.getWaveform()->getMinSamplesForCWCount(kCw));
     EXPECT(burst.size() > 2 * member_samples);
@@ -812,7 +808,7 @@ HintReplayResult runHintAfterDeliveredGroupTrial(bool send_hint, bool full_group
         }
     }
     const auto burst = enc.encodeBurstLight(
-        frames, BurstAnchorOptions{full_group_start, /*keep_skip_streak=*/false});
+        frames, BurstAnchorOptions{full_group_start});
     const auto audio = withSilence(burst);
     constexpr size_t kLead = 48000;  // withSilence's lead-in: the anchor's first chirp starts here
 
@@ -920,8 +916,7 @@ void checkProvisionalCeilingCoversWorstPhysicalVector() {
     // reliability anchor at the marked DATA group start.
     const auto physical = enc.encodeBurstLight(
         makeGroupFrames(static_cast<int>(group), kRate, kCw),
-        BurstAnchorOptions{/*force_full_group_start=*/true,
-                           /*keep_skip_streak=*/false});
+        BurstAnchorOptions{/*force_full_group_start=*/true});
 
     const uint64_t training_offset =
         protocol::connection_policy::kWideOFDMFullAnchorExtraSamples;
@@ -957,9 +952,13 @@ int main(int argc, char** argv) {
     }
     setLogLevel(level);
 
-    // Own CTest entry (BurstStructureMemberAnchor) with ULTRA_BURST_ACQ=structure: the mode is
-    // read once per process, and every other trial here runs the chirp-per-group path.
-    if (argc > 1 && std::strcmp(argv[1], "--structure-member-only") == 0) {
+    // Own CTest entry (BurstStructureMemberAnchor): the production structure acquisition. Every
+    // other trial here runs the chirp group-start search of a handshake-less receiver (`ultra prx`,
+    // the GUI monitor; sync::chirpGroupAcquisition), selected below once per process.
+    const bool structure_member_only =
+        argc > 1 && std::strcmp(argv[1], "--structure-member-only") == 0;
+    if (!structure_member_only) ultra::sync::preferChirpAcquisitionWithoutHandshake();
+    if (structure_member_only) {
         const StructureMemberResult sm = runStructureMemberAnchorTrial();
         std::fprintf(stderr,
                      "structure member anchor: member callbacks=%d turn_complete=%d "

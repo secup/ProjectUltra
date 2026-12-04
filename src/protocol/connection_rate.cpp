@@ -363,9 +363,8 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
         // anchor.  It consumes both airtime and enough of the first cycle's PA
         // ceiling to reduce N on several profiles, so a non-incumbent must be
         // priced as the first burst the sender will actually emit.
-        // Structure acquisition never anchors a descriptor-committed switch
-        // (flushBurstBuffer: desc_switch_anchor requires chirp mode), so pricing
-        // one there would be a phantom switching penalty (one frame of budget plus
+        // Only a 500 Hz switch to a low rung anchors (rateSwitchCarriesAnchor); pricing
+        // one elsewhere would be a phantom switching penalty (one frame of budget plus
         // 1.2 s per cycle, ~25 % at 8PSK R2/3).
         const bool force_full_group_start = r != cur && rateSwitchCarriesAnchor(r);
         const auto physical = latentRateCandidateGeometryFor(
@@ -2069,14 +2068,11 @@ void Connection::commitLocalModeSwitch(Modulation mod, CodeRate rate, int cw_cou
     const int new_spacing =
         ultra::ofdm_link_adaptation::recommendedPilotSpacing(mod, rate);
 
-    // FULL anchor on every mode commit. Within a fixed pilot grid warm
-    // sync/CFO/|H| do carry, but the DESCRIPTOR still has to be FOUND, and on
-    // fading a light-preamble descriptor at a MODE BOUNDARY is exactly the one
-    // that cannot afford to be missed: missed, the receiver decodes whole groups
-    // at the STALE config and adoption waits for a full-anchor RTO resend. A missed descriptor
-    // between SAME-mode groups is harmless (warm frame path, same geometry);
-    // across a switch it is total loss. So: FULL anchor on EVERY commit — the
-    // +1.2 s of chirp+LTS is the cheapest insurance in the whole budget.
+    // Arm the switch one-shot for the next descriptor-bearing burst. It anchors that burst
+    // on a full chirp+LTS only where rateSwitchCarriesAnchor says so (a 500 Hz switch to a
+    // rung below its cold-acquisition floor): a wideband descriptor is found by its frame
+    // structure, the same control-profile template on every rung. (The chirp-mode sender
+    // anchored every commit, F163: a missed light switch descriptor cost ~25 s.)
     desc_switch_full_anchor_pending_ = true;
     rung_switch_unconfirmed_ = true;
     rung_switch_burst_sent_ = false;

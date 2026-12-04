@@ -443,18 +443,17 @@ void StreamingDecoder::searchForSync() {
     last_sync_expected_full_anchor_ = false;
     bool use_light_search = connected_data_preamble && !use_full_ofdm_anchor_search;
     bool used_full_anchor_fallback = false;
-    // STRUCTURE ACQUISITION (ULTRA_BURST_ACQ=structure, lockstep with the sender's chirp-less
-    // groups). The connected GROUP-START search — the one that waits for a dual chirp in chirp
-    // mode — instead runs the chi frame-structure detector on a SHORT window
+    // STRUCTURE ACQUISITION (sync/acquisition_mode.hpp). The connected GROUP-START search runs
+    // the chi frame-structure detector on a SHORT window
     // (SyncController::structureSearchWindowSamples: every frame is wholly inside the first
     // two windows that see it), so a group start is acquired ~0.45 s after it begins instead of
     // after a 2.5 s chirp-search window. In-group frames keep the warm light-LTS path unchanged.
     // The handshake-confirmation window keeps the chirp search: the half-open MC-DPSK CONNECT
     // fallback needs a real dual-chirp lock (MC-DPSK has no OFDM structure to detect).
-    // The structure detector is built on the wideband grid; OFDM_NARROW keeps the chirp search
-    // (and its sender never omits the chirp, streaming_encoder.cpp burst anchor rule).
+    // OFDM_NARROW runs it on the 2048/21 grid under ULTRA_NARROW_CHIRPLESS. A receiver that joined
+    // without a handshake (sync::chirpGroupAcquisition) waits for a dual chirp instead.
     const size_t structure_span =
-        (use_full_ofdm_anchor_search && sync::structureAcquisitionEnabled() &&
+        (use_full_ofdm_anchor_search && !sync::chirpGroupAcquisition() &&
          (mode_ == protocol::WaveformMode::OFDM_CHIRP ||
           (mode_ == protocol::WaveformMode::OFDM_NARROW &&
            sync::narrowStructureAcquisitionEnabled())))

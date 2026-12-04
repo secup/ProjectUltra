@@ -98,8 +98,7 @@ void StationCore::install(StationFrontend frontend, ModemProtocolFrontendHooks r
         const bool full_group_anchor = reason == protocol::Connection::kAnchorReasonResend ||
                                        reason == protocol::Connection::kAnchorReasonModeSwitch;
         BurstAnchorOptions anchor_options{
-            full_group_anchor, reason == protocol::Connection::kAnchorReasonModeSwitch,
-            reason != protocol::Connection::kAnchorReasonNone};
+            full_group_anchor, reason != protocol::Connection::kAnchorReasonNone};
         anchor_options.steady_delivery =
             (anchor_reason & protocol::Connection::kAnchorFlagSteadyDelivery) != 0;
         const bool in_qso_data = std::any_of(frames.begin(), frames.end(),

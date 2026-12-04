@@ -333,12 +333,13 @@ sliced at stride from this lock (INV-SCO-001), so the error hit whole groups: ~3
 ~6 dB of EVM (BUG-LTS-EARLY-EXIT).
 **Test:** `WaveformLoopback` (`test_ofdm_chirp_data_preamble_timing_high_snr`).
 
-## Structure Acquisition Invariants (`ULTRA_BURST_ACQ=structure`, 2026-11-08)
+## Structure Acquisition Invariants (2026-11-08; the only connected group-start search since 2026-12-04, R15)
 
 ### INV-SYNC-STRUCT-001: Structure detection is for GROUP STARTS only
 
 **Rule:** `IWaveform::detectFrameStructure` runs only in the connected group-start search
-(`searchForSync`, `structure_anchor_search` — where chirp mode waits for the dual chirp). Never
+(`searchForSync`, `structure_anchor_search` — where a handshake-less receiver waits for the dual
+chirp, `sync::chirpGroupAcquisition`). Never
 route `detectDataSync`, warm windows or the generic light search through it.
 
 **Why:** its template spans 10 symbols (11 200 samples); the warm narrow window is 4 416 and the
@@ -751,16 +752,13 @@ SDL open from the GUI.
 **Test:** `tools/gui_qso_scenario.sh` with the display asleep (`pmset displaysleepnow`, gate copy
 without `caffeinate -d/-u`).
 
-### INV-FAST-001: `ULTRA_FAST` sets defaults, never overrides
+### INV-FAST-001: `ULTRA_FAST` sets defaults, never overrides — RETIRED 2026-12-04
 
-**Rule:** `fastProfileEnabled()` is consulted ONLY when the member knob is unset
-(`ULTRA_BURST_ACQ`, `ULTRA_LATENT_ANCHORS`, `ULTRA_DATA_FEC`, `ULTRA_RATE_EVM`,
-`ULTRA_OFDM_FLOOR_AWGN_DB`), so a component can be A/B'd inside the profile. Its members are
-lockstep: both stations run the same profile. Since 2026-11-09 the profile is ON unless
-`ULTRA_FAST=0`, which restores every member's pre-flip default (the rig A/B baseline arm). A test
-that encodes a pre-flip contract pins it explicitly (ctest `ENVIRONMENT`, or the member's
-`set...ForTesting`), never by relying on the process default.
-
+The `ULTRA_FAST` umbrella was deleted (R19); its members' defaults are unconditional and the
+member knobs `ULTRA_BURST_ACQ` (R15) and `ULTRA_LATENT_ANCHORS` (R18) are gone too.
+`ULTRA_DATA_FEC`, `ULTRA_RATE_EVM` and `ULTRA_OFDM_FLOOR_AWGN_DB` remain as independent knobs.
+A test that encodes a non-default contract still pins it explicitly (ctest `ENVIRONMENT`), never
+by relying on the process default.
 
 ### INV-SCO-001: in-burst members follow the session drift model, never their own estimate
 

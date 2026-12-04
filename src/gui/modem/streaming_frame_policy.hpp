@@ -308,35 +308,16 @@ inline bool allowSyncRecovery(float sync_correlation) {
     return sync_correlation >= kMinSyncRecoveryCorrelation;
 }
 
-// The descriptor for group N announces whether group N+1 will use a chirp-less
-// LIGHT anchor.  The reactive streak is credited from the just-observed prior
-// delivery while group N is being encoded, so the announcement must use the
-// post-credit streak.  Using the pre-credit streak creates a one-group wire
-// contradiction exactly when the gate opens: N announces FULL, then N+1 sends
-// LIGHT and the receiver rejects the entire burst while waiting for a chirp.
-inline bool shouldAnnounceNextLightAnchor(uint32_t anchor_ordinal,
-                                          int anchor_skip_k,
-                                          uint32_t clean_streak_after_credit,
-                                          uint32_t clean_streak_threshold) {
-    return anchor_skip_k > 1 &&
-           clean_streak_after_credit >= clean_streak_threshold &&
-           static_cast<int>((anchor_ordinal + 1u) %
-                            static_cast<uint32_t>(anchor_skip_k)) != 0;
-}
 
 // One source of truth for BURST_HEADER payload[4]. In particular, the
 // current-group anchor bit must be derived from the same one-shot that chooses
 // the physical preamble; otherwise sender and receiver silently disagree at
 // the exact timeout-repair boundary where robust acquisition matters most.
 inline constexpr uint8_t burstDescriptorFlags(bool carrier_ldpc,
-                                               bool next_light_anchor,
                                                bool current_group_full_anchor) {
     uint8_t flags = 0;
     if (carrier_ldpc) {
         flags |= protocol::v2::ControlFrame::BURST_FLAG_CARRIER_LDPC;
-    }
-    if (next_light_anchor) {
-        flags |= protocol::v2::ControlFrame::BURST_FLAG_NEXT_LIGHT_ANCHOR;
     }
     if (current_group_full_anchor) {
         flags |=

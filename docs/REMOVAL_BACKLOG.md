@@ -367,7 +367,7 @@ measured truth.
 erasure flags — they are per-CARRIER evidence the frame-wide measured model cannot see; the
 DD-EVM accumulators (`evm_dd_accum_` …) — they feed the radio-agnostic EVM SNR meter, not LLRs.
 
-### R15. Chirp-anchor workaround machinery, once structure acquisition is rig-validated — `BLOCKED 2026-11-08` (on a rig A/B of `ULTRA_BURST_ACQ=structure`)
+### R15. Chirp-anchor workaround machinery — `DONE 2026-12-04` (operator decision: remove the rig-A/B baselines; `ULTRA_BURST_ACQ`, the anchor-skip schedule and its knobs, `BURST_FLAG_NEXT_LIGHT_ANCHOR` emission + RX stash, the K-gated fast escalation, the chirp-mode resend/refill/switch anchor forcing in `Connection::flushBurstBuffer` deleted. KEPT beyond the list below: the receive-side chirp group-start search for a handshake-less receiver (`ultra prx`, the GUI monitor), now the process flag `sync::chirpGroupAcquisition()`; `detectFullAnchorFallback` still to re-evaluate)
 
 **Why.** `ULTRA_BURST_ACQ=structure` finds every connected group start by its known LTS→pilot
 structure (χ, Gamma law, 1 false lock/hour), so the per-group chirp — and the layers built to

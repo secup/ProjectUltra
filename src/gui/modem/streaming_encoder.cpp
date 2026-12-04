@@ -437,8 +437,8 @@ std::vector<float> StreamingEncoder::encodeFrame(const Bytes& frame_data, bool l
     // Encode frame bytes (LDPC + interleaving)
     Bytes encoded = encodeStandaloneFrameBytes(frame_data);
 
-    // Generate preamble (full dual chirp, or the #69 light LTS-only descriptor for
-    // ULTRA_ANCHOR_SKIP_K — no chirp; warm-acquired by the RX).
+    // Generate preamble (full dual chirp, or the light LTS-only descriptor of a warm group -
+    // no chirp; the receiver acquires it by its frame structure).
     Samples preamble = light_preamble ? connectedDataPreambleForFrame()
                                       : waveform_->generatePreamble();
 
@@ -597,8 +597,6 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
     last_burst_starts_chirpless_ = false;
     const bool current_group_full_anchor =
         anchor_options.force_full_group_start;
-    const bool current_group_keep_skip_streak =
-        current_group_full_anchor && anchor_options.keep_skip_streak;
     const bool current_descriptor_full_anchor =
         current_group_full_anchor || anchor_options.force_full_descriptor;
 
@@ -727,106 +725,28 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
     // full chirp+LTS anchor and seeds the warm timing the group-start marker rides.
     if (emit_burst_descriptor_ && burst_groups > 0 &&
         protocol::isOFDMMode(mode_) && waveform_->supportsDataPreamble()) {
-        // PERIODIC FULL ANCHOR + WARM-SKIP (ULTRA_ANCHOR_SKIP_K). Under structure acquisition
-        // (the default) every warm descriptor goes chirp-less; without it the default K=1 sends a
-        // full chirp every group (LTS-only LIGHT descriptors are lost far more often than
-        // chirp-bearing ones), and K=2 opts into every-other-group reactive skip. The chirp is
-        // near-optimal (TB=1200 = fade margin; shrinking it craters), so SKIP it on benign groups
-        // instead of shrinking it. Emit the full chirp only when ordinal % K == 0; skipped groups
-        // get a LIGHT (LTS-only, no chirp) descriptor. warm_descriptor excludes the session-first
-        // burst + resends (cold-start / lost-tail keep the full chirp). The full chirp every K
-        // groups is the robustness BACKSTOP + drift reset. Relies on the RX keeping its
-        // warm-sync state alive across the turnaround.
-        //
-        // WIRE FLAG: the descriptor ANNOUNCES the next group's anchor type
-        // (BURST_FLAG_NEXT_LIGHT_ANCHOR) so the RX full-searches chirp groups + light-searches
-        // skip groups IMMEDIATELY — no grinding through ~12 light rejects (a ~30 s/resend stall).
-        // Resends are reactive (can't be announced); the RX's K-gated fast anchor escalation
-        // catches those. Computed BEFORE makeBurstHeader so the flag lands in the payload.
+        // CHIRP-LESS WARM DESCRIPTORS (sync/acquisition_mode.hpp). The receiver finds a group
+        // start by its frame structure, so a warm descriptor goes without the 1.2 s chirp. A
+        // descriptor that is not warm (session start, RTO resend, a forced anchor) keeps the
+        // chirp, and so does the NEXT one: one clean group after any forced anchor before the
+        // chirp goes again (a post-switch / post-resend group is the riskiest to acquire cold).
         const bool warm_descriptor =
             !(force_full_preamble_once_ || current_descriptor_full_anchor);
-        static const int kAnchorSkipK = [] {
-            const char* e = std::getenv("ULTRA_ANCHOR_SKIP_K");
-            if (e && *e) return std::max(1, std::atoi(e));
-            // Structure acquisition (ULTRA_BURST_ACQ=structure): the receiver no longer needs
-            // the chirp to find a warm descriptor, so every warm descriptor goes chirp-less
-            // (K effectively infinite; the full chirp stays for cold-start / resends / the
-            // reactive gate below).
-            return sync::structureAcquisitionEnabled() ? (1 << 30) : 1;  // 1 = full chirp every group; =2 opt-in
-        }();
-        // REACTIVE GATE (radio-agnostic) — the gate that makes the skip safe. A PREDICTED
-        // coherence label cannot be trusted: a Moderate channel can read clean-Good for a whole
-        // ~60 s transfer, because 60 s is too few fade cycles to pin Doppler and the channel is
-        // non-stationary. So gate the skip on OBSERVED delivery, not a prediction: a resend /
-        // cold-start / anchor escalation
-        // forces a full chirp (warm_descriptor==false) and RESETS the clean streak; only after
-        // kReactiveCleanStreak consecutive clean (warm-delivered) groups do we begin skipping. The
-        // half-duplex ACK turnaround means warm_descriptor==false reliably reflects the PRIOR group's
-        // outcome (the connection sets force_full on its resend) — so this is delivery-driven, not
-        // send-optimistic. Radio-agnostic by construction (no channel model, no calibration): a
-        // fading channel that keeps triggering resends stays full-chirp; a genuinely clean run earns
-        // the skip and reverts the instant it craters. The streak-reset IS the cooldown.
-        static const uint32_t kReactiveCleanStreak = [] {
-            const char* e = std::getenv("ULTRA_ANCHOR_SKIP_CLEAN_STREAK");
-            if (e && *e) return static_cast<uint32_t>(std::max(0, std::atoi(e)));
-            // Under structure acquisition the descriptor is always the same control-profile
-            // template, so a post-switch group is no harder to acquire: one clean group is
-            // enough evidence. LTS-only light sync needs 4.
-            return sync::structureAcquisitionEnabled() ? 1u : 4u;
-        }();
-        // THE RECOOL DOES DOUBLE DUTY — do not "fix" it (measured HARMFUL; see
-        // docs/CHANGELOG.md). ULTRA_ANCHOR_SKIP_KEEP_STREAK_ON_SWITCH stays default OFF.
-        //
-        // The obvious reading is that this streak is DELIVERY evidence, so a resend must
-        // recool it while a descriptor mode/rate SWITCH — a mere configuration event —
-        // should not. Acting on that makes everything worse: on the rig the chirp-skip rate
-        // FELL 28.9% -> 7.7%, mean anchor prefix ROSE 1.221 -> 1.733 s, craters 1.0 -> 2.0
-        // and resends 0.0 -> 1.0 per run.
-        //
-        // Because the recool is ALSO a POST-SWITCH ACQUISITION GUARD. Preserving the
-        // streak lets the skip fire on the very NEXT burst after a geometry change
-        // (measured distance-to-first-skip 1 burst, vs 4-5 with the recool) — the riskiest
-        // possible moment to omit a chirp, since the receiver must re-acquire on a new
-        // constellation/rate. Those groups crater, the crater forces a resend, and the
-        // resend recools the streak anyway: strictly more craters AND less skipping.
-        //
-        // Any future attempt at this lever MUST add an explicit post-switch skip holdoff.
-        static const bool kKeepStreakOnSwitch = [] {
-            const char* e = std::getenv("ULTRA_ANCHOR_SKIP_KEEP_STREAK_ON_SWITCH");
-            return e && e[0] == '1' && e[1] == '\0';
-        }();
-        const bool keep_streak =
-            kKeepStreakOnSwitch && current_group_keep_skip_streak;
-        if (!warm_descriptor && !keep_streak) anchor_skip_clean_streak_ = 0;
-        const bool reactive_skip_enabled =
-            kAnchorSkipK > 1 && anchor_skip_clean_streak_ >= kReactiveCleanStreak;
-        const uint32_t anchor_ordinal = burst_anchor_ordinal_++;
-        // Wideband groups may go chirp-less; 500 Hz groups only under ULTRA_NARROW_CHIRPLESS (its
+        // Wideband groups go chirp-less; 500 Hz groups under ULTRA_NARROW_CHIRPLESS (its
         // receiver then runs the structure detector on the 500 Hz grid, streaming_sync_acquisition.cpp).
         const bool chirp_skip_allowed =
             mode_ == protocol::WaveformMode::OFDM_CHIRP ||
             (mode_ == protocol::WaveformMode::OFDM_NARROW &&
              sync::narrowStructureAcquisitionEnabled());
         const bool skip_chirp_descriptor =
-            chirp_skip_allowed && reactive_skip_enabled && warm_descriptor &&
-            (static_cast<int>(anchor_ordinal % static_cast<uint32_t>(kAnchorSkipK)) != 0);
+            chirp_skip_allowed && warm_descriptor && previous_descriptor_warm_;
+        previous_descriptor_warm_ = warm_descriptor;
         last_burst_starts_chirpless_ = skip_chirp_descriptor;  // the descriptor leads the burst
-        // Credit the prior clean delivery represented by warm_descriptor before deciding what this
-        // descriptor announces for the NEXT group.  The current group's own anchor decision above
-        // intentionally uses the pre-credit streak: it may only go LIGHT when the PREVIOUS descriptor
-        // announced that fact; otherwise ordinal n could announce FULL from the pre-credit streak,
-        // the credit open the gate, and ordinal n+1 emit LIGHT while the receiver waits for a chirp
-        // and loses the whole group.
-        if (warm_descriptor) ++anchor_skip_clean_streak_;  // count the just-observed clean prior group
-        const bool next_group_light =
-            chirp_skip_allowed &&
-            streaming_frame_policy::shouldAnnounceNextLightAnchor(
-                anchor_ordinal, kAnchorSkipK, anchor_skip_clean_streak_, kReactiveCleanStreak);
 
         // per-burst flags: the anchor bits describe the immediately-following DATA
         // group and the next descriptor.
         const uint8_t flags = streaming_frame_policy::burstDescriptorFlags(
-            use_carrier_ldpc_interleaver_, next_group_light, current_group_full_anchor);
+            use_carrier_ldpc_interleaver_, current_group_full_anchor);
         auto descriptor = protocol::v2::ControlFrame::makeBurstHeader(
             burst_descriptor_src_, burst_descriptor_dst_, /*seq=*/burst_group_seq_,
             static_cast<uint8_t>(BURST_GROUP_SIZE),
@@ -864,15 +784,6 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
             last_desc_rate_ = static_cast<int>(code_rate_);
             last_desc_cw_ = fixed_frame_codewords_;
             last_desc_group_ = BURST_GROUP_SIZE;
-        }
-        if (kAnchorSkipK > 1) {
-            const char* anchor_kind = skip_chirp_descriptor ? "LIGHT(no-chirp)" : "FULL-chirp";
-            LOG_MODEM(INFO, "[%s] #69 anchor: ordinal=%u K=%d streak=%u/%u reactive=%s -> %s (announce next=%s)",
-                      log_prefix_.c_str(), anchor_ordinal, kAnchorSkipK,
-                      anchor_skip_clean_streak_, kReactiveCleanStreak,
-                      reactive_skip_enabled ? "ON" : "OFF(full-chirp)",
-                      anchor_kind,
-                      next_group_light ? "LIGHT" : "FULL");
         }
         if (skip_descriptor) {
             // nothing ahead of the group: its first frame's light LTS (group-start marker) leads

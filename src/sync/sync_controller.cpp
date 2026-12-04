@@ -36,30 +36,13 @@ void SyncController::noteGroupDelivered(uint32_t group_seq, bool retransmission_
     // and its data LTS correlates at ~0.54 (vs ~0.91 right after an anchor), forcing low-threshold
     // marginal decodes + retries. The BURST_HEADER-consume keeper then flips this back to false so
     // the CONTIGUOUS group data stays light.
-    //
-    // PERIODIC FULL ANCHOR + WARM-SKIP (ULTRA_ANCHOR_SKIP_K, default 1 = always re-arm). When K>1 the sender skips the chirp on ~(K-1)/K of groups (LIGHT descriptor)
-    // and ANNOUNCES the next group's anchor via BURST_FLAG_NEXT_LIGHT_ANCHOR (read into
-    // next_group_light_anchor_ at descriptor parse). Arm the RIGHT search for the next group from
-    // that announcement: full-search a chirp group, light-search a skip group — IMMEDIATELY, no
-    // grinding through light rejects (a ~30 s/resend stall). A dropped descriptor
-    // leaves next_group_light_anchor_ false → expect full (safe). Reactive resends are unannounced
-    // and always full chirp. When this group needs a resend, the previous descriptor's NEXT_LIGHT
-    // bit no longer describes the next physical burst; force full immediately instead of missing
-    // the resend descriptor and grinding through the light-reject escalation first.
-    static const int kAnchorSkipK = [] {
-        const char* e = std::getenv("ULTRA_ANCHOR_SKIP_K");
-        return (e && *e) ? std::max(1, std::atoi(e)) : 1;  // matches reliability-default encoder
-    }();
-    expect_full_ofdm_anchor_ = retransmission_required ||
-                               (kAnchorSkipK <= 1) || !next_group_light_anchor_;
+    expect_full_ofdm_anchor_ = true;
     LOG_MODEM(INFO,
         "[%s] s16-warm-handoff: refreshed warm-sync state on "
-        "delivered group_seq=%u (conf=%.2f phase=WARM misses=0, "
-        "next-anchor=%s K=%d resend=%d)",
+        "delivered group_seq=%u (conf=%.2f phase=WARM misses=0, resend=%d)",
         log_prefix_.c_str(),
         static_cast<unsigned>(group_seq),
         frame_arrival_confidence_,
-        expect_full_ofdm_anchor_ ? "FULL-chirp" : "LIGHT-skip(announced)", kAnchorSkipK,
         retransmission_required ? 1 : 0);
 }
 
@@ -727,16 +710,7 @@ bool SyncController::detectConnectedLightSync(
     // candidates; arm a full chirp+LTS re-anchor (the sender pays for a chirp on its RESEND).
     // expect_full_ofdm_anchor_ is cleared again after the next clean data decode — a one-group
     // escalation, not a permanent revert to per-group chirps.
-    // Under ULTRA_ANCHOR_SKIP_K>1 a RESEND (always full chirp, reactive → unannounced by the
-    // next-light flag) arrives while the RX is light-searching an announced-skip group. The default
-    // 12-reject escalation takes ~30 s/resend there. Escalate FAST (4 rejects, ~8 s) when
-    // anchor-skip is active so resends re-acquire promptly; the periodic skips themselves do not
-    // grind (the wire flag arms full-search on chirp groups directly).
-    static const uint64_t kEscalateStreak = [] {
-        const char* e = std::getenv("ULTRA_ANCHOR_SKIP_K");
-        const int k = (e && *e) ? std::max(1, std::atoi(e)) : 1;  // matches reliability-default encoder
-        return (k > 1) ? uint64_t{4} : signal_policy::kConnectedOFDMReanchorEscalateStreak;
-    }();
+    constexpr uint64_t kEscalateStreak = signal_policy::kConnectedOFDMReanchorEscalateStreak;
     if (!found && connected &&
         protocol::isOFDMMode(mode) &&
         !expect_full_ofdm_anchor_ &&

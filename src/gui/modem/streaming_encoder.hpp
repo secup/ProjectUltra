@@ -59,7 +59,6 @@ struct EncoderConfig {
 // must retain its own resend/mode-switch anchor semantics until it is encoded.
 struct BurstAnchorOptions {
     bool force_full_group_start = false;
-    bool keep_skip_streak = false;  // mode-switch/config anchor, not delivery failure
     // Force the BURST_HEADER descriptor itself to use its robust full chirp and
     // recool delivery-earned descriptor skipping, without necessarily forcing a
     // second full chirp at the following DATA group start.  Kept separate from
@@ -103,9 +102,8 @@ public:
     // ========================================================================
 
     // Encode frame data -> audio samples (preamble + modulated data)
-    // Uses full preamble (chirp sync). #69 light_preamble emits an LTS-only (NO chirp)
-    // descriptor for the ULTRA_ANCHOR_SKIP_K periodic-anchor experiment; the receiver
-    // acquires it via warm prediction + light-LTS.
+    // Uses full preamble (chirp sync); light_preamble emits an LTS-only (NO chirp) descriptor
+    // (a warm group; the receiver acquires it by its frame structure).
     std::vector<float> encodeFrame(const Bytes& frame_data, bool light_preamble = false);
 
     // Encode frame with light preamble (for connected mode, faster turnaround)
@@ -317,13 +315,8 @@ private:
     int next_physical_index_ = 0;
     int next_physical_count_ = 1;
     int burst_group_size_ = 8;
-    // #69 monotonic GROUP ordinal for ULTRA_ANCHOR_SKIP_K (NOT the ARQ base seq, which jumps by
-    // group size + retx). Increments per descriptor build; drives the periodic full-chirp pattern.
-    uint32_t burst_anchor_ordinal_ = 0;
-    // #69 REACTIVE gate: consecutive clean (warm-delivered) groups. A resend/cold-start/escalation
-    // (warm_descriptor==false) resets it to 0; the skip engages only once it reaches the configured
-    // streak. Radio-agnostic delivery-driven gate — replaces the rig-disproven predicted disc label.
-    uint32_t anchor_skip_clean_streak_ = 0;
+    // The last burst descriptor was warm (not forced to a chirp): this one may go chirp-less.
+    bool previous_descriptor_warm_ = false;
     // The geometry the last EMITTED burst descriptor declared (a descriptor-less 500 Hz burst may
     // only follow at the same mod/rate/cw/group size, sync::narrowDescriptorSkipEnabled).
     int last_desc_mod_ = -1;

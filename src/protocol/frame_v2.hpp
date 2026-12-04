@@ -595,10 +595,8 @@ struct ControlFrame {
 
     // Burst-descriptor flag bits (BURST_HEADER payload[4]); bit0 is reserved (0).
     static constexpr uint8_t BURST_FLAG_CARRIER_LDPC = 0x02;  // carrier-LDPC interleave
-    // #69 anchor-skip: THIS group announces that the NEXT group's descriptor will be LIGHT
-    // (chirp-less). Lets the RX full-search chirp groups and light-search skip groups IMMEDIATELY
-    // (no grinding through light rejects). Only set when ULTRA_ANCHOR_SKIP_K>1; default-off byte 0.
-    static constexpr uint8_t BURST_FLAG_NEXT_LIGHT_ANCHOR = 0x04;
+    // 0x04 is reserved (0): it announced the next group's light anchor for the anchor-skip
+    // schedule deleted 2026-12-04 (R15); no receiver read it under structure acquisition.
     // The DATA group immediately following this descriptor starts with a full
     // chirp+LTS anchor rather than the normal warm light-LTS marker. The sender
     // uses this for reliability/mode-switch anchors and timeout repairs. Without an
@@ -614,7 +612,6 @@ struct ControlFrame {
         Modulation modulation = Modulation::DQPSK;
         CodeRate code_rate = CodeRate::R1_4;
         bool carrier_ldpc = false;      // carrier-LDPC interleave applied
-        bool next_light_anchor = false; // #69: the NEXT group's descriptor is light (chirp-less)
         bool current_group_full_anchor = false; // following DATA group starts chirp+LTS
     };
 
@@ -644,7 +641,6 @@ struct ControlFrame {
         info.modulation = static_cast<Modulation>(payload[2]);
         info.code_rate = static_cast<CodeRate>(payload[3]);
         info.carrier_ldpc = (payload[4] & BURST_FLAG_CARRIER_LDPC) != 0;
-        info.next_light_anchor = (payload[4] & BURST_FLAG_NEXT_LIGHT_ANCHOR) != 0;  // #69
         info.current_group_full_anchor =
             (payload[4] & BURST_FLAG_CURRENT_GROUP_FULL_ANCHOR) != 0;
         return info;

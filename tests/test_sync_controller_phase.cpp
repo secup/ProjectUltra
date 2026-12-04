@@ -95,13 +95,12 @@ void test_reset_returns_cold() {
     expectPhase(sc, Phase::COLD, "after-reset2");
 }
 
-void test_clean_group_honors_announced_light_anchor() {
+void test_clean_group_arms_the_group_start_search() {
     SyncController sc;
     sc.reset();
     sc.resetFrameArrivalTracking();
     sc.seedArrivalAfterDelay(48000, 4800, 0.8f);
     sc.noteFrameArrivalSyncMiss();
-    sc.setNextGroupLightAnchor(true);
 
     sc.noteGroupDelivered(/*group_seq=*/7, /*retransmission_required=*/false);
 
@@ -110,8 +109,8 @@ void test_clean_group_honors_announced_light_anchor() {
           "clean delivered group must refresh the warm miss counter");
     CHECK(sc.frameArrivalConfidence() >= 0.5f,
           "clean delivered group must preserve warm confidence");
-    CHECK(!sc.expect_full_ofdm_anchor_,
-          "clean group must honor its descriptor's NEXT_LIGHT announcement");
+    CHECK(sc.expect_full_ofdm_anchor_,
+          "a delivered group must arm the next group-start search");
 }
 
 void test_failed_group_forces_full_anchor_without_cooling_sync() {
@@ -120,7 +119,6 @@ void test_failed_group_forces_full_anchor_without_cooling_sync() {
     sc.resetFrameArrivalTracking();
     sc.seedArrivalAfterDelay(48000, 4800, 0.8f);
     sc.noteFrameArrivalSyncMiss();
-    sc.setNextGroupLightAnchor(true);  // stale announcement from the failed group
 
     sc.noteGroupDelivered(/*group_seq=*/8, /*retransmission_required=*/true);
 
@@ -203,13 +201,10 @@ void test_load_shed_holds_at_a_late_descriptors_group() {
 }
 
 int main() {
-    // noteGroupDelivered's anchor policy is meaningful only with periodic light
-    // descriptors enabled. Set before its function-local policy value is first read.
-    setenv("ULTRA_ANCHOR_SKIP_K", "2", 1);
     test_phase_march();
     test_recovery_back_to_warm();
     test_reset_returns_cold();
-    test_clean_group_honors_announced_light_anchor();
+    test_clean_group_arms_the_group_start_search();
     test_failed_group_forces_full_anchor_without_cooling_sync();
     test_position_gate_absolute_past_the_ring();
     test_load_shed_holds_at_a_late_descriptors_group();

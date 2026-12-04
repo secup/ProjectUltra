@@ -102,7 +102,6 @@ Samples shiftHz(const Samples& x, double hz) {
 }  // namespace
 
 int main() {
-    setenv("ULTRA_BURST_ACQ", "structure", 1);
     const ModemConfig cfg = controlConfig();
     OFDMChirpWaveform tx(cfg);
     tx.configure(Modulation::QPSK, CodeRate::R1_4);

@@ -192,45 +192,20 @@ void test_sync_recovery_gate() {
           "sync recovery should allow strong correlation");
 }
 
-void test_reactive_anchor_announcement_threshold_crossing() {
-    // Exact live IONOS failure: ordinal 12 is a FULL slot for K=2.  Crediting the
-    // fourth clean delivery opens the reactive gate, so its descriptor must announce
-    // that ordinal 13 will be LIGHT.  The old pre-credit calculation announced FULL.
-    CHECK(shouldAnnounceNextLightAnchor(/*anchor_ordinal=*/12, /*anchor_skip_k=*/2,
-                                        /*clean_streak_after_credit=*/4,
-                                        /*clean_streak_threshold=*/4),
-          "threshold-crossing descriptor must announce the next LIGHT anchor");
-    CHECK(!shouldAnnounceNextLightAnchor(/*anchor_ordinal=*/12, /*anchor_skip_k=*/2,
-                                         /*clean_streak_after_credit=*/3,
-                                         /*clean_streak_threshold=*/4),
-          "descriptor below the reactive threshold must continue announcing FULL");
-    CHECK(!shouldAnnounceNextLightAnchor(/*anchor_ordinal=*/13, /*anchor_skip_k=*/2,
-                                         /*clean_streak_after_credit=*/5,
-                                         /*clean_streak_threshold=*/4),
-          "LIGHT slot must announce that the next periodic slot is FULL");
-    CHECK(!shouldAnnounceNextLightAnchor(/*anchor_ordinal=*/12, /*anchor_skip_k=*/1,
-                                         /*clean_streak_after_credit=*/100,
-                                         /*clean_streak_threshold=*/4),
-          "K=1 opt-out must never announce a LIGHT anchor");
-}
-
 void test_burst_descriptor_anchor_flags_match_current_group() {
     namespace v2 = ultra::protocol::v2;
 
     const uint8_t light = burstDescriptorFlags(
-        /*carrier_ldpc=*/true,
-        /*next_light_anchor=*/false, /*current_group_full_anchor=*/false);
+        /*carrier_ldpc=*/true, /*current_group_full_anchor=*/false);
     CHECK((light & v2::ControlFrame::BURST_FLAG_CARRIER_LDPC) != 0,
           "carrier-LDPC descriptor bit should remain independent");
     CHECK((light & v2::ControlFrame::BURST_FLAG_CURRENT_GROUP_FULL_ANCHOR) == 0,
           "steady warm group must announce a light current DATA anchor");
 
     const uint8_t repair = burstDescriptorFlags(
-        /*carrier_ldpc=*/false,
-        /*next_light_anchor=*/true, /*current_group_full_anchor=*/true);
-    CHECK((repair & 0x01) == 0 &&
-              (repair & v2::ControlFrame::BURST_FLAG_NEXT_LIGHT_ANCHOR) != 0,
-          "existing descriptor flag meanings must be preserved");
+        /*carrier_ldpc=*/false, /*current_group_full_anchor=*/true);
+    CHECK((repair & 0x05) == 0,
+          "the reserved descriptor bits (0x01, 0x04) must stay clear");
     CHECK((repair & v2::ControlFrame::BURST_FLAG_CURRENT_GROUP_FULL_ANCHOR) != 0,
           "timeout repair must announce its full current DATA anchor");
 }
@@ -517,7 +492,6 @@ int main() {
     test_false_lock_advance();
     test_control_first_peek_policy();
     test_sync_recovery_gate();
-    test_reactive_anchor_announcement_threshold_crossing();
     test_burst_descriptor_anchor_flags_match_current_group();
     test_non_data_frame_detection();
     test_consumed_samples_policy();

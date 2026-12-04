@@ -1366,6 +1366,19 @@ cases), decide the startup-probe question on evidence, then drop the pins.
 contracts need (`ULTRA_BURST_ACQ=chirp;ULTRA_DATA_FEC=ldpc`). Under the real defaults ConnectionAdaptive
 fails 9 checks (chirp-mode anchors, the startup probe, LDPC payload geometry) and BurstStaleGeometry 7;
 they get rewritten when R15 (chirp acquisition) and the LDPC data-frame baseline are deleted.
+**2026-12-04 (R15):** the chirp half is closed. Those counts were low: the suite's `CHECK` returns
+from the test function on its first failure, so a failing contract hides every later one in the same
+function (run it with the early return removed to see them all). Under structure acquisition the
+whole startup-probe contract (16 checks) failed, not one: a prior seeded at the bootstrap's own R1/2
+steps to R2/3 after one clean group by itself (no switch anchor to price), so the probe never
+launched. The fixture now seeds a pessimistic R1/4 prior - the regime the probe exists for, reached
+on air after a lossy first group (a GUI Good 10 dB run launched and fail-closed it) - and all 16
+hold. The three chirp-mode anchor contracts were rewritten for structure (a wideband DESC-SWITCH and
+an ACK-revealed refill go warm). BurstStaleGeometry runs its trials on the handshake-less receiver's
+chirp search (`sync::preferChirpAcquisitionWithoutHandshake`, still live for `ultra prx` and the
+monitor). **Still open:** both suites pin `ULTRA_DATA_FEC=ldpc`; under turbo frames
+ConnectionAdaptive fails ~27 payload-geometry checks (the 8-byte capacity fixtures, the default
+selector's cw/payload table) and BurstStaleGeometry its per-codeword decode accounting.
 
 ### BUG-LATENT-CLASS-SPACING (open, 2026-11-08; MITIGATED 2026-11-09 within `ULTRA_FAST`) — P2
 

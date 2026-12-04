@@ -293,13 +293,6 @@ public:
     bool     shed_protect_valid_ = false;
     size_t   shed_protect_until_abs_ = 0;
                                                      // (expect_full_ofdm_anchor_ is toggled by the burst decode path)
-    // Anchor-skip: the LAST decoded BURST_HEADER's BURST_FLAG_NEXT_LIGHT_ANCHOR — the sender's
-    // announcement that the NEXT group's descriptor is light (chirp-less). Set by the decoder at
-    // BURST_HEADER parse (setNextGroupLightAnchor); read in noteGroupDelivered to arm the right
-    // search type for the next group (full-search chirp groups, light-search skip groups — no
-    // grinding). Default false → expect full chirp (safe; also the K=1 / dropped-descriptor case).
-    bool     next_group_light_anchor_ = false;
-    void     setNextGroupLightAnchor(bool light) { next_group_light_anchor_ = light; }
 
     // The warm-sync phase is DERIVED on demand (derivePhase()), never stored. The CFO acquisition
     // state lives in the decoder's sync::CFOTracker: the detect* methods take the known CFO as a

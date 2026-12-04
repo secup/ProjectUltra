@@ -334,10 +334,9 @@ add_test(NAME ConnectionPolicy COMMAND test_connection_policy)
 add_executable(test_connection_adaptive test_connection_adaptive.cpp)
 target_link_libraries(test_connection_adaptive PRIVATE ultra_core)
 add_test(NAME ConnectionAdaptive COMMAND test_connection_adaptive)
-# Its contracts include chirp-per-group anchor rules and LDPC data-frame geometry: pinned to those two
-# member knobs until R15 (chirp acquisition) and the LDPC data-frame baseline are deleted and the suite
-# is rewritten for the defaults (BUG-TEST-GAP-FAST-DEFAULT).
-set_tests_properties(ConnectionAdaptive PROPERTIES ENVIRONMENT "ULTRA_BURST_ACQ=chirp;ULTRA_DATA_FEC=ldpc")
+# Its payload-geometry contracts are written for LDPC data frames: pinned until the LDPC data-frame
+# baseline is deleted and they are rewritten for turbo frames (BUG-TEST-GAP-FAST-DEFAULT).
+set_tests_properties(ConnectionAdaptive PROPERTIES ENVIRONMENT "ULTRA_DATA_FEC=ldpc")
 # Its anchor-policy checks (full anchor on every DESC-SWITCH / ACK-revealed repair, 0/N crater
 # repairs) and its probe/prior checks encode the chirp-mode + 2026-07 calibration contracts, which
 
@@ -603,12 +602,11 @@ add_test(NAME BurstStaleGeometry COMMAND test_burst_stale_geometry)
 # A member found by frame-structure acquisition (the production default) after a lost group head
 # is not a standalone frame: it keeps the air gate; the marked tail ends the turn.
 add_test(NAME BurstStructureMemberAnchor COMMAND test_burst_stale_geometry --structure-member-only)
-set_tests_properties(BurstStructureMemberAnchor PROPERTIES TIMEOUT 120
-    ENVIRONMENT "ULTRA_BURST_ACQ=structure")
+set_tests_properties(BurstStructureMemberAnchor PROPERTIES TIMEOUT 120)
 set_tests_properties(BurstStaleGeometry PROPERTIES TIMEOUT 180
-    # Exercises the chirp-per-group receive path and per-codeword LDPC decode accounting (the two
-    # member knobs; BUG-TEST-GAP-FAST-DEFAULT).
-    ENVIRONMENT "ULTRA_BURST_ACQ=chirp;ULTRA_DATA_FEC=ldpc")
+    # Its trials run the handshake-less receiver's chirp group-start search (selected in main) and
+    # count per-codeword LDPC decodes (BUG-TEST-GAP-FAST-DEFAULT: pinned to LDPC data frames).
+    ENVIRONMENT "ULTRA_DATA_FEC=ldpc")
 
 add_executable(test_streaming_buffer_policy test_streaming_buffer_policy.cpp)
 target_include_directories(test_streaming_buffer_policy PRIVATE

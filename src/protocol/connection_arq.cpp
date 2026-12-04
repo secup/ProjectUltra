@@ -24,7 +24,6 @@ namespace ultra {
 namespace protocol {
 
 bool Connection::rateSwitchCarriesAnchor(uint8_t target_rung) const {
-    if (!sync::structureAcquisitionEnabled()) return true;
     if (negotiated_mode_ != WaveformMode::OFDM_NARROW) return false;
     // The 500 Hz light group start was lost cold at AWGN 0 dB and acquired at 3 dB (GUI, 500 Hz IF
     // filter): the floor of cold acquisition on the 2048/21 grid, on the same in-band scale as the
@@ -404,7 +403,7 @@ size_t Connection::sendNextFragment() {
     // Flush burst buffer
     if (burst_fragments) {
         burst_mode_active_ = false;
-        flushBurstBuffer(retransmitted_frames > 0);
+        flushBurstBuffer();
     }
     return finish();
 }
@@ -1510,7 +1509,7 @@ void Connection::armToneBurstAckListenWindow(uint32_t explicit_timeout_ms) {
     on_arm_tone_burst_ack_monitor_(window_ms);
 }
 
-void Connection::flushBurstBuffer(bool retransmission_required) {
+void Connection::flushBurstBuffer() {
     if (disconnect_teardown_active_) {
         burst_tx_buffer_.clear();
         return;
@@ -1572,23 +1571,18 @@ void Connection::flushBurstBuffer(bool retransmission_required) {
         });
     const bool descriptor_bearing_burst =
         burst_tx_buffer_.size() > 1 && on_transmit_burst_;
-    // Structure acquisition (ULTRA_BURST_ACQ=structure): an ACK-revealed repair or a
-    // descriptor-committed rung switch no longer needs a chirp — the receiver ACKed (so it is
+    // Structure acquisition (sync/acquisition_mode.hpp): an ACK-revealed repair or a
+    // descriptor-committed wideband rung switch needs no chirp - the receiver ACKed (so it is
     // acquiring), and the descriptor is the same control-profile template on every rung. Only
     // the RTO path (transmitFrameBatch: no ACK evidence at all) keeps the full chirp.
-    const bool structure_acq = sync::structureAcquisitionEnabled();
     // A 500 Hz rate switch keeps its chirp+LTS anchor under structure acquisition
     // (rateSwitchCarriesAnchor, BUG-NARROW-SWITCH-GROUP-COLD-MISS).
     const bool desc_switch_anchor =
         descriptor_bearing_burst && desc_switch_full_anchor_pending_ &&
         rateSwitchCarriesAnchor(coherentRungIndexFor(data_modulation_, data_code_rate_));
-    const bool force_full_group_start =
-        descriptor_bearing_burst &&
-        ((!structure_acq && retransmission_required) || desc_switch_anchor);
+    const bool force_full_group_start = desc_switch_anchor;
     const uint8_t anchor_reason =
-        (descriptor_bearing_burst && !structure_acq && retransmission_required)
-            ? kAnchorReasonResend
-            : (desc_switch_anchor ? kAnchorReasonModeSwitch : kAnchorReasonNone);
+        desc_switch_anchor ? kAnchorReasonModeSwitch : kAnchorReasonNone;
     const uint32_t queue_delay_ms = noteDataBurstKeydown(
         burst_tx_buffer_, force_full_group_start);
     const uint32_t round_timeout_ms = finalizeUnifiedBurstWindow(
@@ -1623,18 +1617,9 @@ void Connection::flushBurstBuffer(bool retransmission_required) {
         on_transmit_(physicalTurnEndWireCopy(committed_frames[0]));
     } else if (on_transmit_burst_) {
         LOG_MODEM(INFO, "Connection: Flushing burst of %zu frames", committed_frames.size());
-        // DESC-SWITCH §5.1 step 2: the first burst group after a descriptor-committed
-        // mode switch carries the full chirp+LTS anchor (one-shot; the §2.6-arm-3
-        // geometry-change mitigation). The anchor reason stays bound to this physical
-        // request through the frontend and resets the encoder's anchor-skip clean streak
-        // at encode time (warm_descriptor=false path).
+        // DESC-SWITCH one-shot: consumed by the first descriptor-bearing burst after a
+        // descriptor-committed switch (it anchors only where rateSwitchCarriesAnchor says so).
         desc_switch_full_anchor_pending_ = false;
-        // An ACK-revealed hole is just as much negative delivery evidence as an
-        // RTO.  The receiver already closed the failed group and deliberately
-        // overrides that descriptor's stale NEXT_LIGHT bit.  Mark this refill as
-        // a resend so both the descriptor and group start carry a full anchor and
-        // the encoder's delivery-earned skip streak is recooled.  A resend takes
-        // precedence over the weaker mode-switch reason when both coincide.
         // The descriptor names this end's window anchor (INV-DESC-WINDOW-001).
         uint8_t wire_anchor = anchor_reason;
         if (negotiated_mode_ == WaveformMode::OFDM_NARROW &&

@@ -2048,7 +2048,7 @@ int countModeChangeFrames(const std::vector<Bytes>& frames) {
 
 // Knob-ON sender commit: a clean-boundary ladder move commits LOCALLY — mode applied
 // immediately (ARQ included), NO mode_change_pending_, NO MODE_CHANGE frame on the
-// wire, the full-anchor one-shot armed for the next burst group, and no epoch bump
+// wire, the switch one-shot armed for the next burst group (warm on wideband), and no epoch bump
 // (an EMPTY window has nothing to abort — the descriptor + EPOCH_REBASE flag suffice).
 void test_descriptor_switch_commits_locally_at_clean_boundary() {
     Connection c;
@@ -2061,8 +2061,7 @@ void test_descriptor_switch_commits_locally_at_clean_boundary() {
     c.setTransmitBurstCallback([&](const std::vector<Bytes>& frames, uint16_t /*seq*/,
                                    uint8_t anchor_reason) {
         burst_sizes.push_back(frames.size());
-        // Any non-None reason still means "this burst carries a full anchor"; the
-        // reason only distinguishes WHY (resend vs config switch) for the skip streak.
+        // Any non-None reason means "this burst carries a full anchor".
         burst_full_anchor.push_back(anchor_reason != Connection::kAnchorReasonNone);
         burst_reasons.push_back(anchor_reason);
     });
@@ -2090,31 +2089,19 @@ void test_descriptor_switch_commits_locally_at_clean_boundary() {
           "commit must count in descriptor_mode_switches");
     CHECK(ConnectionAdaptiveTestAccess::arqTxMoveEpoch(c) == epoch_before,
           "clean-boundary commit: EMPTY window -> no ARQ abort -> no epoch bump");
-    // Warm state still carries within-grid, but the switch DESCRIPTOR itself must
-    // ride a full anchor — a light-descriptor switch missed on fading costs ~25 s of
-    // adoption latency. Every commit arms the full anchor.
-    // REASON PLUMBING: a descriptor mode/rate switch must be reported as
-    // kAnchorReasonModeSwitch, NOT as a resend. The encoder uses the distinction to
-    // decide whether the anchor-skip clean streak (DELIVERY evidence) recools; a
-    // config switch needs the chirp but is not evidence the channel stopped syncing,
-    // and reporting it as a resend would make every rate change reset the streak.
-    for (size_t i = 0; i < burst_reasons.size(); ++i) {
-        if (burst_reasons[i] != Connection::kAnchorReasonNone) {
-            CHECK(burst_reasons[i] == Connection::kAnchorReasonModeSwitch,
-                  "a descriptor switch's full anchor must carry kAnchorReasonModeSwitch "
-                  "(got a resend reason -> the skip streak would recool on a config event)");
-        }
-    }
-    bool full_anchor_armed_or_consumed =
-        ConnectionAdaptiveTestAccess::descSwitchFullAnchorArmed(c);
+    // The commit arms the switch one-shot, but a WIDEBAND switch burst carries no chirp:
+    // the receiver finds its descriptor by frame structure, the same control-profile
+    // template on every rung (rateSwitchCarriesAnchor; only a 500 Hz switch to a low rung
+    // anchors). The chirp-mode rule "every commit anchors" (F163) died with that mode.
+    CHECK(ConnectionAdaptiveTestAccess::descSwitchFullAnchorArmed(c) ||
+              !burst_sizes.empty(),
+          "the DESC-SWITCH commit must arm its one-shot for the next burst");
     for (size_t i = 0; i < burst_full_anchor.size(); ++i) {
-        if (burst_sizes[i] >= 2 && burst_full_anchor[i]) {
-            full_anchor_armed_or_consumed = true;
-        }
+        CHECK(!(burst_sizes[i] >= 2 && burst_full_anchor[i]),
+              "a wideband DESC-SWITCH burst must go warm, without a chirp anchor");
+        CHECK(burst_reasons[i] == Connection::kAnchorReasonNone,
+              "a wideband DESC-SWITCH burst carries no anchor reason");
     }
-    CHECK(full_anchor_armed_or_consumed,
-          "every DESC-SWITCH commit must arm the full anchor (F163: missed "
-          "light switch descriptors cost 25 s each)");
 }
 
 // Sender-initiated stuck/collapse escapes are triggered by ACK silence.  Silence
@@ -2421,12 +2408,17 @@ void test_latent_startup_probe_is_one_group_and_fails_closed() {
     const uint8_t r12 = coherentRungIndexFor(Modulation::QPSK, CodeRate::R1_2);
     const uint8_t r23 = coherentRungIndexFor(Modulation::QPSK, CodeRate::R2_3);
 
+    // The probe exists for a posterior too pessimistic to leave R1/2 by itself (R1/2
+    // successes saturate the likelihood). A prior seeded at the bootstrap's own R1/2 is not
+    // that: one clean group already moves its argmax to R2/3, since a wideband switch costs
+    // no anchor under structure acquisition (rateSwitchCarriesAnchor). On air the regime
+    // follows a lossy first group on fading (a GUI Good 10 dB run launched and fail-closed
+    // the probe); here an R1/4-seeded prior puts the posterior there.
     auto make_startup = [](Connection& c) {
         ConnectionAdaptiveTestAccess::makeConnectedOFDM(
             c, CodeRate::R1_2, 20.0f, 0.30f, Modulation::QPSK);
         c.setBurstChannelObservation(20.0f, 0.30f, 0.8f, true, 0.1f);
-        ConnectionAdaptiveTestAccess::setLatentBootstrapRung(
-            c, coherentRungIndexFor(Modulation::QPSK, CodeRate::R1_2));
+        ConnectionAdaptiveTestAccess::setLatentBootstrapRung(c, kRungIdxQpskR14);
     };
 
     // fixed04's corrected startup shape is a tail-proven 4/4 repair followed by a
@@ -5069,7 +5061,7 @@ void test_synchronous_burst_ack_cannot_overwrite_outer_committed_frames() {
           "nested refill should carry the next logical sequence identity");
 }
 
-void test_ack_revealed_hole_refill_uses_resend_anchor() {
+void test_ack_revealed_hole_refill_is_a_warm_group() {
     Connection c;
     std::vector<std::vector<Bytes>> bursts;
     std::vector<uint8_t> anchor_reasons;
@@ -5116,8 +5108,9 @@ void test_ack_revealed_hole_refill_uses_resend_anchor() {
           "partial tone SACK should be accepted as a fresh turn boundary");
     CHECK(bursts.size() == 2 && bursts.back().size() >= 3,
           "repair turn should coalesce both holes with queued new data");
-    CHECK(anchor_reasons.back() == Connection::kAnchorReasonResend,
-          "ACK-revealed hole refill must force the same full anchor as an RTO resend");
+    CHECK(anchor_reasons.back() == Connection::kAnchorReasonNone,
+          "an ACK-revealed hole refill goes as a warm group: the ACK proves the receiver is "
+          "acquiring (only the RTO resend, with no ACK evidence, re-anchors on a chirp)");
 }
 
 void test_fragment_tail_hole_repairs_immediately_and_uses_one_frame_rto() {
@@ -6341,7 +6334,7 @@ int main() {
     test_connect_retry_listens_before_talking();
     test_connect_retry_hears_the_peer_through_the_decoder();
     test_unconfirmed_responder_asks_for_turn();
-    test_ack_revealed_hole_refill_uses_resend_anchor();
+    test_ack_revealed_hole_refill_is_a_warm_group();
     test_fragment_tail_hole_repairs_immediately_and_uses_one_frame_rto();
     test_file_tail_identical_keepalive_sack_retries_hole();
     test_terminal_tail_failure_aborts_suspended_window_and_rebases_next_payload();
