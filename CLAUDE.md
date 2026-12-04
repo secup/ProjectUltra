@@ -182,7 +182,7 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
    Crossings rest on evidence: the sender crosses down only at a round's timeout with the peer unheard
    for two rounds; the receiver crosses up only on a reading from the acknowledged burst that carries
    a physical SNR.
-5. `enterConnected()` → `configureArqForCurrentDataMode()` sets ARQ window per mode: MC-DPSK timing-derived 1–5, OFDM_NARROW two bursts (4 at the default 8-codeword frame; a burst is 2), wideband OFDM 8 default / up to 16. (Only `BurstStopAndWaitController` on the burst-transport path is true window=1.)
+5. `enterConnected()` → `configureArqForCurrentDataMode()` sets ARQ window per mode: MC-DPSK timing-derived 1–5, OFDM_NARROW two bursts (4 at the default 8-codeword frame; a burst is 2), wideband OFDM 8 default / up to 16. (`BurstStopAndWaitController` was removed 2026-06-06 and `StopAndWaitARQ` 2026-12-04: `SelectiveRepeatARQ` is the only ARQ.)
 6. StreamingEncoder/Decoder check `mode_`; `isOFDMMode()` unifies the OFDM family.
 
 ### NEVER MIX THESE:

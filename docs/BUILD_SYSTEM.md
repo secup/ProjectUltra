@@ -127,9 +127,9 @@ include/ultra/
 ├── ofdm.hpp           - OFDM API
 ├── dsp.hpp            - DSP utilities
 ├── fec.hpp            - FEC interface
-├── arq.hpp            - ARQ types
-├── modem.hpp          - Top-level modem
-└── logging.hpp        - Logging
+├── logging.hpp        - Logging
+└── ...                - (the full list: `ls include/ultra/`; ARQ lives in src/protocol/
+                         selective_repeat_arq.hpp, the modem in src/gui/modem/modem_engine.hpp)
 ```
 
 ### Internal Headers (src/)
