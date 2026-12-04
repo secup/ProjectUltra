@@ -33,9 +33,6 @@ public:
                      uint64_t active_carrier_mask = UINT64_MAX,
                      bool carrier_mask_enabled = false);
 
-    // Generate a sync/preamble sequence (Schmidl-Cox: STS + LTS)
-    Samples generatePreamble();
-
     // Generate training symbols for chirp-based acquisition
     // Call AFTER generating chirp, BEFORE modulate()
     // Resets mixer so training + data are phase-coherent
@@ -67,14 +64,8 @@ public:
     explicit OFDMDemodulator(const ModemConfig& config);
     ~OFDMDemodulator();
 
-    // Process incoming samples, returns true if frame ready
-    bool process(SampleSpan samples);
-
     // Get soft bits for FEC decoder (better than hard decisions)
     std::vector<float> getSoftBits();
-
-    // Get current channel estimate
-    ChannelQuality getChannelQuality() const;
 
     // Get estimated SNR in dB on the demodulator's internal LLR scale.
     float getEstimatedSNR() const;
@@ -131,10 +122,6 @@ public:
     // Used to avoid premature reset between codewords of multi-codeword frames
     bool hasPendingData() const;
 
-    // Get last detected sync offset (for testing/debugging)
-    // Returns the sample offset where sync was detected in the input buffer
-    size_t getLastSyncOffset() const;
-
     // ========================================================================
     // POST-FEC DATA-AIDED CHANNEL ESTIMATION (ULTRA_ITERATIVE_CHEST, default OFF)
     // Full rationale, adaptivity derivation and safety argument:
@@ -161,14 +148,13 @@ public:
     // Returns the number of accepted per-carrier observations.
     size_t ingestDataAidedGrid(const Symbol& x_grid, long long expect_origin);
 
-    // Runtime-settable LDPC codeword bit count used as the "we have a codeword's
-    // worth of soft bits" gate inside processPresynced and getSoftBits
-    // (default 648, one Z=27 codeword).
-    void setActiveLDPCBlockSize(size_t bits);
+    // LDPC codeword bit count used as the "we have a codeword's worth of soft
+    // bits" gate inside processPresynced and getSoftBits (648, one Z=27 codeword).
     size_t getActiveLDPCBlockSize() const;
 
-    // Process pre-synced samples (bypass Schmidl-Cox preamble detection)
-    // Use when external timing sync is provided (e.g., chirp preamble)
+    // Process pre-synced samples: the demodulator does not search for frames.
+    // The caller's acquisition (OFDMChirpWaveform: chirp, warm LTS, frame
+    // structure) supplies the timing and, through setFrequencyOffset*, the CFO.
     //
     // ROBUST ACQUISITION:
     // - samples should start at the first OFDM symbol after chirp
@@ -181,12 +167,6 @@ public:
 
     // Reset state (e.g., after sync loss)
     void reset();
-
-    // Search for Schmidl-Cox sync without changing internal state
-    // Use for IWaveform::detectSync() to find sync position
-    // Returns true if preamble found, fills out_position and out_cfo_hz
-    // Does NOT consume samples or change demodulator state
-    bool searchForSync(SampleSpan samples, size_t& out_position, float& out_cfo_hz, float threshold = 0.5f);
 
     // Get fading index from per-carrier channel estimate magnitudes (frequency-only CV)
     // Returns coefficient of variation (std_dev / mean) of carrier magnitudes

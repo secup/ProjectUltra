@@ -56,366 +56,6 @@ OFDMDemodulator::OFDMDemodulator(const ModemConfig& config)
 
 OFDMDemodulator::~OFDMDemodulator() = default;
 
-bool OFDMDemodulator::process(SampleSpan samples) {
-    // Add to buffer
-    impl_->rx_buffer.insert(impl_->rx_buffer.end(), samples.begin(), samples.end());
-
-    // Preamble size constants
-    size_t preamble_symbol_len = impl_->config.fft_size + impl_->config.getCyclicPrefix();
-    size_t preamble_total_len = preamble_symbol_len * 6;
-    size_t correlation_window = preamble_symbol_len * 2;
-
-    // ========================================================================
-    // SEARCHING STATE
-    // ========================================================================
-    if (impl_->state.load() == Impl::State::SEARCHING) {
-        if (impl_->rx_buffer.size() < MIN_SEARCH_SAMPLES) {
-            return false;
-        }
-
-        // Buffer overflow protection
-        if (impl_->rx_buffer.size() > MAX_BUFFER_SAMPLES) {
-            size_t keep = OVERLAP_SAMPLES;
-            impl_->rx_buffer.erase(impl_->rx_buffer.begin(),
-                                   impl_->rx_buffer.end() - keep);
-            LOG_SYNC(WARN, "Buffer overflow, trimmed to %zu samples", keep);
-        }
-
-        // Search for preamble
-        bool found_sync = false;
-        size_t sync_offset = 0;
-        float sync_corr = 0;
-
-        size_t search_end = (impl_->rx_buffer.size() > preamble_total_len + correlation_window)
-                          ? impl_->rx_buffer.size() - preamble_total_len - correlation_window
-                          : 0;
-
-        for (size_t i = 0; i < search_end; i += SEARCH_STEP_SIZE) {
-            if (!impl_->hasMinimumEnergy(i, correlation_window)) {
-                i += correlation_window / 2 - SEARCH_STEP_SIZE;
-                continue;
-            }
-
-            float corr = impl_->measureCorrelation(i);
-
-            if (corr > impl_->sync_threshold) {
-                // Search for plateau
-                size_t plateau_count = 0;
-                float peak_corr = corr;
-                size_t peak_pos = i;
-
-                for (size_t j = 0; j <= PLATEAU_SEARCH_WINDOW && i + j + preamble_total_len < impl_->rx_buffer.size(); j += 8) {
-                    float ref_corr = impl_->measureCorrelation(i + j);
-                    if (ref_corr >= PLATEAU_THRESHOLD) {
-                        plateau_count++;
-                    }
-                    if (ref_corr > peak_corr) {
-                        peak_corr = ref_corr;
-                        peak_pos = i + j;
-                    }
-                }
-
-                if (plateau_count >= MIN_PLATEAU_SAMPLES) {
-                    found_sync = true;
-                    sync_offset = peak_pos;
-                    sync_corr = peak_corr;
-
-                    LOG_SYNC(INFO, "Preamble: coarse=%zu, peak=%zu, sync=%zu, corr=%.3f/%.3f",
-                             i, peak_pos, sync_offset, corr, peak_corr);
-                    break;
-                }
-            }
-        }
-
-        if (found_sync) {
-            float coarse_cfo = impl_->estimateCoarseCFO(sync_offset);
-            impl_->freq_offset_hz = coarse_cfo;
-            impl_->freq_offset_filtered = coarse_cfo;
-            impl_->freq_correction_phase = 0.0f;
-            impl_->symbols_since_sync = 0;
-
-            LOG_SYNC(INFO, "SYNC: offset=%zu, corr=%.3f, CFO=%.1f Hz, buffer=%zu",
-                     sync_offset, sync_corr, coarse_cfo, impl_->rx_buffer.size());
-
-            // LTS fine timing
-            size_t sts_start = sync_offset;
-            size_t refined_lts_start = impl_->refineLTSTiming(sts_start);
-
-            if (refined_lts_start == SIZE_MAX) {
-                LOG_SYNC(INFO, "LTS confirmation FAILED - Schmidl-Cox false positive, continuing search");
-                if (impl_->rx_buffer.size() > OVERLAP_SAMPLES * 2) {
-                    size_t trim = std::min(sync_offset + preamble_symbol_len,
-                                           impl_->rx_buffer.size() - OVERLAP_SAMPLES);
-                    impl_->rx_buffer.erase(impl_->rx_buffer.begin(),
-                                           impl_->rx_buffer.begin() + trim);
-                }
-                found_sync = false;
-            } else {
-                size_t coarse_lts_pos = sts_start + 4 * preamble_symbol_len;
-                int timing_refinement = (int)refined_lts_start - (int)coarse_lts_pos;
-                LOG_SYNC(INFO, "LTS fine timing: coarse_lts=%zu, refined=%zu, delta=%+d samples",
-                         coarse_lts_pos, refined_lts_start, timing_refinement);
-
-                // Report true preamble start for diagnostics/tests.
-                // In practice the Schmidl-Cox coarse peak tends to land one symbol late,
-                // so refined_lts_start is commonly the SECOND LTS symbol.
-                // Preamble layout: 4 STS + 2 LTS.
-                if (refined_lts_start >= 5 * preamble_symbol_len) {
-                    impl_->last_sync_offset = refined_lts_start - 5 * preamble_symbol_len;
-                } else {
-                    impl_->last_sync_offset = 0;
-                }
-
-                // Consume preamble up through last LTS. With second-LTS lock, data starts
-                // one symbol after refined_lts_start.
-                size_t consume = refined_lts_start + preamble_symbol_len + impl_->manual_timing_offset;
-                LOG_SYNC(DEBUG, "Consume calc: refined_lts=%zu + preamble_sym=%zu + offset=%d = %zu",
-                        refined_lts_start, preamble_symbol_len, impl_->manual_timing_offset, consume);
-                impl_->rx_buffer.erase(impl_->rx_buffer.begin(),
-                                       impl_->rx_buffer.begin() + consume);
-
-                // Transition to SYNCED state
-                impl_->state.store(Impl::State::SYNCED);
-                impl_->synced_symbol_count.store(0);
-                impl_->mixer.reset();
-
-                // Reset channel estimate to unity - will be updated by pilot tracking
-                std::fill(impl_->channel_estimate.begin(), impl_->channel_estimate.end(), Complex(1, 0));
-                impl_->snr_symbol_count = 0;
-                impl_->estimated_snr_linear = 1.0f;
-                impl_->last_snr_db_estimate_valid = false;
-                impl_->last_snr_db_estimate = 0.0f;
-                impl_->noise_variance = 0.1f;
-                impl_->prev_pilot_phases.clear();
-                impl_->prev_pilot_logical_indices.clear();
-                impl_->resetPilotFadingStats();
-
-                // Reset adaptive equalizer
-                std::fill(impl_->lms_weights.begin(), impl_->lms_weights.end(), Complex(1, 0));
-                std::fill(impl_->last_decisions.begin(), impl_->last_decisions.end(), Complex(0, 0));
-                std::fill(impl_->rls_P.begin(), impl_->rls_P.end(), 1.0f);
-
-                impl_->carrier_erasure_flags_.clear();
-                impl_->carrier_eq_mag_ema_.clear();
-                impl_->resetMeasuredResidual();
-                impl_->carrier_eq_mag_var_.clear();
-                impl_->dd_qam16_channel_observations_.clear();
-                impl_->dd_qam16_measurement_var_.clear();
-                impl_->dd_qam16_reliability_.clear();
-                impl_->dd_qam16_channel_var_.clear();
-                impl_->resetWienerPilotHistory();
-                impl_->current_data_symbol_index_ = 0;
-                impl_->carrier_phase_initialized = false;
-                impl_->carrier_phase_correction = Complex(1, 0);
-                impl_->timing_offset_samples = 0.0f;
-                LOG_SYNC(INFO, "Schmidl-Cox sync complete, CFO=%.1f Hz, ready for data", coarse_cfo);
-            }
-        } else {
-            // No preamble found - trim old data
-            if (impl_->rx_buffer.size() > OVERLAP_SAMPLES * 2) {
-                size_t trim = impl_->rx_buffer.size() - OVERLAP_SAMPLES;
-                impl_->rx_buffer.erase(impl_->rx_buffer.begin(),
-                                       impl_->rx_buffer.begin() + trim);
-            }
-        }
-    }
-
-    // ========================================================================
-    // SYNCED STATE
-    // ========================================================================
-    if (impl_->state.load() == Impl::State::SYNCED) {
-        // Check for new preamble (mid-frame detection)
-        bool should_check_preamble = impl_->synced_symbol_count.load() > 0 &&
-                                      impl_->idle_call_count.load() >= 2 &&
-                                      impl_->soft_bits.empty();
-
-        if (should_check_preamble && impl_->rx_buffer.size() >= preamble_total_len) {
-            size_t search_limit = std::min(impl_->rx_buffer.size() - preamble_total_len,
-                                           impl_->symbol_samples * 2);
-            constexpr size_t STEP = 8;
-
-            for (size_t offset = 0; offset <= search_limit; offset += STEP) {
-                if (!impl_->hasMinimumEnergy(offset, correlation_window)) {
-                    continue;
-                }
-
-                float corr = impl_->measureCorrelation(offset);
-                if (corr > impl_->sync_threshold) {
-                    size_t sts_start = offset;
-                    size_t refined_lts_start = impl_->refineLTSTiming(sts_start);
-
-                    if (refined_lts_start == SIZE_MAX) {
-                        LOG_SYNC(DEBUG, "SYNCED: LTS confirmation failed at offset %zu, continuing", offset);
-                        continue;
-                    }
-
-                    size_t consume = refined_lts_start + preamble_symbol_len;
-
-                    LOG_SYNC(INFO, "SYNCED preamble: sts=%zu, refined_lts=%zu, consume=%zu",
-                             sts_start, refined_lts_start, consume);
-
-                    float coarse_cfo = impl_->estimateCoarseCFO(sts_start);
-                    impl_->freq_offset_hz = coarse_cfo;
-                    impl_->freq_offset_filtered = coarse_cfo;
-                    impl_->freq_correction_phase = 0.0f;
-                    impl_->symbols_since_sync = 0;
-
-                    impl_->rx_buffer.erase(impl_->rx_buffer.begin(),
-                                           impl_->rx_buffer.begin() + consume);
-
-                    LOG_SYNC(WARN, "Mid-frame preamble detected at offset %zu (had %zu soft bits)! Clearing state.",
-                             sts_start, impl_->soft_bits.size());
-                    impl_->soft_bits.clear();
-                    impl_->synced_symbol_count.store(0);
-                    impl_->idle_call_count.store(0);
-                    impl_->mixer.reset();
-
-                    std::fill(impl_->channel_estimate.begin(), impl_->channel_estimate.end(), Complex(1, 0));
-                    impl_->snr_symbol_count = 0;
-                    impl_->estimated_snr_linear = 1.0f;
-                    impl_->last_snr_db_estimate_valid = false;
-                    impl_->last_snr_db_estimate = 0.0f;
-                    impl_->noise_variance = 0.1f;
-                    impl_->prev_pilot_phases.clear();
-                    impl_->prev_pilot_logical_indices.clear();
-                    impl_->resetPilotFadingStats();
-
-                    std::fill(impl_->lms_weights.begin(), impl_->lms_weights.end(), Complex(1, 0));
-                    std::fill(impl_->last_decisions.begin(), impl_->last_decisions.end(), Complex(0, 0));
-                    std::fill(impl_->rls_P.begin(), impl_->rls_P.end(), 1.0f);
-
-                    impl_->carrier_erasure_flags_.clear();
-                    impl_->carrier_eq_mag_ema_.clear();
-                    impl_->resetMeasuredResidual();
-                    impl_->carrier_eq_mag_var_.clear();
-                    impl_->dd_qam16_channel_observations_.clear();
-                    impl_->dd_qam16_measurement_var_.clear();
-                    impl_->dd_qam16_reliability_.clear();
-                    impl_->dd_qam16_channel_var_.clear();
-                    impl_->resetWienerPilotHistory();
-                    impl_->current_data_symbol_index_ = 0;
-                    impl_->carrier_phase_initialized = false;
-                    impl_->carrier_phase_correction = Complex(1, 0);
-                    impl_->constellation_air_bit_index_ = 0;
-                    impl_->constellation_valid_air_bits_ = static_cast<size_t>(-1);
-                    impl_->constellation_capacity_air_bits_ = 0;
-
-                    break;
-                }
-            }
-        }
-
-        size_t soft_bits_before = impl_->soft_bits.size();
-        LOG_DEMOD(DEBUG, "SYNCED: buffer=%zu samples, symbol_samples=%zu, can process %zu symbols",
-                  impl_->rx_buffer.size(), impl_->symbol_samples, impl_->rx_buffer.size() / impl_->symbol_samples);
-
-        // Process all complete symbols
-        size_t symbols_processed = 0;
-        // DIAGNOSTIC (genie / ULTRA_EQ_TRACE): the streaming SYNCED path carries NO
-        // absolute training anchor and its current_data_symbol_index_ is a running
-        // synced_symbol_count, not a frame-relative index — so mark the pass
-        // NOT-presynced and let the genie decline it rather than mispair.
-        if (ultra::genie::passContextNeeded()) {
-            auto& pc = ultra::genie::passContext();
-            pc.symbol_samples = impl_->symbol_samples;
-            pc.training_symbols = 0;
-            pc.presynced = false;
-            auto& tr = ultra::genie::eqTrace();
-            if (tr.enabled && impl_->rx_buffer.size() >= impl_->symbol_samples) {
-                std::fprintf(stderr,
-                             "[eqtrace] --- PASS %ld site=%-14s STREAM-SYNCED buffered=%zu "
-                             "data_syms<=%zu ldpc_block=%zu\n",
-                             ++tr.pass, tr.site, impl_->rx_buffer.size(),
-                             impl_->rx_buffer.size() / impl_->symbol_samples,
-                             impl_->active_ldpc_block_size);
-            }
-        }
-        while (impl_->rx_buffer.size() >= impl_->symbol_samples) {
-            impl_->current_data_symbol_index_ =
-                static_cast<size_t>(impl_->synced_symbol_count.load());
-            impl_->activateCarrierPattern(impl_->current_data_symbol_index_);
-
-            SampleSpan sym_samples(impl_->rx_buffer.data(), impl_->symbol_samples);
-            const auto& baseband = impl_->toBaseband(sym_samples);
-            const auto& freq_domain = impl_->extractSymbol(baseband, 0);
-
-            impl_->updateChannelEstimate(freq_domain);
-
-            const auto& equalized = impl_->equalize(freq_domain);
-            impl_->demodulateSymbol(equalized, impl_->config.modulation);
-
-            impl_->rx_buffer.erase(impl_->rx_buffer.begin(),
-                                   impl_->rx_buffer.begin() + impl_->symbol_samples);
-            ++symbols_processed;
-            int sym_count = ++impl_->synced_symbol_count;
-
-            impl_->updateQuality();
-
-            // Break early once we have enough for a codeword
-            // This prevents processing multiple frames in one call
-            if (impl_->soft_bits.size() >= impl_->active_ldpc_block_size) {
-                LOG_DEMOD(DEBUG, "Have %zu soft bits (>= %zu), returning early",
-                          impl_->soft_bits.size(), impl_->active_ldpc_block_size);
-                break;
-            }
-
-            if (sym_count > MAX_SYMBOLS_BEFORE_TIMEOUT) {
-                LOG_SYNC(WARN, "Sync timeout after %d symbols (%zu soft bits accumulated), resetting to SEARCHING",
-                         sym_count, impl_->soft_bits.size());
-                impl_->state.store(Impl::State::SEARCHING);
-                impl_->synced_symbol_count.store(0);
-                impl_->idle_call_count.store(0);
-                return impl_->soft_bits.size() >= impl_->active_ldpc_block_size;
-            }
-        }
-
-        if (symbols_processed > 0) {
-            float snr_db = (impl_->estimated_snr_linear > 0)
-                ? 10.0f * std::log10(impl_->estimated_snr_linear) : 0.0f;
-            LOG_DEMOD(INFO, "Processed %zu symbols, soft_bits=%zu (+%zu), SNR=%.1f dB (%s), CFO=%.1f Hz",
-                      symbols_processed, impl_->soft_bits.size(),
-                      impl_->soft_bits.size() - soft_bits_before,
-                      snr_db, snrSourceToString(SNRSource::OFDM_INTERNAL),
-                      impl_->freq_offset_hz);
-        }
-
-        // Track idle calls
-        if (impl_->soft_bits.size() == soft_bits_before) {
-            int idle = ++impl_->idle_call_count;
-            if (idle > MAX_IDLE_CALLS_BEFORE_RESET) {
-                LOG_SYNC(DEBUG, "Idle timeout after %d calls (%zu soft bits), resetting to SEARCHING",
-                         idle, impl_->soft_bits.size());
-                impl_->state.store(Impl::State::SEARCHING);
-                impl_->synced_symbol_count.store(0);
-                impl_->idle_call_count.store(0);
-                return impl_->soft_bits.size() >= impl_->active_ldpc_block_size;
-            }
-        } else {
-            impl_->idle_call_count.store(0);
-        }
-
-        bool has_codeword = impl_->soft_bits.size() >= impl_->active_ldpc_block_size;
-
-        // Frame completion detection
-        bool truly_idle = samples.empty() && symbols_processed == 0;
-        if (!has_codeword && impl_->synced_symbol_count.load() > 0 && truly_idle) {
-            LOG_DEMOD(INFO, "Frame complete (only %zu leftover bits, truly idle), resetting to SEARCHING",
-                      impl_->soft_bits.size());
-            impl_->state.store(Impl::State::SEARCHING);
-            impl_->synced_symbol_count.store(0);
-            impl_->idle_call_count.store(0);
-            impl_->soft_bits.clear();
-        }
-
-        LOG_DEMOD(DEBUG, "process: soft_bits=%zu, returning %s",
-                  impl_->soft_bits.size(), has_codeword ? "true" : "false");
-        return has_codeword;
-    }
-
-    LOG_DEMOD(DEBUG, "process: not synced, returning false");
-    return false;
-}
-
 std::vector<float> OFDMDemodulator::getSoftBits() {
     LOG_DEMOD(DEBUG, "getSoftBits: buffer has %zu soft bits", impl_->soft_bits.size());
 
@@ -445,17 +85,8 @@ std::vector<float> OFDMDemodulator::getSoftBits() {
     }
 }
 
-void OFDMDemodulator::setActiveLDPCBlockSize(size_t bits) {
-    if (bits == 0) return;
-    impl_->active_ldpc_block_size = bits;
-}
-
 size_t OFDMDemodulator::getActiveLDPCBlockSize() const {
     return impl_->active_ldpc_block_size;
-}
-
-ChannelQuality OFDMDemodulator::getChannelQuality() const {
-    return impl_->quality;
 }
 
 float OFDMDemodulator::getEstimatedSNR() const {
@@ -608,10 +239,6 @@ bool OFDMDemodulator::hasPendingData() const {
     return impl_->rx_buffer.size() >= impl_->symbol_samples;
 }
 
-size_t OFDMDemodulator::getLastSyncOffset() const {
-    return impl_->last_sync_offset;
-}
-
 // =============================================================================
 // POST-FEC DATA-AIDED CHANNEL ESTIMATION (ULTRA_ITERATIVE_CHEST, default OFF)
 // Rationale, adaptivity derivation and safety argument: src/ofdm/iterative_chest.hpp
@@ -679,7 +306,6 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
     impl_->demod_data.clear();
     impl_->rx_buffer.clear();
     impl_->synced_symbol_count.store(0);
-    impl_->idle_call_count.store(0);
     impl_->mixer.reset();
 
     // Reset channel estimate to unity
@@ -913,7 +539,6 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
         data_offset += impl_->symbol_samples;
         ++data_symbol_index;
         ++impl_->synced_symbol_count;
-        impl_->updateQuality();
     }
 
     // Bind the retained receive grid to the frame it came from. ingestDataAidedGrid
@@ -975,7 +600,6 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
 void OFDMDemodulator::reset() {
     impl_->state.store(Impl::State::SEARCHING);
     impl_->synced_symbol_count.store(0);
-    impl_->idle_call_count.store(0);
     impl_->rx_buffer.clear();
     impl_->soft_bits.clear();
     impl_->demod_data.clear();

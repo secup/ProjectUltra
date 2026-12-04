@@ -36,7 +36,6 @@ struct OFDMDemodulator::Impl {
     enum class State { SEARCHING, SYNCED };
     std::atomic<State> state{State::SEARCHING};
     std::atomic<int> synced_symbol_count{0};
-    std::atomic<int> idle_call_count{0};
 
     // Sample buffer
     Samples rx_buffer;
@@ -184,7 +183,6 @@ struct OFDMDemodulator::Impl {
     // Output data
     Bytes demod_data;
     std::vector<float> soft_bits;
-    ChannelQuality quality;
 
     // Constellation display (latest equalized symbols)
     std::vector<Complex> constellation_symbols;
@@ -202,13 +200,8 @@ struct OFDMDemodulator::Impl {
     size_t constellation_valid_air_bits_ = static_cast<size_t>(-1);
     size_t constellation_capacity_air_bits_ = 0;
 
-    // Sync detection
+    // LTS reference sequence (Zadoff-Chu on the data carriers; must match the modulator)
     std::vector<Complex> sync_sequence;
-    float sync_threshold;
-    size_t last_sync_offset = 0;
-
-    // Noise floor tracking for amplitude-independent sync detection
-    float noise_floor_energy = 0.0f;
 
     // Pre-computed interpolation lookup
     struct InterpInfo {
@@ -333,19 +326,11 @@ struct OFDMDemodulator::Impl {
     float da_lts_phase_slope_ = 0.0f;
 
     // Index of the data symbol being demodulated (it selects the symbol's scattered-pilot
-    // pattern): frame-relative on the presynced path, the running synced_symbol_count on
-    // the streaming path; reset to 0 with the per-frame state.
+    // pattern), frame-relative; reset to 0 with the per-frame state.
     size_t current_data_symbol_index_ = 0;
-
-    // LTS time-domain reference for fine timing (passband templates)
-    std::vector<float> lts_passband_I;
-    std::vector<float> lts_passband_Q;
 
     // Phase inversion detection
     bool llr_sign_flip = false;
-
-    // Manual timing offset adjustment
-    int manual_timing_offset = 0;
 
     // Adaptive equalizer state
     std::vector<Complex> lms_weights;
@@ -399,17 +384,9 @@ struct OFDMDemodulator::Impl {
     void buildInterpTable();
 
     // ==========================================================================
-    // SYNC DETECTION (ofdm_sync.cpp)
+    // TRAINING CFO (ofdm_sync.cpp) - processPresynced() without an external CFO
     // ==========================================================================
-    bool hasMinimumEnergy(size_t offset, size_t window_len);
-    std::vector<Complex> toAnalytic(const float* samples, size_t len);
-    float measureSchmidlCoxCorrelation(size_t offset, Complex* out_P = nullptr, float* out_energy = nullptr);
-    float measureAnalyticCorrelation(size_t offset, Complex* out_P = nullptr, float* out_energy = nullptr);
-    float measureCorrelation(size_t offset, float* out_energy = nullptr);
-    bool detectSync(size_t offset);
-    float estimateCoarseCFO(size_t sync_offset);
     float estimateCFOFromTraining(const float* samples, size_t num_symbols, float coarse_cfo_hz = 0.0f);
-    size_t refineLTSTiming(size_t coarse_sts_start);
 
     // ==========================================================================
     // CHANNEL ESTIMATION & EQUALIZATION (channel_equalizer.cpp)
@@ -462,7 +439,6 @@ struct OFDMDemodulator::Impl {
     // new modulation) whenever `mod` differs from the last batch — keeps the GUI
     // constellation homogeneous per modulation instead of a mixed cloud.
     void appendConstellationSymbols(const std::vector<Complex>& update, Modulation mod);
-    void updateQuality();
 };
 
 } // namespace ultra

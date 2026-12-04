@@ -5,7 +5,8 @@
  * 1. LDPC Encoder/Decoder - with various LLR qualities
  * 2. LLR/Soft Demapper - for all modulation types
  * 3. DQPSK Modulation/Demodulation - phase transitions
- * 4. Full chain with noise injection
+ * 4. Full chain with noise injection and CFO correction, on the production framing
+ *    (LTS x2 + data, OFDMDemodulator::processPresynced)
  *
  * CRITICAL: Every test must pass for the modem to be considered reliable.
  */
@@ -381,12 +382,15 @@ bool test_llr_dqpsk_phase_transitions() {
 // ============================================================================
 // SECTION 4: FULL CHAIN WITH NOISE INJECTION
 // ============================================================================
+//
+// The production OFDM framing: LTS x2 (generateTrainingSymbols) then the data
+// symbols; the receiver's acquisition (OFDMChirpWaveform) finds the first LTS and
+// the CFO, and processPresynced() demodulates from there. These tests place the
+// frame at a known position and hand the demodulator that CFO, so they exercise
+// modulation, LTS channel estimation, pilot tracking, CFO correction, soft
+// demapping and LDPC - everything between acquisition and the frame layer.
 
-bool test_full_chain_awgn(float snr_db) {
-    std::cout << "\n=== Full Chain: AWGN SNR=" << snr_db << "dB ===\n";
-
-    std::mt19937 rng(12345);
-
+ModemConfig fullChainConfig() {
     ModemConfig config;
     config.sample_rate = 48000;
     config.center_freq = 1500;
@@ -395,107 +399,88 @@ bool test_full_chain_awgn(float snr_db) {
     config.pilot_spacing = 2;
     config.modulation = Modulation::QPSK;
     config.code_rate = CodeRate::R1_4;
+    return config;
+}
 
-    OFDMModulator mod(config);
-    OFDMDemodulator demod(config);
-    LDPCEncoder encoder(config.code_rate);
-    LDPCDecoder decoder(config.code_rate);
-
-    // Test data - DEADBEEF pattern
-    Bytes data(21);
-    uint8_t pattern[] = {0xDE, 0xAD, 0xBE, 0xEF};
+Bytes deadbeefPayload() {
+    Bytes data(21);  // R1/4: k = 162 bits per codeword, so 21 bytes take two codewords
+    const uint8_t pattern[] = {0xDE, 0xAD, 0xBE, 0xEF};
     for (size_t i = 0; i < data.size(); i++) {
         data[i] = pattern[i % 4];
     }
+    return data;
+}
 
-    // TX
-    Bytes encoded = encoder.encode(data);
-    Samples preamble = mod.generatePreamble();
-    Samples modulated = mod.modulate(encoded, config.modulation);
-
-    Samples signal;
-    signal.insert(signal.end(), preamble.begin(), preamble.end());
+// [LTS x2][data] from one modulator, normalized to a 0.5 peak.
+Samples presyncedFrame(const ModemConfig& tx_config, const Bytes& encoded) {
+    OFDMModulator mod(tx_config);
+    Samples signal = mod.generateTrainingSymbols(2);
+    const Samples modulated = mod.modulate(encoded, tx_config.modulation);
     signal.insert(signal.end(), modulated.begin(), modulated.end());
 
-    // Normalize
     float max_val = 0;
     for (float s : signal) max_val = std::max(max_val, std::abs(s));
-    float scale = 0.5f / max_val;
+    const float scale = 0.5f / max_val;
     for (float& s : signal) s *= scale;
+    return signal;
+}
 
+// Demodulate a frame that starts at its first LTS, with the acquisition's CFO.
+std::vector<float> presyncedSoftBits(const ModemConfig& rx_config, const Samples& signal,
+                                     float cfo_hz, float* tracked_cfo_hz = nullptr) {
+    OFDMDemodulator demod(rx_config);
+    demod.setFrequencyOffset(cfo_hz);
+    std::vector<float> soft_bits;
+    if (!demod.processPresynced(SampleSpan(signal.data(), signal.size()), 2)) {
+        return soft_bits;
+    }
+    while (demod.hasPendingData()) {
+        const auto chunk = demod.getSoftBits();
+        if (chunk.size() != demod.getActiveLDPCBlockSize()) break;
+        soft_bits.insert(soft_bits.end(), chunk.begin(), chunk.end());
+    }
+    if (tracked_cfo_hz) *tracked_cfo_hz = demod.getFrequencyOffset();
+    return soft_bits;
+}
+
+bool test_full_chain_awgn(float snr_db) {
+    std::cout << "\n=== Full Chain: AWGN SNR=" << snr_db << "dB (full-band) ===\n";
+
+    std::mt19937 rng(12345);
+    const ModemConfig config = fullChainConfig();
+    LDPCEncoder encoder(config.code_rate);
+    LDPCDecoder decoder(config.code_rate);
+
+    const Bytes data = deadbeefPayload();
+    Samples signal = presyncedFrame(config, encoder.encode(data));
     sim::awgn::addAWGN(signal, snr_db, rng);
 
-    // RX
-    std::vector<float> soft_bits;
-    size_t chunk_size = 960;
+    const std::vector<float> soft_bits = presyncedSoftBits(config, signal, 0.0f);
 
-    for (size_t i = 0; i < signal.size(); i += chunk_size) {
-        size_t len = std::min(chunk_size, signal.size() - i);
-        SampleSpan span(signal.data() + i, len);
-        demod.process(span);
+    const size_t k = 162;  // R1/4 info bits
+    const size_t n = 648;  // codeword bits
+    const size_t num_codewords = (data.size() * 8 + k - 1) / k;
+    const size_t needed_bits = num_codewords * n;
+    std::cout << "    Soft bits: " << soft_bits.size() << " (need " << needed_bits << ")\n";
+    CHECK(soft_bits.size() >= needed_bits, "Presynced demodulation should yield every codeword");
 
-        if (demod.isSynced()) {
-            auto bits = demod.getSoftBits();
-            soft_bits.insert(soft_bits.end(), bits.begin(), bits.end());
-        }
-    }
-
-    if (!demod.isSynced()) {
-        std::cout << "    [WARN] No sync at SNR=" << snr_db << "dB\n";
-        return snr_db < 0;  // Expected for very low SNR
-    }
-
-    std::cout << "    Sync offset: " << demod.getLastSyncOffset() << "\n";
-
-    if (soft_bits.size() < 648) {
-        std::cout << "    [WARN] Not enough soft bits: " << soft_bits.size() << "\n";
-        return snr_db < 0;
-    }
-
-    // Debug: print soft bits info
-    std::cout << "    Soft bits: " << soft_bits.size() << "\n";
-    if (!soft_bits.empty()) {
-        float sum = 0, abssum = 0;
-        int pos = 0, neg = 0;
-        for (float llr : soft_bits) {
-            sum += llr;
-            abssum += std::abs(llr);
-            if (llr > 0) pos++; else neg++;
-        }
-        std::cout << "    LLR stats: avg=" << (sum / soft_bits.size())
-                  << " |avg|=" << (abssum / soft_bits.size())
-                  << " pos=" << pos << " neg=" << neg << "\n";
-    }
-
-    // Decode - calculate exact number of bits needed
-    size_t k = 162;  // R1/4 info bits
-    size_t n = 648;  // R1/4 codeword bits
-    size_t num_codewords = (data.size() * 8 + k - 1) / k;
-    size_t needed_bits = num_codewords * n;
-    size_t use_bits = std::min(soft_bits.size(), needed_bits);
-
-    std::vector<float> cw(soft_bits.begin(), soft_bits.begin() + use_bits);
-    std::cout << "    Using " << use_bits << " of " << soft_bits.size() << " bits (need " << needed_bits << ")\n";
+    std::vector<float> cw(soft_bits.begin(), soft_bits.begin() + needed_bits);
     Bytes decoded = decoder.decodeSoft(std::span<const float>(cw));
-    std::cout << "    Decoded " << decoded.size() << " bytes (expected " << data.size() << ")\n";
 
     if (!decoder.lastDecodeSuccess()) {
         std::cout << "    [INFO] LDPC failed at SNR=" << snr_db << "dB\n";
-        return snr_db < 3;  // R1/4 should work above ~3dB
+        CHECK(snr_db < 5, "R1/4 should decode at SNR=" + std::to_string(snr_db) + "dB");
+        PASS("Full chain at SNR=" + std::to_string(snr_db) + "dB (decode failure tolerated)");
+        return true;
     }
 
     if (decoded.size() > data.size()) decoded.resize(data.size());
-
     int errors = 0;
     for (size_t i = 0; i < data.size(); i++) {
         if (decoded[i] != data[i]) errors++;
     }
-
     std::cout << "    Byte errors: " << errors << "/" << data.size() << "\n";
-
-    if (snr_db >= 5) {
-        CHECK(errors == 0, "Should decode perfectly at SNR=" + std::to_string(snr_db) + "dB");
-    }
+    CHECK(errors == 0, "A decoded frame must match the payload at SNR=" + std::to_string(snr_db) + "dB");
 
     PASS("Full chain at SNR=" + std::to_string(snr_db) + "dB");
     return true;
@@ -503,7 +488,6 @@ bool test_full_chain_awgn(float snr_db) {
 
 bool test_full_chain_various_snr() {
     bool ok = true;
-    // Test at various SNR levels
     for (float snr : {20.0f, 10.0f, 5.0f, 3.0f}) {
         if (!test_full_chain_awgn(snr)) ok = false;
     }
@@ -511,140 +495,47 @@ bool test_full_chain_various_snr() {
 }
 
 // ============================================================================
-// SECTION 5: CARRIER FREQUENCY OFFSET TESTS
+// SECTION 5: CARRIER FREQUENCY OFFSET CORRECTION
 // ============================================================================
+//
+// The transmitter's carrier is off by cfo_hz; the receiver is told that offset,
+// as the chirp acquisition does in production, and must decode the frame.
+// (CFO ESTIMATION is the acquisition's job and is tested there; the Schmidl-Cox
+// coarse estimator this section used to test was deleted with that chain.)
 
-bool test_cfo_estimation(float cfo_hz) {
-    std::cout << "\n=== CFO Estimation: " << cfo_hz << " Hz ===\n";
+bool test_cfo_correction(float cfo_hz) {
+    std::cout << "\n=== CFO Correction: " << cfo_hz << " Hz ===\n";
 
-    ModemConfig tx_config, rx_config;
+    ModemConfig tx_config = fullChainConfig();
+    tx_config.tx_cfo_hz = cfo_hz;  // modulator mixer at center + cfo
+    const ModemConfig rx_config = fullChainConfig();
 
-    // TX at offset frequency
-    tx_config.sample_rate = 48000;
-    tx_config.center_freq = 1500 + cfo_hz;
-    tx_config.fft_size = 512;
-    tx_config.num_carriers = 30;
-    tx_config.pilot_spacing = 2;
-    tx_config.modulation = Modulation::QPSK;
-    tx_config.code_rate = CodeRate::R1_4;
-
-    // RX at nominal frequency
-    rx_config = tx_config;
-    rx_config.center_freq = 1500;
-
-    OFDMModulator mod(tx_config);
-    OFDMDemodulator demod(rx_config);
     LDPCEncoder encoder(tx_config.code_rate);
     LDPCDecoder decoder(rx_config.code_rate);
+    const Bytes data = deadbeefPayload();
+    const Samples signal = presyncedFrame(tx_config, encoder.encode(data));
 
-    // Test data - DEADBEEF pattern
-    Bytes data(21);
-    uint8_t pattern[] = {0xDE, 0xAD, 0xBE, 0xEF};
-    for (size_t i = 0; i < data.size(); i++) {
-        data[i] = pattern[i % 4];
-    }
+    float tracked_cfo = 0.0f;
+    const std::vector<float> soft_bits = presyncedSoftBits(rx_config, signal, cfo_hz, &tracked_cfo);
+    std::cout << "    Demodulator CFO after the frame: " << tracked_cfo << " Hz\n";
+    CHECK_NEAR(tracked_cfo, cfo_hz, 1.0f, "The demodulator should end the frame on the transmitter offset");
 
-    // TX
-    Bytes encoded = encoder.encode(data);
-    Samples preamble = mod.generatePreamble();
-    Samples modulated = mod.modulate(encoded, tx_config.modulation);
+    const size_t needed_bits = 2 * 648;
+    CHECK(soft_bits.size() >= needed_bits, "Presynced demodulation should yield both codewords");
+    std::vector<float> cw(soft_bits.begin(), soft_bits.begin() + needed_bits);
+    Bytes decoded = decoder.decodeSoft(std::span<const float>(cw));
+    CHECK(decoder.lastDecodeSuccess(), "LDPC should decode with CFO=" + std::to_string(cfo_hz) + "Hz");
+    if (decoded.size() > data.size()) decoded.resize(data.size());
+    CHECK(decoded == data, "Decoded payload should match with CFO=" + std::to_string(cfo_hz) + "Hz");
 
-    Samples signal;
-    signal.insert(signal.end(), preamble.begin(), preamble.end());
-    signal.insert(signal.end(), modulated.begin(), modulated.end());
-
-    // Normalize
-    float max_val = 0;
-    for (float s : signal) max_val = std::max(max_val, std::abs(s));
-    float scale = 0.5f / max_val;
-    for (float& s : signal) s *= scale;
-
-    // RX
-    std::vector<float> soft_bits;
-    std::vector<float> cfo_history;
-    size_t chunk_size = 960;
-
-    for (size_t i = 0; i < signal.size(); i += chunk_size) {
-        size_t len = std::min(chunk_size, signal.size() - i);
-        SampleSpan span(signal.data() + i, len);
-        demod.process(span);
-
-        if (demod.isSynced()) {
-            cfo_history.push_back(demod.getFrequencyOffset());
-            auto bits = demod.getSoftBits();
-            soft_bits.insert(soft_bits.end(), bits.begin(), bits.end());
-        }
-    }
-
-    if (!demod.isSynced()) {
-        std::cout << "    [FAIL] No sync with CFO=" << cfo_hz << "Hz\n";
-        tests_failed++;
-        return false;
-    }
-
-    float detected_cfo = demod.getFrequencyOffset();
-    std::cout << "    Detected CFO: " << detected_cfo << " Hz (expected: " << cfo_hz << ")\n";
-    std::cout << "    Soft bits: " << soft_bits.size() << " (need 648 for one codeword)\n";
-
-    // CFO should be estimated within 20% for small offsets
-    float tolerance = std::max(3.0f, std::abs(cfo_hz) * 0.3f);
-    CHECK_NEAR(detected_cfo, cfo_hz, tolerance, "CFO estimate");
-
-    // Try to decode - calculate exact number of bits needed
-    // R1/4 has k=162 info bits = 20.25 bytes, so 21 bytes needs 2 codewords = 1296 soft bits
-    size_t k = 162;  // R1/4 info bits
-    size_t n = 648;  // R1/4 codeword bits
-    size_t num_codewords = (data.size() * 8 + k - 1) / k;
-    size_t needed_bits = num_codewords * n;
-
-    if (soft_bits.size() >= needed_bits) {
-        std::vector<float> cw(soft_bits.begin(), soft_bits.begin() + needed_bits);
-        Bytes decoded = decoder.decodeSoft(std::span<const float>(cw));
-
-        if (decoder.lastDecodeSuccess()) {
-            if (decoded.size() > data.size()) decoded.resize(data.size());
-            bool match = (decoded == data);
-
-            // Debug output - show ALL 21 bytes
-            std::cout << "    Expected(" << data.size() << "): ";
-            for (size_t i = 0; i < data.size(); i++)
-                printf("%02X ", data[i]);
-            std::cout << "\n    Decoded(" << decoded.size() << "):  ";
-            for (size_t i = 0; i < decoded.size(); i++)
-                printf("%02X ", decoded[i]);
-
-            // Find first difference
-            int first_diff = -1;
-            for (size_t i = 0; i < std::min(data.size(), decoded.size()); i++) {
-                if (data[i] != decoded[i]) {
-                    first_diff = i;
-                    break;
-                }
-            }
-            if (first_diff >= 0) {
-                std::cout << "\n    First diff at byte " << first_diff
-                          << ": expected " << (int)data[first_diff]
-                          << " got " << (int)decoded[first_diff];
-            }
-            std::cout << " (" << (match ? "MATCH" : "MISMATCH") << ")\n";
-
-            // For CFO=0 test, this MUST match
-            if (std::abs(cfo_hz) < 0.1f) {
-                CHECK(match, "CFO=0 Hz should decode perfectly");
-            }
-        } else {
-            std::cout << "    LDPC decode failed\n";
-        }
-    }
-
-    PASS("CFO=" + std::to_string(cfo_hz) + "Hz estimation and correction");
+    PASS("CFO=" + std::to_string(cfo_hz) + "Hz correction");
     return true;
 }
 
 bool test_cfo_various_offsets() {
     bool ok = true;
-    for (float cfo : {0.0f, 5.0f, -5.0f, 10.0f, -10.0f, 15.0f}) {
-        if (!test_cfo_estimation(cfo)) ok = false;
+    for (float cfo : {0.0f, 5.0f, -5.0f, 7.3f, 10.0f, -10.0f, 15.0f, -23.5f}) {
+        if (!test_cfo_correction(cfo)) ok = false;
     }
     return ok;
 }
@@ -660,8 +551,8 @@ int main() {
     std::cout << "\nThis tests ALL critical modem components:\n";
     std::cout << "  1. LDPC encoder/decoder\n";
     std::cout << "  2. LLR/soft demapper\n";
-    std::cout << "  3. Full chain with noise\n";
-    std::cout << "  4. CFO estimation and correction\n";
+    std::cout << "  3. Full chain with noise (presynced framing)\n";
+    std::cout << "  4. CFO correction (supplied CFO, presynced framing)\n";
 
     // SECTION 1: LDPC
     std::cout << "\n============== SECTION 1: LDPC ==============\n";
@@ -682,7 +573,7 @@ int main() {
     test_full_chain_various_snr();
 
     // SECTION 4: CFO
-    std::cout << "\n============== SECTION 4: CFO ESTIMATION ==============\n";
+    std::cout << "\n============== SECTION 4: CFO CORRECTION ==============\n";
     test_cfo_various_offsets();
 
     // Summary

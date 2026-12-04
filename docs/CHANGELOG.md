@@ -10,6 +10,82 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — R3 finished: the test-only Schmidl-Cox chain deleted
+
+The Schmidl-Cox (S-C) OFDM preamble and its self-synchronizing receive chain had no production
+caller: OFDM_CHIRP finds its frames with its own chirp / warm-LTS / frame-structure detectors
+(`ofdm_chirp_waveform.cpp`, `src/sync/`) and demodulates them with
+`OFDMDemodulator::processPresynced`. Only tests and `tools/test_throughput.cpp` called
+`OFDMDemodulator::process()`; `searchForSync` and `Impl::detectSync` had no caller at all. Deleted,
+with no production behaviour change:
+
+- **TX** (`modulator.cpp`): `generatePreamble`, `createSchmidlCoxSTS`, and `g_logged_tx_pilots` with
+  the one-shot TX-pilot DEBUG dump it gated (only `generatePreamble` re-armed it, so in production it
+  printed once per process, at LOG_DEBUG).
+- **RX**: `OFDMDemodulator::process()` (the S-C plateau search and its streaming SYNCED loop),
+  `searchForSync` (`ofdm_sync_adapter.cpp`, file deleted), `getLastSyncOffset`; in `ofdm_sync.cpp`
+  `hasMinimumEnergy`, `toAnalytic`, `measureSchmidlCoxCorrelation`, `measureAnalyticCorrelation`,
+  `measureCorrelation`, `detectSync`, `estimateCoarseCFO`, `refineLTSTiming`; the state only they
+  used (`idle_call_count`, `last_sync_offset`, `noise_floor_energy`, `sync_threshold`,
+  `manual_timing_offset`, the `lts_passband_I/Q` templates built in `generateSequences`), the
+  sync-search constants of `demodulator_constants.hpp`, and `ModemConfig::sync_threshold`.
+- **Dead accessors** (no caller, bare-name grep over `src/ include/ tests/ tools/ scripts/`):
+  `OFDMDemodulator::getChannelQuality` (with the write-only `Impl::updateQuality`, its `quality`
+  member and the `ChannelQuality` struct), `OFDMDemodulator::setActiveLDPCBlockSize` (the getter
+  stays; the block is the fixed 648), `ModemEngine::getDPSKModulation` / `getDPSKConfig`
+  (`dpsk_config_` stays, `modem_mode.cpp` logs it), `StreamingEncoder::getPaprReductionThresholdDb`
+  (the threshold member stays, `streaming_encoder.cpp` reads it).
+- **KEPT:** `Impl::estimateCFOFromTraining` (now the only function in `ofdm_sync.cpp`):
+  `processPresynced` calls it when no CFO was set. Production always sets one
+  (`OFDMChirpWaveform::process` calls `setFrequencyOffsetWithPhase` just before `processPresynced`),
+  so the branch is idle there but reachable; keeping it is the zero-change choice.
+
+**The "S-C correlation primitive is reused by warm-LTS sync" claim (CLAUDE.md, the R3 KEEP) was
+wrong.** The `ofdm_sync.cpp` functions are members of the private `OFDMDemodulator::Impl`
+(`src/ofdm/demodulator_impl.hpp`, included only by `src/ofdm/*.cpp`); nothing in `src/waveform/`,
+`src/sync/` or `src/gui/modem/` called one. The warm-LTS detector, `OFDMChirpWaveform::detectDataSync`
+(`ofdm_chirp_waveform.cpp:966`), computes its own S-C-style metric on its own Hilbert signal
+(`data_sync_hilbert_`): `evaluate_offset` (`:1060`) accumulates `P += std::conj(s1) * s2` of one
+symbol against the next, next to an LTS matched filter. It is untouched. CLAUDE.md corrected (mode
+notes, OFDM_COX paragraph, waveform-table note, Known Limitations, the `src/sync/` line).
+
+**Tests** (a case that tested the S-C chain itself was deleted; one that tested production code
+through the S-C framing was ported to `generateTrainingSymbols` + `processPresynced`):
+- `SyncDetection` - **deleted**. All five cases measured S-C timing accuracy (`getLastSyncOffset`).
+  No production coverage lost: acquisition timing is covered by WaveformLoopback, BurstStaleGeometry,
+  StreamingSignalPolicy and the structure-acquisition tests.
+- `WavLoopback` - **deleted**: S-C sync + demod + LDPC through a test-local 16-bit WAV writer/reader.
+  Its `--generate/--decode` lab modes need a self-synchronizing receiver; `ultra ptx`/`ultra prx`
+  (ModemEngine, CTest CliLoopback) do that job now. Lost: the round trip of the test's own WAV code
+  (not production code).
+- `Throughput` (`tools/test_throughput.cpp`) - **deleted**: a print-only report with no assertion, on
+  the 512/30 geometry with OFDM DQPSK, the legacy `Interleaver`, an S-C preamble and an old
+  CLAUDE.md threshold table. Nothing lost. `scripts/coverage_report.sh` and `docs/BUILD_SYSTEM.md`
+  no longer name it.
+- `ComprehensiveModem` - **ported**. LDPC and LLR sections unchanged. Full chain: [LTS x2][data] +
+  `processPresynced` at 20/10/5/3 dB full-band AWGN, QPSK R1/4, two codewords; a failed decode at
+  >= 5 dB now counts as a failure (the old code returned without counting it). The S-C CFO
+  *estimation* section became CFO *correction* with the acquisition's CFO supplied: TX offset
+  (`tx_cfo_hz`) 0, ±5, 7.3, ±10, 15, -23.5 Hz must decode and end on the offset. Negative control:
+  withholding the CFO fails 7.3 Hz and up (±5 Hz the LTS residual correction recovers by itself).
+  Lost: the accuracy check of the S-C coarse CFO estimator (deleted code).
+- `Layers` - **ported**: Layer 5.2 used the S-C preamble only to reset the modulator NCO; it now calls
+  `generateTrainingSymbols(2)` and checks the two symbols' length. Nothing lost.
+- `OFDM` - **ported**: the S-C preamble-length check is gone, and the call that fed preamble-less noise
+  to `process()` ("does not crash") became a presynced round trip on the wideband geometry (1024 FFT,
+  59 carriers, pilots every 10): LTS x2 + 162 bytes, 25 dB full-band AWGN, QPSK / 8PSK / 16QAM, 0
+  hard-decision errors in 1296 bits each. Coverage gained.
+
+**Docs:** `MODEM_INFRASTRUCTURE_MAP.md` (S-C receive row, `generatePreamble` / `createSchmidlCoxSTS`
+rows and the OFDM_COX registry row marked deleted, §7 items 1-2 done, §8 OFDM_COX note; drifted
+anchors corrected while there: `createOFDMSymbol`, `generateTrainingSymbols`, `detectDataSync`, the two
+demap rows, the `processPresynced` CFO invariant, `presets::balanced`), `REMOVAL_BACKLOG.md` (R3 done),
+`CLAUDE.md`, `COVERAGE_MAP.md`, `BUILD_SYSTEM.md`.
+
+**Verification:** Release build, no new warnings (the parent commit's single third-party
+`stb_image_write.h` warning only). `ctest -E "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`:
+130/130 passed (133 before, minus the three deleted). No deleted symbol is referenced in `src/ include/ tests/ tools/ scripts/` or CMake.
+
 ## 2026-12-04 — a replay corpus and a compare script for behaviour-neutral refactors; `ultra_replay` runs the station's ModemEngine
 
 **Why.** A gate run is real time and not reproducible on fading channels (the same binary and seed

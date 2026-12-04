@@ -420,7 +420,6 @@ add_library(ultra_core STATIC
     src/ofdm/ofdm_demodulator_setup.cpp
     src/ofdm/ofdm_symbol_demap.cpp
     src/ofdm/ofdm_stream_processor.cpp
-    src/ofdm/ofdm_sync_adapter.cpp
     src/ofdm/ofdm_sync.cpp
     src/ofdm/channel_equalizer_baseband.cpp
     src/ofdm/channel_equalizer_lts.cpp

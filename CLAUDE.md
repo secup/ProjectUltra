@@ -115,7 +115,7 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
 - Multi-Carrier DPSK + chirp sync. ARQ selective-repeat with a **timing-derived window (1–5)** via `mcDpskWindowSizeForTiming` (not fixed window=1). Variable CWs, simple sequential. Control frames 20 B encoded as-is (no patching). Interleaving: NONE. Preamble: ALWAYS full chirp (no light sync). Key: `decodeMCDPSKFrame()` in streaming_decoder.cpp.
 
 ### Mode 2: OFDM (wideband; entry floors: AWGN 0.5, Good 2.0, Moderate 14 dB on the PAPR-judged selection SNR, re-measured 2026-12-01 on the peak-limited TX; ITU Poor reads as Good and enters OFDM)
-- OFDM + chirp sync (Schmidl-Cox removed as a mode; only the S-C correlation primitive remains for warm-LTS). ARQ selective-repeat: **window 8 default (`kWideOFDMWindowFrames`), up to 16 (`kHighThroughputOFDMWindowFrames`) on near-AWGN DQPSK/D8PSK ≥R1/2**. Fixed 4-CW data frames, 1-CW control. Data frames frame-interleaved (+optional channel interleaving); control 1 CW, no interleaving (fast ACK). Preamble: light (LTS only) for data after handshake; since 2026-11-09 group starts carry NO chirp (the only mode since 2026-12-04, R15) — the receiver finds each burst descriptor by frame-structure detection (chirp only at connect, the first groups and an RTO resend) — and data frames are ONE turbo codeword (`ULTRA_DATA_FEC`). Since 2026-11-12 a session's data frames
+- OFDM + chirp sync (Schmidl-Cox removed as a mode, and its demodulator code with it, R3 2026-12-04; the warm-LTS detector `OFDMChirpWaveform::detectDataSync` computes its own S-C-style LTS-pair correlation). ARQ selective-repeat: **window 8 default (`kWideOFDMWindowFrames`), up to 16 (`kHighThroughputOFDMWindowFrames`) on near-AWGN DQPSK/D8PSK ≥R1/2**. Fixed 4-CW data frames, 1-CW control. Data frames frame-interleaved (+optional channel interleaving); control 1 CW, no interleaving (fast ACK). Preamble: light (LTS only) for data after handshake; since 2026-11-09 group starts carry NO chirp (the only mode since 2026-12-04, R15) — the receiver finds each burst descriptor by frame-structure detection (chirp only at connect, the first groups and an RTO resend) — and data frames are ONE turbo codeword (`ULTRA_DATA_FEC`). Since 2026-11-12 a session's data frames
   use the compact layout (`protocol/ofdm_data_frame.hpp`, INV-OFDM-FRAME-001: an 8-byte header with the
   frame's index and count in its burst, CRC seeded from the callsign hashes, 11 more payload bytes per
   frame); a decoded member's position gives a group whose descriptor was lost its N and end time. A
@@ -267,8 +267,9 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
 - **Recommendation:** OFDM_CHIRP with DQPSK; rate auto via `selectOFDMCodeRate()`.
 - **OFDM_COX:** REMOVED — enum value `0x00` is reserved (`frame_v2.hpp:30` "formerly
   OFDM_COX — removed"); it was a Schmidl-Cox experiment never auto-selected and is **not
-  selectable**. Only the low-level Schmidl-Cox *correlation primitive* survives (reused by
-  warm-LTS sync), not a waveform. **OTFS/MFSK:** reserved enum/wire values only — no
+  selectable**. Its code (S-C preamble generator, `OFDMDemodulator::process()` search, the
+  `ofdm_sync.cpp` correlation helpers) was deleted 2026-12-04 (R3): warm-LTS sync never used it,
+  `OFDMChirpWaveform::detectDataSync` runs its own S-C-style LTS-pair correlation. **OTFS/MFSK:** reserved enum/wire values only — no
   production implementation; do not advertise or negotiate. `ModeCapabilities::ALL` =
   MC_DPSK/OFDM_CHIRP/OFDM_NARROW (a capability bitmap, not the auto ladder; OFDM_COX is NOT in it).
 - FFT: PocketFFT vendored in `thirdparty/pocketfft/` (header-only, BSD-3, no runtime dep).
@@ -496,7 +497,7 @@ src/ofdm/        OFDM modulator/demodulator/equalizer
 src/psk/         Single/Multi-carrier DPSK
 src/fec/         LDPC encoder/decoder
 src/protocol/    Protocol v2 (PING/CONNECT/DATA/DISCONNECT), waveform selection
-src/sync/        ChirpSync, Schmidl-Cox sync
+src/sync/        ChirpSync, CFO/SCO trackers, SyncController
 src/waveform/    IWaveform interface + implementations
 tools/           gui_qso_scenario.sh (faithful gate), measure_ack_fer, ota_simulator
 ```
@@ -539,12 +540,12 @@ count means one more carrier above DC than below (29/30), so the band is **not**
 | OFDM_CHIRP R1/4 | dual chirp at connect, structure-acquired descriptors, warm LTS data | ~3 dB AWGN / ~5 dB Good (GUI 2026-11-13) | 5.1 k (32QAM R2/3) | ±100 Hz | Good, Moderate, Poor at 15 dB |
 | SC-DPSK | Barker-13 | -8 to -3 dB | 125 | N/A | Good |
 
-(OFDM_COX removed — enum `0x00` reserved; was Schmidl-Cox, never auto-selected. Only the S-C sync primitive remains.)
+(OFDM_COX removed — enum `0x00` reserved; was Schmidl-Cox, never auto-selected; its S-C code was deleted 2026-12-04, R3.)
 
 Selection (connect pick, then the waveform follow): below the class floor (AWGN 0.5 / Good 2.0 / Moderate 14 dB PAPR-judged selection SNR) → MC-DPSK; at or above → OFDM_CHIRP; ITU Poor is classified Good (the fading index cannot separate them) and runs OFDM at 15 dB; OFDM_NARROW for narrowband-detected paths. OFDM_COX removed (enum 0x00 reserved); OTFS/MFSK reserved only.
 
 ## Known Limitations
-1. OFDM_COX removed from the protocol enum (0x00 reserved); only the Schmidl-Cox sync primitive remains.
+1. OFDM_COX removed from the protocol enum (0x00 reserved); its Schmidl-Cox code was deleted 2026-12-04 (R3).
 2. ITU Poor (2 ms delay, 1 Hz Doppler): no class of its own - the fading index reads it as Good. At 15 dB OFDM QPSK R1/2 holds (GUI 2026-11-13, 10/10 runs, 390-400 bps median); Poor below 15 dB is not measured. (Was "OFDM fails on Poor - use MC-DPSK", from before the current PHY.)
 3. MC-DPSK floor in-band -6 dB AWGN, -3 dB ITU Good (GUI gate, 2026-11-11, 1 seed each, compact frames); on AWGN the CONNECT frame fails at -9; ITU Good below -3 is not measured yet.
 4. File transfer: DATA_START/DATA_END not fully implemented.

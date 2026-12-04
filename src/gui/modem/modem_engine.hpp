@@ -482,9 +482,6 @@ public:
     using WaveformRecommendation = protocol::WaveformRecommendation;
     static WaveformRecommendation recommendWaveformAndRate(float snr_db, float fading_index);
 
-    DPSKModulation getDPSKModulation() const { return dpsk_config_.modulation; }
-    const DPSKConfig& getDPSKConfig() const { return dpsk_config_; }
-
     // MC-DPSK configuration
     int getMCDPSKCarriers() const { return mc_dpsk_config_.num_carriers; }
 

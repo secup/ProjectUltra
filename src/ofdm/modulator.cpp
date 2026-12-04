@@ -120,15 +120,12 @@ Complex mapBits(uint32_t bits, Modulation mod) {
 
 } // anonymous namespace
 
-// Flag to log TX pilots only once per transmission (reset in generatePreamble)
-static std::atomic<bool> g_logged_tx_pilots{false};
-
 struct OFDMModulator::Impl {
     ModemConfig config;
     FFT fft;
     NCO mixer;
 
-    // Preamble sequences (Zadoff-Chu for good correlation properties)
+    // LTS sequence (Zadoff-Chu for good correlation properties) and pilots
     std::vector<Complex> sync_sequence;
     std::vector<Complex> pilot_sequence;
 
@@ -193,7 +190,7 @@ struct OFDMModulator::Impl {
     }
 
     void generateSequences() {
-        // Generate Zadoff-Chu sequence for sync preamble
+        // Zadoff-Chu sequence for the LTS training symbols (generateTrainingSymbols)
         // Excellent autocorrelation properties
         size_t N = config.num_carriers;
         size_t u = 1;  // Root index (coprime with N)
@@ -248,25 +245,6 @@ struct OFDMModulator::Impl {
                 const bool active = !carrier_mask_enabled ||
                     carrierMaskActive(active_carrier_mask, pilot_logical_carrier_indices[i]);
                 freq_domain[pilot_carrier_indices[i]] = active ? pilot_sequence[i] : Complex(0, 0);
-            }
-
-            // DEBUG: Log first data symbol's TX pilot values (only once per transmission)
-            // Note: g_logged_tx_pilots is defined and reset in generatePreamble()
-            if (!g_logged_tx_pilots) {
-                LOG_DEBUG("MOD", "=== TX freq_domain before IFFT (first data symbol) ===");
-                for (size_t i = 0; i < pilot_carrier_indices.size(); ++i) {
-                    int idx = pilot_carrier_indices[i];
-                    LOG_DEBUG("MOD", "TX Pilot[%zu] idx=%d: freq_domain=(%.2f,%.2f) pilot_seq=(%.1f,%.1f)",
-                             i, idx,
-                             freq_domain[idx].real(), freq_domain[idx].imag(),
-                             pilot_sequence[i].real(), pilot_sequence[i].imag());
-                }
-                // Also log a few data carriers
-                LOG_DEBUG("MOD", "TX Data[0-2]: idx=%d (%.2f,%.2f), idx=%d (%.2f,%.2f), idx=%d (%.2f,%.2f)",
-                         data_carrier_indices[0], freq_domain[data_carrier_indices[0]].real(), freq_domain[data_carrier_indices[0]].imag(),
-                         data_carrier_indices[1], freq_domain[data_carrier_indices[1]].real(), freq_domain[data_carrier_indices[1]].imag(),
-                         data_carrier_indices[2], freq_domain[data_carrier_indices[2]].real(), freq_domain[data_carrier_indices[2]].imag());
-                g_logged_tx_pilots = true;
             }
         }
 
@@ -331,54 +309,6 @@ struct OFDMModulator::Impl {
         }
         return real_signal;
     }
-
-    // ========================================================================
-    // SCHMIDL-COX PREAMBLE
-    // ========================================================================
-    //
-    // Creates an STS symbol using only EVEN FFT bins. This produces a time-domain
-    // signal where the second half is identical to the first half:
-    //   x[n] = x[n + N/2]  for n in [0, N/2-1]
-    //
-    // Benefits:
-    // - CFO range doubles: ±fs/N = ±93.75 Hz (vs ±42.9 Hz with full-symbol correlation)
-    // - Schmidl-Cox timing metric: M(d) = |P(d)|² / R(d)²
-    // - More robust plateau-shaped timing metric
-    //
-    const std::vector<Complex>& createSchmidlCoxSTS() {
-        auto& freq_domain = freq_domain_scratch;
-        freq_domain.resize(config.fft_size);
-        std::fill(freq_domain.begin(), freq_domain.end(), Complex(0, 0));
-
-        // Place sync sequence on EVEN FFT bins only
-        // This creates two identical halves in time domain
-        size_t seq_idx = 0;
-        for (int carrier_idx : data_carrier_indices) {
-            // Only use even FFT bin indices
-            if (carrier_idx % 2 == 0) {
-                freq_domain[carrier_idx] = sync_sequence[seq_idx % sync_sequence.size()];
-            }
-            seq_idx++;
-        }
-
-        // IFFT to time domain
-        auto& time_domain = time_domain_scratch;
-        time_domain.resize(config.fft_size);
-        fft.inverse(freq_domain.data(), time_domain.data());
-
-        // Add cyclic prefix
-        uint32_t cp_len = config.getCyclicPrefix();
-        auto& symbol_with_cp = symbol_with_cp_scratch;
-        symbol_with_cp.resize(config.fft_size + cp_len);
-
-        // CP is copy of end of symbol
-        for (size_t i = config.fft_size - cp_len; i < config.fft_size; ++i) {
-            symbol_with_cp[i - (config.fft_size - cp_len)] = time_domain[i];
-        }
-        std::copy(time_domain.begin(), time_domain.end(), symbol_with_cp.begin() + cp_len);
-
-        return symbol_with_cp;
-    }
 };
 
 OFDMModulator::OFDMModulator(const ModemConfig& config)
@@ -399,7 +329,7 @@ size_t OFDMModulator::bitsPerSymbol(Modulation mod) const {
 Samples OFDMModulator::modulate(ByteSpan data, Modulation mod,
                                  uint64_t active_carrier_mask,
                                  bool carrier_mask_enabled) {
-    // Note: mixer phase continues from preamble for phase coherence
+    // Note: mixer phase continues from the training symbols for phase coherence
     impl_->activateCarrierPattern(0);
 
     // Use the proper function to get bits per symbol, NOT the enum value!
@@ -500,61 +430,6 @@ Samples OFDMModulator::modulate(ByteSpan data, Modulation mod,
 
 Symbol OFDMModulator::getLastDataCarrierSymbolsForTesting() const {
     return impl_->last_data_carrier_symbols_for_testing;
-}
-
-Samples OFDMModulator::generatePreamble() {
-    // Reset mixer phase so each transmission starts at phase 0
-    // This ensures consistent signal polarity across transmissions
-    impl_->mixer.reset();
-
-    // Reset TX pilot logging flag for new transmission
-    g_logged_tx_pilots = false;
-
-    impl_->activateCarrierPattern(0);
-
-    // Preamble structure (Schmidl-Cox):
-    // 0. Guard prefix - silence before signal for sync detector headroom
-    // 1. Short training sequence (STS) - Schmidl-Cox style (even subcarriers only)
-    //    Each STS symbol has two identical halves for wide-range CFO estimation
-    //    CFO range: ±fs/N = ±93.75 Hz (for N=512)
-    // 2. Long training sequence (LTS) - for fine timing, channel estimation
-    //    Uses all subcarriers for proper channel estimation
-
-    // Guard prefix: 1 OFDM symbol worth of silence (~12ms at 48kHz)
-    // This ensures sync detector always has "before" samples to correlate against
-    // In real HF, radio PTT delay provides this naturally (50-300ms)
-    // We add minimal guard so TX works even in direct loopback tests
-    // Guard scales with FFT size: 512 FFT → 560 samples, 1024 FFT → 1120 samples
-    size_t guard_samples = impl_->config.fft_size + impl_->config.getCyclicPrefix();
-    Samples preamble;
-    preamble.reserve(guard_samples * 7);
-    preamble.resize(guard_samples, 0.0f);
-
-    // Generate Schmidl-Cox STS: only even subcarriers
-    // Time-domain: x[n] = x[n + N/2], enabling half-symbol correlation
-    const auto& short_sym = impl_->createSchmidlCoxSTS();
-
-    // Repeat STS 4 times for robust sync
-    const auto& sts_real = impl_->complexToReal(short_sym);
-    for (int i = 0; i < 4; ++i) {
-        preamble.insert(preamble.end(), sts_real.begin(), sts_real.end());
-    }
-
-    // Generate LTS: full sync symbol with pilots
-    auto& lts_data = impl_->lts_data_scratch;
-    lts_data.resize(impl_->data_carrier_indices.size());
-    for (size_t i = 0; i < lts_data.size(); ++i) {
-        lts_data[i] = impl_->sync_sequence[i % impl_->sync_sequence.size()];
-    }
-    const auto& long_sym = impl_->createOFDMSymbol(lts_data, true);
-    const auto& lts_real = impl_->complexToReal(long_sym);
-
-    // Repeat LTS 2 times
-    for (int i = 0; i < 2; ++i) {
-        preamble.insert(preamble.end(), lts_real.begin(), lts_real.end());
-    }
-
-    return preamble;
 }
 
 Samples OFDMModulator::generateTrainingSymbols(int count) {

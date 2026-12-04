@@ -43,9 +43,9 @@ it's post-decode delivery/routing only.
 | **Cold dual-chirp sync (wideband)** | up+down chirp matched filter → timing+coarse CFO | `chirp_sync.hpp:448` (`detectDualChirp`) ← `ofdm_chirp_waveform.cpp:599` | cold acq / MC-DPSK handshake | 🟢 (2026-11-10: the FFT path `detectChirpTemplateFFT` `chirp_sync.hpp:730` normalizes by window energies from a DOUBLE running sum floored at 1e-6 of the buffer's energy — over near-silence it read normalized correlations up to 3477, BUG-CHIRP-NORM-SILENCE. 2026-11-12: a peak must also clear the noise-referenced floor `noiseReferencedCorrelationFloor` `chirp_sync.hpp:858` — Rayleigh scale from the median lag, one false lock per hour of audio — which rules only behind a narrow IF filter: 0.24 for the 500 Hz chirp there, 0.04 in white noise, ~0.11 for the wideband chirp behind an SSB filter, so the fixed 0.15 decides everywhere else; BUG-NB-CHIRP-FALSE-LOCK-FILTERED. **2026-11-22: the noise-referenced threshold decides ALONE wherever it can be measured (>= 64 cells); the fixed threshold only for a window too short to measure** — the fixed 0.15 floor refused the weaker half of a -10 dB PONG's dual chirp (0.16-0.20 behind an IF filter)) |
 | **PING verdict on a detected chirp** (2026-11-22; noise-gap verdict at the PING window 2026-12-04, BUG-PING-NOISE-VERDICT-AFTER-CW0: `pingVerdictBeforeDecodeAllowed` is taken in PATH1 instead of after the CW0 slice failed, -3.4 s per side on 500 Hz, -1.6 s wideband, below ~10 dB) | a dual chirp the detector accepted is a real chirp signature (`frame_policy::chirpSignatureReal`: correlation > 0 and implied CFO within the chirp's acquisition range, `sync/cfo_acquisition.hpp`: ±100 Hz wideband since 2026-12-01 (was ±50, BUG-CFO-ACQUISITION-50HZ), ±50 Hz narrowband); the fixed `kPingCorrFloor` 0.30 (2026-06) is gone — chirps read ~0.28 at -6 dB and ~0.19 at -10 dB, so the responder never PONGed below ~-5 dB | `streaming_frame_policy.hpp` `chirpSignatureReal`, `evaluatePingFrame`; `streaming_ofdm_decode.cpp` robust idle PING | handshake | 🟢 DEFAULT |
 | Dual-listen narrowband chirp | 1250–1750 Hz chirp → `BandwidthMode::NARROW` | `streaming_sync_acquisition.cpp:824` | cold, disconnected | 🟢 (OFDM_NARROW entry). On a narrowband lock the decoder switches to `WaveformFactory::createNarrowbandMCDPSK(mc_dpsk_config_)`: the narrowband geometry with the SESSION's constellation (2026-11-10; it used to build the preset's DQPSK and could not demodulate the DBPSK handshake). Preset `mc_dpsk_presets::narrowband()`: 4 ORTHOGONAL carriers 1289/1430/1570/1711 Hz (spacing 3 symbol rates), 1024-sample symbols (was 133 Hz spacing at 93.75 baud: -10 dB inter-carrier leakage, BUG-NARROW-MCDPSK-CONNECT) |
-| Warm/light LTS data sync | LTS autocorrelation, no chirp, trusts `last_cfo_`. Leading-quiet pre-gate is level-free since 2026-11-10 (first 100 ms > 3x RMS under the buffer's loudest 100 ms; start = first 64-sample window over 3x that floor) — the fixed 0.05 / +0.01 RMS made every buffer below ~-13 dB 'quiet-led' with no start found, searching only its first 4 symbols (BUG-RX-ABSOLUTE-LEVEL). First high-confidence Schmidl-Cox peak wins; the matched filter's maximum over that peak's region (both sides) places the lock (INV-SYNC-LTS-001, 2026-11-10: the old stop-at-0.95 locked high-SNR groups ~33 samples early, BUG-LTS-EARLY-EXIT) | `ofdm_chirp_waveform.cpp:1059` (`detectDataSync`) | connected data | 🟢 |
+| Warm/light LTS data sync | LTS autocorrelation, no chirp, trusts `last_cfo_`. Leading-quiet pre-gate is level-free since 2026-11-10 (first 100 ms > 3x RMS under the buffer's loudest 100 ms; start = first 64-sample window over 3x that floor) — the fixed 0.05 / +0.01 RMS made every buffer below ~-13 dB 'quiet-led' with no start found, searching only its first 4 symbols (BUG-RX-ABSOLUTE-LEVEL). First high-confidence Schmidl-Cox peak wins; the matched filter's maximum over that peak's region (both sides) places the lock (INV-SYNC-LTS-001, 2026-11-10: the old stop-at-0.95 locked high-SNR groups ~33 samples early, BUG-LTS-EARLY-EXIT) | `ofdm_chirp_waveform.cpp:966` (`detectDataSync`; its own S-C-style LTS-pair correlation, `evaluate_offset` `:1060`) | connected data | 🟢 |
 | CFO drift clamp + anti-replay | clamp per-frame CFO to established; dup-pos reject | `signal_policy::limitConnectedCFODrift` `streaming_sync_acquisition.cpp:930` | connected | 🟢 (INVARIANT: trust-but-clamp on fading) |
-| Schmidl-Cox plateau `process()` state machine | S-C plateau→coarse CFO→LTS timing | `ofdm_stream_processor.cpp:243`; primitives `ofdm_sync.cpp:118/230/386` | — | 🟠 **forced-only** (OFDM_COX gone from auto; S-C *primitives* reused by warm-LTS, keep those) |
+| ~~Schmidl-Cox plateau `process()` state machine~~ | ~~S-C plateau→coarse CFO→LTS timing~~ | — | — | ❌ **DELETED 2026-12-04 (R3)** with `OFDMDemodulator::process()`, `searchForSync` and the `ofdm_sync.cpp` S-C helpers (`measureCorrelation`, `measureSchmidlCoxCorrelation`, `measureAnalyticCorrelation`, `toAnalytic`, `hasMinimumEnergy`, `detectSync`, `estimateCoarseCFO`, `refineLTSTiming`); only tests reached them. The warm-LTS detector (row above) never called them: it computes its own S-C-style LTS-pair autocorrelation (`ofdm_chirp_waveform.cpp:1060` `evaluate_offset`). KEPT: `Impl::estimateCFOFromTraining` (`ofdm_sync.cpp:32`), called by `processPresynced` (`ofdm_stream_processor.cpp:408`) when no CFO was set - production always sets one (`ofdm_chirp_waveform.cpp` `setFrequencyOffsetWithPhase` before every `processPresynced`) |
 | toBaseband (NCO down-convert + CFO) | mixer + running `freq_correction_phase` | `channel_equalizer_baseband.cpp:97` | every symbol | 🟢 |
 | extractSymbol (CP strip + FFT) | PocketFFT forward | `channel_equalizer_baseband.cpp:174` | every symbol | 🟢 |
 | **LTS channel estimate** | per-carrier LS `H=rx/tx` over 2 LTS + guard-bin noise var | `channel_equalizer_lts.cpp:174` (`estimateChannelFromLTS`) | warm/cold preamble | 🟢 |
@@ -61,8 +61,8 @@ it's post-decode delivery/routing only.
 | Decision-directed channel tracking | DD refine on flat carriers only (95% χ², 9:1 odds) | build `channel_equalizer_equalize.cpp:646`; merge `channel_equalizer_pilot.cpp:934` | QAM8/QAM16 flat | 🟢 (gate `last_fading_index<0.15`, BUG-8PSK-001). **`dd_qam16_*` naming = adaptivity "tell", rename candidate** |
 | MMSE equalize (coherent) | `conj(H)·rx/(|H|²+σ²)` + per-carrier post-eq var | `channel_equalizer_equalize.cpp:444` | per symbol | 🟢 (coherent-only since thread A — the differential MMSE early-return was deleted; LMS/RLS branch gated by `config.adaptive_eq_enabled` → cold on default path) |
 | DD per-carrier phase tracking | QPSK/BPSK phase corrections | `channel_equalizer_equalize.cpp:730` | coherent | 🟢 |
-| Per-carrier adaptive LLR scaling | mag-EMA var tracking, fading carriers inflate noise | `ofdm_symbol_demap.cpp:303` | per symbol | 🟢 |
-| Soft demap → LLRs | dispatch to `soft_demap::demap{…}` (coherent: BPSK/QPSK/QAM8–256) | `ofdm_symbol_demap.cpp:373` | per symbol | 🟢 (coherent-only since thread A — the differential DBPSK/DQPSK/D8PSK cases, the DD phase tracking, and the 2-pass D8PSK/DQPSK helpers were deleted) |
+| Per-carrier adaptive LLR scaling | mag-EMA var tracking, fading carriers inflate noise | `ofdm_symbol_demap.cpp:104` | per symbol | 🟢 |
+| Soft demap → LLRs | dispatch to `soft_demap::demap{…}` (coherent: BPSK/QPSK/QAM8–256) | `ofdm_symbol_demap.cpp:154` | per symbol | 🟢 (coherent-only since thread A — the differential DBPSK/DQPSK/D8PSK cases, the DD phase tracking, and the 2-pass D8PSK/DQPSK helpers were deleted) |
 | Noise-variance estimate | guard-bin / `|H1−H2|²/4` (the single-symbol empirical floor was deleted 2026-12-04) | `channel_equalizer_lts.cpp:662` | preamble + carried | 🟢 (`ULTRA_LLR_NOISE_EMP_FLOOR` diag, off — superseded) |
 | **Measured total-error LLR noise** (Student-t, tail weight from standardized residual, 3σ evidence gate) | end of `equalize()` `channel_equalizer_equalize.cpp`; math `src/ofdm/measured_llr_noise.hpp`; resets ×4 `ofdm_stream_processor.cpp` | per symbol, running per pass | 🟢 **DEFAULT-ON 2026-11-08** (`ULTRA_LLR_MEASURED_NV=0` opts out). Floors the LLR σ² at the frame's measured decision residual so LLRs stop saturating at MAX_LLR under normalized min-sum. Runs LAST (DD/EVM/ZF consumers see unchanged stats) |
 | LTS-pair structure χ (`|Σ unit(H1·H0*)|²/N`, ~Exp(1) on noise) | `channel_equalizer_lts.cpp` (residual-CFO block), getter chain `getLastLTSPairChi()` | per frame | 🟢 computed always; consumed only by the turbo data path as FEC-independent frame evidence (`DecodeResult::frame_evidence`) |
@@ -84,7 +84,7 @@ it's post-decode delivery/routing only.
 1. Chirp coarse CFO — `chirp_sync.hpp:457` (gap-error). Coarse; ±2 Hz on fading. Every chirp (TX and the
    matched-filter templates) ramps in and out over `ChirpConfig::edge_ramp_ms` = 10 ms (raised cosine,
    2026-11-11): a hard on/off was a full-width click on the waterfall (edge rows -19..-25 dB -> -50 dB).
-2. Apply the CFO + initial phase in the demod NCO (no sample-domain pre-correction since R16) — `ofdm_chirp_waveform.cpp:915` → `setFrequencyOffsetWithPhase` → `toBaseband` NCO. INVARIANT: `processPresynced` must NOT reset the pre-set CFO/phase (`ofdm_stream_processor.cpp:824`).
+2. Apply the CFO + initial phase in the demod NCO (no sample-domain pre-correction since R16) — `ofdm_chirp_waveform.cpp:915` → `setFrequencyOffsetWithPhase` → `toBaseband` NCO. INVARIANT: `processPresynced` must NOT reset the pre-set CFO/phase (`ofdm_stream_processor.cpp:323`).
 3. LTS residual refine — `channel_equalizer_lts.cpp:310` (phase between 2 LTS symbols, ~0.3 Hz threshold).
 4. Per-symbol pilot CPE tracking — `channel_equalizer_pilot.cpp:601` (±15° clamp).
 5. **Feedback to cached `last_cfo_`** — `ofdm_chirp_waveform.cpp:997`. **INVARIANT: do not remove** — else wrong chirp CFO re-injects every frame → progressive drift → CW failures.
@@ -102,10 +102,10 @@ it's post-decode delivery/routing only.
 |-----------|-------|------|-------|
 | Constellation mapper (BPSK/QPSK/QAM8/16/32/64/256) | `modulator.cpp:85` (`mapBits`) | TX coherent | 🟢 QPSK/QAM8/QAM16; 🔴 QAM32/64/256 (no auto rung reaches them) |
 | ~~Differential encoder (DBPSK/DQPSK/D8PSK)~~ | ~~`modulator.cpp:454`~~ | — | ❌ **REMOVED** thread A (commit `65b27b6`) — OFDM is coherent-only; the TX differential branches + `dbpsk_prev_symbols` are gone (the RX twin `lts_carrier_phases`/`lts_phase_offset` removed in `2f3c2ce`). MC-DPSK keeps its own differential modulator (`multi_carrier_dpsk.hpp`). |
-| OFDM symbol builder (map→pilots→IFFT→CP) | `modulator.cpp:232` (`createOFDMSymbol`) | every TX symbol | 🟢 |
-| `generateTrainingSymbols(count)` — **production LTS source** | `modulator.cpp:608` | preamble gen, always **count=2** | 🟢 |
-| `generatePreamble()` — Schmidl-Cox STS×4+LTS×2 | `modulator.cpp:505` | — | 🔴 **DEAD in production** (OFDM_COX legacy). KEPT 2026-12-04: it is the TX half of the test-only S-C chain - CTests SyncDetection, WavLoopback, Throughput, ComprehensiveModem, Layers and OFDM feed it to `OFDMDemodulator::process()` (§7 item 2); goes with that chain (R3) |
-| `createSchmidlCoxSTS()` | `modulator.cpp:348` | — | 🔴 DEAD in production (only caller is `generatePreamble`; same R3 decision) |
+| OFDM symbol builder (map→pilots→IFFT→CP) | `modulator.cpp:226` (`createOFDMSymbol`) | every TX symbol | 🟢 |
+| `generateTrainingSymbols(count)` — **production LTS source** | `modulator.cpp:435` | preamble gen, always **count=2** | 🟢 |
+| ~~`generatePreamble()` — Schmidl-Cox STS×4+LTS×2~~ | — | — | ❌ **DELETED 2026-12-04 (R3)** with the S-C RX chain it fed; its tests were ported to `generateTrainingSymbols` + `processPresynced` or deleted (CHANGELOG 2026-12-04) |
+| ~~`createSchmidlCoxSTS()`~~, `g_logged_tx_pilots` | — | — | ❌ **DELETED 2026-12-04 (R3)** (the STS builder and the pilot-dump flag only `generatePreamble` re-armed) |
 | ~~`generateProbe()`~~ | — | — | ❌ **DELETED 2026-12-04** (no caller anywhere; R3) |
 | **Full chirp preamble** `[chirp][LTS×2]` | `ofdm_chirp_waveform.cpp:336` | PING/CONNECT, first frame, group-start, RESEND anchor | 🟢 |
 | **Light data preamble** `[LTS×2]` | `ofdm_chirp_waveform.cpp:353` | connected DATA / burst members | 🟢 (saves ~1.2 s/frame) |
@@ -123,7 +123,7 @@ it's post-decode delivery/routing only.
 `fft_size=1024, num_carriers=59, sample_rate=48000, center_freq=1500, cp_mode=LONG,
 modulation=DQPSK, code_rate=R1_4, use_pilots=true, pilot_spacing=10`.
 ⚠️ **Corrected 2026-11-08:** that is only the ctor default. ModemEngine installs
-`presets::balanced()` (`types.hpp:421-428`) → **cp_mode=MEDIUM (96 samples, 1120-sample
+`presets::balanced()` (`types.hpp:430-437`) → **cp_mode=MEDIUM (96 samples, 1120-sample
 symbol)**, and `modulation=DQPSK` there is silently converted to coherent QPSK by
 `OFDMChirpWaveform` (`isSupportedChirpModulation`, `ofdm_chirp_waveform.cpp:25-37`).
 ⚠️ `pilot_spacing=10` is the **default only** — the waveform overwrites it per-rung via
@@ -376,7 +376,7 @@ auto modes `getAvailableModes` = {MC_DPSK, OFDM_CHIRP, OFDM_NARROW}.
 | OFDMChirpWaveform | OFDM_CHIRP | 🟢 primary OFDM data |
 | OFDMChirpWaveform (`presets::narrowbandOFDM`) | OFDM_NARROW | 🟢 geometry (FFT 2048, 21 carriers, 1250-1750 Hz chirp) applied by `ModemEngine::applyOfdmGeometryFor` (`modem_mode.cpp:115`) on every waveform change (GUI, TNC, CLI - the TNC's private narrowband config at connect was removed 2026-12-02, StationCore); until 2026-11-10 the GUI ran OFDM_NARROW on the wideband geometry (BUG-GUI-NARROW-WIDEBAND-GEOMETRY) |
 | ToneBurstEncoder | — (not IWaveform) | 🟡 4-FSK reverse ACK |
-| OFDM_COX / Schmidl-Cox | enum `0x00` **removed** | 🔴 enum gone; STS code lingers in `modulator.cpp` (test-only) |
+| OFDM_COX / Schmidl-Cox | enum `0x00` **removed** | 🔴 enum gone; the STS generator and the S-C receive chain were deleted 2026-12-04 (R3) |
 | OTFS_EQ/OTFS_RAW (`0x01/0x02`), MFSK (`0x03`) | — | 🔴 reserved; factory returns nullptr+WARN; not in `ModeCapabilities::ALL` |
 | SC-DPSK (Barker-13) | `src/psk/dpsk.hpp` | 🟠 not an IWaveform, not in factory (CLAUDE.md table lists it — stale) |
 
@@ -548,17 +548,18 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
 > its scope + KEEP caveat.
 
 **Safe-to-remove / dead (verify no test-tool dependency first):**
-1. Schmidl-Cox TX: `modulator.cpp` `generatePreamble()` `:505`, `createSchmidlCoxSTS()` `:348`,
-   `g_logged_tx_pilots` `:124` — test-tool-only, OFDM_COX is gone (`generateProbe()` deleted
-   2026-12-04). The test tools are the S-C RX chain's tests (item 2), so these go together with it.
-2. Schmidl-Cox RX plateau state machine `ofdm_stream_processor.cpp:243` — forced-only; **keep
-   the S-C correlation primitives** (`ofdm_sync.cpp`) reused by warm-LTS. (Checked 2026-12-04:
-   `measureCorrelation` / `measureSchmidlCoxCorrelation` / `estimateCoarseCFO` / `refineLTSTiming` /
-   `hasMinimumEnergy` are reached only from `OFDMDemodulator::process()` - called by tests and
-   `tools/test_throughput.cpp` only - and `OFDMDemodulator::searchForSync` - no caller; the warm-LTS
-   detector in `ofdm_chirp_waveform.cpp` has its own correlation. `Impl::detectSync` has no caller.
-   Production reaches `estimateCFOFromTraining` and `toAnalytic` via `processPresynced`. Re-decide
-   the keep.)
+1. ~~Schmidl-Cox TX (`generatePreamble`, `createSchmidlCoxSTS`, `g_logged_tx_pilots`)~~ — **DONE
+   2026-12-04 (R3)**, deleted with item 2 (`generateProbe` went earlier the same day).
+2. ~~Schmidl-Cox RX plateau state machine~~ — **DONE 2026-12-04 (R3)**: `OFDMDemodulator::process()`,
+   `searchForSync` (`ofdm_sync_adapter.cpp`, file deleted), `getLastSyncOffset`, and every
+   `ofdm_sync.cpp` S-C helper are gone; the "keep the S-C correlation primitives, reused by warm-LTS"
+   note was wrong: the warm-LTS detector (`OFDMChirpWaveform::detectDataSync`,
+   `ofdm_chirp_waveform.cpp:966`) runs its own lag-one-symbol correlation on its own Hilbert signal
+   (`evaluate_offset`, `:1060`), and nothing outside `src/ofdm/` can reach the private
+   `OFDMDemodulator::Impl`. `toAnalytic` was not reached by `processPresynced` either (the training
+   estimator uses an NCO). KEPT: `estimateCFOFromTraining` (`ofdm_sync.cpp:32`, called from
+   `processPresynced` `ofdm_stream_processor.cpp:408` when no CFO was set; production always sets one,
+   so the branch is idle there but reachable).
 3. Reserved enum stubs: ~~`CodecType::{LDPC_5G,CONVOLUTIONAL,TURBO,POLAR}`~~ (deleted 2026-12-04,
    R4); waveform OTFS_EQ/OTFS_RAW/MFSK; FrameType DATA_START/CONT/END stay reserved (wire values).
 4. ~~`carrier_ldpc_interleaver` — default-off, auto-on only on masked carriers; most likely
@@ -784,9 +785,9 @@ These are wrong in the current top-level docs and should be fixed:
   The real blocker was different and bigger: the stale call has THREE consumers per group and
   fixing only `burst_min_block_` misaligns the whole group.
 - **OFDM_COX is REMOVED from the protocol enum** (`frame_v2.hpp:30` "formerly OFDM_COX —
-  removed"), not "forceable/legacy." It is **not selectable**; only the Schmidl-Cox *sync
-  primitive* remains. CLAUDE.md (Waveform Summary table, mode notes) and several MEMORY entries
-  still call it forced/legacy.
+  removed"), not "forceable/legacy." It is **not selectable**. Its demodulator-side S-C code (the
+  "S-C sync primitive" CLAUDE.md said warm-LTS reused) was deleted 2026-12-04 (R3): warm-LTS never
+  called it. CLAUDE.md corrected the same day; several MEMORY entries still call it forced/legacy.
 - **ARQ windows:** CLAUDE.md says "window=1 for MC-DPSK" and wideband "up to 8." Actual:
   MC-DPSK is timing-derived **1–5**, OFDM_NARROW is **3**, wideband OFDM is **8 default and up
   to 16** on near-AWGN ≥R1/2, with the unified file/message burst bounded to a ~7 s airtime budget

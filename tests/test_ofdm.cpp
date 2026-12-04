@@ -1,9 +1,11 @@
 #include "ultra/ofdm.hpp"
 #include "ultra/dsp.hpp"
 #include "ofdm/soft_demap.hpp"
+#include "sim/awgn.hpp"
 #include <iostream>
 #include <cmath>
 #include <random>
+#include <vector>
 
 namespace {
 
@@ -69,6 +71,68 @@ bool checkCoherent8PskLlrMagnitudes() {
     return true;
 }
 
+// The production OFDM framing: the waveform sends two LTS training symbols
+// (generateTrainingSymbols) and then the data symbols, and the receiver hands
+// processPresynced() the samples from the first LTS with the CFO its acquisition
+// measured (setFrequencyOffset). Round-trip one constellation through it on the
+// wideband geometry and compare the LLR signs with the transmitted bits.
+bool checkPresyncedRoundTrip(ultra::Modulation mod, const char* mod_name) {
+    ultra::ModemConfig config;
+    config.sample_rate = 48000;
+    config.fft_size = 1024;
+    config.num_carriers = 59;
+    config.cp_mode = ultra::CyclicPrefixMode::MEDIUM;
+    config.use_pilots = true;
+    config.pilot_spacing = 10;
+    config.modulation = mod;
+
+    std::vector<uint8_t> tx_data(2 * 81);  // two 648-bit LDPC codewords
+    for (size_t i = 0; i < tx_data.size(); ++i) {
+        tx_data[i] = static_cast<uint8_t>((i * 37u + 0x5Au) & 0xFFu);
+    }
+
+    ultra::OFDMModulator tx(config);
+    ultra::Samples audio = tx.generateTrainingSymbols(2);
+    const ultra::Samples data = tx.modulate(tx_data, mod);
+    audio.insert(audio.end(), data.begin(), data.end());
+
+    std::mt19937 rng(42);
+    ultra::sim::awgn::addAWGN(audio, 25.0f, rng);  // full-band (24 kHz) SNR
+
+    ultra::OFDMDemodulator rx(config);
+    rx.setFrequencyOffset(0.0f);
+    if (!rx.processPresynced(audio, 2)) {
+        std::cout << "  " << mod_name << " presynced: no codeword's worth of soft bits\n";
+        return false;
+    }
+    std::vector<float> llrs;
+    while (rx.hasPendingData()) {
+        const auto chunk = rx.getSoftBits();
+        if (chunk.size() != rx.getActiveLDPCBlockSize()) break;
+        llrs.insert(llrs.end(), chunk.begin(), chunk.end());
+    }
+    const size_t tx_bits = tx_data.size() * 8;
+    if (llrs.size() < tx_bits) {
+        std::cout << "  " << mod_name << " presynced: " << llrs.size() << " soft bits, need "
+                  << tx_bits << "\n";
+        return false;
+    }
+    size_t errors = 0;
+    for (size_t i = 0; i < tx_bits; ++i) {
+        const bool sent_one = ((tx_data[i / 8] >> (7 - i % 8)) & 1u) != 0;
+        const bool read_one = llrs[i] < 0.0f;  // negative LLR = bit 1
+        if (sent_one != read_one) ++errors;
+    }
+    std::cout << "  " << mod_name << " presynced round trip: " << errors << "/" << tx_bits
+              << " hard-decision errors";
+    if (errors != 0) {
+        std::cout << " FAILED\n";
+        return false;
+    }
+    std::cout << " OK\n";
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -129,45 +193,13 @@ int main() {
         }
     }
 
-    // Test preamble generation
-    std::cout << "\nTesting preamble generation...\n";
-    auto preamble = modulator.generatePreamble();
-    std::cout << "  Preamble: " << preamble.size() << " samples";
-
-    float preamble_duration_ms = preamble.size() * 1000.0f / config.sample_rate;
-    std::cout << " (" << preamble_duration_ms << " ms)";
-
-    if (preamble.size() > 0 && preamble_duration_ms > 10 && preamble_duration_ms < 500) {
-        std::cout << " OK\n";
-    } else {
-        std::cout << " FAILED\n";
+    // Round trip through the production framing (LTS x2 + data, processPresynced)
+    std::cout << "\nTesting presynced demodulation (LTS x2 + data, AWGN 25 dB full-band)...\n";
+    if (!checkPresyncedRoundTrip(ultra::Modulation::QPSK, "QPSK") ||
+        !checkPresyncedRoundTrip(ultra::Modulation::QAM8, "8PSK") ||
+        !checkPresyncedRoundTrip(ultra::Modulation::QAM16, "QAM16")) {
         return 1;
     }
-
-    // Test AWGN channel simulation
-    std::cout << "\nTesting with AWGN channel...\n";
-
-    // Generate a frame
-    std::vector<uint8_t> tx_data = {0x55, 0xAA, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC};
-    auto tx_samples = modulator.modulate(tx_data, ultra::Modulation::QPSK);
-
-    // Add noise
-    std::mt19937 rng(42);
-    std::normal_distribution<float> noise(0, 0.1f);
-
-    std::vector<float> rx_samples = tx_samples;
-    for (auto& s : rx_samples) {
-        s += noise(rng);
-    }
-
-    // Create demodulator and process
-    ultra::OFDMDemodulator demodulator(config);
-
-    // Feed samples (would need preamble for sync in real scenario)
-    // For now just verify the demodulator doesn't crash
-    bool frame_ready = demodulator.process(rx_samples);
-    std::cout << "  Demodulator processed " << rx_samples.size() << " samples";
-    std::cout << " (frame_ready=" << frame_ready << ") OK\n";
 
     // Test data rate calculations
     std::cout << "\nTheoretical data rates:\n";

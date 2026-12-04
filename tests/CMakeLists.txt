@@ -178,11 +178,6 @@ add_executable(test_channel_busy_detector test_channel_busy_detector.cpp)
 target_link_libraries(test_channel_busy_detector PRIVATE ultra_core)
 add_test(NAME ChannelBusyDetector COMMAND test_channel_busy_detector)
 
-# WAV file loopback test (generate/decode WAV files for cross-wire testing)
-add_executable(test_wav_loopback test_wav_loopback.cpp)
-target_link_libraries(test_wav_loopback PRIVATE ultra_core)
-add_test(NAME WavLoopback COMMAND test_wav_loopback --loopback)
-
 add_executable(test_protocol test_protocol.cpp)
 target_link_libraries(test_protocol PRIVATE ultra_core)
 add_test(NAME Protocol COMMAND test_protocol)
@@ -416,13 +411,7 @@ add_executable(test_rx_authority test_rx_authority.cpp)
 target_link_libraries(test_rx_authority PRIVATE ultra_core)
 add_test(NAME RxAuthority COMMAND test_rx_authority)
 
-# Sync Detection Accuracy Test
-# Tests fine-grained sync peak refinement (fixes ~118 sample offset issue)
-add_executable(test_sync_detection test_sync_detection.cpp)
-target_link_libraries(test_sync_detection PRIVATE ultra_core)
-add_test(NAME SyncDetection COMMAND test_sync_detection)
-
-# Comprehensive modem unit tests for LDPC, LLR, full-chain noise, and CFO.
+# Comprehensive modem unit tests for LDPC, LLR, and the presynced full chain (noise, known CFO).
 add_executable(test_comprehensive_modem test_comprehensive_modem.cpp)
 target_link_libraries(test_comprehensive_modem PRIVATE ultra_core)
 add_test(NAME ComprehensiveModem COMMAND test_comprehensive_modem)
@@ -953,11 +942,6 @@ set_tests_properties(MCDPSKAckTurnaround PROPERTIES
     TIMEOUT 30
     LABELS regression)
 
-# Throughput measurement tool
-add_executable(test_throughput ../tools/test_throughput.cpp)
-target_link_libraries(test_throughput PRIVATE ultra_core)
-add_test(NAME Throughput COMMAND test_throughput)
-
 # Tone-burst ACK payload + CRC-12 + (15,11) Hamming (PHY_ADAPTATION_DESIGN §15)
 add_executable(test_tone_burst_ack_payload test_tone_burst_ack_payload.cpp)
 target_link_libraries(test_tone_burst_ack_payload PRIVATE ultra_core)
@@ -1079,7 +1063,6 @@ ultra_enable_test_warnings(
     test_session_isolation.cpp
     test_ofdm.cpp
     test_audio_basic.cpp
-    test_wav_loopback.cpp
     test_protocol.cpp
     test_tnc_session.cpp
     test_ultra_tnc_config.cpp
@@ -1106,7 +1089,6 @@ ultra_enable_test_warnings(
     test_multiblock_ldpc.cpp
     test_selective_repeat.cpp
     test_selective_repeat_policy.cpp
-    test_sync_detection.cpp
     test_comprehensive_modem.cpp
     test_rng.cpp
     test_frame_v2.cpp
@@ -1131,7 +1113,6 @@ ultra_enable_test_warnings(
     test_channel_snr_calibration.cpp
     test_modem_snr_meter_calibration.cpp
     test_idle_noise_snr_calibration.cpp
-    ../tools/test_throughput.cpp
 )
 
 # Long Monte-Carlo calibration gates (seed ensembles over SNR grids: 8-27 min each in the

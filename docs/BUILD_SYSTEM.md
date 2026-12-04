@@ -90,8 +90,7 @@ make -j4
 
 ### Unit/Integration Test Targets (`tests/`)
 
-`tests/CMakeLists.txt` defines the maintained CTest targets, including
-the `Throughput` target backed by `tools/test_throughput.cpp`.
+`tests/CMakeLists.txt` defines the maintained CTest targets.
 
 Run all registered tests:
 

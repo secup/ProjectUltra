@@ -35,37 +35,11 @@ constexpr float MIN_LLR_MAG = 0.01f;
 constexpr uint32_t PILOT_RNG_SEED = 0x50494C54;  // "PILT" in ASCII
 
 // =============================================================================
-// SYNC DETECTION
-// =============================================================================
-// Timeout limits
-constexpr int MAX_SYMBOLS_BEFORE_TIMEOUT = 250;  // Support larger frames (up to ~1KB)
-constexpr int MAX_IDLE_CALLS_BEFORE_RESET = 10;  // Reset after 10 calls with no new soft bits
-
-// Buffer management
-constexpr size_t MIN_SEARCH_SAMPLES = 4000;   // Minimum buffer before searching
-constexpr size_t MAX_BUFFER_SAMPLES = 240000; // ~5 seconds at 48kHz
-constexpr size_t OVERLAP_SAMPLES = 20000;     // Keep for boundary-spanning preambles (~400ms PTT)
-
-// Noise floor tracking for amplitude-independent sync detection
-constexpr float NOISE_FLOOR_ALPHA = 0.01f;  // Slow adaptation for noise floor
-constexpr float SIGNAL_TO_NOISE_RATIO_THRESHOLD = 6.0f;  // Require 6x noise floor (~8 dB)
-
-// Preamble search
-constexpr size_t SEARCH_STEP_SIZE = 8;  // Check every 8th sample
-constexpr float PLATEAU_THRESHOLD = 0.90f;
-constexpr size_t PLATEAU_SEARCH_WINDOW = 300;
-constexpr size_t MIN_PLATEAU_SAMPLES = 15;
-
-// Energy thresholds
-constexpr float MIN_ABSOLUTE_ENERGY = 1e-10f;  // Very small - let noise floor tracking do its job
-constexpr float ENERGY_RATIO_THRESHOLD = 4.0f;  // Signal should be 4x above noise floor (~6 dB)
-
-// =============================================================================
 // FREQUENCY OFFSET TRACKING
 // =============================================================================
 constexpr float FREQ_OFFSET_ALPHA = 0.3f;  // Smoothing factor for tracking (after lock)
 constexpr int CFO_ACQUISITION_SYMBOLS = 10;  // Use fast alpha for first N symbols
-constexpr float MAX_CFO_HZ = 90.0f;  // Clamp to Schmidl-Cox range
+constexpr float MAX_CFO_HZ = 90.0f;  // Clamp of the pilot CFO tracker
 
 // =============================================================================
 // TIMING RECOVERY
@@ -134,11 +108,6 @@ constexpr float MAX_CARRIER_NOISE_VAR = 100.0f;
 // CONSTELLATION DISPLAY
 // =============================================================================
 constexpr size_t MAX_CONSTELLATION_SYMBOLS = 500;
-
-// =============================================================================
-// HILBERT TRANSFORM (for analytic signal)
-// =============================================================================
-constexpr size_t SAMPLE_STEP_ENERGY_CHECK = 16;  // Sample every 16th point for speed
 
 } // namespace demod_constants
 } // namespace ultra

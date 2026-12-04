@@ -25,7 +25,6 @@ OFDMDemodulator::Impl::Impl(const ModemConfig& cfg)
     : config(cfg)
     , fft(cfg.fft_size)
     , mixer(cfg.center_freq, cfg.sample_rate)
-    , sync_threshold(cfg.sync_threshold)
 {
     symbol_samples = cfg.getSymbolDuration();
     baseband_scratch.resize(symbol_samples);
@@ -68,7 +67,7 @@ void OFDMDemodulator::Impl::activateCarrierPattern(size_t symbol_index) {
 }
 
 void OFDMDemodulator::Impl::generateSequences() {
-    // Zadoff-Chu sequence for sync
+    // Zadoff-Chu LTS sequence (the modulator's generateTrainingSymbols places the same one)
     size_t N = config.num_carriers;
     size_t u = 1;
 
@@ -90,42 +89,6 @@ void OFDMDemodulator::Impl::generateSequences() {
                   pilot_sequence[1].real(), pilot_sequence[1].imag(),
                   pilot_sequence[2].real(), pilot_sequence[2].imag());
     }
-
-    // Generate LTS time-domain reference for fine timing
-    std::vector<Complex> lts_freq(config.fft_size, Complex(0, 0));
-
-    for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
-        lts_freq[data_carrier_indices[i]] = sync_sequence[i % sync_sequence.size()];
-    }
-    for (size_t i = 0; i < pilot_carrier_indices.size(); ++i) {
-        lts_freq[pilot_carrier_indices[i]] = pilot_sequence[i];
-    }
-
-    std::vector<Complex> lts_complex;
-    fft.inverse(lts_freq, lts_complex);
-
-    size_t cp_len = config.getCyclicPrefix();
-    std::vector<Complex> lts_baseband(cp_len + config.fft_size);
-    for (size_t i = 0; i < cp_len; ++i) {
-        lts_baseband[i] = lts_complex[config.fft_size - cp_len + i];
-    }
-    for (size_t i = 0; i < config.fft_size; ++i) {
-        lts_baseband[cp_len + i] = lts_complex[i];
-    }
-
-    // Convert to passband templates
-    lts_passband_I.resize(lts_baseband.size());
-    lts_passband_Q.resize(lts_baseband.size());
-
-    NCO template_nco(config.center_freq, config.sample_rate);
-    for (size_t i = 0; i < lts_baseband.size(); ++i) {
-        Complex osc = template_nco.next();
-        Complex mixed = lts_baseband[i] * osc;
-        lts_passband_I[i] = mixed.real();
-        lts_passband_Q[i] = mixed.imag();
-    }
-
-    LOG_DEMOD(DEBUG, "LTS passband templates generated: %zu samples", lts_passband_I.size());
 }
 
 void OFDMDemodulator::Impl::buildInterpTable() {

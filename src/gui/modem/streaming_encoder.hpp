@@ -227,7 +227,6 @@ public:
 
 
     void setPaprReductionEnabled(bool enable);
-    float getPaprReductionThresholdDb() const { return papr_reduction_threshold_db_; }
     const phy::PaprReductionMeasurement& getLastPaprReductionMeasurement() const {
         return last_papr_reduction_;
     }

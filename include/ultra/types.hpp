@@ -274,14 +274,6 @@ enum class BandwidthMode : uint8_t {
     NARROW = 1,  // 500 Hz narrowband (21 carriers, FFT=2048)
 };
 
-// Channel quality estimate
-struct ChannelQuality {
-    float snr_db = 0.0f;           // Estimated SNR in dB
-    float doppler_hz = 0.0f;       // Estimated Doppler spread
-    float delay_spread_ms = 0.0f;  // Estimated multipath delay spread
-    float ber_estimate = 0.0f;     // Estimated bit error rate
-};
-
 // Modem configuration
 struct ModemConfig {
     // Audio parameters
@@ -340,9 +332,6 @@ struct ModemConfig {
     // Simulates radio tuning error - shifts ALL frequencies by this amount
     // Default 0 = no CFO. Set to e.g. ±20 Hz for testing CFO tolerance.
     float tx_cfo_hz = 0.0f;
-
-    // Synchronization settings
-    float sync_threshold = 0.80f;       // Correlation threshold for sync (0.7-0.95)
 
     // ARQ settings
     uint32_t frame_size = 256;         // Bytes per frame

@@ -18,8 +18,7 @@
  * 4. NCO/Mixer - Upconversion/downconversion
  * 5. Single OFDM Symbol - Complete encode/decode of one symbol
  * 6. Multi-Symbol - Multiple symbols in sequence
- * 7. Preamble & Sync - Detection and timing
- * 8. Channel Estimation - Pilot-based equalization
+ * 7. Channel Estimation - Pilot-based equalization
  *
  * The old direct full-modem loopback used coherent QPSK assumptions that are
  * no longer representative of the production StreamingEncoder/StreamingDecoder
@@ -552,9 +551,11 @@ bool test_layer5_modulator_single_symbol() {
 
     OFDMModulator mod(config);
 
-    // Generate preamble first (resets NCO)
-    Samples preamble = mod.generatePreamble();
-    std::cout << "  Preamble: " << preamble.size() << " samples\n";
+    // Generate the LTS training symbols first (the production TX order; resets the NCO)
+    Samples training = mod.generateTrainingSymbols(2);
+    std::cout << "  Training (LTS x2): " << training.size() << " samples\n";
+    TEST_ASSERT(training.size() == 2 * mod.samplesPerSymbol(),
+                "Two LTS training symbols span two OFDM symbols");
 
     // Modulate 2 bytes = 16 bits = enough for one symbol with 15 data carriers
     std::vector<uint8_t> data = {0xAA, 0x55};  // Alternating bits

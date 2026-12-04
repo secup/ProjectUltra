@@ -480,17 +480,20 @@ at the station's normal level and one deliberately ~25 dB quieter, both completi
 
 Sourced from `MODEM_INFRASTRUCTURE_MAP.md §7` (file:line authoritative there):
 
-- **R3 — PARTIAL 2026-12-04** (`generateProbe` deleted: no caller anywhere). `generatePreamble`,
-  `createSchmidlCoxSTS` and `g_logged_tx_pilots` STAY: the "test-tool dependency" this section
-  says to verify exists - CTests SyncDetection, WavLoopback, Throughput, ComprehensiveModem, Layers
-  and OFDM feed the S-C preamble to `OFDMDemodulator::process()`, the S-C RX chain the KEEP below
-  protects, and those are its only tests. Finish R3 together with that chain (map §7 item 2), not
-  before. Original entry: **R3. Schmidl-Cox TX preamble generators** — `modulator.cpp`
+- **R3 — DONE 2026-12-04.** The test-only Schmidl-Cox chain is deleted: TX `generatePreamble`,
+  `createSchmidlCoxSTS`, `g_logged_tx_pilots` (and `generateProbe`, earlier the same day); RX
+  `OFDMDemodulator::process()`, `searchForSync` (`ofdm_sync_adapter.cpp`), `getLastSyncOffset`, and
+  the `ofdm_sync.cpp` helpers `measureCorrelation`, `measureSchmidlCoxCorrelation`,
+  `measureAnalyticCorrelation`, `toAnalytic`, `hasMinimumEnergy`, `detectSync`, `estimateCoarseCFO`,
+  `refineLTSTiming`, with the state, constants and `ModemConfig::sync_threshold` only they read.
+  CTests SyncDetection, WavLoopback and Throughput (`tools/test_throughput.cpp`) deleted; OFDM, Layers
+  and ComprehensiveModem ported to `generateTrainingSymbols` + `processPresynced` (CHANGELOG
+  2026-12-04). The old KEEP ("S-C correlation primitives reused by warm-LTS") was wrong: the warm-LTS
+  detector (`OFDMChirpWaveform::detectDataSync`) computes its own lag-one-symbol correlation and never
+  called the demodulator's private `Impl`. **KEEP:** `Impl::estimateCFOFromTraining` (`ofdm_sync.cpp`;
+  `processPresynced` calls it when no CFO was set) and the warm-LTS detector's own S-C-style metric.
+  Original entry: **R3. Schmidl-Cox TX preamble generators** — `modulator.cpp`
   `generatePreamble():505`, `createSchmidlCoxSTS():348`, `g_logged_tx_pilots:124`.
-  Test-tool-only; OFDM_COX is gone. **KEEP the S-C *correlation primitives*** in
-  `ofdm_sync.cpp` — reused by warm-LTS sync. (Checked 2026-12-04: they are reached only from
-  `process()` and the caller-less `OFDMDemodulator::searchForSync`; the warm-LTS detector in
-  `ofdm_chirp_waveform.cpp` has its own correlation - the reason for this KEEP looks stale.)
 - **R4 — DONE 2026-12-04** (`CodecType` is `LDPC` only: LDPC_5G, CONVOLUTIONAL, TURBO, POLAR,
   REED_SOLOMON and their factory registry rows deleted, CTest CodecFactory updated; the wire enums
   stay reserved by decision). Original entry: **R4. Reserved enum stubs** —

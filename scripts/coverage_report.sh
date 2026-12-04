@@ -95,7 +95,6 @@ LLVM_PROFILE_FILE="$BUILD_DIR/profraw/%p.profraw" \
 executables=()
 while IFS= read -r exe; do
   [[ -x "$exe" ]] || continue
-  [[ "$(basename "$exe")" == "test_throughput" ]] && continue
   executables+=("$exe")
 done < <(find "$BUILD_DIR/tests" -maxdepth 1 -type f -name 'test_*' | sort)
 

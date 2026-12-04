@@ -228,20 +228,4 @@ void OFDMDemodulator::Impl::demodulateSymbol(const std::vector<Complex>& equaliz
     appendConstellationSymbols(constellation_update, mod);
 }
 
-void OFDMDemodulator::Impl::updateQuality() {
-    quality.snr_db = 10.0f * std::log10(estimated_snr_linear);
-    quality.doppler_hz = 0;
-    quality.delay_spread_ms = 0;
-
-    if (quality.snr_db > 15) {
-        quality.ber_estimate = 1e-6f;
-    } else if (quality.snr_db > 10) {
-        quality.ber_estimate = 1e-5f;
-    } else if (quality.snr_db > 5) {
-        quality.ber_estimate = 1e-3f;
-    } else {
-        quality.ber_estimate = 1e-1f;
-    }
-}
-
 } // namespace ultra
