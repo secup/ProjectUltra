@@ -8,6 +8,19 @@ Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
 
 ## Active Issues
 
+### BUG-MI-RATE-FAST-FADING-OPTIMISTIC (open, 2026-12-04) — P3: the per-carrier effective SNR averages each carrier over the whole frame, so fast fading inside a frame reads optimistic
+
+The multi-carrier effective SNR (INV-RATE-EVM-003) measures one SNR per carrier per frame. On fast fading
+the channel moves inside the frame and the code sees the mean of the per-cell mutual information, not the
+mutual information of the frame-averaged SNR (concave: Jensen), so the measured decode gap is 0.02-0.05
+bit larger on Good/Moderate than on AWGN (measure_ack_fer, 3861 groups) and one gap per rung over-predicts
+the dense rungs on fast fading (GUI, Moderate 20 dB behind a 300-2700 Hz filter, seed 42: 8PSK R2/3
+predicted 0.61-0.77, delivered ~0.53, before the tail-climb fix). The outer-loop margin absorbs it within a
+few groups. Principled fix: average the mutual information over time-frequency blocks inside the
+coherence time and bandwidth (e.g. 4 adjacent carriers x 8 symbols, ~32 cells each), so a fade inside a
+frame lowers its effective SNR as it lowers decoding; then refit the per-rung gaps (expected to converge
+toward the AWGN values). Measure with `measure_ack_fer --frame-log` before and after.
+
 ### BUG-DECODER-WALL-CLOCK-GATES (open, 2026-12-04) — P3 (replay determinism / fidelity): StreamingDecoder ends burst groups and skips chase copies on wall-clock time
 
 `streaming_burst_interleave.cpp` times out an accumulating burst group (`elapsed > burst_timeout_ms`)
