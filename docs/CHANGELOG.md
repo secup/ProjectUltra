@@ -10,6 +10,14 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — ModemEngine's receive queue no longer grows for a whole session
+
+`ModemEngine::deliverFrame` pushed every decoded frame into `rx_data_queue_` under `rx_mutex_`, and
+nothing ever read the queue (the frames reach the protocol through the raw-data callback); only
+`reset()` emptied it. A station that stays up for hours kept every received frame in memory. The
+queue and its mutex (no other user) are deleted. No behaviour change. Found by the dead-function
+audit.
+
 ## 2026-12-04 — dead functions deleted (name-count audit)
 
 A name-count scan over `src/ include/ tools/ tests/` listed functions mentioned only by their own

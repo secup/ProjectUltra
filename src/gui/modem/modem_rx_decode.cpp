@@ -52,11 +52,6 @@ bool ModemEngine::deliverFrame(const DecodeResult& result) {
         s.synced = true;
     });
 
-    {
-        std::lock_guard<std::mutex> lock(rx_mutex_);
-        rx_data_queue_.push(frame_data);
-    }
-
     if (rx_frame_waveform_cb_) {
         rx_frame_waveform_cb_(result.decoded_mcdpsk, result.decoded_mcdpsk_mod);
     }

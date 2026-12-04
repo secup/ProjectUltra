@@ -24,7 +24,6 @@
 #include "streaming_encoder.hpp"  // StreamingEncoder - unified TX encoder
 #include <memory>
 #include <vector>
-#include <queue>
 #include <mutex>
 #include <functional>
 #include <string>
@@ -699,8 +698,6 @@ private:
 
     // Buffer limit
     static constexpr size_t MAX_PENDING_SAMPLES = 960000;
-    std::queue<Bytes> rx_data_queue_;
-    mutable std::mutex rx_mutex_;
 
     // Statistics
     LoopbackStats stats_;
