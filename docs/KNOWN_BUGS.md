@@ -1145,18 +1145,6 @@ dip) - |H| is blind to a residual-CFO phase rotation, and wideband AWGN 17 dB 16
 correlation, inverted through Jakes, x2, within [0.1, 1] Hz (`ULTRA_WIENER_DOPPLER_EST`, default on).
 GUI 500 Hz AWGN 20 710 -> 800 bps (64QAM R2/3 again); decoding unchanged at every measured point.
 
-### BUG-PILOT-TEMPORAL-CV-PER-SLOT (open, 2026-12-04) — P3: the fading index's "temporal" CV is accumulated per pilot SLOT, mixing carriers
-
-`OFDMDemodulator::Impl::updatePilotFadingStats` accumulates `pilot_mag_sum_[i]` / `pilot_mag_sq_sum_[i]`
-by the pilot's position `i` in the symbol's pilot list. With scattered pilots (`activateCarrierPattern`
-rotates them every symbol) slot `i` visits a different carrier each symbol, so its "temporal" CV also
-carries the band's frequency selectivity: behind a 500 Hz IF filter a static AWGN channel read ~0.10 of
-temporal motion (GUI), and on ITU Good/Moderate part of the frequency ripple is counted as time
-variation. Found while building the 500 Hz steadiness statistic, which now accumulates per LOGICAL
-carrier in separate accumulators (`stc_*`). Not changed here: `temporal_cv` feeds the fading index and
-its consumers (decision-directed tracking gate, LLR fading scaling, rate decisions; see
-feedback on the fading index's hidden consumers) - re-keying it needs its own whole-matrix A/B.
-
 ### BUG-WIENER-PRIOR-TOO-NARROW (FIXED in source 2026-12-03) — P1 on fading: the channel estimator's frequency prior was narrower than the ITU channels it was meant for
 
 **Symptom.** Wideband ITU Poor 15 dB decoded 46 of 100 QPSK R1/2 frames (measure_ack_fer); GUI Poor
@@ -3689,6 +3677,25 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-PILOT-TEMPORAL-CV-PER-SLOT (FIXED 2026-12-04) — P3: the pilot fading stats' "temporal" CV was accumulated per pilot SLOT, mixing carriers
+
+`OFDMDemodulator::Impl::updatePilotFadingStats` accumulated `pilot_mag_sum_[i]` / `pilot_mag_sq_sum_[i]`
+by the pilot's position `i` in the symbol's pilot list. Scattered pilots (every coherent rung) rotate
+every symbol, so slot `i` visited a different carrier each symbol: its "temporal" CV carried the band's
+frequency selectivity and its "frequency" CV (the spread of the slot means) lost it. A STATIC two-path
+channel (1 ms, |H| 0.3..1.7) read time CV 0.29 and frequency CV 0.30 - the same time CV as ITU Poor.
+**Reach** (every consumer traced): the public fading index of coherent rungs comes from the LTS
+(`coherentPublicFadingUsesLTS`), the DD tracking gate from a one-symbol snapshot, the 500 Hz steadiness
+from `carrier_motion.hpp` - none read these stats. The one production consumer is the static-selectivity
+corroboration that keeps a decoded single frame's fading sample when its LTS timing reads > 24 samples
+off (`hasCleanFadingMeasurementTiming`, streaming_ofdm_decode.cpp): it never held as designed under
+scattered pilots. Recent GUI logs: it fired twice in the wideband Good 5 runs, none elsewhere, and both
+frames were held by the symbol-mean motion test (0.12-0.16 > 0.08) either way - no throughput effect.
+**Fix:** keyed by LOGICAL carrier (`pilot_logical_carrier_indices`) with per-carrier reading counts; a
+carrier's time CV is the unbiased spread of its own readings (>= 2), the frequency noise correction uses
+the mean 1/n. Fixed pilots (differential rungs) key the same as before. CTest `PilotFadingStats` (static
+two-path time CV 0.02-0.03, ITU Poor median 0.41; the old keying fails it).
 
 ### BUG-MCDPSK-TURN-REQUEST-AT-DATA-RUNG (FIXED 2026-11-27, link-control rule R9) — P2: MC-DPSK first TURN_REQUESTs lost at the data rung
 First requests rode the session rung the receiver raised on turbo data; one LDPC codeword ~1 dB weaker

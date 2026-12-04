@@ -503,6 +503,7 @@ Complex OFDMDemodulator::Impl::estimateWienerChannel(size_t logical_carrier,
 void OFDMDemodulator::Impl::resetPilotFadingStats() {
     pilot_mag_sum_.clear();
     pilot_mag_sq_sum_.clear();
+    pilot_mag_count_.clear();
     carrier_motion_.clear();
     pilot_symbol_mean_sum_ = 0.0f;
     pilot_symbol_mean_sq_sum_ = 0.0f;
@@ -517,12 +518,11 @@ void OFDMDemodulator::Impl::resetPilotFadingStats() {
 float OFDMDemodulator::Impl::computePilotFadingIndexFromStats() const {
     if (pilot_fading_symbol_count_ == 0 ||
         pilot_mag_sum_.empty() ||
-        pilot_mag_sum_.size() != pilot_mag_sq_sum_.size()) {
+        pilot_mag_sum_.size() != pilot_mag_sq_sum_.size() ||
+        pilot_mag_sum_.size() != pilot_mag_count_.size()) {
         return last_fading_index;
     }
 
-    const float inv_count =
-        1.0f / static_cast<float>(pilot_fading_symbol_count_);
     const float snr_linear = last_snr_db_estimate_valid
         ? std::pow(10.0f, last_snr_db_estimate / 10.0f)
         : 0.0f;
@@ -531,12 +531,17 @@ float OFDMDemodulator::Impl::computePilotFadingIndexFromStats() const {
             ? 0.25f / snr_linear
             : 0.0f;
 
+    // Per logical carrier: its mean |H| over the frame (frequency profile) and the spread of its own
+    // readings (time variation). A scattered carrier is read every pilot_spacing symbols.
     float freq_mean_sum = 0.0f;
+    float inv_count_sum = 0.0f;
     size_t freq_count = 0;
-    for (float sum : pilot_mag_sum_) {
-        const float mean = sum * inv_count;
+    for (size_t k = 0; k < pilot_mag_sum_.size(); ++k) {
+        if (pilot_mag_count_[k] <= 0) continue;
+        const float mean = pilot_mag_sum_[k] / static_cast<float>(pilot_mag_count_[k]);
         if (mean > 0.01f && std::isfinite(mean)) {
             freq_mean_sum += mean;
+            inv_count_sum += 1.0f / static_cast<float>(pilot_mag_count_[k]);
             ++freq_count;
         }
     }
@@ -553,7 +558,9 @@ float OFDMDemodulator::Impl::computePilotFadingIndexFromStats() const {
     float freq_max = 0.0f;
     size_t temporal_count = 0;
     for (size_t i = 0; i < pilot_mag_sum_.size(); ++i) {
-        const float mean = pilot_mag_sum_[i] * inv_count;
+        const int n = pilot_mag_count_[i];
+        if (n <= 0) continue;
+        const float mean = pilot_mag_sum_[i] / static_cast<float>(n);
         if (mean <= 0.01f || !std::isfinite(mean)) {
             continue;
         }
@@ -563,8 +570,11 @@ float OFDMDemodulator::Impl::computePilotFadingIndexFromStats() const {
         const float freq_diff = mean - freq_mean;
         freq_var_sum += freq_diff * freq_diff;
 
-        const float mean_sq = pilot_mag_sq_sum_[i] * inv_count;
-        const float temporal_var = std::max(0.0f, mean_sq - mean * mean);
+        if (n < 2) continue;  // one reading carries no time variation
+        // Unbiased sample variance of the carrier's own readings (n is ~frame symbols / pilot spacing).
+        const float temporal_var = std::max(
+            0.0f, (pilot_mag_sq_sum_[i] - static_cast<float>(n) * mean * mean) /
+                      static_cast<float>(n - 1));
         const float temporal_cv2 = temporal_var / (mean * mean);
         temporal_raw_cv_sum += std::sqrt(std::max(0.0f, temporal_cv2));
         temporal_cv2_max = std::max(temporal_cv2_max, temporal_cv2);
@@ -576,7 +586,9 @@ float OFDMDemodulator::Impl::computePilotFadingIndexFromStats() const {
     const float freq_cv2 = (freq_mean > 0.01f)
         ? (freq_var_sum / static_cast<float>(freq_count)) / (freq_mean * freq_mean)
         : 0.0f;
-    const float freq_noise_cv2 = pilot_mag_noise_cv2 * inv_count;
+    // Noise in a carrier's mean |H|: the per-reading noise CV^2 over its reading count.
+    const float freq_noise_cv2 =
+        pilot_mag_noise_cv2 * inv_count_sum / static_cast<float>(freq_count);
     const float freq_cv_raw = std::sqrt(std::max(0.0f, freq_cv2));
     const float freq_cv = std::sqrt(std::max(0.0f, freq_cv2 - freq_noise_cv2));
     const float temporal_cv_raw = (temporal_count > 0)
@@ -602,8 +614,8 @@ float OFDMDemodulator::Impl::computePilotFadingIndexFromStats() const {
     last_pilot_frequency_cv = freq_cv;
     last_pilot_temporal_cv = temporal_cv;
     // The 500 Hz steadiness statistic (ofdm/carrier_motion.hpp): power-weighted normalized lag-1
-    // autocovariance of each logical carrier's pilot magnitudes. Separate from temporal_cv (fading
-    // index, DD gating, LLR scaling), which is keyed per pilot slot (BUG-PILOT-TEMPORAL-CV-PER-SLOT).
+    // autocovariance of each logical carrier's pilot magnitudes (temporal_cv above is their spread;
+    // this keeps only the part that is correlated from one revisit to the next).
     last_pilot_temporal_autocov = carrier_motion_.autocovariance();
     last_pilot_symbol_mean_cv = symbol_mean_cv_raw;
     // Diag (genie_true_h): publish the intra-frame time-selectivity measure. LAST-write-wins
@@ -654,10 +666,12 @@ void OFDMDemodulator::Impl::updatePilotFadingStats(const std::vector<Complex>& h
         return;
     }
 
-    if (pilot_mag_sum_.size() != h_ls_all.size() ||
-        pilot_mag_sq_sum_.size() != h_ls_all.size()) {
-        pilot_mag_sum_.assign(h_ls_all.size(), 0.0f);
-        pilot_mag_sq_sum_.assign(h_ls_all.size(), 0.0f);
+    if (pilot_mag_sum_.size() != config.num_carriers ||
+        pilot_mag_sq_sum_.size() != config.num_carriers ||
+        pilot_mag_count_.size() != config.num_carriers) {
+        pilot_mag_sum_.assign(config.num_carriers, 0.0f);
+        pilot_mag_sq_sum_.assign(config.num_carriers, 0.0f);
+        pilot_mag_count_.assign(config.num_carriers, 0);
         pilot_fading_symbol_count_ = 0;
     }
 
@@ -692,10 +706,14 @@ void OFDMDemodulator::Impl::updatePilotFadingStats(const std::vector<Complex>& h
         return;
     }
 
-    for (size_t i = 0; i < h_ls_all.size(); ++i) {
+    // By LOGICAL carrier, never by pilot slot (BUG-PILOT-TEMPORAL-CV-PER-SLOT).
+    for (size_t i = 0; i < h_ls_all.size() && i < pilot_logical_carrier_indices.size(); ++i) {
+        const size_t k = pilot_logical_carrier_indices[i];
+        if (k >= pilot_mag_sum_.size()) continue;
         const float mag = std::abs(h_ls_all[i]);
-        pilot_mag_sum_[i] += mag;
-        pilot_mag_sq_sum_[i] += mag * mag;
+        pilot_mag_sum_[k] += mag;
+        pilot_mag_sq_sum_[k] += mag * mag;
+        ++pilot_mag_count_[k];
     }
     // Steadiness statistic: the same carrier's successive pilot readings (by logical carrier).
     if (carrier_motion_.carriers() != config.num_carriers) carrier_motion_.reset(config.num_carriers);

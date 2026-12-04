@@ -155,8 +155,12 @@ struct OFDMDemodulator::Impl {
     // Frequency-selectivity base for rate selection — single-snapshot from the connect
     // frame, and (unlike fading_index) actually discriminates the delay-spread classes.
     float last_delay_spread_ms = 0.0f;
+    // Pilot |H| statistics over the frame for the pilot fading index, per LOGICAL carrier (scattered
+    // pilots rotate, so a pilot slot visits a different carrier each symbol; keyed by slot, the band's
+    // frequency ripple read as time variation, BUG-PILOT-TEMPORAL-CV-PER-SLOT).
     std::vector<float> pilot_mag_sum_;
     std::vector<float> pilot_mag_sq_sum_;
+    std::vector<int> pilot_mag_count_;
     // The 500 Hz steadiness statistic over the frame, per LOGICAL carrier (ofdm/carrier_motion.hpp).
     ofdm::CarrierMotionAccumulator carrier_motion_;
     float pilot_symbol_mean_sum_ = 0.0f;

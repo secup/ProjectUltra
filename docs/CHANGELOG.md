@@ -10,6 +10,22 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — pilot fading statistics keyed by logical carrier (BUG-PILOT-TEMPORAL-CV-PER-SLOT)
+
+**Broke:** the demodulator's pilot fading stats (frequency CV = spread of the per-position mean |H|,
+temporal CV = each position's own spread over the frame) were keyed by pilot SLOT. Scattered pilots
+rotate across carriers every symbol, so a static frequency-selective channel read as time variation: a
+static two-path channel (1 ms) read time CV 0.29, the same as ITU Poor (0.29-0.49).
+**Changed** (`channel_equalizer_pilot.cpp` `updatePilotFadingStats` / `computePilotFadingIndexFromStats`,
+`demodulator_impl.hpp` `pilot_mag_count_`): accumulated per LOGICAL carrier with per-carrier counts; time
+CV = unbiased spread of the carrier's own readings (>= 2); frequency noise term uses the mean 1/n.
+**Reach:** the public fading index of every coherent rung is the LTS reading, DD tracking gates on a
+one-symbol snapshot, the 500 Hz steadiness uses `carrier_motion.hpp` - unaffected. The only production
+consumer, the static-notch corroboration of a far-off-timing single frame's fading sample, fired twice in
+recent GUI logs (wideband Good 5) and was decided by its symbol-mean test both times: no throughput change.
+**Test:** CTest `PilotFadingStats` (new): static two-path 30 dB time CV 0.019-0.029 (frequency 0.41), ITU
+Poor median 0.41; with the old keying it fails (0.29).
+
 ## 2026-12-04 — wideband connect 17.0 -> 14.5 s: the early PING verdict reads silence in the signal band
 
 **Broke:** INV-HANDSHAKE-002's early PING verdict (PATH1) tests the gap after the chirp's training for
