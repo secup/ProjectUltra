@@ -18,6 +18,31 @@ using namespace demod_constants;
 
 namespace {
 
+// Relative magnitude spread of a constellation with equiprobable points: Var(|s|) / E[|s|]^2,
+// scale-free. PSK has one radius (0); a square/rectangular QAM grid of odd levels +-1, +-3, ...
+// has several. Derived from the grid geometry, so it holds for every QAM order.
+float constellationRelativeRingVariance(Modulation mod) {
+    int i_levels = 0, q_levels = 0;
+    switch (mod) {
+        case Modulation::QAM16: i_levels = 4; q_levels = 4; break;
+        case Modulation::QAM32: i_levels = 4; q_levels = 8; break;
+        case Modulation::QAM64: i_levels = 8; q_levels = 8; break;
+        default: return 0.0f;  // BPSK, QPSK, 8PSK: one ring
+    }
+    double sum_mag = 0.0, sum_pow = 0.0;
+    for (int a = 0; a < i_levels; ++a) {
+        for (int b = 0; b < q_levels; ++b) {
+            const double i = 2.0 * a - (i_levels - 1);
+            const double q = 2.0 * b - (q_levels - 1);
+            sum_mag += std::sqrt(i * i + q * q);
+            sum_pow += i * i + q * q;
+        }
+    }
+    const double n = static_cast<double>(i_levels * q_levels);
+    const double mean_mag = sum_mag / n;
+    return static_cast<float>((sum_pow / n) / (mean_mag * mean_mag) - 1.0);
+}
+
 size_t bitsPerCarrier(Modulation mod) {
     switch (mod) {
         case Modulation::DBPSK:
@@ -100,6 +125,7 @@ void OFDMDemodulator::Impl::demodulateSymbol(const std::vector<Complex>& equaliz
 
     // Get channel estimation error margin
     float ce_error_margin = soft_demap::getCEErrorMargin(mod);
+    const float ring_rel_var = constellationRelativeRingVariance(mod);
 
     // PER-CARRIER ADAPTIVE LLR SCALING (replaces old global fading_scale):
     // Track |equalized| EMA per carrier across symbols within a frame.
@@ -139,11 +165,22 @@ void OFDMDemodulator::Impl::demodulateSymbol(const std::vector<Complex>& equaliz
             i < carrier_erasure_flags_.size() && carrier_erasure_flags_[i] != 0;
         const bool erase_llrs = carrier_erased;
 
-        // Per-carrier adaptive: inflate noise for carriers with unstable |eq|
+        // Per-carrier adaptive: inflate noise for a carrier whose |eq| moves within the frame
+        // more than noise and the constellation explain - the channel changing under the
+        // estimate. The tracked variance of |eq| - ema holds three things: the radial thermal
+        // noise (nv/2, already in nv), the constellation's own ring spread (QAM), and the
+        // channel's movement. Until 2026-12-04 all three inflated: at low SNR the noise alone
+        // multiplied nv by ~5 (QPSK R1/2 AWGN 1 dB 96.5 % FER; 59.0 % with only the excess), and
+        // every QAM carrier was inflated by its rings on a still channel. Only the excess counts
+        // now (measure_ack_fer burst groups, 5 seeds x 48: equal or better on all 13 points -
+        // QPSK R2/3 AWGN 4 dB 5.1 -> 2.1 %, 8PSK Good 16 14.9 -> 12.6, 16QAM Good 20 14.1 -> 12.4).
         if (carrier_eq_mag_var_.size() == equalized.size()) {
-            float mean_sq = carrier_eq_mag_ema_[i] * carrier_eq_mag_ema_[i] + 1e-6f;
-            float norm_var = carrier_eq_mag_var_[i] / mean_sq;
-            nv *= (1.0f + CARRIER_ADAPTIVE_K * norm_var);
+            const float mean_sq = carrier_eq_mag_ema_[i] * carrier_eq_mag_ema_[i] + 1e-6f;
+            // The EMA tracks x - ema_prev, whose variance is 2/(2-alpha) of x's own.
+            const float expected = (2.0f / (2.0f - MAG_EMA_ALPHA)) *
+                                   (ring_rel_var * mean_sq + 0.5f * base_nv);
+            const float excess = std::max(0.0f, carrier_eq_mag_var_[i] - expected);
+            nv *= (1.0f + CARRIER_ADAPTIVE_K * excess / mean_sq);
         }
 
         if (erase_llrs) {

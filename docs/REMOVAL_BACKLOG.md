@@ -362,6 +362,15 @@ per-modulation heuristics and are now either redundant or subsumed.
 per-modulation special case the measured model may make redundant. Remove one at a time with
 an A/B; the measured floor is a max() so removing an inflation can only lower σ² toward the
 measured truth.
+- DONE 2026-12-04 (measure_ack_fer burst groups, 5 seeds x 48 groups per point, 13 points): the
+  gray-zone and relative-fade inflations deleted, eps_H applied to every constellation (equal or
+  better on every fading point, identical on AWGN); `CARRIER_ADAPTIVE_K` kept but on the EXCESS
+  |eq| variance only (minus the radial noise nv/2 and the constellation's ring spread): it had cost
+  ~1 dB at low SNR (QPSK R1/2 AWGN 1 dB 96.5 -> 59.0 % FER). Deleting it outright won AWGN but lost
+  16QAM fading (Good 18 21.7 -> 25.9 %); the excess form won both.
+- KEPT (measured): the per-modulation CE margins - removing them was mixed (16QAM Good 20 better,
+  8PSK Good 16 / Moderate 18 worse). They are the last per-modulation LLR constants; a principled
+  replacement needs its own A/B.
 
 **KEEP (anti-footgun):** the eps_H Wiener estimate-error term (`ULTRA_HERR_LLR_K`) and the
 erasure flags — they are per-CARRIER evidence the frame-wide measured model cannot see; the

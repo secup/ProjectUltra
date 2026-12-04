@@ -42,51 +42,6 @@ float psk8MinAbsLLRNoClip(Complex sym, float noise_var) {
     return soft_demap::psk8MinAbsLLRNoClip(sym, noise_var);
 }
 
-bool useSoftGrayZoneCsi(Modulation mod) {
-    return mod == Modulation::QAM16 ||
-           mod == Modulation::QAM32 ||
-           mod == Modulation::QAM64;
-}
-
-// Relative-depth anti-poison: the global-noise-var gray-zone (above) never
-// fires on a deep frequency-selective null when the AVERAGE SNR is high — a carrier 27 dB
-// below the frame mean still has |H|² >> global σ², so it reads "clean" and emits a
-// confident-WRONG LLR that poisons the LDPC (measured: QPSK R3/4 fade seeds, |llr|~14 +
-// unsat 25-51). So reference the FRAME's mean |H|², not the global noise floor. A carrier
-// whose |H|² is a fraction `rel` of the frame mean has a ~1/rel less trustworthy channel
-// estimate, so inflate its LLR noise var ~proportionally. On a frequency-FLAT channel
-// (AWGN or flat fade) every rel≈1 → no inflation → no AWGN regression; it acts ONLY on
-// frequency-selective relative nulls, which is exactly the poison source.
-float relativeFadeNoiseInflation(float h_power, float frame_mean_h_power) {
-    if (!std::isfinite(h_power) || !std::isfinite(frame_mean_h_power) ||
-        frame_mean_h_power <= 0.0f || h_power < 0.0f) {
-        return 1.0f;
-    }
-    // Onset 0.25 (~6 dB below the frame mean); cap 30 (15 dB down-weight).
-    constexpr float kRelFadeOnset = 0.25f;
-    constexpr float kMaxRelInflation = 30.0f;
-    const float rel = h_power / frame_mean_h_power;  // 1.0 = average carrier
-    if (rel >= kRelFadeOnset) {
-        return 1.0f;
-    }
-    return std::clamp(kRelFadeOnset / std::max(rel, 1.0e-6f), 1.0f, kMaxRelInflation);
-}
-
-float softGrayZoneNoiseInflation(float h_power, float noise_var) {
-    if (!std::isfinite(h_power) || !std::isfinite(noise_var) ||
-        h_power < 0.0f || noise_var <= MIN_CARRIER_NOISE_VAR) {
-        return 1.0f;
-    }
-
-    // Smoothly reduce trust in carriers near the deep-fade floor without the
-    // old hard-erasure cliff. gamma0=0.5 starts acting below about -3 dB and
-    // is nearly identity for clean carriers (gamma >> 1).
-    constexpr float kGamma0 = 0.5f;
-    constexpr float kMaxInflation = 12.0f;
-    const float gamma = h_power / noise_var;
-    const float inflation = (gamma + kGamma0) / std::max(gamma, 1.0e-6f);
-    return std::clamp(inflation, 1.0f, kMaxInflation);
-}
 
 } // namespace
 
@@ -328,8 +283,7 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
     // equalization (pilot/LMS/RLS MMSE + soft-CSI + coherent DD) follows.
     bool use_adaptive = config.adaptive_eq_enabled;
     const float reliability_noise_var = std::max(noise_variance, MIN_CARRIER_NOISE_VAR);
-    const bool soft_gray_zone_csi = useSoftGrayZoneCsi(mod);
-
+    // ONE RELIABILITY MODEL FOR EVERY CONSTELLATION (2026-12-04, REMOVAL_BACKLOG R14).
     // Per-carrier channel-estimate-error LLR term (eps_H). The MMSE
     // carrier_noise_var below models THERMAL noise only (sigma^2/(|H|^2+sigma^2)); on a
     // fading channel the true post-eq residual is dominated by per-carrier H-ESTIMATE
@@ -337,7 +291,13 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
     // LLRs that poison the LDPC (fatal for tight 16QAM, absorbed by QPSK's margins).
     // ULTRA_HERR_LLR_K (default 1.0 = ON; set =0 to DISABLE) scales the
     // pilot-anchored Wiener error_var into the noise NUMERATOR: nv =
-    // (sigma^2 + k*err_var*|H|^2)/(|H|^2+sigma^2). QPSK/QAM8 ONLY (gated !soft_gray_zone_csi).
+    // (sigma^2 + k*err_var*|H|^2)/(|H|^2+sigma^2), for every constellation. Until 2026-12-04 it
+    // was QPSK/QAM8 only and two per-modulation heuristics stood in for it: a "soft gray zone"
+    // inflation (gamma+0.5)/gamma for QAM16+ and a relative-fade inflation (frame-mean |H|^2
+    // reference) for QPSK/QAM8. measure_ack_fer burst groups, 5 seeds x 48 groups per point:
+    // eps_H alone was equal or better on every fading point (8PSK R2/3 Good 16 dB 17.0 -> 14.9 %
+    // FER, Moderate 18 7.4 -> 6.6, 16QAM R2/3 Good 18/20 22.5/14.9 -> 21.7/14.1, QPSK unchanged)
+    // and identical on every AWGN waterfall point (eps_H ~ 0 on a flat channel).
     // Pilot-anchored (a single-symbol hard-decision floor, ULTRA_LLR_NOISE_EMP_FLOOR, measured
     // net-negative and was deleted 2026-12-04).
     // k=1.0 is the measured optimum: a k-tune (0.5/1.0/2.0) on 16QAM R2/3 sp8 Good@20 peaks at
@@ -354,23 +314,6 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
         // AWGN regression by construction.
         return 1.0f;
     }();
-
-    // Relative-depth anti-poison: reference the frame's mean |H|² so deep
-    // frequency-selective nulls (which the global-noise-var gates miss at high avg SNR)
-    // get their LLR confidence cut. Scoped to QPSK/QAM8 — the rungs that had NO gray-zone
-    // weighting. QAM16+ already have softGrayZoneNoiseInflation; stacking the relative one
-    // on top double-counted and regressed AWGN@30 QAM16 (estimation noise on a flat channel
-    // tripped the relative inflation and wrongly down-weighted good carriers). Leave QAM16+
-    // on their existing path (one unified reliability model is a pending refactor).
-    const bool apply_relative_csi =
-        (mod == Modulation::QPSK || mod == Modulation::QAM8);
-    float frame_mean_h_power = 0.0f;
-    if (apply_relative_csi && !data_carrier_indices.empty()) {
-        for (int idx : data_carrier_indices) {
-            frame_mean_h_power += std::norm(channel_estimate[idx]);
-        }
-        frame_mean_h_power /= static_cast<float>(data_carrier_indices.size());
-    }
 
     for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
         int idx = data_carrier_indices[i];
@@ -417,12 +360,9 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
                 // MMSE post-equalization noise variance: σ²/(|H|²+σ²), plus the optional
                 // per-carrier eps_H estimate-error term (ULTRA_HERR_LLR_K; k=0 -> unchanged).
                 float h_err_var = 0.0f;
-                // QPSK/QAM8 ONLY: skip when soft_gray_zone_csi (QAM16+) is active — QAM16
-                // already inflates per-carrier noise via softGrayZoneNoiseInflation, and
-                // STACKING eps_H on top double-counts → over-inflates → LDPC starves.
-                // Controlled OTASim gate (QAM16 good@24, same seed): eps_H ON regressed
-                // goodput 2720->2020 bps and CW-fails 135->512. So eps_H is QPSK/QAM8-only.
-                if (kHerrLlrK > 0.0f && !soft_gray_zone_csi &&
+                // (Stacked on the old QAM16 gray-zone inflation it double-counted - QAM16 good@24
+                // 2720 -> 2020 bps - which is why that inflation went, not eps_H.)
+                if (kHerrLlrK > 0.0f &&
                     static_cast<size_t>(idx) < per_carrier_h_error_var_.size()) {
                     h_err_var = kHerrLlrK * per_carrier_h_error_var_[idx] * h_power;
                 }
@@ -432,18 +372,6 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
         }
 
         float h_power = std::norm(channel_estimate[idx]);
-        if (soft_gray_zone_csi) {
-            carrier_noise_var[i] *= softGrayZoneNoiseInflation(h_power, reliability_noise_var);
-            carrier_noise_var[i] =
-                std::max(MIN_CARRIER_NOISE_VAR,
-                         std::min(MAX_CARRIER_NOISE_VAR, carrier_noise_var[i]));
-        }
-        if (apply_relative_csi && frame_mean_h_power > 0.0f) {
-            carrier_noise_var[i] *= relativeFadeNoiseInflation(h_power, frame_mean_h_power);
-            carrier_noise_var[i] =
-                std::max(MIN_CARRIER_NOISE_VAR,
-                         std::min(MAX_CARRIER_NOISE_VAR, carrier_noise_var[i]));
-        }
         if (rx_carrier_erasure_enabled_ &&
             h_power < RX_ERASURE_GAMMA_FLOOR_LINEAR * reliability_noise_var) {
             carrier_erasure_flags_[i] = 1;

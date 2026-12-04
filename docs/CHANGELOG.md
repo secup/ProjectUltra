@@ -10,6 +10,41 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — one LLR reliability model for every constellation (R14): up to ~1 dB at the low-SNR floor, fewer frame losses on fading
+
+The OFDM LLR noise per carrier came from three per-modulation pieces: the channel-estimate-error term
+eps_H (`nv = (sigma^2 + err_var*|H|^2)/(|H|^2 + sigma^2)`) for QPSK/8PSK only, a "soft gray zone"
+inflation `(gamma + 0.5)/gamma` for 16QAM and up, and a relative-fade inflation (against the frame's
+mean |H|^2) for QPSK/8PSK; then the demapper multiplied by `1 + 10 x Var(|eq|)/E|eq|^2` per carrier.
+That last term counted the radial thermal noise (already in nv) and every QAM constellation's own
+ring spread as "channel instability": at AWGN 1 dB it multiplied nv by ~5.
+Now: eps_H for every constellation, both inflations deleted, and the demapper inflates only on the
+EXCESS |eq| variance - minus the radial noise nv/2 and the constellation's ring spread (computed from
+the grid geometry, `constellationRelativeRingVariance`), with the EMA's 2/(2-alpha) estimator factor.
+The per-modulation CE margins stay (removing them was mixed).
+Measured with measure_ack_fer (the production StreamingEncoder/Decoder burst path), 5 seeds x 48
+burst groups per point, FER head -> now:
+
+| rung | channel | head | now |
+|---|---|---|---|
+| QPSK R1/2 | AWGN 1 dB | 96.5 % | 59.0 % |
+| QPSK R1/2 | AWGN 2 dB | 10.2 % | 6.2 % |
+| QPSK R2/3 | AWGN 4 dB | 5.1 % | 2.1 % |
+| 8PSK R2/3 | AWGN 8 dB | 1.4 % | 0.5 % |
+| QPSK R1/2 | Good 6 dB | 33.4 % | 29.2 % |
+| QPSK R2/3 | Good 10 dB | 23.9 % | 20.9 % |
+| 8PSK R2/3 | Good 16 dB | 17.0 % | 12.6 % |
+| 8PSK R2/3 | Moderate 18 dB | 7.4 % | 6.2 % |
+| 16QAM R2/3 | Good 18 / 20 dB | 22.5 / 14.9 % | 20.2 / 12.4 % |
+| 32QAM R2/3 | Good 24 dB | 6.3 % | 5.5 % |
+
+No point got worse (arms tested: the head, eps_H alone, without the CE margins, without the
+adaptive inflation, and the excess form; full tables in the session record). Deleting the adaptive
+inflation outright won AWGN (QPSK R1/2 1 dB 43.7 %) but lost 16QAM on fading (Good 18 25.9 %); the
+excess form keeps both. The rate controller's EVM thresholds and latent anchors were measured on
+the old LLRs; with lower FER per rung they are now conservative (they may under-climb slightly),
+not unsafe.
+
 ## 2026-12-04 — R3 leftovers: an unused sync interface, a never-read buffer, a constant parameter
 
 `src/sync/sync_interface.hpp` (`ISyncMethod`, naming classes that never existed) was included nowhere;
