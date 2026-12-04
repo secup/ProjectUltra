@@ -156,6 +156,11 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
   flat fade, on slower frames. The connect reading is WRONG behind a 500 Hz IF filter (phase readings
   cap at ~10-14 dB, the power-ratio reading runs ~6.5 dB high; BUG-NARROW-CONNECT-PICK-SCATTER): the
   climb rescues a low pick. The latent controller uses its 500 Hz link model there (`LatentLinkGeometry`).
+  The floor (2026-12-04): a 500 Hz session now carries data at AWGN -3..0 dB (it connected there and then
+  died): until the EVM window decides, a climb goes only to what the measured frames rate reliable; a
+  descriptor decoded late protects its group from the search's load-shed; a switch to QPSK R1/4-R2/3 keeps
+  the chirp anchor (`rateSwitchCarriesAnchor`); the noise-gap PING verdict is taken at the PING window
+  (not by a station that keyed its own PING: call collisions).
 
 ### Mode Selection Flow
 1. Connection starts in MC-DPSK for PING/PONG/CONNECT (wideband or narrowband chirp).

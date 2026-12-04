@@ -757,6 +757,15 @@ void ModemEngine::applyOfdmPeakControl(std::vector<float>& samples, Modulation m
 }
 
 std::vector<float> ModemEngine::transmitPing() {
+    // Both decode slots: either may judge the reply (the dual-listen listener decodes handshake
+    // frames too, and the primary can flip).
+    for (int k = 0; k < 2; ++k) {
+        if (StreamingDecoder* d = streaming_decoder_.slot(k)) d->noteOwnPingKeyed();
+    }
+    return transmitChirpProbe();
+}
+
+std::vector<float> ModemEngine::transmitChirpProbe() {
     handshake_connect_tx_count_.store(0, std::memory_order_relaxed);
     auto samples = streaming_encoder_->encodePing();
     const size_t mcdpsk_chirp_span = streaming_encoder_->takeMcDpskChirpSpan();
@@ -808,7 +817,7 @@ std::vector<float> ModemEngine::transmitPong() {
     // Pong is identical to ping - context determines meaning
     // (Ping = initiator probe, Pong = responder reply)
     LOG_MODEM(INFO, "[%s] TX PONG (same as PING)", log_prefix_.c_str());
-    return transmitPing();
+    return transmitChirpProbe();
 }
 
 // ============================================================================

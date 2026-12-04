@@ -95,6 +95,8 @@ public:
     // Returns: preamble + raw DPSK "ULTR" bytes (no LDPC encoding)
     std::vector<float> transmitPing();
     std::vector<float> transmitPong();  // Same as ping, context determines meaning
+    // The chirp probe both send; transmitPing also tells the decoder this station keyed a PING.
+    std::vector<float> transmitChirpProbe();
 
     // §15 step 4d-iii: encode a tone-burst ACK to raw audio samples (4-FSK
     // in the 2400-2700 Hz subband). Delegates to StreamingEncoder::

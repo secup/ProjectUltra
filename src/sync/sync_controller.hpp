@@ -144,6 +144,12 @@ public:
     //   noteFrameArrivalSuccess   : a frame decoded at (start,end) → advance prediction, WARM.
     //   noteFrameArrivalSyncMiss  : a predicted frame missed → decay confidence, escalate phase.
     void resetFrameArrivalTracking();
+    // The group a just-decoded descriptor declared starts at the cursor: never load-shed the search
+    // past until_abs (its anchor span). Caller holds ring_.buffer_mutex_.
+    void protectFromLoadShedUntilLocked(size_t until_abs) {
+        shed_protect_valid_ = true;
+        shed_protect_until_abs_ = until_abs;
+    }
     void noteFrameArrivalSuccess(size_t frame_start_abs, size_t frame_end_abs);
     void noteFrameArrivalSyncMiss();
 
@@ -344,6 +350,13 @@ public:
     // OTASim). Batch decode (tests, file tools) legitimately feeds faster than
     // real time and must never shed. Default OFF; the production engine opts in.
     bool     real_time_audio_ = false;
+    // A decoded descriptor fixes where its group starts: the search resumes there, and the LOAD-SHED
+    // below must not skip the group's anchor span even when the descriptor was decoded late and the
+    // cursor sits far behind live (BUG-LOADSHED-SKIPS-DESCRIPTOR-GROUP). Set under the ring lock by
+    // protectFromLoadShedUntilLocked; cleared once the cursor passes it, and by StreamingDecoder::reset
+    // (which restarts the absolute count) and SyncController::reset.
+    bool     shed_protect_valid_ = false;
+    size_t   shed_protect_until_abs_ = 0;
                                                      // (expect_full_ofdm_anchor_ is toggled by the burst decode path)
     // Anchor-skip: the LAST decoded BURST_HEADER's BURST_FLAG_NEXT_LIGHT_ANCHOR — the sender's
     // announcement that the NEXT group's descriptor is light (chirp-less). Set by the decoder at

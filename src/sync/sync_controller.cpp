@@ -21,6 +21,8 @@ namespace sync {
 
 void SyncController::reset(protocol::WaveformMode mode, IWaveform* wf, bool is_coherent) {
     announced_chirp_anchor_ = false;
+    shed_protect_valid_ = false;
+    shed_protect_until_abs_ = 0;
     waveform_mode_ = mode;
     waveform_ = wf;
     is_coherent_ = is_coherent;
@@ -488,7 +490,29 @@ SearchWindowResult SyncController::acquireSearchWindow(
         // faithful gate caught it with a hard failure before it reached the rig).
         const size_t backlog_cap =
             std::max<size_t>(96000, min_search + correlation_step);
-        if (real_time_audio_ && unsearched > backlog_cap) {
+        // A deliberate rewind is not a backlog: after a descriptor decoded late (a structure lock
+        // on it can wait out a full data frame's readiness), the cursor sits at its group's start,
+        // several seconds behind live. Shedding there skipped the group's chirp and first member at
+        // 0 dB on 500 Hz, every resend group was lost the same way, and the link died (GUI, 500 Hz
+        // IF filter, AWGN 0 dB: LOAD-SHED 3.2 s after each descriptor). Hold the shed until the
+        // cursor has passed the declared group's anchor span; the search then walks the ring.
+        bool shed_protected = false;
+        if (shed_protect_valid_) {
+            const size_t cursor_abs = ring_.ringPosToAbsoluteLocked(ring_.correlation_pos_);
+            shed_protected = cursor_abs < shed_protect_until_abs_ &&
+                             shed_protect_until_abs_ - cursor_abs <= ring_.buffer_capacity_samples_;
+            if (!shed_protected) shed_protect_valid_ = false;
+        }
+        if (real_time_audio_ && unsearched > backlog_cap && shed_protected) {
+            static std::atomic<int> held_log_count{0};
+            if (++held_log_count % 5 == 1) {
+                LOG_MODEM(INFO,
+                          "[%s] searchForSync: LOAD-SHED held - the search resumes at a decoded "
+                          "descriptor's group, %.1f s behind live (x%d)",
+                          log_prefix_.c_str(), unsearched / 48000.0f, held_log_count.load());
+            }
+        }
+        if (real_time_audio_ && unsearched > backlog_cap && !shed_protected) {
             const size_t shed = unsearched - backlog_cap;
             ring_.correlation_pos_ =
                 ring_.wrapRingIndexLocked(ring_.correlation_pos_ + shed);

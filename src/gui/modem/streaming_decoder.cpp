@@ -1085,6 +1085,7 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
     const bool ending_connected_session = connected_ && !connected;
     if (connected_ != connected) {
         connect_frame_plausible_.store(false, std::memory_order_relaxed);  // a new handshake era
+        own_ping_keyed_.store(false, std::memory_order_relaxed);
     }
     mode_ = mode;
     connected_ = connected;
@@ -1748,6 +1749,11 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     sync_chirp_cfo_hz_ = 0.0f;
     samples_since_sync_ = 0;
     sync_controller_.ring_.total_fed_ = 0;
+    // Absolute positions restart with total_fed_: a load-shed protection from the previous epoch
+    // would hold the shed until the new count reached its old position (BUG-LOADSHED-SKIPS-
+    // DESCRIPTOR-GROUP's hold must never outlive its ring epoch).
+    sync_controller_.shed_protect_valid_ = false;
+    sync_controller_.shed_protect_until_abs_ = 0;
     feed_iter_ = 0;
     overflow_events_ = 0;
     sync_controller_.clearRejectStreak();

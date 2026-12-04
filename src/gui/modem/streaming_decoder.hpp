@@ -423,6 +423,8 @@ public:
         handshake_mfsk_clear_requested_.store(true, std::memory_order_release);
         mc_data_combiner_clear_requested_.store(true, std::memory_order_release);
     }
+    // This station keys a PING (ModemEngine::transmitPing; a PONG does not count).
+    void noteOwnPingKeyed() { own_ping_keyed_.store(true, std::memory_order_relaxed); }
     void setBareChirpExpected(bool v) {
         bare_chirp_expected_.store(v, std::memory_order_relaxed);
     }
@@ -1426,6 +1428,11 @@ private:
     // needs proof (streaming_frame_policy::pingVerdictBeforeDecodeAllowed, INV-HALF-DUPLEX-REPLY-001).
     // Cleared whenever the session state changes (setMode's connected flag).
     std::atomic<bool> connect_frame_plausible_{false};
+    // Disconnected: this station keyed a PING of its own (not a PONG). In a call collision the peer may
+    // hear that PING and send CONNECT straight away (Connection's deferred PING retry), so a CONNECT can
+    // reach this station before it has PONGed: the noise-gap PING verdict at the window then needs
+    // proof too. Cleared with connect_frame_plausible_.
+    std::atomic<bool> own_ping_keyed_{false};
 
     // Dual-listen: narrowband waveform for detecting narrowband chirps when disconnected
     // Lazy-initialized on first search to avoid startup cost

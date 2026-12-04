@@ -846,12 +846,17 @@ void StreamingDecoder::decodeCurrentFrame() {
             stats_.pings_received++;
         }
 
-        // Skip past the PING.
+        // Skip past the PING - but never past live audio. A verdict at the PING window comes before
+        // a codeword's span has arrived; parking the cursor there put it ahead of the write head and
+        // tripped the search's CURSOR-AHEAD guard (an ERROR and a re-anchor on every early verdict).
         {
             std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
             size_t min_frame = static_cast<size_t>(waveform_->getMinSamplesForFrame());
-            sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + min_frame);
-            sync_controller_.ring_.setSearchFloorLocked(frame_sync_abs + min_frame);
+            const size_t live_abs = sync_controller_.ring_.total_fed_;
+            const size_t park_abs = std::min(frame_sync_abs + min_frame, live_abs);
+            sync_controller_.ring_.correlation_pos_ =
+                sync_controller_.ring_.absoluteToRingLocked(park_abs);
+            sync_controller_.ring_.setSearchFloorLocked(park_abs);
             last_decoded_sync_pos_ = sync_position_;
         }
 
@@ -903,6 +908,32 @@ void StreamingDecoder::decodeCurrentFrame() {
         if (ping_decision.ping_by_silence) {
             emitPingFrame(ping_decision, false);
             return;
+        }
+        // The noise-relative verdict on the same window, without waiting a codeword for it: the gap
+        // reads as this receiver's own noise, and either no CONNECT can be on the air yet (this
+        // receiver has neither PONGed nor keyed a PING of its own - in a call collision the peer may
+        // answer our PING with a CONNECT) or a payload would have stood out above it. Until 2026-12-04 this verdict was
+        // reached only after the CW0 slice arrived and failed to decode: below the silence ratio's
+        // reach (training under ~5 dB in its band, AWGN <= ~10 dB) every PING and PONG waited one
+        // handshake codeword more - 3.4 s per side on 500 Hz, 1.6 s on wideband
+        // (BUG-PING-NOISE-VERDICT-AFTER-CW0).
+        {
+            const auto noise_gap = evaluatePingDecision(false, false, false);
+            const bool connect_may_be_on_air =
+                connect_frame_plausible_.load(std::memory_order_relaxed) ||
+                own_ping_keyed_.load(std::memory_order_relaxed);
+            if (frame_policy::pingVerdictBeforeDecodeAllowed(noise_gap, connect_may_be_on_air) &&
+                frame_policy::chirpSignatureReal(noise_gap.chirp_corr, noise_gap.chirp_cfo_hz,
+                                                 cfoAcquisitionRangeHz())) {
+                LOG_MODEM(INFO, "[%s] PING by noise gap at the window (inband_rms=%.4f "
+                          "noise_rms=%.4f train_inband_rms=%.4f informative=%d)",
+                          log_prefix_.c_str(), noise_gap.data_inband_rms,
+                          noise_gap.idle_noise_rms, noise_gap.training_inband_rms,
+                          noise_gap.gap_test_informative ? 1 : 0);
+                if (!frame_truncated) ping_window_checked_sync_pos_ = 0;
+                emitPingFrame(noise_gap, false);
+                return;
+            }
         }
         // EARLY PING VERDICT: this slice is only the PING window. Not a silent PING, so hold
         // the frame (sync_position_ untouched) for the full control requirement; the CW0 /
@@ -1291,6 +1322,12 @@ void StreamingDecoder::decodeCurrentFrame() {
                             // shift the group start and warm-predicted frame positions
                             // decode garbage. Same-mode headers (no hop) still ride the
                             // warm path.
+                            // The declared group starts right after this descriptor: a full anchor
+                            // (chirp + LTS) or a light LTS, then its first member. The search must
+                            // reach that span even if this descriptor was decoded late
+                            // (protectFromLoadShedUntilLocked).
+                            const size_t descriptor_group_anchor_span =
+                                static_cast<size_t>(std::max(0, waveform_->getPreambleSamples()));
                             const bool warm_handoff_eligible =
                                 decode_policy::keepDescriptorWarmHandoff(
                                     sync_controller_.derivePhase() ==
@@ -1309,6 +1346,8 @@ void StreamingDecoder::decodeCurrentFrame() {
                                     sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(
                                         sync_position_ + frame_len);
                                     sync_controller_.ring_.setSearchFloorLocked(frame_sync_abs + frame_len);
+                                    sync_controller_.protectFromLoadShedUntilLocked(
+                                        frame_sync_abs + frame_len + descriptor_group_anchor_span);
                                     last_decoded_sync_pos_ = sync_position_;
                                 } else {
                                     sync_from_warm_timed_window_ = false;
@@ -1320,6 +1359,8 @@ void StreamingDecoder::decodeCurrentFrame() {
                                     sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(
                                         sync_position_ + frame_len);
                                     sync_controller_.ring_.setSearchFloorLocked(frame_sync_abs + frame_len);
+                                    sync_controller_.protectFromLoadShedUntilLocked(
+                                        frame_sync_abs + frame_len + descriptor_group_anchor_span);
                                     last_decoded_sync_pos_ = sync_position_;
                                 }
                             }

@@ -10,6 +10,40 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — 500 Hz works at its floor: PING verdict at the window, climb on frames, load-shed hold, anchored switches
+
+A 500 Hz floor probe (GUI, 500 Hz IF filter, 2 KB) found the handshake decoding at AWGN -3 dB at the
+first CONNECT while no data moved at 0 dB: four faults, each fixed on its own mechanism.
+1. **BUG-PING-NOISE-VERDICT-AFTER-CW0** (streaming_ofdm_decode.cpp PATH1): the noise-relative PING verdict
+   (`pingVerdictBeforeDecodeAllowed`) is taken at the PING window, not after the CW0 slice failed to
+   decode - 3.4 s per side on 500 Hz, 1.6 s on wideband, below ~10 dB. INV-HANDSHAKE-002.
+2. **BUG-NARROW-LATENT-CLIMB-ON-PRIOR** (connection_rate.cpp): on 500 Hz an upward command goes no higher
+   than the rung the EVM window's measured frames rate reliable until that window decides (one rung until
+   two groups); the latent prior (x 5.6 for any R1/4 pick) had commanded QPSK R2/3 after one group at
+   AWGN 0 and -3 dB.
+3. **BUG-LOADSHED-SKIPS-DESCRIPTOR-GROUP** (sync_controller.cpp, streaming_ofdm_decode.cpp): a consumed
+   descriptor protects its group's anchor span from the real-time load-shed; a descriptor decoded ~6 s
+   late (BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT, open) had its group's chirp and first member shed, on every
+   resend.
+4. **BUG-NARROW-SWITCH-GROUP-COLD-MISS** (connection_arq.cpp `rateSwitchCarriesAnchor(target)`): a 500 Hz
+   switch to a rung whose 50 %-FER point is below the cold-acquisition floor (3 dB) keeps the chirp+LTS
+   group anchor under structure acquisition (wideband unchanged; anchoring every switch cost 6-7 % at
+   AWGN 15/20).
+An independent review of the diff caught three defects, fixed before the A/B's final round: the climb
+ceiling allowed two rungs (`snapRungIndexUpToEnabled(cur)`), `StreamingDecoder::reset` left a stale
+load-shed hold across ring epochs, and a station that keyed its own PING could take a call-collision
+CONNECT for a PONG (`own_ping_keyed_`, both decode slots). The PING cursor park is clamped to live audio.
+**GUI A/B, same seeds, before -> after (bps; two rounds, 6d60f851 binaries against the working tree):**
+500 Hz AWGN -3 FAIL -> PASS 60, AWGN 0 FAIL -> PASS 160 (s43; s42 FAIL -> PASS 150 on the debug tree),
+AWGN 3 140 -> 230 and 90 -> 210, AWGN 6 270 = 270, AWGN 10 330 = 330, Good 5 130 -> 140 and 150 -> 120,
+Good 10 200 = 200 and 130 -> 220, Good 15 380 = 380, Moderate 20 490 -> 480; wideband (only the PING
+timing differs) AWGN 3 220 -> 250 and 250 -> 170, Good 5 230 -> 220, 250 -> 320, 80 -> 180, Good 10
+580 -> 600 and 1130 -> 1030, AWGN 20 3770 = 3770 - wideband low-SNR total 2740 -> 2770 (a shifted connect
+moves every frame onto another noise and fade realization). Connect: 500 Hz AWGN 0 31.6 -> 24.9 s (both
+sides' verdicts; with the collision guard the initiator keeps its CW0 wait), wideband AWGN 3 17.0 ->
+14.4-15.4 s.
+**Tests:** `StreamingMCDPSK` (noisy PING verdict latency), `SyncControllerPhase` (load-shed hold).
+
 ## 2026-12-04 — pilot fading statistics keyed by logical carrier (BUG-PILOT-TEMPORAL-CV-PER-SLOT)
 
 **Broke:** the demodulator's pilot fading stats (frequency CV = spread of the per-position mean |H|,

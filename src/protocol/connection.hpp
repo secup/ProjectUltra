@@ -1215,6 +1215,17 @@ private:
     // serialized-frame airtime) — the reference for T_defer's subtraction (§1.2).
     // Recording is unconditional and behavior-free. Wall clock is correct here: the
     // faithful gate and a real station both run wall==sample time.
+    // Does a descriptor-committed switch to `target_rung` carry the full chirp+LTS group anchor? Always
+    // under chirp acquisition. Under structure acquisition only on 500 Hz, and only to a rung that
+    // decodes where cold acquisition is marginal (BUG-NARROW-SWITCH-GROUP-COLD-MISS): the switch demotes
+    // the receiver's warm handoff (the geometry changes), and at AWGN 0 dB both cold detectors missed
+    // the light group start - the structure statistic at its threshold (chi 31-33 against 30.8), the
+    // light-LTS fallback 0.38-0.48 against 0.50 - while the chirp read 0.93; at 3 dB the cold switches
+    // were acquired. A switch to a rung whose 500 Hz 50 %-FER point (latentNarrowThetaForRung) is below
+    // that floor is anchored; a climb to 8PSK and the dense rungs (7.4 dB and up) is not - an anchor
+    // there cost 5-9 s per 8 KB transfer at 15-20 dB (two chirped groups per switch) and bought nothing.
+    // Wideband keeps the chirp-less switch (its own A/B, 2026-11-25).
+    bool rateSwitchCarriesAnchor(uint8_t target_rung) const;
     uint32_t noteDataBurstKeydown(const std::vector<Bytes>& transmitted_frames,
                                   bool force_full_group_start = false);
     uint32_t elapsedSinceLastDataBurstEndMs() const;

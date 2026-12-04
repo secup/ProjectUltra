@@ -598,7 +598,7 @@ the modem after the disconnect and deferred ACKs by its own rule (BUG-TNC-STATIO
 **Enforced by:** CTest `UltraGuiOtaClient` (source guard: StationCore registers each owned callback;
 neither `app.cpp` nor `tools/ultra_tnc.cpp` does), `TncScenario*`, `tools/gui_tnc_scenario.py` (the
 mixed pair).
-### INV-HANDSHAKE-002: only a silent PING is decided early
+### INV-HANDSHAKE-002: only a payload-free PING is decided early
 
 **Rule:** a disconnected MC-DPSK frame is first released at `pingWindowSamples()` — exactly the
 span PATH1's silence test reads (training skip + check window; `decodeCurrentFrame` asserts the
@@ -614,6 +614,15 @@ path (an SDR, a wide sound-card path, the OTASim wideband default) let broadband
 ratio of a silent gap to 0.58-0.95 at 20 dB in-band SNR, so the early verdict never fired on wideband
 and every PING and PONG waited for PATH2 again (connect 17.0 s). **Test:** `StreamingFramePolicy`
 (`test_ping_silence_in_band`); GUI wideband connect 17.0 -> 14.5 s at AWGN 20 and Moderate 15.
+**The noise-gap verdict at the window (2026-12-04):** the same window also takes the verdict
+`pingVerdictBeforeDecodeAllowed` gives - the gap reads as this receiver's noise and either no CONNECT
+can be on the air yet (it has neither PONGed nor keyed a PING of its own: in a call collision the peer
+answers our PING with a CONNECT; `own_ping_keyed_`; INV-HALF-DUPLEX-REPLY-001) or a payload would have
+stood out. Until then that verdict was reached only after the CW0 slice arrived and failed to decode: below
+the silence ratio's reach (training under ~5 dB in its band) every PING and PONG waited one handshake
+codeword more, 3.4 s per side on 500 Hz and 1.6 s on wideband (BUG-PING-NOISE-VERDICT-AFTER-CW0).
+**Test:** `StreamingMCDPSK` (`runNoisyPingEarlyVerdict`: AWGN -3 / 0 dB, called 0.2-0.3 s after the
+PING's end; 1.0 s wideband / 3.6 s 500 Hz before); GUI 500 Hz AWGN 0 dB connect 31.6 -> 24.9 s.
 
 ### INV-HALF-DUPLEX-REPLY-001: no reply is keyed over a frame that may still be arriving (2026-11-13)
 

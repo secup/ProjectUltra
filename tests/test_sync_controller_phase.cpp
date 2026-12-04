@@ -161,6 +161,47 @@ void test_position_gate_absolute_past_the_ring() {
 
 }  // namespace
 
+// BUG-LOADSHED-SKIPS-DESCRIPTOR-GROUP: a descriptor decoded late leaves the cursor at its group's
+// start, seconds behind live. The real-time LOAD-SHED (search fell behind) must hold until the
+// cursor has passed the declared group's anchor span; without the protection it sheds as before.
+void test_load_shed_holds_at_a_late_descriptors_group() {
+    for (const bool protect : {false, true}) {
+        SyncController sc;
+        sc.reset(protocol::WaveformMode::OFDM_NARROW, /*wf=*/nullptr, /*is_coherent=*/true);
+        sc.resetFrameArrivalTracking();
+        sc.real_time_audio_ = true;
+        constexpr size_t kFs = 48000;
+        const std::vector<float> audio(10 * kFs, 0.1f);
+        const size_t group_start_abs = 4 * kFs;
+        {
+            std::lock_guard<std::mutex> lock(sc.ring_.buffer_mutex_);
+            sc.ring_.writeSamplesToRingLocked(audio.data(), audio.size());
+            sc.ring_.total_fed_ = audio.size();
+            sc.ring_.correlation_pos_ = sc.ring_.absoluteToRingLocked(group_start_abs);
+            if (protect) sc.protectFromLoadShedUntilLocked(group_start_abs + 60000);
+        }
+        // A full-anchor (chirp) search: 2.5 s window, 0.1 s step.
+        const auto win = sc.acquireSearchWindow(/*use_light_search=*/false,
+                                                /*connected_data_preamble=*/true,
+                                                /*disconnected_mc_dpsk=*/false,
+                                                /*min_search=*/120000, /*data_symbol_samples=*/2240,
+                                                /*correlation_step=*/4800,
+                                                /*corr_noise_threshold=*/0.0f);
+        CHECK(win.ready, "the search window is ready");
+        if (protect) {
+            // The chirp search reads a short lead before its cursor (kChirpCfoPeakLeadSamples).
+            CHECK(win.search_start_abs <= group_start_abs &&
+                      win.search_start_abs + kFs / 2 >= group_start_abs,
+                  "protected: the search starts at the late descriptor's group (got " +
+                      std::to_string(win.search_start_abs) + ")");
+        } else {
+            CHECK(win.search_start_abs > group_start_abs + 2 * kFs,
+                  "unprotected: the load-shed skips ahead toward live (got " +
+                      std::to_string(win.search_start_abs) + ")");
+        }
+    }
+}
+
 int main() {
     // noteGroupDelivered's anchor policy is meaningful only with periodic light
     // descriptors enabled. Set before its function-local policy value is first read.
@@ -171,6 +212,7 @@ int main() {
     test_clean_group_honors_announced_light_anchor();
     test_failed_group_forces_full_anchor_without_cooling_sync();
     test_position_gate_absolute_past_the_ring();
+    test_load_shed_holds_at_a_late_descriptors_group();
 
     std::cout << (tests_failed == 0 ? "PASS" : "FAIL") << ": " << (tests_run - tests_failed)
               << "/" << tests_run << " sync-controller phase checks\n";

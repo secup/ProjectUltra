@@ -8,6 +8,17 @@ Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
 
 ## Active Issues
 
+### BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT (open, 2026-12-04) — P2: after a lost group, the next descriptor waits out a full data frame before it is decoded
+
+`StreamingDecoder` readiness (streaming_sync_acquisition.cpp, "Structure acquisition: a structure lock
+lands ~0.45 s into a frame"): an unmarked structure lock while `have_burst_descriptor_` is set is taken
+for a member found after a missed head, and waits for a whole data frame before decoding. The flag means
+"descriptor geometry active", not "the declared group is still on the air": after a lost group it stays
+set, and the next group's DESCRIPTOR (also an unmarked structure lock) is decoded a full data frame late
+(500 Hz QPSK R1/2: 6.1 s). Its consequence - the load-shed skipping the declared group - is fixed
+(BUG-LOADSHED-SKIPS-DESCRIPTOR-GROUP); the delay remains. Fix direction: bound the wait by the declared
+group's air span (descriptor end + anchor + N member strides): a lock past it cannot be its member.
+
 ### BUG-POSITION-GATE-RING-VS-ABS (FIXED 2026-12-02) — was P0 at low SNR: a burst whose data start sat in a fade was lost outright after a session's first 50 s
 
 `StreamingDecoder::searchForSync` passed `detectConnectedLightSync` the search window's RING position
@@ -3677,6 +3688,74 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-LOADSHED-SKIPS-DESCRIPTOR-GROUP (FIXED 2026-12-04) — P1 at the 500 Hz floor: the real-time load-shed skipped the group a late-decoded descriptor had just declared
+
+**Symptom.** 500 Hz, AWGN 0 dB, 500 Hz IF filter (GUI, 2 KB): connected at the first CONNECT, delivered
+the first group, then every group was lost - 14 ACK timeouts, "Link lost (peer silent)" at ~240 s, in
+both arms of an A/B. Each resend carried a chirp anchor that BRAVO never found (chirp correlation 0.21
+in every window; the session's first anchor read 0.93 at the same SNR).
+**Cause.** After a lost group the decoder's "descriptor-declared group in flight" flag stays set, so the
+next descriptor - an unmarked structure lock - is taken for a member found after a missed head and its
+readiness waits out a full data frame (BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT, open): it was decoded ~6 s
+late. Its consume then put the search cursor (correctly) at the group's start, 5.8 s behind live, and
+the real-time LOAD-SHED - a guard for a search that fell behind on CPU - jumped it 3.2 s forward, past
+the group's chirp, LTS and first member. Every resend repeated it.
+**Fix.** A consumed descriptor protects its group's anchor span from the shed
+(`SyncController::protectFromLoadShedUntilLocked`, held in `acquireSearchWindow` until the cursor passes
+descriptor end + full preamble; cleared then, and by `StreamingDecoder::reset`, which restarts the absolute
+count - a stale hold would otherwise keep the shed off in the next ring epoch, caught in review). The search walks the ring from the group
+start; frame assembly reads the ring anyway. **Verified:** same case PASS, 130 bps (chirp found at 0.93
+right after the late descriptor, every later group 2/2). CTest `SyncControllerPhase`
+(`test_load_shed_holds_at_a_late_descriptors_group`: protected search starts at the group, unprotected
+sheds 3.4 s).
+
+### BUG-NARROW-SWITCH-GROUP-COLD-MISS (FIXED 2026-12-04) — P2 at the 500 Hz floor: the group after a rate switch was lost cold
+
+**Symptom.** 500 Hz AWGN 0 dB (GUI, debug build with the load-shed hold): the QPSK R1/4 -> R1/2 switch
+group was never acquired - an ACK timeout (~23 s) per switch.
+**Cause.** Under structure acquisition a descriptor-committed switch goes chirp-less, and the mode hop
+demotes the receiver's warm handoff (the geometry changes, BUG-HOP-DESCRIPTOR-DROPS-WARM-TIMING), so the
+group start is re-acquired cold: at 0 dB the structure statistic sits at its threshold (chi 31-33 against
+30.8) and the light-LTS fallback reads 0.38-0.48 against 0.50, while the chirp reads 0.93.
+**Fix.** `Connection::rateSwitchCarriesAnchor(target)`: on 500 Hz a switch to a rung whose 50 %-FER point
+(`latentNarrowThetaForRung`) is below the measured cold-acquisition floor (3 dB: lost at 0, acquired at 3)
+carries the chirp+LTS group anchor - QPSK R1/4, R1/2, R2/3. A first version anchored every 500 Hz switch:
+at AWGN 15/20 dB the anchor and the anchor-skip streak it resets put chirps on two groups per switch,
+700 -> 650 and 800 -> 750 bps, where every light switch group had been acquired. Wideband unchanged.
+**Verified:** 500 Hz AWGN 0 the switch group 2/2 at first try (was a timeout).
+
+### BUG-NARROW-LATENT-CLIMB-ON-PRIOR (FIXED 2026-12-04) — P1 at low SNR on 500 Hz: the latent controller climbed two rungs on its prior after one group
+
+**Symptom.** 500 Hz AWGN 0 and -3 dB (GUI): after ONE clean QPSK R1/4 group the receiver commanded QPSK
+R2/3, which its own frames rated at 58 % (0 dB) and 8 % (-3 dB); the switch group was lost and the link
+died (with BUG-LOADSHED-SKIPS-DESCRIPTOR-GROUP).
+**Cause.** The narrowband posterior is seeded where the connect pick succeeds with p = 0.9: x = 5.6 for a
+QPSK R1/4 pick whatever the channel (the bottom rung has no lower bound), and a flat-fading 500 Hz link's
+slope (0.29 /dB) lets a clean group move it little - x_p25 4.0, mean 6.1 at both -3 and 0 dB - so its
+argmax commanded R2/3. The 500 Hz design climbs on decoded frames' EVM; the EVM window was not ready.
+**Fix.** On OFDM_NARROW, until the EVM window decides, an upward command goes no higher than the rung the
+window's measured frames rate reliable (`bestReliable` at kCapProb, one rung until two groups -
+`snapRungIndexUpToEnabled(cur)`, the first enabled rung above; a first draft passed cur + 1 and allowed two,
+caught in review); with no
+frames the incumbent holds; the wideband startup probe is not used on 500 Hz (connection_rate.cpp).
+Wideband unchanged. **Verified (GUI, same seeds, old -> new):** 500 Hz AWGN 3 140 -> 230 bps (4 -> 0
+timeouts), Good 5 130 -> 140; at 0 dB it holds R1/2 (frames 0.98) instead of R2/3.
+
+### BUG-PING-NOISE-VERDICT-AFTER-CW0 (FIXED 2026-12-04) — P2: below ~10 dB every PING and PONG waited one handshake codeword for a verdict its window already held
+
+**Symptom.** 500 Hz AWGN 0 dB: PING -> PONG 12 s (5.4 s at 15 dB); wideband AWGN 3 connect 17.0 s.
+**Cause.** PATH1 decides a PING at the PING window only on ratiometric silence (training under ~5 dB in
+its band fails it). The noise-relative verdict (`pingVerdictBeforeDecodeAllowed`: the gap reads as this
+receiver's own noise and no CONNECT can be on the air, or a payload would have stood out) was taken only
+after the CW0 slice arrived and failed to decode - one handshake codeword later: 3.4 s per side on 500 Hz,
+1.6 s on wideband. **Fix.** The same verdict at the window (streaming_ofdm_decode.cpp PATH1) at a station
+that has neither PONGed nor keyed a PING of its own (`StreamingDecoder::own_ping_keyed_`, set by
+`ModemEngine::transmitPing`): in a call collision the peer may answer our PING with a CONNECT, which the
+CW0 decode would have caught, so an initiator's PONG keeps the old timing (independent review). The PING
+cursor park is clamped to live audio (it tripped the CURSOR-AHEAD guard on every early verdict). **Verified:**
+CTest `StreamingMCDPSK` (`runNoisyPingEarlyVerdict`: called 0.2-0.3 s after the PING's end; 1.0 / 3.6 s
+before); GUI connect 500 Hz AWGN 0 31.6 -> 24.9 s, Good 5 28.3 -> 25.0 s, wideband AWGN 3 17.0 -> 14.4 s.
 
 ### BUG-PILOT-TEMPORAL-CV-PER-SLOT (FIXED 2026-12-04) — P3: the pilot fading stats' "temporal" CV was accumulated per pilot SLOT, mixing carriers
 

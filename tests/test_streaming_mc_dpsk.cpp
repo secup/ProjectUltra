@@ -179,6 +179,88 @@ bool runLowAmplitudePing(const char* name,
     return true;
 }
 
+// A PING under noise strong enough that its gap is not ratiometrically silent (training under
+// ~5 dB in its band) is still called at the PING window when the gap reads as the receiver's own
+// noise and no CONNECT can be on the air (first contact): the PONG must not wait one handshake
+// codeword for a CW0 decode that cannot change the verdict (BUG-PING-NOISE-VERDICT-AFTER-CW0: 3.4 s
+// per side on the 500 Hz profile, 1.6 s on the wideband one). Returns the seconds from the PING's
+// last sample to the verdict (negative: not detected).
+double noisyPingVerdictDelayS(const MultiCarrierDPSKConfig& mc_config, float snr_db, uint32_t seed,
+                              bool own_ping_keyed = false) {
+    StreamingEncoder encoder;
+    encoder.setMode(protocol::WaveformMode::MC_DPSK);
+    encoder.setMCDPSKConfig(mc_config);
+    const auto samples = encoder.encodePing();
+    if (samples.empty()) return -1.0;
+
+    StreamingDecoder decoder;
+    decoder.setLogPrefix("TEST");
+    decoder.setMode(protocol::WaveformMode::MC_DPSK, false);
+    decoder.setMCDPSKConfig(mc_config);
+    if (own_ping_keyed) decoder.noteOwnPingKeyed();
+    size_t fed = 0;
+    size_t verdict_at = 0;
+    decoder.setPingCallback([&](float, float) {
+        if (verdict_at == 0) verdict_at = fed;
+    });
+
+    std::vector<float> audio(3 * 48000, 0.0f);  // noise lead-in: the receiver's noise floor
+    const size_t ping_end = audio.size() + samples.size();
+    audio.insert(audio.end(), samples.begin(), samples.end());
+    audio.resize(audio.size() + 6 * 48000, 0.0f);
+    ultra::ota_channel_core::SimulatedChannel channel;
+    channel.setSeed(seed);
+    channel.configure(snr_db, ultra::ota_channel_core::ChannelType::AWGN);
+    channel.transmitFromA(audio);
+    audio = channel.receiveForB(audio.size());
+    constexpr size_t kChunk = 4800;
+    for (size_t pos = 0; pos < audio.size(); pos += kChunk) {
+        const size_t len = std::min(kChunk, audio.size() - pos);
+        decoder.feedAudio(audio.data() + pos, len);
+        fed = pos + len;
+        decoder.processBuffer();
+    }
+    if (verdict_at == 0) return -1.0;
+    return (static_cast<double>(verdict_at) - static_cast<double>(ping_end)) / 48000.0;
+}
+
+bool runNoisyPingEarlyVerdict() {
+    struct Case {
+        const char* name;
+        MultiCarrierDPSKConfig cfg;
+        double codeword_s;  // one handshake codeword after the training (DBPSK, 648 symbols / carriers)
+    };
+    const auto wide = mc_dpsk_presets::level8();
+    const auto narrow = mc_dpsk_presets::narrowband();
+    auto codewordSeconds = [](const MultiCarrierDPSKConfig& c) {
+        return std::ceil(648.0 / c.num_carriers) * c.samples_per_symbol / 48000.0;
+    };
+    const Case cases[] = {{"wideband", wide, codewordSeconds(wide)},
+                          {"500 Hz", narrow, codewordSeconds(narrow)}};
+    bool ok = true;
+    for (const auto& c : cases) {
+        for (const float snr : {-3.0f, 0.0f}) {
+            const double delay = noisyPingVerdictDelayS(c.cfg, snr, 0x71u);
+            const bool pass = delay >= 0.0 && delay < 0.5 * c.codeword_s;
+            std::cout << (pass ? "ok" : "FAIL") << ": " << c.name << " PING at AWGN " << snr
+                      << " dB called " << delay << " s after its end (one codeword "
+                      << c.codeword_s << " s)\n";
+            ok &= pass;
+        }
+    }
+    // A station that keyed a PING of its own may be answered by a CONNECT in a call collision (the
+    // peer heard our PING), so its unproven noise-gap verdict waits for the CW0 decode as before.
+    {
+        const double cw = codewordSeconds(narrow);
+        const double delay = noisyPingVerdictDelayS(narrow, 0.0f, 0x71u, /*own_ping_keyed=*/true);
+        const bool pass = delay >= 0.9 * cw;
+        std::cout << (pass ? "ok" : "FAIL") << ": 500 Hz PING at a station that keyed its own PING "
+                  << "called " << delay << " s after its end (waits the CW0 decode, " << cw << " s)\n";
+        ok &= pass;
+    }
+    return ok;
+}
+
 // MC-DPSK rate change: the sender changes constellation between bursts and the
 // receiver may still be configured for the other one (a lost command, or its own data mode). The
 // burst's first frame is re-demodulated at the other constellation and the rest of the burst
@@ -1033,6 +1115,7 @@ int main() {
         static_cast<uint8_t>(Modulation::DBPSK), static_cast<uint8_t>(CodeRate::R1_4));
     const Bytes connect_serialized = connect_frame.serialize();
 
+    if (!runNoisyPingEarlyVerdict()) return 1;
     if (!runLoopback("standard data", mc_dpsk_presets::level8(), Modulation::DQPSK,
                      data_serialized, v2::FrameType::DATA)) return 1;
     if (!runLoopback("standard connect", mc_dpsk_presets::level8(), Modulation::DQPSK,

@@ -23,6 +23,16 @@
 namespace ultra {
 namespace protocol {
 
+bool Connection::rateSwitchCarriesAnchor(uint8_t target_rung) const {
+    if (!sync::structureAcquisitionEnabled()) return true;
+    if (negotiated_mode_ != WaveformMode::OFDM_NARROW) return false;
+    // The 500 Hz light group start was lost cold at AWGN 0 dB and acquired at 3 dB (GUI, 500 Hz IF
+    // filter): the floor of cold acquisition on the 2048/21 grid, on the same in-band scale as the
+    // narrowband latent table.
+    constexpr float kNarrowColdAcquisitionFloorDb = 3.0f;
+    return target_rung != kRungIdxNone && latentNarrowThetaForRung(target_rung) < kNarrowColdAcquisitionFloorDb;
+}
+
 namespace {
 // Floor for the tone-burst ACK listen window the sender arms after a DATA round.
 constexpr uint32_t kInteractiveToneAckWindowMs = 8000;  // floor: monitor arm window for the ack
@@ -1567,16 +1577,18 @@ void Connection::flushBurstBuffer(bool retransmission_required) {
     // acquiring), and the descriptor is the same control-profile template on every rung. Only
     // the RTO path (transmitFrameBatch: no ACK evidence at all) keeps the full chirp.
     const bool structure_acq = sync::structureAcquisitionEnabled();
+    // A 500 Hz rate switch keeps its chirp+LTS anchor under structure acquisition
+    // (rateSwitchCarriesAnchor, BUG-NARROW-SWITCH-GROUP-COLD-MISS).
     const bool desc_switch_anchor =
-        descriptor_bearing_burst && desc_switch_full_anchor_pending_ && !structure_acq;
+        descriptor_bearing_burst && desc_switch_full_anchor_pending_ &&
+        rateSwitchCarriesAnchor(coherentRungIndexFor(data_modulation_, data_code_rate_));
     const bool force_full_group_start =
-        descriptor_bearing_burst && !structure_acq &&
-        (retransmission_required || desc_switch_anchor);
-    const uint8_t anchor_reason = structure_acq
-        ? kAnchorReasonNone
-        : (retransmission_required
-               ? kAnchorReasonResend
-               : (desc_switch_anchor ? kAnchorReasonModeSwitch : kAnchorReasonNone));
+        descriptor_bearing_burst &&
+        ((!structure_acq && retransmission_required) || desc_switch_anchor);
+    const uint8_t anchor_reason =
+        (descriptor_bearing_burst && !structure_acq && retransmission_required)
+            ? kAnchorReasonResend
+            : (desc_switch_anchor ? kAnchorReasonModeSwitch : kAnchorReasonNone);
     const uint32_t queue_delay_ms = noteDataBurstKeydown(
         burst_tx_buffer_, force_full_group_start);
     const uint32_t round_timeout_ms = finalizeUnifiedBurstWindow(

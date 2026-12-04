@@ -367,8 +367,7 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
         // (flushBurstBuffer: desc_switch_anchor requires chirp mode), so pricing
         // one there would be a phantom switching penalty (one frame of budget plus
         // 1.2 s per cycle, ~25 % at 8PSK R2/3).
-        const bool force_full_group_start =
-            r != cur && !sync::structureAcquisitionEnabled();
+        const bool force_full_group_start = r != cur && rateSwitchCarriesAnchor(r);
         const auto physical = latentRateCandidateGeometryFor(
             candidate.mod, candidate.rate, force_full_group_start);
         candidate_cw[r] = physical.cw_count;
@@ -487,6 +486,46 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
     if (lat_cmd != cur) {
         const uint8_t snapped = snapRungIndexDownToEnabled(lat_cmd);
         lat_cmd = (snapped != kRungIdxNone) ? snapped : cur;
+    }
+    // 500 Hz: a climb rests on the window's measured frames, never on the posterior alone
+    // (BUG-NARROW-LATENT-CLIMB-ON-PRIOR). The narrowband posterior is seeded where the connect pick
+    // succeeds with p = 0.9 - x 5.6 for a QPSK R1/4 pick, whatever the channel (the bottom rung has no
+    // lower bound) - and a flat-fading 500 Hz link's slope (0.29 /dB) lets a clean group move it
+    // little, so after ONE clean R1/4 group its argmax commanded QPSK R2/3 at AWGN 0 and -3 dB, where
+    // the group's own frames rated R2/3 at 58 % and 8 %; the switch's full-anchor group was lost, no
+    // frame decoded again, nothing stepped down and the link died (GUI, 500 Hz IF filter, 2 KB). Until
+    // the EVM window decides, an upward command goes no higher than the rung those frames already
+    // rate as reliable as the controller credits any rung (the EVM climb's own rule, one rung at a
+    // time until two groups); with no frames, the incumbent holds. Wideband keeps its startup path.
+    if (negotiated_mode_ == WaveformMode::OFDM_NARROW && !evm_decided && cur != kRungIdxNone &&
+        cur < kRungIdxCount && lat_cmd > cur) {
+        uint8_t ceiling = lat_cmd;
+        if (!evm_selector_.multiRungClimbReady()) {
+            const uint8_t next_up = snapRungIndexUpToEnabled(cur);  // first enabled rung above
+            if (next_up != kRungIdxNone && next_up < ceiling) ceiling = next_up;
+        }
+        uint8_t allowed = cur;
+        if (evm_selector_.frames() > 0) {
+            const uint8_t up =
+                evm_selector_.bestReliable(geometry, ceiling, LatentRateController::kCapProb);
+            if (up != kRungIdxNone && up > cur) allowed = up;
+        }
+        if (allowed < lat_cmd) {
+            LOG_MODEM(INFO,
+                      "Connection: 500 Hz climb idx %u -> %u held at %u: the window's %zu frames "
+                      "rate it %.2f (reliable >= %.2f)",
+                      static_cast<unsigned>(cur), static_cast<unsigned>(lat_cmd),
+                      static_cast<unsigned>(allowed), evm_selector_.frames(),
+                      evm_selector_.frames() > 0 ? evm_selector_.successProb(lat_cmd) : -1.0f,
+                      LatentRateController::kCapProb);
+            lat_cmd = allowed;
+        }
+    }
+    if (negotiated_mode_ == WaveformMode::OFDM_NARROW && !latent_startup_probe_waiting_ &&
+        !latent_startup_probe_rollback_pending_) {
+        // The one-shot startup probe exists because a clean R1/2 cannot reveal its margin to an
+        // outcome-only estimator; a 500 Hz climb reads that margin from the frames (above).
+        latent_startup_probe_spent_ = true;
     }
     if (latent_startup_probe_failed_ && lat_cmd > kRungIdxQpskR12) {
         // A failed/unknown one-shot establishes a QSO-scoped safety ceiling.  The
