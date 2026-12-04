@@ -186,6 +186,13 @@ struct ConnectionAdaptiveTestAccess {
         c.maybeObeyMcDpskRungCommand(connection_policy::encodeMcDpskRungCommand(rung), group_seq);
     }
     static size_t txInFlightCap(const Connection& c) { return c.arq_.getTxInFlightCap(); }
+    static void setMcDpskRung(Connection& c, Modulation mod, CodeRate rate, int cw) {
+        c.data_modulation_ = mod;
+        c.data_code_rate_ = rate;
+        c.data_frame_cw_count_ = cw;
+        c.config_.fixed_frame_codewords = cw;
+        c.configureArqForCurrentDataMode();
+    }
     static void setDataFrameCodewords(Connection& c, int cw) {
         c.data_frame_cw_count_ = cw;
         c.config_.fixed_frame_codewords = cw;
@@ -1744,6 +1751,59 @@ void test_last_disconnect_retry_rides_robust_waveform() {
           "it is the last useful retry");
 }
 
+// An up-crossing from MC-DPSK to OFDM at the same code rate and codeword count must not carry frames
+// cut at the MC-DPSK compact capacity into OFDM frames that cannot hold them (DQPSK R1/4 cw4 carries
+// 73 bytes, an OFDM QPSK R1/4 cw4 compact frame 72): every DATA frame sent after the crossing fits the
+// OFDM frame it goes out in.
+void test_up_crossing_frames_fit_the_ofdm_frame() {
+    setenv("ULTRA_WAVEFORM_FOLLOW", "2", 1);
+    Connection c;
+    unsetenv("ULTRA_WAVEFORM_FOLLOW");
+    std::vector<Bytes> sent;
+    c.setTransmitCallback([&](const Bytes& f) { sent.push_back(f); });
+    c.setTransmitBurstCallback([&](const std::vector<Bytes>& fs, uint16_t, uint8_t) {
+        sent.insert(sent.end(), fs.begin(), fs.end());
+    });
+    ConnectionAdaptiveTestAccess::makeConnectedMCDPSK(c);
+    ConnectionAdaptiveTestAccess::setMcDpskRung(c, Modulation::DQPSK, CodeRate::R1_4, 4);
+    ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
+    CHECK(c.sendMessage(std::string(700, 'x')), "a multi-frame message enters the sender");
+    for (int i = 0; i < 8; ++i) c.tick(250);
+    const size_t before = sent.size();
+    size_t largest_before = 0;
+    for (const auto& f : sent) {
+        const auto h = v2::parseHeader(f);
+        if (h.valid && !h.is_control && h.type == v2::FrameType::DATA) {
+            largest_before = std::max(
+                largest_before, f.size() - v2::DataFrame::HEADER_SIZE - v2::DataFrame::CRC_SIZE);
+        }
+    }
+    CHECK(largest_before > v2::ofdmSessionPayloadCapacity(CodeRate::R1_4, 4),
+          "fixture: frames cut at the MC-DPSK capacity exceed the OFDM frame (" << largest_before
+                                                                             << " B)");
+    CHECK(ConnectionAdaptiveTestAccess::obeyCrossing(c, kRungIdxQpskR14), "the up-crossing is obeyed");
+    const CodeRate rate = ConnectionAdaptiveTestAccess::dataCodeRate(c);
+    const int cw = ConnectionAdaptiveTestAccess::dataFrameCodewords(c);
+    std::cout << "    crossed to " << waveformModeToString(ConnectionAdaptiveTestAccess::negotiatedMode(c))
+              << " " << codeRateToString(rate) << " cw=" << cw << "\n";
+    for (int i = 0; i < 400; ++i) c.tick(250);  // 100 s: resends and new frames
+    const size_t capacity = v2::ofdmSessionPayloadCapacity(rate, cw);
+    size_t data_frames = 0, oversized = 0, largest = 0;
+    for (size_t i = before; i < sent.size(); ++i) {
+        const auto h = v2::parseHeader(sent[i]);
+        if (!h.valid || h.is_control || h.type != v2::FrameType::DATA) continue;
+        ++data_frames;
+        const size_t payload = sent[i].size() - v2::DataFrame::HEADER_SIZE - v2::DataFrame::CRC_SIZE;
+        largest = std::max(largest, payload);
+        if (payload > capacity) ++oversized;
+    }
+    std::cout << "    after the crossing: " << data_frames << " DATA frames, largest payload " << largest
+              << " B, OFDM capacity " << capacity << " B\n";
+    CHECK(data_frames > 0, "the message keeps going after the crossing");
+    CHECK(oversized == 0, "every DATA frame after the up-crossing fits its OFDM frame (" << oversized
+                                << " of " << data_frames << " exceed " << capacity << " B)");
+}
+
 int main() {
     // Production defaults on purpose (see the header); only the follow knob is set per test.
     unsetenv("ULTRA_WAVEFORM_FOLLOW");
@@ -1760,6 +1820,7 @@ int main() {
     test_control_reply_rides_the_arrival_waveform();
     test_message_survives_receiver_commanded_crossings();
     test_message_survives_commanded_mode_changes();
+    test_up_crossing_frames_fit_the_ofdm_frame();
     test_robust_control_targets_the_peer_mcdpsk_decoder();
     test_mcdpsk_close_retries_step_down();
     test_waveform_follow_knob_off_ignores_crossing_words();
