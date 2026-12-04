@@ -45,7 +45,7 @@ LatentRateController::RungGeometryTable productionGeometry() {
         const size_t capacity = v2::getFixedFramePayloadCapacityZ(candidate.rate, cw, 27);
         if (capacity <= FileTransferController::FILE_DATA_OVERHEAD) continue;
         const uint32_t burst_ms = connection_policy::wideOFDMBurstAirtimeMs(
-            candidate.mod, candidate.rate, 5, cw, 0, 27);
+            candidate.mod, candidate.rate, 5, cw, 27);
         table[r] = {static_cast<float>(capacity - FileTransferController::FILE_DATA_OVERHEAD),
                     5, static_cast<float>(burst_ms + 1790) / 1000.0f};
     }

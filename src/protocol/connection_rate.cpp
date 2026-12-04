@@ -839,15 +839,10 @@ bool Connection::startupProbeHasSufficientPayload() const {
         target_window, connection_policy::kToneBurstAckWindowCapFrames);
     const uint32_t target_ceiling_ms = connection_policy::burstAirtimeCeilingMs(
         Modulation::QPSK, CodeRate::R2_3, burst_clean_group_streak_);
-    const uint32_t target_reanchor_ms =
-        connection_policy::shouldUseWideOFDMShortReanchor(
-            negotiated_mode_, Modulation::QPSK, fading_index_)
-            ? connection_policy::wideOFDMShortReanchorChirpDurationMs()
-            : 0;
     const size_t target_group_frames =
         connection_policy::wideOFDMBurstFrameBudget(
             Modulation::QPSK, CodeRate::R2_3, physical_cw, target_window,
-            target_ceiling_ms, target_reanchor_ms, lifting_z);
+            target_ceiling_ms, lifting_z);
     if (target_group_frames < kMinTrustedProbeFrames) return false;
 
     const size_t chunk = frame_payload - FileTransferController::FILE_DATA_OVERHEAD;
@@ -891,11 +886,6 @@ bool Connection::authorityClimbHasSufficientPayload(
         target_window, connection_policy::kToneBurstAckWindowCapFrames);
     const uint32_t target_ceiling_ms = connection_policy::burstAirtimeCeilingMs(
         target_mod, target_rate, post_ack_clean_streak);
-    const uint32_t target_reanchor_ms =
-        connection_policy::shouldUseWideOFDMShortReanchor(
-            negotiated_mode_, target_mod, fading_index_)
-            ? connection_policy::wideOFDMShortReanchorChirpDurationMs()
-            : 0;
     // A 500 Hz burst is narrowOFDMBurstFrames(cw) frames whatever the window (two from the default
     // frame size up). Pricing it with the wideband budget asked for a 10-frame group and refused every
     // 500 Hz climb once fewer than 10 frames remained - the second half of an 8 KB file (GUI AWGN 20:
@@ -904,8 +894,7 @@ bool Connection::authorityClimbHasSufficientPayload(
         negotiated_mode_ == WaveformMode::OFDM_NARROW
         ? connection_policy::narrowOFDMBurstFrames(physical_cw)
         : connection_policy::wideOFDMBurstFrameBudget(
-            target_mod, target_rate, physical_cw, target_window, target_ceiling_ms,
-            target_reanchor_ms, lifting_z,
+            target_mod, target_rate, physical_cw, target_window, target_ceiling_ms, lifting_z,
             // A descriptor-committed climb's first target group is deliberately
             // full-anchored. Price the group that can actually be emitted, not its
             // later warm steady-state shape.
@@ -1198,11 +1187,6 @@ Connection::PhysicalDataRoundTiming Connection::physicalDataRoundTiming(
         return result;
     }
 
-    const uint32_t reanchor_ms =
-        connection_policy::shouldUseWideOFDMShortReanchor(
-            negotiated_mode_, data_modulation_, fading_index_)
-            ? connection_policy::wideOFDMShortReanchorChirpDurationMs()
-            : 0;
     // Every transmitted DATA codeword is short LDPC (Z=27).
     constexpr int fixed_lifting_z = 27;
     uint64_t data_samples = 0;
@@ -1253,10 +1237,6 @@ Connection::PhysicalDataRoundTiming Connection::physicalDataRoundTiming(
             connection_policy::wideOFDMWireFrameSamplesForCodewords(
                 wideOFDMControlModulationForData(data_modulation_),
                 CodeRate::R1_4, 1, 27);
-        burst_samples +=
-            static_cast<uint64_t>(transmitted_frames.size() - 1) *
-            connection_policy::txGuardSamplesForMs(
-                static_cast<int>(reanchor_ms));
         if (force_full_group_start) {
             // encodeBurstLight(..., force_full_preamble=true) emits a reliability
             // group-start chirp+LTS in addition to the descriptor anchor already
@@ -1279,8 +1259,7 @@ Connection::PhysicalDataRoundTiming Connection::physicalDataRoundTiming(
             wideOFDMControlModulationForData(data_modulation_),
             transmitted_frames.size() > 1 && !force_full_group_start
                 ? connection_policy::kWideOFDMFullAnchorExtraMs
-                : 0u,
-            reanchor_ms);
+                : 0u);
     return result;
 }
 

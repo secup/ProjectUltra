@@ -1035,13 +1035,8 @@ uint32_t Connection::currentDataFrameAirtimeMs() const {
 
 uint32_t Connection::currentControlFrameAirtimeMs() const {
     if (negotiated_mode_ == WaveformMode::OFDM_CHIRP) {
-        uint32_t control_ms = connection_policy::wideOFDMFrameTiming(
+        return connection_policy::wideOFDMFrameTiming(
             wideOFDMControlModulationForData(data_modulation_), CodeRate::R1_4).ack_ms;
-        if (connection_policy::shouldUseWideOFDMShortReanchor(
-                negotiated_mode_, data_modulation_, fading_index_)) {
-            control_ms += connection_policy::wideOFDMShortReanchorChirpDurationMs();
-        }
-        return control_ms;
     }
     if (negotiated_mode_ == WaveformMode::OFDM_NARROW) {
         return connection_policy::narrowOFDMFrameTiming(

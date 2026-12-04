@@ -1124,18 +1124,10 @@ void Connection::configureArqForCurrentDataMode() {
             physical_data_z);
         const auto control_timing = connection_policy::wideOFDMFrameTiming(
             wideOFDMControlModulationForData(data_modulation_), CodeRate::R1_4);
-        const bool adaptive_short_reanchor =
-            connection_policy::shouldUseWideOFDMShortReanchor(
-                negotiated_mode_, data_modulation_, fading_index_);
-        const uint32_t continuation_reanchor_ms =
-            adaptive_short_reanchor
-                ? connection_policy::wideOFDMShortReanchorChirpDurationMs()
-                : 0;
-        const uint32_t control_ack_airtime_ms =
-            control_timing.ack_ms + continuation_reanchor_ms;
+        const uint32_t control_ack_airtime_ms = control_timing.ack_ms;
         const uint32_t burst_airtime_ms = connection_policy::wideOFDMBurstAirtimeMs(
             data_modulation_, data_code_rate_, arq_.getWindowSize(),
-            physical_data_cw, continuation_reanchor_ms, physical_data_z);
+            physical_data_cw, physical_data_z);
         // The tone-burst group-ack fires ONE prompt ack per received burst; a lost ack is
         // backstopped by the sender's ARQ retransmit (which re-sends the group, and the
         // receiver re-acks). Repeating it would key the receiver down for seconds of
@@ -1148,49 +1140,28 @@ void Connection::configureArqForCurrentDataMode() {
             connection_policy::kCarrierSenseSackCoalesceMs;
         const uint32_t sack_delay_ms = static_cast<uint32_t>(
             std::min<uint64_t>(sliding_sack_delay_ms, UINT32_MAX));
-        arq_.setSackDelay(adaptive_short_reanchor ? physical_sack_hold_ms : sack_delay_ms);
+        arq_.setSackDelay(sack_delay_ms);
         arq_.setSackDelayShort(connection_policy::wideOFDMSackTailDelayMs());
-        arq_.setSackDelaySlidesOnData(!adaptive_short_reanchor);
-        arq_.setImmediateOutOfOrderSackEnabled(!adaptive_short_reanchor);
+        arq_.setSackDelaySlidesOnData(true);
+        arq_.setImmediateOutOfOrderSackEnabled(true);
         arq_.setAckRepeatCount(kWideOFDMAckRepeatCount);
-        arq_.setAckRepeatPeerBurstGuardMs(
-            adaptive_short_reanchor ? 0 : arq_.getSackDelay());
+        arq_.setAckRepeatPeerBurstGuardMs(arq_.getSackDelay());
         arq_.setAckRepeatDelay(ackRepeatDelayForControlAirtimeMs(control_ack_airtime_ms));
 
-        uint32_t ack_timeout_ms = physical_data_z == 81
+        const uint32_t ack_timeout_ms = physical_data_z == 81
             ? connection_policy::unifiedBurstAckTimeoutMs(
                   data_modulation_, data_code_rate_, physical_data_cw,
                   arq_.getWindowSize(), physical_data_z,
                   wideOFDMControlModulationForData(data_modulation_),
-                  arq_.getSackDelay(), continuation_reanchor_ms)
+                  arq_.getSackDelay())
             : connection_policy::computeWideOFDMAckTimeoutMs(
                   data_modulation_, data_code_rate_, arq_.getWindowSize(),
                   arq_.getSackDelay(), kWideOFDMAckRepeatCount,
-                  physical_data_cw, continuation_reanchor_ms);
-        const uint32_t ack_repeat_tail_ms =
-            selective_repeat_arq_policy::ackRepeatTailGuardMs(
-                control_ack_airtime_ms,
-                arq_.getAckRepeatPeerBurstGuardMs(),
-                arq_.getAckRepeatDelay(),
-                kWideOFDMAckRepeatCount,
-                true);
-        const uint32_t decode_jitter_margin_ms =
-            std::max<uint32_t>(700, timing.data_ms / 2) + 700;
-        const uint64_t repeat_covered_timeout_ms =
-            static_cast<uint64_t>(burst_airtime_ms) +
-            static_cast<uint64_t>(physical_sack_hold_ms) +
-            static_cast<uint64_t>(ack_repeat_tail_ms) +
-            static_cast<uint64_t>(decode_jitter_margin_ms);
-        if (adaptive_short_reanchor) {
-            ack_timeout_ms = std::max<uint32_t>(
-                ack_timeout_ms,
-                static_cast<uint32_t>(
-                    std::min<uint64_t>(repeat_covered_timeout_ms, 0xFFFFFFFFull)));
-        }
+                  physical_data_cw);
         arq_.setAckTimeout(ack_timeout_ms);
 
         LOG_MODEM(INFO,
-                  "Connection: ARQ window=%zu, timeout=%.2fs (data=%ums, burst=%ums, ack=%ums/control=%ums x%d), max_retries=%d, ack_batch=%u, sack_delay=%ums, sack_slides=%d, physical_sack_hold=%ums, tail_sack=%ums, ack_repeat=%d, ack_repeat_delay=%ums, ack_repeat_guard=%ums, cw=%d, z=%d, continuation_reanchor=%ums (OFDM %s %s)",
+                  "Connection: ARQ window=%zu, timeout=%.2fs (data=%ums, burst=%ums, ack=%ums/control=%ums x%d), max_retries=%d, ack_batch=%u, sack_delay=%ums, sack_slides=%d, physical_sack_hold=%ums, tail_sack=%ums, ack_repeat=%d, ack_repeat_delay=%ums, ack_repeat_guard=%ums, cw=%d, z=%d (OFDM %s %s)",
                   arq_.getWindowSize(),
                   ack_timeout_ms / 1000.0f,
                   timing.data_ms,
@@ -1209,7 +1180,6 @@ void Connection::configureArqForCurrentDataMode() {
                   arq_.getAckRepeatPeerBurstGuardMs(),
                   physical_data_cw,
                   physical_data_z,
-                  continuation_reanchor_ms,
                   modulationToString(data_modulation_),
                   codeRateToString(data_code_rate_));
     }
@@ -1279,14 +1249,12 @@ LatentRateCandidateGeometry Connection::latentRateCandidateGeometryFor(
     const uint32_t candidate_ceiling = connection_policy::burstAirtimeCeilingMs(
         mod, rate, /*sender_clean_group_streak=*/0);
     out.frames_per_cycle = connection_policy::wideOFDMBurstFrameBudget(
-        mod, rate, out.cw_count, candidate_window, candidate_ceiling,
-        /*continuation_reanchor_ms=*/0, lifting_z,
+        mod, rate, out.cw_count, candidate_window, candidate_ceiling, lifting_z,
         force_full_group_start
             ? connection_policy::kWideOFDMFullAnchorExtraMs
             : 0u);
     out.burst_airtime_ms = connection_policy::wideOFDMBurstAirtimeMs(
-        mod, rate, out.frames_per_cycle, out.cw_count,
-        /*continuation_reanchor_ms=*/0, lifting_z);
+        mod, rate, out.frames_per_cycle, out.cw_count, lifting_z);
     if (force_full_group_start && out.frames_per_cycle > 1) {
         out.burst_airtime_ms += connection_policy::kWideOFDMFullAnchorExtraMs;
     }
@@ -1405,25 +1373,15 @@ size_t Connection::burstAirtimeBudgetFrames(
         rateAdaptationActive() ? burst_clean_group_streak_ : 0;
     const uint32_t ceiling_ms = connection_policy::burstAirtimeCeilingMs(
         data_modulation_, data_code_rate_, trusted_clean_streak);
-    const uint32_t reanchor_ms =
-        connection_policy::shouldUseWideOFDMShortReanchor(
-            negotiated_mode_, data_modulation_, fading_index_)
-            ? connection_policy::wideOFDMShortReanchorChirpDurationMs()
-            : 0;
     return connection_policy::wideOFDMBurstFrameBudget(
         data_modulation_, data_code_rate_, data_frame_cw_count_, max_frames,
-        ceiling_ms, reanchor_ms, /*lifting_z=*/27,
+        ceiling_ms, /*lifting_z=*/27,
         force_full_group_start
             ? connection_policy::kWideOFDMFullAnchorExtraMs
             : 0u);
 }
 
 uint32_t Connection::unifiedBurstAckTimeoutMs(size_t burst_frames) const {
-    const uint32_t reanchor_ms =
-        connection_policy::shouldUseWideOFDMShortReanchor(
-            negotiated_mode_, data_modulation_, fading_index_)
-            ? connection_policy::wideOFDMShortReanchorChirpDurationMs()
-            : 0;
     // DATA and control frames are both short LDPC (z=27).
     constexpr int data_z = 27;
     // Single source of truth (testable across the whole mod/rate/cw/z matrix):
@@ -1436,7 +1394,7 @@ uint32_t Connection::unifiedBurstAckTimeoutMs(size_t burst_frames) const {
     // its shorter sliding delay, not necessarily the peer's full-burst coalesce hold).
     return connection_policy::unifiedBurstAckTimeoutMs(
         data_modulation_, data_code_rate_, data_frame_cw_count_, burst_frames, data_z,
-        wideOFDMControlModulationForData(data_modulation_), arq_.getSackDelay(), reanchor_ms);
+        wideOFDMControlModulationForData(data_modulation_), arq_.getSackDelay());
 }
 
 size_t Connection::prepareUnifiedBurstWindow(bool repair_turn) {

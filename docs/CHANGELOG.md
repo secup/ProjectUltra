@@ -10,6 +10,19 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — R11: the phantom short re-anchor term deleted from every airtime formula
+
+`shouldUseWideOFDMShortReanchor` has returned false since 2026-07-07 (the encoder's 100 ms
+continuation re-anchor was deleted in May, R4), yet its `continuation_reanchor_ms` / `reanchor_ms`
+parameter still ran through `wideOFDMWireBurstSamples`, `wideOFDMBurstAirtimeMs`,
+`wideOFDMBurstFrameBudget`, `wideOFDMSackDelayMs`, `computeWideOFDMAckTimeoutMs` and both
+unified-ACK-timeout functions, with the never-taken `adaptive_short_reanchor` branches of the ARQ
+setup and `ULTRA_SHORT_REANCHOR_CHIRP_MS`. All deleted. The parameter sat mid-signature in two of
+them, so each of the 25 calls was rewritten by argument position with a check that the dropped
+argument was the reanchor value. No behaviour change (the term was always 0). Two
+test_connection_policy cases that priced a 100 ms re-anchor (a configuration production never ran)
+now pin the zero-re-anchor formulas.
+
 ## 2026-12-04 — infrastructure map reconciled with the code (knob inventory)
 
 An audit of every `ULTRA_*` read in src/ and include/ against `docs/MODEM_INFRASTRUCTURE_MAP.md`

@@ -50,7 +50,7 @@ LatentRateController::RungGeometryTable productionGeometry(int frames) {
             candidate.rate, cw, 27);
         if (capacity <= FileTransferController::FILE_DATA_OVERHEAD) continue;
         const uint32_t burst_ms = connection_policy::wideOFDMBurstAirtimeMs(
-            candidate.mod, candidate.rate, static_cast<size_t>(frames), cw, 0, 27);
+            candidate.mod, candidate.rate, static_cast<size_t>(frames), cw, 27);
         table[r] = {
             static_cast<float>(capacity - FileTransferController::FILE_DATA_OVERHEAD),
             frames,
@@ -84,16 +84,14 @@ LatentRateController::RungGeometryTable mpg20SelectorGeometry(uint8_t incumbent)
             candidate.mod, candidate.rate, /*near_awgn_ofdm=*/false);
         const size_t frames = connection_policy::wideOFDMBurstFrameBudget(
             candidate.mod, candidate.rate, physical_cw, window,
-            kCampaignBaseCeilingMs,
-            /*continuation_reanchor_ms=*/0, lifting_z,
+            kCampaignBaseCeilingMs, lifting_z,
             force_full_group_start
                 ? connection_policy::kWideOFDMFullAnchorExtraMs
                 : 0u);
         const size_t capacity = v2::getFixedFramePayloadCapacityZ(
             candidate.rate, physical_cw, lifting_z);
         uint32_t burst_ms = connection_policy::wideOFDMBurstAirtimeMs(
-            candidate.mod, candidate.rate, frames, physical_cw,
-            /*continuation_reanchor_ms=*/0, lifting_z);
+            candidate.mod, candidate.rate, frames, physical_cw, lifting_z);
         if (force_full_group_start && frames > 1) {
             burst_ms += connection_policy::kWideOFDMFullAnchorExtraMs;
         }

@@ -231,9 +231,6 @@ inline uint32_t postProcessedTxDurationMs(
     return postProcessedTxDurationFromSamplesMs(
         waveform_samples, lead_in_ms, tail_ms, sample_rate);
 }
-inline constexpr uint32_t kWideOFDMShortReanchorDefaultMs = 100;
-inline constexpr uint32_t kWideOFDMShortReanchorMinMs = 100;
-inline constexpr uint32_t kWideOFDMShortReanchorMaxMs = 300;
 // ITU-R F.1487 design Doppler spreads, keyed to the channel class the link is
 // actually operating on (itu_r_f1487::good 0.1 Hz, ::moderate 0.5 Hz, ::poor 1.0 Hz;
 // models.cpp). The CW cap derives its Doppler from the measured fading_index
@@ -1820,8 +1817,7 @@ inline uint64_t wideOFDMWireBurstSamples(
         int cw_count = v2::kDefaultFixedFrameCodewords,
         int data_lifting_z = 27,
         bool force_full_group_start = false,
-        Modulation control_mod = Modulation::QPSK,
-        uint32_t continuation_reanchor_ms = 0) {
+        Modulation control_mod = Modulation::QPSK) {
     if (frame_count == 0) return 0;
 
     uint64_t samples = kWideOFDMFullAnchorExtraSamples;
@@ -1832,13 +1828,8 @@ inline uint64_t wideOFDMWireBurstSamples(
     samples += static_cast<uint64_t>(frame_count) *
                wideOFDMWireFrameSamplesForCodewords(
                    data_mod, data_rate, cw_count, data_lifting_z);
-    if (frame_count > 1) {
-        samples += static_cast<uint64_t>(frame_count - 1) *
-                   txGuardSamplesForMs(
-                       static_cast<int>(continuation_reanchor_ms));
-        if (force_full_group_start) {
-            samples += kWideOFDMFullAnchorExtraSamples;
-        }
+    if (frame_count > 1 && force_full_group_start) {
+        samples += kWideOFDMFullAnchorExtraSamples;
     }
     return samples;
 }
@@ -1934,38 +1925,6 @@ inline uint64_t followSkiRentalMs(double ofdm_bytes_per_s, const FollowReturnCos
     return static_cast<uint64_t>(std::min(t, 3.6e6));  // an hour bounds the arithmetic
 }
 
-inline uint32_t wideOFDMShortReanchorChirpDurationMs() {
-    static const uint32_t duration_ms = [] {
-        const char* value = std::getenv("ULTRA_SHORT_REANCHOR_CHIRP_MS");
-        if (!value || value[0] == '\0') {
-            return kWideOFDMShortReanchorDefaultMs;
-        }
-
-        char* end = nullptr;
-        const float parsed = std::strtof(value, &end);
-        if (end == value || !std::isfinite(parsed)) {
-            return kWideOFDMShortReanchorDefaultMs;
-        }
-        const uint32_t rounded = static_cast<uint32_t>(parsed + 0.5f);
-        return std::clamp<uint32_t>(rounded,
-                                    kWideOFDMShortReanchorMinMs,
-                                    kWideOFDMShortReanchorMaxMs);
-    }();
-    return duration_ms;
-}
-
-inline bool shouldUseWideOFDMShortReanchor(WaveformMode waveform,
-                                           Modulation modulation,
-                                           float fading_index) {
-    // Always false: the encoder emits no short-chirp continuation re-anchor
-    // (nothing rides between frames; docs/GROUP_SIZE_LEVER_2026_07_07.md §2.1),
-    // so every airtime/timeout model charges 0 ms per continuation. Kept so
-    // call sites need no churn; delete with the R4 sweep (REMOVAL_BACKLOG).
-    (void)waveform;
-    (void)modulation;
-    (void)fading_index;
-    return false;
-}
 
 // Exact physical timing for a serialized DATA frame. Unlike wideOFDMFrameTiming(),
 // this deliberately accepts the full uint8_t total_cw wire range: the single-block
@@ -2012,7 +1971,6 @@ inline uint32_t wideOFDMBurstAirtimeMs(Modulation mod,
                                        CodeRate rate,
                                        size_t frame_count,
                                        int cw_count = v2::kDefaultFixedFrameCodewords,
-                                       uint32_t continuation_reanchor_ms = 0,
                                        int data_lifting_z = 27) {
     if (frame_count == 0) {
         return 0;
@@ -2024,13 +1982,9 @@ inline uint32_t wideOFDMBurstAirtimeMs(Modulation mod,
     // particular, encodeBurstLight({one frame}) deliberately calls encodeFrame()
     // rather than encodeFrameLight(), so omitting this term for a singleton makes
     // its play-head and retry deadline 1.2 seconds early.
-    uint64_t burst_ms = static_cast<uint64_t>(frame_count) * timing.data_ms +
-                        kWideOFDMFullAnchorExtraMs;
-    if (frame_count > 1) {
-        // Continuations use light LTS-only preambles or an adaptive short reanchor.
-        burst_ms += static_cast<uint64_t>(frame_count - 1) *
-                    static_cast<uint64_t>(continuation_reanchor_ms);
-    }
+    // Continuations use light LTS-only preambles (no per-frame re-anchor).
+    const uint64_t burst_ms = static_cast<uint64_t>(frame_count) * timing.data_ms +
+                              kWideOFDMFullAnchorExtraMs;
     return static_cast<uint32_t>(std::min<uint64_t>(burst_ms, 0xFFFFFFFFull));
 }
 
@@ -2044,7 +1998,6 @@ inline size_t wideOFDMBurstFrameBudget(Modulation mod,
                                        int cw_count,
                                        size_t max_frames,
                                        uint32_t ceiling_ms,
-                                       uint32_t continuation_reanchor_ms = 0,
                                        int data_lifting_z = 27,
                                        uint32_t group_start_extra_ms = 0) {
     if (max_frames <= 1) {
@@ -2053,8 +2006,7 @@ inline size_t wideOFDMBurstFrameBudget(Modulation mod,
     size_t frames = 1;
     while (frames < max_frames) {
         const uint32_t airtime_ms = wideOFDMBurstAirtimeMs(
-            mod, rate, frames + 1, cw_count,
-            continuation_reanchor_ms, data_lifting_z);
+            mod, rate, frames + 1, cw_count, data_lifting_z);
         const uint64_t physical_signal_ms =
             static_cast<uint64_t>(airtime_ms) + group_start_extra_ms;
         if (physical_signal_ms > ceiling_ms) {
@@ -2099,11 +2051,9 @@ inline uint32_t burstAirtimeCeilingMs(Modulation mod,
 inline uint32_t wideOFDMSackDelayMs(Modulation mod,
                                     CodeRate rate,
                                     size_t window_size,
-                                    int cw_count = v2::kDefaultFixedFrameCodewords,
-                                    uint32_t continuation_reanchor_ms = 0) {
+                                    int cw_count = v2::kDefaultFixedFrameCodewords) {
     const uint32_t burst_ms = wideOFDMBurstAirtimeMs(
-        mod, rate, std::max<size_t>(1, window_size), cw_count,
-        continuation_reanchor_ms);
+        mod, rate, std::max<size_t>(1, window_size), cw_count);
     return burst_ms + kCarrierSenseSackCoalesceMs;
 }
 
@@ -2353,20 +2303,17 @@ inline uint32_t computeWideOFDMAckTimeoutMs(Modulation mod,
                                             size_t window_size,
                                             uint32_t sack_delay_ms,
                                             int ack_repeat_count,
-                                            int cw_count = v2::kDefaultFixedFrameCodewords,
-                                            uint32_t continuation_reanchor_ms = 0) {
+                                            int cw_count = v2::kDefaultFixedFrameCodewords) {
     const int sanitized_cw_count = v2::sanitizeFixedFrameCodewords(cw_count);
     const OFDMFrameTiming timing = wideOFDMFrameTiming(mod, rate, sanitized_cw_count);
 
     const uint32_t ack_copies = static_cast<uint32_t>(std::clamp(ack_repeat_count, 1, 3));
     const size_t window_frames = std::max<size_t>(1, window_size);
     const uint32_t tx_burst_ms = wideOFDMBurstAirtimeMs(
-        mod, rate, window_frames, sanitized_cw_count,
-        continuation_reanchor_ms);
+        mod, rate, window_frames, sanitized_cw_count);
     const uint32_t physical_sack_hold_ms = std::max<uint32_t>(
         sack_delay_ms,
-        wideOFDMSackDelayMs(mod, rate, window_frames, sanitized_cw_count,
-                            continuation_reanchor_ms));
+        wideOFDMSackDelayMs(mod, rate, window_frames, sanitized_cw_count));
     const uint32_t ack_path_ms = ack_copies * timing.ack_ms + physical_sack_hold_ms;
 
     constexpr uint32_t audio_chain_rtt_margin_ms = 700;
@@ -2405,14 +2352,13 @@ inline uint32_t unifiedBurstAckTimeoutFromPhysicalGeometryMs(
         uint32_t remaining_data_ms,
         uint32_t max_data_frame_ms,
         Modulation control_mod,
-        uint32_t reliability_extra_anchor_ms,
-        uint32_t reanchor_ms = 0) {
+        uint32_t reliability_extra_anchor_ms) {
     const OFDMFrameTiming control_timing =
         wideOFDMFrameTiming(control_mod, CodeRate::R1_4);
     const uint32_t rx_response_ms = remaining_data_ms / 2u + 3000u;
     const uint32_t decode_margin_ms =
         std::max<uint32_t>(700, max_data_frame_ms / 2u) + 700u;
-    const uint32_t ack_return_ms = control_timing.ack_ms + reanchor_ms;
+    const uint32_t ack_return_ms = control_timing.ack_ms;
     constexpr uint32_t kRoundTripSlackMs = 1500;
     const uint64_t total = static_cast<uint64_t>(burst_ms) + rx_response_ms +
                            decode_margin_ms + ack_return_ms +
@@ -2426,8 +2372,7 @@ inline uint32_t unifiedBurstAckTimeoutMs(Modulation data_mod,
                                          size_t burst_frames,
                                          int data_lifting_z,
                                          Modulation control_mod,
-                                         uint32_t configured_sack_delay_ms,
-                                         uint32_t reanchor_ms = 0) {
+                                         uint32_t configured_sack_delay_ms) {
     const int sanitized_cw = v2::sanitizeFixedFrameCodewords(cw_count);
     const size_t frames = std::max<size_t>(1, burst_frames);
     const uint64_t frame_samples = wideOFDMWireFrameSamplesForCodewords(
@@ -2436,7 +2381,7 @@ inline uint32_t unifiedBurstAckTimeoutMs(Modulation data_mod,
     // lead/tail samples. This includes the descriptor control frame for N>1.
     const uint64_t waveform_samples = wideOFDMWireBurstSamples(
         data_mod, data_rate, frames, sanitized_cw, data_lifting_z,
-        /*force_full_group_start=*/false, control_mod, reanchor_ms);
+        /*force_full_group_start=*/false, control_mod);
     const uint32_t burst_ms =
         postProcessedTxDurationFromSamplesMs(waveform_samples);
     // (2) receiver response envelope (BUG-ACK-TIMEOUT-DOUBLECOUNT). On the burst
@@ -2456,8 +2401,7 @@ inline uint32_t unifiedBurstAckTimeoutMs(Modulation data_mod,
         burst_ms,
         sampleDurationCeilMs(remaining_data_samples),
         sampleDurationCeilMs(frame_samples), control_mod,
-        frames > 1 ? kWideOFDMFullAnchorExtraMs : 0u,
-        reanchor_ms);
+        frames > 1 ? kWideOFDMFullAnchorExtraMs : 0u);
 }
 
 inline uint32_t bitsPerMCDPSKCarrier(Modulation mod) {

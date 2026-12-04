@@ -202,17 +202,11 @@ void test_wide_ofdm_timing_and_timeout() {
     const auto qpsk_r23_8cw = wideOFDMFrameTiming(Modulation::QPSK, CodeRate::R2_3, 8);
     const uint32_t qpsk_r23_w8_burst_ms = wideOFDMBurstAirtimeMs(
         Modulation::QPSK, CodeRate::R2_3, 8, 8);
-    const uint32_t qpsk_r23_w8_reanchor_burst_ms = wideOFDMBurstAirtimeMs(
-        Modulation::QPSK, CodeRate::R2_3, 8, 8, kWideOFDMShortReanchorDefaultMs);
     CHECK(qpsk_r23_w8_burst_ms == 8 * qpsk_r23_8cw.data_ms + kWideOFDMFullAnchorExtraMs,
           "coherent QPSK R2/3 8-CW burst airtime should include the first-frame chirp anchor");
-    CHECK(qpsk_r23_w8_reanchor_burst_ms ==
-              qpsk_r23_w8_burst_ms + 7 * kWideOFDMShortReanchorDefaultMs,
-          "adaptive short reanchors should extend every continuation frame in the physical burst");
-    CHECK(wideOFDMSackDelayMs(Modulation::QPSK, CodeRate::R2_3, 8, 8,
-                              kWideOFDMShortReanchorDefaultMs) ==
-              qpsk_r23_w8_reanchor_burst_ms + kCarrierSenseSackCoalesceMs,
-          "coherent fading SACK delay should hold through adaptive reanchor burst airtime");
+    CHECK(wideOFDMSackDelayMs(Modulation::QPSK, CodeRate::R2_3, 8, 8) ==
+              qpsk_r23_w8_burst_ms + kCarrierSenseSackCoalesceMs,
+          "coherent SACK delay should hold through the physical burst airtime");
 
     const auto qam16_r14 = wideOFDMFrameTiming(Modulation::QAM16, CodeRate::R1_4);
     CHECK(wideOFDMSlidingSackDelayMs(Modulation::QAM16, CodeRate::R1_4) ==
@@ -735,7 +729,7 @@ void test_candidate_specific_burst_geometry() {
           "8PSK R2/3 candidate fits five normalized frames at the base ceiling");
     CHECK(wideOFDMBurstFrameBudget(
               Modulation::QAM8, CodeRate::R2_3, qam8_r23_cw, 16,
-              kBaseCeilingMs, /*continuation_reanchor_ms=*/0,
+              kBaseCeilingMs,
               /*data_lifting_z=*/27, kWideOFDMFullAnchorExtraMs) == 4,
           "8PSK full-anchor repair fits only four frames at the base ceiling");
 
@@ -751,7 +745,7 @@ void test_candidate_specific_burst_geometry() {
           "the escalated 8PSK candidate fits eight frames, not observed-M frames");
     CHECK(wideOFDMBurstFrameBudget(
               Modulation::QAM8, CodeRate::R2_3, qam8_r23_cw, 16,
-              dense_ceiling, /*continuation_reanchor_ms=*/0,
+              dense_ceiling,
               /*data_lifting_z=*/27, kWideOFDMFullAnchorExtraMs) == 7,
           "the escalated full-anchor repair fits seven frames, not eight");
 
@@ -834,7 +828,7 @@ void test_unified_burst_ack_timeout() {
                         // SACK hold measured 0-1 ms over 124 groups) + (1-CW ack return).
                         // decode margin / turnaround slack are headroom on top.
                         const uint32_t burst =
-                            wideOFDMBurstAirtimeMs(m, r, frames, cw, 0, z);
+                            wideOFDMBurstAirtimeMs(m, r, frames, cw, z);
                         const uint32_t data_ms =
                             wideOFDMFrameTiming(m, r, cw, z).data_ms;
                         const uint32_t rx_response =
@@ -867,7 +861,7 @@ void test_unified_burst_ack_timeout() {
     const uint32_t e5_to = unifiedBurstAckTimeoutMs(
         Modulation::QPSK, CodeRate::R2_3, 8, 5, 27, control_mod, cfg_sack);
     const uint32_t e5_burst =
-        wideOFDMBurstAirtimeMs(Modulation::QPSK, CodeRate::R2_3, 5, 8, 0, 27);
+        wideOFDMBurstAirtimeMs(Modulation::QPSK, CodeRate::R2_3, 5, 8, 27);
     const uint32_t e5_data_ms =
         wideOFDMFrameTiming(Modulation::QPSK, CodeRate::R2_3, 8, 27).data_ms;
     const uint32_t e5_rx_response =
@@ -1653,14 +1647,11 @@ void test_stale_snr_sentinel_is_screened_from_decisions() {
 void test_inflight_ack_timeout_scales_with_frames() {
     const auto mod = Modulation::QAM8;
     const auto rate = CodeRate::R2_3;
-    const uint32_t reanchor = connection_policy::wideOFDMShortReanchorChirpDurationMs();
     const int cw = 12;
 
     auto timeout_for = [&](size_t n) {
-        const uint32_t sack_hold = connection_policy::wideOFDMSackDelayMs(
-            mod, rate, n, cw, reanchor);
-        return connection_policy::computeWideOFDMAckTimeoutMs(
-            mod, rate, n, sack_hold, 1, cw, reanchor);
+        const uint32_t sack_hold = connection_policy::wideOFDMSackDelayMs(mod, rate, n, cw);
+        return connection_policy::computeWideOFDMAckTimeoutMs(mod, rate, n, sack_hold, 1, cw);
     };
 
     // MONOTONE: more frames in flight can never mean a shorter wait. This is what makes
@@ -1683,10 +1674,9 @@ void test_inflight_ack_timeout_scales_with_frames() {
     // what the legacy scalar path computes — the knob is a reduction for SMALL bursts, not
     // a re-tuning of the configured bound.
     for (size_t win : {size_t{4}, size_t{8}, size_t{16}}) {
-        const uint32_t sack_hold = connection_policy::wideOFDMSackDelayMs(
-            mod, rate, win, cw, reanchor);
+        const uint32_t sack_hold = connection_policy::wideOFDMSackDelayMs(mod, rate, win, cw);
         const uint32_t scalar = connection_policy::computeWideOFDMAckTimeoutMs(
-            mod, rate, win, sack_hold, 1, cw, reanchor);
+            mod, rate, win, sack_hold, 1, cw);
         CHECK(timeout_for(win) == scalar,
               "table[window] must reproduce the legacy scalar exactly (win=" << win << ")");
     }

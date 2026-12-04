@@ -892,13 +892,8 @@ struct ConnectionAdaptiveTestAccess {
         const uint32_t ceiling_ms = connection_policy::burstAirtimeCeilingMs(
             mod, rate,
             clean_streak >= 0 ? clean_streak : c.burst_clean_group_streak_);
-        const uint32_t reanchor_ms =
-            connection_policy::shouldUseWideOFDMShortReanchor(
-                c.negotiated_mode_, mod, c.fading_index_)
-                ? connection_policy::wideOFDMShortReanchorChirpDurationMs()
-                : 0;
         return connection_policy::wideOFDMBurstFrameBudget(
-            mod, rate, cw, window, ceiling_ms, reanchor_ms,
+            mod, rate, cw, window, ceiling_ms,
             /*lifting_z=*/27,
             connection_policy::kWideOFDMFullAnchorExtraMs);
     }
