@@ -213,13 +213,111 @@ bool isFrameEvent(const ParsedEvent& event) {
     return event.event == "frame.rx" || event.event == "decode.fail";
 }
 
+std::optional<StationAction> actionFromEvent(const ParsedEvent& event) {
+    StationAction action;
+    action.t_ms = event.t_ms < 0 ? 0 : event.t_ms;
+    action.source_event = event.component + "." + event.event;
+    auto readMode = [&](StationAction& a) {
+        if (auto wf = firstStringField(event.fields, {"waveform"})) {
+            if (auto parsed = parseWaveformMode(*wf)) {
+                a.waveform = *parsed;
+                a.has_waveform = true;
+            }
+        }
+        if (auto mod = firstStringField(event.fields, {"mod", "modulation"})) {
+            if (auto parsed = parseModulation(*mod)) {
+                a.modulation = *parsed;
+                a.has_modulation = true;
+            }
+        }
+        if (auto rate = firstStringField(event.fields, {"rate", "code_rate"})) {
+            if (auto parsed = parseCodeRate(*rate)) {
+                a.code_rate = *parsed;
+                a.has_code_rate = true;
+            }
+        }
+        if (auto cw = firstIntField(event.fields, {"cw", "cw_count"})) {
+            a.cw_count = *cw;
+        }
+    };
+
+    if (event.event == "session.state") {
+        const auto state = firstStringField(event.fields, {"state"});
+        if (!state) return std::nullopt;
+        // protocol::ConnectionState order (connection.hpp).
+        static const char* const kStates[] = {"disconnected", "probing", "connecting",
+                                              "connected", "disconnecting"};
+        for (int i = 0; i < 5; ++i) {
+            if (json::lowerCopy(*state) == kStates[i]) {
+                action.kind = StationAction::Kind::ConnectionState;
+                action.state = i;
+                return action;
+            }
+        }
+        return std::nullopt;  // started / stopped / manual_snapshot: recorder states
+    }
+    if (event.event == "waveform.negotiated") {
+        readMode(action);
+        if (action.has_modulation) {
+            action.kind = StationAction::Kind::DataMode;
+            return action;
+        }
+        if (!action.has_waveform) return std::nullopt;
+        action.kind = StationAction::Kind::Waveform;
+        return action;
+    }
+    if (event.event == "ping.tx") {
+        const auto kind = firstStringField(event.fields, {"kind"});
+        if (!kind || *kind != "pong") return std::nullopt;
+        action.kind = StationAction::Kind::PongSent;
+        return action;
+    }
+    if (event.event == "phy_mask") {
+        action.kind = StationAction::Kind::PhyMask;
+        action.enabled = json::boolValue(event.fields, "enabled").value_or(true);
+        return action;
+    }
+    if (event.event == "handshake.confirmed") {
+        action.kind = StationAction::Kind::HandshakeConfirmed;
+        return action;
+    }
+    if (event.event == "connect_waveform") {
+        readMode(action);
+        if (!action.has_waveform) return std::nullopt;
+        action.kind = StationAction::Kind::ConnectWaveform;
+        return action;
+    }
+    if (event.event == "tone_ack.arm") {
+        const auto window = firstIntField(event.fields, {"window_ms"});
+        if (!window || *window <= 0) return std::nullopt;
+        action.kind = StationAction::Kind::ToneAckArm;
+        action.window_ms = static_cast<uint32_t>(*window);
+        return action;
+    }
+    if (event.event == "waveform.crossing") {
+        readMode(action);
+        if (!action.has_waveform || !action.has_modulation || !action.has_code_rate) {
+            return std::nullopt;
+        }
+        action.kind = StationAction::Kind::Crossing;
+        return action;
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 std::optional<protocol::WaveformMode> parseWaveformMode(std::string value) {
     value = json::upperCopy(json::trim(value));
     std::replace(value.begin(), value.end(), '_', '-');
-    if (value == "MC-DPSK" || value == "MCDPSK" || value == "MC DPSK") {
+    if (value == "MC-DPSK" || value == "MCDPSK" || value == "MC DPSK" ||
+        value.rfind("MC-DPSK ", 0) == 0) {  // GUI WAVEFORM_CHANGE label "MC-DPSK 8 carriers"
         return protocol::WaveformMode::MC_DPSK;
+    }
+    // The GUI journals the narrowband waveform by its display label, "OFDM 500 Hz"
+    // (app.cpp waveformDisplayName); unparsed, a 500 Hz session replayed as MC-DPSK.
+    if (value.rfind("OFDM 500", 0) == 0) {
+        return protocol::WaveformMode::OFDM_NARROW;
     }
     if (value == "OFDM-CHIRP" || value == "OFDMCHIRP") {
         return protocol::WaveformMode::OFDM_CHIRP;
@@ -233,6 +331,9 @@ std::optional<protocol::WaveformMode> parseWaveformMode(std::string value) {
     }
     if (value == "AUTO") {
         return protocol::WaveformMode::AUTO;
+    }
+    if (value == "MFSK") {  // the 16-FSK connect waveform (CONNECT retries)
+        return protocol::WaveformMode::MFSK;
     }
     return std::nullopt;
 }
@@ -250,6 +351,9 @@ std::optional<Modulation> parseModulation(std::string value) {
     if (value == "QAM32" || value == "32QAM") return Modulation::QAM32;
     if (value == "QAM64" || value == "64QAM") return Modulation::QAM64;
     if (value == "QAM256" || value == "256QAM") return Modulation::QAM256;
+    // The MC-DPSK session rungs, as modulationToString names them ('-' became '_' above).
+    if (value == "16FSK" || value == "MFSK16") return Modulation::MFSK16;
+    if (value == "16FSK_F" || value == "MFSK16_FAST") return Modulation::MFSK16_FAST;
     return std::nullopt;
 }
 
@@ -424,6 +528,10 @@ ParsedTimeline parseEventTimeline(const std::string& jsonl,
             }
         }
 
+        if (auto action = actionFromEvent(event)) {
+            timeline.actions.push_back(*action);
+        }
+
         if (isFrameEvent(event)) {
             auto frame = frameFromFields(event, current, FrameObservation::Origin::Live);
             timeline.live_frames.push_back(std::move(frame));
@@ -445,6 +553,9 @@ ParsedTimeline parseEventTimeline(const std::string& jsonl,
 
     std::sort(timeline.mode_events.begin(), timeline.mode_events.end(),
               [](const ModeSpec& a, const ModeSpec& b) { return a.t_ms < b.t_ms; });
+    // Journal order breaks ties: two protocol callbacks in one millisecond keep their order.
+    std::stable_sort(timeline.actions.begin(), timeline.actions.end(),
+                     [](const StationAction& a, const StationAction& b) { return a.t_ms < b.t_ms; });
     return timeline;
 }
 

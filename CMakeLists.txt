@@ -682,12 +682,13 @@ if(ULTRA_BUILD_TOOLS)
     )
     target_link_libraries(channel_discriminator_probe PRIVATE ultra_core ota_channel_core)
 
+    # The replay drives the station's ModemEngine (the GUI's receiver), compiled once in
+    # ultra_modem_engine_tools - not a hand-configured StreamingDecoder.
     add_library(ultra_replay_lib STATIC
         src/replay/bundle_loader.cpp
         src/replay/event_timeline.cpp
         src/replay/replay_runner.cpp
         src/replay/divergence_report.cpp
-        ${ULTRA_STREAMING_DECODER_SOURCES}
     )
     ultra_enable_tool_test_warnings(
         src/replay/bundle_loader.cpp
@@ -699,7 +700,7 @@ if(ULTRA_BUILD_TOOLS)
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${CMAKE_CURRENT_SOURCE_DIR}/tools
     )
-    target_link_libraries(ultra_replay_lib PUBLIC ultra_tool_wav_io)
+    target_link_libraries(ultra_replay_lib PUBLIC ultra_modem_engine_tools ultra_tool_wav_io)
 
     add_executable(ultra_replay
         tools/ultra_replay.cpp

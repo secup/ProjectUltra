@@ -50,6 +50,10 @@ struct DivergenceReport {
     std::vector<DivergenceRow> rows;
     std::vector<ModeSpec> live_mode_events;
     std::vector<ModeSpec> replay_mode_events;
+    // Every replay frame in decode order, keyed or not (decode failures and PINGs carry no
+    // sequence, so `rows` leaves them out). The JSON report's "replay_frames" array; the
+    // corpus fingerprint (tools/replay_corpus.sh) is built from it.
+    std::vector<FrameObservation> replay_frames;
     std::vector<std::string> warnings;
 };
 

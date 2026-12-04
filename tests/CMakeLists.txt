@@ -289,7 +289,6 @@ add_test(NAME ImageUtil COMMAND test_image_util)
 if(TARGET ultra_replay_lib)
     add_executable(test_replay
         test_replay.cpp
-        ../src/gui/modem/streaming_encoder.cpp
     )
     target_include_directories(test_replay PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../src

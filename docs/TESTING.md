@@ -107,8 +107,14 @@ results by the rules above (paired, interleaved, n ≥ 8).
 ## Replay and measurement tools
 
 ```bash
-# Replay a diagnostics bundle (Report button / ultra_report) through the live decoder
-./build/ultra_replay --bundle report.zip [--realtime]
+# Replay a bundle through the station's receiver (a synchronous ModemEngine driven by the
+# bundle's journal); a gate run with --record becomes bundles via tools/make_replay_bundle.sh
+./build/ultra_replay --bundle report.zip [--json out.json] [--realtime]
+
+# Prove a refactor decodes the recorded corpus identically (docs/REPLAY_CORPUS.md)
+tools/replay_corpus.sh --build build --out /tmp/fp_A
+tools/replay_corpus.sh --build ../PU-refactor/build --out /tmp/fp_B
+tools/replay_corpus.sh --compare /tmp/fp_A /tmp/fp_B
 
 # Frame / ACK error rate through the real encoder and decoder over a channel model
 ./build/measure_ack_fer --snr 20 --config data4_full --channel good --mod qpsk --rate r2_3 --seed 1 --n 200

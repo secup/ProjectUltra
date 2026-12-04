@@ -206,6 +206,12 @@ void parseManifest(Bundle& bundle) {
     if (!bundle.initial_mode_available) {
         bundle.warnings.push_back("manifest has no initial_mode; replay will infer/assume from events");
     }
+    if (auto call = json::stringValue(bundle.manifest_json, "local_call")) {
+        bundle.local_call = *call;
+    }
+    if (auto call = json::stringValue(bundle.manifest_json, "peer_call")) {
+        bundle.peer_call = *call;
+    }
 }
 
 } // namespace
@@ -225,6 +231,8 @@ Bundle::Bundle(Bundle&& other) noexcept
       events_jsonl(std::move(other.events_jsonl)),
       initial_mode(std::move(other.initial_mode)),
       initial_mode_available(other.initial_mode_available),
+      local_call(std::move(other.local_call)),
+      peer_call(std::move(other.peer_call)),
       audio_start_t_ms(other.audio_start_t_ms),
       audio_start_assumed(other.audio_start_assumed),
       sample_rate(other.sample_rate),
@@ -248,6 +256,8 @@ Bundle& Bundle::operator=(Bundle&& other) noexcept {
         events_jsonl = std::move(other.events_jsonl);
         initial_mode = std::move(other.initial_mode);
         initial_mode_available = other.initial_mode_available;
+        local_call = std::move(other.local_call);
+        peer_call = std::move(other.peer_call);
         audio_start_t_ms = other.audio_start_t_ms;
         audio_start_assumed = other.audio_start_assumed;
         sample_rate = other.sample_rate;

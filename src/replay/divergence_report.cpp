@@ -326,6 +326,9 @@ void jsonFrame(std::ostringstream& out, const FrameObservation& frame) {
     optNum("sync_corr", frame.sync_corr);
     optNum("cfo_hz", frame.cfo_hz);
     optNum("llr_abs_mean", frame.llr_abs_mean);
+    out << ",\"payload_hash\":\"" << json::escape(frame.payload_hash) << "\"";
+    out << ",\"burst_group\":" << frame.burst_group;
+    out << ",\"burst_index\":" << frame.burst_index;
     out << "}";
 }
 
@@ -340,6 +343,7 @@ DivergenceReport compareTimelines(const ParsedTimeline& live,
     report.warnings.insert(report.warnings.end(), replay.warnings.begin(), replay.warnings.end());
     report.summary.live_frames = live.live_frames.size();
     report.summary.replay_frames = replay.frames.size();
+    report.replay_frames = replay.frames;
 
     size_t unkeyed_live = 0;
     size_t unkeyed_replay = 0;
@@ -523,6 +527,16 @@ std::string renderJsonReport(const DivergenceReport& report) {
         if (row.has_replay) jsonFrame(out, row.replay); else out << "null";
         out << "}";
         if (i + 1 != report.rows.size()) {
+            out << ",";
+        }
+        out << "\n";
+    }
+    out << "  ],\n";
+    out << "  \"replay_frames\": [\n";
+    for (size_t i = 0; i < report.replay_frames.size(); ++i) {
+        out << "    ";
+        jsonFrame(out, report.replay_frames[i]);
+        if (i + 1 != report.replay_frames.size()) {
             out << ",";
         }
         out << "\n";

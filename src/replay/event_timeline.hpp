@@ -53,6 +53,44 @@ struct FrameObservation {
     std::optional<float> sync_corr;
     std::optional<float> cfo_hz;
     std::optional<float> llr_abs_mean;
+    // FNV-1a 64 of the decoded frame bytes (replay frames only; empty for live
+    // journal frames, which carry no payload). tools/replay_corpus.sh fingerprints it.
+    std::string payload_hash;
+    // A burst-group member: the group's sequence and the member's index (-1 otherwise).
+    int burst_group = -1;
+    int burst_index = -1;
+    std::string source_event;
+};
+
+// What the station's protocol layer did to its modem, in time order: the replay runner applies
+// these to its ModemEngine the way StationCore / wireModemToProtocol do in ultra_gui and ultra_tnc.
+// Parsed from the journal (session.state, waveform.negotiated, ping.tx) and from the "replay"
+// events tools/make_replay_bundle.sh adds from the station's GUI log (phy_mask, handshake.confirmed,
+// connect_waveform, waveform.crossing, tone_ack.arm), which the journal does not record.
+struct StationAction {
+    enum class Kind {
+        ConnectionState,     // state: protocol::ConnectionState as int
+        Waveform,            // the negotiated waveform (setModeNegotiatedCallback)
+        DataMode,            // modulation/rate/cw (setDataModeChangedCallback)
+        PongSent,            // the responder PONGed: bare-chirp PING reception off
+        PhyMask,             // PHY_MASK_V1 negotiated: carrier-LDPC interleaver
+        HandshakeConfirmed,  // setHandshakeComplete(true)
+        ConnectWaveform,     // CONNECT retries moved to 16-FSK (MFSK) or back (MC_DPSK)
+        Crossing,            // waveform follow: crossConnectedWaveform
+        ToneAckArm,          // the sender armed its tone-ACK monitor (Connection, after a burst)
+    };
+    int64_t t_ms = 0;
+    Kind kind = Kind::ConnectionState;
+    int state = 0;
+    bool enabled = false;
+    protocol::WaveformMode waveform = protocol::WaveformMode::MC_DPSK;
+    bool has_waveform = false;
+    Modulation modulation = Modulation::DQPSK;
+    bool has_modulation = false;
+    CodeRate code_rate = CodeRate::R1_4;
+    bool has_code_rate = false;
+    int cw_count = 0;
+    uint32_t window_ms = 0;
     std::string source_event;
 };
 
@@ -60,6 +98,7 @@ struct ParsedTimeline {
     ModeSpec initial_mode;
     bool initial_mode_assumed = true;
     std::vector<ModeSpec> mode_events;
+    std::vector<StationAction> actions;
     std::vector<FrameObservation> live_frames;
     std::vector<std::string> warnings;
 };

@@ -1,6 +1,6 @@
 #include "diagnostics/audio_ring.hpp"
 #include "diagnostics/report_bundle.hpp"
-#include "gui/modem/streaming_encoder.hpp"
+#include "gui/modem/modem_engine.hpp"
 #include "helpers/temp_dir.hpp"
 #include "replay/bundle_loader.hpp"
 #include "replay/divergence_report.hpp"
@@ -210,20 +210,12 @@ void test_runner_replays_clean_mcdpsk_bundle() {
     ultra::test::TempDir tmp("ultra_replay_runner");
     CHECK(tmp.valid(), "temp dir should be available");
 
-    constexpr uint16_t seq = 17;
-    ultra::Bytes payload(32);
-    for (size_t i = 0; i < payload.size(); ++i) {
-        payload[i] = static_cast<uint8_t>('A' + (i % 26));
-    }
-    auto data = v2::DataFrame::makeData("ALPHA", "BRAVO", seq,
-                                        payload, ultra::CodeRate::R1_4);
-
-    ultra::gui::StreamingEncoder encoder;
-    encoder.setMode(ultra::protocol::WaveformMode::MC_DPSK);
-    encoder.setMCDPSKConfig(ultra::mc_dpsk_presets::level8());
-    encoder.setDataMode(ultra::Modulation::DQPSK, ultra::CodeRate::R1_4);
-    auto encoded = encoder.encodeFrame(data.serialize());
-    CHECK(!encoded.empty(), "streaming encoder should produce replay fixture audio");
+    // The CONNECT exactly as a station sends it (ModemEngine::transmit from the idle state, as
+    // `ultra ptx connect` does); the replay hears it as the idle responder BRAVO.
+    auto connect = v2::ConnectFrame::makeConnect("ALPHA", "BRAVO", 0xFF, 0x00);
+    ultra::gui::ModemEngine tx;
+    auto encoded = tx.transmit(connect.serialize());
+    CHECK(!encoded.empty(), "ModemEngine should produce replay fixture audio");
 
     std::vector<float> audio;
     appendSilence(audio, 48000);
@@ -235,24 +227,19 @@ void test_runner_replays_clean_mcdpsk_bundle() {
     input.staging_dir = tmp.child("runner_staging");
     input.manifest_json =
         "{\"schema\":1,\"session_id\":\"runner\","
-        "\"initial_mode\":{\"waveform\":\"MC-DPSK\",\"mod\":\"DQPSK\","
-        "\"rate\":\"R1/4\",\"cw\":1,\"connected\":true},"
+        "\"local_call\":\"BRAVO\",\"peer_call\":\"ALPHA\","
+        "\"initial_mode\":{\"waveform\":\"MC-DPSK\",\"mod\":\"DBPSK\","
+        "\"rate\":\"R1/4\",\"cw\":1,\"connected\":false},"
         "\"audio\":{\"sample_rate\":48000,\"rx_samples\":" +
         std::to_string(audio.size()) + ",\"start_t_ms\":0}}\n";
     input.events_jsonl =
         "{\"schema\":1,\"seq\":1,\"t_ms\":0,\"component\":\"session\","
         "\"event\":\"session.state\",\"privacy\":\"redacted\","
-        "\"fields\":{\"state\":\"connected\"}}\n"
-        "{\"schema\":1,\"seq\":2,\"t_ms\":0,\"component\":\"protocol\","
-        "\"event\":\"waveform.negotiated\",\"privacy\":\"redacted\","
-        "\"fields\":{\"waveform\":\"MC-DPSK\",\"mod\":\"DQPSK\","
-        "\"rate\":\"R1/4\",\"cw\":1}}\n"
-        "{\"schema\":1,\"seq\":3,\"t_ms\":1800,\"component\":\"phy\","
+        "\"fields\":{\"state\":\"started\"}}\n"
+        "{\"schema\":1,\"seq\":2,\"t_ms\":3500,\"component\":\"protocol\","
         "\"event\":\"frame.rx\",\"privacy\":\"redacted\",\"fields\":{"
-        "\"waveform\":\"MC-DPSK\",\"frame_type\":\"DATA\",\"seq\":" +
-        std::to_string(seq) + ",\"payload_len\":" +
-        std::to_string(payload.size()) + ",\"total_cw\":" +
-        std::to_string(data.total_cw) + "}}\n";
+        "\"frame_type\":\"CONNECT\",\"seq\":0,\"bytes\":" +
+        std::to_string(connect.serialize().size()) + "}}\n";
     input.rx_audio = snapshotFromFloatAudio(audio);
     input.config_json = "{}\n";
     input.operator_log = "log\n";
@@ -274,7 +261,33 @@ void test_runner_replays_clean_mcdpsk_bundle() {
 
     CHECK(report.summary.live_frames == 1, "runner fixture should have one live frame");
     CHECK(report.summary.replay_frames == 1, "runner fixture should have one replay frame");
+    if (report.summary.exact_matches != 1) {
+        std::cout << ultra::replay::renderTextReport(report);
+    }
     CHECK(report.summary.exact_matches == 1, "runner fixture should match exactly");
+    CHECK(report.replay_frames.size() == 1, "report should carry the replay frame sequence");
+    CHECK(report.replay_frames.front().payload_hash.size() == 16,
+          "replay frame should carry a 64-bit payload hash");
+    const std::string json = ultra::replay::renderJsonReport(report);
+    CHECK(json.find("\"replay_frames\"") != std::string::npos &&
+              json.find(report.replay_frames.front().payload_hash) != std::string::npos,
+          "JSON report should list replay frames with their payload hash");
+}
+
+void test_gui_waveform_labels_parse() {
+    // The GUI journals waveform.negotiated with its display labels (app.cpp waveformDisplayName
+    // and the WAVEFORM_CHANGE names); a 500 Hz session must not replay as MC-DPSK.
+    auto narrow = ultra::replay::parseWaveformMode("OFDM 500 Hz");
+    CHECK(narrow && *narrow == ultra::protocol::WaveformMode::OFDM_NARROW,
+          "\"OFDM 500 Hz\" should parse as OFDM_NARROW");
+    auto wide = ultra::replay::parseWaveformMode("OFDM");
+    CHECK(wide && *wide == ultra::protocol::WaveformMode::OFDM_CHIRP,
+          "\"OFDM\" should parse as OFDM_CHIRP");
+    auto fsk = ultra::replay::parseModulation("16FSK-F");
+    CHECK(fsk && *fsk == ultra::Modulation::MFSK16_FAST, "\"16FSK-F\" should parse as MFSK16_FAST");
+    auto mc = ultra::replay::parseWaveformMode("MC-DPSK 8 carriers");
+    CHECK(mc && *mc == ultra::protocol::WaveformMode::MC_DPSK,
+          "\"MC-DPSK 8 carriers\" should parse as MC_DPSK");
 }
 
 void test_live_decode_failed_but_replay_succeeds() {
@@ -343,6 +356,7 @@ int main() {
     test_replay_only_sync_is_flagged();
     test_reused_sequence_matches_by_type_and_time();
     test_sparse_old_jsonl_degrades_gracefully();
+    test_gui_waveform_labels_parse();
 
     if (tests_failed != 0) {
         std::cout << "Replay tests failed: " << tests_failed << "\n";

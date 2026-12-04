@@ -2,6 +2,7 @@
 #include "replay/divergence_report.hpp"
 #include "replay/event_timeline.hpp"
 #include "replay/replay_runner.hpp"
+#include "ultra/build_info.hpp"
 
 #include <filesystem>
 #include <cstdlib>
@@ -22,9 +23,12 @@ struct Args {
 void printUsage() {
     std::cout
         << "ultra_replay --bundle <report.zip> [--json out.json] [--realtime] "
-           "[--audio-side rx|tx]\n\n"
-        << "Replays a ProjectUltra diagnostics bundle through the live StreamingDecoder\n"
-        << "and compares replay frame outcomes against events/session.jsonl.\n\n"
+           "[--audio-side rx|tx] | --version\n\n"
+        << "Replays a ProjectUltra diagnostics bundle through the station's receiver - a\n"
+        << "ModemEngine in synchronous mode, driven by the station actions the bundle's\n"
+        << "events/session.jsonl records - and compares replay frame outcomes against the\n"
+        << "journal. --json also lists every replay frame in decode order (replay_frames),\n"
+        << "which tools/replay_corpus.sh fingerprints.\n\n"
         << "Default replay is as-fast-as-possible because most triage targets are\n"
         << "decode-chain reproducibility bugs. --realtime sleeps at audio pace, which\n"
         << "is slower but useful when investigating timing, backlog, or scheduler\n"
@@ -44,6 +48,11 @@ bool parseArgs(int argc, char** argv, Args& args) {
         const std::string arg = argv[i];
         if (arg == "--help" || arg == "-h") {
             printUsage();
+            std::exit(0);
+        } else if (arg == "--version") {
+            std::cout << "ProjectUltra " << ultra::kBuildVersion
+                      << " commit=" << ultra::kBuildGitCommit
+                      << " dirty=" << (ultra::kBuildDirty ? "true" : "false") << "\n";
             std::exit(0);
         } else if (arg == "--bundle") {
             auto v = needValue(i, argc, argv);

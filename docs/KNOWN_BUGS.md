@@ -1,12 +1,39 @@
 # Known Bugs
 
-Last updated: 2026-11-22
+Last updated: 2026-12-04
 
 ## Purpose
 Track only currently relevant issues that can affect reliability, throughput, or release quality.
 Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
 
 ## Active Issues
+
+### BUG-DECODER-WALL-CLOCK-GATES (open, 2026-12-04) — P3 (replay determinism / fidelity): StreamingDecoder ends burst groups and skips chase copies on wall-clock time
+
+`streaming_burst_interleave.cpp` times out an accumulating burst group (`elapsed > burst_timeout_ms`)
+and ends a late-joined one (`member_idle_ms`) on `steady_clock`, and yields its member drain after
+30 ms of wall time (`kBurstDrainWallBudgetMs`); `streaming_ofdm_decode.cpp` skips turbo chase combining
+for a copy within 3000 ms of wall time of the previous one (`kTurboHarqSameReceptionMs`). Live, wall
+time is audio time; `ultra_replay` feeds audio 15-25x faster, so the first two practically never fire
+there, the chase window spans minutes of audio, and the drain yield depends on CPU speed. No
+fingerprint differed between replay runs on the 2026-12-04 corpus (docs/REPLAY_CORPUS.md), but a
+loaded or faster machine can move the drain yield or the chase window. Fix direction: one decoder
+clock in samples fed (`total_fed_`), which live equals wall time and replay makes exact.
+
+### BUG-DIAG-BUNDLE-NO-SESSION-AUDIO (open, 2026-12-04) — P3 (diagnostics): a field report bundles no audio of a simulated session, and `ultra_report --create` none of any session
+
+(1) In `-sim` the GUI feeds its modem from OTASim (`App::pollOtaRx`), which never calls
+`DiagnosticsRecorder::recordRx` (only `AudioEngine::appendCapturedSamples` does), so a simulated
+session's ring holds no RX audio even with consent. (2) `ultra_report --create` calls
+`DiagnosticsRecorder::start()` in its own process: a fresh session with empty rings and two events of
+its own; it bundles nothing of the GUI's or TNC's session (the GUI's Report button, which freezes the
+live recorder, is the only path that does). (3) Journal lines carry `ts_utc` at 1-second resolution and
+no `t_ms`, so `ultra_replay` aligns events to audio to +-1 s; and the manifest's `rx_start_t_ms`
+assumes the first captured sample came at recorder start. (4) Waveform labels are journaled as display
+names ("OFDM 500 Hz", "MC-DPSK 8 carriers"; the replay parser now accepts them). The replay corpus works
+around (1)-(3) from the gate's `--record` audio and the GUI log (`tools/make_replay_bundle.sh`).
+
+### BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT (open, 2026-12-04) — P2: after a lost group, the next descriptor waits out a full data frame before it is decoded
 
 ### BUG-WARM-HANDOFF-LIGHT-SEARCH-GRINDS (open, 2026-12-04) — P2: after a warm descriptor, a missed group start costs 12 light-LTS rejects before the structure search takes over
 
@@ -53,6 +80,19 @@ resend, after an unclean group, 500 Hz low-rung switch) lengthens every warm key
 and changes PA duty, the ACK deadlines and group loss per fade: it needs a GUI A/B on fading (Good
 5-15, Moderate 15-20, several seeds), not a mechanical change. Found while fixing the narrower case
 below (BUG-REPAIR-TURN-PHANTOM-ANCHOR).
+
+### BUG-REPLAY-BARE-DECODER (FIXED 2026-12-04) — was P1 (tooling): `ultra_replay` decoded nothing of a current session
+
+The runner drove a bare `StreamingDecoder` configured by hand from the journal. Replaying a gate
+session (AWGN 20, a clean 2 KB transfer) it produced zero frames: the PING was not classified (no
+bare-chirp PING reception), the CONNECT failed (the decoder's own MC-DPSK default, `level8()` at 512
+samples per symbol, where the engine runs 1024: the fixed CONNECT sized at 46080 samples, not 92160), and every OFDM codeword failed (no
+carrier-LDPC interleaver - PHY_MASK_V1 is protocol-negotiated) while burst groups were never observed
+(no burst-group callback). `ultra prx` (one ModemEngine per rung via `joinConnectedSession`) also
+decodes only the PING and CONNECT of that audio; its receivers never switch the carrier-LDPC
+interleaver on (cause not isolated). Fixed: the runner drives a synchronous
+`ModemEngine` and applies the station's protocol actions to it as StationCore does
+(docs/REPLAY_CORPUS.md); the replay's decode counts now equal the live stations' on the corpus.
 
 ### BUG-POSITION-GATE-RING-VS-ABS (FIXED 2026-12-02) — was P0 at low SNR: a burst whose data start sat in a fade was lost outright after a session's first 50 s
 

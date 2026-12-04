@@ -10,6 +10,72 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-04 — a replay corpus and a compare script for behaviour-neutral refactors; `ultra_replay` runs the station's ModemEngine
+
+**Why.** A gate run is real time and not reproducible on fading channels (the same binary and seed
+gave 940 and 1000 bps), so it cannot show that a refactor (the planned RX acquisition
+simplification) left the receiver unchanged. A replay of recorded audio through one thread in fixed
+blocks can.
+
+**What was broken.** (1) `ultra_replay` decoded nothing of a current session (BUG-REPLAY-BARE-DECODER):
+its runner drove a hand-configured `StreamingDecoder` - no bare-chirp PING reception, the decoder's
+own MC-DPSK default (512 samples/symbol, the engine runs 1024, so the fixed CONNECT was sized 46080
+samples instead of 92160), no carrier-LDPC interleaver (PHY_MASK_V1 is negotiated by the protocol: every
+OFDM codeword failed), no burst-group callback. An AWGN 20 dB gate session replayed to zero frames.
+(2) A gate session's diagnostics hold no audio (in `-sim` `App::pollOtaRx` never reaches
+`DiagnosticsRecorder::recordRx`), `ultra_report --create` bundles a fresh session of its own, journal
+lines have 1-second timestamps, and both gate stations wrote their journals into one folder
+(BUG-DIAG-BUNDLE-NO-SESSION-AUDIO, open). (3) The replay parser did not know the GUI's journal labels
+("OFDM 500 Hz" replayed as MC-DPSK, "MC-DPSK 8 carriers", "16FSK-F").
+
+**What changed.**
+- `src/replay/replay_runner.cpp`: the runner drives a `ModemEngine` in synchronous mode (both
+  dual-listen decoders, the engine's MC-DPSK profile and geometry, the callsign filter, a chase buffer)
+  and applies the station's protocol actions to it as `StationCore` / `wireModemToProtocol` do:
+  connection state (control-only receive, connected, bare-chirp PING reception, session addresses),
+  negotiated waveform, data mode, PONG, PHY_MASK_V1, handshake confirmed, connect waveform, crossings,
+  tone-ACK monitor arms. Actions apply 100 ms after their live time (`ReplayOptions::action_delay_ms`):
+  most react to the frame just decoded, and the station's own transmission then blanks its receiver for
+  longer. It reports every delivered frame, every burst group and member, every PING and every tone ACK.
+  `ultra_replay_lib` links `ultra_modem_engine_tools` instead of compiling the decoder sources.
+- `src/replay/event_timeline.*`: `StationAction`s parsed from the journal and the bundler's `replay`
+  events; the GUI's waveform and 16-FSK labels parse. `divergence_report.*`: the JSON lists every
+  replay frame in decode order (`replay_frames`, with an FNV-1a 64 `payload_hash` and burst
+  group/member). `bundle_loader.*`: manifest `local_call` / `peer_call`. `ultra_replay --version`.
+- `tools/gui_qso_scenario.sh`: each station keeps its journal in `OUT/diagnostics/<station>`
+  (`ULTRA_DIAGNOSTICS_DIR`).
+- `tools/make_replay_bundle.sh OUT`: a `--record` gate run -> one bundle per station (RX audio as the
+  modem was fed, float32; the journal on the GUI log's ms clock - app.start, MODE_CHANGE /
+  WAVEFORM_CHANGE, state changes and the PONG paired with their log lines; `replay` events from the log
+  for what the journal lacks; the station's debug log; the gate verdict).
+- `tools/replay_corpus.sh`: `--record` (14 cases), fingerprinting (`OUT/<case>/<station>.fp`: the
+  decoded frame sequence - mode, type, sequence, CRC, burst group/member, codeword counts, sizes, payload
+  hash; no times or floats) and `--compare A B` (exit 1 on any difference). docs/REPLAY_CORPUS.md.
+
+**Corpus** (`~/Projects/ultra-replay-corpus`, outside git, 267 MB, recorded at 9fe49249 + this change's
+gate script; seed 42, hardware TX model, every gate PASS; mode = what the data frames decoded at):
+
+| Case | Mode | Goodput | Case | Mode | Goodput |
+|---|---|---|---|---|---|
+| wb_awgn20_cfo7 | QPSK R1/2 | 960 | mc_awgn-5 (1 KB) | MC-DPSK, 16FSK-F frames | 40 |
+| wb_awgn3 | QPSK R1/4 | 240 | mc_good-3_cfo7 (1 KB) | MC-DPSK, 16FSK-F frames | 40 |
+| wb_good20_cfo7 (4 KB) | QPSK R2/3 | 1190 | nb_awgn20_cfo7 | 500 Hz 8PSK R2/3 | 400 |
+| wb_good10_cfo7 | QPSK R1/2 | 550 | nb_awgn0 | 500 Hz QPSK R1/2 | 150 |
+| wb_good5 | QPSK R1/2 | 320 | nb_good10 | 500 Hz QPSK R1/2 | 230 |
+| wb_moderate15 | QPSK R1/2 | 910 | nb_moderate20 | 500 Hz 8PSK R2/3 | 390 |
+| wb_poor15 | QPSK R1/2 | 820 | wb_dip0 (4 KB, 30 s at 0 dB) | 8PSK R2/3 | 470 |
+
+**Verification.** Replay vs the live station (counts from each bundle's GUI log): burst members decoded
+/ failed, frames delivered, PINGs and tone ACKs are equal on 27 of 28 bundles (e.g. wb_good5 BRAVO 19/11
+members, wb_awgn3 BRAVO 30/4 and 4 frames, mc_awgn-5 BRAVO 24 frames, every sender's tone ACKs). The
+28th, nb_awgn20_cfo7 BRAVO, has one frame more: the closing DISCONNECT, which arrived 0.3 s before the
+gate stopped the station and which the replay decodes in its 3 s tail. Determinism: the same build
+replayed the corpus twice (`-j 2`, then `-j 1`): all 28 fingerprints identical
+(`tools/replay_corpus.sh --compare`). The decoder's wall-clock gates are a residual risk
+(BUG-DECODER-WALL-CLOCK-GATES). A full corpus replay takes ~150 s of CPU (~17x real time). CTest
+`Replay` (now with a ModemEngine-sent CONNECT fixture, the frame sequence in the JSON, the GUI labels),
+`Diagnostics`, `CliLoopback` pass; full build clean.
+
 ## 2026-12-04 — a structure lock past the declared group no longer waits a data frame (BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT)
 
 An unmarked structure lock while a descriptor-declared group is known is taken for a member found

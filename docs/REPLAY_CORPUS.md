@@ -1,0 +1,146 @@
+# Replay corpus: proving a refactor decodes identically
+
+A GUI gate run (`tools/gui_qso_scenario.sh`) is real time and not reproducible on fading channels:
+the same binary and seed gave 940 and 1000 bps, because thread scheduling moves where each decode
+starts. It cannot show that a refactor left the receiver's behaviour unchanged. A replay can: the
+same recorded audio, fed in the same fixed blocks to the same receiver on one thread, decodes to the
+same frames every time. Two builds that decode a corpus of recordings to the same frame sequences
+are behaviour-neutral on that corpus.
+
+| Piece | What it does |
+|---|---|
+| `tools/gui_qso_scenario.sh --record` | Records each station's RX audio at the point its modem is fed (`App::pollOtaRx`) to `OUT/<station>_rx.f32`; each station keeps its diagnostics journal in `OUT/diagnostics/<station>` |
+| `tools/make_replay_bundle.sh OUT` | Turns that run into one `ultra_replay` bundle per station |
+| `build/ultra_replay --bundle B --json J` | Replays a bundle through the station's receiver; `J` lists every decoded frame in order (`replay_frames`) |
+| `tools/replay_corpus.sh` | Records the corpus (`--record`), fingerprints a build on it, compares two fingerprint sets (`--compare`) |
+
+## The corpus
+
+Kept outside git at `~/Projects/ultra-replay-corpus/<case>/` (`ULTRA_REPLAY_CORPUS` or `--corpus`
+moves it): `alpha.zip`, `bravo.zip`, the gate's `summary.env`, `case.cmd` (the command and the
+commit that recorded it) and `gate.log`. `tools/replay_corpus.sh --list` prints the cases:
+
+| Case | Gate arguments (seed 42, hardware TX model, half-duplex radios) |
+|---|---|
+| `wb_awgn20_cfo7` | `--channel awgn --snr-db 20 --cfo-hz 7.3 --file-kb 2` |
+| `wb_awgn3` | `--channel awgn --snr-db 3 --file-kb 2` |
+| `wb_good20_cfo7` | `--channel good --snr-db 20 --cfo-hz 7.3 --file-kb 4` |
+| `wb_good10_cfo7` | `--channel good --snr-db 10 --cfo-hz 7.3 --file-kb 2` |
+| `wb_good5` | `--channel good --snr-db 5 --file-kb 2` |
+| `wb_moderate15` | `--channel moderate --snr-db 15 --file-kb 2` |
+| `wb_poor15` | `--channel poor --snr-db 15 --file-kb 2` |
+| `wb_dip0` | `--channel awgn --snr-profile 0:20,20:20,21:0,51:0,52:20 --file-kb 4` (30 s at 0 dB mid-transfer) |
+| `mc_awgn-5` | `--channel awgn --snr-db -5 --file-kb 1` (MC-DPSK session) |
+| `mc_good-3_cfo7` | `--channel good --snr-db -3 --cfo-hz 7.3 --file-kb 1` (MC-DPSK session) |
+| `nb_awgn20_cfo7` | `ULTRA_FORCE_WAVEFORM=OFDM_NARROW`, `--channel awgn --snr-db 20 --cfo-hz 7.3 --rx-filter 1250-1750 --file-kb 2` |
+| `nb_awgn0` | `ULTRA_FORCE_WAVEFORM=OFDM_NARROW`, `--channel awgn --snr-db 0 --rx-filter 1250-1750 --file-kb 2` |
+| `nb_good10` | `ULTRA_FORCE_WAVEFORM=OFDM_NARROW`, `--channel good --snr-db 10 --rx-filter 1250-1750 --file-kb 2` |
+| `nb_moderate20` | `ULTRA_FORCE_WAVEFORM=OFDM_NARROW`, `--channel moderate --snr-db 20 --rx-filter 1250-1750 --file-kb 2` |
+
+**Re-record after any wire-format change** (`tools/replay_corpus.sh --record`, about 45 minutes,
+one gate at a time; `--case NAME` for one case): audio recorded by an older build no longer decodes
+on a newer one, and every fingerprint changes. A corpus is valid for the builds that share its
+air format; `case.cmd` names the commit that recorded it.
+
+## A bundle
+
+```
+manifest.json          local_call / peer_call, initial_mode (idle MC-DPSK), audio{sample_rate,
+                       rx_samples, start_t_ms, format: float32}, the gate's verdict, the build
+events/session.jsonl   the station's journal, every line with "t_ms", plus "replay" events
+audio/rx_48k_s16.wav   the RX samples exactly as the modem was fed (IEEE float32 despite the
+                       name, which the loader requires; tools/io/wav_io.cpp reads float WAVs)
+system/system.json     the recording build
+logs/gui_debug.log     the station's own debug log: its live decodes, for reading divergences
+```
+
+Why the gate's `--record` and not the diagnostics recorder's own bundle: in `-sim` the GUI feeds its
+modem from OTASim (`App::pollOtaRx`), which never reaches `DiagnosticsRecorder::recordRx`, so a
+gate session holds no audio; and `ultra_report --create` starts a fresh recorder in its own process,
+so it bundles nothing of the GUI's session.
+
+**Timeline.** Journal lines carry a 1-second `ts_utc` only. The bundler puts every line on the GUI
+log's clock (ms since `ultra_gui` started): `app.start`, `waveform.negotiated`, `session.state` and
+the PONG (`ping.tx` kind pong) pair in order with the log lines written at the same call sites
+(`TX drive`, `MODE_CHANGE` / `WAVEFORM_CHANGE`, `Connection state changed`, `RX PING: ... sending
+PONG`); the other lines are placed through the offset those pairs bound (a 200-900 ms window, its
+midpoint used - too coarse for anything the receiver reacts to: an unpaired PONG placed 470 ms early
+switched bare-chirp PING reception off before the replay had classified the PING). The audio starts
+at the first `[<CALL>] AudioActivity #1: ARRIVED ... total_fed=` line minus `total_fed`. What the
+station's protocol did to its modem that the journal does not record is added from the log as
+`replay` events: `phy_mask` (PHY_MASK_V1, the carrier-LDPC interleaver), `handshake.confirmed`,
+`connect_waveform` (16-FSK CONNECT retries), `waveform.crossing` and `tone_ack.arm` (the sender
+arming its tone-ACK monitor after each burst).
+
+## The replay
+
+`ultra_replay` runs the station's receiver as `ultra_gui` does - a `ModemEngine` (both dual-listen
+decoders, the engine's MC-DPSK profile, the OFDM geometry per waveform, the callsign filter, a chase
+buffer) - in synchronous mode: each 960-sample block is fed and processed on the calling thread. It
+applies the station's protocol actions to the engine at their journal times, as `StationCore` /
+`wireModemToProtocol` do live: the connection state (control-only receive, connected, bare-chirp PING
+reception, the session addresses that seed compact-frame CRCs), the negotiated waveform and data mode,
+the PONG, PHY_MASK_V1, handshake confirmation, connect waveform, crossings and the tone-ACK monitor
+arms that follow each of a sender's bursts. Actions apply 100 ms
+after their live time (`ReplayOptions::action_delay_ms`): most are reactions to the frame just decoded,
+and the station's own transmission that follows blanks its receiver for longer than that.
+
+It reports what the engine delivers: every frame (raw-data callback), every burst group (a `GROUP`
+line: size, members decoded, mask) and each of its members (OK or failed), every PING, every tone ACK
+the monitor decodes. On the corpus recorded 2026-12-04 the replay's counts of decoded and failed
+burst members, frames, PINGs and tone ACKs equal the live stations' (read from the GUI log each
+bundle carries), except one frame: the replay feeds 3 s of silence after the audio, so it also decodes
+a frame that arrived just before the gate stopped the station (a closing DISCONNECT); the CHANGELOG
+entry has the table.
+
+Until 2026-12-04 the runner drove a bare `StreamingDecoder` configured by hand: it decoded nothing
+of a current session (no bare-chirp PING reception, the decoder's own MC-DPSK default at 512
+samples per symbol where the engine runs 1024, no carrier-LDPC interleaver so every OFDM codeword
+failed, burst groups never observed).
+
+## Fingerprints and comparison
+
+```bash
+tools/replay_corpus.sh --build build --out /tmp/fp_main            # the reference build
+tools/replay_corpus.sh --build ../PU-refactor/build --out /tmp/fp_new
+tools/replay_corpus.sh --compare /tmp/fp_main /tmp/fp_new          # exit 1 on any difference
+```
+
+`OUT/<case>/<station>.fp` is the decoded frame sequence in decode order, one line per frame:
+waveform/modulation/rate, frame type, sequence, CRC-ok, burst group/member, codeword counts, sizes and
+an FNV-1a 64 hash of the frame bytes. Times, SNR, CFO, EVM and every other float stay out (they are in
+`<station>.json` and `<station>.replay.log` next to it). `-j N` runs N replays at once (default 2,
+niced); a 900-second bundle replays in about a minute.
+
+`--compare` reports SAME / DIFF / MISSING per bundle, with the first differing lines. A difference
+means the two builds decode some recorded audio differently: read both `replay.log`s at that frame.
+
+## Determinism and its limits
+
+The same build replaying the corpus twice gives identical fingerprints (2026-12-04: all 28 bundles,
+runs at `-j 2` and `-j 1`, see the CHANGELOG). Replay runs as fast as the CPU allows, so the decoder's
+wall-clock gates do not see audio time:
+
+- `streaming_burst_interleave.cpp`: the burst-group timeout (`elapsed > burst_timeout_ms`), the
+  late-join member-silence end (`member_idle_ms`) and the 30 ms drain budget
+  (`kBurstDrainWallBudgetMs`) measure `steady_clock`. At replay speed the first two practically never
+  fire (live they end a group whose members stopped arriving) and the third yields depending on CPU
+  speed.
+- `streaming_ofdm_decode.cpp`: turbo chase combining skips a copy that arrives within 3000 ms of wall
+  time of the previous one (`kTurboHarqSameReceptionMs`): at replay speed, resends tens of seconds of
+  audio apart can fall inside it.
+- `checkIfReadyToDecode` and `mcBurstAudioStalled` measure wall time since the feed last advanced;
+  replay feeds every block, so they never trip.
+
+The two runs agreed on every frame; a faster or loaded machine could still move the drain budget or
+the chase window (BUG-DECODER-WALL-CLOCK-GATES). The fix is a decoder clock in samples fed
+(`total_fed_`), not wall time. Build the two arms in separate worktrees; never rebuild a tree while
+its replay runs (the binary is relinked under it).
+
+What the replay does not reproduce: the station's own transmissions (blanked from its receive audio,
+as on the air; the engine never transmits); protocol decisions taken from the replay's own decodes
+(actions follow the live journal and log, so a build that decodes differently is still driven as the
+recording build was - the tone-ACK acceptance predicate, the connection's plausibility check, is not
+applied); the live decode thread's scheduling (the replay processes after every block, the GUI when
+its thread wakes). `--realtime` paces the feed at audio speed for timing questions, at the cost of
+determinism.

@@ -109,7 +109,8 @@ usage() {
   printf '  --full-duplex                  Stations hear while they transmit (default: half-duplex radios,\n'
   printf '                                 receive blanked while keyed + 20 ms T/R recovery, like a rig)\n'
   printf '  --seed N                       Deterministic channel seed (default: 42)\n'
-  printf '  --record                       Record each station''s RX/TX audio (-rec) to OUT/{alpha,bravo}_{rx,tx}.f32\n'
+  printf '  --record                       Record each station''s RX/TX audio (-rec) to OUT/{alpha,bravo}_{rx,tx}.f32;\n'
+  printf '                                 tools/make_replay_bundle.sh OUT then makes ultra_replay bundles\n'
   printf '  --screenshots T1,T2,...        Save each station window at these seconds to OUT/{alpha,bravo}_<T>s.bmp\n'
   printf '  --expect-rate RATE             Expected/locked rate diagnostic (default: R1/4)\n'
   printf '  --expect-mod MOD               Expected/locked modulation (default: 16QAM)\n'
@@ -344,6 +345,9 @@ TOKENS="$OUT/tokens.conf"
 # every run 6 dB weaker than its --snr-db. A gate never depends on the operator's machine.
 GUI_HOME="$OUT/gui_home"
 mkdir -p "$GUI_HOME/.config/ultra" "$GUI_HOME/Downloads"
+# Each station keeps its own diagnostics journal (ULTRA_DIAGNOSTICS_DIR): the shared HOME put
+# both stations' session journals in one folder with nothing to tell them apart.
+# tools/make_replay_bundle.sh pairs OUT/diagnostics/<station> with OUT/<station>_rx.f32 (--record).
 PAYLOAD="$OUT/qam16_${FILE_KB}KB.bin"
 MESSAGE_TX_CAPTURE="$OUT/message_alpha_tx.txt"
 MESSAGE_RX_CAPTURE="$OUT/message_bravo_rx.txt"
@@ -977,7 +981,7 @@ fi
 if [[ -n "$VOX" && "$VOX_UNANNOUNCED" -eq 0 ]]; then
   BRAVO_ARGS+=(--vox-delay-ms "${VOX##*:}")   # the operator sets the radio's VOX delay
 fi
-HOME="$GUI_HOME" ULTRA_E2E_DEBUG_LOG="$E2E_BRAVO_LOG" "$ROOT/build/ultra_gui" "${BRAVO_ARGS[@]}" >/dev/null 2>&1 &
+HOME="$GUI_HOME" ULTRA_DIAGNOSTICS_DIR="$OUT/diagnostics/bravo" ULTRA_E2E_DEBUG_LOG="$E2E_BRAVO_LOG" "$ROOT/build/ultra_gui" "${BRAVO_ARGS[@]}" >/dev/null 2>&1 &
 BRAVO_PID=$!
 
 ALPHA_ARGS=(
@@ -1015,7 +1019,7 @@ fi
 if [[ -n "$VOX" && "$VOX_UNANNOUNCED" -eq 0 ]]; then
   ALPHA_ARGS+=(--vox-delay-ms "${VOX##*:}")
 fi
-HOME="$GUI_HOME" ULTRA_E2E_DEBUG_LOG="$E2E_ALPHA_LOG" "$ROOT/build/ultra_gui" "${ALPHA_ARGS[@]}" >/dev/null 2>&1 &
+HOME="$GUI_HOME" ULTRA_DIAGNOSTICS_DIR="$OUT/diagnostics/alpha" ULTRA_E2E_DEBUG_LOG="$E2E_ALPHA_LOG" "$ROOT/build/ultra_gui" "${ALPHA_ARGS[@]}" >/dev/null 2>&1 &
 ALPHA_PID=$!
 
 sleep 12

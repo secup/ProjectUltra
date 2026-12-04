@@ -26,6 +26,10 @@ struct Bundle {
     std::string events_jsonl;
     ModeSpec initial_mode;
     bool initial_mode_available = false;
+    // The recording station's callsign and its peer's (manifest "local_call" / "peer_call"):
+    // the replayed ModemEngine filters frames by the first and seeds compact-frame CRCs from both.
+    std::string local_call;
+    std::string peer_call;
     int64_t audio_start_t_ms = 0;
     bool audio_start_assumed = true;
     uint32_t sample_rate = 48000;
