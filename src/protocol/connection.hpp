@@ -342,6 +342,14 @@ public:
     bool peerClosedGraceActive() const {
         return close_.grace && state_ == ConnectionState::CONNECTED;
     }
+    // In a close grace of either kind: the peer's DISCONNECT is in hand (the responder's, or a crossed
+    // close's) and this station only re-acknowledges a repeat of it. The station hears PINGs there
+    // too (INV-CLOSE-GRACE-PING-001).
+    bool closeGraceActive() const { return close_.grace; }
+    // A PING heard during that grace: its sender is idle - a peer still owed our DISCONNECT ACK
+    // repeats its DISCONNECT, it does not call - so the grace ends here, and the caller answers the
+    // PING as an idle station does. True when this station is idle now (DISCONNECTED).
+    bool endCloseGraceForPing();
     void setDataReceivedCallback(DataReceivedCallback cb);
 
     // Ping/Pong (fast presence check)
@@ -1813,6 +1821,9 @@ private:
     bool last_rx_frame_mcdpsk_ = false;
     Modulation last_rx_frame_mcdpsk_mod_ = Modulation::AUTO;  // its MC-DPSK rung
     uint32_t probe_defer_ms_ = 0;  // PING retry held by carrier sense (bounded)
+    // The call's first PING is held by carrier sense (bounded like a retry, INV-PING-LBT-001): it
+    // goes out from the PROBING tick once the channel clears.
+    bool first_ping_pending_ = false;
     uint32_t connect_defer_ms_ = 0;  // CONNECT retry held by carrier sense (bounded)
     bool peer_turn_request_mcdpsk_ = false;
     Modulation peer_turn_request_mod_ = Modulation::AUTO;  // the pending TURN_REQUEST arrived on MC-DPSK

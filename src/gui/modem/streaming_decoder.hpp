@@ -159,6 +159,10 @@ struct DecodeResult {
     float ping_gap_error_samples = 0.0f;
     bool ping_by_silence = false;
     bool ping_by_chirp_lock = false;
+    // The PING verdict stood on proven payload absence (frame_policy::payloadAbsenceProvenBeforeDecode:
+    // a ratiometrically silent window, or a noise gap where the training says a payload would have
+    // shown). The close grace's idle receiver answers only these (INV-CLOSE-GRACE-PING-001).
+    bool ping_payload_absence_proven = false;
     bool ping_ldpc_attempted = false;
     bool ping_ldpc_decode_succeeded = false;
     bool ping_ldpc_magic_valid = false;
@@ -421,6 +425,16 @@ public:
     }
     // This station keys a PING (ModemEngine::transmitPing; a PONG does not count).
     void noteOwnPingKeyed() { own_ping_keyed_.store(true, std::memory_order_relaxed); }
+    // This station keys a PONG (ModemEngine::transmitPong): the caller's CONNECT may follow
+    // (INV-HALF-DUPLEX-REPLY-001). The decoder that called the PING marked itself already; a PING
+    // another decoder heard (the close grace's idle receiver) reaches this one only here.
+    void noteConnectMayFollow() { connect_frame_plausible_.store(true, std::memory_order_relaxed); }
+    // A new idle era for a decoder whose connection state never changes (the close grace's idle
+    // receiver): no PONG and no PING of this station's yet, as setMode's connected flag clears them.
+    void beginIdleEra() {
+        connect_frame_plausible_.store(false, std::memory_order_relaxed);
+        own_ping_keyed_.store(false, std::memory_order_relaxed);
+    }
     void setBareChirpExpected(bool v) {
         bare_chirp_expected_.store(v, std::memory_order_relaxed);
     }

@@ -310,6 +310,22 @@ public:
     using PingReceivedCallback = std::function<void(float measured_snr)>;
     void setPingReceivedCallback(PingReceivedCallback callback) { ping_received_callback_ = callback; }
 
+    // THE CLOSE GRACE'S IDLE RECEIVER (INV-CLOSE-GRACE-PING-001). After the peer's DISCONNECT the
+    // station stays in the session for a grace, answering a repeated DISCONNECT on the session's
+    // waveform (control-only receive). A PING heard there proves its sender is idle - a peer still
+    // owed the DISCONNECT ACK repeats its DISCONNECT, it does not call - so the station must hear
+    // PINGs too: while active, a third decoder runs the idle receiver (disconnected MC-DPSK, both
+    // bandwidths) beside the session's. It answers only a PING whose payload absence is proven (the
+    // peer's repeated DISCONNECT may be the frame on the air: INV-HALF-DUPLEX-REPLY-001), after the
+    // gate has ended the grace; the PING then goes the idle path (call bandwidth, PING callback).
+    // Any thread; deactivating only stops feeding it, so it is safe from its own callback.
+    void setCloseGraceReceive(bool active);
+    bool closeGraceReceiveActive() const {
+        return close_grace_rx_active_.load(std::memory_order_acquire);
+    }
+    // The grace's owner ends it for a PING: true when this station is idle now (answer the PING).
+    void setCloseGracePingGate(std::function<bool()> gate) { close_grace_ping_gate_ = std::move(gate); }
+
     // Tone-burst ACK detection callback. Delegates to the
     // StreamingDecoder's tone-burst ACK monitor. The owner of ModemEngine (typically the GUI / ProtocolEngine)
     // installs this to bridge tone-burst detections to the protocol layer
@@ -645,6 +661,18 @@ private:
     // Dual-listen: the second decoder slot's own decode thread (bound to the object, not the role).
     std::thread rx_listener_thread_;
     std::atomic<bool> rx_listener_running_{false};
+    // The close grace's idle receiver (setCloseGraceReceive): its own decoder and decode thread,
+    // created at the first grace and kept for the engine's life; fed only while active.
+    std::unique_ptr<StreamingDecoder> close_grace_rx_;
+    std::atomic<bool> close_grace_rx_active_{false};
+    std::function<bool()> close_grace_ping_gate_;
+    std::thread rx_close_grace_thread_;
+    std::atomic<bool> rx_close_grace_running_{false};
+    void configureCloseGraceReceiver();
+    void onCloseGraceFrame(const DecodeResult& result);
+    void processCloseGraceReceiver();
+    void startRxCloseGraceThread();
+    void stopRxCloseGraceThread();
     std::mutex rx_decode_mutex_;
 
     void rxDecodeLoop();
@@ -738,6 +766,9 @@ private:
     bool control_narrowband_applied_ = false;  // what the encoder has; under the mutex
     void setCallNarrowband(bool narrowband);
     void applyControlBandwidth(bool force);
+    // A PING heard (by the primary, or the close grace's idle receiver once the grace is over): the
+    // call's bandwidth is its chirp's, then the observers and the PING callback.
+    void notePingHeard(float snr_db, float cfo_hz, bool narrow);
     std::atomic<bool> peer_handshake_mfsk_{false};
     // The peer's last handshake frame was the FAST frame: the reply mirrors it.
     std::atomic<bool> peer_handshake_fast_{false};

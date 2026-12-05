@@ -994,6 +994,7 @@ void StreamingDecoder::emitPingFrame(const FrameDecodeAttempt& ctx,
     ping.ping_gap_error_samples = sync_gap_error_samples_;
     ping.ping_by_silence = ping_decision.ping_by_silence;
     ping.ping_by_chirp_lock = ping_decision.ping_by_chirp_lock;
+    ping.ping_payload_absence_proven = frame_policy::payloadAbsenceProvenBeforeDecode(ping_decision);
     ping.ping_ldpc_attempted = ldpc_attempted;
     ping.ping_ldpc_decode_succeeded = ping_decision.ldpc_decode_succeeded;
     ping.ping_ldpc_magic_valid = ping_decision.ldpc_magic_valid;

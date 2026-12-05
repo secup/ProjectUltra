@@ -101,6 +101,7 @@ ModemEngine::ModemEngine(const MultiCarrierDPSKConfig& mc_dpsk_config) {
 }
 
 ModemEngine::~ModemEngine() {
+    stopRxCloseGraceThread();
     stopRxListenerThread();
     stopRxDecodeThread();
 }
@@ -109,6 +110,7 @@ void ModemEngine::setLogPrefix(const std::string& prefix) {
     log_prefix_ = prefix;
     if (StreamingDecoder* d = streaming_decoder_.slot(0)) d->setLogPrefix(prefix);
     if (StreamingDecoder* d = streaming_decoder_.slot(1)) d->setLogPrefix(prefix + "/listen");
+    if (close_grace_rx_) close_grace_rx_->setLogPrefix(prefix + "/idle");
 }
 
 void ModemEngine::setLocalCallsign(const std::string& call) {
@@ -772,6 +774,12 @@ std::vector<float> ModemEngine::transmitPong() {
     // Pong is identical to ping - context determines meaning
     // (Ping = initiator probe, Pong = responder reply)
     LOG_MODEM(INFO, "[%s] TX PONG (same as PING)", log_prefix_.c_str());
+    // The caller's CONNECT may follow: every decoder that can hear it decodes it before calling it a
+    // PING (INV-HALF-DUPLEX-REPLY-001). The decoder that called the PING knows already; one that did
+    // not - the primary, when the close grace's idle receiver heard the PING - learns it here.
+    for (int k = 0; k < 2; ++k) {
+        if (StreamingDecoder* d = streaming_decoder_.slot(k)) d->noteConnectMayFollow();
+    }
     return transmitChirpProbe();
 }
 
@@ -1217,6 +1225,10 @@ void ModemEngine::clearRxBuffer(bool for_tx_echo) {
         }
         d->reset(/*reset_doppler_coherence=*/false);
     });
+    // The close grace's idle receiver is an MC-DPSK decoder: cleared like one.
+    if (close_grace_rx_active_.load(std::memory_order_acquire) && close_grace_rx_) {
+        close_grace_rx_->reset(/*reset_doppler_coherence=*/false);
+    }
 }
 
 } // namespace gui

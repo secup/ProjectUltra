@@ -923,6 +923,21 @@ target_link_libraries(test_call_bandwidth PRIVATE ultra_core ota_channel_core)
 add_test(NAME CallBandwidth COMMAND test_call_bandwidth)
 set_tests_properties(CallBandwidth PROPERTIES TIMEOUT 300)
 
+# The close grace hears PINGs (BUG-DISCONNECT-GRACE-DEAF-TO-PING, INV-CLOSE-GRACE-PING-001): a
+# StationCore station ends its grace on a PING and answers it on the PING's bandwidth, still
+# re-acknowledges a repeated DISCONNECT, and the peer's DISCONNECT at low SNR never ends a grace.
+add_executable(test_close_grace_ping
+    test_close_grace_ping.cpp
+    ${ULTRA_MODEM_ENGINE_SOURCES}
+)
+target_include_directories(test_close_grace_ping PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../tools
+)
+target_link_libraries(test_close_grace_ping PRIVATE ultra_core ota_channel_core)
+add_test(NAME CloseGracePing COMMAND test_close_grace_ping)
+set_tests_properties(CloseGracePing PROPERTIES TIMEOUT 600)
+
 # The GUI main thread reconfiguring a receiving engine while its decode thread runs (the race check
 # under ThreadSanitizer; a smoke test otherwise).
 add_executable(test_engine_concurrency

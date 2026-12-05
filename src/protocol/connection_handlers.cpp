@@ -59,6 +59,30 @@ void Connection::onPongReceived() {
     sendFullConnect();
 }
 
+// INV-CLOSE-GRACE-PING-001. The grace exists for a peer that missed our DISCONNECT ACK: that peer
+// repeats its DISCONNECT. A PING says its sender is idle - the peer has its ACK (or gave up), or a third
+// station calls - so nothing the grace waits for can come from it, and a station that kept the grace
+// would leave the caller unanswered for its whole length (69-72 s after a 500 Hz session) and make it
+// wait out one PING cycle or more (BUG-DISCONNECT-GRACE-DEAF-TO-PING). The cost, only when a third
+// station calls while the peer still lacks every ACK copy: the peer's close ends on its own hard
+// timeout, as when all copies fade. A closer (DISCONNECTING without the peer's DISCONNECT) keeps
+// waiting: an anonymous PING does not tell it the peer heard its DISCONNECT.
+bool Connection::endCloseGraceForPing() {
+    if (!config_.answer_probes) {
+        return false;  // not taking calls: nothing to answer, so nothing to end the grace for
+    }
+    if (close_.grace) {
+        const bool crossed_close = state_ == ConnectionState::DISCONNECTING;
+        LOG_MODEM(INFO,
+                  "Connection: PING during the %s grace (%ums left) - its sender is idle; "
+                  "ending the grace to answer it",
+                  crossed_close ? "mutual-close" : "peer-close", close_.grace_ms);
+        close_.resetAnswering();
+        enterDisconnected(crossed_close ? "Mutual disconnect complete" : "Remote disconnected");
+    }
+    return state_ == ConnectionState::DISCONNECTED;
+}
+
 void Connection::sendFullConnect() {
     // Transition to CONNECTING and send full CONNECT frame
     state_ = ConnectionState::CONNECTING;

@@ -52,11 +52,26 @@ bool Connection::connect(const std::string& remote_call) {
     state_ = ConnectionState::PROBING;
     ping_retry_count_ = 0;
     probe_defer_ms_ = 0;
+    first_ping_pending_ = false;
     timeout_remaining_ms_ = pingTimeoutMsForCurrentProfile() + pingRetryJitterMs();  // first retry jittered too
     stats_.connects_initiated++;
 
     // Send PING (modem will generate preamble + "ULTR")
     if (on_ping_tx_) {
+        // INV-PING-LBT-001: listen before keying the FIRST PING too, as every retry does
+        // (BUG-SIMULTANEOUS-PING-LOCKSTEP). A half-duplex station that is transmitting hears nothing:
+        // a PING keyed over its frame is lost whole or loses its up-chirp, and the call waits a PING
+        // timeout (20-30 s) for the retry. The usual case is a redial straight after a session: the
+        // peer, in its close grace, is still keying its proactive DISCONNECT ACK copies
+        // (BUG-DISCONNECT-GRACE-DEAF-TO-PING). The PROBING tick keys it once the channel reads clear,
+        // held at most one PING timeout (a channel that never reads quiet is keyed over).
+        if (handshakeChannelBusy()) {
+            LOG_MODEM(INFO, "Connection: channel busy - the first PING waits for it to clear "
+                            "(listen before talk)");
+            first_ping_pending_ = true;
+            timeout_remaining_ms_ = connection_policy::kCarrierSenseSackCoalesceMs;
+            return true;
+        }
         LOG_MODEM(INFO, "Connection: Sending PING via %s",
                   waveformModeToString(connect_waveform_));
         on_ping_tx_();

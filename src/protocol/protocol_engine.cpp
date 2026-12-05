@@ -208,6 +208,16 @@ bool ProtocolEngine::peerClosedGraceActive() const {
     return connection_.peerClosedGraceActive();
 }
 
+bool ProtocolEngine::closeGraceActive() const {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    return connection_.closeGraceActive();
+}
+
+bool ProtocolEngine::endCloseGraceForPing() {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    return connection_.endCloseGraceForPing();
+}
+
 void ProtocolEngine::setDataReceivedCallback(DataReceivedCallback cb) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     on_data_received_ = std::move(cb);

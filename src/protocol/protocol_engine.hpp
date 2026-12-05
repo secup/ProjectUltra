@@ -98,6 +98,11 @@ public:
     void setPeerClosedCallback(PeerClosedCallback cb);
     // Whether the session is in that grace (the peer has closed; only re-ACKs remain).
     bool peerClosedGraceActive() const;
+    // A close grace of either kind (the responder's, or a crossed close's): the station hears PINGs
+    // there too, and a PING ends it (INV-CLOSE-GRACE-PING-001). endCloseGraceForPing returns true
+    // when the station is idle afterwards and answers the PING.
+    bool closeGraceActive() const;
+    bool endCloseGraceForPing();
     void setDataReceivedCallback(DataReceivedCallback cb);
 
     // --- Connection Control ---

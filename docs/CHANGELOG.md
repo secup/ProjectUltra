@@ -35,6 +35,131 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 - **GUI A/B (--cfo-hz 7.3):** even on every case: AWGN 3 / 20, Good 5 x5 seeds (seed 44 three times), Good 10, 500 Hz Good 10, AWGN -5, Good -3.
 - **Found on the way:** BUG-DISCONNECT-GRACE-DEAF-TO-PING. After a remote DISCONNECT the responder ignores PINGs for the whole teardown grace: 21.6 s wideband, ~69 s at 500 Hz. The TNC `reconnect` scenario's second connect takes 44 s against 11 s for the first.
 
+## 2026-12-06: the close grace hears PINGs, and a call's first PING listens before it keys (BUG-DISCONNECT-GRACE-DEAF-TO-PING)
+
+**What was broken.** After the peer's DISCONNECT a station stays in the session for a grace (23.6 s
+wideband, 71.8 s after a 500 Hz session) so that a peer which missed the DISCONNECT ACK can repeat its
+DISCONNECT and be answered. A caller that redialled inside it - a mail client connects once per
+exchange - went unanswered for the whole grace and then waited out a PING retry (TNC reconnect, AWGN
+10 dB: second connect 38-44 s against 11.3 s for the first; bw_switch, a wideband call after a 500 Hz
+session: 86-90 s). Two causes:
+1. **The grace was deaf to PINGs.** StationCore holds the modem in control-only receive on the session's
+   waveform for the grace (OFDM_CHIRP + its MC-DPSK listener, OFDM_NARROW, or connected MC-DPSK). A PING
+   is detected only by a disconnected MC-DPSK decoder (`StreamingDecoder::preparePingWindow`,
+   `streaming_ofdm_decode.cpp:784`: `allow_ping_detection = !connected_ && mode_ == MC_DPSK`), and
+   `Connection::onPongReceived` answers a PING only while DISCONNECTED (`connection_handlers.cpp:41-55`).
+   No decoder in the grace could hear a PING, and the connection would not have answered one.
+2. **The redial's first PING was keyed without listening.** `Connection::connect` keyed the first PING at
+   once (`connection_session.cpp:58-63`; only the retries listen first, BUG-SIMULTANEOUS-PING-LOCKSTEP).
+   A closer that took the first DISCONNECT ACK and redialled 3 s later keyed its PING over the responder's
+   second proactive ACK copy (TNC reconnect seed 42: BRAVO's copy on the air 22.8-24.2 s, ALPHA's PING
+   from 23.9 s): the responder, half-duplex, lost ~75 % of the up-chirp. With cause 1 fixed alone the
+   PING was still never acquired (reconnect seed 42: 40.8 s; bw_switch 38.5 s, its second PING answered
+   in the grace).
+
+**What changed.**
+- **The close grace's idle receiver** (INV-CLOSE-GRACE-PING-001). While a close grace runs
+  (`Connection::closeGraceActive`: the peer's DISCONNECT is in hand - the responder's grace or a crossed
+  close's), `StationCore::tick` runs `ModemEngine::setCloseGraceReceive(true)`: a third StreamingDecoder
+  configured as the idle receiver a session's end leaves (disconnected MC-DPSK on the engine's profile,
+  DQPSK R1/4, the wideband chirp with the 500 Hz one as its dual listen, a new handshake era:
+  `beginIdleEra`), fed the same audio on its own decode thread (created at the first grace, kept for the
+  engine's life, fed only while active; reset on the echo clear like any MC-DPSK decoder; driven by
+  `processRxBuffer` in synchronous mode). The session's control-only decoders are untouched, so a
+  repeated DISCONNECT is re-acknowledged as before. The grace's end (any path) stops it
+  (`StationCore::onConnectionChanged` at DISCONNECTED; a flag only, safe from its own thread).
+- **Only a proven PING ends a grace.** The idle receiver's single output is a PING whose payload absence
+  is proven (`DecodeResult::ping_payload_absence_proven` = `payloadAbsenceProvenBeforeDecode`: a
+  ratiometrically silent window, or a noise gap where the training says a payload would have shown).
+  The peer's repeated DISCONNECT is the frame the grace waits for and may be the one on the air
+  (INV-HALF-DUPLEX-REPLY-001); an idle decoder calls a wideband OFDM DISCONNECT anchor a PING below
+  ~3 dB, where the LTS-pair test has no power (bench below: 8/8 at -3 dB, 6/8 at 0 dB), and none of
+  those is proven.
+- **The PING ends the grace, then goes the idle path.** `ModemEngine::onCloseGraceFrame` calls the PING
+  gate StationCore installs (`Connection::endCloseGraceForPing`: the grace ends as its timeout would end
+  it - "Remote disconnected" / "Mutual disconnect complete" - unless the station takes no calls; a closer
+  without the peer's DISCONNECT is not in a grace and keeps waiting for its ACK), so the station is
+  DISCONNECTED and its modem reset for idle; then `ModemEngine::notePingHeard` (the primary's PING path,
+  factored out) sets the call's bandwidth from the PING's own chirp after the end reset it, and the PING
+  callback answers it like any idle PING: PONG behind the front end's carrier sense. StationCore now takes
+  the OFDM_NARROW override from `narrowbandCall()` (the chirp's bandwidth the modem has just set), not
+  from the primary decoder, which the grace's end has reset to wideband (identical when the primary heard
+  the PING). `transmitPong` tells every decoder a CONNECT may follow (`noteConnectMayFollow`): the primary
+  did not call this PING, so it would otherwise take the CONNECT's first window for a PING
+  (INV-HALF-DUPLEX-REPLY-001).
+- **The first PING listens before it keys** (INV-PING-LBT-001). `Connection::connect` keys it only when
+  `handshakeChannelBusy()` reads clear; otherwise the PROBING tick keys it once the channel clears
+  (`first_ping_pending_`), held at most one PING timeout like a retry; the PING timeout runs from the PING
+  keyed.
+- GUI and TNC alike: all of it is StationCore's (guard in `UltraGuiOtaClient`).
+
+**The grace's length** is derived from what it covers: `disconnectResponderGraceMs` = max(N R, T - R) + K
++ 30 ms over the closer's retry interval R, hard timeout T and useful retries N on the session's waveform
+(same functions on both ends; the 5 s floor never binds). Wideband OFDM: R 8000, T 30000, N 2 -> 23 646 ms.
+500 Hz: R 23 071 (the narrow ARQ's one-frame timeout, `turnRequestRetransmitMs`), T = 4R + K 93 557, N 3
+-> 71 789 ms - exactly the closer's 500 Hz schedule, but that schedule is a DATA frame's, not the 1-CW
+control exchange's (measured 5.7 s from queue to ACK), and K leaves out the 500 Hz anchor (1273 ms
+against 2273 ms on the air). Not changed here: it is the closer's retry timing, and with a PING ending
+the grace its length no longer delays a call. Filed as BUG-NARROW-CLOSE-TIMED-ON-DATA-RTO (P3).
+
+**Tests.**
+- New CTest `CloseGracePing` (`tests/test_close_grace_ping.cpp`): StationCore stations answer a wideband
+  session then a wideband caller, a wideband session then a 500 Hz caller, a 500 Hz session then a
+  wideband caller: the peer's DISCONNECT is acknowledged on the session's bandwidth and the idle receiver
+  runs; after the proactive copies, a repeated DISCONNECT is re-acknowledged and the grace runs on; the
+  PING ends the grace, stops the idle receiver and is answered with a PONG on the PING's bandwidth; the
+  caller's CONNECT becomes a session on its bandwidth. Bench: the peer's DISCONNECT (wideband OFDM, 500 Hz
+  OFDM, MC-DPSK; average in-band SNR over the burst, 8 trials each) at -3/0/+3/+6 dB never ends a grace
+  (an idle station calls the wideband OFDM one a PING 8/8, 6/8, 1/8, 0/8); a PING at 10 dB always does.
+  The proof's reach, informational: a PING ends a grace at +10/+3/0/-3 dB 8/6/0/0 of 8 wideband and
+  8/8/2/0 of 8 at 500 Hz, where an idle station answers 8/8 at every one of them.
+- `ConnectionAdaptive`: `test_ping_ends_close_grace` (wide OFDM, narrow OFDM, MC-DPSK; crossed close; a
+  closer; not taking calls) and `test_first_ping_listens_before_keying` (held while busy, keyed on
+  clear, timeout from the keyed PING, bounded by one PING timeout, idle channel keys at once).
+- `UltraGuiOtaClient`: StationCore drives the gate and the receiver; neither front end does.
+- Full `ctest`: 142/142 passed (the `TncScenario*` tests and `UltraTncSimAudio` included).
+
+**TNC proof** (`tools/tnc_scenario.py --scenario reconnect,bw_switch --channel awgn --snr-db 10`, seeds
+42 / 43 / 44, base 0c9c6184 against this change; seconds from the host's CONNECT to its CONNECTED):
+
+| case | base | fix |
+|---|---|---|
+| reconnect connect1 (cold call) | 11.3 / 11.3 / 11.3 | 11.3 / 11.3 / 11.3 |
+| reconnect connect2 (redial 3 s after the close) | 38.1 / 44.2 / 42.2 | **21.8 / 18.5 / 21.9** |
+| bw_switch connect_500 (cold 500 Hz call) | 18.1 / 18.1 / 18.1 | 18.1 / 18.1 / 18.2 |
+| bw_switch connect_wide (wideband call after the 500 Hz session) | 86.0 / 89.5 / 86.0 | **16.7 / 16.7 / 16.7** |
+
+The other close / handshake scenarios on the same binary, seed 42, all PASS on both arms (base -> fix):
+cancel (connect after the cancel 14.6 -> 14.5 s), abort (connect2 14.6 -> 14.6 s), noanswer (gives up
+133.4 -> 134.4 s, connect after it 14.6 -> 14.7 s), simultaneous (34.2 -> 38.1 s: both first PINGs still
+keyed 10 ms apart, the jittered retry decides), not_listening (BRAVO keyed nothing on either).
+
+Seed 42 with the idle receiver alone (no first-PING listening): reconnect 40.8 s (the first PING lost
+under the ACK copy, the retry 26 s later after the grace), bw_switch 38.5 s (the first PING lost the same
+way, the retry answered in the grace). What is left of the redial: the first PING waits for the channel
+to read clear - the ACK copy (energy, ~1 s) and then the decoder's chirp-lock evidence, held one CONNECT
+airtime (~5 s) after the decode attempt on that copy (`rxSignalActiveWithin` stamps processing time, and
+the failed attempt had already read the whole CONNECT span) - and, as on the base, the redial's CONNECT
+goes as the 2-codeword fixed frame, not the FAST one (pre-existing, not investigated here). A process
+that has just started reads the channel busy for ~0.3 s (the energy carrier sense is idle only after
+`quiet_hold_ms` of heard quiet, `ChannelBusyDetector::idleForLocked`): its first PING waits that long
+(TNC simultaneous: 0.1 -> 0.4 s).
+
+**Replay corpus** (`tools/replay_corpus.sh`, base 0c9c6184 vs this change, 16 cases x 2 stations): IDENTICAL,
+32 of 32 bundles decode to the same frame sequence. Expected: the replay drives a ModemEngine without
+StationCore, so no close grace runs its idle receiver, and it keys nothing (no PONG); the decoders'
+decisions are untouched (the new `ping_payload_absence_proven` only reports the verdict's evidence).
+
+**Residual.** (1) Below ~+3 dB (wideband) / ~0 dB (500 Hz) on the bench a PING's payload absence is not
+proven (its training is not informative), so such a caller still waits the grace, as before. (2) A closer
+whose ACKs all faded is still deaf to PINGs until its ACK or hard timeout (30 s wideband, 93.6 s at
+500 Hz): an anonymous PING does not tell it the peer heard the DISCONNECT. (3) A third station's PING
+during a grace whose peer lacks every ACK copy ends the grace; that peer's close then ends on its hard
+timeout. (4) The idle receiver is a third decoder thread for the grace (chirp searches only). GUI proof
+pending.
+
+---
+
 ## 2026-12-06: Dead state from the KNOWN_BUGS triage (four deletions, R13 closed with nothing to delete)
 
 **What was wrong.** The 2026-12-06 triage found state that is written and never read, or built and never

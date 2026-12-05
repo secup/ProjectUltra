@@ -486,6 +486,17 @@ void Connection::tick(uint32_t elapsed_ms) {
             }
             if (elapsed_ms >= timeout_remaining_ms_) {
                 probe_defer_ms_ = 0;
+                if (first_ping_pending_) {
+                    // INV-PING-LBT-001: the call's first PING, held by carrier sense: not a retry.
+                    first_ping_pending_ = false;
+                    LOG_MODEM(INFO, "Connection: channel clear - Sending PING via %s",
+                              waveformModeToString(connect_waveform_));
+                    if (on_ping_tx_) {
+                        on_ping_tx_();
+                    }
+                    timeout_remaining_ms_ = pingTimeoutMsForCurrentProfile() + pingRetryJitterMs();
+                    break;
+                }
                 ping_retry_count_++;
                 if (ping_retry_count_ >= MAX_PING_RETRIES) {
                     // No response after all PINGs - give up

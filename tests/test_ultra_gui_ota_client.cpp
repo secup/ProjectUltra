@@ -193,6 +193,14 @@ void checkGuiHarqWiring() {
                   ultra_tnc.find(std::string("engine_.") + owned) == std::string::npos,
               std::string("a front end registers its own ") + owned + " (StationCore owns it)");
     }
+    // INV-CLOSE-GRACE-PING-001: the close grace's idle receiver and the PING gate that ends the grace
+    // are StationCore's, so the GUI and the TNC answer a PING in the grace alike.
+    for (const char* owned : {"setCloseGracePingGate(", "setCloseGraceReceive("}) {
+        checkSourceContains(station_core, std::string("modem_.") + owned,
+                            std::string("StationCore does not drive ") + owned);
+        check(gui_app.find(owned) == std::string::npos && ultra_tnc.find(owned) == std::string::npos,
+              std::string("a front end drives its own ") + owned + " (StationCore owns it)");
+    }
 
     // BUG-TNC-PHY-MASK-NOT-WIRED: PHY_MASK_V1 changes the OFDM bit order on the air, so the
     // carrier-LDPC interleaver must follow it in EVERY front end: the shared binding owns it and

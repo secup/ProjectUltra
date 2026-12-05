@@ -170,14 +170,21 @@ void StationCore::install(StationFrontend frontend, ModemProtocolFrontendHooks r
         // The call's bandwidth is this chirp's (BUG-STICKY-NARROWBAND-DETECTION): a narrowband PING /
         // PONG negotiates OFDM_NARROW, a wideband one does not, whatever an earlier call was. Only
         // while the chirp opens or answers a call (idle, probing): a stray PING heard during a
-        // handshake must not re-price it.
+        // handshake must not re-price it. The chirp's bandwidth is the call's the modem has just set
+        // from it (notePingHeard): the decoder that heard it may be the close grace's idle receiver,
+        // not the primary, which the grace's end has just reset to wideband.
         const ConnectionState st = state();
         if (st == ConnectionState::DISCONNECTED || st == ConnectionState::PROBING) {
-            protocol_.setNarrowbandOverride(modem_.isNarrowbandDetected() ? WaveformMode::OFDM_NARROW
-                                                                          : WaveformMode::AUTO);
+            protocol_.setNarrowbandOverride(modem_.narrowbandCall() ? WaveformMode::OFDM_NARROW
+                                                                    : WaveformMode::AUTO);
         }
         protocol_.onPingReceived();
     });
+
+    // INV-CLOSE-GRACE-PING-001: a PING the close grace's idle receiver heard ends the grace (the
+    // station is then DISCONNECTED: onConnectionChanged has reset the modem for idle), and the PING
+    // goes the idle path above. Called from the modem's thread with no protocol lock held.
+    modem_.setCloseGracePingGate([this] { return protocol_.endCloseGraceForPing(); });
 
     protocol_.setDataModeChangedCallback([this](Modulation mod, CodeRate rate, int cw_count,
                                                 float peer_snr_db, float peer_fading,
@@ -222,6 +229,9 @@ void StationCore::install(StationFrontend frontend, ModemProtocolFrontendHooks r
 
 void StationCore::onConnectionChanged(ConnectionState state, const std::string& info) {
     state_.store(state, std::memory_order_relaxed);
+    // The session (and any close grace in it) is over: no idle receiver beside a session that is
+    // gone (tick() starts it while a grace runs). Only a flag: this may run on its own thread.
+    if (state == ConnectionState::DISCONNECTED) modem_.setCloseGraceReceive(false);
     // Any real transition out of DISCONNECTED resolves the responder's CONNECT window.
     if (state != ConnectionState::DISCONNECTED) {
         responder_connect_expected_until_ms_.store(0, std::memory_order_relaxed);
@@ -395,6 +405,13 @@ void StationCore::tick() {
             modem_.setBareChirpExpected(true);
         }
     }
+    // INV-CLOSE-GRACE-PING-001: while a close grace runs (the peer's DISCONNECT is in hand and only a
+    // repeat of it is still answered), the station hears PINGs too - the modem's idle receiver beside
+    // the session's control receiver. Polled here, outside the protocol lock: a crossed close enters
+    // its grace while the teardown phase is already on, so no teardown edge marks it. One tick late at
+    // most; the grace's end stops it at once (onConnectionChanged).
+    const bool grace = protocol_.closeGraceActive();
+    if (grace != modem_.closeGraceReceiveActive()) modem_.setCloseGraceReceive(grace);
     maybeFireDeferredAck();
 }
 

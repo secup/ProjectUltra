@@ -25,6 +25,26 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2). Rig-only (no GUI race settles them):
 BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PROBE-COST.
 
+### BUG-NARROW-CLOSE-TIMED-ON-DATA-RTO (open, 2026-12-06) — P3 (close latency, 500 Hz): the 500 Hz close is timed on the DATA frame's ARQ timeout, and its key-down leaves out the chirp anchor
+
+Found checking the 500 Hz grace for BUG-DISCONNECT-GRACE-DEAF-TO-PING. The responder's grace
+(`disconnectResponderGraceMs`: max(N R, T - R) + K + 30 ms) is derived from the closer's retry schedule
+and covers it exactly; the schedule is what is long. Off wideband OFDM the DISCONNECT retry R is
+`turnRequestRetransmitMs()`, whose narrowband term is the ARQ's one-frame timeout
+(`computeNarrowOFDMAckTimeoutMs`: the anchor, the descriptor, one 8-codeword DATA frame, the tone-ACK
+hold and margins), 23 071 ms on both stations - so T = 4R + K = 93 557 ms (3 retries) and the
+grace 71 789 ms, while a measured 500 Hz DISCONNECT exchange (TNC bw_switch, AWGN 10 dB: queue 32.50 s,
+DISCONNECT 2.27 s on the air, ACK decoded 38.12 s) takes 5.7 s. And K = `disconnectControlKeydownMs()`
+= 1273 ms counts no anchor (`currentBurstAnchorAirtimeMs()` returns 0 for OFDM_NARROW) against 2273 ms
+on the air (109 120 samples), so the ACK copies come due every 2 s while the previous copy is still
+keyed (held by the TX-busy gate: "repeat due but channel/TX busy; polling"). Since the close grace hears
+PINGs (INV-CLOSE-GRACE-PING-001) its length no longer delays a call; what remains is a closer whose ACKs
+all fade waiting 93.6 s for its hard timeout, and the responder held in a session for 72 s when nobody
+calls. Next: derive the narrowband DISCONNECT retry from the control exchange (two anchored 1-CW frames
+and two search windows, the `round_trip_ms` term of `turnRequestRetransmitMs`), count the 500 Hz anchor
+in the control key-down, and measure 500 Hz closes at low SNR and on fading before changing it
+(BUG-DISCONNECT-TIMING-NON-OFDM was a retry keyed over the peer's ACK).
+
 ### BUG-DECODER-WALL-CLOCK-GATES (open, 2026-12-04) — P3 (replay determinism / fidelity): StreamingDecoder ends burst groups and skips chase copies on wall-clock time
 
 **UPDATE 2026-12-06 (triage):** Unchanged at HEAD: the four gates still run on `steady_clock`
@@ -1464,6 +1484,37 @@ Moderate that the GUI does not.
   - Good 5, the epoch-bump seed s44 (three runs): 91 / 171, 103 / 107, 126 / 114 s. The 171 s run decoded nothing between 113 and 163 s, so no ACK was sent; the ACK CRC was not involved.
   - AWGN 20, Good 10, 500 Hz Good 10, AWGN -5 and Good -3: identical.
 - **Replay:** the three bundles whose recorded ACKs echo epoch 1-2 change, as predicted.
+
+### BUG-DISCONNECT-GRACE-DEAF-TO-PING (FIXED 2026-12-06 on the TNC proof; GUI proof pending) — was P2: after a remote DISCONNECT the responder ignored every PING for the whole close grace
+
+**FIXED 2026-12-06** (CTests `CloseGracePing`, `ConnectionAdaptive`, `UltraGuiOtaClient`; INV-CLOSE-GRACE-PING-001,
+INV-PING-LBT-001). While a close grace runs, a third decoder runs the idle receiver beside the session's
+control-only ones; a PING with proven payload absence ends the grace and is answered as by an idle
+station, on its own bandwidth; a repeated DISCONNECT is still re-acknowledged. A call's first PING now
+listens before it keys, as its retries did (the redial's first PING was keyed over the responder's
+proactive ACK copy). TNC proof (AWGN 10 dB, seeds 42/43/44, base -> fix): reconnect connect2
+38.1/44.2/42.2 -> 21.8/18.5/21.9 s (connect1 11.3), bw_switch connect_wide 86.0/89.5/86.0 ->
+16.7/16.7/16.7 s (connect_500 18.1); cancel, abort, noanswer, simultaneous, not_listening PASS; replay
+corpus identical. What remains of a redial is the first PING's carrier-sense hold behind the peer's last
+ACK copy (CHANGELOG). The 500 Hz grace's length (71.8 s) is the closer's 500 Hz retry schedule, filed
+as BUG-NARROW-CLOSE-TIMED-ON-DATA-RTO. GUI proof pending (the GUI runs the same StationCore code).
+
+_Filed as:_ BUG-DISCONNECT-GRACE-DEAF-TO-PING (2026-12-06) — P2 (a mail client that connects once per
+exchange pays it every time)
+
+- Symptom (`tools/tnc_scenario.py`, AWGN 10 dB, seed 42): wideband `reconnect` connect1 11.3 s, connect2
+  44.1 s - BRAVO in its grace (`Re-sending disconnect ACK (proactive 1/2, 21639ms grace remaining)` at
+  20.6 s) did not answer ALPHA's PING at 23.7 s, and answered the retry at 53.3 s. 500 Hz `bw_switch`:
+  a 69 166 ms grace after the 500 Hz session; ALPHA's wideband PINGs at 41, 63 and 89 s unanswered,
+  BRAVO left the teardown at 108.2 s, answered at 112 s; connect_wide 85 s.
+- Root cause: the grace keeps the modem in control-only receive on the session's waveform
+  (`StationCore::onTeardown` / `onConnectionChanged` -> `setControlOnlyReceive`), where no decoder
+  detects a PING (`preparePingWindow`, `streaming_ofdm_decode.cpp:784`: disconnected MC-DPSK only), and
+  `Connection::onPongReceived` answers only while DISCONNECTED (`connection_handlers.cpp:41-55`). Second
+  cause, found in the fix's own proof: `Connection::connect` keyed the first PING without listening
+  (`connection_session.cpp:58-63`), over the responder's second proactive ACK copy.
+
+### BUG-TONEACK-EPOCH-UNPROTECTED (FIXED 2026-12-06; GUI proof pending; WIRE CHANGE) — was P3: the tone-burst era echo was the only payload field outside CRC coverage
 
 **FIXED 2026-12-06** (CTests `ToneBurstAckPayload`, `ConnectionAdaptive`, `Protocol`). (1) The epoch bits
 40-41 are in the CRC message in both spans (`tone_burst_payload.cpp`, `payloadCrc`): appended as its two

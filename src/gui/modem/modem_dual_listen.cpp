@@ -141,37 +141,133 @@ void ModemEngine::wireDecoderCoreCallbacks(StreamingDecoder* decoder) {
         if (!streaming_decoder_.isPrimary(decoder)) {
             return;  // a listener runs only inside a session
         }
-        // The call's bandwidth is this chirp's, both ways: the PONG / CONNECT that answers it goes
-        // on the band it came on (BUG-STICKY-NARROWBAND-DETECTION: a narrowband PING switched the
-        // control frames to narrowband for good).
-        {
-            const bool narrow = decoder->getDetectedBandwidth() == BandwidthMode::NARROW;
-            if (narrow != narrowbandCall()) {
-                LOG_MODEM(INFO, "[%s] %s chirp heard: control frames for this call go %s",
-                          log_prefix_.c_str(), narrow ? "Narrowband" : "Wideband",
-                          narrow ? "narrowband" : "wideband");
-            }
-            setCallNarrowband(narrow);
-        }
-        {
-            // The physical in-band reading the operator sees, never the chirp-correlation proxy.
-            const auto phys = selectOperatorSNRDisplay(getStats());
-            last_probe_snr_valid_.store(phys.valid, std::memory_order_relaxed);
-            last_probe_snr_db_.store(phys.valid ? phys.snr_db : 0.0f, std::memory_order_relaxed);
-        }
-        if (ping_observer_) ping_observer_(snr_db, cfo_hz);
-        if (ping_received_callback_) {
-            ping_received_callback_(snr_db);
-        }
-        updateStats([&](LoopbackStats& s) {
-            s.frames_received++;
-            s.snr_db = snr_db;
-            s.snr_source = SNRSource::SYNC_QUALITY;
-            s.sync_quality_db = snr_db;
-            s.synced = true;
-        });
-        last_rx_complete_time_ = std::chrono::steady_clock::now();
+        notePingHeard(snr_db, cfo_hz, decoder->getDetectedBandwidth() == BandwidthMode::NARROW);
     });
+}
+
+void ModemEngine::notePingHeard(float snr_db, float cfo_hz, bool narrow) {
+    // The call's bandwidth is this chirp's, both ways: the PONG / CONNECT that answers it goes
+    // on the band it came on (BUG-STICKY-NARROWBAND-DETECTION: a narrowband PING switched the
+    // control frames to narrowband for good).
+    if (narrow != narrowbandCall()) {
+        LOG_MODEM(INFO, "[%s] %s chirp heard: control frames for this call go %s",
+                  log_prefix_.c_str(), narrow ? "Narrowband" : "Wideband",
+                  narrow ? "narrowband" : "wideband");
+    }
+    setCallNarrowband(narrow);
+    {
+        // The physical in-band reading the operator sees, never the chirp-correlation proxy.
+        const auto phys = selectOperatorSNRDisplay(getStats());
+        last_probe_snr_valid_.store(phys.valid, std::memory_order_relaxed);
+        last_probe_snr_db_.store(phys.valid ? phys.snr_db : 0.0f, std::memory_order_relaxed);
+    }
+    if (ping_observer_) ping_observer_(snr_db, cfo_hz);
+    if (ping_received_callback_) {
+        ping_received_callback_(snr_db);
+    }
+    updateStats([&](LoopbackStats& s) {
+        s.frames_received++;
+        s.snr_db = snr_db;
+        s.snr_source = SNRSource::SYNC_QUALITY;
+        s.sync_quality_db = snr_db;
+        s.synced = true;
+    });
+    last_rx_complete_time_ = std::chrono::steady_clock::now();
+}
+
+// ============================================================================
+// THE CLOSE GRACE'S IDLE RECEIVER (INV-CLOSE-GRACE-PING-001)
+// ============================================================================
+
+// The receiver an idle station runs, as setConnected(false) leaves the primary: disconnected MC-DPSK
+// on the engine's profile, the wideband chirp first and the 500 Hz one as its dual listen
+// (INV-CALL-BANDWIDTH-001), a new handshake era. Off its decode thread: every step is deferred to it
+// or taken under the ring's mutex, as for the dual-listen listener.
+void ModemEngine::configureCloseGraceReceiver() {
+    StreamingDecoder* d = close_grace_rx_.get();
+    d->requestHandshakeMfskClear();
+    d->setHandshakeConfirmationPending(false);
+    d->reset();
+    d->beginIdleEra();
+    d->setMode(protocol::WaveformMode::MC_DPSK, /*connected=*/false);
+    d->setMCDPSKConfig(mc_dpsk_config_);
+    d->setDataMode(Modulation::DQPSK, CodeRate::R1_4);
+    d->endCallBandwidth();
+    d->setBareChirpExpected(true);
+}
+
+void ModemEngine::setCloseGraceReceive(bool active) {
+    if (!active) {
+        if (close_grace_rx_active_.exchange(false, std::memory_order_acq_rel)) {
+            LOG_MODEM(INFO, "[%s] Close grace: idle receiver stopped", log_prefix_.c_str());
+        }
+        return;
+    }
+    if (close_grace_rx_active_.load(std::memory_order_acquire)) return;
+    if (!close_grace_rx_) {
+        close_grace_rx_ = std::make_unique<StreamingDecoder>();
+        close_grace_rx_->setRealTimeAudio(true);
+        close_grace_rx_->setLogPrefix(log_prefix_ + "/idle");
+        // Its one output is a PING: every decoded result passes onCloseGraceFrame (a PING emits the
+        // frame callback before the PING callback, with its verdict's evidence).
+        close_grace_rx_->setFrameCallback([this](const DecodeResult& r) { onCloseGraceFrame(r); });
+    }
+    configureCloseGraceReceiver();
+    close_grace_rx_active_.store(true, std::memory_order_release);
+    startRxCloseGraceThread();
+    LOG_MODEM(INFO, "[%s] Close grace: idle receiver listening for PINGs beside the session's %s",
+              log_prefix_.c_str(), protocol::waveformModeToString(waveform_mode_));
+}
+
+void ModemEngine::onCloseGraceFrame(const DecodeResult& r) {
+    if (!r.is_ping || !r.success) return;  // frames are the session decoders' to deliver
+    if (!close_grace_rx_active_.load(std::memory_order_acquire)) return;
+    if (!r.ping_payload_absence_proven) {
+        // The peer's repeated DISCONNECT is the frame this grace waits for: a chirp whose window
+        // only reads as noise may be its anchor (an OFDM anchor at low SNR reads so: the LTS test
+        // has no power there). Answering would end the grace that frame needs.
+        LOG_MODEM(INFO, "[%s/idle] Close grace: PING without proven payload absence - not taken "
+                        "(the peer's DISCONNECT may be on the air)",
+                  log_prefix_.c_str());
+        return;
+    }
+    const bool narrow = close_grace_rx_->getDetectedBandwidth() == BandwidthMode::NARROW;
+    LOG_MODEM(INFO, "[%s/idle] Close grace: %s PING heard (SNR %.1f dB) - its sender is idle",
+              log_prefix_.c_str(), narrow ? "narrowband" : "wideband", r.snr_db);
+    // The grace ends first (the session's end resets the call's bandwidth); then the PING is an
+    // idle station's, on its own chirp's bandwidth.
+    if (!close_grace_ping_gate_ || !close_grace_ping_gate_()) {
+        LOG_MODEM(INFO, "[%s/idle] Close grace: the station is not idle - PING dropped",
+                  log_prefix_.c_str());
+        return;
+    }
+    notePingHeard(r.snr_db, r.cfo_hz, narrow);
+}
+
+// One pass of the idle receiver: decode, then drop its queue - a PING went through
+// onCloseGraceFrame, and nothing it decodes is this session's evidence or the station's statistics.
+void ModemEngine::processCloseGraceReceiver() {
+    StreamingDecoder* decoder = close_grace_rx_.get();
+    if (decoder == nullptr) return;
+    decoder->processBuffer();
+    while (decoder->hasFrame()) (void)decoder->getFrame();
+}
+
+void ModemEngine::startRxCloseGraceThread() {
+    if (!close_grace_rx_ || synchronous_mode_ || rx_close_grace_running_) return;
+    rx_close_grace_running_ = true;
+    rx_close_grace_thread_ = std::thread([this] {
+        // Not fed while inactive: processBuffer then waits on its own condition variable.
+        while (rx_close_grace_running_) processCloseGraceReceiver();
+    });
+}
+
+void ModemEngine::stopRxCloseGraceThread() {
+    if (!rx_close_grace_running_) return;
+    rx_close_grace_running_ = false;
+    if (close_grace_rx_) close_grace_rx_->stop();
+    if (rx_close_grace_thread_.joinable()) rx_close_grace_thread_.join();
+    if (close_grace_rx_) close_grace_rx_->clearShutdown();
 }
 
 // The protocol's decoder callbacks, on every slot: the failure reports only from the primary.
