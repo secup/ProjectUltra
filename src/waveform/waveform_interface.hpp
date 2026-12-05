@@ -26,13 +26,7 @@ namespace ultra {
 
 // Capabilities exposed by a waveform for mode selection
 struct WaveformCapabilities {
-    bool supports_cfo_correction = false;   // Can correct carrier frequency offset
-    bool supports_doppler_correction = false; // Can handle Doppler spread
     bool requires_pilots = false;           // Needs pilot symbols (coherent modes)
-    bool supports_differential = true;      // Supports differential modulation
-    float min_snr_db = 0.0f;               // Minimum SNR for reliable operation
-    float max_snr_db = 30.0f;              // Maximum useful SNR (above this, use higher mode)
-    float max_throughput_bps = 1000.0f;    // Maximum achievable throughput
     float preamble_duration_ms = 500.0f;   // Preamble length for this waveform
 };
 
@@ -80,9 +74,6 @@ public:
 
     // Human-readable name (e.g., "MC-DPSK", "OFDM-COX")
     virtual std::string getName() const = 0;
-
-    // Protocol waveform mode enum value
-    virtual protocol::WaveformMode getMode() const = 0;
 
     // Capabilities for mode selection logic
     virtual WaveformCapabilities getCapabilities() const = 0;
@@ -285,17 +276,11 @@ public:
     // GUI DISPLAY
     // ========================================================================
 
-    // Status string for GUI (e.g., "MC-DPSK 8 carriers @ 375 bps")
-    virtual std::string getStatusString() const = 0;
-
     // Pilot spacing (0 = no pilots). Used by encoder/decoder to compute data carrier count.
     virtual int getPilotSpacing() const { return 0; }
 
     // Number of carriers (for multi-carrier modes)
     virtual int getCarrierCount() const = 0;
-
-    // Calculate throughput for given code rate (bps)
-    virtual float getThroughput(CodeRate rate) const = 0;
 
     // Get samples required for one complete symbol
     virtual int getSamplesPerSymbol() const = 0;
@@ -321,14 +306,6 @@ public:
     virtual int getMinSamplesForCWCount(int num_cw) const {
         // Default: 1 CW = control frame, N CWs = full frame
         return (num_cw <= 1) ? getMinSamplesForControlFrame() : getMinSamplesForFrame();
-    }
-
-    // Get minimum samples needed for decoder to search and decode one frame
-    // This includes preamble + training + data + margin
-    // Used by StreamingDecoder for buffer threshold in connected mode
-    virtual int getMinSamplesForSearch() const {
-        // Default: preamble + frame + 20% margin
-        return static_cast<int>((getPreambleSamples() + getMinSamplesForFrame()) * 1.2);
     }
 };
 

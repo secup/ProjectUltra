@@ -232,13 +232,7 @@ sync::ChirpConfig OFDMChirpWaveform::getChirpConfig() const {
 
 WaveformCapabilities OFDMChirpWaveform::getCapabilities() const {
     WaveformCapabilities caps;
-    caps.supports_cfo_correction = true;    // Via dual chirp
-    caps.supports_doppler_correction = true; // Pilot + DD tracking
     caps.requires_pilots = config_.use_pilots;
-    caps.supports_differential = false;     // Coherent-only OFDM; differential lives in MC-DPSK
-    caps.min_snr_db = 10.0f;                // Lower than Schmidl-Cox
-    caps.max_snr_db = 20.0f;                // Above this, prefer a higher-order modulation
-    caps.max_throughput_bps = getThroughput(CodeRate::R2_3);
 
     // Chirp preamble + training
     caps.preamble_duration_ms = chirp_sync_ ? (chirp_sync_->getTotalSamples() * 1000.0f / config_.sample_rate)
@@ -1595,34 +1589,6 @@ Modulation OFDMChirpWaveform::getConstellationModulation() const {
         return demodulator_->getConstellationModulation();
     }
     return Modulation::QPSK;
-}
-
-std::string OFDMChirpWaveform::getStatusString() const {
-    std::ostringstream oss;
-    oss << "OFDM-Chirp " << config_.num_carriers << " carriers, "
-        << modulationToString(config_.modulation) << " "
-        << codeRateToString(config_.code_rate);
-    if (std::abs(last_cfo_) > 0.5f) {
-        oss << " (CFO=" << static_cast<int>(last_cfo_) << " Hz)";
-    }
-    return oss.str();
-}
-
-float OFDMChirpWaveform::getThroughput(CodeRate rate) const {
-    // Calculate data carriers based on pilot configuration for the given rate.
-    const int pilot_spacing =
-        ofdm_link_adaptation::recommendedPilotSpacing(config_.modulation, rate);
-    const int data_carriers = ofdm_link_adaptation::dataCarrierCount(
-        static_cast<int>(config_.num_carriers), true, pilot_spacing);
-    const int bits_per_carrier = static_cast<int>(getBitsPerSymbol(config_.modulation));
-
-    // Symbol rate
-    float symbol_rate = static_cast<float>(config_.sample_rate) / getSamplesPerSymbol();
-
-    // Raw bit rate
-    float raw_bps = symbol_rate * data_carriers * bits_per_carrier;
-
-    return raw_bps * getCodeRateValue(rate);
 }
 
 int OFDMChirpWaveform::getSamplesPerSymbol() const {

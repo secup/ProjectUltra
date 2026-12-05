@@ -38,13 +38,7 @@ void MCDPSKWaveform::initComponents() {
 
 WaveformCapabilities MCDPSKWaveform::getCapabilities() const {
     WaveformCapabilities caps;
-    caps.supports_cfo_correction = true;    // Via dual chirp detection
-    caps.supports_doppler_correction = true; // Frequency diversity
     caps.requires_pilots = false;            // Differential modulation
-    caps.supports_differential = true;
-    caps.min_snr_db = -3.0f;                // Reliable threshold
-    caps.max_snr_db = 15.0f;                // Above this, use OFDM
-    caps.max_throughput_bps = getThroughput(CodeRate::R1_4);
     caps.preamble_duration_ms = config_.chirp_duration_ms * 2 + config_.getChirpConfig().gap_ms * 2;
     return caps;
 }
@@ -348,23 +342,6 @@ std::vector<std::complex<float>> MCDPSKWaveform::getConstellationSymbols() const
     // MC-DPSK has no constellation display: its decisions are differential (DBPSK/DQPSK phase
     // steps) or 16-FSK tone indices, not points on a coherent constellation.
     return {};
-}
-
-std::string MCDPSKWaveform::getStatusString() const {
-    std::ostringstream oss;
-    oss << "MC-DPSK " << config_.num_carriers << " carriers @ "
-        << static_cast<int>(getThroughput(code_rate_)) << " bps";
-    if (std::abs(cfo_hz_) > 0.5f) {
-        oss << " (CFO=" << static_cast<int>(cfo_hz_) << " Hz)";
-    }
-    return oss.str();
-}
-
-float MCDPSKWaveform::getThroughput(CodeRate rate) const {
-    // Raw bit rate = symbol_rate * carriers * bits_per_symbol
-    float raw_bps = config_.getRawBitRate();
-
-    return raw_bps * getCodeRateValue(rate);
 }
 
 int MCDPSKWaveform::getPreambleSamples() const {

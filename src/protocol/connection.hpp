@@ -243,7 +243,6 @@ public:
     // file sends so the two directions serialize instead of colliding. See the
     // half_duplex_interactive_ member for the full rationale.
     void setHalfDuplexInteractive(bool v) { half_duplex_interactive_ = v; }
-    bool halfDuplexInteractive() const { return half_duplex_interactive_; }
     const std::string& lastAdaptiveAction() const { return last_adaptive_action_; }
 
     void tick(uint32_t elapsed_ms);
@@ -390,7 +389,6 @@ public:
 
     WaveformMode getNegotiatedMode() const { return negotiated_mode_; }
     bool isInitiator() const { return is_initiator_; }
-    bool isHandshakeConfirmed() const { return handshake_confirmed_; }
     void setPreferredMode(WaveformMode mode) { config_.preferred_mode = mode; }
     void setModeCapabilities(uint8_t caps) { config_.mode_capabilities = caps; }
     bool isPhyMaskV1Negotiated() const { return phy_mask_v1_negotiated_; }
@@ -446,7 +444,6 @@ public:
     void armToneBurstAckListenWindow(uint32_t explicit_timeout_ms = 0);
 
     void setSoftCombiningHARQ(bool enable);
-    bool getSoftCombiningHARQ() const { return soft_combine_harq_.enabled(); }
     fec::SoftCombineBuffer* softCombineBuffer() { return &soft_combine_harq_; }
 
     using ModeNegotiatedCallback = std::function<void(WaveformMode mode)>;
@@ -661,9 +658,6 @@ public:
             (std::isfinite(doppler_hz) && doppler_hz > 0.0f) ? doppler_hz : 0.0f;
         coherence_valid_ = valid;
     }
-    float getCoherenceScore() const { return coherence_score_; }
-    float getCoherenceDopplerHz() const { return coherence_doppler_hz_; }
-    bool coherenceValid() const { return coherence_valid_; }
 
     // Software-ALC (BUG-QAM16-RIG-LEVEL-BUDGET) receiver side: per-burst RX level
     // verdict from the decoder (connection_policy::RxLevelVerdict as int) with its

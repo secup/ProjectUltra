@@ -10,6 +10,17 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-05: delete the uncalled waveform-interface methods and six Connection accessors
+
+A call-site count over the waveform interface found methods that every waveform implemented and nothing called:
+- `IWaveform::getMode`, `getStatusString`, `getThroughput` and `getMinSamplesForSearch`, with the two waveforms' implementations.
+- Six `WaveformCapabilities` fields written and never read: `supports_cfo_correction`, `supports_doppler_correction`, `supports_differential`, `min_snr_db`, `max_snr_db` and `max_throughput_bps`. One wideband value was still annotated "lower than Schmidl-Cox".
+- Kept: `requires_pilots` and `preamble_duration_ms`, which are read.
+
+The same count over Connection found six accessors with no caller: `getCoherenceScore`, `getCoherenceDopplerHz`, `coherenceValid`, `getSoftCombiningHARQ`, `halfDuplexInteractive` and `isHandshakeConfirmed`. Their members stay; other code reads them.
+
+**Verification:** replay corpus identical (30/30); ctest 129/129; a clean build of everything, tests included.
+
 ## 2026-12-05: delete MC-DPSK's internal chirp search (never ran)
 
 Every production caller primes `MultiCarrierDPSKDemodulator` with the chirp it found (`MCDPSKWaveform::process` -> `setChirpDetected`), so the demodulator's own chirp search never ran: `processIdle`, which was reached only from the IDLE state. Neither did anything it fed.

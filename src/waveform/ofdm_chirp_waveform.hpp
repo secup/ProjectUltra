@@ -43,7 +43,6 @@ public:
     std::string getName() const override {
         return mode_ == protocol::WaveformMode::OFDM_NARROW ? "OFDM-Narrow" : "OFDM-Chirp";
     }
-    protocol::WaveformMode getMode() const override { return mode_; }
     WaveformCapabilities getCapabilities() const override;
 
     // ========================================================================
@@ -116,9 +115,7 @@ public:
     // IWaveform - GUI Display
     // ========================================================================
 
-    std::string getStatusString() const override;
     int getCarrierCount() const override { return static_cast<int>(config_.num_carriers); }
-    float getThroughput(CodeRate rate) const override;
     int getSamplesPerSymbol() const override;
     int getPreambleSamples() const override;
     int getDataPreambleSamples() const override;  // Training only

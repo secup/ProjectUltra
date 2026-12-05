@@ -36,7 +36,6 @@ public:
     // ========================================================================
 
     std::string getName() const override { return "MC-DPSK"; }
-    protocol::WaveformMode getMode() const override { return protocol::WaveformMode::MC_DPSK; }
     WaveformCapabilities getCapabilities() const override;
 
     // ========================================================================
@@ -132,9 +131,7 @@ public:
     // IWaveform - GUI Display
     // ========================================================================
 
-    std::string getStatusString() const override;
     int getCarrierCount() const override { return config_.num_carriers; }
-    float getThroughput(CodeRate rate) const override;
     int getSamplesPerSymbol() const override { return config_.samples_per_symbol; }
     int getPreambleSamples() const override;
     int getMinSamplesForFrame() const override;
