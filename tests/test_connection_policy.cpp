@@ -31,7 +31,8 @@ void test_fading_labels_and_capabilities() {
     CHECK(std::string(fadingLabel(0.00f)) == "AWGN", "AWGN fading label");
     CHECK(std::string(fadingLabel(0.30f)) == "Good", "Good fading label");
     CHECK(std::string(fadingLabel(0.80f)) == "Moderate", "Moderate fading label");
-    CHECK(std::string(fadingLabel(1.20f)) == "Poor", "Poor fading label");
+    CHECK(std::string(fadingLabel(1.20f)) == "Moderate",
+          "no Poor class: everything above the Good boundary labels Moderate");
     // The AWGN boundary is the measured balanced-error boundary of the OFDM index
     // (INV-OFDM-FADING-INDEX-001, waveform_selection.hpp): pin the classifier to the constant.
     CHECK(classifyChannel(kFadingAwgnMax - 0.01f) == ChannelClassification::AWGN,
@@ -47,8 +48,8 @@ void test_fading_labels_and_capabilities() {
           "0.74 (ledger true-Good max) classes Good under the 0.76 boundary");
     CHECK(classifyChannel(0.78f) == ChannelClassification::MODERATE,
           "channel classifier enters Moderate above the 0.76 Good/Moderate boundary");
-    CHECK(classifyChannel(1.10f) == ChannelClassification::POOR,
-          "channel classifier should enter Poor at 1.10 fading index");
+    CHECK(classifyChannel(1.10f) == ChannelClassification::MODERATE,
+          "no Poor class: 1.10 classes Moderate (only the coherence representative reaches it)");
 
     CHECK(modeToCapabilityBit(WaveformMode::OFDM_CHIRP) == ModeCapabilities::OFDM_CHIRP,
           "OFDM_CHIRP capability bit");
@@ -152,21 +153,6 @@ void test_ladder_rung_selection() {
     // overrides). Good robust_mid_floor=6 -> dqpsk_floor=max(6, min(6+1.0, ofdm_floor-0.5)) (7.0 at
     // an 8 dB floor, 6.0 under it). The checks follow whichever floor is active.
     checkLadderShape(ChannelClassification::GOOD, ofdmEntryFloorGoodDb(), 6.0f, "Good");
-    CHECK(selectLadderRung(16.9f, ChannelClassification::POOR).id ==
-              LadderRungId::ROBUST_MID,
-          "Poor fading keeps extra margin before Robust");
-    CHECK(selectLadderRung(17.0f, ChannelClassification::POOR).id ==
-              LadderRungId::ROBUST,
-          "Poor fading keeps Robust below the OFDM_CHIRP floor");
-    // Coherent-only OFDM: Poor fading NEVER selects OFDM — it
-    // routes to MC-DPSK at every SNR (kOFDMEntryFloorPoorDb is unreachable). Poor is
-    // fast-fading differential territory; OFDM is coherent-only on AWGN/Good/Moderate.
-    CHECK(selectLadderRung(18.0f, ChannelClassification::POOR).id ==
-              LadderRungId::ROBUST,
-          "Poor fading at in-band 18 dB stays MC-DPSK (OFDM retired from Poor)");
-    CHECK(selectLadderRung(30.0f, ChannelClassification::POOR).id ==
-              LadderRungId::ROBUST,
-          "Poor fading even at high in-band 30 dB stays MC-DPSK (never OFDM)");
 
     CHECK(selectLadderRung(10.0f, 0.80f).id == LadderRungId::ROBUST_MID,
           "fading-index overload selects Moderate Robust-Mid at in-band 10 dB");
@@ -523,17 +509,12 @@ void test_auto_data_mode_boundaries() {
     CHECK(mod == Modulation::QPSK && rate == CodeRate::R2_3,
           "Moderate fading SNR20 selects coherent QPSK R2/3 (enabled 2026-06-09, softened cliff)");
 
-    // Coherent-only OFDM: Poor fading routes to MC-DPSK at ALL SNRs. MC-DPSK is
-    // differential — so Poor stays differential,
-    // just on the robust MC-DPSK waveform instead of OFDM.
+    // No Poor class (R25, INV-FADING-CLASS-001): an index above 1.10 negotiates as Moderate.
     waveform = selectNegotiatedMode(
         all, all, WaveformMode::AUTO, WaveformMode::AUTO, WaveformMode::AUTO,
         20.0f, 1.20f);
-    CHECK(waveform == WaveformMode::MC_DPSK,
-          "Poor fading SNR20 negotiates MC-DPSK (OFDM retired from Poor)");
-    recommendDataMode(20.0f, waveform, mod, rate, 1.20f);
-    CHECK(mod == Modulation::DQPSK && rate == CodeRate::R1_4,
-          "Poor fading on MC-DPSK uses DQPSK R1/4");
+    CHECK(waveform == WaveformMode::OFDM_CHIRP,
+          "an index of 1.20 at SNR 20 negotiates as Moderate: OFDM_CHIRP (no Poor class)");
 }
 
 void test_recommend_cw_count() {
@@ -1263,8 +1244,8 @@ void test_retx_trough_defer() {
     CHECK(retxTroughDeferMs(0.0f, 0.40f, 0.20f, true, 2, 0) == 1000,
           "confident-Moderate coherence: n=2 capped at half cycle (1000 ms)");
     // Poor's design Doppler stays in the class map: 1.0 Hz -> Tc 423 ms.
-    CHECK(designDopplerForFadingIndex(1.50f) == kPoorHFDesignDopplerHz,
-          "the Poor class's design Doppler (1.0 Hz)");
+    CHECK(designDopplerForFadingIndex(kRepresentativeModerateFadingIndex) == kModerateHFDesignDopplerHz,
+          "the Moderate class's design Doppler (0.5 Hz)");
     // Measured Doppler (valid coherence feed) takes priority over the class fallback.
     CHECK(retxTroughDeferMs(0.2f, 0.85f, 0.0f, true, 1, 0) == 2115,
           "measured f_D=0.2 Hz overrides the Moderate fallback (Tc 2115 ms)");

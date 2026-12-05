@@ -19,44 +19,38 @@ namespace connection_policy {
 // (Tc≈4230 ms), while Moderate (Tc≈846 ms) keeps its protective cw=4 cap.
 inline constexpr float kGoodHFDesignDopplerHz = 0.1f;
 inline constexpr float kModerateHFDesignDopplerHz = 0.5f;
-inline constexpr float kPoorHFDesignDopplerHz = 1.0f;
 
 // Map the measured combined fading_index (same scale/boundaries as
-// waveform_selection.hpp: kFadingAwgnMax / kFadingGoodMax / kFadingModerateMax:
-// AWGN and Good, Moderate, Poor) to the channel class's design Doppler, so the coherence-time CW cap
+// waveform_selection.hpp: kFadingAwgnMax / kFadingGoodMax: AWGN and Good, Moderate) to the
+// channel class's design Doppler, so the coherence-time CW cap
 // reflects the channel actually in use rather than a fixed worst-case constant.
 inline float designDopplerForFadingIndex(float fading_index) {
-    if (fading_index < kFadingGoodMax) return kGoodHFDesignDopplerHz;
-    if (fading_index < kFadingModerateMax) return kModerateHFDesignDopplerHz;
-    return kPoorHFDesignDopplerHz;
+    return fading_index < kFadingGoodMax ? kGoodHFDesignDopplerHz : kModerateHFDesignDopplerHz;
 }
 inline constexpr float kClarkeCoherenceNumerator = 0.423f;
 
 inline const char* fadingLabel(float fading) {
     if (fading < kFadingAwgnMax) return "AWGN";
     if (fading < kFadingGoodMax) return "Good";
-    if (fading < kFadingModerateMax) return "Moderate";
-    return "Poor";
+    return "Moderate";
 }
 
 enum class ChannelClassification {
     AWGN,
     GOOD,
     MODERATE,
-    POOR,
 };
 
 inline ChannelClassification classifyChannel(float fading) {
     if (fading < kFadingAwgnMax) return ChannelClassification::AWGN;
     if (fading < kFadingGoodMax) return ChannelClassification::GOOD;
-    if (fading < kFadingModerateMax) return ChannelClassification::MODERATE;
-    return ChannelClassification::POOR;
+    return ChannelClassification::MODERATE;
 }
 
 // Good/Moderate discriminator constants (docs/CHANNEL_DISCRIMINATOR_DESIGN_2026_06_15.md).
 // fading_index (fade DEPTH) cannot tell Good from Moderate; the Doppler coherence score
 // (per-frame pilot |H|^2 autocorrelation @~1.5 s inter-frame cadence) can. It refines ONLY
-// the Good<->Moderate boundary when valid; AWGN and Poor stay driven by fade depth.
+// the Good<->Moderate boundary when valid; AWGN stays driven by fade depth.
 //
 // TWO-THRESHOLD DEAD ZONE. coherenceScore is the CUMULATIVE MEAN of the per-frame lag-1
 // autocorrelation (a single 40-snapshot read has ~0.16 SE — Moderate single-reads scatter to
@@ -67,7 +61,7 @@ inline ChannelClassification classifyChannel(float fading) {
 inline constexpr float kCoherenceGoodThreshold = 0.45f;      // confident Good (lag-1 score; SIM-scale)
 inline constexpr float kCoherenceModerateThreshold = 0.30f;  // confident Moderate (lag-1 score; SIM-scale)
 inline constexpr float kRepresentativeGoodFadingIndex = 0.40f;      // mid-Good (< kFadingGoodMax)
-inline constexpr float kRepresentativeModerateFadingIndex = 0.85f;  // mid-Moderate (kFadingGoodMax..kFadingModerateMax)
+inline constexpr float kRepresentativeModerateFadingIndex = 0.85f;  // mid-Moderate (> kFadingGoodMax)
 
 // RADIO-AGNOSTIC coherence-AREA thresholds (docs/SCALE_INVARIANT_COHERENCE_DISC_2026_06_20.md).
 // The lag-1 score above is SIM-calibrated and platform-dependent (needs ~0.045 on the rig,
@@ -90,7 +84,7 @@ inline constexpr float kCoherenceAreaExitGood  = 0.00f;  // drop out of confiden
 // -4..20 dB in-band): the 16-FSK CONNECT reads ITU Good 0.47-0.64 (sd 0.15-0.24), Moderate 0.58-0.68
 // (sd 0.10-0.20), Poor 0.60-0.71, AWGN 0.06-0.08; the DBPSK CONNECT Good 0.39-0.53, Moderate
 // 0.48-0.57; the OFDM index reads all three fading presets alike (medians 0.27-0.30). The
-// Good/Moderate centers the boundary was derived from (0.62 / 0.90, kFadingCenterModerate) belong to
+// Good/Moderate centers the boundary was derived from (0.62 / 0.90) belonged to
 // the July estimator: a reading above kFadingGoodMax is the upper tail of any fading channel (~25 % of
 // single 16-FSK readings on Good), not evidence of Moderate. It is read as the representative Good
 // channel; Moderate is the Doppler-coherence verdict's alone. (Until then one faded 16-FSK CONNECT

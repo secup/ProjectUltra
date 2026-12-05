@@ -534,7 +534,16 @@ at the station's normal level and one deliberately ~25 dB quieter, both completi
 **KEEP.** The receive path itself and the activity log (`audio_activity_`); `RxGainChannelModel`
 (the simulator's level control is how the invariant is tested).
 
-### R25. The fading index's Moderate / Poor classes — `QUEUED 2026-12-06`
+### R25. The fading index's Moderate / Poor classes — `DONE 2026-12-06` (the Poor class; the Moderate class stays, reached through the coherence verdict)
+
+> **DONE 2026-12-06.** Deleted: `kFadingModerateMax`, `ChannelClassification::POOR`,
+> `kOFDMEntryFloorPoorDb` and its two routing guards in `waveform_selection.hpp` (wideband and the
+> 500 Hz pick's "narrowband index can still flag Poor" guard: the 500 Hz CONNECT index reads ITU Poor
+> 0.54-0.56, sd 0.06-0.08, 0-25 dB - it never reached 1.10), `kPoorHFDesignDopplerHz`, the POOR cases
+> of `connection_policy_selection.hpp`, `kFadingCenterGood` / `kFadingCenterModerate` (kFadingGoodMax is
+> now the literal 0.76 with its meaning), the GUI's Poor labels (`app.cpp` `fadingToQuality` now
+> uses `fadingLabel(fadingIndexClassInput(x))`, so a log never labels a raw reading Moderate), and the
+> tests that pinned Poor.
 
 **Why dead.** Since `connection_policy::fadingIndexClassInput` (2026-12-06,
 BUG-FOLLOW-STAYS-MCDPSK-ON-GOOD-10DB), the fading index alone classes AWGN or fading (Good).

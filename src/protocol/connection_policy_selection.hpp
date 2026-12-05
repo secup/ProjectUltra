@@ -123,7 +123,6 @@ inline float ofdmEntryFloorFor(ChannelClassification channel) {
         case ChannelClassification::AWGN: return ofdmEntryFloorAwgnDb();
         case ChannelClassification::GOOD: return ofdmEntryFloorGoodDb();
         case ChannelClassification::MODERATE: return kOFDMEntryFloorModerateDb;
-        case ChannelClassification::POOR: return kOFDMEntryFloorPoorDb;
     }
     return 10.0f;
 }
@@ -170,9 +169,6 @@ inline LadderRung mcDpskLadderRung(float snr_db, ChannelClassification channel, 
         case ChannelClassification::MODERATE:
             robust_mid_floor = 7.0f;
             break;
-        case ChannelClassification::POOR:
-            robust_mid_floor = 9.0f;
-            break;
     }
 
     // The DQPSK rung (ROBUST = DQPSK/1024/R1/4, ~2x DBPSK throughput) occupies the top of
@@ -186,7 +182,7 @@ inline LadderRung mcDpskLadderRung(float snr_db, ChannelClassification channel, 
     // UNMEASURED. DQPSK stays unreachable on fading channels until a fading floor-probe
     // sets a principled threshold. Control stays fixed DBPSK/1024, so this is a pure
     // selector decision.
-    float robust_dqpsk_floor;
+    float robust_dqpsk_floor = ofdm_floor;  // every class sets it below
     switch (channel) {
         case ChannelClassification::AWGN:
         case ChannelClassification::GOOD:
@@ -207,10 +203,6 @@ inline LadderRung mcDpskLadderRung(float snr_db, ChannelClassification channel, 
         case ChannelClassification::MODERATE:
             robust_dqpsk_floor = 15.0f;  // > ofdm 14 -> no DQPSK; fading DQPSK floor
                                          // unmeasured.
-            break;
-        case ChannelClassification::POOR:
-        default:
-            robust_dqpsk_floor = 17.0f;  // above the Poor OFDM floor: no DQPSK.
             break;
     }
 

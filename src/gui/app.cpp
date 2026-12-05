@@ -265,17 +265,12 @@ static bool writeF32File(const std::string& path, const std::vector<float>& samp
     return file.good();
 }
 
-// Convert fading index to channel quality string
-// Boundaries are the SINGLE source in waveform_selection.hpp (kFading*Max) — the
-// display MUST match what the rate selector classifies, or the operator sees
-// "Moderate" while the ladder runs a Good rung (and vice versa).
-// Combined index = freq_cv + temporal_cv (includes Doppler spread measurement)
-// Calibrated cluster centers: AWGN ~0.04, Good ~0.62, Moderate ~0.90.
+// A raw fading index as the rate selector classes it: AWGN or fading (Good) - the index alone never
+// says Moderate (connection_policy::fadingIndexClassInput, INV-FADING-CLASS-001). The display MUST
+// match what the selector classifies, or the operator sees "Moderate" while the ladder runs a Good rung.
 static const char* fadingToQuality(float fading) {
-    if (fading < protocol::kFadingAwgnMax) return "AWGN";
-    if (fading < protocol::kFadingGoodMax) return "Good";
-    if (fading < protocol::kFadingModerateMax) return "Moderate";
-    return "Poor";
+    return protocol::connection_policy::fadingLabel(
+        protocol::connection_policy::fadingIndexClassInput(fading));
 }
 
 // Same as above but also sets color for GUI display
@@ -286,12 +281,9 @@ static const char* fadingToQualityWithColor(float fading, ImVec4& color) {
     } else if (fading < protocol::kFadingGoodMax) {
         color = ImVec4(0.2f, 1.0f, 0.2f, 1.0f);  // Green
         return "Good";
-    } else if (fading < protocol::kFadingModerateMax) {
+    } else {
         color = ImVec4(0.8f, 0.8f, 0.0f, 1.0f);  // Yellow
         return "Moderate";
-    } else {
-        color = ImVec4(1.0f, 0.5f, 0.0f, 1.0f);  // Orange
-        return "Poor";
     }
 }
 

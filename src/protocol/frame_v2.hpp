@@ -342,7 +342,8 @@ inline float decodeSNR(uint8_t encoded) {
 // Fading index encoding.
 // 0 => unavailable (for backward compatibility with older peers)
 // 1..255 => 0.00..2.54 in 0.01 steps.
-// Typical values: AWGN~0.04, Good~0.62, Moderate~0.90, Poor~1.10+.
+// The sender's fading index (INV-FADING-CLASS-001: it separates AWGN, ~0.01-0.13, from fading,
+// ~0.3-0.7 on ITU Good / Moderate / Poor alike).
 inline uint8_t encodeFadingIndex(float fading_index) {
     if (fading_index < 0.0f) {
         return 0;  // unknown / unavailable

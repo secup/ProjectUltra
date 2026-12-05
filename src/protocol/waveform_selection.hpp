@@ -22,8 +22,7 @@ namespace protocol {
 // channel class. SINGLE source of truth: both recommendWaveformAndRate() below
 // (fading-index-keyed) and connection_policy::selectLadderRung() (enum-keyed)
 // reference these, so the OFDM-vs-MC-DPSK entry decision cannot drift between the
-// two call sites. Classification thresholds: kFadingAwgnMax / kFadingGoodMax /
-// kFadingModerateMax (below).
+// two call sites. Classification thresholds: kFadingAwgnMax / kFadingGoodMax (below).
 inline constexpr float kOFDMEntryFloorModerateDb = 14.0f;
 // The AWGN OFDM entry floor consulted by the two entry decisions (recommendWaveformAndRate,
 // selectLadderRung). Below the ladder's lowest anchor selectCoherentOFDM already returns QPSK
@@ -75,28 +74,19 @@ inline float ofdmEntryFloorGoodDb() {
     }();
     return v;
 }
-// The Poor fading CLASS (fading >= 1.10: fast Doppler / heavy multipath) routes to MC-DPSK,
-// NEVER OFDM: coherent OFDM phase tracking breaks on fast fading and the OFDM band is
-// coherent-only. An unreachable floor expresses "no OFDM at Poor" in the single source both
-// selection paths consult. (An ITU Poor channel usually reads as Good on the fading index and
-// does enter OFDM; this floor applies only to readings classified Poor.)
-inline constexpr float kOFDMEntryFloorPoorDb = 1.0e9f;
 
 // Fading-class boundaries on the amplitude-equivalent scale (power CV / 2): the OFDM index
 // (INV-OFDM-FADING-INDEX-001) and the MC-DPSK index (frequency CV of its carriers + temporal CV)
-// both read it. Poor (>= kFadingModerateMax) routes to MC-DPSK upstream (kOFDMEntryFloorPoorDb), so
-// the coherent OFDM ladder below only ever classifies AWGN / GOOD / MODERATE.
+// both read it. There is no Poor class: no index identifies ITU Poor (it reads like Good / Moderate,
+// wideband and 500 Hz alike), and the coherence verdict separates Good from Moderate only.
 //
-// Good/Moderate cluster centers, from the July MC-DPSK CONNECT index (app.cpp fading calibration +
-// docs/CONNECT_ENTRY_CALIBRATION_2026_07_03.md, the 48-entry MPG@20 dial-Good ledger): ITU Good
-// ~0.62, ITU Moderate ~0.90. No current index reproduces them: the noise-corrected MC-DPSK CONNECT
-// index reads Good and Moderate alike (16-FSK 0.47-0.64 / 0.58-0.68, DBPSK 0.39-0.53 / 0.48-0.57,
-// tools/lowsnr_floor --connect, 2026-12-06), and the OFDM index reads Good, Moderate and Poor alike
-// (medians 0.27-0.30). The index alone therefore classes AWGN or fading only
+// Good vs Moderate: no fading index separates them. The noise-corrected MC-DPSK CONNECT index reads
+// them alike (16-FSK 0.47-0.64 / 0.58-0.68, DBPSK 0.39-0.53 / 0.48-0.57, 500 Hz 0.37-0.43 /
+// 0.50-0.56 with ITU Poor 0.54-0.56; tools/lowsnr_floor --connect, 2026-12-06), and the OFDM index
+// reads Good, Moderate and Poor alike (medians 0.27-0.30). The index alone classes AWGN or fading
 // (connection_policy::fadingIndexClassInput); Good vs Moderate is the Doppler-coherence verdict's
-// (coherenceAdjustedFadingIndex), whose representative indices (0.40 / 0.85) this boundary separates.
-inline constexpr float kFadingCenterGood = 0.62f;
-inline constexpr float kFadingCenterModerate = 0.90f;
+// (coherenceAdjustedFadingIndex). (The July calibration's centers, Good 0.62 / Moderate 0.90,
+// belonged to an estimator no longer in the code.)
 
 // AWGN<->fading boundary: the balanced-error decision boundary between the OFDM index's measured
 // per-frame distributions on a channel that does not fade (AWGN, also under the GUI's TX filter and a
@@ -106,18 +96,11 @@ inline constexpr float kFadingCenterModerate = 0.90f;
 // frames (0.235) erred on 22 %. The MC-DPSK CONNECT index reads AWGN 0.08-0.11 at 0-20 dB (0.15 at
 // -6) and ITU Good / Moderate 0.39-0.61 (tools/lowsnr_floor --connect), clear of it.
 inline constexpr float kFadingAwgnMax = 0.13f;
-// Good<->Moderate boundary = the maximum-likelihood midpoint of the Good and Moderate
-// cluster centers (equal-variance Gaussian => a reading joins the NEARER center) —
-// DERIVED from the calibration, not hand-tuned. A boundary near the Good center (0.62)
-// gives a true-Good channel ~zero margin: its upper-tail readings (measured to 0.74,
-// sigma 0.129) tip into Moderate -> the ladder's sparse Moderate column -> QPSK R1/4
-// (BUG-MPG20-OVER-DEMOTE-R14). The misclassification cost is ASYMMETRIC —
-// false-Moderate = minutes of low-rung crawl, false-Good = one ~16 s group before the
-// crater-demote — which justifies the boundary sitting AT LEAST at the ML midpoint.
-// 0.76 clears the ledger's Good max (0.74) while keeping real Moderate (center 0.90)
-// correctly classified.
-inline constexpr float kFadingGoodMax = (kFadingCenterGood + kFadingCenterModerate) * 0.5f;  // 0.76
-inline constexpr float kFadingModerateMax = 1.10f;
+// Good<->Moderate boundary: between the coherence verdict's representative indices (Good 0.40,
+// Moderate 0.85), and the cap of what the index alone may say (fadingIndexClassInput). Any value
+// between the two representatives classes the same; 0.76 is the July ML midpoint, kept so the
+// index-alone class of a reading 0.40-0.76 is unchanged.
+inline constexpr float kFadingGoodMax = 0.76f;
 // The WAVEFORM FOLLOW's OFDM floors (the up-crossing in a session): 2.5 / 5 dB, validated on the
 // session's DPSK DATA-scale readings (Connection::sessionLadderPick, BUG-FOLLOW-ENTRY-TWO-SCALES).
 // The entry floors above are measured on the CONNECT's control-frame reading; judged against them
@@ -287,12 +270,8 @@ struct CoherentPick {
 };
 
 // The connect-time narrowband pick: the highest kNarrowCoherentLadder rung the SNR clears, else
-// QPSK R1/4. Poor fading (which the narrowband index can still flag through time variation) keeps
-// the R1/4 floor.
-inline CoherentPick selectNarrowCoherentOFDM(float snr_db, float fading_index) {
-    if (fading_index >= kFadingModerateMax) {
-        return {Modulation::QPSK, CodeRate::R1_4};
-    }
+// QPSK R1/4. One column for every fading class.
+inline CoherentPick selectNarrowCoherentOFDM(float snr_db, float /*fading_index*/) {
     for (const auto& row : kNarrowCoherentLadder) {
         if (snr_db >= row.min_snr_db[0]) {
             return {row.mod, row.rate};
@@ -304,11 +283,6 @@ inline CoherentPick selectNarrowCoherentOFDM(float snr_db, float fading_index) {
 // Highest wideband ladder rung whose per-class anchor the (snr, fading) clears. Falls back
 // to the QPSK R1/4 floor (the last entry always qualifies once above the entry floor).
 inline CoherentPick selectCoherentOFDM(float snr_db, float fading_index) {
-    // Poor (>= kFadingModerateMax) routes to MC-DPSK upstream and OFDM is never
-    // selected there; hold the QPSK R1/4 floor defensively if ever reached.
-    if (fading_index >= kFadingModerateMax) {
-        return {Modulation::QPSK, CodeRate::R1_4};
-    }
     const int cls = static_cast<int>(classifyFading(fading_index));
     for (const auto& rung : kWideCoherentLadder) {
         if (snr_db >= rung.min_snr_db[cls]) {
@@ -625,13 +599,12 @@ inline CodeRate capInitialOFDMRate(float snr_db,
 // - At or above it: OFDM_CHIRP at the ladder rate (selectOFDMCodeRate).
 // The throughput estimates are raw-PHY placeholders, not the selected rung's rate.
 //
-// Fading classes: kFadingAwgnMax / kFadingGoodMax / kFadingModerateMax (single source above).
+// Fading classes: kFadingAwgnMax / kFadingGoodMax (single source above).
 inline WaveformRecommendation recommendWaveformAndRate(float snr_db, float fading_index) {
     WaveformRecommendation rec;
     const float ofdm_floor =
         (fading_index < kFadingAwgnMax) ? ofdmEntryFloorAwgnDb() :
-        (fading_index < kFadingGoodMax) ? ofdmEntryFloorGoodDb() :
-        (fading_index < kFadingModerateMax) ? kOFDMEntryFloorModerateDb : kOFDMEntryFloorPoorDb;
+        (fading_index < kFadingGoodMax) ? ofdmEntryFloorGoodDb() : kOFDMEntryFloorModerateDb;
 
     if (snr_db < ofdm_floor) {
         // Low SNR: MC-DPSK 8 carriers is most robust
@@ -699,10 +672,8 @@ inline void recommendDataMode(float snr_db, WaveformMode waveform,
         return;
     }
 
-    // OFDM band is COHERENT-ONLY (Poor routes to MC-DPSK upstream via
-    // kOFDMEntryFloorPoorDb, so OFDM never reaches this with Poor fading). The single
-    // coherent ladder picks BOTH modulation and rate from the measured per-fading-class
-    // anchors. See docs/RATE_LADDER_ANCHORS.md.
+    // OFDM band is COHERENT-ONLY. The single coherent ladder picks BOTH modulation and rate
+    // from the measured per-fading-class anchors. See docs/RATE_LADDER_ANCHORS.md.
     const CoherentPick pick = selectCoherentOFDM(snr_db, fading_index);
     mod = pick.mod;
     rate = pick.rate;

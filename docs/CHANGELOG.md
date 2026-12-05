@@ -10,6 +10,27 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: R25 - the Poor fading class is deleted (unreachable since INV-FADING-CLASS-001)
+
+**Why dead.** Since the fading class rule, no production input reaches the Poor class (index >= 1.10):
+the index alone classes AWGN or Good, and the coherence verdict reaches only Good or Moderate. The
+500 Hz connect pick had its own guard, "Poor fading (which the narrowband index can still flag
+through time variation) keeps the R1/4 floor". Measured now (`LOW_NARROW=1 tools/lowsnr_floor
+--connect`, the 4-carrier 500 Hz CONNECT, 40 frames per cell, 0-25 dB): AWGN 0.01-0.04, ITU Good
+0.37-0.43, Moderate 0.50-0.56, Poor 0.54-0.56 (sd 0.06-0.08). The guard at 1.10 sat about seven sd
+above Poor and never fired.
+
+**Deleted.** `kFadingModerateMax`, `ChannelClassification::POOR`, `kOFDMEntryFloorPoorDb` and its
+routing guards (`selectCoherentOFDM`, `selectNarrowCoherentOFDM`, `recommendWaveformAndRate`),
+`kPoorHFDesignDopplerHz`, the POOR cases of the MC-DPSK ladder, `kFadingCenterGood` /
+`kFadingCenterModerate` (`kFadingGoodMax` is the literal 0.76, documented as the boundary between the
+coherence representatives), and the GUI's Poor labels. `fadingToQuality` now reads
+`fadingLabel(fadingIndexClassInput(x))`, so the MODE_CHANGE log labels a raw reading as the selector
+classes it. `tools/lowsnr_floor --connect` takes `LOW_NARROW=1`.
+
+**Tests.** `ConnectionPolicy` / `WaveformPolicy`: the Poor checks are gone or now assert "no Poor
+class". Behaviour-neutral by construction: no production input reaches the deleted branches.
+
 ## 2026-12-06: The fading index classes AWGN or fading; Moderate is the coherence verdict's (BUG-FOLLOW-STAYS-MCDPSK-ON-GOOD-10DB, INV-FADING-CLASS-001)
 
 **What broke.** TNC sweep on ea23b77d, ITU Good 5 dB seed 42, bulk_then_short. The CONNECT met a fade

@@ -408,7 +408,7 @@ inline int recommendCWCountForFading(Modulation mod,
 
     // Derive the design Doppler from the measured channel class (fading_index)
     // unless a caller overrides it explicitly (>0). Good→0.1 Hz keeps cw=8;
-    // Moderate→0.5 Hz / Poor→1.0 Hz keep the protective shorter-frame cap.
+    // Moderate→0.5 Hz keeps the protective shorter-frame cap.
     const float effective_doppler =
         (doppler_hz > 0.0f) ? doppler_hz : designDopplerForFadingIndex(fading_index);
     const uint32_t coherence_ms = coherenceTimeMsForDoppler(effective_doppler);

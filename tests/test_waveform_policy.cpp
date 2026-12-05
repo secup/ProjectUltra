@@ -87,11 +87,9 @@ void test_ofdm_rate_thresholds() {
     CHECK(selectOFDMCodeRate(25.0f, 0.90f) == CodeRate::R2_3,
           "moderate fading in-band SNR=25 should top out at R2/3 (R3/4 still disabled on moderate)");
 
-    // Heavy+ fading (>= 1.10) — R1/4 only at all SNRs.
-    CHECK(selectOFDMCodeRate(25.0f, 1.20f) == CodeRate::R1_4,
-          "heavy fading should fall back to R1/4");
-    CHECK(selectOFDMCodeRate(40.0f, 1.20f) == CodeRate::R1_4,
-          "heavy fading at very high SNR should still stay R1/4");
+    // No Poor class (R25): an index above the Good boundary is the Moderate column.
+    CHECK(selectOFDMCodeRate(25.0f, 1.20f) == selectOFDMCodeRate(25.0f, 0.90f),
+          "an index above 1.10 reads the Moderate column (no Poor class)");
 }
 
 void test_narrow_data_mode() {
@@ -120,9 +118,6 @@ void test_narrow_data_mode() {
                       std::to_string(fading));
         }
     }
-    // Poor keeps the R1/4 floor.
-    recommendDataMode(30.0f, WaveformMode::OFDM_NARROW, mod, rate, 1.5f);
-    CHECK(mod == Modulation::QPSK && rate == CodeRate::R1_4, "narrow Poor keeps QPSK R1/4");
 }
 
 void test_coherent_ladder_selection() {
@@ -209,13 +204,6 @@ void test_coherent_ladder_selection() {
     CHECK(mod == Modulation::QPSK && rate == CodeRate::R1_4,
           "moderate fading in-band SNR=14 selects coherent QPSK R1/4 at the entry floor");
 
-    // --- POOR class (fading >= 1.10): always defensive QPSK R1/4 ---
-    // Poor routes to MC-DPSK at the SELECTION layer (kOFDMEntryFloorPoorDb unreachable;
-    // verified in the ConnectionPolicy test). recommendDataMode given OFDM+Poor still
-    // returns coherent QPSK R1/4 — a defensive don't-happen case, never differential.
-    recommendDataMode(25.0f, WaveformMode::OFDM_CHIRP, mod, rate, 1.20f);
-    CHECK(mod == Modulation::QPSK && rate == CodeRate::R1_4,
-          "OFDM+Poor (a don't-happen: Poor routes to MC-DPSK) is coherent QPSK R1/4");
 }
 
 void test_bootstrap_caps() {

@@ -72,6 +72,14 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
         if (only_mfsk >= 0 && mfsk != only_mfsk) continue;
         auto cfg = ultra::mc_dpsk_presets::level8();
         cfg.samples_per_symbol = 1024;
+        // LOW_NARROW=1: the 500 Hz handshake profile (4 carriers, the 1 s narrowband chirp, DBPSK);
+        // it has no M-FSK frame (handshake_mfsk::fits), so only the DBPSK row runs.
+        const bool narrow = std::getenv("LOW_NARROW") && std::getenv("LOW_NARROW")[0] == '1';
+        if (narrow) {
+            if (mfsk) continue;
+            cfg = ultra::mc_dpsk_presets::narrowband();
+            cfg.bits_per_symbol = 1;
+        }
         std::vector<int> ok(snrs.size(), 0), via_mfsk(snrs.size(), 0), nfade(snrs.size(), 0);
         std::vector<double> snr_sum(snrs.size(), 0.0), fade_sum(snrs.size(), 0.0), fade_sq(snrs.size(), 0.0),
             phys_sum(snrs.size(), 0.0);
@@ -161,7 +169,7 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
                 }
             }
         }
-        std::printf("%-14s %6.2f |", mfsk ? "16FSK R1/2x1" : "DBPSK R1/4x2", air);
+        std::printf("%-14s %6.2f |", mfsk ? "16FSK R1/2x1" : (narrow ? "500Hz DBPSKx2" : "DBPSK R1/4x2"), air);
         for (int v : ok) std::printf(" %4d", v);
         std::printf("   (mfsk-decoded:");
         for (int v : via_mfsk) std::printf(" %d", v);

@@ -262,8 +262,9 @@ inline uint32_t wideOFDMSackTailDelayMs() {
 // estimate when available (>0 — SECONDARY/approximate, fixed nominal cadence; acceptable
 // because the deferral is order-of-magnitude machinery bounded by the clamps below, never
 // a decode decision); (2) the ITU-R F.1487 design Doppler of the (coherence-adjusted)
-// measured channel class — Good 0.1 Hz → Tc 4230 ms, Moderate 0.5 → 846 ms, Poor 1.0 →
-// 423 ms. Never a tuned ms constant.
+// measured channel class — Good 0.1 Hz → Tc 4230 ms, Moderate 0.5 → 846 ms (no Poor class,
+// INV-FADING-CLASS-001: the measured Doppler above covers a faster channel). Never a tuned ms
+// constant.
 inline float retxTroughDopplerHz(float doppler_hz, float fading_index,
                                  float coherence_score, bool coherence_valid) {
     if (std::isfinite(doppler_hz) && doppler_hz > 0.0f) {

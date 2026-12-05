@@ -228,7 +228,7 @@ Single-seed entries are floor *locators*, not statistical floors. Higher rates
 RECEIVER chooses the rung (`Connection::updateRxAuthorityCommand`, `connection_rate.cpp`: latent
 controller + EVM/mutual-information selector), reading the ladder only for which rungs are enabled.
 Wideband entry floors are
-in `src/protocol/waveform_selection.hpp` (AWGN 0.5 and Good 2.0; Moderate 14, Poor disabled — AWGN
+in `src/protocol/waveform_selection.hpp` (AWGN 0.5 and Good 2.0; Moderate 14 — no Poor class since 2026-12-06, R25 — AWGN
 6 -> 2.5 and Good 8 -> 5 on 2026-11-12 from GUI floor A/Bs on the old average-level TX model; 2.5 -> 0.5 and 5 -> 2.0 on
 2026-12-01 from forced OFDM / MC-DPSK crossovers on the peak-limited TX, the gate's default; the old 10/12/14/18 table is obsolete).
 Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.cpp`
