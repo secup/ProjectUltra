@@ -420,11 +420,4 @@ float MCDPSKWaveform::getFadingIndex() const {
     return 0.0f;
 }
 
-bool MCDPSKWaveform::isFading() const {
-    if (demodulator_) {
-        return demodulator_->isFading();
-    }
-    return false;
-}
-
 } // namespace ultra

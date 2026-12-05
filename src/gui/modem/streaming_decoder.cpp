@@ -1627,6 +1627,9 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     // connection/mode reset clears it; clearRxBuffer passes reset_doppler_coherence=false.
     if (reset_doppler_coherence) {
         doppler_coherence_.reset();
+        // The link's static response belongs to this connection (INV-OFDM-FADING-INDEX-001);
+        // the decode thread clears the profile at its next use.
+        fading_profile_reset_requested_.store(true, std::memory_order_release);
         last_doppler_coherence_score_.store(0.0f);
         last_doppler_hz_.store(0.0f);
         last_doppler_coherence_valid_.store(false);

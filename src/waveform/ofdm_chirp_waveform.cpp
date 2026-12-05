@@ -1510,6 +1510,10 @@ float OFDMChirpWaveform::getFadingIndex() const {
     return 0.0f;
 }
 
+uint64_t OFDMChirpWaveform::getLastLtsPowers(ofdm::fading_index::LtsPowers& out) const {
+    return demodulator_ ? demodulator_->getLastLtsPowers(out) : 0;
+}
+
 void OFDMChirpWaveform::setWienerChannelParams(float doppler_hz, float delay_spread_s) {
     if (demodulator_) {
         demodulator_->setWienerChannelParams(doppler_hz, delay_spread_s);

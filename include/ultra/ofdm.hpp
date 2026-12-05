@@ -7,6 +7,7 @@
 
 namespace ultra {
 namespace cpe_cfo { struct FrameMeasurement; }  // src/ofdm/cpe_cfo.hpp
+namespace ofdm { namespace fading_index { struct LtsPowers; } }  // src/ofdm/fading_index.hpp
 
 
 // Forward declarations
@@ -144,11 +145,14 @@ public:
     // Reset state (e.g., after sync loss)
     void reset();
 
-    // Get fading index from per-carrier channel estimate magnitudes (frequency-only CV)
-    // Returns coefficient of variation (std_dev / mean) of carrier magnitudes
-    // 0-1 range: < 0.1 = flat (AWGN), 0.15-0.30 = mild fading, > 0.30 = heavy fading
-    // Note: OFDM internal thresholds use this directly; MC-DPSK adds temporal CV on top
+    // The last LTS's single-frame fading index (INV-OFDM-FADING-INDEX-001, src/ofdm/fading_index.hpp:
+    // lag-1 across-carrier autocovariance of the carrier powers, amplitude-equivalent scale). The
+    // receiver publishes the session value (StreamingDecoder::sessionFadingIndex), which also removes
+    // the link's static response.
     float getFadingIndex() const;
+    // The last LTS's carrier powers by logical carrier and estimate variance; returns its serial
+    // (process-wide, increasing), 0 when this demodulator has measured no LTS since its last frame start.
+    uint64_t getLastLtsPowers(ofdm::fading_index::LtsPowers& out) const;
     float getLastPilotFrequencyCV() const;
     float getLastPilotTemporalCV() const;
     // Normalized lag-1 autocovariance of each carrier's pilot magnitudes, power-weighted (-1 unmeasured):

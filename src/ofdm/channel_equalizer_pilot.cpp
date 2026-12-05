@@ -329,6 +329,7 @@ void OFDMDemodulator::Impl::resetPilotFadingStats() {
     last_pilot_temporal_autocov = -1.0f;
     last_pilot_symbol_mean_cv = 0.0f;
     public_fading_index = 0.0f;
+    last_lts_powers_serial = 0;  // this frame has measured no LTS yet
 }
 
 float OFDMDemodulator::Impl::computePilotFadingIndexFromStats() const {

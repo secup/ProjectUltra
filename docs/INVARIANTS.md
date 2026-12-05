@@ -1328,6 +1328,57 @@ flat "+0.5 dB residual calibration" that was that gap, while 16-FSK did not (so 
 **Test:** `McDpskNoiseBins` (modem bandwidth = simulator's `kModemInBandNoisePowerFraction` x fs/2; the
 noise-bin SNR reads the FIR-referenced truth to 0.1 dB), `MCDPSKSnrCalibration`.
 
+### INV-OFDM-FADING-INDEX-001: the OFDM fading index is the pooled lag-1 carrier-power autocovariance against the session's static profile (2026-12-05)
+**Rule:** an OFDM frame's READING (`src/ofdm/fading_index.hpp`, `frameReading`) is computed from its
+2-LTS averaged channel estimate X_k = H_k + e_k over every carrier (data and pilot, by LOGICAL carrier):
+c = C1 / m^2, C1 = mean over adjacent pairs of (R_k - Rbar)(R_{k+1} - Rbar) plus the exact
+mean-subtraction bias (sum of the pair's noise variances / n - sum of all / n^2), m = mean of
+w_k (P_k - s2), with P_k = |X_k|^2, R_k = w_k P_k and s2 the variance of X_k measured from the LTS pair
+difference with its common phase removed; its noise variance is sum over pairs of v_k v_{k+1} / pairs^2
+/ m^4, v_k = w_k^2 (2 P_k s2 - s2^2). The weights w_k = 1 / S_k divide out the session's STATIC carrier
+power profile S_k: the mean of the frame-normalized, noise-debiased powers of the EVIDENCE frames at least
+one ITU Good design coherence time (`coherenceTimeMsForDoppler(kGoodHFDesignDopplerHz)`, 4.23 s) older
+than the frame measured; w_k = 1 while no such frame exists; a carrier whose static response puts it
+below the noise (S_k m < s2) is left out. Evidence is a real LTS pair (its pair statistic chi >=
+`lts_cfo::kEvidenceChi`: ~Exp(1) on noise or a misplaced window, P_fa 1e-3, faded or not) or a decoded
+frame - never decoded frames only (near the floor the frames that decode are the ones without deep
+notches: a decoded-only pool read ITU Poor 3 dB as AWGN on every published frame), and never gated on
+the LTS timing estimate (its phase slope carries the channel's mean delay). The PUBLISHED index
+(`SessionIndex::published`) is the inverse-variance mean of the evidence readings of the last
+`kConnectWireSnrFreshTcMultiple` coherence times (12.7 s; once readings against a profile exist, only
+those), index = sqrt(max(0, c_pool)) / 2, and is NaN
+(unmeasured: the decoder's `noteFadingIndex` clears its valid flag, every consumer keeps its last
+measurement) unless the pool resolves the class boundary: (2 kFadingAwgnMax)^2 >= 1.645 x SE. It lives
+in the `StreamingDecoder` (`sessionFadingIndex`, beside the Doppler-coherence estimator: it survives the
+demodulator's rebuilds and the pre-TX buffer clear; a connection/mode reset clears it, on the decode
+thread), each LTS is taken once by its serial, and every OFDM fading reading the decoder publishes
+(burst members, decoded frames, the handshake path) is this value. Scale: amplitude-equivalent
+(power CV / 2), the scale of the MC-DPSK temporal and 16-FSK indices and of `kFading*Max`.
+**Why:** the magnitude-CV index it replaces subtracted 0.25 / (SNR M) with the IN-BAND SNR and read
+AWGN 5 dB as fading (0.16 median on the production receiver; 0.23 at 0 dB), and it carried the static
+response (0.05 at 30 dB on the plain gate path from the peak-control distortion of the LTS, 0.13-0.21
+under the GUI's TX filter, 0.33-0.38 behind a 300-2700 Hz IF filter, 0.15-0.21 behind the gate's 500 Hz
+IF filter). The lag-1 covariance needs NO noise model: noise
+and any perturbation independent between adjacent bins have zero cross-covariance, while fading is
+smooth over a carrier spacing (rho(1) = 0.99 / 0.96 / 0.83 on the 46.9 Hz grid for ITU Good / Moderate
+/ Poor). The profile's frames are decorrelated from the measured one, so dividing by it cannot cancel
+the current fade: its residual fading only adds to the reading and fades out as the session goes on. A
+single frame cannot tell a static response from a frozen fade - only time can. Near the OFDM floor
+(0-5 dB per carrier per symbol, what the gate's AWGN 3 / Good 5 dB sessions read) one frame's standard
+error exceeds the boundary: unpooled, a Good 5 dB recording read half its frames as AWGN (deep flat fades
+bury the selectivity in noise) - pooling resolves it in ~7 frames, and a reading that cannot resolve is
+not published rather than published as a guess.
+**Limits:** blind to FLAT fading by construction (each frame is normalized by its own mean; a level
+step from an AF-gain change or the peer's drive advisory is not fading): a 500 Hz channel fades mostly
+flat, which the coherence-time estimators measure. It carries no Good/Moderate information (the ITU
+presets have the same two-path depth; `DopplerCoherenceEstimator` decides that axis).
+**Test:** `FadingIndex` (a flat channel's reading unbiased at 0/10/30 dB per carrier; two-path
+snapshots above the boundary; a static response reads fading on the first frame and AWGN once the
+profile reads it; independent and slow fading under a static response not hidden; carriers below the
+noise left out; at 5 dB per carrier one frame unresolved, the pool AWGN / fading correctly; the
+production receiver with the TX filter and a 300-2700 Hz IF filter: AWGN 5/20 dB below
+`kFadingAwgnMax`, ITU Good/Moderate 20 dB above). Sweep: `tools/fading_index_sweep`.
+
 ### INV-MCDPSK-NOISE-BINS-001: MC-DPSK measures each symbol's noise between its carriers (2026-12-01)
 **Rule:** the DPSK demodulator (`MultiCarrierDPSKDemodulator::demodulateSoft`) correlates every symbol
 at nc + 1 noise frequencies - m symbol-rate bins above each carrier and below the lowest, m =

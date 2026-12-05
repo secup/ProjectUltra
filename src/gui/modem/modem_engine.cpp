@@ -1110,10 +1110,6 @@ float ModemEngine::getLastEvmSnrDb() const {
     return streaming_decoder_ ? streaming_decoder_->getLastEvmSnrDb() : 0.0f;
 }
 
-bool ModemEngine::isFading() const {
-    return getFadingIndex() > 0.65f;
-}
-
 void ModemEngine::setKnownCFO(float cfo_hz) {
     if (streaming_decoder_) {
         streaming_decoder_->setKnownCFO(cfo_hz);

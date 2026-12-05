@@ -97,7 +97,8 @@ public:
     bool takeEvmSnrEstimate(float& evm_snr_db, size_t& carrier_count) override;
     bool takeFrameCarriers(FrameCarrierReadings& out) override;
     float estimatedCFO() const override;
-    float getFadingIndex() const override;  // From demodulator pilot variance
+    float getFadingIndex() const override;  // the last LTS's single-frame fading index
+    uint64_t getLastLtsPowers(ofdm::fading_index::LtsPowers& out) const override;
     float getLastPilotFrequencyCV() const override;
     float getLastPilotTemporalCV() const override;
     float getLastPilotTemporalAutocov() const override;

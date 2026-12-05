@@ -584,7 +584,8 @@ public:
     SNRSource getMeasuredSNRSource() const { return measured_snr_source_; }
 
     // Set channel quality including fading detection
-    // fading_index: combined freq_cv + temporal_cv, where > 0.65 indicates significant fading
+    // fading_index: the frame's fading index on the class scale (protocol::kFading*Max): OFDM the
+    // session LTS index (INV-OFDM-FADING-INDEX-001), MC-DPSK frequency + temporal CV
     void setChannelQuality(float snr_db, float fading_index,
                            SNRSource source = SNRSource::NONE,
                            bool data_aided = false, float physical_db = NAN) {
@@ -617,7 +618,6 @@ public:
                                                         : arq_.getWindowSize();
         return arq_.ackTimeoutForFrameCount(frames);
     }
-    bool isFading() const { return fading_index_ > 0.65f; }
 
     // Doppler coherence (channel coherence-TIME) measured by the OFDM demodulator. Unlike
     // fading_index (fade DEPTH), this discriminates Good (slow fading) from Moderate (fast);
@@ -896,7 +896,7 @@ private:
     // Connection::tick (modem-time); cleared in reset()/enterDisconnected() so
     // nothing leaks across sessions. Consumed via rateSelectionSnrDb()/wireSnrDb().
     connection_policy::ConnectSnrPool connect_snr_pool_;
-    float fading_index_ = 0.0f;      // Fading index (0-2, > 0.65 = significant fading)
+    float fading_index_ = 0.0f;      // last measured fading index (class scale, kFading*Max)
     // Modem-time ms since fading_index_ was last measured (saturating; aged in
     // tick beside the SNR pool). Starts stale so a never-measured value can't
     // masquerade as fresh on the wire.

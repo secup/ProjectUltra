@@ -64,7 +64,7 @@ float sampleRMS(const std::vector<float>& samples) {
 }
 
 bool hasCleanFadingMeasurementTiming(const DecodeResult& result) {
-    // The public coherent fading meter is an LTS magnitude-CV measurement. If
+    // The public coherent fading meter is an LTS carrier-power measurement. If
     // the LTS phase slope says the FFT window is tens of samples off the frame
     // boundary, the magnitude ripple is a timing/windowing artifact, not RF
     // selectivity. Decoding can still succeed inside the cyclic prefix, but the
@@ -604,6 +604,7 @@ void StreamingDecoder::copyFrameFromRing(FrameDecodeAttempt& ctx) {
         const uint64_t fed = sync_controller_.ring_.total_fed_;
         const uint64_t behind = fed >= ctx.frame_sync_abs ? fed - ctx.frame_sync_abs : 0;
         current_frame_stream_pos_ = lifetime_fed_ >= behind ? lifetime_fed_ - behind : 0;
+        fading_stream_pos_ = current_frame_stream_pos_;
     }
 
     size_t available;
@@ -1700,7 +1701,7 @@ void StreamingDecoder::deliverControlFirstFrame(FrameDecodeAttempt& ctx, const v
     // hardened control profile; keep the adaptation meter
     // tied to data-channel frames after the link is up.
     if (!connected_) {
-        noteFadingIndex(waveform_->getFadingIndex());
+        noteFadingIndex(sessionFadingIndex(/*channel_evidence_ok=*/false));
     }
 
     if (profile.switched) {
@@ -2859,7 +2860,7 @@ void StreamingDecoder::noteDecodedFrameFadingIndex(const FrameDecodeAttempt& ctx
         result.success && connected_ && ctx.is_ofdm && !ctx.is_non_data_frame &&
         clean_fading_timing;
     if (initial_link_quality_frame) {
-        noteFadingIndex(waveform_->getFadingIndex());
+        noteFadingIndex(sessionFadingIndex(/*channel_evidence_ok=*/false));
     } else if (measurement_quality_data_frame) {
         noteFadingIndex(result.lts_fading_index);
     } else if (result.success && connected_ && ctx.is_ofdm && !ctx.is_non_data_frame &&

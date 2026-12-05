@@ -32,10 +32,14 @@ void test_fading_labels_and_capabilities() {
     CHECK(std::string(fadingLabel(0.30f)) == "Good", "Good fading label");
     CHECK(std::string(fadingLabel(0.80f)) == "Moderate", "Moderate fading label");
     CHECK(std::string(fadingLabel(1.20f)) == "Poor", "Poor fading label");
-    CHECK(classifyChannel(0.14f) == ChannelClassification::AWGN,
+    // The AWGN boundary is the measured balanced-error boundary of the OFDM index
+    // (INV-OFDM-FADING-INDEX-001, waveform_selection.hpp): pin the classifier to the constant.
+    CHECK(classifyChannel(kFadingAwgnMax - 0.01f) == ChannelClassification::AWGN,
           "channel classifier should preserve AWGN threshold");
-    CHECK(classifyChannel(0.15f) == ChannelClassification::GOOD,
-          "channel classifier should enter Good at 0.15 fading index");
+    CHECK(classifyChannel(kFadingAwgnMax) == ChannelClassification::GOOD,
+          "channel classifier should enter Good at kFadingAwgnMax");
+    CHECK(kFadingAwgnMax > 0.0f && kFadingAwgnMax < kRepresentativeGoodFadingIndex,
+          "the representative Good index lies inside the Good class");
     // BUG-MPG20-OVER-DEMOTE-R14: the Good/Moderate boundary sits at the ML midpoint of
     // the cluster centers (kFadingGoodMax = 0.76), so the Good upper tail (to 0.74 on a
     // true-Good MPG@20 channel) classes Good instead of false-Moderate -> QPSK R1/4.
@@ -383,8 +387,9 @@ void test_mc_dpsk_window_timing() {
 
 void test_ofdm_profile_selection() {
     CHECK(isNearAwgnOFDM(0.00f, 25.0f), "near-AWGN threshold should include in-band SNR25");
-    CHECK(isNearAwgnOFDM(0.14f, 25.0f), "near-AWGN fading threshold should allow R2/3 cutoff margin");
-    CHECK(!isNearAwgnOFDM(0.15f, 25.0f), "near-AWGN fading threshold should match R2/3 cutoff");
+    CHECK(isNearAwgnOFDM(kFadingAwgnMax - 0.01f, 25.0f),
+          "near-AWGN is the AWGN class: just under kFadingAwgnMax");
+    CHECK(!isNearAwgnOFDM(kFadingAwgnMax, 25.0f), "near-AWGN ends at kFadingAwgnMax");
     CHECK(!isNearAwgnOFDM(0.30f, 25.0f), "near-AWGN fading threshold is strict");
     CHECK(!isNearAwgnOFDM(0.00f, 24.9f), "near-AWGN in-band SNR threshold is strict");
 

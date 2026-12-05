@@ -15,6 +15,7 @@
 #include "ultra/ofdm_link_adaptation.hpp"
 #include "ultra/timing_profiler.hpp"
 #include "protocol/connection_policy.hpp"  // kCoherence{Good,Moderate}Threshold (single source of truth)
+#include "ofdm/lts_cfo_update.hpp"         // kEvidenceChi (the fading index's LTS evidence)
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -109,8 +110,11 @@ void StreamingDecoder::populateOfdmDecodeMetrics(DecodeResult& result,
     result.has_evm_snr_db = waveform_->takeEvmSnrEstimate(
         result.evm_snr_db, result.evm_carrier_count);
     waveform_->takeFrameCarriers(result.frame_carriers);
-    result.lts_fading_index = waveform_->getFadingIndex();
     result.lts_timing_offset_samples = waveform_->getLastTimingOffsetSamples();
+    // The session index (its admission: a real LTS pair or a decoded frame). Not gated on the LTS
+    // timing estimate: the phase slope carries the channel's mean delay too (ITU Poor, 2 ms, put 3 of
+    // 5 decoded members of a gate recording beyond the fading meter's 24 samples, Good 5 dB 16 of 30).
+    result.lts_fading_index = sessionFadingIndex(result.success || channel_evidence_ok);
     result.pilot_frequency_cv = waveform_->getLastPilotFrequencyCV();
     result.pilot_temporal_cv = waveform_->getLastPilotTemporalCV();
     result.pilot_temporal_autocov = waveform_->getLastPilotTemporalAutocov();
@@ -144,6 +148,43 @@ void StreamingDecoder::populateOfdmDecodeMetrics(DecodeResult& result,
               result.idle_in_band_snr_db, result.snr_db,
               snrSourceToString(result.snr_source),
               result.lts_fading_index);
+}
+
+// The session fading index (INV-OFDM-FADING-INDEX-001, ofdm/fading_index.hpp): the pooled readings of
+// the recent evidence LTSs against the session's static carrier power profile; NaN while the pool
+// cannot resolve the class boundary. An LTS is evidence when its pair is a real training pair
+// (chi >= lts_cfo::kEvidenceChi: ~Exp(1) on noise or a misplaced window, P_fa 1e-3; faded or not) or
+// its frame decoded - NOT only when it decoded: near the floor the frames that decode are the ones
+// without deep notches, and a decoded-only pool read ITU Poor 3 dB as AWGN. The same LTS is asked for
+// several times (the burst member's meter, its metrics template, the group's re-population): each
+// serial joins the profile and the pool at most once.
+float StreamingDecoder::sessionFadingIndex(bool decoded) const {
+    if (!waveform_) return 0.0f;
+    if (fading_profile_reset_requested_.exchange(false, std::memory_order_acq_rel)) {
+        fading_profile_.reset();
+        fading_serial_ = 0;
+        fading_serial_added_ = false;
+    }
+    ofdm::fading_index::LtsPowers powers;
+    const uint64_t serial = waveform_->getLastLtsPowers(powers);
+    if (serial == 0) {
+        // An OFDM frame with no LTS measured nothing; MC-DPSK has its own index.
+        return protocol::isOFDMMode(mode_) ? std::numeric_limits<float>::quiet_NaN()
+                                           : waveform_->getFadingIndex();
+    }
+    const double t_s = static_cast<double>(fading_stream_pos_) /
+                       static_cast<double>(ultra::waveform::tone_burst_ack::kSampleRate);
+    if (serial != fading_serial_) {
+        fading_serial_ = serial;
+        fading_serial_added_ = false;
+    }
+    const bool evidence =
+        decoded || static_cast<double>(waveform_->getLastLTSPairChi()) >= lts_cfo::kEvidenceChi;
+    if (evidence && !fading_serial_added_) {
+        fading_profile_.add(powers, t_s);
+        fading_serial_added_ = true;
+    }
+    return fading_profile_.published(t_s);
 }
 
 // Good/Moderate discriminator: feed one per-frame |H|^2 snapshot (the LTS channel

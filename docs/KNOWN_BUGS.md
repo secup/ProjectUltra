@@ -583,7 +583,7 @@ spreads over every bin - test each symbol's spectral concentration (e.g. carrier
 power, or the per-symbol spectral flatness against its chi-square distribution under noise), level-free
 and crash-blind.
 
-### BUG-OFDM-FADING-INDEX-READS-AWGN-AS-GOOD (open, 2026-12-01) — P2: the OFDM LTS fading index calls a flat channel fading
+### BUG-OFDM-FADING-INDEX-READS-AWGN-AS-GOOD (fix landed 2026-12-05, sweep-measured; GUI proof pending) — P2: the OFDM LTS fading index calls a flat channel fading
 On the GUI gate's AWGN channel (no fading at all) the OFDM fading index (`channel_equalizer_lts.cpp`,
 across-carrier CV of the LTS |H|) reads 0.21-0.26 at 8 dB and 0.10-0.12 at 20 dB - over the AWGN
 bound 0.15 at 8 dB, so an OFDM session on a clean link runs as ITU Good (staircase fading column,
@@ -612,6 +612,25 @@ protocol consumers: the connect pool's entry class (`entryClassificationFadingIn
 `connectSelectionSnrDb` / `dialEquivalentSnrDb`), `Connection::isFading` (0.65), the retransmission
 trough pacing (`retxTroughDopplerHz`), the tone-ACK staircase's `fading_present`, the wire fading
 index sent to the peer, and the follow floors. A fix re-measures those class thresholds.
+FIX 2026-12-05 (INV-OFDM-FADING-INDEX-001, CHANGELOG 2026-12-05): a frame's reading is the LAG-1
+across-carrier autocovariance of the LTS carrier powers over the squared mean signal power - noise, and
+the peak-control clip distortion on the LTS, are independent between adjacent bins, so it needs no noise
+model - taken against the session's static carrier power profile (frames >= one ITU Good coherence time
+older, which therefore cannot cancel its fade); the published index pools the evidence readings of the
+last 12.7 s (inverse-variance) and is NaN (unmeasured: consumers keep their last value) unless the pool
+resolves the boundary. Hosted in the StreamingDecoder. `kFadingAwgnMax` 0.15 -> 0.13, the balanced-error
+boundary of the new distributions. Measured (tools/fading_index_sweep, wideband, 5 seeds x 24 frames per
+cell, the same LTS powers scored both ways): AWGN 0 / 3 / 5 dB read as fading 81 / 72 / 67 % -> 0 % of
+the published frames (0 / 88 / 96 % published); under the GUI TX filter 88-90 % (3-5 dB) -> 0-4 %, behind
+a 300-2700 Hz IF filter 100 % -> 7-8 % (the first coherence time only, 0-1 % after); ITU
+Good/Moderate/Poor read as AWGN 0-10 % -> 0-4 % (>= 3 dB; 50-70 % published at 3 dB, 92-99 % from 8 dB).
+The old index's best possible boundary erred on 22 % of the frames, the new one on 2 %. Gate
+recordings (replay): AWGN 3 / 20 dB 29/34 and 0/8 members "fading" -> 0 of 18 and 0 of 8 published; ITU Good 5 / 10 / 20
+30/30, 16/16, 11/12 -> 10/10, 10/13, 11/11 of the published. `Connection::isFading` and the rest of the `isFading()` family
+had no caller and are deleted. Open: the GUI race (the parent runs it). At 500 Hz the static IF-filter
+response no longer reads as fading, and with it ITU Good (which fades flat across 500 Hz) mostly reads
+AWGN (median 0.11 against 0.21 for the old index's static response): the 500 Hz tone-ACK staircase may
+now use the AWGN column on a flat-fading channel - race 500 Hz Good.
 
 ### BUG-SNR-BLIND-TO-CRASHES (partly fixed 2026-12-01) — P2: the receiver's noise estimates miss atmospheric crashes
 Atmospheric noise (QRN) is crashes of tens of ms over a quieter floor; the blanker (INV-RX-BLANKER-001)

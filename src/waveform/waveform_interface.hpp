@@ -15,6 +15,7 @@
 #include "ultra/types.hpp"
 #include "protocol/frame_v2.hpp"
 #include "ofdm/cpe_cfo.hpp"
+#include "ofdm/fading_index.hpp"
 #include <limits>
 #include <string>
 #include <vector>
@@ -232,10 +233,13 @@ public:
     // Estimated CFO from current signal (Hz)
     virtual float estimatedCFO() const = 0;
 
-    // Fading index from per-carrier magnitude variance + temporal variation
-    // Combined freq_cv + temporal_cv; > 0.65 indicates significant fading
-    // Returns 0 for single-carrier modes or modes without fading detection
+    // The waveform's fading index on the amplitude-equivalent scale (power CV / 2) the class
+    // boundaries read (protocol::kFadingAwgnMax...). OFDM: the last LTS's single-frame value
+    // (INV-OFDM-FADING-INDEX-001); MC-DPSK: frequency CV + temporal CV of its carriers.
     virtual float getFadingIndex() const { return 0.0f; }
+    // OFDM: the last LTS's carrier powers and estimate variance and its serial (0 = none); the
+    // decoder measures them against the session's static profile.
+    virtual uint64_t getLastLtsPowers(ofdm::fading_index::LtsPowers& /*out*/) const { return 0; }
     virtual float getLastPilotFrequencyCV() const { return 0.0f; }
     virtual float getLastPilotTemporalCV() const { return 0.0f; }
     virtual float getLastPilotTemporalAutocov() const { return -1.0f; }
@@ -253,9 +257,6 @@ public:
     // Push measured Wiener correlation-model params (Doppler Hz / delay spread s) from the
     // channel-class verdict (OFDM only; non-OFDM modes ignore). See the design doc.
     virtual void setWienerChannelParams(float /*doppler_hz*/, float /*delay_spread_s*/) {}
-
-    // Check if channel appears to be fading
-    virtual bool isFading() const { return getFadingIndex() > 0.65f; }
 
     // Burst group-start marker: true if last detectDataSync() detected negated LTS1
     // Only meaningful for OFDM_CHIRP (uses LTS autocorrelation sign)

@@ -146,7 +146,7 @@ void StreamingDecoder::appendBurstPhysicalDiagnostics(size_t abs_start_sample,
     diag.near_zero_fraction = llr_quality.near_zero_fraction;
 
     if (waveform_) {
-        diag.fading_index = waveform_->getFadingIndex();
+        diag.fading_index = sessionFadingIndex(/*channel_evidence_ok=*/false);
         diag.lts_signal_power = waveform_->getLastLTSSignalPower();
         diag.lts_channel_magnitude = waveform_->getLastLTSChannelMagnitude();
         diag.timing_offset_samples = waveform_->getLastTimingOffsetSamples();
@@ -919,7 +919,7 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
     const float residual_cfo = waveform_->estimatedCFO();
     const auto cfo_update = cfo_tracker_.ingestPilotCfo(residual_cfo, burst_cfo_, /*clamp_drift=*/true);
     burst_cfo_ = cfo_update.accepted_cfo;
-    noteFadingIndex(waveform_->getFadingIndex());
+    noteFadingIndex(sessionFadingIndex(/*channel_evidence_ok=*/false));
 
     ++burst_substantive_members_;
     if (burst_arm_provenance_ == BurstArmProvenance::UNPROVEN_MARKER &&
@@ -993,6 +993,9 @@ size_t StreamingDecoder::copyBurstBlockFromRing(std::vector<float>& block) {
             : (capacity - oldest_pos + burst_next_pos_);
         abs_burst = oldest_abs + offset;
     }
+    // The member on the lifetime clock: the fading profile's time base (INV-OFDM-FADING-INDEX-001).
+    const uint64_t behind = fed >= abs_burst ? fed - abs_burst : 0;
+    fading_stream_pos_ = lifetime_fed_ >= behind ? lifetime_fed_ - behind : 0;
     return abs_burst;
 }
 

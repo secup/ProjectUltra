@@ -670,6 +670,19 @@ if(ULTRA_BUILD_TOOLS)
     add_executable(lowsnr_floor tools/lowsnr_floor.cpp)
     target_link_libraries(lowsnr_floor PRIVATE ultra_modem_engine_tools)
 
+    # The OFDM LTS fading index per channel cell through the production modem (one persistent
+    # channel and connected decoder per session; BUG-OFDM-FADING-INDEX-READS-AWGN-AS-GOOD).
+    add_executable(fading_index_sweep
+        tools/fading_index_sweep.cpp
+        ${ULTRA_STREAMING_MODEM_SOURCES}
+    )
+    target_include_directories(fading_index_sweep PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools
+    )
+    target_link_libraries(fading_index_sweep PRIVATE ultra_core ota_channel_core)
+
     add_executable(channel_discriminator_probe
         tools/channel_discriminator_probe.cpp
     )

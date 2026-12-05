@@ -53,6 +53,8 @@
 #include "streaming_decode_policy.hpp"
 #include "streaming_frame_policy.hpp"  // commandedGeometryEnabled / cadence constant
 #include "protocol/waveform_selection.hpp"  // kRungIdx* canonical rung indices
+#include "protocol/connection_policy_channel.hpp"      // the fading index's decorrelation time
+#include "protocol/connection_policy_connect_snr.hpp"  // ... and its pooling horizon
 #include <array>
 #include <vector>
 #include <queue>
@@ -1249,6 +1251,10 @@ private:
     // populateDecodeMetrics' stages (streaming_sync_acquisition.cpp).
     void populateOfdmDecodeMetrics(DecodeResult& result, bool channel_evidence_ok) const;
     void noteDopplerCoherenceSnapshot(DecodeResult& result, bool channel_evidence_ok) const;
+    // The session fading index (INV-OFDM-FADING-INDEX-001, ofdm/fading_index.hpp) after the
+    // waveform's last LTS joined it if it is evidence (a real LTS pair, or `decoded`); NaN while the
+    // pooled readings cannot resolve the class boundary. MC-DPSK: the waveform's own index.
+    float sessionFadingIndex(bool decoded) const;
     void populateMcDpskDecodeMetrics(DecodeResult& result, float residual_cfo_hz,
                                      const IdleNoiseSNREstimator::Snapshot& idle_snr) const;
     void excludeImplausibleUsableSnr(DecodeResult& result) const;
@@ -1671,7 +1677,14 @@ private:
     std::atomic<uint32_t> rx_level_verdict_seq_{0};
     std::atomic<float> last_fading_index_{0.0f};
     std::atomic<bool> last_fading_index_valid_{false};
+    // NaN = the frame measured no fading (an OFDM session index whose pool does not resolve the
+    // class boundary, INV-OFDM-FADING-INDEX-001): the consumers get NaN ("unmeasured") and keep their
+    // last measurement; the stored value stays for the unguarded displays.
     void noteFadingIndex(float fading_index) {
+        if (!std::isfinite(fading_index)) {
+            last_fading_index_valid_.store(false, std::memory_order_relaxed);
+            return;
+        }
         last_fading_index_.store(fading_index, std::memory_order_relaxed);
         last_fading_index_valid_.store(true, std::memory_order_relaxed);
     }
@@ -1682,6 +1695,27 @@ private:
     // recreation that burst transport performs). Fed one per-frame |H|^2 snapshot from the
     // OFDM LTS channel magnitude in populateDecodeMetrics. See the design doc.
     mutable DopplerCoherenceEstimator doppler_coherence_;
+    // The session fading index (INV-OFDM-FADING-INDEX-001): the static carrier power profile and the
+    // pool of recent readings, hosted here like doppler_coherence_ (it survives the demodulator's
+    // rebuilds and the pre-TX clearRxBuffer; a connection/mode reset clears it). Frames enter the
+    // profile one ITU Good coherence time after they arrive (decorrelated from the frame measured);
+    // readings are pooled over the horizon a pooled channel reading stays current for the protocol
+    // (kConnectWireSnrFreshTcMultiple coherence times); the pool must resolve kFadingAwgnMax.
+    static ofdm::fading_index::SessionIndex::Config fadingIndexConfig() {
+        const double tc_s = static_cast<double>(protocol::connection_policy::coherenceTimeMsForDoppler(
+                                protocol::connection_policy::kGoodHFDesignDopplerHz)) / 1000.0;
+        return {tc_s,
+                tc_s * static_cast<double>(protocol::connection_policy::kConnectWireSnrFreshTcMultiple),
+                static_cast<double>(protocol::kFadingAwgnMax)};
+    }
+    mutable ofdm::fading_index::SessionIndex fading_profile_{fadingIndexConfig()};
+    // A connection/mode reset (any thread) asks; the decode thread clears the profile at its next use.
+    mutable std::atomic<bool> fading_profile_reset_requested_{false};
+    mutable uint64_t fading_serial_ = 0;          // the last LTS asked about
+    mutable bool fading_serial_added_ = false;    // that LTS has joined the profile
+    // The frame being decoded on the lifetime sample clock (copyFrameFromRing /
+    // copyBurstBlockFromRing, decode thread): the fading profile's time base.
+    uint64_t fading_stream_pos_ = 0;
     uint64_t overflow_events_ = 0;
 
     // Constellation cache (protected by buffer_mutex_)

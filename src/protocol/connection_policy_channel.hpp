@@ -22,8 +22,8 @@ inline constexpr float kModerateHFDesignDopplerHz = 0.5f;
 inline constexpr float kPoorHFDesignDopplerHz = 1.0f;
 
 // Map the measured combined fading_index (same scale/boundaries as
-// waveform_selection.hpp: kFading*Max — <0.15 AWGN, <0.76 Good, <1.10 Moderate,
-// else Poor) to the channel class's design Doppler, so the coherence-time CW cap
+// waveform_selection.hpp: kFadingAwgnMax / kFadingGoodMax / kFadingModerateMax:
+// AWGN and Good, Moderate, Poor) to the channel class's design Doppler, so the coherence-time CW cap
 // reflects the channel actually in use rather than a fixed worst-case constant.
 inline float designDopplerForFadingIndex(float fading_index) {
     if (fading_index < kFadingGoodMax) return kGoodHFDesignDopplerHz;
@@ -102,7 +102,7 @@ inline float coherenceAdjustedFadingIndex(float fading_index, float coherence_sc
 }
 
 inline bool isNearAwgnOFDM(float fading_index, float snr_db) {
-    return fading_index < 0.15f && snr_db >= 25.0f;
+    return fading_index < kFadingAwgnMax && snr_db >= 25.0f;
 }
 
 inline uint32_t coherenceTimeMsForDoppler(float doppler_hz) {

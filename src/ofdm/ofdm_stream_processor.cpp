@@ -176,6 +176,12 @@ float OFDMDemodulator::getFadingIndex() const {
     return impl_->public_fading_index;
 }
 
+uint64_t OFDMDemodulator::getLastLtsPowers(ofdm::fading_index::LtsPowers& out) const {
+    if (impl_->last_lts_powers_serial == 0) return 0;
+    out = impl_->last_lts_powers;
+    return impl_->last_lts_powers_serial;
+}
+
 float OFDMDemodulator::getLastPilotFrequencyCV() const {
     return impl_->last_pilot_frequency_cv;
 }

@@ -23,8 +23,8 @@ namespace protocol {
 // channel class. SINGLE source of truth: both recommendWaveformAndRate() below
 // (fading-index-keyed) and connection_policy::selectLadderRung() (enum-keyed)
 // reference these, so the OFDM-vs-MC-DPSK entry decision cannot drift between the
-// two call sites. Classification thresholds: <0.15 AWGN, <kFadingGoodMax (0.76) Good,
-// <1.10 Moderate.
+// two call sites. Classification thresholds: kFadingAwgnMax / kFadingGoodMax /
+// kFadingModerateMax (below).
 inline constexpr float kOFDMEntryFloorModerateDb = 14.0f;
 // The AWGN OFDM entry floor consulted by the two entry decisions (recommendWaveformAndRate,
 // selectLadderRung). Below the ladder's lowest anchor selectCoherentOFDM already returns QPSK
@@ -83,17 +83,28 @@ inline float ofdmEntryFloorGoodDb() {
 // does enter OFDM; this floor applies only to readings classified Poor.)
 inline constexpr float kOFDMEntryFloorPoorDb = 1.0e9f;
 
-// Fading-class boundaries (combined freq_cv + temporal_cv). Poor (>= kFadingModerateMax)
-// routes to MC-DPSK upstream (kOFDMEntryFloorPoorDb), so the coherent OFDM ladder below
-// only ever classifies AWGN / GOOD / MODERATE.
+// Fading-class boundaries on the amplitude-equivalent scale (power CV / 2): the OFDM index
+// (INV-OFDM-FADING-INDEX-001) and the MC-DPSK index (frequency CV of its carriers + temporal CV)
+// both read it. Poor (>= kFadingModerateMax) routes to MC-DPSK upstream (kOFDMEntryFloorPoorDb), so
+// the coherent OFDM ladder below only ever classifies AWGN / GOOD / MODERATE.
 //
-// Cluster centers, ground-truth-labeled by the OTASim ITU channel model in use
-// (app.cpp fading calibration + docs/CONNECT_ENTRY_CALIBRATION_2026_07_03.md, the
-// 48-entry MPG@20 dial-Good ledger): ITU Good clusters ~0.62, ITU Moderate ~0.90.
+// Good/Moderate cluster centers, from the MC-DPSK CONNECT index, ground-truth-labeled by the OTASim
+// ITU channel model in use (app.cpp fading calibration + docs/CONNECT_ENTRY_CALIBRATION_2026_07_03.md,
+// the 48-entry MPG@20 dial-Good ledger): ITU Good clusters ~0.62, ITU Moderate ~0.90. The OFDM index
+// carries no Good/Moderate information (the ITU presets have the same two-path depth: its Good,
+// Moderate and Poor readings overlap, medians 0.27-0.30, and stay under kFadingGoodMax); that axis is
+// the Doppler-coherence verdict's (coherenceAdjustedFadingIndex).
 inline constexpr float kFadingCenterGood = 0.62f;
 inline constexpr float kFadingCenterModerate = 0.90f;
 
-inline constexpr float kFadingAwgnMax = 0.15f;
+// AWGN<->fading boundary: the balanced-error decision boundary between the OFDM index's measured
+// per-frame distributions on a channel that does not fade (AWGN, also under the GUI's TX filter and a
+// 300-2700 Hz IF filter) and on ITU Good / Moderate / Poor, wideband, 0-30 dB in-band, 5 seeds x 24
+// frames per cell through the production receiver (tools/fading_index_sweep; CHANGELOG 2026-12-05):
+// 0.13, balanced per-frame error 2.3 % (pooled readings). The old index's best boundary on the same
+// frames (0.235) erred on 22 %. The MC-DPSK CONNECT index reads AWGN 0.08-0.11 at 0-20 dB (0.15 at
+// -6) and ITU Good / Moderate 0.39-0.61 (tools/lowsnr_floor --connect), clear of it.
+inline constexpr float kFadingAwgnMax = 0.13f;
 // Good<->Moderate boundary = the maximum-likelihood midpoint of the Good and Moderate
 // cluster centers (equal-variance Gaussian => a reading joins the NEARER center) —
 // DERIVED from the calibration, not hand-tuned. A boundary near the Good center (0.62)
@@ -103,8 +114,7 @@ inline constexpr float kFadingAwgnMax = 0.15f;
 // false-Moderate = minutes of low-rung crawl, false-Good = one ~16 s group before the
 // crater-demote — which justifies the boundary sitting AT LEAST at the ML midpoint.
 // 0.76 clears the ledger's Good max (0.74) while keeping real Moderate (center 0.90)
-// correctly classified. (isFading() keeps its own 0.65 "significant-fading present"
-// gate — a different question than the class label.)
+// correctly classified.
 inline constexpr float kFadingGoodMax = (kFadingCenterGood + kFadingCenterModerate) * 0.5f;  // 0.76
 inline constexpr float kFadingModerateMax = 1.10f;
 // The WAVEFORM FOLLOW's OFDM floors (the up-crossing in a session): 2.5 / 5 dB, validated on the
@@ -602,8 +612,8 @@ inline CodeRate capInitialOFDMRate(float snr_db,
 
 // Recommend waveform and rate based on SNR and fading index
 //
-// The fading index combines freq_cv + temporal_cv (Doppler measurement).
-// Raw-PHY estimates below use the strict definition
+// The fading index is on the class scale of kFading*Max (OFDM: INV-OFDM-FADING-INDEX-001; MC-DPSK:
+// frequency + temporal CV). Raw-PHY estimates below use the strict definition
 // `data_carriers × bits/sym × sym_rate × code_rate` against the
 // production geometry (8-car MC-DPSK; 1024-FFT 59-car OFDM-CHIRP with
 // CP=LONG, 1152 samples/symbol; pilots from
@@ -614,8 +624,7 @@ inline CodeRate capInitialOFDMRate(float snr_db,
 // - At or above it: OFDM_CHIRP at the ladder rate (selectOFDMCodeRate).
 // The throughput estimates are raw-PHY placeholders, not the selected rung's rate.
 //
-// Calibrated fading thresholds (kFading*Max, single source above):
-//   < 0.15: True AWGN, < 0.76: Good, >= 0.76: Moderate+
+// Fading classes: kFadingAwgnMax / kFadingGoodMax / kFadingModerateMax (single source above).
 inline WaveformRecommendation recommendWaveformAndRate(float snr_db, float fading_index) {
     WaveformRecommendation rec;
     const float ofdm_floor =
@@ -629,20 +638,9 @@ inline WaveformRecommendation recommendWaveformAndRate(float snr_db, float fadin
         rec.rate = CodeRate::R1_4;
         rec.estimated_throughput_bps = 375.0f;
     }
-    else if (fading_index < 0.15f) {
-        // True AWGN (no fading)
-        rec.waveform = WaveformMode::OFDM_CHIRP;
-        rec.rate = selectOFDMCodeRate(snr_db, fading_index);
-        rec.estimated_throughput_bps = estimateWideOFDMRawBps(Modulation::DQPSK, rec.rate);
-    }
-    else if (fading_index < 1.10f) {
-        // Good-to-moderate fading: OFDM_CHIRP with extra floor margin vs AWGN.
-        rec.waveform = WaveformMode::OFDM_CHIRP;
-        rec.rate = selectOFDMCodeRate(snr_db, fading_index);
-        rec.estimated_throughput_bps = estimateWideOFDMRawBps(Modulation::DQPSK, rec.rate);
-    }
     else {
-        // Heavy fading keeps extra margin but still uses the OFDM_CHIRP R1/4 floor.
+        // At or above the class's floor: OFDM_CHIRP at the class's ladder rate (the class enters
+        // through the floor above and the ladder column).
         rec.waveform = WaveformMode::OFDM_CHIRP;
         rec.rate = selectOFDMCodeRate(snr_db, fading_index);
         rec.estimated_throughput_bps = estimateWideOFDMRawBps(Modulation::DQPSK, rec.rate);

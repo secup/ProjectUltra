@@ -130,7 +130,6 @@ public:
     float getFadingIndex() const;  // Fading index from per-carrier variance (0-1)
     // Whether the primary decoder ever measured one (StreamingDecoder::hasLastFadingIndex).
     bool hasFadingIndex() const;
-    bool isFading() const;         // True if fading_index > 0.65
     // Doppler coherence (Good/Moderate discriminator) from the OFDM demodulator.
     float getDopplerCoherenceScore() const;
     // EVM rate selector: every data frame's EVM SNR of the group just delivered to the

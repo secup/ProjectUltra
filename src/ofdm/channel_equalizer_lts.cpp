@@ -12,6 +12,10 @@
 #include "ultra/logging.hpp"
 #include "ofdm/frequency_selectivity.hpp"
 #include "ofdm/genie_true_h.hpp"
+#include "ofdm/fading_index.hpp"
+#include "ultra/phy_diagnostics.hpp"
+#include <limits>
+#include <string>
 
 namespace ultra {
 
@@ -803,64 +807,73 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
         }
     }
 
-    // last-symbol H above for equalization phase consistency. Feeds last_fading_index
-    // (LLR fading scaling, DD gating).
+    // ── Fading index (INV-OFDM-FADING-INDEX-001, src/ofdm/fading_index.hpp) ──
+    // The frame's LTS carrier powers by logical carrier (data and pilot carriers both carry a
+    // unit-magnitude LTS symbol) and the variance s2 of each 2-LTS averaged estimate: the LTS pair
+    // difference with the pair's common phase removed (a residual CFO rotates the second symbol;
+    // left in, it reads as noise). The reading needs no noise model (lag-1 across-carrier
+    // autocovariance); s2 sets the mean signal power, the sample-mean bias and the reading's error.
+    // The decoder reads it against the session's static profile and pools it
+    // (StreamingDecoder::sessionFadingIndex); this is the single-frame value.
     {
-        float h_mag_mean = 0.0f;
-        size_t h_mag_count = 0;
-        std::vector<float> lts_measure_mags;
-        lts_measure_mags.reserve(data_carrier_indices.size());
-        for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
-            Complex h = channel_estimate[data_carrier_indices[i]];
-            if (valid_symbols > 0 && i < h_sum_data.size()) {
-                h = h_sum_data[i] / static_cast<float>(valid_symbols);
+        last_lts_powers.power.assign(config.num_carriers, std::numeric_limits<float>::quiet_NaN());
+        last_lts_powers.noise_var = 0.0;
+        const float inv_n = 1.0f / static_cast<float>(std::max<size_t>(1, valid_symbols));
+        for (size_t i = 0; i < data_carrier_indices.size() && i < h_sum_data.size() &&
+                           i < data_logical_carrier_indices.size(); ++i) {
+            const size_t k = data_logical_carrier_indices[i];
+            const float p = std::norm(h_sum_data[i] * inv_n);
+            if (k < last_lts_powers.power.size() && std::isfinite(p)) last_lts_powers.power[k] = p;
+        }
+        for (size_t i = 0; i < pilot_carrier_indices.size() && i < h_sum_pilot.size() &&
+                           i < pilot_logical_carrier_indices.size(); ++i) {
+            const size_t k = pilot_logical_carrier_indices[i];
+            const float p = std::norm(h_sum_pilot[i] * inv_n);
+            if (k < last_lts_powers.power.size() && std::isfinite(p)) last_lts_powers.power[k] = p;
+        }
+        if (valid_symbols >= 2) {
+            Complex rot(0.0f, 0.0f);
+            for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
+                rot += h_per_symbol[1][i] * std::conj(h_per_symbol[0][i]);
             }
-            const float mag = std::abs(h);
-            if (mag > 0.01f && std::isfinite(mag)) {
-                h_mag_mean += mag;
-                lts_measure_mags.push_back(mag);
-                ++h_mag_count;
+            const Complex u = std::abs(rot) > 0.0f ? rot / std::abs(rot) : Complex(1.0f, 0.0f);
+            double d2 = 0.0;
+            size_t dn = 0;
+            for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
+                const Complex d = h_per_symbol[1][i] - h_per_symbol[0][i] * u;
+                if (!std::isfinite(d.real()) || !std::isfinite(d.imag())) continue;
+                d2 += std::norm(d);
+                ++dn;
             }
+            // E|n1 - n0 u|^2 = 2 sigma^2; the average of the two symbols has sigma^2 / 2.
+            if (dn > 0) last_lts_powers.noise_var = d2 / (4.0 * static_cast<double>(dn));
         }
-        if (h_mag_count > 0) {
-            h_mag_mean /= static_cast<float>(h_mag_count);
-        }
-
-        float h_mag_var = 0.0f;
-        for (float mag : lts_measure_mags) {
-            const float diff = mag - h_mag_mean;
-            h_mag_var += diff * diff;
-        }
-        if (h_mag_count > 0) {
-            h_mag_var /= static_cast<float>(h_mag_count);
-        }
-
-        const float raw_cv2 = (h_mag_mean > 0.01f)
-            ? h_mag_var / (h_mag_mean * h_mag_mean)
-            : 0.0f;
-        const float snr_linear = last_snr_db_estimate_valid
-            ? std::pow(10.0f, last_snr_db_estimate / 10.0f)
-            : estimated_snr_linear;
-        const float lts_average_count = std::max<size_t>(1, valid_symbols);
-        const float lts_mag_noise_cv2 =
-            (snr_linear > 1.0f && std::isfinite(snr_linear))
-                ? 0.25f / (snr_linear * static_cast<float>(lts_average_count))
-                : 0.0f;
-        const float corrected_cv2 =
-            std::max(0.0f, raw_cv2 - lts_mag_noise_cv2);
-        last_fading_index = std::sqrt(corrected_cv2);
+        last_lts_powers_serial = nextLtsPowersSerial();
+        const float idx = ofdm::fading_index::frameIndex(last_lts_powers);
+        last_fading_index = std::isfinite(idx) ? idx : 0.0f;
         public_fading_index = last_fading_index;
-        LOG_DEMOD(INFO, "LTS fading index: %.3f raw=%.3f noise_cv2=%.6f "
-                  "in_band_snr=%.1f dB (threshold: LLR>0.15, two-pass>0.30)",
-                  last_fading_index,
-                  std::sqrt(std::max(0.0f, raw_cv2)),
-                  lts_mag_noise_cv2,
-                  last_snr_db_estimate_valid ? last_snr_db_estimate : 0.0f);
+        LOG_DEMOD(INFO, "LTS fading index (single frame): %.3f s2=%.4g", last_fading_index,
+                  last_lts_powers.noise_var);
+        if (phyDiagnosticsEnabled()) {
+            // Lab trace for tools/fading_index_sweep: the frame's carrier powers and s2.
+            std::string line = "event=lts_fading_snapshot fft=" + std::to_string(config.fft_size) +
+                               " nc=" + std::to_string(config.num_carriers) +
+                               " serial=" + std::to_string(last_lts_powers_serial) +
+                               " cur=" + std::to_string(last_fading_index) +
+                               " s2=" + std::to_string(last_lts_powers.noise_var) + " P=";
+            char buf[48];
+            for (size_t k = 0; k < last_lts_powers.power.size(); ++k) {
+                if (!std::isfinite(last_lts_powers.power[k])) continue;
+                std::snprintf(buf, sizeof(buf), "%zu:%.6g,", k, last_lts_powers.power[k]);
+                line += buf;
+            }
+            phyDiagLine(line);
+        }
     }
 
     // ── Frequency-selectivity (delay spread) from the LTS channel estimate ──
-    // The fading_index above is the across-carrier CV of |H| — it measures fade DEPTH,
-    // which is identical for the equal-gain 2-path Good/Moderate/Poor presets, so it
+    // The fading index above measures fade DEPTH across carriers, which is identical for the
+    // equal-gain 2-path Good/Moderate/Poor presets, so it
     // cannot discriminate delay spread (measured: Good 0.55 == Moderate 0.58). The
     // discriminating quantity is the COHERENCE BANDWIDTH of H(f): how fast the channel
     // decorrelates across frequency. Measure the frequency correlation rho(L) (the FT of

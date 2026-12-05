@@ -732,6 +732,20 @@ target_link_libraries(test_wiener_smoothing PRIVATE ultra_core ota_channel_core)
 add_test(NAME WienerSmoothing COMMAND test_wiener_smoothing)
 set_tests_properties(WienerSmoothing PROPERTIES LABELS slow TIMEOUT 600)
 
+# The OFDM fading index (INV-OFDM-FADING-INDEX-001): the estimator on synthetic LTS powers, and the
+# production receiver reading AWGN under a static TX/IF response as AWGN, ITU Good/Moderate as fading.
+add_executable(test_fading_index
+    test_fading_index.cpp
+    ${ULTRA_STREAMING_DECODER_SOURCES}
+    ../src/gui/modem/streaming_encoder.cpp
+)
+target_include_directories(test_fading_index PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+target_link_libraries(test_fading_index PRIVATE ultra_core ota_channel_core)
+add_test(NAME FadingIndex COMMAND test_fading_index)
+set_tests_properties(FadingIndex PROPERTIES TIMEOUT 600)
+
 add_executable(test_pilot_fading_stats
     test_pilot_fading_stats.cpp
     ${ULTRA_STREAMING_DECODER_SOURCES}

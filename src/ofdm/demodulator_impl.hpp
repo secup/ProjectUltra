@@ -13,6 +13,7 @@
 #include <mutex>
 #include <string>
 #include <vector>
+#include "ofdm/fading_index.hpp"
 #include "ofdm/frequency_selectivity.hpp"
 #include "wiener_interpolator.hpp"
 
@@ -133,10 +134,19 @@ struct OFDMDemodulator::Impl {
     float last_lts_pair_chi = 0.0f;
     double last_lts_residual_sigma_hz = std::numeric_limits<double>::infinity();
 
-    // Internal per-symbol fading index from raw pilot magnitude variance.
-    // This scale feeds demapper/two-pass decisions; it is intentionally
-    // separate from the public channel-quality meter below.
+    // The LTS single-frame fading index (channel_equalizer_lts.cpp, ofdm/fading_index.hpp), then
+    // overwritten per data symbol by the raw pilot magnitude CV (channel_equalizer_pilot.cpp), which
+    // only the pilot statistics' fallback and the logs read. No demodulator decision reads either.
     float last_fading_index = 0.0f;
+    // The last LTS's carrier powers by logical carrier and its estimate variance, the input of the
+    // decoder's session fading index (INV-OFDM-FADING-INDEX-001), and a process-wide serial so the
+    // decoder takes each LTS once although the demodulator is rebuilt on every reconfiguration.
+    ofdm::fading_index::LtsPowers last_lts_powers;
+    uint64_t last_lts_powers_serial = 0;
+    static uint64_t nextLtsPowersSerial() {
+        static std::atomic<uint64_t> serial{0};
+        return serial.fetch_add(1, std::memory_order_relaxed) + 1;
+    }
     // First-frame channel-class discriminator (frequency selectivity). Measured from the
     // same averaged LTS H as last_fading_index, but reads the ripple STRUCTURE rather than
     // its variance, so it can separate Good from Moderate (which the CV provably cannot —

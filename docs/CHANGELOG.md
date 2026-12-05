@@ -48,6 +48,213 @@ GUI gate, --cfo-hz 7.3, 2 KB unless noted, 973163c7 (main) vs e44be0f0.
 - **Wideband steps** were already followed: AWGN 20 at +2 / +6 Hz (8 KB) is 47 / 47 s. Good 15 +4 Hz (4 KB): 75 -> 57 s, 44 -> 44 s.
 - **No-step controls** are identical or within fading spread, and no re-decode fired on any of them. Wideband Poor 15 came in at 44/47 vs 51/40 s.
 
+## 2026-12-05: the OFDM fading index needs no noise model and leaves out the link's static response (BUG-OFDM-FADING-INDEX-READS-AWGN-AS-GOOD)
+
+**What broke.** The OFDM LTS fading index (across-carrier CV of |H|, less 0.25 / (SNR M) with the
+IN-BAND SNR) called a channel that does not fade "Good": through the production receiver it read
+AWGN 0 / 3 / 5 dB at a median 0.23 / 0.19 / 0.16 against the 0.15 boundary (81 / 72 / 67 % of the
+frames "fading"), and it carried the link's static response: 0.05 at 30 dB on the plain gate path (the
+peak-control clip distortion of the LTS: a power-variance statistic reads 0.04-0.05 with peak control,
+0.00-0.01 without), 0.13-0.21 under the GUI's optional 101-tap TX filter, 0.33-0.38 behind a
+300-2700 Hz IF filter (every AWGN frame "fading"), 0.15-0.21 behind the gate's 500 Hz IF filter. An OFDM
+session on a clean link ran as ITU Good: the follow's up-crossing floor and fading basis, the tone-ACK
+staircase's fading column, the CW pick, the wire byte. The 2026-12-01 attempt (1 / (2 gamma_c M) on the
+per-carrier SNR) over-corrected where the magnitude is Rician; the demodulator gates that made it
+dangerous were deleted 2026-12-04 (no demodulator code reads the index: replay below).
+
+**What changed.**
+- `src/ofdm/fading_index.hpp` (new). A frame's READING is the lag-1 across-carrier autocovariance of
+  the LTS carrier powers P_k = |X_k|^2 over the squared mean signal power, c = C1 / m^2, m = mean(P) -
+  s2, index = sqrt(max(0, c)) / 2. X_k = H_k + e_k with e independent between FFT bins, so noise - and
+  the clip distortion on the LTS, and any white static ripple - has zero cross-covariance: no Rician or
+  high-SNR approximation, no SNR input. The sample-mean subtraction's exact bias (-(v_a + v_b)/n +
+  sum v / n^2 per pair, v_k = 2 P_k s2 - s2^2) is added back (unbiased at 0 dB per carrier: mean c
+  +0.007 +- 0.021 where it was -0.056). Fading is smooth over one 46.9 Hz carrier (two paths tau apart:
+  rho(1) = 0.99 / 0.96 / 0.83 for ITU Good / Moderate / Poor). Its noise variance is
+  sum v_k v_{k+1} / pairs^2 / m^4. Scale: amplitude-equivalent (power CV / 2), the MC-DPSK temporal and
+  16-FSK convention and the scale of `kFading*Max`. (The power-domain moment debias
+  Var(P) - 2 s2 Pbar + s2^2 was measured too: unbiased, but it keeps the white clip-distortion floor
+  (0.05) and its spread at 0-3 dB is wider - p90 0.27 / 0.19 against 0.15 / 0.11.)
+- `SessionIndex` (same header), hosted in the `StreamingDecoder` (`sessionFadingIndex`,
+  `streaming_sync_acquisition.cpp`). (1) STATIC PROFILE: each reading is taken on P_k / S_k, S_k the mean
+  frame-normalized carrier power of the evidence frames at least one ITU Good design coherence
+  time (4.23 s) older than the frame measured; a carrier the static response puts below the noise is
+  left out. Those frames are decorrelated from the measured one, so dividing by them cannot cancel its
+  fade (their residual fading only adds, and fades out as the session goes on); until one exists the
+  frame is read on its own (a static response then reads as fading: conservative). (2) POOL: the
+  published index is the inverse-variance mean of the evidence readings of the last
+  `kConnectWireSnrFreshTcMultiple` coherence times (12.7 s; once a profile exists only readings taken
+  against one), and it is NaN - unmeasured - unless the pool resolves the boundary:
+  (2 kFadingAwgnMax)^2 >= 1.645 SE. Near the OFDM floor one frame cannot (a gate ITU Good 5 dB recording
+  reads -4..+6 dB per carrier per symbol, p10-p90; deep flat fades bury the selectivity in noise):
+  unpooled, half its members read AWGN. `noteFadingIndex(NaN)` clears the decoder's valid flag, so
+  every consumer sees NaN and keeps its last measurement (each already treats NaN as unmeasured).
+  EVIDENCE is a real LTS pair (chi >= `lts_cfo::kEvidenceChi`, P_fa 1e-3 on noise, faded or not) or a
+  decoded frame, not a decoded frame only: near the floor the frames that decode are the ones without
+  deep notches - a decoded-only pool (the first build of this change) published ITU Poor 3 dB as AWGN on
+  15 of 15 frames through the production receiver. Nor is it gated on the LTS timing estimate: its phase
+  slope carries the channel's mean delay
+  (ITU Poor put 3 of 5 decoded members of a gate recording past the meter's 24 samples). Reset with the
+  Doppler-coherence estimator, on the decode thread; each LTS taken once by a process-wide serial (the
+  demodulator is rebuilt per configure).
+- `channel_equalizer_lts.cpp`: the magnitude-CV block replaced; s2 = the LTS pair difference with the
+  pair's common phase removed; the frame's carrier powers by logical carrier (data and pilot carriers)
+  published through `OFDMDemodulator::getLastLtsPowers` / `IWaveform::getLastLtsPowers`; lab trace
+  `event=lts_fading_snapshot` under ULTRA_PHY_DIAG_LOG. Every decoder fading note (burst members,
+  decoded data frames, handshake frames, the burst diag) carries the session value.
+- `kFadingAwgnMax` 0.15 -> **0.13**: the balanced-error boundary of the measured distributions below
+  (pooled readings, no resolution gate: 0.13, 2.3 % balanced per-frame error wideband; with the gate at
+  0.13 the optimum is 0.14 at 1.6 %). The old index's best possible boundary on the same frames (0.235)
+  erred on 22 %. `kFadingGoodMax` keeps its MC-DPSK-calibrated 0.76: the OFDM index's Good, Moderate
+  and Poor overlap completely (medians 0.25-0.30; that axis is the Doppler-coherence verdict's) and
+  never reach it. `isNearAwgnOFDM` reads `kFadingAwgnMax` (it had its own 0.15);
+  `recommendWaveformAndRate`'s three identical OFDM branches keyed on 0.15 / 1.10 merged.
+- Deleted: the `isFading()` family (`Connection`, `ModemEngine`, `IWaveform`, `MCDPSKWaveform`,
+  `MultiCarrierDPSKDemodulator`): "> 0.65" tests with no caller.
+- `tools/fading_index_sweep` (new): one session per cell through the production modem (peak control,
+  peak-limited TX, CFO 7.3 Hz, optional TX / IF filter), one persistent channel and connected decoder
+  per session, 24 frames ~3.1 s apart.
+
+**Consumers** (all read the decoder-published value, now the session index): `Connection::setChannelQuality`
+-> `fading_index_` (CW pick `recommendCWCountForChannel` / `isNearAwgnOFDM`, `retxTroughDopplerHz`
+and the pool's Tc, the wire byte `wireFadingIndex` - display only at the peer) and the connect pool's
+OFDM_BROADBAND readings -> `follow_spell_fading_` (the follow's up-crossing class: fading basis,
+`ofdmFollowFloorShiftDb`, ladder column); the tone-ACK staircase (`fading_present`, OFDM sources only);
+the GUI labels. The entry pick at CONNECT reads the MC-DPSK index (handshake pool), unchanged; against
+the new boundary it reads AWGN 0.15 / 0.11 / 0.08 / 0.08 / 0.09 at -6 / 0 / 5 / 10 / 20 dB, ITU Good
+0.39-0.52 and Moderate 0.54-0.61 (`tools/lowsnr_floor --connect`, 12 trials, means), and the entry
+applies `entryClassificationFadingIndex`'s 0.129 / sqrt(N) shrink first.
+
+**Measured.** `tools/fading_index_sweep`, 5 seeds x 24 frames per cell (3 at 500 Hz behind the IF filter
+and at 500 Hz 25-30 dB), gate TX chain, CFO 7.3 Hz. The new index is replayed offline on the SAME LTS
+powers the baseline build logged (paired; the replica of `SessionIndex` treats every frame as evidence),
+and confirmed on the production path by a 3-seed sweep of the final build (below). Cells: median
+(AWGN: p90 / fading: p10) and the share misclassified at the boundary (old 0.15, new 0.13); "pub" = the
+share of frames the new index publishes (the rest: unmeasured).
+
+**wide, OLD index (magnitude CV - 0.25/(SNR M)), boundary 0.15** - median (AWGN: p90 / fading: p10) misclassified%
+
+| cell | 0 dB | 3 dB | 5 dB | 8 dB | 10 dB | 15 dB | 20 dB | 25 dB | 30 dB |
+|---|---|---|---|---|---|---|---|---|---|
+| awgn | 0.23 (0.34) 81% | 0.19 (0.23) 72% | 0.16 (0.20) 67% | 0.12 (0.15) 12% | 0.11 (0.13) 0% | 0.07 (0.09) 0% | 0.06 (0.07) 0% | 0.05 (0.06) 0% | 0.05 (0.05) 0% |
+| good | 0.33 (0.22) 2% | 0.33 (0.22) 0% | 0.32 (0.23) 3% | 0.34 (0.21) 3% | 0.34 (0.20) 3% | 0.34 (0.17) 4% | 0.34 (0.17) 9% | 0.34 (0.16) 9% | 0.34 (0.16) 9% |
+| moderate | 0.32 (0.21) 0% | 0.33 (0.21) 1% | 0.34 (0.21) 1% | 0.35 (0.19) 4% | 0.36 (0.19) 7% | 0.36 (0.17) 7% | 0.36 (0.16) 8% | 0.36 (0.16) 8% | 0.36 (0.15) 10% |
+| poor | 0.33 (0.24) 2% | 0.35 (0.22) 0% | 0.36 (0.23) 0% | 0.35 (0.20) 1% | 0.35 (0.19) 1% | 0.36 (0.18) 5% | 0.35 (0.18) 8% | 0.35 (0.17) 8% | 0.35 (0.17) 8% |
+| awgn +ssb |  | 0.38 (0.41) 100% | 0.37 (0.39) 100% |  | 0.35 (0.36) 100% |  | 0.33 (0.34) 100% |  | 0.33 (0.34) 100% |
+| awgn +txf |  | 0.21 (0.27) 88% | 0.19 (0.24) 90% |  | 0.16 (0.18) 66% |  | 0.13 (0.14) 0% |  | 0.13 (0.13) 0% |
+| good +ssb |  | 0.46 (0.39) 0% | 0.47 (0.39) 0% |  | 0.49 (0.38) 0% |  | 0.49 (0.37) 0% |  | 0.49 (0.37) 0% |
+| good +txf |  | 0.35 (0.25) 1% | 0.35 (0.24) 3% |  | 0.36 (0.23) 2% |  | 0.37 (0.20) 2% |  | 0.37 (0.20) 3% |
+| moderate +ssb |  | 0.47 (0.39) 0% | 0.48 (0.38) 0% |  | 0.49 (0.38) 0% |  | 0.49 (0.37) 0% |  | 0.50 (0.36) 0% |
+| moderate +txf |  | 0.35 (0.23) 0% | 0.36 (0.22) 0% |  | 0.38 (0.21) 2% |  | 0.38 (0.19) 3% |  | 0.37 (0.18) 3% |
+
+**wide, NEW index (lag-1 + static profile), boundary 0.13, every frame** - median (AWGN: p90 / fading: p10) misclassified%
+
+| cell | 0 dB | 3 dB | 5 dB | 8 dB | 10 dB | 15 dB | 20 dB | 25 dB | 30 dB |
+|---|---|---|---|---|---|---|---|---|---|
+| awgn | - | 0.00 (0.06) 0% [88% pub] | 0.00 (0.06) 0% [96% pub] | 0.00 (0.04) 0% | 0.00 (0.03) 0% | 0.00 (0.02) 0% | 0.01 (0.01) 0% | 0.01 (0.01) 0% | 0.01 (0.01) 0% |
+| good | 0.36 (0.36) 0% [4% pub] | 0.30 (0.18) 0% [59% pub] | 0.29 (0.20) 0% [85% pub] | 0.30 (0.22) 0% [99% pub] | 0.30 (0.22) 0% [97% pub] | 0.29 (0.22) 0% [99% pub] | 0.30 (0.22) 0% | 0.30 (0.22) 0% | 0.30 (0.21) 0% |
+| moderate | 0.23 (0.18) 0% [11% pub] | 0.28 (0.21) 2% [52% pub] | 0.28 (0.22) 4% [82% pub] | 0.28 (0.22) 1% [92% pub] | 0.28 (0.23) 2% [97% pub] | 0.28 (0.24) 1% [99% pub] | 0.28 (0.24) 1% [99% pub] | 0.28 (0.24) 1% | 0.29 (0.22) 1% |
+| poor | 0.19 (0.19) 0% [2% pub] | 0.25 (0.18) 2% [67% pub] | 0.28 (0.20) 0% [89% pub] | 0.27 (0.17) 0% [98% pub] | 0.26 (0.17) 3% [99% pub] | 0.27 (0.18) 3% | 0.26 (0.18) 3% | 0.25 (0.18) 3% | 0.25 (0.18) 4% |
+| awgn +ssb |  | 0.00 (0.11) 7% [88% pub] | 0.00 (0.10) 8% [98% pub] |  | 0.00 (0.07) 8% |  | 0.02 (0.04) 8% |  | 0.03 (0.06) 8% |
+| awgn +txf |  | 0.00 (0.11) 4% [82% pub] | 0.00 (0.08) 0% [94% pub] |  | 0.01 (0.05) 0% |  | 0.01 (0.02) 0% |  | 0.01 (0.01) 0% |
+| good +ssb |  | 0.30 (0.22) 0% [58% pub] | 0.32 (0.21) 0% [88% pub] |  | 0.30 (0.22) 0% [99% pub] |  | 0.34 (0.25) 0% |  | 0.35 (0.20) 0% |
+| good +txf |  | 0.30 (0.25) 0% [49% pub] | 0.29 (0.24) 0% [78% pub] |  | 0.29 (0.23) 0% [97% pub] |  | 0.29 (0.22) 0% |  | 0.30 (0.22) 0% |
+| moderate +ssb |  | 0.29 (0.24) 0% [61% pub] | 0.29 (0.24) 0% [82% pub] |  | 0.28 (0.23) 0% [97% pub] |  | 0.30 (0.24) 0% |  | 0.29 (0.23) 0% [99% pub] |
+| moderate +txf |  | 0.28 (0.19) 0% [47% pub] | 0.29 (0.23) 2% [82% pub] |  | 0.29 (0.24) 1% [96% pub] |  | 0.28 (0.24) 0% [99% pub] |  | 0.29 (0.23) 0% |
+
+**narrow, OLD index (magnitude CV - 0.25/(SNR M)), boundary 0.15** - median (AWGN: p90 / fading: p10) misclassified%
+
+| cell | 0 dB | 3 dB | 5 dB | 8 dB | 10 dB | 15 dB | 20 dB | 25 dB | 30 dB |
+|---|---|---|---|---|---|---|---|---|---|
+| awgn | 0.00 (0.00) 0% | 0.00 (0.00) 0% | 0.00 (0.00) 0% | 0.00 (0.05) 0% | 0.05 (0.07) 0% | 0.08 (0.09) 0% | 0.09 (0.09) 0% | 0.09 (0.09) 0% | 0.09 (0.09) 0% |
+| good | 0.07 (0.00) 56% | 0.05 (0.00) 61% | 0.08 (0.00) 64% | 0.10 (0.00) 66% | 0.11 (0.00) 63% | 0.13 (0.08) 57% | 0.14 (0.09) 57% | 0.13 (0.09) 61% | 0.13 (0.09) 61% |
+| moderate | 0.27 (0.00) 35% | 0.24 (0.00) 36% | 0.23 (0.00) 36% | 0.23 (0.09) 30% | 0.24 (0.09) 27% | 0.24 (0.12) 22% | 0.25 (0.13) 18% | 0.29 (0.13) 15% | 0.29 (0.13) 15% |
+| poor | 0.35 (0.14) 11% | 0.35 (0.06) 11% | 0.36 (0.07) 16% | 0.35 (0.11) 14% | 0.36 (0.13) 12% | 0.37 (0.16) 9% | 0.38 (0.17) 8% | 0.37 (0.16) 10% | 0.38 (0.16) 10% |
+| awgn +if500 |  | 0.15 (0.19) 49% | 0.17 (0.20) 83% |  | 0.20 (0.21) 100% |  | 0.21 (0.22) 100% |  | 0.21 (0.22) 100% |
+| good +if500 |  | 0.21 (0.03) 19% | 0.21 (0.08) 19% |  | 0.23 (0.18) 4% |  | 0.23 (0.20) 0% |  | 0.24 (0.20) 0% |
+| moderate +if500 |  | 0.31 (0.16) 10% | 0.32 (0.19) 4% |  | 0.31 (0.21) 3% |  | 0.33 (0.23) 0% |  | 0.33 (0.23) 0% |
+
+**narrow, NEW index (lag-1 + static profile), boundary 0.13, every frame** - median (AWGN: p90 / fading: p10) misclassified%
+
+| cell | 0 dB | 3 dB | 5 dB | 8 dB | 10 dB | 15 dB | 20 dB | 25 dB | 30 dB |
+|---|---|---|---|---|---|---|---|---|---|
+| awgn | 0.00 (0.08) 0% | 0.00 (0.05) 0% | 0.00 (0.04) 0% | 0.00 (0.03) 0% | 0.00 (0.02) 0% | 0.00 (0.01) 0% | 0.00 (0.01) 0% | 0.00 (0.00) 0% | 0.00 (0.00) 0% |
+| good | 0.09 (0.00) 71% [81% pub] | 0.11 (0.04) 55% [97% pub] | 0.11 (0.05) 54% [99% pub] | 0.12 (0.05) 54% | 0.12 (0.05) 55% | 0.12 (0.05) 56% | 0.12 (0.05) 55% | 0.10 (0.04) 60% | 0.10 (0.04) 60% |
+| moderate | 0.21 (0.12) 13% [79% pub] | 0.21 (0.13) 11% [92% pub] | 0.21 (0.13) 12% [98% pub] | 0.21 (0.13) 11% [98% pub] | 0.22 (0.13) 12% | 0.22 (0.13) 13% | 0.22 (0.13) 12% | 0.22 (0.13) 12% | 0.22 (0.13) 11% |
+| poor | 0.26 (0.07) 17% [66% pub] | 0.28 (0.13) 11% [87% pub] | 0.29 (0.14) 9% [93% pub] | 0.30 (0.17) 7% [95% pub] | 0.31 (0.17) 6% [96% pub] | 0.31 (0.16) 6% [96% pub] | 0.31 (0.17) 6% [96% pub] | 0.30 (0.12) 13% [96% pub] | 0.30 (0.11) 13% [96% pub] |
+| awgn +if500 |  | 0.02 (0.06) 0% | 0.00 (0.05) 0% |  | 0.01 (0.03) 0% |  | 0.01 (0.02) 0% |  | 0.00 (0.01) 0% |
+| good +if500 |  | 0.11 (0.00) 61% [96% pub] | 0.11 (0.03) 64% |  | 0.11 (0.04) 62% |  | 0.11 (0.04) 61% |  | 0.11 (0.04) 60% |
+| moderate +if500 |  | 0.22 (0.13) 12% [93% pub] | 0.22 (0.13) 12% [96% pub] |  | 0.23 (0.13) 10% [99% pub] |  | 0.23 (0.13) 10% |  | 0.23 (0.14) 10% |
+
+Reading them. Wideband: AWGN is never published as fading except behind the IF filter in a session's
+first coherence time (7-8 %, before the profile exists; 0-1 % after it); fading is read as AWGN on
+0-4 % of the published frames (old: 0-10 %); 0 dB is mostly unpublished (unmeasured), 3 dB half to 90 %
+published (the sweep's frames are 3.1 s apart, so its pool holds ~4; a burst's members, 0.7-1.5 s apart,
+pool 8-18). The best boundary the old index could have had (0.235) erred on 22 % of the frames (balanced);
+the new index at 0.13 on 2.3 % (pooled readings, no resolution gate; ~1.6 % of the published frames).
+500 Hz: the static IF-filter response no longer reads as fading (AWGN 49-100 % -> 0 %), and with it ITU
+Good mostly reads AWGN (54-71 % of its frames, median 0.10-0.12): 500 Hz of a two-path 0.5 ms channel is
+a quarter of its ripple period, so it fades nearly flat, which this index is blind to by construction.
+Without the IF filter the old index read 500 Hz Good as AWGN as often (56-66 %); with it, the filter's
+static shape had made it read "fading" (0-19 % misread). The 500 Hz distributions alone would put the
+boundary at 0.055 (6.6 % balanced error); the shared 0.13 is the wideband one.
+
+Gate recordings (the replay corpus' bravo bundles through both builds' ULTRA_PHY_DIAG_LOG, the burst
+members' published index):
+
+| bundle (bravo) | members | old median | old >= 0.15 | new published | new median | new >= 0.13 |
+|---|---|---|---|---|---|---|
+| nb_awgn0 | 10 | 0.31 | 8/10 | 4/10 | 0.10 | 1/4 |
+| nb_awgn20_cfo7 | 6 | 0.20 | 6/6 | 6/6 | 0.01 | 0/6 |
+| nb_good10 | 8 | 0.22 | 7/8 | 7/8 | 0.07 | 2/7 |
+| nb_moderate20 | 6 | 0.23 | 6/6 | 6/6 | 0.33 | 6/6 |
+| wb_awgn20_cfo7 | 8 | 0.10 | 0/8 | 8/8 | 0.00 | 0/8 |
+| wb_awgn3 | 34 | 0.24 | 29/34 | 18/34 | 0.01 | 0/18 |
+| wb_dip0 | 13 | 0.08 | 0/13 | 13/13 | 0.02 | 0/13 |
+| wb_good10_cfo7 | 16 | 0.34 | 16/16 | 13/16 | 0.22 | 10/13 |
+| wb_good20_cfo7 | 12 | 0.37 | 11/12 | 11/12 | 0.51 | 11/11 |
+| wb_good5 | 30 | 0.42 | 30/30 | 10/30 | 0.34 | 10/10 |
+| wb_moderate15 | 8 | 0.32 | 8/8 | 7/8 | 0.25 | 7/7 |
+| wb_poor15 | 5 | 0.30 | 4/5 | 5/5 | 0.35 | 4/5 |
+
+Production path (`fading_index_sweep` on the final build, decoder-published values, seeds 1/7920/15839):
+
+| cell | frames | published | median | misclassified |
+|---|---|---|---|---|
+| narrow awgn 10 dB | 72 | 72 | 0.00 | 0/72 |
+| narrow good 10 dB | 72 | 72 | 0.10 | 44/72 |
+| narrow awgn 20 dB +if500 | 72 | 72 | 0.01 | 0/72 |
+| narrow good 20 dB +if500 | 72 | 72 | 0.11 | 44/72 |
+| wide awgn 3 dB | 72 | 65 | 0.00 | 0/65 |
+| wide awgn 10 dB | 72 | 72 | 0.00 | 0/72 |
+| wide awgn 20 dB | 72 | 72 | 0.01 | 0/72 |
+| wide good 3 dB | 72 | 45 | 0.28 | 0/45 |
+| wide good 10 dB | 72 | 67 | 0.29 | 0/67 |
+| wide good 20 dB | 72 | 69 | 0.29 | 0/69 |
+| wide moderate 3 dB | 72 | 46 | 0.30 | 3/46 |
+| wide moderate 10 dB | 72 | 68 | 0.28 | 2/68 |
+| wide moderate 20 dB | 72 | 70 | 0.28 | 1/70 |
+| wide poor 3 dB | 72 | 20 | 0.18 | 0/20 |
+| wide poor 10 dB | 72 | 67 | 0.26 | 0/67 |
+| wide poor 20 dB | 72 | 71 | 0.22 | 2/71 |
+| wide awgn 5 dB +ssb | 72 | 69 | 0.00 | 6/69 |
+| wide awgn 5 dB +txf | 72 | 68 | 0.00 | 0/68 |
+| wide awgn 20 dB +ssb | 72 | 72 | 0.03 | 6/72 |
+| wide awgn 20 dB +txf | 72 | 72 | 0.01 | 0/72 |
+| wide good 5 dB +ssb | 72 | 54 | 0.29 | 0/54 |
+| wide good 5 dB +txf | 72 | 54 | 0.29 | 0/54 |
+| wide good 20 dB +ssb | 72 | 71 | 0.33 | 0/71 |
+| wide good 20 dB +txf | 72 | 69 | 0.29 | 0/69 |
+
+**Verification.** CTest `FadingIndex` (new): a flat channel's reading unbiased at 0/10/30 dB per
+carrier; two-path snapshots above the boundary; a static response reads fading on the first frame and
+AWGN once the profile reads it; independent and slow fading under a static response not hidden
+(>= 0.85x the response-free reading); carriers below the noise left out; at 5 dB per carrier one frame
+unresolved, the pool AWGN / fading correctly; the production receiver with the TX filter and a
+300-2700 Hz IF filter: AWGN 5 / 20 dB below `kFadingAwgnMax`, ITU Good / Moderate 20 dB above.
+`ConnectionPolicy` pins the classifier and `isNearAwgnOFDM` to the constant. Full CTest (all but TncScenario / OtasimServeSmoke / UltraGuiOtaClient / UltraTncSimAudio): 130 / 130 pass. Replay corpus:
+IDENTICAL on all 30 bundles (fingerprints of 973163c7 vs this change): no decode path reads the index; what changes is the index the decoder hands the protocol (table above).
+
 ## 2026-12-05: delete the pilot-residual SNR block that could never run
 
 `updateChannelEstimate` (`channel_equalizer_pilot.cpp`) carried 55 lines of pilot-residual SNR estimation gated on `fading_index < kPilotSNRFadingLimit`, with the limit at 0. A fading index is never negative, so the block never ran. Deleted, along with its count in the "Pilot quality" log line.
