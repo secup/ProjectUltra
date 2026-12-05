@@ -10,6 +10,22 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-05: delete MC-DPSK's internal chirp search (never ran)
+
+Every production caller primes `MultiCarrierDPSKDemodulator` with the chirp it found (`MCDPSKWaveform::process` -> `setChirpDetected`), so the demodulator's own chirp search never ran: `processIdle`, which was reached only from the IDLE state. Neither did anything it fed.
+
+**Deleted:**
+- `external_chirp_detected_` and the chirp offset it switched.
+- The internal path's CFO "sanity check". It took a dual-chirp CFO under 0.1 Hz to mean "no chirp reading", the 0 Hz-sentinel pattern BUG-PEER-CFO-ZERO-SENTINEL warns against.
+- An absolute `rms > 0.05` payload gate (INV-RX-LEVEL-001).
+- `chirp_position_`, `chirp_samples_` and `preamble_samples_`, which were only ever written.
+- The demodulator's `chirp_sync_` member.
+- `MultiCarrierDPSKConfig::chirp_threshold`.
+
+An unprimed demodulator now returns at once.
+
+**Verification:** replay corpus identical on all 30 bundles; ctest 129/129.
+
 ## 2026-12-05: GUI race for the certified-CFO step fix (e44be0f0)
 
 GUI gate, --cfo-hz 7.3, 2 KB unless noted, 973163c7 (main) vs e44be0f0.

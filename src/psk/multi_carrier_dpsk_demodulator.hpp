@@ -32,16 +32,11 @@ public:
         : config_(cfg)
         , carrier_freqs_(cfg.getCarrierFreqs())
         , prev_symbols_(cfg.num_carriers, Complex(1.0f, 0.0f))
-        , chirp_sync_(cfg.getChirpConfig())
         , state_(State::IDLE)
         , cfo_hz_(0.0f)
-        , chirp_position_(-1)
     {
-        // Calculate expected sizes
-        chirp_samples_ = chirp_sync_.getTotalSamples();
         training_samples_ = cfg.training_symbols * cfg.samples_per_symbol;
         ref_samples_ = cfg.samples_per_symbol;
-        preamble_samples_ = chirp_samples_ + training_samples_ + ref_samples_;
     }
 
     // Process incoming samples (like OFDM demodulator)
@@ -121,7 +116,6 @@ public:
     void setChirpDetected(float cfo_hz = 0.0f) {
         cfo_hz_ = cfo_hz;
         state_ = State::GOT_CHIRP;
-        external_chirp_detected_ = true;  // Flag to adjust offsets in processGotChirp
         sample_buffer_.clear();  // Clear any stale samples
     }
 
@@ -237,9 +231,6 @@ public:
 
 private:
     MfskObservation last_mfsk_observation_;  // the last demodulateMfskSoft frame (joint combining)
-    // Process in IDLE state - look for chirp
-    bool processIdle();
-
     // Process in GOT_CHIRP state - wait for complete frame
     bool processGotChirp();
 
@@ -449,7 +440,6 @@ private:
     MultiCarrierDPSKConfig config_;
     std::vector<float> carrier_freqs_;
     std::vector<Complex> prev_symbols_;
-    sync::ChirpSync chirp_sync_;
 
     // State machine
     State state_;
@@ -463,8 +453,6 @@ private:
     const float* corr_origin_ = nullptr;
     double corr_origin_phase_ = 0.0;
     double corr_next_phase_ = 0.0;
-    int chirp_position_;
-    bool external_chirp_detected_ = false;  // True when chirp detected via external detectSync()
 
     // Per-carrier signal magnitudes (for fading detection)
     std::vector<float> carrier_magnitudes_;
@@ -489,10 +477,8 @@ private:
     double last_noise_var_per_sample_ = 0.0;
 
     // Precomputed sizes
-    size_t chirp_samples_;
     size_t training_samples_;
     size_t ref_samples_;
-    size_t preamble_samples_;
 };
 
 } // namespace ultra

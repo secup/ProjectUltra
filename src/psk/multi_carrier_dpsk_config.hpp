@@ -50,7 +50,6 @@ struct MultiCarrierDPSKConfig {
     float chirp_f_end = 2700.0f;
     float chirp_duration_ms = 500.0f;  // 500ms each for up/down chirps
     bool use_dual_chirp = true;        // Up+down chirp for CFO estimation
-    float chirp_threshold = 0.15f;     // Detection threshold (lower for dual chirp)
 
     // TX CFO for simulation (simulates radio tuning error)
     float tx_cfo_hz = 0.0f;

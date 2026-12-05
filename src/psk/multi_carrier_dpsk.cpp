@@ -165,13 +165,14 @@ Samples MultiCarrierDPSKModulator::modulate(const Bytes& data) {
 }
 
 bool MultiCarrierDPSKDemodulator::process(SampleSpan samples) {
-    // Append to internal buffer
+    // Every frame starts at a chirp found by the caller (setChirpDetected): an unprimed
+    // demodulator has nothing to demodulate.
+    if (state_ == State::IDLE) return false;
     sample_buffer_.insert(sample_buffer_.end(), samples.begin(), samples.end());
 
-    // State machine
     switch (state_) {
         case State::IDLE:
-            return processIdle();
+            return false;
 
         case State::GOT_CHIRP:
             return processGotChirp();
@@ -218,8 +219,6 @@ void MultiCarrierDPSKDemodulator::reset() {
     corr_origin_ = nullptr;
     corr_origin_phase_ = 0.0;
     corr_next_phase_ = 0.0;
-    external_chirp_detected_ = false;
-    chirp_position_ = -1;
     carrier_magnitudes_.clear();
     temporal_fading_index_ = 0.0f;
     last_snr_valid_ = false;
@@ -1119,66 +1118,10 @@ void MultiCarrierDPSKDemodulator::updateDataSpanPhysicalSNR(SampleSpan data) {
     }
 }
 
-bool MultiCarrierDPSKDemodulator::processIdle() {
-    // Need enough samples to search for chirp
-    // In connected mode, frames arrive predictably so we use a smaller window
-    // chirp (24000) + training (4096) + ref (512) + some data margin
-    size_t min_samples = chirp_samples_ + training_samples_ + ref_samples_ + 4000;
-    if (sample_buffer_.size() < min_samples) {
-        // Trim buffer if too large (keep 4x min_samples as search window)
-        if (sample_buffer_.size() > 4 * min_samples) {
-            size_t trim = sample_buffer_.size() - 2 * min_samples;
-            sample_buffer_.erase(sample_buffer_.begin(), sample_buffer_.begin() + trim);
-        }
-        return false;
-    }
-
-    // Search for chirp using dual chirp detection for CFO estimation
-    SampleSpan search_span(sample_buffer_.data(), sample_buffer_.size());
-    auto chirp_result = chirp_sync_.detectDualChirp(search_span, config_.chirp_threshold);
-    int chirp_start = chirp_result.success ? chirp_result.up_chirp_start : -1;
-
-    if (chirp_start >= 0) {
-        // Check if there's signal energy after chirp (not just PING)
-        size_t chirp_end = chirp_start + chirp_samples_;
-        if (chirp_end + training_samples_ + ref_samples_ + 1000 < sample_buffer_.size()) {
-            float energy = 0.0f;
-            for (size_t i = chirp_end; i < chirp_end + training_samples_; i++) {
-                energy += sample_buffer_[i] * sample_buffer_[i];
-            }
-            float rms = std::sqrt(energy / training_samples_);
-
-            if (rms > 0.05f) {
-                // Found DPSK frame - save CFO estimate from dual chirp
-                chirp_position_ = chirp_start;
-                cfo_hz_ = chirp_result.cfo_hz;  // Use dual chirp CFO estimate
-                state_ = State::GOT_CHIRP;
-
-                // Remove samples before chirp
-                if (chirp_start > 0) {
-                    sample_buffer_.erase(sample_buffer_.begin(),
-                                        sample_buffer_.begin() + chirp_start);
-                    chirp_position_ = 0;
-                }
-                return processGotChirp();
-            }
-        }
-    }
-
-    // No chirp found - trim old samples
-    if (sample_buffer_.size() > min_samples) {
-        size_t trim = sample_buffer_.size() - min_samples / 2;
-        sample_buffer_.erase(sample_buffer_.begin(), sample_buffer_.begin() + trim);
-    }
-    return false;
-}
-
 bool MultiCarrierDPSKDemodulator::processGotChirp() {
-    // When external chirp detection is used, buffer contains training+ref+data
-    // (chirp is NOT in buffer). Otherwise buffer contains chirp+training+ref+data.
-    size_t chirp_offset = external_chirp_detected_ ? 0 : chirp_samples_;
-    size_t local_preamble = training_samples_ + ref_samples_;  // Training + ref (no chirp)
-    size_t full_preamble = chirp_offset + local_preamble;
+    // The buffer holds training + reference + data: the caller found the chirp
+    // (setChirpDetected) and passes what follows it.
+    const size_t full_preamble = training_samples_ + ref_samples_;
 
     // Calculate how many samples we need: demodulate all remaining samples after the
     // preamble (the header decoder determines how many codewords are present).
@@ -1208,50 +1151,24 @@ bool MultiCarrierDPSKDemodulator::processGotChirp() {
     LOG_DEMOD(DEBUG, "MC-DPSK: CFO %.2f Hz removed in the correlator (%zu samples)",
               cfo_hz_, sample_buffer_.size());
 
-    // Save dual chirp CFO estimate before training processing
-    float dual_chirp_cfo = cfo_hz_;
-    LOG_DEMOD(DEBUG, "MC-DPSK: processGotChirp: external=%d, cfo_before=%.1f",
-              external_chirp_detected_, cfo_hz_);
+    LOG_DEMOD(DEBUG, "MC-DPSK: processGotChirp: cfo_before=%.1f", cfo_hz_);
 
-    // Process the training sequence (SNR estimate, timing/phase alignment, and the CFO
-    // estimate when no chirp CFO is available); it runs even with a good chirp CFO
+    // Process the training sequence (SNR estimate, timing/phase alignment). Its CFO estimate is
+    // logged and discarded: the chirp CFO is the more robust measurement, even at ~0 Hz (the
+    // training's scatters by several Hz at low SNR).
     {
-        size_t training_start = chirp_offset;  // 0 if external chirp, chirp_samples_ otherwise
-        SampleSpan train_span(sample_buffer_.data() + training_start, training_samples_);
+        SampleSpan train_span(sample_buffer_.data(), training_samples_);
         updateTrainingSNREstimate(train_span);
 
-        // If external chirp detection was used, ALWAYS trust the chirp CFO
-        // (processTraining's CFO estimate is unreliable - it can give spurious values
-        // even when processing correct training samples, especially at low SNR)
-        // The dual chirp CFO measurement is more robust.
         float saved_cfo = cfo_hz_;
-
         processTraining(train_span);
         LOG_DEMOD(DEBUG, "MC-DPSK: after processTraining: cfo=%.1f (was %.1f)", cfo_hz_, saved_cfo);
-
-        if (external_chirp_detected_) {
-            // Restore chirp CFO - it's more accurate than training estimate
-            // even when chirp CFO is ~0 Hz
-            cfo_hz_ = saved_cfo;
-            LOG_DEMOD(DEBUG, "MC-DPSK: restored chirp CFO=%.1f (external chirp detected)", cfo_hz_);
-        }
-
-        // CFO sanity check: only reject if NO dual chirp CFO but high training CFO
-        // Skip this check when external chirp detection was used - the chirp detector
-        // already validated with good correlation, so trust it even with zero CFO
-        if (!external_chirp_detected_ &&
-            std::abs(dual_chirp_cfo) < 0.1f && std::abs(cfo_hz_) > 5.0f) {
-            // False positive - reset and keep searching
-            size_t consume = chirp_samples_;  // Internal detection only
-            sample_buffer_.erase(sample_buffer_.begin(),
-                                sample_buffer_.begin() + consume);
-            state_ = State::IDLE;
-            return false;
-        }
+        cfo_hz_ = saved_cfo;
+        LOG_DEMOD(DEBUG, "MC-DPSK: restored chirp CFO=%.1f", cfo_hz_);
     }
 
     // Process reference symbol
-    size_t ref_start = chirp_offset + training_samples_;
+    size_t ref_start = training_samples_;
     SampleSpan ref_span(sample_buffer_.data() + ref_start, ref_samples_);
     setReference(ref_span);
 
@@ -1279,7 +1196,6 @@ bool MultiCarrierDPSKDemodulator::processGotChirp() {
                         sample_buffer_.begin() + total_needed);
 
     state_ = State::FRAME_READY;
-    external_chirp_detected_ = false;  // Reset for next frame
     return true;
 }
 
