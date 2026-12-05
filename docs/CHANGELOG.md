@@ -113,6 +113,55 @@ Every higher point is 480/480 on both. The pilots alone do at least as well ever
 - Verification: build clean (no new warnings); `ctest -E "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`
   all pass; `tools/replay_corpus.sh` before/after (15 cases, 30 bundles) IDENTICAL.
 
+## 2026-12-05: the differential-OFDM window and padding residue removed (protocol)
+
+- **What was there:** OFDM has been coherent-only since 2026-05-31 (`isSupportedChirpModulation` rejects
+  DBPSK/DQPSK/D8PSK; the waveform falls back to QPSK), but the wideband ARQ window and the burst flush
+  still branched on DQPSK/D8PSK: `isHighThroughputOFDMMode` (DQPSK/D8PSK at >= R1/2),
+  `isSpeculativeHighRateOFDM` (DQPSK/D8PSK above R1/2), `shouldPadHighRateFadingBurst`,
+  `shouldPadBurstGroup`, `ofdmWindowSize`'s differential tail (16 at R1/2, and at R2/3+ only when
+  near-AWGN) with its `near_awgn_ofdm` parameter, `ofdmWindowSizeForChannel` (its fading and SNR fed only
+  that parameter), `kHighThroughputOFDMWindowFrames`; in `connection_arq.cpp` `shouldPadPartialOFDMBurst`
+  (both its branches go through the DQPSK/D8PSK predicates) and `isFinalDataFrame`, which gated a
+  `flushBurstBuffer` block padding a partial burst to a multiple of `kBurstGroupFrames` with ULPAD frames.
+  For any modulation other than DQPSK/D8PSK each predicate is false and the window is the coherent
+  rule's, for every rate and file state. All deleted (`ofdmAckBatchSize` also lost a parameter it ignored;
+  it returns 0).
+- **What remains:** `ofdmWindowSize(mod, rate)` = `kCoherentWideOFDMWindowFrames` (16) for a coherent
+  modulation at rate >= R2/3, else `kWideOFDMWindowFrames` (8) - the old result for every coherent
+  (mod, rate) and for DBPSK/16-FSK: an exhaustive old-vs-new comparison over every Modulation x CodeRate x
+  near-AWGN value (208 cells) differs only at DQPSK/D8PSK R1/2..R5/6, the only cells the old padding
+  predicates ever fired on. Its four callers (`configureArqForCurrentDataMode`,
+  `latentRateCandidateGeometryFor`, `startupProbeHasSufficientPayload`,
+  `authorityClimbHasSufficientPayload`) call it directly; the window's `rateSelectionSnrDb()` read is gone
+  with the parameter it fed. `isNearAwgnOFDM` stays (`recommendCWCountForChannel`), as do
+  `kBurstGroupFrames` (the encoder's default group size) and the silent-singleton descriptor pad.
+- **Behaviour:** none for an automatic session or a coherent forced profile. The one state that changes is
+  a FORCED DQPSK/D8PSK profile on an OFDM session (GUI expert modulation, `ultra_tnc --mod dqpsk`,
+  `ULTRA_FORCE_DATA_MOD`, or the CONNECT field), which already runs QPSK on the air
+  (BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT, new): its window is 8 (was 16 at R1/2 and near-AWGN R2/3+) and its
+  partial bursts are no longer padded. Not guarded here: the profile enters at several places and refusing
+  it changes the CONNECT_ACK.
+- **Stale items fixed:** the RX-AUTHORITY comment (`connection_rate.cpp`) said the receiver maps its
+  observation through `selectCoherentOFDM`'s anchor tables; the LatentRateController and the
+  EvmRateSelector decide (the ladders only seed the latent prior). CLAUDE.md and the infrastructure map
+  stated the differential window rule ("up to 16 on near-AWGN DQPSK/D8PSK >= R1/2"); they state the
+  coherent rule. REMOVAL_BACKLOG and the map still listed `ConnectFrame::makeDisconnect` as a candidate;
+  deleted in `bc102c4e`.
+- **Investigated, unchanged:** `rungForMCDPSKConfig` maps sps 512 to STANDARD while
+  `ladderRungForId(STANDARD)` says sps 1024. Unreachable: `ConnectionConfig::mc_dpsk_samples_per_symbol`
+  defaults to 1024 and is written only by `applyDataMode` from a rung (every MC-DPSK rung is 1024) and by
+  `Connection::setMCDPSKConfig`, whose only caller `ProtocolEngine::setMCDPSKConfig` has none.
+- **Tests:** ConnectionPolicy pins the window for QPSK R1/4/R1/2/R2/3/R5/6, 8PSK R3/4, 16QAM R1/2/R2/3 and
+  64QAM R3/4 against the constants (and that a non-coherent modulation never widens it); its window-16
+  ACK-timeout coverage checks run on QPSK R2/3 at the coherent window for 4/6/8 codewords; the DQPSK
+  window, predicate and padding checks are deleted. ConnectionAdaptive's two MODE_CHANGE window tests run
+  QPSK R2/3 (16) -> QPSK R1/4 (8) instead of DQPSK R1/2 -> R1/4.
+- **Verification:** build clean (no new warnings); `ctest --test-dir build -j2 -E
+  "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"` 129/129 passed (ConnectionPolicy
+  498/498, ConnectionAdaptive 985/985 checks); `tools/replay_corpus.sh --compare` IDENTICAL (30 bundles;
+  the corpus replays the decoder only, so it proves the PHY path untouched, not the protocol change).
+
 ## 2026-12-04: `tools/radio_passband.py` and the radio bench checklist
 
 - New tool: a radio's audio passband at the modem's own tones, from recordings. `probe` writes 60 s of

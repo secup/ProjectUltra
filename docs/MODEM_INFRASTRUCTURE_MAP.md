@@ -1,6 +1,6 @@
 # ProjectUltra — Modem Infrastructure Map (current valid infra)
 
-**Last updated:** 2026-12-05 (126 dead core functions deleted - cppcheck whole-program, verified by hand: §1 chirp rows' file:line, §3 codec row, §5 factory rows, §6 `ULTRA_PHY_DIAG_LOG`, §7 item 5c; before that 2026-12-04: the last PHY A/B switches deleted - §6 `ULTRA_R12/R23/R34_PILOT_SPACING`, `ULTRA_CHEST_NOISE_SCALE` rows, §8; before that, 13 A/B switches of 12 default-on features deleted - §1 Wiener / measured-noise rows, §4 combining / EVM / 500 Hz / follow rows, §6 and §7 knob rows; before that, R23: the LDPC OFDM data-frame baseline deleted - §3 FEC rows, §6 `ULTRA_DATA_FEC` / `ULTRA_HARQ_SHADOW_FRESH`, §7 5/9g, §8) · **Branch verified:** `main`
+**Last updated:** 2026-12-05 (the differential-OFDM window and padding residue deleted; 126 dead core functions deleted - cppcheck whole-program, verified by hand: §1 chirp rows' file:line, §3 codec row, §5 factory rows, §6 `ULTRA_PHY_DIAG_LOG`, §7 item 5c; before that 2026-12-04: the last PHY A/B switches deleted - §6 `ULTRA_R12/R23/R34_PILOT_SPACING`, `ULTRA_CHEST_NOISE_SCALE` rows, §8; before that, 13 A/B switches of 12 default-on features deleted - §1 Wiener / measured-noise rows, §4 combining / EVM / 500 Hz / follow rows, §6 and §7 knob rows; before that, R23: the LDPC OFDM data-frame baseline deleted - §3 FEC rows, §6 `ULTRA_DATA_FEC` / `ULTRA_HARQ_SHADOW_FRESH`, §7 5/9g, §8) · **Branch verified:** `main`
 
 **Why this doc exists:** ~6 months of AI iteration left active code interleaved with scar
 tissue, dead paths, and stale comments. Before any cleanup we need ONE place that says, per
@@ -271,7 +271,9 @@ receivers (within 4.5 s, PINGs 1.5 s). `ptx connect-fsk` = the 16-FSK CONNECT re
   (**4** at the default 8-codeword frame, each key-down capped to one burst of `narrowOFDMBurstFrames` =
   2 by `prepareUnifiedBurstWindow` and the timeout-repair cap; 4 = one burst before 2026-12-03; the map
   said 3), OFDM wideband
-  `ofdmWindowSizeForChannel` **8 default, up to 16** on near-AWGN ≥R1/2, with the unified file/message
+  `ofdmWindowSize(mod, rate)` **16** (`kCoherentWideOFDMWindowFrames`) at coherent rates ≥R2/3, else
+  **8** (`kWideOFDMWindowFrames`) (the differential DQPSK/D8PSK branch, `ofdmWindowSizeForChannel` and
+  `kHighThroughputOFDMWindowFrames` were deleted 2026-12-05), with the unified file/message
   burst bounded per-key-down to an **8.6 s** airtime budget (`prepareUnifiedBurstWindow` →
   `burstAirtimeBudgetFrames`; `kMaxBurstAirtimeMs` 7000→**8600** on 2026-06-07 = **5 frames** at
   QPSK R2/3, derived from live per-frame airtime; env `ULTRA_MAX_BURST_AIRTIME_MS` overrides). A
@@ -612,9 +614,8 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
    small-frame recovery's 2..3-codeword re-slice (§3 "Multi-codeword OFDM LDPC decode"; replay corpus
    IDENTICAL). No OFDM sender emits one: OFDM control frames are 20 bytes = 1 codeword, everything else
    is one turbo codeword, and `parseHeader` reads every control type as 1 codeword. Still on the TX
-   side, unreachable: `ConnectFrame::makeDisconnect` (`frame_v2.cpp:1003`, callers: `test_protocol.cpp`
-   only) and the OFDM encoder's ConnectFrame `total_cw` patch it alone could reach
-   (`streaming_encoder.cpp:1133-1155`) - a candidate.
+   side, unreachable: `ConnectFrame::makeDisconnect` (callers: `test_protocol.cpp` only) and the OFDM
+   encoder's ConnectFrame `total_cw` patch it alone could reach - **DONE 2026-12-04** (bc102c4e).
 5b. ~~Codeword-level repair (MC-DPSK)~~ — **DONE 2026-12-04**: `DATA_REPAIR` (0x34 reserved),
    codeword NACKs, the receiver's partial RX slots, `v2::DataRepairFrame` / `PartialFrameCodewords` /
    `encodeInfoCodewordsWithLDPC`, `DecodeResult::has_partial_codewords` / `partial_codewords`,
@@ -707,10 +708,15 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
    `kCoherentLadder` (`kCoherentLadderPsk8Exp` renamed `kWideCoherentLadder`), the 8 dB
    `kOFDMEntryFloorAwgnDb`/`GoodDb`, the EVM-usable floors (`evmUsableFloorDbForRung`,
    `highestRungSupportedByEvm`), `kMeasuredFerFloor`/`rungFerFloorDb`, `rungSpectralEfficiency`/
-   `goodputBreakEvenDeliveredFraction`, `previous`/`nextOFDMRateDescriptor*`. **Open:** the
-   differential-only OFDM window predicates (`isHighThroughputOFDMMode`, `isSpeculativeHighRateOFDM`,
-   `shouldPadHighRateFadingBurst`, called from `connection_arq.cpp`) test DQPSK/D8PSK, which never run
-   on the OFDM band - live-called, so a behaviour-neutral simplification, not a deletion.
+   `goodputBreakEvenDeliveredFraction`, `previous`/`nextOFDMRateDescriptor*`. ~~**Open:** the
+   differential-only OFDM window predicates~~ — **DONE 2026-12-05**: `isHighThroughputOFDMMode`,
+   `isSpeculativeHighRateOFDM`, `shouldPadHighRateFadingBurst`, `shouldPadBurstGroup`, the differential
+   tail of `ofdmWindowSize` and its `near_awgn_ofdm` parameter, `ofdmWindowSizeForChannel`,
+   `kHighThroughputOFDMWindowFrames`, and in `connection_arq.cpp` `shouldPadPartialOFDMBurst` /
+   `isFinalDataFrame` with the `flushBurstBuffer` partial-burst padding they gated (DQPSK/D8PSK only;
+   no automatic OFDM session runs one). `ofdmWindowSize(mod, rate)` is the coherent rule alone. A forced
+   DQPSK/D8PSK profile on OFDM still reaches the protocol while the PHY runs QPSK
+   (BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT).
 
 **Rename (the adaptivity "tell"):**
 9. ~~`dd_qam16_*` on the shared coherent-DD path~~ — **DONE 2026-12-04**: renamed `dd_reliability_`,
@@ -910,8 +916,9 @@ These are wrong in the current top-level docs and should be fixed:
   "S-C sync primitive" CLAUDE.md said warm-LTS reused) was deleted 2026-12-04 (R3): warm-LTS never
   called it. CLAUDE.md corrected the same day; several MEMORY entries still call it forced/legacy.
 - **ARQ windows:** CLAUDE.md says "window=1 for MC-DPSK" and wideband "up to 8." Actual:
-  MC-DPSK is timing-derived **1–5**, OFDM_NARROW is **3**, wideband OFDM is **8 default and up
-  to 16** on near-AWGN ≥R1/2, with the unified file/message burst bounded to a ~7 s airtime budget
+  MC-DPSK is timing-derived **1–5**, OFDM_NARROW is two bursts (**4**; the map said 3), wideband OFDM is
+  **16 at coherent rates ≥R2/3, else 8** (`ofdmWindowSize`; until 2026-12-05 this line said "up to 16 on
+  near-AWGN ≥R1/2", the deleted differential rule), with the unified file/message burst bounded to a ~7 s airtime budget
   per key-down (`prepareUnifiedBurstWindow`). (`BurstStopAndWaitController` was REMOVED 2026-06-06 —
   R1b transport merge; there is no longer a separate window=1 group controller.)
 - **pilot_spacing=10 is a default, not a constant** — overwritten per-rung by

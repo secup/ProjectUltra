@@ -116,7 +116,7 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
 - Multi-Carrier DPSK + chirp sync. ARQ selective-repeat with a **timing-derived window (1–5)** via `mcDpskWindowSizeForTiming` (not fixed window=1). Variable CWs, simple sequential. Control frames 20 B encoded as-is (no patching). Interleaving: NONE. Preamble: ALWAYS full chirp (no light sync). Key: `decodeMCDPSKFrame()` in streaming_decoder.cpp.
 
 ### Mode 2: OFDM (wideband; entry floors: AWGN 0.5, Good 2.0, Moderate 14 dB on the PAPR-judged selection SNR, re-measured 2026-12-01 on the peak-limited TX; ITU Poor reads as Good and enters OFDM)
-- OFDM + chirp sync (Schmidl-Cox removed as a mode, and its demodulator code with it, R3 2026-12-04; the warm-LTS detector `OFDMChirpWaveform::detectDataSync` computes its own S-C-style LTS-pair correlation). ARQ selective-repeat: **window 8 default (`kWideOFDMWindowFrames`), up to 16 (`kHighThroughputOFDMWindowFrames`) on near-AWGN DQPSK/D8PSK ≥R1/2**. Fixed-CW data frames (cw x 648 air bits), 1-CW LDPC control (fast ACK). Preamble: light (LTS only) for data after handshake; since 2026-11-09 group starts carry NO chirp (the only mode since 2026-12-04, R15) — the receiver finds each burst descriptor by frame-structure detection (chirp only at connect, the first groups and an RTO resend) — and data frames are ONE turbo codeword, the only OFDM data-frame code (the LDPC data frame - N LDPC codewords, frame + channel interleaved - and `ULTRA_DATA_FEC` were deleted 2026-12-04). Since 2026-11-12 a session's data frames
+- OFDM + chirp sync (Schmidl-Cox removed as a mode, and its demodulator code with it, R3 2026-12-04; the warm-LTS detector `OFDMChirpWaveform::detectDataSync` computes its own S-C-style LTS-pair correlation). ARQ selective-repeat: **window 16 (`kCoherentWideOFDMWindowFrames`) at coherent rates ≥R2/3, else 8 (`kWideOFDMWindowFrames`)** (`connection_policy::ofdmWindowSize`; the differential DQPSK/D8PSK window branch was deleted 2026-12-05). Fixed-CW data frames (cw x 648 air bits), 1-CW LDPC control (fast ACK). Preamble: light (LTS only) for data after handshake; since 2026-11-09 group starts carry NO chirp (the only mode since 2026-12-04, R15) — the receiver finds each burst descriptor by frame-structure detection (chirp only at connect, the first groups and an RTO resend) — and data frames are ONE turbo codeword, the only OFDM data-frame code (the LDPC data frame - N LDPC codewords, frame + channel interleaved - and `ULTRA_DATA_FEC` were deleted 2026-12-04). Since 2026-11-12 a session's data frames
   use the compact layout (`protocol/ofdm_data_frame.hpp`, INV-OFDM-FRAME-001: an 8-byte header with the
   frame's index and count in its burst, CRC seeded from the callsign hashes, 11 more payload bytes per
   frame); a decoded member's position gives a group whose descriptor was lost its N and end time. A
@@ -183,14 +183,14 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
    Crossings rest on evidence: the sender crosses down only at a round's timeout with the peer unheard
    for two rounds; the receiver crosses up only on a reading from the acknowledged burst that carries
    a physical SNR.
-5. `enterConnected()` → `configureArqForCurrentDataMode()` sets ARQ window per mode: MC-DPSK timing-derived 1–5, OFDM_NARROW two bursts (4 at the default 8-codeword frame; a burst is 2), wideband OFDM 8 default / up to 16. (`BurstStopAndWaitController` was removed 2026-06-06 and `StopAndWaitARQ` 2026-12-04: `SelectiveRepeatARQ` is the only ARQ.)
+5. `enterConnected()` → `configureArqForCurrentDataMode()` sets ARQ window per mode: MC-DPSK timing-derived 1–5, OFDM_NARROW two bursts (4 at the default 8-codeword frame; a burst is 2), wideband OFDM 16 at coherent rates ≥R2/3, else 8. (`BurstStopAndWaitController` was removed 2026-06-06 and `StopAndWaitARQ` 2026-12-04: `SelectiveRepeatARQ` is the only ARQ.)
 6. StreamingEncoder/Decoder check `mode_`; `isOFDMMode()` unifies the OFDM family.
 
 ### NEVER MIX THESE:
 - MC-DPSK frames through OFDM encoder (corrupts control frames)
 - OFDM interleaving on MC-DPSK data
 - Light preamble with MC-DPSK
-- OFDM's large SR window (8/16) on MC-DPSK — MC-DPSK uses its own timing-derived 1–5 window, not OFDM's high-throughput window machinery
+- OFDM's large SR window (8/16) on MC-DPSK — MC-DPSK uses its own timing-derived 1–5 window, not OFDM's window rule (`ofdmWindowSize`)
 
 ---
 

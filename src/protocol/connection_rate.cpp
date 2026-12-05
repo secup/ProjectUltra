@@ -193,19 +193,18 @@ void Connection::failClosedLatentStartupProbeUnknown(const char* origin) {
 }
 
 // ═══════════ RX-AUTHORITY receiver verdict ═══════════
-// Called per delivered/failed burst group, BEFORE the group's ACK emits. Maps the
-// receiver's FRESH channel observation (broadband SNR EMA + coherence-adjusted
-// fading, fed via setBurstChannelObservation from the decoder's per-frame atomics)
-// through selectCoherentOFDM — the SAME anchor tables used at connect — into an
-// absolute canonical rung command. Multi-rung moves in both directions are the
-// point: the map's input is already alpha-smoothed, so stability lives in the
-// measurement, not in streak counters. Two decode-evidence overrides keep the
-// verdict honest when the meter and the decoder disagree:
-//   - CRATER (quality <= 0): never command AT or ABOVE the rung that just failed —
-//     clamp to one canonical step below the current rung, whatever the SNR map
-//     says (the map's fading class lags a fresh trough).
-//   - CLEAN group: never command BELOW the current rung (the rung is proven
-//     working THIS group; a stale-low SNR reading must not thrash it downward).
+// Called per delivered/failed burst group, BEFORE the group's ACK emits. Turns the group into
+// an absolute canonical rung command. Two estimators decide, neither through the connect-time
+// anchor ladders (selectCoherentOFDM / selectNarrowCoherentOFDM only seed the latent prior, as a
+// ladder position):
+//   - the LatentRateController: a latent operating point fitted from the group OUTCOMES (frames
+//     delivered of the group's M) against the measured FER-vs-SNR link model; it reads no SNR
+//     estimate. Its argmax over every enabled rung's priced geometry is the fallback pick.
+//   - the EvmRateSelector: the window's decoded frames' per-carrier readings, as each rung's
+//     effective SNR. Once ready it may lift the latent pick (climb), hold a climb that does not
+//     pay, veto a dead rung, or demote a hold that does not pay.
+// The pick is then snapped to a locally enabled rung and bounded by the 500 Hz climb rule and the
+// one-shot startup probe below. Multi-rung moves in both directions are possible.
 void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_crater,
                                           float delivered_fraction,
                                           uint8_t delivered_frames,
@@ -815,8 +814,7 @@ bool Connection::startupProbeHasSufficientPayload() const {
     // the QSO-scoped experiment on an outcome we are required to distrust.  Mirror the
     // exact post-switch window/ceiling/re-anchor geometry used by configureArqForCurrentDataMode()
     // and burstAirtimeBudgetFrames().
-    size_t target_window = connection_policy::ofdmWindowSizeForChannel(
-        Modulation::QPSK, CodeRate::R2_3, fading_index_, rateSelectionSnrDb());
+    size_t target_window = connection_policy::ofdmWindowSize(Modulation::QPSK, CodeRate::R2_3);
     target_window = std::min<size_t>(
         target_window, connection_policy::kToneBurstAckWindowCapFrames);
     const uint32_t target_ceiling_ms = connection_policy::burstAirtimeCeilingMs(
@@ -861,8 +859,7 @@ bool Connection::authorityClimbHasSufficientPayload(
         v2::ofdmSessionPayloadCapacity(target_rate, physical_cw);
     if (frame_payload <= FileTransferController::FILE_DATA_OVERHEAD) return false;
 
-    size_t target_window = connection_policy::ofdmWindowSizeForChannel(
-        target_mod, target_rate, fading_index_, rateSelectionSnrDb());
+    size_t target_window = connection_policy::ofdmWindowSize(target_mod, target_rate);
     target_window = std::min<size_t>(
         target_window, connection_policy::kToneBurstAckWindowCapFrames);
     const uint32_t target_ceiling_ms = connection_policy::burstAirtimeCeilingMs(

@@ -284,23 +284,21 @@ inline constexpr uint32_t kNarrowOFDMFullAnchorExtraMs =
 // coded bits of a frame (cw x 648).
 inline constexpr uint32_t kLDPCBitsPerCodeword = 648;
 inline constexpr size_t kWideOFDMWindowFrames = 8;
-inline constexpr size_t kHighThroughputOFDMWindowFrames = 16;
 // Hard cap on the in-flight OFDM ARQ window when the interactive tone-burst ack is the
 // ack mechanism: the cap exists because the tone-burst per-frame SACK `frame_mask` must
 // cover the whole in-flight window — a window wider than the mask leaves the trailing
-// frames outside it, un-ackable, hence falsely "lost" and resent forever. The wide/
-// high-throughput windows above are therefore capped to this on the unified tone-burst
+// frames outside it, un-ackable, hence falsely "lost" and resent forever. The wide
+// windows (ofdmWindowSize) are therefore capped to this on the unified tone-burst
 // path (an N-frame message streams as ≤cap-frame windows). SINGLE source of truth —
 // code (configureArqForCurrentDataMode) and tests reference it.
-// The cap equals the 16-bit wire mask, so the high-throughput window (16) and the
-// env-gated coherent override below are fully SACK-addressable. Changing it is
+// The cap equals the 16-bit wire mask, so the coherent wide window
+// (kCoherentWideOFDMWindowFrames) is fully SACK-addressable. Changing it is
 // WIRE-BREAKING: both stations must agree (no version field on the tone-burst payload).
 inline constexpr size_t kToneBurstAckWindowCapFrames = 16;
-// Burst group size: the encoder's declared group_size and the partial-burst padding
-// (shouldPadBurstGroup / shouldPadHighRateFadingBurst pad a partial burst to a multiple
-// of it). No cross-frame interleave is applied; each frame decodes on its own. The
-// 16-bit SACK frame_mask allows up to 16; 6 has not been swept wider. A group larger
-// than the mask width leaves trailing frames un-ACKable; keep it <= 16. The RX
+// Burst group size: the encoder's declared default group_size (ModemEngine::setDataMode). No
+// cross-frame interleave is applied and no partial burst is padded to it; each frame decodes on
+// its own. The 16-bit SACK frame_mask allows up to 16; 6 has not been swept wider. A group
+// larger than the mask width leaves trailing frames un-ACKable; keep it <= 16. The RX
 // self-describes the group from the descriptor.
 inline constexpr size_t kBurstGroupFrames = 6;
 
@@ -1619,45 +1617,20 @@ inline bool isNearAwgnOFDM(float fading_index, float snr_db) {
     return fading_index < 0.15f && snr_db >= 25.0f;
 }
 
-inline bool isHighThroughputOFDMMode(Modulation mod, CodeRate rate) {
-    // High-throughput predicate gates window=16 selective-repeat
-    // (vs window=8 default). DQPSK at R1/2+ uses bigger window because
-    // fading correlation across an 8-frame burst is tolerable; D8PSK
-    // gets the same treatment because the D8PSK gate only fires when the
-    // channel is good enough to support it (in-band SNR>=20, fading<0.65
-    // minimum), which is the same precondition the larger window assumes.
-    if (mod == Modulation::DQPSK || mod == Modulation::D8PSK) {
-        const auto* descriptor = ofdmCodeRateDescriptor(rate);
-        const auto* floor = ofdmCodeRateDescriptor(CodeRate::R1_2);
-        return descriptor != nullptr && floor != nullptr &&
-               descriptor->code_rate >= floor->code_rate;
-    }
-    return false;
-}
-
-inline bool isSpeculativeHighRateOFDM(Modulation mod, CodeRate rate) {
-    // R2/3 and R3/4 are speculative (window=16 only on near-AWGN);
-    // R1/2 is non-speculative (window=16 always when fading channel
-    // is good). Both DQPSK and D8PSK follow the same logic.
-    const auto* descriptor = ofdmCodeRateDescriptor(rate);
-    const auto* floor = ofdmCodeRateDescriptor(CodeRate::R1_2);
-    const bool risky_rate = descriptor != nullptr && floor != nullptr &&
-                            descriptor->code_rate > floor->code_rate;
-    return risky_rate && (mod == Modulation::DQPSK || mod == Modulation::D8PSK);
-}
-
 // Wide coherent ARQ window. With the 16-bit tone-burst SACK frame_mask, a coherent >=R2/3
 // burst carries up to 16 selectively-ackable frames per key-down (fewer half-duplex
 // turnarounds per delivered byte; measured +31 % mean goodput on Good@20 over window 8).
-// (isHighThroughputOFDMMode is the differential-only predicate.) NOTE: the burst airtime budget
-// (connection.cpp burstAirtimeBudgetFrames) still mins the real burst size against the
-// PA-duty airtime ceiling; this widens the ARQ window, not the duty cycle.
+// NOTE: the burst airtime budget (connection.cpp burstAirtimeBudgetFrames) still mins the real
+// burst size against the PA-duty airtime ceiling; this widens the ARQ window, not the duty cycle.
 inline constexpr size_t kCoherentWideOFDMWindowFrames = kToneBurstAckWindowCapFrames;
 
-inline size_t ofdmWindowSize(Modulation mod, CodeRate rate, bool near_awgn_ofdm) {
-    // Coherent wide window. Coherent mods only — the differential DQPSK/D8PSK path keeps
-    // its own high-throughput predicate below — and only at rate >= R2/3 (the rungs the
-    // ladder gates to clean channels; the robust low rates keep the conservative window).
+// The wideband OFDM ARQ window: the coherent wide window at rate >= R2/3 (the rungs the ladder
+// gates to clean channels), the conservative kWideOFDMWindowFrames below it (the robust low rates).
+// OFDM is coherent-only (OFDMChirpWaveform falls back to QPSK on any other modulation), so a
+// non-coherent modulation gets the conservative window. Until 2026-12-05 a differential
+// DQPSK/D8PSK branch here returned 16 at R1/2 and near-AWGN R2/3+; no automatic OFDM session runs
+// one (a forced one runs QPSK on the air: BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT).
+inline size_t ofdmWindowSize(Modulation mod, CodeRate rate) {
     if (ofdm_link_adaptation::isCoherentModulation(mod)) {
         const auto* descriptor = ofdmCodeRateDescriptor(rate);
         const auto* floor = ofdmCodeRateDescriptor(CodeRate::R2_3);
@@ -1666,52 +1639,11 @@ inline size_t ofdmWindowSize(Modulation mod, CodeRate rate, bool near_awgn_ofdm)
             return kCoherentWideOFDMWindowFrames;
         }
     }
-
-    if (!isHighThroughputOFDMMode(mod, rate)) {
-        return kWideOFDMWindowFrames;
-    }
-
-    if (isSpeculativeHighRateOFDM(mod, rate) && !near_awgn_ofdm) {
-        return kWideOFDMWindowFrames;
-    }
-
-    return kHighThroughputOFDMWindowFrames;
+    return kWideOFDMWindowFrames;
 }
 
-inline size_t ofdmWindowSize(Modulation mod, CodeRate rate) {
-    return ofdmWindowSize(mod, rate, true);
-}
-
-inline size_t ofdmWindowSizeForChannel(Modulation mod,
-                                       CodeRate rate,
-                                       float fading_index,
-                                       float snr_db) {
-    return ofdmWindowSize(mod, rate, isNearAwgnOFDM(fading_index, snr_db));
-}
-
-inline bool shouldPadHighRateFadingBurst(Modulation mod,
-                                         CodeRate rate,
-                                         bool near_awgn_ofdm,
-                                         size_t burst_frames) {
-    if (!isSpeculativeHighRateOFDM(mod, rate) || near_awgn_ofdm) {
-        return false;
-    }
-    if (burst_frames <= 1) {
-        return false;
-    }
-
-    return (burst_frames % kBurstGroupFrames) != 0;
-}
-
-inline bool shouldPadBurstGroup(size_t burst_frames) {
-    if (burst_frames <= 1) {
-        return false;
-    }
-    return (burst_frames % kBurstGroupFrames) != 0;
-}
-
-inline uint32_t ofdmAckBatchSize(bool near_awgn_ofdm) {
-    (void)near_awgn_ofdm;
+// 0: the selective-repeat ACK threshold tracks the window (selective_repeat_arq_policy).
+inline uint32_t ofdmAckBatchSize() {
     return 0;
 }
 

@@ -67,36 +67,6 @@ Bytes makeOFDMBurstPadPayload(CodeRate rate, int cw_count, size_t pad_index) {
     return payload;
 }
 
-bool shouldPadPartialOFDMBurst(WaveformMode mode,
-                               Modulation modulation,
-                               CodeRate rate,
-                               float fading_index,
-                               float snr_db,
-                               FileTransferState file_state,
-                               size_t burst_frames) {
-    if (!isOFDMMode(mode)) {
-        return false;
-    }
-    if (file_state != FileTransferState::SENDING) {
-        return connection_policy::isHighThroughputOFDMMode(modulation, rate) &&
-               connection_policy::shouldPadBurstGroup(burst_frames);
-    }
-
-    return connection_policy::shouldPadHighRateFadingBurst(
-        modulation,
-        rate,
-        connection_policy::isNearAwgnOFDM(fading_index, snr_db),
-        burst_frames);
-}
-
-bool isFinalDataFrame(const Bytes& frame_data) {
-    auto hdr = v2::parseHeader(frame_data);
-    return hdr.valid &&
-           hdr.type == v2::FrameType::DATA &&
-           frame_data.size() > 3 &&
-           ((frame_data[3] & v2::Flags::FINAL) != 0);
-}
-
 }
 
 void Connection::onBurstGroupReceived(uint16_t group_seq, const std::vector<Bytes>& frames,
@@ -1047,13 +1017,7 @@ void Connection::configureArqForCurrentDataMode() {
                   data_frame_cw_count_,
                   modulationToString(data_modulation_), codeRateToString(data_code_rate_));
     } else {
-        // Selection-flavored consumers (the connect-SNR pool aggregate) —
-        // a lone trough snapshot could deny the window-16 gate for the whole session.
-        const float window_snr_db = rateSelectionSnrDb();
-        const bool near_awgn_ofdm =
-            connection_policy::isNearAwgnOFDM(fading_index_, window_snr_db);
-        arq_.setWindowSize(connection_policy::ofdmWindowSizeForChannel(
-            data_modulation_, data_code_rate_, fading_index_, window_snr_db));
+        arq_.setWindowSize(connection_policy::ofdmWindowSize(data_modulation_, data_code_rate_));
         // The tone-burst ack carries a 16-bit frame_mask, so cap the in-flight window to 16. An N-frame
         // message then streams as ≤16-frame windows, each fully covered by one tone-burst
         // snapshot — no mask truncation, no spurious resend of frames past the mask. (MC-DPSK
@@ -1066,7 +1030,7 @@ void Connection::configureArqForCurrentDataMode() {
             arq_.setWindowSize(connection_policy::kToneBurstAckWindowCapFrames);
         }
         arq_.setMaxRetries(15);
-        arq_.setAckBatchSize(connection_policy::ofdmAckBatchSize(near_awgn_ofdm));
+        arq_.setAckBatchSize(connection_policy::ofdmAckBatchSize());
 
         const auto timing = connection_policy::wideOFDMFrameTiming(
             data_modulation_, data_code_rate_, physical_data_cw);
@@ -1177,8 +1141,7 @@ LatentRateCandidateGeometry Connection::latentRateCandidateGeometryFor(
     if (arq_payload <= FileTransferController::FILE_DATA_OVERHEAD) {
         return out;
     }
-    const size_t candidate_window = connection_policy::ofdmWindowSize(
-        mod, rate, /*near_awgn_ofdm=*/false);
+    const size_t candidate_window = connection_policy::ofdmWindowSize(mod, rate);
     // The sender's clean-ACK streak is private state.  In particular, a receiver
     // may decode the same clean group repeatedly while every ACK is lost, so its
     // local clean-group count is not a lower bound on the sender's count.  Price
@@ -1408,44 +1371,11 @@ void Connection::flushBurstBuffer() {
     }
     if (burst_tx_buffer_.empty()) return;
 
-    const size_t real_frame_count = burst_tx_buffer_.size();
-    const bool final_file_tail =
-        file_transfer_.getState() == FileTransferState::SENDING &&
-        isFinalDataFrame(burst_tx_buffer_.back());
-    if (!final_file_tail &&
-        shouldPadPartialOFDMBurst(negotiated_mode_,
-                                  data_modulation_,
-                                  data_code_rate_,
-                                  fading_index_,
-                                  measured_snr_db_,
-                                  file_transfer_.getState(),
-                                  real_frame_count)) {
-        const size_t remainder =
-            real_frame_count % connection_policy::kBurstGroupFrames;
-        const size_t pad_count =
-            connection_policy::kBurstGroupFrames - remainder;
-        const int pad_cw = data_frame_cw_count_;
-        for (size_t i = 0; i < pad_count; ++i) {
-            auto pad_frame = v2::makeFixedDataFrame(
-                local_call_,
-                v2::kOFDMBurstPadCallsign,
-                static_cast<uint16_t>(v2::kOFDMBurstPadSeq - i),
-                makeOFDMBurstPadPayload(data_code_rate_, pad_cw, i),
-                data_code_rate_,
-                pad_cw).serialize();
-            burst_tx_buffer_.push_back(pad_frame);
-        }
-        LOG_MODEM(INFO,
-                  "Connection: Padded OFDM burst %zu -> %zu frames for burst interleaver",
-                  real_frame_count,
-                  burst_tx_buffer_.size());
-    }
-
     appendSilentSingletonDescriptorPad(burst_tx_buffer_);
     noteRungSwitchBurstEgress(burst_tx_buffer_);
 
-    // This is the first point where the physical round geometry is exact: optional
-    // interleave padding has been appended, and nothing else below changes the frame
+    // This is the first point where the physical round geometry is exact: a silent
+    // singleton's descriptor pad has been appended, and nothing else below changes the frame
     // count. Re-time only the matching live ARQ slots and arm once before handing the
     // group to a transport callback (which is allowed to synchronously loop back ACKs).
     const bool expects_data_ack = std::any_of(

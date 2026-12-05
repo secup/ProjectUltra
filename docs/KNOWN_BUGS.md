@@ -1,12 +1,36 @@
 # Known Bugs
 
-Last updated: 2026-12-04
+Last updated: 2026-12-05
 
 ## Purpose
 Track only currently relevant issues that can affect reliability, throughput, or release quality.
 Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
 
 ## Active Issues
+
+### BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT (open, 2026-12-05) — P3 (forced profiles only; `ultra_tnc --mod dqpsk` is one): a forced DQPSK/D8PSK profile on an OFDM session runs QPSK on the air while the protocol prices DQPSK/D8PSK
+
+OFDM is coherent-only: `isSupportedChirpModulation` rejects DBPSK/DQPSK/D8PSK and the waveform's
+constructors and `configure()` fall back to QPSK (`ofdm_chirp_waveform.cpp`). Nothing stops a forced
+profile from putting a differential modulation into the protocol: `ULTRA_FORCE_DATA_MOD` parses
+DBPSK/DQPSK/D8PSK (`waveform_selection.hpp:422`), the GUI's expert modulation list offers DQPSK and D8PSK
+(`settings.cpp:1161`, `App` -> `setForcedModulation`), `ultra_tnc --mod dqpsk` needs no `--expert`
+(`cli_enums.hpp` `isExpertOnlyModulation` exempts DQPSK; d8psk/dbpsk need it), and the
+responder applies the force to OFDM as to MC-DPSK (`connection_handlers.cpp:412` env, `:443` CONNECT
+field, `:470`; manual accept `connection_session.cpp:164`, `:194`); `isWireModulation` admits them on the
+wire. The session's `data_modulation_` is then DQPSK/D8PSK on OFDM_CHIRP while both modems transmit and
+decode QPSK. The protocol's airtime and timeouts are priced on the differential geometry
+(`wideOFDMSymbolsForCodewords`: the differential pilot grid of `recommendedPilotSpacing` - DQPSK R1/2 53
+data carriers vs the 51 on the air - and D8PSK's 3 bits per carrier vs QPSK's 2, i.e. D8PSK frames ~1.5x
+longer on the air than priced), `ModemEngine::setDataMode` (`modem_mode.cpp:394`) stores the differential
+pilot spacing beside a waveform that derives the coherent one, and `coherentRungIndexFor` returns no rung
+(the latent seed). Until 2026-12-05 the protocol also gave such a session the differential window (16 at
+R1/2 and near-AWGN R2/3+) and padded its partial bursts with ULPAD frames; it now gets the conservative
+window 8 and no padding (CHANGELOG 2026-12-05). Automatic sessions never pick a differential modulation
+on OFDM. Fix direction: refuse a differential modulation on an OFDM session where the profile is
+resolved (the responder's pick and `applyDataMode`; an initiator that forced it then aborts on the
+CONNECT_ACK conflict, which is the honest outcome), or drop DQPSK/D8PSK from the OFDM-facing force
+parsers; not done in the 2026-12-05 cleanup (behaviour change to a forced path, several entry points).
 
 ### BUG-MI-RATE-FAST-FADING-OPTIMISTIC (open, 2026-12-04) — P3: the per-carrier effective SNR averages each carrier over the whole frame, so fast fading inside a frame reads optimistic
 

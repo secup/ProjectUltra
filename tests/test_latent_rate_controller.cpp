@@ -76,8 +76,7 @@ LatentRateController::RungGeometryTable mpg20SelectorGeometry(uint8_t incumbent)
         const int physical_cw = connection_policy::recommendCWCount(
             candidate.mod, candidate.rate, WaveformMode::OFDM_CHIRP);
         const bool force_full_group_start = rung != incumbent;
-        const size_t window = connection_policy::ofdmWindowSize(
-            candidate.mod, candidate.rate, /*near_awgn_ofdm=*/false);
+        const size_t window = connection_policy::ofdmWindowSize(candidate.mod, candidate.rate);
         const size_t frames = connection_policy::wideOFDMBurstFrameBudget(
             candidate.mod, candidate.rate, physical_cw, window,
             kCampaignBaseCeilingMs,

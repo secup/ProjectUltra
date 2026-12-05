@@ -883,8 +883,7 @@ struct ConnectionAdaptiveTestAccess {
                   connection_policy::coherenceAdjustedFadingIndex(
                       c.fading_index_, c.coherence_score_, c.coherence_valid_),
                   c.wireSnrDb());
-        size_t window = connection_policy::ofdmWindowSizeForChannel(
-            mod, rate, c.fading_index_, c.rateSelectionSnrDb());
+        size_t window = connection_policy::ofdmWindowSize(mod, rate);
         window = std::min<size_t>(
             window, connection_policy::kToneBurstAckWindowCapFrames);
         const uint32_t ceiling_ms = connection_policy::burstAirtimeCeilingMs(
@@ -993,15 +992,16 @@ namespace {
 
 void test_local_mode_change_ack_reconfigures_arq() {
     Connection c;
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R1_2, 15.0f, 0.30f);
-    // R1/2 selects the high-throughput window (16). The 16-bit tone-burst SACK mask
-    // (kToneBurstAckWindowCapFrames=16) exactly covers it, so the window runs uncapped at 16.
-    CHECK(ConnectionAdaptiveTestAccess::arqWindow(c) == connection_policy::kHighThroughputOFDMWindowFrames,
-          "R1/2 high-throughput window fits the 16-bit tone-burst SACK mask");
+    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
+        c, CodeRate::R2_3, 15.0f, 0.30f, Modulation::QPSK);
+    // A coherent R2/3 rung selects the coherent wide window (16). The 16-bit tone-burst SACK
+    // mask (kToneBurstAckWindowCapFrames) exactly covers it, so the window runs uncapped.
+    CHECK(ConnectionAdaptiveTestAccess::arqWindow(c) == connection_policy::kCoherentWideOFDMWindowFrames,
+          "coherent R2/3 wide window fits the 16-bit tone-burst SACK mask");
     CHECK(ConnectionAdaptiveTestAccess::arqWindow(c) <= connection_policy::kToneBurstAckWindowCapFrames,
           "in-flight window must never exceed the tone-burst SACK mask cap");
 
-    c.requestModeChange(Modulation::DQPSK, CodeRate::R1_4, 12.0f,
+    c.requestModeChange(Modulation::QPSK, CodeRate::R1_4, 12.0f,
                         v2::ModeChangeReason::CHANNEL_DEGRADED);
     auto ack = v2::ControlFrame::makeAck("K2DEF", "W1ABC", c.getStats().arq.acks_received + 1);
     ack.seq = ConnectionAdaptiveTestAccess::modeChangeSeq(c);
@@ -1010,8 +1010,7 @@ void test_local_mode_change_ack_reconfigures_arq() {
     CHECK(c.getDataCodeRate() == CodeRate::R1_4, "local MODE_CHANGE ACK should apply pending rate");
     CHECK(ConnectionAdaptiveTestAccess::arqCodeRate(c) == CodeRate::R1_4,
           "local MODE_CHANGE ACK should update ARQ code rate");
-    // DQPSK R1/4 is not a high-throughput rung -> the recomputed window is the default
-    // wide window (8), below the 16-frame SACK cap (which no longer binds here).
+    // QPSK R1/4 is below R2/3 -> the recomputed window is the default wide window (8).
     CHECK(ConnectionAdaptiveTestAccess::arqWindow(c) == connection_policy::kWideOFDMWindowFrames,
           "local MODE_CHANGE ACK should recompute ARQ window (default wide window)");
 }
@@ -1113,18 +1112,20 @@ void test_mode_change_retry_waits_for_clear_channel_without_spending_budget() {
 
 void test_remote_mode_change_reconfigures_arq() {
     Connection c;
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R1_2, 15.0f, 0.30f);
+    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
+        c, CodeRate::R2_3, 15.0f, 0.30f, Modulation::QPSK);
+    CHECK(ConnectionAdaptiveTestAccess::arqWindow(c) == connection_policy::kCoherentWideOFDMWindowFrames,
+          "coherent R2/3 starts on the coherent wide window");
 
     auto frame = v2::ControlFrame::makeModeChange(
-        "K2DEF", "W1ABC", 44, Modulation::DQPSK, CodeRate::R1_4,
+        "K2DEF", "W1ABC", 44, Modulation::QPSK, CodeRate::R1_4,
         12.0f, 0.80f, v2::ModeChangeReason::CHANNEL_DEGRADED);
     c.onFrameReceived(frame.serialize());
 
     CHECK(c.getDataCodeRate() == CodeRate::R1_4, "remote MODE_CHANGE should apply requested rate");
     CHECK(ConnectionAdaptiveTestAccess::arqCodeRate(c) == CodeRate::R1_4,
           "remote MODE_CHANGE should update ARQ code rate");
-    // DQPSK R1/4 -> default wide window (8); the 16-frame SACK cap no longer binds
-    // (it equaled the recomputed window only while the mask was 8 bits).
+    // QPSK R1/4 -> default wide window (8).
     CHECK(ConnectionAdaptiveTestAccess::arqWindow(c) == connection_policy::kWideOFDMWindowFrames,
           "remote MODE_CHANGE should recompute ARQ window (default wide window)");
 }

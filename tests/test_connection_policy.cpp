@@ -243,35 +243,22 @@ void test_wide_ofdm_timing_and_timeout() {
     CHECK(computeWideOFDMAckTimeoutMs(Modulation::DQPSK, CodeRate::R1_2, 8, 120, 1, 8) == 23630,
           "wide OFDM 8-CW ACK timeout should cover the longer burst");
 
-    const uint32_t timeout_4cw = computeWideOFDMAckTimeoutMs(
-        Modulation::DQPSK, CodeRate::R1_2, kHighThroughputOFDMWindowFrames,
-        kCarrierSenseSackCoalesceMs, kCarrierSenseAckRepeatCount);
-    const uint32_t min_4cw_ack_path =
-        wideOFDMBurstAirtimeMs(
-            Modulation::DQPSK, CodeRate::R1_2, kHighThroughputOFDMWindowFrames) +
-        kCarrierSenseSackCoalesceMs + dqpsk.ack_ms;
-    CHECK(timeout_4cw >= min_4cw_ack_path,
-          "wide OFDM window=16 4-CW timeout should cover burst plus carrier-sensed ACK path");
-
-    const uint32_t timeout_6cw = computeWideOFDMAckTimeoutMs(
-        Modulation::DQPSK, CodeRate::R1_2, kHighThroughputOFDMWindowFrames,
-        kCarrierSenseSackCoalesceMs, kCarrierSenseAckRepeatCount, 6);
-    const uint32_t min_6cw_ack_path =
-        wideOFDMBurstAirtimeMs(
-            Modulation::DQPSK, CodeRate::R1_2, kHighThroughputOFDMWindowFrames, 6) +
-        kCarrierSenseSackCoalesceMs + dqpsk_6cw.ack_ms;
-    CHECK(timeout_6cw >= min_6cw_ack_path,
-          "wide OFDM window=16 6-CW timeout should cover burst plus carrier-sensed ACK path");
-
-    const uint32_t timeout_8cw = computeWideOFDMAckTimeoutMs(
-        Modulation::DQPSK, CodeRate::R1_2, kHighThroughputOFDMWindowFrames,
-        kCarrierSenseSackCoalesceMs, kCarrierSenseAckRepeatCount, 8);
-    const uint32_t min_8cw_ack_path =
-        wideOFDMBurstAirtimeMs(
-            Modulation::DQPSK, CodeRate::R1_2, kHighThroughputOFDMWindowFrames, 8) +
-        kCarrierSenseSackCoalesceMs + dqpsk_8cw.ack_ms;
-    CHECK(timeout_8cw >= min_8cw_ack_path,
-          "wide OFDM window=16 8-CW timeout should cover burst plus carrier-sensed ACK path");
+    // The coherent wide window (16 frames, QPSK R2/3 and up): its ACK timeout covers the
+    // physical burst plus the carrier-sensed ACK path at every frame length.
+    const size_t coherent_window = ofdmWindowSize(Modulation::QPSK, CodeRate::R2_3);
+    CHECK(coherent_window == kCoherentWideOFDMWindowFrames,
+          "coherent QPSK R2/3 runs the coherent wide window");
+    for (const int cw : {v2::kDefaultFixedFrameCodewords, 6, 8}) {
+        const uint32_t timeout = computeWideOFDMAckTimeoutMs(
+            Modulation::QPSK, CodeRate::R2_3, coherent_window,
+            kCarrierSenseSackCoalesceMs, kCarrierSenseAckRepeatCount, cw);
+        const uint32_t min_ack_path =
+            wideOFDMBurstAirtimeMs(Modulation::QPSK, CodeRate::R2_3, coherent_window, cw) +
+            kCarrierSenseSackCoalesceMs +
+            wideOFDMFrameTiming(Modulation::QPSK, CodeRate::R2_3, cw).ack_ms;
+        CHECK(timeout >= min_ack_path,
+              "wide OFDM coherent-window timeout should cover burst plus carrier-sensed ACK path");
+    }
 
     auto d8psk = wideOFDMFrameTiming(Modulation::D8PSK, CodeRate::R1_2);
     CHECK(d8psk.data_symbols == 19, "D8PSK R1/2 wide OFDM data symbols");
@@ -397,78 +384,31 @@ void test_ofdm_profile_selection() {
     CHECK(!isNearAwgnOFDM(0.30f, 25.0f), "near-AWGN fading threshold is strict");
     CHECK(!isNearAwgnOFDM(0.00f, 24.9f), "near-AWGN in-band SNR threshold is strict");
 
-    CHECK(isHighThroughputOFDMMode(Modulation::DQPSK, CodeRate::R1_2),
-          "DQPSK R1/2 should use high-throughput OFDM mode");
-    CHECK(!isHighThroughputOFDMMode(Modulation::DQPSK, CodeRate::R1_4),
-          "DQPSK R1/4 should keep default OFDM mode");
-    CHECK(ofdmWindowSize(Modulation::DQPSK, CodeRate::R1_2) == kHighThroughputOFDMWindowFrames,
-          "high-throughput OFDM window size");
-    CHECK(ofdmWindowSize(Modulation::DQPSK, CodeRate::R1_4) == kWideOFDMWindowFrames,
-          "default OFDM window size");
-    CHECK(ofdmWindowSize(Modulation::DQPSK, CodeRate::R2_3, true) == kHighThroughputOFDMWindowFrames,
-          "R2/3 can use two burst groups only near AWGN");
-    CHECK(ofdmWindowSize(Modulation::DQPSK, CodeRate::R2_3, false) == kWideOFDMWindowFrames,
-          "legacy R2/3 window helper should stay conservative on fading channels");
-    CHECK(ofdmWindowSizeForChannel(Modulation::DQPSK, CodeRate::R2_3, 0.30f, 25.0f)
-              == kWideOFDMWindowFrames,
-          "R2/3 should keep one burst group on good fading at in-band SNR25");
-    CHECK(ofdmWindowSizeForChannel(Modulation::DQPSK, CodeRate::R2_3, 0.05f, 25.0f)
-              == kHighThroughputOFDMWindowFrames,
-          "R2/3 can use two burst groups only on near-AWGN channels");
-    CHECK(ofdmWindowSizeForChannel(Modulation::DQPSK, CodeRate::R2_3, 0.80f, 25.0f)
-              == kWideOFDMWindowFrames,
-          "R2/3 should keep one burst group on moderate fading");
-    CHECK(ofdmWindowSizeForChannel(Modulation::DQPSK, CodeRate::R3_4, 0.30f, 25.0f)
-              == kWideOFDMWindowFrames,
-          "R3/4 remains near-AWGN only for two burst groups");
-    CHECK(ofdmWindowSize(Modulation::DQPSK, CodeRate::R1_2, false) == kHighThroughputOFDMWindowFrames,
-          "R1/2 keeps the high-throughput OFDM window in fading");
-    // The speculative-high-rate predicate behind shouldPadHighRateFadingBurst and
-    // ofdmWindowSize: the differential high rates only.
-    CHECK(!isSpeculativeHighRateOFDM(Modulation::QAM16, CodeRate::R1_2),
-          "coherent QAM16 R1/2 is not a speculative high-rate mode");
-    CHECK(!isSpeculativeHighRateOFDM(Modulation::QAM16, CodeRate::R3_4),
-          "coherent QAM16 R3/4 is not a speculative high-rate mode");
-    CHECK(isSpeculativeHighRateOFDM(Modulation::DQPSK, CodeRate::R2_3),
-          "DQPSK R2/3 is a speculative high-rate mode");
-    CHECK(!isSpeculativeHighRateOFDM(Modulation::DQPSK, CodeRate::R1_2),
-          "non-speculative DQPSK R1/2 is not a speculative high-rate mode");
-    CHECK(!isSpeculativeHighRateOFDM(Modulation::QPSK, CodeRate::R2_3),
-          "coherent QPSK R2/3 is not a speculative high-rate mode");
-    // Burst group size stays 6 (<= the 16-bit SACK frame_mask ceiling; not re-swept wider —
-    // see connection_policy).
-    CHECK(!shouldPadHighRateFadingBurst(Modulation::DQPSK, CodeRate::R2_3, false, 1),
-          "single high-rate fading frame should not be padded");
-    CHECK(shouldPadHighRateFadingBurst(Modulation::DQPSK, CodeRate::R2_3, false, 2),
-          "partial high-rate fading burst should be padded");
-    CHECK(shouldPadHighRateFadingBurst(Modulation::DQPSK, CodeRate::R2_3, false, 5),
-          "short high-rate fading burst (<6) should be padded to fill the group");
-    CHECK(!shouldPadHighRateFadingBurst(Modulation::DQPSK, CodeRate::R2_3, false, 6),
-          "full high-rate fading burst (one 6-frame group) should not be padded");
-    CHECK(shouldPadHighRateFadingBurst(Modulation::DQPSK, CodeRate::R2_3, false, 7),
-          "multi-group high-rate fading tail (6+1) should be padded");
-    CHECK(!shouldPadHighRateFadingBurst(Modulation::DQPSK, CodeRate::R2_3, false, 12),
-          "two full 6-frame groups should not be padded");
-    CHECK(!shouldPadHighRateFadingBurst(Modulation::DQPSK, CodeRate::R2_3, true, 7),
-          "near-AWGN high-rate burst should not be padded");
-    CHECK(!shouldPadHighRateFadingBurst(Modulation::DQPSK, CodeRate::R1_2, false, 7),
-          "R1/2 fading burst should not use speculative high-rate padding");
-    // D8PSK R2/3 is a speculative high-rate OFDM mode (same window/padding policy as
-    // DQPSK R2/3). Padding fires for partial high-rate fading bursts.
-    CHECK(shouldPadHighRateFadingBurst(Modulation::D8PSK, CodeRate::R2_3, false, 7),
-          "D8PSK R2/3 fading partial burst should pad like DQPSK R2/3");
-    CHECK(!shouldPadHighRateFadingBurst(Modulation::D8PSK, CodeRate::R1_2, false, 7),
-          "D8PSK R1/2 is high-throughput non-speculative, no padding");
-    CHECK(!shouldPadHighRateFadingBurst(Modulation::QPSK, CodeRate::R2_3, false, 7),
-          "non-(DQPSK/D8PSK) high-rate burst should not use padding policy");
-    CHECK(!shouldPadBurstGroup(1),
-          "single frame does not need burst-group padding");
-    CHECK(shouldPadBurstGroup(7),
-          "partial burst group should be padded");
-    CHECK(!shouldPadBurstGroup(kBurstGroupFrames),
-          "complete burst group should not be padded");
-    CHECK(ofdmAckBatchSize(true) == 0, "near-AWGN ACK batch disabled");
-    CHECK(ofdmAckBatchSize(false) == 0, "fading ACK batch sentinel");
+    // The wideband ARQ window: the coherent wide window at rate >= R2/3, the conservative one
+    // below it, the same for every coherent constellation. OFDM is coherent-only: a
+    // non-coherent modulation gets the conservative window.
+    CHECK(ofdmWindowSize(Modulation::QPSK, CodeRate::R1_4) == kWideOFDMWindowFrames,
+          "coherent QPSK R1/4 keeps the conservative window");
+    CHECK(ofdmWindowSize(Modulation::QPSK, CodeRate::R1_2) == kWideOFDMWindowFrames,
+          "coherent QPSK R1/2 keeps the conservative window");
+    CHECK(ofdmWindowSize(Modulation::QPSK, CodeRate::R2_3) == kCoherentWideOFDMWindowFrames,
+          "coherent QPSK R2/3 runs the coherent wide window");
+    CHECK(ofdmWindowSize(Modulation::QAM8, CodeRate::R3_4) == kCoherentWideOFDMWindowFrames,
+          "coherent 8PSK R3/4 runs the coherent wide window");
+    CHECK(ofdmWindowSize(Modulation::QAM16, CodeRate::R1_2) == kWideOFDMWindowFrames,
+          "coherent 16QAM R1/2 keeps the conservative window");
+    CHECK(ofdmWindowSize(Modulation::QAM16, CodeRate::R2_3) == kCoherentWideOFDMWindowFrames,
+          "coherent 16QAM R2/3 runs the coherent wide window");
+    CHECK(ofdmWindowSize(Modulation::QAM64, CodeRate::R3_4) == kCoherentWideOFDMWindowFrames,
+          "coherent 64QAM R3/4 runs the coherent wide window");
+    CHECK(ofdmWindowSize(Modulation::QPSK, CodeRate::R5_6) == kCoherentWideOFDMWindowFrames,
+          "a forced coherent R5/6 runs the coherent wide window");
+    CHECK(ofdmWindowSize(Modulation::DQPSK, CodeRate::R1_2) == kWideOFDMWindowFrames &&
+              ofdmWindowSize(Modulation::D8PSK, CodeRate::R2_3) == kWideOFDMWindowFrames,
+          "a non-coherent modulation never widens the OFDM window");
+    CHECK(kCoherentWideOFDMWindowFrames <= kToneBurstAckWindowCapFrames,
+          "the coherent wide window stays SACK-addressable");
+    CHECK(ofdmAckBatchSize() == 0, "OFDM ACK batch sentinel: the threshold tracks the window");
 
     CHECK(kCarrierSenseSackCoalesceMs == 30,
           "OFDM SACK policy should use a small coalescing timer, not burst-tail guessing");

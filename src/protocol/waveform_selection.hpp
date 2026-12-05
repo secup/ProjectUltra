@@ -154,7 +154,7 @@ inline constexpr uint32_t kOFDMWideSymbolSamples = 1024 + 128;
 inline constexpr uint32_t kOFDMWideCarriers = 59;
 
 // Per-rate METADATA only — selection is the coherent ladder below, not per-rate gates.
-// Kept for the frame's codeword count (recommendCWCount), the window predicates
+// Kept for the frame's codeword count (recommendCWCount), the window rule
 // (connection_policy ofdmWindowSize) and the raw-rate estimate (estimateWideOFDMRawBps).
 struct OFDMCodeRateDescriptor {
     CodeRate rate = CodeRate::R1_4;
