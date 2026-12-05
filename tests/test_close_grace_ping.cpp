@@ -318,11 +318,18 @@ void repeatedDisconnectNeverEndsAGrace() {
 
 }  // namespace
 
-int main() {
-    graceAnswersPing(/*session_narrow=*/false, /*caller_narrow=*/false, 100);
-    graceAnswersPing(/*session_narrow=*/false, /*caller_narrow=*/true, 200);
-    graceAnswersPing(/*session_narrow=*/true, /*caller_narrow=*/false, 300);
-    repeatedDisconnectNeverEndsAGrace();
-    std::printf("%s\n", failures == 0 ? "CloseGracePing: PASS" : "CloseGracePing: FAIL");
+// Two CTest entries: the station half (CloseGracePing) and, with --bench, the Monte-Carlo bench
+// (CloseGracePingBench, 160 fresh receivers: label "slow", 26 min under ASan).
+int main(int argc, char** argv) {
+    const bool bench = argc > 1 && std::string(argv[1]) == "--bench";
+    if (bench) {
+        repeatedDisconnectNeverEndsAGrace();
+    } else {
+        graceAnswersPing(/*session_narrow=*/false, /*caller_narrow=*/false, 100);
+        graceAnswersPing(/*session_narrow=*/false, /*caller_narrow=*/true, 200);
+        graceAnswersPing(/*session_narrow=*/true, /*caller_narrow=*/false, 300);
+    }
+    const char* name = bench ? "CloseGracePingBench" : "CloseGracePing";
+    std::printf("%s: %s\n", name, failures == 0 ? "PASS" : "FAIL");
     return failures == 0 ? 0 : 1;
 }

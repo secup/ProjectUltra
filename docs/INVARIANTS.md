@@ -812,7 +812,7 @@ ends on its own hard timeout, as when every copy fades.
 **Test:** `CloseGracePing` (StationCore stations: a wideband session with a wideband and a 500 Hz caller,
 a 500 Hz session with a wideband caller - a repeated DISCONNECT is re-acknowledged and the grace runs
 on, the PING ends it and is answered on its own bandwidth, the caller's CONNECT becomes a session on its
-bandwidth; the peer's DISCONNECT - wideband OFDM, 500 Hz OFDM, MC-DPSK - at -3..+6 dB never ends a
+bandwidth; with `--bench`, CTest `CloseGracePingBench` (label slow): the peer's DISCONNECT - wideband OFDM, 500 Hz OFDM, MC-DPSK - at -3..+6 dB never ends a
 grace, a PING at 10 dB always does), `ConnectionAdaptive` (`test_ping_ends_close_grace`: every
 waveform, crossed close, a closer, not taking calls), `UltraGuiOtaClient` (StationCore owns it).
 

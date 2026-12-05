@@ -950,6 +950,12 @@ target_include_directories(test_close_grace_ping PRIVATE
 target_link_libraries(test_close_grace_ping PRIVATE ultra_core ota_channel_core)
 add_test(NAME CloseGracePing COMMAND test_close_grace_ping)
 set_tests_properties(CloseGracePing PROPERTIES TIMEOUT 600)
+# The bench half (the peer's DISCONNECT at -3..6 dB never ends a grace; a PING at 10 dB always does):
+# 160 fresh receivers, 26 of the sanitizer job's 60 minutes (CI 2026-12-05 timed out twice on it).
+# Label "slow" like the other Monte-Carlo gates: every Release test job runs it; the grace gate's
+# code runs under ASan in CloseGracePing.
+add_test(NAME CloseGracePingBench COMMAND test_close_grace_ping --bench)
+set_tests_properties(CloseGracePingBench PROPERTIES LABELS slow TIMEOUT 600)
 
 # The GUI main thread reconfiguring a receiving engine while its decode thread runs (the race check
 # under ThreadSanitizer; a smoke test otherwise).

@@ -10,6 +10,18 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: CloseGracePing's bench half moves out of the sanitizer job
+
+**What broke.** The Linux ASan/UBSan job has a 60-minute limit. It timed out on two CI runs (9c2a0db9 push, 80bd1387 dispatch) and passed a third at 47 minutes. `CloseGracePing` started last, took 1570 s under ASan and was still running when the job was cancelled. About 85 % of its time goes to the bench half: 160 fresh `ModemEngine` receivers over 3.5 s of noisy audio each.
+
+**What changed.** `tests/test_close_grace_ping.cpp` now takes `--bench`. There are two CTest entries:
+- `CloseGracePing`: the three StationCore station scenarios, as before.
+- `CloseGracePingBench`: the low-SNR DISCONNECT and PING bench, labeled `slow`.
+
+The sanitizer job skips the `slow` label, as it already does for the other Monte-Carlo gates. The Release test jobs on Linux, macOS and Windows still run the bench in full. The grace gate's code still runs under ASan in the station half.
+
+**Test.** `ctest -R CloseGracePing` locally: both entries pass. CI: the sanitizer job finished in time.
+
 ## 2026-12-06: GUI proof for the MC-DPSK CFO step fix (now 1c83a4c5)
 
 A 4 Hz dial step on a connected MC-DPSK link at 1 dB no longer costs anything: 230-294 s with 5-9 retransmission timeouts -> 150-152 s with none, the no-step time, for steps up and down. Good 0 with a step: 344 / 244 -> 283 / 234 s. 16-FSK at -10 dB: unchanged. In the no-step controls the new code never ran.
