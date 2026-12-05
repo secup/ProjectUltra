@@ -18,6 +18,15 @@ namespace ultra {
 namespace protocol {
 namespace connection_policy {
 
+// The modulation a session commits for a waveform: on the OFDM band what the waveform can carry
+// (ofdm_link_adaptation::ofdmCarriedModulation: a differential force runs as QPSK there), anywhere
+// else the request itself (MC-DPSK's DBPSK/DQPSK/16-FSK are its own). Both stations apply it - the
+// responder before its CONNECT_ACK, the initiator to its outbound force when it checks that ACK -
+// so a forced profile cannot split the protocol from the PHY (BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT).
+inline Modulation committedModulationFor(WaveformMode mode, Modulation mod) {
+    return isOFDMMode(mode) ? ofdm_link_adaptation::ofdmCarriedModulation(mod) : mod;
+}
+
 inline constexpr uint32_t kScriptedDisconnectLogGraceMs = 2000;
 
 // Hardware scenario lifecycle policy: elapsed time since DISCONNECT TX is not

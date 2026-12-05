@@ -10,6 +10,30 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-05: a forced modulation the OFDM band cannot carry is committed as what it carries (BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT)
+
+**Broken:** a forced DQPSK/D8PSK profile, or QAM256, could commit itself to an OFDM session. Entry
+points: `ULTRA_FORCE_DATA_MOD`, the GUI's expert list, `ultra_tnc --mod dqpsk` (no `--expert` needed), and
+the responder's CONNECT and manual-accept paths. The waveform fell back to QPSK on the air while the
+protocol kept the requested modulation: it priced the airtime and timeouts on the differential pilot grid
+and bit count (D8PSK frames ~1.5x longer on the air than priced) and found no coherent rung for the
+latent seed.
+
+**Changed:**
+- One rule in `include/ultra/ofdm_link_adaptation.hpp`: `isOfdmCarriedModulation` (BPSK, QPSK, 8PSK,
+  16/32/64QAM) and `ofdmCarriedModulation` (the request if carried, else QPSK; AUTO passes through).
+- `OFDMChirpWaveform`'s `isSupportedChirpModulation` is that rule.
+- `connection_policy::committedModulationFor(mode, mod)` applies it on OFDM waveforms only, at three
+  points: the responder's CONNECT handler, manual accept (before the CONNECT_ACK, with a warning), and the
+  initiator's forced-profile conflict check.
+- Both stations run the same rule, so the session connects on QPSK at both ends instead of splitting or
+  aborting. MC-DPSK keeps DBPSK/DQPSK, its own modulations.
+
+**Verified:**
+- `Protocol`: forced DQPSK, D8PSK and QAM256 on a 20 dB handshake give OFDM, connected, QPSK at both ends.
+- ctest 129/129; replay corpus IDENTICAL (no automatic session commits a modulation the band cannot
+  carry).
+
 ## 2026-12-05: the decision-directed channel tracker deleted (measured), with the dead QPSK phase corrections and the never-enabled adaptive equalizer
 
 **Why:** the coherent DD Kalman tracker refined each data carrier's channel estimate with

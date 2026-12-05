@@ -203,6 +203,15 @@ void Connection::acceptCall() {
                   codeRateToString(rec_rate));
     }
 
+    // What the negotiated waveform carries (BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT).
+    if (const Modulation carried = connection_policy::committedModulationFor(negotiated_mode_, rec_mod);
+        carried != rec_mod) {
+        LOG_MODEM(WARN, "Connection: %s is not carried on %s; committing %s",
+                  modulationToString(rec_mod), waveformModeToString(negotiated_mode_),
+                  modulationToString(carried));
+        rec_mod = carried;
+    }
+
     const bool forced_rung =
         environment_forced_rung ||
         pending_forced_modulation_ != Modulation::AUTO ||

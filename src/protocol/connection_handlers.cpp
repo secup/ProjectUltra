@@ -451,6 +451,16 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
                       codeRateToString(rec_rate));
         }
 
+        // What the negotiated waveform carries (a differential force runs as QPSK on OFDM): the
+        // CONNECT_ACK commits that, not the request (BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT).
+        if (const Modulation carried = connection_policy::committedModulationFor(negotiated_mode_, rec_mod);
+            carried != rec_mod) {
+            LOG_MODEM(WARN, "Connection: %s is not carried on %s; committing %s",
+                      modulationToString(rec_mod), waveformModeToString(negotiated_mode_),
+                      modulationToString(carried));
+            rec_mod = carried;
+        }
+
         const bool forced_rung =
             environment_forced_rung ||
             forced_mod != Modulation::AUTO || forced_rate != CodeRate::AUTO;
@@ -603,9 +613,11 @@ void Connection::handleConnectAck(const v2::ConnectFrame& frame, const std::stri
     float snr_db = v2::decodeSNR(frame.measured_snr);
     float peer_fading = v2::decodeFadingIndex(frame.mode_capabilities);
 
+    // The responder commits what the negotiated waveform carries (a differential force runs as
+    // QPSK on OFDM); compare against the same rule, not the raw request.
     const bool forced_mod_conflict =
         outbound_forced_modulation_ != Modulation::AUTO &&
-        init_mod != outbound_forced_modulation_;
+        init_mod != connection_policy::committedModulationFor(mode, outbound_forced_modulation_);
     const bool forced_rate_conflict =
         outbound_forced_code_rate_ != CodeRate::AUTO &&
         init_rate != outbound_forced_code_rate_;

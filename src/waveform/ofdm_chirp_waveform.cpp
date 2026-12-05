@@ -25,17 +25,10 @@ constexpr size_t CARRIER_LDPC_MAX_CODEWORDS = 8;
 constexpr uint64_t ALL_ON_CARRIER_MASK = UINT64_MAX;
 
 bool isSupportedChirpModulation(Modulation mod) {
-    // Coherent-only OFDM: differential modulations (DBPSK/DQPSK/D8PSK) are not
-    // accepted on the OFDM_CHIRP path — they live in MC-DPSK. Rejecting them here
-    // makes is_differential provably false
-    // for every OFDM demod/channel-est path; a differential config falls back to
-    // coherent QPSK (see the constructors and configure()).
-    return mod == Modulation::QPSK ||
-           mod == Modulation::BPSK ||
-           mod == Modulation::QAM8 ||
-           mod == Modulation::QAM16 ||
-           mod == Modulation::QAM32 ||
-           mod == Modulation::QAM64;
+    // Coherent-only OFDM: differential modulations (DBPSK/DQPSK/D8PSK) are not carried on the OFDM
+    // band - they live in MC-DPSK; an unsupported config falls back to coherent QPSK (the
+    // constructors and configure()). The one definition, shared with the protocol's commits.
+    return ofdm_link_adaptation::isOfdmCarriedModulation(mod);
 }
 
 uint64_t activeBitsMask(size_t carriers) {

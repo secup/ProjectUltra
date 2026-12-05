@@ -712,6 +712,36 @@ bool test_environment_force_handshake_precedence() {
         FAIL("rate-only CONNECT force was capped or split between endpoints");
     }
 
+    // BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT: a forced modulation the negotiated waveform does not carry
+    // (DQPSK/D8PSK, MC-DPSK's family, or QAM256 on the OFDM band) is committed as what the band
+    // carries (QPSK) at BOTH ends: the responder's CONNECT_ACK commits it and the initiator checks the
+    // ACK through the same rule, so the session neither aborts on a forced-profile conflict nor runs
+    // a protocol that prices a modulation the PHY is not running.
+    for (const Modulation forced : {Modulation::DQPSK, Modulation::D8PSK, Modulation::QAM256}) {
+        ConnectionConfig diff_initiator = make_config(true);
+        diff_initiator.forced_modulation = forced;
+        ProtocolEngine diffA(diff_initiator);
+        ProtocolEngine diffB(make_config(true));
+        diffA.setLocalCallsign("D1ABC");
+        diffB.setLocalCallsign("D2DEF");
+        diffB.setChannelQuality(20.0f, 0.50f, ultra::SNRSource::MCDPSK_IN_BAND,
+                                /*data_aided=*/true);
+        SimulatedChannel diff_channel(diffA, diffB);
+        diffA.connect("D2DEF");
+        diff_channel.run(50, 100);
+        if (!diffA.isConnected() || !diffB.isConnected() ||
+            !isOFDMMode(diffA.getNegotiatedMode()) ||
+            diffA.getDataModulation() != Modulation::QPSK ||
+            diffB.getDataModulation() != Modulation::QPSK) {
+            std::printf("  forced %s: A connected %d mode %s mod %s, B connected %d mod %s\n",
+                        modulationToString(forced), diffA.isConnected() ? 1 : 0,
+                        waveformModeToString(diffA.getNegotiatedMode()),
+                        modulationToString(diffA.getDataModulation()), diffB.isConnected() ? 1 : 0,
+                        modulationToString(diffB.getDataModulation()));
+            FAIL("a forced modulation the OFDM band does not carry split or aborted the session");
+        }
+    }
+
     PASS();
     return true;
 }

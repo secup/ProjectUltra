@@ -22,6 +22,32 @@ inline bool isCoherentModulation(Modulation mod) {
     }
 }
 
+// The modulations an OFDM frame can carry (OFDMChirpWaveform: coherent, BPSK..64QAM; the band is
+// coherent-only since 2026-05-31, the differential family lives in MC-DPSK).
+inline bool isOfdmCarriedModulation(Modulation mod) {
+    switch (mod) {
+        case Modulation::BPSK:
+        case Modulation::QPSK:
+        case Modulation::QAM8:
+        case Modulation::QAM16:
+        case Modulation::QAM32:
+        case Modulation::QAM64:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// What an OFDM frame carries for a requested modulation: the request itself when the band can carry
+// it, else QPSK - the waveform's fallback. Every OFDM commit goes through this, on both stations, so
+// the protocol never prices a modulation the PHY is not running (BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT:
+// a forced DQPSK/D8PSK ran as QPSK while the protocol priced the differential pilot grid). AUTO
+// passes through (not a commitment).
+inline Modulation ofdmCarriedModulation(Modulation mod) {
+    if (mod == Modulation::AUTO || isOfdmCarriedModulation(mod)) return mod;
+    return Modulation::QPSK;
+}
+
 // Deterministic pilot profile (must be identical on TX and RX).
 // This intentionally uses only signaled mode/rate to avoid cross-station mismatch.
 inline int recommendedPilotSpacing(Modulation mod, CodeRate rate) {
