@@ -63,6 +63,7 @@
 #include <optional>
 
 namespace ultra {
+class MCDPSKWaveform;
 namespace gui {
 
 // Forward declarations
@@ -1164,10 +1165,12 @@ private:
     void captureConstellationSnapshot();
 
     // MC-DPSK specific decode (simple sequential, no frame interleaving). The wrapper records
-    // the constellation of every frame that decodes (lastMcDpskRxModulation).
+    // the constellation of every frame that decodes (lastMcDpskRxModulation). `demod` is the
+    // waveform that demodulated soft_bits (the 16-FSK handshake attempt re-reads its last frame):
+    // waveform_ when null; the half-open fallback passes its own (waveform_ is OFDM there).
     DecodeResult decodeMCDPSKFrame(const std::vector<float>& soft_bits,
                                     CodeRate rate, size_t bytes_per_cw,
-                                    float snr, float cfo);
+                                    float snr, float cfo, MCDPSKWaveform* demod = nullptr);
     bool mcDpskMfskLookaheadWanted(const std::vector<float>& frame_buffer) const;
     // A connected MC-DPSK session's frame was a real burst: its dual chirp cleared the
     // noise-referenced detector (about one false lock per hour of noise) at a spacing inside the
@@ -1222,10 +1225,12 @@ private:
 
     DecodeResult decodeMCDPSKFrameImpl(const std::vector<float>& soft_bits,
                                         CodeRate rate, size_t bytes_per_cw,
-                                        float snr, float cfo);
-    // decodeMCDPSKFrameImpl's stages (streaming_mcdpsk_decode.cpp).
-    DecodeResult decodeFixedConnectFrame(const std::vector<float>& soft_bits, float snr, float cfo);
-    DecodeResult decodeHandshakeMfskFrame(const DecodeResult& fixed, float snr, float cfo);
+                                        float snr, float cfo, MCDPSKWaveform* demod);
+    // decodeMCDPSKFrameImpl's stages (streaming_mcdpsk_decode.cpp); `demod` as decodeMCDPSKFrame's.
+    DecodeResult decodeFixedConnectFrame(const std::vector<float>& soft_bits, float snr, float cfo,
+                                         MCDPSKWaveform* demod = nullptr);
+    DecodeResult decodeHandshakeMfskFrame(const DecodeResult& fixed, float snr, float cfo,
+                                          MCDPSKWaveform* demod = nullptr);
     void logMcDpskHeaderCrcFailure(const Bytes& data0);
     // MC-DPSK rate change: true when the first codeword LDPC-decodes to a frame header (plain
     // magic, or a whitened control frame's).

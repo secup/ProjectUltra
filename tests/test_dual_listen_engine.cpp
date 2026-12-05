@@ -298,6 +298,50 @@ bool connectedDqpskResponderHearsConnect() {
     return heard;
 }
 
+// BUG-HALF-OPEN-FALLBACK-STALE-MFSK: a half-open responder (connected on OFDM_CHIRP, CONNECT_ACK sent,
+// no frame from the initiator yet) hears the initiator's CONNECT RETRY - the 16-FSK handshake frame,
+// what every wideband retry is. Its two decoders both read it: the MC-DPSK listener and the OFDM
+// primary's half-open fallback. Returns the CONNECT deliveries (the connection replays the cached
+// CONNECT_ACK once per peer transmission, ConnectionAdaptive).
+struct HalfOpenHeard {
+    int connects = 0;
+    int mfsk = 0;
+};
+HalfOpenHeard halfOpenResponderHearsMfskConnectRetry() {
+    ModemEngine initiator;  // not connected: the handshake profile
+    initiator.setLogPrefix("ALPHA");
+    const auto connect = v2::ConnectFrame::makeConnect("ALPHA", "BRAVO", 0xF0, 0xFF);
+    (void)initiator.transmit(connect.serialize());  // the attempt's first CONNECT (DBPSK)
+    std::vector<float> retry = initiator.transmit(connect.serialize());  // a retry: 16-FSK
+
+    ModemEngine rx;
+    rx.setLogPrefix("BRAVO");
+    rx.setSynchronousMode(true);
+    rx.setDataMode(Modulation::QPSK, CodeRate::R1_4);
+    rx.setWaveformMode(WaveformMode::OFDM_CHIRP);
+    rx.setConnected(true);  // handshake not complete: the responder is half-open
+    rx.setMcDpskSessionAddresses(v2::hashCallsign("BRAVO"), v2::hashCallsign("ALPHA"));
+    HalfOpenHeard heard;
+    rx.setDecodeObserver([&](const DecodeResult& r) {
+        if (r.success && r.frame_type == v2::FrameType::CONNECT) {
+            ++heard.connects;
+            if (r.handshake_mfsk) ++heard.mfsk;
+        }
+    });
+    std::vector<float> air(24000, 0.0f);
+    air.insert(air.end(), retry.begin(), retry.end());
+    air.insert(air.end(), 4 * 48000, 0.0f);
+    std::mt19937 rng(31);
+    std::normal_distribution<double> bg(0.0, 1e-3);
+    for (auto& v : air) v += static_cast<float>(bg(rng));
+    constexpr size_t kChunk = 960;
+    for (size_t i = 0; i < air.size(); i += kChunk) {
+        rx.feedAudio(air.data() + i, std::min(kChunk, air.size() - i));
+        rx.processRxBuffer();
+    }
+    return heard;
+}
+
 // BUG-LISTENER-KEEPS-SESSION-PROFILE: a session that connected on MC-DPSK Robust (DQPSK, 4 codewords)
 // follows the sender up to OFDM - the MC-DPSK decoder flips to listener - and the sender's OFDM
 // attempt fails: it falls back to the down-crossing target, ROBUST_MID (DBPSK, 3 codewords). The
@@ -540,6 +584,13 @@ int main() {
         std::printf("connected DQPSK responder, repeated DBPSK CONNECT: %s\n",
                     heard ? "decoded" : "missed");
         check(heard, "a responder on a DQPSK session decodes the initiator's repeated CONNECT");
+    }
+    {
+        const auto half_open = halfOpenResponderHearsMfskConnectRetry();
+        std::printf("half-open responder, 16-FSK CONNECT retry: %d delivery(ies), %d as 16-FSK\n",
+                    half_open.connects, half_open.mfsk);
+        check(half_open.connects >= 1 && half_open.mfsk == half_open.connects,
+              "a half-open responder hears the initiator's 16-FSK CONNECT retry");
     }
     const SenderAudio audio = senderAudio();
     check(!audio.mcdpsk.empty() && !audio.ofdm.empty(), "the sender produced both bursts");

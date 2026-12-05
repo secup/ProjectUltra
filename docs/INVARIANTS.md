@@ -694,6 +694,18 @@ the modem after the disconnect and deferred ACKs by its own rule (BUG-TNC-STATIO
 **Enforced by:** CTest `UltraGuiOtaClient` (source guard: StationCore registers each owned callback;
 neither `app.cpp` nor `tools/ultra_tnc.cpp` does), `TncScenario*`, `tools/gui_tnc_scenario.py` (the
 mixed pair).
+### INV-HANDSHAKE-HALFOPEN-001: a half-open responder reads both handshake framings and replays its CONNECT_ACK once per transmission (2026-12-06)
+
+**Rule:** the connected wide-OFDM decoder's half-open CONNECT fallback tries the span as the fixed DBPSK
+CONNECT and then as the 16-FSK handshake frame, on its own MC-DPSK waveform (the decode stages take the
+demodulating waveform; never assume `waveform_` is the one that demodulated). The connection replays
+its cached CONNECT_ACK once per peer CONNECT transmission: a duplicate within half a CONNECT retry
+interval of the last replay is the same transmission, heard by both decoders (the MC-DPSK listener
+reads it too). **Why:** every wideband CONNECT retry is 16-FSK, so a DBPSK-only fallback recovered none
+(BUG-HALF-OPEN-FALLBACK-STALE-MFSK); two decoders reading one retry would key two CONNECT_ACKs back to
+back. **Test:** `StreamingMCDPSK` (half-open fallback, DBPSK and 16-FSK), `ConnectionAdaptive`
+(`test_duplicate_connect_replays_once_per_peer_transmission`), `DualListenEngine`.
+
 ### INV-HANDSHAKE-002: only a payload-free PING is decided early
 
 **Rule:** a disconnected MC-DPSK frame is first released at `pingWindowSamples()` — exactly the

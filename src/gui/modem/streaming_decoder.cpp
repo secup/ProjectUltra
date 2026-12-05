@@ -18,6 +18,7 @@
 #include "streaming_decode_policy.hpp"
 #include "sync/signal_policy.hpp"
 #include "waveform/ofdm_chirp_waveform.hpp"
+#include "waveform/mc_dpsk_waveform.hpp"
 #include "ultra/logging.hpp"
 #include "ultra/ofdm_link_adaptation.hpp"
 #include "fec/codec_factory.hpp"
@@ -716,10 +717,7 @@ bool StreamingDecoder::tryDecodePendingHandshakeMCDPSKConnect() {
         return false;
     }
 
-    auto mc_waveform = WaveformFactory::createMCDPSK(candidate.config);
-    if (!mc_waveform) {
-        return false;
-    }
+    auto mc_waveform = std::make_unique<MCDPSKWaveform>(candidate.config);
     mc_waveform->configure(Modulation::DBPSK, CodeRate::R1_4);
     mc_waveform->setFrequencyOffset(candidate.cfo_hz);
     if (!mc_waveform->process(
@@ -731,10 +729,16 @@ bool StreamingDecoder::tryDecodePendingHandshakeMCDPSKConnect() {
         return false;
     }
 
+    // Both handshake framings over the one span, as the MC-DPSK decoders read it: the fixed DBPSK
+    // CONNECT, then the 16-FSK handshake frame (handshake_mfsk.hpp) - what every wideband CONNECT
+    // RETRY is, so the only frame a half-open responder hears again
+    // (BUG-HALF-OPEN-FALLBACK-STALE-MFSK). The span's place on the lifetime clock keys the 16-FSK
+    // copies held for combining (INV-HANDSHAKE-COMBINE-001).
+    current_frame_stream_pos_ = streamPosOfAbs(candidate.training_abs);
     auto soft_bits = mc_waveform->getSoftBits();
     DecodeResult result = decodeMCDPSKFrame(
         soft_bits, CodeRate::R1_4, v2::getBytesPerCodeword(CodeRate::R1_4),
-        /*snr=*/0.0f, candidate.cfo_hz);
+        /*snr=*/0.0f, candidate.cfo_hz, mc_waveform.get());
     const auto hdr = result.success ? v2::parseHeader(result.frame_data)
                                     : v2::HeaderInfo{};
     if (!result.success || !hdr.valid || hdr.type != v2::FrameType::CONNECT) {

@@ -1746,8 +1746,11 @@ private:
     // Collision-safe CONNECT_ACK recovery (responder side).  Never retransmit
     // this cache on a timer: the full 8.3 s ACK overlaps the
     // initiator's own CONNECT retry and deadlocks both half-duplex stations.
-    // A fully decoded duplicate CONNECT is the sole replay trigger.
+    // A fully decoded duplicate CONNECT is the sole replay trigger, once per peer transmission
+    // (connect_ack_replayed_at_ms_, on connected_time_ms_; BUG-HALF-OPEN-FALLBACK-STALE-MFSK).
     Bytes connect_ack_frame_;
+    bool connect_ack_replayed_ = false;
+    uint64_t connect_ack_replayed_at_ms_ = 0;
 
     // Internal handlers for v2 frames
     void handleConnect(const v2::ConnectFrame& frame, const std::string& src_call);

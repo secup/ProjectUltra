@@ -1424,6 +1424,41 @@ void test_duplicate_connect_replays_cached_connect_ack_without_confirming() {
           "duplicate CONNECT means CONNECT_ACK was lost and must not confirm responder handshake");
 }
 
+// BUG-HALF-OPEN-FALLBACK-STALE-MFSK: a half-open wideband responder runs two decoders that both read
+// the peer's CONNECT retry - the MC-DPSK listener and the OFDM primary's half-open fallback - so one
+// transmission can be delivered twice, seconds apart. One transmission earns ONE cached CONNECT_ACK
+// replay (two back to back would put the second on the air while the initiator, now holding the
+// first, starts its first post-handshake frame). The peer's next retry comes a full CONNECT retry
+// interval after its previous transmission (the same formula on both stations), so a copy decoded
+// within half of it is the transmission already answered; one decoded later is a new retry.
+void test_duplicate_connect_replays_once_per_peer_transmission() {
+    Connection c;
+    std::vector<Bytes> tx_frames;
+    c.setTransmitCallback([&](const Bytes& data) { tx_frames.push_back(data); });
+    ConnectionAdaptiveTestAccess::makeResponderWithCachedConnectAck(c);
+    c.onAcceptedOFDMDataSync(0.90f);
+
+    const Bytes duplicate_connect =
+        v2::ConnectFrame::makeConnect("W1ABC", "K2DEF",
+                                      ModeCapabilities::ALL | ModeCapabilities::PHY_MASK_V1,
+                                      static_cast<uint8_t>(WaveformMode::AUTO))
+            .serialize();
+    const uint32_t retry_ms = ConnectionAdaptiveTestAccess::connectRetryIntervalMs(c);
+
+    c.onFrameReceived(duplicate_connect);
+    CHECK(tx_frames.size() == 1, "a decoded duplicate CONNECT replays the cached ACK");
+    c.tick(1500);  // the other decoder's copy of the same reception, decoded 1.5 s later
+    c.onFrameReceived(duplicate_connect);
+    CHECK(tx_frames.size() == 1,
+          "the same CONNECT transmission heard by the second decoder must not replay the ACK again");
+    c.tick(retry_ms / 2u);  // the peer's next retry (>= one retry interval after the first)
+    c.onFrameReceived(duplicate_connect);
+    CHECK(tx_frames.size() == 2, "the peer's next CONNECT retry earns its own replay");
+    CHECK(ConnectionAdaptiveTestAccess::connectAckCached(c) &&
+              !ConnectionAdaptiveTestAccess::handshakeConfirmed(c),
+          "replays keep the cached CONNECT_ACK and leave the handshake unconfirmed");
+}
+
 // BUG-NARROW-HANDSHAKE-AIRTIME-MODEL: a 500 Hz session's handshake rides the narrowband MC-DPSK
 // profile (4 carriers, two 1000 ms chirps): its CONNECT is 446592 samples = 9304 ms on the air (GUI log,
 // "Encoded frame: 36 bytes -> 162 coded -> 446592 samples"), = 2200 ms preamble + (9 + 2 x 162) symbols
@@ -6319,6 +6354,7 @@ int main() {
     test_only_established_peer_burst_frame_confirms_handshake();
     test_only_established_peer_classic_frame_confirms_handshake();
     test_duplicate_connect_replays_cached_connect_ack_without_confirming();
+    test_duplicate_connect_replays_once_per_peer_transmission();
     test_connect_retry_interval_is_control_airtime_derived();
     test_narrowband_connect_airtime_is_narrowband_profile();
     test_disconnect_lost_ack_recovers_without_retry_grace_phase_lock();

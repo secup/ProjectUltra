@@ -536,26 +536,6 @@ retry (and `ptx connect-fsk -w narrow`) is a wideband chirp + wideband 16-FSK fr
 narrowband receiver behind a 500 Hz filter cannot hear. Narrowband is negotiated only when asked for;
 fix by gating on the control waveform's config (narrowband `fits()` is false: it keeps DBPSK).
 
-### BUG-HALF-OPEN-FALLBACK-STALE-MFSK (open, 2026-12-01; found in review; restated 2026-12-06) — P3: the half-open CONNECT fallback never tries a 16-FSK CONNECT retry
-
-**UPDATE 2026-12-06 (triage):** mechanism restated from the code: the fallback
-(`streaming_decoder.cpp:661-737`, only when connected on OFDM_CHIRP) demodulates on a local
-`mc_waveform`, and `decodeHandshakeMfskFrame` returns at once when `waveform_` is not an
-`MCDPSKWaveform` (`streaming_mcdpsk_decode.cpp:1126-1128`), which in this OFDM decoder it never is. So
-the M-FSK attempt does not read a stale frame: it never runs, and the fallback (DBPSK only,
-`streaming_sync_acquisition.cpp:1283`) cannot read a 16-FSK CONNECT retry, i.e. any retry after the
-first on a weak link. Next: run the M-FSK attempt on the fallback's own waveform, or confirm the
-dual-listen listener covers half-open retries.
-
-_Filed as:_ BUG-HALF-OPEN-FALLBACK-STALE-MFSK (open, 2026-12-01; found in review) — P3: the half-open
-CONNECT fallback's M-FSK attempt reads the previous frame
-
-The half-open fallback (`streaming_decoder.cpp` ~850) demodulates its candidate on a local
-`mc_waveform` but `decodeMCDPSKFrame` runs the M-FSK attempt on the member `waveform_`, i.e. on the
-last frame that waveform processed, not the candidate. Harmless for combining (the stale copy is the
-same stream position as a held copy and is not stored again), but the fallback never tries its own
-span as 16-FSK.
-
 ### BUG-LISTENER-LOCKS-OFDM-CHIRP (open, 2026-11-30) — P3: the dual-listen MC-DPSK decoder spends ~7 s on every OFDM chirp anchor, then sheds 4.9 s
 
 **UPDATE 2026-12-06 (triage):** still not wired: `ping_gap_spectral::ltsPairStatistic`
@@ -1475,6 +1455,44 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-HALF-OPEN-FALLBACK-STALE-MFSK (FIXED 2026-12-06; GUI proof pending) — was P3: the half-open CONNECT fallback never tried a 16-FSK CONNECT retry
+
+**FIXED 2026-12-06** (CTests `StreamingMCDPSK`, `ConnectionAdaptive`, `DualListenEngine`). The fallback
+(`StreamingDecoder::tryDecodePendingHandshakeMCDPSKConnect`) now reads both handshake framings over its
+span, as the MC-DPSK decoders do: the fixed DBPSK CONNECT, then the 16-FSK handshake frame, demodulated on
+its own MC-DPSK waveform (`decodeMCDPSKFrame` / `decodeFixedConnectFrame` / `decodeHandshakeMfskFrame` take
+the demodulating waveform; `waveform_` is OFDM there) at its own profile, with the span's lifetime-clock
+position for the 16-FSK copy combining. Measured first: on a half-open wideband ModemEngine the MC-DPSK
+dual-listen listener already decodes a 16-FSK retry (1 delivery before the fix), so with the fallback
+reading it too one transmission can arrive twice, seconds apart. The connection therefore replays its
+cached CONNECT_ACK once per peer transmission: a duplicate CONNECT within half a CONNECT retry interval of
+the last replay is the same transmission (`handleConnect`, `connect_ack_replayed_at_ms_`). This also
+covers a DBPSK CONNECT heard by both decoders, which already replayed twice. GUI proof pending: a
+half-open responder (lost CONNECT_ACK) whose initiator retries on 16-FSK, e.g. a fading low-SNR connect
+with the logs showing "Half-open CONNECT recovered" or the listener's CONNECT and a single
+"re-sending cached CONNECT_ACK" per retry.
+
+_Filed as:_ BUG-HALF-OPEN-FALLBACK-STALE-MFSK (open, 2026-12-01; found in review; restated 2026-12-06) — P3: the half-open CONNECT fallback never tries a 16-FSK CONNECT retry
+
+
+**UPDATE 2026-12-06 (triage):** mechanism restated from the code: the fallback
+(`streaming_decoder.cpp:661-737`, only when connected on OFDM_CHIRP) demodulates on a local
+`mc_waveform`, and `decodeHandshakeMfskFrame` returns at once when `waveform_` is not an
+`MCDPSKWaveform` (`streaming_mcdpsk_decode.cpp:1126-1128`), which in this OFDM decoder it never is. So
+the M-FSK attempt does not read a stale frame: it never runs, and the fallback (DBPSK only,
+`streaming_sync_acquisition.cpp:1283`) cannot read a 16-FSK CONNECT retry, i.e. any retry after the
+first on a weak link. Next: run the M-FSK attempt on the fallback's own waveform, or confirm the
+dual-listen listener covers half-open retries.
+
+_Filed as:_ BUG-HALF-OPEN-FALLBACK-STALE-MFSK (open, 2026-12-01; found in review) — P3: the half-open
+CONNECT fallback's M-FSK attempt reads the previous frame
+
+The half-open fallback (`streaming_decoder.cpp` ~850) demodulates its candidate on a local
+`mc_waveform` but `decodeMCDPSKFrame` runs the M-FSK attempt on the member `waveform_`, i.e. on the
+last frame that waveform processed, not the candidate. Harmless for combining (the stale copy is the
+same stream position as a held copy and is not stored again), but the fallback never tries its own
+span as 16-FSK.
 
 ### BUG-STICKY-NARROWBAND-DETECTION (FIXED 2026-12-06; GUI proof pending) — was P2: one genuine narrowband chirp made every later PING this engine heard narrowband
 

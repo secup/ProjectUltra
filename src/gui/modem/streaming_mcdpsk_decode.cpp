@@ -68,12 +68,13 @@ void StreamingDecoder::finishMCDPSKBurstContinuation(size_t search_pos, size_t s
 // ============================================================================
 DecodeResult StreamingDecoder::decodeMCDPSKFrame(const std::vector<float>& soft_bits,
                                                    CodeRate rate, size_t bytes_per_cw,
-                                                   float snr, float cfo) {
-    DecodeResult result = decodeMCDPSKFrameImpl(soft_bits, rate, bytes_per_cw, snr, cfo);
+                                                   float snr, float cfo, MCDPSKWaveform* demod) {
+    DecodeResult result = decodeMCDPSKFrameImpl(soft_bits, rate, bytes_per_cw, snr, cfo, demod);
     result.decoded_mcdpsk = true;
-    if (result.success && waveform_) {
-        result.decoded_mcdpsk_mod = waveform_->getModulation();
-        last_mc_dpsk_rx_modulation_.store(static_cast<int>(waveform_->getModulation()),
+    const IWaveform* demodulated_by = demod ? static_cast<const IWaveform*>(demod) : waveform_.get();
+    if (result.success && demodulated_by) {
+        result.decoded_mcdpsk_mod = demodulated_by->getModulation();
+        last_mc_dpsk_rx_modulation_.store(static_cast<int>(demodulated_by->getModulation()),
                                           std::memory_order_relaxed);
     }
     return result;
@@ -998,7 +999,7 @@ std::vector<float> StreamingDecoder::combineHandshakeMfskCopies(
 
 DecodeResult StreamingDecoder::decodeMCDPSKFrameImpl(const std::vector<float>& soft_bits,
                                                      CodeRate rate, size_t bytes_per_cw,
-                                                     float snr, float cfo) {
+                                                     float snr, float cfo, MCDPSKWaveform* demod) {
     DecodeResult result;
     result.snr_db = snr;
     result.snr_source = SNRSource::SYNC_QUALITY;
@@ -1031,7 +1032,7 @@ DecodeResult StreamingDecoder::decodeMCDPSKFrameImpl(const std::vector<float>& s
     auto [ok0, data0] = frame_decoder_.codec_->decode(cw0_bits);
 
     if (!ok0 || data0.size() < 2 || data0[0] != 0x55 || data0[1] != 0x4C) {
-        auto fixed = decodeFixedConnectFrame(soft_bits, snr, cfo);
+        auto fixed = decodeFixedConnectFrame(soft_bits, snr, cfo, demod);
         if (fixed.success) {
             return fixed;
         }
@@ -1047,7 +1048,7 @@ DecodeResult StreamingDecoder::decodeMCDPSKFrameImpl(const std::vector<float>& s
     // Parse header
     auto hdr = v2::parseHeader(data0);
     if (!hdr.valid) {
-        auto fixed = decodeFixedConnectFrame(soft_bits, snr, cfo);
+        auto fixed = decodeFixedConnectFrame(soft_bits, snr, cfo, demod);
         if (fixed.success) {
             return fixed;
         }
@@ -1076,7 +1077,8 @@ DecodeResult StreamingDecoder::decodeMCDPSKFrameImpl(const std::vector<float>& s
 // The fixed-profile CONNECT frame (R1/4, kConnectFrameCodewords) on the same slice, and the M-FSK
 // handshake frame over the same span when that fails.
 DecodeResult StreamingDecoder::decodeFixedConnectFrame(const std::vector<float>& soft_bits,
-                                                       float snr, float cfo) {
+                                                       float snr, float cfo,
+                                                       MCDPSKWaveform* demod) {
     DecodeResult fixed;
     fixed.snr_db = snr;
     fixed.snr_source = SNRSource::SYNC_QUALITY;
@@ -1099,7 +1101,7 @@ DecodeResult StreamingDecoder::decodeFixedConnectFrame(const std::vector<float>&
         }
     }
     if (!status.allSuccess()) {
-        return decodeHandshakeMfskFrame(fixed, snr, cfo);
+        return decodeHandshakeMfskFrame(fixed, snr, cfo, demod);
     }
 
     Bytes assembled = status.reassemble();
@@ -1120,10 +1122,14 @@ DecodeResult StreamingDecoder::decodeFixedConnectFrame(const std::vector<float>&
 // The same span as the M-FSK handshake frame (handshake_mfsk.hpp): one R1/2 codeword
 // over 16-FSK. The receiver cannot tell the payload modulation before a CRC passes.
 // Returns the M-FSK frame, or the failed fixed CONNECT decode (fixed) when it does not decode either.
+// Read on the waveform that demodulated the span (`demod`, else waveform_) at its own profile: the
+// half-open fallback's is its local MC-DPSK waveform, waveform_ being OFDM there
+// (BUG-HALF-OPEN-FALLBACK-STALE-MFSK: this attempt never ran, and no 16-FSK CONNECT retry was read).
 DecodeResult StreamingDecoder::decodeHandshakeMfskFrame(const DecodeResult& fixed, float snr,
-                                                        float cfo) {
-    auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
-    if (!mc || !handshake_mfsk::fits(mc_dpsk_config_)) {
+                                                        float cfo, MCDPSKWaveform* demod) {
+    auto* mc = demod ? demod : dynamic_cast<MCDPSKWaveform*>(waveform_.get());
+    const MultiCarrierDPSKConfig& profile = demod ? demod->getConfig() : mc_dpsk_config_;
+    if (!mc || !handshake_mfsk::fits(profile)) {
         return fixed;
     }
     const size_t handshake_symbols =

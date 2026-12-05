@@ -188,11 +188,30 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
             (frame.src_hash != 0 && frame.src_hash == v2::hashCallsign(remote_call_)) ||
             (remote_hash_ != 0 && frame.src_hash == remote_hash_);
         if (same_peer && !connect_ack_frame_.empty()) {
+            responder_quiet_ms_ = 0;  // the initiator is still retrying: it lacks the ACK
+            // One replay per peer CONNECT transmission. A half-open wideband responder runs two
+            // decoders that both read the retry (the MC-DPSK listener and the OFDM primary's
+            // half-open fallback), so one reception can be delivered twice, seconds apart; a second
+            // replay would key while the initiator, holding the first, starts its first frame. The
+            // peer's next retry comes a full CONNECT retry interval after its previous transmission
+            // (the same formula on both stations): a copy within half of one of the last replay
+            // is the transmission already answered.
+            if (connect_ack_replayed_ &&
+                connected_time_ms_ - connect_ack_replayed_at_ms_ < connectRetryIntervalMs() / 2u) {
+                LOG_MODEM(INFO,
+                          "Connection: Duplicate CONNECT from %s %llu ms after the last CONNECT_ACK "
+                          "replay: the same transmission (heard twice), not replayed again",
+                          remote_call_.c_str(),
+                          static_cast<unsigned long long>(connected_time_ms_ -
+                                                          connect_ack_replayed_at_ms_));
+                return;
+            }
             LOG_MODEM(WARN,
                       "Connection: Duplicate CONNECT from %s while responder ACK unconfirmed; re-sending cached CONNECT_ACK",
                       remote_call_.c_str());
-            responder_quiet_ms_ = 0;  // the initiator is still retrying: it lacks the ACK
             transmitFrame(connect_ack_frame_);
+            connect_ack_replayed_ = true;
+            connect_ack_replayed_at_ms_ = connected_time_ms_;
             return;
         }
 

@@ -959,7 +959,11 @@ bool runEncoderRefusesDataOutsideCompact() {
     return ok;
 }
 
-bool runConnectedOFDMHalfOpenConnectFallback() {
+// mfsk_retry: the initiator's repeat is a CONNECT RETRY, which on the wideband profile is the 16-FSK
+// handshake frame (ModemEngine: every CONNECT after an attempt's first; handshake_mfsk.hpp) - the
+// only frame a half-open responder ever hears again. The fallback read DBPSK only and never
+// recovered one (BUG-HALF-OPEN-FALLBACK-STALE-MFSK).
+bool runConnectedOFDMHalfOpenConnectFallback(bool mfsk_retry = false) {
     const auto mc_config = mc_dpsk_presets::robust_mid();
     auto connect_frame = v2::ConnectFrame::makeConnect(
         "ALPHA", "BRAVO",
@@ -971,11 +975,17 @@ bool runConnectedOFDMHalfOpenConnectFallback() {
     encoder.setMode(protocol::WaveformMode::MC_DPSK);
     encoder.setMCDPSKConfig(mc_config);
     encoder.setDataMode(Modulation::DBPSK, CodeRate::R1_4);
+    encoder.setHandshakeMfskOnce(mfsk_retry);
     const auto samples = encoder.encodeFrame(connect_frame.serialize());
     if (samples.empty()) {
         std::cout << "FAIL: half-open fallback encoder produced no samples\n";
         return false;
     }
+    if (encoder.lastFrameWasHandshakeMfsk() != mfsk_retry) {
+        std::cout << "FAIL: half-open fallback fixture sent the wrong handshake framing\n";
+        return false;
+    }
+    const char* framing = mfsk_retry ? "16-FSK retry" : "DBPSK";
 
     // Reproduce the rig's responder state: CONNECT decoded, CONNECT_ACK sent,
     // primary RX already lifted to OFDM, but no authoritative peer frame has
@@ -997,12 +1007,14 @@ bool runConnectedOFDMHalfOpenConnectFallback() {
 
     int connect_callbacks = 0;
     bool physical_turn_complete = false;
+    bool decoded_as_mfsk = false;
     SNRSource routed_snr = SNRSource::SYNC_QUALITY;
     decoder.setFrameCallback([&](const DecodeResult& result) {
         if (result.success && result.frame_type == v2::FrameType::CONNECT) {
             ++connect_callbacks;
             physical_turn_complete = result.physical_turn_complete;
             routed_snr = result.snr_source;
+            decoded_as_mfsk = result.handshake_mfsk;
         }
     });
     int false_group_callbacks = 0;
@@ -1022,8 +1034,13 @@ bool runConnectedOFDMHalfOpenConnectFallback() {
     }
 
     if (connect_callbacks != 1 || queued_connects != 1) {
-        std::cout << "FAIL: half-open fallback delivered callbacks="
+        std::cout << "FAIL: half-open fallback (" << framing << ") delivered callbacks="
                   << connect_callbacks << " queued=" << queued_connects << "\n";
+        return false;
+    }
+    if (decoded_as_mfsk != mfsk_retry) {
+        std::cout << "FAIL: half-open fallback decoded the " << framing << " CONNECT as "
+                  << (decoded_as_mfsk ? "16-FSK" : "DBPSK") << "\n";
         return false;
     }
     if (!physical_turn_complete) {
@@ -1076,7 +1093,7 @@ bool runConnectedOFDMHalfOpenConnectFallback() {
         decoder.hasLastOFDMBroadbandSNREstimate() ||
         false_group_callbacks != 0 ||
         !decoder.expectsFullOFDMAnchorForTesting()) {
-        std::cout << "FAIL: repeated half-open CONNECT did not remain "
+        std::cout << "FAIL: repeated half-open CONNECT (" << framing << ") did not remain "
                   << "reactive/measurement-clean (callbacks=" << connect_callbacks
                   << " queued=" << repeated_queued_connects
                   << " physical_n=" << repeated_physical_samples
@@ -1275,6 +1292,7 @@ int main() {
     if (!runMarginTest(20.0f, true)) return 1;
     if (!runMarginTest(-4.0f, false)) return 1;
     if (!runConnectedOFDMHalfOpenConnectFallback()) return 1;
+    if (!runConnectedOFDMHalfOpenConnectFallback(/*mfsk_retry=*/true)) return 1;
     if (!runLowAmplitudePing("robust low-amplitude ping", mc_dpsk_presets::robust(),
                              0.030f)) return 1;
 

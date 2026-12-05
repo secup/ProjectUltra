@@ -990,6 +990,7 @@ void Connection::enterConnected(bool automatic_rate_allowed) {
     // session this station answers would be released on its first tick.
     responder_half_open_ms_ = 0;
     responder_quiet_ms_ = 0;
+    connect_ack_replayed_ = false;  // this session's CONNECT_ACK has not been replayed yet
     file_transfer_.beginSession();  // the peer's transfer identities start over
     // The modem needs the session's two addresses to decode compact MC-DPSK DATA frames (their
     // CRC is seeded from them, mcdpsk_frame.hpp) and to rebuild the v2 frame it hands back.

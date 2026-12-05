@@ -70,6 +70,43 @@ dropped the count argument; none was left passing it into the `cw_count` slot.
 - Full build (Release); `ctest --test-dir build -j3 -E "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`: 131/131 pass.
 - Replay corpus, base 4388e0b5 vs this change (`tools/replay_corpus.sh`, 16 cases x 2 stations): IDENTICAL, 32 of 32 bundles decode to the same frame sequence.
 
+## 2026-12-06: the half-open CONNECT fallback reads 16-FSK retries; one CONNECT_ACK replay per transmission (BUG-HALF-OPEN-FALLBACK-STALE-MFSK)
+
+**What was broken.** A responder that sent CONNECT_ACK and switched its primary decoder to OFDM_CHIRP
+(half-open: no frame from the initiator yet) keeps a fallback for the initiator's repeated CONNECT
+(`tryDecodePendingHandshakeMCDPSKConnect`). It demodulated the span on a local MC-DPSK waveform, but the
+16-FSK attempt (`decodeHandshakeMfskFrame`) read `waveform_`, which in this OFDM decoder is never an
+MC-DPSK waveform, so it returned at once: the fallback read DBPSK only. Every wideband CONNECT retry -
+everything a half-open responder hears again - is the 16-FSK handshake frame. Measured by the new
+decoder-level case on the unfixed code: the fallback delivers 0 CONNECTs from a 16-FSK retry.
+
+**What changed.**
+- `decodeMCDPSKFrame` / `decodeMCDPSKFrameImpl` / `decodeFixedConnectFrame` / `decodeHandshakeMfskFrame`
+  take the waveform that demodulated the soft bits (`waveform_` when none is given, unchanged for every
+  other caller); the 16-FSK attempt re-reads that waveform's last frame at that waveform's profile
+  (`handshake_mfsk::fits`). The fallback passes its own `MCDPSKWaveform` and places the span on the
+  lifetime clock (`current_frame_stream_pos_`) for the copy combining (INV-HANDSHAKE-COMBINE-001); the
+  decoded modulation it records is the fallback's (DBPSK), no longer the OFDM waveform's.
+- Measured before changing it: on a half-open wideband ModemEngine the MC-DPSK dual-listen listener
+  already decodes a 16-FSK retry (CTest `DualListenEngine`: 1 delivery before the fix, 2 after), and every
+  delivered duplicate CONNECT replayed the cached CONNECT_ACK - so two decoders reading one transmission
+  would have keyed two CONNECT_ACKs back to back, the second while the initiator starts its first frame
+  (a DBPSK CONNECT heard by both already did). `Connection::handleConnect` now replays once per peer
+  CONNECT transmission: a duplicate within half a CONNECT retry interval (`connectRetryIntervalMs() / 2`,
+  the same formula the initiator's retry timer uses, on the session clock `connected_time_ms_`) of the
+  last replay is the transmission already answered. Distinct retries are at least one interval apart;
+  the two decoders' latencies differ by seconds.
+- INV-HANDSHAKE-HALFOPEN-001 (INVARIANTS.md).
+
+**Test.** `StreamingMCDPSK`: the half-open fallback case now runs for a DBPSK CONNECT and for a 16-FSK
+retry (delivered once, flagged 16-FSK, measurement-clean, a repeated copy delivered again; failed before).
+`ConnectionAdaptive` `test_duplicate_connect_replays_once_per_peer_transmission`: a copy 1.5 s later is
+not replayed, the next retry half an interval later is (failed before: two replays). `DualListenEngine`:
+a half-open ModemEngine hears a 16-FSK retry (as 16-FSK). **GUI proof pending:** a half-open responder
+whose initiator retries on 16-FSK (fading low-SNR connect): one "re-sending cached CONNECT_ACK" per retry.
+
+---
+
 ## 2026-12-06: setOFDMConfig parks the waveform it replaces (BUG-CHIRP-SEARCH-SEGV residual)
 
 **What was broken.** `StreamingDecoder::setOFDMConfig` runs on the protocol / GUI thread
