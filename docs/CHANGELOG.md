@@ -70,6 +70,31 @@ dropped the count argument; none was left passing it into the `cw_count` slot.
 - Full build (Release); `ctest --test-dir build -j3 -E "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`: 131/131 pass.
 - Replay corpus, base 4388e0b5 vs this change (`tools/replay_corpus.sh`, 16 cases x 2 stations): IDENTICAL, 32 of 32 bundles decode to the same frame sequence.
 
+## 2026-12-06: setOFDMConfig parks the waveform it replaces (BUG-CHIRP-SEARCH-SEGV residual)
+
+**What was broken.** `StreamingDecoder::setOFDMConfig` runs on the protocol / GUI thread
+(`ModemEngine::setWaveformMode` / `setDataMode`) and assigned `waveform_` inline, destroying the object
+the decode thread may be inside: its search calls the waveform through a raw pointer without the ring
+mutex, which guards the ring, not the pointer. The use-after-free `setMode` was fixed for in 79fe2874
+(BUG-DISCONNECT-WAVEFORM-SWAP-SIGSEGV), left in the one other off-thread swap. Reachable only on a
+non-connected OFDM decoder (it returns early in MC-DPSK mode, and a connected one is reconfigured through
+the deferred `setConnectedOFDMMode`), so no crash is attributed to it; found in the 2026-12-06 triage.
+
+**What changed.** `setOFDMConfig` builds and configures the new waveform (carrier mask included) before
+publishing it, and moves the replaced one into `retired_waveforms_`, which the decode thread frees at the
+top of its next `processBuffer` where no waveform call is in flight - setMode's pattern. Swap semantics
+are unchanged; only the free is postponed. Not a TSan-clean design (the `unique_ptr` itself is still
+written under the ring mutex and read without it, as in `setMode`); what it removes is the destruction
+under a running search.
+
+**Test.** CTest `StreamingConfig`, new `test_ofdm_config_retires_the_replaced_waveform`: on a
+non-connected OFDM decoder, `setOFDMConfig` rebuilds the waveform, the replaced one is parked (count +1;
+failed before the fix) and still a live object; then a decode thread runs its search on fed audio while
+the main thread calls `setOFDMConfig` 150 times (a smoke test in Release, the use-after-free check under
+the CI's ASan build). StreamingConfig 150/150.
+
+---
+
 ## 2026-12-06: the bandwidth a station answers on is the call's (BUG-STICKY-NARROWBAND-DETECTION)
 
 **What was broken.** One genuine 500 Hz caller made a station narrowband for every later caller until

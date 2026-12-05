@@ -2045,6 +2045,11 @@ demodulator's unused internal chirp search. Residual of the same pattern: `setOF
 `waveform_` inline (`streaming_decoder.cpp:1209-1221`), reachable only on a non-connected OFDM decoder
 (it returns early in MC-DPSK mode); the safe hardening is to retire the old waveform there as `setMode`
 does. The Pi 5 soak named below was never run.
+**Residual closed 2026-12-06:** `setOFDMConfig` now builds the new waveform, then parks the replaced one
+in `retired_waveforms_` for the decode thread to free (setMode's deferred reclamation, 79fe2874) instead
+of destroying it under a running search. CTest `StreamingConfig`
+(`test_ofdm_config_retires_the_replaced_waveform`: the replaced waveform is parked and alive after the
+swap - failed before - and a decode thread searches while the main thread reconfigures 150 times).
 
 Two GUI crashes (ips 2026-11-11 08:49 and 10:57, a single-decoder build): the decode thread in
 `ChirpSync::detectChirpTemplateFFT` (MC-DPSK `detectSync`) faulted at address 0 while the main thread
@@ -2890,7 +2895,8 @@ Do not promote or rerun this exact design; see `IONOS_MPG20_CAMPAIGN_2026_08_04.
 
 **Moved from Active Issues 2026-12-06 (triage): FIXED** (2026-07-29, 79fe2874), as its heading says:
 `setMode` retires the old waveform (`streaming_decoder.cpp:974-976`) and frees it on the decode thread
-(`:576-581`). Residual of the same pattern: `setOFDMConfig` (`:1209-1221`, see BUG-CHIRP-SEARCH-SEGV).
+(`:576-581`). Residual of the same pattern: `setOFDMConfig` (`:1209-1221`, see BUG-CHIRP-SEARCH-SEGV;
+closed 2026-12-06, it parks the replaced waveform too).
 
 **Symptom.** `ultra_gui` segfaults in the RX decode thread during DISCONNECT teardown.
 Crash report `~/Library/Logs/DiagnosticReports/ultra_gui-2026-07-28-220448.ips`:

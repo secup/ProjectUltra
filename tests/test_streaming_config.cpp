@@ -6,11 +6,13 @@
 #include "waveform/ofdm_chirp_waveform.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 using namespace ultra;
@@ -1002,6 +1004,49 @@ void test_decoder_lifecycle_clears_anchored_backstop_epoch() {
           "connection epoch transition must clear the absolute arm timestamp");
 }
 
+// BUG-CHIRP-SEARCH-SEGV residual: setOFDMConfig runs on the protocol / GUI thread and replaced
+// waveform_ inline, destroying the object the decode thread may be searching inside (it calls the
+// waveform through a raw pointer without the ring mutex) - the use-after-free setMode was fixed for
+// (BUG-DISCONNECT-WAVEFORM-SWAP-SIGSEGV, deferred reclamation). The replaced waveform must be parked
+// for the decode thread to free at the top of its next iteration, like setMode's.
+void test_ofdm_config_retires_the_replaced_waveform() {
+    // A non-connected OFDM decoder: the one state in which setOFDMConfig rebuilds the waveform.
+    StreamingDecoder decoder;
+    decoder.setMode(protocol::WaveformMode::OFDM_CHIRP, false);
+    const IWaveform* searched = decoder.waveformForTesting();
+    const size_t parked_before = decoder.retiredWaveformsForTesting();
+    decoder.setOFDMConfig(makeOFDMConfig(Modulation::QPSK, CodeRate::R1_2));
+    CHECK(decoder.waveformForTesting() != nullptr && decoder.waveformForTesting() != searched,
+          "setOFDMConfig rebuilds a non-connected OFDM decoder's waveform");
+    CHECK(decoder.retiredWaveformsForTesting() == parked_before + 1,
+          "the replaced waveform is parked for the decode thread, not destroyed under its search");
+    // The decode thread may still be inside it: it is alive (a freed object fails under ASan).
+    CHECK(searched->getSamplesPerSymbol() > 0, "the replaced waveform is still a live object");
+
+    // And under a running decode thread: its chirp search runs while the main thread keeps
+    // reconfiguring (a smoke test here; the use-after-free check under the sanitizer build).
+    std::atomic<bool> stop{false};
+    std::thread decode([&] {
+        while (!stop.load()) decoder.processBuffer();
+    });
+    std::vector<float> chunk(960);
+    uint32_t lcg = 12345;
+    for (int i = 0; i < 150; ++i) {
+        for (auto& v : chunk) {
+            lcg = lcg * 1664525u + 1013904223u;
+            v = (static_cast<float>(lcg >> 8) / 16777216.0f - 0.5f) * 0.02f;
+        }
+        decoder.feedAudio(chunk.data(), chunk.size());
+        decoder.setOFDMConfig(makeOFDMConfig(Modulation::QPSK,
+                                             (i % 2) ? CodeRate::R1_2 : CodeRate::R2_3));
+    }
+    stop.store(true);
+    decoder.stop();
+    decode.join();
+    CHECK(decoder.waveformForTesting() != nullptr,
+          "the decoder survives reconfiguration under a running search");
+}
+
 void test_control_only_teardown_accepts_control_and_rejects_data_fallback() {
     constexpr Modulation kDataMod = Modulation::QAM8;
     constexpr CodeRate kDataRate = CodeRate::R2_3;
@@ -1319,6 +1364,7 @@ int main() {
     test_descriptor_mode_hop_preserves_live_geometry();
     test_timeout_abort_retires_descriptor_before_callback();
     test_decoder_lifecycle_clears_anchored_backstop_epoch();
+    test_ofdm_config_retires_the_replaced_waveform();
     test_control_only_teardown_accepts_control_and_rejects_data_fallback();
     test_control_only_transition_retires_stale_data_wait_for_disconnect_ack();
     test_evm_is_finalized_and_consumed_on_its_own_frame();

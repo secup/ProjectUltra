@@ -1211,22 +1211,33 @@ void StreamingDecoder::setOFDMConfig(const ModemConfig& config) {
         return;
     }
 
+    // This runs on the protocol / GUI thread while the decode thread may be searching inside the
+    // current waveform through a raw pointer, without this mutex (it guards the ring, not the
+    // pointer). The new waveform is configured before it is published, and the replaced one is
+    // parked for the decode thread to free at the top of its next iteration - setMode's deferred
+    // reclamation (BUG-DISCONNECT-WAVEFORM-SWAP-SIGSEGV); assigned inline, it was destroyed under
+    // the search (the residual of BUG-CHIRP-SEARCH-SEGV).
+    std::unique_ptr<IWaveform> next;
     if (mode_ == protocol::WaveformMode::OFDM_CHIRP) {
-        waveform_ = std::make_unique<OFDMChirpWaveform>(config);
+        next = std::make_unique<OFDMChirpWaveform>(config);
         LOG_MODEM(INFO, "StreamingDecoder: OFDM_CHIRP config set (FFT=%d, carriers=%d)",
                   config.fft_size, config.num_carriers);
     } else if (mode_ == protocol::WaveformMode::OFDM_NARROW) {
-        waveform_ = std::make_unique<OFDMChirpWaveform>(config, protocol::WaveformMode::OFDM_NARROW);
+        next = std::make_unique<OFDMChirpWaveform>(config, protocol::WaveformMode::OFDM_NARROW);
         LOG_MODEM(INFO, "StreamingDecoder: OFDM_NARROW config set (FFT=%d, carriers=%d)",
                   config.fft_size, config.num_carriers);
     } else {
         LOG_MODEM(WARN, "StreamingDecoder: unexpected OFDM mode %d; defaulting to OFDM-CHIRP",
                   static_cast<int>(mode_));
-        waveform_ = std::make_unique<OFDMChirpWaveform>(config);
+        next = std::make_unique<OFDMChirpWaveform>(config);
+    }
+    if (next) {
+        next->setCarrierMask(carrier_mask_);
     }
     if (waveform_) {
-        waveform_->setCarrierMask(carrier_mask_);
+        retired_waveforms_.push_back(std::move(waveform_));
     }
+    waveform_ = std::move(next);
 }
 
 void StreamingDecoder::setConnectedOFDMMode(protocol::WaveformMode mode,

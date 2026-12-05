@@ -465,6 +465,10 @@ public:
     uint32_t rungFallbacksForTesting() const { return rung_fallbacks_; }
     uint32_t rungAdoptionsForTesting() const { return rung_adoptions_; }
     DecoderState stateForTesting() const { return state_; }
+    // The waveform the decode thread searches with, and the replaced ones parked for it to free
+    // (retired_waveforms_, deferred reclamation).
+    const IWaveform* waveformForTesting() const { return waveform_.get(); }
+    size_t retiredWaveformsForTesting() const { return retired_waveforms_.size(); }
     int pendingTotalCodewordsForTesting() const { return pending_total_cw_; }
     size_t waveformFrameSamplesForTesting(int cw_count) const {
         return waveform_
@@ -1575,7 +1579,8 @@ private:
     // Retired objects park here instead of being freed at the swap, and are released at
     // the top of processBuffer() on the DECODE thread, where no waveform call can be in
     // flight. Swap semantics are unchanged — only the free is postponed. Bounded: at most
-    // one entry per mode change, cleared on the next decode iteration.
+    // one entry per off-thread swap (setMode, setOFDMConfig, endCallBandwidth), cleared on the
+    // next decode iteration.
     std::vector<std::unique_ptr<IWaveform>> retired_waveforms_;
     // A waveform reset requested off the decode thread (reset() from the protocol/host thread),
     // applied by the decode thread at the top of processBuffer (BUG-DECODER-RESET-MID-DECODE).
