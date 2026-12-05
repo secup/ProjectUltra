@@ -1,3 +1,4 @@
+#include "env_compat.hpp"
 #include "diagnostics/audio_ring.hpp"
 #include "diagnostics/event_buffer.hpp"
 #include "diagnostics/diagnostics_recorder.hpp"
@@ -165,9 +166,7 @@ void test_session_summary_failed_handshake_fixture() {
 void test_recorder_writes_journal_and_summary() {
     ultra::test::TempDir tmp("ultra_diag_recorder");
     CHECK(tmp.valid(), "temp dir should be available");
-#ifndef _WIN32
-    setenv("ULTRA_DIAGNOSTICS_DIR", tmp.path().string().c_str(), 1);
-#endif
+    setenv("ULTRA_DIAGNOSTICS_DIR", tmp.path().string().c_str(), 1);  // env_compat: Windows too
 
     ultra::diagnostics::SessionMeta meta;
     meta.app_name = "test";
@@ -185,9 +184,7 @@ void test_recorder_writes_journal_and_summary() {
     CHECK(summary.text.find("Session outcome: CONNECTED") != std::string::npos,
           "recorder summary should include outcome");
     recorder.stop();
-#ifndef _WIN32
     unsetenv("ULTRA_DIAGNOSTICS_DIR");
-#endif
 }
 
 void test_tombstone_parser() {
@@ -226,9 +223,7 @@ void test_retention_prunes_session_directories() {
     namespace fs = std::filesystem;
     ultra::test::TempDir tmp("ultra_diag_retention");
     CHECK(tmp.valid(), "temp dir should be available");
-#ifndef _WIN32
-    setenv("ULTRA_DIAGNOSTICS_DIR", tmp.path().string().c_str(), 1);
-#endif
+    setenv("ULTRA_DIAGNOSTICS_DIR", tmp.path().string().c_str(), 1);  // env_compat: Windows too
     const fs::path sessions = tmp.path() / "sessions";
     fs::create_directories(sessions);
     const auto now = fs::file_time_type::clock::now();
@@ -274,9 +269,7 @@ void test_retention_prunes_session_directories() {
     CHECK(!fs::exists(ancient.first) && !fs::exists(ancient.second),
           "a session older than 30 days is gone");
     recorder.stop();
-#ifndef _WIN32
     unsetenv("ULTRA_DIAGNOSTICS_DIR");
-#endif
 }
 
 int main() {
