@@ -370,8 +370,8 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
     // 1. Training symbols are identical in freq domain but not time domain
     // 2. Mixer phase advancement between symbols causes spurious phase
     //
-    // TODO: Implement proper two-stage CFO using cyclic prefix correlation
-    // or frequency-domain phase estimation after initial CFO correction.
+    // The second stage is the LTS residual-CFO correction applied after this coarse value
+    // (src/ofdm/lts_cfo_update.hpp; the whole chain in docs/CFO_CORRECTION_FLOW.md).
     if (impl_->chirp_cfo_estimated) {
         LOG_SYNC(INFO, "Using chirp CFO: %.1f Hz (trusted)", impl_->freq_offset_hz);
     } else if (training_symbols >= 2 && std::abs(impl_->freq_offset_hz) < 0.1f) {

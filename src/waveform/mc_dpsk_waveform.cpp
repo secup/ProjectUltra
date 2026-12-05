@@ -345,9 +345,8 @@ float MCDPSKWaveform::estimatedCFO() const {
 }
 
 std::vector<std::complex<float>> MCDPSKWaveform::getConstellationSymbols() const {
-    // MC-DPSK demodulator doesn't track constellation symbols
-    // For now, return empty vector
-    // TODO: Add constellation tracking to MultiCarrierDPSKDemodulator if needed for GUI
+    // MC-DPSK has no constellation display: its decisions are differential (DBPSK/DQPSK phase
+    // steps) or 16-FSK tone indices, not points on a coherent constellation.
     return {};
 }
 
