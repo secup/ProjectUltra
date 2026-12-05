@@ -21,6 +21,74 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
   measured-noise LLR residual.
 - Verified: ctest 129/129; replay corpus IDENTICAL against 2f315775.
 
+## 2026-12-05: connection_policy.hpp and multi_carrier_dpsk.hpp split into themed headers (pure move)
+
+**Why:** `src/protocol/connection_policy.hpp` (2673 lines) and `src/psk/multi_carrier_dpsk.hpp`
+(2406 lines) were the two largest headers in the tree, each mixing several unrelated subjects. No
+behaviour change: code and comments moved verbatim; the only new text is a one-line comment at the
+top of each new file.
+
+**Changed:**
+- `connection_policy.hpp` is an umbrella that includes eight themed headers, in dependency order
+  (namespace `ultra::protocol::connection_policy` unchanged, no call site touched):
+  - `connection_policy_channel.hpp` (119 lines): fading-index channel class (`classifyChannel`,
+    `fadingLabel`), ITU design Doppler, coherence time, the coherence-adjusted fading index,
+    `isNearAwgnOFDM`.
+  - `connection_policy_timing.hpp` (570): PHY geometry constants (wideband / 500 Hz OFDM, MC-DPSK
+    preambles), frame and burst airtime (`wideOFDMFrameTiming`, `wideOFDMWireBurstSamples`,
+    `narrowOFDMFrameTiming`, `mcDpskFrameTiming`), the burst frame budget and airtime ceiling, the
+    CW-count policy (`recommendCWCount*`), `sessionDataRateBps`.
+  - `connection_policy_tx.hpp` (179): TX lead-in / tail guards and their sample arithmetic,
+    `ownTxReleaseMs`, the software ALC.
+  - `connection_policy_arq.hpp` (599): ARQ windows (`ofdmWindowSize`, `narrowOFDMArqWindowFrames`,
+    `mcDpskWindowSizeForTiming`, the tone-ACK mask cap), ACK timeouts and SACK holds (wideband,
+    unified burst, 500 Hz, MC-DPSK), listen-before-ACK, the anchored-burst backstop, retransmission
+    trough pacing, the singleton-descriptor resend rules.
+  - `connection_policy_rungs.hpp` (313): MC-DPSK rungs and up-step margins, the tone ACK's session
+    rung words, `McDpskRateController` and probe pacing, `mcDpskRungBelow`, the 500 Hz rung commands
+    (`flatFadingRungCommand`, `narrowRungCap`, steadiness bounds).
+  - `connection_policy_follow.hpp` (160): `UpCrossingGate` and the down-crossing's ski-rental timing.
+  - `connection_policy_connect_snr.hpp` (525): reading scales (`kOfdmLegacyAnchorScaleOffsetDb`,
+    `kMcDpskReadingBelowChannelDb`), `ConnectSnrPool`, the stale wire sentinel, the selection SNR
+    basis (`dialEquivalentSnrDb`, `connectSelectionSnrDb`).
+  - `connection_policy_selection.hpp` (357): `LadderRung` / `ladderRungForId`, the ladder pick
+    (`selectLadderRung`, `mcDpskLadderRung`, `selectLadderRungPaprCorrected`), mode negotiation,
+    `committedModulationFor`, the scripted-disconnect grace.
+- `multi_carrier_dpsk.hpp` keeps its file comment and includes:
+  - `multi_carrier_dpsk_config.hpp` (206): `MultiCarrierDPSKConfig`, `kMfskOverDbpskReadingDb`,
+    `mc_dpsk_presets`.
+  - `multi_carrier_dpsk_modulator.hpp` (67) and `multi_carrier_dpsk_demodulator.hpp` (500): the two
+    classes, member layout unchanged. Constructors, accessors, the nested structs and the per-symbol
+    helpers (`demodulateOneSymbol`, `noiseBinPowers`, `dpskPhaseError`, `logBesselI0`) stay inline.
+  - New `src/psk/multi_carrier_dpsk.cpp` (1720, in `ultra_core`): the 25 large member functions
+    (modulator: preamble / training / reference, `modulate`, `modulateMfsk`; demodulator: `process`,
+    `reset`, `demodulateSoft`, `demodulateMfskSoft`, `jointMfskSoftBits`, the SNR and noise-bin
+    estimators, ...). Bodies verbatim, one indent level less; only the declarators changed (class
+    qualification, `static` and default arguments left on the declaration). They were compiled into
+    every TU (and every test target's copy of the streaming decoder) that used them; now once.
+
+**Verification:**
+- Verbatim check (non-blank, non-`#include` lines, whitespace-stripped, old file vs union of new
+  files): connection_policy - nothing removed, only the new files' `#pragma once`, namespace lines and
+  header comments added; multi_carrier_dpsk - the only other differences are the 25 moved
+  declarators (header declaration + qualified `.cpp` definition).
+- Every new header compiles on its own (`-Wall -Wextra -fsyntax-only`); build clean, no new warnings.
+- Machine code: the `__text` section of 24 of 27 compared objects (every `connection*.cpp`,
+  `modem_engine`, `station_core`, the streaming encoder / decoder / OFDM decode, `waveform_factory`,
+  ...) is byte-identical before and after. Three objects differ: `mc_dpsk_waveform`,
+  `mcdpsk_data_combiner` and `streaming_mcdpsk_decode`. They used to compile the MC-DPSK member
+  functions inline and now call them in `multi_carrier_dpsk.cpp`.
+- `ctest --test-dir build -j2 -E "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`:
+  129/129 passed.
+- `tools/replay_corpus.sh` before / after, `--compare`: IDENTICAL (30 bundles, every waveform family).
+- Rebuild (Release, `-j2`, niced). Touching `multi_carrier_dpsk.hpp` rebuilds 294-296 TUs: 157 s
+  before, 154 s after. Editing a demodulator body now rebuilds one TU (`multi_carrier_dpsk.cpp`) in
+  7.7 s; before, that edit was a header edit and took the 157 s rebuild. Touching both old headers:
+  170 s before, 165 s after.
+- Docs: MODEM_INFRASTRUCTURE_MAP preamble names the umbrellas and where their symbols now live. Its
+  `connection_policy.hpp:785/782/792` refs (stale before the split) now point to
+  `connection_policy_rungs.hpp:128/138` and `connection_policy_timing.hpp:68`.
+
 ## 2026-12-05: the OFDM presets are coherent; the default OFDM waveform is the production geometry; unused presets deleted
 
 - `presets::balanced()`, which ModemEngine and the GUI app install, said `DQPSK` ("Differential for

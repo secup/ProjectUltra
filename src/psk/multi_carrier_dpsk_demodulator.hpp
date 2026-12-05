@@ -1,0 +1,500 @@
+#pragma once
+
+// multi_carrier_dpsk_demodulator.hpp - the MC-DPSK / M-FSK demodulator (large bodies in the .cpp).
+
+#include "multi_carrier_dpsk_config.hpp"
+#include "sync/cfo_acquisition.hpp"
+#include "ultra/types.hpp"
+#include "ultra/dsp.hpp"
+#include "ultra/logging.hpp"
+#include "sync/chirp_sync.hpp"
+#include <cstdlib>
+#include <vector>
+#include <complex>
+#include <cmath>
+#include <random>
+#include <algorithm>
+#include <limits>
+
+namespace ultra {
+
+// Multi-Carrier DPSK Demodulator
+// Follows OFDM demodulator pattern: process() feeds samples, returns true when frame ready
+class MultiCarrierDPSKDemodulator {
+public:
+    enum class State {
+        IDLE,           // Looking for chirp preamble
+        GOT_CHIRP,      // Chirp found, waiting for training + ref + data
+        FRAME_READY     // Frame demodulated, soft bits available
+    };
+
+    explicit MultiCarrierDPSKDemodulator(const MultiCarrierDPSKConfig& cfg)
+        : config_(cfg)
+        , carrier_freqs_(cfg.getCarrierFreqs())
+        , prev_symbols_(cfg.num_carriers, Complex(1.0f, 0.0f))
+        , chirp_sync_(cfg.getChirpConfig())
+        , state_(State::IDLE)
+        , cfo_hz_(0.0f)
+        , chirp_position_(-1)
+    {
+        // Calculate expected sizes
+        chirp_samples_ = chirp_sync_.getTotalSamples();
+        training_samples_ = cfg.training_symbols * cfg.samples_per_symbol;
+        ref_samples_ = cfg.samples_per_symbol;
+        preamble_samples_ = chirp_samples_ + training_samples_ + ref_samples_;
+    }
+
+    // Process incoming samples (like OFDM demodulator)
+    // Returns true when a frame is ready (soft bits available)
+    bool process(SampleSpan samples);
+
+    // Get soft bits from demodulated frame
+    // Untracked counterpart of the last demodulateSoft() output (empty unless the residual
+    // tracker applied a correction). Consumed once.
+    std::vector<float> takeUntrackedSoftBits() { return std::move(untracked_soft_bits_); }
+
+    std::vector<float> getSoftBits() {
+        auto result = std::move(soft_bits_);
+        soft_bits_.clear();
+        if (state_ == State::FRAME_READY) {
+            state_ = State::IDLE;
+        }
+        return result;
+    }
+
+    // Check if synchronized (found chirp)
+    bool isSynced() const {
+        return state_ == State::GOT_CHIRP || state_ == State::FRAME_READY;
+    }
+
+    // Check if has pending data to process
+    bool hasPendingData() const {
+        return !sample_buffer_.empty() || state_ != State::IDLE;
+    }
+
+    // Get estimated CFO
+    float getEstimatedCFO() const { return cfo_hz_; }
+    bool hasEstimatedSNR() const { return last_snr_valid_; }
+    float getEstimatedSNR() const { return last_snr_db_; }
+
+    // Data-aided fade-averaged SNR over the last demodulated DATA span (#58 /
+    // BUG-CONNECT-SNR-VARIANCE). Unlike the training estimate (~170 ms = ONE
+    // fade state), this averages per-symbol differential SNR linearly across
+    // the whole frame (a CONNECT frame spans seconds ~ multiple coherence
+    // times) -> fade-averaged by construction. Validity here means "enough
+    // data symbols were measured"; the CONSUMER must additionally gate on the
+    // frame's LDPC decode success (decode-then-measure) before trusting it.
+    bool hasDataAidedSNR() const { return last_data_aided_snr_valid_; }
+    float getDataAidedSNRdB() const { return last_data_aided_snr_db_; }
+
+    // PHYSICAL in-band channel SNR (handoff §2): pure power ratio of the
+    // received training span vs an externally supplied noise reference —
+    // no phase model, so unlike the training/data-aided estimators it reads
+    // the CHANNEL's S:N, not the demod-usable margin. The reference must be
+    // measured at BURST TIME on the same chain (the decoder's inter-chirp-gap
+    // RMS): S:N-holding channel simulators scale idle noise differently from
+    // burst noise, and real-radio fade state matches only within the frame.
+    void setNoiseReferenceRMS(float rms) { noise_ref_rms_ = rms; }
+    float noiseReferenceRMS() const { return noise_ref_rms_; }
+    bool hasPhysicalSNR() const { return last_physical_snr_valid_; }
+    // The last DPSK frame's noise-referenced in-band SNR (noise bins, ratio of the means) and the
+    // CV of its per-symbol noise level (0 on stationary noise, large under atmospheric crashes).
+    bool hasNoiseBinSNR() const { return last_noise_bin_snr_valid_; }
+    float getNoiseBinSNRdB() const { return last_noise_bin_snr_db_; }
+    float getNoiseLevelCV() const { return noise_bin_level_cv_; }
+    float getNoiseBinMeanSNRdB() const { return noise_bin_mean_snr_db_; }  // ratio of the means
+    // The last frame's noise as the decoder saw it: each data symbol's level over the frame mean
+    // (shrunk, NoiseLevelProfile) and the mean as a white-noise variance per sample at the carriers
+    // (empty / 0 when unmeasured). The up-step margin test adds noise shaped like it.
+    const std::vector<double>& lastNoiseLevels() const { return last_noise_levels_; }
+    double lastNoiseVariancePerSample() const { return last_noise_var_per_sample_; }
+    // Samples from the start of a frame span (training) to its first data symbol.
+    size_t preambleSamples() const { return training_samples_ + ref_samples_; }
+    float getPhysicalSNRdB() const { return last_physical_snr_db_; }
+
+    // Set CFO (from external estimation like dual chirp)
+    void setCFO(float cfo_hz) { cfo_hz_ = cfo_hz; }
+
+    // Set chirp detected externally (bypass internal chirp detection)
+    // Call this when using external detectSync() and passing training+ref+data samples
+    // (not data-only - the demodulator needs training and ref for CFO refinement and reference)
+    void setChirpDetected(float cfo_hz = 0.0f) {
+        cfo_hz_ = cfo_hz;
+        state_ = State::GOT_CHIRP;
+        external_chirp_detected_ = true;  // Flag to adjust offsets in processGotChirp
+        sample_buffer_.clear();  // Clear any stale samples
+    }
+
+    // Get combined fading index (frequency selectivity + temporal variation)
+    // Combines frequency CV (multipath) with temporal CV (Doppler spread)
+    // This separates Good (low Doppler) from Moderate (high Doppler) channels
+    float getFadingIndex() const {
+        float freq_cv = getFrequencyFadingIndex();
+        // beta=1.0 weights temporal variation equally with frequency selectivity
+        // Temporal CV is the key differentiator: Good ~0.02-0.05, Moderate ~0.10-0.20
+        constexpr float beta = 1.0f;
+        return freq_cv + beta * temporal_fading_index_;
+    }
+
+    // Get frequency-domain fading index only (CV of per-carrier magnitudes)
+    float getFrequencyFadingIndex() const;
+
+    // Get temporal fading index only (Doppler-related magnitude variation over time)
+    float getTemporalFadingIndex() const { return temporal_fading_index_; }
+
+    // Check if channel appears to be fading based on combined fading index
+    // threshold: fading index above this is considered "fading" (default 0.65)
+    bool isFading(float threshold = 0.65f) const {
+        return getFadingIndex() > threshold;
+    }
+
+    // Reset state
+    void reset();
+
+    const MultiCarrierDPSKConfig& getConfig() const { return config_; }
+
+    // --- Legacy API for backward compatibility ---
+    // These are used by existing code that manually handles chirp detection
+
+    void processTraining(SampleSpan training);
+
+    void setReference(SampleSpan ref_symbol);
+
+    // log I0(x), the noncoherent tone likelihood (polynomial fits, A&S 9.8.1/9.8.2; |rel err| < 2e-7).
+    static double logBesselI0(double x) {
+        if (x < 3.75) {
+            const double t = (x / 3.75) * (x / 3.75);
+            return std::log(1.0 + t * (3.5156229 + t * (3.0899424 + t * (1.2067492 +
+                            t * (0.2659732 + t * (0.0360768 + t * 0.0045813))))));
+        }
+        const double t = 3.75 / x;
+        return x - 0.5 * std::log(x) +
+               std::log(0.39894228 + t * (0.01328592 + t * (0.00225319 + t * (-0.00157565 +
+                        t * (0.00916281 + t * (-0.02057706 + t * (0.02635537 +
+                        t * (-0.01647633 + t * 0.00392377))))))));
+    }
+
+    // What one M-FSK frame's demodulation saw: every tone's correlator energy per symbol, the frame's
+    // noise s2 and frame-wide signal energy a2 (the EM prior). Copies of the same frame (handshake
+    // retries) are demodulated jointly from these (jointMfskSoftBits).
+    struct MfskObservation {
+        int tones = 0;
+        size_t symbols = 0;
+        std::vector<double> E, mag;  // [symbol * tones + tone]
+        double s2 = 0.0;             // the frame's mean noise per tone
+        std::vector<double> s2_sym;  // each symbol's noise per tone (empty: s2 throughout)
+        double a2 = 0.0;
+        double noiseAt(size_t s) const { return s < s2_sym.size() ? s2_sym[s] : s2; }
+    };
+    const MfskObservation& lastMfskObservation() const { return last_mfsk_observation_; }
+
+    // INV-HANDSHAKE-COMBINE-001: noncoherent M-FSK demodulation of K copies of one frame. Every copy
+    // carries the same tone at each symbol, so the posterior of the sent tone is the product of the
+    // copies' likelihoods (sum of their log-I0 tone metrics), each copy's amplitudes are re-estimated
+    // from that joint posterior (the per-copy EM of demodulateMfskSoft, which at low SNR otherwise
+    // fits noise peaks), and the bit LLRs come from the summed tone metrics. Summing per-copy BIT
+    // LLRs instead throws away the joint tone structure (4 bits ride one tone) before combining.
+    // One copy gives demodulateMfskSoft's bits exactly.
+    //
+    // tone_masks (INV-MCDPSK-DATA-COMBINE-001): copies of one frame whose codewords differ by a KNOWN
+    // bit pattern (a DATA frame resent with another end-of-turn flag: the turbo code is linear, so the
+    // two codewords differ by a fixed pattern). (*tone_masks)[k], when non-null, holds one value per
+    // symbol: copy k sent tone (t XOR mask) where the first copy sent tone t (tones carry bits in
+    // natural binary, so a bit flip is an XOR of the tone index). The masks move only the tone LABELS:
+    // each copy's amplitudes are still estimated over its PHYSICAL neighbouring tones. The bits come
+    // out for the first copy's codeword. nullptr (or a null entry) = the same codeword.
+    static std::vector<float> jointMfskSoftBits(
+        const std::vector<const MfskObservation*>& copies, int bits_per_symbol,
+        const std::vector<const std::vector<uint8_t>*>* tone_masks = nullptr);
+
+    // M-FSK soft demodulation (config_.mfsk_tones). Per symbol time, the complex correlation with
+    // every tone at tone + CFO (the same continuous-CFO correlator as the DPSK carriers). Under
+    // noise each correlator is circular Gaussian with power s2 per symbol; one tone also carries
+    // the signal, amplitude a. The bit LLRs are the exact noncoherent ones: tone metric
+    // log I0(2 a |r| / s2) - a^2 / s2, log-sum-exp over the tones carrying each bit value.
+    //   s2: median of the non-maximal tone energies / ln 2 (exponential median), one value per
+    //       frame (the noise floor does not fade).
+    //   a:  per tone and symbol, EM over the frame: the posterior of the sent tone under the
+    //       current amplitudes, then each tone's a^2 from its posterior-weighted excess energy
+    //       over +-kWin symbols and the neighbouring tones (a fade moves in time and frequency),
+    //       with one frame-wide observation as a prior so a sparse window stays sane. Frame-wide
+    //       a^2 = E[sum of tone energies] - M s2, unbiased at any SNR (the maximal tone is often a
+    //       noise peak at low SNR). Measured (tools/mfsk_proto): 16-FSK R1/2 decodes
+    //       20/20 at the GUI gate's -10 dB AWGN on a peak-limited TX.
+    std::vector<float> demodulateMfskSoft(SampleSpan data);
+
+    std::vector<float> demodulateSoft(SampleSpan data);
+
+    std::vector<float> demodulateDataOnly(SampleSpan data);
+
+    // PHYSICAL SNR of a burst continuation frame: the same payload-referenced power ratio as the
+    // training span's (handoff §2 option (a): the data section carries the training's power, every
+    // carrier at unit amplitude), over this frame's own data span against the burst-time noise
+    // reference. A continuation has no training span; keeping the first frame's latch would
+    // re-publish one ~85 ms snapshot for every frame of a burst, so the follow pick would count one
+    // fade state several times and the decoder's distribution ring would hold duplicates.
+    // Per-frame semantics: a frame that cannot measure publishes nothing.
+    void updateDataSpanPhysicalSNR(SampleSpan data);
+
+private:
+    MfskObservation last_mfsk_observation_;  // the last demodulateMfskSoft frame (joint combining)
+    // Process in IDLE state - look for chirp
+    bool processIdle();
+
+    // Process in GOT_CHIRP state - wait for complete frame
+    bool processGotChirp();
+
+    void updateTrainingSNREstimate(SampleSpan training);
+
+    // Data-aided fade-averaged SNR over the demodulated DATA span (#58 /
+    // BUG-CONNECT-SNR-VARIANCE). updateTrainingSNREstimate above measures ONLY
+    // the ~170 ms training preamble = ONE fade state (Tc ~ 4.2 s on Good), so
+    // connect-time snapshots spread ~10 dB pick-to-pick on a fading rig. A
+    // CONNECT frame's 4 CWs span seconds (> Tc), so a per-symbol estimate
+    // averaged LINEARLY over the whole frame is fade-averaged by construction,
+    // with zero handshake latency (decode-then-measure).
+    //
+    // Differential-level design (immune to channel drift across the frame — no
+    // static channel reconstruction): per (symbol, carrier) the differential
+    // product d = curr * conj(prev) is already reduced to a UNIT phasor
+    // (pass 1 normalizes carrier outputs), so the error to the nearest
+    // constellation point (hard decision on d's phase; DBPSK 2 points, DQPSK 4
+    // points, from config_.bits_per_symbol) is the chord
+    //   |e|^2 = |exp(j*phi) - exp(j*phi_hat)|^2 = 4 sin^2(phi_err/2) ~ phi_err^2,
+    // a PHASE-only residual. Calibration from first principles: with
+    // per-carrier post-correlator SNR rho, each coherent phase has variance
+    // 1/(2*rho) (only the tangential noise half moves the phase); the
+    // differential doubles it -> E[phi_err^2] ~ 1/rho. So
+    //   SNR_diff(sym) = signal/error = num_carriers / sum_c |e_c|^2
+    // estimates rho DIRECTLY: the magnitude normalization discards the radial
+    // noise half, which exactly cancels the differential +3.01 dB doubling (the
+    // naive "SNR = 2 x SNR_diff" applies only to a non-normalized error vector).
+    // Three analytic corrections, all derived from parameters in scope (no
+    // per-modulation constants — CLAUDE.md adaptivity rule):
+    //   * deterministic ICI: the carriers are NOT orthogonal on the symbol grid
+    //     (spacing is not a multiple of the symbol rate), so each carrier's
+    //     correlator leaks neighbor power |G(df)|^2 = (sin(pi*df*T) /
+    //     (Nsps*sin(pi*df/fs)))^2 — a geometry-computable error floor
+    //     (~-29 dB/carrier for the 8x1024 CONNECT geometry, CONFIRMED: the
+    //     measured high-SNR excess error 1.1-1.4e-3 matches the computed
+    //     1.25e-3). It enters the phase-error metric exactly like noise
+    //     (tangential half, doubled by the differential), so subtract the
+    //     computed sum from the measured error power.
+    //   * block averaging: per-symbol inversion has only num_carriers
+    //     chi-square dof -> heavy-tailed 1/x bias and an unstable ICI
+    //     subtraction. Average the error over ~0.2 s blocks first: >= 8x
+    //     symbols the dof, still << Tc of every supported channel (Good ~4.2 s,
+    //     Moderate ~1 s), so the linear block-SNR average stays fade-averaged
+    //     by construction. Remaining inverse-chi-square bias k/(k-2) (k = block
+    //     dof) is corrected analytically.
+    //   * in-band basis: each carrier's symbol correlator has noise bandwidth
+    //     = symbol_rate and the TX power splits across num_carriers, so
+    //     SNR_inband = rho * num_carriers * symbol_rate / B (B = inBandNoiseBandwidthHz, same 50-2950 Hz
+    //     passband convention as updateTrainingSNREstimate / the AWGN truth).
+    // Hard-decision bias: see tests/test_mcdpsk_snr_calibration.cpp.
+    void updateDataAidedSNREstimate(const std::vector<float>& cached_phases,
+                                    const std::vector<float>& theta_c,
+                                    const std::vector<float>& psi_per_sym,
+                                    int valid_symbols);
+
+    // ── The noise the decoder sees (INV-MCDPSK-NOISE-BINS-001) ──
+    // The 8 DPSK carriers occupy 8 of the ~60 symbol-rate bins of the band; the bins between them
+    // hold only noise. One bin sits m symbol-rate bins above each carrier (and one m below the
+    // lowest): an integer number of bins from that carrier, where a Hann window's spectrum is zero
+    // (orthogonal over a symbol), and at least kNoiseBinMinOffsetBins from the next one (Hann
+    // sidelobes -49 dB at 3.1 bins). Their power, symbol by symbol, is the noise every cell of that
+    // symbol carries - an atmospheric crash included, at its real power - with no decision in it.
+    // Measuring the noise anywhere else misses what the decoder sees: the inter-chirp gap is one
+    // ~60 ms snapshot (on an 80 m QRN recording at a true 0 dB it read the CONNECT 5-8 dB high),
+    // and the median of the decided-step residuals is the noise BETWEEN crashes, so the crashes'
+    // power fluctuation read as fading (0.26-0.39, a Good class at 0 dB: the connect pick then
+    // lifted the reading 6.6 dB into OFDM).
+    static constexpr double kNoiseBinMinOffsetBins = 2.0;  // the Hann main lobe's half width
+    struct NoiseBinPlan {
+        bool valid = false;
+        std::vector<double> freqs_hz;
+        std::vector<double> window;
+        double window_sum = 1.0;
+        double rect_equiv = 1.0;  // |X|^2 x this = noise power on the carrier correlator's scale
+    };
+
+    const NoiseBinPlan& noiseBinPlan();
+
+    void noiseBinPowers(const float* samples, const NoiseBinPlan& plan, double* out) const {
+        const double fs = static_cast<double>(config_.sample_rate);
+        const int n = config_.samples_per_symbol;
+        for (size_t j = 0; j < plan.freqs_hz.size(); ++j) {
+            const double w0 = -2.0 * M_PI * (plan.freqs_hz[j] + static_cast<double>(corr_cfo_hz_)) / fs;
+            const std::complex<double> rot(std::cos(w0), std::sin(w0));
+            std::complex<double> z(1.0, 0.0), acc(0.0, 0.0);
+            for (int i = 0; i < n; ++i) {
+                acc += (plan.window[static_cast<size_t>(i)] * static_cast<double>(samples[i])) * z;
+                z *= rot;
+            }
+            out[j] = std::norm(acc / plan.window_sum) * plan.rect_equiv;
+        }
+    }
+
+    // The decided-constellation phase error of a differential phase (DBPSK / DQPSK), in (-pi, pi].
+    float dpskPhaseError(float phase) const {
+        while (phase > static_cast<float>(M_PI)) phase -= 2.0f * static_cast<float>(M_PI);
+        while (phase < -static_cast<float>(M_PI)) phase += 2.0f * static_cast<float>(M_PI);
+        float e;
+        if (config_.bits_per_symbol == 2) {
+            const float q = static_cast<float>(M_PI) / 2.0f;
+            const float shifted = phase - static_cast<float>(M_PI) / 4.0f;
+            e = phase - (std::round(shifted / q) * q + static_cast<float>(M_PI) / 4.0f);
+        } else {
+            e = phase - std::round(phase / static_cast<float>(M_PI)) * static_cast<float>(M_PI);
+        }
+        while (e > static_cast<float>(M_PI)) e -= 2.0f * static_cast<float>(M_PI);
+        while (e < -static_cast<float>(M_PI)) e += 2.0f * static_cast<float>(M_PI);
+        return e;
+    }
+
+    // ── A frame's per-symbol noise level (INV-MCDPSK-NOISE-BINS-001) ──
+    // Input: n_k, an unbiased estimate of symbol k's noise power s_k with relative estimation variance
+    // r (Var(n_k | s_k) = r s_k^2; r = 1/J for the mean of J independent exponential bins). Then
+    //   E[n^2] = E[s^2] (1 + r),   Var_k(n) = Var(s) + r E[s^2],
+    // which separate the noise's own swing (crashes: Var(s)) from the estimation spread. Each n_k is
+    // shrunk toward the frame mean by the share of its spread that is real (empirical Bayes):
+    //   s^_k = mean + beta (n_k - mean),  beta = Var(s) / (Var(s) + r E[s^2]).
+    // Steady noise (Gaussian, fading) has Var(s) ~ 0: s^_k ~ the mean, every consumer behaves as with a
+    // frame-wide noise. Crashes vary far beyond the estimation spread and are followed in full.
+    struct NoiseLevelProfile {
+        bool valid = false;
+        double mean = 0.0;           // the frame's mean noise power (the ratio-of-means reference)
+        double true_var = 0.0;       // Var(s): the noise's own swing
+        double true_sq = 0.0;        // E[s^2]
+        std::vector<double> shrunk;  // s^_k
+        // A cell whose noise is g x s_k and whose signal power averages a2: the part of the cells'
+        // power variance the NOISE explains, Var(s) + E[s^2] + 2 a2 s_mean, on that cell's scale.
+        double noiseVarianceOfPower(double g, double a2) const {
+            return g * g * (true_var + true_sq) + 2.0 * a2 * g * mean;
+        }
+        double levelCv() const { return mean > 0.0 ? std::sqrt(true_var) / mean : 0.0; }
+        // The capacity-equivalent SNR of cells whose MEAN SNR is gamma_mean (signal over the frame's
+        // mean noise) when the noise follows this profile: 2^(mean_k log2(1 + gamma_mean m / s^_k)) - 1.
+        // A decoder that knows each symbol's noise (the LLRs above) extracts this much: the quiet
+        // between crashes carries what the mean noise hides. Equal to gamma_mean on steady noise (s^ ~
+        // m), above it under crashes, never above the mean of the per-symbol ratios; a fade does not
+        // enter (the signal is the frame's mean - the channel class carries fading).
+        double effectiveSnr(double gamma_mean) const {
+            if (!valid || shrunk.empty() || !(gamma_mean > 0.0)) return gamma_mean;
+            double mi = 0.0;
+            for (double s : shrunk) mi += std::log2(1.0 + gamma_mean * mean / std::max(s, 1e-6 * mean));
+            return std::exp2(mi / static_cast<double>(shrunk.size())) - 1.0;
+        }
+    };
+
+    static NoiseLevelProfile noiseLevelProfile(const std::vector<double>& n, size_t count, double r);
+
+    // A 16-FSK frame's per-symbol noise: of the M tones one carries the signal, so the r-th smallest
+    // of the other n = M - 1 (r = ceil(n/2), their median) is order statistic r of n exponentials:
+    // mean s sum_{i<r} 1/(n-i), variance s^2 sum_{i<r} 1/(n-i)^2 (Renyi). Divided by that mean it
+    // is unbiased, relative variance sum 1/(n-i)^2 / (sum 1/(n-i))^2 (0.132 for M = 16, ~7.6
+    // effective bins); the median ignores the signal tone when a weak symbol's strongest tone is noise.
+    static NoiseLevelProfile mfskNoiseProfile(const std::vector<double>& E, size_t nsym, size_t m_sz);
+
+    // The DPSK frame's per-symbol noise from its bins: n_k = the mean of the nc + 1 bins at symbol k,
+    // relative variance sum B_j^2 / (sum B_j)^2 for bins of mean powers B_j (independent exponentials;
+    // = 1/(nc+1) on white noise). The bins' frame means B_j give the band's fixed shape.
+    NoiseLevelProfile dpskNoiseProfile(const std::vector<double>& bins, size_t n_bins, int num_symbols,
+                                       int count, std::vector<double>* bin_mean_out) const;
+
+    // Per-symbol LLR weights: w_k = 2 s_mean / (s^_k + s^_{k-1}), the inverse of the differential
+    // observation's noise (symbols k and k-1) relative to the frame mean. Empty without noise bins.
+    std::vector<double> noiseLevelWeights(const std::vector<double>& bins, size_t n_bins,
+                                          int num_symbols) const;
+
+    // From the noise bins: the temporal fading index and the frame's noise-referenced in-band SNR.
+    // Per carrier c and symbol k, P = |a + n|^2 with n ~ CN(0, g_c s_k): the cells' power varies with
+    // the signal (fading) AND with the noise (crashes). g_c = the mean of carrier c's two neighbouring
+    // bins over the bins' mean (the band's fixed shape: a radio's filter, QRM); s_k the profile.
+    //   Var_k(P) = Var(a^2) + [g^2 (Var(s) + E[s^2]) + 2 a2 g s_mean]   (NoiseLevelProfile),
+    // so the fade's own variance is what remains. On stationary Gaussian noise this is the former
+    // correction Var(P) - 2 a2 s - s^2 exactly. The SNR is the RATIO OF THE MEANS (mean signal power
+    // over mean noise power, the dial convention): a crash counts at its power, a fade at its depth.
+    bool noiseBinFadingAndSnr(const std::vector<Complex>& cached_syms,
+                              const std::vector<double>& bins, size_t n_bins, int valid_symbols,
+                              const std::vector<float>& carrier_mag_sum);
+
+    // Demodulate one symbol period for one carrier
+    // CFO correction: mix at carrier frequency, but the samples have already been
+    // (the CFO is removed inside demodulateOneSymbol; see corr_cfo_hz_)
+    Complex demodulateOneSymbol(const float* samples, int carrier_idx) {
+        // The carrier term restarts at 0 every symbol (the modulator's convention); the CFO term
+        // is CONTINUOUS from the frame origin (corr_origin_), so a dial offset corr_cfo_hz_ is
+        // removed exactly — mixing a REAL signal with a complex exponential needs no Hilbert.
+        const double fs = static_cast<double>(config_.sample_rate);
+        double cfo_phase0 = 0.0;
+        if (corr_cfo_hz_ != 0.0f && corr_origin_ != nullptr) {
+            cfo_phase0 = corr_origin_phase_ + 2.0 * M_PI * static_cast<double>(corr_cfo_hz_) *
+                                                  static_cast<double>(samples - corr_origin_) / fs;
+        }
+        const float phase_inc = static_cast<float>(
+            2.0 * M_PI * (static_cast<double>(carrier_freqs_[carrier_idx]) +
+                          static_cast<double>(corr_cfo_hz_)) / fs);
+
+        Complex sum(0.0f, 0.0f);
+        float phase = static_cast<float>(std::fmod(cfo_phase0, 2.0 * M_PI));
+
+        for (int i = 0; i < config_.samples_per_symbol; i++) {
+            Complex mixer = std::polar(1.0f, -phase);
+            sum += samples[i] * mixer;
+            phase += phase_inc;
+        }
+
+        return sum / (float)config_.samples_per_symbol;
+    }
+
+    MultiCarrierDPSKConfig config_;
+    std::vector<float> carrier_freqs_;
+    std::vector<Complex> prev_symbols_;
+    sync::ChirpSync chirp_sync_;
+
+    // State machine
+    State state_;
+    Samples sample_buffer_;
+    std::vector<float> soft_bits_;
+    float cfo_hz_;
+    // CFO removed inside demodulateOneSymbol: value, the sample that carries phase
+    // corr_origin_phase_, and the phase at the first sample after the last consumed block.
+    float corr_cfo_hz_ = 0.0f;
+    std::vector<float> untracked_soft_bits_;
+    const float* corr_origin_ = nullptr;
+    double corr_origin_phase_ = 0.0;
+    double corr_next_phase_ = 0.0;
+    int chirp_position_;
+    bool external_chirp_detected_ = false;  // True when chirp detected via external detectSync()
+
+    // Per-carrier signal magnitudes (for fading detection)
+    std::vector<float> carrier_magnitudes_;
+
+    // Temporal fading index (Doppler-related magnitude variation over symbols)
+    float temporal_fading_index_ = 0.0f;
+    bool last_snr_valid_ = false;
+    float last_snr_db_ = 0.0f;
+    float noise_ref_rms_ = 0.0f;         // burst-time N (set per frame by the decoder)
+    bool last_physical_snr_valid_ = false;
+    float last_physical_snr_db_ = 0.0f;  // physical channel SNR (dial convention)
+    // #58: data-aided fade-averaged SNR over the last demodulated data span.
+    bool last_data_aided_snr_valid_ = false;
+    float last_data_aided_snr_db_ = 0.0f;
+    NoiseBinPlan noise_plan_;
+    bool noise_plan_built_ = false;
+    bool last_noise_bin_snr_valid_ = false;
+    float last_noise_bin_snr_db_ = 0.0f;
+    float noise_bin_level_cv_ = 0.0f;
+    float noise_bin_mean_snr_db_ = 0.0f;  // the ratio of the means (diagnostic, beside the effective)
+    std::vector<double> last_noise_levels_;
+    double last_noise_var_per_sample_ = 0.0;
+
+    // Precomputed sizes
+    size_t chirp_samples_;
+    size_t training_samples_;
+    size_t ref_samples_;
+    size_t preamble_samples_;
+};
+
+} // namespace ultra
