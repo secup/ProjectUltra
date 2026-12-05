@@ -228,78 +228,6 @@ static bool test_operator_lock_overrides_authority() {
     return true;
 }
 
-// ── RADIO-AGNOSTIC EVM DEMOTE ───────────────────────────────────────────────────
-// The measured OTASim AWGN anchor floors: QPSK R2/3 9.4, R3/4 12.5,
-// 8PSK R2/3 13.7, 16QAM R1/2 14.9, 16QAM R2/3 16.7 dB usable EVM. The table must
-// stay monotonic across the measured rungs, and highestRungSupportedByEvm must map a
-// usable EVM to the densest rung it clears (with the 1 dB hold margin).
-static bool test_evm_floor_table_and_mapping() {
-    TEST("EVM floor table monotonic; supported-rung mapping tracks the anchors");
-    // Measured rungs increase monotonically in usable-EVM floor.
-    const float f_qpsk23 = evmUsableFloorDbForRung(kRungIdxQpskR23);
-    const float f_qpsk34 = evmUsableFloorDbForRung(kRungIdxQpskR34);
-    const float f_8psk23 = evmUsableFloorDbForRung(kRungIdxQam8R23);
-    const float f_16q12 = evmUsableFloorDbForRung(kRungIdxQam16R12);
-    const float f_16q23 = evmUsableFloorDbForRung(kRungIdxQam16R23);
-    if (!(f_qpsk23 < f_qpsk34 && f_qpsk34 < f_8psk23 &&
-          f_8psk23 < f_16q12 && f_16q12 < f_16q23))
-        FAIL("measured EVM floors are not monotonic across the rung ladder");
-    // A usable EVM of 20 dB clears 16QAM R2/3 (16.7); 14 dB does not (needs 15.7 with
-    // margin) but clears 16QAM R1/2 (14.9-1=13.9); 10 dB only QPSK R2/3 (9.4-1=8.4);
-    // 5 dB floors at QPSK R1/4.
-    if (highestRungSupportedByEvm(20.0f, kEvmDemoteHoldMarginDb) < kRungIdxQam16R23)
-        FAIL("20 dB usable EVM must support 16QAM R2/3");
-    if (highestRungSupportedByEvm(14.0f, kEvmDemoteHoldMarginDb) != kRungIdxQam16R12)
-        FAIL("14 dB usable EVM must support 16QAM R1/2 (not R2/3)");
-    if (highestRungSupportedByEvm(10.0f, kEvmDemoteHoldMarginDb) != kRungIdxQpskR23)
-        FAIL("10 dB usable EVM must support QPSK R2/3 only");
-    if (highestRungSupportedByEvm(5.0f, kEvmDemoteHoldMarginDb) != kRungIdxQpskR14)
-        FAIL("5 dB usable EVM must floor at QPSK R1/4");
-    PASS();
-    return true;
-}
-
-// ── GOODPUT-GRADED CRATER (ULTRA_CRATER_GOODPUT_GRADE) ─────────────────────────
-// The break-even delivered fraction is the spectral-efficiency RATIO of adjacent
-// enabled rungs, derived from constellation/code geometry alone. Verifies the
-// derivation (not a memorised table), the floor case, and that a true 0/N crater
-// is still evidence at every rung.
-static bool test_goodput_break_even_is_rate_ratio() {
-    TEST("goodput break-even == spectral-efficiency ratio of adjacent enabled rungs");
-    // eta = modulation bits x code rate, computed independently of the helper.
-    auto eta = [](Modulation m, CodeRate r) {
-        return static_cast<float>(getBitsPerSymbol(m)) * getCodeRateValue(r);
-    };
-    if (std::fabs(rungSpectralEfficiency(kRungIdxQam16R23) - eta(Modulation::QAM16, CodeRate::R2_3)) > 1e-4f)
-        FAIL("rungSpectralEfficiency disagrees with bits x rate");
-    // 16QAM R2/3 (eta 8/3) over 16QAM R1/2 (eta 2) = 0.75: a 7/8 group (0.875) is a
-    // WIN and must not read as rung failure; 5/8 (0.625) is a genuine loss.
-    const float be16 = goodputBreakEvenDeliveredFraction(kRungIdxQam16R23);
-    if (std::fabs(be16 - 0.75f) > 1e-3f)
-        FAIL("16QAM R2/3 break-even must be 0.75 (= eta(16QAM R1/2)/eta(16QAM R2/3))");
-    if (!(0.875f >= be16)) FAIL("7/8 delivery must clear the 16QAM R2/3 break-even");
-    if (!(0.625f < be16)) FAIL("5/8 delivery must fall below the 16QAM R2/3 break-even");
-    // QPSK R3/4 over R2/3 = (2*2/3)/(2*3/4) = 0.889 — a stricter line than the dense
-    // rung, exactly as geometry demands (the step down is smaller, so holding needs
-    // a higher delivered fraction to pay).
-    const float beq = goodputBreakEvenDeliveredFraction(kRungIdxQpskR34);
-    if (std::fabs(beq - (eta(Modulation::QPSK, CodeRate::R2_3) /
-                         eta(Modulation::QPSK, CodeRate::R3_4))) > 1e-3f)
-        FAIL("QPSK R3/4 break-even must equal its adjacent-rung rate ratio");
-    if (!(beq > be16)) FAIL("a smaller rung step must demand a HIGHER delivered fraction");
-    // Floor: nothing below QPSK R1/4, so no delivered fraction is demote evidence.
-    if (goodputBreakEvenDeliveredFraction(kRungIdxQpskR14) != 0.0f)
-        FAIL("the floor rung must have no break-even (nothing below to demote to)");
-    // A true crater is evidence at every rung: 0 delivered < every positive break-even.
-    for (uint8_t i = kRungIdxQpskR12; i < kRungIdxCount; ++i) {
-        const float be = goodputBreakEvenDeliveredFraction(i);
-        if (be > 0.0f && !(0.0f < be))
-            FAIL("a 0/N crater must remain rung-failure evidence at every rung");
-    }
-    PASS();
-    return true;
-}
-
 // ── GROUP-SIZE GATE ───────────────────────────────────────────────────────────────
 // The burst airtime ceiling escalates 8600 -> 11500 ms (N=5 -> N=8) only on proven
 // clean delivery: dense rung (>= QAM8 R2/3) + 2 clean rounds. A robust rung never
@@ -414,8 +342,6 @@ int main() {
     ok &= test_sender_obeys_and_dedups();
     ok &= test_sender_ignores_none_and_garbage();
     ok &= test_operator_lock_overrides_authority();
-    ok &= test_evm_floor_table_and_mapping();
-    ok &= test_goodput_break_even_is_rate_ratio();
     ok &= test_group_size_gate_streak();
     ok &= test_startup_probe_wire_tail_and_async_safety();
     ok &= test_identical_ack_authority_revisions_are_downward_only();

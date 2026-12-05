@@ -125,6 +125,103 @@ default's file:line), §8; REMOVAL_BACKLOG DONE section + completed row (and the
 "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"` 129/129 passed; replay corpus
 (`tools/replay_corpus.sh`, 15 cases / 30 bundles, base 015752ee vs this change): IDENTICAL.
 
+## 2026-12-04: the protocol layer's dead rate/timing helpers and tables (transitive sweep, no behaviour change)
+
+**Broken:** months of feature removals left functions, tables and constants in `src/protocol/` that no
+production code reaches. A first pass that looked only for names used outside their defining header
+listed ~35 candidates, but half of them are live through an in-header caller (`classifyFading`,
+`selectOFDMCodeRate`, `selectNarrowCoherentOFDM`, `ofdmCodeRateValue`, `forcedDataCodeRateFromEnvironment`,
+`fallbackOFDMCodeRateDescriptor`, `designDopplerForFadingIndex`, `dialEquivalentSnrDb`,
+`connectAffineCorrectionDb`, `mcDpskLadderRung`, `ofdmEntryFloorFor`, the MC-DPSK and OFDM timing
+builders, ...). This sweep is transitive: every namespace-scope definition of every protocol header
+and every function of the protocol `.cpp` files, with an edge for each reference; a symbol is live only
+if a chain reaches it from code in `src/`, `include/` or `tools/` that is not itself dead. Test
+references never make a symbol live.
+
+**Deleted (no production caller; the tests or test cases that existed only to pin them went too):**
+- `waveform_selection.hpp`:
+  - `kCoherentLadder`, the QPSK-only "reference" ladder (only a test read it; its one test asserted
+    16QAM R3/4 is disabled there, while the production ladder enables it on Good at 27 dB). The
+    production ladder `kCoherentLadderPsk8Exp` is renamed `kWideCoherentLadder` (beside
+    `kNarrowCoherentLadder`); the QPSK anchor comments moved onto its rows.
+  - `kOFDMEntryFloorAwgnDb` / `kOFDMEntryFloorGoodDb` (8 dB): not entry floors since the
+    `ULTRA_FAST=0` arm went (the entry floors are `ofdmEntryFloorAwgnDb()` 0.5 / `ofdmEntryFloorGoodDb()`
+    2.0); their only reader was the floor row of the ladders, whose thresholds only mark the row
+    enabled (`selectCoherentOFDM` returns QPSK R1/4 below every anchor). The row now holds the literal
+    8.0 / 8.0 with their measurement note.
+  - `kAnyFadingIndex`, `kNoRateSnrDb` (no reference at all).
+  - `forcedDataModulationFromEnvironment` (test-only; `forcedDataProfileFromEnvironment().modulation`),
+    and `EnvironmentForcedDataProfile::modulation_present` / `code_rate_present` (written, read only by
+    a test).
+  - The EVM demote floors `evmUsableFloorDbForRung`, `kEvmDemoteHoldMarginDb`,
+    `highestRungSupportedByEvm`: their consumer, the EVM demote, went with the SNR-anchor ladder
+    (2026-11-25, R14); the dead-rung veto is `EvmRateSelector`'s own. Values (usable EVM dB, OTASim
+    AWGN forced-rung sweep): QPSK R1/4 6.5 (unmeasured), R1/2 8.5, R2/3 9.4, R3/4 12.5; 8PSK R2/3 13.7,
+    R3/4 15.5 (interpolated); 16QAM R1/2 14.9, R2/3 16.7, R3/4 19.5 (extrapolated); 32QAM R2/3 20.5.
+  - `kMeasuredFerFloor` / `rungFerFloorDb`, kept since 2026-11-24 as "the measurement a per-class
+    theta_r should be fitted from" (REMOVAL_BACKLOG R12 KEEP). The reason lapsed: the latent controller
+    works on every class without a per-class table, the EVM/mutual-information selector's thresholds
+    are class-free, and the table describes the old 4-codeword LDPC frame at LONG CP (data frames are
+    one turbo codeword now). The measurement, for the record - SNR (dB) at which each rung first
+    reached <= 10 % FER, `measure_ack_fer`, SNR 6-28 step 2, seeds {7, 11}, n = 80 per point; "-" = no
+    swept SNR reached 10 % (every Moderate cell: an SNR-independent ~14-19 % floor):
+
+    | rung | AWGN | Good | Moderate |
+    |------|------|------|----------|
+    | QPSK R1/4 | 6 | 12 | - |
+    | QPSK R1/2 | 6 | 14 | - |
+    | QPSK R2/3 | 8 | 16 | - |
+    | QPSK R3/4 | 8 | 20 | - |
+    | 8PSK R2/3 | 14 | 22 | - |
+    | 8PSK R3/4 | 14 | - | - |
+    | 16QAM R1/2 | 14 | 20 | - |
+    | 16QAM R2/3 | 16 | - | - |
+    | 16QAM R3/4 | 16 | - | - |
+  - `rungSpectralEfficiency`, `goodputBreakEvenDeliveredFraction` (the goodput-graded crater, deleted
+    2026-11-25 with `ULTRA_CRATER_GOODPUT_GRADE`).
+  - `previousOFDMRateDescriptor`, `nextOFDMRateDescriptorToward` (the sender-side code-rate climb/drop
+    they stepped is gone - the receiver commands the rung; no reference at all).
+- `connection_policy.hpp`: `postProcessedTxDurationMs` (no reference), `kNarrowOFDMBurstFrames`
+  (tests only; `narrowOFDMBurstFrames(cw)` is what production reads), `kFixedFrameCodewords`,
+  `kOFDMBurstAckBatchFrames`, `kResponderHandshakeFailSafeMs` (no reference), the affine-fit "golden"
+  constants `kConnectAffineFitSlope` / `kConnectAffineFitInterceptDb` / `kConnectEntryReadingSigmaDb` /
+  `kConnectEntryCalibCount` (tests only; the derivation stays in the comment and the test pins the
+  deployed `kConnectAffineDialEquivDb` = 20 - 3.14/sqrt(48)), `isHighThroughputOFDM` and
+  `isBurstGroupedOFDMMode` (tests only; the burst-grouping checks now test `isSpeculativeHighRateOFDM`,
+  the predicate `shouldPadHighRateFadingBurst` calls), `wideOFDMSlidingSackDelayMs` (tests only:
+  `configureArqForCurrentDataMode` computes the same data + ACK + coalesce delay inline; the tests
+  now check that formula).
+- `traffic_profile.hpp` (the traffic-class profile selector, never wired into the encoder) with CTest
+  TrafficProfile; `file_stream_header.hpp` (`FileStreamHeader`, the transfer header of the one-way
+  file burst stream of the 2026-05-26 design, never sent).
+- `descriptor_window_anchor::reconstructBase` (tests only; production uses `baseDistance`).
+- `frame_v2`: `ladderRungIdToString`, `MAX_CODEWORDS`, `HEADER_CW_PAYLOAD_SIZE`,
+  `DATA_CW_PAYLOAD_SIZE`, `MAX_PAYLOAD_V2`, `FIXED_FRAME_CODEWORDS` ("source compatibility" alias of
+  `kDefaultFixedFrameCodewords`), `getVariableFramePayloadCapacity`; the multi-codeword decode
+  leftovers of the deleted codeword-level repair: `decodeCodewordsWithLDPC`, `identifyCodeword` /
+  `CodewordInfo` / `CodewordType` / `isHeaderCodeword` / `isDataCodeword` / `getDataCodewordIndex`,
+  `CodewordStatus::getNackBitmap` / `countFailures` / `getExpectedCodewords` / `mergeCodeword` /
+  `initForFrame`; `NackPayload::countFailed`, `ChannelReport::getConditionName`,
+  `PHYMaskHeader::validate` (tests use `deserialize().has_value()`). The NACK -> retransmit -> merge
+  and out-of-order-codeword tests went with them; the LDPC round-trip tests decode each codeword with
+  `decodeSingleCodeword`.
+
+**Kept although it looks dead:** the `kOFDMCodeRateDescriptors` R5/6 row (a forced
+`ULTRA_FORCE_DATA_RATE=R5_6` session reads it: `ofdmWindowSize`, `recommendCWCount`,
+`estimateWideOFDMRawBps`); `FrameFlags::MORE_DATA` (a wire value); test-only API that tests use as
+fixtures or observation hooks - `Connection::setMessageSentCallback`, `sendMessages`,
+`setForcedFrameCodewords` (and the `ProtocolEngine` pass-throughs), `SelectiveRepeatARQ::sendData`,
+`ControlFrame::makeProbe` / `makeKeepalive`, `v2::decodeSingleCodeword` - queued as REMOVAL_BACKLOG R24.
+
+**Docs:** CLAUDE.md said `selectOFDMCodeRate()` is "the single source of truth for code-rate
+selection"; it is the rate half of the CONNECT-time wideband pick, and in a session the receiver
+authority chooses the rung - CLAUDE.md, PROTOCOL_V2.md, RATE_LADDER_ANCHORS.md, the map (§7 item 8
+rewritten, 5c, §8, the knob rows) and REMOVAL_BACKLOG (R12 / R14 notes, R24, completed row) corrected.
+
+**Verified:** build clean (no new warnings); `ctest --test-dir build -j2 -E
+"TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"` 128/128 passed (CTest TrafficProfile deleted); replay corpus
+(`tools/replay_corpus.sh`, 30 bundles) IDENTICAL against 015752ee.
+
 ## 2026-12-04: an MC-DPSK control frame at another rung decodes at the control stage (BUG-MCDPSK-OTHER-RUNG-CONTROL-WAITS)
 
 **Broken:** the staged first slice of a connected compact MC-DPSK sync (2026-11-27) tried a frame

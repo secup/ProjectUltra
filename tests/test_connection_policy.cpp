@@ -83,8 +83,8 @@ void test_ladder_rung_selection() {
 
     CHECK(ladderRungForId(LadderRungId::OFDM_CHIRP).waveform == WaveformMode::OFDM_CHIRP,
           "OFDM_CHIRP rung waveform");
-    CHECK(std::string(ladderRungIdToString(LadderRungId::ROBUST_LOW)) == "Robust-Low",
-          "Robust-Low rung string");
+    CHECK(std::string(ladderRungForId(LadderRungId::ROBUST_LOW).name) == "Robust-Low",
+          "Robust-Low rung name");
 
     // Below the DQPSK floor: the middle rung (ROBUST_MID: 16-FSK-F)
     // down to its crossover with 16-FSK (ROBUST_LOW) - channel AWGN -11 / fading -12 dB, readings
@@ -207,23 +207,24 @@ void test_wide_ofdm_timing_and_timeout() {
               qpsk_r23_w8_burst_ms + kCarrierSenseSackCoalesceMs,
           "coherent SACK delay should hold through the physical burst airtime");
 
+    // The in-stream (sliding) SACK delay configureArqForCurrentDataMode arms: one DATA frame
+    // cadence plus one ACK/control frame plus the carrier-sense coalescing guard.
     const auto qam16_r14 = wideOFDMFrameTiming(Modulation::QAM16, CodeRate::R1_4);
-    CHECK(wideOFDMSlidingSackDelayMs(Modulation::QAM16, CodeRate::R1_4) ==
-              qam16_r14.data_ms + qam16_r14.ack_ms + kCarrierSenseSackCoalesceMs,
-          "wide OFDM sliding SACK delay should derive from selected data and ACK airtime");
-    CHECK(wideOFDMSlidingSackDelayMs(Modulation::QAM16, CodeRate::R1_4) <
+    const uint32_t qam16_sliding_sack_ms =
+        qam16_r14.data_ms + qam16_r14.ack_ms + kCarrierSenseSackCoalesceMs;
+    CHECK(qam16_sliding_sack_ms <
               wideOFDMSackDelayMs(Modulation::QAM16, CodeRate::R1_4, 8),
           "wide OFDM sliding SACK delay should be a burst-tail quiet interval, not a full-window hold");
 
     const uint32_t qam16_ack_repeat_tail =
         selective_repeat_arq_policy::ackRepeatTailGuardMs(
             qam16_r14.ack_ms,
-            wideOFDMSlidingSackDelayMs(Modulation::QAM16, CodeRate::R1_4),
+            qam16_sliding_sack_ms,
             80,
             3,
             true);
     CHECK(qam16_ack_repeat_tail >=
-              wideOFDMSlidingSackDelayMs(Modulation::QAM16, CodeRate::R1_4) +
+              qam16_sliding_sack_ms +
                   240 + selective_repeat_arq_policy::kAckRepeatMaxJitterMs +
                   qam16_r14.ack_ms,
           "wide OFDM ACK-diversity guard should cover delayed clean-ACK repeat tail");
@@ -395,9 +396,6 @@ void test_ofdm_profile_selection() {
     CHECK(!isNearAwgnOFDM(0.15f, 25.0f), "near-AWGN fading threshold should match R2/3 cutoff");
     CHECK(!isNearAwgnOFDM(0.30f, 25.0f), "near-AWGN fading threshold is strict");
     CHECK(!isNearAwgnOFDM(0.00f, 24.9f), "near-AWGN in-band SNR threshold is strict");
-    CHECK(isHighThroughputOFDM(0.30f, 25.0f), "Good fading in-band SNR25 should use high-throughput OFDM window");
-    CHECK(!isHighThroughputOFDM(0.65f, 25.0f), "Moderate fading should not use high-throughput OFDM window yet");
-    CHECK(!isHighThroughputOFDM(0.30f, 24.9f), "high-throughput OFDM in-band SNR threshold is strict");
 
     CHECK(isHighThroughputOFDMMode(Modulation::DQPSK, CodeRate::R1_2),
           "DQPSK R1/2 should use high-throughput OFDM mode");
@@ -425,16 +423,18 @@ void test_ofdm_profile_selection() {
           "R3/4 remains near-AWGN only for two burst groups");
     CHECK(ofdmWindowSize(Modulation::DQPSK, CodeRate::R1_2, false) == kHighThroughputOFDMWindowFrames,
           "R1/2 keeps the high-throughput OFDM window in fading");
-    CHECK(!isBurstGroupedOFDMMode(Modulation::QAM16, CodeRate::R1_2),
-          "coherent QAM16 R1/2 should keep per-frame sync/channel tracking");
-    CHECK(!isBurstGroupedOFDMMode(Modulation::QAM16, CodeRate::R3_4),
-          "coherent QAM16 R3/4 should keep per-frame sync/channel tracking");
-    CHECK(isBurstGroupedOFDMMode(Modulation::DQPSK, CodeRate::R2_3),
-          "speculative DQPSK high-rate stays a burst-grouped mode");
-    CHECK(!isBurstGroupedOFDMMode(Modulation::DQPSK, CodeRate::R1_2),
-          "non-speculative DQPSK R1/2 is not a burst-grouped mode");
-    CHECK(!isBurstGroupedOFDMMode(Modulation::QPSK, CodeRate::R2_3),
-          "coherent QPSK R2/3 is not a burst-grouped mode");
+    // The speculative-high-rate predicate behind shouldPadHighRateFadingBurst and
+    // ofdmWindowSize: the differential high rates only.
+    CHECK(!isSpeculativeHighRateOFDM(Modulation::QAM16, CodeRate::R1_2),
+          "coherent QAM16 R1/2 is not a speculative high-rate mode");
+    CHECK(!isSpeculativeHighRateOFDM(Modulation::QAM16, CodeRate::R3_4),
+          "coherent QAM16 R3/4 is not a speculative high-rate mode");
+    CHECK(isSpeculativeHighRateOFDM(Modulation::DQPSK, CodeRate::R2_3),
+          "DQPSK R2/3 is a speculative high-rate mode");
+    CHECK(!isSpeculativeHighRateOFDM(Modulation::DQPSK, CodeRate::R1_2),
+          "non-speculative DQPSK R1/2 is not a speculative high-rate mode");
+    CHECK(!isSpeculativeHighRateOFDM(Modulation::QPSK, CodeRate::R2_3),
+          "coherent QPSK R2/3 is not a speculative high-rate mode");
     // Burst group size stays 6 (<= the 16-bit SACK frame_mask ceiling; not re-swept wider —
     // see connection_policy).
     CHECK(!shouldPadHighRateFadingBurst(Modulation::DQPSK, CodeRate::R2_3, false, 1),
@@ -624,8 +624,7 @@ void test_recommend_cw_count() {
         CHECK(recommendCWCount(rate, WaveformMode::OFDM_NARROW) == kNarrowOFDMFrameCodewords,
               "narrow frames carry kNarrowOFDMFrameCodewords");
     }
-    CHECK(kNarrowOFDMFrameCodewords == 8 && narrowOFDMBurstFrames(8) == 2 &&
-              kNarrowOFDMBurstFrames == 2,
+    CHECK(kNarrowOFDMFrameCodewords == 8 && narrowOFDMBurstFrames(8) == 2,
           "a narrow burst is two 8-codeword frames");
     CHECK(narrowOFDMBurstFrames(4) == 4 && narrowOFDMBurstFrames(16) == 2 &&
               narrowOFDMBurstFrames(11) == 2 && narrowOFDMBurstFrames(0) == 1,
@@ -769,27 +768,6 @@ void test_candidate_specific_burst_geometry() {
     CHECK(receiverRateCommandCandidateCWCount(
               Modulation::QPSK, CodeRate::R2_3, WaveformMode::OFDM_CHIRP, 5) == 5,
           "explicit forced-CW override remains authoritative in candidate geometry");
-}
-
-void test_variable_frame_payload_capacity() {
-    CHECK(v2::getVariableFramePayloadCapacity(CodeRate::R1_4, 1) == 1,
-          "R1/4 variable 1-CW DATA carries only 1 payload byte");
-    CHECK(v2::getVariableFramePayloadCapacity(CodeRate::R1_4, 2) == 19,
-          "R1/4 variable 2-CW DATA carries 19 payload bytes");
-    CHECK(v2::getVariableFramePayloadCapacity(CodeRate::R1_4, 3) == 37,
-          "R1/4 variable 3-CW DATA carries 37 payload bytes");
-    CHECK(v2::getVariableFramePayloadCapacity(CodeRate::R1_4, 4) == 55,
-          "R1/4 variable 4-CW DATA carries 55 payload bytes");
-
-    for (int cw = v2::kMinFixedFrameCodewords; cw <= v2::kMaxFixedFrameCodewords; ++cw) {
-        const size_t cap = v2::getVariableFramePayloadCapacity(CodeRate::R1_4, cw);
-        CHECK(v2::DataFrame::calculateCodewords(cap, CodeRate::R1_4) == cw,
-              "variable frame capacity should fit exactly in the target CW count");
-        if (cw < v2::kMaxFixedFrameCodewords) {
-            CHECK(v2::DataFrame::calculateCodewords(cap + 1, CodeRate::R1_4) == cw + 1,
-                  "one byte over variable capacity should require one more CW");
-        }
-    }
 }
 
 // The burst-transport ACK deadline (unifiedBurstAckTimeoutMs) must NEVER fire before
@@ -961,19 +939,8 @@ void test_connect_selection_saturation_bound() {
 // Good QPSK R3/4 anchor at exactly 20.0). Correction clamped [+2, +11] dB = the
 // extrapolation guard for readings outside the calibrated [6.2, 19.4] range.
 void test_connect_affine_basis() {
-    // ── Golden fit constants ──
-    CHECK(std::fabs(kConnectAffineFitSlope) < 1e-6f,
-          "LS slope on one-dial data is exactly 0 (degenerate by design)");
-    CHECK(std::fabs(kConnectAffineFitInterceptDb - 20.0f) < 1e-6f,
-          "LS intercept is exactly the calibration dial (20.0)");
-    CHECK(kConnectEntryCalibCount == 48, "calibration N = 48 ledger entries");
-    CHECK(std::fabs(kConnectEntryReadingSigmaDb - 3.14f) < 1e-4f,
-          "pinned sample sigma of the 48 readings (3.14 dB)");
-    CHECK(std::fabs(kConnectAffineDialEquivDb -
-                    (kConnectAffineFitInterceptDb -
-                     kConnectEntryReadingSigmaDb /
-                         std::sqrt(static_cast<float>(kConnectEntryCalibCount)))) <
-              0.01f,
+    // ── Deployed intercept (the fit: b = 20, sigma 3.14 dB, N = 48) ──
+    CHECK(std::fabs(kConnectAffineDialEquivDb - (20.0f - 3.14f / std::sqrt(48.0f))) < 0.01f,
           "deployed intercept = 20 - sigma/sqrt(48) = 19.547 -> pinned 19.55");
 
     // ── Boundary cases: the ledger's own min/max readings both CLAMP ──
@@ -1321,20 +1288,6 @@ void test_connect_selection_needs_physical_evidence() {
     // AWGN never had a basis.
     CHECK(std::fabs(connectSelectionSnrDb(-3.9f, 0.05f, true, true, 0.0f, 0) - (-3.9f)) < 1e-4f,
           "AWGN: the reading, with or without a physical measurement");
-}
-
-void test_qam16_r34_not_connect_selectable() {
-    // Connect-time gate (knob-independent, structural): {QAM16, R3/4} is kRungDisabledDb
-    // in BOTH ladder tables, so the crest rung is reachable ONLY via the adaptive walk —
-    // even with the knob ON, selectCoherentOFDM can never pick it at CONNECT.
-    for (const auto& rung : kCoherentLadder) {
-        if (rung.mod == Modulation::QAM16 && rung.rate == CodeRate::R3_4) {
-            for (int cls = 0; cls < 3; ++cls) {
-                CHECK(rung.min_snr_db[cls] >= kRungDisabledDb,
-                      "kCoherentLadder {QAM16, R3/4} must stay disabled for connect-time selection");
-            }
-        }
-    }
 }
 
 // §RETX-PACING (docs/RETX_PACING_DESIGN_2026_07_03.md §1.2): the pure deferral policy —
@@ -1978,14 +1931,12 @@ int main() {
     test_auto_data_mode_boundaries();
     test_recommend_cw_count();
     test_candidate_specific_burst_geometry();
-    test_variable_frame_payload_capacity();
     test_unified_burst_ack_timeout();
     test_connect_selection_saturation_bound();
     test_connect_affine_basis();
     test_connect_selection_needs_physical_evidence();
     test_mcdpsk_rate_controller();
     test_mcdpsk_inflight_timeout_table();
-    test_qam16_r34_not_connect_selectable();
     test_retx_trough_defer();
     test_connect_snr_pool_population_and_identity();
     test_connect_snr_pool_tc_clustering();

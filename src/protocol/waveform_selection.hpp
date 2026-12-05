@@ -25,17 +25,6 @@ namespace protocol {
 // reference these, so the OFDM-vs-MC-DPSK entry decision cannot drift between the
 // two call sites. Classification thresholds: <0.15 AWGN, <kFadingGoodMax (0.76) Good,
 // <1.10 Moderate.
-// kOFDMEntryFloorAwgnDb / kOFDMEntryFloorGoodDb: the conservative 8 dB floors, now only the QPSK R1/4
-// row thresholds of the ladders (the entry decisions use the measured floors below; the ULTRA_FAST=0
-// arm that used these as entry floors was deleted 2026-12-04, R19).
-inline constexpr float kOFDMEntryFloorAwgnDb = 8.0f;    // QPSK R1/4 decodes clean at AWGN 8
-inline constexpr float kOFDMEntryFloorGoodDb = 8.0f;    // measure_ack_fer floor sweep (2 seeds x 150):
-                                                        // QPSK R1/4 Good@8 FER 17% (ARQ-viable, ~8x MC-DPSK's delivered rate in this band);
-                                                        // Good@6 29/35% = marginal, stays out. Entry lands on the R1/4 floor
-                                                        // rung and the PREDICTIVE CLIMB promotes only on measured per-carrier snapshots
-                                                        // (no blind R1/2 pick off a stale connect snapshot).
-                                                        // QAM8/8PSK R1/4 measured DOMINATED by QPSK R1/2 (equal FER,
-                                                        // -33% capacity) — do not add low-rate dense rungs.
 inline constexpr float kOFDMEntryFloorModerateDb = 14.0f;
 // The AWGN OFDM entry floor consulted by the two entry decisions (recommendWaveformAndRate,
 // selectLadderRung). Below the ladder's lowest anchor selectCoherentOFDM already returns QPSK
@@ -124,9 +113,8 @@ inline constexpr float kFadingAwgnMax = 0.15f;
 // false-Moderate = minutes of low-rung crawl, false-Good = one ~16 s group before the
 // crater-demote — which justifies the boundary sitting AT LEAST at the ML midpoint.
 // 0.76 clears the ledger's Good max (0.74) while keeping real Moderate (center 0.90)
-// correctly classified. (isFading()/isHighThroughputOFDM keep their own 0.65
-// "significant-fading present"/conservative-window gate — a different question than
-// the class label.)
+// correctly classified. (isFading() keeps its own 0.65 "significant-fading present"
+// gate — a different question than the class label.)
 inline constexpr float kFadingGoodMax = (kFadingCenterGood + kFadingCenterModerate) * 0.5f;  // 0.76
 inline constexpr float kFadingModerateMax = 1.10f;
 // The WAVEFORM FOLLOW's OFDM floors (the up-crossing in a session): 2.5 / 5 dB, the entry floors as
@@ -161,15 +149,13 @@ struct WaveformRecommendation {
     float estimated_throughput_bps;
 };
 
-inline constexpr float kAnyFadingIndex = 1000.0f;
-inline constexpr float kNoRateSnrDb = 1000.0f;
 inline constexpr uint32_t kOFDMWideSampleRate = 48000;
 inline constexpr uint32_t kOFDMWideSymbolSamples = 1024 + 128;
 inline constexpr uint32_t kOFDMWideCarriers = 59;
 
 // Per-rate METADATA only — selection is the coherent ladder below, not per-rate gates.
-// Kept for the frame's codeword count and the adaptive climb/drop
-// (next/previousOFDMRateDescriptor walk these by code_rate).
+// Kept for the frame's codeword count (recommendCWCount), the window predicates
+// (connection_policy ofdmWindowSize) and the raw-rate estimate (estimateWideOFDMRawBps).
 struct OFDMCodeRateDescriptor {
     CodeRate rate = CodeRate::R1_4;
     float code_rate = 0.25f;
@@ -199,16 +185,19 @@ inline const OFDMCodeRateDescriptor& fallbackOFDMCodeRateDescriptor() {
 }
 
 // ============================================================================
-// COHERENT OFDM RATE LADDER — the single source of truth for auto (mod, rate)
-// selection.
+// COHERENT OFDM RATE LADDERS — the CONNECT-time (mod, rate) pick, and the set of
+// rungs the receiver authority may command in a session.
 //
 // The OFDM band is coherent-only (differential retired to MC-DPSK). One ordered
 // ladder of (modulation, code-rate) rungs, each with a per-fading-class minimum
 // in-band SNR "anchor" (dB). recommendDataMode() walks it HIGH throughput → LOW
-// and picks the first rung the (snr, fading_class) clears; the floor rung
-// (QPSK R1/4) anchors at the OFDM entry floors, so once OFDM is selected at all it
-// always qualifies. Anchors come from MEASUREMENT, not hand-tuning — see
-// docs/RATE_LADDER_ANCHORS.md. kRungDisabledDb = not auto-selected yet (forceable).
+// and picks the first rung the (snr, fading_class) clears; below every anchor the
+// pick is the QPSK R1/4 floor rung, so once OFDM is selected at all it always
+// qualifies. In a session the receiver authority chooses the rung
+// (connection_rate.cpp: the latent controller and the EVM/mutual-information selector);
+// it reads these tables only for which rungs are enabled (coherentRungLocallyEnabled).
+// Anchors come from MEASUREMENT, not hand-tuning — see docs/RATE_LADDER_ANCHORS.md.
+// kRungDisabledDb = not auto-selected yet (forceable).
 // ============================================================================
 struct CoherentRung {
     Modulation mod;
@@ -239,30 +228,17 @@ inline constexpr CoherentRung kNarrowCoherentLadder[] = {
     {Modulation::QPSK,  CodeRate::R1_2, {8.0f, 8.0f, 8.0f}},
 };
 
-inline constexpr CoherentRung kCoherentLadder[] = {
-    // mod              rate            AWGN             GOOD             MODERATE
-    {Modulation::QAM16, CodeRate::R3_4, {kRungDisabledDb, kRungDisabledDb, kRungDisabledDb}},
-    {Modulation::QAM16, CodeRate::R2_3, {kRungDisabledDb, kRungDisabledDb, kRungDisabledDb}},
-    {Modulation::QAM16, CodeRate::R1_2, {kRungDisabledDb, kRungDisabledDb, kRungDisabledDb}},
-    {Modulation::QPSK,  CodeRate::R3_4, {15.0f,           20.0f,           kRungDisabledDb}},  // AWGN@15 measure_ack_fer (floor ~12 dB + ~3 margin); Good@20 measured
-    {Modulation::QPSK,  CodeRate::R2_3, {12.0f,           15.0f,           20.0f}},            // AWGN@12 measure_ack_fer (floor ~8 dB + ~4 margin); Good@15 measured; MOD@20 measured (moderate R2/3 9/9 PASS @20-24 dB) — a Good/Moderate misclassification costs 1 rung (R3/4->R2/3), not 2
-    {Modulation::QPSK,  CodeRate::R1_2, {10.0f,           10.0f,           18.0f}},            // AWGN/Good 10: Good@10 measured + AWGN<=Good monotonicity; MOD 18 unmeasured, likely lower
-    {Modulation::QPSK,  CodeRate::R1_4, {kOFDMEntryFloorAwgnDb,            // FLOOR = OFDM entry floors
-                                         kOFDMEntryFloorGoodDb,
-                                         kOFDMEntryFloorModerateDb}},
-};
-
-// ── The production coherent ladder ─────────────────
-// The coherent 8PSK (QAM8) rungs ALONGSIDE the 16QAM and higher rungs. 8PSK: constant
+// ── The wideband (2.8 kHz) coherent ladder ─────────────────
+// The coherent 8PSK (QAM8) rungs ALONGSIDE the QPSK, 16QAM and higher rungs. 8PSK: constant
 // envelope (immune to the cheap-card compression that craters 16QAM above drive
 // ~0.70), +3.6 dB-over-QPSK margin (vs 16QAM's ~+7) = the sweet spot between
 // 16QAM R1/2 and R2/3; cw12 normalizes frames to ~1272 ms. The fading DD tracker is
 // channel-adaptive (BUG-8PSK-001). Anchors are measured where noted per row, otherwise
 // geometry estimates (QPSK anchor + constellation distance) — refine by measurement.
-// (kCoherentLadder above is the QPSK-only table; it remains the connect-time
-// reference for the QPSK anchors.)
+// (Named kCoherentLadderPsk8Exp until 2026-12-04, when the QPSK-only kCoherentLadder it was
+// an experiment against - read by no production path - was deleted.)
 
-inline constexpr CoherentRung kCoherentLadderPsk8Exp[] = {
+inline constexpr CoherentRung kWideCoherentLadder[] = {
     // mod              rate            AWGN             GOOD             MODERATE
     // 32QAM R2/3 and 16QAM R3/4. Measured on the turbo data frame
     // (measure_ack_fer, production geometry, 3 seeds x 40 frames; FER %):
@@ -294,12 +270,17 @@ inline constexpr CoherentRung kCoherentLadderPsk8Exp[] = {
     {Modulation::QAM8,  CodeRate::R3_4, {kRungDisabledDb, kRungDisabledDb, kRungDisabledDb}},  // KEEP DISABLED — DOMINATED: on the turbo PHY it decodes on fading (ITU Good 24/13/7/2 % FER at 16/18/20/22 dB, Moderate 25 % at 20) but 16QAM R2/3 delivers more at every swept SNR on both (Good 20 dB: 2.45 vs 2.09 bits per carrier). Its AWGN-only anchor also exposes it to the classifier hazard above (a calm fading stretch classifying AWGN). docs/FADING_ANCHOR_MEASUREMENT_2026_07_26.md. Forceable for measurement.
     {Modulation::QAM8,  CodeRate::R2_3, {16.0f,           17.0f,           kRungDisabledDb}},  // GOOD 17.0 (MEASURED): the anchor sits at the THROUGHPUT CROSSOVER, not the FER<=10% floor -- a denser rung carrying more retx still wins while rate x (1-FER) is higher. Swept on ITU Good (= MPG), delivered bps: @16 QPSK R3/4 1686 vs 8PSK R2/3 1499; @18 1914 vs 2106; @20 2066 vs 2450; @22 2096 vs 2673; @24 2111 vs 2754. Interpolated crossover 17.0 dB, and 8PSK R2/3 wins at every higher swept point. Only the GOOD column is measured; AWGN 16.0 is a geometry estimate (QPSK R2/3 anchor +3.6 dB).
     {Modulation::QAM16, CodeRate::R1_2, {kRungDisabledDb, kRungDisabledDb, kRungDisabledDb}},  // DISABLED although NOT dominated: ITU Good @20, 4 seeds x 100 frames, 16QAM R1/2 passes 87.2% vs 8PSK R2/3 82.2% at identical eta=2.0 (R1/2 buys more FEC margin than the denser constellation costs). It stays disabled because the PREDICTIVE CLIMB jumps idx 3 -> 7 purely because 7 > 5 and parks the link there; re-enabling requires fixing the climb.
-    {Modulation::QPSK,  CodeRate::R3_4, {15.0f,           20.0f,           kRungDisabledDb}},
-    {Modulation::QPSK,  CodeRate::R2_3, {12.0f,           15.0f,           20.0f}},
-    {Modulation::QPSK,  CodeRate::R1_2, {10.0f,           10.0f,           18.0f}},
-    {Modulation::QPSK,  CodeRate::R1_4, {kOFDMEntryFloorAwgnDb,
-                                         kOFDMEntryFloorGoodDb,
-                                         kOFDMEntryFloorModerateDb}},
+    {Modulation::QPSK,  CodeRate::R3_4, {15.0f,           20.0f,           kRungDisabledDb}},  // AWGN@15 measure_ack_fer (floor ~12 dB + ~3 margin); Good@20 measured
+    {Modulation::QPSK,  CodeRate::R2_3, {12.0f,           15.0f,           20.0f}},            // AWGN@12 measure_ack_fer (floor ~8 dB + ~4 margin); Good@15 measured; MOD@20 measured (moderate R2/3 9/9 PASS @20-24 dB) — a Good/Moderate misclassification costs 1 rung (R3/4->R2/3), not 2
+    {Modulation::QPSK,  CodeRate::R1_2, {10.0f,           10.0f,           18.0f}},            // AWGN/Good 10: Good@10 measured + AWGN<=Good monotonicity; MOD 18 unmeasured, likely lower
+    // The FLOOR rung. selectCoherentOFDM returns it below every anchor, so its thresholds only
+    // mark it enabled; the OFDM-vs-MC-DPSK boundary is the entry floor (ofdmEntryFloorAwgnDb /
+    // ofdmEntryFloorGoodDb / kOFDMEntryFloorModerateDb). AWGN/Good 8 dB were the conservative
+    // entry floors kOFDMEntryFloorAwgnDb / kOFDMEntryFloorGoodDb (deleted 2026-12-04): the
+    // measure_ack_fer floor sweep (2 seeds x 150) put QPSK R1/4 at 17 % FER on ITU Good 8 dB,
+    // 29/35 % at 6 dB. QAM8/8PSK R1/4 measured DOMINATED by QPSK R1/2 (equal FER, -33 %
+    // capacity) - do not add low-rate dense rungs.
+    {Modulation::QPSK,  CodeRate::R1_4, {8.0f,            8.0f,            kOFDMEntryFloorModerateDb}},
 };
 
 struct CoherentPick {
@@ -307,8 +288,6 @@ struct CoherentPick {
     CodeRate rate;
 };
 
-// Highest ladder rung whose per-class anchor the (snr, fading) clears. Falls back
-// to the QPSK R1/4 floor (the last entry always qualifies once above the entry floor).
 // The connect-time narrowband pick: the highest kNarrowCoherentLadder rung the SNR clears, else
 // QPSK R1/4. Poor fading (which the narrowband index can still flag through time variation) keeps
 // the R1/4 floor.
@@ -324,6 +303,8 @@ inline CoherentPick selectNarrowCoherentOFDM(float snr_db, float fading_index) {
     return {Modulation::QPSK, CodeRate::R1_4};
 }
 
+// Highest wideband ladder rung whose per-class anchor the (snr, fading) clears. Falls back
+// to the QPSK R1/4 floor (the last entry always qualifies once above the entry floor).
 inline CoherentPick selectCoherentOFDM(float snr_db, float fading_index) {
     // Poor (>= kFadingModerateMax) routes to MC-DPSK upstream and OFDM is never
     // selected there; hold the QPSK R1/4 floor defensively if ever reached.
@@ -331,7 +312,7 @@ inline CoherentPick selectCoherentOFDM(float snr_db, float fading_index) {
         return {Modulation::QPSK, CodeRate::R1_4};
     }
     const int cls = static_cast<int>(classifyFading(fading_index));
-    for (const auto& rung : kCoherentLadderPsk8Exp) {
+    for (const auto& rung : kWideCoherentLadder) {
         if (snr_db >= rung.min_snr_db[cls]) {
             return {rung.mod, rung.rate};
         }
@@ -428,8 +409,6 @@ inline CoherentPick coherentRungFromIndex(uint8_t idx) {
 struct EnvironmentForcedDataProfile {
     Modulation modulation = Modulation::AUTO;
     CodeRate code_rate = CodeRate::AUTO;
-    bool modulation_present = false;
-    bool code_rate_present = false;
     bool malformed = false;
 
     bool forced() const {
@@ -441,7 +420,6 @@ struct EnvironmentForcedDataProfile {
 inline EnvironmentForcedDataProfile forcedDataProfileFromEnvironment() {
     EnvironmentForcedDataProfile profile;
     if (const char* env = std::getenv("ULTRA_FORCE_DATA_MOD")) {
-        profile.modulation_present = true;
         const std::string s(env);
         if      (s == "DBPSK")                  profile.modulation = Modulation::DBPSK;
         else if (s == "BPSK")                   profile.modulation = Modulation::BPSK;
@@ -455,7 +433,6 @@ inline EnvironmentForcedDataProfile forcedDataProfileFromEnvironment() {
         else                                      profile.malformed = true;
     }
     if (const char* env = std::getenv("ULTRA_FORCE_DATA_RATE")) {
-        profile.code_rate_present = true;
         const std::string s(env);
         // Only a rate the data-frame code implements (v2::isImplementedCodeRate): R1/3 has no
         // code, and forcing it sized frames for a codeword the codec does not produce
@@ -475,15 +452,11 @@ inline EnvironmentForcedDataProfile forcedDataProfileFromEnvironment() {
     }
     if (profile.malformed) {
         // Fail the environment override as one unit; never preserve a valid half next
-        // to a typo.  Callers that own logging can diagnose presence/malformed explicitly.
+        // to a typo.  Callers that own logging can diagnose `malformed` explicitly.
         profile.modulation = Modulation::AUTO;
         profile.code_rate = CodeRate::AUTO;
     }
     return profile;
-}
-
-inline Modulation forcedDataModulationFromEnvironment() {
-    return forcedDataProfileFromEnvironment().modulation;
 }
 
 inline CodeRate forcedDataCodeRateFromEnvironment() {
@@ -516,7 +489,7 @@ inline CoherentPick capRxAuthorityInitialRung(Modulation mod,
 // A commanded rung is obeyable only if the LOCAL ladder knows it: clamp defensively
 // rather than transmit a rung the local tables never validated.
 inline bool coherentRungLocallyEnabled(Modulation mod, CodeRate rate) {
-    for (const auto& rung : kCoherentLadderPsk8Exp) {
+    for (const auto& rung : kWideCoherentLadder) {
         if (rung.mod == mod && rung.rate == rate) {
             for (int c = 0; c < 3; ++c) {
                 if (rung.min_snr_db[c] < kRungDisabledDb) return true;
@@ -526,120 +499,6 @@ inline bool coherentRungLocallyEnabled(Modulation mod, CodeRate rate) {
     }
     return false;
 }
-
-// ── RADIO-AGNOSTIC EVM-USABLE RUNG FLOORS (EVM demote authority) ──────────
-// The decision-directed EVM SNR estimator (src/ofdm/demodulator_impl.hpp) measures
-// the scatter of the equalized constellation around its hard decisions — it reads
-// USABLE (post-equalizer, demod-domain) SNR, is CONSTANT-FREE, and CANNOT INFLATE
-// (a gain-corrected error power can only grow as the channel worsens). That makes it
-// radio-agnostic by construction: no per-soundcard reference level, no hardware-loss
-// offset. The +8.70 dB kOfdmLegacyAnchorScaleOffsetDb marks the OFDM broadband
-// estimator up to the dial/channel scale the legacy anchors assume, which can over-commit
-// (a rig WGN@20 reading of 14.1 becomes 22.8 → selects 16QAM R2/3, a rung the real
-// ~15 dB usable channel cannot hold). EVM reads the ~15 directly.
-//
-// These per-rung floors are the EVM-median at which each rung reached FULL goodput on
-// the OTASim AWGN forced-rung sweep:
-//   QPSK R2/3 9.4 · QPSK R3/4 12.5 · 8PSK R2/3 13.7 · 16QAM R1/2 14.9 · 16QAM R2/3 16.7.
-// Measured rungs are exact; the two unmeasured rungs (QAM8 R3/4, QAM16 R3/4 — both
-// currently ladder holes) interpolate/extrapolate CONSERVATIVELY (a HIGHER floor
-// demotes SOONER, the safe direction for a demote-only clamp). USABLE dB throughout —
-// do NOT add any dial/hardware offset. Because EVM saturates at the demod ceiling
-// (QPSK ~16, 16QAM ~20), this is a DEMOTE authority (clamp cmd DOWN), never a climb
-// input. kRungDisabledDb for a non-rung index.
-inline float evmUsableFloorDbForRung(uint8_t rung_idx) {
-    switch (rung_idx) {
-        case kRungIdxQpskR14:  return 6.5f;   // unmeasured; more robust than R1/2
-        case kRungIdxQpskR12:  return 8.5f;   // fail@dial8, pass@dial10 (EVM 9.4)
-        case kRungIdxQpskR23:  return 9.4f;   // measured
-        case kRungIdxQpskR34:  return 12.5f;  // measured (dial13 11.9 partial→dial15 13.7 clean)
-        case kRungIdxQam8R23:  return 13.7f;  // measured
-        case kRungIdxQam8R34:  return 15.5f;  // interp 8PSK R2/3(13.7)↔16QAM R2/3(16.7)
-        case kRungIdxQam16R12: return 14.9f;  // measured (13.3 partial)
-        case kRungIdxQam16R23: return 16.7f;  // measured
-        case kRungIdxQam16R34: return 19.5f;  // extrap above 16QAM R2/3
-        case kRungIdxQam32R23: return 20.5f;  // 16QAM R2/3 + 3.8 (the measured EVM-threshold spacing)
-        default: return kRungDisabledDb;
-    }
-}
-
-// Hold margin (dB) below a rung's EVM-usable floor before the demote fires — a single
-// group's usable EVM must be clearly (≥ this) under the floor, damping boundary thrash.
-// A modest fraction of the ~3 dB inter-rung EVM spacing measured on the sweep.
-inline constexpr float kEvmDemoteHoldMarginDb = 1.0f;
-
-// Highest canonical rung whose EVM-usable floor the measured usable EVM clears (with
-// a hold margin so a single noisy read does not thrash the boundary). Demote-only:
-// the caller clamps cmd = min(cmd, this). Floors at QPSK R1/4 (the lowest rung — the
-// clamp never strands below it). Walks top-down; the first index whose floor clears
-// is the most permissive supportable rung.
-inline uint8_t highestRungSupportedByEvm(float evm_db, float hold_margin_db) {
-    for (uint8_t r = kRungIdxCount - 1; r > kRungIdxQpskR14; --r) {
-        if (evm_db >= evmUsableFloorDbForRung(r) - hold_margin_db) return r;
-    }
-    return kRungIdxQpskR14;
-}
-
-// ============================================================================
-// MEASURED FER-FLOOR ANCHORS — a SECOND anchor table, deliberately separate.
-// ============================================================================
-//
-// WHY A SECOND TABLE EXISTS. `min_snr_db` in the ladders is a LADDER-SELECTION
-// threshold, and by design it is NOT the decodability floor: the 8PSK R2/3 Good anchor
-// sits at the THROUGHPUT CROSSOVER, not the FER<=10% floor — where a denser rung
-// carrying more retransmissions still wins on delivered bps.
-//
-// That is right for CHOOSING a rung, and wrong for answering "will this rung DECODE":
-// a crossover constant fed to a decodability question is optimistic by exactly the gap
-// (the Good column has 8PSK R2/3 at 17.0 dB while QPSK R3/4 needs 20.0 — a denser
-// constellation at HIGHER spectral efficiency requiring LESS SNR, which is not a decode
-// floor). This table holds the decode floors.
-//
-// VALUES: the SNR at which each rung first reaches <=10% FER, measured with
-// tools/measure_ack_fer over 9 rungs x {AWGN, Good, Moderate} x SNR 6-28 dB step 2 x
-// seeds {7,11} x n=40 (n=80 per point). Provenance is the frame path at LONG CP.
-//
-// kRungDisabledDb means "no swept SNR in 6-28 dB reached 10% FER", which is the honest
-// entry for every Moderate cell — Moderate has an SNR-INDEPENDENT FER FLOOR (QPSK R1/2
-// bottoms at ~14% near 12 dB and plateaus ~19% out to 28 dB). A disabled entry makes the
-// predictor REFUSE the rung, which is the correct conservative answer: on that class no
-// rung is predicted to hold a 10% target at any SNR we can measure.
-inline constexpr CoherentRung kMeasuredFerFloor[] = {
-    // mod              rate             AWGN   GOOD             MODERATE
-    {Modulation::QPSK,  CodeRate::R1_4, { 6.0f, 12.0f,           kRungDisabledDb}},
-    {Modulation::QPSK,  CodeRate::R1_2, { 6.0f, 14.0f,           kRungDisabledDb}},
-    {Modulation::QPSK,  CodeRate::R2_3, { 8.0f, 16.0f,           kRungDisabledDb}},
-    {Modulation::QPSK,  CodeRate::R3_4, { 8.0f, 20.0f,           kRungDisabledDb}},
-    {Modulation::QAM8,  CodeRate::R2_3, {14.0f, 22.0f,           kRungDisabledDb}},
-    {Modulation::QAM8,  CodeRate::R3_4, {14.0f, kRungDisabledDb, kRungDisabledDb}},
-    {Modulation::QAM16, CodeRate::R1_2, {14.0f, 20.0f,           kRungDisabledDb}},
-    {Modulation::QAM16, CodeRate::R2_3, {16.0f, kRungDisabledDb, kRungDisabledDb}},
-    {Modulation::QAM16, CodeRate::R3_4, {16.0f, kRungDisabledDb, kRungDisabledDb}},
-};
-
-// KEEPER (docs/REMOVAL_BACKLOG.md R12 anti-footgun): the FER-floor lookup survives the
-// removal of the predictor that used to call it. A never-reached cell returns
-// kRungDisabledDb so a caller refuses the rung rather than borrowing a more permissive
-// class's number — borrowing is precisely how the class-blind minimum became
-// AWGN-calibrated on every channel.
-inline float rungFerFloorDb(Modulation mod, CodeRate rate, float fading_index) {
-    const int cls = static_cast<int>(classifyFading(fading_index));
-    for (const auto& r : kMeasuredFerFloor) {
-        if (r.mod == mod && r.rate == rate) {
-            return r.min_snr_db[cls];
-        }
-    }
-    return kRungDisabledDb;
-}
-
-// "Will this rung DECODE" is the wrong question for rate selection: the bar is LOWER for
-// lower-efficiency rungs, so a decodability predictor hands back QPSK R3/4 (2066 bps @20) in
-// place of 8PSK R2/3 (2450 incl. craters). No rate selector consumes these floors.
-//
-// KEPT deliberately (do not remove these while cleaning): kMeasuredFerFloor / rungFerFloorDb
-// above — real data at n=80/point across 9 rungs x 3 classes, pinned by
-// test_waveform_policy.cpp, and the right source to fit a PER-CLASS theta_r for the latent
-// controller, whose table is currently ITU-Good-only.
 
 // Nearest locally-enabled rung at or below idx (canonical order is monotone in
 // speed), kRungIdxNone if nothing at/below is enabled. EVERY consumer of rung
@@ -664,59 +523,6 @@ inline uint8_t snapRungIndexUpToEnabled(uint8_t idx) {
         if (coherentRungLocallyEnabled(p.mod, p.rate)) return static_cast<uint8_t>(r);
     }
     return kRungIdxNone;
-}
-
-// Spectral efficiency of a rung, in information bits per data-carrier symbol:
-// modulation bits x code rate. Pure constellation/code geometry — no bench
-// constant, no channel assumption, defined for every rung in the family.
-inline float rungSpectralEfficiency(uint8_t idx) {
-    const CoherentPick p = coherentRungFromIndex(idx);
-    return static_cast<float>(getBitsPerSymbol(p.mod)) * getCodeRateValue(p.rate);
-}
-
-// GOODPUT BREAK-EVEN DELIVERED FRACTION — the threshold that decides whether a
-// lossy group is EVIDENCE THE RUNG IS TOO HIGH, or just the irreducible fading
-// loss ARQ exists to absorb.
-//
-// Derivation (airtime to deliver one payload frame): on rung r with per-group
-// delivered fraction f, a frame needs ~1/f transmissions and each transmission
-// costs airtime ~1/eta_r, so airtime ~ 1/(f * eta_r). The rung with the larger
-// (f * eta) therefore wins on goodput. Comparing the current rung against the
-// first ENABLED rung below it, and crediting that lower rung the most optimistic
-// f_below = 1 (deliberately conservative: it makes demoting EASIER, never
-// harder), staying is right while
-//
-//     f_cur * eta_cur  >=  1 * eta_below     <=>     f_cur >= eta_below / eta_cur
-//
-// so the break-even IS the spectral-efficiency ratio of adjacent enabled rungs.
-// It is derived from ladder geometry alone, so it is correct for the whole rung
-// family by construction and adapts automatically when anchor-table holes move
-// the demote target (that is why it snaps through snapRungIndexDownToEnabled —
-// the threshold must be measured against the rung we would ACTUALLY land on,
-// not idx-1, which may be a hole).
-//
-// TWO APPROXIMATIONS, IN OPPOSITE DIRECTIONS — stated rather than fudged (a
-// correction factor here would be exactly the tuned constant this derivation
-// exists to avoid; the rig A/B is the arbiter):
-//   (a) Airtime-only. A resend also consumes a share of a half-duplex turnaround,
-//       which this ignores => it UNDER-prices staying high. Partly self-limiting:
-//       SACK resends ride along in the next burst rather than buying their own
-//       turnaround, so the share is amortised, not doubled.
-//   (b) f_below = 1. The rung below will not really deliver perfectly, which
-//       => OVER-prices demoting.
-// (a) and (b) push the threshold opposite ways and partially cancel.
-//
-// Worked values on the current ladder: 16QAM R2/3 -> 16QAM R1/2 = 0.75 (a 7/8
-// group is a WIN and must hold); QPSK R3/4 -> R2/3 = 0.889; QPSK R2/3 -> R1/2
-// = 0.75; QPSK R1/2 -> R1/4 = 0.50. Returns 0 at the floor (nothing below to
-// demote to, so no delivered fraction can be rung-failure evidence there).
-inline float goodputBreakEvenDeliveredFraction(uint8_t cur) {
-    if (cur <= kRungIdxQpskR14 || cur >= kRungIdxCount) return 0.0f;
-    const uint8_t below = snapRungIndexDownToEnabled(static_cast<uint8_t>(cur - 1));
-    if (below == kRungIdxNone || below >= cur) return 0.0f;
-    const float eta_cur = rungSpectralEfficiency(cur);
-    if (eta_cur <= 0.0f) return 0.0f;
-    return rungSpectralEfficiency(below) / eta_cur;
 }
 
 // RX-AUTHORITY (always on): the receiver maps its fresh per-group channel
@@ -749,38 +555,6 @@ inline float estimateWideOFDMRawBps(Modulation mod, CodeRate rate) {
     return bits_per_symbol * symbol_rate * descriptor->code_rate;
 }
 
-inline const OFDMCodeRateDescriptor* previousOFDMRateDescriptor(CodeRate rate) {
-    const auto* current = ofdmCodeRateDescriptor(rate);
-    if (current == nullptr) {
-        return nullptr;
-    }
-    const OFDMCodeRateDescriptor* previous = nullptr;
-    for (const auto& descriptor : kOFDMCodeRateDescriptors) {
-        if (descriptor.code_rate < current->code_rate &&
-            (previous == nullptr || descriptor.code_rate > previous->code_rate)) {
-            previous = &descriptor;
-        }
-    }
-    return previous;
-}
-
-inline const OFDMCodeRateDescriptor* nextOFDMRateDescriptorToward(CodeRate current_rate,
-                                                                  CodeRate target_rate) {
-    const auto* current = ofdmCodeRateDescriptor(current_rate);
-    const auto* target = ofdmCodeRateDescriptor(target_rate);
-    if (current == nullptr || target == nullptr || target->code_rate <= current->code_rate) {
-        return current;
-    }
-    const OFDMCodeRateDescriptor* next = target;
-    for (const auto& descriptor : kOFDMCodeRateDescriptors) {
-        if (descriptor.code_rate > current->code_rate &&
-            descriptor.code_rate < next->code_rate) {
-            next = &descriptor;
-        }
-    }
-    return next;
-}
-
 inline float ofdmCodeRateValue(CodeRate rate) {
     if (const auto* descriptor = ofdmCodeRateDescriptor(rate)) {
         return descriptor->code_rate;
@@ -788,16 +562,16 @@ inline float ofdmCodeRateValue(CodeRate rate) {
     return fallbackOFDMCodeRateDescriptor().code_rate;
 }
 
-// Rate for the coherent OFDM ladder at (snr, fading). SINGLE SOURCE OF TRUTH for
-// rate selection — both recommendDataMode() and recommendWaveformAndRate() use it.
-// The thresholds are the ladder anchors (kCoherentLadderPsk8Exp, selectCoherentOFDM).
+// The code rate of the connect-time wideband ladder pick at (snr, fading): the rate half of
+// selectCoherentOFDM (kWideCoherentLadder), for recommendWaveformAndRate() and the bootstrap
+// cap below. The in-session rate is the receiver authority's (connection_rate.cpp).
 inline CodeRate selectOFDMCodeRate(float snr_db, float fading_index) {
     return selectCoherentOFDM(snr_db, fading_index).rate;
 }
 
 // Initial OFDM rate at handshake bootstrap: start at the LADDER rate for the measured
 // (snr, fading) — never above what the ladder supports, but no more conservative either.
-// The per-class anchors (kCoherentLadder: AWGN from measure_ack_fer, GOOD measured)
+// The per-class anchors (kWideCoherentLadder: AWGN from measure_ack_fer, GOOD measured)
 // ARE the measured connect-time reliability for that channel, so the connect-time
 // SNR+fading already picks the right starting rung. (A blanket "on fading, pin to R1/2
 // and climb" rule would freeze fading channels at R1/2 whenever adaptation is off, even
@@ -892,9 +666,10 @@ inline WaveformRecommendation recommendWaveformAndRate(float snr_db, float fadin
 
 // Recommend modulation and code rate for data mode within an established connection
 // This is used after waveform negotiation to set the data transmission parameters.
-// Uses selectOFDMCodeRate() for rate selection to stay consistent with recommendWaveformAndRate().
+// Its OFDM_CHIRP rate is selectOFDMCodeRate(), the rate recommendWaveformAndRate() reports.
 //
-// For OFDM_CHIRP: the coherent ladder (selectCoherentOFDM) picks modulation and rate.
+// For OFDM_CHIRP: the wideband ladder (selectCoherentOFDM over kWideCoherentLadder) picks
+// modulation and rate.
 // For OFDM_NARROW: the narrowband ladder (selectNarrowCoherentOFDM).
 // For MC-DPSK: Always DQPSK R1/4
 //

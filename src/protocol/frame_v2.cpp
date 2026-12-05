@@ -271,20 +271,6 @@ ChannelReport ChannelReport::decode(const Bytes& data) {
     return report;
 }
 
-const char* ChannelReport::getConditionName() const {
-    if (snr_db >= 35.0f && delay_spread_ms < 1.0f && doppler_spread_hz < 1.0f) {
-        return "Excellent";
-    } else if (snr_db >= 28.0f && delay_spread_ms < 2.0f && doppler_spread_hz < 2.0f) {
-        return "Good";
-    } else if (snr_db >= 20.0f) {
-        return "Moderate";
-    } else if (snr_db >= 13.0f) {
-        return "Poor";
-    } else {
-        return "Flutter";
-    }
-}
-
 namespace v2 {
 
 // ============================================================================
@@ -402,10 +388,6 @@ bool PHYMaskHeader::validateFields() const {
         return false;
     }
     return std::popcount(active_mask) == DATA_CARRIER_COUNT - mask_count;
-}
-
-bool PHYMaskHeader::validate(ByteSpan data) {
-    return deserialize(data).has_value();
 }
 
 std::optional<PHYMaskHeader> PHYMaskHeader::deserialize(ByteSpan data) {
@@ -1230,16 +1212,6 @@ NackPayload NackPayload::decode(const uint8_t* in) {
     return np;
 }
 
-int NackPayload::countFailed() const {
-    int count = 0;
-    uint32_t b = cw_bitmap;
-    while (b) {
-        count += b & 1;
-        b >>= 1;
-    }
-    return count;
-}
-
 // ============================================================================
 // Codeword helpers
 // ============================================================================
@@ -1333,43 +1305,11 @@ Bytes reassembleFixedCodewords(const std::vector<Bytes>& codewords, size_t expec
     return result;
 }
 
-uint32_t CodewordStatus::getNackBitmap() const {
-    uint32_t bitmap = 0;
-    for (size_t i = 0; i < decoded.size() && i < 32; i++) {
-        if (!decoded[i]) {
-            bitmap |= (1u << i);
-        }
-    }
-    return bitmap;
-}
-
 bool CodewordStatus::allSuccess() const {
     for (bool d : decoded) {
         if (!d) return false;
     }
     return true;
-}
-
-int CodewordStatus::countFailures() const {
-    int count = 0;
-    for (bool d : decoded) {
-        if (!d) count++;
-    }
-    return count;
-}
-
-uint8_t CodewordStatus::getExpectedCodewords() const {
-    if (decoded.empty() || !decoded[0] || data.empty() || data[0].size() < 20) {
-        return 0;
-    }
-
-    // Parse header from first codeword
-    auto info = parseHeader(data[0]);
-    if (!info.valid) {
-        return 0;
-    }
-
-    return info.total_cw;
 }
 
 Bytes CodewordStatus::reassemble() const {
@@ -1413,40 +1353,6 @@ Bytes CodewordStatus::reassemble() const {
     }
 
     return reassembleCodewords(data, expected_size);
-}
-
-bool CodewordStatus::mergeCodeword(size_t index, const Bytes& cw_data) {
-    if (index >= decoded.size()) {
-        return false;  // Index out of range
-    }
-
-    if (decoded[index]) {
-        return false;  // Already decoded, no need to merge
-    }
-
-    // Merge the retransmitted codeword
-    decoded[index] = true;
-    data[index] = cw_data;
-    return true;
-}
-
-void CodewordStatus::initForFrame(uint8_t total_cw) {
-    // Must clear first! resize() preserves existing elements when shrinking,
-    // which would leave stale 'true' values from previous frame
-    fixed_frame = false;
-    decoded.clear();
-    decoded.resize(total_cw, false);
-    data.clear();
-    data.resize(total_cw);
-    iterations.assign(total_cw, 0);
-    unsatisfied_checks.assign(total_cw, -1);
-    llr_abs_mean.assign(total_cw, 0.0f);
-    llr_abs_min.assign(total_cw, 0.0f);
-    llr_abs_p10.assign(total_cw, 0.0f);
-    llr_abs_p50.assign(total_cw, 0.0f);
-    llr_abs_p90.assign(total_cw, 0.0f);
-    used_perturbation.assign(total_cw, 0);
-    harq_attempts.assign(total_cw, 0);
 }
 
 // ============================================================================
@@ -1533,37 +1439,6 @@ const std::vector<KnownCodewordBit>& burstDescriptorKnownBits() {
     return bits;
 }
 
-CodewordStatus decodeCodewordsWithLDPC(const std::vector<std::vector<float>>& soft_bits) {
-    CodewordStatus status;
-    status.decoded.resize(soft_bits.size(), false);
-    status.data.resize(soft_bits.size());
-    status.iterations.assign(soft_bits.size(), 0);
-    status.unsatisfied_checks.assign(soft_bits.size(), -1);
-    status.llr_abs_mean.assign(soft_bits.size(), 0.0f);
-    status.llr_abs_min.assign(soft_bits.size(), 0.0f);
-    status.llr_abs_p10.assign(soft_bits.size(), 0.0f);
-    status.llr_abs_p50.assign(soft_bits.size(), 0.0f);
-    status.llr_abs_p90.assign(soft_bits.size(), 0.0f);
-    status.used_perturbation.assign(soft_bits.size(), 0);
-    status.harq_attempts.assign(soft_bits.size(), 1);
-
-    for (size_t i = 0; i < soft_bits.size(); i++) {
-        const auto llr_summary = summarizeAbsLlrs(soft_bits[i]);
-        auto [success, data] = decodeSingleCodeword(soft_bits[i]);
-        status.decoded[i] = success;
-        status.llr_abs_mean[i] = llr_summary.mean;
-        status.llr_abs_min[i] = llr_summary.min;
-        status.llr_abs_p10[i] = llr_summary.p10;
-        status.llr_abs_p50[i] = llr_summary.p50;
-        status.llr_abs_p90[i] = llr_summary.p90;
-        if (success) {
-            status.data[i] = std::move(data);
-        }
-    }
-
-    return status;
-}
-
 HeaderInfo parseHeader(const Bytes& first_codeword_data) {
     HeaderInfo info;
 
@@ -1621,32 +1496,6 @@ HeaderInfo parseHeader(const Bytes& first_codeword_data) {
     }
 
     info.valid = true;
-    return info;
-}
-
-CodewordInfo identifyCodeword(const Bytes& cw_data) {
-    CodewordInfo info;
-
-    if (cw_data.size() < 2) {
-        return info;  // Too short to identify
-    }
-
-    // Check for header magic (0x554C = "UL")
-    uint16_t first_two = (static_cast<uint16_t>(cw_data[0]) << 8) | cw_data[1];
-    if (first_two == MAGIC_V2) {
-        info.type = CodewordType::HEADER;
-        info.index = 0;
-        return info;
-    }
-
-    // Check for data codeword marker (0xD5)
-    if (cw_data[0] == DATA_CW_MARKER) {
-        info.type = CodewordType::DATA;
-        info.index = cw_data[1];
-        return info;
-    }
-
-    // Unknown codeword type
     return info;
 }
 

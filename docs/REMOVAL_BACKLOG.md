@@ -264,10 +264,12 @@ default-off; none is reachable on the v0.5.1 default path.
 **KEEP — the anti-footgun list. Do NOT over-cut:**
 - `snapRungIndexDownToEnabled` and every call site. F145 is a REAL 50 s deadlock (commit
   `63358e6`): disabled anchor rows are HOLES and raw index arithmetic walks into them.
-- `kMeasuredFerFloor` / `rungFerFloorDb` (`waveform_selection.hpp`). Real data — 9 rungs x 3
-  classes x SNR 6-28 x seeds {7,11}, n=80/point — pinned by `test_waveform_policy.cpp`. It is
-  the measurement a per-class `theta_r` should be fitted from, which is the latent
-  controller's known next gap (its table is ITU-Good-only).
+- ~~`kMeasuredFerFloor` / `rungFerFloorDb`~~ — **DELETED 2026-12-04** (no production caller; the
+  values are kept in the CHANGELOG entry of that date). The reason to keep it lapsed: the latent
+  controller works on every class WITHOUT a per-class table (common-mode absorption,
+  `latent_rate_controller.hpp`), the EVM/mutual-information selector's thresholds are class-free by
+  measurement, and the table was measured on the old 4-codeword LDPC frame at LONG CP, a PHY that no
+  longer exists (data frames are one turbo codeword).
 - `rungClassAnchorDb` — it has a SECOND caller in `connection.cpp` beyond the deleted knob.
 - `updateRTO` itself and the RFC6298 estimator: only the `adaptive_floor` parameter goes.
 - Keep the CONNECT_ACK half-open incident record. The defect is code-closed by the 2026-08-03
@@ -492,6 +494,24 @@ at the station's normal level and one deliberately ~25 dB quieter, both completi
 
 Sourced from `MODEM_INFRASTRUCTURE_MAP.md §7` (file:line authoritative there):
 
+- **R24 — QUEUED 2026-12-04. Test-only protocol API left by the protocol dead-helper sweep** (the
+  sweep itself is in Completed removals, 2026-12-04). No production caller in `src/`, `include/` or
+  `tools/`; each is a test FIXTURE or observation hook, so deleting it means migrating the tests onto
+  the live API first:
+  - `Connection::setMessageSentCallback` (`connection.cpp`) - nothing in production sets it, so
+    `on_message_sent_` and its ~10 `if (on_message_sent_)` call sites are production-dead; 7
+    `test_connection_adaptive.cpp` cases observe message outcomes through it (move them to
+    `setMessageTxStatusCallback`, the live hook).
+  - `Connection::sendMessages` + `ProtocolEngine::sendMessages` (the batch send; 3 test uses) and
+    `Connection::setForcedFrameCodewords` + `ProtocolEngine::setForcedFrameCodewords` (3 test uses).
+  - `SelectiveRepeatARQ::sendData(const Bytes&)` / `sendData(const std::string&)`: thin wrappers of the
+    live `sendDataWithFlags(data, v2::Flags::NONE)`, 61 test call sites.
+  - `v2::ControlFrame::makeProbe` / `makeKeepalive` (12 test uses as sample control frames) and
+    `v2::decodeSingleCodeword` (the reference decode of `encodeFrameWithLDPC` in 3 tests; production
+    decodes with `robustDecodeSingleCW` / `frame_decoder.hpp`) - move into a test-support header.
+  **KEEP:** `FrameType::PROBE` / `KEEPALIVE` / every wire value; `sendDataWithFlags` /
+  `sendDataWithTypeAndFlags` / `sendFixedData*`; `setMessageTxStatusCallback`; `encodeFrameWithLDPC`.
+
 - **R3 — DONE 2026-12-04.** The test-only Schmidl-Cox chain is deleted: TX `generatePreamble`,
   `createSchmidlCoxSTS`, `g_logged_tx_pilots` (and `generateProbe`, earlier the same day); RX
   `OFDMDemodulator::process()`, `searchForSync` (`ofdm_sync_adapter.cpp`), `getLastSyncOffset`, and
@@ -565,7 +585,9 @@ Sourced from `MODEM_INFRASTRUCTURE_MAP.md §7` (file:line authoritative there):
   Follow-up done the same day: `calibrationAnchorDbFor`, `rungClassAnchorDb`, `maxValidatedCoherentRate`
   and `qam16R34Enabled` (`ULTRA_QAM16_R34`) had no production caller and are deleted.
   `selectCoherentOFDM`, `classifyFading` and the EVM floor helpers stay (connect-time selection, the
-  dead-rung veto).
+  dead-rung veto). (2026-12-04: the EVM floor helpers `evmUsableFloorDbForRung` /
+  `highestRungSupportedByEvm` / `kEvmDemoteHoldMarginDb` had no production caller after all - the
+  dead-rung veto is `EvmRateSelector`'s own - and are deleted.)
 - **R13 — DONE 2026-11-24.** `Impl::interpolateChannel()` + its N×N phasor tables (found 2026-07-28; `buildInterpolationPhasors`, both tables and the four scratch buffers deleted; `interp_table` / `buildInterpTable` kept) — an earlier
   DFT-channel-interpolation attempt that is **declared and defined but called from nowhere**.
   **Scope:** `demodulator_impl.hpp:415` (decl), `channel_equalizer_pilot.cpp:1204` (defn),
@@ -759,6 +781,7 @@ _(none currently — R7 done, see Completed removals)_
 | 2026-12-04 | The last PHY A/B / experiment switches: `ULTRA_R12_PILOT_SPACING`, `ULTRA_R23_PILOT_SPACING`, `ULTRA_R34_PILOT_SPACING` (+ `envSpacing`) and `ULTRA_CHEST_NOISE_SCALE` (+ `chestNoiseScaleFixEnabled`); see the DONE section above. **KEEP:** the bench switches, rig calibrations and forced/diagnostic overrides listed there; the 3.01 dB documentation (I1) | this change |
 | 2026-12-04 | `StopAndWaitARQ` (`src/protocol/arq.{hpp,cpp}`, alias `ARQController`), the `IARQController` interface, `createARQController` / `ARQMode` / `arqModeToString` (`src/protocol/arq_interface.{hpp,cpp}`) and CTest `StopWaitARQ` (`test_stop_wait_arq.cpp`). `Connection` holds `SelectiveRepeatARQ` by value; the factory and the interface had no caller outside tests (`test_stop_wait_arq`, one `test_selective_repeat` case, now a direct construction). **KEEP:** `SelectiveRepeatARQ` (frame-level NACK/SACK, the tone ACK bitmap) - now a concrete class with its callback types; `ARQConfig` / `ARQStats` moved into `selective_repeat_arq.hpp` unchanged. | this change |
 | 2026-12-04 | The multi-codeword OFDM LDPC decode: `decodeFrame` Step 3 (sequential 2..16-codeword LDPC frames), Step 1's `probed_fixed_cw_count` hand-off, the raw CW0 LDPC peek at the session rate in `decodeCurrentFrame` ("OFDM fixed CW0") and the small-frame recovery's 2..3-codeword re-slice ("smallframe-exact"). No OFDM sender emits a multi-codeword LDPC frame (control frames: 20 bytes = 1 R1/4 codeword; everything else: one turbo codeword) and `parseHeader` reads every control type as 1 codeword, so only a non-control LDPC header could reach it. Replay corpus IDENTICAL. Supersedes the Step 3 / CW0-peek KEEP entries of the rows above. **KEEP:** the R1/4 control fast path and Step 1's 1-CW control decode (and its decoded-but-invalid-header return, `codewords_ok = 1`), the LLR pre-empt + escalation to the session's fixed frame, the turbo decode with its chase combining and lone-rate retries, Step 2b salvage, the small-frame 1-CW retry; the MC-DPSK CW0 peek and `tryFixedConnectFrame`; `encodeFrameWithLDPC`. Still a candidate (TX, unreachable): `ConnectFrame::makeDisconnect` and the OFDM encoder's ConnectFrame `total_cw` patch. | this change |
+| 2026-12-04 | The protocol layer's dead helpers and tables (transitive sweep of `src/protocol/`, CHANGELOG 2026-12-04): `waveform_selection.hpp` - `kCoherentLadder` (QPSK-only; `kCoherentLadderPsk8Exp` renamed `kWideCoherentLadder`), the 8 dB `kOFDMEntryFloorAwgnDb`/`GoodDb` (literal in the floor row), `kAnyFadingIndex`, `kNoRateSnrDb`, `forcedDataModulationFromEnvironment`, `EnvironmentForcedDataProfile::modulation_present`/`code_rate_present`, `evmUsableFloorDbForRung` / `kEvmDemoteHoldMarginDb` / `highestRungSupportedByEvm`, `kMeasuredFerFloor` / `rungFerFloorDb` (R12 KEEP lifted, values in the CHANGELOG), `rungSpectralEfficiency` / `goodputBreakEvenDeliveredFraction`, `previousOFDMRateDescriptor` / `nextOFDMRateDescriptorToward`; `connection_policy.hpp` - `postProcessedTxDurationMs`, `kNarrowOFDMBurstFrames`, `kFixedFrameCodewords`, `kOFDMBurstAckBatchFrames`, `kResponderHandshakeFailSafeMs`, the four affine-fit "golden" constants, `isHighThroughputOFDM`, `isBurstGroupedOFDMMode`, `wideOFDMSlidingSackDelayMs`; `traffic_profile.hpp` and `file_stream_header.hpp` (whole headers, CTest TrafficProfile); `descriptor_window_anchor::reconstructBase`; `frame_v2` - `ladderRungIdToString`, `MAX_CODEWORDS` / `HEADER_CW_PAYLOAD_SIZE` / `DATA_CW_PAYLOAD_SIZE` / `MAX_PAYLOAD_V2`, `FIXED_FRAME_CODEWORDS`, `getVariableFramePayloadCapacity`, `identifyCodeword` / `CodewordInfo` / `CodewordType` / `isHeaderCodeword` / `isDataCodeword` / `getDataCodewordIndex`, `decodeCodewordsWithLDPC`, `CodewordStatus::getNackBitmap` / `countFailures` / `getExpectedCodewords` / `mergeCodeword` / `initForFrame`, `NackPayload::countFailed`, `ChannelReport::getConditionName`, `PHYMaskHeader::validate`. Replay corpus IDENTICAL. **KEEP:** `kWideCoherentLadder` / `kNarrowCoherentLadder` and every live reader (`selectCoherentOFDM`, `selectNarrowCoherentOFDM`, `selectOFDMCodeRate`, `classifyFading`, `coherentRungLocallyEnabled`, `snapRungIndex*ToEnabled`); the `kOFDMCodeRateDescriptors` R5_6 row (a forced R5/6 session reads it: `ofdmWindowSize`, `recommendCWCount`, `estimateWideOFDMRawBps`); `kConnectAffineDialEquivDb` and the clamp; `narrowOFDMBurstFrames`; `FrameFlags::MORE_DATA` and every wire value; `DATA_CW_MARKER` / `DATA_CW_HEADER_SIZE` / `splitIntoCodewords` (the v2 codeword chain on the air). Left (test-only, needs test migration): R24. | this change |
 
 ## R11 (2026-07-07): wideOFDM short-reanchor charge machinery — `DONE 2026-12-04`
 - **Done:** the scope below deleted (`ULTRA_SHORT_REANCHOR_CHIRP_MS` with it); every airtime/timeout formula keeps its shape with the always-zero continuation term gone. The parameter sat in the middle of `wideOFDMBurstAirtimeMs` and `wideOFDMBurstFrameBudget`, so every call was rewritten by position with an assert that the dropped argument was the reanchor value (no `data_lifting_z` shifted). The ARQ setup's never-taken `adaptive_short_reanchor` branches (SACK hold, slides-on-data, out-of-order SACK, repeat guard, the repeat-covered timeout) went too.

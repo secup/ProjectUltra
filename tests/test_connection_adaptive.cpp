@@ -1294,8 +1294,10 @@ void test_wide_ofdm_configures_short_tail_sack_delay() {
           "wide OFDM should use the derived short SACK delay at stream tail");
     CHECK(tail_delay == connection_policy::kCarrierSenseSackCoalesceMs,
           "wide OFDM tail SACK delay should be carrier-sense coalescing only");
-    CHECK(sliding_delay == connection_policy::wideOFDMSlidingSackDelayMs(
-                               Modulation::DQPSK, CodeRate::R1_4),
+    const auto r14_timing =
+        connection_policy::wideOFDMFrameTiming(Modulation::DQPSK, CodeRate::R1_4);
+    CHECK(sliding_delay ==
+              r14_timing.data_ms + r14_timing.ack_ms + connection_policy::kCarrierSenseSackCoalesceMs,
           "wide OFDM in-stream SACK delay should be a data/ACK-airtime-derived quiet interval");
     CHECK(ConnectionAdaptiveTestAccess::arqSackDelaySlidesOnData(c),
           "wide OFDM should re-arm the SACK quiet timer on each decoded DATA frame");

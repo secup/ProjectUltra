@@ -9,7 +9,6 @@
 #include "ultra/fec.hpp"
 #include "../src/fec/ldpc_codec.hpp"
 #include "../src/protocol/frame_v2.hpp"
-#include "../src/protocol/file_stream_header.hpp"
 #include "env_compat.hpp"
 
 using namespace ultra::protocol;
@@ -43,6 +42,17 @@ static std::vector<float> bytesToSoftBits(const Bytes& encoded) {
         }
     }
     return soft_bits;
+}
+
+// Decode each codeword on its own (decodeSingleCodeword) into a CodewordStatus.
+static CodewordStatus decodeEachCodeword(const std::vector<std::vector<float>>& soft_bits) {
+    CodewordStatus status;
+    for (const auto& cw : soft_bits) {
+        auto [ok, data] = decodeSingleCodeword(cw);
+        status.decoded.push_back(ok);
+        status.data.push_back(ok ? std::move(data) : Bytes{});
+    }
+    return status;
 }
 
 static uint64_t activeMaskWithErased(std::initializer_list<uint8_t> erased_carriers) {
@@ -136,17 +146,6 @@ void test_channel_report_and_quantizers() {
         assert(decoded.recommended_mode == WaveformMode::OFDM_CHIRP);
         assert(decoded.capabilities == report.capabilities);
 
-        ChannelReport excellent{35.0f, 0.5f, 0.5f, WaveformMode::OFDM_CHIRP, ModeCapabilities::ALL};
-        ChannelReport good{28.0f, 1.5f, 1.5f, WaveformMode::OFDM_CHIRP, ModeCapabilities::ALL};
-        ChannelReport moderate{20.0f, 5.0f, 5.0f, WaveformMode::OFDM_CHIRP, ModeCapabilities::ALL};
-        ChannelReport poor{13.0f, 5.0f, 5.0f, WaveformMode::MC_DPSK, ModeCapabilities::ALL};
-        ChannelReport flutter{0.0f, 5.0f, 5.0f, WaveformMode::MC_DPSK, ModeCapabilities::ALL};
-        assert(std::strcmp(excellent.getConditionName(), "Excellent") == 0);
-        assert(std::strcmp(good.getConditionName(), "Good") == 0);
-        assert(std::strcmp(moderate.getConditionName(), "Moderate") == 0);
-        assert(std::strcmp(poor.getConditionName(), "Poor") == 0);
-        assert(std::strcmp(flutter.getConditionName(), "Flutter") == 0);
-
         assert(encodeSNR(-99.0f) == 0);
         assert(std::abs(decodeSNR(0) - kSnrByteFloorDb) < 0.001f);  // -20 dB
         assert(encodeSNR(99.0f) == 255);
@@ -239,54 +238,6 @@ void test_burst_header_roundtrip() {
     }
 }
 
-void test_file_stream_header_roundtrip() {
-    TEST("file stream header roundtrip (optional compression)") {
-        // Compressed file.
-        FileStreamHeader h;
-        h.codec = FileStreamHeader::Codec::Deflate;
-        h.original_size = 100000;
-        h.payload_size = 41234;
-        h.crc32 = 0xDEADBEEF;
-        h.name = "report.txt";
-        auto bytes = h.serialize();
-        // Append fake payload to prove wireSize() locates it correctly.
-        bytes.insert(bytes.end(), {0xAA, 0xBB, 0xCC});
-
-        auto parsed = FileStreamHeader::deserialize(bytes);
-        assert(parsed.has_value());
-        assert(parsed->isCompressed());
-        assert(parsed->codec == FileStreamHeader::Codec::Deflate);
-        assert(parsed->original_size == 100000);
-        assert(parsed->payload_size == 41234);
-        assert(parsed->crc32 == 0xDEADBEEF);
-        assert(parsed->name == "report.txt");
-        assert(parsed->wireSize() == FileStreamHeader::kFixedSize + 10);
-        assert(bytes[parsed->wireSize()] == 0xAA);  // payload starts right after
-
-        // Raw (uncompressed) file — the optional path.
-        FileStreamHeader raw;
-        raw.codec = FileStreamHeader::Codec::None;
-        raw.original_size = 2048;
-        raw.payload_size = 2048;  // == original when not compressed
-        raw.name = "x";
-        auto raw_parsed = FileStreamHeader::deserialize(raw.serialize());
-        assert(raw_parsed.has_value() && !raw_parsed->isCompressed());
-        assert(raw_parsed->original_size == raw_parsed->payload_size);
-
-        // Malformed: bad magic, and truncated.
-        Bytes ser = h.serialize();
-        Bytes bad = ser;
-        bad[0] = 0x00;
-        assert(!FileStreamHeader::deserialize(bad).has_value());
-        Bytes truncated(ser.begin(), ser.begin() + 5);  // same vector's iterators
-        assert(!FileStreamHeader::deserialize(truncated).has_value());
-
-        PASS();
-    } catch (const std::exception& e) {
-        FAIL(e.what());
-    }
-}
-
 void test_control_frame_crc() {
     TEST("control frame CRC validation") {
         auto probe = ControlFrame::makeProbe("VA2MVR", "W1AW");
@@ -353,7 +304,6 @@ void test_phy_mask_header_roundtrip_patterns() {
             assert(encoded[17] == static_cast<uint8_t>(crc & 0xFF));
             assert(encoded[18] == static_cast<uint8_t>((inv_crc >> 8) & 0xFF));
             assert(encoded[19] == static_cast<uint8_t>(inv_crc & 0xFF));
-            assert(PHYMaskHeader::validate(encoded));
 
             auto decoded = PHYMaskHeader::deserialize(encoded);
             assert(decoded.has_value());
@@ -384,7 +334,6 @@ void test_phy_mask_header_crc_tampering() {
         Bytes encoded = h.serialize();
         encoded[8] ^= 0x01;
         assert(!PHYMaskHeader::deserialize(encoded).has_value());
-        assert(!PHYMaskHeader::validate(encoded));
 
         PASS();
     } catch (const std::exception& e) {
@@ -736,26 +685,11 @@ void test_malformed_headers_and_status_edges() {
         assert(!parseHeader(bad_chunks[0]).valid);
 
         CodewordStatus empty;
-        assert(empty.getExpectedCodewords() == 0);
         assert(empty.reassemble().empty());
 
         CodewordStatus status;
-        status.initForFrame(3);
-        assert(status.decoded.size() == 3);
+        status.decoded.assign(3, false);
         assert(!status.allSuccess());
-        assert(status.countFailures() == 3);
-        assert(status.getNackBitmap() == 0b111);
-        assert(!status.mergeCodeword(99, Bytes{1, 2, 3}));
-
-        status.decoded[1] = true;
-        assert(!status.mergeCodeword(1, Bytes{1, 2, 3}));
-        assert(status.mergeCodeword(2, Bytes{4, 5, 6}));
-        assert(status.decoded[2]);
-
-        status.initForFrame(2);
-        assert(status.decoded.size() == 2);
-        assert(!status.decoded[0]);
-        assert(!status.decoded[1]);
 
         PASS();
     } catch (const std::exception& e) {
@@ -775,7 +709,6 @@ void test_nack_payload() {
         auto decoded = NackPayload::decode(buffer);
         assert(decoded.frame_seq == original.frame_seq);
         assert(decoded.cw_bitmap == original.cw_bitmap);
-        assert(decoded.countFailed() == 4);
         assert(!decoded.isFailed(0));
         assert(decoded.isFailed(1));
         assert(!decoded.isFailed(2));
@@ -822,14 +755,14 @@ void test_fixed_frame_helpers() {
 
         Bytes oversized(300, 0xA5);
         auto frame = makeFixedDataFrame("VA2MVR", "W1AW", 42, oversized, CodeRate::R1_2);
-        assert(frame.total_cw == FIXED_FRAME_CODEWORDS);
+        assert(frame.total_cw == kDefaultFixedFrameCodewords);
         assert(frame.payload.size() == getFixedFramePayloadCapacity(CodeRate::R1_2));
         assert(frame.payload_len == getFixedFramePayloadCapacity(CodeRate::R1_2));
 
         auto serialized = frame.serialize();
         auto parsed = DataFrame::deserialize(serialized);
         assert(parsed.has_value());
-        assert(parsed->total_cw == FIXED_FRAME_CODEWORDS);
+        assert(parsed->total_cw == kDefaultFixedFrameCodewords);
         assert(parsed->payload.size() == getFixedFramePayloadCapacity(CodeRate::R1_2));
 
         PASS();
@@ -852,15 +785,15 @@ void test_fixed_frame_reassemble_preserves_marker_boundary_byte() {
         auto frame = makeFixedDataFrame("VA2MVR", "W1AW", 77, payload, rate);
         auto serialized = frame.serialize();
 
-        assert(serialized.size() == FIXED_FRAME_CODEWORDS * bytes_per_cw);
+        assert(serialized.size() == kDefaultFixedFrameCodewords * bytes_per_cw);
         assert(serialized[bytes_per_cw] == DATA_CW_MARKER);
         assert(serialized[bytes_per_cw + 1] == 0x99);
 
-        auto encoded = encodeFixedFrame(serialized, rate, FIXED_FRAME_CODEWORDS);
+        auto encoded = encodeFixedFrame(serialized, rate, kDefaultFixedFrameCodewords);
         auto soft_bits = bytesToSoftBits(encoded);
-        assert(soft_bits.size() == FIXED_FRAME_CODEWORDS * LDPC_CODEWORD_BITS);
+        assert(soft_bits.size() == kDefaultFixedFrameCodewords * LDPC_CODEWORD_BITS);
 
-        auto status = decodeFixedFrame(soft_bits, rate, FIXED_FRAME_CODEWORDS);
+        auto status = decodeFixedFrame(soft_bits, rate, kDefaultFixedFrameCodewords);
         assert(status.fixed_frame);
         assert(status.allSuccess());
 
@@ -1039,17 +972,11 @@ void test_codeword_status() {
         status.decoded = {true, false, true, false, true};
 
         assert(!status.allSuccess());
-        assert(status.countFailures() == 2);
-
-        uint32_t bitmap = status.getNackBitmap();
-        assert(bitmap == 0b01010);  // Bits 1 and 3 set (failed)
 
         // All success case
         CodewordStatus success;
         success.decoded = {true, true, true};
         assert(success.allSuccess());
-        assert(success.countFailures() == 0);
-        assert(success.getNackBitmap() == 0);
 
         PASS();
     } catch (const std::exception& e) {
@@ -1140,7 +1067,7 @@ void test_ldpc_control_frame_roundtrip() {
         assert(soft_bits[0].size() == LDPC_CODEWORD_BITS);
 
         // LDPC decode
-        auto status = decodeCodewordsWithLDPC(soft_bits);
+        auto status = decodeEachCodeword(soft_bits);
         assert(status.allSuccess());
         assert(status.decoded.size() == 1);
         assert(status.data[0].size() == 20);
@@ -1189,9 +1116,8 @@ void test_ldpc_data_frame_roundtrip() {
         }
 
         // LDPC decode
-        auto status = decodeCodewordsWithLDPC(soft_bits);
+        auto status = decodeEachCodeword(soft_bits);
         assert(status.allSuccess());
-        assert(status.countFailures() == 0);
 
         // Parse header from first codeword
         auto header = parseHeader(status.data[0]);
@@ -1250,7 +1176,7 @@ void test_ldpc_simulated_codeword_loss() {
         }
 
         // LDPC decode - codeword 2 should fail
-        auto status = decodeCodewordsWithLDPC(soft_bits);
+        auto status = decodeEachCodeword(soft_bits);
 
         assert(!status.allSuccess());
         assert(status.decoded[0] == true);   // CW0 (header) OK
@@ -1259,12 +1185,6 @@ void test_ldpc_simulated_codeword_loss() {
         if (encoded.size() > 3) {
             assert(status.decoded[3] == true);  // CW3 OK
         }
-
-        // Check NACK bitmap
-        uint32_t bitmap = status.getNackBitmap();
-        assert(bitmap == 0b00000100);  // Bit 2 set
-        std::cout << "  NACK bitmap: 0x" << std::hex << bitmap << std::dec << "\n";
-        std::cout << "  Failed codewords: " << status.countFailures() << "\n";
 
         // Header should still be parseable
         auto header = parseHeader(status.data[0]);
@@ -1311,95 +1231,6 @@ void test_header_parsing() {
     }
 }
 
-void test_full_recovery_cycle() {
-    TEST("full NACK→retransmit→merge recovery cycle") {
-        std::string message = "This message will be recovered after NACK retransmit!";
-        auto data = DataFrame::makeData("VA2MVR", "W1AW", 500, message);
-        auto serialized = data.serialize();
-
-        std::cout << "\n  Original message: " << message.size() << " bytes\n";
-
-        // === TX SIDE: LDPC encode all codewords ===
-        auto encoded = encodeFrameWithLDPC(serialized);
-        std::cout << "  TX encoded: " << encoded.size() << " codewords\n";
-        assert(encoded.size() >= 4);
-
-        // === RX SIDE: Initial receive with CW2 corrupted ===
-        std::vector<std::vector<float>> rx_soft_bits(encoded.size());
-        for (size_t cw = 0; cw < encoded.size(); cw++) {
-            for (uint8_t byte : encoded[cw]) {
-                for (int b = 7; b >= 0; --b) {
-                    int bit = (byte >> b) & 1;
-                    float llr = bit ? -5.0f : 5.0f;
-                    // Corrupt CW2
-                    if (cw == 2) llr = -llr;
-                    rx_soft_bits[cw].push_back(llr);
-                }
-            }
-        }
-
-        auto rx_status = decodeCodewordsWithLDPC(rx_soft_bits);
-        assert(!rx_status.allSuccess());
-        assert(rx_status.decoded[2] == false);
-        std::cout << "  RX initial: CW2 failed (as expected)\n";
-
-        // === RX SIDE: Generate NACK ===
-        uint32_t nack_bitmap = rx_status.getNackBitmap();
-        assert(nack_bitmap == 0x04);  // Bit 2 set
-        auto nack = ControlFrame::makeNack("W1AW", "VA2MVR", 500, nack_bitmap);
-        auto nack_bytes = nack.serialize();
-        std::cout << "  RX sends NACK with bitmap 0x" << std::hex << nack_bitmap << std::dec << "\n";
-
-        // === TX SIDE: Receive NACK, retransmit only CW2 ===
-        auto nack_parsed = ControlFrame::deserialize(nack_bytes);
-        assert(nack_parsed.has_value());
-        assert(nack_parsed->type == FrameType::NACK);
-
-        NackPayload np = NackPayload::decode(nack_parsed->payload);
-        assert(np.frame_seq == 500);
-        assert(np.isFailed(2));
-        std::cout << "  TX received NACK, retransmitting CW2\n";
-
-        // TX retransmits only the failed codeword(s)
-        // In practice, this would be sent over the air
-        Bytes retransmit_cw2 = encoded[2];
-
-        // === RX SIDE: Receive retransmission, decode and merge ===
-        // Convert retransmitted CW2 to soft bits (this time uncorrupted)
-        std::vector<float> retx_soft_bits;
-        for (uint8_t byte : retransmit_cw2) {
-            for (int b = 7; b >= 0; --b) {
-                int bit = (byte >> b) & 1;
-                retx_soft_bits.push_back(bit ? -5.0f : 5.0f);  // Clean this time
-            }
-        }
-
-        auto [retx_success, retx_data] = decodeSingleCodeword(retx_soft_bits);
-        assert(retx_success);
-        std::cout << "  RX decoded retransmitted CW2 successfully\n";
-
-        // Merge into the partial frame
-        bool merged = rx_status.mergeCodeword(2, retx_data);
-        assert(merged);
-        assert(rx_status.allSuccess());
-        std::cout << "  RX merged CW2, all codewords now decoded\n";
-
-        // === RX SIDE: Reassemble complete frame ===
-        auto reassembled = rx_status.reassemble();
-        assert(reassembled.size() == serialized.size());
-        assert(reassembled == serialized);
-
-        auto parsed = DataFrame::deserialize(reassembled);
-        assert(parsed.has_value());
-        assert(parsed->payloadAsText() == message);
-        std::cout << "  RX recovered message: \"" << parsed->payloadAsText() << "\"\n  ";
-
-        PASS();
-    } catch (const std::exception& e) {
-        FAIL(e.what());
-    }
-}
-
 void test_codeword_identification() {
     TEST("codeword identification (marker + index)") {
         // Create a data frame that will have multiple codewords
@@ -1410,30 +1241,15 @@ void test_codeword_identification() {
 
         assert(codewords.size() >= 3);  // Should have at least 3 CWs
 
-        // CW0 should be identified as HEADER
-        auto cw0_info = identifyCodeword(codewords[0]);
-        assert(cw0_info.type == CodewordType::HEADER);
-        assert(cw0_info.index == 0);
-        assert(isHeaderCodeword(codewords[0]));
-        assert(!isDataCodeword(codewords[0]));
+        // CW0 opens with the header magic (0x554C)
+        assert(codewords[0][0] == ((MAGIC_V2 >> 8) & 0xFF));
+        assert(codewords[0][1] == (MAGIC_V2 & 0xFF));
 
-        // CW1 should be identified as DATA with index 1
-        auto cw1_info = identifyCodeword(codewords[1]);
-        assert(cw1_info.type == CodewordType::DATA);
-        assert(cw1_info.index == 1);
-        assert(!isHeaderCodeword(codewords[1]));
-        assert(isDataCodeword(codewords[1]));
-        assert(getDataCodewordIndex(codewords[1]) == 1);
-
-        // CW2 should be identified as DATA with index 2
-        auto cw2_info = identifyCodeword(codewords[2]);
-        assert(cw2_info.type == CodewordType::DATA);
-        assert(cw2_info.index == 2);
-        assert(getDataCodewordIndex(codewords[2]) == 2);
-
-        // Verify CW1+ start with marker 0xD5
+        // CW1+ open with marker 0xD5 and their index
         assert(codewords[1][0] == DATA_CW_MARKER);
+        assert(codewords[1][1] == 1);
         assert(codewords[2][0] == DATA_CW_MARKER);
+        assert(codewords[2][1] == 2);
 
         // Verify reassembly still works
         auto reassembled = reassembleCodewords(codewords, serialized.size());
@@ -1446,68 +1262,6 @@ void test_codeword_identification() {
         std::cout << "  CW0: HEADER (0x554C magic)\n";
         std::cout << "  CW1: DATA index=1 (0xD5 marker)\n";
         std::cout << "  CW2: DATA index=2 (0xD5 marker)\n  ";
-
-        PASS();
-    } catch (const std::exception& e) {
-        FAIL(e.what());
-    }
-}
-
-void test_codeword_out_of_order_recovery() {
-    TEST("out-of-order codeword recovery simulation") {
-        // Simulate receiving codewords out of order
-        std::string message = "This tests out-of-order codeword reception!";
-        auto data = DataFrame::makeData("VA2MVR", "W1AW", 200, message);
-        auto serialized = data.serialize();
-        auto codewords = splitIntoCodewords(serialized);
-
-        assert(codewords.size() >= 4);
-
-        // Initialize status for the frame
-        CodewordStatus status;
-        status.initForFrame(codewords.size());
-
-        // Receive CW2 first (out of order)
-        auto cw2_info = identifyCodeword(codewords[2]);
-        assert(cw2_info.type == CodewordType::DATA);
-        status.decoded[cw2_info.index] = true;
-        status.data[cw2_info.index] = codewords[2];
-
-        // Receive CW1 second (still out of order)
-        auto cw1_info = identifyCodeword(codewords[1]);
-        assert(cw1_info.type == CodewordType::DATA);
-        status.decoded[cw1_info.index] = true;
-        status.data[cw1_info.index] = codewords[1];
-
-        // Not all received yet
-        assert(!status.allSuccess());
-
-        // Receive CW3 (if exists)
-        if (codewords.size() > 3) {
-            auto cw3_info = identifyCodeword(codewords[3]);
-            status.decoded[cw3_info.index] = true;
-            status.data[cw3_info.index] = codewords[3];
-        }
-
-        // Finally receive CW0 (header)
-        auto cw0_info = identifyCodeword(codewords[0]);
-        assert(cw0_info.type == CodewordType::HEADER);
-        status.decoded[0] = true;
-        status.data[0] = codewords[0];
-
-        // Now all should be received
-        assert(status.allSuccess());
-
-        // Reassemble and verify
-        auto reassembled = status.reassemble();
-        assert(reassembled == serialized);
-
-        auto parsed = DataFrame::deserialize(reassembled);
-        assert(parsed.has_value());
-        assert(parsed->payloadAsText() == message);
-
-        std::cout << "  Received order: CW2 → CW1 → CW3 → CW0\n";
-        std::cout << "  Successfully reassembled after header arrival\n  ";
 
         PASS();
     } catch (const std::exception& e) {
@@ -1622,7 +1376,6 @@ int main() {
     test_control_frame_roundtrip();
     test_burst_header_roundtrip();
     test_wire_data_mode_validation();
-    test_file_stream_header_roundtrip();
     test_control_frame_crc();
     test_control_frame_magic();
     test_phy_mask_header_roundtrip_patterns();
@@ -1659,9 +1412,7 @@ int main() {
     test_ldpc_data_frame_roundtrip();
     test_ldpc_simulated_codeword_loss();
     test_header_parsing();
-    test_full_recovery_cycle();
     test_codeword_identification();
-    test_codeword_out_of_order_recovery();
 
     std::cout << "\n=== Results ===\n";
     std::cout << "Passed: " << tests_passed << "\n";

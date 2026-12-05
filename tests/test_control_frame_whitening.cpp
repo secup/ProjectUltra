@@ -153,7 +153,9 @@ int main() {
                   legacy_ok == static_cast<int>(frames.size()),
               msg);
         const Bytes air = v2::whitenControlFrame(frames[0].serialize());
-        check(!v2::isHeaderCodeword(air) && !v2::isDataCodeword(air) &&
+        const bool raw_header_magic = air[0] == ((v2::MAGIC_V2 >> 8) & 0xFF) &&
+                                      air[1] == (v2::MAGIC_V2 & 0xFF);
+        check(!raw_header_magic && air[0] != v2::DATA_CW_MARKER &&
                   air[0] == v2::kWhitenedMagic0 && air[1] == v2::kWhitenedMagic1,
               "a whitened frame reads as neither a raw header nor a data codeword");
     }

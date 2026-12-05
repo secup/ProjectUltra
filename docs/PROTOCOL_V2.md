@@ -198,16 +198,17 @@ Selection logic source:
 - `selectOFDMCodeRate(...)`
 - `capInitialOFDMRate(...)`
 
-OFDM code-rate thresholds live in
-`src/protocol/waveform_selection.hpp::selectOFDMCodeRate()`. Keep
+The connect-time OFDM (modulation, code rate) thresholds live in the ladder tables of
+`src/protocol/waveform_selection.hpp`: `kWideCoherentLadder` (walked by `selectCoherentOFDM`;
+`selectOFDMCodeRate` is its rate) and `kNarrowCoherentLadder` (500 Hz). In a session the receiver
+authority chooses the rung (`connection_rate.cpp`). Keep
 `tests/test_waveform_policy.cpp` as the regenerable boundary record
 instead of copying the ladder into this protocol overview.
 
-Current waveform auto-selection:
-- `MC_DPSK`: `snr < 10`
-- `OFDM_CHIRP`: `snr >= 10`
-- `OFDM_COX`: implemented and forceable, but not selected by the production
-  auto ladder
+Current waveform auto-selection (on the PAPR-judged selection SNR, `connection_policy::ofdmEntryFloorFor`):
+- `MC_DPSK`: below the class's OFDM entry floor (AWGN 0.5 / Good 2.0 / Moderate 14 dB; Poor never)
+- `OFDM_CHIRP`: at or above it
+- `OFDM_COX`: removed (enum `0x00` reserved)
 
 Current data modulation policy:
 - OFDM: DQPSK default path

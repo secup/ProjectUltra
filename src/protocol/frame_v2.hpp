@@ -69,19 +69,6 @@ enum class LadderRungId : uint8_t {
     OFDM_NARROW = 6,
 };
 
-inline const char* ladderRungIdToString(LadderRungId id) {
-    switch (id) {
-        case LadderRungId::ROBUST_LOW:  return "Robust-Low";
-        case LadderRungId::ROBUST_MID:  return "Robust-Mid";
-        case LadderRungId::ROBUST:      return "Robust";
-        case LadderRungId::STANDARD:    return "Standard";
-        case LadderRungId::OFDM_CHIRP:  return "OFDM_CHIRP";
-        case LadderRungId::OFDM_NARROW: return "OFDM_NARROW";
-        case LadderRungId::UNKNOWN:
-        default:                        return "Unknown";
-    }
-}
-
 inline uint8_t packCWCountAndRung(uint8_t cw_count,
                                   LadderRungId rung_id,
                                   bool phy_mask_v1_capability = false) {
@@ -129,9 +116,6 @@ struct ChannelReport {
 
     // Decode from bytes
     static ChannelReport decode(const Bytes& data);
-
-    // Get human-readable channel condition
-    const char* getConditionName() const;
 };
 
 // Callsign utilities
@@ -223,19 +207,8 @@ constexpr uint8_t DATA_CW_MARKER = 0xD5;
 // Bytes per LDPC codeword (R1/4: k=162 bits = 20.25 bytes, use 20)
 constexpr size_t BYTES_PER_CODEWORD = 20;
 
-// Maximum codewords per frame (8 bits = 255 max, index 0-254)
-constexpr size_t MAX_CODEWORDS = 255;
-
-// Codeword payload sizes:
-// - CW0 (Header): 17-byte header leaves 3 bytes for payload start
-// - CW1+ (Data): 2-byte header (marker + index) leaves 18 bytes for payload
-constexpr size_t HEADER_CW_PAYLOAD_SIZE = 3;   // Payload bytes in CW0
+// CW1+ (Data) codewords open with a 2-byte header (marker + index); CW0 carries the frame header.
 constexpr size_t DATA_CW_HEADER_SIZE = 2;      // Marker + Index in CW1+
-constexpr size_t DATA_CW_PAYLOAD_SIZE = 18;    // Payload bytes per CW1+
-
-// Maximum payload size: 255 CWs * 20 bytes - overhead ≈ 5KB
-// For larger transfers, use segmentation at higher layer
-constexpr size_t MAX_PAYLOAD_V2 = 4096;
 
 // Frame types
 enum class FrameType : uint8_t {
@@ -492,7 +465,6 @@ struct PHYMaskHeader {
     Bytes serialize() const;
     bool validateFields() const;
 
-    static bool validate(ByteSpan data);
     static std::optional<PHYMaskHeader> deserialize(ByteSpan data);
 };
 
@@ -800,9 +772,6 @@ struct NackPayload {
     // Decode from 6 bytes
     static NackPayload decode(const uint8_t* in);
 
-    // Helper: count failed codewords
-    int countFailed() const;
-
     // Helper: check if codeword i failed
     bool isFailed(int i) const { return (cw_bitmap >> i) & 1; }
 };
@@ -833,9 +802,6 @@ struct CodewordStatus {
     std::vector<int> harq_attempts;          // Soft-combine attempts contributing to this CW
     bool fixed_frame = false;   // true for OFDM fixed-CW frames without CW1+ markers
 
-    // Build NACK bitmap from decode status
-    uint32_t getNackBitmap() const;
-
     // Check if all codewords decoded successfully
     bool allSuccess() const;
 
@@ -850,23 +816,9 @@ struct CodewordStatus {
         return false;
     }
 
-    // Count failures
-    int countFailures() const;
-
-    // Get total expected codewords (from first codeword header)
-    // Returns 0 if first codeword not decoded or invalid
-    uint8_t getExpectedCodewords() const;
-
     // Reassemble successfully decoded codewords into frame data
     // Returns empty if critical codewords missing
     Bytes reassemble() const;
-
-    // Merge a retransmitted codeword into this status
-    // Returns true if merge successful (codeword was previously failed)
-    bool mergeCodeword(size_t index, const Bytes& cw_data);
-
-    // Initialize for a frame with specified total codewords
-    void initForFrame(uint8_t total_cw);
 };
 
 // ============================================================================
@@ -966,12 +918,6 @@ std::vector<Bytes> encodeFrameWithLDPC(const Bytes& frame_data);
 // Encode a v2 frame into LDPC codewords with specified rate (for DATA frames)
 std::vector<Bytes> encodeFrameWithLDPC(const Bytes& frame_data, CodeRate rate);
 
-// Decode LDPC codewords into frame data with per-codeword status
-// Input: vector of soft bit vectors (648 floats per codeword)
-// Output: CodewordStatus with per-codeword decode results
-// Note: Caller should first decode codeword 0, then read TOTAL_CW to know how many more
-CodewordStatus decodeCodewordsWithLDPC(const std::vector<std::vector<float>>& soft_bits);
-
 // Decode a single codeword from soft bits (R1/4 - for control frames)
 // Returns: (success, decoded_data)
 std::pair<bool, Bytes> decodeSingleCodeword(const std::vector<float>& soft_bits);
@@ -1004,43 +950,6 @@ inline bool isAddressedToCallsign(const HeaderInfo& header, const std::string& l
     }
     const uint32_t our_hash = hashCallsign(local_call);
     return header.dst_hash == our_hash || header.dst_hash == 0xFFFFFF;
-}
-
-// ============================================================================
-// Codeword Identification Helpers
-// ============================================================================
-
-// Codeword type enumeration
-enum class CodewordType {
-    UNKNOWN,      // Not identifiable (corrupted or invalid)
-    HEADER,       // CW0: Header codeword (0x554C magic)
-    DATA,         // CW1+: Data codeword (0xD5 marker)
-};
-
-// Identify codeword type from first two bytes
-// Returns type and index (index is valid only for DATA type, 1-254)
-struct CodewordInfo {
-    CodewordType type = CodewordType::UNKNOWN;
-    uint8_t index = 0;  // Only valid for DATA codewords
-};
-
-CodewordInfo identifyCodeword(const Bytes& cw_data);
-
-// Check if bytes look like a header codeword (starts with 0x554C)
-inline bool isHeaderCodeword(const Bytes& data) {
-    return data.size() >= 2 &&
-           data[0] == ((MAGIC_V2 >> 8) & 0xFF) &&
-           data[1] == (MAGIC_V2 & 0xFF);
-}
-
-// Check if bytes look like a data codeword (starts with 0xD5)
-inline bool isDataCodeword(const Bytes& data) {
-    return data.size() >= 2 && data[0] == DATA_CW_MARKER;
-}
-
-// Get index from data codeword (assumes isDataCodeword returned true)
-inline uint8_t getDataCodewordIndex(const Bytes& data) {
-    return data.size() >= 2 ? data[1] : 0;
 }
 
 // ============================================================================
@@ -1179,7 +1088,6 @@ inline constexpr CodeRate kHandshakeMfskRate = CodeRate::R1_2;
 inline constexpr int kHandshakeMfskCodewords = 1;
 static_assert(17 + ConnectFrame::PAYLOAD_SIZE + 2 <= static_cast<size_t>(kHandshakeMfskCodewords) * 40,
               "a ConnectFrame must fit its M-FSK R1/2 frame");
-inline constexpr int FIXED_FRAME_CODEWORDS = kDefaultFixedFrameCodewords;  // source compatibility
 constexpr uint16_t DISCONNECT_SEQ = 0xFFFF;  // Unique seq for DISCONNECT (won't collide with ARQ 0-based seqs)
 constexpr int FIXED_FRAME_OVERHEAD = DataFrame::HEADER_SIZE + DataFrame::CRC_SIZE;  // 17 + 2 = 19 bytes
 
@@ -1198,27 +1106,6 @@ inline size_t getFixedFramePayloadCapacity(CodeRate rate, int cw_count) {
     cw_count = sanitizeFixedFrameCodewords(cw_count);
     const size_t total_info_bytes = static_cast<size_t>(cw_count) * getBytesPerCodeword(rate);
     return total_info_bytes > static_cast<size_t>(FIXED_FRAME_OVERHEAD)
-        ? total_info_bytes - FIXED_FRAME_OVERHEAD
-        : 0;
-}
-
-/**
- * Get payload capacity for a variable LDPC data frame at a target CW count.
- *
- * MC-DPSK DATA frames use the legacy variable-codeword split where CW0 carries
- * raw frame bytes and each continuation CW reserves DATA_CW_HEADER_SIZE bytes
- * for marker/index recovery. This is intentionally different from OFDM fixed
- * frames, which pack every CW as payload-bearing info bytes before frame-level
- * interleaving.
- */
-inline size_t getVariableFramePayloadCapacity(CodeRate rate, int cw_count) {
-    cw_count = sanitizeFixedFrameCodewords(cw_count);
-    const size_t bytes_per_cw = getBytesPerCodeword(rate);
-    const size_t continuation_payload =
-        bytes_per_cw > DATA_CW_HEADER_SIZE ? bytes_per_cw - DATA_CW_HEADER_SIZE : 0;
-    const size_t total_info_bytes =
-        bytes_per_cw + static_cast<size_t>(cw_count - 1) * continuation_payload;
-    return total_info_bytes > FIXED_FRAME_OVERHEAD
         ? total_info_bytes - FIXED_FRAME_OVERHEAD
         : 0;
 }

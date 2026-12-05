@@ -70,10 +70,6 @@ inline int baseDistance(uint16_t base_low, uint16_t rx_base) {
                                     : static_cast<int>(diff);
 }
 
-inline uint16_t reconstructBase(uint16_t base_low, uint16_t rx_base) {
-    return static_cast<uint16_t>(static_cast<int>(rx_base) + baseDistance(base_low, rx_base));
-}
-
 }  // namespace descriptor_window_anchor
 }  // namespace protocol
 }  // namespace ultra

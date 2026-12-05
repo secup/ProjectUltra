@@ -113,7 +113,8 @@ LatentRateController::RungGeometryTable narrowGeometry() {
         const size_t payload = v2::ofdmSessionPayloadCapacity(c.rate, cw);
         if (payload <= FileTransferController::FILE_DATA_OVERHEAD) continue;
         const auto timing = connection_policy::narrowOFDMFrameTiming(c.mod, c.rate, cw);
-        const int frames = static_cast<int>(connection_policy::kNarrowOFDMBurstFrames);
+        const int frames = static_cast<int>(connection_policy::narrowOFDMBurstFrames(
+            connection_policy::kNarrowOFDMFrameCodewords));
         const uint32_t burst_ms = connection_policy::kNarrowOFDMFullAnchorExtraMs +
                                   timing.ack_ms + timing.data_ms * static_cast<uint32_t>(frames);
         table[r] = {

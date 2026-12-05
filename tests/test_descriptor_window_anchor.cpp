@@ -75,12 +75,11 @@ void testWordCodec() {
         }
     }
     CHECK(!anchor::unpack(0).present, "the old always-zero field carries no anchor");
-    // Reconstruction picks the representative nearest the receiver's base, across the wrap.
-    CHECK(anchor::reconstructBase(65534 & anchor::kBaseMask, 3) == 65534,
-          "a sender base 5 behind across the 16-bit wrap reconstructs");
-    CHECK(anchor::baseDistance(65534 & anchor::kBaseMask, 3) == -5, "signed distance -5");
-    CHECK(anchor::reconstructBase(40 & anchor::kBaseMask, 40) == 40, "equal bases");
-    CHECK(anchor::reconstructBase((9000 - 16) & anchor::kBaseMask, 9000) == 9000 - 16,
+    // The distance picks the representative nearest the receiver's base, across the wrap.
+    CHECK(anchor::baseDistance(65534 & anchor::kBaseMask, 3) == -5,
+          "a sender base 5 behind across the 16-bit wrap: signed distance -5");
+    CHECK(anchor::baseDistance(40 & anchor::kBaseMask, 40) == 0, "equal bases");
+    CHECK(anchor::baseDistance((9000 - 16) & anchor::kBaseMask, 9000) == -16,
           "a window behind, above 8192");
 }
 

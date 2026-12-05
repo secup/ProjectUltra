@@ -26,7 +26,7 @@ int tests_failed = 0;
     } while (0)
 
 void test_ofdm_rate_thresholds() {
-    // COHERENT-ONLY LADDER (kCoherentLadder). Auto rate selection is one ladder
+    // COHERENT-ONLY LADDER (kWideCoherentLadder). Auto rate selection is one ladder
     // walked high->low; QAM16 is DISABLED on auto (kRungDisabledDb). Enabled rungs
     // per class:
     //   AWGN     : R1/4 (>=8 floor), R1/2 (>=10), R2/3 (>=12), R3/4 (>=15). QAM16 off.
@@ -136,7 +136,7 @@ void test_coherent_ladder_selection() {
 
     // --- AWGN class (fading < 0.15): QPSK R1/4 (>=8), R1/2 (>=10), R2/3 (>=12), R3/4 (>=15);
     //     16QAM OFF on AWGN. ---
-    // DEFAULT ladder = kCoherentLadderPsk8Exp: the QAM8 R2/3 rung is auto-selectable
+    // DEFAULT ladder = kWideCoherentLadder: the QAM8 R2/3 rung is auto-selectable
     // on AWGN (@16; R3/4 auto-disabled); 16QAM stays Good-only.
     recommendDataMode(20.0f, WaveformMode::OFDM_CHIRP, mod, rate, 0.05f);
     CHECK(mod == Modulation::QAM8, "AWGN in-band SNR=20 selects 8PSK (QAM8 R2/3 rung)");
@@ -292,7 +292,7 @@ void test_rx_authority_initial_rung_cap() {
 void test_environment_force_validity() {
     setenv("ULTRA_FORCE_DATA_MOD", "8PSK", 1);
     setenv("ULTRA_FORCE_DATA_RATE", "R2_3", 1);
-    CHECK(forcedDataModulationFromEnvironment() == Modulation::QAM8 &&
+    CHECK(forcedDataProfileFromEnvironment().modulation == Modulation::QAM8 &&
               forcedDataCodeRateFromEnvironment() == CodeRate::R2_3 &&
               environmentForcesDataProfile(),
           "valid 8PSK R2/3 env profile is an operator force");
@@ -312,9 +312,8 @@ void test_environment_force_validity() {
     setenv("ULTRA_FORCE_DATA_RATE", "R2_3_typo", 1);
     const EnvironmentForcedDataProfile malformed =
         forcedDataProfileFromEnvironment();
-    CHECK(malformed.malformed && malformed.modulation_present &&
-              malformed.code_rate_present &&
-              forcedDataModulationFromEnvironment() == Modulation::AUTO &&
+    CHECK(malformed.malformed &&
+              malformed.modulation == Modulation::AUTO &&
               forcedDataCodeRateFromEnvironment() == CodeRate::AUTO &&
               !environmentForcesDataProfile(),
           "mixed valid+invalid env profile fails atomically, never partially");
@@ -503,38 +502,6 @@ void test_waveform_factory() {
 }  // namespace
 
 
-// FER-FLOOR TABLE ORDERING INVARIANT.
-//
-// Within a fading class, a rung with HIGHER spectral efficiency must require MORE SNR.
-// The predictive climb (connection.cpp) scans highest-rung-first and takes the FIRST that
-// passes, so an inversion makes a DENSER rung preferentially selected over a sparser one.
-//
-// Not hypothetical. ULTRA_RUNG_CLASS_ANCHOR read the GOOD column of the ladder-SELECTION
-// table, whose Good-vs-AWGN gaps are non-uniform (QPSK R3/4 +5 dB, 8PSK R2/3 only +1 dB).
-// That inverted the ordering and, on the IONOS rig at MPG@20, tripled 12-CW usage
-// (15 -> 48 frames) and took craters from 1 to 10 within a single interleaved pair.
-// kMeasuredFerFloor avoids that failure mode because every entry is the same KIND of
-// quantity (the measured <=10% FER point) -- but only while it stays ordered, hence this.
-void test_fer_floor_monotonic() {
-    using namespace ultra::protocol;
-    for (int cls = 0; cls < 3; ++cls) {
-        const float fidx = (cls == 0) ? 0.05f : (cls == 1) ? 0.50f : 0.95f;
-        float prev_eta = -1.0f;
-        float prev_snr = -1.0e9f;
-        for (uint8_t r = kRungIdxQpskR14; r < kRungIdxCount; ++r) {
-            const CoherentPick p = coherentRungFromIndex(r);
-            const float snr = rungFerFloorDb(p.mod, p.rate, fidx);
-            if (snr >= kRungDisabledDb) continue;    // unmeasured cell: no constraint
-            const float eta = rungSpectralEfficiency(r);
-            if (prev_eta >= 0.0f && eta > prev_eta) {
-                CHECK(snr >= prev_snr,
-                      "FER-floor table is monotone in spectral efficiency per class");
-            }
-            if (eta > prev_eta) { prev_eta = eta; prev_snr = snr; }
-        }
-    }
-}
-
 // The stuck-frame escape's one-rung step (moreRobustOfdmCodeRate).
 static void test_more_robust_ofdm_code_rate() {
     CHECK(moreRobustOfdmCodeRate(CodeRate::R3_4) == CodeRate::R2_3, "R3/4 steps to R2/3");
@@ -557,7 +524,6 @@ int main() {
     test_data_mode_policy();
     test_ofdm_chirp_qam16_configuration();
     test_waveform_factory();
-    test_fer_floor_monotonic();
 
     if (tests_failed != 0) {
         std::cout << "Waveform policy: " << (tests_run - tests_failed)

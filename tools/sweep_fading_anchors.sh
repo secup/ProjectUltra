@@ -2,7 +2,7 @@
 # Measure per-rung FER on a FADING channel (ITU-R F.1487 Good = the IONOS MPG setting),
 # which is what the rate-ladder anchor table is supposed to encode.
 #
-# WHY THIS EXISTS. Several anchors in kCoherentLadder* were set from AWGN or from a single
+# WHY THIS EXISTS. Several anchors in the coherent ladder (now kWideCoherentLadder) were set from AWGN or from a single
 # zero-margin measured floor. On 2026-07-26 a sweep showed 16QAM R2/3's Good anchor of 20.0 dB
 # sits at 51.4% FER on actual fading -- i.e. the ladder confidently selects a rung that fails
 # half its frames, craters, demotes, and reaches again. That is the churn the crater machinery

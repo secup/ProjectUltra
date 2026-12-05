@@ -211,8 +211,12 @@ Floors are **in-band SNR (3 kHz noise BW)**. Full table, methodology, and histor
 Single-seed entries are floor *locators*, not statistical floors. Higher rates
 (R2/3, R3/4, QPSK, 8PSK) are not re-measured at the new floor — see history doc.
 
-**Auto rate ladder:** `src/protocol/waveform_selection.hpp::selectOFDMCodeRate()`
-is the single source of truth for code-rate selection; wideband entry floors are
+**Auto rate ladder:** the CONNECT-time pick is `recommendDataMode()` over the ladder tables in
+`src/protocol/waveform_selection.hpp` - `kWideCoherentLadder` (wideband, `selectCoherentOFDM`;
+`selectOFDMCodeRate()` is just its rate) and `kNarrowCoherentLadder` (500 Hz); in a session the
+RECEIVER chooses the rung (`Connection::updateRxAuthorityCommand`, `connection_rate.cpp`: latent
+controller + EVM/mutual-information selector), reading the ladder only for which rungs are enabled.
+Wideband entry floors are
 in `src/protocol/waveform_selection.hpp` (AWGN 0.5 and Good 2.0; Moderate 14, Poor disabled — AWGN
 6 -> 2.5 and Good 8 -> 5 on 2026-11-12 from GUI floor A/Bs on the old average-level TX model; 2.5 -> 0.5 and 5 -> 2.0 on
 2026-12-01 from forced OFDM / MC-DPSK crossovers on the peak-limited TX, the gate's default; the old 10/12/14/18 table is obsolete).
@@ -264,7 +268,8 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
   from its own pilots (the only path since 2026-12-04, `ULTRA_WIENER_DOPPLER_EST` deleted): the real part of their complex lag-1
   correlation inverted through Jakes, x2, in [0.1, 1] Hz - a still 500 Hz channel (pilots 373 ms apart)
   keeps its averaging (AWGN 20 64QAM again, 710 -> 800 bps).
-- **Recommendation:** OFDM_CHIRP with DQPSK; rate auto via `selectOFDMCodeRate()`.
+- **Recommendation:** OFDM_CHIRP (coherent; the OFDM band has no DQPSK); rate auto - the connect
+  pick from `kWideCoherentLadder`, then the receiver's rung commands.
 - **OFDM_COX:** REMOVED — enum value `0x00` is reserved (`frame_v2.hpp:30` "formerly
   OFDM_COX — removed"); it was a Schmidl-Cox experiment never auto-selected and is **not
   selectable**. Its code (S-C preamble generator, `OFDMDemodulator::process()` search, the

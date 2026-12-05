@@ -50,9 +50,6 @@ int main() {
     CHECK(mcdpsk_frame::infoBytesFor(3, CodeRate::R1_4) == 56, "3 codewords R1/4: 56 information bytes");
     CHECK(mcdpsk_frame::payloadCapacity(3, CodeRate::R1_4) == 52, "3 codewords R1/4: 52 payload bytes");
     CHECK(mcdpsk_frame::payloadCapacity(4, CodeRate::R1_4) == 73, "4 codewords R1/4: 73 payload bytes");
-    CHECK(mcdpsk_frame::payloadCapacity(3, CodeRate::R1_4) >
-              v2::getVariableFramePayloadCapacity(CodeRate::R1_4, 3),
-          "more payload than the v2 codeword chain");
 
     const uint32_t alpha = v2::hashCallsign("ALPHA");
     const uint32_t bravo = v2::hashCallsign("BRAVO");

@@ -34,7 +34,7 @@ inline constexpr bool scriptedDisconnectQuitReady(
 // The OFDM in-band SNR estimator reads the honest in-band S:N (the geometric
 // conversion is per_carrier + 10log10(2*Ncar/N); the LS |h|^2 estimation-noise
 // inflation is removed at the source, channel_equalizer_lts.cpp). Three consumers
-// are still tuned against the older, inflated scale: the kCoherentLadder rung
+// are still tuned against the older, inflated scale: the coherent-ladder rung
 // anchors, the EESM gamma anchoring, and the tone-ACK staircase edges. Until those
 // are re-measured on the honest scale they consume reading + this offset. Grep for
 // this constant to find every compatibility site; delete them together.
@@ -221,16 +221,6 @@ inline uint32_t postProcessedTxDurationFromSamplesMs(
         sample_rate);
 }
 
-inline uint32_t postProcessedTxDurationMs(
-        uint32_t waveform_ms,
-        int lead_in_ms = -1,
-        int tail_ms = -1,
-        uint32_t sample_rate = kOFDMSampleRate) {
-    const uint64_t waveform_samples =
-        static_cast<uint64_t>(sample_rate) * waveform_ms / 1000u;
-    return postProcessedTxDurationFromSamplesMs(
-        waveform_samples, lead_in_ms, tail_ms, sample_rate);
-}
 // ITU-R F.1487 design Doppler spreads, keyed to the channel class the link is
 // actually operating on (itu_r_f1487::good 0.1 Hz, ::moderate 0.5 Hz, ::poor 1.0 Hz;
 // models.cpp). The CW cap derives its Doppler from the measured fading_index
@@ -278,7 +268,6 @@ inline constexpr size_t narrowOFDMBurstFrames(int cw_count) {
            : cw_count > 0 ? static_cast<size_t>(kNarrowOFDMBurstCodewords / cw_count)
                           : size_t{1};
 }
-inline constexpr size_t kNarrowOFDMBurstFrames = narrowOFDMBurstFrames(kNarrowOFDMFrameCodewords);
 
 // The selective-repeat WINDOW is two bursts: a round's holes (at most a burst) plus a burst of new
 // frames, so a hole rides the next burst with new data instead of leaving it a lone frame. With the
@@ -294,8 +283,6 @@ inline constexpr uint32_t kNarrowOFDMFullAnchorExtraMs =
 // Coded bits per LDPC codeword (802.11n, Z=27: n=648). Airtime scales with the TOTAL
 // coded bits of a frame (cw x 648).
 inline constexpr uint32_t kLDPCBitsPerCodeword = 648;
-inline constexpr uint32_t kFixedFrameCodewords = v2::kDefaultFixedFrameCodewords;
-inline constexpr uint32_t kOFDMBurstAckBatchFrames = 4;
 inline constexpr size_t kWideOFDMWindowFrames = 8;
 inline constexpr size_t kHighThroughputOFDMWindowFrames = 16;
 // Hard cap on the in-flight OFDM ARQ window when the interactive tone-burst ack is the
@@ -399,7 +386,6 @@ inline constexpr int kAlcLowStreakForUp = 2;
 inline constexpr float kAlcUpStepFactor = 1.0593f;    // 10^(0.5/20)
 inline constexpr float kAlcDownStepFactor = 0.7943f;  // 10^(-2/20)
 
-inline constexpr uint32_t kResponderHandshakeFailSafeMs = 2200;
 inline constexpr uint32_t kMCDPSKDualChirpPreambleMs = 1200;
 // The 500 Hz handshake profile (mc_dpsk_presets::narrowband(), test-pinned): 4 carriers, 1024-sample
 // symbols, two 1000 ms chirps with the same 100 ms gaps - a 2200 ms preamble. Its CONNECT is 9.3 s of
@@ -1294,12 +1280,8 @@ inline constexpr float kConnectSnrFadeBasisDb = 5.0f;
 //     training snapshot fade-crest OVER-reads (7.8 measured at true Moderate@8) and
 //     +11 on an over-read crest would put a true-8dB channel deep into OFDM territory
 //     — training readings keep the flat basis.
-// Golden fit constants (pinned; derivation above + test_connection_policy.cpp).
-inline constexpr float kConnectAffineFitSlope = 0.0f;    // LS slope a (exact, degenerate)
-inline constexpr float kConnectAffineFitInterceptDb = 20.0f;  // LS intercept b = the dial
-inline constexpr float kConnectEntryReadingSigmaDb = 3.14f;   // sample sigma, 48 readings
-inline constexpr int kConnectEntryCalibCount = 48;
-// Deployed intercept: b - sigma/sqrt(N) = 20 - 3.14/sqrt(48) = 19.547 -> 19.55.
+// Fit: LS slope a = 0 (exact, degenerate), intercept b = 20 (the dial), sample sigma 3.14 dB
+// over N = 48 readings. Deployed intercept: b - sigma/sqrt(N) = 20 - 3.14/sqrt(48) = 19.547 -> 19.55.
 inline constexpr float kConnectAffineDialEquivDb = 19.55f;
 inline constexpr float kConnectAffineCorrMinDb = 2.0f;
 inline constexpr float kConnectAffineCorrMaxDb = 11.0f;
@@ -1637,10 +1619,6 @@ inline bool isNearAwgnOFDM(float fading_index, float snr_db) {
     return fading_index < 0.15f && snr_db >= 25.0f;
 }
 
-inline bool isHighThroughputOFDM(float fading_index, float snr_db) {
-    return fading_index < 0.65f && snr_db >= 25.0f;
-}
-
 inline bool isHighThroughputOFDMMode(Modulation mod, CodeRate rate) {
     // High-throughput predicate gates window=16 selective-repeat
     // (vs window=8 default). DQPSK at R1/2+ uses bigger window because
@@ -1666,13 +1644,6 @@ inline bool isSpeculativeHighRateOFDM(Modulation mod, CodeRate rate) {
     const bool risky_rate = descriptor != nullptr && floor != nullptr &&
                             descriptor->code_rate > floor->code_rate;
     return risky_rate && (mod == Modulation::DQPSK || mod == Modulation::D8PSK);
-}
-
-inline bool isBurstGroupedOFDMMode(Modulation mod, CodeRate rate) {
-    // The modes whose fading bursts are padded to whole burst groups
-    // (shouldPadHighRateFadingBurst): the speculative differential high rates. Coherent
-    // modes are excluded. (Only the policy test calls this predicate.)
-    return isSpeculativeHighRateOFDM(mod, rate);
 }
 
 // Wide coherent ARQ window. With the 16-bit tone-burst SACK frame_mask, a coherent >=R2/3
@@ -2023,22 +1994,6 @@ inline uint32_t wideOFDMSackDelayMs(Modulation mod,
 
 inline uint32_t wideOFDMSackTailDelayMs() {
     return kCarrierSenseSackCoalesceMs;
-}
-
-inline uint32_t wideOFDMSlidingSackDelayMs(
-        Modulation mod,
-        CodeRate rate,
-        int cw_count = v2::kDefaultFixedFrameCodewords) {
-    const OFDMFrameTiming timing = wideOFDMFrameTiming(mod, rate, cw_count);
-    // This timer is re-armed on every decoded DATA frame, so it is a quiet
-    // interval after the observed burst tail, not a full-window hold. It covers
-    // one selected-rate DATA frame cadence plus one selected-rate ACK/control
-    // frame and the carrier-sense coalescing guard.
-    const uint64_t quiet_interval_ms =
-        static_cast<uint64_t>(timing.data_ms) +
-        static_cast<uint64_t>(timing.ack_ms) +
-        static_cast<uint64_t>(kCarrierSenseSackCoalesceMs);
-    return static_cast<uint32_t>(std::min<uint64_t>(quiet_interval_ms, 0xFFFFFFFFull));
 }
 
 inline uint32_t coherenceTimeMsForDoppler(float doppler_hz) {

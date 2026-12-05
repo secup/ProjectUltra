@@ -31,7 +31,9 @@ code-rate)` rung, per fading class. **Anchors come from MEASUREMENT, not hand-tu
 `—` = TBD (sweep it). `x` = disabled / never auto-selected (still forceable for probing).
 
 **IMPLEMENTED 2026-06-02** in `kCoherentLadder` (`src/protocol/waveform_selection.hpp`) — the
-single ladder replacing the old 4-gate-array machinery. Current table:
+single ladder replacing the old 4-gate-array machinery. (That QPSK-only table was deleted
+2026-12-04; the production ladder is `kWideCoherentLadder`, formerly `kCoherentLadderPsk8Exp`, whose
+QPSK rows descend from the anchors below.) Table as of 2026-06-02:
 
 | rung        | AWGN | GOOD | MODERATE | basis |
 |-------------|------|------|----------|-------|
