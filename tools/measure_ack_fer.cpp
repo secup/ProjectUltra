@@ -1424,10 +1424,13 @@ BurstCounts measureBurst(const Args& args) {
                 }
                 // --frame-log for burst groups: one line per physical frame, tagged with its
                 // group's outcome (frames are interleaved across the group, so a frame's decode
-                // is the group's): "G,group_seq,frame,frames,decoded,pooled_evm_db,eff QPSK..64QAM".
+                // is the group's): "G,group_seq,frame,frames,decoded,pooled_evm_db,eff QPSK..64QAM,tcv"
+                // (tcv: the frame's within-frame channel motion, the power-weighted temporal CV^2 of its
+                // pilot magnitudes; -1 unmeasured).
                 if (frameLog().is_open()) {
                     const auto& pooled = decoder.getLastGroupEvmSnrFrames();
                     const auto& carriers = decoder.getLastGroupFrameCarriers();
+                    const auto& tcv = decoder.getLastGroupTemporalCvFrames();
                     const int decoded = static_cast<int>(std::bitset<16>(frame_mask).count());
                     for (size_t i = 0; i < pooled.size(); ++i) {
                         frameLog() << "G," << group_seq << "," << i << "," << pooled.size() << ","
@@ -1436,7 +1439,7 @@ BurstCounts measureBurst(const Args& args) {
                                              ? ultra::effective_snr::effectiveSnrsDb(carriers[i])
                                              : ultra::effective_snr::unmeasured();
                         for (size_t m = 0; m < eff.size(); ++m) frameLog() << "," << eff[m];
-                        frameLog() << "\n";
+                        frameLog() << "," << (i < tcv.size() ? tcv[i] : -1.0f) << "\n";
                     }
                 }
             });

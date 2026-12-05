@@ -10,6 +10,17 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-05: BUG-MI-RATE-FAST-FADING-OPTIMISTIC closed by measurement (no change); measure_ack_fer logs within-frame motion
+
+- `measure_ack_fer --frame-log` G lines gain a final `tcv` column: the frame's within-frame channel
+  motion (power-weighted temporal CV^2 of its pilot magnitudes, -1 unmeasured); the earlier columns
+  are unchanged.
+- The hypothesis that the per-carrier effective SNR reads optimistic because the channel moves inside a
+  frame was tested on 935 burst groups (16QAM R2/3 and QPSK R1/2 at their waterfalls, AWGN / Good /
+  Moderate / Poor): 16QAM residuals are within +-0.02 on every channel and its optimism is largest at
+  the LOWEST within-frame motion. No time-sliced effective SNR: the bug is closed (KNOWN_BUGS has the
+  table).
+
 ## 2026-12-05: third dead-code round (pilot CFO tracker, ConnectFrame DISCONNECT receive path, GROUP_ACK/NACK, forced CW plumbing); CFO measured is a flag
 
 **Why:** the CFO-flow / protocol-spec doc pass and R24 (entries below) found code no path reaches:

@@ -8,19 +8,6 @@ Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
 
 ## Active Issues
 
-### BUG-MI-RATE-FAST-FADING-OPTIMISTIC (open, 2026-12-04) — P3: the per-carrier effective SNR averages each carrier over the whole frame, so fast fading inside a frame reads optimistic
-
-The multi-carrier effective SNR (INV-RATE-EVM-004) measures one SNR per carrier per frame. On fast fading
-the channel moves inside the frame and the code sees the mean of the per-cell mutual information, not the
-mutual information of the frame-averaged SNR (concave: Jensen), so the measured decode gap is 0.02-0.05
-bit larger on Good/Moderate than on AWGN (measure_ack_fer, 3861 groups) and one gap per rung over-predicts
-the dense rungs on fast fading (GUI, Moderate 20 dB behind a 300-2700 Hz filter, seed 42: 8PSK R2/3
-predicted 0.61-0.77, delivered ~0.53, before the tail-climb fix). The outer-loop margin absorbs it within a
-few groups. Principled fix: average the mutual information over time-frequency blocks inside the
-coherence time and bandwidth (e.g. 4 adjacent carriers x 8 symbols, ~32 cells each), so a fade inside a
-frame lowers its effective SNR as it lowers decoding; then refit the per-rung gaps (expected to converge
-toward the AWGN values). Measure with `measure_ack_fer --frame-log` before and after.
-
 ### BUG-DECODER-WALL-CLOCK-GATES (open, 2026-12-04) — P3 (replay determinism / fidelity): StreamingDecoder ends burst groups and skips chase copies on wall-clock time
 
 `streaming_burst_interleave.cpp` times out an accumulating burst group (`elapsed > burst_timeout_ms`)
@@ -3742,6 +3729,41 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-MI-RATE-FAST-FADING-OPTIMISTIC (CLOSED 2026-12-05, hypothesis refuted by measurement) — P3: the per-carrier effective SNR averages each carrier over the whole frame, so fast fading inside a frame reads optimistic
+
+The multi-carrier effective SNR (INV-RATE-EVM-004) measures one SNR per carrier per frame. On fast fading
+the channel moves inside the frame and the code sees the mean of the per-cell mutual information, not the
+mutual information of the frame-averaged SNR (concave: Jensen), so the measured decode gap is 0.02-0.05
+bit larger on Good/Moderate than on AWGN (measure_ack_fer, 3861 groups) and one gap per rung over-predicts
+the dense rungs on fast fading (GUI, Moderate 20 dB behind a 300-2700 Hz filter, seed 42: 8PSK R2/3
+predicted 0.61-0.77, delivered ~0.53, before the tail-climb fix). The outer-loop margin absorbs it within a
+few groups. Principled fix: average the mutual information over time-frequency blocks inside the
+coherence time and bandwidth (e.g. 4 adjacent carriers x 8 symbols, ~32 cells each), so a fade inside a
+frame lowers its effective SNR as it lowers decoding; then refit the per-rung gaps (expected to converge
+toward the AWGN values). Measure with `measure_ack_fer --frame-log` before and after.
+
+**Closed 2026-12-05: measured, the within-frame-motion hypothesis does not hold; no change.**
+`measure_ack_fer --frame-log` now logs each frame's within-frame channel motion (the power-weighted
+temporal CV^2 of its pilot magnitudes, the `tcv` column of the G lines). Burst groups at each rung's
+waterfall, 5 seeds x 12 groups per point, 935 groups (16QAM R2/3 and QPSK R1/2 on AWGN, Good,
+Moderate, Poor). Group residual = decoded fraction - the MI model's mean prediction:
+
+| rung | AWGN | Good | Moderate | Poor |
+|---|---|---|---|---|
+| 16QAM R2/3 | -0.021 | -0.014 | -0.008 | -0.013 |
+| QPSK R1/2 | +0.108 | -0.007 | -0.012 | -0.056 |
+
+Within the fading waterfall groups the 16QAM optimism is largest at the LOWEST within-frame motion
+(-0.045 low / -0.010 mid / +0.005 high tcv tercile, 23 groups each), the opposite of the hypothesis;
+QPSK's tercile trend (-0.03 / -0.07 / -0.07) rests on 6-8 groups. A time-sliced effective SNR would add
+per-cell bookkeeping and fix nothing measurable: the model sits within +-0.02 of what 16QAM delivers on
+every channel. The largest miss is QPSK R1/2 on AWGN, where the model is PESSIMISTIC (0.75 predicted,
+0.86 delivered): the shared waterfall width (0.012 bit) is too wide for AWGN's steeper waterfall - a
+slope effect at the rung where it costs least (the outer-loop margin calibrates it). Analysis script and
+data were session-local (2026-12-05). Earlier "0.02-0.05 bit" gap differences came from a fit over
+filtered and unfiltered channels together.
+
 
 ### BUG-DIAG-SESSION-DIRS-NEVER-PRUNED (FIXED 2026-12-05) — P1 for operators' disks: diagnostics retention never removed session directories
 Retention evicted a session's journal and summary files but not its `sessions/<id>/` directory (the
