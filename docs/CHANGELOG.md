@@ -10,6 +10,10 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: GUI proof for the MC-DPSK CFO step fix (now 1c83a4c5)
+
+A 4 Hz dial step on a connected MC-DPSK link at 1 dB no longer costs anything: 230-294 s with 5-9 retransmission timeouts -> 150-152 s with none, the no-step time, for steps up and down. Good 0 with a step: 344 / 244 -> 283 / 234 s. 16-FSK at -10 dB: unchanged. In the no-step controls the new code never ran.
+
 ## 2026-12-06: GUI proof for the close-grace PING fix (now 00ca6d58)
 
 The first PING now listens before it keys. Connect times on the GUI gate are unchanged across clean, fading, -10 dB, QRN and 500 Hz cases; ITU Good -3 connected faster (68.6 -> 35.8 s). TNC: the redial after a remote DISCONNECT drops from 38-44 s to ~20 s, and a wideband call after a 500 Hz session from ~87 s to ~17 s.

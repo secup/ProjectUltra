@@ -1282,7 +1282,18 @@ Current blockers:
 
 ## Fixed Bugs
 
-### BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND (FIXED 2026-12-06, GUI race pending) — P2: a connected wideband MC-DPSK link stayed latched after a 1-4.8 Hz step
+### BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND (FIXED 2026-12-06, 1c83a4c5) — P2: a connected wideband MC-DPSK link stayed latched after a 1-4.8 Hz step
+
+**GUI proof (2026-12-06, 1 KB, --cfo-hz 7.3, main 9c2a0db9 vs the fix):**
+- **+4 Hz step at 40 s:**
+  - AWGN 1: 230 s (5 RTOs) / 245 s (6) -> 152 / 152 s (0), equal to the no-step 150-152 s.
+  - Good 0: 344 / 244 -> 283 / 234 s.
+  - AWGN -10 (16-FSK): 242 / 242 s.
+- **-4 Hz step, AWGN 1:** 294 s (9 RTOs) -> 150 s (0).
+- **AWGN 3 + step (crosses to OFDM near the step), 5 runs:** even, 68-70 s, except one run per arm that lost the first OFDM burst after the crossing (new s42 102 s, old s45 168 s). That is the up-crossing corner case on both builds, not this fix.
+- **No-step controls:**
+  - AWGN 1 / 3: identical.
+  - Good 0, seeds 42-45: 171 / 314 / 255 / 217 -> 265 / 351 / 301 / 217 s. The new code never ran in any of these runs (no hypothesis, no adoption), so the frame path was unchanged and this is Good 0's run-to-run spread.
 
 **Symptom.** GUI gate, AWGN, 1 KB, `--cfo-hz 7.3 --cfo-step 40:11.3` vs no step (main 4388e0b5):
 1 dB (DQPSK R1/4) 151 -> 228 s (1 RTO, seed 42) and 151 -> 274 s (2 RTOs, seed 43); -10 dB (16-FSK)
