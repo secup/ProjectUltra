@@ -10,6 +10,79 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-05: a frame whose burst descriptor was lost is tried at the rung its receiver commanded (BUG-DESC-LOST-MEMBERS-AT-OLD-RUNG, INV-DESC-RUNG-PRIOR-001)
+
+**Broken:** GUI gate ITU Good 20 dB seed 42 (`--cfo-hz 7.3`, 8 KB) took 95 s with 8 RTOs on every run of
+main (the last release: 62-65 s). BRAVO commanded QPSK R2/3 -> 8PSK R2/3 in its tone ACK; ALPHA obeyed
+and sent 8 frames behind a descriptor BRAVO missed. BRAVO acquired the next 7 frames by their structure
+and demodulated each at QPSK R2/3 cw8, the OLD rung (EVM 5.6-6.4 dB on a ~15 dB channel): nothing
+delivered, RTO at 59 s; the resend's descriptor fell into BRAVO's own ACK and its marker-only group was
+armed at the old rung too. Recorded as replay corpus case `wb_good20_s42_desc_lost_switch`.
+
+**Root cause:** a connected OFDM frame outside a descriptor's group was demodulated only at the
+decoder's data mode, the last rung in use (`escalateConnectedOfdmPeek` / `decodeFrame` /
+`armBurstAccumulation` read `code_rate_` and `fixed_frame_codewords_`), though the receiver had decided
+the new rung itself (`Connection::updateRxAuthorityCommand`). Nothing carried the command to the
+decoder. Members of a switch that changes the pilot grid (QPSK R1/4 <-> R1/2, 64QAM R2/3 <-> R3/4)
+were not even acquired: the structure search's templates were the control grid and the grid in use.
+
+**Changed (principle: without a descriptor, the receiver's best prior for the burst's rung is what it
+commanded; the rung in use is the alternative; the CRC judges; at most one extra demodulation per frame,
+none once a frame decoded):**
+- `Connection::publishRxRungPrior` (`connection_rate.cpp`, called from the tone-ACK emit callback): every
+  ACK keyed in an OFDM session hands the modem the rung its command word names and the codeword count
+  the sender's rule gives it on this channel (`channelFrameCodewordsFor`, now also what
+  `tryDescriptorModeSwitch` commits); none when the ACK commands no OFDM rung. Wired once for GUI and TNC
+  in `wireModemToProtocol` -> `ModemEngine::setRxRungPrior` (logs `RX rung prior: ...`) -> every
+  decoder's `setCommandedRungPrior`.
+- `StreamingDecoder` (`streaming_ofdm_decode.cpp`, "DESCRIPTORLESS RUNG HYPOTHESES"): after the
+  control-first peek of a connected OFDM frame outside any descriptor's group, when the prior names
+  another rung than the one in use and no decode settled it since that ACK, `beginRungTrial` switches
+  the decode profile to the commanded rung (its grid, codeword count and frame span; the readiness
+  check and slice cover both rungs' frames, `rungTrialSpanSamples`, `dataFrameCodewords`). A CRC
+  failure, or LLRs that read as no frame, moves the frame ONCE to the rung in use
+  (`fallBackFromRungTrial`: re-sliced from the ring, a marked head's LTS1 restored). A DATA frame
+  decoded at the commanded rung adopts it (`adoptCommandedRung`: profile and codeword count kept, the
+  DESC-SWITCH callback before the frame is delivered); at the rung in use, or a consumed descriptor,
+  sets the prior aside until the next ACK (`settleRungPrior`). A lone frame decoded at a lower rate of a
+  constellation both rungs share proves neither (`last_decoded_data_rate_`).
+- A marked group head without its descriptor is decoded first while the rung is in doubt; the
+  marker-only group is armed only at the rung its CRC proved (decoded at neither: no group, its
+  members are acquired one by one).
+- The adoption's protocol follow-through (`setDataMode` -> `setConnectedOFDMMode` for the same waveform,
+  grid and rung) keeps the decoder's state (`rung_adopted_pending_` in
+  `applyPendingConnectedOFDMMode`): no rebuild, no jump of the search cursor past the next member.
+- A first demodulation on another pilot grid than the rung in use feeds its pilot CFO back only after
+  its CRC passed (a demodulation measures CFO only on the pilots the frame carries).
+- `OFDMChirpWaveform::detectFrameStructure`: while the commanded rung is in doubt its grid is a third
+  template (`setStructurePriorPilotSpacing`, counted in the union bound; no prior: the template set and
+  threshold as before). Without it the CTest's QPSK R1/2 members were never acquired by a QPSK R1/4
+  receiver.
+- Replay: `appendRxRungPriorActionsFromGuiLog` (`event_timeline.cpp`) reads the station's priors from
+  the bundle's GUI log - the `RX rung prior:` lines, or, in an older log, each ACK's command rebuilt
+  from the verdict logged with it (`LATENT-RATE idx A -> B`, `RX-AUTHORITY FINAL hold idx H`) and its
+  low three bits (`ToneBurstAck encoded ... rate_hint=R`) - and `replay_runner.cpp` applies them
+  (`StationAction::RxRungPrior`; an old-format prior gets the rung's frame layout, `recommendCWCount`).
+- `measure_ack_fer --config burst_chunk`: `--rx-mod/--rx-rate/--rx-cw` (the receiver's rung in use)
+  and `--rx-prior 1` (it holds the sender's rung as commanded); stderr `# rung_prior trials= fallbacks=
+  adoptions=`.
+- CTest `DescriptorlessRungPrior` (`tests/test_descriptorless_rung_prior.cpp`).
+
+**Verification:**
+- Replay corpus, base 8d15059f vs fix: 31 of 32 bundles identical. `wb_good20_s42_desc_lost_switch/bravo`:
+  the first transmission delivers seq 11-17 (7 of 8; the head died with the descriptor) at 39-47 s,
+  adopting 8PSK R2/3 on the first decoded member; the RTO resend's marker group (seq 10-13) is delivered
+  at 67 s. Base: nothing until 83 s. Other bundles: priors in every OFDM receiver; trials only in
+  `wb_good5_s44_misses/bravo` (3 frames while QPSK R1/2 was commanded, failed at both rungs, as at base).
+- `measure_ack_fer burst_chunk`, 6 bursts of 8 (2 at 500 Hz), receiver at another rung, without / with
+  the prior (same-rung baseline): Good 20 8PSK R2/3 over QPSK R2/3, light head 0 / 48 (48), full-anchor
+  marked head 0 / 48 (48); Good 10 QPSK R1/2 over R1/4 (grid change) 0 / 46 (46; without the prior all
+  6 chunks never synced); 500 Hz AWGN 20 8PSK R2/3 over QPSK R1/2 0 / 12 (12). Every trial adopted, no
+  fallback.
+- CTest: 131/131 (TncScenario, OtasimServeSmoke, UltraGuiOtaClient, UltraTncSimAudio excluded),
+  DescriptorlessRungPrior among them; with its third structure template removed, the grid-change case
+  fails (0/4 members acquired).
+
 ## 2026-12-05: GUI race for the fading-index fix (now 12996a09)
 
 GUI gate, --cfo-hz 7.3, main vs fix:

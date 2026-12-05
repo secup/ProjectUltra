@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <optional>
 #include <string>
 
@@ -107,6 +108,16 @@ int main(int argc, char** argv) {
         auto bundle = ultra::replay::loadBundle(args.bundle_path);
         auto live = ultra::replay::parseEventTimeline(
             bundle.events_jsonl, bundle.initial_mode, bundle.initial_mode_available);
+        // The station's RX rung priors live in its GUI log (INV-DESC-RUNG-PRIOR-001).
+        {
+            const auto gui_log_path = bundle.extraction_dir / "logs" / "gui_debug.log";
+            std::ifstream gui_log(gui_log_path, std::ios::binary);
+            if (gui_log) {
+                const std::string text((std::istreambuf_iterator<char>(gui_log)),
+                                       std::istreambuf_iterator<char>());
+                ultra::replay::appendRxRungPriorActionsFromGuiLog(text, live);
+            }
+        }
         live.warnings.insert(live.warnings.end(), bundle.warnings.begin(), bundle.warnings.end());
 
         ultra::replay::ReplayOptions options;

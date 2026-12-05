@@ -78,6 +78,7 @@ struct StationAction {
         ConnectWaveform,     // CONNECT retries moved to 16-FSK (MFSK) or back (MC_DPSK)
         Crossing,            // waveform follow: crossConnectedWaveform
         ToneAckArm,          // the sender armed its tone-ACK monitor (Connection, after a burst)
+        RxRungPrior,         // the rung the station's tone ACK commanded (enabled; else none)
     };
     int64_t t_ms = 0;
     Kind kind = Kind::ConnectionState;
@@ -114,5 +115,15 @@ ModeSpec mergeMode(const ModeSpec& base, const ModeSpec& patch);
 ParsedTimeline parseEventTimeline(const std::string& jsonl,
                                   const ModeSpec& manifest_initial,
                                   bool manifest_initial_available);
+
+// The station's RX rung priors (INV-DESC-RUNG-PRIOR-001: the rung each of its tone ACKs
+// commanded), merged into the timeline's actions in time order, from its GUI log (the bundle's
+// logs/gui_debug.log, on the same log clock as the station actions): the "RX rung prior:" lines
+// of builds since 2026-12-05, else - an older recording - each ACK's command rebuilt from the
+// verdict logged with it ("LATENT-RATE idx A -> B", "RX-AUTHORITY FINAL hold idx H") and the
+// ACK's low three command bits ("ToneBurstAck encoded: ... rate_hint=R"). An old-format prior
+// carries no codeword count (cw_count 0): the replay gives it the rung's frame layout on the
+// session waveform. Returns the number of actions added.
+size_t appendRxRungPriorActionsFromGuiLog(const std::string& gui_log, ParsedTimeline& timeline);
 
 } // namespace ultra::replay

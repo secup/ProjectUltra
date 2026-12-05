@@ -722,6 +722,17 @@ std::vector<float> ModemEngine::transmitChirpProbe() {
     return processed;
 }
 
+void ModemEngine::setRxRungPrior(const std::optional<StreamingDecoder::RungProfile>& prior) {
+    if (prior) {
+        LOG_MODEM(INFO, "[%s] RX rung prior: %s %s cw=%d (the rung this station's ACK commands)",
+                  log_prefix_.c_str(), modulationToString(prior->mod),
+                  codeRateToString(prior->rate), prior->cw);
+    } else {
+        LOG_MODEM(INFO, "[%s] RX rung prior: none", log_prefix_.c_str());
+    }
+    forEachRxDecoder([&](StreamingDecoder* d) { d->setCommandedRungPrior(prior); });
+}
+
 std::vector<float> ModemEngine::transmitToneBurstAck(
     const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload,
     uint32_t symbol_ms) {

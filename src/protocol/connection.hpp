@@ -525,6 +525,14 @@ public:
         on_phy_mask_v1_negotiated_ = cb;
     }
 
+    // INV-DESC-RUNG-PRIOR-001: fired with every tone ACK this end keys in an OFDM session - the
+    // rung that ACK commands and the codeword count the sender's rule gives it on this channel
+    // (valid = false: the ACK commands no OFDM rung). The modem tries that rung first on a frame
+    // whose burst descriptor it lost. Host MUST NOT call back into ProtocolEngine (mutex held).
+    using RxRungPriorCallback =
+        std::function<void(bool valid, Modulation mod, CodeRate rate, int cw_count)>;
+    void setRxRungPriorCallback(RxRungPriorCallback cb) { on_rx_rung_prior_ = std::move(cb); }
+
     // Get current waveform being used for connection attempts
     WaveformMode getConnectWaveform() const { return connect_waveform_; }
 
@@ -1659,6 +1667,12 @@ private:
     // MODE_CHANGE exchange (out of scope — see the .cpp block comment).
     bool tryDescriptorModeSwitch(Modulation mod, CodeRate rate, float measured_snr,
                                  uint8_t reason);
+    // The codeword count a sender's descriptor switch gives (mod, rate) on the channel as this end
+    // measures it (recommendCWCountForChannel): the sender's own rule, and - both ends seeing one
+    // channel - the receiver's best guess of the sender's choice.
+    int channelFrameCodewordsFor(Modulation mod, CodeRate rate) const;
+    // INV-DESC-RUNG-PRIOR-001: the rung the tone ACK being keyed commands, to the modem.
+    void publishRxRungPrior(uint8_t ack_command_word);
     void commitLocalModeSwitch(Modulation mod, CodeRate rate, int cw_count,
                                float measured_snr, uint8_t reason);
     // MC-DPSK rate change. Sender: switch this end's data constellation for the next burst
@@ -1723,6 +1737,7 @@ private:
     SessionAddressesCallback on_session_addresses_;
     ConnectWaveformChangedCallback on_connect_waveform_changed_;
     PhyMaskV1NegotiatedCallback on_phy_mask_v1_negotiated_;
+    RxRungPriorCallback on_rx_rung_prior_;
     HandshakeConfirmedCallback on_handshake_confirmed_;
     FullOFDMAnchorExpectedCallback on_full_ofdm_anchor_expected_;
     DataTurnAcquiredCallback on_data_turn_acquired_;

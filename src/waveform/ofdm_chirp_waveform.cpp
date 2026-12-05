@@ -742,15 +742,22 @@ bool OFDMChirpWaveform::detectFrameStructure(SampleSpan samples, SyncResult& res
         return cache.back();
     };
     const int ctrl_sp = ofdm_link_adaptation::recommendedPilotSpacing(Modulation::QPSK, CodeRate::R1_4);
+    // The grids tested: control, the data grid in use, and - while a commanded rung is in doubt
+    // (INV-DESC-RUNG-PRIOR-001) - that rung's grid, so a member of a switched burst whose
+    // descriptor was lost is found on its own pilots. Every template enters the union bound.
+    std::vector<int> spacings{ctrl_sp};
+    if (config_.use_pilots && ofdm_link_adaptation::isCoherentModulation(config_.modulation)) {
+        spacings.push_back(static_cast<int>(config_.pilot_spacing));
+    }
+    if (structure_prior_pilot_spacing_ > 0) spacings.push_back(structure_prior_pilot_spacing_);
+    std::sort(spacings.begin(), spacings.end());
+    spacings.erase(std::unique(spacings.begin(), spacings.end()), spacings.end());
+    // Built first, pointed to after (templateFor may reallocate the cache).
+    for (int sp : spacings) templateFor(sp, sp == ctrl_sp ? Modulation::QPSK : config_.modulation);
     std::vector<const StructTemplate*> tpls;
-    tpls.push_back(&templateFor(ctrl_sp, Modulation::QPSK));
-    if (config_.use_pilots && static_cast<int>(config_.pilot_spacing) != ctrl_sp &&
-        ofdm_link_adaptation::isCoherentModulation(config_.modulation)) {
-        // Re-fetch the control template pointer after a possible reallocation.
-        const StructTemplate& data_t = templateFor(static_cast<int>(config_.pilot_spacing), config_.modulation);
-        tpls.clear();
-        tpls.push_back(&templateFor(ctrl_sp, Modulation::QPSK));
-        tpls.push_back(&data_t);
+    tpls.push_back(&templateFor(ctrl_sp, Modulation::QPSK));  // the control grid first
+    for (int sp : spacings) {
+        if (sp != ctrl_sp) tpls.push_back(&templateFor(sp, config_.modulation));
     }
 
     if (!structure_fft_ || structure_fft_in_.size() != static_cast<size_t>(N)) {

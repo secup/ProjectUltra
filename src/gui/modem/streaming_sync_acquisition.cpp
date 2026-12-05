@@ -1464,7 +1464,7 @@ void StreamingDecoder::checkIfReadyToDecode() {
     // Mirrors decodeCurrentFrame's slice sizing: both must resolve the same
     // requirement or the group-start frame is truncated.
     const size_t full_frame_samples = (is_ofdm_here && connected_)
-        ? static_cast<size_t>(waveform_->getMinSamplesForCWCount(fixed_frame_codewords_))
+        ? static_cast<size_t>(waveform_->getMinSamplesForCWCount(dataFrameCodewords()))
         : 0;
     const size_t control_frame_samples = mcDpskControlPeekSamples();
     auto requirement = decode_policy::selectDecodeSampleRequirement(
@@ -1483,6 +1483,10 @@ void StreamingDecoder::checkIfReadyToDecode() {
     // (BUG-MFSK-LOOKAHEAD-CUT-BY-CONNECT-WAIT, TNC marathon ITU Good 10 dB: 9 resends lost).
     if (mc_mfsk_lookahead_pending_ && !is_ofdm_here && control_frame_samples > requirement.samples) {
         requirement.samples = control_frame_samples;
+    }
+    // A rung trial's full-frame slice holds both rungs' frames (INV-DESC-RUNG-PRIOR-001).
+    if (decode_policy::isFullFrameRequirement(requirement.mode)) {
+        requirement.samples = std::max(requirement.samples, rungTrialSpanSamples());
     }
     // Structure acquisition: a structure lock lands about one template span into a frame (its
     // window is the template span + backtrack + probe; wideband ~0.45 s), long before a 2.5 s

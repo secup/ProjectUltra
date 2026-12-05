@@ -135,6 +135,13 @@ inline DecodeSampleRequirement selectDecodeSampleRequirement(int pending_total_c
     return {control_frame_samples, DecodeSampleMode::ControlPeek};
 }
 
+// A requirement that slices a whole DATA frame (a declared or escalated codeword count, or a
+// marked group head), as opposed to a control-sized peek.
+inline bool isFullFrameRequirement(DecodeSampleMode mode) {
+    return mode == DecodeSampleMode::PendingCodewords ||
+           mode == DecodeSampleMode::ConnectedOFDMBurst;
+}
+
 }  // namespace streaming_decode_policy
 }  // namespace gui
 }  // namespace ultra

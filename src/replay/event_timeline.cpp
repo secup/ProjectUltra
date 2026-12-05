@@ -1,6 +1,7 @@
 #include "replay/event_timeline.hpp"
 
 #include "replay/json_util.hpp"
+#include "protocol/waveform_selection.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -545,6 +546,128 @@ ParsedTimeline parseEventTimeline(const std::string& jsonl,
     std::stable_sort(timeline.actions.begin(), timeline.actions.end(),
                      [](const StationAction& a, const StationAction& b) { return a.t_ms < b.t_ms; });
     return timeline;
+}
+
+namespace {
+
+// "[  35.390][INFO ][MODEM] message" -> (35390, "message").
+bool splitGuiLogLine(const std::string& line, int64_t& t_ms, std::string& message) {
+    if (line.size() < 4 || line[0] != '[') return false;
+    const size_t close = line.find(']');
+    if (close == std::string::npos) return false;
+    char* end = nullptr;
+    const std::string stamp = line.substr(1, close - 1);
+    const double seconds = std::strtod(stamp.c_str(), &end);
+    if (end == stamp.c_str()) return false;
+    // Two more bracketed fields (level, component), then the message.
+    size_t pos = close + 1;
+    for (int field = 0; field < 2; ++field) {
+        if (pos >= line.size() || line[pos] != '[') return false;
+        const size_t c = line.find(']', pos);
+        if (c == std::string::npos) return false;
+        pos = c + 1;
+    }
+    if (pos < line.size() && line[pos] == ' ') ++pos;
+    t_ms = static_cast<int64_t>(seconds * 1000.0 + 0.5);
+    message = line.substr(pos);
+    return true;
+}
+
+// The integer after `key` in `text` (-1 when absent).
+int intAfter(const std::string& text, const std::string& key) {
+    const size_t at = text.find(key);
+    if (at == std::string::npos) return -1;
+    const char* start = text.c_str() + at + key.size();
+    char* end = nullptr;
+    const long v = std::strtol(start, &end, 10);
+    return end == start ? -1 : static_cast<int>(v);
+}
+
+// The canonical rung index's (mod, rate), when it names an OFDM rung.
+bool rungFromIndex(int idx, Modulation& mod, CodeRate& rate) {
+    if (idx < protocol::kRungIdxQpskR14 || idx >= protocol::kRungIdxCount) return false;
+    const auto pick = protocol::coherentRungFromIndex(static_cast<uint8_t>(idx));
+    mod = pick.mod;
+    rate = pick.rate;
+    return true;
+}
+
+}  // namespace
+
+size_t appendRxRungPriorActionsFromGuiLog(const std::string& gui_log, ParsedTimeline& timeline) {
+    std::vector<StationAction> explicit_priors;
+    std::vector<StationAction> legacy_priors;
+    int verdict_cmd = -1;  // the latest receiver verdict's command, since the last ACK
+    std::istringstream in(gui_log);
+    std::string line;
+    std::string message;
+    int64_t t_ms = 0;
+    while (std::getline(in, line)) {
+        if (!splitGuiLogLine(line, t_ms, message)) continue;
+        StationAction a;
+        a.t_ms = t_ms;
+        a.kind = StationAction::Kind::RxRungPrior;
+        a.source_event = "gui_log.rx_rung_prior";
+        const size_t prior_at = message.find("RX rung prior: ");
+        if (prior_at != std::string::npos) {
+            const std::string rest = message.substr(prior_at + 15);
+            if (rest.rfind("none", 0) == 0) {
+                a.enabled = false;
+                explicit_priors.push_back(a);
+                continue;
+            }
+            std::istringstream words(rest);
+            std::string mod_word, rate_word;
+            words >> mod_word >> rate_word;
+            const auto mod = parseModulation(mod_word);
+            const auto rate = parseCodeRate(rate_word);
+            const int cw = intAfter(rest, "cw=");
+            if (mod && rate && cw > 0) {
+                a.enabled = true;
+                a.modulation = *mod;
+                a.has_modulation = true;
+                a.code_rate = *rate;
+                a.has_code_rate = true;
+                a.cw_count = cw;
+                explicit_priors.push_back(a);
+            }
+            continue;
+        }
+        if (message.rfind("Connection: LATENT-RATE idx ", 0) == 0) {
+            verdict_cmd = intAfter(message, "-> ");
+            continue;
+        }
+        if (message.rfind("Connection: RX-AUTHORITY FINAL hold idx ", 0) == 0) {
+            verdict_cmd = intAfter(message, "hold idx ");
+            continue;
+        }
+        if (message.find("ToneBurstAck encoded: ") != std::string::npos &&
+            message.find(" type=ACK ") != std::string::npos) {
+            if (verdict_cmd < 0) continue;  // no verdict with this ACK (an MC-DPSK session, a repeat)
+            const int low_bits = intAfter(message, "rate_hint=");
+            // The verdict's command when its low three bits are the ACK's (a crossing word or a
+            // probe flag would differ); otherwise the command is unknown: no prior.
+            Modulation mod = Modulation::QPSK;
+            CodeRate rate = CodeRate::R1_4;
+            a.enabled = low_bits >= 0 && (verdict_cmd & 0x7) == low_bits &&
+                        rungFromIndex(verdict_cmd, mod, rate);
+            if (a.enabled) {
+                a.modulation = mod;
+                a.has_modulation = true;
+                a.code_rate = rate;
+                a.has_code_rate = true;
+                a.cw_count = 0;  // the rung's frame layout (applied by the replay)
+            }
+            legacy_priors.push_back(a);
+            verdict_cmd = -1;
+        }
+    }
+    const std::vector<StationAction>& priors =
+        explicit_priors.empty() ? legacy_priors : explicit_priors;
+    timeline.actions.insert(timeline.actions.end(), priors.begin(), priors.end());
+    std::stable_sort(timeline.actions.begin(), timeline.actions.end(),
+                     [](const StationAction& a, const StationAction& b) { return a.t_ms < b.t_ms; });
+    return priors.size();
 }
 
 } // namespace ultra::replay

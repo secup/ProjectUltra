@@ -859,6 +859,11 @@ void ProtocolEngine::setSessionAddressesCallback(Connection::SessionAddressesCal
     connection_.setSessionAddressesCallback(std::move(cb));
 }
 
+void ProtocolEngine::setRxRungPriorCallback(Connection::RxRungPriorCallback cb) {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    connection_.setRxRungPriorCallback(std::move(cb));
+}
+
 void ProtocolEngine::noteRxMcDpskModulation(Modulation mod) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     connection_.noteRxMcDpskModulation(mod);

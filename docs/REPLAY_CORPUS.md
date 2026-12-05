@@ -70,7 +70,13 @@ at the first `[<CALL>] AudioActivity #1: ARRIVED ... total_fed=` line minus `tot
 station's protocol did to its modem that the journal does not record is added from the log as
 `replay` events: `phy_mask` (PHY_MASK_V1, the carrier-LDPC interleaver), `handshake.confirmed`,
 `connect_waveform` (16-FSK CONNECT retries), `waveform.crossing` and `tone_ack.arm` (the sender
-arming its tone-ACK monitor after each burst).
+arming its tone-ACK monitor after each burst). `ultra_replay` itself reads one more action from the
+bundle's `logs/gui_debug.log` (so bundles recorded before it exists replay it too): the RX rung prior
+each of the station's tone ACKs handed its decoders (INV-DESC-RUNG-PRIOR-001) - the `RX rung prior:`
+lines, or in an older log each ACK's command rebuilt from the verdict logged with it (`LATENT-RATE idx
+A -> B`, `RX-AUTHORITY FINAL hold idx H`) and the ACK's low three bits (`ToneBurstAck encoded ...
+rate_hint=R`); an old-format prior gets the rung's frame layout (`recommendCWCount`) as its codeword
+count (`event_timeline.cpp` `appendRxRungPriorActionsFromGuiLog`).
 
 ## The replay
 

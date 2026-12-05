@@ -959,6 +959,39 @@ CTest `DescriptorKnownBits` compares the table with real descriptors bit for bit
 them at ITU Good 5 dB (BUG-CONTROL-PRESCREEN-DROPS-DESCRIPTORS), and pinning the 82 fixed bits is a
 shortened code worth ~2 dB on a fading channel, from the same air bits.
 
+### INV-DESC-RUNG-PRIOR-001: a frame without its descriptor is tried at the rung its receiver commanded, then at the rung in use (2026-12-05)
+
+**Rule:** every tone ACK a station keys in an OFDM session hands its decoders the rung that ACK
+commands (`Connection::publishRxRungPrior` -> `ModemEngine::setRxRungPrior` ->
+`StreamingDecoder::setCommandedRungPrior`), with the codeword count the sender's rule gives that rung
+on the channel as this end measures it (`Connection::channelFrameCodewordsFor`, the expression
+`tryDescriptorModeSwitch` commits); an ACK that commands no OFDM rung hands over none. A connected OFDM
+frame outside any descriptor's group, after its control-first peek, while that rung differs from the
+rung in use and no decode has settled it since that ACK, is demodulated at the commanded rung first
+(its own pilot grid, codeword count and frame length; the slice holds both rungs' frames) and, on a CRC
+failure or LLRs that read as no frame, ONCE more at the rung in use. A DATA frame decoded at the
+commanded rung adopts it (decoder profile and codeword count kept, the DESC-SWITCH callback to the
+protocol before the frame is delivered; the protocol's follow-through `setConnectedOFDMMode` for that
+same rung keeps the decoder's state - no rebuild, no cursor jump); a DATA frame decoded at the rung in
+use, or a consumed descriptor, sets the prior aside until the next ACK. A marked group head without its
+descriptor arms a marker-only group only at the rung its CRC proved (neither: no group; its members are
+acquired one by one). A lone frame decoded at a lower rate of a constellation both rungs share proves
+neither. The CFO feedback of a first demodulation on another pilot grid than the rung in use waits for
+its CRC. While the commanded rung is in doubt its pilot grid is a third structure-search template
+(`setStructurePriorPilotSpacing`; INV-SYNC-STRUCT-004's union bound counts it). A prior naming the rung
+in use - no switch commanded - starts nothing: the rung in use stays the only hypothesis.
+**Why:** the sender obeys the command at its next burst and names the rung only in that burst's
+descriptor; when the descriptor was lost, every frame was demodulated at the OLD rung and the burst was
+lost whole (GUI ITU Good 20 seed 42: 8PSK R2/3 frames sliced as QPSK, EVM 5.6-6.4 dB on a 15 dB channel,
+8 RTOs, 95 s against 62-65 s; BUG-DESC-LOST-MEMBERS-AT-OLD-RUNG), although the receiver had decided the
+rung itself and its protocol already kept the command through the loss (`geometry-unproven-hold`). Each
+hypothesis is judged by the CRC, so a wrong prior costs one demodulation per frame and never a frame; a
+decoded frame fixes the burst's rung, so the cost stops there. Members of a switch that changes the pilot
+grid (QPSK R1/4 <-> R1/2) were not even acquired: neither template held their pilots.
+**Test:** `DescriptorlessRungPrior` (members one by one, wideband 8PSK R2/3 over QPSK R2/3 and the grid
+change QPSK R1/2 over R1/4; a command not obeyed; no switch commanded; a marked head; 500 Hz); replay
+corpus case `wb_good20_s42_desc_lost_switch`.
+
 ### INV-DESC-WINDOW-001: every burst descriptor names the sender's window; the receiver anchors to it
 
 **Rule:** a BURST_HEADER's 16-bit header seq field carries the sender's ARQ window anchor

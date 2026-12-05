@@ -835,6 +835,18 @@ target_include_directories(test_ofdm_compact_frame PRIVATE
 target_link_libraries(test_ofdm_compact_frame PRIVATE ultra_core ota_channel_core)
 add_test(NAME OfdmCompactFrame COMMAND test_ofdm_compact_frame)
 
+# A burst whose descriptor is lost, at the rung the receiver commanded (INV-DESC-RUNG-PRIOR-001).
+add_executable(test_descriptorless_rung_prior
+    test_descriptorless_rung_prior.cpp
+    ${ULTRA_STREAMING_DECODER_SOURCES}
+    ../src/gui/modem/streaming_encoder.cpp
+)
+target_include_directories(test_descriptorless_rung_prior PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+target_link_libraries(test_descriptorless_rung_prior PRIVATE ultra_core ota_channel_core)
+add_test(NAME DescriptorlessRungPrior COMMAND test_descriptorless_rung_prior)
+
 # The tone-burst ACK's symbol duration, shared by the GUI and the TNC.
 add_executable(test_tone_ack_staircase test_tone_ack_staircase.cpp)
 target_include_directories(test_tone_ack_staircase PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)

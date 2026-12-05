@@ -56,6 +56,11 @@ float g_certified_cfo_hz = std::numeric_limits<float>::quiet_NaN();
 // CFO-step re-demodulations and CRC-proven steps over the run (stderr summary).
 uint64_t g_cfo_step_redecodes = 0;
 uint64_t g_cfo_steps_adopted = 0;
+// burst_chunk, INV-DESC-RUNG-PRIOR-001: frames tried at the commanded rung first, frames moved to
+// the rung in use after that, and commanded rungs adopted (stderr summary).
+uint64_t g_rung_trials = 0;
+uint64_t g_rung_fallbacks = 0;
+uint64_t g_rung_adoptions = 0;
 float g_pc_lo_hz = 0.0f, g_pc_hi_hz = 0.0f;
 ultra::Modulation g_pc_mod = ultra::Modulation::QPSK;
 ultra::CodeRate g_pc_rate = ultra::CodeRate::R1_2;
@@ -125,6 +130,15 @@ struct Args {
     int frame_cw = static_cast<int>(v2::kDefaultFixedFrameCodewords);  // codewords per frame
     bool burst_descriptor = false; // §14.17: emit BURST_HEADER descriptor + mis-set
                                    // decoder group size to prove the descriptor fixes it
+    // burst_chunk, INV-DESC-RUNG-PRIOR-001: the receiver's rung in use when it differs from the
+    // sender's (--rx-mod/--rx-rate/--rx-cw; a switched burst whose descriptor is lost - send it
+    // without one, --burst-descriptor 0, the default), and whether it holds the sender's rung as
+    // the rung its last ACK commanded (--rx-prior 1).
+    bool rx_rung_set = false;
+    ultra::Modulation rx_mod = ultra::Modulation::QPSK;
+    ultra::CodeRate rx_rate = ultra::CodeRate::R1_4;
+    int rx_cw = 0;
+    bool rx_prior = false;
     // 2026-07-29 diag: perfect-CSI bound. Runs every frame TWICE -- once through a
     // shadow channel with the same seed at very high SNR (so its LTS estimate is
     // the true H), then through the real channel with that H injected. Both passes
@@ -188,7 +202,8 @@ void usage(const char* argv0) {
         << " [--waveform wide|narrow] [--mod dqpsk|qpsk|d8psk|qam8|qam16|qam32|qam64]"
         << " [--rate r1_4|r1_2|r2_3|r3_4]"
         << " [--carrier-interleave 0|1]"
-        << " [--group <2..8>] [--cfo-hz <hz>] [--session-cfo-hz <hz>] [--certified-cfo-hz <hz>]\n"
+        << " [--group <2..8>] [--cfo-hz <hz>] [--session-cfo-hz <hz>] [--certified-cfo-hz <hz>]"
+        << " [--rx-mod M --rx-rate R [--rx-cw N] [--rx-prior 0|1]]\n"
         << "CSV (frame): snr,config,channel,mod,rate,ci,seed,n,sync_fail,decode_fail,crc_fail,pass\n"
         << "CSV (burst): snr,config,channel,mod,rate,group,seed,chunks,frames_total,"
            "frames_recovered,chunks_complete,chunk_sync_fail\n";
@@ -293,6 +308,16 @@ Args parseArgs(int argc, char** argv) {
             args.frame_cw = std::stoi(requireValue("--frame-cw"));
         } else if (key == "--burst-descriptor") {
             args.burst_descriptor = std::stoi(requireValue("--burst-descriptor")) != 0;
+        } else if (key == "--rx-mod") {
+            args.rx_mod = parseMod(requireValue("--rx-mod"));
+            args.rx_rung_set = true;
+        } else if (key == "--rx-rate") {
+            args.rx_rate = parseRate(requireValue("--rx-rate"));
+            args.rx_rung_set = true;
+        } else if (key == "--rx-cw") {
+            args.rx_cw = std::stoi(requireValue("--rx-cw"));
+        } else if (key == "--rx-prior") {
+            args.rx_prior = std::stoi(requireValue("--rx-prior")) != 0;
         } else if (key == "--genie-true-h") {
             args.genie_true_h = std::stoi(requireValue("--genie-true-h")) != 0;
         } else if (key == "--calib") {
@@ -1338,6 +1363,17 @@ BurstCounts measureBurst(const Args& args) {
         gui::StreamingDecoder decoder;
         configureDecoder(decoder, args);  // connected path (BurstChunk != AckFull)
         decoder.setBurstGroupSize(group);
+        if (args.rx_rung_set) {
+            // The receiver is still at its rung in use (the switch's descriptor never arrived).
+            decoder.setConnectedOFDMMode(
+                args.waveform, makeOFDMConfig(args.rx_mod, args.rx_rate, args.cp_name, args.waveform),
+                args.rx_mod, args.rx_rate);
+            decoder.setFixedFrameCodewords(args.rx_cw > 0 ? args.rx_cw : args.frame_cw);
+        }
+        if (args.rx_prior) {
+            decoder.setCommandedRungPrior(
+                gui::StreamingDecoder::RungProfile{args.mod, args.rate, args.frame_cw});
+        }
         if (std::isfinite(g_certified_cfo_hz)) {
             decoder.applyPendingConfigForTesting();  // the connected-mode reset runs first
             decoder.holdCertifiedCFOForTesting(g_certified_cfo_hz);
@@ -1560,6 +1596,9 @@ BurstCounts measureBurst(const Args& args) {
 
         g_cfo_step_redecodes += decoder.cfoStepRedecodesForTesting();
         g_cfo_steps_adopted += decoder.cfoStepsAdoptedForTesting();
+        g_rung_trials += decoder.rungTrialsForTesting();
+        g_rung_fallbacks += decoder.rungFallbacksForTesting();
+        g_rung_adoptions += decoder.rungAdoptionsForTesting();
         ++bc.chunks;
         bc.frames_total += clamped;
         bc.frames_recovered += rec;
@@ -1601,6 +1640,8 @@ int main(int argc, char** argv) {
             const BurstCounts bc = measureBurst(args);
             std::cerr << "# cfo_step redecodes=" << g_cfo_step_redecodes
                       << " adopted=" << g_cfo_steps_adopted << "\n";
+            std::cerr << "# rung_prior trials=" << g_rung_trials << " fallbacks=" << g_rung_fallbacks
+                      << " adoptions=" << g_rung_adoptions << "\n";
             // CSV: snr,config,channel,mod,rate,group,seed,chunks,frames_total,
             //      frames_recovered,chunks_complete,chunk_sync_fail
             std::cout << args.snr_db << ","

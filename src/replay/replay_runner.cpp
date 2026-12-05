@@ -3,6 +3,7 @@
 #include "fec/soft_combine.hpp"
 #include "gui/modem/modem_engine.hpp"
 #include "io/wav_io.hpp"
+#include "protocol/connection_policy.hpp"
 #include "protocol/frame_v2.hpp"
 
 #include <algorithm>
@@ -114,6 +115,19 @@ void applyAction(ModemEngine& modem, const StationAction& a, const Bundle& bundl
             // A sender's ACK reception: the monitor runs only while armed, and only the station's
             // own transmission arms it. The arm keeps the later deadline, as ToneBurstAckMonitor::arm.
             modem.armToneBurstAckMonitor(a.window_ms);
+            break;
+        case StationAction::Kind::RxRungPrior:
+            // wireModemToProtocol's RX rung prior (INV-DESC-RUNG-PRIOR-001). A prior from an older
+            // log has no codeword count: the rung's frame layout on the session waveform.
+            if (a.enabled && a.has_modulation && a.has_code_rate) {
+                const int cw = a.cw_count > 0
+                    ? a.cw_count
+                    : protocol::connection_policy::recommendCWCount(a.modulation, a.code_rate,
+                                                                    modem.getWaveformMode());
+                modem.setRxRungPrior(gui::StreamingDecoder::RungProfile{a.modulation, a.code_rate, cw});
+            } else {
+                modem.setRxRungPrior(std::nullopt);
+            }
             break;
     }
 }

@@ -1922,6 +1922,32 @@ void Connection::commitPendingModeChange(const char* outcome) {
     runDeferredArqRefill();
 }
 
+int Connection::channelFrameCodewordsFor(Modulation mod, CodeRate rate) const {
+    return connection_policy::recommendCWCountForChannel(
+        mod, rate, negotiated_mode_,
+        connection_policy::coherenceAdjustedFadingIndex(fading_index_, coherence_score_,
+                                                        coherence_valid_),
+        decisionSnrDb());
+}
+
+// INV-DESC-RUNG-PRIOR-001. The sender obeys the rung an ACK commands at its next burst and names
+// it in that burst's descriptor; a receiver that loses the descriptor still knows what it
+// commanded. Handed to the modem with the codeword count the sender's rule gives that rung on this
+// channel (both ends measure one channel). An ACK that commands no OFDM rung (none, an MC-DPSK
+// rung, a crossing word, an MC-DPSK session) hands over none.
+void Connection::publishRxRungPrior(uint8_t ack_command_word) {
+    if (!on_rx_rung_prior_) return;
+    const bool ofdm_session = negotiated_mode_ == WaveformMode::OFDM_CHIRP ||
+                              negotiated_mode_ == WaveformMode::OFDM_NARROW;
+    const uint8_t idx = static_cast<uint8_t>(ack_command_word & kRungAuthorityIndexMask);
+    if (!ofdm_session || idx < kRungIdxQpskR14 || idx >= kRungIdxCount) {
+        on_rx_rung_prior_(false, Modulation::QPSK, CodeRate::R1_4, 0);
+        return;
+    }
+    const CoherentPick pick = coherentRungFromIndex(idx);
+    on_rx_rung_prior_(true, pick.mod, pick.rate, channelFrameCodewordsFor(pick.mod, pick.rate));
+}
+
 // ═══════════════ DESC-SWITCH — descriptor-committed rate/mod move ═══════════════
 // docs/MODE_SWITCH_PIGGYBACK_DESIGN_2026_07_03.md §5.1. Only the COMMIT differs from a
 // MODE_CHANGE: instead of the stop-and-wait round-trip (2.4-4 s clean, 18.5 s per retry
@@ -1947,16 +1973,11 @@ bool Connection::tryDescriptorModeSwitch(Modulation mod, CodeRate rate,
 
     // CW pick: IDENTICAL to requestModeChange (the Doppler-coherence-refined channel
     // recommendation) so the descriptor announces the same frame geometry a MODE_CHANGE
-    // would negotiate.
-    const int cw = connection_policy::recommendCWCountForChannel(
-        mod, rate, negotiated_mode_,
-        connection_policy::coherenceAdjustedFadingIndex(
-            fading_index_, coherence_score_, coherence_valid_),
-        // measured_snr is the caller's WIRE value (every call site passes
-        // wireSnrDb()) and may be the stale sentinel. The geometry decision uses
-        // the last real measurement; commitLocalModeSwitch below still receives
-        // measured_snr, so what goes on the wire is unchanged.
-        decisionSnrDb());
+    // would negotiate. measured_snr is the caller's WIRE value (every call site passes
+    // wireSnrDb()) and may be the stale sentinel: the geometry decision uses the last real
+    // measurement; commitLocalModeSwitch below still receives measured_snr, so what goes on
+    // the wire is unchanged.
+    const int cw = channelFrameCodewordsFor(mod, rate);
 
     // Descriptor-bearing-burst guard: encodeBurstLight emits NO BURST_HEADER for a
     // single-frame burst (StreamingEncoder::encodeBurstLight) — the announcement could not

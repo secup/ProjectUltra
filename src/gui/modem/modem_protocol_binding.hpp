@@ -215,6 +215,16 @@ inline void wireModemToProtocol(ModemEngine& modem,
         [&protocol](Modulation mod, CodeRate rate, int cw_per_frame) {
             protocol.onDescriptorModeChange(mod, rate, cw_per_frame);
         });
+    // The rung each tone ACK commands: the decoders' first hypothesis for a frame whose burst
+    // descriptor is lost (INV-DESC-RUNG-PRIOR-001).
+    protocol.setRxRungPriorCallback(
+        [&modem](bool valid, Modulation mod, CodeRate rate, int cw_count) {
+            if (valid) {
+                modem.setRxRungPrior(StreamingDecoder::RungProfile{mod, rate, cw_count});
+            } else {
+                modem.setRxRungPrior(std::nullopt);
+            }
+        });
     // The peer's window anchor from its burst descriptor (INV-DESC-WINDOW-001).
     modem.setBurstWindowAnchorCallback([&protocol](uint8_t epoch, uint16_t base_low) {
         protocol.noteBurstWindowAnchor(epoch, base_low);

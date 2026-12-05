@@ -564,6 +564,14 @@ void StreamingDecoder::processBuffer() {
         applyPendingConnectedOFDMMode();
         applyPendingMCDPSKConfig();
         applyPendingDescriptorDataMode();
+        // INV-DESC-RUNG-PRIOR-001: a rung trial lives only while its frame waits or decodes; one
+        // left behind (a reset, a session change, a mode switch off this thread) ends here.
+        if (rung_trial_.active &&
+            ((state_ != DecoderState::SYNC_FOUND && state_ != DecoderState::DECODING) ||
+             !connected_ || !protocol::isOFDMMode(mode_))) {
+            endRungTrialLocked();
+        }
+        syncStructurePriorGridLocked();
 
         // BUG-DISCONNECT-WAVEFORM-SWAP-SIGSEGV: release waveforms retired by a
         // setMode() swap on the protocol/GUI thread. THIS is the only safe point —
@@ -912,6 +920,9 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
     if (connected_ != connected) {
         connect_frame_plausible_.store(false, std::memory_order_relaxed);  // a new handshake era
         own_ping_keyed_.store(false, std::memory_order_relaxed);
+        // The commanded rung belongs to the session that commanded it (INV-DESC-RUNG-PRIOR-001).
+        rung_prior_.reset();
+        rung_adopted_pending_ = false;
     }
     mode_ = mode;
     connected_ = connected;
@@ -1239,6 +1250,26 @@ void StreamingDecoder::applyPendingConnectedOFDMMode() {
     const Modulation mod = pending_connected_ofdm_mod_;
     const CodeRate rate = pending_connected_ofdm_rate_;
 
+    // INV-DESC-RUNG-PRIOR-001: the session's follow-through of a rung this decoder already adopted
+    // from a decoded frame (adoptCommandedRung -> DESC-SWITCH adopt -> setDataMode). Same waveform,
+    // same grid, same rung: nothing to rebuild - and a rebuild would move the search cursor to the
+    // live audio and reset the warm cadence that finds the rest of the burst.
+    const bool adopted_follow_through =
+        rung_adopted_pending_ && connected_ && mode == mode_ && waveform_ &&
+        mod == rung_adopted_.mod && rate == rung_adopted_.rate &&
+        mod == current_modulation_ && rate == code_rate_ &&
+        ofdm_carriers_ == static_cast<int>(config.num_carriers) &&
+        waveform_->getPilotSpacing() == static_cast<int>(config.pilot_spacing);
+    rung_adopted_pending_ = false;
+    if (adopted_follow_through) {
+        LOG_MODEM(INFO,
+                  "[%s] StreamingDecoder: session follows the rung adopted from a decoded frame "
+                  "(%s %s) - decoder state kept",
+                  log_prefix_.c_str(), modulationToString(mod), codeRateToString(rate));
+        return;
+    }
+    dropRungTrialLocked();
+
     // FIXED-GRID: a connected same-grid OFDM reconfig (mode-hop that
     // keeps FFT/carriers/pilot spacing) must NOT force the full-anchor expectation —
     // the sender sends no anchor for it. Preserve whatever expectation already
@@ -1354,6 +1385,7 @@ void StreamingDecoder::applyPendingDescriptorDataMode() {
     pending_descriptor_rate_change_ = false;
     const Modulation mod = pending_descriptor_mod_;
     const CodeRate rate = pending_descriptor_rate_;
+    dropRungTrialLocked();  // the announced rung replaces a trial's profile
     if (mod == current_modulation_ && rate == code_rate_) {
         return;  // already matches, nothing to do
     }

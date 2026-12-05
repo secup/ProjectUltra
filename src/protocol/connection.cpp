@@ -248,6 +248,9 @@ Connection::Connection(const ConnectionConfig& config)
                 tba.rate_hint = static_cast<uint8_t>(rx_command_.word() & 0x7);
                 tba.rung_cmd = static_cast<uint8_t>((rx_command_.word() >> 3) & 0x3);
             }
+            // The rung this ACK commands is the receiver's prior for a burst whose descriptor it
+            // loses (INV-DESC-RUNG-PRIOR-001).
+            publishRxRungPrior(static_cast<uint8_t>(tba.rate_hint | (tba.rung_cmd << 3)));
             // Software-ALC (BUG-QAM16-RIG-LEVEL-BUDGET): stamp the drive advisory
             // from the per-burst RX level verdict fed via setRxLevelVerdict just
             // before this group's delivery. Down IMMEDIATELY on a clip signature

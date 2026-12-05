@@ -272,6 +272,10 @@ public:
         burst_transport_rx_enabled_ = enabled;
         forEachRxDecoder([&](StreamingDecoder* d) { d->setBurstTransportRxEnabled(enabled); });
     }
+    // INV-DESC-RUNG-PRIOR-001: the OFDM rung (and its codeword count) the tone ACK this station is
+    // keying commands, or nullopt; every decoder tries it first on a frame whose descriptor was
+    // lost. Logged as "RX rung prior: ..." (the replay reads it from the station's log).
+    void setRxRungPrior(const std::optional<StreamingDecoder::RungProfile>& prior);
     // Dual-listen: a decoder that is not the primary decoded a frame or group; the engine reports
     // the waveform it arrived on BEFORE delivering it, so the protocol can follow the peer to it.
     using RxWaveformObservedCallback = std::function<void(protocol::WaveformMode mode)>;

@@ -167,6 +167,10 @@ public:
         (void)false_alarm_budget;
         return false;
     }
+    // A pilot grid the frame-structure search also tests (beside the control grid and the data
+    // grid in use): the grid of a rung this receiver commanded and whose descriptor it may lose
+    // (INV-DESC-RUNG-PRIOR-001). 0 = none.
+    virtual void setStructurePriorPilotSpacing(int pilot_spacing) { (void)pilot_spacing; }
 
     // Check if this waveform supports light/data preamble mode
     virtual bool supportsDataPreamble() const { return false; }

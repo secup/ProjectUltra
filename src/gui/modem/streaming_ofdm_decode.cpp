@@ -253,7 +253,7 @@ int StreamingDecoder::expectedOFDMCodewordsForSamples(size_t sample_count) const
         return pending_total_cw_;
     }
 
-    const int max_cw = v2::sanitizeFixedFrameCodewords(fixed_frame_codewords_);
+    const int max_cw = v2::sanitizeFixedFrameCodewords(dataFrameCodewords());
     for (int cw = max_cw; cw >= 2; --cw) {
         if (sample_count >= static_cast<size_t>(waveform_->getMinSamplesForCWCount(cw))) {
             return cw;
@@ -339,6 +339,7 @@ struct StreamingDecoder::FrameDecodeAttempt {
     // The decode (decodeFrame and the recoveries after it).
     CodeRate rate = CodeRate::R1_4;
     DecodeResult result;
+    bool result_ready = false;  // the rung-trial stage already decoded the frame
     bool is_non_data_frame = false;
 };
 
@@ -391,6 +392,13 @@ void StreamingDecoder::decodeCurrentFrame() {
     ctx.gen_at_start = reset_generation_.load(std::memory_order_acquire);
     ctx.is_ofdm = protocol::isOFDMMode(mode_);
 
+    // INV-DESC-RUNG-PRIOR-001: a rung trial lives through its frame's passes; it ends with the
+    // frame unless the frame waits for more audio (SYNC_FOUND: an escalation or a hold).
+    auto rung_trial_cleanup = [this](void*) {
+        if (rung_trial_.active && state_ != DecoderState::SYNC_FOUND) endRungTrial();
+    };
+    std::unique_ptr<void, decltype(rung_trial_cleanup)> rung_trial_scope(this, rung_trial_cleanup);
+
     selectFrameSampleRequirement(ctx);
     copyFrameFromRing(ctx);
     if (holdTruncatedBurstFrame(ctx)) {
@@ -419,6 +427,12 @@ void StreamingDecoder::decodeCurrentFrame() {
     if (runControlFirstOfdmPeek(ctx)) {
         return;
     }
+    // Not a control frame: without its descriptor, while this receiver commanded another rung,
+    // the frame is tried at the commanded rung first (INV-DESC-RUNG-PRIOR-001).
+    if (beginRungTrial(ctx)) {
+        return;
+    }
+    narrowSliceToRungTrial(ctx);
     if (!demodulateDataFrame(ctx)) {
         return;
     }
@@ -435,6 +449,16 @@ void StreamingDecoder::decodeCurrentFrame() {
         state_ = DecoderState::SEARCHING;
         return;
     }
+    if (rung_trial_.active && !rung_trial_.fell_back) {
+        // LLRs that read as no frame at the commanded rung are first tried at the rung in use
+        // (another pilot grid's frame reads as noise): the false-lock verdict needs both.
+        const auto llr_quality = signal_policy::evaluatePreSyncLLR(
+            ctx.soft_bits.data(), ctx.soft_bits.size(), v2::LDPC_CODEWORD_BITS);
+        if (llr_quality.reject_as_false_lock &&
+            !fallBackFromRungTrial(ctx, "its LLRs read as no frame")) {
+            return;
+        }
+    }
     if (rejectFalseLockOnWeakLlrs(ctx)) {
         return;
     }
@@ -445,12 +469,34 @@ void StreamingDecoder::decodeCurrentFrame() {
         return;
     }
 
+    if (ctx.burst_marker && rung_trial_.active) {
+        // A marked group head without its descriptor while the rung is in doubt: a marker-only
+        // group is armed at a rung its head's CRC proved, never at a guessed one (its members are
+        // sliced at that rung's stride and demodulated at its constellation).
+        ctx.result = decodeFrame(ctx.soft_bits, sync_snr_, sync_cfo_);
+        ctx.result_ready = true;
+        if (!resolveRungTrial(ctx)) {
+            return;
+        }
+        if (ctx.result.success && v2::isDataFrame(ctx.result.frame_type)) {
+            armBurstAccumulation(ctx);
+            noteBurstMemberPosition(0, ctx.result);
+            return;
+        }
+        if (!ctx.result.success) {
+            LOG_MODEM(INFO,
+                      "[%s] Marked group head decoded at neither rung: no marker-only group "
+                      "armed; its members are acquired one by one",
+                      log_prefix_.c_str());
+        }
+        ctx.burst_marker = false;
+    }
     if (ctx.burst_marker) {
         armBurstAccumulation(ctx);
         return;  // processBuffer() will call accumulateBurstFrames() on next iteration
     }
 
-    if (ctx.is_ofdm) {
+    if (ctx.is_ofdm && !ctx.result_ready && !rungTrialHoldsCfoFeedback()) {
         feedBackOfdmPilotCfo();
     }
 
@@ -463,7 +509,13 @@ void StreamingDecoder::decodeCurrentFrame() {
     }
 
     // Decode the frame using the soft bits
-    ctx.result = decodeFrame(ctx.soft_bits, sync_snr_, sync_cfo_);
+    if (!ctx.result_ready) {
+        ctx.result = decodeFrame(ctx.soft_bits, sync_snr_, sync_cfo_);
+        ctx.result_ready = true;
+        if (!resolveRungTrial(ctx)) {
+            return;
+        }
+    }
     recoverOfdmSmallControlFrame(ctx);
     recoverFrameAtNearbySync(ctx);
     recoverFrameAtCfoStep(ctx);
@@ -551,7 +603,7 @@ void StreamingDecoder::selectFrameSampleRequirement(FrameDecodeAttempt& ctx) {
         ? getOFDMControlFrameSamplesForCurrentMode()
         : 0;
     const size_t full_frame_samples = (ctx.is_ofdm && connected_)
-        ? static_cast<size_t>(waveform_->getMinSamplesForCWCount(fixed_frame_codewords_))
+        ? static_cast<size_t>(waveform_->getMinSamplesForCWCount(dataFrameCodewords()))
         : 0;
     ctx.control_frame_samples = mcDpskControlPeekSamples();
     ctx.requirement = decode_policy::selectDecodeSampleRequirement(
@@ -571,6 +623,10 @@ void StreamingDecoder::selectFrameSampleRequirement(FrameDecodeAttempt& ctx) {
     if (mc_mfsk_lookahead_pending_ && !ctx.is_ofdm &&
         ctx.control_frame_samples > ctx.requirement.samples) {
         ctx.requirement.samples = ctx.control_frame_samples;
+    }
+    // A rung trial's full-frame slice holds both rungs' frames (INV-DESC-RUNG-PRIOR-001).
+    if (decode_policy::isFullFrameRequirement(ctx.requirement.mode)) {
+        ctx.requirement.samples = std::max(ctx.requirement.samples, rungTrialSpanSamples());
     }
     ctx.frame_len = ctx.requirement.samples;
 
@@ -1521,6 +1577,9 @@ void StreamingDecoder::applyBurstDescriptor(const FrameDecodeAttempt& ctx,
         }
         sync_controller_.last_burst_descriptor_ = bi;
         sync_controller_.have_burst_descriptor_ = true;
+        // The descriptor names this burst's rung: the commanded rung is no longer in doubt for it
+        // (INV-DESC-RUNG-PRIOR-001; a hop to it makes it the rung in use).
+        settleRungPrior("its descriptor names the burst's rung", bi.modulation, bi.code_rate);
         // Its group: right after this descriptor, behind at most a full
         // chirp+LTS anchor (BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT).
         sync_controller_.declared_group_start_abs_ =
@@ -2218,7 +2277,7 @@ void StreamingDecoder::armBurstAccumulation(FrameDecodeAttempt& ctx) {
             : 0u;
     burst_soft_buffer_.push_back(std::move(ctx.soft_bits));
     burst_min_block_ = static_cast<size_t>(
-        waveform_->getMinSamplesForCWCount(fixed_frame_codewords_));
+        waveform_->getMinSamplesForCWCount(dataFrameCodewords()));
     // Keep the early-decode cache positionally identical to the physical
     // soft-buffer from the instant accumulation arms. Continuation members
     // append their decoded results in tryDemodulateNextBurstFrame(); without
@@ -2460,7 +2519,7 @@ bool StreamingDecoder::escalateConnectedOfdmPeek(FrameDecodeAttempt& ctx) {
         ctx.soft_bits.size() < 2 * peek_ldpc_block;
     const bool ofdm_subfixed_peek =
         decode_policy::hasSubFixedFrameSoftBits(
-            ctx.soft_bits.size(), fixed_frame_codewords_, peek_ldpc_block);
+            ctx.soft_bits.size(), dataFrameCodewords(), peek_ldpc_block);
     if (pending_total_cw_ == 0 && ctx.is_ofdm && connected_
         && (legacy_single_cw_peek || ofdm_subfixed_peek)) {
         // Check LLR quality before expensive fixed-frame escalation.
@@ -2494,7 +2553,7 @@ bool StreamingDecoder::escalateConnectedOfdmPeek(FrameDecodeAttempt& ctx) {
                       log_prefix_.c_str(), llr_abs_avg);
         }
 
-        pending_total_cw_ = fixed_frame_codewords_;
+        pending_total_cw_ = dataFrameCodewords();
         state_ = DecoderState::SYNC_FOUND;
         LOG_MODEM(INFO, "[%s] OFDM CW0 peek: |llr|_avg=%.1f, soft_bits=%zu, escalating to %d CWs",
                   log_prefix_.c_str(), llr_abs_avg, ctx.soft_bits.size(), pending_total_cw_);
@@ -3159,7 +3218,7 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
     LOG_MODEM(DEBUG, "[%s] CW0 decode failed/invalid - trying frame deinterleave", log_prefix_.c_str());
 
     // Step 2: decode the fixed-CW DATA frame: ONE turbo codeword over cw x 648 air bits.
-    int decode_cw_count = pending_fixed_cw ? pending_total_cw_ : fixed_frame_codewords_.load();
+    int decode_cw_count = pending_fixed_cw ? pending_total_cw_ : dataFrameCodewords();
 
     const size_t frame_air_bits =
         static_cast<size_t>(v2::sanitizeFixedFrameCodewords(decode_cw_count)) * LDPC_BLOCK;
@@ -3212,6 +3271,7 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
 
     if (cw_status.allSuccess()) {
         result.success = true;
+        last_decoded_data_rate_ = rate;  // after a lone frame's lower-rate retry, that rate
         result.frame_data = cw_status.reassemble();
         if (last_turbo_position_count_ > 0) {
             // A compact frame's place in its physical turn (INV-OFDM-FRAME-001).
@@ -3560,6 +3620,286 @@ bool StreamingDecoder::salvageOneCodewordControlFrame(const std::vector<float>& 
         }
     }
     return false;
+}
+
+// ============================================================================
+// DESCRIPTORLESS RUNG HYPOTHESES (INV-DESC-RUNG-PRIOR-001)
+// ============================================================================
+// A burst's descriptor names its rung. When the descriptor is lost the receiver still knows the
+// rung's most likely value: the one it commanded in its last tone ACK (receiver authority: the
+// sender obeys at its next burst), with the rung in use as the alternative (that ACK may not have
+// been heard). A frame that arrives without its descriptor while the two differ is demodulated at
+// the commanded rung first and at the rung in use second, each judged by its CRC: at most one
+// extra demodulation per frame, none once a DATA frame decoded (that settles the burst's rung).
+// The codeword count travels with the rung (the sender's rule on this channel), so each rung's
+// frame is sliced at its own length. Until 2026-12-05 such a frame was demodulated at the rung in
+// use only, and a burst whose switch descriptor was lost was lost whole - and its RTO resend too
+// when that descriptor fell in the receiver's own ACK (BUG-DESC-LOST-MEMBERS-AT-OLD-RUNG).
+
+void StreamingDecoder::setCommandedRungPrior(const std::optional<RungProfile>& prior) {
+    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+    rung_prior_ = prior;
+    if (rung_prior_) {
+        rung_prior_->cw = rung_prior_->cw > 0 ? v2::sanitizeFixedFrameCodewords(rung_prior_->cw) : 0;
+    }
+    ++rung_prior_epoch_;  // a new ACK: its burst may come at either rung
+}
+
+std::optional<StreamingDecoder::RungProfile> StreamingDecoder::commandedRungInDoubtLocked() const {
+    if (!rung_prior_ || rung_prior_->cw <= 0 || rung_prior_epoch_ == rung_prior_settled_epoch_) {
+        return std::nullopt;
+    }
+    if (rung_prior_->mod == current_modulation_ && rung_prior_->rate == code_rate_) {
+        return std::nullopt;  // the rung in use: no switch was commanded
+    }
+    return rung_prior_;
+}
+
+void StreamingDecoder::syncStructurePriorGridLocked() {
+    if (!waveform_) return;
+    int spacing = 0;
+    if (connected_ && protocol::isOFDMMode(mode_) && !rung_trial_.active) {
+        if (const auto prior = commandedRungInDoubtLocked()) {
+            spacing = ofdm_link_adaptation::recommendedPilotSpacing(prior->mod, prior->rate);
+        }
+    }
+    waveform_->setStructurePriorPilotSpacing(spacing);
+}
+
+int StreamingDecoder::dataFrameCodewords() const {
+    if (rung_trial_.active && !rung_trial_.fell_back) return rung_trial_.commanded.cw;
+    return fixed_frame_codewords_.load();
+}
+
+size_t StreamingDecoder::rungTrialSpanSamples() const {
+    if (!rung_trial_.active) return 0;
+    if (rung_trial_.fell_back) return rung_trial_.in_use_samples;
+    return std::max(rung_trial_.commanded_samples, rung_trial_.in_use_samples);
+}
+
+bool StreamingDecoder::rungTrialHoldsCfoFeedback() const {
+    return rung_trial_.active && !rung_trial_.fell_back && !rung_trial_.same_grid;
+}
+
+void StreamingDecoder::setDecodeProfileLocked(Modulation mod, CodeRate rate) {
+    current_modulation_ = mod;
+    code_rate_ = rate;
+    if (waveform_ && protocol::isOFDMMode(mode_)) {
+        waveform_->configure(mod, rate);
+        const int pilot_spacing = waveform_->getPilotSpacing();
+        ofdm_data_carriers_ = ofdm_link_adaptation::dataCarrierCount(
+            ofdm_carriers_, pilot_spacing > 0, pilot_spacing);
+    }
+}
+
+void StreamingDecoder::endRungTrialLocked() {
+    if (!rung_trial_.active) return;
+    if (!rung_trial_.fell_back) {
+        setDecodeProfileLocked(rung_trial_.in_use.mod, rung_trial_.in_use.rate);
+    }
+    rung_trial_.active = false;
+}
+
+void StreamingDecoder::endRungTrial() {
+    if (!rung_trial_.active) return;
+    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+    endRungTrialLocked();
+}
+
+void StreamingDecoder::dropRungTrialLocked() {
+    rung_trial_.active = false;
+}
+
+void StreamingDecoder::settleRungPrior(const char* why, Modulation mod, CodeRate rate) {
+    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+    const auto in_doubt = commandedRungInDoubtLocked();
+    rung_prior_settled_epoch_ = rung_prior_epoch_;
+    if (in_doubt) {
+        LOG_MODEM(INFO, "[%s] Commanded rung %s %s no longer in doubt until the next ACK: %s (%s %s)",
+                  log_prefix_.c_str(), modulationToString(in_doubt->mod),
+                  codeRateToString(in_doubt->rate), why, modulationToString(mod),
+                  codeRateToString(rate));
+    }
+}
+
+bool StreamingDecoder::beginRungTrial(FrameDecodeAttempt& ctx) {
+    const size_t frame_key = sync_position_ + 1;
+    if (rung_trial_.active) {
+        if (rung_trial_.frame_key == frame_key) return false;  // this frame's trial goes on
+        endRungTrial();                                       // left behind by another frame
+    }
+    // A connected OFDM frame outside any declared group, at its first pass (a descriptor's group
+    // and a group being collected have their rung).
+    if (!ctx.is_ofdm || !connected_ || !waveform_ || ctx.control_only_receive ||
+        pending_total_cw_ != 0 || burst_logical_index_ >= 0 ||
+        sync_controller_.have_burst_descriptor_) {
+        return false;
+    }
+    RungProfile commanded;
+    const RungProfile in_use{current_modulation_, code_rate_, fixed_frame_codewords_.load()};
+    {
+        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        const auto prior = commandedRungInDoubtLocked();
+        if (!prior) return false;
+        commanded = *prior;
+    }
+    const int carriers = waveform_->getCarrierCount();
+    const int samples_per_symbol = waveform_->getSamplesPerSymbol();
+    auto frameSpan = [&](const RungProfile& r) {
+        return static_cast<size_t>(std::max(0, ofdm_link_adaptation::minSamplesForCWCountExplicit(
+            r.cw, r.mod, carriers, /*use_pilots=*/true,
+            ofdm_link_adaptation::recommendedPilotSpacing(r.mod, r.rate), samples_per_symbol)));
+    };
+    rung_trial_ = RungTrial{};
+    rung_trial_.active = true;
+    rung_trial_.frame_key = frame_key;
+    rung_trial_.commanded = commanded;
+    rung_trial_.in_use = in_use;
+    rung_trial_.commanded_samples = frameSpan(commanded);
+    rung_trial_.in_use_samples = frameSpan(in_use);
+    rung_trial_.same_grid =
+        ofdm_link_adaptation::recommendedPilotSpacing(commanded.mod, commanded.rate) ==
+        ofdm_link_adaptation::recommendedPilotSpacing(in_use.mod, in_use.rate);
+    ++rung_trials_;
+    {
+        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        setDecodeProfileLocked(commanded.mod, commanded.rate);
+    }
+    LOG_MODEM(INFO,
+              "[%s] Frame without its descriptor while %s %s is commanded (in use %s %s): "
+              "demodulated at the commanded rung first (cw=%d), then at the rung in use (cw=%d), "
+              "each judged by its CRC",
+              log_prefix_.c_str(), modulationToString(commanded.mod),
+              codeRateToString(commanded.rate), modulationToString(in_use.mod),
+              codeRateToString(in_use.rate), commanded.cw, in_use.cw);
+    // A marked head's slice was cut for the rung in use: the commanded rung's frame may be longer.
+    if (decode_policy::isFullFrameRequirement(ctx.requirement.mode) &&
+        ctx.frame_len < rung_trial_.commanded_samples) {
+        state_ = DecoderState::SYNC_FOUND;
+        return true;
+    }
+    return false;
+}
+
+void StreamingDecoder::narrowSliceToRungTrial(FrameDecodeAttempt& ctx) {
+    if (!rung_trial_.active || !decode_policy::isFullFrameRequirement(ctx.requirement.mode)) {
+        return;
+    }
+    const size_t span =
+        rung_trial_.fell_back ? rung_trial_.in_use_samples : rung_trial_.commanded_samples;
+    if (span > 0 && ctx.frame_buffer.size() > span) {
+        ctx.frame_buffer.resize(span);
+        ctx.frame_len = span;
+    }
+}
+
+bool StreamingDecoder::fallBackFromRungTrial(FrameDecodeAttempt& ctx, const char* why) {
+    if (!rung_trial_.active || rung_trial_.fell_back) return true;
+    LOG_MODEM(INFO,
+              "[%s] Frame at the commanded rung %s %s: %s - demodulating it at the rung in use "
+              "%s %s (cw=%d)",
+              log_prefix_.c_str(), modulationToString(rung_trial_.commanded.mod),
+              codeRateToString(rung_trial_.commanded.rate), why,
+              modulationToString(rung_trial_.in_use.mod),
+              codeRateToString(rung_trial_.in_use.rate), rung_trial_.in_use.cw);
+    rung_trial_.fell_back = true;
+    ++rung_fallbacks_;
+    if (pending_total_cw_ > 0) pending_total_cw_ = rung_trial_.in_use.cw;
+    // The slice again, from the frame's start (a marker timing retry may have moved it), at the
+    // length of the in-use rung's frame.
+    size_t want = decode_policy::isFullFrameRequirement(ctx.requirement.mode)
+                      ? rung_trial_.in_use_samples
+                      : ctx.frame_len;
+    {
+        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        setDecodeProfileLocked(rung_trial_.in_use.mod, rung_trial_.in_use.rate);
+        auto& ring = sync_controller_.ring_;
+        const size_t available =
+            ring.write_pos_ >= sync_position_
+                ? ring.write_pos_ - sync_position_
+                : ring.buffer_capacity_samples_ - sync_position_ + ring.write_pos_;
+        want = std::min(want, available);
+        ctx.frame_buffer.resize(want);
+        for (size_t i = 0; i < want; ++i) {
+            ctx.frame_buffer[i] = ring.buffer_[ring.wrapRingIndexLocked(sync_position_ + i)];
+        }
+        ctx.frame_len = want;
+    }
+    if (ctx.burst_marker) {
+        // The marker (LTS1 negated) was consumed by the first demodulation: undo it here, as the
+        // marker timing retry does.
+        const size_t lts_len = static_cast<size_t>(waveform_->getSamplesPerSymbol());
+        for (size_t i = 0; i < lts_len && i < ctx.frame_buffer.size(); ++i) {
+            ctx.frame_buffer[i] = -ctx.frame_buffer[i];
+        }
+    }
+    return demodulateDataFrame(ctx);
+}
+
+void StreamingDecoder::adoptCommandedRung() {
+    const RungProfile commanded = rung_trial_.commanded;
+    const RungProfile in_use = rung_trial_.in_use;
+    rung_trial_.active = false;  // the decode profile stays at the commanded rung
+    fixed_frame_codewords_ = commanded.cw;
+    {
+        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        rung_adopted_ = commanded;
+        rung_adopted_pending_ = true;
+        rung_prior_settled_epoch_ = rung_prior_epoch_;
+    }
+    ++rung_adoptions_;
+    LOG_MODEM(INFO,
+              "[%s] DESC-SWITCH by CRC: a frame without its descriptor decoded at the commanded "
+              "rung %s %s cw=%d (in use was %s %s cw=%d) - the sender switched; adopted",
+              log_prefix_.c_str(), modulationToString(commanded.mod),
+              codeRateToString(commanded.rate), commanded.cw, modulationToString(in_use.mod),
+              codeRateToString(in_use.rate), in_use.cw);
+    // The protocol follows as for a mode-hop descriptor (window, timers, the rung the rate
+    // selector judges), before the frame itself is delivered.
+    if (descriptor_mode_change_callback_) {
+        descriptor_mode_change_callback_(commanded.mod, commanded.rate, commanded.cw);
+    }
+}
+
+bool StreamingDecoder::resolveRungTrial(FrameDecodeAttempt& ctx) {
+    if (!rung_trial_.active) return true;
+    if (!rung_trial_.fell_back) {
+        const bool decoded_data = ctx.result.success && v2::isDataFrame(ctx.result.frame_type);
+        if (decoded_data) {
+            const RungProfile& c = rung_trial_.commanded;
+            const RungProfile& u = rung_trial_.in_use;
+            // Whose session the frame is from: its constellation, and its rate (a lone frame
+            // rides a lower rate of its session's constellation, INV-LONE-RATE-001).
+            const bool commanded_session = last_decoded_data_rate_ == c.rate || c.mod != u.mod;
+            const bool in_use_session = !commanded_session && last_decoded_data_rate_ == u.rate;
+            if (rungTrialHoldsCfoFeedback()) {
+                feedBackOfdmPilotCfo();  // the commanded grid's pilots are the frame's
+            }
+            if (commanded_session) {
+                adoptCommandedRung();
+                return !resetDuringDecode(ctx);
+            }
+            if (in_use_session) {
+                settleRungPrior("a frame decoded at the rung in use", u.mod, u.rate);
+            }
+            endRungTrial();  // a lone frame's lower rate on a shared constellation proves neither
+            return true;
+        }
+        if (ctx.result.success) {
+            endRungTrial();  // a control frame: nothing about the data rung
+            return true;
+        }
+        if (!fallBackFromRungTrial(ctx, "its CRC failed")) {
+            return false;
+        }
+        feedBackOfdmPilotCfo();
+        ctx.result = decodeFrame(ctx.soft_bits, sync_snr_, sync_cfo_);
+    }
+    if (ctx.result.success && v2::isDataFrame(ctx.result.frame_type)) {
+        settleRungPrior("a frame decoded at the rung in use", rung_trial_.in_use.mod,
+                        rung_trial_.in_use.rate);
+    }
+    return true;
 }
 
 } // namespace gui

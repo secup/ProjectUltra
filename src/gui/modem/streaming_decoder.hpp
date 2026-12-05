@@ -319,6 +319,20 @@ public:
     }
     int getFixedFrameCodewords() const { return fixed_frame_codewords_; }
 
+    // INV-DESC-RUNG-PRIOR-001: the OFDM rung this receiver's last tone ACK commanded (receiver
+    // authority), with the codeword count the sender's rule gives it on this channel; nullopt
+    // when that ACK commanded no OFDM rung. Handed over on every ACK (any thread). A connected
+    // OFDM frame that arrives without its burst descriptor, while this names a rung other than
+    // the one in use, is demodulated at it first and at the rung in use second, each judged by
+    // its CRC; a decoded DATA frame settles the burst's rung (adopted, or the prior set aside
+    // until the next ACK). Naming the rung in use - no switch commanded - changes nothing.
+    struct RungProfile {
+        Modulation mod = Modulation::QPSK;
+        CodeRate rate = CodeRate::R1_4;
+        int cw = 0;
+    };
+    void setCommandedRungPrior(const std::optional<RungProfile>& prior);
+
     // Tone-burst ACK band plan (tone_burst_constants.hpp ToneAckBand): narrowband sessions keep
     // their ACKs inside the 500 Hz channel. Any thread; the monitor picks it up on its next feed.
     void setToneAckBand(ultra::waveform::tone_burst_ack::ToneAckBand band) {
@@ -438,6 +452,11 @@ public:
     uint32_t cfoStepsAdoptedForTesting() const { return cfo_steps_adopted_; }
     // Descriptorless groups a decoded member's position proved (INV-OFDM-FRAME-001).
     uint32_t burstPositionProofsForTesting() const { return burst_position_proofs_; }
+    // INV-DESC-RUNG-PRIOR-001: frames demodulated at the commanded rung first, frames moved to
+    // the rung in use after that, and commanded rungs adopted on a decoded frame. Decode thread.
+    uint32_t rungTrialsForTesting() const { return rung_trials_; }
+    uint32_t rungFallbacksForTesting() const { return rung_fallbacks_; }
+    uint32_t rungAdoptionsForTesting() const { return rung_adoptions_; }
     DecoderState stateForTesting() const { return state_; }
     int pendingTotalCodewordsForTesting() const { return pending_total_cw_; }
     size_t waveformFrameSamplesForTesting(int cw_count) const {
@@ -1036,6 +1055,44 @@ private:
     size_t samplesConsumedByFrame(const FrameDecodeAttempt& ctx);
     void updateFrameArrivalAfterDecode(const FrameDecodeAttempt& ctx, size_t next_search_abs);
 
+    // INV-DESC-RUNG-PRIOR-001 (streaming_ofdm_decode.cpp, "descriptorless rung hypotheses").
+    // The commanded rung when it is in doubt: handed over, not set aside by a decode of this
+    // ACK's burst, and not the rung in use. Caller holds the ring mutex.
+    std::optional<RungProfile> commandedRungInDoubtLocked() const;
+    // Starts a frame's trial at the commanded rung (after its control-first peek); true when the
+    // frame waits for the audio the commanded rung's longer frame needs.
+    bool beginRungTrial(FrameDecodeAttempt& ctx);
+    // A full-frame slice demodulated at the trial's current rung covers that rung's frame only.
+    void narrowSliceToRungTrial(FrameDecodeAttempt& ctx);
+    // The frame moves to the rung in use: profile, codeword count, slice, demodulation. False when
+    // that demodulation finished the frame (the decoder is SEARCHING).
+    bool fallBackFromRungTrial(FrameDecodeAttempt& ctx, const char* why);
+    // After the decode at the trial's rung: a DATA frame decoded at the commanded rung adopts it;
+    // a failure moves the frame to the rung in use (decoded there); a DATA frame decoded at the
+    // rung in use sets the prior aside for this burst. False when the frame is finished.
+    bool resolveRungTrial(FrameDecodeAttempt& ctx);
+    void adoptCommandedRung();
+    void settleRungPrior(const char* why, Modulation mod, CodeRate rate);
+    // Ends the frame's trial at the rung in use (restored when the frame was still at the
+    // commanded one). The Locked form runs with the ring mutex held.
+    void endRungTrial();
+    void endRungTrialLocked();
+    // A session data-mode change replaced the decode profile: the trial ends without a restore.
+    void dropRungTrialLocked();
+    void setDecodeProfileLocked(Modulation mod, CodeRate rate);
+    // The codeword count of a DATA frame decoded now: the trial's rung while a frame is at the
+    // commanded one, else the session's (fixed_frame_codewords_).
+    int dataFrameCodewords() const;
+    // The span a full-frame slice must hold while a trial runs: both rungs' frames until the
+    // frame moved to the rung in use (0 without a trial).
+    size_t rungTrialSpanSamples() const;
+    // The trial's first demodulation rides a pilot grid the frame may not have: its pilot CFO
+    // waits for the CRC (a demodulation measures CFO only on the pilots the frame carries).
+    bool rungTrialHoldsCfoFeedback() const;
+    // The structure search's extra template: the commanded rung's pilot grid while it is in
+    // doubt (0 = none). Caller holds the ring mutex (top of processBuffer).
+    void syncStructurePriorGridLocked();
+
     int expectedOFDMCodewordsForSamples(size_t sample_count) const;
     size_t getOFDMControlFrameSamplesForCurrentMode() const;
     bool processWaveformForCodewords(SampleSpan samples, int expected_codewords);
@@ -1543,6 +1600,34 @@ private:
     // Written by the engine's thread (setFixedFrameCodewords), read by the decode thread to size
     // every fixed and compact frame (ThreadSanitizer: a plain int raced, EngineConcurrency).
     std::atomic<int> fixed_frame_codewords_{v2::kDefaultFixedFrameCodewords};
+
+    // INV-DESC-RUNG-PRIOR-001. The commanded rung (setCommandedRungPrior), the count of priors
+    // handed over (one per ACK: each may start a burst at either rung) and the count whose burst a
+    // decoded frame already settled. Guarded by the ring's buffer_mutex_.
+    std::optional<RungProfile> rung_prior_;
+    uint64_t rung_prior_epoch_ = 0;
+    uint64_t rung_prior_settled_epoch_ = 0;
+    // One frame's trial (decode thread): it starts at the commanded rung and may move once to the
+    // rung in use. current_modulation_ / code_rate_ / the waveform follow the rung it is at.
+    struct RungTrial {
+        bool active = false;
+        bool fell_back = false;   // the frame moved to the rung in use
+        size_t frame_key = 0;     // sync_position_ + 1 of the frame it belongs to
+        RungProfile commanded;
+        RungProfile in_use;
+        size_t commanded_samples = 0;
+        size_t in_use_samples = 0;
+        bool same_grid = true;    // both rungs ride one pilot grid
+    };
+    RungTrial rung_trial_;
+    // A rung adopted from a decoded frame, until the session's own data-mode change for it
+    // arrives (applyPendingConnectedOFDMMode keeps the decoder's state for it). Ring mutex.
+    bool rung_adopted_pending_ = false;
+    RungProfile rung_adopted_;
+    CodeRate last_decoded_data_rate_ = CodeRate::R1_4;  // decodeFrame: the rate a DATA frame decoded at
+    uint32_t rung_trials_ = 0;
+    uint32_t rung_fallbacks_ = 0;
+    uint32_t rung_adoptions_ = 0;
 
     // Burst descriptor / z-state (§14.17) lives in sync_controller_:
     // have_burst_descriptor_ / last_burst_descriptor_.
