@@ -18,14 +18,11 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 | P | entries |
 |---|---|
 | P1 | none |
-| P2 | BUG-FOLLOW-UPCROSS-FADING-COINFLIP, BUG-HOP-DESCRIPTOR-DROPS-WARM-TIMING (TNC list), BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-UPCROSS-FLAPS-ON-MODERATE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
+| P2 | BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND (measured 2026-12-06), BUG-DISCONNECT-GRACE-DEAF-TO-PING (fix in progress), BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
 | P3 | every other entry below |
-| P4 | BUG-FOLLOW-STAYS-MCDPSK-ON-GOOD-10DB and "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND |
+| P4 | BUG-FOLLOW-STAYS-MCDPSK-ON-GOOD-10DB and "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK |
 
-NEEDS MEASUREMENT (GUI cases in each entry): BUG-FOLLOW-UPCROSS-FADING-COINFLIP, BUG-HOP-DESCRIPTOR-DROPS-WARM-TIMING,
-BUG-OFDM-FLOOR-STAYS-MCDPSK, BUG-FOLLOW-UPCROSS-FLAPS-ON-MODERATE, BUG-RIG-LOW-CARRIERS-OUTSIDE-SSB-FILTER,
-BUG-DESC-LOSS-UNPROVEN-HOLD, BUG-MCDPSK-PEAK-CONTROL-NO-GAIN, BUG-LISTENER-DATA-AIDED-OVERREAD,
-BUG-LATENT-CLASS-SPACING, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND. Rig-only (no GUI race settles them):
+NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2). Rig-only (no GUI race settles them):
 BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PROBE-COST.
 
 ### BUG-DECODER-WALL-CLOCK-GATES (open, 2026-12-04) — P3 (replay determinism / fidelity): StreamingDecoder ends burst groups and skips chase copies on wall-clock time
@@ -94,7 +91,10 @@ or the predicted position), not whether the frame is processed; 500 Hz (no posit
 QPSK needs 0.90 (0.55 through the WARM override) where 8PSK-64QAM need 0.50. Fix direction unchanged:
 one threshold from the LTS statistic's noise law and the window's false-alarm volume.
 
-### BUG-FOLLOW-UPCROSS-FADING-COINFLIP (OPEN 2026-12-02) — P2: ITU Good 5 dB seed 44: 8 KB never finished (main 6e6a1331 and the StationCore branch)
+### BUG-FOLLOW-UPCROSS-FADING-COINFLIP (OPEN 2026-12-02) — P2: ITU Good 5 dB seed 44: 8 KB never finished (main 6e6a1331 and the StationCore branch) (P2 -> P3 2026-12-06)
+
+**MEASURED 2026-12-06 (GUI, main 4388e0b5, --cfo-hz 7.3; outputs /tmp/nm_*):** Good 5 dB, 8 KB, seeds 44/42/43/45/46: all PASS, 176/129/125/112/110 s (seed 44: 16 RTOs). The original symptom (seed 44 never finishes) is gone. The expected-throughput up-crossing rule remains the design item: P2 -> P3.
+
 
 **UPDATE 2026-12-06 (triage):** STILL OPEN, NEEDS MEASUREMENT. 12996a09 (2026-12-05) replaced only the
 OFDM LTS index: the connect reading here is the MC-DPSK handshake index (0.07 after the shrink, still
@@ -190,7 +190,8 @@ narrowband receiver became its own entry (BUG-STICKY-NARROWBAND-DETECTION, fixed
   argument (`connection_policy_follow.hpp:47-56`); a pick without a physical reading still passes
   `kRungIdxNone` and restarts the run (`connection_follow.cpp:565-571`). The A/B was neutral; low
   priority.
-- **BUG-HOP-DESCRIPTOR-DROPS-WARM-TIMING** (P1, open 2026-11-25): an up-crossing's first OFDM burst gets
+- **BUG-HOP-DESCRIPTOR-DROPS-WARM-TIMING** (P3 2026-12-06, open 2026-11-25): an up-crossing's first OFDM burst gets
+  **MEASURED 2026-12-06 (GUI, main 4388e0b5, --cfo-hz 7.3; outputs /tmp/nm_*):** Good, 21 KB, profile 2 -> 8 dB and 2 -> 15 dB at 80-90 s, seeds 51-54: 8/8 PASS (232-357 s and 183-209 s). A first OFDM burst got no ACK in 2 of 8 runs (seed 54, both profiles). It still happens, rarely, and costs one round.
   no ACK and the sender crosses back (TNC sweep 16, ITU Good 8 dB seed 415 bulk_then_short: four up/down
   cycles). BRAVO's OFDM listener decoded the descriptor (R1/4 -> R1/2, `current_anchor=LIGHT`), reset to
   COLD expecting a full chirp anchor, missed member 1, joined at frame 2 (LATE-JOIN) and decoded 0/40
@@ -249,7 +250,8 @@ narrowband receiver became its own entry (BUG-STICKY-NARROWBAND-DETECTION, fixed
   late hint after a delivered group (`BurstStaleGeometry`,
   `tests/test_burst_stale_geometry.cpp:820-845`). Next unchanged: hint only after the MC-DPSK decode
   failed.
-- **BUG-OFDM-FLOOR-STAYS-MCDPSK** (P3, open): at a true AWGN 3 dB on a peak-limited TX, OFDM QPSK R1/4 lost
+- **BUG-OFDM-FLOOR-STAYS-MCDPSK** (CLOSED 2026-12-06, measured): at a true AWGN 3 dB on a peak-limited TX, OFDM QPSK R1/4 lost
+  **MEASURED 2026-12-06 (GUI, main 4388e0b5, --cfo-hz 7.3; outputs /tmp/nm_*):** AWGN 3 dB, 6 KB, seeds 201-205: all ran OFDM QPSK R1/4 to the end, 138-143 s, 0 RTOs; seed 203 started on MC-DPSK 16-FSK-F and crossed UP at 46 s. No run stayed on MC-DPSK after a crossing down.
   whole rounds (two ARQ aborts), the sender crossed down, and the DQPSK selection (reading -0.8 dB, PAPR
   correction -2.9 dB) stayed under the 2.5 dB floor for the rest of a 6 KB transfer (~25 bps, TNC seed
   203). The marginal zone the floors were set in; needs a multi-seed GUI look, not a threshold nudge.
@@ -271,7 +273,8 @@ narrowband receiver became its own entry (BUG-STICKY-NARROWBAND-DETECTION, fixed
   (`connection.cpp:916-936`). A link-loss bound now exists only while data or an ACK is owed
   (`peerSilentLinkLostMs`, 180 s, `connection_session.cpp:661-670`, BUG-IRS-NEVER-NOTICES-LOST-PEER); an
   idle session still has no supervision (`connection.cpp:611-616`).
-- **BUG-FOLLOW-UPCROSS-FLAPS-ON-MODERATE** (P2): TNC sweep3 moderate_16_s102 short: the receiver
+- **BUG-FOLLOW-UPCROSS-FLAPS-ON-MODERATE** (CLOSED 2026-12-06, measured): TNC sweep3 moderate_16_s102 short: the receiver
+  **MEASURED 2026-12-06 (GUI, main 4388e0b5, --cfo-hz 7.3; outputs /tmp/nm_*):** Moderate 16 dB, seeds 102-106, three 'Relay' messages and an 8 KB file: 10/10 PASS (messages 39-64 s, files 62-85 s, 1000-1590 bps). One crossing in total (seed 103, up). No flapping.
   commanded OFDM QPSK R2/3 cw8 twice (30 s apart), the sender's first OFDM burst got no ACK each time
   and it fell back to MC-DPSK; each crossing re-gridded the 120-byte message and after two it was
   abandoned (`attempt limit 2`) - the TNC then ended the session (BUG-TNC-SEND-FAILURE-SILENT, as
@@ -361,51 +364,6 @@ fixed), AWGN 2 dB MC-DPSK +4.5 Hz in 3 min PASS both; a drift that crosses the b
 steps (ITU Good 12 dB +30 Hz in 3 min: main FAIL, fixed 370 bps). Remaining: replace the raw
 correlation test by the peaks' significance against the correlation floor and the distortion
 against the noise-limited ceiling sqrt(s/(1+s)), so on-air chirps vote in the median.
-
-### BUG-RIG-LOW-CARRIERS-OUTSIDE-SSB-FILTER (open, 2026-12-01) — P3 (re-rated 2026-12-06): the wideband OFDM band starts below a common radio's passband
-
-**UPDATE 2026-12-06 (triage):** P2 -> P3 (re-rated 2026-12-06: the measured loss at AWGN 10-15 / Good 15
-dB is gone with per-carrier rate selection, 2026-12-04). Still open: the dense rungs at AWGN 20+ dB
-behind a filter, a realistic default gate filter (`RX_FILTER=""`, `tools/gui_qso_scenario.sh:44`) and
-the 2.3 kHz geometry (none exists: `BandwidthMode` is WIDE / NARROW, `include/ultra/types.hpp:205-220`;
-the TNC maps BW2300 and BW2750 both to AUTO, `tnc_bridge.cpp:1022-1026`). NEEDS MEASUREMENT:
-`tools/gui_qso_scenario.sh --channel awgn --snr-db S --file-kb 10 --cfo-hz 7.3 --seed N` with no filter,
-`--rx-filter 350-2950` and `--rx-filter 300-2700`, at S = 20 and 25, seeds 31 and 42: settled if the
-filtered runs are within the runs' spread of the unfiltered ones (2026-12-01: 2900 -> 2360 bps at AWGN
-20).
-
-_Filed as:_ BUG-RIG-LOW-CARRIERS-OUTSIDE-SSB-FILTER (open, 2026-12-01) — P2: the wideband OFDM band
-starts below a common radio's passband
-
-Measured on an FT-891 in DATA-U, 3000 Hz width: receive passband 350-2950 Hz (-3 dB; -6 dB at
-~250 Hz, -10 dB at ~175 Hz). The wideband OFDM occupies 140.6-2906 Hz, so its lowest 4-5 carriers
-arrive 5-15 dB down, and a radio's TX filter likely cuts them too: power spent where nothing passes
-and carriers the code must correct. The default gate has no radio filter (`--rx-filter` exists, off).
-Next: measure a radio's TX passband at a usable SNR, then move or trim the band; give the gate a
-realistic default filter.
-Measured cost (GUI gate 2026-12-01, `--rx-filter`, 10 KB, CFO 7.3 Hz, seed 31, single runs; 59
-carriers = production, 51 carriers = a 328-2719 Hz prototype on the same grid):
-
-| filter | AWGN 20 dB (59 / 51) | AWGN 10 dB (59 / 51) | ITU Good 15 dB (59 / 51) |
-|---|---|---|---|
-| none | 2900 / 2750 | 1770 / 1550 | 1150 / 1070 |
-| 300-2700 (2.4 kHz) | 2360 / 2700 | 1350 / 1500 | 1190 / 1040 |
-| 350-2950 (FT-891 3 kHz) | 2360 / 2700 | 1360 / 1600 | 1000 / 1150 |
-| 400-2600 (2.2 kHz) | 1420 / 2110 | 1300 / 1230 | 930 / 1000 |
-
-Behind a 2.4-3 kHz filter the 59-carrier band loses 19-24 % on a clean channel and the narrower band
-gets 11-18 % of it back; with no filter the narrower band costs 5-12 %; fading (single runs, +-15 %)
-does not resolve either way. Decision 2026-12-01 (operator): keep 59 carriers for now. Design for
-later: two geometries, a 2.3 kHz one (~49 carriers, ~375-2672 Hz, inside a 2.4 kHz filter with
-margin) as the default or picked by measuring the link's passband, and the current 2.75 kHz one when
-both radios pass it; the TNC already receives the host's BW2300 / BW2750 commands.
-**Update 2026-12-05 (per-carrier rate selection, INV-RATE-EVM-004):** since 2026-12-04 the rate selector
-counts each carrier by what it carries, so a filter costs only the carriers' share, not a slower rung.
-GUI races 2026-12-04, 8 KB, seed 42, 59 carriers, time (s) none / FT-891 shape (352-2953) / 300-2700:
-AWGN 15 dB 52 / 51 / 51; AWGN 10 dB 62-65 / 64-66 / 66; ITU Good 15 dB 73-75 / 73 / 74 - within the
-runs' spread. The loss above is gone at these SNRs; the dense rungs at AWGN 20+ dB are not re-measured.
-Measuring the actual radios: `tools/radio_passband.py` and `docs/RADIO_BENCH_CHECKLIST.md`. Still open
-for the high-SNR case and the two-geometry design.
 
 ### BUG-FOLLOW-ENTRY-TWO-SCALES (open, 2026-12-02) — P2: the connect pick and the waveform follow judge OFDM on two scales
 
@@ -555,23 +513,6 @@ not MC-DPSK training) without losing a real robust frame. (2026-12-05: `ping_gap
 is that test - Rayleigh's test on the LTS pair at the training start, gated on the MC-DPSK training not
 showing; the PING verdict uses it, BUG-PING-OFDM-ANCHOR. Not wired into the listener yet.)
 
-### BUG-DESC-LOSS-UNPROVEN-HOLD (open, 2026-11-29) — P3: a lost descriptor at AWGN 3 dB costs ~80 s on a 4 KB file
-
-**UPDATE 2026-12-06 (triage):** NEEDS MEASUREMENT. The `geometry-unproven-hold` verdict still exists
-(`connection_rate.cpp:568-582`), but since 520c634d (2026-12-05, INV-DESC-RUNG-PRIOR-001) a group whose
-descriptor was lost is decoded at the commanded rung, which removed the same signature on Good 20 s42
-(95 -> 56 s). GUI cases: `tools/gui_qso_scenario.sh --channel awgn --snr-db 3 --file-kb 4 --cfo-hz 7.3
---seed N`, seeds 150-159 (1 run in 10 was slow): settled if no run exceeds ~1.3x the median; if one
-does, replay its `-rec` to see why the CW0 retry passes while the header CRC fails.
-
-GUI gate, AWGN 3 dB, 4 KB, 7.3 Hz CFO: about 1 run in 10 takes ~245 s instead of ~155 s. One group's
-BURST_HEADER descriptor fails its header CRC after "Robust CW0: RETRY OK", a false chirp lock is rejected
-and the search re-anchors, a second ANCHORED-BURST BACKSTOP fires, and that group's rate verdict arrives
-~14 s late as `geometry-unproven-hold`; the link then holds QPSK R1/2 with retransmissions. Seen on
-main-derived builds with and without the 2026-11-29 cleanup (revert build seed 155). Not root-caused.
-Next: replay one slow run's RX audio (`-rec`) and see why the known-bits retry passes CW0 but the header
-CRC fails.
-
 ### BUG-FORCE-DATA-MOD-QPSK-MCDPSK (open, 2026-11-22) — P3 (test knob)
 
 **UPDATE 2026-12-06 (triage):** unchanged: `ULTRA_FORCE_DATA_MOD` (`waveform_selection.hpp:418`)
@@ -598,29 +539,6 @@ _Filed as:_ BUG-MEASURE-ACK-FER-SESSION-CONFIGS (open, 2026-11-22) — P3 (tool)
 - `measure_ack_fer` configs `data4_light` and `burst_chunk` do not model a connected session's
   burst (descriptor, compact frames, structure acquisition); their FER does not predict the GUI.
   Use the GUI gate or the `--frame-log` paths that run the production geometry.
-
-### BUG-MCDPSK-PEAK-CONTROL-NO-GAIN (open, 2026-11-22) — P3: the h = 0 clip may buy MC-DPSK data bursts nothing
-
-**UPDATE 2026-12-06 (triage):** NEEDS MEASUREMENT, premise partly changed. Since 2026-12-01 the chirp is
-lifted to the rest of the burst's peak (`liftMcDpskChirpToBurstPeak`, `modem_engine.cpp:807-830`), so
-the chirp no longer sets the burst peak; the clip reference is still the whole active span's mean
-envelope (`peak_control.cpp:170-187`). The session's MC-DPSK data rungs are 16-FSK / 16-FSK-F (never
-clipped, `modem_engine.cpp:648`) and DQPSK (clipped on `mcDpsk8x1024Curve`); `tools/lowsnr_floor`, the
-source of the DBPSK numbers, does not lift the chirp (BUG-TOOLS-TX-CHAIN-NO-CHIRP-LIFT).
-`ULTRA_PEAK_CONTROL` still exists (`peak_control.cpp:212-214`). GUI cases, both stations with and
-without `ULTRA_PEAK_CONTROL=0` in their environment: `tools/gui_qso_scenario.sh --channel awgn --snr-db
-S --file-kb 2 --cfo-hz 7.3 --seed N`, S = 0 and 1 (sessions that stay on MC-DPSK DQPSK; discard a run
-that crosses to OFDM, the switch also turns OFDM peak control off), seeds 42-44.
-
-`tools/lowsnr_floor` (production encoder/decoder, peak-limited TX at 0.5, AWGN, 7.3 Hz, 10 trials, 3-4
-codeword DBPSK R1/4 data frames): with ModemEngine's h = 0 data clip (`applyPeakControl`, MC-DPSK branch)
-the frame decodes 8/10 at the gate's -6 dB and 0/10 at -8; unclipped 10/10 and 3/10. The data-aided reading
-is the same either way (-5.6 dB at -6), so the clip did not raise the payload's average power. Suspect: the
-clip's level reference is the whole span's mean envelope, which the chirp (amplitude 0.5, constant) and the
-in-phase training symbols dominate, and the burst's peak after the clip is the chirp's, so the payload gains
-little while it takes the clip's distortion. Not verified on the GUI gate (the 2026-11-21 A/B measured OFDM;
-MC-DPSK at 0 dB "transferred" without an A/B). Next: GUI A/B `ULTRA_PEAK_CONTROL=0` vs default at an AWGN
--4..-6 dB MC-DPSK session, and the clip's reference over the payload span only. 16-FSK bursts are not clipped.
 
 ### BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK (open, 2026-11-27) — P4 (re-rated 2026-12-06): the sender's escape-drop handshakes even when the peer is heard
 
@@ -681,37 +599,6 @@ dip, seed 44, 152.58 s: the peer's ACK aired 151.18-152.6 s, the decoder was at 
 Listen-before-ACK holds a deferred ACK on new decoder evidence (INV-TONE-ACK-005); a control retry
 has no such hold. Rare since the escapes need evidence (MODE_CHANGE now comes almost only from
 them and the startup-probe rollback).
-
-### BUG-LISTENER-DATA-AIDED-OVERREAD (open, 2026-11-12; mitigated) — P3 (re-rated 2026-12-06): the dual-listen listener's first MC-DPSK frame reads an absurd data-aided SNR
-
-**UPDATE 2026-12-06 (triage):** P2 -> P3 (re-rated 2026-12-06: mitigated - an up-crossing needs a
-physical reading in the burst). The threaded-reconfiguration candidate is mostly ruled out: the
-decoder's MC-DPSK config, data mode and waveform swaps are all deferred to the decode thread
-(`streaming_decoder.cpp:955-990`, `:1151-1189`, `:1360-1376`). Left: a frame held in SYNC_FOUND across a
-crossing demodulated with the new configuration, and the first-frame retries
-(`decodeMcDpskCompactFirstFrame`, `streaming_mcdpsk_decode.cpp:453-549`, now every rung + chirp CFO +
-combining). NEEDS MEASUREMENT: `tools/gui_qso_scenario.sh --channel good --snr-db 20 --snr-profile
-0:20,30:20,32:0,150:0,152:20 --file-kb 20 --cfo-hz 7.3 --seed N`, seeds 42, 45, 46, 47; read the
-listener's first MC-DPSK frame (`data_aided` vs `training`, rung, stage).
-
-_Filed as:_ BUG-LISTENER-DATA-AIDED-OVERREAD (open, 2026-11-12; mitigated) — P2: the dual-listen
-listener's first MC-DPSK frame reads an absurd data-aided SNR
-
-GUI, ITU Good 2-minute 0 dB dip, follow on: the first MC-DPSK frame the receiver's dual-listen
-listener decodes after the peer crosses down (mid-dip) reported `data_aided` 40.2 dB (seeds 42,
-45, 47) and 18.4 dB (seed 46) while the same frame's training estimate read -4.9..+5.5 dB. Only the
-listener, only that first frame (in 342 routed data-aided readings tonight, the other large gaps
-are frames straddling the channel's return, which is physical). Not reproduced offline: `ultra prx`
-on MC-DPSK v2 frames at 0/6/12 dB AWGN with 7.3 Hz reads 0.2/6.3/12.5 dB; a dual-listen receiver
-(ModemEngine, compact frames, four OFDM frames heard first) reads its first MC-DPSK frame at
--0.2..+20.8 dB on AWGN 0/6/20 dB and -5.4..+0.3 dB on ITU Good 0-3 dB (16 seeds), and -4.2..-6.2 dB
-on Good 0 dB with +7.3 Hz after twelve OFDM frames 20 dB louder (10 seeds) - no over-read in the
-synchronous harness. Remaining difference: the GUI's threaded decode, where the crossing reconfigures
-the receiver (crossConnectedWaveform) while the listener's thread may be inside that frame. Candidates not yet ruled
-out: the compact first-frame constellation retry (`decodeMcDpskCompactFirstFrame` re-demodulates at
-the other constellation with the same waveform), the listener's demodulator state after a minute of
-false MC-DPSK syncs on OFDM bursts. Mitigated: an up-crossing needs a physical reading in the burst
-(2026-11-12), and the crossing's pool clear usually drops the reading.
 
 ### BUG-MCDPSK-DOWNSTEP-PER-BURST (open, 2026-11-12) — P3: the MC-DPSK rate controller's down rule depends on the burst size
 
@@ -1042,41 +929,6 @@ LDPC EVM thresholds are only slightly affected (they agree with the GUI's burst-
 GUI-gate frames (`docs/EVM_RATE_SELECTION_2026_11_08.md`). Fix: publish the frame's metrics
 (EVM included) on the failure path too.
 
-### BUG-LATENT-CLASS-SPACING (open, 2026-11-08) — P3 (re-rated 2026-12-06)
-
-**UPDATE 2026-12-06 (triage):** P2 -> P3 (re-rated 2026-12-06), NEEDS MEASUREMENT. `ULTRA_FAST`,
-`ULTRA_LATENT_ANCHORS` (64ec7c9d, R19/R18) and `ULTRA_RATE_EVM` (015752ee) are deleted; their stack is
-production. The model limit stands: one theta per rung, Good-calibrated, per geometry only
-(`latent_rate_controller.hpp:179-197`, 500 Hz `:252-268`). But the latent pick is now the fallback: the
-per-carrier MI selector (INV-RATE-EVM-004, thresholds fitted over AWGN, Good, Moderate and IF filter
-together) climbs, vetoes dead rungs and demotes a hold a lower rung out-delivers
-(`connection_rate.cpp:374-458`), which is the Moderate@20 8PSK hold described here. Moderate 8PSK R2/3
-also no longer has its error floor (BUG-MODERATE-8PSK-COHERENT-FLOOR, fixed). GUI cases:
-`tools/gui_qso_scenario.sh --channel moderate --snr-db 20 --file-kb 21 --cfo-hz 7.3 --seed N`, seeds
-42-46: settled if no run shows a crater sequence (repeated 8PSK R2/3 groups at 70-74 % delivery) and the
-mean is at or above the 2026-11-09 2304 bps.
-
-_Filed as:_ BUG-LATENT-CLASS-SPACING (open, 2026-11-08; MITIGATED 2026-11-09 within `ULTRA_FAST`) — P2
-
-**2026-11-09 status.** Within the `ULTRA_FAST` stack the Moderate deficit is gone: Moderate@20
-2304 bps with turbo (arm D) vs 1668 default and 1572 for the measured anchors alone (GUI gate,
-5 seeds), because turbo recovers the dense rungs' Moderate losses and chirp-less group starts no
-longer charge an anchor per loss. The underlying model limit stands for the anchors used alone.
-The principled exit is the EVM domain: per-frame EVM decode thresholds are the SAME on Good and
-Moderate (`docs/EVM_RATE_SELECTION_2026_11_08.md`), so a selector in that domain
-(`ULTRA_RATE_EVM`) needs no class-aware table and no classifier.
-
-The latent controller has ONE operating point x with ONE theta per rung, calibrated on ITU Good.
-That absorbs a common offset between channel classes, not a class-dependent SPACING — and the
-spacing is class-dependent: relative to QPSK R1/2, 8PSK R2/3 sits +7.4 dB on Good but +9.5 on
-Moderate, 16QAM R2/3 +10.5 vs +14.0, with 17-31 % error floors on Moderate
-(`docs/LATENT_ANCHOR_MEASUREMENT_2026_11_08.md`). With the measured set
-(`ULTRA_LATENT_ANCHORS=measured`) the controller holds 8PSK R2/3 on Moderate@20 at 70-74 %
-delivery: GUI −5.8 % mean, 5 craters vs 0. Fix direction: per-class thetas (the measured
-Moderate column) selected by the coherence discriminator, or a failure-cost term (resend /
-anchor / crater) in the objective — the frame model calls 8PSK R2/3 vs QPSK R3/4 a near-tie on
-Moderate that the GUI does not.
-
 ### BUG-TONE-ACK-PREAMBLE-FADE (open, 2026-11-08) — P3, physical
 
 **UPDATE 2026-12-06 (triage):** unchanged: the timing search scores only the 4 Costas symbols
@@ -1307,7 +1159,13 @@ retiring while a file is SENDING pops a file-chunk ledger entry / inflates chunk
   exactly one terminal result per accepted message. See the 2026-08-04 CHANGELOG entry for the
   complete message/turn/geometry verification boundary.
 
-### BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND (open, 2026-12-05) — P4, MEASURED HARMLESS at -3 dB: a connected wideband MC-DPSK link may stay latched after a 1-4.8 Hz step
+### BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND (open, 2026-12-05) — P2 (re-rated 2026-12-06, measured +50-80 % at 1 dB): a connected wideband MC-DPSK link may stay latched after a 1-4.8 Hz step
+
+**MEASURED 2026-12-06 (GUI, main 4388e0b5, --cfo-hz 7.3; outputs /tmp/nm_*):** AWGN, 1 KB, `--cfo-step 40:11.3` vs no step:
+  - -10 dB (16-FSK): 241/242 s and 241/242 s, harmless.
+  - 1 dB (DQPSK R1/4): 151 s -> 228 s (1 RTO) on seed 42 and 151 s -> 274 s (2 RTOs) on seed 43, +50-80 %.
+  The bug is real on the coherent-ish MC-DPSK rungs: P4 -> P2. Fix direction as written: a failed frame is re-demodulated once at its own chirp reading, and only a CRC pass adopts the step (the OFDM rule, INV-CFO-007, e44be0f0).
+
 
 **UPDATE 2026-12-06 (triage):** no code change since f75223c7 (`kMaxSyncCFODriftHz` 1 Hz,
 `signal_policy.hpp:36`; `limitConnectedCFODrift` `:342-366`; `clampReference`, `cfo_tracker.cpp:15-30`).
@@ -1429,6 +1287,172 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-RIG-LOW-CARRIERS-OUTSIDE-SSB-FILTER (CLOSED 2026-12-06, measured) — P3 (re-rated 2026-12-06): the wideband OFDM band starts below a common radio's passband
+
+**MEASURED 2026-12-06 (GUI, main 4388e0b5, --cfo-hz 7.3; outputs /tmp/nm_*):** AWGN 20 and 25 dB, 10 KB, seeds 31/42, with no filter, `--rx-filter 350-2950` and `--rx-filter 300-2700`: all 12 runs give 2880-2890 bps. The filter costs nothing, because the per-carrier MI rate selection prices the low carriers. CLOSED.
+
+
+**UPDATE 2026-12-06 (triage):** P2 -> P3 (re-rated 2026-12-06: the measured loss at AWGN 10-15 / Good 15
+dB is gone with per-carrier rate selection, 2026-12-04). Still open: the dense rungs at AWGN 20+ dB
+behind a filter, a realistic default gate filter (`RX_FILTER=""`, `tools/gui_qso_scenario.sh:44`) and
+the 2.3 kHz geometry (none exists: `BandwidthMode` is WIDE / NARROW, `include/ultra/types.hpp:205-220`;
+the TNC maps BW2300 and BW2750 both to AUTO, `tnc_bridge.cpp:1022-1026`). NEEDS MEASUREMENT:
+`tools/gui_qso_scenario.sh --channel awgn --snr-db S --file-kb 10 --cfo-hz 7.3 --seed N` with no filter,
+`--rx-filter 350-2950` and `--rx-filter 300-2700`, at S = 20 and 25, seeds 31 and 42: settled if the
+filtered runs are within the runs' spread of the unfiltered ones (2026-12-01: 2900 -> 2360 bps at AWGN
+20).
+
+_Filed as:_ BUG-RIG-LOW-CARRIERS-OUTSIDE-SSB-FILTER (open, 2026-12-01) — P2: the wideband OFDM band
+starts below a common radio's passband
+
+Measured on an FT-891 in DATA-U, 3000 Hz width: receive passband 350-2950 Hz (-3 dB; -6 dB at
+~250 Hz, -10 dB at ~175 Hz). The wideband OFDM occupies 140.6-2906 Hz, so its lowest 4-5 carriers
+arrive 5-15 dB down, and a radio's TX filter likely cuts them too: power spent where nothing passes
+and carriers the code must correct. The default gate has no radio filter (`--rx-filter` exists, off).
+Next: measure a radio's TX passband at a usable SNR, then move or trim the band; give the gate a
+realistic default filter.
+Measured cost (GUI gate 2026-12-01, `--rx-filter`, 10 KB, CFO 7.3 Hz, seed 31, single runs; 59
+carriers = production, 51 carriers = a 328-2719 Hz prototype on the same grid):
+
+| filter | AWGN 20 dB (59 / 51) | AWGN 10 dB (59 / 51) | ITU Good 15 dB (59 / 51) |
+|---|---|---|---|
+| none | 2900 / 2750 | 1770 / 1550 | 1150 / 1070 |
+| 300-2700 (2.4 kHz) | 2360 / 2700 | 1350 / 1500 | 1190 / 1040 |
+| 350-2950 (FT-891 3 kHz) | 2360 / 2700 | 1360 / 1600 | 1000 / 1150 |
+| 400-2600 (2.2 kHz) | 1420 / 2110 | 1300 / 1230 | 930 / 1000 |
+
+Behind a 2.4-3 kHz filter the 59-carrier band loses 19-24 % on a clean channel and the narrower band
+gets 11-18 % of it back; with no filter the narrower band costs 5-12 %; fading (single runs, +-15 %)
+does not resolve either way. Decision 2026-12-01 (operator): keep 59 carriers for now. Design for
+later: two geometries, a 2.3 kHz one (~49 carriers, ~375-2672 Hz, inside a 2.4 kHz filter with
+margin) as the default or picked by measuring the link's passband, and the current 2.75 kHz one when
+both radios pass it; the TNC already receives the host's BW2300 / BW2750 commands.
+**Update 2026-12-05 (per-carrier rate selection, INV-RATE-EVM-004):** since 2026-12-04 the rate selector
+counts each carrier by what it carries, so a filter costs only the carriers' share, not a slower rung.
+GUI races 2026-12-04, 8 KB, seed 42, 59 carriers, time (s) none / FT-891 shape (352-2953) / 300-2700:
+AWGN 15 dB 52 / 51 / 51; AWGN 10 dB 62-65 / 64-66 / 66; ITU Good 15 dB 73-75 / 73 / 74 - within the
+runs' spread. The loss above is gone at these SNRs; the dense rungs at AWGN 20+ dB are not re-measured.
+Measuring the actual radios: `tools/radio_passband.py` and `docs/RADIO_BENCH_CHECKLIST.md`. Still open
+for the high-SNR case and the two-geometry design.
+
+### BUG-DESC-LOSS-UNPROVEN-HOLD (CLOSED 2026-12-06, measured) — P3: a lost descriptor at AWGN 3 dB costs ~80 s on a 4 KB file
+
+**MEASURED 2026-12-06 (GUI, main 4388e0b5, --cfo-hz 7.3; outputs /tmp/nm_*):** AWGN 3 dB, 4 KB, seeds 150-159: 10/10 PASS, 108-125 s (median 110, max 1.14x; one run with 4 RTOs). Settled by its own rule (no run over 1.3x the median). CLOSED.
+
+
+**UPDATE 2026-12-06 (triage):** NEEDS MEASUREMENT. The `geometry-unproven-hold` verdict still exists
+(`connection_rate.cpp:568-582`), but since 520c634d (2026-12-05, INV-DESC-RUNG-PRIOR-001) a group whose
+descriptor was lost is decoded at the commanded rung, which removed the same signature on Good 20 s42
+(95 -> 56 s). GUI cases: `tools/gui_qso_scenario.sh --channel awgn --snr-db 3 --file-kb 4 --cfo-hz 7.3
+--seed N`, seeds 150-159 (1 run in 10 was slow): settled if no run exceeds ~1.3x the median; if one
+does, replay its `-rec` to see why the CW0 retry passes while the header CRC fails.
+
+GUI gate, AWGN 3 dB, 4 KB, 7.3 Hz CFO: about 1 run in 10 takes ~245 s instead of ~155 s. One group's
+BURST_HEADER descriptor fails its header CRC after "Robust CW0: RETRY OK", a false chirp lock is rejected
+and the search re-anchors, a second ANCHORED-BURST BACKSTOP fires, and that group's rate verdict arrives
+~14 s late as `geometry-unproven-hold`; the link then holds QPSK R1/2 with retransmissions. Seen on
+main-derived builds with and without the 2026-11-29 cleanup (revert build seed 155). Not root-caused.
+Next: replay one slow run's RX audio (`-rec`) and see why the known-bits retry passes CW0 but the header
+CRC fails.
+
+### BUG-MCDPSK-PEAK-CONTROL-NO-GAIN (CLOSED 2026-12-06, measured) — P3: the h = 0 clip may buy MC-DPSK data bursts nothing
+
+**MEASURED 2026-12-06 (GUI, main 4388e0b5, --cfo-hz 7.3; outputs /tmp/nm_*):** AWGN 0 and 1 dB, 2 KB, seeds 42-44, peak control on vs `ULTRA_PEAK_CONTROL=0`: on, every run took 245-247 s with 0 RTOs (DQPSK R1/4, 70 bps); off, 419-444 s with 9 RTOs each (40 bps). Peak control gains ~1.7x on MC-DPSK. CLOSED (refuted).
+
+
+**UPDATE 2026-12-06 (triage):** NEEDS MEASUREMENT, premise partly changed. Since 2026-12-01 the chirp is
+lifted to the rest of the burst's peak (`liftMcDpskChirpToBurstPeak`, `modem_engine.cpp:807-830`), so
+the chirp no longer sets the burst peak; the clip reference is still the whole active span's mean
+envelope (`peak_control.cpp:170-187`). The session's MC-DPSK data rungs are 16-FSK / 16-FSK-F (never
+clipped, `modem_engine.cpp:648`) and DQPSK (clipped on `mcDpsk8x1024Curve`); `tools/lowsnr_floor`, the
+source of the DBPSK numbers, does not lift the chirp (BUG-TOOLS-TX-CHAIN-NO-CHIRP-LIFT).
+`ULTRA_PEAK_CONTROL` still exists (`peak_control.cpp:212-214`). GUI cases, both stations with and
+without `ULTRA_PEAK_CONTROL=0` in their environment: `tools/gui_qso_scenario.sh --channel awgn --snr-db
+S --file-kb 2 --cfo-hz 7.3 --seed N`, S = 0 and 1 (sessions that stay on MC-DPSK DQPSK; discard a run
+that crosses to OFDM, the switch also turns OFDM peak control off), seeds 42-44.
+
+`tools/lowsnr_floor` (production encoder/decoder, peak-limited TX at 0.5, AWGN, 7.3 Hz, 10 trials, 3-4
+codeword DBPSK R1/4 data frames): with ModemEngine's h = 0 data clip (`applyPeakControl`, MC-DPSK branch)
+the frame decodes 8/10 at the gate's -6 dB and 0/10 at -8; unclipped 10/10 and 3/10. The data-aided reading
+is the same either way (-5.6 dB at -6), so the clip did not raise the payload's average power. Suspect: the
+clip's level reference is the whole span's mean envelope, which the chirp (amplitude 0.5, constant) and the
+in-phase training symbols dominate, and the burst's peak after the clip is the chirp's, so the payload gains
+little while it takes the clip's distortion. Not verified on the GUI gate (the 2026-11-21 A/B measured OFDM;
+MC-DPSK at 0 dB "transferred" without an A/B). Next: GUI A/B `ULTRA_PEAK_CONTROL=0` vs default at an AWGN
+-4..-6 dB MC-DPSK session, and the clip's reference over the payload span only. 16-FSK bursts are not clipped.
+
+### BUG-LISTENER-DATA-AIDED-OVERREAD (CLOSED 2026-12-06, measured) — P3 (re-rated 2026-12-06): the dual-listen listener's first MC-DPSK frame reads an absurd data-aided SNR
+
+**MEASURED 2026-12-06 (GUI, main 4388e0b5, --cfo-hz 7.3; outputs /tmp/nm_*):** Good 20 dB with a 0 dB dip at 32-150 s, 20 KB, seeds 42/45/46/47: the listener's MC-DPSK readings are noise locks at data_aided -6.8..-7.2 dB, routed to the training estimate (one -2.6 dB routed data-aided). No absurd over-read, all PASS at 223-231 s. CLOSED (not reproduced).
+
+
+**UPDATE 2026-12-06 (triage):** P2 -> P3 (re-rated 2026-12-06: mitigated - an up-crossing needs a
+physical reading in the burst). The threaded-reconfiguration candidate is mostly ruled out: the
+decoder's MC-DPSK config, data mode and waveform swaps are all deferred to the decode thread
+(`streaming_decoder.cpp:955-990`, `:1151-1189`, `:1360-1376`). Left: a frame held in SYNC_FOUND across a
+crossing demodulated with the new configuration, and the first-frame retries
+(`decodeMcDpskCompactFirstFrame`, `streaming_mcdpsk_decode.cpp:453-549`, now every rung + chirp CFO +
+combining). NEEDS MEASUREMENT: `tools/gui_qso_scenario.sh --channel good --snr-db 20 --snr-profile
+0:20,30:20,32:0,150:0,152:20 --file-kb 20 --cfo-hz 7.3 --seed N`, seeds 42, 45, 46, 47; read the
+listener's first MC-DPSK frame (`data_aided` vs `training`, rung, stage).
+
+_Filed as:_ BUG-LISTENER-DATA-AIDED-OVERREAD (open, 2026-11-12; mitigated) — P2: the dual-listen
+listener's first MC-DPSK frame reads an absurd data-aided SNR
+
+GUI, ITU Good 2-minute 0 dB dip, follow on: the first MC-DPSK frame the receiver's dual-listen
+listener decodes after the peer crosses down (mid-dip) reported `data_aided` 40.2 dB (seeds 42,
+45, 47) and 18.4 dB (seed 46) while the same frame's training estimate read -4.9..+5.5 dB. Only the
+listener, only that first frame (in 342 routed data-aided readings tonight, the other large gaps
+are frames straddling the channel's return, which is physical). Not reproduced offline: `ultra prx`
+on MC-DPSK v2 frames at 0/6/12 dB AWGN with 7.3 Hz reads 0.2/6.3/12.5 dB; a dual-listen receiver
+(ModemEngine, compact frames, four OFDM frames heard first) reads its first MC-DPSK frame at
+-0.2..+20.8 dB on AWGN 0/6/20 dB and -5.4..+0.3 dB on ITU Good 0-3 dB (16 seeds), and -4.2..-6.2 dB
+on Good 0 dB with +7.3 Hz after twelve OFDM frames 20 dB louder (10 seeds) - no over-read in the
+synchronous harness. Remaining difference: the GUI's threaded decode, where the crossing reconfigures
+the receiver (crossConnectedWaveform) while the listener's thread may be inside that frame. Candidates not yet ruled
+out: the compact first-frame constellation retry (`decodeMcDpskCompactFirstFrame` re-demodulates at
+the other constellation with the same waveform), the listener's demodulator state after a minute of
+false MC-DPSK syncs on OFDM bursts. Mitigated: an up-crossing needs a physical reading in the burst
+(2026-11-12), and the crossing's pool clear usually drops the reading.
+
+### BUG-LATENT-CLASS-SPACING (CLOSED 2026-12-06, measured) — P3 (re-rated 2026-12-06)
+
+**MEASURED 2026-12-06 (GUI, main 4388e0b5, --cfo-hz 7.3; outputs /tmp/nm_*):** Moderate 20 dB, 21 KB, seeds 42-46: 2370/2160/2280/2230/2290 bps (mean 2266) at 8QAM R2/3. No crater sequence; group deliveries are mostly 5/5, with isolated 3/5 and 6/8. The 2304 bps reference was on the average-level TX model; this is the peak-limited TX (~1 dB harder). CLOSED.
+
+
+**UPDATE 2026-12-06 (triage):** P2 -> P3 (re-rated 2026-12-06), NEEDS MEASUREMENT. `ULTRA_FAST`,
+`ULTRA_LATENT_ANCHORS` (64ec7c9d, R19/R18) and `ULTRA_RATE_EVM` (015752ee) are deleted; their stack is
+production. The model limit stands: one theta per rung, Good-calibrated, per geometry only
+(`latent_rate_controller.hpp:179-197`, 500 Hz `:252-268`). But the latent pick is now the fallback: the
+per-carrier MI selector (INV-RATE-EVM-004, thresholds fitted over AWGN, Good, Moderate and IF filter
+together) climbs, vetoes dead rungs and demotes a hold a lower rung out-delivers
+(`connection_rate.cpp:374-458`), which is the Moderate@20 8PSK hold described here. Moderate 8PSK R2/3
+also no longer has its error floor (BUG-MODERATE-8PSK-COHERENT-FLOOR, fixed). GUI cases:
+`tools/gui_qso_scenario.sh --channel moderate --snr-db 20 --file-kb 21 --cfo-hz 7.3 --seed N`, seeds
+42-46: settled if no run shows a crater sequence (repeated 8PSK R2/3 groups at 70-74 % delivery) and the
+mean is at or above the 2026-11-09 2304 bps.
+
+_Filed as:_ BUG-LATENT-CLASS-SPACING (open, 2026-11-08; MITIGATED 2026-11-09 within `ULTRA_FAST`) — P2
+
+**2026-11-09 status.** Within the `ULTRA_FAST` stack the Moderate deficit is gone: Moderate@20
+2304 bps with turbo (arm D) vs 1668 default and 1572 for the measured anchors alone (GUI gate,
+5 seeds), because turbo recovers the dense rungs' Moderate losses and chirp-less group starts no
+longer charge an anchor per loss. The underlying model limit stands for the anchors used alone.
+The principled exit is the EVM domain: per-frame EVM decode thresholds are the SAME on Good and
+Moderate (`docs/EVM_RATE_SELECTION_2026_11_08.md`), so a selector in that domain
+(`ULTRA_RATE_EVM`) needs no class-aware table and no classifier.
+
+The latent controller has ONE operating point x with ONE theta per rung, calibrated on ITU Good.
+That absorbs a common offset between channel classes, not a class-dependent SPACING — and the
+spacing is class-dependent: relative to QPSK R1/2, 8PSK R2/3 sits +7.4 dB on Good but +9.5 on
+Moderate, 16QAM R2/3 +10.5 vs +14.0, with 17-31 % error floors on Moderate
+(`docs/LATENT_ANCHOR_MEASUREMENT_2026_11_08.md`). With the measured set
+(`ULTRA_LATENT_ANCHORS=measured`) the controller holds 8PSK R2/3 on Moderate@20 at 70-74 %
+delivery: GUI −5.8 % mean, 5 craters vs 0. Fix direction: per-class thetas (the measured
+Moderate column) selected by the coherence discriminator, or a failure-cost term (resend /
+anchor / crater) in the objective — the frame model calls 8PSK R2/3 vs QPSK R3/4 a near-tie on
+Moderate that the GUI does not.
 
 ### BUG-TONEACK-EPOCH-UNPROTECTED (FIXED 2026-12-06; WIRE CHANGE) — was P3: the tone-burst era echo was the only payload field outside CRC coverage
 

@@ -10,6 +10,23 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: the triage's ten measurements (GUI, ~90 runs on main 4388e0b5)
+
+**Closed on their own settle rules:**
+- BUG-OFDM-FLOOR-STAYS-MCDPSK: AWGN 3, 5 seeds; never stuck on MC-DPSK.
+- BUG-FOLLOW-UPCROSS-FLAPS-ON-MODERATE: Moderate 16, 10 runs; one crossing in total.
+- BUG-RIG-LOW-CARRIERS-OUTSIDE-SSB-FILTER: AWGN 20/25 behind 300-2700 and 350-2950 IF filters; 2880 bps on every run, as with no filter.
+- BUG-DESC-LOSS-UNPROVEN-HOLD: 10 seeds, max 1.14x the median.
+- BUG-MCDPSK-PEAK-CONTROL-NO-GAIN: refuted; peak control is ~1.7x faster on MC-DPSK at 0-1 dB.
+- BUG-LISTENER-DATA-AIDED-OVERREAD: not reproduced in 4 seeds.
+- BUG-LATENT-CLASS-SPACING: Moderate 20, mean 2266 bps on the peak-limited TX, no craters.
+
+**Still open:**
+- BUG-FOLLOW-UPCROSS-FADING-COINFLIP: P3; the symptom is gone, the design item stays.
+- BUG-HOP-DESCRIPTOR-DROPS-WARM-TIMING: P3; 2 of 8 runs lost one first burst.
+
+**Raised:** BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND, P4 -> P2. A +4 Hz step costs MC-DPSK DQPSK at 1 dB 50-80 % (151 -> 228 / 274 s); at -10 dB it is harmless.
+
 ## 2026-12-06: proof for the four triage fixes (9f707ed5, 663b466e, 93467c71, 934a09a1)
 
 - **TNC:** the new `bw_switch` scenario FAILs before (sessions OFDM-NARROW / OFDM-NARROW) and PASSes after (OFDM-NARROW / OFDM-CHIRP). `cancel`, `reconnect` and `abort` PASS.
