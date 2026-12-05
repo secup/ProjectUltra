@@ -10,6 +10,17 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-05: one hard-decision rule for every constellation (the transmitter's nearest point)
+
+- `OFDMDemodulator::Impl::hardDecision` was a hand-written slicer per constellation (QPSK, 8PSK, 16QAM,
+  32QAM, 64QAM) with rounded level constants (0.7071, 0.3162/0.9487, 0.1543). It is now
+  `ofdm_constellation::nearestPoint`: the Euclidean nearest point of the transmitter's own constellation
+  (`ofdm_constellation::points(mod)`, `mapBits` over every label, built once per modulation). Every
+  slicer was already a nearest-point decision (square QAM per axis, 32QAM's 4x8 rectangle, 8PSK by
+  octant), so only the level constants change, by ~1e-5. It is used by the EVM sums and the
+  measured-noise LLR residual.
+- Verified: ctest 129/129; replay corpus IDENTICAL against 2f315775.
+
 ## 2026-12-05: the OFDM presets are coherent; the default OFDM waveform is the production geometry; unused presets deleted
 
 - `presets::balanced()`, which ModemEngine and the GUI app install, said `DQPSK` ("Differential for

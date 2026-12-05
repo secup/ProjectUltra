@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include "constellation_map.hpp"
 #include "demodulator_impl.hpp"
 #include "demodulator_constants.hpp"
 #include "genie_tx_capture.hpp"
@@ -22,77 +23,8 @@ using namespace demod_constants;
 // =============================================================================
 
 Complex OFDMDemodulator::Impl::hardDecision(Complex sym, Modulation mod) const {
-    switch (mod) {
-        case Modulation::BPSK:
-            return Complex(sym.real() > 0 ? 1.0f : -1.0f, 0);
-
-        case Modulation::QPSK: {
-            float I = sym.real() > 0 ? 0.7071f : -0.7071f;
-            float Q = sym.imag() > 0 ? 0.7071f : -0.7071f;
-            return Complex(I, Q);
-        }
-
-        case Modulation::QAM8: {
-            static const float pi = 3.14159265358979f;
-            float phase = std::atan2(sym.imag(), sym.real());
-            float phase_minus_offset = phase - pi / 8.0f;
-            int octant = static_cast<int>(std::round(phase_minus_offset * 4.0f / pi));
-            octant = ((octant % 8) + 8) % 8;
-            const float angle = octant * (pi / 4.0f) + pi / 8.0f;
-            return Complex(std::cos(angle), std::sin(angle));
-        }
-
-        case Modulation::QAM16: {
-            auto slice = [](float x) -> float {
-                if (x < -QAM16_THRESHOLD) return -0.9487f;
-                if (x < 0.0f) return -0.3162f;
-                if (x < QAM16_THRESHOLD) return 0.3162f;
-                return 0.9487f;
-            };
-            return Complex(slice(sym.real()), slice(sym.imag()));
-        }
-
-        case Modulation::QAM32: {
-            auto slice_i = [](float x) -> float {
-                constexpr float d = QAM32_SCALE;
-                if (x < -2*d) return -3*d;
-                if (x < 0) return -d;
-                if (x < 2*d) return d;
-                return 3*d;
-            };
-            auto slice_q = [](float x) -> float {
-                constexpr float d = QAM32_SCALE;
-                if (x < -6*d) return -7*d;
-                if (x < -4*d) return -5*d;
-                if (x < -2*d) return -3*d;
-                if (x < 0) return -d;
-                if (x < 2*d) return d;
-                if (x < 4*d) return 3*d;
-                if (x < 6*d) return 5*d;
-                return 7*d;
-            };
-            return Complex(slice_i(sym.real()), slice_q(sym.imag()));
-        }
-
-        case Modulation::QAM64: {
-            auto slice = [](float x) -> float {
-                constexpr float d = 0.1543f;
-                if (x < -6*d) return -7*d;
-                if (x < -4*d) return -5*d;
-                if (x < -2*d) return -3*d;
-                if (x < 0) return -d;
-                if (x < 2*d) return d;
-                if (x < 4*d) return 3*d;
-                if (x < 6*d) return 5*d;
-                return 7*d;
-            };
-            return Complex(slice(sym.real()), slice(sym.imag()));
-        }
-
-        default:
-            return Complex(sym.real() > 0 ? 0.7071f : -0.7071f,
-                          sym.imag() > 0 ? 0.7071f : -0.7071f);
-    }
+    // The transmitter's nearest point (constellation_map.hpp): one rule for every constellation.
+    return ofdm_constellation::nearestPoint(sym, mod);
 }
 
 // =============================================================================

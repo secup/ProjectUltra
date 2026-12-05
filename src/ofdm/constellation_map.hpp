@@ -3,6 +3,7 @@
 // them (OFDMModulator) and as anything that must agree with it computes them (the BICM mutual-
 // information tables in bicm_mi_table.hpp, tools/gen_bicm_mi.cpp). One definition: the decision
 // geometry in dd_evm_model.hpp and the demappers in soft_demap.hpp must describe these points.
+#include <vector>
 #include <cmath>
 #include <cstdint>
 #include "ultra/types.hpp"
@@ -112,6 +113,46 @@ inline Complex mapBits(uint32_t bits, Modulation mod) {
     }
 }
 
+
+// The transmitter's constellation as a point list (index = label, mapBits over every label), built
+// once per modulation. A modulation without a map of its own (mapBits' default) is QPSK's.
+inline const std::vector<Complex>& points(Modulation mod) {
+    auto build = [](Modulation m) {
+        const uint32_t n = 1u << getBitsPerSymbol(m);
+        std::vector<Complex> p(n);
+        for (uint32_t b = 0; b < n; ++b) p[b] = mapBits(b, m);
+        return p;
+    };
+    static const std::vector<Complex> bpsk = build(Modulation::BPSK), qpsk = build(Modulation::QPSK),
+                                      qam8 = build(Modulation::QAM8), qam16 = build(Modulation::QAM16),
+                                      qam32 = build(Modulation::QAM32), qam64 = build(Modulation::QAM64),
+                                      qam256 = build(Modulation::QAM256);
+    switch (mod) {
+        case Modulation::BPSK: return bpsk;
+        case Modulation::QAM8: return qam8;
+        case Modulation::QAM16: return qam16;
+        case Modulation::QAM32: return qam32;
+        case Modulation::QAM64: return qam64;
+        case Modulation::QAM256: return qam256;
+        default: return qpsk;
+    }
+}
+
+// The hard decision: the transmitter's point nearest to sym (Euclidean). One rule for every
+// constellation - square and rectangular QAM, 8PSK - with the transmitter's exact point values.
+inline Complex nearestPoint(Complex sym, Modulation mod) {
+    const auto& p = points(mod);
+    Complex best = p[0];
+    float best_d = std::norm(sym - p[0]);
+    for (size_t i = 1; i < p.size(); ++i) {
+        const float d = std::norm(sym - p[i]);
+        if (d < best_d) {
+            best_d = d;
+            best = p[i];
+        }
+    }
+    return best;
+}
 
 }  // namespace ofdm_constellation
 }  // namespace ultra
