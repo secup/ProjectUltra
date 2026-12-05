@@ -259,20 +259,6 @@ struct OFDMDemodulator::Impl {
     // Estimated from LTS, used to de-slope pilot H before complex interpolation
     float lts_phase_slope = 0.0f;
 
-    // Decision-directed per-carrier phase corrections from previous symbol.
-    // Stored in equalize(), applied after interpolation in next updateChannelEstimate().
-    // Each entry is the phase error (radians) measured at that data carrier.
-    std::vector<float> dd_phase_corrections;
-
-    // QAM16 decision-directed per-carrier channel observations from the previous
-    // data symbol. The receiver loop updates pilots before equalization, so the
-    // DD H=Y/X_hat observations are produced in equalize() and consumed once by
-    // the next updateChannelEstimate() call after pilot interpolation.
-    std::vector<Complex> dd_channel_observations_;
-    std::vector<float> dd_measurement_var_;
-    std::vector<float> dd_reliability_;
-    std::vector<float> dd_channel_var_;
-
     // Höher/Kaiser/Robertson-style separable 2-D Wiener pilot interpolation.
     // History is keyed by logical carrier so scattered pilots can be combined
     // across time before frequency-domain MMSE interpolation.
@@ -294,11 +280,6 @@ struct OFDMDemodulator::Impl {
 
     // Phase inversion detection
     bool llr_sign_flip = false;
-
-    // Adaptive equalizer state
-    std::vector<Complex> lms_weights;
-    std::vector<Complex> last_decisions;
-    std::vector<float> rls_P;
 
     // Per-carrier noise variance after equalization
     std::vector<float> carrier_noise_var;
@@ -385,8 +366,6 @@ struct OFDMDemodulator::Impl {
                                   Complex fallback,
                                   float* out_error_var);
     Complex hardDecision(Complex sym, Modulation mod) const;
-    void lmsUpdate(int idx, Complex received, Complex reference);
-    void rlsUpdate(int idx, Complex received, Complex reference);
     const std::vector<Complex>& equalize(const std::vector<Complex>& freq_domain, Modulation mod);
     const std::vector<Complex>& equalize(const std::vector<Complex>& freq_domain);
 

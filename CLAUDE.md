@@ -27,7 +27,8 @@ coherence time/bandwidth) so it is correct for the whole family by construction.
 
 The canonical case is the decision-directed (DD) channel tracker — literally
 named `dd_qam16_*`, built for 16QAM, 8PSK bolted on, and it silently corrupts the
-8PSK channel estimate on fading (BUG-8PSK-001). The naming was the tell.
+8PSK channel estimate on fading (BUG-8PSK-001). The naming was the tell. (Measured 2026-12-04 against
+the two-sided Wiener pilot interpolation, it no longer earned its place anywhere and was deleted.)
 
 **Rule:** every non-trivial change must be **modulation- and channel-adaptive by
 design**. Each constant must be either genuinely geometry/probability-independent

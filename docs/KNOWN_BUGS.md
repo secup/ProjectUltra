@@ -3570,6 +3570,8 @@ load-bearing file:line claims were re-verified by hand before acting.
   connect and tone-burst NACK emits > 0, file still CRC-clean.
 
 ### BUG-8PSK-001: Decision-directed tracking corrupts the 8PSK channel estimate on fading
+- 2026-12-04: the DD tracker is DELETED (it lost frames to the pilot interpolation alone on AWGN, the
+  only channel its gate left it; CHANGELOG 2026-12-04). The history below is kept.
 - Status: FIXED (2026-05-29, channel-adaptive DD gate). DD cascade removed; see
   `docs/8PSK_GOOD_FADING_DIAGNOSIS_2026_05_29.md` and
   `docs/SYSTEM_PICTURE_FADE_SURVIVABILITY_2026_05_29.md`.

@@ -98,12 +98,6 @@ inline std::array<float, 3> demap8PSKUnclipped(
     return {scale * deltas[0], scale * deltas[1], scale * deltas[2]};
 }
 
-inline float psk8MinAbsLLRNoClip(Complex sym, float noise_var) {
-    const auto llrs = demap8PSKUnclipped(sym, noise_var);
-    return std::min(std::abs(llrs[0]),
-                    std::min(std::abs(llrs[1]), std::abs(llrs[2])));
-}
-
 // Coherent 8PSK soft demapping. This is the absolute-phase version of the
 // differential D8PSK Gray constellation: same 22.5 degree offset and same
 // bit mapping, but no previous-symbol multiplication.

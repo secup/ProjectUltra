@@ -902,39 +902,10 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
     prev_pilot_phases = h_ls_all;
     prev_pilot_logical_indices = pilot_logical_carrier_indices;
 
-    // Interpolate between pilots
-    // Decision-directed tracking stays off for QPSK: on fades bad hard decisions
-    // poison the channel estimate and cascade.
-    // BUG-8PSK-001 — channel-adaptive DD gating. Decision-directed (DD)
-    // channel tracking is the WRONG TOOL on a slowly-fading, frequency-selective
-    // channel. Good HF (~0.1 Hz Doppler) is frozen over the whole burst (coherence
-    // time ~4 s), so there is no time variation for DD to track; its ~0.5 ms delay
-    // spread instead puts a frequency-selective NULL in the band. In the null,
-    // per-carrier SNR is low, hard decisions go wrong (tight for QAM8/QAM16), and DD
-    // feeds those confident-wrong decisions back into H — poisoning it and cascading
-    // into confident-wrong bits. Measured: DD-on FAILs 8PSK Good@20 while DD-off
-    // delivers (1010 bps). A per-symbol innovation gate is ineffective here: a
-    // wrong-decision rotation and a legitimate between-pilot interpolation error both
-    // produce large innovations, so no per-symbol test separates them (verified — a
-    // 4x gate-tightness sweep was flat). DD only earns its keep where hard decisions
-    // are reliable: a frequency-FLAT channel (AWGN, or a momentarily-flat fade). So
-    // gate it on the measured frequency-selectivity (last_fading_index, pilot
-    // magnitude CV): AWGN reads ~0.02 (max ~0.07), Good ~0.34 (median), so 0.15
-    // cleanly separates and matches the codebase's existing "faded" boundary (LLR
-    // scaling onset). Adapts per-frame and per-modulation by construction — no
-    // per-mode special-case. See docs/ADAPTIVITY_AUDIT_2026_05_29.md. DD remains the right tool for
-    // a genuinely fast-fading channel (high Doppler) — that is its proper domain.
-    constexpr float dd_fading_max = 0.15f;
-    const bool channel_flat_enough_for_dd = last_fading_index < dd_fading_max;
-    const bool use_coherent_dd =
-        channel_flat_enough_for_dd &&
-        (config.modulation == Modulation::QAM8 ||
-         config.modulation == Modulation::QAM16);
-    const bool have_qam16_dd =
-        use_coherent_dd &&
-        dd_channel_observations_.size() == config.fft_size &&
-        dd_measurement_var_.size() == config.fft_size &&
-        dd_reliability_.size() == config.fft_size;
+    // Interpolate between pilots. Each data carrier's estimate is the pilot interpolation
+    // (two-sided Wiener). There is no decision-directed tracking: the coherent DD Kalman tracker
+    // (8PSK/16QAM on a flat channel only) recovered fewer frames than the pilots alone on AWGN
+    // at every waterfall point measured but one, and was deleted 2026-12-04 (CHANGELOG).
 
     {
         // Coherent pilot interpolation: phase-slope-compensated complex interpolation
@@ -944,11 +915,6 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
         // de-slope is identity — complex interpolation still preserves phase info that
         // magnitude-only interpolation would discard.
         int half_fft = config.fft_size / 2;
-        if (use_coherent_dd && dd_channel_var_.size() != config.fft_size) {
-            dd_channel_var_.assign(
-                config.fft_size,
-                std::max(noise_variance, MIN_CARRIER_NOISE_VAR));
-        }
 
         // Precompute de-sloped pilot H values
         std::vector<Complex> pilot_desloped(pilot_carrier_indices.size());
@@ -1015,7 +981,7 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
             // Persist the per-carrier normalized H-estimate error
             // variance for the eps_H LLR term in equalize() (kHerrLlrK). Wiener
             // returns the normalized MMSE residual in [0,1]; the non-Wiener path uses the
-            // same 0.04 (=0.20^2) floor the DD-Kalman fallback uses below.
+            // 0.04 (=0.20^2) floor.
             if (info.fft_idx >= 0 &&
                 static_cast<size_t>(info.fft_idx) < per_carrier_h_error_var_.size()) {
                 per_carrier_h_error_var_[info.fft_idx] =
@@ -1024,82 +990,7 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
                         : 0.04f;
             }
 
-            if (use_coherent_dd) {
-                // Coherent 8PSK/16-QAM DD tracking. Each data carrier is a scalar
-                // complex Kalman state H[k]. The previous H is predicted with a
-                // Good-channel Doppler random walk, pilot interpolation is the
-                // first measurement/anchor, and a reliable hard decision is the
-                // second measurement H_dd=Y/X_hat.
-                //
-                // Noise model:
-                // - process variance: Good/Watterson channel changes about
-                //   5% per OFDM data symbol in the existing simulator model.
-                // - pilot interpolation variance: pilot LS noise plus a
-                //   frequency-selective interpolation floor for 0.5 ms HF delay
-                //   spread over a five-carrier pilot gap.
-                // - DD measurement variance: raw FFT-bin noise divided by
-                //   |X_hat|^2 and inflated by the posterior/EVM reliability.
-                // The DD innovation is additionally clipped to a 30% H step so
-                // one wrong coherent decision cannot rotate or scale a carrier
-                // without bound.
-                constexpr float kGoodDopplerSigmaFrac = 0.05f;
-                constexpr float kMaxDdStepFrac = 0.30f;
-
-                const Complex prior_h = channel_estimate[info.fft_idx];
-                const float h_ref_mag = std::max(
-                    1.0e-3f,
-                    std::max(std::abs(prior_h), std::abs(pilot_h)));
-                const float process_sigma = kGoodDopplerSigmaFrac * h_ref_mag;
-                const float process_var = process_sigma * process_sigma;
-                const float pilot_interp_sigma = have_model_error_var
-                    ? std::sqrt(std::clamp(wiener_error_var, 0.0f, 1.0f)) * h_ref_mag
-                    : 0.20f * h_ref_mag;
-                const float pilot_measurement_var =
-                    std::max(noise_variance + pilot_interp_sigma * pilot_interp_sigma,
-                             MIN_CARRIER_NOISE_VAR);
-
-                float prior_var = pilot_measurement_var;
-                const size_t state_idx = static_cast<size_t>(info.fft_idx);
-                if (state_idx < dd_channel_var_.size() &&
-                    std::isfinite(dd_channel_var_[state_idx]) &&
-                    dd_channel_var_[state_idx] > 0.0f) {
-                    prior_var = dd_channel_var_[state_idx] + process_var;
-                }
-
-                const float pilot_gain = prior_var / (prior_var + pilot_measurement_var);
-                Complex tracked_h = prior_h + pilot_gain * (pilot_h - prior_h);
-                float tracked_var = (1.0f - pilot_gain) * prior_var;
-
-                if (have_qam16_dd &&
-                    state_idx < dd_reliability_.size() &&
-                    dd_reliability_[state_idx] > 0.0f) {
-                    const float reliability = std::max(dd_reliability_[state_idx], 0.05f);
-                    const float measurement_var =
-                        std::max(dd_measurement_var_[state_idx] / reliability,
-                                 MIN_CARRIER_NOISE_VAR);
-                    const float kalman_gain =
-                        tracked_var / (tracked_var + measurement_var);
-
-                    Complex step = dd_channel_observations_[state_idx] - tracked_h;
-                    const float step_mag = std::abs(step);
-                    const float max_step = kMaxDdStepFrac * h_ref_mag;
-                    if (step_mag > max_step && step_mag > 1.0e-6f) {
-                        step *= max_step / step_mag;
-                    }
-
-                    tracked_h += kalman_gain * step;
-                    tracked_var *= (1.0f - kalman_gain);
-                }
-
-                if (state_idx < dd_channel_var_.size()) {
-                    dd_channel_var_[state_idx] =
-                        std::max(tracked_var, MIN_CARRIER_NOISE_VAR);
-                }
-
-                channel_estimate[info.fft_idx] = tracked_h;
-            } else {
-                channel_estimate[info.fft_idx] = pilot_h;
-            }
+            channel_estimate[info.fft_idx] = pilot_h;
         }
     }
 
@@ -1129,43 +1020,6 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
             ++ultra::ofdm::genie_true_h::stats().injections;
         } else {
             ++ultra::ofdm::genie_true_h::stats().misses;
-        }
-    }
-
-    if (have_qam16_dd) {
-        std::fill(dd_reliability_.begin(), dd_reliability_.end(), 0.0f);
-    }
-
-    // Apply DD (decision-directed) phase corrections from previous symbol.
-    // These are snapshot corrections computed in equalize() after hard-decision.
-    // Applied after interpolation so both pilot-based and DD tracking contribute:
-    // - Interpolation: fresh magnitude + phase baseline from 6 pilots
-    // - DD corrections: per-carrier phase refinement from 53 data decisions
-    if (dd_phase_corrections.size() == data_carrier_indices.size()
-        && snr_symbol_count >= 3 &&
-        !ofdm_pilots::scatteredPilotsActive(config)) {
-        float dd_blend = 0.3f;
-        for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
-            float corr = dd_phase_corrections[i];
-            if (std::abs(corr) > 0.001f) {
-                float phase_adj = corr * dd_blend;
-                channel_estimate[data_carrier_indices[i]] *=
-                    std::exp(Complex(0.0f, phase_adj));
-            }
-        }
-    }
-
-    // Initialize adaptive equalizer weights from pilot-based estimate
-    if (config.adaptive_eq_enabled) {
-        for (int idx : data_carrier_indices) {
-            if (snr_symbol_count < 3) {
-                lms_weights[idx] = channel_estimate[idx];
-            }
-        }
-        for (int idx : pilot_carrier_indices) {
-            if (snr_symbol_count < 3) {
-                lms_weights[idx] = channel_estimate[idx];
-            }
         }
     }
 

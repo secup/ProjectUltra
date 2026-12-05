@@ -55,19 +55,6 @@ bool checkCoherent8PskLlrMagnitudes() {
             return false;
         }
     }
-
-    const float helper_min = ultra::soft_demap::psk8MinAbsLLRNoClip(
-        probe, noise_var_per_real);
-    const auto production_raw = ultra::soft_demap::demap8PSKUnclipped(
-        probe, noise_var_per_real);
-    const float expected_min = std::min(
-        std::abs(production_raw[0]),
-        std::min(std::abs(production_raw[1]), std::abs(production_raw[2])));
-    if (std::abs(helper_min - expected_min) > 1.0e-6f) {
-        std::cout << "  8PSK DD/demapper helper mismatch: got=" << helper_min
-                  << " expected=" << expected_min << "\n";
-        return false;
-    }
     return true;
 }
 

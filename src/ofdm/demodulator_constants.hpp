@@ -94,12 +94,6 @@ constexpr float CE_MARGIN_QAM32 = 1.5f;
 constexpr float CE_MARGIN_QAM64 = 1.8f;
 constexpr float CE_MARGIN_QAM256 = 2.5f;
 
-// =============================================================================
-// ADAPTIVE EQUALIZER
-// =============================================================================
-constexpr float ADAPTIVE_EQ_P_MIN = 0.001f;
-constexpr float ADAPTIVE_EQ_P_MAX = 1000.0f;
-
 // Noise variance limits for soft demapping
 constexpr float MIN_CARRIER_NOISE_VAR = 1e-6f;
 constexpr float MAX_CARRIER_NOISE_VAR = 100.0f;

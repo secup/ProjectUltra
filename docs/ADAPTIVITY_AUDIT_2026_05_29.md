@@ -65,7 +65,11 @@ are the dangerous middle — they look principled and aren't.
   confident-wrong rotation, is modulation-adaptive by construction (tight
   constellations get a tighter implied budget vs their wrong-decision rotation),
   and lets DD still refine where it is genuinely safe (QPSK, clean channels).
-- **Status:** fix in progress (innovation-gated, modulation-general DD). Full
+- **Status (2026-12-04): DELETED.** Gated to flat channels after BUG-8PSK-001, the tracker was measured
+  against the two-sided Wiener pilot interpolation on AWGN (its only remaining domain): the pilots alone
+  recovered more frames at every waterfall point but one, so the modulation-general rewrite was not
+  needed; the tracker, its constants and the QPSK-only phase corrections are gone.
+- **Earlier status:** fix in progress (innovation-gated, modulation-general DD). Full
   diagnosis in `docs/8PSK_GOOD_FADING_DIAGNOSIS_2026_05_29.md`; bug entry
   BUG-8PSK-001 in `docs/KNOWN_BUGS.md`.
 

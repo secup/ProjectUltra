@@ -39,11 +39,6 @@ OFDMDemodulator::Impl::Impl(const ModemConfig& cfg)
     wiener_time_error_var_.resize(static_cast<size_t>(cfg.num_carriers), 1.0f);
     wiener_time_valid_.resize(static_cast<size_t>(cfg.num_carriers), 0);
 
-    // Initialize adaptive equalizer state
-    lms_weights.resize(cfg.fft_size, Complex(1, 0));
-    last_decisions.resize(cfg.fft_size, Complex(0, 0));
-    rls_P.resize(cfg.fft_size, 1.0f);
-
     setupCarriers();
     generateSequences();
     buildInterpTable();

@@ -10,6 +10,50 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-05: the decision-directed channel tracker deleted (measured), with the dead QPSK phase corrections and the never-enabled adaptive equalizer
+
+**Why:** the coherent DD Kalman tracker refined each data carrier's channel estimate with
+hard-decision observations Y/X_hat. It ran for 8PSK and 16QAM frames only, and since BUG-8PSK-001
+(2026-05-29) only on a flat channel (fading index < 0.15). Its constants were hand-set:
+kGoodDopplerSigmaFrac 0.05, a 30 % step clip, a 0.20 fallback, and posterior-odds gates whose LLR
+scales were 2x (8PSK) and 1.6x (16QAM) the documented 9:1. The adaptivity register asked for a
+modulation-general version. Measured first, against the two-sided Wiener pilot interpolation that
+replaced the old estimator (2026-12-03). measure_ack_fer, AWGN, burst groups, 5 seeds x 12 groups,
+frames recovered of 480, DD on / off:
+
+| rung, SNR | DD on | DD off |
+|---|---|---|
+| 16QAM R2/3, 9 dB | 17 | 36 |
+| 16QAM R2/3, 10 dB | 468 | 473 |
+| 16QAM R3/4, 11 dB | 362 | 411 |
+| 8PSK R2/3, 7 dB | 269 | 282 |
+| 8PSK R2/3, 8 dB | 480 | 472 |
+
+Every higher point is 480/480 on both. The pilots alone do at least as well everywhere but one point
+(8 frames). The tracker did not earn its place, so it is deleted rather than generalized.
+
+**Deleted:**
+- `channel_equalizer_equalize.cpp`: the DD observation block, its gate constants
+  (`kDdMinPosteriorOdds`, `kDdFullPosteriorOdds`, `kDdDecisionChiSq95`) and the min-|LLR| helpers.
+- `channel_equalizer_pilot.cpp`: the Kalman merge and `dd_fading_max`. Each data carrier's estimate is
+  now the pilot interpolation.
+- The `dd_*` state and its resets.
+- With them, two dead paths:
+  - The QPSK/BPSK DD phase corrections: computed every symbol, applied only when scattered pilots
+    are off, which no production config does.
+  - The LMS/RLS adaptive equalizer: `ModemConfig::adaptive_eq_enabled` / `adaptive_eq_use_rls` /
+    `lms_mu` / `rls_lambda` / `decision_directed` never set; `lmsUpdate`, `rlsUpdate`, `lms_weights`,
+    `rls_P`, `ADAPTIVE_EQ_P_*`.
+- `soft_demap::psk8MinAbsLLRNoClip` (test-only after the tracker), with its check in `OFDM`.
+
+**Verified:**
+- Build clean; ctest 130/130.
+- Replay corpus IDENTICAL against 9201193b (no corpus bundle has flat-channel 8PSK/16QAM frames near
+  the waterfall).
+- GUI race, old d1067910 vs new, 8 KB: AWGN 15 s42/s43, AWGN 20 s42/s43, Good 20, Moderate 20. All six
+  pairs identical in time and rung (51/51, 51/51, 47/47, 47/47, 55/55, 53/53 s); those links run above
+  the waterfall, where the tracker changed nothing.
+
 ## 2026-12-04: `tools/radio_passband.py` and the radio bench checklist
 
 - New tool: a radio's audio passband at the modem's own tones, from recordings. `probe` writes 60 s of

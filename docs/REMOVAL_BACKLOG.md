@@ -195,7 +195,8 @@ here causes a wrong deletion later. Move finished items to *Completed* with the 
   may land at a HIGHER SNR floor (fewer carriers to track phase across). Don't assume it reaches the
   differential floor.
 - **⚠ KEEP regardless:** MC-DPSK differential (`multi_carrier_dpsk.hpp`); the `Modulation` enum
-  `DQPSK/DBPSK/D8PSK`; the **COHERENT** DD tracker `dd_qam16_*` (`channel_equalizer_equalize.cpp:646`).
+  `DQPSK/DBPSK/D8PSK`; the **COHERENT** DD tracker `dd_qam16_*` (`channel_equalizer_equalize.cpp:646`) - KEEP lifted
+  2026-12-04: measured (it lost frames to the pilots alone on AWGN) and deleted, see CHANGELOG.
 
 ### R4. Adaptive 100 ms short data re-anchor (§16.2/§16.4 superseded) — `DONE` (gui/modem subsystem)
 - **DONE 2026-05-31:** deleted the whole gui/modem short-reanchor subsystem (−379 lines, 14 files):

@@ -16,34 +16,6 @@ namespace ultra {
 
 using namespace demod_constants;
 
-namespace {
-
-constexpr float kDdMinPosteriorOdds = 2.1972246f;   // ln(9): >= 9:1 bit odds.
-constexpr float kDdFullPosteriorOdds = 4.5951199f;  // ln(99): near-certain DD.
-constexpr float kDdDecisionChiSq95 = 2.9957323f;    // 95% radius for 2-D Gaussian EVM.
-
-float clamp01(float x) {
-    return std::max(0.0f, std::min(1.0f, x));
-}
-
-float qam16MinAbsLLRNoClip(Complex sym, float noise_var) {
-    const float scale = 2.0f / std::max(noise_var, MIN_CARRIER_NOISE_VAR);
-    const float i_abs = std::abs(sym.real());
-    const float q_abs = std::abs(sym.imag());
-    const float llr_i_sign = std::abs(scale * sym.real());
-    const float llr_i_ring = std::abs(scale * (i_abs - QAM16_THRESHOLD));
-    const float llr_q_sign = std::abs(scale * sym.imag());
-    const float llr_q_ring = std::abs(scale * (q_abs - QAM16_THRESHOLD));
-    return std::min(std::min(llr_i_sign, llr_i_ring),
-                    std::min(llr_q_sign, llr_q_ring));
-}
-
-float psk8MinAbsLLRNoClip(Complex sym, float noise_var) {
-    return soft_demap::psk8MinAbsLLRNoClip(sym, noise_var);
-}
-
-
-} // namespace
 
 // =============================================================================
 // HARD DECISION SLICER
@@ -121,29 +93,6 @@ Complex OFDMDemodulator::Impl::hardDecision(Complex sym, Modulation mod) const {
             return Complex(sym.real() > 0 ? 0.7071f : -0.7071f,
                           sym.imag() > 0 ? 0.7071f : -0.7071f);
     }
-}
-
-// =============================================================================
-// ADAPTIVE EQUALIZER UPDATES
-// =============================================================================
-
-void OFDMDemodulator::Impl::lmsUpdate(int idx, Complex received, Complex reference) {
-    float mu = config.lms_mu;
-    Complex error = received - lms_weights[idx] * reference;
-    lms_weights[idx] += mu * std::conj(reference) * error;
-}
-
-void OFDMDemodulator::Impl::rlsUpdate(int idx, Complex received, Complex reference) {
-    float lambda = config.rls_lambda;
-    float P = rls_P[idx];
-    float ref_norm = std::norm(reference);
-
-    float k = P / (lambda + P * ref_norm);
-    Complex error = received - lms_weights[idx] * reference;
-
-    lms_weights[idx] += k * std::conj(reference) * error;
-    rls_P[idx] = (P - k * ref_norm * P) / lambda;
-    rls_P[idx] = std::max(ADAPTIVE_EQ_P_MIN, std::min(ADAPTIVE_EQ_P_MAX, rls_P[idx]));
 }
 
 // =============================================================================
@@ -279,9 +228,8 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
         }
     }
 
-    // Coherent-only OFDM: OFDM never carries a differential modulation. Coherent
-    // equalization (pilot/LMS/RLS MMSE + soft-CSI + coherent DD) follows.
-    bool use_adaptive = config.adaptive_eq_enabled;
+    // Coherent-only OFDM: MMSE equalization on the pilot-interpolated channel estimate, with
+    // soft CSI (per-carrier noise variance) for the demapper.
     const float reliability_noise_var = std::max(noise_variance, MIN_CARRIER_NOISE_VAR);
     // ONE RELIABILITY MODEL FOR EVERY CONSTELLATION (2026-12-04, REMOVAL_BACKLOG R14).
     // Per-carrier channel-estimate-error LLR term (eps_H). The MMSE
@@ -311,58 +259,28 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
         int idx = data_carrier_indices[i];
         Complex received = freq_domain[idx];
 
-        if (use_adaptive) {
-            Complex h = lms_weights[idx];
-            float h_power = std::norm(h);
+        // MMSE equalization with pilot-based channel estimate
+        Complex h = channel_estimate[idx];
+        float h_power = std::norm(h);
 
-            // MMSE equalization
-            float mmse_denom = h_power + noise_variance;
-            if (mmse_denom < 1e-10f) {
-                equalized[i] = Complex(0, 0);
-                carrier_noise_var[i] = MAX_CARRIER_NOISE_VAR;
-            } else {
-                equalized[i] = std::conj(h) * received / mmse_denom;
-                // MMSE post-equalization noise variance: σ²/(|H|²+σ²)
-                carrier_noise_var[i] = noise_variance / mmse_denom;
-            }
-
-            // Decision-directed update
-            if (config.decision_directed) {
-                Complex decision = hardDecision(equalized[i], mod);
-
-                if (config.adaptive_eq_use_rls) {
-                    rlsUpdate(idx, received, decision);
-                } else {
-                    lmsUpdate(idx, received, decision);
-                }
-
-                last_decisions[idx] = decision;
-            }
+        float mmse_denom = h_power + noise_variance;
+        if (mmse_denom < 1e-10f) {
+            equalized[i] = Complex(0, 0);
+            carrier_noise_var[i] = MAX_CARRIER_NOISE_VAR;
         } else {
-            // MMSE equalization with pilot-based channel estimate
-            Complex h = channel_estimate[idx];
-            float h_power = std::norm(h);
-
-            float mmse_denom = h_power + noise_variance;
-            if (mmse_denom < 1e-10f) {
-                equalized[i] = Complex(0, 0);
-                carrier_noise_var[i] = MAX_CARRIER_NOISE_VAR;
-            } else {
-                equalized[i] = std::conj(h) * received / mmse_denom;
-                // MMSE post-equalization noise variance: σ²/(|H|²+σ²), plus the optional
-                // per-carrier eps_H estimate-error term (kHerrLlrK).
-                float h_err_var = 0.0f;
-                // (Stacked on the old QAM16 gray-zone inflation it double-counted - QAM16 good@24
-                // 2720 -> 2020 bps - which is why that inflation went, not eps_H.)
-                if (static_cast<size_t>(idx) < per_carrier_h_error_var_.size()) {
-                    h_err_var = kHerrLlrK * per_carrier_h_error_var_[idx] * h_power;
-                }
-                carrier_noise_var[i] = (noise_variance + h_err_var) / mmse_denom;
-                carrier_noise_var[i] = std::max(MIN_CARRIER_NOISE_VAR, std::min(MAX_CARRIER_NOISE_VAR, carrier_noise_var[i]));
+            equalized[i] = std::conj(h) * received / mmse_denom;
+            // MMSE post-equalization noise variance: σ²/(|H|²+σ²), plus the optional
+            // per-carrier eps_H estimate-error term (kHerrLlrK).
+            float h_err_var = 0.0f;
+            // (Stacked on the old QAM16 gray-zone inflation it double-counted - QAM16 good@24
+            // 2720 -> 2020 bps - which is why that inflation went, not eps_H.)
+            if (static_cast<size_t>(idx) < per_carrier_h_error_var_.size()) {
+                h_err_var = kHerrLlrK * per_carrier_h_error_var_[idx] * h_power;
             }
+            carrier_noise_var[i] = (noise_variance + h_err_var) / mmse_denom;
+            carrier_noise_var[i] = std::max(MIN_CARRIER_NOISE_VAR, std::min(MAX_CARRIER_NOISE_VAR, carrier_noise_var[i]));
         }
 
-        float h_power = std::norm(channel_estimate[idx]);
         if (rx_carrier_erasure_enabled_ &&
             h_power < RX_ERASURE_GAMMA_FLOOR_LINEAR * reliability_noise_var) {
             carrier_erasure_flags_[i] = 1;
@@ -416,127 +334,6 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
         }
     }
 
-    // Coherent 8PSK/16-QAM decision-directed channel observations. The noise
-    // reference is the post-equalizer carrier noise variance used by the LLRs,
-    // inflated by the same CE margin as demapping. A carrier is accepted only when:
-    // - its EVM is inside the 95% 2-D Gaussian noise radius,
-    // - it remains inside half the constellation decision-cell spacing, and
-    // - every bit has at least 9:1 posterior odds.
-    //
-    // The actual H update is consumed in updateChannelEstimate() after the next
-    // symbol's pilots have re-anchored the channel, which matches the receiver
-    // loop order: pilot update -> equalize -> demap/decision.
-    const bool use_coherent_dd =
-        (mod == Modulation::QAM8 || mod == Modulation::QAM16);
-    if (use_coherent_dd && data_carrier_indices.size() == equalized.size()) {
-        dd_channel_observations_.assign(config.fft_size, Complex(0, 0));
-        dd_measurement_var_.assign(config.fft_size, 0.0f);
-        dd_reliability_.assign(config.fft_size, 0.0f);
-
-        float norm_evm_sum = 0.0f;
-        size_t norm_evm_count = 0;
-        size_t reliable_count = 0;
-        const float decision_cell_guard2 =
-            (mod == Modulation::QAM8)
-                ? std::pow(2.0f * std::sin(static_cast<float>(M_PI) / 16.0f), 2.0f)
-                : 0.25f * QAM16_THRESHOLD * QAM16_THRESHOLD;
-
-        for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
-            if (i < carrier_erasure_flags_.size() && carrier_erasure_flags_[i] != 0) {
-                continue;
-            }
-
-            const int idx = data_carrier_indices[i];
-            const Complex decision = hardDecision(equalized[i], mod);
-            const float decision_power = std::norm(decision);
-            if (decision_power <= 1.0e-6f) {
-                continue;
-            }
-
-            const float ce_margin =
-                (mod == Modulation::QAM8) ? CE_MARGIN_8PSK : CE_MARGIN_QAM16;
-            const float effective_noise =
-                std::max(carrier_noise_var[i] * ce_margin, MIN_CARRIER_NOISE_VAR);
-            const float evm2 = std::norm(equalized[i] - decision);
-            const float norm_evm = evm2 / effective_noise;
-            norm_evm_sum += norm_evm;
-            ++norm_evm_count;
-
-            const float min_abs_llr = (mod == Modulation::QAM8)
-                ? psk8MinAbsLLRNoClip(equalized[i], effective_noise)
-                : qam16MinAbsLLRNoClip(equalized[i], effective_noise);
-            const bool inside_noise_model = norm_evm <= kDdDecisionChiSq95;
-            const bool inside_decision_cell = evm2 <= decision_cell_guard2;
-            const bool enough_posterior_margin = min_abs_llr >= kDdMinPosteriorOdds;
-            if (!inside_noise_model || !inside_decision_cell || !enough_posterior_margin) {
-                continue;
-            }
-
-            const float evm_reliability = clamp01(1.0f - norm_evm / kDdDecisionChiSq95);
-            const float llr_reliability = clamp01(
-                (min_abs_llr - kDdMinPosteriorOdds) /
-                (kDdFullPosteriorOdds - kDdMinPosteriorOdds));
-            const float reliability = std::min(evm_reliability, llr_reliability);
-            if (reliability <= 0.0f) {
-                continue;
-            }
-
-            const size_t state_idx = static_cast<size_t>(idx);
-            dd_channel_observations_[state_idx] = freq_domain[idx] / decision;
-            dd_measurement_var_[state_idx] =
-                std::max(noise_variance / decision_power, MIN_CARRIER_NOISE_VAR);
-            dd_reliability_[state_idx] = reliability;
-            ++reliable_count;
-        }
-
-        const float mean_norm_evm = (norm_evm_count > 0)
-            ? norm_evm_sum / static_cast<float>(norm_evm_count)
-            : kDdDecisionChiSq95 + 1.0f;
-        const size_t min_reliable_carriers = std::max(
-            pilot_carrier_indices.size(),
-            static_cast<size_t>(1));
-
-        // If the whole symbol is outside the documented noise model and the
-        // number of reliable decisions is below the pilot anchor density, freeze
-        // DD for this symbol and let the next update use pilot interpolation.
-        if (mean_norm_evm > kDdDecisionChiSq95 &&
-            reliable_count < min_reliable_carriers) {
-            std::fill(dd_reliability_.begin(), dd_reliability_.end(), 0.0f);
-        }
-    } else if (!use_coherent_dd) {
-        dd_channel_observations_.clear();
-        dd_measurement_var_.clear();
-        dd_reliability_.clear();
-        dd_channel_var_.clear();
-    }
-
-    // Decision-directed per-carrier phase tracking for coherent modes.
-    // Store the current symbol's phase correction for next symbol's updateChannelEstimate()
-    // to apply AFTER interpolation. Each symbol gets a fresh estimate (no accumulation,
-    // which would diverge due to positive feedback from the correction-measure loop).
-    if ((mod == Modulation::QPSK || mod == Modulation::BPSK) && snr_symbol_count >= 2) {
-        dd_phase_corrections.resize(data_carrier_indices.size(), 0.0f);
-
-        for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
-            float eq_mag = std::abs(equalized[i]);
-            if (eq_mag < 0.3f) {
-                dd_phase_corrections[i] = 0.0f;
-                continue;
-            }
-
-            Complex decision = hardDecision(equalized[i], mod);
-            Complex error_ratio = equalized[i] * std::conj(decision);
-            float phase_err = std::arg(error_ratio);
-
-            // Only store correction if hard decision is likely correct
-            if (std::abs(phase_err) < 0.61f) {
-                dd_phase_corrections[i] = -phase_err;
-            } else {
-                dd_phase_corrections[i] = 0.0f;
-            }
-        }
-    }
-
     // ── MEASURED TOTAL-ERROR LLR NOISE (the only path; its switch ULTRA_LLR_MEASURED_NV went 2026-12-04) ──
     // LLR noise from the frame's own decision residual, as a Gaussian scale
     // mixture — derivation in measured_llr_noise.hpp.
@@ -577,7 +374,7 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
         size_t sym_cells = 0;
         for (size_t i = 0; i < nd; ++i) {
             const int idx = data_carrier_indices[i];
-            const Complex h = use_adaptive ? lms_weights[idx] : channel_estimate[idx];
+            const Complex h = channel_estimate[idx];
             const float p = std::norm(h);
             if (!(p > 1.0e-12f) || !std::isfinite(p)) {
                 continue;
@@ -602,7 +399,7 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
             // Same (MMSE) domain as the (eq, nv) pair the demapper reads.
             auto denomOf = [&](size_t i) {
                 const int idx = data_carrier_indices[i];
-                const Complex h = use_adaptive ? lms_weights[idx] : channel_estimate[idx];
+                const Complex h = channel_estimate[idx];
                 const float p = std::norm(h);
                 return static_cast<double>(p + noise_variance);
             };

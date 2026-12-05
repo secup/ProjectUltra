@@ -58,7 +58,7 @@ it's post-decode delivery/routing only.
 | Pilot LS update + α-smoothing | per-symbol pilot LS, α{1.0/0.5/0.1/0.9} | `channel_equalizer_pilot.cpp:513` | per data symbol | 🟢 |
 | Pilot interpolation (de-sloped linear) | pilots→data carriers, phase-slope compensated | `channel_equalizer_pilot.cpp:1209` / `:945` | per symbol | 🟢 |
 | Wiener/LMMSE 2-D interpolation | time-then-freq 1D LMMSE; TWO-SIDED in time since 2026-12-03 (every pilot of the frame pre-filled into the history before equalizing, `prefillWienerPilots`, called from `processPresynced`, `channel_equalizer_pilot.cpp:122`; the only path since 2026-12-04 - its switch `ULTRA_WIENER_SMOOTHING` and the per-frame Doppler estimate's `ULTRA_WIENER_DOPPLER_EST` were deleted) | `channel_equalizer_pilot.cpp` (`estimateWienerChannel`, `prefillWienerPilots`), `ofdm/wiener_smoothing.hpp` | when scattered pilots negotiated | 🟢 Priors (2026-12-03, BUG-WIENER-PRIOR-TOO-NARROW): robust 2 ms / 1 Hz (ITU Poor); a frame whose LTS selectivity reads FLAT_OR_GOOD / GOOD uses 1 ms (`frame_delay_prior_s_`, `channel_equalizer_lts.cpp`); a confident Good Doppler verdict 0.1 Hz / 1 ms (`streaming_sync_acquisition.cpp`). Was 1 ms / 0.5 Hz and 0.5 ms |
-| Decision-directed channel tracking | DD refine on flat carriers only (95% χ², 9:1 odds) | build `channel_equalizer_equalize.cpp:646`; merge `channel_equalizer_pilot.cpp:934` | QAM8/QAM16 flat | 🟢 (gate `last_fading_index<0.15`, BUG-8PSK-001). **`dd_qam16_*` naming = adaptivity "tell", rename candidate** |
+| ~~Decision-directed channel tracking~~ | 🔴 DELETED 2026-12-04 (8PSK/16QAM Kalman DD refine on flat frames, fading index < 0.15): on AWGN, its only domain, the pilots alone recovered more frames at every waterfall point but one (measure_ack_fer, 5 seeds x 12 groups: 16QAM R3/4 11 dB 411 vs 362 of 480); GUI race neutral. With it the never-applied QPSK DD phase corrections and the never-enabled LMS/RLS adaptive equalizer (`ModemConfig::adaptive_eq_enabled`). Each data carrier's estimate is the pilot (Wiener) interpolation, `channel_equalizer_pilot.cpp` `updateChannelEstimate` | — | — | REMOVED |
 | MMSE equalize (coherent) | `conj(H)·rx/(|H|²+σ²)` + per-carrier post-eq var | `channel_equalizer_equalize.cpp:444` | per symbol | 🟢 (coherent-only since thread A — the differential MMSE early-return was deleted; LMS/RLS branch gated by `config.adaptive_eq_enabled` → cold on default path) |
 | DD per-carrier phase tracking | QPSK/BPSK phase corrections | `channel_equalizer_equalize.cpp:730` | coherent | 🟢 |
 | Per-carrier adaptive LLR scaling | mag-EMA var tracking, fading carriers inflate noise | `ofdm_symbol_demap.cpp:104` | per symbol | 🟢 |
@@ -695,8 +695,9 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
 9. ~~`dd_qam16_*` on the shared coherent-DD path~~ — **DONE 2026-12-04**: renamed `dd_reliability_`,
    `dd_channel_var_`, `dd_measurement_var_`, `dd_channel_observations_` and the geometry-free constants
    `kDdMinPosteriorOdds` (ln 9), `kDdFullPosteriorOdds` (ln 99), `kDdDecisionChiSq95`; replay corpus
-   IDENTICAL. Still open (a real adaptivity question, not a name): the tracker runs for QAM8/QAM16 only
-   (`channel_equalizer_equalize.cpp` `mod == Modulation::QAM8 || mod == Modulation::QAM16`), not 32/64QAM.
+   IDENTICAL. The tracker itself (QAM8/QAM16 only) was then measured and DELETED the same day: it lost
+   frames to the pilots alone on AWGN, its only domain (CHANGELOG 2026-12-04, "the decision-directed
+   channel tracker deleted").
 
 **Codify (env scaffolding → code-derived, per ADAPT bucket):**
 9b. ~~`ULTRA_RETX_TROUGH_PACING` / `ULTRA_TROUGH_DEFER_TC_FRAC`~~ — **DONE: frozen at their defaults
@@ -804,9 +805,8 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
     priors are derived now: the TIME prior from each frame's own pilots (lag-1 correlation through
     Jakes, `channel_equalizer_pilot.cpp:179-189`, bounded by `kRobustDopplerHz` 1 Hz), the delay-spread
     prior from the frame's LTS verdict (robust 2 ms, `kRobustDelaySpreadS`; 1 ms flat/Good; 0.1 Hz /
-    1 ms on a confident Good verdict; BUG-WIENER-PRIOR-TOO-NARROW). Still a constant: the DD tracker's
-    flat-channel gate (`dd_fading_max` 0.15, `channel_equalizer_pilot.cpp`), with the tracker itself
-    under measurement 2026-12-04 (item 9).
+    1 ms on a confident Good verdict; BUG-WIENER-PRIOR-TOO-NARROW). The DD tracker and its flat-channel
+    gate (`dd_fading_max` 0.15) are deleted (item 9).
 
 **Hot-path getenv (DONE 2026-05-30, behavior-neutral):** `robustDelaySpreadS()`/`robustDopplerHz()`
 were called per-carrier inside the Wiener loop (`:243/:287`), and the DD knobs per pilot-interp call

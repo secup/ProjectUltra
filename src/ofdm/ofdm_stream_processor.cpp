@@ -337,19 +337,11 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
     impl_->prev_pilot_logical_indices.clear();
     impl_->pilot_phase_correction = Complex(1, 0);
 
-    // Reset adaptive equalizer state
-    std::fill(impl_->lms_weights.begin(), impl_->lms_weights.end(), Complex(1, 0));
-    std::fill(impl_->last_decisions.begin(), impl_->last_decisions.end(), Complex(0, 0));
-    std::fill(impl_->rls_P.begin(), impl_->rls_P.end(), 1.0f);
 
     impl_->carrier_erasure_flags_.clear();
     impl_->carrier_eq_mag_ema_.clear();
     impl_->resetMeasuredResidual();
     impl_->carrier_eq_mag_var_.clear();
-    impl_->dd_channel_observations_.clear();
-    impl_->dd_measurement_var_.clear();
-    impl_->dd_reliability_.clear();
-    impl_->dd_channel_var_.clear();
     // Every frame starts its Wiener history from its own LTS (seeded at symbol -1 of this
     // frame's time axis, the frame-relative data-symbol index).
     impl_->resetWienerPilotHistory();
@@ -570,10 +562,6 @@ void OFDMDemodulator::reset() {
     impl_->carrier_eq_mag_ema_.clear();
     impl_->resetMeasuredResidual();
     impl_->carrier_eq_mag_var_.clear();
-    impl_->dd_channel_observations_.clear();
-    impl_->dd_measurement_var_.clear();
-    impl_->dd_reliability_.clear();
-    impl_->dd_channel_var_.clear();
     impl_->resetWienerPilotHistory();
     impl_->current_data_symbol_index_ = 0;
     impl_->carrier_phase_initialized = false;
@@ -582,9 +570,6 @@ void OFDMDemodulator::reset() {
     impl_->constellation_valid_air_bits_ = static_cast<size_t>(-1);
     impl_->constellation_capacity_air_bits_ = 0;
 
-    std::fill(impl_->lms_weights.begin(), impl_->lms_weights.end(), Complex(1, 0));
-    std::fill(impl_->last_decisions.begin(), impl_->last_decisions.end(), Complex(0, 0));
-    std::fill(impl_->rls_P.begin(), impl_->rls_P.end(), 1.0f);
 }
 
 } // namespace ultra
