@@ -213,6 +213,11 @@ bool ProtocolEngine::closeGraceActive() const {
     return connection_.closeGraceActive();
 }
 
+bool ProtocolEngine::awaitingConnectAckConfirmation() const {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    return connection_.awaitingConnectAckConfirmation();
+}
+
 bool ProtocolEngine::endCloseGraceForPing() {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     return connection_.endCloseGraceForPing();

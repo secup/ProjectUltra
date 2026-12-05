@@ -310,18 +310,30 @@ public:
     using PingReceivedCallback = std::function<void(float measured_snr)>;
     void setPingReceivedCallback(PingReceivedCallback callback) { ping_received_callback_ = callback; }
 
-    // THE CLOSE GRACE'S IDLE RECEIVER (INV-CLOSE-GRACE-PING-001). After the peer's DISCONNECT the
-    // station stays in the session for a grace, answering a repeated DISCONNECT on the session's
-    // waveform (control-only receive). A PING heard there proves its sender is idle - a peer still
-    // owed the DISCONNECT ACK repeats its DISCONNECT, it does not call - so the station must hear
-    // PINGs too: while active, a third decoder runs the idle receiver (disconnected MC-DPSK, both
-    // bandwidths) beside the session's. It answers only a PING whose payload absence is proven (the
-    // peer's repeated DISCONNECT may be the frame on the air: INV-HALF-DUPLEX-REPLY-001), after the
-    // gate has ended the grace; the PING then goes the idle path (call bandwidth, PING callback).
-    // Any thread; deactivating only stops feeding it, so it is safe from its own callback.
+    // THE IDLE RECEIVER BESIDE A SESSION: a third decoder running the idle receiver (disconnected
+    // MC-DPSK, both bandwidths) beside the session's, for the frames of an idle station that a session
+    // still has to hear. It runs while either reason holds; any thread; deactivating only stops
+    // feeding it, so it is safe from its own callback.
+    //
+    // The close grace (INV-CLOSE-GRACE-PING-001). After the peer's DISCONNECT the station stays in the
+    // session for a grace, answering a repeated DISCONNECT on the session's waveform (control-only
+    // receive). A PING heard there proves its sender is idle - a peer still owed the DISCONNECT ACK
+    // repeats its DISCONNECT, it does not call - so the station must hear PINGs too. It answers only a
+    // PING whose payload absence is proven (the peer's repeated DISCONNECT may be the frame on the
+    // air: INV-HALF-DUPLEX-REPLY-001), after the gate has ended the grace; the PING then goes the idle
+    // path (call bandwidth, PING callback).
     void setCloseGraceReceive(bool active);
     bool closeGraceReceiveActive() const {
-        return close_grace_rx_active_.load(std::memory_order_acquire);
+        return idle_rx_close_grace_.load(std::memory_order_acquire);
+    }
+    // A half-open 500 Hz responder (INV-HANDSHAKE-HALFOPEN-001): its CONNECT_ACK is unconfirmed, and
+    // the caller that missed it repeats its CONNECT. On wideband the session's decoders read that
+    // retry (OFDM and MC-DPSK share the chirp); a 500 Hz session's 500 ms anchor chirp is not the
+    // 500 Hz handshake's 1 s one, so they never find it. The idle receiver delivers a CONNECT it
+    // decodes, as the session's decoders would; the connection replays its cached CONNECT_ACK.
+    void setHalfOpenReceive(bool active);
+    bool halfOpenReceiveActive() const {
+        return idle_rx_half_open_.load(std::memory_order_acquire);
     }
     // The grace's owner ends it for a PING: true when this station is idle now (answer the PING).
     void setCloseGracePingGate(std::function<bool()> gate) { close_grace_ping_gate_ = std::move(gate); }
@@ -661,18 +673,25 @@ private:
     // Dual-listen: the second decoder slot's own decode thread (bound to the object, not the role).
     std::thread rx_listener_thread_;
     std::atomic<bool> rx_listener_running_{false};
-    // The close grace's idle receiver (setCloseGraceReceive): its own decoder and decode thread,
-    // created at the first grace and kept for the engine's life; fed only while active.
-    std::unique_ptr<StreamingDecoder> close_grace_rx_;
-    std::atomic<bool> close_grace_rx_active_{false};
+    // The idle receiver beside a session (setCloseGraceReceive, setHalfOpenReceive): its own decoder
+    // and decode thread, created at its first use and kept for the engine's life; fed only while
+    // one of its reasons holds.
+    std::unique_ptr<StreamingDecoder> idle_rx_;
+    std::atomic<bool> idle_rx_close_grace_{false};
+    std::atomic<bool> idle_rx_half_open_{false};
+    bool idleReceiverActive() const {
+        return idle_rx_close_grace_.load(std::memory_order_acquire) ||
+               idle_rx_half_open_.load(std::memory_order_acquire);
+    }
+    void setIdleReceiveReason(std::atomic<bool>& reason, bool active, const char* why);
     std::function<bool()> close_grace_ping_gate_;
-    std::thread rx_close_grace_thread_;
-    std::atomic<bool> rx_close_grace_running_{false};
-    void configureCloseGraceReceiver();
-    void onCloseGraceFrame(const DecodeResult& result);
-    void processCloseGraceReceiver();
-    void startRxCloseGraceThread();
-    void stopRxCloseGraceThread();
+    std::thread rx_idle_thread_;
+    std::atomic<bool> rx_idle_running_{false};
+    void configureIdleReceiver();
+    void onIdleReceiverFrame(const DecodeResult& result);
+    void processIdleReceiver();
+    void startRxIdleThread();
+    void stopRxIdleThread();
     std::mutex rx_decode_mutex_;
 
     void rxDecodeLoop();

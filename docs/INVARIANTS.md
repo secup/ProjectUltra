@@ -732,6 +732,17 @@ reads it too). **Why:** every wideband CONNECT retry is 16-FSK, so a DBPSK-only 
 (BUG-HALF-OPEN-FALLBACK-STALE-MFSK); two decoders reading one retry would key two CONNECT_ACKs back to
 back. **Test:** `StreamingMCDPSK` (half-open fallback, DBPSK and 16-FSK), `ConnectionAdaptive`
 (`test_duplicate_connect_replays_once_per_peer_transmission`), `DualListenEngine`.
+**500 Hz (2026-12-06):** a 500 Hz session's decoders never find a CONNECT retry: the session's anchor
+chirp is 500 ms and the 500 Hz handshake chirp 1 s (on wideband OFDM and MC-DPSK share one chirp). So
+while the responder awaits confirmation (`Connection::awaitingConnectAckConfirmation`: connected, not the
+initiator, the CONNECT_ACK still cached) on an OFDM_NARROW session, StationCore runs the modem's idle
+receiver beside the session (`ModemEngine::setHalfOpenReceive`, the close grace's receiver), which
+delivers a CONNECT it decodes; the replay-once rule above holds. The retry itself stays on the call's
+bandwidth: the encoder judges and builds the 16-FSK handshake frame on the profile the frame rides, and
+the 4-carrier 500 Hz profile keeps DBPSK (`handshake_mfsk::fits`). Judged on the wideband profile, every
+500 Hz CONNECT retry left as a wideband 16-FSK frame (BUG-NARROW-CONNECT-RETRY-WIDEBAND). **Test:**
+`CallBandwidth` (`connectRetryStaysOnTheCallBandwidth`: the retry is the 500 Hz DBPSK frame, a wideband
+caller's is wideband, a half-open 500 Hz station replays its CONNECT_ACK on 500 Hz).
 
 ### INV-HANDSHAKE-002: only a payload-free PING is decided early
 

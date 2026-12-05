@@ -10,6 +10,28 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: A 500 Hz CONNECT retry stays on 500 Hz, and a half-open 500 Hz responder hears it (BUG-NARROW-CONNECT-RETRY-WIDEBAND)
+
+**What broke.** TNC sweep on ea23b77d, ITU Good 5 dB seed 43, bw_switch: the 500 Hz call never connected. BRAVO answered the first CONNECT and entered the OFDM_NARROW session; ALPHA missed the CONNECT_ACK and retried three times. Two defects:
+- Every retry was a wideband 16-FSK frame: 232 704 samples against the 280 704-sample 500 Hz CONNECT. The encoder judged and built the M-FSK handshake frame on `mc_dpsk_config_`, the wideband profile. `handshake_mfsk::fits` rejects the 4-carrier 500 Hz profile, but it was never asked. This has been so since 2224ed1e (2026-11-22).
+- BRAVO, already in the 500 Hz session, would not have heard a narrowband retry either. A 500 Hz session's anchor chirp is 500 ms and the 500 Hz handshake chirp 1 s, so the session decoder never found it. On wideband the two waveforms share one chirp, which is how the wideband half-open fallback works (INV-HANDSHAKE-HALFOPEN-001).
+
+**What changed.**
+- `StreamingEncoder::encodeFrame` judges and builds the 16-FSK frame on its MC-DPSK waveform's profile. A 500 Hz retry is the 500 Hz DBPSK CONNECT again; wideband frames are byte-identical (the M-FSK path does not read `bits_per_symbol`, the one field the waveform's profile adds).
+- `ModemEngine::transmit` logs "as the M-FSK handshake frame" only when the encoder sent one.
+- The close grace's idle receiver now serves two reasons (`setIdleReceiveReason`; private members renamed `idle_rx_*`, `configureIdleReceiver`, `onIdleReceiverFrame`, `processIdleReceiver`, `start/stopRxIdleThread`). The new reason is a half-open 500 Hz responder:
+  - `Connection::awaitingConnectAckConfirmation()`: connected, not the initiator, the CONNECT_ACK still cached.
+  - On an OFDM_NARROW session, `StationCore::tick` turns on `ModemEngine::setHalfOpenReceive`. The receiver delivers a CONNECT it decodes, and the connection replays the cached ACK (once per transmission, as before).
+
+**Tests.**
+- CTest `CallBandwidth`, new `connectRetryStaysOnTheCallBandwidth`:
+  - a 500 Hz caller's retry is narrowband audio, the same length as its first CONNECT;
+  - a wideband caller's retry is wideband;
+  - a half-open 500 Hz StationCore station replays its CONNECT_ACK on 500 Hz and stays in the session. This check failed with the encoder fix alone.
+- Also passing: `CloseGracePing`, `CloseGracePingBench`, `StreamingMCDPSK`, `ConnectionAdaptive`, `DualListenEngine`, `UltraTncSimAudio`, `EngineConcurrency`, `CliLoopback`, `PingDetector`, `WaveformAgreement`, `DataTurn`.
+- Replay corpus: identical on all 32 bundles.
+- TNC bw_switch A/B at Good 5 dB, seeds 42-49: results to follow.
+
 ## 2026-12-06: CloseGracePing's bench half moves out of the sanitizer job
 
 **What broke.** The Linux ASan/UBSan job has a 60-minute limit. It timed out on two CI runs (9c2a0db9 push, 80bd1387 dispatch) and passed a third at 47 minutes. `CloseGracePing` started last, took 1570 s under ASan and was still running when the job was cancelled. About 85 % of its time goes to the bench half: 160 fresh `ModemEngine` receivers over 3.5 s of noisy audio each.

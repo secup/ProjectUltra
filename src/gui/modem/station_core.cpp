@@ -231,7 +231,10 @@ void StationCore::onConnectionChanged(ConnectionState state, const std::string& 
     state_.store(state, std::memory_order_relaxed);
     // The session (and any close grace in it) is over: no idle receiver beside a session that is
     // gone (tick() starts it while a grace runs). Only a flag: this may run on its own thread.
-    if (state == ConnectionState::DISCONNECTED) modem_.setCloseGraceReceive(false);
+    if (state == ConnectionState::DISCONNECTED) {
+        modem_.setCloseGraceReceive(false);
+        modem_.setHalfOpenReceive(false);
+    }
     // Any real transition out of DISCONNECTED resolves the responder's CONNECT window.
     if (state != ConnectionState::DISCONNECTED) {
         responder_connect_expected_until_ms_.store(0, std::memory_order_relaxed);
@@ -412,6 +415,12 @@ void StationCore::tick() {
     // most; the grace's end stops it at once (onConnectionChanged).
     const bool grace = protocol_.closeGraceActive();
     if (grace != modem_.closeGraceReceiveActive()) modem_.setCloseGraceReceive(grace);
+    // INV-HANDSHAKE-HALFOPEN-001: a 500 Hz responder whose CONNECT_ACK is unconfirmed hears its
+    // caller's repeated CONNECT on the idle receiver - the session's decoders cannot (its anchor chirp
+    // is not the handshake's). Wideband sessions read the retry on their own decoders.
+    const bool half_open = protocol_.awaitingConnectAckConfirmation() &&
+                           modem_.getWaveformMode() == WaveformMode::OFDM_NARROW;
+    if (half_open != modem_.halfOpenReceiveActive()) modem_.setHalfOpenReceive(half_open);
     maybeFireDeferredAck();
 }
 

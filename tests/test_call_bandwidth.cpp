@@ -253,6 +253,60 @@ void stationAnswersEachCallOnItsBandwidth(const std::vector<float>& nping,
     p.abort();
 }
 
+// A CONNECT retry stays on the call's bandwidth (BUG-NARROW-CONNECT-RETRY-WIDEBAND): the M-FSK
+// handshake frame exists only on the wideband profile, and a 500 Hz caller's retry is the 500 Hz DBPSK
+// CONNECT again - until 2026-12-06 it left as a wideband 16-FSK frame. Then the half-open responder:
+// its CONNECT_ACK faded at the caller, which repeats its CONNECT; the station, already in the 500 Hz
+// session, hears the retry and replays the ACK on 500 Hz.
+void connectRetryStaysOnTheCallBandwidth() {
+    ModemEngine narrow_caller;
+    narrow_caller.setLogPrefix("ALPHA");
+    narrow_caller.setNarrowbandControl(true);
+    const auto first = narrow_caller.transmit(connectFrom("ALPHA"));
+    const auto retry = narrow_caller.transmit(connectFrom("ALPHA"));
+    check(narrowAudio(first), "retry: the 500 Hz caller's first CONNECT is narrowband");
+    check(narrowAudio(retry) && retry.size() == first.size(),
+          "retry: its CONNECT retry is the same 500 Hz DBPSK frame (no wideband 16-FSK frame)");
+
+    ModemEngine wide_caller;
+    wide_caller.setLogPrefix("CHARLY");
+    (void)wide_caller.transmit(connectFrom("CHARLY"));
+    check(wideAudio(wide_caller.transmit(connectFrom("CHARLY"))),
+          "retry: a wideband caller's CONNECT retry (the 16-FSK frame) is wideband");
+
+    ModemEngine m;
+    m.setLogPrefix("BRAVO");
+    m.setLocalCallsign("BRAVO");
+    m.setSynchronousMode(true);
+    protocol::ConnectionConfig cfg;
+    protocol::ProtocolEngine p(cfg);
+    p.setLocalCallsign("BRAVO");
+    StationCore core(m, p);
+    std::vector<std::vector<float>> keyed;
+    WaveformMode negotiated = WaveformMode::AUTO;
+    StationFrontend fe;
+    fe.queue_tx = [&](const std::vector<float>& samples, const char*, bool, bool) {
+        keyed.push_back(samples);
+        return true;
+    };
+    fe.tx_active = [] { return false; };
+    fe.on_mode_negotiated = [&](WaveformMode mode) { negotiated = mode; };
+    core.install(std::move(fe));
+
+    hear(m, onAir(narrowPing(), 41), &p, &core);
+    hear(m, onAir(first, 42, 6.0), &p, &core);
+    check(p.getState() == ConnectionState::CONNECTED && negotiated == WaveformMode::OFDM_NARROW &&
+              !keyed.empty() && narrowAudio(keyed.back()),
+          "retry: the station answers the first CONNECT on 500 Hz and enters the 500 Hz session");
+    const size_t acks = keyed.size();
+    hear(m, onAir(retry, 43, 6.0), &p, &core);
+    check(keyed.size() == acks + 1 && narrowAudio(keyed.back()),
+          "retry: the half-open 500 Hz station replays its CONNECT_ACK on 500 Hz");
+    check(p.getState() == ConnectionState::CONNECTED && negotiated == WaveformMode::OFDM_NARROW,
+          "retry: ... and stays in the 500 Hz session");
+    p.abort();
+}
+
 }  // namespace
 
 int main() {
@@ -265,6 +319,7 @@ int main() {
     for (const double rx_gain_db : {-40.0, 0.0, 10.0}) narrowThenWidePing(nping, wping, rx_gain_db);
     narrowSessionThenWideCaller(nping, wping);
     stationAnswersEachCallOnItsBandwidth(nping, wping);
+    connectRetryStaysOnTheCallBandwidth();
 
     std::printf("%s\n", failures == 0 ? "CallBandwidth: PASS" : "CallBandwidth: FAIL");
     return failures == 0 ? 0 : 1;

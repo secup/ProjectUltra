@@ -320,18 +320,23 @@ std::vector<float> StreamingEncoder::encodeFrame(const Bytes& frame_data, bool l
     const bool is_mc_dpsk = (mode_ == protocol::WaveformMode::MC_DPSK);
 
     // M-FSK handshake frame (handshake_mfsk.hpp): the same ConnectFrame as one R1/2 codeword over
-    // 16-FSK, the same span as the DBPSK frame. The header's codeword count says 1.
+    // 16-FSK, the same span as the DBPSK frame. The header's codeword count says 1. Judged and built
+    // on the profile the frame rides: a 500 Hz station's handshake is on the narrowband carriers,
+    // which fail the M-FSK tone spacing and keep DBPSK. Judged on the wideband profile, every 500 Hz
+    // CONNECT retry left as a wideband 16-FSK frame that a 500 Hz peer never hears
+    // (BUG-NARROW-CONNECT-RETRY-WIDEBAND).
     const bool want_mfsk = handshake_mfsk_once_;
     handshake_mfsk_once_ = false;
     last_frame_handshake_mfsk_ = false;
-    if (want_mfsk && is_mc_dpsk && frame_data.size() > v2::ControlFrame::SIZE &&
+    const auto* mc_waveform = dynamic_cast<const MCDPSKWaveform*>(waveform_.get());
+    if (want_mfsk && is_mc_dpsk && mc_waveform && frame_data.size() > v2::ControlFrame::SIZE &&
         frame_data.size() >= v2::DataFrame::HEADER_SIZE &&
         v2::isConnectFrame(static_cast<v2::FrameType>(frame_data[2])) &&
-        handshake_mfsk::fits(mc_dpsk_config_)) {
+        handshake_mfsk::fits(mc_waveform->getConfig())) {
         const Bytes tx = handshake_mfsk::wireBytes(frame_data);
         const Bytes encoded = v2::encodeFixedFrame(tx, v2::kHandshakeMfskRate,
                                                    v2::kHandshakeMfskCodewords);
-        MCDPSKWaveform mfsk(handshake_mfsk::configFor(mc_dpsk_config_));
+        MCDPSKWaveform mfsk(handshake_mfsk::configFor(mc_waveform->getConfig()));
         const Samples preamble = mfsk.generatePreamble();
         const Samples modulated = mfsk.modulate(encoded);
         std::vector<float> result;

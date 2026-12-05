@@ -346,6 +346,11 @@ public:
     // close's) and this station only re-acknowledges a repeat of it. The station hears PINGs there
     // too (INV-CLOSE-GRACE-PING-001).
     bool closeGraceActive() const { return close_.grace; }
+    // A responder whose CONNECT_ACK the initiator has not yet confirmed: it replays the cached ACK to a
+    // repeated CONNECT from its caller (INV-HANDSHAKE-HALFOPEN-001).
+    bool awaitingConnectAckConfirmation() const {
+        return state_ == ConnectionState::CONNECTED && !is_initiator_ && !connect_ack_frame_.empty();
+    }
     // A PING heard during that grace: its sender is idle - a peer still owed our DISCONNECT ACK
     // repeats its DISCONNECT, it does not call - so the grace ends here, and the caller answers the
     // PING as an idle station does. True when this station is idle now (DISCONNECTED).

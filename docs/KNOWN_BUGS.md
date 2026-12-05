@@ -18,12 +18,43 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 | P | entries |
 |---|---|
 | P1 | none |
-| P2 | BUG-DISCONNECT-GRACE-DEAF-TO-PING (fix in progress), BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
-| P3 | every other entry below |
-| P4 | BUG-FOLLOW-STAYS-MCDPSK-ON-GOOD-10DB and "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK |
+| P2 | BUG-NARROW-CONNECT-RETRY-WIDEBAND (fix in verification), BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
+| P3 | every other entry below, BUG-FOLLOW-STAYS-MCDPSK-ON-GOOD-10DB (TNC list, reproduced 2026-12-06) |
+| P4 | "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK |
 
 NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2 and fixed 2026-12-06, GUI race pending). Rig-only (no GUI race settles them):
 BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PROBE-COST.
+
+### BUG-NARROW-CONNECT-RETRY-WIDEBAND (fix in verification, 2026-12-06) — P2 (500 Hz connect): every 500 Hz CONNECT retry went out wideband, and a half-open 500 Hz responder could not hear one
+
+Found in the TNC sweep on ea23b77d, ITU Good 5 dB seed 43, bw_switch. ALPHA called on 500 Hz. BRAVO
+decoded the CONNECT at 11.9 s, answered, and entered the OFDM_NARROW session; ALPHA never decoded the
+CONNECT_ACK. ALPHA's three retries (44.6, 97.8, 139.9 s) were each "the M-FSK handshake frame":
+232 704 samples, against the 280 704-sample 500 Hz DBPSK CONNECT. BRAVO's narrowband chirp search
+peaked at 0.08-0.14 through all of them, and ALPHA timed out at 180 s.
+
+Two defects:
+- **The retry left the call's bandwidth.** `StreamingEncoder::encodeFrame` judged and built the
+  16-FSK frame on `mc_dpsk_config_`, the wideband profile, whatever profile the frame rode.
+  `handshake_mfsk.hpp` says the 4-carrier 500 Hz profile fails the tone spacing and keeps DBPSK; the
+  encoder never asked it. Since 2224ed1e (2026-11-22, v0.6.4) every CONNECT retry from a 500 Hz station
+  has been a wideband chirp and wideband tones. Through a real 500 Hz IF filter it barely reaches the
+  peer; without one, an idle peer answers the chirp it heard, wideband.
+- **A half-open 500 Hz responder could not hear a retry anyway.** On wideband, OFDM and MC-DPSK share
+  the chirp, so the session's decoders read a repeated CONNECT and the cached CONNECT_ACK is replayed
+  (INV-HANDSHAKE-HALFOPEN-001). A 500 Hz session's anchor chirp is 500 ms and the 500 Hz handshake
+  chirp 1 s: the session decoder never found it ("Down chirp NOT found", corr 0.106 on a clean retry in
+  CTest CallBandwidth).
+
+Fix:
+- The encoder judges and builds the 16-FSK frame on its MC-DPSK waveform's profile, so a 500 Hz retry
+  is the 500 Hz DBPSK CONNECT again; wideband frames are byte-identical.
+- While a responder awaits confirmation (`Connection::awaitingConnectAckConfirmation`) on an OFDM_NARROW
+  session, StationCore runs the modem's idle receiver beside the session (`ModemEngine::setHalfOpenReceive`,
+  the close grace's receiver). It delivers a CONNECT it decodes, and the connection replays the ACK.
+
+Test: CTest `CallBandwidth` (`connectRetryStaysOnTheCallBandwidth`). Measurement: TNC bw_switch, Good
+5 dB, seeds 42-49, A = ea23b77d against B (results to follow).
 
 ### BUG-NARROW-CLOSE-TIMED-ON-DATA-RTO (open, 2026-12-06) — P3 (close latency, 500 Hz): the 500 Hz close is timed on the DATA frame's ARQ timeout, and its key-down leaves out the chirp anchor
 
@@ -322,6 +353,29 @@ narrowband receiver became its own entry (BUG-STICKY-NARROWBAND-DETECTION, fixed
   possible: a session that connected on MC-DPSK has `follow_spell_fading_` NaN and classifies on the
   handshake pool (`rateSelectionFadingIndex`, `connection.hpp:808-812`). Close if the next TNC marathon
   at Good 10 dB does not show it.
+  **REPRODUCED 2026-12-06, P4 -> P3:** TNC sweep on ea23b77d, ITU Good 5 dB seed 42, bulk_then_short.
+  The CONNECT met a fade: two DBPSK copies failed and the 16-FSK retry decoded at -4.3 dB. Its own
+  fading index, 0.99, was the only fading reading of the session. The pick was Robust-Mid at sel
+  -1.4 dB, correct at that SNR. Every follow pick in the next 590 s then classified on that 0.99
+  (Moderate, shrunk to 0.86-0.92 by the cluster count), so the follow floor stayed at 14 dB through
+  burst selections of 1-10 dB. The session stayed on 16-FSK-F / DQPSK at 39-147 bps and moved 3.3 of
+  6 KB in 600 s. Seed 43 connected on OFDM (fading 0.23) and passed in 305 s.
+
+  Why nothing refreshed the class:
+  - In a session, MC-DPSK frames publish no fading (`noteDecodedFrameFadingIndex` notes it only for
+    handshake frames and OFDM data frames).
+  - The dual-listen OFDM listener reads each MC-DPSK burst's training as an LTS. Its "single frame"
+    index on that is garbage (0.923, 0.000; `no pair evidence; chi=0.5`), but its decode fails, so
+    nothing reaches the class.
+  - Publishing the MC-DPSK demodulator's own index would not fix it as it stands. The DBPSK-path
+    temporal term read 16-FSK frames at 5-80 (medians across the sweep's sessions, tails 200-1000),
+    and the connect-time 16-FSK index does not separate the classes on one reading: Good read
+    0.36 / 0.49 / 0.99, Moderate 0.59.
+
+  Fix direction: an MC-DPSK class estimator calibrated against the OFDM class scale, per frame
+  modulation (16-FSK tones vs DPSK carriers), pooled over the spell like the handshake pool. Measure
+  its Good / Moderate / AWGN distributions at -5..10 dB before wiring it in. Until then, a single
+  handshake reading decides the class of a whole MC-DPSK session.
 - **Interactive turn cost** (P2, by design for now): a direction change costs the TNC's 1.5 s
   bulk-quiet staging + the TURN_REQUEST/TURNOVER exchange (two full-anchor control frames) + the data-turn
   guard: a short reply takes ~10 s (AWGN 10 dB, TNC ping-pong) against ~4 s for a same-direction message.

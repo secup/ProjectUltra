@@ -176,15 +176,15 @@ void ModemEngine::notePingHeard(float snr_db, float cfo_hz, bool narrow) {
 }
 
 // ============================================================================
-// THE CLOSE GRACE'S IDLE RECEIVER (INV-CLOSE-GRACE-PING-001)
+// THE IDLE RECEIVER BESIDE A SESSION (INV-CLOSE-GRACE-PING-001, INV-HANDSHAKE-HALFOPEN-001)
 // ============================================================================
 
 // The receiver an idle station runs, as setConnected(false) leaves the primary: disconnected MC-DPSK
 // on the engine's profile, the wideband chirp first and the 500 Hz one as its dual listen
 // (INV-CALL-BANDWIDTH-001), a new handshake era. Off its decode thread: every step is deferred to it
 // or taken under the ring's mutex, as for the dual-listen listener.
-void ModemEngine::configureCloseGraceReceiver() {
-    StreamingDecoder* d = close_grace_rx_.get();
+void ModemEngine::configureIdleReceiver() {
+    StreamingDecoder* d = idle_rx_.get();
     d->requestHandshakeMfskClear();
     d->setHandshakeConfirmationPending(false);
     d->reset();
@@ -197,31 +197,53 @@ void ModemEngine::configureCloseGraceReceiver() {
 }
 
 void ModemEngine::setCloseGraceReceive(bool active) {
+    setIdleReceiveReason(idle_rx_close_grace_, active, "Close grace");
+}
+
+void ModemEngine::setHalfOpenReceive(bool active) {
+    setIdleReceiveReason(idle_rx_half_open_, active, "Half-open");
+}
+
+// One reason to run the idle receiver comes or goes. It starts fresh (a new idle era) only when no
+// other reason already runs it, and stops being fed when the last one goes.
+void ModemEngine::setIdleReceiveReason(std::atomic<bool>& reason, bool active, const char* why) {
     if (!active) {
-        if (close_grace_rx_active_.exchange(false, std::memory_order_acq_rel)) {
-            LOG_MODEM(INFO, "[%s] Close grace: idle receiver stopped", log_prefix_.c_str());
+        if (reason.exchange(false, std::memory_order_acq_rel)) {
+            LOG_MODEM(INFO, "[%s] %s: idle receiver %s", log_prefix_.c_str(), why,
+                      idleReceiverActive() ? "kept for its other use" : "stopped");
         }
         return;
     }
-    if (close_grace_rx_active_.load(std::memory_order_acquire)) return;
-    if (!close_grace_rx_) {
-        close_grace_rx_ = std::make_unique<StreamingDecoder>();
-        close_grace_rx_->setRealTimeAudio(true);
-        close_grace_rx_->setLogPrefix(log_prefix_ + "/idle");
-        // Its one output is a PING: every decoded result passes onCloseGraceFrame (a PING emits the
-        // frame callback before the PING callback, with its verdict's evidence).
-        close_grace_rx_->setFrameCallback([this](const DecodeResult& r) { onCloseGraceFrame(r); });
+    if (reason.load(std::memory_order_acquire)) return;
+    if (!idle_rx_) {
+        idle_rx_ = std::make_unique<StreamingDecoder>();
+        idle_rx_->setRealTimeAudio(true);
+        idle_rx_->setLogPrefix(log_prefix_ + "/idle");
+        // Every decoded result passes onIdleReceiverFrame, which keeps what a reason asks for (a PING
+        // emits the frame callback before the PING callback, with its verdict's evidence).
+        idle_rx_->setFrameCallback([this](const DecodeResult& r) { onIdleReceiverFrame(r); });
     }
-    configureCloseGraceReceiver();
-    close_grace_rx_active_.store(true, std::memory_order_release);
-    startRxCloseGraceThread();
-    LOG_MODEM(INFO, "[%s] Close grace: idle receiver listening for PINGs beside the session's %s",
-              log_prefix_.c_str(), protocol::waveformModeToString(waveform_mode_));
+    if (!idleReceiverActive()) configureIdleReceiver();
+    reason.store(true, std::memory_order_release);
+    startRxIdleThread();
+    LOG_MODEM(INFO, "[%s] %s: idle receiver listening for %s beside the session's %s",
+              log_prefix_.c_str(), why, &reason == &idle_rx_half_open_ ? "the caller's CONNECT" : "PINGs",
+              protocol::waveformModeToString(waveform_mode_));
 }
 
-void ModemEngine::onCloseGraceFrame(const DecodeResult& r) {
-    if (!r.is_ping || !r.success) return;  // frames are the session decoders' to deliver
-    if (!close_grace_rx_active_.load(std::memory_order_acquire)) return;
+void ModemEngine::onIdleReceiverFrame(const DecodeResult& r) {
+    if (!r.success) return;  // frames are the session decoders' to deliver
+    if (r.frame_type == v2::FrameType::CONNECT && idle_rx_half_open_.load(std::memory_order_acquire)) {
+        // The caller repeats the CONNECT whose ACK it missed: delivered as the session's decoders
+        // would deliver it, mirroring its framing for the replayed ACK (as wireDecoderCoreCallbacks).
+        LOG_MODEM(INFO, "[%s/idle] Half-open: CONNECT heard beside the %s session (SNR %.1f dB)",
+                  log_prefix_.c_str(), protocol::waveformModeToString(waveform_mode_), r.snr_db);
+        peer_handshake_mfsk_.store(r.handshake_mfsk, std::memory_order_relaxed);
+        peer_handshake_fast_.store(r.handshake_fast, std::memory_order_relaxed);
+        if (deliverFrame(r)) notifyFrameParsed(r.frame_data, r.frame_type);
+        return;
+    }
+    if (!r.is_ping || !idle_rx_close_grace_.load(std::memory_order_acquire)) return;
     if (!r.ping_payload_absence_proven) {
         // The peer's repeated DISCONNECT is the frame this grace waits for: a chirp whose window
         // only reads as noise may be its anchor (an OFDM anchor at low SNR reads so: the LTS test
@@ -231,7 +253,7 @@ void ModemEngine::onCloseGraceFrame(const DecodeResult& r) {
                   log_prefix_.c_str());
         return;
     }
-    const bool narrow = close_grace_rx_->getDetectedBandwidth() == BandwidthMode::NARROW;
+    const bool narrow = idle_rx_->getDetectedBandwidth() == BandwidthMode::NARROW;
     LOG_MODEM(INFO, "[%s/idle] Close grace: %s PING heard (SNR %.1f dB) - its sender is idle",
               log_prefix_.c_str(), narrow ? "narrowband" : "wideband", r.snr_db);
     // The grace ends first (the session's end resets the call's bandwidth); then the PING is an
@@ -244,30 +266,31 @@ void ModemEngine::onCloseGraceFrame(const DecodeResult& r) {
     notePingHeard(r.snr_db, r.cfo_hz, narrow);
 }
 
-// One pass of the idle receiver: decode, then drop its queue - a PING went through
-// onCloseGraceFrame, and nothing it decodes is this session's evidence or the station's statistics.
-void ModemEngine::processCloseGraceReceiver() {
-    StreamingDecoder* decoder = close_grace_rx_.get();
+// One pass of the idle receiver: decode, then drop its queue - what a reason asks for went through
+// onIdleReceiverFrame, and nothing else it decodes is this session's evidence or the station's
+// statistics.
+void ModemEngine::processIdleReceiver() {
+    StreamingDecoder* decoder = idle_rx_.get();
     if (decoder == nullptr) return;
     decoder->processBuffer();
     while (decoder->hasFrame()) (void)decoder->getFrame();
 }
 
-void ModemEngine::startRxCloseGraceThread() {
-    if (!close_grace_rx_ || synchronous_mode_ || rx_close_grace_running_) return;
-    rx_close_grace_running_ = true;
-    rx_close_grace_thread_ = std::thread([this] {
+void ModemEngine::startRxIdleThread() {
+    if (!idle_rx_ || synchronous_mode_ || rx_idle_running_) return;
+    rx_idle_running_ = true;
+    rx_idle_thread_ = std::thread([this] {
         // Not fed while inactive: processBuffer then waits on its own condition variable.
-        while (rx_close_grace_running_) processCloseGraceReceiver();
+        while (rx_idle_running_) processIdleReceiver();
     });
 }
 
-void ModemEngine::stopRxCloseGraceThread() {
-    if (!rx_close_grace_running_) return;
-    rx_close_grace_running_ = false;
-    if (close_grace_rx_) close_grace_rx_->stop();
-    if (rx_close_grace_thread_.joinable()) rx_close_grace_thread_.join();
-    if (close_grace_rx_) close_grace_rx_->clearShutdown();
+void ModemEngine::stopRxIdleThread() {
+    if (!rx_idle_running_) return;
+    rx_idle_running_ = false;
+    if (idle_rx_) idle_rx_->stop();
+    if (rx_idle_thread_.joinable()) rx_idle_thread_.join();
+    if (idle_rx_) idle_rx_->clearShutdown();
 }
 
 // The protocol's decoder callbacks, on every slot: the failure reports only from the primary.

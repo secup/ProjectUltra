@@ -23,7 +23,7 @@ void ModemEngine::setSynchronousMode(bool enabled) {
 
     if (enabled) {
         // Stop decode threads — caller will drive processRxBuffer() directly
-        stopRxCloseGraceThread();
+        stopRxIdleThread();
         stopRxListenerThread();
         stopRxDecodeThread();
         LOG_MODEM(INFO, "[%s] Synchronous RX mode enabled (no decode thread)", log_prefix_.c_str());
@@ -31,7 +31,7 @@ void ModemEngine::setSynchronousMode(bool enabled) {
         // Restart decode threads for async operation
         startRxDecodeThread();
         startRxListenerThread();
-        startRxCloseGraceThread();
+        startRxIdleThread();
         LOG_MODEM(INFO, "[%s] Asynchronous RX mode enabled (decode thread)", log_prefix_.c_str());
     }
 }
@@ -68,9 +68,9 @@ void ModemEngine::processRxBuffer() {
         decoder->processBuffer();
         drainDecodedFrames(decoder);
     }
-    // The close grace's idle receiver, while it runs (INV-CLOSE-GRACE-PING-001).
-    if (close_grace_rx_active_.load(std::memory_order_acquire)) {
-        processCloseGraceReceiver();
+    // The idle receiver beside the session, while it runs (close grace, half-open 500 Hz responder).
+    if (idleReceiverActive()) {
+        processIdleReceiver();
     }
 }
 
@@ -214,9 +214,9 @@ void ModemEngine::feedAudio(const float* samples, size_t count) {
     if (StreamingDecoder* listener = streaming_decoder_.listener()) {
         listener->feedAudio(samples, count);
     }
-    // The close grace's idle receiver hears it too while the grace runs (INV-CLOSE-GRACE-PING-001).
-    if (close_grace_rx_active_.load(std::memory_order_acquire) && close_grace_rx_) {
-        close_grace_rx_->feedAudio(samples, count);
+    // The idle receiver beside the session hears it too while it runs.
+    if (idleReceiverActive() && idle_rx_) {
+        idle_rx_->feedAudio(samples, count);
     }
 
     // Carrier sense (listen-before-talk): feed the shared detector the same RX

@@ -101,7 +101,7 @@ ModemEngine::ModemEngine(const MultiCarrierDPSKConfig& mc_dpsk_config) {
 }
 
 ModemEngine::~ModemEngine() {
-    stopRxCloseGraceThread();
+    stopRxIdleThread();
     stopRxListenerThread();
     stopRxDecodeThread();
 }
@@ -110,7 +110,7 @@ void ModemEngine::setLogPrefix(const std::string& prefix) {
     log_prefix_ = prefix;
     if (StreamingDecoder* d = streaming_decoder_.slot(0)) d->setLogPrefix(prefix);
     if (StreamingDecoder* d = streaming_decoder_.slot(1)) d->setLogPrefix(prefix + "/listen");
-    if (close_grace_rx_) close_grace_rx_->setLogPrefix(prefix + "/idle");
+    if (idle_rx_) idle_rx_->setLogPrefix(prefix + "/idle");
 }
 
 void ModemEngine::setLocalCallsign(const std::string& call) {
@@ -346,10 +346,12 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
                   protocol::v2::frameTypeToString(header.type),
                   use_light ? "LIGHT" : "FULL");
     }
-    if (!is_ofdm && header.valid && data.size() > protocol::v2::ControlFrame::SIZE &&
+    const bool handshake_frame =
+        !is_ofdm && header.valid && data.size() > protocol::v2::ControlFrame::SIZE &&
         (header.type == protocol::v2::FrameType::CONNECT ||
          header.type == protocol::v2::FrameType::CONNECT_ACK ||
-         header.type == protocol::v2::FrameType::CONNECT_NAK)) {
+         header.type == protocol::v2::FrameType::CONNECT_NAK);
+    if (handshake_frame) {
         const int connect_tx_index = header.type == protocol::v2::FrameType::CONNECT
             ? handshake_connect_tx_count_.fetch_add(1, std::memory_order_relaxed)
             : -1;
@@ -363,15 +365,16 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
                  : peer_handshake_fast_.load(std::memory_order_relaxed));
         streaming_encoder_->setHandshakeMfskOnce(mfsk);
         streaming_encoder_->setHandshakeFastOnce(fast);
-        if (mfsk) {
-            LOG_MODEM(INFO, "[%s] TX %s as the M-FSK handshake frame (%s)", log_prefix_.c_str(),
-                      protocol::v2::frameTypeToString(header.type),
-                      header.type == protocol::v2::FrameType::CONNECT ? "a retry"
-                                                                       : "answering an M-FSK CONNECT");
-        }
     }
     auto samples = use_light ? streaming_encoder_->encodeFrameLight(data)
                              : streaming_encoder_->encodeFrame(data);
+    // What went on the air: the 500 Hz profile has no M-FSK frame and keeps DBPSK (handshake_mfsk::fits).
+    if (handshake_frame && streaming_encoder_->lastFrameWasHandshakeMfsk()) {
+        LOG_MODEM(INFO, "[%s] TX %s as the M-FSK handshake frame (%s)", log_prefix_.c_str(),
+                  protocol::v2::frameTypeToString(header.type),
+                  header.type == protocol::v2::FrameType::CONNECT ? "a retry"
+                                                                   : "answering an M-FSK CONNECT");
+    }
     const size_t mcdpsk_chirp_span = streaming_encoder_->takeMcDpskChirpSpan();
 
     if (samples.empty()) {
@@ -1225,9 +1228,9 @@ void ModemEngine::clearRxBuffer(bool for_tx_echo) {
         }
         d->reset(/*reset_doppler_coherence=*/false);
     });
-    // The close grace's idle receiver is an MC-DPSK decoder: cleared like one.
-    if (close_grace_rx_active_.load(std::memory_order_acquire) && close_grace_rx_) {
-        close_grace_rx_->reset(/*reset_doppler_coherence=*/false);
+    // The idle receiver beside the session is an MC-DPSK decoder: cleared like one.
+    if (idleReceiverActive() && idle_rx_) {
+        idle_rx_->reset(/*reset_doppler_coherence=*/false);
     }
 }
 

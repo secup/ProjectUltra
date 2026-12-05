@@ -102,6 +102,7 @@ public:
     // there too, and a PING ends it (INV-CLOSE-GRACE-PING-001). endCloseGraceForPing returns true
     // when the station is idle afterwards and answers the PING.
     bool closeGraceActive() const;
+    bool awaitingConnectAckConfirmation() const;
     bool endCloseGraceForPing();
     void setDataReceivedCallback(DataReceivedCallback cb);
 
