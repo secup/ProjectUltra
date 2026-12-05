@@ -558,6 +558,46 @@ def sc_reconnect(rig):
     check_quiet_after(rig)
 
 
+def session_waveforms(rig, station):
+    """The waveform of every session a station initiated, in order, from its log."""
+    path = os.path.join(rig.out, f"{station}.log")
+    out = []
+    with open(path, errors="replace") as f:
+        for line in f:
+            if "Connection: Connected to " in line and "waveform=" in line:
+                out.append(line.split("waveform=", 1)[1].split(",", 1)[0])
+    return out
+
+
+def sc_bw_switch(rig):
+    """A 500 Hz call, then a wideband call, to the same long-running BRAVO: the bandwidth a
+    station answers on is the call's, not the station's (BUG-STICKY-NARROWBAND-DETECTION)."""
+    a, b = rig.alpha, rig.bravo
+    setup(rig)
+    _, r = a.command("BW500")
+    if r != "OK":
+        raise Fail(f"ALPHA: BW500 -> {r}")
+    connect(rig, label="connect_500", timeout=180)
+    deliver(rig, a, b, msg_bytes(50, 1001), "s1_500hz_a2b_50B", rig.args.msg_timeout)
+    disconnect(rig, a, label="disconnect_500")
+    time.sleep(3)
+    _, r = a.command("BW2300")
+    if r != "OK":
+        raise Fail(f"ALPHA: BW2300 -> {r}")
+    connect(rig, label="connect_wide")
+    deliver(rig, a, b, msg_bytes(50, 1002), "s2_wide_a2b_50B", rig.args.msg_timeout)
+    disconnect(rig, a, label="disconnect_wide")
+    # Both ends run the waveform the initiator logs at CONNECT_ACK (handleConnectAck).
+    wf = session_waveforms(rig, "alpha")
+    rig.metric("session_waveforms", "/".join(wf))
+    if len(wf) < 2:
+        raise Fail(f"ALPHA: expected two sessions in its log, found {wf}")
+    if wf[0] != "OFDM-NARROW":
+        raise Fail(f"the 500 Hz call ran {wf[0]}, not OFDM-NARROW (scenario invalid)")
+    if wf[1] == "OFDM-NARROW":
+        raise Fail("BRAVO answered the wideband caller on 500 Hz (narrowband detection stuck)")
+
+
 def sc_abort(rig):
     """ABORT in the middle of a big send: both ends free, and a new session works."""
     a, b = rig.alpha, rig.bravo
@@ -892,6 +932,7 @@ SCENARIOS = {
     "chunked": sc_chunked,
     "bulk_then_short": sc_bulk_then_short,
     "reconnect": sc_reconnect,
+    "bw_switch": sc_bw_switch,
     "abort": sc_abort,
     "noanswer": sc_noanswer,
     "not_listening": sc_not_listening,
