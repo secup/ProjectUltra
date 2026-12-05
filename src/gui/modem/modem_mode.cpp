@@ -351,6 +351,9 @@ void ModemEngine::setConnected(bool connected) {
         data_code_rate_ = CodeRate::R1_4;
         peer_cfo_hz_ = 0.0f;
         peer_cfo_known_ = false;
+        // The session's call is over: the next one decides its own bandwidth (the decoder's half
+        // ran in its reset and setMode above).
+        setCallNarrowband(false);
 
         // Keep using connected waveform for the next TX (DISCONNECT ACK)
         // Save the current negotiated waveform BEFORE it might be reset

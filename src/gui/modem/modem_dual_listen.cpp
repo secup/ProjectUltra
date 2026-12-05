@@ -81,6 +81,12 @@ void ModemEngine::wireDecoderCoreCallbacks(StreamingDecoder* decoder) {
             if (result.frame_type == v2::FrameType::CONNECT ||
                 result.frame_type == v2::FrameType::CONNECT_ACK ||
                 result.frame_type == v2::FrameType::CONNECT_NAK) {
+                // A handshake frame heard while not connected names the call's bandwidth too, before
+                // the reply is built inside this delivery (a CONNECT whose PING was missed, or a
+                // third station's PING heard between our PONG and the CONNECT).
+                if (!connected_ && streaming_decoder_.isPrimary(decoder)) {
+                    setCallNarrowband(decoder->getDetectedBandwidth() == BandwidthMode::NARROW);
+                }
                 peer_handshake_mfsk_.store(result.handshake_mfsk, std::memory_order_relaxed);
                 peer_handshake_fast_.store(result.handshake_fast, std::memory_order_relaxed);
                 if (result.frame_type != v2::FrameType::CONNECT) {
@@ -135,12 +141,17 @@ void ModemEngine::wireDecoderCoreCallbacks(StreamingDecoder* decoder) {
         if (!streaming_decoder_.isPrimary(decoder)) {
             return;  // a listener runs only inside a session
         }
-        // If narrowband chirp detected, switch control waveform for PONG/CONNECT_ACK
-        if (decoder->getDetectedBandwidth() == BandwidthMode::NARROW) {
-            if (streaming_encoder_) {
-                streaming_encoder_->setNarrowbandControl(true);
+        // The call's bandwidth is this chirp's, both ways: the PONG / CONNECT that answers it goes
+        // on the band it came on (BUG-STICKY-NARROWBAND-DETECTION: a narrowband PING switched the
+        // control frames to narrowband for good).
+        {
+            const bool narrow = decoder->getDetectedBandwidth() == BandwidthMode::NARROW;
+            if (narrow != narrowbandCall()) {
+                LOG_MODEM(INFO, "[%s] %s chirp heard: control frames for this call go %s",
+                          log_prefix_.c_str(), narrow ? "Narrowband" : "Wideband",
+                          narrow ? "narrowband" : "wideband");
             }
-            LOG_MODEM(INFO, "Narrowband chirp detected, switching control waveform");
+            setCallNarrowband(narrow);
         }
         {
             // The physical in-band reading the operator sees, never the chirp-correlation proxy.

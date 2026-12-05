@@ -356,8 +356,16 @@ public:
     // Check if last detected chirp was narrowband (valid after ping callback)
     bool isNarrowbandDetected() const;
 
-    // Switch encoder to narrowband control chirps (for initiator forcing OFDM_NARROW)
+    // The OPERATOR's bandwidth (the 500 Hz selection, a forced OFDM_NARROW, the TNC's BW500):
+    // narrowband control frames on every call. A call's own bandwidth is the engine's to follow
+    // (BUG-STICKY-NARROWBAND-DETECTION): the chirp of each PING / PONG and handshake frame heard
+    // while not connected decides the call's, until the call ends (endCall). Control frames go
+    // narrowband when either asks.
     void setNarrowbandControl(bool narrowband);
+    // The call is over (its session ended, or a handshake that never became one): the next call
+    // decides its own bandwidth. setConnected(false), reset() and our own PING end it too.
+    void endCall();
+    bool narrowbandCall() const { return call_narrowband_.load(std::memory_order_acquire); }
 
     void reset();
     // Clear RX audio buffer (use before TX to prevent echo). for_tx_echo=true marks the
@@ -721,6 +729,15 @@ private:
     // is weak, where M-FSK reaches ~6 dB further in the same airtime. A CONNECT_ACK / CONNECT_NAK
     // answers in the modulation of the CONNECT it answers. Counted per PING cycle.
     std::atomic<int> handshake_connect_tx_count_{0};
+    // Control-frame bandwidth (setNarrowbandControl / endCall): the operator's and the call's.
+    // control_bandwidth_mutex_ orders the encoder rebuild between the decode thread (a chirp heard)
+    // and the front end's thread (an operator setting, a session end).
+    std::atomic<bool> operator_narrowband_control_{false};
+    std::atomic<bool> call_narrowband_{false};
+    std::mutex control_bandwidth_mutex_;
+    bool control_narrowband_applied_ = false;  // what the encoder has; under the mutex
+    void setCallNarrowband(bool narrowband);
+    void applyControlBandwidth(bool force);
     std::atomic<bool> peer_handshake_mfsk_{false};
     // The peer's last handshake frame was the FAST frame: the reply mirrors it.
     std::atomic<bool> peer_handshake_fast_{false};

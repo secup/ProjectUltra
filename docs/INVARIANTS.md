@@ -1340,6 +1340,21 @@ not talk to a TNC in narrowband (BUG-GUI-NARROW-WIDEBAND-GEOMETRY).
 
 ## Narrowband Invariants (coherent OFDM_NARROW, 2026-11-10)
 
+### INV-CALL-BANDWIDTH-001: the bandwidth a station answers on is the call's, never the station's (2026-12-06)
+**Rule:** an idle receiver hears both bandwidths: its waveform's own chirp, then the other one's
+(`tryOtherBandwidthDualListenSync`: the 500 Hz chirp while the waveform is wideband, the wideband chirp
+while a 500 Hz call has it on the narrowband profile). Every accepted lock sets the detected bandwidth
+to its own, both ways. Control frames are narrowband when the operator asks (`setNarrowbandControl`) or
+the current call is narrowband (the PING / PONG and handshake frames heard while not connected); the
+protocol's OFDM_NARROW override follows each PING / PONG while idle or probing. A call ends at every
+DISCONNECTED (StationCore), a session's end, a connection reset and our own PING (`ModemEngine::endCall`,
+`StreamingDecoder::endCallBandwidth`): detection WIDE, idle waveform wideband. Never on the turnaround's
+echo-clear reset.
+**Why:** a narrowband reading that nothing undid made every later caller narrowband until restart and left
+the idle receiver deaf to wideband chirps (BUG-STICKY-NARROWBAND-DETECTION, BUG-FALSE-NARROWBAND-LOCK).
+**Test:** `CallBandwidth` (ModemEngine and StationCore; narrowband then wideband callers, receive gain
+-40/0/+10 dB).
+
 ### INV-NARROW-ANCHOR-001: every narrowband burst is chirp-anchored, and its receiver searches for the chirp
 **Rule:** connected-OFDM acquisition (full-anchor search, `expectFullOFDMAnchorOnce`, the spent-cadence
 hand-over to the group-start search (INV-SYNC-STRUCT-006; the light-reject escalation it replaced was

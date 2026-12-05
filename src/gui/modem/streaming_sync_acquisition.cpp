@@ -420,6 +420,7 @@ struct StreamingDecoder::SyncSearchAttempt {
     SyncResult sync_result;
     bool found = false;
     bool narrow_sync_found = false;
+    bool wide_sync_found = false;  // the wideband chirp, found by the idle decoder's dual-listen
     bool used_full_anchor_fallback = false;
     bool used_structure_anchor = false;
     float search_ms = 0.0f;
@@ -817,13 +818,66 @@ void StreamingDecoder::runSyncDetectors(SyncSearchAttempt& ctx) {
             }
         }
 
-        // Dual-listen: if wideband didn't find anything, try narrowband chirp
-        tryNarrowbandDualListenSync(ctx);
+        // Dual-listen: if the decoder's own waveform found nothing, the other bandwidth's chirp
+        tryOtherBandwidthDualListenSync(ctx);
     }
 
     auto search_end_time = std::chrono::steady_clock::now();
     ctx.search_ms =
         std::chrono::duration<float, std::milli>(search_end_time - search_start_time).count();
+}
+
+// Dual-listen while idle, both ways (BUG-STICKY-NARROWBAND-DETECTION): the bandwidth is the CALL's,
+// not the station's. An idle decoder listens on the wideband MC-DPSK waveform and searches the 500 Hz
+// chirp when that finds nothing; after a narrowband lock its waveform is the 500 Hz profile (the
+// CONNECT that follows a narrowband PING rides it), and then the wideband chirp is the other one.
+// Without that search the station stayed deaf to every wideband caller after one 500 Hz call.
+void StreamingDecoder::tryOtherBandwidthDualListenSync(SyncSearchAttempt& ctx) {
+    if (ctx.found || connected_) return;
+    if (waveformIsNarrowbandMcDpsk()) {
+        tryWidebandDualListenSync(ctx);
+    } else {
+        tryNarrowbandDualListenSync(ctx);
+    }
+}
+
+bool StreamingDecoder::waveformIsNarrowbandMcDpsk() const {
+    const auto* mc = dynamic_cast<const MCDPSKWaveform*>(waveform_.get());
+    if (mc == nullptr) return false;
+    static const MultiCarrierDPSKConfig narrow = mc_dpsk_presets::narrowband();
+    const MultiCarrierDPSKConfig& c = mc->getConfig();
+    return c.chirp_f_start == narrow.chirp_f_start && c.chirp_f_end == narrow.chirp_f_end;
+}
+
+std::unique_ptr<IWaveform> StreamingDecoder::makeWidebandMcDpskWaveform() const {
+    // As setMode builds it: the session profile, the session's constellation
+    // (BUG-MCDPSK-REBUILD-DROPS-MODULATION), the carrier mask.
+    auto mc = WaveformFactory::createMCDPSK(mc_dpsk_config_);
+    if (mc && isMcDpskModulation(current_modulation_)) {
+        mc->configure(current_modulation_, code_rate_);
+    }
+    if (mc) mc->setCarrierMask(carrier_mask_);
+    return mc;
+}
+
+// The wideband MC-DPSK chirp while the idle waveform is the 500 Hz one: the same detector and the
+// same acceptance as when the wideband waveform is the decoder's own (no gate is added or dropped
+// by which of the two searches first).
+void StreamingDecoder::tryWidebandDualListenSync(SyncSearchAttempt& ctx) {
+    if (!wide_listen_waveform_) {
+        wide_listen_waveform_ = WaveformFactory::createMCDPSK(mc_dpsk_config_);
+        LOG_MODEM(INFO, "[%s] Dual-listen: wideband MC-DPSK chirp search initialized",
+                  log_prefix_.c_str());
+    }
+    if (!wide_listen_waveform_) return;
+    SyncResult wide_result;
+    if (wide_listen_waveform_->detectSync(
+            SampleSpan(ctx.search_buffer.data(), ctx.search_buffer.size()), wide_result,
+            CORR_DETECT_THRESHOLD)) {
+        ctx.found = true;
+        ctx.wide_sync_found = true;
+        ctx.sync_result = wide_result;
+    }
 }
 
 // Dual-listen while idle: the narrowband MC-DPSK chirp, when the wideband detectors found nothing.
@@ -918,8 +972,10 @@ bool StreamingDecoder::deferSyncBeyondLiveAudio(SyncSearchAttempt& ctx) {
 void StreamingDecoder::acceptDetectedSync(SyncSearchAttempt& ctx) {
     if (ctx.found) {
         sync_controller_.announced_chirp_anchor_ = false;  // consumed by this acquisition
+        // The lock's own bandwidth, every lock, both ways (BUG-STICKY-NARROWBAND-DETECTION: a
+        // NARROW reading was never undone, so every later PING read narrowband).
         if (ctx.narrow_sync_found) {
-            detected_bandwidth_ = BandwidthMode::NARROW;
+            detected_bandwidth_.store(BandwidthMode::NARROW, std::memory_order_release);
             // Switch only after the training position is live. A deferred lock
             // must not mutate the active decoder before it is accepted.
             waveform_ = WaveformFactory::createNarrowbandMCDPSK(mc_dpsk_config_);
@@ -928,8 +984,20 @@ void StreamingDecoder::acceptDetectedSync(SyncSearchAttempt& ctx) {
                       "CFO=%.1f Hz, switched to narrowband MC-DPSK",
                       log_prefix_.c_str(), ctx.sync_result.correlation,
                       ctx.sync_result.cfo_hz);
-        } else if (detected_bandwidth_ != BandwidthMode::NARROW) {
-            detected_bandwidth_ = BandwidthMode::WIDE;
+        } else if (ctx.wide_sync_found) {
+            detected_bandwidth_.store(BandwidthMode::WIDE, std::memory_order_release);
+            waveform_ = makeWidebandMcDpskWaveform();
+            LOG_MODEM(INFO,
+                      "[%s] Dual-listen: WIDEBAND chirp detected after a 500 Hz call, corr=%.3f, "
+                      "CFO=%.1f Hz, switched to wideband MC-DPSK",
+                      log_prefix_.c_str(), ctx.sync_result.correlation,
+                      ctx.sync_result.cfo_hz);
+        } else {
+            // Found by the decoder's own waveform: the lock is on that waveform's band.
+            const bool narrow = mode_ == protocol::WaveformMode::OFDM_NARROW ||
+                                waveformIsNarrowbandMcDpsk();
+            detected_bandwidth_.store(narrow ? BandwidthMode::NARROW : BandwidthMode::WIDE,
+                                      std::memory_order_release);
         }
 
         const bool expected_full_anchor_found =

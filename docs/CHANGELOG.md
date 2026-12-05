@@ -70,6 +70,54 @@ dropped the count argument; none was left passing it into the `cw_count` slot.
 - Full build (Release); `ctest --test-dir build -j3 -E "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`: 131/131 pass.
 - Replay corpus, base 4388e0b5 vs this change (`tools/replay_corpus.sh`, 16 cases x 2 stations): IDENTICAL, 32 of 32 bundles decode to the same frame sequence.
 
+## 2026-12-06: the bandwidth a station answers on is the call's (BUG-STICKY-NARROWBAND-DETECTION)
+
+**What was broken.** One genuine 500 Hz caller made a station narrowband for every later caller until
+restart. Three latches, none undone: the decoder's detected bandwidth went NARROW on a narrowband lock and
+the only way back to WIDE was guarded by `!= NARROW` (`streaming_sync_acquisition.cpp`), and neither
+`reset()` nor a disconnect cleared it; each later PING then re-armed the encoder's narrowband control frames
+(`modem_dual_listen.cpp`; the TNC's `on_ping_heard` set the operator's flag) and StationCore's OFDM_NARROW
+override; and the idle decoder kept the narrowband MC-DPSK waveform it switched to, whose search finds no
+wideband chirp - deaf to every wideband caller (the state BUG-FALSE-NARROWBAND-LOCK found after a false
+lock). Measured by the new CTest on the unfixed code: after a 500 Hz PING a wideband PING is not heard at
+all; after a 500 Hz session it is heard, read as narrowband and answered with a narrowband PONG and
+CONNECT_ACK, and the StationCore station negotiates OFDM_NARROW with a wideband caller.
+
+**What changed.** The bandwidth is a property of the CALL, decided by the chirp heard and ended with the
+call, in the code every front end shares:
+- `StreamingDecoder`: each accepted lock sets the bandwidth it was on, both ways (the lock's detector, or
+  the decoder's own waveform: OFDM_NARROW or the 500 Hz MC-DPSK profile). An idle decoder's dual-listen
+  searches the OTHER bandwidth: the 500 Hz chirp while its waveform is wideband (as before), the wideband
+  chirp while a 500 Hz call has it on the narrowband profile (`tryWidebandDualListenSync`, the same
+  detector and acceptance as the wideband waveform's own search; a lock switches the waveform back).
+  `endCallBandwidth` (any thread; also on `reset(true)` and a session's end in `setMode`, never on the
+  turnaround's echo-clear `reset(false)`, which runs between a narrowband PING's PONG and its CONNECT):
+  detection WIDE, the idle waveform back to wideband, the replaced one parked for the decode thread.
+  `detected_bandwidth_` is atomic (written by the decode thread and a session's end).
+- `ModemEngine`: control frames are narrowband when the OPERATOR asks (`setNarrowbandControl`, unchanged
+  callers: the GUI's 500 Hz selection and forced waveform, the TNC's BW500, the CLI) OR the CALL is
+  narrowband. The call's bandwidth is set by each PING / PONG heard and by each handshake frame delivered
+  while not connected (before the reply is built), cleared by `endCall()` (StationCore at every
+  DISCONNECTED, `setConnected(false)`, `reset()`) and by our own PING (a call of our own is on the
+  operator's bandwidth).
+- `StationCore`: the protocol's OFDM_NARROW override follows each PING / PONG, both ways, while idle or
+  probing (a stray PING during a handshake does not re-price it).
+- `ultra_tnc`: `on_ping_heard` no longer calls `setNarrowbandControl(true)` (that set the operator's
+  bandwidth for good).
+INV-CALL-BANDWIDTH-001 (INVARIANTS.md). Receive side level-free: the added search is the same normalized
+chirp correlation; the CTest runs at receive gains -40, 0 and +10 dB.
+
+**Test.** New CTest `CallBandwidth` (`tests/test_call_bandwidth.cpp`): ModemEngine alone - a 500 Hz PING,
+a wideband PING, a 500 Hz PING again, each answered on its own band (at -40/0/+10 dB receive gain); a 500 Hz
+session, its end, then a wideband caller's PING and CONNECT answered wideband; and a StationCore station
+(ModemEngine + ProtocolEngine) that answers a 500 Hz call (OFDM_NARROW session), is aborted, then answers a
+wideband caller wideband with a non-narrow session. The answers' band is measured on the audio (share of
+energy in 1100-1900 Hz) and by a fresh station's decoder. On the unfixed code 11 of the 22 checks of its first, single-gain version failed (every wideband check
+after a 500 Hz call); all 38 checks of the final version (three receive gains) pass.
+Targeted CTests (DualListenEngine, StreamingMCDPSK, EngineConcurrency, FastHandshake, PingGapSpectral,
+TxBurstHardwareNormalization, Replay, StreamingConfig, CliLoopback) pass. **GUI / TNC proof pending:** a
+500 Hz session then a wideband session against one long-running station.
+
 ---
 
 ## 2026-12-06: KNOWN_BUGS triage

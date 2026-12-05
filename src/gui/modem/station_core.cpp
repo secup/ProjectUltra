@@ -167,9 +167,14 @@ void StationCore::install(StationFrontend frontend, ModemProtocolFrontendHooks r
     // The modem heard a PING / PONG chirp (its thread; the protocol mutex is not held).
     modem_.setPingReceivedCallback([this](float snr) {
         if (fe_.on_ping_heard) fe_.on_ping_heard(snr);
-        // A narrowband chirp: this session negotiates OFDM_NARROW.
-        if (modem_.isNarrowbandDetected()) {
-            protocol_.setNarrowbandOverride(WaveformMode::OFDM_NARROW);
+        // The call's bandwidth is this chirp's (BUG-STICKY-NARROWBAND-DETECTION): a narrowband PING /
+        // PONG negotiates OFDM_NARROW, a wideband one does not, whatever an earlier call was. Only
+        // while the chirp opens or answers a call (idle, probing): a stray PING heard during a
+        // handshake must not re-price it.
+        const ConnectionState st = state();
+        if (st == ConnectionState::DISCONNECTED || st == ConnectionState::PROBING) {
+            protocol_.setNarrowbandOverride(modem_.isNarrowbandDetected() ? WaveformMode::OFDM_NARROW
+                                                                          : WaveformMode::AUTO);
         }
         protocol_.onPingReceived();
     });
@@ -263,6 +268,9 @@ void StationCore::onConnectionChanged(ConnectionState state, const std::string& 
         // Idle: the next session starts from the connect waveform, MC-DPSK.
         modem_.setWaveformMode(WaveformMode::OFDM_CHIRP);
         modem_.setConnectWaveform(WaveformMode::MC_DPSK);
+        // The call is over, a session or a handshake that never became one: the next call decides
+        // its own bandwidth (BUG-STICKY-NARROWBAND-DETECTION).
+        modem_.endCall();
         const std::string fields = std::string("{\"state\":\"disconnected\",\"reason\":\"") +
                                    diagnostics::jsonEscape(info) + "\"}";
         diagnostics.emitText("session", "session.state", fields.c_str());

@@ -756,11 +756,9 @@ private:
             std::snprintf(fields, sizeof(fields), "{\"sync_corr_snr_db\":%.1f}", snr_db);
             ultra::diagnostics::DiagnosticsRecorder::instance().emitText("protocol", "ping.rx",
                                                                          fields);
-            // A narrowband chirp: narrowband control frames too (StationCore sets the protocol's
-            // OFDM_NARROW override).
-            if (modem_.getDetectedBandwidth() == ultra::BandwidthMode::NARROW) {
-                modem_.setNarrowbandControl(true);
-            }
+            // The chirp's bandwidth is the call's: ModemEngine switches the control frames and
+            // StationCore the protocol's OFDM_NARROW override, per call (setNarrowbandControl here
+            // set the OPERATOR's bandwidth for good, BUG-STICKY-NARROWBAND-DETECTION).
         };
 
         // The TNC's own reaction to a decoded frame: success telemetry (frame.rx). StationCore

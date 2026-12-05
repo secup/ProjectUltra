@@ -18,7 +18,7 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 | P | entries |
 |---|---|
 | P1 | none |
-| P2 | BUG-FOLLOW-UPCROSS-FADING-COINFLIP, BUG-STICKY-NARROWBAND-DETECTION, BUG-HOP-DESCRIPTOR-DROPS-WARM-TIMING (TNC list), BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-UPCROSS-FLAPS-ON-MODERATE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
+| P2 | BUG-FOLLOW-UPCROSS-FADING-COINFLIP, BUG-HOP-DESCRIPTOR-DROPS-WARM-TIMING (TNC list), BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-UPCROSS-FLAPS-ON-MODERATE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
 | P3 | every other entry below |
 | P4 | BUG-FOLLOW-STAYS-MCDPSK-ON-GOOD-10DB and "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND |
 
@@ -137,7 +137,7 @@ sender's full timeout).
 BUG-CONTROL-CFO-CERT-PRECISION, BUG-OBJECT-REGRID-RESTARTS, BUG-FRAGMENT-ROUTED-AS-FILE,
 BUG-LISTENER-GATE-HOLDS-MCDPSK-ACK, BUG-OFDM-PROBE-PUNISHES-MCDPSK-RUNG, BUG-SIMULTANEOUS-CALL-FADING,
 the GUI Good 3 dB ceiling) and BUG-FIRST-OFDM-FRAME-LTS-CFO (obsolete) moved to Fixed Bugs. The sticky
-narrowband receiver is its own entry now (BUG-STICKY-NARROWBAND-DETECTION, below this list).
+narrowband receiver became its own entry (BUG-STICKY-NARROWBAND-DETECTION, fixed 2026-12-06).
 
 - **BUG-ACK-12MS-EDGE-ON-FADING** (P3, open; fix REVERTED 2026-11-26): a TNC log join (~6000 ACKs
   matched to the sender's armed monitor) read the 12 ms rung losing 15 % at a 10-12 dB OFDM reading on
@@ -315,30 +315,6 @@ narrowband receiver is its own entry now (BUG-STICKY-NARROWBAND-DETECTION, below
   start from any path (accepted anchors including structure acquisition, group arms, late joins, a
   delivered group's own anchor - `streaming_decoder.hpp:631-661`, 2026-11-27). Only a standalone frame
   acquired by light LTS on the warm cadence stamps nothing, and the listener decoder is not read.
-
-### BUG-STICKY-NARROWBAND-DETECTION (open, 2026-11-23 as "Sticky narrowband idle receiver"; re-rated P3 -> P2 2026-12-06) — P2: one genuine narrowband chirp makes every later PING this engine hears narrowband
-
-**UPDATE 2026-12-06 (triage):** the code makes the latch permanent, not "until its next reset" as first
-filed. `StreamingDecoder::acceptDetectedSync` sets `detected_bandwidth_ = NARROW` on a narrowband lock
-(`streaming_sync_acquisition.cpp:922`) and the only assignment back to WIDE is guarded by
-`detected_bandwidth_ != NARROW` (`:931`); nothing else in `streaming_decoder.cpp` (not `reset()`, not
-the disconnect path) touches it, and the decoder object lives as long as the engine
-(`modem_engine.cpp:69`). Every later PING the station hears then runs `setNarrowbandControl(true)` on
-the encoder (`modem_dual_listen.cpp:139-141`; TNC `tools/ultra_tnc.cpp:761`) and StationCore sets the
-protocol's OFDM_NARROW override (`station_core.cpp:170-172`; the override itself is session-scoped,
-`connection_session.cpp:1127`, but it is set again on each PING). The encoder's narrowband control is
-cleared only by the operator's bandwidth / expert settings (`app.cpp:1130/1156/3634`). So after one real
-500 Hz caller, this station answers every later caller with narrowband control frames and an OFDM_NARROW
-override until restart. And when no session follows the narrowband PING, the idle decoder also keeps the
-narrowband MC-DPSK waveform it switched to (`streaming_sync_acquisition.cpp:925`; `setMode` rebuilds it
-only on a waveform-mode change): the state BUG-FALSE-NARROWBAND-LOCK found deaf to every later wideband
-PONG after a false lock. Found by reading the code, not measured end to end. Fix direction: clear
-`detected_bandwidth_` on `reset()` / disconnect (and let a wideband lock set WIDE), with a CTest that
-feeds a narrowband PING, then a wideband PING, to one ModemEngine and expects a wideband PONG.
-
-Original entry (2026-11-23, in the TNC host-facing gaps list): "a genuine narrowband PING that never
-becomes a session leaves an idle receiver on the narrowband chirp until its next reset (false locks are
-gated since BUG-FALSE-NARROWBAND-LOCK, real ones are not undone)."
 
 ### BUG-MCDPSK-FRAME-AFTER-SHORT-FRAME-LOST (open, 2026-12-01; root cause found) — P3: a frame that arrives while the connected MC-DPSK decoder waits out a long look-ahead is load-shed
 
@@ -1499,6 +1475,49 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-STICKY-NARROWBAND-DETECTION (FIXED 2026-12-06; GUI proof pending) — was P2: one genuine narrowband chirp made every later PING this engine heard narrowband
+
+**FIXED 2026-12-06** (CTest `CallBandwidth`; a GUI / TNC race is still to run, see below). The bandwidth
+is now the CALL's, decided by each chirp heard and ended with the call, in the shared code (ModemEngine,
+StreamingDecoder, StationCore), so GUI and TNC alike:
+- the decoder reads every accepted lock's own bandwidth, both ways (`acceptDetectedSync`,
+  `streaming_sync_acquisition.cpp`), and an idle decoder whose waveform a 500 Hz call switched to the
+  narrowband MC-DPSK profile searches the WIDEBAND chirp as its dual-listen
+  (`tryOtherBandwidthDualListenSync` / `tryWidebandDualListenSync`) - it was deaf to wideband callers;
+- a call ends (`ModemEngine::endCall`: StationCore at every DISCONNECTED, `setConnected(false)`, `reset()`,
+  our own PING; the decoder's `endCallBandwidth` also runs on a connection reset and a session's end in
+  `setMode`): detection back to WIDE, the idle waveform back to wideband (parked for the decode thread);
+- control frames go narrowband when the OPERATOR asks (`setNarrowbandControl`: the 500 Hz selection,
+  a forced OFDM_NARROW, the TNC's BW500) or the CALL is narrowband (the PING / PONG and handshake frames
+  heard while not connected); the TNC's `on_ping_heard` no longer sets the operator's flag;
+- StationCore sets the protocol's OFDM_NARROW override per PING / PONG, both ways, while idle or probing.
+GUI / TNC proof to run: a 500 Hz session then a wideband session against one long-running station.
+
+_Filed as:_ BUG-STICKY-NARROWBAND-DETECTION (open, 2026-11-23 as "Sticky narrowband idle receiver"; re-rated P3 -> P2 2026-12-06) — P2: one genuine narrowband chirp makes every later PING this engine hears narrowband
+
+
+**UPDATE 2026-12-06 (triage):** the code makes the latch permanent, not "until its next reset" as first
+filed. `StreamingDecoder::acceptDetectedSync` sets `detected_bandwidth_ = NARROW` on a narrowband lock
+(`streaming_sync_acquisition.cpp:922`) and the only assignment back to WIDE is guarded by
+`detected_bandwidth_ != NARROW` (`:931`); nothing else in `streaming_decoder.cpp` (not `reset()`, not
+the disconnect path) touches it, and the decoder object lives as long as the engine
+(`modem_engine.cpp:69`). Every later PING the station hears then runs `setNarrowbandControl(true)` on
+the encoder (`modem_dual_listen.cpp:139-141`; TNC `tools/ultra_tnc.cpp:761`) and StationCore sets the
+protocol's OFDM_NARROW override (`station_core.cpp:170-172`; the override itself is session-scoped,
+`connection_session.cpp:1127`, but it is set again on each PING). The encoder's narrowband control is
+cleared only by the operator's bandwidth / expert settings (`app.cpp:1130/1156/3634`). So after one real
+500 Hz caller, this station answers every later caller with narrowband control frames and an OFDM_NARROW
+override until restart. And when no session follows the narrowband PING, the idle decoder also keeps the
+narrowband MC-DPSK waveform it switched to (`streaming_sync_acquisition.cpp:925`; `setMode` rebuilds it
+only on a waveform-mode change): the state BUG-FALSE-NARROWBAND-LOCK found deaf to every later wideband
+PONG after a false lock. Found by reading the code, not measured end to end. Fix direction: clear
+`detected_bandwidth_` on `reset()` / disconnect (and let a wideband lock set WIDE), with a CTest that
+feeds a narrowband PING, then a wideband PING, to one ModemEngine and expects a wideband PONG.
+
+Original entry (2026-11-23, in the TNC host-facing gaps list): "a genuine narrowband PING that never
+becomes a session leaves an idle receiver on the narrowband chirp until its next reset (false locks are
+gated since BUG-FALSE-NARROWBAND-LOCK, real ones are not undone)."
 
 ### Triage 2026-12-06: entries moved here from Active Issues
 

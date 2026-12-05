@@ -359,8 +359,15 @@ public:
 
     bool isConnected() const { return connected_; }
 
-    // Get detected bandwidth from dual-listen (valid after sync detection when disconnected)
-    BandwidthMode getDetectedBandwidth() const { return detected_bandwidth_; }
+    // The bandwidth of the chirp the last accepted lock was on (valid after sync detection while
+    // disconnected): every lock decides it, both ways (BUG-STICKY-NARROWBAND-DETECTION).
+    BandwidthMode getDetectedBandwidth() const {
+        return detected_bandwidth_.load(std::memory_order_acquire);
+    }
+    // The call is over (a session's end, a handshake that never became one): no chirp heard yet,
+    // and an idle decoder listens on the wideband MC-DPSK waveform again (the narrowband chirp is
+    // its dual-listen). Any thread.
+    void endCallBandwidth();
 
     // Get current configuration (for comparison with encoder)
     // Returns: mode, modulation, code_rate, carriers
@@ -960,7 +967,15 @@ private:
     void takeExternalChirpHintWindow(SyncSearchAttempt& ctx);
     bool acquireSyncSearchWindow(SyncSearchAttempt& ctx);
     void runSyncDetectors(SyncSearchAttempt& ctx);
+    void tryOtherBandwidthDualListenSync(SyncSearchAttempt& ctx);
     void tryNarrowbandDualListenSync(SyncSearchAttempt& ctx);
+    void tryWidebandDualListenSync(SyncSearchAttempt& ctx);
+    // The decoder's waveform is the 500 Hz MC-DPSK profile (mc_dpsk_presets::narrowband()'s chirp).
+    bool waveformIsNarrowbandMcDpsk() const;
+    // A fresh wideband MC-DPSK waveform at the session profile and constellation (setMode's).
+    std::unique_ptr<IWaveform> makeWidebandMcDpskWaveform() const;
+    // endCallBandwidth with the ring's buffer mutex held.
+    void endCallBandwidthLocked();
     bool deferSyncBeyondLiveAudio(SyncSearchAttempt& ctx);
     void acceptDetectedSync(SyncSearchAttempt& ctx);
     void observeBootIdleNoisePrefix(const SyncSearchAttempt& ctx);
@@ -1583,11 +1598,17 @@ private:
     // proof too. Cleared with connect_frame_plausible_.
     std::atomic<bool> own_ping_keyed_{false};
 
-    // Dual-listen: narrowband waveform for detecting narrowband chirps when disconnected
-    // Lazy-initialized on first search to avoid startup cost
+    // Dual-listen while disconnected: the chirp of the other bandwidth, searched when the decoder's
+    // own waveform found nothing. narrow_waveform_ while that waveform is wideband (the usual idle
+    // state), wide_listen_waveform_ while it is the 500 Hz profile a narrowband call switched it to
+    // (BUG-STICKY-NARROWBAND-DETECTION: it searched no wideband chirp, deaf to wideband callers).
+    // Lazy-initialized on first use, decode thread only.
     std::unique_ptr<IWaveform> narrow_waveform_;
     bool narrow_waveform_initialized_ = false;
-    BandwidthMode detected_bandwidth_ = BandwidthMode::WIDE;
+    std::unique_ptr<IWaveform> wide_listen_waveform_;
+    // Written by the decode thread at each accepted lock and by a session's end on the protocol
+    // thread; read by the PING callback's consumers.
+    std::atomic<BandwidthMode> detected_bandwidth_{BandwidthMode::WIDE};
     int mc_dpsk_carriers_ = 8;  // MC-DPSK carrier count (default 8)
     MultiCarrierDPSKConfig mc_dpsk_config_ = mc_dpsk_presets::level8();
     int ofdm_carriers_ = 30;    // OFDM carrier count (default 30 for standard mode)

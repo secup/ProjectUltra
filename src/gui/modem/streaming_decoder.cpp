@@ -990,6 +990,10 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
         }
     }
 
+    if (ending_connected_session) {
+        endCallBandwidthLocked();  // after the waveform above: it may be the 500 Hz MC-DPSK one
+    }
+
     state_ = DecoderState::SEARCHING;
     pending_total_cw_ = 0;
     sync_controller_.clearRejectStreak();
@@ -1174,6 +1178,7 @@ void StreamingDecoder::applyPendingMCDPSKConfig() {
 
     mc_dpsk_config_ = config;
     mc_dpsk_carriers_ = config.num_carriers;
+    wide_listen_waveform_.reset();  // rebuilt on the new profile at its next use (decode thread)
     if (mode_ == protocol::WaveformMode::MC_DPSK) {
         waveform_ = WaveformFactory::createMCDPSK(mc_dpsk_config_);
         // The rebuilt waveform keeps the session's constellation, not the config's bits per
@@ -1620,6 +1625,11 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
         std::lock_guard<std::mutex> lk(physical_ring_mutex_);
         physical_ring_count_ = 0;
     }
+    if (reset_doppler_coherence) {
+        // A connection reset ends the call (BUG-STICKY-NARROWBAND-DETECTION). Not the turnaround's
+        // echo-clear reset(false): it runs between a narrowband PING's PONG and its CONNECT.
+        endCallBandwidthLocked();
+    }
 
     {
         std::lock_guard<std::mutex> qlock(queue_mutex_);
@@ -1658,6 +1668,24 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
         last_doppler_hz_.store(0.0f);
         last_doppler_coherence_valid_.store(false);
     }
+}
+
+void StreamingDecoder::endCallBandwidth() {
+    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+    endCallBandwidthLocked();
+}
+
+void StreamingDecoder::endCallBandwidthLocked() {
+    detected_bandwidth_.store(BandwidthMode::WIDE, std::memory_order_release);
+    if (mode_ != protocol::WaveformMode::MC_DPSK || connected_ || !waveformIsNarrowbandMcDpsk()) {
+        return;
+    }
+    // The idle waveform back to wideband. Off the decode thread, so the replaced one is parked for
+    // it (deferred reclamation, as setMode does): its search may be running inside it.
+    if (waveform_) retired_waveforms_.push_back(std::move(waveform_));
+    waveform_ = makeWidebandMcDpskWaveform();
+    LOG_MODEM(INFO, "[%s] Call ended: idle receiver back on the wideband MC-DPSK waveform",
+              log_prefix_.c_str());
 }
 
 void StreamingDecoder::noteExternalChirpAnchor(size_t samples_ago) {

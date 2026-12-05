@@ -698,6 +698,9 @@ bool ModemEngine::fastHandshakeForFirstConnect() const {
 }
 
 std::vector<float> ModemEngine::transmitPing() {
+    // Our PING starts a call of our own, on the operator's bandwidth (a previous caller's does not
+    // carry over, BUG-STICKY-NARROWBAND-DETECTION).
+    setCallNarrowband(false);
     // Both decode slots: either may judge the reply (the dual-listen listener decodes handshake
     // frames too, and the primary can flip).
     for (int k = 0; k < 2; ++k) {
@@ -1143,13 +1146,34 @@ bool ModemEngine::isNarrowbandDetected() const {
 }
 
 void ModemEngine::setNarrowbandControl(bool narrowband) {
+    operator_narrowband_control_.store(narrowband, std::memory_order_release);
+    applyControlBandwidth(/*force=*/true);
+}
+
+void ModemEngine::setCallNarrowband(bool narrowband) {
+    call_narrowband_.store(narrowband, std::memory_order_release);
+    applyControlBandwidth(/*force=*/false);
+}
+
+void ModemEngine::applyControlBandwidth(bool force) {
+    std::lock_guard<std::mutex> lock(control_bandwidth_mutex_);
+    const bool narrow = operator_narrowband_control_.load(std::memory_order_acquire) ||
+                        call_narrowband_.load(std::memory_order_acquire);
+    if (!force && narrow == control_narrowband_applied_) return;
+    control_narrowband_applied_ = narrow;
     if (streaming_encoder_) {
-        streaming_encoder_->setNarrowbandControl(narrowband);
+        streaming_encoder_->setNarrowbandControl(narrow);
     }
+}
+
+void ModemEngine::endCall() {
+    setCallNarrowband(false);
+    if (streaming_decoder_) streaming_decoder_->endCallBandwidth();
 }
 
 void ModemEngine::reset() {
     use_connected_waveform_once_ = false;
+    endCall();
 
     // Reset the StreamingDecoders (the primary and a dual-listen listener)
     forEachRxDecoder([](StreamingDecoder* d) { d->reset(); });
