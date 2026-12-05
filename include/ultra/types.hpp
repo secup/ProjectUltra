@@ -201,86 +201,6 @@ inline const char* codeRateToString(CodeRate rate) {
     }
 }
 
-// Pilot placement by code rate. Not the modem's pilot grid: the OFDM waveform uses
-// ofdm_link_adaptation::recommendedPilotSpacing, and ModemConfig::pilot_config is not read.
-struct PilotConfig {
-    int num_pilots = 0;                    // Number of pilot carriers (0, 4, or 6)
-    std::vector<int> pilot_indices;        // Logical carrier indices for pilots (0 to num_carriers-1)
-
-    // Get number of data carriers for a given total carrier count
-    int getDataCarriers(int total_carriers) const {
-        return total_carriers - num_pilots;
-    }
-
-    // Create pilot config for a given code rate
-    // For wideband (59 carriers):
-    //   R1/4: 0 pilots, max data, LDPC handles fading
-    //   R1/2, R2/3: 6 pilots every ~10 carriers for per-symbol tracking
-    //   R3/4: 4 pilots every ~15 carriers for light fading/AWGN
-    // For narrowband (≤25 carriers):
-    //   R1/4: 0 pilots (all 21 carriers are data)
-    //   R1/2+: 3 pilots at {0, N/3, 2N/3} (18 data carriers)
-    static PilotConfig forCodeRate(CodeRate rate, int num_carriers = 59) {
-        PilotConfig cfg;
-
-        // Narrowband: fewer carriers need different pilot layout
-        if (num_carriers <= 25) {
-            switch (rate) {
-                case CodeRate::R1_4:
-                case CodeRate::R1_3:
-                default:
-                    // 0 pilots - all carriers data, LDPC handles fading
-                    cfg.num_pilots = 0;
-                    cfg.pilot_indices.clear();
-                    break;
-
-                case CodeRate::R1_2:
-                case CodeRate::R2_3:
-                case CodeRate::R3_4:
-                    // 3 pilots evenly spaced across narrowband carriers
-                    cfg.num_pilots = 3;
-                    cfg.pilot_indices = {0, num_carriers / 3, 2 * num_carriers / 3};
-                    break;
-            }
-            return cfg;
-        }
-
-        // Wideband (59 carriers)
-        switch (rate) {
-            case CodeRate::R3_4:
-                // 4 pilots for light fading/AWGN - every 15th carrier
-                cfg.num_pilots = 4;
-                cfg.pilot_indices = {0, 15, 30, 44};
-                break;
-
-            case CodeRate::R2_3:
-            case CodeRate::R1_2:
-                // 6 pilots for moderate fading - every 10th carrier
-                cfg.num_pilots = 6;
-                cfg.pilot_indices = {0, 10, 20, 30, 40, 50};
-                break;
-
-            case CodeRate::R1_4:
-            case CodeRate::R1_3:
-            default:
-                // 0 pilots for heavy fading - all carriers data, rely on LDPC
-                cfg.num_pilots = 0;
-                cfg.pilot_indices.clear();
-                break;
-        }
-
-        return cfg;
-    }
-
-    // Check if a logical carrier index is a pilot
-    bool isPilot(int carrier_idx) const {
-        for (int p : pilot_indices) {
-            if (p == carrier_idx) return true;
-        }
-        return false;
-    }
-};
-
 // Bandwidth mode for narrowband vs wideband operation
 enum class BandwidthMode : uint8_t {
     WIDE = 0,    // Standard 2.8 kHz bandwidth (59 carriers)
@@ -309,8 +229,6 @@ struct ModemConfig {
 
     // Pilot grid for frequency-selective channel estimation: use_pilots / pilot_spacing, set
     // per session by link adaptation (ofdm_link_adaptation::recommendedPilotSpacing).
-    // pilot_config is not read by the modem.
-    PilotConfig pilot_config;
     uint32_t pilot_spacing = 2;        // pilot every N carriers (when use_pilots=true)
     bool use_pilots = false;           // false = all carriers are data
     bool scattered_pilots = true;      // Rotate pilot positions each symbol
@@ -443,7 +361,7 @@ inline ModemConfig narrowbandOFDM() {
     cfg.modulation = Modulation::QPSK;      // Coherent (the band carries no DQPSK)
     cfg.code_rate = CodeRate::R1_4;         // Most robust
     cfg.use_pilots = true;
-    cfg.pilot_spacing = 10;                 // Will be adjusted by PilotConfig
+    cfg.pilot_spacing = 10;                 // Set per session by link adaptation
     cfg.chirp_f_start = 1250.0f;            // Narrowband chirp: 1250-1750 Hz
     cfg.chirp_f_end = 1750.0f;
     // 500 ms sweeps: time-bandwidth product 250, ~24 dB of

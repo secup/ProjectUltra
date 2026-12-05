@@ -206,7 +206,7 @@ void StreamingDecoder::noteDopplerCoherenceSnapshot(DecodeResult& result,
                   "vs fading_index=%.3f%s",
                   log_prefix_.c_str(), sc, result.doppler_hz, cls, area, acls,
                   doppler_coherence_.snapshotCount(), result.lts_fading_index,
-                  confident_good ? " (Wiener->Good 0.1Hz/0.5ms)" : "");
+                  confident_good ? " (Wiener->Good 0.1Hz/1ms)" : "");
     }
 }
 

@@ -1881,13 +1881,9 @@ private:
 
     // Constants - acquisition thresholds. CORR_NOISE_THRESHOLD gates nothing: it only shapes
     // the diagnostic audio-floor EMA (SyncController::acquireSearchWindow); no receive decision
-    // reads an absolute level (INV-RX-LEVEL-001). CORR_WEAK_THRESHOLD, ENERGY_GATE_MULTIPLIER
-    // and PING_ENERGY_RATIO have no reader.
+    // reads an absolute level (INV-RX-LEVEL-001).
     static constexpr float CORR_NOISE_THRESHOLD = 0.025f;   // diagnostic audio-floor EMA split
-    static constexpr float CORR_WEAK_THRESHOLD = 0.10f;     // Below = weak, advance slowly
     static constexpr float CORR_DETECT_THRESHOLD = 0.15f;   // At/above = detected
-    static constexpr float ENERGY_GATE_MULTIPLIER = 0.0f;   // Disabled - noise floor estimation is inaccurate
-    static constexpr float PING_ENERGY_RATIO = 0.3f;        // Post-chirp/chirp energy ratio
 
     // Tone-burst ACK monitor, configured for production in the constructor body (armed-only,
     // 100 ms armed cadence, buffer sized for the slowest staircase rung).

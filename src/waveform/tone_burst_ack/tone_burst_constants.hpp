@@ -421,8 +421,7 @@ inline constexpr uint32_t kPayloadSymbols =
 // High-SNR airtime (12 ms/sym): 408 ms
 // Low-SNR airtime (50 ms/sym):  1700 ms
 //
-// The sender waits for the ACK for its retransmission timeout (the monitor is armed for it);
-// kAckDetectionGuardMs and kMissedAcksBeforeEscalation below are not referenced.
+// The sender waits for the ACK for its retransmission timeout (the monitor is armed for it).
 
 inline constexpr uint32_t kTotalSymbols = kCostasSymbols + kPayloadSymbols;  // 34
 static_assert(kTotalSymbols == 34, "expected 34 total symbols");
@@ -430,13 +429,6 @@ static_assert(kTotalSymbols == 34, "expected 34 total symbols");
 inline constexpr uint32_t kBaselineTotalMs = kTotalSymbols * kBaselineSymbolMs;  // 850 ms
 inline constexpr uint32_t kBaselineTotalSamples =
     kTotalSymbols * kBaselineSymbolSamples;  // 40800 samples
-
-// Sender's no-ACK guard window around the expected ACK arrival.
-inline constexpr uint32_t kAckDetectionGuardMs = 200;
-
-// Number of consecutive ACK-lost events before an escalation (§15.7 question 5); there is no
-// OFDM ACK fallback to escalate to.
-inline constexpr uint32_t kMissedAcksBeforeEscalation = 3;
 
 // ============================================================================
 // Tone amplitude (TX scaling)
