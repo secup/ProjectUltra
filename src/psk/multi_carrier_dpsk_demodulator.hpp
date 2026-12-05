@@ -105,6 +105,25 @@ public:
     // Set CFO (from external estimation like dual chirp)
     void setCFO(float cfo_hz) { cfo_hz_ = cfo_hz; }
 
+    // What a data-only burst continuation carries from the block before it: the differential
+    // reference per carrier and the CFO mix's frequency and phase at the next sample. Saved before a
+    // block, it lets the block be demodulated again from the same point at another CFO (a CFO-step
+    // hypothesis, INV-CFO-007); the mix stays phase-continuous, only its slope changes there.
+    struct ContinuationState {
+        std::vector<Complex> prev_symbols;
+        double next_phase = 0.0;
+        float cfo_hz = 0.0f;
+    };
+    ContinuationState continuationState() const {
+        return ContinuationState{prev_symbols_, corr_next_phase_, corr_cfo_hz_};
+    }
+    void restoreContinuation(const ContinuationState& s, float cfo_hz) {
+        prev_symbols_ = s.prev_symbols;
+        corr_next_phase_ = s.next_phase;
+        corr_cfo_hz_ = cfo_hz;
+        cfo_hz_ = cfo_hz;
+    }
+
     // Set chirp detected externally (bypass internal chirp detection)
     // Call this when using external detectSync() and passing training+ref+data samples
     // (not data-only - the demodulator needs training and ref for CFO refinement and reference)

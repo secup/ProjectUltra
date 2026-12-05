@@ -5,6 +5,15 @@
 // Compares the payload modulations a weak link can use, at their own code rates and lengths.
 //
 // Usage: lowsnr_floor [--channel awgn|good|moderate|poor] [--trials N] [--cfo HZ]
+//                     [--held-cfo HZ] [--burst N] [--seed-base S]
+//   --held-cfo HZ: the connected decoder holds HZ as the session's measured CFO (setKnownCFO, as
+//     ModemEngine seeds it at connect) while the channel's CFO is --cfo: a link whose frequency
+//     stepped after the session measured it (a clarifier touch, rig drift; INV-CFO-007). Each
+//     chirp more than 1 Hz from HZ is then clamped to it (limitConnectedCFODrift).
+//   --burst N: N compact DATA frames as one burst (one chirp, data-only continuations), as the
+//     session sends a window; frames decoded are counted (N per trial).
+//   --seed-base S: offsets every trial's channel seed (independent runs of the same case).
+//   stderr: "# cfo_step redecodes= adopted=" summed over the run.
 #include "gui/modem/streaming_decoder.hpp"
 #include "gui/modem/streaming_encoder.hpp"
 #include "ota_channel_core/channel.hpp"
@@ -17,7 +26,9 @@
 #include "ultra/peak_control.hpp"
 #include "dsp/impulse_blanker.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <cstdlib>
 #include <memory>
 #include <span>
@@ -161,6 +172,14 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
     return 0;
 }
 
+namespace {
+float g_held_cfo_hz = std::numeric_limits<float>::quiet_NaN();
+int g_burst_frames = 1;
+uint64_t g_seed_base = 0;
+uint64_t g_step_redecodes = 0;
+uint64_t g_steps_adopted = 0;
+}  // namespace
+
 int main(int argc, char** argv) {
     int trials = 20;
     float cfo = 7.3f;
@@ -168,6 +187,9 @@ int main(int argc, char** argv) {
     std::string ch_name = "awgn";
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--trials") && i + 1 < argc) trials = std::atoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--held-cfo") && i + 1 < argc) g_held_cfo_hz = float(std::atof(argv[++i]));
+        else if (!std::strcmp(argv[i], "--burst") && i + 1 < argc) g_burst_frames = std::max(1, std::atoi(argv[++i]));
+        else if (!std::strcmp(argv[i], "--seed-base") && i + 1 < argc) g_seed_base = std::strtoull(argv[++i], nullptr, 10);
         else if (!std::strcmp(argv[i], "--cfo") && i + 1 < argc) cfo = float(std::atof(argv[++i]));
         else if (!std::strcmp(argv[i], "--channel") && i + 1 < argc) {
             ch_name = argv[++i];
@@ -219,8 +241,16 @@ int main(int argc, char** argv) {
         cfg.samples_per_symbol = 1024;
         cfg.mfsk_tones = c.mfsk_tones;
         const Bytes payload(compact ? 52 : c.payload, 0x5A);
-        const Bytes ser =
-            v2::DataFrame::makeData("ALPHA", "BRAVO", 7, payload, c.rate).serialize();
+        // --burst N: frames seq 7.. 7+N-1, all but the last flagged MORE_FRAG (a window's frames).
+        std::vector<Bytes> sers;
+        for (int f = 0; f < g_burst_frames; ++f) {
+            Bytes pl = payload;
+            pl[0] = static_cast<uint8_t>(f);
+            auto df = v2::DataFrame::makeData("ALPHA", "BRAVO", static_cast<uint16_t>(7 + f), pl, c.rate);
+            if (f + 1 < g_burst_frames) df.flags |= v2::Flags::MORE_FRAG;
+            sers.push_back(df.serialize());
+        }
+        const Bytes& ser = sers.front();
         std::vector<int> ok(snrs.size(), 0), nread(snrs.size(), 0);
         std::vector<double> reading(snrs.size(), 0.0);
         double air = 0;
@@ -234,7 +264,7 @@ int main(int argc, char** argv) {
                     enc.setFixedFrameCodewords(3);
                     enc.setMcDpskCompactFrames(true);
                 }
-                auto frame = enc.encodeFrame(ser);
+                auto frame = g_burst_frames > 1 ? enc.encodeBurstLight(sers) : enc.encodeFrame(ser);
                 air = double(frame.size()) / 48000.0;
                 // ModemEngine clips MC-DPSK data bursts at h = 0 (applyPeakControl, 8x1024 tones)
                 if (std::getenv("LOW_CLIP")) ultra::peak_control::apply(frame, 0.0f, 48000.0f, 250.0f, 2750.0f);
@@ -245,7 +275,7 @@ int main(int argc, char** argv) {
                 // that much air after the frame, as a live stream would.
                 audio.resize(audio.size() + (compact ? 480000 : 96000), 0.0f);
                 ota_channel_core::SimulatedChannel ch;
-                ch.setSeed(uint64_t(t) * 1000 + si);
+                ch.setSeed(g_seed_base * 1000000ull + uint64_t(t) * 1000 + si);
                 ch.configure(data_noise_loop ? snrs[si] + 60.0f : snrs[si], ch_type);
                 ch.setTxCFO(cfo);
                 ch.transmitFromA(audio);
@@ -289,23 +319,41 @@ int main(int argc, char** argv) {
                     dec.setFixedFrameCodewords(3);
                     dec.setMcDpskSessionAddresses(v2::hashCallsign("BRAVO"), v2::hashCallsign("ALPHA"));
                 }
+                if (std::isfinite(g_held_cfo_hz)) dec.setKnownCFO(g_held_cfo_hz);
+                std::vector<bool> got_frame(sers.size(), false);
+                auto drain = [&]() {
+                    while (dec.hasFrame()) {
+                        auto r = dec.getFrame();
+                        if (!r.success) continue;
+                        const auto df = v2::DataFrame::deserialize(r.frame_data);
+                        if (!df) continue;
+                        for (size_t f = 0; f < sers.size(); ++f) {
+                            if (got_frame[f] || df->seq != static_cast<uint16_t>(7 + f) ||
+                                df->payload.empty() || df->payload[0] != static_cast<uint8_t>(f)) {
+                                continue;
+                            }
+                            got_frame[f] = true;
+                            if (r.has_mcdpsk_data_aided_snr_db) { reading[si] += r.mcdpsk_data_aided_snr_db; ++nread[si]; }
+                        }
+                    }
+                };
                 for (size_t pos = 0; pos < audio.size(); pos += 4800) {
                     dec.feedAudio(audio.data() + pos, std::min<size_t>(4800, audio.size() - pos));
                     dec.processBuffer();
+                    drain();
                 }
-                bool got = false;
-                while (dec.hasFrame()) {
-                    auto r = dec.getFrame();
-                    if (r.success && !got) {
-                        got = true;
-                        if (r.has_mcdpsk_data_aided_snr_db) { reading[si] += r.mcdpsk_data_aided_snr_db; ++nread[si]; }
-                    }
-                }
-                ok[si] += got;
+                drain();
+                for (bool g : got_frame) ok[si] += g ? 1 : 0;
+                g_step_redecodes += dec.cfoStepRedecodesForTesting();
+                g_steps_adopted += dec.cfoStepsAdoptedForTesting();
             }
         }
         std::printf("%-14s %6.2f |", c.name, air);
         for (int v : ok) std::printf(" %4d", v);
+        std::fprintf(stderr, "# cfo_step redecodes=%llu adopted=%llu\n",
+                     static_cast<unsigned long long>(g_step_redecodes),
+                     static_cast<unsigned long long>(g_steps_adopted));
+        g_step_redecodes = g_steps_adopted = 0;
         std::printf("   reading:");
         for (size_t i = 0; i < snrs.size(); ++i) std::printf(" %.1f", nread[i] ? reading[i] / nread[i] : -99.0);
         std::printf("\n");

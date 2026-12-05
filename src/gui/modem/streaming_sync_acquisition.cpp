@@ -1285,6 +1285,17 @@ void StreamingDecoder::commitSyncLocked(SyncSearchAttempt& ctx) {
     sync_correlation_ = ctx.sync_result.correlation;
     sync_gap_error_samples_ = ctx.sync_result.gap_error_samples;
     sync_chirp_cfo_hz_ = ctx.sync_result.cfo_hz;
+    // INV-CFO-007 (BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND): a dual chirp's reading the tracker did
+    // not take - the connected clamp replaced it, or a step waits for its second reading - is the
+    // CFO hypothesis an MC-DPSK frame that fails at the held value is demodulated at once more. A
+    // structure or warm-LTS sync reports the CFO it searched at, not a reading.
+    const bool chirp_reading = !ctx.used_structure_anchor && !ctx.used_warm_timed_window &&
+                               !std::isfinite(ctx.sync_result.measured_cfo_hz);
+    sync_cfo_step_hypothesis_hz_ =
+        (chirp_reading && std::isfinite(ctx.sync_result.cfo_hz) &&
+         ctx.sync_result.cfo_hz != new_cfo)
+            ? ctx.sync_result.cfo_hz
+            : std::numeric_limits<float>::quiet_NaN();
     sync_start_time_ = std::chrono::steady_clock::now();
     sync_wait_fed_ = sync_controller_.ring_.total_fed_;
     sync_fed_at_sync_ = sync_wait_fed_;

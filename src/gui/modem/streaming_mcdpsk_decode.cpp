@@ -18,6 +18,8 @@
 #include <cmath>
 #include <cassert>
 #include <cstdlib>
+#include <iterator>
+#include <limits>
 #include <memory>
 #include "streaming_decode_internal.hpp"
 
@@ -38,6 +40,7 @@ void StreamingDecoder::startMCDPSKBurstContinuation(size_t next_pos, size_t next
     mc_burst_next_abs_ = next_abs;
     mc_burst_snr_ = snr_db;
     mc_burst_cfo_ = cfo_hz;
+    mc_burst_step_cfo_hz_ = mcDpskCfoStepHypothesisHz(cfo_hz);
     mc_burst_frames_decoded_ = 1;
     mc_burst_wait_start_time_ = std::chrono::steady_clock::now();
     mc_burst_wait_fed_ = sync_controller_.ring_.total_fed_;
@@ -101,7 +104,8 @@ bool StreamingDecoder::mcDpskCw0IsFrameHeader(const std::vector<float>& soft_bit
 // saw before) and return false.
 bool StreamingDecoder::decodeMcDpskFrameAtOtherRung(const std::vector<float>& frame_buffer,
                                                     float decode_cfo,
-                                                    std::vector<float>& soft_bits) {
+                                                    std::vector<float>& soft_bits,
+                                                    float* step_cfo_used) {
     auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
     if (!mc || frame_buffer.empty()) return false;
     if (mcDpskCw0IsFrameHeader(soft_bits, code_rate_)) return true;
@@ -124,6 +128,39 @@ bool StreamingDecoder::decodeMcDpskFrameAtOtherRung(const std::vector<float>& fr
                       modulationToString(configured));
             soft_bits = std::move(alt_bits);
             return true;
+        }
+    }
+    // INV-CFO-007: no header at the held CFO, and the frame's own chirp read a CFO the tracker did
+    // not take - each rung once more at that reading. The caller adopts the step only when the
+    // frame then decodes (its header is a codeword, not yet the frame's CRC).
+    // A one-codeword frame fits the first slice stage, so the header is looked for at the
+    // hypothesis once per frame (bit 31 of the frame's tried set).
+    constexpr uint32_t kHeaderTriedBit = 1u << 31;
+    const size_t frame_key = static_cast<size_t>(current_frame_stream_pos_);
+    if (mc_step_tried_sync_abs_ != frame_key) {
+        mc_step_tried_sync_abs_ = frame_key;
+        mc_step_tried_rungs_ = 0;
+    }
+    if (const float step_cfo = mcDpskCfoStepHypothesisHz(decode_cfo);
+        step_cfo_used != nullptr && std::isfinite(step_cfo) &&
+        (mc_step_tried_rungs_ & kHeaderTriedBit) == 0) {
+        mc_step_tried_rungs_ |= kHeaderTriedBit;
+        ++cfo_step_redecodes_;
+        for (const Modulation alt : protocol::connection_policy::kMcDpskRungModulations) {
+            mc->configure(alt, code_rate_);
+            mc->setFrequencyOffset(step_cfo);
+            if (!processWaveformForCodewords(frame, 1)) {
+                continue;
+            }
+            std::vector<float> step_bits = mc->getSoftBits();
+            if (mcDpskCw0IsFrameHeader(step_bits, code_rate_)) {
+                LOG_MODEM(INFO, "[%s] MC-DPSK frame header at %s at its chirp's CFO %.2f Hz (held at "
+                          "%.2f Hz): CFO-step hypothesis, the frame's decode decides",
+                          log_prefix_.c_str(), modulationToString(alt), step_cfo, decode_cfo);
+                soft_bits = std::move(step_bits);
+                *step_cfo_used = step_cfo;
+                return true;
+            }
         }
     }
     mc->configure(configured, code_rate_);
@@ -247,6 +284,50 @@ bool StreamingDecoder::continueMcDpskCompactBurstAfterLostFirstFrame(size_t fram
                     "positions (window %d)",
               log_prefix_.c_str(), modulationToString(rung), window);
     return true;
+}
+
+float StreamingDecoder::mcDpskCfoStepHypothesisHz(float decode_cfo) const {
+    const float step = sync_cfo_step_hypothesis_hz_;
+    if (!connected_ || mode_ != protocol::WaveformMode::MC_DPSK || !std::isfinite(step) ||
+        !std::isfinite(decode_cfo) || step == decode_cfo) {
+        return std::numeric_limits<float>::quiet_NaN();
+    }
+    return step;
+}
+
+// INV-CFO-007, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND: a continuation frame carries no chirp of
+// its own; its hypothesis is its burst's chirp reading. Demodulated again from the state it started
+// from: the differential reference and the mix's phase are the previous frame's, only the mix's
+// frequency changes (one symbol transition keeps the old error, a turbo codeword absorbs it).
+bool StreamingDecoder::retryMcDpskContinuationAtCfoStep(
+    const std::vector<float>& window, int codewords,
+    const MultiCarrierDPSKDemodulator::ContinuationState& before,
+    protocol::mcdpsk_frame::DecodeResult& decoded) {
+    auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
+    const float step_cfo = mc_burst_step_cfo_hz_;
+    if (!mc || !std::isfinite(step_cfo)) return false;
+    ++cfo_step_redecodes_;
+    const auto after_first_attempt = mc->continuationState();
+    mc->restoreContinuation(before, step_cfo);
+    if (mc->processDataOnly(SampleSpan(window.data(), window.size()))) {
+        const auto soft = mc->getSoftBits();
+        auto step_decoded = protocol::mcdpsk_frame::decode(
+            soft, codewords, code_rate_, mc->getModulation(), mc_compact_peer_hash_.load(),
+            mc_compact_local_hash_.load());
+        if (step_decoded.ok) {
+            adoptCrcProvenCfoStep(step_cfo, mc_burst_cfo_, "MC-DPSK burst frame", "chirp");
+            mc_burst_cfo_ = step_cfo;
+            mc_burst_step_cfo_hz_ = std::numeric_limits<float>::quiet_NaN();
+            decoded = std::move(step_decoded);
+            return true;
+        }
+    }
+    LOG_MODEM(INFO, "[%s] CFO-step hypothesis: MC-DPSK burst frame %d failed at %.2f Hz and at its "
+              "burst's chirp reading %.2f Hz: no step",
+              log_prefix_.c_str(), mc_burst_frames_decoded_ + 1, mc_burst_cfo_, step_cfo);
+    // The burst goes on from where the first attempt left it.
+    mc->restoreContinuation(after_first_attempt, after_first_attempt.cfo_hz);
+    return false;
 }
 
 // ─────────────── Compact MC-DPSK DATA frames (protocol/mcdpsk_frame.hpp) ───────────────
@@ -514,30 +595,59 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
             return makeMcDpskCompactResult(std::move(decoded.v2_frame), sync_snr_, sync_cfo_);
         }
     }
-    // INV-CFO-007: this frame's own chirp read a CFO beyond the multipath phantom bound of the one
-    // the tracker held it at (a CFO step waiting for its second reading). The frame's timing came
-    // from that reading, so a decode at it is the step's proof: the receiver follows a link whose
-    // frequency moved (a receiver that corrected its clock, a retune) without losing this frame.
-    const float chirp_cfo = sync_chirp_cfo_hz_;
-    if (std::isfinite(chirp_cfo) && std::abs(chirp_cfo - decode_cfo) > chirpPhantomBoundHz()) {
-        for (const Modulation alt : protocol::connection_policy::kMcDpskRungModulations) {
+    // INV-CFO-007 (BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND): the frame failed at the held CFO
+    // and its own chirp read a CFO the tracker did not take - inside the 4.8 Hz phantom bound the
+    // connected 1 Hz clamp replaced it, beyond it the step rule holds it for a second reading.
+    // MC-DPSK has no LTS stage to correct the held value, and on air chirps lock below the trust
+    // correlation, so no chirp would ever move it. The frame's timing came from that reading, so a
+    // decode at it is the step's proof (the CRC). Asked only once the slice holds the configured
+    // rung's whole frame (before that the held attempt at the expected rung proved nothing, and a
+    // frame that will decode there must never pay); each rung is then demodulated at the hypothesis
+    // once per frame, whatever the slice stage (a rung whose frame does not fit yet waits).
+    const bool configured_frame_seen =
+        frame_buffer.size() >=
+        static_cast<size_t>(std::max(0, mc->getCompactFrameSamplesAt(configured, configured_cw)));
+    if (const float step_cfo = mcDpskCfoStepHypothesisHz(decode_cfo);
+        configured_frame_seen && std::isfinite(step_cfo)) {
+        const size_t frame_key = static_cast<size_t>(current_frame_stream_pos_);
+        if (mc_step_tried_sync_abs_ != frame_key) {
+            mc_step_tried_sync_abs_ = frame_key;
+            mc_step_tried_rungs_ = 0;
+        }
+        bool counted = false;
+        const auto& rungs = protocol::connection_policy::kMcDpskRungModulations;
+        for (size_t ri = 0; ri < std::size(rungs); ++ri) {
+            const Modulation alt = rungs[ri];
+            const uint32_t bit = 1u << ri;
+            if ((mc_step_tried_rungs_ & bit) != 0 ||
+                frame_buffer.size() <
+                    static_cast<size_t>(std::max(0, mc->getCompactFrameSamplesAt(alt, configured_cw)))) {
+                continue;
+            }
+            mc_step_tried_rungs_ |= bit;
+            if (!counted) {
+                ++cfo_step_redecodes_;
+                counted = true;
+            }
             mc->configure(alt, code_rate_);
-            mc->setFrequencyOffset(chirp_cfo);
+            mc->setFrequencyOffset(step_cfo);
             if (!processWaveformForCodewords(frame, 1)) {
                 continue;
             }
             std::vector<float> step_bits = mc->getSoftBits();
             decoded = attempt(step_bits, decoded_cw);
             if (decoded.ok) {
-                LOG_MODEM(INFO, "[%s] MC-DPSK compact first frame decodes at its chirp's CFO %.1f Hz "
-                          "(held at %.1f Hz, %s): CFO step proven by the frame",
-                          log_prefix_.c_str(), chirp_cfo, decode_cfo, modulationToString(alt));
-                cfo_tracker_.adoptDecodedStep(chirp_cfo);
-                sync_cfo_ = chirp_cfo;
+                adoptCrcProvenCfoStep(step_cfo, decode_cfo, "MC-DPSK compact first frame",
+                                      "chirp");
                 soft_bits = std::move(step_bits);
                 adoptGeometry(decoded_cw);
-                return makeMcDpskCompactResult(std::move(decoded.v2_frame), sync_snr_, chirp_cfo);
+                return makeMcDpskCompactResult(std::move(decoded.v2_frame), sync_snr_, step_cfo);
             }
+        }
+        if (counted) {
+            LOG_MODEM(INFO, "[%s] CFO-step hypothesis: MC-DPSK compact first frame failed at %.2f Hz "
+                      "and at its chirp's reading %.2f Hz: no step",
+                      log_prefix_.c_str(), decode_cfo, step_cfo);
         }
     }
     mc->configure(configured, code_rate_);
@@ -786,6 +896,10 @@ void StreamingDecoder::continueMCDPSKCompactBurst() {
         }
     }
 
+    // The state this frame starts from, for the CFO-step hypothesis should it fail.
+    const bool step_hypothesis = std::isfinite(mc_burst_step_cfo_hz_);
+    const auto continuation_before =
+        step_hypothesis ? mc->continuationState() : MultiCarrierDPSKDemodulator::ContinuationState{};
     if (!mc->processDataOnly(SampleSpan(window.data(), window.size()))) {
         finishMCDPSKCompactBurst();
         return;
@@ -802,6 +916,9 @@ void StreamingDecoder::continueMCDPSKCompactBurst() {
             decoded.ok = true;
             decoded.v2_frame = std::move(*recovered);
         }
+    }
+    if (!decoded.ok && step_hypothesis) {
+        retryMcDpskContinuationAtCfoStep(window, codewords, continuation_before, decoded);
     }
     {
         std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);

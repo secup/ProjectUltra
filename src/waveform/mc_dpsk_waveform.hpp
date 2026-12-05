@@ -156,6 +156,18 @@ public:
     // MC-DPSK Specific
     // ========================================================================
 
+    // A data-only continuation's carried state (MultiCarrierDPSKDemodulator::ContinuationState):
+    // saved before a block, restored to demodulate the same block again at another CFO.
+    MultiCarrierDPSKDemodulator::ContinuationState continuationState() const {
+        return demodulator_ ? demodulator_->continuationState()
+                            : MultiCarrierDPSKDemodulator::ContinuationState{};
+    }
+    void restoreContinuation(const MultiCarrierDPSKDemodulator::ContinuationState& state,
+                             float cfo_hz) {
+        cfo_hz_ = cfo_hz;
+        if (demodulator_) demodulator_->restoreContinuation(state, cfo_hz);
+    }
+
     // Get configuration
     const MultiCarrierDPSKConfig& getConfig() const { return config_; }
 

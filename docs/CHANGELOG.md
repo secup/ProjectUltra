@@ -16,6 +16,131 @@ The first PING now listens before it keys. Connect times on the GUI gate are unc
 
 Found on the way: a wideband station sometimes misses a 500 Hz caller's first PING. Its wideband detector locks the narrowband chirp with a 1402-sample gap error, and the spectral verdict reads the misplaced window as a payload (dpsk_x 27.0 against thr 26.1). Logged as BUG-PING-NARROW-CALL-WINDOW-MISPLACED; a fix is in progress.
 
+## 2026-12-06: An MC-DPSK CFO step is proven by the frame that failed (BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND, INV-CFO-007)
+
+**What broke.** GUI gate, AWGN, 1 KB, `--cfo-hz 7.3 --cfo-step 40:11.3` against the same runs with
+no step (main 4388e0b5): at 1 dB (DQPSK R1/4) 151 -> 228 s (1 RTO) on seed 42 and 151 -> 274 s
+(2 RTOs) on seed 43, +50-80 %; at -10 dB (16-FSK) harmless. After the step every chirp read 11.3 Hz
+and the receiver logged `CFO sanity: measured=11.3, known=7.3, corr=0.77, diff=4.0 > 1.0, using
+known` for the rest of the session: DQPSK burst frames were lost (`compact burst frame 2 lost`), the
+receiver commanded 16-FSK-F, and the transfer limped on at the lower rung.
+
+**Root cause (code, ea23b77d).**
+- A connected receiver clamps every chirp more than 1 Hz from its reference to the reference, at any
+  correlation (`signal_policy::limitConnectedCFODrift`, `signal_policy.hpp:364`, called from
+  `CFOTracker::seedFromChirp`, `cfo_tracker.cpp:45`).
+- The step rule acts only BEYOND the 4.8 Hz wideband phantom bound (`cfo_tracker.cpp:48`), and so
+  did the MC-DPSK re-demodulation at a frame's own chirp (`streaming_mcdpsk_decode.cpp:522`,
+  compact first frame only).
+- MC-DPSK has no LTS stage to correct the held value; the session median outvotes it only with
+  three chirps at the 0.85 trust correlation, and on air chirps lock at 0.36-0.6. The demodulator
+  discards the training's own CFO reading when a chirp was found (`multi_carrier_dpsk.cpp:1167`).
+- Burst continuation frames (`continueMCDPSKCompactBurst`, `:789`) and control frames
+  (`decodeMcDpskFrameAtOtherRung`, `:115/:130`) only ever ran at the held value.
+- So a 1-4.8 Hz step stayed held for the session: 4 Hz costs DQPSK ~2.5 dB (15-61 deg of phase
+  per symbol on the 512-2048-sample symbols).
+
+**Fix (the OFDM rule of e44be0f0, for MC-DPSK's own reading).** A connected MC-DPSK frame that
+FAILS at the held CFO is demodulated once more at its own dual chirp's reading whenever the tracker
+did not take that reading (clamped inside the bound, or held beyond it); a CRC pass there proves the
+step (`adoptCrcProvenCfoStep` -> `CFOTracker::adoptDecodedStep`: measurement and session reference).
+- Hypothesis: `sync_cfo_step_hypothesis_hz_`, set at sync (`streaming_sync_acquisition.cpp`) from a
+  dual-chirp reading the seed did not return (a structure / warm-LTS sync reports the CFO it
+  searched at and never makes one); `mcDpskCfoStepHypothesisHz` offers it to an MC-DPSK frame
+  running at another CFO. No threshold of its own: the clamp's decision is the test.
+- Sites: the compact first frame (`decodeMcDpskCompactFirstFrame`: asked once the slice holds the
+  configured rung's whole frame - before that the held attempt proved nothing - then each rung once
+  per frame whatever the slice stage, `mc_step_tried_rungs_`; replaces the beyond-the-bound-only
+  retry), a
+  control frame (`decodeMcDpskFrameAtOtherRung`: its header searched at each rung once per frame at
+  the reading, at the full-span stage after the compact decode failed too - never on an early slice
+  where a DATA frame may still decode at the held value; the step adopted only when `decodeFrame`
+  then passes), and every burst continuation
+  frame (`retryMcDpskContinuationAtCfoStep`: the frame demodulated again from the continuation state
+  it started from - `MultiCarrierDPSKDemodulator::ContinuationState`: the differential reference
+  and the mix's phase; only the mix's slope changes, one symbol transition keeps the old error - at
+  its burst's chirp reading; a failed retry restores the state after the first attempt). The
+  dual-listen listener runs the same code. The up-step margin test runs at the CFO the frame decoded
+  at. A frame that decoded never asks; no rung or narrowband branch.
+- The training's CFO reading is not a hypothesis: measured (lowsnr_floor, DQPSK, 4 Hz step, 10
+  trials) its error is mean +0.5..+0.9 Hz, RMS 2.1 / 1.4 / 0.95 Hz at AWGN -3 / 0 / 3 dB (and
+  -3.6..17 Hz on ITU Good -3 dB in the GUI), while every burst's chirp read 11.30 Hz.
+- `tools/lowsnr_floor --held-cfo HZ --burst N --seed-base S` (the connected decoder holds HZ as the
+  session's measured CFO while the channel's CFO is `--cfo`; N-frame bursts; a `# cfo_step` stderr
+  summary).
+
+**Measured** (lowsnr_floor, the gate's scale: 0.5-peak TX, band-limited noise, blanker; held 7.3 Hz,
+channel 7.3 + step, 3-frame bursts, 12 seeds per cell = 36 frames; frames decoded, base -> fix):
+
+```
+16FSK-F awgn (SNR dB: -5 -3 -1 1 3), frames of 36, base -> fix
+  +0 Hz: 36  36  36  36  36   (fix: 0 hypothesis demods, 0 steps adopted)
+  +2 Hz: 36  36  36  36  36   (fix: 0 hypothesis demods, 0 steps adopted)
+  +3 Hz: 36  36  36  36  36   (fix: 0 hypothesis demods, 0 steps adopted)
+  +4 Hz: 36  36  36  36  36   (fix: 0 hypothesis demods, 0 steps adopted)
+  +6 Hz: 36  36  36  36  36   (fix: 0 hypothesis demods, 0 steps adopted)
+
+16FSK-F good (SNR dB: -3 0 3 6), frames of 36, base -> fix
+  +0 Hz: 35  36  36  36   (fix: 0 hypothesis demods, 0 steps adopted)
+  +2 Hz: 34->35  36  36  36   (fix: 3 hypothesis demods, 1 steps adopted)
+  +3 Hz: 35  36  36  36   (fix: 2 hypothesis demods, 0 steps adopted)
+  +4 Hz: 35  36  36  36   (fix: 2 hypothesis demods, 0 steps adopted)
+  +6 Hz: 33->34  36  36  36   (fix: 4 hypothesis demods, 1 steps adopted)
+
+DBPSK awgn (SNR dB: -5 -3 -1 1 3), frames of 36, base -> fix
+  +0 Hz: 36  36  36  36  36   (fix: 0 hypothesis demods, 0 steps adopted)
+  +2 Hz: 36  36  36  36  36   (fix: 0 hypothesis demods, 0 steps adopted)
+  +3 Hz: 36  36  36  36  36   (fix: 0 hypothesis demods, 0 steps adopted)
+  +4 Hz: 36  36  36  36  36   (fix: 0 hypothesis demods, 0 steps adopted)
+  +6 Hz: 36  36  36  36  36   (fix: 0 hypothesis demods, 0 steps adopted)
+
+DBPSK good (SNR dB: -3 0 3 6), frames of 36, base -> fix
+  +0 Hz: 31  35  36  36   (fix: 1 hypothesis demods, 0 steps adopted)
+  +2 Hz: 30  36  36  36   (fix: 8 hypothesis demods, 0 steps adopted)
+  +3 Hz: 31  36  36  36   (fix: 6 hypothesis demods, 0 steps adopted)
+  +4 Hz: 28->29  35->36  36  36   (fix: 12 hypothesis demods, 2 steps adopted)
+  +6 Hz: 27->30  34->36  36  36   (fix: 14 hypothesis demods, 5 steps adopted)
+
+DQPSK awgn (SNR dB: -5 -3 -1 1 3), frames of 36, base -> fix
+  +0 Hz: 11  36  36  36  36   (fix: 0 hypothesis demods, 0 steps adopted)
+  +2 Hz: 0->13  36  36  36  36   (fix: 28 hypothesis demods, 8 steps adopted)
+  +3 Hz: 0->12  35->36  36  36  36   (fix: 32 hypothesis demods, 9 steps adopted)
+  +4 Hz: 0->12  1->36  36  36  36   (fix: 50 hypothesis demods, 18 steps adopted)
+  +6 Hz: 7->10  36  36  36  36   (fix: 86 hypothesis demods, 55 steps adopted)
+
+DQPSK good (SNR dB: -3 0 3 6), frames of 36, base -> fix
+  +0 Hz: 13->14  21  34  36   (fix: 5 hypothesis demods, 1 steps adopted)
+  +2 Hz: 11->16  19->22  34  36   (fix: 43 hypothesis demods, 5 steps adopted)
+  +3 Hz: 9->17  16->23  34  36   (fix: 45 hypothesis demods, 10 steps adopted)
+  +4 Hz: 1->15  12->24  33->34  35->36   (fix: 46 hypothesis demods, 16 steps adopted)
+  +6 Hz: 13->17  20->22  33->34  34->36   (fix: 69 hypothesis demods, 44 steps adopted)
+```
+
+- DQPSK, the rung the GUI case lost: AWGN -5 dB with a 2-4 Hz step 0 -> 12-13 of 36 (no-step
+  reference 11), -3 dB at 4 Hz 1 -> 36; ITU Good -3 dB 1-11 -> 15-17 and 0 dB 12-19 -> 22-24 (no-step
+  reference 13 / 21: on a fade the chirp's reading can serve a frame better than the held value).
+  Beyond the bound (+6 Hz, where the base already retried the first frame): continuation frames now
+  follow too, AWGN -5 dB 7 -> 10, Good -3 dB 13 -> 17.
+- DBPSK and 16-FSK-F decode through a 2-6 Hz step on AWGN at every SNR (36 of 36 in both arms) and
+  no hypothesis was demodulated: a frame that decodes never pays. On Good the few frames they lose
+  at -3 dB: DBPSK +4 / +6 Hz 28 -> 29, 27 -> 30; 16-FSK-F +2 / +6 Hz 34 -> 35, 33 -> 34.
+- No step: identical on AWGN (no hypothesis); on Good one step adopted from a chirp phantom in 48
+  DQPSK trials (13 -> 14 frames at -3 dB), DBPSK / 16-FSK-F identical.
+- No cell anywhere decoded fewer frames with the fix (30 paired cells x 4-5 SNRs).
+- Compare regions, not dB values: the harness's -5..-3 dB is where DQPSK sits at its threshold, as
+  the GUI's 1 dB session did (its frames read -4.5..-5.7 dB data-aided); above it a 4 Hz step costs
+  DQPSK ~2.5 dB of margin and the frames still decode in both arms.
+
+**Replay corpus** (`tools/replay_corpus.sh`, 32 bundles incl. mc_awgn-5 and mc_good-3_cfo7): identical to base, every bundle the same frame sequence; no CFO-step hypothesis fires in the mc_* bundles (none carries a step).
+
+**CTest** (`-E "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`): 133/133.
+
+**Tests.** CTest `MCDPSKCfoStep` (DQPSK 3-frame bursts at -3 dB, 3 seeds: a 4 Hz step decodes 3/3
+with the step adopted, tracked and reference 11.30 Hz; no step -> no re-decode; the payload
+silenced -> the hypothesis tried and failed, the held 7.30 Hz kept; a 0.5 Hz offset whose chirp
+reading the tracker took -> no re-decode; DBPSK frames that decode through the step at 0 dB -> no
+re-decode, no step). GUI race: pending (operator).
+
 ## 2026-12-06: the triage's ten measurements (GUI, ~90 runs on main 4388e0b5)
 
 **Closed on their own settle rules:**

@@ -333,6 +333,9 @@ struct StreamingDecoder::FrameDecodeAttempt {
     // The frame's CFO-step hypothesis (frameCfoStepHypothesisHz), taken right after its data
     // demodulation, before any recovery re-demodulates it; NaN when none.
     float cfo_step_hz = std::numeric_limits<float>::quiet_NaN();
+    // An MC-DPSK frame header found only at the frame's chirp reading (decodeMcDpskFrameAtOtherRung):
+    // the step is adopted when the frame then decodes (decodeCurrentFrame).
+    float mc_step_cfo_hz = std::numeric_limits<float>::quiet_NaN();
     // BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST: set when this burst's first frame is a lost compact
     // DATA frame (a frame's energy, no decode at any rung); the burst then continues at its fixed
     // positions once the v2 path below has also failed (a 16-FSK control frame decodes there).
@@ -515,6 +518,18 @@ void StreamingDecoder::decodeCurrentFrame() {
         ctx.result_ready = true;
         if (!resolveRungTrial(ctx)) {
             return;
+        }
+    }
+    if (std::isfinite(ctx.mc_step_cfo_hz)) {
+        if (ctx.result.success) {
+            // INV-CFO-007: an MC-DPSK frame whose header appeared only at its chirp's reading
+            // decoded there - the CRC proves the step.
+            adoptCrcProvenCfoStep(ctx.mc_step_cfo_hz, ctx.decode_cfo, "MC-DPSK frame", "chirp");
+            ctx.result.cfo_hz = ctx.mc_step_cfo_hz;
+        } else {
+            LOG_MODEM(INFO, "[%s] CFO-step hypothesis: MC-DPSK frame failed at %.2f Hz and at its "
+                      "chirp's reading %.2f Hz: no step",
+                      log_prefix_.c_str(), ctx.decode_cfo, ctx.mc_step_cfo_hz);
         }
     }
     recoverOfdmSmallControlFrame(ctx);
@@ -2061,6 +2076,9 @@ bool StreamingDecoder::decodeMcDpskFirstFrameStages(FrameDecodeAttempt& ctx) {
         // another of the ladder: a control frame keyed at the sender's rung) goes on to the v2 path
         // (a control frame); a compact data frame that decodes is delivered; anything else waits
         // for the next stage and is decoded there as before.
+        // No CFO-step hypothesis here: a compact DATA frame has no header and may still decode at
+        // the held CFO at a later stage - a frame that decodes never pays for a hypothesis. The
+        // final stage (below) asks it after the compact decode failed too.
         if (decodeMcDpskFrameAtOtherRung(ctx.frame_buffer, ctx.decode_cfo, ctx.soft_bits)) {
             LOG_MODEM(INFO, "[%s] MC-DPSK control frame decoded from its own span (%zu samples)",
                       log_prefix_.c_str(), ctx.frame_len);
@@ -2075,7 +2093,7 @@ bool StreamingDecoder::decodeMcDpskFirstFrameStages(FrameDecodeAttempt& ctx) {
                 if (mc_dpsk_margin_callback_ && rung >= 0 &&
                     rung + 1 < protocol::connection_policy::kMcDpskRungCount) {
                     mc_dpsk_margin_callback_(
-                        mcDpskUpperRungMarginTest(ctx.frame_buffer, ctx.decode_cfo));
+                        mcDpskUpperRungMarginTest(ctx.frame_buffer, sync_cfo_));
                 }
                 deliverMcDpskCompactFirstFrame(std::move(*compact), ctx.frame_sync_abs,
                                                ctx.gen_at_start);
@@ -2102,7 +2120,7 @@ bool StreamingDecoder::decodeMcDpskFirstFrameStages(FrameDecodeAttempt& ctx) {
                 if (mc_dpsk_margin_callback_ && rung >= 0 &&
                     rung + 1 < protocol::connection_policy::kMcDpskRungCount) {
                     mc_dpsk_margin_callback_(
-                        mcDpskUpperRungMarginTest(ctx.frame_buffer, ctx.decode_cfo));
+                        mcDpskUpperRungMarginTest(ctx.frame_buffer, sync_cfo_));
                 }
                 deliverMcDpskCompactFirstFrame(std::move(*compact), ctx.frame_sync_abs,
                                                ctx.gen_at_start);
@@ -2111,8 +2129,8 @@ bool StreamingDecoder::decodeMcDpskFirstFrameStages(FrameDecodeAttempt& ctx) {
         }
         // A one-codeword frame (a control frame) keyed at another rung decodes at once: try the other
         // rungs before waiting a 16-FSK frame's span (~7 s of audio) for a lost 16-FSK data frame.
-        const bool other_rung_frame =
-            decodeMcDpskFrameAtOtherRung(ctx.frame_buffer, ctx.decode_cfo, ctx.soft_bits);
+        const bool other_rung_frame = decodeMcDpskFrameAtOtherRung(
+            ctx.frame_buffer, ctx.decode_cfo, ctx.soft_bits, &ctx.mc_step_cfo_hz);
         // The frame failed at every DPSK rung in a DPSK-sized window. If the session can drop to
         // 16-FSK below the configured rung and the data section carries energy, wait for a 16-FSK
         // frame's span and try again (the compact first-frame decode iterates every rung).
@@ -2844,14 +2862,15 @@ float StreamingDecoder::frameCfoStepHypothesisHz() const {
 // measurement and reference, and no certificate or chirp reading from before the step outranks it
 // (CFOTracker::adoptDecodedStep). The frame's own CFO feedback runs after this.
 void StreamingDecoder::adoptCrcProvenCfoStep(float step_cfo_hz, float held_cfo_hz,
-                                             const char* frame_kind) {
+                                             const char* frame_kind, const char* reading_kind) {
     cfo_tracker_.adoptDecodedStep(step_cfo_hz);
     sync_cfo_ = step_cfo_hz;
+    sync_cfo_step_hypothesis_hz_ = std::numeric_limits<float>::quiet_NaN();
     ++cfo_steps_adopted_;
     LOG_MODEM(INFO,
-              "[%s] CFO step proven by the CRC: %s failed at %.2f Hz and decoded at its own LTS "
+              "[%s] CFO step proven by the CRC: %s failed at %.2f Hz and decoded at its own %s "
               "reading %.2f Hz (%+.2f Hz) - taken as the session's CFO",
-              log_prefix_.c_str(), frame_kind, held_cfo_hz, step_cfo_hz,
+              log_prefix_.c_str(), frame_kind, held_cfo_hz, reading_kind, step_cfo_hz,
               step_cfo_hz - held_cfo_hz);
 }
 

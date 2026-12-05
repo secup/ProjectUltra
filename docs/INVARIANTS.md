@@ -186,8 +186,21 @@ corrected its clock, an operator's clarifier, another transmitter). `CFOTracker`
 - a connected one holds it ONE reading; when the next reading is also beyond the bound and agrees
   with it within 2 x the bound, the link's frequency moved (CFO step): the new value becomes the
   measurement and the session reference, and the old certificate and readings are dropped;
-- a connected MC-DPSK compact first frame that fails at the held value is re-demodulated at its own
-  chirp's reading (every rung); a CRC pass proves the step at once (`adoptDecodedStep`);
+- **a connected MC-DPSK frame that fails at the held value is demodulated once more at its own dual
+  chirp's reading whenever the tracker did not take that reading** - the 1 Hz connected clamp
+  replaced it inside the phantom bound, or the step rule holds it beyond (2026-12-06,
+  BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND; before, only beyond the bound and only the compact first
+  frame). A CRC pass proves the step at once (`adoptDecodedStep`). Sites: the compact first frame
+  (once the slice holds the configured rung's whole frame, each rung once per frame), a control frame (its header searched at each rung once per frame,
+  at the full-span stage after the compact decode failed too, the step adopted only when the frame
+  then decodes), and every burst continuation frame (its
+  burst's chirp reading, demodulated again from the continuation state it started from). The
+  dual-listen listener runs the same code. MC-DPSK has no LTS stage, and on air its chirps lock
+  below the 0.85 trust correlation, so without this no chirp ever moved a held value inside the
+  bound (GUI AWGN 1 dB DQPSK, `--cfo-step 40:11.3`: +50-80 % transfer time, DQPSK frames lost and
+  the rate controller dropped to 16-FSK-F). The training's own CFO reading is not a hypothesis:
+  its RMS error is 1-2 Hz at AWGN 3 to -3 dB (scattered -3.6..17 Hz on ITU Good -3 dB) against a
+  chirp reading accurate to < 0.1 Hz on every burst;
 - **a connected OFDM frame needs no chirp (2026-12-05, BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION):** a
   frame that FAILS its CRC at the tracked CFO while its own LTS pair reads a CFO the prior cannot
   explain is demodulated once more at prior + r, and a CRC pass there proves the step
@@ -232,7 +245,9 @@ The ACK's offset is NOT stored in the tracker: its resolution is half a Goertzel
 (`test_certified_cfo_step_adopted_only_on_crc_pass`: a 500 Hz descriptor 4 Hz off a certified CFO
 is re-decoded once and the step adopted; a re-decode that fails its CRC never moves the certified
 value; a passing frame and a reading the prior explains never re-decode), `measure_ack_fer
---certified-cfo-hz`, the GUI gate `--cfo-step T:HZ`.
+--certified-cfo-hz`, `MCDPSKCfoStep` (a 4 Hz step on DQPSK bursts at -3 dB: decoded and adopted;
+no re-decode without a step or when the chirp reading was taken; a silenced payload never moves the
+held value), `tools/lowsnr_floor --held-cfo --burst`, the GUI gate `--cfo-step T:HZ`.
 
 ### INV-CFO-008: One acquisition range for every stage, per chirp (2026-12-01)
 

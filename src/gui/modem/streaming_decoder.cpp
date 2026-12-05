@@ -1546,6 +1546,10 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     sync_correlation_ = 0.0f;
     sync_gap_error_samples_ = 0.0f;
     sync_chirp_cfo_hz_ = 0.0f;
+    sync_cfo_step_hypothesis_hz_ = std::numeric_limits<float>::quiet_NaN();
+    mc_burst_step_cfo_hz_ = std::numeric_limits<float>::quiet_NaN();
+    mc_step_tried_sync_abs_ = SIZE_MAX;
+    mc_step_tried_rungs_ = 0;
     sync_controller_.ring_.total_fed_ = 0;
     // Absolute positions restart with total_fed_: a load-shed protection from the previous epoch
     // would hold the shed until the new count reached its old position (BUG-LOADSHED-SKIPS-

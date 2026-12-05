@@ -209,9 +209,16 @@ stages are ESTIMATORS; the tracker owns the cached value and its arbitration. St
   a connected one holds it ONE reading (`pending_step_cfo_`) and, when the next reading is also
   beyond the bound and agrees with it within 2 × the bound, adopts it as the measurement AND the
   session reference, dropping the old certificate and readings (`confirmStepLocked` /
-  `adoptStepLocked`). A connected MC-DPSK compact first frame that fails at the held value is
-  re-demodulated at its own chirp's reading; a CRC pass proves the step at once
-  (`StreamingDecoder::decodeMcDpskCompactFirstFrame` → `CFOTracker::adoptDecodedStep`).
+  `adoptStepLocked`). A connected MC-DPSK frame that fails at the held value is re-demodulated
+  once at its own chirp's reading whenever the tracker did not take that reading (clamped inside
+  the bound, held beyond it; `sync_cfo_step_hypothesis_hz_`, `mcDpskCfoStepHypothesisHz`); a CRC
+  pass proves the step at once (`adoptCrcProvenCfoStep` → `CFOTracker::adoptDecodedStep`). Compact
+  first frame (`decodeMcDpskCompactFirstFrame`, each rung once per frame), control frame
+  (`decodeMcDpskFrameAtOtherRung` header search, adopted when `decodeFrame` passes), burst
+  continuation (`retryMcDpskContinuationAtCfoStep`, from the saved
+  `MultiCarrierDPSKDemodulator::ContinuationState`). Until 2026-12-06 only beyond the bound and only
+  the first frame (BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND: a 4 Hz step at AWGN 1 dB cost DQPSK
+  frames and +50-80 % transfer time).
 - **CFO step without a chirp (OFDM, 2026-12-05, BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION):** a
   connected OFDM frame that FAILS its CRC while its own LTS pair reads a CFO its prior cannot
   explain is demodulated once more at that CFO; a CRC pass adopts the step
@@ -559,10 +566,11 @@ Deleted rows: `src/ofdm/demodulator.cpp` and `src/ofdm/channel_equalizer.cpp` (b
 12. **A reading beyond the phantom bound is never held forever** (INV-CFO-007) — two consecutive
    connected readings that agree within 2 × the bound move the tracked value and the session
    reference.
-13. **A frame's own LTS reading is asked of its CRC, never adopted on its own** (INV-CFO-007,
-   2026-12-05) — a connected OFDM frame that failed at the tracked CFO is re-demodulated once at
-   its step hypothesis (Stage 2, item 7); only a CRC pass there moves a certified CFO. Never apply
-   the hypothesis to a frame that decoded, and never re-demodulate twice.
+13. **A frame's own reading is asked of its CRC, never adopted on its own** (INV-CFO-007,
+   2026-12-05/06) — a connected OFDM frame that failed at the tracked CFO is re-demodulated once at
+   its LTS step hypothesis (Stage 2, item 7); a connected MC-DPSK frame at its chirp's reading when
+   the tracker did not take it. Only a CRC pass there moves the CFO. Never apply the hypothesis to
+   a frame that decoded, and never re-demodulate a frame twice at one rung.
 
 ---
 

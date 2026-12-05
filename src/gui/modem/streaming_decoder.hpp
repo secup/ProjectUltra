@@ -39,6 +39,8 @@
 #include "idle_noise_snr_estimator.hpp"
 #include "waveform/waveform_factory.hpp"
 #include "protocol/frame_v2.hpp"
+#include "protocol/mcdpsk_frame.hpp"  // compact MC-DPSK frame decode result
+#include "psk/multi_carrier_dpsk.hpp"   // MultiCarrierDPSKDemodulator::ContinuationState
 #include "fec/soft_combine.hpp"
 #include "mcdpsk_data_combiner.hpp"   // INV-MCDPSK-DATA-COMBINE-001
 #include "sync/sync_controller.hpp"   // SyncController — sync/z state owner (refactor §7)
@@ -1081,7 +1083,8 @@ private:
     // read with its own LTS pair when its prior could not explain the reading (NaN when none),
     // and the step a CRC pass at that CFO proves.
     float frameCfoStepHypothesisHz() const;
-    void adoptCrcProvenCfoStep(float step_cfo_hz, float held_cfo_hz, const char* frame_kind);
+    void adoptCrcProvenCfoStep(float step_cfo_hz, float held_cfo_hz, const char* frame_kind,
+                               const char* reading_kind = "LTS");
     void recordSyncRecoveryStats(uint64_t recovery_attempts, bool recovered, int recovered_delta);
     bool emitPingAfterFailedDecode(FrameDecodeAttempt& ctx);
     void recordDecodeTimeAndMetrics(FrameDecodeAttempt& ctx);
@@ -1253,8 +1256,24 @@ private:
     // configured constellation is re-demodulated at the other data constellations; on a frame
     // header the waveform stays there (the rest of the burst shares it), soft_bits are replaced and
     // the result is true. Otherwise the configured demodulation is restored (soft_bits with it).
+    // With no header at the held CFO and a CFO-step hypothesis (mcDpskCfoStepHypothesisHz), every
+    // rung is tried once more at the hypothesis; a header there sets *step_cfo_used (the step is
+    // adopted only when the frame then decodes, decodeCurrentFrame).
     bool decodeMcDpskFrameAtOtherRung(const std::vector<float>& frame_buffer, float decode_cfo,
-                                      std::vector<float>& soft_bits);
+                                      std::vector<float>& soft_bits,
+                                      float* step_cfo_used = nullptr);
+    // INV-CFO-007, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND: the burst's own dual-chirp reading when
+    // the tracker did not take it (the connected 1 Hz clamp, or a step held for its second reading)
+    // and the frame runs at another CFO: the one hypothesis a frame that FAILED here is demodulated
+    // at once more; NaN otherwise. Only a CRC pass at it moves the CFO (adoptCrcProvenCfoStep).
+    float mcDpskCfoStepHypothesisHz(float decode_cfo) const;
+    // A compact burst continuation frame that failed at the burst's CFO, demodulated again from the
+    // same continuation state at mc_burst_step_cfo_hz_. True (and the step adopted, the burst
+    // continuing at it) when it decodes; otherwise the state after the first attempt is restored.
+    bool retryMcDpskContinuationAtCfoStep(
+        const std::vector<float>& window, int codewords,
+        const MultiCarrierDPSKDemodulator::ContinuationState& before,
+        protocol::mcdpsk_frame::DecodeResult& decoded);
     // After decodeMcDpskFrameAtOtherRung found nothing: true when the frame's data section carried
     // a frame (energy above the burst's own inter-chirp noise, or a chirp that proves the burst) -
     // a lost DATA frame, not a bare chirp or a sync on noise. Reported once per reception.
@@ -1554,6 +1573,9 @@ private:
     mutable size_t physical_ring_count_ = 0;
     float sync_gap_error_samples_ = 0.0f; // Dual-chirp timing error for current frame
     float sync_chirp_cfo_hz_ = 0.0f;      // CFO the dual chirp's spacing implies (before the tracker)
+    // The dual chirp's reading when the tracker did not take it (clamped or held, INV-CFO-007);
+    // NaN when taken or not a chirp. The MC-DPSK frame's CFO-step hypothesis.
+    float sync_cfo_step_hypothesis_hz_ = std::numeric_limits<float>::quiet_NaN();
     size_t last_decoded_sync_pos_ = SIZE_MAX;  // Last successfully decoded sync position (to prevent duplicates)
     bool sync_from_warm_timed_window_ = false;
     bool sync_from_full_anchor_fallback_ = false;
@@ -2031,6 +2053,15 @@ private:
     size_t mc_burst_next_abs_ = 0;
     float mc_burst_snr_ = 0.0f;
     float mc_burst_cfo_ = 0.0f;
+    // The burst's CFO-step hypothesis (mcDpskCfoStepHypothesisHz at the burst's start): each
+    // continuation frame that fails at mc_burst_cfo_ is demodulated once more at it. NaN when none
+    // or once a frame proved it.
+    float mc_burst_step_cfo_hz_ = std::numeric_limits<float>::quiet_NaN();
+    // The sync whose compact first frame tried the step hypothesis, and the rungs it tried (bit =
+    // index in kMcDpskRungModulations): each rung is demodulated at the hypothesis once per frame,
+    // whatever the slice stage.
+    size_t mc_step_tried_sync_abs_ = SIZE_MAX;
+    uint32_t mc_step_tried_rungs_ = 0;
     int mc_burst_frames_decoded_ = 0;
     std::chrono::steady_clock::time_point mc_burst_wait_start_time_;
     // The audio fed when mc_burst_wait_start_time_ was last stamped. The continuation's "no more

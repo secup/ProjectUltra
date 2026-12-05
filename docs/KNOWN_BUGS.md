@@ -18,11 +18,11 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 | P | entries |
 |---|---|
 | P1 | none |
-| P2 | BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND (measured 2026-12-06), BUG-DISCONNECT-GRACE-DEAF-TO-PING (fix in progress), BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
+| P2 | BUG-DISCONNECT-GRACE-DEAF-TO-PING (fix in progress), BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
 | P3 | every other entry below |
 | P4 | BUG-FOLLOW-STAYS-MCDPSK-ON-GOOD-10DB and "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK |
 
-NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2). Rig-only (no GUI race settles them):
+NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2 and fixed 2026-12-06, GUI race pending). Rig-only (no GUI race settles them):
 BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PROBE-COST.
 
 ### BUG-NARROW-CLOSE-TIMED-ON-DATA-RTO (open, 2026-12-06) — P3 (close latency, 500 Hz): the 500 Hz close is timed on the DATA frame's ARQ timeout, and its key-down leaves out the chirp anchor
@@ -1179,39 +1179,6 @@ retiring while a file is SENDING pops a file-chunk ledger entry / inflates chunk
   exactly one terminal result per accepted message. See the 2026-08-04 CHANGELOG entry for the
   complete message/turn/geometry verification boundary.
 
-### BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND (open, 2026-12-05) — P2 (re-rated 2026-12-06, measured +50-80 % at 1 dB): a connected wideband MC-DPSK link may stay latched after a 1-4.8 Hz step
-
-**MEASURED 2026-12-06 (GUI, main 4388e0b5, --cfo-hz 7.3; outputs /tmp/nm_*):** AWGN, 1 KB, `--cfo-step 40:11.3` vs no step:
-  - -10 dB (16-FSK): 241/242 s and 241/242 s, harmless.
-  - 1 dB (DQPSK R1/4): 151 s -> 228 s (1 RTO) on seed 42 and 151 s -> 274 s (2 RTOs) on seed 43, +50-80 %.
-  The bug is real on the coherent-ish MC-DPSK rungs: P4 -> P2. Fix direction as written: a failed frame is re-demodulated once at its own chirp reading, and only a CRC pass adopts the step (the OFDM rule, INV-CFO-007, e44be0f0).
-
-
-**UPDATE 2026-12-06 (triage):** no code change since f75223c7 (`kMaxSyncCFODriftHz` 1 Hz,
-`signal_policy.hpp:36`; `limitConnectedCFODrift` `:342-366`; `clampReference`, `cfo_tracker.cpp:15-30`).
-NEEDS MEASUREMENT (the two arms still missing), each against a twin with no `--cfo-step`:
-`tools/gui_qso_scenario.sh --channel awgn --snr-db -10 --file-kb 1 --cfo-hz 7.3 --cfo-step 40:11.3
---seed N` (16-FSK near its floor) and `--channel awgn --snr-db 1` (DQPSK), seeds 42-43; settled if the
-step arms finish within the no-step twins' spread.
-
-**Measured 2026-12-05.** GUI gate, 1 KB, `--cfo-hz 7.3 --cfo-step 40:11.3` against the same runs with no step, on 973163c7 and 3b35158c:
-- AWGN -3 dB: 214 / 214 s with the step, 215 / 215 s without.
-- ITU Good -3 dB (DQPSK R1/4): 261 / 260 s with the step, 447 / 262 s without (the 447 s arm crossed to OFDM on a fade).
-
-The frames still decode: the 512-2048-sample differential symbols tolerate 4 Hz. The session stays at 7.3 Hz throughout ("was 7.3" on every frame), so it never adopts the step. At Good -3 dB the per-frame training readings after the step scatter from -3.6 to 17.0 Hz (two before the step: 6.1, 5.2), so no single reading could prove a step there. Still unmeasured: 16-FSK near its -10 dB floor, and larger steps inside the 4.8 Hz bound on DQPSK at higher SNR. Kept open at P4 for those.
-
-Found while fixing BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION (code reading, not measured). On a connected
-link `CFOTracker::seedFromChirp` clamps any chirp more than 1 Hz (`kMaxSyncCFODriftHz`) from the clamp
-reference (`limitConnectedCFODrift`, connected => clamp at any correlation); the step rule and the
-MC-DPSK compact-frame re-demodulation at the frame's own chirp (`decodeMcDpskCompactFirstFrame`) act
-only BEYOND the 4.8 Hz wideband phantom bound. MC-DPSK has no LTS stage, so a step of 1-4.8 Hz is
-corrected only when three chirps at the trust correlation (>= 0.85) outvote the old value in the
-session median (`clampReference`); on air chirps lock at 0.36-0.6 (INV-CFO-007), so they never vote.
-Cost unknown: at 4 Hz the phase drifts 15-61 deg per symbol on the 512-2048-sample MC-DPSK symbols
-(`multi_carrier_dpsk_config.hpp`), which matters for DQPSK, less for DBPSK and 16-FSK. Next: measure (GUI `--cfo-step 40:11.3` at -3..3 dB, MC-DPSK rungs); the OFDM fix's
-principle would apply - a FAILED frame whose own chirp reading the clamp rejected is demodulated once
-at that reading, and only a CRC pass moves the CFO.
-
 ### BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN (open, 2026-07-25) — P2 (re-rated 2026-12-06): the coherence override pins Moderate on rig-scale scores
 
 **UPDATE 2026-12-06 (triage):** STILL OPEN, re-scoped; P1 -> P2 (re-rated 2026-12-06). The rung symptom
@@ -1314,6 +1281,56 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND (FIXED 2026-12-06, GUI race pending) — P2: a connected wideband MC-DPSK link stayed latched after a 1-4.8 Hz step
+
+**Symptom.** GUI gate, AWGN, 1 KB, `--cfo-hz 7.3 --cfo-step 40:11.3` vs no step (main 4388e0b5):
+1 dB (DQPSK R1/4) 151 -> 228 s (1 RTO, seed 42) and 151 -> 274 s (2 RTOs, seed 43); -10 dB (16-FSK)
+harmless. Every later chirp read 11.3 Hz and was replaced by the held 7.3 Hz (`CFO sanity: ...
+diff=4.0 > 1.0, using known`); DQPSK burst frames were lost and the receiver dropped to 16-FSK-F.
+**Cause.** The connected 1 Hz clamp (`limitConnectedCFODrift`) replaces any chirp more than 1 Hz from
+the reference; the step rule and the MC-DPSK re-demodulation at a frame's own chirp acted only beyond
+the 4.8 Hz phantom bound and only on the compact first frame; MC-DPSK has no LTS stage, and on air its
+chirps lock below the 0.85 trust correlation the session median needs.
+**Fix.** A connected MC-DPSK frame that fails at the held CFO is demodulated once more at its own
+dual chirp's reading whenever the tracker did not take it (clamped or held); a CRC pass adopts the
+step (`adoptDecodedStep`). Compact first frame, control frames and every burst continuation frame
+(from its saved continuation state); the dual-listen listener runs the same code. The training's CFO
+reading is not used (RMS error 1-2 Hz at AWGN 3..-3 dB). INV-CFO-007, CHANGELOG 2026-12-06.
+**Evidence.** `tools/lowsnr_floor --held-cfo 7.3 --burst 3` (held 7.3 Hz, channel 7.3 + step, 12 seeds x 3-frame bursts per cell, base -> fix): DQPSK at AWGN -5 / -3 dB with a 2-4 Hz step 0 -> 12-13 and 1 -> 36 of 36 (no-step 11 / 36), ITU Good -3 / 0 dB 1-11 -> 15-17 and 12-19 -> 22-24 (no-step 13 / 21); DBPSK and 16-FSK-F decode through 2-6 Hz on AWGN in both arms with no hypothesis demodulated; no cell decoded fewer frames; no step: identical on AWGN, one phantom step adopted in 48 Good DQPSK trials. Replay corpus identical (32 bundles; no hypothesis fires in the mc_* bundles), CTest 133/133 incl. `MCDPSKCfoStep`. The GUI race is the operator's.
+
+**History (the open entry, kept):**
+
+**MEASURED 2026-12-06 (GUI, main 4388e0b5, --cfo-hz 7.3; outputs /tmp/nm_*):** AWGN, 1 KB, `--cfo-step 40:11.3` vs no step:
+  - -10 dB (16-FSK): 241/242 s and 241/242 s, harmless.
+  - 1 dB (DQPSK R1/4): 151 s -> 228 s (1 RTO) on seed 42 and 151 s -> 274 s (2 RTOs) on seed 43, +50-80 %.
+  The bug is real on the coherent-ish MC-DPSK rungs: P4 -> P2. Fix direction as written: a failed frame is re-demodulated once at its own chirp reading, and only a CRC pass adopts the step (the OFDM rule, INV-CFO-007, e44be0f0).
+
+
+**UPDATE 2026-12-06 (triage):** no code change since f75223c7 (`kMaxSyncCFODriftHz` 1 Hz,
+`signal_policy.hpp:36`; `limitConnectedCFODrift` `:342-366`; `clampReference`, `cfo_tracker.cpp:15-30`).
+NEEDS MEASUREMENT (the two arms still missing), each against a twin with no `--cfo-step`:
+`tools/gui_qso_scenario.sh --channel awgn --snr-db -10 --file-kb 1 --cfo-hz 7.3 --cfo-step 40:11.3
+--seed N` (16-FSK near its floor) and `--channel awgn --snr-db 1` (DQPSK), seeds 42-43; settled if the
+step arms finish within the no-step twins' spread.
+
+**Measured 2026-12-05.** GUI gate, 1 KB, `--cfo-hz 7.3 --cfo-step 40:11.3` against the same runs with no step, on 973163c7 and 3b35158c:
+- AWGN -3 dB: 214 / 214 s with the step, 215 / 215 s without.
+- ITU Good -3 dB (DQPSK R1/4): 261 / 260 s with the step, 447 / 262 s without (the 447 s arm crossed to OFDM on a fade).
+
+The frames still decode: the 512-2048-sample differential symbols tolerate 4 Hz. The session stays at 7.3 Hz throughout ("was 7.3" on every frame), so it never adopts the step. At Good -3 dB the per-frame training readings after the step scatter from -3.6 to 17.0 Hz (two before the step: 6.1, 5.2), so no single reading could prove a step there. Still unmeasured: 16-FSK near its -10 dB floor, and larger steps inside the 4.8 Hz bound on DQPSK at higher SNR. Kept open at P4 for those.
+
+Found while fixing BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION (code reading, not measured). On a connected
+link `CFOTracker::seedFromChirp` clamps any chirp more than 1 Hz (`kMaxSyncCFODriftHz`) from the clamp
+reference (`limitConnectedCFODrift`, connected => clamp at any correlation); the step rule and the
+MC-DPSK compact-frame re-demodulation at the frame's own chirp (`decodeMcDpskCompactFirstFrame`) act
+only BEYOND the 4.8 Hz wideband phantom bound. MC-DPSK has no LTS stage, so a step of 1-4.8 Hz is
+corrected only when three chirps at the trust correlation (>= 0.85) outvote the old value in the
+session median (`clampReference`); on air chirps lock at 0.36-0.6 (INV-CFO-007), so they never vote.
+Cost unknown: at 4 Hz the phase drifts 15-61 deg per symbol on the 512-2048-sample MC-DPSK symbols
+(`multi_carrier_dpsk_config.hpp`), which matters for DQPSK, less for DBPSK and 16-FSK. Next: measure (GUI `--cfo-step 40:11.3` at -3..3 dB, MC-DPSK rungs); the OFDM fix's
+principle would apply - a FAILED frame whose own chirp reading the clamp rejected is demodulated once
+at that reading, and only a CRC pass moves the CFO.
 
 ### BUG-RIG-LOW-CARRIERS-OUTSIDE-SSB-FILTER (CLOSED 2026-12-06, measured) — P3 (re-rated 2026-12-06): the wideband OFDM band starts below a common radio's passband
 

@@ -696,6 +696,19 @@ target_include_directories(test_mcdpsk_clock_offset PRIVATE
 target_link_libraries(test_mcdpsk_clock_offset PRIVATE ultra_core ota_channel_core)
 add_test(NAME MCDPSKClockOffset COMMAND test_mcdpsk_clock_offset)
 
+# BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND (INV-CFO-007): a failed MC-DPSK frame is demodulated once
+# at its own chirp reading when the tracker clamped it; only a CRC pass adopts the step.
+add_executable(test_mcdpsk_cfo_step
+    test_mcdpsk_cfo_step.cpp
+    ${ULTRA_STREAMING_DECODER_SOURCES}
+    ../src/gui/modem/streaming_encoder.cpp
+)
+target_include_directories(test_mcdpsk_cfo_step PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+target_link_libraries(test_mcdpsk_cfo_step PRIVATE ultra_core ota_channel_core)
+add_test(NAME MCDPSKCfoStep COMMAND test_mcdpsk_cfo_step)
+
 # MC-DPSK training-SNR estimator calibration: sweeps true AWGN SNR and reports the
 # routed mcdpsk_in_band estimate, exposing the high-SNR residual-floor saturation
 # (gate for the per-carrier estimator fix). Report-only today.
