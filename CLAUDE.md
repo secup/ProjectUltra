@@ -567,7 +567,7 @@ Selection (connect pick, then the waveform follow): below the class floor (AWGN 
 ## Known Limitations
 1. OFDM_COX removed from the protocol enum (0x00 reserved); its Schmidl-Cox code was deleted 2026-12-04 (R3).
 2. ITU Poor (2 ms delay, 1 Hz Doppler): no class of its own - the fading index reads it as Good. At 15 dB OFDM QPSK R1/2 holds (GUI 2026-11-13, 10/10 runs, 390-400 bps median); Poor below 15 dB is not measured. (Was "OFDM fails on Poor - use MC-DPSK", from before the current PHY.)
-3. MC-DPSK floor in-band -6 dB AWGN, -3 dB ITU Good (GUI gate, 2026-11-11, 1 seed each, compact frames); on AWGN the CONNECT frame fails at -9; ITU Good below -3 is not measured yet.
+3. MC-DPSK floor in-band -12 dB AWGN / -8 dB ITU Good on 16-FSK R1/4 (GUI gate, peak-limited TX, 2026-11-22; see the floors table). ITU Good below -8 is not measured.
 4. File transfer: DATA_START/DATA_END not fully implemented.
 
 ## Protocol v2 Flow

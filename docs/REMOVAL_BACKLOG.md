@@ -296,7 +296,9 @@ the `ULTRA_LATENT_RATE=0` escape hatch, deliberately retained for 0.5.1 so the d
 has a fallback; it carries the last `kOfdmLegacyAnchorScaleOffsetDb` reference and dies in
 0.5.2 after field exposure.
 
-### R13. DATA-turn grant machinery, once the handover is fixed — `BLOCKED 2026-08-06` (written BEFORE the fix, deliberately)
+### R13. DATA-turn grant machinery, once the handover is fixed — `UNBLOCKED 2026-12-06` (was BLOCKED 2026-08-06; written BEFORE the fix, deliberately)
+
+**UPDATE 2026-12-06 (KNOWN_BUGS triage).** BUG-TURNOVER-GRANT-LOST-IN-REQUESTER-ECHO is FIXED, but in a third shape: light turn tokens, unconditional on wideband (8772a16c, 2026-11-30; `modem_engine.cpp`). That is neither of the two shapes below. Re-derive the debris against that mechanism before deleting anything: does the reactive re-grant in `handleTurnRequest` still carry a loss the tokens do not, and is there any grant-retransmit scaffolding left? The KEEP list below still stands. The IONOS contended-handover baseline was never re-run with the tokens.
 
 **Why this exists now.** BUG-TURNOVER-GRANT-LOST-IN-REQUESTER-ECHO will be fixed in one of two
 shapes, and BOTH leave debris. Filing the demolition plan before writing the fix so the
