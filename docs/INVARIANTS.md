@@ -350,8 +350,8 @@ chirp, `sync::chirpGroupAcquisition`). Never
 route `detectDataSync` or the warm cadence window through it. (Since 2026-12-05 the connected search
 at any unknown position IS this group-start search, INV-SYNC-STRUCT-006.)
 
-**Why:** its template spans 10 symbols (11 200 samples); the warm narrow window is 4 416 and the
-light window 9 600 samples, so it can never fire there. The first build hooked it into
+**Why:** its template spans at least 10 symbols (wideband 11 200 samples, 500 Hz 53 760); the warm
+narrow window is 4 416 samples, so it can never fire there. The first build hooked it into
 `detectDataSync` and stalled every transfer at 6 % (no data frame was ever acquired → RTO loop).
 
 **Location:** `streaming_sync_acquisition.cpp` `searchForSync`; test `FrameStructureDetector` §5.
@@ -372,7 +372,12 @@ frame 2 locked as a "group start", and every member was dropped as HEADNULL.
 **Rule:** window = template span + `SyncController::kSearchBacktrackSamples` +
 `kRmsProbeSamples` (`structureSearchWindowSamples`). Once the RMS probe sees a frame, the window
 starts one backtrack before the cursor, so the frame can begin up to backtrack + probe into it.
-Change the backtrack or the probe only through those constants.
+Change the backtrack or the probe only through those constants. The template span is derived too
+(2026-12-05, `structureTemplateSymbols`): LTS pair + the data symbols of the grid's one-codeword
+control frame (the shortest connected frame), plus one symbol of timing - 9 + 1 symbols wideband,
+23 + 1 at 500 Hz. Never a constant shared by grids: 9 symbols on 21 carriers held too few known cells
+to find a 500 Hz data frame below ~9 dB per cell (BUG-STRUCTURE-TEMPLATE-WIDEBAND-LENGTH). The
+template cache is keyed by the grid (FFT, carriers, pilot spacing, length).
 
 ### INV-SYNC-STRUCT-004: The threshold comes from a false-lock budget
 

@@ -33,6 +33,19 @@ assumes the first captured sample came at recorder start. (4) Waveform labels ar
 names ("OFDM 500 Hz", "MC-DPSK 8 carriers"; the replay parser now accepts them). The replay corpus works
 around (1)-(3) from the gate's `--record` audio and the GUI log (`tools/make_replay_bundle.sh`).
 
+### BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA (open, 2026-12-05) — P2 on ITU Poor: the LTS residual-CFO correction refuses a residual past 5 Hz without allowing for its own error
+
+`OFDMChannelEqualizer` LTS stage (`channel_equalizer_lts.cpp`): a significant residual is applied only
+when `|r| < 5 Hz` - "the uncertified prior's own phantom bound (CP / (2 kappa) = 4.8 Hz) rounded up".
+On ITU Poor (2 ms) a dual chirp's multipath phantom reaches that bound, so the true residual sits at
+~4.8 Hz and the measured one (sigma_r ~0.7 Hz at coh 0.8) lands past 5 Hz about half the time. GUI race
+Poor 15 dB s43 (`/tmp/abwr2_*_w_poor15_s43`): both arms read the first anchor's chirp at 12.05-12.10 Hz
+(true 7.3 Hz); one arm measured r = -4.70 Hz and corrected (descriptor and group decoded), the other
+r = -6.44 Hz (coh 0.85), refused it, decoded the descriptor at 12.1 Hz (|LLR| 0.4), lost the group and
+took an RTO (+15 s). Fix direction: compare |r| with the phantom bound plus the residual's own
+significance margin (the `significanceThreshold(n) * sigma_r` already computed there), not with a hard
+5 Hz.
+
 ### BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION (open, 2026-12-04) — P3: the light-LTS acceptance threshold is keyed on the data modulation
 
 `signal_policy::lightSyncThresholds(is_coherent, ...)` with `is_coherent = (current_modulation_ ==
@@ -3732,6 +3745,32 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-STRUCTURE-TEMPLATE-WIDEBAND-LENGTH (FIXED 2026-12-05) — P2 at 500 Hz: the frame-structure detector used the wideband template length on the 21-carrier grid
+
+**Symptom.** 500 Hz chirp-less acquisition (descriptors, descriptor-less steady bursts, members after a
+missed head) needed far more SNR than the frames themselves: a 500 Hz data frame was found only at
+~9 dB per cell (0/20 at 4 dB AWGN; wideband: 0 dB), a descriptor at ~3 dB; on Moderate / Poor fading a
+data frame was found in 8-29 % / 0-4 % of windows at 6-10 dB. GUI 500 Hz Good 10 s42 (2026-12-05 race):
+a burst whose descriptor sat in a flat fade was not acquired at all (its data frames never cleared
+the threshold) and the sender timed out.
+**Cause.** `detectFrameStructure`'s template was a constant 9 symbols (LTS pair + 7 data symbols): the
+wideband one-codeword control frame. On 21 carriers it held ~33 known cells in the data template
+against a threshold of 30.8 (K = 7 lag groups): detection needed per-cell coherence >= 0.96.
+**Fix.** The template spans the one-codeword control frame of the waveform's own grid
+(`structureTemplateSymbols`): 9 symbols wideband (unchanged), 23 at 500 Hz; K, the threshold, the span
+and the search window follow. 500 Hz data frame: 4 dB AWGN 0 -> 100 % (CTest `FrameStructureDetector`
+§9); Good / Moderate / Poor at 6 dB 29 / 8 / 0 % -> 71 / 50 / 42 %. Wideband bundles of the replay
+corpus identical. CHANGELOG 2026-12-05 has the table.
+
+### BUG-STRUCTURE-TEMPLATE-CACHE-GEOMETRY (FIXED 2026-12-05) — P2 (memory safety): a decode thread that served a wideband and then a 500 Hz session reused the 59-carrier structure template
+
+`detectFrameStructure` cached its templates per thread keyed by pilot spacing only. The control
+template's spacing is the same on both grids, so after a wideband session (the GUI's bandwidth
+selector, one persistent decode thread) a 500 Hz search used carrier indices up to 58 into 21-element
+symbol vectors (out-of-range reads); the reverse order gave a wrong statistic. The key now holds FFT
+size, carrier count, pilot spacing and template length (and the threshold cache K). CTest
+`FrameStructureDetector` §9 runs the 500 Hz grid after the wideband one in one thread.
 
 ### BUG-WARM-HANDOFF-LIGHT-SEARCH-GRINDS (FIXED 2026-12-05) — P2: a connected receiver searched unknown positions with the light LTS, 12 rejects before the structure search took over
 

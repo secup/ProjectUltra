@@ -10,6 +10,69 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-05: the structure detector's template spans the shortest connected frame on every grid (500 Hz: 9 -> 23 symbols); GUI race regressions analysed
+
+**Context.** GUI race of the light-search fix (c14d5a84) vs 8a19eb9d: Good 5 dB 8 KB RTOs 0/12/19 ->
+0/4/16; two cases slower: 500 Hz Good 10 s42 (130 -> 163 s, 0 -> 1 RTO) and Poor 15 s43 (46 -> 61 s,
+0 -> 1 RTO). Neither was caused by c14d5a84; the first exposed a 500 Hz detector defect, fixed here.
+
+**500 Hz Good 10 s42.** No `warm cadence spent` in the run: the change never acted. After group 4
+(81.2 s) both binaries armed the group-start search (`noteGroupDelivered`) and ran the 500 Hz structure
+detector from 83 s (`min=33000`: the 500 Hz structure window, not the 120 000-sample chirp search).
+The next burst's descriptor sat in a flat fade (RX rms 0.041 at 83 s against noise 0.038) and was
+missed by both; its two data frames could only be found by the DATA template. The old arm locked
+frame 2 at chi 32.1 against T = 30.8 and survived; the new arm locked neither, and the sender timed
+out at 105.5 s. **Root cause:** the template was 9 symbols on every grid - the wideband one-codeword
+control frame's length, a wideband constant on a shared path. On 21 carriers the data template held
+~33 known cells against T = 30.8 (K = 7): a data frame was found only at per-cell coherence >= 0.96
+(observed member locks: chi 32-33 at rho 0.96-0.98). Measured (scratch harness, `detectFrameStructure`
+on real frames, per-cell SNR, 24-30 trials per point):
+
+| 500 Hz, P(found in one window) | AWGN 4 dB | AWGN 8 dB | Good 6 / 10 dB | Moderate 6 / 10 dB | Poor 6 / 10 dB |
+|---|---|---|---|---|---|
+| data frame QPSK R2/3, 9 symbols | 0.00 | 0.25 | 0.29 / 0.38 | 0.08 / 0.29 | 0.00 / 0.04 |
+| data frame QPSK R2/3, 23 symbols | 1.00 | 1.00 | 0.71 / 0.75 | 0.50 / 0.67 | 0.42 / 0.42 |
+| descriptor QPSK R1/4, 9 symbols | 0.75 | 1.00 | 0.58 / 0.75 | 0.38 / 0.54 | 0.21 / 0.29 |
+| descriptor QPSK R1/4, 23 symbols | 1.00 | 1.00 | 0.83 / 0.92 | 0.67 / 0.92 | 0.67 / 0.71 |
+
+For reference the wideband detector finds a data frame at 0 dB (0.60) and 2 dB (1.00) per cell; a
+500 Hz QPSK R2/3 frame decodes at ~4-5 dB. So the structure detector CAN serve 21 carriers - with the
+template of its own grid; no light-scan special case is needed.
+**Fix.** `structureTemplateSymbols(config, Ls)` (`ofdm_chirp_waveform.cpp`): LTS1, LTS2 and the data
+symbols of the shortest frame a connected session sends, the one-codeword control frame at the control
+profile (`minSamplesForCWCountExplicit(1, QPSK, carriers, pilots, R1/4 grid)`): 9 on the wideband grid
+(unchanged), 23 on 500 Hz (= the 51 520-sample descriptor). Lag groups 2..S-1 (K = S - 2), the Gamma(K)
+threshold, `frameStructureSpanSamples` and so the search window follow (500 Hz: 33 000 -> 64 360
+samples; ~0.25 s more lock latency, and a descriptor has to be whole before it decodes anyway).
+**Also fixed (BUG-STRUCTURE-TEMPLATE-CACHE-GEOMETRY):** the per-thread template cache was keyed by
+pilot spacing only. The control grid's spacing is the same on both grids, so a decode thread that
+served a wideband session and then a 500 Hz one reused the 59-carrier template on the 21-carrier grid:
+carrier indices up to 58 into 21-element symbol vectors (out-of-range reads), and the reverse gave a
+wrong statistic. The key now holds FFT size, carrier count, pilot spacing and template length; the
+threshold cache holds K.
+
+**Poor 15 s43.** The arms diverged at the session's first, chirp-anchored descriptor (21.29 s), before
+any light pass. Both read the dual chirp at 12.05-12.10 Hz (true 7.3 Hz: a 4.8 Hz multipath phantom, the
+ITU Poor bound). The old arm's LTS residual read -4.70 Hz and was applied (12.05 -> 7.66 Hz, certified
+6.24 Hz); the new arm's read -6.44 Hz (coh 0.85) and was refused ("beyond phantom bound": the hard
+`|r| < 5 Hz` test in `channel_equalizer_lts.cpp`, no allowance for the residual's own sigma ~0.7 Hz). The
+descriptor decoded at 12.1 Hz with |LLR| 0.4 and failed, frames 1-2 failed, frame 3 decoded through the
+full-anchor DATA fallback; BRAVO's ACK (mask 0x0004, group 63 - no descriptor) went out at the 12 ms
+tone rung and ALPHA never detected it: RTO at 37.1 s. Logged as BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA
+(open). The cadence did act once (26.5 s, after frame 4 failed its LLR pre-gate); the structure search
+then found frame 5 (rho 0.65), which failed 0/8 - the light scan could not have done better.
+
+**Verification.** Replay corpus vs c14d5a84: 29 of 30 bundles identical (every wideband bundle: the
+wideband template is unchanged). nb_awgn0 BRAVO decodes the same frames; one group is labelled 1
+instead of 2: the larger window locks that burst's FULL-anchor descriptor ~0.25 s later, the replay
+applies the recorded data-mode change (live: 11 ms after that descriptor's decode, it follows from it) at
+its live time first, and the reconfig's cursor reset skips the descriptor; the structure detector then
+finds the marked group head itself (chi 73.6, T 54.8) and the group decodes 2/2 without its
+descriptor's seq. A replay-ordering artifact: live the data-mode change follows the decoder's own
+descriptor decode. CTest `FrameStructureDetector` §9: the template spans the control frame on both
+grids; a 500 Hz data frame at 4 dB per cell found 16/16 (0/20 with 9 symbols), a descriptor at 2 dB
+16/16; no false alarm on 30 noise-only 500 Hz windows. Full CTest passes.
+
 ## 2026-12-05: the light LTS searches only where the warm cadence predicts a frame; every other connected pass is the group-start search (BUG-WARM-HANDOFF-LIGHT-SEARCH-GRINDS)
 
 **Broken.** A connected OFDM receiver whose next frame was not where the warm cadence predicted kept

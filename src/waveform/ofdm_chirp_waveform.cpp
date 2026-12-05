@@ -575,8 +575,19 @@ inline Complex unitOf(Complex z) {
     return m > 1.0e-20f ? z / m : Complex(0.0f, 0.0f);
 }
 
-constexpr int kStructSyms = 9;      // LTS1, LTS2 + data symbols 0..6
-constexpr int kStructLagGroups = 7;  // lags 2..8 (LTS -> data-pilot pairs)
+// Template length in symbols: LTS1, LTS2 and the data symbols of the SHORTEST frame a connected
+// session sends - a one-codeword control frame at the control profile (QPSK R1/4: every burst
+// descriptor and OFDM control frame) - so the statistic uses every known cell that frame carries.
+// 9 on the wideband grid (59 carriers), 23 on the 500 Hz grid (21 carriers, fewer known cells per
+// symbol: a 9-symbol template there finds a data frame only above ~9 dB per cell, a wideband one
+// from ~0 dB; 23 symbols bring the 500 Hz grid to ~1 dB, BUG-STRUCTURE-TEMPLATE-WIDEBAND-LENGTH).
+// Lag groups: 2 .. symbols-1 (LTS -> data-pilot pairs), K = symbols - 2.
+int structureTemplateSymbols(const ModemConfig& g, int samples_per_symbol) {
+    const int ctrl_sp = ofdm_link_adaptation::recommendedPilotSpacing(Modulation::QPSK, CodeRate::R1_4);
+    const int frame = ofdm_link_adaptation::minSamplesForCWCountExplicit(
+        1, Modulation::QPSK, static_cast<int>(g.num_carriers), true, ctrl_sp, samples_per_symbol);
+    return samples_per_symbol > 0 ? std::max(3, frame / samples_per_symbol) : 3;
+}
 
 // Known-pair template for one frame geometry. Pairs are (LTS symbol a, data symbol k) on a
 // carrier that is a PILOT in data symbol k's pattern but a ZADOFF-CHU cell in the LTS, so the
@@ -590,15 +601,25 @@ struct StructPair {
     Complex qconj;
 };
 struct StructTemplate {
+    // The geometry it was built for (the per-thread cache key): FFT, carriers, pilot grid, length.
+    size_t fft_size = 0;
+    size_t num_carriers = 0;
     int pilot_spacing = -1;
-    std::vector<StructPair> groups[kStructLagGroups];
-    double n[kStructLagGroups] = {};
+    int symbols = 0;
+    std::vector<std::vector<StructPair>> groups;  // one per lag 2 .. symbols-1
+    std::vector<double> n;
     std::vector<Complex> x_lts;  // LTS value per logical carrier (abstract convention)
 };
 
-StructTemplate buildStructTemplate(const ModemConfig& g, const std::vector<int>& bins) {
+StructTemplate buildStructTemplate(const ModemConfig& g, const std::vector<int>& bins, int symbols) {
     StructTemplate t;
+    t.fft_size = g.fft_size;
+    t.num_carriers = g.num_carriers;
     t.pilot_spacing = static_cast<int>(g.pilot_spacing);
+    t.symbols = symbols;
+    const int lag_groups = std::max(1, symbols - 2);
+    t.groups.assign(static_cast<size_t>(lag_groups), {});
+    t.n.assign(static_cast<size_t>(lag_groups), 0.0);
     // LTS values in the receiver's own FFT convention, from the modulator's real output.
     OFDMModulator mod(g);
     Samples lts = mod.generateTrainingSymbols(1);
@@ -625,7 +646,7 @@ StructTemplate buildStructTemplate(const ModemConfig& g, const std::vector<int>&
     if (std::abs(c) < 1.0e-12f) return t;
     t.x_lts.resize(nc);
     for (size_t l = 0; l < nc; ++l) t.x_lts[l] = x_fft[l] / c;
-    for (int k = 0; k + 2 < kStructSyms; ++k) {
+    for (int k = 0; k + 2 < symbols; ++k) {
         if ((k % std::max(1, t.pilot_spacing)) == 0) continue;  // pattern 0: pilots equal LTS pilots
         for (size_t l = 0; l < nc; ++l) {
             if (p0[l] || !ofdm_pilots::isPilotLogical(g, l, static_cast<size_t>(k))) continue;
@@ -634,13 +655,14 @@ StructTemplate buildStructTemplate(const ModemConfig& g, const std::vector<int>&
             for (int a = 0; a < 2; ++a) {
                 const int s_hi = k + 2;
                 const int lag = s_hi - a;
-                if (lag < 2 || lag > 8) continue;
-                t.groups[lag - 2].push_back({static_cast<uint8_t>(a), static_cast<uint8_t>(s_hi),
-                                             static_cast<uint16_t>(l), std::conj(unitOf(q))});
+                if (lag < 2 || lag > symbols - 1) continue;
+                t.groups[static_cast<size_t>(lag - 2)].push_back(
+                    {static_cast<uint8_t>(a), static_cast<uint8_t>(s_hi), static_cast<uint16_t>(l),
+                     std::conj(unitOf(q))});
             }
         }
     }
-    for (int gi = 0; gi < kStructLagGroups; ++gi) t.n[gi] = static_cast<double>(t.groups[gi].size());
+    for (size_t gi = 0; gi < t.groups.size(); ++gi) t.n[gi] = static_cast<double>(t.groups[gi].size());
     return t;
 }
 }  // namespace
@@ -671,8 +693,10 @@ StructTemplate buildStructTemplate(const ModemConfig& g, const std::vector<int>&
 // maximum within one symbol, then a 4-sample fine search whose plateau MIDDLE is reported: the
 // plateau spans the cyclic prefix, so its middle centers the FFT window in the ISI-free region.
 size_t OFDMChirpWaveform::frameStructureSpanSamples() const {
-    // One whole template (LTS pair + 7 data symbols) plus one symbol of timing refinement.
-    return static_cast<size_t>(kStructSyms + 1) * static_cast<size_t>(getSamplesPerSymbol());
+    // One whole template (structureTemplateSymbols) plus one symbol of timing refinement.
+    const int Ls = getSamplesPerSymbol();
+    return static_cast<size_t>(structureTemplateSymbols(config_, Ls) + 1) *
+           static_cast<size_t>(std::max(0, Ls));
 }
 
 bool OFDMChirpWaveform::detectFrameStructure(SampleSpan samples, SyncResult& result,
@@ -688,7 +712,9 @@ bool OFDMChirpWaveform::detectFrameStructure(SampleSpan samples, SyncResult& res
     const int Ls = getSamplesPerSymbol();
     const int N = static_cast<int>(config_.fft_size);
     const int cp = static_cast<int>(config_.getCyclicPrefix());
-    if (Ls <= N || static_cast<int>(samples.size()) < kStructSyms * Ls + Ls) {
+    const int template_symbols = structureTemplateSymbols(config_, Ls);
+    const int lag_groups = template_symbols - 2;
+    if (Ls <= N || static_cast<int>(samples.size()) < template_symbols * Ls + Ls) {
         return false;
     }
     data_sync_hilbert_.reset();
@@ -704,17 +730,21 @@ bool OFDMChirpWaveform::detectFrameStructure(SampleSpan samples, SyncResult& res
         const int f = ofdm_pilots::fftIndexForLogical(config_, l);
         bins[l] = fc_bin + ((f <= N / 2) ? f : f - N);
     }
-    // Templates (cached per pilot spacing): control profile + current data geometry.
+    // Templates (cached per geometry and pilot spacing): control profile + current data geometry.
+    // The key holds the grid: one decode thread serves wideband and 500 Hz sessions in turn.
     static thread_local std::vector<StructTemplate> cache;
     auto templateFor = [&](int spacing, Modulation mod) -> const StructTemplate& {
         for (const auto& t : cache) {
-            if (t.pilot_spacing == spacing) return t;
+            if (t.pilot_spacing == spacing && t.fft_size == config_.fft_size &&
+                t.num_carriers == nc && t.symbols == template_symbols) {
+                return t;
+            }
         }
         ModemConfig g = config_;
         g.modulation = mod;
         g.use_pilots = true;
         g.pilot_spacing = static_cast<uint32_t>(spacing);
-        cache.push_back(buildStructTemplate(g, bins));
+        cache.push_back(buildStructTemplate(g, bins, template_symbols));
         return cache.back();
     };
     const int ctrl_sp = ofdm_link_adaptation::recommendedPilotSpacing(Modulation::QPSK, CodeRate::R1_4);
@@ -766,7 +796,7 @@ bool OFDMChirpWaveform::detectFrameStructure(SampleSpan samples, SyncResult& res
         double best = 0.0;
         for (const StructTemplate* t : tpls) {
             double chi_plain = 0.0, chi_marked = 0.0;
-            for (int gi = 0; gi < kStructLagGroups; ++gi) {
+            for (size_t gi = 0; gi < t->n.size(); ++gi) {
                 if (t->n[gi] <= 0.0) continue;
                 Complex a0(0, 0), a1(0, 0);
                 for (const auto& pr : t->groups[gi]) {
@@ -802,18 +832,19 @@ bool OFDMChirpWaveform::detectFrameStructure(SampleSpan samples, SyncResult& res
             Y.emplace_back();
             carriersAt(w, Y.back());
         }
-        for (size_t m0 = 0; m0 + kStructSyms <= Y.size(); ++m0) {
+        for (size_t m0 = 0; m0 + static_cast<size_t>(template_symbols) <= Y.size(); ++m0) {
             cands.push_back({phase + static_cast<int>(m0) * Ls, chiOf(Y, m0, nullptr)});
         }
     }
     if (cands.empty()) return false;
     // Union bound over every test of this call. Cached: the candidate count only changes with
-    // the window size, the template count with the data geometry.
-    static thread_local struct { size_t tests = 0; double budget = -1.0, T = 0.0; } thr;
+    // the window size, the template count with the data geometry, K with the grid.
+    static thread_local struct { size_t tests = 0; double budget = -1.0, T = 0.0; int K = 0; } thr;
     const size_t tests = cands.size() * tpls.size() * 2;  // x2 marker hypotheses
-    if (tests != thr.tests || false_alarm_budget != thr.budget) {
+    if (tests != thr.tests || false_alarm_budget != thr.budget || lag_groups != thr.K) {
         const double p_test = std::clamp(false_alarm_budget, 1.0e-300, 0.5) / static_cast<double>(tests);
-        thr = {tests, false_alarm_budget, gammaSurvivalThreshold(kStructLagGroups, p_test)};
+        thr = {tests, false_alarm_budget, gammaSurvivalThreshold(lag_groups, p_test),
+               lag_groups};
     }
     const double kThreshold = thr.T;
     std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.p < b.p; });
@@ -837,9 +868,9 @@ bool OFDMChirpWaveform::detectFrameStructure(SampleSpan samples, SyncResult& res
     // sum_l H_{l+1} conj(H_l) over frequency-adjacent carriers is 2 pi d / N per bin. On
     // multipath it centres on the channel's delay centroid. Uses LTS2 only (LTS1 may carry
     // the group-start sign flip). The chi decision above is unaffected.
-    std::vector<std::vector<Complex>> Yc(kStructSyms);
+    std::vector<std::vector<Complex>> Yc(static_cast<size_t>(template_symbols));
     bool ok = true;
-    for (int sidx = 0; sidx < kStructSyms && ok; ++sidx) {
+    for (int sidx = 0; sidx < template_symbols && ok; ++sidx) {
         ok = carriersAt(coarse.p + cp + sidx * Ls, Yc[static_cast<size_t>(sidx)]);
     }
     if (!ok) return false;
@@ -873,7 +904,7 @@ bool OFDMChirpWaveform::detectFrameStructure(SampleSpan samples, SyncResult& res
     // coherence rho, so rho^2 = (chi - K) / (n - K). Reported as the sync correlation.
     double n_tot = 0.0;
     int k_used = 0;
-    for (int gi = 0; gi < kStructLagGroups; ++gi) {
+    for (size_t gi = 0; gi < best_t->n.size(); ++gi) {
         if (best_t->n[gi] > 0.0) {
             n_tot += best_t->n[gi];
             ++k_used;

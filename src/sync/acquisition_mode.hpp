@@ -39,11 +39,12 @@ inline bool chirpGroupAcquisition() {
 // 500 Hz chirp-less group starts. An OFDM_NARROW sender also omits the 1.2 s chirp anchor (two
 // 500 ms sweeps) from its warm descriptors, and the receiver finds the group start with the same chi
 // structure detector the wideband uses - it builds its templates from the waveform's own geometry (FFT,
-// carriers, pilot pattern), so it runs on the 2048/21 grid as is, with fewer known cells per symbol.
+// carriers, pilot pattern, and a length spanning that grid's one-codeword control frame: 23 symbols
+// on the 2048/21 grid, 9 wideband), so the fewer known cells per symbol are made up in symbols.
 // The chirp stays at connect, on resends and after any unclean group (the encoder's reactive gate).
-// Against a chirp per group (8 KB, 500 Hz IF filter, 11 cases AWGN 10 - Moderate 20) this carries
-// 4570 bps instead of 4020, every case up (+4..+29 %); at Good 10 dB ~2 of 9 chirp-less starts are
-// missed and resent (the structure detector has few known cells on 21 carriers), still +13 % there.
+// Against a chirp per group (8 KB, 500 Hz IF filter, 11 cases AWGN 10 - Moderate 20) this carried
+// 4570 bps instead of 4020, every case up (+4..+29 %), measured with a 9-symbol template on 21
+// carriers (at Good 10 dB ~2 of 9 chirp-less starts were then missed and resent).
 //
 // 500 Hz descriptor-less steady bursts. A chirp-less 500 Hz burst at the rate, frame size and group size
 // its last descriptor declared also omits the 1.07 s descriptor (23 symbols for ~20 changing bits) while

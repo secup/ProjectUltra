@@ -537,8 +537,9 @@ void StreamingDecoder::planSyncSearch(SyncSearchAttempt& ctx, size_t preamble) {
     // STRUCTURE ACQUISITION (sync/acquisition_mode.hpp). The connected GROUP-START search runs
     // the chi frame-structure detector on a SHORT window
     // (SyncController::structureSearchWindowSamples: every frame is wholly inside the first
-    // two windows that see it), so a group start is acquired ~0.45 s after it begins instead of
-    // after a 2.5 s chirp-search window. The light-LTS path serves only the warm cadence window
+    // two windows that see it), so a group start is acquired about one template span after it
+    // begins (the one-codeword control frame: wideband ~0.45 s, 500 Hz ~1.3 s) instead of after a
+    // 2.5 s chirp-search window. The light-LTS path serves only the warm cadence window
     // (the frame contiguous with the last one decoded: a kept descriptor's group head, the next
     // frame of a turn decoded frame by frame); a light pass with no due cadence window arms this
     // search instead (SyncController::acquireSearchWindow, frame_arrival_policy::cadenceWindowDue).
@@ -1452,8 +1453,9 @@ void StreamingDecoder::checkIfReadyToDecode() {
     if (mc_mfsk_lookahead_pending_ && !is_ofdm_here && control_frame_samples > requirement.samples) {
         requirement.samples = control_frame_samples;
     }
-    // Structure acquisition: a structure lock lands ~0.45 s into a frame (its window is the
-    // template span + backtrack + probe), long before a 2.5 s chirp-window lock would. When it
+    // Structure acquisition: a structure lock lands about one template span into a frame (its
+    // window is the template span + backtrack + probe; wideband ~0.45 s), long before a 2.5 s
+    // chirp-window lock would. When it
     // is NOT a group head (no marker) while a descriptor-declared group is in flight, it is a
     // member found after a missed head; the HEADNULL late-join needs that member's WHOLE frame
     // in the ring, so wait for it here instead of failing the join and dropping every member

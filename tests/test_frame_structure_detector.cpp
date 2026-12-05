@@ -20,6 +20,8 @@
 //     the offset (-15..+15 Hz) from the LTS1->LTS2 rotation (BUG-STRUCTURE-ACQ-DROPS-CFO).
 #include "env_compat.hpp"  // setenv on MSVC
 #include "protocol/frame_v2.hpp"
+#include "sync/sync_controller.hpp"
+#include "ultra/ofdm_link_adaptation.hpp"
 #include "waveform/ofdm_chirp_waveform.hpp"
 #include "ultra/types.hpp"
 
@@ -351,6 +353,87 @@ int main() {
                           "searched cold or tracked", snr, tol);
             check(ok_cold == total && ok_tracked == total, m);
         }
+    }
+
+    // 9. The 500 Hz grid (FFT 2048, 21 carriers). The template spans the shortest frame a
+    //    connected session sends - the one-codeword control frame: 9 symbols wideband, 23 on 500 Hz
+    //    (fewer known cells per symbol). With a 9-symbol template a 500 Hz DATA frame needed
+    //    ~9 dB per cell to be found (0/20 at 4 dB), the light LTS ~0 dB; the descriptor ~3 dB.
+    //    SNR here is per cell (noise power in the occupied band); the detector works per bin, so
+    //    white noise stands in for the band-limited noise behind a 500 Hz IF filter.
+    {
+        auto narrowCfg = [](Modulation mod, CodeRate rate) {
+            ModemConfig c = presets::narrowbandOFDM();
+            c.modulation = mod;
+            c.code_rate = rate;
+            c.use_pilots = true;
+            c.pilot_spacing = static_cast<uint32_t>(
+                ofdm_link_adaptation::recommendedPilotSpacing(mod, rate));
+            return c;
+        };
+        const ModemConfig nb_data = narrowCfg(Modulation::QPSK, CodeRate::R2_3);
+        const ModemConfig nb_ctrl = narrowCfg(Modulation::QPSK, CodeRate::R1_4);
+        OFDMChirpWaveform ntx_ctrl(nb_ctrl);
+        ntx_ctrl.configure(Modulation::QPSK, CodeRate::R1_4);
+        OFDMChirpWaveform ntx_data(nb_data);
+        ntx_data.configure(Modulation::QPSK, CodeRate::R2_3);
+        const Samples nb_desc = makeDescriptor(ntx_ctrl);
+        Bytes coded(8 * 81);
+        for (auto& b : coded) b = static_cast<uint8_t>(rng());
+        Samples nb_frame = ntx_data.generateDataPreamble();
+        const Samples body = ntx_data.modulate(coded);
+        nb_frame.insert(nb_frame.end(), body.begin(), body.end());
+        const int nLs = ntx_data.getSamplesPerSymbol();
+        OFDMChirpWaveform probe(nb_data);
+        probe.configure(Modulation::QPSK, CodeRate::R2_3);
+        const size_t span = probe.frameStructureSpanSamples();
+        std::printf("      500 Hz: descriptor %zu samples (%.0f symbols), template span %zu (%.0f symbols)\n",
+                    nb_desc.size(), double(nb_desc.size()) / nLs, span, double(span) / nLs);
+        check(span == nb_desc.size() + static_cast<size_t>(nLs),
+              "500 Hz: the template spans the one-codeword control frame (+1 symbol of timing)");
+        check(tx.frameStructureSpanSamples() == desc.size() + static_cast<size_t>(Ls),
+              "wideband: the template spans the one-codeword control frame (+1 symbol of timing)");
+        const double occ_fraction = 21.0 * 48000.0 / 2048.0 / 24000.0;
+        auto detectRate = [&](const Samples& frame, double snr_cell_db, int trials) {
+            const double p = rms(frame) * rms(frame);
+            const double sigma = std::sqrt(p / std::pow(10.0, snr_cell_db / 10.0) / occ_fraction);
+            int found = 0;
+            for (int t = 0; t < trials; ++t) {
+                const size_t lead = 2000 + static_cast<size_t>(rng() % 8000);
+                const size_t win = sync::SyncController::structureSearchWindowSamples(span);
+                Samples buf(win, 0.0f);
+                for (size_t i = lead; i < win && i - lead < frame.size(); ++i) buf[i] = frame[i - lead];
+                std::normal_distribution<double> nd(0.0, sigma);
+                for (auto& v : buf) v += static_cast<float>(nd(rng));
+                OFDMChirpWaveform rx(nb_data);
+                rx.configure(Modulation::QPSK, CodeRate::R2_3);
+                SyncResult r;
+                if (rx.detectFrameStructure(SampleSpan(buf.data(), buf.size()), r, 0.0f, kBudget) &&
+                    std::labs(static_cast<long>(r.start_sample) - static_cast<long>(lead)) <= 200) {
+                    ++found;
+                }
+            }
+            return found;
+        };
+        const int data4 = detectRate(nb_frame, 4.0, 16);
+        const int desc2 = detectRate(nb_desc, 2.0, 16);
+        std::printf("      500 Hz: data frame at 4 dB/cell found %d/16, descriptor at 2 dB/cell %d/16\n",
+                    data4, desc2);
+        check(data4 >= 15, "500 Hz: a data frame at 4 dB per cell is found (>= 15/16)");
+        check(desc2 >= 14, "500 Hz: a descriptor at 2 dB per cell is found (>= 14/16)");
+        // The longer template keeps its false-alarm law: noise-only windows of the 500 Hz search.
+        int alarms = 0;
+        std::normal_distribution<double> nd(0.0, 0.3);
+        for (int t = 0; t < 30; ++t) {
+            Samples buf(sync::SyncController::structureSearchWindowSamples(span));
+            for (auto& v : buf) v = static_cast<float>(nd(rng));
+            OFDMChirpWaveform rx(nb_data);
+            rx.configure(Modulation::QPSK, CodeRate::R2_3);
+            SyncResult r;
+            if (rx.detectFrameStructure(SampleSpan(buf.data(), buf.size()), r, 0.0f, kBudget)) ++alarms;
+        }
+        std::printf("      500 Hz noise-only: %d false alarms in 30 search windows\n", alarms);
+        check(alarms == 0, "500 Hz: no false alarm on noise-only search windows");
     }
 
     if (g_fail == 0) {
