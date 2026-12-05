@@ -125,14 +125,17 @@ struct PingGapNoise {
     bool spectral = false;
     bool training_visible = false;  // the training shows on the DPSK carriers
     bool concentrated = false;      // the window shows a payload's concentration
+    bool ofdm_anchor = false;       // the training span starts with an OFDM anchor's LTS pair
     bool measured = false;
-    bool gap_is_noise = false;  // no payload concentration and no broadband excess
+    bool gap_is_noise = false;  // no payload concentration, no OFDM anchor, no broadband excess
     bool informative = false;   // a payload at the training's level would have been seen
     float dpsk_x = 0.0f;        // Fisher statistics over the window (chi-square(2K) under noise)
     float mfsk_x = 0.0f;
     float threshold = 0.0f;
     float training_x = 0.0f;    // the training's DPSK statistic at the informative margin
     float level_ratio = 0.0f;   // training span's quietest 5 ms over the louder silent span's median
+    float ofdm_z = 0.0f;        // the LTS-pair Rayleigh statistic (Exp(1) under noise)
+    float ofdm_threshold = 0.0f;
     int excised = 0;            // frequencies the silence showed occupied
     int silence_slots = 0;
 };
@@ -241,9 +244,11 @@ inline PingFrameDecision evaluatePingFrame(
     // agree: the training's level must be the training's (it shows on the DPSK carriers) - atmospheric
     // noise swells and ebbs over tenths of a second, and a swell over the training span read a
     // CONNECT's buried payload as a silent window (80 m QRN bed, after a PONG) - and the window must
-    // show no payload's concentration (INV-PING-SPECTRAL-001).
+    // show no payload's concentration, the training span no OFDM anchor's LTS pair
+    // (INV-PING-SPECTRAL-001).
     const bool spectral_agrees =
-        !gap_noise.spectral || (gap_noise.training_visible && !gap_noise.concentrated);
+        !gap_noise.spectral ||
+        (gap_noise.training_visible && !gap_noise.concentrated && !gap_noise.ofdm_anchor);
     decision.ping_by_silence =
         !decision.buffer_invalid && spectral_agrees &&
         (decision.ratio < kPingMaxDataToTrainingRMSRatio ||

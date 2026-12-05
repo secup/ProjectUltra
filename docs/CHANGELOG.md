@@ -509,6 +509,112 @@ Gaussian Doppler 0.06 % of frames, a true 4 Hz step 100 %), `StreamingConfig`
 with the codeword silenced -> re-decode fails, certified value kept; +0.7 Hz on a failed frame -> no
 re-decode). GUI race: pending (operator).
 
+## 2026-12-05 (follow-up): OFDM anchors and 500 Hz false locks no longer read as PINGs (BUG-PING-OFDM-ANCHOR, BUG-NB-CHIRP-FALSE-LOCK-NONSTATIONARY)
+
+**What broke.** Two regressions of the spectral PING verdict (entry below), measured on its bench:
+(1) an idle station hearing a third party's chirp-anchored OFDM burst called it a PING (and StationCore
+keys a PONG on it, `station_core.cpp:148`) MORE often than the old RMS test: 80m QRN at 0 / 3 / 6 / 10 dB
+19 13 12 2 -> 26 21 15 4 of 30, 40m power line 28 19 4 1 -> 30 29 8 2, AWGN 6 dB 0 -> 2. Its payload
+concentrates nowhere the DPSK / 16-FSK tests look, and the broadband guard (the training span's quietest
+5 ms over the silence's median) cannot separate a frame at -3..0 dB average in-band (a peak-normalized
+"0-3 dB" OFDM frame) from a bed that ebbs and swells. (2) At 500 Hz, re-armed after a PONG, a CONNECT at
+6-10 dB was PINGed while on the air on 1-5 of 30 trials (base 0). Traced (seed 1047520): the lock was NOT
+inside the CONNECT - both chirp halves were noise peaks (up 0.13-0.16, the pair's gap error -7890 samples,
+CFO -41 Hz) found while the CONNECT's real up chirp was ENTERING the 2.5 s search buffer; the "training"
+was noise and the "window" held the CONNECT chirp's first 140 ms, which no DPSK test reads at any CFO
+(so a CFO scan of the concentration test would not have caught it). The old RMS test happened to see the
+chirp's energy in the window. The root cause is the detector: `ChirpSync::detectChirpTemplateFFT`
+normalizes each lag by its own window's energy, and took ONE noise reference - the median over all lags
+(`noiseReferencedCorrelationFloor`, once-an-hour false-lock level). Lags whose windows hold the incoming
+chirp's leading edge (energy the template does not match there) read low, the median fell, and noise-only
+lags elsewhere cleared it (on band-limited noise behind the 500 Hz IF filter the floor is ~0.17 for the
+1000 ms chirp; the locks were at 0.13-0.16).
+
+**Fix.**
+- **Detector (INV-CHIRP-CFAR-001).** The best lag must also clear the floor measured at its own lag: the
+  cells within a quarter template on each side (windows sharing >= 3/4 of the peak's samples; T B / 4
+  independent cells per side), each side's Rayleigh floor at the same once-an-hour level, the GREATER
+  of the two (greatest-of CFAR: next to the edge of the incoming chirp the side reaching into it reads low
+  too - a two-sided reference still let 2 / 60 through). The buffer's floor still applies: this only
+  refuses a peak the old floor accepted, where its neighbourhood reads noisier than the buffer's median.
+  A real chirp's neighbourhood reads quieter on both sides (its own energy is in those windows).
+  Rejected alternative: scanning the concentration test over the CFO hypotheses the false lock allows -
+  the window held a chirp, not a payload, and every hypothesis added raises the test's threshold.
+- **OFDM anchor test (INV-PING-SPECTRAL-001 item 6).** An OFDM_CHIRP anchor uses the wideband MC-DPSK
+  chirp, so the same lock puts its two identical LTS symbols (CP included, L = N + CP = 1120 samples) at
+  the training start. `ping_gap_spectral::ltsPairStatistic`: correlators A_k over [ts + 48, + 1024) and
+  B_k one symbol later at the 59 carriers + the chirp CFO; under the pair B_k = A_k e^{j 2 pi cfo L / fs}
+  on every carrier whatever the channel, under noise the phasors u_k = B_k conj(A_k) / |B_k A_k| are iid
+  uniform (rectangular correlators at whole-bin spacing: independent, circular; any level or spectrum;
+  a crash in one window too). Rayleigh's test, Z = |sum u_k|^2 / n, P(Z >= z) <= e^-z (Monte Carlo at
+  n = 59: 7.9e-4 at z = 7 against 9.1e-4); threshold ln(3 / 1e-3) = 8.0, the third share of the verdict's
+  1e-3 false-alarm budget (DPSK, 16-FSK, OFDM: their thresholds move from alpha/2 to alpha/3). Like the
+  broadband guard it judges only frames whose training does not visibly show: a PING's 8 tones, which
+  restart each symbol, line phasors up at some lock errors (a clean PING read up to Z 8.3 over timing
+  errors to 96 samples and CFO errors to 50 Hz; 3.9 at most within 48 samples and 2.4 Hz).
+  A frame that reads as an LTS pair is neither a noise gap nor a silent window. The grid is chosen in
+  `planFor` from the production OFDM presets whose anchor chirp equals the profile's (sweep and
+  duration): wideband `presets::balanced()`; none at 500 Hz, whose OFDM anchor sweeps 500 ms against the
+  MC-DPSK chirp's 1000 ms (and is not PINGed, base or now: the new narrow `ofdm` bench rows).
+  Rejected: a CP test over the window's symbols - a steady tone or a power-line harmonic is coherent at
+  lag N in EVERY symbol (a phasor per cell per symbol: it outvotes the test), where the LTS pair gives
+  it one phasor per carrier, once.
+
+**Measured** (`tools/ping_verdict_bench`, as in the entry below; the full matrix re-run for 9205ddd8 /
+008862aa / this change, same seeds, 30 trials per cell, 20 on ITU Good / Poor; the bench gained 500 Hz
+OFDM_NARROW anchors, `--narrow --frames ofdm`). Counts of 30:
+
+| Cell | 9205ddd8 | 008862aa | now |
+|---|---|---|---|
+| OFDM anchor heard idle, PINGed: 80m QRN, 0 / 3 / 6 / 10 dB | 19 13 12 2 | 26 21 15 4 | 8 7 1 0 |
+| ... 40m power line | 28 19 4 1 | 30 29 8 2 | 12 1 0 0 |
+| ... AWGN | 30 26 0 0 | 30 13 2 0 | 23 0 0 0 |
+| ... after a PONG: 80m QRN / power line / AWGN, 0 / 3 / 6 / 10 dB | 17 14 12 4 / 27 23 4 0 / 30 30 0 0 | 24 21 11 4 / 29 28 10 0 / 28 19 1 1 | 8 3 1 0 / 8 0 0 0 / 18 0 0 0 |
+| ... ITU Good / Poor, -6 / 0 / 5 / 15 dB (of 20) | 19 20 12 0 / 20 20 11 0 | 19 20 12 0 / 20 19 9 0 | 19 16 7 0 / 20 15 5 0 |
+| ... -12 / -9 / -6 / -3 dB, 80m QRN (PINGs answered there) | 20 25 20 15 (20 26 21 17) | 29 29 28 25 (29 29 28 29) | 29 28 17 20 (29 29 28 29) |
+| ... -12..-3 dB, power line (PINGs) | 23 25 28 27 (25 27 28 29) | 29 30 30 30 (30 30 29 30) | 29 30 28 25 (29 30 29 30) |
+| ... -12..-3 dB, AWGN (PINGs) | 30 30 30 30 (30) | 30 30 30 30 (30) | 30 30 29 30 (30) |
+| 500 Hz OFDM_NARROW anchor PINGed, every bed and SNR, fresh and after a PONG | 0 | - | 0 |
+| 500 Hz after a PONG, CONNECT PINGed on the air, 6 / 10 dB: QRN, power line, AWGN | 0 0, 0 0, 0 0 | 1 4, 0 5, 4 5 | 0 0, 0 0, 0 0 |
+| ... fast CONNECT PINGed (after it ended), 6 / 10 dB, QRN / power line / AWGN | 0 0 / 0 0 / 0 0 | 1 4 / 0 5 / 4 5 | 0 0 / 0 0 / 0 0 |
+| ... CONNECTs decoded, 6 / 10 dB, QRN / power line / AWGN | 29 26 / 29 25 / 25 24 | 29 26 / 29 25 / 25 24 | 30 30 / 30 30 / 30 30 |
+| ... PINGs answered, 6 / 10 dB, power line / AWGN | 29 25 / 25 24 | 29 30 / 29 29 | 30 30 / 30 30 |
+| PING fresh, wideband, -12..10 dB: 80m QRN | 20 26 21 17 21 21 28 26 | 29 29 28 29 29 30 30 30 | 29 29 28 29 29 30 30 30 |
+| ... power line / AWGN | 25-30 / 30 | 29-30 / 30 | 29-30 / 30 |
+| PING after a PONG, wideband, 80m QRN | 16-23 of 20-27 counted | 28 29 30 29 30 30 30 30 | 28 28 30 29 30 30 30 30 |
+| PING, 500 Hz, every bed, fresh / after PONG | 17-30 | 28-30 | 28-30 |
+| CONNECTs (DBPSK, fast, 16-FSK) PINGed while on the air after a PONG, wideband, all beds, ITU, gains | 1-4 per cell at -12..-6 dB | 0 | 0 |
+| Receive gain -40 / +10 dB, VOX 200 ms (PING rows) | as in the entry below | 29-30 | identical to 008862aa |
+| Tone ACKs (-6, 3, 10 dB, three beds) | 0 | 0 | 0 |
+
+Where the OFDM rate is not lower than base: at -12..-3 dB nominal (-15..-6 dB average in-band; the
+frame is peak-normalized). There the LTS pair is below the test's reach (Z grows as the pair product's
+SNR, ~gamma^2 per carrier: mean Z < 2 at -6 dB average), the frame after the chirp is noise to every
+test, and an OFDM anchor is the same evidence as a PING whose training is buried - 20 of 30 real PINGs at
+-12..-6 dB on the 80m bed show no training (probe, 10 per cell). The verdict answers both at its PING
+rate; base's lower OFDM counts there are its PING losses (its OFDM and PING rows agree within 1-2).
+Requiring a visible training for a PING would cut those OFDM counts and two thirds of the PINGs.
+After a PONG on the 80m bed the same holds (-12..-3 dB: 18 19 15 15 -> 28 29 30 28 -> 27 27 26 18,
+PINGs answered 18 19 16 17 -> 28 29 30 29 -> 28 28 30 29).
+
+**Verification.** `cmake --build build -j2 && ctest -j2 -E "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|
+UltraTncSimAudio"`: 130 / 130. Replay corpus (`tools/replay_corpus.sh`, 30 bundles) against 9205ddd8 and
+008862aa: IDENTICAL. CTest `ChirpCfar` (+1 check): a +14 dB 500 Hz (1000 ms) chirp entering
+band-limited noise past the up search: 41 / 60 windows claimed an up chirp before it at 9205ddd8, 0 / 60
+now (a two-sided local reference: 2 / 60); floors, false locks on noise and the real chirps' reach
+unchanged. CTest `PingGapSpectral` (75 checks, was 66): the LTS-pair test on noise 1 / 4000 and with a
+15-30 dB crash over the pair 1 / 4000 (its share, alpha/3 = 3.3e-4), mean Z 1.01 (Exp(1): 1); every
+payload test together 2 / 4000 (design 1e-3); the wideband plan carries the 1024 / 59 / CP 96 grid, the
+500 Hz plan none; a PING at 40 dB never runs or trips it over lock timing +-48 samples and CFO errors
++-2.4 Hz (training visible 39 / 39; ungated Z <= 3.9); an OFDM_CHIRP anchor at 0 dB average in-band in a
+noise bed that ebbed 3 dB from the silent spans: broadband guard 0 / 200, LTS pair 199 / 200, read as
+noise 1 / 200; end to end at receive gains -40 / 0 / +10 dB an OFDM anchor at 6 and 10 dB is not a PING
+(the AWGN 0 / 3 dB end-to-end cases were dropped from the CTest: Z there spans 4-24, the statistic-level
+ebb case pins the reach). Bench repro of (2): `--bed awgn --narrow --snrs 6,10 --snr-index 6 --trials 30
+--frames connect --after-pong`: 0 / 0 early, 30 / 30 decoded (008862aa 4 / 5 early).
+
+---
+
 ## 2026-12-05: the PING verdict reads the window after the chirp on its spectrum, symbol by symbol (BUG-PING-CLASSIFIER-CRASH)
 
 **What broke.** GUI gate, 80m QRN bed 3 dB, seed 44: BRAVO heard ALPHA's PINGs at chirp correlation
@@ -615,7 +721,8 @@ RMS happened to stand over a quiet inter-chirp gap there. Not in the fresh state
 idle, 3-15 dB: AWGN 0 / 120 both, 80m QRN base 5 early / 120, fix 0), and not in the 20 s after a
 station's PONG (`StationCore::kResponderConnectExpectedMs`: the noise arm is off and silence now needs a
 visible training). Follow-up: a false lock's CFO is meaningless - test concentration over a CFO scan, or
-reject the lock.
+reject the lock. (Both trade-offs closed by the follow-up entry above: the lock was a noise lock the
+detector's floor should have refused, INV-CHIRP-CFAR-001; OFDM anchors get the LTS-pair test.)
 
 **Verification.** CTest `PingGapSpectral` (new, label slow, ~60 s): null false-alarm rate on Gaussian
 noise 8 / 4000 and with a 15-30 dB, 5-60 ms crash in the window 6 / 4000 (design 1e-3); verdicts

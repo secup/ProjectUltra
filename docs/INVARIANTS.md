@@ -778,8 +778,20 @@ It uses no absolute level and no noise estimate from outside the frame:
 The arm runs only while a bare chirp is plausible (`bare_chirp_expected_`); unmeasured = no noise verdict.
 5. **Silence agrees.** The ratiometric silence test (PATH1, every state) compares the spans' MEDIAN 5 ms
    levels (`medianSubSlotRms`, raw and in-band), and where the spectral reading exists it also needs the
-   training visible and no concentration in the window: a crash in a CONNECT's training, or a swell over
-   it, read its buried payload as a silent window (PATH1 PINGs keyed over CONNECTs on the 80 m bed).
+   training visible, no concentration in the window and no OFDM anchor (item 6): a crash in a
+   CONNECT's training, or a swell over it, read its buried payload as a silent window (PATH1 PINGs
+   keyed over CONNECTs on the 80 m bed).
+6. **OFDM anchor** (2026-12-05 follow-up, BUG-PING-OFDM-ANCHOR). Where a production OFDM grid's anchor
+   shares the profile's chirp (`planFor`: same sweep and duration - wideband OFDM_CHIRP, 1024/59, CP 96;
+   none at 500 Hz, whose OFDM anchor sweeps 500 ms against the MC-DPSK chirp's 1000 ms), its two
+   identical LTS symbols start at the training start. `ltsPairStatistic`: correlators A_k over
+   [ts + CP/2, + N) and B_k = the same one symbol (N + CP) later at every carrier, at the chirp CFO;
+   Rayleigh's test on the unit phasors B_k conj(A_k)/|B_k A_k| (one phase on every carrier whatever
+   the channel; iid uniform under noise of any level or spectrum, a crash in one window included):
+   Z = |sum u_k|^2 / n against ln(tests / kFalseAlarmProbability) (P(Z >= z) <= e^-z at these n). It
+   shares the false-alarm budget and judges only frames whose training does not visibly show (a PING's
+   8 restarting tones line phasors up: Z ~8 at some lock errors). A frame that reads as an LTS pair is
+   a payload: not a noise gap, not a silent window.
 **Why:** BUG-PING-CLASSIFIER-CRASH. The arm compared the window's mean in-band RMS with the inter-chirp
 gap / idle min-statistics floor: an atmospheric crash in the 104 ms window, or the noise swelling over
 the tenths of a second between the two, read as a payload, and the PING was answered neither at the
@@ -787,25 +799,57 @@ window nor after the decode (80 m QRN bed: 17-28 of 30 PINGs answered at every S
 informativeness (training in-band RMS >= 2.12x the floor) and the silence ratio read a crash in the
 TRAINING as a strong training, and called CONNECTs PINGs while they were on the air (80 m bed, after a
 PONG: 1-3 per cell of 20-30 DBPSK, fast and 16-FSK CONNECTs at -12..-6 dB).
-**Residual:** a chirp false lock inside another frame's payload carries a meaningless CFO and its
-"silent" spans hold that payload, so neither test sees the payload; the 500 Hz bench (after a
-narrowband PING was answered and bare chirps re-armed) called 1-5 of 30 such locks inside 500 Hz
-CONNECTs at 6-10 dB PINGs while the CONNECT was on the air (base 0: its window RMS happened to stand
-over a quiet inter-chirp gap). Not in the fresh state (0 / 120 both; QRN base 5 / 120), and not in a
-station's 20 s after its PONG (noise arm off, and silence then needs a visible training).
+**Residual:** a chirp false lock (in noise, at the detector's own once-an-hour rate) has a meaningless
+CFO and position: its window can hold the start of the next real frame's chirp, which no test here
+reads as a payload. Until the 2026-12-05 follow-up the detector locked on noise far more often than
+that while a strong chirp entered its buffer (the 500 Hz bench, after a narrowband PING was answered and
+bare chirps re-armed: 1-5 of 30 CONNECTs at 6-10 dB PINGed while on the air) - INV-CHIRP-CFAR-001.
+**Also (2026-12-05 follow-up, item 6):** an OFDM_CHIRP anchor heard by an idle station was a PING
+whenever its training span did not stand over the silence (the broadband guard alone): at a
+peak-normalized 0 and 3 dB (-3 and 0 dB average in-band) 19 13 / 28 19 / 30 26 of 30 on the 80 m QRN /
+40 m power-line beds / AWGN at 9205ddd8 (CHANGELOG 2026-12-05, follow-up).
 **Measured:** concentration false alarms 7e-4 (wideband) / 1.0e-3 (500 Hz) on Gaussian noise, ~1e-3 on
 the beds; the guard trips on ~1.6 % of 80 m QRN and ~0.2 % of 40 m power-line PING frames whose training
 does not show (the residual), never on stationary noise; a broadband payload 6 dB in-band over the
 noise caught on ~90 % (80 m) / ~97 % (40 m) / 100 % (AWGN) of frames, a 210 ms one too. End to end:
 CHANGELOG 2026-12-05.
-**Test:** `PingGapSpectral` (exact null with and without a 15-30 dB crash, level-free to the bit over
+**Test:** `PingGapSpectral` (exact null with and without a 15-30 dB crash, the LTS-pair test's share on
+noise and under a crash over the pair, a 40 dB PING never running it at lock errors +-48 samples /
++-2.4 Hz, an OFDM anchor at 0 dB average in a 3 dB noise ebb seen where the broadband guard is blind;
+level-free to the bit over
 -84..+54 dB, DBPSK/16-FSK payloads seen, a steady CW excised, a broadband payload tripping the guard,
 the 500 Hz plan; ModemEngine at both ends at receive gains -40/0/+10 dB: a PING with a crash in its
-window answered, a CONNECT at -12 dB never a PING while on the air, an OFDM anchor at 10 dB not a PING),
+window answered, a CONNECT at -12 dB never a PING while on the air, an OFDM anchor at 6 / 10 dB not a
+PING), `ChirpCfar` (INV-CHIRP-CFAR-001),
 `StreamingFramePolicy`, `PingDetector` (on-air captures decoded at the profile they were sent with),
 `StreamingMCDPSK` (a station that keyed its own PING waits for the CW0 decode where its training cannot
 prove the window empty, 500 Hz -9/-12 dB, and answers at the window where it can, 0 dB); bench
 `tools/ping_verdict_bench`.
+
+### INV-CHIRP-CFAR-001: a chirp peak clears the noise null at its own lag, not only the buffer's (2026-12-05)
+
+**Rule:** `ChirpSync::detectChirpTemplateFFT` accepts its best lag only if the normalized correlation
+clears BOTH the buffer's noise-referenced floor (`noiseReferencedCorrelationFloor` over every lag: the
+Rayleigh scale from the median, once per hour of audio) AND the same floor measured at the peak: the
+greater of the two sides' floors (greatest-of CFAR), each side the cells within a quarter template of
+the peak (their windows share >= 3/4 of its samples; T B / 4 independent cells per side, 62-300 for
+the chirps in use; a side under 64 cells gives none). The fixed threshold still applies only where no
+floor can be measured.
+**Why:** BUG-NB-CHIRP-FALSE-LOCK-NONSTATIONARY. A lag's normalized correlation is divided by its own
+window's energy, so its null depends on what that window holds: energy the template does not match
+there (the leading edge of a real chirp still arriving, a frame's payload, a crash) lowers those lags'
+noise cells. A buffer partly filled with it dragged the median - the one noise reference - down, and
+noise-only lags elsewhere cleared a floor that no longer bounded them: a 500 Hz receiver behind its IF
+filter (noise floor ~0.17 for the 1000 ms chirp) locked at 0.13-0.16 on noise while a strong CONNECT's
+chirp entered the buffer, with a CFO tens of Hz off, and PINGed the CONNECT while it was on the air.
+Two-sided local reference: still 2 / 60 such locks (the side reaching into the incoming chirp read low
+too); greatest-of: 0 / 60.
+**Effect:** it only ever refuses a peak the buffer's floor accepted, where the peak's neighbourhood reads
+noisier than the buffer's median. A real chirp's neighbourhood reads quieter on both sides (its own
+energy is in those windows), and there the buffer's floor decides as before.
+**Test:** `ChirpCfar` (a +14 dB 500 Hz chirp entering band-limited noise past the search: 41 / 60 windows
+claimed an up chirp before it at 9205ddd8, 0 / 60 now; the floors, white-noise and IF-filtered, and the
+real chirps' reach unchanged).
 
 ---
 

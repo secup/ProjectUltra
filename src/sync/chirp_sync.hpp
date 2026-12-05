@@ -576,7 +576,46 @@ private:
             }
             if (pos % noise_stride == 0) noise_cells.push_back(norm_corr);
         }
-        const float noise_floor = noiseReferencedCorrelationFloor(noise_cells, band_hz);
+        // The floor at the peak's own lag (BUG-NB-CHIRP-FALSE-LOCK-NONSTATIONARY). A cell's null
+        // depends on what ITS window holds, not on the buffer: the correlation is normalized by
+        // the window's energy, and energy the template does not match there (the leading edge of
+        // a real chirp still arriving, a frame's payload, a crash) lowers that window's noise
+        // cells. A buffer partly filled by such energy drags the median - the noise reference -
+        // down, and the noise-only lags elsewhere then clear a floor that no longer bounds them:
+        // a 500 Hz receiver behind its IF filter locked at 0.16 on noise (floor ~0.17 alone)
+        // while a CONNECT's chirp was entering the buffer, and called the CONNECT a PING. So the
+        // reference is ALSO taken where the peak sits (an ordered-statistic CFAR): the cells
+        // within a quarter template on each side of it, whose windows share >= 3/4 of the peak's
+        // samples (a template time-bandwidth product / 4 independent cells per side, 62-300 for
+        // the chirps in use). The greater of the two sides' floors (greatest-of CFAR): next to
+        // the edge of a region whose windows hold such energy, the side reaching into it reads
+        // low too, and the other side is the peak's own noise (the test's incoming chirp: 2/60
+        // noise lags accepted with one two-sided reference, 0 with the greater side). The peak
+        // must clear both - the buffer's null and its own lag's - so this only ever refuses a
+        // peak the buffer's floor accepted, where the peak's neighbourhood reads noisier than the
+        // buffer's median. A real chirp's neighbourhood reads quieter on both sides (its own
+        // energy is in those windows), and there the buffer's floor decides as before.
+        // (noise_cells holds the lags in order: the local cells are copied out before the
+        // buffer's median reorders it.)
+        float local_floor = 0.0f;
+        if (best_pos >= 0) {
+            const size_t reach_cells = chirp_len / 4 / noise_stride;
+            const size_t peak_cell = static_cast<size_t>(best_pos) / noise_stride;
+            const size_t lo = peak_cell > reach_cells ? peak_cell - reach_cells : 0;
+            const size_t mid = std::min(noise_cells.size(), peak_cell);
+            const size_t hi = std::min(noise_cells.size(), peak_cell + 1 + reach_cells);
+            auto sideFloor = [&](size_t a, size_t b) {
+                if (b <= a) return 0.0f;
+                std::vector<float> side(noise_cells.begin() + static_cast<std::ptrdiff_t>(a),
+                                        noise_cells.begin() + static_cast<std::ptrdiff_t>(b));
+                return noiseReferencedCorrelationFloor(side, band_hz);  // 0 under 64 cells
+            };
+            local_floor = std::max(sideFloor(lo, mid),
+                                   sideFloor(std::min(noise_cells.size(), peak_cell + 1), hi));
+        }
+        const float buffer_floor = noiseReferencedCorrelationFloor(noise_cells, band_hz);
+        // No floor from too few cells (0): the buffer's then stands alone, or the fixed threshold.
+        const float noise_floor = (buffer_floor > 0.0f) ? std::max(buffer_floor, local_floor) : 0.0f;
         last_noise_floor_correlation_.store(noise_floor, std::memory_order_relaxed);
 
         // Debug: show FFT correlation result and check for signal

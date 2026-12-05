@@ -19,8 +19,17 @@
 //   16-FSK: Fisher's g = max tone power / sum of the M tone powers. Under noise, M iid exponentials:
 //           P(g >= x) = sum_j (-1)^(j-1) C(M, j) (1 - j x)^(M-1), exact.
 // K slots combine by Fisher's method: X = -2 sum ln p_k ~ chi-square(2K) under noise, exactly. A test
-// rejects "noise" when X clears the chi-square quantile of kFalseAlarmProbability (split between the two
-// tests where both apply): the threshold is a false-alarm probability, not a tuned number.
+// rejects "noise" when X clears the chi-square quantile of kFalseAlarmProbability (split between the
+// tests that apply, the OFDM one below included): the threshold is a false-alarm probability, not a
+// tuned number.
+//
+// A chirp-anchored OFDM burst (a third party's session, heard by an idle station) shares the wideband
+// MC-DPSK chirp, so the same lock puts its two identical LTS symbols where an MC-DPSK frame's training
+// sits. Its payload concentrates nowhere the tests above look, so the training span is tested for the
+// LTS pair itself: the carriers' pair products B_k conj(A_k) share ONE phase (the CFO's over a symbol),
+// whatever the channel; noise gives iid uniform phases (Rayleigh's test, ltsPairStatistic). The test
+// shares the false-alarm budget and, like the broadband guard below, judges only a frame whose span
+// does not visibly carry the MC-DPSK training; a span that reads as an LTS pair is a frame, not a PING.
 //
 // Two things a per-symbol shape test cannot see, handled from the frame's own SILENT spans (the
 // inter-chirp gap and the gap after the down chirp, both silence on the air, read by the decoder):
@@ -55,8 +64,10 @@
 // 16-FSK payload puts a carrier's power times Nc^2 into its tone and is seen sooner.
 
 #include "gui/modem/handshake_mfsk.hpp"
+#include "ofdm/pilot_pattern.hpp"
 #include "psk/multi_carrier_dpsk_config.hpp"
 #include "ultra/dsp.hpp"
+#include "ultra/types.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -69,7 +80,7 @@ namespace ultra {
 namespace gui {
 namespace ping_gap_spectral {
 
-// A PING read as a frame: the noise arm's false-alarm probability (both tests together). One PING in a
+// A PING read as a frame: the noise arm's false-alarm probability (every test together). One PING in a
 // thousand goes unanswered on the arm's account and costs the initiator one PING retry.
 inline constexpr double kFalseAlarmProbability = 1.0e-3;
 // A clean frequency taken for an interferer: excising it costs one bin of the tests' degrees of freedom,
@@ -90,7 +101,14 @@ struct Plan {
     std::vector<double> carriers;  // the profile's DPSK carriers (Hz)
     std::vector<double> noise;     // whole bins between them, >= 1 bin from both (Hz)
     std::vector<double> tones;     // the profile's 16-FSK tones (Hz), empty if it sends none
+    // The OFDM grid whose chirp anchor is this profile's chirp (the same sweep, so the same lock):
+    // its two LTS symbols start where this profile's training would. Empty if no OFDM anchor
+    // shares the chirp (the 500 Hz MC-DPSK chirp sweeps 1000 ms, the 500 Hz OFDM anchor 500 ms).
+    size_t ofdm_fft = 0;                 // N
+    size_t ofdm_symbol = 0;              // N + CP: the LTS pair repeats at this lag
+    std::vector<double> ofdm_carriers;   // every carrier of the grid (Hz)
     bool valid() const { return sps >= 16 && !carriers.empty() && noise.size() >= 2; }
+    bool ofdmAnchor() const { return ofdm_fft > 0 && ofdm_symbol > ofdm_fft && ofdm_carriers.size() >= 2; }
 };
 
 // The frequencies a frame of this MC-DPSK profile puts its payload on, and those it leaves to noise.
@@ -112,7 +130,73 @@ inline Plan planFor(const MultiCarrierDPSKConfig& profile) {
             p.tones.push_back(static_cast<double>(f));
         }
     }
+    // The production OFDM geometries (ModemEngine installs them): an anchor is [up][gap][down][gap]
+    // then two LTS symbols, the gap 100 ms in both waveforms, so a chirp of the same sweep and
+    // duration puts the LTS at this profile's training start.
+    for (const ModemConfig& g : {presets::balanced(), presets::narrowbandOFDM()}) {
+        if (g.chirp_f_start != profile.chirp_f_start || g.chirp_f_end != profile.chirp_f_end ||
+            g.chirp_duration_ms != profile.chirp_duration_ms ||
+            g.sample_rate != static_cast<uint32_t>(profile.sample_rate)) {
+            continue;
+        }
+        p.ofdm_fft = g.fft_size;
+        p.ofdm_symbol = g.getSymbolDuration();
+        for (size_t c = 0; c < g.num_carriers; ++c) {
+            p.ofdm_carriers.push_back(
+                static_cast<double>(ofdm_pilots::carrierFrequencyHzForLogical(g, c)));
+        }
+        break;
+    }
     return p;
+}
+
+// The OFDM LTS-pair statistic (BUG-PING-OFDM-ANCHOR): a chirp-anchored OFDM burst sends its two
+// training symbols identical, CP included, from the training start ts: x[n + L] = x[n] over
+// [ts, ts + L), L = N + CP. On every carrier k the correlators A_k over [a, a + N) and B_k over
+// [a + L, a + L + N) (a = ts + CP/2: both windows inside their symbols for a timing error up to
+// CP/2) then satisfy B_k = A_k e^{j 2 pi cfo L / fs}: ONE phase on every carrier, whatever the
+// channel did to each (multipath, a carrier's fade) - the product B_k conj(A_k) carries |H_k X_k|^2.
+// The test is Rayleigh's test of uniformity on the unit phasors u_k = B_k conj(A_k) / |B_k A_k|:
+// Z = |sum u_k|^2 / n. Under noise (any level, any spectrum smooth over a bin: the correlators at
+// whole-bin spacing over N samples are independent and circular) the u_k are iid uniform, and
+// P(Z >= z) -> e^-z, an upper bound at the carrier counts used (Monte Carlo, n = 21 and 59:
+// 5.5e-4 and 7.9e-4 at z = 7, e^-7 = 9.1e-4). A crash in one window leaves the phases random; a
+// steady CW carrier or power-line harmonic adds at most one unit phasor per carrier it covers, each
+// at its own advance over L - it cannot outvote the grid. A deterministic multi-tone signal CAN
+// line phasors up (the MC-DPSK training's 8 tones, which restart each symbol: a clean PING's span
+// reads Z up to ~8 at some lock timings and CFOs), so evaluate() runs the test only on a frame whose
+// training does not visibly show. Power: Z grows as the product's SNR, gamma^2 / (2 gamma + 1) per
+// carrier - an anchor at -3 dB average in-band (a peak-normalized "0 dB" frame) reads Z ~ 4-14.
+// Returns {Z, n}; n = 0 if the span is too short or digital silence.
+inline std::pair<double, int> ltsPairStatistic(const Plan& p, double cfo_hz, const float* span,
+                                               size_t span_len) {
+    if (!p.ofdmAnchor() || !span) return {0.0, 0};
+    const size_t cp = p.ofdm_symbol - p.ofdm_fft;
+    const size_t a = cp / 2;
+    if (a + p.ofdm_symbol + p.ofdm_fft > span_len) return {0.0, 0};
+    const int n = static_cast<int>(p.ofdm_fft);
+    std::complex<double> sum(0.0, 0.0);
+    int used = 0;
+    for (double f : p.ofdm_carriers) {
+        const double w = -2.0 * M_PI * (f + cfo_hz) / p.sample_rate;
+        const std::complex<double> rot(std::cos(w), std::sin(w));
+        std::complex<double> z(1.0, 0.0), acc_a(0.0, 0.0), acc_b(0.0, 0.0);
+        const float* xa = span + a;
+        const float* xb = span + a + p.ofdm_symbol;
+        for (int i = 0; i < n; ++i) {
+            acc_a += static_cast<double>(xa[i]) * z;
+            acc_b += static_cast<double>(xb[i]) * z;
+            z *= rot;
+            if ((i & 255) == 255) z /= std::abs(z);
+        }
+        const std::complex<double> prod = acc_b * std::conj(acc_a);
+        const double mag = std::abs(prod);
+        if (!(mag > 0.0)) continue;
+        sum += prod / mag;
+        ++used;
+    }
+    if (used < 2) return {0.0, 0};
+    return {std::norm(sum) / static_cast<double>(used), used};
 }
 
 // |(1/n) sum_i x[i] e^{-j 2 pi (f + cfo) i / fs}|^2 for every frequency, over one symbol.
@@ -198,6 +282,9 @@ struct Verdict {
     bool training_visible = false;    // the frame visibly carries the MC-DPSK training
     double level_ratio = 0.0; // quietest training-span sub-slot over the louder span's median one
     bool concentrated = false;      // a DPSK or 16-FSK payload's energy is there
+    double ofdm_z = 0.0;            // the LTS-pair Rayleigh statistic at the training start
+    double ofdm_threshold = 0.0;    // ln(tests / alpha)
+    bool ofdm_anchor = false;       // the training span starts with an OFDM anchor's LTS pair
     bool broadband_excess = false;  // the training span's quietest sub-slot stands over the silence
     bool gap_is_noise = false;
     bool informative = false;
@@ -322,9 +409,12 @@ inline Verdict evaluate(const Plan& p, double cfo_hz, const float* training, siz
     const bool dpsk_test = nc >= 1 && nj >= 2;
     const bool mfsk_test = nm >= 2;
     if (!dpsk_test && !mfsk_test) return v;
-    const int tests = (dpsk_test ? 1 : 0) + (mfsk_test ? 1 : 0);
+    // The OFDM test runs where the plan has an anchor sharing this chirp and the span holds its pair.
+    const bool ofdm_test = p.ofdmAnchor() &&
+                           (p.ofdm_symbol - p.ofdm_fft) / 2 + p.ofdm_symbol + p.ofdm_fft <= training_len;
+    // One false-alarm budget for every test that can call a PING a frame (Bonferroni).
+    const int tests = (dpsk_test ? 1 : 0) + (mfsk_test ? 1 : 0) + (ofdm_test ? 1 : 0);
     v.threshold = fisherThreshold(k, kFalseAlarmProbability / tests);
-
     // Concentration in the window.
     for (int i = 0; i < k; ++i) {
         if (dpsk_test) {
@@ -353,6 +443,18 @@ inline Verdict evaluate(const Plan& p, double cfo_hz, const float* training, siz
         }
         v.training_visible = v.training_visible_x >
                              fisherThreshold(static_cast<int>(t.size()), kFalseAlarmProbability / tests);
+    }
+
+    // The OFDM anchor test, for a frame that does not visibly carry the MC-DPSK training (as the
+    // broadband guard below): a visible training makes the frame an MC-DPSK frame, and the training's
+    // own 8 tones - restarting each symbol, the pair windows straddling symbols - leave deterministic
+    // phasors in the bins around them (a clean PING's span reads Z up to ~8 at a lock 50 Hz off).
+    // Under noise the gate changes nothing (its false-alarm share is the test's own).
+    if (ofdm_test) {
+        const auto [z, used] = ltsPairStatistic(p, cfo_hz, training, training_len);
+        v.ofdm_z = z;
+        v.ofdm_threshold = std::log(static_cast<double>(tests) / kFalseAlarmProbability);
+        v.ofdm_anchor = !v.training_visible && used >= 2 && z > v.ofdm_threshold;
     }
 
     // Broadband excess, for a frame that does not visibly carry the MC-DPSK training: the quietest
@@ -406,7 +508,7 @@ inline Verdict evaluate(const Plan& p, double cfo_hz, const float* training, siz
         v.informative = v.training_x > v.threshold;
     }
     v.valid = true;
-    v.gap_is_noise = !v.concentrated && !v.broadband_excess;
+    v.gap_is_noise = !v.concentrated && !v.ofdm_anchor && !v.broadband_excess;
     return v;
 }
 

@@ -13,6 +13,13 @@
 //    floor stays under the fixed 0.15 - every decision there is the one the fixed threshold made.
 // 4. A wideband chirp at an in-band SNR of -4 dB in white noise is still found (the fixed
 //    threshold's own reach there: -10 dB in-band is -20 dB over the whole 24 kHz, correlation 0.1).
+// 5. BUG-NB-CHIRP-FALSE-LOCK-NONSTATIONARY: a strong real chirp ENTERING the window (its start in
+//    the last part of the buffer, its own lag beyond the search) must not lower the floor under the
+//    noise-only lags. The normalized correlation of a lag whose window holds the chirp's leading
+//    edge is divided by that energy, so those lags read low; with enough of them the buffer's median
+//    - the noise reference - fell, and a noise-only lag cleared it (a 500 Hz receiver locked at
+//    0.16 on noise while a CONNECT's chirp came in, and PINGed the CONNECT). The floor is now also
+//    taken at the peak's own lag.
 #include "sync/chirp_sync.hpp"
 #include "ultra/dsp.hpp"
 #include "ultra/logging.hpp"
@@ -121,6 +128,24 @@ bool findsChirp(const ChirpSync& sync, bool band_limited, float lo, float hi, fl
     const auto r = sync.detectDualChirp(SampleSpan(noise.data(), noise.size()), 0.15f);
     return r.success && std::abs(r.up_chirp_start - static_cast<int>(offset)) < 400;
 }
+// Windows of band-limited noise into which a strong dual chirp is entering at `chirp_at` (its
+// in-band SNR snr_db), past the up search's last lag: how often the detector claims an up chirp
+// anyway (every claim is false - the chirp's own lag is not searched).
+int noiseLagUpClaims(const ChirpSync& sync, int windows, uint32_t seed0, size_t chirp_at,
+                     float snr_db) {
+    const auto chirp = sync.generate();
+    const float gain = std::sqrt(std::pow(10.0f, snr_db / 10.0f) / chirpOnPower(chirp));
+    int claims = 0;
+    for (int w = 0; w < windows; ++w) {
+        auto x = bandNoise(kWindow, seed0 + static_cast<uint32_t>(w), 1250.0f, 1750.0f);
+        for (size_t i = 0; chirp_at + i < x.size() && i < chirp.size(); ++i) {
+            x[chirp_at + i] += gain * chirp[i];
+        }
+        const auto r = sync.detectDualChirp(SampleSpan(x.data(), x.size()), 0.15f);
+        if (r.strongest_up_candidate_start >= 0) ++claims;
+    }
+    return claims;
+}
 }  // namespace
 
 int main() {
@@ -155,6 +180,22 @@ int main() {
     for (uint32_t s = 0; s < 6; ++s) wb_found += findsChirp(wide, false, 300.0f, 2700.0f, -4.0f, 700 + s);
     std::cout << "wideband chirp in white noise at -4 dB in-band: " << wb_found << "/6 found\n";
     CHECK(wb_found == 6, "the wideband chirp's sensitivity in white noise is unchanged");
+
+    {
+        // The 500 Hz MC-DPSK handshake chirp (1000 ms sweeps), as in the incident.
+        ChirpConfig c = narrowConfig();
+        c.duration_ms = 1000.0f;
+        const ChirpSync nb_handshake(c);
+        int claims = 0, windows = 0;
+        for (size_t at : {80000u, 90000u, 100000u}) {
+            claims += noiseLagUpClaims(nb_handshake, 20, 900 + static_cast<uint32_t>(at / 1000), at,
+                                       14.0f);
+            windows += 20;
+        }
+        std::cout << "a +14 dB chirp entering band-limited noise: " << claims << "/" << windows
+                  << " windows claim an up chirp before it\n";
+        CHECK(claims == 0, "a chirp entering the window must not lower the floor under noise-only lags");
+    }
 
     if (failures) {
         std::cout << "ChirpCfar: " << failures << " failure(s)\n";

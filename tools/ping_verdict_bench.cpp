@@ -12,7 +12,8 @@
 // Usage: ping_verdict_bench [--bed WAV|awgn|good|moderate|poor] [--snrs -12,-6,0,3] [--trials N] [--narrow]
 //                           [--cfo HZ] [--rx-gain-db G] [--frames ping,connect,connect-fsk,
 //                           connect-fast,ofdm,toneack] [--after-pong] [--vox-attack-ms MS]
-//                           [--seed S]
+//                           [--seed S] [--snr-index I]
+// ofdm: a third party's chirp-anchored OFDM data burst (OFDM_CHIRP, or OFDM_NARROW with --narrow).
 // --after-pong: the receiver has PONGed a PING (a CONNECT may be on the air) and answers bare chirps
 // again (StationCore re-arms them 20 s after its PONG). --vox-attack-ms: a VOX-keyed sender, the
 // first MS of its audio lost.
@@ -89,7 +90,10 @@ std::vector<float> txFrame(const std::string& kind, bool narrow) {
         return clean(tx.transmitToneBurstAck(ack, ultra::waveform::tone_burst_ack::kBaselineSymbolMs));
     }
     if (kind == "ofdm") {
-        tx.joinConnectedSession(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
+        // A third party's chirp-anchored OFDM burst: wideband OFDM_CHIRP, or at 500 Hz OFDM_NARROW.
+        tx.joinConnectedSession(narrow ? protocol::WaveformMode::OFDM_NARROW
+                                       : protocol::WaveformMode::OFDM_CHIRP,
+                                Modulation::QPSK, CodeRate::R1_2);
         const int cw = tx.getFixedFrameCodewords();
         const std::string text(40, 'x');
         auto frame = v2::makeFixedDataFrame("ALPHA", "BRAVO", 1, Bytes(text.begin(), text.end()),

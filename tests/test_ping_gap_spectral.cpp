@@ -8,17 +8,23 @@
 //   - it sees a DBPSK and a 16-FSK payload, excises a steady interferer the frame's silence shows, and
 //     a broadband payload (an OFDM anchor's) trips the level guard where a crash does not, nor a noise
 //     swell under a PING whose training shows;
-//   - the 500 Hz geometry has noise bins and no 16-FSK tones.
+//   - the 500 Hz geometry has noise bins and no 16-FSK tones;
+//   - the OFDM anchor test (BUG-PING-OFDM-ANCHOR): the wideband plan carries the OFDM_CHIRP grid (the
+//     500 Hz one none: its OFDM anchor sweeps 500 ms, the MC-DPSK chirp 1000 ms), its LTS-pair
+//     statistic holds its false-alarm share on noise and under a crash, a PING's own training never
+//     runs it (it shows) at the timing and CFO errors a lock makes, and an anchor at 0 dB in a noise
+//     ebb that hides it from the broadband guard is seen.
 // Part 2, end to end through ModemEngine at both ends (the GUI's modem), OTASim's channel model:
 //   - a PING with a crash in its window is answered (the bug: no verdict at all);
 //   - a CONNECT at the 16-FSK floor (-12 dB) after a PONG is never called a PING before it has ended;
-//   - an OFDM frame's anchor at 10 dB is not a PING;
+//   - an OFDM frame's anchor at 6 and 10 dB is not a PING;
 //   - each at receive gains -40, 0 and +10 dB (INV-RX-LEVEL-001).
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/ping_gap_spectral.hpp"
 #include "ota_channel_core/models.hpp"
 #include "ota_channel_core/rng.hpp"
 #include "protocol/frame_v2.hpp"
+#include "psk/multi_carrier_dpsk.hpp"
 #include "psk/multi_carrier_dpsk_config.hpp"
 #include "ultra/logging.hpp"
 #include "ultra/tx_burst_normalization.hpp"
@@ -108,11 +114,24 @@ void testNullAndCrashes() {
     std::uniform_real_distribution<double> u(0.0, 1.0);
     const int trials = 4000;
     int fa_plain = 0, fa_crash = 0, broadband_crash = 0, informative_noise = 0;
+    int ofdm_plain = 0, ofdm_crash = 0, payload_plain = 0;
+    double z_sum = 0.0;
     for (int t = 0; t < trials; ++t) {
         auto s = noiseSpans(p, rng, 0.0);
         auto v = judge(p, s);
         fa_plain += v.concentrated ? 1 : 0;
+        ofdm_plain += v.ofdm_anchor ? 1 : 0;
+        payload_plain += (v.concentrated || v.ofdm_anchor) ? 1 : 0;
+        z_sum += v.ofdm_z;
         informative_noise += v.informative ? 1 : 0;
+        {
+            // A crash over the LTS windows of the training span (the anchor test reads [48, 2192)).
+            auto c = s;
+            const size_t len = static_cast<size_t>((0.005 + 0.040 * u(rng)) * kFs);
+            const size_t start = static_cast<size_t>(u(rng) * 2000.0);
+            crash(c.training, start, len, std::pow(10.0, (15.0 + 15.0 * u(rng)) / 20.0));
+            ofdm_crash += judge(p, c).ofdm_anchor ? 1 : 0;
+        }
         // A crash 5-60 ms long, 15-30 dB over the noise, anywhere in the window.
         const size_t len = static_cast<size_t>((0.005 + 0.055 * u(rng)) * kFs);
         const size_t start = static_cast<size_t>(u(rng) * static_cast<double>(s.gap.size() - 240));
@@ -131,6 +150,119 @@ void testNullAndCrashes() {
     CHECK(informative_noise == 0, "a noise-only training called informative %d times", informative_noise);
     // A crash up to 60 ms leaves most of the 104 ms window's 5 ms sub-slots at the floor.
     CHECK(broadband_crash <= 12, "the broadband guard read a crash as a payload %d/%d", broadband_crash,
+          trials);
+    // The LTS-pair test's share (alpha / 3 here: DPSK, 16-FSK, OFDM): 1.3 expected in 4000 at most
+    // (e^-z bounds its tail); 6 or more has probability ~0.002 at that rate. Z ~ Exp(1): mean 1.
+    std::printf("noise: OFDM anchor %d/%d, with a crash over the LTS %d/%d, mean Z %.2f; any payload "
+                "test %d/%d\n", ofdm_plain, trials, ofdm_crash, trials, z_sum / trials, payload_plain,
+                trials);
+    CHECK(ofdm_plain <= 6, "noise read as an OFDM anchor %d/%d times", ofdm_plain, trials);
+    CHECK(ofdm_crash <= 6, "a crash read as an OFDM anchor %d/%d times", ofdm_crash, trials);
+    CHECK(std::fabs(z_sum / trials - 1.0) < 0.1, "the LTS-pair statistic's mean on noise is %.3f, not 1",
+          z_sum / trials);
+    CHECK(payload_plain <= 12, "the payload tests together called noise a frame %d/%d times",
+          payload_plain, trials);
+}
+
+// The OFDM anchor test: the plans; a PING's own training never runs it (its training shows) at the
+// timing and CFO errors a real lock makes; an OFDM anchor in an ebbing noise bed - the broadband
+// guard blind to it - is seen.
+void testOfdmAnchorPlan() {
+    const auto w = pgs::planFor(wideProfile());
+    const ModemConfig g = presets::balanced();
+    CHECK(w.ofdmAnchor() && w.ofdm_fft == g.fft_size && w.ofdm_symbol == g.getSymbolDuration() &&
+              w.ofdm_carriers.size() == g.num_carriers,
+          "wideband: the OFDM_CHIRP grid (%zu/%zu/%zu)", w.ofdm_fft, w.ofdm_symbol,
+          w.ofdm_carriers.size());
+    CHECK(!pgs::planFor(mc_dpsk_presets::narrowband()).ofdmAnchor(),
+          "500 Hz: no OFDM anchor shares the 1000 ms MC-DPSK chirp");
+
+    // A PING at 40 dB: its 8 tones restart each symbol and the pair windows straddle symbols, so
+    // the training alone lines up phasors in the bins around its carriers.
+    ultra::MultiCarrierDPSKModulator mod(wideProfile());
+    auto pre = mod.generatePreamble();
+    const auto chirp = wideProfile().getChirpConfig();
+    const size_t ts =
+        static_cast<size_t>(kFs * (2.0 * chirp.duration_ms + 2.0 * chirp.gap_ms) / 1000.0);
+    double train_power = 0.0;
+    for (size_t i = ts; i < pre.size(); ++i) train_power += static_cast<double>(pre[i]) * pre[i];
+    train_power /= static_cast<double>(pre.size() - ts);
+    pre.resize(pre.size() + 30000, 0.0f);
+    std::mt19937 rng(41);
+    std::normal_distribution<double> n01(0.0, std::sqrt(train_power) * 0.01);
+    for (float& x : pre) x += static_cast<float>(n01(rng));
+    const size_t sps = static_cast<size_t>(w.sps);
+    double z_max = 0.0;
+    int runs = 0, anchors = 0, invisible = 0;
+    for (int off = -48; off <= 48; off += 8) {
+        for (double cfo : {-2.4, 0.0, 2.4}) {  // the chirp CFO's multipath phantom on ITU Moderate
+            const size_t a = static_cast<size_t>(static_cast<long>(ts) + off);
+            // The two silent gaps, 10 ms guards trimmed: [up][gap][down][gap].
+            const size_t chirp_len = static_cast<size_t>(kFs * chirp.duration_ms / 1000.0);
+            const size_t gap_len = static_cast<size_t>(kFs * chirp.gap_ms / 1000.0);
+            std::vector<std::pair<const float*, size_t>> silence = {
+                {pre.data() + chirp_len + 480, gap_len - 960},
+                {pre.data() + 2 * chirp_len + gap_len + 480, gap_len - 960}};
+            const auto v = pgs::evaluate(w, cfo, pre.data() + a, 9 * sps, pre.data() + a + 9 * sps,
+                                         5000, silence, 3.0);
+            z_max = std::max(z_max, v.ofdm_z);
+            anchors += v.ofdm_anchor ? 1 : 0;
+            invisible += v.training_visible ? 0 : 1;
+            ++runs;
+        }
+    }
+    std::printf("PING at 40 dB, lock timing +-48, CFO error +-2.4 Hz: OFDM anchor %d/%d, training "
+                "not visible %d/%d (ungated LTS-pair Z at most %.2f)\n", anchors, runs, invisible, runs,
+                z_max);
+    CHECK(anchors == 0 && invisible == 0, "a PING's training ran or tripped the OFDM anchor test");
+
+    // An OFDM_CHIRP anchor (the frame a third party's session sends) after the lock, 0 dB average
+    // in-band over the noise of its training span, in a bed that ebbed 3 dB from the silent spans
+    // to the frame: the broadband guard cannot see it (its quietest 5 ms sits under the silence's
+    // median); the LTS pair can.
+    gui::ModemEngine otx;
+    otx.setLogPrefix("OFDM");
+    otx.joinConnectedSession(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
+    const std::string text(40, 'x');
+    const auto ofdm = otx.transmit(
+        v2::makeFixedDataFrame("ALPHA", "BRAVO", 1, Bytes(text.begin(), text.end()), CodeRate::R1_2,
+                               otx.getFixedFrameCodewords())
+            .serialize());
+    size_t first = 0;
+    while (first < ofdm.size() && ofdm[first] == 0.0f) ++first;
+    const size_t ots = first + ts;  // [up][gap][down][gap], the same chirp
+    double ofdm_power = 0.0;
+    for (size_t i = ots; i < ots + 9 * sps + 5000; ++i) ofdm_power += static_cast<double>(ofdm[i]) * ofdm[i];
+    ofdm_power /= static_cast<double>(9 * sps + 5000);
+    // White noise whose in-band (50-2950 Hz) share equals the frame's power: sigma^2 2900 / 24000.
+    const double sigma = std::sqrt(ofdm_power * 24000.0 / 2900.0);
+    std::normal_distribution<double> nn(0.0, 1.0);
+    const int trials = 200;
+    int seen = 0, guard_seen = 0, judged_noise = 0;
+    for (int t = 0; t < trials; ++t) {
+        Spans sp;
+        sp.training.resize(9 * sps);
+        sp.gap.resize(5000);
+        sp.silence_a.resize(3840);
+        sp.silence_b.resize(3840);
+        for (size_t i = 0; i < sp.training.size(); ++i) {
+            sp.training[i] = static_cast<float>(ofdm[ots + i] + sigma * nn(rng));
+        }
+        for (size_t i = 0; i < sp.gap.size(); ++i) {
+            sp.gap[i] = static_cast<float>(ofdm[ots + 9 * sps + i] + sigma * nn(rng));
+        }
+        for (auto* v : {&sp.silence_a, &sp.silence_b}) {
+            for (float& x : *v) x = static_cast<float>(std::sqrt(2.0) * sigma * nn(rng));
+        }
+        const auto v = judge(w, sp, 0.0);
+        seen += v.ofdm_anchor ? 1 : 0;
+        guard_seen += v.broadband_excess ? 1 : 0;
+        judged_noise += v.gap_is_noise ? 1 : 0;
+    }
+    std::printf("OFDM anchor at 0 dB in a 3 dB ebb: LTS pair seen %d/%d, broadband guard %d/%d, read "
+                "as noise %d/%d\n", seen, trials, guard_seen, trials, judged_noise, trials);
+    CHECK(seen >= trials * 97 / 100, "an OFDM anchor at 0 dB read as no LTS pair (%d/%d)", seen, trials);
+    CHECK(judged_noise <= trials * 3 / 100, "an OFDM anchor at 0 dB read as noise (%d/%d)", judged_noise,
           trials);
 }
 
@@ -421,12 +553,20 @@ void testEndToEnd() {
               gain);
         CHECK(fsk_pings == 0, "rx gain %+.0f dB: a 16-FSK CONNECT was called a PING", gain);
 
-        // An OFDM frame's anchor at 10 dB, heard by an idle station: not a PING.
-        int ofdm_pings = 0;
-        for (uint64_t seed = 1; seed <= 2; ++seed) {
-            ofdm_pings += listen(ofdm, ping, false, 10.0f, gain, 700 + seed).pings;
+        // An OFDM frame's anchor heard by an idle station: not a PING (BUG-PING-OFDM-ANCHOR; the
+        // statistic's reach under a noise ebb is testOfdmAnchorPlan's).
+        int ofdm_pings = 0, ofdm_runs = 0;
+        for (float snr : {6.0f, 10.0f}) {
+            for (uint64_t seed = 1; seed <= 2; ++seed) {
+                ofdm_pings += listen(ofdm, ping, false, snr, gain,
+                                     700 + seed + static_cast<uint64_t>(snr) * 10).pings > 0 ? 1 : 0;
+                ++ofdm_runs;
+            }
         }
-        CHECK(ofdm_pings == 0, "rx gain %+.0f dB: an OFDM frame at 10 dB was called a PING", gain);
+        std::printf("rx gain %+.0f dB: OFDM anchor at 6/10 dB called a PING %d/%d\n", gain, ofdm_pings,
+                    ofdm_runs);
+        CHECK(ofdm_pings == 0, "rx gain %+.0f dB: an OFDM frame was called a PING (%d/%d)", gain,
+              ofdm_pings, ofdm_runs);
     }
 }
 
@@ -441,6 +581,7 @@ int main() {
     testBroadbandPayload();
     testSwellAndTrainingVisibility();
     testNarrowbandPlan();
+    testOfdmAnchorPlan();
     testEndToEnd();
     std::printf("PingGapSpectral: %d/%d passed\n", g_run - g_failed, g_run);
     return g_failed == 0 ? 0 : 1;

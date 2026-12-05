@@ -594,9 +594,51 @@ informativeness from the training's own symbols. Offline (`tools/ping_verdict_be
 ends, 30 trials per cell): PINGs answered on the 80m QRN bed 17-28 -> 28-30 of 30 at -12..10 dB (500 Hz
 19-30 -> 29-30; 40m power line 25-30 -> 29-30; AWGN 30 = 30), the same at receive gains -40 / +10 dB and
 with a VOX sender; CONNECTs called PINGs while on the air after a PONG 1-4 per cell -> 0 on both beds
-wideband. Residual (500 Hz, re-armed after-PONG state only): chirp false locks inside a strong 500 Hz
-CONNECT (6-10 dB) are PINGed on 1-5 of 30 (base 0). CHANGELOG 2026-12-05. Move to Fixed after the GUI
-races (QRN bed 3 dB seeds 42-46, power-line bed, AWGN -10 / 0 dB, 500 Hz, --rx-gain-db -40 / +10).
+wideband. Its two regressions are closed by the follow-up (CHANGELOG 2026-12-05, follow-up): OFDM
+anchors PINGed more often on the beds (BUG-PING-OFDM-ANCHOR) and 500 Hz CONNECTs at 6-10 dB PINGed on the
+air after a chirp false lock on noise (BUG-NB-CHIRP-FALSE-LOCK-NONSTATIONARY). CHANGELOG 2026-12-05. Move
+to Fixed after the GUI races (QRN bed 3 dB seeds 42-46, power-line bed, AWGN -10 / 0 dB, 500 Hz,
+--rx-gain-db -40 / +10).
+
+### BUG-PING-OFDM-ANCHOR (open, 2026-12-05; FIX LANDED 2026-12-05, offline-measured, GUI proof pending) — P2: an idle station calls a third party's OFDM anchor a PING and keys a PONG over it
+An OFDM_CHIRP burst's anchor is the wideband MC-DPSK chirp, so an idle station's MC-DPSK detector locks
+on it and the PING verdict judges its LTS + data as the "training" and "window". Neither concentrates
+on the DPSK carriers or a 16-FSK tone, so only the broadband guard (the training span's quietest 5 ms
+of in-band power over the silence's median, INV-PING-SPECTRAL-001 item 3) stood between it and a PING;
+at a peak-normalized 0-3 dB (-3..0 dB average in-band) a bed that ebbs and swells hides it.
+StationCore then keys a PONG (`station_core.cpp:148`, `setPingReceivedCallback` -> `transmitPong`) over
+the third party's session. `tools/ping_verdict_bench --frames ofdm`, 30 trials: at 9205ddd8 (RMS test)
+80m QRN 0 / 3 / 6 / 10 dB 19 13 12 2, 40m power line 28 19 4 1, AWGN 30 26 0 0; the spectral verdict
+(008862aa) raised the beds to 26 21 15 4 / 30 29 8 2. **Fix:** the LTS-pair test (INV-PING-SPECTRAL-001
+item 6, `ping_gap_spectral::ltsPairStatistic`): the anchor's two identical LTS symbols at the training
+start give every carrier the same pair-product phase; Rayleigh's test against the verdict's shared
+1e-3 false-alarm budget, for frames whose training does not visibly show. Measured (same bench, 0 / 3 /
+6 / 10 dB): QRN 8 7 1 0, power line 12 1 0 0, AWGN 23 0 0 0 - under base in every cell from 0 dB up, fresh
+and after a PONG, and on ITU Good / Poor. At -12..-3 dB (-15..-6 dB average) the anchor is below every
+test and is answered at the verdict's PING rate (as base answered both at its lower PING rate) - a
+physical limit, not a fault of the test. CHANGELOG 2026-12-05 (follow-up). Not affected: 500 Hz OFDM anchors (a 500 ms sweep the 1000 ms MC-DPSK
+template does not lock on - 0 PINGs base and now). Related: BUG-LISTENER-LOCKS-OFDM-CHIRP needs the
+same discrimination (the statistic is reusable; not wired there).
+
+### BUG-NB-CHIRP-FALSE-LOCK-NONSTATIONARY (open, 2026-12-05; FIX LANDED 2026-12-05, offline-measured, GUI proof pending) — P2: the chirp detector locks on noise while a strong chirp enters its buffer
+`ChirpSync::detectChirpTemplateFFT` normalizes each lag by its own window's energy and took one noise
+reference, the median over every lag (`noiseReferencedCorrelationFloor`, BUG-NB-CHIRP-FALSE-LOCK-FILTERED).
+Lags whose windows hold energy the template does not match there - the leading edge of a real chirp still
+arriving, a payload, a crash - read low, so a buffer partly filled with it pulled the median and the floor
+down, and noise-only lags elsewhere cleared it. Seen on the PING bench at 500 Hz behind the IF filter,
+after a PONG with bare chirps re-armed: up and down "chirps" at 0.13-0.16 on noise (floor ~0.17 for the
+1000 ms chirp; the pair's gap error -7890 samples, CFO -41 Hz) while a CONNECT's real chirp was entering
+the 2.5 s search buffer; the verdict's window then held that chirp's first 140 ms, read as noise, and
+the CONNECT was PINGed on the air on 1-5 of 30 trials at 6-10 dB (`--bed awgn --narrow --snrs 6
+--snr-index 6 --frames connect --after-pong`, seeds 1047520 / 1047538). The RMS verdict at 9205ddd8 had
+masked it (the chirp's energy stood over the inter-chirp gap). **Fix (INV-CHIRP-CFAR-001):** the peak
+must also clear the floor measured at its own lag - the greater of the two sides' floors within a
+quarter template (greatest-of CFAR); it only refuses peaks the buffer's floor accepted. CTest
+`ChirpCfar`: a +14 dB chirp entering band-limited noise past the search, 41 / 60 windows claimed an up
+chirp before it at 9205ddd8, 0 / 60 now (a two-sided reference: 2 / 60). Bench, 500 Hz after a PONG at
+6 / 10 dB on the 80m, 40m and AWGN beds: CONNECTs PINGed on the air 1 4 / 0 5 / 4 5 (008862aa) -> 0 on
+all; CONNECTs decoded 29 26 / 29 25 / 25 24 (base and 008862aa: the false locks cost the real chirp) ->
+30 / 30 on all. CHANGELOG 2026-12-05 (follow-up).
 
 ### BUG-SNR-BLIND-TO-CRASHES (partly fixed 2026-12-01) — P2: the receiver's noise estimates miss atmospheric crashes
 Atmospheric noise (QRN) is crashes of tens of ms over a quieter floor; the blanker (INV-RX-BLANKER-001)
@@ -730,7 +772,9 @@ preamble (`MCDPSKWaveform: Chirp detected ... corr=0.770`), waits for a 2-CW CON
 `bulk_then_short` run (40/40 logs, every build). The OFDM decoder is separate and unaffected; the cost
 is a 4.9 s window in which a robust (MC-DPSK) control frame from the peer would go unheard, plus the
 CPU. Not changed: the listener needs a test that rejects an OFDM anchor (its chirp follows an OFDM LTS,
-not MC-DPSK training) without losing a real robust frame.
+not MC-DPSK training) without losing a real robust frame. (2026-12-05: `ping_gap_spectral::ltsPairStatistic`
+is that test - Rayleigh's test on the LTS pair at the training start, gated on the MC-DPSK training not
+showing; the PING verdict uses it, BUG-PING-OFDM-ANCHOR. Not wired into the listener yet.)
 
 ### BUG-DESC-LOSS-UNPROVEN-HOLD (open, 2026-11-29) — P3: a lost descriptor at AWGN 3 dB costs ~80 s on a 4 KB file
 GUI gate, AWGN 3 dB, 4 KB, 7.3 Hz CFO: about 1 run in 10 takes ~245 s instead of ~155 s. One group's

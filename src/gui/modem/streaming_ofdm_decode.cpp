@@ -810,12 +810,13 @@ void StreamingDecoder::preparePingWindow(FrameDecodeAttempt& ctx) {
 // The noise arm's measurements for a PING-check log line.
 static std::string pingGapNoiseSummary(const frame_policy::PingGapNoise& g) {
     if (!g.spectral) return "spectral=unread";
-    char buf[224];
+    char buf[256];
     std::snprintf(buf, sizeof(buf),
-                  "dpsk_x=%.1f mfsk_x=%.1f thr=%.1f level=%.2f train_x=%.1f train_visible=%d "
-                  "excised=%d silence=%d noise_arm=%s",
-                  g.dpsk_x, g.mfsk_x, g.threshold, g.level_ratio, g.training_x,
-                  g.training_visible ? 1 : 0, g.excised, g.silence_slots, g.measured ? "on" : "off");
+                  "dpsk_x=%.1f mfsk_x=%.1f thr=%.1f ofdm_z=%.1f/%.1f level=%.2f train_x=%.1f "
+                  "train_visible=%d excised=%d silence=%d noise_arm=%s",
+                  g.dpsk_x, g.mfsk_x, g.threshold, g.ofdm_z, g.ofdm_threshold, g.level_ratio,
+                  g.training_x, g.training_visible ? 1 : 0, g.excised, g.silence_slots,
+                  g.measured ? "on" : "off");
     return buf;
 }
 
@@ -867,6 +868,7 @@ frame_policy::PingGapNoise StreamingDecoder::evaluatePingGapNoise(const FrameDec
     out.spectral = v.valid;
     out.training_visible = v.valid && v.training_visible;
     out.concentrated = v.valid && v.concentrated;
+    out.ofdm_anchor = v.valid && v.ofdm_anchor;
     out.measured = v.valid;
     out.gap_is_noise = v.gap_is_noise;
     out.informative = v.informative;
@@ -875,6 +877,8 @@ frame_policy::PingGapNoise StreamingDecoder::evaluatePingGapNoise(const FrameDec
     out.threshold = static_cast<float>(v.threshold);
     out.training_x = static_cast<float>(v.training_x);
     out.level_ratio = static_cast<float>(v.level_ratio);
+    out.ofdm_z = static_cast<float>(v.ofdm_z);
+    out.ofdm_threshold = static_cast<float>(v.ofdm_threshold);
     out.excised = v.excised;
     out.silence_slots = v.silence_slots;
     return out;
