@@ -262,14 +262,37 @@ bool runNoisyPingEarlyVerdict() {
         }
     }
     // A station that keyed a PING of its own may be answered by a CONNECT in a call collision (the
-    // peer heard our PING), so its unproven noise-gap verdict waits for the CW0 decode as before.
+    // peer heard our PING), so its noise-gap verdict at the window needs proof: the frame's own
+    // training, 3 dB down, would have shown a payload (INV-PING-SPECTRAL-001). Where the training is
+    // too weak for that (500 Hz, -9 / -12 dB here) the verdict waits for the CW0 decode as before;
+    // where it proves the window empty (0 dB) the PING is answered at the window.
     {
         const double cw = codewordSeconds(narrow);
-        const double delay = noisyPingVerdictDelayS(narrow, 0.0f, 0x71u, /*own_ping_keyed=*/true);
-        const bool pass = delay >= 0.9 * cw;
-        std::cout << (pass ? "ok" : "FAIL") << ": 500 Hz PING at a station that keyed its own PING "
-                  << "called " << delay << " s after its end (waits the CW0 decode, " << cw << " s)\n";
+        int detected = 0;
+        bool waited = true;
+        for (const float snr : {-12.0f, -9.0f}) {
+            for (const uint32_t seed : {0x71u, 0x72u, 0x73u}) {
+                const double delay = noisyPingVerdictDelayS(narrow, snr, seed, /*own_ping_keyed=*/true);
+                if (delay < 0.0) continue;  // the chirp was not found at this noise realization
+                ++detected;
+                if (delay < 0.9 * cw) {
+                    waited = false;
+                    std::cout << "FAIL: 500 Hz PING at AWGN " << snr << " dB at a station that keyed its "
+                              << "own PING called " << delay << " s after its end, unproven\n";
+                }
+            }
+        }
+        const bool pass = detected > 0 && waited;
+        std::cout << (pass ? "ok" : "FAIL") << ": 500 Hz PING at a station that keyed its own PING, "
+                  << "training too weak to prove the window empty: " << detected
+                  << " detected, each waited for the CW0 decode (" << cw << " s)\n";
         ok &= pass;
+        const double proven = noisyPingVerdictDelayS(narrow, 0.0f, 0x71u, /*own_ping_keyed=*/true);
+        const bool pass0 = proven >= 0.0 && proven < 0.5 * cw;
+        std::cout << (pass0 ? "ok" : "FAIL") << ": 500 Hz PING at AWGN 0 dB at a station that keyed "
+                  << "its own PING, the window proven empty: called " << proven
+                  << " s after its end\n";
+        ok &= pass0;
     }
     return ok;
 }

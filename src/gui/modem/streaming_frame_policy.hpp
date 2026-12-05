@@ -22,34 +22,20 @@ inline constexpr size_t kPingRMSCheckSamples = 5000;
 // (INV-RX-LEVEL-001).
 inline constexpr float kMinTrainingRMSForPingRatio = 1.0e-7f;
 inline constexpr float kPingMaxDataToTrainingRMSRatio = 0.5f;
-// Noise-relative payload-absence gate (#70 stage 1.5): a bare PING's gap is
-// ambient noise, so gap_rms/idle_noise_rms ≈ 1 at every RX level and SNR. The
-// 1.5x margin admits fade/estimator slop while a real 4-CW payload rides
-// sqrt(1+SNR_lin) above the floor — 3.3x at a 10 dB in-band SNR, 2.2x at 6 dB.
-// BOTH sides MUST be measured IN-BAND (same 50-2950 Hz FIR): in the raw
-// domain, out-of-band ambient noise adds equally to both measurements and
-// compresses the discriminant to sqrt(1 + SNR_lin*B_band/B_total) — measured
-// 1.49x at sim good@10, straddling this factor, which misclassified a real
-// CONNECT as a PING. Level-invariant: no absolute "quiet enough to be a PING" level
-// (BUG-RX-ABSOLUTE-LEVEL); without a noise reference the silence ratio alone decides.
-inline constexpr float kPingNoiseGapFactor = 1.5f;
-// A noise-level gap proves "no payload" only where a payload WOULD have stood out (BUG-PONG-JAMS-
-// WEAK-CONNECT). The 1.5x RMS gate is a 2.25x power ratio: any payload under +1 dB in-band
-// reads as noise there, and the MC-DPSK CONNECT decodes down to -6 dB AWGN / -3 dB Good. A PING
-// verdict reached before the frame could have ended keys the PONG over the rest of a weak CONNECT,
-// and a half-duplex radio is deaf while keyed (at -4.5 dB in-band every CONNECT retry can be
-// destroyed by the responder's own PONG). The frame's own training is the
-// yardstick - same transmitter, same channel moment, the payload's per-carrier power - so the gap
-// test is informative when the training's in-band RMS clears the gap threshold by this margin: 3 dB
-// = ~1.1 dB for three spreads of the three power estimates (training 9 symbols, gap 3, inter-chirp
-// noise reference; 2BT degrees of freedom each) + ~2 dB for the fade moving between training and
-// gap (~0.1-0.2 s apart; 1 Hz Doppler on ITU Poor). A payload up to 3 dB under the training's level
-// then still reads above the threshold. Below it (training under ~5.4 dB in-band) the receiver
+// The noise arm (INV-PING-SPECTRAL-001, ping_gap_spectral.hpp) judges the window after the chirp on
+// its spectrum, symbol by symbol, against the frame's own silent spans. A noise-reading window
+// proves "no payload" only where a payload WOULD have stood out (BUG-PONG-JAMS-
+// WEAK-CONNECT): the MC-DPSK CONNECT decodes from its full frame far under the level a few symbols can
+// show (-6 dB AWGN / -3 dB Good), and a PING verdict reached before the frame could have ended keys the
+// PONG over the rest of a weak CONNECT (a half-duplex radio is deaf while keyed: at -4.5 dB in-band
+// every CONNECT retry was destroyed by the responder's own PONG). The frame's own training is the
+// yardstick - same transmitter, same channel moment, the payload's per-carrier power: the test is
+// informative when the training, its signal power taken down by this margin, still clears the window's
+// DPSK test. 3 dB = ~1 dB for the spread of the training's own reading + ~2 dB for the fade moving
+// between training and window (~0.1-0.2 s apart; 1 Hz Doppler on ITU Poor). Below it the receiver
 // decodes the full frame first and classifies a PING only after that decode fails, so the PONG
 // leaves after the frame did.
 inline constexpr float kPingGapInformativeMarginDb = 3.0f;
-// A noise estimate exists (any measured floor above digital silence) — not a level threshold.
-inline constexpr float kMinIdleNoiseRMSForPingGap = 1.0e-7f;
 // A chirp signature is real when the sync detector accepted it: both chirps cleared the detector's
 // threshold (the larger of its fixed floor and the noise-referenced level, about one false lock per
 // hour of noise, BUG-NB-CHIRP-FALSE-LOCK-FILTERED) and the up/down spacing implies a CFO inside the
@@ -102,9 +88,59 @@ inline float rms(const float* samples, size_t count) {
     return std::sqrt(sum / static_cast<float>(count));
 }
 
+// The silence test's level of a span: the median of its 5 ms sub-slot powers, as an RMS. A crash
+// lifts the sub-slots it covers, not the median: compared on whole-span RMS, a crash in a CONNECT's
+// TRAINING read its payload as a silent window and called it a PING while it was on the air (80 m
+// QRN bed, after a PONG; BUG-PING-CLASSIFIER-CRASH). On a steady span it equals the RMS.
+inline constexpr size_t kPingLevelSubSlotSamples = 240;  // 5 ms at 48 kHz
+inline float medianSubSlotRms(const std::vector<double>& sub_slot_powers) {
+    if (sub_slot_powers.empty()) return 0.0f;
+    std::vector<double> v = sub_slot_powers;
+    const size_t m = v.size() / 2;
+    std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(m), v.end());
+    double med = v[m];
+    if (v.size() % 2 == 0) {
+        med = 0.5 * (med + *std::max_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(m)));
+    }
+    return static_cast<float>(std::sqrt(std::max(0.0, med)));
+}
+inline float medianSubSlotRms(const float* samples, size_t count) {
+    if (!samples || count == 0) return 0.0f;
+    std::vector<double> powers;
+    for (size_t s = 0; s + kPingLevelSubSlotSamples <= count; s += kPingLevelSubSlotSamples) {
+        double acc = 0.0;
+        for (size_t i = s; i < s + kPingLevelSubSlotSamples; ++i) {
+            acc += static_cast<double>(samples[i]) * static_cast<double>(samples[i]);
+        }
+        powers.push_back(acc / static_cast<double>(kPingLevelSubSlotSamples));
+    }
+    if (powers.empty()) return rms(samples, count);  // shorter than one sub-slot
+    return medianSubSlotRms(powers);
+}
+
+// The spectral reading of the frame after the chirp (ping_gap_spectral::evaluate, INV-PING-SPECTRAL-001),
+// with what it measured for the log. spectral = the frame's training, window and silent spans were all
+// read; measured = the noise arm may also decide on it (a bare chirp is plausible).
+struct PingGapNoise {
+    bool spectral = false;
+    bool training_visible = false;  // the training shows on the DPSK carriers
+    bool concentrated = false;      // the window shows a payload's concentration
+    bool measured = false;
+    bool gap_is_noise = false;  // no payload concentration and no broadband excess
+    bool informative = false;   // a payload at the training's level would have been seen
+    float dpsk_x = 0.0f;        // Fisher statistics over the window (chi-square(2K) under noise)
+    float mfsk_x = 0.0f;
+    float threshold = 0.0f;
+    float training_x = 0.0f;    // the training's DPSK statistic at the informative margin
+    float level_ratio = 0.0f;   // training span's quietest 5 ms over the louder silent span's median
+    int excised = 0;            // frequencies the silence showed occupied
+    int silence_slots = 0;
+};
+
 struct PingFrameDecision {
     float training_rms = 0.0f;
     float data_rms = 0.0f;
+    // The gap's level over the training's, each the median of its 5 ms sub-slots (medianSubSlotRms).
     float ratio = 0.0f;
     // The same ratio through the signal-band FIR (0 = not measured): out-of-band noise does not count.
     float inband_ratio = 0.0f;
@@ -116,13 +152,14 @@ struct PingFrameDecision {
     bool ping_by_silence = false;
     bool ping_by_chirp_lock = false;
     bool is_ping = true;
-    float idle_noise_rms = 0.0f;   // 0 = caller had no valid idle-noise estimate
-    float data_inband_rms = 0.0f;  // gap RMS through the in-band FIR (0 = not measured)
-    bool gap_is_noise = false;     // noise-relative payload-absence verdict
-    float training_inband_rms = 0.0f;  // training RMS through the same FIR (0 = not measured)
-    // A payload at the training's level would have read above the gap threshold with margin, so
-    // gap_is_noise means "no payload" and not "a payload too weak to see"
-    // (kPingGapInformativeMarginDb).
+    // The gap's and the training's levels through the in-band FIR, each the median of its 5 ms
+    // sub-slots as an RMS (medianSubSlotRms; 0 = not measured).
+    float data_inband_rms = 0.0f;
+    float training_inband_rms = 0.0f;
+    PingGapNoise gap_noise;
+    bool gap_is_noise = false;     // the noise arm measured the window and found no payload
+    // A payload at the training's level would have stood out, so gap_is_noise means "no payload"
+    // and not "a payload too weak to see" (kPingGapInformativeMarginDb).
     bool gap_test_informative = false;
     // BUG-SYNC-CURSOR-AHEAD: the training window read digital silence, which a live RX
     // path cannot produce at any level. Means the slice covered unwritten ring memory — the
@@ -141,7 +178,7 @@ inline PingFrameDecision evaluatePingFrame(
     bool ldpc_decode_succeeded = false,
     bool ldpc_magic_valid = false,
     bool ldpc_decode_attempted = false,
-    float idle_noise_rms = 0.0f,
+    const PingGapNoise& gap_noise = {},
     float data_inband_rms = 0.0f,
     float training_inband_rms = 0.0f,
     float acquisition_range_hz = kPingMaxChirpCfoHz) {
@@ -172,9 +209,14 @@ inline PingFrameDecision evaluatePingFrame(
     // PATH2, and near-zero DATA rms is physically ordinary (a genuine silent gap). Near-zero
     // TRAINING rms is not — the training symbols are what the transmitter just sent.
     decision.buffer_invalid = (decision.training_rms <= kMinTrainingRMSForPingRatio);
-    decision.ratio = (decision.training_rms > kMinTrainingRMSForPingRatio)
-        ? decision.data_rms / decision.training_rms
-        : 0.0f;
+    // The ratio of the two spans' median 5 ms levels (medianSubSlotRms): crash-robust. A training whose
+    // typical 5 ms is digital silence proves nothing about the window: not silent.
+    const float training_level = medianSubSlotRms(samples, train_len);
+    const float data_level = medianSubSlotRms(samples ? samples + check_start : nullptr, check_len);
+    decision.ratio = !(decision.training_rms > kMinTrainingRMSForPingRatio)
+        ? 0.0f
+        : (training_level > kMinTrainingRMSForPingRatio ? data_level / training_level
+                                                         : std::numeric_limits<float>::infinity());
     decision.chirp_corr = chirp_corr;
     decision.chirp_cfo_hz = chirp_cfo_hz;
     decision.ldpc_decode_attempted = ldpc_decode_attempted;
@@ -195,8 +237,15 @@ inline PingFrameDecision evaluatePingFrame(
     if (data_inband_rms > 0.0f && training_inband_rms > kMinTrainingRMSForPingRatio) {
         decision.inband_ratio = data_inband_rms / training_inband_rms;
     }
+    // A silent window is a training followed by nothing. Where the spectral reading exists it must
+    // agree: the training's level must be the training's (it shows on the DPSK carriers) - atmospheric
+    // noise swells and ebbs over tenths of a second, and a swell over the training span read a
+    // CONNECT's buried payload as a silent window (80 m QRN bed, after a PONG) - and the window must
+    // show no payload's concentration (INV-PING-SPECTRAL-001).
+    const bool spectral_agrees =
+        !gap_noise.spectral || (gap_noise.training_visible && !gap_noise.concentrated);
     decision.ping_by_silence =
-        !decision.buffer_invalid &&
+        !decision.buffer_invalid && spectral_agrees &&
         (decision.ratio < kPingMaxDataToTrainingRMSRatio ||
          (decision.inband_ratio > 0.0f && decision.inband_ratio < kPingMaxDataToTrainingRMSRatio));
     const bool chirp_signature_real =
@@ -212,21 +261,15 @@ inline PingFrameDecision evaluatePingFrame(
     // (streaming_ofdm_decode PATH2). The *pre*-decode WAIT decision gates on
     // ping_by_silence (ratiometric) and the noise gap only, never on an absolute
     // level, so a low-level-but-real CONNECT is still decoded.
-    // Payload absence, both level-free: (a) ratiometric silence, (b) noise-relative — the gap
-    // reads as the receiver's own noise (the discriminator that works when broadband noise floods
-    // the gap at low SNR, where (a) fails). No absolute level (INV-RX-LEVEL-001).
-    decision.idle_noise_rms = idle_noise_rms;
+    // Payload absence, both level-free: (a) ratiometric silence, (b) the noise arm - the window's
+    // spectrum, symbol by symbol, holds no payload's concentration and no broadband excess over the
+    // frame's own silence (the discriminator that works when broadband noise and atmospheric
+    // crashes flood the window at low SNR, where (a) fails). No absolute level (INV-RX-LEVEL-001).
     decision.data_inband_rms = data_inband_rms;
-    decision.gap_is_noise =
-        idle_noise_rms > kMinIdleNoiseRMSForPingGap &&
-        data_inband_rms > 0.0f &&
-        data_inband_rms <= idle_noise_rms * kPingNoiseGapFactor;
     decision.training_inband_rms = training_inband_rms;
-    decision.gap_test_informative =
-        idle_noise_rms > kMinIdleNoiseRMSForPingGap &&
-        training_inband_rms >=
-            idle_noise_rms * kPingNoiseGapFactor *
-                std::pow(10.0f, kPingGapInformativeMarginDb / 20.0f);
+    decision.gap_noise = gap_noise;
+    decision.gap_is_noise = gap_noise.measured && gap_noise.gap_is_noise;
+    decision.gap_test_informative = gap_noise.measured && gap_noise.informative;
     // AFTER a full decode attempt this verdict may stand on the gap alone: the frame is over, so a
     // PONG for a frame that was really a weak CONNECT costs airtime but destroys nothing.
     const bool payload_energy_absent = decision.ping_by_silence || decision.gap_is_noise;
@@ -254,8 +297,9 @@ inline PingFrameDecision evaluatePingFrame(
 
 // "No payload follows", proven while the frame may still be on the air - the only basis on which a
 // receiver may skip the full CONNECT decode and answer at once (INV-HALF-DUPLEX-REPLY-001). Either the
-// gap is ratiometrically silent, or it reads as noise where a payload would have stood out. A gap at
-// the noise level under a weak training proves nothing: a CONNECT under +1 dB in-band reads the same.
+// gap is ratiometrically silent, or it reads as noise where a payload would have stood out. A gap that
+// reads as noise under a weak training proves nothing: the first symbols of a CONNECT that its full
+// frame still decodes read the same.
 inline bool payloadAbsenceProvenBeforeDecode(const PingFrameDecision& d) {
     return d.ping_by_silence || (d.gap_is_noise && d.gap_test_informative);
 }

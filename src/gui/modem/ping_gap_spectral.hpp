@@ -1,0 +1,415 @@
+#pragma once
+// ping_gap_spectral.hpp - does the window after a chirp hold a payload? The PING verdict's noise arm
+// (INV-PING-SPECTRAL-001, BUG-PING-CLASSIFIER-CRASH).
+//
+// A PING is the dual chirp, the training and the reference symbol, then silence on the air. Every frame
+// an idle receiver could take for one goes on with a payload that CONCENTRATES its energy: a DPSK
+// frame (the DBPSK CONNECT, the fast one-codeword CONNECT, a DQPSK session frame) on the profile's
+// carriers, a 16-FSK frame (the CONNECT retry, a 16-FSK session frame) on one of its 16 tones per
+// symbol. Noise - an atmospheric crash or a power-line burst included - spreads over every frequency
+// of a symbol alike. So each symbol of the window is judged on its own spectrum: the power at the
+// payload's frequencies against the power at frequencies no payload uses, in the same symbol. The
+// symbol's noise level cancels (level-free, INV-RX-LEVEL-001), and so does a crash's (crash-blind).
+//
+// Per symbol slot k (rectangular correlators over one symbol - the DPSK matched filter - at the
+// frequencies plus the chirp's CFO; at whole-bin spacings their noise is independent, CN(0, s_k)):
+//   DPSK:   a = sum of the Nc carrier powers, s = sum of J noise-bin powers (whole bins between the
+//           carriers, >= 1 bin from both). Under noise a/(a+s) ~ Beta(Nc, J) whatever s_k is:
+//           p_k = P(Beta(Nc, J) >= a/(a+s)), exact (a binomial sum).
+//   16-FSK: Fisher's g = max tone power / sum of the M tone powers. Under noise, M iid exponentials:
+//           P(g >= x) = sum_j (-1)^(j-1) C(M, j) (1 - j x)^(M-1), exact.
+// K slots combine by Fisher's method: X = -2 sum ln p_k ~ chi-square(2K) under noise, exactly. A test
+// rejects "noise" when X clears the chi-square quantile of kFalseAlarmProbability (split between the two
+// tests where both apply): the threshold is a false-alarm probability, not a tuned number.
+//
+// Two things a per-symbol shape test cannot see, handled from the frame's own SILENT spans (the
+// inter-chirp gap and the gap after the down chirp, both silence on the air, read by the decoder):
+//   - a steady narrowband interferer (a CW signal, a birdie, a power-line harmonic) on a carrier or a
+//     tone would read as a payload in every symbol. A frequency the silence shows occupied
+//     (sum over its slots of power / slot level against Gamma(K'), kExcisionFalseProbability) carries
+//     no evidence and is excised from both tests (one under ~3 dB over the noise in its bin moves
+//     neither test by more than its own spread);
+//   - a broadband payload (an OFDM frame's chirp anchor, heard by an idle station) fills every
+//     frequency alike, and it fills the training span (where an MC-DPSK frame's training sits) ALL the
+//     time, where a crash lasts tens of ms. Its QUIETEST kLevelSubSlotMs (in-band, through the
+//     signal-band FIR) still stands over the typical (median) kLevelSubSlotMs of each silent span.
+//     Noise does so only if it swells over the whole 192 ms against both spans: with sub-slots
+//     independent, P = 2^-37 for the 37 sub-slots of a wideband training span. No factor: the
+//     threshold is the silence's own typical level. The training span, not the window too: a short
+//     OFDM frame (a 1-codeword control frame) ends inside the window, and its quietest 5 ms there is
+//     noise (on the beds the training span alone catches a 210 ms broadband frame at 6 dB in-band on
+//     90-100 % of frames, with the window 1-7 %, at the same false-trip rate). The guard is for frames
+//     that are NOT MC-DPSK frames: a frame whose
+//     training span visibly carries the MC-DPSK training (its DPSK statistic over every training
+//     symbol clears the same false-alarm quantile) is one - a PING, or a frame whose payload
+//     concentrates where the first test looks - and its own training would hold the span's level up.
+//     Measured on the recorded beds (their noise swells and ebbs over tenths of a second): on PING
+//     frames whose training is not visible it trips on ~1.6 % of 80 m QRN frames, ~0.2 % of 40 m
+//     power-line ones, never on stationary noise; a broadband payload 6 dB in-band over the noise
+//     trips it on ~90 % of 80 m frames, ~97 % of 40 m ones, 100 % on AWGN.
+// Informative (INV-HALF-DUPLEX-REPLY-001): the frame's own training is the yardstick. Its symbols (the
+// DPSK carriers, the payload's per-carrier level) with their signal power taken down by
+// kPingGapInformativeMarginDb, and by the window's noise rise over the training span's where the noise
+// swelled, must carry enough evidence per symbol (the mean Fisher term over all of them) that K window
+// symbols at that level clear the DPSK test: a payload at that level could not have read as noise. A
+// 16-FSK payload puts a carrier's power times Nc^2 into its tone and is seen sooner.
+
+#include "gui/modem/handshake_mfsk.hpp"
+#include "psk/multi_carrier_dpsk_config.hpp"
+#include "ultra/dsp.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <cstddef>
+#include <utility>
+#include <vector>
+
+namespace ultra {
+namespace gui {
+namespace ping_gap_spectral {
+
+// A PING read as a frame: the noise arm's false-alarm probability (both tests together). One PING in a
+// thousand goes unanswered on the arm's account and costs the initiator one PING retry.
+inline constexpr double kFalseAlarmProbability = 1.0e-3;
+// A clean frequency taken for an interferer: excising it costs one bin of the tests' degrees of freedom,
+// nothing else. At 6 silent slots (the Gamma(6) 99th percentile is 13.1) an interferer 3 dB over the
+// noise in its bin (sum ~ 18 +- 5.5) is excised ~80 % of the time, one 6 dB over it (30 +- 7.3) ~99 %.
+inline constexpr double kExcisionFalseProbability = 1.0e-2;
+// The silent spans' guard at each end: the chirp's tail (the transmit filter and an echo up to the
+// ITU-R F.1487 high-latitude 7 ms delay spread) and the sync's timing error.
+inline constexpr double kSilenceGuardMs = 10.0;
+// The broadband guard's time resolution: 2 B T ~ 29 independent in-band samples (B = 2900 Hz) per
+// sub-slot, its power to ~26 %; 37 sub-slots in a wideband training span, so a crash lifts only the
+// few it covers.
+inline constexpr double kLevelSubSlotMs = 5.0;
+
+struct Plan {
+    double sample_rate = 48000.0;
+    int sps = 0;
+    std::vector<double> carriers;  // the profile's DPSK carriers (Hz)
+    std::vector<double> noise;     // whole bins between them, >= 1 bin from both (Hz)
+    std::vector<double> tones;     // the profile's 16-FSK tones (Hz), empty if it sends none
+    bool valid() const { return sps >= 16 && !carriers.empty() && noise.size() >= 2; }
+};
+
+// The frequencies a frame of this MC-DPSK profile puts its payload on, and those it leaves to noise.
+inline Plan planFor(const MultiCarrierDPSKConfig& profile) {
+    Plan p;
+    p.sample_rate = static_cast<double>(profile.sample_rate);
+    p.sps = profile.samples_per_symbol;
+    if (p.sps < 16 || profile.num_carriers < 1) return p;
+    const double bin = p.sample_rate / static_cast<double>(p.sps);
+    for (float f : profile.getCarrierFreqs()) p.carriers.push_back(static_cast<double>(f));
+    for (size_t c = 0; c + 1 < p.carriers.size(); ++c) {
+        const double spacing = (p.carriers[c + 1] - p.carriers[c]) / bin;
+        for (int d = 1; static_cast<double>(d) <= spacing - 1.0 + 1e-6; ++d) {
+            p.noise.push_back(p.carriers[c] + static_cast<double>(d) * bin);
+        }
+    }
+    if (handshake_mfsk::fits(profile)) {
+        for (float f : handshake_mfsk::configFor(profile).getMfskToneFreqs()) {
+            p.tones.push_back(static_cast<double>(f));
+        }
+    }
+    return p;
+}
+
+// |(1/n) sum_i x[i] e^{-j 2 pi (f + cfo) i / fs}|^2 for every frequency, over one symbol.
+inline void slotPowers(const float* x, int n, const std::vector<double>& freqs, double cfo_hz,
+                       double fs, std::vector<double>& out) {
+    out.assign(freqs.size(), 0.0);
+    for (size_t j = 0; j < freqs.size(); ++j) {
+        const double w = -2.0 * M_PI * (freqs[j] + cfo_hz) / fs;
+        const std::complex<double> rot(std::cos(w), std::sin(w));
+        std::complex<double> z(1.0, 0.0), acc(0.0, 0.0);
+        for (int i = 0; i < n; ++i) {
+            acc += static_cast<double>(x[i]) * z;
+            z *= rot;
+            if ((i & 255) == 255) z /= std::abs(z);  // keep the rotator on the unit circle
+        }
+        out[j] = std::norm(acc / static_cast<double>(n));
+    }
+}
+
+// P(Gamma(k, 1) >= x) for a whole k >= 1: e^-x sum_{i<k} x^i / i!.
+inline double gammaUpperTail(int k, double x) {
+    if (!(x > 0.0)) return 1.0;
+    double term = 1.0, sum = 1.0;
+    for (int i = 1; i < k; ++i) {
+        term *= x / static_cast<double>(i);
+        sum += term;
+    }
+    return std::min(1.0, std::exp(-x) * sum);
+}
+
+// The chi-square(2k) level-alpha threshold: P(chi2_{2k} >= t) = P(Gamma(k) >= t/2) = alpha.
+inline double fisherThreshold(int k, double alpha) {
+    double lo = 0.0, hi = 400.0;
+    for (int it = 0; it < 200; ++it) {
+        const double mid = 0.5 * (lo + hi);
+        if (gammaUpperTail(k, 0.5 * mid) > alpha) lo = mid; else hi = mid;
+    }
+    return hi;
+}
+
+// DPSK slot: P(Beta(nc, j) >= a / (a + s)) = P(Binomial(nc + j - 1, x) <= nc - 1).
+inline double dpskSlotPValue(double a, double s, int nc, int j) {
+    if (!(a + s > 0.0) || nc < 1 || j < 1) return 1.0;
+    const double x = a / (a + s);
+    const int n = nc + j - 1;
+    if (x <= 0.0) return 1.0;
+    if (x >= 1.0) return 0.0;
+    const double lx = std::log(x), l1x = std::log1p(-x);
+    double p = 0.0;
+    for (int i = 0; i < nc; ++i) {
+        const double lc = std::lgamma(n + 1.0) - std::lgamma(i + 1.0) - std::lgamma(n - i + 1.0);
+        p += std::exp(lc + i * lx + (n - i) * l1x);
+    }
+    return std::clamp(p, 0.0, 1.0);
+}
+
+// 16-FSK slot: Fisher's g test, P(max / sum >= g) for m iid exponentials.
+inline double mfskSlotPValue(double max_power, double sum_power, int m) {
+    if (!(sum_power > 0.0) || m < 2) return 1.0;
+    const double g = max_power / sum_power;
+    double p = 0.0, c = 1.0;  // c = C(m, j)
+    for (int j = 1; j <= m && j * g < 1.0; ++j) {
+        c = c * static_cast<double>(m - j + 1) / static_cast<double>(j);
+        const double t = c * std::pow(1.0 - static_cast<double>(j) * g, m - 1);
+        p += (j % 2 == 1) ? t : -t;
+    }
+    return std::clamp(p, 0.0, 1.0);
+}
+
+inline double fisherTerm(double p) { return -2.0 * std::log(std::max(p, 1e-300)); }
+
+struct Verdict {
+    bool valid = false;  // the window, the training and the silence were all read
+    int gap_slots = 0;
+    int silence_slots = 0;
+    int excised = 0;          // frequencies the silence showed occupied
+    double dpsk_x = 0.0;      // Fisher statistics over the window (chi-square(2K) under noise)
+    double mfsk_x = 0.0;
+    double threshold = 0.0;   // per test
+    double training_x = 0.0;  // the DPSK statistic of the training with its signal at the margin
+    double training_visible_x = 0.0;  // ... of every training symbol, as received
+    double noise_window_over_training = 1.0;  // the spans' median noise-bin powers
+    bool training_visible = false;    // the frame visibly carries the MC-DPSK training
+    double level_ratio = 0.0; // quietest training-span sub-slot over the louder span's median one
+    bool concentrated = false;      // a DPSK or 16-FSK payload's energy is there
+    bool broadband_excess = false;  // the training span's quietest sub-slot stands over the silence
+    bool gap_is_noise = false;
+    bool informative = false;
+};
+
+namespace detail {
+struct SlotSet {
+    std::vector<std::vector<double>> carrier, noise, tone;
+    void add(const float* x, const Plan& p, double cfo) {
+        carrier.emplace_back();
+        noise.emplace_back();
+        tone.emplace_back();
+        slotPowers(x, p.sps, p.carriers, cfo, p.sample_rate, carrier.back());
+        slotPowers(x, p.sps, p.noise, cfo, p.sample_rate, noise.back());
+        slotPowers(x, p.sps, p.tones, cfo, p.sample_rate, tone.back());
+    }
+    size_t size() const { return carrier.size(); }
+};
+inline double maskedSum(const std::vector<double>& v, const std::vector<char>& keep, int* n = nullptr) {
+    double s = 0.0;
+    int c = 0;
+    for (size_t i = 0; i < v.size(); ++i) {
+        if (keep[i]) { s += v[i]; ++c; }
+    }
+    if (n) *n = c;
+    return s;
+}
+// The in-band power of each whole kLevelSubSlotMs of a span through the signal-band FIR (primed on
+// `prime` samples before it, or on the span's own first taps).
+inline std::vector<double> inBandSubSlotPowers(const float* x, size_t len, const float* prime,
+                                               size_t prime_len, double fs) {
+    constexpr size_t kTaps = 101;
+    FIRFilter fir = FIRFilter::bandpass(kTaps, 50.0f, 2950.0f, static_cast<float>(fs));
+    size_t start = 0;
+    if (prime && prime_len >= kTaps) {
+        for (size_t i = prime_len - kTaps; i < prime_len; ++i) fir.process(prime[i]);
+    } else {
+        start = std::min(len, kTaps);
+        for (size_t i = 0; i < start; ++i) fir.process(x[i]);
+    }
+    const size_t sub = static_cast<size_t>(fs * kLevelSubSlotMs / 1000.0);
+    std::vector<double> out;
+    double acc = 0.0;
+    size_t in_sub = 0;
+    for (size_t i = start; i < len; ++i) {
+        const double y = fir.process(x[i]);
+        acc += y * y;
+        if (++in_sub == sub) {
+            out.push_back(acc / static_cast<double>(sub));
+            acc = 0.0;
+            in_sub = 0;
+        }
+    }
+    return out;
+}
+inline double median(std::vector<double> v) {
+    if (v.empty()) return 0.0;
+    const size_t m = v.size() / 2;
+    std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(m), v.end());
+    double hi = v[m];
+    if (v.size() % 2 == 1) return hi;
+    const double lo = *std::max_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(m));
+    return 0.5 * (lo + hi);
+}
+}  // namespace detail
+
+// training: the frame's training and reference symbols, from the sync; gap: the window after them
+// (contiguous with the training); silence: the frame's silent spans (guards already trimmed). Each
+// span is cut into whole symbol slots. informative_margin_db: the fade/estimation allowance between
+// the training and the window.
+inline Verdict evaluate(const Plan& p, double cfo_hz, const float* training, size_t training_len,
+                        const float* gap, size_t gap_len,
+                        const std::vector<std::pair<const float*, size_t>>& silence,
+                        double informative_margin_db) {
+    Verdict v;
+    if (!p.valid() || !training || !gap) return v;
+    const size_t n = static_cast<size_t>(p.sps);
+    const int k = static_cast<int>(gap_len / n);
+    const int n_train = static_cast<int>(training_len / n);
+    const int k_train = std::min(k, n_train);
+    if (k < 1 || k_train < 1) return v;
+
+    detail::SlotSet g, t, s;
+    for (int i = 0; i < k; ++i) g.add(gap + static_cast<size_t>(i) * n, p, cfo_hz);
+    // Every training symbol (the last k: nearest the window, the payload's per-carrier level).
+    for (int i = 0; i < n_train; ++i) t.add(training + static_cast<size_t>(i) * n, p, cfo_hz);
+    for (const auto& [x, len] : silence) {
+        if (!x) continue;
+        const size_t slots = len / n;
+        const size_t lead = (len - slots * n) / 2;  // centred in the span
+        for (size_t i = 0; i < slots; ++i) s.add(x + lead + i * n, p, cfo_hz);
+    }
+    v.gap_slots = k;
+    v.silence_slots = static_cast<int>(s.size());
+    if (s.size() < 1) return v;
+
+    // Excision: a frequency the silence shows occupied. Each silent slot's level is the median of its
+    // bin powers over ln 2 (an exponential's median), robust to the interferers being looked for.
+    std::vector<char> keep_c(p.carriers.size(), 1), keep_n(p.noise.size(), 1), keep_t(p.tones.size(), 1);
+    {
+        std::vector<double> level(s.size());
+        for (size_t i = 0; i < s.size(); ++i) {
+            std::vector<double> all = s.carrier[i];
+            all.insert(all.end(), s.noise[i].begin(), s.noise[i].end());
+            all.insert(all.end(), s.tone[i].begin(), s.tone[i].end());
+            level[i] = std::max(detail::median(all) / std::log(2.0), 1e-300);
+        }
+        const int ks = static_cast<int>(s.size());
+        auto occupied = [&](const std::vector<std::vector<double>>& set, size_t b) {
+            double e = 0.0;
+            for (size_t i = 0; i < s.size(); ++i) e += set[i][b] / level[i];
+            return gammaUpperTail(ks, e) < kExcisionFalseProbability;
+        };
+        for (size_t b = 0; b < keep_c.size(); ++b) if (occupied(s.carrier, b)) { keep_c[b] = 0; ++v.excised; }
+        for (size_t b = 0; b < keep_n.size(); ++b) if (occupied(s.noise, b)) { keep_n[b] = 0; ++v.excised; }
+        for (size_t b = 0; b < keep_t.size(); ++b) if (occupied(s.tone, b)) { keep_t[b] = 0; ++v.excised; }
+    }
+    int nc = 0, nj = 0, nm = 0;
+    for (char c : keep_c) nc += c;
+    for (char c : keep_n) nj += c;
+    for (char c : keep_t) nm += c;
+    const bool dpsk_test = nc >= 1 && nj >= 2;
+    const bool mfsk_test = nm >= 2;
+    if (!dpsk_test && !mfsk_test) return v;
+    const int tests = (dpsk_test ? 1 : 0) + (mfsk_test ? 1 : 0);
+    v.threshold = fisherThreshold(k, kFalseAlarmProbability / tests);
+
+    // Concentration in the window.
+    for (int i = 0; i < k; ++i) {
+        if (dpsk_test) {
+            const double a = detail::maskedSum(g.carrier[i], keep_c);
+            const double sn = detail::maskedSum(g.noise[i], keep_n);
+            v.dpsk_x += fisherTerm(dpskSlotPValue(a, sn, nc, nj));
+        }
+        if (mfsk_test) {
+            double mx = 0.0, sum = 0.0;
+            for (size_t b = 0; b < g.tone[i].size(); ++b) {
+                if (!keep_t[b]) continue;
+                mx = std::max(mx, g.tone[i][b]);
+                sum += g.tone[i][b];
+            }
+            v.mfsk_x += fisherTerm(mfskSlotPValue(mx, sum, nm));
+        }
+    }
+    v.concentrated = (dpsk_test && v.dpsk_x > v.threshold) || (mfsk_test && v.mfsk_x > v.threshold);
+
+    // The training's own DPSK statistic over all its symbols: is this frame visibly an MC-DPSK frame?
+    if (dpsk_test) {
+        for (size_t i = 0; i < t.size(); ++i) {
+            const double a = detail::maskedSum(t.carrier[i], keep_c);
+            const double sn = detail::maskedSum(t.noise[i], keep_n);
+            v.training_visible_x += fisherTerm(dpskSlotPValue(a, sn, nc, nj));
+        }
+        v.training_visible = v.training_visible_x >
+                             fisherThreshold(static_cast<int>(t.size()), kFalseAlarmProbability / tests);
+    }
+
+    // Broadband excess, for a frame that does not visibly carry the MC-DPSK training: the quietest
+    // sub-slot of the training span against the louder silent span's median sub-slot.
+    const auto frame_powers =
+        detail::inBandSubSlotPowers(training, training_len, nullptr, 0, p.sample_rate);
+    double silent_level = 0.0;
+    for (const auto& [x, len] : silence) {
+        if (!x) continue;
+        const auto powers = detail::inBandSubSlotPowers(x, len, nullptr, 0, p.sample_rate);
+        if (!powers.empty()) silent_level = std::max(silent_level, detail::median(powers));
+    }
+    const double frame_quietest = frame_powers.empty()
+        ? 0.0 : *std::min_element(frame_powers.begin(), frame_powers.end());
+    v.level_ratio = silent_level > 0.0 ? frame_quietest / silent_level : 0.0;
+    v.broadband_excess =
+        !v.training_visible && (!(silent_level > 0.0) || v.level_ratio > 1.0);
+
+    // Informative: the training's symbols, their signal taken down by the margin AND to the window's
+    // own noise level, carry enough evidence per symbol that the window's k symbols at that level would
+    // clear its DPSK test - the mean of the per-symbol Fisher terms over every training symbol (a
+    // steadier estimate than any k of them), times k. The noise levels are each span's median
+    // noise-bin power (a crash moves neither); noise that swells from the training to the window
+    // lowers a payload's SNR there by as much (80 m bed: a CONNECT whose window sat 6 dB up read as
+    // noise under an informative training), a quieter window is not credited.
+    if (dpsk_test && !t.carrier.empty()) {
+        auto noiseLevels = [&](const detail::SlotSet& set) {
+            std::vector<double> lv;
+            for (size_t i = 0; i < set.size(); ++i) {
+                int c = 0;
+                const double sn = detail::maskedSum(set.noise[i], keep_n, &c);
+                lv.push_back(sn / static_cast<double>(std::max(1, c)));
+            }
+            return detail::median(lv);
+        };
+        const double noise_train = noiseLevels(t);
+        const double noise_window = noiseLevels(g);
+        v.noise_window_over_training =
+            noise_train > 0.0 ? noise_window / noise_train : 1.0;
+        const double att = std::pow(10.0, -informative_margin_db / 10.0) /
+                           std::max(1.0, v.noise_window_over_training);
+        double sum = 0.0;
+        for (size_t i = 0; i < t.size(); ++i) {
+            const double a = detail::maskedSum(t.carrier[i], keep_c);
+            const double sn = detail::maskedSum(t.noise[i], keep_n);
+            const double noise_in_carriers = sn * static_cast<double>(nc) / static_cast<double>(nj);
+            const double a_margin = noise_in_carriers + std::max(0.0, a - noise_in_carriers) * att;
+            sum += fisherTerm(dpskSlotPValue(a_margin, sn, nc, nj));
+        }
+        v.training_x = sum * static_cast<double>(k) / static_cast<double>(t.size());
+        v.informative = v.training_x > v.threshold;
+    }
+    v.valid = true;
+    v.gap_is_noise = !v.concentrated && !v.broadband_excess;
+    return v;
+}
+
+}  // namespace ping_gap_spectral
+}  // namespace gui
+}  // namespace ultra

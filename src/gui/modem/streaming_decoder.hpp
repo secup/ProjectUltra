@@ -1001,6 +1001,7 @@ private:
     bool holdTruncatedBurstFrame(FrameDecodeAttempt& ctx);
     void advancePastFalseOFDMLock(const FrameDecodeAttempt& ctx);
     void preparePingWindow(FrameDecodeAttempt& ctx);
+    streaming_frame_policy::PingGapNoise evaluatePingGapNoise(const FrameDecodeAttempt& ctx);
     streaming_frame_policy::PingFrameDecision evaluatePingDecision(const FrameDecodeAttempt& ctx,
                                                                    bool ldpc_attempted,
                                                                    bool ldpc_decode_succeeded,

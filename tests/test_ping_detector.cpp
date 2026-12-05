@@ -104,6 +104,13 @@ struct Fixture {
     bool expected_ping;
     bool expect_path1;
     bool expect_path2;
+    // The MC-DPSK profile the recording's PING was sent with, the receiver's too (a PING's window
+    // starts after ITS 9 training symbols): the two on-air captures carry 1024-sample symbols (192 ms
+    // of training, the handshake profile ModemEngine runs), the synthetic one 512 (96 ms). Decoded at
+    // 512, an on-air PING's window was the second half of its training - the spectral noise arm
+    // sees those symbols on the carriers (INV-PING-SPECTRAL-001); the RMS test it replaced read
+    // them as noise.
+    MultiCarrierDPSKConfig profile;
 };
 
 struct Observed {
@@ -112,10 +119,11 @@ struct Observed {
     DecodeResult result;
 };
 
-Observed runDecoder(const std::vector<float>& samples) {
+Observed runDecoder(const std::vector<float>& samples, const MultiCarrierDPSKConfig& profile) {
     StreamingDecoder decoder;
     decoder.setLogPrefix("PingDetectorTest");
     decoder.setMode(protocol::WaveformMode::MC_DPSK, false);
+    decoder.setMCDPSKConfig(profile);
     decoder.setDataMode(Modulation::DQPSK, CodeRate::R1_4);
 
     Observed observed;
@@ -177,7 +185,7 @@ bool checkFixture(const Fixture& fixture) {
     const std::string path = std::string(PROJECT_SOURCE_DIR) +
         "/tests/fixtures/ota_ping/" + fixture.name;
     const auto samples = loadPcm16WavMono(path);
-    const auto observed = runDecoder(samples);
+    const auto observed = runDecoder(samples, fixture.profile);
     const bool observed_ping = observed.callback_ping || observed.queue_ping;
 
     printMetrics(fixture, observed);
@@ -206,11 +214,15 @@ bool checkFixture(const Fixture& fixture) {
 }  // namespace
 
 int main() {
+    const auto handshake = mc_dpsk_presets::robust_mid();  // 1024 samples per symbol
+    const auto level8 = mc_dpsk_presets::level8();         // 512
+    // The on-air captures (weak trainings under QRM) are PINGs by either path: the noise arm (PATH 2's
+    // flag at the window) or, ota_ping_2, the silence ratio on median 5 ms levels (0.47).
     const std::vector<Fixture> fixtures = {
-        {"ota_ping_1.wav", true, false, true},
-        {"ota_ping_2.wav", true, false, true},
-        {"sim_ping_awgn_snr15.wav", true, true, false},
-        {"ota_noise_no_ping.wav", false, false, false},
+        {"ota_ping_1.wav", true, false, false, handshake},
+        {"ota_ping_2.wav", true, false, false, handshake},
+        {"sim_ping_awgn_snr15.wav", true, true, false, level8},
+        {"ota_noise_no_ping.wav", false, false, false, handshake},
     };
 
     bool ok = true;

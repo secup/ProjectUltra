@@ -614,6 +614,16 @@ target_compile_definitions(test_ping_detector PRIVATE
 target_link_libraries(test_ping_detector PRIVATE ultra_core)
 add_test(NAME PingDetector COMMAND test_ping_detector)
 
+# INV-PING-SPECTRAL-001 (BUG-PING-CLASSIFIER-CRASH): the PING verdict's noise arm - its exact
+# false-alarm rate on noise with and without an atmospheric crash, level-free, interferer excision,
+# the broadband guard - and end to end through ModemEngine at receive gains -40/0/+10 dB.
+if(TARGET ultra_modem_engine_tools)
+    add_executable(test_ping_gap_spectral test_ping_gap_spectral.cpp)
+    target_link_libraries(test_ping_gap_spectral PRIVATE ultra_modem_engine_tools)
+    add_test(NAME PingGapSpectral COMMAND test_ping_gap_spectral)
+    set_tests_properties(PingGapSpectral PROPERTIES LABELS slow TIMEOUT 600)
+endif()
+
 add_executable(test_streaming_signal_policy test_streaming_signal_policy.cpp
     ../src/sync/cfo_tracker.cpp)
 target_include_directories(test_streaming_signal_policy PRIVATE

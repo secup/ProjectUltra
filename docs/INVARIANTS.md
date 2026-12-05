@@ -711,7 +711,7 @@ ratio of a silent gap to 0.58-0.95 at 20 dB in-band SNR, so the early verdict ne
 and every PING and PONG waited for PATH2 again (connect 17.0 s). **Test:** `StreamingFramePolicy`
 (`test_ping_silence_in_band`); GUI wideband connect 17.0 -> 14.5 s at AWGN 20 and Moderate 15.
 **The noise-gap verdict at the window (2026-12-04):** the same window also takes the verdict
-`pingVerdictBeforeDecodeAllowed` gives - the gap reads as this receiver's noise and either no CONNECT
+`pingVerdictBeforeDecodeAllowed` gives - the gap reads as noise (INV-PING-SPECTRAL-001) and either no CONNECT
 can be on the air yet (it has neither PONGed nor keyed a PING of its own: in a call collision the peer
 answers our PING with a CONNECT; `own_ping_keyed_`; INV-HALF-DUPLEX-REPLY-001) or a payload would have
 stood out. Until then that verdict was reached only after the CW0 slice arrived and failed to decode: below
@@ -727,7 +727,8 @@ so a PONG went out (`StreamingDecoder::connect_frame_plausible_`, cleared on eve
 change) - a receiver may call a chirp-locked slice a PING before the full fixed CONNECT has arrived
 only on PROVEN payload absence (`streaming_frame_policy::payloadAbsenceProvenBeforeDecode`): the gap
 after the training is ratiometrically silent, or it reads as noise where a payload would have stood
-out (the frame's own training clears the noise-gap gate by `kPingGapInformativeMarginDb`). Otherwise
+out (the frame's own training, its signal taken down by `kPingGapInformativeMarginDb`, would still have
+been seen: INV-PING-SPECTRAL-001). Otherwise
 the full fixed CONNECT is decoded first, and only after that decode fails may PATH2 call the frame a
 PING; its PONG then leaves after the frame did. Before the first PONG no CONNECT can be on the air (an
 initiator sends one only after a PONG), and a noise-level gap still answers at once
@@ -741,6 +742,70 @@ a no-op because the initiator is transmitting: true on the full-duplex simulator
 and realistic radio (`--tx-model hardware --tx-pa on --clock-ppm 50`) at Good 5 dB, seed 65 (both
 never connected before); `test_ultra_tnc_sim_audio` with `ULTRA_TNC_TEST_SNR_DB=0` (the TNC never
 connected at AWGN 0 dB before: it PONGed over even the first CONNECT).
+
+### INV-PING-SPECTRAL-001: the window after a chirp is judged symbol by symbol on its spectrum, against the frame's own silence (2026-12-05)
+
+**Rule:** the PING verdict's noise arm - `gap_is_noise` and `gap_test_informative`, read by every PING
+site (PATH1 at the window, `pingVerdictBeforeDecodeAllowed`, the pre-LDPC robust emit, the fixed-CONNECT
+wait, PATH2 after the decode) - is `ping_gap_spectral::evaluate` (`StreamingDecoder::evaluatePingGapNoise`).
+It uses no absolute level and no noise estimate from outside the frame:
+1. **Concentration.** Each whole symbol of the window (4 at 1024 samples) through rectangular
+   correlators, at the chirp's CFO, at the profile's DPSK carriers, at the whole bins between them (>= 1
+   bin from both: 35 wideband, 6 at 500 Hz) and, where the profile carries 16-FSK frames
+   (`handshake_mfsk::fits`: wideband), at its 16 tones. DPSK: p_k = P(Beta(Nc, J) >= a/(a+s)) (a, s the
+   carrier and noise-bin power sums); 16-FSK: Fisher's g = max/sum of the tone powers, its exact null.
+   Both are exact under noise whatever the symbol's level, so the symbol's level - a crash's included -
+   cancels. The K symbols combine by Fisher's method (chi-square(2K)); a payload when either test clears
+   the quantile of `kFalseAlarmProbability` (1e-3, split between the tests).
+2. **Excision.** The frame's two silent spans (between the chirps, after the down chirp; 10 ms guards,
+   read from the ring) show which frequencies a steady interferer occupies: a frequency whose power over
+   their symbols (each normalized by its median bin over ln 2) exceeds the Gamma(K') quantile of
+   `kExcisionFalseProbability` (1e-2) is dropped from both tests. A CW signal or birdie is not a payload.
+3. **Broadband guard.** A payload spread over the band (an OFDM frame's anchor heard by an idle
+   station) fills the training span all the time, a crash only while it lasts: the training span's
+   QUIETEST 5 ms of in-band power standing over the louder silent span's median 5 ms is a payload. No
+   factor - noise does it only by swelling over the whole 192 ms against both spans (2^-37 for
+   independent sub-slots). The training span, not the window: a short OFDM frame ends inside the
+   window. It judges only frames that do not visibly
+   carry the MC-DPSK training (the DPSK statistic over all 9 training symbols under the same
+   false-alarm quantile): such a frame is a PING or a frame whose payload concentrates where test 1
+   looks, and its own training would hold the span's level up (a strong PING in an 80 m swell read as
+   broadband on ~5 % of frames before this rule).
+4. **Informative.** The training's symbols (the payload's per-carrier level), their signal power down
+   `kPingGapInformativeMarginDb` (3 dB) and down by the window's noise rise over the training span's
+   where the noise swelled (median noise-bin powers): their mean per-symbol Fisher term over all 9,
+   times K, clears the window's DPSK threshold.
+The arm runs only while a bare chirp is plausible (`bare_chirp_expected_`); unmeasured = no noise verdict.
+5. **Silence agrees.** The ratiometric silence test (PATH1, every state) compares the spans' MEDIAN 5 ms
+   levels (`medianSubSlotRms`, raw and in-band), and where the spectral reading exists it also needs the
+   training visible and no concentration in the window: a crash in a CONNECT's training, or a swell over
+   it, read its buried payload as a silent window (PATH1 PINGs keyed over CONNECTs on the 80 m bed).
+**Why:** BUG-PING-CLASSIFIER-CRASH. The arm compared the window's mean in-band RMS with the inter-chirp
+gap / idle min-statistics floor: an atmospheric crash in the 104 ms window, or the noise swelling over
+the tenths of a second between the two, read as a payload, and the PING was answered neither at the
+window nor after the decode (80 m QRN bed: 17-28 of 30 PINGs answered at every SNR). Its
+informativeness (training in-band RMS >= 2.12x the floor) and the silence ratio read a crash in the
+TRAINING as a strong training, and called CONNECTs PINGs while they were on the air (80 m bed, after a
+PONG: 1-3 per cell of 20-30 DBPSK, fast and 16-FSK CONNECTs at -12..-6 dB).
+**Residual:** a chirp false lock inside another frame's payload carries a meaningless CFO and its
+"silent" spans hold that payload, so neither test sees the payload; the 500 Hz bench (after a
+narrowband PING was answered and bare chirps re-armed) called 1-5 of 30 such locks inside 500 Hz
+CONNECTs at 6-10 dB PINGs while the CONNECT was on the air (base 0: its window RMS happened to stand
+over a quiet inter-chirp gap). Not in the fresh state (0 / 120 both; QRN base 5 / 120), and not in a
+station's 20 s after its PONG (noise arm off, and silence then needs a visible training).
+**Measured:** concentration false alarms 7e-4 (wideband) / 1.0e-3 (500 Hz) on Gaussian noise, ~1e-3 on
+the beds; the guard trips on ~1.6 % of 80 m QRN and ~0.2 % of 40 m power-line PING frames whose training
+does not show (the residual), never on stationary noise; a broadband payload 6 dB in-band over the
+noise caught on ~90 % (80 m) / ~97 % (40 m) / 100 % (AWGN) of frames, a 210 ms one too. End to end:
+CHANGELOG 2026-12-05.
+**Test:** `PingGapSpectral` (exact null with and without a 15-30 dB crash, level-free to the bit over
+-84..+54 dB, DBPSK/16-FSK payloads seen, a steady CW excised, a broadband payload tripping the guard,
+the 500 Hz plan; ModemEngine at both ends at receive gains -40/0/+10 dB: a PING with a crash in its
+window answered, a CONNECT at -12 dB never a PING while on the air, an OFDM anchor at 10 dB not a PING),
+`StreamingFramePolicy`, `PingDetector` (on-air captures decoded at the profile they were sent with),
+`StreamingMCDPSK` (a station that keyed its own PING waits for the CW0 decode where its training cannot
+prove the window empty, 500 Hz -9/-12 dB, and answers at the window where it can, 0 dB); bench
+`tools/ping_verdict_bench`.
 
 ---
 

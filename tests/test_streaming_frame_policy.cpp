@@ -146,17 +146,68 @@ void test_ping_silence_in_band() {
     for (size_t i = kPingTrainingSkipSamples; i < flooded.size(); ++i) flooded[i] = 0.6f;  // raw 0.6
     auto ping = evaluatePingFrame(flooded.data(), flooded.size(), kPingTrainingSkipSamples,
                                   kPingRMSCheckSamples, 0.97f, 0.0f, false, true, false,
-                                  /*idle_noise_rms=*/0.0f, /*data_inband_rms=*/0.1f,
+                                  /*gap_noise=*/PingGapNoise{}, /*data_inband_rms=*/0.1f,
                                   /*training_inband_rms=*/1.0f);
     CHECK(ping.ratio > kPingMaxDataToTrainingRMSRatio, "the raw ratio reads the flooded gap as busy");
     CHECK(ping.ping_by_silence, "the in-band ratio proves the gap silent (20 dB: ~0.1)");
     auto payload = evaluatePingFrame(flooded.data(), flooded.size(), kPingTrainingSkipSamples,
-                                     kPingRMSCheckSamples, 0.97f, 0.0f, false, true, false, 0.0f,
-                                     /*data_inband_rms=*/0.95f, /*training_inband_rms=*/1.0f);
+                                     kPingRMSCheckSamples, 0.97f, 0.0f, false, true, false,
+                                     PingGapNoise{}, /*data_inband_rms=*/0.95f,
+                                     /*training_inband_rms=*/1.0f);
     CHECK(!payload.ping_by_silence, "a payload at the training's level is not silence in the band");
     auto unmeasured = evaluatePingFrame(flooded.data(), flooded.size(), kPingTrainingSkipSamples,
                                         kPingRMSCheckSamples, 0.97f, 0.0f, false, true, false);
     CHECK(!unmeasured.ping_by_silence, "without an in-band reading the raw ratio decides as before");
+}
+
+// BUG-PING-CLASSIFIER-CRASH: the silence ratio compares the spans' median 5 ms levels. On whole-span RMS
+// a crash in a CONNECT's TRAINING read its payload as a silent window (a PING keyed over the CONNECT,
+// 80 m QRN bed after a PONG), and a crash in a PING's window hid its silence.
+void test_silence_ratio_crash_robust() {
+    const size_t n = kPingTrainingSkipSamples + kPingRMSCheckSamples;
+    std::vector<float> connect(n);
+    for (size_t i = 0; i < n; ++i) connect[i] = (i % 2 == 0) ? 0.2f : -0.2f;
+    for (size_t i = 1000; i < 1960; ++i) connect[i] *= 10.0f;  // a 20 ms crash in the training
+    auto c = evaluatePingFrame(connect.data(), connect.size(), kPingTrainingSkipSamples,
+                               kPingRMSCheckSamples, 0.5f, 7.3f, false, false, false);
+    CHECK(rms(connect.data(), kPingTrainingSkipSamples) > 2.0f * rms(connect.data() + kPingTrainingSkipSamples,
+                                                                       kPingRMSCheckSamples),
+          "the crash doubles the training's RMS (a whole-span ratio would read the window silent)");
+    CHECK_CLOSE(c.ratio, 1.0f, 0.01f, "the median levels read the payload at the training's level");
+    CHECK(!c.ping_by_silence, "a payload behind a crashed training is not a silent window");
+
+    std::vector<float> ping(n);
+    for (size_t i = 0; i < n; ++i) ping[i] = ((i % 2 == 0) ? 1.0f : -1.0f) *
+                                             (i < kPingTrainingSkipSamples ? 0.2f : 0.02f);
+    for (size_t i = kPingTrainingSkipSamples + 500; i < kPingTrainingSkipSamples + 1460; ++i) {
+        ping[i] *= 30.0f;  // a 20 ms crash in the window
+    }
+    auto p = evaluatePingFrame(ping.data(), ping.size(), kPingTrainingSkipSamples,
+                               kPingRMSCheckSamples, 0.5f, 7.3f, false, false, false);
+    CHECK(p.ping_by_silence, "a crash in a PING's window does not hide its silence");
+
+    // Where the spectral reading exists it must agree: a noise swell over the training span (its level
+    // is not a training's: nothing shows on the carriers) is no training, and a window holding a
+    // payload's concentration is not silent.
+    PingGapNoise swell;
+    swell.spectral = true;
+    swell.training_visible = false;
+    auto s = evaluatePingFrame(ping.data(), ping.size(), kPingTrainingSkipSamples,
+                               kPingRMSCheckSamples, 0.5f, 7.3f, false, false, false, swell);
+    CHECK(!s.ping_by_silence, "a louder training span that is not a training proves no silence");
+    PingGapNoise payload;
+    payload.spectral = true;
+    payload.training_visible = true;
+    payload.concentrated = true;
+    auto q = evaluatePingFrame(ping.data(), ping.size(), kPingTrainingSkipSamples,
+                               kPingRMSCheckSamples, 0.5f, 7.3f, false, false, false, payload);
+    CHECK(!q.ping_by_silence, "a window showing a payload's concentration is not silent");
+    PingGapNoise agrees;
+    agrees.spectral = true;
+    agrees.training_visible = true;
+    auto a = evaluatePingFrame(ping.data(), ping.size(), kPingTrainingSkipSamples,
+                               kPingRMSCheckSamples, 0.5f, 7.3f, false, false, false, agrees);
+    CHECK(a.ping_by_silence, "a visible training and an empty window: silent");
 }
 
 void test_false_lock_advance() {
@@ -422,19 +473,24 @@ void test_unwritten_slice_is_not_a_ping() {
 // PING about 3.4 s into the 4.8 s frame and keyed its PONG over the rest - a half-duplex radio is deaf
 // while keyed, so all nine retries were destroyed by the responder itself. Before the frame could have
 // ended, only a gap that is silent, or noise where a payload would have stood out, may skip the decode.
+// The noise arm's verdict itself (the window's spectrum against the frame's silence) is
+// ping_gap_spectral's, tested on real frames in PingGapSpectral; here the policy on top of it.
 void test_weak_connect_is_not_a_ping_before_decode() {
     const size_t n = kPingTrainingSkipSamples + kPingRMSCheckSamples;
     // Raw samples: the payload region carries as much energy as the training (data/training ~1).
     std::vector<float> frame(n);
     for (size_t i = 0; i < n; ++i) frame[i] = (i % 2 == 0) ? 0.2f : -0.2f;
-    const float noise = 0.10f;          // in-band noise reference (inter-chirp gap / idle floor)
-    const float weak = noise * 1.10f;   // training and payload at -6.8 dB in-band (1.21x power)
+    // A weak CONNECT: its first symbols read as noise, and its training is too weak to have shown
+    // a payload at its level.
+    PingGapNoise weak;
+    weak.measured = true;
+    weak.gap_is_noise = true;
+    weak.informative = false;
     auto weak_connect = evaluatePingFrame(
         frame.data(), frame.size(), kPingTrainingSkipSamples, kPingRMSCheckSamples,
-        /*chirp_corr=*/0.50f, /*chirp_cfo_hz=*/7.3f, false, false, /*ldpc_attempted=*/true,
-        noise, /*data_inband_rms=*/weak, /*training_inband_rms=*/weak);
+        /*chirp_corr=*/0.50f, /*chirp_cfo_hz=*/7.3f, false, false, /*ldpc_attempted=*/true, weak);
     CHECK(!weak_connect.ping_by_silence, "a payload-bearing gap is not ratiometrically silent");
-    CHECK(weak_connect.gap_is_noise, "under +1 dB in-band a payload reads as noise at the 1.5x gate");
+    CHECK(weak_connect.gap_is_noise, "a few symbols of a weak payload read as noise");
     CHECK(!weak_connect.gap_test_informative, "a training this weak cannot tell a payload from noise");
     CHECK(!payloadAbsenceProvenBeforeDecode(weak_connect),
           "so it proves nothing while the frame may still be arriving: decode the full frame first");
@@ -448,39 +504,35 @@ void test_weak_connect_is_not_a_ping_before_decode() {
           "after a PONG the same frame may be the CONNECT: decode it first");
 
     // A genuine PING under a strong training: its gap really is empty, so it is answered at once.
-    const float strong = noise * 4.0f;  // training ~12 dB in-band
-    auto ping = evaluatePingFrame(
-        frame.data(), frame.size(), kPingTrainingSkipSamples, kPingRMSCheckSamples, 0.50f, 7.3f,
-        false, false, true, noise, /*data_inband_rms=*/noise, /*training_inband_rms=*/strong);
+    PingGapNoise empty_strong = weak;
+    empty_strong.informative = true;
+    auto ping = evaluatePingFrame(frame.data(), frame.size(), kPingTrainingSkipSamples,
+                                  kPingRMSCheckSamples, 0.50f, 7.3f, false, false, true,
+                                  empty_strong);
     CHECK(ping.gap_is_noise && ping.gap_test_informative, "strong training, empty gap: informative");
     CHECK(payloadAbsenceProvenBeforeDecode(ping), "a payload would have shown, so the PING stands");
     CHECK(pingVerdictBeforeDecodeAllowed(ping, /*connect_plausible=*/true),
           "even while a CONNECT is expected");
 
-    // The training must clear the gap gate by kPingGapInformativeMarginDb (3 dB: 2.12x noise RMS).
-    const float edge =
-        noise * kPingNoiseGapFactor * std::pow(10.0f, kPingGapInformativeMarginDb / 20.0f);
-    auto below = evaluatePingFrame(frame.data(), frame.size(), kPingTrainingSkipSamples,
-                                   kPingRMSCheckSamples, 0.50f, 7.3f, false, false, true, noise,
-                                   noise, edge * 0.99f);
-    auto above = evaluatePingFrame(frame.data(), frame.size(), kPingTrainingSkipSamples,
-                                   kPingRMSCheckSamples, 0.50f, 7.3f, false, false, true, noise,
-                                   noise, edge * 1.01f);
-    CHECK(!below.gap_test_informative, "just under the margin the gap test is blind");
-    CHECK(above.gap_test_informative, "just over it the gap test can see a payload");
+    // A payload seen in the window: no noise verdict at any stage.
+    PingGapNoise payload = empty_strong;
+    payload.gap_is_noise = false;
+    auto frame_seen = evaluatePingFrame(frame.data(), frame.size(), kPingTrainingSkipSamples,
+                                        kPingRMSCheckSamples, 0.50f, 7.3f, false, false, true,
+                                        payload);
+    CHECK(!frame_seen.gap_is_noise && !frame_seen.is_ping,
+          "a window holding a payload is a frame, after the decode as before it");
+    CHECK(!pingVerdictBeforeDecodeAllowed(frame_seen, /*connect_plausible=*/false),
+          "even on first contact");
 
-    // What the margin buys: at the informative edge, a payload whose signal sits 3 dB under the
-    // training's (a fade between the two windows) still reads above the gate.
-    const float signal_power = edge * edge - noise * noise;
-    const float payload_3db_down_rms = std::sqrt(signal_power * 0.5f + noise * noise);
-    CHECK(payload_3db_down_rms > noise * kPingNoiseGapFactor,
-          "a payload 3 dB under an informative training is still seen by the gap gate");
-
-    // No noise reference (arm disabled, e.g. while CONNECTING): nothing is informative and the
-    // silence ratio alone decides, as before.
+    // No measurement (arm disabled, e.g. while CONNECTING, or the frame's silence unread): nothing
+    // is informative and the silence ratio alone decides, as before. A verdict struct that says
+    // "noise" without having measured counts for nothing.
+    PingGapNoise unmeasured = empty_strong;
+    unmeasured.measured = false;
     auto no_ref = evaluatePingFrame(frame.data(), frame.size(), kPingTrainingSkipSamples,
                                     kPingRMSCheckSamples, 0.50f, 7.3f, false, false, true,
-                                    /*idle_noise_rms=*/0.0f, /*data_inband_rms=*/0.0f, strong);
+                                    unmeasured);
     CHECK(!no_ref.gap_is_noise && !no_ref.gap_test_informative, "no reference, no noise verdict");
     CHECK(!payloadAbsenceProvenBeforeDecode(no_ref), "and nothing is proven before the decode");
 }
@@ -489,6 +541,7 @@ int main() {
     test_rms_and_ping_detection();
     test_ping_chirp_lock_fallback();
     test_ping_silence_in_band();
+    test_silence_ratio_crash_robust();
     test_false_lock_advance();
     test_control_first_peek_policy();
     test_sync_recovery_gate();

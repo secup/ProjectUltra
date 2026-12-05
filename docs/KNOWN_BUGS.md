@@ -570,7 +570,7 @@ fading is not established (GUI fading OFDM sessions with 20-48 blanked samples h
 2 pairs). A fix must keep blanking inside crashes - e.g. cap how fast the reference may rise at the
 fastest physical fade (ITU Poor's Doppler) - and needs a paired multi-seed measurement.
 
-### BUG-PING-CLASSIFIER-CRASH (open, 2026-12-01) — P2: an atmospheric crash after a PING's chirp makes it read as a frame; no PONG
+### BUG-PING-CLASSIFIER-CRASH (open, 2026-12-01; FIX LANDED 2026-12-05, offline-measured, GUI proof pending) — P2: an atmospheric crash after a PING's chirp makes it read as a frame; no PONG
 GUI gate, 80m QRN bed at 3 dB, seed 44: BRAVO heard ALPHA's PINGs at chirp correlation 0.96 and did not
 answer the first two (`PING check: ratio=1.585` / `1.461`, then the full decode, no verdict); the third
 PING landed in quiet noise and was PONGed at 60 s, and the confused initiator never connected (FAIL in
@@ -582,6 +582,21 @@ BINS-001): a payload concentrates its energy on its carriers / tones while noise
 spreads over every bin - test each symbol's spectral concentration (e.g. carrier-bin over noise-bin
 power, or the per-symbol spectral flatness against its chi-square distribution under noise), level-free
 and crash-blind.
+**Root cause** (9205ddd8): `streaming_frame_policy.hpp:220` (`gap_is_noise` = the window's MEAN in-band
+RMS <= 1.5x `idle_noise_rms`, `streaming_ofdm_decode.cpp:797`/`:840`) - a crash in the window, or the
+noise swelling between the inter-chirp gap and the window, read as a payload at the window AND in PATH2
+(`:232`); its informativeness (`:225`) read a crash in the training as a strong training.
+**Fix (2026-12-05, INV-PING-SPECTRAL-001, `ping_gap_spectral.hpp`):** the noise arm judges each symbol of
+the window on its spectrum - carriers against the bins between them (Beta), 16-FSK tones (Fisher's g),
+Fisher-combined at a 1e-3 false-alarm probability - with interferers the frame's own silent spans show
+excised, a broadband guard for OFDM anchors (frames without a visible MC-DPSK training only), and
+informativeness from the training's own symbols. Offline (`tools/ping_verdict_bench`, ModemEngine at both
+ends, 30 trials per cell): PINGs answered on the 80m QRN bed 17-28 -> 28-30 of 30 at -12..10 dB (500 Hz
+19-30 -> 29-30; 40m power line 25-30 -> 29-30; AWGN 30 = 30), the same at receive gains -40 / +10 dB and
+with a VOX sender; CONNECTs called PINGs while on the air after a PONG 1-4 per cell -> 0 on both beds
+wideband. Residual (500 Hz, re-armed after-PONG state only): chirp false locks inside a strong 500 Hz
+CONNECT (6-10 dB) are PINGed on 1-5 of 30 (base 0). CHANGELOG 2026-12-05. Move to Fixed after the GUI
+races (QRN bed 3 dB seeds 42-46, power-line bed, AWGN -10 / 0 dB, 500 Hz, --rx-gain-db -40 / +10).
 
 ### BUG-SNR-BLIND-TO-CRASHES (partly fixed 2026-12-01) — P2: the receiver's noise estimates miss atmospheric crashes
 Atmospheric noise (QRN) is crashes of tens of ms over a quieter floor; the blanker (INV-RX-BLANKER-001)

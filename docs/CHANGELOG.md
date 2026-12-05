@@ -509,6 +509,143 @@ Gaussian Doppler 0.06 % of frames, a true 4 Hz step 100 %), `StreamingConfig`
 with the codeword silenced -> re-decode fails, certified value kept; +0.7 Hz on a failed frame -> no
 re-decode). GUI race: pending (operator).
 
+## 2026-12-05: the PING verdict reads the window after the chirp on its spectrum, symbol by symbol (BUG-PING-CLASSIFIER-CRASH)
+
+**What broke.** GUI gate, 80m QRN bed 3 dB, seed 44: BRAVO heard ALPHA's PINGs at chirp correlation
+0.96 and answered neither of the first two (`PING check: ratio=1.585` / `1.461`, then a full decode, no
+verdict); the third was PONGed at 60 s and the session failed (125 s). Root cause, at 9205ddd8:
+`streaming_frame_policy.hpp:220` (`gap_is_noise`: the window's in-band RMS <= 1.5x `idle_noise_rms`)
+fed by `streaming_ofdm_decode.cpp:797` (`idle_noise_rms` = max(inter-chirp gap RMS, idle min-statistics
+floor)) and `:840` (`data_inband_rms`, the MEAN over the 5000-sample window). The reference is the
+quiet between crashes; a crash in the ~104 ms window - or the noise swelling over the tenths of a
+second between the inter-chirp gap and the window - reads as a payload, and with it both the window
+verdict (PATH1) and PATH2 after the decode (`payload_energy_absent` = silence || `gap_is_noise`,
+`:232`). Measured through ModemEngine on the 80m bed (below): 57-93 % of PINGs answered at every SNR.
+The same RMS fed `gap_test_informative` (`:225`, training in-band RMS >= 2.12x the floor): a crash in
+the TRAINING read as a strong training (and so did the silence ratio, `:206`), so after a PONG a
+CONNECT at -12..-6 dB was called a PING while on the air (80m bed: 1-3 per cell of 20-30 DBPSK, fast
+and 16-FSK CONNECTs).
+
+**Fix (INV-PING-SPECTRAL-001).** The noise arm is `ping_gap_spectral::evaluate`
+(`src/gui/modem/ping_gap_spectral.hpp`, called by `StreamingDecoder::evaluatePingGapNoise`; every PING
+site reads it through `evaluatePingFrame`'s `PingGapNoise`). No absolute level, no noise estimate from
+outside the frame:
+- **Concentration.** Each of the window's 4 symbols through rectangular correlators at the chirp CFO:
+  the profile's DPSK carriers, the whole bins between them (>= 1 bin from both: 35 wideband, 6 at
+  500 Hz), and its 16 handshake tones where it carries 16-FSK (`handshake_mfsk::fits`). DPSK: p_k =
+  P(Beta(Nc, J) >= a / (a + s)); 16-FSK: Fisher's g (max / sum of the tones), exact null. Both are exact
+  under noise whatever that symbol's level, so a crash's level cancels. Fisher's method over the 4
+  symbols (chi-square(8)); a payload when either test clears the 1e-3 false-alarm quantile (split).
+  A payload a PING could be confused with concentrates there: the DBPSK CONNECT, the fast one-codeword
+  CONNECT and DQPSK session frames on the carriers, the 16-FSK CONNECT and session frames on a tone.
+- **Excision.** The frame's own silent spans (inter-chirp gap, gap after the down chirp; 10 ms guards;
+  read from the ring): a frequency they show occupied (Gamma(6) at 1e-2) leaves both tests - a CW
+  signal or birdie on a carrier is not a payload.
+- **Broadband guard.** An OFDM frame's anchor (an idle station hearing a session) fills every bin: the
+  training span's quietest 5 ms of in-band power, against the louder silent span's median 5 ms, above
+  1. No factor: noise does it only by swelling over the whole 192 ms against both spans (2^-37 for
+  independent sub-slots). It judges only frames whose training span does not visibly carry the MC-DPSK
+  training (the DPSK statistic over all 9 training symbols, same quantile): a visible training makes
+  the frame an MC-DPSK frame - its payload is test 1's - and holds the span's level up. Chosen on the
+  beds (noise-only, with a PING training, or with an emulated broadband payload): the window against
+  the louder span 2.0 % false trips on 80m frames, against the pooled median 2.9 %, quietest against
+  quietest 37 %; training span + window 0.5-1.1 % without a training but ~5-7 % under a strong PING
+  training in a swell (hence the visibility rule) and blind to a short (210 ms) broadband frame
+  that ends inside the window (1-7 % caught at 6 dB; the training span alone: 90-100 %, false trips
+  1.6 % / 0.2 % / 0 on 80m / 40m / AWGN).
+- **Informative.** The training's symbols, their signal power down 3 dB (`kPingGapInformativeMarginDb`)
+  and down by the window's noise rise over the training span's (median noise-bin powers; a quieter
+  window is not credited): the mean per-symbol Fisher term over all 9, times the window's 4, clears
+  the window's DPSK threshold. Both refinements came from tracing early PINGs on CONNECTs on the 80m
+  bed: 4 training symbols are a noisy yardstick, and a swell starting at the window lowered the
+  payload's SNR 6 dB under an informative training. (The transmitted training reads 1.5-2.1 dB UNDER
+  the DBPSK payload per carrier - the control clip trims its in-phase peaks - so the yardstick is
+  conservative there.)
+- **Silence (PATH1) made crash-robust too.** The same crashes broke it the other way: a crash in a
+  CONNECT's TRAINING, or a swell over it, read the buried payload as a silent window and the CONNECT
+  was called a PING while on the air. Its levels are now each span's MEDIAN 5 ms power
+  (`frame_policy::medianSubSlotRms`, raw and in-band; equal to the RMS on a steady span), and where the
+  spectral reading exists (every state, `evaluatePingDecision`) silence also needs the training
+  visible and no concentration in the window.
+- Removed: the RMS noise arm (`idle_noise_rms`, `kMinIdleNoiseRMSForPingGap`, `kPingNoiseGapFactor`).
+- Policy unchanged: `pingVerdictBeforeDecodeAllowed` (first contact answers a noise-reading window at
+  once; after a PONG or the station's own PING - the 2026-12-04 call-collision guard - only a proven
+  one), PATH2 after the decode, the 16-FSK signature veto, `bare_chirp_expected_`.
+
+**Measured** (`tools/ping_verdict_bench`: ModemEngine at both ends - `transmitPing` / `transmit(CONNECT)`,
+the hardware TX peak 0.5, OTASim's `createChannelModel` with the bed at the gate's in-band SNR and a
+7.3 Hz dial offset, a fresh idle ModemEngine fed 20 ms at a time; 30 trials per cell, each at its own
+bed offset; "fresh" = no PONG yet, "after PONG" = a loud PING was answered first and bare chirps are
+answered again, as StationCore re-arms them 20 s after a PONG; after-PONG trials whose setup PING went
+unanswered are not counted - base 4-10 of 30 on the 80m bed, fix 0). Base -> fix, 30 trials per cell
+(20 on ITU Good / Poor), in-band SNR -12, -9, -6, -3, 0, 3, 6, 10 dB:
+
+| Cell | Base | Fix |
+|---|---|---|
+| 80m QRN, PING, fresh | 20 26 21 17 21 21 28 26 | 29 29 28 29 29 30 30 30 |
+| 80m QRN, PING, after PONG (of counted) | 18/20 19/27 16/21 17/22 18/26 22 23 20 | 28 29 30 29 30 30 30 30 |
+| 80m QRN, after PONG, CONNECTs called PINGs on the air (DBPSK / fast / 16-FSK, -12..-6 dB) | 2 3 3 / 2 3 4 / 1 2 3 | 0 0 0 / 0 0 0 / 0 0 0 |
+| 40m power line, PING, fresh | 25 27 28 29 29 30 30 29 | 30 30 29 30 30 30 30 30 |
+| 40m power line, after PONG, CONNECTs on the air (-12, -9 dB; DBPSK / fast / 16-FSK) | 1 1 / 1 1 / 1 1 | 0 0 / 0 0 / 0 0 |
+| AWGN, PING fresh and after PONG | 30 at every SNR | 30 (one 29) |
+| AWGN, CONNECTs on the air after PONG | 0 | 0 |
+| 500 Hz, 80m QRN, PING, fresh | 22 20 19 23 23 22 28 30 | 30 30 30 30 29 30 30 30 |
+| 500 Hz, 80m QRN, PING, after PONG | 22 17 18 25 23 29 25 26 | 30 30 28 28 30 30 30 30 |
+| 500 Hz, power line / AWGN, PING, fresh | 27-30 / 30 | 30 / 30 |
+| 500 Hz, after PONG, CONNECTs on the air, -12..3 dB (QRN, power line, AWGN) | 0-1 | 0-1 |
+| 500 Hz, after PONG, CONNECTs on the air, 6 / 10 dB (QRN, power line, AWGN) | 0 0 / 0 0 / 0 0 | 1 4 / 0 5 / 4 5 (residual, below) |
+| ITU Good / Poor (-6, 0, 5, 15 dB), PING; CONNECTs on the air after PONG | 19-20 of 20; 0 | 19-20 of 20; 0 |
+| 80m QRN at receive gain -40 dB, PING fresh (-6, 0, 3, 10 dB) | 20 26 21 17 | 29 30 30 30 |
+| 80m QRN at receive gain +10 dB, PING fresh | 30 29 25 20 | 29 30 30 30 |
+| 80m QRN, CONNECTs on the air after PONG (-12, -6, 0 dB) at gain -40 dB (DBPSK; 16-FSK) / +10 dB | 2 3 3; 1 2 / 0 | 0; 0 / 0 |
+| 80m QRN, VOX sender (first 200 ms lost), PING fresh, wideband / 500 Hz (-6, 0, 3, 10) | 20 26 21 17 / 22 20 23 29 | 29 30 30 30 / 29 30 30 30 |
+| OFDM anchor heard idle, called a PING: 80m QRN, 0 / 3 / 6 / 10 dB | 19 13 12 2 | 26 21 15 4 |
+| ... 40m power line | 28 19 4 1 | 30 29 8 2 |
+| ... AWGN | 30 26 0 0 | 30 13 2 0 |
+| Tone ACKs (-6, 3, 10 dB, three beds) | 0 | 0 |
+
+Trade-offs, measured: (1) an OFDM frame's chirp anchor heard by an idle station at a low SNR is called
+a PING more often on the beds (its frame is peak-normalized: "3 dB" is ~-3 dB average in-band, where no
+level test separates it from a swelling bed); on AWGN fewer at 3 dB, 2 / 30 more at 6 dB. (2) The 500 Hz
+residual: after a narrowband PING was answered and bare chirps re-armed, the narrowband chirp
+detector false-locks inside a strong 500 Hz CONNECT's payload (chirp correlation 0.16-0.18, CFO -41 /
+-22 Hz against a true +7.3 Hz, gap error -7890 / -4207 samples). Its CFO puts the correlators off the
+carriers and its "silent" spans hold the payload, so the spectral reading sees noise; base's window
+RMS happened to stand over a quiet inter-chirp gap there. Not in the fresh state (500 Hz CONNECTs heard
+idle, 3-15 dB: AWGN 0 / 120 both, 80m QRN base 5 early / 120, fix 0), and not in the 20 s after a
+station's PONG (`StationCore::kResponderConnectExpectedMs`: the noise arm is off and silence now needs a
+visible training). Follow-up: a false lock's CFO is meaningless - test concentration over a CFO scan, or
+reject the lock.
+
+**Verification.** CTest `PingGapSpectral` (new, label slow, ~60 s): null false-alarm rate on Gaussian
+noise 8 / 4000 and with a 15-30 dB, 5-60 ms crash in the window 6 / 4000 (design 1e-3); verdicts
+identical to the bit at -84 / +54 dB; DBPSK at 3 dB per carrier 200 / 200; 16-FSK at 13 dB per symbol
+200 / 200 (at 6 dB, the -12 dB floor, 22 / 200: four symbols cannot show it, the full frame is decoded
+first); a steady CW 15 dB over the noise on a carrier excised 400 / 400, no PING lost to it; a
+broadband payload at +6 dB caught 200 / 200; noise 6 dB up from the training on: a PING with a visible
+training still read as noise 200 / 200 (without one the guard trips: the documented residual); the
+500 Hz plan (4 carriers, 6 noise bins, no tones, 2 / 2000 false alarms); end to end through ModemEngine
+at receive gains -40 / 0 / +10 dB: a PING with a
+25 dB, 40 ms crash in its window answered 6 / 6 at 0 / 3 / 6 dB (the bug's case), a DBPSK and a
+16-FSK CONNECT at -12 dB after a PONG never called a PING while on the air, an OFDM anchor at 10 dB not
+a PING. Updated: `PingDetector` - its two on-air captures were sent at 1024 samples per symbol (192 ms
+of training; measured on the recordings) but decoded at 512, so their "window" was the second half of
+the training; the RMS arm could not see that weak training, the spectral one does. Each fixture now
+decodes at the profile it was sent with, and both captures are answered at the window (no path
+required any more: ota_ping_1 by the noise arm, ota_ping_2 by the median-level silence, ratio 0.47).
+`StreamingMCDPSK` - a 500 Hz PING at a station that keyed its own PING waited for the CW0 decode at
+0 dB because the RMS informativeness could not prove its window empty; the training proves it now
+(answered at the window), and where it cannot (-9 / -12 dB) the verdict still waits (3.6 s).
+`StreamingFramePolicy` exercises the policy on the new verdict struct, and the silence ratio's crash
+robustness and spectral agreement (a 20 ms crash in a CONNECT's training: ratio 1.0, not silent; one
+in a PING's window: still silent; a swell over the training span or a concentrated window: not
+silent). The bench's harness (`tools/ping_verdict_bench`) caught two artifacts of its own on the way,
+fixed before the table: a verdict landing in the frame's silent 50 ms TX tail counted as "early", and
+a setup PING answered late (after the CONNECT began) counted against the CONNECT. ctest (all but the four
+GUI/TNC-sim tests): 130 / 130. Replay corpus (`tools/replay_corpus.sh`, 30 bundles): IDENTICAL; every bundle's PING / PONG verdict
+is reached on the same path in both builds (14 at the window by the noise arm, 16 by silence) - the
+corpus's channels (AWGN, ITU Good / Moderate / Poor, a dip, 500 Hz) carry no crashes.
+
 ## 2026-12-05: GUI race for the LTS phantom-bound fix (127d0048)
 
 GUI gate, 2 KB, old = ecd3b52e (main) vs new:

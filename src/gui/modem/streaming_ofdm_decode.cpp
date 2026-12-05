@@ -4,6 +4,7 @@
 #include "ofdm/lts_cfo_update.hpp"
 #include "streaming_decoder.hpp"
 #include "handshake_mfsk.hpp"
+#include "ping_gap_spectral.hpp"
 #include "protocol/connection_policy.hpp"  // MC-DPSK data constellations
 #include "protocol/descriptor_window_anchor.hpp"
 #include "protocol/ofdm_data_frame.hpp"
@@ -792,8 +793,8 @@ void StreamingDecoder::preparePingWindow(FrameDecodeAttempt& ctx) {
     // pre-LDPC false-lock reject (low LLR) reach the robust emit, so a cleanly decodable
     // CONNECT/CONNECT_ACK is never short-circuited. Both starvation directions are gated:
     // initiator #27 by bare_chirp_expected_=FALSE during CONNECTING, responder by the
-    // noise-relative data-bearing test below (strong high-SNR false-syncs read ~10x the
-    // floor and are rejected by the same test).
+    // noise arm's payload test (INV-PING-SPECTRAL-001: strong high-SNR false syncs on a
+    // payload show its concentration and are rejected by the same test).
     const size_t mc_dpsk_symbol_samples =
         (ctx.allow_ping_detection && waveform_)
             ? static_cast<size_t>(std::max(1, waveform_->getSamplesPerSymbol()))
@@ -806,99 +807,146 @@ void StreamingDecoder::preparePingWindow(FrameDecodeAttempt& ctx) {
            ctx.ping_training_skip + ctx.ping_check_samples == pingWindowSamples());
 }
 
-// The PING verdict on this frame (frame_policy::evaluatePingFrame) with the receiver's noise
-// references: the in-band RMS of the training and of the data gap, against the noise floor.
+// The noise arm's measurements for a PING-check log line.
+static std::string pingGapNoiseSummary(const frame_policy::PingGapNoise& g) {
+    if (!g.spectral) return "spectral=unread";
+    char buf[224];
+    std::snprintf(buf, sizeof(buf),
+                  "dpsk_x=%.1f mfsk_x=%.1f thr=%.1f level=%.2f train_x=%.1f train_visible=%d "
+                  "excised=%d silence=%d noise_arm=%s",
+                  g.dpsk_x, g.mfsk_x, g.threshold, g.level_ratio, g.training_x,
+                  g.training_visible ? 1 : 0, g.excised, g.silence_slots, g.measured ? "on" : "off");
+    return buf;
+}
+
+// The noise arm's verdict on this frame's window (INV-PING-SPECTRAL-001): the training, the window
+// after it and the frame's two silent spans - the gap between the chirps and the gap after the down
+// chirp, read from the ring, kSilenceGuardMs trimmed at each end - judged by ping_gap_spectral.
+frame_policy::PingGapNoise StreamingDecoder::evaluatePingGapNoise(const FrameDecodeAttempt& ctx) {
+    frame_policy::PingGapNoise out;
+    const auto* mc = dynamic_cast<const MCDPSKWaveform*>(waveform_.get());
+    if (!mc || ctx.frame_buffer.size() < ctx.ping_training_skip + ctx.ping_check_samples) {
+        return out;
+    }
+    const MultiCarrierDPSKConfig& profile = mc->getConfig();
+    const auto plan = ping_gap_spectral::planFor(profile);
+    const auto chirp = profile.getChirpConfig();
+    const double fs = static_cast<double>(profile.sample_rate);
+    const size_t chirp_samples = static_cast<size_t>(fs * chirp.duration_ms / 1000.0);
+    const size_t gap_samples = static_cast<size_t>(fs * chirp.gap_ms / 1000.0);
+    const size_t guard = static_cast<size_t>(fs * ping_gap_spectral::kSilenceGuardMs / 1000.0);
+    if (gap_samples <= 2 * guard) return out;
+    // [UP][GAP][DOWN][GAP][TRAINING]: each silent span's start, samples before the training.
+    std::vector<size_t> span_back = {gap_samples};
+    if (chirp.use_dual_chirp) span_back.push_back(2 * gap_samples + chirp_samples);
+    std::vector<std::vector<float>> spans;
+    {
+        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        const auto& ring = sync_controller_.ring_;
+        const size_t fed = ring.total_fed_;
+        const size_t oldest =
+            fed > ring.buffer_capacity_samples_ ? fed - ring.buffer_capacity_samples_ : 0;
+        for (size_t back : span_back) {
+            if (ctx.frame_sync_abs < back || ctx.frame_sync_abs - back + guard < oldest) continue;
+            const size_t start_abs = ctx.frame_sync_abs - back + guard;
+            const size_t len = gap_samples - 2 * guard;
+            if (start_abs + len > fed) continue;
+            std::vector<float> span(len);
+            for (size_t i = 0; i < len; ++i) {
+                span[i] = ring.buffer_[ring.absoluteToRingLocked(start_abs + i)];
+            }
+            spans.push_back(std::move(span));
+        }
+    }
+    std::vector<std::pair<const float*, size_t>> silence;
+    for (const auto& s : spans) silence.emplace_back(s.data(), s.size());
+    const auto v = ping_gap_spectral::evaluate(
+        plan, static_cast<double>(sync_cfo_), ctx.frame_buffer.data(), ctx.ping_training_skip,
+        ctx.frame_buffer.data() + ctx.ping_training_skip, ctx.ping_check_samples, silence,
+        static_cast<double>(frame_policy::kPingGapInformativeMarginDb));
+    out.spectral = v.valid;
+    out.training_visible = v.valid && v.training_visible;
+    out.concentrated = v.valid && v.concentrated;
+    out.measured = v.valid;
+    out.gap_is_noise = v.gap_is_noise;
+    out.informative = v.informative;
+    out.dpsk_x = static_cast<float>(v.dpsk_x);
+    out.mfsk_x = static_cast<float>(v.mfsk_x);
+    out.threshold = static_cast<float>(v.threshold);
+    out.training_x = static_cast<float>(v.training_x);
+    out.level_ratio = static_cast<float>(v.level_ratio);
+    out.excised = v.excised;
+    out.silence_slots = v.silence_slots;
+    return out;
+}
+
+// The PING verdict on this frame (frame_policy::evaluatePingFrame): the in-band RMS of the training
+// and of the window for the silence test, and the noise arm's verdict.
 frame_policy::PingFrameDecision StreamingDecoder::evaluatePingDecision(
     const FrameDecodeAttempt& ctx, bool ldpc_attempted, bool ldpc_decode_succeeded,
     bool ldpc_magic_valid) {
-    // #70 stage 1.5: give the classifier the receiver's idle noise floor so
-    // ping_by_chirp_lock can use the level-invariant noise-relative gap test
-    // (a flooded PING gap reads ≈ the noise floor at any SNR; the absolute
-    // 0.16 floor fails above ~8 dB of broadband noise). BOTH sides in-band:
-    // the ambient reference is the estimator's post-FIR value, and the gap
-    // RMS is measured through an identical FIR here. In the raw domain the
-    // out-of-band noise fraction compresses payload-vs-noise separation to
-    // ~1.5x at good@10 (a real CONNECT misclassified as PING); in-band the
-    // separation is sqrt(1+SNR_lin) ≈ 3.3x. Passing 0 disables the
-    // noise arm inside evaluatePingFrame.
-    float idle_noise_rms = 0.0f;
     float data_inband_rms = 0.0f;
     float training_inband_rms = 0.0f;
-    // PROTOCOL-STATE GATE: the noise-relative
-    // chirp-lock arm may only classify PING when a bare chirp is PLAUSIBLE
-    // (idle / probing — bare_chirp_expected_). While CONNECTING the only
-    // chirp-locked frame we expect is the CONNECT_ACK; a deep fade makes its
-    // payload read at the noise floor, and PONGing it away destroys the
-    // handshake the peer is retrying (a PONG'd faded CONNECT_ACK -> CONNECT
-    // retries -> half-open). With the arm off the frame is a plain decode
-    // failure -> retries/HARQ do their job. Applied at the single choke point
-    // (idle_noise_rms=0 disables the arm in evaluatePingFrame).
-    if (bare_chirp_expected_.load(std::memory_order_relaxed)) {
-        // Reference preference: (1) THIS frame's inter-chirp-gap RMS —
-        // burst-time, same channel-noise state and fade state as the frame
-        // (S:N-holding channel sims scale idle noise differently from
-        // burst noise); (2) fallback: idle min-statistics floor.
-        // A noise estimate can only read falsely LOW (S:N-tracking noise "breathes": the
-        // inter-chirp gap can read up to 6 dB under the steady floor), so with both available the
-        // reference is the larger, as for the physical SNR at sync. No absolute RMS arm: it
-        // would read the level, not the noise (BUG-RX-ABSOLUTE-LEVEL).
-        {
-            const auto ns = idle_noise_snr_estimator_.snapshot();
-            const float floor_rms = ns.valid ? ns.floor_noise_rms : 0.0f;
-            if (sync_noise_ref_rms_ > frame_policy::kMinIdleNoiseRMSForPingGap) {
-                idle_noise_rms = std::max(sync_noise_ref_rms_, floor_rms);
-            } else {
-                idle_noise_rms = floor_rms;
-            }
-        }
-        if (idle_noise_rms > 0.0f && !ctx.frame_buffer.empty()) {
-            // Same design as IdleNoiseSNREstimator's reference filter.
-            // ONE filter pass over [0, check_end): the training span
-            // [0, training_skip) feeds the PHYSICAL channel-SNR estimate
-            // (power ratio vs the burst-time noise ref — no phase model,
-            // so unlike the coherence-weighted mcdpsk_in_band estimator it
-            // reads the CHANNEL, not the demod's usable margin), and the
-            // filter is fully settled by the gap window it doubles as
-            // priming for.
+    // The spectral reading, in every state: the silence test reads its training visibility and
+    // payload concentration too.
+    frame_policy::PingGapNoise gap_noise = evaluatePingGapNoise(ctx);
+    // PROTOCOL-STATE GATE: the noise arm may only classify PING when a bare chirp is PLAUSIBLE
+    // (idle / probing — bare_chirp_expected_). While CONNECTING the only chirp-locked frame we
+    // expect is the CONNECT_ACK; a deep fade makes its payload read as noise, and PONGing it away
+    // destroys the handshake the peer is retrying (a PONG'd faded CONNECT_ACK -> CONNECT retries ->
+    // half-open). With the arm off the frame is a plain decode failure -> retries/HARQ do their
+    // job. Applied at the single choke point (an unmeasured arm is no noise verdict).
+    if (!bare_chirp_expected_.load(std::memory_order_relaxed)) {
+        gap_noise.measured = false;
+        gap_noise.gap_is_noise = false;
+        gap_noise.informative = false;
+    } else {
+        if (!ctx.frame_buffer.empty()) {
+            // The silence test's in-band ratio: training and window through the signal-band FIR,
+            // one pass over [0, check_end) (the training span settles the filter for the window),
+            // each span's level the median of its 5 ms sub-slot powers (crash-robust,
+            // frame_policy::medianSubSlotRms).
             FIRFilter gap_filter = FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
             const size_t check_start =
                 std::min(ctx.ping_training_skip, ctx.frame_buffer.size());
             const size_t check_len =
                 std::min(ctx.frame_buffer.size() - check_start, ctx.ping_check_samples);
-            // The same pass measures the training's in-band level: the yardstick
-            // for whether a noise-level gap can prove "no payload"
-            // (kPingGapInformativeMarginDb, BUG-PONG-JAMS-WEAK-CONNECT). The first
-            // 101 outputs are the filter's own start-up transient.
+            // The first 101 outputs are the filter's own start-up transient.
             constexpr size_t kGapFilterSettle = 101;
-            double train_sum_sq = 0.0;
-            size_t train_count = 0;
+            constexpr size_t kSub = frame_policy::kPingLevelSubSlotSamples;
+            std::vector<double> train_powers, data_powers;
+            double acc = 0.0;
+            size_t in_sub = 0;
             for (size_t i = 0; i < check_start; ++i) {
                 const float y = gap_filter.process(ctx.frame_buffer[i]);
-                if (i >= kGapFilterSettle) {
-                    train_sum_sq += static_cast<double>(y) * static_cast<double>(y);
-                    ++train_count;
+                if (i < kGapFilterSettle) continue;
+                acc += static_cast<double>(y) * static_cast<double>(y);
+                if (++in_sub == kSub) {
+                    train_powers.push_back(acc / static_cast<double>(kSub));
+                    acc = 0.0;
+                    in_sub = 0;
                 }
             }
-            if (train_count > 0) {
-                training_inband_rms = static_cast<float>(
-                    std::sqrt(train_sum_sq / static_cast<double>(train_count)));
-            }
-            if (check_len > 0) {
-                double sum_sq = 0.0;
-                for (size_t i = check_start; i < check_start + check_len; ++i) {
-                    const float y = gap_filter.process(ctx.frame_buffer[i]);
-                    sum_sq += static_cast<double>(y) * static_cast<double>(y);
+            acc = 0.0;
+            in_sub = 0;
+            for (size_t i = check_start; i < check_start + check_len; ++i) {
+                const float y = gap_filter.process(ctx.frame_buffer[i]);
+                acc += static_cast<double>(y) * static_cast<double>(y);
+                if (++in_sub == kSub) {
+                    data_powers.push_back(acc / static_cast<double>(kSub));
+                    acc = 0.0;
+                    in_sub = 0;
                 }
-                data_inband_rms = static_cast<float>(
-                    std::sqrt(sum_sq / static_cast<double>(check_len)));
             }
+            training_inband_rms = frame_policy::medianSubSlotRms(train_powers);
+            data_inband_rms = frame_policy::medianSubSlotRms(data_powers);
         }
     }
     return frame_policy::evaluatePingFrame(
         ctx.frame_buffer.data(), ctx.frame_buffer.size(), ctx.ping_training_skip,
         ctx.ping_check_samples, sync_correlation_, sync_chirp_cfo_hz_,
         ldpc_decode_succeeded, ldpc_magic_valid, ldpc_attempted,
-        idle_noise_rms, data_inband_rms, training_inband_rms, cfoAcquisitionRangeHz());
+        gap_noise, data_inband_rms, training_inband_rms, cfoAcquisitionRangeHz());
 }
 
 // Delivers this frame as a PING (queue, frame and ping callbacks, stats) and resumes the search
@@ -994,15 +1042,14 @@ bool StreamingDecoder::tryEmitPingByChirpLock(const FrameDecodeAttempt& ctx, con
 
     LOG_MODEM(INFO, "[%s] PING check PATH2: ratio=%.3f, "
               "chirp_corr=%.3f (floor=%.2f), gap_error=%.1f chirp_cfo=%.2f Hz (max=%.0f Hz), "
-              "valid_frame=0, reason=%s, inband_rms=%.4f noise_rms=%.4f train_inband_rms=%.4f "
+              "valid_frame=0, reason=%s, %s "
               "gap_is_noise=%d informative=%d, path1=%d, path2=%d",
               log_prefix_.c_str(), ping_decision.ratio,
               ping_decision.chirp_corr, frame_policy::kPingCorrFloor,
               sync_gap_error_samples_, ping_decision.chirp_cfo_hz,
               cfoAcquisitionRangeHz(),
               reason,
-              ping_decision.data_inband_rms, ping_decision.idle_noise_rms,
-              ping_decision.training_inband_rms,
+              pingGapNoiseSummary(ping_decision.gap_noise).c_str(),
               ping_decision.gap_is_noise ? 1 : 0,
               ping_decision.gap_test_informative ? 1 : 0,
               ping_decision.ping_by_silence ? 1 : 0,
@@ -1027,20 +1074,21 @@ bool StreamingDecoder::decidePingAtWindow(FrameDecodeAttempt& ctx) {
 
         LOG_MODEM(INFO, "[%s] PING check: RMS=%.4f, train_RMS=%.4f, "
                   "ratio=%.3f in-band=%.3f (threshold=%.1f), chirp_corr=%.3f, "
-                  "gap_error=%.1f, path1=%d, skip=%zu, sync_pos=%zu",
+                  "gap_error=%.1f, path1=%d, skip=%zu, sync_pos=%zu, %s",
                   log_prefix_.c_str(), ping_decision.data_rms,
                   ping_decision.training_rms, ping_decision.ratio, ping_decision.inband_ratio,
                   frame_policy::kPingMaxDataToTrainingRMSRatio,
                   ping_decision.chirp_corr, sync_gap_error_samples_,
                   ping_decision.ping_by_silence ? 1 : 0,
-                  ctx.ping_training_skip, sync_position_);
+                  ctx.ping_training_skip, sync_position_,
+                  pingGapNoiseSummary(ping_decision.gap_noise).c_str());
 
         if (ping_decision.ping_by_silence) {
             emitPingFrame(ctx, ping_decision, false);
             return true;
         }
-        // The noise-relative verdict on the same window, without waiting a codeword for it: the gap
-        // reads as this receiver's own noise, and either no CONNECT can be on the air yet (this
+        // The noise arm's verdict on the same window, without waiting a codeword for it: the gap
+        // reads as noise (INV-PING-SPECTRAL-001), and either no CONNECT can be on the air yet (this
         // receiver has neither PONGed nor keyed a PING of its own - in a call collision the peer may
         // answer our PING with a CONNECT) or a payload would have stood out above it. Waiting for
         // the CW0 slice to fail instead would hold every PING and PONG below the silence ratio's
@@ -1054,10 +1102,8 @@ bool StreamingDecoder::decidePingAtWindow(FrameDecodeAttempt& ctx) {
             if (frame_policy::pingVerdictBeforeDecodeAllowed(noise_gap, connect_may_be_on_air) &&
                 frame_policy::chirpSignatureReal(noise_gap.chirp_corr, noise_gap.chirp_cfo_hz,
                                                  cfoAcquisitionRangeHz())) {
-                LOG_MODEM(INFO, "[%s] PING by noise gap at the window (inband_rms=%.4f "
-                          "noise_rms=%.4f train_inband_rms=%.4f informative=%d)",
-                          log_prefix_.c_str(), noise_gap.data_inband_rms,
-                          noise_gap.idle_noise_rms, noise_gap.training_inband_rms,
+                LOG_MODEM(INFO, "[%s] PING by noise gap at the window (%s informative=%d)",
+                          log_prefix_.c_str(), pingGapNoiseSummary(noise_gap.gap_noise).c_str(),
                           noise_gap.gap_test_informative ? 1 : 0);
                 if (!ctx.frame_truncated) ping_window_checked_sync_pos_ = 0;
                 emitPingFrame(ctx, noise_gap, false);
@@ -2119,11 +2165,11 @@ bool StreamingDecoder::rejectFalseLockOnWeakLlrs(FrameDecodeAttempt& ctx) {
             // HIGH-SNR-SAFE GATE: the data/train RATIO cannot separate a flooded
             // PING from a strong false-sync-on-data (BOTH read ratio ~1.0), and an
             // absolute data-region level breaks on real radios (RX level varies).
-            // The NOISE-RELATIVE gap test does: a bare PING's gap IS the ambient
-            // noise (gap_rms/noise_rms ≈ 1) at EVERY level and SNR; a real CONNECT's
-            // 4-CW data rides ≥ ~3x above the floor even at 10 dB, and a high-SNR
-            // spurious lock reads ~10x — both rejected by the same test.
-            // Level-invariant and high-SNR-safe by construction.
+            // The noise arm does (INV-PING-SPECTRAL-001): a bare PING's window holds
+            // noise, spread over every frequency of each symbol at any level, crashes
+            // included; a CONNECT's payload concentrates on its carriers or tones, and
+            // a high-SNR spurious lock on a payload shows that too - both rejected by
+            // the same test. Level-free and crash-blind by construction.
             // BUG-PONG-JAMS-WEAK-CONNECT: only where the gap test can see a payload.
             // Under a weak training a CONNECT's payload reads as noise too, and this
             // emit fires while the frame is still on the air.
@@ -2134,24 +2180,21 @@ bool StreamingDecoder::rejectFalseLockOnWeakLlrs(FrameDecodeAttempt& ctx) {
                                                  reject_ping.chirp_cfo_hz,
                                                  cfoAcquisitionRangeHz())) {
                 LOG_MODEM(INFO, "[%s] robust idle PING by chirp-lock "
-                          "(ratio=%.2f corr=%.2f chirp_cfo=%.2f Hz inband_rms=%.4f "
-                          "noise_rms=%.4f) — gap is NOISE, not data",
+                          "(ratio=%.2f corr=%.2f chirp_cfo=%.2f Hz %s) — gap is NOISE, not data",
                           log_prefix_.c_str(), reject_ping.ratio,
                           reject_ping.chirp_corr, reject_ping.chirp_cfo_hz,
-                          reject_ping.data_inband_rms,
-                          reject_ping.idle_noise_rms);
+                          pingGapNoiseSummary(reject_ping.gap_noise).c_str());
                 emitPingFrame(ctx, reject_ping, false);
                 return true;
             }
             if (data_bearing_mcdpsk) {
                 LOG_MODEM(INFO, "[%s] MC-DPSK weak 1-CW LLRs but data-bearing "
-                          "(ratio=%.2f >= silence, gap_is_noise=%d informative=%d "
-                          "train_inband_rms=%.4f noise_rms=%.4f) — not a PING yet; "
-                          "falling through to fixed-frame wait",
+                          "(ratio=%.2f >= silence, gap_is_noise=%d informative=%d %s) — not a "
+                          "PING yet; falling through to fixed-frame wait",
                           log_prefix_.c_str(), reject_ping.ratio,
                           reject_ping.gap_is_noise ? 1 : 0,
                           reject_ping.gap_test_informative ? 1 : 0,
-                          reject_ping.training_inband_rms, reject_ping.idle_noise_rms);
+                          pingGapNoiseSummary(reject_ping.gap_noise).c_str());
             }
         }
         // EXPECTED-ANCHOR IMMUNITY: this gate exists to kill false
@@ -2435,21 +2478,20 @@ bool StreamingDecoder::peekMcDpskFirstCodeword(FrameDecodeAttempt& ctx) {
                 // absolute floor) re-classifies it as a ping only if that decode
                 // also fails. Correctness (try to decode) over a fast false PONG.
                 //
-                // #70 stage 1.5: gap_is_noise is the NOISE-RELATIVE arm — the
-                // payload region reads at the receiver's own measured ambient
-                // floor (within kPingNoiseGapFactor), i.e. there is nothing to
-                // decode. Unlike the absolute floor this does NOT re-create the
-                // hardware regression above: a real low-level CONNECT still
-                // rides well above its own chain's floor, fails this test, and
-                // proceeds to the 4-CW decode. Without this arm, every noise-
-                // flooded probe (ratio > 0.5 once broadband noise fills the gap,
-                // ~10 dB and below) costs the full multi-second 4-CW wait before
-                // PATH2 can classify it — the responder half of the #70
+                // gap_is_noise is the noise arm (INV-PING-SPECTRAL-001): the window's
+                // symbols show no payload's concentration on the carriers or tones and
+                // no broadband excess over the frame's own silence, i.e. there is
+                // nothing to decode. Level-free, so it does NOT re-create the hardware
+                // regression above: a real low-level CONNECT still concentrates on its
+                // carriers, fails this test, and proceeds to the full decode. Without
+                // this arm, every noise-flooded probe (ratio > 0.5 once broadband noise
+                // fills the gap, ~10 dB and below) costs the full multi-second wait
+                // before PATH2 can classify it — the responder half of the #70
                 // handshake floor.
                 //
-                // BUG-PONG-JAMS-WEAK-CONNECT: the noise-relative arm decides
-                // here only where it can see a payload (gap_test_informative). The 1.5x
-                // gate calls every payload under +1 dB in-band noise; skipping the decode
+                // BUG-PONG-JAMS-WEAK-CONNECT: the noise arm decides here only where it
+                // can see a payload (gap_test_informative). A few symbols of a weak
+                // CONNECT read as noise; skipping the decode
                 // would put the PING verdict ~3.4 s into a 4.8 s CONNECT, and the PONG would
                 // key over its last 1.6 s - the responder deafening itself to the frame it is
                 // judging, on every retry. Under a weak training the full frame is decoded
@@ -2847,7 +2889,7 @@ bool StreamingDecoder::emitPingAfterFailedDecode(FrameDecodeAttempt& ctx) {
 
         LOG_MODEM(INFO, "[%s] PING check PATH2: ratio=%.3f, "
                   "chirp_corr=%.3f (floor=%.2f), gap_error=%.1f chirp_cfo=%.2f Hz (max=%.0f Hz), "
-                  "ldpc_ok=%d, magic=%d, inband_rms=%.4f noise_rms=%.4f train_inband_rms=%.4f "
+                  "ldpc_ok=%d, magic=%d, %s "
                   "gap_is_noise=%d informative=%d, path1=%d, path2=%d",
                   log_prefix_.c_str(), ping_decision.ratio,
                   ping_decision.chirp_corr, frame_policy::kPingCorrFloor,
@@ -2855,8 +2897,7 @@ bool StreamingDecoder::emitPingAfterFailedDecode(FrameDecodeAttempt& ctx) {
                   cfoAcquisitionRangeHz(),
                   ping_decision.ldpc_decode_succeeded ? 1 : 0,
                   ping_decision.ldpc_magic_valid ? 1 : 0,
-                  ping_decision.data_inband_rms, ping_decision.idle_noise_rms,
-                  ping_decision.training_inband_rms,
+                  pingGapNoiseSummary(ping_decision.gap_noise).c_str(),
                   ping_decision.gap_is_noise ? 1 : 0,
                   ping_decision.gap_test_informative ? 1 : 0,
                   ping_decision.ping_by_silence ? 1 : 0,
