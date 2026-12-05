@@ -213,6 +213,22 @@ inline WarmSearchWindowPlan planWarmSearchWindow(
     return plan;
 }
 
+// The warm cadence window is due: the frame contiguous with the last one decoded (a kept
+// descriptor's group head, the next frame of a turn decoded frame by frame) is predicted where
+// the search cursor stands (the cursor's step reaches its window), and no prediction has missed
+// since that frame. Only then does a connected receiver run the light-LTS detector
+// (SyncController::acquireSearchWindow): a known position, a +-20 ms window, the position gate.
+// Otherwise the next frame's position is unknown - the prediction missed (the contiguous frame was
+// not there: the turn ended, or a fade), lies behind the cursor, lies ahead of it (a guessed reply
+// to this station's own transmission), or does not exist - and finding a frame at an unknown
+// position is the group-start detector's job (the frame-structure detector, whose threshold comes
+// from a false-alarm budget; the dual chirp for a receiver without a handshake)
+// (BUG-WARM-HANDOFF-LIGHT-SEARCH-GRINDS). A window that waits for its samples is due.
+inline constexpr bool cadenceWindowDue(const WarmSearchWindowPlan& plan,
+                                       int consecutive_sync_misses) {
+    return (plan.active || plan.wait_for_more_samples) && consecutive_sync_misses == 0;
+}
+
 }  // namespace frame_arrival_policy
 }  // namespace sync
 }  // namespace ultra

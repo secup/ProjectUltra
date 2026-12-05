@@ -140,23 +140,26 @@ public:
     // waveform/connection: use_light_search / connected_data_preamble / disconnected_mc_dpsk, the
     // initial min_search, data_symbol_samples, and the step/threshold constants. This LOCKS
     // ring_.buffer_mutex_ internally (unlike the *Locked helpers).
+    // A light-search pass whose warm cadence window is not due (frame_arrival_policy::
+    // cadenceWindowDue) arms the group-start search instead (expect_full_ofdm_anchor_) and returns
+    // not ready: the light-LTS detector never scans audio at an unknown position.
     SearchWindowResult acquireSearchWindow(
         bool use_light_search, bool connected_data_preamble, bool disconnected_mc_dpsk,
         size_t min_search, size_t data_symbol_samples,
         size_t correlation_step, float corr_noise_threshold);
 
-    // The connected-data light-LTS DETECTION + acceptance + light-reject re-anchor escalation
-    // (the `if (use_light_search)` branch of searchForSync). Runs the
-    // passed waveform's detectDataSync, applies acceptLightSyncCandidate's verdict + the WARM
-    // position-gate to sync_result, and — on a sustained reject streak — arms the full-chirp
-    // re-anchor (owns expect_full_ofdm_anchor_ / sync_reject_streak_). The waveform is PASSED (the
+    // The connected-data light-LTS DETECTION + acceptance (the `if (use_light_search)` branch of
+    // searchForSync), on a due warm cadence window only: acquireSearchWindow arms the group-start
+    // search for every other pass (frame_arrival_policy::cadenceWindowDue). Runs the passed
+    // waveform's detectDataSync and applies acceptLightSyncCandidate's verdict + the WARM
+    // position-gate to sync_result (owns sync_reject_streak_). The waveform is PASSED (the
     // decoder's current one — the controller's own member could be stale across dual-listen swaps).
     // Returns found; the decoder fires its data_sync_accepted_callback_ when found.
     // search_start_abs: the window's first sample on the ABSOLUTE sample clock (the position gate
     // compares it with next_expected_frame_sample_, which is absolute).
     bool detectConnectedLightSync(
         IWaveform* waveform, const float* search_data, size_t search_len, size_t search_start_abs,
-        bool is_coherent, bool connected, protocol::WaveformMode mode,
+        bool is_coherent, bool connected,
         const signal_policy::LightSyncThresholds& thresholds, float corr_detect_threshold,
         float known_cfo, SyncResult& sync_result);
 
@@ -247,7 +250,7 @@ public:
     // dual-chirp path (detectSync) stays live: a tone cannot fake an up+down chirp
     // pair at the exact 28800-sample gap, so a real full-anchor control frame (e.g. a
     // MODE_CHANGE_ACK) is still acquired during the window. Not-found leaves
-    // reject streaks / light-reject escalation untouched (a suppressed window is not
+    // reject streaks untouched (a suppressed window is not
     // acquisition failure evidence). Set per search pass by the decoder from
     // (connected && OFDM mode && monitor.isArmed()); auto-clears when the ACK decodes
     // (monitor disarm) or the window expires — it can never wedge the search.

@@ -347,7 +347,8 @@ sliced at stride from this lock (INV-SCO-001), so the error hit whole groups: ~3
 **Rule:** `IWaveform::detectFrameStructure` runs only in the connected group-start search
 (`searchForSync`, `structure_anchor_search` — where a handshake-less receiver waits for the dual
 chirp, `sync::chirpGroupAcquisition`). Never
-route `detectDataSync`, warm windows or the generic light search through it.
+route `detectDataSync` or the warm cadence window through it. (Since 2026-12-05 the connected search
+at any unknown position IS this group-start search, INV-SYNC-STRUCT-006.)
 
 **Why:** its template spans 10 symbols (11 200 samples); the warm narrow window is 4 416 and the
 light window 9 600 samples, so it can never fire there. The first build hooked it into
@@ -385,6 +386,23 @@ survival. Never replace it with a tuned χ number.
 handshake-confirmation window (the half-open MC-DPSK CONNECT fallback needs a dual-chirp lock),
 and RTO resends (no ACK evidence ⇒ cold re-anchor). A chirp-less burst start gets the settling
 lead-in fill (30 ms silent T/R floor first).
+
+### INV-SYNC-STRUCT-006: The light LTS searches only where the warm cadence predicts a frame (2026-12-05)
+
+**Rule:** a connected receiver runs the light-LTS detector (`detectConnectedLightSync`) only on the DUE
+warm cadence window: the frame contiguous with the last one decoded (a kept descriptor's group head,
+the next frame of a turn decoded frame by frame), the plan active or waiting for its samples, no miss
+since that frame (`frame_arrival_policy::cadenceWindowDue`). Any other light pass - the prediction
+missed, behind the cursor, ahead of it, or absent - arms the group-start search
+(`expect_full_ofdm_anchor_`) in `SyncController::acquireSearchWindow`, under the ring lock and
+atomically with the plan, and yields no window. Never reintroduce a light-LTS scan of unknown positions
+or a reject-count hand-over.
+**Why:** a frame at an unknown position is what the group-start detector finds with a false-alarm
+budget (INV-SYNC-STRUCT-004); the light LTS scanned that span with thresholds keyed on the modulation
+and handed over after 12 rejects (~1.2 s), past the next turn's descriptor
+(BUG-WARM-HANDOFF-LIGHT-SEARCH-GRINDS; replay corpus: wb_good5_s44_misses lost a descriptor and its
+group, wb_poor15 a DATA frame, both found by the structure detector now).
+**Test:** `SyncControllerPhase` (`test_light_search_only_on_a_due_cadence_window`); replay corpus.
 
 ---
 
@@ -1135,8 +1153,9 @@ not talk to a TNC in narrowband (BUG-GUI-NARROW-WIDEBAND-GEOMETRY).
 ## Narrowband Invariants (coherent OFDM_NARROW, 2026-11-10)
 
 ### INV-NARROW-ANCHOR-001: every narrowband burst is chirp-anchored, and its receiver searches for the chirp
-**Rule:** connected-OFDM acquisition (full-anchor search, `expectFullOFDMAnchorOnce`, light-reject
-escalation, crater re-anchor, burst-group marker, arrival prediction, ACK-listen suppression,
+**Rule:** connected-OFDM acquisition (full-anchor search, `expectFullOFDMAnchorOnce`, the spent-cadence
+hand-over to the group-start search (INV-SYNC-STRUCT-006; the light-reject escalation it replaced was
+deleted 2026-12-05), crater re-anchor, burst-group marker, arrival prediction, ACK-listen suppression,
 connect-time full preamble) is gated on `isOFDMMode`, never on `OFDM_CHIRP`. Structure acquisition is
 the one wideband-only part, on BOTH ends: the receiver runs it only for OFDM_CHIRP and the sender never
 omits a narrowband chirp (`chirp_skip_allowed`). A `detectDataSync` window is valid from the LTS pair

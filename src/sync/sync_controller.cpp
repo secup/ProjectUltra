@@ -209,7 +209,8 @@ LightSyncAcceptance SyncController::acceptLightSyncCandidate(
     // estimate H). detectDataSync's reported position is noise here, so we use
     // next_expected. Engages ONLY when the normal correlation path already failed, so
     // higher-SNR locks (which find the true peak) are unaffected. On a misprediction
-    // the frame's decode simply fails → NACK / light-reject full-chirp escalation handles it.
+    // the frame's decode simply fails: the prediction is spent and the next pass is the
+    // group-start search (acquireSearchWindow).
     if (!sync_decision.found &&
         derivePhase() == frame_arrival_policy::WarmSyncPhase::WARM &&
         thresholds.narrow_expected_window &&
@@ -329,6 +330,24 @@ SearchWindowResult SyncController::acquireSearchWindow(
             correlation_abs,
             data_symbol_samples,
             correlation_step);
+
+        // The light-LTS detector serves one search: the warm cadence window. Any other connected
+        // pass looks for a frame at an unknown position - the group-start search's job - so it is
+        // armed here (frame_arrival_policy::cadenceWindowDue; BUG-WARM-HANDOFF-LIGHT-SEARCH-GRINDS)
+        // and the next pass runs it. No window this pass. (Already armed: the caller asked for a
+        // light pass anyway - a non-OFDM mode - and gets it, never a pass that never runs.)
+        if (use_light_search && connected_data_preamble && !expect_full_ofdm_anchor_ &&
+            !frame_arrival_policy::cadenceWindowDue(warm_plan, consecutive_sync_misses_)) {
+            expect_full_ofdm_anchor_ = true;
+            sync_reject_streak_ = 0;
+            LOG_MODEM(INFO,
+                      "[%s] warm cadence spent (phase=%s misses=%d prediction=%s expected=%zu "
+                      "cursor=%zu): group-start search",
+                      log_prefix_.c_str(), frame_arrival_policy::warmSyncPhaseName(derivePhase()),
+                      consecutive_sync_misses_, next_expected_frame_sample_valid_ ? "yes" : "no",
+                      next_expected_frame_sample_, correlation_abs);
+            return result;
+        }
 
         if (warm_plan.wait_for_more_samples) {
             static std::atomic<int> warm_wait_count{0};
@@ -625,19 +644,19 @@ SearchWindowResult SyncController::acquireSearchWindow(
 }
 
 // The connected-data light-LTS dispatch (the `if (use_light_search)` branch of
-// StreamingDecoder::searchForSync): detector call, acceptance + position-gate, light-reject
-// escalation. Returns found; the decoder fires data_sync_accepted_callback_.
+// StreamingDecoder::searchForSync): detector call, acceptance + position-gate. It runs only on a
+// due warm cadence window (acquireSearchWindow). Returns found; the decoder fires
+// data_sync_accepted_callback_.
 bool SyncController::detectConnectedLightSync(
     IWaveform* waveform, const float* search_data, size_t search_len, size_t search_start_abs,
-    bool is_coherent, bool connected, protocol::WaveformMode mode,
+    bool is_coherent, bool connected,
     const signal_policy::LightSyncThresholds& thresholds, float corr_detect_threshold,
     float known_cfo, SyncResult& sync_result) {
     // ACK-LISTEN tone-lock guard (see the setter comment in the header): while the
     // sender awaits a tone-burst ACK, the peer cannot be sending OFDM — the only
     // signal on the medium is the ACK tone, which S&C-false-locks this detector
     // (sc~0.9/mf~0.1). Return not-found WITHOUT running the detector and WITHOUT
-    // touching the reject streak / light-reject escalation (a suppressed window is not
-    // acquisition-failure evidence).
+    // touching the reject streak (a suppressed window is not acquisition-failure evidence).
     if (ack_listen_suppress_data_sync_ && connected) {
         if (!ack_listen_suppress_logged_) {
             ack_listen_suppress_logged_ = true;
@@ -677,25 +696,6 @@ bool SyncController::detectConnectedLightSync(
             LOG_MODEM(INFO, "[%s] DATA sync detected (training only, known CFO=%.1f Hz, corr=%.2f)",
                       log_prefix_.c_str(), known_cfo, sync_result.correlation);
         }
-    }
-
-    // Light-reject escalation: warm/light group-start acquisition has failed for many consecutive
-    // candidates; arm a full chirp+LTS re-anchor (the sender pays for a chirp on its RESEND).
-    // expect_full_ofdm_anchor_ is cleared again after the next clean data decode — a one-group
-    // escalation, not a permanent revert to per-group chirps.
-    constexpr uint64_t kEscalateStreak = signal_policy::kConnectedOFDMReanchorEscalateStreak;
-    if (!found && connected &&
-        protocol::isOFDMMode(mode) &&
-        !expect_full_ofdm_anchor_ &&
-        sync_reject_streak_ >= kEscalateStreak) {
-        std::lock_guard<std::mutex> lock(ring_.buffer_mutex_);
-        expect_full_ofdm_anchor_ = true;
-        sync_reject_streak_ = 0;
-        LOG_MODEM(INFO,
-            "[%s] §16.4 escalation: %llu light rejects at group boundary; "
-            "arming full chirp+LTS re-anchor for sender RESEND",
-            log_prefix_.c_str(),
-            static_cast<unsigned long long>(kEscalateStreak));
     }
 
     return found;

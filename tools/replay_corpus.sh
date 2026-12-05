@@ -95,7 +95,9 @@ if [[ "$MODE" == "compare" ]]; then
       echo "SAME     $name ($(grep -vc '^#' "$CMP_A/$name") frames)"
     else
       echo "DIFF     $name"
-      diff -U1 "$CMP_A/$name" "$CMP_B/$name" | sed -n '3,14p' | sed 's/^/           /'
+      # diff exits 1 on a difference; under pipefail + set -e that would end the comparison at
+      # the first DIFF bundle and leave the bundles after it uncompared.
+      { diff -U1 "$CMP_A/$name" "$CMP_B/$name" || true; } | sed -n '3,14p' | sed 's/^/           /'
       status=1
     fi
   done <<< "$list_a"

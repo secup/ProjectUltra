@@ -1649,10 +1649,11 @@ void Connection::transmitFrameBatch(const std::vector<Bytes>& frame_data_list,
     // RESEND USES A FULL CHIRP+LTS ANCHOR (force_full_preamble=true), not warm light-LTS.
     // A timeout almost always means the receiver MISSED the group's light-LTS acquisition at
     // the warm-handoff boundary — it never completed the group, so it never acked. On that
-    // miss the RX side ALREADY arms expect_full_anchor=1 ("waiting for a full chirp on the
-    // resend", §16.4 escalation). Resending with light-LTS again just re-misses the same
-    // preamble; a full chirp re-acquires deterministically. Costs ~1.4 s extra airtime ONLY
-    // on resends (rare) — first-attempt groups keep warm light-LTS (+goodput).
+    // miss the RX side ALREADY arms its group-start search (expect_full_anchor=1, once the
+    // warm cadence is spent: SyncController::acquireSearchWindow). Resending with light-LTS
+    // again just re-misses the same preamble; a full chirp re-acquires deterministically.
+    // Costs ~1.4 s extra airtime ONLY on resends (rare) — first-attempt groups keep warm
+    // light-LTS (+goodput).
     LOG_MODEM(INFO, "Connection: Resending ARQ timeout-repair as re-interleaved burst of %zu frames (full anchor)",
               physical_frames.size());
     on_transmit_burst_(physical_frames, burstWindowAnchorWord(),

@@ -200,6 +200,90 @@ void test_load_shed_holds_at_a_late_descriptors_group() {
     }
 }
 
+// BUG-WARM-HANDOFF-LIGHT-SEARCH-GRINDS: a connected light-LTS pass runs only on the warm cadence
+// window that is due at the cursor (the frame contiguous with the last decoded one, no miss since).
+// Every other light pass arms the group-start search and returns no window - the light LTS never
+// scans audio at an unknown position (it did, 12 rejected windows at a time, past the next turn's
+// descriptor). An already armed controller still serves a light request (no pass that never runs).
+void test_light_search_only_on_a_due_cadence_window() {
+    constexpr size_t kFs = 48000;
+    constexpr size_t kSymbol = 1120;  // wideband 1024 + CP
+    constexpr size_t kStep = 4800;
+    const std::vector<float> audio(10 * kFs, 0.1f);
+    const size_t frame_start = 3 * kFs;
+    const size_t frame_end = 4 * kFs;  // the next contiguous frame is predicted here
+    // A controller that just decoded [frame_start, frame_end) and kept its warm state (the
+    // descriptor hand-off), its cursor and floor at the frame's end.
+    auto decoded = [&](SyncController& sc) {
+        sc.reset();
+        sc.resetFrameArrivalTracking();
+        std::lock_guard<std::mutex> lock(sc.ring_.buffer_mutex_);
+        sc.ring_.writeSamplesToRingLocked(audio.data(), audio.size());
+        sc.ring_.total_fed_ = audio.size();
+        sc.expect_full_ofdm_anchor_ = true;  // the anchor that found the frame
+        sc.noteFrameArrivalSuccess(frame_start, frame_end);
+        sc.expect_full_ofdm_anchor_ = false;  // warm hand-off: a contiguous frame follows
+        sc.ring_.correlation_pos_ = sc.ring_.absoluteToRingLocked(frame_end);
+        sc.ring_.setSearchFloorLocked(frame_end);
+    };
+    auto lightPass = [&](SyncController& sc) {
+        return sc.acquireSearchWindow(/*use_light_search=*/true, /*connected_data_preamble=*/true,
+                                      /*disconnected_mc_dpsk=*/false, /*min_search=*/9600,
+                                      kSymbol, kStep, /*corr_noise_threshold=*/0.0f);
+    };
+    {
+        SyncController sc;
+        decoded(sc);
+        const auto win = lightPass(sc);
+        CHECK(win.ready && win.used_warm_timed_window && win.used_warm_narrow_window,
+              "due cadence window: a narrow warm light-LTS window at the predicted frame");
+        CHECK(win.search_start_abs <= frame_end &&
+                  frame_end < win.search_start_abs + win.search_buffer.size(),
+              "the narrow window holds the predicted frame start");
+        CHECK(!sc.expect_full_ofdm_anchor_, "due cadence window: the group-start search stays off");
+    }
+    {
+        SyncController sc;
+        decoded(sc);
+        sc.noteFrameArrivalSyncMiss();  // the predicted frame was not there (turn end, fade)
+        const auto win = lightPass(sc);
+        CHECK(!win.ready, "missed prediction: no light window");
+        CHECK(sc.expect_full_ofdm_anchor_, "missed prediction: the group-start search is armed");
+        const auto next = sc.acquireSearchWindow(false, true, false, 21800, 0, kStep, 0.0f);
+        CHECK(next.ready && !next.used_warm_timed_window,
+              "the next pass gets a group-start window at the cursor");
+    }
+    {
+        SyncController sc;
+        decoded(sc);
+        {
+            std::lock_guard<std::mutex> lock(sc.ring_.buffer_mutex_);
+            sc.ring_.correlation_pos_ = sc.ring_.absoluteToRingLocked(frame_end + kFs);
+        }
+        const auto win = lightPass(sc);
+        CHECK(!win.ready && sc.expect_full_ofdm_anchor_,
+              "prediction behind the cursor: the group-start search is armed");
+    }
+    {
+        SyncController sc;
+        decoded(sc);
+        sc.seedArrivalAfterDelay(/*total_fed_abs=*/frame_end, /*delay_samples=*/2 * kFs, 0.8f);
+        const auto win = lightPass(sc);
+        CHECK(!win.ready && sc.expect_full_ofdm_anchor_,
+              "prediction ahead of the cursor (a guessed reply time): the group-start search");
+    }
+    {
+        SyncController sc;
+        decoded(sc);
+        sc.resetFrameArrivalTracking();  // no prediction at all
+        const auto win = lightPass(sc);
+        CHECK(!win.ready && sc.expect_full_ofdm_anchor_,
+              "no prediction: the group-start search is armed");
+        const auto again = lightPass(sc);
+        CHECK(again.ready, "already armed: a light request is still served, never a dead pass");
+    }
+}
+
 int main() {
     test_phase_march();
     test_recovery_back_to_warm();
@@ -208,6 +292,7 @@ int main() {
     test_failed_group_forces_full_anchor_without_cooling_sync();
     test_position_gate_absolute_past_the_ring();
     test_load_shed_holds_at_a_late_descriptors_group();
+    test_light_search_only_on_a_due_cadence_window();
 
     std::cout << (tests_failed == 0 ? "PASS" : "FAIL") << ": " << (tests_run - tests_failed)
               << "/" << tests_run << " sync-controller phase checks\n";

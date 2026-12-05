@@ -518,9 +518,10 @@ if (anchored_burst_backstop_armed_) {
 }
 }
 
-// The search for this pass: the light LTS window (connected, warm), the frame-structure detector
-// (a connected group start), or the dual-chirp search (full anchor, or disconnected), and its
-// window size.
+// The search for this pass: the light LTS window (connected: the warm cadence window, the frame
+// contiguous with the last one decoded), the frame-structure detector (a connected group start, and
+// any connected frame at an unknown position), or the dual-chirp search (full anchor, or
+// disconnected), and its window size.
 void StreamingDecoder::planSyncSearch(SyncSearchAttempt& ctx, size_t preamble) {
     size_t chirp_min_search = std::min(preamble + 65000, CHIRP_MAX_SEARCH);
     ctx.connected_data_preamble = connected_ && waveform_->supportsDataPreamble();
@@ -537,7 +538,10 @@ void StreamingDecoder::planSyncSearch(SyncSearchAttempt& ctx, size_t preamble) {
     // the chi frame-structure detector on a SHORT window
     // (SyncController::structureSearchWindowSamples: every frame is wholly inside the first
     // two windows that see it), so a group start is acquired ~0.45 s after it begins instead of
-    // after a 2.5 s chirp-search window. In-group frames keep the warm light-LTS path unchanged.
+    // after a 2.5 s chirp-search window. The light-LTS path serves only the warm cadence window
+    // (the frame contiguous with the last one decoded: a kept descriptor's group head, the next
+    // frame of a turn decoded frame by frame); a light pass with no due cadence window arms this
+    // search instead (SyncController::acquireSearchWindow, frame_arrival_policy::cadenceWindowDue).
     // The handshake-confirmation window keeps the chirp search: the half-open MC-DPSK CONNECT
     // fallback needs a real dual-chirp lock (MC-DPSK has no OFDM structure to detect).
     // OFDM_NARROW runs it on the 2048/21 grid. A receiver that joined
@@ -557,11 +561,9 @@ void StreamingDecoder::planSyncSearch(SyncSearchAttempt& ctx, size_t preamble) {
     ctx.structure_anchor_search =
         structure_span > 0 && !announced_narrow_chirp &&
         !handshake_confirmation_pending_.load(std::memory_order_acquire);
-    // (Warm-handoff covers group boundaries; the light/full-anchor search are the only
-    // group-boundary paths.)
-    //
     // Buffer sizing by search type:
-    //  - light LTS: small (latency-optimized; the LTS is ~1k samples).
+    //  - light LTS: the warm cadence plan sizes it (SyncController::acquireSearchWindow);
+    //    LIGHT_SEARCH_SIZE is the wide-window reference its thresholds are scaled from.
     //  - full dual-chirp anchor: MUST be the full chirp search size. The reduced
     //    connected window (preamble+65k ≈ 96k) is a light-LTS latency optimization and
     //    is WRONG for dual-chirp detection: when the search position lags live audio
@@ -734,19 +736,17 @@ void StreamingDecoder::runSyncDetectors(SyncSearchAttempt& ctx) {
         light_sync_candidate_window_samples);
 
     if (ctx.use_light_search) {
-        // The connected-data light-LTS DETECTION + acceptance + §16.4 escalation live on the
-        // controller (detectConnectedLightSync); the decoder passes its current waveform + the
-        // search window and fires the data-sync-accepted callback on success.
+        // The connected-data light-LTS DETECTION + acceptance live on the controller
+        // (detectConnectedLightSync); the decoder passes its current waveform + the search window
+        // (always a due warm cadence window) and fires the data-sync-accepted callback on success.
         // The window's ABSOLUTE start: the WARM position gate compares it with the absolute
         // next-expected sample; a ring position matches it only until the 50 s ring first wraps
         // (BUG-POSITION-GATE-RING-VS-ABS).
         ctx.found = sync_controller_.detectConnectedLightSync(
             waveform_.get(), ctx.search_buffer.data(), ctx.search_buffer.size(),
             ctx.search_start_abs,
-            is_coherent, connected_, mode_, light_sync_thresholds, CORR_DETECT_THRESHOLD,
+            is_coherent, connected_, light_sync_thresholds, CORR_DETECT_THRESHOLD,
             cfo_tracker_.tracked(), ctx.sync_result);
-        // Short re-anchor fallback is enabled only by negotiated fading class;
-        // otherwise the connected path remains LTS-only.
     } else if (ctx.structure_anchor_search) {
         // One search pass per CORRELATION_STEP of new audio: a per-pass false-lock budget of
         // step / (1 h of audio) bounds false group-start locks to one per hour of continuous

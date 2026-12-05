@@ -10,6 +10,85 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-05: the light LTS searches only where the warm cadence predicts a frame; every other connected pass is the group-start search (BUG-WARM-HANDOFF-LIGHT-SEARCH-GRINDS)
+
+**Broken.** A connected OFDM receiver whose next frame was not where the warm cadence predicted kept
+searching with LIGHT-LTS windows (9 600 samples, 100 ms steps, thresholds 0.90 for QPSK/BPSK and 0.52
+otherwise, relaxed at reject streaks 5/8) and armed the frame-structure group-start search only after
+12 rejects (`kConnectedOFDMReanchorEscalateStreak`): ~1.2 s of audio scanned at unknown positions by a
+detector with no false-alarm budget, long enough to pass the next turn's descriptor (GUI ITU Good 5 dB
+seed 42, 8 KB: 8 escalations, 8 retransmission timeouts; 119 of 122 rejects at correlation 0.16-0.17).
+**Root cause.** The light-LTS detector had two jobs: the warm cadence window (the frame contiguous with
+the last one decoded - a kept descriptor's group head, the next frame of a turn decoded frame by frame -
+at a known position, +-20 ms, with the WARM position gate), and a scan of unknown positions once that
+prediction was spent - the group-start detector's job since R15. In the replay corpus every grind
+started the same way: a DATA frame decoded on the per-frame path (a structure lock on a member after a
+lost descriptor, or a turn's last frame), a cadence prediction of a contiguous frame that was not on
+the air, its position-gated decode failing, then the scan. Every warm DESCRIPTOR hand-off in the corpus
+found or position-gated its group head in the cadence window (the hand-off itself was right).
+**Changed.**
+- `frame_arrival_policy::cadenceWindowDue(plan, misses)` (new, pure): the cadence window is due when the
+  warm plan is active or waiting for its samples and no prediction has missed since the last decoded
+  frame.
+- `SyncController::acquireSearchWindow`: a light pass with no due cadence window arms the group-start
+  search (`expect_full_ofdm_anchor_`, reject streak cleared, log `warm cadence spent (...): group-start
+  search`) and returns no window; the next pass runs the group-start search (the frame-structure
+  detector; the dual chirp for a handshake-less receiver or during handshake confirmation) - the
+  transition the 12-reject escalation made, without the scan. The decision is taken under the ring
+  lock, atomically with the plan (no change to lock discipline).
+- Deleted: the 12-reject escalation in `SyncController::detectConnectedLightSync` (unreachable: one
+  light pass per prediction) with `signal_policy::kConnectedOFDMReanchorEscalateStreak`;
+  `detectConnectedLightSync` loses its unused `mode` argument.
+- Unchanged: the warm descriptor hand-off (`keepDescriptorWarmHandoff`), its narrow window and the WARM
+  position gate; the descriptor decode and its known-bits retry (INV-DESC-*); the structure detector.
+- CTest `StreamingConfig` (control-only teardown retires a stale DATA wait): its truncated DATA
+  candidate is now found by the structure search (no warm prediction there), so the fixture supplies
+  one structure window of audio past the first search step (still far short of the 12-CW body, a new
+  check pins that); the other checks are unchanged.
+- `tools/replay_corpus.sh --compare` compared nothing after the first DIFF bundle (`set -e` +
+  `pipefail` on `diff | sed`); it now compares every bundle.
+- KNOWN_BUGS: an empty "(open)" heading of BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT (fixed 2026-12-04,
+  c001ebea; the heading was re-added by e81adb89) removed; BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION's
+  remaining scope noted.
+
+**Verification - replay corpus** (`tools/replay_corpus.sh`, 15 cases / 30 bundles, base 8a19eb9d vs this
+change; the 15 ALPHA bundles and 13 of 15 BRAVO bundles decode IDENTICALLY, every MC-DPSK, 500 Hz and
+clean wideband case among them). BRAVO, base -> new:
+
+| Bundle | frames (non-group) | groups complete / seen | members ok / failed | light-LTS rejects | 12-reject escalations | cadence spent | fingerprint |
+|---|---|---|---|---|---|---|---|
+| mc_awgn-5, mc_good-3_cfo7 | 25, 25 | - | - | 0 | 0 | 0 | SAME |
+| nb_awgn0 / nb_awgn20_cfo7 / nb_good10 / nb_moderate20 | 2 / 3 / 2 / 2 | 5/5, 3/3, 4/4, 3/3 | 10/0, 6/0, 8/0, 6/0 | 0 | 0 | 0 | SAME |
+| wb_awgn20_cfo7 | 2 | 2/2 | 8/0 | 0 | 0 | 0 | SAME |
+| wb_awgn3 | 5 | 4/5 | 30/4 | 0 | 0 | 0 | SAME |
+| wb_moderate15 | 2 | 2/2 | 8/0 | 0 | 0 | 0 | SAME |
+| wb_good5 | 2 | 3/5 | 20/10 | 0 | 0 | 0 | SAME |
+| wb_dip0 | 4 | 3/3 | 13/0 | 8 -> 0 | 0 | 1 | SAME |
+| wb_good10_cfo7 | 4 | 2/3 | 13/3 | 12 -> 0 | 1 -> 0 | 1 | SAME |
+| wb_good20_cfo7 | 4 | 2/3 | 11/1 | 12 -> 0 | 1 -> 0 | 1 | SAME |
+| wb_poor15 | 4 -> **5** | 1/1 | 5/0 | 12 -> 0 | 1 -> 0 | 2 | DIFF |
+| wb_good5_s44_misses | 5 | 7/13 -> **8/14** | 53/18 -> **56/18** | 12 -> 0 | 1 -> 0 | 1 | DIFF |
+
+- wb_dip0, wb_good10_cfo7, wb_good20_cfo7: after the session's last DATA frame the next frame was the
+  peer's DISCONNECT; both builds decode it, the new one through the structure detector right after the
+  cadence miss (wb_good20: at the same 45.7 s), without the 8-12 rejected windows.
+- wb_poor15: after the turn's last frame the scan never acquired the peer's next frame, a 230-byte
+  DATA (seq 7); its best candidate, 0.2 s ahead of that frame's training, read 0.74 under QPSK's 0.90
+  bar. The structure detector acquires the frame (rho 0.80) and it decodes.
+- wb_good5_s44_misses: after the last frame of a group decoded frame by frame (its descriptor lost), the
+  scan rejected 12 windows at 155.3-158.8 s of audio and passed the next turn's descriptor; nothing
+  more was acquired until the sender's retransmission at 171 s. The structure detector finds that
+  descriptor at 155.7 s
+  (rho 0.80), the warm hand-off position-gates the group head, and the 3-frame group (seq 42, 43, 49)
+  decodes - live, that is the ACK that saves the retransmission timeout (the replay follows the
+  recorded protocol, so the resend still arrives and decodes as before).
+
+**Tests.** CTest `SyncControllerPhase` gains `test_light_search_only_on_a_due_cadence_window`: a due
+window (just-decoded frame, cursor at its end) gets the narrow warm window and leaves the group-start
+search off; a missed prediction, a prediction behind or ahead of the cursor, and no prediction each arm
+it and get no light window; an already armed controller still serves a light request. Full CTest
+(minus the GUI/TNC/OTASim real-time suites) passes; build clean, no new warnings.
+
 ## 2026-12-05: BUG-MI-RATE-FAST-FADING-OPTIMISTIC closed by measurement (no change); measure_ack_fer logs within-frame motion
 
 - `measure_ack_fer --frame-log` G lines gain a final `tcv` column: the frame's within-frame channel

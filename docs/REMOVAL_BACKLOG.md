@@ -987,6 +987,25 @@ Not touched, found on the way: `updateChannelEstimate`'s pilot-residual SNR bloc
 M<4 guard (without the forced CW, QPSK R2/3 frames are at most 8 codewords and the burst budget
 is >= 5 frames at the default base airtime ceiling; reachable only with a shorter configured ceiling).
 
+## DONE 2026-12-05 — the light-LTS scan of unknown positions and its 12-reject escalation
+
+BUG-WARM-HANDOFF-LIGHT-SEARCH-GRINDS (CHANGELOG 2026-12-05). A connected light pass runs only on the due
+warm cadence window (`frame_arrival_policy::cadenceWindowDue`); `SyncController::acquireSearchWindow`
+arms the group-start search for any other light pass. Deleted with it: the §16.4 light-reject
+escalation in `SyncController::detectConnectedLightSync` (12 rejects -> `expect_full_ofdm_anchor_`),
+`signal_policy::kConnectedOFDMReanchorEscalateStreak`, and `detectConnectedLightSync`'s `mode` argument.
+Replay corpus: 28 of 30 bundles identical, 2 decode more.
+
+**KEEP (anti-footgun):** the warm descriptor hand-off (`keepDescriptorWarmHandoff`) and its narrow
+window - every hand-off in the corpus found or position-gated its group head there; the WARM position
+gate (`acceptLightSyncCandidate`); `sync_reject_streak_` and the relax / rescue streak thresholds
+(`kConnectedOFDMLightSync{Relax,Rescue}{Streak,Floor}`: `detectFullAnchorFallback` still accumulates
+and reads the streak); `LIGHT_SEARCH_SIZE` (the wide-window reference the narrow window's thresholds
+are scaled from). Not evaluated: `seedArrivalAfterDelay` (`ModemEngine` seeds a prediction after this
+station's own OFDM transmission; a prediction ahead of the cursor now arms the group-start search
+instead of opening a light window there, so the seed may have no effect left - the replay never
+transmits, so the corpus cannot show it; decide on a GUI A/B before deleting it).
+
 ## Deprecate (divergent, not yet removed)
 
 _(none currently — R7 done, see Completed removals)_

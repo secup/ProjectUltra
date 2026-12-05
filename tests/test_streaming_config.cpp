@@ -1011,7 +1011,17 @@ void test_control_only_transition_retires_stale_data_wait_for_disconnect_ack() {
         std::min(data_tx.size(), ack_light_reference.size());
     candidate_audio.insert(candidate_audio.end(), data_tx.begin(),
                            data_tx.begin() + candidate_prefix);
-    candidate_audio.resize(candidate_audio.size() + 4800, 0.0f);
+    // With no warm prediction the connected search is the group-start (frame-structure) search:
+    // the first pass probes the leading silence and steps the cursor one search step (100 ms),
+    // the next needs a whole structure window from there. Silence after the prefix up to that,
+    // still far short of the 12-CW body.
+    constexpr size_t kSearchStepSamples = 4800;  // StreamingDecoder::CORRELATION_STEP
+    const size_t structure_window = sync::SyncController::structureSearchWindowSamples(
+        OFDMChirpWaveform(cfg).frameStructureSpanSamples());
+    candidate_audio.resize(
+        std::max(candidate_audio.size(), kSearchStepSamples + structure_window), 0.0f);
+    CHECK(candidate_audio.size() - 2400 < data_tx.size(),
+          "the candidate fixture must stay short of the whole DATA frame");
     constexpr size_t kChunk = 2400;
     decoder.feedAudio(candidate_audio.data(), candidate_audio.size());
     decoder.processBuffer();

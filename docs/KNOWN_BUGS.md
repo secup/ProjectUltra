@@ -33,20 +33,6 @@ assumes the first captured sample came at recorder start. (4) Waveform labels ar
 names ("OFDM 500 Hz", "MC-DPSK 8 carriers"; the replay parser now accepts them). The replay corpus works
 around (1)-(3) from the gate's `--record` audio and the GUI log (`tools/make_replay_bundle.sh`).
 
-### BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT (open, 2026-12-04) — P2: after a lost group, the next descriptor waits out a full data frame before it is decoded
-
-### BUG-WARM-HANDOFF-LIGHT-SEARCH-GRINDS (open, 2026-12-04) — P2: after a warm descriptor, a missed group start costs 12 light-LTS rejects before the structure search takes over
-
-After a descriptor kept warm (`decode_policy::keepDescriptorWarmHandoff`) the receiver looks for its
-group start with LIGHT-LTS windows (`use_light_search`, 9 600 samples) instead of the frame-structure
-detector, and only after 12 rejects (`kConnectedOFDMReanchorEscalateStreak`) arms the full search.
-GUI ITU Good 5 dB seed 42 (head, 8 KB): 8 such escalations and 8 retransmission timeouts; 119 of the
-122 rejects read correlation 0.16-0.17 - no LTS in the window at all (the start was not where the
-warm prediction put it), so lowering a threshold would not help. Since R15 the structure detector is
-the receiver's group-start detector everywhere else; the warm hand-off's light path is the remaining
-special case. To decide in the acquisition state machine (simplification phase 4): structure search
-in the hand-off too, or the light search bounded by the descriptor's declared span.
-
 ### BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION (open, 2026-12-04) — P3: the light-LTS acceptance threshold is keyed on the data modulation
 
 `signal_policy::lightSyncThresholds(is_coherent, ...)` with `is_coherent = (current_modulation_ ==
@@ -58,6 +44,16 @@ false-alarm budget over the window (as the structure detector's Gamma law does).
 impact today (Good 5 dB: 3 of 122 rejects at 0.53 against the 0.90 bar), but it is the
 single-modulation special case CLAUDE.md's adaptivity rule forbids, and QPSK - the low-SNR rung -
 carries the strictest bar.
+**2026-12-05 (scope narrowed by the BUG-WARM-HANDOFF-LIGHT-SEARCH-GRINDS fix):** the light LTS now
+runs only on the due warm cadence window, never on a scan of unknown positions, so the 0.90 bar no
+longer stands between a search and a frame (wb_poor15's scan rejected a 0.74 candidate and never
+acquired the frame behind it; the structure detector does). What remains keyed on the modulation:
+wideband, the narrow window's acceptance floor (QPSK/BPSK `kWarmWindowCoherentFloor` 0.50; every
+other rung 0.52 narrowed by the window ratio to 0.25) - with the WARM position gate behind it this
+picks only the timing estimate (the detected peak
+or the predicted position), not whether the frame is processed; 500 Hz (no position gate there),
+QPSK needs 0.90 (0.55 through the WARM override) where 8PSK-64QAM need 0.50. Fix direction unchanged:
+one threshold from the LTS statistic's noise law and the window's false-alarm volume.
 
 ### BUG-REPLAY-BARE-DECODER (FIXED 2026-12-04) — was P1 (tooling): `ultra_replay` decoded nothing of a current session
 
@@ -3737,6 +3733,37 @@ Current blockers:
 
 ## Fixed Bugs
 
+### BUG-WARM-HANDOFF-LIGHT-SEARCH-GRINDS (FIXED 2026-12-05) — P2: a connected receiver searched unknown positions with the light LTS, 12 rejects before the structure search took over
+
+**Symptom.** A connected OFDM receiver whose next frame was not where the warm cadence predicted kept
+searching with LIGHT-LTS windows (`use_light_search`, 9 600 samples, 100 ms steps; thresholds 0.90 for
+QPSK/BPSK, 0.52 otherwise, relaxed at reject streaks 5/8) and armed the frame-structure (group-start)
+search only after 12 rejects (`kConnectedOFDMReanchorEscalateStreak`): ~1.2 s of audio searched by a
+detector without a false-alarm budget, long enough to pass the next turn's descriptor. GUI ITU Good
+5 dB seed 42 (8 KB): 8 escalations, 8 retransmission timeouts; 119 of 122 rejects at correlation
+0.16-0.17 (no LTS in the window).
+**Cause (replay corpus).** The light-LTS detector did two jobs: the warm cadence window (the frame
+contiguous with the last one decoded, at a known position, +-20 ms, with the WARM position gate) and a
+scan of unknown positions once that prediction was spent - the group-start detector's job since R15.
+In all 5 corpus bundles that ground (wb_good10_cfo7, wb_good20_cfo7, wb_poor15, wb_good5_s44_misses:
+12 rejects + an escalation each; wb_dip0: 8 rejects) the trigger was a DATA frame decoded on the
+per-frame path (a structure lock on a member after a lost descriptor, or a turn's last frame): the
+cadence then predicted a contiguous frame that was not on the air, its position-gated decode failed, and
+the scan began. wb_good5_s44_misses: the scan passed the next turn's descriptor at 155.7 s (rejects
+at 155.3-158.8 s of audio, then nothing until the sender's retransmission at 171 s). wb_poor15: the
+scan never acquired the peer's next frame (its best candidate read 0.74 under QPSK's 0.90 bar). Every
+warm DESCRIPTOR hand-off in the corpus found or position-gated its group head in the cadence window:
+that path was right.
+**Fix.** `frame_arrival_policy::cadenceWindowDue`: the light LTS runs only when the warm cadence window
+is due (the plan active or waiting for its samples, no miss since the last decoded frame);
+`SyncController::acquireSearchWindow` arms the group-start search for any other light pass (under the
+ring lock, atomically with the plan) and returns no window. The 12-reject escalation and its constant
+are deleted (unreachable: one light pass per prediction). Replay corpus: 28 of 30 bundles identical;
+wb_good5_s44_misses BRAVO decodes the descriptor and its 3-frame group the scan missed (groups 7/13 ->
+8/14 complete, members 53 -> 56), wb_poor15 BRAVO decodes the frame the scan missed (+1 DATA);
+light-LTS rejects 56 -> 0, escalations 4 -> 0 corpus-wide. CTest `SyncControllerPhase`
+(`test_light_search_only_on_a_due_cadence_window`). CHANGELOG 2026-12-05 has the table.
+
 ### BUG-MI-RATE-FAST-FADING-OPTIMISTIC (CLOSED 2026-12-05, hypothesis refuted by measurement) — P3: the per-carrier effective SNR averages each carrier over the whole frame, so fast fading inside a frame reads optimistic
 
 The multi-carrier effective SNR (INV-RATE-EVM-004) measures one SNR per carrier per frame. On fast fading
@@ -3979,6 +4006,12 @@ group's air span (descriptor end + anchor + N member strides): a lock past it ca
 the full anchor; frame count), and the member wait applies only to a lock before start + (N+1)
 member strides (`streaming_decode_policy::structureLockInDeclaredGroup`, CTest
 StreamingDecodePolicy). `have_burst_descriptor_` keeps its meaning (the transfer's geometry latch).
+**2026-12-05:** an empty "(open)" heading of this bug in Active Issues (re-added by the replay-corpus
+commit e81adb89, two minutes after this fix, c001ebea) was removed; the fix is in the code. The replay
+corpus never meets the condition (no "Structure lock past the declared group" in its 30 bundles, at
+8a19eb9d or after BUG-WARM-HANDOFF-LIGHT-SEARCH-GRINDS), and every descriptor a structure lock found
+there decodes right after its lock: the latch is cleared at each delivered group's end, so only a lost
+group leaves it set - the case the span bound covers.
 
 ### BUG-REPAIR-TURN-PHANTOM-ANCHOR (FIXED 2026-12-04) — P2: an ACK-revealed repair group went out short by a phantom 1.2 s anchor reserve
 

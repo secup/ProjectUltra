@@ -185,18 +185,6 @@ inline constexpr uint64_t kConnectedOFDMLightSyncRescueStreak = 8;
 inline constexpr float kConnectedOFDMLightSyncRelaxFloor = 0.40f;
 inline constexpr float kConnectedOFDMLightSyncRescueFloor = 0.35f;
 
-// Light-reject escalation: after this many consecutive light-LTS rejects at a group
-// boundary, the warm/light path has clearly failed to re-acquire (e.g. coherent
-// QPSK stuck at the 0.90 gate, or the next group simply isn't where warm
-// predicted). Arm a full chirp+LTS re-anchor so the receiver catches the
-// sender's RESEND anchor (the sender sets force_full_preamble on resends) and,
-// via the full-anchor path, also drops to the 0.52 differential threshold that
-// can admit a still-arriving first-attempt light frame. Chosen well above the
-// relax/rescue streaks (5/8) so warm relaxation gets its chance first, and far
-// below the airtime of one ACK-timeout cycle so the receiver is armed before
-// the resend lands.
-inline constexpr uint64_t kConnectedOFDMReanchorEscalateStreak = 12;
-
 // WARM contiguous-data position floor (sync audit §9.7). A coherent group-start
 // frame in the warm narrow window is contiguous with a just-decoded chirp
 // anchor (the descriptor), so its timing is already known — the cold 0.90 gate
@@ -205,8 +193,8 @@ inline constexpr uint64_t kConnectedOFDMReanchorEscalateStreak = 12;
 // 0.55-0.91 on Good@20 seed 1); the narrow predicted window has tiny
 // false-alarm volume, so acceptance is position + LDPC gated, floored just
 // above the data-autocorrelation noise ceiling (~0.45; real faded group-start
-// data sits at 0.52-0.61). Deeper fades (< floor) are handled by the
-// light-reject chirp re-anchor escalation.
+// data sits at 0.52-0.61). Deeper fades (< floor) are processed at the predicted
+// position (the WARM position gate); a miss there hands over to the group-start search.
 inline constexpr float kWarmWindowCoherentFloor = 0.50f;
 
 inline float deriveNarrowWindowMagnitudeThreshold(float wide_window_threshold,
