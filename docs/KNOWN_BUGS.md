@@ -1296,6 +1296,13 @@ aggregate throughput cost is UNMEASURED. Establish it with a proper interleaved 
 scale-invariant discriminator exists to A/B against — do not budget a gain from it before
 then.
 
+### BUG-PING-NARROW-CALL-WINDOW-MISPLACED (open, 2026-12-06) — P2: a wideband station sometimes calls a 500 Hz caller's PING a frame
+`tools/tnc_scenario.py --scenario bw_switch --seed 45` (AWGN 10): the first 500 Hz PING is not answered; ALPHA's second PING, 21 s later, is.
+- BRAVO's wideband MC-DPSK searcher locks the narrowband chirp (`gap=54202 expected=52800 gap_error=1402`) and places the PING window from that lock.
+- The spectral verdict (INV-PING-SPECTRAL-001, 1b899659) reads it as a payload: `dpsk_x=27.0 thr=26.1`. The old level test would have said silence (in-band 0.468 < 0.5).
+- Likely the window holds the narrowband chirp's down-sweep, which lies on the 500 Hz handshake carriers.
+- Seeds 42-44 answered. The GUI race of 1b899659 forced both stations to OFDM_NARROW, so the narrowband detector did the lock and this path went untested.
+
 ## Release Blockers
 
 An issue is release-blocking if it causes any of:
@@ -1485,7 +1492,12 @@ Moderate that the GUI does not.
   - AWGN 20, Good 10, 500 Hz Good 10, AWGN -5 and Good -3: identical.
 - **Replay:** the three bundles whose recorded ACKs echo epoch 1-2 change, as predicted.
 
-### BUG-DISCONNECT-GRACE-DEAF-TO-PING (FIXED 2026-12-06 on the TNC proof; GUI proof pending) — was P2: after a remote DISCONNECT the responder ignored every PING for the whole close grace
+### BUG-DISCONNECT-GRACE-DEAF-TO-PING (FIXED 2026-12-06) — was P2: after a remote DISCONNECT the responder ignored every PING for the whole close grace
+
+**GUI A/B (2026-12-06, --cfo-hz 7.3, 1-4 KB, ea23b77d vs 00ca6d58)** of the first-PING listen-before-talk on every connect.
+- **Connect times:** identical on AWGN 20, Good 10, 500 Hz AWGN 10, AWGN -10, the 80m QRN bed at 3 dB (3 seeds) and -6 dB, and 500 Hz QRN 6 dB. ITU Good -3 connected faster, 68.6 -> 35.8 s.
+- **TNC, seed 45:** reconnect connect2 21.8 s; bw_switch connect_wide 16.8 s.
+- **Unrelated:** that run's 500 Hz first PING was missed by the spectral PING verdict, a separate regression (BUG-PING-NARROW-CALL-WINDOW-MISPLACED).
 
 **FIXED 2026-12-06** (CTests `CloseGracePing`, `ConnectionAdaptive`, `UltraGuiOtaClient`; INV-CLOSE-GRACE-PING-001,
 INV-PING-LBT-001). While a close grace runs, a third decoder runs the idle receiver beside the session's

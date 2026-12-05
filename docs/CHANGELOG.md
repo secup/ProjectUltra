@@ -10,6 +10,12 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: GUI proof for the close-grace PING fix (now 00ca6d58)
+
+The first PING now listens before it keys. Connect times on the GUI gate are unchanged across clean, fading, -10 dB, QRN and 500 Hz cases; ITU Good -3 connected faster (68.6 -> 35.8 s). TNC: the redial after a remote DISCONNECT drops from 38-44 s to ~20 s, and a wideband call after a 500 Hz session from ~87 s to ~17 s.
+
+Found on the way: a wideband station sometimes misses a 500 Hz caller's first PING. Its wideband detector locks the narrowband chirp with a 1402-sample gap error, and the spectral verdict reads the misplaced window as a payload (dpsk_x 27.0 against thr 26.1). Logged as BUG-PING-NARROW-CALL-WINDOW-MISPLACED; a fix is in progress.
+
 ## 2026-12-06: the triage's ten measurements (GUI, ~90 runs on main 4388e0b5)
 
 **Closed on their own settle rules:**
