@@ -3,6 +3,7 @@
 #include "ultra/build_info.hpp"
 #include "ultra/logging.hpp"
 
+#include <map>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -820,35 +821,78 @@ void DiagnosticsRecorder::cleanupStorage() {
     // artifacts. Capping at 64 MB (1x AudioRing) made the cleanup eat
     // the just-saved report whenever sessions/ alone exceeded the cap.
     constexpr uintmax_t kStorageCapBytes = AudioRing::kHardCapBytes * 8;
+    constexpr size_t kMaxSessions = 100;
     if (diagnostics_dir_.empty()) {
         return;
     }
 
+    // A session is a directory sessions/<id>/ (audio/, config/, events/, system/) plus, beside it,
+    // its journal and summary files session-<utc>-<first 6 hex of id>.jsonl / .txt. Until 2026-12-05
+    // only the two files were ever evicted and the directories - the session audio - stayed
+    // forever: 27,653 sessions, 44 GB on a developer machine (BUG-DIAG-SESSION-DIRS-NEVER-PRUNED).
+    // Eviction removes the whole session; the current one is always kept. A journal whose
+    // directory is gone (older layout) is a session of its own.
     struct SessionCandidate {
+        fs::path dir;
         fs::path journal;
         fs::path summary;
-        fs::file_time_type time;
+        fs::file_time_type time{};
         uintmax_t size = 0;
+        bool current = false;
     };
     std::error_code ec;
     auto collectSessions = [&]() {
         std::vector<SessionCandidate> sessions;
         const fs::path sessions_dir = diagnostics_dir_ / "sessions";
         if (!fs::exists(sessions_dir, ec)) return sessions;
+        std::map<std::string, size_t> by_short_id;
+        std::vector<fs::directory_entry> journals;
         for (const auto& entry : fs::directory_iterator(sessions_dir, ec)) {
-            if (!entry.is_regular_file(ec)) continue;
-            const auto path = entry.path();
-            const std::string filename = path.filename().string();
-            if (filename.rfind("session-", 0) != 0 || path.extension() != ".jsonl") {
-                continue;
+            if (entry.is_directory(ec)) {
+                SessionCandidate c;
+                c.dir = entry.path();
+                c.time = entry.last_write_time(ec);
+                c.size = directorySize(c.dir);
+                c.current = c.dir == session_dir_;
+                const std::string name = c.dir.filename().string();
+                by_short_id[name.substr(0, std::min<size_t>(6, name.size()))] = sessions.size();
+                sessions.push_back(std::move(c));
+            } else if (entry.is_regular_file(ec)) {
+                const std::string filename = entry.path().filename().string();
+                if (filename.rfind("session-", 0) == 0 && entry.path().extension() == ".jsonl") {
+                    journals.push_back(entry);
+                }
             }
-            fs::path summary = path;
+        }
+        for (const auto& entry : journals) {
+            fs::path summary = entry.path();
             summary.replace_extension(".txt");
-            uintmax_t sz = entry.file_size(ec);
-            uintmax_t summary_sz = fs::exists(summary, ec) ? fs::file_size(summary, ec) : 0;
-            sessions.push_back({path, summary, entry.last_write_time(ec), sz + summary_sz});
+            const uintmax_t size = entry.file_size(ec) +
+                                   (fs::exists(summary, ec) ? fs::file_size(summary, ec) : 0);
+            const std::string stem = entry.path().stem().string();
+            const size_t dash = stem.rfind('-');
+            const auto paired = dash == std::string::npos ? by_short_id.end()
+                                                          : by_short_id.find(stem.substr(dash + 1));
+            SessionCandidate* c = nullptr;
+            if (paired != by_short_id.end() && sessions[paired->second].journal.empty()) {
+                c = &sessions[paired->second];
+            } else {
+                sessions.emplace_back();
+                c = &sessions.back();
+                c->time = entry.last_write_time(ec);
+            }
+            c->journal = entry.path();
+            c->summary = summary;
+            c->size += size;
+            c->time = std::max(c->time, entry.last_write_time(ec));
+            c->current = c->current || entry.path() == session_journal_path_;
         }
         return sessions;
+    };
+    auto removeSession = [&](const SessionCandidate& s) {
+        if (!s.dir.empty()) fs::remove_all(s.dir, ec);
+        if (!s.journal.empty()) fs::remove(s.journal, ec);
+        if (!s.summary.empty()) fs::remove(s.summary, ec);
     };
 
     // Pass 1: age/count limits (current session is always preserved).
@@ -860,13 +904,12 @@ void DiagnosticsRecorder::cleanupStorage() {
                   });
         const auto cutoff = fs::file_time_type::clock::now() - std::chrono::hours(24 * 30);
         for (size_t i = 0; i < sessions.size(); ++i) {
-            const bool too_many = i >= 100;
+            const bool too_many = i >= kMaxSessions;
             const bool too_old = sessions[i].time < cutoff;
-            if ((!too_many && !too_old) || sessions[i].journal == session_journal_path_) {
+            if ((!too_many && !too_old) || sessions[i].current) {
                 continue;
             }
-            fs::remove(sessions[i].journal, ec);
-            fs::remove(sessions[i].summary, ec);
+            removeSession(sessions[i]);
         }
     }
 
@@ -885,9 +928,8 @@ void DiagnosticsRecorder::cleanupStorage() {
                   });
         for (const auto& s : sessions) {
             if (total <= kStorageCapBytes) break;
-            if (s.journal == session_journal_path_) continue;
-            fs::remove(s.journal, ec);
-            fs::remove(s.summary, ec);
+            if (s.current) continue;
+            removeSession(s);
             total = s.size < total ? total - s.size : 0;
             emitText("diagnostics", "diagnostics.cleanup", "{\"removed\":\"old_session\"}");
         }

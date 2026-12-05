@@ -10,6 +10,35 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-05: diagnostics retention evicts whole sessions; test runs no longer record into the operator's Library (BUG-DIAG-SESSION-DIRS-NEVER-PRUNED)
+
+**Broken:** a diagnostics session is a directory `sessions/<id>/` (audio, config, events, system)
+plus its journal and summary files `session-<utc>-<id[0:6]>.jsonl / .txt`. `DiagnosticsRecorder::cleanupStorage`
+counted, aged and evicted only those two files. The directories, with the session audio, were never
+removed, so the storage cap (2 GB) and the 100-session / 30-day limits never applied to the bulk. On
+a developer machine: 27,653 session directories, 44 GB in `~/Library/Application Support/ProjectUltra`.
+Most came from test runs: `tools/tnc_scenario.py` and CTest UltraTncSimAudio launched `ultra_tnc` with
+the operator's HOME, so every TNC sweep station recorded into the real Library. The GUI gate already
+gave each station its own `ULTRA_DIAGNOSTICS_DIR`. An operator's own sessions (one per GUI/TNC start)
+would have grown the same way without bound.
+
+**Changed:**
+- `cleanupStorage` builds whole sessions: each directory paired with its journal by the id prefix;
+  a journal without a directory counts as a session of its own.
+- Every pass (count 100, age 30 days, 2 GB cap) removes the directory (`remove_all`) with its files.
+  The current session is always kept.
+- `tools/tnc_scenario.py` gives each station `ULTRA_DIAGNOSTICS_DIR=<run out>/diagnostics/<station>`.
+- CTest UltraTncSimAudio records into the build tree.
+- The first start of a fixed build on a bloated machine prunes the backlog once, at startup.
+
+**Verified:**
+- `Diagnostics` new case: 130 sessions 0-129 h old plus one 40 days old, then the recorder starts.
+  Exactly 100 directories remain (its own among them); the 31 oldest and the 40-day one are gone,
+  directory and journal alike. 47/47 checks.
+- ctest 129/129.
+- TncScenarioShort passes, its stations record under `build/tnc_scenarios/Short/short/diagnostics`,
+  and the Library gains no session.
+
 ## 2026-12-05: a forced modulation the OFDM band cannot carry is committed as what it carries (BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT)
 
 **Broken:** a forced DQPSK/D8PSK profile, or QAM256, could commit itself to an OFDM session. Entry

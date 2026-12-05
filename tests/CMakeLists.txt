@@ -989,6 +989,9 @@ if(TARGET ota_simulator)
         set_tests_properties(UltraTncSimAudio PROPERTIES
             # Re-enabled 2026-06-02 — TNC migrated onto ModemEngine (shared with the GUI)
             # and now delivers an 8 KB file CRC-clean over OTASim via burst transport.
+            # Its ultra_tnc stations record diagnostics into the build tree, never the operator's
+            # Library (BUG-DIAG-SESSION-DIRS-NEVER-PRUNED).
+            ENVIRONMENT "ULTRA_DIAGNOSTICS_DIR=${CMAKE_BINARY_DIR}/test_diagnostics/UltraTncSimAudio"
             TIMEOUT 300
             RUN_SERIAL TRUE
             LABELS regression)

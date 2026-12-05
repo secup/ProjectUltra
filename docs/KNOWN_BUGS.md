@@ -3743,6 +3743,14 @@ Current blockers:
 
 ## Fixed Bugs
 
+### BUG-DIAG-SESSION-DIRS-NEVER-PRUNED (FIXED 2026-12-05) — P1 for operators' disks: diagnostics retention never removed session directories
+Retention evicted a session's journal and summary files but not its `sessions/<id>/` directory (the
+audio), so the 2 GB cap and the 100-session / 30-day limits never bounded the storage: 27,653
+sessions, 44 GB found on a developer machine, most from TNC test sweeps recording into the real
+Library. Fix: whole-session eviction in `DiagnosticsRecorder::cleanupStorage`; tnc_scenario.py and
+UltraTncSimAudio record into their own directories (CHANGELOG 2026-12-05). Test: `Diagnostics`
+(`test_retention_prunes_session_directories`).
+
 ### BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT (FIXED 2026-12-05) — P3 (forced profiles only; `ultra_tnc --mod dqpsk` is one): a forced DQPSK/D8PSK profile on an OFDM session runs QPSK on the air while the protocol prices DQPSK/D8PSK
 
 OFDM is coherent-only: `isSupportedChirpModulation` rejects DBPSK/DQPSK/D8PSK and the waveform's

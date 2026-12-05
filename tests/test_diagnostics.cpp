@@ -5,6 +5,8 @@
 #include "diagnostics/session_summary.hpp"
 #include "helpers/temp_dir.hpp"
 
+#include <chrono>
+#include <cstdio>
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -216,6 +218,67 @@ void test_tombstone_parser() {
 
 } // namespace
 
+// BUG-DIAG-SESSION-DIRS-NEVER-PRUNED: retention evicts whole sessions - the directory with the
+// audio, plus the journal and summary files beside it - not only the two files. 130 sessions 0..129 h
+// old and one 40 days old, then the recorder starts its own: the newest 100 survive (the recorder's
+// among them), the 31 oldest and the 40-day one are gone, directory and journal alike.
+void test_retention_prunes_session_directories() {
+    namespace fs = std::filesystem;
+    ultra::test::TempDir tmp("ultra_diag_retention");
+    CHECK(tmp.valid(), "temp dir should be available");
+#ifndef _WIN32
+    setenv("ULTRA_DIAGNOSTICS_DIR", tmp.path().string().c_str(), 1);
+#endif
+    const fs::path sessions = tmp.path() / "sessions";
+    fs::create_directories(sessions);
+    const auto now = fs::file_time_type::clock::now();
+    auto makeSession = [&](const std::string& id, std::chrono::hours age) {
+        const fs::path dir = sessions / id;
+        fs::create_directories(dir / "audio");
+        std::ofstream(dir / "audio" / "rx_48k_s16.wav") << std::string(1000, 'x');
+        const fs::path journal = sessions / ("session-20261101T000000Z-" + id.substr(0, 6) + ".jsonl");
+        std::ofstream(journal) << "{}\n";
+        fs::last_write_time(dir / "audio" / "rx_48k_s16.wav", now - age);
+        fs::last_write_time(dir, now - age);
+        fs::last_write_time(journal, now - age);
+        return std::make_pair(dir, journal);
+    };
+    std::vector<std::pair<fs::path, fs::path>> made;
+    for (int i = 0; i < 130; ++i) {
+        char id[16];
+        std::snprintf(id, sizeof id, "%06x%06x", 0x100000 + i, i);
+        made.push_back(makeSession(id, std::chrono::hours(i)));
+    }
+    const auto ancient = makeSession("aaaaaa000000", std::chrono::hours(24 * 40));
+
+    ultra::diagnostics::SessionMeta meta;
+    meta.app_name = "test";
+    meta.station_role = "unit";
+    meta.callsign = "N0CALL";
+    auto& recorder = ultra::diagnostics::DiagnosticsRecorder::instance();
+    recorder.start(meta);  // cleanupStorage runs here
+
+    size_t dirs = 0;
+    for (const auto& e : fs::directory_iterator(sessions)) dirs += e.is_directory() ? 1 : 0;
+    bool newest_kept = true, oldest_gone = true;
+    for (int i = 0; i < 130; ++i) {
+        const bool exists = fs::exists(made[i].first) && fs::exists(made[i].second);
+        const bool gone = !fs::exists(made[i].first) && !fs::exists(made[i].second);
+        if (i < 99 && !exists) newest_kept = false;
+        if (i >= 99 && !gone) oldest_gone = false;
+    }
+    std::cout << "  retention: " << dirs << " session directories after start\n";
+    CHECK(dirs == 100, "the newest 100 sessions survive, the recorder's own among them");
+    CHECK(newest_kept, "the 99 newest older sessions keep their directory and journal");
+    CHECK(oldest_gone, "the 31 oldest sessions lose their directory AND journal");
+    CHECK(!fs::exists(ancient.first) && !fs::exists(ancient.second),
+          "a session older than 30 days is gone");
+    recorder.stop();
+#ifndef _WIN32
+    unsetenv("ULTRA_DIAGNOSTICS_DIR");
+#endif
+}
+
 int main() {
     test_audio_ring_drop_counter();
     test_event_buffer_wraparound();
@@ -224,6 +287,7 @@ int main() {
     test_session_summary_connected_fixture();
     test_session_summary_failed_handshake_fixture();
     test_recorder_writes_journal_and_summary();
+    test_retention_prunes_session_directories();
     test_tombstone_parser();
 
     if (tests_failed != 0) {

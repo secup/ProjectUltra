@@ -285,6 +285,10 @@ class Rig:
                     port = free_port_pair()
                 path = os.path.join(self.out, f"{name}.stdout")
                 stdout = open(path, "w")
+                # Each station records diagnostics into this run's output, never the operator's
+                # Library (BUG-DIAG-SESSION-DIRS-NEVER-PRUNED: TNC sweeps had left 27k sessions there).
+                station_env = dict(env)
+                station_env["ULTRA_DIAGNOSTICS_DIR"] = os.path.join(self.out, "diagnostics", name)
                 p = subprocess.Popen(
                     [os.path.join(BUILD, "ultra_tnc"), "--sim-audio",
                      "--ota-host", grpc, "--token", f"{name}_tok", "--station-id", call,
@@ -296,7 +300,7 @@ class Rig:
                         [] if self.args.vox_unannounced else station_vox_args(self.args.vox))
                     + (["--console"] if name in self.console else []),
                     stdin=subprocess.PIPE if name in self.console else subprocess.DEVNULL,
-                    stdout=stdout, stderr=subprocess.STDOUT, env=env)
+                    stdout=stdout, stderr=subprocess.STDOUT, env=station_env)
                 deadline = time.monotonic() + 20
                 up = False
                 while time.monotonic() < deadline:
