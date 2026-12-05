@@ -2,8 +2,8 @@
 //
 // WHY THIS EXISTS
 // ---------------
-// src/gui/app.cpp adds connection_policy::kOfdmLegacyAnchorScaleOffsetDb (+8.70 dB) to
-// OFDM-sourced SNR before consulting symbolMsForSNR(). That offset is a COMPATIBILITY SHIM,
+// src/gui/app.cpp added connection_policy::kOfdmLegacyAnchorScaleOffsetDb (+8.70 dB, deleted
+// 2026-12-06) to OFDM-sourced SNR before consulting symbolMsForSNR(). That offset was a COMPATIBILITY SHIM,
 // not a physical quantity: the OFDM SNR estimator used to read ~8.7 dB high (a chirp-power
 // conversion error, LS |h|^2 inflation, a guard-bin under-read and fading optimism), those
 // bugs were fixed at source on 2026-07-07, and the staircase EDGES were left tuned to the

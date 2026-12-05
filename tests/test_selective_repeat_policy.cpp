@@ -141,22 +141,6 @@ void test_hole_and_repeat_policy() {
           "cooldown should block fast retransmit");
 }
 
-void test_ack_repeat_policy() {
-    CHECK(ackRepeatDelayForCopy(100, 2) == 100,
-          "first delayed ACK repeat should use configured delay");
-    CHECK(ackRepeatDelayForCopy(100, 3) == 300,
-          "later ACK repeat should use wider spacing");
-    CHECK(ackRepeatDelayWithHalfDuplexGuard(100, 5000, false) == 100,
-          "unguarded ACK repeat should stay prompt");
-    CHECK(ackRepeatDelayWithHalfDuplexGuard(100, 5000, true) == 5100,
-          "guarded ACK repeat should wait past peer burst guard");
-
-    const int jitter = ackRepeatJitterMs(7, 0x1234, 2);
-    CHECK(jitter >= -30 && jitter <= 30, "ACK repeat jitter should stay bounded");
-    CHECK(ackRepeatJitterMs(7, 0x1234, 2) == jitter,
-          "ACK repeat jitter should be deterministic");
-}
-
 void test_rtt_rto_policy() {
     CHECK(rttSampleMs(1000, 900) == 100, "RTT sample should be elapsed time");
     CHECK(rttSampleMs(900, 1000) == 0, "RTT sample should reject time reversal");
@@ -203,7 +187,6 @@ int main() {
     test_ack_dedup_policy();
     test_sack_timer_policy();
     test_hole_and_repeat_policy();
-    test_ack_repeat_policy();
     test_rtt_rto_policy();
 
     if (tests_failed != 0) {

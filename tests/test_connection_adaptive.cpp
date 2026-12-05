@@ -644,14 +644,6 @@ struct ConnectionAdaptiveTestAccess {
         c.last_data_burst_end_valid_ = false;
     }
 
-    static int arqAckRepeatCount(const Connection& c) {
-        return c.arq_.getAckRepeatCount();
-    }
-
-    static uint32_t arqAckRepeatDelay(const Connection& c) {
-        return c.arq_.getAckRepeatDelay();
-    }
-
     static void forceCodeRate(Connection& c, CodeRate rate) {
         c.config_.forced_code_rate = rate;
     }
@@ -1037,7 +1029,6 @@ void test_local_mode_change_timeout_keeps_current_arq_mode() {
             Modulation::QPSK, CodeRate::R1_4,
             /*window_size=*/1,
             connection_policy::kCarrierSenseSackCoalesceMs,
-            /*ack_repeat_count=*/1,
             /*cw_count=*/1);
     CHECK(expected_control_ms == 8000,
           "QPSK-R1/4 single-control deadline should retain the proven 8 s floor");
@@ -1143,9 +1134,7 @@ void test_remote_mode_change_ack_is_single_by_default() {
     // One prompt ACK preserves the clean success path. The pending sender supplies
     // useful time diversity with an 8 s request retry; receiver ACK copies at
     // ~0.25/0.83 s were both inside one 2.34 s measured fade and can collide with
-    // resumed DATA after copy 1 succeeds.
-    CHECK(ConnectionAdaptiveTestAccess::arqAckRepeatCount(c) == 1,
-          "tone-burst OFDM path uses a single prompt DATA ack (no diversity chain)");
+    // resumed DATA after copy 1 succeeds (the ACK repeat was deleted 2026-12-06).
 
     auto frame = v2::ControlFrame::makeModeChange(
         "K2DEF", "W1ABC", 44, Modulation::QPSK, CodeRate::R1_2,
@@ -1155,10 +1144,9 @@ void test_remote_mode_change_ack_is_single_by_default() {
     CHECK(tx_frames.size() == 1,
           "remote MODE_CHANGE should send the first ACK immediately");
 
-    const uint32_t drain_ms =
-        selective_repeat_arq_policy::ackRepeatDelayForCopy(
-            ConnectionAdaptiveTestAccess::arqAckRepeatDelay(c), 3) +
-        selective_repeat_arq_policy::kAckRepeatMaxJitterMs;
+    // Past where the deleted repeat's third copy fell (3 x one control ACK's airtime + 60 ms,
+    // + 30 ms jitter), well inside the 8 s MODE_CHANGE retry.
+    constexpr uint32_t drain_ms = 2000;
     c.tick(drain_ms);
 
     CHECK(tx_frames.size() == 1,
@@ -1310,7 +1298,6 @@ void test_wide_ofdm_configures_short_tail_sack_delay() {
                   Modulation::QPSK, CodeRate::R1_4,
                   ConnectionAdaptiveTestAccess::arqWindow(c),
                   sliding_delay,
-                  ConnectionAdaptiveTestAccess::arqAckRepeatCount(c),
                   v2::kDefaultFixedFrameCodewords),
           "wide OFDM ACK timeout should remain derived from the long physical SACK hold");
 }
@@ -2260,7 +2247,7 @@ void test_latent_rate_consumes_exact_group_geometry_and_resets_per_qso() {
     Connection c;
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
         c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
-    c.setBurstChannelObservation(20.0f, 0.30f, 0.8f, true, 0.1f);
+    c.noteBurstChannelMeasured();
 
     const uint8_t rung = coherentRungIndexFor(Modulation::QPSK, CodeRate::R2_3);
     // Seeded exactly like production (latentSeedXForRung), so the check is about the 6/8
@@ -2296,7 +2283,7 @@ void test_latent_rate_consumes_exact_group_geometry_and_resets_per_qso() {
     Connection capped;
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
         capped, CodeRate::R1_2, 20.0f, 0.30f, Modulation::QPSK);
-    capped.setBurstChannelObservation(20.0f, 0.30f, 0.8f, true, 0.1f);
+    capped.noteBurstChannelMeasured();
     const uint8_t automatic_rung =
         coherentRungIndexFor(Modulation::QPSK, CodeRate::R3_4);
     ConnectionAdaptiveTestAccess::setLatentBootstrapRung(capped, automatic_rung);
@@ -2338,7 +2325,7 @@ void test_latent_rate_consumes_exact_group_geometry_and_resets_per_qso() {
     // state manufactured before the callback boundary cannot leak it into the new QSO.
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
         c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
-    c.setBurstChannelObservation(20.0f, 0.30f, 0.8f, true, 0.1f);
+    c.noteBurstChannelMeasured();
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
         c, false, 0.75f, false, 0.75f, 6, 8);
     ConnectionAdaptiveTestAccess::setBurstCleanGroupStreak(c, 2);
@@ -2367,7 +2354,7 @@ void test_latent_unproven_verdict_keeps_the_last_command() {
     Connection c;
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
         c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
-    c.setBurstChannelObservation(5.0f, 0.50f, 0.8f, true, 0.1f);
+    c.noteBurstChannelMeasured();
     for (int i = 0; i < 3; ++i) {
         const uint8_t cmd = ConnectionAdaptiveTestAccess::rxAuthorityCommand(c);
         if (cmd != kRungIdxNone && cmd < r23) break;
@@ -2393,7 +2380,7 @@ void test_latent_unproven_verdict_keeps_the_last_command() {
     Connection fresh;
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
         fresh, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
-    fresh.setBurstChannelObservation(5.0f, 0.50f, 0.8f, true, 0.1f);
+    fresh.noteBurstChannelMeasured();
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
         fresh, false, 0.0f, false, -1.0f, 0, 0, /*geometry_proven=*/false);
     CHECK(ConnectionAdaptiveTestAccess::rxAuthorityCommand(fresh) == r23,
@@ -2413,7 +2400,7 @@ void test_latent_startup_probe_is_one_group_and_fails_closed() {
     auto make_startup = [](Connection& c) {
         ConnectionAdaptiveTestAccess::makeConnectedOFDM(
             c, CodeRate::R1_2, 20.0f, 0.30f, Modulation::QPSK);
-        c.setBurstChannelObservation(20.0f, 0.30f, 0.8f, true, 0.1f);
+        c.noteBurstChannelMeasured();
         ConnectionAdaptiveTestAccess::setLatentBootstrapRung(c, kRungIdxQpskR14);
     };
 

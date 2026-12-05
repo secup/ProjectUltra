@@ -119,8 +119,8 @@ float modemReferenceNoiseStddev(float snr_db);
 // retains, and kModemBroadbandToInBandSnrOffsetDb is 10*log10 of its reciprocal.
 //
 // IMPORTANT: this is a NOISE-REFERENCING CONVENTION, not a stage in the RX signal
-// path. ModemEngine constructs and resets an rx_filter_ but never applies it; only
-// tx_filter_ is applied. Do not mistake this for receive filtering.
+// path: ModemEngine's receive path has no band filter (only its tx_filter_ exists). Do not
+// mistake this for receive filtering.
 std::vector<float> modemBandpassFirCoefficients();
 const char* channelTypeName(ChannelType type);
 std::optional<ChannelType> parseChannelType(std::string_view value);

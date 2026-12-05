@@ -775,8 +775,7 @@ uint64_t Connection::followDownCrossingMs(bool receiver_side) const {
         target.cw_count);
     const size_t window = connection_policy::mcDpskWindowSizeForTiming(timing);
     const uint32_t rto_m = connection_policy::computeMCDPSKAckTimeoutMs(
-        timing, window, connection_policy::mcDpskPartialSackHoldMs(timing),
-        connection_policy::kCarrierSenseAckRepeatCount);
+        timing, window, connection_policy::mcDpskPartialSackHoldMs(timing));
     const size_t payload = mcdpsk_frame::payloadCapacity(target.cw_count, target.code_rate);
     const auto cost = connection_policy::followReturnCost(rto_o, window, payload, rto_m,
                                                           timing.data_ms, timing.ack_ms);

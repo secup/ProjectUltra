@@ -418,7 +418,6 @@ bool test_connection_establishment() {
 
     ConnectionConfig config;
     config.auto_accept = true;
-    config.connect_timeout_ms = 5000;
     config.connect_retries = 3;
 
     ProtocolEngine stationA(config);
@@ -460,7 +459,6 @@ bool test_disconnect_and_abort_return_to_idle() {
 
     ConnectionConfig config;
     config.auto_accept = true;
-    config.connect_timeout_ms = 5000;
     config.connect_retries = 3;
 
     // 1. DISCONNECT in the PING phase cancels the attempt (it was a no-op in PROBING, so the

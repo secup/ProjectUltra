@@ -594,31 +594,13 @@ uint32_t Connection::responderHandshakeFailSafeMs() const {
     return static_cast<uint32_t>(std::min<uint64_t>(failsafe_ms, 0xFFFFFFFFull));
 }
 
-uint32_t Connection::dataTurnAckDiversityGuardMs(const v2::ControlFrame& ack) const {
+uint32_t Connection::dataTurnAckGuardMs() const {
     const uint32_t control_airtime_ms = currentControlFrameAirtimeMs();
-    uint64_t guard_ms = static_cast<uint64_t>(control_airtime_ms / 2) +
-                        connection_policy::kCarrierSenseSackCoalesceMs;
-
-    const auto ack_payload = v2::NackPayload::decode(ack.payload);
-    const bool ack_has_final = (ack.flags & v2::Flags::FINAL) != 0;
-    const bool guard_half_duplex_repeat =
-        ack_payload.cw_bitmap == 0 && !ack_has_final;
-    const uint32_t repeat_tail_ms =
-        selective_repeat_arq_policy::ackRepeatTailGuardMs(
-            control_airtime_ms,
-            arq_.getAckRepeatPeerBurstGuardMs(),
-            arq_.getAckRepeatDelay(),
-            arq_.getAckRepeatCount(),
-            guard_half_duplex_repeat);
-    if (repeat_tail_ms > 0) {
-        guard_ms = std::max<uint64_t>(
-            guard_ms,
-            static_cast<uint64_t>(repeat_tail_ms) +
-                connection_policy::kCarrierSenseSackCoalesceMs);
-    }
+    const uint64_t guard_ms = static_cast<uint64_t>(control_airtime_ms / 2) +
+                              connection_policy::kCarrierSenseSackCoalesceMs;
 
     return static_cast<uint32_t>(std::min<uint64_t>(
-        std::max<uint64_t>(DATA_TURN_ACK_DIVERSITY_GUARD_FLOOR_MS, guard_ms),
+        std::max<uint64_t>(DATA_TURN_ACK_GUARD_FLOOR_MS, guard_ms),
         0xFFFFFFFFull));
 }
 
@@ -786,7 +768,6 @@ uint32_t Connection::modeChangeRetryMs() const {
             CodeRate::R1_4,
             /*window_size=*/1,
             connection_policy::kCarrierSenseSackCoalesceMs,
-            /*ack_repeat_count=*/1,
             /*cw_count=*/1);
     } else {
         // Narrow OFDM and MC-DPSK retain their separately-derived DATA deadline;
@@ -850,8 +831,7 @@ uint32_t Connection::disconnectRetryIntervalMs() const {
     const uint64_t physical_deadline_ms =
         connection_policy::computeWideOFDMAckTimeoutMs(
             control_mod, CodeRate::R1_4, /*window_size=*/1,
-            connection_policy::kCarrierSenseSackCoalesceMs,
-            /*ack_repeat_count=*/1, /*cw_count=*/1);
+            connection_policy::kCarrierSenseSackCoalesceMs, /*cw_count=*/1);
     const float retry_doppler_hz = connection_policy::retxTroughDopplerHz(
         coherence_doppler_hz_, fading_index_, coherence_score_, coherence_valid_);
     const uint64_t decorrelation_floor_ms = std::min<uint32_t>(
@@ -1137,9 +1117,7 @@ void Connection::enterDisconnected(const std::string& reason) {
     rx_authority_cmd_ = 0;
     tx_authority_last_obeyed_ = 0;
     rx_auth_clean_streak_ = 0;
-    burst_obs_snr_db_ = -1.0f;
-    burst_obs_fading_ = -1.0f;
-    burst_obs_coh_valid_ = false;
+    burst_channel_measured_ = false;
     last_applied_mode_change_valid_ = false;  // MODE_CHANGE dedup is session-scoped
     close_.resetCloser();
     timeout_remaining_ms_ = 0;

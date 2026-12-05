@@ -131,22 +131,11 @@ inline void wireModemToProtocol(ModemEngine& modem,
             // timed-out group re-delivering the previous measurement).
             protocol.setRxLevelVerdict(modem.getRxLevelVerdict(),
                                        modem.getRxLevelVerdictSeq());
-            // RX-AUTHORITY: feed the receiver's FRESH per-group channel
-            // measurements BEFORE onBurstGroupReceived — that call computes the rung
-            // command this group's ACK will carry. The Connection's own copies
-            // (measured_snr_db_/fading_index_/coherence) are fed only by the CLASSIC
-            // frame path and are handshake-stale during burst transfers; the honest
-            // live sources are the decoder's lock-free per-frame atomics.
+            // RX-AUTHORITY: BEFORE onBurstGroupReceived (which computes the rung command this
+            // group's ACK carries), tell the protocol whether the decoder has measured the OFDM
+            // channel: no rung is commanded before it. Only the fact is consumed.
             if (modem.hasLastOFDMBroadbandSNR()) {
-                // kOfdmLegacyAnchorScaleOffsetDb maps the reading onto the older
-                // OFDM estimator scale; no rate decision reads this value
-                // (connection_policy_connect_snr.hpp).
-                protocol.setBurstChannelObservation(
-                    modem.getLastOFDMBroadbandSNR() +
-                        protocol::connection_policy::kOfdmLegacyAnchorScaleOffsetDb,
-                    modem.getFadingIndex(),
-                    modem.getDopplerCoherenceScore(), modem.getDopplerCoherenceValid(),
-                    modem.getDopplerCoherenceDopplerHz());
+                protocol.noteBurstChannelMeasured();
             }
             // The group's per-frame EVM and carriers for the EVM rate selector.
             protocol.setBurstFrameEvms(modem.getLastGroupEvmSnrFrames(),

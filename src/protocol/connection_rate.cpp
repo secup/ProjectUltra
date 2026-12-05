@@ -205,9 +205,9 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
         rx_authority_cmd_ = kRungIdxNone;
         return;
     }
-    if (burst_obs_snr_db_ < 0.0f) {
-        // No fresh observation yet this connection — command nothing rather than
-        // steer on handshake-stale state.
+    if (!burst_channel_measured_) {
+        // The decoder has not measured the OFDM channel yet this connection - command nothing
+        // rather than steer on handshake-stale state.
         rx_authority_cmd_ = kRungIdxNone;
         return;
     }
@@ -227,9 +227,8 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
     //
     // THE POINT OF THE SHAPE: with P_r = f(x - theta_r) and x fitted from outcomes, adding a
     // constant to every theta_r is absorbed by x. COMMON-MODE CALIBRATION ERROR CANCELS
-    // EXACTLY, so this path needs no SNR calibration shim
-    // (connection_policy::kOfdmLegacyAnchorScaleOffsetDb is never consumed here):
-    // snr_avg is never read, so no estimator offset can influence the decision.
+    // EXACTLY, so this path needs no SNR calibration shim: no SNR is read, so no estimator
+    // offset can influence the decision.
     //
     // No dwell, no ratchet, no penalty array, no crater trigger: stability belongs in the
     // estimator and not in the actuator.
@@ -2132,9 +2131,7 @@ void Connection::resetOfdmLadderState() {
     rx_authority_cmd_ = 0;
     tx_authority_last_obeyed_ = 0;
     rx_auth_clean_streak_ = 0;
-    burst_obs_snr_db_ = -1.0f;
-    burst_obs_fading_ = -1.0f;
-    burst_obs_coh_valid_ = false;
+    burst_channel_measured_ = false;
 }
 
 void Connection::resetAdaptiveDecisionState() {

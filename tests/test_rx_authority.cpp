@@ -156,7 +156,7 @@ static bool test_clean_never_commands_down() {
 
     Connection c;
     TA::makeConnectedOFDM(c, CodeRate::R2_3, 20.0f, 0.05f, Modulation::QAM8);
-    c.setBurstChannelObservation(11.0f, 0.30f, 0.8f, true, 0.2f);  // stale-low meter
+    c.noteBurstChannelMeasured();  // no SNR is an input: a stale-low meter cannot reach the verdict
     TA::verdict(c, /*all_ok=*/true, /*quality=*/0.95f);
     const uint8_t cur = coherentRungIndexFor(Modulation::QAM8, CodeRate::R2_3);
     if (TA::rxCmd(c) < cur)

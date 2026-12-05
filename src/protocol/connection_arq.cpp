@@ -29,9 +29,13 @@ namespace {
 // Floor for the tone-burst ACK listen window the sender arms after a DATA round.
 constexpr uint32_t kInteractiveToneAckWindowMs = 8000;  // floor: monitor arm window for the ack
 
-uint32_t ackRepeatDelayForControlAirtimeMs(uint32_t control_airtime_ms) {
-    return control_airtime_ms +
-           selective_repeat_arq_policy::kAckRepeatMaxJitterMs +
+// The sender's duplicate-ACK window basis (SelectiveRepeatARQ::setAckDedupBasisMs) on wideband
+// OFDM: one control ACK's airtime plus the carrier-sense coalesce and a 30 ms slack (the bound of
+// the ACK-repeat jitter that once sized it; the repeat itself was deleted 2026-12-06, the window
+// kept its value).
+uint32_t ackDedupBasisForControlAirtimeMs(uint32_t control_airtime_ms) {
+    constexpr uint32_t kAckDedupSlackMs = 30;
+    return control_airtime_ms + kAckDedupSlackMs +
            connection_policy::kCarrierSenseSackCoalesceMs;
 }
 
@@ -497,7 +501,7 @@ void Connection::onFrameReceived(const Bytes& frame_data,
                         } else {
                             // Regular data ACK
                             if (turn_.localHolds()) {
-                                armDataTurnTxGuard(dataTurnAckDiversityGuardMs(*ctrl));
+                                armDataTurnTxGuard(dataTurnAckGuardMs());
                                 if ((ctrl->flags & v2::Flags::TURN_REQUEST) != 0) {
                                     turn_.setPeerRequested(true);
                                     peer_turn_request_mcdpsk_ = last_rx_frame_mcdpsk_;
@@ -900,8 +904,6 @@ void Connection::configureArqForCurrentDataMode() {
         arq_.setSackDelayShort(0);
         arq_.setAckBatchThroughMoreFrag(true);
         arq_.setImmediateOutOfOrderSackEnabled(true);
-        arq_.setAckRepeatCount(connection_policy::kCarrierSenseAckRepeatCount);
-        arq_.setAckRepeatPeerBurstGuardMs(arq_.getSackDelay());
         // BUG-MCDPSK-ACK-COLLISION: the tone-burst partial (hole-bearing) SACK fires this
         // long after the last decoded out-of-order frame. It MUST exceed one MC-DPSK frame
         // airtime (~timing.data_ms), else it lands while the sender is still transmitting a
@@ -921,8 +923,7 @@ void Connection::configureArqForCurrentDataMode() {
         const uint32_t sack_hold_ms = connection_policy::mcDpskPartialSackHoldMs(timing);
         arq_.setToneBurstPartialSackDelayMs(sack_hold_ms);
         const uint32_t ack_timeout_ms = connection_policy::computeMCDPSKAckTimeoutMs(
-            timing, window_size, sack_hold_ms,
-            connection_policy::kCarrierSenseAckRepeatCount);
+            timing, window_size, sack_hold_ms);
         arq_.setAckTimeout(ack_timeout_ms);
         // BUG-MCDPSK-RTO-FULL-WINDOW: the same timeout at every outstanding-frame count, so a
         // resend of one frame waits for one frame's round trip, not a full window's (43.6 s at
@@ -930,20 +931,18 @@ void Connection::configureArqForCurrentDataMode() {
         uint32_t table[selective_repeat_arq_policy::kMaxWindow + 1] = {};
         const size_t win = std::min<size_t>(window_size, selective_repeat_arq_policy::kMaxWindow);
         for (size_t n = 1; n <= win; ++n) {
-            table[n] = connection_policy::computeMCDPSKAckTimeoutMs(
-                timing, n, sack_hold_ms, connection_policy::kCarrierSenseAckRepeatCount);
+            table[n] = connection_policy::computeMCDPSKAckTimeoutMs(timing, n, sack_hold_ms);
         }
         arq_.setAckTimeoutTable(table, win + 1);
         LOG_MODEM(INFO, "Connection: MC-DPSK in-flight timeout n=1..%zu -> %ums..%ums "
                   "(scalar=%ums; identity at n=window %s)",
                   win, table[1], table[win], ack_timeout_ms,
                   table[win] == ack_timeout_ms ? "OK" : "MISMATCH");
-        LOG_MODEM(INFO, "Connection: ARQ window=%zu, timeout=%.1fs (data=%ums, ack=%ums x%d), carrier_sense_sack_coalesce=%ums, cw=%d (MC-DPSK %s %s, carriers=%d, sps=%d)",
+        LOG_MODEM(INFO, "Connection: ARQ window=%zu, timeout=%.1fs (data=%ums, ack=%ums), carrier_sense_sack_coalesce=%ums, cw=%d (MC-DPSK %s %s, carriers=%d, sps=%d)",
                   window_size,
                   ack_timeout_ms / 1000.0f,
                   timing.data_ms,
                   timing.ack_ms,
-                  connection_policy::kCarrierSenseAckRepeatCount,
                   arq_.getSackDelay(),
                   data_frame_cw_count_,
                   modulationToString(data_modulation_),
@@ -967,8 +966,6 @@ void Connection::configureArqForCurrentDataMode() {
         arq_.setSackDelay(connection_policy::kCarrierSenseSackCoalesceMs);
         arq_.setSackDelayShort(0);
         arq_.setImmediateOutOfOrderSackEnabled(true);
-        arq_.setAckRepeatCount(connection_policy::kCarrierSenseAckRepeatCount);
-        arq_.setAckRepeatPeerBurstGuardMs(arq_.getSackDelay());
 
         const auto timing = connection_policy::narrowOFDMFrameTiming(
             data_modulation_, data_code_rate_, data_frame_cw_count_);
@@ -977,10 +974,9 @@ void Connection::configureArqForCurrentDataMode() {
             arq_.getSackDelay());
         arq_.setAckTimeout(timeout_ms);
 
-        LOG_MODEM(INFO, "Connection: ARQ window=%zu, timeout=%.2fs (data=%ums, ack=%ums), carrier_sense_sack_coalesce=%ums, ack_repeat=%d, cw=%d (OFDM_NARROW %s %s)",
+        LOG_MODEM(INFO, "Connection: ARQ window=%zu, timeout=%.2fs (data=%ums, ack=%ums), carrier_sense_sack_coalesce=%ums, cw=%d (OFDM_NARROW %s %s)",
                   kNarrowWindow, timeout_ms / 1000.0f, timing.data_ms, timing.ack_ms,
                   arq_.getSackDelay(),
-                  connection_policy::kCarrierSenseAckRepeatCount,
                   data_frame_cw_count_,
                   modulationToString(data_modulation_), codeRateToString(data_code_rate_));
     } else {
@@ -1001,8 +997,7 @@ void Connection::configureArqForCurrentDataMode() {
         // The tone-burst group-ack fires ONE prompt ack per received burst; a lost ack is
         // backstopped by the sender's ARQ retransmit (which re-sends the group, and the
         // receiver re-acks). Repeating it would key the receiver down for seconds of
-        // redundant acks, deaf to the sender the whole time.
-        const int kWideOFDMAckRepeatCount = 1;
+        // redundant acks, deaf to the sender the whole time (no mode repeats an ACK).
         const uint32_t physical_sack_hold_ms = burst_airtime_ms +
             connection_policy::kCarrierSenseSackCoalesceMs;
         const uint64_t sliding_sack_delay_ms =
@@ -1014,34 +1009,28 @@ void Connection::configureArqForCurrentDataMode() {
         arq_.setSackDelayShort(connection_policy::wideOFDMSackTailDelayMs());
         arq_.setSackDelaySlidesOnData(true);
         arq_.setImmediateOutOfOrderSackEnabled(true);
-        arq_.setAckRepeatCount(kWideOFDMAckRepeatCount);
-        arq_.setAckRepeatPeerBurstGuardMs(arq_.getSackDelay());
-        arq_.setAckRepeatDelay(ackRepeatDelayForControlAirtimeMs(control_ack_airtime_ms));
+        arq_.setAckDedupBasisMs(ackDedupBasisForControlAirtimeMs(control_ack_airtime_ms));
 
         const uint32_t ack_timeout_ms = connection_policy::computeWideOFDMAckTimeoutMs(
             data_modulation_, data_code_rate_, arq_.getWindowSize(),
-            arq_.getSackDelay(), kWideOFDMAckRepeatCount,
-            physical_data_cw);
+            arq_.getSackDelay(), physical_data_cw);
         arq_.setAckTimeout(ack_timeout_ms);
 
         LOG_MODEM(INFO,
-                  "Connection: ARQ window=%zu, timeout=%.2fs (data=%ums, burst=%ums, ack=%ums/control=%ums x%d), max_retries=%d, ack_batch=%u, sack_delay=%ums, sack_slides=%d, physical_sack_hold=%ums, tail_sack=%ums, ack_repeat=%d, ack_repeat_delay=%ums, ack_repeat_guard=%ums, cw=%d (OFDM %s %s)",
+                  "Connection: ARQ window=%zu, timeout=%.2fs (data=%ums, burst=%ums, ack=%ums/control=%ums), max_retries=%d, ack_batch=%u, sack_delay=%ums, sack_slides=%d, physical_sack_hold=%ums, tail_sack=%ums, ack_dedup_basis=%ums, cw=%d (OFDM %s %s)",
                   arq_.getWindowSize(),
                   ack_timeout_ms / 1000.0f,
                   timing.data_ms,
                   burst_airtime_ms,
                   timing.ack_ms,
                   control_ack_airtime_ms,
-                  kWideOFDMAckRepeatCount,
                   arq_.getMaxRetries(),
                   arq_.getAckBatchSize(),
                   arq_.getSackDelay(),
                   arq_.getSackDelaySlidesOnData() ? 1 : 0,
                   physical_sack_hold_ms,
                   arq_.getSackDelayShort(),
-                  kWideOFDMAckRepeatCount,
-                  arq_.getAckRepeatDelay(),
-                  arq_.getAckRepeatPeerBurstGuardMs(),
+                  arq_.getAckDedupBasisMs(),
                   physical_data_cw,
                   modulationToString(data_modulation_),
                   codeRateToString(data_code_rate_));

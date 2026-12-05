@@ -950,18 +950,6 @@ set_tests_properties(ChannelIdleNoiseSNRCalibration PROPERTIES
     # a sibling of the source tree (the immutable IONOS campaign layout).
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
-# MC-DPSK ACK turnaround timing — protocol-only (ultra_core), not SimulatedStation.
-add_executable(test_mcdpsk_ack_turnaround test_mcdpsk_ack_turnaround.cpp)
-target_include_directories(test_mcdpsk_ack_turnaround PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/../src
-    ${CMAKE_CURRENT_SOURCE_DIR}/../tools
-)
-target_link_libraries(test_mcdpsk_ack_turnaround PRIVATE ultra_core ota_channel_core)
-add_test(NAME MCDPSKAckTurnaround COMMAND test_mcdpsk_ack_turnaround)
-set_tests_properties(MCDPSKAckTurnaround PROPERTIES
-    TIMEOUT 30
-    LABELS regression)
-
 # Tone-burst ACK payload + CRC-12 + (15,11) Hamming (PHY_ADAPTATION_DESIGN §15)
 add_executable(test_tone_burst_ack_payload test_tone_burst_ack_payload.cpp)
 target_link_libraries(test_tone_burst_ack_payload PRIVATE ultra_core)

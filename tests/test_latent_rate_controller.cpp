@@ -6,8 +6,8 @@
 //   1. Evidence updates EVERY rung, so it survives a rung change (the predecessor zeroed a
 //      per-rung ring on every change and then sat inert for 4-8 groups).
 //   2. COMMON-MODE calibration error cancels exactly. This is the property that lets the
-//      rate path stop consuming kOfdmLegacyAnchorScaleOffsetDb (+8.70 dB) — and the +8.70
-//      is itself only a compatibility shim for an estimator bug that was already fixed.
+//      rate path stop consuming kOfdmLegacyAnchorScaleOffsetDb (+8.70 dB, deleted 2026-12-06) —
+//      and the +8.70 was only a compatibility shim for an estimator bug that was already fixed.
 //   3. Value is useful file bytes per physical cycle from production geometry. Spectral
 //      efficiency is not multiplied a second time.
 //   4. Ranking on the MEASURED waterfall reproduces the measured ordering.

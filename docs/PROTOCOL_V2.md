@@ -412,7 +412,7 @@ MC-DPSK:
   resend waits one frame's round trip), floored for DBPSK at sps >= 2048
 - partial-SACK hold = `mcDpskPartialSackHoldMs` (one frame's airtime + margin), fed to the
   receiver and to the sender's timeout alike
-- sack delay = `kCarrierSenseSackCoalesceMs` (30 ms), ack repeat count = 1
+- sack delay = `kCarrierSenseSackCoalesceMs` (30 ms), one ACK (no repeat)
 
 OFDM_CHIRP (wideband):
 - window = `connection_policy::ofdmWindowSize(mod, rate)`: 16 (`kCoherentWideOFDMWindowFrames` =
@@ -422,7 +422,7 @@ OFDM_CHIRP (wideband):
   `prepareUnifiedBurstWindow`)
 - max retries = 15
 - sack delay = one frame + one ACK + 30 ms, sliding on data; tail SACK `wideOFDMSackTailDelayMs`
-- ack repeat count = 1 (one tone ACK per burst; a lost one is backstopped by the ARQ resend)
+- one tone ACK per burst (a lost one is backstopped by the ARQ resend)
 - ack timeout = `computeWideOFDMAckTimeoutMs(...)` for the window's burst
 
 OFDM_NARROW (500 Hz):
@@ -430,7 +430,7 @@ OFDM_NARROW (500 Hz):
   default 8-codeword frame (a burst is 16 codewords = 2 frames), capped at the tone-burst ACK's
   16-bit frame mask (`kToneBurstAckWindowCapFrames`; only a forced 1-codeword frame reaches it:
   one 16-frame burst)
-- max retries = 15, sack delay 30 ms, ack repeat 1
+- max retries = 15, sack delay 30 ms, one ACK (no repeat)
 - ack timeout = one burst's, `computeNarrowOFDMAckTimeoutMs(...)`
 
 The adaptive RTT estimator then refines the timeout (`SelectiveRepeatARQ::currentAckTimeoutMs()`).
@@ -441,7 +441,9 @@ Additional reliability logic present:
 - duplicate ACK dedup window
 - hole-based fast retransmit
 - hole-probe retransmit timer
-- ACK repeat queue coalescing and jitter
+
+One ACK per acknowledgement in every mode: the delayed ACK-repeat queue (a repeat count that was 1 on
+every path) was deleted 2026-12-06.
 
 ## Disconnect Hardening
 

@@ -893,7 +893,6 @@ void Connection::handleTurnover(const v2::ControlFrame& frame, const std::string
     turn_request_retransmit_ms_ = 0;
     turn_request_holdoff_ms_ = 0;
     resetDataTurnFairness();
-    arq_.clearPendingAckRepeats();
     // The TURNOVER decoded only once its last sample arrived, and the peer sends nothing after
     // it (one TURNOVER, no repeat): it now waits for our first DATA. What is left of its key-down
     // is the TX tail; our own TX lead-in then covers its T/R recovery (5-30 ms on a real rig).

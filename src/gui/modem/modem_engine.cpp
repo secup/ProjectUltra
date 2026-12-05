@@ -154,8 +154,8 @@ void ModemEngine::setMCDPSKConfig(const MultiCarrierDPSKConfig& config) {
 }
 
 void ModemEngine::rebuildFilters() {
-    // Create bandpass filters for TX and RX
-    // Use separate instances so they maintain independent state
+    // The TX bandpass. The receive path has no band filter: the 50-2950 Hz in-band SNR is a
+    // noise-referencing convention (ota_channel_core modemBandpassFirCoefficients), not a stage.
     float sample_rate = static_cast<float>(config_.sample_rate);
     float low = filter_config_.lowFreq();
     float high = filter_config_.highFreq();
@@ -168,14 +168,12 @@ void ModemEngine::rebuildFilters() {
     if (low < high) {
         auto filter = FIRFilter::bandpass(taps, low, high, sample_rate);
         tx_filter_ = std::make_unique<FIRFilter>(filter);
-        rx_filter_ = std::make_unique<FIRFilter>(filter);
-        LOG_MODEM(INFO, "Audio filters configured: %.0f-%.0f Hz, %d taps",
+        LOG_MODEM(INFO, "TX audio filter configured: %.0f-%.0f Hz, %d taps",
                   low, high, taps);
     } else {
-        LOG_MODEM(WARN, "Invalid filter range: %.0f-%.0f Hz, filters disabled",
+        LOG_MODEM(WARN, "Invalid filter range: %.0f-%.0f Hz, TX filter disabled",
                   low, high);
         tx_filter_.reset();
-        rx_filter_.reset();
     }
 }
 

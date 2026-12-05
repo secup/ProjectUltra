@@ -220,31 +220,18 @@ void test_wide_ofdm_timing_and_timeout() {
               wideOFDMSackDelayMs(Modulation::QAM16, CodeRate::R1_4, 8),
           "wide OFDM sliding SACK delay should be a burst-tail quiet interval, not a full-window hold");
 
-    const uint32_t qam16_ack_repeat_tail =
-        selective_repeat_arq_policy::ackRepeatTailGuardMs(
-            qam16_r14.ack_ms,
-            qam16_sliding_sack_ms,
-            80,
-            3,
-            true);
-    CHECK(qam16_ack_repeat_tail >=
-              qam16_sliding_sack_ms +
-                  240 + selective_repeat_arq_policy::kAckRepeatMaxJitterMs +
-                  qam16_r14.ack_ms,
-          "wide OFDM ACK-diversity guard should cover delayed clean-ACK repeat tail");
-    CHECK(qam16_ack_repeat_tail > 250,
-          "wide OFDM QAM16 ACK-diversity guard must exceed the legacy fixed 250 ms holdoff");
-
-    CHECK(computeWideOFDMAckTimeoutMs(Modulation::DQPSK, CodeRate::R1_2, 4, 120, 2) == 9446,
-          "wide OFDM window=4 timeout should cover physical burst, ACK copies, and SACK holdoff");
-    CHECK(computeWideOFDMAckTimeoutMs(Modulation::DQPSK, CodeRate::R1_2, 8, 120, 1) == 14414,
+    // One ACK on the air (no mode repeats one): 9446 ms with the two ACK copies this window=4
+    // case was pinned at until 2026-12-06, less one 216 ms DQPSK R1/2 ACK.
+    CHECK(computeWideOFDMAckTimeoutMs(Modulation::DQPSK, CodeRate::R1_2, 4, 120) == 9230,
+          "wide OFDM window=4 timeout should cover physical burst, the ACK, and SACK holdoff");
+    CHECK(computeWideOFDMAckTimeoutMs(Modulation::DQPSK, CodeRate::R1_2, 8, 120) == 14414,
           "wide OFDM window=8 timeout should derive from burst airtime, not the configured short SACK");
     CHECK(computeWideOFDMAckTimeoutMs(Modulation::DQPSK, CodeRate::R1_2, 8,
-                                      w8_sack_delay, 1) == 14414,
+                                      w8_sack_delay) == 14414,
           "wide OFDM window=8 timeout should cover physical SACK holdoff");
-    CHECK(computeWideOFDMAckTimeoutMs(Modulation::DQPSK, CodeRate::R1_2, 8, 120, 1, 6) == 19022,
+    CHECK(computeWideOFDMAckTimeoutMs(Modulation::DQPSK, CodeRate::R1_2, 8, 120, 6) == 19022,
           "wide OFDM 6-CW ACK timeout should cover the longer burst");
-    CHECK(computeWideOFDMAckTimeoutMs(Modulation::DQPSK, CodeRate::R1_2, 8, 120, 1, 8) == 23630,
+    CHECK(computeWideOFDMAckTimeoutMs(Modulation::DQPSK, CodeRate::R1_2, 8, 120, 8) == 23630,
           "wide OFDM 8-CW ACK timeout should cover the longer burst");
 
     // The coherent wide window (16 frames, QPSK R2/3 and up): its ACK timeout covers the
@@ -255,7 +242,7 @@ void test_wide_ofdm_timing_and_timeout() {
     for (const int cw : {v2::kDefaultFixedFrameCodewords, 6, 8}) {
         const uint32_t timeout = computeWideOFDMAckTimeoutMs(
             Modulation::QPSK, CodeRate::R2_3, coherent_window,
-            kCarrierSenseSackCoalesceMs, kCarrierSenseAckRepeatCount, cw);
+            kCarrierSenseSackCoalesceMs, cw);
         const uint32_t min_ack_path =
             wideOFDMBurstAirtimeMs(Modulation::QPSK, CodeRate::R2_3, coherent_window, cw) +
             kCarrierSenseSackCoalesceMs +
@@ -339,7 +326,7 @@ void test_mc_dpsk_window_timing() {
     // ~37.9 s rig RTT -> doubled airtime -> FINAL file chunk never reached -> never finalizes.
     const uint32_t rm_hold = std::max<uint32_t>(1500u, robust_mid.data_ms + 1000u);  // 6376
     const uint32_t rm_timeout =
-        computeMCDPSKAckTimeoutMs(robust_mid, 3, rm_hold, kCarrierSenseAckRepeatCount);
+        computeMCDPSKAckTimeoutMs(robust_mid, 3, rm_hold);
     // Covers the physical half-duplex RTT: sender TX + receiver serial decode + hold + ACK.
     CHECK(rm_timeout >= 2u * 3u * robust_mid.data_ms + robust_mid.ack_ms + rm_hold,
           "Robust-Mid ACK RTO must budget tx_burst + rx_decode + receiver SACK hold + ACK");
@@ -348,8 +335,7 @@ void test_mc_dpsk_window_timing() {
           "Robust-Mid ACK RTO must exceed the measured ~37.9 s half-duplex RTT");
     // REGRESSION: budgeting the real ~6.4 s hold yields a STRICTLY larger RTO than the old
     // 30 ms carrier-sense coalesce that under-budgeted the round-trip (the bug's origin).
-    CHECK(rm_timeout > computeMCDPSKAckTimeoutMs(robust_mid, 3, kCarrierSenseSackCoalesceMs,
-                                                 kCarrierSenseAckRepeatCount),
+    CHECK(rm_timeout > computeMCDPSKAckTimeoutMs(robust_mid, 3, kCarrierSenseSackCoalesceMs),
           "Real receiver hold must widen the RTO vs the old 30 ms coalesce (regression guard)");
 
     auto robust = mcDpskFrameTiming(Modulation::DQPSK, 8, 1024, 4);
@@ -362,8 +348,6 @@ void test_mc_dpsk_window_timing() {
     // (rig @ MPG@9: 1/3 delivered); window=3 delivered 3/3 CRC-clean at ~2x DBPSK goodput.
     CHECK(mcDpskWindowSizeForTiming(robust) == 3,
           "Robust (DQPSK) MC-DPSK must cap at the round-trip-safe window=3, not 5");
-    CHECK(kCarrierSenseAckRepeatCount == 1,
-          "Robust MC-DPSK must not repeat full-preamble ACKs into the next DATA turn");
 
     // The Standard rung runs Robust's geometry (DQPSK, 8 carriers, sps 1024, 4 codewords: every
     // MC-DPSK rung is at sps 1024); its timing is Robust's, pinned above.
@@ -378,7 +362,7 @@ void test_mc_dpsk_window_timing() {
           "Standard (DQPSK) MC-DPSK must cap at the round-trip-safe window=3, not 5 (#71)");
     const uint32_t std_hold = std::max<uint32_t>(1500u, standard.data_ms + 1000u);
     const uint32_t std_timeout =
-        computeMCDPSKAckTimeoutMs(standard, 3, std_hold, kCarrierSenseAckRepeatCount);
+        computeMCDPSKAckTimeoutMs(standard, 3, std_hold);
     CHECK(std_timeout >= 18000u,
           "Standard MC-DPSK timeout should retain the conservative floor");
     CHECK(std_timeout >= 2u * 3u * standard.data_ms + standard.ack_ms + std_hold,
@@ -421,8 +405,6 @@ void test_ofdm_profile_selection() {
 
     CHECK(kCarrierSenseSackCoalesceMs == 30,
           "OFDM SACK policy should use a small coalescing timer, not burst-tail guessing");
-    CHECK(kCarrierSenseAckRepeatCount == 1,
-          "OFDM ACK policy should not schedule delayed duplicate ACK bursts");
 }
 
 void test_negotiated_mode_selection() {
@@ -1200,13 +1182,13 @@ void test_mcdpsk_inflight_timeout_table() {
     const auto timing = mcDpskFrameTiming(Modulation::DBPSK, 8, 1024, 3);
     const size_t window = mcDpskWindowSizeForTiming(timing);
     const uint32_t hold = mcDpskPartialSackHoldMs(timing);
-    const uint32_t full = computeMCDPSKAckTimeoutMs(timing, window, hold, kCarrierSenseAckRepeatCount);
-    const uint32_t one = computeMCDPSKAckTimeoutMs(timing, 1, hold, kCarrierSenseAckRepeatCount);
+    const uint32_t full = computeMCDPSKAckTimeoutMs(timing, window, hold);
+    const uint32_t one = computeMCDPSKAckTimeoutMs(timing, 1, hold);
     CHECK(window == 3 && full == 43552, "DBPSK full-window timeout is the 43.6 s scalar");
     CHECK(one == 22048, "a one-frame DBPSK resend waits 22.0 s");
     uint32_t prev = 0;
     for (size_t n = 1; n <= window; ++n) {
-        const uint32_t t = computeMCDPSKAckTimeoutMs(timing, n, hold, kCarrierSenseAckRepeatCount);
+        const uint32_t t = computeMCDPSKAckTimeoutMs(timing, n, hold);
         CHECK(t > prev, "the timeout grows with the frames outstanding");
         prev = t;
     }
@@ -1555,7 +1537,7 @@ void test_inflight_ack_timeout_scales_with_frames() {
 
     auto timeout_for = [&](size_t n) {
         const uint32_t sack_hold = connection_policy::wideOFDMSackDelayMs(mod, rate, n, cw);
-        return connection_policy::computeWideOFDMAckTimeoutMs(mod, rate, n, sack_hold, 1, cw);
+        return connection_policy::computeWideOFDMAckTimeoutMs(mod, rate, n, sack_hold, cw);
     };
 
     // MONOTONE: more frames in flight can never mean a shorter wait. This is what makes
@@ -1580,7 +1562,7 @@ void test_inflight_ack_timeout_scales_with_frames() {
     for (size_t win : {size_t{4}, size_t{8}, size_t{16}}) {
         const uint32_t sack_hold = connection_policy::wideOFDMSackDelayMs(mod, rate, win, cw);
         const uint32_t scalar = connection_policy::computeWideOFDMAckTimeoutMs(
-            mod, rate, win, sack_hold, 1, cw);
+            mod, rate, win, sack_hold, cw);
         CHECK(timeout_for(win) == scalar,
               "table[window] must reproduce the legacy scalar exactly (win=" << win << ")");
     }

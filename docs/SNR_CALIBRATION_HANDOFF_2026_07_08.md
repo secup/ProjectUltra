@@ -35,6 +35,15 @@ old (biased) scale and consume `reading + offset` until re-measured:
 Grep the constant to find all sites. **They must be deleted TOGETHER with the
 re-measure (§3), never one at a time.**
 
+**STATUS 2026-12-06: the constant is DELETED.** Sites 2 and 3 were gone before (the EESM gamma
+anchoring and the app.cpp staircase site no longer exist). Site 1, the RX-authority feed, was
+the last: by then (value 8.70) the latent controller consumed no SNR, and the fed value
+(`Connection::burst_obs_snr_db_`) was read only as `< 0` = "never fed this connection". The LTS
+estimator only reports when the debiased per-carrier S/N > 1, so a reported in-band reading is
+> +0.26 dB wideband (59/1024) and > -7.24 dB at 500 Hz (21/2048), and reading + 8.70 was never
+< 0: the test was exactly "fed or not". It is now a flag (`noteBurstChannelMeasured`), with no
+offset and no value. No behaviour changed (replay corpus identical, CHANGELOG 2026-12-06).
+
 ---
 
 ## 1. Tighten the OFDM calibration gate  (30 min, do FIRST)
@@ -98,6 +107,11 @@ Implementation spec (from tonight's audit agent, validated against the code):
    reads ~9.5±1; **physical ≥ usable on every frame** (see §4).
 
 ## 3. Re-measure the anchor scale → delete the quarantine constant  (1 day, rig needed)
+
+**STATUS 2026-12-06: moot, the constant is deleted (see §0).** Rate selection stopped reading an
+SNR before the re-measure was run (the latent controller fits outcomes; the EVM selector reads
+the demod's own error vector), so the last consumer, the burst channel observation
+(`modem_protocol_binding.hpp`), carried a value nothing read. The plan below is kept as history.
 
 The mathematically clean path: since the offset exactly compensates the
 structural bias, **shifting the `kCoherentLadder` `min_snr_db` column by

@@ -48,8 +48,9 @@
 // -----------------------------------
 // Because x is fitted from OUTCOMES rather than read from an SNR estimator, adding a
 // constant to every theta_r is absorbed by x. COMMON-MODE CALIBRATION ERROR CANCELS EXACTLY.
-// That keeps a whole class of defect out of rate selection: kOfdmLegacyAnchorScaleOffsetDb
-// (+8.70 dB, a compatibility shim for an estimator bug), a guard-bin noise under-read, and a
+// That keeps a whole class of defect out of rate selection: the old +8.70 dB OFDM scale offset
+// (kOfdmLegacyAnchorScaleOffsetDb, a compatibility shim for an estimator bug, deleted
+// 2026-12-06), a guard-bin noise under-read, and a
 // station's implementation loss (~5.6 dB measured on one hardware path). None of them can move
 // the decision. Only the DIFFERENTIAL spacing theta_r - theta_s matters — which is precisely the
 // quantity docs/FADING_ANCHOR_MEASUREMENT_2026_07_26.md measures directly.

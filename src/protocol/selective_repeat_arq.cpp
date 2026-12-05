@@ -92,14 +92,11 @@ void SelectiveRepeatARQ::discardRxStateForEpochAdoption(const char* reason) {
                   reason, file_salvaged);
     }
     // Old-era ack state must not fire post-adoption (mirrors setCodeRate's
-    // receiver-side discard): queued repeats hold old-era serialized SACKs, and a
-    // pending delayed SACK would be rebuilt from the discarded window anyway.
+    // receiver-side discard): a pending delayed SACK would be rebuilt from the discarded
+    // window anyway.
     sack_pending_ = false;
     sack_timer_ms_ = 0;
     frames_since_ack_ = 0;
-    ack_repeat_jobs_.clear();
-    last_sack_base_valid_ = false;
-    last_sack_base_ = 0;
     LOG_MODEM(WARN, "SR-ARQ: MOVE-EPOCH %s — discarded %zu buffered RX slot(s) at base %u",
               reason, discarded, rx_base_seq_);
 }
@@ -325,9 +322,6 @@ void SelectiveRepeatARQ::setCodeRate(CodeRate rate) {
         sack_pending_ = false;
         sack_timer_ms_ = 0;
         frames_since_ack_ = 0;
-        ack_repeat_jobs_.clear();
-        last_sack_base_valid_ = false;
-        last_sack_base_ = 0;
 
         LOG_MODEM(WARN,
                   "SR-ARQ: Code rate changed, discarded %zu buffered RX slots at seq base %u",
@@ -1035,7 +1029,7 @@ bool SelectiveRepeatARQ::handleAckFrame(const v2::ControlFrame& frame) {
     last_ack_signature_valid_ = true;
     last_ack_seq_ = seq;
     last_ack_bitmap_ = bitmap;
-    ack_dedup_timer_ms_ = arq_policy::ackDedupWindowMs(ack_repeat_delay_ms_);
+    ack_dedup_timer_ms_ = arq_policy::ackDedupWindowMs(ack_dedup_basis_ms_);
 
     // §RETX-PACING §1.1: forward progress of THIS (fresh — the dedup/stale/future guards
     // above returned already) ack = frames retired by base advance + newly-set SACK bits.
@@ -1247,32 +1241,6 @@ void SelectiveRepeatARQ::tick(uint32_t elapsed_ms) {
         } else {
             ack_dedup_timer_ms_ -= elapsed_ms;
         }
-    }
-
-    // Delayed ACK repeats (time diversity for fading channels).
-    // Jobs are one-shot; each queued copy is sent once when its timer expires.
-    for (auto it = ack_repeat_jobs_.begin(); it != ack_repeat_jobs_.end();) {
-        AckRepeatJob& job = *it;
-        if (elapsed_ms >= job.timer_ms) {
-            transmitData(job.frame_data);
-            stats_.acks_sent++;
-            LOG_MODEM(INFO, "SR-ARQ: ACK_REPEAT_SENT copy=%d", job.copy_index);
-            if (ultra::phyDiagnosticsEnabled()) {
-                std::ostringstream oss;
-                oss << "event=arq_ack_repeat_tx"
-                    << " local=" << local_call_
-                    << " remote=" << remote_call_
-                    << " ack_seq=" << job.base_seq
-                    << " bitmap=0x" << std::hex << job.bitmap << std::dec
-                    << " copy=" << job.copy_index;
-                ultra::phyDiagLine(oss.str());
-            }
-            it = ack_repeat_jobs_.erase(it);
-            continue;
-        }
-
-        job.timer_ms -= elapsed_ms;
-        ++it;
     }
 
     // TX side: check for timeouts and retransmit. When several slots expire
@@ -1769,8 +1737,6 @@ void SelectiveRepeatARQ::sendSack() {
         stats_.sacks_sent++;
         stats_.acks_sent++;
         rx_final_delivered_since_sack_ = false;
-        last_sack_base_valid_ = true;
-        last_sack_base_ = base_seq;
         // base= is the WIRE value = highest-received (rx_base-1); next= is the
         // window's next-expected. Print BOTH — with the mixed convention (adoption
         // logs print next-expected) one alone reads as a lost frame.
@@ -1832,97 +1798,11 @@ void SelectiveRepeatARQ::sendSack() {
             << " final=" << boolDigit(sack_has_final)
             << " turn_request=" << boolDigit(turn_requested)
             << " rx_base=" << rx_base_seq_
-            << " frames_since_ack=" << frames_since_ack_
-            << " repeat_count=" << ack_repeat_count_;
+            << " frames_since_ack=" << frames_since_ack_;
         ultra::phyDiagLine(oss.str());
     }
 
     transmitData(data);
-
-    last_sack_base_valid_ = true;
-    last_sack_base_ = base_seq;
-    bool repeat_ack = ack_repeat_count_ > 1;
-
-    // Coalesce pending repeats:
-    // - Keep queued repeats matching current ACK state (base+bitmap).
-    // - Drop queued repeats for superseded ACK states.
-    bool have_copy_queued[4] = {false, false, false, false};
-    size_t removed_jobs = 0;
-    for (auto it = ack_repeat_jobs_.begin(); it != ack_repeat_jobs_.end();) {
-        if (it->base_seq == base_seq && it->bitmap == bitmap) {
-            if (it->copy_index >= 0 && it->copy_index < 4) {
-                have_copy_queued[it->copy_index] = true;
-            }
-            ++it;
-        } else {
-            it = ack_repeat_jobs_.erase(it);
-            removed_jobs++;
-        }
-    }
-    if (removed_jobs > 0) {
-        stats_.ack_repeat_jobs_coalesced += static_cast<int>(removed_jobs);
-        LOG_MODEM(INFO, "SR-ARQ: ACK_REPEAT coalesced %zu queued jobs", removed_jobs);
-    }
-
-    // Schedule delayed repeats for any ACK state when the connection profile
-    // requests ACK diversity. Fading tests showed the dominant loss is often a
-    // plain cumulative ACK (bitmap=0), especially tail ACKs; repeating only
-    // selective SACKs leaves those losses unprotected. Superseded ACK states
-    // were coalesced above, and the sender-side stale/duplicate guards make
-    // late repeats benign.
-    for (int copy_index = 2; repeat_ack && copy_index <= ack_repeat_count_; ++copy_index) {
-        if (copy_index < 4 && have_copy_queued[copy_index]) {
-            continue;
-        }
-
-        const uint32_t base_delay_ms = ackRepeatDelayForCopy(copy_index);
-        // Clean non-final cumulative ACK repeats are diversity copies for a
-        // state after which the peer may immediately start its next data burst.
-        // In half-duplex audio/radio paths, sending those copies immediately can
-        // deafen the receiver to that burst. Hole-bearing SACK repeats remain
-        // prompt because they are repair feedback, not just ACK diversity.
-        const bool guard_half_duplex_repeat = (bitmap == 0) && !sack_has_final;
-        const uint32_t peer_burst_guard_ms = getAckRepeatPeerBurstGuardMs();
-        uint32_t delay_ms = arq_policy::ackRepeatDelayWithHalfDuplexGuard(
-            base_delay_ms, peer_burst_guard_ms, guard_half_duplex_repeat);
-        int jitter_ms = ackRepeatJitterMs(base_seq, bitmap, copy_index);
-
-        int64_t scheduled = static_cast<int64_t>(delay_ms) + jitter_ms;
-        if (scheduled < 1) {
-            scheduled = 1;
-        }
-
-        if (ack_repeat_jobs_.size() >= 16) {
-            LOG_MODEM(WARN, "SR-ARQ: ACK_REPEAT queue full, dropping oldest pending repeat");
-            ack_repeat_jobs_.pop_front();
-            stats_.ack_repeat_jobs_dropped++;
-        }
-
-        AckRepeatJob job;
-        job.frame_data = data;
-        job.base_seq = base_seq;
-        job.bitmap = bitmap;
-        job.timer_ms = static_cast<uint32_t>(scheduled);
-        job.copy_index = copy_index;
-        ack_repeat_jobs_.push_back(std::move(job));
-
-        LOG_MODEM(INFO, "SR-ARQ: ACK_REPEAT scheduled copy=%d delay=%ums jitter=%dms peer_guard=%ums enabled=%d queue=%zu",
-                  copy_index, static_cast<uint32_t>(scheduled), jitter_ms,
-                  peer_burst_guard_ms, repeat_ack ? 1 : 0, ack_repeat_jobs_.size());
-        if (ultra::phyDiagnosticsEnabled()) {
-            std::ostringstream oss;
-            oss << "event=arq_ack_repeat_schedule"
-                << " local=" << local_call_
-                << " remote=" << remote_call_
-                << " ack_seq=" << base_seq
-                << " bitmap=0x" << std::hex << bitmap << std::dec
-                << " copy=" << copy_index
-                << " delay_ms=" << static_cast<uint32_t>(scheduled)
-                << " queue=" << ack_repeat_jobs_.size()
-                << " final=" << boolDigit(sack_has_final);
-            ultra::phyDiagLine(oss.str());
-        }
-    }
 }
 
 uint32_t SelectiveRepeatARQ::currentAckTimeoutMs() const {
@@ -2157,14 +2037,6 @@ void SelectiveRepeatARQ::sendFrameNack(uint16_t seq) {
     transmitData(data);
 }
 
-uint32_t SelectiveRepeatARQ::ackRepeatDelayForCopy(int copy_index) const {
-    return arq_policy::ackRepeatDelayForCopy(ack_repeat_delay_ms_, copy_index);
-}
-
-int SelectiveRepeatARQ::ackRepeatJitterMs(uint16_t base_seq, uint32_t bitmap, int copy_index) const {
-    return arq_policy::ackRepeatJitterMs(base_seq, bitmap, copy_index);
-}
-
 uint32_t SelectiveRepeatARQ::buildRXBitmap() const {
     uint32_t bitmap = 0;
 
@@ -2311,17 +2183,9 @@ void SelectiveRepeatARQ::abortPendingTx(bool force_move_epoch_bump) {
     sack_pending_ = false;
     sack_timer_ms_ = 0;
     frames_since_ack_ = 0;
-    ack_repeat_jobs_.clear();
     ack_dedup_timer_ms_ = 0;
 
     LOG_MODEM(INFO, "SR-ARQ: Aborted pending TX state");
-}
-
-void SelectiveRepeatARQ::clearPendingAckRepeats() {
-    if (!ack_repeat_jobs_.empty()) {
-        LOG_MODEM(INFO, "SR-ARQ: Cleared %zu turn-scoped ACK repeat(s)", ack_repeat_jobs_.size());
-    }
-    ack_repeat_jobs_.clear();
 }
 
 void SelectiveRepeatARQ::reset() {
@@ -2362,9 +2226,6 @@ void SelectiveRepeatARQ::reset() {
     sack_timer_ms_ = 0;
     frames_since_ack_ = 0;
 
-    ack_repeat_jobs_.clear();
-    last_sack_base_valid_ = false;
-    last_sack_base_ = 0;
     last_ack_signature_valid_ = false;
     last_ack_seq_ = 0;
     last_ack_bitmap_ = 0;

@@ -3,7 +3,6 @@
 #include "frame_v2.hpp"
 #include "selective_repeat_arq_policy.hpp"
 #include <algorithm>
-#include <deque>
 #include <functional>
 #include <optional>
 #include <string>
@@ -59,8 +58,6 @@ struct ARQStats {
     int sack_trigger_out_of_order = 0;  // hole detected (immediate, safety valve)
     int sack_trigger_timer = 0;         // sack_delay_ms timer flushed pending
     int sack_trigger_out_of_window = 0; // DATA arrived outside RX window
-    int ack_repeat_jobs_coalesced = 0;  // Pending ACK repeat jobs replaced
-    int ack_repeat_jobs_dropped = 0;    // Pending ACK repeat jobs dropped on overflow
     int stale_epoch_acks_ignored = 0;   // ACK ignored: move-epoch != current TX epoch
                                         // (BUG-ARQ-SEQ-COLLISION)
     int descriptor_anchor_adoptions = 0;  // RX anchored to the peer's era/base from a burst
@@ -240,7 +237,6 @@ public:
     // so callers handling that event must force the move-epoch bump even when no other
     // live slot remains; otherwise the peer can stay pinned behind the abandoned seq.
     void abortPendingTx(bool force_move_epoch_bump = false);
-    void clearPendingAckRepeats();
 
     // Set the code rate for DATA frame total_cw calculation
     void setCodeRate(CodeRate rate);
@@ -409,15 +405,10 @@ public:
     void setMaxRetries(int retries) { config_.max_retries = std::max(1, retries); }
     int getMaxRetries() const { return config_.max_retries; }
 
-    // ACK repeat: send multiple copies with delay for fading reliability
-    void setAckRepeatCount(int count) { ack_repeat_count_ = std::clamp(count, 1, 3); }
-    void setAckRepeatDelay(uint32_t ms) { ack_repeat_delay_ms_ = std::max(1u, ms); }
-    void setAckRepeatPeerBurstGuardMs(uint32_t ms) { ack_repeat_peer_burst_guard_ms_ = ms; }
-    int getAckRepeatCount() const { return ack_repeat_count_; }
-    uint32_t getAckRepeatDelay() const { return ack_repeat_delay_ms_; }
-    uint32_t getAckRepeatPeerBurstGuardMs() const {
-        return ack_repeat_peer_burst_guard_ms_.value_or(config_.sack_delay_ms);
-    }
+    // Sender: an ACK carrying the same cumulative base and bitmap as the last accepted one is
+    // ignored for arq_policy::ackDedupWindowMs(basis) after it (the same SACK heard twice).
+    void setAckDedupBasisMs(uint32_t ms) { ack_dedup_basis_ms_ = std::max(1u, ms); }
+    uint32_t getAckDedupBasisMs() const { return ack_dedup_basis_ms_; }
 
     // Tone-burst partial (hole-bearing) SACK sliding delay: fires this long after the
     // LAST out-of-order frame decoded in a burst, coalescing the burst's holes into one
@@ -613,27 +604,12 @@ private:
     bool rx_epoch_wait_rebase_ = false; // unanchored interregnum (see block comment)
     uint32_t frames_since_ack_ = 0; // Frames received since last ACK sent
 
-    // ACK repeat config (time-diversity for fading channels)
-    int ack_repeat_count_ = 1;         // Total copies (1=single, 2=double, 3=triple)
-    uint32_t ack_repeat_delay_ms_ = 80; // Delay between copies
-    std::optional<uint32_t> ack_repeat_peer_burst_guard_ms_;
+    // Sizes the duplicate-ACK suppression window (setAckDedupBasisMs).
+    uint32_t ack_dedup_basis_ms_ = 80;
     // Tone-burst partial-SACK sliding delay (>= one sender frame airtime). Default
     // 1500 ms (OFDM-correct); the Connection scales it up for MC-DPSK.
     uint32_t tone_burst_partial_sack_delay_ms_ = 1500;
 
-    // Pending repeat state (queue avoids overwriting repeats during ACK bursts)
-    struct AckRepeatJob {
-        Bytes frame_data;
-        uint16_t base_seq = 0;
-        uint32_t bitmap = 0;
-        uint32_t timer_ms = 0;
-        int copy_index = 0;  // 2 = first repeat copy, 3 = second repeat copy
-    };
-    std::deque<AckRepeatJob> ack_repeat_jobs_;
-
-    // Track cumulative ACK base progress (for critical immediate duplicate)
-    bool last_sack_base_valid_ = false;
-    uint16_t last_sack_base_ = 0;
     bool last_ack_signature_valid_ = false;
     uint16_t last_ack_seq_ = 0;
     uint32_t last_ack_bitmap_ = 0;
@@ -714,8 +690,6 @@ private:
     uint32_t currentAckTimeoutMs() const;
     uint32_t ackTimeoutForFrames(size_t frames) const;
     void rearmOutstandingTimeouts();
-    uint32_t ackRepeatDelayForCopy(int copy_index) const;
-    int ackRepeatJitterMs(uint16_t base_seq, uint32_t bitmap, int copy_index) const;
 
     uint32_t buildRXBitmap() const;
 };

@@ -10,6 +10,68 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: Dead state from the KNOWN_BUGS triage (four deletions, R13 closed with nothing to delete)
+
+**What was wrong.** The 2026-12-06 triage found state that is written and never read, or built and never
+applied. Each item was proven dead before deletion (every assignment, config path, settings/TNC parser,
+virtual override and std::function binding grepped across src/ include/ tools/ tests/). No behaviour
+changes: the replay corpus decodes identically.
+
+**What changed.**
+1. **`ConnectionConfig::connect_timeout_ms`** (`connection.hpp`): no reader anywhere; CONNECT retries run on
+   `connectRetryIntervalMs`. No settings.ini key or TNC command parsed it (not an operator-facing setting);
+   its only writers were two test lines (`test_protocol.cpp`), deleted with it.
+2. **`ModemEngine::rx_filter_`**: built in `rebuildFilters()` and reset, never applied anywhere. Deleted (member,
+   construction, reset); the log line says it configures the TX filter. The RX path has no band filter: the
+   50-2950 Hz in-band SNR is a noise-referencing convention (`modemBandpassFirCoefficients`). `tx_filter_` stays.
+3. **The SR-ARQ ACK repeat.** The repeat count was 1 on every path: MC-DPSK and 500 Hz set
+   `kCarrierSenseAckRepeatCount` (= 1), wideband OFDM `kWideOFDMAckRepeatCount` (= 1), the member defaulted
+   to 1, and no settings / TNC / env path reached `setAckRepeatCount` (only unit tests set 2). So the repeat
+   queue never held a job in production. Deleted: the count and its setter/getter, `kCarrierSenseAckRepeatCount`,
+   the job queue (`AckRepeatJob`, the `tick()` send loop, the scheduling and coalescing tail of `sendSack()`,
+   `clearPendingAckRepeats()` and its call in `handleTurnover`, the four `.clear()` sites, the stats
+   `ack_repeat_jobs_coalesced/_dropped`), the peer-burst guard, the policy helpers `ackRepeatDelayForCopy`,
+   `ackRepeatDelayWithHalfDuplexGuard`, `ackRepeatTailGuardMs`, `ackRepeatJitterMs`, `kAckRepeatMaxJitterMs`,
+   the ACK-copy parameter of `computeWideOFDMAckTimeoutMs` / `computeMCDPSKAckTimeoutMs` (copies x ack_ms
+   -> ack_ms, identical at 1), the always-zero repeat tail of the data-turn ACK guard (now
+   `dataTurnAckGuardMs()`, no argument) and the write-only `last_sack_base_`. Kept: the sender's duplicate-ACK
+   window, which the repeat delay sized (`setAckRepeatDelay` -> `setAckDedupBasisMs`, same values: one control
+   ACK's airtime + 60 ms on wideband, 80 ms default), and the DISCONNECT ACK's proactive repeats (a separate,
+   live mechanism).
+4. **The burst channel observation.** `Connection::setBurstChannelObservation` stored five values;
+   `burst_obs_fading_`, `_coh_score_`, `_coh_valid_` and `_doppler_hz_` were never read, and
+   `burst_obs_snr_db_` (the OFDM LTS reading + `kOfdmLegacyAnchorScaleOffsetDb` 8.70 dB) was read once, as
+   `< 0` = "no observation this connection" in `updateRxAuthorityCommand`. A fed value is never < 0: the LTS
+   estimator reports only when the debiased per-carrier S/N exceeds 1 (`signal_power > 2 x noise`,
+   `channel_equalizer_lts.cpp`), so its in-band reading is > +0.26 dB wideband (59/1024) and > -7.24 dB at
+   500 Hz (21/2048), and its EMA stays above that. The test was exactly "fed or not". Now
+   `noteBurstChannelMeasured()` sets `burst_channel_measured_` (same call site, same condition,
+   `modem.hasLastOFDMBroadbandSNR()`), and `kOfdmLegacyAnchorScaleOffsetDb` is deleted (no other user;
+   comments that named it say so).
+
+**R13 (REMOVAL_BACKLOG, DATA-turn grant debris): nothing to delete.** The grant-retransmit scaffolding
+(`ULTRA_TURNOVER_REPEAT`) was already reverted by d6580c7e (2026-08-06). The reactive re-grant in
+`handleTurnRequest` ("reasserting TURNOVER") is the only recovery of a lost TURNOVER on every waveform: the
+light turn tokens (8772a16c) shorten the token (0.21 vs 1.41 s on wideband OFDM) but do not make it
+unloseable, and without the branch the request would fall into the orphaned-turn grant, whose initiator
+tie-break overturns a fair-budget yield by an initiator that still has data. KEEP; REMOVAL_BACKLOG R13 has
+the evidence and the run that would measure how often it fires (the replay corpus has no turn exchange).
+
+**Tests.** Deleted with the repeat: five SR-ARQ unit tests that set a count of 2
+(`test_cumulative_ack_repeats_when_enabled`, `..._waits_past_peer_burst_guard`, `..._peer_guard_can_be_zero_...`,
+`test_hole_sack_repeat_stays_prompt`, `..._coalesces_superseded_state`), `test_ack_repeat_policy`, the
+`ackRepeatTailGuardMs` and `kCarrierSenseAckRepeatCount == 1` checks, and CTest `MCDPSKAckTurnaround` (its one
+assertion was the count). Kept on the production API: `test_remote_mode_change_ack_is_single_by_default`
+(one MODE_CHANGE ACK, nothing more over a 2 s drain); the window=4 wide ACK timeout pin moves 9446 -> 9230 ms
+(it was pinned with two ACK copies; one 216 ms DQPSK R1/2 ACK less). Callers of `computeWideOFDMAckTimeoutMs`
+dropped the count argument; none was left passing it into the `cw_count` slot.
+
+**Verification.**
+- Full build (Release); `ctest --test-dir build -j3 -E "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`: 131/131 pass.
+- Replay corpus, base 4388e0b5 vs this change (`tools/replay_corpus.sh`, 16 cases x 2 stations): IDENTICAL, 32 of 32 bundles decode to the same frame sequence.
+
+---
+
 ## 2026-12-06: KNOWN_BUGS triage
 
 **What was wrong.** `docs/KNOWN_BUGS.md` "Active Issues" held 151 items (top-level entries, the 2026-11-23

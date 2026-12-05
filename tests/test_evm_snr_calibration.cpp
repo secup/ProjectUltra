@@ -14,7 +14,7 @@
 // residual phase) — always <= thermal, never above. That is exactly the quantity rate
 // selection needs, and its cardinal virtue is that it is CONSTANT-FREE and CANNOT
 // INFLATE: signal power is measured (S_dd), not referenced, so the +8.70
-// kOfdmLegacyAnchorScaleOffsetDb bench fudge (which pushed the rig 14.1 -> 22.8 and
+// kOfdmLegacyAnchorScaleOffsetDb bench fudge (deleted 2026-12-06; it pushed the rig 14.1 -> 22.8 and
 // manufactured the 16QAM over-commit) is impossible by construction.
 //
 // Harness: identical known-truth injection to test_ofdm_snr_calibration.cpp — real

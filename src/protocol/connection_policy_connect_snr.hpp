@@ -15,22 +15,6 @@ namespace ultra {
 namespace protocol {
 namespace connection_policy {
 
-// ═══════ OFDM LEGACY ANCHOR SCALE ═══════
-// The OFDM in-band SNR estimator reads the honest in-band S:N (the geometric
-// conversion is per_carrier + 10log10(2*Ncar/N); the LS |h|^2 estimation-noise
-// inflation is removed at the source, channel_equalizer_lts.cpp). This offset maps a
-// reading onto the older, inflated scale. Its one live site is the burst channel
-// observation (modem_protocol_binding.hpp -> Connection::setBurstChannelObservation),
-// whose value no rate decision reads (the latent controller consumes no SNR,
-// connection_rate.cpp). Grep for this constant to find every compatibility site.
-//
-// 8.70 dB is the measured gap between the old-scale and honest-scale per-ACK
-// ofdm_broadband medians on the rig bench (MPG@20): the structural conversion error
-// (2.758 dB) plus guard-bin noise under-read on band-limited noise and the fading/LS
-// optimism. It is a BENCH-MEASURED value (the guard-bin component depends on the noise
-// shape; docs/SNR_CALIBRATION_HANDOFF_2026_07_08.md §3).
-inline constexpr float kOfdmLegacyAnchorScaleOffsetDb = 8.70f;
-
 // An MC-DPSK reading's offset from the channel SNR on the production TX path: the DPSK frame (8-carrier
 // sum, h = 6 control clip / h = 0 data clip) averages this far under the transmitter's peak relative to a
 // full-peak tone (GUI gate, --tx-model hardware: the DBPSK CONNECT read -5.3/-5.4 dB at a 0 dB

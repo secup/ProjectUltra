@@ -298,8 +298,7 @@ inline int mcDpskFirstProbeAfterCleanBursts(int lower_rung, int num_carriers,
     const uint64_t w_hi = mcDpskProbeBurstFrames(lo, hi);  // the probe burst, not the full window
     const uint64_t failed_probe_ms =
         w_hi * hi.data_ms +
-        computeMCDPSKAckTimeoutMs(hi, static_cast<size_t>(w_hi), mcDpskPartialSackHoldMs(hi),
-                                  kCarrierSenseAckRepeatCount);
+        computeMCDPSKAckTimeoutMs(hi, static_cast<size_t>(w_hi), mcDpskPartialSackHoldMs(hi));
     const uint64_t clean_cycle_ms = w_lo * lo.data_ms + lo.ack_ms;
     if (clean_cycle_ms == 0) {
         return McDpskRateController::kMinFirstProbeAfterCleanBursts;

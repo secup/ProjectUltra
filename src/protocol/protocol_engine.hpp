@@ -271,13 +271,10 @@ public:
     // verdict (connection_policy::RxLevelVerdict as int) + measurement seq. Call BEFORE
     // onBurstGroupReceived so the drive advisory rides that group's tone-burst ACK.
     void setRxLevelVerdict(int verdict, uint32_t seq);
-    // RX-AUTHORITY: fresh per-group receiver channel measurements
-    // (broadband SNR EMA, fading index, coherence disc) from the decoder's lock-free
-    // atomics. Call BEFORE onBurstGroupReceived so the rung command rides that
+    // RX-AUTHORITY: the decoder has measured the OFDM channel (Connection::
+    // noteBurstChannelMeasured). Call BEFORE onBurstGroupReceived so the rung command rides that
     // group's ACK.
-    void setBurstChannelObservation(float snr_db, float fading_index,
-                                    float coherence_score, bool coherence_valid,
-                                    float doppler_hz);
+    void noteBurstChannelMeasured();
     bool shouldUseRxFrameForChannelQuality(const Bytes& data) const;
     float getFadingIndex() const;
     // Connection::expectedPeerResendMs (the listen-before-ACK deadline's sender RTO).

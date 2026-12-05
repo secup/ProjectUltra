@@ -73,8 +73,9 @@ struct OFDMDemodulator::Impl {
     // hard decisions: SNR = Sum|hardDecision|^2 / Sum|equalized - hardDecision|^2 over
     // non-erased data carriers, accumulated across a burst's data symbols. This is the
     // demod's OWN error vector — it needs NO reference power, NO noise-shape assumption
-    // and NO per-bench offset (unlike last_snr_db_estimate, whose consumers add
-    // kOfdmLegacyAnchorScaleOffsetDb). It measures signal power empirically (Sum|decision|^2)
+    // and NO per-bench offset (the +8.70 dB kOfdmLegacyAnchorScaleOffsetDb some consumers of
+    // last_snr_db_estimate once added was deleted 2026-12-06). It measures signal power
+    // empirically (Sum|decision|^2)
     // so it is constant-free regardless of constellation normalization. Exactly what
     // MC-DPSK's data-aided estimator does in the differential domain (multi_carrier_dpsk.hpp).
     // Consumed by the EVM rate selector (protocol/evm_rate_selector.hpp).

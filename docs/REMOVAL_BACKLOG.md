@@ -296,7 +296,36 @@ the `ULTRA_LATENT_RATE=0` escape hatch, deliberately retained for 0.5.1 so the d
 has a fallback; it carries the last `kOfdmLegacyAnchorScaleOffsetDb` reference and dies in
 0.5.2 after field exposure.
 
-### R13. DATA-turn grant machinery, once the handover is fixed — `UNBLOCKED 2026-12-06` (was BLOCKED 2026-08-06; written BEFORE the fix, deliberately)
+### R13. DATA-turn grant machinery, once the handover is fixed — `CLOSED 2026-12-06: nothing left to delete` (was UNBLOCKED 2026-12-06, BLOCKED 2026-08-06; written BEFORE the fix, deliberately)
+
+**OUTCOME 2026-12-06 (re-derived against the light turn tokens, code and tests at 4388e0b5).**
+- **Grant-retransmit scaffolding: already gone.** The only one ever built, `ULTRA_TURNOVER_REPEAT`
+  (knob, timer, counter, three arm sites, tick hook, test), was reverted in full by d6580c7e
+  (2026-08-06). No TURNOVER is retransmitted on a timer anywhere (`makeTurnover` call sites:
+  `maybeYieldDataTurn`, the B2F first-turn yield in `Connection::tick`, and the two
+  `handleTurnRequest` branches).
+- **The reactive re-grant in `handleTurnRequest` ("reasserting TURNOVER"): KEEP, not redundant.**
+  The light turn tokens (8772a16c) change only the preamble a turn token rides (light on wideband
+  OFDM for a TURNOVER answering a decoded TURN_REQUEST and a first-try request; full anchor for
+  retries, the B2F first turn, 500 Hz and MC-DPSK). They make a TURNOVER shorter on the air (0.21 vs
+  1.41 s), not unloseable: a TURNOVER is one unacknowledged frame, and a fade can still take it on
+  every waveform. With the timer gone, the re-grant is the ONE recovery path for a lost grant (this
+  entry's own rule: "keep exactly one"). Deleting it does not fall back to an equivalent: the request
+  would reach the orphaned-turn branch, whose tie-break (`we_want_turn && is_initiator_` keeps the
+  claim) overturns the yield whenever the yielding initiator still has data (a fair-budget yield),
+  so the responder is refused and the initiator later re-takes the turn through its own yield bound
+  (`yielded_turn_wait_ms_`); that branch also restarts the yield clock. The 8772a16c diff itself added
+  the light-token call INTO this branch, i.e. the token design relies on it.
+- **Piggybacked grant:** never built, so its scope (the `makeTurnover` emit on the common path,
+  re-deriving `turn_request_retransmit_ms_`) does not apply.
+- **What would settle how often the re-grant fires** (not whether to keep it): the replay corpus
+  cannot (its 32 bundles are one-way file transfers: zero `RX TURN_REQUEST` / `RX TURNOVER` lines), and
+  no unit test drives a lost TURNOVER. A contended-turn TNC run (`tools/tnc_scenario.py`
+  bulk_then_short / idle_turns on ITU Good and Moderate at 5-15 dB, 10+ seeds) counting
+  `reasserting TURNOVER` lines and whether each is followed by the requester's `RX TURNOVER`, plus the
+  IONOS contended-handover baseline below re-run with the tokens. A unit test pinning the branch
+  (yield, drop the TURNOVER, deliver a TURN_REQUEST, expect one TURNOVER and the requester taking the
+  turn) would keep it from being deleted as "redundant" again.
 
 **UPDATE 2026-12-06 (KNOWN_BUGS triage).** BUG-TURNOVER-GRANT-LOST-IN-REQUESTER-ECHO is FIXED, but in a third shape: light turn tokens, unconditional on wideband (8772a16c, 2026-11-30; `modem_engine.cpp`). That is neither of the two shapes below. Re-derive the debris against that mechanism before deleting anything: does the reactive re-grant in `handleTurnRequest` still carry a loss the tokens do not, and is there any grant-retransmit scaffolding left? The KEEP list below still stands. The IONOS contended-handover baseline was never re-run with the tokens.
 
@@ -1008,6 +1037,36 @@ are scaled from). Not evaluated: `seedArrivalAfterDelay` (`ModemEngine` seeds a 
 station's own OFDM transmission; a prediction ahead of the cursor now arms the group-start search
 instead of opening a light window there, so the seed may have no effect left - the replay never
 transmits, so the corpus cannot show it; decide on a GUI A/B before deleting it).
+
+## DONE 2026-12-06 — write-only / never-applied state from the KNOWN_BUGS triage
+
+CHANGELOG 2026-12-06 "Dead state from the KNOWN_BUGS triage". Replay corpus base 4388e0b5 vs the
+change: 32 of 32 bundles IDENTICAL.
+- `ConnectionConfig::connect_timeout_ms`: no reader (CONNECT retries use `connectRetryIntervalMs`); no
+  settings.ini key and no TNC command ever parsed it (two test assignments went with it).
+- `ModemEngine::rx_filter_`: built in `rebuildFilters` and reset, never applied. The RX path has no band
+  filter; the 50-2950 Hz in-band SNR is a noise-referencing convention.
+- The SR-ARQ ACK repeat: `ack_repeat_count_` was 1 on every path (MC-DPSK and 500 Hz
+  `kCarrierSenseAckRepeatCount = 1`, wideband `kWideOFDMAckRepeatCount = 1`, no settings/TNC/env path),
+  so the repeat queue never held a job. Deleted: the count, its setter/getter, `kCarrierSenseAckRepeatCount`,
+  the queue (`AckRepeatJob`, tick loop, scheduling and coalescing in `sendSack`, `clearPendingAckRepeats`,
+  stats `ack_repeat_jobs_coalesced/_dropped`), the peer-burst guard, `ackRepeatDelayForCopy` /
+  `ackRepeatDelayWithHalfDuplexGuard` / `ackRepeatTailGuardMs` / `ackRepeatJitterMs` /
+  `kAckRepeatMaxJitterMs`, the timeouts' ACK-copy parameter (`computeWideOFDMAckTimeoutMs`,
+  `computeMCDPSKAckTimeoutMs`: copies x ack_ms -> ack_ms), the always-zero repeat tail in the data-turn
+  ACK guard (now `dataTurnAckGuardMs()`), the write-only `last_sack_base_`, five SR-ARQ unit tests and
+  the CTest `MCDPSKAckTurnaround` that set or read only the count.
+- The burst channel observation: `burst_obs_fading_`, `_coh_score_`, `_coh_valid_`, `_doppler_hz_` were
+  written and never read; `burst_obs_snr_db_` (reading + `kOfdmLegacyAnchorScaleOffsetDb` 8.70) was read
+  only as `< 0` = "never fed", and a fed value is always > 0 (the LTS estimator reports only above a
+  per-carrier S/N of 1: > +0.26 dB wideband, > -7.24 dB at 500 Hz). Now `noteBurstChannelMeasured()` /
+  `burst_channel_measured_`; the offset constant is deleted.
+
+**KEEP (anti-footgun):** the sender's duplicate-ACK suppression (`arq_policy::ackDedupWindowMs`,
+`SelectiveRepeatARQ::setAckDedupBasisMs`, `shouldSuppressDuplicateAck`) - it was sized from the repeat
+delay and still runs on every ACK; the DISCONNECT ACK's proactive repeats (`CloseState::ack_repeat_count`,
+`disconnectAckMaxProactiveRepeats`) - a different, live mechanism; `tx_filter_` and `FilterConfig`; the
+"no rung before the channel is measured" gate in `updateRxAuthorityCommand`.
 
 ## Deprecate (divergent, not yet removed)
 

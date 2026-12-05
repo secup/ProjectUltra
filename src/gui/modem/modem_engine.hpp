@@ -669,10 +669,9 @@ private:
     StatusCallback status_callback_;
     PingReceivedCallback ping_received_callback_;
 
-    // Audio filters
+    // TX audio filter (the receive path has no band filter)
     FilterConfig filter_config_;
     std::unique_ptr<FIRFilter> tx_filter_;
-    std::unique_ptr<FIRFilter> rx_filter_;
 
     // Half-duplex turnaround
     std::chrono::steady_clock::time_point last_rx_complete_time_;

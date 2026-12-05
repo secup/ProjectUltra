@@ -55,7 +55,6 @@ struct BurstActivity {
 // Connection configuration
 struct ConnectionConfig {
     ARQConfig arq;
-    uint32_t connect_timeout_ms = 60000;  // 60s for DPSK (16s TX + 16s RX + margin)
     uint32_t disconnect_timeout_ms = 30000;
     int connect_retries = 10;  // Robust MC-DPSK control attempts
     bool auto_accept = true;
@@ -675,19 +674,11 @@ public:
     // fresh measurements.
     void setRxLevelVerdict(int verdict, uint32_t seq);
 
-    // RX-AUTHORITY: fresh per-group receiver channel observation from
-    // the decoder's lock-free atomics (broadband SNR EMA, per-frame fading index,
-    // coherence disc). Fed by the modem binding BEFORE onBurstGroupReceived so the
-    // rung command derived from it rides THIS group's ACK.
-    void setBurstChannelObservation(float snr_db, float fading_index,
-                                    float coherence_score, bool coherence_valid,
-                                    float doppler_hz) {
-        burst_obs_snr_db_ = snr_db;
-        burst_obs_fading_ = fading_index;
-        burst_obs_coh_score_ = coherence_score;
-        burst_obs_coh_valid_ = coherence_valid;
-        burst_obs_doppler_hz_ = doppler_hz;
-    }
+    // RX-AUTHORITY: the decoder has measured this link's OFDM channel (its LTS/pilot SNR
+    // estimate exists). The modem binding calls it BEFORE onBurstGroupReceived; until it has
+    // this connection, the receiver commands no rung (updateRxAuthorityCommand). Only the fact
+    // is consumed: the latent controller reads no SNR.
+    void noteBurstChannelMeasured() { burst_channel_measured_ = true; }
 
     // The EVM rate selector: every data frame's EVM SNR for THIS group (decoder-ordered; NaN where a
     // frame was not measured). Fed BEFORE onBurstGroupReceived so the rung command this
@@ -1238,20 +1229,15 @@ private:
     void maybeConfirmResponderHandshake(const char* evidence);
 
     // ── RX-AUTHORITY ────────────────────────────────────────────────────────────
-    // The receiver measures, the receiver DECIDES: per burst group it maps its
-    // fresh channel observation (broadband SNR EMA + coherence-adjusted fading,
-    // fed by setBurstChannelObservation from the decoder's lock-free atomics)
-    // through selectCoherentOFDM and stamps the resulting CANONICAL RUNG INDEX
-    // (waveform_selection.hpp kRungIdx*) into the ACK's reinterpreted
+    // The receiver measures, the receiver DECIDES: per burst group it picks a rung
+    // (updateRxAuthorityCommand: latent controller + EVM selector) and stamps the resulting
+    // CANONICAL RUNG INDEX (waveform_selection.hpp kRungIdx*) into the ACK's reinterpreted
     // [rate_hint(3)|rung_cmd(2)] bits. The sender obeys (descriptor commit); its
     // own mid-transfer drivers are inert. Sender ack-SILENCE
     // escapes stay live (no command crosses a blackout).
-    // RECEIVER: fresh observation (never aged — each group overwrites).
-    float burst_obs_snr_db_ = -1.0f;      // <0 = never fed this connection
-    float burst_obs_fading_ = -1.0f;
-    float burst_obs_coh_score_ = 0.0f;
-    bool burst_obs_coh_valid_ = false;
-    float burst_obs_doppler_hz_ = -1.0f;
+    // RECEIVER: the decoder has measured the OFDM channel this connection
+    // (noteBurstChannelMeasured); no rung is commanded before it.
+    bool burst_channel_measured_ = false;
     // RECEIVER: canonical rung this end commands (0 = none); re-stamped on every
     // ACK emit until superseded by the next group's verdict.
     uint8_t rx_authority_cmd_ = 0;
@@ -1599,7 +1585,7 @@ private:
     uint32_t file_cancel_reassert_ms_ = 0;
     uint32_t file_cancel_reassert_cooldown_ms_ = 0;
     bool file_cancel_confirm_pending_ = false;
-    static constexpr uint32_t DATA_TURN_ACK_DIVERSITY_GUARD_FLOOR_MS = 250;
+    static constexpr uint32_t DATA_TURN_ACK_GUARD_FLOOR_MS = 250;
     static constexpr uint32_t DATA_TURN_CONNECT_GUARD_FLOOR_MS = 500;
     static constexpr uint32_t DATA_TURN_CONTROL_GUARD_FLOOR_MS = 500;
     static constexpr uint32_t TURN_REQUEST_HOLDOFF_FLOOR_MS = 2000;
@@ -1615,7 +1601,7 @@ private:
     uint32_t currentDataFrameAirtimeMs() const;
     uint32_t currentControlFrameAirtimeMs() const;
     uint32_t currentBurstAnchorAirtimeMs() const;
-    uint32_t dataTurnAckDiversityGuardMs(const v2::ControlFrame& ack) const;
+    uint32_t dataTurnAckGuardMs() const;
     uint32_t dataTurnConnectGuardMs() const;
     uint32_t dataTurnControlGuardMs() const;
     uint32_t turnRequestHoldoffAfterDataMs() const;

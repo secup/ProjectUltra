@@ -136,7 +136,6 @@ static_assert(narrowOFDMWindowsFitToneAckMask(),
 inline constexpr size_t kBurstGroupFrames = 6;
 
 inline constexpr uint32_t kCarrierSenseSackCoalesceMs = 30;
-inline constexpr int kCarrierSenseAckRepeatCount = 1;
 
 // Primary tone-ACK listen-before-talk decision.  Decoder RX evidence is independent
 // of the energy CCA and the descriptor-derived air-end: it is the only surviving
@@ -323,19 +322,17 @@ inline uint32_t computeWideOFDMAckTimeoutMs(Modulation mod,
                                             CodeRate rate,
                                             size_t window_size,
                                             uint32_t sack_delay_ms,
-                                            int ack_repeat_count,
                                             int cw_count = v2::kDefaultFixedFrameCodewords) {
     const int sanitized_cw_count = v2::sanitizeFixedFrameCodewords(cw_count);
     const OFDMFrameTiming timing = wideOFDMFrameTiming(mod, rate, sanitized_cw_count);
 
-    const uint32_t ack_copies = static_cast<uint32_t>(std::clamp(ack_repeat_count, 1, 3));
     const size_t window_frames = std::max<size_t>(1, window_size);
     const uint32_t tx_burst_ms = wideOFDMBurstAirtimeMs(
         mod, rate, window_frames, sanitized_cw_count);
     const uint32_t physical_sack_hold_ms = std::max<uint32_t>(
         sack_delay_ms,
         wideOFDMSackDelayMs(mod, rate, window_frames, sanitized_cw_count));
-    const uint32_t ack_path_ms = ack_copies * timing.ack_ms + physical_sack_hold_ms;
+    const uint32_t ack_path_ms = timing.ack_ms + physical_sack_hold_ms;
 
     constexpr uint32_t audio_chain_rtt_margin_ms = 700;
     const uint32_t decode_jitter_margin_ms = std::max<uint32_t>(700, timing.data_ms / 2)
@@ -488,19 +485,17 @@ inline size_t mcDpskWindowSizeForTiming(uint32_t data_frame_ms) {
 //   (3) receiver_sack_hold_ms                 the tone-burst partial-SACK coalesce hold the
 //                                             receiver actually applies (must be the SAME
 //                                             value passed to setToneBurstPartialSackDelayMs)
-//   (4) ack_copies * ack_ms                   ACK airtime (x repeat copies)
+//   (4) ack_ms                                ACK airtime (one ACK: no mode repeats one)
 // plus a small T/R turnaround margin. Measured rig RTT (DBPSK R1/4, w=3) ~= 37.9 s; this
 // budgets ~43.5 s. The lower clamp is lifted to the physical RTT so it can never truncate
 // the round-trip and re-introduce the self-collision (mirrors the narrow-OFDM physical
 // floor).
 inline uint32_t computeMCDPSKAckTimeoutMs(const MCDPSKFrameTiming& timing,
                                           size_t window_size,
-                                          uint32_t receiver_sack_hold_ms,
-                                          int ack_repeat_count) {
-    const uint32_t ack_copies = static_cast<uint32_t>(std::clamp(ack_repeat_count, 1, 3));
+                                          uint32_t receiver_sack_hold_ms) {
     const uint32_t tx_burst_ms  = static_cast<uint32_t>(window_size) * timing.data_ms;
     const uint32_t rx_decode_ms = static_cast<uint32_t>(window_size) * timing.data_ms;
-    const uint32_t ack_path_ms  = ack_copies * timing.ack_ms + receiver_sack_hold_ms;
+    const uint32_t ack_path_ms  = timing.ack_ms + receiver_sack_hold_ms;
     constexpr uint32_t kTurnaroundMarginMs = 3000;
 
     const uint32_t physical_rtt_ms = tx_burst_ms + rx_decode_ms + ack_path_ms;

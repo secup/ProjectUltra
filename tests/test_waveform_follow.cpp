@@ -1175,7 +1175,7 @@ void test_first_ofdm_group_climbs_one_rung() {
     Connection c;
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 22.0f, 0.5f,
                                                     Modulation::QAM8);
-    c.setBurstChannelObservation(22.0f, 0.5f, 0.9f, true, 0.1f);
+    c.noteBurstChannelMeasured();
     const uint8_t incumbent = kRungIdxQam8R23;
     const uint8_t one_up = snapRungIndexUpToEnabled(incumbent);
     const std::vector<float> crest(5, 26.0f);
