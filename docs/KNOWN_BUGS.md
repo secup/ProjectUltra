@@ -3727,7 +3727,13 @@ load-bearing file:line claims were re-verified by hand before acting.
   through the same deferred safe-boundary the connected path uses. Fold into the
   SyncController lifecycle ownership (`reset()` discipline).
 
-### BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND (open, suspected from the code, 2026-12-05) — P3, UNMEASURED: a connected wideband MC-DPSK link may stay latched after a 1-4.8 Hz step
+### BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND (open, 2026-12-05) — P4, MEASURED HARMLESS at -3 dB: a connected wideband MC-DPSK link may stay latched after a 1-4.8 Hz step
+
+**Measured 2026-12-05.** GUI gate, 1 KB, `--cfo-hz 7.3 --cfo-step 40:11.3` against the same runs with no step, on 973163c7 and 3b35158c:
+- AWGN -3 dB: 214 / 214 s with the step, 215 / 215 s without.
+- ITU Good -3 dB (DQPSK R1/4): 261 / 260 s with the step, 447 / 262 s without (the 447 s arm crossed to OFDM on a fade).
+
+The frames still decode: the 512-2048-sample differential symbols tolerate 4 Hz. The session stays at 7.3 Hz throughout ("was 7.3" on every frame), so it never adopts the step. At Good -3 dB the per-frame training readings after the step scatter from -3.6 to 17.0 Hz (two before the step: 6.1, 5.2), so no single reading could prove a step there. Still unmeasured: 16-FSK near its -10 dB floor, and larger steps inside the 4.8 Hz bound on DQPSK at higher SNR. Kept open at P4 for those.
 
 Found while fixing BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION (code reading, not measured). On a connected
 link `CFOTracker::seedFromChirp` clamps any chirp more than 1 Hz (`kMaxSyncCFODriftHz`) from the clamp
