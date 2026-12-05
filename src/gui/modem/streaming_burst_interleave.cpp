@@ -309,105 +309,17 @@ void StreamingDecoder::noteBurstMemberPosition(int accumulated_index, const Deco
 void StreamingDecoder::accumulateBurstFrames() {
     const int burst_group_size = std::max(2, burst_group_size_);
     const int collection_limit = burst_group_size;
-    // Group timeout — AIRTIME-DERIVED, not a fixed wall-clock constant (which
-    // would ignore mod/rate/cw/z, over-budgeting short 16QAM frames and
-    // under-budgeting long DBPSK ones). The timer starts at the FIRST data
-    // frame's decode, so the remaining span is (group-1) frames of airtime;
-    // burst_min_block_ is THIS group's measured samples-per-frame (cached from
-    // frame 1), so the budget is ratiometric across every waveform/modulation
-    // by construction: remaining airtime x1.5 + 3 s decode/jitter margin,
-    // floored at BURST_TIMEOUT_MS_BASE (8 s) so slow-CPU hosts keep slack.
-    const int burst_timeout_ms = [&]() -> int {
-        if (burst_min_block_ > 0) {
-            const float remaining_ms =
-                static_cast<float>(collection_limit - 1) *
-                (static_cast<float>(burst_min_block_) * 1000.0f / 48000.0f);
-            return std::max(static_cast<int>(BURST_TIMEOUT_MS_BASE),
-                            static_cast<int>(remaining_ms * 1.5f + 3000.0f));
-        }
-        return static_cast<int>(BURST_TIMEOUT_MS_BASE *
-                                (collection_limit / 4.0f));
-    }();
+    const int burst_timeout_ms = burstGroupTimeoutMs(collection_limit);
 
-    // LATE-JOIN group-end inference (design §3.4 + F1): a late-joined group's true end
-    // cannot be counted (we do not know how many head frames died), and the airtime-
-    // derived timeout below budgets a FULL group from ITS start — waiting it out here
-    // would idle ~RTO-long and defeat the join. The slicer's WAITING is the "no new
-    // member on the wire" sentinel; ~2 frame-times + margin of member silence after the
-    // last catch means the key-down ended — tail-anchor and finalize NOW.
-    if (late_join_head_missing_ && !burst_soft_buffer_.empty()) {
-        const auto member_idle_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - late_join_last_frame_time_).count();
-        const long frame_ms =
-            (burst_min_block_ > 0)
-                ? static_cast<long>(burst_min_block_) * 1000 / 48000
-                : 1500;
-        if (member_idle_ms > frame_ms * 2 + 1000) {
-            LOG_MODEM(WARN,
-                      "[%s] [LATE-JOIN] member silence %lld ms (~%ld ms/frame) — group "
-                      "ended; tail-anchored finalize with %zu caught frame(s)",
-                      log_prefix_.c_str(), static_cast<long long>(member_idle_ms),
-                      frame_ms, burst_soft_buffer_.size());
-            finalizeBurstGroup();
-            discardBurstGroupAccumulators();
-            {
-                std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-                sync_controller_.ring_.correlation_pos_ = burst_next_pos_;
-            }
-            state_ = DecoderState::SEARCHING;
-            return;
-        }
+    if (finalizeLateJoinGroupOnMemberSilence()) {
+        return;
     }
 
     // Timeout check
     auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - burst_start_time_).count();
     if (elapsed > burst_timeout_ms) {
-        if (abandonUnprovenGeometryGroup("timeout")) {
-            return;
-        }
-        LOG_MODEM(WARN, "[%s] Burst group timeout: got %zu/%d frames",
-                  log_prefix_.c_str(), burst_soft_buffer_.size(), burst_group_size);
-        logBurstDiagnosticsAbort("timeout", burst_soft_buffer_.size());
-        const float cfo_before = cfo_tracker_.tracked();
-        const auto cfo_action =
-            cfo_tracker_.applyBurstDecodeOutcome(/*logical_ok=*/0, burst_group_size);
-        LOG_MODEM(WARN,
-                  "[%s] Timed-out burst CFO reconcile: action=%s tracked %.2f -> %.2f Hz warm=%d",
-                  log_prefix_.c_str(), burstCFOActionName(cfo_action), cfo_before,
-                  cfo_tracker_.tracked(), cfo_tracker_.pilotSeeded() ? 1 : 0);
-        // FAST-NACK: a timed-out group means we decoded the
-        // BURST_HEADER but couldn't acquire/decode the data frames behind it (a fade
-        // landed on the data-frame window). DELIVER a FAILED group (0 frames) so the
-        // connection re-emits its current SACK and the sender resends NOW — instead of
-        // silently discarding and leaving the sender to eat its FULL ack timeout (the
-        // "missing logic from the original burst path"). Drop the descriptor latch so the
-        // next BURST_HEADER re-sets it.
-        // The callback may synchronously trigger the next half-duplex action.
-        // Drop both copies of the old group's descriptor geometry before it runs.
-        clearActiveBurstDescriptorGeometry();
-        if (burst_transport_rx_ && burst_group_callback_) {
-            const bool geometry_proven =
-                burst_arm_provenance_ == BurstArmProvenance::DESCRIPTOR ||
-                burst_arm_provenance_ == BurstArmProvenance::DESCRIPTOR_LATE_JOIN ||
-                burst_position_proven_;
-            finalizeGroupEvmSnr(geometry_proven, burst_group_size);
-            burst_group_callback_(last_burst_group_seq_, std::vector<Bytes>{},
-                                  /*all_ok=*/false, /*quality=*/0.0f, /*frame_mask=*/0,
-                                  static_cast<uint8_t>(burst_group_size),
-                                  geometry_proven);
-        }
-        // Discard the partial group
-        {
-            std::lock_guard<std::mutex> slock(stats_mutex_);
-            stats_.frames_failed += burst_group_size;
-        }
-        discardBurstGroupAccumulators();
-        {
-            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-            sync_controller_.ring_.correlation_pos_ = burst_next_pos_;
-        }
-        state_ = DecoderState::SEARCHING;
+        timeOutBurstGroup(burst_group_size);
         return;
     }
 
@@ -429,27 +341,7 @@ void StreamingDecoder::accumulateBurstFrames() {
         auto result = tryDemodulateNextBurstFrame();
 
         if (result == BurstFrameResult::FAILED) {
-            // Hard failure (energy lost or process error) — abort immediately
-            LOG_MODEM(WARN, "[%s] Burst group aborted: hard failure at frame %zu/%d",
-                      log_prefix_.c_str(), burst_soft_buffer_.size() + 1, burst_group_size);
-            logBurstDiagnosticsAbort("hard_failure", burst_soft_buffer_.size() + 1);
-            const float cfo_before = cfo_tracker_.tracked();
-            const auto cfo_action = cfo_tracker_.reconcileUncertainBurstEnd();
-            LOG_MODEM(WARN,
-                      "[%s] Aborted burst CFO reconcile: action=%s tracked %.2f -> %.2f Hz warm=%d",
-                      log_prefix_.c_str(), burstCFOActionName(cfo_action), cfo_before,
-                      cfo_tracker_.tracked(), cfo_tracker_.pilotSeeded() ? 1 : 0);
-            {
-                std::lock_guard<std::mutex> slock(stats_mutex_);
-                stats_.frames_failed += burst_group_size;
-            }
-            clearActiveBurstDescriptorGeometry();
-            discardBurstGroupAccumulators();
-            {
-                std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-                sync_controller_.ring_.correlation_pos_ = burst_next_pos_;
-            }
-            state_ = DecoderState::SEARCHING;
+            abortBurstGroupOnHardFailure(burst_group_size);
             return;
         }
 
@@ -461,26 +353,7 @@ void StreamingDecoder::accumulateBurstFrames() {
         // inference above).
         late_join_last_frame_time_ = std::chrono::steady_clock::now();
         if (result == BurstFrameResult::PHYSICAL_TAIL) {
-            const int collected = static_cast<int>(burst_soft_buffer_.size());
-            // A CRC-valid PHYSICAL_BURST_END belongs to an independently decoded
-            // DATA frame and is exact wire geometry. This is the missing-descriptor
-            // end condition: do not slice stale fallback members out of trailing
-            // silence. A descriptor-backed late join is the one exception: the
-            // marker proves the tail/time boundary, but the descriptor's N is still
-            // needed to prepend the unknown head as erasures.
-            const int exact_group_size = late_join_head_missing_ ? 0 : collected;
-            LOG_MODEM(INFO,
-                      "[%s] CRC physical tail decoded at member %d/%d — "
-                      "finalizing exact wire span%s",
-                      log_prefix_.c_str(), collected, burst_group_size,
-                      late_join_head_missing_ ? " (descriptor late-join N retained)" : "");
-            finalizeBurstGroup(exact_group_size);
-            discardBurstGroupAccumulators();
-            {
-                std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-                sync_controller_.ring_.correlation_pos_ = burst_next_pos_;
-            }
-            state_ = DecoderState::SEARCHING;
+            finalizeBurstGroupAtPhysicalTail(burst_group_size);
             return;
         }
         // A decoded member's position may have proven N during this drain
@@ -515,6 +388,162 @@ void StreamingDecoder::accumulateBurstFrames() {
     }
     // Drained group_size frames without group-complete (shouldn't happen — completion returns above);
     // fall through and resume next tick.
+}
+
+// Group timeout — AIRTIME-DERIVED, not a fixed wall-clock constant (which
+// would ignore mod/rate/cw/z, over-budgeting short 16QAM frames and
+// under-budgeting long DBPSK ones). The timer starts at the FIRST data
+// frame's decode, so the remaining span is (group-1) frames of airtime;
+// burst_min_block_ is THIS group's measured samples-per-frame (cached from
+// frame 1), so the budget is ratiometric across every waveform/modulation
+// by construction: remaining airtime x1.5 + 3 s decode/jitter margin,
+// floored at BURST_TIMEOUT_MS_BASE (8 s) so slow-CPU hosts keep slack.
+int StreamingDecoder::burstGroupTimeoutMs(int collection_limit) const {
+    if (burst_min_block_ > 0) {
+        const float remaining_ms =
+            static_cast<float>(collection_limit - 1) *
+            (static_cast<float>(burst_min_block_) * 1000.0f / 48000.0f);
+        return std::max(static_cast<int>(BURST_TIMEOUT_MS_BASE),
+                        static_cast<int>(remaining_ms * 1.5f + 3000.0f));
+    }
+    return static_cast<int>(BURST_TIMEOUT_MS_BASE *
+                            (collection_limit / 4.0f));
+}
+
+// LATE-JOIN group-end inference (design §3.4 + F1): a late-joined group's true end
+// cannot be counted (we do not know how many head frames died), and the airtime-
+// derived timeout below budgets a FULL group from ITS start — waiting it out here
+// would idle ~RTO-long and defeat the join. The slicer's WAITING is the "no new
+// member on the wire" sentinel; ~2 frame-times + margin of member silence after the
+// last catch means the key-down ended — tail-anchor and finalize NOW.
+// True when the group was finalized.
+bool StreamingDecoder::finalizeLateJoinGroupOnMemberSilence() {
+    if (late_join_head_missing_ && !burst_soft_buffer_.empty()) {
+        const auto member_idle_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - late_join_last_frame_time_).count();
+        const long frame_ms =
+            (burst_min_block_ > 0)
+                ? static_cast<long>(burst_min_block_) * 1000 / 48000
+                : 1500;
+        if (member_idle_ms > frame_ms * 2 + 1000) {
+            LOG_MODEM(WARN,
+                      "[%s] [LATE-JOIN] member silence %lld ms (~%ld ms/frame) — group "
+                      "ended; tail-anchored finalize with %zu caught frame(s)",
+                      log_prefix_.c_str(), static_cast<long long>(member_idle_ms),
+                      frame_ms, burst_soft_buffer_.size());
+            finalizeBurstGroup();
+            discardBurstGroupAccumulators();
+            {
+                std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+                sync_controller_.ring_.correlation_pos_ = burst_next_pos_;
+            }
+            state_ = DecoderState::SEARCHING;
+            return true;
+        }
+    }
+    return false;
+}
+
+// A group whose airtime-derived timeout expired: an unproven marker group is abandoned; any other
+// group's CFO is reconciled as a 0/N outcome and a FAILED group is delivered (FAST-NACK) before
+// the search resumes.
+void StreamingDecoder::timeOutBurstGroup(int burst_group_size) {
+    if (abandonUnprovenGeometryGroup("timeout")) {
+        return;
+    }
+    LOG_MODEM(WARN, "[%s] Burst group timeout: got %zu/%d frames",
+              log_prefix_.c_str(), burst_soft_buffer_.size(), burst_group_size);
+    logBurstDiagnosticsAbort("timeout", burst_soft_buffer_.size());
+    const float cfo_before = cfo_tracker_.tracked();
+    const auto cfo_action =
+        cfo_tracker_.applyBurstDecodeOutcome(/*logical_ok=*/0, burst_group_size);
+    LOG_MODEM(WARN,
+              "[%s] Timed-out burst CFO reconcile: action=%s tracked %.2f -> %.2f Hz warm=%d",
+              log_prefix_.c_str(), burstCFOActionName(cfo_action), cfo_before,
+              cfo_tracker_.tracked(), cfo_tracker_.pilotSeeded() ? 1 : 0);
+    // FAST-NACK: a timed-out group means we decoded the
+    // BURST_HEADER but couldn't acquire/decode the data frames behind it (a fade
+    // landed on the data-frame window). DELIVER a FAILED group (0 frames) so the
+    // connection re-emits its current SACK and the sender resends NOW — instead of
+    // silently discarding and leaving the sender to eat its FULL ack timeout (the
+    // "missing logic from the original burst path"). Drop the descriptor latch so the
+    // next BURST_HEADER re-sets it.
+    // The callback may synchronously trigger the next half-duplex action.
+    // Drop both copies of the old group's descriptor geometry before it runs.
+    clearActiveBurstDescriptorGeometry();
+    if (burst_transport_rx_ && burst_group_callback_) {
+        const bool geometry_proven =
+            burst_arm_provenance_ == BurstArmProvenance::DESCRIPTOR ||
+            burst_arm_provenance_ == BurstArmProvenance::DESCRIPTOR_LATE_JOIN ||
+            burst_position_proven_;
+        finalizeGroupEvmSnr(geometry_proven, burst_group_size);
+        burst_group_callback_(last_burst_group_seq_, std::vector<Bytes>{},
+                              /*all_ok=*/false, /*quality=*/0.0f, /*frame_mask=*/0,
+                              static_cast<uint8_t>(burst_group_size),
+                              geometry_proven);
+    }
+    // Discard the partial group
+    {
+        std::lock_guard<std::mutex> slock(stats_mutex_);
+        stats_.frames_failed += burst_group_size;
+    }
+    discardBurstGroupAccumulators();
+    {
+        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        sync_controller_.ring_.correlation_pos_ = burst_next_pos_;
+    }
+    state_ = DecoderState::SEARCHING;
+}
+
+// A hard failure mid-group (energy lost or a process error): the group is aborted and its CFO
+// reconciled as an uncertain end.
+void StreamingDecoder::abortBurstGroupOnHardFailure(int burst_group_size) {
+    // Hard failure (energy lost or process error) — abort immediately
+    LOG_MODEM(WARN, "[%s] Burst group aborted: hard failure at frame %zu/%d",
+              log_prefix_.c_str(), burst_soft_buffer_.size() + 1, burst_group_size);
+    logBurstDiagnosticsAbort("hard_failure", burst_soft_buffer_.size() + 1);
+    const float cfo_before = cfo_tracker_.tracked();
+    const auto cfo_action = cfo_tracker_.reconcileUncertainBurstEnd();
+    LOG_MODEM(WARN,
+              "[%s] Aborted burst CFO reconcile: action=%s tracked %.2f -> %.2f Hz warm=%d",
+              log_prefix_.c_str(), burstCFOActionName(cfo_action), cfo_before,
+              cfo_tracker_.tracked(), cfo_tracker_.pilotSeeded() ? 1 : 0);
+    {
+        std::lock_guard<std::mutex> slock(stats_mutex_);
+        stats_.frames_failed += burst_group_size;
+    }
+    clearActiveBurstDescriptorGeometry();
+    discardBurstGroupAccumulators();
+    {
+        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        sync_controller_.ring_.correlation_pos_ = burst_next_pos_;
+    }
+    state_ = DecoderState::SEARCHING;
+}
+
+// A CRC-valid PHYSICAL_BURST_END member ends the group at the exact wire span (a descriptor-backed
+// late join keeps the descriptor's N to prepend the missing head).
+void StreamingDecoder::finalizeBurstGroupAtPhysicalTail(int burst_group_size) {
+    const int collected = static_cast<int>(burst_soft_buffer_.size());
+    // A CRC-valid PHYSICAL_BURST_END belongs to an independently decoded
+    // DATA frame and is exact wire geometry. This is the missing-descriptor
+    // end condition: do not slice stale fallback members out of trailing
+    // silence. A descriptor-backed late join is the one exception: the
+    // marker proves the tail/time boundary, but the descriptor's N is still
+    // needed to prepend the unknown head as erasures.
+    const int exact_group_size = late_join_head_missing_ ? 0 : collected;
+    LOG_MODEM(INFO,
+              "[%s] CRC physical tail decoded at member %d/%d — "
+              "finalizing exact wire span%s",
+              log_prefix_.c_str(), collected, burst_group_size,
+              late_join_head_missing_ ? " (descriptor late-join N retained)" : "");
+    finalizeBurstGroup(exact_group_size);
+    discardBurstGroupAccumulators();
+    {
+        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        sync_controller_.ring_.correlation_pos_ = burst_next_pos_;
+    }
+    state_ = DecoderState::SEARCHING;
 }
 
 // LATE-JOIN (docs/DESC_ARMED_ACCUMULATION_DESIGN_2026_07_05.md §3):
@@ -769,15 +798,6 @@ size_t StreamingDecoder::scoAdvanceSlice(size_t pos) {
 
 StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame() {
     const int burst_group_size = std::max(2, burst_group_size_);
-    // channel_evidence_ok: the burst path's REAL per-frame decode verdict. The metrics
-    // template's own .success is false by construction here, so without this the coherence
-    // estimator receives nothing at all on the file path (see populateDecodeMetrics).
-    auto pushMetricTemplate = [&](float residual_cfo_hz, bool channel_evidence_ok = false) {
-        DecodeResult metrics;
-        populateDecodeMetrics(metrics, protocol::isOFDMMode(mode_), residual_cfo_hz,
-                              channel_evidence_ok);
-        burst_metric_templates_.push_back(metrics);
-    };
 
     // Check available samples at burst_next_pos_
     size_t next_available;
@@ -797,56 +817,13 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
     // Copy samples from circular buffer
     std::vector<float> block(burst_min_block_);
     size_t block_start_pos = burst_next_pos_;
-    // The block and its absolute position from ONE ring state: audio fed after the copy moves
-    // total_fed_ and write_pos_, and converting with the later pair placed the block elsewhere.
-    size_t abs_burst = burst_next_pos_;
-    {
-        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-        for (size_t i = 0; i < burst_min_block_; i++) {
-            block[i] = sync_controller_.ring_.buffer_[sync_controller_.ring_.wrapRingIndexLocked(burst_next_pos_ + i)];
-        }
-        const size_t fed = sync_controller_.ring_.total_fed_;
-        const size_t capacity = sync_controller_.ring_.buffer_capacity_samples_;
-        if (fed >= capacity) {
-            const size_t oldest_abs = fed - capacity;
-            const size_t oldest_pos = sync_controller_.ring_.write_pos_;
-            const size_t offset = (burst_next_pos_ >= oldest_pos)
-                ? (burst_next_pos_ - oldest_pos)
-                : (capacity - oldest_pos + burst_next_pos_);
-            abs_burst = oldest_abs + offset;
-        }
-    }
+    const size_t abs_burst = copyBurstBlockFromRing(block);
 
     // Energy check. In a marked burst group, represent a weak/missing physical
     // frame as zero-confidence LLR erasures and keep collecting the rest of the
     // group: aborting here would lose every later frame of the group to one
     // faded physical block.
-    float next_rms = 0.0f;
-    size_t check_start = std::min(size_t(1024), burst_min_block_);
-    size_t check_len = std::min(burst_min_block_ - check_start, size_t(5000));
-    if (check_len > 0) {
-        for (size_t i = 0; i < check_len; i++) {
-            next_rms += block[check_start + i] * block[check_start + i];
-        }
-        next_rms = std::sqrt(next_rms / check_len);
-    }
-    // Calibration instrumentation (ULTRA_BURST_RMS_DIAG): emit per-frame the gate inputs
-    // for EVERY collected frame (kept and erased) so the relative-gate threshold can be set
-    // from the measured kept-vs-dead separation instead of an assumed constant.
-    static const bool kBurstRmsDiag = [] {
-        const char* e = std::getenv("ULTRA_BURST_RMS_DIAG");
-        return e && e[0] == '1';
-    }();
-    if (kBurstRmsDiag) {
-        const float nf = sync_controller_.ring_.noise_floor_;
-        LOG_MODEM(INFO,
-                  "[%s] burst-rms-diag frame=%zu/%d next_rms=%.5f anchor_rms=%.5f "
-                  "noise_floor=%.5f next/anchor=%.3f next/noise=%.2f",
-                  log_prefix_.c_str(), burst_soft_buffer_.size() + 1, burst_group_size,
-                  next_rms, burst_anchor_rms_, nf,
-                  burst_anchor_rms_ > 0.0f ? next_rms / burst_anchor_rms_ : 0.0f,
-                  nf > 0.0f ? next_rms / nf : 0.0f);
-    }
+    const float next_rms = measureBurstBlockRms(block, burst_group_size);
     // Erasure gate, operating-level-RELATIVE (replaces a fixed absolute 0.015 broadband-RMS
     // floor). The old absolute value implicitly meant "~25 dB below the typical SIM anchor
     // (~0.27 RMS)". On a lower-RX-level channel (real HF, a peak-limited/cheap TX) the whole
@@ -879,7 +856,7 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
                   kBurstErasureAnchorFrac, burst_anchor_rms_);
         burst_soft_buffer_.push_back(makeActiveBurstErasure());
         burst_predecoded_.emplace_back();  // erasure: no pre-decode
-        pushMetricTemplate(0.0f);
+        pushBurstMetricTemplate(0.0f);
         appendBurstPhysicalDiagnostics(abs_burst, burst_soft_buffer_.back(), next_rms,
                                        0.0f, burst_cfo_,
                                        /*erasure=*/true, /*process_ok=*/false);
@@ -888,22 +865,7 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
         return BurstFrameResult::SUCCESS;
     }
 
-    // Software-ALC (BUG-QAM16-RIG-LEVEL-BUDGET): this data frame passed the erasure
-    // gate — fold its BROADBAND wire level (raw ring samples, pre-CFO-shift) into
-    // the per-group accumulator. Kept frames only: an erasure-gated frame is mostly
-    // noise and would bias the data-segment RMS toward a false LOW verdict.
-    {
-        double sum_sq = 0.0;
-        float peak = burst_level_peak_;
-        for (float s : block) {
-            sum_sq += static_cast<double>(s) * static_cast<double>(s);
-            const float mag = std::abs(s);
-            if (mag > peak) peak = mag;
-        }
-        burst_level_sum_sq_ += sum_sq;
-        burst_level_sample_count_ += block.size();
-        burst_level_peak_ = peak;
-    }
+    foldBurstBlockLevel(block);
 
     // Demodulate at the burst's tracked CFO (removed in the demodulator's NCO).
     waveform_->setFrequencyOffset(burst_cfo_);
@@ -916,7 +878,7 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
                   log_prefix_.c_str(), burst_soft_buffer_.size() + 1, burst_group_size);
         burst_soft_buffer_.push_back(makeActiveBurstErasure());
         burst_predecoded_.emplace_back();  // erasure: no pre-decode
-        pushMetricTemplate(0.0f);
+        pushBurstMetricTemplate(0.0f);
         appendBurstPhysicalDiagnostics(abs_burst, burst_soft_buffer_.back(), next_rms,
                                        0.0f, burst_cfo_,
                                        /*erasure=*/true, /*process_ok=*/false);
@@ -949,7 +911,7 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
                   log_prefix_.c_str(), burst_soft_buffer_.size() + 1, burst_group_size);
         burst_soft_buffer_.push_back(makeActiveBurstErasure());
         burst_predecoded_.emplace_back();  // erasure: no pre-decode
-        pushMetricTemplate(waveform_ ? waveform_->estimatedCFO() : 0.0f);
+        pushBurstMetricTemplate(waveform_ ? waveform_->estimatedCFO() : 0.0f);
         appendBurstPhysicalDiagnostics(abs_burst, burst_soft_buffer_.back(), next_rms,
                                        waveform_ ? waveform_->estimatedCFO() : 0.0f,
                                        burst_cfo_,
@@ -984,6 +946,111 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
     // index/save-restore discipline as the finalize loop; frame stats are counted
     // at finalize only (once per frame). When descriptor geometry is absent, this
     // decode is also how the receiver obtains the CRC-protected physical-tail proof.
+    const bool physical_tail = predecodeBurstMember();
+    // The frame DEMODULATED cleanly here (we reached the healthy push path), so its LTS
+    // channel estimate is legitimate channel evidence even though the template's .success
+    // is not yet set. Where a pre-decode ran, use its actual verdict.
+    const bool frame_evidence_ok =
+        burst_predecoded_.empty() ? true
+                                  : (!burst_predecoded_.back().valid ||
+                                     burst_predecoded_.back().result.success);
+    pushBurstMetricTemplate(residual_cfo, frame_evidence_ok);
+    appendBurstPhysicalDiagnostics(abs_burst, burst_soft_buffer_.back(), next_rms,
+                                   residual_cfo, cfo_update.accepted_cfo,
+                                   /*erasure=*/false, /*process_ok=*/true);
+    burst_next_pos_ = scoAdvanceSlice(block_start_pos);
+
+    LOG_MODEM(INFO, "[%s] Burst frame %zu/%d demodulated, RMS=%.4f",
+              log_prefix_.c_str(), burst_soft_buffer_.size(),
+              burst_group_size, next_rms);
+    return physical_tail ? BurstFrameResult::PHYSICAL_TAIL
+                         : BurstFrameResult::SUCCESS;
+}
+
+// channel_evidence_ok: the burst path's REAL per-frame decode verdict. The metrics
+// template's own .success is false by construction here, so without this the coherence
+// estimator receives nothing at all on the file path (see populateDecodeMetrics).
+void StreamingDecoder::pushBurstMetricTemplate(float residual_cfo_hz, bool channel_evidence_ok) {
+    DecodeResult metrics;
+    populateDecodeMetrics(metrics, protocol::isOFDMMode(mode_), residual_cfo_hz,
+                          channel_evidence_ok);
+    burst_metric_templates_.push_back(metrics);
+}
+
+// The block at burst_next_pos_, and its absolute position, from ONE ring state: audio fed after
+// the copy moves total_fed_ and write_pos_, and converting with the later pair placed the block
+// elsewhere.
+size_t StreamingDecoder::copyBurstBlockFromRing(std::vector<float>& block) {
+    size_t abs_burst = burst_next_pos_;
+    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+    for (size_t i = 0; i < burst_min_block_; i++) {
+        block[i] = sync_controller_.ring_.buffer_[sync_controller_.ring_.wrapRingIndexLocked(burst_next_pos_ + i)];
+    }
+    const size_t fed = sync_controller_.ring_.total_fed_;
+    const size_t capacity = sync_controller_.ring_.buffer_capacity_samples_;
+    if (fed >= capacity) {
+        const size_t oldest_abs = fed - capacity;
+        const size_t oldest_pos = sync_controller_.ring_.write_pos_;
+        const size_t offset = (burst_next_pos_ >= oldest_pos)
+            ? (burst_next_pos_ - oldest_pos)
+            : (capacity - oldest_pos + burst_next_pos_);
+        abs_burst = oldest_abs + offset;
+    }
+    return abs_burst;
+}
+
+// The block's broadband RMS over its first data span (the erasure gate's input).
+float StreamingDecoder::measureBurstBlockRms(const std::vector<float>& block,
+                                             int burst_group_size) {
+    float next_rms = 0.0f;
+    size_t check_start = std::min(size_t(1024), burst_min_block_);
+    size_t check_len = std::min(burst_min_block_ - check_start, size_t(5000));
+    if (check_len > 0) {
+        for (size_t i = 0; i < check_len; i++) {
+            next_rms += block[check_start + i] * block[check_start + i];
+        }
+        next_rms = std::sqrt(next_rms / check_len);
+    }
+    // Calibration instrumentation (ULTRA_BURST_RMS_DIAG): emit per-frame the gate inputs
+    // for EVERY collected frame (kept and erased) so the relative-gate threshold can be set
+    // from the measured kept-vs-dead separation instead of an assumed constant.
+    static const bool kBurstRmsDiag = [] {
+        const char* e = std::getenv("ULTRA_BURST_RMS_DIAG");
+        return e && e[0] == '1';
+    }();
+    if (kBurstRmsDiag) {
+        const float nf = sync_controller_.ring_.noise_floor_;
+        LOG_MODEM(INFO,
+                  "[%s] burst-rms-diag frame=%zu/%d next_rms=%.5f anchor_rms=%.5f "
+                  "noise_floor=%.5f next/anchor=%.3f next/noise=%.2f",
+                  log_prefix_.c_str(), burst_soft_buffer_.size() + 1, burst_group_size,
+                  next_rms, burst_anchor_rms_, nf,
+                  burst_anchor_rms_ > 0.0f ? next_rms / burst_anchor_rms_ : 0.0f,
+                  nf > 0.0f ? next_rms / nf : 0.0f);
+    }
+    return next_rms;
+}
+
+// Software-ALC (BUG-QAM16-RIG-LEVEL-BUDGET): this data frame passed the erasure
+// gate — fold its BROADBAND wire level (raw ring samples, pre-CFO-shift) into
+// the per-group accumulator. Kept frames only: an erasure-gated frame is mostly
+// noise and would bias the data-segment RMS toward a false LOW verdict.
+void StreamingDecoder::foldBurstBlockLevel(const std::vector<float>& block) {
+    double sum_sq = 0.0;
+    float peak = burst_level_peak_;
+    for (float s : block) {
+        sum_sq += static_cast<double>(s) * static_cast<double>(s);
+        const float mag = std::abs(s);
+        if (mag > peak) peak = mag;
+    }
+    burst_level_sum_sq_ += sum_sq;
+    burst_level_sample_count_ += block.size();
+    burst_level_peak_ = peak;
+}
+
+// EARLY-FRAME-DECODE: the member just pushed is one logical frame, LDPC-decoded now (see
+// tryDemodulateNextBurstFrame). True when it carries the CRC-protected physical-tail marker.
+bool StreamingDecoder::predecodeBurstMember() {
     bool physical_tail = false;
     if (burst_transport_rx_) {
         const int idx = static_cast<int>(burst_soft_buffer_.size()) - 1;
@@ -1012,24 +1079,7 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
     } else {
         burst_predecoded_.emplace_back();  // finalize decodes it
     }
-    // The frame DEMODULATED cleanly here (we reached the healthy push path), so its LTS
-    // channel estimate is legitimate channel evidence even though the template's .success
-    // is not yet set. Where a pre-decode ran, use its actual verdict.
-    const bool frame_evidence_ok =
-        burst_predecoded_.empty() ? true
-                                  : (!burst_predecoded_.back().valid ||
-                                     burst_predecoded_.back().result.success);
-    pushMetricTemplate(residual_cfo, frame_evidence_ok);
-    appendBurstPhysicalDiagnostics(abs_burst, burst_soft_buffer_.back(), next_rms,
-                                   residual_cfo, cfo_update.accepted_cfo,
-                                   /*erasure=*/false, /*process_ok=*/true);
-    burst_next_pos_ = scoAdvanceSlice(block_start_pos);
-
-    LOG_MODEM(INFO, "[%s] Burst frame %zu/%d demodulated, RMS=%.4f",
-              log_prefix_.c_str(), burst_soft_buffer_.size(),
-              burst_group_size, next_rms);
-    return physical_tail ? BurstFrameResult::PHYSICAL_TAIL
-                         : BurstFrameResult::SUCCESS;
+    return physical_tail;
 }
 
 // Software-ALC increment 1 (BUG-QAM16-RIG-LEVEL-BUDGET): per-burst RX level verdict.
@@ -1149,38 +1199,7 @@ void StreamingDecoder::computeBurstLevelVerdict() {
 }
 
 void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
-    {
-        // The group's air span, for the dual-listen chirp hint (BUG-HINT-REPLAYS-DECODED-BURST):
-        // back from the cursor after its last member by its N members and two full anchors - the
-        // first member's own (a group start that carries the dual chirp) and the descriptor's
-        // (its chirp, then its one-symbol frame, under one anchor's length) - where the MC-DPSK
-        // detector reports a training start. The sender keys nothing else that close before a
-        // group. From the geometry: the start stamp (burst_data_start_abs_) is
-        // refreshed per member and names a later one.
-        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-        const size_t end = sync_controller_.ring_.ringPosToAbsoluteLocked(burst_next_pos_);
-        const size_t members = static_cast<size_t>(
-            exact_physical_group_size > 0 ? exact_physical_group_size
-                                          : std::max(2, burst_group_size_));
-        const size_t span = members * burst_min_block_ +
-                            2 * protocol::connection_policy::kWideOFDMFullAnchorExtraSamples;
-        if (burst_min_block_ > 0 && end > 0) {
-            delivered_group_lo_abs_ = end > span ? end - span : 0;
-            delivered_group_hi_abs_ = end;
-            // The group's anchor for the receiver's ACK-length cap (msSinceLastAnchor,
-            // toneAckSymbolMsCapSinceAnchor): a group found by frame structure stamps none, so the
-            // cap read an older group's anchor (or a later member's), called it stale and let a 6.8 s
-            // ACK run past the sender's resend (BUG-DROP6-MFSK-UNHEARD). Back from the last member by
-            // the N members, a full anchor (the group start's chirp, when it carried one) and the
-            // descriptor frame: never later than the true anchor, at most one anchor (1.2 s) earlier.
-            const size_t to_anchor =
-                members * burst_min_block_ +
-                protocol::connection_policy::kWideOFDMFullAnchorExtraSamples +
-                protocol::connection_policy::wideOFDMWireFrameSamplesForCodewords(
-                    Modulation::QPSK, CodeRate::R1_4, 1);
-            if (end > to_anchor) noteDeliveredGroupAnchorAbs(end - to_anchor, end);
-        }
-    }
+    noteDeliveredGroupSpan(exact_physical_group_size);
     const int burst_group_size = exact_physical_group_size > 0
         ? std::max(2, exact_physical_group_size)
         : std::max(2, burst_group_size_);
@@ -1190,37 +1209,7 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
         burst_arm_provenance_ == BurstArmProvenance::DESCRIPTOR_LATE_JOIN ||
         burst_position_proven_;
 
-    // LATE-JOIN tail-anchor (design §3.4): the caught run has exact RELATIVE order (the
-    // fixed-stride slicer preserves it, missed members already in-place erasures); the
-    // unknown absolute offset is anchored to the TAIL — the group-end inference fires
-    // ~2 frame-times after the last catch, consistent with the tail having survived.
-    // The missing HEAD becomes leading zero-LLR erasures (exactly the representation
-    // the deinterleaver + LDPC already absorb). A wrong anchor (tail also nulled, F2)
-    // fails per-CW LDPC/CRC ⇒ prompt NACK — degradation is impossible by construction.
-    if (late_join_head_missing_) {
-        late_join_head_missing_ = false;
-        const size_t declared = static_cast<size_t>(burst_group_size);
-        if (burst_soft_buffer_.size() < declared) {
-            const size_t missing = declared - burst_soft_buffer_.size();
-            const std::vector<float> erasure = makeActiveBurstErasure();
-            burst_soft_buffer_.insert(burst_soft_buffer_.begin(), missing, erasure);
-            DecodeResult m;
-            populateDecodeMetrics(m, protocol::isOFDMMode(mode_), 0.0f);
-            burst_metric_templates_.insert(burst_metric_templates_.begin(), missing, m);
-            // group_seq inference (design F5): the latched seq is the PREVIOUS group's
-            // (this group's descriptor died with the head); a NEW group is +1. Resends
-            // carry full-chirp anchors and rarely head-null; a wrong guess only affects
-            // tone-ack dedup/crater matching for one event — the decoded frames' own
-            // seq headers drive the actual SACK.
-            last_burst_group_seq_ =
-                static_cast<uint8_t>((last_burst_group_seq_ + 1u) & 0x3Fu);
-            LOG_MODEM(WARN,
-                      "[%s] [LATE-JOIN] tail-anchored finalize: %zu caught + %zu head "
-                      "erasure(s) = %d declared (group_seq inferred %u)",
-                      log_prefix_.c_str(), declared - missing, missing, burst_group_size,
-                      static_cast<unsigned>(last_burst_group_seq_));
-        }
-    }
+    insertLateJoinHeadErasures(burst_group_size);
 
     // The exact phrase below is also the transfer analyzer's receiver-side
     // physical-air-end anchor. Publish it only when N is wire- or tail-proven.
@@ -1290,38 +1279,7 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
         burst_predecoded_.size() == logical_soft.size() &&
         static_cast<int>(logical_soft.size()) == burst_group_size;
     for (int i = 0; i < burst_group_size; i++) {
-        DecodeResult result;
-        if (predecode_ok && burst_predecoded_[static_cast<size_t>(i)].valid) {
-            result = std::move(burst_predecoded_[static_cast<size_t>(i)].result);
-        } else {
-            const int saved_pending_total_cw = pending_total_cw_;
-            pending_total_cw_ = fixed_frame_codewords_;
-            // Expose the logical position to the decode (same save/set/restore
-            // pattern as pending_total_cw_); -1 outside the burst finalize loop.
-            burst_logical_index_ = i;
-            result = decodeFrame(logical_soft[i], burst_snr_, burst_cfo_);
-            burst_logical_index_ = -1;
-            pending_total_cw_ = saved_pending_total_cw;
-        }
-        if (i < static_cast<int>(burst_metric_templates_.size())) {
-            const auto& metrics = burst_metric_templates_[static_cast<size_t>(i)];
-            result.snr_db = metrics.snr_db;
-            result.snr_source = metrics.snr_source;
-            result.has_idle_in_band_snr_db = metrics.has_idle_in_band_snr_db;
-            result.idle_in_band_snr_db = metrics.idle_in_band_snr_db;
-            result.has_ofdm_broadband_snr_db = metrics.has_ofdm_broadband_snr_db;
-            result.ofdm_broadband_snr_db = metrics.ofdm_broadband_snr_db;
-            result.has_evm_snr_db = metrics.has_evm_snr_db;
-            result.evm_snr_db = metrics.evm_snr_db;
-            result.evm_carrier_count = metrics.evm_carrier_count;
-            result.ofdm_internal_snr_db = metrics.ofdm_internal_snr_db;
-            result.sync_quality_db = metrics.sync_quality_db;
-            result.lts_fading_index = metrics.lts_fading_index;
-            result.sync_correlation = metrics.sync_correlation;
-            result.lts_residual_cfo_hz = metrics.lts_residual_cfo_hz;
-        } else {
-            populateDecodeMetrics(result, protocol::isOFDMMode(mode_), burst_cfo_);
-        }
+        DecodeResult result = decodeBurstLogicalFrame(i, logical_soft[i], predecode_ok);
 
         {
             std::lock_guard<std::mutex> slock(stats_mutex_);
@@ -1368,69 +1326,8 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
                   result.success ? "OK" : "FAIL",
                   result.codewords_ok, result.codewords_ok + result.codewords_failed);
         if (diagnostics_enabled) {
-            const auto logical_llr_quality = signal_policy::evaluatePreSyncLLR(
-                logical_soft[static_cast<size_t>(i)].empty()
-                    ? nullptr
-                    : logical_soft[static_cast<size_t>(i)].data(),
-                logical_soft[static_cast<size_t>(i)].size(),
-                logical_soft[static_cast<size_t>(i)].size());
-            std::ostringstream oss;
-            oss << "event=burst_logical"
-                << " station=" << log_prefix_
-                << " group=" << burst_diag_group_index_
-                << " logical=" << i
-                << " success=" << boolDigit(result.success)
-                << ' ' << burstFrameTypeAndSeq(result)
-                << " cw_ok=" << result.codewords_ok
-                << " cw_fail=" << result.codewords_failed
-                << " llr_mean_abs=" << logical_llr_quality.mean_abs
-                << " llr_near_zero=" << logical_llr_quality.near_zero_fraction
-                << " residual_cfo_hz=" << result.lts_residual_cfo_hz
-                << " routed_snr_db=" << result.snr_db
-                << " sync_quality_db=" << result.sync_quality_db
-                << " ofdm_internal_snr_db=" << result.ofdm_internal_snr_db
-                << " fading=" << result.lts_fading_index
-                << " sync_corr=" << result.sync_correlation;
-
-            // STALE-CONFIG CRATER SUSPECT (diagnostic only, no behaviour change).
-            //
-            // A mode change announced on a 0.21 s LIGHT descriptor can be missed, after which
-            // the receiver decodes the whole group at its STALE config. Adoption then waits for
-            // a full-anchor RTO resend -- ~25 s versus 3-7 s when the descriptor decodes
-            // (docs/F163_TIME_BUDGET_2026_07_06.md §3).
-            //
-            // THE DISCRIMINATOR. A stale-config decode and a deep fade BOTH produce
-            // all-codewords-failed, so a failure count cannot separate them. What separates
-            // them is that a config mismatch keeps HEALTHY ACQUISITION while every codeword
-            // dies, whereas a genuine fade takes the SNR and the correlation down with it.
-            //
-            // FIELDS: use only ones this path actually populates: on this path
-            // sync_quality_db is 0 on every frame and llr_mean_abs runs 11-17, so a gate on
-            // them would be dead by construction. Measured here (Moderate @20, 22 frames):
-            // cratered frames carry ofdm_internal_snr_db ~18 dB and sync_corr ~0.86 while
-            // failing all 12 CWs.
-            //
-            // NO LLR THRESHOLD ON PURPOSE. Cratered frames did show depressed llr_mean_abs
-            // (11.46, 11.95) against 13.7-17.2 for partially-successful ones, but that is two
-            // crater samples from one run -- far too thin to set a classifier boundary on.
-            // The condition below is the physically motivated part (total crater despite good
-            // acquisition); llr_mean_abs is already on this line, so a threshold can be
-            // derived once enough occurrences are collected. Detect the CANDIDATE, report the
-            // metric, do not pretend to classify yet.
-            constexpr float kStaleCfgMinInternalSnrDb = 12.0f;
-            constexpr float kStaleCfgMinSyncCorr = 0.70f;
-            const bool all_cw_failed =
-                result.codewords_ok == 0 && result.codewords_failed > 0;
-            const bool acquisition_healthy =
-                std::isfinite(result.ofdm_internal_snr_db) &&
-                result.ofdm_internal_snr_db >= kStaleCfgMinInternalSnrDb &&
-                result.sync_correlation >= kStaleCfgMinSyncCorr;
-            if (all_cw_failed && acquisition_healthy) {
-                oss << " stale_config_suspect=1"
-                    << " configured_cw=" << fixed_frame_codewords_
-                    << " group_size=" << burst_group_size;
-            }
-            ultra::phyDiagLine(oss.str());
+            logBurstLogicalFrameDiag(i, logical_soft[static_cast<size_t>(i)], result,
+                                     burst_group_size);
         }
     }
 
@@ -1463,68 +1360,8 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
                   cfo_tracker_.tracked(), cfo_tracker_.pilotSeeded() ? 1 : 0);
     }
     if (burst_transport_rx_ && burst_group_callback_) {
-        // #%u ordinal = monotonic delivered-group counter (see burst_group_ordinal_):
-        // group_seq is 0 for every group on the unified-seq path, so the ordinal is what
-        // tells you the transfer is ADVANCING rather than wedged.
-        ++burst_group_ordinal_;
-        // How far behind the live audio the group is delivered: the ACK can key no earlier, so
-        // every millisecond here is turnaround the sender waits through.
-        long long decode_lag_ms = -1;
-        {
-            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-            const uint64_t fed = sync_controller_.ring_.total_fed_;
-            if (delivered_group_hi_abs_ > 0 && fed >= delivered_group_hi_abs_) {
-                decode_lag_ms = static_cast<long long>((fed - delivered_group_hi_abs_) / 48);
-            }
-        }
-        LOG_MODEM(INFO,
-                  "[%s] Burst #%u (group_seq=%u) delivered as unit: %d/%d logical OK (all_ok=%d) "
-                  "max_iters=%d quality=%.2f decode_lag=%lld ms",
-                  log_prefix_.c_str(), burst_group_ordinal_, last_burst_group_seq_, logical_ok,
-                  burst_group_size, all_ok ? 1 : 0, group_max_iters, quality, decode_lag_ms);
-        // BUG-ANCHOR-CFO-KILL: the authoritative three-way CFO transition above
-        // runs before this callback. Pilot residuals arrive before LDPC verdicts;
-        // no synchronous ACK/retry may observe their unreconciled mutable tail.
-        anchored_burst_backstop_armed_ = false;  // standard ack path ran
-        anchored_burst_payload_seen_ = false;
-        // §16.8 step 1: end-of-group warm-sync snapshot. Logs the
-        // state we have RIGHT NOW, before the inter-group gap erodes
-        // it. Pair with the BURST_HEADER-consume snapshot at
-        // streaming_ofdm_decode.cpp to chart what survives the gap.
-        LOG_MODEM(INFO,
-                  "[%s] s16-snapshot end-of-group group_seq=%u phase=%s misses=%d "
-                  "conf=%.2f last_cfo=%.2f next_expected=%llu last_frame_end=%llu "
-                  "expect_full_anchor=%d quality=%.2f",
-                  log_prefix_.c_str(), last_burst_group_seq_,
-                  arrival_policy::warmSyncPhaseName(sync_controller_.derivePhase()),
-                  sync_controller_.consecutiveSyncMisses(),
-                  sync_controller_.frameArrivalConfidence(),
-                  cfo_tracker_.tracked(),
-                  static_cast<unsigned long long>(sync_controller_.next_expected_frame_sample_),
-                  static_cast<unsigned long long>(sync_controller_.lastFrameEndSample()),
-                  sync_controller_.expect_full_ofdm_anchor_ ? 1 : 0,
-                  quality);
-        // Refresh warm-sync on ANY acquired group, not just all_ok. Reaching
-        // "delivered as unit" means the receiver found this group's descriptor AND
-        // demodulated its frames — i.e. warm sync WORKED — even when the LDPC then
-        // failed the DATA (a deep-fade group; ARQ resends it). Refreshing only on
-        // all_ok would leave sync_controller_.frameArrivalConfidence() decaying (the
-        // per-frame state machine doesn't fire during the burst body) until the
-        // narrow warm window deactivated → the next group's acquisition collapsed →
-        // a long stall or a dead transfer. An acquired-but-decode-failed group keeps
-        // warm sync HEALTHY; only a genuinely un-acquired group (never reaches here)
-        // cools it. The warm-sync refresh + next-group anchor re-arm live on the
-        // controller (it owns those warm-sync-prediction fields).
-        // A failed/partial group keeps its proven WARM acquisition state, but its
-        // descriptor's NEXT_LIGHT announcement is stale: the sender's reactive
-        // resend is always full. Force the next descriptor search full so the
-        // receiver can adopt any changed rate before slicing retransmitted DATA.
-        sync_controller_.noteGroupDelivered(
-            last_burst_group_seq_, /*retransmission_required=*/!all_ok);
-        burst_group_callback_(last_burst_group_seq_, burst_group_frames, all_ok, quality,
-                              frame_mask,
-                              static_cast<uint8_t>(burst_group_size),
-                              geometry_proven);
+        deliverBurstGroupAsUnit(burst_group_size, geometry_proven, all_ok, quality, logical_ok,
+                                group_max_iters, frame_mask, burst_group_frames);
     }
 
     // Drop the BURST_HEADER descriptor latch at group-end. have_burst_descriptor_ is the
@@ -1538,19 +1375,272 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
     burst_unproven_start_abs_ = 0;
 
     if (diagnostics_enabled) {
-        std::ostringstream oss;
-        oss << "event=burst_group_end"
-            << " station=" << log_prefix_
-            << " group=" << burst_diag_group_index_
-            << " logical_ok=" << logical_ok
-            << " logical_fail=" << logical_fail
-            << " physical_erasures=" << physical_erasures
-            << " physical_process_fail=" << physical_process_fail
-            << " min_physical_llr=" << min_physical_llr
-            << " start_abs=" << burst_diag_group_start_abs_
-            << " start_sec=" << (static_cast<double>(burst_diag_group_start_abs_) / 48000.0);
-        ultra::phyDiagLine(oss.str());
+        logBurstGroupEndDiag(logical_ok, logical_fail, physical_erasures, physical_process_fail,
+                             min_physical_llr);
     }
+}
+
+// The group's air span, for the dual-listen chirp hint (BUG-HINT-REPLAYS-DECODED-BURST):
+// back from the cursor after its last member by its N members and two full anchors - the
+// first member's own (a group start that carries the dual chirp) and the descriptor's
+// (its chirp, then its one-symbol frame, under one anchor's length) - where the MC-DPSK
+// detector reports a training start. The sender keys nothing else that close before a
+// group. From the geometry: the start stamp (burst_data_start_abs_) is
+// refreshed per member and names a later one.
+void StreamingDecoder::noteDeliveredGroupSpan(int exact_physical_group_size) {
+    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+    const size_t end = sync_controller_.ring_.ringPosToAbsoluteLocked(burst_next_pos_);
+    const size_t members = static_cast<size_t>(
+        exact_physical_group_size > 0 ? exact_physical_group_size
+                                      : std::max(2, burst_group_size_));
+    const size_t span = members * burst_min_block_ +
+                        2 * protocol::connection_policy::kWideOFDMFullAnchorExtraSamples;
+    if (burst_min_block_ > 0 && end > 0) {
+        delivered_group_lo_abs_ = end > span ? end - span : 0;
+        delivered_group_hi_abs_ = end;
+        // The group's anchor for the receiver's ACK-length cap (msSinceLastAnchor,
+        // toneAckSymbolMsCapSinceAnchor): a group found by frame structure stamps none, so the
+        // cap read an older group's anchor (or a later member's), called it stale and let a 6.8 s
+        // ACK run past the sender's resend (BUG-DROP6-MFSK-UNHEARD). Back from the last member by
+        // the N members, a full anchor (the group start's chirp, when it carried one) and the
+        // descriptor frame: never later than the true anchor, at most one anchor (1.2 s) earlier.
+        const size_t to_anchor =
+            members * burst_min_block_ +
+            protocol::connection_policy::kWideOFDMFullAnchorExtraSamples +
+            protocol::connection_policy::wideOFDMWireFrameSamplesForCodewords(
+                Modulation::QPSK, CodeRate::R1_4, 1);
+        if (end > to_anchor) noteDeliveredGroupAnchorAbs(end - to_anchor, end);
+    }
+}
+
+// LATE-JOIN tail-anchor (design §3.4): the caught run has exact RELATIVE order (the
+// fixed-stride slicer preserves it, missed members already in-place erasures); the
+// unknown absolute offset is anchored to the TAIL — the group-end inference fires
+// ~2 frame-times after the last catch, consistent with the tail having survived.
+// The missing HEAD becomes leading zero-LLR erasures (exactly the representation
+// the deinterleaver + LDPC already absorb). A wrong anchor (tail also nulled, F2)
+// fails per-CW LDPC/CRC ⇒ prompt NACK — degradation is impossible by construction.
+void StreamingDecoder::insertLateJoinHeadErasures(int burst_group_size) {
+    if (late_join_head_missing_) {
+        late_join_head_missing_ = false;
+        const size_t declared = static_cast<size_t>(burst_group_size);
+        if (burst_soft_buffer_.size() < declared) {
+            const size_t missing = declared - burst_soft_buffer_.size();
+            const std::vector<float> erasure = makeActiveBurstErasure();
+            burst_soft_buffer_.insert(burst_soft_buffer_.begin(), missing, erasure);
+            DecodeResult m;
+            populateDecodeMetrics(m, protocol::isOFDMMode(mode_), 0.0f);
+            burst_metric_templates_.insert(burst_metric_templates_.begin(), missing, m);
+            // group_seq inference (design F5): the latched seq is the PREVIOUS group's
+            // (this group's descriptor died with the head); a NEW group is +1. Resends
+            // carry full-chirp anchors and rarely head-null; a wrong guess only affects
+            // tone-ack dedup/crater matching for one event — the decoded frames' own
+            // seq headers drive the actual SACK.
+            last_burst_group_seq_ =
+                static_cast<uint8_t>((last_burst_group_seq_ + 1u) & 0x3Fu);
+            LOG_MODEM(WARN,
+                      "[%s] [LATE-JOIN] tail-anchored finalize: %zu caught + %zu head "
+                      "erasure(s) = %d declared (group_seq inferred %u)",
+                      log_prefix_.c_str(), declared - missing, missing, burst_group_size,
+                      static_cast<unsigned>(last_burst_group_seq_));
+        }
+    }
+}
+
+// One logical frame of the group: its early pre-decode when the cache mirrors the group, else a
+// decode at the group's fixed frame size; its metrics from the frame's demodulation template.
+DecodeResult StreamingDecoder::decodeBurstLogicalFrame(int i, const std::vector<float>& soft,
+                                                       bool predecode_ok) {
+    DecodeResult result;
+    if (predecode_ok && burst_predecoded_[static_cast<size_t>(i)].valid) {
+        result = std::move(burst_predecoded_[static_cast<size_t>(i)].result);
+    } else {
+        const int saved_pending_total_cw = pending_total_cw_;
+        pending_total_cw_ = fixed_frame_codewords_;
+        // Expose the logical position to the decode (same save/set/restore
+        // pattern as pending_total_cw_); -1 outside the burst finalize loop.
+        burst_logical_index_ = i;
+        result = decodeFrame(soft, burst_snr_, burst_cfo_);
+        burst_logical_index_ = -1;
+        pending_total_cw_ = saved_pending_total_cw;
+    }
+    if (i < static_cast<int>(burst_metric_templates_.size())) {
+        const auto& metrics = burst_metric_templates_[static_cast<size_t>(i)];
+        result.snr_db = metrics.snr_db;
+        result.snr_source = metrics.snr_source;
+        result.has_idle_in_band_snr_db = metrics.has_idle_in_band_snr_db;
+        result.idle_in_band_snr_db = metrics.idle_in_band_snr_db;
+        result.has_ofdm_broadband_snr_db = metrics.has_ofdm_broadband_snr_db;
+        result.ofdm_broadband_snr_db = metrics.ofdm_broadband_snr_db;
+        result.has_evm_snr_db = metrics.has_evm_snr_db;
+        result.evm_snr_db = metrics.evm_snr_db;
+        result.evm_carrier_count = metrics.evm_carrier_count;
+        result.ofdm_internal_snr_db = metrics.ofdm_internal_snr_db;
+        result.sync_quality_db = metrics.sync_quality_db;
+        result.lts_fading_index = metrics.lts_fading_index;
+        result.sync_correlation = metrics.sync_correlation;
+        result.lts_residual_cfo_hz = metrics.lts_residual_cfo_hz;
+    } else {
+        populateDecodeMetrics(result, protocol::isOFDMMode(mode_), burst_cfo_);
+    }
+    return result;
+}
+
+// The phy-diagnostics line of one logical frame (with the stale-config crater suspect flag).
+void StreamingDecoder::logBurstLogicalFrameDiag(int i, const std::vector<float>& soft,
+                                                const DecodeResult& result,
+                                                int burst_group_size) {
+    const auto logical_llr_quality = signal_policy::evaluatePreSyncLLR(
+        soft.empty()
+            ? nullptr
+            : soft.data(),
+        soft.size(),
+        soft.size());
+    std::ostringstream oss;
+    oss << "event=burst_logical"
+        << " station=" << log_prefix_
+        << " group=" << burst_diag_group_index_
+        << " logical=" << i
+        << " success=" << boolDigit(result.success)
+        << ' ' << burstFrameTypeAndSeq(result)
+        << " cw_ok=" << result.codewords_ok
+        << " cw_fail=" << result.codewords_failed
+        << " llr_mean_abs=" << logical_llr_quality.mean_abs
+        << " llr_near_zero=" << logical_llr_quality.near_zero_fraction
+        << " residual_cfo_hz=" << result.lts_residual_cfo_hz
+        << " routed_snr_db=" << result.snr_db
+        << " sync_quality_db=" << result.sync_quality_db
+        << " ofdm_internal_snr_db=" << result.ofdm_internal_snr_db
+        << " fading=" << result.lts_fading_index
+        << " sync_corr=" << result.sync_correlation;
+
+    // STALE-CONFIG CRATER SUSPECT (diagnostic only, no behaviour change).
+    //
+    // A mode change announced on a 0.21 s LIGHT descriptor can be missed, after which
+    // the receiver decodes the whole group at its STALE config. Adoption then waits for
+    // a full-anchor RTO resend -- ~25 s versus 3-7 s when the descriptor decodes
+    // (docs/F163_TIME_BUDGET_2026_07_06.md §3).
+    //
+    // THE DISCRIMINATOR. A stale-config decode and a deep fade BOTH produce
+    // all-codewords-failed, so a failure count cannot separate them. What separates
+    // them is that a config mismatch keeps HEALTHY ACQUISITION while every codeword
+    // dies, whereas a genuine fade takes the SNR and the correlation down with it.
+    //
+    // FIELDS: use only ones this path actually populates: on this path
+    // sync_quality_db is 0 on every frame and llr_mean_abs runs 11-17, so a gate on
+    // them would be dead by construction. Measured here (Moderate @20, 22 frames):
+    // cratered frames carry ofdm_internal_snr_db ~18 dB and sync_corr ~0.86 while
+    // failing all 12 CWs.
+    //
+    // NO LLR THRESHOLD ON PURPOSE. Cratered frames did show depressed llr_mean_abs
+    // (11.46, 11.95) against 13.7-17.2 for partially-successful ones, but that is two
+    // crater samples from one run -- far too thin to set a classifier boundary on.
+    // The condition below is the physically motivated part (total crater despite good
+    // acquisition); llr_mean_abs is already on this line, so a threshold can be
+    // derived once enough occurrences are collected. Detect the CANDIDATE, report the
+    // metric, do not pretend to classify yet.
+    constexpr float kStaleCfgMinInternalSnrDb = 12.0f;
+    constexpr float kStaleCfgMinSyncCorr = 0.70f;
+    const bool all_cw_failed =
+        result.codewords_ok == 0 && result.codewords_failed > 0;
+    const bool acquisition_healthy =
+        std::isfinite(result.ofdm_internal_snr_db) &&
+        result.ofdm_internal_snr_db >= kStaleCfgMinInternalSnrDb &&
+        result.sync_correlation >= kStaleCfgMinSyncCorr;
+    if (all_cw_failed && acquisition_healthy) {
+        oss << " stale_config_suspect=1"
+            << " configured_cw=" << fixed_frame_codewords_
+            << " group_size=" << burst_group_size;
+    }
+    ultra::phyDiagLine(oss.str());
+}
+
+// Delivers the group to the protocol as a unit (burst_group_callback_) after the end-of-group
+// warm-sync refresh; the anchored backstop is disarmed (the standard ACK path ran).
+void StreamingDecoder::deliverBurstGroupAsUnit(int burst_group_size, bool geometry_proven,
+                                               bool all_ok, float quality, int logical_ok,
+                                               int group_max_iters, uint16_t frame_mask,
+                                               const std::vector<Bytes>& burst_group_frames) {
+    // #%u ordinal = monotonic delivered-group counter (see burst_group_ordinal_):
+    // group_seq is 0 for every group on the unified-seq path, so the ordinal is what
+    // tells you the transfer is ADVANCING rather than wedged.
+    ++burst_group_ordinal_;
+    // How far behind the live audio the group is delivered: the ACK can key no earlier, so
+    // every millisecond here is turnaround the sender waits through.
+    long long decode_lag_ms = -1;
+    {
+        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        const uint64_t fed = sync_controller_.ring_.total_fed_;
+        if (delivered_group_hi_abs_ > 0 && fed >= delivered_group_hi_abs_) {
+            decode_lag_ms = static_cast<long long>((fed - delivered_group_hi_abs_) / 48);
+        }
+    }
+    LOG_MODEM(INFO,
+              "[%s] Burst #%u (group_seq=%u) delivered as unit: %d/%d logical OK (all_ok=%d) "
+              "max_iters=%d quality=%.2f decode_lag=%lld ms",
+              log_prefix_.c_str(), burst_group_ordinal_, last_burst_group_seq_, logical_ok,
+              burst_group_size, all_ok ? 1 : 0, group_max_iters, quality, decode_lag_ms);
+    // BUG-ANCHOR-CFO-KILL: the authoritative three-way CFO transition above
+    // runs before this callback. Pilot residuals arrive before LDPC verdicts;
+    // no synchronous ACK/retry may observe their unreconciled mutable tail.
+    anchored_burst_backstop_armed_ = false;  // standard ack path ran
+    anchored_burst_payload_seen_ = false;
+    // §16.8 step 1: end-of-group warm-sync snapshot. Logs the
+    // state we have RIGHT NOW, before the inter-group gap erodes
+    // it. Pair with the BURST_HEADER-consume snapshot at
+    // streaming_ofdm_decode.cpp to chart what survives the gap.
+    LOG_MODEM(INFO,
+              "[%s] s16-snapshot end-of-group group_seq=%u phase=%s misses=%d "
+              "conf=%.2f last_cfo=%.2f next_expected=%llu last_frame_end=%llu "
+              "expect_full_anchor=%d quality=%.2f",
+              log_prefix_.c_str(), last_burst_group_seq_,
+              arrival_policy::warmSyncPhaseName(sync_controller_.derivePhase()),
+              sync_controller_.consecutiveSyncMisses(),
+              sync_controller_.frameArrivalConfidence(),
+              cfo_tracker_.tracked(),
+              static_cast<unsigned long long>(sync_controller_.next_expected_frame_sample_),
+              static_cast<unsigned long long>(sync_controller_.lastFrameEndSample()),
+              sync_controller_.expect_full_ofdm_anchor_ ? 1 : 0,
+              quality);
+    // Refresh warm-sync on ANY acquired group, not just all_ok. Reaching
+    // "delivered as unit" means the receiver found this group's descriptor AND
+    // demodulated its frames — i.e. warm sync WORKED — even when the LDPC then
+    // failed the DATA (a deep-fade group; ARQ resends it). Refreshing only on
+    // all_ok would leave sync_controller_.frameArrivalConfidence() decaying (the
+    // per-frame state machine doesn't fire during the burst body) until the
+    // narrow warm window deactivated → the next group's acquisition collapsed →
+    // a long stall or a dead transfer. An acquired-but-decode-failed group keeps
+    // warm sync HEALTHY; only a genuinely un-acquired group (never reaches here)
+    // cools it. The warm-sync refresh + next-group anchor re-arm live on the
+    // controller (it owns those warm-sync-prediction fields).
+    // A failed/partial group keeps its proven WARM acquisition state, but its
+    // descriptor's NEXT_LIGHT announcement is stale: the sender's reactive
+    // resend is always full. Force the next descriptor search full so the
+    // receiver can adopt any changed rate before slicing retransmitted DATA.
+    sync_controller_.noteGroupDelivered(
+        last_burst_group_seq_, /*retransmission_required=*/!all_ok);
+    burst_group_callback_(last_burst_group_seq_, burst_group_frames, all_ok, quality,
+                          frame_mask,
+                          static_cast<uint8_t>(burst_group_size),
+                          geometry_proven);
+}
+
+// The phy-diagnostics line closing a group.
+void StreamingDecoder::logBurstGroupEndDiag(int logical_ok, int logical_fail,
+                                            int physical_erasures, int physical_process_fail,
+                                            float min_physical_llr) {
+    std::ostringstream oss;
+    oss << "event=burst_group_end"
+        << " station=" << log_prefix_
+        << " group=" << burst_diag_group_index_
+        << " logical_ok=" << logical_ok
+        << " logical_fail=" << logical_fail
+        << " physical_erasures=" << physical_erasures
+        << " physical_process_fail=" << physical_process_fail
+        << " min_physical_llr=" << min_physical_llr
+        << " start_abs=" << burst_diag_group_start_abs_
+        << " start_sec=" << (static_cast<double>(burst_diag_group_start_abs_) / 48000.0);
+    ultra::phyDiagLine(oss.str());
 }
 
 

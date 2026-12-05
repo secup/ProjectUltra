@@ -104,6 +104,24 @@ void copyCodewordDiagnostics(DecodeResult& result, const v2::CodewordStatus& sta
     result.cw_harq_attempts = status.harq_attempts;
 }
 
+// The codeword count a decoded fixed DATA frame's own header declares (0 when it declares none).
+int fixedFrameHeaderCwCount(const v2::CodewordStatus& status) {
+    if (status.decoded.empty() || status.data.empty() ||
+        !status.decoded[0] || status.data[0].empty()) {
+        return 0;
+    }
+
+    auto hdr = v2::parseHeader(status.data[0]);
+    if (hdr.valid && !hdr.is_control && isFixedFrameCwCount(hdr.total_cw)) {
+        return hdr.total_cw;
+    }
+    return 0;
+}
+
+// chi ~ Exp(1) under H0 (no aligned frame): P(chi >= T) = e^-T. T = ln(1e3)
+// => 1e-3 chance of calling noise a real frame (a probability constant).
+constexpr float kFrameEvidenceChi = 6.9077553f;  // ln(1000)
+
 }  // namespace
 
 static std::atomic<int> g_robust_retry_hits{0};   // CW0 peek: retry succeeded after initial fail
@@ -294,6 +312,65 @@ bool StreamingDecoder::mcBurstAudioStalled(size_t samples_needed) {
     return elapsed_ms > needed_ms + 1000;
 }
 
+// One frame's decode in decodeCurrentFrame: its slice of the ring and what each stage learns about
+// it, handed from stage to stage.
+struct StreamingDecoder::FrameDecodeAttempt {
+    uint32_t gen_at_start = 0;  // reset_generation_ when the decode began (resetDuringDecode)
+    bool is_ofdm = false;
+    // The sample requirement (selectFrameSampleRequirement).
+    bool control_only_receive = false;
+    bool burst_latched = false;  // a group-start marker is latched
+    bool burst_regime_active = false;
+    decode_policy::DecodeSampleRequirement requirement;
+    size_t control_frame_samples = 0;
+    // The slice (copyFrameFromRing); the burst-marker and sync-recovery retries move it.
+    std::vector<float> frame_buffer;
+    size_t frame_len = 0;
+    size_t frame_sync_abs = 0;
+    bool frame_truncated = false;
+    float decode_cfo = 0.0f;
+    // The PING window (preparePingWindow).
+    bool allow_ping_detection = false;
+    size_t ping_training_skip = 0;
+    size_t ping_check_samples = 0;
+    // The data demodulation (demodulateDataFrame).
+    std::chrono::steady_clock::time_point decode_start;
+    int expected_codewords = 0;
+    bool burst_marker = false;
+    std::vector<float> soft_bits;
+    // BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST: set when this burst's first frame is a lost compact
+    // DATA frame (a frame's energy, no decode at any rung); the burst then continues at its fixed
+    // positions once the v2 path below has also failed (a 16-FSK control frame decodes there).
+    bool mc_lost_compact_first_frame = false;
+    // The decode (decodeFrame and the recoveries after it).
+    CodeRate rate = CodeRate::R1_4;
+    DecodeResult result;
+    bool is_non_data_frame = false;
+};
+
+// The data profile a control-first peek switched away from, restored after it.
+struct StreamingDecoder::ControlPeekProfile {
+    bool switched = false;
+    Modulation saved_mod = Modulation::DQPSK;
+    CodeRate saved_rate = CodeRate::R1_4;
+};
+
+// What a consumed burst descriptor announces beyond the geometry it applies: a mode hop and the
+// sender's window anchor, handed to the protocol once the decoder's own state is settled.
+struct StreamingDecoder::BurstDescriptorRx {
+    bool mode_hop = false;  // DESC-SWITCH: the descriptor's mod/rate differs from the data mode
+    bool current_group_full_anchor = false;
+    protocol::descriptor_window_anchor::Anchor window_anchor;
+    Modulation hop_mod = Modulation::DQPSK;
+    CodeRate hop_rate = CodeRate::R1_4;
+    int hop_cw = 0;
+};
+
+// Decodes the frame at sync_position_: slices it from the ring, then runs the stages below in
+// order. Any stage may finish the frame (delivered, consumed, rejected, or held at SYNC_FOUND for
+// more audio); one that falls through leaves the frame to the next. The order is the receiver's
+// hypothesis order: PING window, connected OFDM control frame, MC-DPSK first frame, false lock,
+// handshake / burst-start / peek escalation, then the full frame decode and its recoveries.
 void StreamingDecoder::decodeCurrentFrame() {
     if (!waveform_) {
         {
@@ -316,12 +393,135 @@ void StreamingDecoder::decodeCurrentFrame() {
         handshake_profile_scope(mc_handshake_profile_frame_ ? static_cast<void*>(this) : nullptr,
                                 handshake_profile_cleanup);
 
-    const uint32_t gen_at_start = reset_generation_.load(std::memory_order_acquire);
-    auto resetDuringDecode = [this, gen_at_start]() {
-        return reset_generation_.load(std::memory_order_acquire) != gen_at_start;
-    };
-    bool is_ofdm = protocol::isOFDMMode(mode_);
+    FrameDecodeAttempt ctx;
+    ctx.gen_at_start = reset_generation_.load(std::memory_order_acquire);
+    ctx.is_ofdm = protocol::isOFDMMode(mode_);
 
+    selectFrameSampleRequirement(ctx);
+    copyFrameFromRing(ctx);
+    if (holdTruncatedBurstFrame(ctx)) {
+        return;
+    }
+
+    // Each demodulator below is handed the frame's total CFO (sync_cfo_) and removes it
+    // itself; the OFDM demodulator does so exactly in its complex NCO (toBaseband). There is
+    // no sample-domain pre-correction (the Hilbert pre-corrector was removed 2026-12-04, R16).
+    ctx.decode_cfo = sync_cfo_;
+
+    if (ctx.frame_buffer.empty()) {
+        {
+            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+            sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + 4800);
+            sync_controller_.ring_.setSearchFloorLocked(ctx.frame_sync_abs + 4800);
+        }
+        state_ = DecoderState::SEARCHING;
+        return;
+    }
+
+    preparePingWindow(ctx);
+    if (decidePingAtWindow(ctx)) {
+        return;
+    }
+    if (runControlFirstOfdmPeek(ctx)) {
+        return;
+    }
+    if (!demodulateDataFrame(ctx)) {
+        return;
+    }
+    if (decodeMcDpskFirstFrameStages(ctx)) {
+        return;
+    }
+    if (ctx.soft_bits.empty()) {
+        LOG_MODEM(DEBUG, "[%s] getSoftBits() returned empty", log_prefix_.c_str());
+        {
+            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+            sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + ctx.frame_len);
+            sync_controller_.ring_.setSearchFloorLocked(ctx.frame_sync_abs + ctx.frame_len);
+        }
+        state_ = DecoderState::SEARCHING;
+        return;
+    }
+    if (rejectFalseLockOnWeakLlrs(ctx)) {
+        return;
+    }
+
+    LOG_MODEM(INFO, "[%s] Got %zu soft bits (%zu samples), proceeding to decode",
+              log_prefix_.c_str(), ctx.soft_bits.size(), ctx.frame_buffer.size());
+    if (decodeFastHandshakeStage(ctx)) {
+        return;
+    }
+
+    if (ctx.burst_marker) {
+        armBurstAccumulation(ctx);
+        return;  // processBuffer() will call accumulateBurstFrames() on next iteration
+    }
+
+    if (ctx.is_ofdm) {
+        feedBackOfdmPilotCfo();
+    }
+
+    ctx.rate = connected_ ? code_rate_ : CodeRate::R1_4;
+    if (peekMcDpskFirstCodeword(ctx)) {
+        return;
+    }
+    if (escalateConnectedOfdmPeek(ctx)) {
+        return;
+    }
+
+    // Decode the frame using the soft bits
+    ctx.result = decodeFrame(ctx.soft_bits, sync_snr_, sync_cfo_);
+    recoverOfdmSmallControlFrame(ctx);
+    recoverFrameAtNearbySync(ctx);
+    if (emitPingAfterFailedDecode(ctx)) {
+        return;
+    }
+
+    recordDecodeTimeAndMetrics(ctx);
+    ctx.is_non_data_frame = frame_policy::isNonDataFrame(
+        ctx.result.success, ctx.result.frame_data.data(), ctx.result.frame_data.size());
+    noteDecodedFrameFadingIndex(ctx);
+    if (deliverDecodedFrame(ctx)) {
+        return;
+    }
+
+    const size_t consumed = samplesConsumedByFrame(ctx);
+    size_t next_block_pos = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + consumed);
+    size_t next_search_abs = ctx.frame_sync_abs + consumed;
+    updateFrameArrivalAfterDecode(ctx, next_search_abs);
+
+    // An MC-DPSK burst continues only behind a compact DATA first frame
+    // (deliverMcDpskCompactFirstFrame) or a lost one (below): this path decodes no MC-DPSK DATA
+    // (decodeMCDPSKFrameImpl: control and handshake frames only).
+    // BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST: a lost compact DATA first frame (no v2 decode either)
+    // does not lose the rest of its burst: it continues at its fixed positions, as after a lost
+    // middle frame (INV-MCDPSK-FRAME-001).
+    if (!ctx.result.success && ctx.mc_lost_compact_first_frame &&
+        continueMcDpskCompactBurstAfterLostFirstFrame(ctx.frame_sync_abs, ctx.decode_cfo,
+                                                      next_block_pos, next_search_abs)) {
+        return;
+    }
+    // Burst over (or non-burst) - skip past everything we decoded and return to SEARCHING
+    if (!ctx.is_ofdm) {
+        pending_total_cw_ = 0;
+    }
+    {
+        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(next_block_pos);
+        sync_controller_.ring_.setSearchFloorLocked(next_search_abs);
+        last_decoded_sync_pos_ = sync_position_;
+    }
+
+    state_ = DecoderState::SEARCHING;
+}
+
+// True when reset() ran since this frame's decode began (a callback may reset the decoder).
+bool StreamingDecoder::resetDuringDecode(const FrameDecodeAttempt& ctx) const {
+    return reset_generation_.load(std::memory_order_acquire) != ctx.gen_at_start;
+}
+
+// How many samples this frame decodes from: a codeword count a peek or a descriptor declared, a
+// control-sized peek, a whole fixed data frame, or the MC-DPSK first-frame look-ahead.
+void StreamingDecoder::selectFrameSampleRequirement(FrameDecodeAttempt& ctx) {
     // Determine how many samples to copy from buffer
     // Strategy depends on mode and state:
     // - pending_total_cw_ > 0: exact size from prior CW0 peek
@@ -332,51 +532,52 @@ void StreamingDecoder::decodeCurrentFrame() {
     // is cleared during the SEARCH→sync transition, so the group-start frame is sized via
     // the ConnectedOFDMBurst fallback (full data frame) keyed on this latch + the burst
     // regime; sized as a control peek it would never reach burst accumulation.
-    const bool control_only_receive =
-        is_ofdm && connected_ &&
+    ctx.control_only_receive =
+        ctx.is_ofdm && connected_ &&
         control_only_receive_.load(std::memory_order_acquire);
     // A speculative DATA peek may have armed a fixed-CW continuation immediately
     // before the lifecycle entered DISCONNECTING.  Retire that decoder-owned
     // continuation at this decode-thread boundary so teardown always starts with
     // the normal hardened control peek.  Likewise, ignore a sign-only burst marker:
     // DATA groups are not legal during this phase.
-    if (control_only_receive && pending_total_cw_ > 0) {
+    if (ctx.control_only_receive && pending_total_cw_ > 0) {
         LOG_MODEM(INFO,
                   "[%s] Control-only RX: discarding pending %d-CW DATA escalation",
                   log_prefix_.c_str(), pending_total_cw_);
         pending_total_cw_ = 0;
     }
-    const bool burst_latched =
-        !control_only_receive && waveform_ && waveform_->groupStartMarkerLatched();
-    const bool burst_regime_active = burst_transport_rx_;
+    ctx.burst_latched =
+        !ctx.control_only_receive && waveform_ && waveform_->groupStartMarkerLatched();
+    ctx.burst_regime_active = burst_transport_rx_;
     const size_t pending_samples = pending_total_cw_ > 0
         ? static_cast<size_t>(waveform_->getMinSamplesForCWCount(pending_total_cw_))
         : 0;
-    const size_t ofdm_control_samples = (is_ofdm && connected_)
+    const size_t ofdm_control_samples = (ctx.is_ofdm && connected_)
         ? getOFDMControlFrameSamplesForCurrentMode()
         : 0;
-    const size_t full_frame_samples = (is_ofdm && connected_)
+    const size_t full_frame_samples = (ctx.is_ofdm && connected_)
         ? static_cast<size_t>(waveform_->getMinSamplesForCWCount(fixed_frame_codewords_))
         : 0;
-    const size_t control_frame_samples = mcDpskControlPeekSamples();
-    auto requirement = decode_policy::selectDecodeSampleRequirement(
+    ctx.control_frame_samples = mcDpskControlPeekSamples();
+    ctx.requirement = decode_policy::selectDecodeSampleRequirement(
         pending_total_cw_,
-        is_ofdm,
+        ctx.is_ofdm,
         connected_,
-        burst_regime_active,
-        burst_latched,
+        ctx.burst_regime_active,
+        ctx.burst_latched,
         pending_samples,
         ofdm_control_samples,
         full_frame_samples,
-        control_frame_samples);
+        ctx.control_frame_samples);
     // A 16-FSK lookahead outranks a pending codeword count: a frame that failed at the DPSK rungs
     // may first have been taken for a fixed CONNECT (pending_total_cw_ = 2), and that 2-CW span
     // would cut the 16-FSK frame the lookahead waits for short again, on every resend
     // (BUG-MFSK-LOOKAHEAD-CUT-BY-CONNECT-WAIT, TNC marathon ITU Good 10 dB: 9 resends lost).
-    if (mc_mfsk_lookahead_pending_ && !is_ofdm && control_frame_samples > requirement.samples) {
-        requirement.samples = control_frame_samples;
+    if (mc_mfsk_lookahead_pending_ && !ctx.is_ofdm &&
+        ctx.control_frame_samples > ctx.requirement.samples) {
+        ctx.requirement.samples = ctx.control_frame_samples;
     }
-    size_t frame_len = requirement.samples;
+    ctx.frame_len = ctx.requirement.samples;
 
     // DIAGNOSTIC (ULTRA_EQ_TRACE=1)
     if (ultra::genie::eqTrace().enabled) {
@@ -384,40 +585,43 @@ void StreamingDecoder::decodeCurrentFrame() {
                      "[eqtrace] >>> decodeCurrentFrame sync_pos=%zu pending_cw=%d fixed_cw=%d "
                      "req_mode=%d req_samples=%zu ctrl_samples=%zu burst_regime=%d latched=%d\n",
                      sync_position_, pending_total_cw_, fixed_frame_codewords_.load(),
-                     static_cast<int>(requirement.mode), requirement.samples,
-                     control_frame_samples, burst_regime_active ? 1 : 0,
-                     burst_latched ? 1 : 0);
+                     static_cast<int>(ctx.requirement.mode), ctx.requirement.samples,
+                     ctx.control_frame_samples, ctx.burst_regime_active ? 1 : 0,
+                     ctx.burst_latched ? 1 : 0);
     }
+}
 
-    // Copy frame samples from buffer
-    std::vector<float> frame_buffer;
-    size_t frame_sync_abs = 0;
-    bool frame_truncated = false;
+// Copies the frame's samples from the ring (what has arrived, up to the requirement) and places the
+// frame on the absolute and lifetime sample clocks.
+void StreamingDecoder::copyFrameFromRing(FrameDecodeAttempt& ctx) {
+    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+    ctx.frame_sync_abs = sync_controller_.ring_.ringPosToAbsoluteLocked(sync_position_);
     {
-        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-        frame_sync_abs = sync_controller_.ring_.ringPosToAbsoluteLocked(sync_position_);
-        {
-            const uint64_t fed = sync_controller_.ring_.total_fed_;
-            const uint64_t behind = fed >= frame_sync_abs ? fed - frame_sync_abs : 0;
-            current_frame_stream_pos_ = lifetime_fed_ >= behind ? lifetime_fed_ - behind : 0;
-        }
-
-        size_t available;
-        if (sync_controller_.ring_.write_pos_ >= sync_position_) {
-            available = sync_controller_.ring_.write_pos_ - sync_position_;
-        } else {
-            available = sync_controller_.ring_.buffer_capacity_samples_ - sync_position_ + sync_controller_.ring_.write_pos_;
-        }
-
-        frame_len = std::min(frame_len, available);
-        frame_truncated = frame_len < requirement.samples;
-
-        frame_buffer.resize(frame_len);
-        for (size_t i = 0; i < frame_len; i++) {
-            frame_buffer[i] = sync_controller_.ring_.buffer_[sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + i)];
-        }
+        const uint64_t fed = sync_controller_.ring_.total_fed_;
+        const uint64_t behind = fed >= ctx.frame_sync_abs ? fed - ctx.frame_sync_abs : 0;
+        current_frame_stream_pos_ = lifetime_fed_ >= behind ? lifetime_fed_ - behind : 0;
     }
 
+    size_t available;
+    if (sync_controller_.ring_.write_pos_ >= sync_position_) {
+        available = sync_controller_.ring_.write_pos_ - sync_position_;
+    } else {
+        available = sync_controller_.ring_.buffer_capacity_samples_ - sync_position_ + sync_controller_.ring_.write_pos_;
+    }
+
+    ctx.frame_len = std::min(ctx.frame_len, available);
+    ctx.frame_truncated = ctx.frame_len < ctx.requirement.samples;
+
+    ctx.frame_buffer.resize(ctx.frame_len);
+    for (size_t i = 0; i < ctx.frame_len; i++) {
+        ctx.frame_buffer[i] = sync_controller_.ring_.buffer_[sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + i)];
+    }
+}
+
+// BUG-BURST-STALE-GEOMETRY (A): a burst group-start frame whose requirement grew between the
+// readiness check and this decode is held at SYNC_FOUND while its audio still arrives, so a short
+// slice never arms a group one partial frame early. True when the frame is held.
+bool StreamingDecoder::holdTruncatedBurstFrame(FrameDecodeAttempt& ctx) {
     // ========================================================================
     // BUG-BURST-STALE-GEOMETRY defect (A): NEVER ARM A BURST GROUP FROM A
     // TRUNCATED FRAME. This is the half that produces the operator-visible
@@ -463,16 +667,16 @@ void StreamingDecoder::decodeCurrentFrame() {
     // requirement. Clear the ring-position key before decoding it; otherwise a
     // later circular-buffer wrap at the same index can inherit the old episode
     // and falsely take the "audio stopped" fallthrough on its first attempt.
-    if (!frame_truncated && truncation_hold_sync_pos_ != 0) {
+    if (!ctx.frame_truncated && truncation_hold_sync_pos_ != 0) {
         truncation_hold_sync_pos_ = 0;
         truncation_hold_frame_len_ = 0;
     }
 
-    if (frame_truncated && is_ofdm && connected_ && burst_regime_active &&
-        (requirement.mode == decode_policy::DecodeSampleMode::ConnectedOFDMBurst ||
-         requirement.mode == decode_policy::DecodeSampleMode::PendingCodewords)) {
+    if (ctx.frame_truncated && ctx.is_ofdm && connected_ && ctx.burst_regime_active &&
+        (ctx.requirement.mode == decode_policy::DecodeSampleMode::ConnectedOFDMBurst ||
+         ctx.requirement.mode == decode_policy::DecodeSampleMode::PendingCodewords)) {
         const bool same_episode = (truncation_hold_sync_pos_ == sync_position_ + 1);
-        const bool progressing = !same_episode || frame_len > truncation_hold_frame_len_;
+        const bool progressing = !same_episode || ctx.frame_len > truncation_hold_frame_len_;
         if (progressing) {
             // Count and log EPISODES, not retries: one deferral typically re-arms on
             // the next few audio chunks, and a per-retry WARN would spam the log.
@@ -483,58 +687,48 @@ void StreamingDecoder::decodeCurrentFrame() {
                           "[%s] Burst group-start frame TRUNCATED (%zu < %zu samples) — "
                           "deferring arm (geometry grew between readiness and decode; "
                           "arming here would shift the whole group early). hold #%u",
-                          log_prefix_.c_str(), frame_len, requirement.samples,
+                          log_prefix_.c_str(), ctx.frame_len, ctx.requirement.samples,
                           truncated_burst_holds_);
             }
-            truncation_hold_frame_len_ = frame_len;
+            truncation_hold_frame_len_ = ctx.frame_len;
             state_ = DecoderState::SYNC_FOUND;
-            return;
+            return true;
         }
         LOG_MODEM(WARN,
                   "[%s] Burst group-start frame still TRUNCATED (%zu < %zu) and the "
                   "audio STOPPED arriving — proceeding with the short slice so the "
                   "group still arms and still ACKs (a silent drop would cost a full RTO)",
-                  log_prefix_.c_str(), frame_len, requirement.samples);
+                  log_prefix_.c_str(), ctx.frame_len, ctx.requirement.samples);
         truncation_hold_sync_pos_ = 0;
         truncation_hold_frame_len_ = 0;
     }
+    return false;
+}
 
-    // Each demodulator below is handed the frame's total CFO (sync_cfo_) and removes it
-    // itself; the OFDM demodulator does so exactly in its complex NCO (toBaseband). There is
-    // no sample-domain pre-correction (the Hilbert pre-corrector was removed 2026-12-04, R16).
-    const float decode_cfo = sync_cfo_;
+// Invalid connected-OFDM LTS locks are often silence/payload autocorr peaks
+// just before the next real LTS. Advancing by a whole frame can skip the real
+// frame; advance only far enough to avoid re-locking the same false peak.
+void StreamingDecoder::advancePastFalseOFDMLock(const FrameDecodeAttempt& ctx) {
+    const int data_preamble = waveform_ ? waveform_->getDataPreambleSamples() : 0;
+    const size_t advance = frame_policy::falseOFDMLockAdvanceSamples(
+        ctx.frame_len, data_preamble);
 
-    if (frame_buffer.empty()) {
-        {
-            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-            sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + 4800);
-            sync_controller_.ring_.setSearchFloorLocked(frame_sync_abs + 4800);
-        }
-        state_ = DecoderState::SEARCHING;
-        return;
+    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+    sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + advance);
+    sync_controller_.ring_.setSearchFloorLocked(ctx.frame_sync_abs + advance);
+    if (sync_from_warm_timed_window_) {
+        noteFrameArrivalSyncMissLocked();
+        sync_from_warm_timed_window_ = false;
     }
+}
 
-    // Invalid connected-OFDM LTS locks are often silence/payload autocorr peaks
-    // just before the next real LTS. Advancing by a whole frame can skip the real
-    // frame; advance only far enough to avoid re-locking the same false peak.
-    auto advancePastFalseOFDMLock = [&]() {
-        const int data_preamble = waveform_ ? waveform_->getDataPreambleSamples() : 0;
-        const size_t advance = frame_policy::falseOFDMLockAdvanceSamples(
-            frame_len, data_preamble);
-
-        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-        sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + advance);
-        sync_controller_.ring_.setSearchFloorLocked(frame_sync_abs + advance);
-        if (sync_from_warm_timed_window_) {
-            noteFrameArrivalSyncMissLocked();
-            sync_from_warm_timed_window_ = false;
-        }
-    };
-
+// The PING classifier's window (a disconnected MC-DPSK decoder only): the training span and the
+// data-gap span the silence and noise-gap tests read.
+void StreamingDecoder::preparePingWindow(FrameDecodeAttempt& ctx) {
     // PING is a disconnected MC-DPSK chirp-only presence probe. Do not run this
     // RMS heuristic for connected OFDM light-preamble frames: valid data/control
     // frames must be accepted or rejected by the demodulator + CRC/FEC path.
-    const bool allow_ping_detection = !connected_ && mode_ == protocol::WaveformMode::MC_DPSK;
+    ctx.allow_ping_detection = !connected_ && mode_ == protocol::WaveformMode::MC_DPSK;
 
     // ROBUST LOW-SNR IDLE PING (#70): the ping/connect classifier is level/ratio-based
     // (kPingMaxDataToTrainingRMSRatio = 0.5). A bare PING is just a chirp with a SILENT
@@ -549,219 +743,235 @@ void StreamingDecoder::decodeCurrentFrame() {
     // noise-relative data-bearing test below (strong high-SNR false-syncs read ~10x the
     // floor and are rejected by the same test).
     const size_t mc_dpsk_symbol_samples =
-        (allow_ping_detection && waveform_)
+        (ctx.allow_ping_detection && waveform_)
             ? static_cast<size_t>(std::max(1, waveform_->getSamplesPerSymbol()))
             : 512;
-    const size_t ping_training_skip = 9 * mc_dpsk_symbol_samples;
-    const size_t ping_check_samples = std::max(
+    ctx.ping_training_skip = 9 * mc_dpsk_symbol_samples;
+    ctx.ping_check_samples = std::max(
         frame_policy::kPingRMSCheckSamples, 3 * mc_dpsk_symbol_samples);
     // pingWindowSamples() must equal this span (the readiness gate releases the frame there).
-    assert(!allow_ping_detection || ping_training_skip + ping_check_samples == pingWindowSamples());
-    auto evaluatePingDecision = [&](bool ldpc_attempted,
-                                    bool ldpc_decode_succeeded,
-                                    bool ldpc_magic_valid) {
-        // #70 stage 1.5: give the classifier the receiver's idle noise floor so
-        // ping_by_chirp_lock can use the level-invariant noise-relative gap test
-        // (a flooded PING gap reads ≈ the noise floor at any SNR; the absolute
-        // 0.16 floor fails above ~8 dB of broadband noise). BOTH sides in-band:
-        // the ambient reference is the estimator's post-FIR value, and the gap
-        // RMS is measured through an identical FIR here. In the raw domain the
-        // out-of-band noise fraction compresses payload-vs-noise separation to
-        // ~1.5x at good@10 (a real CONNECT misclassified as PING); in-band the
-        // separation is sqrt(1+SNR_lin) ≈ 3.3x. Passing 0 disables the
-        // noise arm inside evaluatePingFrame.
-        float idle_noise_rms = 0.0f;
-        float data_inband_rms = 0.0f;
-        float training_inband_rms = 0.0f;
-        // PROTOCOL-STATE GATE: the noise-relative
-        // chirp-lock arm may only classify PING when a bare chirp is PLAUSIBLE
-        // (idle / probing — bare_chirp_expected_). While CONNECTING the only
-        // chirp-locked frame we expect is the CONNECT_ACK; a deep fade makes its
-        // payload read at the noise floor, and PONGing it away destroys the
-        // handshake the peer is retrying (a PONG'd faded CONNECT_ACK -> CONNECT
-        // retries -> half-open). With the arm off the frame is a plain decode
-        // failure -> retries/HARQ do their job. Applied at the single choke point
-        // (idle_noise_rms=0 disables the arm in evaluatePingFrame).
-        if (bare_chirp_expected_.load(std::memory_order_relaxed)) {
-            // Reference preference: (1) THIS frame's inter-chirp-gap RMS —
-            // burst-time, same channel-noise state and fade state as the frame
-            // (S:N-holding channel sims scale idle noise differently from
-            // burst noise); (2) fallback: idle min-statistics floor.
-            // A noise estimate can only read falsely LOW (S:N-tracking noise "breathes": the
-            // inter-chirp gap can read up to 6 dB under the steady floor), so with both available the
-            // reference is the larger, as for the physical SNR at sync. No absolute RMS arm: it
-            // would read the level, not the noise (BUG-RX-ABSOLUTE-LEVEL).
-            {
-                const auto ns = idle_noise_snr_estimator_.snapshot();
-                const float floor_rms = ns.valid ? ns.floor_noise_rms : 0.0f;
-                if (sync_noise_ref_rms_ > frame_policy::kMinIdleNoiseRMSForPingGap) {
-                    idle_noise_rms = std::max(sync_noise_ref_rms_, floor_rms);
-                } else {
-                    idle_noise_rms = floor_rms;
-                }
-            }
-            if (idle_noise_rms > 0.0f && !frame_buffer.empty()) {
-                // Same design as IdleNoiseSNREstimator's reference filter.
-                // ONE filter pass over [0, check_end): the training span
-                // [0, training_skip) feeds the PHYSICAL channel-SNR estimate
-                // (power ratio vs the burst-time noise ref — no phase model,
-                // so unlike the coherence-weighted mcdpsk_in_band estimator it
-                // reads the CHANNEL, not the demod's usable margin), and the
-                // filter is fully settled by the gap window it doubles as
-                // priming for.
-                FIRFilter gap_filter = FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
-                const size_t check_start =
-                    std::min(ping_training_skip, frame_buffer.size());
-                const size_t check_len =
-                    std::min(frame_buffer.size() - check_start, ping_check_samples);
-                // The same pass measures the training's in-band level: the yardstick
-                // for whether a noise-level gap can prove "no payload"
-                // (kPingGapInformativeMarginDb, BUG-PONG-JAMS-WEAK-CONNECT). The first
-                // 101 outputs are the filter's own start-up transient.
-                constexpr size_t kGapFilterSettle = 101;
-                double train_sum_sq = 0.0;
-                size_t train_count = 0;
-                for (size_t i = 0; i < check_start; ++i) {
-                    const float y = gap_filter.process(frame_buffer[i]);
-                    if (i >= kGapFilterSettle) {
-                        train_sum_sq += static_cast<double>(y) * static_cast<double>(y);
-                        ++train_count;
-                    }
-                }
-                if (train_count > 0) {
-                    training_inband_rms = static_cast<float>(
-                        std::sqrt(train_sum_sq / static_cast<double>(train_count)));
-                }
-                if (check_len > 0) {
-                    double sum_sq = 0.0;
-                    for (size_t i = check_start; i < check_start + check_len; ++i) {
-                        const float y = gap_filter.process(frame_buffer[i]);
-                        sum_sq += static_cast<double>(y) * static_cast<double>(y);
-                    }
-                    data_inband_rms = static_cast<float>(
-                        std::sqrt(sum_sq / static_cast<double>(check_len)));
-                }
-            }
-        }
-        return frame_policy::evaluatePingFrame(
-            frame_buffer.data(), frame_buffer.size(), ping_training_skip,
-            ping_check_samples, sync_correlation_, sync_chirp_cfo_hz_,
-            ldpc_decode_succeeded, ldpc_magic_valid, ldpc_attempted,
-            idle_noise_rms, data_inband_rms, training_inband_rms, cfoAcquisitionRangeHz());
-    };
-    auto emitPingFrame = [&](const frame_policy::PingFrameDecision& ping_decision,
-                             bool ldpc_attempted) {
-        // A PONG follows (the connection answers a PING while disconnected): from here the
-        // initiator's CONNECT may be on the air, and a pre-decode PING verdict needs proof.
-        connect_frame_plausible_.store(true, std::memory_order_relaxed);
-        LOG_MODEM(INFO, "[%s] PING detected: path1=%d path2=%d ratio=%.3f "
-                  "chirp_corr=%.3f gap_error=%.1f chirp_cfo=%.2f Hz ldpc_attempted=%d "
-                  "ldpc_ok=%s magic=%s "
-                  "SNR=%.1f dB (%s) CFO=%.1f Hz",
-                  log_prefix_.c_str(), ping_decision.ping_by_silence ? 1 : 0,
-                  ping_decision.ping_by_chirp_lock ? 1 : 0,
-                  ping_decision.ratio, ping_decision.chirp_corr,
-                  sync_gap_error_samples_, ping_decision.chirp_cfo_hz,
-                  ldpc_attempted ? 1 : 0,
-                  ldpc_attempted
-                      ? (ping_decision.ldpc_decode_succeeded ? "1" : "0")
-                      : "skipped",
-                  ldpc_attempted
-                      ? (ping_decision.ldpc_magic_valid ? "1" : "0")
-                      : "skipped",
-                  sync_snr_, snrSourceToString(SNRSource::SYNC_QUALITY), sync_cfo_);
+    assert(!ctx.allow_ping_detection ||
+           ctx.ping_training_skip + ctx.ping_check_samples == pingWindowSamples());
+}
 
-        DecodeResult ping;
-        ping.success = true;
-        ping.is_ping = true;
-        ping.frame_type = v2::FrameType::PING;
-        ping.snr_db = sync_snr_;
-        ping.snr_source = SNRSource::SYNC_QUALITY;
-        ping.sync_quality_db = sync_snr_;
-        ping.cfo_hz = sync_cfo_;
-        ping.sync_correlation = sync_correlation_;
-        ping.ping_training_rms = ping_decision.training_rms;
-        ping.ping_data_rms = ping_decision.data_rms;
-        ping.ping_data_to_training_ratio = ping_decision.ratio;
-        ping.ping_chirp_corr = ping_decision.chirp_corr;
-        ping.ping_gap_error_samples = sync_gap_error_samples_;
-        ping.ping_by_silence = ping_decision.ping_by_silence;
-        ping.ping_by_chirp_lock = ping_decision.ping_by_chirp_lock;
-        ping.ping_ldpc_attempted = ldpc_attempted;
-        ping.ping_ldpc_decode_succeeded = ping_decision.ldpc_decode_succeeded;
-        ping.ping_ldpc_magic_valid = ping_decision.ldpc_magic_valid;
-
+// The PING verdict on this frame (frame_policy::evaluatePingFrame) with the receiver's noise
+// references: the in-band RMS of the training and of the data gap, against the noise floor.
+frame_policy::PingFrameDecision StreamingDecoder::evaluatePingDecision(
+    const FrameDecodeAttempt& ctx, bool ldpc_attempted, bool ldpc_decode_succeeded,
+    bool ldpc_magic_valid) {
+    // #70 stage 1.5: give the classifier the receiver's idle noise floor so
+    // ping_by_chirp_lock can use the level-invariant noise-relative gap test
+    // (a flooded PING gap reads ≈ the noise floor at any SNR; the absolute
+    // 0.16 floor fails above ~8 dB of broadband noise). BOTH sides in-band:
+    // the ambient reference is the estimator's post-FIR value, and the gap
+    // RMS is measured through an identical FIR here. In the raw domain the
+    // out-of-band noise fraction compresses payload-vs-noise separation to
+    // ~1.5x at good@10 (a real CONNECT misclassified as PING); in-band the
+    // separation is sqrt(1+SNR_lin) ≈ 3.3x. Passing 0 disables the
+    // noise arm inside evaluatePingFrame.
+    float idle_noise_rms = 0.0f;
+    float data_inband_rms = 0.0f;
+    float training_inband_rms = 0.0f;
+    // PROTOCOL-STATE GATE: the noise-relative
+    // chirp-lock arm may only classify PING when a bare chirp is PLAUSIBLE
+    // (idle / probing — bare_chirp_expected_). While CONNECTING the only
+    // chirp-locked frame we expect is the CONNECT_ACK; a deep fade makes its
+    // payload read at the noise floor, and PONGing it away destroys the
+    // handshake the peer is retrying (a PONG'd faded CONNECT_ACK -> CONNECT
+    // retries -> half-open). With the arm off the frame is a plain decode
+    // failure -> retries/HARQ do their job. Applied at the single choke point
+    // (idle_noise_rms=0 disables the arm in evaluatePingFrame).
+    if (bare_chirp_expected_.load(std::memory_order_relaxed)) {
+        // Reference preference: (1) THIS frame's inter-chirp-gap RMS —
+        // burst-time, same channel-noise state and fade state as the frame
+        // (S:N-holding channel sims scale idle noise differently from
+        // burst noise); (2) fallback: idle min-statistics floor.
+        // A noise estimate can only read falsely LOW (S:N-tracking noise "breathes": the
+        // inter-chirp gap can read up to 6 dB under the steady floor), so with both available the
+        // reference is the larger, as for the physical SNR at sync. No absolute RMS arm: it
+        // would read the level, not the noise (BUG-RX-ABSOLUTE-LEVEL).
         {
-            std::lock_guard<std::mutex> qlock(queue_mutex_);
-            frame_queue_.push(ping);
-        }
-
-        if (frame_callback_) {
-            frame_callback_(ping);
-            if (resetDuringDecode()) {
-                return true;
+            const auto ns = idle_noise_snr_estimator_.snapshot();
+            const float floor_rms = ns.valid ? ns.floor_noise_rms : 0.0f;
+            if (sync_noise_ref_rms_ > frame_policy::kMinIdleNoiseRMSForPingGap) {
+                idle_noise_rms = std::max(sync_noise_ref_rms_, floor_rms);
+            } else {
+                idle_noise_rms = floor_rms;
             }
         }
-        if (ping_callback_) {
-            ping_callback_(sync_snr_, sync_cfo_);
-            if (resetDuringDecode()) {
-                return true;
+        if (idle_noise_rms > 0.0f && !ctx.frame_buffer.empty()) {
+            // Same design as IdleNoiseSNREstimator's reference filter.
+            // ONE filter pass over [0, check_end): the training span
+            // [0, training_skip) feeds the PHYSICAL channel-SNR estimate
+            // (power ratio vs the burst-time noise ref — no phase model,
+            // so unlike the coherence-weighted mcdpsk_in_band estimator it
+            // reads the CHANNEL, not the demod's usable margin), and the
+            // filter is fully settled by the gap window it doubles as
+            // priming for.
+            FIRFilter gap_filter = FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
+            const size_t check_start =
+                std::min(ctx.ping_training_skip, ctx.frame_buffer.size());
+            const size_t check_len =
+                std::min(ctx.frame_buffer.size() - check_start, ctx.ping_check_samples);
+            // The same pass measures the training's in-band level: the yardstick
+            // for whether a noise-level gap can prove "no payload"
+            // (kPingGapInformativeMarginDb, BUG-PONG-JAMS-WEAK-CONNECT). The first
+            // 101 outputs are the filter's own start-up transient.
+            constexpr size_t kGapFilterSettle = 101;
+            double train_sum_sq = 0.0;
+            size_t train_count = 0;
+            for (size_t i = 0; i < check_start; ++i) {
+                const float y = gap_filter.process(ctx.frame_buffer[i]);
+                if (i >= kGapFilterSettle) {
+                    train_sum_sq += static_cast<double>(y) * static_cast<double>(y);
+                    ++train_count;
+                }
+            }
+            if (train_count > 0) {
+                training_inband_rms = static_cast<float>(
+                    std::sqrt(train_sum_sq / static_cast<double>(train_count)));
+            }
+            if (check_len > 0) {
+                double sum_sq = 0.0;
+                for (size_t i = check_start; i < check_start + check_len; ++i) {
+                    const float y = gap_filter.process(ctx.frame_buffer[i]);
+                    sum_sq += static_cast<double>(y) * static_cast<double>(y);
+                }
+                data_inband_rms = static_cast<float>(
+                    std::sqrt(sum_sq / static_cast<double>(check_len)));
             }
         }
+    }
+    return frame_policy::evaluatePingFrame(
+        ctx.frame_buffer.data(), ctx.frame_buffer.size(), ctx.ping_training_skip,
+        ctx.ping_check_samples, sync_correlation_, sync_chirp_cfo_hz_,
+        ldpc_decode_succeeded, ldpc_magic_valid, ldpc_attempted,
+        idle_noise_rms, data_inband_rms, training_inband_rms, cfoAcquisitionRangeHz());
+}
 
-        {
-            std::lock_guard<std::mutex> slock(stats_mutex_);
-            stats_.pings_received++;
+// Delivers this frame as a PING (queue, frame and ping callbacks, stats) and resumes the search
+// past it, never past live audio.
+void StreamingDecoder::emitPingFrame(const FrameDecodeAttempt& ctx,
+                                     const frame_policy::PingFrameDecision& ping_decision,
+                                     bool ldpc_attempted) {
+    // A PONG follows (the connection answers a PING while disconnected): from here the
+    // initiator's CONNECT may be on the air, and a pre-decode PING verdict needs proof.
+    connect_frame_plausible_.store(true, std::memory_order_relaxed);
+    LOG_MODEM(INFO, "[%s] PING detected: path1=%d path2=%d ratio=%.3f "
+              "chirp_corr=%.3f gap_error=%.1f chirp_cfo=%.2f Hz ldpc_attempted=%d "
+              "ldpc_ok=%s magic=%s "
+              "SNR=%.1f dB (%s) CFO=%.1f Hz",
+              log_prefix_.c_str(), ping_decision.ping_by_silence ? 1 : 0,
+              ping_decision.ping_by_chirp_lock ? 1 : 0,
+              ping_decision.ratio, ping_decision.chirp_corr,
+              sync_gap_error_samples_, ping_decision.chirp_cfo_hz,
+              ldpc_attempted ? 1 : 0,
+              ldpc_attempted
+                  ? (ping_decision.ldpc_decode_succeeded ? "1" : "0")
+                  : "skipped",
+              ldpc_attempted
+                  ? (ping_decision.ldpc_magic_valid ? "1" : "0")
+                  : "skipped",
+              sync_snr_, snrSourceToString(SNRSource::SYNC_QUALITY), sync_cfo_);
+
+    DecodeResult ping;
+    ping.success = true;
+    ping.is_ping = true;
+    ping.frame_type = v2::FrameType::PING;
+    ping.snr_db = sync_snr_;
+    ping.snr_source = SNRSource::SYNC_QUALITY;
+    ping.sync_quality_db = sync_snr_;
+    ping.cfo_hz = sync_cfo_;
+    ping.sync_correlation = sync_correlation_;
+    ping.ping_training_rms = ping_decision.training_rms;
+    ping.ping_data_rms = ping_decision.data_rms;
+    ping.ping_data_to_training_ratio = ping_decision.ratio;
+    ping.ping_chirp_corr = ping_decision.chirp_corr;
+    ping.ping_gap_error_samples = sync_gap_error_samples_;
+    ping.ping_by_silence = ping_decision.ping_by_silence;
+    ping.ping_by_chirp_lock = ping_decision.ping_by_chirp_lock;
+    ping.ping_ldpc_attempted = ldpc_attempted;
+    ping.ping_ldpc_decode_succeeded = ping_decision.ldpc_decode_succeeded;
+    ping.ping_ldpc_magic_valid = ping_decision.ldpc_magic_valid;
+
+    {
+        std::lock_guard<std::mutex> qlock(queue_mutex_);
+        frame_queue_.push(ping);
+    }
+
+    if (frame_callback_) {
+        frame_callback_(ping);
+        if (resetDuringDecode(ctx)) {
+            return;
         }
-
-        // Skip past the PING - but never past live audio. A verdict at the PING window comes before
-        // a codeword's span has arrived; parking the cursor there put it ahead of the write head and
-        // tripped the search's CURSOR-AHEAD guard (an ERROR and a re-anchor on every early verdict).
-        {
-            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-            size_t min_frame = static_cast<size_t>(waveform_->getMinSamplesForFrame());
-            const size_t live_abs = sync_controller_.ring_.total_fed_;
-            const size_t park_abs = std::min(frame_sync_abs + min_frame, live_abs);
-            sync_controller_.ring_.correlation_pos_ =
-                sync_controller_.ring_.absoluteToRingLocked(park_abs);
-            sync_controller_.ring_.setSearchFloorLocked(park_abs);
-            last_decoded_sync_pos_ = sync_position_;
+    }
+    if (ping_callback_) {
+        ping_callback_(sync_snr_, sync_cfo_);
+        if (resetDuringDecode(ctx)) {
+            return;
         }
+    }
 
-        state_ = DecoderState::SEARCHING;
+    {
+        std::lock_guard<std::mutex> slock(stats_mutex_);
+        stats_.pings_received++;
+    }
+
+    // Skip past the PING - but never past live audio. A verdict at the PING window comes before
+    // a codeword's span has arrived; parking the cursor there put it ahead of the write head and
+    // tripped the search's CURSOR-AHEAD guard (an ERROR and a re-anchor on every early verdict).
+    {
+        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        size_t min_frame = static_cast<size_t>(waveform_->getMinSamplesForFrame());
+        const size_t live_abs = sync_controller_.ring_.total_fed_;
+        const size_t park_abs = std::min(ctx.frame_sync_abs + min_frame, live_abs);
+        sync_controller_.ring_.correlation_pos_ =
+            sync_controller_.ring_.absoluteToRingLocked(park_abs);
+        sync_controller_.ring_.setSearchFloorLocked(park_abs);
+        last_decoded_sync_pos_ = sync_position_;
+    }
+
+    state_ = DecoderState::SEARCHING;
+}
+
+// PATH 2 on the chirp signature: a PING when the frame's chirp lock alone makes it one. True when
+// a PING was emitted.
+bool StreamingDecoder::tryEmitPingByChirpLock(const FrameDecodeAttempt& ctx, const char* reason,
+                                              bool ldpc_attempted) {
+    const auto ping_decision = evaluatePingDecision(ctx, ldpc_attempted, false, false);
+
+    LOG_MODEM(INFO, "[%s] PING check PATH2: ratio=%.3f, "
+              "chirp_corr=%.3f (floor=%.2f), gap_error=%.1f chirp_cfo=%.2f Hz (max=%.0f Hz), "
+              "valid_frame=0, reason=%s, inband_rms=%.4f noise_rms=%.4f train_inband_rms=%.4f "
+              "gap_is_noise=%d informative=%d, path1=%d, path2=%d",
+              log_prefix_.c_str(), ping_decision.ratio,
+              ping_decision.chirp_corr, frame_policy::kPingCorrFloor,
+              sync_gap_error_samples_, ping_decision.chirp_cfo_hz,
+              cfoAcquisitionRangeHz(),
+              reason,
+              ping_decision.data_inband_rms, ping_decision.idle_noise_rms,
+              ping_decision.training_inband_rms,
+              ping_decision.gap_is_noise ? 1 : 0,
+              ping_decision.gap_test_informative ? 1 : 0,
+              ping_decision.ping_by_silence ? 1 : 0,
+              ping_decision.ping_by_chirp_lock ? 1 : 0);
+
+    if (ping_decision.ping_by_chirp_lock) {
+        emitPingFrame(ctx, ping_decision, ldpc_attempted);
         return true;
-    };
-    auto tryEmitPingByChirpLock = [&](const char* reason, bool ldpc_attempted) {
-        const auto ping_decision = evaluatePingDecision(ldpc_attempted, false, false);
+    }
+    return false;
+}
 
-        LOG_MODEM(INFO, "[%s] PING check PATH2: ratio=%.3f, "
-                  "chirp_corr=%.3f (floor=%.2f), gap_error=%.1f chirp_cfo=%.2f Hz (max=%.0f Hz), "
-                  "valid_frame=0, reason=%s, inband_rms=%.4f noise_rms=%.4f train_inband_rms=%.4f "
-                  "gap_is_noise=%d informative=%d, path1=%d, path2=%d",
-                  log_prefix_.c_str(), ping_decision.ratio,
-                  ping_decision.chirp_corr, frame_policy::kPingCorrFloor,
-                  sync_gap_error_samples_, ping_decision.chirp_cfo_hz,
-                  cfoAcquisitionRangeHz(),
-                  reason,
-                  ping_decision.data_inband_rms, ping_decision.idle_noise_rms,
-                  ping_decision.training_inband_rms,
-                  ping_decision.gap_is_noise ? 1 : 0,
-                  ping_decision.gap_test_informative ? 1 : 0,
-                  ping_decision.ping_by_silence ? 1 : 0,
-                  ping_decision.ping_by_chirp_lock ? 1 : 0);
-
-        if (ping_decision.ping_by_chirp_lock) {
-            emitPingFrame(ping_decision, ldpc_attempted);
-            return true;
-        }
-        return false;
-    };
-
-    if (allow_ping_detection) {
+// The PING checks at the PING window, before any decode: PATH 1 (a silent data gap) and the
+// noise-gap verdict; a slice that is only the window and no PING waits for the full control
+// requirement. True when the frame is finished here (a PING emitted, or held for more audio).
+bool StreamingDecoder::decidePingAtWindow(FrameDecodeAttempt& ctx) {
+    if (ctx.allow_ping_detection) {
         // PATH 1: clean-cable/AWGN silence after training. LDPC inputs are set
         // true here only to keep the PATH 2 fallback disabled until LDPC has
         // actually been attempted below.
-        const auto ping_decision = evaluatePingDecision(false, true, true);
+        const auto ping_decision = evaluatePingDecision(ctx, false, true, true);
 
         LOG_MODEM(INFO, "[%s] PING check: RMS=%.4f, train_RMS=%.4f, "
                   "ratio=%.3f in-band=%.3f (threshold=%.1f), chirp_corr=%.3f, "
@@ -771,11 +981,11 @@ void StreamingDecoder::decodeCurrentFrame() {
                   frame_policy::kPingMaxDataToTrainingRMSRatio,
                   ping_decision.chirp_corr, sync_gap_error_samples_,
                   ping_decision.ping_by_silence ? 1 : 0,
-                  ping_training_skip, sync_position_);
+                  ctx.ping_training_skip, sync_position_);
 
         if (ping_decision.ping_by_silence) {
-            emitPingFrame(ping_decision, false);
-            return;
+            emitPingFrame(ctx, ping_decision, false);
+            return true;
         }
         // The noise-relative verdict on the same window, without waiting a codeword for it: the gap
         // reads as this receiver's own noise, and either no CONNECT can be on the air yet (this
@@ -786,7 +996,7 @@ void StreamingDecoder::decodeCurrentFrame() {
         // handshake codeword more - 3.4 s per side on 500 Hz, 1.6 s on wideband
         // (BUG-PING-NOISE-VERDICT-AFTER-CW0).
         {
-            const auto noise_gap = evaluatePingDecision(false, false, false);
+            const auto noise_gap = evaluatePingDecision(ctx, false, false, false);
             const bool connect_may_be_on_air =
                 connect_frame_plausible_.load(std::memory_order_relaxed) ||
                 own_ping_keyed_.load(std::memory_order_relaxed);
@@ -798,30 +1008,36 @@ void StreamingDecoder::decodeCurrentFrame() {
                           log_prefix_.c_str(), noise_gap.data_inband_rms,
                           noise_gap.idle_noise_rms, noise_gap.training_inband_rms,
                           noise_gap.gap_test_informative ? 1 : 0);
-                if (!frame_truncated) ping_window_checked_sync_pos_ = 0;
-                emitPingFrame(noise_gap, false);
-                return;
+                if (!ctx.frame_truncated) ping_window_checked_sync_pos_ = 0;
+                emitPingFrame(ctx, noise_gap, false);
+                return true;
             }
         }
         // EARLY PING VERDICT: this slice is only the PING window. Not a silent PING, so hold
         // the frame (sync_position_ untouched) for the full control requirement; the CW0 /
         // fixed-CONNECT decode and PATH2 then run exactly as before on the full slice.
-        if (frame_truncated && pending_total_cw_ == 0 &&
+        if (ctx.frame_truncated && pending_total_cw_ == 0 &&
             ping_window_checked_sync_pos_ != sync_position_ + 1) {
             ping_window_checked_sync_pos_ = sync_position_ + 1;
             state_ = DecoderState::SYNC_FOUND;
-            return;
+            return true;
         }
         // Full slice: the episode is over. Clear the ring-position key so a later sync at the
         // same ring index (after a wrap) gets its own early check.
-        if (!frame_truncated) ping_window_checked_sync_pos_ = 0;
+        if (!ctx.frame_truncated) ping_window_checked_sync_pos_ = 0;
     }
+    return false;
+}
 
+// Connected OFDM control-first hypothesis: the slice is demodulated at the control profile and its
+// codeword decoded as a control frame or a burst descriptor. A failed candidate is never decoded as
+// data in a teardown or inside an active burst group. True when the frame is finished here.
+bool StreamingDecoder::runControlFirstOfdmPeek(FrameDecodeAttempt& ctx) {
     // Connected OFDM control-first hypothesis:
     // Try the control profile before using the data profile. OFDM is coherent-only,
     // so control always rides coherent QPSK R1/4 (same receiver family as the data).
     const bool first_pass_ofdm_peek = frame_policy::shouldRunControlFirstOFDMPeek(
-        pending_total_cw_, is_ofdm, connected_, frame_len,
+        pending_total_cw_, ctx.is_ofdm, connected_, ctx.frame_len,
         getOFDMControlFrameSamplesForCurrentMode());
     if (first_pass_ofdm_peek) {
         constexpr size_t CONTROL_LDPC_BLOCK = v2::LDPC_CODEWORD_BITS;
@@ -832,6 +1048,7 @@ void StreamingDecoder::decodeCurrentFrame() {
         bool switched_profile =
             (saved_mod != control_profile.modulation ||
              saved_rate != control_profile.rate);
+        const ControlPeekProfile profile{switched_profile, saved_mod, saved_rate};
 
         if (switched_profile) {
             LOG_MODEM(DEBUG, "[%s] OFDM control-first profile: %s %s (data=%s %s)",
@@ -842,14 +1059,14 @@ void StreamingDecoder::decodeCurrentFrame() {
             waveform_->configure(control_profile.modulation, control_profile.rate);
         }
 
-        waveform_->setFrequencyOffset(decode_cfo);
+        waveform_->setFrequencyOffset(ctx.decode_cfo);
         ultra::genie::eqTrace().site = "ctrl-first-peek";
         bool control_ok = processWaveformForCodewords(
-            SampleSpan(frame_buffer.data(), frame_buffer.size()), 1);
+            SampleSpan(ctx.frame_buffer.data(), ctx.frame_buffer.size()), 1);
         if (control_ok) {
             float lts_signal_power = 1.0f;
             float lts_channel_mag = 1.0f;
-            if (hasInvalidOFDMTraining(waveform_.get(), is_ofdm, connected_,
+            if (hasInvalidOFDMTraining(waveform_.get(), ctx.is_ofdm, connected_,
                                        lts_signal_power, lts_channel_mag)) {
                 LOG_MODEM(INFO, "[%s] False control chirp lock rejected: "
                           "lts_signal=%.6f, |H|_avg=%.4f — re-searching",
@@ -857,515 +1074,16 @@ void StreamingDecoder::decodeCurrentFrame() {
                 if (switched_profile) {
                     waveform_->configure(saved_mod, saved_rate);
                 }
-                advancePastFalseOFDMLock();
+                advancePastFalseOFDMLock(ctx);
                 state_ = DecoderState::SEARCHING;
-                return;
+                return true;
             }
 
             captureConstellationSnapshot();
             auto control_soft_bits = waveform_->getSoftBits();
             if (control_soft_bits.size() >= CONTROL_LDPC_BLOCK) {
-                // LLR pre-screen: skip the 1-CW decode (~85ms incl. retries)
-                // when the soft bits look like noise. Real ACKs cluster well
-                // above this threshold; false-sync attempts cluster near 1.
-                // NOT in a connected OFDM session (BUG-CONTROL-PRESCREEN-DROPS-DESCRIPTORS):
-                // its frames are found by frame-structure detection (one false
-                // alarm an hour) or an anchored search, and a real weak descriptor reads below
-                // the threshold - in measure_ack_fer desc_light, ITU Good, the prescreen kept
-                // only 37 % of the acquired descriptors at 5 dB and 49 % at 7 dB, where the
-                // decode itself recovers 69 % and 77 %; on AWGN at 5 dB (|llr| 1.0-1.2) it
-                // dropped them all. The LDPC decode and the CRC are the arbiters there.
-                std::pair<bool, Bytes> control_decode = {false, {}};
-                const float llr_avg = signal_policy::meanAbsLLR(
-                    control_soft_bits.data(), CONTROL_LDPC_BLOCK);
-                const bool prescreen_applies = !(connected_ && is_ofdm);
-                if (prescreen_applies && llr_avg < signal_policy::kMinLLRForSingleCWDecode) {
-                    ultra::timing::globalDecoderProfile()
-                        .low_llr_1cw_skipped_control_first
-                        .fetch_add(1, std::memory_order_relaxed);
-                    // Record skipped calls under fail for threshold telemetry.
-                    ultra::timing::globalDecoderProfile()
-                        .llr_dist_control_first.record(llr_avg, false);
-                } else {
-                    ultra::timing::ScopedTimer _profile_(
-                        ultra::timing::globalDecoderProfile().control_first_1cw);
-                    // Reduced retry budget (2 instead of 4) for ACK decode path:
-                    // ACK loss is recoverable via ARQ, but the 4-retry sweep was
-                    // costing ~22ms × 2 extra attempts × hundreds of ACKs per
-                    // transfer. Profiling plan v5 + ChatGPT 5.5 review.
-                    control_decode = robustDecodeSingleCW(
-                        control_soft_bits.data(), CONTROL_LDPC_BLOCK,
-                        CodeRate::R1_4, log_prefix_.c_str(),
-                        ultra::timing::SingleCWCallSite::ControlFirst,
-                        /*max_retries=*/2);
-                    ultra::timing::globalDecoderProfile()
-                        .llr_dist_control_first.record(llr_avg, control_decode.first);
-                }
-                auto [ok_r14, data_r14] = control_decode;
-                size_t bpc_r14 = v2::getBytesPerCodeword(CodeRate::R1_4);
-                // INV-DESC-KNOWN-001: a group's descriptor that the plain decode lost gets a
-                // second decode with its protocol-fixed bits pinned (~2 dB on a fading channel).
-                // Connected OFDM only: descriptors exist nowhere else.
-                const bool plain_control_frame =
-                    ok_r14 && data_r14.size() >= 4 && data_r14[0] == 0x55 && data_r14[1] == 0x4C;
-                if (!plain_control_frame && connected_ && is_ofdm &&
-                    descriptor_known_bits_enabled_) {
-                    auto pinned = decodeBurstDescriptorWithKnownBits(control_soft_bits.data());
-                    if (pinned.first) {
-                        const bool plain_decoded = ok_r14;
-                        ok_r14 = true;
-                        data_r14 = std::move(pinned.second);
-                        ++descriptor_known_bit_rescues_;
-                        LOG_MODEM(INFO,
-                                  "[%s] Burst descriptor recovered with its fixed bits pinned "
-                                  "(plain decode %s, |llr|_avg=%.2f; rescue #%u)",
-                                  log_prefix_.c_str(), plain_decoded ? "not a frame" : "failed",
-                                  llr_avg, descriptor_known_bit_rescues_);
-                    }
-                }
-
-                if (ok_r14 && !(data_r14.size() >= 4 && data_r14[0] == 0x55 &&
-                                data_r14[1] == 0x4C)) {
-                    // A converged codeword that is not a frame (a wrong codeword at low SNR, or a
-                    // whitening mismatch): logged so a lost control frame can be told apart.
-                    LOG_MODEM(INFO, "[%s] Control-first codeword decoded but not a frame "
-                              "(%zu bytes, first %02X %02X, |llr|_avg=%.2f)",
-                              log_prefix_.c_str(), data_r14.size(),
-                              data_r14.size() > 0 ? data_r14[0] : 0,
-                              data_r14.size() > 1 ? data_r14[1] : 0, llr_avg);
-                }
-                if (ok_r14 && data_r14.size() >= 4
-                    && data_r14[0] == 0x55 && data_r14[1] == 0x4C) {
-                    if (data_r14.size() > bpc_r14) data_r14.resize(bpc_r14);
-                    auto hdr = v2::parseHeader(data_r14);
-                    if (!(hdr.valid && hdr.total_cw == 1 && v2::isControlFrame(hdr.type))) {
-                        LOG_MODEM(INFO, "[%s] Control-first frame rejected: hdr_valid=%d "
-                                  "total_cw=%d type=%s",
-                                  log_prefix_.c_str(), hdr.valid ? 1 : 0, hdr.total_cw,
-                                  v2::frameTypeToString(hdr.type));
-                    }
-                    if (hdr.valid && hdr.total_cw == 1 && v2::isControlFrame(hdr.type)) {
-                        // BUG-CLASSIC-CFO-CERT: the control-first path
-                        // returns before the common post-demod CFO feedback below.
-                        // Without this it would violate CFOTracker's feedback invariant
-                        // and leave pilot_seeded=false after a preceding 0/N
-                        // group revoked the warm certificate.  A CRC/LDPC-valid
-                        // connected OFDM control frame proves both this demodulation
-                        // and its pilot-refined CFO.  Feed the residual back and
-                        // certify it before BURST_HEADER hands off to the following
-                        // DATA anchor (or a synchronous protocol callback can reset
-                        // the decoder).
-                        // UNCLAMPED: the per-update drift clamp guards the
-                        // tracker against UNVERIFIED pilot residuals. This frame is CRC/LDPC
-                        // valid, so the CFO it decoded with (pre-correction + LTS/pilot
-                        // residual) is proven and is what gets certified. Clamping it first
-                        // would certify an intermediate instead (e.g. an LTS-corrected 2.7 Hz
-                        // dual-chirp phantom stored as 0.7 Hz after a 2.0 Hz clamp), leaving the
-                        // group's DATA frames off with a "certified" prior that the LTS stage
-                        // then (correctly) refuses to correct.
-                        // BUG-CONTROL-CFO-CERT-PRECISION: the CRC proves the
-                        // demodulation, not the CFO to a certificate's precision. With the
-                        // per-symbol pilot CFO tracker off, the frame's CFO is its prior plus any
-                        // LTS correction, and CPE correction lets one R1/4 codeword decode ~2 Hz
-                        // off. What the frame does measure is its common-phase slope
-                        // (cpe_cfo.hpp): significant, it corrects the value; and the value is
-                        // certified only when that measurement is fine enough for a certificate
-                        // (K_LTS <= 0.1, cpe_cfo::certifies). A coarser frame keeps the value
-                        // tracked, uncertified, so the LTS stage still corrects it.
-                        const auto control_measured = waveform_->getFrameCfoMeasurement();
-                        const bool control_cpe_significant = cpe_cfo::significant(
-                            control_measured.cpe,
-                            lts_cfo::significanceThreshold(control_measured.cpe.symbols - 1));
-                        const float control_residual_cfo =
-                            waveform_->estimatedCFO() +
-                            (control_cpe_significant
-                                 ? static_cast<float>(control_measured.cpe.cfo_hz) : 0.0f);
-                        const float control_current_cfo = cfo_tracker_.tracked();
-                        const auto control_cfo_update = cfo_tracker_.ingestPilotCfo(
-                            control_residual_cfo, control_current_cfo, /*clamp_drift=*/false);
-                        sync_cfo_ = control_cfo_update.accepted_cfo;
-                        const bool control_certifies =
-                            cpe_cfo::certifies(control_measured) &&
-                            cpe_cfo::confirms(control_measured.cpe, control_cpe_significant,
-                                              lts_cfo::kSignificanceSigmas);
-                        if (control_certifies) {
-                            cfo_tracker_.certifyWarm();
-                        }
-                        LOG_MODEM(INFO,
-                                  "[%s] Classic OFDM control CFO %s: %.2f Hz "
-                                  "(measured=%.2f, CPE %+.2f +- %.2f Hz over %d "
-                                  "symbols%s, LTS sigma %.2f Hz)",
-                                  log_prefix_.c_str(),
-                                  control_certifies ? "certified" : "kept uncertified",
-                                  sync_cfo_, control_residual_cfo, control_measured.cpe.cfo_hz,
-                                  control_measured.cpe.sigma_hz, control_measured.cpe.symbols,
-                                  control_cpe_significant ? " applied" : "",
-                                  control_measured.lts_sigma_hz);
-                        // Self-describing burst (design §14.17): a BURST_HEADER
-                        // descriptor configures THIS receiver's group decode from
-                        // the SENDER's declaration (group size, CW/frame, interleave
-                        // flags), then is consumed internally — not surfaced as a
-                        // user frame. This is the fix for the cross-station 0/8: the
-                        // receiver stops guessing the structure from local config.
-                        if (hdr.type == v2::FrameType::BURST_HEADER) {
-                            // DESC-SWITCH Phase 1 (docs/MODE_SWITCH_PIGGYBACK_DESIGN_2026_07_03.md §5.1 step 4):
-                            // a descriptor whose mod/rate differs from the current data
-                            // mode is a MODE-HOP announcement. Captured here, consumed
-                            // below at (a) the warm-handoff decision (demote: the pilot/
-                            // carrier geometry changed, stale |H| would be garbage — expect
-                            // the full anchor the sender is guaranteed to have sent) and
-                            // (b) the decoder→protocol notification, fired after all
-                            // decoder-local locks are released.
-                            bool descriptor_mode_hop = false;
-                            bool descriptor_current_group_full_anchor = false;
-                            protocol::descriptor_window_anchor::Anchor descriptor_window_anchor;
-                            Modulation descriptor_hop_mod = current_modulation_;
-                            CodeRate descriptor_hop_rate = code_rate_;
-                            int descriptor_hop_cw = 0;
-                            if (auto cf = v2::ControlFrame::deserialize(data_r14)) {
-                                const auto bi = cf->getBurstHeaderInfo();
-                                descriptor_current_group_full_anchor =
-                                    bi.current_group_full_anchor;
-                                if (bi.group_size >= 2) {
-                                    setBurstGroupSizeFromDescriptor(bi.group_size);
-                                }
-                                if (bi.cw_per_frame >= 1) {
-                                    setFixedFrameCodewords(bi.cw_per_frame);
-                                }
-                                setCarrierLdpcInterleaver(bi.carrier_ldpc);
-                                // §14.36 Phase 5c: the descriptor's declared rate is
-                                // authoritative — when the sender adapts mid-transfer
-                                // (chunk-at-rate), the next group's frames are sized
-                                // for bi.code_rate, NOT our negotiated start rate. We
-                                // must reconfigure the decoder to that rate before
-                                // demodulating the group, or it decodes at the wrong
-                                // K and fails 0/8 on every adapted resend.
-                                if (bi.code_rate != code_rate_ ||
-                                    bi.modulation != current_modulation_) {
-                                    // DEFER the configure() to
-                                    // the top of the NEXT processBuffer call via
-                                    // pending_descriptor_*. Calling configure()
-                                    // here (inside a downstream scoped lock that
-                                    // doesn't cover the rest of the loop) swapped
-                                    // modulator_/demodulator_/chirp_sync_ while
-                                    // other paths still held references —
-                                    // SIGSEGV in HilbertTransform::process.
-                                    LOG_MODEM(INFO,
-                                        "[%s] Burst descriptor rate change pending: %s -> %s",
-                                        log_prefix_.c_str(),
-                                        codeRateToString(code_rate_),
-                                        codeRateToString(bi.code_rate));
-                                    pending_descriptor_mod_ = bi.modulation;
-                                    pending_descriptor_rate_ = bi.code_rate;
-                                    pending_descriptor_rate_change_ = true;
-                                    // DESC-SWITCH: same differ-condition = the hop.
-                                    descriptor_mode_hop = true;
-                                    descriptor_hop_mod = bi.modulation;
-                                    descriptor_hop_rate = bi.code_rate;
-                                    descriptor_hop_cw =
-                                        (bi.cw_per_frame >= 1) ? bi.cw_per_frame : 0;
-                                }
-                                // Declare the data size so the immediately-following
-                                // group-start frame is sized as a full data frame
-                                // (PendingCodewords requirement) instead of a
-                                // control-sized peek. This stops the group-start from
-                                // entering the control-first peek path, whose
-                                // control-profile probe double-demodulated the frame
-                                // and poisoned the coherent channel estimate
-                                // (near-erasure LLRs, 0/8 deinterleave — §14.24 bug B).
-                                // The negated-LTS marker still triggers accumulation;
-                                // this only fixes the buffer sizing + decode profile.
-                                if (bi.cw_per_frame >= 1) {
-                                    pending_total_cw_ = bi.cw_per_frame;
-                                }
-                                sync_controller_.last_burst_descriptor_ = bi;
-                                sync_controller_.have_burst_descriptor_ = true;
-                                // Its group: right after this descriptor, behind at most a full
-                                // chirp+LTS anchor (BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT).
-                                sync_controller_.declared_group_start_abs_ =
-                                    static_cast<uint64_t>(frame_sync_abs) + frame_len +
-                                    static_cast<uint64_t>(
-                                        std::max(0, waveform_->getPreambleSamples()));
-                                sync_controller_.declared_group_frames_ =
-                                    static_cast<int>(bi.group_size);
-                                // Backstop-NACK window: HEADNULL
-                                // drops count PER descriptor-declared group.
-                                headnull_resync_drop_count_ = 0;
-                                // The descriptor's header seq carries the sender's
-                                // window anchor (INV-DESC-WINDOW-001): its move epoch
-                                // and tx base, handed to the protocol below. The group
-                                // number the logs and the GUI show is that base (it
-                                // advances with delivery); a descriptor without an
-                                // anchor keeps the old field as it was.
-                                descriptor_window_anchor =
-                                    protocol::descriptor_window_anchor::unpack(hdr.seq);
-                                last_burst_group_seq_ =
-                                    descriptor_window_anchor.present
-                                        ? static_cast<uint16_t>(
-                                              descriptor_window_anchor.base_low & 0x3Fu)
-                                        : hdr.seq;
-                                ++descriptors_consumed_;
-                                LOG_MODEM(INFO,
-                                    "[%s] Burst descriptor RX: group=%u cw/frame=%u cldpc=%d current_anchor=%s",
-                                    log_prefix_.c_str(), bi.group_size, bi.cw_per_frame,
-                                    bi.carrier_ldpc ? 1 : 0,
-                                    bi.current_group_full_anchor ? "FULL" : "LIGHT");
-                            }
-                            {
-                                std::lock_guard<std::mutex> slock(stats_mutex_);
-                                stats_.frames_decoded++;
-                            }
-                            noteFrameArrivalSuccess(frame_sync_abs, frame_sync_abs + frame_len);
-                            if (resetDuringDecode()) {
-                                return;
-                            }
-                            // CRITICAL: restore the data waveform profile. Decoding
-                            // the descriptor switched the waveform to the 1-CW control
-                            // profile (control modulation/pilots). If we return without
-                            // restoring, the following group-start DATA frame is sized
-                            // and demodulated with the control-profile pilot geometry,
-                            // so getMinSamplesForCWCount() is one OFDM symbol short
-                            // (e.g. 31104 vs 32256) → the group-start demodulates 27
-                            // symbols instead of 28 → deinterleave fails 0/4 on every
-                            // logical frame. This mirrors the normal control-decode
-                            // path's profile restore.
-                            if (switched_profile) {
-                                waveform_->configure(saved_mod, saved_rate);
-                            }
-                            // Advance past the descriptor frame so the search resumes
-                            // at the data group that follows — otherwise the LTS
-                            // detector re-locks the descriptor anchor and re-decodes it
-                            // forever. Reset frame-arrival tracking and expect the
-                            // group's anchor fresh, identical to the no-descriptor sync
-                            // path (mirrors the FILE_CANCEL control handling) — unless
-                            // the warm handoff below keeps the descriptor's warm timing.
-                            //
-                            // A consumed BURST_HEADER is SUBSTANTIVE peer-TX
-                            // evidence (a decoded descriptor cannot come from noise).
-                            stampRxSubstantive();
-                            // The standard group/ack path owns this burst now.
-                            anchored_burst_backstop_armed_ = false;
-                            anchored_burst_payload_seen_ = false;
-                            // §16.8 step 1: BURST_HEADER-consume snapshot (instrumentation).
-                            // Logs the warm-sync state we held when the next group's
-                            // BURST_HEADER arrived (just before we throw it away with
-                            // resetFrameArrivalTrackingLocked + sync_controller_.expect_full_ofdm_anchor_).
-                            // Pair with the end-of-group snapshot in
-                            // streaming_burst_interleave.cpp to compute the gap delta
-                            // (Δphase, Δconf, Δcfo, elapsed samples). Multi-group
-                            // file transfer trace.
-                            LOG_MODEM(INFO,
-                                "[%s] s16-snapshot pre-reset (BURST_HEADER consumed) "
-                                "group_seq=%u phase=%s misses=%d conf=%.2f "
-                                "last_cfo=%.2f next_expected=%llu last_frame_end=%llu "
-                                "expect_full_anchor=%d frame_sync_abs=%llu frame_len=%zu",
-                                log_prefix_.c_str(),
-                                static_cast<unsigned>(last_burst_group_seq_),
-                                arrival_policy::warmSyncPhaseName(sync_controller_.derivePhase()),
-                                sync_controller_.consecutiveSyncMisses(),
-                                sync_controller_.frameArrivalConfidence(),
-                                cfo_tracker_.tracked(),
-                                static_cast<unsigned long long>(sync_controller_.next_expected_frame_sample_),
-                                static_cast<unsigned long long>(sync_controller_.lastFrameEndSample()),
-                                sync_controller_.expect_full_ofdm_anchor_ ? 1 : 0,
-                                static_cast<unsigned long long>(frame_sync_abs),
-                                frame_len);
-                            // Warm handoff: if the BURST_HEADER's noteFrameArrivalSuccess
-                            // promoted warm-sync to WARM (with positive confidence), SKIP
-                            // the reset. The warm timing seeded by the BURST_HEADER (which
-                            // arrived inside its own anchor) carries into the data group
-                            // that immediately follows; the sender (streaming_encoder.cpp)
-                            // uses light LTS for group-start data instead of a redundant
-                            // second full chirp+LTS. Falls back to the reset path when
-                            // warm-sync isn't actually WARM (sync miss path), or when
-                            // sync_controller_.expect_full_ofdm_anchor_ was already true going in
-                            // (handshake / cold acquisition still pending).
-                            //
-                            // A MODE-HOP descriptor DEMOTES warm-handoff for the group that
-                            // follows — the mod/rate change moves the pilot/carrier geometry,
-                            // so the warm |H| estimate is stale by construction. CONTRACT
-                            // SYMMETRY: the SENDER arms a full chirp+LTS anchor on EVERY
-                            // mode commit, so a mode-hop descriptor means a FULL anchor is
-                            // coming — the receiver MUST demote warm-handoff and expect it
-                            // (the reset path below arms expect_full_ofdm_anchor_). Keeping
-                            // a warm-light expectation instead lets the unexpected chirp
-                            // shift the group start and warm-predicted frame positions
-                            // decode garbage. Same-mode headers (no hop) still ride the
-                            // warm path.
-                            // The declared group starts right after this descriptor: a full anchor
-                            // (chirp + LTS) or a light LTS, then its first member. The search must
-                            // reach that span even if this descriptor was decoded late
-                            // (protectFromLoadShedUntilLocked).
-                            const size_t descriptor_group_anchor_span =
-                                static_cast<size_t>(std::max(0, waveform_->getPreambleSamples()));
-                            const bool warm_handoff_eligible =
-                                decode_policy::keepDescriptorWarmHandoff(
-                                    sync_controller_.derivePhase() ==
-                                        arrival_policy::WarmSyncPhase::WARM,
-                                    sync_controller_.frameArrivalConfidence(),
-                                    descriptor_current_group_full_anchor,
-                                    descriptor_mode_hop);
-                            {
-                                std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-                                if (warm_handoff_eligible) {
-                                    // KEEP warm state. Just advance the search
-                                    // window past the BURST_HEADER so the data
-                                    // group is picked up next.
-                                    sync_controller_.expect_full_ofdm_anchor_ = false;
-                                    sync_controller_.clearRejectStreak();
-                                    sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(
-                                        sync_position_ + frame_len);
-                                    sync_controller_.ring_.setSearchFloorLocked(frame_sync_abs + frame_len);
-                                    sync_controller_.protectFromLoadShedUntilLocked(
-                                        frame_sync_abs + frame_len + descriptor_group_anchor_span);
-                                    last_decoded_sync_pos_ = sync_position_;
-                                } else {
-                                    sync_from_warm_timed_window_ = false;
-                                    resetFrameArrivalTrackingLocked();
-                                    sync_controller_.expect_full_ofdm_anchor_ = true;
-                                    sync_controller_.announced_chirp_anchor_ =
-                                        descriptor_current_group_full_anchor;
-                                    sync_controller_.clearRejectStreak();
-                                    sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(
-                                        sync_position_ + frame_len);
-                                    sync_controller_.ring_.setSearchFloorLocked(frame_sync_abs + frame_len);
-                                    sync_controller_.protectFromLoadShedUntilLocked(
-                                        frame_sync_abs + frame_len + descriptor_group_anchor_span);
-                                    last_decoded_sync_pos_ = sync_position_;
-                                }
-                            }
-                            if (warm_handoff_eligible) {
-                                LOG_MODEM(INFO,
-                                    "[%s] s16-warm-handoff: KEPT warm state across "
-                                    "BURST_HEADER consume (phase=%s conf=%.2f cfo=%.2f); "
-                                    "expecting light LTS for data group",
-                                    log_prefix_.c_str(),
-                                    arrival_policy::warmSyncPhaseName(sync_controller_.derivePhase()),
-                                    sync_controller_.frameArrivalConfidence(),
-                                    cfo_tracker_.tracked());
-                            } else if (descriptor_current_group_full_anchor) {
-                                LOG_MODEM(INFO,
-                                    "[%s] BURST_HEADER announces full chirp+LTS for "
-                                    "current DATA group; arming full-anchor search",
-                                    log_prefix_.c_str());
-                            }
-                            // §16.8 step 1: post-reset snapshot. What did we throw
-                            // away?
-                            LOG_MODEM(INFO,
-                                "[%s] s16-snapshot post-reset phase=%s misses=%d "
-                                "conf=%.2f last_cfo=%.2f expect_full_anchor=%d",
-                                log_prefix_.c_str(),
-                                arrival_policy::warmSyncPhaseName(sync_controller_.derivePhase()),
-                                sync_controller_.consecutiveSyncMisses(),
-                                sync_controller_.frameArrivalConfidence(),
-                                cfo_tracker_.tracked(),
-                                sync_controller_.expect_full_ofdm_anchor_ ? 1 : 0);
-                            // DESC-SWITCH §5.1 step 4b (knob-gated): a mode-hop descriptor
-                            // drives the PROTOCOL layer too (RX applyDataMode: window/
-                            // timers/chunk capacity follow the announced mode). Fired here
-                            // — after every decoder-local lock scope above has closed —
-                            // into the same decoder-thread → ProtocolEngine-mutex path
-                            // burst_group_callback_ uses (§6 row 11: no new concurrency
-                            // class; the demod config itself applies at the top of the
-                            // next processBuffer via the pending_descriptor_* channel).
-                            // The sender's window anchor first: the era this group's
-                            // frames belong to is fixed before any of them is processed.
-                            if (descriptor_window_anchor.present &&
-                                burst_window_anchor_callback_) {
-                                burst_window_anchor_callback_(descriptor_window_anchor.epoch,
-                                                              descriptor_window_anchor.base_low);
-                            }
-                            if (descriptor_mode_hop && descriptor_mode_change_callback_) {
-                                descriptor_mode_change_callback_(
-                                    descriptor_hop_mod, descriptor_hop_rate,
-                                    descriptor_hop_cw);
-                            }
-                            state_ = DecoderState::SEARCHING;
-                            return;  // consumed; the data group follows next
-                        }
-                        DecodeResult control_result;
-                        control_result.success = true;
-                        control_result.frame_data = data_r14;
-                        control_result.frame_type = hdr.type;
-                        control_result.snr_db = sync_snr_;
-                        control_result.cfo_hz = sync_cfo_;
-                        control_result.codewords_ok = 1;
-                        control_result.codewords_failed = 0;
-                        populateDecodeMetrics(control_result, is_ofdm,
-                                              waveform_ ? waveform_->estimatedCFO() : sync_cfo_);
-
-                        // A control frame can arrive while the receiver is waiting
-                        // for the peer's full-anchored DATA burst. It is a complete
-                        // standalone transmission, so do not expose the conservative
-                        // DATA-burst gate to its synchronous protocol callback.
-                        clearProvisionalBurstAirGate();
-                        control_result.physical_turn_complete = true;
-                        {
-                            std::lock_guard<std::mutex> qlock(queue_mutex_);
-                            frame_queue_.push(control_result);
-                        }
-                        if (frame_callback_) {
-                            frame_callback_(control_result);
-                        }
-                        if (resetDuringDecode()) {
-                            return;
-                        }
-                        {
-                            std::lock_guard<std::mutex> slock(stats_mutex_);
-                            stats_.frames_decoded++;
-                        }
-
-                        // Connected ACK/NACK/MODE_CHANGE frames use the short
-                        // hardened control profile; keep the adaptation meter
-                        // tied to data-channel frames after the link is up.
-                        if (!connected_) {
-                            noteFadingIndex(waveform_->getFadingIndex());
-                        }
-
-                        if (switched_profile) {
-                            waveform_->configure(saved_mod, saved_rate);
-                        }
-
-                        const bool file_cancel_control =
-                            hdr.type == v2::FrameType::FILE_CANCEL;
-                        if (!file_cancel_control) {
-                            noteFrameArrivalSuccess(frame_sync_abs, frame_sync_abs + frame_len);
-                        }
-                        {
-                            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-                            sync_from_warm_timed_window_ = false;
-                            if (file_cancel_control) {
-                                resetFrameArrivalTrackingLocked();
-                                sync_controller_.expect_full_ofdm_anchor_ = true;
-                                sync_controller_.clearRejectStreak();
-                            } else {
-                                // A pending connected full-anchor request is for
-                                // the next DATA burst after a turn/control
-                                // boundary. ACK/NACK/control repeats may arrive
-                                // first; decoding them must not consume that
-                                // DATA re-anchor latch.
-                                if (sync_controller_.expect_full_ofdm_anchor_) {
-                                    LOG_MODEM(INFO,
-                                              "[%s] OFDM control %s decoded; preserving pending full DATA anchor",
-                                              log_prefix_.c_str(),
-                                              v2::frameTypeToString(hdr.type));
-                                }
-                            }
-                            sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + frame_len);
-                            sync_controller_.ring_.setSearchFloorLocked(frame_sync_abs + frame_len);
-                            last_decoded_sync_pos_ = sync_position_;
-                        }
-
-                        LOG_MODEM(INFO, "[%s] OFDM control-profile decode SUCCESS (%s seq=%d)",
-                                  log_prefix_.c_str(), v2::frameTypeToString(hdr.type), hdr.seq);
-                        if (file_cancel_control) {
-                            LOG_MODEM(INFO,
-                                      "[%s] FILE_CANCEL decoded; forcing full OFDM anchor for next frame",
-                                      log_prefix_.c_str());
-                        }
-                        state_ = DecoderState::SEARCHING;
-                        return;
-                    }
+                if (acceptControlFirstCodeword(ctx, control_soft_bits, profile)) {
+                    return true;
                 }
             }
         }
@@ -1380,15 +1098,15 @@ void StreamingDecoder::decodeCurrentFrame() {
         // fall through to the generic connected DATA path or arm fixed-CW
         // escalation; advance just as for another false OFDM lock and keep looking
         // for the real ACK.
-        if (control_only_receive) {
+        if (ctx.control_only_receive) {
             LOG_MODEM(INFO,
                       "[%s] Control-only RX: invalid control candidate rejected; "
                       "DATA fallback suppressed",
                       log_prefix_.c_str());
             pending_total_cw_ = 0;
-            advancePastFalseOFDMLock();
+            advancePastFalseOFDMLock(ctx);
             state_ = DecoderState::SEARCHING;
-            return;
+            return true;
         }
 
         // The control-first peek ran and found no valid control frame. INSIDE an
@@ -1412,81 +1130,652 @@ void StreamingDecoder::decodeCurrentFrame() {
         // Only re-search when we are genuinely mid-burst (a descriptor is active).
         if (burst_transport_rx_ && connected_ &&
             sync_controller_.have_burst_descriptor_) {
-            // LATE-JOIN recovery (docs/DESC_ARMED_ACCUMULATION_DESIGN_2026_07_05.md): instead of
-            // dropping this clean group-member, arm accumulation AT it using the
-            // latched descriptor geometry; finalize tail-anchors with head
-            // erasures. Falls through to the legacy drop when the member's full
-            // data frame is not yet in the ring (the next member retries).
-            if (lateJoinBurstAccumulation(frame_sync_abs)) {
-                return;  // armed at this member; the slicer owns the rest of the group
+            handleUnarmedBurstGroupMember(ctx);
+            return true;
+        }
+    }
+    return false;
+}
+
+// Decodes the control-first codeword and acts on a valid one-codeword control frame: a burst
+// descriptor configures the group that follows, any other control frame is delivered. True when
+// the frame was consumed.
+bool StreamingDecoder::acceptControlFirstCodeword(FrameDecodeAttempt& ctx,
+                                                  const std::vector<float>& control_soft_bits,
+                                                  const ControlPeekProfile& profile) {
+    auto [ok_r14, data_r14] = decodeControlFirstCodeword(ctx, control_soft_bits);
+    size_t bpc_r14 = v2::getBytesPerCodeword(CodeRate::R1_4);
+    if (ok_r14 && data_r14.size() >= 4
+        && data_r14[0] == 0x55 && data_r14[1] == 0x4C) {
+        if (data_r14.size() > bpc_r14) data_r14.resize(bpc_r14);
+        auto hdr = v2::parseHeader(data_r14);
+        if (!(hdr.valid && hdr.total_cw == 1 && v2::isControlFrame(hdr.type))) {
+            LOG_MODEM(INFO, "[%s] Control-first frame rejected: hdr_valid=%d "
+                      "total_cw=%d type=%s",
+                      log_prefix_.c_str(), hdr.valid ? 1 : 0, hdr.total_cw,
+                      v2::frameTypeToString(hdr.type));
+        }
+        if (hdr.valid && hdr.total_cw == 1 && v2::isControlFrame(hdr.type)) {
+            certifyControlFrameCfo();
+            // Self-describing burst (design §14.17): a BURST_HEADER
+            // descriptor configures THIS receiver's group decode from
+            // the SENDER's declaration (group size, CW/frame, interleave
+            // flags), then is consumed internally — not surfaced as a
+            // user frame. This is the fix for the cross-station 0/8: the
+            // receiver stops guessing the structure from local config.
+            if (hdr.type == v2::FrameType::BURST_HEADER) {
+                consumeBurstDescriptor(ctx, hdr, data_r14, profile);
+                return true;  // consumed; the data group follows next
             }
-            // BUG-BURST-HEADNULL-DROP observability: when the group
-            // HEAD (marker frame) is nulled, accumulation never arms and every
-            // clean mid-group frame lands here and is re-searched away with no
-            // decode attempt and no ACK credit — without this log a strong frame
-            // vanishes silently. The
-            // re-search itself stays (the §14.24 estimate-poisoning guard is
-            // load-bearing); this counter makes the drop measurable. Recovery
-            // (enter accumulation from any group-member sync with the head
-            // erasure-marked) is LATE-JOIN above.
-            ++headnull_resync_drop_count_;
+            deliverControlFirstFrame(ctx, hdr, data_r14, profile);
+            return true;
+        }
+    }
+    return false;
+}
+
+// The control-first codeword's LDPC decode (R1/4, reduced retry budget), behind an LLR pre-screen
+// outside connected OFDM, and a second decode with the burst descriptor's fixed bits pinned when
+// the plain one yields no frame (INV-DESC-KNOWN-001).
+std::pair<bool, Bytes> StreamingDecoder::decodeControlFirstCodeword(
+    const FrameDecodeAttempt& ctx, const std::vector<float>& control_soft_bits) {
+    constexpr size_t CONTROL_LDPC_BLOCK = v2::LDPC_CODEWORD_BITS;
+    // LLR pre-screen: skip the 1-CW decode (~85ms incl. retries)
+    // when the soft bits look like noise. Real ACKs cluster well
+    // above this threshold; false-sync attempts cluster near 1.
+    // NOT in a connected OFDM session (BUG-CONTROL-PRESCREEN-DROPS-DESCRIPTORS):
+    // its frames are found by frame-structure detection (one false
+    // alarm an hour) or an anchored search, and a real weak descriptor reads below
+    // the threshold - in measure_ack_fer desc_light, ITU Good, the prescreen kept
+    // only 37 % of the acquired descriptors at 5 dB and 49 % at 7 dB, where the
+    // decode itself recovers 69 % and 77 %; on AWGN at 5 dB (|llr| 1.0-1.2) it
+    // dropped them all. The LDPC decode and the CRC are the arbiters there.
+    std::pair<bool, Bytes> control_decode = {false, {}};
+    const float llr_avg = signal_policy::meanAbsLLR(
+        control_soft_bits.data(), CONTROL_LDPC_BLOCK);
+    const bool prescreen_applies = !(connected_ && ctx.is_ofdm);
+    if (prescreen_applies && llr_avg < signal_policy::kMinLLRForSingleCWDecode) {
+        ultra::timing::globalDecoderProfile()
+            .low_llr_1cw_skipped_control_first
+            .fetch_add(1, std::memory_order_relaxed);
+        // Record skipped calls under fail for threshold telemetry.
+        ultra::timing::globalDecoderProfile()
+            .llr_dist_control_first.record(llr_avg, false);
+    } else {
+        ultra::timing::ScopedTimer _profile_(
+            ultra::timing::globalDecoderProfile().control_first_1cw);
+        // Reduced retry budget (2 instead of 4) for ACK decode path:
+        // ACK loss is recoverable via ARQ, but the 4-retry sweep was
+        // costing ~22ms × 2 extra attempts × hundreds of ACKs per
+        // transfer. Profiling plan v5 + ChatGPT 5.5 review.
+        control_decode = robustDecodeSingleCW(
+            control_soft_bits.data(), CONTROL_LDPC_BLOCK,
+            CodeRate::R1_4, log_prefix_.c_str(),
+            ultra::timing::SingleCWCallSite::ControlFirst,
+            /*max_retries=*/2);
+        ultra::timing::globalDecoderProfile()
+            .llr_dist_control_first.record(llr_avg, control_decode.first);
+    }
+    auto [ok_r14, data_r14] = control_decode;
+    // INV-DESC-KNOWN-001: a group's descriptor that the plain decode lost gets a
+    // second decode with its protocol-fixed bits pinned (~2 dB on a fading channel).
+    // Connected OFDM only: descriptors exist nowhere else.
+    const bool plain_control_frame =
+        ok_r14 && data_r14.size() >= 4 && data_r14[0] == 0x55 && data_r14[1] == 0x4C;
+    if (!plain_control_frame && connected_ && ctx.is_ofdm &&
+        descriptor_known_bits_enabled_) {
+        auto pinned = decodeBurstDescriptorWithKnownBits(control_soft_bits.data());
+        if (pinned.first) {
+            const bool plain_decoded = ok_r14;
+            ok_r14 = true;
+            data_r14 = std::move(pinned.second);
+            ++descriptor_known_bit_rescues_;
             LOG_MODEM(INFO,
-                      "[%s] [HEADNULL] sync-accepted frame consumed without decode "
-                      "attempt (group not armed; drop #%u)",
-                      log_prefix_.c_str(), headnull_resync_drop_count_);
-            // GROUP-ABANDONMENT BACKSTOP NACK: when the drops exhaust the
-            // descriptor-declared group (every member frame consumed unarmed), the
-            // sender would otherwise hear NOTHING — no finalize, no ACK — and eat a
-            // full burst-RTO. Synthesize an EMPTY finalize (mask 0) so the normal
-            // group-ack path emits a fast NACK (~one group period instead of the
-            // RTO) without corrupting group geometry. group size >= 2 guaranteed
-            // by have_burst_descriptor_.
-            {
-                const int declared = std::max(2, burst_group_size_);
-                if (static_cast<int>(headnull_resync_drop_count_) >= declared &&
-                    burst_soft_buffer_.empty() && burst_group_callback_) {
-                    LOG_MODEM(WARN,
-                              "[%s] [HEADNULL] declared group (%d) exhausted unarmed — "
-                              "synthesizing empty finalize (backstop NACK)",
-                              log_prefix_.c_str(), declared);
-                    headnull_resync_drop_count_ = 0;
-                    clearActiveBurstDescriptorGeometry();
-                    finalizeGroupEvmSnr(/*geometry_proven=*/true, declared);
-                    burst_group_callback_(/*group_seq=*/0, {}, /*all_ok=*/false,
-                                          /*quality=*/0.0f, /*frame_mask=*/0,
-                                          static_cast<uint8_t>(declared),
-                                          /*geometry_proven=*/true);
-                }
-            }
-            {
-                std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-                sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + frame_len);
-                sync_controller_.ring_.setSearchFloorLocked(frame_sync_abs + frame_len);
-            }
-            state_ = DecoderState::SEARCHING;
-            return;
+                      "[%s] Burst descriptor recovered with its fixed bits pinned "
+                      "(plain decode %s, |llr|_avg=%.2f; rescue #%u)",
+                      log_prefix_.c_str(), plain_decoded ? "not a frame" : "failed",
+                      llr_avg, descriptor_known_bit_rescues_);
         }
     }
 
-    // Data frame - process audio to get soft bits
-    waveform_->setFrequencyOffset(decode_cfo);
+    if (ok_r14 && !(data_r14.size() >= 4 && data_r14[0] == 0x55 &&
+                    data_r14[1] == 0x4C)) {
+        // A converged codeword that is not a frame (a wrong codeword at low SNR, or a
+        // whitening mismatch): logged so a lost control frame can be told apart.
+        LOG_MODEM(INFO, "[%s] Control-first codeword decoded but not a frame "
+                  "(%zu bytes, first %02X %02X, |llr|_avg=%.2f)",
+                  log_prefix_.c_str(), data_r14.size(),
+                  data_r14.size() > 0 ? data_r14[0] : 0,
+                  data_r14.size() > 1 ? data_r14[1] : 0, llr_avg);
+    }
+    return {ok_r14, std::move(data_r14)};
+}
 
-    auto decode_start = std::chrono::steady_clock::now();
+// A CRC-valid connected OFDM control frame feeds its CFO back to the tracker, certified when its
+// common-phase measurement is fine enough for a certificate.
+    // BUG-CLASSIC-CFO-CERT: the control-first path
+    // returns before the common post-demod CFO feedback below.
+    // Without this it would violate CFOTracker's feedback invariant
+    // and leave pilot_seeded=false after a preceding 0/N
+    // group revoked the warm certificate.  A CRC/LDPC-valid
+    // connected OFDM control frame proves both this demodulation
+    // and its pilot-refined CFO.  Feed the residual back and
+    // certify it before BURST_HEADER hands off to the following
+    // DATA anchor (or a synchronous protocol callback can reset
+    // the decoder).
+    // UNCLAMPED: the per-update drift clamp guards the
+    // tracker against UNVERIFIED pilot residuals. This frame is CRC/LDPC
+    // valid, so the CFO it decoded with (pre-correction + LTS/pilot
+    // residual) is proven and is what gets certified. Clamping it first
+    // would certify an intermediate instead (e.g. an LTS-corrected 2.7 Hz
+    // dual-chirp phantom stored as 0.7 Hz after a 2.0 Hz clamp), leaving the
+    // group's DATA frames off with a "certified" prior that the LTS stage
+    // then (correctly) refuses to correct.
+    // BUG-CONTROL-CFO-CERT-PRECISION: the CRC proves the
+    // demodulation, not the CFO to a certificate's precision. With the
+    // per-symbol pilot CFO tracker off, the frame's CFO is its prior plus any
+    // LTS correction, and CPE correction lets one R1/4 codeword decode ~2 Hz
+    // off. What the frame does measure is its common-phase slope
+    // (cpe_cfo.hpp): significant, it corrects the value; and the value is
+    // certified only when that measurement is fine enough for a certificate
+    // (K_LTS <= 0.1, cpe_cfo::certifies). A coarser frame keeps the value
+    // tracked, uncertified, so the LTS stage still corrects it.
+void StreamingDecoder::certifyControlFrameCfo() {
+    const auto control_measured = waveform_->getFrameCfoMeasurement();
+    const bool control_cpe_significant = cpe_cfo::significant(
+        control_measured.cpe,
+        lts_cfo::significanceThreshold(control_measured.cpe.symbols - 1));
+    const float control_residual_cfo =
+        waveform_->estimatedCFO() +
+        (control_cpe_significant
+             ? static_cast<float>(control_measured.cpe.cfo_hz) : 0.0f);
+    const float control_current_cfo = cfo_tracker_.tracked();
+    const auto control_cfo_update = cfo_tracker_.ingestPilotCfo(
+        control_residual_cfo, control_current_cfo, /*clamp_drift=*/false);
+    sync_cfo_ = control_cfo_update.accepted_cfo;
+    const bool control_certifies =
+        cpe_cfo::certifies(control_measured) &&
+        cpe_cfo::confirms(control_measured.cpe, control_cpe_significant,
+                          lts_cfo::kSignificanceSigmas);
+    if (control_certifies) {
+        cfo_tracker_.certifyWarm();
+    }
+    LOG_MODEM(INFO,
+              "[%s] Classic OFDM control CFO %s: %.2f Hz "
+              "(measured=%.2f, CPE %+.2f +- %.2f Hz over %d "
+              "symbols%s, LTS sigma %.2f Hz)",
+              log_prefix_.c_str(),
+              control_certifies ? "certified" : "kept uncertified",
+              sync_cfo_, control_residual_cfo, control_measured.cpe.cfo_hz,
+              control_measured.cpe.sigma_hz, control_measured.cpe.symbols,
+              control_cpe_significant ? " applied" : "",
+              control_measured.lts_sigma_hz);
+}
+
+// Consumes a decoded BURST_HEADER: applies the sender's declared group geometry and rate, hands the
+// warm sync to the data group that follows (or arms its full anchor), and notifies the protocol of
+// the sender's window anchor and a mode hop. The descriptor is never surfaced as a frame.
+void StreamingDecoder::consumeBurstDescriptor(FrameDecodeAttempt& ctx, const v2::HeaderInfo& hdr,
+                                              const Bytes& data_r14,
+                                              const ControlPeekProfile& profile) {
+    // DESC-SWITCH Phase 1 (docs/MODE_SWITCH_PIGGYBACK_DESIGN_2026_07_03.md §5.1 step 4):
+    // a descriptor whose mod/rate differs from the current data
+    // mode is a MODE-HOP announcement. Captured here, consumed
+    // below at (a) the warm-handoff decision (demote: the pilot/
+    // carrier geometry changed, stale |H| would be garbage — expect
+    // the full anchor the sender is guaranteed to have sent) and
+    // (b) the decoder→protocol notification, fired after all
+    // decoder-local locks are released.
+    BurstDescriptorRx desc;
+    desc.hop_mod = current_modulation_;
+    desc.hop_rate = code_rate_;
+    applyBurstDescriptor(ctx, hdr, data_r14, desc);
+    {
+        std::lock_guard<std::mutex> slock(stats_mutex_);
+        stats_.frames_decoded++;
+    }
+    noteFrameArrivalSuccess(ctx.frame_sync_abs, ctx.frame_sync_abs + ctx.frame_len);
+    if (resetDuringDecode(ctx)) {
+        return;
+    }
+    // CRITICAL: restore the data waveform profile. Decoding
+    // the descriptor switched the waveform to the 1-CW control
+    // profile (control modulation/pilots). If we return without
+    // restoring, the following group-start DATA frame is sized
+    // and demodulated with the control-profile pilot geometry,
+    // so getMinSamplesForCWCount() is one OFDM symbol short
+    // (e.g. 31104 vs 32256) → the group-start demodulates 27
+    // symbols instead of 28 → deinterleave fails 0/4 on every
+    // logical frame. This mirrors the normal control-decode
+    // path's profile restore.
+    if (profile.switched) {
+        waveform_->configure(profile.saved_mod, profile.saved_rate);
+    }
+    // Advance past the descriptor frame so the search resumes
+    // at the data group that follows — otherwise the LTS
+    // detector re-locks the descriptor anchor and re-decodes it
+    // forever. Reset frame-arrival tracking and expect the
+    // group's anchor fresh, identical to the no-descriptor sync
+    // path (mirrors the FILE_CANCEL control handling) — unless
+    // the warm handoff below keeps the descriptor's warm timing.
+    //
+    // A consumed BURST_HEADER is SUBSTANTIVE peer-TX
+    // evidence (a decoded descriptor cannot come from noise).
+    stampRxSubstantive();
+    // The standard group/ack path owns this burst now.
+    anchored_burst_backstop_armed_ = false;
+    anchored_burst_payload_seen_ = false;
+    // §16.8 step 1: BURST_HEADER-consume snapshot (instrumentation).
+    // Logs the warm-sync state we held when the next group's
+    // BURST_HEADER arrived (just before we throw it away with
+    // resetFrameArrivalTrackingLocked + sync_controller_.expect_full_ofdm_anchor_).
+    // Pair with the end-of-group snapshot in
+    // streaming_burst_interleave.cpp to compute the gap delta
+    // (Δphase, Δconf, Δcfo, elapsed samples). Multi-group
+    // file transfer trace.
+    LOG_MODEM(INFO,
+        "[%s] s16-snapshot pre-reset (BURST_HEADER consumed) "
+        "group_seq=%u phase=%s misses=%d conf=%.2f "
+        "last_cfo=%.2f next_expected=%llu last_frame_end=%llu "
+        "expect_full_anchor=%d frame_sync_abs=%llu frame_len=%zu",
+        log_prefix_.c_str(),
+        static_cast<unsigned>(last_burst_group_seq_),
+        arrival_policy::warmSyncPhaseName(sync_controller_.derivePhase()),
+        sync_controller_.consecutiveSyncMisses(),
+        sync_controller_.frameArrivalConfidence(),
+        cfo_tracker_.tracked(),
+        static_cast<unsigned long long>(sync_controller_.next_expected_frame_sample_),
+        static_cast<unsigned long long>(sync_controller_.lastFrameEndSample()),
+        sync_controller_.expect_full_ofdm_anchor_ ? 1 : 0,
+        static_cast<unsigned long long>(ctx.frame_sync_abs),
+        ctx.frame_len);
+    handOffDescriptorWarmSync(ctx, desc);
+    // DESC-SWITCH §5.1 step 4b (knob-gated): a mode-hop descriptor
+    // drives the PROTOCOL layer too (RX applyDataMode: window/
+    // timers/chunk capacity follow the announced mode). Fired here
+    // — after every decoder-local lock scope above has closed —
+    // into the same decoder-thread → ProtocolEngine-mutex path
+    // burst_group_callback_ uses (§6 row 11: no new concurrency
+    // class; the demod config itself applies at the top of the
+    // next processBuffer via the pending_descriptor_* channel).
+    // The sender's window anchor first: the era this group's
+    // frames belong to is fixed before any of them is processed.
+    if (desc.window_anchor.present &&
+        burst_window_anchor_callback_) {
+        burst_window_anchor_callback_(desc.window_anchor.epoch,
+                                      desc.window_anchor.base_low);
+    }
+    if (desc.mode_hop && descriptor_mode_change_callback_) {
+        descriptor_mode_change_callback_(
+            desc.hop_mod, desc.hop_rate,
+            desc.hop_cw);
+    }
+    state_ = DecoderState::SEARCHING;
+}
+
+// Applies a burst descriptor's declaration to this receiver: group size, codewords per frame,
+// interleaver, a pending rate change (a mode hop), the group's expected start, and the sender's
+// window anchor.
+void StreamingDecoder::applyBurstDescriptor(const FrameDecodeAttempt& ctx,
+                                            const v2::HeaderInfo& hdr, const Bytes& data_r14,
+                                            BurstDescriptorRx& desc) {
+    if (auto cf = v2::ControlFrame::deserialize(data_r14)) {
+        const auto bi = cf->getBurstHeaderInfo();
+        desc.current_group_full_anchor =
+            bi.current_group_full_anchor;
+        if (bi.group_size >= 2) {
+            setBurstGroupSizeFromDescriptor(bi.group_size);
+        }
+        if (bi.cw_per_frame >= 1) {
+            setFixedFrameCodewords(bi.cw_per_frame);
+        }
+        setCarrierLdpcInterleaver(bi.carrier_ldpc);
+        // §14.36 Phase 5c: the descriptor's declared rate is
+        // authoritative — when the sender adapts mid-transfer
+        // (chunk-at-rate), the next group's frames are sized
+        // for bi.code_rate, NOT our negotiated start rate. We
+        // must reconfigure the decoder to that rate before
+        // demodulating the group, or it decodes at the wrong
+        // K and fails 0/8 on every adapted resend.
+        if (bi.code_rate != code_rate_ ||
+            bi.modulation != current_modulation_) {
+            // DEFER the configure() to
+            // the top of the NEXT processBuffer call via
+            // pending_descriptor_*. Calling configure()
+            // here (inside a downstream scoped lock that
+            // doesn't cover the rest of the loop) swapped
+            // modulator_/demodulator_/chirp_sync_ while
+            // other paths still held references —
+            // SIGSEGV in HilbertTransform::process.
+            LOG_MODEM(INFO,
+                "[%s] Burst descriptor rate change pending: %s -> %s",
+                log_prefix_.c_str(),
+                codeRateToString(code_rate_),
+                codeRateToString(bi.code_rate));
+            pending_descriptor_mod_ = bi.modulation;
+            pending_descriptor_rate_ = bi.code_rate;
+            pending_descriptor_rate_change_ = true;
+            // DESC-SWITCH: same differ-condition = the hop.
+            desc.mode_hop = true;
+            desc.hop_mod = bi.modulation;
+            desc.hop_rate = bi.code_rate;
+            desc.hop_cw =
+                (bi.cw_per_frame >= 1) ? bi.cw_per_frame : 0;
+        }
+        // Declare the data size so the immediately-following
+        // group-start frame is sized as a full data frame
+        // (PendingCodewords requirement) instead of a
+        // control-sized peek. This stops the group-start from
+        // entering the control-first peek path, whose
+        // control-profile probe double-demodulated the frame
+        // and poisoned the coherent channel estimate
+        // (near-erasure LLRs, 0/8 deinterleave — §14.24 bug B).
+        // The negated-LTS marker still triggers accumulation;
+        // this only fixes the buffer sizing + decode profile.
+        if (bi.cw_per_frame >= 1) {
+            pending_total_cw_ = bi.cw_per_frame;
+        }
+        sync_controller_.last_burst_descriptor_ = bi;
+        sync_controller_.have_burst_descriptor_ = true;
+        // Its group: right after this descriptor, behind at most a full
+        // chirp+LTS anchor (BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT).
+        sync_controller_.declared_group_start_abs_ =
+            static_cast<uint64_t>(ctx.frame_sync_abs) + ctx.frame_len +
+            static_cast<uint64_t>(
+                std::max(0, waveform_->getPreambleSamples()));
+        sync_controller_.declared_group_frames_ =
+            static_cast<int>(bi.group_size);
+        // Backstop-NACK window: HEADNULL
+        // drops count PER descriptor-declared group.
+        headnull_resync_drop_count_ = 0;
+        // The descriptor's header seq carries the sender's
+        // window anchor (INV-DESC-WINDOW-001): its move epoch
+        // and tx base, handed to the protocol below. The group
+        // number the logs and the GUI show is that base (it
+        // advances with delivery); a descriptor without an
+        // anchor keeps the old field as it was.
+        desc.window_anchor =
+            protocol::descriptor_window_anchor::unpack(hdr.seq);
+        last_burst_group_seq_ =
+            desc.window_anchor.present
+                ? static_cast<uint16_t>(
+                      desc.window_anchor.base_low & 0x3Fu)
+                : hdr.seq;
+        ++descriptors_consumed_;
+        LOG_MODEM(INFO,
+            "[%s] Burst descriptor RX: group=%u cw/frame=%u cldpc=%d current_anchor=%s",
+            log_prefix_.c_str(), bi.group_size, bi.cw_per_frame,
+            bi.carrier_ldpc ? 1 : 0,
+            bi.current_group_full_anchor ? "FULL" : "LIGHT");
+    }
+}
+
+// After a descriptor: keeps the warm sync for the group that follows when it is WARM and no full
+// anchor or mode hop is announced, else resets frame-arrival tracking and arms the full-anchor
+// search; the search resumes past the descriptor either way.
+void StreamingDecoder::handOffDescriptorWarmSync(const FrameDecodeAttempt& ctx,
+                                                 const BurstDescriptorRx& desc) {
+    // Warm handoff: if the BURST_HEADER's noteFrameArrivalSuccess
+    // promoted warm-sync to WARM (with positive confidence), SKIP
+    // the reset. The warm timing seeded by the BURST_HEADER (which
+    // arrived inside its own anchor) carries into the data group
+    // that immediately follows; the sender (streaming_encoder.cpp)
+    // uses light LTS for group-start data instead of a redundant
+    // second full chirp+LTS. Falls back to the reset path when
+    // warm-sync isn't actually WARM (sync miss path), or when
+    // sync_controller_.expect_full_ofdm_anchor_ was already true going in
+    // (handshake / cold acquisition still pending).
+    //
+    // A MODE-HOP descriptor DEMOTES warm-handoff for the group that
+    // follows — the mod/rate change moves the pilot/carrier geometry,
+    // so the warm |H| estimate is stale by construction. CONTRACT
+    // SYMMETRY: the SENDER arms a full chirp+LTS anchor on EVERY
+    // mode commit, so a mode-hop descriptor means a FULL anchor is
+    // coming — the receiver MUST demote warm-handoff and expect it
+    // (the reset path below arms expect_full_ofdm_anchor_). Keeping
+    // a warm-light expectation instead lets the unexpected chirp
+    // shift the group start and warm-predicted frame positions
+    // decode garbage. Same-mode headers (no hop) still ride the
+    // warm path.
+    // The declared group starts right after this descriptor: a full anchor
+    // (chirp + LTS) or a light LTS, then its first member. The search must
+    // reach that span even if this descriptor was decoded late
+    // (protectFromLoadShedUntilLocked).
+    const size_t descriptor_group_anchor_span =
+        static_cast<size_t>(std::max(0, waveform_->getPreambleSamples()));
+    const bool warm_handoff_eligible =
+        decode_policy::keepDescriptorWarmHandoff(
+            sync_controller_.derivePhase() ==
+                arrival_policy::WarmSyncPhase::WARM,
+            sync_controller_.frameArrivalConfidence(),
+            desc.current_group_full_anchor,
+            desc.mode_hop);
+    {
+        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        if (warm_handoff_eligible) {
+            // KEEP warm state. Just advance the search
+            // window past the BURST_HEADER so the data
+            // group is picked up next.
+            sync_controller_.expect_full_ofdm_anchor_ = false;
+            sync_controller_.clearRejectStreak();
+            sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(
+                sync_position_ + ctx.frame_len);
+            sync_controller_.ring_.setSearchFloorLocked(ctx.frame_sync_abs + ctx.frame_len);
+            sync_controller_.protectFromLoadShedUntilLocked(
+                ctx.frame_sync_abs + ctx.frame_len + descriptor_group_anchor_span);
+            last_decoded_sync_pos_ = sync_position_;
+        } else {
+            sync_from_warm_timed_window_ = false;
+            resetFrameArrivalTrackingLocked();
+            sync_controller_.expect_full_ofdm_anchor_ = true;
+            sync_controller_.announced_chirp_anchor_ =
+                desc.current_group_full_anchor;
+            sync_controller_.clearRejectStreak();
+            sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(
+                sync_position_ + ctx.frame_len);
+            sync_controller_.ring_.setSearchFloorLocked(ctx.frame_sync_abs + ctx.frame_len);
+            sync_controller_.protectFromLoadShedUntilLocked(
+                ctx.frame_sync_abs + ctx.frame_len + descriptor_group_anchor_span);
+            last_decoded_sync_pos_ = sync_position_;
+        }
+    }
+    if (warm_handoff_eligible) {
+        LOG_MODEM(INFO,
+            "[%s] s16-warm-handoff: KEPT warm state across "
+            "BURST_HEADER consume (phase=%s conf=%.2f cfo=%.2f); "
+            "expecting light LTS for data group",
+            log_prefix_.c_str(),
+            arrival_policy::warmSyncPhaseName(sync_controller_.derivePhase()),
+            sync_controller_.frameArrivalConfidence(),
+            cfo_tracker_.tracked());
+    } else if (desc.current_group_full_anchor) {
+        LOG_MODEM(INFO,
+            "[%s] BURST_HEADER announces full chirp+LTS for "
+            "current DATA group; arming full-anchor search",
+            log_prefix_.c_str());
+    }
+    // §16.8 step 1: post-reset snapshot. What did we throw
+    // away?
+    LOG_MODEM(INFO,
+        "[%s] s16-snapshot post-reset phase=%s misses=%d "
+        "conf=%.2f last_cfo=%.2f expect_full_anchor=%d",
+        log_prefix_.c_str(),
+        arrival_policy::warmSyncPhaseName(sync_controller_.derivePhase()),
+        sync_controller_.consecutiveSyncMisses(),
+        sync_controller_.frameArrivalConfidence(),
+        cfo_tracker_.tracked(),
+        sync_controller_.expect_full_ofdm_anchor_ ? 1 : 0);
+}
+
+// Delivers a decoded connected OFDM control frame (ACK, NACK, MODE_CHANGE, ...) and resumes the
+// search past it; a FILE_CANCEL also forces a full anchor for the next frame.
+void StreamingDecoder::deliverControlFirstFrame(FrameDecodeAttempt& ctx, const v2::HeaderInfo& hdr,
+                                                const Bytes& data_r14,
+                                                const ControlPeekProfile& profile) {
+    DecodeResult control_result;
+    control_result.success = true;
+    control_result.frame_data = data_r14;
+    control_result.frame_type = hdr.type;
+    control_result.snr_db = sync_snr_;
+    control_result.cfo_hz = sync_cfo_;
+    control_result.codewords_ok = 1;
+    control_result.codewords_failed = 0;
+    populateDecodeMetrics(control_result, ctx.is_ofdm,
+                          waveform_ ? waveform_->estimatedCFO() : sync_cfo_);
+
+    // A control frame can arrive while the receiver is waiting
+    // for the peer's full-anchored DATA burst. It is a complete
+    // standalone transmission, so do not expose the conservative
+    // DATA-burst gate to its synchronous protocol callback.
+    clearProvisionalBurstAirGate();
+    control_result.physical_turn_complete = true;
+    {
+        std::lock_guard<std::mutex> qlock(queue_mutex_);
+        frame_queue_.push(control_result);
+    }
+    if (frame_callback_) {
+        frame_callback_(control_result);
+    }
+    if (resetDuringDecode(ctx)) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> slock(stats_mutex_);
+        stats_.frames_decoded++;
+    }
+
+    // Connected ACK/NACK/MODE_CHANGE frames use the short
+    // hardened control profile; keep the adaptation meter
+    // tied to data-channel frames after the link is up.
+    if (!connected_) {
+        noteFadingIndex(waveform_->getFadingIndex());
+    }
+
+    if (profile.switched) {
+        waveform_->configure(profile.saved_mod, profile.saved_rate);
+    }
+
+    const bool file_cancel_control =
+        hdr.type == v2::FrameType::FILE_CANCEL;
+    if (!file_cancel_control) {
+        noteFrameArrivalSuccess(ctx.frame_sync_abs, ctx.frame_sync_abs + ctx.frame_len);
+    }
+    {
+        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        sync_from_warm_timed_window_ = false;
+        if (file_cancel_control) {
+            resetFrameArrivalTrackingLocked();
+            sync_controller_.expect_full_ofdm_anchor_ = true;
+            sync_controller_.clearRejectStreak();
+        } else {
+            // A pending connected full-anchor request is for
+            // the next DATA burst after a turn/control
+            // boundary. ACK/NACK/control repeats may arrive
+            // first; decoding them must not consume that
+            // DATA re-anchor latch.
+            if (sync_controller_.expect_full_ofdm_anchor_) {
+                LOG_MODEM(INFO,
+                          "[%s] OFDM control %s decoded; preserving pending full DATA anchor",
+                          log_prefix_.c_str(),
+                          v2::frameTypeToString(hdr.type));
+            }
+        }
+        sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + ctx.frame_len);
+        sync_controller_.ring_.setSearchFloorLocked(ctx.frame_sync_abs + ctx.frame_len);
+        last_decoded_sync_pos_ = sync_position_;
+    }
+
+    LOG_MODEM(INFO, "[%s] OFDM control-profile decode SUCCESS (%s seq=%d)",
+              log_prefix_.c_str(), v2::frameTypeToString(hdr.type), hdr.seq);
+    if (file_cancel_control) {
+        LOG_MODEM(INFO,
+                  "[%s] FILE_CANCEL decoded; forcing full OFDM anchor for next frame",
+                  log_prefix_.c_str());
+    }
+    state_ = DecoderState::SEARCHING;
+}
+
+// A clean member of an active burst group that never armed: late-join accumulation at it when its
+// frame is in the ring, else it is consumed without decode (a HEADNULL drop); once the drops
+// exhaust the declared group, an empty finalize sends the backstop NACK.
+void StreamingDecoder::handleUnarmedBurstGroupMember(const FrameDecodeAttempt& ctx) {
+    // LATE-JOIN recovery (docs/DESC_ARMED_ACCUMULATION_DESIGN_2026_07_05.md): instead of
+    // dropping this clean group-member, arm accumulation AT it using the
+    // latched descriptor geometry; finalize tail-anchors with head
+    // erasures. Falls through to the legacy drop when the member's full
+    // data frame is not yet in the ring (the next member retries).
+    if (lateJoinBurstAccumulation(ctx.frame_sync_abs)) {
+        return;  // armed at this member; the slicer owns the rest of the group
+    }
+    // BUG-BURST-HEADNULL-DROP observability: when the group
+    // HEAD (marker frame) is nulled, accumulation never arms and every
+    // clean mid-group frame lands here and is re-searched away with no
+    // decode attempt and no ACK credit — without this log a strong frame
+    // vanishes silently. The
+    // re-search itself stays (the §14.24 estimate-poisoning guard is
+    // load-bearing); this counter makes the drop measurable. Recovery
+    // (enter accumulation from any group-member sync with the head
+    // erasure-marked) is LATE-JOIN above.
+    ++headnull_resync_drop_count_;
+    LOG_MODEM(INFO,
+              "[%s] [HEADNULL] sync-accepted frame consumed without decode "
+              "attempt (group not armed; drop #%u)",
+              log_prefix_.c_str(), headnull_resync_drop_count_);
+    // GROUP-ABANDONMENT BACKSTOP NACK: when the drops exhaust the
+    // descriptor-declared group (every member frame consumed unarmed), the
+    // sender would otherwise hear NOTHING — no finalize, no ACK — and eat a
+    // full burst-RTO. Synthesize an EMPTY finalize (mask 0) so the normal
+    // group-ack path emits a fast NACK (~one group period instead of the
+    // RTO) without corrupting group geometry. group size >= 2 guaranteed
+    // by have_burst_descriptor_.
+    {
+        const int declared = std::max(2, burst_group_size_);
+        if (static_cast<int>(headnull_resync_drop_count_) >= declared &&
+            burst_soft_buffer_.empty() && burst_group_callback_) {
+            LOG_MODEM(WARN,
+                      "[%s] [HEADNULL] declared group (%d) exhausted unarmed — "
+                      "synthesizing empty finalize (backstop NACK)",
+                      log_prefix_.c_str(), declared);
+            headnull_resync_drop_count_ = 0;
+            clearActiveBurstDescriptorGeometry();
+            finalizeGroupEvmSnr(/*geometry_proven=*/true, declared);
+            burst_group_callback_(/*group_seq=*/0, {}, /*all_ok=*/false,
+                                  /*quality=*/0.0f, /*frame_mask=*/0,
+                                  static_cast<uint8_t>(declared),
+                                  /*geometry_proven=*/true);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + ctx.frame_len);
+        sync_controller_.ring_.setSearchFloorLocked(ctx.frame_sync_abs + ctx.frame_len);
+    }
+    state_ = DecoderState::SEARCHING;
+}
+
+// Demodulates the slice at the session's data profile (with the burst-marker timing retry) and
+// takes its soft bits. False when the frame is finished here: no demodulation, or an invalid LTS
+// (a false lock).
+bool StreamingDecoder::demodulateDataFrame(FrameDecodeAttempt& ctx) {
+    // Data frame - process audio to get soft bits
+    waveform_->setFrequencyOffset(ctx.decode_cfo);
+
+    ctx.decode_start = std::chrono::steady_clock::now();
     last_handshake_signature_z_ = 0.0;  // set by this frame's M-FSK handshake attempt, if any
-    const int expected_codewords = expectedOFDMCodewordsForSamples(frame_buffer.size());
+    ctx.expected_codewords = expectedOFDMCodewordsForSamples(ctx.frame_buffer.size());
     ultra::genie::eqTrace().site = "data-main";
     bool ok = processWaveformForCodewords(
-        SampleSpan(frame_buffer.data(), frame_buffer.size()), expected_codewords);
+        SampleSpan(ctx.frame_buffer.data(), ctx.frame_buffer.size()), ctx.expected_codewords);
 
     if (!ok) {
         LOG_MODEM(DEBUG, "[%s] process() failed", log_prefix_.c_str());
         {
             std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-            sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + frame_len);
-            sync_controller_.ring_.setSearchFloorLocked(frame_sync_abs + frame_len);
+            sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + ctx.frame_len);
+            sync_controller_.ring_.setSearchFloorLocked(ctx.frame_sync_abs + ctx.frame_len);
         }
         state_ = DecoderState::SEARCHING;
-        return;
+        return false;
     }
 
     // If the LTS detector locked early on a marked burst group, the first
@@ -1496,143 +1785,158 @@ void StreamingDecoder::decodeCurrentFrame() {
     // every group. Group accumulation triggers on the marker inside the burst-transport
     // regime (never a stray non-file frame); each physical frame is one logical frame,
     // so per-frame survival is meaningful.
-    bool burst_marker = connected_ && is_ofdm
-                        && protocol::isOFDMMode(mode_)
-                        && waveform_->groupStartMarkerLatched()
-                        && burst_transport_rx_;
-    if (ultra::phyDiagnosticsEnabled() && connected_ && is_ofdm
+    ctx.burst_marker = connected_ && ctx.is_ofdm
+                       && protocol::isOFDMMode(mode_)
+                       && waveform_->groupStartMarkerLatched()
+                       && burst_transport_rx_;
+    if (ultra::phyDiagnosticsEnabled() && connected_ && ctx.is_ofdm
         && mode_ == protocol::WaveformMode::OFDM_CHIRP) {
         std::ostringstream oss;
         oss << "burst_rx_check was_bi=" << (waveform_->groupStartMarkerLatched() ? 1 : 0)
-            << " marker=" << (burst_marker ? 1 : 0);
+            << " marker=" << (ctx.burst_marker ? 1 : 0);
         ultra::phyDiagLine(oss.str());
     }
-    if (burst_marker) {
-        const float burst_timing_offset = waveform_->getLastTimingOffsetSamples();
-        constexpr float kBurstFrameRetryThreshold = 64.0f;
-        constexpr float kBurstFrameRetryMax = 320.0f;
-        if (std::abs(burst_timing_offset) >= kBurstFrameRetryThreshold &&
-            std::abs(burst_timing_offset) <= kBurstFrameRetryMax) {
-            const int sample_correction = static_cast<int>(std::lround(burst_timing_offset));
-            const size_t corrected_sync_pos = sync_controller_.ring_.wrapRingIndexLocked(
-                sync_position_ + sync_controller_.ring_.buffer_capacity_samples_ + sample_correction);
-            const size_t corrected_sync_abs =
-                (sample_correction >= 0)
-                    ? frame_sync_abs + static_cast<size_t>(sample_correction)
-                    : (frame_sync_abs > static_cast<size_t>(-sample_correction)
-                           ? frame_sync_abs - static_cast<size_t>(-sample_correction)
-                           : 0);
-
-            bool have_corrected_frame = false;
-            {
-                std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-                size_t corrected_available;
-                if (sync_controller_.ring_.write_pos_ >= corrected_sync_pos) {
-                    corrected_available = sync_controller_.ring_.write_pos_ - corrected_sync_pos;
-                } else {
-                    corrected_available = sync_controller_.ring_.buffer_capacity_samples_ - corrected_sync_pos + sync_controller_.ring_.write_pos_;
-                }
-                have_corrected_frame = corrected_available >= frame_len;
-                if (have_corrected_frame) {
-                    frame_buffer.assign(frame_len, 0.0f);
-                    for (size_t i = 0; i < frame_len; i++) {
-                        frame_buffer[i] = sync_controller_.ring_.buffer_[sync_controller_.ring_.wrapRingIndexLocked(corrected_sync_pos + i)];
-                    }
-                }
-            }
-
-            if (have_corrected_frame) {
-                // The marker flag was consumed by the first process() call.
-                // Normalize the first LTS symbol manually for this retry so
-                // channel estimation sees two same-polarity training symbols.
-                const size_t lts_sym_len = static_cast<size_t>(waveform_->getSamplesPerSymbol());
-                for (size_t i = 0; i < lts_sym_len && i < frame_buffer.size(); ++i) {
-                    frame_buffer[i] = -frame_buffer[i];
-                }
-
-                waveform_->setAbsoluteTrainingPosition(corrected_sync_abs);
-                waveform_->setFrequencyOffset(decode_cfo);
-                ultra::genie::eqTrace().site = "marker-retry";
-                bool retry_ok = processWaveformForCodewords(
-                    SampleSpan(frame_buffer.data(), frame_buffer.size()), expected_codewords);
-                if (retry_ok) {
-                    sync_position_ = corrected_sync_pos;
-                    frame_sync_abs = corrected_sync_abs;
-                    LOG_MODEM(WARN, "[%s] Burst marker frame timing retry: %.1f samples, sync_pos=%zu",
-                              log_prefix_.c_str(), burst_timing_offset, sync_position_);
-                } else {
-                    LOG_MODEM(WARN, "[%s] Burst marker frame timing retry failed: %.1f samples",
-                              log_prefix_.c_str(), burst_timing_offset);
-                }
-            } else {
-                LOG_MODEM(INFO, "[%s] Burst marker frame timing retry deferred: %.1f samples, need %zu",
-                          log_prefix_.c_str(), burst_timing_offset, frame_len);
-            }
-        }
+    if (ctx.burst_marker) {
+        retryBurstMarkerFrameTiming(ctx);
     }
 
     float lts_signal_power = 1.0f;
     float lts_channel_mag = 1.0f;
-    if (hasInvalidOFDMTraining(waveform_.get(), is_ofdm, connected_,
+    if (hasInvalidOFDMTraining(waveform_.get(), ctx.is_ofdm, connected_,
                                lts_signal_power, lts_channel_mag)) {
         LOG_MODEM(INFO, "[%s] False chirp lock rejected: "
                   "lts_signal=%.6f, |H|_avg=%.4f — re-searching",
                   log_prefix_.c_str(), lts_signal_power, lts_channel_mag);
-        advancePastFalseOFDMLock();
+        advancePastFalseOFDMLock(ctx);
         state_ = DecoderState::SEARCHING;
-        return;
+        return false;
     }
 
     captureConstellationSnapshot();
 
-    auto soft_bits = waveform_->getSoftBits();
-    // MC-DPSK rate change: the sender changes constellation between bursts (on the receiver's
-    // command, or by itself after a timeout) and a lost command leaves either one on the air. A
-    // first frame whose first codeword fails here is re-demodulated at the other constellation
-    // BEFORE the false-lock and PING verdicts: a DBPSK frame read as DQPSK has near-zero soft
-    // bits and would be thrown away as a false lock.
-    // BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST: set when this burst's first frame is a lost compact
-    // DATA frame (a frame's energy, no decode at any rung); the burst then continues at its fixed
-    // positions once the v2 path below has also failed (a 16-FSK control frame decodes there).
-    bool mc_lost_compact_first_frame = false;
-        const bool mc_staged_slice = !is_ofdm && connected_ &&
-        mode_ == protocol::WaveformMode::MC_DPSK && !soft_bits.empty() &&
-        requirement.mode == decode_policy::DecodeSampleMode::ControlPeek &&
-        frame_len < mcDpskFullFirstFrameSamples();
+    ctx.soft_bits = waveform_->getSoftBits();
+    return true;
+}
+
+// The LTS detector locked early on a marked burst group: the group-start frame is demodulated
+// again from the timing-slope-corrected origin, and the frame moves there when that succeeds.
+void StreamingDecoder::retryBurstMarkerFrameTiming(FrameDecodeAttempt& ctx) {
+    const float burst_timing_offset = waveform_->getLastTimingOffsetSamples();
+    constexpr float kBurstFrameRetryThreshold = 64.0f;
+    constexpr float kBurstFrameRetryMax = 320.0f;
+    if (std::abs(burst_timing_offset) >= kBurstFrameRetryThreshold &&
+        std::abs(burst_timing_offset) <= kBurstFrameRetryMax) {
+        const int sample_correction = static_cast<int>(std::lround(burst_timing_offset));
+        const size_t corrected_sync_pos = sync_controller_.ring_.wrapRingIndexLocked(
+            sync_position_ + sync_controller_.ring_.buffer_capacity_samples_ + sample_correction);
+        const size_t corrected_sync_abs =
+            (sample_correction >= 0)
+                ? ctx.frame_sync_abs + static_cast<size_t>(sample_correction)
+                : (ctx.frame_sync_abs > static_cast<size_t>(-sample_correction)
+                       ? ctx.frame_sync_abs - static_cast<size_t>(-sample_correction)
+                       : 0);
+
+        bool have_corrected_frame = false;
+        {
+            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+            size_t corrected_available;
+            if (sync_controller_.ring_.write_pos_ >= corrected_sync_pos) {
+                corrected_available = sync_controller_.ring_.write_pos_ - corrected_sync_pos;
+            } else {
+                corrected_available = sync_controller_.ring_.buffer_capacity_samples_ - corrected_sync_pos + sync_controller_.ring_.write_pos_;
+            }
+            have_corrected_frame = corrected_available >= ctx.frame_len;
+            if (have_corrected_frame) {
+                ctx.frame_buffer.assign(ctx.frame_len, 0.0f);
+                for (size_t i = 0; i < ctx.frame_len; i++) {
+                    ctx.frame_buffer[i] = sync_controller_.ring_.buffer_[sync_controller_.ring_.wrapRingIndexLocked(corrected_sync_pos + i)];
+                }
+            }
+        }
+
+        if (have_corrected_frame) {
+            // The marker flag was consumed by the first process() call.
+            // Normalize the first LTS symbol manually for this retry so
+            // channel estimation sees two same-polarity training symbols.
+            const size_t lts_sym_len = static_cast<size_t>(waveform_->getSamplesPerSymbol());
+            for (size_t i = 0; i < lts_sym_len && i < ctx.frame_buffer.size(); ++i) {
+                ctx.frame_buffer[i] = -ctx.frame_buffer[i];
+            }
+
+            waveform_->setAbsoluteTrainingPosition(corrected_sync_abs);
+            waveform_->setFrequencyOffset(ctx.decode_cfo);
+            ultra::genie::eqTrace().site = "marker-retry";
+            bool retry_ok = processWaveformForCodewords(
+                SampleSpan(ctx.frame_buffer.data(), ctx.frame_buffer.size()),
+                ctx.expected_codewords);
+            if (retry_ok) {
+                sync_position_ = corrected_sync_pos;
+                ctx.frame_sync_abs = corrected_sync_abs;
+                LOG_MODEM(WARN, "[%s] Burst marker frame timing retry: %.1f samples, sync_pos=%zu",
+                          log_prefix_.c_str(), burst_timing_offset, sync_position_);
+            } else {
+                LOG_MODEM(WARN, "[%s] Burst marker frame timing retry failed: %.1f samples",
+                          log_prefix_.c_str(), burst_timing_offset);
+            }
+        } else {
+            LOG_MODEM(INFO, "[%s] Burst marker frame timing retry deferred: %.1f samples, need %zu",
+                      log_prefix_.c_str(), burst_timing_offset, ctx.frame_len);
+        }
+    }
+}
+
+// A connected MC-DPSK burst's first frame: the staged slice, the compact DATA frame, the other
+// rungs, the 16-FSK look-ahead and the lost-frame judgement.
+// MC-DPSK rate change: the sender changes constellation between bursts (on the receiver's
+// command, or by itself after a timeout) and a lost command leaves either one on the air. A
+// first frame whose first codeword fails here is re-demodulated at the other constellation
+// BEFORE the false-lock and PING verdicts: a DBPSK frame read as DQPSK has near-zero soft
+// bits and would be thrown away as a false lock.
+// True when the frame is finished here (delivered, or waiting for the next stage or the 16-FSK
+// look-ahead); a lost compact DATA first frame is marked for the burst continuation.
+bool StreamingDecoder::decodeMcDpskFirstFrameStages(FrameDecodeAttempt& ctx) {
+    const bool mc_staged_slice = !ctx.is_ofdm && connected_ &&
+        mode_ == protocol::WaveformMode::MC_DPSK && !ctx.soft_bits.empty() &&
+        ctx.requirement.mode == decode_policy::DecodeSampleMode::ControlPeek &&
+        ctx.frame_len < mcDpskFullFirstFrameSamples();
     if (mc_staged_slice) {
         // BUG-MCDPSK-CONTROL-WAITS-DATA-SPAN / BUG-MCDPSK-FIRST-FRAME-LOOKAHEAD-LATENCY: a slice
         // shorter than the longest frame the peer may send. A frame header (at the configured rung or
         // another of the ladder: a control frame keyed at the sender's rung) goes on to the v2 path
         // (a control frame); a compact data frame that decodes is delivered; anything else waits
         // for the next stage and is decoded there as before.
-        if (decodeMcDpskFrameAtOtherRung(frame_buffer, decode_cfo, soft_bits)) {
+        if (decodeMcDpskFrameAtOtherRung(ctx.frame_buffer, ctx.decode_cfo, ctx.soft_bits)) {
             LOG_MODEM(INFO, "[%s] MC-DPSK control frame decoded from its own span (%zu samples)",
-                      log_prefix_.c_str(), frame_len);
+                      log_prefix_.c_str(), ctx.frame_len);
         } else {
-            if (auto compact = decodeMcDpskCompactFirstFrame(frame_buffer, decode_cfo, soft_bits)) {
+            if (auto compact = decodeMcDpskCompactFirstFrame(ctx.frame_buffer, ctx.decode_cfo,
+                                                             ctx.soft_bits)) {
                 LOG_MODEM(INFO, "[%s] MC-DPSK compact first frame decoded from a %zu-sample span",
-                          log_prefix_.c_str(), frame_len);
+                          log_prefix_.c_str(), ctx.frame_len);
                 mc_first_frame_failures_in_row_ = 0;
                 const int rung = protocol::connection_policy::mcDpskRungIndexFor(
                     waveform_->getModulation());
                 if (mc_dpsk_margin_callback_ && rung >= 0 &&
                     rung + 1 < protocol::connection_policy::kMcDpskRungCount) {
-                    mc_dpsk_margin_callback_(mcDpskUpperRungMarginTest(frame_buffer, decode_cfo));
+                    mc_dpsk_margin_callback_(
+                        mcDpskUpperRungMarginTest(ctx.frame_buffer, ctx.decode_cfo));
                 }
-                deliverMcDpskCompactFirstFrame(std::move(*compact), frame_sync_abs, gen_at_start);
-                return;
+                deliverMcDpskCompactFirstFrame(std::move(*compact), ctx.frame_sync_abs,
+                                               ctx.gen_at_start);
+                return true;
             }
             mc_stage_index_ = mcDpskStageIndex() + 1;
             mc_stage_sync_pos_ = sync_position_ + 1;
             state_ = DecoderState::SYNC_FOUND;
-            return;
+            return true;
         }
-    } else if (!is_ofdm && connected_ && mode_ == protocol::WaveformMode::MC_DPSK &&
-        !soft_bits.empty()) {
+    } else if (!ctx.is_ofdm && connected_ && mode_ == protocol::WaveformMode::MC_DPSK &&
+        !ctx.soft_bits.empty()) {
         // Compact DATA frame first (one turbo codeword, fixed length); anything else — a control
         // frame, a PING, a lost frame — goes on to the v2 path with the constellation retry.
         if (mcDpskCompactActive()) {
-            if (auto compact = decodeMcDpskCompactFirstFrame(frame_buffer, decode_cfo, soft_bits)) {
+            if (auto compact = decodeMcDpskCompactFirstFrame(ctx.frame_buffer, ctx.decode_cfo,
+                                                             ctx.soft_bits)) {
                 mc_mfsk_lookahead_pending_ = false;
                 mc_first_frame_failures_in_row_ = 0;
                 // Evidence for the receiver's up-step, before the frame (and the burst's ACK) is
@@ -1641,178 +1945,176 @@ void StreamingDecoder::decodeCurrentFrame() {
                     waveform_->getModulation());
                 if (mc_dpsk_margin_callback_ && rung >= 0 &&
                     rung + 1 < protocol::connection_policy::kMcDpskRungCount) {
-                    mc_dpsk_margin_callback_(mcDpskUpperRungMarginTest(frame_buffer, decode_cfo));
+                    mc_dpsk_margin_callback_(
+                        mcDpskUpperRungMarginTest(ctx.frame_buffer, ctx.decode_cfo));
                 }
-                deliverMcDpskCompactFirstFrame(std::move(*compact), frame_sync_abs, gen_at_start);
-                return;
+                deliverMcDpskCompactFirstFrame(std::move(*compact), ctx.frame_sync_abs,
+                                               ctx.gen_at_start);
+                return true;
             }
         }
         // A one-codeword frame (a control frame) keyed at another rung decodes at once: try the other
         // rungs before waiting a 16-FSK frame's span (~7 s of audio) for a lost 16-FSK data frame.
         const bool other_rung_frame =
-            decodeMcDpskFrameAtOtherRung(frame_buffer, decode_cfo, soft_bits);
+            decodeMcDpskFrameAtOtherRung(ctx.frame_buffer, ctx.decode_cfo, ctx.soft_bits);
         // The frame failed at every DPSK rung in a DPSK-sized window. If the session can drop to
         // 16-FSK below the configured rung and the data section carries energy, wait for a 16-FSK
         // frame's span and try again (the compact first-frame decode iterates every rung).
         if (!other_rung_frame && !mc_mfsk_lookahead_pending_ && mcDpskCompactActive() &&
-            mcDpskMfskLookaheadWanted(frame_buffer)) {
+            mcDpskMfskLookaheadWanted(ctx.frame_buffer)) {
             mc_mfsk_lookahead_pending_ = true;
             state_ = DecoderState::SYNC_FOUND;
             LOG_MODEM(INFO, "[%s] MC-DPSK first frame failed at the DPSK rungs with data energy: "
                       "waiting for a 16-FSK frame's span", log_prefix_.c_str());
-            return;
+            return true;
         }
         mc_mfsk_lookahead_pending_ = false;
         const bool lost_data_frame =
-            !other_rung_frame && mcDpskFirstFrameLostWithData(frame_buffer, soft_bits, frame_sync_abs);
-        if (mcDpskCompactActive() && !mcDpskCw0IsFrameHeader(soft_bits, code_rate_)) {
+            !other_rung_frame && mcDpskFirstFrameLostWithData(ctx.frame_buffer, ctx.soft_bits, ctx.frame_sync_abs);
+        if (mcDpskCompactActive() && !mcDpskCw0IsFrameHeader(ctx.soft_bits, code_rate_)) {
             ++mc_first_frame_failures_in_row_;
-            mc_lost_compact_first_frame = lost_data_frame;
+            ctx.mc_lost_compact_first_frame = lost_data_frame;
         }
     }
-    if (soft_bits.empty()) {
-        LOG_MODEM(DEBUG, "[%s] getSoftBits() returned empty", log_prefix_.c_str());
-        {
-            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-            sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + frame_len);
-            sync_controller_.ring_.setSearchFloorLocked(frame_sync_abs + frame_len);
-        }
-        state_ = DecoderState::SEARCHING;
-        return;
-    }
+    return false;
+}
 
-    // Reject false chirp locks before paying for full LDPC decode. Low average
-    // confidence is a reliable false-lock signature. A near-zero population is
-    // only decisive when it dominates the CW; valid short/tail DATA frames can
-    // show a modest near-zero tail after a strong LTS and still decode cleanly.
-    {
-        const auto llr_quality = signal_policy::evaluatePreSyncLLR(
-            soft_bits.data(), soft_bits.size(), v2::LDPC_CODEWORD_BITS);
-        if (llr_quality.reject_as_false_lock) {
-            // RATIOMETRIC guard (same principle as the 06-14 CONNECT-as-PING fix at
-            // the wait gate ~line 1290): a weak 1-CW peek is only PING/false-lock
-            // evidence when the frame is ratiometrically SILENT. For MC-DPSK, a weak
-            // 1-CW peek on a DATA-BEARING frame (data_rms ~ training_rms, ratio not
-            // silent) is almost always a multi-CW CONNECT/CONNECT_ACK we simply
-            // cannot decode from a single CW yet — NOT a bare-chirp PING. Emitting a
-            // PING here (tryEmitPingByChirpLock runs with ldpc_attempted=false, whose
-            // ping_by_chirp_lock short-circuits to true) fires BEFORE the ratiometric
-            // 4-CW wait gate, so on a quieter analog chain (real soundcards/IONOS) the
-            // initiator PONGed the Pi5's low-level CONNECT_ACK instead of decoding it.
-            // Let a data-bearing MC-DPSK frame fall through to the wait gate (full 4-CW
-            // decode); a genuine silent PING still pings, and OFDM keeps the original
-            // false-lock rejection.
-            bool data_bearing_mcdpsk = false;
-            if (!is_ofdm && allow_ping_detection) {
-                const auto reject_ping = evaluatePingDecision(false, false, false);
-                data_bearing_mcdpsk = !reject_ping.ping_by_silence;
-                // When the data region only LOOKS data-bearing because low-SNR
-                // noise floods a bare PING's silent gap, a solid chirp signature is the
-                // trustworthy discriminator (it carries the chirp's processing gain).
-                // Emit the PING on chirp-lock alone instead of waiting for a CONNECT.
-                // HIGH-SNR-SAFE GATE: the data/train RATIO cannot separate a flooded
-                // PING from a strong false-sync-on-data (BOTH read ratio ~1.0), and an
-                // absolute data-region level breaks on real radios (RX level varies).
-                // The NOISE-RELATIVE gap test does: a bare PING's gap IS the ambient
-                // noise (gap_rms/noise_rms ≈ 1) at EVERY level and SNR; a real CONNECT's
-                // 4-CW data rides ≥ ~3x above the floor even at 10 dB, and a high-SNR
-                // spurious lock reads ~10x — both rejected by the same test.
-                // Level-invariant and high-SNR-safe by construction.
-                // BUG-PONG-JAMS-WEAK-CONNECT: only where the gap test can see a payload.
-                // Under a weak training a CONNECT's payload reads as noise too, and this
-                // emit fires while the frame is still on the air.
-                if (data_bearing_mcdpsk &&
-                    frame_policy::pingVerdictBeforeDecodeAllowed(
-                        reject_ping, connect_frame_plausible_.load(std::memory_order_relaxed)) &&
-                    frame_policy::chirpSignatureReal(reject_ping.chirp_corr,
-                                                     reject_ping.chirp_cfo_hz,
-                                                     cfoAcquisitionRangeHz())) {
-                    LOG_MODEM(INFO, "[%s] robust idle PING by chirp-lock "
-                              "(ratio=%.2f corr=%.2f chirp_cfo=%.2f Hz inband_rms=%.4f "
-                              "noise_rms=%.4f) — gap is NOISE, not data",
-                              log_prefix_.c_str(), reject_ping.ratio,
-                              reject_ping.chirp_corr, reject_ping.chirp_cfo_hz,
-                              reject_ping.data_inband_rms,
-                              reject_ping.idle_noise_rms);
-                    emitPingFrame(reject_ping, false);
-                    return;
-                }
-                if (data_bearing_mcdpsk) {
-                    LOG_MODEM(INFO, "[%s] MC-DPSK weak 1-CW LLRs but data-bearing "
-                              "(ratio=%.2f >= silence, gap_is_noise=%d informative=%d "
-                              "train_inband_rms=%.4f noise_rms=%.4f) — not a PING yet; "
-                              "falling through to fixed-frame wait",
-                              log_prefix_.c_str(), reject_ping.ratio,
-                              reject_ping.gap_is_noise ? 1 : 0,
-                              reject_ping.gap_test_informative ? 1 : 0,
-                              reject_ping.training_inband_rms, reject_ping.idle_noise_rms);
-                }
+// Reject false chirp locks before paying for full LDPC decode. Low average
+// confidence is a reliable false-lock signature. A near-zero population is
+// only decisive when it dominates the CW; valid short/tail DATA frames can
+// show a modest near-zero tail after a strong LTS and still decode cleanly.
+// A data-bearing MC-DPSK frame (a CONNECT still arriving) and the full anchor this receiver armed
+// (a faded group) are held; a noise-flooded bare PING is emitted on its chirp lock. True when the
+// frame is finished here.
+bool StreamingDecoder::rejectFalseLockOnWeakLlrs(FrameDecodeAttempt& ctx) {
+    const auto llr_quality = signal_policy::evaluatePreSyncLLR(
+        ctx.soft_bits.data(), ctx.soft_bits.size(), v2::LDPC_CODEWORD_BITS);
+    if (llr_quality.reject_as_false_lock) {
+        // RATIOMETRIC guard (same principle as the 06-14 CONNECT-as-PING fix at
+        // the wait gate ~line 1290): a weak 1-CW peek is only PING/false-lock
+        // evidence when the frame is ratiometrically SILENT. For MC-DPSK, a weak
+        // 1-CW peek on a DATA-BEARING frame (data_rms ~ training_rms, ratio not
+        // silent) is almost always a multi-CW CONNECT/CONNECT_ACK we simply
+        // cannot decode from a single CW yet — NOT a bare-chirp PING. Emitting a
+        // PING here (tryEmitPingByChirpLock runs with ldpc_attempted=false, whose
+        // ping_by_chirp_lock short-circuits to true) fires BEFORE the ratiometric
+        // 4-CW wait gate, so on a quieter analog chain (real soundcards/IONOS) the
+        // initiator PONGed the Pi5's low-level CONNECT_ACK instead of decoding it.
+        // Let a data-bearing MC-DPSK frame fall through to the wait gate (full 4-CW
+        // decode); a genuine silent PING still pings, and OFDM keeps the original
+        // false-lock rejection.
+        bool data_bearing_mcdpsk = false;
+        if (!ctx.is_ofdm && ctx.allow_ping_detection) {
+            const auto reject_ping = evaluatePingDecision(ctx, false, false, false);
+            data_bearing_mcdpsk = !reject_ping.ping_by_silence;
+            // When the data region only LOOKS data-bearing because low-SNR
+            // noise floods a bare PING's silent gap, a solid chirp signature is the
+            // trustworthy discriminator (it carries the chirp's processing gain).
+            // Emit the PING on chirp-lock alone instead of waiting for a CONNECT.
+            // HIGH-SNR-SAFE GATE: the data/train RATIO cannot separate a flooded
+            // PING from a strong false-sync-on-data (BOTH read ratio ~1.0), and an
+            // absolute data-region level breaks on real radios (RX level varies).
+            // The NOISE-RELATIVE gap test does: a bare PING's gap IS the ambient
+            // noise (gap_rms/noise_rms ≈ 1) at EVERY level and SNR; a real CONNECT's
+            // 4-CW data rides ≥ ~3x above the floor even at 10 dB, and a high-SNR
+            // spurious lock reads ~10x — both rejected by the same test.
+            // Level-invariant and high-SNR-safe by construction.
+            // BUG-PONG-JAMS-WEAK-CONNECT: only where the gap test can see a payload.
+            // Under a weak training a CONNECT's payload reads as noise too, and this
+            // emit fires while the frame is still on the air.
+            if (data_bearing_mcdpsk &&
+                frame_policy::pingVerdictBeforeDecodeAllowed(
+                    reject_ping, connect_frame_plausible_.load(std::memory_order_relaxed)) &&
+                frame_policy::chirpSignatureReal(reject_ping.chirp_corr,
+                                                 reject_ping.chirp_cfo_hz,
+                                                 cfoAcquisitionRangeHz())) {
+                LOG_MODEM(INFO, "[%s] robust idle PING by chirp-lock "
+                          "(ratio=%.2f corr=%.2f chirp_cfo=%.2f Hz inband_rms=%.4f "
+                          "noise_rms=%.4f) — gap is NOISE, not data",
+                          log_prefix_.c_str(), reject_ping.ratio,
+                          reject_ping.chirp_corr, reject_ping.chirp_cfo_hz,
+                          reject_ping.data_inband_rms,
+                          reject_ping.idle_noise_rms);
+                emitPingFrame(ctx, reject_ping, false);
+                return true;
             }
-            // EXPECTED-ANCHOR IMMUNITY: this gate exists to kill false
-            // chirp locks during IDLE search. A strong chirp match found by the
-            // full-anchor search WE ARMED (sender resend expected at exactly
-            // this boundary) is a different prior — mush LLRs there mean a
-            // faded or cold-CFO group, and bouncing to re-search forfeits the
-            // whole group AND its ack. HOLD the lock and
-            // let the frames fail LDPC individually — the group/erasure/ARQ
-            // machinery owns that failure mode and the group ack still emits.
-            // 0.60 sits well above the chirp accept floor; noise does not
-            // produce 0.6+ chirp correlations inside an armed window.
-            constexpr float kExpectedAnchorHoldCorr = 0.60f;
-            // THE 0.60 FLOOR APPLIES HERE TOO. The burst latch
-            // this arm rides on is a SIGN TEST on the marker metric — a coin flip on
-            // noise — so exempting it from the correlation floor as well would let a
-            // noise lock arm a burst group and queue a decoder reconfigure. The floor
-            // is what makes the exemption a PRIOR rather than a hole; genuine
-            // armed anchors read far above it.
-            const bool hold_expected_anchor =
-                is_ofdm && connected_ &&
-                sync_correlation_ >= kExpectedAnchorHoldCorr &&
-                last_sync_expected_full_anchor_;
-            if (hold_expected_anchor) {
-                LOG_MODEM(WARN,
-                          "[%s] Weak LLRs on EXPECTED full anchor (corr=%.2f, "
-                          "|llr|_avg=%.2f, near_zero=%.1f%%) — holding lock "
-                          "(faded group, not a false lock)",
-                          log_prefix_.c_str(), sync_correlation_,
-                          llr_quality.mean_abs,
-                          llr_quality.near_zero_fraction * 100.0f);
-            } else if (!data_bearing_mcdpsk) {
-                if (allow_ping_detection &&
-                    tryEmitPingByChirpLock("pre_ldpc_llr_reject", false)) {
-                    return;
-                }
-                LOG_MODEM(INFO, "[%s] False chirp lock rejected: |llr|_avg=%.2f, "
-                          "near_zero=%zu/%zu (%.1f%%), soft_bits=%zu — re-searching",
-                          log_prefix_.c_str(), llr_quality.mean_abs,
-                          llr_quality.near_zero_count, llr_quality.count,
-                          llr_quality.near_zero_fraction * 100.0f, soft_bits.size());
-                advancePastFalseOFDMLock();
-                state_ = DecoderState::SEARCHING;
-                return;
+            if (data_bearing_mcdpsk) {
+                LOG_MODEM(INFO, "[%s] MC-DPSK weak 1-CW LLRs but data-bearing "
+                          "(ratio=%.2f >= silence, gap_is_noise=%d informative=%d "
+                          "train_inband_rms=%.4f noise_rms=%.4f) — not a PING yet; "
+                          "falling through to fixed-frame wait",
+                          log_prefix_.c_str(), reject_ping.ratio,
+                          reject_ping.gap_is_noise ? 1 : 0,
+                          reject_ping.gap_test_informative ? 1 : 0,
+                          reject_ping.training_inband_rms, reject_ping.idle_noise_rms);
             }
-            // data_bearing_mcdpsk: fall through to the CW0 peek / 4-CW wait gate below.
         }
+        // EXPECTED-ANCHOR IMMUNITY: this gate exists to kill false
+        // chirp locks during IDLE search. A strong chirp match found by the
+        // full-anchor search WE ARMED (sender resend expected at exactly
+        // this boundary) is a different prior — mush LLRs there mean a
+        // faded or cold-CFO group, and bouncing to re-search forfeits the
+        // whole group AND its ack. HOLD the lock and
+        // let the frames fail LDPC individually — the group/erasure/ARQ
+        // machinery owns that failure mode and the group ack still emits.
+        // 0.60 sits well above the chirp accept floor; noise does not
+        // produce 0.6+ chirp correlations inside an armed window.
+        constexpr float kExpectedAnchorHoldCorr = 0.60f;
+        // THE 0.60 FLOOR APPLIES HERE TOO. The burst latch
+        // this arm rides on is a SIGN TEST on the marker metric — a coin flip on
+        // noise — so exempting it from the correlation floor as well would let a
+        // noise lock arm a burst group and queue a decoder reconfigure. The floor
+        // is what makes the exemption a PRIOR rather than a hole; genuine
+        // armed anchors read far above it.
+        const bool hold_expected_anchor =
+            ctx.is_ofdm && connected_ &&
+            sync_correlation_ >= kExpectedAnchorHoldCorr &&
+            last_sync_expected_full_anchor_;
+        if (hold_expected_anchor) {
+            LOG_MODEM(WARN,
+                      "[%s] Weak LLRs on EXPECTED full anchor (corr=%.2f, "
+                      "|llr|_avg=%.2f, near_zero=%.1f%%) — holding lock "
+                      "(faded group, not a false lock)",
+                      log_prefix_.c_str(), sync_correlation_,
+                      llr_quality.mean_abs,
+                      llr_quality.near_zero_fraction * 100.0f);
+        } else if (!data_bearing_mcdpsk) {
+            if (ctx.allow_ping_detection &&
+                tryEmitPingByChirpLock(ctx, "pre_ldpc_llr_reject", false)) {
+                return true;
+            }
+            LOG_MODEM(INFO, "[%s] False chirp lock rejected: |llr|_avg=%.2f, "
+                      "near_zero=%zu/%zu (%.1f%%), soft_bits=%zu — re-searching",
+                      log_prefix_.c_str(), llr_quality.mean_abs,
+                      llr_quality.near_zero_count, llr_quality.count,
+                      llr_quality.near_zero_fraction * 100.0f, ctx.soft_bits.size());
+            advancePastFalseOFDMLock(ctx);
+            state_ = DecoderState::SEARCHING;
+            return true;
+        }
+        // data_bearing_mcdpsk: fall through to the CW0 peek / 4-CW wait gate below.
     }
+    return false;
+}
 
-    LOG_MODEM(INFO, "[%s] Got %zu soft bits (%zu samples), proceeding to decode",
-              log_prefix_.c_str(), soft_bits.size(), frame_buffer.size());
-
-    // FAST handshake frame stage (set by the fixed-CONNECT wait below): the slice is one DBPSK
-    // codeword at the handshake profile. A decode is the whole frame; otherwise wait for the 2-CW one.
-    // Honoured only while provably live - a disconnected MC-DPSK decoder awaiting exactly the one
-    // codeword the stage asked for - so a stage left over by a reset elsewhere never resizes an
-    // unrelated frame. Not keyed on the handshake-profile switch: a wideband idle decoder already runs
-    // DBPSK and never switches (keyed on it, the stage was dropped there, the 1-CW slice decoded at
-    // R1/4 and the 2-CW wait never came: every CONNECT failed, M-FSK retries included - GUI, knob on).
-    const bool fast_stage_live = mc_handshake_fast_stage_ && !is_ofdm && !connected_ &&
+// FAST handshake frame stage (set by the fixed-CONNECT wait in peekMcDpskFirstCodeword): the slice
+// is one DBPSK codeword at the handshake profile. A decode is the whole frame; otherwise wait for
+// the 2-CW one.
+// Honoured only while provably live - a disconnected MC-DPSK decoder awaiting exactly the one
+// codeword the stage asked for - so a stage left over by a reset elsewhere never resizes an
+// unrelated frame. Not keyed on the handshake-profile switch: a wideband idle decoder already runs
+// DBPSK and never switches (keyed on it, the stage was dropped there, the 1-CW slice decoded at
+// R1/4 and the 2-CW wait never came: every CONNECT failed, M-FSK retries included - GUI, knob on).
+// True when the frame waits for the 2-CW fixed CONNECT.
+bool StreamingDecoder::decodeFastHandshakeStage(FrameDecodeAttempt& ctx) {
+    const bool fast_stage_live = mc_handshake_fast_stage_ && !ctx.is_ofdm && !connected_ &&
                                  pending_total_cw_ == v2::kHandshakeMfskCodewords;
     mc_handshake_fast_stage_ = false;
     if (fast_stage_live) {
         mc_handshake_fast_frame_.clear();
         constexpr size_t kFastBits = v2::LDPC_CODEWORD_BITS;
-        if (soft_bits.size() >= kFastBits) {
-            std::vector<float> cw(soft_bits.begin(), soft_bits.begin() + kFastBits);
+        if (ctx.soft_bits.size() >= kFastBits) {
+            std::vector<float> cw(ctx.soft_bits.begin(), ctx.soft_bits.begin() + kFastBits);
             auto fstatus = v2::decodeFixedFrame(cw, v2::kHandshakeMfskRate,
                                                 v2::kHandshakeMfskCodewords);
             if (fstatus.allSuccess()) {
@@ -1831,161 +2133,161 @@ void StreamingDecoder::decodeCurrentFrame() {
                             "fixed CONNECT frame (%d samples)",
                       log_prefix_.c_str(), pending_total_cw_,
                       waveform_->getMinSamplesForCWCount(pending_total_cw_));
-            return;
+            return true;
         }
         LOG_MODEM(INFO, "[%s] FAST handshake frame decoded at one codeword", log_prefix_.c_str());
     }
+    return false;
+}
 
-    if (burst_marker) {
-        LOG_MODEM(INFO, "[%s] Burst group-start marker detected, entering accumulation",
-                  log_prefix_.c_str());
+// A burst group-start marker: arms burst accumulation with this frame as the group's first member
+// (its soft bits, CFO, level and timing references); accumulateBurstFrames slices the rest.
+void StreamingDecoder::armBurstAccumulation(FrameDecodeAttempt& ctx) {
+    LOG_MODEM(INFO, "[%s] Burst group-start marker detected, entering accumulation",
+              log_prefix_.c_str());
 
-        // The descriptor set pending_total_cw_ to size THIS group-start frame as a
-        // full data frame (bypassing the control peek). Clear it now: the rest of
-        // the group is sliced by burst_min_block_ in tryDemodulateNextBurstFrame,
-        // and a stale pending count must not leak onto the next post-burst frame.
-        pending_total_cw_ = 0;
+    // The descriptor set pending_total_cw_ to size THIS group-start frame as a
+    // full data frame (bypassing the control peek). Clear it now: the rest of
+    // the group is sliced by burst_min_block_ in tryDemodulateNextBurstFrame,
+    // and a stale pending count must not leak onto the next post-burst frame.
+    pending_total_cw_ = 0;
 
-        // Initialize accumulation state with first frame's soft bits (a fresh marker-armed group is
-        // never a late-join, whatever an earlier exit left behind).
-        burst_soft_buffer_.clear();
-        burst_predecoded_.clear();
-        descriptor_group_size_locked_ = false;  // group ended/aborted — cfg writes may apply again
-        burst_metric_templates_.clear();
-        late_join_head_missing_ = false;
-        const bool descriptor_provenance = sync_controller_.have_burst_descriptor_;
-        burst_arm_provenance_ = descriptor_provenance
-            ? BurstArmProvenance::DESCRIPTOR
-            : BurstArmProvenance::UNPROVEN_MARKER;
-        burst_substantive_members_ = 1u;
-        burst_position_proven_ = false;
-        burst_position_count_ = 0;
-        burst_unproven_start_abs_ =
-            burst_arm_provenance_ == BurstArmProvenance::UNPROVEN_MARKER
-                ? static_cast<uint64_t>(frame_sync_abs)
-                : 0u;
-        burst_soft_buffer_.push_back(std::move(soft_bits));
-        burst_min_block_ = static_cast<size_t>(
-            waveform_->getMinSamplesForCWCount(fixed_frame_codewords_));
-        // Keep the early-decode cache positionally identical to the physical
-        // soft-buffer from the instant accumulation arms. Continuation members
-        // append their decoded results in tryDemodulateNextBurstFrame(); without
-        // this frame-1 placeholder the cache is always N-1 entries, so finalize
-        // rejects the whole cache and LDPC-decodes every continuation a second
-        // time at the turnaround boundary.
-        burst_predecoded_.emplace_back();
-        burst_next_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + frame_len);
-        // Geometric gate: data frames begin just past this header; the air-end is
-        // published by refreshBurstAirEnd() once the group's ACTUAL per-frame
-        // sample count is live (frame_len here is the HEADER's length — using
-        // it would declare a long low-rate burst as a fraction of its air).
-        burst_data_start_abs_ =
-            static_cast<uint64_t>(frame_sync_abs) + static_cast<uint64_t>(frame_len);
-        burst_air_end_provisional_.store(false, std::memory_order_relaxed);
-        provisional_burst_anchor_abs_.store(0, std::memory_order_relaxed);
-        provisional_burst_anchor_full_chirp_.store(false, std::memory_order_relaxed);
-        // The group publishes its exact N-based span after the first continuation
-        // establishes the live member stride.
-        burst_air_end_abs_.store(0, std::memory_order_relaxed);
-        burst_snr_ = sync_snr_;
-        burst_cfo_ = sync_cfo_;
-        burst_start_time_ = std::chrono::steady_clock::now();
+    // Initialize accumulation state with first frame's soft bits (a fresh marker-armed group is
+    // never a late-join, whatever an earlier exit left behind).
+    burst_soft_buffer_.clear();
+    burst_predecoded_.clear();
+    descriptor_group_size_locked_ = false;  // group ended/aborted — cfg writes may apply again
+    burst_metric_templates_.clear();
+    late_join_head_missing_ = false;
+    const bool descriptor_provenance = sync_controller_.have_burst_descriptor_;
+    burst_arm_provenance_ = descriptor_provenance
+        ? BurstArmProvenance::DESCRIPTOR
+        : BurstArmProvenance::UNPROVEN_MARKER;
+    burst_substantive_members_ = 1u;
+    burst_position_proven_ = false;
+    burst_position_count_ = 0;
+    burst_unproven_start_abs_ =
+        burst_arm_provenance_ == BurstArmProvenance::UNPROVEN_MARKER
+            ? static_cast<uint64_t>(ctx.frame_sync_abs)
+            : 0u;
+    burst_soft_buffer_.push_back(std::move(ctx.soft_bits));
+    burst_min_block_ = static_cast<size_t>(
+        waveform_->getMinSamplesForCWCount(fixed_frame_codewords_));
+    // Keep the early-decode cache positionally identical to the physical
+    // soft-buffer from the instant accumulation arms. Continuation members
+    // append their decoded results in tryDemodulateNextBurstFrame(); without
+    // this frame-1 placeholder the cache is always N-1 entries, so finalize
+    // rejects the whole cache and LDPC-decodes every continuation a second
+    // time at the turnaround boundary.
+    burst_predecoded_.emplace_back();
+    burst_next_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + ctx.frame_len);
+    // Geometric gate: data frames begin just past this header; the air-end is
+    // published by refreshBurstAirEnd() once the group's ACTUAL per-frame
+    // sample count is live (frame_len here is the HEADER's length — using
+    // it would declare a long low-rate burst as a fraction of its air).
+    burst_data_start_abs_ =
+        static_cast<uint64_t>(ctx.frame_sync_abs) + static_cast<uint64_t>(ctx.frame_len);
+    burst_air_end_provisional_.store(false, std::memory_order_relaxed);
+    provisional_burst_anchor_abs_.store(0, std::memory_order_relaxed);
+    provisional_burst_anchor_full_chirp_.store(false, std::memory_order_relaxed);
+    // The group publishes its exact N-based span after the first continuation
+    // establishes the live member stride.
+    burst_air_end_abs_.store(0, std::memory_order_relaxed);
+    burst_snr_ = sync_snr_;
+    burst_cfo_ = sync_cfo_;
+    burst_start_time_ = std::chrono::steady_clock::now();
 
-        // Feed back the first frame's measured CFO
-        const float residual_cfo = waveform_->estimatedCFO();
-        DecodeResult first_metrics;
-        populateDecodeMetrics(first_metrics, is_ofdm, residual_cfo);
-        burst_metric_templates_.push_back(first_metrics);
-        const float current_cfo = cfo_tracker_.tracked();
-        const auto cfo_update = cfo_tracker_.ingestPilotCfo(
-            residual_cfo, current_cfo, /*clamp_drift=*/true);
-        burst_cfo_ = cfo_update.accepted_cfo;
-        const float anchor_rms = sampleRMS(frame_buffer);
-        burst_anchor_rms_ = anchor_rms;  // relative-erasure-gate reference for this group
-        // Software-ALC: fresh per-group level accumulator (kept data frames 2..N only;
-        // the chirp-anchored frame 1 rides 6-7 dB hotter under per-burst peak
-        // normalization and would bias the data-segment level).
-        burst_level_sum_sq_ = 0.0;
-        burst_level_sample_count_ = 0;
-        burst_level_peak_ = 0.0f;
-        beginBurstDiagnosticsGroup(frame_sync_abs, burst_soft_buffer_.back(),
-                                   anchor_rms, residual_cfo, cfo_update.accepted_cfo);
+    // Feed back the first frame's measured CFO
+    const float residual_cfo = waveform_->estimatedCFO();
+    DecodeResult first_metrics;
+    populateDecodeMetrics(first_metrics, ctx.is_ofdm, residual_cfo);
+    burst_metric_templates_.push_back(first_metrics);
+    const float current_cfo = cfo_tracker_.tracked();
+    const auto cfo_update = cfo_tracker_.ingestPilotCfo(
+        residual_cfo, current_cfo, /*clamp_drift=*/true);
+    burst_cfo_ = cfo_update.accepted_cfo;
+    const float anchor_rms = sampleRMS(ctx.frame_buffer);
+    burst_anchor_rms_ = anchor_rms;  // relative-erasure-gate reference for this group
+    // Software-ALC: fresh per-group level accumulator (kept data frames 2..N only;
+    // the chirp-anchored frame 1 rides 6-7 dB hotter under per-burst peak
+    // normalization and would bias the data-segment level).
+    burst_level_sum_sq_ = 0.0;
+    burst_level_sample_count_ = 0;
+    burst_level_peak_ = 0.0f;
+    beginBurstDiagnosticsGroup(ctx.frame_sync_abs, burst_soft_buffer_.back(),
+                               anchor_rms, residual_cfo, cfo_update.accepted_cfo);
 
-        // LTS autocorrelation can lock early on later marked groups inside a
-        // long burst. The marker frame is retried above; keep this as a guard
-        // for continuation slicing if residual timing is still large.
-        const float burst_timing_offset = waveform_->getLastTimingOffsetSamples();
-        constexpr float kBurstTimingCorrectionThreshold = 80.0f;
-        constexpr float kBurstMaxTimingCorrection = 320.0f;
-        if (std::abs(burst_timing_offset) >= kBurstTimingCorrectionThreshold &&
-            std::abs(burst_timing_offset) <= kBurstMaxTimingCorrection) {
-            const int sample_correction = static_cast<int>(std::lround(burst_timing_offset));
-            burst_next_pos_ = sync_controller_.ring_.wrapRingIndexLocked(
-                burst_next_pos_ + sync_controller_.ring_.buffer_capacity_samples_ + sample_correction);
-            LOG_MODEM(WARN, "[%s] Burst group timing correction: %.1f samples, next_pos=%zu",
-                      log_prefix_.c_str(), burst_timing_offset, burst_next_pos_);
-        }
-        // Clock drift between the two soundcards (BUG-SCO-NOT-TRACKED-IN-BURST): the members
-        // follow the session drift model, never one frame's own estimate.
-        scoBeginGroup(static_cast<double>(frame_len), burst_timing_offset,
-                      std::abs(burst_timing_offset) <= sync::ScoTracker::kMaxPointOffsetSamples);
+    // LTS autocorrelation can lock early on later marked groups inside a
+    // long burst. The marker frame is retried above; keep this as a guard
+    // for continuation slicing if residual timing is still large.
+    const float burst_timing_offset = waveform_->getLastTimingOffsetSamples();
+    constexpr float kBurstTimingCorrectionThreshold = 80.0f;
+    constexpr float kBurstMaxTimingCorrection = 320.0f;
+    if (std::abs(burst_timing_offset) >= kBurstTimingCorrectionThreshold &&
+        std::abs(burst_timing_offset) <= kBurstMaxTimingCorrection) {
+        const int sample_correction = static_cast<int>(std::lround(burst_timing_offset));
+        burst_next_pos_ = sync_controller_.ring_.wrapRingIndexLocked(
+            burst_next_pos_ + sync_controller_.ring_.buffer_capacity_samples_ + sample_correction);
+        LOG_MODEM(WARN, "[%s] Burst group timing correction: %.1f samples, next_pos=%zu",
+                  log_prefix_.c_str(), burst_timing_offset, burst_next_pos_);
+    }
+    // Clock drift between the two soundcards (BUG-SCO-NOT-TRACKED-IN-BURST): the members
+    // follow the session drift model, never one frame's own estimate.
+    scoBeginGroup(static_cast<double>(ctx.frame_len), burst_timing_offset,
+                  std::abs(burst_timing_offset) <= sync::ScoTracker::kMaxPointOffsetSamples);
 
-        // A sign-only marker with no descriptor provenance is not a group yet:
-        // defer its group-start stamp until a second substantive member proves
-        // physical cadence.
-        if (burst_arm_provenance_ != BurstArmProvenance::UNPROVEN_MARKER) {
-            noteGroupStartAbs(static_cast<uint64_t>(frame_sync_abs));
-        }
-
-        state_ = DecoderState::BURST_ACCUMULATING;
-        // DELIBERATELY NO descriptor_mode_change_callback_ HERE (firing it is fatal).
-        // The REAL descriptor fires that callback and then goes straight to SEARCHING
-        // — no group is armed under it. From here the chain is
-        //   onDescriptorModeChange -> applyDataMode -> notifyDataModeChanged
-        //   -> app.cpp -> ModemEngine::setDataMode -> setConnectedOFDMMode
-        //   -> pending_connected_ofdm_change_ = true
-        // and applyPendingConnectedOFDMMode() at the TOP of the very next
-        // processBuffer rebuilds waveform_, forces state_ = SEARCHING and clears
-        // pending_total_cw_. That tears down the group we just armed BEFORE
-        // accumulateBurstFrames() ever runs, so neither its group timeout nor its
-        // FAST-NACK deliver fires and the group vanishes with NO tone-ack (a 0/N
-        // group at least NACKs). The ARQ-window follow-through stays with the real
-        // descriptor, which the sender re-announces on the next group; one group at
-        // the old window costs at most a below-window drop that ARQ resends.
-        return;  // processBuffer() will call accumulateBurstFrames() on next iteration
+    // A sign-only marker with no descriptor provenance is not a group yet:
+    // defer its group-start stamp until a second substantive member proves
+    // physical cadence.
+    if (burst_arm_provenance_ != BurstArmProvenance::UNPROVEN_MARKER) {
+        noteGroupStartAbs(static_cast<uint64_t>(ctx.frame_sync_abs));
     }
 
-    // Feed back pilot-corrected CFO to cached value (OFDM only).
-    // MC-DPSK does not have pilot-based tracking; keep chirp-derived CFO.
-    if (is_ofdm) {
-        // The demodulator ran at the sync CFO in its NCO; estimatedCFO() is the frame's total CFO.
-        const float residual_cfo = waveform_->estimatedCFO();
-        const float current_cfo = cfo_tracker_.tracked();
-        const auto cfo_update = cfo_tracker_.ingestPilotCfo(residual_cfo, current_cfo, connected_);
-        if (cfo_update.clamped) {
-            LOG_MODEM(WARN, "[%s] Pilot CFO drift clamped: %.2f → %.2f Hz (drift=%.2f, max=%.1f)",
-                      log_prefix_.c_str(), current_cfo, cfo_update.unclamped_cfo,
-                      cfo_update.drift_hz, signal_policy::kMaxPilotCFODriftHz);
-        }
+    state_ = DecoderState::BURST_ACCUMULATING;
+    // DELIBERATELY NO descriptor_mode_change_callback_ HERE (firing it is fatal).
+    // The REAL descriptor fires that callback and then goes straight to SEARCHING
+    // — no group is armed under it. From here the chain is
+    //   onDescriptorModeChange -> applyDataMode -> notifyDataModeChanged
+    //   -> app.cpp -> ModemEngine::setDataMode -> setConnectedOFDMMode
+    //   -> pending_connected_ofdm_change_ = true
+    // and applyPendingConnectedOFDMMode() at the TOP of the very next
+    // processBuffer rebuilds waveform_, forces state_ = SEARCHING and clears
+    // pending_total_cw_. That tears down the group we just armed BEFORE
+    // accumulateBurstFrames() ever runs, so neither its group timeout nor its
+    // FAST-NACK deliver fires and the group vanishes with NO tone-ack (a 0/N
+    // group at least NACKs). The ARQ-window follow-through stays with the real
+    // descriptor, which the sender re-announces on the next group; one group at
+    // the old window costs at most a below-window drop that ARQ resends.
+}
 
-        if (std::abs(cfo_update.accepted_cfo - current_cfo) > 0.1f) {
-            LOG_MODEM(INFO, "[%s] CFO updated: %.2f → %.2f Hz (measured %.2f)",
-                      log_prefix_.c_str(), current_cfo, cfo_update.accepted_cfo, residual_cfo);
-        }
-        sync_cfo_ = cfo_update.accepted_cfo;
+// Feeds the OFDM frame's pilot-corrected CFO back to the tracker (MC-DPSK has no pilot-based
+// tracking and keeps the chirp-derived CFO).
+void StreamingDecoder::feedBackOfdmPilotCfo() {
+    // The demodulator ran at the sync CFO in its NCO; estimatedCFO() is the frame's total CFO.
+    const float residual_cfo = waveform_->estimatedCFO();
+    const float current_cfo = cfo_tracker_.tracked();
+    const auto cfo_update = cfo_tracker_.ingestPilotCfo(residual_cfo, current_cfo, connected_);
+    if (cfo_update.clamped) {
+        LOG_MODEM(WARN, "[%s] Pilot CFO drift clamped: %.2f → %.2f Hz (drift=%.2f, max=%.1f)",
+                  log_prefix_.c_str(), current_cfo, cfo_update.unclamped_cfo,
+                  cfo_update.drift_hz, signal_policy::kMaxPilotCFODriftHz);
     }
 
+    if (std::abs(cfo_update.accepted_cfo - current_cfo) > 0.1f) {
+        LOG_MODEM(INFO, "[%s] CFO updated: %.2f → %.2f Hz (measured %.2f)",
+                  log_prefix_.c_str(), current_cfo, cfo_update.accepted_cfo, residual_cfo);
+    }
+    sync_cfo_ = cfo_update.accepted_cfo;
+}
+
+// CW0 peek for MC-DPSK (a 1-CW slice): a frame header declaring more codewords than the slice holds
+// waits for them; a failed CW0 with data energy waits for the fixed CONNECT frame (its FAST
+// one-codeword stage first on a disconnected decoder). True when the frame waits here.
+bool StreamingDecoder::peekMcDpskFirstCodeword(FrameDecodeAttempt& ctx) {
     constexpr size_t LDPC_BLOCK = v2::LDPC_CODEWORD_BITS;
-    CodeRate rate = connected_ ? code_rate_ : CodeRate::R1_4;
-
-    // ========================================================================
-    // CW0 peek for MC-DPSK (non-OFDM, 1-CW buffer)
-    // MC-DPSK starts with 1-CW buffer, needs to check total_cw before decode
-    // ========================================================================
-
-    if (pending_total_cw_ == 0 && !is_ofdm && soft_bits.size() >= LDPC_BLOCK) {
-        std::vector<float> cw0(soft_bits.begin(), soft_bits.begin() + LDPC_BLOCK);
-        frame_decoder_.codec_->setRate(rate);
+    if (pending_total_cw_ == 0 && !ctx.is_ofdm && ctx.soft_bits.size() >= LDPC_BLOCK) {
+        std::vector<float> cw0(ctx.soft_bits.begin(), ctx.soft_bits.begin() + LDPC_BLOCK);
+        frame_decoder_.codec_->setRate(ctx.rate);
         auto [peek_ok, peek_data] = frame_decoder_.codec_->decode(cw0);
 
         if (peek_ok && peek_data.size() >= 4 && peek_data[0] == 0x55 && peek_data[1] == 0x4C) {
@@ -1998,22 +2300,22 @@ void StreamingDecoder::decodeCurrentFrame() {
             stampRxSubstantive();
             auto hdr = v2::parseHeader(peek_data);
             if (hdr.valid && hdr.total_cw > 1) {
-                int avail_cw = static_cast<int>(soft_bits.size() / LDPC_BLOCK);
+                int avail_cw = static_cast<int>(ctx.soft_bits.size() / LDPC_BLOCK);
                 if (avail_cw < hdr.total_cw) {
                     pending_total_cw_ = hdr.total_cw;
                     state_ = DecoderState::SYNC_FOUND;
                     LOG_MODEM(INFO, "[%s] CW0 peek: need %d CWs (have %d) — waiting for %d samples",
                               log_prefix_.c_str(), hdr.total_cw, avail_cw,
                               waveform_->getMinSamplesForCWCount(hdr.total_cw));
-                    return;
+                    return true;
                 }
             }
         } else {
             const bool wait_for_fixed_connect = [&]() {
-                if (!allow_ping_detection) {
+                if (!ctx.allow_ping_detection) {
                     return true;
                 }
-                const auto ping_decision = evaluatePingDecision(true, false, false);
+                const auto ping_decision = evaluatePingDecision(ctx, true, false, false);
                 // Gate the fixed CONNECT decode on the RATIOMETRIC silence test
                 // only — NOT the full is_ping (which also fires on an absolute
                 // data_rms<=0.16 floor via ping_by_chirp_lock). A real CONNECT on
@@ -2084,34 +2386,37 @@ void StreamingDecoder::decodeCurrentFrame() {
                           "[%s] MC-DPSK CW0 failed with data energy; waiting for %d-CW fixed CONNECT frame (%d samples)",
                           log_prefix_.c_str(), pending_total_cw_,
                           waveform_->getMinSamplesForCWCount(pending_total_cw_));
-                return;
+                return true;
             }
         }
     }
+    return false;
+}
 
-    // ========================================================================
-    // Escalation for connected OFDM (control-sized initial buffer)
-    // No LDPC decode here: a 1-CW control frame is R1/4 and is caught upstream by the
-    // control-first hypothesis, and every other OFDM frame is the session's fixed frame, ONE
-    // turbo codeword - its first 648 bits are no LDPC codeword with a header to read. (A raw CW0
-    // decode at the session rate sized a multi-codeword LDPC frame from its v2 header until
-    // 2026-12-04; no OFDM sender emits one.) What runs: the LLR pre-empt as a coarse false-sync
-    // gate, then the escalation to the session's fixed frame, which drives the data-frame decode.
-    //
-    // For high-order OFDM data modes, the robust control-sized window can demap
-    // more than one full LDPC block while still being short of the fixed frame.
-    // QAM16 R1/2 on 59 carriers produces exactly two CWs from the first
-    // 10368-sample peek, so the old "< 2 CW" guard skipped escalation and the
-    // fixed-frame decoder returned cw_ok=0/cw_fail=0 with insufficient bits.
-    // ========================================================================
+// Escalation for connected OFDM (control-sized initial buffer).
+// No LDPC decode here: a 1-CW control frame is R1/4 and is caught upstream by the
+// control-first hypothesis, and every other OFDM frame is the session's fixed frame, ONE
+// turbo codeword - its first 648 bits are no LDPC codeword with a header to read. (A raw CW0
+// decode at the session rate sized a multi-codeword LDPC frame from its v2 header until
+// 2026-12-04; no OFDM sender emits one.) What runs: the LLR pre-empt as a coarse false-sync
+// gate, then the escalation to the session's fixed frame, which drives the data-frame decode.
+//
+// For high-order OFDM data modes, the robust control-sized window can demap
+// more than one full LDPC block while still being short of the fixed frame.
+// QAM16 R1/2 on 59 carriers produces exactly two CWs from the first
+// 10368-sample peek, so the old "< 2 CW" guard skipped escalation and the
+// fixed-frame decoder returned cw_ok=0/cw_fail=0 with insufficient bits.
+// True when the frame is finished here (escalated, or rejected as a false sync).
+bool StreamingDecoder::escalateConnectedOfdmPeek(FrameDecodeAttempt& ctx) {
+    constexpr size_t LDPC_BLOCK = v2::LDPC_CODEWORD_BITS;
     constexpr size_t peek_ldpc_block = LDPC_BLOCK;
     const bool legacy_single_cw_peek =
-        soft_bits.size() >= peek_ldpc_block &&
-        soft_bits.size() < 2 * peek_ldpc_block;
+        ctx.soft_bits.size() >= peek_ldpc_block &&
+        ctx.soft_bits.size() < 2 * peek_ldpc_block;
     const bool ofdm_subfixed_peek =
         decode_policy::hasSubFixedFrameSoftBits(
-            soft_bits.size(), fixed_frame_codewords_, peek_ldpc_block);
-    if (pending_total_cw_ == 0 && is_ofdm && connected_
+            ctx.soft_bits.size(), fixed_frame_codewords_, peek_ldpc_block);
+    if (pending_total_cw_ == 0 && ctx.is_ofdm && connected_
         && (legacy_single_cw_peek || ofdm_subfixed_peek)) {
         // Check LLR quality before expensive fixed-frame escalation.
         // False syncs (e.g. from fading-corrupted LTS) cluster near
@@ -2119,8 +2424,8 @@ void StreamingDecoder::decodeCurrentFrame() {
         // so this gate stays permissive and lets LDPC be the final arbiter.
         // Escalating on garbage wastes seconds on failed LDPC attempts,
         // blocking the decoder from processing real frames arriving in the buffer.
-        const size_t llr_count = std::min(soft_bits.size(), peek_ldpc_block);
-        const float llr_abs_avg = signal_policy::meanAbsLLR(soft_bits.data(), llr_count);
+        const size_t llr_count = std::min(ctx.soft_bits.size(), peek_ldpc_block);
+        const float llr_abs_avg = signal_policy::meanAbsLLR(ctx.soft_bits.data(), llr_count);
         if (llr_abs_avg < signal_policy::kMinLLRForEscalation) {
             // EXPECTED-ANCHOR IMMUNITY covers this gate too — the lock held at
             // the LLR reject must not be dropped here (burst lost, no ack).
@@ -2134,9 +2439,9 @@ void StreamingDecoder::decodeCurrentFrame() {
                     .low_llr_escalation_skipped.fetch_add(1, std::memory_order_relaxed);
                 LOG_MODEM(INFO, "[%s] OFDM CW0 peek: |llr|_avg=%.1f too low — skipping fixed-frame escalation (likely false sync)",
                           log_prefix_.c_str(), llr_abs_avg);
-                advancePastFalseOFDMLock();
+                advancePastFalseOFDMLock(ctx);
                 state_ = DecoderState::SEARCHING;
-                return;
+                return true;
             }
             LOG_MODEM(WARN,
                       "[%s] OFDM CW0 peek weak (|llr|_avg=%.1f) on EXPECTED full "
@@ -2147,27 +2452,25 @@ void StreamingDecoder::decodeCurrentFrame() {
         pending_total_cw_ = fixed_frame_codewords_;
         state_ = DecoderState::SYNC_FOUND;
         LOG_MODEM(INFO, "[%s] OFDM CW0 peek: |llr|_avg=%.1f, soft_bits=%zu, escalating to %d CWs",
-                  log_prefix_.c_str(), llr_abs_avg, soft_bits.size(), pending_total_cw_);
-        return;
+                  log_prefix_.c_str(), llr_abs_avg, ctx.soft_bits.size(), pending_total_cw_);
+        return true;
     }
+    return false;
+}
 
-    // Decode the frame using the soft bits
-    DecodeResult result = decodeFrame(soft_bits, sync_snr_, sync_cfo_);
-
-    // ========================================================================
-    // Small-frame recovery for OFDM connected mode:
-    // If the full fixed-frame buffer decode failed, the frame might be a 1-CW control
-    // frame whose LLRs the trailing noise symbols degraded. Retry on a 1-CW window.
-    // (Every OFDM control frame is one R1/4 codeword; a 2..3-CW LDPC frame this also
-    // re-sized had no sender, deleted 2026-12-04.)
-    // ========================================================================
-
-    if (!result.success && is_ofdm && connected_) {
+// Small-frame recovery for OFDM connected mode:
+// If the full fixed-frame buffer decode failed, the frame might be a 1-CW control
+// frame whose LLRs the trailing noise symbols degraded. Retry on a 1-CW window.
+// (Every OFDM control frame is one R1/4 codeword; a 2..3-CW LDPC frame this also
+// re-sized had no sender, deleted 2026-12-04.)
+void StreamingDecoder::recoverOfdmSmallControlFrame(FrameDecodeAttempt& ctx) {
+    constexpr size_t LDPC_BLOCK = v2::LDPC_CODEWORD_BITS;
+    if (!ctx.result.success && ctx.is_ofdm && connected_) {
         size_t one_cw_s = static_cast<size_t>(waveform_->getMinSamplesForControlFrame());
-        if (one_cw_s <= frame_buffer.size()) {
-            waveform_->setFrequencyOffset(decode_cfo);
+        if (one_cw_s <= ctx.frame_buffer.size()) {
+            waveform_->setFrequencyOffset(ctx.decode_cfo);
             ultra::genie::eqTrace().site = "smallframe-1cw";
-            if (processWaveformForCodewords(SampleSpan(frame_buffer.data(), one_cw_s), 1)) {
+            if (processWaveformForCodewords(SampleSpan(ctx.frame_buffer.data(), one_cw_s), 1)) {
                 captureConstellationSnapshot();
             }
             auto short_bits = waveform_->getSoftBits();
@@ -2182,32 +2485,34 @@ void StreamingDecoder::decodeCurrentFrame() {
                     auto hdr2 = v2::parseHeader(data2);
                     if (hdr2.valid && hdr2.total_cw == 1) {
                         // 1-CW control frame — decode via decodeFrame (has R1/4 fast-path)
-                        result = decodeFrame(short_bits, sync_snr_, sync_cfo_);
-                        frame_len = one_cw_s;
+                        ctx.result = decodeFrame(short_bits, sync_snr_, sync_cfo_);
+                        ctx.frame_len = one_cw_s;
                         return true;
                     }
                     return false;
                 };
 
-                if (!trySmallFrame(CodeRate::R1_4) && rate != CodeRate::R1_4) {
-                    trySmallFrame(rate);
+                if (!trySmallFrame(CodeRate::R1_4) && ctx.rate != CodeRate::R1_4) {
+                    trySmallFrame(ctx.rate);
                 }
             }
         }
     }
+}
 
-    // Multi-candidate light-sync recovery (connected OFDM):
-    // If decode fails at the detected sync point, retry nearby timing candidates.
-    // detectDataSync() scans with coarse steps, and clean light-preamble locks can
-    // still land late enough to leave only part of a fixed frame decodable.
-    const int attempted_codewords = result.codewords_ok + result.codewords_failed;
+// Multi-candidate light-sync recovery (connected OFDM):
+// If decode fails at the detected sync point, retry nearby timing candidates.
+// detectDataSync() scans with coarse steps, and clean light-preamble locks can
+// still land late enough to leave only part of a fixed frame decodable.
+void StreamingDecoder::recoverFrameAtNearbySync(FrameDecodeAttempt& ctx) {
+    const int attempted_codewords = ctx.result.codewords_ok + ctx.result.codewords_failed;
     const bool partial_fixed_ofdm_failure =
         attempted_codewords >= 2 &&
         attempted_codewords <= v2::kMaxFixedFrameCodewords &&
-        result.codewords_ok < attempted_codewords;
+        ctx.result.codewords_ok < attempted_codewords;
     const bool d8psk_data_mode = (current_modulation_ == Modulation::D8PSK);
-    if (!result.success && is_ofdm && connected_ &&
-        (result.codewords_ok == 0 || (d8psk_data_mode && partial_fixed_ofdm_failure))) {
+    if (!ctx.result.success && ctx.is_ofdm && connected_ &&
+        (ctx.result.codewords_ok == 0 || (d8psk_data_mode && partial_fixed_ofdm_failure))) {
         // Keep this recovery path gated by high sync correlation. Moderate-fading
         // hardware traces showed low-confidence syncs can pass the LLR gate, then
         // repeated full fixed-frame LDPC retries burn several seconds with zero
@@ -2257,7 +2562,7 @@ void StreamingDecoder::decodeCurrentFrame() {
                 size_t retry_sync = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + sync_controller_.ring_.buffer_capacity_samples_ + delta);
 
                 std::vector<float> retry_buffer;
-                size_t retry_len = frame_len;
+                size_t retry_len = ctx.frame_len;
                 size_t retry_abs = 0;
                 {
                     std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
@@ -2280,7 +2585,7 @@ void StreamingDecoder::decodeCurrentFrame() {
 
                 waveform_->reset();
                 waveform_->setAbsoluteTrainingPosition(retry_abs);
-                waveform_->setFrequencyOffset(decode_cfo);
+                waveform_->setFrequencyOffset(ctx.decode_cfo);
                 const int retry_expected_codewords =
                     expectedOFDMCodewordsForSamples(retry_buffer.size());
                 ultra::genie::eqTrace().site = "sync-recovery";
@@ -2314,8 +2619,8 @@ void StreamingDecoder::decodeCurrentFrame() {
                 sync_cfo_ = cfo_update.accepted_cfo;
 
                 sync_position_ = retry_sync;
-                frame_len = retry_len;
-                result = std::move(retry_result);
+                ctx.frame_len = retry_len;
+                ctx.result = std::move(retry_result);
                 recovered_delta = delta;
                 recovered = true;
                 break;
@@ -2323,22 +2628,7 @@ void StreamingDecoder::decodeCurrentFrame() {
         }
 
         if (recovery_attempts > 0) {
-            std::lock_guard<std::mutex> slock(stats_mutex_);
-            stats_.sync_recovery_attempts += recovery_attempts;
-            if (recovered) {
-                stats_.sync_recovery_successes++;
-                switch (recovered_delta) {
-                    case 8: stats_.sync_recovery_delta_p8++; break;
-                    case -8: stats_.sync_recovery_delta_m8++; break;
-                    case 16: stats_.sync_recovery_delta_p16++; break;
-                    case -16: stats_.sync_recovery_delta_m16++; break;
-                    case 24: stats_.sync_recovery_delta_p24++; break;
-                    case -24: stats_.sync_recovery_delta_m24++; break;
-                    case 32: stats_.sync_recovery_delta_p32++; break;
-                    case -32: stats_.sync_recovery_delta_m32++; break;
-                    default: break;
-                }
-            }
+            recordSyncRecoveryStats(recovery_attempts, recovered, recovered_delta);
         }
 
         if (!recovered) {
@@ -2346,8 +2636,35 @@ void StreamingDecoder::decodeCurrentFrame() {
                       log_prefix_.c_str());
         }
     }
+}
 
-    if (allow_ping_detection && !result.success) {
+// The multi-candidate sync recovery's attempts and its successes by timing delta, into the stats.
+void StreamingDecoder::recordSyncRecoveryStats(uint64_t recovery_attempts, bool recovered,
+                                               int recovered_delta) {
+    std::lock_guard<std::mutex> slock(stats_mutex_);
+    stats_.sync_recovery_attempts += recovery_attempts;
+    if (recovered) {
+        stats_.sync_recovery_successes++;
+        switch (recovered_delta) {
+            case 8: stats_.sync_recovery_delta_p8++; break;
+            case -8: stats_.sync_recovery_delta_m8++; break;
+            case 16: stats_.sync_recovery_delta_p16++; break;
+            case -16: stats_.sync_recovery_delta_m16++; break;
+            case 24: stats_.sync_recovery_delta_p24++; break;
+            case -24: stats_.sync_recovery_delta_m24++; break;
+            case 32: stats_.sync_recovery_delta_p32++; break;
+            case -32: stats_.sync_recovery_delta_m32++; break;
+            default: break;
+        }
+    }
+}
+
+// PATH 2 after the decode: a chirp-locked frame that decoded to no valid frame is a PING, unless it
+// carries the M-FSK handshake signature (a handshake frame that did not decode). True when a PING
+// was emitted.
+bool StreamingDecoder::emitPingAfterFailedDecode(FrameDecodeAttempt& ctx) {
+    const DecodeResult& result = ctx.result;
+    if (ctx.allow_ping_detection && !result.success) {
         // PATH 2: real chirp lock plus no valid LDPC frame. This uses only
         // discriminator signals the receiver has already computed: the chirp
         // matched-filter lock/gap and the binary LDPC frame outcome.
@@ -2356,7 +2673,7 @@ void StreamingDecoder::decodeCurrentFrame() {
             ldpc_decode_succeeded && result.frame_data.size() >= 2 &&
             result.frame_data[0] == 0x55 && result.frame_data[1] == 0x4C;
         const auto ping_decision =
-            evaluatePingDecision(true, ldpc_decode_succeeded, ldpc_magic_valid);
+            evaluatePingDecision(ctx, true, ldpc_decode_succeeded, ldpc_magic_valid);
 
         LOG_MODEM(INFO, "[%s] PING check PATH2: ratio=%.3f, "
                   "chirp_corr=%.3f (floor=%.2f), gap_error=%.1f chirp_cfo=%.2f Hz (max=%.0f Hz), "
@@ -2385,13 +2702,18 @@ void StreamingDecoder::decodeCurrentFrame() {
                             "(z=%.1f) - a handshake frame that did not decode",
                       log_prefix_.c_str(), last_handshake_signature_z_);
         } else if (ping_decision.is_ping) {
-            emitPingFrame(ping_decision, true);
-            return;
+            emitPingFrame(ctx, ping_decision, true);
+            return true;
         }
     }
+    return false;
+}
 
+// The frame's decode time and outcome into the stats, and its quality metrics into the result.
+void StreamingDecoder::recordDecodeTimeAndMetrics(FrameDecodeAttempt& ctx) {
+    DecodeResult& result = ctx.result;
     auto decode_end = std::chrono::steady_clock::now();
-    float ms = std::chrono::duration<float, std::milli>(decode_end - decode_start).count();
+    float ms = std::chrono::duration<float, std::milli>(decode_end - ctx.decode_start).count();
 
     {
         std::lock_guard<std::mutex> slock(stats_mutex_);
@@ -2400,32 +2722,35 @@ void StreamingDecoder::decodeCurrentFrame() {
         stats_.avg_decode_time_ms = 0.9f * stats_.avg_decode_time_ms + 0.1f * ms;
     }
 
-    if (is_ofdm && waveform_) {
-        populateDecodeMetrics(result, is_ofdm, waveform_->estimatedCFO());
+    if (ctx.is_ofdm && waveform_) {
+        populateDecodeMetrics(result, ctx.is_ofdm, waveform_->estimatedCFO());
     } else {
-        populateDecodeMetrics(result, is_ofdm, sync_cfo_);
+        populateDecodeMetrics(result, ctx.is_ofdm, sync_cfo_);
     }
+}
 
-    const bool is_non_data_frame = frame_policy::isNonDataFrame(
-        result.success, result.frame_data.data(), result.frame_data.size());
+// Feeds the fading meter from a frame whose measurement is clean (a handshake frame, or a connected
+// OFDM data frame with clean LTS timing) and logs why a data frame's reading is held.
+void StreamingDecoder::noteDecodedFrameFadingIndex(const FrameDecodeAttempt& ctx) {
+    const DecodeResult& result = ctx.result;
     const bool clean_fading_timing = hasCleanFadingMeasurementTiming(result);
     const bool initial_link_quality_frame =
         result.success && !connected_ && waveform_;
     const bool measurement_quality_data_frame =
-        result.success && connected_ && is_ofdm && !is_non_data_frame &&
+        result.success && connected_ && ctx.is_ofdm && !ctx.is_non_data_frame &&
         clean_fading_timing;
     if (initial_link_quality_frame) {
         noteFadingIndex(waveform_->getFadingIndex());
     } else if (measurement_quality_data_frame) {
         noteFadingIndex(result.lts_fading_index);
-    } else if (result.success && connected_ && is_ofdm && !is_non_data_frame &&
+    } else if (result.success && connected_ && ctx.is_ofdm && !ctx.is_non_data_frame &&
                sync_from_full_anchor_fallback_) {
         LOG_MODEM(INFO,
                   "[%s] Fading measurement held: decoded via full-anchor DATA fallback "
                   "(candidate=%.3f, keeping %.3f)",
                   log_prefix_.c_str(), result.lts_fading_index,
                   last_fading_index_.load());
-    } else if (result.success && connected_ && is_ofdm && !is_non_data_frame &&
+    } else if (result.success && connected_ && ctx.is_ofdm && !ctx.is_non_data_frame &&
                !clean_fading_timing) {
         LOG_MODEM(INFO,
                   "[%s] Fading measurement held: LTS timing offset %.1f samples "
@@ -2436,14 +2761,20 @@ void StreamingDecoder::decodeCurrentFrame() {
                   result.pilot_frequency_cv, result.pilot_temporal_cv,
                   result.pilot_symbol_mean_cv);
     }
+}
 
+// Delivers a frame with decoded codewords (queue, frame callback), first settling the physical
+// turn's end for the half-duplex air gate; logs a failed decode. True when the delivery reset the
+// decoder (the caller stops).
+bool StreamingDecoder::deliverDecodedFrame(FrameDecodeAttempt& ctx) {
+    DecodeResult& result = ctx.result;
     if (result.success || result.codewords_ok > 0) {
         // Decoded codewords are SUBSTANTIVE peer-TX evidence (noise
         // candidates never survive LDPC) — feeds the ack-repeat cancel gate.
         stampRxSubstantive();
         const bool physical_burst_end =
             frame_policy::hasPhysicalBurstEndMarker(
-                result.success, connected_, is_ofdm, burst_transport_rx_,
+                result.success, connected_, ctx.is_ofdm, burst_transport_rx_,
                 result.frame_data) ||
             frame_policy::hasMcDpskTurnEndMarker(
                 result.success, connected_, mode_ == protocol::WaveformMode::MC_DPSK,
@@ -2459,11 +2790,11 @@ void StreamingDecoder::decodeCurrentFrame() {
         result.physical_turn_complete =
             physical_burst_end ||
             frame_policy::shouldClearProvisionalBurstAirGate(
-                result.success, is_non_data_frame,
+                result.success, ctx.is_non_data_frame,
                 burst_air_end_provisional_.load(std::memory_order_relaxed),
                 provisional_burst_anchor_full_chirp_.load(std::memory_order_relaxed),
                 provisional_burst_anchor_abs_.load(std::memory_order_relaxed),
-                static_cast<uint64_t>(frame_sync_abs));
+                static_cast<uint64_t>(ctx.frame_sync_abs));
         if (result.physical_turn_complete) {
             // A successful classic decode at the accepted anchor is a standalone
             // frame. A CRC-protected physical-end marker likewise proves that a
@@ -2474,15 +2805,16 @@ void StreamingDecoder::decodeCurrentFrame() {
             clearProvisionalBurstAirGate();
         } else if (result.success && result.physical_count > 0 &&
                    result.physical_index < result.physical_count - 1 &&
-                   burst_air_end_provisional_.load(std::memory_order_relaxed) && frame_len > 0) {
+                   burst_air_end_provisional_.load(std::memory_order_relaxed) &&
+                   ctx.frame_len > 0) {
             // INV-OFDM-FRAME-001: an unmarked member that says which of its turn's frames it is
             // replaces the descriptorless ceiling (~11 s after the anchor) with the turn's real
             // end: the frames that follow it at this frame's stride. Its ACK then waits exactly
             // for the burst, not for the sender's whole ACK window.
             const uint64_t following = static_cast<uint64_t>(
                 result.physical_count - 1 - result.physical_index);
-            const uint64_t exact_end = static_cast<uint64_t>(frame_sync_abs) +
-                                       (following + 1) * static_cast<uint64_t>(frame_len);
+            const uint64_t exact_end = static_cast<uint64_t>(ctx.frame_sync_abs) +
+                                       (following + 1) * static_cast<uint64_t>(ctx.frame_len);
             if (exact_end < burst_air_end_abs_.load(std::memory_order_relaxed)) {
                 burst_air_end_abs_.store(exact_end, std::memory_order_relaxed);
                 LOG_MODEM(INFO,
@@ -2502,11 +2834,11 @@ void StreamingDecoder::decodeCurrentFrame() {
         if (result.success && frame_callback_) {
             frame_callback_(result);
         }
-        if (resetDuringDecode()) {
-            return;
+        if (resetDuringDecode(ctx)) {
+            return true;
         }
 
-        if (result.success && connected_ && is_ofdm) {
+        if (result.success && connected_ && ctx.is_ofdm) {
             std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
             sync_from_warm_timed_window_ = false;
         }
@@ -2530,11 +2862,17 @@ void StreamingDecoder::decodeCurrentFrame() {
         LOG_MODEM(WARN, "[%s] StreamingDecoder: Decode failed (cw_ok=%d, cw_fail=%d, is_ping=%d)",
                   log_prefix_.c_str(), result.codewords_ok, result.codewords_failed, result.is_ping ? 1 : 0);
     }
+    return false;
+}
 
+// How far the search moves past this frame: a decoded frame's own span, or just past the training
+// of a failed MC-DPSK decode.
+size_t StreamingDecoder::samplesConsumedByFrame(const FrameDecodeAttempt& ctx) {
+    const DecodeResult& result = ctx.result;
     // Calculate consumed samples based on actual frame content
     // For non-data frames (control/connect), use exact sample count to avoid eating into next frame
-    size_t consumed = frame_len;
-    if (result.success && is_ofdm && waveform_) {
+    size_t consumed = ctx.frame_len;
+    if (result.success && ctx.is_ofdm && waveform_) {
         // Use exact sample count for decoded OFDM frames when the copied buffer
         // was larger than the frame. This matters when a header-derived CW count
         // is smaller than a configured/probe-sized buffer.
@@ -2542,9 +2880,9 @@ void StreamingDecoder::decodeCurrentFrame() {
         if (actual_cw > 0) {
             const size_t exact_consumed =
                 static_cast<size_t>(waveform_->getMinSamplesForCWCount(actual_cw));
-            if (is_non_data_frame) {
+            if (ctx.is_non_data_frame) {
                 const size_t adjusted_consumed = frame_policy::consumedSamplesForDecodedFrame(
-                    result.success, is_ofdm, is_non_data_frame, actual_cw, consumed, exact_consumed);
+                    result.success, ctx.is_ofdm, ctx.is_non_data_frame, actual_cw, consumed, exact_consumed);
                 if (adjusted_consumed < consumed) {
                     LOG_MODEM(INFO, "[%s] Non-data frame (%d CWs): advancing %zu samples (not %zu)",
                               log_prefix_.c_str(), actual_cw, adjusted_consumed, consumed);
@@ -2557,7 +2895,7 @@ void StreamingDecoder::decodeCurrentFrame() {
             }
         }
     }
-    if (result.success && !is_ofdm && waveform_) {
+    if (result.success && !ctx.is_ofdm && waveform_) {
         // The look-ahead can be longer than the frame (it covers a DBPSK codeword, or a whole
         // compact frame): a decoded MC-DPSK frame advances by its own span.
         const int actual_cw = result.codewords_ok + result.codewords_failed;
@@ -2577,7 +2915,7 @@ void StreamingDecoder::decodeCurrentFrame() {
     // frames after it - an MC-DPSK DISCONNECT 5 s behind an OFDM control frame was never searched
     // (BUG-MCDPSK-FAILED-SPAN-SKIP, StreamingMCDPSK runControlFrameAtListener). Starting past the
     // training start cannot re-lock the same chirp (it precedes the training).
-    if (!is_ofdm && !result.success && !result.is_ping && mode_ == protocol::WaveformMode::MC_DPSK) {
+    if (!ctx.is_ofdm && !result.success && !result.is_ping && mode_ == protocol::WaveformMode::MC_DPSK) {
         const size_t past_training = std::min<size_t>(consumed, CORRELATION_STEP);
         if (past_training < consumed) {
             LOG_MODEM(DEBUG, "[%s] Failed MC-DPSK decode: resuming the search %zu samples past "
@@ -2585,17 +2923,23 @@ void StreamingDecoder::decodeCurrentFrame() {
             consumed = past_training;
         }
     }
-    size_t next_block_pos = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + consumed);
-    size_t next_search_abs = frame_sync_abs + consumed;
+    return consumed;
+}
 
-    if (result.success && connected_ && is_ofdm) {
-        noteFrameArrivalSuccess(frame_sync_abs, next_search_abs);
+// Warm-sync bookkeeping after a connected OFDM decode: a success extends frame-arrival tracking; a
+// 0-CW failure with no frame evidence forces a full chirp+LTS re-anchor (not while this station
+// listens for a tone ACK: that is its own burst's echo).
+void StreamingDecoder::updateFrameArrivalAfterDecode(const FrameDecodeAttempt& ctx,
+                                                     size_t next_search_abs) {
+    const DecodeResult& result = ctx.result;
+    if (result.success && connected_ && ctx.is_ofdm) {
+        noteFrameArrivalSuccess(ctx.frame_sync_abs, next_search_abs);
         std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-        if (!is_non_data_frame) {
+        if (!ctx.is_non_data_frame) {
             sync_controller_.expect_full_ofdm_anchor_ = false;
         }
     } else if (!result.success && result.codewords_ok == 0 && !result.frame_evidence &&
-               connected_ && is_ofdm) {
+               connected_ && ctx.is_ofdm) {
         std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
         if (sync_from_warm_timed_window_) {
             noteFrameArrivalSyncMissLocked();
@@ -2629,30 +2973,6 @@ void StreamingDecoder::decodeCurrentFrame() {
                       log_prefix_.c_str());
         }
     }
-
-    // An MC-DPSK burst continues only behind a compact DATA first frame
-    // (deliverMcDpskCompactFirstFrame) or a lost one (below): this path decodes no MC-DPSK DATA
-    // (decodeMCDPSKFrameImpl: control and handshake frames only).
-    // BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST: a lost compact DATA first frame (no v2 decode either)
-    // does not lose the rest of its burst: it continues at its fixed positions, as after a lost
-    // middle frame (INV-MCDPSK-FRAME-001).
-    if (!result.success && mc_lost_compact_first_frame &&
-        continueMcDpskCompactBurstAfterLostFirstFrame(frame_sync_abs, decode_cfo, next_block_pos,
-                                                      next_search_abs)) {
-        return;
-    }
-    // Burst over (or non-burst) - skip past everything we decoded and return to SEARCHING
-    if (!is_ofdm) {
-        pending_total_cw_ = 0;
-    }
-    {
-        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-        sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(next_block_pos);
-        sync_controller_.ring_.setSearchFloorLocked(next_search_abs);
-        last_decoded_sync_pos_ = sync_position_;
-    }
-
-    state_ = DecoderState::SEARCHING;
 }
 // ============================================================================
 // HELPERS
@@ -2686,28 +3006,7 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
 
     // For MC-DPSK, ALWAYS use simple sequential decode - skip all frame interleaving logic
     if (mode_ == protocol::WaveformMode::MC_DPSK) {
-        DecodeResult tracked = decodeMCDPSKFrame(soft_bits, rate, bytes_per_cw, snr, cfo);
-        // Residual-tracker no-harm guarantee: if the tracked frame fails, decode the untracked
-        // soft bits of the SAME demodulation (present only when a correction was applied).
-        if (!tracked.success) {
-            if (auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get())) {
-                const auto untracked = mc->takeUntrackedSoftBits();
-                if (untracked.size() == soft_bits.size()) {
-                    DecodeResult plain = decodeMCDPSKFrame(untracked, rate, bytes_per_cw, snr, cfo);
-                    if (plain.success) {
-                        LOG_MODEM(INFO, "[%s] MC-DPSK: tracked frame failed, untracked decode OK "
-                                        "(residual tracker overruled by LDPC)",
-                                  log_prefix_.c_str());
-                        return plain;
-                    }
-                }
-            }
-            // The header codeword decoded (a real frame), the rest did not: lost.
-            if (tracked.codewords_ok > 0 && waveform_) {
-                noteMcDpskFrameLost(static_cast<int>(waveform_->getModulation()));
-            }
-        }
-        return tracked;
+        return decodeMcDpskFrameWithUntrackedFallback(soft_bits, rate, bytes_per_cw, snr, cfo);
     }
 
     // ========================================================================
@@ -2731,32 +3030,9 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
     // R1/4 fast-path: control frames are always encoded at R1/4 (hardened)
     // Try R1/4 first — if it's a valid 1-CW control frame, return immediately.
     if (!known_fixed_cw && rate != CodeRate::R1_4 && soft_bits.size() >= LDPC_BLOCK) {
-        frame_decoder_.codec_->setRate(CodeRate::R1_4);
-        std::vector<float> cw0_r14(soft_bits.begin(), soft_bits.begin() + LDPC_BLOCK);
-        std::pair<bool, Bytes> probe;
-        {
-            ultra::timing::ScopedTimer _profile_(
-                ultra::timing::globalDecoderProfile().ofdm_cw0_probe_decode);
-            probe = frame_decoder_.codec_->decode(cw0_r14);
+        if (tryOfdmControlFastPath(soft_bits, rate, result)) {
+            return result;
         }
-        auto [ok_r14, data_r14] = probe;
-        size_t bpc_r14 = v2::getBytesPerCodeword(CodeRate::R1_4);
-
-        if (ok_r14 && data_r14.size() >= 2
-            && data_r14[0] == 0x55 && data_r14[1] == 0x4C) {
-            if (data_r14.size() > bpc_r14) data_r14.resize(bpc_r14);
-            auto hdr_r14 = v2::parseHeader(data_r14);
-            if (hdr_r14.valid && hdr_r14.total_cw == 1) {
-                LOG_MODEM(INFO, "[%s] R1/4 control fast-path OK", log_prefix_.c_str());
-                result.success = true;
-                result.codewords_ok = 1;
-                result.frame_data = data_r14;
-                result.frame_type = hdr_r14.type;
-                return result;
-            }
-        }
-        // Restore rate for remaining decode paths
-        frame_decoder_.codec_->setRate(rate);
     }
 
     // Step 1: Try to decode CW0 as an LDPC codeword at the session rate.
@@ -2766,48 +3042,7 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
     // Skip the probe entirely when the connected-OFDM escalation already set
     // pending_total_cw_ to a fixed-frame CW count (the frame is fixed-CW data, never a
     // control frame).
-    std::pair<bool, Bytes> raw_probe;
-    bool ok0 = false;
-    Bytes data0;
-    if (known_fixed_cw) {
-        ultra::timing::globalDecoderProfile()
-            .raw_cw0_probe_skipped.fetch_add(1, std::memory_order_relaxed);
-        // Fall through directly to the fixed-CW frame decode below.
-    } else {
-        std::vector<float> cw0_bits(soft_bits.begin(), soft_bits.begin() + LDPC_BLOCK);
-        {
-            ultra::timing::ScopedTimer _profile_(
-                ultra::timing::globalDecoderProfile().ofdm_cw0_probe_decode);
-            raw_probe = frame_decoder_.codec_->decode(cw0_bits);
-        }
-        ok0 = raw_probe.first;
-        data0 = std::move(raw_probe.second);
-    }
-
-    if (ok0 && data0.size() >= 2 && data0[0] == 0x55 && data0[1] == 0x4C) {
-        // CW0 decoded and has valid magic - check if it's a control frame
-        if (data0.size() > bytes_per_cw) data0.resize(bytes_per_cw);
-
-        auto hdr = v2::parseHeader(data0);
-        if (!hdr.valid) {
-            // The codeword decoded, its header did not: a failed frame with one codeword good.
-            result.codewords_ok = 1;
-            return result;
-        }
-        result.frame_type = hdr.type;
-
-        if (hdr.total_cw == 1) {
-            // === Control frame (1 CW) - no frame interleaving ===
-            LOG_MODEM(DEBUG, "[%s] Control frame decoded (1 CW)", log_prefix_.c_str());
-            result.success = true;
-            result.codewords_ok = 1;
-            result.frame_data = data0;
-            return result;
-        }
-        // A header naming more than one LDPC codeword: no OFDM frame is one (control frames are
-        // one R1/4 codeword, DATA frames one turbo codeword, whose CW0 is no LDPC codeword).
-        LOG_MODEM(DEBUG, "[%s] CW0 header declares %d CWs - no such OFDM frame",
-                  log_prefix_.c_str(), hdr.total_cw);
+    if (probeOfdmFirstCodeword(soft_bits, known_fixed_cw, bytes_per_cw, result)) {
         return result;
     }
     // CW0 decode failed or invalid magic (or the probe was skipped): the turbo DATA frame
@@ -2825,146 +3060,9 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
               log_prefix_.c_str(), decode_cw_count);
 
     const auto _profile_fs_start_ = std::chrono::steady_clock::now();
-    auto decodeFixed = [&](int cw_count) {
-        // One turbo codeword over the whole frame. Same air bits, same status vector shape
-        // as a per-codeword decode (see frame_v2.hpp). Both layouts in one decode
-        // (INV-OFDM-FRAME-001): the compact one for this session's direction (peer -> us)
-        // and the v2 one.
-        const uint32_t session_peer = mc_compact_peer_hash_.load();
-        const uint32_t session_local = mc_compact_local_hash_.load();
-        const bool session_known = session_peer != 0 && session_local != 0;
-        protocol::ofdm_frame::DecodeResult frame_detail;
-        auto st = protocol::ofdm_frame::decodeStatus(
-            soft_bits, rate, cw_count, session_peer, session_local,
-            session_known, &frame_detail);
-        LOG_MODEM(DEBUG, "[%s] OFDM turbo decode: %s, session peer=0x%06X local=0x%06X "
-                  "known=%d, rate=%s cw=%d, %zu soft bits, %d iterations",
-                  log_prefix_.c_str(), st.allSuccess() ? "OK" : "FAILED",
-                  session_peer & 0xFFFFFFu, session_local & 0xFFFFFFu, session_known ? 1 : 0,
-                  codeRateToString(rate), cw_count, soft_bits.size(),
-                  frame_detail.iterations);
-        last_turbo_position_index_ = -1;
-        last_turbo_position_count_ = 0;
-        if (frame_detail.ok && frame_detail.compact && frame_detail.position.known()) {
-            last_turbo_position_index_ = frame_detail.position.index;
-            last_turbo_position_count_ = frame_detail.position.count;
-        }
-        const Bytes& hard_info = frame_detail.hard_info;
-        // Whole-frame chase combining. FRESH decode first (above), so a stored
-        // history can never block a decode the fresh reception manages alone.
-        const size_t air_bits =
-            static_cast<size_t>(v2::sanitizeFixedFrameCodewords(cw_count)) *
-            v2::LDPC_CODEWORD_BITS;
-        if (!harq_buffer_ || !harq_buffer_->enabled() || soft_bits.size() < air_bits) {
-            return st;
-        }
-        // Key from the decoded frame on success, or from the failed decode's hard
-        // decisions when their header passes its own CRC (v2: magic + 16-bit HCRC;
-        // compact: the session-seeded header CRC). Both receptions of one frame must
-        // build the same key, so a compact frame keys on its compact header either way.
-        struct KeyHeader {
-            uint32_t src = 0, dst = 0;
-            uint16_t seq = 0, hcrc = 0;
-            uint8_t flags = 0;
-        };
-        std::optional<KeyHeader> kh;
-        if (session_known && (!st.allSuccess() || frame_detail.compact)) {
-            if (const auto ch = protocol::ofdm_frame::parseHeader(
-                    hard_info, rate, cw_count, session_peer,
-                    session_local)) {
-                kh = KeyHeader{session_peer & 0xFFFFFFu, session_local & 0xFFFFFFu,
-                               ch->seq, ch->header_crc, ch->flags};
-            }
-        }
-        if (!kh) {
-            const Bytes& hsrc = st.allSuccess() ? st.data[0] : hard_info;
-            if (hsrc.size() >= v2::DataFrame::HEADER_SIZE) {
-                const auto hdr = v2::parseHeader(hsrc);
-                if (hdr.valid && !hdr.is_control &&
-                    hdr.total_cw == v2::sanitizeFixedFrameCodewords(cw_count) &&
-                    !v2::isOFDMBurstPadHeader(hdr)) {
-                    kh = KeyHeader{hdr.src_hash, hdr.dst_hash, hdr.seq,
-                                   static_cast<uint16_t>(
-                                       (static_cast<uint16_t>(hsrc[15]) << 8) | hsrc[16]),
-                                   hsrc[3]};
-                }
-            }
-        }
-        if (!kh) {
-            return st;
-        }
-        fec::SoftCombineBuffer::HarqKeyInputs ki;
-        ki.sender_hash = kh->src;
-        ki.dst_hash = kh->dst;
-        ki.seq = kh->seq;
-        ki.rate = rate;
-        ki.cw_count = static_cast<uint8_t>(v2::sanitizeFixedFrameCodewords(cw_count));
-        ki.cw_index = fec::SoftCombineBuffer::kWholeFrameCwIndex;
-        ki.modulation = current_modulation_;
-        ki.physical_burst_end = (kh->flags & v2::Flags::PHYSICAL_BURST_END) != 0;
-        ki.waveform_mode = static_cast<int>(mode_);
-        ki.ofdm_data_carriers = ofdm_data_carriers_;
-        ki.header_crc = kh->hcrc;
-        const auto key = fec::SoftCombineBuffer::makeKey(ki);
-        if (st.allSuccess()) {
-            harq_buffer_->drop(key);
-            return st;
-        }
-        constexpr auto kTurboHarqSameReceptionMs = std::chrono::milliseconds(3000);
-        const auto now = std::chrono::steady_clock::now();
-        if (key == turbo_harq_last_key_ &&
-            now - turbo_harq_last_time_ < kTurboHarqSameReceptionMs) {
-            return st;  // same reception (timing retry) — never self-combine
-        }
-        turbo_harq_last_key_ = key;
-        turbo_harq_last_time_ = now;
-        std::vector<float> fresh(soft_bits.begin(),
-                                 soft_bits.begin() + static_cast<std::ptrdiff_t>(air_bits));
-        std::vector<float> combined;
-        const int attempts = harq_buffer_->combine(key, fresh, combined);
-        if (attempts > 1) {
-            protocol::ofdm_frame::DecodeResult detail2;
-            auto st2 = protocol::ofdm_frame::decodeStatus(
-                combined, rate, cw_count, session_peer, session_local,
-                session_known, &detail2);
-            if (st2.allSuccess()) {
-                const auto h2 = v2::parseHeader(st2.data[0]);
-                if (h2.valid && h2.seq == kh->seq && h2.src_hash == kh->src &&
-                    h2.dst_hash == kh->dst) {
-                    harq_buffer_->drop(key);
-                    std::fill(st2.harq_attempts.begin(), st2.harq_attempts.end(), attempts);
-                    if (detail2.compact && detail2.position.known()) {
-                        last_turbo_position_index_ = detail2.position.index;
-                        last_turbo_position_count_ = detail2.position.count;
-                    }
-                    LOG_MODEM(INFO, "[%s] Turbo HARQ: seq=%u recovered from %d combined receptions",
-                              log_prefix_.c_str(), static_cast<unsigned>(kh->seq), attempts);
-                    return st2;
-                }
-            }
-            harq_buffer_->retain(key, std::move(combined));
-        } else {
-            harq_buffer_->retain(key, std::move(fresh));
-        }
-        return st;
-    };
-    auto cw_status = decodeFixed(decode_cw_count);
+    auto cw_status = decodeOfdmTurboFrame(soft_bits, rate, decode_cw_count);
 
-
-    auto headerCwCount = [](const v2::CodewordStatus& status) -> int {
-        if (status.decoded.empty() || status.data.empty() ||
-            !status.decoded[0] || status.data[0].empty()) {
-            return 0;
-        }
-
-        auto hdr = v2::parseHeader(status.data[0]);
-        if (hdr.valid && !hdr.is_control && isFixedFrameCwCount(hdr.total_cw)) {
-            return hdr.total_cw;
-        }
-        return 0;
-    };
-
-    const int header_cw_count = headerCwCount(cw_status);
+    const int header_cw_count = fixedFrameHeaderCwCount(cw_status);
     if (header_cw_count > 0 && header_cw_count != decode_cw_count) {
         const size_t header_frame_bits =
             static_cast<size_t>(header_cw_count) * LDPC_BLOCK;
@@ -2972,34 +3070,10 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
             LOG_MODEM(INFO, "[%s] Fixed-frame header says %d CWs; retrying decode (was %d)",
                       log_prefix_.c_str(), header_cw_count, decode_cw_count);
             decode_cw_count = header_cw_count;
-            cw_status = decodeFixed(decode_cw_count);
+            cw_status = decodeOfdmTurboFrame(soft_bits, rate, decode_cw_count);
         }
     }
-    // chi ~ Exp(1) under H0 (no aligned frame): P(chi >= T) = e^-T. T = ln(1e3)
-    // => 1e-3 chance of calling noise a real frame (a probability constant).
-    constexpr float kFrameEvidenceChi = 6.9077553f;  // ln(1000)
-    // A DATA frame outside a burst group has no descriptor to declare its rate: the sender
-    // codes a lone frame at the lowest rate on the session's pilot grid that holds it
-    // (INV-LONE-RATE-001). Same soft bits, so decode them at each of those rates, but only
-    // when the LTS says a frame is really there (no extra decodes on noise).
-    if (!cw_status.allSuccess() && connected_ &&
-        burst_logical_index_ < 0 && mode_ == protocol::WaveformMode::OFDM_CHIRP &&
-        waveform_ && waveform_->getLastLTSPairChi() >= kFrameEvidenceChi) {
-        const CodeRate session_rate = rate;
-        for (CodeRate lone_rate :
-             ofdm_link_adaptation::sameGridLowerRates(current_modulation_, session_rate)) {
-            rate = lone_rate;
-            auto lone_status = decodeFixed(decode_cw_count);
-            if (lone_status.allSuccess()) {
-                LOG_MODEM(INFO, "[%s] Lone DATA frame decoded at %s (session %s)",
-                          log_prefix_.c_str(), codeRateToString(lone_rate),
-                          codeRateToString(session_rate));
-                cw_status = std::move(lone_status);
-                break;
-            }
-        }
-        if (!cw_status.allSuccess()) rate = session_rate;
-    }
+    retryLoneDataFrameAtLowerRates(soft_bits, rate, decode_cw_count, cw_status);
     copyCodewordDiagnostics(result, cw_status);
     if (!cw_status.allSuccess() && waveform_) {
         result.frame_evidence = waveform_->getLastLTSPairChi() >= kFrameEvidenceChi;
@@ -3058,39 +3132,324 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
         // Step 2b: If the frame decode failed, check if it's a 1-CW control frame
         // Catches ACK frames that were escalated to fixed-frame decode by a failed peek
         // Try R1/4 first (control frames hardened), then code_rate_ fallback
-        {
-            auto trySalvage = [&](CodeRate sr) -> bool {
-                size_t bpc = v2::getBytesPerCodeword(sr);
-                auto [rec_ok, rec_data] = robustDecodeSingleCW(
-                    soft_bits.data(), LDPC_BLOCK, sr, log_prefix_.c_str());
-                if (rec_ok && rec_data.size() >= 2
-                    && rec_data[0] == 0x55 && rec_data[1] == 0x4C) {
-                    if (rec_data.size() > bpc) rec_data.resize(bpc);
-                    auto hdr = v2::parseHeader(rec_data);
-                    if (hdr.valid && hdr.total_cw == 1) {
-                        g_salvage_hits.fetch_add(1, std::memory_order_relaxed);
-                        LOG_MODEM(INFO, "[%s] Salvaged 1-CW control (rate=%d, total_hits=%d)",
-                                  log_prefix_.c_str(), static_cast<int>(sr),
-                                  g_salvage_hits.load(std::memory_order_relaxed));
-                        result.success = true;
-                        result.codewords_ok = 1;
-                        result.codewords_failed = 0;
-                        result.frame_data = rec_data;
-                        result.frame_type = hdr.type;
-                        return true;
-                    }
-                }
-                return false;
-            };
-
-            if (trySalvage(CodeRate::R1_4))
-                return result;
-            if (rate != CodeRate::R1_4 && trySalvage(rate))
-                return result;
-        }
+        if (salvageOneCodewordControlFrame(soft_bits, CodeRate::R1_4, result))
+            return result;
+        if (rate != CodeRate::R1_4 && salvageOneCodewordControlFrame(soft_bits, rate, result))
+            return result;
     }
 
     return result;
+}
+
+// MC-DPSK frames decode sequentially (no frame interleaving). A tracked frame that fails is decoded
+// again from the same demodulation's untracked soft bits: the residual tracker can never cost a
+// frame.
+DecodeResult StreamingDecoder::decodeMcDpskFrameWithUntrackedFallback(
+    const std::vector<float>& soft_bits, CodeRate rate, size_t bytes_per_cw, float snr, float cfo) {
+    DecodeResult tracked = decodeMCDPSKFrame(soft_bits, rate, bytes_per_cw, snr, cfo);
+    // Residual-tracker no-harm guarantee: if the tracked frame fails, decode the untracked
+    // soft bits of the SAME demodulation (present only when a correction was applied).
+    if (!tracked.success) {
+        if (auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get())) {
+            const auto untracked = mc->takeUntrackedSoftBits();
+            if (untracked.size() == soft_bits.size()) {
+                DecodeResult plain = decodeMCDPSKFrame(untracked, rate, bytes_per_cw, snr, cfo);
+                if (plain.success) {
+                    LOG_MODEM(INFO, "[%s] MC-DPSK: tracked frame failed, untracked decode OK "
+                                    "(residual tracker overruled by LDPC)",
+                              log_prefix_.c_str());
+                    return plain;
+                }
+            }
+        }
+        // The header codeword decoded (a real frame), the rest did not: lost.
+        if (tracked.codewords_ok > 0 && waveform_) {
+            noteMcDpskFrameLost(static_cast<int>(waveform_->getModulation()));
+        }
+    }
+    return tracked;
+}
+
+// R1/4 fast path: control frames are always encoded at R1/4 (hardened). True when the first codeword
+// is a valid 1-CW control frame (the result is filled); otherwise the codec is back at the session
+// rate.
+bool StreamingDecoder::tryOfdmControlFastPath(const std::vector<float>& soft_bits, CodeRate rate,
+                                              DecodeResult& result) {
+    constexpr size_t LDPC_BLOCK = v2::LDPC_CODEWORD_BITS;
+    frame_decoder_.codec_->setRate(CodeRate::R1_4);
+    std::vector<float> cw0_r14(soft_bits.begin(), soft_bits.begin() + LDPC_BLOCK);
+    std::pair<bool, Bytes> probe;
+    {
+        ultra::timing::ScopedTimer _profile_(
+            ultra::timing::globalDecoderProfile().ofdm_cw0_probe_decode);
+        probe = frame_decoder_.codec_->decode(cw0_r14);
+    }
+    auto [ok_r14, data_r14] = probe;
+    size_t bpc_r14 = v2::getBytesPerCodeword(CodeRate::R1_4);
+
+    if (ok_r14 && data_r14.size() >= 2
+        && data_r14[0] == 0x55 && data_r14[1] == 0x4C) {
+        if (data_r14.size() > bpc_r14) data_r14.resize(bpc_r14);
+        auto hdr_r14 = v2::parseHeader(data_r14);
+        if (hdr_r14.valid && hdr_r14.total_cw == 1) {
+            LOG_MODEM(INFO, "[%s] R1/4 control fast-path OK", log_prefix_.c_str());
+            result.success = true;
+            result.codewords_ok = 1;
+            result.frame_data = data_r14;
+            result.frame_type = hdr_r14.type;
+            return true;
+        }
+    }
+    // Restore rate for remaining decode paths
+    frame_decoder_.codec_->setRate(rate);
+    return false;
+}
+
+// The first codeword as an LDPC codeword at the session rate (skipped when the frame is known to be
+// fixed-CW data). True when it decoded to a frame header: the result is then final (a 1-CW control
+// frame, or a failed frame).
+bool StreamingDecoder::probeOfdmFirstCodeword(const std::vector<float>& soft_bits,
+                                              bool known_fixed_cw, size_t bytes_per_cw,
+                                              DecodeResult& result) {
+    constexpr size_t LDPC_BLOCK = v2::LDPC_CODEWORD_BITS;
+    std::pair<bool, Bytes> raw_probe;
+    bool ok0 = false;
+    Bytes data0;
+    if (known_fixed_cw) {
+        ultra::timing::globalDecoderProfile()
+            .raw_cw0_probe_skipped.fetch_add(1, std::memory_order_relaxed);
+        // Fall through directly to the fixed-CW frame decode below.
+    } else {
+        std::vector<float> cw0_bits(soft_bits.begin(), soft_bits.begin() + LDPC_BLOCK);
+        {
+            ultra::timing::ScopedTimer _profile_(
+                ultra::timing::globalDecoderProfile().ofdm_cw0_probe_decode);
+            raw_probe = frame_decoder_.codec_->decode(cw0_bits);
+        }
+        ok0 = raw_probe.first;
+        data0 = std::move(raw_probe.second);
+    }
+
+    if (ok0 && data0.size() >= 2 && data0[0] == 0x55 && data0[1] == 0x4C) {
+        // CW0 decoded and has valid magic - check if it's a control frame
+        if (data0.size() > bytes_per_cw) data0.resize(bytes_per_cw);
+
+        auto hdr = v2::parseHeader(data0);
+        if (!hdr.valid) {
+            // The codeword decoded, its header did not: a failed frame with one codeword good.
+            result.codewords_ok = 1;
+            return true;
+        }
+        result.frame_type = hdr.type;
+
+        if (hdr.total_cw == 1) {
+            // === Control frame (1 CW) - no frame interleaving ===
+            LOG_MODEM(DEBUG, "[%s] Control frame decoded (1 CW)", log_prefix_.c_str());
+            result.success = true;
+            result.codewords_ok = 1;
+            result.frame_data = data0;
+            return true;
+        }
+        // A header naming more than one LDPC codeword: no OFDM frame is one (control frames are
+        // one R1/4 codeword, DATA frames one turbo codeword, whose CW0 is no LDPC codeword).
+        LOG_MODEM(DEBUG, "[%s] CW0 header declares %d CWs - no such OFDM frame",
+                  log_prefix_.c_str(), hdr.total_cw);
+        return true;
+    }
+    return false;
+}
+
+// The fixed-CW DATA frame: ONE turbo codeword over cw x 648 air bits, then whole-frame chase
+// combining with earlier receptions of the same frame.
+v2::CodewordStatus StreamingDecoder::decodeOfdmTurboFrame(const std::vector<float>& soft_bits,
+                                                          CodeRate rate, int cw_count) {
+    // One turbo codeword over the whole frame. Same air bits, same status vector shape
+    // as a per-codeword decode (see frame_v2.hpp). Both layouts in one decode
+    // (INV-OFDM-FRAME-001): the compact one for this session's direction (peer -> us)
+    // and the v2 one.
+    const uint32_t session_peer = mc_compact_peer_hash_.load();
+    const uint32_t session_local = mc_compact_local_hash_.load();
+    const bool session_known = session_peer != 0 && session_local != 0;
+    protocol::ofdm_frame::DecodeResult frame_detail;
+    auto st = protocol::ofdm_frame::decodeStatus(
+        soft_bits, rate, cw_count, session_peer, session_local,
+        session_known, &frame_detail);
+    LOG_MODEM(DEBUG, "[%s] OFDM turbo decode: %s, session peer=0x%06X local=0x%06X "
+              "known=%d, rate=%s cw=%d, %zu soft bits, %d iterations",
+              log_prefix_.c_str(), st.allSuccess() ? "OK" : "FAILED",
+              session_peer & 0xFFFFFFu, session_local & 0xFFFFFFu, session_known ? 1 : 0,
+              codeRateToString(rate), cw_count, soft_bits.size(),
+              frame_detail.iterations);
+    last_turbo_position_index_ = -1;
+    last_turbo_position_count_ = 0;
+    if (frame_detail.ok && frame_detail.compact && frame_detail.position.known()) {
+        last_turbo_position_index_ = frame_detail.position.index;
+        last_turbo_position_count_ = frame_detail.position.count;
+    }
+    const Bytes& hard_info = frame_detail.hard_info;
+    return chaseCombineTurboFrame(soft_bits, rate, cw_count, session_peer, session_local,
+                                  session_known, frame_detail.compact, hard_info, std::move(st));
+}
+
+// The turbo frame's HARQ: a failed reception is combined with the stored ones of the same frame
+// (keyed by its header) and decoded again; a decoded frame drops its history.
+v2::CodewordStatus StreamingDecoder::chaseCombineTurboFrame(
+    const std::vector<float>& soft_bits, CodeRate rate, int cw_count, uint32_t session_peer,
+    uint32_t session_local, bool session_known, bool frame_compact, const Bytes& hard_info,
+    v2::CodewordStatus st) {
+    // Whole-frame chase combining. FRESH decode first (above), so a stored
+    // history can never block a decode the fresh reception manages alone.
+    const size_t air_bits =
+        static_cast<size_t>(v2::sanitizeFixedFrameCodewords(cw_count)) *
+        v2::LDPC_CODEWORD_BITS;
+    if (!harq_buffer_ || !harq_buffer_->enabled() || soft_bits.size() < air_bits) {
+        return st;
+    }
+    // Key from the decoded frame on success, or from the failed decode's hard
+    // decisions when their header passes its own CRC (v2: magic + 16-bit HCRC;
+    // compact: the session-seeded header CRC). Both receptions of one frame must
+    // build the same key, so a compact frame keys on its compact header either way.
+    struct KeyHeader {
+        uint32_t src = 0, dst = 0;
+        uint16_t seq = 0, hcrc = 0;
+        uint8_t flags = 0;
+    };
+    std::optional<KeyHeader> kh;
+    if (session_known && (!st.allSuccess() || frame_compact)) {
+        if (const auto ch = protocol::ofdm_frame::parseHeader(
+                hard_info, rate, cw_count, session_peer,
+                session_local)) {
+            kh = KeyHeader{session_peer & 0xFFFFFFu, session_local & 0xFFFFFFu,
+                           ch->seq, ch->header_crc, ch->flags};
+        }
+    }
+    if (!kh) {
+        const Bytes& hsrc = st.allSuccess() ? st.data[0] : hard_info;
+        if (hsrc.size() >= v2::DataFrame::HEADER_SIZE) {
+            const auto hdr = v2::parseHeader(hsrc);
+            if (hdr.valid && !hdr.is_control &&
+                hdr.total_cw == v2::sanitizeFixedFrameCodewords(cw_count) &&
+                !v2::isOFDMBurstPadHeader(hdr)) {
+                kh = KeyHeader{hdr.src_hash, hdr.dst_hash, hdr.seq,
+                               static_cast<uint16_t>(
+                                   (static_cast<uint16_t>(hsrc[15]) << 8) | hsrc[16]),
+                               hsrc[3]};
+            }
+        }
+    }
+    if (!kh) {
+        return st;
+    }
+    fec::SoftCombineBuffer::HarqKeyInputs ki;
+    ki.sender_hash = kh->src;
+    ki.dst_hash = kh->dst;
+    ki.seq = kh->seq;
+    ki.rate = rate;
+    ki.cw_count = static_cast<uint8_t>(v2::sanitizeFixedFrameCodewords(cw_count));
+    ki.cw_index = fec::SoftCombineBuffer::kWholeFrameCwIndex;
+    ki.modulation = current_modulation_;
+    ki.physical_burst_end = (kh->flags & v2::Flags::PHYSICAL_BURST_END) != 0;
+    ki.waveform_mode = static_cast<int>(mode_);
+    ki.ofdm_data_carriers = ofdm_data_carriers_;
+    ki.header_crc = kh->hcrc;
+    const auto key = fec::SoftCombineBuffer::makeKey(ki);
+    if (st.allSuccess()) {
+        harq_buffer_->drop(key);
+        return st;
+    }
+    constexpr auto kTurboHarqSameReceptionMs = std::chrono::milliseconds(3000);
+    const auto now = std::chrono::steady_clock::now();
+    if (key == turbo_harq_last_key_ &&
+        now - turbo_harq_last_time_ < kTurboHarqSameReceptionMs) {
+        return st;  // same reception (timing retry) — never self-combine
+    }
+    turbo_harq_last_key_ = key;
+    turbo_harq_last_time_ = now;
+    std::vector<float> fresh(soft_bits.begin(),
+                             soft_bits.begin() + static_cast<std::ptrdiff_t>(air_bits));
+    std::vector<float> combined;
+    const int attempts = harq_buffer_->combine(key, fresh, combined);
+    if (attempts > 1) {
+        protocol::ofdm_frame::DecodeResult detail2;
+        auto st2 = protocol::ofdm_frame::decodeStatus(
+            combined, rate, cw_count, session_peer, session_local,
+            session_known, &detail2);
+        if (st2.allSuccess()) {
+            const auto h2 = v2::parseHeader(st2.data[0]);
+            if (h2.valid && h2.seq == kh->seq && h2.src_hash == kh->src &&
+                h2.dst_hash == kh->dst) {
+                harq_buffer_->drop(key);
+                std::fill(st2.harq_attempts.begin(), st2.harq_attempts.end(), attempts);
+                if (detail2.compact && detail2.position.known()) {
+                    last_turbo_position_index_ = detail2.position.index;
+                    last_turbo_position_count_ = detail2.position.count;
+                }
+                LOG_MODEM(INFO, "[%s] Turbo HARQ: seq=%u recovered from %d combined receptions",
+                          log_prefix_.c_str(), static_cast<unsigned>(kh->seq), attempts);
+                return st2;
+            }
+        }
+        harq_buffer_->retain(key, std::move(combined));
+    } else {
+        harq_buffer_->retain(key, std::move(fresh));
+    }
+    return st;
+}
+
+// A DATA frame outside a burst group has no descriptor to declare its rate: the sender
+// codes a lone frame at the lowest rate on the session's pilot grid that holds it
+// (INV-LONE-RATE-001). Same soft bits, so decode them at each of those rates, but only
+// when the LTS says a frame is really there (no extra decodes on noise).
+void StreamingDecoder::retryLoneDataFrameAtLowerRates(const std::vector<float>& soft_bits,
+                                                      CodeRate& rate, int decode_cw_count,
+                                                      v2::CodewordStatus& cw_status) {
+    if (!cw_status.allSuccess() && connected_ &&
+        burst_logical_index_ < 0 && mode_ == protocol::WaveformMode::OFDM_CHIRP &&
+        waveform_ && waveform_->getLastLTSPairChi() >= kFrameEvidenceChi) {
+        const CodeRate session_rate = rate;
+        for (CodeRate lone_rate :
+             ofdm_link_adaptation::sameGridLowerRates(current_modulation_, session_rate)) {
+            rate = lone_rate;
+            auto lone_status = decodeOfdmTurboFrame(soft_bits, rate, decode_cw_count);
+            if (lone_status.allSuccess()) {
+                LOG_MODEM(INFO, "[%s] Lone DATA frame decoded at %s (session %s)",
+                          log_prefix_.c_str(), codeRateToString(lone_rate),
+                          codeRateToString(session_rate));
+                cw_status = std::move(lone_status);
+                break;
+            }
+        }
+        if (!cw_status.allSuccess()) rate = session_rate;
+    }
+}
+
+// Step 2b: a failed fixed-frame decode may be a 1-CW control frame (an ACK escalated to a
+// fixed-frame decode by a failed peek). True when the first codeword at rate sr is one (the result
+// is filled).
+bool StreamingDecoder::salvageOneCodewordControlFrame(const std::vector<float>& soft_bits,
+                                                      CodeRate sr, DecodeResult& result) {
+    constexpr size_t LDPC_BLOCK = v2::LDPC_CODEWORD_BITS;
+    size_t bpc = v2::getBytesPerCodeword(sr);
+    auto [rec_ok, rec_data] = robustDecodeSingleCW(
+        soft_bits.data(), LDPC_BLOCK, sr, log_prefix_.c_str());
+    if (rec_ok && rec_data.size() >= 2
+        && rec_data[0] == 0x55 && rec_data[1] == 0x4C) {
+        if (rec_data.size() > bpc) rec_data.resize(bpc);
+        auto hdr = v2::parseHeader(rec_data);
+        if (hdr.valid && hdr.total_cw == 1) {
+            g_salvage_hits.fetch_add(1, std::memory_order_relaxed);
+            LOG_MODEM(INFO, "[%s] Salvaged 1-CW control (rate=%d, total_hits=%d)",
+                      log_prefix_.c_str(), static_cast<int>(sr),
+                      g_salvage_hits.load(std::memory_order_relaxed));
+            result.success = true;
+            result.codewords_ok = 1;
+            result.codewords_failed = 0;
+            result.frame_data = rec_data;
+            result.frame_type = hdr.type;
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace gui

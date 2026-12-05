@@ -30,6 +30,17 @@ namespace gui {
 namespace decode_policy = streaming_decode_policy;
 namespace signal_policy = ::ultra::sync::signal_policy;
 
+namespace {
+
+// Search buffer sizing depends on sync mode:
+// - Chirp sync (disconnected): needs ~120k samples for dual chirp correlation
+// - Light sync (connected, LTS): needs only ~24k samples (LTS is ~1024 samples)
+// Using a smaller buffer when connected cuts per-hop latency from ~2.8s to <1s
+constexpr size_t CHIRP_MAX_SEARCH = 120000;   // ~2.5s for dual chirp detection
+constexpr size_t LIGHT_SEARCH_SIZE = 9600;    // ~0.20s for connected LTS-only detection
+
+}  // namespace
+
 float StreamingDecoder::cfoAcquisitionRangeHz() const {
     if (const auto* ofdm = dynamic_cast<const OFDMChirpWaveform*>(waveform_.get())) {
         const auto& c = ofdm->getConfig();
@@ -79,222 +90,246 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
     result.idle_in_band_snr_db = idle_snr.idle_in_band_snr_db;
 
     if (is_ofdm && waveform_) {
-        result.ofdm_internal_snr_db = waveform_->estimatedSNR();
-        result.has_ofdm_broadband_snr_db = waveform_->hasLastOFDMBroadbandSNREstimate();
-        result.ofdm_broadband_snr_db = waveform_->getLastOFDMBroadbandSNREstimate();
-        // One finalized, one-shot observation from THIS physical demodulation
-        // pass.  A no-process erasure therefore cannot reuse the preceding
-        // frame's EVM, and the group tail is available before its callback.
-        result.has_evm_snr_db = waveform_->takeEvmSnrEstimate(
-            result.evm_snr_db, result.evm_carrier_count);
-        waveform_->takeFrameCarriers(result.frame_carriers);
-        result.lts_fading_index = waveform_->getFadingIndex();
-        result.lts_timing_offset_samples = waveform_->getLastTimingOffsetSamples();
-        result.pilot_frequency_cv = waveform_->getLastPilotFrequencyCV();
-        result.pilot_temporal_cv = waveform_->getLastPilotTemporalCV();
-        result.pilot_temporal_autocov = waveform_->getLastPilotTemporalAutocov();
-        result.pilot_symbol_mean_cv = waveform_->getLastPilotSymbolMeanCV();
-        result.lts_residual_cfo_hz = waveform_->getLastLTSResidualCFOHz();
-        // Good/Moderate discriminator: feed one per-frame |H|^2 snapshot (the LTS channel
-        // magnitude) into the decoder-hosted Doppler-coherence estimator. populateDecodeMetrics
-        // runs ~once per decoded OFDM frame, so the snapshot cadence IS the inter-frame spacing
-        // (~1-2 s) — the lag at which Good (slow fading) and Moderate (fast) diverge. Hosting it
-        // here (not in the demodulator) survives the per-group demodulator recreation.
-        const float lts_mag = waveform_->getLastLTSChannelMagnitude();
-        // ESTIMATOR HYGIENE: feed the coherence estimator ONLY from
-        // successful decodes. Failed/false-lock attempts (noise windows, our own
-        // deferred-ACK echo) contribute |H| snapshots of TONES (across-carrier
-        // CV ~3) — a few such snapshots poison the cumulative lag-1 score below
-        // the Moderate threshold, coherenceAdjustedFadingIndex then PINS
-        // effective fading high while the real channel reads low, and the
-        // ladder grinds to the R1/4 basement on a strong link. The decode verdict
-        // is the admission ticket for channel-statistics evidence.
-        // `result.success` alone is FALSE by construction on the burst path —
-        // populateDecodeMetrics is handed a default-constructed metrics TEMPLATE
-        // built BEFORE the LDPC verdict exists, which would starve this estimator
-        // to ZERO snapshots on the wideband file path (coherenceScore() 0.0f,
-        // valid() false, blind-CV fallback for every rate decision).
-        // `channel_evidence_ok` carries the caller's REAL verdict where one exists;
-        // evidence is still admitted ONLY on a successful decode.
-        if ((result.success || channel_evidence_ok) &&
-            std::isfinite(lts_mag) && lts_mag > 0.0f) {
-            doppler_coherence_.addSnapshot(lts_mag * lts_mag);
-        }
-        result.doppler_coherence_score = doppler_coherence_.coherenceScore();
-        result.doppler_hz = doppler_coherence_.dopplerHz();
-        result.doppler_coherence_valid = doppler_coherence_.valid();
-        last_doppler_coherence_score_.store(result.doppler_coherence_score);
-        last_doppler_hz_.store(result.doppler_hz);
-        last_doppler_coherence_valid_.store(result.doppler_coherence_valid);
-        if (result.doppler_coherence_valid) {
-            const float sc = result.doppler_coherence_score;
-            const bool confident_good = sc >= protocol::connection_policy::kCoherenceGoodThreshold;
-            const bool confident_mod = sc <= protocol::connection_policy::kCoherenceModerateThreshold;
-            const char* cls = confident_good ? "GOOD"
-                                             : (confident_mod ? "MODERATE/POOR" : "uncertain");
-            // ADAPTIVITY_AUDIT Case #2: de-pessimize the Wiener correlation model ONLY on a
-            // confident Good (slower 0.1 Hz / 0.5 ms keeps more pilot history -> better
-            // estimate). Uncertain / Moderate keep the env-aware Moderate-HF default — and the
-            // per-group demod rebuild resets the override, so we never strand a stale Good.
-            // 1 ms, not ITU Good's 0.5 ms path spacing: two paths tau apart decorrelate in frequency
-            // like a uniform profile ~sqrt(3) tau wide (CTest WienerInterpolator: at 0.5 ms the MSE
-            // on an ITU Good channel is 2.5x that at 1 ms; this override was 0.5 ms until 2026-12-03).
-            if (confident_good) waveform_->setWienerChannelParams(0.1f, 1.0e-3f);
-            // Stage A (read-only): the scale-invariant coherence-AREA verdict, logged alongside the
-            // legacy lag-1 score for live cross-platform validation (the area is the radio-agnostic
-            // discriminator; threshold ~0.19, hysteresis enter 0.20/exit 0.12 — see
-            // docs/SCALE_INVARIANT_COHERENCE_DISC_2026_06_20.md). NOT yet consumed — Stage B/C wire it.
-            const float area = doppler_coherence_.coherenceArea();
-            const char* acls = (area >= protocol::connection_policy::kCoherenceAreaEnterGood) ? "GOOD"
-                             : (area <  protocol::connection_policy::kCoherenceAreaExitGood) ? "MOD/POOR"
-                                                                                            : "uncertain";
-            LOG_MODEM(INFO,
-                      "[%s] Doppler coherence: score=%.3f doppler=%.3f Hz [%s] area=%.3f [%s] (snaps=%zu) "
-                      "vs fading_index=%.3f%s",
-                      log_prefix_.c_str(), sc, result.doppler_hz, cls, area, acls,
-                      doppler_coherence_.snapshotCount(), result.lts_fading_index,
-                      confident_good ? " (Wiener->Good 0.1Hz/0.5ms)" : "");
-        }
-        result.snr_source = SNRSource::SYNC_QUALITY;
-        if (result.has_ofdm_broadband_snr_db) {
-            // §5: the recalibrated OFDM broadband reading is truth-calibrated
-            // (OFDMSnrCalibration ±1.5 dB) — feed the channel-SNR distribution
-            // ring so the mean±spread display keeps updating through OFDM
-            // transfers (MC-DPSK frames stop at the handshake).
-            notePhysicalSnrSample(result.ofdm_broadband_snr_db);
-            result.snr_db = result.ofdm_broadband_snr_db;
-            result.snr_source = SNRSource::OFDM_BROADBAND;
-            last_ofdm_broadband_snr_db_valid_.store(true);
-            last_ofdm_broadband_snr_db_.store(result.ofdm_broadband_snr_db);
-        }
-        // Frame-local EVM provenance is independent of whether the broadband
-        // estimator happened to publish.  Always overwrite validity so a failed
-        // or no-process frame cannot leave a previous value live.
-        last_evm_snr_db_valid_.store(result.has_evm_snr_db);
-        last_evm_snr_db_.store(result.has_evm_snr_db ? result.evm_snr_db : 0.0f);
-        LOG_MODEM(DEBUG, "[%s] OFDM quality: sync_quality=%.1f dB "
-                  "ofdm_broadband=%s%.1f dB ofdm_internal=%.1f dB "
-                  "idle_in_band=%s%.1f dB routed_snr=%.1f dB (%s) fading=%.3f",
-                  log_prefix_.c_str(), result.sync_quality_db,
-                  result.has_ofdm_broadband_snr_db ? "" : "unavailable/",
-                  result.ofdm_broadband_snr_db, result.ofdm_internal_snr_db,
-                  result.has_idle_in_band_snr_db ? "" : "unavailable/",
-                  result.idle_in_band_snr_db, result.snr_db,
-                  snrSourceToString(result.snr_source),
-                  result.lts_fading_index);
+        populateOfdmDecodeMetrics(result, channel_evidence_ok);
     } else {
-        result.snr_source = SNRSource::SYNC_QUALITY;
-        const auto* mc_waveform = dynamic_cast<const MCDPSKWaveform*>(waveform_.get());
-        const bool training_snr_valid =
-            mc_waveform && mc_waveform->hasEstimatedSNR() &&
-            std::isfinite(mc_waveform->estimatedSNR());
-        const bool data_aided_snr_valid =
-            mc_waveform && mc_waveform->hasDataAidedSNR() &&
-            std::isfinite(mc_waveform->getDataAidedSNRdB());
-        if (training_snr_valid) {
-            result.has_mcdpsk_training_snr_db = true;
-            result.mcdpsk_training_snr_db = mc_waveform->estimatedSNR();
-        }
-        if (data_aided_snr_valid) {
-            result.has_mcdpsk_data_aided_snr_db = true;
-            result.mcdpsk_data_aided_snr_db = mc_waveform->getDataAidedSNRdB();
-        }
-        // The ratiometric MC-DPSK training SNR routes for connected data AND the
-        // un-connected handshake (PING/CONNECT/CONNECT_ACK) frames. The idle_in_band
-        // meter is noise-only and ASSUMES the received signal sits at the reference
-        // level (kModemReferenceInBandRms); on a real radio the RX level is several
-        // dB below it, so idle over-reads by the level deficit and picks a
-        // too-aggressive connect rate (BUG-CONNECT-SNR-LEVEL). The training SNR
-        // (10*log10(signal_power/residual_power), both in-band) is a pure ratio of
-        // measured powers -> level-invariant by construction.
-        if (mode_ == protocol::WaveformMode::MC_DPSK && training_snr_valid) {
-            // #58 BUG-CONNECT-SNR-VARIANCE: prefer the whole-frame data-aided
-            // fade-AVERAGED estimate over the single-fade-state training
-            // snapshot when this frame's LDPC decode SUCCEEDED
-            // (decode-then-measure). Same source tag: same basis, lower
-            // variance: the training window is ONE fade state, the frame's
-            // CWs span seconds. Fall back to the training value otherwise.
-            const bool route_data_aided = result.success && data_aided_snr_valid;
-            result.snr_db = route_data_aided ? result.mcdpsk_data_aided_snr_db
-                                             : result.mcdpsk_training_snr_db;
-            result.snr_source = SNRSource::MCDPSK_IN_BAND;
-            result.mcdpsk_snr_routed_data_aided = route_data_aided;
-            if (data_aided_snr_valid) {
-                LOG_MODEM(INFO,
-                          "[%s] MC-DPSK SNR: training=%.1f data_aided=%.1f (routed=%s)",
-                          log_prefix_.c_str(), result.mcdpsk_training_snr_db,
-                          result.mcdpsk_data_aided_snr_db,
-                          route_data_aided ? "data_aided" : "training");
-            } else {
-                LOG_MODEM(INFO,
-                          "[%s] MC-DPSK SNR: training=%.1f data_aided=n/a (routed=training)",
-                          log_prefix_.c_str(), result.mcdpsk_training_snr_db);
-            }
-        } else if (result.has_idle_in_band_snr_db) {
-            result.snr_db = result.idle_in_band_snr_db;
-            result.snr_source = SNRSource::IDLE_IN_BAND;
-        }
-        result.ofdm_internal_snr_db = 0.0f;
-        result.has_ofdm_broadband_snr_db = false;
-        result.ofdm_broadband_snr_db = 0.0f;
-        result.lts_fading_index = 0.0f;
-        result.lts_residual_cfo_hz = residual_cfo_hz;
-        last_ofdm_broadband_snr_db_valid_.store(false);
-        last_ofdm_broadband_snr_db_.store(0.0f);
-        last_evm_snr_db_valid_.store(false);
-        last_evm_snr_db_.store(0.0f);
-        LOG_MODEM(DEBUG, "[%s] non-OFDM quality: sync_quality=%.1f dB "
-                  "idle_in_band=%s%.1f dB routed_snr=%.1f dB (%s) windows=%zu",
-                  log_prefix_.c_str(), result.sync_quality_db,
-                  result.has_idle_in_band_snr_db ? "" : "unavailable/",
-                  result.idle_in_band_snr_db, result.snr_db,
-                  snrSourceToString(result.snr_source), idle_snr.windows_observed);
+        populateMcDpskDecodeMetrics(result, residual_cfo_hz, idle_snr);
+    }
+}
 
-        // ═══ SNR-SANITY (handoff §4): usable can NEVER exceed channel ═══
-        // The demod-usable (effective) SNR is the channel's physical S:N minus
-        // implementation loss — physics forbids usable > channel. When this
-        // frame carries BOTH a routed usable reading and the per-frame physical
-        // measurement, a violation beyond the combined measurement slop means
-        // ONE OF THE METERS IS BROKEN for this frame: log it and downgrade the
-        // routed source to SYNC_QUALITY, which acceptsRateSelectionSNR already
-        // rejects — the suspect reading cannot steer a rate decision. One
-        // frame, never a latch. Margin 2.0 dB = the physical readout's known
-        // −0.66 dB noise-ref residual + both estimators' per-frame variance;
-        // tighten alongside the §2 residual fix. This exact invariant caught
-        // a miscalibrated OFDM estimator from a single operator log line.
-        // ATTRIBUTION THRESHOLD: the gate may only
-        // EXCLUDE a reading when its physical reference is a DISTRIBUTION
-        // (>=3 ring samples — the display's own trust bar), not a single
-        // snapshot. At the handshake the ring holds 1-2 samples in an unknown
-        // fade state; excluding the connect frame's ONLY reading would leave the
-        // entry pick blind (protocol default 15.0/source-none -> DQPSK
-        // fallback). Single-sample disagreement is logged by the WARN below
-        // when it trips with n>=3; below that, silence — a snapshot cannot
-        // convict a meter.
-        // Two rules for exclusion authority.
-        // (1) NEVER pre-connected — at the handshake the physical entry CAP
-        //     already bounds a hot reading physically, so exclusion buys
-        //     nothing there and a false conviction blinds the entry pick
-        //     entirely (15.0/source-none default -> DQPSK fallback, against a
-        //     single trough/ref-glitch physical sample).
-        // (2) Convict against the ring DISTRIBUTION (mean + spread + margin),
-        //     never a single sample — on fading, usable and any one physical
-        //     sample are different fade instants; the invariant usable<=channel
-        //     only binds same-moment or distribution-vs-distribution.
-        float ph_mean = 0.0f, ph_spread = 0.0f;
-        const size_t ph_n = physicalSnrStats(ph_mean, ph_spread);
-        if (result.snr_source == SNRSource::MCDPSK_IN_BAND &&
-            connected_ &&
-            ph_n >= 3 &&
-            result.snr_db > ph_mean + ph_spread + 2.0f) {
-            LOG_MODEM(WARN,
-                      "[%s] SNR-SANITY: usable %.1f dB EXCEEDS channel "
-                      "%.1f±%.1f dB (n=%zu, margin 2.0) — meter suspect, "
-                      "reading excluded from rate selection for this frame",
-                      log_prefix_.c_str(), result.snr_db, ph_mean, ph_spread,
-                      ph_n);
-            result.snr_source = SNRSource::SYNC_QUALITY;
+// An OFDM frame's metrics: the OFDM SNR estimates (the broadband one routed), EVM, carriers, LTS
+// fading/timing, pilot statistics and the Doppler-coherence verdict.
+void StreamingDecoder::populateOfdmDecodeMetrics(DecodeResult& result,
+                                                 bool channel_evidence_ok) const {
+    result.ofdm_internal_snr_db = waveform_->estimatedSNR();
+    result.has_ofdm_broadband_snr_db = waveform_->hasLastOFDMBroadbandSNREstimate();
+    result.ofdm_broadband_snr_db = waveform_->getLastOFDMBroadbandSNREstimate();
+    // One finalized, one-shot observation from THIS physical demodulation
+    // pass.  A no-process erasure therefore cannot reuse the preceding
+    // frame's EVM, and the group tail is available before its callback.
+    result.has_evm_snr_db = waveform_->takeEvmSnrEstimate(
+        result.evm_snr_db, result.evm_carrier_count);
+    waveform_->takeFrameCarriers(result.frame_carriers);
+    result.lts_fading_index = waveform_->getFadingIndex();
+    result.lts_timing_offset_samples = waveform_->getLastTimingOffsetSamples();
+    result.pilot_frequency_cv = waveform_->getLastPilotFrequencyCV();
+    result.pilot_temporal_cv = waveform_->getLastPilotTemporalCV();
+    result.pilot_temporal_autocov = waveform_->getLastPilotTemporalAutocov();
+    result.pilot_symbol_mean_cv = waveform_->getLastPilotSymbolMeanCV();
+    result.lts_residual_cfo_hz = waveform_->getLastLTSResidualCFOHz();
+    noteDopplerCoherenceSnapshot(result, channel_evidence_ok);
+    result.snr_source = SNRSource::SYNC_QUALITY;
+    if (result.has_ofdm_broadband_snr_db) {
+        // §5: the recalibrated OFDM broadband reading is truth-calibrated
+        // (OFDMSnrCalibration ±1.5 dB) — feed the channel-SNR distribution
+        // ring so the mean±spread display keeps updating through OFDM
+        // transfers (MC-DPSK frames stop at the handshake).
+        notePhysicalSnrSample(result.ofdm_broadband_snr_db);
+        result.snr_db = result.ofdm_broadband_snr_db;
+        result.snr_source = SNRSource::OFDM_BROADBAND;
+        last_ofdm_broadband_snr_db_valid_.store(true);
+        last_ofdm_broadband_snr_db_.store(result.ofdm_broadband_snr_db);
+    }
+    // Frame-local EVM provenance is independent of whether the broadband
+    // estimator happened to publish.  Always overwrite validity so a failed
+    // or no-process frame cannot leave a previous value live.
+    last_evm_snr_db_valid_.store(result.has_evm_snr_db);
+    last_evm_snr_db_.store(result.has_evm_snr_db ? result.evm_snr_db : 0.0f);
+    LOG_MODEM(DEBUG, "[%s] OFDM quality: sync_quality=%.1f dB "
+              "ofdm_broadband=%s%.1f dB ofdm_internal=%.1f dB "
+              "idle_in_band=%s%.1f dB routed_snr=%.1f dB (%s) fading=%.3f",
+              log_prefix_.c_str(), result.sync_quality_db,
+              result.has_ofdm_broadband_snr_db ? "" : "unavailable/",
+              result.ofdm_broadband_snr_db, result.ofdm_internal_snr_db,
+              result.has_idle_in_band_snr_db ? "" : "unavailable/",
+              result.idle_in_band_snr_db, result.snr_db,
+              snrSourceToString(result.snr_source),
+              result.lts_fading_index);
+}
+
+// Good/Moderate discriminator: feed one per-frame |H|^2 snapshot (the LTS channel
+// magnitude) into the decoder-hosted Doppler-coherence estimator. populateDecodeMetrics
+// runs ~once per decoded OFDM frame, so the snapshot cadence IS the inter-frame spacing
+// (~1-2 s) — the lag at which Good (slow fading) and Moderate (fast) diverge. Hosting it
+// here (not in the demodulator) survives the per-group demodulator recreation.
+void StreamingDecoder::noteDopplerCoherenceSnapshot(DecodeResult& result,
+                                                    bool channel_evidence_ok) const {
+    const float lts_mag = waveform_->getLastLTSChannelMagnitude();
+    // ESTIMATOR HYGIENE: feed the coherence estimator ONLY from
+    // successful decodes. Failed/false-lock attempts (noise windows, our own
+    // deferred-ACK echo) contribute |H| snapshots of TONES (across-carrier
+    // CV ~3) — a few such snapshots poison the cumulative lag-1 score below
+    // the Moderate threshold, coherenceAdjustedFadingIndex then PINS
+    // effective fading high while the real channel reads low, and the
+    // ladder grinds to the R1/4 basement on a strong link. The decode verdict
+    // is the admission ticket for channel-statistics evidence.
+    // `result.success` alone is FALSE by construction on the burst path —
+    // populateDecodeMetrics is handed a default-constructed metrics TEMPLATE
+    // built BEFORE the LDPC verdict exists, which would starve this estimator
+    // to ZERO snapshots on the wideband file path (coherenceScore() 0.0f,
+    // valid() false, blind-CV fallback for every rate decision).
+    // `channel_evidence_ok` carries the caller's REAL verdict where one exists;
+    // evidence is still admitted ONLY on a successful decode.
+    if ((result.success || channel_evidence_ok) &&
+        std::isfinite(lts_mag) && lts_mag > 0.0f) {
+        doppler_coherence_.addSnapshot(lts_mag * lts_mag);
+    }
+    result.doppler_coherence_score = doppler_coherence_.coherenceScore();
+    result.doppler_hz = doppler_coherence_.dopplerHz();
+    result.doppler_coherence_valid = doppler_coherence_.valid();
+    last_doppler_coherence_score_.store(result.doppler_coherence_score);
+    last_doppler_hz_.store(result.doppler_hz);
+    last_doppler_coherence_valid_.store(result.doppler_coherence_valid);
+    if (result.doppler_coherence_valid) {
+        const float sc = result.doppler_coherence_score;
+        const bool confident_good = sc >= protocol::connection_policy::kCoherenceGoodThreshold;
+        const bool confident_mod = sc <= protocol::connection_policy::kCoherenceModerateThreshold;
+        const char* cls = confident_good ? "GOOD"
+                                         : (confident_mod ? "MODERATE/POOR" : "uncertain");
+        // ADAPTIVITY_AUDIT Case #2: de-pessimize the Wiener correlation model ONLY on a
+        // confident Good (slower 0.1 Hz / 0.5 ms keeps more pilot history -> better
+        // estimate). Uncertain / Moderate keep the env-aware Moderate-HF default — and the
+        // per-group demod rebuild resets the override, so we never strand a stale Good.
+        // 1 ms, not ITU Good's 0.5 ms path spacing: two paths tau apart decorrelate in frequency
+        // like a uniform profile ~sqrt(3) tau wide (CTest WienerInterpolator: at 0.5 ms the MSE
+        // on an ITU Good channel is 2.5x that at 1 ms; this override was 0.5 ms until 2026-12-03).
+        if (confident_good) waveform_->setWienerChannelParams(0.1f, 1.0e-3f);
+        // Stage A (read-only): the scale-invariant coherence-AREA verdict, logged alongside the
+        // legacy lag-1 score for live cross-platform validation (the area is the radio-agnostic
+        // discriminator; threshold ~0.19, hysteresis enter 0.20/exit 0.12 — see
+        // docs/SCALE_INVARIANT_COHERENCE_DISC_2026_06_20.md). NOT yet consumed — Stage B/C wire it.
+        const float area = doppler_coherence_.coherenceArea();
+        const char* acls = (area >= protocol::connection_policy::kCoherenceAreaEnterGood) ? "GOOD"
+                         : (area <  protocol::connection_policy::kCoherenceAreaExitGood) ? "MOD/POOR"
+                                                                                        : "uncertain";
+        LOG_MODEM(INFO,
+                  "[%s] Doppler coherence: score=%.3f doppler=%.3f Hz [%s] area=%.3f [%s] (snaps=%zu) "
+                  "vs fading_index=%.3f%s",
+                  log_prefix_.c_str(), sc, result.doppler_hz, cls, area, acls,
+                  doppler_coherence_.snapshotCount(), result.lts_fading_index,
+                  confident_good ? " (Wiener->Good 0.1Hz/0.5ms)" : "");
+    }
+}
+
+// A non-OFDM (MC-DPSK) frame's metrics: the training and data-aided SNRs (routed as the
+// level-invariant in-band SNR), or the idle in-band SNR; the OFDM fields cleared.
+void StreamingDecoder::populateMcDpskDecodeMetrics(
+    DecodeResult& result, float residual_cfo_hz,
+    const IdleNoiseSNREstimator::Snapshot& idle_snr) const {
+    result.snr_source = SNRSource::SYNC_QUALITY;
+    const auto* mc_waveform = dynamic_cast<const MCDPSKWaveform*>(waveform_.get());
+    const bool training_snr_valid =
+        mc_waveform && mc_waveform->hasEstimatedSNR() &&
+        std::isfinite(mc_waveform->estimatedSNR());
+    const bool data_aided_snr_valid =
+        mc_waveform && mc_waveform->hasDataAidedSNR() &&
+        std::isfinite(mc_waveform->getDataAidedSNRdB());
+    if (training_snr_valid) {
+        result.has_mcdpsk_training_snr_db = true;
+        result.mcdpsk_training_snr_db = mc_waveform->estimatedSNR();
+    }
+    if (data_aided_snr_valid) {
+        result.has_mcdpsk_data_aided_snr_db = true;
+        result.mcdpsk_data_aided_snr_db = mc_waveform->getDataAidedSNRdB();
+    }
+    // The ratiometric MC-DPSK training SNR routes for connected data AND the
+    // un-connected handshake (PING/CONNECT/CONNECT_ACK) frames. The idle_in_band
+    // meter is noise-only and ASSUMES the received signal sits at the reference
+    // level (kModemReferenceInBandRms); on a real radio the RX level is several
+    // dB below it, so idle over-reads by the level deficit and picks a
+    // too-aggressive connect rate (BUG-CONNECT-SNR-LEVEL). The training SNR
+    // (10*log10(signal_power/residual_power), both in-band) is a pure ratio of
+    // measured powers -> level-invariant by construction.
+    if (mode_ == protocol::WaveformMode::MC_DPSK && training_snr_valid) {
+        // #58 BUG-CONNECT-SNR-VARIANCE: prefer the whole-frame data-aided
+        // fade-AVERAGED estimate over the single-fade-state training
+        // snapshot when this frame's LDPC decode SUCCEEDED
+        // (decode-then-measure). Same source tag: same basis, lower
+        // variance: the training window is ONE fade state, the frame's
+        // CWs span seconds. Fall back to the training value otherwise.
+        const bool route_data_aided = result.success && data_aided_snr_valid;
+        result.snr_db = route_data_aided ? result.mcdpsk_data_aided_snr_db
+                                         : result.mcdpsk_training_snr_db;
+        result.snr_source = SNRSource::MCDPSK_IN_BAND;
+        result.mcdpsk_snr_routed_data_aided = route_data_aided;
+        if (data_aided_snr_valid) {
+            LOG_MODEM(INFO,
+                      "[%s] MC-DPSK SNR: training=%.1f data_aided=%.1f (routed=%s)",
+                      log_prefix_.c_str(), result.mcdpsk_training_snr_db,
+                      result.mcdpsk_data_aided_snr_db,
+                      route_data_aided ? "data_aided" : "training");
+        } else {
+            LOG_MODEM(INFO,
+                      "[%s] MC-DPSK SNR: training=%.1f data_aided=n/a (routed=training)",
+                      log_prefix_.c_str(), result.mcdpsk_training_snr_db);
         }
+    } else if (result.has_idle_in_band_snr_db) {
+        result.snr_db = result.idle_in_band_snr_db;
+        result.snr_source = SNRSource::IDLE_IN_BAND;
+    }
+    result.ofdm_internal_snr_db = 0.0f;
+    result.has_ofdm_broadband_snr_db = false;
+    result.ofdm_broadband_snr_db = 0.0f;
+    result.lts_fading_index = 0.0f;
+    result.lts_residual_cfo_hz = residual_cfo_hz;
+    last_ofdm_broadband_snr_db_valid_.store(false);
+    last_ofdm_broadband_snr_db_.store(0.0f);
+    last_evm_snr_db_valid_.store(false);
+    last_evm_snr_db_.store(0.0f);
+    LOG_MODEM(DEBUG, "[%s] non-OFDM quality: sync_quality=%.1f dB "
+              "idle_in_band=%s%.1f dB routed_snr=%.1f dB (%s) windows=%zu",
+              log_prefix_.c_str(), result.sync_quality_db,
+              result.has_idle_in_band_snr_db ? "" : "unavailable/",
+              result.idle_in_band_snr_db, result.snr_db,
+              snrSourceToString(result.snr_source), idle_snr.windows_observed);
+
+    excludeImplausibleUsableSnr(result);
+}
+
+// ═══ SNR-SANITY (handoff §4): usable can NEVER exceed channel ═══
+// The demod-usable (effective) SNR is the channel's physical S:N minus
+// implementation loss — physics forbids usable > channel. When this
+// frame carries BOTH a routed usable reading and the per-frame physical
+// measurement, a violation beyond the combined measurement slop means
+// ONE OF THE METERS IS BROKEN for this frame: log it and downgrade the
+// routed source to SYNC_QUALITY, which acceptsRateSelectionSNR already
+// rejects — the suspect reading cannot steer a rate decision. One
+// frame, never a latch. Margin 2.0 dB = the physical readout's known
+// −0.66 dB noise-ref residual + both estimators' per-frame variance;
+// tighten alongside the §2 residual fix. This exact invariant caught
+// a miscalibrated OFDM estimator from a single operator log line.
+// ATTRIBUTION THRESHOLD: the gate may only
+// EXCLUDE a reading when its physical reference is a DISTRIBUTION
+// (>=3 ring samples — the display's own trust bar), not a single
+// snapshot. At the handshake the ring holds 1-2 samples in an unknown
+// fade state; excluding the connect frame's ONLY reading would leave the
+// entry pick blind (protocol default 15.0/source-none -> DQPSK
+// fallback). Single-sample disagreement is logged by the WARN below
+// when it trips with n>=3; below that, silence — a snapshot cannot
+// convict a meter.
+// Two rules for exclusion authority.
+// (1) NEVER pre-connected — at the handshake the physical entry CAP
+//     already bounds a hot reading physically, so exclusion buys
+//     nothing there and a false conviction blinds the entry pick
+//     entirely (15.0/source-none default -> DQPSK fallback, against a
+//     single trough/ref-glitch physical sample).
+// (2) Convict against the ring DISTRIBUTION (mean + spread + margin),
+//     never a single sample — on fading, usable and any one physical
+//     sample are different fade instants; the invariant usable<=channel
+//     only binds same-moment or distribution-vs-distribution.
+void StreamingDecoder::excludeImplausibleUsableSnr(DecodeResult& result) const {
+    float ph_mean = 0.0f, ph_spread = 0.0f;
+    const size_t ph_n = physicalSnrStats(ph_mean, ph_spread);
+    if (result.snr_source == SNRSource::MCDPSK_IN_BAND &&
+        connected_ &&
+        ph_n >= 3 &&
+        result.snr_db > ph_mean + ph_spread + 2.0f) {
+        LOG_MODEM(WARN,
+                  "[%s] SNR-SANITY: usable %.1f dB EXCEEDS channel "
+                  "%.1f±%.1f dB (n=%zu, margin 2.0) — meter suspect, "
+                  "reading excluded from rate selection for this frame",
+                  log_prefix_.c_str(), result.snr_db, ph_mean, ph_spread,
+                  ph_n);
+        result.snr_source = SNRSource::SYNC_QUALITY;
     }
 }
 
@@ -327,6 +362,43 @@ void StreamingDecoder::clearProvisionalBurstAirGate() {
     }
 }
 
+// One sync search pass in searchForSync: its plan, its window and what the detectors found, handed
+// from stage to stage.
+struct StreamingDecoder::SyncSearchAttempt {
+    uint32_t gen_at_start = 0;  // reset_generation_ when the search began
+    // The search plan (planSyncSearch); a dual-listen chirp hint overrides it.
+    bool connected_data_preamble = false;
+    bool use_full_ofdm_anchor_search = false;
+    bool use_light_search = false;
+    bool structure_anchor_search = false;
+    size_t min_search = 0;
+    size_t data_symbol_samples = 0;
+    bool disconnected_mc_dpsk = false;
+    // The search window (a deferred replay, a chirp hint, or the controller's window).
+    std::vector<float> search_buffer;
+    size_t search_start = 0;
+    size_t search_start_abs = 0;
+    bool used_warm_timed_window = false;
+    bool used_warm_narrow_window = false;
+    size_t warm_narrow_end_abs = 0;
+    size_t warm_narrow_candidate_span_samples = 0;
+    bool replaying_deferred_future_sync = false;
+    bool replaying_external_anchor = false;
+    size_t pre_floor_lead = 0;
+    // The detection (runSyncDetectors, deferSyncBeyondLiveAudio).
+    SyncResult sync_result;
+    bool found = false;
+    bool narrow_sync_found = false;
+    bool used_full_anchor_fallback = false;
+    bool used_structure_anchor = false;
+    float search_ms = 0.0f;
+    signal_policy::TrainingStartDecision training_start;
+};
+
+// One search pass for the next frame's sync: plan the search for the receiver's state, take the
+// window (a deferred exact-window replay, a dual-listen chirp hint, or the next stretch of the
+// ring), run the detectors, then accept a candidate whose training is live (SYNC_FOUND) or note
+// the miss.
 void StreamingDecoder::searchForSync() {
     if (!waveform_) return;
 
@@ -341,77 +413,126 @@ void StreamingDecoder::searchForSync() {
         connected_ &&
         protocol::isOFDMMode(mode_) && tone_burst_monitor_.isArmed());
 
+    SyncSearchAttempt ctx;
     // Save generation counter - if reset() is called during our search,
     // we'll detect it and discard our results
-    uint32_t gen_at_start = reset_generation_.load();
+    ctx.gen_at_start = reset_generation_.load();
 
     // Get preamble size from waveform
     size_t preamble = static_cast<size_t>(waveform_->getPreambleSamples());
 
-    // Search buffer sizing depends on sync mode:
-    // - Chirp sync (disconnected): needs ~120k samples for dual chirp correlation
-    // - Light sync (connected, LTS): needs only ~24k samples (LTS is ~1024 samples)
-    // Using a smaller buffer when connected cuts per-hop latency from ~2.8s to <1s
-    constexpr size_t CHIRP_MAX_SEARCH = 120000;   // ~2.5s for dual chirp detection
-    constexpr size_t LIGHT_SEARCH_SIZE = 9600;    // ~0.20s for connected LTS-only detection
+    fireAnchoredBurstBackstopIfDue();
+    planSyncSearch(ctx, preamble);
+    if (takeDeferredFutureSyncWindow(ctx)) {
+        return;
+    }
+    takeExternalChirpHintWindow(ctx);
+    if (!acquireSyncSearchWindow(ctx)) {
+        return;
+    }
+    runSyncDetectors(ctx);
 
-    // ANCHORED-BURST ACK BACKSTOP: fire once when the sample clock passes
-    // the max group window since an accepted expected anchor with nothing
-    // framed (descriptor unreadable in a deep fade -> no group -> no ack -> the
-    // sender RTO-starves at a pinned rung). ~12.5 s covers descriptor + anchor
-    // + an 8-frame group; the sender's RTO fires ~11 s AFTER its burst ends
-    // (~anchor+21 s), so the backstop ack beats it comfortably.
-    if (peer_turn_completed_elsewhere_.exchange(false, std::memory_order_acquire)) {
-        // The turn this anchor began completed on the other decoder (notePeerTurnCompletedElsewhere):
-        // a re-confirm ACK for it would be false, as in clearProvisionalBurstAirGate.
+    // Check if reset() was called during our search - if so, discard results
+    if (reset_generation_.load() != ctx.gen_at_start) {
+        LOG_MODEM(INFO, "[%s] searchForSync: ABORTED - reset() called during search", log_prefix_.c_str());
+        return;
+    }
+
+    if (deferSyncBeyondLiveAudio(ctx)) {
+        return;
+    }
+    acceptDetectedSync(ctx);
+
+    // The acceptance callback is allowed to trigger a lifecycle transition.
+    // It used to run before the generation check above; keep the same safety
+    // contract after delaying the callback until the training position is live.
+    if (reset_generation_.load() != ctx.gen_at_start) {
+        LOG_MODEM(INFO,
+                  "[%s] searchForSync: ABORTED - reset() called by sync acceptance",
+                  log_prefix_.c_str());
+        return;
+    }
+
+    // Log timing: sync_controller_.ring_.total_fed_ tells us how much audio has arrived
+    float audio_sec = sync_controller_.ring_.total_fed_ / 48000.0f;
+    if (ctx.found || ctx.search_ms > 100) {  // Log if found or if search was slow
+        LOG_MODEM(INFO, "[%s] searchForSync: audio=%.2fs, search=%.1fms, found=%d, corr=%.3f",
+                  log_prefix_.c_str(), audio_sec, ctx.search_ms, ctx.found ? 1 : 0, ctx.sync_result.correlation);
+    }
+
+    if (ctx.found) {
+        observeBootIdleNoisePrefix(ctx);
+        measureBurstNoiseReference(ctx);
+        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        commitSyncLocked(ctx);
+    } else if (!ctx.search_buffer.empty()) {
+        noteSyncSearchMiss(ctx);
+    }
+}
+
+// ANCHORED-BURST ACK BACKSTOP: fire once when the sample clock passes
+// the max group window since an accepted expected anchor with nothing
+// framed (descriptor unreadable in a deep fade -> no group -> no ack -> the
+// sender RTO-starves at a pinned rung). ~12.5 s covers descriptor + anchor
+// + an 8-frame group; the sender's RTO fires ~11 s AFTER its burst ends
+// (~anchor+21 s), so the backstop ack beats it comfortably.
+void StreamingDecoder::fireAnchoredBurstBackstopIfDue() {
+if (peer_turn_completed_elsewhere_.exchange(false, std::memory_order_acquire)) {
+    // The turn this anchor began completed on the other decoder (notePeerTurnCompletedElsewhere):
+    // a re-confirm ACK for it would be false, as in clearProvisionalBurstAirGate.
+    anchored_burst_backstop_armed_ = false;
+    anchored_burst_payload_seen_ = false;
+}
+if (anchored_burst_backstop_armed_) {
+    size_t fed_now;
+    {
+        std::lock_guard<std::mutex> abl(sync_controller_.ring_.buffer_mutex_);
+        fed_now = sync_controller_.ring_.total_fed_;
+    }
+    // DERIVED from the burst policy (GROUP-SIZE co-fix #1): the ceiling
+    // clamp maxes at 12,000 ms of group air + 1,410 ms full descriptor +
+    // ~1.2 s margin ≈ 14.6 s. A fixed 600k (12.5 s) fired MID-BURST once
+    // groups exceed ~10 frames — the adaptivity-bug class. It does NOT beat
+    // the sender's RTO for short groups (INFLIGHT-RTO table, 8-16 s): the
+    // connection withholds a re-confirm that cannot end before the resend
+    // (anchoredBackstopReconfirmFits, BUG-BACKSTOP-RACES-RTO).
+    constexpr size_t kBackstopWindowSamples =
+        static_cast<size_t>(protocol::connection_policy::kOFDMSampleRate / 1000) *
+        protocol::connection_policy::kAnchoredBackstopWindowMs;
+    if (fed_now > anchored_burst_backstop_arm_abs_ + kBackstopWindowSamples) {
+        const bool payload_seen = anchored_burst_payload_seen_;
         anchored_burst_backstop_armed_ = false;
         anchored_burst_payload_seen_ = false;
-    }
-    if (anchored_burst_backstop_armed_) {
-        size_t fed_now;
-        {
-            std::lock_guard<std::mutex> abl(sync_controller_.ring_.buffer_mutex_);
-            fed_now = sync_controller_.ring_.total_fed_;
-        }
-        // DERIVED from the burst policy (GROUP-SIZE co-fix #1): the ceiling
-        // clamp maxes at 12,000 ms of group air + 1,410 ms full descriptor +
-        // ~1.2 s margin ≈ 14.6 s. A fixed 600k (12.5 s) fired MID-BURST once
-        // groups exceed ~10 frames — the adaptivity-bug class. It does NOT beat
-        // the sender's RTO for short groups (INFLIGHT-RTO table, 8-16 s): the
-        // connection withholds a re-confirm that cannot end before the resend
-        // (anchoredBackstopReconfirmFits, BUG-BACKSTOP-RACES-RTO).
-        constexpr size_t kBackstopWindowSamples =
-            static_cast<size_t>(protocol::connection_policy::kOFDMSampleRate / 1000) *
-            protocol::connection_policy::kAnchoredBackstopWindowMs;
-        if (fed_now > anchored_burst_backstop_arm_abs_ + kBackstopWindowSamples) {
-            const bool payload_seen = anchored_burst_payload_seen_;
-            anchored_burst_backstop_armed_ = false;
-            anchored_burst_payload_seen_ = false;
-            LOG_MODEM(WARN,
-                      "[%s] ANCHORED-BURST BACKSTOP: expected anchor framed no "
-                      "group within the window — requesting re-confirm ack "
-                      "(payload_seen=%d)",
-                      log_prefix_.c_str(), payload_seen ? 1 : 0);
-            // Provenance for the frontend's listen-before-ACK: the ACK this callback
-            // produces was requested by a TIMER, not by a decode (INV-TONE-ACK-005).
-            stampAnchoredBackstop();
-            if (anchored_burst_no_group_callback_) {
-                anchored_burst_no_group_callback_(payload_seen);
-            }
+        LOG_MODEM(WARN,
+                  "[%s] ANCHORED-BURST BACKSTOP: expected anchor framed no "
+                  "group within the window — requesting re-confirm ack "
+                  "(payload_seen=%d)",
+                  log_prefix_.c_str(), payload_seen ? 1 : 0);
+        // Provenance for the frontend's listen-before-ACK: the ACK this callback
+        // produces was requested by a TIMER, not by a decode (INV-TONE-ACK-005).
+        stampAnchoredBackstop();
+        if (anchored_burst_no_group_callback_) {
+            anchored_burst_no_group_callback_(payload_seen);
         }
     }
+}
+}
+
+// The search for this pass: the light LTS window (connected, warm), the frame-structure detector
+// (a connected group start), or the dual-chirp search (full anchor, or disconnected), and its
+// window size.
+void StreamingDecoder::planSyncSearch(SyncSearchAttempt& ctx, size_t preamble) {
     size_t chirp_min_search = std::min(preamble + 65000, CHIRP_MAX_SEARCH);
-    bool connected_data_preamble = connected_ && waveform_->supportsDataPreamble();
+    ctx.connected_data_preamble = connected_ && waveform_->supportsDataPreamble();
     // Any connected OFDM waveform anchors its groups on a dual chirp (wideband 300-2700 Hz,
     // narrowband 1250-1750 Hz), so OFDM_NARROW searches for it too (BUG-NARROW-NO-ANCHOR).
-    bool use_full_ofdm_anchor_search =
-        connected_data_preamble && sync_controller_.expect_full_ofdm_anchor_ &&
+    ctx.use_full_ofdm_anchor_search =
+        ctx.connected_data_preamble && sync_controller_.expect_full_ofdm_anchor_ &&
         protocol::isOFDMMode(mode_);
     // Each search attempt re-derives the expected-anchor mark; only the
     // connected full-anchor accept below sets it.
     last_sync_expected_full_anchor_ = false;
-    bool use_light_search = connected_data_preamble && !use_full_ofdm_anchor_search;
-    bool used_full_anchor_fallback = false;
+    ctx.use_light_search = ctx.connected_data_preamble && !ctx.use_full_ofdm_anchor_search;
     // STRUCTURE ACQUISITION (sync/acquisition_mode.hpp). The connected GROUP-START search runs
     // the chi frame-structure detector on a SHORT window
     // (SyncController::structureSearchWindowSamples: every frame is wholly inside the first
@@ -422,7 +543,7 @@ void StreamingDecoder::searchForSync() {
     // OFDM_NARROW runs it on the 2048/21 grid. A receiver that joined
     // without a handshake (sync::chirpGroupAcquisition) waits for a dual chirp instead.
     const size_t structure_span =
-        (use_full_ofdm_anchor_search && !sync::chirpGroupAcquisition() &&
+        (ctx.use_full_ofdm_anchor_search && !sync::chirpGroupAcquisition() &&
          (mode_ == protocol::WaveformMode::OFDM_CHIRP ||
           mode_ == protocol::WaveformMode::OFDM_NARROW))
             ? waveform_->frameStructureSpanSamples()
@@ -433,10 +554,9 @@ void StreamingDecoder::searchForSync() {
     // group completed past the sender's timeout, three resends in a row).
     const bool announced_narrow_chirp =
         mode_ == protocol::WaveformMode::OFDM_NARROW && sync_controller_.announced_chirp_anchor_;
-    bool structure_anchor_search =
+    ctx.structure_anchor_search =
         structure_span > 0 && !announced_narrow_chirp &&
         !handshake_confirmation_pending_.load(std::memory_order_acquire);
-    bool used_structure_anchor = false;
     // (Warm-handoff covers group boundaries; the light/full-anchor search are the only
     // group-boundary paths.)
     //
@@ -450,71 +570,65 @@ void StreamingDecoder::searchForSync() {
     //    detectDualChirp reports "down NOT found" and MISSes despite a 0.99 up-chirp.
     //    This stranded the post-burst Winlink-B2F FF/turnaround frame (BUG-TNC-B2F turnaround).
     //  - disconnected chirp: the existing chirp_min_search (no lag at connect time).
-    size_t min_search =
-        use_light_search
+    ctx.min_search =
+        ctx.use_light_search
             ? LIGHT_SEARCH_SIZE
-            : (structure_anchor_search
+            : (ctx.structure_anchor_search
                    ? sync::SyncController::structureSearchWindowSamples(structure_span)
-                   : (use_full_ofdm_anchor_search ? CHIRP_MAX_SEARCH : chirp_min_search));
-    const size_t data_symbol_samples =
-        (use_light_search && waveform_)
+                   : (ctx.use_full_ofdm_anchor_search ? CHIRP_MAX_SEARCH : chirp_min_search));
+    ctx.data_symbol_samples =
+        (ctx.use_light_search && waveform_)
             ? static_cast<size_t>(std::max(1, waveform_->getSamplesPerSymbol()))
             : 0;
 
-    const bool disconnected_mc_dpsk =
+    ctx.disconnected_mc_dpsk =
         !connected_ && mode_ == protocol::WaveformMode::MC_DPSK;
-    std::vector<float> search_buffer;
-    size_t search_start = 0;
-    size_t search_start_abs = 0;
-    bool used_warm_timed_window = false;
-    bool used_warm_narrow_window = false;
-    size_t warm_narrow_end_abs = 0;
-    size_t warm_narrow_candidate_span_samples = 0;
-    bool replaying_deferred_future_sync = false;
-    size_t pre_floor_lead = 0;
+}
 
-    // A previous detector pass may have proved the chirps while announcing a
-    // training start just beyond live audio. Do not advance/search elsewhere in
-    // the meantime. Once that exact absolute position arrives, replay the exact
-    // immutable detector window; the candidate is re-found without reading any
-    // unwritten ring memory or relying on a modular cursor reconstruction.
-    {
-        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-        if (deferred_future_sync_.valid) {
-            if (deferred_future_sync_.generation != gen_at_start) {
-                deferred_future_sync_ = {};
-            } else if (sync_controller_.ring_.total_fed_ <
-                       deferred_future_sync_.wait_until_abs) {
-                return;
-            } else {
-                search_buffer = std::move(deferred_future_sync_.search_buffer);
-                search_start_abs = deferred_future_sync_.search_start_abs;
-                search_start = sync_controller_.ring_.absoluteToRingLocked(search_start_abs);
-                min_search = search_buffer.size();
-                used_warm_timed_window =
-                    deferred_future_sync_.used_warm_timed_window;
-                used_warm_narrow_window =
-                    deferred_future_sync_.used_warm_narrow_window;
-                warm_narrow_end_abs = deferred_future_sync_.warm_narrow_end_abs;
-                warm_narrow_candidate_span_samples =
-                    deferred_future_sync_.warm_narrow_candidate_span_samples;
-                deferred_future_sync_ = {};
-                replaying_deferred_future_sync = true;
-            }
+// A previous detector pass may have proved the chirps while announcing a
+// training start just beyond live audio. Do not advance/search elsewhere in
+// the meantime. Once that exact absolute position arrives, replay the exact
+// immutable detector window; the candidate is re-found without reading any
+// unwritten ring memory or relying on a modular cursor reconstruction.
+// True when the search waits for that position.
+bool StreamingDecoder::takeDeferredFutureSyncWindow(SyncSearchAttempt& ctx) {
+    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+    if (deferred_future_sync_.valid) {
+        if (deferred_future_sync_.generation != ctx.gen_at_start) {
+            deferred_future_sync_ = {};
+        } else if (sync_controller_.ring_.total_fed_ <
+                   deferred_future_sync_.wait_until_abs) {
+            return true;
+        } else {
+            ctx.search_buffer = std::move(deferred_future_sync_.search_buffer);
+            ctx.search_start_abs = deferred_future_sync_.search_start_abs;
+            ctx.search_start = sync_controller_.ring_.absoluteToRingLocked(ctx.search_start_abs);
+            ctx.min_search = ctx.search_buffer.size();
+            ctx.used_warm_timed_window =
+                deferred_future_sync_.used_warm_timed_window;
+            ctx.used_warm_narrow_window =
+                deferred_future_sync_.used_warm_narrow_window;
+            ctx.warm_narrow_end_abs = deferred_future_sync_.warm_narrow_end_abs;
+            ctx.warm_narrow_candidate_span_samples =
+                deferred_future_sync_.warm_narrow_candidate_span_samples;
+            deferred_future_sync_ = {};
+            ctx.replaying_deferred_future_sync = true;
         }
     }
+    return false;
+}
 
-    // DUAL-LISTEN CHIRP HINT (BUG-CONNECTED-OFDM-IGNORES-CHIRP). A connected OFDM receiver's
-    // group search runs the frame-structure detector only, so a frame that carries a full dual
-    // chirp - every DISCONNECT, TURN_REQUEST, TURNOVER, RTO resend - is found only when its
-    // structure statistic clears a false-lock budget of one per hour: on ITU Good 8-10 dB the
-    // first DISCONNECT went unanswered in 12 % of closes, and once all three (the peer's host never
-    // learned the session ended) while the MC-DPSK listener locked their chirps at 21 dB. The
-    // listener's lock is the hint: run this decoder's own chirp+LTS detector, once, on the window
-    // around it - the chirp-mode search, at a position a chirp detector has already proven. No
-    // search cursor moves; a hint into audio already decoded is dropped.
-    bool replaying_external_anchor = false;
-    if (!replaying_deferred_future_sync && connected_data_preamble &&
+// DUAL-LISTEN CHIRP HINT (BUG-CONNECTED-OFDM-IGNORES-CHIRP). A connected OFDM receiver's
+// group search runs the frame-structure detector only, so a frame that carries a full dual
+// chirp - every DISCONNECT, TURN_REQUEST, TURNOVER, RTO resend - is found only when its
+// structure statistic clears a false-lock budget of one per hour: on ITU Good 8-10 dB the
+// first DISCONNECT went unanswered in 12 % of closes, and once all three (the peer's host never
+// learned the session ended) while the MC-DPSK listener locked their chirps at 21 dB. The
+// listener's lock is the hint: run this decoder's own chirp+LTS detector, once, on the window
+// around it - the chirp-mode search, at a position a chirp detector has already proven. No
+// search cursor moves; a hint into audio already decoded is dropped.
+void StreamingDecoder::takeExternalChirpHintWindow(SyncSearchAttempt& ctx) {
+    if (!ctx.replaying_deferred_future_sync && ctx.connected_data_preamble &&
         mode_ == protocol::WaveformMode::OFDM_CHIRP) {
         // The MC-DPSK detector's training start is the dual chirp's end: up-chirp, gap, down-chirp
         // (2 x 28800 samples at 48 kHz) before it. A lead of one search backtrack (the TX lead-in,
@@ -546,49 +660,55 @@ void StreamingDecoder::searchForSync() {
                 external_anchor_valid_ = false;  // decoded already, or no longer in the ring
             } else if (total >= end_abs) {
                 external_anchor_valid_ = false;
-                search_buffer.resize(end_abs - start_abs);
+                ctx.search_buffer.resize(end_abs - start_abs);
                 const size_t ring_start = sync_controller_.ring_.absoluteToRingLocked(start_abs);
-                for (size_t i = 0; i < search_buffer.size(); ++i) {
-                    search_buffer[i] = sync_controller_.ring_.buffer_[
+                for (size_t i = 0; i < ctx.search_buffer.size(); ++i) {
+                    ctx.search_buffer[i] = sync_controller_.ring_.buffer_[
                         sync_controller_.ring_.wrapRingIndexLocked(ring_start + i)];
                 }
-                search_start_abs = start_abs;
-                search_start = ring_start;
-                min_search = search_buffer.size();
-                replaying_external_anchor = true;
-                use_full_ofdm_anchor_search = true;
-                use_light_search = false;
-                structure_anchor_search = false;
+                ctx.search_start_abs = start_abs;
+                ctx.search_start = ring_start;
+                ctx.min_search = ctx.search_buffer.size();
+                ctx.replaying_external_anchor = true;
+                ctx.use_full_ofdm_anchor_search = true;
+                ctx.use_light_search = false;
+                ctx.structure_anchor_search = false;
                 LOG_MODEM(INFO, "[%s] Dual-listen chirp hint: chirp+LTS search at abs=%zu",
                           log_prefix_.c_str(), external_anchor_abs_);
             }
         }
     }
+}
 
-    if (!replaying_deferred_future_sync && !replaying_external_anchor) {
+// The controller's next search window when no replay or hint supplied one. False when the ring
+// does not hold a window yet.
+bool StreamingDecoder::acquireSyncSearchWindow(SyncSearchAttempt& ctx) {
+    if (!ctx.replaying_deferred_future_sync && !ctx.replaying_external_anchor) {
         auto win = sync_controller_.acquireSearchWindow(
-            use_light_search, connected_data_preamble, disconnected_mc_dpsk,
-            min_search, data_symbol_samples,
+            ctx.use_light_search, ctx.connected_data_preamble, ctx.disconnected_mc_dpsk,
+            ctx.min_search, ctx.data_symbol_samples,
             CORRELATION_STEP, CORR_NOISE_THRESHOLD);
-        if (!win.ready) return;
-        search_buffer = std::move(win.search_buffer);
-        search_start = win.search_start;
-        search_start_abs = win.search_start_abs;
-        min_search = win.min_search;
-        used_warm_timed_window = win.used_warm_timed_window;
-        used_warm_narrow_window = win.used_warm_narrow_window;
-        warm_narrow_end_abs = win.warm_narrow_end_abs;
-        warm_narrow_candidate_span_samples = win.warm_narrow_candidate_span_samples;
-        pre_floor_lead = std::min(win.pre_floor_lead_samples, search_buffer.size());
+        if (!win.ready) return false;
+        ctx.search_buffer = std::move(win.search_buffer);
+        ctx.search_start = win.search_start;
+        ctx.search_start_abs = win.search_start_abs;
+        ctx.min_search = win.min_search;
+        ctx.used_warm_timed_window = win.used_warm_timed_window;
+        ctx.used_warm_narrow_window = win.used_warm_narrow_window;
+        ctx.warm_narrow_end_abs = win.warm_narrow_end_abs;
+        ctx.warm_narrow_candidate_span_samples = win.warm_narrow_candidate_span_samples;
+        ctx.pre_floor_lead = std::min(win.pre_floor_lead_samples, ctx.search_buffer.size());
     }
+    return true;
+}
 
+// Runs the planned detector on the window: light LTS sync, the frame-structure detector, or the
+// dual chirp (with the full-anchor LTS fallback and, idle, the narrowband dual-listen chirp).
+void StreamingDecoder::runSyncDetectors(SyncSearchAttempt& ctx) {
     // Search for sync (no lock held - this is the slow part)
     auto search_start_time = std::chrono::steady_clock::now();
 
     waveform_->reset();
-    SyncResult sync_result;
-    bool found = false;
-    bool narrow_sync_found = false;
 
     // When connected, use light sync (LTS training symbols, no chirp) after the
     // first connected OFDM frame has established an OFDM-specific chirp+LTS anchor.
@@ -607,13 +727,13 @@ void StreamingDecoder::searchForSync() {
     // usually 0.20-0.45; candidates admitted near the low end still pass the
     // downstream LLR/LDPC gates before they can be accepted as frames.
     const size_t light_sync_candidate_window_samples =
-        used_warm_narrow_window ? warm_narrow_candidate_span_samples : LIGHT_SEARCH_SIZE;
+        ctx.used_warm_narrow_window ? ctx.warm_narrow_candidate_span_samples : LIGHT_SEARCH_SIZE;
     const auto light_sync_thresholds = signal_policy::lightSyncThresholds(
         is_coherent, is_narrowband, connected_, sync_controller_.syncRejectStreak(),
-        used_warm_narrow_window, LIGHT_SEARCH_SIZE,
+        ctx.used_warm_narrow_window, LIGHT_SEARCH_SIZE,
         light_sync_candidate_window_samples);
 
-    if (use_light_search) {
+    if (ctx.use_light_search) {
         // §7 C3 Phase 3b: the connected-data light-LTS DETECTION + acceptance + §16.4 escalation
         // now lives on the controller (detectConnectedLightSync); the decoder passes its current
         // waveform + the search window and fires the data-sync-accepted callback on success.
@@ -621,13 +741,14 @@ void StreamingDecoder::searchForSync() {
         // next-expected sample. The ring position passed here until 2026-12-02 matched it only
         // until the 50 s ring first wrapped, so the gate never fired after the first 50 s of a
         // session (BUG-POSITION-GATE-RING-VS-ABS).
-        found = sync_controller_.detectConnectedLightSync(
-            waveform_.get(), search_buffer.data(), search_buffer.size(), search_start_abs,
+        ctx.found = sync_controller_.detectConnectedLightSync(
+            waveform_.get(), ctx.search_buffer.data(), ctx.search_buffer.size(),
+            ctx.search_start_abs,
             is_coherent, connected_, mode_, light_sync_thresholds, CORR_DETECT_THRESHOLD,
-            cfo_tracker_.tracked(), sync_result);
+            cfo_tracker_.tracked(), ctx.sync_result);
         // Short re-anchor fallback is enabled only by negotiated fading class;
         // otherwise the connected path remains LTS-only.
-    } else if (structure_anchor_search) {
+    } else if (ctx.structure_anchor_search) {
         // One search pass per CORRELATION_STEP of new audio: a per-pass false-lock budget of
         // step / (1 h of audio) bounds false group-start locks to one per hour of continuous
         // connected searching (a probability constant; the detector splits it over its tests).
@@ -636,17 +757,17 @@ void StreamingDecoder::searchForSync() {
             kStructureFalseLocksPerHour * static_cast<double>(CORRELATION_STEP) /
             (3600.0 * static_cast<double>(protocol::connection_policy::kOFDMSampleRate));
         auto st = sync_controller_.detectStructureAnchor(
-            waveform_.get(), search_buffer.data(), search_buffer.size(), connected_,
-            cfo_tracker_.tracked(), false_alarm_budget, sync_result);
-        found = st.found;
-        used_structure_anchor = st.found;
+            waveform_.get(), ctx.search_buffer.data(), ctx.search_buffer.size(), connected_,
+            cfo_tracker_.tracked(), false_alarm_budget, ctx.sync_result);
+        ctx.found = st.found;
+        ctx.used_structure_anchor = st.found;
     } else {
         // Use full sync detection with chirp (wideband)
-        found = waveform_->detectSync(
-            SampleSpan(search_buffer.data(), search_buffer.size()),
-            sync_result, CORR_DETECT_THRESHOLD);
+        ctx.found = waveform_->detectSync(
+            SampleSpan(ctx.search_buffer.data(), ctx.search_buffer.size()),
+            ctx.sync_result, CORR_DETECT_THRESHOLD);
 
-        if (!found && use_full_ofdm_anchor_search) {
+        if (!ctx.found && ctx.use_full_ofdm_anchor_search) {
             // §7 C3 Phase 3b: the full-anchor light-LTS fallback (the §16 phase-5 trace +
             // detectDataSync + control-threshold evaluation + streak update + weak-accept) lives on
             // the controller; the decoder passes its waveform + the search window and fires the
@@ -654,110 +775,119 @@ void StreamingDecoder::searchForSync() {
             // The LTS-type fallback keeps the strict post-frame floor: skip the chirp-only lead
             // (false LTS locks in a decoded frame's tail are what the floor exists to stop).
             auto fb = sync_controller_.detectFullAnchorFallback(
-                waveform_.get(), search_buffer.data() + pre_floor_lead,
-                search_buffer.size() - pre_floor_lead, search_start,
-                min_search, is_narrowband, connected_, CORR_DETECT_THRESHOLD,
-                cfo_tracker_.tracked(), sync_result);
+                waveform_.get(), ctx.search_buffer.data() + ctx.pre_floor_lead,
+                ctx.search_buffer.size() - ctx.pre_floor_lead, ctx.search_start,
+                ctx.min_search, is_narrowband, connected_, CORR_DETECT_THRESHOLD,
+                cfo_tracker_.tracked(), ctx.sync_result);
             if (fb.found) {
-                found = true;
-                used_full_anchor_fallback = fb.used_full_anchor_fallback;
-                sync_result.start_sample += static_cast<int>(pre_floor_lead);
+                ctx.found = true;
+                ctx.used_full_anchor_fallback = fb.used_full_anchor_fallback;
+                ctx.sync_result.start_sample += static_cast<int>(ctx.pre_floor_lead);
             }
         }
 
         // Dual-listen: if wideband didn't find anything, try narrowband chirp
-        if (!found && !connected_) {
-            // Lazy-init narrowband waveform on first use
-            if (!narrow_waveform_initialized_) {
-                // Create narrowband MC-DPSK waveform for chirp detection
-                // Uses 1250-1750 Hz chirp, 4 carriers @ 1300-1700 Hz
-                narrow_waveform_ = WaveformFactory::createNarrowbandMCDPSK();
-                narrow_waveform_initialized_ = true;
-                LOG_MODEM(INFO, "[%s] Dual-listen: narrowband MC-DPSK waveform initialized",
-                          log_prefix_.c_str());
-            }
-
-            if (narrow_waveform_) {
-                SyncResult narrow_result;
-                bool narrow_found = narrow_waveform_->detectSync(
-                    SampleSpan(search_buffer.data(), search_buffer.size()),
-                    narrow_result, CORR_DETECT_THRESHOLD);
-
-                // A narrowband lock switches this idle receiver to narrowband for good, so it must be
-                // a real narrowband dual chirp: correlation at the detection threshold and an offset
-                // inside the acquisition range. A wideband PONG's sweep crosses 1250-1750 Hz; a
-                // fragment of it can match at very low corr with a large gap error (e.g. 58.9 Hz on
-                // the narrow chirp's 96 samples/Hz, under ChirpSync's 100 Hz sanity bound) and leave
-                // the station deaf to every wideband caller (BUG-FALSE-NARROWBAND-LOCK).
-                if (narrow_found &&
-                    (narrow_result.correlation < CORR_DETECT_THRESHOLD ||
-                     std::abs(narrow_result.cfo_hz) > sync::kNarrowbandCfoAcquisitionRangeHz)) {
-                    LOG_MODEM(INFO,
-                              "[%s] Dual-listen: narrowband candidate rejected (corr=%.3f, CFO=%.1f Hz)",
-                              log_prefix_.c_str(), narrow_result.correlation, narrow_result.cfo_hz);
-                    narrow_found = false;
-                }
-                if (narrow_found) {
-                    found = true;
-                    narrow_sync_found = true;
-                    sync_result = narrow_result;
-                }
-            }
-        }
+        tryNarrowbandDualListenSync(ctx);
     }
 
     auto search_end_time = std::chrono::steady_clock::now();
-    float search_ms = std::chrono::duration<float, std::milli>(search_end_time - search_start_time).count();
+    ctx.search_ms =
+        std::chrono::duration<float, std::milli>(search_end_time - search_start_time).count();
+}
 
-    // Check if reset() was called during our search - if so, discard results
-    if (reset_generation_.load() != gen_at_start) {
-        LOG_MODEM(INFO, "[%s] searchForSync: ABORTED - reset() called during search", log_prefix_.c_str());
-        return;
+// Dual-listen while idle: the narrowband MC-DPSK chirp, when the wideband detectors found nothing.
+void StreamingDecoder::tryNarrowbandDualListenSync(SyncSearchAttempt& ctx) {
+    if (!ctx.found && !connected_) {
+        // Lazy-init narrowband waveform on first use
+        if (!narrow_waveform_initialized_) {
+            // Create narrowband MC-DPSK waveform for chirp detection
+            // Uses 1250-1750 Hz chirp, 4 carriers @ 1300-1700 Hz
+            narrow_waveform_ = WaveformFactory::createNarrowbandMCDPSK();
+            narrow_waveform_initialized_ = true;
+            LOG_MODEM(INFO, "[%s] Dual-listen: narrowband MC-DPSK waveform initialized",
+                      log_prefix_.c_str());
+        }
+
+        if (narrow_waveform_) {
+            SyncResult narrow_result;
+            bool narrow_found = narrow_waveform_->detectSync(
+                SampleSpan(ctx.search_buffer.data(), ctx.search_buffer.size()),
+                narrow_result, CORR_DETECT_THRESHOLD);
+
+            // A narrowband lock switches this idle receiver to narrowband for good, so it must be
+            // a real narrowband dual chirp: correlation at the detection threshold and an offset
+            // inside the acquisition range. A wideband PONG's sweep crosses 1250-1750 Hz; a
+            // fragment of it can match at very low corr with a large gap error (e.g. 58.9 Hz on
+            // the narrow chirp's 96 samples/Hz, under ChirpSync's 100 Hz sanity bound) and leave
+            // the station deaf to every wideband caller (BUG-FALSE-NARROWBAND-LOCK).
+            if (narrow_found &&
+                (narrow_result.correlation < CORR_DETECT_THRESHOLD ||
+                 std::abs(narrow_result.cfo_hz) > sync::kNarrowbandCfoAcquisitionRangeHz)) {
+                LOG_MODEM(INFO,
+                          "[%s] Dual-listen: narrowband candidate rejected (corr=%.3f, CFO=%.1f Hz)",
+                          log_prefix_.c_str(), narrow_result.correlation, narrow_result.cfo_hz);
+                narrow_found = false;
+            }
+            if (narrow_found) {
+                ctx.found = true;
+                ctx.narrow_sync_found = true;
+                ctx.sync_result = narrow_result;
+            }
+        }
     }
+}
 
-    signal_policy::TrainingStartDecision training_start;
-    if (found) {
+// The detected training start against live audio: an invalid offset rejects the candidate, one
+// beyond live audio keeps the detector's exact window for replay once it arrives. True when the
+// candidate is deferred.
+bool StreamingDecoder::deferSyncBeyondLiveAudio(SyncSearchAttempt& ctx) {
+    if (ctx.found) {
         std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-        training_start = signal_policy::classifyDetectedTrainingStart(
-            search_start_abs, sync_result.start_sample,
+        ctx.training_start = signal_policy::classifyDetectedTrainingStart(
+            ctx.search_start_abs, ctx.sync_result.start_sample,
             sync_controller_.ring_.total_fed_);
-        if (training_start.disposition ==
+        if (ctx.training_start.disposition ==
             signal_policy::TrainingStartDisposition::INVALID) {
             LOG_MODEM(ERROR,
                       "[%s] searchForSync: detector returned invalid training offset=%d "
                       "for search_start_abs=%zu; rejecting candidate",
-                      log_prefix_.c_str(), sync_result.start_sample, search_start_abs);
-            found = false;
-        } else if (training_start.disposition ==
+                      log_prefix_.c_str(), ctx.sync_result.start_sample, ctx.search_start_abs);
+            ctx.found = false;
+        } else if (ctx.training_start.disposition ==
                    signal_policy::TrainingStartDisposition::DEFER) {
             // Preserve the detector's immutable input instead of preserving a
             // modular cursor. The latter can wrap or be load-shed while we wait;
             // the former deterministically re-finds the exact chirp candidate.
             deferred_future_sync_ = {};
             deferred_future_sync_.valid = true;
-            deferred_future_sync_.generation = gen_at_start;
-            deferred_future_sync_.wait_until_abs = training_start.detected_abs;
-            deferred_future_sync_.search_start_abs = search_start_abs;
-            deferred_future_sync_.search_buffer = std::move(search_buffer);
-            deferred_future_sync_.used_warm_timed_window = used_warm_timed_window;
-            deferred_future_sync_.used_warm_narrow_window = used_warm_narrow_window;
-            deferred_future_sync_.warm_narrow_end_abs = warm_narrow_end_abs;
+            deferred_future_sync_.generation = ctx.gen_at_start;
+            deferred_future_sync_.wait_until_abs = ctx.training_start.detected_abs;
+            deferred_future_sync_.search_start_abs = ctx.search_start_abs;
+            deferred_future_sync_.search_buffer = std::move(ctx.search_buffer);
+            deferred_future_sync_.used_warm_timed_window = ctx.used_warm_timed_window;
+            deferred_future_sync_.used_warm_narrow_window = ctx.used_warm_narrow_window;
+            deferred_future_sync_.warm_narrow_end_abs = ctx.warm_narrow_end_abs;
             deferred_future_sync_.warm_narrow_candidate_span_samples =
-                warm_narrow_candidate_span_samples;
+                ctx.warm_narrow_candidate_span_samples;
             LOG_MODEM(INFO,
                       "[%s] searchForSync: detector training starts after live audio "
                       "(abs=%zu total_fed=%zu missing=%zu); deferring exact-window "
                       "replay",
-                      log_prefix_.c_str(), training_start.detected_abs,
+                      log_prefix_.c_str(), ctx.training_start.detected_abs,
                       sync_controller_.ring_.total_fed_.load(),
-                      training_start.samples_missing);
-            return;
+                      ctx.training_start.samples_missing);
+            return true;
         }
     }
+    return false;
+}
 
-    if (found) {
+// A live candidate's acceptance: the bandwidth it was found in (switching an idle receiver to
+// narrowband), the expected-anchor marks and backstop, and the data-sync-accepted callback.
+void StreamingDecoder::acceptDetectedSync(SyncSearchAttempt& ctx) {
+    if (ctx.found) {
         sync_controller_.announced_chirp_anchor_ = false;  // consumed by this acquisition
-        if (narrow_sync_found) {
+        if (ctx.narrow_sync_found) {
             detected_bandwidth_ = BandwidthMode::NARROW;
             // Switch only after the training position is live. A deferred lock
             // must not mutate the active decoder before it is accepted.
@@ -765,18 +895,18 @@ void StreamingDecoder::searchForSync() {
             LOG_MODEM(INFO,
                       "[%s] Dual-listen: NARROWBAND chirp detected! corr=%.3f, "
                       "CFO=%.1f Hz, switched to narrowband MC-DPSK",
-                      log_prefix_.c_str(), sync_result.correlation,
-                      sync_result.cfo_hz);
+                      log_prefix_.c_str(), ctx.sync_result.correlation,
+                      ctx.sync_result.cfo_hz);
         } else if (detected_bandwidth_ != BandwidthMode::NARROW) {
             detected_bandwidth_ = BandwidthMode::WIDE;
         }
 
         const bool expected_full_anchor_found =
-            use_full_ofdm_anchor_search && !used_full_anchor_fallback;
+            ctx.use_full_ofdm_anchor_search && !ctx.used_full_anchor_fallback;
         if (expected_full_anchor_found) {
             LOG_MODEM(INFO,
                       "[%s] Full OFDM anchor sync detected while connected (corr=%.2f)",
-                      log_prefix_.c_str(), sync_result.correlation);
+                      log_prefix_.c_str(), ctx.sync_result.correlation);
             // Only an accepted, live training position may arm group/backstop
             // side effects. The former clamp fired these early for a candidate
             // whose training did not exist in the ring yet.
@@ -787,443 +917,460 @@ void StreamingDecoder::searchForSync() {
             // the sender's group begins - not from the moment this search accepted
             // it (0.5-1.5 s of search latency later): the window and the
             // connection's fit test against the sender's RTO both assume it.
-            anchored_burst_backstop_arm_abs_ = training_start.detected_abs;
-            noteGroupStartAbs(training_start.detected_abs);
+            anchored_burst_backstop_arm_abs_ = ctx.training_start.detected_abs;
+            noteGroupStartAbs(ctx.training_start.detected_abs);
         }
-        if (connected_data_preamble && data_sync_accepted_callback_) {
-            data_sync_accepted_callback_(sync_result.correlation);
+        if (ctx.connected_data_preamble && data_sync_accepted_callback_) {
+            data_sync_accepted_callback_(ctx.sync_result.correlation);
         }
     }
+}
 
-    // The acceptance callback is allowed to trigger a lifecycle transition.
-    // It used to run before the generation check above; keep the same safety
-    // contract after delaying the callback until the training position is live.
-    if (reset_generation_.load() != gen_at_start) {
-        LOG_MODEM(INFO,
-                  "[%s] searchForSync: ABORTED - reset() called by sync acceptance",
-                  log_prefix_.c_str());
+// #70: the audio BEFORE the detected up-chirp START is ambient by
+// construction — feed it to the idle-noise estimator (state is still
+// SEARCHING here, so the candidate gate accepts it). The no-lock branch
+// below only observes after a full search pass finds nothing, which
+// never happens for a station that hears the peer's probe on its very
+// first pass (fresh boot answering a handshake) — leaving the
+// noise-relative PING gap test without a floor reference exactly when
+// the responder needs it. Uses preamble_start_sample (frame start), NOT
+// start_sample (training start — the two chirps before it are full-level
+// signal and would poison the floor 2-3x high). BOOT-ONLY (hasEstimate
+// gate): in steady state the true-idle passes are the clean source; a
+// prefix can contain an undetected earlier transmission's tail, which
+// would over-read the floor and widen the false-PING window. Cap at
+// 1 s: five estimator windows, enough to go valid in one shot.
+void StreamingDecoder::observeBootIdleNoisePrefix(const SyncSearchAttempt& ctx) {
+    if (ctx.sync_result.preamble_start_sample > 0 &&
+        !idle_noise_snr_estimator_.hasEstimate()) {
+        const size_t chirp_off = std::min(
+            static_cast<size_t>(ctx.sync_result.preamble_start_sample),
+            ctx.search_buffer.size());
+        const size_t prefix = std::min(chirp_off, static_cast<size_t>(48000));
+        observeIdleNoiseCandidate(
+            ctx.search_buffer.data() + (chirp_off - prefix), prefix);
+    }
+}
+
+// Burst-time noise reference: in-band RMS of the silent inter-chirp gap
+// of THIS frame. Correct on constant-noise channels (real radio, OTASim)
+// AND on S:N-holding channel sims whose noise level tracks the signal
+// (idle floor != burst floor there). Center 60% of the gap only:
+// the skipped leading edge doubles as FIR-transient priming and dodges
+// chirp ringing + multipath tails; the trailing edge dodges timing error.
+void StreamingDecoder::measureBurstNoiseReference(const SyncSearchAttempt& ctx) {
+    sync_noise_ref_rms_ = 0.0f;
+    sync_noise_ref_samples_ = 0;
+    if (ctx.sync_result.interchirp_gap_len > 0 &&
+        ctx.sync_result.interchirp_gap_start_sample >= 0) {
+        const size_t gs = std::min(
+            static_cast<size_t>(ctx.sync_result.interchirp_gap_start_sample),
+            ctx.search_buffer.size());
+        const size_t glen = std::min(
+            static_cast<size_t>(ctx.sync_result.interchirp_gap_len),
+            ctx.search_buffer.size() - gs);
+        const size_t skip = glen / 5;
+        if (glen > 2 * skip + 480) {  // >=10 ms usable
+            FIRFilter ref_filter =
+                FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
+            for (size_t i = gs; i < gs + skip; ++i) {
+                ref_filter.process(ctx.search_buffer[i]);
+            }
+            double sum_sq = 0.0;
+            const size_t meas_end = gs + glen - skip;
+            for (size_t i = gs + skip; i < meas_end; ++i) {
+                const float y = ref_filter.process(ctx.search_buffer[i]);
+                sum_sq += static_cast<double>(y) * static_cast<double>(y);
+            }
+            sync_noise_ref_rms_ = static_cast<float>(
+                std::sqrt(sum_sq / static_cast<double>(meas_end - gs - skip)));
+            sync_noise_ref_samples_ = meas_end - gs - skip;
+            noteChirpSpanPowerSample(ctx);
+            // Hand THIS frame's burst-time noise reference to
+            // the waveform so its training-span decode computes the
+            // physical channel SNR (per-frame — no stale latch).
+            // ROBUST to S:N-tracking noise (measured on a bench): such noise
+            // BREATHES around bursts — the inter-chirp
+            // gap measured 0.021-0.035 vs a steady idle floor of 0.044
+            // (up to 6 dB quieter, 2x frame-to-frame swing), which made
+            // the physical readout unstable there. A noise estimate can
+            // read falsely LOW (tracker decay in silence) but the
+            // min-statistics idle floor bounds it from below, so the
+            // reference is the MAX of the two independent measurements.
+            // On constant-noise channels (real radios, OTASim) gap == floor
+            // and this is a no-op.
+            float used_ref = sync_noise_ref_rms_;
+            float idle_floor = 0.0f;
+            if (waveform_) {
+                const auto ns = idle_noise_snr_estimator_.snapshot();
+                if (ns.valid) idle_floor = ns.floor_noise_rms;
+                if (ns.valid && ns.floor_noise_rms > used_ref) {
+                    used_ref = ns.floor_noise_rms;
+                }
+                waveform_->setNoiseReferenceRMS(used_ref);
+            }
+            LOG_MODEM(INFO,
+                      "[%s] burst-noise ref: rms=%.4f idle_floor=%.4f used=%.4f "
+                      "gap=[%zu+%zu..%zu) of buf=%zu",
+                      log_prefix_.c_str(), sync_noise_ref_rms_, idle_floor, used_ref, gs,
+                      skip, meas_end, ctx.search_buffer.size());
+        }
+    }
+}
+
+// The CHIRP span is a channel power sample that survives fade
+// nulls — the data-span physical correctly abstains in a trough
+// (its anti-noise gate), which would leave the entry cap blind
+// exactly where the affine boost is most dangerous (entry off a
+// trough with an empty ring). Every dual-chirp anchor
+// (PING, PONG, CONNECT, CONNECT_ACK) contributes one
+// sample: in-band power of the up-chirp span vs THIS frame's
+// gap noise ref, latched only ≥3 dB above it (a false lock on
+// noise reads ~0 and is refused). Convention: chirp-referenced
+// ≈ dial within ~1 dB (the reference power is chirp-dominated;
+// the ring's consumers carry a 2 dB margin).
+void StreamingDecoder::noteChirpSpanPowerSample(const SyncSearchAttempt& ctx) {
+    if (ctx.sync_result.preamble_start_sample >= 0 &&
+        sync_noise_ref_rms_ > 0.0f) {
+        const size_t cs = std::min(
+            static_cast<size_t>(ctx.sync_result.preamble_start_sample),
+            ctx.search_buffer.size());
+        const size_t clen = std::min(
+            static_cast<size_t>(ctx.sync_result.interchirp_gap_start_sample >
+                                    ctx.sync_result.preamble_start_sample
+                                ? ctx.sync_result.interchirp_gap_start_sample -
+                                      ctx.sync_result.preamble_start_sample
+                                : 0),
+            ctx.search_buffer.size() - cs);
+        if (clen > 4800) {  // >=0.1 s of chirp
+            FIRFilter chirp_filter =
+                FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
+            const size_t skip = clen / 10;
+            for (size_t i = cs; i < cs + skip; ++i) {
+                chirp_filter.process(ctx.search_buffer[i]);
+            }
+            double sum_sq = 0.0;
+            for (size_t i = cs + skip; i < cs + clen; ++i) {
+                const float y = chirp_filter.process(ctx.search_buffer[i]);
+                sum_sq += static_cast<double>(y) * y;
+            }
+            const double p_c =
+                sum_sq / static_cast<double>(clen - skip);
+            const double p_n =
+                static_cast<double>(sync_noise_ref_rms_) *
+                static_cast<double>(sync_noise_ref_rms_);
+            if (p_n > 0.0 && p_c > 2.0 * p_n) {
+                // Since INV-MCDPSK-CHIRP-PEAK-001 a sender lifts its chirp to the
+                // burst's peak: up to +6 dB over the level this sample and every
+                // consumer of it (the entry cap, the SNR sanity test, the idle SNR)
+                // were calibrated on. The training symbols are not lifted, so the
+                // chirp's excess over the training, beyond the pre-lift design ratio
+                // (old chirp at 0.5 against N carriers at 1/N: N/4, +3.0 dB for the
+                // 8-carrier wideband profile), IS the sender's lift; it comes off
+                // here, so a lifting and a pre-lift sender read alike. Measured on the
+                // GUI gate before this: the lifted reading raised the Good-6 dB entry
+                // pick to 8-codeword frames and slowed 4 of 6 fading A/B pairs.
+                // Without a measurable training the largest lift is assumed
+                // (conservative: the cap only gets stricter). Measured chirp/training
+                // at the receiver: PING 2.97 dB pre-lift, 8.97 lifted (exact); a DBPSK
+                // CONNECT 4.99 / 8.74 (its training is trimmed by the control clip) and a
+                // 16-FSK CONNECT 5.88 / 5.88 read 2.0-2.9 dB under their pre-lift value:
+                // the frame type is unknown here, and the error is left on the
+                // conservative side.
+                double lift = 4.0;  // 6.02 dB, the most a PING's chirp is lifted
+                const auto* mcw =
+                    dynamic_cast<const MCDPSKWaveform*>(waveform_.get());
+                const size_t carriers =
+                    mcw ? static_cast<size_t>(std::max(1, mcw->getConfig().num_carriers))
+                        : 8;
+                const size_t sps = mcw ? static_cast<size_t>(std::max(
+                                             1, mcw->getConfig().samples_per_symbol))
+                                       : 1024;
+                const size_t training_len =
+                    (mcw ? static_cast<size_t>(std::max(
+                               1, mcw->getConfig().training_symbols))
+                         : 8) *
+                    sps;
+                if (ctx.sync_result.start_sample >= 0) {
+                    const size_t ts = static_cast<size_t>(ctx.sync_result.start_sample);
+                    const size_t tskip = training_len / 10;
+                    if (ts + training_len <= ctx.search_buffer.size() &&
+                        training_len > 2 * tskip) {
+                        FIRFilter train_filter =
+                            FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
+                        for (size_t i = ts; i < ts + tskip; ++i) {
+                            train_filter.process(ctx.search_buffer[i]);
+                        }
+                        double t_sq = 0.0;
+                        for (size_t i = ts + tskip; i < ts + training_len; ++i) {
+                            const float y = train_filter.process(ctx.search_buffer[i]);
+                            t_sq += static_cast<double>(y) * y;
+                        }
+                        const double p_t =
+                            t_sq / static_cast<double>(training_len - tskip);
+                        if (p_t > 1.5 * p_n) {
+                            const double design = static_cast<double>(carriers) / 4.0;
+                            const double measured = (p_c - p_n) / (p_t - p_n);
+                            lift = std::clamp(measured / design, 1.0, 4.0);
+                        }
+                    }
+                }
+                const double p_sig = (p_c - p_n) / lift;
+                notePhysicalSnrSample(static_cast<float>(
+                    10.0 * std::log10(p_sig / p_n)));
+                // The peer's measured received power: the idle SNR's signal
+                // reference (no assumed transmit level, INV-RX-LEVEL-001).
+                idle_noise_snr_estimator_.setSignalReferencePower(p_sig);
+            }
+        }
+    }
+}
+
+// Commits an accepted sync (the ring buffer mutex held): the frame's ring position (unless it
+// replays the last decoded one), its training position, the half-open CONNECT fallback and the
+// provisional air gate, the sync CFO, and SYNC_FOUND.
+void StreamingDecoder::commitSyncLocked(SyncSearchAttempt& ctx) {
+    // training_start was classified against total_fed_ before any accept
+    // side effect. READY is therefore a proof that this exact absolute
+    // sample is live; no clamp or modular-distance guess is involved.
+    sync_position_ = sync_controller_.ring_.absoluteToRingLocked(
+        ctx.training_start.detected_abs);
+
+    if (rejectReplayedSyncLocked()) {
         return;
     }
 
-    // Log timing: sync_controller_.ring_.total_fed_ tells us how much audio has arrived
-    float audio_sec = sync_controller_.ring_.total_fed_ / 48000.0f;
-    if (found || search_ms > 100) {  // Log if found or if search was slow
-        LOG_MODEM(INFO, "[%s] searchForSync: audio=%.2fs, search=%.1fms, found=%d, corr=%.3f",
-                  log_prefix_.c_str(), audio_sec, search_ms, found ? 1 : 0, sync_result.correlation);
+    // Provide absolute training position to waveform so initial CFO phase is aligned.
+    const size_t abs_training_pos =
+        sync_controller_.ring_.ringPosToAbsoluteLocked(sync_position_);
+    if (waveform_) {
+        waveform_->setAbsoluteTrainingPosition(abs_training_pos);
+    }
+    // Dual-listen chirp hint, listener side: a connected MC-DPSK chirp lock.
+    if (connected_ && mode_ == protocol::WaveformMode::MC_DPSK && chirp_lock_callback_) {
+        const size_t total = sync_controller_.ring_.total_fed_;
+        chirp_lock_callback_(total > abs_training_pos ? total - abs_training_pos : 0);
     }
 
-    if (found) {
-        // #70: the audio BEFORE the detected up-chirp START is ambient by
-        // construction — feed it to the idle-noise estimator (state is still
-        // SEARCHING here, so the candidate gate accepts it). The no-lock branch
-        // below only observes after a full search pass finds nothing, which
-        // never happens for a station that hears the peer's probe on its very
-        // first pass (fresh boot answering a handshake) — leaving the
-        // noise-relative PING gap test without a floor reference exactly when
-        // the responder needs it. Uses preamble_start_sample (frame start), NOT
-        // start_sample (training start — the two chirps before it are full-level
-        // signal and would poison the floor 2-3x high). BOOT-ONLY (hasEstimate
-        // gate): in steady state the true-idle passes are the clean source; a
-        // prefix can contain an undetected earlier transmission's tail, which
-        // would over-read the floor and widen the false-PING window. Cap at
-        // 1 s: five estimator windows, enough to go valid in one shot.
-        if (sync_result.preamble_start_sample > 0 &&
-            !idle_noise_snr_estimator_.hasEstimate()) {
-            const size_t chirp_off = std::min(
-                static_cast<size_t>(sync_result.preamble_start_sample),
-                search_buffer.size());
-            const size_t prefix = std::min(chirp_off, static_cast<size_t>(48000));
-            observeIdleNoiseCandidate(
-                search_buffer.data() + (chirp_off - prefix), prefix);
-        }
+    armHalfOpenConnectFallbackLocked(ctx, abs_training_pos);
+    const bool provisional_already_active =
+        burst_air_end_provisional_.load(std::memory_order_relaxed);
+    if (ctx.use_full_ofdm_anchor_search &&
+        (last_sync_expected_full_anchor_ || !provisional_already_active)) {
+        // The descriptor and the marked group head can both be lost while later
+        // duplicate DATA frames still decode through the classic per-frame path.
+        // Publish a conservative physical-air gate as soon as the expected full
+        // anchor is accepted; exact group geometry will replace it if framing
+        // succeeds. A later full-search LTS fallback must NOT move an already-live
+        // gate to that duplicate — its deadline stays anchored to the original
+        // physical turn. A genuine new chirp lock (`last_sync_expected...`) may
+        // replace it. Thus one early decode cannot key an ACK mid-burst.
+        // Only a dual chirp proves a STANDALONE frame at the anchor: a single OFDM
+        // frame always goes out behind a full chirp (StreamingEncoder::encodeBurst),
+        // while the frame-structure detector locks on any frame's LTS pair - after a
+        // fade took a group's head, on a member in mid-burst. Treated as chirp proof,
+        // that member's decode cleared this gate and its ACK keyed into the rest of
+        // the burst (GUI ITU Good 5 dB seed 44: anchor on the third of four frames,
+        // ACK 2.3 s before the sender's key-down; the fourth frame's sync was 47 ms
+        // away). The burst's last frame still ends the turn by its CRC-protected
+        // PHYSICAL_BURST_END (INV-ACK-TURN-001).
+        armProvisionalBurstAirGate(
+            static_cast<uint64_t>(abs_training_pos),
+            /*proven_full_chirp=*/last_sync_expected_full_anchor_ && !ctx.used_structure_anchor);
+    }
 
-        // Burst-time noise reference: in-band RMS of the silent inter-chirp gap
-        // of THIS frame. Correct on constant-noise channels (real radio, OTASim)
-        // AND on S:N-holding channel sims whose noise level tracks the signal
-        // (idle floor != burst floor there). Center 60% of the gap only:
-        // the skipped leading edge doubles as FIR-transient priming and dodges
-        // chirp ringing + multipath tails; the trailing edge dodges timing error.
-        sync_noise_ref_rms_ = 0.0f;
-        sync_noise_ref_samples_ = 0;
-        if (sync_result.interchirp_gap_len > 0 &&
-            sync_result.interchirp_gap_start_sample >= 0) {
-            const size_t gs = std::min(
-                static_cast<size_t>(sync_result.interchirp_gap_start_sample),
-                search_buffer.size());
-            const size_t glen = std::min(
-                static_cast<size_t>(sync_result.interchirp_gap_len),
-                search_buffer.size() - gs);
-            const size_t skip = glen / 5;
-            if (glen > 2 * skip + 480) {  // >=10 ms usable
-                FIRFilter ref_filter =
-                    FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
-                for (size_t i = gs; i < gs + skip; ++i) {
-                    ref_filter.process(search_buffer[i]);
-                }
-                double sum_sq = 0.0;
-                const size_t meas_end = gs + glen - skip;
-                for (size_t i = gs + skip; i < meas_end; ++i) {
-                    const float y = ref_filter.process(search_buffer[i]);
-                    sum_sq += static_cast<double>(y) * static_cast<double>(y);
-                }
-                sync_noise_ref_rms_ = static_cast<float>(
-                    std::sqrt(sum_sq / static_cast<double>(meas_end - gs - skip)));
-                sync_noise_ref_samples_ = meas_end - gs - skip;
-                // The CHIRP span is a channel power sample that survives fade
-                // nulls — the data-span physical correctly abstains in a trough
-                // (its anti-noise gate), which would leave the entry cap blind
-                // exactly where the affine boost is most dangerous (entry off a
-                // trough with an empty ring). Every dual-chirp anchor
-                // (PING, PONG, CONNECT, CONNECT_ACK) contributes one
-                // sample: in-band power of the up-chirp span vs THIS frame's
-                // gap noise ref, latched only ≥3 dB above it (a false lock on
-                // noise reads ~0 and is refused). Convention: chirp-referenced
-                // ≈ dial within ~1 dB (the reference power is chirp-dominated;
-                // the ring's consumers carry a 2 dB margin).
-                if (sync_result.preamble_start_sample >= 0 &&
-                    sync_noise_ref_rms_ > 0.0f) {
-                    const size_t cs = std::min(
-                        static_cast<size_t>(sync_result.preamble_start_sample),
-                        search_buffer.size());
-                    const size_t clen = std::min(
-                        static_cast<size_t>(sync_result.interchirp_gap_start_sample >
-                                                sync_result.preamble_start_sample
-                                            ? sync_result.interchirp_gap_start_sample -
-                                                  sync_result.preamble_start_sample
-                                            : 0),
-                        search_buffer.size() - cs);
-                    if (clen > 4800) {  // >=0.1 s of chirp
-                        FIRFilter chirp_filter =
-                            FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
-                        const size_t skip = clen / 10;
-                        for (size_t i = cs; i < cs + skip; ++i) {
-                            chirp_filter.process(search_buffer[i]);
-                        }
-                        double sum_sq = 0.0;
-                        for (size_t i = cs + skip; i < cs + clen; ++i) {
-                            const float y = chirp_filter.process(search_buffer[i]);
-                            sum_sq += static_cast<double>(y) * y;
-                        }
-                        const double p_c =
-                            sum_sq / static_cast<double>(clen - skip);
-                        const double p_n =
-                            static_cast<double>(sync_noise_ref_rms_) *
-                            static_cast<double>(sync_noise_ref_rms_);
-                        if (p_n > 0.0 && p_c > 2.0 * p_n) {
-                            // Since INV-MCDPSK-CHIRP-PEAK-001 a sender lifts its chirp to the
-                            // burst's peak: up to +6 dB over the level this sample and every
-                            // consumer of it (the entry cap, the SNR sanity test, the idle SNR)
-                            // were calibrated on. The training symbols are not lifted, so the
-                            // chirp's excess over the training, beyond the pre-lift design ratio
-                            // (old chirp at 0.5 against N carriers at 1/N: N/4, +3.0 dB for the
-                            // 8-carrier wideband profile), IS the sender's lift; it comes off
-                            // here, so a lifting and a pre-lift sender read alike. Measured on the
-                            // GUI gate before this: the lifted reading raised the Good-6 dB entry
-                            // pick to 8-codeword frames and slowed 4 of 6 fading A/B pairs.
-                            // Without a measurable training the largest lift is assumed
-                            // (conservative: the cap only gets stricter). Measured chirp/training
-                            // at the receiver: PING 2.97 dB pre-lift, 8.97 lifted (exact); a DBPSK
-                            // CONNECT 4.99 / 8.74 (its training is trimmed by the control clip) and a
-                            // 16-FSK CONNECT 5.88 / 5.88 read 2.0-2.9 dB under their pre-lift value:
-                            // the frame type is unknown here, and the error is left on the
-                            // conservative side.
-                            double lift = 4.0;  // 6.02 dB, the most a PING's chirp is lifted
-                            const auto* mcw =
-                                dynamic_cast<const MCDPSKWaveform*>(waveform_.get());
-                            const size_t carriers =
-                                mcw ? static_cast<size_t>(std::max(1, mcw->getConfig().num_carriers))
-                                    : 8;
-                            const size_t sps = mcw ? static_cast<size_t>(std::max(
-                                                         1, mcw->getConfig().samples_per_symbol))
-                                                   : 1024;
-                            const size_t training_len =
-                                (mcw ? static_cast<size_t>(std::max(
-                                           1, mcw->getConfig().training_symbols))
-                                     : 8) *
-                                sps;
-                            if (sync_result.start_sample >= 0) {
-                                const size_t ts = static_cast<size_t>(sync_result.start_sample);
-                                const size_t tskip = training_len / 10;
-                                if (ts + training_len <= search_buffer.size() &&
-                                    training_len > 2 * tskip) {
-                                    FIRFilter train_filter =
-                                        FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
-                                    for (size_t i = ts; i < ts + tskip; ++i) {
-                                        train_filter.process(search_buffer[i]);
-                                    }
-                                    double t_sq = 0.0;
-                                    for (size_t i = ts + tskip; i < ts + training_len; ++i) {
-                                        const float y = train_filter.process(search_buffer[i]);
-                                        t_sq += static_cast<double>(y) * y;
-                                    }
-                                    const double p_t =
-                                        t_sq / static_cast<double>(training_len - tskip);
-                                    if (p_t > 1.5 * p_n) {
-                                        const double design = static_cast<double>(carriers) / 4.0;
-                                        const double measured = (p_c - p_n) / (p_t - p_n);
-                                        lift = std::clamp(measured / design, 1.0, 4.0);
-                                    }
-                                }
-                            }
-                            const double p_sig = (p_c - p_n) / lift;
-                            notePhysicalSnrSample(static_cast<float>(
-                                10.0 * std::log10(p_sig / p_n)));
-                            // The peer's measured received power: the idle SNR's signal
-                            // reference (no assumed transmit level, INV-RX-LEVEL-001).
-                            idle_noise_snr_estimator_.setSignalReferencePower(p_sig);
-                        }
-                    }
-                }
-                // Hand THIS frame's burst-time noise reference to
-                // the waveform so its training-span decode computes the
-                // physical channel SNR (per-frame — no stale latch).
-                // ROBUST to S:N-tracking noise (measured on a bench): such noise
-                // BREATHES around bursts — the inter-chirp
-                // gap measured 0.021-0.035 vs a steady idle floor of 0.044
-                // (up to 6 dB quieter, 2x frame-to-frame swing), which made
-                // the physical readout unstable there. A noise estimate can
-                // read falsely LOW (tracker decay in silence) but the
-                // min-statistics idle floor bounds it from below, so the
-                // reference is the MAX of the two independent measurements.
-                // On constant-noise channels (real radios, OTASim) gap == floor
-                // and this is a no-op.
-                float used_ref = sync_noise_ref_rms_;
-                float idle_floor = 0.0f;
-                if (waveform_) {
-                    const auto ns = idle_noise_snr_estimator_.snapshot();
-                    if (ns.valid) idle_floor = ns.floor_noise_rms;
-                    if (ns.valid && ns.floor_noise_rms > used_ref) {
-                        used_ref = ns.floor_noise_rms;
-                    }
-                    waveform_->setNoiseReferenceRMS(used_ref);
-                }
-                LOG_MODEM(INFO,
-                          "[%s] burst-noise ref: rms=%.4f idle_floor=%.4f used=%.4f "
-                          "gap=[%zu+%zu..%zu) of buf=%zu",
-                          log_prefix_.c_str(), sync_noise_ref_rms_, idle_floor, used_ref, gs,
-                          skip, meas_end, search_buffer.size());
-            }
-        }
+    float new_cfo = syncCfoForAcceptedSync(ctx);
 
+    sync_cfo_ = new_cfo;
+    sync_snr_ =
+        chirpSyncQualityDb(ctx.sync_result.correlation, sync_controller_.ring_.noise_floor_);
+    sync_correlation_ = ctx.sync_result.correlation;
+    sync_gap_error_samples_ = ctx.sync_result.gap_error_samples;
+    sync_chirp_cfo_hz_ = ctx.sync_result.cfo_hz;
+    sync_start_time_ = std::chrono::steady_clock::now();
+    sync_wait_fed_ = sync_controller_.ring_.total_fed_;
+    sync_fed_at_sync_ = sync_wait_fed_;
+    pending_total_cw_ = 0;
+    sync_from_warm_timed_window_ = ctx.used_warm_timed_window;
+    sync_from_full_anchor_fallback_ = ctx.used_full_anchor_fallback;
+    sync_from_structure_anchor_ = ctx.used_structure_anchor;
+
+    state_ = DecoderState::SYNC_FOUND;
+    stampRxSignal();  // sync itself is RX evidence
+
+    if (!cfo_tracker_.established() && ctx.sync_result.correlation < CORR_DETECT_THRESHOLD) {
+        cfo_tracker_.storeProvisional(sync_cfo_);  // BUG-WEAK-CHIRP-ESTABLISHES-CFO
+    } else {
+        cfo_tracker_.store(sync_cfo_);
+    }
+
+    LOG_MODEM(INFO, "[%s] SYNC at pos=%zu, CFO=%.1f Hz, SNR=%.1f dB (%s)",
+              log_prefix_.c_str(), sync_position_, sync_cfo_, sync_snr_,
+              snrSourceToString(SNRSource::SYNC_QUALITY));
+
+    // NOTE: Do NOT advance sync_controller_.ring_.correlation_pos_ past the frame here.
+    // It was already advanced by CORRELATION_STEP at line 323 during search.
+    // The post-decode skip at decodeCurrentFrame() line 718 handles advancing
+    // past the decoded frame when we return to SEARCHING.
+    //
+    // Previously, this code jumped sync_controller_.ring_.correlation_pos_ past the entire frame,
+    // which could place it AHEAD of sync_controller_.ring_.write_pos_ in circular buffer space
+    // (especially after buffer wraps). This caused feedAudio()'s overflow
+    // check to compute unsearched ≈ buffer_size, triggering spurious
+    // buffer overflows and data loss during async decode.
+}
+
+// Anti-replay: a sync at the position of the last decoded frame (circular distance) is skipped.
+// True when it is.
+bool StreamingDecoder::rejectReplayedSyncLocked() {
+    if (last_decoded_sync_pos_ != SIZE_MAX) {
+        size_t d1 = (sync_position_ >= last_decoded_sync_pos_)
+            ? (sync_position_ - last_decoded_sync_pos_)
+            : (sync_controller_.ring_.buffer_capacity_samples_ - last_decoded_sync_pos_ + sync_position_);
+        size_t dist = std::min(d1, sync_controller_.ring_.buffer_capacity_samples_ - d1);
+        if (dist < 200) {
+            LOG_MODEM(INFO, "[%s] Anti-replay: duplicate sync at pos=%zu (prev=%zu), skipping",
+                      log_prefix_.c_str(), sync_position_, last_decoded_sync_pos_);
+            constexpr size_t SEARCH_BACKTRACK = 9600;
+            sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + SEARCH_BACKTRACK + CORRELATION_STEP);
+            return true;
+        }
+    }
+    return false;
+}
+
+// BUG-HALFOPEN-CONNECT: during the responder's half-open interval the
+// expected first OFDM full anchor may instead be the initiator repeating
+// its fixed-profile MC-DPSK CONNECT because CONNECT_ACK was lost.  Both
+// PHYs intentionally share the dual chirps and therefore the exact
+// training origin.  Retain only a REAL expected dual-chirp lock (never a
+// weak LTS/data fallback); processBuffer will make one bounded raw-ring
+// MC decode after every fixed CONNECT codeword has arrived.
+void StreamingDecoder::armHalfOpenConnectFallbackLocked(const SyncSearchAttempt& ctx,
+                                                        size_t abs_training_pos) {
+    if (last_sync_expected_full_anchor_ && !ctx.used_structure_anchor &&
+        handshake_confirmation_pending_.load(std::memory_order_acquire)) {
+        MultiCarrierDPSKConfig fallback_config = mc_dpsk_config_;
+        fallback_config.bits_per_symbol = 1;  // fixed handshake profile = DBPSK
+        const size_t coded_bits =
+            static_cast<size_t>(v2::kConnectFrameCodewords) *
+            v2::LDPC_CODEWORD_BITS;
+        const size_t bits_per_symbol = static_cast<size_t>(
+            std::max(1, fallback_config.num_carriers));
+        const size_t data_symbols =
+            (coded_bits + bits_per_symbol - 1) / bits_per_symbol;
+        const size_t required_samples =
+            (static_cast<size_t>(std::max(0, fallback_config.training_symbols)) +
+             1 + data_symbols) *
+            static_cast<size_t>(
+                std::max(1, fallback_config.samples_per_symbol));
+
+        pending_handshake_mcdpsk_connect_.valid = true;
+        pending_handshake_mcdpsk_connect_.generation = ctx.gen_at_start;
+        pending_handshake_mcdpsk_connect_.training_abs = abs_training_pos;
+        pending_handshake_mcdpsk_connect_.required_samples = required_samples;
+        pending_handshake_mcdpsk_connect_.cfo_hz = ctx.sync_result.cfo_hz;
+        pending_handshake_mcdpsk_connect_.correlation =
+            ctx.sync_result.correlation;
+        pending_handshake_mcdpsk_connect_.config = fallback_config;
+        pending_handshake_mcdpsk_connect_.measurements =
+            half_open_measurement_snapshot_;
+        LOG_MODEM(INFO,
+                  "[%s] Half-open CONNECT fallback armed at training_abs=%zu "
+                  "for %zu raw samples (corr=%.3f CFO=%.2f)",
+                  log_prefix_.c_str(), abs_training_pos, required_samples,
+                  ctx.sync_result.correlation, ctx.sync_result.cfo_hz);
+    }
+}
+
+// The accepted sync's CFO: the chirp reading (or the burst's own measurement on a cold decoder)
+// through the CFO tracker's chirp seeding.
+float StreamingDecoder::syncCfoForAcceptedSync(SyncSearchAttempt& ctx) {
+    // CFO handling: On fading channels, chirp-based CFO measurement can be corrupted
+    // by multipath (peaks shift differently for up vs down chirp).
+    // When connected, trust the established CFO and limit drift.
+    // §7 C-CFO-2: the chirp-CFO drift clamp now lives on the tracker — it reads its own tracked
+    // value as `known` and logs the clamp. On fading a multipath-distorted chirp can read a false
+    // CFO, so the per-frame drift is clamped to the established estimate.
+    // BUG-ANCHOR-CFO-KILL: the CONNECTED full-anchor re-anchor is a
+    // TIMING event — once the tracker is pilot-refined, its warm CFO (<0.1 Hz)
+    // beats the fade-jittered chirp gap estimate (sigma 0.3-1.15 Hz), whose
+    // sub-clamp phantoms kill ~25% of full-anchor groups at 16QAM (0/N, all
+    // frames, confident-but-rotated LLRs) vs 0% on the warm-LTS path. Cold /
+    // idle / PING / MC-DPSK / narrow keep full chirp trust (other arm + the
+    // pilot_seeded fallback inside).
+    // A detector that measured the burst's own CFO (structure acquisition: the LTS1->LTS2
+    // rotation; light-LTS sync: the pair's rotation) reports it beside the known value it
+    // searched at. With no measured CFO in the tracker (a cold decoder, a receiver that joined
+    // without a handshake) that measurement is the Stage-1 estimate, as the chirp is under
+    // INV-CFO-005: searching at the default 0 Hz and keeping it demodulated every frame
+    // off-frequency, past the LTS stage's 5 Hz correction bound (BUG-STRUCTURE-ACQ-DROPS-CFO).
+    // A burst that then fails revokes it (INV-CFO-006).
+    if (!cfo_tracker_.established() && std::isfinite(ctx.sync_result.measured_cfo_hz)) {
+        LOG_MODEM(INFO,
+                  "[%s] Acquisition CFO: no measured CFO yet - the burst's own %.2f Hz "
+                  "(searched at %.2f)",
+                  log_prefix_.c_str(), ctx.sync_result.measured_cfo_hz, ctx.sync_result.cfo_hz);
+        ctx.sync_result.cfo_hz = ctx.sync_result.measured_cfo_hz;
+    }
+    // A dual-chirp reading votes in the session's CFO reference (BUG-SESSION-CFO-SINGLE-CHIRP).
+    // Structure acquisition and warm LTS windows report the CFO they SEARCHED at (the tracked
+    // value) beside their own measurement: neither is a new chirp reading.
+    if (!ctx.used_structure_anchor && !ctx.used_warm_timed_window &&
+        !std::isfinite(ctx.sync_result.measured_cfo_hz)) {
+        cfo_tracker_.noteTrustedChirp(ctx.sync_result.cfo_hz, ctx.sync_result.correlation);
+    }
+    // A reading beyond the chirp's multipath phantom bound is a false peak or a real change of
+    // the link's frequency, never a phantom (INV-CFO-007).
+    const float phantom_bound_hz = chirpPhantomBoundHz();
+    float new_cfo = ctx.use_full_ofdm_anchor_search
+        ? cfo_tracker_.seedFromChirpConnectedAnchor(
+              ctx.sync_result.cfo_hz, ctx.sync_result.correlation, log_prefix_.c_str(),
+              phantom_bound_hz)
+        : cfo_tracker_.seedFromChirp(ctx.sync_result.cfo_hz, ctx.sync_result.correlation,
+                                     connected_, log_prefix_.c_str(), phantom_bound_hz);
+    // DIAG (ULTRA_DIAG_FORCE_SYNC_CFO=<Hz>, unset = inert): force every sync CFO to a known
+    // value — the simulator's true CFO — so a CFO-ESTIMATION error can be separated from a
+    // channel limit (the genie arm that root-caused BUG-LTS-CFO-SEED-GATE). Never on a radio.
+    if (const char* g = std::getenv("ULTRA_DIAG_FORCE_SYNC_CFO"); g && *g) {
+        LOG_MODEM(INFO, "[%s] DIAG force-sync-cfo: measured %.2f Hz (chirp %.2f) -> %.2f Hz",
+                  log_prefix_.c_str(), new_cfo, ctx.sync_result.cfo_hz, std::atof(g));
+        new_cfo = static_cast<float>(std::atof(g));
+    }
+    return new_cfo;
+}
+
+// A search pass that found nothing: a warm window's miss, and (only after a quiet spell) the
+// window's audio as an idle-noise candidate.
+void StreamingDecoder::noteSyncSearchMiss(const SyncSearchAttempt& ctx) {
+    if (ctx.used_warm_timed_window) {
         std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-
-        // training_start was classified against total_fed_ before any accept
-        // side effect. READY is therefore a proof that this exact absolute
-        // sample is live; no clamp or modular-distance guess is involved.
-        sync_position_ = sync_controller_.ring_.absoluteToRingLocked(
-            training_start.detected_abs);
-
-        // Anti-replay: reject sync at same position as last decoded frame (circular distance)
-        if (last_decoded_sync_pos_ != SIZE_MAX) {
-            size_t d1 = (sync_position_ >= last_decoded_sync_pos_)
-                ? (sync_position_ - last_decoded_sync_pos_)
-                : (sync_controller_.ring_.buffer_capacity_samples_ - last_decoded_sync_pos_ + sync_position_);
-            size_t dist = std::min(d1, sync_controller_.ring_.buffer_capacity_samples_ - d1);
-            if (dist < 200) {
-                LOG_MODEM(INFO, "[%s] Anti-replay: duplicate sync at pos=%zu (prev=%zu), skipping",
-                          log_prefix_.c_str(), sync_position_, last_decoded_sync_pos_);
-                constexpr size_t SEARCH_BACKTRACK = 9600;
-                sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + SEARCH_BACKTRACK + CORRELATION_STEP);
-                return;
-            }
-        }
-
-        // Provide absolute training position to waveform so initial CFO phase is aligned.
-        const size_t abs_training_pos =
-            sync_controller_.ring_.ringPosToAbsoluteLocked(sync_position_);
-        if (waveform_) {
-            waveform_->setAbsoluteTrainingPosition(abs_training_pos);
-        }
-        // Dual-listen chirp hint, listener side: a connected MC-DPSK chirp lock.
-        if (connected_ && mode_ == protocol::WaveformMode::MC_DPSK && chirp_lock_callback_) {
-            const size_t total = sync_controller_.ring_.total_fed_;
-            chirp_lock_callback_(total > abs_training_pos ? total - abs_training_pos : 0);
-        }
-
-        // BUG-HALFOPEN-CONNECT: during the responder's half-open interval the
-        // expected first OFDM full anchor may instead be the initiator repeating
-        // its fixed-profile MC-DPSK CONNECT because CONNECT_ACK was lost.  Both
-        // PHYs intentionally share the dual chirps and therefore the exact
-        // training origin.  Retain only a REAL expected dual-chirp lock (never a
-        // weak LTS/data fallback); processBuffer will make one bounded raw-ring
-        // MC decode after every fixed CONNECT codeword has arrived.
-        if (last_sync_expected_full_anchor_ && !used_structure_anchor &&
-            handshake_confirmation_pending_.load(std::memory_order_acquire)) {
-            MultiCarrierDPSKConfig fallback_config = mc_dpsk_config_;
-            fallback_config.bits_per_symbol = 1;  // fixed handshake profile = DBPSK
-            const size_t coded_bits =
-                static_cast<size_t>(v2::kConnectFrameCodewords) *
-                v2::LDPC_CODEWORD_BITS;
-            const size_t bits_per_symbol = static_cast<size_t>(
-                std::max(1, fallback_config.num_carriers));
-            const size_t data_symbols =
-                (coded_bits + bits_per_symbol - 1) / bits_per_symbol;
-            const size_t required_samples =
-                (static_cast<size_t>(std::max(0, fallback_config.training_symbols)) +
-                 1 + data_symbols) *
-                static_cast<size_t>(
-                    std::max(1, fallback_config.samples_per_symbol));
-
-            pending_handshake_mcdpsk_connect_.valid = true;
-            pending_handshake_mcdpsk_connect_.generation = gen_at_start;
-            pending_handshake_mcdpsk_connect_.training_abs = abs_training_pos;
-            pending_handshake_mcdpsk_connect_.required_samples = required_samples;
-            pending_handshake_mcdpsk_connect_.cfo_hz = sync_result.cfo_hz;
-            pending_handshake_mcdpsk_connect_.correlation =
-                sync_result.correlation;
-            pending_handshake_mcdpsk_connect_.config = fallback_config;
-            pending_handshake_mcdpsk_connect_.measurements =
-                half_open_measurement_snapshot_;
-            LOG_MODEM(INFO,
-                      "[%s] Half-open CONNECT fallback armed at training_abs=%zu "
-                      "for %zu raw samples (corr=%.3f CFO=%.2f)",
-                      log_prefix_.c_str(), abs_training_pos, required_samples,
-                      sync_result.correlation, sync_result.cfo_hz);
-        }
-        const bool provisional_already_active =
-            burst_air_end_provisional_.load(std::memory_order_relaxed);
-        if (use_full_ofdm_anchor_search &&
-            (last_sync_expected_full_anchor_ || !provisional_already_active)) {
-            // The descriptor and the marked group head can both be lost while later
-            // duplicate DATA frames still decode through the classic per-frame path.
-            // Publish a conservative physical-air gate as soon as the expected full
-            // anchor is accepted; exact group geometry will replace it if framing
-            // succeeds. A later full-search LTS fallback must NOT move an already-live
-            // gate to that duplicate — its deadline stays anchored to the original
-            // physical turn. A genuine new chirp lock (`last_sync_expected...`) may
-            // replace it. Thus one early decode cannot key an ACK mid-burst.
-            // Only a dual chirp proves a STANDALONE frame at the anchor: a single OFDM
-            // frame always goes out behind a full chirp (StreamingEncoder::encodeBurst),
-            // while the frame-structure detector locks on any frame's LTS pair - after a
-            // fade took a group's head, on a member in mid-burst. Treated as chirp proof,
-            // that member's decode cleared this gate and its ACK keyed into the rest of
-            // the burst (GUI ITU Good 5 dB seed 44: anchor on the third of four frames,
-            // ACK 2.3 s before the sender's key-down; the fourth frame's sync was 47 ms
-            // away). The burst's last frame still ends the turn by its CRC-protected
-            // PHYSICAL_BURST_END (INV-ACK-TURN-001).
-            armProvisionalBurstAirGate(
-                static_cast<uint64_t>(abs_training_pos),
-                /*proven_full_chirp=*/last_sync_expected_full_anchor_ && !used_structure_anchor);
-        }
-
-        // CFO handling: On fading channels, chirp-based CFO measurement can be corrupted
-        // by multipath (peaks shift differently for up vs down chirp).
-        // When connected, trust the established CFO and limit drift.
-        // §7 C-CFO-2: the chirp-CFO drift clamp now lives on the tracker — it reads its own tracked
-        // value as `known` and logs the clamp. On fading a multipath-distorted chirp can read a false
-        // CFO, so the per-frame drift is clamped to the established estimate.
-        // BUG-ANCHOR-CFO-KILL: the CONNECTED full-anchor re-anchor is a
-        // TIMING event — once the tracker is pilot-refined, its warm CFO (<0.1 Hz)
-        // beats the fade-jittered chirp gap estimate (sigma 0.3-1.15 Hz), whose
-        // sub-clamp phantoms kill ~25% of full-anchor groups at 16QAM (0/N, all
-        // frames, confident-but-rotated LLRs) vs 0% on the warm-LTS path. Cold /
-        // idle / PING / MC-DPSK / narrow keep full chirp trust (other arm + the
-        // pilot_seeded fallback inside).
-        // A detector that measured the burst's own CFO (structure acquisition: the LTS1->LTS2
-        // rotation; light-LTS sync: the pair's rotation) reports it beside the known value it
-        // searched at. With no measured CFO in the tracker (a cold decoder, a receiver that joined
-        // without a handshake) that measurement is the Stage-1 estimate, as the chirp is under
-        // INV-CFO-005: searching at the default 0 Hz and keeping it demodulated every frame
-        // off-frequency, past the LTS stage's 5 Hz correction bound (BUG-STRUCTURE-ACQ-DROPS-CFO).
-        // A burst that then fails revokes it (INV-CFO-006).
-        if (!cfo_tracker_.established() && std::isfinite(sync_result.measured_cfo_hz)) {
-            LOG_MODEM(INFO,
-                      "[%s] Acquisition CFO: no measured CFO yet - the burst's own %.2f Hz "
-                      "(searched at %.2f)",
-                      log_prefix_.c_str(), sync_result.measured_cfo_hz, sync_result.cfo_hz);
-            sync_result.cfo_hz = sync_result.measured_cfo_hz;
-        }
-        // A dual-chirp reading votes in the session's CFO reference (BUG-SESSION-CFO-SINGLE-CHIRP).
-        // Structure acquisition and warm LTS windows report the CFO they SEARCHED at (the tracked
-        // value) beside their own measurement: neither is a new chirp reading.
-        if (!used_structure_anchor && !used_warm_timed_window &&
-            !std::isfinite(sync_result.measured_cfo_hz)) {
-            cfo_tracker_.noteTrustedChirp(sync_result.cfo_hz, sync_result.correlation);
-        }
-        // A reading beyond the chirp's multipath phantom bound is a false peak or a real change of
-        // the link's frequency, never a phantom (INV-CFO-007).
-        const float phantom_bound_hz = chirpPhantomBoundHz();
-        float new_cfo = use_full_ofdm_anchor_search
-            ? cfo_tracker_.seedFromChirpConnectedAnchor(
-                  sync_result.cfo_hz, sync_result.correlation, log_prefix_.c_str(),
-                  phantom_bound_hz)
-            : cfo_tracker_.seedFromChirp(sync_result.cfo_hz, sync_result.correlation,
-                                         connected_, log_prefix_.c_str(), phantom_bound_hz);
-        // DIAG (ULTRA_DIAG_FORCE_SYNC_CFO=<Hz>, unset = inert): force every sync CFO to a known
-        // value — the simulator's true CFO — so a CFO-ESTIMATION error can be separated from a
-        // channel limit (the genie arm that root-caused BUG-LTS-CFO-SEED-GATE). Never on a radio.
-        if (const char* g = std::getenv("ULTRA_DIAG_FORCE_SYNC_CFO"); g && *g) {
-            LOG_MODEM(INFO, "[%s] DIAG force-sync-cfo: measured %.2f Hz (chirp %.2f) -> %.2f Hz",
-                      log_prefix_.c_str(), new_cfo, sync_result.cfo_hz, std::atof(g));
-            new_cfo = static_cast<float>(std::atof(g));
-        }
-
-        sync_cfo_ = new_cfo;
-        sync_snr_ = chirpSyncQualityDb(sync_result.correlation, sync_controller_.ring_.noise_floor_);
-        sync_correlation_ = sync_result.correlation;
-        sync_gap_error_samples_ = sync_result.gap_error_samples;
-        sync_chirp_cfo_hz_ = sync_result.cfo_hz;
-        sync_start_time_ = std::chrono::steady_clock::now();
-        sync_wait_fed_ = sync_controller_.ring_.total_fed_;
-        sync_fed_at_sync_ = sync_wait_fed_;
-        pending_total_cw_ = 0;
-        sync_from_warm_timed_window_ = used_warm_timed_window;
-        sync_from_full_anchor_fallback_ = used_full_anchor_fallback;
-        sync_from_structure_anchor_ = used_structure_anchor;
-
-        state_ = DecoderState::SYNC_FOUND;
-        stampRxSignal();  // sync itself is RX evidence
-
-        if (!cfo_tracker_.established() && sync_result.correlation < CORR_DETECT_THRESHOLD) {
-            cfo_tracker_.storeProvisional(sync_cfo_);  // BUG-WEAK-CHIRP-ESTABLISHES-CFO
-        } else {
-            cfo_tracker_.store(sync_cfo_);
-        }
-
-        LOG_MODEM(INFO, "[%s] SYNC at pos=%zu, CFO=%.1f Hz, SNR=%.1f dB (%s)",
-                  log_prefix_.c_str(), sync_position_, sync_cfo_, sync_snr_,
-                  snrSourceToString(SNRSource::SYNC_QUALITY));
-
-        // NOTE: Do NOT advance sync_controller_.ring_.correlation_pos_ past the frame here.
-        // It was already advanced by CORRELATION_STEP at line 323 during search.
-        // The post-decode skip at decodeCurrentFrame() line 718 handles advancing
-        // past the decoded frame when we return to SEARCHING.
-        //
-        // Previously, this code jumped sync_controller_.ring_.correlation_pos_ past the entire frame,
-        // which could place it AHEAD of sync_controller_.ring_.write_pos_ in circular buffer space
-        // (especially after buffer wraps). This caused feedAudio()'s overflow
-        // check to compute unsearched ≈ buffer_size, triggering spurious
-        // buffer overflows and data loss during async decode.
-    } else if (!search_buffer.empty()) {
-        if (used_warm_timed_window) {
-            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-            sync_controller_.ring_.setSearchFloorLocked(warm_narrow_end_abs);
-            noteFrameArrivalSyncMissLocked();
-            LOG_MODEM(INFO,
-                      "[%s] warm-sync: no LTS in %s expected window, misses=%d confidence=%.2f",
-                      log_prefix_.c_str(),
-                      used_warm_narrow_window ? "narrow" : "degraded",
-                      sync_controller_.consecutiveSyncMisses(),
-                      sync_controller_.frameArrivalConfidence());
-        }
-        // IDLE-NOISE ADMISSION GATE. This branch runs when the sync search found
-        // NO frame — which during an ACTIVE exchange does not mean the air is quiet. The buffer
-        // can hold this station's own tone-burst ACK tail, the multipath echo of the burst just
-        // received, or a burst the search simply failed to lock. Feeding those in as "idle
-        // noise" puts SIGNAL into the floor: the reference can ratchet ~24 dB above what a
-        // 20 dB S:N channel can physically produce and pin the ALC at a false LOW for the whole
-        // transfer, which drives the sender to ramp TX drive into compression on a real radio.
-        //
-        // Only observe when the decoder has seen NO RX activity recently. stampRxSignal() is
-        // stamped on every sync/frame event, so this is decoder EVIDENCE of quiet, not a guess.
-        // The window is one burst cycle (~12 s) so it also covers our own ACK and its echo.
-        // Site 1 above is already guarded this way in spirit ("BOOT-ONLY ... a prefix can
-        // contain an undetected earlier transmission's tail, which would over-read the floor").
-        constexpr int64_t kIdleQuietMs = 12000;
-        if (!rxSignalActiveWithin(kIdleQuietMs)) {
-            const size_t idle_count = std::min(search_buffer.size(), CORRELATION_STEP);
-            observeIdleNoiseCandidate(search_buffer.data(), idle_count);
-        }
+        sync_controller_.ring_.setSearchFloorLocked(ctx.warm_narrow_end_abs);
+        noteFrameArrivalSyncMissLocked();
+        LOG_MODEM(INFO,
+                  "[%s] warm-sync: no LTS in %s expected window, misses=%d confidence=%.2f",
+                  log_prefix_.c_str(),
+                  ctx.used_warm_narrow_window ? "narrow" : "degraded",
+                  sync_controller_.consecutiveSyncMisses(),
+                  sync_controller_.frameArrivalConfidence());
+    }
+    // IDLE-NOISE ADMISSION GATE. This branch runs when the sync search found
+    // NO frame — which during an ACTIVE exchange does not mean the air is quiet. The buffer
+    // can hold this station's own tone-burst ACK tail, the multipath echo of the burst just
+    // received, or a burst the search simply failed to lock. Feeding those in as "idle
+    // noise" puts SIGNAL into the floor: the reference can ratchet ~24 dB above what a
+    // 20 dB S:N channel can physically produce and pin the ALC at a false LOW for the whole
+    // transfer, which drives the sender to ramp TX drive into compression on a real radio.
+    //
+    // Only observe when the decoder has seen NO RX activity recently. stampRxSignal() is
+    // stamped on every sync/frame event, so this is decoder EVIDENCE of quiet, not a guess.
+    // The window is one burst cycle (~12 s) so it also covers our own ACK and its echo.
+    // Site 1 above is already guarded this way in spirit ("BOOT-ONLY ... a prefix can
+    // contain an undetected earlier transmission's tail, which would over-read the floor").
+    constexpr int64_t kIdleQuietMs = 12000;
+    if (!rxSignalActiveWithin(kIdleQuietMs)) {
+        const size_t idle_count = std::min(ctx.search_buffer.size(), CORRELATION_STEP);
+        observeIdleNoiseCandidate(ctx.search_buffer.data(), idle_count);
     }
 }
 

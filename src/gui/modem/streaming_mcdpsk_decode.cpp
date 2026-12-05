@@ -1043,114 +1043,12 @@ DecodeResult StreamingDecoder::decodeMCDPSKFrameImpl(const std::vector<float>& s
 
     frame_decoder_.codec_->setRate(rate);
 
-    auto tryFixedConnectFrame = [&]() -> DecodeResult {
-        DecodeResult fixed;
-        fixed.snr_db = snr;
-        fixed.snr_source = SNRSource::SYNC_QUALITY;
-        fixed.sync_quality_db = snr;
-        fixed.cfo_hz = cfo;
-
-        const int cw_count = v2::kConnectFrameCodewords;
-        const size_t frame_bits =
-            static_cast<size_t>(fec::FrameInterleaver::totalFrameBits(cw_count));
-        if (soft_bits.size() < frame_bits) {
-            return fixed;
-        }
-
-        auto status = v2::decodeFixedFrame(soft_bits, CodeRate::R1_4, cw_count);
-        for (size_t i = 0; i < status.decoded.size(); ++i) {
-            if (status.decoded[i]) {
-                fixed.codewords_ok++;
-            } else {
-                fixed.codewords_failed++;
-            }
-        }
-        if (!status.allSuccess()) {
-            // The same span as the M-FSK handshake frame (handshake_mfsk.hpp): one R1/2 codeword
-            // over 16-FSK. The receiver cannot tell the payload modulation before a CRC passes.
-            auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
-            if (!mc || !handshake_mfsk::fits(mc_dpsk_config_)) {
-                return fixed;
-            }
-            const size_t handshake_symbols =
-                static_cast<size_t>(v2::kHandshakeMfskCodewords) *
-                static_cast<size_t>(v2::LDPC_CODEWORD_BITS) /
-                static_cast<size_t>(handshake_mfsk::bitsPerTone());
-            const auto mfsk_bits =
-                mc->mfskSoftBitsOfLastFrame(v2::kHandshakeMfskTones, handshake_symbols);
-            const size_t mfsk_frame_bits = static_cast<size_t>(
-                fec::FrameInterleaver::totalFrameBits(v2::kHandshakeMfskCodewords));
-            if (mfsk_bits.size() < mfsk_frame_bits) {
-                return fixed;
-            }
-            auto mstatus = v2::decodeFixedFrame(mfsk_bits, v2::kHandshakeMfskRate,
-                                                v2::kHandshakeMfskCodewords);
-            if (!mstatus.allSuccess()) {
-                const double sig_z = handshake_mfsk::signatureZ(mc->lastMfskObservation());
-                last_handshake_signature_z_ = std::max(last_handshake_signature_z_, sig_z);
-                const std::vector<float> combined =
-                    sig_z >= handshake_mfsk::kSignatureStoreZ
-                        ? combineHandshakeMfskCopies(mfsk_bits, mc->lastMfskObservation())
-                        : std::vector<float>{};
-                if (sig_z < handshake_mfsk::kSignatureStoreZ) {
-                    LOG_MODEM(INFO, "[%s] M-FSK span without the handshake signature (z=%.1f): "
-                                    "not kept for combining",
-                              log_prefix_.c_str(), sig_z);
-                }
-                if (!combined.empty()) {
-                    mstatus = v2::decodeFixedFrame(combined, v2::kHandshakeMfskRate,
-                                                   v2::kHandshakeMfskCodewords);
-                }
-            }
-            if (!mstatus.allSuccess()) {
-                LOG_MODEM(INFO, "[%s] M-FSK handshake decode failed too", log_prefix_.c_str());
-                return fixed;
-            }
-            Bytes assembled = mstatus.reassemble();
-            auto hdr = v2::parseHeader(assembled);
-            if (!hdr.valid || !v2::isConnectFrame(hdr.type)) {
-                return fixed;
-            }
-            noteHandshakeMfskDecoded(assembled);
-            mc->adoptPendingMfskReading();
-            DecodeResult mfsk_ok;
-            mfsk_ok.snr_db = snr;
-            mfsk_ok.snr_source = SNRSource::SYNC_QUALITY;
-            mfsk_ok.sync_quality_db = snr;
-            mfsk_ok.cfo_hz = cfo;
-            mfsk_ok.success = true;
-            mfsk_ok.handshake_mfsk = true;
-            mfsk_ok.codewords_ok = v2::kHandshakeMfskCodewords;
-            mfsk_ok.frame_data = std::move(assembled);
-            mfsk_ok.frame_type = hdr.type;
-            LOG_MODEM(INFO, "[%s] M-FSK handshake frame decode SUCCESS (%d-FSK %s, DBPSK %d/%d CWs)",
-                      log_prefix_.c_str(), v2::kHandshakeMfskTones,
-                      codeRateToString(v2::kHandshakeMfskRate), fixed.codewords_ok,
-                      fixed.codewords_ok + fixed.codewords_failed);
-            return mfsk_ok;
-        }
-
-        Bytes assembled = status.reassemble();
-        auto hdr = v2::parseHeader(assembled);
-        if (!hdr.valid || !v2::isConnectFrame(hdr.type)) {
-            return fixed;
-        }
-
-        fixed.success = true;
-        fixed.frame_data = std::move(assembled);
-        fixed.frame_type = hdr.type;
-        LOG_MODEM(INFO, "[%s] MC-DPSK fixed CONNECT decode SUCCESS (%d/%d CWs)",
-                  log_prefix_.c_str(), fixed.codewords_ok,
-                  fixed.codewords_ok + fixed.codewords_failed);
-        return fixed;
-    };
-
     // Decode CW0 (header codeword)
     std::vector<float> cw0_bits(soft_bits.begin(), soft_bits.begin() + LDPC_BLOCK);
     auto [ok0, data0] = frame_decoder_.codec_->decode(cw0_bits);
 
     if (!ok0 || data0.size() < 2 || data0[0] != 0x55 || data0[1] != 0x4C) {
-        auto fixed = tryFixedConnectFrame();
+        auto fixed = decodeFixedConnectFrame(soft_bits, snr, cfo);
         if (fixed.success) {
             return fixed;
         }
@@ -1166,34 +1064,12 @@ DecodeResult StreamingDecoder::decodeMCDPSKFrameImpl(const std::vector<float>& s
     // Parse header
     auto hdr = v2::parseHeader(data0);
     if (!hdr.valid) {
-        auto fixed = tryFixedConnectFrame();
+        auto fixed = decodeFixedConnectFrame(soft_bits, snr, cfo);
         if (fixed.success) {
             return fixed;
         }
         // Log CRC details for control frames (ACK, etc.)
-        if (data0.size() >= 20) {
-            uint16_t received_crc = (static_cast<uint16_t>(data0[18]) << 8) | data0[19];
-
-            // Full 18 bytes
-            uint8_t full18[18];
-            for (int i = 0; i < 18; i++) full18[i] = data0[i];
-            uint16_t calc18 = v2::ControlFrame::calculateCRC(full18, 18);
-
-            // Print all 20 bytes for inspection
-            LOG_MODEM(INFO, "[%s] MC-DPSK: CRC fail - rcv=0x%04X calc18=0x%04X",
-                      log_prefix_.c_str(), received_crc, calc18);
-            LOG_MODEM(INFO, "[%s] MC-DPSK: bytes[0-9]  = %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X",
-                      log_prefix_.c_str(),
-                      data0[0], data0[1], data0[2], data0[3], data0[4],
-                      data0[5], data0[6], data0[7], data0[8], data0[9]);
-            LOG_MODEM(INFO, "[%s] MC-DPSK: bytes[10-19] = %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X",
-                      log_prefix_.c_str(),
-                      data0[10], data0[11], data0[12], data0[13], data0[14],
-                      data0[15], data0[16], data0[17], data0[18], data0[19]);
-        } else {
-            LOG_MODEM(INFO, "[%s] MC-DPSK: Header invalid - data too small (%zu bytes)",
-                      log_prefix_.c_str(), data0.size());
-        }
+        logMcDpskHeaderCrcFailure(data0);
         return result;
     }
 
@@ -1213,6 +1089,144 @@ DecodeResult StreamingDecoder::decodeMCDPSKFrameImpl(const std::vector<float>& s
     result.frame_data = data0;
     LOG_MODEM(DEBUG, "[%s] MC-DPSK: Control frame (1 CW) decoded", log_prefix_.c_str());
     return result;
+}
+
+// The fixed-profile CONNECT frame (R1/4, kConnectFrameCodewords) on the same slice, and the M-FSK
+// handshake frame over the same span when that fails.
+DecodeResult StreamingDecoder::decodeFixedConnectFrame(const std::vector<float>& soft_bits,
+                                                       float snr, float cfo) {
+    DecodeResult fixed;
+    fixed.snr_db = snr;
+    fixed.snr_source = SNRSource::SYNC_QUALITY;
+    fixed.sync_quality_db = snr;
+    fixed.cfo_hz = cfo;
+
+    const int cw_count = v2::kConnectFrameCodewords;
+    const size_t frame_bits =
+        static_cast<size_t>(fec::FrameInterleaver::totalFrameBits(cw_count));
+    if (soft_bits.size() < frame_bits) {
+        return fixed;
+    }
+
+    auto status = v2::decodeFixedFrame(soft_bits, CodeRate::R1_4, cw_count);
+    for (size_t i = 0; i < status.decoded.size(); ++i) {
+        if (status.decoded[i]) {
+            fixed.codewords_ok++;
+        } else {
+            fixed.codewords_failed++;
+        }
+    }
+    if (!status.allSuccess()) {
+        return decodeHandshakeMfskFrame(fixed, snr, cfo);
+    }
+
+    Bytes assembled = status.reassemble();
+    auto hdr = v2::parseHeader(assembled);
+    if (!hdr.valid || !v2::isConnectFrame(hdr.type)) {
+        return fixed;
+    }
+
+    fixed.success = true;
+    fixed.frame_data = std::move(assembled);
+    fixed.frame_type = hdr.type;
+    LOG_MODEM(INFO, "[%s] MC-DPSK fixed CONNECT decode SUCCESS (%d/%d CWs)",
+              log_prefix_.c_str(), fixed.codewords_ok,
+              fixed.codewords_ok + fixed.codewords_failed);
+    return fixed;
+}
+
+// The same span as the M-FSK handshake frame (handshake_mfsk.hpp): one R1/2 codeword
+// over 16-FSK. The receiver cannot tell the payload modulation before a CRC passes.
+// Returns the M-FSK frame, or the failed fixed CONNECT decode (fixed) when it does not decode either.
+DecodeResult StreamingDecoder::decodeHandshakeMfskFrame(const DecodeResult& fixed, float snr,
+                                                        float cfo) {
+    auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
+    if (!mc || !handshake_mfsk::fits(mc_dpsk_config_)) {
+        return fixed;
+    }
+    const size_t handshake_symbols =
+        static_cast<size_t>(v2::kHandshakeMfskCodewords) *
+        static_cast<size_t>(v2::LDPC_CODEWORD_BITS) /
+        static_cast<size_t>(handshake_mfsk::bitsPerTone());
+    const auto mfsk_bits =
+        mc->mfskSoftBitsOfLastFrame(v2::kHandshakeMfskTones, handshake_symbols);
+    const size_t mfsk_frame_bits = static_cast<size_t>(
+        fec::FrameInterleaver::totalFrameBits(v2::kHandshakeMfskCodewords));
+    if (mfsk_bits.size() < mfsk_frame_bits) {
+        return fixed;
+    }
+    auto mstatus = v2::decodeFixedFrame(mfsk_bits, v2::kHandshakeMfskRate,
+                                        v2::kHandshakeMfskCodewords);
+    if (!mstatus.allSuccess()) {
+        const double sig_z = handshake_mfsk::signatureZ(mc->lastMfskObservation());
+        last_handshake_signature_z_ = std::max(last_handshake_signature_z_, sig_z);
+        const std::vector<float> combined =
+            sig_z >= handshake_mfsk::kSignatureStoreZ
+                ? combineHandshakeMfskCopies(mfsk_bits, mc->lastMfskObservation())
+                : std::vector<float>{};
+        if (sig_z < handshake_mfsk::kSignatureStoreZ) {
+            LOG_MODEM(INFO, "[%s] M-FSK span without the handshake signature (z=%.1f): "
+                            "not kept for combining",
+                      log_prefix_.c_str(), sig_z);
+        }
+        if (!combined.empty()) {
+            mstatus = v2::decodeFixedFrame(combined, v2::kHandshakeMfskRate,
+                                           v2::kHandshakeMfskCodewords);
+        }
+    }
+    if (!mstatus.allSuccess()) {
+        LOG_MODEM(INFO, "[%s] M-FSK handshake decode failed too", log_prefix_.c_str());
+        return fixed;
+    }
+    Bytes assembled = mstatus.reassemble();
+    auto hdr = v2::parseHeader(assembled);
+    if (!hdr.valid || !v2::isConnectFrame(hdr.type)) {
+        return fixed;
+    }
+    noteHandshakeMfskDecoded(assembled);
+    mc->adoptPendingMfskReading();
+    DecodeResult mfsk_ok;
+    mfsk_ok.snr_db = snr;
+    mfsk_ok.snr_source = SNRSource::SYNC_QUALITY;
+    mfsk_ok.sync_quality_db = snr;
+    mfsk_ok.cfo_hz = cfo;
+    mfsk_ok.success = true;
+    mfsk_ok.handshake_mfsk = true;
+    mfsk_ok.codewords_ok = v2::kHandshakeMfskCodewords;
+    mfsk_ok.frame_data = std::move(assembled);
+    mfsk_ok.frame_type = hdr.type;
+    LOG_MODEM(INFO, "[%s] M-FSK handshake frame decode SUCCESS (%d-FSK %s, DBPSK %d/%d CWs)",
+              log_prefix_.c_str(), v2::kHandshakeMfskTones,
+              codeRateToString(v2::kHandshakeMfskRate), fixed.codewords_ok,
+              fixed.codewords_ok + fixed.codewords_failed);
+    return mfsk_ok;
+}
+
+// The CRC details of an MC-DPSK header codeword that decoded to a header that failed its check.
+void StreamingDecoder::logMcDpskHeaderCrcFailure(const Bytes& data0) {
+    if (data0.size() >= 20) {
+        uint16_t received_crc = (static_cast<uint16_t>(data0[18]) << 8) | data0[19];
+
+        // Full 18 bytes
+        uint8_t full18[18];
+        for (int i = 0; i < 18; i++) full18[i] = data0[i];
+        uint16_t calc18 = v2::ControlFrame::calculateCRC(full18, 18);
+
+        // Print all 20 bytes for inspection
+        LOG_MODEM(INFO, "[%s] MC-DPSK: CRC fail - rcv=0x%04X calc18=0x%04X",
+                  log_prefix_.c_str(), received_crc, calc18);
+        LOG_MODEM(INFO, "[%s] MC-DPSK: bytes[0-9]  = %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X",
+                  log_prefix_.c_str(),
+                  data0[0], data0[1], data0[2], data0[3], data0[4],
+                  data0[5], data0[6], data0[7], data0[8], data0[9]);
+        LOG_MODEM(INFO, "[%s] MC-DPSK: bytes[10-19] = %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X",
+                  log_prefix_.c_str(),
+                  data0[10], data0[11], data0[12], data0[13], data0[14],
+                  data0[15], data0[16], data0[17], data0[18], data0[19]);
+    } else {
+        LOG_MODEM(INFO, "[%s] MC-DPSK: Header invalid - data too small (%zu bytes)",
+                  log_prefix_.c_str(), data0.size());
+    }
 }
 
 } // namespace gui

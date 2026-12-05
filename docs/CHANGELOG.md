@@ -89,6 +89,49 @@ top of each new file.
   `connection_policy.hpp:785/782/792` refs (stale before the split) now point to
   `connection_policy_rungs.hpp:128/138` and `connection_policy_timing.hpp:68`.
 
+## 2026-12-05: the receive-decode path split into named stages (pure extraction, no behaviour change)
+
+**Problem:** the decoder's main receive path was unreadable: `StreamingDecoder::decodeCurrentFrame`
+was one 2360-line function that interleaved the PING window, the connected OFDM control-first peek
+and burst descriptors, the MC-DPSK first-frame stages, false-lock gates, burst arming, peek
+escalation, the frame decode with its recoveries, delivery and diagnostics, all sharing ~25 locals
+and four capturing lambdas. `searchForSync` (899 lines), `decodeFrame` (428), `finalizeBurstGroup`
+(404), `tryDemodulateNextBurstFrame` (264), `populateDecodeMetrics` (241), `accumulateBurstFrames`
+(210) and `decodeMCDPSKFrameImpl` (201) had the same shape.
+
+**Change (pure extraction):** each stage is a private member with a name that says what it does and
+a short WHAT/WHY comment; the statements, their order, every condition, log line, lock scope and
+callback are unchanged. The frame a decode works on is a `FrameDecodeAttempt` (and a search pass a
+`SyncSearchAttempt`), both defined in their .cpp and forward-declared in `streaming_decoder.hpp`; a
+stage that can end the frame returns whether it did and the caller returns. The capturing lambdas
+became members (`resetDuringDecode`, `advancePastFalseOFDMLock`, `evaluatePingDecision`,
+`emitPingFrame`, `tryEmitPingByChirpLock`, `decodeOfdmTurboFrame` for `decodeFixed`,
+`salvageOneCodewordControlFrame` for `trySalvage`, `decodeFixedConnectFrame` for
+`tryFixedConnectFrame`, `pushBurstMetricTemplate`). `commitSyncLocked` and its `*Locked` helpers run
+inside the same `buffer_mutex_` scope as before.
+
+| Function (file) | Lines before -> after | Stages extracted |
+|---|---|---|
+| `decodeCurrentFrame` (streaming_ofdm_decode.cpp) | 2360 -> 142 | `selectFrameSampleRequirement`, `copyFrameFromRing`, `holdTruncatedBurstFrame`, `preparePingWindow`, `decidePingAtWindow`, `runControlFirstOfdmPeek` (`acceptControlFirstCodeword`, `decodeControlFirstCodeword`, `certifyControlFrameCfo`, `consumeBurstDescriptor`, `applyBurstDescriptor`, `handOffDescriptorWarmSync`, `deliverControlFirstFrame`, `handleUnarmedBurstGroupMember`), `demodulateDataFrame` (`retryBurstMarkerFrameTiming`), `decodeMcDpskFirstFrameStages`, `rejectFalseLockOnWeakLlrs`, `decodeFastHandshakeStage`, `armBurstAccumulation`, `feedBackOfdmPilotCfo`, `peekMcDpskFirstCodeword`, `escalateConnectedOfdmPeek`, `recoverOfdmSmallControlFrame`, `recoverFrameAtNearbySync` (`recordSyncRecoveryStats`), `emitPingAfterFailedDecode`, `recordDecodeTimeAndMetrics`, `noteDecodedFrameFadingIndex`, `deliverDecodedFrame`, `samplesConsumedByFrame`, `updateFrameArrivalAfterDecode` |
+| `decodeFrame` (streaming_ofdm_decode.cpp) | 428 -> 156 | `decodeMcDpskFrameWithUntrackedFallback`, `tryOfdmControlFastPath`, `probeOfdmFirstCodeword`, `decodeOfdmTurboFrame`, `chaseCombineTurboFrame`, `retryLoneDataFrameAtLowerRates`, `salvageOneCodewordControlFrame`; file-local `fixedFrameHeaderCwCount`, `kFrameEvidenceChi` |
+| `searchForSync` (streaming_sync_acquisition.cpp) | 899 -> 70 | `fireAnchoredBurstBackstopIfDue`, `planSyncSearch`, `takeDeferredFutureSyncWindow`, `takeExternalChirpHintWindow`, `acquireSyncSearchWindow`, `runSyncDetectors` (`tryNarrowbandDualListenSync`), `deferSyncBeyondLiveAudio`, `acceptDetectedSync`, `observeBootIdleNoisePrefix`, `measureBurstNoiseReference` (`noteChirpSpanPowerSample`), `commitSyncLocked` (`rejectReplayedSyncLocked`, `armHalfOpenConnectFallbackLocked`, `syncCfoForAcceptedSync`), `noteSyncSearchMiss` |
+| `populateDecodeMetrics` (streaming_sync_acquisition.cpp) | 241 -> 28 | `populateOfdmDecodeMetrics` (`noteDopplerCoherenceSnapshot`), `populateMcDpskDecodeMetrics` (`excludeImplausibleUsableSnr`) |
+| `finalizeBurstGroup` (streaming_burst_interleave.cpp) | 404 -> 181 | `noteDeliveredGroupSpan`, `insertLateJoinHeadErasures`, `decodeBurstLogicalFrame`, `logBurstLogicalFrameDiag`, `deliverBurstGroupAsUnit`, `logBurstGroupEndDiag` |
+| `tryDemodulateNextBurstFrame` (streaming_burst_interleave.cpp) | 264 -> 170 | `pushBurstMetricTemplate`, `copyBurstBlockFromRing`, `measureBurstBlockRms`, `foldBurstBlockLevel`, `predecodeBurstMember` |
+| `accumulateBurstFrames` (streaming_burst_interleave.cpp) | 210 -> 83 | `burstGroupTimeoutMs`, `finalizeLateJoinGroupOnMemberSilence`, `timeOutBurstGroup`, `abortBurstGroupOnHardFailure`, `finalizeBurstGroupAtPhysicalTail` |
+| `decodeMCDPSKFrameImpl` (streaming_mcdpsk_decode.cpp) | 201 -> 77 | `decodeFixedConnectFrame`, `decodeHandshakeMfskFrame`, `logMcDpskHeaderCrcFailure` |
+
+The longest function in the four decode files is now `finalizeBurstGroup` (181 lines). The
+searchForSync window constants (`CHIRP_MAX_SEARCH`, `LIGHT_SEARCH_SIZE`) moved to the file's
+anonymous namespace, unchanged. Docs: `MODEM_INFRASTRUCTURE_MAP.md` file:line references into these
+files refreshed and pointed at the helpers.
+
+**Verification:** build clean (no new warnings); `ctest --test-dir build -j2 -E
+"TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"` all pass; the replay corpus
+(`tools/replay_corpus.sh`, 30 recorded station bundles across wideband / MC-DPSK / 500 Hz cases)
+decodes IDENTICALLY before and after (`--compare`: every bundle the same frame sequence), checked
+after each of the three largest splits and on the final tree.
+
 ## 2026-12-05: the OFDM presets are coherent; the default OFDM waveform is the production geometry; unused presets deleted
 
 - `presets::balanced()`, which ModemEngine and the GUI app install, said `DQPSK` ("Differential for

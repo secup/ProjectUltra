@@ -924,6 +924,28 @@ private:
     // Search for sync in recent samples
     void searchForSync();
 
+    // searchForSync's stages (streaming_sync_acquisition.cpp), in pipeline order. They share one
+    // SyncSearchAttempt; a stage that can end the pass returns whether it did (except
+    // acquireSyncSearchWindow: whether a window is ready).
+    struct SyncSearchAttempt;
+    void fireAnchoredBurstBackstopIfDue();
+    void planSyncSearch(SyncSearchAttempt& ctx, size_t preamble);
+    bool takeDeferredFutureSyncWindow(SyncSearchAttempt& ctx);
+    void takeExternalChirpHintWindow(SyncSearchAttempt& ctx);
+    bool acquireSyncSearchWindow(SyncSearchAttempt& ctx);
+    void runSyncDetectors(SyncSearchAttempt& ctx);
+    void tryNarrowbandDualListenSync(SyncSearchAttempt& ctx);
+    bool deferSyncBeyondLiveAudio(SyncSearchAttempt& ctx);
+    void acceptDetectedSync(SyncSearchAttempt& ctx);
+    void observeBootIdleNoisePrefix(const SyncSearchAttempt& ctx);
+    void measureBurstNoiseReference(const SyncSearchAttempt& ctx);
+    void noteChirpSpanPowerSample(const SyncSearchAttempt& ctx);
+    void commitSyncLocked(SyncSearchAttempt& ctx);
+    bool rejectReplayedSyncLocked();
+    void armHalfOpenConnectFallbackLocked(const SyncSearchAttempt& ctx, size_t abs_training_pos);
+    float syncCfoForAcceptedSync(SyncSearchAttempt& ctx);
+    void noteSyncSearchMiss(const SyncSearchAttempt& ctx);
+
     // A repeated fixed-profile CONNECT has the same dual-chirp timing anchor as
     // connected OFDM, but its 4-CW MC-DPSK body is much longer than the first
     // OFDM decode attempt.  Poll the retained raw ring asynchronously and make
@@ -940,6 +962,62 @@ private:
 
     // Decode the current frame
     void decodeCurrentFrame();
+
+    // decodeCurrentFrame's stages (streaming_ofdm_decode.cpp), in pipeline order. They share one
+    // FrameDecodeAttempt; a stage that can finish the frame's decode returns whether it did (except
+    // demodulateDataFrame: whether the frame's soft bits are ready).
+    struct FrameDecodeAttempt;
+    struct ControlPeekProfile;
+    struct BurstDescriptorRx;
+    bool resetDuringDecode(const FrameDecodeAttempt& ctx) const;
+    void selectFrameSampleRequirement(FrameDecodeAttempt& ctx);
+    void copyFrameFromRing(FrameDecodeAttempt& ctx);
+    bool holdTruncatedBurstFrame(FrameDecodeAttempt& ctx);
+    void advancePastFalseOFDMLock(const FrameDecodeAttempt& ctx);
+    void preparePingWindow(FrameDecodeAttempt& ctx);
+    streaming_frame_policy::PingFrameDecision evaluatePingDecision(const FrameDecodeAttempt& ctx,
+                                                                   bool ldpc_attempted,
+                                                                   bool ldpc_decode_succeeded,
+                                                                   bool ldpc_magic_valid);
+    void emitPingFrame(const FrameDecodeAttempt& ctx,
+                       const streaming_frame_policy::PingFrameDecision& ping_decision,
+                       bool ldpc_attempted);
+    bool tryEmitPingByChirpLock(const FrameDecodeAttempt& ctx, const char* reason,
+                                bool ldpc_attempted);
+    bool decidePingAtWindow(FrameDecodeAttempt& ctx);
+    bool runControlFirstOfdmPeek(FrameDecodeAttempt& ctx);
+    bool acceptControlFirstCodeword(FrameDecodeAttempt& ctx,
+                                    const std::vector<float>& control_soft_bits,
+                                    const ControlPeekProfile& profile);
+    std::pair<bool, Bytes> decodeControlFirstCodeword(const FrameDecodeAttempt& ctx,
+                                                      const std::vector<float>& control_soft_bits);
+    void certifyControlFrameCfo();
+    void consumeBurstDescriptor(FrameDecodeAttempt& ctx, const v2::HeaderInfo& hdr,
+                                const Bytes& data_r14, const ControlPeekProfile& profile);
+    void applyBurstDescriptor(const FrameDecodeAttempt& ctx, const v2::HeaderInfo& hdr,
+                              const Bytes& data_r14, BurstDescriptorRx& desc);
+    void handOffDescriptorWarmSync(const FrameDecodeAttempt& ctx, const BurstDescriptorRx& desc);
+    void deliverControlFirstFrame(FrameDecodeAttempt& ctx, const v2::HeaderInfo& hdr,
+                                  const Bytes& data_r14, const ControlPeekProfile& profile);
+    void handleUnarmedBurstGroupMember(const FrameDecodeAttempt& ctx);
+    bool demodulateDataFrame(FrameDecodeAttempt& ctx);
+    void retryBurstMarkerFrameTiming(FrameDecodeAttempt& ctx);
+    bool decodeMcDpskFirstFrameStages(FrameDecodeAttempt& ctx);
+    bool rejectFalseLockOnWeakLlrs(FrameDecodeAttempt& ctx);
+    bool decodeFastHandshakeStage(FrameDecodeAttempt& ctx);
+    void armBurstAccumulation(FrameDecodeAttempt& ctx);
+    void feedBackOfdmPilotCfo();
+    bool peekMcDpskFirstCodeword(FrameDecodeAttempt& ctx);
+    bool escalateConnectedOfdmPeek(FrameDecodeAttempt& ctx);
+    void recoverOfdmSmallControlFrame(FrameDecodeAttempt& ctx);
+    void recoverFrameAtNearbySync(FrameDecodeAttempt& ctx);
+    void recordSyncRecoveryStats(uint64_t recovery_attempts, bool recovered, int recovered_delta);
+    bool emitPingAfterFailedDecode(FrameDecodeAttempt& ctx);
+    void recordDecodeTimeAndMetrics(FrameDecodeAttempt& ctx);
+    void noteDecodedFrameFadingIndex(const FrameDecodeAttempt& ctx);
+    bool deliverDecodedFrame(FrameDecodeAttempt& ctx);
+    size_t samplesConsumedByFrame(const FrameDecodeAttempt& ctx);
+    void updateFrameArrivalAfterDecode(const FrameDecodeAttempt& ctx, size_t next_search_abs);
 
     int expectedOFDMCodewordsForSamples(size_t sample_count) const;
     size_t getOFDMControlFrameSamplesForCurrentMode() const;
@@ -965,6 +1043,26 @@ private:
 
     // Decode soft bits into frame data
     DecodeResult decodeFrame(const std::vector<float>& soft_bits, float snr, float cfo);
+
+    // decodeFrame's stages (streaming_ofdm_decode.cpp).
+    DecodeResult decodeMcDpskFrameWithUntrackedFallback(const std::vector<float>& soft_bits,
+                                                        CodeRate rate, size_t bytes_per_cw,
+                                                        float snr, float cfo);
+    bool tryOfdmControlFastPath(const std::vector<float>& soft_bits, CodeRate rate,
+                                DecodeResult& result);
+    bool probeOfdmFirstCodeword(const std::vector<float>& soft_bits, bool known_fixed_cw,
+                                size_t bytes_per_cw, DecodeResult& result);
+    v2::CodewordStatus decodeOfdmTurboFrame(const std::vector<float>& soft_bits, CodeRate rate,
+                                            int cw_count);
+    v2::CodewordStatus chaseCombineTurboFrame(const std::vector<float>& soft_bits, CodeRate rate,
+                                              int cw_count, uint32_t session_peer,
+                                              uint32_t session_local, bool session_known,
+                                              bool frame_compact, const Bytes& hard_info,
+                                              v2::CodewordStatus st);
+    void retryLoneDataFrameAtLowerRates(const std::vector<float>& soft_bits, CodeRate& rate,
+                                        int decode_cw_count, v2::CodewordStatus& cw_status);
+    bool salvageOneCodewordControlFrame(const std::vector<float>& soft_bits, CodeRate sr,
+                                        DecodeResult& result);
 
     // Cache latest non-empty constellation snapshot so GUI can render
     // even when control-path profile switching temporarily clears waveform state.
@@ -1030,6 +1128,10 @@ private:
     DecodeResult decodeMCDPSKFrameImpl(const std::vector<float>& soft_bits,
                                         CodeRate rate, size_t bytes_per_cw,
                                         float snr, float cfo);
+    // decodeMCDPSKFrameImpl's stages (streaming_mcdpsk_decode.cpp).
+    DecodeResult decodeFixedConnectFrame(const std::vector<float>& soft_bits, float snr, float cfo);
+    DecodeResult decodeHandshakeMfskFrame(const DecodeResult& fixed, float snr, float cfo);
+    void logMcDpskHeaderCrcFailure(const Bytes& data0);
     // MC-DPSK rate change: true when the first codeword LDPC-decodes to a frame header (plain
     // magic, or a whitened control frame's).
     bool mcDpskCw0IsFrameHeader(const std::vector<float>& soft_bits, CodeRate rate);
@@ -1122,6 +1224,12 @@ private:
     void populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
                                float residual_cfo_hz,
                                bool channel_evidence_ok = false) const;
+    // populateDecodeMetrics' stages (streaming_sync_acquisition.cpp).
+    void populateOfdmDecodeMetrics(DecodeResult& result, bool channel_evidence_ok) const;
+    void noteDopplerCoherenceSnapshot(DecodeResult& result, bool channel_evidence_ok) const;
+    void populateMcDpskDecodeMetrics(DecodeResult& result, float residual_cfo_hz,
+                                     const IdleNoiseSNREstimator::Snapshot& idle_snr) const;
+    void excludeImplausibleUsableSnr(DecodeResult& result) const;
     void observeIdleNoiseCandidate(const float* samples, size_t count);
     void resetFrameArrivalTrackingLocked();
     void noteFrameArrivalSuccess(size_t frame_start_abs, size_t frame_end_abs);
@@ -1158,6 +1266,28 @@ private:
     // the wire ended before stale fallback geometry. Zero keeps descriptor/configured
     // geometry (including late-join head-erasure reconstruction).
     void finalizeBurstGroup(int exact_physical_group_size = 0);
+    // The stages of accumulateBurstFrames, tryDemodulateNextBurstFrame and finalizeBurstGroup
+    // (streaming_burst_interleave.cpp).
+    int burstGroupTimeoutMs(int collection_limit) const;
+    bool finalizeLateJoinGroupOnMemberSilence();
+    void timeOutBurstGroup(int burst_group_size);
+    void abortBurstGroupOnHardFailure(int burst_group_size);
+    void finalizeBurstGroupAtPhysicalTail(int burst_group_size);
+    void pushBurstMetricTemplate(float residual_cfo_hz, bool channel_evidence_ok = false);
+    size_t copyBurstBlockFromRing(std::vector<float>& block);
+    float measureBurstBlockRms(const std::vector<float>& block, int burst_group_size);
+    void foldBurstBlockLevel(const std::vector<float>& block);
+    bool predecodeBurstMember();
+    void noteDeliveredGroupSpan(int exact_physical_group_size);
+    void insertLateJoinHeadErasures(int burst_group_size);
+    DecodeResult decodeBurstLogicalFrame(int i, const std::vector<float>& soft, bool predecode_ok);
+    void logBurstLogicalFrameDiag(int i, const std::vector<float>& soft, const DecodeResult& result,
+                                  int burst_group_size);
+    void deliverBurstGroupAsUnit(int burst_group_size, bool geometry_proven, bool all_ok,
+                                 float quality, int logical_ok, int group_max_iters,
+                                 uint16_t frame_mask, const std::vector<Bytes>& burst_group_frames);
+    void logBurstGroupEndDiag(int logical_ok, int logical_fail, int physical_erasures,
+                              int physical_process_fail, float min_physical_llr);
     // INV-OFDM-FRAME-001: a decoded compact member's place in its physical turn. In a group armed
     // without its descriptor it proves N (and the geometry it decoded with); see the .cpp.
     void noteBurstMemberPosition(int accumulated_index, const DecodeResult& result);
