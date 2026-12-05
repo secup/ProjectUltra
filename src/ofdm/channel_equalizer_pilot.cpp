@@ -747,61 +747,6 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
         updatePilotFadingStats(h_ls_all);
     }
 
-    // Phase-1 transfer runs showed temporal pilot-channel residuals are too
-    // easily contaminated by channel-estimate motion during long OFDM frames.
-    // Keep the in-band SNR estimate anchored to the same-frame LTS residual;
-    // pilots continue to update fading/equalization below.
-    size_t pilot_residual_count = 0;
-    constexpr float kPilotSNRFadingLimit = 0.0f;
-    if (fading_index < kPilotSNRFadingLimit &&
-        !prev_pilot_phases.empty() && prev_pilot_phases.size() == h_ls_all.size() &&
-        prev_pilot_logical_indices.size() == pilot_logical_carrier_indices.size()) {
-        Complex temporal_fit_num(0.0f, 0.0f);
-        float temporal_fit_den = 0.0f;
-        for (size_t i = 0; i < h_ls_all.size(); ++i) {
-            if (prev_pilot_logical_indices[i] != pilot_logical_carrier_indices[i]) {
-                continue;
-            }
-            const Complex prev_h = prev_pilot_phases[i];
-            const Complex curr_h = h_ls_all[i];
-            if (std::norm(prev_h) > 1.0e-8f && std::norm(curr_h) > 1.0e-8f) {
-                temporal_fit_num += curr_h * std::conj(prev_h);
-                temporal_fit_den += std::norm(prev_h);
-            }
-        }
-
-        if (temporal_fit_den > 1.0e-8f) {
-            const Complex common_gain = temporal_fit_num / temporal_fit_den;
-            float pilot_residual_signal_sum = 0.0f;
-            float pilot_residual_noise_sum = 0.0f;
-            for (size_t i = 0; i < h_ls_all.size(); ++i) {
-                if (prev_pilot_logical_indices[i] != pilot_logical_carrier_indices[i]) {
-                    continue;
-                }
-                const Complex prev_h = prev_pilot_phases[i];
-                const Complex curr_h = h_ls_all[i];
-                if (std::norm(prev_h) <= 1.0e-8f || std::norm(curr_h) <= 1.0e-8f) {
-                    continue;
-                }
-
-                const Complex predicted = common_gain * prev_h;
-                const Complex residual = curr_h - predicted;
-                pilot_residual_signal_sum += std::norm(curr_h);
-                pilot_residual_noise_sum += 0.5f * std::norm(residual);
-                ++pilot_residual_count;
-            }
-
-            if (pilot_residual_count > 0) {
-                updateLastSNREstimate(
-                    pilot_residual_signal_sum / static_cast<float>(pilot_residual_count),
-                    pilot_residual_noise_sum / static_cast<float>(pilot_residual_count),
-                    pilot_residual_count,
-                    0.35f,
-                    true);
-            }
-        }
-    }
-
     // Measure noise using TEMPORAL comparison
     float noise_power_sum = 0.0f;
     size_t noise_count = 0;
@@ -981,11 +926,10 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
     // index is accumulated from raw pilot LS magnitudes before interpolation can
     // modify data-carrier channel estimates.
     LOG_DEMOD(DEBUG, "Pilot quality: fading_index=%.3f in_band_snr=%.1f dB "
-              "(public=%.3f pilot_residuals=%zu)",
+              "(public=%.3f)",
               last_fading_index,
               last_snr_db_estimate_valid ? last_snr_db_estimate : 0.0f,
-              public_fading_index,
-              pilot_residual_count);
+              public_fading_index);
 
     if (noise_count > 0 && noise_power_sum > 0.0f) {
         // Noise variance strategy: preserve the LTS-based estimate.

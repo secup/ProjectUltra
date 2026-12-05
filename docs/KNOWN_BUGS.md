@@ -606,6 +606,12 @@ two-pass > 0.30"). With it at 0 the DD tracker ran on a fading channel at 0 dB, 
 failed and every up-crossing died on "no ACK for the first OFDM burst" (GUI Good 5 dB: 539 s vs 153 s
 on main). A fix needs the exact Rician magnitude moments AND those demodulator gates re-validated
 (they were tuned on the current index), as one change.
+UPDATE 2026-12-05: the demodulator gates are gone. The DD tracker was deleted 2026-12-04 (3d681d3b), and
+no OFDM demodulator code reads the index any more (only the "Pilot quality" log line). What remains are the
+protocol consumers: the connect pool's entry class (`entryClassificationFadingIndex`,
+`connectSelectionSnrDb` / `dialEquivalentSnrDb`), `Connection::isFading` (0.65), the retransmission
+trough pacing (`retxTroughDopplerHz`), the tone-ACK staircase's `fading_present`, the wire fading
+index sent to the peer, and the follow floors. A fix re-measures those class thresholds.
 
 ### BUG-SNR-BLIND-TO-CRASHES (partly fixed 2026-12-01) — P2: the receiver's noise estimates miss atmospheric crashes
 Atmospheric noise (QRN) is crashes of tens of ms over a quieter floor; the blanker (INV-RX-BLANKER-001)

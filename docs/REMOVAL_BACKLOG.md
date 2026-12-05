@@ -983,7 +983,8 @@ neutral except where marked (replay corpus IDENTICAL, CTest green):
 and the responder's honouring of a nonzero CONNECT `cw_count` (`pending_forced_cw_count_`); the three
 `ULTRA_FRAME_CW` sites; `Connection::lastGroupQuality` / `last_group_quality_` (the GUI reads it).
 Not touched, found on the way: `updateChannelEstimate`'s pilot-residual SNR block behind
-`kPilotSNRFadingLimit = 0.0f` (`fading_index < 0` is never true); `startupProbeHasSufficientPayload`'s
+`kPilotSNRFadingLimit = 0.0f` (`fading_index < 0` is never true; DELETED 2026-12-05, 55 lines);
+`startupProbeHasSufficientPayload`'s
 M<4 guard (without the forced CW, QPSK R2/3 frames are at most 8 codewords and the burst budget
 is >= 5 frames at the default base airtime ceiling; reachable only with a shorter configured ceiling).
 

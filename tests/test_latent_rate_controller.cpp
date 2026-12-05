@@ -1,4 +1,4 @@
-// Tests for the latent-state rate controller (ULTRA_LATENT_RATE).
+// Tests for the latent-state rate controller (src/protocol/latent_rate_controller.hpp).
 //
 // The properties under test are the ones that distinguish this design from the two
 // controllers that preceded it and measured a wash / a regression:

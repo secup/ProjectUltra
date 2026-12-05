@@ -10,6 +10,11 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-05: delete the pilot-residual SNR block that could never run
+
+`updateChannelEstimate` (`channel_equalizer_pilot.cpp`) carried 55 lines of pilot-residual SNR estimation gated on `fading_index < kPilotSNRFadingLimit`, with the limit at 0. A fading index is never negative, so the block never ran. Deleted, along with its count in the "Pilot quality" log line.
+- **Verification:** replay corpus identical on all 30 bundles; ctest passes.
+
 ## 2026-12-05: GUI race for the LTS phantom-bound fix (127d0048)
 
 GUI gate, 2 KB, old = ecd3b52e (main) vs new:

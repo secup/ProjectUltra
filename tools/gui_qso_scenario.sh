@@ -311,22 +311,12 @@ if [[ "$SCENARIO_KIND" == "message" ]] &&
 fi
 
 # ---------------------------------------------------------------------------
-# Warm-handoff burst-transport config — the "warm thing" this harness exists to
-# test (§16 warm-handoff + one-way burst transport, 2026-05-29). Baked in here so
-# Each is an OVERRIDABLE default (`:=`), so the caller can still flip any of them — e.g.
-#   ULTRA_LOCK_RATE=1         (pin the negotiated rate — the pre-2026-07-02 fixed-rate cell)
-#   ULTRA_FORCE_DATA_MOD=8PSK ULTRA_FORCE_DATA_RATE=R3_4  (force a rung)
-# (warm-sync hand-off is now the PRODUCTION DEFAULT — the ULTRA_S16_WARM_HANDOFF flag was
-#  removed 2026-05-31; there is no longer a full-chirp-every-group OFF baseline to select.)
-# The fade-riding adaptive ladder is the production default for wideband OFDM, so the
-# harness does not pin the rate — a bare run is the out-of-box adaptive run. Pin with
-# ULTRA_LOCK_RATE=1 for fixed-rung baselines/probes.
+# Rate pinning for fixed-rung probes. The adaptive ladder is the production default, so a bare run
+# is the out-of-box adaptive run. Overridable defaults (`:=`):
+#   ULTRA_LOCK_RATE=1                                     pin the negotiated rate
+#   ULTRA_FORCE_DATA_MOD=8PSK ULTRA_FORCE_DATA_RATE=R3_4  force a rung
 : "${ULTRA_LOCK_RATE:=0}"            ; export ULTRA_LOCK_RATE
-# No longer pinned (now code defaults, reconciled 2026-05-30):
-#   ULTRA_BURST_TRANSPORT  -> default ON (the production OFDM file path)
-#   ULTRA_LDPC_Z           -> retired unsafe raw override (ignored by Connection)
-# Shown in the echo only when set.
-echo "config: SCENARIO=$SCENARIO_KIND LOCK_RATE=$ULTRA_LOCK_RATE${ULTRA_BURST_TRANSPORT:+ BURST_TRANSPORT=$ULTRA_BURST_TRANSPORT}${ULTRA_LDPC_Z:+ LDPC_Z=$ULTRA_LDPC_Z}${ULTRA_FORCE_DATA_MOD:+ FORCE_MOD=$ULTRA_FORCE_DATA_MOD}${ULTRA_FORCE_DATA_RATE:+ FORCE_RATE=$ULTRA_FORCE_DATA_RATE}"
+echo "config: SCENARIO=$SCENARIO_KIND LOCK_RATE=$ULTRA_LOCK_RATE${ULTRA_FORCE_DATA_MOD:+ FORCE_MOD=$ULTRA_FORCE_DATA_MOD}${ULTRA_FORCE_DATA_RATE:+ FORCE_RATE=$ULTRA_FORCE_DATA_RATE}"
 
 if [[ -z "$OUT" ]]; then
   stamp="$(date +%Y%m%d_%H%M%S)"
