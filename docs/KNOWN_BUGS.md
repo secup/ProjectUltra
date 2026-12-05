@@ -18,14 +18,14 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 | P | entries |
 |---|---|
 | P1 | none |
-| P2 | BUG-NARROW-CONNECT-RETRY-WIDEBAND (fix in verification), BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
+| P2 | BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
 | P3 | every other entry below, BUG-FOLLOW-STAYS-MCDPSK-ON-GOOD-10DB (TNC list, reproduced 2026-12-06) |
 | P4 | "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK |
 
 NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2 and fixed 2026-12-06, GUI race pending). Rig-only (no GUI race settles them):
 BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PROBE-COST.
 
-### BUG-NARROW-CONNECT-RETRY-WIDEBAND (fix in verification, 2026-12-06) — P2 (500 Hz connect): every 500 Hz CONNECT retry went out wideband, and a half-open 500 Hz responder could not hear one
+### BUG-NARROW-CONNECT-RETRY-WIDEBAND (FIXED 2026-12-06, 4153c7fe) — P2 (500 Hz connect): every 500 Hz CONNECT retry went out wideband, and a half-open 500 Hz responder could not hear one
 
 Found in the TNC sweep on ea23b77d, ITU Good 5 dB seed 43, bw_switch. ALPHA called on 500 Hz. BRAVO
 decoded the CONNECT at 11.9 s, answered, and entered the OFDM_NARROW session; ALPHA never decoded the
@@ -60,8 +60,7 @@ comes from the close-grace PING fix between the arms (the wideband call after th
 not from this change. 500 Hz connect times are equal on 6 seeds. On s45, B's first CONNECT was the
 short fast frame (the PONG read with margin) and failed; the 500 Hz retry connected at 67 s. A's first
 CONNECT there was the robust frame (28 s). The fast-frame choice follows the PONG reading's fading,
-not this change. GUI 500 Hz
-race (IF filter 1250-1750, 7.3 Hz) pending.
+not this change. GUI 500 Hz race (IF filter 1250-1750, 7.3 Hz, 2 KB, b528dd5f against 4153c7fe): 7/7 PASS both arms. Connect times are equal in 6 cases. No retry happened there; the half-open receiver started at the CONNECT_ACK and stopped at confirmation ("Half-open: idle receiver listening ... stopped"). In the 7th case (Good 5 s45), B's first CONNECT was the fast frame, which failed (63 s against 25 s). The fast-frame choice reads the operator SNR display at the PONG against 6 dB, which this change does not touch; the TNC A/B's s45 is the same draw. Goodput: Good 2 s42-44 B 160-170 against A 100-130 (RTOs 0 against 1-2); AWGN -3 equal; Good 5 s43 / s45 A ahead. Within the 500 Hz fading spread, not attributed.
 
 ### BUG-NARROW-CLOSE-TIMED-ON-DATA-RTO (open, 2026-12-06) — P3 (close latency, 500 Hz): the 500 Hz close is timed on the DATA frame's ARQ timeout, and its key-down leaves out the chirp anchor
 
