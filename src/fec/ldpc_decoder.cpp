@@ -177,10 +177,6 @@ struct LDPCDecoder::Impl {
         return unsatisfied;
     }
 
-    bool checkParity(const std::vector<uint8_t>& bits) const {
-        return countUnsatisfiedChecks(bits) == 0;
-    }
-
     Bytes decodeBP(std::span<const float> llrs) {
         int n = params.info_bits + params.parity_bits;
         int k = params.info_bits;

@@ -56,53 +56,13 @@ Bytes makePayload(size_t size) {
     return data;
 }
 
-void test_registry_and_lookup() {
-    auto all = CodecFactory::getAllCodecs();
-    auto available = CodecFactory::getAvailableCodecs();
-
-    CHECK(all.size() == 1, "registry should expose exactly the implemented codec (LDPC)");
-    CHECK(available.size() == 1, "only LDPC should be implemented");
-    CHECK(available[0].type == CodecType::LDPC, "available codec should be LDPC");
-    CHECK(available[0].codeword_bits == 648, "LDPC codeword size should be 648 bits");
-    CHECK(available[0].supports_soft_decode, "LDPC should advertise soft decode");
-
-    CHECK(CodecFactory::getDefaultType() == CodecType::LDPC, "default codec type should be LDPC");
-    CHECK(CodecFactory::getDefaultName() == "ldpc", "default codec name should be ldpc");
-    CHECK(CodecFactory::typeToName(CodecType::LDPC) == "ldpc", "LDPC type name");
-    CHECK(CodecFactory::typeToName(static_cast<CodecType>(999)) == "unknown",
-          "unknown codec type should stringify as unknown");
-
-    CHECK(CodecFactory::nameToType("LDPC") == CodecType::LDPC, "codec lookup should be case-insensitive");
-    CHECK(CodecFactory::nameToType("802.11n ldpc") == CodecType::LDPC,
-          "codec lookup should accept display name");
-    CHECK(CodecFactory::isImplemented(CodecType::LDPC), "LDPC should be implemented");
-    CHECK(!CodecFactory::isImplemented(static_cast<CodecType>(999)),
-          "unknown codec type should not be implemented");
-
-    auto info = CodecFactory::getCodecInfo(CodecType::LDPC);
-    CHECK(info.name == "ldpc", "getCodecInfo should return LDPC info");
-
-    checkThrows([] { (void)CodecFactory::nameToType("does-not-exist"); },
-                "unknown codec name should throw");
-    checkThrows([] { (void)CodecFactory::getCodecInfo(static_cast<CodecType>(999)); },
-                "unknown codec info should throw");
-}
-
 void test_factory_creation_failures() {
     auto codec = CodecFactory::create(CodecType::LDPC, CodeRate::R1_2);
     CHECK(static_cast<bool>(codec), "LDPC codec should be creatable by type");
     CHECK(codec->getName() == "802.11n LDPC", "LDPC codec name should be stable");
 
-    auto by_name = CodecFactory::createByName("ldpc", CodeRate::R1_4);
-    CHECK(by_name->getRate() == CodeRate::R1_4, "createByName should pass requested rate");
-
-    auto def = createDefaultCodec(CodeRate::R2_3);
-    CHECK(def->getRate() == CodeRate::R2_3, "createDefaultCodec should pass requested rate");
-
     checkThrows([] { (void)CodecFactory::create(static_cast<CodecType>(999)); },
                 "unknown codec create should throw");
-    checkThrows([] { (void)CodecFactory::createByName("polar"); },
-                "a deleted reserved codec name (R4) should throw as unknown");
 }
 
 void test_ldpc_codec_parameters_and_rate_changes() {
@@ -173,7 +133,6 @@ void test_ldpc_codec_failure_observability() {
 }  // namespace
 
 int main() {
-    test_registry_and_lookup();
     test_factory_creation_failures();
     test_ldpc_codec_parameters_and_rate_changes();
     test_ldpc_codec_round_trip();

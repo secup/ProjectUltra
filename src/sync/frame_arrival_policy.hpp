@@ -48,20 +48,6 @@ inline const char* warmSyncPhaseName(WarmSyncPhase phase) {
     return "UNKNOWN";
 }
 
-inline WarmSyncPhase phaseAfterSuccessfulFrame() {
-    return WarmSyncPhase::WARM;
-}
-
-inline WarmSyncPhase phaseAfterSyncMiss(int consecutive_misses) {
-    if (consecutive_misses >= kWarmSyncMissesBeforeRecovery) {
-        return WarmSyncPhase::RECOVERY;
-    }
-    if (consecutive_misses >= kWarmSyncMissesBeforeDegraded) {
-        return WarmSyncPhase::DEGRADED;
-    }
-    return WarmSyncPhase::WARM;
-}
-
 struct SuccessfulFrameUpdate {
     bool had_previous_prediction = false;
     bool within_tight_window = true;

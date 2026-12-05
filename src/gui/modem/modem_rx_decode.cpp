@@ -104,12 +104,6 @@ void ModemEngine::notifyFrameParsed(const Bytes& frame_data, protocol::v2::Frame
 
     auto data = v2::DataFrame::deserialize(frame_data);
     if (data && !data->payload.empty()) {
-        std::string msg = data->payloadAsText();
-        // data_callback_ carries the raw payload onward (protocol / file
-        // assembly) for every non-empty frame — unchanged.
-        if (!msg.empty() && data_callback_) {
-            data_callback_(msg);
-        }
         return;
     }
 

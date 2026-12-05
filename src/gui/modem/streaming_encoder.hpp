@@ -86,9 +86,6 @@ public:
     // Set OFDM config (for custom carrier/pilot settings)
     void setOFDMConfig(const ModemConfig& config);
 
-    // Set MC-DPSK carrier count
-    void setMCDPSKCarriers(int num_carriers);
-
     // Set the full MC-DPSK PHY preset
     void setMCDPSKConfig(const MultiCarrierDPSKConfig& config);
 
@@ -163,15 +160,11 @@ public:
     // CONFIGURATION ACCESS (for verification with decoder)
     // ========================================================================
 
-    protocol::WaveformMode getMode() const { return mode_; }
     Modulation getModulation() const { return modulation_; }
     CodeRate getCodeRate() const { return code_rate_; }
 
     // Get current configuration (for debugging/comparison with decoder)
     EncoderConfig getConfig() const;
-
-    // Get underlying OFDM config
-    const ModemConfig& getOFDMConfig() const { return ofdm_config_; }
 
     // Get the waveform (for advanced use)
     IWaveform* getWaveform() { return waveform_.get(); }
@@ -181,10 +174,8 @@ public:
     // ========================================================================
 
     void setCarrierMask(uint64_t active_mask);
-    uint64_t getCarrierMask() const { return carrier_mask_; }
 
     void setCarrierLdpcInterleaver(bool enable);
-    bool getCarrierLdpcInterleaver() const { return use_carrier_ldpc_interleaver_; }
 
     void setFixedFrameCodewords(int cw_count) {
         fixed_frame_codewords_ = v2::sanitizeFixedFrameCodewords(cw_count);
@@ -211,7 +202,6 @@ public:
     // transmit path; defaults 0 (single-shot / legacy).
     void setBurstGroupSeq(uint16_t group_seq) { burst_group_seq_ = group_seq; }
     void setBurstDescriptorEnabled(bool enable) { emit_burst_descriptor_ = enable; }
-    bool getBurstDescriptorEnabled() const { return emit_burst_descriptor_; }
     void setBurstDescriptorIdentity(const std::string& src, const std::string& dst) {
         burst_descriptor_src_ = src;
         burst_descriptor_dst_ = dst;
@@ -219,9 +209,6 @@ public:
 
 
     void setPaprReductionEnabled(bool enable);
-    const phy::PaprReductionMeasurement& getLastPaprReductionMeasurement() const {
-        return last_papr_reduction_;
-    }
 
 private:
     // ========================================================================

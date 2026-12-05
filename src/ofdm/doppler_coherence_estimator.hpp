@@ -113,9 +113,6 @@ public:
         return (area_n_ > 0) ? static_cast<float>(area_sum_ / static_cast<double>(area_n_)) : 0.0f;
     }
 
-    // Diagnostic: the assumed inter-frame cadence used for the Doppler-Hz readout (seconds).
-    float refLagSeconds() const { return kNominalCadenceS; }
-
     // Rough RMS Doppler (Hz) from the cumulative-mean coherence, assuming the inter-frame cadence
     // is ~kNominalCadenceS. SECONDARY/approximate (the Good/Moderate decision uses coherenceScore);
     // precise Hz needs per-frame timestamps (tracked follow-up). 0 if not estimable.

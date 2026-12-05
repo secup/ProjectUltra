@@ -288,9 +288,6 @@ public:
     // Connected: decode using negotiated waveform
     void setMode(protocol::WaveformMode mode, bool connected);
 
-    // Set MC-DPSK carrier count (recreates waveform if currently in MC-DPSK mode)
-    void setMCDPSKCarriers(int num_carriers);
-
     // Set the full MC-DPSK PHY preset
     void setMCDPSKConfig(const MultiCarrierDPSKConfig& config);
 
@@ -319,9 +316,7 @@ public:
     // Recreates the codec if type changes
 
     void setCarrierMask(uint64_t active_mask);
-    uint64_t getCarrierMask() const { return carrier_mask_; }
     void setCarrierLdpcInterleaver(bool enable);
-    bool getCarrierLdpcInterleaver() const { return use_carrier_ldpc_interleaver_; }
 
     void setFixedFrameCodewords(int cw_count) {
         fixed_frame_codewords_ = v2::sanitizeFixedFrameCodewords(cw_count);
@@ -352,13 +347,10 @@ public:
         return sync_controller_.last_burst_descriptor_;
     }
 
-    // Get current mode
-    protocol::WaveformMode getMode() const { return mode_; }
     bool isConnected() const { return connected_; }
 
     // Get detected bandwidth from dual-listen (valid after sync detection when disconnected)
     BandwidthMode getDetectedBandwidth() const { return detected_bandwidth_; }
-    void resetDetectedBandwidth() { detected_bandwidth_ = BandwidthMode::WIDE; }
 
     // Get current configuration (for comparison with encoder)
     // Returns: mode, modulation, code_rate, carriers
@@ -431,7 +423,6 @@ public:
     void armAnchoredBurstBackstopForTesting(size_t arm_abs);
     bool anchoredBurstBackstopArmedForTesting() const;
     size_t anchoredBurstBackstopArmAbsForTesting() const;
-    size_t burstMinBlockSamplesForTesting() const { return burst_min_block_; }
     uint64_t burstDataStartAbsForTesting() const { return burst_data_start_abs_; }
     // Guard-(A) observability: how many times a burst group-start frame arrived
     // TRUNCATED (the sizing requirement grew between the readiness check and the
@@ -458,9 +449,6 @@ public:
         burst_start_time_ = std::chrono::steady_clock::now() -
                             std::chrono::hours(1);
     }
-    size_t burstErasureSoftBitsForTesting() const {
-        return makeActiveBurstErasure().size();
-    }
     void finalizeGroupEvmForTesting(const std::vector<DecodeResult>& metrics,
                                     bool geometry_proven,
                                     int expected_physical_frames) {
@@ -471,9 +459,6 @@ public:
     // ========================================================================
     // STATUS
     // ========================================================================
-
-    // Get last chirp sync-quality score from the most recent chirp detection.
-    float getLastSyncQualityDb() const { return last_snr_.load(); }
 
     // Get last measured CFO
     float getLastCFO() const { return cfo_tracker_.tracked(); }
@@ -773,8 +758,6 @@ public:
     // min-statistics ring) its physical-SNR reference read 6-8 dB high and the gate failed for
     // minutes (BUG-PHYSICAL-REF-IDLE-FLOOR-CONTAMINATED). ModemEngine sets it with each role.
     void setIdleNoiseLearning(bool on) { idle_noise_learning_.store(on, std::memory_order_relaxed); }
-    bool hasIdleNoiseSNREstimate() const { return idle_noise_snr_estimator_.hasEstimate(); }
-    float getIdleNoiseSNREstimate() const { return idle_noise_snr_estimator_.snrDb(); }
     IdleNoiseSNREstimator::Snapshot getIdleNoiseSNRSnapshot() const {
         return idle_noise_snr_estimator_.snapshot();
     }
@@ -864,9 +847,6 @@ public:
     uint64_t toneBurstAcksDetected() const {
         return tone_burst_monitor_.detectionsEmitted();
     }
-    uint64_t toneBurstAckCandidatesRejected() const {
-        return tone_burst_monitor_.semanticCandidatesRejected();
-    }
 
     // §15 step 4d-late: arm the tone-burst monitor for an expected ACK
     // arrival window. The Connection layer calls this right after queueing
@@ -912,8 +892,8 @@ private:
     Modulation pending_descriptor_mod_ = Modulation::DQPSK;
     CodeRate pending_descriptor_rate_ = CodeRate::R1_4;
     void applyPendingDescriptorDataMode();  // called at top of processBuffer
-    // setMCDPSKConfig/setMCDPSKCarriers rebuild the MC-DPSK waveform; like every waveform swap they
-    // are deferred to the top of processBuffer (decode thread, buffer mutex held): a swap from the
+    // setMCDPSKConfig rebuilds the MC-DPSK waveform; like every waveform swap it
+    // is deferred to the top of processBuffer (decode thread, buffer mutex held): a swap from the
     // protocol/GUI thread would free the waveform under a running chirp search (SIGSEGV in
     // ChirpSync::detectChirpTemplateFFT when MC-DPSK changes constellation mid-session).
     void applyPendingMCDPSKConfig();
@@ -1460,7 +1440,6 @@ private:
     mutable std::mutex stats_mutex_;
 
     // Status (atomic for lock-free read from GUI)
-    mutable std::atomic<float> last_snr_{0.0f};
     mutable std::atomic<bool> last_ofdm_broadband_snr_db_valid_{false};
     mutable std::atomic<bool> last_evm_snr_db_valid_{false};
     mutable std::atomic<float> last_evm_snr_db_{0.0f};

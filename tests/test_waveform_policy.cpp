@@ -478,25 +478,17 @@ void test_ofdm_chirp_qam16_configuration() {
 }
 
 void test_waveform_factory() {
-    for (auto mode : WaveformFactory::getAvailableModes()) {
+    for (auto mode : {WaveformMode::MC_DPSK, WaveformMode::OFDM_CHIRP, WaveformMode::OFDM_NARROW}) {
         auto waveform = WaveformFactory::create(mode);
-        CHECK(static_cast<bool>(waveform), "available waveform should be constructible");
-        CHECK(WaveformFactory::isSupported(mode), "available waveform should be supported");
-        CHECK(!WaveformFactory::getModeName(mode).empty(), "available waveform should have a name");
-        CHECK(WaveformFactory::getMinSNR(mode) > -20.0f, "available waveform should have sane min SNR");
-        CHECK(WaveformFactory::getMaxThroughput(mode) > 0.0f, "available waveform should have throughput");
+        CHECK(static_cast<bool>(waveform), "production waveform should be constructible");
     }
 
-    CHECK(!WaveformFactory::isSupported(WaveformMode::MFSK),
-          "reserved MFSK should not be advertised as supported");
-    CHECK(!WaveformFactory::isSupported(WaveformMode::OTFS_EQ),
-          "reserved OTFS_EQ should not be advertised as supported");
-    CHECK(!WaveformFactory::isSupported(WaveformMode::OTFS_RAW),
-          "reserved OTFS_RAW should not be advertised as supported");
-    CHECK(WaveformFactory::recommendMCDPSKCarriers(-3.0f) == 5,
-          "low-SNR MC-DPSK carrier recommendation");
-    CHECK(WaveformFactory::recommendMCDPSKCarriers(25.0f) == 20,
-          "high-SNR MC-DPSK carrier recommendation");
+    CHECK(!WaveformFactory::create(WaveformMode::MFSK),
+          "reserved MFSK should not be constructible");
+    CHECK(!WaveformFactory::create(WaveformMode::OTFS_EQ),
+          "reserved OTFS_EQ should not be constructible");
+    CHECK(!WaveformFactory::create(WaveformMode::OTFS_RAW),
+          "reserved OTFS_RAW should not be constructible");
 }
 
 }  // namespace

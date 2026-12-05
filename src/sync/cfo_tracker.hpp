@@ -102,10 +102,6 @@ public:
         std::lock_guard<std::mutex> lock(state_mutex_);
         return certifyWarmLocked();
     }
-    void revokeWarm() {
-        std::lock_guard<std::mutex> lock(state_mutex_);
-        pilot_seeded_.store(false);
-    }
 
     // Reconcile mutable pilot tracking with the burst's authoritative LDPC
     // outcome.  Pilot residuals are published before the cross-frame decode

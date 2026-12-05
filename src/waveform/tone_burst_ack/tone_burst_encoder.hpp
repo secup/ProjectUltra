@@ -63,8 +63,6 @@ public:
     // determinism; production resets at the start of each burst anyway.
     void resetPhase() { phase_ = 0.0f; phase_b_ = 0.0f; }
 
-    float currentPhase() const { return phase_; }
-
 private:
     // Current instantaneous phase (radians), preserved across encode() calls.
     // Tests can reset() before each call for byte-exact comparison.

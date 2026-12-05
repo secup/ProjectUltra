@@ -646,11 +646,6 @@ void test_symbol_ms_staircase() {
 }  // namespace
 
 int main() {
-    EXPECT(!rungCmdCrcSpanRequired(false, false));
-    EXPECT(rungCmdCrcSpanRequired(true, false));
-    EXPECT(rungCmdCrcSpanRequired(false, true));
-    EXPECT(rungCmdCrcSpanRequired(true, true));
-
     // Receiver authority is default-on, so the parameter-less production codec
     // must cover its command bits even when no environment knob is present.
     unsetenv("ULTRA_RX_RATE_AUTHORITY");

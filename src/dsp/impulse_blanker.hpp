@@ -79,7 +79,6 @@ public:
 
     double threshold() const { return z_; }
     size_t guardSamples() const { return guard_; }
-    double envelope() const { return env_; }
     uint64_t blankedSamples() const { return blanked_; }
 
     void reset() {

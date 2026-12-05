@@ -163,10 +163,10 @@ smaller units with direct tests around their real invariants.
   engine) plus `ultra::gui::Streaming{Encoder,Decoder}`. The historical
   `ultra::Modem` class, `src/modem/modem.cpp`, `src/framing/frame_builder.cpp`,
   `src/arq/arq_controller.cpp`, and the `tests/test_legacy_frame_builder.cpp`
-  CTest target are gone. `calculateMaxDataRate(...)` was the only useful
-  free function on the legacy header; it now lives in
-  `include/ultra/ofdm_link_adaptation.hpp` and is exercised by
-  `tests/test_ofdm_link_adaptation.cpp`.
+  CTest target are gone. `calculateMaxDataRate(...)`, the legacy header's
+  last free function, moved to `include/ultra/ofdm_link_adaptation.hpp`; it
+  never gained a production caller and was deleted 2026-12-05 with its test
+  case (CHANGELOG 2026-12-05).
 
 ## Definition Of Progress
 

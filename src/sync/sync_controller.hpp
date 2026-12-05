@@ -258,7 +258,6 @@ public:
         if (v != ack_listen_suppress_data_sync_) ack_listen_suppress_logged_ = false;
         ack_listen_suppress_data_sync_ = v;
     }
-    bool ackListenSuppressDataSync() const { return ack_listen_suppress_data_sync_; }
 
     // --- PUBLIC state the decoder-side orchestration reads/writes as `sync_controller_.<name>` ---
     // Candidates for privatization once detect()/reportFrameOutcome() own the search loop.

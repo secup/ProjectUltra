@@ -5,7 +5,6 @@
 
 #include "tone_burst_constants.hpp"
 
-#include <array>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -101,12 +100,7 @@ struct ToneBurstAckPayload {
 // for our 26-bit message — overkill for ACK semantics.
 
 // CRC-span binding for the parameter-less overloads below: rungCmdCrcSpanEnabled()
-// is always true (the receiver's absolute rung command is permanent). The pure
-// predicate is kept for tests of the span logic.
-inline constexpr bool rungCmdCrcSpanRequired(bool rx_rate_cmd_enabled,
-                                             bool rx_authority_enabled) {
-    return rx_rate_cmd_enabled || rx_authority_enabled;
-}
+// is always true (the receiver's absolute rung command is permanent).
 bool rungCmdCrcSpanEnabled();
 
 // Pack the kPayloadBits (44) raw payload bits (excluding Hamming) into a
@@ -189,11 +183,6 @@ std::optional<ToneBurstAckPayload> decodePayloadDibits(
 // ============================================================================
 // Costas pattern helpers
 // ============================================================================
-
-// Get the full Costas sync pattern as dibit indices.
-inline std::array<uint8_t, kCostasSymbols> costasDibits() {
-    return kCostasPattern;
-}
 
 // Build the full on-air dibit sequence: [COSTAS] [PAYLOAD]. Length =
 // kTotalSymbols. This is what the modulator consumes.

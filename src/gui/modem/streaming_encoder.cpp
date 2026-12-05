@@ -257,23 +257,6 @@ void StreamingEncoder::setOFDMConfig(const ModemConfig& config) {
               config.use_pilots ? "yes" : "no", config.pilot_spacing);
 }
 
-void StreamingEncoder::setMCDPSKCarriers(int num_carriers) {
-    if (mc_dpsk_carriers_ == num_carriers) return;
-
-    mc_dpsk_carriers_ = num_carriers;
-    mc_dpsk_config_.num_carriers = num_carriers;
-
-    // Recreate waveform if currently in MC-DPSK mode
-    if (mode_ == protocol::WaveformMode::MC_DPSK) {
-        createWaveform();
-    }
-
-    // Always update control waveform
-    control_waveform_ = WaveformFactory::createMCDPSK(mc_dpsk_config_);
-
-    LOG_MODEM(INFO, "[%s] MC-DPSK carriers: %d", log_prefix_.c_str(), num_carriers);
-}
-
 void StreamingEncoder::setMCDPSKConfig(const MultiCarrierDPSKConfig& config) {
     const bool changed =
         mc_dpsk_config_.num_carriers != config.num_carriers ||

@@ -746,6 +746,101 @@ switches, forced-mode/diagnostic overrides, simulator knobs and logging/diagnost
 documentation (do not "fix" the scale without a measurement: it is a behaviour change); the per-rate
 switch in `recommendedPilotSpacing` (it is not one constant: R1/4-R1/3 and 32/64QAM R3/4 are sp5).
 
+## DONE 2026-12-05 — dead core functions (cppcheck whole-program, verified by hand)
+
+`cppcheck --project=build/compile_commands.json --enable=unusedFunction -i tests -i thirdparty -i build`
+(tests do not count as callers) flagged 429 functions; 162 of them in this pass's scope (src/gui/modem,
+src/psk, src/sync, src/waveform, src/fec, src/dsp, src/ofdm, include/ultra; src/protocol and the
+equalizer/demodulator files under concurrent edit excluded). Each was grep-verified across src/,
+include/, tools/ and tests/. Deleted: 126 functions (82 flagged + 44 transitive or in a never-compiled
+header), zero behaviour change (replay corpus IDENTICAL, CTest green):
+- include/ultra (8): `Interleaver::getPermutation/getRows/getCols`; `setLogStationTag` (+ the never-set
+  `g_log_station_tag` and its log-prefix branch); `ofdm_link_adaptation::minSamplesForCWCount`,
+  `recommendedBurstGroupSize` (returned 8 on every path), `calculateMaxDataRate` (the legacy Modem API's
+  last free function, 0.9 overhead guess); `setPhyDiagnosticsLogPath` (+ `g_phy_diag_log_path`: the
+  `ULTRA_PHY_DIAG_LOG` env var is the only switch).
+- src/dsp (1): `ImpulseBlanker::envelope`.
+- src/fec (13): `LDPCDecoder::Impl::checkParity`; `CodecFactory`'s registry / name API, which served the
+  reserved codecs deleted in R4 - `createByName`, `nameToType`, `getAllCodecs`, `getAvailableCodecs`,
+  `getCodecInfo`, `isImplemented`, `typeToName`, `getDefaultType`, `getDefaultName`, the free
+  `createDefaultCodec`, the registry and its `toLower` helper, struct `CodecInfo`. `CodecFactory::create`
+  stays (StreamingDecoder's codec).
+- src/gui/modem (64): `ModemEngine::setConfig` (+ the never-read `chirp_sync_` it and the constructor
+  built), `getLogPrefix`, `getMCDPSKConfig`, `getFilterConfig`, `isFilterEnabled`, `setDataCallback`
+  (+ `DataCallback`, `data_callback_` and its never-taken call in `notifyFrameParsed`),
+  `setTurnaroundDelay`/`getTurnaroundDelay`, `setUseConnectedWaveformOnce`,
+  `setLastRxWaveform`/`getLastRxWaveform`, `isHandshakeComplete`, `getMCDPSKThroughput`,
+  `setMCDPSKCarriers` (ModemEngine, StreamingDecoder and StreamingEncoder); `FrameQueue` (7),
+  `DetectedFrame::valid`, `RxFrameState::clear` - the acquisition-thread queue of a design never built
+  (`modem_types.hpp`); `waveform_state.hpp` (`WaveformState`, 23 functions, never included anywhere);
+  StreamingDecoder `getCarrierMask`, `getCarrierLdpcInterleaver`, `getMode`, `resetDetectedBandwidth`,
+  `burstMinBlockSamplesForTesting`, `burstErasureSoftBitsForTesting`, `getLastSyncQualityDb` (+ the
+  write-only `last_snr_`), `hasIdleNoiseSNREstimate`, `getIdleNoiseSNREstimate`,
+  `toneBurstAckCandidatesRejected`; StreamingEncoder `getMode`, `getOFDMConfig`, `getCarrierMask`,
+  `getCarrierLdpcInterleaver`, `getBurstDescriptorEnabled`, `getLastPaprReductionMeasurement`.
+- src/psk (12): MC-DPSK modulator `getChirpSync`; demodulator `isFrameReady`, `setCFOWithPhase`,
+  `getLastChirpCorrelation` (+ `last_chirp_corr_`), `setExpectedDataBytes`; presets `level5`, `level6`,
+  `level7`, `level9`, `level10`, `level11_ultra`, `level12_ultra`.
+- src/sync (17): `CFOTracker::revokeWarm` (`applyBurstDecodeOutcome` revokes); the legacy single-chirp
+  `ChirpSync` API - `detect` (+ `computeCorrelation`), `detectRobust` (only `detectCFOTolerant` called
+  it), `detectCFOTolerant`, `estimateCFO`, `detectWithCFO`, `getTemplate`, `getUpTemplate`,
+  `getDownTemplate`, `computeTemplateCorrelation` ("kept for reference, not used"),
+  `estimateCFOInternal`, `computeComplexCorrelation`, `generateChirpPhase` (`detectDualChirp` and its
+  FFT template search are the only chirp detector); `frame_arrival_policy::phaseAfterSuccessfulFrame` /
+  `phaseAfterSyncMiss` (superseded by `SyncController::derivePhase`, pinned by CTest
+  SyncControllerPhase); `SyncController::ackListenSuppressDataSync`.
+- src/waveform (10): `ToneBurstEncoder::currentPhase`, `ToneBurstAckMonitor::totalSamplesFed`,
+  `costasDibits`, `rungCmdCrcSpanRequired` (the span knobs it combined are gone; the span is permanent);
+  `WaveformFactory::getAvailableModes`, `isSupported`, `getModeName`, `getMinSNR` (OFDM_CHIRP "20 dB"),
+  `getMaxThroughput`, `recommendMCDPSKCarriers` - SNR-only tables superseded by waveform_selection.
+- src/ofdm (1): `DopplerCoherenceEstimator::refLagSeconds`.
+
+Tests trimmed with them (cases that pinned only the deleted code): CodecFactory's registry/lookup case
+and the createByName / createDefaultCodec checks; OFDMLinkAdaptation's rate-estimate case and the
+burst-group checks; StreamingBufferPolicy's `test_warm_sync_phase_transitions`; the four
+`rungCmdCrcSpanRequired` EXPECTs; WaveformPolicy's factory case now checks `create()` (production modes
+built, reserved modes nullptr) instead of the deleted listing API.
+
+**KEEP (flagged, kept — 80):**
+- Live callers cppcheck missed (14; GUI app, TNC tool): `logLevelName`, `setLogConsoleFallback`,
+  `ModemEngine::setFilterConfig`, `generateTestTone`, `transmitTestPattern`, `getDecoderStats`,
+  `isSynchronousMode`, `setStatusCallback`, `channelRms`, `channelQuietThreshold`, `setOwnVoxKeying`,
+  `getMCDPSKCarriers`, `injectSignalFromFile`, `StationCore::install`.
+- Virtual / interface (3): `IWaveform::hasEvmSnrEstimate`, `getEvmSnrDbEstimate`, `getCarrierMask` and
+  their `OFDMChirpWaveform` overrides (no caller through the interface either: a follow-up decision).
+- Test seams - accessors and `*ForTesting` hooks onto live state (44): 26 on StreamingDecoder
+  (`expectsFullOFDMAnchorForTesting`, the anchored-backstop trio, `applyPendingConfigForTesting`,
+  `samplesInBuffer`, `bufferCapacitySamples`, `hasBurstDescriptor`, `lastBurstDescriptor`,
+  `stateForTesting`, `getLastCFO`, `warmCFOCertifiedForTesting`, `toneBurstAcksDetected`, ...),
+  `ModemEngine::peerCfoHzForTesting`/`peerCfoKnownForTesting`,
+  `StreamingEncoder::lastFrameWasHandshakeFast`, the MC-DPSK noise-bin / temporal-fading getters (5),
+  `CFOTracker::sessionReferenceCfoHz`/`chirpReadingCount`, `ChirpSync::lastNoiseFloorCorrelation`,
+  `ToneBurstAckMonitor::lastNoiseRatioFloor`/`suppressedAttempts`,
+  `ToneBurstDetector::costasCorrelationAtOffset`/`decodeAligned`, `ImpulseBlanker::guardSamples`,
+  `SoftCombineBuffer::setTTL`, `OFDMModulator::bitsPerSymbol`.
+- Test oracles of live models / geometry (9): `effective_snr::readingAtTrueSnrDb`,
+  `peak_control::predictEvmAcrossRungsDb` (inverse of the live `thresholdOnFramesOfRungDb`),
+  `normalizedPowerAutocorr` / `measureFrequencySelectivity` / `selectivityConfident` (single-run forms
+  of the live segmented statistics), `ofdm_pilots::patternPeriod` / `logicalForFftIndex` (CTest
+  OFDMCarrierOrdering), `hasFourCycle` (the LDPC code-property check), `ScoTracker::endGroup` (the
+  tests' fold; same body as `beginGroup`).
+- Unsure - generic, test-only (9), candidates for a decision: the DSP primitives `dsp::fromDb`,
+  `FIRFilter::highpass`, `BiquadFilter::notch` (BiquadFilter as a whole has no production user),
+  `NCO::mix`, `dsp::normalize`, `dsp::applyWindow` (CTest DSPPrimitives); `evaluatePingRMS` (a
+  test-only wrapper of `evaluatePingFrame`); `mc_dpsk_presets::robust_low` / `robust` (test fixtures,
+  profiles of the live 8-carrier family).
+- Would strand a reference in an excluded file (1): `ofdm::stillFrameMaxMotion` - the static_assert
+  message in `src/protocol/connection_policy.hpp` names it; delete with the next protocol pass.
+
+**KEEP (anti-footgun):** `CodecFactory::create` and `CodecType::LDPC`; `ChirpSync::detectDualChirp`,
+`detectDualChirpWithEarlierRecovery`, `detectChirpTemplate*`, `computeComplexTemplateCorrelation` and
+the template members (every chirp acquisition); `mc_dpsk_presets::level8` (the encoder/decoder default
+MC-DPSK config); `frame_arrival_policy`'s warm-sync constants (`derivePhase` reads them);
+`ofdm_link_adaptation::minSamplesForCWCountExplicit` (the frame-airtime query). Left in place although
+now constant (removing them rewrites expressions, not lines): the MC-DPSK demodulator's
+`cfo_initial_phase_` and `expected_data_bytes_` (both always 0), `ModemEngine::last_rx_waveform_`
+(never written before this change either: always MC_DPSK in the handshake TX branch).
+
 ## Deprecate (divergent, not yet removed)
 
 _(none currently — R7 done, see Completed removals)_
@@ -781,6 +876,7 @@ _(none currently — R7 done, see Completed removals)_
 | 2026-12-04 | The A/B switches of 12 default-on features (13 knobs: `ULTRA_WIENER_SMOOTHING`, `ULTRA_WIENER_DOPPLER_EST`, `ULTRA_HERR_LLR_K`, `ULTRA_LLR_MEASURED_NV`, `ULTRA_MCDPSK_DATA_COMBINE`, `ULTRA_NARROW_CHIRPLESS`, `ULTRA_NARROW_DESC_SKIP`, `ULTRA_NARROW_PEAK_CONTROL`, `ULTRA_NARROW_RATE_ADAPT`, `ULTRA_NARROW_RUNG_CAP`, `ULTRA_RATE_EVM` incl. FULL, `ULTRA_WAVEFORM_FOLLOW`, `ULTRA_FAST_HANDSHAKE`) and the helpers only their other arms reached; see the DONE section above. **KEEP:** `ULTRA_PEAK_CONTROL`, `ULTRA_CHEST_NOISE_SCALE`, `ULTRA_MCDPSK_WINDOW_CAP`, `EvmRateSelector::best()` | this change |
 | 2026-12-04 | The last PHY A/B / experiment switches: `ULTRA_R12_PILOT_SPACING`, `ULTRA_R23_PILOT_SPACING`, `ULTRA_R34_PILOT_SPACING` (+ `envSpacing`) and `ULTRA_CHEST_NOISE_SCALE` (+ `chestNoiseScaleFixEnabled`); see the DONE section above. **KEEP:** the bench switches, rig calibrations and forced/diagnostic overrides listed there; the 3.01 dB documentation (I1) | this change |
 | 2026-12-04 | `StopAndWaitARQ` (`src/protocol/arq.{hpp,cpp}`, alias `ARQController`), the `IARQController` interface, `createARQController` / `ARQMode` / `arqModeToString` (`src/protocol/arq_interface.{hpp,cpp}`) and CTest `StopWaitARQ` (`test_stop_wait_arq.cpp`). `Connection` holds `SelectiveRepeatARQ` by value; the factory and the interface had no caller outside tests (`test_stop_wait_arq`, one `test_selective_repeat` case, now a direct construction). **KEEP:** `SelectiveRepeatARQ` (frame-level NACK/SACK, the tone ACK bitmap) - now a concrete class with its callback types; `ARQConfig` / `ARQStats` moved into `selective_repeat_arq.hpp` unchanged. | this change |
+| 2026-12-05 | 126 dead core functions (cppcheck whole-program, verified by hand) in src/gui/modem, src/psk, src/sync, src/waveform, src/fec, src/dsp, src/ofdm, include/ultra: the legacy single-chirp `ChirpSync` API, `waveform_state.hpp`, `FrameQueue`, `ModemEngine::setConfig`, `CodecFactory`'s registry, `WaveformFactory`'s tables, 7 MC-DPSK presets - see the DONE 2026-12-05 section | this change |
 | 2026-12-04 | The multi-codeword OFDM LDPC decode: `decodeFrame` Step 3 (sequential 2..16-codeword LDPC frames), Step 1's `probed_fixed_cw_count` hand-off, the raw CW0 LDPC peek at the session rate in `decodeCurrentFrame` ("OFDM fixed CW0") and the small-frame recovery's 2..3-codeword re-slice ("smallframe-exact"). No OFDM sender emits a multi-codeword LDPC frame (control frames: 20 bytes = 1 R1/4 codeword; everything else: one turbo codeword) and `parseHeader` reads every control type as 1 codeword, so only a non-control LDPC header could reach it. Replay corpus IDENTICAL. Supersedes the Step 3 / CW0-peek KEEP entries of the rows above. **KEEP:** the R1/4 control fast path and Step 1's 1-CW control decode (and its decoded-but-invalid-header return, `codewords_ok = 1`), the LLR pre-empt + escalation to the session's fixed frame, the turbo decode with its chase combining and lone-rate retries, Step 2b salvage, the small-frame 1-CW retry; the MC-DPSK CW0 peek and `tryFixedConnectFrame`; `encodeFrameWithLDPC`. Still a candidate (TX, unreachable): `ConnectFrame::makeDisconnect` and the OFDM encoder's ConnectFrame `total_cw` patch. | this change |
 | 2026-12-04 | The protocol layer's dead helpers and tables (transitive sweep of `src/protocol/`, CHANGELOG 2026-12-04): `waveform_selection.hpp` - `kCoherentLadder` (QPSK-only; `kCoherentLadderPsk8Exp` renamed `kWideCoherentLadder`), the 8 dB `kOFDMEntryFloorAwgnDb`/`GoodDb` (literal in the floor row), `kAnyFadingIndex`, `kNoRateSnrDb`, `forcedDataModulationFromEnvironment`, `EnvironmentForcedDataProfile::modulation_present`/`code_rate_present`, `evmUsableFloorDbForRung` / `kEvmDemoteHoldMarginDb` / `highestRungSupportedByEvm`, `kMeasuredFerFloor` / `rungFerFloorDb` (R12 KEEP lifted, values in the CHANGELOG), `rungSpectralEfficiency` / `goodputBreakEvenDeliveredFraction`, `previousOFDMRateDescriptor` / `nextOFDMRateDescriptorToward`; `connection_policy.hpp` - `postProcessedTxDurationMs`, `kNarrowOFDMBurstFrames`, `kFixedFrameCodewords`, `kOFDMBurstAckBatchFrames`, `kResponderHandshakeFailSafeMs`, the four affine-fit "golden" constants, `isHighThroughputOFDM`, `isBurstGroupedOFDMMode`, `wideOFDMSlidingSackDelayMs`; `traffic_profile.hpp` and `file_stream_header.hpp` (whole headers, CTest TrafficProfile); `descriptor_window_anchor::reconstructBase`; `frame_v2` - `ladderRungIdToString`, `MAX_CODEWORDS` / `HEADER_CW_PAYLOAD_SIZE` / `DATA_CW_PAYLOAD_SIZE` / `MAX_PAYLOAD_V2`, `FIXED_FRAME_CODEWORDS`, `getVariableFramePayloadCapacity`, `identifyCodeword` / `CodewordInfo` / `CodewordType` / `isHeaderCodeword` / `isDataCodeword` / `getDataCodewordIndex`, `decodeCodewordsWithLDPC`, `CodewordStatus::getNackBitmap` / `countFailures` / `getExpectedCodewords` / `mergeCodeword` / `initForFrame`, `NackPayload::countFailed`, `ChannelReport::getConditionName`, `PHYMaskHeader::validate`. Replay corpus IDENTICAL. **KEEP:** `kWideCoherentLadder` / `kNarrowCoherentLadder` and every live reader (`selectCoherentOFDM`, `selectNarrowCoherentOFDM`, `selectOFDMCodeRate`, `classifyFading`, `coherentRungLocallyEnabled`, `snapRungIndex*ToEnabled`); the `kOFDMCodeRateDescriptors` R5_6 row (a forced R5/6 session reads it: `ofdmWindowSize`, `recommendCWCount`, `estimateWideOFDMRawBps`); `kConnectAffineDialEquivDb` and the clamp; `narrowOFDMBurstFrames`; `FrameFlags::MORE_DATA` and every wire value; `DATA_CW_MARKER` / `DATA_CW_HEADER_SIZE` / `splitIntoCodewords` (the v2 codeword chain on the air). Left (test-only, needs test migration): R24. | this change |
 

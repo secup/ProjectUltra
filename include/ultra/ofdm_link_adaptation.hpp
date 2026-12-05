@@ -170,30 +170,6 @@ inline int minSamplesForCWCountExplicit(int num_cw,
     return training_samples + data_symbols * samples_per_symbol;
 }
 
-// Rung-derived form: the pilot profile follows configurePilotsForCodeRate exactly
-// (ofdm_chirp_waveform.cpp is the sole writer of use_pilots/pilot_spacing, and it
-// always sets use_pilots=true + recommendedPilotSpacing(mod, rate)).
-inline int minSamplesForCWCount(int num_cw,
-                                Modulation mod,
-                                CodeRate rate,
-                                int total_carriers,
-                                int samples_per_symbol) {
-    return minSamplesForCWCountExplicit(num_cw, mod, total_carriers,
-                                        /*use_pilots=*/true,
-                                        recommendedPilotSpacing(mod, rate),
-                                        samples_per_symbol);
-}
-
-// Experimental burst interleaver group sizing helper.
-inline int recommendedBurstGroupSize(Modulation mod, CodeRate rate, float fading_index = 0.0f) {
-    if (mod == Modulation::D8PSK &&
-        (rate == CodeRate::R1_2 || rate == CodeRate::R2_3 || rate == CodeRate::R3_4)) {
-        if (fading_index >= 0.45f) return 8;
-        return 8;
-    }
-    return 8;
-}
-
 inline int sanitizeBurstGroupSize(int value) {
     // Range 2..32: a Good HF fade (Tc ~= 4 s at 0.1 Hz Doppler) needs a group
     // spanning MULTIPLE coherence times to turn a slow deep fade into
@@ -201,21 +177,6 @@ inline int sanitizeBurstGroupSize(int value) {
     // (tests/bench_fade_interleave.cpp) shows the FER gain only at D >= 16-32.
     // Default group size is 8; deeper groups are opt-in via setBurstGroupSize.
     return std::clamp(value, 2, 32);
-}
-
-// Estimate the maximum payload rate (bits/sec) for the given OFDM geometry,
-// modulation, and code rate. Bookkeeping helper kept here (used by tests + any
-// future link-adaptation logic). The 0.9 factor is the historical overhead
-// reservation for framing/preamble/pilots; it is the legacy nominal value
-// inherited from the original Modem API.
-inline float calculateMaxDataRate(const ModemConfig& config, Modulation mod, CodeRate rate) {
-    const std::size_t bits_per_carrier = getBitsPerSymbol(mod);
-    const std::size_t data_carriers    = config.getDataCarriers();
-    const std::size_t bits_per_symbol  = data_carriers * bits_per_carrier;
-    const float symbol_samples  = static_cast<float>(config.getSymbolDuration());
-    const float symbol_duration = symbol_samples / static_cast<float>(config.sample_rate);
-    const float raw_bps         = static_cast<float>(bits_per_symbol) / symbol_duration;
-    return raw_bps * getCodeRateValue(rate) * 0.9f;
 }
 
 } // namespace ofdm_link_adaptation

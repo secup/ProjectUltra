@@ -1174,7 +1174,6 @@ void StreamingDecoder::searchForSync() {
         state_ = DecoderState::SYNC_FOUND;
         stampRxSignal();  // sync itself is RX evidence
 
-        last_snr_.store(sync_snr_);
         if (!cfo_tracker_.established() && sync_result.correlation < CORR_DETECT_THRESHOLD) {
             cfo_tracker_.storeProvisional(sync_cfo_);  // BUG-WEAK-CHIRP-ESTABLISHES-CFO
         } else {

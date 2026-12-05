@@ -204,7 +204,6 @@ public:
     void reset();
 
     // For tests + diagnostics.
-    uint64_t totalSamplesFed() const { return total_samples_fed_; }
     uint64_t detectionsEmitted() const { return detections_emitted_; }
     // Armed windows that expired without a decode since the last decode (the missed-ACK count).
     uint32_t consecutiveExpiredWindows() const { return consecutive_expired_windows_; }

@@ -103,7 +103,7 @@ signal_policy::PilotCFOUpdate CFOTracker::ingestPilotCfo(float measured, float c
     // NOTE (BUG-ANCHOR-CFO-KILL): ingest does NOT certify the warm value — burst
     // frames ingest residuals BEFORE any LDPC verdict exists, so a crater feeds
     // noise here. Certification is owned by decode OUTCOMES (certifyWarm on a
-    // delivered group / classic decode success; revokeWarm on a 0/N group).
+    // delivered group / classic decode success; applyBurstDecodeOutcome revokes on a 0/N group).
     return update;
 }
 

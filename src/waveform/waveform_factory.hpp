@@ -2,17 +2,13 @@
 
 // WaveformFactory - Factory for creating IWaveform instances
 //
-// Centralizes waveform creation and provides:
-// - Creation by WaveformMode enum
-// - List of available/supported modes
-// - Mode recommendation based on SNR
-// - Mode validation
+// Centralizes waveform creation by WaveformMode enum (MC-DPSK, OFDM_CHIRP, OFDM_NARROW).
+// Waveform/modulation/rate selection lives in protocol/waveform_selection.hpp.
 
 #include "waveform_interface.hpp"
 #include "protocol/frame_v2.hpp"
 #include "psk/multi_carrier_dpsk.hpp"
 #include <memory>
-#include <vector>
 
 namespace ultra {
 
@@ -38,36 +34,6 @@ public:
     // session config, as createMCDPSK(session) takes it. Every modem-side narrowband waveform is
     // built this way so it carries the same constellation as its wideband counterpart.
     static WaveformPtr createNarrowbandMCDPSK(const MultiCarrierDPSKConfig& session);
-
-    // Get list of all available waveform modes
-    static std::vector<protocol::WaveformMode> getAvailableModes();
-
-    // Check if a mode is supported
-    static bool isSupported(protocol::WaveformMode mode);
-
-    // Get mode name as string
-    static std::string getModeName(protocol::WaveformMode mode);
-
-    // ========================================================================
-    // MODE SELECTION
-    // ========================================================================
-
-    // NOTE: For waveform/modulation/rate selection, use protocol::recommendDataMode()
-    // from waveform_selection.hpp instead
-
-    // Get minimum SNR for a mode to work reliably
-    static float getMinSNR(protocol::WaveformMode mode);
-
-    // Get maximum throughput for a mode (at highest code rate)
-    static float getMaxThroughput(protocol::WaveformMode mode);
-
-    // ========================================================================
-    // MC-DPSK CARRIER SELECTION
-    // ========================================================================
-
-    // Get recommended carrier count for MC-DPSK based on SNR
-    // More carriers = higher throughput but need better SNR
-    static int recommendMCDPSKCarriers(float snr_db);
 };
 
 } // namespace ultra

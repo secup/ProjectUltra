@@ -1,6 +1,5 @@
 #include "ultra/ofdm_link_adaptation.hpp"
 
-#include <cmath>
 #include <iostream>
 
 using namespace ultra;
@@ -95,34 +94,10 @@ void test_modem_config_geometry() {
     CHECK(cfg.getDataCarriers() == 0, "ModemConfig should preserve invalid zero-carrier configs");
 }
 
-void test_rate_estimate_uses_shared_geometry() {
-    ModemConfig cfg;
-    cfg.num_carriers = 59;
-    cfg.sample_rate = 48000;
-    cfg.fft_size = 1024;
-    cfg.cp_mode = CyclicPrefixMode::LONG;
-    cfg.use_pilots = true;
-    cfg.pilot_spacing = 10;
-
-    const float estimated = calculateMaxDataRate(cfg, Modulation::DQPSK, CodeRate::R1_2);
-    const float expected = static_cast<float>(cfg.getDataCarriers()) *
-                           static_cast<float>(getBitsPerSymbol(Modulation::DQPSK)) *
-                           getCodeRateValue(CodeRate::R1_2) *
-                           cfg.getSymbolRate() *
-                           0.9f;
-
-    CHECK(std::abs(estimated - expected) < 0.01f,
-          "calculateMaxDataRate should use ModemConfig carrier geometry");
-}
-
 void test_burst_group_policy() {
     CHECK(sanitizeBurstGroupSize(1) == 2, "burst group should clamp low values");
     CHECK(sanitizeBurstGroupSize(4) == 4, "burst group should preserve valid values");
     CHECK(sanitizeBurstGroupSize(99) == 32, "burst group should clamp high values");
-    CHECK(recommendedBurstGroupSize(Modulation::D8PSK, CodeRate::R2_3, 0.5f) == 8,
-          "D8PSK high-fading profile should use full burst groups");
-    CHECK(recommendedBurstGroupSize(Modulation::DQPSK, CodeRate::R1_2, 0.5f) == 8,
-          "DQPSK should use full burst groups");
 }
 
 }  // namespace
@@ -132,7 +107,6 @@ int main() {
     test_carrier_geometry();
     test_bits_per_symbol_geometry();
     test_modem_config_geometry();
-    test_rate_estimate_uses_shared_geometry();
     test_burst_group_policy();
 
     if (tests_failed != 0) {

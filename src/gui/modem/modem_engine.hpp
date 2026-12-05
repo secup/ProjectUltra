@@ -12,7 +12,6 @@
 #include "fec/codec_factory.hpp"  // ICodec, CodecFactory
 #include "ultra/dsp.hpp"  // FIRFilter
 #include "psk/multi_carrier_dpsk.hpp"  // MultiCarrierDPSK for fading channels
-#include "sync/chirp_sync.hpp"  // ChirpSync for robust fading channel detection
 #include "fec/soft_combine.hpp"
 #include "protocol/frame_v2.hpp"  // v2::FrameType
 #include "protocol/waveform_selection.hpp"  // WaveformRecommendation, recommendWaveformAndRate
@@ -54,7 +53,6 @@ public:
 
     // Set a name/prefix for logging (e.g., "OUR" or "SIM")
     void setLogPrefix(const std::string& prefix);
-    const std::string& getLogPrefix() const { return log_prefix_; }
     // Set the LIVE local callsign used by the RX address filter (deliverFrame). Distinct from
     // the logging prefix: this tracks runtime callsign changes (e.g. a VARA host MYCALL) so
     // inbound frames addressed to the operator's current callsign are not dropped.
@@ -64,14 +62,9 @@ public:
     // ========================================================================
     // CONFIGURATION
     // ========================================================================
-    void setConfig(const ModemConfig& config);
     const ModemConfig& getConfig() const { return config_; }
-    // The MC-DPSK preset with the engine's chirp settings (what its decoder listens for).
-    const MultiCarrierDPSKConfig& getMCDPSKConfig() const { return mc_dpsk_config_; }
 
     void setFilterConfig(const FilterConfig& config);
-    const FilterConfig& getFilterConfig() const { return filter_config_; }
-    bool isFilterEnabled() const { return filter_config_.enabled; }
     void setPaprReductionEnabled(bool enabled);
 
     // ========================================================================
@@ -189,9 +182,6 @@ public:
     bool peerCfoKnownForTesting() const { return peer_cfo_known_; }
     std::vector<std::complex<float>> getConstellationSymbols() const;
     Modulation getConstellationModulation() const;
-
-    using DataCallback = std::function<void(const std::string&)>;
-    void setDataCallback(DataCallback callback) { data_callback_ = callback; }
 
     // The second argument is decoder-owned physical-turn provenance.  Keep a
     // one-argument overload for tools/tests that only consume decoded bytes;
@@ -384,10 +374,6 @@ public:
     // AudioPort::isChannelIdleFor(). The old fixed-threshold ModemEngine energy
     // detector was an unwired dead stub and has been removed.
 
-    // Half-duplex turnaround delay
-    void setTurnaroundDelay(uint32_t delay_ms) { turnaround_delay_ms_ = delay_ms; }
-    uint32_t getTurnaroundDelay() const { return turnaround_delay_ms_; }
-
     // Carrier sense (listen-before-talk). Energy detection is only meaningful in
     // the OFDM regime: at MC-DPSK SNRs the peer sits at/below the noise floor and
     // is not energy-detectable, so CCA is skipped there (stop-and-wait turnaround
@@ -422,7 +408,6 @@ public:
         }
     }
 
-    void setUseConnectedWaveformOnce() { use_connected_waveform_once_ = true; }
     // The next connected frame goes out on MC-DPSK at the dual-listen listener's geometry
     // (ROBUST_MID: 16-FSK-F, 8 carriers, 1024 samples/symbol), whatever the session runs.
     void transmitNextOnRobustWaveform(Modulation mod) {
@@ -444,11 +429,7 @@ public:
     void setConnectWaveform(protocol::WaveformMode mode);
     protocol::WaveformMode getConnectWaveform() const { return connect_waveform_; }
 
-    void setLastRxWaveform(protocol::WaveformMode mode) { last_rx_waveform_ = mode; }
-    protocol::WaveformMode getLastRxWaveform() const { return last_rx_waveform_; }
-
     void setHandshakeComplete(bool complete);
-    bool isHandshakeComplete() const { return handshake_complete_; }
 
     // #70: forward the handshake-stage gate (bare-chirp-expected) to the decoder so
     // the robust idle PING only fires a chirp-lock PONG when the local
@@ -493,7 +474,6 @@ public:
     Modulation getDecoderModulation() const {
         return streaming_decoder_ ? streaming_decoder_->getModulation() : Modulation::DQPSK;
     }
-    float getMCDPSKThroughput() const { return mc_dpsk_config_.getRawBitRate() * 0.25f; } // R1/4 FEC
     void setMCDPSKConfig(const MultiCarrierDPSKConfig& config);
     void setMCDPSKProfile(int num_carriers, int samples_per_symbol, int bits_per_symbol) {
         if (mc_dpsk_config_.num_carriers == num_carriers &&
@@ -504,10 +484,6 @@ public:
         mc_dpsk_config_.num_carriers = num_carriers;
         mc_dpsk_config_.samples_per_symbol = samples_per_symbol;
         mc_dpsk_config_.bits_per_symbol = bits_per_symbol;
-        setMCDPSKConfig(mc_dpsk_config_);
-    }
-    void setMCDPSKCarriers(int num_carriers) {
-        mc_dpsk_config_.num_carriers = num_carriers;
         setMCDPSKConfig(mc_dpsk_config_);
     }
 
@@ -605,9 +581,6 @@ private:
     // Multi-Carrier DPSK config (actual modulation done by IWaveform via StreamingDecoder)
     MultiCarrierDPSKConfig mc_dpsk_config_;
 
-    // Chirp sync for robust presence detection on fading channels
-    std::unique_ptr<sync::ChirpSync> chirp_sync_;
-
     // ========================================================================
     // StreamingDecoder (primary RX path)
     // ========================================================================
@@ -694,7 +667,6 @@ private:
     mutable std::mutex stats_mutex_;
 
     // Callbacks
-    DataCallback data_callback_;
     RawDataCallback raw_data_callback_;
     BurstGroupCallback burst_group_callback_;
     bool burst_transport_rx_enabled_ = true;  // unconditional — burst is THE OFDM file path (no env gate)

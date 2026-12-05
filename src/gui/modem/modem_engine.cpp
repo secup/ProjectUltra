@@ -36,8 +36,7 @@ ModemEngine::ModemEngine(const MultiCarrierDPSKConfig& mc_dpsk_config) {
 
     // TX uses streaming_encoder_, RX uses streaming_decoder_ (each owns its codec).
 
-    // Chirp sync for robust presence detection on fading channels
-    // Dual chirp (up + down) enables CFO estimation via radar technique
+    // The MC-DPSK chirp: dual chirp (up + down) enables CFO estimation via radar technique
     sync::ChirpConfig chirp_cfg;
     chirp_cfg.sample_rate = config_.sample_rate;
     chirp_cfg.f_start = 300.0f;     // Start frequency (Hz)
@@ -46,13 +45,12 @@ ModemEngine::ModemEngine(const MultiCarrierDPSKConfig& mc_dpsk_config) {
     chirp_cfg.gap_ms = 100.0f;      // Gap between up and down chirps
     chirp_cfg.use_dual_chirp = true; // Enable dual chirp for CFO estimation
     chirp_cfg.tx_cfo_hz = config_.tx_cfo_hz;  // Pass TX CFO for simulation
-    chirp_sync_ = std::make_unique<sync::ChirpSync>(chirp_cfg);
 
     // Multi-Carrier DPSK (for fading channels - frequency diversity)
     // Default cold-call PHY is Robust-Mid: 8 carriers, 46.875 baud, DBPSK.
     // Test presets can override samples_per_symbol and DBPSK at construction.
     // 8 carriers is more robust than 13 at low SNR with CFO (tested: 100% vs 40% at moderate fading)
-    // IMPORTANT: Sync chirp config with modem's chirp_sync_ so TX and RX use same chirp
+    // IMPORTANT: the MC-DPSK config carries chirp_cfg so TX and RX use same chirp
     mc_dpsk_config_ = mc_dpsk_config;
     mc_dpsk_config_.chirp_f_start = chirp_cfg.f_start;
     mc_dpsk_config_.chirp_f_end = chirp_cfg.f_end;
@@ -134,44 +132,6 @@ void ModemEngine::setSoftCombineBuffer(fec::SoftCombineBuffer* buffer) {
 // ============================================================================
 // CONFIGURATION
 // ============================================================================
-
-void ModemEngine::setConfig(const ModemConfig& config) {
-    LOG_MODEM(INFO, "setConfig called: new code_rate=%d, modulation=%d",
-              static_cast<int>(config.code_rate), static_cast<int>(config.modulation));
-    config_ = config;
-    // A config set from outside is the wideband geometry; OFDM_NARROW keeps its preset.
-    narrow_geometry_ = false;
-    applyOfdmGeometryFor(waveform_mode_);
-
-    // Propagate OFDM config to StreamingEncoder
-    if (streaming_encoder_) {
-        streaming_encoder_->setOFDMConfig(config_);
-    }
-
-    // Propagate OFDM config to StreamingDecoder for OFDM modes
-    // This allows custom FFT/carrier settings (like NVIS mode with 1024 FFT)
-    if (streaming_decoder_ && protocol::isOFDMMode(waveform_mode_)) {
-        streaming_decoder_->setOFDMConfig(config_);
-        LOG_MODEM(INFO, "setConfig: StreamingDecoder OFDM config updated (FFT=%d, carriers=%d)",
-                  config_.fft_size, config_.num_carriers);
-    }
-
-    // Recreate chirp sync with new CFO setting (for simulation)
-    sync::ChirpConfig chirp_cfg;
-    chirp_cfg.sample_rate = config_.sample_rate;
-    chirp_cfg.f_start = 300.0f;
-    chirp_cfg.f_end = 2700.0f;
-    chirp_cfg.duration_ms = 500.0f;  // 500ms per chirp (up + down = 1.0s chirps + gaps)
-    chirp_cfg.gap_ms = 100.0f;       // Gap between up and down chirps
-    chirp_cfg.use_dual_chirp = true; // Enable dual chirp for CFO estimation
-    chirp_cfg.tx_cfo_hz = config_.tx_cfo_hz;
-    chirp_sync_ = std::make_unique<sync::ChirpSync>(chirp_cfg);
-
-    // Rebuild filters with new sample rate
-    rebuildFilters();
-
-    reset();
-}
 
 void ModemEngine::setFilterConfig(const FilterConfig& config) {
     filter_config_ = config;

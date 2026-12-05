@@ -54,6 +54,65 @@ Every higher point is 480/480 on both. The pilots alone do at least as well ever
   pairs identical in time and rung (51/51, 51/51, 47/47, 47/47, 55/55, 53/53 s); those links run above
   the waterfall, where the tracker changed nothing.
 
+## 2026-12-05: 126 dead core functions deleted (cppcheck whole-program, verified by hand)
+
+- What was wrong: a whole-program `cppcheck --enable=unusedFunction` run (tests not counted as
+  callers) flagged 429 functions; 162 sat in the modem core (src/gui/modem, src/psk, src/sync,
+  src/waveform, src/fec, src/dsp, src/ofdm, include/ultra; src/protocol and the equalizer /
+  demodulator files under concurrent edit were left out). Each was grep-verified across src/,
+  include/, tools/ and tests/: 80 are live or deliberate keeps (calls from the GUI app and the TNC
+  tool cppcheck missed, virtual overrides, test seams and test oracles - REMOVAL_BACKLOG "DONE
+  2026-12-05" lists them by reason); the rest had no caller, or only tests that pinned a leftover API.
+- Deleted, 126 functions (82 flagged + 44 transitive or in a never-compiled header), per directory:
+  - src/gui/modem (64): the never-included `waveform_state.hpp` (`WaveformState`, 23 functions); the
+    acquisition-thread `FrameQueue` / `DetectedFrame` / `RxFrameState` of a design never built
+    (`modem_types.hpp`, 9); `ModemEngine::setConfig` (with the `chirp_sync_` member it and the
+    constructor built and nothing read), `setMCDPSKCarriers` on ModemEngine, StreamingDecoder and
+    StreamingEncoder, `setDataCallback` (with `data_callback_` and its never-taken call in
+    `notifyFrameParsed`), `setTurnaroundDelay`/`getTurnaroundDelay`, `setLastRxWaveform`/
+    `getLastRxWaveform`, `isHandshakeComplete`, `getMCDPSKThroughput` and other uncalled accessors;
+    StreamingDecoder `getLastSyncQualityDb` (with the write-only `last_snr_`), `getMode`,
+    `getCarrierMask`, `resetDetectedBandwidth`, two uncalled `*ForTesting` hooks; StreamingEncoder
+    `getMode`, `getOFDMConfig`, `getLastPaprReductionMeasurement` and three more getters.
+  - src/sync (17): the legacy single-chirp `ChirpSync` API - `detect`, `detectRobust` /
+    `detectCFOTolerant`, `estimateCFO`, `detectWithCFO`, the three template getters and the
+    correlation / phase helpers only they used (`computeCorrelation`, `computeComplexCorrelation`,
+    `computeTemplateCorrelation`, `estimateCFOInternal`, `generateChirpPhase`), ~390 lines;
+    `CFOTracker::revokeWarm`; `frame_arrival_policy::phaseAfterSuccessfulFrame` /
+    `phaseAfterSyncMiss` (superseded by `SyncController::derivePhase`);
+    `SyncController::ackListenSuppressDataSync`.
+  - src/fec (13): `CodecFactory`'s registry / name-lookup API (`createByName`, `nameToType`,
+    `getAllCodecs`, `getAvailableCodecs`, `getCodecInfo`, `isImplemented`, `typeToName`,
+    `getDefaultType`/`getDefaultName`, `createDefaultCodec`, the registry, `CodecInfo`) - it served
+    the reserved codecs deleted 2026-12-04 (R4); `create()` stays. `LDPCDecoder`'s `checkParity`.
+  - src/psk (12): MC-DPSK presets `level5`, `level6`, `level7`, `level9`, `level10`, `level11_ultra`,
+    `level12_ultra`; the demodulator's `isFrameReady`, `setCFOWithPhase`, `getLastChirpCorrelation`
+    (with `last_chirp_corr_`), `setExpectedDataBytes`; the modulator's `getChirpSync`.
+  - src/waveform (10): `WaveformFactory::getAvailableModes`, `isSupported`, `getModeName`, `getMinSNR`,
+    `getMaxThroughput`, `recommendMCDPSKCarriers` (SNR-only tables superseded by waveform_selection);
+    `rungCmdCrcSpanRequired`, `costasDibits`, `ToneBurstEncoder::currentPhase`,
+    `ToneBurstAckMonitor::totalSamplesFed`.
+  - include/ultra (8): `ofdm_link_adaptation::calculateMaxDataRate` (the legacy Modem API's last free
+    function), `recommendedBurstGroupSize` (8 on every path), `minSamplesForCWCount`;
+    `setPhyDiagnosticsLogPath` (with `g_phy_diag_log_path`: `ULTRA_PHY_DIAG_LOG` is the only switch);
+    `setLogStationTag` (with the never-set `g_log_station_tag` and its log-prefix branch);
+    `Interleaver::getPermutation/getRows/getCols`.
+  - src/dsp (1): `ImpulseBlanker::envelope`. src/ofdm (1): `DopplerCoherenceEstimator::refLagSeconds`.
+- Tests trimmed with them (cases that pinned only deleted code): CodecFactory registry/lookup,
+  OFDMLinkAdaptation rate estimate and burst-group checks, StreamingBufferPolicy
+  `test_warm_sync_phase_transitions` (the live hysteresis stays pinned by SyncControllerPhase), four
+  `rungCmdCrcSpanRequired` EXPECTs; WaveformPolicy's factory case now checks `create()` (production
+  modes built, reserved modes nullptr).
+- Comments that named a deleted function were corrected (cfo_tracker.cpp, chirp_sync.hpp,
+  streaming_decoder.hpp, modem_engine.cpp, tone_burst_payload.hpp). Left as found, now constant:
+  the MC-DPSK demodulator's `cfo_initial_phase_` and `expected_data_bytes_` (always 0); and
+  `ModemEngine::last_rx_waveform_` was never written before this change either (the handshake TX
+  branch always reads MC_DPSK).
+- Docs: MODEM_INFRASTRUCTURE_MAP §3 codec row, §5 factory rows, §7 item 5c, file:line refs into the
+  shortened files; REMOVAL_BACKLOG "DONE 2026-12-05" (deleted scope + the 80 kept, by reason).
+- Verification: build clean (no new warnings); `ctest -E "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`
+  all pass; `tools/replay_corpus.sh` before/after (15 cases, 30 bundles) IDENTICAL.
+
 ## 2026-12-04: `tools/radio_passband.py` and the radio bench checklist
 
 - New tool: a radio's audio passband at the modem's own tones, from recordings. `probe` writes 60 s of

@@ -1155,15 +1155,6 @@ void StreamingDecoder::applyPendingConfigForTesting() {
     applyPendingDescriptorDataMode();
 }
 
-void StreamingDecoder::setMCDPSKCarriers(int n) {
-    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-    MultiCarrierDPSKConfig config = pending_mc_dpsk_config_set_ ? pending_mc_dpsk_config_
-                                                                : mc_dpsk_config_;
-    config.num_carriers = n;
-    pending_mc_dpsk_config_ = config;
-    pending_mc_dpsk_config_set_ = true;
-}
-
 void StreamingDecoder::setMCDPSKConfig(const MultiCarrierDPSKConfig& config) {
     std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
     pending_mc_dpsk_config_ = config;
@@ -1627,7 +1618,6 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     }
 
     sync_controller_.ring_.noise_floor_ = 0.001f;
-    last_snr_.store(0.0f);
     last_ofdm_broadband_snr_db_valid_.store(false);
     last_ofdm_broadband_snr_db_.store(0.0f);
     last_evm_snr_db_valid_.store(false);

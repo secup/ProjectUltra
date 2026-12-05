@@ -337,7 +337,6 @@ public:
     }
 
     const MultiCarrierDPSKConfig& getConfig() const { return config_; }
-    const sync::ChirpSync& getChirpSync() const { return chirp_sync_; }
 
 private:
     double mfsk_phase_ = 0.0;
@@ -366,7 +365,6 @@ public:
         , state_(State::IDLE)
         , cfo_hz_(0.0f)
         , chirp_position_(-1)
-        , last_chirp_corr_(0.0f)
     {
         // Calculate expected sizes
         chirp_samples_ = chirp_sync_.getTotalSamples();
@@ -413,11 +411,6 @@ public:
     // Check if synchronized (found chirp)
     bool isSynced() const {
         return state_ == State::GOT_CHIRP || state_ == State::FRAME_READY;
-    }
-
-    // Check if frame is ready
-    bool isFrameReady() const {
-        return state_ == State::FRAME_READY;
     }
 
     // Check if has pending data to process
@@ -468,14 +461,6 @@ public:
     // Set CFO (from external estimation like dual chirp)
     void setCFO(float cfo_hz) { cfo_hz_ = cfo_hz; cfo_initial_phase_ = 0.0f; }
 
-    // Set CFO with initial phase (for continuous audio streams where CFO has accumulated)
-    // initial_phase_rad: the accumulated CFO phase at the start of samples
-    void setCFOWithPhase(float cfo_hz, float initial_phase_rad) {
-        cfo_hz_ = cfo_hz;
-        cfo_initial_phase_ = initial_phase_rad;
-    }
-
-
     // Set chirp detected externally (bypass internal chirp detection)
     // Call this when using external detectSync() and passing training+ref+data samples
     // (not data-only - the demodulator needs training and ref for CFO refinement and reference)
@@ -485,9 +470,6 @@ public:
         external_chirp_detected_ = true;  // Flag to adjust offsets in processGotChirp
         sample_buffer_.clear();  // Clear any stale samples
     }
-
-    // Get last chirp correlation value
-    float getLastChirpCorrelation() const { return last_chirp_corr_; }
 
     // Get combined fading index (frequency selectivity + temporal variation)
     // Combines frequency CV (multipath) with temporal CV (Doppler spread)
@@ -532,11 +514,6 @@ public:
         return getFadingIndex() > threshold;
     }
 
-    // Set expected data size in bytes (to know when frame is complete)
-    void setExpectedDataBytes(size_t bytes) {
-        expected_data_bytes_ = bytes;
-    }
-
     // Reset state
     void reset() {
         state_ = State::IDLE;
@@ -554,7 +531,6 @@ public:
         corr_next_phase_ = 0.0;
         external_chirp_detected_ = false;
         chirp_position_ = -1;
-        last_chirp_corr_ = 0.0f;
         expected_data_bytes_ = 0;
         carrier_magnitudes_.clear();
         temporal_fading_index_ = 0.0f;
@@ -1545,7 +1521,6 @@ private:
         SampleSpan search_span(sample_buffer_.data(), sample_buffer_.size());
         auto chirp_result = chirp_sync_.detectDualChirp(search_span, config_.chirp_threshold);
         int chirp_start = chirp_result.success ? chirp_result.up_chirp_start : -1;
-        float corr = std::max(chirp_result.up_correlation, chirp_result.down_correlation);
 
         if (chirp_start >= 0) {
             // Check if there's signal energy after chirp (not just PING)
@@ -1560,7 +1535,6 @@ private:
                 if (rms > 0.05f) {
                     // Found DPSK frame - save CFO estimate from dual chirp
                     chirp_position_ = chirp_start;
-                    last_chirp_corr_ = corr;
                     cfo_hz_ = chirp_result.cfo_hz;  // Use dual chirp CFO estimate
                     state_ = State::GOT_CHIRP;
 
@@ -2330,7 +2304,6 @@ private:
     double corr_origin_phase_ = 0.0;
     double corr_next_phase_ = 0.0;
     int chirp_position_;
-    float last_chirp_corr_;
     size_t expected_data_bytes_ = 0;
     bool external_chirp_detected_ = false;  // True when chirp detected via external detectSync()
 
@@ -2401,80 +2374,10 @@ inline MultiCarrierDPSKConfig robust() {
     return cfg;
 }
 
-// Level 5 equivalent: 3 carriers, ~270 bps raw
-inline MultiCarrierDPSKConfig level5() {
-    MultiCarrierDPSKConfig cfg;
-    cfg.num_carriers = 3;
-    cfg.samples_per_symbol = 512;  // 93.75 baud
-    cfg.bits_per_symbol = 2;       // DQPSK
-    return cfg;
-}
-
-// Level 6 equivalent: 4 carriers, ~363 bps raw
-inline MultiCarrierDPSKConfig level6() {
-    MultiCarrierDPSKConfig cfg;
-    cfg.num_carriers = 4;
-    cfg.samples_per_symbol = 512;
-    cfg.bits_per_symbol = 2;
-    return cfg;
-}
-
-// Level 7 equivalent: 6 carriers, ~549 bps raw
-inline MultiCarrierDPSKConfig level7() {
-    MultiCarrierDPSKConfig cfg;
-    cfg.num_carriers = 6;
-    cfg.samples_per_symbol = 512;
-    cfg.bits_per_symbol = 2;
-    return cfg;
-}
-
 // Level 8 equivalent: 8 carriers, ~735 bps raw
 inline MultiCarrierDPSKConfig level8() {
     MultiCarrierDPSKConfig cfg;
     cfg.num_carriers = 8;
-    cfg.samples_per_symbol = 512;
-    cfg.bits_per_symbol = 2;
-    return cfg;
-}
-
-// Level 9 equivalent: 10 carriers, ~922 bps raw
-inline MultiCarrierDPSKConfig level9() {
-    MultiCarrierDPSKConfig cfg;
-    cfg.num_carriers = 10;
-    cfg.samples_per_symbol = 512;
-    cfg.bits_per_symbol = 2;
-    return cfg;
-}
-
-// Level 10 equivalent: 13 carriers, ~1203 bps raw
-inline MultiCarrierDPSKConfig level10() {
-    MultiCarrierDPSKConfig cfg;
-    cfg.num_carriers = 13;
-    cfg.samples_per_symbol = 512;
-    cfg.bits_per_symbol = 2;
-    return cfg;
-}
-
-// Ultra levels: More carriers for higher throughput
-// These are ProjectUltra-specific, tested on HF fading channels
-
-// Level 11 (Ultra): 20 carriers, ~3750 bps raw
-// TESTED: 100% success on moderate/poor fading @ 10-20 dB
-// Sweet spot for fading channels - ~105 Hz carrier spacing
-inline MultiCarrierDPSKConfig level11_ultra() {
-    MultiCarrierDPSKConfig cfg;
-    cfg.num_carriers = 20;
-    cfg.samples_per_symbol = 512;
-    cfg.bits_per_symbol = 2;
-    return cfg;
-}
-
-// Level 12 (Ultra): 30 carriers, ~5625 bps raw
-// TESTED: 100% success on GOOD channels @ 25 dB only
-// Carrier spacing too tight (~68 Hz) for fading
-inline MultiCarrierDPSKConfig level12_ultra() {
-    MultiCarrierDPSKConfig cfg;
-    cfg.num_carriers = 30;
     cfg.samples_per_symbol = 512;
     cfg.bits_per_symbol = 2;
     return cfg;
