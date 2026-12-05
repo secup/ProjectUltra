@@ -12,6 +12,6 @@
 
 #pragma once
 
-#include "multi_carrier_dpsk_config.hpp"
-#include "multi_carrier_dpsk_modulator.hpp"
-#include "multi_carrier_dpsk_demodulator.hpp"
+#include "multi_carrier_dpsk_config.hpp"  // IWYU pragma: export
+#include "multi_carrier_dpsk_modulator.hpp"  // IWYU pragma: export
+#include "multi_carrier_dpsk_demodulator.hpp"  // IWYU pragma: export

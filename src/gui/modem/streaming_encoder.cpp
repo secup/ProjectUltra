@@ -3,21 +3,19 @@
 // Mirrors StreamingDecoder to ensure TX/RX use identical configurations.
 
 #include "streaming_encoder.hpp"
-#include "sync/acquisition_mode.hpp"
 #include "streaming_control_profile.hpp"
 #include "handshake_mfsk.hpp"
 #include "streaming_frame_policy.hpp"
 #include "waveform/ofdm_chirp_waveform.hpp"
 #include "waveform/mc_dpsk_waveform.hpp"
 #include "waveform/tone_burst_ack/tone_burst_encoder.hpp"
-#include "fec/frame_interleaver.hpp"
-#include "protocol/connection_policy.hpp"
 #include "protocol/mcdpsk_frame.hpp"
 #include "protocol/ofdm_data_frame.hpp"
 #include "ofdm/genie_tx_capture.hpp"
 #include "ultra/logging.hpp"
 #include "ultra/ofdm_link_adaptation.hpp"
 #include "ultra/phy_diagnostics.hpp"
+#include "waveform/waveform_factory.hpp"
 #include <algorithm>
 #include <cmath>
 #include <sstream>

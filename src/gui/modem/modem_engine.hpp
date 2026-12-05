@@ -5,17 +5,13 @@
 
 #include "modem_types.hpp"
 #include "ultra/types.hpp"
-#include "ultra/ofdm.hpp"
-#include "ultra/fec.hpp"  // Interleaver
 #include "dsp/impulse_blanker.hpp"
 #include <algorithm>
-#include "fec/codec_factory.hpp"  // ICodec, CodecFactory
 #include "ultra/dsp.hpp"  // FIRFilter
 #include "psk/multi_carrier_dpsk.hpp"  // MultiCarrierDPSK for fading channels
 #include "fec/soft_combine.hpp"
 #include "protocol/frame_v2.hpp"  // v2::FrameType
 #include "protocol/waveform_selection.hpp"  // WaveformRecommendation, recommendWaveformAndRate
-#include "waveform/waveform_interface.hpp"  // IWaveform abstraction
 #include "audio/channel_busy_detector.hpp"  // shared carrier-sense (listen-before-talk)
 #include "streaming_decoder.hpp"  // StreamingDecoder - primary decoder
 #include "rx_decoder_pair.hpp"     // primary + dual-listen listener (docs/DUAL_LISTEN_DESIGN_2026_11_11.md)

@@ -1,7 +1,5 @@
 #pragma once
 
-#include "ota_simulator_service/audio_packet.hpp"
-
 #include <cstdint>
 #include <functional>
 #include <map>

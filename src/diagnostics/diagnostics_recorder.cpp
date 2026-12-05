@@ -1,11 +1,11 @@
 #include "diagnostics/diagnostics_recorder.hpp"
 
 #include "ultra/build_info.hpp"
-#include "ultra/logging.hpp"
+#include "diagnostics/redaction.hpp"
+#include "diagnostics/report_bundle.hpp"
 
 #include <map>
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cmath>
 #include <csignal>

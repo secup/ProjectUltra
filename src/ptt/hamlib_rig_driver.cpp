@@ -2,6 +2,7 @@
 
 #include "diagnostics/diagnostics_recorder.hpp"
 #include "ultra/logging.hpp"
+#include "diagnostics/redaction.hpp"
 
 #include <hamlib/rig.h>
 

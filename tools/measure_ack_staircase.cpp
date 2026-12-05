@@ -52,7 +52,6 @@
 #include "waveform/tone_burst_ack/tone_burst_encoder.hpp"
 #include "waveform/tone_burst_ack/tone_burst_detector.hpp"
 #include "waveform/tone_burst_ack/tone_burst_payload.hpp"
-#include "waveform/tone_burst_ack/tone_burst_ack_monitor.hpp"
 
 #include <chrono>
 #include <cstdio>

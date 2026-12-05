@@ -1,7 +1,6 @@
 #include "image_util.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <limits>

@@ -5,7 +5,6 @@
 // yielding it, the initiator's hand-over, a session reset) are named transitions here, the rest
 // setters. Pure state. The turn timers (request retransmit, holdoff, TX
 // guard) stay in Connection: they are countdowns the tick drives.
-#include <cstdint>
 
 namespace ultra {
 namespace protocol {

@@ -3,7 +3,6 @@
 
 #include <chrono>
 #include "modem_engine.hpp"
-#include "handshake_mfsk.hpp"
 #include "diagnostics/diagnostics_recorder.hpp"
 #include "protocol/connection_policy.hpp"
 #include "protocol/evm_rate_selector.hpp"
@@ -15,9 +14,6 @@
 #include <cstring>
 #include <algorithm>
 #include <cstdio>
-#include <fstream>
-#include <sstream>
-#include <utility>
 
 namespace ultra {
 namespace gui {

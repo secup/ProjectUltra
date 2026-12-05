@@ -16,24 +16,16 @@
 #include <thread>
 #include "streaming_buffer_policy.hpp"
 #include "streaming_decode_policy.hpp"
-#include "sync/frame_arrival_policy.hpp"
-#include "streaming_frame_policy.hpp"
 #include "sync/signal_policy.hpp"
 #include "waveform/ofdm_chirp_waveform.hpp"
-#include "fec/frame_interleaver.hpp"  // Frame-level interleaving for fixed-CW frames
-#include "ultra/fec.hpp"              // LDPCDecoder for robust single-CW decode
-#include "fec/ldpc_codec.hpp"         // getRecommendedIterations
 #include "ultra/logging.hpp"
 #include "ultra/ofdm_link_adaptation.hpp"
-#include "ultra/timing_profiler.hpp"
+#include "fec/codec_factory.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
-#include <exception>
-#include <fstream>
-#include <stdexcept>
 
 namespace ultra {
 namespace gui {

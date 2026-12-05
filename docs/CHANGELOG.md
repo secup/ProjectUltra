@@ -48,6 +48,44 @@ An unprimed demodulator now returns at once.
 
 **Verification:** replay corpus identical on all 30 bundles; ctest 129/129.
 
+## 2026-12-05: remove unused #include lines (include hygiene, no behaviour change)
+
+**What.** 246 `#include` lines removed in 99 files (src/, include/, tools/, tests/). 30 direct includes
+added in 25 files where a removal took away something the file used only transitively (include what
+you use): e.g. `diagnostics/redaction.hpp` in the six files that call the redaction helpers, which
+`diagnostics_recorder.hpp` no longer drags in; `fec/codec_interface.hpp` in place of `ultra/fec.hpp` +
+`fec/codec_factory.hpp` in `frame_decoder.hpp`; `gui/modem/modem_types.hpp` in place of the whole
+`modem_engine.hpp` in `widgets/controls.hpp`. `ofdm/demodulator_constants.hpp` gains `<cstdint>` (it
+used `uint32_t` without it and did not compile on its own). The umbrella headers
+`protocol/connection_policy.hpp` and `psk/multi_carrier_dpsk.hpp` mark their includes
+`// IWYU pragma: export`, so the tools (and the editor's clangd) count a use of any part as a use of
+the umbrella. No code line changed.
+
+**How found.** `clang-include-cleaner` (LLVM 22) on every compile entry (each target's defines) and
+every header, once with the Release flags and once with NDEBUG undefined; a removal needed both.
+Kept on purpose: includes used only in a `_WIN32` branch (checked with `unifdef`: `<atomic>`
+main_gui.cpp, `<algorithm>` serial_ptt.cpp, `<algorithm>`/`<limits>` socket_compat.cpp, `<fstream>`
+diagnostics_recorder.hpp), `tests/env_compat.hpp` (the MSVC setenv shim), every POSIX/SDL header
+(include-cleaner attributes their symbols to private platform headers), and headers whose namespace
+a `using namespace` / namespace alias names (`demodulator_constants.hpp`, `streaming_decode_policy.hpp`,
+`sync/signal_policy.hpp`).
+
+**Verification.**
+- Full build: the same 30 warnings as 3b35158c (thirdparty stb + linker only).
+- ctest (`-E "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`): 129/129 pass.
+- Portability: every compile entry syntax-checked with libc++'s `_LIBCPP_REMOVE_TRANSITIVE_INCLUDES`
+  (std headers stop leaking each other, the local stand-in for libstdc++ / MSVC STL): 635/635 pass,
+  before and after.
+- Object code: 590 of 650 object files byte-identical to 3b35158c's. The other 60 differ only in
+  assert/`__LINE__` line numbers, the build-info dirty stamp, and static initializers for the
+  `logging.hpp` / `phy_diagnostics.hpp` inline variables that a translation unit no longer emits once
+  it stops including the header (the variables are still initialized by the units that use them).
+- Replay corpus: IDENTICAL on all 32 bundles.
+- Clean build, `-j3`, back to back on a shared machine (load ~9): 192.7 -> 187.0 s wall, 571 -> 554
+  CPU-s (-3 %, about the run-to-run spread). The load-independent measure: preprocessed source over
+  the 635 compile entries 46.5 M -> 45.0 M lines (-3.4 %); the largest cuts are `widgets/controls.cpp`
+  (-20 %, no longer pulls in `modem_engine.hpp`) and `streaming_mcdpsk_decode.cpp` (-9.5 %).
+
 ## 2026-12-05: GUI race for the certified-CFO step fix (e44be0f0)
 
 GUI gate, --cfo-hz 7.3, 2 KB unless noted, 973163c7 (main) vs e44be0f0.

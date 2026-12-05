@@ -2,7 +2,6 @@
 #include "dsp/impulse_blanker.hpp"
 
 #include <cmath>
-#include <complex>
 #include <cstdio>
 #include <random>
 #include <vector>

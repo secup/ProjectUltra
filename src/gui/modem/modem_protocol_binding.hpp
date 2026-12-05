@@ -6,7 +6,6 @@
 #include "protocol/protocol_engine.hpp"
 
 #include <functional>
-#include <utility>
 #include <vector>
 
 namespace ultra {

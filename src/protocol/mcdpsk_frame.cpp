@@ -2,6 +2,7 @@
 #include "mcdpsk_frame.hpp"
 
 #include "fec/turbo_codec.hpp"
+#include "protocol/frame_v2.hpp"
 
 #include <algorithm>
 

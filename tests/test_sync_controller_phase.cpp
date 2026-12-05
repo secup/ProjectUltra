@@ -10,7 +10,6 @@
 // after each step. Stays as a permanent regression guard on the derivation.
 
 #include "sync/sync_controller.hpp"
-#include "protocol/frame_v2.hpp"
 
 #include <iostream>
 #include "env_compat.hpp"

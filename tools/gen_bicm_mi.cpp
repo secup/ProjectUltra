@@ -11,12 +11,9 @@
 // Usage: gen_bicm_mi [--points N] [--out path]   (default: the full table to stdout)
 #include "ofdm/bicm_mi_compute.hpp"
 
-#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <string>
-#include <vector>
 
 using namespace ultra;
 using namespace ultra::bicm_mi_compute;

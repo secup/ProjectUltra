@@ -2,29 +2,19 @@
 
 #include "ofdm/genie_tx_capture.hpp"
 #include "streaming_decoder.hpp"
-#include "streaming_buffer_policy.hpp"
-#include "streaming_decode_policy.hpp"
 #include "streaming_frame_policy.hpp"
 #include "protocol/connection_policy.hpp"  // software-ALC thresholds (RxLevelVerdict)
 #include "sync/signal_policy.hpp"
-#include "waveform/ofdm_chirp_waveform.hpp"
-#include "fec/frame_interleaver.hpp"
-#include "ultra/fec.hpp"
-#include "fec/ldpc_codec.hpp"
 #include "ultra/logging.hpp"
 #include "ultra/ofdm_link_adaptation.hpp"
 #include "ultra/phy_diagnostics.hpp"
-#include "ultra/timing_profiler.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
-#include <exception>
-#include <fstream>
 #include <limits>
 #include <sstream>
-#include <stdexcept>
 
 namespace ultra {
 namespace gui {

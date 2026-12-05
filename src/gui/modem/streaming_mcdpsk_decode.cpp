@@ -1,27 +1,16 @@
 // StreamingDecoder module - MC-DPSK compact frames and their burst continuation, control-frame decode
 // Split from streaming_ofdm_decode.cpp (code move only).
 
-#include "ofdm/genie_tx_capture.hpp"
-#include "ofdm/lts_cfo_update.hpp"
 #include "streaming_decoder.hpp"
 #include "handshake_mfsk.hpp"
 #include "protocol/connection_policy.hpp"  // MC-DPSK data constellations
-#include "protocol/descriptor_window_anchor.hpp"
 #include "protocol/mcdpsk_frame.hpp"
-#include "protocol/ofdm_data_frame.hpp"
-#include "streaming_buffer_policy.hpp"
-#include "streaming_control_profile.hpp"
 #include "streaming_decode_policy.hpp"
 #include "streaming_frame_policy.hpp"
 #include "sync/signal_policy.hpp"
 #include "waveform/mc_dpsk_waveform.hpp"
-#include "waveform/ofdm_chirp_waveform.hpp"
 #include "fec/frame_interleaver.hpp"
-#include "ultra/fec.hpp"
-#include "fec/ldpc_codec.hpp"
 #include "ultra/logging.hpp"
-#include "ultra/ofdm_link_adaptation.hpp"
-#include "ultra/timing_profiler.hpp"
 #include <algorithm>
 #include <bitset>
 #include <atomic>
@@ -29,13 +18,7 @@
 #include <cmath>
 #include <cassert>
 #include <cstdlib>
-#include <exception>
-#include <fstream>
-#include <iomanip>
 #include <memory>
-#include <sstream>
-#include <stdexcept>
-#include "ultra/phy_diagnostics.hpp"
 #include "streaming_decode_internal.hpp"
 
 namespace ultra {

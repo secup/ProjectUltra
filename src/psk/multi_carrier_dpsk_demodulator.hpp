@@ -3,18 +3,13 @@
 // multi_carrier_dpsk_demodulator.hpp - the MC-DPSK / M-FSK demodulator (large bodies in the .cpp).
 
 #include "multi_carrier_dpsk_config.hpp"
-#include "sync/cfo_acquisition.hpp"
 #include "ultra/types.hpp"
-#include "ultra/dsp.hpp"
-#include "ultra/logging.hpp"
 #include "sync/chirp_sync.hpp"
 #include <cstdlib>
 #include <vector>
 #include <complex>
 #include <cmath>
-#include <random>
 #include <algorithm>
-#include <limits>
 
 namespace ultra {
 

@@ -1,8 +1,7 @@
 #pragma once
 
-#include "ultra/fec.hpp"             // LDPC codec types
-#include "fec/codec_factory.hpp"     // fec::CodecPtr (ICodec)
 #include "protocol/frame_v2.hpp"     // unwhitenControlCodeword (INV-FRAME-WHITEN-001)
+#include "fec/codec_interface.hpp"
 
 #include <memory>
 #include <utility>

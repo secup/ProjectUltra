@@ -26,12 +26,10 @@
  */
 
 #include <iostream>
-#include <iomanip>
 #include <vector>
 #include <cmath>
 #include <complex>
 #include <algorithm>
-#include <numeric>
 
 #include "ultra/dsp.hpp"
 #include "ultra/ofdm.hpp"

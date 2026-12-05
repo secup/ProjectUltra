@@ -1,6 +1,5 @@
 #include "ldpc_codec.hpp"
 #include "ldpc_rate_blocks.hpp"
-#include <stdexcept>
 
 namespace ultra {
 namespace fec {

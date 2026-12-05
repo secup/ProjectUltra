@@ -5,7 +5,6 @@
 #include <functional>
 #include <mutex>
 #include <atomic>
-#include <optional>
 #include <vector>
 #ifdef _WIN32
 #ifndef NOMINMAX

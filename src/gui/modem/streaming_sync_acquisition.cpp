@@ -2,18 +2,11 @@
 
 #include "streaming_decoder.hpp"
 #include "sync/acquisition_mode.hpp"
-#include "streaming_buffer_policy.hpp"
 #include "streaming_decode_policy.hpp"
-#include "streaming_frame_policy.hpp"
 #include "sync/signal_policy.hpp"
 #include "waveform/mc_dpsk_waveform.hpp"
 #include "waveform/ofdm_chirp_waveform.hpp"
-#include "fec/frame_interleaver.hpp"
-#include "ultra/fec.hpp"
-#include "fec/ldpc_codec.hpp"
 #include "ultra/logging.hpp"
-#include "ultra/ofdm_link_adaptation.hpp"
-#include "ultra/timing_profiler.hpp"
 #include "protocol/connection_policy.hpp"  // kCoherence{Good,Moderate}Threshold (single source of truth)
 #include "ofdm/lts_cfo_update.hpp"         // kEvidenceChi (the fading index's LTS evidence)
 #include <algorithm>
@@ -21,9 +14,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
-#include <exception>
-#include <fstream>
-#include <stdexcept>
 
 namespace ultra {
 namespace gui {

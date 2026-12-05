@@ -1,11 +1,9 @@
 #include "diagnostics/diagnostics_recorder.hpp"
 #include "diagnostics/report_bundle.hpp"
-#include "diagnostics/redaction.hpp"
 #include "diagnostics/session_summary.hpp"
 #include "ultra/build_info.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -14,7 +12,6 @@
 #include <optional>
 #include <string>
 #include <system_error>
-#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;

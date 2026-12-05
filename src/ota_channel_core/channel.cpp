@@ -9,11 +9,9 @@
 
 #include "pocketfft/pocketfft_hdronly.h"
 
-#include <algorithm>
 #include <cstdlib>
 #include <cmath>
 #include <complex>
-#include <utility>
 
 namespace ultra::ota_channel_core {
 namespace {

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "ultra/types.hpp"
-#include "../modem/modem_engine.hpp"
+#include "gui/modem/modem_types.hpp"
 
 namespace ultra {
 namespace gui {

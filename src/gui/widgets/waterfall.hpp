@@ -1,7 +1,6 @@
 #pragma once
 
 #include "ultra/dsp.hpp"
-#include "imgui.h"
 #include <chrono>
 #include <cstdint>
 #include <mutex>

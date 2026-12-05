@@ -15,6 +15,7 @@
 #include "protocol/frame_v2.hpp"
 #include "waveform/ofdm_chirp_waveform.hpp"
 #include "ultra/types.hpp"
+#include "fec/codec_factory.hpp"
 
 #include <algorithm>
 #include <cmath>

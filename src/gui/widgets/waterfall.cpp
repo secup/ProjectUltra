@@ -1,6 +1,7 @@
 #define _USE_MATH_DEFINES  // For M_PI on MSVC
 #include <cmath>
 #include "waterfall.hpp"
+#include "imgui.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>

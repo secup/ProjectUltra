@@ -3,8 +3,6 @@
 
 #pragma once
 
-#include "tone_burst_constants.hpp"
-
 #include <cstdint>
 #include <optional>
 #include <vector>

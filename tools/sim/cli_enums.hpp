@@ -1,7 +1,7 @@
 #pragma once
 
-#include "protocol/waveform_selection.hpp"
 #include "ultra/types.hpp"
+#include "protocol/frame_v2.hpp"
 
 #include <algorithm>
 #include <cctype>

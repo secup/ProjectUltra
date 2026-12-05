@@ -2,7 +2,7 @@
 // Private to src/protocol; moved verbatim from connection.cpp (stateless, made inline).
 #pragma once
 
-#include "connection.hpp"
+#include "ultra/types.hpp"
 
 #include <cstddef>
 #include <cstdint>

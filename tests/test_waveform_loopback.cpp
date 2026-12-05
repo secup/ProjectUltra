@@ -1,10 +1,7 @@
 #include "waveform/ofdm_chirp_waveform.hpp"
 #include "sync/signal_policy.hpp"
-#include "protocol/frame_v2.hpp"
 #include "sim/awgn.hpp"
-#include "ultra/ofdm_link_adaptation.hpp"
 
-#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <random>

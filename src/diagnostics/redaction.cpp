@@ -1,6 +1,5 @@
 #include "diagnostics/redaction.hpp"
 
-#include <algorithm>
 #include <cctype>
 
 namespace ultra::diagnostics {

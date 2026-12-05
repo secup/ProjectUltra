@@ -7,7 +7,6 @@
 #include "replay/event_timeline.hpp"
 #include "replay/replay_runner.hpp"
 
-#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <string>

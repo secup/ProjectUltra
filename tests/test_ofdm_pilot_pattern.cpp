@@ -1,6 +1,5 @@
 #include "../src/ofdm/pilot_pattern.hpp"
 
-#include <algorithm>
 #include <iostream>
 #include <set>
 #include <stdexcept>

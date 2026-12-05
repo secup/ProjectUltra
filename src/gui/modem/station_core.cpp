@@ -5,6 +5,7 @@
 #include "protocol/connection_policy.hpp"
 #include "protocol/frame_v2.hpp"
 #include "waveform/tone_burst_ack/tone_burst_constants.hpp"
+#include "diagnostics/redaction.hpp"
 
 #include <algorithm>
 #include <cstdio>

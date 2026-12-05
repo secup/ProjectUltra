@@ -15,8 +15,6 @@
 #include "protocol/file_transfer.hpp"
 #include <iostream>
 #include <cassert>
-#include <cmath>
-#include <memory>
 #include <cstdlib>
 #include <queue>
 #include <string>

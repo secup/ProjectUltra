@@ -21,7 +21,6 @@
 #include "sim/cli_enums.hpp"
 #include "sync/acquisition_mode.hpp"
 #include "ultra/logging.hpp"
-#include "ultra/ofdm_link_adaptation.hpp"
 #include "ultra/types.hpp"
 
 #include <algorithm>

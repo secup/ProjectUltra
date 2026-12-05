@@ -15,7 +15,6 @@
 #include "helpers/temp_dir.hpp"
 #include <iostream>
 #include <cassert>
-#include <thread>
 #include <queue>
 #include <fstream>
 #include <cstdio>

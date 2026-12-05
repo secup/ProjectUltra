@@ -8,7 +8,6 @@
 #include "waveform_interface.hpp"
 #include "protocol/frame_v2.hpp"
 #include "psk/multi_carrier_dpsk.hpp"
-#include <memory>
 
 namespace ultra {
 

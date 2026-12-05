@@ -1,10 +1,8 @@
 #include "diagnostics/session_summary.hpp"
 
-#include "diagnostics/redaction.hpp"
 #include "ultra/build_info.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cctype>
 #include <cstdio>

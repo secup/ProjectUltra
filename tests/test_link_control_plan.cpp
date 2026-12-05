@@ -3,7 +3,6 @@
 #include "protocol/link_control_plan.hpp"
 
 #include <iostream>
-#include <string>
 
 using namespace ultra;
 using namespace ultra::protocol;

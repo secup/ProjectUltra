@@ -43,7 +43,6 @@
 //
 // Copies age out (kWindowSamples), a re-demodulation of the same reception replaces its copy (no
 // self-combining), and the session's end clears everything. Always on.
-#include "protocol/mcdpsk_frame.hpp"
 #include "psk/multi_carrier_dpsk.hpp"
 #include "ultra/types.hpp"
 

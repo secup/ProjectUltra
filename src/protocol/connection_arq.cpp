@@ -2,22 +2,15 @@
 // burst windows, burst flush and timeout batches
 // Split from connection.cpp (code move only).
 
-#include <chrono>
 #include <atomic>
 #include "connection.hpp"
-#include <map>
-#include "link_control_plan.hpp"
-#include "mcdpsk_frame.hpp"
 #include "connection_policy.hpp"
-#include "descriptor_window_anchor.hpp"
-#include "sync/acquisition_mode.hpp"
 #include "waveform_selection.hpp"
 #include "ultra/logging.hpp"
 #include <algorithm>
 #include <bit>
 #include <cctype>
 #include <limits>
-#include <filesystem>
 #include "connection_internal.hpp"
 
 namespace ultra {

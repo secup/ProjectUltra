@@ -10,7 +10,6 @@
 #include "demodulator_constants.hpp"
 #include "genie_tx_capture.hpp"
 #include "measured_llr_noise.hpp"
-#include "soft_demap.hpp"
 #include "ultra/logging.hpp"
 
 namespace ultra {

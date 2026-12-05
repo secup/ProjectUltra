@@ -8,6 +8,7 @@
 #include "ultra/build_info.hpp"
 #include "ultra/logging.hpp"
 #include "ultra/tx_burst_normalization.hpp"
+#include "diagnostics/redaction.hpp"
 #include <SDL.h>
 #include <algorithm>
 #include <cctype>
@@ -24,8 +25,8 @@
 #include <deque>
 #include <vector>
 #include <utility>
-#include <thread>
 #include <sys/stat.h>
+#include <random>
 
 #ifdef _WIN32
 #include <direct.h>

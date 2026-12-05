@@ -2,8 +2,6 @@
 
 #include "diagnostics/audio_ring.hpp"
 #include "diagnostics/event_buffer.hpp"
-#include "diagnostics/report_bundle.hpp"
-#include "diagnostics/redaction.hpp"
 #include "diagnostics/session_summary.hpp"
 
 #include <atomic>

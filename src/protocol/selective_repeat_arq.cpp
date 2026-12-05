@@ -5,7 +5,6 @@
 #include "ultra/logging.hpp"
 #include "ultra/phy_diagnostics.hpp"
 #include <algorithm>
-#include <cmath>
 #include <cstdlib>
 #include <sstream>
 

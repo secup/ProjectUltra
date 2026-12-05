@@ -24,7 +24,6 @@
 #include <string>
 #include <cmath>
 #include <complex>
-#include <numeric>
 #include <algorithm>
 #include <limits>
 #include "ota_channel_core/models.hpp"

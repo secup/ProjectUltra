@@ -3,21 +3,13 @@
 // Split by topic: connection_session.cpp, connection_data.cpp, connection_rate.cpp,
 // connection_arq.cpp, connection_follow.cpp
 
-#include <chrono>
-#include <atomic>
 #include "connection.hpp"
-#include <map>
 #include "link_control_plan.hpp"
-#include "mcdpsk_frame.hpp"
 #include "connection_policy.hpp"
-#include "descriptor_window_anchor.hpp"
 #include "waveform_selection.hpp"
 #include "ultra/logging.hpp"
 #include <algorithm>
-#include <bit>
 #include <cctype>
-#include <limits>
-#include <filesystem>
 #include "connection_internal.hpp"
 
 namespace ultra {

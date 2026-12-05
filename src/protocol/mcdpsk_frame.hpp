@@ -20,7 +20,6 @@
 //
 // The receiver rebuilds the v2 DATA frame (with the session's hashes), so the protocol layer
 // above the modem sees exactly what it saw before.
-#include "frame_v2.hpp"
 #include "ultra/types.hpp"
 
 #include <cstddef>

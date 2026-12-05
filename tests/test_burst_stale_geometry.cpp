@@ -31,26 +31,21 @@
 
 #include "sync/acquisition_mode.hpp"
 #include "gui/modem/streaming_decoder.hpp"
-#include "gui/modem/streaming_decode_policy.hpp"
 #include "gui/modem/streaming_encoder.hpp"
-#include "gui/modem/streaming_frame_policy.hpp"
 #include "protocol/connection_policy.hpp"
 #include "protocol/frame_v2.hpp"
-#include "protocol/waveform_selection.hpp"
 #include "ultra/logging.hpp"
 #include "ultra/ofdm_link_adaptation.hpp"
 #include "ultra/timing_profiler.hpp"
 #include "ultra/types.hpp"
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
-#include <thread>
 #include <vector>
 
 using namespace ultra;

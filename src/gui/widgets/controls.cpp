@@ -1,6 +1,8 @@
 #include "controls.hpp"
 #include "imgui.h"
+#include "gui/modem/modem_types.hpp"
 #include <cstdio>
+#include <algorithm>
 
 namespace ultra {
 namespace gui {

@@ -17,16 +17,11 @@
 
 #include <limits>
 #include <vector>
-#include <complex>
-#include <random>
 #include <string>
 #include <deque>
 #include <memory>
-#include <thread>
 #include <mutex>
-#include <array>
 #include <atomic>
-#include <condition_variable>
 
 namespace ultra {
 namespace gui {

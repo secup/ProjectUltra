@@ -4,6 +4,7 @@
 // All magic numbers from demodulator.cpp extracted here
 
 #include <cstddef>
+#include <cstdint>
 
 namespace ultra {
 namespace demod_constants {

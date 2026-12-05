@@ -11,6 +11,7 @@
 #include "../src/protocol/frame_v2.hpp"
 #include "gui/modem/frame_decoder.hpp"
 #include "env_compat.hpp"
+#include "fec/codec_factory.hpp"
 
 using namespace ultra::protocol;
 using namespace ultra::protocol::v2;

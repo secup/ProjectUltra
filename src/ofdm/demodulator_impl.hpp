@@ -3,19 +3,16 @@
 // OFDMDemodulator::Impl - Private implementation struct
 // Split across multiple .cpp files for maintainability
 
-#include <array>
 #include "carrier_motion.hpp"
 #include "ultra/ofdm.hpp"
 #include "ultra/dsp.hpp"
-#include "demodulator_constants.hpp"
 #include <limits>
 #include <atomic>
 #include <mutex>
-#include <string>
 #include <vector>
 #include "ofdm/fading_index.hpp"
+#include <algorithm>
 #include "ofdm/frequency_selectivity.hpp"
-#include "wiener_interpolator.hpp"
 
 namespace ultra {
 

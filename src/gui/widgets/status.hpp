@@ -1,7 +1,6 @@
 #pragma once
 
 #include "ultra/types.hpp"
-#include "imgui.h"
 
 namespace ultra {
 namespace gui {

@@ -16,7 +16,6 @@
 #include <memory>
 #include <sstream>
 #include <string>
-#include <vector>
 
 #include <grpcpp/grpcpp.h>
 

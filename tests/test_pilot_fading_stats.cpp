@@ -26,7 +26,6 @@
 #include "ultra/types.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <vector>
 

@@ -2,6 +2,7 @@
 // Hamming + payload encode/decode for the tone-burst ACK.
 
 #include "tone_burst_payload.hpp"
+#include "waveform/tone_burst_ack/tone_burst_constants.hpp"
 
 #include <array>
 #include <cassert>

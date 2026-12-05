@@ -6,17 +6,16 @@
 #include "otasim_client/ota_audio_backend.hpp"
 #include "otasim_client/ota_rx_pump.hpp"
 #include "ptt/ptt_driver_factory.hpp"
-#include "psk/multi_carrier_dpsk.hpp"
 #include "protocol/frame_v2.hpp"
 #include "protocol/protocol_engine.hpp"
 #include "tnc/tnc_bridge.hpp"
 #include "tnc/tnc_console.hpp"
 #include "tnc/tnc_server.hpp"
-#include "ultra/ofdm_link_adaptation.hpp"
 #include "ultra/build_info.hpp"
 #include "ultra/tx_burst_normalization.hpp"
 
 #include "ultra_tnc_config.hpp"
+#include "diagnostics/redaction.hpp"
 
 #include <algorithm>
 #include <atomic>

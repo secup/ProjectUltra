@@ -1,12 +1,9 @@
 #pragma once
 
-#include "ota_channel_core/mixer.hpp"
 #include "ota_channel_core/models.hpp"
-#include "ota_channel_core/rng.hpp"
 
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <queue>

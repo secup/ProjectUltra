@@ -11,7 +11,6 @@
 // 3. Waveform exposes status for GUI display
 // 4. CFO correction is handled internally by the waveform
 
-#include <array>
 #include "ultra/types.hpp"
 #include "protocol/frame_v2.hpp"
 #include "ofdm/cpe_cfo.hpp"

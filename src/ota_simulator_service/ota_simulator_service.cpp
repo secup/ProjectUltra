@@ -2,7 +2,7 @@
 
 #include "io/wav_io.hpp"
 #include "ota_channel_core/models.hpp"
-#include "ultra/version.hpp"
+#include "ota_simulator_service/audio_packet.hpp"
 
 #include <algorithm>
 #include <cctype>

@@ -1,7 +1,5 @@
 #include "ultra/fec.hpp"
 #include "ldpc_802_11n.hpp"
-#include <stdexcept>
-#include <bitset>
 #include <random>
 #include <algorithm>
 

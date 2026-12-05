@@ -68,7 +68,6 @@
 #include <limits>
 #include <vector>
 
-#include "frame_v2.hpp"
 #include "ofdm/dd_evm_model.hpp"
 #include "ofdm/effective_snr.hpp"
 #include "ultra/peak_control.hpp"

@@ -6,7 +6,6 @@
 #include "protocol/connection_policy.hpp"
 #include "protocol/frame_v2.hpp"
 #include "protocol/mcdpsk_frame.hpp"
-#include "gui/modem/streaming_frame_policy.hpp"
 #include "waveform/tone_burst_ack/tone_burst_ack_monitor.hpp"
 #include "helpers/temp_dir.hpp"
 

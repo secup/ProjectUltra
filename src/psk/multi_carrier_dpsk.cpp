@@ -1,6 +1,7 @@
 // multi_carrier_dpsk.cpp - MC-DPSK modulator and demodulator member functions (see the headers).
 
 #include "psk/multi_carrier_dpsk.hpp"
+#include <limits>
 
 namespace ultra {
 

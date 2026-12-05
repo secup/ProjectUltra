@@ -1,6 +1,7 @@
 #include "ota_simulator_service/audio_plane.hpp"
 
 #include "ota_channel_core/session_context.hpp"
+#include "ota_simulator_service/audio_packet.hpp"
 
 #include <algorithm>
 #include <array>

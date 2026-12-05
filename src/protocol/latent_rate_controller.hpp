@@ -60,7 +60,6 @@
 // SCOPE. Pure logic, no I/O, no clock, no RNG.
 
 #include <algorithm>
-#include <atomic>
 #include <array>
 #include <cmath>
 #include <cstring>

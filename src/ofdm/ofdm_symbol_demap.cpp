@@ -6,7 +6,6 @@
 #include <cmath>
 #include <cstdio>
 #include "ultra/ofdm.hpp"
-#include "ultra/dsp.hpp"
 #include "ultra/logging.hpp"
 #include "demodulator_impl.hpp"
 #include "demodulator_constants.hpp"

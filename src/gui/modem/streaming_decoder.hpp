@@ -37,20 +37,15 @@
 #include "waveform/tone_burst_ack/tone_burst_ack_monitor.hpp"
 #include "ofdm/doppler_coherence_estimator.hpp"
 #include "idle_noise_snr_estimator.hpp"
-#include "ultra/dsp.hpp"
 #include "waveform/waveform_factory.hpp"
 #include "protocol/frame_v2.hpp"
-#include "ultra/fec.hpp"
-#include "fec/codec_factory.hpp"  // ICodec for FEC decoding
 #include "fec/soft_combine.hpp"
 #include "mcdpsk_data_combiner.hpp"   // INV-MCDPSK-DATA-COMBINE-001
-#include "sync/frame_arrival_policy.hpp"
 #include "sync/sync_controller.hpp"   // SyncController — sync/z state owner (refactor §7)
 #include "sync/sync_ring_buffer.hpp"  // SyncRingBuffer — the shared audio ring (refactor §7 C3)
 #include "sync/cfo_tracker.hpp"       // CFOTracker — the tracked-CFO state (refactor §7 C-CFO)
 #include "sync/sco_tracker.hpp"       // ScoTracker — session clock-drift model for member slicing
 #include "frame_decoder.hpp"          // FrameDecoder — soft-bits→frame FEC decode (refactor §7 C-FDec)
-#include "streaming_decode_policy.hpp"
 #include "streaming_frame_policy.hpp"  // commandedGeometryEnabled / cadence constant
 #include "protocol/waveform_selection.hpp"  // kRungIdx* canonical rung indices
 #include "protocol/connection_policy_channel.hpp"      // the fading index's decorrelation time
@@ -59,7 +54,6 @@
 #include <vector>
 #include <queue>
 #include <mutex>
-#include <condition_variable>
 #include <atomic>
 #include <thread>
 #include <memory>

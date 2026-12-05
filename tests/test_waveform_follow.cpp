@@ -9,7 +9,6 @@
 #include "protocol/connection_policy.hpp"
 #include "protocol/frame_v2.hpp"
 #include "protocol/ofdm_data_frame.hpp"
-#include "waveform/tone_burst_ack/tone_burst_ack_monitor.hpp"
 #include "helpers/temp_dir.hpp"
 
 #include <chrono>

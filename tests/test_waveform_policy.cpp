@@ -4,7 +4,6 @@
 #include "waveform/waveform_factory.hpp"
 #include "ultra/types.hpp"
 
-#include <cmath>
 #include <cstdlib>
 #include <iostream>
 

@@ -2,7 +2,6 @@
 
 #include "replay/event_timeline.hpp"
 
-#include <iosfwd>
 #include <string>
 #include <vector>
 

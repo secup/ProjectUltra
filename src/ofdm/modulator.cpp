@@ -4,13 +4,10 @@
 #include "ultra/ofdm.hpp"
 #include "ultra/dsp.hpp"
 #include "ultra/logging.hpp"
-#include "demodulator_constants.hpp"
 #include "pilot_pattern.hpp"
 #include "genie_tx_capture.hpp"
 #include "constellation_map.hpp"
-#include "ultra/ofdm_link_adaptation.hpp"
 #include <algorithm>
-#include <random>
 
 namespace ultra {
 

@@ -2,6 +2,7 @@
 
 #include "diagnostics/diagnostics_recorder.hpp"
 #include "ultra/logging.hpp"
+#include "diagnostics/redaction.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -9,7 +10,6 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
-#include <sstream>
 #include <utility>
 
 #ifdef _WIN32

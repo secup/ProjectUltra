@@ -6,8 +6,6 @@
 #include "ultra/types.hpp"
 #include "sync/chirp_sync.hpp"
 #include <vector>
-#include <complex>
-#include <cmath>
 
 namespace ultra {
 
