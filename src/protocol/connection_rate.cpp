@@ -792,16 +792,14 @@ bool Connection::startupProbeHasSufficientPayload() const {
     const auto progress = file_transfer_.getProgress();
     if (progress.total_bytes <= progress.transferred_bytes) return false;
 
-    const int cw = (config_.forced_cw_count != 0)
-        ? v2::sanitizeFixedFrameCodewords(config_.forced_cw_count)
-        : connection_policy::recommendCWCountForChannel(
-              Modulation::QPSK, CodeRate::R2_3, negotiated_mode_,
-              connection_policy::coherenceAdjustedFadingIndex(
-                  fading_index_, coherence_score_, coherence_valid_),
-              // decisionSnrDb(), NOT wireSnrDb(): the wire value may be the stale
-              // sentinel ("no measurement"), which a CW recommendation would read as a
-              // catastrophic channel. See connection_policy::decisionSnrFromWire.
-              decisionSnrDb());
+    const int cw = connection_policy::recommendCWCountForChannel(
+        Modulation::QPSK, CodeRate::R2_3, negotiated_mode_,
+        connection_policy::coherenceAdjustedFadingIndex(
+            fading_index_, coherence_score_, coherence_valid_),
+        // decisionSnrDb(), NOT wireSnrDb(): the wire value may be the stale
+        // sentinel ("no measurement"), which a CW recommendation would read as a
+        // catastrophic channel. See connection_policy::decisionSnrFromWire.
+        decisionSnrDb());
     const int physical_cw = cw;
     const size_t frame_payload =
         v2::ofdmSessionPayloadCapacity(CodeRate::R2_3, physical_cw);
@@ -809,7 +807,7 @@ bool Connection::startupProbeHasSufficientPayload() const {
 
     // Four bytes-worth of prospective frames is not enough: all four must fit in
     // ONE physical target-rung key-down, because the receiver deliberately refuses
-    // to qualify a startup probe with M<4.  Forced long CWs and unusual airtime
+    // to qualify a startup probe with M<4.  Long CWs and unusual airtime
     // ceilings can otherwise pass the byte test below but produce only N=2/3, wasting
     // the QSO-scoped experiment on an outcome we are required to distrust.  Mirror the
     // exact post-switch window/ceiling/re-anchor geometry used by configureArqForCurrentDataMode()
@@ -844,16 +842,14 @@ bool Connection::authorityClimbHasSufficientPayload(
     // busy would under-count already-submitted bytes, so keep the busy guard at the
     // caller immediately ahead of this one.
     const size_t remaining = file_transfer_.remainingTxBytes();
-    const int cw = (config_.forced_cw_count != 0)
-        ? v2::sanitizeFixedFrameCodewords(config_.forced_cw_count)
-        : connection_policy::recommendCWCountForChannel(
-              target_mod, target_rate, negotiated_mode_,
-              connection_policy::coherenceAdjustedFadingIndex(
-                  fading_index_, coherence_score_, coherence_valid_),
-              // decisionSnrDb(), NOT wireSnrDb(): the wire value may be the stale
-              // sentinel ("no measurement"), which a CW recommendation would read as a
-              // catastrophic channel. See connection_policy::decisionSnrFromWire.
-              decisionSnrDb());
+    const int cw = connection_policy::recommendCWCountForChannel(
+        target_mod, target_rate, negotiated_mode_,
+        connection_policy::coherenceAdjustedFadingIndex(
+            fading_index_, coherence_score_, coherence_valid_),
+        // decisionSnrDb(), NOT wireSnrDb(): the wire value may be the stale
+        // sentinel ("no measurement"), which a CW recommendation would read as a
+        // catastrophic channel. See connection_policy::decisionSnrFromWire.
+        decisionSnrDb());
     const int physical_cw = cw;
     const size_t frame_payload =
         v2::ofdmSessionPayloadCapacity(target_rate, physical_cw);
@@ -1964,20 +1960,18 @@ bool Connection::tryDescriptorModeSwitch(Modulation mod, CodeRate rate,
     if (!ofdmRateLadderActive()) return false;
     if (mode_change_pending_) return false;  // a legacy exchange is already in flight
 
-    // CW pick: IDENTICAL to requestModeChange (operator --cw-count override preserved,
-    // else the Doppler-coherence-refined channel recommendation) so the descriptor
+    // CW pick: IDENTICAL to requestModeChange (the Doppler-coherence-refined channel
+    // recommendation) so the descriptor
     // announces the same frame geometry the old exchange would have negotiated.
-    const int cw = (config_.forced_cw_count != 0)
-        ? v2::sanitizeFixedFrameCodewords(config_.forced_cw_count)
-        : connection_policy::recommendCWCountForChannel(
-              mod, rate, negotiated_mode_,
-              connection_policy::coherenceAdjustedFadingIndex(
-                  fading_index_, coherence_score_, coherence_valid_),
-              // measured_snr is the caller's WIRE value (every call site passes
-              // wireSnrDb()) and may be the stale sentinel. The geometry decision uses
-              // the last real measurement; commitLocalModeSwitch below still receives
-              // measured_snr, so what goes on the wire is unchanged.
-              decisionSnrDb());
+    const int cw = connection_policy::recommendCWCountForChannel(
+        mod, rate, negotiated_mode_,
+        connection_policy::coherenceAdjustedFadingIndex(
+            fading_index_, coherence_score_, coherence_valid_),
+        // measured_snr is the caller's WIRE value (every call site passes
+        // wireSnrDb()) and may be the stale sentinel. The geometry decision uses
+        // the last real measurement; commitLocalModeSwitch below still receives
+        // measured_snr, so what goes on the wire is unchanged.
+        decisionSnrDb());
 
     // Descriptor-bearing-burst guard: encodeBurstLight emits NO BURST_HEADER for a
     // single-frame burst (streaming_encoder.cpp:476-489) — the announcement could not

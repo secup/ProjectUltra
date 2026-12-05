@@ -1340,8 +1340,7 @@ void Connection::sendNextFileChunk() {
     }
 }
 
-// §15 step 4d-ii: receiver-side tone-burst ACK handoff. Mirrors the OFDM
-// GROUP_ACK arrival path at connection.cpp:2516, but takes a ToneBurstAckDetection
+// §15 step 4d-ii: receiver-side tone-burst ACK handoff. Takes a ToneBurstAckDetection
 // (already decoded by the StreamingDecoder's monitor — no frame parse needed).
 //
 // Quality mapping for the rate controller:

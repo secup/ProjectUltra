@@ -229,7 +229,6 @@ struct OFDMDemodulator::Impl {
 
     // Frequency offset estimation and correction
     float freq_offset_hz = 0.0f;
-    float freq_offset_filtered = 0.0f;
     bool chirp_cfo_estimated = false;  // True if CFO was set externally (e.g., chirp)
     // Prior sigma (Hz) of the CFO this frame starts from (lts_cfo_update.hpp): 0 = certified
     // by a decoded frame (no LTS frame correction), +inf = no information (LTS takes over),
@@ -242,11 +241,7 @@ struct OFDMDemodulator::Impl {
     std::vector<Complex> cpe_lts_reference;  // full-band LTS channel estimate of this frame
     std::vector<Complex> prev_pilot_phases;
     std::vector<size_t> prev_pilot_logical_indices;
-    int symbols_since_sync = 0;
     float freq_correction_phase = 0.0f;
-
-    // Pilot-based phase tracking for differential modulation
-    Complex pilot_phase_correction = Complex(1, 0);
 
     // Symbol timing recovery
     float timing_offset_samples = 0.0f;

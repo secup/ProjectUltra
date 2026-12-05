@@ -90,7 +90,7 @@ Layout:
 
 Used by frame types where `v2::isControlFrame(type)` is true:
 - `PROBE`, `PROBE_ACK`, `KEEPALIVE`, `MODE_CHANGE`, `ACK`, `NACK`, `TURNOVER`, `TURN_REQUEST`,
-  `FILE_CANCEL`, `DISCONNECT`, `BURST_HEADER`, `GROUP_ACK`, `GROUP_NACK`, `BEACON`
+  `FILE_CANCEL`, `DISCONNECT`, `BURST_HEADER`, `BEACON`
 
 ### DataFrame (variable)
 
@@ -118,16 +118,18 @@ Payload fields:
 - `initial_modulation[1]`
 - `initial_code_rate[1]`
 - `measured_snr[1]` (CONNECT_ACK)
-- `cw_count[1]` (bits 0-3 CW count, 4-6 ladder rung on CONNECT_ACK, 7 PHY_MASK_V1 on CONNECT_ACK)
+- `cw_count[1]` (bits 0-3 CW count, 4-6 ladder rung on CONNECT_ACK, 7 PHY_MASK_V1 on CONNECT_ACK).
+  On CONNECT, 0 = AUTO: this code always sends 0 (the initiator-side `ConnectionConfig::forced_cw_count`
+  had no writer and was deleted 2026-12-05) and the responder honours a nonzero value; the
+  forced-frame-size knob `ULTRA_FRAME_CW` sets the CW count at both ends instead.
 - `tx_release_10ms[1]` — the sender's transmit release (VOX delay or PTT tail + T/R) in 10 ms units:
   the peer waits this long after the sender's audio before answering (INV-TX-RELEASE-001)
 
 Used for:
 - `CONNECT`, `CONNECT_ACK`, `CONNECT_NAK`. DISCONNECT is a 20-byte ControlFrame: the 36-byte
   `ConnectFrame::makeDisconnect` and the OFDM encoder's ConnectFrame `total_cw` patch were deleted
-  2026-12-04. `v2::isConnectFrame` still lists DISCONNECT and the receiver still parses a
-  ConnectFrame-form DISCONNECT (`Connection::handleDisconnectFrame`, a legacy fallback) after
-  trying the ControlFrame form; no sender of this code emits one.
+  2026-12-04, and the receive side of that form (`Connection::handleDisconnectFrame`, DISCONNECT in
+  `v2::isConnectFrame`, `ProtocolEngine`'s 44-byte legacy DISCONNECT framing) on 2026-12-05.
 
 Special value:
 - `DISCONNECT_SEQ = 0xFFFF`
@@ -143,7 +145,7 @@ Special value:
 | `CONNECT` | `0x12` | Connect | Active |
 | `CONNECT_ACK` | `0x13` | Connect | Active |
 | `CONNECT_NAK` | `0x14` | Connect | Active |
-| `DISCONNECT` | `0x15` | Control | Active (20-byte ControlFrame, `seq = DISCONNECT_SEQ`; the ConnectFrame form is receive-only legacy) |
+| `DISCONNECT` | `0x15` | Control | Active (20-byte ControlFrame, `seq = DISCONNECT_SEQ`; the ConnectFrame form is neither sent nor accepted since 2026-12-05) |
 | `KEEPALIVE` | `0x16` | Control | Defined, not used in current flow |
 | `MODE_CHANGE` | `0x17` | Control | Active |
 | `ACK` | `0x20` | Control | Active (also built by `makeNack` to carry the SACK bitmap) |
@@ -152,8 +154,8 @@ Special value:
 | `TURN_REQUEST` | `0x23` | Control | Active (the receiver asks for the next DATA turn) |
 | `FILE_CANCEL` | `0x24` | Control | Active (abort the file transfer on both peers) |
 | `BURST_HEADER` | `0x25` | Control | Active (the burst descriptor before an OFDM data group) |
-| `GROUP_ACK` | `0x26` | Control | Defined, no sender (`makeGroupAck` has no production caller); still classified as a full-anchor turn token at TX |
-| `GROUP_NACK` | `0x27` | Control | Defined, no sender |
+| (reserved) | `0x26` | — | Formerly `GROUP_ACK`; removed 2026-12-05 (no sender; the burst transport is acknowledged by tone ACKs) |
+| (reserved) | `0x27` | — | Formerly `GROUP_NACK`; removed 2026-12-05 (no sender) |
 | `DATA` | `0x30` | Data | Active |
 | `DATA_START` | `0x31` | Data | Not emitted; received as a bare binary block from an older sender |
 | `DATA_CONT` | `0x32` | Data | Not emitted; received as a bare binary block from an older sender |
@@ -425,7 +427,9 @@ OFDM_CHIRP (wideband):
 
 OFDM_NARROW (500 Hz):
 - window = two bursts, `narrowOFDMArqWindowFrames(cw)` = 2 x `narrowOFDMBurstFrames(cw)`: 4 at the
-  default 8-codeword frame (a burst is 16 codewords = 2 frames)
+  default 8-codeword frame (a burst is 16 codewords = 2 frames), capped at the tone-burst ACK's
+  16-bit frame mask (`kToneBurstAckWindowCapFrames`; only a forced 1-codeword frame reaches it:
+  one 16-frame burst)
 - max retries = 15, sack delay 30 ms, ack repeat 1
 - ack timeout = one burst's, `computeNarrowOFDMAckTimeoutMs(...)`
 
@@ -540,13 +544,15 @@ Operational threshold used by connection helper:
 
 The following protocol elements are defined in enums/constructors but not primary in current live flow:
 - `PROBE`, `PROBE_ACK`, `KEEPALIVE`, `BEACON`
-- `GROUP_ACK`, `GROUP_NACK` (no sender)
 - `DATA_START`, `DATA_CONT`, `DATA_END` (receive-only, from older senders)
 - DataFrame `Flags::COMPRESSED` generic path
 - (The flag rate bits never existed as a transport signal; bits 6-7 are the move epoch.)
 
 ## Version
 
+- `v2.5 (2026-12-05)`: frame types 0x26 / 0x27 reserved (GROUP_ACK / GROUP_NACK removed); the
+  ConnectFrame-form DISCONNECT no longer accepted; CONNECT `cw_count` always 0 from this code; the
+  500 Hz ARQ window capped at the tone-ACK frame mask
 - `v2.4 (2026-12-05)`: re-checked against the code: OFDM_COX reserved, capability bits
   (`PHY_MASK_V1`, `ALL` = 0x70), 36-byte ConnectFrame with `tx_release_10ms`, the one-codeword
   handshake frames, control types TURNOVER..GROUP_NACK, DISCONNECT as a ControlFrame, flags (move

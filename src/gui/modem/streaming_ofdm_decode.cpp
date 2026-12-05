@@ -1272,8 +1272,8 @@ std::pair<bool, Bytes> StreamingDecoder::decodeControlFirstCodeword(
     // group's DATA frames off with a "certified" prior that the LTS stage
     // then (correctly) refuses to correct.
     // BUG-CONTROL-CFO-CERT-PRECISION: the CRC proves the
-    // demodulation, not the CFO to a certificate's precision. With the
-    // per-symbol pilot CFO tracker off, the frame's CFO is its prior plus any
+    // demodulation, not the CFO to a certificate's precision. With no
+    // per-symbol pilot CFO tracker, the frame's CFO is its prior plus any
     // LTS correction, and CPE correction lets one R1/4 codeword decode ~2 Hz
     // off. What the frame does measure is its common-phase slope
     // (cpe_cfo.hpp): significant, it corrects the value; and the value is

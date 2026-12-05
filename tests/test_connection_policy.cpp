@@ -573,9 +573,19 @@ void test_recommend_cw_count() {
     CHECK(narrowOFDMBurstFrames(4) == 4 && narrowOFDMBurstFrames(16) == 2 &&
               narrowOFDMBurstFrames(11) == 2 && narrowOFDMBurstFrames(0) == 1,
           "two frames per burst from the default size up; a smaller forced frame keeps 16 codewords");
-    for (int cw : {4, 8, 11, 13, 16}) {
+    for (int cw : {2, 4, 8, 11, 13, 16}) {
         CHECK(narrowOFDMArqWindowFrames(cw) == 2 * narrowOFDMBurstFrames(cw),
               "the ARQ window holds a burst of holes plus a burst of new frames");
+    }
+    // A forced 1-codeword frame (ULTRA_FRAME_CW=1): a 16-frame burst; two of them would pass the
+    // tone ACK's 16-bit frame mask, so the window is the mask (one burst).
+    CHECK(narrowOFDMBurstFrames(1) == 16 &&
+              narrowOFDMArqWindowFrames(1) == kToneBurstAckWindowCapFrames,
+          "the 1-codeword narrow window is capped at the tone-ACK frame mask");
+    for (int cw = v2::kMinFixedFrameCodewords; cw <= v2::kMaxFixedFrameCodewords; ++cw) {
+        CHECK(narrowOFDMArqWindowFrames(cw) <= kToneBurstAckWindowCapFrames &&
+                  narrowOFDMArqWindowFrames(cw) >= narrowOFDMBurstFrames(cw),
+              "every narrow window fits the tone-ACK frame mask and holds a whole burst");
     }
     // The dense constellations keep the 8PSK frame's airtime: 8 codewords x bits / 3.
     CHECK(recommendCWCount(Modulation::QAM8, CodeRate::R2_3, WaveformMode::OFDM_NARROW) == 8 &&
@@ -709,9 +719,6 @@ void test_candidate_specific_burst_geometry() {
                                    wire_default_candidate_cw, 16,
                                    kBaseCeilingMs) == 5,
           "rate-command counterfactual matches the sender's fixed04 CW=8/N=5 geometry");
-    CHECK(receiverRateCommandCandidateCWCount(
-              Modulation::QPSK, CodeRate::R2_3, WaveformMode::OFDM_CHIRP, 5) == 5,
-          "explicit forced-CW override remains authoritative in candidate geometry");
 }
 
 // The burst-transport ACK deadline (unifiedBurstAckTimeoutMs) must NEVER fire before

@@ -10,6 +10,71 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-05: third dead-code round (pilot CFO tracker, ConnectFrame DISCONNECT receive path, GROUP_ACK/NACK, forced CW plumbing); CFO measured is a flag
+
+**Why:** the CFO-flow / protocol-spec doc pass and R24 (entries below) found code no path reaches:
+the per-symbol pilot CFO tracker behind `constexpr bool enable_pilot_cfo_tracking = false` (disabled
+since 2026-02-09), a header nothing includes, a receive path for a frame no sender emits, two frame
+types with no sender, a config field with no production writer, two ACK-timeout floors for a symbol
+length no rung uses, and test-only accessors on production classes. Two small real fixes rode along:
+the 500 Hz ARQ window could pass the tone ACK's 16-bit frame mask on a forced frame size, and
+`OFDMChirpWaveform::estimatedCFO` decided "measured" by `|cfo| > 0.1 Hz`.
+
+**Changed:**
+- Pilot CFO tracker deleted (`updateChannelEstimate`, `channel_equalizer_pilot.cpp`) with what only it
+  used: `OFDMDemodulator::Impl::freq_offset_filtered` (written in five places, read only by the
+  tracker), `symbols_since_sync`, `pilot_phase_correction` (never read), `FREQ_OFFSET_ALPHA`,
+  `CFO_ACQUISITION_SYMBOLS`, `MAX_CFO_HZ`. Kept: the CPE correction and the CPE trajectory
+  (`cpe_cfo.hpp`, the frame CFO measurement), `prev_pilot_phases` (the temporal noise comparison).
+- `src/sim/hf_channel.hpp` deleted (aliases of `ota_channel_core` models; no include, no CMake entry).
+- ConnectFrame-form DISCONNECT receive side deleted: `Connection::handleDisconnectFrame` and its
+  fallback in `onFrameReceived`, DISCONNECT in `v2::isConnectFrame`, `ProtocolEngine`'s 44-byte legacy
+  DISCONNECT framing. No sender since bc102c4e, and the byte-stream path could not reach it anyway
+  (`parseHeader` checks a DISCONNECT header as a 20-byte control frame). The ControlFrame DISCONNECT
+  path and the wire value 0x15 are unchanged.
+- GROUP_ACK / GROUP_NACK removed: the `FrameType` entries (0x26 / 0x27 reserved, a comment like 0x34),
+  `isControlFrame` membership, `ControlFrame::makeGroupAck`, `getGroupAckSeq` / `getGroupAckQuality` /
+  `getGroupNackSeq`, `ModemEngine::transmit`'s full-anchor turn-token classification of both, and the
+  never-read `Connection::pending_ack_quality_q_`. Comments that still described an OFDM GROUP_ACK
+  sent beside the tone ACK corrected. The whitening test and FrameV2's "no mode in a control payload"
+  check use the SACK production sends (`makeNack` retyped to ACK).
+- `ConnectionConfig::forced_cw_count` deleted: no production writer (GUI and TNC construct the default
+  config). With it the CONNECT `cw_count` argument (this code now always sends 0 = AUTO; the responder
+  still honours a nonzero value), the forced branch of the five rate-change / probe CW picks, and
+  `receiverRateCommandCandidateCWCount`'s override parameter. `ULTRA_FRAME_CW` is its own connect-time
+  path (`handleConnect`, `handleConnectAck`, `acceptCall`) and is untouched. Tests moved: the
+  255-byte tiny-capacity message case runs on `ULTRA_FRAME_CW=1` and reads the negotiated CW from the
+  data-mode callback; the startup-probe "operator-forced 16-codeword frame" case is deleted (no
+  production path builds that geometry now); ConnectionPolicy's "explicit forced-CW override" check is
+  deleted with the parameter.
+- MC-DPSK DBPSK `sps >= 2048` ACK-timeout floors (`configureArqForCurrentDataMode`, scalar and table)
+  and `kMCDPSKRobustLowAckTimeoutFloorMs` deleted: every MC-DPSK rung is sps 1024 and none is DBPSK.
+- Test-only accessors: `Connection::robustControlModulationForTest` moved into test_waveform_follow's
+  `ConnectionAdaptiveTestAccess`; `Connection::getForcedFrameCodewords` /
+  `ProtocolEngine::getForcedFrameCodewords` deleted.
+- **Behaviour change (forced path only):** `narrowOFDMArqWindowFrames(cw)` = min(2 bursts,
+  `kToneBurstAckWindowCapFrames`). At a forced 1-codeword 500 Hz frame (`ULTRA_FRAME_CW=1`) a burst is
+  16 frames and the window was 32, half of it outside the tone ACK's 16-bit frame mask (un-ACKable,
+  resent forever); it is now 16 (one burst). Every other frame size is unchanged (2 cw: 16; 8 cw: 4).
+  A `static_assert` checks every frame size 1..16 (window <= mask, window >= burst), like the wideband
+  windows' assert; ConnectionPolicy checks it at run time too.
+- `OFDMChirpWaveform::estimatedCFO` returns `last_cfo_` when `has_last_cfo_` is set (beside each of
+  the four `last_cfo_` writes: chirp sync, structure sync, warm-LTS sync, `process()`), not when
+  `|last_cfo_| > 0.1` (the project rule: "CFO measured" is a flag, BUG-PEER-CFO-ZERO-SENTINEL). Like
+  `last_cfo_`, the flag is never cleared (the CFO is kept across `reset()`).
+
+**Verified:**
+- Build clean, no new warnings (only the existing linker / third-party ones).
+- `ctest --test-dir build -j2 -E "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`:
+  129/129 passed.
+- Replay corpus (30 bundles) `--compare` against 6f74441b: IDENTICAL.
+- `estimatedCFO` neutrality, measured: a temporary build computed the old (`|last_cfo_| > 0.1`) and
+  new (flag) choice at every call and logged any difference. Replay corpus: 233 calls took the
+  branch where the two can differ (a measurement with |CFO| <= 0.1 Hz, 192 of them exactly
+  0 Hz: the 0 Hz-dial cases), 0 differences; CTest: 971 (818 at exactly 0 Hz) such calls, 0 differences. Why: the
+  callers read `estimatedCFO` after a demodulated frame, and `process()` sets `last_cfo_` to the
+  demodulator's value, so the two sources agree there.
+
 ## 2026-12-05: CFO flow, protocol spec, build system and quality docs brought in line with the code (docs only)
 
 **Broken:** the reference audit of CLAUDE.md / INVARIANTS.md / the map (entry below) listed five more

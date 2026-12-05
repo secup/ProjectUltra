@@ -875,13 +875,11 @@ struct ConnectionAdaptiveTestAccess {
     static size_t targetProfileChunkBytes(const Connection& c,
                                           Modulation mod,
                                           CodeRate rate) {
-        const int cw = (c.config_.forced_cw_count != 0)
-            ? v2::sanitizeFixedFrameCodewords(c.config_.forced_cw_count)
-            : connection_policy::recommendCWCountForChannel(
-                  mod, rate, c.negotiated_mode_,
-                  connection_policy::coherenceAdjustedFadingIndex(
-                      c.fading_index_, c.coherence_score_, c.coherence_valid_),
-                  c.wireSnrDb());
+        const int cw = connection_policy::recommendCWCountForChannel(
+            mod, rate, c.negotiated_mode_,
+            connection_policy::coherenceAdjustedFadingIndex(
+                c.fading_index_, c.coherence_score_, c.coherence_valid_),
+            c.wireSnrDb());
         const size_t payload = v2::getFixedFramePayloadCapacity(rate, cw);
         return payload - FileTransferController::FILE_DATA_OVERHEAD;
     }
@@ -890,13 +888,11 @@ struct ConnectionAdaptiveTestAccess {
                                             Modulation mod,
                                             CodeRate rate,
                                             int clean_streak = -1) {
-        const int cw = (c.config_.forced_cw_count != 0)
-            ? v2::sanitizeFixedFrameCodewords(c.config_.forced_cw_count)
-            : connection_policy::recommendCWCountForChannel(
-                  mod, rate, c.negotiated_mode_,
-                  connection_policy::coherenceAdjustedFadingIndex(
-                      c.fading_index_, c.coherence_score_, c.coherence_valid_),
-                  c.wireSnrDb());
+        const int cw = connection_policy::recommendCWCountForChannel(
+            mod, rate, c.negotiated_mode_,
+            connection_policy::coherenceAdjustedFadingIndex(
+                c.fading_index_, c.coherence_score_, c.coherence_valid_),
+            c.wireSnrDb());
         size_t window = connection_policy::ofdmWindowSize(mod, rate);
         window = std::min<size_t>(
             window, connection_policy::kToneBurstAckWindowCapFrames);
@@ -914,10 +910,6 @@ struct ConnectionAdaptiveTestAccess {
 
     static size_t startupProbeTargetChunkBytes(const Connection& c) {
         return targetProfileChunkBytes(c, Modulation::QPSK, CodeRate::R2_3);
-    }
-
-    static void setForcedCWCount(Connection& c, int cw) {
-        c.config_.forced_cw_count = cw;
     }
 
     static bool txLatentStartupProbeActive(const Connection& c) {
@@ -2798,20 +2790,6 @@ void test_startup_probe_sender_guards_and_timeout_rollback() {
                   four_frame_command) &&
               four_frame_bursts == 1 && four_frame_burst_size == 4,
           "valid four-frame startup probe must remain one real physical target group");
-
-    // Payload alone is insufficient when an operator-forced long frame makes the
-    // physical target burst shorter than the receiver's trusted M>=4 gate.
-    Connection long_cw;
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        long_cw, CodeRate::R1_2, 20.0f, 0.30f, Modulation::QPSK);
-    ConnectionAdaptiveTestAccess::setForcedCWCount(long_cw, 16);
-    const size_t long_cw_chunk =
-        ConnectionAdaptiveTestAccess::startupProbeTargetChunkBytes(long_cw);
-    TempPayloadFile long_cw_payload("startup_long_cw", long_cw_chunk * 10);
-    ConnectionAdaptiveTestAccess::startFile(long_cw, long_cw_payload.path);
-    CHECK(!ConnectionAdaptiveTestAccess::startupProbeHasSufficientPayload(long_cw),
-          "startup probe must be refused when target physical geometry fits fewer "
-          "than four frames");
 
     // A valid flagged command with enough payload commits exactly one target group and
     // arms sender-side timeout protection before that group reaches the transport.

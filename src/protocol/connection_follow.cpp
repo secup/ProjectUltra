@@ -401,13 +401,11 @@ bool Connection::applyWaveformCrossing(uint8_t session_word, const char* reason)
         mod = pick.mod;
         rate = pick.rate;
         rung_id = LadderRungId::OFDM_CHIRP;
-        cw = (config_.forced_cw_count != 0)
-                 ? v2::sanitizeFixedFrameCodewords(config_.forced_cw_count)
-                 : connection_policy::recommendCWCountForChannel(
-                       mod, rate, WaveformMode::OFDM_CHIRP,
-                       connection_policy::coherenceAdjustedFadingIndex(
-                           fading_index_, coherence_score_, coherence_valid_),
-                       decisionSnrDb());
+        cw = connection_policy::recommendCWCountForChannel(
+            mod, rate, WaveformMode::OFDM_CHIRP,
+            connection_policy::coherenceAdjustedFadingIndex(
+                fading_index_, coherence_score_, coherence_valid_),
+            decisionSnrDb());
     } else {
         return false;
     }

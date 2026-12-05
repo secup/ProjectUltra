@@ -315,8 +315,7 @@ public:
     // StreamingDecoder's always-on tone-burst ACK monitor (installed in
     // step 4b). The owner of ModemEngine (typically the GUI / ProtocolEngine)
     // installs this to bridge tone-burst detections to the protocol layer
-    // — step 4d-ii will translate the detection into a synthetic GROUP_ACK
-    // for Connection's ACK-arrived handler.
+    // (Connection::onToneBurstAck).
     using ToneBurstAckCallback =
         ultra::waveform::tone_burst_ack::ToneBurstAckCallback;
     using ToneBurstAckAcceptancePredicate =

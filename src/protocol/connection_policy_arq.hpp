@@ -90,16 +90,6 @@ inline constexpr uint32_t toneAckSymbolMsCapSinceAnchor(int64_t since_anchor_ms,
     return static_cast<uint32_t>(slot / total_symbols);
 }
 
-// The selective-repeat WINDOW is two bursts: a round's holes (at most a burst) plus a burst of new
-// frames, so a hole rides the next burst with new data instead of leaving it a lone frame. With the
-// window equal to the burst (2 x 8), one lost base frame blocked the window and the next round
-// carried that frame alone (GUI 2026-12-03, Moderate 20: 7 lone rounds, each padded with a 4.6 s pad
-// frame so its descriptor rides it, 310 -> 250 bps). The wideband path is built the same way (window
-// 8, the burst capped by airtime).
-inline constexpr size_t narrowOFDMArqWindowFrames(int cw_count) {
-    return 2 * narrowOFDMBurstFrames(cw_count);
-}
-
 inline constexpr size_t kWideOFDMWindowFrames = 8;
 // Hard cap on the in-flight OFDM ARQ window when the interactive tone-burst ack is the
 // ack mechanism: the cap exists because the tone-burst per-frame SACK `frame_mask` must
@@ -111,6 +101,33 @@ inline constexpr size_t kWideOFDMWindowFrames = 8;
 // (kCoherentWideOFDMWindowFrames) is fully SACK-addressable. Changing it is
 // WIRE-BREAKING: both stations must agree (no version field on the tone-burst payload).
 inline constexpr size_t kToneBurstAckWindowCapFrames = 16;
+
+// The narrowband selective-repeat WINDOW is two bursts: a round's holes (at most a burst) plus a
+// burst of new frames, so a hole rides the next burst with new data instead of leaving it a lone
+// frame. With the window equal to the burst (2 x 8), one lost base frame blocked the window and the
+// next round carried that frame alone (GUI 2026-12-03, Moderate 20: 7 lone rounds, each padded with a
+// 4.6 s pad frame so its descriptor rides it, 310 -> 250 bps). The wideband path is built the same
+// way (window 8, the burst capped by airtime). Never wider than the tone-burst ACK's 16-bit frame
+// mask: a forced 1-codeword frame (ULTRA_FRAME_CW=1) makes a 16-frame burst, and two of them (32)
+// would leave half the window un-ACKable; there the window is the mask, one burst.
+inline constexpr size_t narrowOFDMArqWindowFrames(int cw_count) {
+    return std::min(2 * narrowOFDMBurstFrames(cw_count), kToneBurstAckWindowCapFrames);
+}
+// Every frame size a session can run (kMinFixedFrameCodewords..kMaxFixedFrameCodewords): its
+// narrowband window and burst fit the mask.
+inline constexpr bool narrowOFDMWindowsFitToneAckMask() {
+    for (int cw = v2::kMinFixedFrameCodewords; cw <= v2::kMaxFixedFrameCodewords; ++cw) {
+        if (narrowOFDMArqWindowFrames(cw) > kToneBurstAckWindowCapFrames ||
+            narrowOFDMBurstFrames(cw) > narrowOFDMArqWindowFrames(cw)) {
+            return false;
+        }
+    }
+    return true;
+}
+static_assert(narrowOFDMWindowsFitToneAckMask(),
+              "a narrowband OFDM ARQ window must fit the tone-burst ACK's 16-bit frame mask and "
+              "hold a whole burst");
+
 // Burst group size: the encoder's declared default group_size (ModemEngine::setDataMode). No
 // cross-frame interleave is applied and no partial burst is padded to it; each frame decodes on
 // its own. The 16-bit SACK frame_mask allows up to 16; 6 has not been swept wider. A group
@@ -118,7 +135,6 @@ inline constexpr size_t kToneBurstAckWindowCapFrames = 16;
 // self-describes the group from the descriptor.
 inline constexpr size_t kBurstGroupFrames = 6;
 
-inline constexpr uint32_t kMCDPSKRobustLowAckTimeoutFloorMs = 36000;
 inline constexpr uint32_t kCarrierSenseSackCoalesceMs = 30;
 inline constexpr int kCarrierSenseAckRepeatCount = 1;
 

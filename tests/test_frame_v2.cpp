@@ -1307,8 +1307,11 @@ void test_wire_data_mode_validation() {
         require(!bh(undefined_mod, CodeRate::R1_2).has_value(), "descriptor with modulation 9 accepted");
 
         // Other control frames carry no mode: their payload bytes are not judged as one.
-        auto ack = ControlFrame::makeGroupAck("VA2MVR", "W1AW", /*group_seq=*/0x0109, 0xFF);
-        require(ControlFrame::deserialize(ack.serialize()).has_value(), "GROUP_ACK refused");
+        // The SACK (selective_repeat_arq.cpp): a NACK-built frame retyped to ACK, payload
+        // 01 09 00 03 FF FF (rate byte 9 is no CodeRate).
+        auto ack = ControlFrame::makeNack("VA2MVR", "W1AW", /*seq=*/0x0109, 0x0003FFFFu);
+        ack.type = FrameType::ACK;
+        require(ControlFrame::deserialize(ack.serialize()).has_value(), "SACK refused");
 
         // CONNECT: AUTO or a protocol mode; CONNECT_ACK: the committed profile.
         auto con = [](uint8_t m, uint8_t r) {

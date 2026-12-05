@@ -519,7 +519,8 @@ Sourced from `MODEM_INFRASTRUCTURE_MAP.md §7` (file:line authoritative there):
     with the batch.
   - `Connection::setForcedFrameCodewords` + `ProtocolEngine::setForcedFrameCodewords`: the 255-byte
     tiny-capacity Protocol case asks for one codeword in its CONNECT (`ConnectionConfig::forced_cw_count`,
-    the field the setter wrote); the case that pinned the setter's own runtime guard was deleted.
+    the field the setter wrote; since 2026-12-05 it runs on `ULTRA_FRAME_CW=1`); the case that pinned
+    the setter's own runtime guard was deleted.
   - `SelectiveRepeatARQ::sendData` (both overloads): the 61 call sites call
     `sendDataWithFlags(data, v2::Flags::NONE)`, what the wrapper did.
   - `v2::ControlFrame::makeProbe` / `makeKeepalive`: the sample frames are `makeTurnRequest` /
@@ -535,7 +536,8 @@ Sourced from `MODEM_INFRASTRUCTURE_MAP.md §7` (file:line authoritative there):
   **KEEP:** `FrameType::PROBE` / `KEEPALIVE` / every wire value; `sendDataWithFlags` /
   `sendDataWithTypeAndFlags` / `sendFixedData*`; `setMessageTxStatusCallback`; `encodeFrameWithLDPC`;
   `ConnectionConfig::forced_cw_count` and the responder's honoring of CONNECT `data_frame_cw_count`
-  (wire); `LadderRungId::STANDARD` (wire value, `ULTRA_FORCE_MCDPSK_RUNG=STANDARD`).
+  (wire; `forced_cw_count` itself went 2026-12-05 - no production writer, see "third round" below -
+  the responder's honoring stays); `LadderRungId::STANDARD` (wire value, `ULTRA_FORCE_MCDPSK_RUNG=STANDARD`).
 
 - **R3 — DONE 2026-12-04.** The test-only Schmidl-Cox chain is deleted: TX `generatePreamble`,
   `createSchmidlCoxSTS`, `g_logged_tx_pilots` (and `generateProbe`, earlier the same day); RX
@@ -939,6 +941,51 @@ green). This resolves the previous section's "Virtual / interface", "Unsure" (ex
 - Excluded file (1): `ofdm::stillFrameMaxMotion` - **DONE 2026-12-05**, deleted (no caller at all).
 - Missed by cppcheck (1): `StreamingDecoder::isRunning` (a same-named `TNCServer::isRunning` hid it) -
   **DONE 2026-12-05**, deleted.
+
+## DONE 2026-12-05 — third round: pilot CFO tracker, ConnectFrame DISCONNECT receive path, GROUP_ACK/NACK, test-only protocol seams
+
+From the findings of the previous passes (the CFO-flow / protocol-spec doc pass and R24). Behaviour-
+neutral except where marked (replay corpus IDENTICAL, CTest green):
+- The per-symbol pilot CFO tracker (disabled since 2026-02-09 by `constexpr bool
+  enable_pilot_cfo_tracking = false` in `updateChannelEstimate`, `channel_equalizer_pilot.cpp`), and
+  what only it used: `OFDMDemodulator::Impl::freq_offset_filtered` (written in five places, read only
+  by the tracker), `symbols_since_sync`, `pilot_phase_correction` (write-only), the constants
+  `FREQ_OFFSET_ALPHA`, `CFO_ACQUISITION_SYMBOLS`, `MAX_CFO_HZ` (`demodulator_constants.hpp`).
+- `src/sim/hf_channel.hpp`: aliases of `ota_channel_core` models, included by nothing, in no CMake list.
+- The ConnectFrame-form DISCONNECT receive path: `Connection::handleDisconnectFrame` and its fallback
+  in `onFrameReceived`, DISCONNECT in `v2::isConnectFrame`, `ProtocolEngine`'s 44-byte legacy
+  DISCONNECT framing (unreachable anyway: `parseHeader` checks a DISCONNECT header as a 20-byte
+  control frame). No sender since bc102c4e.
+- GROUP_ACK / GROUP_NACK: the `FrameType` entries (0x26 / 0x27 now reserved comments),
+  `isControlFrame` membership, `ControlFrame::makeGroupAck`, `getGroupAckSeq` / `getGroupAckQuality`
+  / `getGroupNackSeq`, `ModemEngine`'s full-anchor turn-token classification of both, and the
+  never-read `Connection::pending_ack_quality_q_`. The whitening test and the frame test's
+  "no mode in the payload" check now use the production SACK (a `makeNack` frame retyped to ACK).
+- `ConnectionConfig::forced_cw_count` (no production writer: GUI and TNC use the default config) and
+  its plumbing: the CONNECT `cw_count` argument (now always 0 = AUTO), the forced branch of the five
+  rate-change / probe CW picks, `receiverRateCommandCandidateCWCount`'s override parameter. Its tests
+  moved: the tiny-geometry message test runs on `ULTRA_FRAME_CW=1`; the startup-probe "forced long
+  frame" case is deleted (no production path builds that geometry now).
+- The MC-DPSK DBPSK `sps >= 2048` ACK-timeout floors in `configureArqForCurrentDataMode` and their
+  constant `kMCDPSKRobustLowAckTimeoutFloorMs` (every rung is sps 1024; no rung is DBPSK).
+- Test-only: `Connection::robustControlModulationForTest` (moved into test_waveform_follow's access
+  struct), `Connection::getForcedFrameCodewords` / `ProtocolEngine::getForcedFrameCodewords` (the test
+  reads the negotiated CW from the data-mode callback).
+- Not deletions: `narrowOFDMArqWindowFrames` is capped at `kToneBurstAckWindowCapFrames` (a forced
+  1-codeword 500 Hz frame made it 32, past the 16-bit tone-ACK mask; behaviour change on that forced
+  path only), with a static_assert over every frame size; `OFDMChirpWaveform::estimatedCFO` picks its
+  source by `has_last_cfo_` instead of `|last_cfo_| > 0.1` (no value changed on the corpus or CTest).
+
+**KEEP (anti-footgun):** the CPE correction and the CPE trajectory (`cpe_lts_reference`,
+`cpe_trajectory`, `cpe_cfo.hpp`: the frame CFO measurement); `prev_pilot_phases` /
+`prev_pilot_logical_indices` (the temporal noise comparison); the DISCONNECT wire value 0x15 and the
+20-byte ControlFrame DISCONNECT path (`handleDisconnect`); `ConnectFrame::makeConnect`'s CW argument
+and the responder's honouring of a nonzero CONNECT `cw_count` (`pending_forced_cw_count_`); the three
+`ULTRA_FRAME_CW` sites; `Connection::lastGroupQuality` / `last_group_quality_` (the GUI reads it).
+Not touched, found on the way: `updateChannelEstimate`'s pilot-residual SNR block behind
+`kPilotSNRFadingLimit = 0.0f` (`fading_index < 0` is never true); `startupProbeHasSufficientPayload`'s
+M<4 guard (without the forced CW, QPSK R2/3 frames are at most 8 codewords and the burst budget
+is >= 5 frames at the default base airtime ceiling; reachable only with a shorter configured ceiling).
 
 ## Deprecate (divergent, not yet removed)
 

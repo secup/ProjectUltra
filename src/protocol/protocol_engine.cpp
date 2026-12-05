@@ -550,36 +550,7 @@ void ProtocolEngine::processRxBuffer(bool input_physical_turn_complete) {
         size_t frame_size = 0;
         bool frame_is_control = false;
         bool frame_is_connect = false;
-        if (header.type == v2::FrameType::DISCONNECT) {
-            // Prefer modern control-frame DISCONNECT (20B) but accept legacy
-            // ConnectFrame DISCONNECT (44B) for compatibility.
-            constexpr size_t LEGACY_CONNECT_DISCONNECT_SIZE =
-                v2::DataFrame::HEADER_SIZE + v2::ConnectFrame::PAYLOAD_SIZE + v2::DataFrame::CRC_SIZE;
-
-            frame_size = v2::ControlFrame::SIZE;
-            frame_is_control = true;
-
-            if (rx_buffer_.size() >= frame_size) {
-                Bytes ctrl_candidate(rx_buffer_.begin(), rx_buffer_.begin() + frame_size);
-                if (!v2::ControlFrame::deserialize(ctrl_candidate)) {
-                    if (rx_buffer_.size() < LEGACY_CONNECT_DISCONNECT_SIZE) {
-                        return;  // Might be partial legacy frame, wait for more bytes.
-                    }
-
-                    Bytes conn_candidate(rx_buffer_.begin(),
-                                         rx_buffer_.begin() + LEGACY_CONNECT_DISCONNECT_SIZE);
-                    if (v2::ConnectFrame::deserialize(conn_candidate)) {
-                        frame_size = LEGACY_CONNECT_DISCONNECT_SIZE;
-                        frame_is_control = false;
-                        frame_is_connect = true;
-                    } else {
-                        LOG_MODEM(WARN, "Protocol: Invalid DISCONNECT framing, skipping 1 byte");
-                        rx_buffer_.erase(rx_buffer_.begin());
-                        continue;
-                    }
-                }
-            }
-        } else if (v2::isControlFrame(header.type)) {
+        if (v2::isControlFrame(header.type)) {
             // Control frames (PROBE, ACK, etc): 20 bytes
             frame_size = v2::ControlFrame::SIZE;
             frame_is_control = true;
@@ -810,11 +781,6 @@ Modulation ProtocolEngine::getForcedModulation() const {
 CodeRate ProtocolEngine::getForcedCodeRate() const {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     return connection_.getForcedCodeRate();
-}
-
-int ProtocolEngine::getForcedFrameCodewords() const {
-    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
-    return connection_.getForcedFrameCodewords();
 }
 
 void ProtocolEngine::setSoftCombiningHARQ(bool enable) {

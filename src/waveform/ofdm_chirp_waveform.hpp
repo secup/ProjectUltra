@@ -175,6 +175,9 @@ private:
     float cfo_hz_ = 0.0f;
     float last_snr_ = 0.0f;
     float last_cfo_ = 0.0f;
+    // Set with last_cfo_ (a sync or a demodulated frame measured it); never cleared, as last_cfo_
+    // is not (the CFO is kept across reset() for continuous tracking).
+    bool has_last_cfo_ = false;
     uint64_t carrier_mask_ = UINT64_MAX;
     bool carrier_ldpc_interleaver_enabled_ = false;
     bool rx_carrier_erasure_enabled_ = false;

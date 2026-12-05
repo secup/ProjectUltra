@@ -484,6 +484,7 @@ bool OFDMChirpWaveform::detectSync(SampleSpan samples, SyncResult& result, float
     if (chirp_result.success) {
         synced_ = true;
         last_cfo_ = chirp_result.cfo_hz;
+        has_last_cfo_ = true;
 
         // Calculate where TRAINING starts (process() needs training for channel estimation)
         // Layout: [UP-CHIRP][GAP][DOWN-CHIRP][GAP][TRAINING_SYMBOLS][DATA...]
@@ -884,6 +885,7 @@ bool OFDMChirpWaveform::detectFrameStructure(SampleSpan samples, SyncResult& res
     training_start_sample_ = static_cast<size_t>(start);
     synced_ = true;
     last_cfo_ = known_cfo_hz;
+    has_last_cfo_ = true;
     LOG_MODEM(INFO,
               "OFDMChirpWaveform: STRUCTURE sync at %d chi=%.1f (T=%.1f, %zu tests) rho=%.2f "
               "ramp_late=%+.1f resid_cfo=%+.2f Hz (known %.1f)%s",
@@ -1234,6 +1236,7 @@ bool OFDMChirpWaveform::detectDataSync(SampleSpan samples, SyncResult& result,
         training_start_sample_ = best_offset;
         synced_ = true;
         last_cfo_ = known_cfo_hz;
+        has_last_cfo_ = true;
 
         // Check LTS sign for the burst group-start marker.
         // Compensate expected CFO phase rotation between repeated halves:
@@ -1394,6 +1397,7 @@ bool OFDMChirpWaveform::process(SampleSpan samples) {
         }
         cfo_hz_ = corrected_cfo;
         last_cfo_ = corrected_cfo;
+        has_last_cfo_ = true;
     }
 
     return ready;
@@ -1463,7 +1467,9 @@ bool OFDMChirpWaveform::takeEvmSnrEstimate(float& evm_snr_db,
 }
 
 float OFDMChirpWaveform::estimatedCFO() const {
-    if (std::abs(last_cfo_) > 0.1f) {
+    // "CFO measured" is a flag, never |cfo| > eps (BUG-PEER-CFO-ZERO-SENTINEL): a sync or a
+    // demodulated frame that read 0 Hz measured 0 Hz.
+    if (has_last_cfo_) {
         return last_cfo_;
     }
     if (demodulator_) {

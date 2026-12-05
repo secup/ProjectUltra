@@ -1259,16 +1259,22 @@ bool test_forced_tiny_capacity_text_message_roundtrip_and_status() {
     config.mode_capabilities = ModeCapabilities::OFDM_CHIRP;
     config.preferred_mode = WaveformMode::OFDM_CHIRP;
 
-    // The initiator asks for one codeword per frame in its CONNECT (data_frame_cw_count); the
-    // responder honors it and echoes it in CONNECT_ACK.
-    ConnectionConfig config_a = config;
-    config_a.forced_cw_count = 1;
-    ProtocolEngine stationA(config_a);
+    // One codeword per frame through the forced-frame-size knob (ULTRA_FRAME_CW), which both
+    // ends apply at connect (responder bootstrap, initiator CONNECT_ACK).
+    ScopedEnvVar frame_cw("ULTRA_FRAME_CW");
+    frame_cw.set("1");
+    ProtocolEngine stationA(config);
     ProtocolEngine stationB(config);
     stationA.setLocalCallsign("W1ABC");
     stationB.setLocalCallsign("K2DEF");
     stationA.setForcedModulation(Modulation::QPSK);
     stationA.setForcedCodeRate(CodeRate::R1_4);  // QPSK R1/4 cw1: the smallest production geometry
+    int stationA_cw = 0;
+    int stationB_cw = 0;
+    stationA.setDataModeChangedCallback(
+        [&](Modulation, CodeRate, int cw, float, float, int, int, bool) { stationA_cw = cw; });
+    stationB.setDataModeChangedCallback(
+        [&](Modulation, CodeRate, int cw, float, float, int, int, bool) { stationB_cw = cw; });
 
     std::vector<std::pair<std::string, std::string>> received;
     std::vector<Connection::MessageTxStatusEvent> statuses;
@@ -1287,8 +1293,7 @@ bool test_forced_tiny_capacity_text_message_roundtrip_and_status() {
     if (!stationA.isConnected() || !stationB.isConnected()) {
         FAIL("Connection not established");
     }
-    if (stationA.getDataCodeRate() != CodeRate::R1_4 ||
-        stationA.getForcedFrameCodewords() != 1) {
+    if (stationA.getDataCodeRate() != CodeRate::R1_4 || stationA_cw != 1 || stationB_cw != 1) {
         FAIL("Tiny forced data geometry was not negotiated");
     }
 

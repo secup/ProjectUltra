@@ -607,8 +607,7 @@ private:
     //
     // Residual (documented, accepted): mod-4 wrap — 4 TX aborts with ZERO frames
     // decoded in between return to the same epoch value (below-window frames then
-    // fall back to today's salvage path). GROUP_ACK/GROUP_NACK (legacy
-    // burst control) and NACK-type frames carry no epoch: they trigger retransmits,
+    // fall back to today's salvage path). NACK-type frames carry no epoch: they trigger retransmits,
     // never retirement (a stale NACK causes at worst a duplicate resend).
     uint8_t tx_epoch_ = 0;             // stamps outgoing DATA; gates incoming ACKs
     uint8_t rx_epoch_ = 0;             // adopted from incoming DATA; echoed in ACKs

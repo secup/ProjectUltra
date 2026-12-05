@@ -239,7 +239,6 @@ void OFDMDemodulator::setCfoPriorSigmaHz(double sigma_hz) {
 void OFDMDemodulator::setFrequencyOffset(float cfo_hz) {
     LOG_DEMOD(INFO, "setFrequencyOffset: CFO=%.2f Hz (was %.2f Hz)", cfo_hz, impl_->freq_offset_hz);
     impl_->freq_offset_hz = cfo_hz;
-    impl_->freq_offset_filtered = cfo_hz;
     // Reset correction phase so it starts from 0 with the new offset
     impl_->freq_correction_phase = 0.0f;
     // Mark that CFO was explicitly provided (e.g., from chirp detection)
@@ -251,7 +250,6 @@ void OFDMDemodulator::setFrequencyOffsetWithPhase(float cfo_hz, float initial_ph
     LOG_DEMOD(INFO, "setFrequencyOffsetWithPhase: CFO=%.2f Hz, initial_phase=%.1f° (was CFO=%.2f Hz)",
               cfo_hz, initial_phase_rad * 180.0f / M_PI, impl_->freq_offset_hz);
     impl_->freq_offset_hz = cfo_hz;
-    impl_->freq_offset_filtered = cfo_hz;
     // Set initial correction phase to match accumulated CFO phase at this point
     impl_->freq_correction_phase = initial_phase_rad;
     // Mark that CFO was explicitly provided
@@ -318,14 +316,11 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
     // If CFO was explicitly set via setFrequencyOffsetWithPhase(), the phase
     // contains the accumulated CFO phase at processing start - DON'T reset it!
     // impl_->freq_offset_hz = 0.0f;  // KEEP the pre-set value!
-    // impl_->freq_offset_filtered = 0.0f;  // KEEP the pre-set value!
     // impl_->freq_correction_phase = 0.0f;  // KEEP the pre-set value if explicitly set!
     LOG_SYNC(INFO, "processPresynced: pre-set CFO=%.2f Hz, initial_phase=%.1f°",
              impl_->freq_offset_hz, impl_->freq_correction_phase * 180.0f / M_PI);
-    impl_->symbols_since_sync = 0;
     impl_->prev_pilot_phases.clear();
     impl_->prev_pilot_logical_indices.clear();
-    impl_->pilot_phase_correction = Complex(1, 0);
 
 
     impl_->carrier_erasure_flags_.clear();
@@ -368,7 +363,6 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
         // No chirp CFO available - try training estimation (may be inaccurate)
         float cfo = impl_->estimateCFOFromTraining(ptr, training_symbols, 0.0f);
         impl_->freq_offset_hz = cfo;
-        impl_->freq_offset_filtered = cfo;
         LOG_SYNC(INFO, "CFO from training: %.1f Hz (no chirp available)", cfo);
     } else {
         LOG_SYNC(INFO, "Using pre-set CFO: %.1f Hz", impl_->freq_offset_hz);
@@ -538,13 +532,10 @@ void OFDMDemodulator::reset() {
     impl_->last_lts_pair_chi = 0.0f;
 
     impl_->freq_offset_hz = 0.0f;
-    impl_->freq_offset_filtered = 0.0f;
     impl_->freq_correction_phase = 0.0f;
     impl_->chirp_cfo_estimated = false;
-    impl_->symbols_since_sync = 0;
     impl_->prev_pilot_phases.clear();
     impl_->prev_pilot_logical_indices.clear();
-    impl_->pilot_phase_correction = Complex(1, 0);
 
     // Reset mixer phase - critical for OFDM_CHIRP which calls reset() between frames
     impl_->mixer.reset();

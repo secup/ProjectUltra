@@ -76,12 +76,6 @@ struct ConnectionConfig {
     int fixed_frame_codewords = v2::kDefaultFixedFrameCodewords;
     int mc_dpsk_num_carriers = 8;
     int mc_dpsk_samples_per_symbol = 1024;
-    // Initiator-side forced CW override (0 = AUTO, responder picks via
-    // recommendCWCount(rate)). When non-zero, the initiator embeds this
-    // value in CONNECT.data_frame_cw_count and the responder honors it
-    // in CONNECT_ACK + applyDataMode. Set only through this config (the
-    // frontends construct the default: AUTO).
-    uint8_t forced_cw_count = 0;
 };
 
 // Connection statistics
@@ -124,9 +118,8 @@ public:
     // §15 step 4d-iii: parallel emit path for tone-burst ACK. Carries the
     // decoded payload, not raw bytes — the modem layer encodes it to audio
     // via StreamingEncoder::encodeToneBurstAck() (step 4c) and queues the
-    // samples on the audio output. Fires alongside the OFDM GROUP_ACK
-    // transmitFrame() so both paths are on the wire; the receiver's
-    // monitor wins on speed.
+    // samples on the audio output. It is the burst transport's ACK (the OFDM
+    // GROUP_ACK frame it once ran beside was removed; 0x26 is reserved).
     // `inbound_group_complete` is a physical-egress provenance bit. True means
     // this ACK was emitted synchronously by endGroupReceiveAndAck(), after the
     // decoder declared the inbound burst complete; false covers timer/standalone
@@ -337,7 +330,6 @@ public:
         last_rx_frame_mcdpsk_ = mcdpsk;
         last_rx_frame_mcdpsk_mod_ = mcdpsk ? mcdpsk_mod : Modulation::AUTO;
     }
-    Modulation robustControlModulationForTest() const { return robustControlModulation(); }
     // The longest tone-ACK symbol duration whose ACK still ends before the sender resends the group
     // this ACK answers (published before every tone ACK; lock-free for the frontend's ACK callback).
     uint32_t toneAckMaxSymbolMs() const {
@@ -361,8 +353,7 @@ public:
     void setStateChangedCallback(StateChangedCallback cb) { on_state_changed_ = cb; }
     void onPongReceived();  // Call when modem detects response to our PING
 
-    // §15 step 4d-ii: hand a decoded tone-burst ACK to the protocol. Mirrors
-    // the OFDM GROUP_ACK arrival path (connection.cpp:2516) but skips the
+    // §15 step 4d-ii: hand a decoded tone-burst ACK to the protocol. No
     // OFDM frame parse — the payload is already decoded by the receiver's
     // ToneBurstAckMonitor. Safe to call from the audio thread; method
     // resolves group_seq against the in-flight burst (lower-6-bit match)
@@ -416,7 +407,6 @@ public:
     void setForcedCodeRate(CodeRate rate);
     Modulation getForcedModulation() const { return config_.forced_modulation; }
     CodeRate getForcedCodeRate() const { return config_.forced_code_rate; }
-    int getForcedFrameCodewords() const { return data_frame_cw_count_; }
 
     // Half-duplex airtime ceiling for ONE key-down: bound the per-burst frame count
     // so a single transmission can't run too long (PA duty/thermal, T/R turnaround,
@@ -1131,8 +1121,7 @@ private:
     uint32_t interactive_anchor_rearm_ms_ = 0;
 
     // §14.36 Phase 5c BER-driven per-block rate adaptation. The SENDER runs the controller
-    // on the receiver's per-group decode headroom (carried on the GROUP_ACK; a GROUP_NACK
-    // feeds quality 0 -> step down).
+    // on the receiver's per-group decode headroom.
     // Mid-transfer rate/mod MOVES are live for connected wideband OFDM; pin with
     // ULTRA_LOCK_RATE=1. This gates the rate physically changing.
     bool rateAdaptationActive() const;
@@ -1217,7 +1206,6 @@ private:
     // Always true in production; unit tests clear it (ConnectionAdaptiveTestAccess::
     // disableAdaptiveRate) to hold the rate still while they drive other machinery.
     bool adaptive_rate_enabled_ = true;
-    uint8_t pending_ack_quality_q_ = 0xFF;  // RX: byte to stamp on the next GROUP_ACK
     float last_group_quality_ = -1.0f;      // GUI: most recent group decode headroom
     // Software-ALC receiver-side state (per-connection; reset in enterConnected /
     // enterDisconnected). low_streak counts CONSECUTIVE fresh LOW verdicts (>=
@@ -1775,7 +1763,6 @@ private:
     void handleConnectAck(const v2::ConnectFrame& frame, const std::string& src_call);
     void handleConnectNak(const v2::ConnectFrame& frame, const std::string& src_call);
     void handleDisconnect(const v2::ControlFrame& frame, const std::string& src_call);
-    void handleDisconnectFrame(const v2::ConnectFrame& frame, const std::string& src_call);
     // Service the responder ACK/grace window in both CONNECTED and crossed-close
     // DISCONNECTING states. Returns true when the grace completes the session.
     bool tickDisconnectResponderGrace(uint32_t elapsed_ms);

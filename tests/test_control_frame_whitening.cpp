@@ -60,6 +60,14 @@ Bytes encodeOne(const Bytes& info) {
     return coded;
 }
 
+// The selective-repeat SACK exactly as SelectiveRepeatARQ sends it: a NACK-built frame (base
+// sequence + bitmap with the move-epoch echo in bits 16-17) retyped to ACK.
+v2::ControlFrame sack(uint16_t base_seq, uint32_t bitmap) {
+    auto f = v2::ControlFrame::makeNack("BRAVO", "ALPHA", base_seq, bitmap);
+    f.type = v2::FrameType::ACK;
+    return f;
+}
+
 std::vector<v2::ControlFrame> sampleFrames() {
     std::vector<v2::ControlFrame> f;
     for (uint16_t seq : {0, 1, 7, 63, 200}) {
@@ -68,7 +76,7 @@ std::vector<v2::ControlFrame> sampleFrames() {
         f.push_back(v2::ControlFrame::makeBurstHeader("BRAVO", "ALPHA", seq, 4, 12, Modulation::QAM16,
                                                       CodeRate::R2_3, 1));
         f.push_back(v2::ControlFrame::makeAck("ALPHA", "BRAVO", seq));
-        f.push_back(v2::ControlFrame::makeGroupAck("BRAVO", "ALPHA", seq, 200));
+        f.push_back(sack(seq, 0x0002A5C3u));
     }
     f.push_back(v2::ControlFrame::makeTurnRequest("VE2XYZ", "W1AW"));
     f.push_back(v2::ControlFrame::makeDisconnect("VE2XYZ", "W1AW"));

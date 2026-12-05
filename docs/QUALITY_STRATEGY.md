@@ -39,7 +39,7 @@ Scope:
 - Streaming modem pipeline: `src/gui/modem/streaming_encoder.*`,
   `src/gui/modem/streaming_decoder.*`.
 - Waveform wrappers/factory: `src/waveform/`.
-- Channel simulator when used as a release gate: `src/sim/hf_channel.hpp`.
+- Channel simulator when used as a release gate: `src/ota_channel_core/` (OTASim's models).
 
 Coverage target:
 - Short term: 90% line coverage and 80% branch coverage for Tier 0 after

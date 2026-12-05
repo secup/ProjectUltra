@@ -48,6 +48,9 @@ struct ConnectionAdaptiveTestAccess {
     static int physicalDataFrameCWCount(const Connection& c) {
         return c.data_frame_cw_count_;
     }
+    static Modulation robustControlModulation(const Connection& c) {
+        return c.robustControlModulation();
+    }
     static void makeLocalIss(Connection& c) {
         c.turn_.setLocalHolds(true);
         c.turn_.setPeerRequested(false);
@@ -1573,7 +1576,7 @@ void test_robust_control_targets_the_peer_mcdpsk_decoder() {
     ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
     ConnectionAdaptiveTestAccess::setDataMode(c, Modulation::DQPSK, CodeRate::R1_4);
     CHECK(ConnectionAdaptiveTestAccess::obeyCrossing(c, kRungIdxQpskR14), "the sender crosses up");
-    CHECK(c.robustControlModulationForTest() == Modulation::DQPSK,
+    CHECK(ConnectionAdaptiveTestAccess::robustControlModulation(c) == Modulation::DQPSK,
           "an unconfirmed up-crossing: robust control at the DQPSK rung the peer still runs");
     // BUG-CLOSE-DURING-UNCONFIRMED-UPCROSS: a close in that state returns to the peer's waveform.
     c.disconnect();

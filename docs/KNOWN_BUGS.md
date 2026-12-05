@@ -2889,8 +2889,8 @@ load-bearing file:line claims were re-verified by hand before acting.
     decoded in between return to the same epoch (falls back to today's salvage
     behavior); adoption only from COMPLETE DATA frames (stale/foreign-era partials and
     unanchored partials are dropped; DATA_REPAIR-sourced partials are epoch-exempt —
-    synthesized flags — and cross-era merges are frame-CRC-rejected); GROUP_ACK/
-    GROUP_NACK/NACK frames carry no epoch (they trigger retransmits, never retirement —
+    synthesized flags — and cross-era merges are frame-CRC-rejected); NACK frames carry
+    no epoch (GROUP_ACK/GROUP_NACK, removed 2026-12-05, did not either; they trigger retransmits, never retirement —
     a stale NACK costs at worst one duplicate resend); a rebase frame that exhausts
     max_retries kills the transfer exactly as an undecodable frame does today (no new
     failure mode); MODE_CHANGE ACKs are intercepted by the Connection before the ARQ

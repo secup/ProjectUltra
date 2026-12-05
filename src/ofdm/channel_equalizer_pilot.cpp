@@ -563,7 +563,6 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
     // - Subsequent symbols: alpha=0.9 to track channel changes quickly.
     bool has_pilots = !pilot_carrier_indices.empty();
     if (!has_pilots) {
-        pilot_phase_correction = Complex(1, 0);
         prev_pilot_phases.clear();
         prev_pilot_logical_indices.clear();
         ++snr_symbol_count;
@@ -835,68 +834,11 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
         noise_count = 1;
     }
 
-    // === Frequency offset estimation from pilot phase differences ===
-    // DISABLED for all modes:
-    // - Differential: fading-induced pilot phase changes corrupt CFO estimate.
-    // - Coherent: noise causes progressive freq_offset_hz drift → growing phase error
-    //   (measured 22° on AWGN at SNR=100, growing to 25° by symbol 10).
-    // CPE correction (above) handles residual phase drift for coherent modes.
-    // Chirp/LTS CFO provides the initial frequency offset.
-    constexpr bool enable_pilot_cfo_tracking = false;
-    if (enable_pilot_cfo_tracking && !prev_pilot_phases.empty() && prev_pilot_phases.size() == h_ls_all.size() &&
-        prev_pilot_logical_indices.size() == pilot_logical_carrier_indices.size()) {
-        Complex phase_diff_sum(0, 0);
-        int valid_count = 0;
-
-        for (size_t i = 0; i < h_ls_all.size(); ++i) {
-            if (prev_pilot_logical_indices[i] != pilot_logical_carrier_indices[i]) {
-                continue;
-            }
-            Complex diff = h_ls_all[i] * std::conj(prev_pilot_phases[i]);
-
-            if (std::norm(prev_pilot_phases[i]) > 1e-6f &&
-                std::norm(h_ls_all[i]) > 1e-6f) {
-                float mag = std::abs(diff);
-                if (mag > 1e-6f) {
-                    phase_diff_sum += diff / mag;
-                    valid_count++;
-                }
-            }
-        }
-
-        if (valid_count > 0) {
-            Complex avg_diff = phase_diff_sum / static_cast<float>(valid_count);
-            float avg_phase_diff = std::atan2(avg_diff.imag(), avg_diff.real());
-
-            pilot_phase_correction = Complex(std::cos(-avg_phase_diff), std::sin(-avg_phase_diff));
-
-            float symbol_duration = static_cast<float>(config.getSymbolDuration()) /
-                                   static_cast<float>(config.sample_rate);
-            float residual_cfo = avg_phase_diff / (2.0f * M_PI * symbol_duration);
-            float total_cfo = freq_offset_hz + residual_cfo;
-
-            // Adaptive alpha for CFO tracking
-            float adaptive_alpha = FREQ_OFFSET_ALPHA;
-            if (symbols_since_sync < CFO_ACQUISITION_SYMBOLS) {
-                float progress = static_cast<float>(symbols_since_sync) / CFO_ACQUISITION_SYMBOLS;
-                adaptive_alpha = 0.9f * (1.0f - progress) + FREQ_OFFSET_ALPHA * progress;
-            }
-            if (std::abs(residual_cfo) > 10.0f) {
-                adaptive_alpha = std::max(adaptive_alpha, 0.9f);
-            }
-            symbols_since_sync++;
-
-            freq_offset_filtered = adaptive_alpha * total_cfo +
-                                  (1.0f - adaptive_alpha) * freq_offset_filtered;
-
-            freq_offset_hz = std::max(-MAX_CFO_HZ, std::min(MAX_CFO_HZ, freq_offset_filtered));
-
-            LOG_DEMOD(TRACE, "Freq offset: residual=%.2f Hz, total=%.2f Hz, filtered=%.2f Hz",
-                     residual_cfo, total_cfo, freq_offset_hz);
-        }
-    } else {
-        pilot_phase_correction = Complex(1, 0);
-    }
+    // No per-symbol pilot CFO tracking: the frame's CFO is the chirp/LTS value (the CPE
+    // correction above removes the residual phase drift, and the CPE trajectory measures it,
+    // cpe_cfo.hpp). The pilot phase-difference IIR that once updated freq_offset_hz here drifted
+    // on noise (22 deg on AWGN at SNR 100, growing by symbol 10) and on fading; it was disabled
+    // 2026-02-09 and deleted 2026-12-05 (CHANGELOG).
 
     // Store current pilots for next symbol
     prev_pilot_phases = h_ls_all;

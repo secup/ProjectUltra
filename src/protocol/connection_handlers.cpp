@@ -93,16 +93,14 @@ void Connection::sendFullConnect() {
                                                         config_.mode_capabilities,
                                                         static_cast<uint8_t>(config_.preferred_mode),
                                                         static_cast<uint8_t>(outbound_forced_modulation_),
-                                                        static_cast<uint8_t>(outbound_forced_code_rate_),
-                                                        config_.forced_cw_count);
+                                                        static_cast<uint8_t>(outbound_forced_code_rate_));
     connect_frame.tx_release_10ms = txRelease10ms();
     Bytes connect_data = connect_frame.serialize();
 
-    LOG_MODEM(INFO, "Connection: Sending CONNECT via %s (%zu bytes, forced_mod=%d, forced_rate=%d, forced_cw=%d)",
+    LOG_MODEM(INFO, "Connection: Sending CONNECT via %s (%zu bytes, forced_mod=%d, forced_rate=%d)",
               waveformModeToString(connect_waveform_), connect_data.size(),
               static_cast<int>(outbound_forced_modulation_),
-              static_cast<int>(outbound_forced_code_rate_),
-              static_cast<int>(config_.forced_cw_count));
+              static_cast<int>(outbound_forced_code_rate_));
     transmitFrame(connect_data);
 }
 
@@ -773,69 +771,6 @@ void Connection::handleDisconnect(const v2::ControlFrame& frame, const std::stri
               close_.ack_retransmit_ms);
 }
 
-void Connection::handleDisconnectFrame(const v2::ConnectFrame& frame, const std::string& src_call) {
-    if (state_ == ConnectionState::DISCONNECTED) {
-        return;
-    }
-
-    const bool crossed_close = state_ == ConnectionState::DISCONNECTING;
-
-    LOG_MODEM(INFO, "Connection: Disconnect from %s", src_call.c_str());
-
-    // Send ACK for the disconnect
-    auto ack = v2::ControlFrame::makeAck(local_call_, remote_call_, frame.seq);
-    close_.ack_frame = ack.serialize();
-
-    if (close_.grace) {
-        // Already in grace period — reset before re-sending (see control form above).
-        LOG_MODEM(INFO, "Connection: Re-sent disconnect ACK (retransmit detected)");
-        close_.grace_ms = disconnectResponderGraceMs();
-        close_.ack_retransmit_ms = disconnectAckRetransmitMs();
-        close_.ack_epoch_elapsed_ms = 0;
-        close_.ack_repeat_count = crossed_close
-            ? disconnectAckMaxProactiveRepeats()
-            : 0;
-        setDisconnectTeardownActive(true);
-        close_.ack_mcdpsk = last_rx_frame_mcdpsk_;
-        close_.ack_mod = last_rx_frame_mcdpsk_mod_;
-        answerOnArrivalWaveform(ControlKind::DisconnectAck, close_.ack_mcdpsk, "DISCONNECT ack", close_.ack_mod);
-        transmitFrame(close_.ack_frame);
-        return;
-    }
-
-    // Enter grace period: stay connected so we can re-send ACK if initiator retransmits
-    if (!crossed_close) {
-        stats_.disconnects++;
-    }
-    close_.grace = true;
-    close_.grace_ms = disconnectResponderGraceMs();
-    close_.ack_retransmit_ms = disconnectAckRetransmitMs();
-    close_.ack_epoch_elapsed_ms = 0;
-    close_.ack_repeat_count = crossed_close
-        ? disconnectAckMaxProactiveRepeats()
-        : 0;
-    setDisconnectTeardownActive(true);
-    close_.ack_mcdpsk = last_rx_frame_mcdpsk_;
-        close_.ack_mod = last_rx_frame_mcdpsk_mod_;
-    answerOnArrivalWaveform(ControlKind::DisconnectAck, close_.ack_mcdpsk, "DISCONNECT ack", close_.ack_mod);
-    transmitFrame(close_.ack_frame);
-    if (!crossed_close && on_peer_closed_) {
-        on_peer_closed_();  // BUG-TNC-PEER-DISCONNECTED-LATE: the host learns now, not after the grace
-    }
-    if (crossed_close) {
-        LOG_MODEM(INFO,
-                  "Connection: Crossed DISCONNECT received; suppressing local retries "
-                  "during mutual-close grace");
-    }
-    LOG_MODEM(INFO,
-              "Connection: Disconnect ACK sent, grace period %ums "
-              "(up to %d proactive repeats every %ums; duplicate re-ACK reactive)",
-              close_.grace_ms, crossed_close
-                  ? 0
-                  : disconnectAckMaxProactiveRepeats(),
-              close_.ack_retransmit_ms);
-}
-
 // =============================================================================
 // MODE CHANGE HANDLING
 // =============================================================================
@@ -1144,11 +1079,6 @@ void Connection::requestModeChange(Modulation new_mod, CodeRate new_rate,
     mode_change_timeout_ms_ = modeChangeRetryMs();
     pending_ladder_rung_id_ = currentLadderRungId();
 
-    // Pick the CW count for the new rate. If the operator forced a CW
-    // count via --cw-count (config_.forced_cw_count != 0), preserve that
-    // override across mode changes — otherwise auto-pick from rate.
-    // Without this, a later MODE_CHANGE would silently drop the user's
-    // override.
     // CW count for the new rung: uses the Doppler-coherence-REFINED fading index
     // (BUG-DOPPLER-COHERENCE-MODECHANGE-WIPE follow-through: this is the mid-stream
     // negotiate site, where the coherence verdict CAN be valid — equals the raw
@@ -1158,13 +1088,11 @@ void Connection::requestModeChange(Modulation new_mod, CodeRate new_rate,
     // it would read a healthy link as catastrophic and pick the most conservative
     // geometry. Decide on the last real measurement instead; the wire byte is
     // unaffected (pending_snr_db_ above still carries the honest "unknown").
-    pending_cw_count_ = static_cast<uint8_t>((config_.forced_cw_count != 0)
-        ? v2::sanitizeFixedFrameCodewords(config_.forced_cw_count)
-        : connection_policy::recommendCWCountForChannel(
-              new_mod, new_rate, negotiated_mode_,
-              connection_policy::coherenceAdjustedFadingIndex(
-                  fading_index_, coherence_score_, coherence_valid_),
-              decisionSnrDb()));
+    pending_cw_count_ = static_cast<uint8_t>(connection_policy::recommendCWCountForChannel(
+        new_mod, new_rate, negotiated_mode_,
+        connection_policy::coherenceAdjustedFadingIndex(
+            fading_index_, coherence_score_, coherence_valid_),
+        decisionSnrDb()));
 
     mode_change_seq_++;
     auto frame = v2::ControlFrame::makeModeChange(local_call_, remote_call_,

@@ -46,9 +46,9 @@ on 2026-05-30 (207a0af1).
 
 ### INV-CFO-001: Chirp CFO is Coarse — LTS Refines It
 
-**Rule:** Chirp CFO is more accurate than training-based estimation on AWGN, but on fading channels it can be wrong by ±2 Hz. The LTS residual estimation in `estimateChannelFromLTS()` REFINES chirp CFO per frame. The pilot tracking FURTHER refines it per symbol. The feedback loop propagates corrections back.
+**Rule:** Chirp CFO is more accurate than training-based estimation on AWGN, but on fading channels it can be wrong by ±2 Hz. The LTS residual estimation in `estimateChannelFromLTS()` REFINES chirp CFO per frame. Per symbol only the CPE correction runs (phase only: the per-symbol pilot CFO tracker that once moved `freq_offset_hz` was disabled 2026-02-09 and deleted 2026-12-05); its trajectory measures the frame's residual CFO (`cpe_cfo.hpp`). The feedback loop propagates corrections back.
 
-**Why:** Fading distorts chirp peaks → false CFO. LTS compares 2 known training symbols to measure the residual. Pilots track per-symbol drift. Without this pipeline, a 1.4 Hz error causes 13°/symbol phase drift → DQPSK decode failures.
+**Why:** Fading distorts chirp peaks → false CFO. LTS compares 2 known training symbols to measure the residual. The CPE correction removes per-symbol phase drift. Without this pipeline, a 1.4 Hz error causes 13°/symbol phase drift → DQPSK decode failures.
 
 **Implementation (4 stages):**
 ```
@@ -56,7 +56,7 @@ on 2026-05-30 (207a0af1).
    delay_spread / (2 kappa) Hz, kappa = 10 samples/Hz: ~2.4 Hz on ITU Moderate, 1 ms)
 2. LTS residual fix → K·r when the CFO prior is UNCERTIFIED and |r| > t(n-1, 3 sigma) sigma_r
    (src/ofdm/lts_cfo_update.hpp); a CERTIFIED prior is never corrected
-3. Pilot tracking → refines freq_offset_hz per data symbol
+3. Per-symbol CPE → derotates the channel estimate (phase only; freq_offset_hz is not changed)
 4. Feedback loop → propagates corrected CFO back to waveform and StreamingDecoder
 ```
 
@@ -71,10 +71,11 @@ prior's STATE (certified or not) and the measurement's own significance.
 
 **Locations:**
 - `src/sync/chirp_sync.hpp` (chirp detection)
-- `src/ofdm/channel_equalizer_lts.cpp` (LTS residual), `channel_equalizer_pilot.cpp` (pilot
-  tracking), `channel_equalizer_baseband.cpp` (toBaseband) - `channel_equalizer.cpp` was split on
+- `src/ofdm/channel_equalizer_lts.cpp` (LTS residual), `channel_equalizer_pilot.cpp` (CPE
+  correction and trajectory), `channel_equalizer_baseband.cpp` (toBaseband) - `channel_equalizer.cpp` was split on
   2026-05-08 (77065550)
-- `src/waveform/ofdm_chirp_waveform.cpp` (feedback: `cfo_hz_ = corrected_cfo`, read from `demodulator_->getFrequencyOffset()`)
+- `src/waveform/ofdm_chirp_waveform.cpp` (feedback: `cfo_hz_ = corrected_cfo`, read from `demodulator_->getFrequencyOffset()`;
+  `estimatedCFO()` returns `last_cfo_` when `has_last_cfo_` says a sync or a frame measured it, 0 Hz included)
 - `src/gui/modem/streaming_ofdm_decode.cpp`, `streaming_burst_interleave.cpp` (feedback:
   `cfo_tracker_.ingestPilotCfo(...)`; the tracked CFO lives in `sync::CFOTracker`, it was `last_cfo_`)
 - `src/ofdm/demodulator_impl.hpp` (chirp_cfo_estimated flag)
@@ -1025,6 +1026,11 @@ void reset() {
     last_cfo_ = 0.0f;    // MUST clear!
 }
 ```
+
+*Checked 2026-12-05 (not changed): `OFDMChirpWaveform::reset()` does NOT clear `cfo_hz_` or
+`last_cfo_` - its comment says the CFO is kept across `reset()` for continuous tracking, and the
+decoder sets the CFO before every `process()`. `has_last_cfo_` follows `last_cfo_` (never cleared).
+The rule above describes an older design; whether it or the code is right is open.*
 
 ---
 

@@ -451,20 +451,11 @@ void Connection::onFrameReceived(const Bytes& frame_data,
     LOG_MODEM(DEBUG, "Connection: Received %s seq=%d from hash 0x%06X",
               v2::frameTypeToString(header.type), header.seq, header.src_hash);
 
-    // DISCONNECT now uses control-frame encoding (20 bytes) for hardened
-    // 1-CW handling. Keep ConnectFrame fallback for legacy peers/log replay.
+    // DISCONNECT is a 20-byte control frame (one hardened codeword). The ConnectFrame form no
+    // station has sent since bc102c4e is not accepted (its receive path was deleted 2026-12-05).
     if (header.type == v2::FrameType::DISCONNECT) {
         if (auto ctrl = v2::ControlFrame::deserialize(frame_data)) {
             handleDisconnect(*ctrl, src_call);
-            return;
-        }
-
-        if (auto conn = v2::ConnectFrame::deserialize(frame_data)) {
-            std::string frame_src_call = conn->getSrcCallsign();
-            if (!frame_src_call.empty()) {
-                src_call = frame_src_call;
-            }
-            handleDisconnectFrame(*conn, src_call);
             return;
         }
 
@@ -941,14 +932,9 @@ void Connection::configureArqForCurrentDataMode() {
         // NOT this ~6.4 s hold.
         const uint32_t sack_hold_ms = connection_policy::mcDpskPartialSackHoldMs(timing);
         arq_.setToneBurstPartialSackDelayMs(sack_hold_ms);
-        uint32_t ack_timeout_ms = connection_policy::computeMCDPSKAckTimeoutMs(
+        const uint32_t ack_timeout_ms = connection_policy::computeMCDPSKAckTimeoutMs(
             timing, window_size, sack_hold_ms,
             connection_policy::kCarrierSenseAckRepeatCount);
-        if (data_modulation_ == Modulation::DBPSK &&
-            config_.mc_dpsk_samples_per_symbol >= 2048) {
-            ack_timeout_ms = std::max<uint32_t>(
-                ack_timeout_ms, connection_policy::kMCDPSKRobustLowAckTimeoutFloorMs);
-        }
         arq_.setAckTimeout(ack_timeout_ms);
         // BUG-MCDPSK-RTO-FULL-WINDOW: the same timeout at every outstanding-frame count, so a
         // resend of one frame waits for one frame's round trip, not a full window's (43.6 s at
@@ -956,13 +942,8 @@ void Connection::configureArqForCurrentDataMode() {
         uint32_t table[selective_repeat_arq_policy::kMaxWindow + 1] = {};
         const size_t win = std::min<size_t>(window_size, selective_repeat_arq_policy::kMaxWindow);
         for (size_t n = 1; n <= win; ++n) {
-            uint32_t t = connection_policy::computeMCDPSKAckTimeoutMs(
+            table[n] = connection_policy::computeMCDPSKAckTimeoutMs(
                 timing, n, sack_hold_ms, connection_policy::kCarrierSenseAckRepeatCount);
-            if (data_modulation_ == Modulation::DBPSK &&
-                config_.mc_dpsk_samples_per_symbol >= 2048) {
-                t = std::max<uint32_t>(t, connection_policy::kMCDPSKRobustLowAckTimeoutFloorMs);
-            }
-            table[n] = t;
         }
         arq_.setAckTimeoutTable(table, win + 1);
         LOG_MODEM(INFO, "Connection: MC-DPSK in-flight timeout n=1..%zu -> %ums..%ums "
@@ -1103,7 +1084,7 @@ LatentRateCandidateGeometry Connection::latentRateCandidateGeometryFor(
         // non-data time plus the hold). A rung switch costs no extra anchor: every burst has one.
         out.force_full_group_start = false;
         out.cw_count = connection_policy::receiverRateCommandCandidateCWCount(
-            mod, rate, WaveformMode::OFDM_NARROW, config_.forced_cw_count);
+            mod, rate, WaveformMode::OFDM_NARROW);
         const size_t arq_payload = v2::ofdmSessionPayloadCapacity(rate, out.cw_count);
         if (arq_payload <= FileTransferController::FILE_DATA_OVERHEAD) {
             return out;
@@ -1123,7 +1104,7 @@ LatentRateCandidateGeometry Connection::latentRateCandidateGeometryFor(
         return out;
     }
     out.cw_count = connection_policy::receiverRateCommandCandidateCWCount(
-        mod, rate, WaveformMode::OFDM_CHIRP, config_.forced_cw_count);
+        mod, rate, WaveformMode::OFDM_CHIRP);
 
     const size_t arq_payload = v2::ofdmSessionPayloadCapacity(
         rate, out.cw_count);

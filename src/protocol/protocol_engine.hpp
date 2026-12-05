@@ -219,7 +219,6 @@ public:
     void setForcedCodeRate(CodeRate rate);
     Modulation getForcedModulation() const;
     CodeRate getForcedCodeRate() const;
-    int getForcedFrameCodewords() const;
     void setSoftCombiningHARQ(bool enable);
     fec::SoftCombineBuffer* softCombineBuffer();
 
@@ -306,11 +305,8 @@ public:
     using TransmitBurstCallback = Connection::TransmitBurstCallback;
     void setTransmitBurstCallback(TransmitBurstCallback cb);
 
-    // §15 step 4d-iii: parallel emit path for the tone-burst ACK. Fires
-    // ALONGSIDE the OFDM GROUP_ACK on every group ACK; the receiver's
-    // monitor decodes whichever arrives first. The OFDM ACK stays in
-    // place as the existing baseline path until the tone-burst route
-    // is multi-seed verified.
+    // §15 step 4d-iii: emit path for the tone-burst ACK, the burst transport's ACK
+    // (Connection::TransmitToneBurstAckCallback).
     using TransmitToneBurstAckCallback = Connection::TransmitToneBurstAckCallback;
     using LegacyTransmitToneBurstAckCallback =
         Connection::LegacyTransmitToneBurstAckCallback;

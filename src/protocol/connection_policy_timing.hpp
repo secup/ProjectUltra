@@ -376,16 +376,13 @@ inline int recommendCWCount(Modulation mod, CodeRate rate, WaveformMode waveform
 // local fading estimate or a requested CW count.  The sender chooses its actual
 // channel-refined CW and announces that value in the following burst descriptor.
 // Until that descriptor arrives, the only peer-independent geometry the receiver
-// can price is the deterministic baseline (or the explicit operator override).
+// can price is the deterministic baseline.
 // Feeding receiver-local fading into this prediction can invent a wire shape the
 // sender never uses (e.g. predicted CW=5/N=9 while the sender sent CW=8/N=5).
 inline int receiverRateCommandCandidateCWCount(Modulation mod,
                                                CodeRate rate,
-                                               WaveformMode waveform,
-                                               int forced_cw_count = 0) {
-    return forced_cw_count != 0
-        ? v2::sanitizeFixedFrameCodewords(forced_cw_count)
-        : recommendCWCount(mod, rate, waveform);
+                                               WaveformMode waveform) {
+    return recommendCWCount(mod, rate, waveform);
 }
 
 // Coherence-only CW refinement.  This is the shareable form for code paths

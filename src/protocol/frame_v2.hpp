@@ -232,12 +232,11 @@ enum class FrameType : uint8_t {
     TURN_REQUEST = 0x23, // Current IRS requests the next DATA turn
     FILE_CANCEL = 0x24,  // Abort the active file transfer on both peers
     BURST_HEADER = 0x25, // One-way burst descriptor: declares the following group's decode
-    GROUP_ACK   = 0x26,  // Whole-burst ACK: acks one interleaved group by group_seq (stop-and-wait)
                          // params (group size, CW/frame, mod/rate, interleave). Fixed-format
                          // 1-CW control frame, non-interleaved, sent before the data group so
                          // the receiver decodes the group from the sender's declaration (§14.17).
-    GROUP_NACK  = 0x27,  // Whole-burst NACK: receiver could not decode group_seq (0/8) — resend
-                         // NOW instead of waiting out the group-ACK timeout (fast loss recovery).
+    // 0x26, 0x27 reserved (formerly GROUP_ACK / GROUP_NACK, whole-burst ACK/NACK control frames;
+    // removed 2026-12-05: no station sends them, the burst transport is acknowledged by tone ACKs).
     BEACON      = 0x40,  // CQ broadcast
 
     // Data frames (variable codewords)
@@ -321,8 +320,6 @@ inline bool isControlFrame(FrameType type) {
            type == FrameType::FILE_CANCEL ||
            type == FrameType::DISCONNECT ||
            type == FrameType::BURST_HEADER ||
-           type == FrameType::GROUP_ACK ||
-           type == FrameType::GROUP_NACK ||
            type == FrameType::BEACON;
 }
 
@@ -369,11 +366,12 @@ inline float decodeFadingIndex(uint8_t encoded) {
     return (encoded - 1) / 100.0f;
 }
 
-// Check if a type is a connect frame (carries full callsigns, ~41 bytes = 3 codewords)
-// DISCONNECT remains here for legacy ConnectFrame decode compatibility.
+// Check if a type is a connect frame (carries full callsigns, ~41 bytes = 3 codewords).
+// DISCONNECT is not: it is a 20-byte control frame (isControlFrame); the ConnectFrame form is
+// neither sent nor accepted.
 inline bool isConnectFrame(FrameType type) {
     return type == FrameType::CONNECT || type == FrameType::CONNECT_ACK ||
-           type == FrameType::CONNECT_NAK || type == FrameType::DISCONNECT;
+           type == FrameType::CONNECT_NAK;
 }
 
 // Check if a type is a data frame (DATA, DATA_START, DATA_CONT, DATA_END; 0x34 is reserved)
@@ -496,16 +494,6 @@ struct ControlFrame {
     static ControlFrame makeBurstHeader(const std::string& src, const std::string& dst,
                                         uint16_t seq, uint8_t group_size, uint8_t cw_per_frame,
                                         Modulation mod, CodeRate rate, uint8_t interleave_flags);
-    // Whole-burst ACK (§14.26): acks one interleaved group as a unit. group_seq
-    // identifies the group; the sender (stop-and-wait) advances on a matching ACK
-    // and resends the whole group on timeout. No per-frame bitmap.
-    // quality_q (§14.36, Phase 5c): the receiver's decode-headroom feedback for the
-    // group it just decoded, quantized to a byte (round(quality*254); 0xFF = none).
-    // The SENDER runs the rate controller on it (it knows its own current rate) and
-    // picks the next burst's rate. Honored only when adaptation is on; 0xFF / lost
-    // ACK -> sender holds rate.
-    static ControlFrame makeGroupAck(const std::string& src, const std::string& dst,
-                                     uint16_t group_seq, uint8_t quality_q = 0xFF);
     static ControlFrame makeDisconnect(const std::string& src, const std::string& dst);
     static ControlFrame makeModeChange(const std::string& src, const std::string& dst,
                                         uint16_t seq, Modulation new_mod, CodeRate new_rate,
@@ -580,23 +568,6 @@ struct ControlFrame {
         bool carrier_ldpc = false;      // carrier-LDPC interleave applied
         bool current_group_full_anchor = false; // following DATA group starts chirp+LTS
     };
-
-    // Parse a GROUP_ACK payload (§14.26): the acked group sequence number.
-    uint16_t getGroupAckSeq() const {
-        return static_cast<uint16_t>(payload[0] | (payload[1] << 8));
-    }
-
-    // Parse the GROUP_ACK quality feedback (§14.36): receiver's decode headroom for
-    // the acked group, in [0,1]; returns <0 when absent (0xFF = no feedback).
-    float getGroupAckQuality() const {
-        if (payload[2] == 0xFF) return -1.0f;
-        return static_cast<float>(payload[2]) / 254.0f;
-    }
-
-    // Parse a GROUP_NACK payload (§14.30): the group sequence that failed to decode.
-    uint16_t getGroupNackSeq() const {
-        return static_cast<uint16_t>(payload[0] | (payload[1] << 8));
-    }
 
     // Parse a BURST_HEADER payload (§14.17). The receiver decodes the data group
     // that follows from THESE declared params, not from local config.
@@ -947,7 +918,7 @@ inline bool isAddressedToCallsign(const HeaderInfo& header, const std::string& l
 // OFDM control-frame whitening (INV-FRAME-WHITEN-001)
 // ============================================================================
 //
-// An OFDM control frame (BURST_HEADER descriptor, ACK, GROUP_ACK, MODE_CHANGE, ...) is the 20-byte
+// An OFDM control frame (BURST_HEADER descriptor, ACK, MODE_CHANGE, TURNOVER, ...) is the 20-byte
 // ControlFrame LDPC-encoded at R1/4 in ONE codeword with no interleaving, so its first OFDM symbols
 // carry the frame's systematic bits. Unscrambled, the fixed header bytes put the same QPSK point on
 // most carriers of a symbol (measured: 34 of 59 in the BURST_HEADER's first symbol); those carriers

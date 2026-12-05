@@ -818,9 +818,8 @@ public:
     // ACK is detected, the installed callback fires synchronously on the
     // audio thread.
     //
-    // In step 4b the default callback is log-only; step 4d will replace it
-    // with a hook into Connection::onGroupAck(group_seq, quality_q,
-    // frame_mask) to make the tone-burst path the authoritative ACK source.
+    // The front end installs a hook into Connection::onToneBurstAck: the
+    // tone-burst path is the authoritative ACK source.
     using ToneBurstAckCallback =
         ultra::waveform::tone_burst_ack::ToneBurstAckCallback;
     using ToneBurstAckAcceptancePredicate =

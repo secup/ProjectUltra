@@ -2,8 +2,8 @@
 
 // Frame-level residual CFO from the common-phase (CPE) trajectory.
 //
-// The per-symbol pilot CFO tracker is disabled (channel_equalizer_pilot.cpp: its IIR drifted on
-// noise), so after the LTS stage nothing in a frame MEASURES its frequency: CPE correction derotates
+// There is no per-symbol pilot CFO tracker (its IIR drifted on noise; disabled 2026-02-09, deleted
+// 2026-12-05), so after the LTS stage nothing in a frame MEASURES its frequency: CPE correction derotates
 // each symbol's common phase and the frame decodes with an error of ~2 Hz (16 deg per symbol at
 // T = 23.3 ms) — a CRC pass proves only that the error was inside the CPE capture. The CPE increments
 // themselves are the measurement: their running sum theta_k is the frame's common phase at symbol k,

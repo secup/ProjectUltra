@@ -35,13 +35,6 @@ constexpr float MIN_LLR_MAG = 0.01f;
 constexpr uint32_t PILOT_RNG_SEED = 0x50494C54;  // "PILT" in ASCII
 
 // =============================================================================
-// FREQUENCY OFFSET TRACKING
-// =============================================================================
-constexpr float FREQ_OFFSET_ALPHA = 0.3f;  // Smoothing factor for tracking (after lock)
-constexpr int CFO_ACQUISITION_SYMBOLS = 10;  // Use fast alpha for first N symbols
-constexpr float MAX_CFO_HZ = 90.0f;  // Clamp of the pilot CFO tracker
-
-// =============================================================================
 // TIMING RECOVERY
 // =============================================================================
 constexpr float TIMING_ALPHA = 0.3f;  // Smoothing factor for timing estimate

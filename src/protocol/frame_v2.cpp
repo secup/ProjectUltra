@@ -516,20 +516,6 @@ ControlFrame ControlFrame::makeBurstHeader(const std::string& src, const std::st
     return f;
 }
 
-ControlFrame ControlFrame::makeGroupAck(const std::string& src, const std::string& dst,
-                                        uint16_t group_seq, uint8_t quality_q) {
-    ControlFrame f;
-    f.type = FrameType::GROUP_ACK;
-    f.flags = Flags::VERSION_V2;
-    f.seq = group_seq;
-    f.src_hash = hashCallsign(src);
-    f.dst_hash = hashCallsign(dst);
-    f.payload[0] = static_cast<uint8_t>(group_seq & 0xFF);
-    f.payload[1] = static_cast<uint8_t>((group_seq >> 8) & 0xFF);
-    f.payload[2] = quality_q;  // §14.36 decode-headroom feedback (0xFF = none)
-    return f;
-}
-
 ControlFrame ControlFrame::makeDisconnect(const std::string& src, const std::string& dst) {
     ControlFrame f;
     f.type = FrameType::DISCONNECT;
@@ -1078,7 +1064,7 @@ std::optional<ConnectFrame> ConnectFrame::deserialize(ByteSpan data) {
         return std::nullopt;
     }
 
-    // Check type is CONNECT, CONNECT_ACK, CONNECT_NAK, or DISCONNECT
+    // Check type is CONNECT, CONNECT_ACK or CONNECT_NAK
     FrameType ftype = static_cast<FrameType>(data[2]);
     if (!isConnectFrame(ftype)) {
         return std::nullopt;

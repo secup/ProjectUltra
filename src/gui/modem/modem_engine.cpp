@@ -302,29 +302,19 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
         (header.type == protocol::v2::FrameType::TURNOVER ||
          header.type == protocol::v2::FrameType::TURN_REQUEST ||
          header.type == protocol::v2::FrameType::FILE_CANCEL ||
-         // §14.27: the GROUP_ACK is the one-way burst transport's whole-burst
-         // coordination token. It crosses a half-duplex turnaround AFTER an ~11 s
-         // data burst, so the initiator is NOT warm — a light preamble's short
-         // 100 ms chirp only correlates ~0.88 and is rejected by the 0.90 data-sync
-         // gate. Carry a full chirp+LTS anchor (corr ~0.93+, reliably accepted),
-         // exactly like the other link-state transition tokens above.
-         header.type == protocol::v2::FrameType::GROUP_ACK ||
          // DISCONNECT is the session-ending link-state transition — the most
          // important one to land. After a one-way burst transfer the receiver is
          // NOT warm, and a light-preamble DISCONNECT's short chirp is missed by
          // the receiver's coarse post-transfer chirp search, stranding it
          // connected forever (responder never tears down / exits). Send it with a
-         // full chirp+LTS anchor so it is robustly acquired, like the GROUP_ACK.
+         // full chirp+LTS anchor so it is robustly acquired.
          header.type == protocol::v2::FrameType::DISCONNECT ||
          // The sentinel ACK is the other half of the same close transaction.
          // The initiator has entered control-only cold acquisition after a full
          // DISCONNECT turn, so treating seq=0xFFFF like an ordinary warm/light
          // DATA ACK makes teardown depend on a fading-sensitive fallback. Give
          // both directions the same full-anchor acquisition contract.
-         is_disconnect_teardown_ack ||
-         // GROUP_NACK is the fast-resend coordination token (§14.30); like the
-         // GROUP_ACK it crosses the turnaround to a non-warm sender, so full anchor.
-         header.type == protocol::v2::FrameType::GROUP_NACK);
+         is_disconnect_teardown_ack);
     const bool is_mode_change = header.valid &&
         header.type == protocol::v2::FrameType::MODE_CHANGE;
     if (is_ofdm && connected_ && handshake_complete_ && is_data_frame && streaming_decoder_) {
@@ -339,8 +329,8 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
     //
     // Connected OFDM ACK/NACK control frames stay light for turnaround
     // efficiency. FILE_CANCEL, the turn tokens (TURNOVER/TURN_REQUEST), the
-    // burst-coordination tokens (GROUP_ACK/NACK, DISCONNECT) and MODE_CHANGE carry a
-    // full anchor: the coordination tokens cross to a peer that is genuinely cold, and
+    // close (DISCONNECT and its sentinel ACK) and MODE_CHANGE carry a
+    // full anchor: the close crosses to a peer that is genuinely cold, and
     // MODE_CHANGE changes the physical geometry the peer would need the anchor to
     // re-acquire.
     // A turn token to a warm peer (the protocol says so: a TURNOVER answering the request it just
@@ -625,7 +615,9 @@ std::vector<float> ModemEngine::transmitBurst(
             static_cast<size_t>(48000ULL * static_cast<uint64_t>(turnaround_delay_ms_) / 1000ULL);
         streaming_decoder_->seedExpectedFrameArrivalAfterSamples(processed.size() + turn_samples);
 
-        // §14.27: in the one-way burst transport, after we send a group the reply
+        // §14.27 (written for the OFDM GROUP_ACK reply, a frame type removed 2026-12-05;
+        // the burst's ACK is now the tone ACK, and the arming below was kept as it is):
+        // in the one-way burst transport, after we send a group the reply
         // is a FULL chirp+LTS anchor GROUP_ACK that arrives after a long, variable
         // group decode — NOT a quick warm-sync light reply at a predictable offset.
         // The warm-sync narrow reply-prediction window (sized/placed for a light

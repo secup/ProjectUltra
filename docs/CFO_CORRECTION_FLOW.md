@@ -29,7 +29,8 @@ CFO correction runs in these stages:
 3. **LTS residual correction** — per OFDM frame, only when the prior is UNCERTIFIED
    (`src/ofdm/lts_cfo_update.hpp`).
 4. **Per-symbol CPE** — the common-phase correction derotates the channel estimate per data
-   symbol (phase only; the per-symbol pilot CFO tracker is disabled), and the CPE trajectory gives
+   symbol (phase only; there is no per-symbol pilot CFO tracker: disabled 2026-02-09, deleted
+   2026-12-05), and the CPE trajectory gives
    a frame-level CFO measurement (`src/ofdm/cpe_cfo.hpp`) used to certify control frames.
 
 Plus a **feedback loop**: after each OFDM frame the demodulator's CFO is stored back into the
@@ -277,7 +278,7 @@ LTS pair has σ_r ≈ 0.7 Hz — unconditional correction took AWGN QPSK R1/2 at
 36.5 % FER. The significance test keeps the accurate chirp there (residual cost: 1/96 frames at
 6 and 10 dB in the harness, the 0.27 % false-correction tail on every-frame-uncertified trials).
 
-### Stage 3: Per-Symbol Common Phase (CPE) — the pilot CFO tracker is DISABLED
+### Stage 3: Per-Symbol Common Phase (CPE) — no pilot CFO tracker (DELETED 2026-12-05)
 
 **When:** Every data symbol, in `OFDMDemodulator::Impl::updateChannelEstimate()`
 
@@ -293,22 +294,15 @@ LTS pair has σ_r ≈ 0.7 Hz — unconditional correction took AWGN QPSK R1/2 at
    standard error (`cpe_cfo::fromTrajectory`; returned by `OFDMDemodulator::getFrameCfoMeasurement`).
    Used only by the control-frame certificate (invariant 10).
 
-**The per-symbol pilot CFO tracker** (`constexpr bool enable_pilot_cfo_tracking = false` in
-`updateChannelEstimate`, off since 2026-02-09, 4ee46fe5): it compared each symbol's pilot H with
-the previous symbol's and IIR-filtered the residual into `freq_offset_hz`. Disabled for all modes:
+**The per-symbol pilot CFO tracker — DELETED 2026-12-05** (disabled since 2026-02-09, 4ee46fe5, by
+`constexpr bool enable_pilot_cfo_tracking = false` in `updateChannelEstimate`): it compared each
+symbol's pilot H with the previous symbol's and IIR-filtered the residual into `freq_offset_hz`
+(`freq_offset_filtered`, `FREQ_OFFSET_ALPHA`, `CFO_ACQUISITION_SYMBOLS`, `MAX_CFO_HZ`,
+`symbols_since_sync`, `pilot_phase_correction`, all deleted with it). It was disabled for all modes:
 on fading the pilot phase changes corrupted it, and on coherent modes noise drove a progressive
-`freq_offset_hz` drift (22-25° at SNR 100 on AWGN by symbol 10). Its code (below) still sits behind
-the constant. Consequence: after the LTS stage nothing in a frame changes `freq_offset_hz`, so the
-value fed back (Stage 4) is the prior plus any LTS correction, and a CRC pass alone proves only
-that the error was inside the CPE capture (~2 Hz).
-
-```cpp
-// DISABLED (enable_pilot_cfo_tracking = false):
-float residual_cfo = avg_phase_diff / (2π × symbol_duration);
-float total_cfo = freq_offset_hz + residual_cfo;
-freq_offset_filtered = alpha * total_cfo + (1 - alpha) * freq_offset_filtered;
-freq_offset_hz = clamp(freq_offset_filtered, -MAX_CFO_HZ, MAX_CFO_HZ);
-```
+`freq_offset_hz` drift (22-25° at SNR 100 on AWGN by symbol 10). Consequence: after the LTS stage
+nothing in a frame changes `freq_offset_hz`, so the value fed back (Stage 4) is the prior plus any
+LTS correction, and a CRC pass alone proves only that the error was inside the CPE capture (~2 Hz).
 
 ### Stage 4: CFO Feedback Loop (Per Frame)
 
@@ -325,7 +319,9 @@ freq_offset_hz = clamp(freq_offset_filtered, -MAX_CFO_HZ, MAX_CFO_HZ);
 1. After `processPresynced()` completes, the demodulator holds the frame's CFO (prior + LTS
    correction)
 2. Waveform reads it back: `cfo_hz_ = demodulator_->getFrequencyOffset()`
-3. Also updates its `last_cfo_` so `estimatedCFO()` returns the corrected value
+3. Also updates its `last_cfo_` (and sets `has_last_cfo_`) so `estimatedCFO()` returns the
+   corrected value. `estimatedCFO()` returns `last_cfo_` once a sync or a frame has measured it,
+   0 Hz included (the flag, never |CFO| > ε; before 2026-12-05 it tested `|last_cfo_| > 0.1`)
 4. The decoder calls `cfo_tracker_.ingestPilotCfo(waveform_->estimatedCFO(), current, clamp_drift)`:
    `signal_policy::combinePilotCFO` limits the move to `kMaxPilotCFODriftHz` = 2 Hz from `current`
    when `clamp_drift` (burst members and the first group frame: always; classic frames: when
@@ -471,7 +467,7 @@ symbols.
 | `src/ofdm/ofdm_stream_processor.cpp` | `OFDMDemodulator::setFrequencyOffset()`, `setFrequencyOffsetWithPhase()`, `setCfoPriorSigmaHz()`, `processPresynced()`, `getFrequencyOffset()`, `getFrameCfoMeasurement()` |
 | `src/ofdm/channel_equalizer_baseband.cpp` | `toBaseband()` per-sample correction |
 | `src/ofdm/channel_equalizer_lts.cpp` | `estimateChannelFromLTS()`: LTS residual estimation and correction |
-| `src/ofdm/channel_equalizer_pilot.cpp` | `updateChannelEstimate()`: CPE correction, CPE trajectory (pilot CFO tracker disabled) |
+| `src/ofdm/channel_equalizer_pilot.cpp` | `updateChannelEstimate()`: CPE correction, CPE trajectory (no pilot CFO tracker: deleted 2026-12-05) |
 | `src/ofdm/demodulator_impl.hpp` | State: `freq_offset_hz`, `freq_correction_phase`, `chirp_cfo_estimated`, `cfo_prior_sigma_hz` |
 | `src/ofdm/ofdm_sync.cpp` | `estimateCFOFromTraining()` (fallback in `processPresynced()` when no CFO was set; not reached from `OFDMChirpWaveform::process()`, which always sets one) |
 | `src/waveform/ofdm_chirp_waveform.cpp` | `process()` CFO feedback and initial phase, `setCfoPriorCertified()`, the preamble-less detectors' `measured_cfo_hz` |
@@ -508,7 +504,7 @@ Deleted rows: `src/ofdm/demodulator.cpp` and `src/ofdm/channel_equalizer.cpp` (b
    own reading (BUG-HANDSHAKE-CFO-SEED-STALE). "Measured" is a flag (`peer_cfo_known_`), never
    |CFO| > ε: a peer at 0 Hz is measured (BUG-PEER-CFO-ZERO-SENTINEL).
 10. **A certificate is a measurement, not a CRC** (2026-11-25, BUG-CONTROL-CFO-CERT-PRECISION) — the
-   per-symbol pilot CFO tracker is off, so a frame's CFO after the LTS stage is its prior, and CPE
+   per-symbol pilot CFO tracker is gone (deleted 2026-12-05), so a frame's CFO after the LTS stage is its prior, and CPE
    correction lets a short codeword decode ~2 Hz off. A decoded control frame's own CFO measurement
    is its common-phase slope (`src/ofdm/cpe_cfo.hpp`: pilots vs the frame's LTS snapshot); a
    significant reading corrects the certified value, and the frame certifies only when
@@ -543,3 +539,4 @@ Deleted rows: `src/ofdm/demodulator.cpp` and `src/ofdm/channel_equalizer.cpp` (b
 *Major update: 2026-02-12 — Added simulator TX CFO injection, internal pre/post dump hooks, and one-command verification harness (all three retired with `cli_simulator` / the dump removal)*
 *Verified (2026-02, `cli_simulator`, differential OFDM): 100% CW on good fading (3/3 runs, 120/120 CWs), 100% on AWGN*
 *Update 2026-12-05 — checked against the code: the CFO tracker, LTS uncertified-prior rule, CPE certificate, CFO step acquisition and acquisition range described; the deleted pre-corrector, Schmidl-Cox, single-chirp API, `cli_simulator` tooling and DQPSK reference marked; the disabled pilot CFO tracker stated as such*
+*Update 2026-12-05 (later) — the pilot CFO tracker's code deleted; `OFDMChirpWaveform::estimatedCFO` picks its source by a has-measurement flag, not |CFO| > 0.1 Hz*

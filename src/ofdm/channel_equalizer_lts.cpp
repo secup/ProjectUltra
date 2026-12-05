@@ -396,7 +396,6 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
             last_lts_cfo_gain = applied_cfo != 0.0f ? static_cast<float>(cfo_gain) : 0.0f;
             if (pair_evidence && applied_cfo != 0.0f && std::abs(residual_cfo) < 5.0f) {
                 freq_offset_hz += applied_cfo;
-                freq_offset_filtered = freq_offset_hz;
 
                 LOG_DEMOD(WARN,
                           "LTS residual CFO: %.2f Hz detected (coh=%.2f sigma=%.2f Hz, prior "
