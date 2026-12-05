@@ -10,6 +10,17 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-05: GUI race for the LTS phantom-bound fix (127d0048)
+
+GUI gate, 2 KB, old = ecd3b52e (main) vs new:
+- **ITU Poor 15 dB, CFO 7.3 Hz, seeds 42-46:** 233 -> 210 s summed; retransmission timeouts 4 -> 0. Seed 43, the case the bug was found on: 62 -> 44 s.
+- **Poor 15 at CFO -23.5 Hz:** 133 -> 135 s.
+- **Poor 15 at CFO 0 Hz:** 117 -> 139 s. Every seed made the SAME CFO decisions in both arms (none applied on s42, one refusal on s43, one correction on s44), so the difference is the fading (1 vs 3 failed frames on identical decisions), not the change.
+- **Poor 12, CFO 7.3:** 194 -> 196 s (75/58/61 vs 60/55/81).
+- **Controls identical:** Moderate 15/20 x 2 seeds, Good 10, AWGN 20.
+- **500 Hz Good 10 / Moderate 20:** within spread.
+- **A +4 Hz CFO step at 500 Hz fails on BOTH builds:** new BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION. The old 5 Hz LTS rule never rescued it either.
+
 ## 2026-12-05: GUI races for the warm-cadence and structure-template fixes (c14d5a84, 9e344875)
 
 GUI gate, --cfo-hz 7.3 on every case, old = 8a19eb9d (main) vs new:

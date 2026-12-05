@@ -3731,6 +3731,18 @@ An issue is release-blocking if it causes any of:
 Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
+### BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION (open, 2026-12-05) — P2 (on air: rig drift, a clarifier touch): a 4 Hz CFO step mid-transfer kills a 500 Hz session
+GUI gate, OFDM_NARROW (`--rx-filter 1250-1750`), AWGN 10 dB, 2 KB, `--cfo-hz 7.3 --cfo-step 40:11.3`:
+FAIL on both 8a19eb9d-era main (ecd3b52e) and with the LTS phantom-bound fix (127d0048), 14
+retransmission timeouts each, seeds 42 and 43. 4 Hz is 17 % of the 500 Hz carrier spacing (23.4 Hz):
+the LTS stage correctly refuses it at 500 Hz (no phantom on that grid exceeds 2.0 Hz, CP/(2 kappa)), so
+recovering it is the step tracker's job (INV-CFO-007, `CFOTracker::confirmStepLocked` beyond the
+reference's `phantom_bound_hz`), and the step tracker does not adopt it. Next: read whether the 500 Hz
+session's chirp-less warm bursts give the tracker any reading after the step (no chirp on warm groups,
+`ULTRA_NARROW_CHIRPLESS`), and whether its step bound is the 500 Hz chirp's (1.0 Hz) or a wideband value;
+the sender's tone-ACK re-centre (INV-CFO-007) may also need the 500 Hz band plan. Wideband steps beyond
+4.8 Hz are followed (CHANGELOG 2026-12-01).
+
 ## Fixed Bugs
 
 ### BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA (FIXED 2026-12-05) — P2 on ITU Poor: the LTS residual-CFO correction refused a residual past 5 Hz without allowing for its own error
