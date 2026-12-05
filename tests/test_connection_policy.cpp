@@ -361,10 +361,14 @@ void test_mc_dpsk_window_timing() {
     CHECK(kCarrierSenseAckRepeatCount == 1,
           "Robust MC-DPSK must not repeat full-preamble ACKs into the next DATA turn");
 
-    auto standard = mcDpskFrameTiming(Modulation::DQPSK, 8, 512, 4);
-    CHECK(standard.data_ms == 1845, "Standard MC-DPSK 4-CW data timing");
-    CHECK(standard.data_only_ms == 1749, "Standard MC-DPSK data-only timing");
-    CHECK(mcDpskBurstAirtimeMs(standard, 5) == 10041,
+    // The Standard rung runs Robust's geometry (DQPSK, 8 carriers, sps 1024, 4 codewords: every
+    // MC-DPSK rung is at sps 1024); its timing is Robust's, pinned above.
+    const auto standard_rung = ladderRungForId(LadderRungId::STANDARD);
+    auto standard = mcDpskFrameTiming(standard_rung.modulation, standard_rung.num_carriers,
+                                      standard_rung.samples_per_symbol, standard_rung.cw_count);
+    CHECK(standard.data_ms == robust.data_ms, "Standard MC-DPSK 4-CW data timing");
+    CHECK(standard.data_only_ms == robust.data_only_ms, "Standard MC-DPSK data-only timing");
+    CHECK(mcDpskBurstAirtimeMs(standard, 5) == mcDpskBurstAirtimeMs(robust, 5),
           "Standard MC-DPSK window=5 physical burst timing (airtime formula)");
     CHECK(mcDpskWindowSizeForTiming(standard) == 3,
           "Standard (DQPSK) MC-DPSK must cap at the round-trip-safe window=3, not 5 (#71)");

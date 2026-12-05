@@ -24,6 +24,74 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
   `high_throughput`, `high_speed` (DQPSK), `narrowbandMCDPSK`, `forProfile`.
 - Docs: CLAUDE.md Key Specifications note; the OFDMCarrierOrdering comment on the raw preset.
 
+## 2026-12-05: tests drive the production protocol APIs; the test-only API is gone (R24); protocol leftovers
+
+**Broken:** the protocol dead-helper sweep (2026-12-04) left API that only tests called. A test that
+goes through a path production never takes proves nothing about production:
+- `Connection::setMessageSentCallback`: nothing in production set it. `on_message_sent_` and its 10
+  call sites were dead in production. 7 ConnectionAdaptive cases read message outcomes through it.
+- `Connection`/`ProtocolEngine::sendMessages` (a batch send) and `setForcedFrameCodewords`. The batch
+  put two messages in flight at once, which the live path never does: a second message waits behind
+  the first.
+- `SelectiveRepeatARQ::sendData` (two overloads): a wrapper of `sendDataWithFlags(data, NONE)`,
+  61 test call sites.
+- `v2::ControlFrame::makeProbe` / `makeKeepalive`: sample frames in tests; production sends neither.
+- `v2::decodeSingleCodeword`: a reference decoder. The receiver decodes with its own codec
+  (`withControlUnwhitening(LDPC)`, `frame_decoder.hpp`) and `robustDecodeSingleCW`.
+
+Protocol leftovers:
+- `rungForMCDPSKConfig` mapped DQPSK at sps 512 to STANDARD. No session runs sps 512:
+  `ConnectionConfig::mc_dpsk_samples_per_symbol` is 1024 and is written only from rungs, all at 1024.
+  The only other writer, `Connection`/`ProtocolEngine::setMCDPSKConfig`, had no caller.
+- `wideOFDMControlModulationForData` priced OFDM control frames as DQPSK when the data modulation was
+  differential. OFDM control frames are QPSK R1/4 on the air whatever the data
+  (`streaming_control_profile::profileForDataMode`). Since ec58f610 an OFDM session commits only
+  carried modulations, so the branch was unreachable. A run of the whole CTest suite with the branch
+  instrumented never entered it.
+- `configureArqForCurrentDataMode` capped the wideband window at the tone-ACK mask (16). It could not
+  fire: `ofdmWindowSize` returns 8 or 16. Its comment still said "OFDM_NARROW 3".
+
+**Changed:**
+- Deleted: `setMessageSentCallback`, `MessageSentCallback`, `on_message_sent_` and its call sites;
+  `Connection`/`ProtocolEngine::sendMessages`, `setForcedFrameCodewords`, `setMCDPSKConfig`;
+  `SelectiveRepeatARQ::sendData` (both overloads); `ControlFrame::makeProbe` / `makeKeepalive`;
+  `v2::decodeSingleCodeword` (both overloads); the sps-512 branch of `rungForMCDPSKConfig`.
+- `wideOFDMControlModulationForData` is replaced by the constant `kWideOFDMControlModulation`
+  (QPSK) at its 7 call sites.
+- The dead window cap is replaced by a `static_assert` at `ofdmWindowSize`: no wideband window
+  exceeds `kToneBurstAckWindowCapFrames`.
+- Tests:
+  - The 7 outcome cases read `setMessageTxStatusCallback`, the hook the GUI and TNC use (test helper
+    `recordTerminalOutcome`: DELIVERED = true, FAILED = false). Every assertion is kept.
+  - Empty requests: `sendMessage("")` and `sendBinary({})`.
+  - The reentrant-abort case sends two `sendMessage`s: the first is submitted, the second queues. The
+    abort fails both in order, then the replacement is submitted.
+  - The tiny-capacity Protocol case asks for one codeword in its CONNECT
+    (`ConnectionConfig::forced_cw_count`).
+  - The 61 ARQ call sites use `sendDataWithFlags(data, v2::Flags::NONE)`.
+  - Sample control frames: `makeTurnRequest` / `makeTurnover`.
+  - FrameV2 and ControlFrameWhitening decode with the receiver's codec.
+  - The Standard MC-DPSK timing pins are taken from the STANDARD rung (sps 1024) and equal Robust's.
+  - The ConnectionAdaptive OFDM fixtures commit QPSK, as production does. `makeConnectedOFDM` and
+    `makeConnectedNarrowOFDM` default to QPSK. The initiator/responder fixtures use
+    `committedModulationFor`. One test's expectations change (`wideOFDMSackDelayMs`,
+    `wideOFDMFrameTiming`, `computeWideOFDMAckTimeoutMs` at QPSK); they come from the live
+    functions.
+
+**Removed checks** (each pinned only a deleted API):
+- ConnectionAdaptive `test_runtime_forced_cw_override_cannot_regrid_active_message` (3 checks): the
+  runtime guard of the deleted setter.
+- The batch-atomic rejection check (1).
+
+**Verified:**
+- Build clean, no new warnings.
+- `ctest -E "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`: 129/129 pass.
+- Check counts before -> after: ConnectionAdaptive 985 -> 981 (-3 deleted guard test, -1 batch-atomic
+  check), ConnectionPolicy 498 -> 498, SelectiveRepeatARQ 62/62 -> 62/62 tests, Protocol 25/25 -> 25/25,
+  FrameV2 42 -> 42, ControlFrameWhitening 6 -> 6, DescriptorWindowAnchor / RxAuthority (9) /
+  ArqToneburstFabrication (7) unchanged.
+- Replay corpus (30 bundles) IDENTICAL before/after.
+
 ## 2026-12-05: diagnostics retention evicts whole sessions; test runs no longer record into the operator's Library (BUG-DIAG-SESSION-DIRS-NEVER-PRUNED)
 
 **Broken:** a diagnostics session is a directory `sessions/<id>/` (audio, config, events, system)

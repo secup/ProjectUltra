@@ -9,6 +9,7 @@
 #include "ultra/fec.hpp"
 #include "../src/fec/ldpc_codec.hpp"
 #include "../src/protocol/frame_v2.hpp"
+#include "gui/modem/frame_decoder.hpp"
 #include "env_compat.hpp"
 
 using namespace ultra::protocol;
@@ -44,11 +45,18 @@ static std::vector<float> bytesToSoftBits(const Bytes& encoded) {
     return soft_bits;
 }
 
-// Decode each codeword on its own (decodeSingleCodeword) into a CodewordStatus.
+// Decode each codeword on its own the way the receiver does - StreamingDecoder's frame codec (the
+// LDPC codec behind the control-frame unwhitening, R1/4), each codeword's info bytes cut to the
+// rate's codeword payload - into a CodewordStatus.
 static CodewordStatus decodeEachCodeword(const std::vector<std::vector<float>>& soft_bits) {
+    auto codec = ultra::gui::withControlUnwhitening(
+        ultra::fec::CodecFactory::create(ultra::fec::CodecType::LDPC, CodeRate::R1_4));
+    const size_t bytes_per_cw = getBytesPerCodeword(CodeRate::R1_4);
     CodewordStatus status;
     for (const auto& cw : soft_bits) {
-        auto [ok, data] = decodeSingleCodeword(cw);
+        auto [ok, data] = codec->decode(cw);
+        ok = ok && data.size() >= bytes_per_cw;
+        if (ok) data.resize(bytes_per_cw);
         status.decoded.push_back(ok);
         status.data.push_back(ok ? std::move(data) : Bytes{});
     }
@@ -165,8 +173,8 @@ void test_channel_report_and_quantizers() {
 
 void test_control_frame_size() {
     TEST("control frame size = 20 bytes") {
-        auto probe = ControlFrame::makeProbe("VA2MVR", "W1AW");
-        auto serialized = probe.serialize();
+        auto ctrl = ControlFrame::makeTurnRequest("VA2MVR", "W1AW");
+        auto serialized = ctrl.serialize();
 
         // Must be exactly 20 bytes (1 codeword)
         assert(serialized.size() == 20);
@@ -181,7 +189,7 @@ void test_control_frame_size() {
 
 void test_control_frame_roundtrip() {
     TEST("control frame serialize/deserialize roundtrip") {
-        auto original = ControlFrame::makeProbe("VA2MVR", "W1AW");
+        auto original = ControlFrame::makeTurnRequest("VA2MVR", "W1AW");
         original.seq = 1234;
 
         auto serialized = original.serialize();
@@ -240,8 +248,8 @@ void test_burst_header_roundtrip() {
 
 void test_control_frame_crc() {
     TEST("control frame CRC validation") {
-        auto probe = ControlFrame::makeProbe("VA2MVR", "W1AW");
-        auto serialized = probe.serialize();
+        auto ctrl = ControlFrame::makeTurnRequest("VA2MVR", "W1AW");
+        auto serialized = ctrl.serialize();
 
         // Valid CRC should parse
         auto valid = ControlFrame::deserialize(serialized);
@@ -260,8 +268,8 @@ void test_control_frame_crc() {
 
 void test_control_frame_magic() {
     TEST("control frame magic = 0x554C (UL)") {
-        auto probe = ControlFrame::makeProbe("VA2MVR", "W1AW");
-        auto serialized = probe.serialize();
+        auto ctrl = ControlFrame::makeTurnRequest("VA2MVR", "W1AW");
+        auto serialized = ctrl.serialize();
 
         // First two bytes should be "UL"
         assert(serialized[0] == 0x55);  // 'U'
@@ -669,12 +677,12 @@ void test_malformed_headers_and_status_edges() {
         assert(!parseHeader(Bytes{}).valid);
         assert(!parseHeader(Bytes{0x55}).valid);
 
-        auto probe = ControlFrame::makeProbe("VA2MVR", "W1AW").serialize();
-        auto bad_magic = probe;
+        auto ctrl = ControlFrame::makeTurnRequest("VA2MVR", "W1AW").serialize();
+        auto bad_magic = ctrl;
         bad_magic[0] = 0x00;
         assert(!parseHeader(bad_magic).valid);
 
-        auto bad_control_crc = probe;
+        auto bad_control_crc = ctrl;
         bad_control_crc[17] ^= 0x01;
         assert(!parseHeader(bad_control_crc).valid);
 
@@ -1044,9 +1052,9 @@ void test_large_text_message() {
 
 void test_ldpc_control_frame_roundtrip() {
     TEST("LDPC encode/decode control frame (1 codeword)") {
-        // Create and serialize a PROBE frame
-        auto probe = ControlFrame::makeProbe("VA2MVR", "W1AW");
-        auto serialized = probe.serialize();
+        // Create and serialize a TURN_REQUEST frame
+        auto ctrl = ControlFrame::makeTurnRequest("VA2MVR", "W1AW");
+        auto serialized = ctrl.serialize();
         assert(serialized.size() == 20);
 
         // LDPC encode
@@ -1078,8 +1086,8 @@ void test_ldpc_control_frame_roundtrip() {
         // Parse and verify
         auto parsed = ControlFrame::deserialize(status.data[0]);
         assert(parsed.has_value());
-        assert(parsed->type == FrameType::PROBE);
-        assert(parsed->src_hash == probe.src_hash);
+        assert(parsed->type == FrameType::TURN_REQUEST);
+        assert(parsed->src_hash == ctrl.src_hash);
         std::cout << "  ";
 
         PASS();
@@ -1201,13 +1209,13 @@ void test_ldpc_simulated_codeword_loss() {
 void test_header_parsing() {
     TEST("header parsing from first codeword") {
         // Test control frame
-        auto probe = ControlFrame::makeProbe("VA2MVR", "W1AW");
-        auto ctrl_data = probe.serialize();
+        auto ctrl = ControlFrame::makeTurnRequest("VA2MVR", "W1AW");
+        auto ctrl_data = ctrl.serialize();
         auto ctrl_header = parseHeader(ctrl_data);
 
         assert(ctrl_header.valid);
         assert(ctrl_header.is_control);
-        assert(ctrl_header.type == FrameType::PROBE);
+        assert(ctrl_header.type == FrameType::TURN_REQUEST);
         assert(ctrl_header.total_cw == 1);
         assert(ctrl_header.src_hash == hashCallsign("VA2MVR"));
         assert(ctrl_header.dst_hash == hashCallsign("W1AW"));

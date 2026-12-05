@@ -347,15 +347,6 @@ void SelectiveRepeatARQ::setFixedFrameCodewords(int cw_count) {
     LOG_MODEM(INFO, "SR-ARQ: Fixed frame geometry set to cw=%d", fixed_frame_codewords_);
 }
 
-bool SelectiveRepeatARQ::sendData(const Bytes& data) {
-    return sendDataWithFlags(data, v2::Flags::NONE);
-}
-
-bool SelectiveRepeatARQ::sendData(const std::string& text) {
-    Bytes data(text.begin(), text.end());
-    return sendData(data);
-}
-
 bool SelectiveRepeatARQ::sendDataWithFlags(const Bytes& data, uint8_t flags) {
     return sendDataWithTypeAndFlags(data, v2::FrameType::DATA, flags);
 }

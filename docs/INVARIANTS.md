@@ -928,8 +928,8 @@ CRC must also land inside the one-window span to be used.
 deterministic content in a burst may peak above the data that follows. One-codeword OFDM control
 frames (the BURST_HEADER descriptor leads every burst) are XORed with `v2::kControlFrameWhitening`
 before LDPC encoding; the receiver restores them after decoding by their whitened magic (the LDPC
-decode does not depend on the whitening), in `ControlUnwhiteningCodec` / `robustDecodeSingleCW` /
-`decodeSingleCodeword`, before any header peek. The chirp-less burst's settling fill redraws any
+decode does not depend on the whitening), in `ControlUnwhiteningCodec` / `robustDecodeSingleCW`,
+before any header peek. The chirp-less burst's settling fill redraws any
 symbol whose sample peak exceeds a typical data symbol's (10 dB over RMS). **Why:** unscrambled,
 the descriptor's systematic header bits put one QPSK point on 34 of 59 carriers and its symbol
 peaked 15.3 dB over the burst RMS against the data's own 12.3-13.3 dB, holding every OFDM burst

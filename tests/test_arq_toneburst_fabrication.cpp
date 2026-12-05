@@ -61,7 +61,7 @@ struct Harness {
     bool sendFrames(int n) {
         for (int i = 0; i < n; i++) {
             Bytes payload = {static_cast<uint8_t>(i), 0x55, 0xAA};
-            if (!arq.sendData(payload)) return false;
+            if (!arq.sendDataWithFlags(payload, v2::Flags::NONE)) return false;
         }
         return true;
     }

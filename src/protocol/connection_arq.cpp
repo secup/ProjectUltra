@@ -314,8 +314,8 @@ size_t Connection::sendNextFragment() {
         const Bytes& chunk = pending_tx_fragments_[fragment_index];
         const size_t chunk_size = chunk.size();
 
-        // Use pre-computed flags if available (from sendMessages batch),
-        // otherwise derive from position (single-message fragmentation)
+        // The flags cut with the payload (startPayloadNow: MORE_FRAG, the last FINAL);
+        // a position-derived fallback if the flags list is shorter than the fragments.
         uint8_t flags;
         if (fragment_index < pending_tx_fragment_flags_.size()) {
             flags = pending_tx_fragment_flags_[fragment_index];
@@ -825,8 +825,6 @@ bool Connection::drainDeferredArqFailureAbort() {
 
     if (failed_file) {
         file_transfer_.onSendFailed();
-    } else if (on_message_sent_) {
-        on_message_sent_(false);
     }
     return true;
 }
@@ -1017,25 +1015,16 @@ void Connection::configureArqForCurrentDataMode() {
                   data_frame_cw_count_,
                   modulationToString(data_modulation_), codeRateToString(data_code_rate_));
     } else {
+        // Never wider than the tone-burst ACK's 16-bit frame_mask (static_assert at ofdmWindowSize),
+        // so every in-flight frame is SACK-addressable.
         arq_.setWindowSize(connection_policy::ofdmWindowSize(data_modulation_, data_code_rate_));
-        // The tone-burst ack carries a 16-bit frame_mask, so cap the in-flight window to 16. An N-frame
-        // message then streams as ≤16-frame windows, each fully covered by one tone-burst
-        // snapshot — no mask truncation, no spurious resend of frames past the mask. (MC-DPSK
-        // 1-5 and OFDM_NARROW 3 are already within it.) The timing math below then sizes
-        // timeouts for the capped window.
-        if (arq_.getWindowSize() > connection_policy::kToneBurstAckWindowCapFrames) {
-            LOG_MODEM(INFO, "Connection: capped ARQ window %zu -> %zu (tone-burst 16-bit mask)",
-                      arq_.getWindowSize(),
-                      connection_policy::kToneBurstAckWindowCapFrames);
-            arq_.setWindowSize(connection_policy::kToneBurstAckWindowCapFrames);
-        }
         arq_.setMaxRetries(15);
         arq_.setAckBatchSize(connection_policy::ofdmAckBatchSize());
 
         const auto timing = connection_policy::wideOFDMFrameTiming(
             data_modulation_, data_code_rate_, physical_data_cw);
         const auto control_timing = connection_policy::wideOFDMFrameTiming(
-            wideOFDMControlModulationForData(data_modulation_), CodeRate::R1_4);
+            kWideOFDMControlModulation, CodeRate::R1_4);
         const uint32_t control_ack_airtime_ms = control_timing.ack_ms;
         const uint32_t burst_airtime_ms = connection_policy::wideOFDMBurstAirtimeMs(
             data_modulation_, data_code_rate_, arq_.getWindowSize(),
@@ -1288,7 +1277,7 @@ uint32_t Connection::unifiedBurstAckTimeoutMs(size_t burst_frames) const {
     // its shorter sliding delay, not necessarily the peer's full-burst coalesce hold).
     return connection_policy::unifiedBurstAckTimeoutMs(
         data_modulation_, data_code_rate_, data_frame_cw_count_, burst_frames,
-        wideOFDMControlModulationForData(data_modulation_), arq_.getSackDelay());
+        kWideOFDMControlModulation, arq_.getSackDelay());
 }
 
 size_t Connection::prepareUnifiedBurstWindow() {

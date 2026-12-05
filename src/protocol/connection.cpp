@@ -339,9 +339,6 @@ Connection::Connection(const ConnectionConfig& config)
                 pending_tx_fragment_message_tokens_.clear();
                 next_fragment_idx_ = 0;
                 acked_fragment_count_ = 0;
-                if (on_message_sent_) {
-                    on_message_sent_(false);
-                }
             } else {
                 acked_fragment_count_++;
 
@@ -363,14 +360,7 @@ Connection::Connection(const ConnectionConfig& config)
                     pending_tx_fragment_message_tokens_.clear();
                     next_fragment_idx_ = 0;
                     acked_fragment_count_ = 0;
-                    if (on_message_sent_) {
-                        on_message_sent_(true);
-                    }
                 }
-            }
-        } else {
-            if (on_message_sent_) {
-                on_message_sent_(success);
             }
         }
     });
@@ -1031,7 +1021,7 @@ uint32_t Connection::currentDataFrameAirtimeMs() const {
 uint32_t Connection::currentControlFrameAirtimeMs() const {
     if (negotiated_mode_ == WaveformMode::OFDM_CHIRP) {
         return connection_policy::wideOFDMFrameTiming(
-            wideOFDMControlModulationForData(data_modulation_), CodeRate::R1_4).ack_ms;
+            kWideOFDMControlModulation, CodeRate::R1_4).ack_ms;
     }
     if (negotiated_mode_ == WaveformMode::OFDM_NARROW) {
         return connection_policy::narrowOFDMFrameTiming(
@@ -1134,11 +1124,6 @@ void Connection::setForcedCodeRate(CodeRate rate) {
     config_.forced_code_rate = rate;
 }
 
-void Connection::setMCDPSKConfig(int num_carriers, int samples_per_symbol) {
-    config_.mc_dpsk_num_carriers = std::clamp(num_carriers, 1, 64);
-    config_.mc_dpsk_samples_per_symbol = std::clamp(samples_per_symbol, 1, 8192);
-}
-
 void Connection::setPhyMaskV1Negotiated(bool enabled) {
     if (phy_mask_v1_negotiated_ == enabled) {
         return;
@@ -1170,10 +1155,6 @@ void Connection::setDisconnectTeardownCallback(DisconnectTeardownCallback cb) {
 
 void Connection::setMessageReceivedCallback(MessageReceivedCallback cb) {
     on_message_received_ = std::move(cb);
-}
-
-void Connection::setMessageSentCallback(MessageSentCallback cb) {
-    on_message_sent_ = std::move(cb);
 }
 
 void Connection::setMessageTxStatusCallback(MessageTxStatusCallback cb) {
@@ -1322,9 +1303,6 @@ void Connection::reset() {
     connect_snr_pool_.clear();
     setDisconnectTeardownActive(false);
     emitFailedMessageRecords(failed_message_records);
-    if (!failed_message_records.empty() && on_message_sent_) {
-        on_message_sent_(false);
-    }
     LOG_MODEM(DEBUG, "Connection: Full reset");
 }
 

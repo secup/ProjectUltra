@@ -114,7 +114,6 @@ public:
 
     bool sendMessage(const std::string& text);
     bool sendBinary(const Bytes& data);
-    bool sendMessages(const std::vector<std::string>& texts);  // Batch: burst-interleaved
     bool isReadyToSend() const;
     size_t getTxBacklogBytes() const;
 
@@ -218,8 +217,6 @@ public:
     // 0xFF (AUTO) = let responder decide based on SNR
     void setForcedModulation(Modulation mod);
     void setForcedCodeRate(CodeRate rate);
-    void setMCDPSKConfig(int num_carriers, int samples_per_symbol);
-    void setForcedFrameCodewords(int cw_count, bool forced = true);
     Modulation getForcedModulation() const;
     CodeRate getForcedCodeRate() const;
     int getForcedFrameCodewords() const;

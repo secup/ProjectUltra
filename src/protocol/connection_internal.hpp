@@ -12,11 +12,10 @@ namespace protocol {
 
 inline constexpr size_t kMaxQueuedPayloads = 32;
 
-inline Modulation wideOFDMControlModulationForData(Modulation data_modulation) {
-    return ofdm_link_adaptation::isCoherentModulation(data_modulation)
-        ? Modulation::QPSK
-        : Modulation::DQPSK;
-}
+// The wideband OFDM control profile's constellation: every one-codeword control frame (descriptor,
+// ACK, MODE_CHANGE, TURN_REQUEST, DISCONNECT) is QPSK R1/4 on the air whatever the data modulation
+// (streaming_control_profile::profileForDataMode; OFDM is coherent-only).
+inline constexpr Modulation kWideOFDMControlModulation = Modulation::QPSK;
 
 inline bool seqBefore(uint16_t a, uint16_t b) {
     return a != b && static_cast<uint16_t>(b - a) < 0x8000;

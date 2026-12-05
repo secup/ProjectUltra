@@ -107,7 +107,7 @@ struct ConnectionAdaptiveTestAccess {
     static Modulation pendingModulation(const Connection& c) { return c.pending_modulation_; }
     static CodeRate pendingCodeRate(const Connection& c) { return c.pending_code_rate_; }
     static void fillArq(Connection& c) {
-        c.arq_.sendData(Bytes{0x01, 0x02, 0x03});  // one frame in flight = busy
+        c.arq_.sendDataWithFlags(Bytes{0x01, 0x02, 0x03}, v2::Flags::NONE);  // one frame in flight = busy
     }
     // Simulate the sender obeying + the receiver adopting the standing command
     // (the real loop moves `cur`; without this every verdict re-climbs from the

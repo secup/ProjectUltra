@@ -333,7 +333,7 @@ payload; NOT part of `DataFrame::HEADER_SIZE`):
   strip survives only so an old-format object would still decode.
 - `0x01/0x02 FILE_START/FILE_DATA` 🟢 — consumed by `FileTransferController::processPayload` (`file_transfer.cpp:317`). `0x03 FILE_BLOCK` 🔴 reserved since 2026-12-04 (the single OFDM block: sender and receiver deleted, §3; `file_transfer.hpp:21-24`). Since 2026-11-23 the top byte of the size/offset field is the transfer id (`fileTransferIdOf`, file_transfer.hpp); late frames of the session's last 8 finished transfers are dropped (BUG-FILE-CHUNK-CROSSES-TRANSFERS), which is what keeps the below-window / era-change FILE salvage safe across transfers.
 - `0x04 TEXT_MESSAGE_OBJECT` 🟢 (2026-08-05) — `{0x04, object_id, text…}`; the ONLY format
-  `sendMessage`/`sendMessages` emit. The id is allocated per logical object at admission
+  `sendMessage` emits. The id is allocated per logical object at admission
   (`createOutboundMessageRecord`) and is CONSTANT across geometry re-grids, which is what makes
   a re-send idempotent. TX wrap: `outboundMessageWireBytes` (`connection.cpp`). RX dedup:
   `messageObjectAlreadyDelivered` / `noteMessageObjectDelivered` against
@@ -638,7 +638,7 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
    (`decodeCodewordsWithLDPC`, `identifyCodeword` and the codeword-type predicates, the dead
    `CodewordStatus` methods, `getVariableFramePayloadCapacity`, `FIXED_FRAME_CODEWORDS`,
    `ladderRungIdToString`, `NackPayload::countFailed`, `ChannelReport::getConditionName`,
-   `PHYMaskHeader::validate`). Test-only API still standing: REMOVAL_BACKLOG R24.
+   `PHYMaskHeader::validate`). The test-only API it left went with REMOVAL_BACKLOG R24 (2026-12-05).
 
 5c. ~~Dead core functions (cppcheck `--enable=unusedFunction`, whole program, tests not counted as
    callers)~~ — **DONE 2026-12-05**: 126 functions in src/gui/modem, src/psk, src/sync, src/waveform,

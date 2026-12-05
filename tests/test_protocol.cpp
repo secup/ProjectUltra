@@ -79,9 +79,9 @@ static int tests_passed = 0;
 bool test_control_frame_serialization() {
     TEST("v2 Control frame serialization/deserialization");
 
-    // Create a PROBE frame
-    auto probe = v2::ControlFrame::makeProbe("VA2MVR", "VE3ABC");
-    Bytes serialized = probe.serialize();
+    // Create a TURN_REQUEST frame
+    auto ctrl = v2::ControlFrame::makeTurnRequest("VA2MVR", "VE3ABC");
+    Bytes serialized = ctrl.serialize();
 
     // Should be exactly 20 bytes (ControlFrame::SIZE)
     if (serialized.size() != v2::ControlFrame::SIZE) {
@@ -95,7 +95,7 @@ bool test_control_frame_serialization() {
     }
 
     // Verify fields
-    if (parsed->type != v2::FrameType::PROBE) FAIL("Type mismatch");
+    if (parsed->type != v2::FrameType::TURN_REQUEST) FAIL("Type mismatch");
     if (parsed->src_hash != v2::hashCallsign("VA2MVR")) FAIL("Source hash mismatch");
     if (parsed->dst_hash != v2::hashCallsign("VE3ABC")) FAIL("Dest hash mismatch");
 
@@ -129,8 +129,8 @@ bool test_data_frame_serialization() {
 bool test_frame_crc() {
     TEST("v2 Frame CRC validation");
 
-    auto probe = v2::ControlFrame::makeProbe("TEST1", "TEST2");
-    Bytes data = probe.serialize();
+    auto ctrl = v2::ControlFrame::makeTurnRequest("TEST1", "TEST2");
+    Bytes data = ctrl.serialize();
 
     // Valid frame should parse
     auto valid = v2::ControlFrame::deserialize(data);
@@ -150,12 +150,12 @@ bool test_control_frame_types() {
 
     // Test ControlFrames (1 codeword)
     std::vector<std::pair<v2::ControlFrame, v2::FrameType>> control_cases = {
-        { v2::ControlFrame::makeProbe("A", "B"), v2::FrameType::PROBE },
+        { v2::ControlFrame::makeTurnover("A", "B"), v2::FrameType::TURNOVER },
         { v2::ControlFrame::makeAck("A", "B", 1), v2::FrameType::ACK },
         { v2::ControlFrame::makeNack("A", "B", 1, 0), v2::FrameType::NACK },
         { v2::ControlFrame::makeDisconnect("A", "B"), v2::FrameType::DISCONNECT },
         { v2::ControlFrame::makeFileCancel("A", "B"), v2::FrameType::FILE_CANCEL },
-        { v2::ControlFrame::makeKeepalive("A", "B"), v2::FrameType::KEEPALIVE },
+        { v2::ControlFrame::makeTurnRequest("A", "B"), v2::FrameType::TURN_REQUEST },
         { v2::ControlFrame::makeModeChange("A", "B", 1, ultra::Modulation::QAM16, ultra::CodeRate::R2_3, 20.0f, 0.50f, 0), v2::FrameType::MODE_CHANGE },
     };
 
@@ -1259,13 +1259,16 @@ bool test_forced_tiny_capacity_text_message_roundtrip_and_status() {
     config.mode_capabilities = ModeCapabilities::OFDM_CHIRP;
     config.preferred_mode = WaveformMode::OFDM_CHIRP;
 
-    ProtocolEngine stationA(config);
+    // The initiator asks for one codeword per frame in its CONNECT (data_frame_cw_count); the
+    // responder honors it and echoes it in CONNECT_ACK.
+    ConnectionConfig config_a = config;
+    config_a.forced_cw_count = 1;
+    ProtocolEngine stationA(config_a);
     ProtocolEngine stationB(config);
     stationA.setLocalCallsign("W1ABC");
     stationB.setLocalCallsign("K2DEF");
     stationA.setForcedModulation(Modulation::QPSK);
     stationA.setForcedCodeRate(CodeRate::R1_4);  // QPSK R1/4 cw1: the smallest production geometry
-    stationA.setForcedFrameCodewords(1, true);
 
     std::vector<std::pair<std::string, std::string>> received;
     std::vector<Connection::MessageTxStatusEvent> statuses;

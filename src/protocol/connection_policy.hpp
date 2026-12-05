@@ -297,9 +297,8 @@ inline constexpr size_t kWideOFDMWindowFrames = 8;
 // ack mechanism: the cap exists because the tone-burst per-frame SACK `frame_mask` must
 // cover the whole in-flight window — a window wider than the mask leaves the trailing
 // frames outside it, un-ackable, hence falsely "lost" and resent forever. The wide
-// windows (ofdmWindowSize) are therefore capped to this on the unified tone-burst
-// path (an N-frame message streams as ≤cap-frame windows). SINGLE source of truth —
-// code (configureArqForCurrentDataMode) and tests reference it.
+// windows (ofdmWindowSize) never exceed it (static_assert there), so an N-frame message
+// streams as <=cap-frame windows. SINGLE source of truth - code and tests reference it.
 // The cap equals the 16-bit wire mask, so the coherent wide window
 // (kCoherentWideOFDMWindowFrames) is fully SACK-addressable. Changing it is
 // WIRE-BREAKING: both stations must agree (no version field on the tone-burst payload).
@@ -640,10 +639,6 @@ inline LadderRung rungForMCDPSKConfig(Modulation modulation,
     if (modulation == Modulation::DQPSK && samples_per_symbol == 1024 &&
         cw_count == v2::kDefaultFixedFrameCodewords) {
         return ladderRungForId(LadderRungId::ROBUST);
-    }
-    if (modulation == Modulation::DQPSK && samples_per_symbol == 512 &&
-        cw_count == v2::kDefaultFixedFrameCodewords) {
-        return ladderRungForId(LadderRungId::STANDARD);
     }
     return {};
 }
@@ -1651,6 +1646,11 @@ inline size_t ofdmWindowSize(Modulation mod, CodeRate rate) {
     }
     return kWideOFDMWindowFrames;
 }
+// The tone-burst ACK's 16-bit frame_mask must address every in-flight frame, so no wideband window
+// may exceed it (configureArqForCurrentDataMode applies ofdmWindowSize as it is).
+static_assert(kWideOFDMWindowFrames <= kToneBurstAckWindowCapFrames &&
+                  kCoherentWideOFDMWindowFrames <= kToneBurstAckWindowCapFrames,
+              "a wideband OFDM ARQ window must fit the tone-burst ACK's 16-bit frame mask");
 
 // 0: the selective-repeat ACK threshold tracks the window (selective_repeat_arq_policy).
 inline uint32_t ofdmAckBatchSize() {

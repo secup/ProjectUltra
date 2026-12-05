@@ -103,8 +103,6 @@ public:
 
     void setCallsigns(const std::string& local, const std::string& remote);
 
-    bool sendData(const Bytes& data);
-    bool sendData(const std::string& text);
     bool sendDataWithFlags(const Bytes& data, uint8_t flags);
     bool sendDataWithTypeAndFlags(const Bytes& data, v2::FrameType frame_type, uint8_t flags);
     bool sendFixedDataWithFlags(const Bytes& data, uint8_t flags);

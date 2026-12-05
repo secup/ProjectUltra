@@ -347,16 +347,6 @@ bool ProtocolEngine::sendBinary(const Bytes& data) {
     return result;
 }
 
-bool ProtocolEngine::sendMessages(const std::vector<std::string>& texts) {
-    bool result = false;
-    {
-        std::lock_guard<ProtocolEngineMutex> lock(mutex_);
-        result = connection_.sendMessages(texts);
-    }
-    dispatchPendingCallbacks();
-    return result;
-}
-
 bool ProtocolEngine::isReadyToSend() const {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     return connection_.isReadyToSend();
@@ -810,16 +800,6 @@ void ProtocolEngine::setForcedModulation(Modulation mod) {
 void ProtocolEngine::setForcedCodeRate(CodeRate rate) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     connection_.setForcedCodeRate(rate);
-}
-
-void ProtocolEngine::setMCDPSKConfig(int num_carriers, int samples_per_symbol) {
-    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
-    connection_.setMCDPSKConfig(num_carriers, samples_per_symbol);
-}
-
-void ProtocolEngine::setForcedFrameCodewords(int cw_count, bool forced) {
-    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
-    connection_.setForcedFrameCodewords(cw_count, forced);
 }
 
 Modulation ProtocolEngine::getForcedModulation() const {

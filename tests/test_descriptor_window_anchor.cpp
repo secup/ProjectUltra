@@ -179,41 +179,41 @@ struct Link {
     // Era 0: frames 0 and 1 delivered and acknowledged; then frames 2 and 3 sent and lost, and the
     // sender re-cuts its window (the rate step-down): era 1 resends seqs 2 and 3 with new content.
     void eraZeroThenStepDown() {
-        tx.sendData(Bytes{0x01});
-        tx.sendData(Bytes{0x02});
+        tx.sendDataWithFlags(Bytes{0x01}, v2::Flags::NONE);
+        tx.sendDataWithFlags(Bytes{0x02}, v2::Flags::NONE);
         rx.onFrameReceived(sent[0]);
         rx.onFrameReceived(sent[1]);
         rx.endGroupReceiveAndAck();
         const Sack s = sacks.back();
         CHECK(tx.onToneBurstAck(static_cast<uint8_t>(s.base & 0x3F), s.bitmap, s.epoch),
               "the era-0 ACK is accepted");
-        tx.sendData(Bytes{0x03});
-        tx.sendData(Bytes{0x04});  // seqs 2, 3 in era 0: lost
+        tx.sendDataWithFlags(Bytes{0x03}, v2::Flags::NONE);
+        tx.sendDataWithFlags(Bytes{0x04}, v2::Flags::NONE);  // seqs 2, 3 in era 0: lost
         tx.setCodeRate(CodeRate::R1_2);
         CHECK(tx.txMoveEpoch() == 1, "the step-down re-cuts the window: era 1");
-        tx.sendData(Bytes{0x13});
-        tx.sendData(Bytes{0x14});  // seqs 2 (era head), 3 in era 1
+        tx.sendDataWithFlags(Bytes{0x13}, v2::Flags::NONE);
+        tx.sendDataWithFlags(Bytes{0x14}, v2::Flags::NONE);  // seqs 2 (era head), 3 in era 1
         CHECK(sent.size() == 6, "six frames on the air");
     }
     // The descriptor-switch path: abortPendingTx abandons the frames in flight (their bytes are
     // re-queued under new seqs) and starts era 1 past them - the sender's base runs ahead of the
     // receiver's (GUI seed-44 drop: 9 against 5).
     void eraZeroThenAbandon() {
-        tx.sendData(Bytes{0x01});
-        tx.sendData(Bytes{0x02});
+        tx.sendDataWithFlags(Bytes{0x01}, v2::Flags::NONE);
+        tx.sendDataWithFlags(Bytes{0x02}, v2::Flags::NONE);
         rx.onFrameReceived(sent[0]);
         rx.onFrameReceived(sent[1]);
         rx.endGroupReceiveAndAck();
         const Sack s = sacks.back();
         CHECK(tx.onToneBurstAck(static_cast<uint8_t>(s.base & 0x3F), s.bitmap, s.epoch),
               "the era-0 ACK is accepted");
-        tx.sendData(Bytes{0x03});
-        tx.sendData(Bytes{0x04});  // seqs 2, 3 in era 0: lost
+        tx.sendDataWithFlags(Bytes{0x03}, v2::Flags::NONE);
+        tx.sendDataWithFlags(Bytes{0x04}, v2::Flags::NONE);  // seqs 2, 3 in era 0: lost
         tx.abortPendingTx();
         CHECK(tx.txMoveEpoch() == 1, "the abort starts era 1");
         CHECK(tx.getTxBaseSeq() == 4, "the abort moves the base past the abandoned frames");
-        tx.sendData(Bytes{0x13});
-        tx.sendData(Bytes{0x14});  // seqs 4 (era head), 5 in era 1
+        tx.sendDataWithFlags(Bytes{0x13}, v2::Flags::NONE);
+        tx.sendDataWithFlags(Bytes{0x14}, v2::Flags::NONE);  // seqs 4 (era head), 5 in era 1
         CHECK(sent.size() == 6, "six frames on the air");
     }
     uint16_t txBaseLow() const { return static_cast<uint16_t>(tx.getTxBaseSeq() & anchor::kBaseMask); }
@@ -310,8 +310,8 @@ void testAbandonedFramesAnchorAhead() {
 
 void testImpossibleAnchorsRefused() {
     Link l;
-    l.tx.sendData(Bytes{0x01});
-    l.tx.sendData(Bytes{0x02});
+    l.tx.sendDataWithFlags(Bytes{0x01}, v2::Flags::NONE);
+    l.tx.sendDataWithFlags(Bytes{0x02}, v2::Flags::NONE);
     l.rx.onFrameReceived(l.sent[0]);
     l.rx.onFrameReceived(l.sent[1]);  // rx_base 2, era 0
     CHECK(!l.rx.adoptPeerWindowAnchor(0, 2), "an anchored era learns nothing from its own anchor");

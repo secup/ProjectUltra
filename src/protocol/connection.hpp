@@ -79,7 +79,8 @@ struct ConnectionConfig {
     // Initiator-side forced CW override (0 = AUTO, responder picks via
     // recommendCWCount(rate)). When non-zero, the initiator embeds this
     // value in CONNECT.data_frame_cw_count and the responder honors it
-    // in CONNECT_ACK + applyDataMode. Set via setForcedFrameCodewords().
+    // in CONNECT_ACK + applyDataMode. Set only through this config (the
+    // frontends construct the default: AUTO).
     uint8_t forced_cw_count = 0;
 };
 
@@ -150,7 +151,6 @@ public:
     // any application DATA already queued outside Connection.
     using DisconnectTeardownCallback = std::function<void(bool active)>;
     using MessageReceivedCallback = std::function<void(const std::string& text)>;
-    using MessageSentCallback = std::function<void(bool success)>;
     enum class MessageTxStatus {
         SUBMITTED,
         DELIVERED,
@@ -210,7 +210,6 @@ public:
 
     bool sendMessage(const std::string& text);
     bool sendBinary(const Bytes& data);
-    bool sendMessages(const std::vector<std::string>& texts);  // Batch: burst-interleaved
     bool isReadyToSend() const;
     size_t getTxBacklogBytes() const;
 
@@ -331,7 +330,6 @@ public:
     void setDisconnectedCallback(DisconnectedCallback cb);
     void setDisconnectTeardownCallback(DisconnectTeardownCallback cb);
     void setMessageReceivedCallback(MessageReceivedCallback cb);
-    void setMessageSentCallback(MessageSentCallback cb);
     void setMessageTxStatusCallback(MessageTxStatusCallback cb);
     void setIncomingCallCallback(IncomingCallCallback cb);
     void setPeerClosedCallback(PeerClosedCallback cb) { on_peer_closed_ = std::move(cb); }
@@ -416,13 +414,6 @@ public:
     // wire it would make every CONNECT malformed (v2::isRequestableModulation / CodeRate).
     void setForcedModulation(Modulation mod);
     void setForcedCodeRate(CodeRate rate);
-    void setMCDPSKConfig(int num_carriers, int samples_per_symbol);
-    // forced=true marks this as an operator override: the initiator will
-    // embed it in CONNECT.data_frame_cw_count and the responder will
-    // honor + echo it. forced=false is the boot-time default path used
-    // by host wiring (encoder/decoder bootstrap) — does NOT mark forced,
-    // so the responder still gets to auto-pick via recommendCWCount(rate).
-    void setForcedFrameCodewords(int cw_count, bool forced = true);
     Modulation getForcedModulation() const { return config_.forced_modulation; }
     CodeRate getForcedCodeRate() const { return config_.forced_code_rate; }
     int getForcedFrameCodewords() const { return data_frame_cw_count_; }
@@ -993,7 +984,7 @@ private:
     };
     std::deque<QueuedPayload> queued_payloads_;
     std::vector<Bytes> pending_tx_fragments_;
-    std::vector<uint8_t> pending_tx_fragment_flags_;  // Per-fragment flags (for sendMessages batch)
+    std::vector<uint8_t> pending_tx_fragment_flags_;  // Per-fragment flags, cut with the payload
     std::vector<uint64_t> pending_tx_fragment_message_tokens_;
     size_t next_fragment_idx_ = 0;
     size_t acked_fragment_count_ = 0;  // Actual ACKs received (vs next_fragment_idx_ = submitted)
@@ -1725,7 +1716,6 @@ private:
     DisconnectedCallback on_disconnected_;
     DisconnectTeardownCallback on_disconnect_teardown_;
     MessageReceivedCallback on_message_received_;
-    MessageSentCallback on_message_sent_;
     MessageTxStatusCallback on_message_tx_status_;
     IncomingCallCallback on_incoming_call_;
     PeerClosedCallback on_peer_closed_;

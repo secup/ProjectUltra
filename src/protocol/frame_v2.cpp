@@ -435,17 +435,6 @@ std::optional<PHYMaskHeader> PHYMaskHeader::deserialize(ByteSpan data) {
 // ControlFrame implementation
 // ============================================================================
 
-ControlFrame ControlFrame::makeProbe(const std::string& src, const std::string& dst) {
-    ControlFrame f;
-    f.type = FrameType::PROBE;
-    f.flags = Flags::VERSION_V2;
-    f.seq = 0;
-    f.src_hash = hashCallsign(src);
-    f.dst_hash = hashCallsign(dst);
-    std::memset(f.payload, 0, PAYLOAD_SIZE);
-    return f;
-}
-
 ControlFrame ControlFrame::makeAck(const std::string& src, const std::string& dst, uint16_t seq) {
     ControlFrame f;
     f.type = FrameType::ACK;
@@ -538,17 +527,6 @@ ControlFrame ControlFrame::makeGroupAck(const std::string& src, const std::strin
     f.payload[0] = static_cast<uint8_t>(group_seq & 0xFF);
     f.payload[1] = static_cast<uint8_t>((group_seq >> 8) & 0xFF);
     f.payload[2] = quality_q;  // §14.36 decode-headroom feedback (0xFF = none)
-    return f;
-}
-
-ControlFrame ControlFrame::makeKeepalive(const std::string& src, const std::string& dst) {
-    ControlFrame f;
-    f.type = FrameType::KEEPALIVE;
-    f.flags = Flags::VERSION_V2;
-    f.seq = 0;
-    f.src_hash = hashCallsign(src);
-    f.dst_hash = hashCallsign(dst);
-    std::memset(f.payload, 0, PAYLOAD_SIZE);
     return f;
 }
 
@@ -1379,37 +1357,6 @@ std::vector<Bytes> encodeFrameWithLDPC(const Bytes& frame_data, CodeRate rate) {
     }
 
     return encoded_codewords;
-}
-
-std::pair<bool, Bytes> decodeSingleCodeword(const std::vector<float>& soft_bits) {
-    // Default to R1/4 for control frames
-    return decodeSingleCodeword(soft_bits, CodeRate::R1_4);
-}
-
-std::pair<bool, Bytes> decodeSingleCodeword(const std::vector<float>& soft_bits, CodeRate rate) {
-    if (soft_bits.size() < LDPC_CODEWORD_BITS) {
-        return {false, {}};
-    }
-
-    // Get bytes per codeword for this rate
-    size_t bytes_per_cw = getBytesPerCodeword(rate);
-
-    // Create LDPC decoder with specified rate and recommended iterations
-    LDPCDecoder decoder(rate);
-    decoder.setMaxIterations(fec::LDPCCodec::getRecommendedIterations(rate));
-
-    // Decode - returns k/8 bytes
-    auto decoded = decoder.decodeSoft(soft_bits);
-    bool success = decoder.lastDecodeSuccess();
-
-    if (!success || decoded.size() < bytes_per_cw) {
-        return {false, {}};
-    }
-
-    // Return exactly bytes_per_cw bytes (the info portion)
-    Bytes result(decoded.begin(), decoded.begin() + bytes_per_cw);
-    unwhitenControlCodeword(result);  // INV-FRAME-WHITEN-001: no-op unless whitened
-    return {true, result};
 }
 
 const std::vector<KnownCodewordBit>& burstDescriptorKnownBits() {

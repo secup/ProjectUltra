@@ -41,6 +41,18 @@ std::vector<float> softBits(const Bytes& coded) {
     return s;
 }
 
+// The receiver's decode of one control codeword: StreamingDecoder's frame codec (LDPC R1/4 behind the
+// control-frame unwhitening), the info bytes cut to one control frame.
+std::pair<bool, Bytes> receiverDecode(const std::vector<float>& soft_bits) {
+    static const auto codec = gui::withControlUnwhitening(
+        fec::CodecFactory::create(fec::CodecType::LDPC, CodeRate::R1_4));
+    auto [ok, data] = codec->decode(soft_bits);
+    const size_t bytes_per_cw = v2::getBytesPerCodeword(CodeRate::R1_4);
+    if (!ok || data.size() < bytes_per_cw) return {false, {}};
+    data.resize(bytes_per_cw);
+    return {true, data};
+}
+
 Bytes encodeOne(const Bytes& info) {
     auto cws = v2::encodeFrameWithLDPC(info, CodeRate::R1_4);
     Bytes coded;
@@ -58,7 +70,7 @@ std::vector<v2::ControlFrame> sampleFrames() {
         f.push_back(v2::ControlFrame::makeAck("ALPHA", "BRAVO", seq));
         f.push_back(v2::ControlFrame::makeGroupAck("BRAVO", "ALPHA", seq, 200));
     }
-    f.push_back(v2::ControlFrame::makeKeepalive("VE2XYZ", "W1AW"));
+    f.push_back(v2::ControlFrame::makeTurnRequest("VE2XYZ", "W1AW"));
     f.push_back(v2::ControlFrame::makeDisconnect("VE2XYZ", "W1AW"));
     f.push_back(v2::ControlFrame::makeModeChange("ALPHA", "BRAVO", 3, Modulation::QPSK, CodeRate::R1_2,
                                                  12.5f, 0.3f, 1));
@@ -141,9 +153,9 @@ int main() {
         for (const auto& cf : frames) {
             const Bytes raw = cf.serialize();
             const Bytes air = v2::whitenControlFrame(raw);
-            auto [ok_w, dec_w] = v2::decodeSingleCodeword(softBits(encodeOne(air)), CodeRate::R1_4);
+            auto [ok_w, dec_w] = receiverDecode(softBits(encodeOne(air)));
             if (ok_w && dec_w == raw && v2::ControlFrame::deserialize(dec_w)) ++whitened_ok;
-            auto [ok_l, dec_l] = v2::decodeSingleCodeword(softBits(encodeOne(raw)), CodeRate::R1_4);
+            auto [ok_l, dec_l] = receiverDecode(softBits(encodeOne(raw)));
             if (ok_l && dec_l == raw && v2::ControlFrame::deserialize(dec_l)) ++legacy_ok;
         }
         char msg[160];

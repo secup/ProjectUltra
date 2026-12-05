@@ -61,6 +61,18 @@ struct TempPayloadFile {
     }
 };
 
+// A logical message's terminal outcome as the host sees it through the live status hook
+// (setMessageTxStatusCallback, the GUI's and the TNC's): true = DELIVERED, false = FAILED.
+// SUBMITTED is not an outcome.
+void recordTerminalOutcome(const Connection::MessageTxStatusEvent& event,
+                           std::vector<bool>& outcomes) {
+    if (event.status == Connection::MessageTxStatus::DELIVERED) {
+        outcomes.push_back(true);
+    } else if (event.status == Connection::MessageTxStatus::FAILED) {
+        outcomes.push_back(false);
+    }
+}
+
 } // namespace
 
 namespace ultra {
@@ -106,7 +118,7 @@ struct ConnectionAdaptiveTestAccess {
                                   CodeRate rate,
                                   float snr = 15.0f,
                                   float fading = 0.05f,
-                                  Modulation modulation = Modulation::DQPSK) {
+                                  Modulation modulation = Modulation::QPSK) {
         c.local_call_ = "W1ABC";
         c.remote_call_ = "K2DEF";
         c.state_ = ConnectionState::CONNECTED;
@@ -137,7 +149,7 @@ struct ConnectionAdaptiveTestAccess {
         c.is_initiator_ = true;
         c.handshake_confirmed_ = true;
         c.negotiated_mode_ = WaveformMode::OFDM_NARROW;
-        c.data_modulation_ = Modulation::DQPSK;
+        c.data_modulation_ = Modulation::QPSK;
         c.data_code_rate_ = CodeRate::R1_4;
         c.data_frame_cw_count_ = v2::kDefaultFixedFrameCodewords;
         c.config_.fixed_frame_codewords = v2::kDefaultFixedFrameCodewords;
@@ -176,7 +188,8 @@ struct ConnectionAdaptiveTestAccess {
         c.is_initiator_ = false;
         c.handshake_confirmed_ = false;
         c.negotiated_mode_ = mode;
-        c.data_modulation_ = Modulation::DQPSK;
+        // What the session commits (QPSK on OFDM, DQPSK on MC-DPSK).
+        c.data_modulation_ = connection_policy::committedModulationFor(mode, Modulation::DQPSK);
         c.data_code_rate_ = CodeRate::R1_4;
         c.connect_ack_frame_ = Bytes{0x55, 0x4C, static_cast<uint8_t>(v2::FrameType::CONNECT_ACK)};
     }
@@ -188,7 +201,8 @@ struct ConnectionAdaptiveTestAccess {
         c.is_initiator_ = true;
         c.handshake_confirmed_ = true;
         c.negotiated_mode_ = mode;
-        c.data_modulation_ = Modulation::DQPSK;
+        // What the session commits (QPSK on OFDM, DQPSK on MC-DPSK).
+        c.data_modulation_ = connection_policy::committedModulationFor(mode, Modulation::DQPSK);
         c.data_code_rate_ = CodeRate::R1_4;
         makeLocalIss(c);
         c.arq_.setCallsigns(c.local_call_, c.remote_call_);
@@ -906,10 +920,6 @@ struct ConnectionAdaptiveTestAccess {
         c.config_.forced_cw_count = cw;
     }
 
-    static int configuredForcedCWCount(const Connection& c) {
-        return c.config_.forced_cw_count;
-    }
-
     static bool txLatentStartupProbeActive(const Connection& c) {
         return c.tx_latent_startup_probe_active_;
     }
@@ -1288,7 +1298,7 @@ void test_wide_ofdm_configures_short_tail_sack_delay() {
     const uint32_t sliding_delay = ConnectionAdaptiveTestAccess::arqSackDelay(c);
     const uint32_t tail_delay = ConnectionAdaptiveTestAccess::arqSackDelayShort(c);
     const uint32_t physical_delay = connection_policy::wideOFDMSackDelayMs(
-        Modulation::DQPSK, CodeRate::R1_4,
+        Modulation::QPSK, CodeRate::R1_4,
         ConnectionAdaptiveTestAccess::arqWindow(c), v2::kDefaultFixedFrameCodewords);
 
     CHECK(tail_delay == connection_policy::wideOFDMSackTailDelayMs(),
@@ -1296,7 +1306,7 @@ void test_wide_ofdm_configures_short_tail_sack_delay() {
     CHECK(tail_delay == connection_policy::kCarrierSenseSackCoalesceMs,
           "wide OFDM tail SACK delay should be carrier-sense coalescing only");
     const auto r14_timing =
-        connection_policy::wideOFDMFrameTiming(Modulation::DQPSK, CodeRate::R1_4);
+        connection_policy::wideOFDMFrameTiming(Modulation::QPSK, CodeRate::R1_4);
     CHECK(sliding_delay ==
               r14_timing.data_ms + r14_timing.ack_ms + connection_policy::kCarrierSenseSackCoalesceMs,
           "wide OFDM in-stream SACK delay should be a data/ACK-airtime-derived quiet interval");
@@ -1306,7 +1316,7 @@ void test_wide_ofdm_configures_short_tail_sack_delay() {
           "wide OFDM should retain physical RTO coverage while ACKing burst tails promptly");
     CHECK(ConnectionAdaptiveTestAccess::arqAckTimeout(c) ==
               connection_policy::computeWideOFDMAckTimeoutMs(
-                  Modulation::DQPSK, CodeRate::R1_4,
+                  Modulation::QPSK, CodeRate::R1_4,
                   ConnectionAdaptiveTestAccess::arqWindow(c),
                   sliding_delay,
                   ConnectionAdaptiveTestAccess::arqAckRepeatCount(c),
@@ -3091,9 +3101,7 @@ void test_empty_message_requests_are_rejected_atomically() {
         c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
 
     CHECK(!c.sendMessage(""), "empty single message must be rejected");
-    CHECK(!c.sendMessages({}), "empty batch must be rejected");
-    CHECK(!c.sendMessages({"valid", ""}),
-          "a batch containing an empty logical message must be rejected atomically");
+    CHECK(!c.sendBinary(Bytes{}), "empty binary block must be rejected");
     CHECK(transmitted.empty() && c.getTxBacklogBytes() == 0 &&
               ConnectionAdaptiveTestAccess::outboundMessageRecordCount(c) == 0,
           "rejected empty requests must leave no wire, backlog, or status record");
@@ -3171,14 +3179,13 @@ void test_accepted_queued_start_failure_reports_terminal_status() {
     Connection c;
     std::vector<Bytes> transmitted;
     std::vector<Connection::MessageTxStatusEvent> statuses;
-    std::vector<bool> legacy_results;
+    std::vector<bool> outcomes;
     c.setTransmitCallback([&](const Bytes& frame) { transmitted.push_back(frame); });
     c.setMessageTxStatusCallback(
         [&](const Connection::MessageTxStatusEvent& event) {
             statuses.push_back(event);
+            recordTerminalOutcome(event, outcomes);
         });
-    c.setMessageSentCallback(
-        [&](bool success) { legacy_results.push_back(success); });
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
         c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
     ConnectionAdaptiveTestAccess::makeRemoteDataTurn(c);
@@ -3196,7 +3203,7 @@ void test_accepted_queued_start_failure_reports_terminal_status() {
     CHECK(statuses.size() == 1 &&
               statuses.front().status == Connection::MessageTxStatus::FAILED &&
               statuses.front().text == "accepted-before-start" &&
-              legacy_results.size() == 1 && !legacy_results.front(),
+              outcomes.size() == 1 && !outcomes.front(),
           "accepted start failure must publish exactly one terminal FAILED result");
     CHECK(ConnectionAdaptiveTestAccess::queuedPayloadCount(c) == 0 &&
               ConnectionAdaptiveTestAccess::outboundMessageRecordCount(c) == 0,
@@ -3271,16 +3278,15 @@ void test_midwindow_message_geometry_change_regrids_object_and_delivers_once() {
     Connection c;
     std::vector<Bytes> transmitted;
     std::vector<Connection::MessageTxStatusEvent> statuses;
-    std::vector<bool> legacy_results;
+    std::vector<bool> outcomes;
     c.setTransmitCallback([&](const Bytes& frame) { transmitted.push_back(frame); });
     c.setTransmitToneBurstAckCallback(
         [](const ultra::waveform::tone_burst_ack::ToneBurstAckPayload&) {});
     c.setMessageTxStatusCallback(
         [&](const Connection::MessageTxStatusEvent& event) {
             statuses.push_back(event);
+            recordTerminalOutcome(event, outcomes);
         });
-    c.setMessageSentCallback(
-        [&](bool success) { legacy_results.push_back(success); });
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
         c, CodeRate::R3_4, 20.0f, 0.30f, Modulation::QPSK);
     ConnectionAdaptiveTestAccess::setDataGeometry(
@@ -3316,7 +3322,7 @@ void test_midwindow_message_geometry_change_regrids_object_and_delivers_once() {
           "a mandatory escape must re-admit the SAME object, not destroy it");
     CHECK(statuses.size() == 1 &&
               statuses.front().status == Connection::MessageTxStatus::SUBMITTED &&
-              legacy_results.empty(),
+              outcomes.empty(),
           "a re-gridded object must not publish any terminal result");
     CHECK(ConnectionAdaptiveTestAccess::arqTxMoveEpoch(c) != epoch_before,
           "abandoning the old slots must enter a fresh move epoch so the peer drops the stale prefix");
@@ -3360,7 +3366,7 @@ void test_midwindow_message_geometry_change_regrids_object_and_delivers_once() {
               statuses.back().status == Connection::MessageTxStatus::DELIVERED &&
               statuses.back().text == message &&
               statuses.back().remote_call == "K2DEF" &&
-              legacy_results.size() == 1 && legacy_results.front(),
+              outcomes.size() == 1 && outcomes.front(),
           "one accepted message must yield exactly one SUBMITTED and one DELIVERED across the re-grid");
 }
 
@@ -3574,16 +3580,15 @@ void test_message_geometry_regrid_recuts_fragments_at_new_capacity() {
 void test_message_geometry_regrid_is_bounded_then_fails_closed() {
     Connection c;
     std::vector<Connection::MessageTxStatusEvent> statuses;
-    std::vector<bool> legacy_results;
+    std::vector<bool> outcomes;
     c.setTransmitCallback([](const Bytes&) {});
     c.setTransmitToneBurstAckCallback(
         [](const ultra::waveform::tone_burst_ack::ToneBurstAckPayload&) {});
     c.setMessageTxStatusCallback(
         [&](const Connection::MessageTxStatusEvent& event) {
             statuses.push_back(event);
+            recordTerminalOutcome(event, outcomes);
         });
-    c.setMessageSentCallback(
-        [&](bool success) { legacy_results.push_back(success); });
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
         c, CodeRate::R3_4, 20.0f, 0.30f, Modulation::QPSK);
     ConnectionAdaptiveTestAccess::setDataGeometry(
@@ -3602,7 +3607,7 @@ void test_message_geometry_regrid_is_bounded_then_fails_closed() {
                   ConnectionAdaptiveTestAccess::messageGeometryRegridAttempts(c, 0) ==
                       attempt + 1,
               "each escape within budget must re-grid the object and count the attempt");
-        CHECK(legacy_results.empty(),
+        CHECK(outcomes.empty(),
               "a re-gridded object must not report failure while it is still in budget");
         c.tick(1);  // resume: put it back on the wire so the next escape can see it
         CHECK(ConnectionAdaptiveTestAccess::queuedPayloadCount(c) == 0,
@@ -3619,8 +3624,8 @@ void test_message_geometry_regrid_is_bounded_then_fails_closed() {
               statuses.back().status == Connection::MessageTxStatus::FAILED &&
               statuses.back().text == message,
           "exhausting the re-grid budget must publish one attributed terminal failure");
-    CHECK(legacy_results.size() == 1 && !legacy_results.front(),
-          "the legacy boolean must report the terminal failure exactly once");
+    CHECK(outcomes.size() == 1 && !outcomes.front(),
+          "the terminal outcome must be reported exactly once, as a failure");
 }
 
 void test_receiver_suppresses_duplicate_message_object() {
@@ -3710,37 +3715,6 @@ void test_commanded_rate_move_keeps_the_message() {
     c.abortTxNow();
 }
 
-void test_runtime_forced_cw_override_cannot_regrid_active_message() {
-    Connection c;
-    std::vector<Bytes> transmitted;
-    c.setTransmitCallback([&](const Bytes& frame) { transmitted.push_back(frame); });
-    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
-        c, CodeRate::R3_4, 20.0f, 0.30f, Modulation::QPSK);
-    ConnectionAdaptiveTestAccess::setDataGeometry(
-        c, Modulation::QPSK, CodeRate::R3_4, /*logical_cw=*/4);
-
-    const size_t capacity =
-        ConnectionAdaptiveTestAccess::currentPayloadCapacity(c);
-    CHECK(c.sendMessage(std::string(capacity + 9, 'F')) &&
-              ConnectionAdaptiveTestAccess::fragmentedMessagePending(c),
-          "forced-CW guard fixture must start a geometry-bound message");
-    const size_t wire_before_override = transmitted.size();
-
-    c.setForcedFrameCodewords(/*cw_count=*/1, /*forced=*/true);
-    CHECK(c.getForcedFrameCodewords() == 4 &&
-              ConnectionAdaptiveTestAccess::configuredForcedCWCount(c) == 0 &&
-              ConnectionAdaptiveTestAccess::currentPayloadCapacity(c) == capacity &&
-              transmitted.size() == wire_before_override &&
-              ConnectionAdaptiveTestAccess::fragmentedMessagePending(c),
-          "public forced-CW API must reject a runtime regrid without partially mutating policy");
-
-    c.abortTxNow();
-    c.setForcedFrameCodewords(/*cw_count=*/1, /*forced=*/true);
-    CHECK(c.getForcedFrameCodewords() == 1 &&
-              ConnectionAdaptiveTestAccess::configuredForcedCWCount(c) == 1,
-          "forced-CW override must remain available after the geometry owner retires");
-}
-
 void test_submitted_status_reset_runs_after_physical_handoff() {
     Connection c;
     std::vector<Bytes> transmitted;
@@ -3798,21 +3772,24 @@ void test_failure_batch_precedes_reentrant_replacement_submission() {
         c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
     ConnectionAdaptiveTestAccess::disableAdaptiveRate(c);
 
-    CHECK(c.sendMessages({"abort-batch-A", "abort-batch-B"}),
-          "failure-order fixture must admit the original two-message batch");
-    CHECK(statuses.size() == 2 &&
+    // The second message waits behind the first (one outbound DATA operation at a time), so the
+    // abort detaches one in-flight and one queued record.
+    CHECK(c.sendMessage("abort-batch-A") && c.sendMessage("abort-batch-B"),
+          "failure-order fixture must admit the original two messages");
+    CHECK(statuses.size() == 1 &&
               statuses[0].status == Connection::MessageTxStatus::SUBMITTED &&
-              statuses[1].status == Connection::MessageTxStatus::SUBMITTED,
-          "original batch must publish two submissions before abort");
+              statuses[0].text == "abort-batch-A" &&
+              ConnectionAdaptiveTestAccess::queuedPayloadCount(c) == 1,
+          "the first message must be submitted and the second queued behind it before abort");
 
     c.abortTxNow();
-    CHECK(replacement_started && statuses.size() == 5 &&
+    CHECK(replacement_started && statuses.size() == 4 &&
+              statuses[1].status == Connection::MessageTxStatus::FAILED &&
+              statuses[1].text == "abort-batch-A" &&
               statuses[2].status == Connection::MessageTxStatus::FAILED &&
-              statuses[2].text == "abort-batch-A" &&
-              statuses[3].status == Connection::MessageTxStatus::FAILED &&
-              statuses[3].text == "abort-batch-B" &&
-              statuses[4].status == Connection::MessageTxStatus::SUBMITTED &&
-              statuses[4].text == "abort-batch-replacement",
+              statuses[2].text == "abort-batch-B" &&
+              statuses[3].status == Connection::MessageTxStatus::SUBMITTED &&
+              statuses[3].text == "abort-batch-replacement",
           "detached old failures must drain before a reentrant replacement submission");
     c.abortTxNow();
 }
@@ -5221,8 +5198,10 @@ void test_fragment_tail_hole_repairs_immediately_and_uses_one_frame_rto() {
         [&](const std::vector<Bytes>& frames, uint16_t, uint8_t) {
             bursts.push_back(frames);
         });
-    c.setMessageSentCallback(
-        [&](bool success) { message_results.push_back(success); });
+    c.setMessageTxStatusCallback(
+        [&](const Connection::MessageTxStatusEvent& event) {
+            recordTerminalOutcome(event, message_results);
+        });
     c.setArmToneBurstAckMonitorCallback(
         [&](uint32_t window_ms) { ack_monitor_windows.push_back(window_ms); });
     c.setTransmitToneBurstAckCallback(
@@ -5423,8 +5402,10 @@ void test_terminal_tail_failure_aborts_suspended_window_and_rebases_next_payload
         [&](const std::vector<Bytes>& frames, uint16_t, uint8_t) {
             bursts.push_back(frames);
         });
-    c.setMessageSentCallback(
-        [&](bool success) { message_results.push_back(success); });
+    c.setMessageTxStatusCallback(
+        [&](const Connection::MessageTxStatusEvent& event) {
+            recordTerminalOutcome(event, message_results);
+        });
     c.setTransmitToneBurstAckCallback(
         [](const ultra::waveform::tone_burst_ack::ToneBurstAckPayload&) {});
 
@@ -5485,8 +5466,10 @@ void test_turn_refill_terminal_failure_discards_open_burst() {
         [&](const std::vector<Bytes>& frames, uint16_t, uint8_t) {
             bursts.push_back(frames);
         });
-    c.setMessageSentCallback(
-        [&](bool success) { message_results.push_back(success); });
+    c.setMessageTxStatusCallback(
+        [&](const Connection::MessageTxStatusEvent& event) {
+            recordTerminalOutcome(event, message_results);
+        });
     c.setTransmitToneBurstAckCallback(
         [](const ultra::waveform::tone_burst_ack::ToneBurstAckPayload&) {});
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
@@ -5529,7 +5512,7 @@ void test_terminal_base_hole_with_sacked_suffix_reports_once_and_reentrant_send_
 
     std::vector<std::vector<Bytes>> bursts;
     std::vector<Bytes> standalone_frames;
-    std::vector<bool> legacy_results;
+    std::vector<bool> outcomes;
     std::vector<Connection::MessageTxStatusEvent> status_events;
     bool recovery_started = false;
     c.setTransmitCallback(
@@ -5538,11 +5521,10 @@ void test_terminal_base_hole_with_sacked_suffix_reports_once_and_reentrant_send_
         [&](const std::vector<Bytes>& frames, uint16_t, uint8_t) {
             bursts.push_back(frames);
         });
-    c.setMessageSentCallback(
-        [&](bool success) { legacy_results.push_back(success); });
     c.setMessageTxStatusCallback(
         [&](const Connection::MessageTxStatusEvent& event) {
             status_events.push_back(event);
+            recordTerminalOutcome(event, outcomes);
             if (event.status == Connection::MessageTxStatus::FAILED &&
                 event.text != "callback-recovery") {
                 // This deliberately mutates outbound message tracking from inside the
@@ -5582,7 +5564,7 @@ void test_terminal_base_hole_with_sacked_suffix_reports_once_and_reentrant_send_
     CHECK(c.onToneBurstAck(tail_hole_ack),
           "fresh SACKed-suffix tail ACK should be consumed");
 
-    CHECK(legacy_results.size() == 1 && !legacy_results[0],
+    CHECK(outcomes.size() == 1 && !outcomes[0],
           "base failure plus SACKed suffix must publish one failure and zero successes");
     size_t original_failed = 0;
     size_t original_delivered = 0;
@@ -6407,7 +6389,6 @@ int main() {
     test_message_geometry_regrid_is_bounded_then_fails_closed();
     test_receiver_suppresses_duplicate_message_object();
     test_commanded_rate_move_keeps_the_message();
-    test_runtime_forced_cw_override_cannot_regrid_active_message();
     test_submitted_status_reset_runs_after_physical_handoff();
     test_failure_batch_precedes_reentrant_replacement_submission();
     test_delivered_status_reset_runs_after_ack_unwind();

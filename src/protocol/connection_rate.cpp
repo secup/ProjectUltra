@@ -1236,7 +1236,7 @@ Connection::PhysicalDataRoundTiming Connection::physicalDataRoundTiming(
     if (transmitted_frames.size() > 1) {
         burst_samples +=
             connection_policy::wideOFDMWireFrameSamplesForCodewords(
-                wideOFDMControlModulationForData(data_modulation_),
+                kWideOFDMControlModulation,
                 CodeRate::R1_4, 1);
         if (force_full_group_start) {
             // encodeBurstLight(..., force_full_preamble=true) emits a reliability
@@ -1257,7 +1257,7 @@ Connection::PhysicalDataRoundTiming Connection::physicalDataRoundTiming(
             result.airtime_ms,
             connection_policy::sampleDurationCeilMs(remaining_data_samples),
             max_frame_ms,
-            wideOFDMControlModulationForData(data_modulation_),
+            kWideOFDMControlModulation,
             transmitted_frames.size() > 1 && !force_full_group_start
                 ? connection_policy::kWideOFDMFullAnchorExtraMs
                 : 0u);
@@ -1886,18 +1886,6 @@ void Connection::applyDataMode(Modulation mod, CodeRate rate, int cw_count,
     // a MODE_CHANGE commit is still pending it will be queued and released by the
     // caller's normal post-commit refill.
     emitFailedMessageRecords(geometry_failed_message_records);
-    // The legacy boolean callback carries no object identity, so it can only be
-    // honest about a batch. Fire it when something really died: a terminal message
-    // failure, or an abandoned operation with no identity to re-grid (binary/TNC).
-    // Firing it for a re-gridded object would contradict the attributed status
-    // stream, which still says SUBMITTED.
-    const bool reportable_terminal_failure =
-        !geometry_failed_message_records.empty() ||
-        (geometry_failed_nonfile_operation &&
-         geometry_regridded_message_records.empty());
-    if (reportable_terminal_failure && on_message_sent_) {
-        on_message_sent_(false);
-    }
     if (family_changed_outside_crossing) {
         // A data-mode change moved this session across waveforms without the crossing path, so
         // the modem would stay on the old waveform. Route it through the modem's crossing (and

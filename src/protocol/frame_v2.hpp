@@ -483,7 +483,6 @@ struct ControlFrame {
     uint8_t payload[PAYLOAD_SIZE] = {0};
 
     // Factory methods (by callsign)
-    static ControlFrame makeProbe(const std::string& src, const std::string& dst);
     static ControlFrame makeAck(const std::string& src, const std::string& dst, uint16_t seq);
     static ControlFrame makeNack(const std::string& src, const std::string& dst,
                                   uint16_t seq, uint32_t cw_bitmap);
@@ -507,7 +506,6 @@ struct ControlFrame {
     // ACK -> sender holds rate.
     static ControlFrame makeGroupAck(const std::string& src, const std::string& dst,
                                      uint16_t group_seq, uint8_t quality_q = 0xFF);
-    static ControlFrame makeKeepalive(const std::string& src, const std::string& dst);
     static ControlFrame makeDisconnect(const std::string& src, const std::string& dst);
     static ControlFrame makeModeChange(const std::string& src, const std::string& dst,
                                         uint16_t seq, Modulation new_mod, CodeRate new_rate,
@@ -917,13 +915,6 @@ std::vector<Bytes> encodeFrameWithLDPC(const Bytes& frame_data);
 
 // Encode a v2 frame into LDPC codewords with specified rate (for DATA frames)
 std::vector<Bytes> encodeFrameWithLDPC(const Bytes& frame_data, CodeRate rate);
-
-// Decode a single codeword from soft bits (R1/4 - for control frames)
-// Returns: (success, decoded_data)
-std::pair<bool, Bytes> decodeSingleCodeword(const std::vector<float>& soft_bits);
-
-// Decode a single codeword from soft bits with specified rate (for DATA frames)
-std::pair<bool, Bytes> decodeSingleCodeword(const std::vector<float>& soft_bits, CodeRate rate);
 
 // Parse header from first decoded codeword (20 bytes)
 // Returns: (is_valid, total_codewords, frame_type, payload_length)

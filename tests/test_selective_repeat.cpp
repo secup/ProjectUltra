@@ -150,7 +150,7 @@ bool test_send_single_frame() {
 
     // Send data
     Bytes data = {0x01, 0x02, 0x03};
-    if (!tx.sendData(data))
+    if (!tx.sendDataWithFlags(data, v2::Flags::NONE))
         FAIL("Failed to send data");
 
     // Check frame was transmitted
@@ -271,7 +271,7 @@ bool test_retransmit_timeout_follows_inflight_table() {
     const uint32_t table[] = {0, 10000, 20000, 30000, 40000};
     tx.setAckTimeoutTable(table, 5);
 
-    if (!tx.sendData(Bytes{0x01, 0x02}))
+    if (!tx.sendDataWithFlags(Bytes{0x01, 0x02}, v2::Flags::NONE))
         FAIL("Failed to send data");
     if (channel.size() != 1)
         FAIL("Frame not transmitted");
@@ -294,7 +294,7 @@ bool test_retransmit_timeout_follows_inflight_table() {
     tx2.setTransmitCallback([&](const Bytes& data) { channel2.send(data); });
     tx2.setAckTimeoutTable(table, 5);
     tx2.setAckTimeoutTable(nullptr, 0);
-    tx2.sendData(Bytes{0x03});
+    tx2.sendDataWithFlags(Bytes{0x03}, v2::Flags::NONE);
     channel2.clear();
     tx2.tick(20000);
     if (channel2.size() != 0)
@@ -322,7 +322,7 @@ bool test_heard_misses_count_ack_rounds_not_timeouts() {
     ByteChannel channel;
     tx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
     for (uint8_t i = 0; i < 2; ++i) {
-        if (!tx.sendData(Bytes{static_cast<uint8_t>(0x10 + i)}))
+        if (!tx.sendDataWithFlags(Bytes{static_cast<uint8_t>(0x10 + i)}, v2::Flags::NONE))
             FAIL("Failed to send data");
     }
     for (int round = 0; round < 6; ++round) tx.tick(10001);  // six silent rounds
@@ -363,7 +363,7 @@ bool test_send_window_full() {
     // Fill window
     for (int i = 0; i < 4; i++) {
         Bytes data = {static_cast<uint8_t>(i)};
-        if (!tx.sendData(data))
+        if (!tx.sendDataWithFlags(data, v2::Flags::NONE))
             FAIL("Failed to send frame " + std::to_string(i));
     }
 
@@ -376,7 +376,7 @@ bool test_send_window_full() {
 
     // Try to send another - should fail
     Bytes data = {0xFF};
-    if (tx.sendData(data))
+    if (tx.sendDataWithFlags(data, v2::Flags::NONE))
         FAIL("Should not be able to send when window full");
 
     // Check all 4 frames were transmitted
@@ -406,7 +406,7 @@ bool test_receive_ack() {
 
     // Send 4 frames
     for (int i = 0; i < 4; i++) {
-        tx.sendData(Bytes{static_cast<uint8_t>(i)});
+        tx.sendDataWithFlags(Bytes{static_cast<uint8_t>(i)}, v2::Flags::NONE);
     }
     channel.clear();
 
@@ -445,7 +445,7 @@ bool test_stale_ack_older_than_base_minus_one_is_ignored() {
     });
 
     for (int i = 0; i < 4; i++) {
-        if (!tx.sendData(Bytes{static_cast<uint8_t>(i)}))
+        if (!tx.sendDataWithFlags(Bytes{static_cast<uint8_t>(i)}, v2::Flags::NONE))
             FAIL("Failed to fill TX window at seq=" + std::to_string(i));
     }
     if (tx.getAvailableSlots() != 0)
@@ -501,7 +501,7 @@ bool test_future_ack_too_far_ahead_is_ignored() {
     });
 
     for (int i = 0; i < 4; i++) {
-        if (!tx.sendData(Bytes{static_cast<uint8_t>(i)}))
+        if (!tx.sendDataWithFlags(Bytes{static_cast<uint8_t>(i)}, v2::Flags::NONE))
             FAIL("Failed to fill TX window at seq=" + std::to_string(i));
     }
 
@@ -542,7 +542,7 @@ bool test_duplicate_sack_hole_is_suppressed_without_duplicate_retx_accounting() 
     tx.setTransmitCallback([&](const Bytes& data) { transmitted.push_back(data); });
 
     for (int i = 0; i < 3; i++) {
-        if (!tx.sendData(Bytes{static_cast<uint8_t>(i)}))
+        if (!tx.sendDataWithFlags(Bytes{static_cast<uint8_t>(i)}, v2::Flags::NONE))
             FAIL("Failed to send DATA seq=" + std::to_string(i));
     }
     if (tx.getAvailableSlots() != 1)
@@ -602,7 +602,7 @@ bool test_hole_probe_not_rearmed_while_fast_hole_in_flight() {
     tx.setTransmitCallback([&](const Bytes& data) { transmitted.push_back(data); });
 
     for (int i = 0; i < 8; i++) {
-        if (!tx.sendData(Bytes{static_cast<uint8_t>(i)}))
+        if (!tx.sendDataWithFlags(Bytes{static_cast<uint8_t>(i)}, v2::Flags::NONE))
             FAIL("Failed to send DATA seq=" + std::to_string(i));
     }
     if (transmitted.size() != 8)
@@ -840,8 +840,8 @@ bool test_move_epoch_bump_on_abort_and_stamp() {
     std::vector<Bytes> transmitted;
     tx.setTransmitCallback([&](const Bytes& data) { transmitted.push_back(data); });
 
-    tx.sendData(Bytes{0x01});
-    tx.sendData(Bytes{0x02});
+    tx.sendDataWithFlags(Bytes{0x01}, v2::Flags::NONE);
+    tx.sendDataWithFlags(Bytes{0x02}, v2::Flags::NONE);
     if (transmitted.size() != 2)
         FAIL("Expected 2 initial transmissions");
     {
@@ -858,7 +858,7 @@ bool test_move_epoch_bump_on_abort_and_stamp() {
 
     // Rate-change TX abort (in-flight > 0) => rewind + epoch bump.
     tx.setCodeRate(CodeRate::R1_2);
-    tx.sendData(Bytes{0x03});  // re-uses seq 0 on the new grid
+    tx.sendDataWithFlags(Bytes{0x03}, v2::Flags::NONE);  // re-uses seq 0 on the new grid
     if (transmitted.size() != 3)
         FAIL("Expected the post-abort frame to transmit");
     {
@@ -893,8 +893,8 @@ bool test_move_epoch_bump_on_cw_abort_same_rate() {
     std::vector<Bytes> transmitted;
     tx.setTransmitCallback([&](const Bytes& data) { transmitted.push_back(data); });
 
-    tx.sendData(Bytes{0x01});
-    tx.sendData(Bytes{0x02});
+    tx.sendDataWithFlags(Bytes{0x01}, v2::Flags::NONE);
+    tx.sendDataWithFlags(Bytes{0x02}, v2::Flags::NONE);
     if (transmitted.size() != 2) FAIL("Expected 2 initial transmissions");
     if (tx.txMoveEpoch() != 0) FAIL("Epoch must start at 0");
 
@@ -903,7 +903,7 @@ bool test_move_epoch_bump_on_cw_abort_same_rate() {
     if (tx.txMoveEpoch() != 1)
         FAIL("CW-change abort dropping live payload must bump the epoch");
 
-    tx.sendData(Bytes{0x03});  // first frame of the new era at the advanced base
+    tx.sendDataWithFlags(Bytes{0x03}, v2::Flags::NONE);  // first frame of the new era at the advanced base
     {
         auto f = v2::DataFrame::deserialize(transmitted.back());
         if (!f) FAIL("Post-abort frame did not parse");
@@ -1005,15 +1005,15 @@ bool test_move_epoch_stale_ack_ignored() {
     std::vector<Bytes> transmitted;
     tx.setTransmitCallback([&](const Bytes& data) { transmitted.push_back(data); });
 
-    tx.sendData(Bytes{0x01});
-    tx.sendData(Bytes{0x02});
-    tx.sendData(Bytes{0x03});
+    tx.sendDataWithFlags(Bytes{0x01}, v2::Flags::NONE);
+    tx.sendDataWithFlags(Bytes{0x02}, v2::Flags::NONE);
+    tx.sendDataWithFlags(Bytes{0x03}, v2::Flags::NONE);
 
     // Rate-change abort => epoch 1, rewind, re-send new content under seqs 0..2.
     tx.setCodeRate(CodeRate::R1_2);
-    tx.sendData(Bytes{0x11});
-    tx.sendData(Bytes{0x12});
-    tx.sendData(Bytes{0x13});
+    tx.sendDataWithFlags(Bytes{0x11}, v2::Flags::NONE);
+    tx.sendDataWithFlags(Bytes{0x12}, v2::Flags::NONE);
+    tx.sendDataWithFlags(Bytes{0x13}, v2::Flags::NONE);
     if (tx.getAvailableSlots() != 1)
         FAIL("Expected 3 frames in flight after the post-abort refill");
 
@@ -1270,7 +1270,7 @@ bool test_timeout_retransmit() {
     tx.setTransmitCallback([&](const Bytes& data) { transmitted.push_back(data); });
 
     // Send one frame
-    tx.sendData(Bytes{0x01});
+    tx.sendDataWithFlags(Bytes{0x01}, v2::Flags::NONE);
 
     // Initial transmission
     if (transmitted.size() != 1)
@@ -1306,7 +1306,7 @@ bool test_timeout_repair_retransmits_only_missing_slot_and_resets_timer() {
     tx.setTransmitCallback([&](const Bytes& data) { transmitted.push_back(data); });
 
     for (int i = 0; i < 3; i++) {
-        if (!tx.sendData(Bytes{static_cast<uint8_t>(i)}))
+        if (!tx.sendDataWithFlags(Bytes{static_cast<uint8_t>(i)}, v2::Flags::NONE))
             FAIL("Failed to send DATA seq=" + std::to_string(i));
     }
     if (transmitted.size() != 3)
@@ -1365,7 +1365,7 @@ bool test_timeout_window_retransmits_as_one_batch_when_callback_present() {
     });
 
     for (int i = 0; i < 4; i++) {
-        if (!tx.sendData(Bytes{static_cast<uint8_t>(i)}))
+        if (!tx.sendDataWithFlags(Bytes{static_cast<uint8_t>(i)}, v2::Flags::NONE))
             FAIL("Failed to send DATA seq=" + std::to_string(i));
     }
     if (transmitted.size() != 4)
@@ -1409,7 +1409,7 @@ bool test_deferred_timeout_cancel_preserves_retry_and_karn_state() {
         [&](const std::vector<Bytes>& frames) { intents = frames; });
     tx.setDeferredTimeoutCommitEnabled(true);
 
-    if (!tx.sendData(Bytes{0x51}) || initial.size() != 1)
+    if (!tx.sendDataWithFlags(Bytes{0x51}, v2::Flags::NONE) || initial.size() != 1)
         FAIL("failed to seed one live DATA identity");
     const Bytes identity = initial.front();
     if (SelectiveRepeatARQTestAccess::retryCount(tx, identity) != 0 ||
@@ -1481,7 +1481,7 @@ bool test_deferred_timeout_cancel_cannot_terminal_fail_without_commit() {
         if (!success) failed = true;
     });
 
-    if (!tx.sendData(Bytes{0x61}) || initial.size() != 1)
+    if (!tx.sendDataWithFlags(Bytes{0x61}, v2::Flags::NONE) || initial.size() != 1)
         FAIL("failed to seed terminal-boundary fixture");
     const Bytes identity = initial.front();
 
@@ -1536,7 +1536,7 @@ bool test_ack_progress_accessor_counts_and_dedups() {
         FAIL("initial progress sentinel should be -1 (no ack yet)");
 
     for (int i = 0; i < 4; i++) {
-        if (!tx.sendData(Bytes{static_cast<uint8_t>(i)}))
+        if (!tx.sendDataWithFlags(Bytes{static_cast<uint8_t>(i)}, v2::Flags::NONE))
             FAIL("Failed to send DATA seq=" + std::to_string(i));
     }
 
@@ -1587,9 +1587,9 @@ bool test_defer_pending_retransmits_gates_slot_rto() {
     std::vector<Bytes> transmitted;
     tx.setTransmitCallback([&](const Bytes& data) { transmitted.push_back(data); });
 
-    if (!tx.sendData(Bytes{0xAA}))
+    if (!tx.sendDataWithFlags(Bytes{0xAA}, v2::Flags::NONE))
         FAIL("Failed to send first DATA frame");
-    if (!tx.sendData(Bytes{0xBB}))
+    if (!tx.sendDataWithFlags(Bytes{0xBB}, v2::Flags::NONE))
         FAIL("Failed to send second DATA frame");
     transmitted.clear();
 
@@ -1635,7 +1635,7 @@ bool test_max_retries_failure() {
     });
 
     // Send one frame
-    tx.sendData(Bytes{0x01});
+    tx.sendDataWithFlags(Bytes{0x01}, v2::Flags::NONE);
 
     // Timeout twice (exceeds max_retries=2)
     tx.tick(150);  // Retry 1
@@ -1689,7 +1689,7 @@ bool test_full_exchange() {
         while (!tx.isReadyToSend()) {
             // Wait for ACKs if window full
         }
-        tx.sendData(Bytes{static_cast<uint8_t>(i)});
+        tx.sendDataWithFlags(Bytes{static_cast<uint8_t>(i)}, v2::Flags::NONE);
     }
 
     // All frames should be received
@@ -1969,13 +1969,13 @@ bool test_transmit_round_timeout_shrinks_live_tail_after_rtt_sample() {
     // Establish RTT-estimator state first. setAckTimeout() with the SAME value preserves
     // that estimator, so this proves the per-round override is a distinct mechanism
     // and still wins after a real sample exists.
-    if (!tx.sendData(Bytes{0x11}))
+    if (!tx.sendDataWithFlags(Bytes{0x11}, v2::Flags::NONE))
         FAIL("failed to send RTT-training frame");
     tx.tick(200);
     auto first_ack = v2::ControlFrame::makeAck("RX1", "TX1", 0);
     tx.onFrameReceived(first_ack.serialize());
 
-    if (!tx.sendData(Bytes{0x22}))
+    if (!tx.sendDataWithFlags(Bytes{0x22}, v2::Flags::NONE))
         FAIL("failed to send tail frame");
     if (transmitted.size() != 2)
         FAIL("test setup should have exactly two first transmissions");
@@ -2018,7 +2018,7 @@ bool test_changed_ack_timeout_restarts_rtt_estimator() {
     std::vector<Bytes> transmitted;
     tx.setTransmitCallback([&](const Bytes& data) { transmitted.push_back(data); });
 
-    if (!tx.sendData(Bytes{0x11}))
+    if (!tx.sendDataWithFlags(Bytes{0x11}, v2::Flags::NONE))
         FAIL("failed to send RTT-training frame");
     tx.tick(200);
     tx.onFrameReceived(v2::ControlFrame::makeAck("RX1", "TX1", 0).serialize());
@@ -2030,7 +2030,7 @@ bool test_changed_ack_timeout_restarts_rtt_estimator() {
     if (tx.ackTimeoutForFrameCount(1) != 3000)
         FAIL("changed timeout did not take effect over the old regime's RTT state");
 
-    if (!tx.sendData(Bytes{0x22}))
+    if (!tx.sendDataWithFlags(Bytes{0x22}, v2::Flags::NONE))
         FAIL("failed to send frame after the crossing");
     tx.tick(2999);
     if (transmitted.size() != 2)
@@ -2056,7 +2056,7 @@ bool test_transmitted_frame_timeout_does_not_rearm_unsent_hole() {
     std::vector<Bytes> transmitted;
     tx.setTransmitCallback([&](const Bytes& data) { transmitted.push_back(data); });
 
-    if (!tx.sendData(Bytes{0x10}) || !tx.sendData(Bytes{0x20}))
+    if (!tx.sendDataWithFlags(Bytes{0x10}, v2::Flags::NONE) || !tx.sendDataWithFlags(Bytes{0x20}, v2::Flags::NONE))
         FAIL("failed to seed two live slots");
 
     // Put both original timers near expiry, then commit only seq0 to the new physical
@@ -2109,12 +2109,12 @@ bool test_transmitted_round_suspends_wrapped_window_slots() {
     // Advance the logical base to 14. seqToSlot uses the fixed 16-entry ring, so the
     // next live window occupies physical indices 14,15,0,1 rather than [0,4).
     for (uint16_t seq = 0; seq < 14; ++seq) {
-        if (!tx.sendData(Bytes{static_cast<uint8_t>(seq)}))
+        if (!tx.sendDataWithFlags(Bytes{static_cast<uint8_t>(seq)}, v2::Flags::NONE))
             FAIL("failed to advance the TX base for wrapped-slot setup");
         auto ack = v2::ControlFrame::makeAck("RX1", "TX1", seq);
         tx.onFrameReceived(ack.serialize());
     }
-    if (!tx.sendData(Bytes{0xA0}) || !tx.sendData(Bytes{0xB0}))
+    if (!tx.sendDataWithFlags(Bytes{0xA0}, v2::Flags::NONE) || !tx.sendDataWithFlags(Bytes{0xB0}, v2::Flags::NONE))
         FAIL("failed to seed wrapped live slots seq14/15");
     const Bytes seq14_frame = transmitted[14];
 
@@ -2145,7 +2145,7 @@ bool test_waiting_rebase_unsuspends_near_expiry_base() {
     tx.setCallsigns("TX1", "RX1");
     std::vector<Bytes> transmitted;
     tx.setTransmitCallback([&](const Bytes& data) { transmitted.push_back(data); });
-    if (!tx.sendData(Bytes{0x10}) || !tx.sendData(Bytes{0x20}))
+    if (!tx.sendDataWithFlags(Bytes{0x10}, v2::Flags::NONE) || !tx.sendDataWithFlags(Bytes{0x20}, v2::Flags::NONE))
         FAIL("failed to seed rebase suspension setup");
 
     tx.tick(900);  // base seq0 has only 100 ms left
@@ -2862,7 +2862,7 @@ bool test_nack_with_bitmap_resends_the_whole_frame() {
     ByteChannel channel;
     tx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
 
-    if (!tx.sendData(Bytes(50, 0x24))) {
+    if (!tx.sendDataWithFlags(Bytes(50, 0x24), v2::Flags::NONE)) {
         FAIL("initial send failed");
     }
     if (channel.size() != 1) {

@@ -447,9 +447,6 @@ void Connection::abort() {
 
 void Connection::abortTxNow() {
     const bool aborting_disconnect_teardown = disconnect_teardown_active_;
-    const bool had_pending_payload =
-        !queued_payloads_.empty() || !pending_tx_fragments_.empty() ||
-        !outbound_message_tx_records_.empty() || arq_.getTxInFlightBytes() > 0;
     auto failed_message_records = detachOutboundMessageRecords();
 
     // Cancel all outbound ARQ activity (data retransmit timers, delayed ACK repeats,
@@ -501,9 +498,6 @@ void Connection::abortTxNow() {
         state_ == ConnectionState::CONNECTING ||
         state_ == ConnectionState::DISCONNECTING) {
         emitFailedMessageRecords(failed_message_records);
-        if (had_pending_payload && on_message_sent_) {
-            on_message_sent_(false);
-        }
         enterDisconnected("TX aborted");
         return;
     }
@@ -511,60 +505,10 @@ void Connection::abortTxNow() {
     // Connected state remains established; only outbound transfer is aborted.
     if (state_ == ConnectionState::CONNECTED) {
         emitFailedMessageRecords(failed_message_records);
-        if (had_pending_payload && on_message_sent_) {
-            on_message_sent_(false);
-        }
     }
 
     LOG_MODEM(INFO, "Connection: TX abort applied (state=%s)",
               connectionStateToString(state_));
-}
-
-void Connection::setForcedFrameCodewords(int cw_count, bool forced) {
-    cw_count = v2::sanitizeFixedFrameCodewords(cw_count);
-    const uint8_t previous_forced_cw = config_.forced_cw_count;
-    const bool logical_cw_changed = cw_count != data_frame_cw_count_;
-    const bool force_policy_changed =
-        forced && static_cast<uint8_t>(cw_count) != previous_forced_cw;
-    if (!logical_cw_changed && !force_policy_changed) {
-        return;
-    }
-
-    // This public operator/configuration API must not bypass applyDataMode() and
-    // re-grid the ARQ window underneath a fragmented message. Reject the runtime
-    // change while any DATA operation owns the current geometry. Startup calls
-    // and clean file-group boundaries remain admissible.
-    if (hasGeometryBoundDataOperation()) {
-        LOG_MODEM(WARN,
-                  "Connection: Refusing fixed-CW override %d while a DATA operation owns the current geometry",
-                  cw_count);
-        return;
-    }
-
-    if (forced) {
-        // Operator override: initiator embeds in CONNECT.data_frame_cw_count
-        // so responder honors and echoes via CONNECT_ACK. One-sided
-        // propagation — caller only needs to set this on one peer.
-        config_.forced_cw_count = static_cast<uint8_t>(cw_count);
-    }
-    // Note: !forced is the boot-time default path (host wiring up encoder/
-    // decoder before connection). It MUST NOT touch config_.forced_cw_count
-    // or every connect would advertise the default as a forced override
-    // and bypass auto-pick on the responder.
-
-    if (logical_cw_changed) {
-        data_frame_cw_count_ = cw_count;
-        config_.fixed_frame_codewords = cw_count;
-    }
-
-    const bool bounded_variable_mc_dpsk = usesBoundedVariableMCDPSKFrames();
-    if (isOFDMMode(negotiated_mode_) || bounded_variable_mc_dpsk) {
-        // Re-evaluate the ARQ's physical geometry and timing even when the
-        // logical CW is unchanged.
-        configureArqForCurrentDataMode();
-    }
-
-    LOG_MODEM(INFO, "Connection: Fixed data frame CW count set to %d", data_frame_cw_count_);
 }
 
 // Responder handshake confirmation (BUG-RESPONDER-HANDSHAKE-NEVER-CONFIRMS):
@@ -838,14 +782,13 @@ uint32_t Connection::modeChangeRetryMs() const {
 
     // Wide OFDM already has a field-proven one-physical-frame timing policy with
     // the required audio/decode margin and an 8 s floor.  Evaluate that policy at
-    // the actual control profile (QPSK/DQPSK R1/4, one frame, one CW), rather than
+    // the actual control profile (QPSK R1/4, one frame, one CW), rather than
     // at the current DATA modulation/rate/window.  At the production QPSK control
     // geometry this is 8,000 ms: safely above the observed 3.85-5.06 s key-up->ACK
     // decode paths, yet 5.6x shorter than the unrelated 44.75 s DATA-window scalar.
     uint64_t control_decode_floor_ms = control_round_trip_ms;
     if (negotiated_mode_ == WaveformMode::OFDM_CHIRP) {
-        const Modulation control_mod =
-            wideOFDMControlModulationForData(data_modulation_);
+        const Modulation control_mod = kWideOFDMControlModulation;
         control_decode_floor_ms = connection_policy::computeWideOFDMAckTimeoutMs(
             control_mod,
             CodeRate::R1_4,
@@ -913,8 +856,7 @@ uint32_t Connection::disconnectRetryIntervalMs() const {
             std::max<uint64_t>(exchange_ms, DISCONNECT_RETRANSMIT_FLOOR_MS), 0xFFFFFFFFull));
     }
 
-    const Modulation control_mod =
-        wideOFDMControlModulationForData(data_modulation_);
+    const Modulation control_mod = kWideOFDMControlModulation;
     const uint64_t physical_deadline_ms =
         connection_policy::computeWideOFDMAckTimeoutMs(
             control_mod, CodeRate::R1_4, /*window_size=*/1,
@@ -1274,9 +1216,6 @@ void Connection::enterDisconnected(const std::string& reason) {
               old_remote.c_str(), reason.c_str());
 
     emitFailedMessageRecords(failed_message_records);
-    if (!failed_message_records.empty() && on_message_sent_) {
-        on_message_sent_(false);
-    }
     if (on_disconnected_) {
         on_disconnected_(reason);
     }
