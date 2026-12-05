@@ -1,5 +1,10 @@
 # LDPC lifting-Z: derive in code via the BURST_HEADER descriptor (2026-05-30)
 
+> **Note 2026-12-05 (historical design, left as written):** `SimulatedStation` was retired
+> 2026-05-30 with `cli_simulator`; the `ULTRA_LDPC_Z` knob went 2026-08-02, the Z=81 receive paths
+> 2026-11-29 and the last Z=81 plumbing 2026-12-04: Z=27 (n = 648) is the only lifting size, and
+> the descriptor's payload byte still carries 27, unread (CHANGELOG 2026-12-04).
+
 **Goal:** kill the 16 scattered `getenv("ULTRA_LDPC_Z")` reads. Replace them with ONE
 code policy → the BURST_HEADER descriptor (the wire contract) → every consumer reads the
 descriptor (RX) or the policy-set member (TX). Z stops being a process-global static flag

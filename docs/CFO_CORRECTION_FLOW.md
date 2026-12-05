@@ -1,28 +1,49 @@
 # CFO Correction Flow - Complete Reference
 
-This document describes the complete CFO (Carrier Frequency Offset) correction flow, including the fading-channel correction loop and the 2026-02-12 verification tooling updates.
+This document describes the complete CFO (Carrier Frequency Offset) correction flow: the chirp
+coarse estimate, the CFO tracker (`sync::CFOTracker`) that owns the cached value, the LTS residual
+correction, the frame-level CPE measurement, CFO step acquisition, and the feedback loop.
 
-**Status:** Working and verified (100% CW on AWGN, 100% CW on good fading, ~83% on moderate)
+**Last checked against the code:** 2026-12-05 (after the 2026-12-04/05 deletions: the Hilbert
+pre-corrector R16, Schmidl-Cox R3, the decision-directed tracker, the single-chirp `ChirpSync`
+API, `cli_simulator`). Code references are by function / class name; the OFDM decode file
+`streaming_ofdm_decode.cpp` is being decomposed, so its line numbers move.
+
+**Status (dated 2026-02-12):** "Working and verified (100% CW on AWGN, 100% CW on good fading,
+~83% on moderate)" - measured on the retired `cli_simulator` with differential OFDM. The current
+proof is the GUI gate with a dial offset (`--cfo-hz`, `--cfo-profile`, `--cfo-step`) and the CTests
+listed under "Tests" below.
 
 ---
 
 ## Overview
 
-CFO correction has THREE runtime stages:
-1. **Chirp-based coarse estimation** — during handshake (dual chirp preamble)
-2. **LTS-based residual correction** — per frame (training symbol phase comparison)
-3. **Pilot-based tracking** — per symbol (pilot carrier phase differences)
+CFO correction runs in these stages:
+1. **Chirp-based coarse estimation** — dual chirp (`ChirpSync::detectDualChirp`) at the handshake,
+   on every chirp-carrying group start (connect, RTO resend, after an unclean group) and on MC-DPSK
+   frames. Acquisition range +-100 Hz wideband, +-50 Hz narrowband (`sync/cfo_acquisition.hpp`,
+   INV-CFO-008).
+2. **CFO tracker** (`StreamingDecoder::cfo_tracker_`, `sync::CFOTracker`) — the single owner of the
+   cached CFO every frame starts from: chirp arbitration (drift clamp, chirp-median session
+   reference, CFO step acquisition INV-CFO-007), certification and revocation by decode outcomes.
+3. **LTS residual correction** — per OFDM frame, only when the prior is UNCERTIFIED
+   (`src/ofdm/lts_cfo_update.hpp`).
+4. **Per-symbol CPE** — the common-phase correction derotates the channel estimate per data
+   symbol (phase only; the per-symbol pilot CFO tracker is disabled), and the CPE trajectory gives
+   a frame-level CFO measurement (`src/ofdm/cpe_cfo.hpp`) used to certify control frames.
 
-Plus a **feedback loop** that propagates corrections back to the cached CFO.
+Plus a **feedback loop**: after each OFDM frame the demodulator's CFO is stored back into the
+tracker (`CFOTracker::ingestPilotCfo`), so the next frame starts from the corrected value.
 
 ```
-                    HANDSHAKE                    CONNECTED MODE (per frame)
-                    ─────────                    ──────────────────────────
+                    HANDSHAKE / CHIRP GROUP START          CONNECTED MODE (per OFDM frame)
+                    ─────────────────────────────          ───────────────────────────────
 
- Chirp Detection ──→ coarse CFO ──→ cached    ──→ LTS residual fix ──→ Pilot tracking
- (up/down gap)       (±100 Hz)     last_cfo_      (±5 Hz range)        (per-symbol)
-                                      ↑                                      │
-                                      └──────── CFO feedback loop ───────────┘
+ Chirp Detection ──→ coarse CFO ──→ CFOTracker       ──→ LTS residual fix ──→ CPE per symbol
+ (up/down gap)       (±100 Hz)     (cfo_tracker_)        (uncertified prior    (phase only;
+                                     ↑    ↑               only, |r| < 5 Hz)     frame CPE slope)
+                                     │    └─ certify / revoke by decode outcome      │
+                                     └──────── ingestPilotCfo (feedback) ────────────┘
 ```
 
 ---
@@ -34,7 +55,7 @@ Plus a **feedback loop** that propagates corrections back to the cached CFO.
 On fading channels, multipath distorts the chirp waveform. The up-chirp and down-chirp correlation peaks shift by different amounts due to frequency-selective fading. This causes a **false CFO estimate** (e.g., -1.4 Hz when actual CFO is 0 Hz).
 
 Before the fix, this wrong CFO was:
-1. Stored as `last_cfo_` in StreamingDecoder during handshake
+1. Stored as `last_cfo_` in StreamingDecoder during handshake (now the `CFOTracker`, see below)
 2. Re-injected into every subsequent frame via `waveform_->setFrequencyOffset(sync_cfo_)`
 3. Never corrected — the feedback loop didn't exist
 
@@ -46,33 +67,41 @@ Before the fix, this wrong CFO was:
 
 ### Impact of wrong CFO
 
-A 1.4 Hz error with 1280-sample symbols at 48 kHz causes:
+A 1.4 Hz error with 1280-sample symbols at 48 kHz (the 2026-02 geometry; the production symbol is
+now FFT 1024 + CP 96 = 1120 samples, 23.3 ms: 11.8° per symbol) causes:
 - Phase drift per symbol: `2π × 1.4 × 1280 / 48000 ≈ 0.234 rad ≈ 13.4°`
 - After 10 data symbols: **134° total drift**
 - After 25 data symbols (full frame): **335° total drift**
-- DQPSK decision boundary: 45° → fails after ~3 symbols of accumulation
+- DQPSK decision boundary: 45° → fails after ~3 symbols of accumulation (OFDM carried DQPSK
+  then; it is coherent-only since 2026-05-31, where the CPE correction absorbs a slowly growing
+  common phase but a wrong CFO still costs EVM and LLR reliability)
 
-### The fix (three parts)
+### The fix (three parts, 2026-02-03; current locations)
 
-1. **LTS residual CFO estimation** (`channel_equalizer.cpp`): Compare H estimates from 2 LTS training symbols. Phase rotation across all carriers = residual CFO.
-2. **CFO feedback loop** (`ofdm_chirp_waveform.cpp` + `streaming_decoder.cpp`): After demodulation, propagate pilot-corrected CFO back to cached value.
+1. **LTS residual CFO estimation** (`OFDMDemodulator::Impl::estimateChannelFromLTS`, `src/ofdm/channel_equalizer_lts.cpp`; `channel_equalizer.cpp` was split 2026-05-08): Compare H estimates from 2 LTS training symbols. Phase rotation across all carriers = residual CFO. Since 2026-11-08 applied only to an uncertified prior (Stage 2).
+2. **CFO feedback loop** (`OFDMChirpWaveform::process` + `CFOTracker::ingestPilotCfo` at every OFDM decode site of the StreamingDecoder): After demodulation, propagate the corrected CFO back to the cached value.
 3. **Re-process training** with corrected CFO for accurate channel estimate.
 
 ---
 
 ## Detailed Code Flow
 
-### Stage 1: Chirp-Based Coarse CFO (Handshake Only)
+### Stage 1: Chirp-Based Coarse CFO
 
-**When:** During PING/PONG and CONNECT handshake (full preamble with dual chirp)
+**When:** PING/PONG and CONNECT handshake, every MC-DPSK frame, and connected OFDM group starts
+that carry a chirp (connect, RTO resend, the descriptor after an unclean group; warm group starts
+carry none since 2026-11-09, see "Structure acquisition" below)
 
-**File:** `src/sync/chirp_sync.hpp`
+**File:** `src/sync/chirp_sync.hpp` — `ChirpSync::detectDualChirp` (and its wrapper
+`detectDualChirpWithEarlierRecovery`). The legacy single-chirp API (`detect`, `detectRobust` /
+`detectCFOTolerant`, `estimateCFO`, `detectWithCFO`) was deleted 2026-12-05 (CHANGELOG "126 dead
+core functions"); the dual chirp is the only chirp CFO estimator.
 
 ```
-Up-chirp (300→2700 Hz) detected at position up_pos
-Down-chirp (2700→300 Hz) detected at position down_pos
+Up-chirp (300→2700 Hz, 500 ms) detected at position up_pos
+Down-chirp (2700→300 Hz, 500 ms, after a 100 ms gap) detected at position down_pos
 
-expected_gap = chirp_len + gap_samples    (28800 samples)
+expected_gap = chirp_len + gap_samples    (24000 + 4800 = 28800 samples)
 actual_gap = down_pos - up_pos
 gap_error = actual_gap - expected_gap
 
@@ -82,57 +111,133 @@ where cfo_to_samples = sample_rate / chirp_rate = 48000 / 4800 = 10 samples/Hz
 
 **Why dual chirp works:** Up-chirp peak shifts LEFT by CFO×10 samples. Down-chirp peak shifts RIGHT by CFO×10 samples. The gap changes by 2×CFO×10.
 
+**Range (INV-CFO-008):** a reading beyond `cfoAcquisitionRangeHzForChirp(f_start, f_end)` is
+rejected: +-100 Hz (`kCfoAcquisitionRangeHz`) for the wideband chirp, +-50 Hz
+(`kNarrowbandCfoAcquisitionRangeHz`) for a chirp sweeping <= 500 Hz. The same range is used by the
+PING's chirp signature, the tone ACK's no-prior search and the MC-DPSK training refinement's clamp
+(`sync/cfo_acquisition.hpp`; never a second literal).
+
 **Accuracy:** sub-0.1 Hz on a single path (time-bandwidth 1200). On multipath the estimate can
 carry a PHANTOM: when the dominant path differs between the up- and down-chirp (0.6 s apart), one
 peak moves by up to the delay spread τ, i.e. an error of up to τ/(2κ) Hz (κ = 10 samples/Hz):
-2.4 Hz for ITU Moderate's 1 ms, bounded by CP/(2κ) = 4.8 Hz for any decodable link.
+2.4 Hz for ITU Moderate's 1 ms. Two bounds are in use: the LTS stage's prior is bounded by
+CP/(2κ) = 4.8 Hz (a link OFDM can decode has τ <= CP, `lts_cfo::uncertifiedPriorSigmaHz`), and the
+tracker's phantom bound is the 2 ms ITU Poor design delay × sweep rate / 2 = 4.8 Hz wideband, 0.5 Hz
+narrowband (`signal_policy::chirpMultipathPhantomBoundHz`, `StreamingDecoder::chirpPhantomBoundHz`).
 
 **Acceptance (2026-11-08, INV-CFO-005):** a low-correlation chirp is clamped only to a MEASURED
 tracked value (`CFOTracker::established()`); a fresh tracker accepts it. The connected search
-window starts κ·100 Hz = 1000 samples before the post-frame floor (INV-CHIRP-003): a positive CFO
-moves the up-chirp peak EARLIER than the chirp's first sample.
+window starts κ·100 Hz = 1000 samples before the post-frame floor (INV-CHIRP-003,
+`SyncController::kChirpCfoPeakLeadSamples`): a positive CFO moves the up-chirp peak EARLIER than
+the chirp's first sample. The full arbitration (drift clamp, chirp median, CFO step) is in
+"The CFO Tracker" below.
 
 **No pre-shift (2026-11-08, INV-CFO-004):** the decoder does not pre-shift OFDM frames; the
-demodulator's NCO applies the full CFO, and its pilot/LTS estimate is the frame's total CFO
-(`CFOTracker::ingestPilotCfo`). The Hilbert pre-corrector and its `ULTRA_CFO_PRECORRECT` knob were
-deleted 2026-12-04 (R16). MC-DPSK removes the CFO inside its per-carrier correlator.
+demodulator's NCO applies the full CFO, and its LTS-corrected estimate is the frame's total CFO
+(`CFOTracker::ingestPilotCfo`). The Hilbert pre-corrector (`FrameDemodulator`) and its
+`ULTRA_CFO_PRECORRECT` knob were deleted 2026-12-04 (R16). MC-DPSK removes the CFO inside its
+per-carrier correlator (`demodulateOneSymbol`, continuous across the frame and burst continuations).
 
-**Storage path:**
+**Storage path** (`StreamingDecoder::searchForSync`, `src/gui/modem/streaming_sync_acquisition.cpp`):
 ```
-chirp_sync.detectDualChirp() → result.cfo_hz
-  → StreamingDecoder stores as last_cfo_
-  → Passed to waveform via setFrequencyOffset()
-  → Demodulator stores as freq_offset_hz, sets chirp_cfo_estimated = true
+ChirpSync::detectDualChirp() → result.cfo_hz   (via OFDMChirpWaveform / MCDPSKWaveform::detectSync)
+  → cfo_tracker_.noteTrustedChirp(cfo, corr)     (votes in the session median if corr >= 0.85)
+  → cfo_tracker_.seedFromChirp(...)              (idle / cold / MC-DPSK / narrow)
+     or seedFromChirpConnectedAnchor(...)        (connected full OFDM anchor)
+  → sync_cfo_ = accepted value; cfo_tracker_.store(sync_cfo_)
+     (storeProvisional below CORR_DETECT_THRESHOLD on an unestablished tracker,
+      BUG-WEAK-CHIRP-ESTABLISHES-CFO)
+  → decode: waveform_->setFrequencyOffset(decode_cfo)
+  → OFDMChirpWaveform::process() → demodulator_->setFrequencyOffsetWithPhase(cfo, phase)
+  → OFDMDemodulator::Impl: freq_offset_hz = cfo, chirp_cfo_estimated = true
 ```
 
-**Structure acquisition (`ULTRA_BURST_ACQ=structure`, 2026-11-08).** Connected group starts
-carry no chirp, so there is no chirp CFO for them. The structure lock reports the TRACKED CFO
+**Structure acquisition (2026-11-08; the only connected group-start search since 2026-12-04,
+R15 deleted `ULTRA_BURST_ACQ`).** Connected group starts carry no chirp, so there is no chirp CFO
+for them. The structure lock (`OFDMChirpWaveform::detectFrameStructure`) reports the TRACKED CFO
 (`cfo_tracker_.tracked()`) as its CFO and uses it as the detector's known CFO (the χ statistic
-tolerates a ±3 Hz unknown residual, test `FrameStructureDetector` §4);
-`seedFromChirpConnectedAnchor` keeps the warm value, and Stage 2 below refines it per frame
+tolerates a ±3 Hz unknown residual, test `FrameStructureDetector` §4); a connected full anchor
+keeps the warm value (`seedFromChirpConnectedAnchor`), and Stage 2 below refines it per frame
 exactly as after a warm chirp lock.
 
 **The burst's own CFO when the tracker holds no measurement (2026-11-12,
 BUG-STRUCTURE-ACQ-DROPS-CFO).** Both preamble-less detectors also measure the CFO of the burst
 they lock: structure acquisition from the LTS1->LTS2 rotation in the frequency domain (the χ
-statistic is blind to it; unambiguous to ±fs/(2 L) = ±21.4 Hz), the light-LTS sync from the
-Schmidl-Cox rotation of the pair (marker removed; within ±fs/(4 L) = ±10.7 Hz of the value it
-searched at). They report it as `SyncResult::measured_cfo_hz` beside `cfo_hz` (the known value).
-`searchForSync` uses it as the Stage-1 estimate only when `CFOTracker::established()` is false -
-a cold decoder, a receiver that joined without a handshake (`ultra prx`, monitors) - exactly as
-the chirp under INV-CFO-005; a burst that then fails revokes it (INV-CFO-006). A session's
-receiver always holds the handshake's CFO, so its path is unchanged. Before: a cold decoder
-searched and demodulated at the default 0 Hz, and the LTS stage below may not correct more than
-the 5 Hz phantom bound (`measure_ack_fer --cfo-hz 7.3`, cold per frame: 0/10 -> 9/10, the same as
-at 0 Hz; `ultra prx` with structure acquisition on a 12 kHz recording at 18 dB: 0/4 -> 4/4 at
-+7.3 and -15 Hz). Beyond ±21.4 Hz the structure measurement aliases: a monitor that may be
-mistuned further keeps chirp acquisition (`preferChirpAcquisitionWithoutHandshake`).
+statistic is blind to it; unambiguous to ±fs/(2 L) = ±21.4 Hz), the warm light-LTS sync
+(`OFDMChirpWaveform::detectDataSync`, its own S-C-style LTS-pair correlation; the Schmidl-Cox mode
+and its code were deleted 2026-12-04, R3) from the rotation of the pair (marker removed; within
+±fs/(4 L) = ±10.7 Hz of the value it searched at). They report it as `SyncResult::measured_cfo_hz`
+beside `cfo_hz` (the known value). `searchForSync` uses it as the Stage-1 estimate only when
+`CFOTracker::established()` is false - a cold decoder, a receiver that joined without a handshake
+(`ultra prx`, monitors) - exactly as the chirp under INV-CFO-005; a burst that then fails revokes it
+(INV-CFO-006). A session's receiver always holds the handshake's CFO, so its path is unchanged.
+Before: a cold decoder searched and demodulated at the default 0 Hz, and the LTS stage below may
+not correct more than the 5 Hz phantom bound (`measure_ack_fer --cfo-hz 7.3`, cold per frame:
+0/10 -> 9/10, the same as at 0 Hz; `ultra prx` with structure acquisition on a 12 kHz recording at
+18 dB: 0/4 -> 4/4 at +7.3 and -15 Hz). Beyond ±21.4 Hz the structure measurement aliases: a
+handshake-less receiver keeps chirp acquisition (`sync::preferChirpAcquisitionWithoutHandshake()`,
+a process flag since R15).
+
+### The CFO Tracker (`sync::CFOTracker`, `src/sync/cfo_tracker.hpp/.cpp`)
+
+The tracker replaced the decoder's `last_cfo_` (refactor §7 C-CFO-1). The chirp, LTS and CPE
+stages are ESTIMATORS; the tracker owns the cached value and its arbitration. State:
+- `tracked()` — the CFO the next frame starts from (read as the known CFO at acquisition);
+- `established()` — the value came from a measurement since the last `reset()` (a flag, never
+  `|CFO| > ε`: a true 0 Hz is established too);
+- `pilotSeeded()` — CERTIFIED: a decoded outcome proved the value since the last reset/revoke (the
+  name is historical; feeding a residual never certifies);
+- the certified snapshot, the session reference and the session's chirp readings (newest five).
+
+**Chirp arbitration** (`seedFromChirp`, `seedFromChirpConnectedAnchor`):
+- **Drift clamp** (`signal_policy::limitConnectedCFODrift`, `kMaxSyncCFODriftHz` = 1 Hz): a chirp
+  more than 1 Hz from the reference is replaced by the reference when the tracker is established
+  AND (the chirp's correlation is below `kChirpTrustCorr` = 0.85, at every stage including the
+  PING, OR the link is connected). An unestablished tracker accepts every chirp (INV-CFO-005).
+- **Clamp reference** (`clampReference`, INV-CFO-006 amended 2026-11-25): certified → the tracked
+  value; uncertified with at least three chirp readings → their MEDIAN; otherwise the tracked value.
+- **Connected full anchor** (`signal_policy::connectedAnchorCFOSeed`, BUG-ANCHOR-CFO-KILL): once
+  certified, a connected OFDM re-anchor is a timing event; the warm value is kept and the chirp's
+  CFO discarded. Before the first certificate the cold rules above apply.
+- **CFO step (INV-CFO-007, 2026-12-01):** a reading beyond the phantom bound of the reference is a
+  false peak or a real change of the link's frequency, never a phantom. An idle receiver takes it;
+  a connected one holds it ONE reading (`pending_step_cfo_`) and, when the next reading is also
+  beyond the bound and agrees with it within 2 × the bound, adopts it as the measurement AND the
+  session reference, dropping the old certificate and readings (`confirmStepLocked` /
+  `adoptStepLocked`). A connected MC-DPSK compact first frame that fails at the held value is
+  re-demodulated at its own chirp's reading; a CRC pass proves the step at once
+  (`StreamingDecoder::decodeMcDpskCompactFirstFrame` → `CFOTracker::adoptDecodedStep`).
+- **Sender side of a step:** an ACK carries no chirp. A CRC-proven tone ACK decoded beyond the
+  tracked value's bound re-centres the following ACK searches on its offset
+  (`StreamingDecoder::tone_ack_offset_hz_`); an armed ACK window that expired undetected widens the
+  next search to the whole acquisition range (`ToneBurstAckMonitor::consecutiveExpiredWindows`).
+  The ACK's offset is not stored in the tracker (half a Goertzel bin is coarser than the bound).
+
+**Session reference (INV-CFO-006).** At connect the engine seeds the handshake frame's own
+dual-chirp CFO (`ModemEngine::setKnownCFO` → `StreamingDecoder::setKnownCFO` → `store` +
+`setSessionReference`), gated on the flag `peer_cfo_known_` (BUG-PEER-CFO-ZERO-SENTINEL). Every
+later chirp at the trust correlation votes (`noteTrustedChirp`); the reference is the median of
+the newest five (an even count drops the oldest). Structure and warm-LTS syncs do not vote.
+
+**Certification and revocation by decode outcome:**
+- a burst group delivered whole → `applyBurstDecodeOutcome` certifies the tracked value;
+- a partial group → rolls back to the last certified value (none: back to the session reference);
+- a 0/N group, an unproven geometry or a hard abort (`applyBurstDecodeOutcome(0, N)`,
+  `reconcileUncertainBurstEnd`) → the certified snapshot if one exists, else the session reference,
+  else (no reference) the 0 Hz default, unestablished;
+- a decoded connected OFDM control frame certifies only when its CPE measurement is precise
+  enough (`cpe_cfo::certifies` and `cpe_cfo::confirms`, invariant 10 below), via `certifyWarm()`.
 
 ### Stage 2: LTS Residual CFO Correction (Per Frame)
 
-**When:** Every frame, during `processPresynced()` → `estimateChannelFromLTS()`
+**When:** Every OFDM frame, during `OFDMDemodulator::processPresynced()` →
+`OFDMDemodulator::Impl::estimateChannelFromLTS()`
 
-**File:** `src/ofdm/channel_equalizer.cpp` (in `estimateChannelFromLTS()`)
+**File:** `src/ofdm/channel_equalizer_lts.cpp` (in `estimateChannelFromLTS()`); the decision is
+`src/ofdm/lts_cfo_update.hpp`. The prior's state reaches the demodulator per frame:
+`StreamingDecoder::processWaveformForCodewords` → `OFDMChirpWaveform::setCfoPriorCertified(
+cfo_tracker_.pilotSeeded())` → `OFDMDemodulator::setCfoPriorSigmaHz` (0 = certified, else
+`lts_cfo::uncertifiedPriorSigmaHz` for this waveform's chirp and CP).
 
 **How it works (rewritten 2026-11-08):**
 1. Two LTS training symbols are processed through `toBaseband()` (with the current CFO)
@@ -140,23 +245,26 @@ mistuned further keeps chirp acquisition (`preferChirpAcquisitionWithoutHandshak
 3. Unit phase steps `unit(H[sym1] × conj(H[sym0]))` are summed: S over n carriers;
    coherence c = |S|/n, pair evidence χ = |S|²/n (~Exp(1) on noise)
 4. Residual r = arg(S) / (2π T_symbol); standard error σ_r = sqrt((1 − c⁴)/(2 n c²)) / (2π T)
-   (circular mean of wrapped-normal phase steps)
+   (circular mean of wrapped-normal phase steps); computed when n > 10 carriers
 5. Decision (`src/ofdm/lts_cfo_update.hpp`, `frameCorrectionHz`):
-   - **certified prior** (CFOTracker certified by a decoded frame since the last reset/revoke)
-     → no correction; the frame keeps the certified CFO, pilots + feedback carry drift;
-   - **uncertified prior** (fresh dual chirp, or revoked/rolled back) → correct by K·r iff
-     χ ≥ ln 1000 and |r| > t(n−1, 3σ)·σ_r (two-sided false-correction probability 0.27 %);
-     K = P/(P+R), P = (CP/(2κ√3))² — the CP-bounded dual-chirp multipath phantom, 2.77 Hz
-     for MEDIUM CP 96 and κ = 10 samples/Hz — so K ≈ 0.95–0.999;
-   - |r| ≥ 5 Hz is rejected (beyond the phantom bound CP/(2κ) = 4.8 Hz).
+   - **certified prior** (CFOTracker certified by a decoded outcome since the last reset/revoke)
+     → no correction; the frame keeps the certified CFO, the CPE correction and the per-frame
+     feedback carry drift;
+   - **uncertified prior** (fresh dual chirp, session reference, or revoked/rolled back) → correct
+     by K·r iff χ ≥ ln 1000 and |r| > t(n−1, 3σ)·σ_r (two-sided false-correction probability
+     0.27 %); K = P/(P+R), P = (CP/(2κ√3))² — the CP-bounded dual-chirp multipath phantom,
+     2.77 Hz for MEDIUM CP 96 and κ = 10 samples/Hz — so K ≈ 0.95–0.999;
+   - |r| ≥ 5 Hz is rejected (beyond the phantom bound CP/(2κ) = 4.8 Hz; logged "NOT applied
+     (beyond phantom bound)").
 6. After a correction the training symbols are re-processed with the corrected CFO.
 
-**Why the old rule was replaced.** The old rule applied r only when `|chirp CFO| ≥ 0.75 Hz` or
-the across-carrier CV < 0.20. The decoder then pre-corrected every OFDM frame and passed 0 Hz to
-the demod, so the first branch never fired; the second is false on every fading channel. On
-multipath, the dual-chirp estimate reads CFO from the up/down peak POSITIONS, and when the
-dominant path differs between the two chirps (0.6 s apart) one peak moves by the delay spread:
-a phantom of up to τ/(2κ) Hz (2.4 Hz for ITU Moderate's 1 ms). That error was never corrected.
+**Why the old rule was replaced (2026-11-08, history).** The old rule applied r only when
+`|chirp CFO| ≥ 0.75 Hz` or the across-carrier CV < 0.20. The decoder then pre-corrected every OFDM
+frame (the since-deleted Hilbert pre-corrector) and passed 0 Hz to the demod, so the first branch
+never fired; the second is false on every fading channel. On multipath, the dual-chirp estimate
+reads CFO from the up/down peak POSITIONS, and when the dominant path differs between the two
+chirps (0.6 s apart) one peak moves by the delay spread: a phantom of up to τ/(2κ) Hz (2.4 Hz for
+ITU Moderate's 1 ms). That error was never corrected.
 `measure_ack_fer` (production geometry, every frame chirp-seeded), ITU Moderate, 3 seeds × 48:
 
 | rung | SNR | old rule | true CFO (genie) | new rule |
@@ -169,79 +277,95 @@ LTS pair has σ_r ≈ 0.7 Hz — unconditional correction took AWGN QPSK R1/2 at
 36.5 % FER. The significance test keeps the accurate chirp there (residual cost: 1/96 frames at
 6 and 10 dB in the harness, the 0.27 % false-correction tail on every-frame-uncertified trials).
 
-### Stage 3: Pilot-Based CFO Tracking (Per Symbol)
+### Stage 3: Per-Symbol Common Phase (CPE) — the pilot CFO tracker is DISABLED
 
-**When:** Every data symbol, in `updateChannelEstimate()`
+**When:** Every data symbol, in `OFDMDemodulator::Impl::updateChannelEstimate()`
 
-**File:** `src/ofdm/channel_equalizer.cpp` (in `updateChannelEstimate()`)
+**File:** `src/ofdm/channel_equalizer_pilot.cpp`
 
-**How it works:**
-1. For each pilot carrier, compute current H from known pilot sequence
-2. Compare with previous symbol's H: `phase_diff = arg(H_curr × conj(H_prev))`
-3. Average phase difference = residual CFO × T_symbol
-4. Update `freq_offset_hz` with adaptive alpha (fast at start, slow later)
-5. Also updates `pilot_phase_correction` for equalization
+**What runs:**
+1. **CPE correction:** the pilots' LS estimates against the current channel estimate give one
+   common phase (channel-magnitude weighted); it rotates every carrier's H. It does NOT change
+   `freq_offset_hz`.
+2. **Frame CFO measurement** (`src/ofdm/cpe_cfo.hpp`, 2026-11-25): each symbol's pilot common
+   phase against the frame's LTS snapshot (`cpe_lts_reference`), unwrapped into a trajectory
+   (`cpe_trajectory`); its least-squares slope over the frame is the residual CFO with an empirical
+   standard error (`cpe_cfo::fromTrajectory`; returned by `OFDMDemodulator::getFrameCfoMeasurement`).
+   Used only by the control-frame certificate (invariant 10).
+
+**The per-symbol pilot CFO tracker** (`constexpr bool enable_pilot_cfo_tracking = false` in
+`updateChannelEstimate`, off since 2026-02-09, 4ee46fe5): it compared each symbol's pilot H with
+the previous symbol's and IIR-filtered the residual into `freq_offset_hz`. Disabled for all modes:
+on fading the pilot phase changes corrupted it, and on coherent modes noise drove a progressive
+`freq_offset_hz` drift (22-25° at SNR 100 on AWGN by symbol 10). Its code (below) still sits behind
+the constant. Consequence: after the LTS stage nothing in a frame changes `freq_offset_hz`, so the
+value fed back (Stage 4) is the prior plus any LTS correction, and a CRC pass alone proves only
+that the error was inside the CPE capture (~2 Hz).
 
 ```cpp
+// DISABLED (enable_pilot_cfo_tracking = false):
 float residual_cfo = avg_phase_diff / (2π × symbol_duration);
 float total_cfo = freq_offset_hz + residual_cfo;
 freq_offset_filtered = alpha * total_cfo + (1 - alpha) * freq_offset_filtered;
 freq_offset_hz = clamp(freq_offset_filtered, -MAX_CFO_HZ, MAX_CFO_HZ);
 ```
 
-**Adaptive alpha:**
-- First `CFO_ACQUISITION_SYMBOLS` symbols: alpha = 0.9 (fast acquisition)
-- After acquisition: alpha = `FREQ_OFFSET_ALPHA` (slow tracking)
-- Large residual (>10 Hz): alpha = 0.9 (emergency correction)
-
 ### Stage 4: CFO Feedback Loop (Per Frame)
 
-**When:** After each frame is demodulated
+**When:** After each OFDM frame is demodulated
 
 **Files:**
-- `src/waveform/ofdm_chirp_waveform.cpp` (in `process()`)
-- `src/gui/modem/streaming_decoder.cpp` (after `waveform_->process()`)
+- `src/waveform/ofdm_chirp_waveform.cpp` (`OFDMChirpWaveform::process()`)
+- `src/sync/cfo_tracker.cpp` (`CFOTracker::ingestPilotCfo`), called at every OFDM decode site of
+  the StreamingDecoder: `StreamingDecoder::decodeCurrentFrame` (classic frame, first frame of a
+  burst group, sync-recovery retry, control-first frame) in `streaming_ofdm_decode.cpp`, and
+  `tryDemodulateNextBurstFrame` / `lateJoinBurstAccumulation` in `streaming_burst_interleave.cpp`
 
 **How it works:**
-1. After `processPresynced()` completes, the demodulator has a pilot-corrected CFO
+1. After `processPresynced()` completes, the demodulator holds the frame's CFO (prior + LTS
+   correction)
 2. Waveform reads it back: `cfo_hz_ = demodulator_->getFrequencyOffset()`
-3. Also updates `last_cfo_` so `estimatedCFO()` returns the corrected value
-4. StreamingDecoder reads it: `last_cfo_.store(waveform_->estimatedCFO())`
-5. Also updates `sync_cfo_` so the next frame uses the corrected value
+3. Also updates its `last_cfo_` so `estimatedCFO()` returns the corrected value
+4. The decoder calls `cfo_tracker_.ingestPilotCfo(waveform_->estimatedCFO(), current, clamp_drift)`:
+   `signal_policy::combinePilotCFO` limits the move to `kMaxPilotCFODriftHz` = 2 Hz from `current`
+   when `clamp_drift` (burst members and the first group frame: always; classic frames: when
+   connected; a decoded control frame: never, it is the value certified), then STORES the accepted
+   value in the tracker (the store is inside `ingestPilotCfo`, so no site can drop it)
+5. The returned value becomes `sync_cfo_` / `burst_cfo_`, so the next frame of the group (and the
+   next search) starts from it
 
 ```
 Frame N processing:
-  setFrequencyOffset(cached_cfo)     ←── may be wrong from chirp
-  processPresynced()                  ←── LTS fixes residual, pilots track per-symbol
-  cfo_hz_ = demodulator->getCFO()    ←── read back corrected value
-  last_cfo_ = cfo_hz_                ←── update cached value
+  setFrequencyOffset(decode_cfo)         ←── tracker value (may be a chirp phantom)
+  processPresynced()                     ←── LTS fixes an uncertified residual; CPE per symbol
+  cfo_hz_ = demodulator->getFrequencyOffset()  ←── read back corrected value
+  cfo_tracker_.ingestPilotCfo(...)       ←── clamp + store as the tracked value
 
 Frame N+1 processing:
-  setFrequencyOffset(cached_cfo)     ←── now uses corrected value from frame N!
+  setFrequencyOffset(burst_cfo_ / sync_cfo_)   ←── now uses corrected value from frame N!
 ```
+
+The feedback does NOT certify: residuals are ingested before any decode verdict exists (a burst
+decodes at group end), so certification is owned by decode outcomes (see "The CFO Tracker").
 
 **Why this matters:** Without the feedback loop, every frame gets the same wrong chirp CFO. With it, the first frame might have some errors, but all subsequent frames use the corrected value.
 
+**MC-DPSK:** no pilot feedback (invariant 7). The MC-DPSK demodulator refines its own CFO from the
+training sequence (clamped to `kCfoAcquisitionRangeHz`) and removes it in the correlator.
+
 ---
 
-## Stage 5: Simulator TX CFO Injection and Internal Chain Proof
+## Stage 5: CFO in the Simulators and Tests
 
-The simulator now supports deterministic CFO stress testing and direct internal validation of the correction path.
-
-### TX CFO injection (simulator)
-
-**File:** `tools/cli_simulator.cpp`
-
-- `--tx-cfo <Hz>` (alias `--cfo`) injects a transmitter CFO shift in the simulator path.
-- Injection is applied with analytic-signal single-sideband shifting and per-direction phase continuity.
-- This avoids image artifacts and preserves realistic stream behavior for long transfers.
-
-Example:
-
-```bash
-./build/cli_simulator --snr 20 --channel awgn --waveform ofdm_chirp \
-  --mod dqpsk --rate r1_2 --tx-cfo 50 --seed 42 --test
-```
+`tools/cli_simulator.cpp` and its `--tx-cfo` injection were retired 2026-05-30 (207a0af1) with
+`cli_simulator`. CFO stress testing now goes through:
+- **The GUI gate** (`tools/gui_qso_scenario.sh`): `--cfo-hz HZ` (dial offset: ALPHA hears −HZ,
+  BRAVO +HZ), `--cfo-profile T:HZ,...` (the offset over time, piecewise linear, phase-continuous),
+  `--cfo-step T:HZ` (a step at T). OTASim applies it with the streaming
+  `FrequencyShiftChannelModel` (`src/ota_channel_core/`, a 4097-tap Hilbert pair, chunk-invariant).
+  Run sync/PHY A/Bs at a realistic offset (+7.3 / −23.5 Hz) AND at 0 Hz.
+- **`measure_ack_fer --cfo-hz`** (the real StreamingEncoder/Decoder, per frame) and
+  `tools/lowsnr_floor --cfo`.
 
 ### Internal pre/post correction dumps (removed)
 
@@ -250,33 +374,36 @@ deleted 2026-12-04 (CHANGELOG). Its verification harness (`tests/verify_cfo_chai
 `tools/verify_cfo_chain_dump.py`) had already gone with `cli_simulator` (207a0af1). CFO handling is
 exercised end to end by the GUI gate's `--cfo-hz` / `--cfo-profile`.
 
+### Tests
+
+`LtsCfoUpdate` (the LTS decision, the t threshold), `StreamingSignalPolicy` (drift clamp, pilot
+combine, burst-outcome reconciliation, session reference / chirp median, CFO step),
+`FrameStructureDetector` (CFO tolerance §4, the burst's own CFO §8), `DualListenEngine` (the
+handshake seed, a 0 Hz CONNECT is a measurement), `MCDPSKSnrCalibration` (CFO invariance),
+`StreamingFramePolicy` / `ToneBurstAckRoundTrip` (the acquisition range), `ChannelCoreModels`
+(`checkCfoStep`).
+
 ---
 
-## StreamingDecoder CFO Drift Limiting
+## Drift Limiting (was "StreamingDecoder CFO Drift Limiting")
 
-**File:** `src/gui/modem/streaming_decoder.cpp` (lines 425-440)
+The 2026-02 version of this section quoted a `MAX_CFO_DRIFT_HZ = 1.0f` block in
+`streaming_decoder.cpp` guarded by `abs(known_cfo) > 0.01f`. That code is gone: the clamp is
+`signal_policy::limitConnectedCFODrift` (`kMaxSyncCFODriftHz` = 1 Hz), called by
+`CFOTracker::seedFromChirp` / `seedFromChirpConnectedAnchor`, and "is there a reference" is the
+`established()` FLAG, not a magnitude test (INV-CFO-005: the old `|known| > 0.01` test let a 0 Hz
+default pose as a measurement in one direction and hid a true 0 Hz in the other). The rules are in
+"The CFO Tracker" above.
 
-When connected, new chirp-based CFO measurements are sanity-checked against the cached value:
+**Purpose:** Multipath fading can cause chirp peak position errors that look like CFO changes. Real oscillator drift is slow (~0.1 Hz/minute). Anything faster than 1 Hz/frame is noise — inside the phantom bound. Beyond it, a repeated reading is a real step (INV-CFO-007).
 
-```cpp
-constexpr float MAX_CFO_DRIFT_HZ = 1.0f;
-if (connected_ && abs(known_cfo) > 0.01f) {
-    float cfo_diff = new_cfo - known_cfo;
-    if (abs(cfo_diff) > MAX_CFO_DRIFT_HZ) {
-        new_cfo = known_cfo;  // Reject noisy measurement
-    }
-}
-```
-
-**Purpose:** Multipath fading can cause chirp peak position errors that look like CFO changes. Real oscillator drift is slow (~0.1 Hz/minute). Anything faster than 1 Hz/frame is noise.
-
-**Note:** This drift limiting works WITH the feedback loop. After the first frame corrects the CFO via pilots, the corrected value becomes the new baseline for drift limiting.
+**Note:** This drift limiting works WITH the feedback loop. After a decoded outcome certifies the CFO, the certified value is the baseline for drift limiting; before that, the median of the session's chirp readings is (once there are three).
 
 ---
 
 ## Per-Sample CFO Correction
 
-**File:** `src/ofdm/channel_equalizer.cpp` (in `toBaseband()`)
+**File:** `src/ofdm/channel_equalizer_baseband.cpp` (`OFDMDemodulator::Impl::toBaseband()`)
 
 Every sample is corrected by a rotating phasor:
 
@@ -287,21 +414,22 @@ for (each sample i) {
     Complex osc = mixer.next();                    // Downconvert to baseband
     Complex mixed = samples[i] * conj(osc);        // Remove carrier
 
-    Complex correction(cos(freq_correction_phase),  // CFO correction phasor
-                       sin(freq_correction_phase));
-    mixed *= correction;                            // Apply correction
-
-    freq_correction_phase += phase_increment;       // Accumulate phase
+    if (|freq_offset_hz| > 0.01 Hz) {              // skipped below 0.01 Hz
+        Complex correction(cos(freq_correction_phase),  // CFO correction phasor
+                           sin(freq_correction_phase));
+        mixed *= correction;                        // Apply correction
+        freq_correction_phase += phase_increment;   // Accumulate phase
+    }
 }
 ```
 
-**Key:** `freq_correction_phase` is continuous across symbols within a frame. It accumulates and wraps to [-π, π]. Between frames, it's reset by `setFrequencyOffsetWithPhase()`.
+**Key:** `freq_correction_phase` is continuous across symbols within a frame. It accumulates and wraps to [-π, π]. Between frames, it's reset by `setFrequencyOffsetWithPhase()` (`OFDMDemodulator`, `src/ofdm/ofdm_stream_processor.cpp`).
 
 ---
 
 ## Initial Phase Calculation
 
-**File:** `src/waveform/ofdm_chirp_waveform.cpp` (in `process()`)
+**File:** `src/waveform/ofdm_chirp_waveform.cpp` (in `OFDMChirpWaveform::process()`)
 
 For connected-mode frames, the CFO correction must start at the correct accumulated phase:
 
@@ -310,26 +438,23 @@ float initial_phase_rad = -2π × cfo_hz × training_start_sample / sample_rate;
 demodulator_->setFrequencyOffsetWithPhase(cfo_hz_, initial_phase_rad);
 ```
 
+`training_start_sample` is the absolute stream position when the decoder set one
+(`setAbsoluteTrainingPosition`), else the position in the block.
+
 **Why:** CFO is applied to the entire audio stream from sample 0. By the time we reach the current frame's training symbols, the CFO has already accumulated `training_start_sample` worth of phase. We must start correction from this accumulated phase, not from 0.
 
 ---
 
-## DQPSK Reference and CFO Interaction
+## Channel Estimate and CFO Interaction (was "DQPSK Reference and CFO Interaction")
 
-**File:** `src/ofdm/channel_equalizer.cpp` (in `estimateChannelFromLTS()`)
+The 2026-02 section described the per-carrier DQPSK reference `ref[i] = conj(H_est[i]) / |H_est[i]|`
+in `estimateChannelFromLTS()`. Differential OFDM was removed 2026-05-31 (OFDM is coherent-only;
+`ofdm_symbol_demap.cpp` keeps no differential reference state), so that reference no longer exists.
 
-DQPSK differential decoding needs a per-carrier reference that captures the phase error from equalization. The reference is:
-
-```
-ref[i] = conj(H_est[i]) / |H_est[i]|
-```
-
-This ensures differential detection cancels the equalization phase error:
-```
-diff = eq_data × conj(ref) = TX_data × e^{-jφ} × conj(e^{-jφ}) = TX_data  ✓
-```
-
-**CFO interaction:** If CFO is corrected AFTER computing H_est (Stage 2 residual fix), we re-process the training symbols so H_est reflects the corrected CFO. Without re-processing, the reference would have a built-in phase mismatch with data symbols.
+What still holds for the coherent channel estimate: if the LTS stage corrects the CFO AFTER
+computing H_est, the training symbols are re-processed so H_est reflects the corrected CFO
+(invariant 6). Without re-processing, H_est would carry a built-in phase mismatch with the data
+symbols.
 
 ---
 
@@ -337,26 +462,38 @@ diff = eq_data × conj(ref) = TX_data × e^{-jφ} × conj(e^{-jφ}) = TX_data  �
 
 | File | CFO Role |
 |------|----------|
-| `src/sync/chirp_sync.hpp` | Chirp generation, dual-chirp CFO estimation |
-| `src/ofdm/demodulator.cpp` | `setFrequencyOffset()`, `processPresynced()`, `getFrequencyOffset()` |
-| `src/ofdm/channel_equalizer.cpp` | `toBaseband()` per-sample correction, LTS residual estimation, pilot tracking |
-| `src/ofdm/demodulator_impl.hpp` | State: `freq_offset_hz`, `freq_correction_phase`, `chirp_cfo_estimated` |
-| `src/waveform/ofdm_chirp_waveform.cpp` | `process()` CFO feedback, initial phase calculation |
-| `src/gui/modem/streaming_decoder.cpp` | `last_cfo_` caching, drift limiting, feedback update |
-| `src/ofdm/ofdm_sync.cpp` | `estimateCFOFromTraining()` (fallback when no chirp) |
-| `tools/cli_simulator.cpp` | TX CFO injection (`--tx-cfo`) and signal capture flags |
-| `tests/verify_cfo_chain.sh` | End-to-end CFO verification gate command |
-| `tools/verify_cfo_chain_dump.py` | Numeric verification of internal pre/post CFO correction |
+| `src/sync/chirp_sync.hpp` | Chirp generation, `ChirpSync::detectDualChirp` (the only chirp CFO estimator) |
+| `src/sync/cfo_acquisition.hpp` | The acquisition range (+-100 Hz wideband, +-50 Hz narrowband), INV-CFO-008 |
+| `src/sync/cfo_tracker.hpp/.cpp` | `CFOTracker`: tracked value, chirp arbitration, chirp median, CFO step, certification / revocation, `ingestPilotCfo` |
+| `src/sync/signal_policy.hpp` | `limitConnectedCFODrift`, `connectedAnchorCFOSeed`, `combinePilotCFO`, `chirpMultipathPhantomBoundHz`, `kChirpTrustCorr` |
+| `src/ofdm/lts_cfo_update.hpp` | LTS frame-correction decision (significance test, MMSE gain, prior sigma) |
+| `src/ofdm/cpe_cfo.hpp` | Frame CFO from the CPE trajectory; the certificate tests (`certifies`, `confirms`) |
+| `src/ofdm/ofdm_stream_processor.cpp` | `OFDMDemodulator::setFrequencyOffset()`, `setFrequencyOffsetWithPhase()`, `setCfoPriorSigmaHz()`, `processPresynced()`, `getFrequencyOffset()`, `getFrameCfoMeasurement()` |
+| `src/ofdm/channel_equalizer_baseband.cpp` | `toBaseband()` per-sample correction |
+| `src/ofdm/channel_equalizer_lts.cpp` | `estimateChannelFromLTS()`: LTS residual estimation and correction |
+| `src/ofdm/channel_equalizer_pilot.cpp` | `updateChannelEstimate()`: CPE correction, CPE trajectory (pilot CFO tracker disabled) |
+| `src/ofdm/demodulator_impl.hpp` | State: `freq_offset_hz`, `freq_correction_phase`, `chirp_cfo_estimated`, `cfo_prior_sigma_hz` |
+| `src/ofdm/ofdm_sync.cpp` | `estimateCFOFromTraining()` (fallback in `processPresynced()` when no CFO was set; not reached from `OFDMChirpWaveform::process()`, which always sets one) |
+| `src/waveform/ofdm_chirp_waveform.cpp` | `process()` CFO feedback and initial phase, `setCfoPriorCertified()`, the preamble-less detectors' `measured_cfo_hz` |
+| `src/gui/modem/streaming_sync_acquisition.cpp` | `StreamingDecoder::searchForSync`: chirp seeding, the burst's own CFO on a cold tracker |
+| `src/gui/modem/streaming_ofdm_decode.cpp`, `streaming_burst_interleave.cpp` | Feedback (`ingestPilotCfo`) at every OFDM decode site; burst outcomes (`applyBurstDecodeOutcome`, `reconcileUncertainBurstEnd`); the control-frame certificate |
+| `src/gui/modem/streaming_mcdpsk_decode.cpp` | `decodeMcDpskCompactFirstFrame`: re-demodulation at the chirp's reading, `adoptDecodedStep` |
+| `src/psk/` (`MultiCarrierDPSKDemodulator`; `multi_carrier_dpsk.hpp` is being split into themed headers) | MC-DPSK: CFO in the per-carrier correlator (`demodulateOneSymbol`), training refinement |
+| `src/ota_channel_core/` | OTASim `FrequencyShiftChannelModel` (the gate's `--cfo-hz` / `--cfo-profile` / `--cfo-step`) |
+
+Deleted rows: `src/ofdm/demodulator.cpp` and `src/ofdm/channel_equalizer.cpp` (both split
+2026-05-08 into the files above); `tools/cli_simulator.cpp`, `tests/verify_cfo_chain.sh` and
+`tools/verify_cfo_chain_dump.py` (retired with `cli_simulator`, 2026-05-30).
 
 ---
 
 ## Invariants (DO NOT VIOLATE)
 
 1. **Chirp CFO > Training CFO** — Chirp uses 1+ second of signal vs ~100ms for training. Always prefer chirp when available.
-2. **LTS can REFINE chirp CFO** — On fading channels, chirp can be wrong by 1-2 Hz. LTS residual estimation corrects this. This is NOT the same as "training CFO estimation" (which is unreliable).
+2. **LTS can REFINE chirp CFO** — On fading channels, chirp can be wrong by 1-2 Hz (up to the 4.8 Hz phantom bound). LTS residual estimation corrects an UNCERTIFIED prior (Stage 2). This is NOT the same as "training CFO estimation" (which is unreliable).
 3. **CFO must be set BEFORE process()** — `setFrequencyOffset()` → `process()`, never reversed.
-4. **Feedback loop must update cached CFO** — After demodulation, `cfo_hz_` and `last_cfo_` in the waveform AND `last_cfo_` in StreamingDecoder must be updated with the pilot-corrected value.
-5. **Drift limiting threshold: 1 Hz** — Reject chirp CFO measurements that differ by >1 Hz from cached value when connected. Real oscillator drift is slow.
+4. **Feedback loop must update cached CFO** — After demodulation, `cfo_hz_` and `last_cfo_` in the waveform AND the tracked value in `CFOTracker` (`ingestPilotCfo`, which stores) must be updated with the corrected value.
+5. **Drift limiting threshold: 1 Hz** — Reject chirp CFO measurements that differ by >1 Hz from the reference when connected (or at low correlation), when the tracker is established. Real oscillator drift is slow. Beyond the phantom bound a repeated reading is a CFO step (INV-CFO-007).
 6. **Re-process training after CFO correction** — If LTS residual correction changes `freq_offset_hz`, the training symbols must be re-processed to get a clean channel estimate.
 7. **Pilot-CFO feedback is OFDM-only** — Do not apply OFDM pilot-based CFO updates to MC-DPSK frames.
 8. **A revoke without a certificate restores the handshake CFO, not 0 Hz** (INV-CFO-006) — the
@@ -378,6 +515,11 @@ diff = eq_data × conj(ref) = TX_data × e^{-jφ} × conj(e^{-jφ}) = TX_data  �
    σ_cpe ≤ max(σ_LTS, 1 mHz) AND it confirms the value (the reading was applied, or lies inside 3σ;
    between 3σ and the small-sample t threshold it neither corrects nor confirms). Never use the CPE reading before the LDPC verdict: a false lock reads
    ±10 Hz with a significant-looking slope.
+11. **One acquisition range per chirp** (INV-CFO-008) — every stage that searches for an offset it
+   holds no estimate of uses `sync/cfo_acquisition.hpp` (+-100 Hz wideband, +-50 Hz narrowband).
+12. **A reading beyond the phantom bound is never held forever** (INV-CFO-007) — two consecutive
+   connected readings that agree within 2 × the bound move the tracked value and the session
+   reference.
 
 ---
 
@@ -385,17 +527,19 @@ diff = eq_data × conj(ref) = TX_data × e^{-jφ} × conj(e^{-jφ}) = TX_data  �
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| One station 100%, other all failures | Fading distorted chirp → wrong CFO on one direction | LTS residual correction + feedback loop |
+| One station 100%, other all failures | Fading distorted chirp → wrong CFO on one direction | LTS residual correction (uncertified prior) + feedback loop |
 | Progressive phase drift in constellation | Wrong CFO not corrected between frames | CFO feedback loop |
 | After one unproven burst (descriptor lost) every frame decodes as noise, data syncs log `using CFO=0.0 Hz`, LTS logs `residual ... NOT applied (beyond phantom bound)` | The tracked CFO was revoked to the 0 Hz default (BUG-CFO-REVOKE-TO-ZERO) | Session reference (INV-CFO-006) |
 | A fading session's OFDM never decodes (EVM ~4 dB at a true 15 dB) while every chirp logs `Full-anchor CFO sanity: chirp 7.30 Hz (corr=0.9x) rejected to measured 5.95 Hz` | One handshake chirp carried a multipath phantom and the clamp defended it (BUG-SESSION-CFO-SINGLE-CHIRP) | Chirp-median session reference (invariant 9) |
-| First frame fails, rest OK | LTS residual not estimated | Check threshold (0.3 Hz) |
-| All frames fail equally | Systematic CFO error > 5 Hz | Check chirp detection, increase LTS correction range |
-| CW[1]/CW[3] fail more than CW[0]/CW[2] | LLR imbalance in DQPSK demapper | Check `soft_demap.hpp` bit0 vs bit1 scaling |
+| Every chirp after a retune/clarifier change logs `CFO sanity: ... clamped` and all data is lost | The drift clamp latched the old value (on-air 2026-12-01: +73 → −18 Hz) | CFO step acquisition (INV-CFO-007): look for `CFO step: two consecutive chirps` |
+| First frame fails, rest OK | LTS residual not applied | Check the `LTS residual CFO ... NOT applied (...)` reason (DEBUG log): `no pair evidence` (χ < ln 1000), `certified prior`, `beyond phantom bound`, or `within LTS noise` (not significant). (The 2026-02 row said "check threshold (0.3 Hz)"; that fixed threshold is gone.) |
+| All frames fail equally | Systematic CFO error > 5 Hz | Check chirp detection and the tracker's log (clamp / step / revoke). Do NOT widen the LTS correction range: 5 Hz is the phantom bound, the stage corrects phantoms, not acquisition errors |
+| ~~CW[1]/CW[3] fail more than CW[0]/CW[2]~~ | ~~LLR imbalance in DQPSK demapper~~ | Obsolete: OFDM carries no DQPSK (coherent-only since 2026-05-31) and a data frame is one turbo codeword |
 
 ---
 
 *Document created: 2026-01-26*
 *Major update: 2026-02-03 — Added fading CFO correction, LTS residual estimation, feedback loop*
-*Major update: 2026-02-12 — Added simulator TX CFO injection, internal pre/post dump hooks, and one-command verification harness*
-*Verified: 100% CW on good fading (3/3 runs, 120/120 CWs), 100% on AWGN*
+*Major update: 2026-02-12 — Added simulator TX CFO injection, internal pre/post dump hooks, and one-command verification harness (all three retired with `cli_simulator` / the dump removal)*
+*Verified (2026-02, `cli_simulator`, differential OFDM): 100% CW on good fading (3/3 runs, 120/120 CWs), 100% on AWGN*
+*Update 2026-12-05 — checked against the code: the CFO tracker, LTS uncertified-prior rule, CPE certificate, CFO step acquisition and acquisition range described; the deleted pre-corrector, Schmidl-Cox, single-chirp API, `cli_simulator` tooling and DQPSK reference marked; the disabled pilot CFO tracker stated as such*

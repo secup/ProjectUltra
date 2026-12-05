@@ -6,6 +6,13 @@ the diagnosis from the 2026-05-26 campaign and the staged, coupled correction pl
 Status: DESIGN — not yet implemented. Companion measured evidence in
 `docs/archive/FADING_RELIABILITY_CAMPAIGN_2026_05_26.md`; competitive analysis in the private docs.
 
+> **Note 2026-12-05 (historical design, left as written):** names code that is gone or never
+> shipped: `BurstInterleaver` (retired 2026-11-29), `tools/sim/simulated_station.hpp` /
+> `SimulatedStation` (retired 2026-05-30 with `cli_simulator`), `FileStreamHeader`
+> (`protocol/file_stream_header.hpp`, never sent, deleted 2026-12-04), the `ULTRA_LDPC_Z` knob
+> (2026-08-02; Z=27 is the only lifting size since 2026-12-04). The tone-burst ACK (§15) shipped.
+> See docs/CHANGELOG.md and MODEM_INFRASTRUCTURE_MAP.md for the live code.
+
 ---
 
 ## 1. Goal & the wall we hit

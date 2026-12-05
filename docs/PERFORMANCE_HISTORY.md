@@ -7,6 +7,14 @@ floors is the compact table in `CLAUDE.md` plus the live docs it references
 `docs/WARM_SYNC_LTS_VERIFICATION_2026_05_20.md`). Single-seed and pre-audit
 entries are floor *locators*, not statistical floors.
 
+> **Note 2026-12-05:** the tools and paths these entries name are mostly gone - `cli_simulator`
+> and `DecodeBenchReplay` (2026-05-30), the `OTASimulatorTwoEndpointMCDPSKLowSNR` fixture, the
+> differential OFDM modes and their two-pass demap (OFDM is coherent-only since 2026-05-31), the
+> Mac↔Pi5 rig (2026-05-30). `selectOFDMCodeRate()` is no longer where rates are "locked": it is the
+> rate half of the CONNECT-time pick (`selectCoherentOFDM` over `kWideCoherentLadder`); in a
+> session the receiver commands the rung. The numbers stay as dated history of the PHY they
+> measured; current floors are in CLAUDE.md.
+
 ---
 
 ## Benchmark: main a51a65ee against v0.6.4.5-pre-alpha (GUI gate, 2026-12-04)

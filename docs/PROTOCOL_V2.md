@@ -1,6 +1,8 @@
 # ULTRA Protocol v2 (Implementation-Aligned Spec)
 
-Status: aligned with `main` as of 2026-02-12.
+Status: aligned with `main` as of 2026-02-12; frame types, flags, handshake, ARQ windows, disconnect
+and forced profiles re-checked against the code 2026-12-05 (code references by function / class name:
+the connection policy header is being split into themed headers, so its line numbers move).
 
 ## Scope
 
@@ -12,9 +14,13 @@ Primary sources:
 - `src/protocol/connection.hpp`
 - `src/protocol/connection.cpp`
 - `src/protocol/connection_handlers.cpp`
+- `src/protocol/connection_arq.cpp`, `connection_session.cpp`, `connection_data.cpp`
+- the `connection_policy` namespace (`src/protocol/connection_policy.hpp`, being split into themed headers)
 - `src/protocol/selective_repeat_arq.hpp`
 - `src/protocol/selective_repeat_arq.cpp`
 - `src/protocol/waveform_selection.hpp`
+- `src/protocol/ofdm_data_frame.hpp`, `src/protocol/mcdpsk_frame.hpp` (the compact DATA layouts)
+- `src/protocol/descriptor_window_anchor.hpp`
 - `src/protocol/file_transfer.hpp`
 - `src/protocol/file_transfer.cpp`
 - `src/protocol/compression.hpp`
@@ -29,12 +35,12 @@ Primary sources:
 - Data frame CRC trailer: 2 bytes
 - LDPC coded block: 648 bits (81 coded bytes)
 - Callsign sanitization length: 8 chars (`sanitizeCallsign`)
-- Connect payload callsign fields: 10 bytes each (null-terminated)
+- Connect payload callsign field: 10 bytes, the sender's only (null-terminated; the destination is `DST_HASH`)
 
 ## Waveform Modes and Capabilities
 
 `WaveformMode` values:
-- `0x00` `OFDM_COX`
+- `0x00` reserved (formerly `OFDM_COX`, the Schmidl-Cox mode; removed, never reuse)
 - `0x01` `OTFS_EQ` (reserved; not advertised by production builds)
 - `0x02` `OTFS_RAW` (reserved; not advertised by production builds)
 - `0x03` `MFSK` (reserved; not implemented)
@@ -44,14 +50,16 @@ Primary sources:
 - `0xFF` `AUTO`
 
 `ModeCapabilities` bitmap:
-- `0x01` `OFDM_COX`
+- `0x01` reserved (formerly the `OFDM_COX` bit)
 - `0x02` `OTFS_EQ` (reserved; not in `ALL`)
 - `0x04` `OTFS_RAW` (reserved; not in `ALL`)
 - `0x08` `MFSK` (reserved; not in `ALL`)
 - `0x10` `MC_DPSK`
 - `0x20` `OFDM_CHIRP`
 - `0x40` `OFDM_NARROW`
-- `0x71` `ALL` production-supported modes
+- `0x80` `PHY_MASK_V1` (optional per-frame PHY carrier-mask header; on CONNECT_ACK it rides bit 7
+  of `cw_count` instead, since that frame's capability byte carries the fading index)
+- `0x70` `ALL` production-supported modes (`MC_DPSK | OFDM_CHIRP | OFDM_NARROW`)
 
 ## Frame Families
 
@@ -59,8 +67,9 @@ There are 4 practical families on air.
 
 1. Raw Ping/Pong (no LDPC frame container)
 2. ControlFrame (20 bytes)
-3. ConnectFrame (serialized as Data-style frame, 35 bytes)
-4. DataFrame (variable serialized size)
+3. ConnectFrame (serialized as Data-style frame, 36 bytes)
+4. DataFrame (variable serialized size; inside a session it goes on the air in a compact layout,
+   below)
 
 ### Raw Ping/Pong
 
@@ -80,22 +89,26 @@ Layout:
 - `MAGIC(2) TYPE(1) FLAGS(1) SEQ(2) SRC_HASH(3) DST_HASH(3) PAYLOAD(6) CRC16(2)`
 
 Used by frame types where `v2::isControlFrame(type)` is true:
-- `PROBE`, `PROBE_ACK`, `KEEPALIVE`, `MODE_CHANGE`, `ACK`, `NACK`, `BEACON`
+- `PROBE`, `PROBE_ACK`, `KEEPALIVE`, `MODE_CHANGE`, `ACK`, `NACK`, `TURNOVER`, `TURN_REQUEST`,
+  `FILE_CANCEL`, `DISCONNECT`, `BURST_HEADER`, `GROUP_ACK`, `GROUP_NACK`, `BEACON`
 
 ### DataFrame (variable)
 
 Layout:
 - `MAGIC(2) TYPE(1) FLAGS(1) SEQ(2) SRC_HASH(3) DST_HASH(3) TOTAL_CW(1) LEN(2) HCRC(2) PAYLOAD(LEN) FCRC(2)`
 
-### ConnectFrame (35 bytes serialized)
+### ConnectFrame (36 bytes serialized)
 
 ConnectFrame uses DataFrame-style header + fixed payload (INV-HANDSHAKE-001):
-- Header: 17 bytes (`TOTAL_CW` = `kConnectFrameCodewords` = 2, `LEN` = 16)
-- Payload: 16 bytes
+- Header: 17 bytes (`TOTAL_CW` = `kConnectFrameCodewords` = 2, `LEN` = 17)
+- Payload: 17 bytes (`ConnectFrame::PAYLOAD_SIZE`)
 - Frame CRC: 2 bytes
-- Total serialized bytes: 35, sent over MC-DPSK as a fixed 2-codeword R1/4 frame with
-  frame-level interleaving (4.8 s of DBPSK airtime; 45 bytes in 4 codewords, 8.3 s, before
-  2026-11-10)
+- Total serialized bytes: 36 (35 until the transmit-release byte, 2026-11-30), sent over MC-DPSK as
+  a fixed 2-codeword R1/4 frame with frame-level interleaving (4.8 s of DBPSK airtime; 45 bytes in
+  4 codewords, 8.3 s, before 2026-11-10). The same bytes also go as ONE R1/2 codeword
+  (`kHandshakeMfskRate`, `kHandshakeMfskCodewords`, `gui/modem/handshake_mfsk.hpp`): over 16-FSK
+  for a CONNECT retry and the answer to an M-FSK CONNECT, and over DBPSK for the fast first CONNECT
+  when the PONG read >= 6 dB (INV-HANDSHAKE-FAST-001). The receiver tries the span every way.
 
 Payload fields:
 - `SRC_CALL[10]` — the SENDER's callsign (station identification: CONNECT carries the
@@ -106,9 +119,15 @@ Payload fields:
 - `initial_code_rate[1]`
 - `measured_snr[1]` (CONNECT_ACK)
 - `cw_count[1]` (bits 0-3 CW count, 4-6 ladder rung on CONNECT_ACK, 7 PHY_MASK_V1 on CONNECT_ACK)
+- `tx_release_10ms[1]` — the sender's transmit release (VOX delay or PTT tail + T/R) in 10 ms units:
+  the peer waits this long after the sender's audio before answering (INV-TX-RELEASE-001)
 
 Used for:
-- `CONNECT`, `CONNECT_ACK`, `CONNECT_NAK` (DISCONNECT is a ControlFrame)
+- `CONNECT`, `CONNECT_ACK`, `CONNECT_NAK`. DISCONNECT is a 20-byte ControlFrame: the 36-byte
+  `ConnectFrame::makeDisconnect` and the OFDM encoder's ConnectFrame `total_cw` patch were deleted
+  2026-12-04. `v2::isConnectFrame` still lists DISCONNECT and the receiver still parses a
+  ConnectFrame-form DISCONNECT (`Connection::handleDisconnectFrame`, a legacy fallback) after
+  trying the ControlFrame form; no sender of this code emits one.
 
 Special value:
 - `DISCONNECT_SEQ = 0xFFFF`
@@ -124,15 +143,21 @@ Special value:
 | `CONNECT` | `0x12` | Connect | Active |
 | `CONNECT_ACK` | `0x13` | Connect | Active |
 | `CONNECT_NAK` | `0x14` | Connect | Active |
-| `DISCONNECT` | `0x15` | Connect | Active |
+| `DISCONNECT` | `0x15` | Control | Active (20-byte ControlFrame, `seq = DISCONNECT_SEQ`; the ConnectFrame form is receive-only legacy) |
 | `KEEPALIVE` | `0x16` | Control | Defined, not used in current flow |
 | `MODE_CHANGE` | `0x17` | Control | Active |
-| `ACK` | `0x20` | Control | Active |
-| `NACK` | `0x21` | Control | Active |
+| `ACK` | `0x20` | Control | Active (also built by `makeNack` to carry the SACK bitmap) |
+| `NACK` | `0x21` | Control | Active (whole-frame resend; bitmap 0) |
+| `TURNOVER` | `0x22` | Control | Active (the sender yields the DATA turn) |
+| `TURN_REQUEST` | `0x23` | Control | Active (the receiver asks for the next DATA turn) |
+| `FILE_CANCEL` | `0x24` | Control | Active (abort the file transfer on both peers) |
+| `BURST_HEADER` | `0x25` | Control | Active (the burst descriptor before an OFDM data group) |
+| `GROUP_ACK` | `0x26` | Control | Defined, no sender (`makeGroupAck` has no production caller); still classified as a full-anchor turn token at TX |
+| `GROUP_NACK` | `0x27` | Control | Defined, no sender |
 | `DATA` | `0x30` | Data | Active |
-| `DATA_START` | `0x31` | Data | Defined, not emitted in current app flow |
-| `DATA_CONT` | `0x32` | Data | Defined, not emitted in current app flow |
-| `DATA_END` | `0x33` | Data | Defined, not emitted in current app flow |
+| `DATA_START` | `0x31` | Data | Not emitted; received as a bare binary block from an older sender |
+| `DATA_CONT` | `0x32` | Data | Not emitted; received as a bare binary block from an older sender |
+| `DATA_END` | `0x33` | Data | Not emitted; received as a bare binary block from an older sender |
 | (reserved) | `0x34` | - | **Reserved, never reuse.** Was `DATA_REPAIR` (MC-DPSK repair of single codewords of a v2 DATA codeword chain), removed 2026-12-04 with the chain itself; `isDataFrame` is `0x30..0x33` |
 | `BEACON` | `0x40` | Control | Defined, not used in current flow |
 
@@ -140,17 +165,24 @@ Special value:
 
 `v2::Flags` bit layout:
 - Bit 0: `VERSION_V2` (`0x01`)
-- Bit 1: `URGENT` (`0x02`)
+- Bit 1: `URGENT` (`0x02`) — no DATA writer uses it as "urgent": on DATA it is
+  `PHYSICAL_BURST_END` (the last frame of a non-interleaved OFDM burst, stamped by the streaming
+  encoder), on an ACK `TURN_REQUEST` (the receiver has DATA queued)
 - Bit 2: `COMPRESSED` (`0x04`)
-- Bit 3: `ENCRYPTED` (`0x08`)
+- Bit 3: `ENCRYPTED` (`0x08`) — never implemented; on DATA it is `EPOCH_REBASE` (the frame's seq is
+  the sender's window base in its move epoch)
 - Bit 4: `MORE_FRAG` (`0x10`)
 - Bit 5: `FINAL` (`0x20`)
-- Bits 6-7: rate markers (`RATE_1_4`, `RATE_1_2`, `RATE_2_3`, `RATE_3_4`)
+- Bits 6-7: on DATA the 2-bit move epoch (`EPOCH_MASK`, `epochFromFlags` / `epochToFlags`); on
+  CONNECT_ACK bit 6 is `CONNECT_FORCED_PROFILE` (the responder's operator-forced rung). The
+  code-rate-in-flags markers (`RATE_1_4` .. `RATE_3_4`) these bits were reserved for were never
+  implemented and no longer exist.
 
 Current practical notes:
 - `MORE_FRAG` is actively used for message/file chunk continuation.
 - File compression signaling uses `FileFlags::COMPRESSED` in file metadata payload, not DataFrame `Flags::COMPRESSED`.
-- `FINAL` and flag-based rate bits are defined but not a primary control signal in current transport flow.
+- `FINAL` marks the last frame of a transfer (the receiver echoes it on its SACK); rate travels in
+  MODE_CHANGE / CONNECT_ACK / BURST_HEADER and the tone ACK's rung word, never in flags.
 
 ## Connection Lifecycle
 
@@ -173,13 +205,22 @@ Current practical notes:
 ### Handshake confirmation behavior
 
 - Initiator: handshake is confirmed immediately on `CONNECT_ACK`.
-- Responder: waits for first valid post-ACK frame from initiator.
-- Responder fail-safe: if no post-ACK frame arrives within `2200 ms`, force handshake confirmation to avoid staying on handshake TX behavior forever.
+- Responder: waits for first valid post-ACK frame from initiator
+  (`Connection::maybeConfirmResponderHandshake`).
+- Responder: no timer confirms the handshake. After the initiator's CONNECT retry window it stays
+  quiet until a real post-CONNECT frame arrives (a duplicate CONNECT means the initiator is still in
+  setup). A handshake never confirmed 240 s after the CONNECT_ACK releases the half-open session
+  (one-way CONNECT_ACK loss). (Until 2026-02 a 2200 ms timer forced the confirmation.)
 
-### Connect waveform fallback
+### Connect waveform
 
-- Default connect waveform is `MC_DPSK`.
-- MFSK fallback is disabled because MFSK is reserved but not implemented.
+- The connect waveform is `MC_DPSK` (wideband or narrowband chirp; the answering station follows
+  the chirp it hears).
+- The CONNECT family is the 2-codeword DBPSK R1/4 frame, or one R1/2 codeword: on DBPSK for the
+  fast first CONNECT (PONG read >= 6 dB, INV-HANDSHAKE-FAST-001), on 16-FSK for a CONNECT retry and
+  the answer to an M-FSK CONNECT (`Modulation::MFSK16` inside MC-DPSK, `gui/modem/handshake_mfsk.hpp`).
+- The `WaveformMode::MFSK` value (0x03) stays reserved: 16-FSK is an MC-DPSK modulation, not a
+  waveform mode.
 
 ## Negotiation and Mode Selection
 
@@ -193,10 +234,12 @@ Negotiation inputs:
 - Optional forced modulation/code rate from initiator
 
 Selection logic source:
-- `recommendWaveformAndRate(...)`
-- `recommendDataMode(...)`
-- `selectOFDMCodeRate(...)`
+- `recommendWaveformAndRate(...)` (waveform, on `connectSelectionSnrDb`)
+- `recommendDataMode(...)` (data modulation and rate for the negotiated waveform)
+- `selectCoherentOFDM(...)` / `selectOFDMCodeRate(...)` (its rate half) / `selectNarrowCoherentOFDM(...)`
 - `capInitialOFDMRate(...)`
+- `connection_policy::selectLadderRung(...)` (the MC-DPSK rung) and
+  `connection_policy::committedModulationFor(...)` (what a forced profile commits)
 
 The connect-time OFDM (modulation, code rate) thresholds live in the ladder tables of
 `src/protocol/waveform_selection.hpp`: `kWideCoherentLadder` (walked by `selectCoherentOFDM`;
@@ -209,46 +252,72 @@ Current waveform auto-selection (on the PAPR-judged selection SNR, `connection_p
 - `MC_DPSK`: below the class's OFDM entry floor (AWGN 0.5 / Good 2.0 / Moderate 14 dB; Poor never)
 - `OFDM_CHIRP`: at or above it
 - `OFDM_COX`: removed (enum `0x00` reserved)
+- `OFDM_NARROW`: never picked automatically (`recommendWaveformAndRate` returns only MC_DPSK /
+  OFDM_CHIRP); `selectNegotiatedMode` reaches it when a station asks for it (forced waveform, the
+  GUI/TNC 500 Hz bandwidth) or the responder heard a narrowband chirp
 
 Current data modulation policy:
-- OFDM: DQPSK default path
-- D8PSK is selected only by the guarded `recommendDataMode(...)` high-SNR /
-  low-fading policy. Exact gates live in
+- OFDM is coherent-only (it carries BPSK, QPSK, 8PSK (`QAM8`), 16/32/64QAM; differential OFDM was
+  removed 2026-05-31). At
+  connect `selectCoherentOFDM` (wideband) or `selectNarrowCoherentOFDM` (500 Hz) picks modulation
+  and rate; in a session the receiver commands the rung (rung words 1..12 on its tone ACK) and the
+  EVM / per-carrier MI climb reaches the dense rungs. Exact gates live in
   `src/protocol/waveform_selection.hpp` and `tests/test_waveform_policy.cpp`.
-- Manual non-DQPSK forcing is a lab-only tool path behind `--expert`; it is
-  not part of the operator auto-rate ladder.
+- MC-DPSK: the connect pick's ladder rung (`ladderRungForId`: ROBUST_LOW 16-FSK, ROBUST_MID
+  16-FSK-F, ROBUST / STANDARD DQPSK, all R1/4 at sps 1024), then the receiver's rung commands
+  (words 13..15, INV-MCDPSK-RATE-001).
+- Forced profiles (`ULTRA_FORCE_DATA_MOD` / `ULTRA_FORCE_DATA_RATE`, the GUI's expert list,
+  `ultra_tnc --mod`): a modulation the OFDM band cannot carry (DQPSK, D8PSK, QAM256) is committed
+  as QPSK (`connection_policy::committedModulationFor` -> `ofdm_link_adaptation::ofdmCarriedModulation`;
+  MC-DPSK keeps its own modulations). Both stations apply the rule: the responder's CONNECT
+  handler and manual accept (`Connection::acceptCall`) before the CONNECT_ACK, and the initiator's
+  forced-profile conflict check on the CONNECT_ACK, so the session connects on QPSK at both ends
+  instead of splitting the protocol from the PHY (BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT, 2026-12-05).
+  A CONNECT_ACK with `Flags::CONNECT_FORCED_PROFILE` tells the initiator to keep the responder's
+  forced rung for the whole session.
 
 ## Encoding/Decoding Strategy by Waveform
 
 ### MC-DPSK path
 
-- Uses variable-CW LDPC framing (`encodeFrameWithLDPC`)
-- Decoder uses sequential MC-DPSK CW decode path
-- For non-20-byte frames, encoder patches `TOTAL_CW` + CRCs to match actual encoded CW count before TX
+Three frame kinds, nothing else (`StreamingEncoder`, MC-DPSK branch):
+- Control frames (20 bytes, `isControlFrame`): one R1/4 LDPC codeword (`encodeFrameWithLDPC`),
+  encoded as-is (no whitening, no interleaving).
+- The CONNECT family: the fixed 2-codeword R1/4 frame with frame-level interleaving
+  (`encodeFixedFrame`; the encoder sets `TOTAL_CW` to `kConnectFrameCodewords` and re-computes the
+  CRCs), or the one-codeword R1/2 handshake frame (fast DBPSK / 16-FSK, above).
+- DATA: the session's compact frame only (below, INV-MCDPSK-FRAME-001), else refused.
 
 Typical handshake observation:
-- The 35-byte ConnectFrame goes out as a fixed 2-codeword interleaved R1/4 frame (the
+- The 36-byte ConnectFrame goes out as a fixed 2-codeword interleaved R1/4 frame (the
   receiver waits for `kConnectFrameCodewords` when CW0 alone does not decode)
 
 ### OFDM path
 
 Two distinct paths are used.
 
-1. Control frames (`isControlFrame == true`)
-- Encoded as 1-CW control at hardened profile: `DQPSK + R1/4`
+1. Control frames (`isControlFrame == true`, all 20-byte `ControlFrame`s, DISCONNECT included)
+- Encoded as 1-CW control at the hardened profile: QPSK R1/4
+  (`streaming_control_profile::profileForDataMode`, `kWideOFDMControlModulation`; DQPSK until
+  OFDM became coherent-only)
 - Receiver first tries OFDM control-profile decode before data-profile decode
 - Whitened (2026-11-10, INV-FRAME-WHITEN-001): the sender XORs the 20 frame bytes with the fixed
   sequence `v2::kControlFrameWhitening` before LDPC encoding, so the header cannot line the
   symbol's carriers up into a peak. A whitened frame decodes to the whitened magic `38 50`; the
   receiver XORs it back (`v2::unwhitenControlCodeword`, in its LDPC codec wrapper). Raw-magic frames
-  (`55 4C`: MC-DPSK control frames, a sender with `ULTRA_CONTROL_WHITEN=0`) are accepted unchanged,
-  so the two stations need not agree; a pre-2026-11-10 receiver cannot read whitened frames.
+  (`55 4C`: MC-DPSK control frames, an older unwhitened sender) are accepted unchanged; a
+  pre-2026-11-10 receiver cannot read whitened frames. Every OFDM sender whitens (the
+  `ULTRA_CONTROL_WHITEN` switch is gone).
 
-2. Non-control frames (data/connect)
-- Encoded through fixed 4-CW frame path with frame-level interleaving
-- Data payload capacity depends on code rate
+2. Non-control frames (DATA; the CONNECT family never goes on OFDM)
+- ONE turbo codeword over the whole frame, cw x 648 air bits (`encodeTurboFixedFrame`), cw = the
+  session's data-frame codeword count (`data_frame_cw_count_`; the 500 Hz frame is 8,
+  `kNarrowOFDMFrameCodewords`). Turbo is the only OFDM data-frame code since 2026-12-04 (the LDPC
+  data frame - N LDPC codewords with frame and channel interleaving, `ULTRA_DATA_FEC` - was deleted).
+- Data payload capacity depends on code rate and cw
 
-Fixed 4-CW payload capacities (`getFixedFramePayloadCapacity`, v2 layout):
+Fixed 4-CW payload capacities (`getFixedFramePayloadCapacity`, v2 layout; a session's compact frame
+carries 11 bytes more, `ofdmSessionPayloadCapacity`):
 - `R1/4`: 61 bytes
 - `R1/2`: 141 bytes
 - `R2/3`: 197 bytes
@@ -292,7 +361,8 @@ INV-DESC-WINDOW-001, `protocol/descriptor_window_anchor.hpp`). It was always 0 o
 path; it now reads `present(1) epoch(2) tx_base mod 8192 (13)` (bit 15 down). The receiver adopts
 the sender's ARQ era and base from it before decoding the group, so a group that fails entirely
 after a rate change is answered in the sender's era, and a lost era-head frame no longer leaves
-the receiver unanchored. `ULTRA_DESCRIPTOR_WINDOW_ANCHOR=0` sends and ignores 0.
+the receiver unanchored. (Its `ULTRA_DESCRIPTOR_WINDOW_ANCHOR=0` switch was frozen at the default
+2026-11-29; every sender writes the anchor, a receiver still ignores a word without the present bit.)
 
 ## ARQ Semantics (Selective Repeat)
 
@@ -301,8 +371,15 @@ ULTRA connection currently uses `SelectiveRepeatARQ`.
 ### ACK meaning
 
 ACKs are cumulative plus selective bitmap:
-- `ACK.seq` = cumulative base (`rx_base_seq - 1`)
-- `ACK.payload[2]` = positive SACK bitmap for up to 8 frames ahead
+- `ACK.seq` = cumulative base (`rx_base_seq - 1`, the highest frame received in order)
+- The SACK rides an ACK built by `ControlFrame::makeNack` (type overridden to ACK): the 32-bit
+  `NackPayload::cw_bitmap` word carries the window bitmap in bits 0-15 and the move-epoch echo in
+  bits 16-17 (`selective_repeat_arq_policy::decodeSackBitmap`)
+- On OFDM (and MC-DPSK) the SACK normally goes as a tone-burst ACK instead of a control frame
+  (`SelectiveRepeatARQ` tone-burst transport, `waveform/tone_burst_ack/`): base seq (low 6 bits),
+  a 16-bit `frame_mask` (`kToneBurstAckWindowCapFrames`), the receiver's 5-bit rung word
+  (`rate_hint` + `rung_cmd`), the drive advisory and the move-epoch echo (`ToneBurstAckPayload`).
+  The window may never exceed the 16-bit mask
 
 Sender behavior:
 - Advance base cumulatively through `ACK.seq`
@@ -320,22 +397,39 @@ Sender behavior:
 
 ### Runtime ARQ configuration by mode
 
-When entering `CONNECTED`:
+When entering `CONNECTED`, `Connection::configureArqForCurrentDataMode` (re-run on every rate or
+waveform change) sets, per waveform (the 2026-02 values - MC-DPSK window 1 / 18 s, OFDM window 4 /
+120 ms SACK / `computeOfdmAckTimeoutMs` - are gone):
 
 MC-DPSK:
-- window = 1
-- ack timeout = 18000 ms
-- sack delay = 2000 ms
-- ack repeat count = 1
+- window = timing-derived 1..3: `connection_policy::mcDpskWindowSizeForTiming` grows the window
+  while the burst stays within ~19 s of air, capped at `kMcDpskMaxWindow` = 3 (the round-trip-safe
+  cap since 2026-07-01; `ULTRA_MCDPSK_WINDOW_CAP=N` caps it further for A/B); a young fallback spell
+  or an up-step probe caps the frames in flight (`mcDpskTxInFlightCap`)
+- ack timeout = `computeMCDPSKAckTimeoutMs` per outstanding-frame count (a table, so one frame's
+  resend waits one frame's round trip), floored for DBPSK at sps >= 2048
+- partial-SACK hold = `mcDpskPartialSackHoldMs` (one frame's airtime + margin), fed to the
+  receiver and to the sender's timeout alike
+- sack delay = `kCarrierSenseSackCoalesceMs` (30 ms), ack repeat count = 1
 
-OFDM:
-- window = 4
+OFDM_CHIRP (wideband):
+- window = `connection_policy::ofdmWindowSize(mod, rate)`: 16 (`kCoherentWideOFDMWindowFrames` =
+  `kToneBurstAckWindowCapFrames`) at a coherent modulation and rate >= R2/3, else 8
+  (`kWideOFDMWindowFrames`); a `static_assert` keeps both within the 16-bit tone-ACK mask. A
+  key-down carries at most an ~8.6 s airtime budget (`configuredBaseBurstAirtimeMs`, applied by
+  `prepareUnifiedBurstWindow`)
 - max retries = 15
-- sack delay = 120 ms
-- ack repeat default = 2 (`220 ms` spacing)
-- ack repeat for D8PSK R1/2 = 3 (`250 ms` spacing)
-- base ack timeout computed by `computeOfdmAckTimeoutMs(...)`, clamped to `4500..14000 ms`
-- adaptive RTT estimator then refines timeout (`currentAckTimeoutMs()`)
+- sack delay = one frame + one ACK + 30 ms, sliding on data; tail SACK `wideOFDMSackTailDelayMs`
+- ack repeat count = 1 (one tone ACK per burst; a lost one is backstopped by the ARQ resend)
+- ack timeout = `computeWideOFDMAckTimeoutMs(...)` for the window's burst
+
+OFDM_NARROW (500 Hz):
+- window = two bursts, `narrowOFDMArqWindowFrames(cw)` = 2 x `narrowOFDMBurstFrames(cw)`: 4 at the
+  default 8-codeword frame (a burst is 16 codewords = 2 frames)
+- max retries = 15, sack delay 30 ms, ack repeat 1
+- ack timeout = one burst's, `computeNarrowOFDMAckTimeoutMs(...)`
+
+The adaptive RTT estimator then refines the timeout (`SelectiveRepeatARQ::currentAckTimeoutMs()`).
 
 Additional reliability logic present:
 - stale ACK guard
@@ -349,10 +443,18 @@ Additional reliability logic present:
 
 ### Initiator side
 
-- Sends `DISCONNECT` ConnectFrame with `seq = 0xFFFF`
+- Sends `DISCONNECT` as a 20-byte ControlFrame (`ControlFrame::makeDisconnect`) with
+  `seq = DISCONNECT_SEQ` (0xFFFF), with a full chirp+LTS anchor on OFDM (a link-state transition
+  token, like TURNOVER / TURN_REQUEST)
 - Enters `DISCONNECTING`
-- Retransmits DISCONNECT every 5s, up to 3 retries
-- Times out on `disconnect_timeout_ms` if no valid disconnect ACK
+- Retransmits DISCONNECT up to `DISCONNECT_MAX_RETRIES` (3) times, at
+  `Connection::disconnectRetryIntervalMs`: on wideband OFDM the control ACK deadline, the control
+  round trip or the channel's decorrelation time; elsewhere the full request/answer exchange
+  (an MC-DPSK control frame is 2.3-4.9 s on the air); never under 5 s
+  (`DISCONNECT_RETRANSMIT_FLOOR_MS`). The 2026-02 "every 5 s" fixed interval keyed every MC-DPSK
+  retry over the peer's ACK (BUG-DISCONNECT-TIMING-NON-OFDM)
+- Times out on `disconnectHardTimeoutMs`: `disconnect_timeout_ms` (30 s) on wideband OFDM, else
+  stretched so every retry keeps a full response window
 
 ### ACK qualification during disconnect
 
@@ -362,11 +464,15 @@ This prevents stale data ACKs from being misinterpreted as disconnect ACK.
 
 ### Responder side grace period
 
-On DISCONNECT reception:
-- Sends ACK immediately
-- Stays connected for 5s grace period
-- Re-sends disconnect ACK every 2s during grace
-- Drops to disconnected when grace expires
+On DISCONNECT reception (`Connection::handleDisconnect`):
+- Sends the ACK (`seq = DISCONNECT_SEQ`) immediately, on the waveform the DISCONNECT arrived on,
+  and tells the host at once (`on_peer_closed_`)
+- Stays connected for the grace period `disconnectResponderGraceMs`: through the initiator's last
+  useful retry plus one control key-down (never under 5 s, `DISCONNECT_GRACE_LEGACY_MS`)
+- Re-ACKs a duplicate DISCONNECT reactively; proactive repeats are capped
+  (`disconnectAckMaxProactiveRepeats`, at most 2, at `disconnectAckRetransmitMs`, never under 2 s)
+- A crossed close (both stations sent DISCONNECT) suppresses the local retries
+- Drops to disconnected when grace expires; a new CONNECT during the grace ends it at once
 
 ## Fragmentation and Reassembly
 
@@ -378,7 +484,10 @@ On DISCONNECT reception:
 
 ### File transfer payload protocol
 
-All file transfer uses `FrameType::DATA` and a payload type byte:
+All file transfer uses `FrameType::DATA` and a payload type byte (`PayloadType`,
+`protocol/file_transfer.hpp`; messages and TNC blocks use the same byte: `0x00` bare text
+(receive-only), `0x04` text object, `0x05` binary object, `0x06` object resume after a geometry
+change):
 - `0x01` `FILE_START`: flags, transfer id (8 bits) + original size (24 bits), CRC32, filename
 - `0x02` `FILE_DATA`: transfer id (8 bits) + offset (24 bits) + data chunk
 - `0x03`: reserved (was `FILE_BLOCK`, the whole file in one variable-length OFDM frame; sender and
@@ -389,9 +498,10 @@ All file transfer uses `FrameType::DATA` and a payload type byte:
 
 Sender:
 - Reads full file into memory
-- Rejects files larger than `UINT32_MAX`
+- Rejects files larger than the 24-bit size field (`kFileTransferMaxBytes`, 16 MiB)
 - Sends one metadata chunk then data chunks
-- For OFDM, chunk payload is capped to fixed-frame capacity
+- Chunk payload is capped to the session frame's capacity (`currentDataPayloadCapacity`: the
+  compact OFDM / MC-DPSK frame), and re-cut on any geometry change
 
 Receiver:
 - Validates offsets to reject duplicate/overlap/gap conditions
@@ -422,18 +532,27 @@ Connection-level channel quality uses:
 
 Operational threshold used by connection helper:
 - `isFading()` true when `fading_index > 0.65`
+- The class labels (entry floors, selection) use their own boundaries
+  (`waveform_selection.hpp`): < 0.15 AWGN, < `kFadingGoodMax` (0.76) Good, < 1.10 Moderate, else
+  Poor. ITU Poor reads ~0.5-0.65 in practice and is classified Good.
 
 ## Defined But Not Fully Active
 
 The following protocol elements are defined in enums/constructors but not primary in current live flow:
 - `PROBE`, `PROBE_ACK`, `KEEPALIVE`, `BEACON`
-- `DATA_START`, `DATA_CONT`, `DATA_END`
-- DataFrame `Flags::FINAL`
+- `GROUP_ACK`, `GROUP_NACK` (no sender)
+- `DATA_START`, `DATA_CONT`, `DATA_END` (receive-only, from older senders)
 - DataFrame `Flags::COMPRESSED` generic path
-- Flag rate bits as primary transport control signal
+- (The flag rate bits never existed as a transport signal; bits 6-7 are the move epoch.)
 
 ## Version
 
+- `v2.4 (2026-12-05)`: re-checked against the code: OFDM_COX reserved, capability bits
+  (`PHY_MASK_V1`, `ALL` = 0x70), 36-byte ConnectFrame with `tx_release_10ms`, the one-codeword
+  handshake frames, control types TURNOVER..GROUP_NACK, DISCONNECT as a ControlFrame, flags (move
+  epoch, `PHYSICAL_BURST_END`, `EPOCH_REBASE`, `CONNECT_FORCED_PROFILE`), coherent QPSK OFDM
+  control frames, turbo OFDM DATA, the ARQ windows per waveform, the forced-profile commit rule, the
+  disconnect timing, the responder confirmation (no timer)
 - `v2.3 (2026-02-12)`: Spec rewritten to match current implementation behavior
 - `v2.2 (2026-01-26)`: older negotiation clarification (historical)
 - `v2.1 (2026-01-24)`: earlier PHY section expansion (historical)

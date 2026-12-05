@@ -10,6 +10,73 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-05: CFO flow, protocol spec, build system and quality docs brought in line with the code (docs only)
+
+**Broken:** the reference audit of CLAUDE.md / INVARIANTS.md / the map (entry below) listed five more
+docs that still named deleted code and described behaviour the code no longer has (map §8).
+`docs/CFO_CORRECTION_FLOW.md` is the CFO architecture doc CLAUDE.md marks CRITICAL.
+
+**Changed (docs only, no code):**
+- `docs/CFO_CORRECTION_FLOW.md`: describes the chain as it is - the dual chirp
+  (`ChirpSync::detectDualChirp`, the only chirp detector; the single-chirp API went 2026-12-05) with
+  the +-100 / +-50 Hz acquisition range (INV-CFO-008); a new section on `sync::CFOTracker` (drift
+  clamp, clamp reference = chirp median until certified, connected full-anchor warm keep, CFO step
+  INV-CFO-007 incl. `adoptDecodedStep` and the sender's tone-ACK re-centre, session reference,
+  certification / rollback / revoke by burst outcome, the control-frame CPE certificate); the LTS
+  stage with its file (`channel_equalizer_lts.cpp`) and how the prior's state reaches it
+  (`setCfoPriorCertified` per frame); Stage 3 says the per-symbol pilot CFO tracker has been
+  DISABLED since 2026-02-09 (`enable_pilot_cfo_tracking = false`): per symbol only the CPE
+  correction runs, and its trajectory gives the frame CFO measurement (`cpe_cfo.hpp`); the feedback
+  loop is `CFOTracker::ingestPilotCfo` at every OFDM decode site (with its +-2 Hz clamp rules), not
+  `last_cfo_.store`; the "StreamingDecoder CFO Drift Limiting" block (`MAX_CFO_DRIFT_HZ`,
+  `|known| > 0.01`) and the DQPSK-reference section replaced by short dated notes; the
+  `cli_simulator --tx-cfo` stage replaced by the GUI gate's `--cfo-hz/--cfo-profile/--cfo-step`
+  (OTASim `FrequencyShiftChannelModel`) and `measure_ack_fer --cfo-hz`; files table rebuilt
+  (no `demodulator.cpp` / `channel_equalizer.cpp` / `cli_simulator` / `verify_cfo_chain*`);
+  failure-mode rows: the fixed 0.3 Hz threshold and the DQPSK CW-imbalance row marked obsolete, a
+  CFO-step row added; invariants 11-12 (acquisition range, step). The 2026-02 status and numbers
+  stay, labelled as measured on `cli_simulator` with differential OFDM.
+- `docs/PROTOCOL_V2.md`: 0x00 / capability 0x01 reserved (OFDM_COX), `PHY_MASK_V1` 0x80, `ALL` =
+  0x70 (not 0x71); 36-byte ConnectFrame with `tx_release_10ms`, the one-codeword fast / 16-FSK
+  handshake frames; control types TURNOVER..GROUP_NACK listed (GROUP_ACK / GROUP_NACK have no
+  sender); DISCONNECT is a 20-byte ControlFrame (the ConnectFrame form is receive-only legacy);
+  flags (bits 6-7 the move epoch, `PHYSICAL_BURST_END`, `EPOCH_REBASE`, `CONNECT_FORCED_PROFILE`; the
+  rate-marker bits never existed); responder confirmation has no timer (240 s half-open release);
+  OFDM control frames QPSK R1/4; OFDM DATA one turbo codeword; MC-DPSK frame kinds; whitening and
+  window-anchor switches gone; ARQ per waveform from `configureArqForCurrentDataMode` (MC-DPSK
+  timing-derived 1-3, `kMcDpskMaxWindow`; OFDM 16 at coherent >= R2/3 else 8, `ofdmWindowSize`;
+  500 Hz two bursts); SACK layout (bitmap bits 0-15 + epoch 16-17, tone-burst ACK); forced profiles
+  (`committedModulationFor`: a modulation the OFDM band cannot carry is committed as QPSK at both
+  ends); disconnect retry / grace timing derived per waveform; file payload types and the 16 MiB
+  limit.
+- `docs/BUILD_SYSTEM.md`: options `ULTRA_USE_LIBHAMLIB` / `ULTRA_FETCH_GRPC`; gRPC/protobuf and
+  Hamlib dependencies; every library and executable target; `ultra_core`'s real source list (sync
+  and the modem engine come from the shared source lists); deleted headers (`src/psk/dpsk.hpp`,
+  `gui/modem/waveform_state.hpp`, `protocol/traffic_profile.hpp`, `protocol/file_stream_header.hpp`,
+  `protocol/arq*.hpp`, the codec registry); hardware smoke removed (2026-05-30); CTest list changes
+  (EvmRateSelectorClipped added, TrafficProfile / StopWaitARQ deleted); `test_waveform_simple` out of
+  the dependency graph.
+- `docs/QUALITY_AUDIT.md` and `docs/COVERAGE_MAP.md`: rows naming deleted or split code and tests
+  corrected or marked in place (`channel_equalizer.cpp` / `demodulator.cpp` split,
+  `streaming_signal_policy.hpp` -> `sync/signal_policy.hpp`, single-carrier DPSK, StopAndWaitARQ,
+  CodecFactory registry, multi-codeword OFDM LDPC decode, `LegacyFrameBuilder`, `src/modem/modem.cpp`,
+  `cli_simulator`, `agents/`, the hardware smoke; the release-gate channel row now names OTASim's
+  `ota_channel_core`). Coverage percentages are the 2026-04-30 measurement, not re-measured.
+- Six historical design docs keep their text and get a dated note naming what is gone:
+  RETX_PACING_DESIGN_2026_07_03, GROUP_SIZE_LEVER_2026_07_07, PHY_ADAPTATION_DESIGN_2026_05_26,
+  SYNC_ACQUISITION_FIX_PLAN_2026_05_31, LDPC_Z_DERIVATION_DESIGN_2026_05_30, PERFORMANCE_HISTORY.
+- MODEM_INFRASTRUCTURE_MAP §8: the stale-doc list closed; stale code comments found on the way
+  listed there (not fixed here: docs-only change).
+
+**Found in the code (not changed here):** `src/sim/hf_channel.hpp` is included by nothing (aliases of
+`ota_channel_core` models); the receiver still parses a ConnectFrame-form DISCONNECT
+(`Connection::handleDisconnectFrame`) that no sender emits; GROUP_ACK / GROUP_NACK have no sender;
+`OFDMDemodulator::Impl::estimateCFOFromTraining` cannot be reached from `OFDMChirpWaveform::process`
+(it always sets the CFO first); the disabled pilot CFO tracker's code still sits behind its constant.
+
+**Verified:** every identifier, file, test name and number written was checked against the tree at
+1e3ae200 (grep / read); no build needed (docs only).
+
 ## 2026-12-05: one hard-decision rule for every constellation (the transmitter's nearest point)
 
 - `OFDMDemodulator::Impl::hardDecision` was a hand-written slicer per constellation (QPSK, 8PSK, 16QAM,

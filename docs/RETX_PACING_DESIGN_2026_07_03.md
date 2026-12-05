@@ -1,5 +1,12 @@
 # Retransmit Pacing + Collapse-Conditioned Escape — Design (2026-07-03)
 
+> **Note 2026-12-05 (historical design, left as written):** names code that is gone. The
+> cross-frame burst interleave (`burstCrossFrameInterleaveOn`, `BurstInterleaver`) was retired
+> 2026-11-29; `kMaxBurstAirtimeMs` is now the 12 s `kMaxBurstAirtimeCeilingMs` with the 8.6 s base
+> budget `configuredBaseBurstAirtimeMs`; trigger 4's codeword repair (`sendDataRepair`,
+> `computeRepairGuardMs`, `DATA_REPAIR`) was deleted 2026-12-04 (frame type 0x34 reserved). See
+> docs/CHANGELOG.md and MODEM_INFRASTRUCTURE_MAP.md for the live code.
+
 **Status: DESIGN ONLY — no code changed.** This is the campaign's next lever after the wide
 coherent window (CHANGELOG 2026-07-03: "the principled fix for collapse eras is retx PACING …
 + collapse-conditioned escape … — filed as the campaign's next lever", docs/CHANGELOG.md:64-69).

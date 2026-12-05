@@ -1,5 +1,11 @@
 # Sync Acquisition Fix Plan (2026-05-31)
 
+> **Note 2026-12-05 (historical plan, left as written):** `rxDecodeDPSK` was replaced by the
+> StreamingDecoder on 2026-01-28 (MC-DPSK frames: `StreamingDecoder::decodeMCDPSKFrame`); the
+> Schmidl-Cox code was deleted 2026-12-04 (R3) and the per-group chirp acquisition mode (R15):
+> connected group starts are found by frame-structure acquisition only. See
+> docs/CFO_CORRECTION_FLOW.md and MODEM_INFRASTRUCTURE_MAP.md for the live code.
+
 Implements the root cause traced in `SYNC_SUBSYSTEM_AUDIT_2026_05_29.md §9.7`, extended with
 2026-05-31 low-SNR floor evidence and code-verified path ownership. Goal: make OFDM connected-data
 sync **rock-solid at every SNR the modem supports**, so the burst/OFDM path inherits the low-SNR

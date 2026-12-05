@@ -1,5 +1,10 @@
 # DESIGN BRIEF — GROUP-SIZE LEVER (amortize the fixed per-cycle turnaround)
 
+> **Note 2026-12-05 (historical brief, left as written):** its line refs are of 2026-07-07.
+> `kMaxBurstAirtimeMs` is now the 12 s `kMaxBurstAirtimeCeilingMs` with the 8.6 s base budget
+> `configuredBaseBurstAirtimeMs`; the decision-directed tracker it names (`dd_qam16_*`, renamed
+> 2026-12-04) was deleted 2026-12-05 (CHANGELOG).
+
 Branch context: unrelated WIP branch is checked out; this brief targets `main`-era code (line refs verified today). Fixed constants used throughout: data slot = 59,360 samples = 1236.7 ms (sp8 grid, rung-independent; F163 sample-exact on 38 bursts); full descriptor+anchor = 67,680 samples = 1.41 s; turnaround = 1.96 s current healthy median (F187, post-F176) vs 3.4 s F163-era; fixed overhead per cycle = 3.37 s today.
 
 ---

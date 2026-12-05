@@ -1,6 +1,6 @@
 # ProjectUltra — Modem Infrastructure Map (current valid infra)
 
-**Last updated:** 2026-12-05 (every code reference of this map, CLAUDE.md and INVARIANTS.md checked against the code: stale file:line refreshed in §1-§7, deleted rows marked (§1 DD phase corrections, §2 short re-anchor, §3 BurstInterleaver + the ARQ-profile invariant, the DataFrame rate flags), wrong classes fixed (§2 QAM32/64 live, legacy PAPR clip never clips, settling fill default, §5 tone ACK), six unlisted tool knobs added to §6, §7 item 5e, §8; before that the differential-OFDM window and padding residue deleted; 126 dead core functions deleted - cppcheck whole-program, verified by hand: §1 chirp rows' file:line, §3 codec row, §5 factory rows, §6 `ULTRA_PHY_DIAG_LOG`, §7 item 5c; before that 2026-12-04: the last PHY A/B switches deleted - §6 `ULTRA_R12/R23/R34_PILOT_SPACING`, `ULTRA_CHEST_NOISE_SCALE` rows, §8; before that, 13 A/B switches of 12 default-on features deleted - §1 Wiener / measured-noise rows, §4 combining / EVM / 500 Hz / follow rows, §6 and §7 knob rows; before that, R23: the LDPC OFDM data-frame baseline deleted - §3 FEC rows, §6 `ULTRA_DATA_FEC` / `ULTRA_HARQ_SHADOW_FRESH`, §7 5/9g, §8) · **Branch verified:** `main`
+**Last updated:** 2026-12-05 (§8: the second doc pass - CFO_CORRECTION_FLOW, PROTOCOL_V2, BUILD_SYSTEM, QUALITY_AUDIT, COVERAGE_MAP corrected, six historical docs noted, stale code comments listed; before that, every code reference of this map, CLAUDE.md and INVARIANTS.md checked against the code: stale file:line refreshed in §1-§7, deleted rows marked (§1 DD phase corrections, §2 short re-anchor, §3 BurstInterleaver + the ARQ-profile invariant, the DataFrame rate flags), wrong classes fixed (§2 QAM32/64 live, legacy PAPR clip never clips, settling fill default, §5 tone ACK), six unlisted tool knobs added to §6, §7 item 5e, §8; before that the differential-OFDM window and padding residue deleted; 126 dead core functions deleted - cppcheck whole-program, verified by hand: §1 chirp rows' file:line, §3 codec row, §5 factory rows, §6 `ULTRA_PHY_DIAG_LOG`, §7 item 5c; before that 2026-12-04: the last PHY A/B switches deleted - §6 `ULTRA_R12/R23/R34_PILOT_SPACING`, `ULTRA_CHEST_NOISE_SCALE` rows, §8; before that, 13 A/B switches of 12 default-on features deleted - §1 Wiener / measured-noise rows, §4 combining / EVM / 500 Hz / follow rows, §6 and §7 knob rows; before that, R23: the LDPC OFDM data-frame baseline deleted - §3 FEC rows, §6 `ULTRA_DATA_FEC` / `ULTRA_HARQ_SHADOW_FRESH`, §7 5/9g, §8) · **Branch verified:** `main`
 
 **Why this doc exists:** ~6 months of AI iteration left active code interleaved with scar
 tissue, dead paths, and stale comments. Before any cleanup we need ONE place that says, per
@@ -891,18 +891,25 @@ These are wrong in the current top-level docs and should be fixed:
   were corrected in the same change (CHANGELOG 2026-12-05). CLAUDE.md's MC-DPSK invariants named
   `rxDecodeDPSK()` / `mc_dpsk_demodulator_` (replaced by StreamingDecoder 2026-01-28) and its CFO
   feedback rule `streaming_decoder.cpp` (the feedback is `cfo_tracker_.ingestPilotCfo` in
-  `streaming_ofdm_decode.cpp` / `streaming_burst_interleave.cpp`). Other docs still naming deleted
-  items, NOT corrected: `docs/CFO_CORRECTION_FLOW.md` (`ofdm/channel_equalizer.cpp`, split 2026-05-08
-  into `_baseband/_lts/_pilot/_equalize`; `last_cfo_.store` in the decoder, now the CFO tracker),
-  `docs/QUALITY_AUDIT.md` and `docs/COVERAGE_MAP.md` (`channel_equalizer.cpp`), `docs/PROTOCOL_V2.md`
-  (`ULTRA_CONTROL_WHITEN`, `ULTRA_DESCRIPTOR_WINDOW_ANCHOR` as switches), `docs/BUILD_SYSTEM.md`
-  (`src/psk/dpsk.hpp`), `docs/RETX_PACING_DESIGN_2026_07_03.md` (`burstCrossFrameInterleaveOn`,
-  `kMaxBurstAirtimeMs`), `docs/GROUP_SIZE_LEVER_2026_07_07.md` (`kMaxBurstAirtimeMs`, `dd_qam16_*`),
-  `docs/PHY_ADAPTATION_DESIGN_2026_05_26.md` (`BurstInterleaver`, `simulated_station.hpp`),
-  `docs/SYNC_ACQUISITION_FIX_PLAN_2026_05_31.md` (`rxDecodeDPSK`), `docs/LDPC_Z_DERIVATION_DESIGN_2026_05_30.md`
-  (`SimulatedStation`), `docs/PERFORMANCE_HISTORY.md`. Stale code comments found on the way:
-  `src/protocol/waveform_selection.hpp` (the 8PSK ladder note: "The fading DD tracker is
-  channel-adaptive"), `src/protocol/descriptor_window_anchor.hpp:10` ("or the knob is off").
+  `streaming_ofdm_decode.cpp` / `streaming_burst_interleave.cpp`). The other docs this audit found
+  naming deleted items were corrected in a second pass the same day (CHANGELOG 2026-12-05 "CFO flow,
+  protocol spec, build system and quality docs"): `docs/CFO_CORRECTION_FLOW.md` (rewritten around the
+  CFO tracker, the disabled pilot CFO tracker, the CPE certificate and CFO step acquisition),
+  `docs/PROTOCOL_V2.md`, `docs/BUILD_SYSTEM.md`, `docs/QUALITY_AUDIT.md`, `docs/COVERAGE_MAP.md`;
+  the historical design docs `docs/RETX_PACING_DESIGN_2026_07_03.md`,
+  `docs/GROUP_SIZE_LEVER_2026_07_07.md`, `docs/PHY_ADAPTATION_DESIGN_2026_05_26.md`,
+  `docs/SYNC_ACQUISITION_FIX_PLAN_2026_05_31.md`, `docs/LDPC_Z_DERIVATION_DESIGN_2026_05_30.md` and
+  `docs/PERFORMANCE_HISTORY.md` keep their text and carry a dated note naming what is gone. The two
+  stale code comments found on the way (`waveform_selection.hpp` 8PSK ladder note,
+  `descriptor_window_anchor.hpp` "or the knob is off") were fixed by 5d5b0df7. Still stale, found by
+  the second pass (code comments, not docs): `src/ofdm/lts_cfo_update.hpp` (header says "the decoder
+  pre-corrects every OFDM frame ... hands the demod 0 Hz", gone since R16),
+  `signal_policy::connectedAnchorCFOSeed`'s comment ("LTS refine is gated off on fading (cv >=
+  0.20)", the pre-2026-11-08 rule), `src/sync/acquisition_mode.hpp` ("the dual chirp reaches +-50
+  Hz", +-100 since INV-CFO-008), `frame_v2.hpp` (`OFDM_CHIRP` "chirp sync + DQPSK";
+  `isControlFrame` "DQPSK R1/4"; `isConnectFrame` "~41 bytes = 3 codewords"), `protocol_engine.cpp`
+  ("header + 25B payload ... = 44 bytes" for a 36-byte ConnectFrame), `connection_policy.hpp` and
+  `audio/channel_busy_detector.hpp` (`kMaxBurstAirtimeMs`, now `kMaxBurstAirtimeCeilingMs`).
 - **`ULTRA_R12/R23/R34_PILOT_SPACING` and `ULTRA_CHEST_NOISE_SCALE`** (deleted 2026-12-04, the last
   PHY A/B / experiment switches): CLAUDE.md never named them; this map, `noise_variance_contract.hpp`
   (I1, the register's file:line, a stale `softGrayZone` consumer that no longer exists) and the
@@ -916,7 +923,8 @@ These are wrong in the current top-level docs and should be fixed:
   pick (`selectCoherentOFDM` over `kWideCoherentLadder`); in a session the receiver authority chooses
   the rung. CLAUDE.md, PROTOCOL_V2.md (its "snr < 10" selection and live OFDM_COX lines too) and
   RATE_LADDER_ANCHORS.md were corrected in the same change. Historical docs still name the deleted
-  helpers or `kCoherentLadder` as live and are left as written: `docs/PERFORMANCE_HISTORY.md`,
+  helpers or `kCoherentLadder` as live and are left as written (the first two carry a dated note since
+  2026-12-05): `docs/PERFORMANCE_HISTORY.md`,
   `docs/PHY_ADAPTATION_DESIGN_2026_05_26.md` (`FileStreamHeader`), `docs/CONNECT_ENTRY_CALIBRATION_2026_07_03.md`,
   `docs/CHANNEL_DISCRIMINATOR_DESIGN_2026_06_15.md`, `docs/SNR_CALIBRATION_HANDOFF_2026_07_08.md`,
   the `docs/archive/` design notes, the older CHANGELOG / KNOWN_BUGS entries.
@@ -932,7 +940,7 @@ These are wrong in the current top-level docs and should be fixed:
 - **Codeword-level repair** (deleted 2026-12-04: `DATA_REPAIR`, codeword NACKs, partial RX slots, the
   MC-DPSK v2 DATA codeword chain): PROTOCOL_V2.md, INVARIANTS.md (INV-MCDPSK-RATE-001,
   INV-MCDPSK-FRAME-001) and this map were corrected in the same change. Historical docs still describe
-  it as live and are left as written: `docs/RETX_PACING_DESIGN_2026_07_03.md` (trigger 4,
+  it as live and are left as written (the first carries a dated note since 2026-12-05): `docs/RETX_PACING_DESIGN_2026_07_03.md` (trigger 4,
   `sendDataRepair` / `computeRepairGuardMs`), `docs/archive/LINK_LAYER_REDESIGN_REVIEW_2026_05_22.md`,
   `docs/archive/ENV_KNOBS_DEFAULT_OFF.md`, the older CHANGELOG / KNOWN_BUGS entries (the
   "DATA_REPAIR-sourced partials are epoch-exempt" note of the MOVE-EPOCH fix).
