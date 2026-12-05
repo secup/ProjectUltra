@@ -10,6 +10,16 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-05: GUI race for the PING-verdict fixes (now 5095400d + 31fa085f)
+
+GUI gate, --cfo-hz 7.3, 1 KB, 8d15059f vs the fixes:
+- **80m QRN bed, 3 dB:** every seed connects at the first PING (12-15 s). Main took 40-46 s on seeds 44 and 45 (totals 94 -> 45 s and 77 -> 47 s).
+- **Receive gain -40 / +10 dB:** connect 38-40 -> 14.6 s.
+- **500 Hz:** QRN 6 dB connect 42 -> 18 s; power line 6 dB 46 -> 18 s (92 -> 65 s); QRN 10 dB 91 -> 68 s.
+- **Identical:** wideband power line, AWGN 0 / -10, QRN -6 dB, 500 Hz AWGN 6 / 10.
+
+BUG-PING-CLASSIFIER-CRASH, BUG-PING-OFDM-ANCHOR and BUG-NB-CHIRP-FALSE-LOCK-NONSTATIONARY moved to Fixed.
+
 ## 2026-12-05: GUI race for the lost-descriptor rung fix (now 520c634d)
 
 GUI gate, --cfo-hz 7.3, 8d15059f vs the fix:
