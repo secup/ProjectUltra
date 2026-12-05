@@ -240,7 +240,8 @@ QPSK R1/2 8, R2/3 12, R3/4 15, 8PSK R2/3 17 dB, else R1/4; data
 `narrowOFDMBurstFrames(cw)`, `recommendCWCount` narrow branch: one longer turbo codeword per frame,
 measured lower FER on AWGN and ITU Good, GUI A/B in `docs/NARROWBAND_500HZ_2026_12_02.md`); 500 ms anchor sweeps; TX level
 geometry-normalized in `modulator.cpp` `complexToReal` (N/sqrt(Ncar) from the wideband reference);
-BUG-NARROW-NO-ADAPT open). `isOFDMMode()`
+the session adapts after the connect pick - climb-only, see the 500 Hz rate adaptation row below;
+BUG-NARROW-NO-ADAPT FIXED 2026-12-03, moved to Fixed Bugs in the 2026-12-06 triage). `isOFDMMode()`
 (`frame_v2.hpp:106`) = `OFDM_CHIRP||OFDM_NARROW`.
 
 **Joining a session without a handshake** 🟢 (2026-11-10): `ModemEngine::joinConnectedSession(mode,
@@ -814,7 +815,7 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
 9d. ~~`ULTRA_ARQ_MOVE_EPOCH`~~ — **DONE: frozen at its default ON 2026-11-29 (8fe92b8f)**; the
     move-epoch on DATA frames echoed in ACKs is permanent (`epochFromFlags`/`epochToFlags`,
     `frame_v2.hpp`; `stale_epoch_acks_ignored`, `selective_repeat_arq.cpp`). Residuals in KNOWN_BUGS
-    (mod-4 wrap, tone-ACK epoch outside the CRC, NACK carries no epoch; GROUP_ACK/NACK removed 2026-12-05).
+    (mod-4 wrap, tone-ACK epoch outside the CRC - still open as BUG-TONEACK-EPOCH-UNPROTECTED, NACK carries no epoch; GROUP_ACK/NACK removed 2026-12-05).
 9e. ~~`ULTRA_DESCRIPTOR_MODE_SWITCH`~~ — **DONE: frozen at its default ON 2026-11-29 (8fe92b8f)**:
     the descriptor-committed mode switch (DESC-SWITCH Phase 1) is the only switch path for bursts;
     MODE_CHANGE stays for connect time, USER_REQUEST, MC-DPSK and narrowband.
@@ -1003,7 +1004,9 @@ These are wrong in the current top-level docs and should be fixed:
   `descriptor_group_size_locked_ = false`), the descriptor set-site is **878** not 762, and the
   mid-burst gate is **1204** not 1013. The same 762/1013 refs still appear LATER in KNOWN_BUGS
   (BUG-BURST-HEADNULL-DROP era text) and are stale there too — not corrected, they belong to a
-  different entry's narrative.
+  different entry's narrative. (2026-12-06 triage: both entries moved to Fixed Bugs - BUG-BURST-STALE-GEOMETRY
+  as FIXED (defect A) / OBSOLETE (defect B, superseded by INV-DESC-RUNG-PRIOR-001), BUG-BURST-HEADNULL-DROP
+  as FIXED; their file:line references are those of their own dates.)
 - **The bug entry's ⚠ "OPEN BLOCKER — reconfigure ordering" was NOT a real blocker.**
   `getMinSamplesForCWCount` is closed-form in scalars and its only live-object read
   (`getSamplesPerSymbol()`) is INVARIANT across the profile change being predicted, so a pure

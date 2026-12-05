@@ -10,6 +10,57 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: KNOWN_BUGS triage
+
+**What was wrong.** `docs/KNOWN_BUGS.md` "Active Issues" held 151 items (top-level entries, the 2026-11-23
+TNC list's items and two stray `##` sections after Fixed Bugs). About a third were already fixed or closed
+but never moved, and many open ones named deleted knobs (`ULTRA_FAST`, `ULTRA_NARROW_RATE_ADAPT`,
+`ULTRA_LIGHT_TURN_TOKENS`, ...), deleted code paths or line numbers months old.
+
+**What changed (docs only, no code).** Every item was checked against the code at 1b899659 (file:line,
+`git log -S` for deletions, the CHANGELOG):
+- **FIXED: 79**, moved to the top of Fixed Bugs with the evidence. 51 of them were already marked
+  fixed or closed and only misfiled (each fix re-checked in the code). The 28 newly closed include
+  BUG-NARROW-NO-ADAPT (climb-only 500 Hz adaptation since 2026-12-03), BUG-TURNOVER-GRANT-LOST-IN-REQUESTER-ECHO
+  (light turn tokens unconditional, 8772a16c), BUG-HANDSHAKE-DBPSK-AT-HIGH-SNR (fast first CONNECT,
+  619753b9), BUG-IDLE-PING-FROM-OFDM-CHIRP (31fa085f; CTest `PingGapSpectral` sends that exact case),
+  BUG-CHIRP-SEARCH-SEGV (its two crash reports were root-caused the same day as
+  BUG-MCDPSK-CONFIG-SWAP-SIGSEGV, 92ad9435), BUG-TEARDOWN-001 (79fe2874), BUG-HARNESS-BURST-CHUNK-STALE
+  and BUG-MODERATE-8PSK-COHERENT-FLOOR (both re-measured, below), and the 500 Hz singleton / climb-tail fixes
+  whose GUI re-checks had in fact run (docs/NARROWBAND_500HZ_2026_12_02.md).
+- **OBSOLETE: 13**, moved to Fixed Bugs: the code or knob they describe was deleted or replaced -
+  BUG-CONNECT-PICK-LOW-SNR-FADING (its Good 8 dB floor is gone; the 2026-12-02 crossover campaign set the
+  floors on the selection SNR itself), BUG-FADING-INDEX-BLIND (CV index replaced, 12996a09),
+  BUG-LADDER-SNR-DB-MEAN (the dB ring went with the legacy ladder, R14), BUG-CONNECT-SNR-VARIANCE,
+  BUG-ANCHOR-WAIT-NO-ACK-STALL, BUG-QAM16-RIG-ANCHOR-COLLAPSE, BUG-IONOS-PI5-CHEAP-DAC, BUG-CTRL-001,
+  BUG-CFO-001, BUG-8PSK-001, BUG-EVM-FULL-CHASES-WINDOW, EXPERIMENT-PSDR-ACQUISITION-DIVERSITY,
+  BUG-FIRST-OFDM-FRAME-LTS-CFO.
+- **STILL OPEN: 49**, each with an "UPDATE 2026-12-06" line (current state, corrected file:line and knob
+  facts, next step). One was re-scoped into its own entry: BUG-STICKY-NARROWBAND-DETECTION (P2) - the
+  decoder's narrowband detection never returns to wideband (`streaming_sync_acquisition.cpp:931`), so
+  after one 500 Hz caller every later PING re-arms narrowband control and the OFDM_NARROW override
+  (code reading, not yet measured). BUG-HALF-OPEN-FALLBACK-STALE-MFSK was restated: the M-FSK attempt
+  never runs there (it does not read a stale frame), so the fallback misses 16-FSK CONNECT retries.
+- **NEEDS MEASUREMENT: 10**, kept open with the exact `tools/gui_qso_scenario.sh` cases in each entry and
+  listed at the top of Active Issues (plus three rig-only items).
+- Priorities re-rated on the evidence: BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN P1 -> P2 (the rung
+  symptom is gone; the pin still feeds the follow floor, CW count and label);
+  BUG-HOP-DESCRIPTOR-DROPS-WARM-TIMING P1 -> P2; BUG-LATENT-CLASS-SPACING, BUG-LISTENER-DATA-AIDED-OVERREAD,
+  BUG-RIG-LOW-CARRIERS-OUTSIDE-SSB-FILTER, BUG-GUI-RX-CONSUMER-STALL-OVERRUN, BUG-GUI-GATE-EARLY-EXIT-FLAKE
+  and the interactive turn cost P2 -> P3; BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK
+  and BUG-FOLLOW-STAYS-MCDPSK-ON-GOOD-10DB to P4; the sticky narrowband receiver P3 -> P2. No P1 remains.
+- `docs/MODEM_INFRASTRUCTURE_MAP.md`: the OFDM_NARROW paragraph no longer calls BUG-NARROW-NO-ADAPT open;
+  the stale-doc note on BUG-BURST-STALE-GEOMETRY / BUG-BURST-HEADNULL-DROP and the move-epoch residuals
+  name the entries' new state.
+
+**Measured for the triage** (this build, `measure_ack_fer`, niced): `--config burst_chunk --seed 7
+--group 8 --n 4` recovers 32/32 frames at AWGN 25 dB QPSK R1/2 (BUG-HARNESS-BURST-CHUNK-STALE: was 0/32)
+and at AWGN 20 dB 8PSK R2/3 and 16QAM R2/3 (BUG-HARNESS-002 defect 2); ITU Moderate 8PSK R2/3 burst
+frames (`--n 16`, seeds 1-3) 365/384 at 20 dB (FER 4.9 %) and 384/384 at 26 dB, against the 30.6 % /
+15.3 % BUG-MODERATE-8PSK-COHERENT-FLOOR recorded on LDPC frames. CTests ConnectionPolicy, WaveformFollow,
+LatentRateController, EvmRateSelector, PingDetector, PingGapSpectral, StreamingFramePolicy, FastHandshake
+and BurstStaleGeometry pass on this build.
+
 ## 2026-12-05: GUI race for the PING-verdict fixes (now 5095400d + 31fa085f)
 
 GUI gate, --cfo-hz 7.3, 1 KB, 8d15059f vs the fixes:
