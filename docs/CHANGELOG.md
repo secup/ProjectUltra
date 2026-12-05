@@ -10,6 +10,14 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-05: GUI races for the warm-cadence and structure-template fixes (c14d5a84, 9e344875)
+
+GUI gate, --cfo-hz 7.3 on every case, old = 8a19eb9d (main) vs new:
+- **Clean channels:** identical. AWGN 20 is 39 / 39 s wideband; 500 Hz AWGN 20 on seeds 42/43/44 is 91/91/92 vs 92/91/92 s. One earlier 109 s run was one 64QAM R3/4 frame lost by chance; it did not repeat.
+- **ITU Good 5 dB, 8 KB, seeds 42-44 (the bug's case):** retransmission timeouts 31 -> 20 and 30 -> 18 in two races. Times are within the fading spread: 436 -> 438 s and 450 -> 474 s summed.
+- **ITU Poor 15 and the 500 Hz fading cases:** within their run-to-run spread (+-30 % per pair on fading). Two apparent regressions in the first race were traced to a flat fade on the descriptor and to BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA, not to these changes.
+- **The structure lock at 500 Hz:** chi ~150 against T 54.8 (was ~45 against 30.8).
+
 ## 2026-12-05: the structure detector's template spans the shortest connected frame on every grid (500 Hz: 9 -> 23 symbols); GUI race regressions analysed
 
 **Context.** GUI race of the light-search fix (c14d5a84) vs 8a19eb9d: Good 5 dB 8 KB RTOs 0/12/19 ->
