@@ -53,8 +53,15 @@ Fix:
   session, StationCore runs the modem's idle receiver beside the session (`ModemEngine::setHalfOpenReceive`,
   the close grace's receiver). It delivers a CONNECT it decodes, and the connection replays the ACK.
 
-Test: CTest `CallBandwidth` (`connectRetryStaysOnTheCallBandwidth`). Measurement: TNC bw_switch, Good
-5 dB, seeds 42-49, A = ea23b77d against B (results to follow).
+Test: CTest `CallBandwidth` (`connectRetryStaysOnTheCallBandwidth`). Measurement: TNC bw_switch, Good 5 dB, seeds 42-49 (a 500 Hz call, a message, close, then a wideband call),
+A = ea23b77d against B = 4153c7fe: A 7/8 PASS (s43 half-open: 180 s timeout), B 8/8 PASS (s43
+connects at 63.8 s on the replayed ACK). Total time per seed is 23-53 s shorter in B. Most of that
+comes from the close-grace PING fix between the arms (the wideband call after the 500 Hz session),
+not from this change. 500 Hz connect times are equal on 6 seeds. On s45, B's first CONNECT was the
+short fast frame (the PONG read with margin) and failed; the 500 Hz retry connected at 67 s. A's first
+CONNECT there was the robust frame (28 s). The fast-frame choice follows the PONG reading's fading,
+not this change. GUI 500 Hz
+race (IF filter 1250-1750, 7.3 Hz) pending.
 
 ### BUG-NARROW-CLOSE-TIMED-ON-DATA-RTO (open, 2026-12-06) — P3 (close latency, 500 Hz): the 500 Hz close is timed on the DATA frame's ARQ timeout, and its key-down leaves out the chirp anchor
 

@@ -73,7 +73,8 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
         auto cfg = ultra::mc_dpsk_presets::level8();
         cfg.samples_per_symbol = 1024;
         std::vector<int> ok(snrs.size(), 0), via_mfsk(snrs.size(), 0), nfade(snrs.size(), 0);
-        std::vector<double> snr_sum(snrs.size(), 0.0), fade_sum(snrs.size(), 0.0), phys_sum(snrs.size(), 0.0);
+        std::vector<double> snr_sum(snrs.size(), 0.0), fade_sum(snrs.size(), 0.0), fade_sq(snrs.size(), 0.0),
+            phys_sum(snrs.size(), 0.0);
         std::vector<int> nphys(snrs.size(), 0);
         double air = 0;
         for (size_t si = 0; si < snrs.size(); ++si) {
@@ -145,7 +146,12 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
                 while (dec.hasFrame()) {
                     auto r = dec.getFrame();
                     if (r.success && v2::isConnectFrame(r.frame_type)) {
-                        if (dec.hasLastFadingIndex()) { fade_sum[si] += dec.getLastFadingIndex(); ++nfade[si]; }
+                        if (dec.hasLastFadingIndex()) {
+                            const double f = dec.getLastFadingIndex();
+                            fade_sum[si] += f;
+                            fade_sq[si] += f * f;
+                            ++nfade[si];
+                        }
                         ++ok[si];
                         via_mfsk[si] += r.handshake_mfsk;
                         snr_sum[si] += r.has_mcdpsk_data_aided_snr_db ? r.mcdpsk_data_aided_snr_db : -99;
@@ -161,8 +167,14 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
         for (int v : via_mfsk) std::printf(" %d", v);
         std::printf(")  reading:");
         for (size_t i = 0; i < snrs.size(); ++i) std::printf(" %.1f", ok[i] ? snr_sum[i] / ok[i] : -99.0);
-        std::printf("  fading:");
-        for (size_t i = 0; i < snrs.size(); ++i) std::printf(" %.2f", nfade[i] ? fade_sum[i] / nfade[i] : -1.0);
+        // The handshake's fading reading, mean +- sd over the decoded frames: the scatter of ONE
+        // reading is what the entry classification's shrinkage must answer for.
+        std::printf("  fading mean+-sd:");
+        for (size_t i = 0; i < snrs.size(); ++i) {
+            const double m = nfade[i] ? fade_sum[i] / nfade[i] : -1.0;
+            const double v = nfade[i] > 1 ? std::max(0.0, (fade_sq[i] - nfade[i] * m * m) / (nfade[i] - 1)) : 0.0;
+            std::printf(" %.2f+-%.2f", m, std::sqrt(v));
+        }
         std::printf("  physical(lin mean, n):");
         for (size_t i = 0; i < snrs.size(); ++i)
             std::printf(" %.1f/%d", nphys[i] ? 10.0 * std::log10(phys_sum[i] / nphys[i]) : -99.0, nphys[i]);

@@ -30,7 +30,7 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
   - a half-open 500 Hz StationCore station replays its CONNECT_ACK on 500 Hz and stays in the session. This check failed with the encoder fix alone.
 - Also passing: `CloseGracePing`, `CloseGracePingBench`, `StreamingMCDPSK`, `ConnectionAdaptive`, `DualListenEngine`, `UltraTncSimAudio`, `EngineConcurrency`, `CliLoopback`, `PingDetector`, `WaveformAgreement`, `DataTurn`.
 - Replay corpus: identical on all 32 bundles.
-- TNC bw_switch A/B at Good 5 dB, seeds 42-49: results to follow.
+- TNC bw_switch, Good 5 dB, seeds 42-49 (a 500 Hz call, a message, close, then a wideband call), A = ea23b77d against B = 4153c7fe: A 7/8 PASS (s43 half-open: 180 s timeout), B 8/8 PASS (s43 connects at 63.8 s on the replayed ACK). Total time per seed is 23-53 s shorter in B. Most of that comes from the close-grace PING fix between the arms (the wideband call after the 500 Hz session), not from this change. 500 Hz connect times are equal on 6 seeds. On s45, B's first CONNECT was the short fast frame (the PONG read with margin) and failed; the 500 Hz retry connected at 67 s. A's first CONNECT there was the robust frame (28 s). The fast-frame choice follows the PONG reading's fading, not this change.
 
 ## 2026-12-06: CloseGracePing's bench half moves out of the sanitizer job
 
