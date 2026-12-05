@@ -10,6 +10,17 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-05: GUI race for the fading-index fix (now 12996a09)
+
+GUI gate, --cfo-hz 7.3, main vs fix:
+- **ITU Good 5:** 486 -> 416 s over 5 seeds.
+- **500 Hz Good 10:** 432 -> 386 s over 3 seeds.
+- **AWGN 3:** 255 -> 248 s.
+- **ITU Poor 15:** 368 -> 394 s over 9 seeds, within spread (6 of 9 within +-3 s).
+- **Identical:** Moderate 15 / 20, Good 10 / 20, AWGN 8 / 20, 500 Hz AWGN 20 and the dip.
+
+Details: KNOWN_BUGS BUG-OFDM-FADING-INDEX-READS-AWGN-AS-GOOD (Fixed).
+
 ## 2026-12-05: delete the uncalled waveform-interface methods and six Connection accessors
 
 A call-site count over the waveform interface found methods that every waveform implemented and nothing called:
