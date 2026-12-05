@@ -76,6 +76,9 @@ results; see docs/CHANGELOG.md):
   BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA); a CERTIFIED prior is never corrected.
   Never gate it on |CFO| magnitude or channel flatness (the 2026-11-08 BUG-LTS-CFO-SEED-GATE)
 - After demodulation, corrected CFO propagates back to cached `last_cfo_`
+- A certified CFO moves without a chirp only on a CRC pass: a frame that fails at it, whose own LTS
+  reading the prior cannot explain, is demodulated once more at that reading, and only its CRC adopts the
+  step (`lts_cfo::stepHypothesisHz`, INV-CFO-007; a 4 Hz step killed every 500 Hz session until 2026-12-05)
 - A burst that proves nothing never resets the CFO to 0 Hz: without a certificate the tracker
   restores the handshake's dual-chirp CFO (session reference, INV-CFO-006). 0 Hz on a 7 Hz link is
   beyond the LTS correction's phantom bound (CP/(2 kappa): 4.8 Hz wideband, 2.0 Hz at 500 Hz) and killed the link (BUG-CFO-REVOKE-TO-ZERO)

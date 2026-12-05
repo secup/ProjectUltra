@@ -3727,16 +3727,6 @@ load-bearing file:line claims were re-verified by hand before acting.
   through the same deferred safe-boundary the connected path uses. Fold into the
   SyncController lifecycle ownership (`reset()` discipline).
 
-## Release Blockers
-
-An issue is release-blocking if it causes any of:
-- reproducible data loss,
-- deterministic disconnect deadlock,
-- non-deterministic gate failure in default mode ladder.
-
-Current blockers:
-- None identified for `0.2.1-alpha` default ladder.
-
 ### BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND (open, suspected from the code, 2026-12-05) — P3, UNMEASURED: a connected wideband MC-DPSK link may stay latched after a 1-4.8 Hz step
 
 Found while fixing BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION (code reading, not measured). On a connected
@@ -3751,9 +3741,28 @@ Cost unknown: at 4 Hz the phase drifts 15-61 deg per symbol on the 512-2048-samp
 principle would apply - a FAILED frame whose own chirp reading the clamp rejected is demodulated once
 at that reading, and only a CRC pass moves the CFO.
 
+## Release Blockers
+
+An issue is release-blocking if it causes any of:
+- reproducible data loss,
+- deterministic disconnect deadlock,
+- non-deterministic gate failure in default mode ladder.
+
+Current blockers:
+- None identified for `0.2.1-alpha` default ladder.
+
 ## Fixed Bugs
 
-### BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION (FIXED 2026-12-05, GUI race pending) — P2 (on air: rig drift, a clarifier touch): a 4 Hz CFO step mid-transfer killed a 500 Hz session
+### BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION (FIXED 2026-12-05, e44be0f0) — P2 (on air: rig drift, a clarifier touch): a 4 Hz CFO step mid-transfer killed a 500 Hz session
+
+**GUI proof (2026-12-05, --cfo-hz 7.3, 2 KB, 973163c7 vs e44be0f0).**
+- **500 Hz:** every step case was FAIL at ~405 s with 14-20 retransmission timeouts and is now PASS at 78-103 s with none, the same as with no step (78 s).
+  - +4 Hz at 40 s: AWGN 10 on seeds 42/43/44, Good 10 on 42/43, Moderate 20 (105 -> 78 s, RTOs 2 -> 0).
+  - -4 Hz: AWGN 10.
+  - +6 Hz: AWGN 20.
+  - Each recovering run logged one `CFO step proven by the CRC`.
+- **Wideband:** +2 / +6 Hz on AWGN 20 is identical (47 s), and the descriptor's CPE already followed those steps. Good 15 +4 Hz: 75 -> 57 s and 44 -> 44 s.
+- **No-step controls** (500 Hz AWGN 10 / Good 10 / Moderate 20; wideband Poor 15 x2, Moderate 15, AWGN 20, Good 10): identical or within fading spread. Not one re-decode hypothesis fired.
 
 **Symptom.** GUI gate, OFDM_NARROW (`--rx-filter 1250-1750`), AWGN 10 dB, 2 KB, `--cfo-hz 7.3
 --cfo-step 40:11.3`: FAIL on ecd3b52e and 127d0048, 14 retransmission timeouts each, seeds 42 and 43.

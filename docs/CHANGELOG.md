@@ -10,6 +10,17 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-05: GUI race for the certified-CFO step fix (e44be0f0)
+
+GUI gate, --cfo-hz 7.3, 2 KB unless noted, 973163c7 (main) vs e44be0f0.
+- **500 Hz with a CFO step at 40 s:** every case was FAIL at ~405 s with 14-20 retransmission timeouts; each is now PASS at 78-103 s with none.
+  - +4 Hz: AWGN 10 on seeds 42/43/44, Good 10 on 42/43, Moderate 20 (105 -> 78 s).
+  - -4 Hz: AWGN 10.
+  - +6 Hz: AWGN 20.
+  - A +2 Hz step was already followed (78 / 78 s).
+- **Wideband steps** were already followed: AWGN 20 at +2 / +6 Hz (8 KB) is 47 / 47 s. Good 15 +4 Hz (4 KB): 75 -> 57 s, 44 -> 44 s.
+- **No-step controls** are identical or within fading spread, and no re-decode fired on any of them. Wideband Poor 15 came in at 44/47 vs 51/40 s.
+
 ## 2026-12-05: delete the pilot-residual SNR block that could never run
 
 `updateChannelEstimate` (`channel_equalizer_pilot.cpp`) carried 55 lines of pilot-residual SNR estimation gated on `fading_index < kPilotSNRFadingLimit`, with the limit at 0. A fading index is never negative, so the block never ran. Deleted, along with its count in the "Pilot quality" log line.
