@@ -133,12 +133,10 @@ std::vector<float> applyCarrierLdpcInverse(std::vector<float> air_llrs,
 }
 }
 
-OFDMChirpWaveform::OFDMChirpWaveform() {
-    // Default OFDM_CHIRP configuration
-    config_.fft_size = 512;
-    config_.num_carriers = 30;
-    config_.modulation = Modulation::QPSK;  // Coherent-only OFDM; differential lives in MC-DPSK
-    config_.code_rate = CodeRate::R1_2;
+OFDMChirpWaveform::OFDMChirpWaveform() : config_(presets::balanced()) {
+    // The production geometry (1024 FFT, 59 carriers): StreamingDecoder::setMode builds the
+    // waveform this way before the session's config reaches it (setConnectedOFDMMode, applied at
+    // the next processBuffer). Until 2026-12-05 this was a 512/30 geometry no session ever ran.
     configurePilotsForCodeRate(config_.code_rate);
     initComponents();
 }

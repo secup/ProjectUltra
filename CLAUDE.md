@@ -520,11 +520,11 @@ Key files: `src/sync/chirp_sync.hpp` (dual-chirp detect + CFO), `src/gui/modem/m
 **CORRECTED 2026-07-29** — the old table listed "Standard = FFT 512 / 30 carriers" as
 though it were the shipped wideband geometry. It is not. Both GUI construction sites
 (`modem_engine.cpp:30`, `app.cpp:463`) use `presets::balanced()`, which inherits the
-**1024 / 59** defaults (`types.hpp:302-303`). 512/30 exists only in the `OFDMChirpWaveform` DEFAULT
-constructor (`ofdm_chirp_waveform.cpp:136-144`), reachable via `WaveformFactory::create(OFDM_CHIRP)`,
-which `StreamingDecoder::setMode` calls on a switch into OFDM (`streaming_decoder.cpp:993`); ModemEngine
-then hands the decoder the session config (`setConnectedOFDMMode`, applied at the top of the next
-`processBuffer`). Pinned by CTest `OFDMCarrierOrdering`.
+**1024 / 59** defaults (`types.hpp:302-303`). The `OFDMChirpWaveform` default constructor (reached via
+`WaveformFactory::create(OFDM_CHIRP)` when `StreamingDecoder::setMode` switches into OFDM, before
+ModemEngine's session config arrives through `setConnectedOFDMMode`) builds `presets::balanced()` too
+since 2026-12-05; until then it was a 512/30 geometry no session ran. Both presets are coherent QPSK
+(they said DQPSK until 2026-12-05; the waveform ran QPSK). Pinned by CTest `OFDMCarrierOrdering`.
 
 | Parameter | Wideband (production) | Narrowband (OFDM_NARROW) |
 |-----------|----------------------|--------------------------|

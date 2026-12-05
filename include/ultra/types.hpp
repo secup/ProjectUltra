@@ -417,74 +417,20 @@ struct ModemStats {
     CodeRate current_code_rate = CodeRate::R1_2;
 };
 
-// Speed profile preset configurations
+// The production OFDM configuration (ModemEngine and the GUI app install it; link adaptation
+// then sets the session's modulation, rate and pilot grid). The other presets (conservative,
+// turbo with a 256QAM the OFDM band never carried, high_throughput) had no user and were deleted
+// 2026-12-05.
 namespace presets {
 
-// Conservative: Maximum reliability for poor HF conditions
-inline ModemConfig conservative() {
-    ModemConfig cfg;
-    cfg.cp_mode = CyclicPrefixMode::LONG;      // Handle heavy multipath
-    cfg.symbol_guard = 8;
-    cfg.pilot_spacing = 2;                      // Dense pilots required for HF fading
-    cfg.modulation = Modulation::QPSK;
-    cfg.code_rate = CodeRate::R1_2;
-    cfg.speed_profile = SpeedProfile::CONSERVATIVE;
-    return cfg;
-}
-
-// Balanced: Good trade-off for typical HF conditions
-// Uses 1024 FFT / 59 carriers (46.875 Hz spacing) for fading resilience
 inline ModemConfig balanced() {
-    ModemConfig cfg;  // Inherits 1024 FFT, 59 carriers, DQPSK, no pilots
+    ModemConfig cfg;  // Inherits 1024 FFT, 59 carriers, no pilots (link adaptation enables them)
     cfg.cp_mode = CyclicPrefixMode::MEDIUM;    // 96 samples = 2.00 ms at 1024 FFT
-    cfg.modulation = Modulation::DQPSK;        // Differential for HF
+    // Coherent: the OFDM band carries no differential modulation (ofdm_link_adaptation::
+    // ofdmCarriedModulation). Until 2026-12-05 this said DQPSK and the waveform ran QPSK.
+    cfg.modulation = Modulation::QPSK;
     cfg.code_rate = CodeRate::R1_2;            // R1/2 for typical conditions
     cfg.speed_profile = SpeedProfile::BALANCED;
-    return cfg;
-}
-
-// Turbo: Maximum speed for excellent conditions (30+ dB SNR)
-inline ModemConfig turbo() {
-    ModemConfig cfg;
-    cfg.cp_mode = CyclicPrefixMode::SHORT;     // 64 samples = 1.33 ms at the default 1024 FFT
-    cfg.symbol_guard = 0;                       // No guard - tight timing
-    cfg.pilot_spacing = 2;                      // Dense pilots required for HF fading
-    cfg.modulation = Modulation::QAM256;
-    cfg.code_rate = CodeRate::R5_6;            // Highest implemented rate
-    cfg.speed_profile = SpeedProfile::TURBO;
-    return cfg;
-}
-
-// High-throughput: Optimized for maximum speed on Good HF channels
-// Uses longer symbols (42 vs 85 sym/s) and more carriers for better
-// frequency diversity. Each carrier sees narrower frequency span (less
-// fading variation) and longer symbol duration enables better tracking.
-//
-// Performance (tested with Watterson channel model):
-//   AWGN 25dB:     64-QAM R3/4 → 7.5 kbps (100%)
-//   Good 20dB:     16-QAM R2/3 → 4.9 kbps (96%)
-//   Moderate 20dB: 16-QAM R1/2 → 2.7 kbps (60%) - use conservative() instead
-//
-// Note: pilot_spacing=4 gives +17% throughput vs spacing=3, but requires
-// Good or better conditions. For Moderate/Poor channels, use conservative().
-inline ModemConfig high_throughput() {
-    ModemConfig cfg;  // Inherits 1024 FFT, 59 carriers
-    cfg.cp_mode = CyclicPrefixMode::MEDIUM;    // 256 samples (5.3ms) for 1024 FFT
-    cfg.use_pilots = true;                     // Enable pilots for coherent modes
-    cfg.pilot_spacing = 4;                     // 15 pilots, 44 data (25% overhead)
-    cfg.modulation = Modulation::QAM16;
-    cfg.code_rate = CodeRate::R2_3;            // R2/3 - robust enough for Good conds
-    cfg.speed_profile = SpeedProfile::BALANCED;
-    return cfg;
-}
-
-// High-speed mode for good conditions (25+ dB in-band SNR)
-// Uses DQPSK R3/4 for higher throughput with default 1024 FFT / 59 carriers
-inline ModemConfig high_speed() {
-    ModemConfig cfg;  // Inherits 1024 FFT, 59 carriers, DQPSK, no pilots
-    cfg.modulation = Modulation::DQPSK;
-    cfg.code_rate = CodeRate::R3_4;            // R3/4 for good conditions
-    cfg.speed_profile = SpeedProfile::TURBO;
     return cfg;
 }
 
@@ -498,7 +444,7 @@ inline ModemConfig narrowbandOFDM() {
     cfg.sample_rate = 48000;
     cfg.center_freq = 1500;
     cfg.cp_mode = CyclicPrefixMode::MEDIUM; // 192 samples = 4.0ms at 2048 FFT
-    cfg.modulation = Modulation::DQPSK;     // Differential for fading
+    cfg.modulation = Modulation::QPSK;      // Coherent since 2026-11-10 (the band carries no DQPSK)
     cfg.code_rate = CodeRate::R1_4;         // Most robust
     cfg.use_pilots = true;
     cfg.pilot_spacing = 10;                 // Will be adjusted by PilotConfig
@@ -512,28 +458,6 @@ inline ModemConfig narrowbandOFDM() {
     cfg.chirp_duration_ms = 500.0f;
     cfg.speed_profile = SpeedProfile::CONSERVATIVE;
     return cfg;
-}
-
-// Narrowband MC-DPSK: 4 carriers @ 1300-1700 Hz
-// Used for PING/PONG/CONNECT handshake in narrowband sessions
-inline ModemConfig narrowbandMCDPSK() {
-    ModemConfig cfg;
-    cfg.sample_rate = 48000;
-    cfg.center_freq = 1500;
-    cfg.chirp_f_start = 1250.0f;            // Narrowband chirp
-    cfg.chirp_f_end = 1750.0f;
-    cfg.chirp_duration_ms = 1000.0f;
-    return cfg;
-}
-
-// Get config for given speed profile
-inline ModemConfig forProfile(SpeedProfile profile) {
-    switch (profile) {
-        case SpeedProfile::CONSERVATIVE: return conservative();
-        case SpeedProfile::BALANCED:     return balanced();
-        case SpeedProfile::TURBO:        return turbo();
-        default:                         return balanced();
-    }
 }
 
 } // namespace presets

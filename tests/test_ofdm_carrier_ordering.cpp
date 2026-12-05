@@ -174,8 +174,8 @@ int main() {
 
     // --- Scattered pilots rotate the SPLIT per symbol, not the carrier SET.
     //
-    // NB: presets::balanced() ships with use_pilots=false and a DIFFERENTIAL
-    // modulation, so scatteredPilotsActive() is false on the raw preset -- pilots
+    // NB: presets::balanced() ships with use_pilots=false, so scatteredPilotsActive()
+    // is false on the raw preset -- pilots
     // are switched on later by link adaptation (recommendedPilotSpacing). Building
     // the pilot-bearing config explicitly here, because an `if (active)` guard
     // around these checks would SILENTLY SKIP them and report a pass.

@@ -10,6 +10,20 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-05: the OFDM presets are coherent; the default OFDM waveform is the production geometry; unused presets deleted
+
+- `presets::balanced()`, which ModemEngine and the GUI app install, said `DQPSK` ("Differential for
+  HF") and `presets::narrowbandOFDM()` said `DQPSK` ("Differential for fading"). Both bands are
+  coherent-only (wideband since 2026-05-31, 500 Hz since 2026-11-10): the waveform ran QPSK, the
+  preset named a modulation the band cannot carry. Both are QPSK now (link adaptation sets the
+  session's modulation, rate and pilots afterwards; the raw presets keep their pilots off).
+- `OFDMChirpWaveform()` (the factory's no-config OFDM_CHIRP construction, which
+  `StreamingDecoder::setMode` uses until the session config arrives) built a 512-FFT / 30-carrier
+  geometry no session ran; it builds `presets::balanced()` now.
+- Deleted, no user anywhere: `presets::conservative`, `turbo` (256QAM, never carried on OFDM),
+  `high_throughput`, `high_speed` (DQPSK), `narrowbandMCDPSK`, `forProfile`.
+- Docs: CLAUDE.md Key Specifications note; the OFDMCarrierOrdering comment on the raw preset.
+
 ## 2026-12-05: diagnostics retention evicts whole sessions; test runs no longer record into the operator's Library (BUG-DIAG-SESSION-DIRS-NEVER-PRUNED)
 
 **Broken:** a diagnostics session is a directory `sessions/<id>/` (audio, config, events, system)
