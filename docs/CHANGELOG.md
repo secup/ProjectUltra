@@ -10,6 +10,15 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-05: GUI race for the lost-descriptor rung fix (now 520c634d)
+
+GUI gate, --cfo-hz 7.3, 8d15059f vs the fix:
+- **ITU Good 20 s42**, the case that made main reproducibly slower than v0.6.4.5: 95 -> 56 s, retransmission timeouts 8 -> 0.
+- **Also faster:** Good 5 s44 108 -> 90 s, Poor 15 s44 58 -> 44 s, 500 Hz Good 10 155 -> 136 s, the AWGN dip 92 -> 77 s.
+- **Identical:** the 15 other cases.
+
+Details: KNOWN_BUGS BUG-DESC-LOST-MEMBERS-AT-OLD-RUNG (Fixed).
+
 ## 2026-12-05: a frame whose burst descriptor was lost is tried at the rung its receiver commanded (BUG-DESC-LOST-MEMBERS-AT-OLD-RUNG, INV-DESC-RUNG-PRIOR-001)
 
 **Broken:** GUI gate ITU Good 20 dB seed 42 (`--cfo-hz 7.3`, 8 KB) took 95 s with 8 RTOs on every run of

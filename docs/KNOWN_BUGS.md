@@ -8,47 +8,6 @@ Fixed/obsolete historical deep dives belong in `docs/CHANGELOG.md`.
 
 ## Active Issues
 
-### BUG-DESC-LOST-MEMBERS-AT-OLD-RUNG (fixed in source 2026-12-05, INV-DESC-RUNG-PRIOR-001; replay-proven, GUI race pending) — was P2: a burst whose switch descriptor was lost was demodulated at the receiver's OLD rung and lost whole
-
-GUI gate, ITU Good 20 dB, seed 42, `--cfo-hz 7.3`, 8 KB: every run of main took 95 s with 8
-retransmission timeouts; the last release took 62-65 s.
-- BRAVO commanded a switch in its tone ACK (`LATENT-RATE idx 3 -> 5`, `rate_hint=5`), so ALPHA logged
-  `RX-AUTHORITY obey QPSK R2/3 -> 8PSK R2/3 via DESC-SWITCH` and `DESC-SWITCH commit 8PSK R2/3
-  (epoch 0)`, and flushed 8 frames at 36.08 s behind `TX Burst descriptor: group=8 cw/frame=12 8PSK
-  R2/3 flags=0x02`.
-- The descriptor (and the group's head) arrived in a weak stretch; BRAVO missed them.
-- BRAVO then acquired each of the next 7 frames as a separate "Group start acquired by frame structure
-  (rho=0.85-0.97, no chirp)", 38.5-47 s, one per 1.24 s, and demodulated each as a QPSK R1/4
-  control-first peek and then at QPSK R2/3 cw8, the OLD rung: "configured for QPSK R2/3 (51 data, 8
-  pilots)", "EVM SNR estimate: 5.6-6.4 dB" on a ~15 dB channel (8PSK points sliced as QPSK). Nothing
-  was delivered; ALPHA's RTO came at 59.2 s.
-- The resend's chirp and descriptor fell inside BRAVO's own late ACK (half-duplex blanking): BRAVO
-  armed the marked head as a marker-only group, again at QPSK R2/3, and lost it too. The group went
-  through at its third transmission (descriptor decoded at 77.1 s).
-
-**Root cause:** a connected OFDM frame outside a descriptor's group was demodulated only at the
-decoder's data mode, the last rung in use (`escalateConnectedOfdmPeek`: `pending_total_cw_ =
-fixed_frame_codewords_`; `decodeFrame`: `rate = code_rate_`; `armBurstAccumulation`: `burst_min_block_`
-from `fixed_frame_codewords_`; streaming_ofdm_decode.cpp:2506, :3118 and :3171, :2230 at 8d15059f), although
-the receiver had commanded the new rung itself (`Connection::updateRxAuthorityCommand`,
-`rx_authority_cmd_`, stamped into its ACK; its protocol even kept the command through the loss,
-`geometry-unproven-hold`). Nothing carried the command to the decoder. A switch that changes the pilot
-grid (QPSK R1/4 <-> R1/2, 64QAM R2/3 <-> R3/4) was worse: the structure search held templates for the
-control grid and the grid in use only, so the new grid's members were not even acquired (CTest
-`DescriptorlessRungPrior`, the QPSK R1/2-over-R1/4 case, fails with the third template removed).
-
-**Fix (INV-DESC-RUNG-PRIOR-001):** every ACK hands the decoders the rung it commands; a frame without
-its descriptor is tried at that rung first and at the rung in use second, each judged by its CRC; a
-decoded frame adopts the commanded rung or sets the prior aside for the burst. Details: CHANGELOG
-2026-12-05.
-**Replay proof (corpus case `wb_good20_s42_desc_lost_switch`, bravo):** the first transmission now
-delivers seq 11-17 (7 of 8: the head died with the descriptor) at 39-47 s, adopting 8PSK R2/3 on the
-first decoded member; the RTO resend's marker group (seq 10-13) is delivered at 67 s (base: group 3
-first delivered at 83 s). The other 31 bundles decode identically.
-**Open:** the GUI race (Good 20 seeds 42-46, fading cases with rung switches, 500 Hz). The head of a
-burst lost with its descriptor is still lost; with the fix its resend carries that one frame, not the
-whole burst.
-
 ### BUG-DECODER-WALL-CLOCK-GATES (open, 2026-12-04) — P3 (replay determinism / fidelity): StreamingDecoder ends burst groups and skips chase copies on wall-clock time
 
 `streaming_burst_interleave.cpp` times out an accumulating burst group (`elapsed > burst_timeout_ms`)
@@ -3773,6 +3732,57 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-DESC-LOST-MEMBERS-AT-OLD-RUNG (FIXED 2026-12-05, INV-DESC-RUNG-PRIOR-001) — was P2: a burst whose switch descriptor was lost was demodulated at the receiver's OLD rung and lost whole
+
+**GUI proof (2026-12-05, --cfo-hz 7.3, 8d15059f vs bbcfe73c):**
+- **The bug's case, Good 20 s42 (8 KB):** 95 s with 8 retransmission timeouts -> 56 s with none.
+- **Also faster:**
+  - Good 5 s44: 108 s (16 RTOs) -> 90 s (8).
+  - Poor 15 s44: 58 -> 44 s.
+  - 500 Hz Good 10: 155 s (2) -> 136 s (0).
+  - AWGN dip to 0 dB, s42: 92 s (12) -> 77 s (8).
+- **Identical:** Good 20 s43-46, Good 10 x2, Good 15 x2, Good 5 s45/46, Poor 15 s42, Moderate 15/20, 500 Hz AWGN 20 and Moderate 20, dip s43. Within 3 s: AWGN 3 81/84, Poor 15 s43 44/46.
+- **The adoption fired only where a switch descriptor was lost** (Good 20 s42, the dip s42); every other session published priors and paid nothing.
+
+GUI gate, ITU Good 20 dB, seed 42, `--cfo-hz 7.3`, 8 KB: every run of main took 95 s with 8
+retransmission timeouts; the last release took 62-65 s.
+- BRAVO commanded a switch in its tone ACK (`LATENT-RATE idx 3 -> 5`, `rate_hint=5`), so ALPHA logged
+  `RX-AUTHORITY obey QPSK R2/3 -> 8PSK R2/3 via DESC-SWITCH` and `DESC-SWITCH commit 8PSK R2/3
+  (epoch 0)`, and flushed 8 frames at 36.08 s behind `TX Burst descriptor: group=8 cw/frame=12 8PSK
+  R2/3 flags=0x02`.
+- The descriptor (and the group's head) arrived in a weak stretch; BRAVO missed them.
+- BRAVO then acquired each of the next 7 frames as a separate "Group start acquired by frame structure
+  (rho=0.85-0.97, no chirp)", 38.5-47 s, one per 1.24 s, and demodulated each as a QPSK R1/4
+  control-first peek and then at QPSK R2/3 cw8, the OLD rung: "configured for QPSK R2/3 (51 data, 8
+  pilots)", "EVM SNR estimate: 5.6-6.4 dB" on a ~15 dB channel (8PSK points sliced as QPSK). Nothing
+  was delivered; ALPHA's RTO came at 59.2 s.
+- The resend's chirp and descriptor fell inside BRAVO's own late ACK (half-duplex blanking): BRAVO
+  armed the marked head as a marker-only group, again at QPSK R2/3, and lost it too. The group went
+  through at its third transmission (descriptor decoded at 77.1 s).
+
+**Root cause:** a connected OFDM frame outside a descriptor's group was demodulated only at the
+decoder's data mode, the last rung in use (`escalateConnectedOfdmPeek`: `pending_total_cw_ =
+fixed_frame_codewords_`; `decodeFrame`: `rate = code_rate_`; `armBurstAccumulation`: `burst_min_block_`
+from `fixed_frame_codewords_`; streaming_ofdm_decode.cpp:2506, :3118 and :3171, :2230 at 8d15059f), although
+the receiver had commanded the new rung itself (`Connection::updateRxAuthorityCommand`,
+`rx_authority_cmd_`, stamped into its ACK; its protocol even kept the command through the loss,
+`geometry-unproven-hold`). Nothing carried the command to the decoder. A switch that changes the pilot
+grid (QPSK R1/4 <-> R1/2, 64QAM R2/3 <-> R3/4) was worse: the structure search held templates for the
+control grid and the grid in use only, so the new grid's members were not even acquired (CTest
+`DescriptorlessRungPrior`, the QPSK R1/2-over-R1/4 case, fails with the third template removed).
+
+**Fix (INV-DESC-RUNG-PRIOR-001):** every ACK hands the decoders the rung it commands; a frame without
+its descriptor is tried at that rung first and at the rung in use second, each judged by its CRC; a
+decoded frame adopts the commanded rung or sets the prior aside for the burst. Details: CHANGELOG
+2026-12-05.
+**Replay proof (corpus case `wb_good20_s42_desc_lost_switch`, bravo):** the first transmission now
+delivers seq 11-17 (7 of 8: the head died with the descriptor) at 39-47 s, adopting 8PSK R2/3 on the
+first decoded member; the RTO resend's marker group (seq 10-13) is delivered at 67 s (base: group 3
+first delivered at 83 s). The other 31 bundles decode identically.
+**Open:** the GUI race (Good 20 seeds 42-46, fading cases with rung switches, 500 Hz). The head of a
+burst lost with its descriptor is still lost; with the fix its resend carries that one frame, not the
+whole burst.
 
 ### BUG-OFDM-FADING-INDEX-READS-AWGN-AS-GOOD (FIXED 2026-12-05) — P2: the OFDM LTS fading index calls a flat channel fading
 
