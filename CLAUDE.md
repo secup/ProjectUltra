@@ -263,8 +263,10 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
   peak-limited TX (INV-SNR-PAPR-001, `ULTRA_PAPR_SNR_CORRECTION`; set it to 0 on a bench whose noise
   tracks the signal). Before blaming a waveform's PAPR, record the TX (`--record`) and find which
   symbol sets the burst's peak.
-- Per-symbol pilot tracking is active in `channel_equalizer_pilot.cpp` (LS pilot H update,
-  alpha-smoothed, residual CFO + timing recovery; pilots ~every 10 carriers). The Wiener time
+- Per-symbol pilot tracking in `channel_equalizer_pilot.cpp`: LS pilot H per symbol into the Wiener
+  interpolation, and a per-symbol common-phase (CPE) correction whose trajectory is the frame's CFO
+  measurement (`cpe_cfo.hpp`; the per-symbol residual-CFO tracker, disabled since 2026-02, was deleted
+  2026-12-05). Pilot grid sp8 (sp5 at R1/4-R1/3 and 32/64QAM R3/4). The Wiener time
   interpolation is TWO-SIDED since 2026-12-03 (the only path since 2026-12-04, `ULTRA_WIENER_SMOOTHING` deleted): every pilot of a
   frame enters the history before its symbols are equalized (`prefillWienerPilots`), so cells are
   interpolated between pilots, not predicted past the last one (GUI wideband fading +17 %, ITU Poor

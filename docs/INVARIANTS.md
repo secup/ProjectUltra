@@ -1011,26 +1011,18 @@ corrected_down_pos = raw_down_pos - up_correction;
 
 ---
 
-### INV-WAVE-002: reset() Clears CFO State
+### INV-WAVE-002: the decoder sets the CFO before every process() (SUPERSEDED the old "reset() clears CFO")
 
-**Rule:** `reset()` MUST clear `cfo_hz_` to prevent stale values from previous frames.
+**Rule (2026-12-05):** every decode hands the waveform the session's CFO (`setFrequencyOffset`, from
+`sync::CFOTracker`) before `process()`; the waveform never decides a frame's CFO from its own past.
+`OFDMChirpWaveform::reset()` keeps `cfo_hz_` / `last_cfo_` (with `has_last_cfo_`) on purpose - they
+are status (`estimatedCFO`), not an input to the next frame.
 
-**Why:** If CFO isn't cleared, a frame with 30 Hz CFO followed by a frame with 0 Hz CFO would incorrectly use 30 Hz.
-
-**Implementation:**
-```cpp
-void reset() {
-    demodulator_->reset();
-    synced_ = false;
-    cfo_hz_ = 0.0f;      // MUST clear!
-    last_cfo_ = 0.0f;    // MUST clear!
-}
-```
-
-*Checked 2026-12-05 (not changed): `OFDMChirpWaveform::reset()` does NOT clear `cfo_hz_` or
-`last_cfo_` - its comment says the CFO is kept across `reset()` for continuous tracking, and the
-decoder sets the CFO before every `process()`. `has_last_cfo_` follows `last_cfo_` (never cleared).
-The rule above describes an older design; whether it or the code is right is open.*
+**Why:** the stale-CFO hazard the old rule guarded (a 30 Hz frame followed by a 0 Hz frame decoded
+at 30 Hz) is closed by the per-frame set, which also covers frames that never reset the waveform.
+The old rule ("reset() MUST clear cfo_hz_ and last_cfo_") described a design before the CFO tracker;
+the code had not followed it for months (found by the 2026-12-05 docs pass). Related: INV-CFO-001,
+INV-CFO-006 (a burst that proves nothing restores the session reference, never 0 Hz).
 
 ---
 
