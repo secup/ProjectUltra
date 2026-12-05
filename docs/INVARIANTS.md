@@ -187,7 +187,20 @@ corrected its clock, an operator's clarifier, another transmitter). `CFOTracker`
   with it within 2 x the bound, the link's frequency moved (CFO step): the new value becomes the
   measurement and the session reference, and the old certificate and readings are dropped;
 - a connected MC-DPSK compact first frame that fails at the held value is re-demodulated at its own
-  chirp's reading (every rung); a CRC pass proves the step at once (`adoptDecodedStep`).
+  chirp's reading (every rung); a CRC pass proves the step at once (`adoptDecodedStep`);
+- **a connected OFDM frame needs no chirp (2026-12-05, BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION):** a
+  frame that FAILS its CRC at the tracked CFO while its own LTS pair reads a CFO the prior cannot
+  explain is demodulated once more at prior + r, and a CRC pass there proves the step
+  (`adoptDecodedStep`). The hypothesis is `lts_cfo::stepHypothesisHz`: the pair is evidence of a
+  real frame (chi >= ln 1000), r is significant (|r| > t sigma_r) and beyond the prior's
+  explanation, |r| - t sqrt(sigma_r^2 + sigma_D^2) > B, with B = 0 for a CERTIFIED prior and the
+  phantom support CP / (2 kappa) for an uncertified one - i.e. exactly the readings the LTS stage
+  did not apply. Once per frame and decode hypothesis (a lone frame that is not a control frame can
+  pay a 1-codeword control retry before its data decode); a frame that decoded never asks. Sites: the control-first frame
+  (the burst descriptor: `retryControlFirstAtCfoStep`), every burst member
+  (`retryBurstMemberAtCfoStep`) and a lone frame (`recoverFrameAtCfoStep`); not a group-start
+  data frame (decoded at group end - its group's next member proves the step). The same rule on
+  every OFDM grid (500 Hz and wideband: no `if narrow`).
 
 **Why:** the drift clamp latched the first established CFO for good. Its trust test (correlation
 >= 0.85) is a simulator-SNR threshold: on air chirps lock at 0.36-0.6 at -6 to +2 dB, so no real
@@ -196,6 +209,14 @@ web SDR's GPS clock correction moved the link from +73 to -18 Hz mid-test: 30 co
 corr ~0.5 read -13.7 +- 0.2 Hz, every one was clamped to +73.2 and all data was lost (16-FSK,
 16-FSK-F) until the recording was cut after the step. A step repeats; a phantom or a false peak does
 not: two false readings agreeing within 9.6 Hz over a +-100 Hz span happens ~5 % x p_false^2.
+The chirp rule alone left a connected OFDM session latched inside the bound and wherever no chirp
+comes: a certified prior is never corrected by the LTS stage (lts_cfo_update.hpp), a warm 500 Hz
+burst carries no chirp (its group start is found by frame structure, which reports the CFO it
+searched at), and a 4 Hz step there - 17 % of the 23.4 Hz carrier spacing, beyond the 500 Hz
+chirp's 1.0 Hz bound - lost every frame while each frame's LTS read +4.0 Hz at 25-40 sigma: no CRC
+was ever asked about the new CFO (GUI 500 Hz AWGN 10 dB, `--cfo-step 40:11.3`: 14 retransmission
+timeouts, FAIL). The CRC is the only arbiter between a false pair and a step, so the frame that
+failed is the one to ask.
 
 **Sender side:** an ACK carries no chirp, so a sender learns the reverse link moved only from the
 peer's next chirp frame - and its tone-ACK search sits on the tracked value (+-4.8 Hz, or one
@@ -207,7 +228,11 @@ The ACK's offset is NOT stored in the tracker: its resolution is half a Goertzel
 25 ms), coarser than the phantom bound.
 
 **Test:** `StreamingSignalPolicy` (CFO step), `ChannelCoreModels` (`checkCfoStep`: OTASim's
-`--cfo-profile` / `--cfo-step`), the GUI gate `--cfo-step T:HZ`.
+`--cfo-profile` / `--cfo-step`), `LtsCfoUpdate` §7 (the step hypothesis), `StreamingConfig`
+(`test_certified_cfo_step_adopted_only_on_crc_pass`: a 500 Hz descriptor 4 Hz off a certified CFO
+is re-decoded once and the step adopted; a re-decode that fails its CRC never moves the certified
+value; a passing frame and a reading the prior explains never re-decode), `measure_ack_fer
+--certified-cfo-hz`, the GUI gate `--cfo-step T:HZ`.
 
 ### INV-CFO-008: One acquisition range for every stage, per chirp (2026-12-01)
 

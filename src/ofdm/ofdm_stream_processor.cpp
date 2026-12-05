@@ -225,6 +225,7 @@ cpe_cfo::FrameMeasurement OFDMDemodulator::getFrameCfoMeasurement() const {
     cpe_cfo::FrameMeasurement m;
     m.cpe = cpe_cfo::fromTrajectory(impl_->cpe_trajectory, ts);
     m.lts_sigma_hz = impl_->last_lts_residual_sigma_hz;
+    m.lts_step_cfo_hz = impl_->last_lts_step_cfo_hz;
     return m;
 }
 
@@ -527,6 +528,7 @@ void OFDMDemodulator::reset() {
     impl_->last_lts_channel_magnitude = 1.0f;
     impl_->last_lts_residual_cfo_hz = 0.0f;
     impl_->last_lts_pair_chi = 0.0f;
+    impl_->last_lts_step_cfo_hz = std::numeric_limits<double>::quiet_NaN();
 
     impl_->freq_offset_hz = 0.0f;
     impl_->freq_correction_phase = 0.0f;

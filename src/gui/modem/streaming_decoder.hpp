@@ -436,6 +436,10 @@ public:
     uint32_t descriptorKnownBitRescuesForTesting() const { return descriptor_known_bit_rescues_; }
     void setDescriptorKnownBitsForTesting(bool on) { descriptor_known_bits_enabled_ = on; }
     uint32_t descriptorsConsumedForTesting() const { return descriptors_consumed_; }
+    // CFO-step re-demodulations of CRC-failed OFDM frames, and the steps a CRC pass proved
+    // (INV-CFO-007, lts_cfo::stepHypothesis). Decode thread.
+    uint32_t cfoStepRedecodesForTesting() const { return cfo_step_redecodes_; }
+    uint32_t cfoStepsAdoptedForTesting() const { return cfo_steps_adopted_; }
     // Descriptorless groups a decoded member's position proved (INV-OFDM-FRAME-001).
     uint32_t burstPositionProofsForTesting() const { return burst_position_proofs_; }
     DecoderState stateForTesting() const { return state_; }
@@ -474,6 +478,15 @@ public:
     // Outcome-side CFO contract probe: a CRC/LDPC-valid connected control-first
     // OFDM frame must restore this certificate after a 0/N group revoked it.
     bool warmCFOCertifiedForTesting() const { return cfo_tracker_.pilotSeeded(); }
+    // A session whose CFO a decoded group CERTIFIED at cfo_hz (setKnownCFO, then the certificate
+    // a delivered group gives): the LTS stage then never corrects it (lts_cfo_update.hpp). Tools
+    // hold it while the channel's CFO differs to measure a CFO step (measure_ack_fer
+    // --certified-cfo-hz).
+    void holdCertifiedCFOForTesting(float cfo_hz) {
+        setKnownCFO(cfo_hz);
+        cfo_tracker_.certifyWarm();
+    }
+    float sessionReferenceCFOForTesting() const { return cfo_tracker_.sessionReferenceCfoHz(); }
 
     // Expect the next connected OFDM frame to carry full chirp+LTS preamble.
     // This bootstraps OFDM-specific timing after an MC-DPSK handshake.
@@ -986,7 +999,11 @@ private:
     bool runControlFirstOfdmPeek(FrameDecodeAttempt& ctx);
     bool acceptControlFirstCodeword(FrameDecodeAttempt& ctx,
                                     const std::vector<float>& control_soft_bits,
-                                    const ControlPeekProfile& profile);
+                                    const ControlPeekProfile& profile,
+                                    float proven_step_cfo_hz =
+                                        std::numeric_limits<float>::quiet_NaN());
+    bool retryControlFirstAtCfoStep(FrameDecodeAttempt& ctx, const ControlPeekProfile& profile,
+                                    float step_cfo_hz);
     std::pair<bool, Bytes> decodeControlFirstCodeword(const FrameDecodeAttempt& ctx,
                                                       const std::vector<float>& control_soft_bits);
     void certifyControlFrameCfo();
@@ -1009,6 +1026,12 @@ private:
     bool escalateConnectedOfdmPeek(FrameDecodeAttempt& ctx);
     void recoverOfdmSmallControlFrame(FrameDecodeAttempt& ctx);
     void recoverFrameAtNearbySync(FrameDecodeAttempt& ctx);
+    void recoverFrameAtCfoStep(FrameDecodeAttempt& ctx);
+    // CFO step (INV-CFO-007, lts_cfo::stepHypothesisHz): the total CFO the frame just demodulated
+    // read with its own LTS pair when its prior could not explain the reading (NaN when none),
+    // and the step a CRC pass at that CFO proves.
+    float frameCfoStepHypothesisHz() const;
+    void adoptCrcProvenCfoStep(float step_cfo_hz, float held_cfo_hz, const char* frame_kind);
     void recordSyncRecoveryStats(uint64_t recovery_attempts, bool recovered, int recovered_delta);
     bool emitPingAfterFailedDecode(FrameDecodeAttempt& ctx);
     void recordDecodeTimeAndMetrics(FrameDecodeAttempt& ctx);
@@ -1277,6 +1300,8 @@ private:
     float measureBurstBlockRms(const std::vector<float>& block, int burst_group_size);
     void foldBurstBlockLevel(const std::vector<float>& block);
     bool predecodeBurstMember();
+    std::optional<bool> retryBurstMemberAtCfoStep(const std::vector<float>& block,
+                                                  float step_cfo_hz, float held_cfo_hz);
     void noteDeliveredGroupSpan(int exact_physical_group_size);
     void insertLateJoinHeadErasures(int burst_group_size);
     DecodeResult decodeBurstLogicalFrame(int i, const std::vector<float>& soft, bool predecode_ok);
@@ -1699,6 +1724,8 @@ private:
     int last_turbo_position_count_ = 0;
     uint32_t descriptor_known_bit_rescues_ = 0;
     uint32_t descriptors_consumed_ = 0;
+    uint32_t cfo_step_redecodes_ = 0;
+    uint32_t cfo_steps_adopted_ = 0;
     // The pinned second descriptor decode (INV-DESC-KNOWN-001). Always on; a test switches it
     // off to measure what the rescue recovers.
     bool descriptor_known_bits_enabled_ = true;

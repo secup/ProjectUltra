@@ -19,6 +19,11 @@
 //     500 Hz) are applied, a 4 Hz reading at 500 Hz is refused; a 15 Hz residual on a flat channel
 //     is refused; a certified prior is never moved; Monte Carlo: a true phantom AT the bound is
 //     corrected on > 99.5 % of frames (the hard |r| < 5 Hz test: ~70 %), a true 15 Hz offset never.
+//  7. CFO-step hypothesis (BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION): a certified prior, or a reading
+//     beyond an uncertified prior's support, offers r for one re-demodulation of a FAILED frame
+//     only when r is a real pair's (chi), significant and beyond the prior's explanation (support +
+//     t sqrt(sigma_r^2 + sigma_D^2)); never when the LTS applied r. Monte Carlo at 500 Hz: a right
+//     certified prior with Gaussian Doppler fires on <= 0.5 % of frames, a true 4 Hz step on > 99.5 %.
 #include "ofdm/lts_cfo_update.hpp"
 #include "ofdm/cpe_cfo.hpp"
 
@@ -307,6 +312,108 @@ int main() {
               m);
         std::snprintf(m, sizeof(m), "true 15 Hz on a flat channel: applied on %d of %d frames", far_applied, trials);
         check(far_applied == 0, m);
+    }
+
+    // 7. The CFO-step hypothesis (BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION): a failed frame is
+    //    demodulated again at prior + r only when r is evidence of a real pair, significant, and
+    //    beyond what the prior explains (its support B, 0 when certified, plus t sqrt(sigma_r^2 +
+    //    sigma_D^2)); never when the LTS stage applied r.
+    {
+        const double chirp = lts_cfo::uncertifiedPriorSigmaHz(96.0, 48000.0, 300.0, 2700.0, 0.5);
+        const double narrow = lts_cfo::uncertifiedPriorSigmaHz(192.0, 48000.0, 1250.0, 1750.0, 0.5);
+        const double T500 = 2240.0 / 48000.0;  // 500 Hz symbol period (2048 + CP 192)
+        const int n500 = 16;                   // the 500 Hz descriptor's LTS carriers
+        const double chi_ok = 15.8;            // the GUI descriptor's pair chi
+        char m[200];
+        // The GUI case: certified prior, r = +3.96 Hz, sigma_r 0.10 Hz, 16 carriers.
+        {
+            const double h = lts_cfo::stepHypothesisHz(3.96, 0.10, 0.0, n500, chi_ok);
+            std::snprintf(m, sizeof(m), "step: certified prior, 500 Hz r = +3.96 Hz sigma 0.10: hypothesis %+.2f Hz", h);
+            check(h == 3.96, m);
+        }
+        // An uncertified 500 Hz prior 4 Hz off: the frame correction refuses it (beyond the 2.0 Hz
+        // support); the step hypothesis takes it.
+        {
+            const double h = lts_cfo::stepHypothesisHz(4.0, 0.15, narrow, 18, chi_ok);
+            check(lts_cfo::frameCorrection(4.0, 0.15, narrow, 18).decision ==
+                          lts_cfo::Decision::BeyondPhantomBound && h == 4.0,
+                  "step: uncertified 500 Hz prior, r = 4.0 Hz refused by the correction, hypothesis 4.0 Hz");
+        }
+        // Applied by the LTS stage (an uncertified wideband prior, r inside the support): no hypothesis.
+        check(std::isnan(lts_cfo::stepHypothesisHz(4.0, 0.15, chirp, 47, chi_ok)),
+              "step: r applied by the LTS stage -> no hypothesis");
+        // Not significant, inside the certified prior's explanation, or no pair evidence: none.
+        check(std::isnan(lts_cfo::stepHypothesisHz(0.3, 0.15, 0.0, n500, chi_ok)),
+              "step: certified prior, r = 0.3 Hz (2 sigma) -> no hypothesis");
+        {
+            const double t = lts_cfo::significanceThreshold(n500);
+            const double edge = t * std::sqrt(0.10 * 0.10 + lts_cfo::kDesignDopplerSigmaHz *
+                                                                lts_cfo::kDesignDopplerSigmaHz);
+            std::snprintf(m, sizeof(m),
+                          "step: certified prior, r just inside t sqrt(sigma_r^2 + sigma_D^2) = %.2f Hz -> "
+                          "none, just beyond -> hypothesis", edge);
+            check(std::isnan(lts_cfo::stepHypothesisHz(edge - 0.01, 0.10, 0.0, n500, chi_ok)) &&
+                      lts_cfo::stepHypothesisHz(edge + 0.01, 0.10, 0.0, n500, chi_ok) == edge + 0.01,
+                  m);
+            check(std::isnan(lts_cfo::stepHypothesisHz(1.0, 0.10, 0.0, n500, chi_ok)),
+                  "step: certified prior, r = 1.0 Hz at sigma 0.10 (10 sigma, but inside the channel's "
+                  "own Doppler) -> no hypothesis");
+        }
+        check(std::isnan(lts_cfo::stepHypothesisHz(3.96, 0.10, 0.0, n500, lts_cfo::kEvidenceChi - 0.1)),
+              "step: chi below ln(1000) (no real pair) -> no hypothesis");
+        check(std::isnan(lts_cfo::stepHypothesisHz(3.96, INFINITY, 0.0, n500, chi_ok)) &&
+                  std::isnan(lts_cfo::stepHypothesisHz(NAN, 0.1, 0.0, n500, chi_ok)),
+              "step: undefined sigma or reading -> no hypothesis");
+        // Sign kept.
+        check(lts_cfo::stepHypothesisHz(-4.2, 0.12, 0.0, n500, chi_ok) == -4.2,
+              "step: certified prior, r = -4.2 Hz -> hypothesis -4.2 Hz");
+
+        // Monte Carlo, 500 Hz geometry: a certified prior that is RIGHT on a channel whose own
+        // frequency over the pair scatters by sigma_D (Gaussian), flat (0.1 rad per-carrier noise):
+        // the hypothesis fires on <= 0.5 % of frames (the 3-sigma level's one-sided tail is
+        // 0.135 %); a true 4 Hz step fires on > 99.5 % and the hypothesis lands within t sigma_r
+        // (sigma_r estimated from the same 16 phasors: a t statistic, as in the significance test).
+        const int trials = 20000;
+        std::normal_distribution<double> dop(0.0, lts_cfo::kDesignDopplerSigmaHz);
+        auto measure = [&](double true_hz, double phase_sigma, int n, double Ts, double& r, double& s,
+                           double& chi) {
+            std::normal_distribution<double> nd(0.0, phase_sigma);
+            std::complex<double> S(0, 0);
+            const double rot = 2.0 * M_PI * true_hz * Ts;
+            for (int l = 0; l < n; ++l) S += std::polar(1.0, rot + nd(rng));
+            r = std::arg(S) / (2.0 * M_PI * Ts);
+            s = lts_cfo::residualSigmaHz(std::abs(S) / n, n, Ts);
+            chi = std::norm(S) / n;
+        };
+        int false_steps = 0, true_steps = 0, true_close = 0;
+        for (int t = 0; t < trials; ++t) {
+            double r, s, chi;
+            measure(dop(rng), 0.1, n500, T500, r, s, chi);
+            if (std::isfinite(lts_cfo::stepHypothesisHz(r, s, 0.0, n500, chi))) ++false_steps;
+            measure(4.0, 0.1, n500, T500, r, s, chi);
+            const double h = lts_cfo::stepHypothesisHz(r, s, 0.0, n500, chi);
+            if (std::isfinite(h)) {
+                ++true_steps;
+                if (std::abs(h - 4.0) < lts_cfo::significanceThreshold(n500) * s) ++true_close;
+            }
+        }
+        std::snprintf(m, sizeof(m),
+                      "step, 500 Hz certified prior: Doppler-only frames %.3f %%, true 4 Hz step %.2f %% "
+                      "(%.2f %% within t sigma_r)",
+                      100.0 * false_steps / trials, 100.0 * true_steps / trials,
+                      true_steps ? 100.0 * true_close / true_steps : 0.0);
+        check(false_steps <= trials / 200 && true_steps > trials * 0.995 &&
+                  true_close > true_steps * 0.99,
+              m);
+        // Wideband geometry (47 carriers, T = 1120 / 48000), 4 Hz: the same rule fires.
+        int wide_steps = 0;
+        for (int t = 0; t < 2000; ++t) {
+            double r, s, chi;
+            measure(4.0, 0.2, 47, T, r, s, chi);
+            if (std::isfinite(lts_cfo::stepHypothesisHz(r, s, 0.0, 47, chi))) ++wide_steps;
+        }
+        std::snprintf(m, sizeof(m), "step, wideband certified prior, true 4 Hz: hypothesis on %d of 2000", wide_steps);
+        check(wide_steps > 1990, m);
     }
 
     if (g_fail == 0) {

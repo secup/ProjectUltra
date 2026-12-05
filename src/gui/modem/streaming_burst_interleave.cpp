@@ -860,6 +860,7 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
     foldBurstBlockLevel(block);
 
     // Demodulate at the burst's tracked CFO (removed in the demodulator's NCO).
+    const float member_demod_cfo = burst_cfo_;
     waveform_->setFrequencyOffset(burst_cfo_);
 
     ultra::genie::eqTrace().site = "burst-frame";
@@ -912,6 +913,8 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
         return BurstFrameResult::SUCCESS;
     }
 
+    // This demodulation's CFO-step hypothesis (lts_cfo::stepHypothesisHz), for a failed pre-decode.
+    const float step_cfo = frameCfoStepHypothesisHz();
     // Update CFO from pilot tracking (the frame's measured total CFO)
     const float residual_cfo = waveform_->estimatedCFO();
     const auto cfo_update = cfo_tracker_.ingestPilotCfo(residual_cfo, burst_cfo_, /*clamp_drift=*/true);
@@ -937,7 +940,7 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
     // index/save-restore discipline as the finalize loop; frame stats are counted
     // at finalize only (once per frame). When descriptor geometry is absent, this
     // decode is also how the receiver obtains the CRC-protected physical-tail proof.
-    const bool physical_tail = predecodeBurstMember();
+    bool physical_tail = predecodeBurstMember();
     // The frame DEMODULATED cleanly here (we reached the healthy push path), so its LTS
     // channel estimate is legitimate channel evidence even though the template's .success
     // is not yet set. Where a pre-decode ran, use its actual verdict.
@@ -949,6 +952,9 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
     appendBurstPhysicalDiagnostics(abs_burst, burst_soft_buffer_.back(), next_rms,
                                    residual_cfo, cfo_update.accepted_cfo,
                                    /*erasure=*/false, /*process_ok=*/true);
+    if (const auto tail = retryBurstMemberAtCfoStep(block, step_cfo, member_demod_cfo)) {
+        physical_tail = *tail;
+    }
     burst_next_pos_ = scoAdvanceSlice(block_start_pos);
 
     LOG_MODEM(INFO, "[%s] Burst frame %zu/%d demodulated, RMS=%.4f",
@@ -1070,6 +1076,72 @@ bool StreamingDecoder::predecodeBurstMember() {
     } else {
         burst_predecoded_.emplace_back();  // finalize decodes it
     }
+    return physical_tail;
+}
+
+// INV-CFO-007, BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION: the member just pre-decoded failed at the
+// burst's CFO while its own LTS pair read a CFO the prior cannot explain (a certified prior is
+// never corrected, and a warm burst carries no chirp for the step tracker). It is demodulated once
+// more at that CFO; a CRC pass proves the step, and the member's soft bits, pre-decode and metrics
+// become the decoded demodulation's. Nothing changes when the retry fails (its metrics stay the
+// first demodulation's). Returns the decoded member's physical-tail flag, or nullopt.
+std::optional<bool> StreamingDecoder::retryBurstMemberAtCfoStep(const std::vector<float>& block,
+                                                                float step_cfo_hz,
+                                                                float held_cfo_hz) {
+    if (!std::isfinite(step_cfo_hz) || !burst_transport_rx_ || burst_predecoded_.empty() ||
+        burst_soft_buffer_.empty()) {
+        return std::nullopt;
+    }
+    PredecodedFrame& pre = burst_predecoded_.back();
+    if (!pre.valid || pre.result.success) {
+        return std::nullopt;  // a decoded member never asks
+    }
+    ++cfo_step_redecodes_;
+    waveform_->setFrequencyOffset(step_cfo_hz);
+    ultra::genie::eqTrace().site = "burst-frame-cfo-step";
+    if (!processWaveformForCodewords(SampleSpan(block.data(), block.size()),
+                                     fixed_frame_codewords_)) {
+        return std::nullopt;
+    }
+    auto soft = waveform_->getSoftBits();
+    if (soft.empty()) {
+        return std::nullopt;
+    }
+    // The pre-decode's HARQ index discipline (predecodeBurstMember).
+    const int idx = static_cast<int>(burst_soft_buffer_.size()) - 1;
+    const int saved_pending_total_cw = pending_total_cw_;
+    pending_total_cw_ = fixed_frame_codewords_;
+    burst_logical_index_ = idx;
+    DecodeResult result = decodeFrame(soft, burst_snr_, step_cfo_hz);
+    burst_logical_index_ = -1;
+    pending_total_cw_ = saved_pending_total_cw;
+    if (!result.success) {
+        LOG_MODEM(INFO,
+                  "[%s] CFO-step hypothesis: burst member %d failed at %.2f Hz and at its own LTS "
+                  "reading %.2f Hz (%+.2f Hz): no step",
+                  log_prefix_.c_str(), idx + 1, held_cfo_hz, step_cfo_hz,
+                  step_cfo_hz - held_cfo_hz);
+        return std::nullopt;
+    }
+    adoptCrcProvenCfoStep(step_cfo_hz, held_cfo_hz, "burst member");
+    captureConstellationSnapshot();
+    // The member's own CFO feedback at the proven CFO, as for any demodulated member.
+    burst_cfo_ = cfo_tracker_.ingestPilotCfo(waveform_->estimatedCFO(), step_cfo_hz,
+                                             /*clamp_drift=*/true)
+                     .accepted_cfo;
+    if (result.success && anchored_burst_backstop_armed_ && v2::isDataFrame(result.frame_type)) {
+        anchored_burst_payload_seen_ = true;
+    }
+    const bool physical_tail = frame_policy::hasPhysicalBurstEndMarker(
+        result.success, connected_, protocol::isOFDMMode(mode_), burst_transport_rx_,
+        result.frame_data);
+    noteBurstMemberPosition(idx, result);
+    burst_soft_buffer_.back() = std::move(soft);
+    pre.result = std::move(result);
+    if (!burst_metric_templates_.empty()) {
+        burst_metric_templates_.pop_back();
+    }
+    pushBurstMetricTemplate(waveform_->estimatedCFO(), /*channel_evidence_ok=*/true);
     return physical_tail;
 }
 

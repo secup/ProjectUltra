@@ -15,6 +15,124 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 `updateChannelEstimate` (`channel_equalizer_pilot.cpp`) carried 55 lines of pilot-residual SNR estimation gated on `fading_index < kPilotSNRFadingLimit`, with the limit at 0. A fading index is never negative, so the block never ran. Deleted, along with its count in the "Pilot quality" log line.
 - **Verification:** replay corpus identical on all 30 bundles; ctest passes.
 
+## 2026-12-05: A CFO step is proven by the frame that failed (BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION, INV-CFO-007)
+
+**What broke.** GUI gate, OFDM_NARROW (`--rx-filter 1250-1750`), AWGN 10 dB, 2 KB, `--cfo-hz 7.3
+--cfo-step 40:11.3`: FAIL, 14 retransmission timeouts, seeds 42 and 43, on main and the build
+before. After the step the receiver logged, for every frame: `STRUCTURE sync ... resid_cfo=+3.90 Hz
+(known 7.3)`, `Full-anchor CFO: warm 7.30 Hz kept (chirp read 7.30 Hz)`, `LTS residual CFO 3.96 Hz NOT
+applied (certified prior; ... sigma=0.10 Hz)`, `CPE residual CFO +3.98 +- 0.02 Hz`: three readings
+agreeing at 25-40 sigma, none acted on. On air: rig drift, a clarifier touch.
+
+**Root cause (code, 9205ddd8).**
+- A certified CFO never moves at the LTS stage, by design: `lts_cfo::frameCorrection` returns
+  `CertifiedPrior` for any reading (`src/ofdm/lts_cfo_update.hpp:190`; the prior's state is set per
+  frame at `streaming_ofdm_decode.cpp:292`, `setCfoPriorCertified(cfo_tracker_.pilotSeeded())`).
+- The only path that moves a certified value by more than the 1 Hz drift clamp is the chirp step
+  rule (`CFOTracker::confirmStepLocked`, `cfo_tracker.cpp:61/126`), fed only from
+  `StreamingDecoder::syncCfoForAcceptedSync` (`streaming_sync_acquisition.cpp:1325`). A warm 500 Hz
+  group start has no chirp: the structure detector finds it and reports the CFO it SEARCHED at as
+  `cfo_hz` ("chirp read 7.30"); its own measurement (`measured_cfo_hz`, `ofdm_chirp_waveform.cpp:900`)
+  is used only by an unestablished tracker (`streaming_sync_acquisition.cpp:1307`).
+- A decoded control frame's CPE measurement does correct a certified value
+  (`certifyControlFrameCfo`), but only after its CRC passes; the 500 Hz descriptor 4 Hz off does
+  not decode (17 % of the 23.4 Hz carrier spacing: ICI ~10 dB below the signal, EVM -9 dB). Burst
+  members feed back only `estimatedCFO()` (= the CFO they ran at; `streaming_burst_interleave.cpp:917`).
+- So no CRC was ever asked about the new CFO, and every frame of the session failed.
+
+**Fix.** The frame that failed asks its own CRC. A connected OFDM frame that fails at the tracked
+CFO while its own LTS pair reads a CFO its prior cannot explain is demodulated once more at prior +
+r; a CRC pass there proves the step (`CFOTracker::adoptDecodedStep`: the new value becomes the
+measurement and the session reference, the old certificate and chirp readings are dropped).
+- Hypothesis (`lts_cfo::stepHypothesisHz`, computed in the LTS stage and carried as
+  `cpe_cfo::FrameMeasurement::lts_step_cfo_hz`): exactly the readings the stage did NOT apply - a
+  certified prior, or a reading beyond an uncertified prior's support - that are a real pair's
+  (chi >= ln 1000), significant (|r| > t sigma_r) and beyond the prior's explanation,
+  |r| - t sqrt(sigma_r^2 + sigma_D^2) > B, B = 0 certified, CP / (2 kappa) uncertified (the
+  frame correction's own test and constants; t the t_(n-1) 3-sigma quantile, sigma_D 0.5 Hz the
+  design channel's Doppler). Certified threshold ~1.7 Hz wideband, ~1.8-1.9 Hz at 500 Hz. The
+  hypothesis is r itself (K = 1): after a step the old value says nothing about the new one.
+- Sites: the control-first frame / burst descriptor (`retryControlFirstAtCfoStep`; the step is
+  adopted before `certifyControlFrameCfo` stores, and may certify, the frame's value), each burst
+  member (`retryBurstMemberAtCfoStep`: soft bits, pre-decode and metrics become the decoded
+  demodulation's; a failed retry changes nothing), a lone frame after the sync recovery
+  (`recoverFrameAtCfoStep`). Not a group-start data frame (decoded at group end; its next member
+  proves the step). Same rule on both grids, no waveform branch.
+- Cost: one extra demodulation + decode of a frame that already failed, once per frame per decode
+  hypothesis. A frame that enters the control-first peek and is not a control frame (a lone DATA
+  frame; never a marked group start or a member of a descriptor-declared group) can pay a 1-CW
+  control retry before its data decode: measured wideband AWGN 10 dB QPSK R1/2 with a 2 Hz certified
+  error, 26 of 60 such frames, all of which then decoded on the data path at the old CFO.
+- The structure detector's `resid_cfo` is not offered separately: it is the rotation of the same
+  LTS pair the frame's LTS stage measures next, with sigma_r and chi.
+- `measure_ack_fer --certified-cfo-hz V` (the decoder holds V CERTIFIED while the channel's CFO
+  differs; `StreamingDecoder::holdCertifiedCFOForTesting`) and a `# cfo_step redecodes= adopted=`
+  stderr summary.
+
+**Measured** (measure_ack_fer, `--geometry production --preroll-ms 200`, certified 7.3 Hz, channel
+CFO 7.3 + error, 3 seeds {11, 23, 43} x 20 trials = 60 per cell; descriptor = `desc_light` (a full
+chirp anchor whose chirp the tracker holds - beyond the 500 Hz chirp's 1.0 Hz bound - or keeps
+warm), data = `data4_full`). Decoded, base -> fix (one number = identical):
+
+| case | rung | frame | 0 Hz | +1 | +2 | +3 | +4 | +6 | +10 |
+|---|---|---|---|---|---|---|---|---|---|
+| 500 Hz AWGN 10 | QPSK R2/3 | data frame | 60 | 60 | 0 -> 57 | 0 -> 60 | 0 -> 60 | 0 -> 60 | 0 -> 60 |
+| 500 Hz AWGN 10 | QPSK R2/3 | descriptor | 60 | 60 | 60 | 0 -> 60 | 0 -> 60 | 0 -> 60 | 0 -> 60 |
+| 500 Hz AWGN 20 | 8PSK R2/3 | data frame | 60 | 60 | 0 -> 60 | 0 -> 60 | 0 -> 60 | 0 -> 60 | 0 -> 60 |
+| 500 Hz AWGN 20 | 8PSK R2/3 | descriptor | 60 | 60 | 60 | 0 -> 60 | 0 -> 60 | 0 -> 60 | 0 -> 60 |
+| 500 Hz Good 10 | QPSK R1/2 | data frame | 59 | 59 | 0 -> 44 | 0 -> 54 | 0 -> 52 | 0 -> 52 | 0 -> 51 |
+| 500 Hz Good 10 | QPSK R1/2 | descriptor | 60 | 60 | 53 -> 57 | 0 -> 57 | 0 -> 58 | 0 -> 59 | 0 -> 58 |
+| 500 Hz Moderate 20 | QPSK R2/3 | data frame | 60 | 60 | 0 -> 52 | 0 -> 60 | 0 -> 60 | 0 -> 60 | 0 -> 59 |
+| 500 Hz Moderate 20 | QPSK R2/3 | descriptor | 60 | 60 | 37 -> 58 | 0 -> 59 | 0 -> 60 | 0 -> 60 | 0 -> 57 |
+| wideband AWGN 10 | QPSK R1/2 | data frame | 60 | 60 | 60 | 0 -> 59 | 0 -> 60 | 0 -> 60 | 0 -> 60 |
+| wideband AWGN 10 | QPSK R1/2 | descriptor | 60 | 60 | 60 | 60 | 51 -> 60 | 0 -> 60 | 0 -> 60 |
+| wideband AWGN 20 | QAM16 R2/3 | data frame | 60 | 60 | 0 -> 60 | 0 -> 60 | 0 -> 60 | 0 -> 60 | 0 -> 60 |
+| wideband AWGN 20 | QAM16 R2/3 | descriptor | 60 | 60 | 60 | 60 | 60 | 0 -> 60 | 0 -> 60 |
+| wideband Good 10 | QPSK R1/2 | data frame | 57 | 56 | 25 -> 30 | 0 -> 42 | 0 -> 52 | 0 -> 54 | 0 -> 52 |
+| wideband Good 10 | QPSK R1/2 | descriptor | 57 | 58 | 55 | 50 -> 51 | 13 -> 50 | 0 -> 57 | 0 -> 57 |
+| wideband Moderate 20 | QPSK R2/3 | data frame | 60 | 59 | 18 -> 53 | 0 -> 59 | 0 -> 60 | 0 -> 60 | 0 -> 58 |
+| wideband Moderate 20 | QPSK R2/3 | descriptor | 60 | 60 | 60 | 58 -> 60 | 47 -> 60 | 0 -> 60 | 0 -> 60 |
+
+Errors 0 and 1 Hz: all 96 runs identical run for run (sync / decode / CRC / pass), no re-decode
+fired (fading included). No run anywhere decoded fewer frames with the fix (336 paired runs). The
+wideband had the same lock: a 2-3 Hz error killed QPSK/16QAM data frames and a 6-10 Hz error the
+descriptor too (beyond the CPE's capture; the chirp rule needs two chirps a warm burst does not
+carry). The fading cells below the error-0 reference are frames whose re-decode at the reading also
+failed (the reading carries the fade's own frequency); in a session the first proven step moves the
+tracker and later frames start from it.
+
+**Burst groups** (`burst_chunk`, the file path; fresh decoder per group holding 7.3 Hz certified,
+3 seeds x 8 groups; frames recovered base -> fix, complete groups in brackets):
+- descriptor-led, 500 Hz AWGN 10 QPSK R2/3 (2-frame groups): +2 Hz 48 -> 48 (no re-decode: the
+  descriptor decodes and its CPE corrects the CFO, as before); +4 Hz 0 -> 48 [0 -> 24]; +6 Hz 0 -> 48
+  [0 -> 24]; Moderate 20 +4 Hz 0 -> 46 [0 -> 22]; 0 Hz 48 = 48 on both channels, no re-decode.
+- descriptor-led, wideband AWGN 20 16QAM R2/3 (8-frame groups): +2 / +3 / +4 Hz 192 = 192 (the
+  descriptor's CPE already corrects them), +6 Hz 0 -> 192 [0 -> 24]; Good 10 QPSK R1/2 +4 Hz 102 ->
+  180 of 192 [11 -> 18], 0 Hz 184 = 184.
+- descriptorless (`ULTRA_MEASURE_BURST_FULL_ANCHOR=1`, the member retry): 500 Hz +4 Hz 0 -> 24 of 48,
+  wideband 16QAM +3 / +4 Hz 0 -> 168 of 192 - every group but its group-start frame (decoded at
+  group end, not retried; in a session only the first group after the step pays it); 0 Hz identical.
+
+**Uncertified prior beyond the LTS stage's support** (`--session-cfo-hz` = channel + 4 Hz at 500 Hz,
++8 Hz wideband: refused by `frameCorrection` since BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA - the "watch it"
+of that entry; QPSK R1/2, 3 seeds x 20; base -> fix): 500 Hz descriptors 11 -> 60 (AWGN 10),
+19 -> 60 (Good 10), 14 -> 60 (Moderate 20), data frames 3 -> 60, 11 -> 57, 14 -> 60; wideband
+descriptors 1 -> 59, 20 -> 57, 3 -> 60, data frames 2 -> 60, 5 -> 54, 2 -> 60. Prior = channel:
+36 / 36 runs identical.
+
+**Replay corpus** (`tools/replay_corpus.sh`, 30 bundles: wideband, MC-DPSK and 500 Hz, all at a static
+CFO): identical, every bundle the same frame sequence (no bundle carries a CFO step).
+
+**CTest** (`-E "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`): 129/129.
+
+**Tests.** CTest `LtsCfoUpdate` §7 (the hypothesis: GUI case +3.96 Hz -> offered; applied or
+explained readings, no pair evidence -> none; Monte Carlo 500 Hz: a right certified prior with
+Gaussian Doppler 0.06 % of frames, a true 4 Hz step 100 %), `StreamingConfig`
+`test_certified_cfo_step_adopted_only_on_crc_pass` (500 Hz descriptor, AWGN 20, 3 seeds: certified
+= link -> no re-decode; +4 Hz -> one re-decode, step adopted, tracked and reference 11.3 Hz; +4 Hz
+with the codeword silenced -> re-decode fails, certified value kept; +0.7 Hz on a failed frame -> no
+re-decode). GUI race: pending (operator).
+
 ## 2026-12-05: GUI race for the LTS phantom-bound fix (127d0048)
 
 GUI gate, 2 KB, old = ecd3b52e (main) vs new:

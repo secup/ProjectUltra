@@ -344,6 +344,7 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
     // that phase = residual_CFO × T_symbol.
     last_lts_residual_cfo_hz = 0.0f;
     last_lts_pair_chi = 0.0f;
+    last_lts_step_cfo_hz = std::numeric_limits<double>::quiet_NaN();
     cpe_trajectory.clear();
     cpe_lts_reference.clear();
     last_lts_residual_sigma_hz = std::numeric_limits<double>::infinity();
@@ -397,6 +398,17 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
             const float applied_cfo =
                 pair_evidence ? static_cast<float>(cfo_update.correction_hz) : 0.0f;
             last_lts_cfo_gain = applied_cfo != 0.0f ? static_cast<float>(cfo_gain) : 0.0f;
+            // A significant reading the prior cannot explain and this stage did not apply (a
+            // certified prior, or beyond an uncertified one's support): a false pair or a CFO
+            // step. The decoder asks the frame's CRC (lts_cfo::stepHypothesisHz, INV-CFO-007).
+            const double step_hz =
+                applied_cfo != 0.0f
+                    ? std::numeric_limits<double>::quiet_NaN()
+                    : lts_cfo::stepHypothesisHz(residual_cfo, sigma_r, cfo_prior_sigma_hz,
+                                                cfo_valid, last_lts_pair_chi);
+            if (std::isfinite(step_hz)) {
+                last_lts_step_cfo_hz = static_cast<double>(freq_offset_hz) + step_hz;
+            }
             if (applied_cfo != 0.0f) {
                 freq_offset_hz += applied_cfo;
 
@@ -464,9 +476,10 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
                 }
                 LOG_DEMOD(DEBUG,
                           "LTS residual CFO %.2f Hz NOT applied (%s; coh=%.2f chi=%.1f sigma=%.2f Hz "
-                          "bound=%.2f Hz K=%.3f)",
+                          "bound=%.2f Hz K=%.3f)%s",
                           residual_cfo, reason, cfo_coherence, last_lts_pair_chi, sigma_r,
-                          cfo_update.bound_hz, cfo_gain);
+                          cfo_update.bound_hz, cfo_gain,
+                          std::isfinite(step_hz) ? " - CFO-step hypothesis" : "");
             }
         }
     }

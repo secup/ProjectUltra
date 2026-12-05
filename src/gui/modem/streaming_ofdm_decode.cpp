@@ -338,6 +338,9 @@ struct StreamingDecoder::FrameDecodeAttempt {
     int expected_codewords = 0;
     bool burst_marker = false;
     std::vector<float> soft_bits;
+    // The frame's CFO-step hypothesis (frameCfoStepHypothesisHz), taken right after its data
+    // demodulation, before any recovery re-demodulates it; NaN when none.
+    float cfo_step_hz = std::numeric_limits<float>::quiet_NaN();
     // BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST: set when this burst's first frame is a lost compact
     // DATA frame (a frame's energy, no decode at any rung); the burst then continues at its fixed
     // positions once the v2 path below has also failed (a 16-FSK control frame decodes there).
@@ -472,6 +475,7 @@ void StreamingDecoder::decodeCurrentFrame() {
     ctx.result = decodeFrame(ctx.soft_bits, sync_snr_, sync_cfo_);
     recoverOfdmSmallControlFrame(ctx);
     recoverFrameAtNearbySync(ctx);
+    recoverFrameAtCfoStep(ctx);
     if (emitPingAfterFailedDecode(ctx)) {
         return;
     }
@@ -1079,9 +1083,17 @@ bool StreamingDecoder::runControlFirstOfdmPeek(FrameDecodeAttempt& ctx) {
             }
 
             captureConstellationSnapshot();
+            // Taken before the decode: the LTS pair of THIS demodulation (a group-start data frame
+            // consumed its one-shot LTS marker here, so it never asks).
+            const float step_cfo = waveform_->groupStartMarkerLatched()
+                                       ? std::numeric_limits<float>::quiet_NaN()
+                                       : frameCfoStepHypothesisHz();
             auto control_soft_bits = waveform_->getSoftBits();
             if (control_soft_bits.size() >= CONTROL_LDPC_BLOCK) {
                 if (acceptControlFirstCodeword(ctx, control_soft_bits, profile)) {
+                    return true;
+                }
+                if (retryControlFirstAtCfoStep(ctx, profile, step_cfo)) {
                     return true;
                 }
             }
@@ -1141,7 +1153,8 @@ bool StreamingDecoder::runControlFirstOfdmPeek(FrameDecodeAttempt& ctx) {
 // the frame was consumed.
 bool StreamingDecoder::acceptControlFirstCodeword(FrameDecodeAttempt& ctx,
                                                   const std::vector<float>& control_soft_bits,
-                                                  const ControlPeekProfile& profile) {
+                                                  const ControlPeekProfile& profile,
+                                                  float proven_step_cfo_hz) {
     auto [ok_r14, data_r14] = decodeControlFirstCodeword(ctx, control_soft_bits);
     size_t bpc_r14 = v2::getBytesPerCodeword(CodeRate::R1_4);
     if (ok_r14 && data_r14.size() >= 4
@@ -1155,6 +1168,11 @@ bool StreamingDecoder::acceptControlFirstCodeword(FrameDecodeAttempt& ctx,
                       v2::frameTypeToString(hdr.type));
         }
         if (hdr.valid && hdr.total_cw == 1 && v2::isControlFrame(hdr.type)) {
+            if (std::isfinite(proven_step_cfo_hz)) {
+                // Decoded only at its own LTS reading: the step is proven before the frame's CFO
+                // feedback stores (and may certify) the value it decoded at.
+                adoptCrcProvenCfoStep(proven_step_cfo_hz, sync_cfo_, "control frame");
+            }
             certifyControlFrameCfo();
             // Self-describing burst (design §14.17): a BURST_HEADER
             // descriptor configures THIS receiver's group decode from
@@ -1170,6 +1188,42 @@ bool StreamingDecoder::acceptControlFirstCodeword(FrameDecodeAttempt& ctx,
             return true;
         }
     }
+    return false;
+}
+
+// INV-CFO-007, BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION: the control-first codeword failed at the
+// session's CFO and its own LTS pair read a CFO the prior cannot explain (lts_cfo::stepHypothesisHz).
+// Demodulated once more at that CFO; a valid control frame there proves the link's frequency moved
+// (acceptControlFirstCodeword adopts the step before the frame's CFO feedback). Once per frame,
+// never for a frame that decoded. True when the frame was consumed.
+bool StreamingDecoder::retryControlFirstAtCfoStep(FrameDecodeAttempt& ctx,
+                                                  const ControlPeekProfile& profile,
+                                                  float step_cfo_hz) {
+    constexpr size_t CONTROL_LDPC_BLOCK = v2::LDPC_CODEWORD_BITS;
+    if (!std::isfinite(step_cfo_hz)) {
+        return false;
+    }
+    ++cfo_step_redecodes_;
+    const float held_cfo = ctx.decode_cfo;
+    waveform_->setFrequencyOffset(step_cfo_hz);
+    ultra::genie::eqTrace().site = "ctrl-first-cfo-step";
+    if (!processWaveformForCodewords(
+            SampleSpan(ctx.frame_buffer.data(), ctx.frame_buffer.size()), 1)) {
+        return false;
+    }
+    captureConstellationSnapshot();
+    auto bits = waveform_->getSoftBits();
+    if (bits.size() >= CONTROL_LDPC_BLOCK) {
+        ctx.decode_cfo = step_cfo_hz;
+        if (acceptControlFirstCodeword(ctx, bits, profile, step_cfo_hz)) {
+            return true;
+        }
+        ctx.decode_cfo = held_cfo;
+    }
+    LOG_MODEM(INFO,
+              "[%s] CFO-step hypothesis: control-first frame failed at %.2f Hz and at its own LTS "
+              "reading %.2f Hz (%+.2f Hz): no step",
+              log_prefix_.c_str(), held_cfo, step_cfo_hz, step_cfo_hz - held_cfo);
     return false;
 }
 
@@ -1812,6 +1866,8 @@ bool StreamingDecoder::demodulateDataFrame(FrameDecodeAttempt& ctx) {
 
     captureConstellationSnapshot();
 
+    ctx.cfo_step_hz = ctx.burst_marker ? std::numeric_limits<float>::quiet_NaN()
+                                       : frameCfoStepHypothesisHz();
     ctx.soft_bits = waveform_->getSoftBits();
     return true;
 }
@@ -2632,6 +2688,73 @@ void StreamingDecoder::recoverFrameAtNearbySync(FrameDecodeAttempt& ctx) {
                       log_prefix_.c_str());
         }
     }
+}
+
+// INV-CFO-007, BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION: a connected OFDM frame that failed at the
+// session's CFO (and every recovery above) while its own LTS pair read a CFO its prior cannot
+// explain is demodulated once more at that CFO; a CRC pass there proves the step. Once per frame;
+// a frame that decoded never asks.
+void StreamingDecoder::recoverFrameAtCfoStep(FrameDecodeAttempt& ctx) {
+    if (ctx.result.success || !ctx.is_ofdm || !connected_ || !std::isfinite(ctx.cfo_step_hz) ||
+        ctx.frame_buffer.empty()) {
+        return;
+    }
+    ++cfo_step_redecodes_;
+    // As the sync recovery does: a fresh pass from this frame's own origin (a recovery above may
+    // have moved the waveform's training position).
+    waveform_->reset();
+    waveform_->setAbsoluteTrainingPosition(ctx.frame_sync_abs);
+    waveform_->setFrequencyOffset(ctx.cfo_step_hz);
+    ultra::genie::eqTrace().site = "cfo-step";
+    const int expected_codewords = expectedOFDMCodewordsForSamples(ctx.frame_buffer.size());
+    if (!processWaveformForCodewords(
+            SampleSpan(ctx.frame_buffer.data(), ctx.frame_buffer.size()), expected_codewords)) {
+        return;
+    }
+    captureConstellationSnapshot();
+    auto bits = waveform_->getSoftBits();
+    if (bits.empty()) {
+        return;
+    }
+    auto result = decodeFrame(bits, sync_snr_, ctx.cfo_step_hz);
+    if (!result.success) {
+        LOG_MODEM(INFO,
+                  "[%s] CFO-step hypothesis: frame failed at %.2f Hz and at its own LTS reading "
+                  "%.2f Hz (%+.2f Hz): no step",
+                  log_prefix_.c_str(), ctx.decode_cfo, ctx.cfo_step_hz,
+                  ctx.cfo_step_hz - ctx.decode_cfo);
+        return;
+    }
+    adoptCrcProvenCfoStep(ctx.cfo_step_hz, ctx.decode_cfo, "frame");
+    // The frame's own feedback at the proven CFO (the feedback invariant).
+    feedBackOfdmPilotCfo();
+    ctx.decode_cfo = ctx.cfo_step_hz;
+    ctx.soft_bits = std::move(bits);
+    ctx.result = std::move(result);
+}
+
+float StreamingDecoder::frameCfoStepHypothesisHz() const {
+    if (!waveform_ || !connected_ || !protocol::isOFDMMode(mode_)) {
+        return std::numeric_limits<float>::quiet_NaN();
+    }
+    const double step = waveform_->getFrameCfoMeasurement().lts_step_cfo_hz;
+    return std::isfinite(step) ? static_cast<float>(step)
+                               : std::numeric_limits<float>::quiet_NaN();
+}
+
+// The CRC proved the link's frequency moved (INV-CFO-007): the new value is the session's
+// measurement and reference, and no certificate or chirp reading from before the step outranks it
+// (CFOTracker::adoptDecodedStep). The frame's own CFO feedback runs after this.
+void StreamingDecoder::adoptCrcProvenCfoStep(float step_cfo_hz, float held_cfo_hz,
+                                             const char* frame_kind) {
+    cfo_tracker_.adoptDecodedStep(step_cfo_hz);
+    sync_cfo_ = step_cfo_hz;
+    ++cfo_steps_adopted_;
+    LOG_MODEM(INFO,
+              "[%s] CFO step proven by the CRC: %s failed at %.2f Hz and decoded at its own LTS "
+              "reading %.2f Hz (%+.2f Hz) - taken as the session's CFO",
+              log_prefix_.c_str(), frame_kind, held_cfo_hz, step_cfo_hz,
+              step_cfo_hz - held_cfo_hz);
 }
 
 // The multi-candidate sync recovery's attempts and its successes by timing delta, into the stats.

@@ -214,5 +214,43 @@ inline double frameCorrectionHz(double residual_hz, double residual_sigma_hz,
     return frameCorrection(residual_hz, residual_sigma_hz, prior_sigma_hz, n).correction_hz;
 }
 
+// Step hypothesis (INV-CFO-007; BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION, 2026-12-05).
+// The frame correction leaves the prior alone in two cases where the reading may be the link's
+// real frequency: the prior is CERTIFIED (a decoded group proved it), or the reading is beyond an
+// uncertified prior's phantom support. A significant reading that the prior cannot explain is then
+// either a false pair or the link's frequency MOVED after the prior was measured (rig drift, a
+// clarifier touch, a receiver's clock correction). One LTS pair cannot tell those apart; the
+// frame's CRC can. So a frame that FAILED its CRC is demodulated once more at prior + r, and a CRC
+// pass there proves the step (CFOTracker::adoptDecodedStep). The test is the frame correction's,
+// with the prior's support B (phantomBoundHz: 0 for a certified prior, whose own error is < 0.1 Hz):
+//     step = chi >= kEvidenceChi && |r| > t sigma_r && |r| - t sqrt(sigma_r^2 + sigma_D^2) > B
+// i.e. r is no noise reading, no Doppler excursion of the channel over the pair and no phantom of
+// the prior. The hypothesis is r itself (K = 1): if the link moved, the old value says nothing
+// about the new one. Returns NaN when there is no hypothesis (including every frame whose
+// correction was Applied: the LTS stage already took r).
+// Why it is needed: a certified prior is never corrected, the chirp step tracker needs chirps, and a
+// warm 500 Hz burst carries none (its groups are found by frame structure, which reports the value
+// it searched at). After a 4 Hz step - 17 % of the 23.4 Hz carrier spacing, ICI ~10 dB below the
+// signal - no frame decoded, so no CRC was ever asked about the new CFO and the session died while
+// every frame's LTS read the step at 25-40 sigma.
+// Cost: one extra demodulation and decode of a frame that already failed, at most once per frame;
+// a frame that decoded never asks.
+inline double stepHypothesisHz(double residual_hz, double residual_sigma_hz,
+                               double prior_sigma_hz, int n, double pair_chi) {
+    const double none = std::numeric_limits<double>::quiet_NaN();
+    if (!std::isfinite(residual_hz) || !(pair_chi >= kEvidenceChi)) return none;
+    const FrameCorrection fc =
+        frameCorrection(residual_hz, residual_sigma_hz, prior_sigma_hz, n);
+    if (fc.decision == Decision::Applied || fc.decision == Decision::NotSignificant) return none;
+    const double t = significanceThreshold(n);
+    const double magnitude = std::abs(residual_hz);
+    if (!(magnitude > t * residual_sigma_hz)) return none;
+    const double reading_sigma_hz =
+        std::sqrt(residual_sigma_hz * residual_sigma_hz +
+                  kDesignDopplerSigmaHz * kDesignDopplerSigmaHz);
+    if (!(magnitude - t * reading_sigma_hz > fc.bound_hz)) return none;
+    return residual_hz;
+}
+
 }  // namespace lts_cfo
 }  // namespace ultra

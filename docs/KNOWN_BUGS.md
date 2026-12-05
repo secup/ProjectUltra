@@ -3737,19 +3737,46 @@ An issue is release-blocking if it causes any of:
 Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
-### BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION (open, 2026-12-05) — P2 (on air: rig drift, a clarifier touch): a 4 Hz CFO step mid-transfer kills a 500 Hz session
-GUI gate, OFDM_NARROW (`--rx-filter 1250-1750`), AWGN 10 dB, 2 KB, `--cfo-hz 7.3 --cfo-step 40:11.3`:
-FAIL on both 8a19eb9d-era main (ecd3b52e) and with the LTS phantom-bound fix (127d0048), 14
-retransmission timeouts each, seeds 42 and 43. 4 Hz is 17 % of the 500 Hz carrier spacing (23.4 Hz):
-the LTS stage correctly refuses it at 500 Hz (no phantom on that grid exceeds 2.0 Hz, CP/(2 kappa)), so
-recovering it is the step tracker's job (INV-CFO-007, `CFOTracker::confirmStepLocked` beyond the
-reference's `phantom_bound_hz`), and the step tracker does not adopt it. Next: read whether the 500 Hz
-session's chirp-less warm bursts give the tracker any reading after the step (no chirp on warm groups,
-`ULTRA_NARROW_CHIRPLESS`), and whether its step bound is the 500 Hz chirp's (1.0 Hz) or a wideband value;
-the sender's tone-ACK re-centre (INV-CFO-007) may also need the 500 Hz band plan. Wideband steps beyond
-4.8 Hz are followed (CHANGELOG 2026-12-01).
+### BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND (open, suspected from the code, 2026-12-05) — P3, UNMEASURED: a connected wideband MC-DPSK link may stay latched after a 1-4.8 Hz step
+
+Found while fixing BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION (code reading, not measured). On a connected
+link `CFOTracker::seedFromChirp` clamps any chirp more than 1 Hz (`kMaxSyncCFODriftHz`) from the clamp
+reference (`limitConnectedCFODrift`, connected => clamp at any correlation); the step rule and the
+MC-DPSK compact-frame re-demodulation at the frame's own chirp (`decodeMcDpskCompactFirstFrame`) act
+only BEYOND the 4.8 Hz wideband phantom bound. MC-DPSK has no LTS stage, so a step of 1-4.8 Hz is
+corrected only when three chirps at the trust correlation (>= 0.85) outvote the old value in the
+session median (`clampReference`); on air chirps lock at 0.36-0.6 (INV-CFO-007), so they never vote.
+Cost unknown: at 4 Hz the phase drifts 15-61 deg per symbol on the 512-2048-sample MC-DPSK symbols
+(`multi_carrier_dpsk_config.hpp`), which matters for DQPSK, less for DBPSK and 16-FSK. Next: measure (GUI `--cfo-step 40:11.3` at -3..3 dB, MC-DPSK rungs); the OFDM fix's
+principle would apply - a FAILED frame whose own chirp reading the clamp rejected is demodulated once
+at that reading, and only a CRC pass moves the CFO.
 
 ## Fixed Bugs
+
+### BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION (FIXED 2026-12-05, GUI race pending) — P2 (on air: rig drift, a clarifier touch): a 4 Hz CFO step mid-transfer killed a 500 Hz session
+
+**Symptom.** GUI gate, OFDM_NARROW (`--rx-filter 1250-1750`), AWGN 10 dB, 2 KB, `--cfo-hz 7.3
+--cfo-step 40:11.3`: FAIL on ecd3b52e and 127d0048, 14 retransmission timeouts each, seeds 42 and 43.
+After the step every frame's LTS read +3.96-4.03 Hz (sigma 0.10-0.16 Hz) and its CPE +3.98 Hz,
+logged `NOT applied (certified prior)`; the structure detector's group-start sync reported the CFO
+it searched at (`Full-anchor CFO: warm 7.30 Hz kept (chirp read 7.30 Hz)`).
+**Cause.** A certified CFO is never corrected by the LTS stage (`lts_cfo::frameCorrection`); the
+only path that moves it beyond the 1 Hz clamp is the chirp step rule (INV-CFO-007), and a warm
+500 Hz burst carries no chirp; a control frame's CPE feedback corrects it only after a CRC pass, and
+at 4 Hz (17 % of the 23.4 Hz carrier spacing) no frame decoded. No CRC was ever asked about the new
+CFO. The wideband had the same lock for steps its frames cannot decode through (2-3 Hz for
+QPSK/16QAM data, 6-10 Hz for the descriptor).
+**Fix.** A connected OFDM frame that fails at the tracked CFO while its own LTS pair reads a CFO its
+prior cannot explain (`lts_cfo::stepHypothesisHz`) is demodulated once more at that CFO; a CRC pass
+proves the step (`CFOTracker::adoptDecodedStep`). Descriptor / control-first frame, burst members
+and lone frames; once per frame; a decoded frame never asks. INV-CFO-007, CHANGELOG 2026-12-05.
+**Evidence.** measure_ack_fer `--certified-cfo-hz 7.3`, 3 seeds x 20 per cell: 500 Hz descriptors
+4 Hz off 0 -> 60 (AWGN 10 / 20), 0 -> 58 (Good 10), 0 -> 60 (Moderate 20); data frames 0 -> 52-60;
+wideband 6-10 Hz descriptors and 3-10 Hz data frames (2 Hz at 16QAM) 0 -> 42-60; errors 0-1 Hz identical run for
+run (96 runs), no run worse (336 paired). Burst groups (`burst_chunk`) 500 Hz +4 Hz 0 -> 48 of 48
+frames, wideband 16QAM +6 Hz 0 -> 192 of 192. An UNCERTIFIED 500 Hz prior 4 Hz off (refused by the
+LTS stage since BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA) 11-19 -> 60 of 60 descriptors. Replay corpus
+identical (30 bundles), CTest 129/129. The GUI race is the operator's.
 
 ### BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA (FIXED 2026-12-05) — P2 on ITU Poor: the LTS residual-CFO correction refused a residual past 5 Hz without allowing for its own error
 
@@ -3775,7 +3802,8 @@ flat on ~half of ITU Poor frames (59 of 124), a channel-flatness gate. **Evidenc
 frame (`data4_full`) 46 / 58 / 64 % -> 69 / 81 / 89 % (reference 86 %). Every Moderate (+-2.4 Hz),
 AWGN, no-phantom and cold run identical; AWGN 20 dB with a 15 Hz prior error 0/90 in both. 500 Hz:
 every prior error within +-2 Hz identical; a +4 Hz error (no phantom of that grid, B = 2.0 Hz) is now
-refused (descriptors 179 -> 44 of 180) - watch it. Replay corpus identical (30 bundles). ctest 129/129.
+refused (descriptors 179 -> 44 of 180) - watch it (since recovered by the CRC-proven CFO-step
+re-decode, BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION: 11-19 -> 60 of 60 per channel). Replay corpus identical (30 bundles). ctest 129/129.
 CTest `LtsCfoUpdate` §6. CHANGELOG 2026-12-05.
 
 ### BUG-STRUCTURE-TEMPLATE-WIDEBAND-LENGTH (FIXED 2026-12-05) — P2 at 500 Hz: the frame-structure detector used the wideband template length on the 21-carrier grid

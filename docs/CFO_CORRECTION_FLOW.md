@@ -212,6 +212,20 @@ stages are ESTIMATORS; the tracker owns the cached value and its arbitration. St
   `adoptStepLocked`). A connected MC-DPSK compact first frame that fails at the held value is
   re-demodulated at its own chirp's reading; a CRC pass proves the step at once
   (`StreamingDecoder::decodeMcDpskCompactFirstFrame` → `CFOTracker::adoptDecodedStep`).
+- **CFO step without a chirp (OFDM, 2026-12-05, BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION):** a
+  connected OFDM frame that FAILS its CRC while its own LTS pair reads a CFO its prior cannot
+  explain is demodulated once more at that CFO; a CRC pass adopts the step
+  (`adoptDecodedStep`, logged `CFO step proven by the CRC: ...`). The hypothesis is Stage 2's
+  reading where Stage 2 did not apply it (`lts_cfo::stepHypothesisHz`, below). Sites: the
+  control-first frame / burst descriptor (`retryControlFirstAtCfoStep`; the step is adopted before
+  `certifyControlFrameCfo` stores and may certify the frame's value), each burst member
+  (`retryBurstMemberAtCfoStep`: the member's soft bits, pre-decode and metrics become the decoded
+  demodulation's) and a lone frame (`recoverFrameAtCfoStep`, after the sync recovery). Not a burst's
+  group-start frame (decoded at group end; the next member proves the step). Once per frame; a
+  decoded frame never asks; a failed retry changes nothing (logged `CFO-step hypothesis: ... no
+  step`). Why: a certified prior is never corrected, the chirp rule needs chirps, and a warm 500 Hz
+  burst has none - after a 4 Hz step (17 % of the 23.4 Hz carrier spacing) every frame failed while
+  its LTS read +4 Hz at 25-40 sigma.
 - **Sender side of a step:** an ACK carries no chirp. A CRC-proven tone ACK decoded beyond the
   tracked value's bound re-centres the following ACK searches on its offset
   (`StreamingDecoder::tone_ack_offset_hz_`); an armed ACK window that expired undetected widens the
@@ -276,6 +290,16 @@ cfo_tracker_.pilotSeeded())` → `OFDMDemodulator::setCfoPriorSigmaHz` (0 = cert
      (measured: 59 of 124 ITU Poor 15 dB snapshots at the 0.11 ms ceiling), so such a bound would
      be the channel-flatness gate BUG-LTS-CFO-SEED-GATE forbids.
 6. After a correction the training symbols are re-processed with the corrected CFO.
+7. **CFO-step hypothesis** (2026-12-05, `lts_cfo::stepHypothesisHz`, INV-CFO-007): when the stage
+   does NOT apply r - a certified prior, or a reading beyond an uncertified prior's support - and
+   the reading is a real pair's (χ ≥ ln 1000), significant (|r| > t·σ_r) and beyond what the prior
+   explains (|r| − t·√(σ_r² + σ_D²) > B, B = 0 certified / CP/(2κ) uncertified), the demodulator
+   records prior + r (`FrameMeasurement::lts_step_cfo_hz`, logged `- CFO-step hypothesis` on the
+   `NOT applied` line). The decoder demodulates a frame that failed its CRC once more there; only a
+   CRC pass moves the CFO (a false pair and a real step read alike; the CRC tells them apart).
+   Thresholds: certified, t·√(σ_r² + σ_D²) ≈ 1.7 Hz wideband (47 carriers), ≈ 1.8-1.9 Hz at 500 Hz
+   (16-18 carriers). A right certified prior on a Doppler-only flat channel offers one on ~0.06 % of
+   frames (Gaussian σ_D, CTest `LtsCfoUpdate` §7).
 
 **Why the old rule was replaced (2026-11-08, history).** The old rule applied r only when
 `|chirp CFO| ≥ 0.75 Hz` or the across-carrier CV < 0.20. The decoder then pre-corrected every OFDM
@@ -535,6 +559,10 @@ Deleted rows: `src/ofdm/demodulator.cpp` and `src/ofdm/channel_equalizer.cpp` (b
 12. **A reading beyond the phantom bound is never held forever** (INV-CFO-007) — two consecutive
    connected readings that agree within 2 × the bound move the tracked value and the session
    reference.
+13. **A frame's own LTS reading is asked of its CRC, never adopted on its own** (INV-CFO-007,
+   2026-12-05) — a connected OFDM frame that failed at the tracked CFO is re-demodulated once at
+   its step hypothesis (Stage 2, item 7); only a CRC pass there moves a certified CFO. Never apply
+   the hypothesis to a frame that decoded, and never re-demodulate twice.
 
 ---
 
@@ -547,6 +575,7 @@ Deleted rows: `src/ofdm/demodulator.cpp` and `src/ofdm/channel_equalizer.cpp` (b
 | After one unproven burst (descriptor lost) every frame decodes as noise, data syncs log `using CFO=0.0 Hz`, LTS logs `residual ... NOT applied (beyond phantom bound)` | The tracked CFO was revoked to the 0 Hz default (BUG-CFO-REVOKE-TO-ZERO) | Session reference (INV-CFO-006) |
 | A fading session's OFDM never decodes (EVM ~4 dB at a true 15 dB) while every chirp logs `Full-anchor CFO sanity: chirp 7.30 Hz (corr=0.9x) rejected to measured 5.95 Hz` | One handshake chirp carried a multipath phantom and the clamp defended it (BUG-SESSION-CFO-SINGLE-CHIRP) | Chirp-median session reference (invariant 9) |
 | Every chirp after a retune/clarifier change logs `CFO sanity: ... clamped` and all data is lost | The drift clamp latched the old value (on-air 2026-12-01: +73 → −18 Hz) | CFO step acquisition (INV-CFO-007): look for `CFO step: two consecutive chirps` |
+| After a small step (a clarifier touch, rig drift) every OFDM frame fails while each LTS logs `residual CFO 4.0 Hz NOT applied (certified prior; ...)` and the CPE reads the same offset | A certified prior is never corrected and warm bursts carry no chirp (BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION, 500 Hz) | CRC-proven step from the frame's own LTS reading (INV-CFO-007): look for `CFO step proven by the CRC` / `CFO-step hypothesis: ... no step` |
 | First frame fails, rest OK | LTS residual not applied | Check the `LTS residual CFO ... NOT applied (...)` reason (DEBUG log): `no pair evidence` (χ < ln 1000), `certified prior`, `beyond phantom bound`, or `within LTS noise` (not significant). (The 2026-02 row said "check threshold (0.3 Hz)"; that fixed threshold is gone.) |
 | All frames fail equally | Systematic CFO error beyond the phantom bound (B + t·√(σ_r² + σ_D²): ~6.4-9 Hz wideband, ~3.8 Hz at 500 Hz) | Check chirp detection and the tracker's log (clamp / step / revoke). Do NOT widen the LTS correction range: B = CP/(2κ) is the phantom bound, the stage corrects phantoms, not acquisition errors |
 | ~~CW[1]/CW[3] fail more than CW[0]/CW[2]~~ | ~~LLR imbalance in DQPSK demapper~~ | Obsolete: OFDM carries no DQPSK (coherent-only since 2026-05-31) and a data frame is one turbo codeword |
@@ -559,4 +588,5 @@ Deleted rows: `src/ofdm/demodulator.cpp` and `src/ofdm/channel_equalizer.cpp` (b
 *Verified (2026-02, `cli_simulator`, differential OFDM): 100% CW on good fading (3/3 runs, 120/120 CWs), 100% on AWGN*
 *Update 2026-12-05 — checked against the code: the CFO tracker, LTS uncertified-prior rule, CPE certificate, CFO step acquisition and acquisition range described; the deleted pre-corrector, Schmidl-Cox, single-chirp API, `cli_simulator` tooling and DQPSK reference marked; the disabled pilot CFO tracker stated as such*
 *Update 2026-12-05 (later) — the pilot CFO tracker's code deleted; `OFDMChirpWaveform::estimatedCFO` picks its source by a has-measurement flag, not |CFO| > 0.1 Hz*
+*Update 2026-12-05 (BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION) — a failed OFDM frame whose LTS reading its prior cannot explain is re-demodulated once at it; a CRC pass proves the CFO step (Stage 2 item 7, invariant 13)*
 *Update 2026-12-05 (BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA) — the LTS stage's hard |r| < 5 Hz became |r| − t·√(σ_r² + σ_D²) ≤ B, B = CP/(2κ) of the waveform (4.8 Hz wideband, 2.0 Hz at 500 Hz); the 500 Hz OFDM chirp's tracker bound is 1.0 Hz (500 ms sweep), not 0.5 Hz*

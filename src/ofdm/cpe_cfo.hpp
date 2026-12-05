@@ -34,6 +34,10 @@ struct Estimate {
 struct FrameMeasurement {
     Estimate cpe;                                                  // CPE-trajectory slope
     double lts_sigma_hz = std::numeric_limits<double>::infinity(); // the LTS pair's standard error
+    // The LTS pair's CFO-step hypothesis (lts_cfo::stepHypothesisHz) as a TOTAL CFO: the CFO the
+    // frame ran at plus a reading its prior cannot explain; NaN when none. A frame that failed its
+    // CRC is demodulated once more at it (INV-CFO-007).
+    double lts_step_cfo_hz = std::numeric_limits<double>::quiet_NaN();
 };
 
 // "Is the frame's CFO wrong?" at the LTS stage's 3-sigma level, with the regression's K - 2

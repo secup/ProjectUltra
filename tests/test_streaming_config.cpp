@@ -1,6 +1,8 @@
 #include "gui/modem/streaming_decoder.hpp"
 #include "gui/modem/streaming_encoder.hpp"
+#include "ota_channel_core/channel.hpp"
 #include "ultra/logging.hpp"
+#include "ultra/ofdm_link_adaptation.hpp"
 #include "waveform/ofdm_chirp_waveform.hpp"
 
 #include <algorithm>
@@ -305,6 +307,113 @@ void test_burst_header_current_anchor_controls_receiver_search() {
           "valid full BURST_HEADER must restore the CFO certificate before DATA");
     CHECK(full.poisoned_before_decode && std::abs(full.final_cfo_hz) < 0.25f,
           "full BURST_HEADER must replace stale -0.70 Hz CFO before DATA acquisition");
+}
+
+// BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION (INV-CFO-007): a 500 Hz session holding a CERTIFIED CFO
+// hears a burst descriptor after the link's frequency moved. The descriptor fails at the certified
+// CFO; its own LTS pair reads the step (lts_cfo::stepHypothesisHz), the frame is demodulated once
+// more there, and only its CRC pass moves the session's CFO. AWGN 20 dB, the production 500 Hz
+// geometry, one descriptor per fresh connected decoder (measure_ack_fer desc_light).
+struct CfoStepOutcome {
+    bool decoded = false;
+    uint32_t redecodes = 0;
+    uint32_t adopted = 0;
+    float tracked_hz = 0.0f;
+    float reference_hz = 0.0f;
+};
+
+CfoStepOutcome runCertifiedCfoStepDescriptor(float channel_cfo_hz, float certified_cfo_hz,
+                                             bool kill_payload, uint64_t seed) {
+    constexpr Modulation kMod = Modulation::QPSK;
+    constexpr CodeRate kRate = CodeRate::R2_3;
+    constexpr int kCw = 8;
+    ModemConfig cfg = presets::narrowbandOFDM();
+    cfg.modulation = kMod;
+    cfg.code_rate = kRate;
+    cfg.pilot_spacing = ofdm_link_adaptation::recommendedPilotSpacing(kMod, kRate);
+
+    StreamingEncoder encoder;
+    encoder.setMode(protocol::WaveformMode::OFDM_NARROW);
+    encoder.setOFDMConfig(cfg);
+    encoder.setDataMode(kMod, kRate);
+    encoder.setFixedFrameCodewords(kCw);
+    const auto desc = protocol::v2::ControlFrame::makeBurstHeader(
+        protocol::v2::kBurstDescriptorIdentity, protocol::v2::kBurstDescriptorIdentity,
+        /*seq=*/0, /*group_size=*/6, static_cast<uint8_t>(kCw), kMod, kRate,
+        /*interleave_flags=*/0);
+    std::vector<float> tx = encoder.encodeFrame(desc.serialize());
+    if (kill_payload) {
+        // The chirp and the LTS pair stay; the codeword's symbols (the frame's last ~1 s) are
+        // silenced, so the frame fails its CRC at ANY CFO while its LTS still reads the CFO.
+        const size_t keep = tx.size() > 40000 ? tx.size() - 40000 : 0;
+        std::fill(tx.begin() + static_cast<std::ptrdiff_t>(keep), tx.end(), 0.0f);
+    }
+
+    StreamingDecoder decoder;
+    decoder.setConnectedOFDMMode(protocol::WaveformMode::OFDM_NARROW, cfg, kMod, kRate);
+    decoder.setFixedFrameCodewords(kCw);
+    decoder.applyPendingConfigForTesting();
+    decoder.holdCertifiedCFOForTesting(certified_cfo_hz);
+    decoder.expectFullOFDMAnchorOnce();
+    decoder.announceChirpAnchorOnce();
+
+    ota_channel_core::SimulatedChannel channel;
+    channel.setSeed(seed);
+    channel.configure(20.0f, ota_channel_core::ChannelType::AWGN);
+    channel.setTxCFO(channel_cfo_hz);
+    constexpr size_t kChunk = 4800;
+    for (size_t fed = 0; fed < 9600; fed += kChunk) {  // band noise before the burst
+        auto rx = channel.receiveForB(kChunk);
+        decoder.feedAudio(rx.data(), rx.size());
+        decoder.processBuffer();
+    }
+    channel.transmitFromA(tx);
+    const size_t target = std::max(tx.size(), size_t(120000)) + 8 * kChunk;
+    for (size_t fed = 0; fed < target && decoder.descriptorsConsumedForTesting() == 0;
+         fed += kChunk) {
+        auto rx = channel.receiveForB(kChunk);
+        decoder.feedAudio(rx.data(), rx.size());
+        decoder.processBuffer();
+    }
+    CfoStepOutcome out;
+    out.decoded = decoder.descriptorsConsumedForTesting() > 0;
+    out.redecodes = decoder.cfoStepRedecodesForTesting();
+    out.adopted = decoder.cfoStepsAdoptedForTesting();
+    out.tracked_hz = decoder.getLastCFO();
+    out.reference_hz = decoder.sessionReferenceCFOForTesting();
+    return out;
+}
+
+void test_certified_cfo_step_adopted_only_on_crc_pass() {
+    for (uint64_t seed : {11ull, 23ull, 43ull}) {
+        // A passing frame never asks for a second demodulation.
+        const auto same = runCertifiedCfoStepDescriptor(7.3f, 7.3f, false, seed);
+        CHECK(same.decoded && same.redecodes == 0 && same.adopted == 0 &&
+                  std::abs(same.tracked_hz - 7.3f) < 0.3f,
+              "certified CFO = the link's: the descriptor decodes, no CFO-step re-decode");
+
+        // The link moved +4 Hz after the certificate (17 % of the 23.4 Hz carrier spacing): the
+        // descriptor decodes at its own LTS reading and the step becomes the session's CFO.
+        const auto step = runCertifiedCfoStepDescriptor(11.3f, 7.3f, false, seed);
+        CHECK(step.decoded && step.redecodes == 1 && step.adopted == 1,
+              "certified 7.3 Hz, link 11.3 Hz: one re-decode at the LTS reading, CRC pass, step adopted");
+        CHECK(std::abs(step.tracked_hz - 11.3f) < 0.3f && std::abs(step.reference_hz - 11.3f) < 0.3f,
+              "the proven step is the tracked CFO and the session reference");
+
+        // Same step, but the frame cannot decode at any CFO: the hypothesis is tried and NOT
+        // adopted - the certified value stays. (The session reference may still move: the
+        // anchor's own chirp votes in its median, INV-CFO-006 - that is the chirp's evidence.)
+        const auto dead = runCertifiedCfoStepDescriptor(11.3f, 7.3f, true, seed);
+        CHECK(!dead.decoded && dead.redecodes >= 1 && dead.adopted == 0 &&
+                  std::abs(dead.tracked_hz - 7.3f) < 0.05f,
+              "a step hypothesis whose re-decode fails its CRC never moves the certified CFO");
+
+        // A failed frame whose reading the certified prior explains (0.7 Hz: inside the channel's
+        // own Doppler allowance) never asks.
+        const auto small = runCertifiedCfoStepDescriptor(8.0f, 7.3f, true, seed);
+        CHECK(!small.decoded && small.redecodes == 0 && small.adopted == 0,
+              "a failed frame with a reading inside the certified prior's explanation: no re-decode");
+    }
 }
 
 void test_per_request_full_anchor_matches_descriptor_and_phy() {
@@ -1215,6 +1324,7 @@ int main() {
     test_control_only_transition_retires_stale_data_wait_for_disconnect_ack();
     test_evm_is_finalized_and_consumed_on_its_own_frame();
     test_group_evm_requires_complete_coverage_and_includes_tail();
+    test_certified_cfo_step_adopted_only_on_crc_pass();
 
     if (tests_failed != 0) {
         std::cout << "StreamingConfig: " << (tests_run - tests_failed)

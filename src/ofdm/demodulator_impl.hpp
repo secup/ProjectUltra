@@ -235,6 +235,10 @@ struct OFDMDemodulator::Impl {
     // otherwise the uncertified dual-chirp phantom sigma. Set per frame by the decoder.
     double cfo_prior_sigma_hz = std::numeric_limits<double>::infinity();
     float last_lts_cfo_gain = 0.0f;  // K applied by the last LTS residual update (diagnostic)
+    // The last LTS pair's CFO-step hypothesis: the TOTAL CFO it read (the CFO the frame ran at
+    // plus lts_cfo::stepHypothesisHz); NaN when none. The decoder demodulates a frame that failed
+    // its CRC once more at it.
+    double last_lts_step_cfo_hz = std::numeric_limits<double>::quiet_NaN();
     // Cumulative CPE phase per data symbol since this frame's LTS (cpe_cfo.hpp): the frame-level
     // residual CFO measurement. Cleared with the LTS residual at each frame's LTS estimate.
     std::vector<float> cpe_trajectory;

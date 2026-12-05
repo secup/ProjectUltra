@@ -47,6 +47,15 @@ bool g_peak_control = false;
 // whose handshake or first anchor chirp read the phantom (ITU Poor 2 ms: +-4.8 Hz). Unset (NaN):
 // a cold decoder that acquires the CFO from the frame itself.
 float g_session_cfo_hz = std::numeric_limits<float>::quiet_NaN();
+// --certified-cfo-hz V: before each trial (each chunk, burst_chunk) the decoder holds V as a
+// CERTIFIED session CFO (StreamingDecoder::holdCertifiedCFOForTesting: the value a delivered group
+// proved), so the frame's LTS stage never corrects it. V != the channel's --cfo-hz models a link
+// whose frequency stepped after the certificate (a clarifier touch, rig drift: INV-CFO-007,
+// BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION). Overrides --session-cfo-hz.
+float g_certified_cfo_hz = std::numeric_limits<float>::quiet_NaN();
+// CFO-step re-demodulations and CRC-proven steps over the run (stderr summary).
+uint64_t g_cfo_step_redecodes = 0;
+uint64_t g_cfo_steps_adopted = 0;
 float g_pc_lo_hz = 0.0f, g_pc_hi_hz = 0.0f;
 ultra::Modulation g_pc_mod = ultra::Modulation::QPSK;
 ultra::CodeRate g_pc_rate = ultra::CodeRate::R1_2;
@@ -179,7 +188,7 @@ void usage(const char* argv0) {
         << " [--waveform wide|narrow] [--mod dqpsk|qpsk|d8psk|qam8|qam16|qam32|qam64]"
         << " [--rate r1_4|r1_2|r2_3|r3_4]"
         << " [--carrier-interleave 0|1]"
-        << " [--group <2..8>] [--cfo-hz <hz>] [--session-cfo-hz <hz>]\n"
+        << " [--group <2..8>] [--cfo-hz <hz>] [--session-cfo-hz <hz>] [--certified-cfo-hz <hz>]\n"
         << "CSV (frame): snr,config,channel,mod,rate,ci,seed,n,sync_fail,decode_fail,crc_fail,pass\n"
         << "CSV (burst): snr,config,channel,mod,rate,group,seed,chunks,frames_total,"
            "frames_recovered,chunks_complete,chunk_sync_fail\n";
@@ -327,6 +336,8 @@ Args parseArgs(int argc, char** argv) {
             args.cfo_hz = std::stof(requireValue("--cfo-hz"));
         } else if (key == "--session-cfo-hz") {
             g_session_cfo_hz = std::stof(requireValue("--session-cfo-hz"));
+        } else if (key == "--certified-cfo-hz") {
+            g_certified_cfo_hz = std::stof(requireValue("--certified-cfo-hz"));
         } else if (key == "--peak-control") {
             g_peak_control = true;
         } else if (key == "--tx-peak") {
@@ -531,7 +542,9 @@ TrialOutcome runFrame(gui::StreamingDecoder& decoder,
     if (reset_decoder) {
         decoder.reset();
     }
-    if (std::isfinite(g_session_cfo_hz)) {
+    if (std::isfinite(g_certified_cfo_hz)) {
+        decoder.holdCertifiedCFOForTesting(g_certified_cfo_hz);
+    } else if (std::isfinite(g_session_cfo_hz)) {
         decoder.setKnownCFO(g_session_cfo_hz);
     }
     if (expect_full_anchor) {
@@ -1210,6 +1223,8 @@ Counts measure(const Args& args) {
                                     /*reset_decoder=*/true, /*expect_full_anchor=*/true,
                                     /*fixed_budget=*/args.fixed_budget,
                                     /*preroll_samples=*/static_cast<size_t>(args.preroll_ms) * 48);
+            g_cfo_step_redecodes += fresh.cfoStepRedecodesForTesting();
+            g_cfo_steps_adopted += fresh.cfoStepsAdoptedForTesting();
             if (fresh.descriptorsConsumedForTesting() > 0) {
                 ++counts.pass;
             } else if (!outcome.sync_seen) {
@@ -1258,6 +1273,8 @@ Counts measure(const Args& args) {
                           : 0.0)
                   << "\n";
     }
+    g_cfo_step_redecodes += decoder.cfoStepRedecodesForTesting();
+    g_cfo_steps_adopted += decoder.cfoStepsAdoptedForTesting();
     if (args.genie_true_h) {
         const auto& s = ultra::ofdm::genie_true_h::stats();
         std::cerr << "# genie_true_h: captures=" << s.captures
@@ -1321,6 +1338,13 @@ BurstCounts measureBurst(const Args& args) {
         gui::StreamingDecoder decoder;
         configureDecoder(decoder, args);  // connected path (BurstChunk != AckFull)
         decoder.setBurstGroupSize(group);
+        if (std::isfinite(g_certified_cfo_hz)) {
+            decoder.applyPendingConfigForTesting();  // the connected-mode reset runs first
+            decoder.holdCertifiedCFOForTesting(g_certified_cfo_hz);
+        } else if (std::isfinite(g_session_cfo_hz)) {
+            decoder.applyPendingConfigForTesting();
+            decoder.setKnownCFO(g_session_cfo_hz);
+        }
         // ULTRA_MEASURE_BURST_NO_ANCHOR_WAIT=1 (default OFF, diagnostic): skip the
         // full-anchor demand so the LIGHT-LTS marked group start (data-sync corr
         // ~0.26, below the 0.52 full-anchor threshold) is accepted and burst
@@ -1534,6 +1558,8 @@ BurstCounts measureBurst(const Args& args) {
             }
         }
 
+        g_cfo_step_redecodes += decoder.cfoStepRedecodesForTesting();
+        g_cfo_steps_adopted += decoder.cfoStepsAdoptedForTesting();
         ++bc.chunks;
         bc.frames_total += clamped;
         bc.frames_recovered += rec;
@@ -1573,6 +1599,8 @@ int main(int argc, char** argv) {
 
         if (args.config == MeasureConfig::BurstChunk) {
             const BurstCounts bc = measureBurst(args);
+            std::cerr << "# cfo_step redecodes=" << g_cfo_step_redecodes
+                      << " adopted=" << g_cfo_steps_adopted << "\n";
             // CSV: snr,config,channel,mod,rate,group,seed,chunks,frames_total,
             //      frames_recovered,chunks_complete,chunk_sync_fail
             std::cout << args.snr_db << ","
@@ -1591,6 +1619,8 @@ int main(int argc, char** argv) {
         }
 
         const Counts counts = measure(args);
+        std::cerr << "# cfo_step redecodes=" << g_cfo_step_redecodes
+                  << " adopted=" << g_cfo_steps_adopted << "\n";
         const int total = counts.sync_fail + counts.decode_fail +
                           counts.crc_fail + counts.pass;
         if (total != args.n) {
