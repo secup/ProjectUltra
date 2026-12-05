@@ -2188,6 +2188,22 @@ void SelectiveRepeatARQ::abortPendingTx(bool force_move_epoch_bump) {
     LOG_MODEM(INFO, "SR-ARQ: Aborted pending TX state");
 }
 
+void SelectiveRepeatARQ::resetForNewTransfer() {
+    // The seqs this era already put on the air: the restart re-uses them for different content.
+    bool seqs_used = tx_next_seq_ != 0 || tx_base_seq_ != 0;
+    for (const auto& slot : tx_window_) {
+        if (slot.active) seqs_used = true;
+    }
+    const uint8_t tx_epoch = tx_epoch_;
+    const uint8_t rx_epoch = rx_epoch_;
+    reset();
+    rx_epoch_ = rx_epoch;
+    tx_epoch_ = seqs_used ? static_cast<uint8_t>((tx_epoch + 1) & 0x3) : tx_epoch;
+    LOG_MODEM(INFO, "SR-ARQ: transfer reset - seqs restart at 0, MOVE-EPOCH %s %u (rx era %u kept)",
+              seqs_used ? "bumped to" : "kept at", static_cast<unsigned>(tx_epoch_),
+              static_cast<unsigned>(rx_epoch_));
+}
+
 void SelectiveRepeatARQ::reset() {
     for (auto& slot : tx_window_) {
         slot.active = false;

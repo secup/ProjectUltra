@@ -70,6 +70,61 @@ dropped the count argument; none was left passing it into the `cw_count` slot.
 - Full build (Release); `ctest --test-dir build -j3 -E "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`: 131/131 pass.
 - Replay corpus, base 4388e0b5 vs this change (`tools/replay_corpus.sh`, 16 cases x 2 stations): IDENTICAL, 32 of 32 bundles decode to the same frame sequence.
 
+## 2026-12-06: the tone ACK's era echo is under the CRC; a file cancel keeps the era (BUG-TONEACK-EPOCH-UNPROTECTED) - WIRE CHANGE
+
+**WIRE CHANGE (minimal).** A tone ACK whose move-epoch echo is 1, 2 or 3 now carries a different CRC
+field; an epoch-0 ACK is bit-identical to before. A station on an earlier build rejects (CRC failure =
+ACK lost) every ACK of ours that echoes era 1-3, and we reject its; until a session's first move-epoch
+bump (a rate change or abort with frames in flight, a file cancel) the two still interoperate. No bit
+moved, no airtime changed.
+
+**What was broken.** (1) The tone-ACK payload's CRC-12 covered bits 0-25, the drive advisory and the
+rung command, not the move-epoch echo (bits 40-41). The (15,11) Hamming code corrects one bit per block;
+two bit errors in block 3 mis-correct, and one that rewrote the echo onto the sender's CURRENT era passed
+the CRC and the era gate: a stale-era ACK then retired seqs of the new era (the phantom-retire the epoch
+exists to stop). (2) `SelectiveRepeatARQ::reset()` zeroes `tx_epoch_`, and
+`Connection::clearFileTransferArqState()` called it mid-connection on every file cancel (local or the
+peer's FILE_CANCEL): sequence numbers restart at 0 for other content, in era 0 again, so a late ACK of
+the cancelled transfer that echoed 0 passed the gate and could retire the next transfer's seq 0.
+
+**What changed.**
+- `tone_burst_payload.cpp`: `payloadCrc` = CRC-12 of the span's message (unchanged) XOR the zero-init
+  CRC register of e(x) x^span, e the 2-bit epoch - the CRC of the message with the epoch appended as its
+  two highest bits, up to a constant chosen so the epoch's term vanishes at 0. CRC linearity: it detects
+  every error pattern the widened CRC does, and any changed epoch changes the field (e(x) x^span is
+  nonzero modulo the generator: x is invertible mod 0x80F, e has degree < 12). Both spans (the 28-bit
+  test span and the 30-bit production span) cover it. `crc12()` itself is unchanged.
+- `SelectiveRepeatARQ::resetForNewTransfer()`: the window restarts at seq 0 as `reset()` does, the TX
+  era is bumped if this era put any seq on the air (the restart re-uses them; the first frame after it
+  carries EPOCH_REBASE at seq 0, so the peer re-anchors whether or not it reset too), the RX era stays the
+  peer's (its re-numbered frames carry its new era). `Connection::clearFileTransferArqState` uses it;
+  `reset()` (both eras to 0) stays at session boundaries only (enterConnected, enterDisconnected,
+  Connection::reset).
+- Comments in `tone_burst_constants.hpp` / `tone_burst_payload.hpp`; KNOWN_BUGS; MODEM_INFRASTRUCTURE_MAP
+  (the move-epoch residuals).
+
+**Test.** `ToneBurstAckPayload`: new `test_move_epoch_is_crc_covered` (in both spans and every era, any
+other era under the same CRC field is rejected; the dibit codec round-trips the echo; an epoch-0 ACK's
+CRC field equals `crc12` of the 30-bit message, the pre-coverage wire; era 1 changes only the CRC field
+and the epoch bits) and the existing span test now expects a flipped epoch bit to fail - failed before.
+`ConnectionAdaptive` `test_file_cancel_keeps_the_move_epoch`: era 1, a file's first group on the air,
+`cancelFileTransfer()` -> era 2 (failed before: era 0); the next DATA at seq 0 carries era 2; late ACKs
+echoing era 1 or 0 are ignored and do not retire it; the era-2 ACK does. `Protocol`'s two file-cancel
+cases (receiver and sender cancel, two engines end to end) pass. **GUI proof pending.**
+
+**Replay corpus** (`tools/replay_corpus.sh`, base 4388e0b5 vs the four 2026-12-06 fixes): 29 of 32 bundles
+decode identically. The three that differ are senders' tone-ACK detections only (the corpus was recorded
+by builds with the old CRC): every recorded ACK echoing era 1 or 2 now fails its CRC (wb_awgn3/alpha: the
+3 ACKs after its era-1 switch; wb_good5_s44_misses/alpha: the 10 of eras 1-2), every era-0 ACK decodes
+as before; and in mc_awgn-5/alpha and wb_good5_s44_misses/alpha one noise candidate - a NACK with a
+non-zero mask, era 1 / 2, 3 Hamming-corrected blocks - passes the new CRC where the old one failed it
+(a different set of the same 2^-12 per-candidate false passes; in mc_awgn-5 it pre-empts the true era-0
+ACK of group 11). The replay runs without the sender's acceptance predicate; a live sender rejects
+both (`isToneBurstAckCandidatePlausible`: a NACK other than the WAITING-REBASE voice, a wrong era) and
+keeps listening. Re-record the corpus (`--record`) for ACK fidelity after an era change.
+
+---
+
 ## 2026-12-06: the half-open CONNECT fallback reads 16-FSK retries; one CONNECT_ACK replay per transmission (BUG-HALF-OPEN-FALLBACK-STALE-MFSK)
 
 **What was broken.** A responder that sent CONNECT_ACK and switched its primary decoder to OFDM_CHIRP

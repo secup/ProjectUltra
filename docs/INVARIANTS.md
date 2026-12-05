@@ -536,6 +536,18 @@ TNC's immediate drop). **Test:** `ConnectionPolicy` (`test_deferred_tone_ack_pol
 
 ---
 
+### INV-TONE-ACK-007: every tone-ACK field is under its CRC; the move epoch is the connection's (2026-12-06)
+
+**Rule:** the tone-ACK payload CRC covers every field, the move-epoch echo (bits 40-41) included, in the
+form under which an epoch-0 ACK keeps its pre-coverage CRC (`tone_burst_payload.cpp`, `payloadCrc`).
+The ARQ move epoch is reset to 0 only at session boundaries (`SelectiveRepeatARQ::reset`: enterConnected,
+enterDisconnected, `Connection::reset`); a transfer that ends inside the connection (a file cancel)
+restarts the window with `resetForNewTransfer`, which bumps the TX era when its seqs were used and keeps
+the RX era. **Why:** a Hamming mis-correction onto the sender's current era passed a CRC that left the
+epoch out, and a mid-connection reset to era 0 let a late ACK of the cancelled transfer retire the next
+one's seqs (BUG-TONEACK-EPOCH-UNPROTECTED). **Test:** `ToneBurstAckPayload`
+(`test_move_epoch_is_crc_covered`), `ConnectionAdaptive` (`test_file_cancel_keeps_the_move_epoch`).
+
 ## Handshake Invariants (2026-11-10)
 
 ### INV-HANDSHAKE-001: a connect frame carries its sender's callsign and fits the smallest frame

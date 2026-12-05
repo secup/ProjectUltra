@@ -293,10 +293,11 @@ inline constexpr uint32_t kCostasSymbols = kCostasPattern.size();
 //   bits 40..41  move_epoch (2 bits, BUG-ARQ-SEQ-COLLISION structural fix): the
 //                receiver's last-adopted ARQ move-epoch echoed back so a stale-era ACK
 //                can never retire re-gridded seqs.
-//                NOT CRC-COVERED. Protection: (15,11) Hamming block 3 corrects 1 bit; a (rare) 2-bit
-//                miscorrect that lands on the epoch fails SAFE at the sender — an
-//                epoch-mismatched ACK is IGNORED (= ACK-lost -> RTO resend), never
-//                mis-credited.
+//                CRC-COVERED since 2026-12-06 (BUG-TONEACK-EPOCH-UNPROTECTED): appended as the
+//                CRC message's two highest bits, in a form under which an epoch-0 ACK keeps
+//                its old CRC (tone_burst_payload.cpp, payloadCrc). Before, Hamming alone
+//                protected it, and a 2-bit error in block 3 mis-corrected onto the sender's
+//                CURRENT era passed the CRC: a stale ACK then retired new-era seqs.
 //   bits 42..43  rung_cmd (2 bits). On an ACK, [rate_hint|rung_cmd] is the receiver
 //                authority's absolute 5-bit rung word; rung_cmd = 3 on a NACK is the
 //                WAITING-REBASE voice. CRC-COVERED (unlike move_epoch): a corrupted
@@ -352,8 +353,8 @@ static_assert(kBitOffsetFrameMask == kBitOffsetGroupSeq + kPayloadGroupSeqBits &
 // them (LSB-first: message bit 26 = advisory bit 0, bit 27 = advisory bit 1). The
 // advisory sits ABOVE the CRC field on the wire, so it cannot occupy contiguous
 // message positions — pack/verify assemble this 28-bit message explicitly.
-// NOTE: the move_epoch bits (40..41) are INTENTIONALLY excluded — see the layout
-// comment above (Hamming-only protection fails safe).
+// The move_epoch bits (40..41) are appended above whichever span, as its two highest message
+// bits, in the epoch-0-neutral form (tone_burst_payload.cpp, payloadCrc).
 // The rung_cmd bits (42..43) are appended as message bits 28..29 under the 30-bit span
 // (kPayloadCrcMessageBitsCmd, the production span) — a corrupted command fails ACTIVE,
 // so unlike the epoch it must be CRC-checked.

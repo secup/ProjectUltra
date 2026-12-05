@@ -50,14 +50,14 @@ struct ToneBurstAckPayload {
     // structural fix): the receiver's
     // last-adopted epoch for the data direction being acked. The sender IGNORES
     // an ACK whose epoch != its current TX epoch (stale era — formed against a
-    // pre-abort seq grid). Bits 40..41. NOT CRC-covered (see
-    // tone_burst_constants.hpp kBitOffsetMoveEpoch rationale); Hamming-protected.
+    // pre-abort seq grid). Bits 40..41. CRC-covered since 2026-12-06 in the form under which
+    // era 0 keeps its old CRC (tone_burst_constants.hpp layout comment; BUG-TONEACK-EPOCH-UNPROTECTED).
     uint8_t move_epoch = 0;
 
     // rung_cmd: 2 bits (42..43). On an ACK, the high 2 bits of the absolute rung
     // word (see rate_hint); on a NACK, kRungCmdReserved is the WAITING-REBASE voice.
     // CRC-covered (30-bit message span) — a corrupted command fails ACTIVE (a
-    // wrong-rate burst), so unlike move_epoch it must be integrity-checked.
+    // wrong-rate burst), so it must be integrity-checked.
     uint8_t rung_cmd = 0;
 
     // Sanitize fields to their bit-widths. Returns true if all fields are
@@ -76,7 +76,7 @@ struct ToneBurstAckPayload {
 //   bit  25      type (0=ACK, 1=NACK)
 //   bits 26..37  crc12
 //   bits 38..39  drive_advisory (software-ALC)
-//   bits 40..41  move_epoch (ARQ move-epoch echo; NOT CRC-covered, see constants header)
+//   bits 40..41  move_epoch (ARQ move-epoch echo; CRC-covered since 2026-12-06, see constants header)
 //   bits 42..43  rung_cmd (receiver rung command; CRC-covered under the production span)
 //
 // The CRC is computed over a 28-bit message: the 26 "useful" bits (bits 0..25)

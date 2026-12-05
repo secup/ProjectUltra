@@ -237,6 +237,12 @@ public:
     // so callers handling that event must force the move-epoch bump even when no other
     // live slot remains; otherwise the peer can stay pinned behind the abandoned seq.
     void abortPendingTx(bool force_move_epoch_bump = false);
+    // A transfer ends inside the connection (a file cancel): the window restarts at seq 0 like
+    // reset(), but the move epoch is the connection's - never reset inside it
+    // (BUG-TONEACK-EPOCH-UNPROTECTED). Re-used seqs (this era sent any) start a new TX era, so a
+    // late ACK of the cancelled transfer cannot retire the next one's seq; the RX era stays the
+    // peer's (its own re-numbered frames carry its new era).
+    void resetForNewTransfer();
 
     // Set the code rate for DATA frame total_cw calculation
     void setCodeRate(CodeRate rate);

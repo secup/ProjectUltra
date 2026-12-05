@@ -94,6 +94,39 @@ inline uint32_t crcMessageBits(bool cover_rung_cmd) {
     return cover_rung_cmd ? kPayloadCrcMessageBitsCmd : kPayloadCrcMessageBits;
 }
 
+// The CRC register after `bits` message bits, MSB-first, from `init` (crc12's engine).
+inline uint16_t crc12Register(uint64_t value, uint32_t bits, uint16_t init) {
+    constexpr uint16_t kPoly = 0x80F;  // x^12 + x^11 + x^3 + x^2 + x + 1 (CRC-12-CCITT)
+    constexpr uint16_t kCrcMask = 0xFFF;
+    uint16_t crc = init;
+    for (uint32_t i = bits; i > 0; --i) {
+        const uint16_t input_bit = static_cast<uint16_t>((value >> (i - 1)) & 1u);
+        const uint16_t top_bit = (crc >> 11) & 1u;
+        crc = static_cast<uint16_t>((crc << 1) & kCrcMask);
+        if (top_bit ^ input_bit) {
+            crc ^= kPoly;
+        }
+    }
+    return static_cast<uint16_t>(crc & kCrcMask);
+}
+
+// The payload's CRC field. The message is the span above with the 2 move-epoch bits appended as its
+// two highest bits (BUG-TONEACK-EPOCH-UNPROTECTED: the epoch was the only field outside the CRC, and
+// a Hamming mis-correction onto the sender's current era passed it). The CRC is linear: the epoch's
+// contribution is the zero-init register of e(x) x^span, XORed onto the span's CRC. That is the
+// CRC-12 of the widened message up to a constant (the register's init), so it detects every error
+// pattern the widened CRC does; the constant is chosen so an epoch-0 ACK keeps its pre-coverage CRC
+// (bit-identical on the wire), and only an ACK echoing era 1-3 changes. A changed epoch always
+// changes the field: e(x) x^span is nonzero modulo the generator for e != 0 (x is invertible mod
+// 0x80F, and e has degree < 12).
+inline uint16_t payloadCrc(uint64_t raw, bool cover_rung_cmd) {
+    const uint32_t span = crcMessageBits(cover_rung_cmd);
+    const uint64_t epoch = getBits(raw, kBitOffsetMoveEpoch, kPayloadMoveEpochBits);
+    const uint16_t epoch_term =
+        crc12Register(epoch << span, span + kPayloadMoveEpochBits, /*init=*/0);
+    return static_cast<uint16_t>(crc12(crcMessage(raw, cover_rung_cmd), span) ^ epoch_term);
+}
+
 }  // namespace
 
 // The production codec: the receiver's absolute rung command (RX-AUTHORITY)
@@ -117,8 +150,7 @@ uint64_t packPayload(const ToneBurstAckPayload& p, bool cover_rung_cmd) {
                   static_cast<uint64_t>(sanitized.type));
     raw = putBits(raw, kBitOffsetDriveAdvisory, kPayloadDriveAdvisoryBits,
                   sanitized.drive_advisory);
-    // move_epoch (bits 40..41) is NOT part of the CRC message (crcMessage()
-    // above): Hamming-only protection fails safe at the sender.
+    // move_epoch (bits 40..41): CRC-covered in both spans (payloadCrc).
     raw = putBits(raw, kBitOffsetMoveEpoch, kPayloadMoveEpochBits,
                   sanitized.move_epoch);
     // rung_cmd (bits 42..43) is CRC-covered only under the widened span
@@ -126,8 +158,7 @@ uint64_t packPayload(const ToneBurstAckPayload& p, bool cover_rung_cmd) {
     raw = putBits(raw, kBitOffsetRungCmd, kPayloadRungCmdBits,
                   sanitized.rung_cmd);
 
-    const uint16_t crc =
-        crc12(crcMessage(raw, cover_rung_cmd), crcMessageBits(cover_rung_cmd));
+    const uint16_t crc = payloadCrc(raw, cover_rung_cmd);
     raw = putBits(raw, kBitOffsetCRC, kPayloadCRCBits, crc);
     return raw;
 }
@@ -157,27 +188,13 @@ ToneBurstAckPayload unpackPayload(uint64_t raw) {
 
 uint16_t crc12(uint32_t value, uint32_t bits) {
     // Standard CRC-12-CCITT polynomial: x^12 + x^11 + x^3 + x^2 + x + 1
-    // = 0x80F (without the implicit x^12 term).
-    constexpr uint16_t kPoly = 0x80F;
+    // = 0x80F (without the implicit x^12 term), init 0xFFF, MSB-first.
     constexpr uint16_t kInit = 0xFFF;
-    constexpr uint16_t kCrcMask = 0xFFF;  // 12 bits
-
-    uint16_t crc = kInit;
-    // Process MSB-first within the message bits.
-    for (uint32_t i = bits; i > 0; --i) {
-        const uint16_t input_bit = static_cast<uint16_t>((value >> (i - 1)) & 1u);
-        const uint16_t top_bit = (crc >> 11) & 1u;
-        crc = static_cast<uint16_t>((crc << 1) & kCrcMask);
-        if (top_bit ^ input_bit) {
-            crc ^= kPoly;
-        }
-    }
-    return static_cast<uint16_t>(crc & kCrcMask);
+    return crc12Register(value, bits, kInit);
 }
 
 bool verifyPayloadCRC(uint64_t raw, bool cover_rung_cmd) {
-    const uint16_t expected =
-        crc12(crcMessage(raw, cover_rung_cmd), crcMessageBits(cover_rung_cmd));
+    const uint16_t expected = payloadCrc(raw, cover_rung_cmd);
     const uint16_t observed = static_cast<uint16_t>(getBits(raw, kBitOffsetCRC, kPayloadCRCBits));
     return expected == observed;
 }

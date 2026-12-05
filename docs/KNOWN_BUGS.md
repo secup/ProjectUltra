@@ -1225,32 +1225,6 @@ _Filed as:_ BUG-PHYSICAL-SNR-RIG-REF: the new physical in-band SNR readout is wr
   (~1.2 Hz clock/jitter wander over the 144 ms training window explains it exactly; sim reads
   10.1 dead-on). The operator display should eventually show BOTH numbers.
 
-### BUG-TONEACK-EPOCH-UNPROTECTED (open, 2026-07-24) — P3: the tone-burst era echo is the only payload field outside CRC coverage
-
-**UPDATE 2026-12-06 (triage):** unchanged: the epoch bits 40-41 are outside the 30-bit CRC
-(`tone_burst_constants.hpp:293-298`, `:355-363`); the `ULTRA_RX_RATE_CMD` clause is stale (the rung
-command is always covered); no `epoch_bump_sample_`; `SelectiveRepeatARQ::reset()` still zeroes
-`tx_epoch_` (`selective_repeat_arq.cpp:2381-2385`) and `clearFileTransferArqState()` still calls it
-mid-connection on a file cancel (`connection_data.cpp:1185-1189`).
-
-_Filed as:_ BUG-TONEACK-EPOCH-UNPROTECTED: the tone-burst era echo is the only payload field outside CRC
-coverage
-
-- Status: **OPEN — found 2026-07-24 during the F181 root-cause (not yet observed in the wild).**
-- `tone_burst_constants.hpp` CRC-12 covers payload bits 0-25 + 38-39 (+42-43 under
-  `ULTRA_RX_RATE_CMD`); bits **40-41 (`move_epoch`) are NOT covered**. They sit in Hamming
-  block 3, so a double-bit error mis-corrects and can rewrite the era echo onto the
-  sender's current `tx_epoch_` **with a valid CRC** — a stale ACK then passes the era gate.
-- Related: `SelectiveRepeatARQ::reset()` zeroes `tx_epoch_` and restarts seqs at 0 under a
-  DEBUG-only log, and `Connection::clearFileTransferArqState()` calls it MID-CONNECTION —
-  a silent wrap-equivalent of the documented mod-4 residual.
-- **Cheap fixes (neither needs new wire bits):** widen the CRC message to cover bits 40-41
-  (lockstep both ends); and/or add monotone sample-index ACK freshness — `ToneBurstAckMonitor`
-  already tracks `total_samples_fed_` and per-detection sample positions, so recording
-  `epoch_bump_sample_` at every bump/reset and ignoring ACKs detected before it gives a
-  PHYSICAL ordering that cannot alias, dominating any modulo counter (~10 lines, zero wire cost).
-- Not urgent while the salvage is OFF (a stale ACK then costs at most a duplicate resend).
-
 ### BUG-DECODE-BACKLOG-COLLISIONS (open, mitigated) — P3: under deep-fade search thrash the decoder fell 10-20 s behind live audio
 
 **UPDATE 2026-12-06 (triage):** mitigated, not closed: the load-shed caps the backlog
@@ -1455,6 +1429,46 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-TONEACK-EPOCH-UNPROTECTED (FIXED 2026-12-06; GUI proof pending; WIRE CHANGE) — was P3: the tone-burst era echo was the only payload field outside CRC coverage
+
+**FIXED 2026-12-06** (CTests `ToneBurstAckPayload`, `ConnectionAdaptive`, `Protocol`). (1) The epoch bits
+40-41 are in the CRC message in both spans (`tone_burst_payload.cpp`, `payloadCrc`): appended as its two
+highest bits, in the form whose term vanishes at epoch 0, so an epoch-0 ACK keeps its old CRC field and
+only an ACK echoing era 1-3 changes on the wire - a wire break for those ACKs only (an older build
+rejects them as CRC failures and vice versa). (2) A file cancel no longer resets the epoch inside a
+connection: `Connection::clearFileTransferArqState` calls `SelectiveRepeatARQ::resetForNewTransfer`
+(window restarts at seq 0; a TX era that used any seq is bumped, since the restart re-uses them for other
+content; the RX era stays the peer's), and `reset()` (era 0) is left to session boundaries. GUI proof
+pending: a session whose move epoch bumps (a rate switch with frames in flight) still ACKs at normal
+rate, and a file cancelled mid-transfer then a second transfer completes.
+
+_Filed as:_ BUG-TONEACK-EPOCH-UNPROTECTED (open, 2026-07-24) — P3: the tone-burst era echo is the only payload field outside CRC coverage
+
+
+**UPDATE 2026-12-06 (triage):** unchanged: the epoch bits 40-41 are outside the 30-bit CRC
+(`tone_burst_constants.hpp:293-298`, `:355-363`); the `ULTRA_RX_RATE_CMD` clause is stale (the rung
+command is always covered); no `epoch_bump_sample_`; `SelectiveRepeatARQ::reset()` still zeroes
+`tx_epoch_` (`selective_repeat_arq.cpp:2381-2385`) and `clearFileTransferArqState()` still calls it
+mid-connection on a file cancel (`connection_data.cpp:1185-1189`).
+
+_Filed as:_ BUG-TONEACK-EPOCH-UNPROTECTED: the tone-burst era echo is the only payload field outside CRC
+coverage
+
+- Status: **OPEN — found 2026-07-24 during the F181 root-cause (not yet observed in the wild).**
+- `tone_burst_constants.hpp` CRC-12 covers payload bits 0-25 + 38-39 (+42-43 under
+  `ULTRA_RX_RATE_CMD`); bits **40-41 (`move_epoch`) are NOT covered**. They sit in Hamming
+  block 3, so a double-bit error mis-corrects and can rewrite the era echo onto the
+  sender's current `tx_epoch_` **with a valid CRC** — a stale ACK then passes the era gate.
+- Related: `SelectiveRepeatARQ::reset()` zeroes `tx_epoch_` and restarts seqs at 0 under a
+  DEBUG-only log, and `Connection::clearFileTransferArqState()` calls it MID-CONNECTION —
+  a silent wrap-equivalent of the documented mod-4 residual.
+- **Cheap fixes (neither needs new wire bits):** widen the CRC message to cover bits 40-41
+  (lockstep both ends); and/or add monotone sample-index ACK freshness — `ToneBurstAckMonitor`
+  already tracks `total_samples_fed_` and per-detection sample positions, so recording
+  `epoch_bump_sample_` at every bump/reset and ignoring ACKs detected before it gives a
+  PHYSICAL ordering that cannot alias, dominating any modulo counter (~10 lines, zero wire cost).
+- Not urgent while the salvage is OFF (a stale ACK then costs at most a duplicate resend).
 
 ### BUG-HALF-OPEN-FALLBACK-STALE-MFSK (FIXED 2026-12-06; GUI proof pending) — was P3: the half-open CONNECT fallback never tried a 16-FSK CONNECT retry
 

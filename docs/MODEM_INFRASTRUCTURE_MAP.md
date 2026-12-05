@@ -821,7 +821,9 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
 9d. ~~`ULTRA_ARQ_MOVE_EPOCH`~~ — **DONE: frozen at its default ON 2026-11-29 (8fe92b8f)**; the
     move-epoch on DATA frames echoed in ACKs is permanent (`epochFromFlags`/`epochToFlags`,
     `frame_v2.hpp`; `stale_epoch_acks_ignored`, `selective_repeat_arq.cpp`). Residuals in KNOWN_BUGS
-    (mod-4 wrap, tone-ACK epoch outside the CRC - still open as BUG-TONEACK-EPOCH-UNPROTECTED, NACK carries no epoch; GROUP_ACK/NACK removed 2026-12-05).
+    (mod-4 wrap, NACK carries no epoch; GROUP_ACK/NACK removed 2026-12-05). The tone-ACK epoch echo is
+    CRC-covered and a file cancel keeps the era since 2026-12-06 (BUG-TONEACK-EPOCH-UNPROTECTED fixed:
+    `tone_burst_payload.cpp` `payloadCrc`, `SelectiveRepeatARQ::resetForNewTransfer`).
 9e. ~~`ULTRA_DESCRIPTOR_MODE_SWITCH`~~ — **DONE: frozen at its default ON 2026-11-29 (8fe92b8f)**:
     the descriptor-committed mode switch (DESC-SWITCH Phase 1) is the only switch path for bursts;
     MODE_CHANGE stays for connect time, USER_REQUEST, MC-DPSK and narrowband.

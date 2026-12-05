@@ -1186,7 +1186,9 @@ void Connection::clearFileTransferArqState() {
     deferred_file_refill_ = false;
     burst_mode_active_ = false;
     burst_tx_buffer_.clear();
-    arq_.reset();
+    // Inside the connection: the window restarts, the move epoch does not
+    // (BUG-TONEACK-EPOCH-UNPROTECTED).
+    arq_.resetForNewTransfer();
     soft_combine_harq_.clear();
     mode_change_pending_ = false;
     mode_change_timeout_ms_ = 0;

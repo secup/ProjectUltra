@@ -166,8 +166,7 @@ void test_pack_unpack_round_trip() {
     }
     {
         // MOVE-EPOCH (bits 40-41): non-zero epoch
-        // must round-trip intact. NOT CRC-covered by design (knob-OFF byte-identity)
-        // — see the dedicated check below.
+        // must round-trip intact (CRC-covered: test_move_epoch_is_crc_covered).
         ToneBurstAckPayload p;
         p.group_seq = 9; p.frame_mask = 0x00FF; p.rate_hint = 1; p.type = AckType::Ack;
         p.drive_advisory = kDriveAdvisoryHold;
@@ -198,9 +197,9 @@ void test_pack_unpack_round_trip() {
         EXPECT_EQ(rt.rung_cmd, orig.rung_cmd);
     }
 
-    // MOVE-EPOCH isolation: two payloads differing ONLY in move_epoch must differ
-    // ONLY in bits 40-41 — identical CRC field (the epoch is deliberately OUTSIDE
-    // the CRC message) and identical everything else.
+    // MOVE-EPOCH isolation: two payloads differing ONLY in move_epoch differ in bits
+    // 40-41 and in the CRC field (the epoch is CRC-covered since 2026-12-06,
+    // BUG-TONEACK-EPOCH-UNPROTECTED), and nowhere else.
     {
         ToneBurstAckPayload a;
         a.group_seq = 5; a.frame_mask = 0x0F0F; a.rate_hint = 2; a.type = AckType::Ack;
@@ -210,8 +209,10 @@ void test_pack_unpack_round_trip() {
         b.move_epoch = 2;
         const uint64_t raw_a = packPayload(a);
         const uint64_t raw_b = packPayload(b);
-        EXPECT_EQ(raw_a ^ raw_b,
+        const uint64_t crc_mask = ((1ull << kPayloadCRCBits) - 1ull) << kBitOffsetCRC;
+        EXPECT_EQ((raw_a ^ raw_b) & ~crc_mask,
                   static_cast<uint64_t>(2) << kBitOffsetMoveEpoch);
+        EXPECT((raw_a & crc_mask) != (raw_b & crc_mask));
         EXPECT(verifyPayloadCRC(raw_a));
         EXPECT(verifyPayloadCRC(raw_b));
     }
@@ -284,7 +285,7 @@ void test_rung_cmd_knob_off_span_is_byte_identical() {
     EXPECT(verifyPayloadCRC(raw_a, false));
     EXPECT(verifyPayloadCRC(raw_b, false));
     // Under the uncovered span a flipped command bit is invisible to the CRC
-    // (Hamming-only, like move_epoch) — this is WHY the production span covers it.
+    // (Hamming-only) — this is WHY the production span covers it.
     EXPECT(verifyPayloadCRC(raw_a ^ (1ull << kBitOffsetRungCmd), false));
 }
 
@@ -312,9 +313,8 @@ void test_rung_cmd_knob_on_span_covers_command() {
     const uint32_t crc_q = static_cast<uint32_t>(
         (raw_q >> kBitOffsetCRC) & ((1u << kPayloadCRCBits) - 1u));
     EXPECT(crc_p != crc_q);
-    // move_epoch stays OUTSIDE the CRC in BOTH spans: flipping it never fails
-    // either span.
-    EXPECT(verifyPayloadCRC(raw ^ (1ull << kBitOffsetMoveEpoch), true));
+    // move_epoch is inside the CRC too (BUG-TONEACK-EPOCH-UNPROTECTED): a flipped epoch bit fails.
+    EXPECT(!verifyPayloadCRC(raw ^ (1ull << kBitOffsetMoveEpoch), true));
 
     // Round-trip under the ON span, including the dibit codec (airtime-invariant:
     // still kPayloadSymbols/kTotalSymbols — the command consumed pad, not symbols).
@@ -328,6 +328,70 @@ void test_rung_cmd_knob_on_span_covers_command() {
         EXPECT_EQ(rt->move_epoch, p.move_epoch);
         EXPECT_EQ(rt->frame_mask, p.frame_mask);
     }
+}
+
+// BUG-TONEACK-EPOCH-UNPROTECTED: the move-epoch echo (bits 40-41) was the only payload field outside
+// the CRC. A (15,11) Hamming block corrects one bit; two bit errors in block 3 mis-correct, and one
+// that rewrites the echo onto the sender's current era passed the CRC: a stale-era ACK then retired
+// seqs of the new era. The epoch is now part of the CRC message in both spans. An epoch-0 ACK keeps
+// the CRC of the message without it (the epoch's term vanishes at 0), so it is bit-identical on the
+// wire to the layout before; only an ACK echoing era 1-3 carries a different CRC field.
+void test_move_epoch_is_crc_covered() {
+    std::printf("[test] move_epoch_is_crc_covered\n");
+    for (const bool span : {false, true}) {
+        for (uint8_t epoch = 0; epoch < 4; ++epoch) {
+            ToneBurstAckPayload p;
+            p.group_seq = 41;
+            p.frame_mask = 0x5AA5;
+            p.rate_hint = 3;
+            p.type = AckType::Ack;
+            p.drive_advisory = kDriveAdvisoryUp;
+            p.move_epoch = epoch;
+            p.rung_cmd = 2;
+            const uint64_t raw = packPayload(p, span);
+            EXPECT(verifyPayloadCRC(raw, span));
+            // Every other era with the same CRC field is rejected: a corrupted echo can no longer
+            // pass as another era (CRC linearity: the epoch's CRC term is nonzero for any nonzero
+            // change, x being invertible modulo the generator).
+            for (uint8_t other = 0; other < 4; ++other) {
+                if (other == epoch) continue;
+                const uint64_t forged =
+                    (raw & ~(3ull << kBitOffsetMoveEpoch)) |
+                    (static_cast<uint64_t>(other) << kBitOffsetMoveEpoch);
+                EXPECT(!verifyPayloadCRC(forged, span));
+            }
+            // Through the on-air codec, the echo round-trips.
+            const auto dibits = encodePayloadDibits(p, span);
+            PayloadDecodeStats stats;
+            const auto rt = decodePayloadDibits(dibits, stats, span);
+            EXPECT(rt.has_value());
+            if (rt) EXPECT_EQ(rt->move_epoch, epoch);
+        }
+    }
+    // Era 0: the CRC field is the CRC-12 of the 30-bit message alone (the pre-coverage wire).
+    ToneBurstAckPayload z;
+    z.group_seq = 7;
+    z.frame_mask = 0x00F3;
+    z.rate_hint = 5;
+    z.type = AckType::Ack;
+    z.drive_advisory = kDriveAdvisoryHold;
+    z.move_epoch = 0;
+    z.rung_cmd = 1;
+    const uint64_t raw_z = packPayload(z, true);
+    const uint32_t message30 =
+        static_cast<uint32_t>(raw_z & ((1ull << kPayloadUsefulBits) - 1ull)) |
+        (static_cast<uint32_t>(z.drive_advisory) << kPayloadUsefulBits) |
+        (static_cast<uint32_t>(z.rung_cmd) << kPayloadCrcMessageBits);
+    const uint16_t crc_field =
+        static_cast<uint16_t>((raw_z >> kBitOffsetCRC) & ((1u << kPayloadCRCBits) - 1u));
+    EXPECT_EQ(crc_field, crc12(message30, kPayloadCrcMessageBitsCmd));
+    // An echo of era 1 changes the CRC field (and nothing else but the epoch bits).
+    ToneBurstAckPayload one = z;
+    one.move_epoch = 1;
+    const uint64_t raw_one = packPayload(one, true);
+    const uint64_t crc_mask = ((1ull << kPayloadCRCBits) - 1ull) << kBitOffsetCRC;
+    EXPECT((raw_one & crc_mask) != (raw_z & crc_mask));
+    EXPECT_EQ((raw_one ^ raw_z) & ~crc_mask, 1ull << kBitOffsetMoveEpoch);
 }
 
 void test_rung_cmd_span_mismatch_is_rejected() {
@@ -657,6 +721,7 @@ int main() {
     test_rung_cmd_knob_off_span_is_byte_identical();
     test_rung_cmd_knob_on_span_covers_command();
     test_rung_cmd_span_mismatch_is_rejected();
+    test_move_epoch_is_crc_covered();
     test_crc12_detects_single_bit_flips();
     test_crc12_detects_two_bit_flips_in_useful_bits();
     test_hamming_round_trip_all_codewords();

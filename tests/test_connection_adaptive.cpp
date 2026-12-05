@@ -2278,6 +2278,70 @@ void test_stale_epoch_tone_ack_has_no_connection_side_effects() {
           "accepted ACK should still deliver its ALC advisory");
 }
 
+// BUG-TONEACK-EPOCH-UNPROTECTED: a file cancel ends a TRANSFER, not the connection. It restarts the
+// ARQ's sequence numbers at 0 for whatever is sent next - DIFFERENT content under seqs the cancelled
+// transfer already used, the seq <-> payload remap the move epoch exists for - and it used to reset
+// the epoch to 0 as well (SelectiveRepeatARQ::reset). Era 0 is not new: a late ACK of the cancelled
+// transfer whose echo is 0 passed the era gate and could retire the next transfer's seq 0. The cancel
+// now starts a new era (never era 0 again, never the cancelled transfer's).
+void test_file_cancel_keeps_the_move_epoch() {
+    Connection c;
+    std::vector<Bytes> standalone;
+    std::vector<std::vector<Bytes>> bursts;
+    c.setTransmitCallback([&](const Bytes& frame) { standalone.push_back(frame); });
+    c.setTransmitBurstCallback(
+        [&](const std::vector<Bytes>& frames, uint16_t, uint8_t) { bursts.push_back(frames); });
+    c.setTransmitToneBurstAckCallback([](const ToneBurstAckPayload&) {});
+    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
+        c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
+    ConnectionAdaptiveTestAccess::disableAdaptiveRate(c);
+
+    // Era 1 before the file, so "reset to 0" and "kept" are told apart.
+    CHECK(ConnectionAdaptiveTestAccess::sendFixedData(c, Bytes{0x10}, v2::Flags::FINAL),
+          "cancel fixture: era-0 DATA enters the sender");
+    ConnectionAdaptiveTestAccess::abortArqPendingTx(c);
+    const uint8_t file_era = ConnectionAdaptiveTestAccess::arqTxMoveEpoch(c);
+    CHECK(file_era == 1, "cancel fixture: the abort starts era 1");
+
+    TempPayloadFile payload("file_cancel_epoch", 4096);
+    CHECK(payload.dir.valid() && !payload.path.empty(), "cancel fixture: file created");
+    CHECK(c.sendFile(payload.path) && !bursts.empty(),
+          "cancel fixture: the file's first group goes on the air");
+    c.cancelFileTransfer();
+    const uint8_t after_cancel = ConnectionAdaptiveTestAccess::arqTxMoveEpoch(c);
+    CHECK(after_cancel != 0 && after_cancel != file_era,
+          "a file cancel starts a new move epoch: never era 0 again, never the cancelled file's");
+
+    // The next DATA restarts at seq 0, in the new era.
+    const size_t before = standalone.size();
+    CHECK(ConnectionAdaptiveTestAccess::sendFixedData(c, Bytes{0x20}, v2::Flags::FINAL) &&
+              standalone.size() == before + 1,
+          "DATA after the cancel enters the sender");
+    const auto next = v2::DataFrame::deserialize(standalone.back());
+    CHECK(next && v2::epochFromFlags(next->flags) == after_cancel,
+          "the first frame after the cancel carries the new era");
+    if (!next) return;
+
+    ToneBurstAckDetection late;
+    late.payload.group_seq = static_cast<uint8_t>(next->seq & 0x3F);
+    late.payload.frame_mask = 0;
+    late.payload.rate_hint = 7;
+    late.payload.type = AckType::Ack;
+    late.payload.rung_cmd = kRungCmdNone;
+    ConnectionAdaptiveTestAccess::simulatePreviousBurstAired(c);
+    for (const uint8_t stale_era : {file_era, static_cast<uint8_t>(0)}) {
+        late.payload.move_epoch = stale_era;
+        CHECK(!c.onToneBurstAck(late),
+              "a late ACK of an era before the cancel must not retire the next transfer's seq");
+    }
+    CHECK(ConnectionAdaptiveTestAccess::arqInFlightBytes(c) > 0,
+          "the post-cancel DATA is still in flight after the stale ACKs");
+    late.payload.move_epoch = after_cancel;
+    CHECK(c.onToneBurstAck(late), "the new era's ACK is accepted");
+    CHECK(ConnectionAdaptiveTestAccess::arqInFlightBytes(c) == 0,
+          "the new era's ACK retires the post-cancel DATA");
+}
+
 void test_latent_rate_consumes_exact_group_geometry_and_resets_per_qso() {
     Connection c;
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
@@ -6370,6 +6434,7 @@ int main() {
     test_silent_escape_never_unilaterally_descriptor_switches();
     test_descriptor_adopt_reconfigures_receiver_without_ack();
     test_stale_epoch_tone_ack_has_no_connection_side_effects();
+    test_file_cancel_keeps_the_move_epoch();
     test_latent_rate_consumes_exact_group_geometry_and_resets_per_qso();
     test_latent_startup_probe_is_one_group_and_fails_closed();
     test_latent_unproven_verdict_keeps_the_last_command();
