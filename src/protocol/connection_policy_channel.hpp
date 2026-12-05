@@ -85,20 +85,31 @@ inline constexpr float kRepresentativeModerateFadingIndex = 0.85f;  // mid-Moder
 inline constexpr float kCoherenceAreaEnterGood = 0.05f;  // climb into confident-Good (clear of max Mod −0.10 by 0.15)
 inline constexpr float kCoherenceAreaExitGood  = 0.00f;  // drop out of confident-Good (hysteresis floor; Mod sits <0)
 
-// Returns a fading_index reflecting the coherence verdict on the Good<->Moderate axis when
-// the coherence is valid AND confident; otherwise the raw fading_index (CONNECT time —
-// before any OFDM data has pooled — and the uncertain dead zone use fade depth alone).
-// AWGN/Poor are never overridden.
+// What the fading index alone can say about the class: AWGN or fading - not Good, Moderate or Poor.
+// Measured 2026-12-06 on the current estimators (tools/lowsnr_floor --connect, 40 frames per cell,
+// -4..20 dB in-band): the 16-FSK CONNECT reads ITU Good 0.47-0.64 (sd 0.15-0.24), Moderate 0.58-0.68
+// (sd 0.10-0.20), Poor 0.60-0.71, AWGN 0.06-0.08; the DBPSK CONNECT Good 0.39-0.53, Moderate
+// 0.48-0.57; the OFDM index reads all three fading presets alike (medians 0.27-0.30). The
+// Good/Moderate centers the boundary was derived from (0.62 / 0.90, kFadingCenterModerate) belong to
+// the July estimator: a reading above kFadingGoodMax is the upper tail of any fading channel (~25 % of
+// single 16-FSK readings on Good), not evidence of Moderate. It is read as the representative Good
+// channel; Moderate is the Doppler-coherence verdict's alone. (Until then one faded 16-FSK CONNECT
+// reading 0.99 held a Good 5 dB session on MC-DPSK for its whole 600 s, BUG-FOLLOW-STAYS-MCDPSK-ON-GOOD-10DB.)
+inline float fadingIndexClassInput(float fading_index) {
+    return fading_index >= kFadingGoodMax ? kRepresentativeGoodFadingIndex : fading_index;
+}
+
+// The fading index the class-keyed decisions use: AWGN by fade depth; on a fading channel the
+// Doppler-coherence verdict when it is valid and confident (Good or Moderate), else Good
+// (fadingIndexClassInput: the index alone cannot place it further).
 inline float coherenceAdjustedFadingIndex(float fading_index, float coherence_score,
                                           bool coherence_valid) {
-    if (!coherence_valid) return fading_index;
-    const ChannelClassification base = classifyChannel(fading_index);
-    if (base != ChannelClassification::GOOD && base != ChannelClassification::MODERATE) {
-        return fading_index;
+    if (fading_index < kFadingAwgnMax) return fading_index;
+    if (coherence_valid) {
+        if (coherence_score >= kCoherenceGoodThreshold) return kRepresentativeGoodFadingIndex;
+        if (coherence_score <= kCoherenceModerateThreshold) return kRepresentativeModerateFadingIndex;
     }
-    if (coherence_score >= kCoherenceGoodThreshold) return kRepresentativeGoodFadingIndex;
-    if (coherence_score <= kCoherenceModerateThreshold) return kRepresentativeModerateFadingIndex;
-    return fading_index;  // uncertain dead zone -> defer to the blind metric (conservative)
+    return fadingIndexClassInput(fading_index);  // no confident verdict: the index alone
 }
 
 inline bool isNearAwgnOFDM(float fading_index, float snr_db) {

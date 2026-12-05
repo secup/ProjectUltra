@@ -3,6 +3,7 @@
 // connection_policy_connect_snr.hpp - connect-SNR pool, reading scales, selection SNR basis.
 
 #include "frame_v2.hpp"
+#include "connection_policy_channel.hpp"
 #include "waveform_selection.hpp"
 #include "ultra/types.hpp"
 
@@ -313,10 +314,12 @@ inline constexpr uint32_t kConnectWireSnrFreshTcMultiple = 3;
 // callers apply this ONLY to class-keyed decisions at ENTRY — numeric consumers keep
 // the raw value.
 inline constexpr float kConnectFadingSigmaGood = 0.129f;
+// The shrunk reading then classes AWGN or fading only (fadingIndexClassInput): the index carries no
+// Good/Moderate information.
 inline float entryClassificationFadingIndex(float pooled_fading, int n_eff) {
     const float shrink =
         kConnectFadingSigmaGood / std::sqrt(static_cast<float>(std::max(n_eff, 1)));
-    return std::max(0.0f, pooled_fading - shrink);
+    return fadingIndexClassInput(std::max(0.0f, pooled_fading - shrink));
 }
 
 // The flat fading basis (dB). The connect reading is the DATA-AIDED fade-AVERAGED estimate,
@@ -425,38 +428,17 @@ inline float connectSelectionSnrDb(float measured_snr_db, float fading_index,
     if (fading_index >= kFadingAwgnMax) {
         float sel = dialEquivalentSnrDb(measured_snr_db, fading_index,
                                         affine_basis_enabled && snr_is_data_aided);
-        // SATURATION BOUND (Moderate-class fading): the data-aided
-        // differential-EVM estimator saturates at the Doppler-EVM floor (~7-9 dB
-        // at 0.5 Hz Doppler — the fade itself injects differential error), so on
-        // fast fading NO additive basis can recover the true SNR: MPM@20 reads
-        // 7.7 while MPM@8 reads 1-5 (measured). But EVM only ADDS error, so the
-        // reading is a LOWER BOUND on true SNR: a reading AT/ABOVE the
-        // saturation zone (>= 6.5) on Moderate-class fading implies the true
-        // channel is >= ~10+ dB (a genuinely weak channel pulls the reading
-        // BELOW saturation) -> OFDM entry is justified; the ladder's
-        // conservative R1/4 Moderate entry + demote machinery makes a marginal
-        // call recoverable. Below the zone the reading is trustworthy and the
-        // MC-DPSK fallback logic applies unchanged (MPM@8 safety preserved).
-        // The lower-bound argument holds ONLY for the data-aided estimator: the
-        // training snapshot fade-crest OVER-reads (measured up to 7.8 at true
-        // Moderate@8), so a training-routed reading must never trip this.
-        // The 6.5 zone test stays keyed to the RAW reading under the affine basis
-        // too (the saturation physics is about what the ESTIMATOR emitted, not the
-        // corrected value); only the sel it maxes against changes.
-        // reading_bound: what the reading ALONE proves (itself, or this saturation bound).
-        float reading_bound = measured_snr_db;
-        if (snr_is_data_aided &&
-            fading_index >= kFadingGoodMax && measured_snr_db >= 6.5f) {
-            reading_bound = std::max(reading_bound, kOFDMEntryFloorModerateDb + 0.5f);
-            sel = std::max(sel, reading_bound);
-        }
+        // (A Moderate-class saturation bound lifted a data-aided reading >= 6.5 dB to the Moderate
+        // floor here; since the index classes AWGN-or-fading only (fadingIndexClassInput,
+        // 2026-12-06) no entry reading is Moderate, and the Good class's affine basis already takes
+        // the saturated MPM@20 reading 7.7 to ~18.7 dB.)
         // ═══ PHYSICAL ENTRY CAP (docs/SNR_CALIBRATION_HANDOFF_2026_07_08.md §6) ═══
         // The dial-equivalent estimate can never exceed what the channel
         // PHYSICALLY measured: the per-frame physical readings (power ratio of
         // the training span vs the frame's burst-time noise, linear-mean over
         // the handshake — the dial convention by construction, and EVM-
-        // unsaturated so it composes with the Moderate bound above: at MPM@20
-        // physical reads ~20 and never clamps it). The affine boost bets a
+        // unsaturated: at MPM@20 physical reads ~20 and never clamps the saturated
+        // reading's basis). The affine boost bets a
         // snapshot was a trough; when the physically measured channel says
         // otherwise, the physics wins. CAP ONLY — entries can only get MORE
         // conservative (worst case: MC-DPSK entry, recoverable by the ladder).
@@ -465,7 +447,7 @@ inline float connectSelectionSnrDb(float measured_snr_db, float fading_index,
         // outside this branch entirely (reading==dial basis there).
         // Without a physical measurement the basis has nothing to bound it and is not
         // applied (boundByPhysicalEvidenceDb above).
-        return boundByPhysicalEvidenceDb(sel, reading_bound, physical_mean_db, physical_n);
+        return boundByPhysicalEvidenceDb(sel, measured_snr_db, physical_mean_db, physical_n);
     }
     // AWGN class: reading and thresholds share the basis - unless the reading is DISTORTION-
     // limited. Every phase-based reading only ADDS error, so it is a lower bound; the physical

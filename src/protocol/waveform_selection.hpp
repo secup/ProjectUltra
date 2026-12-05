@@ -87,12 +87,14 @@ inline constexpr float kOFDMEntryFloorPoorDb = 1.0e9f;
 // both read it. Poor (>= kFadingModerateMax) routes to MC-DPSK upstream (kOFDMEntryFloorPoorDb), so
 // the coherent OFDM ladder below only ever classifies AWGN / GOOD / MODERATE.
 //
-// Good/Moderate cluster centers, from the MC-DPSK CONNECT index, ground-truth-labeled by the OTASim
-// ITU channel model in use (app.cpp fading calibration + docs/CONNECT_ENTRY_CALIBRATION_2026_07_03.md,
-// the 48-entry MPG@20 dial-Good ledger): ITU Good clusters ~0.62, ITU Moderate ~0.90. The OFDM index
-// carries no Good/Moderate information (the ITU presets have the same two-path depth: its Good,
-// Moderate and Poor readings overlap, medians 0.27-0.30, and stay under kFadingGoodMax); that axis is
-// the Doppler-coherence verdict's (coherenceAdjustedFadingIndex).
+// Good/Moderate cluster centers, from the July MC-DPSK CONNECT index (app.cpp fading calibration +
+// docs/CONNECT_ENTRY_CALIBRATION_2026_07_03.md, the 48-entry MPG@20 dial-Good ledger): ITU Good
+// ~0.62, ITU Moderate ~0.90. No current index reproduces them: the noise-corrected MC-DPSK CONNECT
+// index reads Good and Moderate alike (16-FSK 0.47-0.64 / 0.58-0.68, DBPSK 0.39-0.53 / 0.48-0.57,
+// tools/lowsnr_floor --connect, 2026-12-06), and the OFDM index reads Good, Moderate and Poor alike
+// (medians 0.27-0.30). The index alone therefore classes AWGN or fading only
+// (connection_policy::fadingIndexClassInput); Good vs Moderate is the Doppler-coherence verdict's
+// (coherenceAdjustedFadingIndex), whose representative indices (0.40 / 0.85) this boundary separates.
 inline constexpr float kFadingCenterGood = 0.62f;
 inline constexpr float kFadingCenterModerate = 0.90f;
 

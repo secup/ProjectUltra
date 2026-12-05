@@ -10,6 +10,61 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: The fading index classes AWGN or fading; Moderate is the coherence verdict's (BUG-FOLLOW-STAYS-MCDPSK-ON-GOOD-10DB, INV-FADING-CLASS-001)
+
+**What broke.** TNC sweep on ea23b77d, ITU Good 5 dB seed 42, bulk_then_short. The CONNECT met a fade
+and decoded only as the 16-FSK retry, reading -4.3 dB with a fading index of 0.99. That one reading
+classed the channel Moderate (0.86 after the entry shrinkage, boundary 0.76). MC-DPSK session frames
+publish no fading, so every follow pick for the next 590 s classified on it. The Moderate floor (14 dB)
+kept the session on 16-FSK-F / DQPSK through burst selections of 1-10 dB: 3.3 of 6 KB moved in 600 s.
+
+**Measured.** `tools/lowsnr_floor --connect` now prints the handshake fading reading as mean +- sd.
+40 frames per cell at -4..20 dB, 7.3 Hz:
+
+| index | AWGN | ITU Good | ITU Moderate | ITU Poor |
+|---|---|---|---|---|
+| 16-FSK | 0.06-0.08 | 0.47-0.64, sd 0.15-0.24 | 0.58-0.68, sd 0.10-0.20 | 0.60-0.71 |
+| DBPSK | 0.08-0.13 | 0.39-0.53, sd 0.12-0.15 | 0.48-0.57, sd 0.07-0.13 | 0.50-0.57 |
+
+The index separates AWGN from fading and nothing else. The 0.76 boundary is the midpoint of July
+centers (Good 0.62, Moderate 0.90) that no current estimator reproduces. The OFDM index already read
+Good, Moderate and Poor alike (medians 0.27-0.30). A reading above 0.76 is the upper tail of any fading
+channel: about a quarter of single 16-FSK readings on Good.
+
+**What changed.**
+- `connection_policy::fadingIndexClassInput`: an index reading at or above `kFadingGoodMax` enters the
+  class-keyed decisions as the representative Good channel (0.40). It is applied in
+  `entryClassificationFadingIndex` (the connect pick, the MODE_CHANGE path, the follow) and in
+  `coherenceAdjustedFadingIndex` (rate, codewords per frame, retransmission trough pacing).
+- `coherenceAdjustedFadingIndex`: AWGN by fade depth; on a fading channel the confident coherence
+  verdict (Good or Moderate); otherwise the index alone, which says Good at most.
+- The connect pick's Moderate saturation bound (a data-aided reading >= 6.5 dB lifted to the Moderate
+  floor) is unreachable and deleted. The Good class's affine basis takes the saturated MPM@20 reading
+  (7.7) to ~18.7 dB, past what the bound guaranteed (14.5).
+- The waveform_selection.hpp comment on the class centers now says the July centers belong to the old
+  estimator. REMOVAL_BACKLOG R25 queues the Poor branches and the stale centers.
+
+**Tests.** `ConnectionPolicy`: `test_fading_index_classes` (replaces the saturation-bound test), the
+trough-pacing fallback (an index of 0.85 or 1.50 without a verdict paces as Good; Moderate pacing comes
+from a confident-Moderate verdict), and the trough suppression pool on the Good class. `WaveformPolicy`
+and `ConnectionAdaptive` unchanged and passing.
+
+**A/B** (A = 4153c7fe, B = 2d879d2b, --cfo-hz 7.3, 2 KB wideband; TNC bulk_then_short Good 5 dB):
+- **Where the rule fired**, B classed a high reading Good where A classed it Moderate:
+  - GUI Good 2 s45: A raw 0.95 -> Moderate, Robust-Mid, 16 Moderate follow picks, ended on DQPSK
+    (401 s, 50 bps); B raw 0.98 -> Good, OFDM (142 s, 170 bps), 2.8x.
+  - TNC Good 5 s42, the reproduction: B raw 0.98 -> Good, the follow crossed up (163 s against A's
+    288 s; this time A's reading was 0.79 -> Good).
+- **Everywhere else** both arms made the same class decisions, so the rule did not fire:
+  - GUI Good 0 s42-44 and Good 2 s42-44;
+  - Moderate 10 s43 and Moderate 15 s42 (both arms classed them Good, as the measurement predicted);
+  - TNC s43-45;
+  - the Moderate 10 s42 / s44 reruns (55 / 55 s, 44 / 42 s).
+
+  The gaps there run both ways (Good 2 s44 115 vs 176 s, TNC s44 245 vs 292 s against Good 2 s42
+  428 vs 343 s, TNC s43 418 vs 288 s): the Good 0-5 dB fading spread, not attributed.
+- **Full `ctest -LE slow`:** 129/129 pass. **Replay corpus:** IDENTICAL.
+
 ## 2026-12-06: A 500 Hz CONNECT retry stays on 500 Hz, and a half-open 500 Hz responder hears it (BUG-NARROW-CONNECT-RETRY-WIDEBAND)
 
 **What broke.** TNC sweep on ea23b77d, ITU Good 5 dB seed 43, bw_switch: the 500 Hz call never connected. BRAVO answered the first CONNECT and entered the OFDM_NARROW session; ALPHA missed the CONNECT_ACK and retried three times. Two defects:

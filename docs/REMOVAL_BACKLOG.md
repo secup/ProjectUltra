@@ -534,6 +534,26 @@ at the station's normal level and one deliberately ~25 dB quieter, both completi
 **KEEP.** The receive path itself and the activity log (`audio_activity_`); `RxGainChannelModel`
 (the simulator's level control is how the invariant is tested).
 
+### R25. The fading index's Moderate / Poor classes — `QUEUED 2026-12-06`
+
+**Why dead.** Since `connection_policy::fadingIndexClassInput` (2026-12-06,
+BUG-FOLLOW-STAYS-MCDPSK-ON-GOOD-10DB), the fading index alone classes AWGN or fading (Good).
+Moderate comes only from the coherence verdict's representative index (0.85), and no production
+input reaches the Poor class (>= `kFadingModerateMax` 1.10). Both current estimators read Good,
+Moderate and Poor alike.
+**Scope (after the GUI proof of the class change):**
+- the Poor branches: `kFadingModerateMax`, `ChannelClassification::POOR`, `kOFDMEntryFloorPoorDb`
+  and its routing in `waveform_selection.hpp` (`fading_index >= kFadingModerateMax` -> MC-DPSK, two
+  sites), `kPoorHFDesignDopplerHz` and its branch in `designDopplerForFadingIndex`;
+- `kFadingCenterGood` / `kFadingCenterModerate`: keep only the boundary that separates the two
+  coherence representatives;
+- the fading-label strings and tests that name Poor.
+
+**KEEP:** `kFadingAwgnMax`, the AWGN axis the index does resolve. The Moderate column of the ladders,
+reached through the coherence verdict. `kRepresentativeGoodFadingIndex` /
+`kRepresentativeModerateFadingIndex`. The numeric `fading_index_` consumers (window and file-block
+sizing, Tc derivation), which read the raw value.
+
 ## Dead code — audit-confirmed (verify no test-tool dependency, then cut)
 
 Sourced from `MODEM_INFRASTRUCTURE_MAP.md §7` (file:line authoritative there):

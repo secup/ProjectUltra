@@ -1583,6 +1583,24 @@ flat "+0.5 dB residual calibration" that was that gap, while 16-FSK did not (so 
 **Test:** `McDpskNoiseBins` (modem bandwidth = simulator's `kModemInBandNoisePowerFraction` x fs/2; the
 noise-bin SNR reads the FIR-referenced truth to 0.1 dB), `MCDPSKSnrCalibration`.
 
+### INV-FADING-CLASS-001: the fading index classes AWGN or fading; Moderate is the coherence verdict's (2026-12-06)
+
+**Rule:** a fading index reading decides only AWGN vs fading. At or above `kFadingGoodMax` it enters
+the class-keyed decisions as the representative Good channel (`connection_policy::fadingIndexClassInput`,
+applied by `entryClassificationFadingIndex` and `coherenceAdjustedFadingIndex`). The Moderate class
+comes only from a confident Doppler-coherence verdict. No index reading reaches Poor.
+**Why:** both current estimators read ITU Good and Moderate alike:
+- the MC-DPSK CONNECT index (`tools/lowsnr_floor --connect`, 40 frames per cell, -4..20 dB): 16-FSK
+  Good 0.47-0.64 (sd 0.15-0.24), Moderate 0.58-0.68; DBPSK Good 0.39-0.53, Moderate 0.48-0.57;
+- the OFDM index: medians 0.27-0.30 on Good, Moderate and Poor alike.
+
+The 0.62 / 0.90 centers the boundary came from belong to the July estimator. A reading above it is the
+upper tail of any fading channel, not evidence of Moderate. One faded 16-FSK CONNECT read 0.99 and held
+a Good 5 dB TNC session on MC-DPSK for 600 s (BUG-FOLLOW-STAYS-MCDPSK-ON-GOOD-10DB): MC-DPSK session
+frames publish no fading, so that reading set the class of the whole session.
+**Test:** `ConnectionPolicy` (`test_fading_index_classes`, the trough-pacing fallback, the trough
+suppression pool).
+
 ### INV-OFDM-FADING-INDEX-001: the OFDM fading index is the pooled lag-1 carrier-power autocovariance against the session's static profile (2026-12-05)
 **Rule:** an OFDM frame's READING (`src/ofdm/fading_index.hpp`, `frameReading`) is computed from its
 2-LTS averaged channel estimate X_k = H_k + e_k over every carrier (data and pilot, by LOGICAL carrier):

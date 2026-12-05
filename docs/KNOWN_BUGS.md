@@ -19,7 +19,7 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 |---|---|
 | P1 | none |
 | P2 | BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
-| P3 | every other entry below, BUG-FOLLOW-STAYS-MCDPSK-ON-GOOD-10DB (TNC list, reproduced 2026-12-06) |
+| P3 | every other entry below |
 | P4 | "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK |
 
 NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2 and fixed 2026-12-06, GUI race pending). Rig-only (no GUI race settles them):
@@ -346,7 +346,7 @@ narrowband receiver became its own entry (BUG-STICKY-NARROWBAND-DETECTION, fixed
   unchanged. NEEDS MEASUREMENT: `tools/gui_qso_scenario.sh --channel moderate --snr-db 16 --cfo-hz 7.3
   --message-only --message Relay --message-count 3 --seed S`, seeds 102-106, and the same with
   `--file-kb 8`; count failed first OFDM bursts after an up-crossing and abandoned messages.
-- **BUG-FOLLOW-STAYS-MCDPSK-ON-GOOD-10DB** (NOT REPRODUCED on main d063b121, 2026-11-27; kept for
+- **BUG-FOLLOW-STAYS-MCDPSK-ON-GOOD-10DB** (FIXED 2026-12-06, INV-FADING-CLASS-001; was NOT REPRODUCED on main d063b121, 2026-11-27, kept for
   watch): TNC marathon ITU Good 10 dB seed 43, session 4 (connected on 16-FSK-F in a fade) once read a
   selection SNR of 8-14 dB on every clean burst and still picked Robust-Mid 16-FSK-F (~105 bps for
   >10 min). Re-run on d063b121 (7.3 Hz): seed 43 full marathon PASS 5/5 sessions in 2436 s, seeds 44-45
@@ -378,10 +378,39 @@ narrowband receiver became its own entry (BUG-STICKY-NARROWBAND-DETECTION, fixed
     and the connect-time 16-FSK index does not separate the classes on one reading: Good read
     0.36 / 0.49 / 0.99, Moderate 0.59.
 
-  Fix direction: an MC-DPSK class estimator calibrated against the OFDM class scale, per frame
-  modulation (16-FSK tones vs DPSK carriers), pooled over the spell like the handshake pool. Measure
-  its Good / Moderate / AWGN distributions at -5..10 dB before wiring it in. Until then, a single
-  handshake reading decides the class of a whole MC-DPSK session.
+  **Measured, then FIXED (2026-12-06, INV-FADING-CLASS-001):** one CONNECT's fading reading over 40
+  frames per cell (`tools/lowsnr_floor --connect`, -4..20 dB):
+
+  | index | AWGN | ITU Good | ITU Moderate | ITU Poor |
+  |---|---|---|---|---|
+  | 16-FSK | 0.06-0.08 | 0.47-0.64, sd 0.15-0.24 | 0.58-0.68, sd 0.10-0.20 | 0.60-0.71 |
+  | DBPSK | 0.08-0.13 | 0.39-0.53, sd 0.12-0.15 | 0.48-0.57, sd 0.07-0.13 | 0.50-0.57 |
+
+  The index separates AWGN from fading and nothing else. The Good/Moderate centers the 0.76 boundary
+  was derived from (0.62 / 0.90) belong to the July estimator. A reading above 0.76 is the upper tail
+  of any fading channel (about a quarter of single 16-FSK readings on Good), not evidence of Moderate.
+
+  Fix: `connection_policy::fadingIndexClassInput`. The index alone classes AWGN or fading (Good); a
+  reading at or above the Good boundary enters as the representative Good channel (0.40), in
+  `entryClassificationFadingIndex` and `coherenceAdjustedFadingIndex`. Moderate comes only from a
+  confident Doppler-coherence verdict. The connect pick's Moderate saturation bound became unreachable
+  and was deleted; the Good class's affine basis still takes the saturated MPM@20 reading into OFDM.
+
+  **A/B** (A = 4153c7fe, B = 2d879d2b, --cfo-hz 7.3, 2 KB wideband; TNC bulk_then_short Good 5 dB):
+  - **Where the rule fired**, B classed a high reading Good where A classed it Moderate:
+    - GUI Good 2 s45: A raw 0.95 -> Moderate, Robust-Mid, 16 Moderate follow picks, ended on DQPSK
+      (401 s, 50 bps); B raw 0.98 -> Good, OFDM (142 s, 170 bps), 2.8x.
+    - TNC Good 5 s42, the reproduction: B raw 0.98 -> Good, the follow crossed up (163 s against A's
+      288 s; this time A's reading was 0.79 -> Good).
+  - **Everywhere else** both arms made the same class decisions, so the rule did not fire:
+    - GUI Good 0 s42-44 and Good 2 s42-44;
+    - Moderate 10 s43 and Moderate 15 s42 (both arms classed them Good, as the measurement predicted);
+    - TNC s43-45;
+    - the Moderate 10 s42 / s44 reruns (55 / 55 s, 44 / 42 s).
+
+    The gaps there run both ways (Good 2 s44 115 vs 176 s, TNC s44 245 vs 292 s against Good 2 s42
+    428 vs 343 s, TNC s43 418 vs 288 s): the Good 0-5 dB fading spread, not attributed.
+  - **Full `ctest -LE slow`:** 129/129 pass. **Replay corpus:** IDENTICAL.
 - **Interactive turn cost** (P2, by design for now): a direction change costs the TNC's 1.5 s
   bulk-quiet staging + the TURN_REQUEST/TURNOVER exchange (two full-anchor control frames) + the data-turn
   guard: a short reply takes ~10 s (AWGN 10 dB, TNC ping-pong) against ~4 s for a same-direction message.

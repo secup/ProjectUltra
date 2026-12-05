@@ -821,30 +821,40 @@ void test_unified_burst_ack_timeout() {
 // (boundByPhysicalEvidenceDb). Checks of the basis MATH pass this one, high enough never to bind.
 constexpr float kNonBindingPhysicalDb = 60.0f;
 
-// Saturation bound: on Moderate-class fading the data-aided
-// differential-EVM estimator saturates at the Doppler-EVM floor, so an
-// at/above-zone reading LOWER-BOUNDS true SNR and justifies OFDM entry. The
-// argument is estimator-specific: the training snapshot fade-crest OVER-reads
-// (7.8 measured at true Moderate@8) and must never trip the bound.
-void test_connect_selection_saturation_bound() {
-    const float mod_floor = kOFDMEntryFloorModerateDb;
+// The fading index classes AWGN or fading only (fadingIndexClassInput, measured 2026-12-06: the
+// current estimators read ITU Good and Moderate alike). A reading above the Good boundary is the
+// upper tail of any fading channel and enters as the representative Good channel; Moderate is the
+// Doppler-coherence verdict's. The Moderate saturation bound this test used to pin is gone with
+// it: no entry reading classes Moderate, and the Good class's affine basis already carries the
+// saturated MPM@20 reading into OFDM.
+void test_fading_index_classes() {
+    // A single faded 16-FSK CONNECT reading 0.99 (TNC Good 5 dB s42, 2026-12-06) is Good, not Moderate.
+    CHECK(entryClassificationFadingIndex(0.99f, 1) == kRepresentativeGoodFadingIndex,
+          "one reading above the Good boundary enters as the representative Good channel");
+    CHECK(entryClassificationFadingIndex(1.50f, 1) == kRepresentativeGoodFadingIndex,
+          "the index alone never classes Poor either");
+    CHECK(classifyChannel(entryClassificationFadingIndex(0.05f, 1)) == ChannelClassification::AWGN,
+          "AWGN stays AWGN (the axis the index does resolve)");
+    CHECK(classifyChannel(entryClassificationFadingIndex(0.60f, 1)) == ChannelClassification::GOOD,
+          "a mid-fading reading stays Good");
+    // The class-keyed decisions: Moderate only from a confident coherence verdict.
+    CHECK(coherenceAdjustedFadingIndex(0.99f, 0.0f, false) == kRepresentativeGoodFadingIndex,
+          "no coherence verdict: an index above the Good boundary is Good");
+    CHECK(coherenceAdjustedFadingIndex(0.99f, 0.38f, true) == kRepresentativeGoodFadingIndex,
+          "the coherence dead zone defers to the index, which says Good at most");
+    CHECK(coherenceAdjustedFadingIndex(0.40f, 0.20f, true) == kRepresentativeModerateFadingIndex,
+          "a confident-Moderate coherence verdict classes Moderate");
+    CHECK(coherenceAdjustedFadingIndex(0.99f, 0.60f, true) == kRepresentativeGoodFadingIndex,
+          "a confident-Good coherence verdict classes Good");
+    CHECK(coherenceAdjustedFadingIndex(0.05f, 0.20f, true) == 0.05f,
+          "AWGN is decided by fade depth, never by coherence");
 
-    // MPM@20 measured case: data-aided reads 7.7 (saturated) -> bound fires,
-    // selection clears the Moderate OFDM entry floor. (Index 0.85 = mid-Moderate;
-    // the earlier 0.70 sat just under the new Good/Moderate boundary 0.76 and now
-    // classes Good — a real MPM channel reads ~0.85, so this is also more faithful.)
-    CHECK(connectSelectionSnrDb(7.7f, 0.85f, true, /*affine_basis_enabled=*/false) >= mod_floor,
-          "data-aided saturated reading on Moderate must clear the OFDM floor");
-
-    // MPM@8 measured case: training fade-crest reads up to 7.8 -> bound must
-    // NOT fire; basis alone (7.8+5=12.8) stays below the floor -> MC-DPSK.
-    CHECK(connectSelectionSnrDb(7.8f, 0.85f, false, /*affine_basis_enabled=*/false) < mod_floor,
-          "training crest reading on Moderate must NOT clear the OFDM floor");
-
-    // Below the saturation zone the reading is trustworthy: no bound even for
-    // data-aided (true weak channel pulls the reading below the zone).
-    CHECK(connectSelectionSnrDb(5.3f, 0.85f, true, /*affine_basis_enabled=*/false) < mod_floor,
-          "below-zone data-aided reading keeps the MC-DPSK fallback");
+    // MPM@20 measured case: data-aided reads 7.7 (saturated by the Doppler EVM floor). Through the
+    // production chain it still clears what the bound used to guarantee (the Moderate floor + 0.5).
+    const float mpm20 = connectSelectionSnrDb(7.7f, entryClassificationFadingIndex(0.85f, 1), true,
+                                              /*affine_basis_enabled=*/true, /*physical=*/20.0f, 3);
+    CHECK(mpm20 >= kOFDMEntryFloorModerateDb + 0.5f,
+          "the saturated MPM@20 reading still enters OFDM on the Good class's affine basis");
 
     // Good-class fading (< kFadingGoodMax): bound never applies; basis only.
     CHECK(std::fabs(connectSelectionSnrDb(7.7f, 0.40f, true, false, kNonBindingPhysicalDb, 1) -
@@ -1218,10 +1228,6 @@ void test_connect_selection_needs_physical_evidence() {
                     kConnectAffineDialEquivDb) < 1e-4f,
           "a non-binding physical cap keeps the calibrated boost");
 
-    // A bound derived from the reading itself needs no physical measurement.
-    CHECK(std::fabs(connectSelectionSnrDb(7.7f, 0.85f, true, true, 0.0f, 0) -
-                    (kOFDMEntryFloorModerateDb + 0.5f)) < 1e-4f,
-          "the Moderate saturation bound (reading-derived) still stands without one");
 
     // AWGN never had a basis.
     CHECK(std::fabs(connectSelectionSnrDb(-3.9f, 0.05f, true, true, 0.0f, 0) - (-3.9f)) < 1e-4f,
@@ -1245,14 +1251,20 @@ void test_retx_trough_defer() {
     // x2 escalation at n=2 (2*4230=8460) hits the T_cycle/2 trough-dwell cap (5000).
     CHECK(retxTroughDeferMs(0.0f, 0.40f, 0.0f, false, 2, 0) == 5000,
           "n=2 escalation is capped at half the fade cycle (Good: 5000 ms)");
-    // Moderate fallback: 0.5 Hz -> Tc 846 ms, half-cycle 1000 ms (holds stay <= 1 s).
-    CHECK(retxTroughDeferMs(0.0f, 0.85f, 0.0f, false, 1, 0) == 846,
-          "Moderate fallback n=1 defers Tc = 846 ms");
-    CHECK(retxTroughDeferMs(0.0f, 0.85f, 0.0f, false, 2, 0) == 1000,
-          "Moderate n=2 capped at half cycle (1000 ms)");
-    // Poor fallback: 1.0 Hz -> Tc 423 ms — fast channels barely defer (their troughs pass).
-    CHECK(retxTroughDeferMs(0.0f, 1.50f, 0.0f, false, 1, 0) == 423,
-          "Poor fallback n=1 defers Tc = 423 ms");
+    // The fading index alone places no channel beyond Good (fadingIndexClassInput): 0.85 or 1.50
+    // without a coherence verdict paces as Good.
+    CHECK(retxTroughDeferMs(0.0f, 0.85f, 0.0f, false, 1, 0) == 4230,
+          "an index above the Good boundary without a verdict paces as Good (Tc 4230 ms)");
+    CHECK(retxTroughDeferMs(0.0f, 1.50f, 0.0f, false, 1, 0) == 4230,
+          "the index alone never paces as Poor");
+    // Moderate comes from the coherence verdict: 0.5 Hz -> Tc 846 ms, half-cycle 1000 ms.
+    CHECK(retxTroughDeferMs(0.0f, 0.40f, 0.20f, true, 1, 0) == 846,
+          "confident-Moderate coherence: n=1 defers Tc = 846 ms");
+    CHECK(retxTroughDeferMs(0.0f, 0.40f, 0.20f, true, 2, 0) == 1000,
+          "confident-Moderate coherence: n=2 capped at half cycle (1000 ms)");
+    // Poor's design Doppler stays in the class map: 1.0 Hz -> Tc 423 ms.
+    CHECK(designDopplerForFadingIndex(1.50f) == kPoorHFDesignDopplerHz,
+          "the Poor class's design Doppler (1.0 Hz)");
     // Measured Doppler (valid coherence feed) takes priority over the class fallback.
     CHECK(retxTroughDeferMs(0.2f, 0.85f, 0.0f, true, 1, 0) == 2115,
           "measured f_D=0.2 Hz overrides the Moderate fallback (Tc 2115 ms)");
@@ -1341,42 +1353,27 @@ void test_connect_snr_pool_tc_clustering() {
 }
 
 void test_connect_snr_pool_trough_suppression() {
-    // Moderate-class trough suppression: a lone 3.9 dB trough reading buys a ~90 bps
-    // DBPSK session on a channel carrying ~2 kbps; the pool rescues it to OFDM entry.
-    // (The original W3 counterfactual read fading 0.73 on rig MPG@20 and called it
-    // Moderate — that mis-class was BUG-MPG20-OVER-DEMOTE-R14; 0.73 now correctly
-    // classes Good, so this test uses an unambiguously-Moderate index (0.85) to keep
-    // exercising the Moderate-class saturation-rescue path the mechanism owns.)
-    const float sel_single = connectSelectionSnrDb(3.9f, 0.85f, true, /*affine_basis_enabled=*/false);
-    CHECK(sel_single < kOFDMEntryFloorModerateDb,
-          "single trough reading (3.9, below the saturation zone) stays sub-OFDM");
-    CHECK(selectLadderRung(sel_single, 0.85f).waveform == WaveformMode::MC_DPSK,
-          "as-shipped: one trough reading lands MC-DPSK");
-
-    // Pool replay: {3.9, then a decorrelated healthy 12.8} -> dB-mean 8.35. The +5
-    // fade basis composes ONCE downstream, and the >=6.5 data-aided Moderate
-    // saturation rescue now clears the Moderate floor -> OFDM entry.
+    // Trough suppression: a lone 3.9 dB trough reading buys a ~90 bps DBPSK session on a channel
+    // carrying ~2 kbps; the pool rescues it to OFDM entry. The class input is the entry
+    // classification of a high fading reading (0.85): Good, the index carrying no Moderate
+    // information (fadingIndexClassInput).
+    const float cls = entryClassificationFadingIndex(0.85f, 1);
     ConnectSnrPool pool;
-    const uint64_t tc_ms = 846;  // Moderate-class design Tc (0.423/0.5 Hz)
+    const uint64_t tc_ms = 846;
     pool.addReading(3.9f, SNRSource::MCDPSK_IN_BAND, true);
     pool.tick(10000);  // a CONNECT retry arrives >= ~10 s later (> 2 Tc even on Good)
     pool.addReading(12.8f, SNRSource::MCDPSK_IN_BAND, true);
     const float mean = pool.clusteredDbMeanDb(tc_ms, true, UINT64_MAX);
     CHECK(std::fabs(mean - 8.35f) < 1e-3f,
           "dB-mean of decorrelated trough+healthy readings = 8.35");
-    const float sel_pool = connectSelectionSnrDb(mean, 0.85f, true, /*affine_basis_enabled=*/false);
-    CHECK(sel_pool >= kOFDMEntryFloorModerateDb,
-          "pool mean + basis + saturation rescue clears the Moderate entry floor");
-    CHECK(selectLadderRung(sel_pool, 0.85f).waveform == WaveformMode::OFDM_CHIRP,
+    // The aggregate is basis-free (a raw-population statistic); the fade basis composes exactly
+    // ONCE downstream.
+    const float sel_pool = connectSelectionSnrDb(mean, cls, true, /*affine_basis_enabled=*/false,
+                                                 kNonBindingPhysicalDb, 1);
+    CHECK(std::fabs(sel_pool - (mean + kConnectSnrFadeBasisDb)) < 1e-4f,
+          "the basis applies exactly once, downstream of the aggregation");
+    CHECK(selectLadderRung(sel_pool, cls).waveform == WaveformMode::OFDM_CHIRP,
           "trough suppression: OFDM entry instead of the 90 bps DBPSK session");
-
-    // Composition guard: the aggregate is basis-free (a raw-population statistic);
-    // the +5 basis and the Moderate saturation bound compose exactly ONCE downstream:
-    // sel = max(mean + basis, kOFDMEntryFloorModerateDb + 0.5).
-    const float expected_sel = std::max(mean + kConnectSnrFadeBasisDb,
-                                        kOFDMEntryFloorModerateDb + 0.5f);
-    CHECK(std::fabs(sel_pool - expected_sel) < 1e-4f,
-          "basis + saturation bound apply exactly once, downstream of the aggregation");
 }
 
 void test_connect_snr_pool_wire_freshness() {
@@ -1870,7 +1867,7 @@ int main() {
     test_recommend_cw_count();
     test_candidate_specific_burst_geometry();
     test_unified_burst_ack_timeout();
-    test_connect_selection_saturation_bound();
+    test_fading_index_classes();
     test_connect_affine_basis();
     test_connect_selection_needs_physical_evidence();
     test_mcdpsk_rate_controller();
