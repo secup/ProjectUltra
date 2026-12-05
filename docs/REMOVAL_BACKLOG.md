@@ -843,6 +843,8 @@ built, reserved modes nullptr) instead of the deleted listing API.
   profiles of the live 8-carrier family).
 - Would strand a reference in an excluded file (1): `ofdm::stillFrameMaxMotion` - the static_assert
   message in `src/protocol/connection_policy.hpp` names it; delete with the next protocol pass.
+  **DONE 2026-12-05:** it had no caller at all (not even a test); deleted, the static_assert keeps its
+  check with a message that no longer names it.
 
 **KEEP (anti-footgun):** `CodecFactory::create` and `CodecType::LDPC`; `ChirpSync::detectDualChirp`,
 `detectDualChirpWithEarlierRecovery`, `detectChirpTemplate*`, `computeComplexTemplateCorrelation` and
@@ -920,9 +922,11 @@ green). This resolves the previous section's "Virtual / interface", "Unsure" (ex
 - Interface method reached only by tests (1): `IPttDriver::currentFrequencyHz` and its CAT / Hamlib
   overrides (the GUI reads `radioFrequencyState`); kept as interface.
 - Live with constant arguments, fold candidates (2): `AudioEngine::setOutputGain` (every call passes
-  1.0f, so `output_gain_` is 1.0), `FileBrowser::setTitle` (called with its default).
-- Excluded file (1): `ofdm::stillFrameMaxMotion` - the static_assert message in
-  `src/protocol/connection_policy.hpp` names it; delete with the next protocol pass.
+  1.0f, so `output_gain_` is 1.0) - **DONE 2026-12-05**, folded (the output callback writes the queued
+  sample; setter and member deleted); `FileBrowser::setTitle` (called with its default) stays.
+- Excluded file (1): `ofdm::stillFrameMaxMotion` - **DONE 2026-12-05**, deleted (no caller at all).
+- Missed by cppcheck (1): `StreamingDecoder::isRunning` (a same-named `TNCServer::isRunning` hid it) -
+  **DONE 2026-12-05**, deleted.
 
 ## Deprecate (divergent, not yet removed)
 

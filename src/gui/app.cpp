@@ -1078,7 +1078,6 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
 
         initAudio();
         if (audio_initialized_) {
-            audio_.setOutputGain(1.0f);
             startRadioRx();
         }
     });
@@ -1097,7 +1096,6 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
         audio_.closeOutput();
 
         if (audio_initialized_) {
-            audio_.setOutputGain(1.0f);
             startRadioRx();
         }
     });
@@ -1164,7 +1162,6 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
     initial_filter.taps = settings_.filter_taps;
     modem_.setFilterConfig(initial_filter);
     modem_.setPaprReductionEnabled(settings_.papr_reduction_enabled);
-    audio_.setOutputGain(1.0f);
 
     if (simulation_enabled_) {
         initOtaAudio();
@@ -1967,14 +1964,6 @@ void App::onDataReceived(const std::string& text) {
 void App::render() {
     static bool first_render = true;
     render_frames_seen_++;
-    if (first_render) {
-    }
-    // TX drive is embedded per burst; keep AudioEngine output at unity.
-    if (first_render) {
-    }
-    audio_.setOutputGain(1.0f);
-    if (first_render) {
-    }
 
     // Process captured RX audio in the main thread.
     pollRadioRx();

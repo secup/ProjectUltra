@@ -112,9 +112,6 @@ public:
     // Audio level metering
     float getInputLevel() const { return input_level_; }
 
-    // Output gain control (0.0 to 1.0, default 1.0)
-    void setOutputGain(float gain);
-
     // Callback for when RX has data ready
     using RxCallback = std::function<void(const std::vector<float>&)>;
     void setRxCallback(RxCallback callback);
@@ -193,9 +190,6 @@ private:
 
     float input_dc_x_prev_ = 0.0f;
     float input_dc_y_prev_ = 0.0f;
-
-    // Output gain (0.0 to 1.0, default 1.0)
-    std::atomic<float> output_gain_{1.0f};
 };
 
 } // namespace gui

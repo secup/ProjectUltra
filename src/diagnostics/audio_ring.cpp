@@ -100,6 +100,10 @@ AudioRingSnapshot Pcm16Ring::snapshot() const {
     return out;
 }
 
+// The cap is HALF of kHardCapBytes: the budget was shared by an RX and a TX ring until the TX ring was
+// deleted (2026-12-05). The /2 stays so the RX ring's maximum is what it always was (64 Mi samples,
+// 23.3 min at 48 kHz); dropping it would let a longer requested window allocate twice as much. It does
+// not bind today: every session asks for 48 kHz x kDefaultWindowSeconds = 28.8 M samples.
 size_t AudioRing::boundedCapacitySamples(int sample_rate, int seconds) {
     const int sr = sample_rate > 0 ? sample_rate : kDefaultSampleRate;
     const int sec = seconds > 0 ? seconds : kDefaultWindowSeconds;

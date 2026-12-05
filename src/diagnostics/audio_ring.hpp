@@ -53,7 +53,7 @@ public:
     // analysis has the whole story, not just the last 2 min. Drop back to a
     // smaller window before operator-facing release.
     static constexpr int kDefaultWindowSeconds = 600;          // 10 min/ring
-    static constexpr size_t kHardCapBytes = 256u * 1024u * 1024u;  // 256 MB cap → up to ~22 min/ring
+    static constexpr size_t kHardCapBytes = 256u * 1024u * 1024u;  // half per ring (boundedCapacitySamples) → up to ~23 min of RX
 
     AudioRing() = default;
 

@@ -39,6 +39,80 @@ would have grown the same way without bound.
 - TncScenarioShort passes, its stations record under `build/tnc_scenarios/Short/short/diagnostics`,
   and the Library gains no session.
 
+## 2026-12-05: CLAUDE.md, INVARIANTS.md and the infrastructure map checked against the code (228 stale references fixed)
+
+**Broken:** after the day's deletions (~4000 lines: dead functions, A/B switches, the decision-directed
+channel tracker, the single-carrier DPSK module, the differential-OFDM residue), the three authoritative
+docs still named code that is gone, pointed file:line references at the wrong lines, and stated
+behaviour the code no longer has. A wrong 🟢/🔴 in the map causes a wrong deletion later.
+
+**Method:** a script (kept outside the repo) extracted every backticked identifier, `ULTRA_*` knob, flag
+and `file`/`file:line` reference and checked each against the tree at ff0a7326: the identifier exists in
+src/include/tools/tests (and not only in comments or tests), the file exists, a file:line lands within a
+few lines of the named thing, and a knob named as live is still read by `getenv` in src/tools. Every
+flagged row was then read by hand against the code; the line refs were re-derived from the definitions.
+
+| File | References checked | Broken | Fixed |
+|---|---|---|---|
+| CLAUDE.md | 257 | 28 | 28 |
+| docs/INVARIANTS.md | 507 | 20 | 20 |
+| docs/MODEM_INFRASTRUCTURE_MAP.md | 2652 | ~180 | ~180 |
+
+The remaining flagged rows (~460 in the map) are intentional history: rows and register items that
+record a deletion by name, CTest names, other-doc names in §8, shorthand (`_RATE`, `kRungIdx*`).
+
+**Notable corrections:**
+- CLAUDE.md, CRITICAL RULES (factually broken references only): the MC-DPSK invariants named
+  `rxDecodeDPSK()` / `mc_dpsk_demodulator_->reset()` / `frame.cfo_hz` (replaced by StreamingDecoder
+  2026-01-28): now `MCDPSKWaveform::process` → `setChirpDetected` per frame and
+  `setFrequencyOffset(decode_cfo)` before every demod. The CFO feedback rule pointed at
+  `streaming_decoder.cpp`; the feedback is `cfo_tracker_.ingestPilotCfo` in `streaming_ofdm_decode.cpp`
+  and `streaming_burst_interleave.cpp`. Important Rules: the `ULTRA_BURST_TRANSPORT` opt-out is gone
+  (2026-06-02), not "slated for removal".
+- CLAUDE.md, behaviour: the MC-DPSK window is 1–3 (`kMcDpskMaxWindow`, the round-trip-safe cap since
+  2026-07-01), not 1–5 (three places; the map twice); MC-DPSK DATA is the compact frame, not variable
+  sequential codewords; the ConnectSnrPool admits data-aided MC-DPSK AND OFDM_BROADBAND wire readings;
+  `kOfdmLegacyAnchorScaleOffsetDb` (8.70 dB) has one consumer, not three; `WaveformFactory::create(OFDM_CHIRP)`
+  (the 512/30 default geometry) DOES have a live caller, `StreamingDecoder::setMode` on a switch into
+  OFDM, before ModemEngine hands the decoder the session config; `ULTRA_MCDPSK_RATE_ADAPT` /
+  `_COMPACT_FRAME` / `ULTRA_LATENT_ANCHORS` marked frozen/deleted; stale file:line refreshed
+  (`rx_filter_`, presets, `frame_v2.hpp`), `channel_equalizer.cpp` → `_pilot`, `src/psk` single-carrier
+  and the DD tracker named as deleted.
+- INVARIANTS.md: INV-SIM-AWGN-001 and INV-CFO-001 locations (the equalizer split, the CFO tracker);
+  INV-TONE-ACK-004 described an ABSOLUTE candidate floor that has been noise-referenced since 2026-11-10;
+  INV-SNR-PAPR-001's prior is -2.9 dB under peak control (1.0 dB only with it off); INV-MOD-002 claimed
+  OFDM_CHIRP is DQPSK without pilots and MC-DPSK always DQPSK; deleted switches noted on
+  INV-TONE-ACK-002/005, INV-SCO-001, INV-DESC-WINDOW-001, INV-NARROW-ENTRY-001; renamed
+  `setFixedFrameCodewords`, test `EvmRateSelector`. No invariant lost its mechanism (none RETIRED).
+- Map, wrong classes: QAM32/QAM64 were 🔴 "no auto rung reaches them" (the climb reaches 32QAM R2/3 and
+  64QAM R2/3-R3/4); the legacy PAPR clip was 🟡 PARKED (it never clips: it returns for every coherent
+  modulation); the settling lead-in fill was 🟡 EXPERIMENTAL (on every chirpless group start); the tone
+  ACK encoder 🟡 (every session). Deleted rows marked: §1 DD phase corrections, §2 short re-anchor
+  preamble (2026-05-31), §3 BurstInterleaver and the ARQ-profile invariant (2026-11-29, RETIRED), the
+  never-implemented DataFrame rate flags (bits 6-7 are the move epoch). ~130 file:line refs refreshed;
+  knobs frozen 2026-11-28/29 marked (`ULTRA_SCO_TRACK`, `ULTRA_BURST_DESCRIPTOR`,
+  `ULTRA_DESCRIPTOR_*`, `ULTRA_COHERENT_PAPR_DB`, `ULTRA_LTS_*`); six live tool knobs added to §6
+  (`ULTRA_EXPERT_PHY`, `ULTRA_LOG_LEVEL`, `ULTRA_MEASURE_BURST_*`, `ULTRA_CHEST_NMSE_DUMP`,
+  `ULTRA_CHEST_DELAY_SCAN`); §7 item 5e; §8 lists the other docs still naming deleted items
+  (CFO_CORRECTION_FLOW, QUALITY_AUDIT, COVERAGE_MAP, PROTOCOL_V2, BUILD_SYSTEM, and design notes).
+
+**Code leftovers (behaviour-neutral):**
+- `StreamingDecoder::isRunning` deleted (no caller; a same-named `TNCServer::isRunning` hid it).
+- `AudioEngine::setOutputGain` / `output_gain_` folded: all four calls passed 1.0f; the output callback
+  writes the queued sample (`x * 1.0f == x`). The empty `if (first_render) {}` residue around one call
+  went with it.
+- `ofdm::stillFrameMaxMotion` deleted: no caller at all, not even a test. The static_assert in
+  `connection_policy.hpp` keeps its check, with a message that no longer names it.
+- `AudioRing::boundedCapacitySamples`: the `/2` stays (the RX ring's maximum stays 64 Mi samples), now
+  with a comment saying why. It does not bind: every session asks 48 kHz x 600 s = 28.8 M samples.
+
+**Verified:**
+- Build clean, no new warnings (29 linker warnings before and after, no compiler warning).
+- ctest 129/129 (`-E "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`).
+- Replay corpus IDENTICAL (15 cases, 30 bundles) against a baseline built from ff0a7326.
+
+---
+
 ## 2026-12-05: a forced modulation the OFDM band cannot carry is committed as what it carries (BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT)
 
 **Broken:** a forced DQPSK/D8PSK profile, or QAM256, could commit itself to an OFDM session. Entry

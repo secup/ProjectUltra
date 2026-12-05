@@ -796,7 +796,8 @@ inline uint8_t narrowRungCap(bool steady_channel = false) {
 // 0.43 (min 0.32). An unmeasured frame (< 0) proves nothing.
 inline constexpr float kSteadyMaxWithinFrameDipDb = 1.0f;
 inline float steadyMaxTemporalCv() { return 1.0f - std::pow(10.0f, -kSteadyMaxWithinFrameDipDb / 20.0f); }
-static_assert(kSteadyMaxWithinFrameDipDb == 1.0f, "ofdm::stillFrameMaxMotion() is the same 1 dB dip");
+static_assert(kSteadyMaxWithinFrameDipDb == 1.0f,
+              "the measured temporal CVs above are for a 1 dB dip: re-measure before changing it");
 inline bool withinFrameSteady(float group_max_temporal_cv) {
     return group_max_temporal_cv >= 0.0f && group_max_temporal_cv <= steadyMaxTemporalCv();
 }

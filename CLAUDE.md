@@ -26,9 +26,9 @@ other cases bolted on with `if (mod == X)` special-cases — instead of being
 coherence time/bandwidth) so it is correct for the whole family by construction.
 
 The canonical case is the decision-directed (DD) channel tracker — literally
-named `dd_qam16_*`, built for 16QAM, 8PSK bolted on, and it silently corrupts the
+named `dd_qam16_*`, built for 16QAM, 8PSK bolted on, and it silently corrupted the
 8PSK channel estimate on fading (BUG-8PSK-001). The naming was the tell. (Measured 2026-12-04 against
-the two-sided Wiener pilot interpolation, it no longer earned its place anywhere and was deleted.)
+the two-sided Wiener pilot interpolation, it no longer earned its place anywhere and was deleted, 3d681d3b.)
 
 **Rule:** every non-trivial change must be **modulation- and channel-adaptive by
 design**. Each constant must be either genuinely geometry/probability-independent
@@ -58,8 +58,12 @@ results; see docs/CHANGELOG.md):
 - **ALWAYS `| tee /tmp/...log`** — runs take minutes; full output needed for debugging.
 
 **MC-DPSK invariants:**
-- ALWAYS call `mc_dpsk_demodulator_->reset()` at start of `rxDecodeDPSK()`
-- ALWAYS call `setCFO(frame.cfo_hz)` to reset CFO accumulation between frames
+- ALWAYS start every MC-DPSK frame from fresh demodulator state: `MCDPSKWaveform::process()` calls
+  `setChirpDetected(cfo)` (GOT_CHIRP, sample buffer cleared; `processGotChirp` restarts the CFO
+  correlator and re-seeds the differential reference). (`rxDecodeDPSK()` / `mc_dpsk_demodulator_->reset()`
+  were replaced by StreamingDecoder 2026-01-28, 939f2bee.)
+- ALWAYS set the frame's CFO before each demod (`waveform_->setFrequencyOffset(decode_cfo)` -> `setCFO`,
+  `StreamingDecoder::decodeCurrentFrame`) to reset CFO accumulation between frames
 - CFO from chirp detection is TRUSTED over training-based CFO estimation
 
 **OFDM CFO invariants (full detail: `docs/CFO_CORRECTION_FLOW.md`):**
@@ -74,7 +78,7 @@ results; see docs/CHANGELOG.md):
   beyond the LTS correction's 5 Hz phantom bound and killed the link (BUG-CFO-REVOKE-TO-ZERO)
 - "CFO measured" is a flag, never `|cfo| > ε`: a peer at 0 Hz is measured (BUG-PEER-CFO-ZERO-SENTINEL —
   the gates' fixed 7.3 Hz dial hid a 0 Hz session getting no CFO reference). Run CFO A/Bs at 0 Hz too
-- NEVER remove the feedback in `ofdm_chirp_waveform.cpp:process()` or `streaming_decoder.cpp` — without it, wrong chirp CFO re-injects every frame → progressive phase drift → CW failures
+- NEVER remove the feedback in `ofdm_chirp_waveform.cpp:process()` or the StreamingDecoder's (`cfo_tracker_.ingestPilotCfo` in `streaming_ofdm_decode.cpp` and `streaming_burst_interleave.cpp`) — without it, wrong chirp CFO re-injects every frame → progressive phase drift → CW failures
 - Soundcard clock drift: burst members are sliced at stride + the session drift model (`sync/sco_tracker.hpp`, INV-SCO-001); NEVER re-slice a member from its own LTS timing estimate (§14.25: lost ~50 % of bursts on fading)
 
 **Testing invariants:**
@@ -94,7 +98,7 @@ results; see docs/CHANGELOG.md):
 The modem has distinct operating modes selected by SNR/channel. **Never mix their machinery.**
 
 ### Mode 1: MC-DPSK (below wide-OFDM floor, or heavy fading)
-- Constellation changes during the session (2026-11-11, `ULTRA_MCDPSK_RATE_ADAPT`, INV-MCDPSK-RATE-001):
+- Constellation changes during the session (2026-11-11, INV-MCDPSK-RATE-001; the only path since its switch `ULTRA_MCDPSK_RATE_ADAPT` was frozen 2026-11-29, 8fe92b8f):
   the receiver commands 16-FSK/16-FSK-F/DQPSK in each tone ACK (rung words 13/14/15; 16-FSK-F = 16-FSK
   with half-length compact frames, DBPSK's rate, the middle rung since 2026-11-23), the sender switches
   between bursts (and drops a rung on a retransmission timeout), the receiver re-demodulates a failed
@@ -107,13 +111,13 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
   same code rate (`tools/lowsnr_floor`). The handshake uses it too: a CONNECT retry (and the answer to
   an M-FSK CONNECT) is one R1/2 codeword over 16-FSK, the same 162-symbol span as the DBPSK CONNECT
   (`gui/modem/handshake_mfsk.hpp`); the receiver tries the span both ways.
-- DATA frames in a session are compact (2026-11-11, `ULTRA_MCDPSK_COMPACT_FRAME`, INV-MCDPSK-FRAME-001):
+- DATA frames in a session are compact (2026-11-11, INV-MCDPSK-FRAME-001; the only path since its switch `ULTRA_MCDPSK_COMPACT_FRAME` was frozen 2026-11-29, 8fe92b8f):
   one turbo codeword of the session's codewords x 648 bits, 4-byte header, CRC seeded from the two
   callsign hashes; fixed length, so a failed frame no longer ends the burst. Control frames stay v2.
 - Fast first CONNECT (2026-12-04; auto is the only behaviour since its switch `ULTRA_FAST_HANDSHAKE` was deleted the same day): when the PONG read >= 6 dB the
   initiator's first CONNECT is one R1/2 codeword on DBPSK (half the symbols); retries robust, replies mirror,
   every receiver tries it (INV-HANDSHAKE-FAST-001). Connect 14.4 -> 11.0 s wideband, 24.9 -> 18.0 s 500 Hz.
-- Multi-Carrier DPSK + chirp sync. ARQ selective-repeat with a **timing-derived window (1–5)** via `mcDpskWindowSizeForTiming` (not fixed window=1). Variable CWs, simple sequential. Control frames 20 B encoded as-is (no patching). Interleaving: NONE. Preamble: ALWAYS full chirp (no light sync). Key: `decodeMCDPSKFrame()` in streaming_decoder.cpp.
+- Multi-Carrier DPSK + chirp sync. ARQ selective-repeat with a **timing-derived window (1–3, capped by `kMcDpskMaxWindow`)** via `mcDpskWindowSizeForTiming` (not fixed window=1). DATA frames are compact (see above); the variable-codeword v2 DATA chain was deleted 2026-12-04. Control frames 20 B encoded as-is (no patching). Interleaving: NONE. Preamble: ALWAYS full chirp (no light sync). Key: `decodeMCDPSKFrame()` in `streaming_mcdpsk_decode.cpp`.
 
 ### Mode 2: OFDM (wideband; entry floors: AWGN 0.5, Good 2.0, Moderate 14 dB on the PAPR-judged selection SNR, re-measured 2026-12-01 on the peak-limited TX; ITU Poor reads as Good and enters OFDM)
 - OFDM + chirp sync (Schmidl-Cox removed as a mode, and its demodulator code with it, R3 2026-12-04; the warm-LTS detector `OFDMChirpWaveform::detectDataSync` computes its own S-C-style LTS-pair correlation). ARQ selective-repeat: **window 16 (`kCoherentWideOFDMWindowFrames`) at coherent rates ≥R2/3, else 8 (`kWideOFDMWindowFrames`)** (`connection_policy::ofdmWindowSize`; the differential DQPSK/D8PSK window branch was deleted 2026-12-05). Fixed-CW data frames (cw x 648 air bits), 1-CW LDPC control (fast ACK). Preamble: light (LTS only) for data after handshake; since 2026-11-09 group starts carry NO chirp (the only mode since 2026-12-04, R15) — the receiver finds each burst descriptor by frame-structure detection (chirp only at connect, the first groups and an RTO resend) — and data frames are ONE turbo codeword, the only OFDM data-frame code (the LDPC data frame - N LDPC codewords, frame + channel interleaved - and `ULTRA_DATA_FEC` were deleted 2026-12-04). Since 2026-11-12 a session's data frames
@@ -183,14 +187,14 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
    Crossings rest on evidence: the sender crosses down only at a round's timeout with the peer unheard
    for two rounds; the receiver crosses up only on a reading from the acknowledged burst that carries
    a physical SNR.
-5. `enterConnected()` → `configureArqForCurrentDataMode()` sets ARQ window per mode: MC-DPSK timing-derived 1–5, OFDM_NARROW two bursts (4 at the default 8-codeword frame; a burst is 2), wideband OFDM 16 at coherent rates ≥R2/3, else 8. (`BurstStopAndWaitController` was removed 2026-06-06 and `StopAndWaitARQ` 2026-12-04: `SelectiveRepeatARQ` is the only ARQ.)
+5. `enterConnected()` → `configureArqForCurrentDataMode()` sets ARQ window per mode: MC-DPSK timing-derived 1–3, OFDM_NARROW two bursts (4 at the default 8-codeword frame; a burst is 2), wideband OFDM 16 at coherent rates ≥R2/3, else 8. (`BurstStopAndWaitController` was removed 2026-06-06 and `StopAndWaitARQ` 2026-12-04: `SelectiveRepeatARQ` is the only ARQ.)
 6. StreamingEncoder/Decoder check `mode_`; `isOFDMMode()` unifies the OFDM family.
 
 ### NEVER MIX THESE:
 - MC-DPSK frames through OFDM encoder (corrupts control frames)
 - OFDM interleaving on MC-DPSK data
 - Light preamble with MC-DPSK
-- OFDM's large SR window (8/16) on MC-DPSK — MC-DPSK uses its own timing-derived 1–5 window, not OFDM's window rule (`ofdmWindowSize`)
+- OFDM's large SR window (8/16) on MC-DPSK — MC-DPSK uses its own timing-derived 1–3 window, not OFDM's window rule (`ofdmWindowSize`)
 
 ---
 
@@ -229,15 +233,17 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
   selector use receiver in-band SNR (3 kHz). Rate selection accepts
   IDLE_IN_BAND, OFDM_BROADBAND, and MCDPSK_IN_BAND (`acceptsRateSelectionSNR`);
   the PRIMARY connect-time input is the data-aided MCDPSK_IN_BAND estimator
-  (only it populates the ConnectSnrPool entry pick). Every estimator has a
+  (with the OFDM_BROADBAND wire readings, the only sources `ConnectSnrPool::addReading` admits to the
+  entry pick). Every estimator has a
   calibration CTest (ChannelIdleNoiseSNRCalibration, MCDPSKSnrCalibration,
   OFDMSnrCalibration); the OFDM estimator was recalibrated 2026-07-07 and
-  three consumers ride `kOfdmLegacyAnchorScaleOffsetDb` until re-measured
+  one consumer (the burst channel observation, `modem_protocol_binding.hpp`) rides
+  `kOfdmLegacyAnchorScaleOffsetDb` (8.70 dB) until re-measured
   (docs/SNR_CALIBRATION_HANDOFF_2026_07_08.md §3).
 - AWGN calibration: `SimulatedChannel` AWGN sized from `encodePing()` in-band RMS
   `0.3048` — a NOISE-REFERENCING CONVENTION defined over the 50-2950 Hz band, **not** a filter
-  in the RX signal path: `rx_filter_` is constructed (`modem_engine.cpp:325`) and reset
-  (`:332`) but never applied anywhere; only `tx_filter_` is (`:763`). Verified 2026-07-26. OTASim dial offset: `gui_qso_scenario.sh
+  in the RX signal path: `rx_filter_` is constructed (`modem_engine.cpp:175`) and reset
+  (`:182`) but never applied anywhere; only `tx_filter_` is (`:890`). Verified 2026-07-26 (lines 2026-12-05). OTASim dial offset: `gui_qso_scenario.sh
   --cfo-hz D` (ALPHA hears −D, BRAVO +D) via the streaming `FrequencyShiftChannelModel`
   (4097-tap Hilbert pair, chunk-invariant); `WattersonChannel::applyCFO` is block-wise (FFT per
   call) and is NOT used by OTASim. The GUI gate ran with 0 Hz CFO on every link until 2026-11-08.
@@ -257,7 +263,7 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
   peak-limited TX (INV-SNR-PAPR-001, `ULTRA_PAPR_SNR_CORRECTION`; set it to 0 on a bench whose noise
   tracks the signal). Before blaming a waveform's PAPR, record the TX (`--record`) and find which
   symbol sets the burst's peak.
-- Per-symbol pilot tracking is active in `channel_equalizer.cpp` (LS pilot H update,
+- Per-symbol pilot tracking is active in `channel_equalizer_pilot.cpp` (LS pilot H update,
   alpha-smoothed, residual CFO + timing recovery; pilots ~every 10 carriers). The Wiener time
   interpolation is TWO-SIDED since 2026-12-03 (the only path since 2026-12-04, `ULTRA_WIENER_SMOOTHING` deleted): every pilot of a
   frame enters the history before its symbols are equalized (`prefillWienerPilots`), so cells are
@@ -271,7 +277,7 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
   keeps its averaging (AWGN 20 64QAM again, 710 -> 800 bps).
 - **Recommendation:** OFDM_CHIRP (coherent; the OFDM band has no DQPSK); rate auto - the connect
   pick from `kWideCoherentLadder`, then the receiver's rung commands.
-- **OFDM_COX:** REMOVED — enum value `0x00` is reserved (`frame_v2.hpp:30` "formerly
+- **OFDM_COX:** REMOVED — enum value `0x00` is reserved (`frame_v2.hpp:31` "formerly
   OFDM_COX — removed"); it was a Schmidl-Cox experiment never auto-selected and is **not
   selectable**. Its code (S-C preamble generator, `OFDMDemodulator::process()` search, the
   `ofdm_sync.cpp` correlation helpers) was deleted 2026-12-04 (R3): warm-LTS sync never used it,
@@ -388,7 +394,7 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
   — what must NOT be over-cut). The map's §7 covers all cleanup (incl. consolidate/rename);
   REMOVAL_BACKLOG is the focused *deletion* tracker. Burst transport is THE OFDM-wideband
   file method — the legacy windowed-file routing + `ULTRA_BURST_TRANSPORT` opt-out are
-  slated for removal (R1), but **burst is itself selective-repeat** and `SelectiveRepeatARQ`
+  gone (opt-out removed 2026-06-02, `use_burst_transport_` inlined 2026-11-29; R1/R1b), but **burst is itself selective-repeat** and `SelectiveRepeatARQ`
   still serves MC-DPSK/narrow/control — never frame this as "remove SR-ARQ".
 
 - **Local quality gate before committing critical code:**
@@ -450,7 +456,7 @@ unvalidated on hardware" caveat.
 
 **Priority 2 (per subsystem):** `docs/CFO_CORRECTION_FLOW.md` (**CRITICAL** — 4-stage CFO, fading fix, feedback loop) · `docs/PROTOCOL_V2.md` · `docs/GUI_ARCHITECTURE.md` · `docs/AUDIO_SYSTEM.md` · `docs/CONFIGURATION_SYSTEM.md` · `docs/BUILD_SYSTEM.md` · `docs/ADAPTIVITY_AUDIT_2026_05_29.md` (subsystem adaptivity register)
 
-**Priority 2.5 (measured truth — read before theorising):** `docs/FADING_ANCHOR_MEASUREMENT_2026_07_26.md` — per-rung FER on ITU Good (= MPG). **(Its "3000 bps is a channel limit" verdict is SUPERSEDED for the current PHY:** `docs/LATENT_ANCHOR_MEASUREMENT_2026_11_08.md` measures 16QAM R2/3 at ~3.3 kbps (frame model) @24 dB Good after the measured-noise LLRs + CFO fixes, and the GUI gate reached 2660 bps @AWGN20 / 2154 mean @Good20 with `ULTRA_LATENT_ANCHORS=measured` — the rate controller, not the channel, was the gate.) Also: 8PSK R3/4's demanded fading validation was RUN and FAILED (38.9% FER @24 dB — keep it disabled), and 16QAM R2/3's Good anchor of 20.0 measures **51.4% FER** — that one wrong anchor is the mechanism behind the crater/churn behaviour. Reproduce: `tools/sweep_fading_anchors.sh`.
+**Priority 2.5 (measured truth — read before theorising):** `docs/FADING_ANCHOR_MEASUREMENT_2026_07_26.md` — per-rung FER on ITU Good (= MPG). **(Its "3000 bps is a channel limit" verdict is SUPERSEDED for the current PHY:** `docs/LATENT_ANCHOR_MEASUREMENT_2026_11_08.md` measures 16QAM R2/3 at ~3.3 kbps (frame model) @24 dB Good after the measured-noise LLRs + CFO fixes, and the GUI gate reached 2660 bps @AWGN20 / 2154 mean @Good20 with `ULTRA_LATENT_ANCHORS=measured` (the only anchor set since 2026-12-04, 64ec7c9d, knob deleted) — the rate controller, not the channel, was the gate.) Also: 8PSK R3/4's demanded fading validation was RUN and FAILED (38.9% FER @24 dB — keep it disabled), and 16QAM R2/3's Good anchor of 20.0 measures **51.4% FER** — that one wrong anchor is the mechanism behind the crater/churn behaviour. Reproduce: `tools/sweep_fading_anchors.sh`.
 
 **Priority 2.5 (rate selection truth, 2026-11-09):** `docs/EVM_RATE_SELECTION_2026_11_08.md` — a burst frame
 decodes iff its decision-directed EVM SNR clears a per-rung threshold that is the SAME on ITU Good and Moderate
@@ -500,24 +506,25 @@ mkdir build && cd build && cmake .. && make -j4
 ```
 src/gui/modem/   ModemEngine — TX/RX audio processing
 src/ofdm/        OFDM modulator/demodulator/equalizer
-src/psk/         Single/Multi-carrier DPSK
+src/psk/         Multi-carrier DPSK (the single-carrier module was deleted 2026-12-04, 9201193b)
 src/fec/         LDPC encoder/decoder
 src/protocol/    Protocol v2 (PING/CONNECT/DATA/DISCONNECT), waveform selection
 src/sync/        ChirpSync, CFO/SCO trackers, SyncController
 src/waveform/    IWaveform interface + implementations
 tools/           gui_qso_scenario.sh (faithful gate), measure_ack_fer, ota_simulator
 ```
-Key files: `src/sync/chirp_sync.hpp` (dual-chirp detect + CFO), `src/gui/modem/modem_rx_decode.cpp` (RX decode), `src/psk/multi_carrier_dpsk.hpp` (MC-DPSK), `src/ofdm/channel_equalizer_pilot.cpp` + `channel_equalizer_equalize.cpp` (pilot tracking + DD).
+Key files: `src/sync/chirp_sync.hpp` (dual-chirp detect + CFO), `src/gui/modem/modem_rx_decode.cpp` (RX decode), `src/psk/multi_carrier_dpsk.hpp` (MC-DPSK), `src/ofdm/channel_equalizer_pilot.cpp` + `channel_equalizer_equalize.cpp` (pilot tracking + Wiener interpolation + equalization; the DD tracker was deleted 2026-12-04, 3d681d3b).
 
 ## Key Specifications
 
 **CORRECTED 2026-07-29** — the old table listed "Standard = FFT 512 / 30 carriers" as
 though it were the shipped wideband geometry. It is not. Both GUI construction sites
-(`modem_engine.cpp:43`, `app.cpp:456`) use `presets::balanced()`, which inherits the
-**1024 / 59** defaults (`types.hpp:275-276`), and `StreamingDecoder` always passes an
-explicit config. 512/30 exists only in the `OFDMChirpWaveform` DEFAULT constructor
-(`ofdm_chirp_waveform.cpp:142-148`), reachable via `WaveformFactory::create(OFDM_CHIRP)` —
-no live caller found. Pinned by CTest `OFDMCarrierOrdering`.
+(`modem_engine.cpp:30`, `app.cpp:463`) use `presets::balanced()`, which inherits the
+**1024 / 59** defaults (`types.hpp:302-303`). 512/30 exists only in the `OFDMChirpWaveform` DEFAULT
+constructor (`ofdm_chirp_waveform.cpp:136-144`), reachable via `WaveformFactory::create(OFDM_CHIRP)`,
+which `StreamingDecoder::setMode` calls on a switch into OFDM (`streaming_decoder.cpp:993`); ModemEngine
+then hands the decoder the session config (`setConnectedOFDMMode`, applied at the top of the next
+`processBuffer`). Pinned by CTest `OFDMCarrierOrdering`.
 
 | Parameter | Wideband (production) | Narrowband (OFDM_NARROW) |
 |-----------|----------------------|--------------------------|

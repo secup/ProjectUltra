@@ -808,9 +808,6 @@ public:
     // Needed when switching from async decode thread to synchronous mode
     void clearShutdown() { shutdown_.store(false); }
 
-    // Check if decoder is running (not stopped)
-    bool isRunning() const { return !shutdown_.load(); }
-
     // ========================================================================
     // TONE-BURST ACK MONITOR (§15 step 4b)
     // ========================================================================

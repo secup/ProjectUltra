@@ -36,7 +36,9 @@ admission gates calibrate against impossible silence.
 - The real-HF WAV noise overlay remains an independent additive RX overlay.
 - No modem PHY threshold should be tuned against simulator silence floors.
 
-**Location:** `tools/sim/simulated_station.hpp::SimulatedChannel`.
+**Location:** `src/ota_channel_core/ota_channel_core/channel.hpp` (`SimulatedChannel`; the reference
+RMS constants in `models.hpp`). `tools/sim/simulated_station.hpp` was retired with `SimulatedStation`
+on 2026-05-30 (207a0af1).
 
 ---
 
@@ -69,9 +71,12 @@ prior's STATE (certified or not) and the measurement's own significance.
 
 **Locations:**
 - `src/sync/chirp_sync.hpp` (chirp detection)
-- `src/ofdm/channel_equalizer.cpp` (LTS residual, pilot tracking, toBaseband)
-- `src/waveform/ofdm_chirp_waveform.cpp` (feedback: `cfo_hz_ = demodulator_->getFrequencyOffset()`)
-- `src/gui/modem/streaming_decoder.cpp` (feedback: `last_cfo_.store(corrected_cfo)`)
+- `src/ofdm/channel_equalizer_lts.cpp` (LTS residual), `channel_equalizer_pilot.cpp` (pilot
+  tracking), `channel_equalizer_baseband.cpp` (toBaseband) - `channel_equalizer.cpp` was split on
+  2026-05-08 (77065550)
+- `src/waveform/ofdm_chirp_waveform.cpp` (feedback: `cfo_hz_ = corrected_cfo`, read from `demodulator_->getFrequencyOffset()`)
+- `src/gui/modem/streaming_ofdm_decode.cpp`, `streaming_burst_interleave.cpp` (feedback:
+  `cfo_tracker_.ingestPilotCfo(...)`; the tracked CFO lives in `sync::CFOTracker`, it was `last_cfo_`)
 - `src/ofdm/demodulator_impl.hpp` (chirp_cfo_estimated flag)
 
 ---
@@ -275,7 +280,8 @@ float corr_Q = sum(signal * sin(chirp_phase));  // Quadrature
 float magnitude = sqrt(corr_I*corr_I + corr_Q*corr_Q);  // CFO-invariant!
 ```
 
-**Location:** `src/sync/chirp_sync.hpp:605-628`
+**Location:** `src/sync/chirp_sync.hpp:756-789` (`computeComplexTemplateCorrelation`); the FFT path
+`detectChirpTemplateFFT` (`:496`) correlates against the complex (analytic) templates
 
 ---
 
@@ -298,7 +304,7 @@ where: cfo_to_samples = sample_rate / chirp_rate = 48000 / 4800 = 10 samples/Hz
 - Down chirp (2700→300 Hz): CFO shifts correlation peak RIGHT by CFO×10 samples
 - Total gap change = 2 × CFO × 10 samples
 
-**Location:** `src/sync/chirp_sync.hpp:439-456`
+**Location:** `src/sync/chirp_sync.hpp:336-356` (`detectDualChirp`)
 
 **cfo_to_samples depends on the chirp:** 10 samples/Hz on the wideband chirp, 96 on the narrowband
 handshake chirp (500 Hz in 1 s). A bound on a CFO-dependent timing quantity must be written in Hz and
@@ -408,8 +414,9 @@ BUG-TNC-ACK-FIXED-25MS, BUG-MCDPSK-ACK-STAIRCASE-BYPASSED).
 
 ### INV-TONE-ACK-002: Diversity is lockstep and power-combined
 
-**Rule:** the two-subband ACK (`kToneFreqHzDiversity`, `ULTRA_TONE_ACK_DIVERSITY`, default ON) is
-a wire change — both stations must run the same setting. TX sends each symbol on both subbands at
+**Rule:** the two-subband ACK (`kToneFreqHzDiversity`, on every wideband ACK; its opt-out
+`ULTRA_TONE_ACK_DIVERSITY` was deleted 2026-12-04, d062c858) is a wire change — both stations must
+run the same band plan. TX sends each symbol on both subbands at
 HALF amplitude (same peak as one tone); RX square-law combines (|X_A|^2 + |X_B|^2 per tone) and
 the monitor's ideal-peak reference is scaled by 1/sqrt(2). The offset is derived (minimax of
 cos^2(pi df tau) over the ITU delays, IMD3 out of band) — pinned by `ToneBurstAckPayload`
@@ -426,11 +433,14 @@ offset cost the 100 ms rung > 6 dB. **Test:** `StreamingDecoderToneBurstMonitor`
 100 ms ACK at -4 dB: tracker +7.3 decodes 10/10, -7.3 decodes 0/10 — the sign is pinned) and
 `ToneBurstAckWatterson` (`cfo_*` cells).
 
-### INV-TONE-ACK-004: Timing candidates are lobe maxima above an ABSOLUTE floor
+### INV-TONE-ACK-004: Timing candidates are lobe maxima above a noise-referenced floor
 
 **Rule:** `detectAndDecode` tries the local maxima of the coarse Costas statistic, strongest
-first, while above the caller's absolute floor (the monitor: `min_peak_fraction` x
-`idealCostasPeak`), within the distinct-candidate budget. Never gate candidates on a statistic of
+first, while above the floor, within the distinct-candidate budget. Since 2026-11-10 (195d6da1,
+BUG-RX-ABSOLUTE-LEVEL) the floor is `noiseRatioFloor()` x the noise-only expectation of the Costas
+statistic measured at the tones (`costasNoiseStatistic`; the monitor sets it per pass from
+`toneAckNoiseRatioFloorFor`); the monitor's absolute floor is gone (`min_peak_fraction` x `idealCostasPeak`),
+and `min_candidate_peak` remains only as an optional absolute floor for tests and tools. Never gate candidates on a statistic of
 the window itself (average, median): the ACK fills most of a tail window, so such a gate admits
 only the global maximum, and a payload containing the Costas sequence (~10 % of payloads) then
 loses its ACK whenever the alias outscores the preamble (BUG-TONE-ACK-CLEAN-MISS).
@@ -455,7 +465,8 @@ not END before the sender's resend of the last framed group (`anchoredBackstopRe
 window is timed from the anchor's training start), and drops its pending delayed SACK: no sensor here
 sees a resend's first ~1.5 s. And a DEFERRED asynchronous ACK is dropped, at every poll, once keying it
 could not end before the sender's resend of the group whose anchor this end accepted
-(`deferredToneAckCannotEndBeforeResend`, GUI and TNC alike; BUG-DEFERRED-ACK-INTO-RESEND). `ULTRA_ASYNC_ACK_NOVELTY=0` applies the age rule to every ACK (and the
+(`deferredToneAckCannotEndBeforeResend`, GUI and TNC alike; BUG-DEFERRED-ACK-INTO-RESEND). The novelty rule is the only path:
+the `ULTRA_ASYNC_ACK_NOVELTY=0` arm was deleted 2026-11-29 (8fe92b8f; it applied the age rule to every ACK, and the
 TNC's immediate drop). **Test:** `ConnectionPolicy` (`test_deferred_tone_ack_policy`).
 
 ---
@@ -797,8 +808,8 @@ own LTS timing estimate is evidence for the model, never a re-slice of that memb
 single faded frame's estimate is wrong, and per-frame re-slicing lost ~50 % of bursts (§14.25).
 The slope is applied only when significant against the between-group spread (>= 2 groups, 3
 standard errors), so a fading trend never moves a slice. The model belongs to the soundcard pair:
-reset at session end, not on the per-turnaround decoder reset. `ULTRA_SCO_TRACK=0` measures but
-never corrects.
+reset at session end, not on the per-turnaround decoder reset. Correction is the only path: the
+measure-only arm `ULTRA_SCO_TRACK=0` was deleted 2026-11-28 (be47cff0).
 
 ### INV-SNR-PAPR-001: an SNR measured on one waveform is converted before judging another
 
@@ -809,8 +820,10 @@ average power, by the station's measured TX PAPR offset. Judge OFDM candidacy an
 measured on MC-DPSK. The offset comes from the station's own normalized bursts (0 when the TX
 normalizes average power, as the default simulator does), is handed to `Connection` lock-free, and
 is disabled with `ULTRA_PAPR_SNR_CORRECTION=0` on a bench whose noise tracks the signal level.
-The prior used before the station has measured its own bursts is 1.0 dB with whitened control
-frames (`peakNormalizedOfdmBelowMcDpskPriorDb`; 3.4 dB with `ULTRA_CONTROL_WHITEN=0`); re-measure
+The prior used before the station has measured its own bursts is `peakNormalizedOfdmBelowMcDpskPriorDb`:
+1.0 dB with whitened control frames and peak control off, -2.9 dB under peak control (the default
+since 2026-11-21, `kPeakControlledOfdmBelowMcDpskDb`); it was 3.4 dB before control-frame whitening,
+whose `ULTRA_CONTROL_WHITEN=0` arm was deleted 2026-11-29 (8fe92b8f); re-measure
 it from a `--tx-model hardware --record` TX recording whenever a burst's opening content changes.
 
 ### INV-OFDM-FRAME-001: a session's OFDM DATA frame says where it sits in its physical turn
@@ -894,8 +907,8 @@ next-expected seq (the sender cannot have sent less than this end holds) or more
 era change ahead of it (an era change abandons at most the frames in flight - `abortPendingTx` moves
 the base past them and re-queues their bytes; the epoch's mod-4 distance counts the changes, 1 for
 the unanchored same-epoch case).
-`ULTRA_DESCRIPTOR_WINDOW_ANCHOR=0` turns both halves off; either end off is safe (a zero field, or
-an ignored one).
+Both halves are always on: the `ULTRA_DESCRIPTOR_WINDOW_ANCHOR=0` switch was deleted 2026-11-29
+(8fe92b8f). A zero field (no anchor) is still accepted and ignored.
 
 **Why:** a rate change that re-cuts the window starts a new era, and the sender ignores any ACK of
 another era (its seq claims were made on the old grid). Learning the era only from a decoded DATA
@@ -955,8 +968,8 @@ FrameV2 `no callsign hashes to a reserved address`.
 ```
 
 **Locations:**
-- `src/waveform/mc_dpsk_waveform.cpp:114-137`
-- `src/waveform/ofdm_chirp_waveform.cpp:141-157`
+- `src/waveform/mc_dpsk_waveform.cpp:135-168` (`MCDPSKWaveform::detectSync`)
+- `src/waveform/ofdm_chirp_waveform.cpp:489-508` (`OFDMChirpWaveform::detectSync`)
 
 ---
 
@@ -973,7 +986,7 @@ corrected_down_pos = raw_down_pos - up_correction;
 
 **Why:** The correlation peak shifts with CFO. We correct the position to get the true chirp start.
 
-**Location:** `src/sync/chirp_sync.hpp:459-461`
+**Location:** `src/sync/chirp_sync.hpp:385-389` (`detectDualChirp`)
 
 ---
 
@@ -1053,7 +1066,7 @@ void reset() {
 
 Access to shared decoder internals must stay synchronized through decoder-owned locks/atomics.
 
-**Current implementation:** bounded circular buffer in `StreamingDecoder` with mutex + condition variable coordination.
+**Current implementation:** bounded circular buffer in `StreamingDecoder` (owned by `sync::SyncRingBuffer`, `sync_controller_.ring_`, `src/sync/sync_ring_buffer.hpp`) with mutex + condition variable coordination.
 
 **Hazard:** unsynchronized pointer/state updates can produce false syncs, dropped frames, or buffer corruption.
 
@@ -1110,7 +1123,8 @@ decodes is a frame a GUI station in that state decodes.
 
 ### INV-GEOM-NARROW-001: the OFDM geometry follows the waveform inside ModemEngine (2026-11-10)
 
-**Rule:** `ModemEngine::applyOfdmGeometryFor` (from `setWaveformMode` and `setConfig`) puts
+**Rule:** `ModemEngine::applyOfdmGeometryFor` (from `setWaveformMode`;
+its other caller `setConfig` was deleted 2026-12-04, 991e9b06) puts
 OFDM_NARROW on `presets::narrowbandOFDM()` (FFT 2048, 21 carriers, 1250-1750 Hz chirp) and every
 other waveform on the configured wideband geometry, keeping the data mode. Frontends do not pick
 the geometry themselves.
@@ -1145,9 +1159,11 @@ budgeted: the ACK of an R1/4 burst arrived 0.4 s after the monitor window closed
 
 ### INV-NARROW-ENTRY-001: an entry cap applies only to a session whose rate adapts
 **Rule:** `capInitialOFDMRate` and the RX-authority first-group probe run only when
-`Connection::entryRateCapsApply()` (wideband OFDM, or any OFDM mode with `ULTRA_RATE_ADAPT=1`).
+`Connection::entryRateCapsApply()`: wideband OFDM only
+(the `ULTRA_RATE_ADAPT=1` arm that extended it to every OFDM mode was deleted 2026-11-29, 8fe92b8f).
 **Why:** both start a session below its measured pick for the rate controller to climb from; a
-narrowband session has no controller, so they pinned it at QPSK R1/2 for the whole session.
+narrowband session had no controller then, so they pinned it at QPSK R1/2 for the whole session
+(since 2026-12-03 its climb-only adaptation starts from the pick).
 **Test:** GUI gate `ULTRA_FORCE_WAVEFORM=OFDM_NARROW` at AWGN 20 dB enters at the ladder's QPSK R3/4.
 
 ### INV-TONE-ACK-BAND-001: tone ACKs stay inside the session's channel
@@ -1173,7 +1189,7 @@ fired in a dead channel and committed a needless drop at the return (22 s handsh
 after two silent rounds fired the collapse escape on the trough's rounds; a crossing abandoned a
 20 dB resend 6 s into its air (BUG-POST-CROSSING-OVERCLIMB, BUG-ESCAPE-STALE-AFTER-DEAD-CHANNEL,
 2026-11-12 QSB seed 44).
-**Test:** `EVMRateSelector`, `WaveformFollow` (`test_first_ofdm_group_climbs_one_rung`,
+**Test:** `EvmRateSelector`, `WaveformFollow` (`test_first_ofdm_group_climbs_one_rung`,
 `test_escape_needs_the_peer_heard`).
 
 ### INV-THREAD-001: state shared between the engine's threads is atomic or locked (2026-11-12)
@@ -1319,7 +1335,8 @@ stage already since BUG-MCDPSK-OTHER-RUNG-CONTROL-WAITS), and the
 first-frame look-ahead covers one DBPSK codeword (`MCDPSKWaveform::getMinSamplesForFrame`).
 **Why:** a lost ACK would otherwise leave the two ends on different constellations with no way
 back. A mid-burst change would need per-codeword trial decoding (continuation frames carry no
-preamble), and changing the codeword count aborts in-flight frames (`setFixedFrameGeometry`).
+preamble), and changing the codeword count aborts in-flight frames (`setFixedFrameCodewords`; it was
+`setFixedFrameGeometry` until 2026-12-04, 7148de7c).
 **Test:** `StreamingMCDPSK` (`TURN_REQUEST at DQPSK at a DBPSK receiver` and at a 16-FSK-F
 receiver: a control frame through `decodeMcDpskFrameAtOtherRung`, disabling the retry fails it,
 verified 2026-12-04; `compact DQPSK burst at a DBPSK receiver` and the reverse: a DATA burst through
@@ -1370,8 +1387,9 @@ set by `startMCDPSKBurstContinuation(..., next_slot_proven)` and by each continu
 frame (1.32x the noise) read as noise in about one burst out of five and a static crash in the gap
 ended bursts at any SNR; each false end lost the rest of the burst and cost a 25-45 s timeout
 (BUG-MCDPSK-FALSE-TAIL).
-**Test:** `DualListenEngine` (compact) and `DualListenEngineV2GapCrash` (v2): a static crash in the
-gap, 3 of 3 frames.
+**Test:** `DualListenEngine` (compact): a static crash in the gap, 3 of 3 frames. (Its v2 twin
+`DualListenEngineV2GapCrash` was deleted 2026-11-29, 8fe92b8f, with `ULTRA_MCDPSK_COMPACT_FRAME=0`:
+session DATA frames are always compact.)
 
 ### INV-MCDPSK-HANDSHAKE-001: handshake frames ride the control profile on both ends
 **Rule:** CONNECT, CONNECT_ACK and CONNECT_NAK go out at the MC-DPSK control profile (DBPSK R1/4,
@@ -1482,9 +1500,11 @@ arrives; a missed up-crossing backs off).
 
 **Rule:** Coherent modes (QPSK, 16QAM, 32QAM) REQUIRE pilot symbols for channel estimation. Differential modes (DQPSK, D8PSK) do NOT.
 
-**OFDM_COX:** Supports both, automatically inserts pilots for coherent modes.
-**OFDM_CHIRP:** Hardcoded to DQPSK, no pilots needed.
-**MC-DPSK:** Always DQPSK, no pilots.
+**OFDM_COX:** removed (enum `0x00` reserved; its Schmidl-Cox code was deleted 2026-12-04, R3).
+**OFDM_CHIRP / OFDM_NARROW:** coherent only, always with pilots: the differential OFDM demod was
+deleted 2026-05-31 (A3), and a forced DQPSK/D8PSK profile runs as QPSK (`ofdmCarriedModulation`,
+`include/ultra/ofdm_link_adaptation.hpp`, 2026-12-05).
+**MC-DPSK:** differential DBPSK / DQPSK, or non-coherent 16-FSK (`Modulation::MFSK16`); no pilots.
 
 ---
 

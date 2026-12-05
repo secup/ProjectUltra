@@ -20,7 +20,6 @@ namespace ofdm {
 // steadiness test, connection_policy::steadyMaxTemporalCv). NOT a Doppler-prior input: |H| is blind to
 // a residual-CFO phase rotation, and a 0.1 Hz prior on "still" frames took wideband AWGN 17 dB 16QAM
 // R3/4 from 89 to 63 decoded frames of 100 (2026-12-04, reverted).
-inline float stillFrameMaxMotion() { return 1.0f - std::pow(10.0f, -1.0f / 20.0f); }
 
 class CarrierMotionAccumulator {
 public:

@@ -374,17 +374,11 @@ Uint32 AudioEngine::getQueuedInputBytes() const {
     return SDL_GetQueuedAudioSize(input_device_);
 }
 
-void AudioEngine::setOutputGain(float gain) {
-    output_gain_ = std::clamp(gain, 0.0f, 1.0f);
-}
-
 void AudioEngine::outputCallback(void* userdata, Uint8* stream, int len) {
     AudioEngine* engine = static_cast<AudioEngine*>(userdata);
 
     float* output = reinterpret_cast<float*>(stream);
     int samples = len / sizeof(float);
-
-    float gain = engine->output_gain_.load();
 
     std::lock_guard<AudioEngineMutex> lock(engine->tx_mutex_);
 
@@ -402,7 +396,7 @@ void AudioEngine::outputCallback(void* userdata, Uint8* stream, int len) {
     for (int i = 0; i < samples; ++i) {
         float out = 0.0f;
         if (!engine->tx_queue_.empty()) {
-            out = engine->tx_queue_.front() * gain;
+            out = engine->tx_queue_.front();  // TX drive is embedded per burst: unity output
             engine->tx_queue_.pop();
         } else {
             out = 0.0f;  // Silence when no data
