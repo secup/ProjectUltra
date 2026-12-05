@@ -1430,7 +1430,16 @@ Current blockers:
 
 ## Fixed Bugs
 
-### BUG-TONEACK-EPOCH-UNPROTECTED (FIXED 2026-12-06; GUI proof pending; WIRE CHANGE) — was P3: the tone-burst era echo was the only payload field outside CRC coverage
+### BUG-TONEACK-EPOCH-UNPROTECTED (FIXED 2026-12-06; WIRE CHANGE) — was P3: the tone-burst era echo was the only payload field outside CRC coverage
+
+**Proof (2026-12-06):**
+- **TNC** `cancel,reconnect,abort` PASS. Full ctest 141/141.
+- **GUI A/B (old 4388e0b5 vs new):** even on every case:
+  - AWGN 3: 83 / 83 s.
+  - Good 5, s42 / s43 / s45 / s46: 88 / 83, 67 / 65, 69 / 71, 99 / 99 s.
+  - Good 5, the epoch-bump seed s44 (three runs): 91 / 171, 103 / 107, 126 / 114 s. The 171 s run decoded nothing between 113 and 163 s, so no ACK was sent; the ACK CRC was not involved.
+  - AWGN 20, Good 10, 500 Hz Good 10, AWGN -5 and Good -3: identical.
+- **Replay:** the three bundles whose recorded ACKs echo epoch 1-2 change, as predicted.
 
 **FIXED 2026-12-06** (CTests `ToneBurstAckPayload`, `ConnectionAdaptive`, `Protocol`). (1) The epoch bits
 40-41 are in the CRC message in both spans (`tone_burst_payload.cpp`, `payloadCrc`): appended as its two
@@ -1470,7 +1479,11 @@ coverage
   PHYSICAL ordering that cannot alias, dominating any modulo counter (~10 lines, zero wire cost).
 - Not urgent while the salvage is OFF (a stale ACK then costs at most a duplicate resend).
 
-### BUG-HALF-OPEN-FALLBACK-STALE-MFSK (FIXED 2026-12-06; GUI proof pending) — was P3: the half-open CONNECT fallback never tried a 16-FSK CONNECT retry
+### BUG-HALF-OPEN-FALLBACK-STALE-MFSK (FIXED 2026-12-06) — was P3: the half-open CONNECT fallback never tried a 16-FSK CONNECT retry
+
+**Proof (2026-12-06):** CTests (StreamingMCDPSK half-open DBPSK + 16-FSK retry, ConnectionAdaptive single replay, DualListenEngine).
+- **GUI A/B on the low-SNR handshakes (MC-DPSK -5 / Good -3):** identical (241 / 261 s).
+- **Good 5, seeds 43-46 (two runs of s44):** even.
 
 **FIXED 2026-12-06** (CTests `StreamingMCDPSK`, `ConnectionAdaptive`, `DualListenEngine`). The fallback
 (`StreamingDecoder::tryDecodePendingHandshakeMCDPSKConnect`) now reads both handshake framings over its
@@ -1508,7 +1521,12 @@ last frame that waveform processed, not the candidate. Harmless for combining (t
 same stream position as a held copy and is not stored again), but the fallback never tries its own
 span as 16-FSK.
 
-### BUG-STICKY-NARROWBAND-DETECTION (FIXED 2026-12-06; GUI proof pending) — was P2: one genuine narrowband chirp made every later PING this engine heard narrowband
+### BUG-STICKY-NARROWBAND-DETECTION (FIXED 2026-12-06) — was P2: one genuine narrowband chirp made every later PING this engine heard narrowband
+
+**Proof (2026-12-06):** a new TNC scenario, `tools/tnc_scenario.py --scenario bw_switch` (AWGN 10, seed 42), places a 500 Hz call and then a wideband call to one long-running BRAVO.
+- Before (4388e0b5): the sessions ran OFDM-NARROW then OFDM-NARROW, and the scenario FAILs.
+- After (9f707ed5): OFDM-NARROW then OFDM-CHIRP, PASS.
+- The second connect still took ~85 s; that is BUG-DISCONNECT-GRACE-DEAF-TO-PING, not this bug.
 
 **FIXED 2026-12-06** (CTest `CallBandwidth`; a GUI / TNC race is still to run, see below). The bandwidth
 is now the CALL's, decided by each chirp heard and ended with the call, in the shared code (ModemEngine,

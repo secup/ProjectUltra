@@ -10,6 +10,14 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: proof for the four triage fixes (9f707ed5, 663b466e, 93467c71, 934a09a1)
+
+- **TNC:** the new `bw_switch` scenario FAILs before (sessions OFDM-NARROW / OFDM-NARROW) and PASSes after (OFDM-NARROW / OFDM-CHIRP). `cancel`, `reconnect` and `abort` PASS.
+- **ctest:** full suite 141/141, the TNC tests included.
+- **Replay:** identical except the three bundles whose recorded ACKs echo epoch 1-2, the predicted effect of the tone-ACK CRC change (a wire change).
+- **GUI A/B (--cfo-hz 7.3):** even on every case: AWGN 3 / 20, Good 5 x5 seeds (seed 44 three times), Good 10, 500 Hz Good 10, AWGN -5, Good -3.
+- **Found on the way:** BUG-DISCONNECT-GRACE-DEAF-TO-PING. After a remote DISCONNECT the responder ignores PINGs for the whole teardown grace: 21.6 s wideband, ~69 s at 500 Hz. The TNC `reconnect` scenario's second connect takes 44 s against 11 s for the first.
+
 ## 2026-12-06: Dead state from the KNOWN_BUGS triage (four deletions, R13 closed with nothing to delete)
 
 **What was wrong.** The 2026-12-06 triage found state that is written and never read, or built and never
