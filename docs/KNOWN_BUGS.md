@@ -521,6 +521,13 @@ does not resolve either way. Decision 2026-12-01 (operator): keep 59 carriers fo
 later: two geometries, a 2.3 kHz one (~49 carriers, ~375-2672 Hz, inside a 2.4 kHz filter with
 margin) as the default or picked by measuring the link's passband, and the current 2.75 kHz one when
 both radios pass it; the TNC already receives the host's BW2300 / BW2750 commands.
+**Update 2026-12-05 (per-carrier rate selection, INV-RATE-EVM-004):** since 2026-12-04 the rate selector
+counts each carrier by what it carries, so a filter costs only the carriers' share, not a slower rung.
+GUI races 2026-12-04, 8 KB, seed 42, 59 carriers, time (s) none / FT-891 shape (352-2953) / 300-2700:
+AWGN 15 dB 52 / 51 / 51; AWGN 10 dB 62-65 / 64-66 / 66; ITU Good 15 dB 73-75 / 73 / 74 - within the
+runs' spread. The loss above is gone at these SNRs; the dense rungs at AWGN 20+ dB are not re-measured.
+Measuring the actual radios: `tools/radio_passband.py` and `docs/RADIO_BENCH_CHECKLIST.md`. Still open
+for the high-SNR case and the two-geometry design.
 
 ### BUG-SIM-NO-IMPULSIVE-NOISE (FIXED 2026-12-01) — was P3: real band noise is impulsive, the simulator's was Gaussian only
 20m in the Caribbean (FT-891, AGC off, 5 min): kurtosis 3.24, samples beyond 6 sigma 4000x the Gaussian
