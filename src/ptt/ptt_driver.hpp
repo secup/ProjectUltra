@@ -93,7 +93,6 @@ public:
     virtual RadioFrequencyState radioFrequencyState() const { return {}; }
 };
 
-const char* pttModeName(PttMode mode);
 const char* serialLineName(SerialLine line);
 const char* hamlibPttMethodName(HamlibPttMethod method);
 

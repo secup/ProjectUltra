@@ -3446,7 +3446,6 @@ bool App::startRadioRx() {
     // Main thread polls captured samples via pollRadioRx().
     audio_.setRxCallback(AudioEngine::RxCallback{});
 
-    audio_.setLoopbackEnabled(false);
     audio_.startCapture();
     if (!audio_.isCapturing()) {
         guiLog("startRadioRx: capture did not start");
@@ -3580,7 +3579,6 @@ void App::pollRadioRx() {
                            input_dev.empty() ? "Default" : input_dev.c_str());
                 } else {
                     audio_.setRxCallback(AudioEngine::RxCallback{});
-                    audio_.setLoopbackEnabled(false);
                     audio_.startCapture();
                     guiLog("pollRadioRx: hard reopened input '%s' (backend=%s)",
                            input_dev.empty() ? "Default" : input_dev.c_str(),

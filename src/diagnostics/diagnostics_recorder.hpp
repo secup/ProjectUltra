@@ -34,7 +34,6 @@ enum class FreezeReason {
 
 struct ReportOptions {
     std::string note;
-    bool include_tx_audio = false;
     bool include_callsigns = false;
 };
 
@@ -71,7 +70,6 @@ public:
     void stop();
 
     void recordRx(SampleSpan samples) noexcept;
-    void recordTx(SampleSpan samples) noexcept;
     void emit(const DiagEvent& event) noexcept;
     void emitText(const char* component,
                   const char* event,
@@ -83,21 +81,10 @@ public:
                                      bool include_callsigns = false);
     ReportPath freeze(FreezeReason reason, ReportOptions options = {});
 
-    bool isRunning() const noexcept { return running_.load(std::memory_order_acquire); }
     bool isRxAudioRecordingEnabled() const noexcept {
         return rx_audio_enabled_.load(std::memory_order_acquire);
     }
-    bool isTxAudioRecordingEnabled() const noexcept {
-        return tx_audio_enabled_.load(std::memory_order_acquire);
-    }
-    void setTxAudioRecordingEnabled(bool enabled) noexcept {
-        tx_audio_enabled_.store(enabled, std::memory_order_release);
-    }
 
-    const std::string& sessionId() const { return session_id_; }
-    std::filesystem::path diagnosticsDir() const { return diagnostics_dir_; }
-    std::filesystem::path currentJournalPath() const { return session_journal_path_; }
-    std::filesystem::path currentSummaryPath() const { return session_summary_path_; }
     std::optional<TombstoneInfo> pendingTombstone() const;
 
     bool hasAudioConsent() const;
@@ -128,8 +115,7 @@ private:
     SessionSummaryOptions summaryOptions(bool include_callsigns) const;
     std::string manifestJson(FreezeReason reason,
                              const ReportOptions& options,
-                             const AudioRingSnapshot& rx,
-                             const std::optional<AudioRingSnapshot>& tx) const;
+                             const AudioRingSnapshot& rx) const;
     std::string systemJson() const;
     std::filesystem::path makeReportPath() const;
     void cleanupStorage();
@@ -138,7 +124,6 @@ private:
     mutable std::mutex io_mutex_;
     std::atomic<bool> running_{false};
     std::atomic<bool> rx_audio_enabled_{false};
-    std::atomic<bool> tx_audio_enabled_{false};
 
     SessionMeta meta_;
     std::string session_id_;

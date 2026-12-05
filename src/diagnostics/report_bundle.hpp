@@ -20,7 +20,6 @@ struct BundleBuildInput {
     std::string manifest_json;
     std::string events_jsonl;
     std::optional<AudioRingSnapshot> rx_audio;
-    std::optional<AudioRingSnapshot> tx_audio;
     std::string config_json;
     std::string operator_log;
     std::string system_json;

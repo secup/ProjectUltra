@@ -22,17 +22,8 @@ public:
     // Open the file browser at a specific path
     void open(const std::string& start_path = "");
 
-    // Close the browser
-    void close() { visible_ = false; }
-
-    // Check if browser is open
-    bool isVisible() const { return visible_; }
-
     // Get the selected file path
     const std::string& getSelectedPath() const { return selected_path_; }
-
-    // Set file filter (e.g., ".txt", ".bin")
-    void setFilter(const std::string& filter) { filter_ = filter; }
 
     // Set title
     void setTitle(const std::string& title) { title_ = title; }
@@ -42,7 +33,6 @@ private:
     std::string title_ = "Select File";
     std::string current_path_;
     std::string selected_path_;
-    std::string filter_;
 
     struct Entry {
         std::string name;

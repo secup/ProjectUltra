@@ -24,7 +24,6 @@ class RngRoot {
 public:
     explicit RngRoot(uint64_t master_seed = 0);
 
-    uint64_t masterSeed() const { return master_seed_; }
     RngStream stream(std::string_view name, uint64_t index = 0) const;
     uint32_t childSeed(std::string_view name, uint64_t index = 0) const;
 

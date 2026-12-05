@@ -1,7 +1,7 @@
 // test_evm_snr_calibration.cpp
 //
 // Calibrates the RADIO-AGNOSTIC decision-directed EVM SNR estimator. The value under
-// test is OFDMDemodulator::getEvmSnrDb(), surfaced via StreamingDecoder: the gain-
+// test is OFDMDemodulator::takeEvmSnr(), surfaced via StreamingDecoder: the gain-
 // corrected scatter of the equalized data constellation around its own hard decisions,
 //     S_dd = Sum|decision|^2,  S_ee = Sum|eq|^2,  S_de = Sum Re(decision*conj(eq)),
 //     SNR  = S_dd / (S_dd - S_de^2/S_ee)   (best-fit scalar gain removed).

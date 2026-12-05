@@ -46,7 +46,6 @@ public:
     uint64_t eventsDropped() const noexcept {
         return dropped_events_.load(std::memory_order_acquire);
     }
-    size_t capacity() const noexcept { return capacity_; }
 
 private:
     struct Slot {

@@ -60,7 +60,6 @@ private:
         bool open(const std::filesystem::path& path);
         void write(std::span<const float> samples);
         void close();
-        uint64_t sampleCount() const { return sample_count_; }
 
     private:
         std::ofstream out_;

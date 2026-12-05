@@ -140,7 +140,6 @@ public:
     // Optional OFDM_CHIRP carrier mask. Default is all-on and preserves legacy
     // behavior; non-OFDM waveforms ignore it.
     virtual void setCarrierMask(uint64_t active_mask) { (void)active_mask; }
-    virtual uint64_t getCarrierMask() const { return UINT64_MAX; }
 
     // Optional OFDM_CHIRP CarrierLDPC v1 bit permutation. TX applies the
     // forward permutation before carrier mapping; RX applies the inverse before
@@ -236,10 +235,8 @@ public:
     virtual float getLastOFDMBroadbandSNREstimate() const { return 0.0f; }
 
     // Radio-agnostic decision-directed EVM SNR (dB) from the equalized data
-    // constellation's own error vector (feeds the EVM rate selector); non-OFDM = false.
-    virtual bool hasEvmSnrEstimate() const { return false; }
-    virtual float getEvmSnrDbEstimate() const { return 0.0f; }
-    // Consume one finalized physical-frame observation.  Non-OFDM waveforms
+    // constellation's own error vector (feeds the EVM rate selector): consume one
+    // finalized physical-frame observation.  Non-OFDM waveforms
     // never publish one.  The one-shot contract prevents an erasure path that
     // did not run the demodulator from inheriting a prior frame's value.
     virtual bool takeEvmSnrEstimate(float& /*evm_snr_db*/,

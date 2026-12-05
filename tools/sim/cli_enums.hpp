@@ -1,25 +1,16 @@
 #pragma once
 
-#include "ota_channel_core/models.hpp"
 #include "protocol/waveform_selection.hpp"
 #include "ultra/types.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <optional>
-#include <stdexcept>
 #include <string>
-
-using ChannelType = ultra::ota_channel_core::ChannelType;
 
 namespace ultra::tools::cli {
 
 enum class AllowAuto {
-    No,
-    Yes
-};
-
-enum class AllowAwgn {
     No,
     Yes
 };
@@ -59,16 +50,6 @@ inline const char* modulationChoices(
         : "dqpsk, d8psk, dbpsk, qpsk, bpsk, 8psk, qam8, qam16, qam32, qam64";
 }
 
-inline const char* waveformChoices() {
-    return "mc_dpsk, dpsk, ofdm_chirp, chirp, ofdm_narrow, narrow";
-}
-
-inline const char* channelChoices(AllowAwgn allow_awgn = AllowAwgn::Yes) {
-    return allow_awgn == AllowAwgn::Yes
-        ? "passthrough, awgn, good, moderate, poor, flutter"
-        : "good, moderate, poor, flutter";
-}
-
 inline std::optional<CodeRate> parseCodeRate(const std::string& value,
                                              AllowAuto allow_auto = AllowAuto::No) {
     const std::string v = normalizedToken(value);
@@ -78,13 +59,6 @@ inline std::optional<CodeRate> parseCodeRate(const std::string& value,
     if (v == "r2_3" || v == "2/3") return CodeRate::R2_3;
     if (v == "r3_4" || v == "3/4") return CodeRate::R3_4;
     return std::nullopt;
-}
-
-inline CodeRate requireCodeRate(const std::string& value,
-                                AllowAuto allow_auto = AllowAuto::No) {
-    if (auto parsed = parseCodeRate(value, allow_auto)) return *parsed;
-    throw std::invalid_argument("Unknown code rate: " + value +
-                                " (use " + codeRateChoices(allow_auto) + ")");
 }
 
 inline std::optional<Modulation> parseModulation(const std::string& value,
@@ -106,15 +80,6 @@ inline std::optional<Modulation> parseModulation(const std::string& value,
     return std::nullopt;
 }
 
-inline Modulation requireModulation(const std::string& value,
-                                    AllowAuto allow_auto = AllowAuto::No,
-                                    AllowExperimentalModulation allow_experimental =
-                                        AllowExperimentalModulation::Yes) {
-    if (auto parsed = parseModulation(value, allow_auto, allow_experimental)) return *parsed;
-    throw std::invalid_argument("Unknown modulation: " + value +
-                                " (use " + modulationChoices(allow_auto, allow_experimental) + ")");
-}
-
 inline bool isExpertOnlyModulation(Modulation mod) {
     return mod != Modulation::AUTO && mod != Modulation::DQPSK;
 }
@@ -132,37 +97,6 @@ inline std::optional<protocol::WaveformMode> parseWaveformMode(
         if (bare_ofdm == BareOFDMMode::Chirp) return protocol::WaveformMode::OFDM_CHIRP;
     }
     return std::nullopt;
-}
-
-inline protocol::WaveformMode requireWaveformMode(
-    const std::string& value,
-    BareOFDMMode bare_ofdm = BareOFDMMode::Reject,
-    AllowAuto allow_auto = AllowAuto::No) {
-    if (auto parsed = parseWaveformMode(value, bare_ofdm, allow_auto)) return *parsed;
-    throw std::invalid_argument("Unknown waveform: " + value +
-                                " (use " + waveformChoices() + ")");
-}
-
-inline std::optional<ChannelType> parseChannelType(
-    const std::string& value,
-    AllowAwgn allow_awgn = AllowAwgn::Yes) {
-    const std::string v = normalizedToken(value);
-    if (allow_awgn == AllowAwgn::Yes && (v == "passthrough" || v == "null")) {
-        return ChannelType::PASSTHROUGH;
-    }
-    if (allow_awgn == AllowAwgn::Yes && v == "awgn") return ChannelType::AWGN;
-    if (v == "good") return ChannelType::GOOD;
-    if (v == "moderate") return ChannelType::MODERATE;
-    if (v == "poor") return ChannelType::POOR;
-    if (v == "flutter") return ChannelType::FLUTTER;
-    return std::nullopt;
-}
-
-inline ChannelType requireChannelType(const std::string& value,
-                                      AllowAwgn allow_awgn = AllowAwgn::Yes) {
-    if (auto parsed = parseChannelType(value, allow_awgn)) return *parsed;
-    throw std::invalid_argument("Unknown channel: " + value +
-                                " (use " + channelChoices(allow_awgn) + ")");
 }
 
 }  // namespace ultra::tools::cli

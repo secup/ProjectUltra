@@ -56,7 +56,6 @@ public:
 
     // Create standard filters
     static FIRFilter lowpass(size_t taps, float cutoff, float sample_rate);
-    static FIRFilter highpass(size_t taps, float cutoff, float sample_rate);
     static FIRFilter bandpass(size_t taps, float low, float high, float sample_rate);
 
     // Filter a single sample (stateful)
@@ -74,33 +73,6 @@ private:
     std::vector<Sample> coeffs_;
     std::vector<Sample> delay_line_;
     size_t delay_idx_ = 0;
-};
-
-/**
- * IIR Biquad Filter
- */
-class BiquadFilter {
-public:
-    struct Coeffs {
-        float b0, b1, b2;  // Numerator
-        float a1, a2;      // Denominator (a0 normalized to 1)
-    };
-
-    explicit BiquadFilter(const Coeffs& coeffs);
-
-    // Standard filter types
-    static BiquadFilter lowpass(float freq, float q, float sample_rate);
-    static BiquadFilter highpass(float freq, float q, float sample_rate);
-    static BiquadFilter bandpass(float freq, float q, float sample_rate);
-    static BiquadFilter notch(float freq, float q, float sample_rate);
-
-    Sample process(Sample in);
-    Samples process(SampleSpan in);
-    void reset();
-
-private:
-    Coeffs coeffs_;
-    float z1_ = 0, z2_ = 0;  // State
 };
 
 /**
@@ -159,10 +131,6 @@ public:
     // Get next sample (complex exponential)
     Complex next();
 
-    // Mix signal up/down in frequency
-    std::vector<Complex> mix(SampleSpan in);
-    std::vector<Complex> mix(const std::vector<Complex>& in);
-
     // Adjust frequency
     void setFrequency(float freq);
 
@@ -183,18 +151,6 @@ float rms(SampleSpan samples);
 
 // Compute peak level
 float peak(SampleSpan samples);
-
-// Normalize to target peak level
-Samples normalize(SampleSpan samples, float target = 1.0f);
-
-// Apply window function
-enum class Window { Hann, Hamming, Blackman, Kaiser };
-Samples applyWindow(SampleSpan samples, Window type);
-std::vector<Sample> createWindow(size_t size, Window type);
-
-// Convert between linear and dB
-inline float toDb(float linear) { return 20.0f * std::log10(linear + 1e-10f); }
-inline float fromDb(float db) { return std::pow(10.0f, db / 20.0f); }
 
 } // namespace dsp
 

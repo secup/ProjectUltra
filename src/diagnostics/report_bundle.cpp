@@ -66,12 +66,6 @@ bool buildReportBundle(const BundleBuildInput& input, std::string* error) {
             return false;
         }
     }
-    if (input.tx_audio) {
-        if (!writeWavPcm16(input.staging_dir / "audio/tx_48k_s16.wav", *input.tx_audio)) {
-            if (error) *error = "write tx wav failed";
-            return false;
-        }
-    }
 
     std::vector<std::string> rels = {
         "manifest.json",
@@ -83,7 +77,6 @@ bool buildReportBundle(const BundleBuildInput& input, std::string* error) {
         "replay/README.md",
     };
     if (input.rx_audio) rels.push_back("audio/rx_48k_s16.wav");
-    if (input.tx_audio) rels.push_back("audio/tx_48k_s16.wav");
     std::sort(rels.begin(), rels.end());
 
     fs::create_directories(input.output_path.parent_path(), ec);

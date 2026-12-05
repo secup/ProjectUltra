@@ -422,18 +422,6 @@ std::string compactModeLabel(const ModeSpec& mode) {
     return out.str();
 }
 
-std::string modeLabel(const ModeSpec& mode) {
-    std::ostringstream out;
-    out << compactModeLabel(mode);
-    if (mode.has_cw_count) {
-        out << " cw=" << mode.cw_count;
-    }
-    if (mode.has_connected) {
-        out << (mode.connected ? " connected" : " disconnected");
-    }
-    return out.str();
-}
-
 std::string frameOutcomeLabel(const FrameObservation& frame) {
     if (frame.t_ms < 0 && !frame.has_frame_seq && frame.frame_type.empty() &&
         frame.cw_ok < 0 && frame.cw_failed < 0) {

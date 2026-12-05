@@ -65,7 +65,6 @@ public:
     void closeOutput();
     void closeInput();
     bool hasOutputDevice() const { return output_device_ != 0; }
-    bool hasInputDevice() const { return input_device_ != 0; }
 
     // SDL's live endpoint count for one direction (hotplug-maintained, no device I/O).
     // -1 when the audio subsystem is not initialized or the backend cannot tell.
@@ -84,24 +83,13 @@ public:
     std::vector<float> getRxSamples(size_t max_samples);
     size_t getRxBufferSize() const;
 
-    // Loopback mode: TX samples feed directly to RX
-    void setLoopbackEnabled(bool enabled) { loopback_enabled_ = enabled; }
-    bool isLoopbackEnabled() const { return loopback_enabled_; }
-
     // Input capture backend selection (for Linux USB edge cases)
     void setInputCaptureMode(InputCaptureMode mode) { input_capture_mode_ = mode; }
-    InputCaptureMode getInputCaptureMode() const { return input_capture_mode_; }
     bool isInputQueueMode() const { return input_queue_mode_; }
-
-    // Loopback channel simulation
-    void setLoopbackSNR(float snr_db) { loopback_snr_db_ = snr_db; }
-    float getLoopbackSNR() const { return loopback_snr_db_; }
-    void resetNoiseSeed() { noise_seed_ = 12345; }  // Reset noise to deterministic start
 
     // Playback control
     void startPlayback();
     void stopPlayback();
-    bool isPlaying() const { return playing_; }
 
     // Capture control
     void startCapture();
@@ -116,7 +104,6 @@ public:
     Uint32 getQueuedInputBytes() const;
 
     // Audio parameters
-    int getSampleRate() const { return sample_rate_; }
     // Override the SDL2 period size (samples per callback). Must be called
     // before openInput/openOutput. Larger = more jitter cushion, more latency.
     void setBufferSize(int n) { if (n >= 64 && n <= 16384) buffer_size_ = n; }
@@ -124,15 +111,9 @@ public:
 
     // Audio level metering
     float getInputLevel() const { return input_level_; }
-    float getOutputLevel() const { return output_level_; }
-
-    // Input gain control (0.0 to 2.0, default 1.0)
-    void setInputGain(float gain) { input_gain_ = gain; }
-    float getInputGain() const { return input_gain_; }
 
     // Output gain control (0.0 to 1.0, default 1.0)
     void setOutputGain(float gain);
-    float getOutputGain() const { return output_gain_; }
 
     // Callback for when RX has data ready
     using RxCallback = std::function<void(const std::vector<float>&)>;
@@ -143,9 +124,7 @@ private:
     static void outputCallback(void* userdata, Uint8* stream, int len);
     static void inputCallback(void* userdata, Uint8* stream, int len);
 
-    // Add noise for loopback channel simulation
-    void addChannelNoise(std::vector<float>& samples);
-    void appendCapturedSamples(const float* input, size_t samples, float gain);
+    void appendCapturedSamples(const float* input, size_t samples);
 
     SDL_AudioDeviceID output_device_ = 0;
     SDL_AudioDeviceID input_device_ = 0;
@@ -161,12 +140,7 @@ private:
     std::vector<float> rx_buffer_;
     mutable AudioEngineMutex rx_mutex_;
 
-    // Loopback settings
-    std::atomic<bool> loopback_enabled_{false};
-    std::atomic<float> loopback_snr_db_{25.0f};
-
     // State
-    std::atomic<bool> playing_{false};
     std::atomic<bool> capturing_{false};
     std::atomic<bool> resume_capture_after_pause_{false};
     std::atomic<bool> rx_muted_{false};  // Prevent RX callback from firing during TX
@@ -214,15 +188,9 @@ private:
     RxCallback rx_callback_;
     mutable AudioEngineMutex rx_callback_mutex_;
 
-    // Random generator for noise
-    uint32_t noise_seed_ = 12345;
-
     // Audio level metering (RMS, 0.0-1.0)
     std::atomic<float> input_level_{0.0f};
-    std::atomic<float> output_level_{0.0f};
 
-    // Input gain (0.0 to 2.0, default 1.0)
-    std::atomic<float> input_gain_{1.0f};
     float input_dc_x_prev_ = 0.0f;
     float input_dc_y_prev_ = 0.0f;
 

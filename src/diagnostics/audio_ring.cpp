@@ -108,9 +108,8 @@ size_t AudioRing::boundedCapacitySamples(int sample_rate, int seconds) {
     return std::min(requested, max_samples);
 }
 
-void AudioRing::reset(int sample_rate, int rx_window_seconds, int tx_window_seconds) {
+void AudioRing::reset(int sample_rate, int rx_window_seconds) {
     rx_.reset(boundedCapacitySamples(sample_rate, rx_window_seconds), sample_rate);
-    tx_.reset(boundedCapacitySamples(sample_rate, tx_window_seconds), sample_rate);
 }
 
 bool writeWavPcm16(const std::filesystem::path& path, const AudioRingSnapshot& audio) {

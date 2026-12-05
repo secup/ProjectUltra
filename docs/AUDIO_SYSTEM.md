@@ -52,7 +52,6 @@ ProtocolEngine
 mic / rig audio input
   -> AudioEngine::inputCallback() [SDL input thread]
      - DC blocker: y[n] = x[n] - x[n-1] + 0.995*y[n-1]
-     - input gain
      - RMS meter update
      - append to AudioEngine rx_buffer_
      - invoke rx_callback_ (unless muted)
@@ -74,24 +73,6 @@ mic / rig audio input
 
 Notes:
 - `ModemEngine` keeps `MAX_PENDING_SAMPLES` as a guard constant, but RX decode is handled by `StreamingDecoder`.
-- Loopback TX->RX also writes through `AudioEngine::rx_buffer_` with the same 96,000-sample cap.
-
----
-
-## Loopback Simulation
-
-Used for local testing without radio hardware.
-
-```cpp
-audio_.setLoopbackEnabled(true);
-audio_.setLoopbackSNR(15.0f);
-```
-
-Behavior:
-1. TX samples are queued normally.
-2. A Box-Muller AWGN stage is applied in `AudioEngine::addChannelNoise()`.
-3. Noisy samples are appended to `rx_buffer_`.
-4. Main loop / callback path consumes those samples on the next RX cycle.
 
 ---
 

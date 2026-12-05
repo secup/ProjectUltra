@@ -1455,14 +1455,6 @@ float OFDMChirpWaveform::getLastOFDMBroadbandSNREstimate() const {
     return 0.0f;
 }
 
-bool OFDMChirpWaveform::hasEvmSnrEstimate() const {
-    return demodulator_ && demodulator_->hasEvmSnr();
-}
-
-float OFDMChirpWaveform::getEvmSnrDbEstimate() const {
-    return demodulator_ ? demodulator_->getEvmSnrDb() : 0.0f;
-}
-
 bool OFDMChirpWaveform::takeFrameCarriers(FrameCarrierReadings& out) {
     return demodulator_ && demodulator_->takeFrameCarriers(out);
 }

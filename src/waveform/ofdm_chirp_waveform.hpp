@@ -66,7 +66,6 @@ public:
     Samples generateSettlingSymbols(size_t count) override;
     Samples modulate(const Bytes& encoded_data) override;
     void setCarrierMask(uint64_t active_mask) override;
-    uint64_t getCarrierMask() const override { return carrier_mask_; }
     void setCarrierLdpcInterleaverEnabled(bool enabled) override;
 
     // ========================================================================
@@ -96,8 +95,6 @@ public:
     float estimatedSNR() const override;
     bool hasLastOFDMBroadbandSNREstimate() const override;
     float getLastOFDMBroadbandSNREstimate() const override;
-    bool hasEvmSnrEstimate() const override;
-    float getEvmSnrDbEstimate() const override;
     bool takeEvmSnrEstimate(float& evm_snr_db, size_t& carrier_count) override;
     bool takeFrameCarriers(FrameCarrierReadings& out) override;
     float estimatedCFO() const override;

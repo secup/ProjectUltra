@@ -22,7 +22,6 @@ public:
     void setSeed(uint64_t seed);
     uint64_t seed() const { return seed_; }
     void setTxCFO(float cfo_hz);
-    float getTxCFO() const { return tx_cfo_hz_; }
 
     void configure(float snr_db, ChannelType channel_type = ChannelType::AWGN);
     ChannelType channelType() const { return channel_type_; }
@@ -30,9 +29,6 @@ public:
 
     void setTxBurstNormalizationEnabled(bool enabled) {
         tx_burst_normalization_enabled_ = enabled;
-    }
-    bool txBurstNormalizationEnabled() const {
-        return tx_burst_normalization_enabled_;
     }
 
     void transmitFromA(const std::vector<float>& samples);

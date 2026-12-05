@@ -9,20 +9,6 @@
 
 namespace ultra::ptt {
 
-const char* pttModeName(PttMode mode) {
-    switch (mode) {
-    case PttMode::None:
-        return "none";
-    case PttMode::Serial:
-        return "serial";
-    case PttMode::Cat:
-        return "cat";
-    case PttMode::HamlibBuiltin:
-        return "hamlib_builtin";
-    }
-    return "unknown";
-}
-
 const char* serialLineName(SerialLine line) {
     switch (line) {
     case SerialLine::DTR:

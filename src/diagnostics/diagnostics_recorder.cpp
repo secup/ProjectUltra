@@ -255,7 +255,6 @@ void DiagnosticsRecorder::start(SessionMeta meta) {
     fs::create_directories(diagnostics_dir_ / "reports", ec);
 
     rx_audio_enabled_.store(hasAudioConsent(), std::memory_order_release);
-    tx_audio_enabled_.store(false, std::memory_order_release);
     writer_stop_.store(false, std::memory_order_release);
     beginNewSessionLocked(true);
     running_.store(true, std::memory_order_release);
@@ -552,23 +551,12 @@ void DiagnosticsRecorder::flushSessionSnapshot() {
         rx.samples.clear();
     }
     (void)writeWavPcm16(session_dir / "audio" / "rx_48k_s16.wav", rx);
-    if (tx_audio_enabled_.load(std::memory_order_acquire)) {
-        (void)writeWavPcm16(session_dir / "audio" / "tx_48k_s16.wav",
-                            audio_ring_.snapshotTx());
-    }
 }
 
 void DiagnosticsRecorder::recordRx(SampleSpan samples) noexcept {
     if (running_.load(std::memory_order_acquire) &&
         rx_audio_enabled_.load(std::memory_order_acquire)) {
         audio_ring_.pushRx(samples);
-    }
-}
-
-void DiagnosticsRecorder::recordTx(SampleSpan samples) noexcept {
-    if (running_.load(std::memory_order_acquire) &&
-        tx_audio_enabled_.load(std::memory_order_acquire)) {
-        audio_ring_.pushTx(samples);
     }
 }
 
@@ -597,10 +585,6 @@ ReportPath DiagnosticsRecorder::freeze(FreezeReason reason, ReportOptions option
              "{\"requested\":true}");
 
     const AudioRingSnapshot rx = audio_ring_.snapshotRx();
-    std::optional<AudioRingSnapshot> tx;
-    if (options.include_tx_audio && tx_audio_enabled_.load(std::memory_order_acquire)) {
-        tx = audio_ring_.snapshotTx();
-    }
 
     const fs::path report_path = makeReportPath();
     const fs::path staging = diagnostics_dir_ / "staging" / session_id_;
@@ -619,10 +603,9 @@ ReportPath DiagnosticsRecorder::freeze(FreezeReason reason, ReportOptions option
     BundleBuildInput input;
     input.output_path = report_path;
     input.staging_dir = staging;
-    input.manifest_json = manifestJson(reason, options, rx, tx);
+    input.manifest_json = manifestJson(reason, options, rx);
     input.events_jsonl = events_jsonl;
     input.rx_audio = rx;
-    input.tx_audio = tx;
     input.config_json = redactConfigJson(meta_.config_json, {options.include_callsigns});
     input.operator_log = "ProjectUltra diagnostics bundle created locally.\n";
     input.system_json = systemJson();
@@ -660,8 +643,7 @@ fs::path DiagnosticsRecorder::makeReportPath() const {
 
 std::string DiagnosticsRecorder::manifestJson(FreezeReason reason,
                                               const ReportOptions& options,
-                                              const AudioRingSnapshot& rx,
-                                              const std::optional<AudioRingSnapshot>& tx) const {
+                                              const AudioRingSnapshot& rx) const {
     std::ostringstream out;
     out << "{\n"
         << "  \"schema\": 1,\n"
@@ -674,7 +656,8 @@ std::string DiagnosticsRecorder::manifestJson(FreezeReason reason,
         << (options.include_callsigns ? "true" : "false")
         << ", \"rx_audio_consent\": "
         << (rx_audio_enabled_.load(std::memory_order_acquire) ? "true" : "false")
-        << ", \"tx_audio_included\": " << (tx.has_value() ? "true" : "false") << "},\n"
+        // TX audio is never recorded; the schema keeps its tx keys.
+        << ", \"tx_audio_included\": false},\n"
         << "  \"build\": {\"version\": \"" << kBuildVersion
         << "\", \"git_commit\": \"" << kBuildGitCommit
         << "\", \"release_tag\": \"" << kBuildReleaseTag
@@ -693,12 +676,7 @@ std::string DiagnosticsRecorder::manifestJson(FreezeReason reason,
         << (rx.sample_rate > 0
              ? (rx.samples_dropped * 1000ULL) / static_cast<uint64_t>(rx.sample_rate)
              : 0ULL)
-        << ", \"tx_samples\": " << (tx ? tx->samples.size() : 0)
-        << ", \"tx_dropped_samples\": " << (tx ? tx->samples_dropped : 0)
-        << ", \"tx_start_t_ms\": "
-        << (tx && tx->sample_rate > 0
-             ? (tx->samples_dropped * 1000ULL) / static_cast<uint64_t>(tx->sample_rate)
-             : 0ULL) << "},\n"
+        << ", \"tx_samples\": 0, \"tx_dropped_samples\": 0, \"tx_start_t_ms\": 0},\n"
         << "  \"events\": {\"written\": " << events_.eventsWritten()
         << ", \"dropped\": " << events_.eventsDropped() << "}\n"
         << "}\n";

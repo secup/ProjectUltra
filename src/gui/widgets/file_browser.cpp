@@ -80,17 +80,6 @@ void FileBrowser::refreshEntries() {
                 try {
                     e.size = entry.file_size();
                 } catch (...) {}
-
-                // Apply filter if set
-                if (!filter_.empty()) {
-                    std::string ext = entry.path().extension().string();
-                    std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-                    std::string flt = filter_;
-                    std::transform(flt.begin(), flt.end(), flt.begin(), ::tolower);
-                    if (ext != flt) {
-                        continue;
-                    }
-                }
             }
 
             entries_.push_back(e);

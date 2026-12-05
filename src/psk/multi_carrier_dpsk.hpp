@@ -459,7 +459,7 @@ public:
     float getPhysicalSNRdB() const { return last_physical_snr_db_; }
 
     // Set CFO (from external estimation like dual chirp)
-    void setCFO(float cfo_hz) { cfo_hz_ = cfo_hz; cfo_initial_phase_ = 0.0f; }
+    void setCFO(float cfo_hz) { cfo_hz_ = cfo_hz; }
 
     // Set chirp detected externally (bypass internal chirp detection)
     // Call this when using external detectSync() and passing training+ref+data samples
@@ -524,14 +524,12 @@ public:
         last_physical_snr_valid_ = false;
         last_physical_snr_db_ = 0.0f;
         noise_ref_rms_ = 0.0f;
-        cfo_initial_phase_ = 0.0f;
         corr_cfo_hz_ = 0.0f;
         corr_origin_ = nullptr;
         corr_origin_phase_ = 0.0;
         corr_next_phase_ = 0.0;
         external_chirp_detected_ = false;
         chirp_position_ = -1;
-        expected_data_bytes_ = 0;
         carrier_magnitudes_.clear();
         temporal_fading_index_ = 0.0f;
         last_snr_valid_ = false;
@@ -1565,23 +1563,16 @@ private:
         size_t local_preamble = training_samples_ + ref_samples_;  // Training + ref (no chirp)
         size_t full_preamble = chirp_offset + local_preamble;
 
-        // Calculate how many samples we need
+        // Calculate how many samples we need: demodulate all remaining samples after the
+        // preamble (the header decoder determines how many codewords are present).
         size_t data_samples = 0;
-        if (expected_data_bytes_ > 0) {
-            int bits_per_symbol = config_.bitsPerSymbolTime();
-            int num_symbols = (expected_data_bytes_ * 8 + bits_per_symbol - 1) / bits_per_symbol;
-            data_samples = num_symbols * config_.samples_per_symbol;
+        if (sample_buffer_.size() > full_preamble) {
+            data_samples = sample_buffer_.size() - full_preamble;
         } else {
-            // Default: demodulate all remaining samples after preamble
-            // The header decoder will determine how many codewords are present
-            if (sample_buffer_.size() > full_preamble) {
-                data_samples = sample_buffer_.size() - full_preamble;
-            } else {
-                // Need at least 1 LDPC codeword (648 bits) minimum
-                int bits_per_symbol = config_.bitsPerSymbolTime();
-                int num_symbols = (648 + bits_per_symbol - 1) / bits_per_symbol;
-                data_samples = num_symbols * config_.samples_per_symbol;
-            }
+            // Need at least 1 LDPC codeword (648 bits) minimum
+            int bits_per_symbol = config_.bitsPerSymbolTime();
+            int num_symbols = (648 + bits_per_symbol - 1) / bits_per_symbol;
+            data_samples = num_symbols * config_.samples_per_symbol;
         }
 
         size_t total_needed = full_preamble + data_samples;
@@ -1596,7 +1587,7 @@ private:
         // group delay on every symbol window and an image on the low carriers.)
         corr_cfo_hz_ = cfo_hz_;
         corr_origin_ = sample_buffer_.data();
-        corr_origin_phase_ = cfo_initial_phase_;
+        corr_origin_phase_ = 0.0;
         LOG_DEMOD(DEBUG, "MC-DPSK: CFO %.2f Hz removed in the correlator (%zu samples)",
                   cfo_hz_, sample_buffer_.size());
 
@@ -2295,7 +2286,6 @@ private:
     Samples sample_buffer_;
     std::vector<float> soft_bits_;
     float cfo_hz_;
-    float cfo_initial_phase_ = 0.0f;  // Initial phase for CFO correction (accumulated at frame start)
     // CFO removed inside demodulateOneSymbol: value, the sample that carries phase
     // corr_origin_phase_, and the phase at the first sample after the last consumed block.
     float corr_cfo_hz_ = 0.0f;
@@ -2304,7 +2294,6 @@ private:
     double corr_origin_phase_ = 0.0;
     double corr_next_phase_ = 0.0;
     int chirp_position_;
-    size_t expected_data_bytes_ = 0;
     bool external_chirp_detected_ = false;  // True when chirp detected via external detectSync()
 
     // Per-carrier signal magnitudes (for fading detection)

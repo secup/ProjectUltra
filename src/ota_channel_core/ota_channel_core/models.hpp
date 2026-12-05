@@ -172,12 +172,10 @@ public:
                  uint64_t start_sample,
                  std::vector<float>& output) override;
 
-    float cfoHz() const { return cfo_hz_; }
     static size_t groupDelaySamples();
 
 private:
     std::unique_ptr<IChannelModel> inner_;
-    float cfo_hz_ = 0.0f;
     double phase_inc_ = 0.0;
     std::vector<CfoProfilePoint> profile_;  // non-empty: the offset follows it (channel time)
     double sample_rate_ = kDefaultSampleRate;
@@ -277,11 +275,8 @@ public:
                  uint64_t start_sample,
                  std::vector<float>& output) override;
 
-    float gainDb() const { return gain_db_; }
-
 private:
     std::unique_ptr<IChannelModel> inner_;
-    float gain_db_ = 0.0f;
     float gain_ = 1.0f;
 };
 
@@ -298,13 +293,8 @@ public:
                  uint64_t start_sample,
                  std::vector<float>& output) override;
 
-    float lowHz() const { return low_hz_; }
-    float highHz() const { return high_hz_; }
-
 private:
     std::unique_ptr<IChannelModel> inner_;
-    float low_hz_ = 0.0f;
-    float high_hz_ = 0.0f;
     std::vector<float> taps_;
     std::vector<float> history_;  // last kTaps - 1 inner output samples
     std::vector<float> scratch_;
@@ -325,8 +315,6 @@ public:
     void process(std::span<const float> input,
                  uint64_t start_sample,
                  std::vector<float>& output) override;
-
-    const std::vector<SnrProfilePoint>& profile() const { return profile_; }
 
 private:
     std::unique_ptr<IChannelModel> inner_;
@@ -461,10 +449,8 @@ public:
     std::complex<float> trueFrequencyResponse(float freq_hz) const;
     size_t multipathDelaySamples() const { return delay_samples_; }
 
-    float actualCFO() const { return actual_cfo_hz_; }
     std::complex<float> fadingTap1ForDiagnostics() const { return fading1_; }
     std::complex<float> fadingTap2ForDiagnostics() const { return fading2_; }
-    float fadingAlphaForDiagnostics() const { return fading_alpha_; }
     float fadingSigmaHzForDiagnostics() const { return fading_sigma_hz_; }
     size_t fadingSosOscillatorCountForDiagnostics() const {
         return fading1_oscillators_.size();
@@ -519,7 +505,6 @@ private:
     size_t hilbert_delay_idx_ = 0;
     size_t hilbert_delay_samples_ = 0;
     float noise_stddev_ = 0.0f;
-    float fading_alpha_ = 0.0f;
     float fading_sigma_hz_ = 0.0f;
     std::complex<float> fading1_{1.0f, 0.0f};
     std::complex<float> fading2_{1.0f, 0.0f};

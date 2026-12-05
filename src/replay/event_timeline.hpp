@@ -103,7 +103,6 @@ struct ParsedTimeline {
     std::vector<std::string> warnings;
 };
 
-std::string modeLabel(const ModeSpec& mode);
 std::string compactModeLabel(const ModeSpec& mode);
 std::string frameOutcomeLabel(const FrameObservation& frame);
 

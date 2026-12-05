@@ -81,8 +81,6 @@ public:
     // Radio-agnostic decision-directed EVM SNR (dB): measured from the scatter of the
     // equalized data constellation around its own hard decisions — no reference power,
     // no noise-shape assumption, no per-bench offset.
-    bool hasEvmSnr() const;
-    float getEvmSnrDb() const;
     // Move the just-completed frame's finalized observation to the caller.
     // One-shot by design: a later erasure/no-process path cannot reuse it.
     bool takeEvmSnr(float& evm_snr_db, size_t& carrier_count);

@@ -34,6 +34,82 @@ latent seed.
 - ctest 129/129; replay corpus IDENTICAL (no automatic session commits a modulation the band cannot
   carry).
 
+## 2026-12-05: last dead-code sweep - 87 functions in gui/tnc/sim/tools/diagnostics/dsp; three always-constant modem members folded
+
+- What was wrong: the whole-program `cppcheck --enable=unusedFunction` run (tests not counted as
+  callers) still had 187 flags outside the modem core and src/protocol (src/gui widgets and audio,
+  src/tnc, src/ptt, src/diagnostics, src/ota_channel_core, src/ota_simulator_service, src/replay,
+  src/sim, src/audio, tools/). Most were live: cppcheck missed calls from the GUI app, the TNC tool
+  and ota_simulator. The previous pass also left four follow-ups: three members that were always
+  constant and an `IWaveform` virtual family with no caller.
+- Method: each flag grep-verified across src/, include/, tools/ and tests/. Deleted only what had no
+  caller anywhere, or only tests of the primitive itself; members made constant or write-only by a
+  deletion went with it. Simulator code: only what nothing (ota_simulator, the GUI's sim client,
+  tests) reaches.
+- Deleted, 87 functions (53 flagged + 10 transitive or found alongside + 16 generic DSP + 8 core):
+  - src/diagnostics (16): `DiagnosticsRecorder::isRunning`, `sessionId`, `diagnosticsDir`,
+    `currentJournalPath`, `currentSummaryPath`, `EventBuffer::capacity`, `Pcm16Ring::capacitySamples` /
+    `sampleRate` / `samplesWritten`, `AudioRing::rxDroppedSamples`; and the TX-audio recording path,
+    which nothing ever enabled: `setTxAudioRecordingEnabled` had no caller, so `tx_audio_enabled_` was
+    always false. Gone with it: `isTxAudioRecordingEnabled`, `recordTx` (its call in the SDL output
+    callback), `AudioRing::pushTx` / `snapshotTx` / `txDroppedSamples` and the TX ring itself,
+    `ReportOptions::include_tx_audio`, `BundleBuildInput::tx_audio`. The TX ring was allocated and
+    zeroed at every session start, 600 s x 48 kHz x 2 B = 57.6 MB, and never written. The report
+    manifest is byte-identical: its tx keys are now literals (`tx_audio_included: false`, zeros).
+  - src/gui, not modem (25): `AudioEngine` `hasInputDevice`, `isLoopbackEnabled`,
+    `getInputCaptureMode`, `setLoopbackSNR` / `getLoopbackSNR`, `resetNoiseSeed`, `isPlaying`,
+    `getSampleRate`, `getOutputLevel`, `setInputGain` / `getInputGain`, `getOutputGain`. Then the
+    loopback mode: `setLoopbackEnabled` was only ever called with `false`, so the TX->RX loopback
+    branch, `addChannelNoise`, `loopback_enabled_`, `loopback_snr_db_` and `noise_seed_` went too
+    (and `sim/awgn.hpp` left the GUI build). Also `input_gain_`, always 1.0 (`x * 1.0f == x`, the
+    capture's gain stage folded), `output_level_` and `playing_` (write-only).
+    `SerialPttController::portName` / `baudRate`; `FileBrowser::setFilter` (with `filter_`, always
+    empty, and its filter block), `close`, `isVisible`; `SettingsWindow::wasJustClosed` (with the
+    write-only `just_closed_`), `close`; `WaterfallWidget::getMinFreq` / `getMaxFreq` / `getMinDB` /
+    `getMaxDB`.
+  - src/ota_channel_core (10): `SimulatedChannel::getTxCFO`, `txBurstNormalizationEnabled`;
+    `SnrProfileChannelModel::profile`;
+    `FrequencyShiftChannelModel::cfoHz` (with the write-only `cfo_hz_`), `RxGainChannelModel::gainDb`
+    (`gain_db_`), `RxBandpassChannelModel::lowHz` / `highHz` (`low_hz_`, `high_hz_`),
+    `WattersonChannel::actualCFO`, `fadingAlphaForDiagnostics` (with `fading_alpha_` and the AR
+    coefficient computed only for it - no RNG draw, so channel realizations are unchanged),
+    `RngRoot::masterSeed`.
+  - src/ota_simulator_service (2): `SessionCaptureWriter::WavWriter::sampleCount`;
+    `UdpAudioPlane::host` (with the write-only `host_`).
+  - src/tnc (1): the free `stateToString(State)`. src/ptt (1): `pttModeName`. src/replay (1):
+    `modeLabel` (`compactModeLabel` is the live one).
+  - tools/sim/cli_enums.hpp (7): `requireCodeRate`, `requireModulation`, `requireWaveformMode`,
+    `requireChannelType`, and what only they used: `waveformChoices`, `channelChoices`, the CLI's
+    `parseChannelType` (with `AllowAwgn`, the global `ChannelType` alias and the
+    `ota_channel_core/models.hpp` include).
+  - include/ultra/dsp.hpp + src/dsp/filters.cpp (16): the generic primitives only CTest DSPPrimitives
+    used, testing themselves: `BiquadFilter` (the class, 8 functions), `FIRFilter::highpass`,
+    `NCO::mix` (both overloads), `dsp::normalize`, `applyWindow`, `createWindow` (+ `Window`),
+    `toDb`, `fromDb`. `dsp::rms` / `peak` stay: test_ofdm measures the live modulator's output with
+    them. The test keeps its rms/peak, FIR, NCO and Hilbert cases.
+- Part B (modem core):
+  - `ModemEngine::last_rx_waveform_` was never written: the connected-but-handshake-incomplete TX
+    branch now names `protocol::WaveformMode::MC_DPSK` (the handshake is MC-DPSK), member deleted.
+  - MC-DPSK demodulator `cfo_initial_phase_` and `expected_data_bytes_` (always 0 since their setters
+    went): `corr_origin_phase_ = cfo_initial_phase_` -> `= 0.0` (float 0 to double 0, the same value);
+    the `expected_data_bytes_ > 0` branch of `processGotChirp` was never taken (size_t 0), so its else
+    body stands alone; the resets went. Members deleted.
+  - `IWaveform::hasEvmSnrEstimate`, `getEvmSnrDbEstimate`, `getCarrierMask` and their
+    `OFDMChirpWaveform` overrides had no caller at all, through the interface or on the concrete type:
+    removed. That left `OFDMDemodulator::hasEvmSnr` / `getEvmSnrDb` without a caller (the EVM selector
+    consumes `takeEvmSnr`): removed; their members stay (`takeEvmSnr` reads them).
+  - `ofdm::stillFrameMaxMotion` (test-only) stays: the static_assert message in
+    `src/protocol/connection_policy.hpp` names it, and src/protocol was off limits.
+- Kept by judgment (REMOVAL_BACKLOG "DONE 2026-12-05 - last sweep" lists each with its reason): test
+  seams onto live state, the simulator's diagnostics getters and test-reached session API, the test
+  fixtures `sim/awgn.hpp`, `phy::measurePaprDb`, `dsp::rms`/`peak` and `evaluatePingRMS`.
+- Docs: MODEM_INFRASTRUCTURE_MAP §7 5c (the constant members are folded) and new 5d, two stale line
+  refs (`ofdm_stream_processor.cpp`, `tnc_session.cpp`); REMOVAL_BACKLOG "DONE 2026-12-05 - last
+  sweep"; AUDIO_SYSTEM.md (its loopback section and input-gain stage described deleted code).
+- Verification: build clean, no new warnings; `ultra_gui`, `ultra_tnc` and `ota_simulator` build;
+  `ctest -E "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"` 129/129 pass;
+  `tools/replay_corpus.sh` before/after (15 cases, 30 bundles) IDENTICAL.
+
 ## 2026-12-05: the decision-directed channel tracker deleted (measured), with the dead QPSK phase corrections and the never-enabled adaptive equalizer
 
 **Why:** the coherent DD Kalman tracker refined each data carrier's channel estimate with

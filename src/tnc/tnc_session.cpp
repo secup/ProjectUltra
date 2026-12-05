@@ -147,24 +147,6 @@ std::string formatFloatOneDecimal(float value) {
 
 } // namespace
 
-const char* stateToString(State state) {
-    switch (state) {
-    case State::IDLE:
-        return "IDLE";
-    case State::READY:
-        return "READY";
-    case State::LISTENING:
-        return "LISTENING";
-    case State::CONNECTING:
-        return "CONNECTING";
-    case State::CONNECTED:
-        return "CONNECTED";
-    case State::DISCONNECTING:
-        return "DISCONNECTING";
-    }
-    return "UNKNOWN";
-}
-
 TNCSession::TNCSession(ModemAdapter& modem, EmitFn cmd_emit, DataOutFn data_out)
     : modem_(modem),
       cmd_emit_(std::move(cmd_emit)),

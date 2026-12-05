@@ -101,11 +101,9 @@ public:
     // Returns true if settings were changed
     bool render(AppSettings& settings);
 
-    // Open/close the window
+    // Open the window
     void open() { visible_ = true; }
-    void close() { visible_ = false; }
     bool isVisible() const { return visible_; }
-    bool wasJustClosed() const { return just_closed_; }  // Check if closed this frame
 
     // Callback when callsign changes
     using CallsignChangedCallback = std::function<void(const std::string&)>;
@@ -147,7 +145,6 @@ public:
 private:
     bool visible_ = false;
     bool was_visible_ = false;  // Track previous frame visibility
-    bool just_closed_ = false;  // Set when window closes
     int current_tab_ = 0;
 
     CallsignChangedCallback on_callsign_changed_;

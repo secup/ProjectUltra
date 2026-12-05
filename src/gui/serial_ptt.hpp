@@ -29,9 +29,6 @@ public:
 
     bool setLine(SerialPttLine line, bool asserted);
 
-    const std::string& portName() const { return port_name_; }
-    int baudRate() const { return baud_rate_; }
-
 private:
 #ifdef _WIN32
     HANDLE handle_ = INVALID_HANDLE_VALUE;

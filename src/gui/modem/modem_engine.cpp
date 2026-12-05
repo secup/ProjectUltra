@@ -218,8 +218,8 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
         LOG_MODEM(INFO, "[%s] TX: NOT connected -> connect_waveform_=%d",
                   log_prefix_.c_str(), static_cast<int>(tx_waveform_mode));
     } else if (!handshake_complete_) {
-        tx_waveform_mode = last_rx_waveform_;
-        LOG_MODEM(INFO, "[%s] TX: Handshake mode -> last_rx_waveform_=%d",
+        tx_waveform_mode = protocol::WaveformMode::MC_DPSK;  // the handshake is MC-DPSK
+        LOG_MODEM(INFO, "[%s] TX: Handshake mode -> MC-DPSK=%d",
                   log_prefix_.c_str(), static_cast<int>(tx_waveform_mode));
     } else {
         tx_waveform_mode = waveform_mode_;

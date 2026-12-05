@@ -38,12 +38,6 @@ public:
     // Render the waterfall (call from render loop)
     void render();
 
-    // Get current settings
-    float getMinFreq() const { return min_freq_; }
-    float getMaxFreq() const { return max_freq_; }
-    float getMinDB() const { return min_db_; }
-    float getMaxDB() const { return max_db_; }
-
 private:
     // FFT processing
     void processFFT();

@@ -87,7 +87,6 @@ public:
     void stop();
     bool running() const;
     uint16_t port() const;
-    std::string host() const;
 
     uint64_t addLease(std::string session_id, std::string station_id);
     void removeLeases(std::string_view session_id, std::string_view station_id);
@@ -116,7 +115,6 @@ private:
     mutable std::mutex mutex_;
     ultra::tnc::WinsockInit winsock_;
     ultra::tnc::socket_t socket_ = ultra::tnc::kInvalidSocket;
-    std::string host_ = "127.0.0.1";
     uint16_t port_ = 0;
     bool running_ = false;
     uint64_t next_lease_id_ = 1;

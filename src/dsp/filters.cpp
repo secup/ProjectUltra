@@ -41,20 +41,6 @@ FIRFilter FIRFilter::lowpass(size_t taps, float cutoff, float sample_rate) {
     return FIRFilter(std::move(coeffs));
 }
 
-FIRFilter FIRFilter::highpass(size_t taps, float cutoff, float sample_rate) {
-    auto lp = lowpass(taps, cutoff, sample_rate);
-    std::vector<Sample> coeffs = lp.coeffs_;
-
-    // Spectral inversion
-    int M = (taps - 1) / 2;
-    for (size_t n = 0; n < taps; ++n) {
-        coeffs[n] = -coeffs[n];
-    }
-    coeffs[M] += 1.0f;
-
-    return FIRFilter(std::move(coeffs));
-}
-
 double inBandNoiseBandwidthHz(double sample_rate) {
     // The reference FIR's sum h^2 (its response to a unit impulse), cached per rate.
     static thread_local double cached_rate = 0.0;
@@ -121,93 +107,6 @@ void FIRFilter::reset() {
     delay_idx_ = 0;
 }
 
-// ============ Biquad Filter ============
-
-BiquadFilter::BiquadFilter(const Coeffs& coeffs) : coeffs_(coeffs) {}
-
-BiquadFilter BiquadFilter::lowpass(float freq, float q, float sample_rate) {
-    float w0 = 2.0f * M_PI * freq / sample_rate;
-    float alpha = std::sin(w0) / (2.0f * q);
-    float cos_w0 = std::cos(w0);
-
-    float a0 = 1.0f + alpha;
-    Coeffs c;
-    c.b0 = ((1.0f - cos_w0) / 2.0f) / a0;
-    c.b1 = (1.0f - cos_w0) / a0;
-    c.b2 = c.b0;
-    c.a1 = (-2.0f * cos_w0) / a0;
-    c.a2 = (1.0f - alpha) / a0;
-
-    return BiquadFilter(c);
-}
-
-BiquadFilter BiquadFilter::highpass(float freq, float q, float sample_rate) {
-    float w0 = 2.0f * M_PI * freq / sample_rate;
-    float alpha = std::sin(w0) / (2.0f * q);
-    float cos_w0 = std::cos(w0);
-
-    float a0 = 1.0f + alpha;
-    Coeffs c;
-    c.b0 = ((1.0f + cos_w0) / 2.0f) / a0;
-    c.b1 = -(1.0f + cos_w0) / a0;
-    c.b2 = c.b0;
-    c.a1 = (-2.0f * cos_w0) / a0;
-    c.a2 = (1.0f - alpha) / a0;
-
-    return BiquadFilter(c);
-}
-
-BiquadFilter BiquadFilter::bandpass(float freq, float q, float sample_rate) {
-    float w0 = 2.0f * M_PI * freq / sample_rate;
-    float alpha = std::sin(w0) / (2.0f * q);
-    float cos_w0 = std::cos(w0);
-
-    float a0 = 1.0f + alpha;
-    Coeffs c;
-    c.b0 = alpha / a0;
-    c.b1 = 0;
-    c.b2 = -alpha / a0;
-    c.a1 = (-2.0f * cos_w0) / a0;
-    c.a2 = (1.0f - alpha) / a0;
-
-    return BiquadFilter(c);
-}
-
-BiquadFilter BiquadFilter::notch(float freq, float q, float sample_rate) {
-    float w0 = 2.0f * M_PI * freq / sample_rate;
-    float alpha = std::sin(w0) / (2.0f * q);
-    float cos_w0 = std::cos(w0);
-
-    float a0 = 1.0f + alpha;
-    Coeffs c;
-    c.b0 = 1.0f / a0;
-    c.b1 = (-2.0f * cos_w0) / a0;
-    c.b2 = 1.0f / a0;
-    c.a1 = c.b1;
-    c.a2 = (1.0f - alpha) / a0;
-
-    return BiquadFilter(c);
-}
-
-Sample BiquadFilter::process(Sample in) {
-    Sample out = coeffs_.b0 * in + z1_;
-    z1_ = coeffs_.b1 * in - coeffs_.a1 * out + z2_;
-    z2_ = coeffs_.b2 * in - coeffs_.a2 * out;
-    return out;
-}
-
-Samples BiquadFilter::process(SampleSpan in) {
-    Samples out(in.size());
-    for (size_t i = 0; i < in.size(); ++i) {
-        out[i] = process(in[i]);
-    }
-    return out;
-}
-
-void BiquadFilter::reset() {
-    z1_ = z2_ = 0;
-}
-
 // ============ NCO ============
 
 NCO::NCO(float frequency, float sample_rate)
@@ -219,22 +118,6 @@ Complex NCO::next() {
     phase_ += phase_inc_;
     if (phase_ > 2.0f * M_PI) phase_ -= 2.0f * M_PI;
     if (phase_ < 0) phase_ += 2.0f * M_PI;
-    return out;
-}
-
-std::vector<Complex> NCO::mix(SampleSpan in) {
-    std::vector<Complex> out(in.size());
-    for (size_t i = 0; i < in.size(); ++i) {
-        out[i] = in[i] * next();
-    }
-    return out;
-}
-
-std::vector<Complex> NCO::mix(const std::vector<Complex>& in) {
-    std::vector<Complex> out(in.size());
-    for (size_t i = 0; i < in.size(); ++i) {
-        out[i] = in[i] * next();
-    }
     return out;
 }
 
@@ -327,53 +210,6 @@ float peak(SampleSpan samples) {
         if (abs_s > max_val) max_val = abs_s;
     }
     return max_val;
-}
-
-Samples normalize(SampleSpan samples, float target) {
-    float pk = peak(samples);
-    if (pk < 1e-10f) return Samples(samples.begin(), samples.end());
-
-    float scale = target / pk;
-    Samples out(samples.size());
-    for (size_t i = 0; i < samples.size(); ++i) {
-        out[i] = samples[i] * scale;
-    }
-    return out;
-}
-
-std::vector<Sample> createWindow(size_t size, Window type) {
-    std::vector<Sample> w(size);
-    for (size_t n = 0; n < size; ++n) {
-        float x = static_cast<float>(n) / (size - 1);
-        switch (type) {
-            case Window::Hann:
-                w[n] = 0.5f * (1.0f - std::cos(2.0f * M_PI * x));
-                break;
-            case Window::Hamming:
-                w[n] = 0.54f - 0.46f * std::cos(2.0f * M_PI * x);
-                break;
-            case Window::Blackman:
-                w[n] = 0.42f - 0.5f * std::cos(2.0f * M_PI * x)
-                       + 0.08f * std::cos(4.0f * M_PI * x);
-                break;
-            case Window::Kaiser:
-                // Simplified Kaiser with beta=8
-                // Full implementation would use Bessel function
-                w[n] = 0.40243f - 0.49804f * std::cos(2.0f * M_PI * x)
-                       + 0.09831f * std::cos(4.0f * M_PI * x);
-                break;
-        }
-    }
-    return w;
-}
-
-Samples applyWindow(SampleSpan samples, Window type) {
-    auto w = createWindow(samples.size(), type);
-    Samples out(samples.size());
-    for (size_t i = 0; i < samples.size(); ++i) {
-        out[i] = samples[i] * w[i];
-    }
-    return out;
 }
 
 } // namespace dsp

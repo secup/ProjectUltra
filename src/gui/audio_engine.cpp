@@ -4,7 +4,6 @@
 #include "audio_engine.hpp"
 #include "audio_device_policy.hpp"
 #include "diagnostics/diagnostics_recorder.hpp"
-#include "sim/awgn.hpp"
 #include "ultra/logging.hpp"
 #include <cstdlib>
 #include <cstring>
@@ -213,7 +212,6 @@ void AudioEngine::closeOutput() {
         SDL_CloseAudioDevice(output_device_);
         output_device_ = 0;
     }
-    playing_ = false;
 }
 
 void AudioEngine::closeInput() {
@@ -246,31 +244,7 @@ void AudioEngine::queueTxSamples(const std::vector<float>& samples) {
     for (float s : samples) {
         tx_queue_.push(s);
     }
-
-    // If loopback is enabled, also feed to RX (with optional channel simulation)
-    LOG_MODEM(DEBUG, "AudioEngine: TX queueing %zu samples, loopback=%s", samples.size(), loopback_enabled_ ? "ON" : "OFF");
-    if (loopback_enabled_) {
-        std::vector<float> loopback_samples = samples;
-        addChannelNoise(loopback_samples);
-
-        std::lock_guard<AudioEngineMutex> rx_lock(rx_mutex_);
-
-        // Cap buffer size to prevent unbounded growth
-        if (rx_buffer_.size() + loopback_samples.size() > MAX_RX_BUFFER_SAMPLES) {
-            size_t to_remove = rx_buffer_.size() + loopback_samples.size() - MAX_RX_BUFFER_SAMPLES;
-            if (to_remove >= rx_buffer_.size()) {
-                rx_buffer_.clear();
-            } else {
-                rx_buffer_.erase(rx_buffer_.begin(), rx_buffer_.begin() + to_remove);
-            }
-        }
-        rx_buffer_.insert(rx_buffer_.end(), loopback_samples.begin(), loopback_samples.end());
-
-        // NOTE: Don't call rx_callback_ here - it creates a synchronous loop
-        // (TX -> loopback -> RX callback -> process -> TX -> ...)
-        // The loopback samples are in rx_buffer_ and will be processed
-        // in the next pollRxAudio() call from the main loop.
-    }
+    LOG_MODEM(DEBUG, "AudioEngine: TX queueing %zu samples", samples.size());
 }
 
 void AudioEngine::clearTxQueue() {
@@ -303,7 +277,7 @@ std::vector<float> AudioEngine::getRxSamples(size_t max_samples) {
                                                     static_cast<Uint32>(drain_samples * sizeof(float)));
                 size_t got_samples = got_bytes / sizeof(float);
                 if (got_samples > 0) {
-                    appendCapturedSamples(raw.data(), got_samples, input_gain_.load());
+                    appendCapturedSamples(raw.data(), got_samples);
                 }
             }
         }
@@ -326,14 +300,12 @@ size_t AudioEngine::getRxBufferSize() const {
 void AudioEngine::startPlayback() {
     if (output_device_ != 0) {
         SDL_PauseAudioDevice(output_device_, 0);  // 0 = unpause
-        playing_ = true;
     }
 }
 
 void AudioEngine::stopPlayback() {
     if (output_device_ != 0) {
         SDL_PauseAudioDevice(output_device_, 1);  // 1 = pause
-        playing_ = false;
     }
 }
 
@@ -412,7 +384,6 @@ void AudioEngine::outputCallback(void* userdata, Uint8* stream, int len) {
     float* output = reinterpret_cast<float*>(stream);
     int samples = len / sizeof(float);
 
-    float sum_sq = 0.0f;
     float gain = engine->output_gain_.load();
 
     std::lock_guard<AudioEngineMutex> lock(engine->tx_mutex_);
@@ -437,14 +408,7 @@ void AudioEngine::outputCallback(void* userdata, Uint8* stream, int len) {
             out = 0.0f;  // Silence when no data
         }
         output[i] = std::clamp(out, -1.0f, 1.0f);
-        sum_sq += output[i] * output[i];
     }
-
-    // Update output level (RMS)
-    float rms = std::sqrt(sum_sq / samples);
-    engine->output_level_ = rms;
-    ultra::diagnostics::DiagnosticsRecorder::instance().recordTx(
-        SampleSpan(output, static_cast<size_t>(samples)));
 }
 
 void AudioEngine::inputCallback(void* userdata, Uint8* stream, int len) {
@@ -453,7 +417,7 @@ void AudioEngine::inputCallback(void* userdata, Uint8* stream, int len) {
     const float* input = reinterpret_cast<const float*>(stream);
     int samples = len / sizeof(float);
 
-    engine->appendCapturedSamples(input, static_cast<size_t>(samples), engine->input_gain_.load());
+    engine->appendCapturedSamples(input, static_cast<size_t>(samples));
 
     std::vector<float> captured;
     {
@@ -475,17 +439,17 @@ void AudioEngine::inputCallback(void* userdata, Uint8* stream, int len) {
     }
 }
 
-void AudioEngine::appendCapturedSamples(const float* input, size_t samples, float gain) {
+void AudioEngine::appendCapturedSamples(const float* input, size_t samples) {
     if (!input || samples == 0) {
         return;
     }
 
-    // Apply input gain and DC blocking filter.
+    // DC blocking filter.
     constexpr float DC_ALPHA = 0.995f;
 
     std::vector<float> captured(samples);
     for (size_t i = 0; i < samples; ++i) {
-        float x = input[i] * gain;
+        float x = input[i];
         float y = x - input_dc_x_prev_ + DC_ALPHA * input_dc_y_prev_;
         input_dc_x_prev_ = x;
         input_dc_y_prev_ = y;
@@ -536,37 +500,6 @@ void AudioEngine::appendCapturedSamples(const float* input, size_t samples, floa
         }
     }
     rx_buffer_.insert(rx_buffer_.end(), captured.begin(), captured.end());
-}
-
-void AudioEngine::addChannelNoise(std::vector<float>& samples) {
-    float snr_db = loopback_snr_db_.load();
-
-    // Skip noise entirely for very high in-band SNR (clean testing mode).
-    if (snr_db >= 60.0f) {
-        return;  // No noise added - perfect loopback
-    }
-
-    // Calculate noise stddev from measured active-sample power.
-    float noise_stddev = sim::awgn::noiseStddevForSNR(
-        sim::awgn::activeSignalPower(samples), snr_db);
-    if (noise_stddev <= 0.0f) {
-        return;
-    }
-
-    // Simple AWGN using Box-Muller transform
-    for (size_t i = 0; i < samples.size(); ++i) {
-        // Simple LCG random number generator
-        noise_seed_ = noise_seed_ * 1103515245 + 12345;
-        float u1 = (noise_seed_ & 0x7FFFFFFF) / (float)0x7FFFFFFF;
-        noise_seed_ = noise_seed_ * 1103515245 + 12345;
-        float u2 = (noise_seed_ & 0x7FFFFFFF) / (float)0x7FFFFFFF;
-
-        // Box-Muller
-        if (u1 < 1e-10f) u1 = 1e-10f;
-        float noise = std::sqrt(-2.0f * std::log(u1)) * std::cos(2.0f * M_PI * u2);
-
-        samples[i] += noise * noise_stddev;
-    }
 }
 
 } // namespace gui

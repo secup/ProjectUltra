@@ -31,11 +31,6 @@ public:
 
     AudioRingSnapshot snapshot() const;
 
-    size_t capacitySamples() const noexcept { return capacity_samples_; }
-    int sampleRate() const noexcept { return sample_rate_; }
-    uint64_t samplesWritten() const noexcept {
-        return write_seq_.load(std::memory_order_acquire);
-    }
     uint64_t samplesDropped() const noexcept {
         return dropped_samples_.load(std::memory_order_acquire);
     }
@@ -63,23 +58,16 @@ public:
     AudioRing() = default;
 
     void reset(int sample_rate = kDefaultSampleRate,
-               int rx_window_seconds = kDefaultWindowSeconds,
-               int tx_window_seconds = kDefaultWindowSeconds);
+               int rx_window_seconds = kDefaultWindowSeconds);
 
     void pushRx(SampleSpan samples) noexcept { rx_.push(samples); }
-    void pushTx(SampleSpan samples) noexcept { tx_.push(samples); }
 
     AudioRingSnapshot snapshotRx() const { return rx_.snapshot(); }
-    AudioRingSnapshot snapshotTx() const { return tx_.snapshot(); }
-
-    uint64_t rxDroppedSamples() const noexcept { return rx_.samplesDropped(); }
-    uint64_t txDroppedSamples() const noexcept { return tx_.samplesDropped(); }
 
 private:
     static size_t boundedCapacitySamples(int sample_rate, int seconds);
 
     Pcm16Ring rx_;
-    Pcm16Ring tx_;
 };
 
 bool writeWavPcm16(const std::filesystem::path& path, const AudioRingSnapshot& audio);

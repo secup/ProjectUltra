@@ -853,6 +853,77 @@ now constant (removing them rewrites expressions, not lines): the MC-DPSK demodu
 `cfo_initial_phase_` and `expected_data_bytes_` (both always 0), `ModemEngine::last_rx_waveform_`
 (never written before this change either: always MC_DPSK in the handshake TX branch).
 
+## DONE 2026-12-05 — last sweep: gui/tnc/sim/tools/diagnostics dead functions, generic DSP, the core follow-ups
+
+The same cppcheck run, everything outside the modem core and src/protocol: 187 flags in src/gui (not
+modem), src/tnc, src/ptt, src/diagnostics, src/ota_channel_core, src/ota_simulator_service,
+src/replay, src/sim, src/audio and tools/. Each was grep-verified across src/, include/, tools/ and
+tests/. 110 are live: cppcheck missed the GUI app, the TNC tool, ota_simulator and a virtual override
+(`currentFrequencyHz`). Deleted: 87 functions, zero behaviour change (replay corpus IDENTICAL, CTest
+green). This resolves the previous section's "Virtual / interface", "Unsure" (except
+`evaluatePingRMS`, kept below) and "Left in place although now constant" items.
+- src/diagnostics (16): `DiagnosticsRecorder::isRunning`, `sessionId`, `diagnosticsDir`,
+  `currentJournalPath`, `currentSummaryPath`; `EventBuffer::capacity`; `Pcm16Ring::capacitySamples`,
+  `sampleRate`, `samplesWritten`; `AudioRing::rxDroppedSamples`. Also the never-enabled TX-audio
+  recording (`setTxAudioRecordingEnabled` had no caller): `isTxAudioRecordingEnabled`,
+  `tx_audio_enabled_`, `recordTx` and its SDL output-callback call, `AudioRing::pushTx` /
+  `snapshotTx` / `txDroppedSamples` / the TX ring (57.6 MB allocated and zeroed per session, never
+  written), `ReportOptions::include_tx_audio`, `BundleBuildInput::tx_audio`. The manifest keeps its
+  tx keys as literals.
+- src/gui, not modem (25): `AudioEngine` `hasInputDevice`, `isLoopbackEnabled`,
+  `getInputCaptureMode`, `setLoopbackSNR`/`getLoopbackSNR`, `resetNoiseSeed`, `isPlaying`,
+  `getSampleRate`, `getOutputLevel`, `setInputGain`/`getInputGain`, `getOutputGain`; loopback mode,
+  whose only setter calls passed `false`: `setLoopbackEnabled`, `addChannelNoise`,
+  `loopback_enabled_`, `loopback_snr_db_`, `noise_seed_`. Also `input_gain_` (always 1.0, folded),
+  and the write-only `output_level_` and `playing_`. `SerialPttController::portName`/`baudRate`;
+  `FileBrowser::setFilter` (+ `filter_` and its filter block), `close`, `isVisible`;
+  `SettingsWindow::wasJustClosed` (+ `just_closed_`), `close`; `WaterfallWidget::getMinFreq`,
+  `getMaxFreq`, `getMinDB`, `getMaxDB`.
+- src/ota_channel_core (10): `SimulatedChannel::getTxCFO`, `txBurstNormalizationEnabled`;
+  `SnrProfileChannelModel::profile`;
+  `FrequencyShiftChannelModel::cfoHz` (+ `cfo_hz_`), `RxGainChannelModel::gainDb` (+ `gain_db_`),
+  `RxBandpassChannelModel::lowHz`/`highHz` (+ `low_hz_`, `high_hz_`), `WattersonChannel::actualCFO`,
+  `fadingAlphaForDiagnostics` (+ `fading_alpha_`, its legacy AR coefficient; no RNG draw),
+  `RngRoot::masterSeed`.
+- src/ota_simulator_service (2): `WavWriter::sampleCount`, `UdpAudioPlane::host` (+ the write-only
+  `host_`). src/tnc (1): free `stateToString(State)`.
+  src/ptt (1): `pttModeName`. src/replay (1): `modeLabel`.
+- tools/sim/cli_enums.hpp (7): `requireCodeRate`, `requireModulation`, `requireWaveformMode`,
+  `requireChannelType`, `waveformChoices`, `channelChoices`, the CLI's `parseChannelType`
+  (+ `AllowAwgn`, the global `ChannelType` alias, the `ota_channel_core/models.hpp` include).
+- include/ultra/dsp.hpp + src/dsp/filters.cpp (16), generic primitives tested only by themselves
+  (CTest DSPPrimitives): `BiquadFilter` (8), `FIRFilter::highpass`, `NCO::mix` (2),
+  `dsp::normalize`, `applyWindow`, `createWindow` (+ `Window`), `toDb`, `fromDb`.
+- Modem core (8 + 3 members): `IWaveform::hasEvmSnrEstimate`, `getEvmSnrDbEstimate`,
+  `getCarrierMask` + the `OFDMChirpWaveform` overrides (no caller, on the interface or the concrete
+  type), then `OFDMDemodulator::hasEvmSnr`/`getEvmSnrDb` (the EVM selector consumes `takeEvmSnr`).
+  Folded and deleted: `ModemEngine::last_rx_waveform_` (the handshake TX branch names MC_DPSK);
+  the MC-DPSK demodulator's `cfo_initial_phase_` (`corr_origin_phase_ = 0.0`) and
+  `expected_data_bytes_` (its `> 0` branch was never taken).
+
+**KEEP (flagged or found, kept by judgment):**
+- Test seams onto live state (5): `ChannelBusyDetector::observeRms` (drives the live state machine
+  with a known RMS), `timeSinceQuiet`; `Pcm16Ring::samplesDropped` (test-only after this sweep);
+  `TNCSession::getMyCall`; `TNCBridge::attachEventSink` (the tests' event-sink injection).
+- Simulator API reached only by tests (19), kept under the simulator rule (reachable from tests):
+  `WattersonChannel::fadingTap1/2ForDiagnostics`, `fadingSigmaHzForDiagnostics`,
+  `fadingSosOscillatorCountForDiagnostics`, `stepFadingForDiagnostics`, `multipathDelaySamples`;
+  `ClockOffsetChannelModel::ppm`, `initialLatencySamples`, `slips`; `TxPaAlcChannelModel::alcGain`;
+  `SessionContext::pendingAudioBlocks`, `rngStream`, `rngChildSeed`, `captureState`, `eventLog`;
+  `SessionManager::closeSession`; `OrderedAudioQueue::readWindow`; `RngStream::normal` (the RNG's
+  determinism test).
+- Test fixtures of live code (5): `sim/awgn.hpp` (`addAWGN` and its helpers - test-only now that
+  the GUI loopback is gone; test_ofdm, test_waveform_loopback, test_comprehensive_modem use it to
+  test the live modem), `phy::measurePaprDb` (measures the live PAPR reduction in its test),
+  `dsp::rms` / `dsp::peak` (test_ofdm checks the live modulator's output level with them),
+  `evaluatePingRMS` (a wrapper of the live `evaluatePingFrame`).
+- Interface method reached only by tests (1): `IPttDriver::currentFrequencyHz` and its CAT / Hamlib
+  overrides (the GUI reads `radioFrequencyState`); kept as interface.
+- Live with constant arguments, fold candidates (2): `AudioEngine::setOutputGain` (every call passes
+  1.0f, so `output_gain_` is 1.0), `FileBrowser::setTitle` (called with its default).
+- Excluded file (1): `ofdm::stillFrameMaxMotion` - the static_assert message in
+  `src/protocol/connection_policy.hpp` names it; delete with the next protocol pass.
+
 ## Deprecate (divergent, not yet removed)
 
 _(none currently — R7 done, see Completed removals)_

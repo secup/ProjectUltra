@@ -486,12 +486,9 @@ SettingsWindow::SettingsWindow() {
 }
 
 bool SettingsWindow::render(AppSettings& settings) {
-    just_closed_ = false;
-
     if (!visible_) {
         // Check if we just closed
         if (was_visible_) {
-            just_closed_ = true;
             if (on_closed_) {
                 on_closed_();
             }

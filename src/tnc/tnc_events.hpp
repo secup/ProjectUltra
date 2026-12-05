@@ -47,6 +47,4 @@ struct TNCEvent {
     int bitrate_bps = 0;
 };
 
-const char* stateToString(State state);
-
 } // namespace ultra::tnc

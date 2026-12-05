@@ -275,7 +275,6 @@ bool UdpAudioPlane::start(const std::string& bind_host,
     {
         std::lock_guard<std::mutex> lock(mutex_);
         socket_ = socket;
-        host_ = bind_host.empty() ? "0.0.0.0" : bind_host;
         port_ = ntohs(actual.sin_port);
         callback_ = std::move(callback);
         running_ = true;
@@ -310,11 +309,6 @@ bool UdpAudioPlane::running() const {
 uint16_t UdpAudioPlane::port() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return port_;
-}
-
-std::string UdpAudioPlane::host() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return host_;
 }
 
 uint64_t UdpAudioPlane::addLease(std::string session_id, std::string station_id) {

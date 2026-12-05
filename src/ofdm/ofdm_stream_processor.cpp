@@ -145,16 +145,6 @@ float OFDMDemodulator::getLastOFDMBroadbandSNREstimate() const {
     return impl_->last_snr_db_estimate;
 }
 
-// Radio-agnostic decision-directed EVM SNR. Live on-demand value from the
-// current burst's accumulation (no lag); no reference power / offset / noise-shape.
-bool OFDMDemodulator::hasEvmSnr() const {
-    return impl_->last_evm_snr_valid_;
-}
-
-float OFDMDemodulator::getEvmSnrDb() const {
-    return impl_->last_evm_snr_db_;
-}
-
 bool OFDMDemodulator::takeFrameCarriers(FrameCarrierReadings& out) {
     if (!impl_->last_frame_carriers_.measured()) {
         return false;

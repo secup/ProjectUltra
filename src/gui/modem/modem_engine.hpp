@@ -560,7 +560,6 @@ private:
     std::atomic<protocol::WaveformMode> waveform_mode_{protocol::WaveformMode::OFDM_CHIRP};
     protocol::WaveformMode connect_waveform_ = protocol::WaveformMode::MC_DPSK;
 
-    protocol::WaveformMode last_rx_waveform_ = protocol::WaveformMode::MC_DPSK;
     protocol::WaveformMode disconnect_waveform_ = protocol::WaveformMode::MC_DPSK;  // Saved for ACK
     bool connected_ = false;
     bool handshake_complete_ = false;

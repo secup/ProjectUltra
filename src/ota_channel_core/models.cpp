@@ -467,15 +467,7 @@ WattersonChannel::WattersonChannel(const Config& config, uint64_t seed)
     initializeHilbert();
     noise_stddev_ = modemReferenceNoiseStddev(config_.snr_db);
 
-    const float normalized_doppler =
-        config_.doppler_spread_hz / static_cast<float>(config_.sample_rate);
     fading_sigma_hz_ = std::max(0.0f, config_.doppler_spread_hz * 0.5f);
-    // Retained only for legacy diagnostics: the Watterson fading process below
-    // is Gaussian-Doppler SoS, not a first-order AR process.
-    fading_alpha_ = 1.0f - std::exp(-2.0f * kPi * normalized_doppler);
-    if (fading_alpha_ <= 0.0f) {
-        fading_alpha_ = 1.0f;
-    }
     initializeGaussianDoppler(seed);
 
     actual_cfo_hz_ = config_.cfo_hz;
@@ -963,7 +955,7 @@ size_t FrequencyShiftChannelModel::groupDelaySamples() {
 FrequencyShiftChannelModel::FrequencyShiftChannelModel(std::unique_ptr<IChannelModel> inner,
                                                        float cfo_hz, uint32_t sample_rate,
                                                        std::vector<CfoProfilePoint> profile)
-    : inner_(std::move(inner)), cfo_hz_(cfo_hz), profile_(std::move(profile)),
+    : inner_(std::move(inner)), profile_(std::move(profile)),
       sample_rate_(static_cast<double>(sample_rate)) {
     const size_t taps = kFrequencyShiftTaps;
     std::vector<double> hi(taps, 0.0), hq(taps, 0.0);
@@ -1346,7 +1338,7 @@ void TxPaAlcChannelModel::process(std::span<const float> input, uint64_t start_s
 RxBandpassChannelModel::RxBandpassChannelModel(std::unique_ptr<IChannelModel> inner,
                                                float low_hz, float high_hz,
                                                uint32_t sample_rate)
-    : inner_(std::move(inner)), low_hz_(low_hz), high_hz_(high_hz) {
+    : inner_(std::move(inner)) {
     const double fs = static_cast<double>(sample_rate);
     const double f1 = static_cast<double>(low_hz) / fs;   // cycles per sample
     const double f2 = static_cast<double>(high_hz) / fs;
@@ -1394,7 +1386,6 @@ void RxBandpassChannelModel::process(std::span<const float> input, uint64_t star
 
 RxGainChannelModel::RxGainChannelModel(std::unique_ptr<IChannelModel> inner, float gain_db)
     : inner_(std::move(inner)),
-      gain_db_(gain_db),
       gain_(static_cast<float>(std::pow(10.0, static_cast<double>(gain_db) / 20.0))) {}
 
 void RxGainChannelModel::process(std::span<const float> input, uint64_t start_sample,

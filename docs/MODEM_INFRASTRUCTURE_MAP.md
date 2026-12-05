@@ -552,8 +552,8 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
 | `ULTRA_PHY_DIAG_LOG` | per-event PHY/ARQ trace file (28 call sites: ARQ, OFDM decode, encoder, burst interleave, pilot equalizer, waveform); read by `tools/transfer_time_budget.py`. When on, every line is a file write + flush under a global mutex | off | `include/ultra/phy_diagnostics.hpp:18`, `:25` (the env var is the only switch: `setPhyDiagnosticsLogPath`, which had no caller, DELETED 2026-12-05) | DIAG |
 | ~~`ULTRA_R12_PILOT_SPACING`~~ / ~~`ULTRA_R23_PILOT_SPACING`~~ / ~~`ULTRA_R34_PILOT_SPACING`~~ | **REMOVED 2026-12-04** (operator decision: defaults are the only path): the coherent pilot grid is the per-rate default of `ofdm_link_adaptation::recommendedPilotSpacing` only - sp8 at R1/2, R2/3 and R3/4 (`include/ultra/ofdm_link_adaptation.hpp:61` / `:52` / `:45`), sp5 for 32/64QAM R3/4 (`:43`) and the R1/4-R1/3 survival band (`:67`). The grid is part of the air format (both stations derive it from the signaled mod/rate), so an override was a lockstep A/B lever only. Was: 5..20 per rate, read uncached on every call | (gone) | `include/ultra/ofdm_link_adaptation.hpp:27` | REMOVED |
 | ~~`ULTRA_NARROW_RUNG_CAP`~~ | **REMOVED 2026-12-04** (operator decision: defaults are the only path): the A/B override of the 500 Hz receiver's rung ceiling; the ceiling is `connection_policy::narrowRungCap(steady)` (`connection_policy.hpp:792`: 8PSK R2/3 on a fading channel, 64QAM R3/4 on a steady one). `narrowRungCapOverride` deleted | (gone) | `connection_policy.hpp:792` | REMOVED |
-| `ULTRA_TNC_ACCUM_PROBE` | TNC test probe: logs each flush and calls `std::_Exit(0)` at the first flush routed to a burst | off | `src/tnc/tnc_session.cpp:183` | TEST |
-| `ULTRA_TNC_FLUSH_LOG` | log each TNC flush's size and route to stderr | off | `src/tnc/tnc_session.cpp:184` | DIAG |
+| `ULTRA_TNC_ACCUM_PROBE` | TNC test probe: logs each flush and calls `std::_Exit(0)` at the first flush routed to a burst | off | `src/tnc/tnc_session.cpp:165` | TEST |
+| `ULTRA_TNC_FLUSH_LOG` | log each TNC flush's size and route to stderr | off | `src/tnc/tnc_session.cpp:166` | DIAG |
 | *(sim CLI, no env)* `gui_qso_scenario.sh --cfo-hz D` → `ota_simulator serve --lobby-rx-cfo-hz "BRAVO:D,ALPHA:-D"` | **dial offset between the two simulated transceivers** (2026-11-08, simulator fidelity): each receiver's channel model is wrapped in `FrequencyShiftChannelModel` (streaming 4097-tap band-limited Hilbert pair + continuous rotation, chunk-invariant bit-for-bit, image < −100 dB from 141 Hz up; adds a constant 42.7 ms group delay). Until this, every GUI-gate link ran at exactly 0 Hz CFO, so the chirp→LTS→pilot→feedback CFO chain was never exercised end to end. `WattersonChannel::applyCFO` (block-wise FFT per call, circular at every block edge) stays UNUSED by OTASim. `--cfo-hz 0` (default) creates no wrapper ⇒ byte-identical | **0** | `ota_channel_core/models.{hpp,cpp}` (`FrequencyShiftChannelModel`, `createChannelModel` wrap), `session_config.hpp` (`rx_cfo_hz`, `channelConfigFor`), `session_context.cpp` (`createRxChannelLocked`), `tools/ota_simulator.cpp`, `tools/gui_qso_scenario.sh`; test `ChannelCoreModels` (`checkStreamingCfoAcrossChunks`) | SIM FIDELITY |
 | *(sim CLI, no env)* `gui_qso_scenario.sh --clock-ppm P` → `ota_simulator serve --lobby-rx-clock-ppm "ALPHA:P,BRAVO:-P"` | **sample-clock offset between the two simulated soundcards** (2026-11-09, simulator fidelity): BRAVO's clock runs P ppm fast, so ALPHA hears BRAVO time-compressed (+P) and BRAVO hears ALPHA stretched (−P). Each receiver's channel model is wrapped (outermost, after the CFO shift) in `ClockOffsetChannelModel`: 32-tap Kaiser windowed sinc, 512 blended phases, read position `p0 + n·(1 + P·1e-6)` from the absolute output count (chunk-invariant bit-for-bit; in-band error < −85 dB). Reproduces what two real soundcards do to a burst: a 10 s burst at +50 ppm arrives 24 samples short and its symbol timing drifts 0.5 ms. One-way latency starts at a guard (18 samples; + P·1e-6·fs·900 s for P > 0 = 45 ms at +50 ppm) and drifts by P·1e-6 per sample, the reverse link the opposite way (round trip constant to first order); past 900 s of positive drift the model re-establishes the guard (`slips()`). Per-receiver convention like `--cfo-hz`: exact for two stations. `--clock-ppm 0` (default) creates no wrapper ⇒ byte-identical | **0** | `ota_channel_core/models.{hpp,cpp}` (`ClockOffsetChannelModel`, `createChannelModel` wrap), `session_config.hpp` (`rx_clock_ppm`), `tools/ota_simulator.cpp`, `tools/gui_qso_scenario.sh` (`CLOCK_PPM` in summary.env); test `ClockOffsetModel` | SIM FIDELITY |
 | *(sim CLI, no env)* `gui_qso_scenario.sh --rx-filter LOW-HIGH` → `ota_simulator serve --lobby-rx-filter LOW-HIGH` | **the receiving radios' IF filter** (2026-11-10, simulator fidelity): `RxBandpassChannelModel` filters the OUTPUT of each receiver's channel chain (after fading and noise, so signal and noise alike), outermost wrapper. 2047-tap Blackman windowed-sinc bandpass: 0 dB in band, -6 dB at LOW/HIGH, < -100 dB 250 Hz outside; group delay 1023 samples; chunk-invariant bit-for-bit. Models the band limit only (no passband ripple / edge group-delay variation). Used to prove a narrowband session stays inside 500 Hz (`--rx-filter 1250-1750`). Unset = no wrapper ⇒ byte-identical | **none** | `ota_channel_core/models.{hpp,cpp}` (`RxBandpassChannelModel`, `createChannelModel` wrap), `session_config.hpp` (`rx_filter_low_hz/high_hz`), `tools/ota_simulator.cpp`, `tools/gui_qso_scenario.sh` (`RX_FILTER` in summary.env); test `ChannelCoreModels` (`checkRxBandpassFilter`) | SIM FIDELITY |
@@ -593,7 +593,7 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
    (`evaluate_offset`, `:1060`), and nothing outside `src/ofdm/` can reach the private
    `OFDMDemodulator::Impl`. `toAnalytic` was not reached by `processPresynced` either (the training
    estimator uses an NCO). KEPT: `estimateCFOFromTraining` (`ofdm_sync.cpp:32`, called from
-   `processPresynced` `ofdm_stream_processor.cpp:408` when no CFO was set; production always sets one,
+   `processPresynced` `ofdm_stream_processor.cpp:369` when no CFO was set; production always sets one,
    so the branch is idle there but reachable).
 3. Reserved enum stubs: ~~`CodecType::{LDPC_5G,CONVOLUTIONAL,TURBO,POLAR}`~~ (deleted 2026-12-04,
    R4); waveform OTFS_EQ/OTFS_RAW/MFSK; FrameType DATA_START/CONT/END stay reserved (wire values).
@@ -648,12 +648,32 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
    `CodecFactory`'s registry API, `WaveformFactory`'s SNR/throughput/carrier tables, MC-DPSK presets
    `level5/6/7/9/10/11_ultra/12_ultra`. Members that only the deleted code wrote or read went with it
    (`StreamingDecoder::last_snr_`, the MC-DPSK demodulator's `last_chirp_corr_`, `g_log_station_tag`,
-   `g_phy_diag_log_path`, `ModemEngine::data_callback_`). Two members are now constant and were left
-   in place (deleting them changes expressions, not just lines): the MC-DPSK demodulator's
-   `cfo_initial_phase_` (always 0 without `setCFOWithPhase`) and `expected_data_bytes_` (always 0
-   without `setExpectedDataBytes`). `ModemEngine::last_rx_waveform_` was never written before this
-   change either (always MC_DPSK; read in the handshake TX path, `modem_engine.cpp`).
+   `g_phy_diag_log_path`, `ModemEngine::data_callback_`). The three members this left constant
+   (`cfo_initial_phase_`, `expected_data_bytes_`, `ModemEngine::last_rx_waveform_`) were folded and
+   deleted in 5d.
    **KEEP (flagged, verified live or a deliberate keep):** see REMOVAL_BACKLOG "DONE 2026-12-05".
+
+5d. ~~Dead functions outside the core (same cppcheck run) + the core follow-ups~~ — **DONE
+   2026-12-05**: 87 functions (replay corpus IDENTICAL). src/diagnostics: uncalled recorder/ring
+   getters and the never-enabled TX-audio recording (`setTxAudioRecordingEnabled` had no caller; its
+   57.6 MB TX ring was allocated and zeroed every session, never written). src/gui: uncalled
+   `AudioEngine` accessors, its TX->RX loopback mode (only ever set `false`) and the always-1.0
+   capture gain; widget getters (`WaterfallWidget`, `FileBrowser`, `SettingsWindow`,
+   `SerialPttController`). src/ota_channel_core: uncalled model getters (`cfoHz`, `gainDb`,
+   `lowHz`/`highHz`, `actualCFO`, `fadingAlphaForDiagnostics`, `getTxCFO`,
+   `txBurstNormalizationEnabled`, `masterSeed`, `SnrProfileChannelModel::profile`) and
+   `UdpAudioPlane::host`. The free `tnc::stateToString`, `ptt::pttModeName`,
+   `replay::modeLabel`; the CLI's `require*` throwers (`tools/sim/cli_enums.hpp`). The generic DSP
+   primitives tested only by themselves: `BiquadFilter`, `FIRFilter::highpass`, `NCO::mix`,
+   `dsp::normalize`/`applyWindow`/`createWindow`/`toDb`/`fromDb` (`include/ultra/dsp.hpp`). Core: the `IWaveform` EVM-SNR /
+   carrier-mask getters (`hasEvmSnrEstimate`, `getEvmSnrDbEstimate`, `getCarrierMask`, no caller
+   anywhere) and `OFDMDemodulator::hasEvmSnr`/`getEvmSnrDb` behind them (the EVM selector consumes
+   `takeEvmSnrEstimate` -> `takeEvmSnr`); `ModemEngine::last_rx_waveform_` (the handshake TX branch
+   names MC_DPSK, `modem_engine.cpp:221`), the MC-DPSK demodulator's `cfo_initial_phase_` and
+   `expected_data_bytes_` (folded: `corr_origin_phase_ = 0.0`, the `> 0` branch never taken).
+   **KEEP:** see REMOVAL_BACKLOG "DONE 2026-12-05 - last sweep" (test seams, simulator diagnostics,
+   fixtures `sim/awgn.hpp` / `measurePaprDb` / `dsp::rms`/`peak` / `evaluatePingRMS`,
+   `stillFrameMaxMotion`).
 
 **Consolidate (duplication, not dead):**
 4b. **Frame-airtime closed form — DONE 2026-07-28, 2→1.** `OFDMChirpWaveform::getMinSamplesForCWCount`
