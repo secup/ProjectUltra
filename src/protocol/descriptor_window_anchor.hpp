@@ -7,7 +7,7 @@
 // transmit base: the seq of its oldest unacknowledged frame, below which everything is
 // already retired at the sender. Layout:
 //
-//   bit 15      present (0 = no anchor: a tool or legacy caller, or the knob is off)
+//   bit 15      present (0 = no anchor: a tool or legacy caller)
 //   bits 13-14  the sender's move epoch (its tx_epoch_, mod 4)
 //   bits 0-12   the sender's tx base mod 8192
 //

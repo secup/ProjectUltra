@@ -232,8 +232,8 @@ inline constexpr CoherentRung kNarrowCoherentLadder[] = {
 // The coherent 8PSK (QAM8) rungs ALONGSIDE the QPSK, 16QAM and higher rungs. 8PSK: constant
 // envelope (immune to the cheap-card compression that craters 16QAM above drive
 // ~0.70), +3.6 dB-over-QPSK margin (vs 16QAM's ~+7) = the sweet spot between
-// 16QAM R1/2 and R2/3; cw12 normalizes frames to ~1272 ms. The fading DD tracker is
-// channel-adaptive (BUG-8PSK-001). Anchors are measured where noted per row, otherwise
+// 16QAM R1/2 and R2/3; cw12 normalizes frames to ~1272 ms. (Every rung's channel estimate is
+// the pilot interpolation; the DD tracker of BUG-8PSK-001 was deleted 2026-12-04.) Anchors are measured where noted per row, otherwise
 // geometry estimates (QPSK anchor + constellation distance) — refine by measurement.
 // (Named kCoherentLadderPsk8Exp until 2026-12-04, when the QPSK-only kCoherentLadder it was
 // an experiment against - read by no production path - was deleted.)
