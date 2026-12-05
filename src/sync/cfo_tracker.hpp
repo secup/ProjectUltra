@@ -168,7 +168,8 @@ public:
     // It is not a certificate — the LTS residual still corrects it like any uncertified
     // prior — but it IS information, so a burst that proves nothing falls back to it, never
     // to a 0 Hz default (BUG-CFO-REVOKE-TO-ZERO: 0 Hz on a 7.4 Hz link is beyond the LTS
-    // correction's 5 Hz chirp-phantom bound, so no later frame decodes). Cleared by reset().
+    // correction's chirp-phantom bound, 4.8 Hz plus the reading's own error, so no later frame
+    // decodes). Cleared by reset().
     void setSessionReference(float cfo_hz) {
         std::lock_guard<std::mutex> lock(state_mutex_);
         if (!std::isfinite(cfo_hz)) return;

@@ -18,6 +18,106 @@ GUI gate, --cfo-hz 7.3 on every case, old = 8a19eb9d (main) vs new:
 - **ITU Poor 15 and the 500 Hz fading cases:** within their run-to-run spread (+-30 % per pair on fading). Two apparent regressions in the first race were traced to a flat fade on the descriptor and to BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA, not to these changes.
 - **The structure lock at 500 Hz:** chi ~150 against T 54.8 (was ~45 against 30.8).
 
+## 2026-12-05: the LTS residual-CFO correction tests the phantom bound with the residual's own error (BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA)
+
+**What broke.** GUI race ITU Poor 15 dB s43, CFO 7.3 Hz (`/tmp/abwr2_*_w_poor15_s43`): the session's
+first anchor chirp read 12.05-12.10 Hz - a 4.8 Hz multipath phantom (ITU Poor's two equal paths are
+2 ms apart, so a dominant-path switch between the up- and down-chirp moves one correlation peak the
+full 96 samples: 96 / (2 x 10 samples/Hz) = 4.8 Hz). One arm's descriptor LTS read r = -4.70 Hz,
+corrected it and decoded everything; the other read r = -6.44 Hz (coh 0.85, sigma_r 0.57 Hz), refused
+it ("beyond phantom bound"), decoded the descriptor 4.8 Hz off (|LLR| 0.4), lost the group and took an
+RTO (+15 s).
+**Root cause.** `channel_equalizer_lts.cpp` applied a significant residual only when `|r| < 5 Hz` -
+"the uncertified prior's own phantom bound (CP / (2 kappa) = 4.8 Hz) rounded up": a test on |r| alone,
+with no allowance for r's own error. On ITU Poor every phantom IS the bound, so a correct LTS reading
+lands past 5 Hz whenever its noise points outward by more than 0.2 Hz (25-40 % of such frames at
+sigma_r 0.3-0.8 Hz). The literal was also the wideband value on a path the 500 Hz grid shares (its
+prior's support is 2.0 Hz).
+
+**Fix.** `lts_cfo::frameCorrection` (`src/ofdm/lts_cfo_update.hpp`) takes the whole decision; the
+equalizer has no literal left (it logs sigma_r and the bound on both outcomes).
+- B = `phantomBoundHz(prior sigma)` = sqrt(3) x prior sigma = CP / (2 kappa): the SUPPORT of the
+  uniform phantom prior whose sigma already sets the gain K (4.8 Hz wideband, 2.0 Hz at 500 Hz).
+- Refused only when |r| - t sqrt(sigma_r^2 + sigma_D^2) > B, t = `significanceThreshold(n)`: the
+  significance test's own t_(n-1) quantile at the 3-sigma level (3.17 at n = 47; one level). The LTS
+  reads the CFO error plus the channel's own frequency over the pair; for a Gaussian Doppler spectrum
+  the pair's correlation is exp(-2 pi^2 sigma_D^2 T^2), so that term scatters by sigma_D Hz whatever T.
+  sigma_r measures only the spread ACROSS carriers and misses it on a flat fade, where it is common
+  to every carrier. sigma_D = 0.5 Hz: the design channel's (ITU Poor, Doppler spread 1 Hz = 2 sigma_D,
+  the channel the 2 ms CP is built for; `kDesignDopplerSigmaHz`). A phantom exactly at B is refused
+  on 0.135 % of frames (Gaussian; <= ~2.3 % on a flat Rayleigh fade, whose frequency has heavier
+  tails). A reading beyond the limit is no phantom (a false pair, an acquisition error, a real step -
+  INV-CFO-007) and stays refused: 15 Hz on a flat channel (limit 6.4 Hz), and the BUG-CFO-REVOKE-TO-
+  ZERO case (7.29 Hz at chi 36: limit 7.08 Hz). Wideband limit 6.4-7.2 Hz at coh 0.99-0.85 (9.4 Hz
+  at coh 0.5); 500 Hz ~3.8 Hz.
+- First built without sigma_D (variant "sigma_r only", measured below): the same mechanism the bug
+  had - a hard bound in effect - came back wherever the fade is flat: wideband Poor 18 dB r = -5.69 Hz
+  at coh 0.97 (sigma_r 0.22 Hz) for a -4.8 Hz error, refused, descriptor lost; 500 Hz Moderate 20 dB
+  r = +2.55 Hz at coh 1.00 (sigma_r 0.07 Hz) for a +2.0 Hz error, refused.
+- The correction is unchanged: K r. A certified prior is never moved (INV-CFO-006/007/008 untouched).
+  Measured and not taken: projecting K r onto [-B, B] (the truth cannot lie outside the support) -
+  on the sigma_r-only variant, the 108 ITU Poor phantom runs below, paired: data frames 1288 = 1288,
+  descriptors 1592 vs 1593.
+- B is not the frame's measured delay spread: one LTS snapshot of a two-path Rayleigh channel reads
+  flat whenever one path holds > 3/4 of the power - 59 of 124 ITU Poor 15 dB snapshots read the
+  0.11 ms coherence-bandwidth ceiling on a 2 ms channel (measure_ack_fer desc_light, 3 seeds x 40) -
+  so a bound from it would be the channel-flatness gate BUG-LTS-CFO-SEED-GATE forbids; the phantom
+  was made by a chirp pair possibly seconds older; and tau_rms is not the maximum excess delay.
+- Docs and one comment called the 500 Hz OFDM chirp's tracker phantom bound 0.5 Hz: it is 1.0 Hz
+  (`chirpMultipathPhantomBoundHz` of a 500 ms sweep); 0.5 Hz is the narrowband MC-DPSK chirp's (1 s).
+
+**Tool.** `measure_ack_fer --session-cfo-hz V`: each trial's decoder holds V as the session's
+handshake CFO (`StreamingDecoder::setKnownCFO`: established, uncertified), V = true CFO + a phantom.
+Without it a cold frame is acquired by the structure detector, whose CFO is the frame's own LTS-pair
+rotation: no existing config exercised the chirp prior (base and fix read the same there).
+
+**Measured** (measure_ack_fer, production geometry, `--cp medium --preroll-ms 200`, QPSK R1/2 session,
+3 seeds {11, 23, 43} x 30 trials, prior offset +4.8 and -4.8 Hz pooled = 180 per cell; descriptor =
+`desc_light`, data = `data4_full`). Decoded, base / sigma_r-only variant / final:
+
+| | Poor 12 dB | Poor 15 dB | Poor 18 dB |
+|---|---|---|---|
+| descriptor, CFO 7.3 Hz | 116 / 177 / 177 | 126 / 176 / 178 | 135 / 178 / 180 |
+| descriptor, CFO 0 Hz | 113 / 175 / 175 | 129 / 177 / 177 | 130 / 179 / 180 |
+| descriptor, CFO -23.5 Hz | 112 / 173 / 173 | 125 / 178 / 178 | 132 / 180 / 180 |
+| data frame, CFO 7.3 Hz | 83 / 121 / 121 | 103 / 146 / 146 | 112 / 158 / 160 |
+| data frame, CFO 0 Hz | 77 / 119 / 119 | 104 / 147 / 147 | 115 / 158 / 161 |
+| data frame, CFO -23.5 Hz | 86 / 131 / 131 | 104 / 146 / 146 | 118 / 162 / 162 |
+
+Pooled over the three CFOs: descriptors 63 / 70 / 74 % -> 97 / 99 / 100 % at 12 / 15 / 18 dB, data
+frames 46 / 58 / 64 % -> 69 / 81 / 89 %. The final variant differs from sigma_r-only in 10 of 108
+runs, each one trial better. References at Poor 15 dB, CFO 7.3 Hz (90 trials, every arm identical):
+no phantom (prior = true CFO) descriptor 89, data 77; cold acquisition 88 / 76. Identical in all
+arms, run for run (102 control runs, sync / decode / CRC / pass counts): Moderate 15 / 20 dB with a
++-2.4 Hz prior (its 1 ms phantom) at all three CFOs (descriptor 534 / 540 and 540 / 540, data
+507 / 540 and 533 / 540), AWGN 10 dB, and AWGN 20 dB with a 15 Hz prior error (0 / 90 descriptors,
+0 / 90 frames: refused, as it must be). The remaining Poor 12 dB descriptor losses are sync failures
+and frames whose LTS pair reads the phantom inside its own noise (|r| <= t sigma_r at low
+coherence), not bound refusals (DEBUG, 2 seeds x 30: 0 refused).
+
+**500 Hz** (`--waveform narrow`, CFO 7.3 Hz, QPSK R1/2, 3 seeds x 20 = 60 per cell, prior offset
+0 / +1 / +2 / -2 / +4 Hz; AWGN 10, Good 10, Moderate 20 dB). B = 2.0 Hz there (the old literal let
+the LTS correct up to 5 Hz on this grid). Every cell with |offset| <= 2 Hz is identical run for run
+in base and final (the sigma_r-only variant lost Moderate 20 dB +-2 Hz: data 120 -> 109, descriptors
+120 -> 115 - the flat-fade Doppler above). A +4 Hz prior error, no phantom of this grid, is now
+refused at ~3.8 Hz: descriptors 179 -> 44 of 180, data frames 178 -> 28 of 180 (base corrected it).
+That is the intended consequence of deriving the bound - such an error on 500 Hz can only be a
+CFO step or a stale reference, which the chirp tracker owns (INV-CFO-007) - and the case to watch.
+The wideband limit moved the other way (5 Hz -> 6.4-7.2 Hz): AWGN 20 dB descriptors with a 6 Hz
+prior error 0 -> 40 of 40, with 8 Hz 0 and 0 (seeds 11, 23; 11 only at 8 Hz).
+
+**Verification.** CTest `LtsCfoUpdate` §6: B = 4.800 Hz wideband / 2.000 Hz at 500 Hz; r = B +
+sigma_r applied (both signs), the GUI's -6.44 Hz at coh 0.85 applied, the two flat-fade readings
+(-5.69 Hz wideband, +2.55 Hz at 500 Hz) applied, 4 Hz at 500 Hz refused, B + t sqrt(sigma_r^2 +
+sigma_D^2) + 0.01 refused, 15 Hz refused at coh 0.99 and 0.85, a certified prior untouched; Monte
+Carlo (20 000 frames, 47 carriers, 0.35 rad): a true phantom AT the bound corrected on 100.00 % (the
+hard 5 Hz test: 72.1 %), a true 15 Hz offset on a flat channel never. ctest (all but the four
+GUI/TNC-sim tests) 129 / 129 with each variant. Replay corpus (`tools/replay_corpus.sh`, 30
+bundles): IDENTICAL for both variants; its two applied LTS corrections (0.67 Hz at 500 Hz,
+-2.36 Hz wideband) unchanged.
+
+---
+
 ## 2026-12-05: the structure detector's template spans the shortest connected frame on every grid (500 Hz: 9 -> 23 symbols); GUI race regressions analysed
 
 **Context.** GUI race of the light-search fix (c14d5a84) vs 8a19eb9d: Good 5 dB 8 KB RTOs 0/12/19 ->

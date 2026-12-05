@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <exception>
 #include <bitset>
+#include <cmath>
 #include <fstream>
 #include <limits>
 #include <iostream>
@@ -39,6 +40,13 @@ float g_tx_peak = 0.0f;
 // --peak-control: the production OFDM peak control (ModemEngine::applyOfdmPeakControl: headroom
 // from the rung's EVM threshold, band = the occupied carriers +-3 bins) before the TX peak.
 bool g_peak_control = false;
+// --session-cfo-hz V: before each trial the decoder holds V as the session's handshake CFO
+// (StreamingDecoder::setKnownCFO, as ModemEngine seeds it on entering a session): the tracked value
+// and the session reference, established but UNCERTIFIED, so the frame's LTS stage decides whether
+// to correct it. V = the channel's --cfo-hz plus a dual-chirp multipath phantom models a session
+// whose handshake or first anchor chirp read the phantom (ITU Poor 2 ms: +-4.8 Hz). Unset (NaN):
+// a cold decoder that acquires the CFO from the frame itself.
+float g_session_cfo_hz = std::numeric_limits<float>::quiet_NaN();
 float g_pc_lo_hz = 0.0f, g_pc_hi_hz = 0.0f;
 ultra::Modulation g_pc_mod = ultra::Modulation::QPSK;
 ultra::CodeRate g_pc_rate = ultra::CodeRate::R1_2;
@@ -171,7 +179,7 @@ void usage(const char* argv0) {
         << " [--waveform wide|narrow] [--mod dqpsk|qpsk|d8psk|qam8|qam16|qam32|qam64]"
         << " [--rate r1_4|r1_2|r2_3|r3_4]"
         << " [--carrier-interleave 0|1]"
-        << " [--group <2..8>]\n"
+        << " [--group <2..8>] [--cfo-hz <hz>] [--session-cfo-hz <hz>]\n"
         << "CSV (frame): snr,config,channel,mod,rate,ci,seed,n,sync_fail,decode_fail,crc_fail,pass\n"
         << "CSV (burst): snr,config,channel,mod,rate,group,seed,chunks,frames_total,"
            "frames_recovered,chunks_complete,chunk_sync_fail\n";
@@ -317,6 +325,8 @@ Args parseArgs(int argc, char** argv) {
             args.geometry_production = (g == "production");
         } else if (key == "--cfo-hz") {
             args.cfo_hz = std::stof(requireValue("--cfo-hz"));
+        } else if (key == "--session-cfo-hz") {
+            g_session_cfo_hz = std::stof(requireValue("--session-cfo-hz"));
         } else if (key == "--peak-control") {
             g_peak_control = true;
         } else if (key == "--tx-peak") {
@@ -520,6 +530,9 @@ TrialOutcome runFrame(gui::StreamingDecoder& decoder,
                       size_t preroll_samples = 0) {
     if (reset_decoder) {
         decoder.reset();
+    }
+    if (std::isfinite(g_session_cfo_hz)) {
+        decoder.setKnownCFO(g_session_cfo_hz);
     }
     if (expect_full_anchor) {
         decoder.expectFullOFDMAnchorOnce();

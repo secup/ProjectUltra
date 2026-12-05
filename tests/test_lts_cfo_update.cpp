@@ -12,6 +12,13 @@
 //     slope is unbiased, its stated sigma is calibrated (|err| > 3 sigma on ~0.3-1 % of frames
 //     with the t threshold), < 4 symbols give no estimate, and a frame certifies only when its
 //     sigma is no coarser than the LTS pair's.
+//  6. phantom bound (BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA): the prior's support B = CP/(2 kappa)
+//     (4.8 Hz wideband MEDIUM CP = the 2 ms ITU Poor design delay; 2.0 Hz on the 500 Hz grid); a
+//     residual at B + 1 sigma_r on the 2 ms geometry is applied (and the GUI's r = -6.44 Hz at coh
+//     0.85); flat-fade readings carrying the channel's Doppler (-5.69 Hz wideband, +2.55 Hz at
+//     500 Hz) are applied, a 4 Hz reading at 500 Hz is refused; a 15 Hz residual on a flat channel
+//     is refused; a certified prior is never moved; Monte Carlo: a true phantom AT the bound is
+//     corrected on > 99.5 % of frames (the hard |r| < 5 Hz test: ~70 %), a true 15 Hz offset never.
 #include "ofdm/lts_cfo_update.hpp"
 #include "ofdm/cpe_cfo.hpp"
 
@@ -183,6 +190,123 @@ int main() {
         check(cpe_cfo::confirms(quiet, false, lts_cfo::kSignificanceSigmas) &&
                   cpe_cfo::confirms(ambiguous, true, lts_cfo::kSignificanceSigmas),
               "cpe: a reading inside 3 sigma, or an applied one, confirms");
+    }
+
+    // 6. The phantom bound: the prior's support, tested with the reading's own errors.
+    {
+        using lts_cfo::Decision;
+        const int n = 47;
+        // Wideband: chirp 300 -> 2700 Hz in 500 ms (kappa 10 samples/Hz), MEDIUM CP 96 = 2 ms, the
+        // ITU Poor design delay. 500 Hz: chirp 1250 -> 1750 Hz in 500 ms (kappa 48), CP 192.
+        const double chirp = lts_cfo::uncertifiedPriorSigmaHz(96.0, 48000.0, 300.0, 2700.0, 0.5);
+        const double narrow = lts_cfo::uncertifiedPriorSigmaHz(192.0, 48000.0, 1250.0, 1750.0, 0.5);
+        const double B = lts_cfo::phantomBoundHz(chirp);
+        char m[200];
+        std::snprintf(m, sizeof(m), "phantom bound: wideband %.3f Hz (expected 4.8), 500 Hz %.3f Hz (expected 2.0)",
+                      B, lts_cfo::phantomBoundHz(narrow));
+        check(std::abs(B - 4.8) < 1e-9 && std::abs(lts_cfo::phantomBoundHz(narrow) - 2.0) < 1e-9, m);
+        check(lts_cfo::phantomBoundHz(0.0) == 0.0 && std::isinf(lts_cfo::phantomBoundHz(INFINITY)),
+              "phantom bound: certified prior 0, no-information prior unbounded");
+
+        // A residual at the bound + 1 sigma_r on the 2 ms geometry: the true phantom at the bound
+        // read one sigma high. The hard |r| < 5 Hz test refused it; it is applied (K r, sign kept).
+        const double sig = lts_cfo::residualSigmaHz(0.85, n, T);
+        for (double sign : {1.0, -1.0}) {
+            const double r = sign * (B + sig);
+            const auto d = lts_cfo::frameCorrection(r, sig, chirp, n);
+            std::snprintf(m, sizeof(m),
+                          "r = %+.2f Hz (bound %.1f + sigma_r %.2f): applied %+.2f Hz", r, B, sig,
+                          d.correction_hz);
+            check(d.decision == Decision::Applied &&
+                      std::abs(d.correction_hz - lts_cfo::gain(chirp, sig) * r) < 1e-12,
+                  m);
+        }
+        // The GUI case (ITU Poor 15 dB, first descriptor): r = -6.44 Hz at coh 0.85.
+        {
+            const auto d = lts_cfo::frameCorrection(-6.44, sig, chirp, n);
+            std::snprintf(m, sizeof(m), "GUI Poor 15 dB r = -6.44 Hz coh 0.85 (sigma %.2f): applied %+.2f Hz",
+                          sig, d.correction_hz);
+            check(d.decision == Decision::Applied && d.correction_hz < -5.5, m);
+        }
+        // The reading also carries the channel's own frequency (design Doppler sigma_D 0.5 Hz):
+        // a flat fade's common Doppler leaves the coherence at ~1. Measured cases: wideband ITU
+        // Poor 18 dB r = -5.69 Hz at coh 0.97 (sigma_r 0.22 Hz, truth -4.8 Hz) and 500 Hz Moderate
+        // 20 dB r = +2.55 Hz at coh 1.00 (sigma_r 0.07 Hz, truth +2.0 Hz) - both applied; a 500 Hz
+        // reading of 4 Hz (sigma_r 0.15 Hz) is no phantom of that grid and is refused.
+        {
+            const double s97 = lts_cfo::residualSigmaHz(0.97, n, T);
+            const auto d = lts_cfo::frameCorrection(-5.69, s97, chirp, n);
+            std::snprintf(m, sizeof(m), "wideband flat-ish fade r = -5.69 Hz (sigma_r %.2f): applied %+.2f Hz",
+                          s97, d.correction_hz);
+            check(d.decision == Decision::Applied, m);
+            const int n500 = 18;
+            const auto d2 = lts_cfo::frameCorrection(2.55, 0.07, narrow, n500);
+            check(d2.decision == Decision::Applied, "500 Hz flat fade r = +2.55 Hz (sigma_r 0.07): applied");
+            const auto d3 = lts_cfo::frameCorrection(4.0, 0.15, narrow, n500);
+            check(d3.decision == Decision::BeyondPhantomBound, "500 Hz r = 4.0 Hz (sigma_r 0.15): refused");
+        }
+        // Just past bound + t sqrt(sigma_r^2 + sigma_D^2): refused.
+        {
+            const double sd = lts_cfo::kDesignDopplerSigmaHz;
+            const double r = B + lts_cfo::significanceThreshold(n) * std::sqrt(sig * sig + sd * sd) + 0.01;
+            check(lts_cfo::frameCorrection(r, sig, chirp, n).decision == Decision::BeyondPhantomBound &&
+                      lts_cfo::frameCorrectionHz(r, sig, chirp, n) == 0.0,
+                  "r = bound + t sqrt(sigma_r^2 + sigma_D^2) + 0.01 Hz: beyond the phantom bound, refused");
+        }
+        // 15 Hz on a flat channel (coherence 0.99: sigma_r ~0.1 Hz) and on a noisy pair (0.85).
+        for (double coh : {0.99, 0.85}) {
+            const double s = lts_cfo::residualSigmaHz(coh, n, T);
+            const auto d = lts_cfo::frameCorrection(15.0, s, chirp, n);
+            std::snprintf(m, sizeof(m), "15 Hz residual at coh %.2f (sigma %.2f Hz): refused", coh, s);
+            check(d.decision == Decision::BeyondPhantomBound && d.correction_hz == 0.0, m);
+        }
+        // A certified prior is untouched whatever r reads.
+        for (double r : {B + sig, -6.44, 15.0}) {
+            const auto d = lts_cfo::frameCorrection(r, sig, 0.0, n);
+            std::snprintf(m, sizeof(m), "certified prior, r = %+.2f Hz: untouched", r);
+            check(d.decision == Decision::CertifiedPrior && d.correction_hz == 0.0, m);
+        }
+        // Within the noise: not significant.
+        check(lts_cfo::frameCorrection(0.5 * sig, sig, chirp, n).decision == Decision::NotSignificant,
+              "r = 0.5 sigma_r: not significant");
+
+        // Monte Carlo (47 carriers, 0.35 rad per-carrier phase noise, sigma_r ~0.35 Hz): a true
+        // phantom exactly at the bound, and a true 15 Hz offset on a flat channel (0.1 rad).
+        const int trials = 20000;
+        auto measure = [&](double true_hz, double phase_sigma, double& r, double& s) {
+            std::normal_distribution<double> nd(0.0, phase_sigma);
+            std::complex<double> S(0, 0);
+            const double rot = 2.0 * M_PI * true_hz * T;
+            for (int l = 0; l < n; ++l) S += std::polar(1.0, rot + nd(rng));
+            r = std::arg(S) / (2.0 * M_PI * T);
+            s = lts_cfo::residualSigmaHz(std::abs(S) / n, n, T);
+        };
+        int at_bound_applied = 0, at_bound_old_rule = 0, at_bound_close = 0, far_applied = 0;
+        for (int t = 0; t < trials; ++t) {
+            const double truth = (t % 2 == 0) ? -B : B;
+            double r, s;
+            measure(truth, 0.35, r, s);
+            const auto d = lts_cfo::frameCorrection(r, s, chirp, n);
+            if (d.decision == Decision::Applied) {
+                ++at_bound_applied;
+                if (std::abs(d.correction_hz - truth) < 3.0 * s + (1.0 - lts_cfo::gain(chirp, s)) * B) {
+                    ++at_bound_close;
+                }
+            }
+            if (lts_cfo::frameCorrectionHz(r, s, chirp, n) != 0.0 && std::abs(r) < 5.0) ++at_bound_old_rule;
+            measure(15.0, 0.1, r, s);
+            if (lts_cfo::frameCorrectionHz(r, s, chirp, n) != 0.0) ++far_applied;
+        }
+        std::snprintf(m, sizeof(m),
+                      "true phantom at the bound: applied on %.2f %% of frames (hard 5 Hz test: %.1f %%), "
+                      "%.2f %% of those within 3 sigma",
+                      100.0 * at_bound_applied / trials, 100.0 * at_bound_old_rule / trials,
+                      at_bound_applied ? 100.0 * at_bound_close / at_bound_applied : 0.0);
+        check(at_bound_applied > trials * 0.995 && at_bound_close > at_bound_applied * 0.99 &&
+                  at_bound_old_rule < trials * 0.85,
+              m);
+        std::snprintf(m, sizeof(m), "true 15 Hz on a flat channel: applied on %d of %d frames", far_applied, trials);
+        check(far_applied == 0, m);
     }
 
     if (g_fail == 0) {

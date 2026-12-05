@@ -1302,7 +1302,7 @@ float StreamingDecoder::syncCfoForAcceptedSync(SyncSearchAttempt& ctx) {
     // searched at. With no measured CFO in the tracker (a cold decoder, a receiver that joined
     // without a handshake) that measurement is the Stage-1 estimate, as the chirp is under
     // INV-CFO-005: searching at the default 0 Hz and keeping it demodulated every frame
-    // off-frequency, past the LTS stage's 5 Hz correction bound (BUG-STRUCTURE-ACQ-DROPS-CFO).
+    // off-frequency, past the LTS stage's phantom bound (BUG-STRUCTURE-ACQ-DROPS-CFO).
     // A burst that then fails revokes it (INV-CFO-006).
     if (!cfo_tracker_.established() && std::isfinite(ctx.sync_result.measured_cfo_hz)) {
         LOG_MODEM(INFO,

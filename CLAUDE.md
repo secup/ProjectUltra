@@ -70,7 +70,10 @@ results; see docs/CHANGELOG.md):
 - Chirp CFO is coarse — on multipath a dominant-path switch between the up and down chirp
   gives a PHANTOM of up to delay_spread/(2×10 samples/Hz) (~2.4 Hz on ITU Moderate)
 - LTS residual CFO corrects an UNCERTIFIED prior (fresh chirp / revoked) when significant
-  (|r| > t₍ₙ₋₁₎(3σ)·σ_r, `src/ofdm/lts_cfo_update.hpp`); a CERTIFIED prior is never corrected.
+  (|r| > t₍ₙ₋₁₎(3σ)·σ_r, `src/ofdm/lts_cfo_update.hpp`) and consistent with a phantom inside the
+  prior's support given the reading's errors (|r| − t·√(σ_r² + σ_D²) ≤ CP/(2κ) = 4.8 Hz wideband,
+  2.0 Hz at 500 Hz; σ_D = 0.5 Hz the design channel's Doppler; never a hard |r| bound,
+  BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA); a CERTIFIED prior is never corrected.
   Never gate it on |CFO| magnitude or channel flatness (the 2026-11-08 BUG-LTS-CFO-SEED-GATE)
 - After demodulation, corrected CFO propagates back to cached `last_cfo_`
 - A burst that proves nothing never resets the CFO to 0 Hz: without a certificate the tracker

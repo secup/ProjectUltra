@@ -54,7 +54,9 @@ on 2026-05-30 (207a0af1).
 ```
 1. Chirp coarse CFO → stored as last_cfo_ (±50 Hz range; on multipath a PHANTOM of up to
    delay_spread / (2 kappa) Hz, kappa = 10 samples/Hz: ~2.4 Hz on ITU Moderate, 1 ms)
-2. LTS residual fix → K·r when the CFO prior is UNCERTIFIED and |r| > t(n-1, 3 sigma) sigma_r
+2. LTS residual fix → K·r when the CFO prior is UNCERTIFIED, |r| > t sigma_r (t = t(n-1, 3 sigma))
+   and |r| - t sqrt(sigma_r^2 + sigma_D^2) <= B, B = CP / (2 kappa) the prior's phantom bound
+   (4.8 Hz wideband, 2.0 Hz at 500 Hz), sigma_D = 0.5 Hz the design channel's Doppler
    (src/ofdm/lts_cfo_update.hpp); a CERTIFIED prior is never corrected
 3. Per-symbol CPE → derotates the channel estimate (phase only; freq_offset_hz is not changed)
 4. Feedback loop → propagates corrected CFO back to waveform and StreamingDecoder
@@ -66,6 +68,18 @@ and handed the demod 0 Hz, so a "|seed| ≥ 0.75 Hz" test was dead code; and a f
 every fading channel — together they left a wrong chirp CFO uncorrected on fading (measured
 Moderate QPSK R1/2 14.6 % FER vs 0.0 % with the true CFO). The decision depends only on the
 prior's STATE (certified or not) and the measurement's own significance.
+
+**2026-12-05 corollary (BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA):** never test the residual against the
+phantom bound without the reading's errors. The bound B = CP / (2 kappa) is the SUPPORT of the
+uncertified prior (uniform, sigma = B / sqrt 3 - the same model that gives K); on ITU Poor every
+dominant-path switch is exactly B, so the measured r lands beyond B on half of those frames. The
+reading carries the LTS noise sigma_r AND the channel's own frequency over the pair (scale sigma_D,
+the design channel's Doppler: ITU Poor 1 Hz spread = 2 sigma_D), which sigma_r does not see on a
+flat fade (500 Hz: r = 2.55 Hz at coh 1.00, sigma_r 0.07 Hz, for a 2.0 Hz error). The stage refuses
+only |r| - t sqrt(sigma_r^2 + sigma_D^2) > B (t the significance test's own quantile). The bound
+is the waveform's decodability bound (tau <= CP), never the frame's measured delay spread: one LTS
+snapshot of a two-path Rayleigh channel reads flat on about half the frames (59 of 124 at ITU Poor
+15 dB), so a measured bound is a channel-flatness gate. **Test:** CTest `LtsCfoUpdate` §6.
 
 **See `docs/CFO_CORRECTION_FLOW.md` for full details.**
 
@@ -125,7 +139,8 @@ corrects it within the phantom bound). Only a tracker with no session reference 
 0 Hz default. A certificate always takes precedence; `reset()` clears both.
 **Why:** the old revoke-to-0 Hz turned the first unproven burst of a session (descriptor lost at
 low SNR) into a permanent 7.3 Hz error: the LTS residual (7.29 Hz, chi 36) is rejected beyond
-the 5 Hz phantom bound, every later frame demodulated as noise (|LLR| ~0.1) and the link never
+the phantom bound (then a hard 5 Hz; since 2026-12-05 4.8 Hz + t sqrt(sigma_r^2 + sigma_D^2) = 7.1 Hz at chi 36),
+every later frame demodulated as noise (|LLR| ~0.1) and the link never
 recovered (BUG-CFO-REVOKE-TO-ZERO). **Test:** `StreamingSignalPolicy`
 (`test_burst_outcome_cfo_reconciliation`: all three revoke paths, certificate precedence,
 reset, non-finite reference).
@@ -160,7 +175,8 @@ descriptor) was never found at +7.3 Hz: mistimed fallback, group lost, resend re
 
 **Rule:** a dual-chirp CFO reading is either within the multipath phantom bound of the truth
 (`signal_policy::chirpMultipathPhantomBoundHz`: design delay spread 2 ms x sweep rate / 2 = 4.8 Hz
-for the wideband chirp, 0.5 Hz narrowband OFDM) or a false peak (anywhere in +-100 Hz). The drift
+for the wideband chirp, 1.0 Hz for the 500 Hz OFDM chirp (500 ms), 0.5 Hz for the narrowband
+MC-DPSK handshake chirp (1 s)) or a false peak (anywhere in +-100 Hz). The drift
 clamp (`limitConnectedCFODrift`, INV-CFO-005/006) defends the tracked value against PHANTOMS, i.e.
 inside the bound. A reading beyond it is not one: it is a false peak (random from frame to frame)
 or a real change of the link's frequency (repeated on every frame: a receiver that retuned or

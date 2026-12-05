@@ -1024,7 +1024,8 @@ private:
     // Chirp correlation confidence score, dB-scaled but not physical SNR.
     float chirpSyncQualityDb(float correlation, float noise_floor);
     // The multipath CFO phantom bound of the chirp the current waveform syncs on
-    // (signal_policy::chirpMultipathPhantomBoundHz: 4.8 Hz wideband, 0.5 Hz narrowband OFDM).
+    // (signal_policy::chirpMultipathPhantomBoundHz: 4.8 Hz wideband, 1.0 Hz for the 500 Hz OFDM
+    // chirp's 500 ms sweep, 0.5 Hz for the narrowband MC-DPSK chirp's 1 s sweep).
     float chirpPhantomBoundHz() const;
     // The carrier-offset acquisition range of the chirp the current waveform syncs on
     // (sync/cfo_acquisition.hpp: +-100 Hz wideband, +-50 Hz narrowband).

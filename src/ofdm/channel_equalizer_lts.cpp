@@ -379,29 +379,32 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
             // FRAME-CONSTANT CFO UPDATE (derivations in src/ofdm/lts_cfo_update.hpp).
             // Correction K * r only when the prior is UNCERTIFIED (set per frame by the decoder
             // through setCfoPriorSigmaHz) and r is significant against this LTS pair's own
-            // coherence-derived standard error (|r| > 3 sigma_r); K = P / (P + R) ~ 1. Applied
-            // only when the pair is evidence of a real training pair (chi >= ln 1000). Never gated
-            // on |CFO| or channel flatness (BUG-LTS-CFO-SEED-GATE: such a gate never fires on
-            // fading and leaves a wrong chirp CFO uncorrected for whole groups). The |r| < 5 Hz
-            // sanity bound is
-            // the uncertified prior's own phantom bound (CP / (2 kappa) = 4.8 Hz) rounded up.
+            // coherence-derived standard error (|r| > t sigma_r, t the t_(n-1) 3-sigma quantile)
+            // and consistent with a phantom inside the prior's support B = CP / (2 kappa), given
+            // the reading's own error and the channel's Doppler (|r| - t sqrt(sigma_r^2 +
+            // sigma_D^2) <= B); K = P / (P + R) ~ 1. Applied only when the pair is evidence
+            // of a real training pair (chi >= ln 1000). Never gated on |CFO| or channel flatness
+            // (BUG-LTS-CFO-SEED-GATE: such a gate never fires on fading and leaves a wrong chirp
+            // CFO uncorrected for whole groups).
             const double sigma_r = lts_cfo::residualSigmaHz(
                 cfo_coherence, cfo_valid, static_cast<double>(symbol_duration));
             last_lts_residual_sigma_hz = sigma_r;
             const double cfo_gain = lts_cfo::gain(cfo_prior_sigma_hz, sigma_r);
             const bool pair_evidence = last_lts_pair_chi >= lts_cfo::kEvidenceChi;
             const float old_cfo = freq_offset_hz;
-            const float applied_cfo = static_cast<float>(
-                lts_cfo::frameCorrectionHz(residual_cfo, sigma_r, cfo_prior_sigma_hz, cfo_valid));
+            const lts_cfo::FrameCorrection cfo_update =
+                lts_cfo::frameCorrection(residual_cfo, sigma_r, cfo_prior_sigma_hz, cfo_valid);
+            const float applied_cfo =
+                pair_evidence ? static_cast<float>(cfo_update.correction_hz) : 0.0f;
             last_lts_cfo_gain = applied_cfo != 0.0f ? static_cast<float>(cfo_gain) : 0.0f;
-            if (pair_evidence && applied_cfo != 0.0f && std::abs(residual_cfo) < 5.0f) {
+            if (applied_cfo != 0.0f) {
                 freq_offset_hz += applied_cfo;
 
                 LOG_DEMOD(WARN,
                           "LTS residual CFO: %.2f Hz detected (coh=%.2f sigma=%.2f Hz, prior "
-                          "sigma=%.2f Hz, K=%.3f) %.2f -> %.2f Hz",
-                          residual_cfo, cfo_coherence, sigma_r, cfo_prior_sigma_hz, cfo_gain,
-                          old_cfo, freq_offset_hz);
+                          "sigma=%.2f Hz, bound=%.2f Hz, K=%.3f) %.2f -> %.2f Hz",
+                          residual_cfo, cfo_coherence, sigma_r, cfo_prior_sigma_hz,
+                          cfo_update.bound_hz, cfo_gain, old_cfo, freq_offset_hz);
 
                 // Re-process training symbols with corrected CFO for accurate channel estimate
                 // Reset mixer to start position and re-run
@@ -451,14 +454,19 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
 
                 LOG_DEMOD(INFO, "LTS re-processed with corrected CFO=%.2f Hz", freq_offset_hz);
             } else if (std::abs(residual_cfo) > 0.1f) {
+                const char* reason = "within LTS noise";
+                if (!pair_evidence) {
+                    reason = "no pair evidence";
+                } else if (cfo_update.decision == lts_cfo::Decision::CertifiedPrior) {
+                    reason = "certified prior";
+                } else if (cfo_update.decision == lts_cfo::Decision::BeyondPhantomBound) {
+                    reason = "beyond phantom bound";
+                }
                 LOG_DEMOD(DEBUG,
-                          "LTS residual CFO %.2f Hz NOT applied (%s; coh=%.2f chi=%.1f K=%.3f)",
-                          residual_cfo,
-                          !pair_evidence ? "no pair evidence"
-                              : (cfo_gain <= 0.0 ? "certified prior"
-                                 : (std::abs(residual_cfo) >= 5.0f ? "beyond phantom bound"
-                                                                     : "within LTS noise")),
-                          cfo_coherence, last_lts_pair_chi, cfo_gain);
+                          "LTS residual CFO %.2f Hz NOT applied (%s; coh=%.2f chi=%.1f sigma=%.2f Hz "
+                          "bound=%.2f Hz K=%.3f)",
+                          residual_cfo, reason, cfo_coherence, last_lts_pair_chi, sigma_r,
+                          cfo_update.bound_hz, cfo_gain);
             }
         }
     }

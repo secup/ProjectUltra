@@ -33,19 +33,6 @@ assumes the first captured sample came at recorder start. (4) Waveform labels ar
 names ("OFDM 500 Hz", "MC-DPSK 8 carriers"; the replay parser now accepts them). The replay corpus works
 around (1)-(3) from the gate's `--record` audio and the GUI log (`tools/make_replay_bundle.sh`).
 
-### BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA (open, 2026-12-05) — P2 on ITU Poor: the LTS residual-CFO correction refuses a residual past 5 Hz without allowing for its own error
-
-`OFDMChannelEqualizer` LTS stage (`channel_equalizer_lts.cpp`): a significant residual is applied only
-when `|r| < 5 Hz` - "the uncertified prior's own phantom bound (CP / (2 kappa) = 4.8 Hz) rounded up".
-On ITU Poor (2 ms) a dual chirp's multipath phantom reaches that bound, so the true residual sits at
-~4.8 Hz and the measured one (sigma_r ~0.7 Hz at coh 0.8) lands past 5 Hz about half the time. GUI race
-Poor 15 dB s43 (`/tmp/abwr2_*_w_poor15_s43`): both arms read the first anchor's chirp at 12.05-12.10 Hz
-(true 7.3 Hz); one arm measured r = -4.70 Hz and corrected (descriptor and group decoded), the other
-r = -6.44 Hz (coh 0.85), refused it, decoded the descriptor at 12.1 Hz (|LLR| 0.4), lost the group and
-took an RTO (+15 s). Fix direction: compare |r| with the phantom bound plus the residual's own
-significance margin (the `significanceThreshold(n) * sigma_r` already computed there), not with a hard
-5 Hz.
-
 ### BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION (open, 2026-12-04) — P3: the light-LTS acceptance threshold is keyed on the data modulation
 
 `signal_policy::lightSyncThresholds(is_coherent, ...)` with `is_coherent = (current_modulation_ ==
@@ -3745,6 +3732,33 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA (FIXED 2026-12-05) — P2 on ITU Poor: the LTS residual-CFO correction refused a residual past 5 Hz without allowing for its own error
+
+**Symptom.** GUI race Poor 15 dB s43, CFO 7.3 Hz (`/tmp/abwr2_*_w_poor15_s43`): both arms read the
+first anchor's chirp at 12.05-12.10 Hz (a 4.8 Hz multipath phantom); one arm's descriptor LTS
+measured r = -4.70 Hz and corrected (descriptor and group decoded), the other r = -6.44 Hz (coh 0.85),
+refused it, decoded the descriptor at 12.1 Hz (|LLR| 0.4), lost the group and took an RTO (+15 s).
+**Cause.** `channel_equalizer_lts.cpp` applied a significant residual only when `|r| < 5 Hz` (the
+prior's phantom bound CP / (2 kappa) = 4.8 Hz "rounded up"), with no allowance for r's own error. On
+ITU Poor every dual-chirp phantom IS the bound (two equal paths 2 ms apart: the peak jumps 96 samples),
+so the measured residual lands past 5 Hz on 25-40 % of those frames (sigma_r 0.3-0.8 Hz). A wideband
+literal on a path the 500 Hz grid shares, too (its prior's support is 2.0 Hz).
+**Fix.** `lts_cfo::frameCorrection`: refused only when |r| - t sqrt(sigma_r^2 + sigma_D^2) > B,
+B = CP / (2 kappa) = sqrt(3) x the prior's sigma (the support of the same uniform phantom prior that
+sets K), t the significance test's own t_(n-1) 3-sigma quantile, sigma_D = 0.5 Hz the design
+channel's Doppler (ITU Poor: the channel's own frequency in the reading, which sigma_r misses on a
+flat fade). A 15 Hz reading on a flat channel stays refused; a certified prior is never moved; the
+correction is K r as before. Not taken from the frame's measured delay spread: one LTS snapshot reads
+flat on ~half of ITU Poor frames (59 of 124), a channel-flatness gate. **Evidence.** measure_ack_fer
+`--session-cfo-hz` (the session prior carries the ITU Poor phantom, +-4.8 Hz), 3 seeds x 30, CFO
+7.3 / 0 / -23.5 pooled, base -> fix: descriptor (`desc_light`) Poor 12 / 15 / 18 dB 63 / 70 / 74 % ->
+97 / 99 / 100 % (no-phantom and cold-acquisition reference at 15 dB: 99 / 98 %); QPSK R1/2 data
+frame (`data4_full`) 46 / 58 / 64 % -> 69 / 81 / 89 % (reference 86 %). Every Moderate (+-2.4 Hz),
+AWGN, no-phantom and cold run identical; AWGN 20 dB with a 15 Hz prior error 0/90 in both. 500 Hz:
+every prior error within +-2 Hz identical; a +4 Hz error (no phantom of that grid, B = 2.0 Hz) is now
+refused (descriptors 179 -> 44 of 180) - watch it. Replay corpus identical (30 bundles). ctest 129/129.
+CTest `LtsCfoUpdate` §6. CHANGELOG 2026-12-05.
 
 ### BUG-STRUCTURE-TEMPLATE-WIDEBAND-LENGTH (FIXED 2026-12-05) — P2 at 500 Hz: the frame-structure detector used the wideband template length on the 21-carrier grid
 
