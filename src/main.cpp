@@ -185,9 +185,8 @@ std::optional<protocol::connection_policy::LadderRung> mcDpskSessionRung(Modulat
 // The rung `ptx -w mcdpsk` sends DATA at without -m: the one a session's MC-DPSK data starts on
 // when the connect pick has no measurement to choose by (Connection::handleConnect selects
 // LadderRungId::ROBUST without a rate-selection SNR): DQPSK R1/4, 8 carriers at 1024 samples per
-// symbol, 4-codeword compact frames. The top MC-DPSK rung, and the constellation the CLI's
-// sessionless v2 frame used before 2026-12-04 (no MC-DPSK DATA goes on the air outside a
-// session's compact frames now).
+// symbol, 4-codeword compact frames: the top MC-DPSK rung (no MC-DPSK DATA goes on the air
+// outside a session's compact frames).
 protocol::connection_policy::LadderRung defaultMcDpskSessionRung() {
     return protocol::connection_policy::ladderRungForId(protocol::LadderRungId::ROBUST);
 }

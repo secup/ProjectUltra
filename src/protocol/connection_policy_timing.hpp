@@ -48,18 +48,19 @@ inline constexpr uint32_t kNarrowOFDMSymbolSamples = 2240;
 inline constexpr uint32_t kNarrowOFDMCarriers = 21;
 // The narrowband burst anchor: a dual chirp of two 500 ms sweeps with two 100 ms gaps
 // (presets::narrowbandOFDM chirp, OFDMChirpWaveform::getChirpConfig gap), counted the way
-// kWideOFDMFullAnchorExtraSamples counts the wideband one. Coherent OFDM_NARROW sends it before
-// every burst descriptor (its receiver has no structure detector).
+// kWideOFDMFullAnchorExtraSamples counts the wideband one. OFDM_NARROW sends it at connect, on
+// resends and switches and after an unclean group; warm groups go chirp-less
+// (sync/acquisition_mode.hpp). The narrowband ACK timeout always prices it (the longer case).
 inline constexpr uint32_t kNarrowOFDMChirpDurationMs = 500;  // = presets::narrowbandOFDM() (test-pinned)
 inline constexpr uint32_t kNarrowOFDMChirpGapMs = 100;
-// A narrowband burst's DATA: 16 codewords, on every rung (2026-12-03; it was 4 frames of 4). A
+// A narrowband burst's DATA: 16 codewords, on every rung, in frames of 8. A
 // 500 Hz data frame is ONE turbo codeword of cw x 648 bits, and a longer codeword decodes lower and
 // averages over more of a fade: measure_ack_fer (narrow, production TX, 7.3 Hz) at 4 / 8 / 16
 // codewords per frame - AWGN waterfalls ~1-1.5 dB lower (64QAM R2/3 at 15 dB 83 / 12 / 0 % FER,
 // 32QAM R2/3 at 12 dB 100 / 62 / 4 %), ITU Good FER down at every SNR (8PSK R2/3 at 14 dB 23 / 10 / 8 %,
 // 16QAM R3/4 at 18 dB 31 / 23 / 21 %, 32QAM R2/3 at 22 dB 27 / 19 %), and two LTS symbols per frame
-// instead of per four codewords. The burst keeps its 16 codewords, so its airtime and the round's
-// fixed cost (anchor, descriptor, tone ACK) are what they were; the frames are fewer and longer.
+// instead of per four codewords. At a fixed 16 codewords per burst the frame length leaves the
+// burst's airtime and the round's fixed cost (anchor, descriptor, tone ACK) unchanged.
 inline constexpr int kNarrowOFDMBurstCodewords = 16;
 inline constexpr int kNarrowOFDMFrameCodewords = 8;
 // A narrowband burst's frames: what one key-down carries (prepareUnifiedBurstWindow, the timeout
@@ -82,7 +83,7 @@ inline constexpr uint32_t kLDPCBitsPerCodeword = 648;
 inline constexpr uint32_t kMCDPSKDualChirpPreambleMs = 1200;
 // The 500 Hz handshake profile (mc_dpsk_presets::narrowband(), test-pinned): 4 carriers, 1024-sample
 // symbols, two 1000 ms chirps with the same 100 ms gaps - a 2200 ms preamble. Its CONNECT is 9.3 s of
-// air against the wideband's ~5 s; the handshake timers priced it as wideband until 2026-12-03
+// air against the wideband's ~5 s, so the handshake timers price it on its own geometry
 // (BUG-NARROW-HANDSHAKE-AIRTIME-MODEL).
 inline constexpr int kNarrowMCDPSKControlCarriers = 4;
 inline constexpr int kNarrowMCDPSKControlSamplesPerSymbol = 1024;
@@ -172,9 +173,8 @@ inline constexpr uint32_t kFullAnchorSearchWindowMs = 2500;
 
 // Exact physical timing for a serialized DATA frame. Unlike wideOFDMFrameTiming(),
 // this does not sanitize to the fixed-frame range: it times whatever total_cw the
-// frame's own header carries (1..255, the uint8_t wire range). Since 2026-12-04 no
-// sender emits a DATA frame past the fixed 16-CW ceiling (the single OFDM block was
-// deleted), so production counts are 1..16.
+// frame's own header carries (1..255, the uint8_t wire range). No sender emits a DATA
+// frame past the fixed 16-CW ceiling, so production counts are 1..16.
 inline OFDMFrameTiming wideOFDMFrameTimingForCodewords(Modulation mod,
                                                        CodeRate rate,
                                                        int cw_count) {
@@ -302,10 +302,9 @@ inline uint32_t burstAirtimeCeilingMs(Modulation mod,
 //   R1/4 stays at default 4 (low-SNR robustness, no measured win wider).
 //
 // Narrow OFDM (OFDM_NARROW): kNarrowOFDMFrameCodewords (8) on every rung, two frames per burst
-// (narrowOFDMBurstFrames): the burst's 16 codewords as before, in longer turbo codewords - measured
-// lower FER on AWGN and ITU Good alike (kNarrowOFDMBurstCodewords). It was 4 from an LDPC-era sim
-// A/B in which CW=8 frames in THREE-frame bursts (~18 s of data at QPSK R1/2) failed one seed in
-// three; the burst length, not the frame length, is what that run changed, and it stays as it was.
+// (narrowOFDMBurstFrames): the burst's 16 codewords in longer turbo codewords - measured lower FER
+// on AWGN and ITU Good alike (kNarrowOFDMBurstCodewords). The burst stays at 16 codewords: THREE
+// CW=8 frames (~18 s of data at QPSK R1/2) fail one seed in three (LDPC-frame sim A/B).
 inline int recommendCWCount(CodeRate rate, WaveformMode waveform) {
     if (waveform == WaveformMode::OFDM_NARROW) {
         (void)rate;

@@ -11,11 +11,9 @@
 // it three lines away, and how the same member ends up holding two DIFFERENT
 // conventions depending on which branch ran.
 //
-// This header NAMES the quantities and their conversions. It is deliberately not a
-// mass refactor of the hot path -- the types are opt-in wrappers so call sites can
-// adopt them incrementally without touching per-symbol code. The value delivered
-// today is the definition plus the register below, both pinned by a test
-// (`NoiseVarianceContract`).
+// This header NAMES the quantities and their conversions. The types are opt-in
+// wrappers (the per-symbol hot path keeps bare floats); the definitions and the
+// register below are pinned by a test (`NoiseVarianceContract`).
 //
 // ============================================================================
 // THE FOUR QUANTITIES
@@ -24,16 +22,16 @@
 //   sigma_t^2   RealSampleVariance
 //               Per-real-component variance of the TIME-DOMAIN audio noise. This
 //               is what the simulator injects: `out += noise_stddev_ * N(0,1)`
-//               added to a real sample (models.cpp:397, :728, :756;
-//               channel.cpp:224-233). Set from snr_db by
-//               modemReferenceNoiseStddev() (models.cpp:247-250).
+//               added to a real sample (ota_channel_core models.cpp /
+//               channel.cpp). Set from snr_db by
+//               modemReferenceNoiseStddev() (models.cpp).
 //
 //   sigma_bin^2 BinVariancePerSymbol
 //               COMPLEX noise variance in ONE FFT bin of ONE symbol.
 //               sigma_bin^2 = fft_size * sigma_t^2, because toBaseband multiplies
 //               each real sample by a unit-modulus phasor (so per-sample power is
 //               unchanged) and extractSymbol takes an UNNORMALIZED forward FFT
-//               (channel_equalizer_baseband.cpp:154-155, :185-186).
+//               (channel_equalizer_baseband.cpp).
 //               THIS IS WHAT EVERY DECODE-PATH CONSUMER WANTS.
 //
 //   sigma_avg^2 BinVarianceAveraged
@@ -41,7 +39,7 @@
 //               training symbols: sigma_avg^2 = sigma_bin^2 / M. For the 2-LTS
 //               estimator M = 2, so it is HALF the per-symbol value. This is the
 //               quantity `lts_noise_var` actually holds
-//               (channel_equalizer_lts.cpp:594, `noise_sum / (4.0f * count)`,
+//               (channel_equalizer_lts.cpp, `noise_sum / (4.0f * count)`,
 //               since E|h1-h0|^2 = 2*sigma_bin^2).
 //
 //   sigma_r^2   PerRealComponentVariance
@@ -53,46 +51,43 @@
 // REGISTER -- who produces and consumes what
 // ============================================================================
 //
-// PRODUCERS
-//   channel_equalizer_lts.cpp:594   lts_noise_var        = BinVarianceAveraged(M=2)
-//   channel_equalizer_lts.cpp:629   noise_variance       = the above, UNCONVERTED
-//   channel_equalizer_lts.cpp:669   noise_variance       = signal_power/DEFAULT_SNR_LINEAR
-//                                   -- the 1-LTS fallback, which is per-symbol
-//                                   DATA-noise semantics at a FIXED assumed SNR
-//   channel_equalizer_lts.cpp:250-268 guard-bin noise    = BinVariancePerSymbol
+// PRODUCERS (channel_equalizer_lts.cpp)
+//   lts_noise_var  = noise_sum / (4 count)          = BinVarianceAveraged(M=2)
+//   noise_variance = lts_noise_var                  = the above, UNCONVERTED
+//   noise_variance = signal_power/DEFAULT_SNR_LINEAR
+//                    -- the 1-LTS fallback, which is per-symbol
+//                    DATA-noise semantics at a FIXED assumed SNR
+//   guard_noise_var (accumulate_guard_noise)        = BinVariancePerSymbol
 //
 // CONSUMERS -- every one of these wants BinVariancePerSymbol
-//   channel_equalizer_equalize.cpp:319,346,607   MMSE denominator |H|^2 + nv
-//   channel_equalizer_equalize.cpp:326,360       post-equalization LLR sigma^2
-//   channel_equalizer_equalize.cpp:285,367       reliability nv: carrier erasure gate
-//   channel_equalizer_equalize.cpp:486-487       decision-directed Kalman var
-//   channel_equalizer_pilot.cpp:156,203          Wiener noise_norm = sigma^2/P_h
+//   channel_equalizer_equalize.cpp   MMSE denominator h_power + noise_variance
+//   channel_equalizer_equalize.cpp   post-equalization LLR sigma^2 (carrier_noise_var)
+//   channel_equalizer_equalize.cpp   reliability_noise_var: carrier erasure gate
+//   channel_equalizer_pilot.cpp      Wiener noise_norm = noise_variance / P_h
 //
-// COMPENSATOR
-//   channel_equalizer_lts.cpp:646   meter path multiplies by 2.0f to recover
-//                                   BinVariancePerSymbol before reporting SNR
+// COMPENSATOR (channel_equalizer_lts.cpp)
+//   lts_diff_single_symbol_var = 2.0f * lts_noise_var: the meter path recovers
+//   BinVariancePerSymbol before reporting SNR
 //
 // ============================================================================
-// KNOWN INCONSISTENCIES (documented, NOT yet fixed -- both measured harmless)
+// KNOWN INCONSISTENCIES (documented, not fixed)
 // ============================================================================
 //
 // I1. The decode path consumes BinVarianceAveraged where it wants
 //     BinVariancePerSymbol -- a factor of 2 (3.01 dB). The meter path compensates,
-//     the decode path does not, so the two disagree by 2x. This is still true of
-//     the shipped path. What bounds its effect is the measured total-error LLR
+//     the decode path does not, so the two disagree by 2x. What bounds its effect
+//     on the production path is the measured total-error LLR
 //     noise (measured_llr_noise.hpp, always on): at the end of equalize() each
 //     cell's LLR sigma^2 is max(model, measured residual floor), so the optimistic
 //     model cannot make the LLRs more confident than the frame's own decision
 //     residual allows; the MMSE regulariser and the erasure gate still see the
-//     halved value. The doubled value MEASURED A WASH (2026-07-29, before that floor
-//     existed) on ITU Good @20 over 4 seeds x n=100 (93.5->93.5, 82.2->81.0,
-//     51.0->49.8, 27.8->26.8), so the MMSE regulariser is not the binding
-//     constraint. Its default-off experiment switch, ULTRA_CHEST_NOISE_SCALE, was
-//     deleted 2026-12-04 (defaults are the only path); changing the scale is a
+//     halved value. Doubling it measures a wash (without that floor) on ITU Good
+//     @20 over 4 seeds x n=100 (93.5->93.5, 82.2->81.0, 51.0->49.8, 27.8->26.8), so
+//     the MMSE regulariser is not the binding constraint; changing the scale is a
 //     behaviour change that needs its own measurement.
 //
 // I2. The two producers of `noise_variance` disagree with EACH OTHER. The 2-LTS
-//     path (:629) yields BinVarianceAveraged(M=2); the 1-LTS fallback (:669)
+//     path yields BinVarianceAveraged(M=2); the 1-LTS fallback (DEFAULT_SNR_LINEAR)
 //     yields per-symbol data-noise at a fixed 15 dB assumption. Whichever branch
 //     ran last sets the convention for the entire frame.
 //

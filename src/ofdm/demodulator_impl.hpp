@@ -179,9 +179,9 @@ struct OFDMDemodulator::Impl {
     // See docs/CHANNEL_DISCRIMINATOR_DESIGN_2026_06_15.md.
 
     // Wiener correlation-model parameters. Default to the ROBUST prior (kRobustDopplerHz /
-    // kRobustDelaySpreadS: ITU Poor, 1 Hz / 2 ms, since 2026-12-03; was 0.5 Hz / 1 ms). When the
+    // kRobustDelaySpreadS: ITU Poor, 1 Hz / 2 ms). When the
     // decoder has a confident Good Doppler-coherence verdict it pushes 0.1 Hz / 1 ms here (less
-    // forgetting), closing ADAPTIVITY_AUDIT Case #2. override_active_ false => the robust default.
+    // forgetting; ADAPTIVITY_AUDIT Case #2). override_active_ false => the robust default.
     bool wiener_params_override_active_ = false;
     float wiener_doppler_hz_override_ = 0.5f;
     float wiener_delay_spread_s_override_ = 1.0e-3f;
@@ -254,7 +254,7 @@ struct OFDMDemodulator::Impl {
     // Estimated from LTS, used to de-slope pilot H before complex interpolation
     float lts_phase_slope = 0.0f;
 
-    // Höher/Kaiser/Robertson-style separable 2-D Wiener pilot interpolation.
+    // Separable 2-D Wiener pilot interpolation.
     // History is keyed by logical carrier so scattered pilots can be combined
     // across time before frequency-domain MMSE interpolation.
     struct WienerPilotHistorySample {

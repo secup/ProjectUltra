@@ -2,9 +2,9 @@
 
 // Actual symbol timestamps and all estimator reset rules.
 //
-// This is documentation, not code. The arithmetic half is already executable and
-// pinned by the `CyclicPrefixGeometry` test (tests/test_cyclic_prefix_geometry.cpp);
-// what was missing is a single statement of WHICH clock each quantity is on and
+// This is documentation, not code. The arithmetic half is executable and pinned
+// by the `CyclicPrefixGeometry` test (tests/test_cyclic_prefix_geometry.cpp);
+// this file is the single statement of WHICH clock each quantity is on and
 // WHEN estimator state disappears. Both are prerequisites for comparing a channel
 // estimate against simulator truth: truth H is a function of absolute sample time,
 // and an estimate is only meaningful relative to the FFT window it was measured in.
@@ -21,14 +21,14 @@
 //     T        number of training symbols before the data payload.
 //     s        frame-relative data-symbol index, 0-based.
 //     S        symbol stride = fft_size + cyclic_prefix + symbol_guard
-//              (getSymbolDuration(), include/ultra/types.hpp:349).
+//              (ModemConfig::getSymbolDuration(), include/ultra/types.hpp).
 //     CP       cyclic prefix, skipped at the head of each symbol before the FFT
-//              (channel_equalizer_baseband.cpp:175). getCyclicPrefix() =
-//              base_cp * (fft_size/512); MEDIUM base 48 => 96 samples = 2.00 ms
-//              at fft 1024. Production is MEDIUM (presets::balanced()).
+//              (OFDMDemodulator::Impl::extractSymbol, channel_equalizer_baseband.cpp).
+//              getCyclicPrefix() = base_cp * (fft_size/512); MEDIUM base 48 => 96
+//              samples = 2.00 ms at fft 1024. Production is MEDIUM (presets::balanced()).
 //
-// The frame-granularity form of this is written out in production code at
-// channel_equalizer_equalize.cpp:466-469:
+// The frame-granularity form of this is written out in production code in
+// OFDMDemodulator::Impl::equalize (channel_equalizer_equalize.cpp, the genie anchor):
 //     anchor = pc.abs_train + pc.training_symbols * pc.symbol_samples
 //
 // ============================================================================
@@ -36,7 +36,7 @@
 // ============================================================================
 //
 // C1. THE RX SYNC CONVENTION IS NOT SAMPLE-EXACT WITH THE TX SYMBOL GRID.
-//     Measured and documented in-tree at channel_equalizer_equalize.cpp:462-465:
+//     Measured and documented in-tree at the genie anchor in channel_equalizer_equalize.cpp:
 //     "the receiver's sync convention puts the RX position up to ~0.7 symbol away
 //     from the transmitted one (measured +796 samples on ITU Good)". There is no
 //     per-symbol timing recovery that removes it, so whatever residual exists at
@@ -57,11 +57,10 @@
 //     channel_equalizer_pilot.cpp updateChannelEstimate / prefillWienerPilots, read
 //     back by estimateWienerChannel), and the history is reset every frame. So the
 //     time index RESTARTS AT 0 EVERY FRAME. Any reasoning that treats it as a
-//     session-absolute clock is wrong. (The absolute base that the post-FEC
-//     data-aided estimator ULTRA_ITERATIVE_CHEST needed was deleted with it, 2026-12-04.)
+//     session-absolute clock is wrong.
 //
 // C3. ABSOLUTE SAMPLE INDICES ARE PER-EPOCH, NOT SESSION-MONOTONE.
-//     StreamingDecoder::reset() sets total_fed_ = 0 (streaming_decoder.cpp:1349),
+//     StreamingDecoder::reset() sets total_fed_ = 0 (streaming_decoder.cpp),
 //     so the absolute timeline rewinds on every reset. Truth H must therefore be
 //     sampled on the SAME epoch as the estimate it is compared against.
 //
@@ -73,28 +72,29 @@
 // across a burst group):
 //   ofdm_stream_processor.cpp processPresynced() -- runs for EVERY OFDM
 //       data/control frame. Clears channel_estimate to (1,0), SNR state,
-//       noise_variance to 0.1, pilot fading stats, previous pilot phases, LMS/RLS,
-//       carrier erasure/EMA, all dd_* (decision-directed tracker), Wiener history, carrier phase,
-//       constellation.
-//       CFO and phase are DELIBERATELY preserved (:940-947).
+//       noise_variance to 0.1, pilot fading stats, previous pilot phases,
+//       carrier erasure/EMA, the measured-residual LLR state, Wiener history,
+//       carrier phase, constellation.
+//       CFO and phase are DELIBERATELY preserved (the pre-set chirp CFO).
 //
 // Full demodulator reset:
-//   ofdm_stream_processor.cpp:1211-1266  OFDMDemodulator::reset() -- everything
+//   ofdm_stream_processor.cpp OFDMDemodulator::reset() -- everything
 //       above PLUS CFO -> 0 and chirp_cfo_estimated -> false.
-//   streaming_sync_acquisition.cpp:510   waveform_->reset() at the top of EVERY
-//       sync search.
-//   streaming_ofdm_decode.cpp:2234, :2419  retry paths; both re-arm
-//       setAbsoluteTrainingPosition() and CFO afterwards.
+//   streaming_sync_acquisition.cpp runSyncDetectors()  waveform_->reset() at the top
+//       of EVERY sync search.
+//   streaming_ofdm_decode.cpp retryBurstMarkerFrameTiming(), recoverFrameAtNearbySync():
+//       retry paths; both re-arm setAbsoluteTrainingPosition() and CFO afterwards.
 //
 // Waveform replacement (all estimator state gone, new object):
-//   streaming_decoder.cpp:782-789   setMode() on a waveform-mode change. Note the
-//       old waveform is DEFERRED-retired, not destroyed inline -- destroying it
-//       inline was a use-after-free against the decode thread (fixed 79fe287).
-//   streaming_decoder.cpp:1010-1016 applyPendingConnectedOFDMMode() rebuilds it.
+//   streaming_decoder.cpp setMode() on a waveform-mode change. Note the old
+//       waveform is DEFERRED-retired (retired_waveforms_, released at the top of
+//       processBuffer), not destroyed inline: destroying it inline is a use-after-free
+//       against the decode thread.
+//   streaming_decoder.cpp applyPendingConnectedOFDMMode() rebuilds it.
 //
 // Turnaround:
-//   modem_engine.cpp:1171-1174  the pre-TX echo-clear is SKIPPED for connected
-//       OFDM TX echo precisely so warm-sync
+//   modem_engine.cpp ModemEngine::clearRxBuffer(for_tx_echo)  the pre-TX echo-clear
+//       is SKIPPED for connected OFDM TX echo precisely so warm-sync
 //       state and the ring timeline survive the turnaround. Re-enabling that clear
 //       wipes warm-sync every turnaround.
 //
@@ -103,14 +103,14 @@
 // ============================================================================
 //
 // setAbsoluteTrainingPosition() is NOT called on the normal burst-continuation
-// path (streaming_burst_interleave.cpp:692-725), so absolute_training_start_sample_
-// retains the GROUP-HEAD value for frames 2..N of a burst group. Consequences:
-// initial_phase_rad (ofdm_chirp_waveform.cpp:961) uses a stale reference -- live on
-// every continuation frame since there is no sample-domain CFO pre-correction (removed
-// 2026-12-04, R16; it was off by default from 2026-11-08), benign in practice because each
-// frame's own LTS estimate absorbs a constant phase; and genie::passContext().abs_train is wrong for
-// continuation frames, so [eqtrace] abs= values and the genie anchor at
-// channel_equalizer_equalize.cpp:466-469 are correct ONLY for group-head frames.
+// path (streaming_burst_interleave.cpp; only lateJoinBurstAccumulation re-arms it), so
+// absolute_training_start_sample_ retains the GROUP-HEAD value for frames 2..N of a burst
+// group. Consequences: initial_phase_rad (OFDMChirpWaveform::process) uses a stale
+// reference -- live on every continuation frame since there is no sample-domain CFO
+// pre-correction, benign in practice because each frame's own LTS estimate absorbs a
+// constant phase; and genie::passContext().abs_train is wrong for continuation frames, so
+// [eqtrace] abs= values and the genie anchor in channel_equalizer_equalize.cpp are correct
+// ONLY for group-head frames.
 //
 // That last point matters for anyone building on the oracles: any per-frame
 // truth-vs-estimate comparison must either restrict itself to group-head frames or

@@ -21,8 +21,8 @@ class LDPCEncoder {
 public:
     // lifting_size Z selects the codeword length: Z=27 -> n=648 (default; every
     // production codeword). Any other Z lifts the same base matrix and shifts
-    // (Z=81 -> n=1944); no production path constructs one since 2026-12-04, the
-    // LongLiftLDPC CTest still verifies the lift.
+    // (Z=81 -> n=1944); no production path constructs one, the LongLiftLDPC
+    // CTest verifies the lift.
     explicit LDPCEncoder(CodeRate rate, int lifting_size = 27);
     ~LDPCEncoder();
 

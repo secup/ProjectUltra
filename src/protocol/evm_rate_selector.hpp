@@ -1,7 +1,6 @@
 #pragma once
 // ============================================================================
-// EFFECTIVE-SNR RATE SELECTION  (the CLIMB rule is the only mode since 2026-12-04: the switch
-// ULTRA_RATE_EVM, its =1 FULL experiment and =0 off were deleted)
+// EFFECTIVE-SNR RATE SELECTION  (the CLIMB rule)
 // ============================================================================
 //
 // WHAT WAS MEASURED. Every burst data frame carries the demodulator's decision-directed,
@@ -21,17 +20,18 @@
 // waterfall: per-frame measured SNR against per-level thresholds plus an outer-loop margin
 // (standard outer-loop link adaptation), with no channel classifier.
 //
-// WHY IT REPLACES THE OUTCOME-ONLY DECISION. The latent controller sees only k-of-M per group
+// WHY THE OUTCOME-ONLY DECISION IS NOT ENOUGH. The latent controller sees only k-of-M per group
 // on the rung in use. A rung that always decodes saturates its likelihood, so the controller
-// cannot see how much margin it has (it needed a startup probe to leave QPSK R1/2, never
-// climbed to 16QAM R2/3 on AWGN@20 where every frame would decode, and after one fade crater
-// on Good@20 it sat on QPSK R2/3 for the rest of the transfer). And a channel-SNR model
+// cannot see how much margin it has (alone it needs a startup probe to leave QPSK R1/2, never
+// climbs to 16QAM R2/3 on AWGN@20 where every frame would decode, and after one fade crater
+// on Good@20 sits on QPSK R2/3 for the rest of the transfer). And a channel-SNR model
 // predicts a lower rung far more robust than it is inside a fade, because deep fades kill
 // every rung. The EVM sees both: a frame
 // in a deep fade has a low EVM and is predicted to fail on every rung.
 //
 // THE SELECTOR. For every rung, the counterfactual success over the last kWindowFrames frames:
 //     P_r = mean_f logistic(s * (e_f,r - eta_r - m))
+// i.e. the fraction of what was just received that rung r WOULD have decoded.
 // e_f,r is frame f as rung r's code would see it: the frame's multi-carrier effective SNR for r's
 // constellation (ofdm/effective_snr.hpp, the mean BICM mutual information of its carriers) on the
 // frame's reading scale (INV-RATE-EVM-003). On a flat channel it IS the frame's pooled EVM; across
@@ -39,8 +39,7 @@
 // the pooled EVM is a harmonic-style mean the weak carriers dominate and the erased ones escape.
 // Measured on burst-group outcomes (AWGN/Good/Moderate): the effective SNR predicts them better
 // (log-loss QPSK R1/2 267 -> 197, 8PSK R2/3 486 -> 471, 16QAM R2/3 299 -> 276) at the same thresholds.
-// i.e. the fraction of what was just received that rung r WOULD have decoded. The window
-// (~4 groups ~ 35 s) spans several coherence times on Good (Tc 4.2 s) while tracking
+// The window (~4 groups ~ 35 s) spans several coherence times on Good (Tc 4.2 s) while tracking
 // propagation change over half a minute. The value is the same delivered-bytes-per-cycle
 // pricing, dead/cap clamps and operator ceiling as the latent controller; only the success
 // probability changes.
@@ -83,16 +82,14 @@ namespace protocol {
 // the rate authority). CLIMB: the latent controller decides; the selector may only lift its pick
 // to a higher rung whose predicted success is at least LatentRateController::kCapProb (the most the
 // controller ever credits any rung) — an upward move that costs no reliability. Demotions stay with
-// the outcome-fitted posterior, except that a pick its window's frames predict DEAD
+// the outcome-fitted posterior (a selector deciding every rung chases its window on fading, Good@20
+// -11..-15 %, BUG-EVM-FULL-CHASES-WINDOW), except that a pick its window's frames predict DEAD
 // (p < LatentRateController::kDeadProb) is vetoed down to the best rung they do not rule out, and a
-// held pick the window prices below a lower rung is demoted to it (demoteIfLowerPays). The FULL
-// experiment (the selector deciding every rung, with a time-to-finish objective for a known transfer
-// tail) lost to it on fading (BUG-EVM-FULL-CHASES-WINDOW: Good@20 -11..-15 %) and was deleted
-// 2026-12-04 with the switch.
+// held pick the window prices below a lower rung is demoted to it (demoteIfLowerPays).
 
 // eta_r: the EVM SNR (dB) at which a frame of rung r decodes with probability 1/2.
 //
-// Measured first on the LDPC data frame (deleted 2026-12-04), per frame: tools/measure_ack_fer
+// Measured per frame on an LDPC data frame, then shifted to the turbo frame below: tools/measure_ack_fer
 // --frame-log (production geometry, 7.3 Hz dial offset, ITU Good, 3 SNR points x 3 seeds x 24
 // frames around each waterfall) and the GUI gate's own frames for the rungs the controller visits
 // (docs/EVM_RATE_SELECTION_2026_11_08.md):
@@ -173,7 +170,7 @@ inline constexpr float kEvmDecodeSlopePerDb = 3.0f;
 // effective SNR, ofdm/effective_snr.hpp) with probability
 //     P = logistic((I_m - R - gap_r) / kMiWaterfallBits)
 // gap_r is the turbo data frame's distance from the constellation's capacity at that rate, measured
-// over every condition at once (measure_ack_fer burst groups, 3 seeds, 3861 groups, 2026-12-04: AWGN,
+// over every condition at once (measure_ack_fer burst groups, 3 seeds, 3861 groups: AWGN,
 // ITU Good, ITU Moderate on the rungs marked M, and a 300-2700 Hz IF filter on those marked F):
 //     QPSK R1/4 0.090 (1.7 dB above capacity: the low-SNR end), QPSK R1/2 0.050 F, R2/3 0.040 F,
 //     R3/4 0.035 F, 8PSK R2/3 0.055 F M, 16QAM R2/3 0.040 F M, R3/4 0.035, 32QAM R2/3 0.050 F,
@@ -228,16 +225,16 @@ public:
     // A group's frames are adjacent in time - one fade realization on Good (Tc ~4 s against a
     // 5-8 s group) - so a window holding one group cannot tell a fade crest from the channel's
     // level. A climb of more than one rung needs frames from this many groups; with fewer, the
-    // caller climbs at most to the next enabled rung (multiRungClimbReady). One group certified
-    // 8PSK R2/3 -> 32QAM R2/3 after a waveform crossing reset the window, and the next 32QAM
-    // group failed whole (GUI, ITU Good 20 dB, two seeds: ~13 s each).
+    // caller climbs at most to the next enabled rung (multiRungClimbReady). One group can certify
+    // 8PSK R2/3 -> 32QAM R2/3 after a waveform crossing resets the window, and the next 32QAM
+    // group fails whole (GUI, ITU Good 20 dB, two seeds: ~13 s each).
     static constexpr size_t kMinGroupsForMultiRungClimb = 2;
     // The same bar for a DEMOTION against the latent posterior (dead-rung veto, hold-must-pay)
     // on a FLAT-FADING link. A wideband group spans 59 carriers over 2.8 kHz - several coherence
     // bandwidths - so even one group averages over many fades. A 500 Hz group does not: the whole
     // band fades together, and a group's four frames are one or two fade realizations. One lossy
-    // 500 Hz group then priced 8PSK R2/3 at its own 3/4 (P 0.71) against QPSK R3/4 at 0.90 and
-    // demoted - on a channel where 8PSK R2/3 loses 9-12 % of frames and carries 1.5x the bits per
+    // 500 Hz group would price 8PSK R2/3 at its own 3/4 (P 0.71) against QPSK R3/4 at 0.90 and
+    // demote - on a channel where 8PSK R2/3 loses 9-12 % of frames and carries 1.5x the bits per
     // second (GUI, Good 15 dB, 500 Hz IF filter). The posterior, fitted on the 500 Hz link model,
     // already weighs one group; the window overrides it only once it holds two.
     void setFlatFadingLink(bool flat) { flat_fading_link_ = flat; }
@@ -367,14 +364,14 @@ public:
 
     bool ready() const { return count_ >= kMinFrames; }
     size_t frames() const { return count_; }
-    // STEADY CHANNEL (500 Hz dense-rung gate, 2026-12-03): the window's frames of one constellation
+    // STEADY CHANNEL (500 Hz dense-rung gate): the window's frames of one constellation
     // spread no more than max_spread_db over at least min_groups groups. A frame's EVM SNR is an
     // estimate from its N data cells with a relative power error ~1/sqrt(N) (4.34/sqrt(N) dB: 0.10 dB at
     // the 1728 cells of a 500 Hz 8-codeword 8PSK frame); a channel that holds still spreads its frames
     // by that alone - measured 0.09-0.17 dB on AWGN at 10 and 20 dB - while a fading 500 Hz channel moves
     // them 1.0-2.8 dB group to group (GUI, Good 10-20 and Moderate 20). Each constellation is judged
-    // about its own mean (each reads its own DD-EVM bias); requiring the INCUMBENT's frames alone
-    // closed the ceiling one group after every climb (GUI AWGN 20: 16QAM R3/4 adopted at 71.8 s, the
+    // about its own mean (each reads its own DD-EVM bias); judging the INCUMBENT's frames alone
+    // closes the ceiling one group after every climb (GUI AWGN 20: 16QAM R3/4 adopted at 71.8 s, the
     // ceiling "fading" at 81.2 s on its first, clean group, back to 8PSK).
     bool steadyChannel(float max_spread_db, size_t min_groups) const {
         // Each constellation's frames about their OWN mean (a climb shifts the EVM by the rungs'

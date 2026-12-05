@@ -1,8 +1,8 @@
-// tone_burst_ack_monitor.hpp — sliding-window detector for the tone-burst ACK.
-// PHY_ADAPTATION_DESIGN §15 step 4a.
+// tone_burst_ack_monitor.hpp — sliding-window detector for the tone-burst ACK
+// (PHY_ADAPTATION_DESIGN §15).
 //
-// Wraps the ToneBurstDetector with the streaming-audio machinery the
-// production path will need:
+// Wraps the ToneBurstDetector with the streaming-audio machinery of the
+// production path:
 //   - feedAudio() interface matching StreamingDecoder's pattern
 //   - sliding circular buffer big enough to hold one full burst at the
 //     longest staircase duration + guard time
@@ -10,8 +10,7 @@
 //     CPU bounded
 //   - emits a callback when a tone-burst ACK is decoded
 //
-// Designed so step 4b can construct one inside StreamingDecoder and route
-// feedAudio() into it with a single line; integration risk stays low.
+// StreamingDecoder owns one and routes its feedAudio() into it.
 
 #pragma once
 
@@ -56,10 +55,10 @@ public:
     struct Config {
         // Symbol durations to scan for. The detector tries each in order
         // and stops at the first CRC-passing decode. Default = the §15.5
-        // staircase rung set (kStaircaseSymbolMs, 12 / 25 / 50 / 100 ms).
+        // staircase rung set (kStaircaseSymbolMs, 12 / 25 / 50 / 100 / 200 ms).
         std::vector<uint32_t> symbol_durations_ms{kStaircaseSymbolMs.begin(),
                                                   kStaircaseSymbolMs.end()};
-        // §15 step 4d-late: when armed_only=true, detection only runs while
+        // When armed_only=true, detection only runs while
         // the monitor is "armed" (via arm()). Outside the armed window,
         // runDetectionPass() returns immediately with zero work. This makes
         // the audio-thread CPU cost bounded by the active ACK window
@@ -67,16 +66,15 @@ public:
         // eliminating the always-on polling jitter that the test-default
         // configuration accepts.
         //
-        // armed_only=false (default) preserves the original polling
-        // behavior — required by the unit tests, which don't have a
-        // protocol layer to arm the monitor.
+        // armed_only=false (default) polls all the time — what the unit
+        // tests use, which don't have a protocol layer to arm the monitor.
         bool armed_only = false;
         // Run detection every `detect_interval_samples` samples (cadence-
         // limiter). Default: every 240 samples = 5 ms at 48 kHz. Detection
         // window is ~850 ms (kTotalSymbols × kBaselineSymbolMs), so we
         // overlap windows densely without re-scanning at sample granularity.
         size_t detect_interval_samples = 240;
-        // §15 step 4d-late: cadence to use WHILE armed. Defaults to the
+        // Cadence to use WHILE armed. Defaults to the
         // same value as detect_interval_samples so callers that only set
         // armed_only get sensible behavior. Production overrides this to
         // a tight value (~100 ms = 4800 samples) so detection latency is
@@ -88,7 +86,7 @@ public:
         // TAIL-WINDOW sweep: when true, each detection pass sweeps only the newest
         // needed+cadence+spp window instead of the whole buffer, so per-pass CPU
         // does not scale with buffer capacity (a whole-buffer sweep at the long
-        // rungs' capacity put an ARM host ~19 s behind live and the sender went
+        // rungs' capacity puts an ARM host ~19 s behind live and leaves the sender
         // ACK-deaf). Default OFF = whole-buffer sweep (always-on polling tests
         // pin it); the PRODUCTION armed path enables it.
         bool tail_window_sweep = false;
@@ -160,8 +158,8 @@ public:
 
     // Install a side-effect-free protocol plausibility gate. The detector applies it
     // to every CRC-valid timing candidate before declaring success, and continues its
-    // bounded timing search after a rejection. With no predicate, legacy PHY-only
-    // behavior is preserved for standalone detector/monitor users.
+    // bounded timing search after a rejection. With no predicate, acceptance is
+    // PHY-only (standalone detector/monitor users).
     void setAcceptancePredicate(ToneBurstAckAcceptancePredicate predicate) {
         acceptance_predicate_ = std::move(predicate);
     }
@@ -175,7 +173,7 @@ public:
     }
     float lastNoiseRatioFloor() const { return detector_.noiseRatioFloor(); }
 
-    // §15 step 4d-late: arm the detector for an expected ACK arrival.
+    // Arm the detector for an expected ACK arrival.
     // While armed, detection runs every detect_interval_samples_armed (the
     // tight production cadence). When the armed window elapses without a
     // successful decode, the monitor disarms automatically and goes idle.
@@ -190,8 +188,8 @@ public:
     void arm(size_t window_samples);
 
     // Start a new physical ACK round with exactly this relative window, replacing any
-    // older/larger deadline. Connection uses this after a DATA group is committed: in
-    // stop-and-wait there is only one current ACK expectation, and retaining a prior
+    // older/larger deadline. Connection uses this after a DATA group is committed: a
+    // half-duplex round has only one current ACK expectation, and retaining a prior
     // full-burst deadline would defeat a one-frame tail timeout.
     void rearm(size_t window_samples);
 
@@ -246,9 +244,9 @@ private:
     uint64_t last_semantic_rejection_stream_offset_ =
         static_cast<uint64_t>(-1);
 
-    // §15 step 4d-late: armed-window state. When armed_, runDetectionPass()
+    // Armed-window state. When armed_, runDetectionPass()
     // runs at cfg_.detect_interval_samples_armed cadence. When unset,
-    // detection is gated by cfg_.armed_only (false = original always-on;
+    // detection is gated by cfg_.armed_only (false = always-on;
     // true = idle until armed again).
     bool armed_ = false;
     // One-shot latch for the capacity-skip WARN (runDetectionPass) —

@@ -86,7 +86,7 @@ struct ConnectionStats {
     int connects_failed = 0;
     int disconnects = 0;
     uint32_t connected_time_ms = 0;
-    // DESC-SWITCH (Phase 1) telemetry: descriptor-committed
+    // DESC-SWITCH telemetry: descriptor-committed
     // rate/mod moves — sender commits + receiver adopts.
     int descriptor_mode_switches = 0;
 };
@@ -115,11 +115,10 @@ public:
     using TransmitCallback = std::function<void(const Bytes&)>;
     using TransmitInfoCallback =
         std::function<void(const Bytes&, bool expect_full_ofdm_anchor_after_tx)>;
-    // §15 step 4d-iii: parallel emit path for tone-burst ACK. Carries the
-    // decoded payload, not raw bytes — the modem layer encodes it to audio
-    // via StreamingEncoder::encodeToneBurstAck() (step 4c) and queues the
-    // samples on the audio output. It is the burst transport's ACK (the OFDM
-    // GROUP_ACK frame it once ran beside was removed; 0x26 is reserved).
+    // Tone-burst ACK emit path, the burst transport's ACK. Carries the decoded
+    // payload, not raw bytes — the modem layer encodes it to audio via
+    // StreamingEncoder::encodeToneBurstAck() and queues the samples on the
+    // audio output.
     // `inbound_group_complete` is a physical-egress provenance bit. True means
     // this ACK was emitted synchronously by endGroupReceiveAndAck(), after the
     // decoder declared the inbound burst complete; false covers timer/standalone
@@ -130,7 +129,7 @@ public:
         bool inbound_group_complete)>;
     using LegacyTransmitToneBurstAckCallback = std::function<void(
         const ultra::waveform::tone_burst_ack::ToneBurstAckPayload&)>;
-    // §15 step 4d-late: arm-the-monitor callback. Fires right after a
+    // Arm-the-monitor callback. Fires right after a
     // data burst is queued for transmission so the receiver-side tone-
     // burst ACK monitor wakes up for the duration of the expected ACK
     // window. window_ms = the ack_timeout duration (sender's RTO).
@@ -234,7 +233,7 @@ public:
                               uint8_t group_size = 0,
                               bool geometry_proven = false);
 
-    // §14.36 Phase 5c GUI observability: decode headroom of the most recent burst
+    // §14.36 GUI observability: decode headroom of the most recent burst
     // group [0,1] (<0 = none yet) and a short human-readable adaptive action
     // ("rate R3/4 -> R2/3 (q=0.18)" / "hold R3/4 (q=0.85)").
     float lastGroupQuality() const { return last_group_quality_; }
@@ -309,9 +308,9 @@ public:
     // OR-ed into the anchor reason (the low bits keep their meaning): the peer's last ACK reported a
     // steady channel (kDriveAdvisorySteadyHold), so a steady 500 Hz burst may omit its descriptor
     // (sync/acquisition_mode.hpp, StreamingEncoder::encodeBurstLight). The sender's own clean
-    // streak was tried first and is no predictor: fades of seconds swallow whole 9 s groups after any
-    // run of clean rounds (GUI Good 15 dB: 3 of 7 descriptor-less groups lost whole, each a 17 s ACK
-    // timeout instead of an empty ACK).
+    // streak is no predictor: fades of seconds swallow whole 9 s groups after any run of clean
+    // rounds (GUI Good 15 dB: 3 of 7 descriptor-less groups lost whole, each a 17 s ACK timeout
+    // instead of an empty ACK).
     static constexpr uint8_t kAnchorFlagSteadyDelivery = 0x80;
     static constexpr uint8_t kAnchorReasonMask = 0x7F;
     using TransmitBurstCallback =
@@ -353,7 +352,7 @@ public:
     void setStateChangedCallback(StateChangedCallback cb) { on_state_changed_ = cb; }
     void onPongReceived();  // Call when modem detects response to our PING
 
-    // §15 step 4d-ii: hand a decoded tone-burst ACK to the protocol. No
+    // Hand a decoded tone-burst ACK to the protocol. No
     // OFDM frame parse — the payload is already decoded by the receiver's
     // ToneBurstAckMonitor. Safe to call from the audio thread; method
     // resolves group_seq against the in-flight burst (lower-6-bit match)
@@ -428,7 +427,7 @@ public:
     // message (sendNextFragment) paths so both key down as one budget-sized group:
     // returns only the per-burst frame cap (= airtime budget). Physical egress later
     // commits the exact timer once padding and the final frame vector are known. Returns
-    // SIZE_MAX (no cap, legacy behavior) off the unified wide-OFDM path.
+    // SIZE_MAX (no cap) off the unified wide-OFDM path.
     size_t prepareUnifiedBurstWindow();
 
     // Commit a wide-OFDM deadline derived from the physical frame vector that will actually go
@@ -753,8 +752,8 @@ public:
     // Request mode change to remote station
     void requestModeChange(Modulation new_mod, CodeRate new_rate, float measured_snr, uint8_t reason);
 
-    // DESC-SWITCH RX notification (Phase 1,
-    // docs/MODE_SWITCH_PIGGYBACK_DESIGN_2026_07_03.md §5.1 step 4b): the decoder
+    // DESC-SWITCH RX notification
+    // (docs/MODE_SWITCH_PIGGYBACK_DESIGN_2026_07_03.md §5.1): the decoder
     // consumed a BURST_HEADER descriptor whose mod/rate differs from the current data
     // mode — follow it at the protocol layer (RX-side applyDataMode + ARQ reconfig +
     // GUI notify). Fires NO MODE_CHANGE ACK machinery — confirmation is the group's
@@ -845,9 +844,9 @@ private:
 
     // Same freshness contract as wireSnrDb for the MODE_CHANGE fading byte: the
     // sender's fading_index_ freezes between sparse control decodes exactly like
-    // the SNR did (rig W5b/W8: peer_fading pinned at 0.42/0.70 for 300+ s on the
-    // wire). Stale -> -1.0, which encodeFadingIndex maps to the existing wire
-    // "unknown" byte 0 -> the receiver's n/a render; zero receiver change.
+    // the SNR does (on the rig a frozen peer_fading sat at 0.42/0.70 for 300+ s on the
+    // wire). Stale -> -1.0, which encodeFadingIndex maps to the wire "unknown"
+    // byte 0 -> the receiver's n/a render.
     float wireFadingIndex() const {
         const uint64_t fresh_ms =
             connectSnrPoolTcMs() * connection_policy::kConnectWireSnrFreshTcMultiple;
@@ -944,16 +943,14 @@ private:
     // copy — not a re-apply, not a GUI re-notify, not a fresh fading-aware repeat set
     // (handleModeChange, connection_handlers.cpp). Dedup keys on the full tuple, not
     // seq alone: mode_change_seq_ is never reset per-session on the sender, but a peer
-    // RESTART restarts its counter — the tuple guards that seq-reuse corner. State is
-    // written ONLY in connection_handlers.cpp (handleModeChange applies; handleConnect/
-    // handleConnectAck clear at session establishment). INTEGRATION NOTE for the main
-    // session: ideally ALSO cleared in enterConnected()/enterDisconnected()
-    // (connection.cpp — deliberately not edited by the parallel session that added this).
+    // RESTART restarts its counter — the tuple guards that seq-reuse corner.
+    // handleModeChange sets it; handleConnect/handleConnectAck and
+    // enterConnected()/enterDisconnected() (connection_session.cpp) clear it.
     bool last_applied_mode_change_valid_ = false;
     uint16_t last_applied_mode_change_seq_ = 0;
     Modulation last_applied_mode_change_mod_ = Modulation::DQPSK;
     CodeRate last_applied_mode_change_rate_ = CodeRate::R1_4;
-    // ==== end BUG-MC-RETRY-SPURIOUS fix 3 block ====
+    // ==== end receiver MODE_CHANGE dedup ====
 
     // ARQ for reliable data transfer (Selective Repeat for higher throughput)
     SelectiveRepeatARQ arq_;
@@ -1112,25 +1109,24 @@ private:
     // yields (TURNOVER) so the two directions serialize. Set true by ultra_tnc;
     // false for the GUI one-way file transfer.
     bool half_duplex_interactive_ = false;
-    // Half-duplex INTERACTIVE: VARA-HF convention — the ISS with an empty TX buffer
-    // turns the link over to the IRS. For Winlink-B2F the connecting station (initiator/
+    // Half-duplex INTERACTIVE: the ISS with an empty TX buffer turns the link over
+    // to the IRS (the host-interface convention). For Winlink-B2F the connecting station (initiator/
     // ISS) has nothing to send first (the answering station sends the SID), so it yields
     // the DATA turn to the responder once connected + settled. Done once per session.
     bool interactive_initiator_yield_done_ = false;
     uint32_t interactive_yield_log_throttle_ms_ = 0;
     uint32_t interactive_anchor_rearm_ms_ = 0;
 
-    // §14.36 Phase 5c BER-driven per-block rate adaptation. The SENDER runs the controller
+    // §14.36 BER-driven per-block rate adaptation. The SENDER runs the controller
     // on the receiver's per-group decode headroom.
-    // Mid-transfer rate/mod MOVES are live for connected wideband OFDM; pin with
-    // ULTRA_LOCK_RATE=1. This gates the rate physically changing.
+    // Mid-transfer rate/mod MOVES are live for connected wideband and narrowband OFDM; pin
+    // with ULTRA_LOCK_RATE=1. This gates the rate physically changing.
     bool rateAdaptationActive() const;
     // The OFDM rung ladder this session adapts on: wideband and narrowband OFDM.
     bool ofdmRateLadderActive() const;
-    // Whether this session's rate adapts after connect (wideband OFDM only).
-    // The entry caps that start low for the controller to climb from
-    // (capInitialOFDMRate, the RX-authority first-group probe) apply only then: a narrowband
-    // session keeps its entry rung, so it enters at its measured ladder pick.
+    // Whether the entry caps apply (wideband OFDM only): the caps that start low for the
+    // controller to climb from (capInitialOFDMRate, the RX-authority first-group probe). A
+    // narrowband session enters at its measured ladder pick and climbs from there.
     bool entryRateCapsApply() const;
     // Polled from tick(): a frame stuck at a too-aggressive rate (the fade troughs keep killing it,
     // so it produces no group ACK and the clean-boundary gate can't help) escape-drops one rung.
@@ -1170,21 +1166,21 @@ private:
     PhysicalDataRoundTiming physicalDataRoundTiming(
         const std::vector<Bytes>& transmitted_frames,
         bool force_full_group_start = false) const;
-    // Record the modeled end-of-key-down time of an OFDM data burst (flush time + exact
-    // serialized-frame airtime) — the reference for T_defer's subtraction (§1.2).
-    // Recording is unconditional and behavior-free. Wall clock is correct here: the
-    // faithful gate and a real station both run wall==sample time.
     // Does a descriptor-committed switch to `target_rung` carry the full chirp+LTS group anchor? Always
     // under chirp acquisition. Under structure acquisition only on 500 Hz, and only to a rung that
     // decodes where cold acquisition is marginal (BUG-NARROW-SWITCH-GROUP-COLD-MISS): the switch demotes
-    // the receiver's warm handoff (the geometry changes), and at AWGN 0 dB both cold detectors missed
+    // the receiver's warm handoff (the geometry changes), and at AWGN 0 dB both cold detectors miss
     // the light group start - the structure statistic at its threshold (chi 31-33 against 30.8), the
-    // light-LTS fallback 0.38-0.48 against 0.50 - while the chirp read 0.93; at 3 dB the cold switches
-    // were acquired. A switch to a rung whose 500 Hz 50 %-FER point (latentNarrowThetaForRung) is below
+    // light-LTS fallback 0.38-0.48 against 0.50 - while the chirp reads 0.93; at 3 dB the cold switches
+    // are acquired. A switch to a rung whose 500 Hz 50 %-FER point (latentNarrowThetaForRung) is below
     // that floor is anchored; a climb to 8PSK and the dense rungs (7.4 dB and up) is not - an anchor
-    // there cost 5-9 s per 8 KB transfer at 15-20 dB (two chirped groups per switch) and bought nothing.
-    // Wideband keeps the chirp-less switch (its own A/B, 2026-11-25).
+    // there costs 5-9 s per 8 KB transfer at 15-20 dB (two chirped groups per switch) and buys nothing.
+    // Wideband switches without the anchor.
     bool rateSwitchCarriesAnchor(uint8_t target_rung) const;
+    // Record the modeled end-of-key-down time of an OFDM data burst (flush time + exact
+    // serialized-frame airtime) — the reference for T_defer's subtraction (§1.2).
+    // Recording is unconditional; the deferral decision is noteArqRoundOutcome's. Wall
+    // clock is correct here: the faithful gate and a real station both run wall==sample time.
     uint32_t noteDataBurstKeydown(const std::vector<Bytes>& transmitted_frames,
                                   bool force_full_group_start = false);
     uint32_t elapsedSinceLastDataBurstEndMs() const;
@@ -1413,7 +1409,7 @@ private:
     // OFDM sender: rounds without progress at one rung -> MC-DPSK (polled before the escapes).
     void maybeCrossDownOnCollapse();
 
-    // ULTRA_LATENT_RATE: outcome-fitted latent state; consumes no SNR, so no calibration
+    // Outcome-fitted latent rate state; consumes no SNR, so no calibration
     // offset can reach the rate decision.
     LatentRateController latent_ctl_;
     // Effective-SNR selector (evm_rate_selector.hpp) — per-rung counterfactual success from the
@@ -1663,9 +1659,9 @@ private:
     void commitPendingModeChange(const char* outcome);
     void notifyDataModeChanged(float snr_db, float peer_fading_index, bool snr_is_wire);
     LadderRungId currentLadderRungId() const;
-    // DESC-SWITCH sender side (Phase 1 §5.1): scope gate + commit for a CLEAN-BOUNDARY
+    // DESC-SWITCH sender side (§5.1): scope gate + commit for a CLEAN-BOUNDARY
     // wideband-OFDM ladder move. tryDescriptorModeSwitch returns true iff it committed
-    // (the caller then SKIPS requestModeChange); false = fall back to the legacy
+    // (the caller then SKIPS requestModeChange); false = fall back to the
     // MODE_CHANGE exchange (out of scope — see the .cpp block comment).
     bool tryDescriptorModeSwitch(Modulation mod, CodeRate rate, float measured_snr,
                                  uint8_t reason);

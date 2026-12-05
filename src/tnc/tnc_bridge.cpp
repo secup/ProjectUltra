@@ -317,9 +317,9 @@ TNCBridge::TNCBridge(ProtocolEnginePort& engine, gui::AudioEngine& audio)
 }
 
 // A TNC takes calls only after its host says LISTEN ON (TNCSession starts not listening). The
-// engine defaults to auto-accept and answering probes, as the GUI wants: a TNC whose host never
-// said LISTEN ON keyed up for every PING it heard and accepted a CONNECT the host was never told
-// about (BUG-TNC-ANSWERS-WHILE-NOT-LISTENING).
+// engine defaults to auto-accept and answering probes, as the GUI wants: without this, a TNC whose
+// host never said LISTEN ON would key up for every PING it hears and accept a CONNECT the host is
+// never told about (BUG-TNC-ANSWERS-WHILE-NOT-LISTENING).
 void TNCBridge::applyListen(bool on) {
     engine_.setAutoAccept(on);
     engine_.setAnswerProbes(on);
@@ -451,10 +451,10 @@ void TNCBridge::startConnect(const std::string& src, const std::string& dst) {
     // already, so the call ends the grace (quietly - the state is READY) and goes out at once. The
     // only cost is to a peer whose ACK faded: it retries its DISCONNECT and gives up on its own.
     if (engine_.peerClosedGraceActive()) {
-        // Drop a queued DISCONNECT-ACK copy with it: left in the TX queue, it delayed the PING by
-        // its own airtime, the peer's PONG then met this station's transmit-to-receive edge and its
-        // first chirp was lost - every quick redial took a 20 s PING retry (TNC marathon: 35 s
-        // connects against 15 s).
+        // Drop a queued DISCONNECT-ACK copy with it: left in the TX queue, it delays the PING by
+        // its own airtime, the peer's PONG then meets this station's transmit-to-receive edge and
+        // its first chirp is lost - every quick redial takes a 20 s PING retry (35 s connects
+        // instead of 15 s).
         audio_.clearTxQueue();
         {
             std::lock_guard<std::mutex> lock(ptt_mutex_);
@@ -807,10 +807,10 @@ void TNCBridge::onConnectionChanged(protocol::ConnectionState state, const std::
     // a CONNECTING previous means we issued startConnect (outbound). Anything
     // else (LISTENING / READY / IDLE) is the peer dialing us. The
     // on_incoming_call_ callback only fires when auto_accept is OFF, but
-    // pat-vara always sets auto_accept=true and fields the inbound case
+    // host drivers that always set auto_accept=true field the inbound case
     // via the CONNECTED line itself, so we can't rely on that signal.
     // The protocol's own role when it reports one: in a call collision the station that placed a
-    // call can end up answering the peer's CONNECT, and both hosts then claimed to be the caller
+    // call can end up answering the peer's CONNECT, and both hosts would then claim to be the caller
     // (BUG-SIMULTANEOUS-CALL-LOCKSTEP). The prior-state inference remains the fallback.
     const int role = engine_.connectedAsInitiator();
     const bool inbound = (role >= 0) ? (role == 0) : (previous != State::CONNECTING);

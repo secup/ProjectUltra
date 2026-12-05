@@ -81,7 +81,7 @@ void StreamingDecoder::clearBurstDiagnostics() {
 
 // Every way a burst group ends - delivered, timed out, aborted, abandoned - discards the same per-group
 // accumulators here (one place, so no exit can leak a flag into the next group: a timed-out late-join
-// left late_join_head_missing_ set, and the next ordinary group lost its exact N, 2026-12-04).
+// that left late_join_head_missing_ set would cost the next ordinary group its exact N).
 void StreamingDecoder::discardBurstGroupAccumulators() {
     burst_soft_buffer_.clear();
     burst_predecoded_.clear();
@@ -263,7 +263,7 @@ bool StreamingDecoder::abandonUnprovenGeometryGroup(const char* reason) {
 // the proof the descriptor would have given - N, and the geometry the
 // member decoded with at this stride - so the group may finalize at N and acknowledge instead of
 // being abandoned for want of its CRC tail (GUI ITU Good 5 dB: a 6-member marker group with a
-// decoded middle member was abandoned, the round silent). Used only when the member sits where the
+// decoded middle member, otherwise abandoned and the round silent). Used only when the member sits where the
 // slicer put it (the arm is at the group's head); otherwise the arm is misaligned and the group
 // keeps its unproven handling.
 void StreamingDecoder::noteBurstMemberPosition(int accumulated_index, const DecodeResult& result) {
@@ -326,8 +326,8 @@ void StreamingDecoder::accumulateBurstFrames() {
     // #56 BURST-ACC DRAIN: demodulate ALL already-arrived in-group frames this wake instead of one
     // per ~50ms processBuffer() tick. Within a burst the sender keys down ONCE and streams the group
     // contiguously, so after the frozen-anchor SYNC the group can already be in the ring; consuming
-    // one frame per wake then leaves it un-drained, trailing live audio (the BURST_ACC backlog measured
-    // by the since-deleted RX-lag diagnostic → late ACK → rig turnaround ~3.1s vs OTASim ~0.8s).
+    // one frame per wake then leaves it un-drained, trailing live audio (a BURST_ACC backlog → late
+    // ACK → rig turnaround ~3.1 s vs OTASim ~0.8 s).
     // tryDemodulateNextBurstFrame()'s WAITING return is the exact write_pos_-gated "next frame not
     // on the wire yet" sentinel, so
     // draining until WAITING NEVER reads unarrived audio (it is inert/correct when the lag is inherent).
@@ -554,7 +554,7 @@ void StreamingDecoder::finalizeBurstGroupAtPhysicalTail(int burst_group_size) {
 // finalizeBurstGroup tail-anchors the caught run with leading erasures. §14.24 honored by
 // construction: data-profile demod only, per-frame light-LTS channel estimate, fresh group
 // seed (no control-profile probe, no stale shared estimate).
-// Returns false when a full data frame is not yet in the ring (the caller keeps the legacy
+// Returns false when a full data frame is not yet in the ring (the caller keeps the
 // drop path; the NEXT member sync retries the join).
 bool StreamingDecoder::lateJoinBurstAccumulation(size_t frame_sync_abs) {
     if (!waveform_) return false;
@@ -824,25 +824,17 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
     // group: aborting here would lose every later frame of the group to one
     // faded physical block.
     const float next_rms = measureBurstBlockRms(block, burst_group_size);
-    // Erasure gate, operating-level-RELATIVE (replaces a fixed absolute 0.015 broadband-RMS
-    // floor). The old absolute value implicitly meant "~25 dB below the typical SIM anchor
-    // (~0.27 RMS)". On a lower-RX-level channel (real HF, a peak-limited/cheap TX) the whole
-    // burst rides several dB lower, so a fixed 0.015 becomes only a few dB below the anchor
-    // and erases NORMALLY-faded, RECOVERABLE data frames. Measured on IONOS MPG (pi5_full.log):
-    // the chirp anchor (frame 1) decodes but data frames 2-6 are erased at RMS 0.004-0.0145
-    // every group -> all-zero-LLR -> "header invalid" -> ARQ retransmit storm -> stall, while
-    // the IDENTICAL transfer passes in sim where the anchor is ~0.27 and the same frames ride
-    // ~0.10-0.30. Scaling the gate off THIS group's anchor RMS (chirp-dominated, ~constant-
-    // envelope, the most stable per-group RX-level reference) tracks the operating point.
-    // k = 0.055 reproduces the historical 0.015 at the sim anchor 0.27 (=> zero sim regression,
-    // verified) and scales down with the RX level. The "essentially-silence" backstop that went
-    // with it (0.005 RMS) re-imposed the absolute-level bug one floor lower: with both receivers
-    // 40 dB quieter every data frame (0.003 RMS) after the anchor was erased and retransmitted
-    // (360 bps instead of 1230), and at -30 dB on ITU Good faded frames were (BUG-RX-ABSOLUTE-LEVEL).
-    // The backstop is digital silence now, and without a captured anchor nothing is erased (the
-    // decode decides) instead of falling back to a fixed 0.015 (INV-RX-LEVEL-001). This is the per-group-adaptive form of the
-    // gate; the cheap-card per-carrier decodability of the now-KEPT weak frames is a separate
-    // lever (see docs/KNOWN_BUGS.md BUG-IONOS-PI5-CHEAP-DAC / per-carrier LLR work).
+    // Erasure gate, operating-level-RELATIVE (INV-RX-LEVEL-001): k x THIS group's anchor RMS
+    // (chirp-dominated, ~constant-envelope, the most stable per-group RX-level reference), so it
+    // tracks the operating point. A fixed absolute floor erases NORMALLY-faded, RECOVERABLE data
+    // frames on a lower-RX-level channel (real HF, a peak-limited/cheap TX): on IONOS MPG a fixed
+    // 0.015 RMS erases data frames riding at 0.004-0.0145 every group -> all-zero LLRs -> ARQ
+    // retransmit storm -> stall, while the same transfer passes in sim (anchor ~0.27, frames
+    // ~0.10-0.30). k = 0.055 sits ~25 dB below the anchor (0.015 at the sim anchor 0.27). The only
+    // absolute backstop is digital silence: an "essentially-silence" floor (0.005 RMS) would erase
+    // every data frame of a receiver 40 dB quieter (BUG-RX-ABSOLUTE-LEVEL), and without a captured
+    // anchor nothing is erased (the decode decides). The cheap-card per-carrier decodability of the
+    // weak frames this keeps is a separate lever (docs/KNOWN_BUGS.md BUG-IONOS-PI5-CHEAP-DAC).
     constexpr float kBurstErasureAnchorFrac = 0.055f;  // ~25 dB below the group anchor
     const float erase_thresh =
         (std::isfinite(burst_anchor_rms_) && burst_anchor_rms_ > 0.0f)
@@ -900,10 +892,9 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
     // No per-frame re-slicing within a burst group (INV-SCO-001). The group is contiguous and
     // sliced at a FIXED stride (burst_min_block_) plus the session drift model off the single
     // group-start anchor, so a member's own LTS phase-slope timing estimate - unreliable on a
-    // faded frame - never re-slices it: on a deep fade it moved the FFT window to a wrong
-    // position and corrupted the frame (~50% burst loss on Good fading, §14.25). A faded frame
-    // stays a clean zero-LLR erasure that ARQ resends. (The disabled retry path that re-sliced
-    // on |offset| 48..320 samples was deleted 2026-12-04.)
+    // faded frame - never re-slices it: on a deep fade it moves the FFT window to a wrong
+    // position and corrupts the frame (~50% burst loss on Good fading, §14.25). A faded frame
+    // stays a clean zero-LLR erasure that ARQ resends.
 
     auto soft = waveform_->getSoftBits();
     if (soft.empty()) {
@@ -1126,16 +1117,16 @@ void StreamingDecoder::computeBurstLevelVerdict() {
     // not the latest window. `normalized_noise_rms` is whatever the MOST RECENT window measured,
     // so a single contaminated window becomes the reference instantly and sticks.
     //
-    // Measured on the rig (ITU Good @20): with the latest window as reference, data_rms held
-    // steady at 0.073-0.085 while the reference ratcheted up to 0.1380 and latched there,
+    // Measured on the rig (ITU Good @20): with the latest window as reference, data_rms holds
+    // steady at 0.073-0.085 while the reference ratchets up to 0.1380 and latches there,
     // driving headroom to -4.4 dB and a permanent false LOW verdict. On a 20 dB S:N channel the
-    // true noise is ~0.0082, so 0.1380 was +24.5 dB above anything the channel could produce —
-    // it was SIGNAL: contaminating windows come from idle observation during an active transfer
+    // true noise is ~0.0082, so 0.1380 is +24.5 dB above anything the channel could produce —
+    // it is SIGNAL: contaminating windows come from idle observation during an active transfer
     // (own ACK tail, multipath echo of the burst just received, or a burst the search failed to
     // lock), while the LTS and EVM meters read healthy.
     //
     // A noise FLOOR is the correct statistic for exactly this reason: contamination can only ADD
-    // power, so it can never pull a minimum down. The estimator already computes it
+    // power, so it can never pull a minimum down. The estimator computes it
     // (Snapshot::floor_noise_rms); this consumes that field, falling back to the latest-window
     // field before the ring has populated. Erring toward OK is also the safe direction — a false
     // LOW makes the sender ramp drive into compression on a real radio, which actively harms.
@@ -1242,7 +1233,7 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
     // 16 bits — width matches the tone-burst wire mask
     // (tone_burst_ack::kPayloadFrameMaskBits) end-to-end.
     uint16_t frame_mask = 0;
-    // §14.36 Phase 5c: track the worst codeword's LDPC iteration count across the
+    // §14.36: track the worst codeword's LDPC iteration count across the
     // whole group — the group needs ALL frames, so its decode headroom = the weakest
     // frame's. Mapped to a quality in [0,1] for the receiver's rate feedback.
     int group_max_iters = 0;
@@ -1585,7 +1576,7 @@ void StreamingDecoder::deliverBurstGroupAsUnit(int burst_group_size, bool geomet
     // no synchronous ACK/retry may observe their unreconciled mutable tail.
     anchored_burst_backstop_armed_ = false;  // standard ack path ran
     anchored_burst_payload_seen_ = false;
-    // §16.8 step 1: end-of-group warm-sync snapshot. Logs the
+    // §16.8: end-of-group warm-sync snapshot. Logs the
     // state we have RIGHT NOW, before the inter-group gap erodes
     // it. Pair with the BURST_HEADER-consume snapshot at
     // streaming_ofdm_decode.cpp to chart what survives the gap.

@@ -138,9 +138,9 @@ private:
     mutable std::mutex rx_log_mutex_;
     // In-memory scrollback for the operator Message Log. The full history is
     // also mirrored to the GUI log file (see appendRxLogLine), so this only
-    // bounds what is scrollable/copyable in the UI. 20 was far too small — it
-    // dropped almost all history within seconds of a transfer, breaking
-    // scroll-back and making Copy capture only the last 20 lines.
+    // bounds what is scrollable/copyable in the UI. A short bound (tens of lines)
+    // drops almost all history within seconds of a transfer, breaking scroll-back
+    // and Copy.
     static const size_t MAX_RX_LOG = 5000;
     bool audio_initialized_ = false;
     bool deferred_audio_auto_init_pending_ = false;
@@ -174,25 +174,23 @@ private:
     // flushDeferredTxIfReady() runs from the main render loop after pollRadioRx()),
     // so no locking is needed; only the detector reads are cross-thread (safe).
     // Rendered audio held by carrier sense (queueRealTxSamples): before a call while the channel
-    // is busy, or a DATA burst behind our own still-keyed transmission. (The pre-encode frame /
-    // burst deferral, never enabled, went with the move to StationCore, 2026-12-02.)
+    // is busy, or a DATA burst behind our own still-keyed transmission.
     struct DeferredTx {
         std::vector<float> samples;
         std::string context;
         bool in_qso_data = false;
         std::chrono::steady_clock::time_point earliest_flush{};
-        // BUG-MC-RETRY-SPURIOUS fix 4: data_mode_generation_ at defer time. DATA-class
+        // BUG-MC-RETRY-SPURIOUS: data_mode_generation_ at defer time. DATA-class
         // audio (in_qso_data) rendered under an OLDER generation is provably
-        // undecodable after a mode/rate/CW commit — purged, never flushed (rig E1:
-        // a stale R3/4 burst deferred pre-commit was flushed 8 s after the R2/3
-        // commit = 9.0 s of noise airtime). Control audio never enters this queue
+        // undecodable after a mode/rate/CW commit — purged, never flushed (a stale
+        // burst flushed after the commit is seconds of noise airtime). Control audio never enters this queue
         // while connected (queueRealTxSamples only defers pre-connection or
         // in_qso_data), so control frames are structurally exempt from the purge.
         uint32_t data_mode_gen = 0;
     };
     std::deque<DeferredTx> deferred_tx_;
     std::chrono::steady_clock::time_point deferred_tx_deadline_{};
-    // BUG-MC-RETRY-SPURIOUS fix 4: monotonically increasing data-mode generation.
+    // BUG-MC-RETRY-SPURIOUS: monotonically increasing data-mode generation.
     // Bumped by the DataModeChangedCallback (runs under the ProtocolEngine mutex,
     // possibly off the main thread) whenever the committed (mod, rate, cw) tuple
     // actually CHANGES; read on the main thread at defer time (stamp) and in
@@ -464,7 +462,7 @@ private:
                         std::chrono::steady_clock::time_point earliest_flush = {});
     uint32_t nextInQsoDataBackoffMs();
     void flushDeferredTxIfReady();
-    // BUG-MC-RETRY-SPURIOUS fix 4: drop deferred DATA-class TX rendered under a
+    // BUG-MC-RETRY-SPURIOUS: drop deferred DATA-class TX rendered under a
     // superseded data-mode generation (undecodable by the peer after the commit).
     // Runs at the top of flushDeferredTxIfReady() on the main thread.
     void purgeStaleDeferredDataTx();

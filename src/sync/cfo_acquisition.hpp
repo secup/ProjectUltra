@@ -5,8 +5,8 @@
 //
 // Wideband: two transceivers' offset is their reference error times the carrier. Rigs with a TCXO
 // hold +-0.5-1 ppm, rigs without one +-4-10 ppm: a TCXO rig against an un-compensated one is
-// ~5-7 ppm, 70-100 Hz at 14 MHz (a web SDR heard a 20m test at +73 Hz, a 5.2 ppm receiver clock,
-// 2026-12-01). The dual-chirp estimator resolves it (kappa = 10 samples/Hz, the down-chirp search
+// ~5-7 ppm, 70-100 Hz at 14 MHz (a web SDR heard a 20m test at +73 Hz, a 5.2 ppm receiver
+// clock). The dual-chirp estimator resolves it (kappa = 10 samples/Hz, the down-chirp search
 // spans several hundred Hz), and the wideband chirp (300-2700 Hz) and OFDM band (140-2906 Hz)
 // shifted 100 Hz stay inside a 3 kHz SSB passband but for their outermost ~100 Hz. Beyond that the
 // passband edges start to take the band away. A false chirp lock's implied offset is spread over the

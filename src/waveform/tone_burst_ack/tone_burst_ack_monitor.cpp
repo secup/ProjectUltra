@@ -112,13 +112,13 @@ void ToneBurstAckMonitor::feedAudio(const float* samples, size_t count) {
         max_feed_chunk_while_armed_ = count;
     }
 
-    // §15 step 4d-late: pick the active cadence based on armed state.
+    // Pick the active cadence based on armed state.
     //   armed:    detect_interval_samples_armed (tight, low latency)
     //   not armed (and armed_only): no cadence — runDetectionPass is gated
     //   not armed (always-on): detect_interval_samples (background polling)
     if (armed_ && total_samples_fed_ >= arm_deadline_stream_offset_) {
         // Window elapsed without a successful decode — disarm. The
-        // protocol layer's existing ack_timeout will handle the
+        // protocol layer's ack_timeout handles the
         // retransmit; we go idle until armed again.
         armed_ = false;
         ++consecutive_expired_windows_;
@@ -345,8 +345,8 @@ void ToneBurstAckMonitor::runDetectionPass() {
         ++detections_emitted_;
         consecutive_expired_windows_ = 0;
 
-        // §15 step 4d-late: disarm on successful decode. The protocol
-        // layer's burst transport advances and will arm() again before
+        // Disarm on successful decode. The protocol
+        // layer's burst transport advances and arms again before
         // the next expected ACK.
         armed_ = false;
 

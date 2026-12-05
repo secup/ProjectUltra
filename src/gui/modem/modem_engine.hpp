@@ -87,9 +87,9 @@ public:
     // The chirp probe both send; transmitPing also tells the decoder this station keyed a PING.
     std::vector<float> transmitChirpProbe();
 
-    // §15 step 4d-iii: encode a tone-burst ACK to raw audio samples (4-FSK
+    // Encode a tone-burst ACK to raw audio samples (4-FSK
     // in the 2400-2700 Hz subband). Delegates to StreamingEncoder::
-    // encodeToneBurstAck (step 4c). The caller queues the returned samples
+    // encodeToneBurstAck. The caller queues the returned samples
     // on the audio output ring just like any other transmit*() result.
     std::vector<float> transmitToneBurstAck(
         const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload,
@@ -163,10 +163,10 @@ public:
     // staircase (BUG-ACK-STAIRCASE-FADE-BIN layer 2).
     bool hasLastOFDMBroadbandSNR() const;
     float getLastOFDMBroadbandSNR() const;
-    // Radio-agnostic decision-directed EVM usable-SNR (Stage 2) from the decoder's
+    // Radio-agnostic decision-directed EVM usable-SNR from the decoder's
     // lock-free last-estimate atomics — measures the equalized-constellation scatter,
     // constant-free and non-inflating. The honest usable-dB feed for the RX-AUTHORITY
-    // EVM demote authority (ULTRA_EVM_DEMOTE).
+    // EVM demote.
     bool hasLastEvmSnr() const;
     float getLastEvmSnrDb() const;
     // Software-ALC (BUG-QAM16-RIG-LEVEL-BUDGET): latest per-burst RX level verdict
@@ -207,7 +207,7 @@ public:
     void setBurstGroupCallback(BurstGroupCallback callback) {
         burst_group_callback_ = std::move(callback);
     }
-    // DESC-SWITCH Phase 1: delegate the decoder's
+    // DESC-SWITCH: delegate the decoder's
     // mode-hop BURST_HEADER notification (streaming_decoder.hpp typedef) to the
     // protocol layer — wired by wireModemToProtocol like the tone-burst ACK path.
     // The listen-before-ACK gate: an incoming burst may be on either waveform (dual-listen).
@@ -311,9 +311,8 @@ public:
     using PingReceivedCallback = std::function<void(float measured_snr)>;
     void setPingReceivedCallback(PingReceivedCallback callback) { ping_received_callback_ = callback; }
 
-    // §15 step 4d-i: Tone-burst ACK detection callback. Delegates to the
-    // StreamingDecoder's always-on tone-burst ACK monitor (installed in
-    // step 4b). The owner of ModemEngine (typically the GUI / ProtocolEngine)
+    // Tone-burst ACK detection callback. Delegates to the
+    // StreamingDecoder's tone-burst ACK monitor. The owner of ModemEngine (typically the GUI / ProtocolEngine)
     // installs this to bridge tone-burst detections to the protocol layer
     // (Connection::onToneBurstAck).
     using ToneBurstAckCallback =
@@ -339,7 +338,7 @@ public:
         });
     }
 
-    // §15 step 4d-late: arm the receiver's tone-burst ACK monitor for an
+    // Arm the receiver's tone-burst ACK monitor for an
     // expected ACK arrival. Connection calls this right after queueing a
     // data burst; the monitor runs detection at a tight cadence until a
     // successful decode fires or the window elapses.
@@ -364,14 +363,13 @@ public:
     void reset();
     // Clear RX audio buffer (use before TX to prevent echo). for_tx_echo=true marks the
     // pre-TX half-duplex echo-clear (fires before every ACK/burst); during a connected OFDM
-    // transfer that path can preserve warm-sync state (ULTRA_WARM_TURNAROUND) instead of a
-    // full decoder reset that wipes warm re-acquisition (the ~27% turnaround penalty, #67).
+    // transfer that path keeps an OFDM decoder's warm-sync state instead of a full decoder
+    // reset that wipes warm re-acquisition (the ~27% turnaround penalty, #67).
     void clearRxBuffer(bool for_tx_echo = false);
 
     // Carrier sense (listen-before-talk) lives in the shared ChannelBusyDetector
     // (src/audio/channel_busy_detector.cpp), reached by simulator/TNC stations via
-    // AudioPort::isChannelIdleFor(). The old fixed-threshold ModemEngine energy
-    // detector was an unwired dead stub and has been removed.
+    // AudioPort::isChannelIdleFor().
 
     // Carrier sense (listen-before-talk). Energy detection is only meaningful in
     // the OFDM regime: at MC-DPSK SNRs the peer sits at/below the noise floor and

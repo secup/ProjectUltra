@@ -163,28 +163,26 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
     // Coherent-only OFDM: MMSE equalization on the pilot-interpolated channel estimate, with
     // soft CSI (per-carrier noise variance) for the demapper.
     const float reliability_noise_var = std::max(noise_variance, MIN_CARRIER_NOISE_VAR);
-    // ONE RELIABILITY MODEL FOR EVERY CONSTELLATION (2026-12-04, REMOVAL_BACKLOG R14).
+    // ONE RELIABILITY MODEL FOR EVERY CONSTELLATION.
     // Per-carrier channel-estimate-error LLR term (eps_H). The MMSE
     // carrier_noise_var below models THERMAL noise only (sigma^2/(|H|^2+sigma^2)); on a
     // fading channel the true post-eq residual is dominated by per-carrier H-ESTIMATE
     // error, which the demapper otherwise asserts at full confidence -> confident-wrong
     // LLRs that poison the LDPC (fatal for tight 16QAM, absorbed by QPSK's margins).
     // kHerrLlrK scales the pilot-anchored Wiener error_var into the noise NUMERATOR: nv =
-    // (sigma^2 + k*err_var*|H|^2)/(|H|^2+sigma^2), for every constellation. Until 2026-12-04 it
-    // was QPSK/QAM8 only and two per-modulation heuristics stood in for it: a "soft gray zone"
-    // inflation (gamma+0.5)/gamma for QAM16+ and a relative-fade inflation (frame-mean |H|^2
-    // reference) for QPSK/QAM8. measure_ack_fer burst groups, 5 seeds x 48 groups per point:
-    // eps_H alone was equal or better on every fading point (8PSK R2/3 Good 16 dB 17.0 -> 14.9 %
+    // (sigma^2 + k*err_var*|H|^2)/(|H|^2+sigma^2), for every constellation. Against
+    // per-modulation inflations (a "soft gray zone" (gamma+0.5)/gamma for QAM16+, a relative-fade
+    // inflation for QPSK/QAM8), measure_ack_fer burst groups, 5 seeds x 48 groups per point:
+    // eps_H alone is equal or better on every fading point (8PSK R2/3 Good 16 dB 17.0 -> 14.9 %
     // FER, Moderate 18 7.4 -> 6.6, 16QAM R2/3 Good 18/20 22.5/14.9 -> 21.7/14.1, QPSK unchanged)
-    // and identical on every AWGN waterfall point (eps_H ~ 0 on a flat channel).
-    // Pilot-anchored (a single-symbol hard-decision floor, ULTRA_LLR_NOISE_EMP_FLOOR, measured
-    // net-negative and was deleted 2026-12-04).
+    // and identical on every AWGN waterfall point (eps_H ~ 0 on a flat channel); stacked on the
+    // gray-zone inflation it double-counts (QAM16 good@24 2720 -> 2020 bps).
     // k=1.0 is the measured optimum: a k-tune (0.5/1.0/2.0) on 16QAM R2/3 sp8 Good@20 peaks at
     // 1.0; k=2.0 over-inflates (suppresses good carriers -> LDPC starves, CW-fails spike), k=0.5
     // under-weights. The Wiener error_var IS a calibrated variance, so trust it 1:1.
     // Measured against k=0 (moderate@20): confident-wrong CW-fails -86 %, failed groups -75 %.
     // Uses a variance the RX already computes; ~0 on flat/AWGN, so no AWGN regression by
-    // construction. (Its switch ULTRA_HERR_LLR_K was deleted 2026-12-04: k is this constant.)
+    // construction.
     constexpr float kHerrLlrK = 1.0f;
 
     for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
@@ -201,11 +199,9 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
             carrier_noise_var[i] = MAX_CARRIER_NOISE_VAR;
         } else {
             equalized[i] = std::conj(h) * received / mmse_denom;
-            // MMSE post-equalization noise variance: σ²/(|H|²+σ²), plus the optional
-            // per-carrier eps_H estimate-error term (kHerrLlrK).
+            // MMSE post-equalization noise variance: σ²/(|H|²+σ²), plus the per-carrier
+            // eps_H estimate-error term (kHerrLlrK) where the Wiener error is available.
             float h_err_var = 0.0f;
-            // (Stacked on the old QAM16 gray-zone inflation it double-counted - QAM16 good@24
-            // 2720 -> 2020 bps - which is why that inflation went, not eps_H.)
             if (static_cast<size_t>(idx) < per_carrier_h_error_var_.size()) {
                 h_err_var = kHerrLlrK * per_carrier_h_error_var_[idx] * h_power;
             }
@@ -266,7 +262,7 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
         }
     }
 
-    // ── MEASURED TOTAL-ERROR LLR NOISE (the only path; its switch ULTRA_LLR_MEASURED_NV went 2026-12-04) ──
+    // ── MEASURED TOTAL-ERROR LLR NOISE ──
     // LLR noise from the frame's own decision residual, as a Gaussian scale
     // mixture — derivation in measured_llr_noise.hpp.
     //
@@ -296,8 +292,8 @@ const std::vector<Complex>& OFDMDemodulator::Impl::equalize(const std::vector<Co
     //     residual; never below the model (it cannot make a carrier more
     //     confident than the existing model allows).
     // Modulation-agnostic by construction: hardDecision of the in-scope
-    // constellation, no per-mod constant, no tuned constant. Runs LAST so the DD
-    // tracker gates and EVM meter above see today's statistics.
+    // constellation, no per-mod constant, no tuned constant. Runs LAST so the EVM
+    // meter above reads the equalized symbols before any LLR-variance change.
     if (equalized.size() == data_carrier_indices.size() &&
         carrier_noise_var.size() == data_carrier_indices.size()) {
         const size_t nd = data_carrier_indices.size();

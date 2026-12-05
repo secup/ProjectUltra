@@ -2,8 +2,8 @@
 
 // Frame-level residual CFO from the common-phase (CPE) trajectory.
 //
-// There is no per-symbol pilot CFO tracker (its IIR drifted on noise; disabled 2026-02-09, deleted
-// 2026-12-05), so after the LTS stage nothing in a frame MEASURES its frequency: CPE correction derotates
+// There is no per-symbol pilot CFO tracker (a pilot phase IIR drifts on noise), so after the LTS
+// stage nothing in a frame MEASURES its frequency: CPE correction derotates
 // each symbol's common phase and the frame decodes with an error of ~2 Hz (16 deg per symbol at
 // T = 23.3 ms) — a CRC pass proves only that the error was inside the CPE capture. The CPE increments
 // themselves are the measurement: their running sum theta_k is the frame's common phase at symbol k,
@@ -61,7 +61,7 @@ inline bool certifies(const FrameMeasurement& m) {
 // The frame confirms the value it certifies: after a significant reading was applied, or with the
 // reading inside the plain 3-sigma band. Between 3 sigma and the small-sample t threshold the
 // reading neither corrects nor confirms (TNC Good 8 dB, 7 symbols: -0.60 +- 0.16 Hz is 3.75 sigma,
-// below t(5) = 5.2, and the -6.60 Hz prior of a -7.30 Hz link was certified): no certificate.
+// below t(5) = 5.2, and would certify the -6.60 Hz prior of a -7.30 Hz link): no certificate.
 inline bool confirms(const Estimate& e, bool applied, double sigmas) {
     return applied || (std::isfinite(e.cfo_hz) && std::abs(e.cfo_hz) <= sigmas * e.sigma_hz);
 }

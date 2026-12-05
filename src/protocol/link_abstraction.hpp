@@ -8,32 +8,21 @@
 
 #include "ultra/types.hpp"
 
-// Phase 5 (EFFECTIVE_SINR handoff §9): RESOURCE-ELEMENT LINK ABSTRACTION.
+// RESOURCE-ELEMENT LINK ABSTRACTION (EFFECTIVE_SINR handoff §9): calibrated EESM (§6.2).
 //
-// Turns the measured per-carrier gamma grid into a PREDICTED PER for every
-// candidate MCS, so rate selection can stop keying off scalar channel-class
-// anchors. The plan's §6.2 "smaller first step: calibrated EESM" is what this
-// implements; the codeword-aware MIESM/MMIB end state (§6.1) is deliberately not
-// attempted yet.
-//
-// WHY THIS REPLACES THE ANCHOR TABLE. waveform_selection.hpp carries ten scalar
-// (channel-class, SNR) anchors, several of which are documented in-tree as wrong
-// or extrapolated: 16QAM R2/3's Good anchor measured 51.4% FER, 8PSK R3/4 was
-// disabled after a fading validation it failed, 16QAM R1/2's "strictly dominated"
-// justification was measured false. The anchors also depend on a channel-class
-// discriminator that is itself a known-open bug. The AWGN column note for 16QAM
-// R2/3 states the unlock condition outright: "the effective-SINR/PER selector,
-// which makes the column moot because it predicts PER from the measured
-// per-carrier grid instead of a channel-class label". That is this module.
+// Turns a measured per-carrier gamma grid into a PREDICTED PER for every candidate MCS,
+// without a channel-class label. Its consumers are measure_ack_fer and its CTest; the
+// production rate selector's per-carrier effective SNR is the mutual-information mapping
+// in src/ofdm/effective_snr.hpp.
 //
 // ---------------------------------------------------------------------------
 // THE GAMMA CONVENTION, AND WHY ITS ABSOLUTE SCALE DOES NOT MATTER
 // ---------------------------------------------------------------------------
 // The input grid is per data carrier (the caller builds it from the demodulator's channel
-// estimate; the decoder-side snapshot and its dead consumer were deleted 2026-12-04):
+// estimate):
 //     gamma_k = |H_k|^2 / noise_variance
 // Both terms are receiver-internal, and the value is known to sit ~11 dB above
-// the dial (the +8.70 dB legacy anchor offset plus the sigma^2_bin/2 factor
+// the dial (the +8.70 dB anchor scale offset plus the sigma^2_bin/2 factor
 // documented in src/ofdm/noise_variance_contract.hpp).
 //
 // THAT OFFSET IS HARMLESS HERE, and it is important to understand why: the PER
@@ -146,8 +135,7 @@ inline double bitsPerCarrier(Modulation mod, CodeRate rate) {
     return bits * r;
 }
 
-// A scored candidate. `predicted_per` and `confidence` are what Phase 6 logs and
-// Phase 7 eventually acts on.
+// A scored candidate.
 struct CandidateScore {
     Modulation mod = Modulation::QPSK;
     CodeRate rate = CodeRate::R1_4;
@@ -161,12 +149,10 @@ struct CandidateScore {
 // Score one candidate against a measured grid.
 //
 // NOTE ON THE OBJECTIVE. `expected_goodput = efficiency * (1 - PER)` is the
-// FIRST-ORDER score only. It deliberately does NOT yet include the costs the plan
-// requires in §8 — turnaround, ACK, retransmission, rung-switch and recovery
-// airtime — because those are half-duplex protocol costs, not PHY properties, and
-// folding them in before they are measured would bury an unvalidated model inside
-// a number that looks authoritative. Phase 6 logs this score alongside the actual
-// outcome so the cost terms can be fitted against reality rather than assumed.
+// FIRST-ORDER score only. It deliberately does NOT include the costs of §8 —
+// turnaround, ACK, retransmission, rung-switch and recovery airtime — because those
+// are half-duplex protocol costs, not PHY properties, and folding them in unmeasured
+// would bury an unvalidated model inside a number that looks authoritative.
 inline CandidateScore scoreCandidate(const RungCalibration& c,
                                      const std::vector<float>& gamma_linear) {
     CandidateScore s;

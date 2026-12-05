@@ -401,7 +401,7 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
 
     if (std::getenv("ULTRA_TXLAT_DIAG")) {
         // Logs the SAMPLE COUNT so burst airtime is measured (n/48000) rather than modelled
-        // from data_ms — the modelling error is what inflated the old turnaround figure.
+        // from data_ms, which inflates the turnaround figure.
         const auto now_us = std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
         LOG_MODEM(WARN, "TXLAT audio_ready us=%lld n=%zu",
@@ -421,12 +421,11 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
     const bool constant_envelope = streaming_encoder_->lastFrameWasHandshakeMfsk() ||
                                    isMfskModulation(tx_modulation);
     if (!is_ofdm && !constant_envelope) applyControlPeakControl(processed);
-    // BUG-OFDM-SINGLE-FRAME-LINEAR-TX: a wideband OFDM frame sent alone (a one-frame data round, a
-    // TURN_REQUEST / TURNOVER / MODE_CHANGE / DISCONNECT) left linear while every burst was clipped:
-    // on a peak-limited transmitter it rode ~6 dB (crest 8.3 -> 2.6 dB at QPSK R1/4) below the
-    // bursts. TNC AWGN 6 dB: the peer read singletons at LTS signal ~350 against 730-820 for the
-    // bursts and lost 9 of 11. It gets the clip of the rung it is encoded at (the control profile's
-    // for a control frame), the same per-rung headroom as a burst.
+    // An OFDM frame sent alone (a one-frame data round, a TURN_REQUEST / TURNOVER / MODE_CHANGE /
+    // DISCONNECT) gets the clip of the rung it is encoded at (the control profile's for a control
+    // frame), the same per-rung headroom as a burst (BUG-OFDM-SINGLE-FRAME-LINEAR-TX): left linear
+    // on a peak-limited transmitter it rides ~6 dB (crest 8.3 -> 2.6 dB at QPSK R1/4) below the
+    // bursts (TNC AWGN 6 dB: LTS signal ~350 against 730-820 for the bursts, 9 of 11 lost).
     if (tx_waveform_mode == protocol::WaveformMode::OFDM_CHIRP ||
         tx_waveform_mode == protocol::WaveformMode::OFDM_NARROW) {
         applyOfdmPeakControl(processed, streaming_encoder_->lastFrameModulation(),
@@ -475,7 +474,7 @@ std::vector<float> ModemEngine::transmitBurst(
     BurstAnchorOptions anchor_options) {
     if (frame_data_list.empty()) return {};
     // §14.27: stamp the group sequence into the burst descriptor so the RX can
-    // whole-burst-ACK the right group. 0 for legacy/single-shot callers.
+    // whole-burst-ACK the right group. 0 for single-shot callers.
     streaming_encoder_->setBurstGroupSeq(group_seq);
 
     // Burst mode is for connected OFDM and MC-DPSK DATA windows.
@@ -511,11 +510,9 @@ std::vector<float> ModemEngine::transmitBurst(
     // Self-describing burst (design §14.17/§14.19): the BURST_HEADER descriptor is
     // emitted INSIDE encodeBurstLight — a full-anchor 1-CW control frame at the head
     // of the interleaved group — so the receiver configures its group decode from
-    // the SENDER's declared params (fixing the cross-station 0/8). Proven on the
-    // faithful harness incl. a deliberately mis-configured decoder
-    // (measure_ack_fer --burst-descriptor 1: AWGN40 40/40, Good@20 recovers to
-    // baseline) once the descriptor-consume profile-restore (§14.23) was added.
-    // Every burst carries its descriptor.
+    // the SENDER's declared params, even against a deliberately mis-configured decoder
+    // (measure_ack_fer --burst-descriptor 1: AWGN40 40/40; relies on the descriptor-consume
+    // profile-restore, §14.23). Every burst carries its descriptor.
     if (protocol::isOFDMMode(waveform_mode_)) {
         streaming_encoder_->setBurstDescriptorEnabled(true);
         streaming_encoder_->setBurstDescriptorIdentity(protocol::v2::kBurstDescriptorIdentity,
@@ -585,7 +582,7 @@ std::vector<float> ModemEngine::transmitBurst(
 
     if (std::getenv("ULTRA_TXLAT_DIAG")) {
         // Logs the SAMPLE COUNT so burst airtime is measured (n/48000) rather than modelled
-        // from data_ms — the modelling error is what inflated the old turnaround figure.
+        // from data_ms, which inflates the turnaround figure.
         const auto now_us = std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
         LOG_MODEM(WARN, "TXLAT audio_ready us=%lld n=%zu",
@@ -615,17 +612,12 @@ std::vector<float> ModemEngine::transmitBurst(
             static_cast<size_t>(48000ULL * static_cast<uint64_t>(turnaround_delay_ms_) / 1000ULL);
         streaming_decoder_->seedExpectedFrameArrivalAfterSamples(processed.size() + turn_samples);
 
-        // §14.27 (written for the OFDM GROUP_ACK reply, a frame type removed 2026-12-05;
-        // the burst's ACK is now the tone ACK, and the arming below was kept as it is):
-        // in the one-way burst transport, after we send a group the reply
-        // is a FULL chirp+LTS anchor GROUP_ACK that arrives after a long, variable
-        // group decode — NOT a quick warm-sync light reply at a predictable offset.
-        // The warm-sync narrow reply-prediction window (sized/placed for a light
-        // LTS) mis-times it and the batched fallback chirp search runs after the
-        // chirp has passed (strong rms, ~0.16 corr → rejected → group resent on
-        // timeout). Arm full-anchor wide acquisition so the sender catches the
-        // GROUP_ACK's chirp cleanly. This OVERRIDES the warm-sync narrow window
-        // (use_full_ofdm_anchor_search disables use_light_search). Gated on the
+        // §14.27: in the one-way burst transport the peer answers a group with a tone ACK
+        // (caught by the tone-burst monitor) after a long, variable group decode, so its
+        // next OFDM frame arrives at no predictable warm-sync offset: the warm-sync narrow
+        // reply-prediction window (sized/placed for a light LTS) would mis-time it. Arm
+        // full-anchor wide acquisition once instead. This OVERRIDES the warm-sync narrow
+        // window (use_full_ofdm_anchor_search disables use_light_search). Gated on the
         // burst transport so the normal QSO warm-sync turnaround is unchanged.
         if (burst_transport_rx_enabled_ && connected_ && handshake_complete_) {
             streaming_decoder_->expectFullOFDMAnchorOnce();
@@ -638,10 +630,9 @@ std::vector<float> ModemEngine::transmitBurst(
 // of a wideband coherent OFDM data burst at the headroom its rung's EVM threshold calls for. Runs on
 // the final waveform (after the settling lead-in and the TX filter) so nothing regrows its peak
 // before the transmitter's peak normalization. Narrowband (OFDM_NARROW) gets the same per-rung clip
-// on its own band (since 2026-12-02, BUG-NARROW-NO-PEAK-CONTROL: linear, it keyed at an 11.8-12.7 dB
-// crest against 7.1-7.7 dB with the clip and lost every 8PSK/16QAM frame at AWGN 10 dB that the clip
-// decoded; GUI A/B 11 cases +14 %: AWGN 6 dB +56 %, Good 10 +60 %, Moderate 15 +42 %, none lower. Its
-// own switch ULTRA_NARROW_PEAK_CONTROL was deleted 2026-12-04; ULTRA_PEAK_CONTROL covers both).
+// on its own band (BUG-NARROW-NO-PEAK-CONTROL: linear, it keys at an 11.8-12.7 dB crest against
+// 7.1-7.7 dB with the clip and loses every 8PSK/16QAM frame at AWGN 10 dB that the clip decodes;
+// GUI 11 cases +14 %: AWGN 6 dB +56 %, Good 10 +60 %, Moderate 15 +42 %, none lower).
 void ModemEngine::applyPeakControl(std::vector<float>& samples) const {
     if (!peak_control::enabled()) return;
     // MC-DPSK data bursts on the session geometry the curve was measured on (8 carriers, 1024-sample
@@ -738,7 +729,7 @@ std::vector<float> ModemEngine::transmitChirpProbe() {
 std::vector<float> ModemEngine::transmitToneBurstAck(
     const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload,
     uint32_t symbol_ms) {
-    // §15 step 4d-iii. Delegate to StreamingEncoder::encodeToneBurstAck (4c).
+    // Delegate to StreamingEncoder::encodeToneBurstAck.
     // Returned samples flow through the same postProcessTx pipeline as every
     // other TX (peak normalization, etc.) so the audio output amplitude
     // matches what the rest of the modem produces.
@@ -795,17 +786,17 @@ std::vector<float> ModemEngine::voxTriggerFill() {
 // INV-MCDPSK-CHIRP-PEAK-001. A transmitter is limited by its PEAK, so on air every part of a burst
 // sits where the burst's peak puts it. The MC-DPSK chirp is generated at 0.5 while the training and
 // reference symbols sum every carrier in phase (peak 1.0) and a DBPSK payload's filtered, clipped
-// peaks land elsewhere again: before this the chirp rode 6.0 dB under a PING's peak and ~3.8 dB under
-// a DBPSK CONNECT's, so every PING, PONG and CONNECT was acquired that much later than the
-// transmitter allowed (measured: PING floor ~-12 dB PEP-SNR before, ~-18 dB after; a dial offset
+// peaks land elsewhere again: unlifted, the chirp rides 6.0 dB under a PING's peak and ~3.8 dB under
+// a DBPSK CONNECT's, so every PING, PONG and CONNECT is acquired that much later than the
+// transmitter allows (measured PING floor: ~-12 dB PEP-SNR unlifted, ~-18 dB lifted; a dial offset
 // does not matter).
 // The chirp goes to the peak of the rest of the burst, measured on the final waveform (after the
 // TX filter, which smooths a DPSK payload's peaks, and after the clip), and the burst then goes back
 // to the transmit peak postProcessTx set (0.8): neither the chirp nor anything after it stands above
 // the other. A 16-FSK frame is already there (gain ~1). Detection is a normalized correlation;
 // receivers that measure the chirp's POWER (the physical-SNR ring, the idle SNR's reference) take the
-// lift back off against the unlifted training (StreamingDecoder sync acquisition), so a lifting and a
-// pre-lift sender read alike there.
+// lift back off against the unlifted training (StreamingDecoder sync acquisition), so a lifting and an
+// unlifted sender read alike there.
 void ModemEngine::liftMcDpskChirpToBurstPeak(std::vector<float>& burst, size_t chirp_span,
                                               size_t lead_in_samples) const {
     if (chirp_span == 0) return;
@@ -835,13 +826,13 @@ std::vector<float> ModemEngine::postProcessTx(const std::vector<float>& samples,
                                               size_t* lead_in_samples_out) {
     // TX guard timing (#68). The lead-in is purely TX/PA-side margin (PTT relay + PA ramp + ALC
     // settling) so the chirp/signal isn't clipped during key-up — the RECEIVER does not need it
-    // (the chirp detector searches). The legacy fixed 150ms is early-project (Jan/Feb 2026)
-    // over-provisioning vs real radios (IC-7300 T/R ~15ms, FT-891 ~20ms; ALC settling tens of ms);
-    // it sits FIXED on EVERY TX (data, ACK, ping), and the ACK's copy lands squarely in the
-    // half-duplex turnaround. Now CONFIGURABLE (default-unchanged): callers may pass a shorter
-    // lead-in (the ACK path does — ACKs are tiny + low PA-thermal), or override globally via
-    // ULTRA_TX_LEADIN_MS / ULTRA_TX_TAIL_MS. FIDELITY CAVEAT: the cheap-card rig has no real 100W
-    // PA, so a reduction stays CONFIGURABLE + conservative-by-default until real-radio-proven.
+    // (the chirp detector searches). Real radios need far less than a conservative fixed lead-in
+    // (IC-7300 T/R ~15ms, FT-891 ~20ms; ALC settling tens of ms), and the lead-in sits on EVERY TX
+    // (data, ACK, ping), the ACK's copy squarely in the half-duplex turnaround. So it is
+    // CONFIGURABLE: callers may pass a shorter lead-in (the ACK path can — ACKs are tiny + low
+    // PA-thermal), or override globally via ULTRA_TX_LEADIN_MS / ULTRA_TX_TAIL_MS. FIDELITY CAVEAT:
+    // the cheap-card rig has no real 100W PA, so a reduction stays conservative-by-default until
+    // real-radio-proven.
     int eff_lead_in_ms = (lead_in_ms >= 0)
         ? lead_in_ms
         : protocol::connection_policy::configuredTxLeadInMs();
@@ -1173,21 +1164,20 @@ void ModemEngine::clearRxBuffer(bool for_tx_echo) {
     // Use this before TX to prevent decoding our own transmission (acoustic echo).
     // PRESERVE the slow Doppler-coherence estimator (reset_doppler_coherence=false): this fires
     // every half-duplex turnaround (before each ACK), and the disc needs ~31 per-frame snapshots
-    // across many groups to validate — wiping it here kept it permanently invalid on real
-    // transfers (task #55). The disc still resets on a true connection/mode reset (ModemEngine::reset).
+    // across many groups to validate — wiping it here would keep it permanently invalid on real
+    // transfers. The disc still resets on a true connection/mode reset (ModemEngine::reset).
     if (!streaming_decoder_) return;
 
     // WARM TURNAROUND: the pre-TX
     // half-duplex echo-clear (for_tx_echo) fires before EVERY ACK during a connected OFDM transfer.
-    // The decoder reset() it triggers zeroes the ring timeline (total_fed_) and wipes the warm-sync
-    // frame-arrival prediction, so every subsequent burst was COLD-re-acquired (min_search ~2.5 s)
-    // instead of warm (~0.2 s) — measured ~2 s/cycle (~27% goodput) on the IONOS rig. The audio side
+    // A decoder reset() here would zero the ring timeline (total_fed_) and wipe the warm-sync
+    // frame-arrival prediction, so every subsequent burst would be COLD-re-acquired (min_search
+    // ~2.5 s) instead of warm (~0.2 s) — ~2 s/cycle (~27% goodput) on the IONOS rig. The audio side
     // (setRxMuted + stopCapture + AudioEngine::clearRxBuffer) already prevents echo, so on this path
-    // the decoder reset is harmful overkill. Skipping it makes the rig behave like OTASim, which never
-    // runs this path at all (its sim-TX returns before the echo-clear) and keeps warm-sync alive across
-    // turnarounds. Correct by construction; worst case is a stale prediction -> cold fallback (== the
-    // full reset), never a stranded frame. The faithful OTASim gate cannot exercise this path (sim TX
-    // skips it).
+    // an OFDM decoder keeps its timeline, as under OTASim, which never runs this path at all (its
+    // sim-TX returns before the echo-clear) and keeps warm-sync alive across turnarounds. Worst
+    // case is a stale prediction -> cold fallback (== the full reset), never a stranded frame. The
+    // faithful OTASim gate cannot exercise this path (sim TX skips it).
     // Each decoder by its own waveform (dual-listen runs one of each): an OFDM decoder keeps its
     // warm timeline across the turnaround, an MC-DPSK one is cleared.
     forEachRxDecoder([&](StreamingDecoder* d) {

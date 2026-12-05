@@ -1,10 +1,7 @@
 // OFDM training-symbol CFO estimate (part of OFDMDemodulator::Impl)
 //
-// The Schmidl-Cox preamble search, its correlation helpers, coarse CFO and LTS
-// timing refinement were deleted 2026-12-04 (REMOVAL_BACKLOG R3): only the test-only
-// self-synchronizing OFDMDemodulator::process() reached them. Production frames are
-// found by OFDMChirpWaveform (chirp / warm LTS / frame structure) and demodulated by
-// processPresynced(), which can still call the estimator below.
+// Production frames are found by OFDMChirpWaveform (chirp / warm LTS / frame structure)
+// and demodulated by processPresynced(), which can call the estimator below.
 
 #define _USE_MATH_DEFINES
 #include <cmath>

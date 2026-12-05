@@ -7,9 +7,7 @@
 // detector, IWaveform::detectFrameStructure, dispatched from StreamingDecoder::searchForSync), and
 // a sender omits the 1.2 s chirp from its warm burst descriptors. The chirp stays at connect, on an
 // RTO resend, on the descriptor after any unclean group, and on a 500 Hz switch to a low rung
-// (Connection::rateSwitchCarriesAnchor). The per-group chirp mode (ULTRA_BURST_ACQ=chirp) and its
-// anchor-skip schedule (ULTRA_ANCHOR_SKIP_K, the NEXT_LIGHT announcement) were deleted 2026-12-04
-// (R15, operator decision to drop the rig-A/B baselines).
+// (Connection::rateSwitchCarriesAnchor).
 //
 // The one exception is a receiver that joins WITHOUT a handshake (`ultra prx`, the GUI's OFDM
 // monitor): it has no session CFO reference, and the structure detector's own CFO measurement
@@ -38,18 +36,16 @@ inline bool chirpGroupAcquisition() {
     return detail::chirpGroupAcquisitionFlag().load(std::memory_order_relaxed);
 }
 
-// 500 Hz chirp-less group starts (2026-12-03; the only path since 2026-12-04, when its switch
-// ULTRA_NARROW_CHIRPLESS was deleted). An OFDM_NARROW sender also omits the 1.2 s chirp anchor (two
+// 500 Hz chirp-less group starts. An OFDM_NARROW sender also omits the 1.2 s chirp anchor (two
 // 500 ms sweeps) from its warm descriptors, and the receiver finds the group start with the same chi
 // structure detector the wideband uses - it builds its templates from the waveform's own geometry (FFT,
 // carriers, pilot pattern), so it runs on the 2048/21 grid as is, with fewer known cells per symbol.
 // The chirp stays at connect, on resends and after any unclean group (the encoder's reactive gate).
-// GUI A/B against the chirp-per-group 500 Hz burst (8 KB, 500 Hz IF filter, 11 cases AWGN 10 - Moderate
-// 20): 4020 -> 4570 bps, every case up (+4..+29 %); at Good 10 dB 2 of 9 chirp-less starts were missed
-// and resent (the structure detector has few known cells on 21 carriers), still +13 % there.
+// Against a chirp per group (8 KB, 500 Hz IF filter, 11 cases AWGN 10 - Moderate 20) this carries
+// 4570 bps instead of 4020, every case up (+4..+29 %); at Good 10 dB ~2 of 9 chirp-less starts are
+// missed and resent (the structure detector has few known cells on 21 carriers), still +13 % there.
 //
-// 500 Hz descriptor-less steady bursts (2026-12-03; the only path since 2026-12-04, when its switch
-// ULTRA_NARROW_DESC_SKIP was deleted). A chirp-less 500 Hz burst at the rate, frame size and group size
+// 500 Hz descriptor-less steady bursts. A chirp-less 500 Hz burst at the rate, frame size and group size
 // its last descriptor declared also omits the 1.07 s descriptor (23 symbols for ~20 changing bits) while
 // the PEER reports a steady channel (Connection::peer_reports_steady_, from the reserved drive advisory
 // kDriveAdvisorySteadyHold on its ACKs): its first data frame carries the group-start marker (negated
@@ -57,10 +53,10 @@ inline bool chirpGroupAcquisition() {
 // carries its position and the frame count (INV-OFDM-FRAME-001), which proves the group's N without the
 // descriptor (StreamingDecoder::noteBurstMemberPosition). The descriptor stays on resends, switches, lone
 // frames and after any unclean group (the chirp gate). Negotiated, not lockstep: only a receiver that
-// reports steadiness gets descriptor-less bursts, so a station without this code (which never reports
-// it) keeps receiving descriptors. Gated on the receiver's verdict because a descriptor-less group is
-// lost whole on a fading channel far more often than a descriptor'd one (BUG-NARROW-DESCLESS-ACQ-FADING;
-// the sender's own clean streak as the gate lost 9-49 % on every fading GUI case).
+// reports steadiness gets descriptor-less bursts, so a station that never reports it keeps receiving
+// descriptors. Gated on the receiver's verdict because a descriptor-less group is lost whole on a
+// fading channel far more often than a descriptor'd one (BUG-NARROW-DESCLESS-ACQ-FADING; gating on the
+// sender's own clean streak loses 9-49 % on every fading case).
 
 }  // namespace sync
 }  // namespace ultra

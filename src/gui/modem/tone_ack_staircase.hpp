@@ -1,25 +1,24 @@
 #pragma once
 // The tone-burst ACK's symbol duration (§15.5 staircase) from the receiver's recent frame SNRs - one
-// rule for every frontend: the GUI and the headless TNC (BUG-TNC-ACK-FIXED-25MS: the TNC sent every
-// ACK at the 25 ms baseline whatever the channel).
+// rule for every frontend: the GUI and the headless TNC (BUG-TNC-ACK-FIXED-25MS).
 //
 // Rule.
 // - The reading: the median of the last kRing frame SNRs (one erasure-slot or trough snapshot cannot
 //   move it - BUG-STAIRCASE-SNAPSHOT-INPUT), or the latest reading when that is
 //   lower: fast to lengthen, slow to shorten (BUG-ACK-STAIRCASE-SLOW-ON-DROP: after a 20 -> 5 dB drop
-//   the median held the pre-drop SNR for three frames and 12 ms ACKs were lost at 0.3-6 dB; a lost
-//   ACK costs the sender's whole round, 8-17 s, a needlessly long one at most ~3 s of air).
+//   the median alone holds the pre-drop SNR for three frames and 12 ms ACKs are lost at 0.3-6 dB; a
+//   lost ACK costs the sender's whole round, 8-17 s, a needlessly long one at most ~3 s of air).
 // - The column: fading when the frames measured fading (>= kFadingAwgnMax), on
 //   the median of the last kRing MEASURED fading indices (a frame without one, NaN, is skipped): one frame's index is noisy at
-//   low SNR (AWGN 3 dB: 0.00, then 0.35 on the next frame), and that single reading moved an AWGN
-//   link's ACK from 0.85 s to the 6.8 s fading floor, past the sender's retransmit timeout - every
-//   ACK of the message then met the resend (BUG-ACK-STAIRCASE-FADING-SPIKE).
+//   low SNR (AWGN 3 dB: 0.00, then 0.35 on the next frame), and that single reading would move an
+//   AWGN link's ACK from 0.85 s to the 6.8 s fading floor, past the sender's retransmit timeout
+//   (BUG-ACK-STAIRCASE-FADING-SPIKE).
 // - The source: an OFDM or idle in-band reading sets the duration; an MC-DPSK reading may only
-//   LENGTHEN it past the baseline (BUG-MCDPSK-ACK-STAIRCASE-BYPASSED: an MC-DPSK session never left
-//   25 ms). The MC-DPSK reading is the data-aided estimate, a lower bound that already carries the
+//   LENGTHEN it past the baseline (BUG-MCDPSK-ACK-STAIRCASE-BYPASSED). The MC-DPSK reading is the
+//   data-aided estimate, a lower bound that already carries the
 //   fade loss (training 4.6 / data-aided 1.0 dB at a 5 dB ITU Good channel), so it is read in the
-//   AWGN column: at Good 5 dB every 25 ms MC-DPSK ACK was heard (16/16) and the fading column's
-//   100 ms (3.4 s) would have cost ~2.5 s per round for nothing; below ~-2 dB it lengthens.
+//   AWGN column: at Good 5 dB every 25 ms MC-DPSK ACK is heard (16/16) and the fading column's
+//   100 ms (3.4 s) would cost ~2.5 s per round for nothing; below ~-2 dB it lengthens.
 //   Any other source: the baseline.
 // Lock-free: noteFrame runs on the modem RX path, choose on the protocol's ACK callback (which holds
 // the protocol mutex, so neither may call into the protocol).
@@ -107,8 +106,8 @@ public:
             // Up to 100 ms the raw reading decides: on fading it carries the
             // fade loss, the margin the AWGN column needs. The 200 ms floor is chosen on
             // the channel scale its edge was measured on (the reading sits
-            // kMcDpskReadingBelowChannelDb under it): read raw it keyed 6.8 s ACKs at AWGN -2 dB
-            // (845 vs 731 s for 4 KB, 0 retx); mapping every rung shortened fading ACKs to 25 ms
+            // kMcDpskReadingBelowChannelDb under it): read raw it keys 6.8 s ACKs at AWGN -2 dB
+            // (845 vs 731 s for 4 KB, 0 retx); mapping every rung shortens fading ACKs to 25 ms
             // (ITU Good 0 / 3 dB: 32 / 10 retransmissions).
             namespace tba = waveform::tone_burst_ack;
             const float on_channel =

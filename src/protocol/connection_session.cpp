@@ -93,12 +93,12 @@ void Connection::acceptCall() {
     CodeRate rec_rate;
 
     // Use centralized algorithm from waveform_selection.hpp. #58: the selection value
-    // is basis-corrected (fade-effective reading vs dial-calibrated anchors). Increment
-    // 3: snr_db is the connect-SNR-pool aggregate (clustered dB-mean of the handshake's data-aided readings — same population the
-    // +5 basis was calibrated on, so the basis composes unchanged and is applied ONCE,
-    // downstream).
+    // is basis-corrected (fade-effective reading vs dial-calibrated anchors). snr_db is
+    // the connect-SNR-pool aggregate (clustered dB-mean of the handshake's data-aided
+    // readings — the population the fade basis was calibrated on, so the basis composes
+    // unchanged and is applied ONCE, downstream).
     const float snr_db = rateSelectionSnrDb();
-    // Increment 4: entry-pick fading is pooled like the SNR (single-frame fading
+    // Entry-pick fading is pooled like the SNR (single-frame fading
     // scatters 0.24-0.74 across the 0.65 boundary at Watterson Good).
     const float entry_fading_raw = rateSelectionFadingIndex();
     // Entry classification shrinkage — same rationale as handleConnect (see the
@@ -156,7 +156,7 @@ void Connection::acceptCall() {
         }
     }
 
-    // ULTRA_FORCE_DATA_* is an exact operator profile, while MAX is only an
+    // ULTRA_FORCE_DATA_MOD/RATE is an exact operator profile, while ULTRA_MAX_OFDM_RATE is only an
     // automatic-selector ceiling.  The exact profile has the same final precedence as
     // serialized CONNECT force fields below.  Re-apply only the valid forced halves so
     // a partial force retains the automatically resolved complementary field.
@@ -375,8 +375,8 @@ void Connection::disconnect() {
     }
 
     // A connect attempt that has not reached CONNECTED is cancelled outright: there is no peer
-    // session to close. PROBING (the PING phase) was missing here, so a host that hung up or
-    // sent DISCONNECT while we were still pinging left the retries running and every later
+    // session to close. PROBING (the PING phase) included: a host that hangs up or sends
+    // DISCONNECT while we are still pinging must not leave the retries running and every later
     // CONNECT refused (GitHub #38).
     if (state_ == ConnectionState::CONNECTING || state_ == ConnectionState::PROBING) {
         enterDisconnected("Cancelled");
@@ -412,8 +412,8 @@ void Connection::disconnect() {
         close_.disconnect_frame = disc.serialize();
 
         // Publish/quarantine the close phase before handing bytes to a host callback.
-        // Host transports are allowed to loop a decoded ACK back synchronously; the
-        // old queue-first ordering would then see CONNECTED and misroute the sentinel
+        // Host transports are allowed to loop a decoded ACK back synchronously; a
+        // queue-first ordering would then see CONNECTED and misroute the sentinel
         // ACK through the DATA ARQ before DISCONNECTING was assigned.
         state_ = ConnectionState::DISCONNECTING;
         timeout_remaining_ms_ = disconnectHardTimeoutMs();
@@ -436,7 +436,7 @@ void Connection::disconnect() {
 
 // Hard abort (host ABORT, or the host went away): stop every transmission and retry, and return to
 // DISCONNECTED now, in any state, without the DISCONNECT handshake. The peer's own timeouts end its
-// side. After this a CONNECT is accepted immediately (GitHub #38: only a restart recovered the TNC).
+// side. After this a CONNECT is accepted immediately (GitHub #38).
 void Connection::abort() {
     abortTxNow();
     if (state_ != ConnectionState::DISCONNECTED) {
@@ -774,8 +774,8 @@ uint32_t Connection::modeChangeRetryMs() const {
     // control round.  But borrowing arq_.getAckTimeout() is the opposite error: that
     // scalar is sized for the ENTIRE current DATA window (44.75 s at QPSK R2/3,
     // window 16), although MODE_CHANGE and ACK are each one hardened 1-CW control
-    // frame. fixed_default_03 measured exactly that coupling: key-up at 317.337 s,
-    // retry at 362.098 s, while the peer had sent all ACK copies by 324.931 s.
+    // frame: coupled to it, a retry comes ~45 s after key-up while the peer's ACK
+    // copies are all out within ~8 s.
     const uint64_t control_round_trip_ms =
         2ULL * static_cast<uint64_t>(dataTurnControlGuardMs()) +
         static_cast<uint64_t>(connection_policy::kCarrierSenseSackCoalesceMs);
@@ -798,7 +798,7 @@ uint32_t Connection::modeChangeRetryMs() const {
             /*cw_count=*/1);
     } else {
         // Narrow OFDM and MC-DPSK retain their separately-derived DATA deadline;
-        // this fix is deliberately scoped to the measured wide-OFDM transaction.
+        // the control-frame deadline above is scoped to the measured wide-OFDM transaction.
         control_decode_floor_ms =
             std::max<uint64_t>(control_decode_floor_ms, arq_.getAckTimeout());
     }
@@ -838,14 +838,12 @@ uint32_t Connection::disconnectRetryIntervalMs() const {
     // Scope the measured repair to wide OFDM.  computeWideOFDMAckTimeoutMs()
     // already includes the complete anchored request from queue-time, the ACK
     // path, and decode/audio margin; adding disconnectControlKeydownMs() again
-    // would double-count our request airtime.  Do not inherit the MODE_CHANGE env
-    // pin: that knob is an A/B override for a different transaction.
+    // would double-count our request airtime.
     // Every waveform: a retry is not due before the request's answer could have arrived - our
     // DISCONNECT on the air, the peer finding and decoding it, its ACK on the air, us finding that
     // (turnRequestRetransmitMs: two full-anchor control frames and two search windows, the same
-    // exchange). Non-OFDM sessions used a fixed 5 s: an MC-DPSK control frame is 2.3-4.9 s on the
-    // air, so every retry keyed over the peer's ACK - 18 of 18 MC-DPSK closes needed a retry and
-    // most timed out unacknowledged (BUG-DISCONNECT-TIMING-NON-OFDM).
+    // exchange). A fixed 5 s is too short off OFDM: an MC-DPSK control frame is 2.3-4.9 s on the
+    // air, so every retry would key over the peer's ACK (BUG-DISCONNECT-TIMING-NON-OFDM).
     const uint64_t control_round_trip_ms =
         2ULL * static_cast<uint64_t>(disconnectControlKeydownMs()) +
         static_cast<uint64_t>(connection_policy::kCarrierSenseSackCoalesceMs);
@@ -971,9 +969,9 @@ int Connection::disconnectAckMaxProactiveRepeats() const {
 }
 
 // A random extra wait before each PING retry. Two stations that call each other at the same moment
-// ran identical retry timers, so on half-duplex radios each PING went out while the other station
-// was keyed for its own and neither ever heard the other (TNC: both "No response after 5 PINGs";
-// BUG-SIMULTANEOUS-CALL-LOCKSTEP). Two PINGs collide while their offset is under w = one PING on
+// with identical retry timers send each PING, on half-duplex radios, while the other station is
+// keyed for its own, and neither ever hears the other (BUG-SIMULTANEOUS-CALL-LOCKSTEP). Two PINGs
+// collide while their offset is under w = one PING on
 // the air plus T/R (~1.6 s). With a uniform extra wait over J on each side, a retry collides again
 // with p ~ 1 - (1 - w/J)^2: J = 2.8 s gives p ~ 0.8. J = half the
 // retry timeout (10 s on the 20 s profile) gives p ~ 0.3, four straight collisions ~1 %, for an
@@ -1016,8 +1014,8 @@ void Connection::enterConnected(bool automatic_rate_allowed) {
     connected_time_ms_ = 0;
     turn_request_record_ = {};
     notePeerHeard();  // the handshake frame that got us here; never a previous session's silence
-    // Per session: a previous session released half-open left these at >= 240 s, and the next
-    // session this station answered was released on its first tick.
+    // Per session: a previous session released half-open leaves these at >= 240 s, and the next
+    // session this station answers would be released on its first tick.
     responder_half_open_ms_ = 0;
     responder_quiet_ms_ = 0;
     file_transfer_.beginSession();  // the peer's transfer identities start over
@@ -1083,7 +1081,7 @@ void Connection::enterConnected(bool automatic_rate_allowed) {
     rx_level_verdict_pending_for_group_ = false;
     tone_ack_alc_group_context_ = false;
     tone_ack_group_has_decoded_data_context_ = false;
-    last_applied_mode_change_valid_ = false;  // MC dedup (fix 3) is session-scoped
+    last_applied_mode_change_valid_ = false;  // MODE_CHANGE dedup is session-scoped
     data_turn_tx_guard_ms_ = 0;
     turn_request_retransmit_ms_ = 0;
     turn_request_holdoff_ms_ = 0;
@@ -1150,7 +1148,7 @@ void Connection::enterDisconnected(const std::string& reason) {
     burst_obs_snr_db_ = -1.0f;
     burst_obs_fading_ = -1.0f;
     burst_obs_coh_valid_ = false;
-    last_applied_mode_change_valid_ = false;  // MC dedup (fix 3) is session-scoped
+    last_applied_mode_change_valid_ = false;  // MODE_CHANGE dedup is session-scoped
     close_.resetCloser();
     timeout_remaining_ms_ = 0;
     close_.resetAnswering();

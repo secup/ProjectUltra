@@ -1,7 +1,7 @@
 // tone_burst_constants.hpp — wire-format constants for the tone-burst ACK
 //
-// Tone-burst ACK is a narrowband 4-FSK control plane that replaces the
-// OFDM 1-CW group ACK in burst transport (PHY_ADAPTATION_DESIGN §15).
+// Tone-burst ACK is the burst transport's narrowband 4-FSK ACK control plane
+// (PHY_ADAPTATION_DESIGN §15).
 //
 // Design constraints (all four perspectives):
 //
@@ -79,8 +79,8 @@ inline constexpr std::array<float, 4> kToneFreqHz = {{
 // cos^2(pi * df * tau); 1325 Hz minimizes the WORST correlation over the ITU-R F.1487 delays
 // (Good 0.5 ms 0.24, Moderate 1 ms 0.27, Poor 2 ms 0.21), on the 25 Hz grid, with both
 // subbands inside a 300-2700 Hz SSB passband. Cost on AWGN: equal-peak two-tone ACK -> each
-// branch -6 dB, combined -3 dB (PAPR 3 -> 6 dB). Wideband ACKs always carry it (the
-// ULTRA_TONE_ACK_DIVERSITY opt-out was deleted 2026-12-04, R17); the narrowband plan has none.
+// branch -6 dB, combined -3 dB (PAPR 3 -> 6 dB). Wideband ACKs always carry it; the narrowband
+// plan has none.
 inline constexpr uint32_t kDiversityOffsetHz = 1325;
 inline constexpr std::array<float, 4> kToneFreqHzDiversity = {{
     2400.0f - kDiversityOffsetHz,  // 1075 Hz
@@ -184,16 +184,16 @@ inline constexpr float kAckEdgeMarginDb = 2.0f;
 // The 100 ms rung's 95 % edges, measured with the 200 ms rung in the same runs
 // (tools/measure_ack_staircase, 60-100 trials per cell, diversity on): AWGN 100 ms -6 dB (80 % at -8,
 // 38 % at -10), 200 ms -10 dB (87 % at -12); ITU Good 100 ms not reached at 0 dB (93 %), 200 ms -4 dB;
-// Moderate 100 ms 0 dB, 200 ms -4 dB. The table above read the 100 ms AWGN edge at -10 dB; this
+// Moderate 100 ms 0 dB, 200 ms -4 dB. The table above reads the 100 ms AWGN edge at -10 dB; this
 // run measures every rung 2-4 dB worse (50 ms AWGN -4 dB, not -6) - the upper rungs keep the
-// table's edges until the whole table is re-measured; the floor follows this same-run pair. On
+// table's edges; the floor follows this same-run pair. On
 // AWGN the 100 ms band is then empty (its edge + margin is the 50 ms rung's start).
 inline constexpr float kAck100msAwgnEdgeDb = -6.0f;
 inline constexpr float kAck100msFadingEdgeDb = 0.0f;
 // The 12 ms rung on fading: 8 dB (+ the margin) on the receiver's OFDM broadband reading. TNC
-// logs read 12 ms losing 15 % at a 10-12 dB reading and 9 % at 12-14, but a 12 dB edge ran the
-// GUI gate on ITU Good 15 dB ~15 % slower (12 ms at a 12-14 dB reading lost 0/17 there), so the
-// edge stays at 8 dB; see KNOWN_BUGS BUG-ACK-12MS-EDGE-ON-FADING (open).
+// logs read 12 ms losing 15 % at a 10-12 dB reading and 9 % at 12-14, but a 12 dB edge runs the
+// GUI gate on ITU Good 15 dB ~15 % slower (12 ms at a 12-14 dB reading loses 0/17 there), so the
+// edge is 8 dB (BUG-ACK-12MS-EDGE-ON-FADING).
 inline constexpr float kAck12msFadingEdgeDb = 8.0f;
 
 // The longest staircase rung no longer than max_symbol_ms (the shortest rung when none fits): the
@@ -207,12 +207,12 @@ inline uint32_t capSymbolMsToRung(uint32_t symbol_ms, uint32_t max_symbol_ms) {
     return best;
 }
 
-// FADING column below the 12 ms rung: chosen by EXPECTED AIRTIME, not by a reliability edge
-// (2026-12-02). An ACK costs its own airtime T plus, when the sender misses it, one retransmission
-// timeout C (the group is resent): cost = T + P_loss x C. The "95 % edge + 2 dB" rule kept 6.8 s
-// ACKs (200 ms) up to a 2 dB reading, where they bought nothing measurable - GUI gate history, ITU
-// Good, reading 0-2 dB: 200 ms lost 17/207 sent ACKs (8 %), 100 ms 8/83 (10 %) - and cost the
-// 6.8 s a 7 s burst's round could least afford. Measured by tools/measure_ack_staircase (100 trials
+// FADING column below the 12 ms rung: chosen by EXPECTED AIRTIME, not by a reliability edge.
+// An ACK costs its own airtime T plus, when the sender misses it, one retransmission
+// timeout C (the group is resent): cost = T + P_loss x C. A "95 % edge + 2 dB" rule keeps 6.8 s
+// ACKs (200 ms) up to a 2 dB reading, where they buy nothing measurable (ITU Good, reading
+// 0-2 dB: 200 ms loses 17/207 sent ACKs (8 %), 100 ms 8/83 (10 %)) and cost the
+// 6.8 s a 7 s burst's round can least afford. Measured by tools/measure_ack_staircase (100 trials
 // per cell, diversity on, 7.3 Hz CFO with a 0.5 Hz-off prior, the monitor's 4.8 Hz search),
 // success %, Good / Moderate:
 //
@@ -270,9 +270,6 @@ inline constexpr uint32_t symbolMsForSNR(float snr_db, bool fading_present = fal
 //   - main-lobe energy = 4 (4 symbols match themselves at zero shift)
 //   - max side-lobe energy = 1 (Costas property)
 //   - peak / side-lobe ratio = 4x = +6 dB
-//
-// Same family as the JT9/JT65/FT8 Costas sync arrays (those use order-7
-// arrays for their longer messages; ours is shorter so order-4 is enough).
 inline constexpr std::array<uint8_t, 4> kCostasPattern = {{0, 1, 3, 2}};
 inline constexpr uint32_t kCostasSymbols = kCostasPattern.size();
 
@@ -370,15 +367,15 @@ inline constexpr uint8_t kDriveAdvisoryHold = 0;
 inline constexpr uint8_t kDriveAdvisoryUp = 1;    // receiver chain-noise-limited: raise drive
 inline constexpr uint8_t kDriveAdvisoryDown = 2;  // receiver sees clip signature: drop drive
 inline constexpr uint8_t kDriveAdvisoryReserved = 3;  // treat as hold
-// The reserved value, on a 500 Hz ACK (2026-12-03): HOLD, and the receiver's channel holds still
+// The reserved value, on a 500 Hz ACK: HOLD, and the receiver's channel holds still
 // (EvmRateSelector::steadyChannel: the incumbent constellation's frames steady over three groups, the
 // last two clean). The sender may then omit its steady bursts' descriptor. Every receiver of the
 // advisory treats it as hold.
 inline constexpr uint8_t kDriveAdvisorySteadyHold = kDriveAdvisoryReserved;
 
 // Rung-command wire values. On an ACK the 2 bits are the low part of the absolute
-// rung word (see the layout above); the relative DownOne/DownHard values are no
-// longer emitted or consumed.
+// rung word (see the layout above); the relative DownOne/DownHard values are neither
+// emitted nor consumed.
 inline constexpr uint8_t kRungCmdNone = 0;      // no command
 inline constexpr uint8_t kRungCmdDownOne = 1;   // one rung more robust
 inline constexpr uint8_t kRungCmdDownHard = 2;  // crater: sender's escape target
@@ -424,8 +421,8 @@ inline constexpr uint32_t kPayloadSymbols =
 // High-SNR airtime (12 ms/sym): 408 ms
 // Low-SNR airtime (50 ms/sym):  1700 ms
 //
-// Sender's "ACK detection window" after burst end = baseline_duration ± 200 ms.
-// If no Costas pattern detected in window, sender treats as ACK-lost.
+// The sender waits for the ACK for its retransmission timeout (the monitor is armed for it);
+// kAckDetectionGuardMs and kMissedAcksBeforeEscalation below are not referenced.
 
 inline constexpr uint32_t kTotalSymbols = kCostasSymbols + kPayloadSymbols;  // 34
 static_assert(kTotalSymbols == 34, "expected 34 total symbols");
@@ -437,8 +434,8 @@ inline constexpr uint32_t kBaselineTotalSamples =
 // Sender's no-ACK guard window around the expected ACK arrival.
 inline constexpr uint32_t kAckDetectionGuardMs = 200;
 
-// Number of consecutive ACK-lost events before escalating to OFDM ACK
-// fallback (§15.7 question 5).
+// Number of consecutive ACK-lost events before an escalation (§15.7 question 5); there is no
+// OFDM ACK fallback to escalate to.
 inline constexpr uint32_t kMissedAcksBeforeEscalation = 3;
 
 // ============================================================================

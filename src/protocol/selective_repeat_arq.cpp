@@ -158,7 +158,7 @@ bool SelectiveRepeatARQ::handleMoveEpochOnData(const v2::DataFrame& frame) {
 
     // UNANCHORED interregnum: no window bookkeeping (slot keys are era-relative and
     // rx_base is still an old-era number), no acks (a cumulative ack from the old
-    // rx_base would fabricate delivery of new-era seqs — the W16 phantom-retire).
+    // rx_base would fabricate delivery of new-era seqs — the phantom-retire).
     // Salvage FILE payloads: provably fresh content (new era) and offset-idempotent
     // at the file layer; TEXT stays un-acked so the sender resends it post-anchor —
     // in-order delivery, no duplicates.
@@ -446,8 +446,8 @@ bool SelectiveRepeatARQ::sendFixedDataWithTypeAndFlags(const Bytes& data,
     const size_t capacity = v2::ofdmSessionPayloadCapacity(
         code_rate_, fixed_frame_codewords_);
     if (data.size() > capacity) {
-        // makeFixedDataFrame() is a general helper with legacy truncation
-        // semantics. Production ARQ must never inherit that behavior: accepting
+        // makeFixedDataFrame() is a general helper that truncates. Production ARQ
+        // must never inherit that behavior: accepting
         // an old-geometry chunk after a rate/CW shrink would report delivery for
         // bytes that were never put on wire.
         LOG_MODEM(ERROR,
@@ -720,13 +720,13 @@ void SelectiveRepeatARQ::handleDataFrame(const v2::DataFrame& frame) {
             arq_policy::shouldSendImmediateFrameNackForGap(
                 out_of_order, frame_more_frag, frame_final);
         if (final_gap_needs_fast_feedback) {
-            // The explicit frame NACK predates the unified tone-SACK transport.  On
-            // the legacy control-frame path it is still the fast tail-gap repair: the
-            // sender receives the NACK and retransmits before the long RTO.
+            // On the control-frame ACK path the explicit frame NACK is the fast
+            // tail-gap repair: the sender receives the NACK and retransmits before the
+            // long RTO.
             //
             // On the tone-SACK path the cumulative base + bitmap already identifies
             // this exact hole and the Connection refills the next stop-and-wait turn
-            // with [holes]+[new].  Emitting the legacy NACK as well queues a second,
+            // with [holes]+[new].  Emitting the frame NACK as well queues a second,
             // long OFDM control transmission behind the tone ACK.  The sender hears
             // the short tone first and starts its repair while this receiver is still
             // keyed on the OFDM NACK, destroying the repair preamble.  One receive
@@ -746,14 +746,14 @@ void SelectiveRepeatARQ::handleDataFrame(const v2::DataFrame& frame) {
             (immediate_out_of_order_sack_enabled_ || !frame_more_frag || frame_final);
 
         // HALF-DUPLEX tone-burst ack: each ack is a full keyup + T/R turnaround, so we
-        // must NOT ack per frame (the "3 bursts in a row" the operator saw). Coalesce to
+        // must NOT ack per frame (three ACK bursts in a row for one burst). Coalesce to
         // ONE tone-burst per received burst — emit only at the message tail (no more
         // fragments / FINAL), or when an in-order frame fills a hole and the window jumps
         // forward (a repair completed). Mid-burst in-order frames and standalone
         // out-of-order frames are silent; the bitmap is a cumulative snapshot so one
         // burst conveys the whole window. A dropped TAIL is recovered by the sender's
         // RTO (it resends, the tail re-arrives, and that tail-ack fires) — so we
-        // deliberately do NOT arm the legacy delayed-SACK timer here, which would fire
+        // deliberately do NOT arm the frame-path delayed-SACK timer here, which would fire
         // mid-burst between the widely-spaced physical frames.
         bool immediate_ack;
         bool arm_delayed_timer;
@@ -823,10 +823,10 @@ void SelectiveRepeatARQ::handleDataFrame(const v2::DataFrame& frame) {
                 sack_timer_ms_ = arq_policy::sackDelayForFrame(
                     config_.sack_delay_ms, sack_delay_short_ms_, frame_final);
             } else {
-                // Legacy stream-aware timer: regular frames get the long
+                // Stream-aware timer: regular frames get the long
                 // physical burst delay; explicit FINAL frames can collapse to
                 // the short tail delay. Sentinel sack_delay_short_ms_ = 0
-                // preserves legacy long-delay behavior for every frame.
+                // keeps the long delay for every frame.
                 sack_timer_ms_ = arq_policy::sackTimerForFrame(
                     sack_timer_ms_, config_.sack_delay_ms, sack_delay_short_ms_,
                     frame_final);
@@ -839,8 +839,8 @@ void SelectiveRepeatARQ::handleDataFrame(const v2::DataFrame& frame) {
         // numbers this receiver already retired (rx_base ran ahead). Those frames arrive
         // here as below-window "dupes" and die at the seq-keyed dedup BEFORE the
         // offset-idempotent file layer — whose straddle-merge (file_transfer.cpp,
-        // processFileData) was built exactly for the regrid-resend case — can see them
-        // (rig W16: 9×(456−384)=648 bytes permanently unresendable, receiver stranded).
+        // processFileData) handles exactly the regrid-resend case — can see them
+        // (the re-chunked bytes become permanently unresendable, the receiver strands).
         // Hand FILE_START/FILE_DATA payloads up the SAME delivery
         // callback advanceRXWindow uses, then fall through to the UNCHANGED out-of-window
         // SACK. NEVER salvage other payload types: messages are seq-deduped only, so
@@ -882,7 +882,7 @@ void SelectiveRepeatARQ::handleDataFrame(const v2::DataFrame& frame) {
         // a single group commonly contains frames that became duplicates mid-group (an
         // earlier frame filled a hole and advanced rx_base past them: the "delivered 3,4,5
         // then seq=4,5 outside window" cascade). Each such frame would otherwise emit its
-        // own tone-burst → 3 acks for one group (the multi-ack regression on fading). The
+        // own tone-burst → 3 acks for one group (multi-ack on fading). The
         // single endGroupReceiveAndAck() at the group boundary carries the correct
         // cumulative state, so defer to it: ONE tone-burst per group.
         stats_.sack_trigger_out_of_window++;
@@ -921,8 +921,8 @@ bool SelectiveRepeatARQ::handleAckFrame(const v2::ControlFrame& frame) {
     }
     // MOVE-EPOCH gate (before the seq-space guards: seq comparisons are meaningless
     // across eras). An epoch-mismatched ACK was formed against a pre-abort seq grid —
-    // crediting it against the re-gridded frames is exactly the W16 phantom-retire
-    // (648 B permanently unresendable). IGNORING an ACK is always protocol-safe
+    // crediting it against the re-gridded frames is exactly the phantom-retire
+    // (bytes permanently unresendable). IGNORING an ACK is always protocol-safe
     // (identical to ACK loss: the RTO resends). Returns BEFORE the dedup-signature
     // update and before last_ack_progress_frames_ is touched (§RETX-PACING: non-fresh
     // acks never count as a round).
@@ -1155,9 +1155,9 @@ bool SelectiveRepeatARQ::handleAckFrame(const v2::ControlFrame& frame) {
             //
             // Require TWO hole-confirmation SACKs before retx — protects against
             // false-loss inferences when the original ACK is just delayed in the
-            // audio buffer chain. Real-hardware tests showed fast_hole firing
-            // before the original ACK had time to traverse the 340ms-each-way
-            // soundcard buffers, creating ~25% wasted duplicate retx. With
+            // audio buffer chain. On real hardware a single confirmation fires
+            // fast_hole before the original ACK traverses the 340ms-each-way
+            // soundcard buffers: ~25% wasted duplicate retx. With
             // window=4 and ACKs arriving every ~700ms, requiring 2 SACKs adds
             // ~700ms of latency to genuine-loss recovery — acceptable cost for
             // eliminating the spurious retx storm.
@@ -1209,8 +1209,7 @@ bool SelectiveRepeatARQ::handleAckFrame(const v2::ControlFrame& frame) {
 
 void SelectiveRepeatARQ::handleNackFrame(const v2::ControlFrame& frame) {
     // A NACK asks for the whole frame (selective repeat at frame level). Its payload bitmap is 0
-    // (sendFrameNack); until 2026-12-04 a nonzero one named failed codewords of an MC-DPSK v2 DATA
-    // chain and drew a DATA_REPAIR. No frame of a session is repaired codeword by codeword now.
+    // (sendFrameNack): no frame of a session is repaired codeword by codeword.
     const uint16_t seq = frame.seq;
     LOG_MODEM(INFO, "SR-ARQ: NACK seq=%d", seq);
 
@@ -1748,7 +1747,7 @@ size_t SelectiveRepeatARQ::bufferedRxFrameCount() const {
 void SelectiveRepeatARQ::sendSack() {
     // MOVE-EPOCH: TOTAL ack silence while unanchored — rx_base_seq_ is still an
     // old-era number, so ANY cumulative claim built from it would fabricate
-    // delivery of new-era seqs (the W16 phantom-retire). The sender's RTO brings
+    // delivery of new-era seqs (the phantom-retire). The sender's RTO brings
     // the EPOCH_REBASE era base, which anchors us and lifts the silence. Single
     // choke point: covers the tone-burst branch, the SACK-frame branch, delayed/
     // out-of-window-triggered sends and endGroupReceiveAndAck alike.
@@ -1762,7 +1761,7 @@ void SelectiveRepeatARQ::sendSack() {
     uint16_t base_seq = (rx_base_seq_ - 1) & 0xFFFF;
     const bool sack_has_final = rx_final_delivered_since_sack_;
 
-    // TRANSPORT MERGE (step 1): emit the ack as a fast tone-burst instead of a SACK
+    // TRANSPORT MERGE: emit the ack as a fast tone-burst instead of a SACK
     // control frame when the feature is wired. The tone-burst carries base_seq (low 6
     // bits) + the low bits of the RX bitmap up to the wire mask width (16; the
     // Connection truncates to kPayloadFrameMaskBits) — enough to
@@ -1967,10 +1966,10 @@ SelectiveRepeatARQ::commitDeferredTimeoutRetransmits(
         slots.push_back(*slot_index);
     }
 
-    // Preflight the WHOLE physical batch before mutating any member. The old path
-    // could consume retries on early slots, discover a terminal slot later in the
-    // scan, then suppress the whole batch. More importantly, terminal callbacks are
-    // irreversible and cannot be rolled back if a same-tick mode transition wins.
+    // Preflight the WHOLE physical batch before mutating any member: otherwise retries
+    // are consumed on early slots before a terminal slot later in the scan suppresses
+    // the whole batch. More importantly, terminal callbacks are irreversible and cannot
+    // be rolled back if a same-tick mode transition wins.
     for (size_t slot_index : slots) {
         const auto& slot = tx_window_[slot_index];
         if (slot.retry_count + 1 >= config_.max_retries) {
@@ -2263,7 +2262,7 @@ void SelectiveRepeatARQ::abortPendingTx(bool force_move_epoch_bump) {
     // actually drops live payload BEFORE clearing the slots. Forward abandonment
     // (tx_base_seq_ = tx_next_seq_ below) never RE-USES a seq, but that alone is
     // blind to the second collision arm:
-    // with a mid-window regrid (Phase-2 receiver-commanded demote at the SAME code
+    // with a mid-window regrid (a receiver-commanded demote at the SAME code
     // rate, where setCodeRate early-returns and only the CW-change abort fires) the
     // RECEIVER's in-order rx_base is left below the abandoned seqs with no
     // rebase-anchor — an unfillable hole = the BUG-ARQ-SEQ-COLLISION stall by another

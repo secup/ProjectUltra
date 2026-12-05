@@ -228,8 +228,8 @@ struct RTOUpdate {
 };
 
 // The configured worst-case timeout floors the RFC6298 estimate (so the RTO sits at it on the
-// wideband window). An adaptive floor (ULTRA_ADAPTIVE_RTO) was tried and retracted: measured srtt
-// already sat at the configured value, so it moved the RTO 0-20 %, not 7.5x (REMOVAL_BACKLOG R12).
+// wideband window): measured srtt sits at the configured value, so a lower adaptive floor would
+// move the RTO only 0-20 %.
 
 inline RTOUpdate updateRTO(bool have_estimator,
                            float previous_srtt_ms,

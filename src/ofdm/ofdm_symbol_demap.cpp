@@ -169,11 +169,12 @@ void OFDMDemodulator::Impl::demodulateSymbol(const std::vector<Complex>& equaliz
         // more than noise and the constellation explain - the channel changing under the
         // estimate. The tracked variance of |eq| - ema holds three things: the radial thermal
         // noise (nv/2, already in nv), the constellation's own ring spread (QAM), and the
-        // channel's movement. Until 2026-12-04 all three inflated: at low SNR the noise alone
-        // multiplied nv by ~5 (QPSK R1/2 AWGN 1 dB 96.5 % FER; 59.0 % with only the excess), and
-        // every QAM carrier was inflated by its rings on a still channel. Only the excess counts
-        // now (measure_ack_fer burst groups, 5 seeds x 48: equal or better on all 13 points -
-        // QPSK R2/3 AWGN 4 dB 5.1 -> 2.1 %, 8PSK Good 16 14.9 -> 12.6, 16QAM Good 20 14.1 -> 12.4).
+        // channel's movement. Only the excess over the first two inflates: counting all three, the
+        // noise alone multiplies nv by ~5 at low SNR (QPSK R1/2 AWGN 1 dB: 96.5 % FER against
+        // 59.0 %) and every QAM carrier is inflated by its rings on a still channel
+        // (measure_ack_fer burst groups, 5 seeds x 48: the excess is equal or better on all 13
+        // points - QPSK R2/3 AWGN 4 dB 2.1 vs 5.1 %, 8PSK Good 16 12.6 vs 14.9, 16QAM Good 20
+        // 12.4 vs 14.1).
         if (carrier_eq_mag_var_.size() == equalized.size()) {
             const float mean_sq = carrier_eq_mag_ema_[i] * carrier_eq_mag_ema_[i] + 1e-6f;
             // The EMA tracks x - ema_prev, whose variance is 2/(2-alpha) of x's own.
@@ -210,8 +211,8 @@ void OFDMDemodulator::Impl::demodulateSymbol(const std::vector<Complex>& equaliz
                 soft_bits.insert(soft_bits.end(), llrs.begin(), llrs.end());
                 if (display_payload_carrier) {
                     // Coherent 8PSK plots the equalized point like QPSK/QAM. Projecting it onto the
-                    // unit circle (kept from the differential D8PSK display) gave faded carriers'
-                    // noise the same weight as clean ones: on ITU Good the plot was a solid ring.
+                    // unit circle would give faded carriers' noise the same weight as clean ones
+                    // (on ITU Good the plot becomes a solid ring).
                     constellation_update.push_back(sym);
                 }
                 break;

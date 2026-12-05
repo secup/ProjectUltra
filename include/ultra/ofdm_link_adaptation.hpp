@@ -23,7 +23,7 @@ inline bool isCoherentModulation(Modulation mod) {
 }
 
 // The modulations an OFDM frame can carry (OFDMChirpWaveform: coherent, BPSK..64QAM; the band is
-// coherent-only since 2026-05-31, the differential family lives in MC-DPSK).
+// coherent-only, the differential family lives in MC-DPSK).
 inline bool isOfdmCarriedModulation(Modulation mod) {
     switch (mod) {
         case Modulation::BPSK:
@@ -41,7 +41,7 @@ inline bool isOfdmCarriedModulation(Modulation mod) {
 // What an OFDM frame carries for a requested modulation: the request itself when the band can carry
 // it, else QPSK - the waveform's fallback. Every OFDM commit goes through this, on both stations, so
 // the protocol never prices a modulation the PHY is not running (BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT:
-// a forced DQPSK/D8PSK ran as QPSK while the protocol priced the differential pilot grid). AUTO
+// a forced DQPSK/D8PSK runs as QPSK, so pricing the differential pilot grid splits the two). AUTO
 // passes through (not a commitment).
 inline Modulation ofdmCarriedModulation(Modulation mod) {
     if (mod == Modulation::AUTO || isOfdmCarriedModulation(mod)) return mod;
@@ -61,8 +61,7 @@ inline int recommendedPilotSpacing(Modulation mod, CodeRate rate) {
         //   adaptive controller falls to these rates the channel is rough, so
         //   the pilot-density saving is the WRONG trade.
         // The grid is part of the air format (both stations derive it from the signaled
-        // mod/rate), so it has no runtime override (the lockstep A/B switches
-        // ULTRA_R12/R23/R34_PILOT_SPACING were deleted 2026-12-04).
+        // mod/rate), so it has no runtime override.
         switch (rate) {
             case CodeRate::R3_4:
                 if (mod == Modulation::QAM32 || mod == Modulation::QAM64) {
@@ -164,7 +163,7 @@ inline int bitsPerOFDMSymbol(int total_carriers,
 // object, no configure() dependency — this is the SAME closed form
 // OFDMChirpWaveform::getMinSamplesForCWCount computes from its own configured
 // state (2 LTS training symbols + ceil(cw*n / bitsPerOFDMSymbol) data symbols),
-// and that method now delegates here so the two can never drift.
+// and that method delegates here so the two can never drift.
 //
 // WHY IT EXISTS: the burst-descriptor path CANNOT apply a mod/rate change inline
 // (it rebuilds modulator_/demodulator_/chirp_sync_ under live references →
@@ -197,11 +196,9 @@ inline int minSamplesForCWCountExplicit(int num_cw,
 }
 
 inline int sanitizeBurstGroupSize(int value) {
-    // Range 2..32: a Good HF fade (Tc ~= 4 s at 0.1 Hz Doppler) needs a group
-    // spanning MULTIPLE coherence times to turn a slow deep fade into
-    // recoverable spread loss; N=8 ~= 1xTc. The genie depth sweep
-    // (tests/bench_fade_interleave.cpp) shows the FER gain only at D >= 16-32.
-    // Default group size is 8; deeper groups are opt-in via setBurstGroupSize.
+    // Range 2..32 frames per declared burst group. No cross-frame interleave is applied
+    // (each frame decodes on its own); a session declares
+    // connection_policy::kBurstGroupFrames (ModemEngine::setDataMode).
     return std::clamp(value, 2, 32);
 }
 

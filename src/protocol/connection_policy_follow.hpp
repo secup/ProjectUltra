@@ -17,8 +17,7 @@ namespace connection_policy {
 // (docs/DUAL_LISTEN_DESIGN_2026_11_11.md, INV-DUAL-LISTEN-001): the receiver decodes either waveform
 // at any time and follows what arrives; only the sender switches. Always on (Connection::
 // waveformFollowActive gates it per QSO: an operator pin, ULTRA_LOCK_RATE or a forced profile keeps
-// a session on its waveform). Its switch ULTRA_WAVEFORM_FOLLOW was deleted 2026-12-04 ("0" off; the
-// crossing by agreement, "1", went earlier the same day).
+// a session on its waveform).
 
 // The receiver's evidence for an UP-crossing (MC-DPSK -> OFDM): after each clean MC-DPSK burst the
 // connect-time pick runs on the readings of the current MC-DPSK spell; when it names an OFDM rung
@@ -85,7 +84,7 @@ inline constexpr int kFollowRoundsWithoutProgressToCross = 2;
 // never worse than twice the hindsight optimum whatever the outage lasts. MC-DPSK carries a few
 // percent of OFDM (~3.6 B/s at the middle rung against 43-278 B/s from QPSK R1/4 to 16QAM R2/3),
 // so T* runs to minutes for a link that was delivering - past what the air and an operator allow:
-// Connection waits min(T*, kFollowPatienceMs) (GUI: crossing after 25-40 s cost 15-30 % on 40 s
+// Connection waits min(T*, kFollowPatienceMs) (GUI: crossing after 25-40 s costs 15-30 % on 40 s
 // QSB dips and 2 min fades). A link where OFDM delivered nothing has r_o = 0 and crosses on the
 // evidence alone; one that barely beat MC-DPSK crosses soon after.
 struct FollowReturnCost {
@@ -109,7 +108,7 @@ inline FollowReturnCost followReturnCost(uint32_t ofdm_rto_ms, size_t mcdpsk_win
 }
 // A fallback MC-DPSK spell (crossed down from an OFDM link that was delivering) starts with one-frame
 // bursts. The way back up rides the ACK of the first MC-DPSK burst that starts after the channel
-// returns, so the burst length IS the return latency: with full-window bursts OFDM resumed 8-27 s
+// returns, so the burst length IS the return latency: with full-window bursts OFDM resumes 8-27 s
 // later than without follow - the whole dip cost (BUG-FOLLOW-DIP-COST). The full window carries more
 // while the drop lasts. With bursts of B and a cycle C = B + ACK + guards, a return at a uniform
 // instant of the cycle waits C/2 for the next burst start, then B + ACK: E = C/2 + B + ack, so w-frame

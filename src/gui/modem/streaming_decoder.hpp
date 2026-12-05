@@ -227,8 +227,8 @@ using BurstGroupCallback =
     std::function<void(uint16_t group_seq, const std::vector<Bytes>& frames, bool all_ok,
                        float quality, uint16_t frame_mask,
                        uint8_t group_size, bool geometry_proven)>;
-// DESC-SWITCH (Phase 1, docs/MODE_SWITCH_PIGGYBACK_
-// DESIGN_2026_07_03.md §5.1 step 4b): fired when a consumed BURST_HEADER descriptor
+// DESC-SWITCH (docs/MODE_SWITCH_PIGGYBACK_DESIGN_2026_07_03.md
+// §5.1): fired when a consumed BURST_HEADER descriptor
 // declares a mod/rate that DIFFERS from the decoder's current data mode (the demod
 // itself already self-reconfigures via the deferred pending_descriptor_* channel).
 // Lets the protocol layer follow the announced mode (window/timers/chunk capacity)
@@ -245,7 +245,7 @@ class StreamingDecoder {
 public:
     // Robust-Low MC-DPSK (2048 sps DBPSK) can produce 30s+ multi-CW data
     // frames; the streaming ring must hold the full frame plus scheduler slack.
-    // Source of truth lives in SyncRingBuffer (§7 C3); aliased here for the public ctor
+    // Source of truth lives in SyncRingBuffer; aliased here for the public ctor
     // default arg + external refs (e.g. test_streaming_config).
     static constexpr size_t kDefaultBufferSamples = sync::SyncRingBuffer::kDefaultBufferSamples;
     static constexpr size_t kMinimumBufferSamples = sync::SyncRingBuffer::kMinimumBufferSamples;
@@ -372,10 +372,10 @@ public:
 
     void setFrameCallback(FrameDecodedCallback callback) { frame_callback_ = callback; }
     void setBurstGroupCallback(BurstGroupCallback callback) { burst_group_callback_ = callback; }
-    // DESC-SWITCH Phase 1: mode-hop descriptor notification (see the typedef above).
     void setBurstWindowAnchorCallback(BurstWindowAnchorCallback callback) {
         burst_window_anchor_callback_ = std::move(callback);
     }
+    // DESC-SWITCH: mode-hop descriptor notification (see the typedef above).
     void setDescriptorModeChangeCallback(DescriptorModeChangeCallback callback) {
         descriptor_mode_change_callback_ = std::move(callback);
     }
@@ -417,7 +417,7 @@ public:
     }
     void setLogPrefix(const std::string& prefix) {
         log_prefix_ = prefix;
-        sync_controller_.setLogPrefix(prefix);  // warm-sync logs now emit from the controller
+        sync_controller_.setLogPrefix(prefix);  // the controller emits the warm-sync logs
     }
 
     void armAnchoredBurstBackstopForTesting(size_t arm_abs);
@@ -809,14 +809,14 @@ public:
     void clearShutdown() { shutdown_.store(false); }
 
     // ========================================================================
-    // TONE-BURST ACK MONITOR (§15 step 4b)
+    // TONE-BURST ACK MONITOR (§15)
     // ========================================================================
     //
-    // Always-on detector running in parallel with the OFDM decode path. Fed
-    // the same audio chunks as the OFDM buffer (call before the buffer
-    // mutex_ guard so OFDM decode timing is unaffected). When a tone-burst
-    // ACK is detected, the installed callback fires synchronously on the
-    // audio thread.
+    // Detector running in parallel with the OFDM decode path. Fed the same
+    // audio chunks as the OFDM buffer (call before the buffer mutex_ guard so
+    // OFDM decode timing is unaffected); it detects only while armed
+    // (armToneBurstMonitor). When a tone-burst ACK is detected, the installed
+    // callback fires synchronously on the audio thread.
     //
     // The front end installs a hook into Connection::onToneBurstAck: the
     // tone-burst path is the authoritative ACK source.
@@ -838,19 +838,18 @@ public:
         tone_burst_monitor_.setInFlightSpanProvider(std::move(provider));
     }
 
-    // For tests + diagnostics: how many tone-burst ACKs has the always-on
-    // monitor decoded since construction or last reset.
+    // For tests + diagnostics: how many tone-burst ACKs the monitor has
+    // decoded since construction or last reset.
     uint64_t toneBurstAcksDetected() const {
         return tone_burst_monitor_.detectionsEmitted();
     }
 
-    // §15 step 4d-late: arm the tone-burst monitor for an expected ACK
-    // arrival window. The Connection layer calls this right after queueing
-    // a data burst on the TX path; the monitor then runs detection at a
-    // tight cadence until either a successful decode fires or the window
-    // elapses. Outside the armed window, detection idles and the audio
-    // thread carries zero monitor CPU cost — the fix for the always-on
-    // polling jitter that was visible in step 4d-iv.
+    // Arm the tone-burst monitor for an expected ACK arrival window. The
+    // Connection layer calls this right after queueing a data burst on the
+    // TX path; the monitor then runs detection at a tight cadence until
+    // either a successful decode fires or the window elapses. Outside the
+    // armed window, detection idles and the audio thread carries zero
+    // monitor CPU cost (no polling jitter).
     void armToneBurstMonitor(uint32_t window_ms) {
         const size_t window_samples =
             static_cast<size_t>(ultra::waveform::tone_burst_ack::kSampleRate) *
@@ -1022,7 +1021,7 @@ private:
     size_t getOFDMControlFrameSamplesForCurrentMode() const;
     bool processWaveformForCodewords(SampleSpan samples, int expected_codewords);
 
-    // Chirp correlation confidence score, historically dB-scaled but not physical SNR.
+    // Chirp correlation confidence score, dB-scaled but not physical SNR.
     float chirpSyncQualityDb(float correlation, float noise_floor);
     // The multipath CFO phantom bound of the chirp the current waveform syncs on
     // (signal_policy::chirpMultipathPhantomBoundHz: 4.8 Hz wideband, 0.5 Hz narrowband OFDM).
@@ -1295,7 +1294,7 @@ private:
     // LATE-JOIN (docs/DESC_ARMED_ACCUMULATION_DESIGN_2026_07_05.md):
     // arm accumulation from a mid-group member sync when the group HEAD died (the
     // BUG-BURST-HEADNULL-DROP recovery). Returns false when a full data frame is not
-    // yet in the ring (caller keeps the legacy drop; the next member retries).
+    // yet in the ring (the caller drops the member; the next member retries).
     bool lateJoinBurstAccumulation(size_t frame_sync_abs);
     // Software-ALC (BUG-QAM16-RIG-LEVEL-BUDGET): derive the per-burst RX level
     // verdict (OK/LOW/CLIPPED) from the group's kept-data-frame RMS/peak vs the
@@ -1329,7 +1328,7 @@ private:
     // ========================================================================
 
     // The circular audio ring + its cursors/floor/noise + buffer_mutex_/data_cv_ are owned by
-    // SyncRingBuffer, which now lives INSIDE sync_controller_ (§7 C3 Phase 2). Reached as
+    // SyncRingBuffer, which lives INSIDE sync_controller_. Reached as
     // sync_controller_.ring_.* — the controller owns the buffer it searches.
 
     // Continuous correlation state machine (like real receivers)
@@ -1441,17 +1440,14 @@ private:
     // warm_sync_phase_ + last_frame_* live in sync_controller_ (accessed as
     // sync_controller_.<field>).
 
-    // The single owner of OFDM sync + burst-z state (refactor §7). Sync state is
-    // being migrated into it member-by-member (shell-move §7.5#1); already holds the
-    // cadence gap. Eventually owns the SyncMode, prediction, confidence, misses,
-    // last_cfo, and the burst declared-z.
+    // The owner of OFDM sync + burst-z state: the audio ring, the warm-sync phase and
+    // frame-arrival prediction, and the burst descriptor.
     sync::SyncController sync_controller_;
-    // §7 C-CFO-1: the tracked RX carrier-frequency-offset, relocated out of SyncController (it was
-    // last_cfo_). The chirp/LTS/pilot estimators feed it; acquisition reads it as the known CFO and
-    // the per-frame demod feedback stores the pilot-corrected value back (the feedback invariant).
+    // The tracked RX carrier-frequency offset. The chirp/LTS/pilot estimators feed it; acquisition
+    // reads it as the known CFO and the per-frame demod feedback stores the pilot-corrected value
+    // back (the feedback invariant).
     sync::CFOTracker cfo_tracker_;
-    // §7 C-FDec-1: the FEC decode stage. Owns the decode primitives (codec + channel interleaver);
-    // grows to own decodeFrame/decodeMCDPSKFrame.
+    // The FEC decode stage: owns the decode primitives (codec + channel interleaver).
     FrameDecoder frame_decoder_;
 
     // Reset generation counter - incremented on reset(), checked after slow operations
@@ -1522,14 +1518,9 @@ private:
     // every fixed and compact frame (ThreadSanitizer: a plain int raced, EngineConcurrency).
     std::atomic<int> fixed_frame_codewords_{v2::kDefaultFixedFrameCodewords};
 
-    // Burst descriptor / z-state (§14.17) now lives in sync_controller_ (refactor
-    // §7.6): have_burst_descriptor_ / last_burst_descriptor_.
+    // Burst descriptor / z-state (§14.17) lives in sync_controller_:
+    // have_burst_descriptor_ / last_burst_descriptor_.
     // §14.27: group_seq of the in-flight burst (from the descriptor frame header seq).
-    // Burst-transport RX group-as-unit delivery defaults ON — burst is THE
-    // OFDM-wideband file path. The
-    // default is true so every StreamingDecoder owner (GUI ModemEngine, raw ultra_tnc/
-    // measure_ack_fer) gets it without a separate enable call. The field + setter are
-    // slated to fold away with the legacy windowed-file routing (R1 deletion).
     uint16_t last_burst_group_seq_ = 0;
     // Monotonic RX-side counter of DELIVERED burst groups, for logging only. The
     // unified-seq path ignores the descriptor's group_seq (connection.cpp does
@@ -1538,6 +1529,9 @@ private:
     // live debug. This ordinal makes consecutive
     // groups distinguishable without changing any behaviour.
     uint32_t burst_group_ordinal_ = 0;
+    // Burst-transport RX group-as-unit delivery defaults ON — burst is THE OFDM-wideband
+    // file path, so every StreamingDecoder owner (GUI ModemEngine, raw ultra_tnc/
+    // measure_ack_fer) gets it without a separate enable call.
     bool burst_transport_rx_ = true;
 
     fec::SoftCombineBuffer* harq_buffer_ = nullptr;  // Non-owning; Connection owns lifecycle.
@@ -1557,7 +1551,7 @@ private:
     FrameDecodedCallback frame_callback_;
     BurstGroupCallback burst_group_callback_;
     BurstWindowAnchorCallback burst_window_anchor_callback_;
-    DescriptorModeChangeCallback descriptor_mode_change_callback_;  // DESC-SWITCH Phase 1
+    DescriptorModeChangeCallback descriptor_mode_change_callback_;  // DESC-SWITCH
     StreamingPingCallback ping_callback_;
     DataSyncAcceptedCallback data_sync_accepted_callback_;
 
@@ -1741,8 +1735,7 @@ private:
     // will never complete — proceed with the truncated decode (plain
     // behaviour) so the group still ARMS and still emits its no-progress tone-ACK.
     // Silently dropping it instead would convert a ~9 s fast-NACK cycle into a full
-    // ARQ RTO, which is the regression BUG-ANCHOR-WAIT-NO-ACK-STALL was fixed to
-    // prevent.
+    // ARQ RTO (BUG-ANCHOR-WAIT-NO-ACK-STALL).
     size_t truncation_hold_frame_len_ = 0;
     // EARLY PING VERDICT: sync_position_ + 1 of the disconnected MC-DPSK frame whose
     // PING window was already judged "not a silent PING" (0 = none). Until then such a frame is
@@ -1879,27 +1872,25 @@ private:
     // Constants - Buffer sizes
     // Need enough for chirp (~1.2s) + frame (~1s) + search margin.
     // Smaller constructor-supplied rings reduce RAM but raise overflow risk
-    // under sustained decode backlog; the default preserves the historical
-    // 10-second ring used by simulator backlog scenarios.
+    // under sustained decode backlog; the default ring holds 50 s
+    // (SyncRingBuffer::kDefaultBufferSamples).
     static constexpr size_t CHIRP_SAMPLES = 57600;          // ~1.2 second (dual chirp)
     static constexpr size_t CORRELATION_STEP = 4800;        // 100ms at 48kHz (faster search)
     static constexpr size_t CORR_INVARIANT_GUARD = 9600;    // 200ms guard to detect pointer drift
     static constexpr size_t OVERFLOW_RECOVERY_KEEP = 120000; // Keep ~2.5s newest audio when overloaded
 
-    // Constants - Adaptive acquisition thresholds (disabled for now)
-    // Disconnected MC-DPSK acquisition must tolerate deep fades on the control
-    // chirp. Hardware Good-fading traces showed valid CONNECT energy around
-    // 0.04 RMS; the old 0.05 gate skipped it before correlation could run.
-    static constexpr float CORR_NOISE_THRESHOLD = 0.025f;   // Below = pure noise, don't advance
+    // Constants - acquisition thresholds. CORR_NOISE_THRESHOLD gates nothing: it only shapes
+    // the diagnostic audio-floor EMA (SyncController::acquireSearchWindow); no receive decision
+    // reads an absolute level (INV-RX-LEVEL-001). CORR_WEAK_THRESHOLD, ENERGY_GATE_MULTIPLIER
+    // and PING_ENERGY_RATIO have no reader.
+    static constexpr float CORR_NOISE_THRESHOLD = 0.025f;   // diagnostic audio-floor EMA split
     static constexpr float CORR_WEAK_THRESHOLD = 0.10f;     // Below = weak, advance slowly
     static constexpr float CORR_DETECT_THRESHOLD = 0.15f;   // At/above = detected
     static constexpr float ENERGY_GATE_MULTIPLIER = 0.0f;   // Disabled - noise floor estimation is inaccurate
     static constexpr float PING_ENERGY_RATIO = 0.3f;        // Post-chirp/chirp energy ratio
 
-    // §15 step 4b: always-on tone-burst ACK monitor. Construction-time tuned
-    // for production cadence (longer detect_interval than the unit-test
-    // default to bound CPU; a burst is 850+ ms so a 480 ms cadence still
-    // guarantees full coverage). See constructor body.
+    // Tone-burst ACK monitor, configured for production in the constructor body (armed-only,
+    // 100 ms armed cadence, buffer sized for the slowest staircase rung).
     ultra::waveform::tone_burst_ack::ToneBurstAckMonitor tone_burst_monitor_;
     std::atomic<ultra::waveform::tone_burst_ack::ToneAckBand> tone_ack_band_{
         ultra::waveform::tone_burst_ack::ToneAckBand::Wideband};

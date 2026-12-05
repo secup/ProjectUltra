@@ -9,7 +9,7 @@
 //   1. Same waveform configuration as StreamingDecoder
 //   2. Same carrier/pilot allocation
 //   3. Same interleaver parameters (bits_per_symbol, total_bits)
-//   4. Centralized encoding logic (was scattered in cli_simulator)
+//   4. Centralized encoding logic (one TX path for every front end)
 //
 // Usage:
 //   StreamingEncoder encoder;
@@ -63,8 +63,8 @@ struct BurstAnchorOptions {
     // force_full_group_start so an exact, progress-bearing partial-SACK repair can
     // re-establish the receiver's acquisition state at one anchor cost.
     bool force_full_descriptor = false;
-    // The sender's last rounds were fully clean (Connection::kAnchorFlagSteadyDelivery): a steady
-    // 500 Hz burst may omit its descriptor.
+    // The peer's last ACK reported a steady channel (Connection::kAnchorFlagSteadyDelivery): a
+    // steady 500 Hz burst may omit its descriptor.
     bool steady_delivery = false;
 };
 
@@ -137,10 +137,10 @@ public:
     // Encode PING (chirp preamble only, no data)
     std::vector<float> encodePing();
 
-    // §15 step 4c: encode a tone-burst ACK (narrowband 4-FSK in the
-    // 2400-2700 Hz subband). Replaces the 1500 ms OFDM 1-CW ACK with
-    // an 850 ms-baseline tone burst (≥10 dB lower SNR floor, ~5× faster
-    // at high SNR). Per §15.5 the symbol_ms picks a duration on the
+    // §15: encode a tone-burst ACK (narrowband 4-FSK in the 2400-2700 Hz
+    // subband): an 850 ms-baseline tone burst, against 1500 ms for a 1-CW
+    // OFDM frame (≥10 dB lower SNR floor, ~5× faster at high SNR). Per
+    // §15.5 the symbol_ms picks a duration on the
     // SNR-adaptive staircase: 12 ms (≥18 dB SNR) through 200 ms
     // (< -5 dB SNR). The payload carries group_seq, per-frame mask,
     // rate hint, ACK/NACK type, all wrapped in CRC-12 + (15,11) Hamming.
@@ -199,7 +199,7 @@ public:
     // Identity is non-addressing; the RX consumes the descriptor by payload.
     // §14.27: group sequence stamped into the BURST_HEADER descriptor so the RX
     // can ACK the right group (whole-burst stop-and-wait). Set per burst by the
-    // transmit path; defaults 0 (single-shot / legacy).
+    // transmit path; defaults 0 (single-shot).
     void setBurstGroupSeq(uint16_t group_seq) { burst_group_seq_ = group_seq; }
     void setBurstDescriptorEnabled(bool enable) { emit_burst_descriptor_ = enable; }
     void setBurstDescriptorIdentity(const std::string& src, const std::string& dst) {
@@ -265,7 +265,7 @@ private:
     uint64_t carrier_mask_ = UINT64_MAX;
     // Enabled only after both peers negotiate PHY_MASK_V1. A local-only
     // CarrierLDPC permutation is a different wire image and is not decodable
-    // by legacy peers.
+    // by a peer that did not negotiate it.
     bool use_carrier_ldpc_interleaver_ = false;
     ultra::waveform::tone_burst_ack::ToneAckBand tone_ack_band_ =
         ultra::waveform::tone_burst_ack::ToneAckBand::Wideband;

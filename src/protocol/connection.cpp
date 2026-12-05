@@ -302,7 +302,7 @@ Connection::Connection(const ConnectionConfig& config)
                 tba, tone_ack_group_complete_context_);
         });
     // The protocol callback is installed during construction, before the GUI/TNC
-    // supplies its physical tone transmitter. Until then, retain the legacy ACK/NACK
+    // supplies its physical tone transmitter. Until then, retain the control-frame ACK/NACK
     // plane instead of silently suppressing feedback into an unwired callback.
     arq_.setToneBurstSackTransportReady(false);
 
@@ -609,13 +609,13 @@ void Connection::tick(uint32_t elapsed_ms) {
             // force-fulls its first frame on turn-acquire, so this meets it (BUG-TNC-B2F-001).
             // A yield waits for the peer's DATA (the B2F responder speaks first), but a peer with
             // nothing to say never sends any and never hands the turn back: this station's own
-            // queued data then waited forever (BUG-TURN-YIELD-DEADLOCK: a TNC block written ~1 s
-            // after CONNECTED never left). A peer with data starts it within one TURN_REQUEST
+            // queued data would wait forever (BUG-TURN-YIELD-DEADLOCK). A peer with data starts it
+            // within one TURN_REQUEST
             // cadence of our TURNOVER; past that, ask for the turn. A peer that does have data
             // takes the request through the normal fair-budget path, so asking is harmless.
             // Receiver link supervision. A receiver owed more of a transfer by a peer it no
-            // longer hears had no way out: after the sender's ABORT (or loss of the sender) its
-            // host stayed CONNECTED indefinitely (BUG-IRS-NEVER-NOTICES-LOST-PEER). Silence is no
+            // longer hears needs a way out: after the sender's ABORT (or loss of the sender) its
+            // host would stay CONNECTED indefinitely (BUG-IRS-NEVER-NOTICES-LOST-PEER). Silence is no
             // proof inside the sender's own retry budget - a deep fade lasts that long - so the
             // link is declared lost only past it (peerSilentLinkLostMs). An idle session (nothing
             // owed) is left to the hosts: no traffic there is no evidence either way.
@@ -623,8 +623,8 @@ void Connection::tick(uint32_t elapsed_ms) {
                                        ? UINT32_MAX
                                        : ms_since_peer_heard_ + elapsed_ms;
             // The sender side too (BUG-ABORT-PEER-NOTICE-SLOW): a sender whose peer vanished
-            // (its host's ABORT, its radio off) retried every frame max_retries times - ~12 min on
-            // MC-DPSK - and then, with move-epoch, stayed CONNECTED and did it again for the next
+            // (its host's ABORT, its radio off) would retry every frame max_retries times - ~12 min
+            // on MC-DPSK - and then, with move-epoch, stay CONNECTED and do it again for the next
             // message. Either side owed an exchange and hearing nothing at all - no frame, no tone
             // ACK, no sync - past peerSilentLinkLostMs() declares the link lost.
             {
@@ -674,7 +674,7 @@ void Connection::tick(uint32_t elapsed_ms) {
                     interactive_anchor_rearm_ms_ -= elapsed_ms;
                 }
             }
-            // VARA-HF turnaround: the interactive ISS with an empty TX buffer yields to the
+            // Interactive turnaround: the ISS with an empty TX buffer yields to the
             // IRS so the B2F responder can send its SID. Fire once, ~1.5 s after connect.
             if (half_duplex_interactive_ && is_initiator_ && !interactive_initiator_yield_done_) {
                 const bool ready = turn_.localHolds() && connected_time_ms_ >= 1500 &&

@@ -13,7 +13,7 @@ namespace ultra {
 namespace sync {
 
 // CFOTracker — the single owner of the RX *tracked* carrier-frequency-offset state (the cached
-// "best estimate" CFO that each frame's demod starts from). [component-decomposition-plan #7]
+// "best estimate" CFO that each frame's demod starts from).
 //
 // Boundary: the chirp coarse-CFO (ChirpSync's dual-chirp gap) and the LTS/pilot residual
 // (ChannelEqualizer) are ESTIMATORS — they also do timing / channel-estimation, so the CFO math
@@ -88,11 +88,11 @@ public:
     // limitConnectedCFODrift never clamps a measurement back to it).
     bool established() const { return established_.load(); }
 
-    // BUG-ANCHOR-CFO-KILL completion: the warm-keep is only safe while the warm
+    // BUG-ANCHOR-CFO-KILL: the warm-keep is only safe while the warm
     // value is PROVEN — burst-frame pilot residuals are ingested before any LDPC
     // verdict exists (cross-frame interleave decodes at group end), so a crater
-    // stretch feeds the tracker noise and it random-walks (measured -0.10 ->
-    // +0.29 across a crater run once the chirp stopped re-centering it). A
+    // stretch feeds the tracker noise and it random-walks (-0.10 -> +0.29 Hz
+    // across a crater run with no chirp re-centering it). A
     // DELIVERED group certifies the warm estimate; a 0/N group restores the last
     // proven numeric reference and revokes the certificate, so the next full
     // anchor takes the chirp again without comparing it to a poisoned reference.
@@ -167,9 +167,8 @@ public:
     // (StreamingDecoder::setKnownCFO at connect, after LDPC-verified CONNECT/CONNECT_ACK).
     // It is not a certificate — the LTS residual still corrects it like any uncertified
     // prior — but it IS information, so a burst that proves nothing falls back to it, never
-    // to a 0 Hz default (BUG-CFO-REVOKE-TO-ZERO: the first OFDM burst of a session lost its
-    // descriptor, the revoke turned the handshake's 7.4 Hz into 0 Hz, the LTS correction is
-    // bounded at the 5 Hz chirp-phantom bound, and no later frame decoded). Cleared by reset().
+    // to a 0 Hz default (BUG-CFO-REVOKE-TO-ZERO: 0 Hz on a 7.4 Hz link is beyond the LTS
+    // correction's 5 Hz chirp-phantom bound, so no later frame decodes). Cleared by reset().
     void setSessionReference(float cfo_hz) {
         std::lock_guard<std::mutex> lock(state_mutex_);
         if (!std::isfinite(cfo_hz)) return;
@@ -214,7 +213,7 @@ public:
     signal_policy::PilotCFOUpdate ingestPilotCfo(float measured, float current, bool clamp_drift);
 
     // Store a CFO value — the chirp seed, or the post-demod pilot-corrected feedback (the invariant).
-    // ATOMIC: touched by the RX + control threads, exactly like the former SyncController::last_cfo_.
+    // ATOMIC: touched by the RX + control threads.
     void store(float cfo_hz) {
         std::lock_guard<std::mutex> lock(state_mutex_);
         if (!std::isfinite(cfo_hz)) {
@@ -230,9 +229,9 @@ public:
     // A value to demodulate the frame in hand with, from evidence too weak to ESTABLISH the tracker
     // (a chirp below the detection threshold): it neither protects itself against the next chirp
     // (the drift clamp needs an established value) nor survives as the session's measurement.
-    // BUG-WEAK-CHIRP-ESTABLISHES-CFO: a 0.078-correlation lock during a call collision read
-    // -52 Hz (true +7.3), was established, and the clamp then rejected every correct 7.2-7.3 Hz
-    // chirp of the session - no OFDM frame decoded.
+    // BUG-WEAK-CHIRP-ESTABLISHES-CFO: established, a 0.078-correlation lock during a call collision
+    // that reads -52 Hz (true +7.3) makes the clamp reject every correct 7.2-7.3 Hz chirp of the
+    // session - no OFDM frame decodes.
     void storeProvisional(float cfo_hz) {
         std::lock_guard<std::mutex> lock(state_mutex_);
         if (!std::isfinite(cfo_hz)) return;

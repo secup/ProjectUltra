@@ -46,10 +46,9 @@ inline std::vector<float> demapQPSK(Complex sym, float noise_var) {
     return {clipLLR(sym.real() * scale), clipLLR(sym.imag() * scale)};
 }
 
-// Coherent 8PSK max-log metrics. Keep this calculation in one place: the same
-// posterior metric is used both by the LDPC demapper and by the coherent
-// decision-directed channel-update gate. A private copy of this routine used to
-// let the two paths silently drift apart.
+// Coherent 8PSK max-log metrics for the LDPC demapper (demap8PSK). Keep this
+// calculation in one place: any other consumer of the 8PSK posterior metric must
+// call it rather than carry a private copy that can silently drift apart.
 inline std::array<float, 3> psk8MaxLogDistanceDeltas(Complex sym) {
     static constexpr int gray_bits[8] = {0, 1, 3, 2, 6, 7, 5, 4};
     static const float pi = 3.14159265358979f;

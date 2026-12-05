@@ -13,11 +13,9 @@ namespace ultra {
 // below the channel at 0 and 20 dB (the gate's level log: its payload 5.45 dB under the noise reference),
 // 16-FSK (constant envelope at the peak) 0.4-0.7 dB above it at -12..-8 dB. Its readings are reported less
 // this, so every MC-DPSK threshold calibrated on DPSK readings holds. (tools/lowsnr_floor, which peak-
-// normalizes a frame without the TX chain's filter and level stages, measured only 1.9 dB.)
-// 2026-12-01: those 16-FSK readings divided by a nominal 2900 Hz and read 0.46 dB low against the
-// DBPSK ones (whose +0.5 dB "residual calibration" was that same gap); on the reference FIR's noise
-// bandwidth (inBandNoiseBandwidthHz) the measured spread is 6.2-7.0 dB (was 6.0, published 16-FSK
-// readings move < 0.05 dB).
+// normalizes a frame without the TX chain's filter and level stages, measures only 1.9 dB.)
+// Readings are taken on the reference FIR's noise bandwidth (inBandNoiseBandwidthHz), on which the
+// measured spread is 6.2-7.0 dB; a nominal 2900 Hz would read 16-FSK 0.46 dB low against DBPSK.
 inline constexpr float kMfskOverDbpskReadingDb = 6.5f;
 
 // Configuration for multi-carrier DPSK

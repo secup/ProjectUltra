@@ -1,7 +1,6 @@
 #pragma once
 
-// Measured total-error LLR noise model (the only LLR noise path since 2026-12-04; its A/B switch
-// ULTRA_LLR_MEASURED_NV was deleted).
+// Measured total-error LLR noise model (the only LLR noise path).
 //
 // The LLR noise variance comes from the frame's own decision residual instead of a
 // thermal model, as a Gaussian SCALE MIXTURE so that heavy-tailed
@@ -19,8 +18,8 @@
 // Gaussian (|e|^2 is exponential) and 2(alpha-1)/(alpha-2) for the mixture, so
 //     alpha = 2(R-1)/(R-2),   R > 2;     alpha = infinity,   R <= 2.
 // Standardizing first matters: carrier-to-carrier |H|^2 spread is already in
-// v_c, so it must not be read as excess tail (that mistake regressed the
-// near-threshold SNR region by up to 6 frames in 96 on ITU Good).
+// v_c, so it must not be read as excess tail (reading it so costs the
+// near-threshold SNR region up to 6 frames in 96 on ITU Good).
 //
 // Per-cell variance. Integrating the Gaussian likelihood over the mixture
 // gives a Student-t likelihood, -ln p = (alpha+1) ln((alpha-1) v + d^2) + c.
@@ -46,8 +45,8 @@ constexpr double kGaussianAlpha = 1.0e9;
 // 3 standard errors above 2 (a probability constant, not a tuned threshold): with few
 // cells (early in a frame) only strong tails count; sampling noise never triggers the
 // blend. Without this gate a correctly-modelled low-SNR frame (where the Gaussian LLR
-// is optimal) had its boundary cells softened on noise-level kurtosis — measured
-// +3..7 frames/96 at AWGN 4 dB, QPSK R1/4-R1/2.
+// is optimal) has its boundary cells softened on noise-level kurtosis — the gate is
+// worth +3..7 frames/96 at AWGN 4 dB, QPSK R1/4-R1/2.
 constexpr double kTailEvidenceSigmas = 3.0;
 
 // alpha from the running sums of the standardized residual u (n cells).

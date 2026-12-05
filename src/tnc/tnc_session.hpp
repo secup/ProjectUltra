@@ -99,21 +99,21 @@ private:
     // tiny alternating messages (it can't re-acquire burst timing on every turn-flip).
     static constexpr size_t kInteractiveMaxBytes = 4096;
     // The accumulated buffer is flushed as ONE modem file-transfer unit (burst path),
-    // staged to a temp file. Counter keeps each flush's temp name unique; last path is
-    // cleaned up on the next flush / disconnect (its transfer has progressed by then).
+    // staged to a temp file. Counter keeps each flush's temp name unique; the staged files are
+    // cleaned up as tx_temp_paths_ below describes.
     uint64_t tx_file_counter_ = 0;
     // Staged units, oldest first. The modem reads a unit's file when its transfer STARTS, which can
     // be long after the flush (a unit queued behind the peer's DATA turn): deleting the previous
-    // unit at the next flush lost it - "Queued file transfer failed to start", the 4096-byte half of
-    // a 5000-byte write gone while BUFFER fell as if delivered (BUG-TNC-STAGED-UNIT-DELETED-EARLY).
+    // unit at the next flush loses it - "Queued file transfer failed to start", the 4096-byte half of
+    // a 5000-byte write gone while BUFFER falls as if delivered (BUG-TNC-STAGED-UNIT-DELETED-EARLY).
     // The modem holds at most one transfer in flight and one queued; the last kKeptTxTempUnits
     // stay on disk, every one is removed when the session ends.
     std::deque<std::string> tx_temp_paths_;
     // Unique per TNCSession instance (random at construction): two TNCs with the same callsign on
-    // one machine (two ports, a restart overlapping the old process, parallel test runs) shared
-    // ultra_tnc_tx_<CALL>_<n>.bin and deleted or OVERWROTE each other's staged units - a unit the
-    // other instance rewrote before startSend read it would go out with the wrong bytes and a CRC
-    // that matches them (BUG-TNC-TEMP-NAME-COLLISION).
+    // one machine (two ports, a restart overlapping the old process, parallel test runs) would
+    // otherwise share ultra_tnc_tx_<CALL>_<n>.bin and delete or OVERWRITE each other's staged units -
+    // a unit the other instance rewrote before startSend read it would go out with the wrong bytes
+    // and a CRC that matches them (BUG-TNC-TEMP-NAME-COLLISION).
     std::string tx_temp_token_;
     static constexpr size_t kKeptTxTempUnits = 4;
     void cmdSendMsg(std::string_view args);

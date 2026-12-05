@@ -85,8 +85,8 @@ struct ChannelConfig {
     float cfo_hz = 0.0f;
     // That offset over channel time (non-empty: replaces cfo_hz), phase-continuous - an operator
     // who retuned the dial or moved the clarifier, a receiver that corrected its clock (a web SDR's
-    // GPS correction moved one by 91 Hz in the middle of a 20m test, 2026-12-01), a rig drifting
-    // as it warms up. Empty = cfo_hz for good.
+    // GPS correction can move it 91 Hz mid-session), a rig drifting as it warms up. Empty = cfo_hz
+    // for good.
     std::vector<CfoProfilePoint> cfo_profile;
     // Sample-clock offset (ppm) the RECEIVER sees on this path: the sender's soundcard clock
     // error minus the receiver's. 0 = no time scaling (byte-identical models). A non-zero value

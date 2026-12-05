@@ -70,9 +70,9 @@ struct DecodeSampleRequirement {
 // A frame wait gives up only on audio that is late: when the frame's samples are already in the
 // ring it is decoded, whatever the clock says. The clock runs from the sync, so a requirement that
 // shrinks after a long wait - a connected MC-DPSK receiver's first-frame slice (7.1 s at 4
-// codewords), then the 3.6 s fixed CONNECT it turned out to be - read as a timeout with every
-// sample present, and a responder whose CONNECT_ACK was lost never decoded the initiator's repeats
-// ("Frame timeout after 7072 ms (need=175104 samples, timeout=5648 ms)", GUI ITU Good 0 dB).
+// codewords), then the 3.6 s fixed CONNECT it turned out to be - would otherwise read as a timeout
+// with every sample present, and a responder whose CONNECT_ACK was lost would never decode the
+// initiator's repeats (GUI ITU Good 0 dB: a 7072 ms wait against a 5648 ms timeout).
 inline constexpr bool frameWaitTimedOut(size_t available_samples, size_t required_samples,
                                         long long elapsed_ms, int timeout_ms) {
     return available_samples < required_samples && elapsed_ms > timeout_ms;
@@ -83,7 +83,7 @@ inline constexpr bool frameWaitTimedOut(size_t available_samples, size_t require
 // only inside the declared group's air span: the descriptor's end plus its group-start anchor
 // (group_start_abs) and one member stride per declared frame, plus one stride for clock drift
 // and the turn's lead-in. A lock past it is the NEXT turn - typically the next group's
-// descriptor, a control frame - and waiting a data frame for it cost 6.1 s at 500 Hz QPSK R1/2
+// descriptor, a control frame - and waiting a data frame for it costs 6.1 s at 500 Hz QPSK R1/2
 // (BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT). No span known (frames <= 0): keep the member wait.
 inline constexpr bool structureLockInDeclaredGroup(uint64_t lock_abs, uint64_t group_start_abs,
                                                    int declared_frames, size_t member_samples) {
@@ -110,8 +110,8 @@ inline bool hasSubFixedFrameSoftBits(size_t soft_bits,
 // marker was detected". A group-start data frame is sized as a FULL data frame (not a
 // control peek) whenever a marker is latched in the burst regime — this holds whether
 // or not the group's bytes are interleaved, because the encoder emits the marker for
-// every group regardless. (Pre-decouple this branch was gated on the interleave flag,
-// which silently mis-sized interleave-off groups as control peeks → they never decoded.)
+// every group regardless (gated on the interleave flag, interleave-off groups would be
+// mis-sized as control peeks and never decode).
 inline DecodeSampleRequirement selectDecodeSampleRequirement(int pending_total_cw,
                                                              bool is_ofdm,
                                                              bool connected,

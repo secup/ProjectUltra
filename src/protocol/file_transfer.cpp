@@ -178,8 +178,8 @@ Bytes FileTransferController::getNextChunk() {
         return {};
     }
 
-    // Note: We no longer block on tx_waiting_ack_ since Selective Repeat ARQ
-    // handles multiple frames in flight. The ARQ window controls pacing.
+    // No wait on tx_waiting_ack_: Selective Repeat ARQ handles multiple frames in
+    // flight, and the ARQ window controls pacing.
 
     Bytes payload;
     bool is_metadata = false;
@@ -223,9 +223,8 @@ void FileTransferController::requeuePendingChunks() {
     const uint32_t pending = chunks_sent_ - chunks_acked_;
     // Price the rewind in BYTES, not chunks: `pending` over-counts the true waste
     // by ~3x because most re-queued chunks are genuine holes that had to be re-sent
-    // anyway. requeued_bytes = the exact span this rewind will put back on the air,
-    // which is the only number that can settle whether interior-skip is worth
-    // building. Measurement only — no behaviour change.
+    // anyway. requeued_bytes = the exact span this rewind will put back on the air.
+    // Measurement only — it changes no behaviour.
     const uint32_t frontier = tx_offset_;
     if (tx_pending_ledger_.empty() || tx_pending_ledger_.front().metadata) {
         // Empty ledger with pending counts means the count/ledger bookkeeping
@@ -328,7 +327,7 @@ bool FileTransferController::processPayload(const Bytes& payload, bool more_data
         case PayloadType::FILE_DATA:
             return processFileData(payload, more_data);
 
-        case PayloadType::FILE_BLOCK:  // reserved: no sender since 2026-12-04
+        case PayloadType::FILE_BLOCK:  // reserved: no sender
         case PayloadType::TEXT_MESSAGE:
         default:
             return false;

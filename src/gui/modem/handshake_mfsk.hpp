@@ -58,14 +58,13 @@ inline Bytes wireBytes(const Bytes& frame_data) {
     return tx;
 }
 
-// FAST HANDSHAKE FRAME (2026-12-04, INV-HANDSHAKE-FAST-001): the same one-codeword R1/2 handshake frame
+// FAST HANDSHAKE FRAME (INV-HANDSHAKE-FAST-001): the same one-codeword R1/2 handshake frame
 // (wireBytes + encodeFixedFrame(kHandshakeMfskRate, kHandshakeMfskCodewords)) on the DBPSK control carriers
 // instead of 16-FSK tones: half the symbols of the 2-codeword R1/4 DBPSK frame (wideband 81 vs 162, 500 Hz
 // 162 vs 324). An initiator sends its FIRST CONNECT fast only when the PONG it heard read a large in-band
 // margin (ModemEngine::fastHandshakeForFirstConnect); the answer mirrors the CONNECT. A receiver that fails
 // the R1/4 first-codeword peek tries this frame on the same soft bits (both CRCs gate it), so every
-// receiver of this version reads a peer's fast frame. (The switch ULTRA_FAST_HANDSHAKE - 0 off, 1 auto,
-// 2 always - was deleted 2026-12-04: auto is the only behaviour.)
+// receiver of this version reads a peer's fast frame.
 
 inline int bitsPerTone() {
     int bps = 0;

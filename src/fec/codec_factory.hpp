@@ -10,7 +10,7 @@
 namespace ultra {
 namespace fec {
 
-// Supported codec types (the never-implemented reserved entries were deleted 2026-12-04, R4)
+// Supported codec types
 enum class CodecType {
     LDPC,           // 802.11n LDPC (default, implemented)
 };

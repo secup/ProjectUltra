@@ -1,5 +1,5 @@
 // tone_burst_detector.hpp — matched-filter detector for the tone-burst ACK.
-// PHY_ADAPTATION_DESIGN §15 step 2.
+// PHY_ADAPTATION_DESIGN §15.
 //
 // Detection pipeline:
 //   1. (optional) Costas correlation sweep to find timing (detectAndDecode).

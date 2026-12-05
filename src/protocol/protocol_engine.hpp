@@ -157,8 +157,8 @@ public:
     void setTxPaprOffsetDb(float db) { connection_.setTxPaprOffsetDb(db); }
     void onDescriptorModeChange(Modulation mod, CodeRate rate, int cw_per_frame);
 
-    // §15 step 4d-ii: hand a tone-burst ACK detection from the receiver's
-    // always-on ToneBurstAckMonitor (installed in StreamingDecoder) to the
+    // Hand a tone-burst ACK detection from the receiver's
+    // ToneBurstAckMonitor (installed in StreamingDecoder) to the
     // protocol layer. Delegates to Connection::onToneBurstAck. Returns
     // true iff the detection matched an in-flight burst-transport group.
     bool onToneBurstAck(
@@ -305,7 +305,7 @@ public:
     using TransmitBurstCallback = Connection::TransmitBurstCallback;
     void setTransmitBurstCallback(TransmitBurstCallback cb);
 
-    // §15 step 4d-iii: emit path for the tone-burst ACK, the burst transport's ACK
+    // Emit path for the tone-burst ACK, the burst transport's ACK
     // (Connection::TransmitToneBurstAckCallback).
     using TransmitToneBurstAckCallback = Connection::TransmitToneBurstAckCallback;
     using LegacyTransmitToneBurstAckCallback =

@@ -4,8 +4,8 @@
 // A compact DATA frame (protocol/mcdpsk_frame) is ONE turbo codeword whose sequence number rides
 // inside the codeword, so a frame that fails does not know which frame it is, and the existing
 // sequence-keyed buffer (fec::SoftCombineBuffer, used by OFDM) cannot hold it. Guessing the number
-// from the ARQ state was tried on OFDM and fed a fade's confidently wrong LLRs back into later
-// decodes. Here a failed frame is matched by its CONTENT:
+// from the ARQ state feeds a fade's confidently wrong LLRs back into later decodes. Here a failed
+// frame is matched by its CONTENT:
 //
 //   - Identity. Two receptions of one codeword agree in sign far beyond chance; two different
 //     codewords do not. The statistic z = sum(t_a t_b) / sqrt(sum(t_a^2 t_b^2)), t = tanh(LLR/2),
@@ -42,8 +42,7 @@
 //     and over.
 //
 // Copies age out (kWindowSamples), a re-demodulation of the same reception replaces its copy (no
-// self-combining), and the session's end clears everything. Always on (its A/B switch
-// ULTRA_MCDPSK_DATA_COMBINE was deleted 2026-12-04).
+// self-combining), and the session's end clears everything. Always on.
 #include "protocol/mcdpsk_frame.hpp"
 #include "psk/multi_carrier_dpsk.hpp"
 #include "ultra/types.hpp"

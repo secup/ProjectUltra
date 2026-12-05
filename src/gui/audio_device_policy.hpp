@@ -8,9 +8,9 @@ namespace gui {
 //
 // SDL_OpenAudioDevice(NULL, ...) asks the backend for the OS default endpoint. When the OS has no
 // active endpoint in that direction (USB radio interface unplugged, headset off), SDL 2.32's WASAPI
-// backend blocks 8.0 s before failing with "Element not found" (measured 2026-11-30; opening a
-// present device takes 20 ms). The GUI calls it from the render loop, which also drains RX audio
-// and ticks the protocol (INV-GUI-LOOP-001), so the window froze for 8 s per attempt.
+// backend blocks 8.0 s before failing with "Element not found" (measured; opening a present
+// device takes 20 ms). The GUI calls it from the render loop, which also drains RX audio and
+// ticks the protocol (INV-GUI-LOOP-001), so each such attempt would freeze the window for 8 s.
 //
 // SDL already knows: its endpoint list is kept current by hotplug and SDL_GetNumAudioDevices reads
 // it at no cost. Zero endpoints means a default open cannot succeed, so it is not attempted.

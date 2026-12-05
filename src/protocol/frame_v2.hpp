@@ -28,20 +28,19 @@ namespace FrameFlags {
 
 // Modulation modes for adaptive selection (negotiated in CONNECT)
 enum class WaveformMode : uint8_t {
-    // 0x00 reserved (formerly OFDM_COX — removed; was a Schmidl-Cox experiment
-    // never selected by the auto ladder. OFDM uses OFDM_CHIRP/OFDM_NARROW.)
+    // 0x00 reserved, never reuse (OFDM uses OFDM_CHIRP/OFDM_NARROW).
     OTFS_EQ    = 0x01,  // Reserved legacy value; not advertised by production builds
     OTFS_RAW   = 0x02,  // Reserved legacy value; not advertised by production builds
     MFSK       = 0x03,  // Reserved legacy value; not implemented
     MC_DPSK    = 0x04,  // Multi-Carrier DPSK for low SNR with fading (0-10 dB)
-    OFDM_CHIRP = 0x05,  // OFDM with chirp sync + DQPSK (low SNR fading channels)
+    OFDM_CHIRP = 0x05,  // Wideband OFDM with chirp sync, coherent QPSK..64QAM
     OFDM_NARROW = 0x06, // Narrowband OFDM (500 Hz, 21 carriers) for very low SNR (3-10 dB)
     AUTO       = 0xFF,  // Automatic selection (let receiver decide)
 };
 
 // Mode capabilities bitmap (for CONNECT payload)
 namespace ModeCapabilities {
-    // 0x01 reserved (formerly OFDM_COX capability bit — removed)
+    // 0x01 reserved, never reuse
     constexpr uint8_t OTFS_EQ    = 0x02;  // Reserved; not in ALL
     constexpr uint8_t OTFS_RAW   = 0x04;  // Reserved; not in ALL
     constexpr uint8_t MFSK       = 0x08;  // Reserved; not in ALL
@@ -167,8 +166,8 @@ inline constexpr uint16_t kOFDMBurstPadSeq = 0xFFFE;
 // A session's DATA frames go on the air in the compact layouts (protocol/mcdpsk_frame.hpp,
 // protocol/ofdm_data_frame.hpp): one turbo codeword per frame, retransmitted whole by the
 // selective-repeat ARQ. The v2 DATA frame below is their source bytes (and the layout of an OFDM
-// burst pad frame); since 2026-12-04 no v2 DATA codeword chain goes on the air, and nothing
-// repairs single codewords of a frame.
+// burst pad frame); no v2 DATA codeword chain goes on the air, and nothing repairs single
+// codewords of a frame.
 //
 // Frame structure:
 //
@@ -235,8 +234,7 @@ enum class FrameType : uint8_t {
                          // params (group size, CW/frame, mod/rate, interleave). Fixed-format
                          // 1-CW control frame, non-interleaved, sent before the data group so
                          // the receiver decodes the group from the sender's declaration (§14.17).
-    // 0x26, 0x27 reserved (formerly GROUP_ACK / GROUP_NACK, whole-burst ACK/NACK control frames;
-    // removed 2026-12-05: no station sends them, the burst transport is acknowledged by tone ACKs).
+    // 0x26, 0x27 reserved, never reuse: the burst transport is acknowledged by tone ACKs.
     BEACON      = 0x40,  // CQ broadcast
 
     // Data frames (variable codewords)
@@ -244,15 +242,14 @@ enum class FrameType : uint8_t {
     DATA_START  = 0x31,  // First segment of large transfer
     DATA_CONT   = 0x32,  // Continuation segment
     DATA_END    = 0x33,  // Final segment
-    // 0x34 reserved (formerly DATA_REPAIR - removed 2026-12-04: the MC-DPSK repair of single
-    // codewords of a v2 DATA codeword chain; no such chain goes on the air any more).
+    // 0x34 reserved, never reuse: no frame is repaired codeword by codeword.
 };
 
 // Flags byte
 namespace Flags {
     constexpr uint8_t NONE       = 0x00;
     constexpr uint8_t VERSION_V2 = 0x01;  // Always set for v2
-    constexpr uint8_t URGENT     = 0x02;  // Legacy name; no DATA writer uses it
+    constexpr uint8_t URGENT     = 0x02;  // Bit name only; no DATA writer uses it
     // DATA-only physical-envelope marker. The streaming encoder owns this bit:
     // it clears stale copies and stamps only the last frame actually placed in a
     // non-interleaved OFDM burst. It is distinct from FINAL, which is a logical
@@ -260,14 +257,13 @@ namespace Flags {
     constexpr uint8_t PHYSICAL_BURST_END = URGENT;
     constexpr uint8_t TURN_REQUEST = URGENT;  // ACK flag: IRS has queued DATA
     constexpr uint8_t COMPRESSED = 0x04;  // Payload is compressed
-    constexpr uint8_t ENCRYPTED  = 0x08;  // (reserved) encryption was never implemented
+    constexpr uint8_t ENCRYPTED  = 0x08;  // (reserved) no encryption is implemented
     constexpr uint8_t MORE_FRAG  = 0x10;  // More fragments follow
     constexpr uint8_t FINAL      = 0x20;  // Final frame of transfer
 
-    // MOVE-EPOCH (BUG-ARQ-SEQ-COLLISION structural fix):
+    // MOVE-EPOCH (BUG-ARQ-SEQ-COLLISION):
     //
-    // EPOCH_REBASE (repurposes the never-implemented ENCRYPTED bit on DATA
-    // frames ONLY): stamped on a DATA frame
+    // EPOCH_REBASE (the ENCRYPTED bit, on DATA frames ONLY): stamped on a DATA frame
     // created while its seq == the sender's TX window base — i.e. "no un-retired
     // seq exists below this one in my current epoch". After a rate-change TX
     // abort (which rewinds tx_next_seq_ and re-uses seqs for DIFFERENT content)
@@ -276,10 +272,8 @@ namespace Flags {
     // could fabricate cumulative ACKs for lost head frames (see
     // SelectiveRepeatARQ move-epoch notes).
     constexpr uint8_t EPOCH_REBASE = ENCRYPTED;
-    // 2-bit TX move-epoch counter, mod 4, in bits 6-7. These bits were reserved
-    // for a code-rate-in-flags scheme (RATE_1_4/1_2/2_3/3_4) that was NEVER
-    // implemented — no code ever set or read them (rate travels in
-    // MODE_CHANGE / CONNECT_ACK / BURST_HEADER instead), so they were free.
+    // 2-bit TX move-epoch counter, mod 4, in bits 6-7 (the code rate travels in
+    // MODE_CHANGE / CONNECT_ACK / BURST_HEADER, not in the flags).
     constexpr uint8_t EPOCH_MASK  = 0xC0;
     constexpr uint8_t EPOCH_SHIFT = 6;
 
@@ -298,7 +292,6 @@ inline constexpr uint8_t epochToFlags(uint8_t epoch) {
     return static_cast<uint8_t>((epoch & 0x3u) << Flags::EPOCH_SHIFT);
 }
 
-// 24-bit callsign hash (DJB2 algorithm, truncated)
 // 24-bit callsign hash (DJB2). Never returns a reserved address (isAssignableCallsignHash).
 uint32_t hashCallsign(const std::string& callsign);
 
@@ -311,7 +304,7 @@ inline constexpr bool isAssignableCallsignHash(uint32_t hash24) {
 
 // Check if a type is a control frame (1 codeword = 20 bytes)
 // DISCONNECT is treated as a control frame so it gets the hardened 1-CW
-// control-path profile (DQPSK R1/4) like ACK/NACK.
+// control-path profile (R1/4: QPSK on OFDM, DBPSK on MC-DPSK) like ACK/NACK.
 inline bool isControlFrame(FrameType type) {
     return type == FrameType::PROBE || type == FrameType::PROBE_ACK ||
            type == FrameType::KEEPALIVE || type == FrameType::MODE_CHANGE ||
@@ -330,10 +323,9 @@ namespace ModeChangeReason {
     constexpr uint8_t USER_REQUEST     = 2;  // Manual mode selection
     constexpr uint8_t INITIAL_SETUP    = 3;  // First mode negotiation after connect
     constexpr uint8_t STARTUP_PROBE_TIMEOUT = 4;  // One-shot higher-rung group was unACKed
-    constexpr uint8_t STARTUP_PROBE_BEGIN = 5;  // Legacy control-plane launch of one-shot UP
+    constexpr uint8_t STARTUP_PROBE_BEGIN = 5;  // MODE_CHANGE launch of the one-shot UP probe
 }
 
-// SNR encoding for MODE_CHANGE (maps 0-255 to -20 to +43.75 dB, 0.25 dB steps)
 // The SNR byte (CONNECT_ACK, MODE_CHANGE): 0.25 dB steps over -20..+43.75 dB: the 16-FSK
 // handshake connects below -10 dB, so the floor must reach below it; no reading the modem makes
 // exceeds ~44 dB.
@@ -549,15 +541,13 @@ struct ControlFrame {
 
     // Burst-descriptor flag bits (BURST_HEADER payload[4]); bit0 is reserved (0).
     static constexpr uint8_t BURST_FLAG_CARRIER_LDPC = 0x02;  // carrier-LDPC interleave
-    // 0x04 is reserved (0): it announced the next group's light anchor for the anchor-skip
-    // schedule deleted 2026-12-04 (R15); no receiver read it under structure acquisition.
+    // 0x04 is reserved (0), never reuse.
     // The DATA group immediately following this descriptor starts with a full
     // chirp+LTS anchor rather than the normal warm light-LTS marker. The sender
     // uses this for reliability/mode-switch anchors and timeout repairs. Without an
     // explicit bit, a same-mode receiver predicts a light marker inside the
     // full chirp, performs a guaranteed-junk demodulation, then has to recover
-    // by searching for the real LTS. Absent on legacy peers => normal light
-    // handoff, preserving the historical wire behavior.
+    // by searching for the real LTS. Absent => normal light handoff.
     static constexpr uint8_t BURST_FLAG_CURRENT_GROUP_FULL_ANCHOR = 0x08;
 
     struct BurstHeaderInfo {
@@ -729,8 +719,7 @@ void setPhyMaskV1Capability(ConnectFrame& frame);
 // ============================================================================
 // An ACK frame built by makeNack carries the selective-repeat SACK bitmap here (bits 0-15 the
 // window, 16-17 the move-epoch echo; selective_repeat_arq_policy::decodeSackBitmap). A frame
-// NACK carries 0: it asks for the whole frame. (Until 2026-12-04 a nonzero bitmap on a NACK named
-// failed codewords of an MC-DPSK v2 DATA chain and drew a DATA_REPAIR; frame type 0x34 is reserved.)
+// NACK carries 0: it asks for the whole frame.
 struct NackPayload {
     uint16_t frame_seq;      // Which frame had errors
     uint32_t cw_bitmap;      // The SACK bitmap on an ACK; 0 on a frame NACK
@@ -774,8 +763,8 @@ struct CodewordStatus {
     // Check if all codewords decoded successfully
     bool allSuccess() const;
 
-    // True if ANY codeword only decoded after the perturbation retry. The existing
-    // false-positive block already treats perturbation as a false-positive marker
+    // True if ANY codeword only decoded after the perturbation retry. The
+    // false-positive block treats perturbation as a false-positive marker
     // (it refuses CRC recovery when it fired); any consumer that needs "these bits
     // are certainly what was transmitted" must refuse the frame for the same reason.
     bool usedAnyPerturbation() const {
@@ -864,8 +853,8 @@ inline int infoBlocksForRateBaseMatrix(CodeRate r) {
 // ONE table, the LDPC codec's own k (base-matrix info blocks x Z=27), sizes every frame of both
 // codes - LDPC codewords and the turbo data frame. A rate without a code (!isImplementedCodeRate)
 // gets the codec's own fallback geometry, never a size of its own: frame sizing can then never
-// disagree with what the codec produces (BUG-R13-FRAME-SIZE-VS-CODEC: R1/3 was sized at 216 bits
-// for a codec that builds 324). Not 0: a peer-declared rate reaches splitIntoCodewords, which
+// disagree with what the codec produces (BUG-R13-FRAME-SIZE-VS-CODEC: R1/3 has no code; its frame
+// is the 324-bit fallback the codec builds). Not 0: a peer-declared rate reaches splitIntoCodewords, which
 // writes a codeword header into a buffer of this size.
 inline size_t getInfoBitsForRate(CodeRate rate) {
     return static_cast<size_t>(infoBlocksForRateBaseMatrix(rate)) * 27u;
@@ -876,7 +865,7 @@ inline size_t getBytesPerCodeword(CodeRate rate) {
     return getInfoBitsForRate(rate) / 8;  // 162/8=20, 324/8=40, 432/8=54, etc.
 }
 
-// Legacy constant for R1/4 (used by control frames)
+// R1/4 info bits (control frames)
 constexpr size_t LDPC_INFO_BITS = 162;      // k = info bits per codeword (R1/4)
 
 // Encode a v2 frame into LDPC codewords (R1/4 - for control frames)
@@ -946,7 +935,7 @@ static_assert(kWhitenedMagic0 != DATA_CW_MARKER,
 static_assert(!(kWhitenedMagic0 == 0x50 && kWhitenedMagic1 == 0x4D),
               "whitened magic must not look like a PHY mask header");
 
-// Receivers accept both the whitened and the legacy unscrambled forms.
+// Receivers accept both the whitened and the raw (unscrambled) forms.
 
 // The 20 frame bytes XORed with the sequence (bytes beyond 20 are left as they are).
 inline Bytes whitenControlFrame(Bytes frame) {
@@ -1000,9 +989,7 @@ const std::vector<KnownCodewordBit>& burstDescriptorKnownBits();
 //
 // OFDM DATA frames are ONE turbo codeword over the whole frame (encodeTurboFixedFrame; compact
 // layout inside a session, protocol/ofdm_data_frame.hpp): cw x 648 air bits carrying
-// cw x getBytesPerCodeword(rate) information bytes. Turbo is the only OFDM data-frame code since
-// 2026-12-04 (the LDPC data-frame baseline, N independent LDPC codewords with frame and channel
-// interleaving, was deleted).
+// cw x getBytesPerCodeword(rate) information bytes. Turbo is the only OFDM data-frame code.
 //
 // The LDPC fixed frame (encodeFixedFrame / decodeFixedFrame: N LDPC codewords, coded bits
 // interleaved across them by the FrameInterleaver) carries the MC-DPSK CONNECT family (R1/4,

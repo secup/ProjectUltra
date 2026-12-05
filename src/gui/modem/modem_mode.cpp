@@ -74,10 +74,10 @@ void ModemEngine::setWaveformMode(protocol::WaveformMode mode) {
         // The decoder that now listens for MC-DPSK kept the SESSION's MC-DPSK profile - the connect
         // pick, e.g. Robust (DQPSK, 4 codewords) - but a sender leaving OFDM always lands on the
         // down-crossing target, ROBUST_MID (DBPSK, 3 codewords, 8 carriers, 1024 samples/symbol),
-        // whatever profile the session started on. Sliced at the old profile, no fallback burst ever
-        // decoded and the receiver never followed the sender down (BUG-LISTENER-KEEPS-SESSION-PROFILE,
-        // GUI ITU Good 5 dB seed 48: 330 s of fallback bursts found at 20 dB sync and lost, then a
-        // terminal ARQ failure). Configure it exactly as a new listener (updateDualListen).
+        // whatever profile the session started on. Sliced at the session profile, no fallback burst
+        // would decode and the receiver would never follow the sender down
+        // (BUG-LISTENER-KEEPS-SESSION-PROFILE). Configure it exactly as a new listener
+        // (updateDualListen).
         StreamingDecoder* listener = streaming_decoder_.slot(1 - streaming_decoder_.primaryIndex());
         if (listener != nullptr) {
             applyStoredDecoderSettings(listener);
@@ -441,10 +441,7 @@ void ModemEngine::setDataMode(Modulation mod, CodeRate rate) {
               config_.pilot_spacing);
 }
 
-// R4: setAdaptivePreamblePeerFading + syncAdaptiveShortDataPreamble removed — the adaptive
-// short-chirp re-anchor was superseded by the warm-sync hand-off (now the production default).
-
-// NOTE: recommendDataMode() removed - use protocol::recommendDataMode() from waveform_selection.hpp
+// Data-mode recommendation lives in protocol::recommendDataMode() (waveform_selection.hpp).
 
 ModemEngine::WaveformRecommendation ModemEngine::recommendWaveformAndRate(float snr_db, float fading_index) {
     // Delegate to shared algorithm in protocol namespace

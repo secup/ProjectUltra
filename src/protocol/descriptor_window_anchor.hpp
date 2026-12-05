@@ -2,25 +2,24 @@
 
 // The burst descriptor carries the sender's ARQ window anchor (INV-DESC-WINDOW-001).
 //
-// A BURST_HEADER's 16-bit header seq field was always 0 on the unified-seq path (Connection
-// passed group_seq=0 for every burst). It now carries the sender's ARQ move epoch and its
+// A BURST_HEADER's 16-bit header seq field carries the sender's ARQ move epoch and its
 // transmit base: the seq of its oldest unacknowledged frame, below which everything is
 // already retired at the sender. Layout:
 //
-//   bit 15      present (0 = no anchor: a tool or legacy caller)
+//   bit 15      present (0 = no anchor: a tool or a caller without an ARQ window)
 //   bits 13-14  the sender's move epoch (its tx_epoch_, mod 4)
 //   bits 0-12   the sender's tx base mod 8192
 //
 // Why the receiver needs it. A rate change that re-cuts the sender's window starts a new era:
 // the sender stamps it on every DATA frame and ignores any ACK of another era, because that
-// ACK's seq claims were made on the old grid. Until this field, the receiver learned the era
-// only from a decoded DATA frame, so after a rate step-down whose first burst failed entirely
-// it kept answering in the old era - every "nothing decoded, drop a rung" ACK was discarded,
-// and the sender repeated the failing rung until the waveform follow gave up on OFDM (GUI,
-// ITU Good 20 -> 5 dB drop: 4 rounds, ~63 s, in every run). And when the era's first frame was
-// the one lost, the receiver could not anchor the era at all and went ACK-silent until the
-// sender's timeout resend. The descriptor reaches the receiver before any of the group's
-// frames, so the receiver now anchors to the sender's grid at every group start.
+// ACK's seq claims were made on the old grid. A receiver that learns the era only from a decoded
+// DATA frame keeps answering in the old era after a rate step-down whose first burst failed
+// entirely - every "nothing decoded, drop a rung" ACK is discarded, and the sender repeats the
+// failing rung until the waveform follow gives up on OFDM (GUI, ITU Good 20 -> 5 dB drop: 4
+// rounds, ~63 s, in every run). And when the era's first frame is the one lost, it cannot anchor
+// the era at all and goes ACK-silent until the sender's timeout resend. The descriptor reaches
+// the receiver before any of the group's frames, so the receiver anchors to the sender's grid at
+// every group start.
 //
 // Safety. Anchoring the receive base at the sender's tx base can only make the receiver's
 // cumulative ACK claim seqs the sender has already retired or abandoned - the same argument as

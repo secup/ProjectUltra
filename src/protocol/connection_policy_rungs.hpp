@@ -38,7 +38,7 @@ namespace connection_policy {
 //   16-FSK R1/2     0   20  20  20  20                6   7  14  16  18  20
 //   16-FSK R1/4     8   20  20  20  20               10  11  15  19  19  20
 //   DQPSK R1/4      0    0   0   0   1                0   0   1   1   3  11  (AWGN -2: 16, 0: 20)
-// DBPSK never beat 16-FSK at its rate on a peak-limited transmitter; it stays the control profile
+// DBPSK never beats 16-FSK at its rate on a peak-limited transmitter; it stays the control profile
 // (handshake frames, INV-MCDPSK-HANDSHAKE-001), not a data rung.
 inline constexpr Modulation kMcDpskRungModulations[] = {Modulation::MFSK16, Modulation::MFSK16_FAST,
                                                          Modulation::DQPSK};
@@ -52,8 +52,8 @@ inline constexpr Modulation kMcDpskRungModulations[] = {Modulation::MFSK16, Modu
 //   16-FSK-F -> DQPSK: on the GUI gate (production frames, peak-limited TX) 16-FSK-F decodes every
 //     frame down to -10 dB (its 50 % point ~-12.5) and DQPSK is clean only from ~0 dB: at a true
 //     -2 dB a DQPSK probe decodes 2 of 3 frames, and the lost last frame leaves no end-of-turn ACK,
-//     so the sender waits out its timeout. Smaller margins (9-10 dB) probed DQPSK at -2 dB and
-//     ran slower; the gap from -12.5 to ~-1.5 is 11 dB. tools/lowsnr_floor (LOW_COMPACT) reads the
+//     so the sender waits out its timeout. Smaller margins (9-10 dB) probe DQPSK at -2 dB and
+//     run slower; the gap from -12.5 to ~-1.5 is 11 dB. tools/lowsnr_floor (LOW_COMPACT) reads the
 //     same rungs ~1.5-2 dB apart from the GUI scale (no TX chain), so the GUI gap decides.
 // A DPSK constellation step (DBPSK -> DQPSK) uses 6.02 dB: the phase decision distance halves.
 inline constexpr float kMcDpskUpMarginDb[] = {3.0f, 11.0f};
@@ -102,22 +102,21 @@ inline uint8_t decodeOfdmRungCommand(uint8_t word) {
     return (index > kRungIdxNone && index < kRungIdxCount) ? index : kRungIdxNone;
 }
 
-// NARROWBAND RATE ADAPTATION (BUG-NARROW-NO-ADAPT, 2026-12-02; the only path since 2026-12-04, when its
-// switch ULTRA_NARROW_RATE_ADAPT was deleted - Connection::ofdmRateLadderActive). An OFDM_NARROW session
-// runs the wideband receiver authority: the receiver measures every frame (EVM and outcomes), commands
-// a rung in its tone ACK, and the sender commits it in the next burst's descriptor. Without it a
-// narrowband session kept its connect-time rung, from a ladder capped at 8PSK R2/3 for Moderate
-// fading, while AWGN / ITU Good hold 16QAM R3/4 from ~9 dB and 32QAM R2/3 from ~12-14 dB in 500 Hz
-// (measure_ack_fer, kNarrowCoherentLadder). CLIMB-ONLY (flatFadingRungCommand) under narrowRungCap:
-// the GUI A/B against the fixed connect rung (6 KB, 500 Hz IF filter, 13 cases) left every fading
-// session that starts on 8PSK R2/3 unchanged (7 cases: 2650 against 2660 bps) and lifted low connect
-// picks on AWGN (10 dB 90 -> 290, 15 dB 300 -> 430; BUG-NARROW-CONNECT-PICK-SCATTER). With demotions
-// free it lost on fading (Moderate 20 -32 %: a lower 500 Hz rung loses as many frames).
+// NARROWBAND RATE ADAPTATION (BUG-NARROW-NO-ADAPT, Connection::ofdmRateLadderActive). An OFDM_NARROW
+// session runs the wideband receiver authority: the receiver measures every frame (EVM and outcomes),
+// commands a rung in its tone ACK, and the sender commits it in the next burst's descriptor. The
+// connect-time ladder is capped at 8PSK R2/3 for Moderate fading, while AWGN / ITU Good hold 16QAM
+// R3/4 from ~9 dB and 32QAM R2/3 from ~12-14 dB in 500 Hz (measure_ack_fer, kNarrowCoherentLadder).
+// CLIMB-ONLY (flatFadingRungCommand) under narrowRungCap: against the fixed connect rung (GUI, 6 KB,
+// 500 Hz IF filter, 13 cases) it leaves every fading session that starts on 8PSK R2/3 unchanged
+// (7 cases: 2650 against 2660 bps) and lifts low connect picks on AWGN (10 dB 90 -> 290, 15 dB
+// 300 -> 430; BUG-NARROW-CONNECT-PICK-SCATTER). With demotions free it loses on fading (Moderate 20
+// -32 %: a lower 500 Hz rung loses as many frames).
 //
 // The highest rung a narrowband session's receiver commands (narrowRungCap below). The latent/EVM
 // thresholds are wideband measurements; on 2048/21 the fading ceiling is 8PSK R2/3, the narrowband
-// ladder's top. (The A/B override ULTRA_NARROW_RUNG_CAP was deleted 2026-12-04.)
-// CLIMB-ONLY on a flat-fading (500 Hz) link (2026-12-03). The receiver's command may go below
+// ladder's top.
+// CLIMB-ONLY on a flat-fading (500 Hz) link. The receiver's command may go below
 // the incumbent rung only when the incumbent is DEAD (the EVM window, two groups in it, predicts it
 // under LatentRateController::kDeadProb). Measured on the GUI gate (500 Hz IF filter): a lower rung
 // buys no robustness there - Moderate 20 sent 42 frames for the same file on 8PSK R2/3 and on QPSK
@@ -132,16 +131,17 @@ inline uint8_t flatFadingRungCommand(uint8_t incumbent, uint8_t command, bool in
     return incumbent_dead ? command : incumbent;
 }
 // The highest rung a 500 Hz receiver commands: 8PSK R2/3 on a channel that fades (climbing above it
-// lost 9-41 % on ITU Good: one group's EVM certified 16QAM R3/4 and the next fades failed it), the
+// loses 9-41 % on ITU Good: one group's EVM certifies 16QAM R3/4 and the next fades fail it), the
 // whole ladder on a channel that HOLDS STILL (EvmRateSelector::steadyChannel, the climb above 8PSK
-// R2/3 was worth +26-37 % on AWGN).
+// R2/3 is worth +26-37 % on AWGN).
 inline uint8_t narrowRungCap(bool steady_channel = false) {
     return steady_channel ? kRungIdxQam64R34 : kRungIdxQam8R23;
 }
-// WITHIN-FRAME steadiness (2026-12-03): a frame's EVM is an average over its 4.6 s; ITU Moderate fades
+// WITHIN-FRAME steadiness: a frame's EVM is an average over its 4.6 s; ITU Moderate fades
 // at 0.5 Hz, several fades inside one frame, so frame-average EVMs can hold within the across-frame bound
 // while errors cluster in the fades (GUI 500 Hz Moderate 20 with the robust Wiener prior: frame EVMs
-// 11.3-12.9 dB, "steady", climbed to 16QAM R2/3, two ACK timeouts). A dense rung's margin over the rung
+// 11.3-12.9 dB read "steady"; without this test the link climbs to 16QAM R2/3 and takes two ACK
+// timeouts). A dense rung's margin over the rung
 // below is about half a ladder step, ~1 dB: a within-frame dip deeper than that puts part of the frame
 // under the rung's threshold. The frame's pilot |H| temporal CV (noise-corrected) of a 1 dB amplitude
 // dip is 1 - 10^(-1/20) = 0.109. Measured (measure_ack_fer, 500 Hz 8PSK cw8): AWGN 12/20/25 dB max

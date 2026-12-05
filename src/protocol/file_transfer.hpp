@@ -19,8 +19,8 @@ enum class PayloadType : uint8_t {
     FILE_START   = 0x01,  // File metadata: flags, size, crc32, filename
     FILE_DATA    = 0x02,  // File chunk: offset + data
     // Reserved, never reuse: the single-frame file block (metadata + whole file in one variable-
-    // length OFDM frame), deleted 2026-12-04 with its sender and receiver. Every file is FILE_START
-    // + FILE_DATA in burst groups; a payload led by 0x03 is no file payload.
+    // length OFDM frame) has no sender or receiver. Every file is FILE_START + FILE_DATA in burst
+    // groups; a payload led by 0x03 is no file payload.
     FILE_BLOCK   = 0x03,
     // Text message object carrying a logical identity: {0x04, object_id, text...}.
     // The id makes a re-send IDEMPOTENT, which is what lets a mandatory geometry

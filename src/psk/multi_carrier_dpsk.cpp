@@ -563,8 +563,8 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateMfskSoft(SampleSpan da
     // The RATIO OF THE MEANS (mean signal over the frame's mean noise, crashes at their power). The
     // reading decides OFDM entry and the up-crossing, and OFDM's decoder knows no per-symbol noise:
     // under crashes its effective SNR is the mean, not the capacity-equivalent one these metrics
-    // extract (NoiseLevelProfile::effectiveSnr, which credited a 40m power-line bed's quiet into a
-    // premature crossing: GUI 0 dB 304 s against 177 s on MC-DPSK).
+    // extract (NoiseLevelProfile::effectiveSnr credits a 40m power-line bed's quiet into a
+    // premature crossing: 0 dB, 304 s against 177 s staying on MC-DPSK).
     const double snr_inband = (a2 / s2) * static_cast<double>(config_.getSymbolRate()) /
                               inBandNoiseBandwidthHz(config_.sample_rate);
     last_data_aided_snr_valid_ = false;
@@ -1110,7 +1110,7 @@ void MultiCarrierDPSKDemodulator::updateDataSpanPhysicalSNR(SampleSpan data) {
         // average power than the DPSK span every consumer of the physical SNR was calibrated on
         // (the fading selection's physical cap, the follow's OFDM judgment): it is published on
         // the DPSK scale, as its reading is (BUG-MFSK-PHYSICAL-SNR-SCALE: published raw, a
-        // 16-FSK-F burst at a fade crest capped the selection ~6 dB high and commanded OFDM at
+        // 16-FSK-F burst at a fade crest caps the selection ~6 dB high and commands OFDM at
         // ITU Good -2..-5 dB). The presence gate above stays on the raw power.
         const float scale_db = config_.isMfsk() ? kMfskOverDbpskReadingDb : 0.0f;
         last_physical_snr_db_ =
@@ -1213,9 +1213,8 @@ bool MultiCarrierDPSKDemodulator::processGotChirp() {
     LOG_DEMOD(DEBUG, "MC-DPSK: processGotChirp: external=%d, cfo_before=%.1f",
               external_chirp_detected_, cfo_hz_);
 
-    // Process training sequence to refine CFO estimate
-    // Always run processTraining for now - it may help with timing/phase alignment
-    // even when we have good CFO from chirp detection
+    // Process the training sequence (SNR estimate, timing/phase alignment, and the CFO
+    // estimate when no chirp CFO is available); it runs even with a good chirp CFO
     {
         size_t training_start = chirp_offset;  // 0 if external chirp, chirp_samples_ otherwise
         SampleSpan train_span(sample_buffer_.data() + training_start, training_samples_);
@@ -1386,11 +1385,11 @@ void MultiCarrierDPSKDemodulator::updateTrainingSNREstimate(SampleSpan training)
     // (a latched noise span poisons the readout for the whole session).
     // Definition: PAYLOAD-REFERENCED channel SNR (handoff §2 option (a)):
     // the training/data-section signal power over in-band noise — the SNR
-    // the payload actually experiences. Measured at sim awgn@10: reads
+    // the payload actually experiences. At sim awgn@10 it reads
     // 9.2-9.6 (−0.4..−0.8 vs dial; the residual is the noise-ref's known
-    // −0.66 dB, filed). NOTE: a +1.72 dB dial-equivalent constant
+    // −0.66 dB). NOTE: a +1.72 dB dial-equivalent constant
     // OVERSHOOTS on the live CONNECT profile (measured
-    // +1.0..+1.3 at truth) — it was derived for a different geometry. A
+    // +1.0..+1.3 at truth) — it belongs to a different geometry. A
     // dial-equivalent display needs the per-profile derivation test
     // (generate PING + training at equal drive, measure both in-band
     // powers) before any constant is added here. Never tune it by eye.
@@ -1514,8 +1513,7 @@ MultiCarrierDPSKDemodulator::updateDataAidedSNREstimate(const std::vector<float>
 
     const double mean_rho = snr_sum / block_count;
     // Over the reference FIR's noise bandwidth (inBandNoiseBandwidthHz, 2606 Hz), the passband
-    // the training estimator and the AWGN truth ratio over. (Until 2026-12-01: a nominal 2900 Hz
-    // plus a flat "+0.5 dB residual calibration" - the 0.46 dB between the two, measured.)
+    // the training estimator and the AWGN truth ratio over.
     const double snr_inband =
         mean_rho * static_cast<double>(nc) *
         static_cast<double>(symbol_rate) / inBandNoiseBandwidthHz(config_.sample_rate);

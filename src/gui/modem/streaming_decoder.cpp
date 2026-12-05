@@ -99,11 +99,10 @@ StreamingDecoder::StreamingDecoder(size_t buffer_capacity_samples)
 
     LOG_MODEM(INFO, "StreamingDecoder: Initialized (buffer=%zu samples)", sync_controller_.ring_.buffer_capacity_samples_);
 
-    // §15 step 4d-late: event-driven tone-burst ACK monitor. Detection
-    // runs ONLY when the protocol layer arms the monitor (via
-    // armToneBurstMonitor() — invoked from Connection right after queueing
-    // a data burst). Outside the armed window the monitor is idle: zero
-    // audio-thread CPU, no waterfall jitter.
+    // Event-driven tone-burst ACK monitor (§15). Detection runs ONLY when the
+    // protocol layer arms the monitor (via armToneBurstMonitor() — invoked from
+    // Connection right after queueing a data burst). Outside the armed window
+    // the monitor is idle: zero audio-thread CPU, no waterfall jitter.
     //
     // Tuning:
     //   - armed_only=true: production mode (unit tests with always-on
@@ -111,27 +110,21 @@ StreamingDecoder::StreamingDecoder(size_t buffer_capacity_samples)
     //   - detect_interval_samples_armed = 4800 (~100 ms @ 48 kHz). At a
     //     100 ms cadence, average detection latency = burst airtime (850
     //     ms baseline) + cadence wait (~50 ms avg) + processing (~30 ms).
-    //     Compare to 1592 ms measured under the previous 1.5 s polling
-    //     config — ~830 ms faster per ACK round-trip.
     //   - detect_interval_samples = 0 (background polling disabled).
     //     If the protocol forgets to arm, the monitor stays idle and the
-    //     existing ack_timeout retransmit path handles recovery.
-    //   - Single symbol duration {25 ms} for now. The 50 ms / 100 ms
-    //     low-SNR rungs are deferred until SNR-aware ACK is wired.
+    //     ack_timeout retransmit path handles recovery.
     //   - Coarse sweep step 32 (vs test default 8): 4× less work per
     //     detection pass with negligible accuracy loss.
-    //   - Buffer capacity 90k samples (~1.9 s): one burst + margin.
+    //   - Buffer capacity derived from the slowest scanned rung (below).
     {
         ultra::waveform::tone_burst_ack::ToneBurstAckMonitor::Config tba_cfg;
         tba_cfg.armed_only = true;
         tba_cfg.detect_interval_samples = 0;          // polling off
         tba_cfg.detect_interval_samples_armed = 4800; // 100 ms when armed
         // Scan the §15.5 staircase durations the sender may emit — the ACK
-        // symbol duration is now SNR-adaptive (12 ms at high SNR ... 100 ms at
-        // low). Before the staircase this was 25 ms ONLY; a shorter (12 ms) ACK
-        // was then invisible to this monitor -> missed ACK -> timeout retx. The
-        // detector tries each in order and stops at the first CRC-passing decode,
-        // so the common 25 ms case still resolves quickly.
+        // symbol duration is SNR-adaptive (12 ms at high SNR ... 200 ms at the
+        // weakest). The detector tries each in order and stops at the first
+        // CRC-passing decode, so the common short-symbol case resolves quickly.
         // The scan set IS the staircase rung set (single source of truth: a rung the sender
         // can emit but this monitor does not scan is a guaranteed miss).
         tba_cfg.symbol_durations_ms.assign(
@@ -154,18 +147,18 @@ StreamingDecoder::StreamingDecoder(size_t buffer_capacity_samples)
         // margin, or runDetectionPass silently skips that rung forever
         // (`buffer_.size() < needed -> continue`) and the staircase's "a
         // conservative choice is always decodable" contract breaks (e.g. the
-        // 100 ms rung needs 34×100×48=163,200 samples).
+        // 200 ms rung needs 34×200×48=326,400 samples).
         {
             uint32_t max_ms = 0;
             for (uint32_t ms : tba_cfg.symbol_durations_ms) max_ms = std::max(max_ms, ms);
             const size_t slowest_burst =
                 static_cast<size_t>(ultra::waveform::tone_burst_ack::kTotalSymbols) *
                 ((48000u * max_ms) / 1000u);
-            tba_cfg.buffer_capacity_samples = slowest_burst + 4800 + 4800;  // 172,800
+            tba_cfg.buffer_capacity_samples = slowest_burst + 4800 + 4800;  // 336,000
         }
         tone_burst_monitor_ =
             ultra::waveform::tone_burst_ack::ToneBurstAckMonitor(tba_cfg);
-        // Install default log-only callback. Step 4d replaces.
+        // Default log-only callback; the front end replaces it (setToneBurstAckCallback).
         tone_burst_monitor_.setCallback(
             [this](const ultra::waveform::tone_burst_ack::ToneBurstAckDetection& d) {
                 LOG_MODEM(INFO,
@@ -331,9 +324,9 @@ void StreamingDecoder::observeIdleNoiseCandidate(const float* samples, size_t co
     idle_noise_snr_estimator_.observeIdleAudio(samples, count);
 }
 
-// §7.4 A2: the warm-sync transition logic now lives in SyncController. These three
-// StreamingDecoder methods are thin forwarders, preserving their callers (the *Locked
-// convention: caller holds sync_controller_.ring_.buffer_mutex_). The connected_/OFDM_CHIRP eligibility guard stays
+// The warm-sync transition logic lives in SyncController. These StreamingDecoder methods
+// are thin forwarders (the *Locked convention: caller holds
+// sync_controller_.ring_.buffer_mutex_). The connected_/OFDM eligibility guard stays
 // here (it reads decoder state the controller does not own).
 void StreamingDecoder::resetFrameArrivalTrackingLocked() {
     sync_controller_.resetFrameArrivalTracking();
@@ -368,18 +361,17 @@ size_t StreamingDecoder::getOFDMControlFrameSamplesForCurrentMode() const {
 void StreamingDecoder::feedAudio(const float* samples, size_t count) {
     if (!samples || count == 0) return;
 
-    // §15 step 4b: feed the always-on tone-burst ACK monitor. Runs BEFORE
-    // the OFDM sync_controller_.ring_.buffer_mutex_ lock so the monitor never blocks OFDM decode
+    // Feed the tone-burst ACK monitor (it buffers always, detects only while armed). Runs
+    // BEFORE the OFDM sync_controller_.ring_.buffer_mutex_ lock so the monitor never blocks OFDM decode
     // (and the monitor has its own internal storage; no mutex needed since
     // feedAudio is called from a single audio thread). The monitor's
-    // callback fires synchronously here on the audio thread — keep it
-    // cheap (log-only in 4b, lightweight queue-push in 4d).
+    // callback fires synchronously here on the audio thread — keep it cheap.
     // Carrier-offset prior for the tone-ACK detector: the ACK arrives on the
     // reverse link, whose dial offset the tracker holds from the peer's last chirp/frame. A
     // pilot-CERTIFIED value is searched alone; an uncertified dual-chirp value carries at most
     // the multipath phantom (dominant-path switch between the chirps: tau / (2 kappa), bounded
     // by the 2 ms ITU-R F.1487 Poor design delay = tau_max x chirp rate / 2 = 4.8 Hz); with no
-    // estimate the detector searches the +-50 Hz acquisition range the chirp sync guarantees.
+    // estimate the detector searches the +-100 Hz acquisition range the chirp sync guarantees.
     {
         float prior_hz = 0.0f;
         float halfwidth_hz = kToneAckCfoAcquisitionHalfWidthHz;
@@ -968,16 +960,14 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
         // in HilbertTransform::process.
         //
         // DEFERRED RECLAMATION: the swap itself takes effect immediately (mode-switch
-        // semantics are those of a plain assignment); only the free is postponed. Any in-flight call keeps running on the old object
-        // (which is what happens today anyway, minus the use-after-free), and the retired
-        // objects are released at the top of processBuffer, on the decode thread, where no
-        // waveform call can be in flight.
+        // semantics are those of a plain assignment); only the free is postponed. Any in-flight
+        // call keeps running on the old object, and the retired objects are released at the
+        // top of processBuffer, on the decode thread, where no waveform call can be in flight.
         //
         // Deliberately NOT the alternatives: restructuring the swap into the
         // pending_*/apply* deferral would change WHEN the mode takes effect and risks
-        // breaking disconnect/session teardown, which is far worse than this crash;
-        // holding buffer_mutex_ across detectDataSync would serialise the decode thread
-        // against audio ingest and risk stalls.
+        // breaking disconnect/session teardown; holding buffer_mutex_ across detectDataSync
+        // would serialise the decode thread against audio ingest and risk stalls.
         if (waveform_) {
             retired_waveforms_.push_back(std::move(waveform_));
         }

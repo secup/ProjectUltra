@@ -53,7 +53,7 @@ bool Connection::rateAdaptationActive() const {
     if (!adaptive_rate_enabled_) return false;
     // enterConnected(false) is the QSO-scoped operator-profile pin established by
     // either serialized CONNECT fields or a valid environment force.  It must gate
-    // every actuator (receiver authority, escapes and the legacy controller), not just
+    // every actuator (receiver authority and escapes), not just
     // the latent startup probe.  Keep the live env check too so a force applied while
     // connected fails closed; an invalid value is AUTO and does not freeze anything.
     if (!latent_startup_probe_allowed_ || environmentForcesDataProfile()) return false;
@@ -69,21 +69,19 @@ bool Connection::ofdmRateLadderActive() const {
            negotiated_mode_ == WaveformMode::OFDM_NARROW;
 }
 
-// Shared escape ACTION (§RETX_PACING_DESIGN_2026_07_03 §2.2 — refactored out of
-// maybeEscapeStuckFrame so the collapse-conditioned round escape REUSES it, not forks it).
-// All guards (rateAdaptationActive, CONNECTED, mode_change_pending_, floor, in-flight)
-// stay with the CALLERS — they keep first refusal exactly as before.
+// The escape ACTION (§RETX_PACING_DESIGN_2026_07_03 §2.2), run by maybeEscapeStuckFrame. All
+// guards (rateAdaptationActive, CONNECTED, mode_change_pending_, floor, in-flight) stay with the
+// caller.
 //
-// DESC-SWITCH Phase-1 scope gate (docs/MODE_SWITCH_PIGGYBACK_DESIGN_2026_07_03.md §7):
-// the escape drops fire MID-WINDOW (frames in flight, bypassing the clean-boundary gate
-// BY DESIGN) — a descriptor-committed regrid here is only era-safe under the move-epoch
-// machinery. These sender-initiated escapes stay on the legacy
-// requestModeChange exchange — DELIBERATELY, Phase 2 included: they
+// Descriptor scope (docs/MODE_SWITCH_PIGGYBACK_DESIGN_2026_07_03.md §7): the escape drops fire
+// MID-WINDOW (frames in flight, bypassing the clean-boundary gate BY DESIGN) — a
+// descriptor-committed regrid here is only era-safe under the move-epoch machinery. These
+// sender-initiated escapes use the requestModeChange exchange DELIBERATELY: they
 // fire on zero-ACK evidence, i.e. precisely when the tone-burst control plane from the
 // peer has gone silent, so a descriptor-only (announce-and-hope) commit would be aimed
 // at a receiver that is demonstrably not confirming reception — the synchronized
 // exchange doubles as the deaf-peer escalation (§6.5/§6 row 7). The RECEIVER-commanded
-// demote (RX-RATE-CMD Phase 2, maybeApplyRxRateCommand below) is the mid-window case
+// demote (acceptAuthorityCommandRevision below) is the mid-window case
 // that DOES ride the descriptor commit: a command in hand proves the reverse control
 // channel is alive, and the ARQ abort inside commitLocalModeSwitch bumps the epoch
 // (setCodeRate rate-abort, or the abortPendingTx payload-drop bump for same-rate regrids) for era safety.
@@ -240,8 +238,8 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
     // (connection_policy::kOfdmLegacyAnchorScaleOffsetDb is never consumed here):
     // snr_avg is never read, so no estimator offset can influence the decision.
     //
-    // No dwell, no ratchet, no penalty array, no crater trigger: Minstrel's discipline, that
-    // stability belongs in the estimator and not in the actuator.
+    // No dwell, no ratchet, no penalty array, no crater trigger: stability belongs in the
+    // estimator and not in the actuator.
     const auto now_tp = std::chrono::steady_clock::now();
     float group_s = 10.0f;
     if (goodput_last_verdict_valid_) {
@@ -337,10 +335,10 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
         latent_ctl_.relax(kRelaxDb);
     }
 
-    // Code-faithful bulk-transfer geometry. The old objective both compressed airtime
-    // by 1/eta AND multiplied value by eta, rewarding dense rungs twice. It also ignored
-    // modulation-aware CW normalisation (QPSK=8, 8PSK=12, 16QAM=16), which makes the
-    // active rungs nearly equal-duration frames. Build useful file bytes and burst
+    // Code-faithful bulk-transfer geometry: compressing airtime by 1/eta AND multiplying
+    // value by eta would reward dense rungs twice, and modulation-aware CW normalisation
+    // (QPSK=8, 8PSK=12, 16QAM=16) makes the active rungs nearly equal-duration frames.
+    // Build useful file bytes and burst
     // airtime from the same production helpers used by TX, then add the rig-measured
     // median non-data turnaround.  IMPORTANT: M above belongs only to the OBSERVATION.
     // Every candidate gets its own CW/window/duty-ceiling-derived frame count; reusing
@@ -475,9 +473,9 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
     // (BUG-NARROW-LATENT-CLIMB-ON-PRIOR). The narrowband posterior is seeded where the connect pick
     // succeeds with p = 0.9 - x 5.6 for a QPSK R1/4 pick, whatever the channel (the bottom rung has no
     // lower bound) - and a flat-fading 500 Hz link's slope (0.29 /dB) lets a clean group move it
-    // little, so after ONE clean R1/4 group its argmax commanded QPSK R2/3 at AWGN 0 and -3 dB, where
-    // the group's own frames rated R2/3 at 58 % and 8 %; the switch's full-anchor group was lost, no
-    // frame decoded again, nothing stepped down and the link died (GUI, 500 Hz IF filter, 2 KB). Until
+    // little, so after ONE clean R1/4 group its argmax would command QPSK R2/3 at AWGN 0 and -3 dB,
+    // where the group's own frames rate R2/3 at 58 % and 8 %: the switch's full-anchor group is lost,
+    // no frame decodes again, nothing steps down and the link dies (500 Hz IF filter, 2 KB). Until
     // the EVM window decides, an upward command goes no higher than the rung those frames already
     // rate as reliable as the controller credits any rung (the EVM climb's own rule, one rung at a
     // time until two groups); with no frames, the incumbent holds. Wideband keeps its startup path.
@@ -664,8 +662,8 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
         }
     }
     // Narrowband: the latent and EVM thresholds were measured on the wideband
-    // geometry; on 2048/21 every rung above kNarrowCoherentLadder's top (8PSK R2/3) failed its
-    // measure_ack_fer run, and an AWGN 20 dB session commanded 64QAM R3/4 and lost its groups.
+    // geometry; on 2048/21 every rung above kNarrowCoherentLadder's top (8PSK R2/3) fails its
+    // measure_ack_fer run, and an uncapped AWGN 20 dB session commands 64QAM R3/4 and loses its groups.
     static_assert(kRungIdxQam8R23 == 5, "narrowRungCap's default names 8PSK R2/3 by index");
     // Climb-only on a flat-fading link: down only off a dead rung (connection_policy::
     // flatFadingRungCommand). Applied BEFORE the cap, so a closing ceiling still brings a dense rung
@@ -743,7 +741,7 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
 // SENDER side of RX-AUTHORITY: obey a non-zero absolute rung command from the
 // receiver's ACK. Dedup by target (repeat ACK copies re-carry the same command);
 // clamp to the locally-enabled ladder (env knobs may differ across ends); commit
-// via the descriptor (mid-window era-safe) with the legacy MODE_CHANGE fallback.
+// via the descriptor (mid-window era-safe) with the MODE_CHANGE exchange as fallback.
 bool Connection::acceptAuthorityCommandRevision(uint8_t cmd_word, uint8_t group_seq,
                                                 uint16_t frame_mask,
                                                 uint8_t move_epoch) {
@@ -861,9 +859,8 @@ bool Connection::authorityClimbHasSufficientPayload(
     const uint32_t target_ceiling_ms = connection_policy::burstAirtimeCeilingMs(
         target_mod, target_rate, post_ack_clean_streak);
     // A 500 Hz burst is narrowOFDMBurstFrames(cw) frames whatever the window (two from the default
-    // frame size up). Pricing it with the wideband budget asked for a 10-frame group and refused every
-    // 500 Hz climb once fewer than 10 frames remained - the second half of an 8 KB file (GUI AWGN 20:
-    // "tail hold 8PSK R2/3 -> 16QAM R3/4 (5 prospective target frame(s) < post-ACK target group 10)").
+    // frame size up). The wideband budget would ask for a 10-frame group and refuse every 500 Hz
+    // climb once fewer than 10 frames remain - the second half of an 8 KB file.
     const size_t target_group_frames =
         negotiated_mode_ == WaveformMode::OFDM_NARROW
         ? connection_policy::narrowOFDMBurstFrames(physical_cw)
@@ -988,7 +985,7 @@ void Connection::maybeObeyAuthorityCommand(uint8_t cmd_idx,
     }
     if (cmd_idx == tx_authority_last_obeyed_) {
         // Same target as last obeyed but we're not there yet (descriptor commit
-        // still propagating / legacy exchange in flight) — don't re-fire on every
+        // still propagating / MODE_CHANGE exchange in flight) — don't re-fire on every
         // repeated ACK copy carrying the same command.
         return;
     }
@@ -1032,8 +1029,8 @@ void Connection::maybeObeyAuthorityCommand(uint8_t cmd_idx,
         // A clean boundary makes remainingTxBytes() exact.  Keep the automatic
         // steady-state argmax from spending a descriptor/MODE_CHANGE on a file tail
         // shorter than the complete target burst it priced.  This return is a real
-        // HOLD, not tryDescriptorModeSwitch(false): never fall through to the legacy
-        // control exchange, and do not arm the dedup latch.
+        // HOLD, not tryDescriptorModeSwitch(false): never fall through to the
+        // MODE_CHANGE exchange, and do not arm the dedup latch.
         // A flagged startup probe has its own deliberately smaller M>=4 evidence
         // contract, checked above.  The ordinary latent argmax instead assumes a
         // complete steady-state target burst.  Account for this accepted clean ACK
@@ -1047,8 +1044,8 @@ void Connection::maybeObeyAuthorityCommand(uint8_t cmd_idx,
                 // The commanded rung's group would outlast the file's tail. A rung between the
                 // current one and the command fills a whole group of its own and is at least as
                 // reliable as the rung the receiver commanded: climb to the highest such rung rather
-                // than hold (GUI, AWGN 15 dB behind an IF filter, 8 KB: 16QAM R2/3 commanded with
-                // 4.9 KB left, held on QPSK R2/3 to the end while 8PSK R2/3 filled its group).
+                // than hold (AWGN 15 dB behind an IF filter: a 16QAM R2/3 command with 4.9 KB left
+                // would hold QPSK R2/3 to the end while 8PSK R2/3 fills its group).
                 const uint8_t current_idx =
                     coherentRungIndexFor(data_modulation_, data_code_rate_);
                 bool partial = false;
@@ -1101,7 +1098,7 @@ void Connection::maybeObeyAuthorityCommand(uint8_t cmd_idx,
     // because the ARQ abort bumps the move-epoch.
     const bool desc_committed = tryDescriptorModeSwitch(mod, rate, wireSnrDb(), reason);
     if (!desc_committed) {
-        // A legacy synchronized launch needs its own give-up semantics. If the peer
+        // A synchronized MODE_CHANGE launch needs its own give-up semantics. If the peer
         // applies R2/3 but every control ACK is lost, resuming base-rung DATA would
         // create a split-geometry session. The timeout path recognizes this reason
         // and disconnects instead of resuming ambiguous file intents.
@@ -1148,16 +1145,15 @@ void Connection::maybeEscapeStuckFrame() {
     if (arq_.getTxInFlightBytes() == 0) return;   // nothing in flight to be stuck
     if (moreRobustOfdmCodeRate(data_code_rate_) == data_code_rate_) return;  // already most robust — irreducible
     // Frame-death evidence: ACK rounds that came back without the frame. Retransmissions into a
-    // dead channel are no evidence (INV-RATE-EVIDENCE-001): GUI, follow off, ITU Good dips of
-    // 100-145 s - the first ACK after the return carried 8-11 silent "retx" and dropped 8PSK R2/3
-    // -> QPSK R3/4 whose MODE_CHANGE then collided twice (~22 s each, 3 of 17 runs).
+    // dead channel are no evidence (INV-RATE-EVIDENCE-001): after an ITU Good dip of 100-145 s
+    // the first ACK carries 8-11 silent "retx", and counting them drops 8PSK R2/3 -> QPSK R3/4
+    // through a MODE_CHANGE that then collides (~22 s each).
     if (arq_.maxInFlightHeardMissCount() < kStuckRetransmitEscape) return;
     if (!escapeHasPeerEvidence("stuck-frame")) return;
 
-    // The pathological-single-frame 5-retx backstop, kept verbatim
-    // (§RETX_PACING_DESIGN_2026_07_03 §2.3). During genuine collapses the round-conditioned
-    // the waveform follow's cross-down typically preempts this; on healthy
-    // windows only this backstop can fire.
+    // The pathological-single-frame 5-retx backstop (§RETX_PACING_DESIGN_2026_07_03 §2.3).
+    // During genuine collapses the waveform follow's cross-down typically preempts this; on
+    // healthy windows only this backstop can fire.
     char trigger[64];
     std::snprintf(trigger, sizeof(trigger), "frame stuck, missing from %d ACKs (%d retx)",
                   arq_.maxInFlightHeardMissCount(), arq_.maxInFlightRetryCount());
@@ -1167,7 +1163,7 @@ void Connection::maybeEscapeStuckFrame() {
 // §RETX_PACING_DESIGN_2026_07_03 §1.3 scope gate: CONNECTED **wideband** OFDM
 // (OFDM_CHIRP only) on the unified tone-burst burst path, file SENDING with bytes in
 // flight — the mirror of the escape's guards. MC-DPSK and OFDM_NARROW are explicitly OUT
-// of scope (§6.2): their ACK timers were just re-derived (BUG-MCDPSK-ACK-COLLISION /
+// of scope (§6.2): their ACK timers have their own derivation (BUG-MCDPSK-ACK-COLLISION /
 // BUG-MCDPSK-FILE-COMPLETION) and their RTT already dwarfs any Tc.
 bool Connection::retxPacingScopeActive() const {
     return state_ == ConnectionState::CONNECTED &&
@@ -1176,13 +1172,6 @@ bool Connection::retxPacingScopeActive() const {
            arq_.getTxInFlightBytes() > 0;
 }
 
-// §RETX-PACING: record the modeled END of an OFDM data-burst key-down (flush time +
-// exact emitted samples, including the descriptor, repair anchor, and TX guards). This is
-// the reference point for T_defer's t_since_last_tx_end subtraction (§1.2): by the time
-// the sender LEARNS a round was zero-progress it has already spent part of Tc listening —
-// ~3-4 s on the fast-NACK path (deferral bites), ~10+ s on the RTO path (deferral ≈ 0 at
-// Good, correct: the RTO already over-paces that path). Recording is unconditional and
-// behavior-free (a clock read + member store); every DECISION stays knob-gated.
 Connection::PhysicalDataRoundTiming Connection::physicalDataRoundTiming(
     const std::vector<Bytes>& transmitted_frames,
     bool force_full_group_start) const {
@@ -1260,6 +1249,13 @@ Connection::PhysicalDataRoundTiming Connection::physicalDataRoundTiming(
     return result;
 }
 
+// §RETX-PACING: record the modeled END of an OFDM data-burst key-down (flush time +
+// exact emitted samples, including the descriptor, repair anchor, and TX guards). This is
+// the reference point for T_defer's t_since_last_tx_end subtraction (§1.2): by the time
+// the sender LEARNS a round was zero-progress it has already spent part of Tc listening —
+// ~3-4 s on the fast-NACK path (deferral bites), ~10+ s on the RTO path (deferral ≈ 0 at
+// Good, correct: the RTO already over-paces that path). Recording is unconditional (a clock
+// read + member store); the deferral decision is noteArqRoundOutcome's.
 uint32_t Connection::noteDataBurstKeydown(
     const std::vector<Bytes>& transmitted_frames,
     bool force_full_group_start) {
@@ -1325,12 +1321,13 @@ uint32_t Connection::elapsedSinceLastDataBurstEndMs() const {
 //                          g42-protective property.
 //   progress_frames == 0 → a fully-failed round (fresh ack with no base advance and no
 //                          new SACK bit, or a slot-RTO batch — a timeout IS the absence
-//                          of an ack): count it; knob-gated, arm the channel-derived
-//                          deferral on BOTH resend triggers (§1.3).
+//                          of an ack): an RTO round counts and, in scope, arms the
+//                          channel-derived deferral on BOTH resend triggers (§1.3); a
+//                          zero-progress ACK is not counted (see the RX-AUTHORITY note below).
 //   progress_frames < 0  → no fresh ack was processed (duplicate/stale/future — the ARQ
 //                          ack-signature dedup): NOT a round, touch nothing.
-// Partial-SACK rounds land here with progress > 0 and therefore resend immediately
-// (status quo) — only zero-progress rounds ever defer (§3).
+// Partial-SACK rounds land here with progress > 0 and therefore resend immediately — only
+// zero-progress rounds ever defer (§3).
 void Connection::noteArqRoundOutcome(int progress_frames, const char* origin) {
     if (progress_frames >= 0) {
         // The peer is heard on any ACK round, progress or not; a timeout round heard nothing.
@@ -1427,7 +1424,7 @@ void Connection::noteArqRoundOutcome(int progress_frames, const char* origin) {
               "Connection: TROUGH-PACING defer %ums (round %d, Tc=%.2fs, elapsed=%ums, %s)",
               hold_ms, zero_progress_rounds_, tc_s, elapsed_ms, origin);
     // Label the pause for the operator (2 AM waterfall rule, §4): a visible "Adapt:" text,
-    // not a silent hang. Also the A/B grep hook.
+    // not a silent hang.
     char buf[96];
     std::snprintf(buf, sizeof(buf), "pace-hold %ums (zero-progress round %d)",
                   hold_ms, zero_progress_rounds_);
@@ -1611,9 +1608,8 @@ void Connection::applyDataMode(Modulation mod, CodeRate rate, int cw_count,
     // setFixedFrameCodewords() (via configureArqForCurrentDataMode), which early-return on an
     // unchanged rate/CW: a modulation-only transition keeps the in-flight frames (their byte
     // capacity is LDPC K x cw_count, not modulation-derived) and retransmits them at the new
-    // constellation. That transition IS on the default path - 32QAM R2/3 <-> 16QAM R2/3, both
-    // 16 codewords (the earlier note that it only occurred under ULTRA_QAM16_R34 was false since
-    // the 32QAM R2/3 rung shipped) - and rewinding the file layer for it lost a chunk
+    // constellation. That transition is on the default path - 32QAM R2/3 <-> 16QAM R2/3, both
+    // 16 codewords - and rewinding the file layer for it loses a chunk
     // (BUG-FILE-REQUEUE-WITHOUT-ARQ-ABORT).
     const Modulation old_mod_for_streak = data_modulation_;
     const CodeRate old_rate_for_streak = data_code_rate_;
@@ -1634,8 +1630,8 @@ void Connection::applyDataMode(Modulation mod, CodeRate rate, int cw_count,
     // and the payload is still in hand. So re-cut it at the new capacity and
     // re-submit it. That is only safe because the receiver suppresses a duplicate
     // by object id: the sender cannot tell "peer never got it" from "peer got it,
-    // ACK still in flight", and no sender-side heuristic resolves that (both were
-    // tried and measured — see BUG-MESSAGE-LOST-ON-FORCED-DEMOTE).
+    // ACK still in flight", and no sender-side heuristic resolves that
+    // (BUG-MESSAGE-LOST-ON-FORCED-DEMOTE).
     //
     // A binary/TNC payload carries the same identity (PayloadType::BINARY_OBJECT) and is
     // re-gridded the same way, never dropped: no layer above retries it
@@ -1810,8 +1806,8 @@ void Connection::applyDataMode(Modulation mod, CodeRate rate, int cw_count,
     retx_pace_hold_ms_ = 0;
     // GROUP-SIZE: the clean streak is CHANNEL evidence (fade cadence), not rung
     // evidence — an UP-move was itself earned by clean rounds, so it carries the
-    // streak (resetting on climbs made escalation unreachable on short
-    // transfers: the ladder's own ramp consumed the window). DOWN/lateral moves
+    // streak (resetting on climbs would make escalation unreachable on short
+    // transfers: the ladder's own ramp consumes the window). DOWN/lateral moves
     // mean the channel got worse — reset; a crater at the new rung resets via
     // the round accounting regardless.
     {
@@ -1821,14 +1817,11 @@ void Connection::applyDataMode(Modulation mod, CodeRate rate, int cw_count,
             burst_clean_group_streak_ = 0;
         }
     }
-    // RX-RATE-CMD Phase 2: an APPLIED mod/rate change is exactly the adoption the
-    // receiver's standing rung command was waiting for (descriptor adopt and legacy
-    // MODE_CHANGE both funnel through here) — clear the once-per-committed-move latch
-    // so the next ACK stops carrying the consumed command. An idempotent re-apply
-    // (nothing changed) is NOT an adoption and keeps the latch.
+    // Descriptor adoption and MODE_CHANGE both funnel through here; an idempotent re-apply
+    // (nothing changed) keeps the obey-dedup.
     if (rate_changed || mod_changed) {
         // RX-AUTHORITY: any real mode move (an obey, an ack-silence escape, a
-        // legacy exchange) starts a new era for the obey-dedup — without this, a
+        // MODE_CHANGE exchange) starts a new era for the obey-dedup — without this, a
         // safety escape that moved us OFF a previously-obeyed target would block
         // re-obeying that same target when the receiver re-commands it.
         tx_authority_last_obeyed_ = 0;
@@ -1937,32 +1930,31 @@ void Connection::commitPendingModeChange(const char* outcome) {
 }
 
 // ═══════════════ DESC-SWITCH — descriptor-committed rate/mod move ═══════════════
-// docs/MODE_SWITCH_PIGGYBACK_DESIGN_2026_07_03.md §5.1. The DECISION machinery (RateController EMA + ssthresh +
-// QAM16 climb/demote + clean-boundary gate + escape drops) is UNTOUCHED — only the COMMIT
-// changes: instead of the MODE_CHANGE stop-and-wait round-trip (2.4-4 s clean, 18.5 s per
-// retry × 2-9 receptions in troughs, TX frozen throughout), the sender applies the mode
+// docs/MODE_SWITCH_PIGGYBACK_DESIGN_2026_07_03.md §5.1. Only the COMMIT differs from a
+// MODE_CHANGE: instead of the stop-and-wait round-trip (2.4-4 s clean, 18.5 s per retry
+// × 2-9 receptions in troughs, TX frozen throughout), the sender applies the mode
 // locally and the next burst's BURST_HEADER descriptor — control-profile QPSK R1/4,
 // already trusted by the RX demod for exactly this reconfiguration — IS the announcement.
 //
-// Phase-1 scope gate: CLEAN-BOUNDARY wideband-OFDM ladder moves. This function itself
-// carries NO in-flight guard — the boundary property comes from its callers. Phase 2
-// (RX-RATE-CMD, maybeApplyRxRateCommand) adds the ONE sanctioned mid-window caller: a
-// receiver-commanded demote; the resulting commitLocalModeSwitch regrid is era-safe (the ARQ abort bumps the move-epoch).
-// Excluded BY DESIGN (all keep the legacy MODE_CHANGE exchange):
+// Scope: OFDM ladder moves (wideband and OFDM_NARROW, ofdmRateLadderActive). This function
+// itself carries NO in-flight guard — the boundary property comes from its callers. The ONE
+// sanctioned mid-window caller is the receiver-commanded demote (acceptAuthorityCommandRevision);
+// the resulting commitLocalModeSwitch regrid is era-safe (the ARQ abort bumps the move-epoch).
+// Excluded BY DESIGN (all keep the MODE_CHANGE exchange):
 //   - connect-time INITIAL_SETUP and USER_REQUEST moves,
-//   - MC-DPSK rung moves (carriers/sps need ladder_rung_id on the wire) and OFDM_NARROW,
-//   - sender-initiated stuck/collapse escapes (silence does not prove descriptor receipt).
+//   - MC-DPSK rung moves (carriers/sps need ladder_rung_id on the wire),
+//   - sender-initiated stuck-frame escapes (silence does not prove descriptor receipt).
 bool Connection::tryDescriptorModeSwitch(Modulation mod, CodeRate rate,
                                          float measured_snr, uint8_t reason) {
     if (state_ != ConnectionState::CONNECTED) return false;
     // The OFDM ladders: wideband, and narrowband (every narrowband burst carries a chirp anchor
     // and the descriptor, so a descriptor-committed rung is as safe there).
     if (!ofdmRateLadderActive()) return false;
-    if (mode_change_pending_) return false;  // a legacy exchange is already in flight
+    if (mode_change_pending_) return false;  // a MODE_CHANGE exchange is already in flight
 
     // CW pick: IDENTICAL to requestModeChange (the Doppler-coherence-refined channel
-    // recommendation) so the descriptor
-    // announces the same frame geometry the old exchange would have negotiated.
+    // recommendation) so the descriptor announces the same frame geometry a MODE_CHANGE
+    // would negotiate.
     const int cw = connection_policy::recommendCWCountForChannel(
         mod, rate, negotiated_mode_,
         connection_policy::coherenceAdjustedFadingIndex(
@@ -1974,14 +1966,12 @@ bool Connection::tryDescriptorModeSwitch(Modulation mod, CodeRate rate,
         decisionSnrDb());
 
     // Descriptor-bearing-burst guard: encodeBurstLight emits NO BURST_HEADER for a
-    // single-frame burst (streaming_encoder.cpp:476-489) — the announcement could not
+    // single-frame burst (StreamingEncoder::encodeBurstLight) — the announcement could not
     // ride, and the lone post-switch frame would be undecodable at the peer's old
     // geometry (an RTO grind at the file tail, NOT the §6 row-1 one-lost-group case).
     // Commit via descriptor only when the remaining file payload guarantees a >=2-frame
     // (descriptor-bearing) group at the NEW geometry; the file tail and the non-file
-    // (message) path fall back to the legacy exchange, which handles them correctly
-    // today. This is also where the mid-transfer dead-air lives, so the fallback costs
-    // nothing the design targets.
+    // (message) path fall back to the MODE_CHANGE exchange, which handles them correctly.
     if (file_transfer_.getState() != FileTransferState::SENDING) return false;
     const auto progress = file_transfer_.getProgress();
     // What the new geometry carries: the bytes not yet chunked (transferred_bytes is the chunking
@@ -2006,16 +1996,15 @@ bool Connection::tryDescriptorModeSwitch(Modulation mod, CodeRate rate,
     return true;
 }
 
-// The COMMIT half (§5.1 steps 1-3): applyDataMode NOW — no mode_change_pending_, no
+// The COMMIT half (§5.1): applyDataMode NOW — no mode_change_pending_, no
 // retry timer, no TX freeze; the next burst's descriptor (stamped with the new
 // mod/rate/cw/z by transmitBurst → setDataMode) announces the move. Boundary cases:
-//   - CLEAN boundary (all Phase-1 callers): the send window is drained, so
+//   - CLEAN boundary: the send window is drained, so
 //     requeuePendingChunks() and arq_.setCodeRate's abort/rewind are no-ops — an
 //     EMPTY-window regrid is collision-free by construction and needs NO epoch bump
-//     (the existing machinery still stamps
-//     EPOCH_REBASE on the first frame at the window base and echoes the epoch on the
-//     tone-ACK — belt-and-braces, zero extra work here).
-//   - MID-WINDOW (Phase 2's receiver-commanded demote, the ONLY such caller): frames ARE in flight — applyDataMode
+//     (the ARQ still stamps EPOCH_REBASE on the first frame at the window base and
+//     echoes the epoch on the tone-ACK — belt-and-braces, zero extra work here).
+//   - MID-WINDOW (the receiver-commanded demote, the ONLY such caller): frames ARE in flight — applyDataMode
 //     requeues the pending chunks and the arq_.setCodeRate abort/rewind fires,
 //     bumping the TX move-epoch (setCodeRate rate-abort; same-rate mod/CW regrids bump via the abortPendingTx payload-drop site) so the regrid is
 //     a recognized new era, and the log line below shows the bumped value.
@@ -2032,8 +2021,7 @@ void Connection::commitLocalModeSwitch(Modulation mod, CodeRate rate, int cw_cou
     // Arm the switch one-shot for the next descriptor-bearing burst. It anchors that burst
     // on a full chirp+LTS only where rateSwitchCarriesAnchor says so (a 500 Hz switch to a
     // rung below its cold-acquisition floor): a wideband descriptor is found by its frame
-    // structure, the same control-profile template on every rung. (The chirp-mode sender
-    // anchored every commit, F163: a missed light switch descriptor cost ~25 s.)
+    // structure, the same control-profile template on every rung.
     desc_switch_full_anchor_pending_ = true;
     rung_switch_unconfirmed_ = true;
     rung_switch_burst_sent_ = false;
@@ -2050,8 +2038,7 @@ void Connection::commitLocalModeSwitch(Modulation mod, CodeRate rate, int cw_cou
     }
 
     ++stats_.descriptor_mode_switches;
-    // A/B grep line (§7.2 metric): the epoch is the ARQ TX move-epoch; a
-    // clean-boundary commit never bumps it.
+    // §7.2 metric: the epoch is the ARQ TX move-epoch; a clean-boundary commit never bumps it.
     LOG_MODEM(INFO, "Connection: DESC-SWITCH commit %s %s (epoch %u)",
               modulationToString(mod), codeRateToString(rate),
               static_cast<unsigned>(arq_.txMoveEpoch()));
@@ -2061,11 +2048,11 @@ void Connection::commitLocalModeSwitch(Modulation mod, CodeRate rate, int cw_cou
     notifyDataModeChanged(measured_snr, wireFadingIndex(), /*snr_is_wire=*/false);
     // applyDataMode deferred the file refill (rate/CW/mod changed while SENDING);
     // release it now — the next burst goes out at the new rung with NO idle round-trip
-    // (the whole point: the mode_change_pending_ TX freeze is gone).
+    // (no mode_change_pending_ TX freeze).
     runDeferredArqRefill();
 }
 
-// RX side (§5.1 step 4b): the decoder consumed a mode-hop BURST_HEADER descriptor
+// RX side (§5.1): the decoder consumed a mode-hop BURST_HEADER descriptor
 // (wired decoder → ModemEngine → frontend binding → ProtocolEngine::onDescriptorModeChange,
 // mirroring onBurstGroupReceived — same thread/locking class, §6 row 11). Run the
 // RX-relevant subset of a mode change: applyDataMode sets data_modulation_/
@@ -2092,21 +2079,19 @@ void Connection::onDescriptorModeChange(Modulation mod, CodeRate rate, int cw_pe
                   modulationToString(mod), codeRateToString(rate));
         return;
     }
-    // §8 checklist 4: clean-boundary invariant — at a boundary switch the RX slots are
+    // Clean-boundary invariant (§8): at a boundary switch the RX slots are
     // provably empty (the sender's drained window ⟹ we delivered in-order), so
-    // arq_.setCodeRate's RX discard below is a no-op. Non-empty slots + move-epoch OFF
-    // mean the sender committed mid-window without era safety — log loudly; the discard
-    // still runs (existing setCodeRate semantics) and the sender's ARQ resends cover
-    // the loss. This is the EXPECTED Phase-2 escape-adopt shape
-    // (RX-RATE-CMD mid-window commit: the descriptor arrives ahead of the EPOCH_REBASE
-    // frames whose adoption performs the discard) — INFO, not a violation.
+    // arq_.setCodeRate's RX discard below is a no-op. Non-empty slots are the
+    // receiver-commanded mid-window commit: the descriptor arrives ahead of the
+    // EPOCH_REBASE frames whose adoption performs the discard — INFO, not a violation;
+    // the sender's ARQ resends cover the loss.
     if (arq_.bufferedRxFrameCount() > 0) {
         LOG_MODEM(INFO,
                   "Connection: DESC-SWITCH mid-window adopt with %zu buffered RX "
                   "frames — era safety via move-epoch (Phase-2 escape path)",
                   arq_.bufferedRxFrameCount());
     }
-    // A/B grep line (§7.2 metric).
+    // §7.2 metric.
     LOG_MODEM(INFO, "Connection: DESC-SWITCH adopt %s %s",
               modulationToString(mod), codeRateToString(rate));
     applyDataMode(mod, rate, cw_per_frame, LadderRungId::UNKNOWN);
@@ -2126,7 +2111,7 @@ void Connection::resetOfdmLadderState() {
     zero_progress_rounds_ = 0;
     retx_pace_hold_ms_ = 0;
     last_data_burst_end_valid_ = false;
-    // RX-RATE-CMD Phase 2 state (the seq dedup space restarts with the ARQ; a stale standing
+    // Receiver-authority state (the seq dedup space restarts with the ARQ; a stale standing
     // command must never leak across sessions or eras).
     rebase_voice_event_seq_ = 0;
     rx_rebase_voice_seq_seen_ = -1;

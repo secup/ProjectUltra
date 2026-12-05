@@ -153,8 +153,7 @@ public:
 
     const MultiCarrierDPSKConfig& getConfig() const { return config_; }
 
-    // --- Legacy API for backward compatibility ---
-    // These are used by existing code that manually handles chirp detection
+    // --- Training / reference stages (processGotChirp runs them; tests call setReference directly) ---
 
     void processTraining(SampleSpan training);
 
@@ -250,7 +249,7 @@ private:
     // BUG-CONNECT-SNR-VARIANCE). updateTrainingSNREstimate above measures ONLY
     // the ~170 ms training preamble = ONE fade state (Tc ~ 4.2 s on Good), so
     // connect-time snapshots spread ~10 dB pick-to-pick on a fading rig. A
-    // CONNECT frame's 4 CWs span seconds (> Tc), so a per-symbol estimate
+    // CONNECT frame spans seconds (> Tc), so a per-symbol estimate
     // averaged LINEARLY over the whole frame is fade-averaged by construction,
     // with zero handshake latency (decode-then-measure).
     //
@@ -305,10 +304,10 @@ private:
     // sidelobes -49 dB at 3.1 bins). Their power, symbol by symbol, is the noise every cell of that
     // symbol carries - an atmospheric crash included, at its real power - with no decision in it.
     // Measuring the noise anywhere else misses what the decoder sees: the inter-chirp gap is one
-    // ~60 ms snapshot (on an 80 m QRN recording at a true 0 dB it read the CONNECT 5-8 dB high),
+    // ~60 ms snapshot (on an 80 m QRN recording at a true 0 dB it reads the CONNECT 5-8 dB high),
     // and the median of the decided-step residuals is the noise BETWEEN crashes, so the crashes'
-    // power fluctuation read as fading (0.26-0.39, a Good class at 0 dB: the connect pick then
-    // lifted the reading 6.6 dB into OFDM).
+    // power fluctuation reads as fading (0.26-0.39, a Good class at 0 dB: the connect pick then
+    // lifts the reading 6.6 dB into OFDM).
     static constexpr double kNoiseBinMinOffsetBins = 2.0;  // the Hann main lobe's half width
     struct NoiseBinPlan {
         bool valid = false;
@@ -419,9 +418,8 @@ private:
                               const std::vector<double>& bins, size_t n_bins, int valid_symbols,
                               const std::vector<float>& carrier_mag_sum);
 
-    // Demodulate one symbol period for one carrier
-    // CFO correction: mix at carrier frequency, but the samples have already been
-    // (the CFO is removed inside demodulateOneSymbol; see corr_cfo_hz_)
+    // Demodulate one symbol period for one carrier. The samples still carry the dial offset:
+    // it is removed here, in the mix (see corr_cfo_hz_)
     Complex demodulateOneSymbol(const float* samples, int carrier_idx) {
         // The carrier term restarts at 0 every symbol (the modulator's convention); the CFO term
         // is CONTINUOUS from the frame origin (corr_origin_), so a dial offset corr_cfo_hz_ is

@@ -209,12 +209,11 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
         return;
     }
 
-    // BUG-MC-RETRY-SPURIOUS fix 3: a genuinely NEW inbound connection is being
+    // BUG-MC-RETRY-SPURIOUS: a genuinely NEW inbound connection is being
     // established (every duplicate/busy/collision case returned above). Clear the
     // MODE_CHANGE dedup tuple so a restarted peer's reused seq can't be mistaken
-    // for a duplicate of the previous session. Placed here (not enterConnected —
-    // connection.cpp is owned by the main session) so it also covers the manual
-    // acceptCall() establishment path, which enters connected in connection.cpp.
+    // for a duplicate of the previous session. Cleared here so it also covers the
+    // manual acceptCall() establishment path.
     last_applied_mode_change_valid_ = false;
 
     // Get capabilities from ConnectFrame
@@ -266,9 +265,9 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
         const bool rate_selection_snr_valid = measured_snr_valid_;
         // #58: SELECTION uses the basis-corrected value (fade-effective reading vs
         // dial-calibrated floors/anchors, connection_policy::connectSelectionSnrDb);
-        // the +5 fade basis is applied exactly ONCE, here, downstream of the pool
-        // aggregation (the pool population is the SAME one the basis was calibrated
-        // on, so it composes unchanged).
+        // the fade basis (dialEquivalentSnrDb) is applied exactly ONCE, here, downstream
+        // of the pool aggregation (the pool population is the SAME one the basis was
+        // calibrated on, so it composes unchanged).
         const bool selection_snr_data_aided = rateSelectionSnrDataAided();
         const float selection_snr_db =
             connection_policy::connectSelectionSnrDb(snr_db, entry_fading,
@@ -335,8 +334,8 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
                       snrSourceToString(snr_source), entry_fading,
                       connection_policy::fadingLabel(entry_fading), fading_index_);
         } else {
-            // Forced presets and explicit waveform preferences keep legacy
-            // negotiation semantics.
+            // Forced presets and explicit waveform preferences use capability
+            // negotiation (negotiateMode).
             negotiated_mode_ = negotiateMode(remote_caps, remote_pref);
         }
 
@@ -375,10 +374,9 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
             }
         }
 
-        // Bootstrap safety: the connect-time reading can overestimate first OFDM frame
-        // quality (historically the chirp snapshot; since #58 it is the data-aided
-        // fade-averaged estimate). Start one step more robust when channel is
-        // borderline.
+        // Bootstrap safety: the connect-time reading (the data-aided fade-averaged
+        // estimate, #58) can overestimate first OFDM frame quality. Start one step more
+        // robust when channel is borderline.
         if (isOFDMMode(negotiated_mode_) && entryRateCapsApply()) {
             CodeRate capped = capInitialOFDMRate(ofdm_selection_snr_db, rate_fading, rec_rate, rec_mod);
             if (capped != rec_rate) {
@@ -420,10 +418,10 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
                 ? coherentRungIndexFor(rec_mod, rec_rate)
                 : kRungIdxNone;
 
-        // Five real MPG@20 transfers disproved the former R3/4 cap: every first
-        // group was incomplete (11/25 frames total) despite healthy acquisition,
-        // while QPSK R1/2 subsequently ran 24/24 groups clean.  The connect sample
-        // is MC-DPSK-domain evidence, not a coherent-OFDM payload measurement.
+        // The first group goes at QPSK R1/2: the connect sample is MC-DPSK-domain
+        // evidence, not a coherent-OFDM payload measurement (five MPG@20 transfers
+        // entering at R3/4 completed 11/25 first-group frames; QPSK R1/2 then ran
+        // 24/24 groups clean).
         const auto authority_entry = capRxAuthorityInitialRung(
             rec_mod, rec_rate, entryRateCapsApply(),
             environment_forced_rung);
@@ -594,7 +592,7 @@ void Connection::handleConnectAck(const v2::ConnectFrame& frame, const std::stri
         return;
     }
 
-    // BUG-MC-RETRY-SPURIOUS fix 3: new session on the initiator side — clear the
+    // BUG-MC-RETRY-SPURIOUS: new session on the initiator side — clear the
     // MODE_CHANGE dedup tuple (see handleConnect for the responder-side clear).
     last_applied_mode_change_valid_ = false;
     notePeerTxRelease(frame);
@@ -784,13 +782,11 @@ void Connection::handleModeChange(const v2::ControlFrame& frame, const std::stri
     // Parse MODE_CHANGE payload
     auto info = frame.getModeChangeInfo();
 
-    // BUG-MC-RETRY-SPURIOUS fix 3: dedup re-arriving copies of an ALREADY-APPLIED
+    // BUG-MC-RETRY-SPURIOUS: dedup re-arriving copies of an ALREADY-APPLIED
     // MODE_CHANGE (the sender's diversity copies and its request-time-anchored
-    // spurious retries — rig E1/D1/D3 saw a retry EVERY trough exchange even though
-    // copy #1 was ACKed). Re-applying is not idempotent from the operator's seat: it
-    // re-notifies the GUI (duplicate [MODE] lines) and schedules a FRESH fading-aware
-    // 3-copy ACK set per copy (up to 9 control frames of airtime per exchange on a
-    // fading channel — half-duplex airtime the data plane pays for). The duplicate
+    // spurious retries, which arrive in trough exchanges even when copy #1 was ACKed).
+    // Re-applying is not idempotent from the operator's seat: it re-notifies the GUI
+    // (duplicate [MODE] lines) and re-runs the mode application. The duplicate
     // DOES carry information: the sender may have missed our ACKs. Calibrated
     // response = exactly ONE re-ACK copy per duplicate reception (any staggered
     // repeats from the first reception still drain independently). Dedup keys on the
@@ -865,7 +861,7 @@ void Connection::handleModeChange(const v2::ControlFrame& frame, const std::stri
     applyDataMode(info.modulation, info.code_rate,
                   info.data_frame_cw_count, info.ladder_rung_id);
 
-    // BUG-MC-RETRY-SPURIOUS fix 3: record what we just applied so duplicate copies
+    // BUG-MC-RETRY-SPURIOUS: record what we just applied so duplicate copies
     // of this exact request short-circuit above (single re-ACK, no re-apply).
     last_applied_mode_change_valid_ = true;
     last_applied_mode_change_seq_ = frame.seq;
@@ -873,7 +869,7 @@ void Connection::handleModeChange(const v2::ControlFrame& frame, const std::stri
     last_applied_mode_change_rate_ = info.code_rate;
 
     // Send ONE immediate ACK for the MODE_CHANGE. Extra copies a fraction of a second
-    // later share the same fade (measured fD=0.18 Hz, Tc=2.3 s: all three were lost
+    // later share the same fade (at fD=0.18 Hz, Tc=2.3 s, three copies are lost
     // together) and risk keying over DATA; the requester's CCA-gated retry supplies the
     // time diversity, and a duplicate request earns one fresh ACK.
     auto ack = v2::ControlFrame::makeAck(local_call_, remote_call_, frame.seq);
@@ -899,12 +895,11 @@ void Connection::handleTurnover(const v2::ControlFrame& frame, const std::string
     resetDataTurnFairness();
     arq_.clearPendingAckRepeats();
     // The TURNOVER decoded only once its last sample arrived, and the peer sends nothing after
-    // it: it now waits for our first DATA (one TURNOVER, no repeat since ULTRA_TURNOVER_REPEAT was
-    // deleted). What is left of its key-down is the TX tail; our own TX lead-in then covers its
-    // T/R recovery (5-30 ms on a real rig). Until 2026-11-30 this held a whole full-anchored
-    // control frame (~1.4 s on wideband OFDM) before every first DATA of a turn. TNC Good 15 dB,
-    // 20 paired seeds: the first DATA of a turn is lost at the same rate either way (4/40 vs
-    // 5/40 - fading on a single QPSK R2/3 frame), and a clean turn is 1.4 s shorter.
+    // it (one TURNOVER, no repeat): it now waits for our first DATA. What is left of its key-down
+    // is the TX tail; our own TX lead-in then covers its T/R recovery (5-30 ms on a real rig).
+    // Holding a whole full-anchored control frame (~1.4 s on wideband OFDM) instead loses the
+    // first DATA of a turn no less often (TNC Good 15 dB, 20 paired seeds: 4/40 vs 5/40, fading
+    // on a single QPSK R2/3 frame) and makes every clean turn 1.4 s longer.
     armDataTurnTxGuard(static_cast<uint32_t>(connection_policy::kDefaultTxTailMs));
 
     LOG_MODEM(INFO, "Connection: RX TURNOVER from %s; local station is now ISS",
@@ -1050,8 +1045,7 @@ void Connection::requestModeChange(Modulation new_mod, CodeRate new_rate,
 
     // When the wire value is the stale sentinel, say SO and say what the geometry was
     // actually decided on. Without this the log reads `SNR=-10.0` and gives no hint that
-    // the decision used something else — which is exactly how the pre-fix rig trace
-    // looked, and why the defect survived a read of that log.
+    // the decision used something else.
     if (connection_policy::isStaleSnrSentinel(measured_snr)) {
         LOG_MODEM(INFO,
                   "Connection: Requesting MODE_CHANGE to %s %s (wire SNR=unknown/stale; decided on %.1f dB (%s))",
@@ -1067,7 +1061,7 @@ void Connection::requestModeChange(Modulation new_mod, CodeRate new_rate,
     pending_modulation_ = new_mod;
     pending_code_rate_ = new_rate;
     pending_snr_db_ = measured_snr;
-    // Freshness-gated like the SNR byte (rig W5b/W8: peer_fading frozen on the
+    // Freshness-gated like the SNR byte (ungated, peer_fading can sit frozen on the
     // wire for 300+ s); stale -> -1 -> wire "unknown" -> receiver's n/a render.
     pending_fading_index_ = wireFadingIndex();
     pending_reason_ = reason;
@@ -1189,8 +1183,8 @@ void Connection::handleDataPayload(const Bytes& payload, bool more_data,
         frame_type == v2::FrameType::DATA_END;
 
     // Only a frame that can start a payload is the file layer's: inside a message's reassembly a
-    // fragment's first byte is content, and one that read 0x01-0x03 was taken as a FILE_* frame and
-    // cut out of the object (BUG-FRAGMENT-ROUTED-AS-FILE: ~1 % of binary fragments).
+    // fragment's first byte is content, and one that reads 0x01-0x03 would be taken as a FILE_*
+    // frame and cut out of the object (BUG-FRAGMENT-ROUTED-AS-FILE: ~1 % of binary fragments).
     const bool mid_object = rx_reassembly_active_ &&
                             file_transfer_.getState() != FileTransferState::RECEIVING;
     if (!binary_payload && !mid_object && file_transfer_.processPayload(payload, more_data)) {
@@ -1222,10 +1216,9 @@ void Connection::handleDataPayload(const Bytes& payload, bool more_data,
 
     // The payload stream is complete here (FINAL / single frame). Clear the "incoming
     // burst" GUI indicator — files clear via setFileReceivedCallback, but a MESSAGE or
-    // binary payload completes on THIS path, so without this the flash kept pulsing
-    // "received group X/Y" after the message was already delivered (the resend of a faded
-    // final fragment arrives on the per-frame path, which never re-sets the indicator, so
-    // it sat at the last group's stale value).
+    // binary payload completes on THIS path, so without this the flash keeps pulsing
+    // "received group X/Y" after the message is delivered (the resend of a faded final
+    // fragment arrives on the per-frame path, which never re-sets the indicator).
     burst_activity_ = BurstActivity{};
 
     // Final or single frame
@@ -1370,11 +1363,10 @@ WaveformMode Connection::negotiateMode(uint8_t remote_caps, WaveformMode remote_
     uint8_t common = config_.mode_capabilities & remote_caps;
     const bool rate_selection_snr_valid = measured_snr_valid_;
     // #58: selection compares against dial-calibrated thresholds — use the
-    // basis-corrected value (fade-effective reading + fading penalty). Increment 3:
-    // the input is the pool aggregate (same accessor as handleConnect/acceptCall, so
-    // the forced/legacy negotiation path can't disagree with the ladder path within
-    // one handshake).
-    // Increment 4: the fading input is pooled the same way (rateSelectionFadingIndex).
+    // basis-corrected value (fade-effective reading + fading penalty). The input is the
+    // pool aggregate (same accessor as handleConnect/acceptCall, so the forced
+    // negotiation path can't disagree with the ladder path within one handshake), and
+    // the fading input is pooled the same way (rateSelectionFadingIndex).
     const float entry_fading_raw = rateSelectionFadingIndex();
     // Entry classification shrinkage — same rationale as handleConnect (see the
     // helper's provenance comment).

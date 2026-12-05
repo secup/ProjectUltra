@@ -39,8 +39,8 @@ inline constexpr uint32_t kAnchoredBackstopWindowMs = kMaxBurstAirtimeCeilingMs 
 // starts at most a lead-in and a full chirp anchor after that key-up. A re-confirm that is still on
 // the air when the resend keys is heard by nobody: the sender is transmitting (half-duplex), and
 // this end blanks its own receive over the resend's head - descriptor lost again, the next
-// backstop, the same race (BUG-BACKSTOP-RACES-RTO: in six GUI runs at ITU Good 5 dB every backstop
-// fired 0.84-0.86 s into the resend of a 4-frame group, RTO 15.7 s). The guard covers the sender's
+// backstop, the same race (BUG-BACKSTOP-RACES-RTO: in six GUI runs at ITU Good 5 dB an unguarded
+// backstop fires 0.84-0.86 s into the resend of a 4-frame group, RTO 15.7 s). The guard covers the sender's
 // tail, its T/R recovery and decode scheduling.
 inline constexpr uint32_t kBackstopReconfirmGuardMs = 500;
 inline constexpr bool anchoredBackstopReconfirmFits(uint32_t sender_rto_ms,
@@ -55,7 +55,7 @@ inline constexpr bool anchoredBackstopReconfirmFits(uint32_t sender_rto_ms,
 // would it still be on the air when the sender resends the group whose anchor this end accepted
 // `since_anchor_ms` ago (audio time)? Then nobody hears it, and keying it blanks this end's receive
 // over the resend's head (BUG-DEFERRED-ACK-INTO-RESEND: GUI ITU Good 5 dB, a delayed SACK the
-// provisional air gate held to its ceiling keyed 0.9 s into the resend). Unknown inputs (no anchor,
+// provisional air gate holds to its ceiling keys 0.9 s into the resend). Unknown inputs (no anchor,
 // no RTO) leave the decision to the other gates.
 inline constexpr bool deferredToneAckCannotEndBeforeResend(int64_t since_anchor_ms,
                                                            uint32_t ack_airtime_ms,
@@ -104,9 +104,9 @@ inline constexpr size_t kToneBurstAckWindowCapFrames = 16;
 
 // The narrowband selective-repeat WINDOW is two bursts: a round's holes (at most a burst) plus a
 // burst of new frames, so a hole rides the next burst with new data instead of leaving it a lone
-// frame. With the window equal to the burst (2 x 8), one lost base frame blocked the window and the
-// next round carried that frame alone (GUI 2026-12-03, Moderate 20: 7 lone rounds, each padded with a
-// 4.6 s pad frame so its descriptor rides it, 310 -> 250 bps). The wideband path is built the same
+// frame. With the window equal to the burst (2 x 8), one lost base frame blocks the window and the
+// next round carries that frame alone (GUI, Moderate 20: 7 lone rounds, each padded with a 4.6 s
+// pad frame so its descriptor rides it, 250 against 310 bps). The wideband path is built the same
 // way (window 8, the burst capped by airtime). Never wider than the tone-burst ACK's 16-bit frame
 // mask: a forced 1-codeword frame (ULTRA_FRAME_CW=1) makes a 16-frame burst, and two of them (32)
 // would leave half the window un-ACKable; there the window is the mask, one burst.
@@ -220,10 +220,9 @@ inline constexpr size_t kCoherentWideOFDMWindowFrames = kToneBurstAckWindowCapFr
 
 // The wideband OFDM ARQ window: the coherent wide window at rate >= R2/3 (the rungs the ladder
 // gates to clean channels), the conservative kWideOFDMWindowFrames below it (the robust low rates).
-// OFDM is coherent-only (OFDMChirpWaveform falls back to QPSK on any other modulation), so a
-// non-coherent modulation gets the conservative window. Until 2026-12-05 a differential
-// DQPSK/D8PSK branch here returned 16 at R1/2 and near-AWGN R2/3+; no automatic OFDM session runs
-// one (a forced one runs QPSK on the air: BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT).
+// OFDM is coherent-only (OFDMChirpWaveform falls back to QPSK on any other modulation; a forced
+// differential one runs QPSK on the air, BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT), so a non-coherent
+// modulation gets the conservative window.
 inline size_t ofdmWindowSize(Modulation mod, CodeRate rate) {
     if (ofdm_link_adaptation::isCoherentModulation(mod)) {
         const auto* descriptor = ofdmCodeRateDescriptor(rate);
@@ -431,8 +430,8 @@ inline constexpr size_t kMCDPSKMaxBurstFrames = 8;
 
 // The most frames an MC-DPSK burst carries when the key-down target allows more (the rig cap
 // below; the receiver sizes its burst continuation with the same function). The DQPSK window-5
-// spiral that set the cap (clean decodes, ACK late) matches BUG-MCDPSK-ACK-DROPPED, since fixed,
-// so the cap may be a workaround for a bug that is gone - raising it needs a GUI A/B.
+// spiral behind the cap (clean decodes, ACK late) matches BUG-MCDPSK-ACK-DROPPED (fixed), so the
+// cap may outlive its cause - raising it needs a GUI A/B.
 inline constexpr size_t kMcDpskMaxWindow = 3;
 
 inline size_t mcDpskWindowSizeForTiming(const MCDPSKFrameTiming& timing) {
@@ -562,7 +561,7 @@ inline constexpr bool silentSingletonCarriesDescriptor(bool ofdm_burst_transport
 
 // A one-frame burst carries no descriptor (the encoder emits BURST_HEADER only for a group), so a
 // rung switch the peer has not yet confirmed cannot ride it: the peer decodes the lone frame at its
-// old rung, fails, and the resend is again one frame - forever (GUI 2026-12-03, 500 Hz, Good 15:
+// old rung, fails, and the resend is again one frame - forever (GUI, 500 Hz, Good 15:
 // 16QAM R2/3 -> 8PSK R2/3 with three of the window's four frames acknowledged; same R2/3 payload,
 // so no regrid added frames; nothing delivered for 14 minutes). The singleton is padded to two
 // frames until an ACK confirms the new rung. Every OFDM burst transport, wideband and 500 Hz.

@@ -1173,9 +1173,7 @@ bool Connection::startFileTransferNow(const std::string& filepath) {
     ladderTelemetryStart();
 
     // Every file goes in burst groups: sendNextFileChunk() -> flushBurstBuffer() over ONE
-    // 16-bit seq space, one tone-burst ACK, one retransmit window, on every channel. (A small
-    // file near AWGN once left as one variable-length DATA frame, the "single OFDM block":
-    // deleted 2026-12-04.)
+    // 16-bit seq space, one tone-burst ACK, one retransmit window, on every channel.
     if (is_ofdm) {
         LOG_MODEM(INFO, "Connection: Sending file in burst groups (SNR=%.1f (%s), fading=%.2f, rate=%s)",
                   measured_snr_db_, snrSourceToString(measured_snr_source_),
@@ -1240,10 +1238,10 @@ bool Connection::isFileTransferInProgress() const {
 
 FileTransferProgress Connection::getFileProgress() const {
     FileTransferProgress p = file_transfer_.getProgress();
-    // UNIFIED PATH: out-of-order frames are buffered inside the ARQ rx window and not yet
+    // Out-of-order frames are buffered inside the ARQ rx window and not yet
     // handed to file_transfer_ (which assembles in order). Add them to received_bytes so
     // the GUI's "received" count + progress bar advance on ANY frame, not just contiguous
-    // ones — matching the old offset-assembler feedback (received_bytes >= transferred).
+    // ones (received_bytes >= transferred).
     // Estimate by frame count × the data-chunk payload size (uniform except the tail).
     if (p.is_sending == false && p.total_bytes > 0) {
         const size_t buffered_frames = arq_.bufferedRxFrameCount();
@@ -1280,8 +1278,8 @@ void Connection::sendNextFileChunk() {
 
     // Bound ONE burst (key-down) to the half-duplex airtime ceiling: cap the frames
     // submitted this turn to burstAirtimeBudgetFrames(window) so a single transmission
-    // can't run too long (PA duty, ack latency, and — the bug this fixes — a burst
-    // outliving its own tone-burst ack window). DERIVED per rung (mod/rate/cw/fading),
+    // can't run too long (PA duty, ack latency, and a burst outliving its own
+    // tone-burst ack window). DERIVED per rung (mod/rate/cw/fading),
     // not a fixed count. OFDM only (the airtime model is OFDM); MC-DPSK keeps its own
     // timing-derived window.
     const size_t burst_frame_cap = prepareUnifiedBurstWindow();
@@ -1340,19 +1338,10 @@ void Connection::sendNextFileChunk() {
     }
 }
 
-// §15 step 4d-ii: receiver-side tone-burst ACK handoff. Takes a ToneBurstAckDetection
-// (already decoded by the StreamingDecoder's monitor — no frame parse needed).
-//
-// Quality mapping for the rate controller:
-//   - ACK  -> quality 1.0 (clean decode; the receiver couldn't have CRC-verified
-//             a tone-burst payload otherwise). The 3-bit rate_hint field in the
-//             payload is NOT consumed yet — that's a future refinement; for v1
-//             the ACK/NACK semantic is all we use.
-//   - NACK -> quality 0.0 (receiver couldn't decode -> step rate down).
-//
-// group_seq is 6 bits on the wire (mod 64). For files with <= 64 groups (~1 MB
-// at QPSK R3/4) this matches the in-flight group exactly. Beyond that, the
-// caller must extend the wire format; not gated for v1.
+// Tone-burst ACK handoff (§15): the detection is already decoded by the StreamingDecoder's
+// monitor — no frame parse. isToneBurstAckCandidatePlausible screens a candidate before the
+// monitor accepts it; onToneBurstAck consumes it. The payload's [rate_hint|rung_cmd] bits carry
+// the receiver's rung command; group_seq is 6 bits on the wire (mod 64).
 bool Connection::isToneBurstAckCandidatePlausible(
     const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload) const {
     if (state_ != ConnectionState::CONNECTED || disconnect_teardown_active_) {
@@ -1363,8 +1352,8 @@ bool Connection::isToneBurstAckCandidatePlausible(
     }
     // The same for a copy of the ACK that launched a latent startup probe: while the one probe
     // group is airborne every flagged command is that launch ACK's diversity (target outcomes are
-    // unflagged). Rejected here, the monitor keeps listening for the probe's own verdict; consumed
-    // in onToneBurstAck (still there as a backstop) the monitor had already disarmed on it
+    // unflagged). Rejected here, the monitor keeps listening for the probe's own verdict; left to
+    // onToneBurstAck (still a backstop there), the monitor would already have disarmed on it
     // (BUG-STARTUP-PROBE-COPY-DISARMS-MONITOR).
     if (tx_latent_startup_probe_active_ && tx_latent_startup_probe_airborne_) {
         const uint8_t authority_word = static_cast<uint8_t>((payload.rate_hint & 0x7) |
@@ -1540,13 +1529,13 @@ bool Connection::onToneBurstAck(
         }
     }
 
-    // TRANSPORT MERGE (step 1): when interactive tone-burst acks are enabled and we have
+    // TRANSPORT MERGE: when interactive tone-burst acks are enabled and we have
     // interactive SR-ARQ frames in flight (no active burst owns this ack), route it to
     // the ARQ window. The ARQ reconstructs the seq and drives its normal ack path.
     //
     // COALESCE THE REFILL: a cumulative ack of N frames fires on_send_complete_ N times,
     // each of which would otherwise call sendNextFileChunk() immediately — fragmenting
-    // the next window into N tiny bursts (the "3+1+1+1" / shorter-burst chains observed).
+    // the next window into N tiny bursts ("3+1+1+1" chains).
     // Bracket the ack with the SAME arq_callback_defer_refill_ guard processArqFrame uses
     // so all N completions defer to ONE runDeferredArqRefill() → ONE budget-sized burst.
     if (arq_.getTxInFlightBytes() > 0) {
@@ -1632,10 +1621,10 @@ bool Connection::onToneBurstAck(
             arq_callback_defer_refill_ = false;
             // §RETX-PACING §1.1 round boundary: every tone-burst ack ends a resend round.
             // Read the ARQ's identity-agnostic progress (base advance + new SACK bits;
-            // −1 = the ack was dedup/stale-dropped ⇒ NOT a round) exactly once. Progress
-            // resets the streak + releases any hold; a zero-progress round counts toward
-            // the collapse escape and (knob-gated) arms the trough deferral BEFORE the
-            // refill below, so the refill latches instead of re-blasting into the trough.
+            // −1 = the ack was dedup/stale-dropped ⇒ NOT a round) exactly once, BEFORE the
+            // refill below. Progress resets the streak + releases any hold; a zero-progress
+            // ACK is the receiver speaking and is not counted (only RTO rounds count toward
+            // the zero-progress streak and the trough deferral, noteArqRoundOutcome).
             const int round_progress = arq_.lastAckProgressFrames();
             arq_.consumeAckProgress();
             noteArqRoundOutcome(round_progress, "toneburst-ack");
@@ -1648,7 +1637,7 @@ bool Connection::onToneBurstAck(
             // FILE is deliberately different from fragmented messages here.  A receiver
             // keepalive re-emits the same cumulative SACK after a repair/ACK was lost, so
             // ARQ correctly reports -1 even though the waveform is a fresh physical turn.
-            // Refill files on *any* detected tone ACK to preserve that pre-RTO stall
+            // Refill files on *any* detected tone ACK: that is their pre-RTO stall
             // escape.  The physical tone monitor consumes at most one detection per arm;
             // the wire format has no round nonce with which Connection could distinguish
             // a fresh identical keepalive from a delayed copy by payload alone.

@@ -71,12 +71,12 @@ void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power,
     if (noise_reference_only) {
         const float corrected_noise_power =
             std::max(noise_power_reference_scale, 1.0e-6f) * noise_power;
-        // LEVEL-INDEPENDENT calibration. The old form used a FIXED
+        // LEVEL-INDEPENDENT calibration. A FIXED
         //   broadband_snr = fft_size * kModemReferencePower / corrected_noise
-        // which ASSUMES the received signal sits at the sim's calibrated reference power.
+        // ASSUMES the received signal sits at the sim's calibrated reference power.
         // On real hardware the RX operating level differs from that reference (e.g. ~12 dB
-        // low on IONOS), so it credited signal power the signal lacked and over-read SNR by
-        // exactly that deficit. Instead, take the MEASURED per-carrier signal/noise ratio
+        // low on IONOS), so it would credit signal power the signal lacks and over-read SNR by
+        // exactly that deficit (INV-RX-LEVEL-001). Instead, take the MEASURED per-carrier signal/noise ratio
         // (signal_power is the LTS |H|² already passed in; both terms scale with the operating
         // level, so the ratio is invariant) and apply the SAME constant measurement-gain
         // offset the fitted-gain path below uses to reach the in-band operator convention.
@@ -541,12 +541,11 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
             ultra::ofdm::genie_true_h::buffer() = channel_estimate;
             ++ultra::ofdm::genie_true_h::stats().captures;
             // NB: noise_variance is NOT captured here -- it is assigned FURTHER DOWN
-            // this function (both the 2-LTS and 1-LTS branches). Capturing it at this
-            // point recorded the PREVIOUS frame's value (or the 0.1f reset default),
-            // which made gamma = |H|^2/nv independent of SNR: measured per-frame mean
-            // gamma spanned only 4634..9129 across a 6..28 dB sweep, where it should
-            // move ~160x. Fourth instance of the same provenance class of bug in this
-            // diagnostic. It is now captured at the END of the function instead.
+            // this function (both the 2-LTS and 1-LTS branches). At this point it still
+            // holds the PREVIOUS frame's value (or the 0.1f reset default), which would
+            // make gamma = |H|^2/nv independent of SNR (per-frame mean gamma 4634..9129
+            // across a 6..28 dB sweep, where it should move ~160x). It is captured at
+            // the END of the function.
         }
     }
 
@@ -617,8 +616,7 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
             // (measured_llr_noise.hpp, always on: v_c = max(model, measured residual floor) at
             // the end of equalize()), so an optimistic model cannot make the LLRs more
             // confident than the frame's own decision residual allows. The doubled value
-            // (formerly the default-off experiment ULTRA_CHEST_NOISE_SCALE, deleted 2026-12-04)
-            // measured a wash before that floor existed (ITU Good @20, 4 seeds x n=100: QPSK
+            // measures a wash even without that floor (ITU Good @20, 4 seeds x n=100: QPSK
             // R3/4 93.5->93.5, 8PSK R2/3 82.2->81.0, 16QAM R2/3 51.0->49.8, R3/4 27.8->26.8):
             // the MMSE regulariser is not the binding constraint. Changing the scale here is a
             // behaviour change and needs its own measurement.
@@ -738,10 +736,10 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
                   [](const auto& a, const auto& b) { return a.first < b.first; });
         // Split into MAXIMAL uniformly-spaced (stride-1) runs. The wideband grid straddles DC
         // with the DC bin unused, so there are normally TWO: negative and positive frequencies.
-        // Both are passed to the segmented estimator — taking only the longest wasted half the
-        // band (rig: N=30 of 59), which raised the single-frame confidence threshold from 0.274
+        // Both are passed to the segmented estimator — taking only the longest wastes half the
+        // band (rig: N=30 of 59) and raises the single-frame confidence threshold from 0.274
         // to 0.418, right on top of the real MPM readings (-0.35..-0.46), so genuine Moderate
-        // frames fell back to "not confident".
+        // frames would fall back to "not confident".
         std::vector<std::vector<float>> runs;
         for (size_t i = 0; i < grid.size(); ++i) {
             if (i == 0 || grid[i].first != grid[i - 1].first + 1) runs.emplace_back();

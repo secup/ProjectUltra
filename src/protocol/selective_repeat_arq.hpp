@@ -26,7 +26,7 @@ struct ARQConfig {
     size_t rx_buffer_size = 8;          // RX reorder buffer size (SR only)
     uint32_t sack_delay_ms = 2000;      // Delay before sending SACK (wait for burst to complete)
     // ACK batch size: send SACK after this many in-order data frames received.
-    // 0 = "track window_size" (preserves prior behavior). Must be <= window_size
+    // 0 = "track window_size". Must be <= window_size
     // when nonzero; setWindowSize() clamps it down on shrink.
     uint32_t ack_batch_size = 0;
 };
@@ -52,7 +52,7 @@ struct ARQStats {
     int future_acks_ignored = 0;        // ACK rejected as implausibly ahead
     int fabricated_acks_dropped = 0;    // ack referenced a seq NEVER SENT — corrupt/aliased/foreign, dropped
     int duplicate_acks_ignored = 0;     // ACK suppressed by dedup window
-    // SACK trigger-reason counters (Phase 2 instrumentation, exclusive bumps —
+    // SACK trigger-reason counters (instrumentation, exclusive bumps —
     // each SACK send increments exactly one of these so the four sum equals
     // sacks_sent). Used to identify the dominant trigger before tuning.
     int sack_trigger_threshold = 0;     // frames_since_ack reached batch limit
@@ -161,7 +161,7 @@ public:
     // unwound but before any old-geometry DATA reaches the physical transmitter.  This
     // opt-in changes only timeout batches: tick publishes exact serialized identities as
     // intents, and the owner must either commit or cancel them synchronously after tick.
-    // Ordinary SelectiveRepeatARQ users retain the historical callback-is-egress contract.
+    // Without it, the callback is egress.
     void setDeferredTimeoutCommitEnabled(bool enabled) {
         deferred_timeout_commit_enabled_ = enabled;
     }
@@ -171,13 +171,12 @@ public:
                                             bool suspend_until_mode_resolution);
     size_t resumeDeferredTimeoutRetransmits(uint32_t timeout_ms = 1);
 
-    // TRANSPORT MERGE (step 1): tone-burst ACK on the interactive path. When this
-    // callback is installed, sendSack() emits the ack as a fast tone-burst —
-    // base_seq + the (low 6 bits of the) RX bitmap — via the callback instead of a
-    // SACK control frame. Installed only when the feature is enabled; otherwise the
-    // legacy SACK-frame path is used unchanged. has_final mirrors the FINAL flag the
-    // SACK would have carried. move_epoch is the receiver's adopted 2-bit
-    // move-epoch to echo in the tone-burst payload bits 40-41.
+    // TRANSPORT MERGE: tone-burst ACK on the interactive path. When this callback is
+    // installed (and the transport is ready), sendSack() emits the ack as a fast
+    // tone-burst — base_seq + the (low 6 bits of the) RX bitmap — via the callback
+    // instead of a SACK control frame; otherwise the SACK-frame path is used.
+    // has_final mirrors the FINAL flag the SACK would have carried. move_epoch is the
+    // receiver's adopted 2-bit move-epoch to echo in the tone-burst payload bits 40-41.
     using ToneBurstSackCallback =
         std::function<void(uint16_t base_seq, uint32_t bitmap, bool has_final,
                            uint8_t move_epoch)>;
@@ -185,7 +184,7 @@ public:
         on_emit_tone_burst_sack_ = std::move(cb);
     }
     // A callback can be wired before the host has installed a physical tone
-    // transmitter.  Keep the legacy control-frame plane alive until that transport is
+    // transmitter.  Keep the control-frame plane alive until that transport is
     // genuinely ready; otherwise a tail gap can suppress its only usable feedback.
     void setToneBurstSackTransportReady(bool ready) {
         tone_burst_sack_transport_ready_ = ready;
@@ -261,8 +260,8 @@ public:
     // protocol/descriptor_window_anchor.hpp): its move epoch and its tx base mod 8192. Adopts
     // the era and anchors rx_base at that base unless this end is already anchored in that
     // era. A descriptor reaches us before any of its group's frames, so a group whose every
-    // frame fails still draws an ACK in the sender's era, and a lost era-head frame no longer
-    // leaves us unanchored. Returns true when adopted.
+    // frame fails still draws an ACK in the sender's era, and a lost era-head frame does not
+    // leave us unanchored. Returns true when adopted.
     bool adoptPeerWindowAnchor(uint8_t epoch, uint16_t base_low);
     // WAITING-REBASE voice, sender side: the peer told us it is unanchored — the
     // era-base frame (head-of-burst, the most fade-exposed acquisition slot) keeps
@@ -305,8 +304,8 @@ public:
         return static_cast<size_t>(static_cast<uint16_t>((tx_next_seq_ - tx_base_seq_) & 0xFFFF));
     }
     // ACK batch size: send SACK after this many in-order data frames received.
-    // 0 (default) means "track window_size" — preserves prior behavior bit
-    // for bit. Nonzero values must be <= window_size; otherwise ALPHA can
+    // 0 (default) means "track window_size". Nonzero values must be
+    // <= window_size; otherwise ALPHA can
     // saturate the window before BRAVO ACKs and stall on the sack_delay
     // fallback timer.
     void setAckBatchSize(uint32_t n) {
@@ -377,7 +376,7 @@ public:
     // explicitly marked FINAL arm the SACK timer at this shorter delay instead
     // of sack_delay_ms. Ordinary MORE_FRAG=0 message boundaries are not enough:
     // a multi-message physical burst can contain several such frames.
-    // Sentinel 0 (default) preserves prior behavior bit-for-bit.
+    // Sentinel 0 (default): every frame uses sack_delay_ms.
     void setSackDelayShort(uint32_t ms) { sack_delay_short_ms_ = ms; }
     uint32_t getSackDelayShort() const { return sack_delay_short_ms_; }
 
@@ -385,7 +384,7 @@ public:
     // frame proves the physical burst is still arriving, so the delayed SACK
     // timer should slide forward until an airtime-derived burst-tail interval
     // has passed.
-    // Disabled by default to preserve legacy "earliest timer wins" behavior.
+    // Disabled by default: the earliest timer wins.
     void setSackDelaySlidesOnData(bool enabled) { sack_delay_slides_on_data_ = enabled; }
     bool getSackDelaySlidesOnData() const { return sack_delay_slides_on_data_; }
 
@@ -547,8 +546,8 @@ private:
     bool ack_batch_through_more_frag_ = false;
     bool immediate_out_of_order_sack_enabled_ = true;
 
-    // ==================== MOVE-EPOCH (BUG-ARQ-SEQ-COLLISION structural fix) =========
-    // Root cure for the W16 seq collision:
+    // ==================== MOVE-EPOCH (BUG-ARQ-SEQ-COLLISION) ====================
+    // The seq collision it prevents:
     // a rate-change TX abort rewinds tx_next_seq_ to the sender's (possibly STALE,
     // under one-way ACK loss) tx_base_seq_ and re-chunks DIFFERENT file bytes under
     // seqs the receiver already retired. Two independent per-direction 2-bit (mod-4)
@@ -574,10 +573,10 @@ private:
     //     stamps ride along. GATE: handleAckFrame extracts the ACK's epoch echo
     //     (SACK bitmap bits 16-17, or the tone-burst payload epoch folded in by
     //     onToneBurstAck) and IGNORES any ACK whose epoch != tx_epoch_ (stale era —
-    //     formed against a pre-abort grid; retiring anything on it is the W16
+    //     formed against a pre-abort grid; retiring anything on it is the
     //     phantom-retire). Ignoring an ACK is always protocol-safe (= ACK lost).
-    //     Side cure: the late stale ACK can no longer advance tx_base past the
-    //     rewound tx_next (the "below-base zombie transmissions" wart).
+    //     It also keeps a late stale ACK from advancing tx_base past the rewound
+    //     tx_next (below-base zombie transmissions).
     //
     //   rx_epoch_ — the PEER's data direction, adopted from the wire. On a DATA frame
     //     whose epoch != rx_epoch_ (serial half-duplex channel => any change is a
@@ -596,18 +595,18 @@ private:
     //         sender hears silence -> RTO -> resends its window base-first; the
     //         EPOCH_REBASE frame re-arrives and anchors us. A rebase frame that
     //         fails max_retries kills the transfer exactly as an undecodable frame
-    //         does today (no NEW failure mode).
+    //         does (no NEW failure mode).
     //     NOT re-anchor-to-any-incoming-seq (the naive rule): if the first new-era
     //     frame heard is NOT the sender's base (head loss), anchoring to it makes the
     //     next cumulative ACK claim the lost head frames -> sender retires them ->
-    //     their bytes become permanently unresendable — recreating the hole this fix
-    //     cures. ECHO: sendSack stamps rx_epoch_ into SACK bitmap bits 16-17 (window
+    //     their bytes become permanently unresendable — the very hole the epoch
+    //     prevents. ECHO: sendSack stamps rx_epoch_ into SACK bitmap bits 16-17 (window
     //     <= 16 occupies bits 0-15; bits 24-31 must stay 0 for the decodeSackBitmap
     //     legacy-8-bit shim) / the tone-burst callback epoch argument.
     //
     // Residual (documented, accepted): mod-4 wrap — 4 TX aborts with ZERO frames
     // decoded in between return to the same epoch value (below-window frames then
-    // fall back to today's salvage path). NACK-type frames carry no epoch: they trigger retransmits,
+    // fall back to the below-window salvage path). NACK-type frames carry no epoch: they trigger retransmits,
     // never retirement (a stale NACK causes at worst a duplicate resend).
     uint8_t tx_epoch_ = 0;             // stamps outgoing DATA; gates incoming ACKs
     uint8_t rx_epoch_ = 0;             // adopted from incoming DATA; echoed in ACKs
@@ -618,8 +617,8 @@ private:
     int ack_repeat_count_ = 1;         // Total copies (1=single, 2=double, 3=triple)
     uint32_t ack_repeat_delay_ms_ = 80; // Delay between copies
     std::optional<uint32_t> ack_repeat_peer_burst_guard_ms_;
-    // Tone-burst partial-SACK sliding delay (>= one sender frame airtime). Default is
-    // the legacy 1500 ms (OFDM-correct); the Connection scales it up for MC-DPSK.
+    // Tone-burst partial-SACK sliding delay (>= one sender frame airtime). Default
+    // 1500 ms (OFDM-correct); the Connection scales it up for MC-DPSK.
     uint32_t tone_burst_partial_sack_delay_ms_ = 1500;
 
     // Pending repeat state (queue avoids overwriting repeats during ACK bursts)

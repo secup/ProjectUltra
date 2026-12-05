@@ -5,25 +5,22 @@
 
 // Diagnostic: a VALID perfect-CSI oracle.
 //
-// WHY THIS EXISTS. The other two oracles (the second deleted 2026-12-04) cannot tell
-// whether channel estimation is the throughput limiter:
+// WHY THIS EXISTS. Two simpler oracles cannot tell whether channel estimation is the
+// throughput limiter:
 //
 //   1. ULTRA_GENIE_DATA_AIDED (H = Y/X_true) is circular. Substituting it into
 //      the MMSE combiner conj(H)Y/(|H|^2+nv) reconstructs X exactly, noise and
 //      all -- it reports a near-zero FER that says nothing about estimation.
 //
-//   2. The LTS-freeze genie (an env knob, deleted 2026-12-04) held the frame's
-//      LTS channel estimate across the data symbols. Its own comment stated the
-//      validity condition -- "on a NOISELESS frozen channel the stored LTS H is
-//      the exact true H" -- but it was run on ITU Good at finite SNR, where the
-//      LTS estimate carries full estimation noise. It therefore replaced per-symbol
-//      pilot tracking (fresh pilots every symbol, noise averaged down by the EMA)
-//      with a SINGLE noisy snapshot held for the whole frame. Measured on ITU Good
-//      @20, seeds 7/11/23/42, n=100: it was dramatically WORSE than baseline
-//      (QPSK R3/4 93.5 -> 76.8, 16QAM R2/3 51.0 -> 27.2). That harm is fully
-//      explained by un-averaged estimation noise. Channel correlation across a
-//      frame at ITU Good's 0.1 Hz Doppler is J0(2*pi*0.1*0.35) ~= 0.988, so
-//      staleness cannot account for it.
+//   2. Holding the frame's LTS channel estimate across the data symbols is the
+//      true H only on a NOISELESS frozen channel. At finite SNR (ITU Good) the LTS
+//      estimate carries full estimation noise, so it replaces per-symbol pilot
+//      tracking (fresh pilots every symbol, noise averaged down by the EMA) with a
+//      SINGLE noisy snapshot held for the whole frame. Measured on ITU Good @20,
+//      seeds 7/11/23/42, n=100: dramatically WORSE than baseline (QPSK R3/4
+//      93.5 -> 76.8, 16QAM R2/3 51.0 -> 27.2), fully explained by un-averaged
+//      estimation noise. Channel correlation across a frame at ITU Good's 0.1 Hz
+//      Doppler is J0(2*pi*0.1*0.35) ~= 0.988, so staleness cannot account for it.
 //
 // So "perfect CSI does not help" cannot be measured with either. This oracle
 // measures it.
@@ -98,8 +95,8 @@ inline float& capturedSymbolMeanCv() {
 }
 
 // Instrumentation. An oracle that silently fails to engage reports "no effect",
-// which is indistinguishable from "perfect CSI does not help" -- the exact trap
-// that produced two invalid oracles before this one. Always check these counters
+// which is indistinguishable from "perfect CSI does not help" -- the trap the two
+// oracles above fall into. Always check these counters
 // before believing a genie result.
 struct Stats {
     long captures = 0;    // clean passes that produced a true H
@@ -116,9 +113,9 @@ inline Stats& stats() {
 }
 
 // CAPTURE PROVENANCE. A raw "first capture per frame"
-// rule is WRONG and produced a +6.44 dB identity-control NMSE that looked like a
+// rule is WRONG: it produces a +6.44 dB identity-control NMSE that looks like a
 // catastrophic estimator. The receiver runs a CONTROL-FIRST hypothesis before the
-// data profile (streaming_ofdm_decode.cpp:968: "control always rides coherent QPSK
+// data profile (streaming_ofdm_decode.cpp: "control always rides coherent QPSK
 // R1/4"), so the first LTS estimate of a frame belongs to a speculative decode at a
 // DIFFERENT pilot spacing (5) than the transmitted data profile (8). What gets
 // captured is then

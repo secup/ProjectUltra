@@ -15,22 +15,20 @@ namespace ultra {
 namespace protocol {
 namespace connection_policy {
 
-// ═══════ OFDM LEGACY ANCHOR SCALE (RETIRE after anchor re-measure) ═══════
+// ═══════ OFDM LEGACY ANCHOR SCALE ═══════
 // The OFDM in-band SNR estimator reads the honest in-band S:N (the geometric
 // conversion is per_carrier + 10log10(2*Ncar/N); the LS |h|^2 estimation-noise
-// inflation is removed at the source, channel_equalizer_lts.cpp). Three consumers
-// are still tuned against the older, inflated scale: the coherent-ladder rung
-// anchors, the EESM gamma anchoring, and the tone-ACK staircase edges. Until those
-// are re-measured on the honest scale they consume reading + this offset. Grep for
-// this constant to find every compatibility site; delete them together.
+// inflation is removed at the source, channel_equalizer_lts.cpp). This offset maps a
+// reading onto the older, inflated scale. Its one live site is the burst channel
+// observation (modem_protocol_binding.hpp -> Connection::setBurstChannelObservation),
+// whose value no rate decision reads (the latent controller consumes no SNR,
+// connection_rate.cpp). Grep for this constant to find every compatibility site.
 //
 // 8.70 dB is the measured gap between the old-scale and honest-scale per-ACK
 // ofdm_broadband medians on the rig bench (MPG@20): the structural conversion error
 // (2.758 dB) plus guard-bin noise under-read on band-limited noise and the fading/LS
-// optimism. With only +2.758 the rate authority sat 1-2 rungs low. It is a
-// BENCH-MEASURED value (the guard-bin component depends on the noise shape); on
-// OTASim's white noise it over-boosts the authority, accepted until the anchor
-// re-measure (docs/SNR_CALIBRATION_HANDOFF_2026_07_08.md §3) replaces it.
+// optimism. It is a BENCH-MEASURED value (the guard-bin component depends on the noise
+// shape; docs/SNR_CALIBRATION_HANDOFF_2026_07_08.md §3).
 inline constexpr float kOfdmLegacyAnchorScaleOffsetDb = 8.70f;
 
 // An MC-DPSK reading's offset from the channel SNR on the production TX path: the DPSK frame (8-carrier
@@ -273,7 +271,7 @@ inline constexpr float kConnectSnrStaleSentinelDb = v2::kSnrByteFloorDb;
 // ...but "unreachable as a measurement" justifies the ENCODING, not the CONSUMPTION.
 // The sentinel is a finite float, so every numeric consumer accepts it silently:
 // isfinite() passes, comparisons work, and it reads as a catastrophically bad channel
-// (unscreened, it drove consecutive MODE_CHANGE demotions on a healthy link).
+// (unscreened, it drives consecutive MODE_CHANGE demotions on a healthy link).
 // Any DECISION input must be screened through this; only the wire may carry it.
 inline bool isStaleSnrSentinel(float snr_db) {
     // Same 0.5 dB tolerance the GUI already uses for its "n/a" render (app.cpp),
@@ -349,7 +347,7 @@ inline constexpr float kConnectSnrFadeBasisDb = 5.0f;
 // wrong MODEL at the tails: 48 rig entries at a KNOWN dial (MPG@20 Watterson Good) read
 // 6.2-19.4 dB data-aided (mean 12.38, sigma 3.14), offset to dial mean -7.62 dB and
 // reading-dependent (below-median readings -10.2, above-median -5.1) — a constant either
-// under-corrects troughs (dial-20 connects with 9-11 readings entered QPSK R1/2 on a
+// under-corrects troughs (dial-20 connects with 9-11 readings enter QPSK R1/2 on a
 // channel that carries R2/3) or over-corrects crests.
 // THE FIT (least squares, dial on reading, all 48 targets = 20.0): EXACT and DEGENERATE —
 //   a = 0, b = 20, in-sample residual sigma = 0 (equivalently offset-on-reading slope
@@ -491,9 +489,9 @@ inline float connectSelectionSnrDb(float measured_snr_db, float fading_index,
     // Without distortion they agree within their error budgets (data-aided within 1 dB on AWGN,
     // MCDPSKSnrCalibration; physical kPhysicalEntryCapMarginDb). A larger deficit is the waveform's
     // own distortion, which the OFDM data (cyclic prefix, per-carrier equalization) does not
-    // suffer: behind a 500 Hz IF filter the 500 Hz handshake read 4.6 / 9.3 / 14.1 dB data-aided at
-    // dial 10 / 15 / 20 against a physical 12.8 / 17.7 / 21.2 (GUI 2026-12-03,
-    // BUG-NARROW-CONNECT-PICK-SCATTER) and picked QPSK R1/4 at dial 10. The channel is then the
+    // suffer: behind a 500 Hz IF filter the 500 Hz handshake reads 4.6 / 9.3 / 14.1 dB data-aided at
+    // dial 10 / 15 / 20 against a physical 12.8 / 17.7 / 21.2 (GUI,
+    // BUG-NARROW-CONNECT-PICK-SCATTER) and alone would pick QPSK R1/4 at dial 10. The channel is then the
     // physical reading - when the physical readings THEMSELVES say the channel holds still: two or
     // more of them, spread within their measurement budget. A fading channel read as AWGN has crest
     // and trough snapshots (a follow's returned frame: data-aided at the AWGN floor, physical

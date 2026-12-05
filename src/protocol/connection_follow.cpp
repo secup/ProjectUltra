@@ -284,10 +284,10 @@ Connection::SessionPick Connection::sessionLadderPick() const {
     // scale their crossovers were set on. Without it a true AWGN 3-4 dB link stays on 16-FSK-F
     // until a DQPSK burst reads high enough.
     // The judgment is made against the FOLLOW's floors (ofdmFollowFloorShiftDb), validated on this
-    // data scale; the entry floors were re-measured 2026-12-02 on the CONNECT's control scale. Judged
-    // against those, the follow crossed at dial ~0 dB (GUI: 40m power line 0 dB 304 s against 177 s,
-    // AWGN 2 dB 214 against 135); put on the control scale with them, it stopped crossing at AWGN 3 dB
-    // (212 s against 104). One scale for both needs the follow's crossover measured on it.
+    // data scale; the entry floors are measured on the CONNECT's control scale. Judged against the
+    // entry floors, the follow crosses at dial ~0 dB (40m power line 0 dB: 304 s against 177 s;
+    // AWGN 2 dB: 214 against 135); put on the control scale with them, it stops crossing at AWGN
+    // 3 dB (212 s against 104). One scale for both needs the follow's crossover measured on it.
     const float mfsk_to_data_db = isMfskModulation(rx_mcdpsk_last_modulation_)
                                       ? peak_control::mcDpskDbpskDataOverControlReadingDb()
                                       : 0.0f;
@@ -567,10 +567,10 @@ uint8_t Connection::upCrossingWordForAck(bool clean) {
     // waits one MC-DPSK round longer.
     // And the reading must be physically bounded: a burst with no physical SNR (training-span power
     // over burst-time noise) has nothing to hold its usable reading under the channel (usable <=
-    // channel). GUI, ITU Good 2-minute 0 dB dip: the dual-listen listener's first MC-DPSK frame read
-    // a data-aided 40.2 dB (three seeds) and 18.4 dB at 0 dB while its own training estimate read
-    // -5..+5, with no physical reading in the burst ("physical 0.0 dB x0"); each commanded OFDM
-    // into the dip and the failed crossing doubled the run. Every genuine return carried one.
+    // channel). In an ITU Good 2-minute 0 dB dip the dual-listen listener's first MC-DPSK frame can
+    // read a data-aided 18-40 dB while its own training estimate reads -5..+5, with no physical
+    // reading in the burst; commanding OFDM on it fails the crossing and doubles the run. Every
+    // genuine return carries a physical reading.
     const uint8_t ofdm_rung =
         (pick.burst_reading && pick.physical_n > 0 &&
          pick.rung.waveform == WaveformMode::OFDM_CHIRP)

@@ -161,15 +161,14 @@ LightSyncAcceptance SyncController::acceptLightSyncCandidate(
         sync_reject_streak_, thresholds);
     // Warm-handoff override: the coherent-QPSK
     // sync threshold is 0.90 because stale LTS phases can't be
-    // recovered by DD tracking alone. In the warm-handoff regime we
-    // are NOT stale — the BURST_HEADER just decoded with a fresh full
-    // chirp+LTS anchor and seeded the tracked CFO. This override is a
+    // recovered by in-frame tracking alone. In the warm-handoff regime we
+    // are NOT stale — the BURST_HEADER just decoded with a fresh
+    // anchor and seeded the tracked CFO. This override is a
     // BACKSTOP for a group-start DATA frame whose light-LTS dips just
-    // under 0.90 right after a known-good anchor. The PRIMARY fix for
-    // group-boundary acquisition is re-arming the descriptor chirp
-    // anchor every group (streaming_burst_interleave.cpp end-of-group),
-    // which keeps the contiguous data correlating high (~0.91); this
-    // override should rarely fire once that anchor is used.
+    // under 0.90 right after a known-good anchor. Group-boundary
+    // acquisition re-arms the descriptor anchor every group
+    // (noteGroupDelivered), which keeps the contiguous data correlating
+    // high (~0.91), so this override rarely fires.
     constexpr float kS16WarmHandoffMinCorrelation = 0.55f;
     const bool s16_warm_override =
         is_coherent &&
@@ -407,15 +406,14 @@ SearchWindowResult SyncController::acquireSearchWindow(
         // Frame ASSEMBLY for an already-anchored group is untouched (it reads
         // ring positions independently of the search cursor).
         // Cap must NEVER trim below what the search itself requires (min_search
-        // can be 2.5 s for the full chirp window; the first cut of this shed
-        // capped at 2 s flat and starved the search into total deafness — the
-        // faithful gate caught it with a hard failure before it reached the rig).
+        // can be 2.5 s for the full chirp window; a flat 2 s cap starves the
+        // search into total deafness).
         const size_t backlog_cap =
             std::max<size_t>(96000, min_search + correlation_step);
         // A deliberate rewind is not a backlog: after a descriptor decoded late (a structure lock
         // on it can wait out a full data frame's readiness), the cursor sits at its group's start,
-        // several seconds behind live. Shedding there skipped the group's chirp and first member at
-        // 0 dB on 500 Hz, every resend group was lost the same way, and the link died (GUI, 500 Hz
+        // several seconds behind live. Shedding there skips the group's chirp and first member at
+        // 0 dB on 500 Hz, every resend group is lost the same way, and the link dies (500 Hz
         // IF filter, AWGN 0 dB: LOAD-SHED 3.2 s after each descriptor). Hold the shed until the
         // cursor has passed the declared group's anchor span; the search then walks the ring.
         bool shed_protected = false;
@@ -567,8 +565,8 @@ SearchWindowResult SyncController::acquireSearchWindow(
             size_t search_start_abs = ring_.ringPosToAbsoluteLocked(search_start);
             // CHIRP searches may start up to kChirpCfoPeakLeadSamples BEFORE the floor: with a
             // positive CFO the up-chirp's correlation peak precedes the chirp's first sample by
-            // kappa * CFO samples, so a chirp that starts exactly at the floor (a FULL-anchored
-            // resend group right after its descriptor) had its peak cut off — never found at
+            // kappa * CFO samples, so without the lead a chirp that starts exactly at the floor (a
+            // FULL-anchored resend group right after its descriptor) loses its peak — never found at
             // +7.3 Hz (corr 0.08), group lost, resend repeated. The floor guards against false LTS locks in decoded audio;
             // a chirp correlator cannot lock on OFDM symbols, so the lead is safe for it.
             const size_t floor_abs = (!use_light_search && connected_data_preamble &&

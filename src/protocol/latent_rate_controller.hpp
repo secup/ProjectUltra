@@ -3,31 +3,24 @@
 // LATENT-STATE RATE CONTROLLER  (the receiver authority's only rung selector)
 // ============================================================================
 //
-// WHY THIS SHAPE — what every deployed rate controller does and we did not
-// -----------------------------------------------------------------------
-// Minstrel-HT (Linux mac80211 default), iwlwifi, LTE/NR OLLA and STANAG 5066's DRC all
-// share one property we lacked:
+// WHY THIS SHAPE
+// --------------
+//     A VALUE ESTIMATE FOR EVERY RATE AT ALL TIMES, AND THE DECISION IS A STATELESS argmax
+//     OVER THAT VECTOR. Reliability enters as a clamped probability INSIDE the value; it is
+//     never a penalty applied to the incumbent.
 //
-//     THEY MAINTAIN A VALUE ESTIMATE FOR EVERY RATE AT ALL TIMES, AND THE DECISION IS A
-//     STATELESS argmax OVER THAT VECTOR. Reliability enters as a clamped probability
-//     INSIDE the value; it is never a penalty applied to the incumbent.
+// There is no dwell, no hysteresis, no ratchet, no penalty state and no crater rule: all of the
+// stability lives in the ESTIMATOR, none in the ACTUATOR. Actuator-side correctives after a
+// correct selector clamp decisions instead (measured over 135 rig verdicts: 46 % of decisions
+// clamped down a mean of 1.61 rungs). An estimator that keeps one ring buffer for the CURRENT
+// rung, zeroed on every rung change and needing 4-8 groups of "window-filling" before it may
+// act, is inert for most of a run (5-8 rung changes per transfer) — argmax over one entry is a
+// thermostat.
 //
-// Minstrel contains no dwell, no hysteresis, no ratchet, no penalty state and no
-// crater rule. All of its stability lives in the ESTIMATOR; none in the ACTUATOR. Our
-// RX-authority path is the exact inverse: a correct selector followed by ~10 actuator-side
-// correctives which, measured over 135 rig verdicts, clamp 46% of decisions down a mean of
-// 1.61 rungs (the ladder picks 8PSK R2/3 66% of the time; 26% survives to the wire).
-//
-// The predecessor, goodput_rate_controller.hpp, had the right OBJECTIVE and the wrong
-// SHAPE: one ring buffer for the CURRENT rung, zeroed on every rung change, then 4-8 groups
-// of "window-filling" before it may act. With 5-8 rung changes per transfer it is inert for
-// most of a run — argmax over one entry is a thermostat. That, not statistics, is the most
-// likely reason it measured a wash.
-//
-// WHY NOT JUST COPY MINSTREL
-// --------------------------
-// Minstrel's per-rate table is fed by probing 5-10% of packets, and its probe is nearly free
-// (it rides a retry slot inside a TXOP that was going to be spent anyway). Neither holds here:
+// WHY NOT PER-RATE PROBING
+// ------------------------
+// A per-rate table fed by probing 5-10% of packets needs a nearly free probe (a retry slot
+// inside a transmit opportunity that is spent anyway). Neither holds here:
 //   - Our feedback is ONE group ACK per ~9.5 s. A 10% probe budget is one probe per 95 s =
 //     one refresh per 22 coherence times. Stale before use.
 //   - A probe costs a WHOLE GROUP (~9.5 s of airtime), because we are half-duplex and
@@ -37,8 +30,8 @@
 //     ~20 groups ~ 190 s of EXCLUSIVE use per rung; ten rungs is 30-50 minutes. A transfer
 //     is ~70 s. Per-rung independent statistics are structurally impossible here.
 //
-// So we take the cellular/HF route instead: populate all rungs from a SHARED low-dimensional
-// model and spend ZERO dedicated probe groups.
+// So all rungs are populated from a SHARED low-dimensional model, and ZERO dedicated probe
+// groups are spent.
 //
 // THE MODEL
 // ---------
@@ -49,21 +42,20 @@
 //
 // Every group's SACK updates the posterior over x, and therefore updates the predicted
 // success probability of ALL TEN RUNGS SIMULTANEOUSLY. Evidence SURVIVES a rung change:
-// re-convergence after a switch is zero groups, against 4-8 groups of forced inertia before.
+// re-convergence after a switch takes zero groups.
 //
 // THE PROPERTY THAT MATTERS MOST HERE
 // -----------------------------------
 // Because x is fitted from OUTCOMES rather than read from an SNR estimator, adding a
 // constant to every theta_r is absorbed by x. COMMON-MODE CALIBRATION ERROR CANCELS EXACTLY.
-// That retires, for rate selection, the entire class of defect that has cost this project
-// the most: kOfdmLegacyAnchorScaleOffsetDb (+8.70 dB, a compatibility shim for an
-// estimator bug), the guard-bin noise under-read, and a station's implementation loss
-// (~5.6 dB measured on one hardware path). None of them can move the decision. Only the DIFFERENTIAL
-// spacing theta_r - theta_s matters — which is precisely the quantity
-// docs/FADING_ANCHOR_MEASUREMENT_2026_07_26.md measured directly.
+// That keeps a whole class of defect out of rate selection: kOfdmLegacyAnchorScaleOffsetDb
+// (+8.70 dB, a compatibility shim for an estimator bug), a guard-bin noise under-read, and a
+// station's implementation loss (~5.6 dB measured on one hardware path). None of them can move
+// the decision. Only the DIFFERENTIAL spacing theta_r - theta_s matters — which is precisely the
+// quantity docs/FADING_ANCHOR_MEASUREMENT_2026_07_26.md measures directly.
 //
-// This controller therefore consumes NO SNR ESTIMATE AT ALL. It is the reason the offset can
-// leave the rate path.
+// This controller therefore consumes NO SNR ESTIMATE AT ALL, which keeps that offset out of the
+// rate path.
 //
 // SCOPE. Pure logic, no I/O, no clock, no RNG.
 
@@ -80,8 +72,7 @@
 namespace ultra {
 namespace protocol {
 
-// The receiver authority's rung selector (the only one; see docs/CHANGELOG.md for the
-// measured case against the SNR-anchor ladder it replaced).
+// The receiver authority's rung selector (the only one).
 //
 // theta_r is measured on ITU Good ONLY, yet it works on Moderate: there the posterior settles
 // to a lower x (~11-12 against 15-17 on Good) and holds QPSK R1/2-R2/3 instead of 8PSK. A
@@ -93,8 +84,7 @@ namespace protocol {
 // decision in four) raises the mean slightly but doubles the variance.
 
 // Absolute canonical-rung ceiling promised by ULTRA_MAX_OFDM_RATE. Passing this value
-// into best() keeps its normal argmax, the
-// experimental tie probe, and startup exploration under the same operator ceiling.
+// into best() keeps its argmax and the startup exploration under the same operator ceiling.
 inline uint8_t latentConfiguredRungCeiling() {
     const char* env = std::getenv("ULTRA_MAX_OFDM_RATE");
     if (env == nullptr) return kRungIdxNone;
@@ -138,18 +128,18 @@ inline bool latentStartupProbeAllowedByOperator() {
 // --cfo-hz 7.3, ITU-R F.1487 Good, 6 seeds x 24 frames x 9 SNR points (2 dB) per rung;
 // theta = the logit-interpolated 50 %-FER point (= the 20-70 % band logistic fit to 0.1-0.3 dB):
 //
-//     rung          theta  slope   (July set: 4-CW / LONG-CP harness)
-//     QPSK R1/4      4.9   0.39    -2.0 derived
-//     QPSK R1/2      7.3   0.49     3.0 derived
-//     QPSK R2/3     10.3   0.42     8.0 derived
-//     QPSK R3/4     12.3   0.37    13.0
-//     8PSK R2/3     14.7   0.41    15.9
-//     8PSK R3/4     17.1   0.39    20.5
-//     16QAM R1/2    13.7   0.45    17.0 derived
-//     16QAM R2/3    17.8   0.40    20.3
-//     16QAM R3/4    22.0   0.13    26.0 derived   (20 % error floor: never usable on Good)
+//     rung          theta  slope
+//     QPSK R1/4      4.9   0.39
+//     QPSK R1/2      7.3   0.49
+//     QPSK R2/3     10.3   0.42
+//     QPSK R3/4     12.3   0.37
+//     8PSK R2/3     14.7   0.41
+//     8PSK R3/4     17.1   0.39
+//     16QAM R1/2    13.7   0.45
+//     16QAM R2/3    17.8   0.40
+//     16QAM R3/4    22.0   0.13    (LDPC frame: 20 % error floor, never usable on Good)
 //
-// TURBO RUNGS. With the one-codeword turbo data frame (the only OFDM data frame since 2026-12-04) the
+// TURBO RUNGS. With the one-codeword turbo data frame (the only OFDM data frame) the
 // 16QAM R3/4 floor is gone and 32QAM R2/3 decodes on Good. Their thetas are the 16QAM R2/3 theta
 // plus the spacing measured on the turbo PHY in one sweep (measure_ack_fer, production geometry,
 // ITU Good, 3 seeds x 40 frames x 2 dB; 50 %-FER points 16QAM R2/3 14.3, 16QAM R3/4 16.0,
@@ -158,15 +148,14 @@ inline bool latentStartupProbeAllowedByOperator() {
 //     16QAM R3/4    19.5   (17.8 + 1.7)
 //     32QAM R2/3    22.3   (17.8 + 4.5)
 //
-// The July set's derived QPSK spacing (5 dB per code rate) is its large error: on fading the
-// waterfall is shaped by fades as much as by coding, so adjacent code rates sit 2-3 dB apart.
-// With that spacing the controller stalls on QPSK R2/3 at Good@20: R2/3 successes saturate the
-// likelihood at theta + ln(0.965/0.035)/slope (17.5 there), at its 8PSK crossover (17.0).
-// The dense rungs gain 2.5-3.4 dB from the measured-noise LLRs (no clipped LLRs).
+// On fading the waterfall is shaped by fades as much as by coding, so adjacent QPSK code rates
+// sit 2-3 dB apart, not the ~5 dB a coding-gain derivation gives. With 5 dB spacing the
+// controller stalls on QPSK R2/3 at Good@20: R2/3 successes saturate the likelihood at
+// theta + ln(0.965/0.035)/slope, at its 8PSK crossover.
 //
 // VALIDATION. With production geometry the argmax of this table switches QPSK R1/2 -> R2/3 at
 // 11.5, -> 8PSK R2/3 at 16.0, -> 16QAM R2/3 at 19.5 dB; the MEASURED delivered-goodput argmax
-// of the same sweep switches at ~11.9 / ~15.8 / ~19.8 dB (the July table: 10.0 / 17.0 / 22.5).
+// of the same sweep switches at ~11.9 / ~15.8 / ~19.8 dB.
 // QPSK R3/4 is never the argmax — and never the measured best either (R2/3 below 15 dB, 8PSK
 // R2/3 above), so that is physics at production geometry, not a model defect.
 //
@@ -175,12 +164,11 @@ inline bool latentStartupProbeAllowedByOperator() {
 // 16QAM R2/3 +14.0 vs +10.5) and carry 17-31 % error floors there (coherent tracking at 0.5 Hz
 // Doppler, BUG-MODERATE-8PSK-COHERENT-FLOOR); AWGN compresses it. Offline controller Monte-Carlo
 // with outcomes drawn from the measured per-rung success (60 transfers x 20 groups per cell),
-// fraction of the best fixed rung, July -> measured table: Good 18 dB 87 -> 98 %, 24 dB 94 -> 100 %;
-// AWGN 12 dB 65 -> 74 %, 16 dB 55 -> 85 %; Moderate 15-24 dB 96-100 % -> 97-99 % (more rung
-// switches there, which the rung-change anchor cost in the production geometry damps).
+// fraction of the best fixed rung with this table: Good 18 dB 98 %, 24 dB 100 %; AWGN 12 dB 74 %,
+// 16 dB 85 %; Moderate 15-24 dB 97-99 % (more rung switches there, which the rung-change anchor
+// cost in the production geometry damps).
 //
-// SELECTION: the measured set is the only set (the July set and ULTRA_LATENT_ANCHORS were deleted
-// 2026-12-04, R18). It - this table, slope 0.41 and the anchor-consistent prior seed below - is one
+// CALIBRATION: this table, slope 0.41 and the anchor-consistent prior seed below are one
 // coherent calibration: the table without the seed regresses every cell. On Moderate alone the Good thetas over-state 8PSK R2/3 (the
 // class-dependent spacing above): the posterior settles where it still looks as good as QPSK
 // R3/4. With structure acquisition, turbo data frames and the EVM climb (the production stack) that costs no
@@ -190,7 +178,7 @@ inline constexpr float kLatentSlopePerDbMeasured = 0.41f;  // median of the 8 us
 inline float latentSlopePerDb() { return kLatentSlopePerDbMeasured; }
 
 inline float latentThetaForRung(uint8_t idx) {
-    switch (idx) {  // measured for every rung (table above); the July 2026 set was deleted 2026-12-04 (R18)
+    switch (idx) {  // measured for every rung (table above)
         case kRungIdxQpskR14: return  4.9f;
         case kRungIdxQpskR12: return  7.3f;
         case kRungIdxQpskR23: return 10.3f;
@@ -211,12 +199,11 @@ inline float latentThetaForRung(uint8_t idx) {
 
 // PRIOR SEED. The connect-time automatic pick is a rung the ladder expects to WORK: its anchors
 // sit at FER <= ~10 % (QPSK: floor + margin) or at the throughput crossover (8PSK Good). With
-// theta measured as the 50 %-FER point, seeding x at theta(pick) — the July set's rule,
-// written when theta were relative ladder positions — starts the posterior ~5 dB below what the
-// pick asserts, and the p25 decision a further ~2 dB below that: at Good@20 the controller then
-// needs a whole 21 KB transfer to leave QPSK R2/3, and the slower exit from R1/2 arms the
-// one-shot startup probe, whose failure on a fading channel (any lost frame) pins R1/2 for the
-// QSO. The consistent seed
+// theta measured as the 50 %-FER point, seeding x at theta(pick) would start the posterior ~5 dB
+// below what the pick asserts, and the p25 decision a further ~2 dB below that: at Good@20 the
+// controller would then need a whole 21 KB transfer to leave QPSK R2/3, and the slower exit from
+// R1/2 arms the one-shot startup probe, whose failure on a fading channel (any lost frame) pins
+// R1/2 for the QSO. The consistent seed
 // is the x at which the pick succeeds with the anchor's probability:
 //     x0 = theta(pick) + logit(p) / slope.
 // The seed uses p = 0.9 (x0 = theta + 5.4 dB).
@@ -235,8 +222,8 @@ inline float latentSeedXForRung(uint8_t idx) {
 // fade) rather than a waterfall: a shallower slope and the AWGN-like SPACING of the codes, not the
 // fading-shaped one. The latent x absorbs a common offset, never a spacing or a slope, so the
 // narrowband session needs its own table (BUG-NARROW-NO-ADAPT: with the wideband one, one faded
-// 8PSK R2/3 group dropped the controller three rungs and the session crawled back on 3.45 s QPSK
-// frames). Measured the way the wideband set was: tools/measure_ack_fer --waveform narrow
+// 8PSK R2/3 group drops the controller three rungs and the session crawls back on 3.45 s QPSK
+// frames). Measured the way the wideband set is: tools/measure_ack_fer --waveform narrow
 // --geometry production --config data4_full --preroll-ms 200 --cfo-hz 7.3 --tx-peak 0.5
 // --peak-control (the production TX), ITU Good, 6 seeds x 16 frames per point, 0-28 dB in 2 dB;
 // theta and slope by maximum likelihood with the controller's own success clamps.
@@ -290,8 +277,8 @@ inline float latentThetaForRung(uint8_t idx, LatentLinkGeometry g) {
 inline float latentSlopePerDb(LatentLinkGeometry g) {
     return g == LatentLinkGeometry::Narrowband ? kLatentSlopePerDbNarrow : latentSlopePerDb();
 }
-// The seed's rule is the measured set's (the connect pick succeeds with p = 0.9) on both
-// geometries: the narrowband table is a measured 50 %-FER set.
+// One seed rule (the connect pick succeeds with p = 0.9) on both geometries: the narrowband
+// table is a measured 50 %-FER set too.
 inline float latentSeedXForRung(uint8_t idx, LatentLinkGeometry g) {
     if (g == LatentLinkGeometry::Wideband) return latentSeedXForRung(idx);
     const float p = kLatentSeedSuccessMeasured;
@@ -314,7 +301,7 @@ public:
     static constexpr float kBinLo = -5.0f;
     static constexpr float kBinStep = 0.5f;
 
-    // Minstrel's two decision constants, used verbatim and for its reasons:
+    // The two decision constants:
     //   below kDead the rate is treated as having ZERO value, not merely low value —
     //     otherwise a 5%-success rung with a huge raw rate can win the argmax;
     //   above kCap the probability is clamped so a lucky clean streak cannot make a
@@ -322,25 +309,12 @@ public:
     static constexpr float kDeadProb = 0.10f;
     static constexpr float kCapProb = 0.90f;
 
-    // TIE-BREAK UPWARD — the counterweight the pessimism above requires.
-    //
-    // Deciding from the 25th percentile is right (over-committing costs a cratered group
-    // ~9.5 s; under-committing costs one group's rate delta) but it is NOT free: on the rig
-    // it cost 1.2 dB (posterior mean 16.2 against x_p25 15.0), which was exactly the gap to
-    // the QPSK R2/3 -> 8PSK R2/3 crossover at ~15.5. The controller therefore sat one rung
-    // low for whole transfers and still beat the ladder by 14.5% on stability alone
-    // (8PSK changes 0.4/run against baseline's 1.2 — it WON while using the good rung LESS).
-    //
-    // The second reason it sticks is structural: the likelihood SATURATES. QPSK R2/3
-    // (theta 8.0) caps at p = kLatentMaxSuccess once x >= 17.5, after which a clean 5/5 group
-    // carries no information at all — a rung that always succeeds tells you only "x is above
-    // my threshold", never how far above. No amount of further evidence lifts x past that.
-    //
-
-    // Pessimism. LTS uses min{sampled theta, posterior mean}; the asymmetry is real here too
-    // — over-committing costs a cratered group (~9.5 s) while under-committing costs the
-    // rate delta on one group. Decide from the 25th percentile of the posterior, not its
-    // mean.
+    // Pessimism. Over-committing costs a cratered group (~9.5 s) while under-committing costs
+    // the rate delta on one group: decide from the 25th percentile of the posterior, not its
+    // mean. It is not free (on the rig ~1.2 dB: posterior mean 16.2 against x_p25 15.0), and
+    // the likelihood SATURATES: once a rung's success reaches kLatentMaxSuccess a clean group
+    // tells only "x is above my threshold", never how far above - which the EVM selector
+    // (evm_rate_selector.hpp) sees.
     static constexpr float kDecilePessimism = 0.25f;
 
     LatentRateController() { reset(); }
@@ -354,9 +328,6 @@ public:
         decisions_ = 0;
     }
 
-    // Seed from the connect-time pick. Minstrel starts from ignorance because at 2000 pkt/s
-    // it can afford to; we get one observation per 9.5 s and cannot. sigma is the measured
-    // connect-snapshot spread (+-2-3 dB, a single fade snapshot).
     // The link model the posterior is fitted against (one per waveform geometry). Set it
     // before the first seedPrior/observe of a QSO; reset() returns to wideband.
     void setLinkGeometry(LatentLinkGeometry g) { geometry_ = g; }
@@ -368,6 +339,9 @@ public:
         return successProb(x, thetaFor(rung), latentSlopePerDb(geometry_));
     }
 
+    // Seed from the connect-time pick: with one observation per ~9.5 s the controller cannot
+    // afford to start from ignorance. sigma is the measured connect-snapshot spread (+-2-3 dB,
+    // a single fade snapshot).
     void seedPrior(float x0, float sigma_db = 3.0f) {
         const float s2 = std::max(0.25f, sigma_db * sigma_db);
         for (int i = 0; i < kBins; ++i) {
@@ -483,10 +457,9 @@ public:
             if (g > out.goodput) { out.goodput = g; out.rung = r; }
         }
         // EVERY rung predicted dead (p < kDeadProb): command the most robust one rather than
-        // returning none, which made the caller hold the incumbent — on a collapsing link that
-        // froze a dense rung in place. With the measured thetas this happens below
-        // x ~ -0.5 (QPSK R1/4's 10 % point); with the July set's derived R1/4 theta (-2) only
-        // below x ~ -8, outside the posterior range.
+        // returning none, which would make the caller hold the incumbent — on a collapsing link
+        // that freezes a dense rung in place. With these thetas this happens below
+        // x ~ -0.5 (QPSK R1/4's 10 % point).
         if (out.rung == kRungIdxNone && robust != kRungIdxNone) {
             out.rung = robust;
             out.goodput = robust_g;

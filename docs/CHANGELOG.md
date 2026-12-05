@@ -21,6 +21,62 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
   the LOWEST within-frame motion. No time-sliced effective SNR: the bug is closed (KNOWN_BUGS has the
   table).
 
+## 2026-12-05: comments describe the code as it is (history lives in this log, KNOWN_BUGS and git)
+
+**Why:** six months of iteration left the code comments reading like a diary: "until <date> this
+was ...", dated A/B logs, descriptions of deleted mechanisms and env knobs, implementation-plan step
+labels ("§15 step 4d-iii", "Phase 1", "fix 4"), refactor tags ("§7 C3 Phase 2"), and AI-review
+references. Some had drifted into statements that are false about the current code.
+
+**Changed (comment-only, 94 files under `src/` and `include/`, +1299 / -1569 lines):** every dated
+note in a comment is gone (129 dates -> 0) and every "§N step" plan label (35 -> 0); old-behaviour
+narrative, deleted-knob/mechanism notes and duplicate explanations removed; measured numbers that
+justify a constant still in the code kept, in the present tense; one short BUG-/INV- ID kept where it
+explains a guard. Largest: `protocol/connection_rate.cpp`, `latent_rate_controller.hpp`,
+`gui/modem/streaming_decoder.hpp`, `modem_engine.cpp`, `waveform_selection.hpp`, `connection_arq.cpp`,
+`streaming_ofdm_decode.cpp`, `connection_handlers.cpp`, `connection.hpp`,
+`streaming_sync_acquisition.cpp`, `frame_v2.hpp`, `ofdm/symbol_timing_contract.hpp`. Three comment
+blocks that sat above the wrong declaration were moved (`Connection::noteDataBurstKeydown`,
+`StreamingDecoder::burst_transport_rx_`, the DESC-SWITCH binding in `modem_protocol_binding.hpp`).
+Names of other products and technique sources left the comments (the TNC's host-interface protocol
+name stays where it names the interface the TNC implements). No code, string literal (log text
+included), preprocessor line or license header changed.
+
+**Comments that were wrong about the current code, now corrected** (selection): env knobs no code
+reads (`ULTRA_WARM_TURNAROUND`, `ULTRA_EVM_DEMOTE`, `ULTRA_LATENT_RATE`, `ULTRA_RX_RATE_CMD`,
+`ULTRA_S16_WARM_HANDOFF`, `ULTRA_CHEST_NOISE_SCALE`, `ULTRA_R12/R23/R34_PILOT_SPACING`,
+`ULTRA_WIENER_SMOOTHING`, `ULTRA_WIENER_DOPPLER_EST`); the tone-ACK monitor's config comment (25 ms
+only, 90k buffer, `// 172,800`: it scans the 5-rung staircase to 200 ms, buffer 336,000); the tone-ACK
+CFO search range (+-50 -> +-100 Hz); the Good Wiener override (0.5 -> 1 ms; the log string still says
+0.5 ms) and the coherence-area thresholds (0.20/0.12 -> the constants' 0.05/0.00); the decoder ring
+(10 s -> 50 s); `CORR_NOISE_THRESHOLD` (described as a gate, only a diagnostic EMA); narrowband OFDM
+described as a fixed-rate session (it climbs); `steady_delivery` described as the sender's own clean
+streak (it is the peer's ACK); the MODE_CHANGE dedup state described as not cleared at
+enterConnected/enterDisconnected (it is); "knob-gated" descriptor mode hop and retx pacing (no knob);
+decision-directed tracker consumers that no longer exist (`soft_demap.hpp`, equalizer comments,
+`symbol_timing_contract.hpp`); a duplicate MODE_CHANGE "3-copy ACK set" (one ACK); OFDM_CHIRP "DQPSK"
+data and a "DQPSK R1/4" control profile (coherent QPSK..64QAM; QPSK R1/4); the OFDM type defaults
+(512-FFT geometry, rate-based pilot placement); about 20 stale `file:line` references now name the
+function instead.
+
+**Proof the compiled code is unchanged:** Release build before and after; for every object file
+(650) `otool -t` (`__TEXT,__text`) plus `__TEXT,__cstring`, `__TEXT,__const`, `__DATA,__data` and
+`__DATA,__const` dumped to one file per object and compared: 644 of 650 identical as built, and the six
+that embed build provenance (`diagnostics_recorder.cpp`, `app.cpp`, `main_gui.cpp`, `ultra_replay`,
+`ultra_report`, `ultra_tnc`) differ only by `kBuildDirty` (the edited tree builds as "dirty":
+`"true"`/`"false"` string lengths); recompiled with the generated `build_info.hpp` pinned to the
+baseline's `kBuildDirty = false`, all 650 are byte-identical. `__LINE__` reaches object
+code only through `assert` in sources compiled into tests with `-UNDEBUG`
+(`fec/ldpc_802_11n.hpp:181,240`, `streaming_ofdm_decode.cpp:753`, `tone_burst_payload.cpp:397`): the
+first and last files are untouched and `streaming_ofdm_decode.cpp`'s edits above line 753 keep its line
+count, so no immediate moves. A comment-stripped token comparison of all 94 files against HEAD
+matches. `ctest -E "TncScenario|OtasimServeSmoke|UltraGuiOtaClient|UltraTncSimAudio"`: 129/129 passed.
+Replay corpus (`tools/replay_corpus.sh -j 1`, before vs after `--compare`): IDENTICAL, all 30 bundles.
+`docs/MODEM_INFRASTRUCTURE_MAP.md`: 75 `file:line` references into touched files shifted to the new
+line numbers.
+
+---
+
 ## 2026-12-05: third dead-code round (pilot CFO tracker, ConnectFrame DISCONNECT receive path, GROUP_ACK/NACK, forced CW plumbing); CFO measured is a flag
 
 **Why:** the CFO-flow / protocol-spec doc pass and R24 (entries below) found code no path reaches:

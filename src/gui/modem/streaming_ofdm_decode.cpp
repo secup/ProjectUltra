@@ -147,13 +147,13 @@ size_t StreamingDecoder::pingWindowSamples() const {
     return 9 * sps + std::max(frame_policy::kPingRMSCheckSamples, 3 * sps);
 }
 
-// Robust single-CW LDPC decode with Phase 0 decoder diversity (up to 4 retries)
+// Robust single-CW LDPC decode with decoder diversity (up to 4 retries)
 // Uses standalone LDPCDecoder for setMinSumFactor (not available via ICodec interface)
-// Pattern matches decodeFixedFrame() Phase 0 (frame_v2.cpp:1378-1395)
+// Pattern matches decodeFixedFrame()'s decoder diversity (frame_v2.cpp)
 //
 // max_retries: caps the retry budget (0..4). Default 4 = full diversity sweep.
 //   ControlFirst (ACK decode) calls this with max_retries=2 — ACK loss is
-//   recoverable via ARQ, but ACK decode CPU isn't. See profiling plan v5.
+//   recoverable via ARQ, but ACK decode CPU isn't.
 //
 // call_site: routes per-call-site retry-attempt histogram. See timing_profiler.hpp.
 static std::pair<bool, Bytes> robustDecodeSingleCW(
@@ -301,7 +301,7 @@ bool StreamingDecoder::mcBurstAudioStalled(size_t samples_needed) {
         mc_burst_wait_start_time_ = now;
         return false;
     }
-    // (In real time the feed advances every block, so this is the old wall-clock bound measured
+    // (In real time the feed advances every block, so this is a wall-clock bound measured
     // across a stopped feed; a feed behind real time never trips it.)
     const auto elapsed_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(now - mc_burst_wait_start_time_)
@@ -405,7 +405,7 @@ void StreamingDecoder::decodeCurrentFrame() {
 
     // Each demodulator below is handed the frame's total CFO (sync_cfo_) and removes it
     // itself; the OFDM demodulator does so exactly in its complex NCO (toBaseband). There is
-    // no sample-domain pre-correction (the Hilbert pre-corrector was removed 2026-12-04, R16).
+    // no sample-domain pre-correction.
     ctx.decode_cfo = sync_cfo_;
 
     if (ctx.frame_buffer.empty()) {
@@ -990,11 +990,10 @@ bool StreamingDecoder::decidePingAtWindow(FrameDecodeAttempt& ctx) {
         // The noise-relative verdict on the same window, without waiting a codeword for it: the gap
         // reads as this receiver's own noise, and either no CONNECT can be on the air yet (this
         // receiver has neither PONGed nor keyed a PING of its own - in a call collision the peer may
-        // answer our PING with a CONNECT) or a payload would have stood out above it. Until 2026-12-04 this verdict was
-        // reached only after the CW0 slice arrived and failed to decode: below the silence ratio's
-        // reach (training under ~5 dB in its band, AWGN <= ~10 dB) every PING and PONG waited one
-        // handshake codeword more - 3.4 s per side on 500 Hz, 1.6 s on wideband
-        // (BUG-PING-NOISE-VERDICT-AFTER-CW0).
+        // answer our PING with a CONNECT) or a payload would have stood out above it. Waiting for
+        // the CW0 slice to fail instead would hold every PING and PONG below the silence ratio's
+        // reach (training under ~5 dB in its band, AWGN <= ~10 dB) one handshake codeword more -
+        // 3.4 s per side on 500 Hz, 1.6 s on wideband (BUG-PING-NOISE-VERDICT-AFTER-CW0).
         {
             const auto noise_gap = evaluatePingDecision(ctx, false, false, false);
             const bool connect_may_be_on_air =
@@ -1114,9 +1113,9 @@ bool StreamingDecoder::runControlFirstOfdmPeek(FrameDecodeAttempt& ctx) {
         // (pending_total_cw_, set on BURST_HEADER), so it never reaches this
         // control-sized peek — a control-sized frame here that is not a valid
         // control frame is noise / a false sync, not a data frame to
-        // speculatively decode. Re-search instead of the legacy fall-through to
-        // a multi-CW data decode (whose control-profile probe + double-demod
-        // poisoned the *burst's shared* coherent channel estimate — §14.24/§14.25).
+        // speculatively decode. Re-search instead of falling through to a data
+        // decode (whose control-profile probe + double-demod would poison the
+        // *burst's shared* coherent channel estimate — §14.24/§14.25).
         //
         // BUG-TNC-B2F-001: gate on have_burst_descriptor_, NOT merely
         // burst_transport_rx_ (on by default). Otherwise EVERY connected
@@ -1204,10 +1203,9 @@ std::pair<bool, Bytes> StreamingDecoder::decodeControlFirstCodeword(
     } else {
         ultra::timing::ScopedTimer _profile_(
             ultra::timing::globalDecoderProfile().control_first_1cw);
-        // Reduced retry budget (2 instead of 4) for ACK decode path:
-        // ACK loss is recoverable via ARQ, but the 4-retry sweep was
-        // costing ~22ms × 2 extra attempts × hundreds of ACKs per
-        // transfer. Profiling plan v5 + ChatGPT 5.5 review.
+        // Reduced retry budget (2 instead of 4) for the control decode path:
+        // a lost control frame is recoverable via ARQ, while each extra retry
+        // costs ~22 ms, on every control frame of a transfer.
         control_decode = robustDecodeSingleCW(
             control_soft_bits.data(), CONTROL_LDPC_BLOCK,
             CodeRate::R1_4, log_prefix_.c_str(),
@@ -1318,7 +1316,7 @@ void StreamingDecoder::certifyControlFrameCfo() {
 void StreamingDecoder::consumeBurstDescriptor(FrameDecodeAttempt& ctx, const v2::HeaderInfo& hdr,
                                               const Bytes& data_r14,
                                               const ControlPeekProfile& profile) {
-    // DESC-SWITCH Phase 1 (docs/MODE_SWITCH_PIGGYBACK_DESIGN_2026_07_03.md §5.1 step 4):
+    // DESC-SWITCH (docs/MODE_SWITCH_PIGGYBACK_DESIGN_2026_07_03.md §5.1):
     // a descriptor whose mod/rate differs from the current data
     // mode is a MODE-HOP announcement. Captured here, consumed
     // below at (a) the warm-handoff decision (demote: the pilot/
@@ -1365,7 +1363,7 @@ void StreamingDecoder::consumeBurstDescriptor(FrameDecodeAttempt& ctx, const v2:
     // The standard group/ack path owns this burst now.
     anchored_burst_backstop_armed_ = false;
     anchored_burst_payload_seen_ = false;
-    // §16.8 step 1: BURST_HEADER-consume snapshot (instrumentation).
+    // §16.8: BURST_HEADER-consume snapshot (instrumentation).
     // Logs the warm-sync state we held when the next group's
     // BURST_HEADER arrived (just before we throw it away with
     // resetFrameArrivalTrackingLocked + sync_controller_.expect_full_ofdm_anchor_).
@@ -1390,7 +1388,7 @@ void StreamingDecoder::consumeBurstDescriptor(FrameDecodeAttempt& ctx, const v2:
         static_cast<unsigned long long>(ctx.frame_sync_abs),
         ctx.frame_len);
     handOffDescriptorWarmSync(ctx, desc);
-    // DESC-SWITCH §5.1 step 4b (knob-gated): a mode-hop descriptor
+    // DESC-SWITCH §5.1: a mode-hop descriptor
     // drives the PROTOCOL layer too (RX applyDataMode: window/
     // timers/chunk capacity follow the announced mode). Fired here
     // — after every decoder-local lock scope above has closed —
@@ -1430,7 +1428,7 @@ void StreamingDecoder::applyBurstDescriptor(const FrameDecodeAttempt& ctx,
             setFixedFrameCodewords(bi.cw_per_frame);
         }
         setCarrierLdpcInterleaver(bi.carrier_ldpc);
-        // §14.36 Phase 5c: the descriptor's declared rate is
+        // §14.36: the descriptor's declared rate is
         // authoritative — when the sender adapts mid-transfer
         // (chunk-at-rate), the next group's frames are sized
         // for bi.code_rate, NOT our negotiated start rate. We
@@ -1594,7 +1592,7 @@ void StreamingDecoder::handOffDescriptorWarmSync(const FrameDecodeAttempt& ctx,
             "current DATA group; arming full-anchor search",
             log_prefix_.c_str());
     }
-    // §16.8 step 1: post-reset snapshot. What did we throw
+    // §16.8: post-reset snapshot. What did we throw
     // away?
     LOG_MODEM(INFO,
         "[%s] s16-snapshot post-reset phase=%s misses=%d "
@@ -1702,7 +1700,7 @@ void StreamingDecoder::handleUnarmedBurstGroupMember(const FrameDecodeAttempt& c
     // LATE-JOIN recovery (docs/DESC_ARMED_ACCUMULATION_DESIGN_2026_07_05.md): instead of
     // dropping this clean group-member, arm accumulation AT it using the
     // latched descriptor geometry; finalize tail-anchors with head
-    // erasures. Falls through to the legacy drop when the member's full
+    // erasures. Falls through to the drop when the member's full
     // data frame is not yet in the ring (the next member retries).
     if (lateJoinBurstAccumulation(ctx.frame_sync_abs)) {
         return;  // armed at this member; the slicer owns the rest of the group
@@ -2103,8 +2101,8 @@ bool StreamingDecoder::rejectFalseLockOnWeakLlrs(FrameDecodeAttempt& ctx) {
 // Honoured only while provably live - a disconnected MC-DPSK decoder awaiting exactly the one
 // codeword the stage asked for - so a stage left over by a reset elsewhere never resizes an
 // unrelated frame. Not keyed on the handshake-profile switch: a wideband idle decoder already runs
-// DBPSK and never switches (keyed on it, the stage was dropped there, the 1-CW slice decoded at
-// R1/4 and the 2-CW wait never came: every CONNECT failed, M-FSK retries included - GUI, knob on).
+// DBPSK and never switches (keyed on it, the stage would be dropped there, the 1-CW slice decoded
+// at R1/4 and the 2-CW wait never come: every CONNECT would fail, M-FSK retries included).
 // True when the frame waits for the 2-CW fixed CONNECT.
 bool StreamingDecoder::decodeFastHandshakeStage(FrameDecodeAttempt& ctx) {
     const bool fast_stage_live = mc_handshake_fast_stage_ && !ctx.is_ofdm && !connected_ &&
@@ -2360,9 +2358,9 @@ bool StreamingDecoder::peekMcDpskFirstCodeword(FrameDecodeAttempt& ctx) {
                 // The CONNECT rides the handshake's control profile (#72): size and demodulate it
                 // there, whatever constellation this decoder holds. Not only while connected: after
                 // a session the decoder that ran OFDM becomes the idle MC-DPSK primary still on its
-                // own default constellation (DQPSK), sized the CONNECT at 90 symbols instead of 171
-                // and never decoded the next caller's (BUG-SECOND-SESSION-CONNECT-GEOMETRY; the
-                // TNC's second session never connected).
+                // own default constellation (DQPSK), which would size the CONNECT at 90 symbols
+                // instead of 171 and never decode the next caller's
+                // (BUG-SECOND-SESSION-CONNECT-GEOMETRY).
                 const auto handshake = streaming_control_profile::profileForMCDPSK();
                 if (auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
                     mc && mc->getModulation() != handshake.modulation) {
@@ -2375,8 +2373,8 @@ bool StreamingDecoder::peekMcDpskFirstCodeword(FrameDecodeAttempt& ctx) {
                 // the same DBPSK carriers is due at the first codeword's span; the 2-CW frame after.
                 // Only on a disconnected decoder: only an initiator's FIRST CONNECT goes fast, and a
                 // connected listener waits for CONNECT retries (half-open replay) - staged there, the
-                // stage was dropped and the retry never decoded (GUI wideband Good 5: the fast
-                // CONNECT_ACK faded, every 16-FSK retry went unanswered, no connection).
+                // stage would be dropped and the retry never decoded (a faded fast CONNECT_ACK
+                // would leave every 16-FSK retry unanswered).
                 if (!connected_) {
                     pending_total_cw_ = v2::kHandshakeMfskCodewords;
                     mc_handshake_fast_stage_ = true;
@@ -2396,16 +2394,15 @@ bool StreamingDecoder::peekMcDpskFirstCodeword(FrameDecodeAttempt& ctx) {
 // Escalation for connected OFDM (control-sized initial buffer).
 // No LDPC decode here: a 1-CW control frame is R1/4 and is caught upstream by the
 // control-first hypothesis, and every other OFDM frame is the session's fixed frame, ONE
-// turbo codeword - its first 648 bits are no LDPC codeword with a header to read. (A raw CW0
-// decode at the session rate sized a multi-codeword LDPC frame from its v2 header until
-// 2026-12-04; no OFDM sender emits one.) What runs: the LLR pre-empt as a coarse false-sync
-// gate, then the escalation to the session's fixed frame, which drives the data-frame decode.
+// turbo codeword - its first 648 bits are no LDPC codeword with a header to read. What runs:
+// the LLR pre-empt as a coarse false-sync gate, then the escalation to the session's fixed
+// frame, which drives the data-frame decode.
 //
 // For high-order OFDM data modes, the robust control-sized window can demap
-// more than one full LDPC block while still being short of the fixed frame.
-// QAM16 R1/2 on 59 carriers produces exactly two CWs from the first
-// 10368-sample peek, so the old "< 2 CW" guard skipped escalation and the
-// fixed-frame decoder returned cw_ok=0/cw_fail=0 with insufficient bits.
+// more than one full LDPC block while still being short of the fixed frame
+// (QAM16 R1/2 on 59 carriers produces exactly two CWs from the first
+// 10368-sample peek), so escalation also fires on any peek short of the fixed
+// frame (hasSubFixedFrameSoftBits), not only on a single-codeword peek.
 // True when the frame is finished here (escalated, or rejected as a false sync).
 bool StreamingDecoder::escalateConnectedOfdmPeek(FrameDecodeAttempt& ctx) {
     constexpr size_t LDPC_BLOCK = v2::LDPC_CODEWORD_BITS;
@@ -2460,9 +2457,8 @@ bool StreamingDecoder::escalateConnectedOfdmPeek(FrameDecodeAttempt& ctx) {
 
 // Small-frame recovery for OFDM connected mode:
 // If the full fixed-frame buffer decode failed, the frame might be a 1-CW control
-// frame whose LLRs the trailing noise symbols degraded. Retry on a 1-CW window.
-// (Every OFDM control frame is one R1/4 codeword; a 2..3-CW LDPC frame this also
-// re-sized had no sender, deleted 2026-12-04.)
+// frame whose LLRs the trailing noise symbols degraded. Retry on a 1-CW window
+// (every OFDM control frame is one R1/4 codeword).
 void StreamingDecoder::recoverOfdmSmallControlFrame(FrameDecodeAttempt& ctx) {
     constexpr size_t LDPC_BLOCK = v2::LDPC_CODEWORD_BITS;
     if (!ctx.result.success && ctx.is_ofdm && connected_) {
@@ -2848,7 +2844,7 @@ bool StreamingDecoder::deliverDecodedFrame(FrameDecodeAttempt& ctx) {
             // (power ratio vs the burst-time noise ref); the routed SNR is the
             // demod-usable EFFECTIVE S:N (coherence-weighted — CFO/clock/jitter
             // wander lands in its residual). Their gap IS the hardware chain's
-            // implementation loss, now visible per frame.
+            // implementation loss, visible per frame.
             LOG_MODEM(INFO, "[%s] StreamingDecoder: Frame decoded, %d/%d CWs, SNR=%.1f dB (%s) [physical %.1f dB in-band], CFO=%.1f Hz",
                       log_prefix_.c_str(), result.codewords_ok, result.codewords_ok + result.codewords_failed,
                       result.snr_db, snrSourceToString(result.snr_source),
@@ -2911,9 +2907,9 @@ size_t StreamingDecoder::samplesConsumedByFrame(const FrameDecodeAttempt& ctx) {
     // A FAILED MC-DPSK decode proves nothing about the audio after its chirp: resume the search
     // just past the training start the chirp proved, not at the end of the longest frame the
     // decode hypothesized (a 16-FSK look-ahead is 506880 samples, 10.5 s). A connected listener locks
-    // every OFDM frame's dual chirp (the same chirp) and fails it; skipping each failed span hid the
-    // frames after it - an MC-DPSK DISCONNECT 5 s behind an OFDM control frame was never searched
-    // (BUG-MCDPSK-FAILED-SPAN-SKIP, StreamingMCDPSK runControlFrameAtListener). Starting past the
+    // every OFDM frame's dual chirp (the same chirp) and fails it; skipping each failed span would
+    // hide the frames after it - an MC-DPSK DISCONNECT 5 s behind an OFDM control frame would never
+    // be searched (BUG-MCDPSK-FAILED-SPAN-SKIP, StreamingMCDPSK runControlFrameAtListener). Starting past the
     // training start cannot re-lock the same chirp (it precedes the training).
     if (!ctx.is_ofdm && !result.success && !result.is_ping && mode_ == protocol::WaveformMode::MC_DPSK) {
         const size_t past_training = std::min<size_t>(consumed, CORRELATION_STEP);
@@ -3016,8 +3012,7 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
     // 2. If it's a valid 1-CW control frame → done
     // 3. If CW0 is no LDPC codeword → decode the turbo DATA frame
     // Every OFDM frame is one of the two: a control frame is ONE R1/4 LDPC codeword, a DATA
-    // frame ONE turbo codeword. (A sequential 2..16-codeword LDPC decode for multi-codeword
-    // control frames had no sender and was deleted 2026-12-04.)
+    // frame ONE turbo codeword.
     // ========================================================================
 
     // Skip single-CW control probes when we already know this is a fixed-CW data

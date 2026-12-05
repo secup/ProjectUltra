@@ -24,15 +24,15 @@ using namespace demod_constants;
 namespace {
 
 // The Wiener correlation prior when no measurement says otherwise (a confident Good-channel Doppler
-// verdict sets 0.1 Hz / 0.5 ms, streaming_sync_acquisition.cpp). ROBUST since 2026-12-03: ITU-R
+// verdict sets 0.1 Hz / 1 ms, streaming_sync_acquisition.cpp). ROBUST: ITU-R
 // F.1487 Poor, the harshest channel the modem supports - 1 Hz Doppler spread, two paths 2 ms apart
 // (also the wideband cyclic prefix, 96 samples). A prior narrower than the channel smooths across a
 // channel that moves (a bias), a wider one only gives up some noise averaging. Two equal paths tau
 // apart decorrelate in frequency as cos(pi df tau), faster than the uniform model's sinc of the same
-// tau, so even ITU Moderate (1 ms) is better served by 2 ms. Measured: measure_ack_fer (100 frames a
-// point) wideband Poor 15 dB QPSK R1/2 46 -> 89 decoded, Moderate 18 16QAM R2/3 25 -> 43, 500 Hz
-// Moderate 22 16QAM R3/4 78 -> 92; Good and AWGN unchanged (93/94, 72/74, 96/96, 100/100); CTest
-// WienerInterpolator (two-path MSE). Was 0.5 Hz / 1 ms ("Moderate-HF").
+// tau, so even ITU Moderate (1 ms) is better served by 2 ms. Measured against a 0.5 Hz / 1 ms prior:
+// measure_ack_fer (100 frames a point) wideband Poor 15 dB QPSK R1/2 46 -> 89 decoded, Moderate 18
+// 16QAM R2/3 25 -> 43, 500 Hz Moderate 22 16QAM R3/4 78 -> 92; Good and AWGN unchanged (93/94,
+// 72/74, 96/96, 100/100); CTest WienerInterpolator (two-path MSE).
 constexpr float kRobustDelaySpreadS = 2.0e-3f;
 constexpr float kRobustDopplerHz = 1.0f;
 // Two-sided (smoothing) pilot interpolation (wiener_smoothing.hpp). The history holds a whole
@@ -836,18 +836,17 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
 
     // No per-symbol pilot CFO tracking: the frame's CFO is the chirp/LTS value (the CPE
     // correction above removes the residual phase drift, and the CPE trajectory measures it,
-    // cpe_cfo.hpp). The pilot phase-difference IIR that once updated freq_offset_hz here drifted
-    // on noise (22 deg on AWGN at SNR 100, growing by symbol 10) and on fading; it was disabled
-    // 2026-02-09 and deleted 2026-12-05 (CHANGELOG).
+    // cpe_cfo.hpp). A pilot phase-difference IIR on freq_offset_hz drifts on noise (22 deg on
+    // AWGN at SNR 100, growing by symbol 10) and on fading.
 
     // Store current pilots for next symbol
     prev_pilot_phases = h_ls_all;
     prev_pilot_logical_indices = pilot_logical_carrier_indices;
 
     // Interpolate between pilots. Each data carrier's estimate is the pilot interpolation
-    // (two-sided Wiener). There is no decision-directed tracking: the coherent DD Kalman tracker
-    // (8PSK/16QAM on a flat channel only) recovered fewer frames than the pilots alone on AWGN
-    // at every waterfall point measured but one, and was deleted 2026-12-04 (CHANGELOG).
+    // (two-sided Wiener). There is no decision-directed tracking: a coherent DD Kalman tracker
+    // (8PSK/16QAM on a flat channel) recovers fewer frames than the pilots alone on AWGN at
+    // every waterfall point measured but one.
 
     {
         // Coherent pilot interpolation: phase-slope-compensated complex interpolation
@@ -938,7 +937,7 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
 
     // Diag (genie_true_h): overwrite the data-symbol estimate with the
     // NOISELESS H captured from the clean pass over the same fade realization.
-    // Unlike the LTS-freeze genie (deleted 2026-12-04, one noisy LTS snapshot), the
+    // Unlike a frozen LTS estimate (one noisy snapshot), the
     // stored H here carries no estimation noise, so this is a genuine perfect-CSI
     // bound. The data path's own noise is untouched. See src/ofdm/genie_true_h.hpp.
     if (ultra::ofdm::genie_true_h::mode() == ultra::ofdm::genie_true_h::Mode::Inject) {
@@ -969,7 +968,7 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
     // Note: noise_count == 1 means first symbol fallback (no prev_pilot_phases yet)
     // In that case, noise_power_sum = signal_power / DEFAULT_SNR_LINEAR is already the variance
     //
-    // CRITICAL FIX FOR FADING CHANNELS:
+    // FADING CHANNELS:
     // On fading channels, H[n] - H[n-1] includes BOTH noise AND fading variation.
     // The temporal comparison cannot distinguish them, causing noise_variance to be
     // massively overestimated → compressed LLRs → LDPC decode failure.
@@ -979,8 +978,8 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
     // (for equalization), but we don't let fading contaminate noise_variance.
 
     // Store for internal OFDM demapper access. The externally reported fading
-    // index is accumulated from raw pilot LS magnitudes before interpolation or
-    // decision-directed tracking can modify data-carrier channel estimates.
+    // index is accumulated from raw pilot LS magnitudes before interpolation can
+    // modify data-carrier channel estimates.
     LOG_DEMOD(DEBUG, "Pilot quality: fading_index=%.3f in_band_snr=%.1f dB "
               "(public=%.3f pilot_residuals=%zu)",
               last_fading_index,

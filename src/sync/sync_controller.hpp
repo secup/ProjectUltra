@@ -8,9 +8,7 @@
 // It does NOT own the DSP detectors (IWaveform::detectSync / detectDataSync / detectFrameStructure,
 // chirp_sync - it calls them) nor the demod + LDPC decode: StreamingDecoder::searchForSync drives it
 // and reports frame arrivals back (noteFrameArrival*, seedArrivalAfterDelay, noteGroupDelivered).
-// Design history: docs/SYNC_ACQUISITION_FIX_PLAN_2026_05_31.md §7, docs/SYNC_SUBSYSTEM_AUDIT_2026_05_29.md
-// §9 (the single-entry detect()/reportFrameOutcome() dispatch planned there was never wired and was
-// deleted 2026-12-04).
+// Design: docs/SYNC_ACQUISITION_FIX_PLAN_2026_05_31.md §7, docs/SYNC_SUBSYSTEM_AUDIT_2026_05_29.md §9.
 
 #include "waveform/waveform_interface.hpp"   // IWaveform, SyncResult, SampleSpan
 #include "protocol/frame_v2.hpp"             // protocol::WaveformMode
@@ -28,7 +26,7 @@ namespace sync {
 
 // The connected-data ("light LTS") acceptance verdict for one detect tick.
 // Returned by acceptLightSyncCandidate(): folds signal_policy::evaluateLightSyncCandidate,
-// the ULTRA_S16_WARM_HANDOFF warm-override, and the WARM position-gating into one decision.
+// the coherent warm-override, and the WARM position-gating into one decision.
 // When position_gated, the decoder maps position_gate_abs → sync_result.start_sample
 // (= position_gate_abs - search_start), applies position_gate_cfo, and zeroes correlation.
 struct LightSyncAcceptance {
@@ -84,15 +82,14 @@ public:
 
     // A burst group was DELIVERED as a unit (descriptor acquired + all frames demodulated — i.e.
     // warm sync WORKED — even if LDPC then failed the DATA and ARQ resends). Refreshes warm-sync to
-    // HEALTHY (force WARM: misses=0 + active, confidence >=0.5). A clean group may honor its decoded
-    // descriptor's NEXT_LIGHT announcement; a group requiring retransmission must instead arm a full
-    // descriptor search because reactive resends are always full and the old announcement is stale.
+    // HEALTHY (force WARM: misses=0 + active, confidence >=0.5) and re-arms the descriptor-anchor
+    // search for the next group (retransmission_required is logged only).
     // The single writer of these four warm-sync-prediction fields.
     void noteGroupDelivered(uint32_t group_seq, bool retransmission_required);
 
     // --- arrival-tracking transition logic ---
     // These own the warm-sync phase machine + cadence prediction + confidence.
-    // Callers hold StreamingDecoder::buffer_mutex_ (the *Locked convention); these do not lock.
+    // Callers hold ring_.buffer_mutex_ (the *Locked convention); these do not lock.
     //   resetFrameArrivalTracking : connection/mode reset → COLD, clears prediction + memory.
     //   noteFrameArrivalSuccess   : a frame decoded at (start,end) → advance prediction, WARM.
     //   noteFrameArrivalSyncMiss  : a predicted frame missed → decay confidence, escalate phase.
@@ -125,11 +122,11 @@ public:
         float known_cfo, size_t search_start_abs, size_t search_window_len,
         const signal_policy::LightSyncThresholds& thresholds);
 
-    // The warm-window PLANNING decision (for StreamingDecoder::searchForSync). Computes the expected search anchor from the owned
-    // warm-sync state and calls frame_arrival_policy::planWarmSearchWindow — returning the
-    // window plan the decoder acts on (wait / activate / build buffer). The decoder still
-    // owns the ring buffer: it derives oldest_abs / correlation_abs and does the actual
-    // extraction. Caller holds StreamingDecoder::buffer_mutex_ (reads the same warm-sync
+    // The warm-window PLANNING decision (called by acquireSearchWindow). Computes the expected
+    // search anchor from the owned warm-sync state and calls
+    // frame_arrival_policy::planWarmSearchWindow — returning the window plan the caller acts on
+    // (wait / activate / build buffer); the caller derives oldest_abs / correlation_abs and does
+    // the actual extraction. Caller holds ring_.buffer_mutex_ (reads the same warm-sync
     // fields the noteFrameArrival* trio writes under that lock); this does not lock.
     frame_arrival_policy::WarmSearchWindowPlan planWarmSearch(
         bool use_light_search, size_t total_fed, size_t oldest_abs,
@@ -163,13 +160,6 @@ public:
         const signal_policy::LightSyncThresholds& thresholds, float corr_detect_threshold,
         float known_cfo, SyncResult& sync_result);
 
-    // The connected full-anchor light-LTS fallback (the `if (!found && use_full_ofdm_anchor_search)`
-    // block of searchForSync's else branch). Runs after
-    // a full-chirp re-anchor detectSync miss: tries detectDataSync, evaluates it with the control
-    // (non-coherent) threshold, updates the owned sync_reject_streak_, and accepts a weak DATA sync
-    // so real control frames in fading aren't rejected before the robust decoder sees them. The
-    // waveform is PASSED; sync_result carries the failed-chirp correlation in (for the sync-failure
-    // trace) and the accepted fallback out. The decoder fires its callback when found.
     // Search-window geometry (acquireSearchWindow): once the RMS presence probe at the cursor
     // passes, the extracted window starts kSearchBacktrackSamples BEFORE the cursor.
     static constexpr size_t kSearchBacktrackSamples = 9600;
@@ -194,6 +184,13 @@ public:
         IWaveform* waveform, const float* search_data, size_t search_len, bool connected,
         float known_cfo, double false_alarm_budget, SyncResult& sync_result);
 
+    // The connected full-anchor light-LTS fallback (the `if (!found && use_full_ofdm_anchor_search)`
+    // block of searchForSync's else branch). Runs after
+    // a full-chirp re-anchor detectSync miss: tries detectDataSync, evaluates it with the control
+    // (non-coherent) threshold, updates the owned sync_reject_streak_, and accepts a weak DATA sync
+    // so real control frames in fading aren't rejected before the robust decoder sees them. The
+    // waveform is PASSED; sync_result carries the failed-chirp correlation in (for the sync-failure
+    // trace) and the accepted fallback out. The decoder fires its callback when found.
     FullAnchorFallbackResult detectFullAnchorFallback(
         IWaveform* waveform, const float* search_data, size_t search_len, size_t search_start,
         size_t min_search, bool is_narrowband, bool connected, float corr_detect_threshold,
@@ -252,7 +249,7 @@ public:
     // MODE_CHANGE_ACK) is still acquired during the window. Not-found leaves
     // reject streaks / light-reject escalation untouched (a suppressed window is not
     // acquisition failure evidence). Set per search pass by the decoder from
-    // (knob && connected && monitor.isArmed()); auto-clears when the ACK decodes
+    // (connected && OFDM mode && monitor.isArmed()); auto-clears when the ACK decodes
     // (monitor disarm) or the window expires — it can never wedge the search.
     void setAckListenSuppressDataSync(bool v) {
         if (v != ack_listen_suppress_data_sync_) ack_listen_suppress_logged_ = false;
@@ -260,7 +257,6 @@ public:
     }
 
     // --- PUBLIC state the decoder-side orchestration reads/writes as `sync_controller_.<name>` ---
-    // Candidates for privatization once detect()/reportFrameOutcome() own the search loop.
     //
     // The shared 48 kHz audio ring (producer = StreamingDecoder::feedAudio, consumers =
     // searchForSync + the decode path); the decoder reaches buffer/cursors/floor/helpers as
@@ -270,6 +266,7 @@ public:
     size_t   next_expected_frame_sample_ = 0;        // predicted next-frame absolute sample
     bool     next_expected_frame_sample_valid_ = false;
     bool     expect_full_ofdm_anchor_ = false;       // force a full chirp on the next anchor
+                                                     // (also toggled by the burst decode path)
     // The last descriptor ANNOUNCED a full chirp+LTS for its data group (BURST_FLAG_CURRENT_GROUP_
     // FULL_ANCHOR: a resend or a mode switch): the chirp is known to be on the air, so a 500 Hz
     // receiver searches for it rather than run the structure detector (StreamingDecoder::
@@ -286,7 +283,6 @@ public:
     // (which restarts the absolute count) and SyncController::reset.
     bool     shed_protect_valid_ = false;
     size_t   shed_protect_until_abs_ = 0;
-                                                     // (expect_full_ofdm_anchor_ is toggled by the burst decode path)
 
     // The warm-sync phase is DERIVED on demand (derivePhase()), never stored. The CFO acquisition
     // state lives in the decoder's sync::CFOTracker: the detect* methods take the known CFO as a
@@ -324,8 +320,8 @@ private:
     bool     last_frame_arrival_error_valid_ = false;
     int64_t  last_frame_arrival_error_samples_ = 0;
 
-    // Log prefix mirrored from StreamingDecoder (e.g. "[BRAVO]") so warm-sync log lines keep
-    // their station tag now that the transition logic emits them from here.
+    // Log prefix mirrored from StreamingDecoder (e.g. "[BRAVO]") so the warm-sync log lines
+    // emitted from here keep their station tag.
     std::string log_prefix_ = "StreamingDecoder";
 };
 

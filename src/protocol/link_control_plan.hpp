@@ -1,11 +1,10 @@
 #pragma once
-// Link-control TX plan (docs/LINK_STATE_MACHINE_DESIGN_2026_11_24.md, slice 1).
+// Link-control TX plan (docs/LINK_STATE_MACHINE_DESIGN_2026_11_24.md).
 //
 // ONE pure function decides, for any control frame a connected station is about to send, which
-// waveform it rides and what the session does first. Today these rules live at 13 call sites in
-// connection.cpp / connection_handlers.cpp (answerOnArrivalWaveform, the robust DISCONNECT retry, the
-// TURN_REQUEST silence retry, the close-time crossing revert, the MC-DPSK close step-down); slice 2
-// routes every site through here, behaviour-identical. Each rule cites the bug that set it.
+// waveform it rides and what the session does first. Every site routes through it
+// (Connection::answerOnArrivalWaveform for replies, the DISCONNECT and TURN_REQUEST retries, the
+// close-time crossing revert). Each rule cites the bug that set it.
 //
 // Pure: no I/O, no clock, no Connection state. The caller passes the facts it holds.
 #include <cstdint>

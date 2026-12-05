@@ -1,5 +1,5 @@
 // tone_burst_encoder.hpp — generates phase-continuous 4-FSK audio for the
-// tone-burst ACK. PHY_ADAPTATION_DESIGN §15 step 2.
+// tone-burst ACK. PHY_ADAPTATION_DESIGN §15.
 
 #pragma once
 

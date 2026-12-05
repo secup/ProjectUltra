@@ -62,8 +62,8 @@ inline constexpr float kPingCorrFloor = 0.0f;
 // The bound is in HERTZ because the same offset moves the pair by 2·CFO·fs/chirp_rate samples: 10
 // samples/Hz on the wideband chirp (2400 Hz in 500 ms) but 96 on the narrowband handshake chirp (500
 // Hz in 1 s). A sample bound would be +/-50 Hz on wideband but ~+/-5 Hz on narrowband, losing the
-// low-SNR PING path on a 7.3 Hz narrowband link (BUG-NARROW-PING-GAP). Until 2026-12-01 every chirp
-// was held to 50 Hz, and a link 73 Hz off never answered a PING (BUG-CFO-ACQUISITION-50HZ).
+// low-SNR PING path on a 7.3 Hz narrowband link (BUG-NARROW-PING-GAP); a fixed 50 Hz bound on the
+// wideband chirp would leave a link 73 Hz off unanswered (BUG-CFO-ACQUISITION-50HZ).
 inline constexpr float kPingMaxChirpCfoHz = sync::kCfoAcquisitionRangeHz;
 inline bool chirpSignatureReal(float chirp_corr, float chirp_cfo_hz,
                                float acquisition_range_hz = kPingMaxChirpCfoHz) {
@@ -161,12 +161,11 @@ inline PingFrameDecision evaluatePingFrame(
     // even a disconnected input carries dither. The only way to read ~0.0 is to slice ring
     // memory that was never written — reset() zero-fills the whole 50 s buffer.
     //
-    // Before this change that condition forced ratio = 0.0, which is the STRONGEST POSSIBLE
-    // PING EVIDENCE (ping_by_silence = ratio < threshold). So the one observation that proves
-    // the buffer is invalid was being read as proof of a valid PING. On the rig a real chirp
-    // locked at corr=0.837, the decoder sliced past the write head into zeroes, and the log
-    // printed "PING detected ... ratio=0.000" — a fabricated frame that then set a search
-    // floor walling off the genuine CONNECT_ACK for 2.5 s.
+    // Taken as ratio = 0.0, that condition would be the STRONGEST POSSIBLE PING EVIDENCE
+    // (ping_by_silence = ratio < threshold): the one observation that proves the buffer is
+    // invalid would read as proof of a valid PING. On the rig a real chirp locked at
+    // corr=0.837, the decoder sliced past the write head into zeroes, and a fabricated PING
+    // (ratio=0.000) set a search floor walling off the genuine CONNECT_ACK for 2.5 s.
     //
     // It must be the strongest possible REJECT instead. Keyed on training_rms specifically:
     // the low-SNR PING path (#70) deliberately accepts weak/flooded payloads via data_rms and
@@ -209,13 +208,10 @@ inline PingFrameDecision evaluatePingFrame(
     // that the peer sent a PING. This keeps faded CONNECT frames from eliciting
     // false PONGs while preserving low-SNR PING acquisition.
     //
-    // NOTE: this is the POST-4-CW-decode ping classifier (streaming_ofdm_decode
-    // PATH2, after the full fixed CONNECT decode has already FAILED). At that
-    // point an absolute data_rms floor is acceptable as a last-resort tie-break
-    // for a low-level noisy ping whose 4-CW decode produced nothing. The
-    // *pre*-decode WAIT decision must NOT use this absolute floor (it would skip
-    // the fixed CONNECT decode for a low-level-but-real CONNECT) — it gates on
-    // ping_by_silence (ratiometric) only. See streaming_ofdm_decode.cpp ~1290.
+    // NOTE: this classifier also runs AFTER the full fixed CONNECT decode has FAILED
+    // (streaming_ofdm_decode PATH2). The *pre*-decode WAIT decision gates on
+    // ping_by_silence (ratiometric) and the noise gap only, never on an absolute
+    // level, so a low-level-but-real CONNECT is still decoded.
     // Payload absence, both level-free: (a) ratiometric silence, (b) noise-relative — the gap
     // reads as the receiver's own noise (the discriminator that works when broadband noise floods
     // the gap at low SNR, where (a) fails). No absolute level (INV-RX-LEVEL-001).
@@ -238,11 +234,10 @@ inline PingFrameDecision evaluatePingFrame(
         chirp_signature_real && no_valid_frame &&
         (!ldpc_decode_attempted || payload_energy_absent);
     // BUG-SYNC-CURSOR-AHEAD: suppressing ping_by_silence alone is NOT enough. The chirp-lock
-    // path reaches the same verdict by a different route: on the rig the chirp signature was
-    // genuinely real (corr=0.837 >= kPingCorrFloor), no LDPC frame validated, and
-    // payload_energy_absent was satisfied by the (since removed) absolute data-RMS arm, which
-    // zero-filled memory trivially met, as it does the silence ratio. So an unwritten slice would
-    // still have been classified as a PING through ping_by_chirp_lock.
+    // path reaches the same verdict by a different route: the chirp signature is genuinely
+    // real (corr=0.837 >= kPingCorrFloor on the rig), no LDPC frame validates, and zero-filled
+    // memory trivially meets payload_energy_absent. So an unwritten slice would still be
+    // classified as a PING through ping_by_chirp_lock.
     //
     // An invalid slice must yield NO verdict in either direction. The chirp detection itself
     // remains real information (it is what put us here), but nothing can be concluded about a
@@ -341,7 +336,7 @@ inline bool shouldStampPhysicalBurstEnd(size_t frame_count,
     // MC-DPSK: every physical DATA turn, singletons included. Its only other burst-end
     // signal is the receiver failing to find a continuation header ~one codeword after the
     // last frame, which arrives AFTER that frame's ACK was requested; without the marker
-    // the ACK was classified asynchronous, held for a whole maximum OFDM turn of decoder
+    // the ACK would be classified asynchronous, held for a whole maximum OFDM turn of decoder
     // evidence and dropped at its 2.5 s deadline every time (BUG-MCDPSK-ACK-DROPPED).
     if (mode == protocol::WaveformMode::MC_DPSK) return frame_count >= 1;
     // OFDM singletons too: their only other proof would be the anchor - a frame decoded

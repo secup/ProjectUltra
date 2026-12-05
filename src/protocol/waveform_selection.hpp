@@ -34,19 +34,15 @@ inline constexpr float kOFDMEntryFloorModerateDb = 14.0f;
 // chase-combines its resends (measure_ack_fer, single shot, production geometry, 7.3 Hz: QPSK
 // R1/4 42 % at 3 dB). The control plane at the edge decodes every acquired descriptor with its 82
 // fixed bits pinned (~2 dB, INV-DESC-KNOWN-001), so it needs no extra margin over the data rung.
-// GUI gate at a true AWGN 3 dB (readings 2.5-2.8, the OFDM receiver's own LTS estimate 2.9 dB):
-// QPSK R1/2 at 550-620 bps, 2 KB in 54-57 s against 207-209 s on MC-DPSK. A true 2 dB sits at the
-// boundary (sessions either climb to OFDM or stay); 1 dB stays on MC-DPSK.
+// The floor is the measured crossover on a peak-limited TX (`--tx-model hardware`): forced OFDM
+// against forced MC-DPSK, 2 KB, two seeds - dial 1 dB MC-DPSK ahead (201/179 s against 349/206),
+// 3 dB even (109/82 against 106/111), 5 dB OFDM (53/51 against 101/64), 7 dB OFDM (51/49 against
+// 63/64). On that TX the DBPSK CONNECT reads ~dial - 5.45 dB and the OFDM judgment adds the 2.9 dB
+// PAPR correction, so the crossover at dial ~3 dB is a judged 0.5 dB. A 2.5 dB floor keeps dial
+// 3-5 dB links on MC-DPSK (GUI auto, 2.5 against 0.5, same seeds: dial 4 dB 137 -> 97 s, 5 dB
+// 82 -> 58 s, 2 dB 210 -> 145 s with the follow crossing earlier).
 // Rig-dependent (a real radio's distortion moves the OFDM waterfall):
 // ULTRA_OFDM_FLOOR_AWGN_DB overrides. Read once.
-// RE-MEASURED 2026-12-01 on the peak-limited TX (`--tx-model hardware`, the gate's default since
-// 2026-11-21; the 2.5 dB above was measured on the old average-level model): forced OFDM against
-// forced MC-DPSK, 2 KB, two seeds - dial 1 dB MC-DPSK ahead (201/179 s against 349/206), 3 dB even
-// to OFDM (109/82 against 106/111), 5 dB OFDM (53/51 against 101/64), 7 dB OFDM (51/49 against
-// 63/64). On that TX the DBPSK CONNECT reads ~dial - 5.45 dB and the OFDM judgment adds the 2.9 dB
-// PAPR correction, so the crossover at dial ~3 dB is a judged 0.5 dB. The 2.5 dB floor kept dial
-// 3-5 dB links on MC-DPSK (GUI auto, same seeds: dial 4 dB 137 -> 97 s, 5 dB 82 -> 58 s, 2 dB
-// 210 -> 145 s with the follow crossing earlier).
 inline constexpr float kOFDMEntryFloorAwgnMeasuredDb = 0.5f;
 inline float ofdmEntryFloorAwgnDb() {
     static const float v = [] {
@@ -62,19 +58,13 @@ inline float ofdmEntryFloorAwgnDb() {
 // pick, which goes through selectLadderRung). As for AWGN, below the ladder's lowest anchor
 // selectCoherentOFDM returns QPSK R1/4 anyway, so this moves only the OFDM-vs-MC-DPSK boundary.
 //
-// MEASURED FLOOR (GUI gate, ITU Good, 32 sessions): the selection SNR at a true 5 dB reads
-// 4.5/5.2/6.6/7.8/8.8 dB (p10..p90), so an 8 dB floor sends most marginal sessions to MC-DPSK,
-// where they spend minutes before climbing - while OFDM QPSK R1/2 holds at a true 1-5 dB. Floor
-// 5 against 8, interleaved: faster at every true SNR from 1 to 5 dB (-11 % at 5 dB, -40 % at
-// 3 dB), 32/32 PASS. Below the floor the follow still catches every reading that clears it. A
-// measured floor like the AWGN one; ULTRA_OFDM_FLOOR_GOOD_DB
-// overrides. Read once.
-// RE-MEASURED 2026-12-01 on the peak-limited TX (the 5 dB above predates it): forced OFDM against
-// forced MC-DPSK on ITU Good, 2 KB, three seeds - dial 0 dB OFDM 488/455/439 s against MC-DPSK
-// 542/604/428, 2 dB 442/293/489 against 521/536/1121, 4-8 dB even (152-173 against 113-221). The
-// selection value on Good reads ~dial - 3.5 dB at these SNRs (the fading basis included) and the
-// OFDM judgment adds 2.9, so a 2 dB floor enters OFDM from dial ~2.5 dB (GUI auto: dial 2 dB
-// 565 -> 179 s, 4 dB 182 -> 159 s).
+// MEASURED FLOOR: the crossover on a peak-limited TX - forced OFDM against forced MC-DPSK on ITU
+// Good, 2 KB, three seeds - dial 0 dB OFDM 488/455/439 s against MC-DPSK 542/604/428, 2 dB
+// 442/293/489 against 521/536/1121, 4-8 dB even (152-173 against 113-221). The selection value on
+// Good reads ~dial - 3.5 dB at these SNRs (the fading basis included) and the OFDM judgment adds
+// 2.9, so a 2 dB floor enters OFDM from dial ~2.5 dB (GUI auto, 2 against 5 dB: dial 2 dB
+// 565 -> 179 s, 4 dB 182 -> 159 s). Below the floor the follow still catches every reading that
+// clears it. ULTRA_OFDM_FLOOR_GOOD_DB overrides. Read once.
 inline constexpr float kOFDMEntryFloorGoodMeasuredDb = 2.0f;
 inline float ofdmEntryFloorGoodDb() {
     static const float v = [] {
@@ -117,12 +107,11 @@ inline constexpr float kFadingAwgnMax = 0.15f;
 // gate — a different question than the class label.)
 inline constexpr float kFadingGoodMax = (kFadingCenterGood + kFadingCenterModerate) * 0.5f;  // 0.76
 inline constexpr float kFadingModerateMax = 1.10f;
-// The WAVEFORM FOLLOW's OFDM floors (the up-crossing in a session): 2.5 / 5 dB, the entry floors as
-// validated through 2026-11-23 on the session's DPSK DATA-scale readings (Connection::sessionLadderPick).
-// The entry floors above were re-measured 2026-12-02 on the CONNECT's control-frame reading; the
-// follow judged against them crossed at dial ~0 dB, so it keeps its own until its crossover is
-// measured on one scale with the entry's. Returned as the shift over the active entry floor for the
-// class.
+// The WAVEFORM FOLLOW's OFDM floors (the up-crossing in a session): 2.5 / 5 dB, validated on the
+// session's DPSK DATA-scale readings (Connection::sessionLadderPick, BUG-FOLLOW-ENTRY-TWO-SCALES).
+// The entry floors above are measured on the CONNECT's control-frame reading; judged against them
+// the follow crosses at dial ~0 dB, so it keeps its own until its crossover is measured on one
+// scale with the entry's. Returned as the shift over the active entry floor for the class.
 inline constexpr float kOFDMFollowFloorAwgnDb = 2.5f;
 inline constexpr float kOFDMFollowFloorGoodDb = 5.0f;
 inline float ofdmFollowFloorShiftDb(float fading_index) {
@@ -188,7 +177,7 @@ inline const OFDMCodeRateDescriptor& fallbackOFDMCodeRateDescriptor() {
 // COHERENT OFDM RATE LADDERS — the CONNECT-time (mod, rate) pick, and the set of
 // rungs the receiver authority may command in a session.
 //
-// The OFDM band is coherent-only (differential retired to MC-DPSK). One ordered
+// The OFDM band is coherent-only (differential modulation is MC-DPSK's). One ordered
 // ladder of (modulation, code-rate) rungs, each with a per-fading-class minimum
 // in-band SNR "anchor" (dB). recommendDataMode() walks it HIGH throughput → LOW
 // and picks the first rung the (snr, fading_class) clears; below every anchor the
@@ -208,18 +197,19 @@ struct CoherentRung {
 // OFDM_NARROW ladder (coherent). ONE fading-safe threshold per rung, used for every
 // channel class, because (1) a 500 Hz channel fades FLAT (no frequency diversity) and a flat fade
 // is invisible to the across-carrier fading index a narrowband handshake measures, so a narrowband
-// session cannot tell AWGN, Good and Moderate apart at connect; and (2) its rate is fixed for the
-// session (rate adaptation is wideband-only, BUG-NARROW-NO-ADAPT), so a rung that does not hold
-// strands the transfer. Measured with measure_ack_fer --waveform narrow --geometry production
-// (turbo data frames, 7.3 Hz, 2 seeds x 20 frames per point) after the geometry-normalized TX
+// session cannot tell AWGN, Good and Moderate apart at connect; and (2) the session's rate
+// adaptation is CLIMB-ONLY (connection_policy::flatFadingRungCommand: a lower rung only once the
+// incumbent is dead), so a connect pick that does not hold loses groups before it is left.
+// Measured with measure_ack_fer --waveform narrow --geometry production
+// (turbo data frames, 7.3 Hz, 2 seeds x 20 frames per point) with the geometry-normalized TX
 // level (BUG-NARROW-TX-LEVEL, ~9 dB on every rung): AWGN 10 % FER points QPSK R1/2 -0.3, R3/4 1.8,
 // 8PSK R2/3 5.8, 16QAM R3/4 8.9, 32QAM R2/3 11.8 dB; ITU Good goodput crossovers 8PSK R2/3 5,
 // 16QAM R2/3 8, 32QAM R2/3 14 dB; but ITU Moderate holds 16QAM R2/3 at >= 30 % FER and 16QAM R3/4
 // / 32QAM at >= 48 % at any SNR measured (0.5 Hz Doppler against 46.7 ms symbols), while 8PSK
 // R2/3 reaches 12 % at 18 dB. Each threshold is where the rung's Moderate FER is down to ~10-18 %
 // (QPSK R1/2 5 % at 10 dB, R2/3 18 % at 10 and 7 % at 14, R3/4 12 % at 14, 8PSK R2/3 18 % at 14
-// and 12 % at 18); the ladder stops at 8PSK R2/3 until narrowband sessions adapt their rate. On
-// AWGN and Good this leaves capacity unused (32QAM R2/3 from ~14 dB on Good).
+// and 12 % at 18); the ladder stops at 8PSK R2/3, and the in-session climb (narrowRungCap) takes
+// AWGN and Good links above it (32QAM R2/3 holds from ~14 dB on Good).
 inline constexpr CoherentRung kNarrowCoherentLadder[] = {
     // mod              rate            AWGN    GOOD    MODERATE (one column, see above)
     {Modulation::QAM8,  CodeRate::R2_3, {17.0f, 17.0f, 17.0f}},
@@ -232,11 +222,9 @@ inline constexpr CoherentRung kNarrowCoherentLadder[] = {
 // The coherent 8PSK (QAM8) rungs ALONGSIDE the QPSK, 16QAM and higher rungs. 8PSK: constant
 // envelope (immune to the cheap-card compression that craters 16QAM above drive
 // ~0.70), +3.6 dB-over-QPSK margin (vs 16QAM's ~+7) = the sweet spot between
-// 16QAM R1/2 and R2/3; cw12 normalizes frames to ~1272 ms. (Every rung's channel estimate is
-// the pilot interpolation; the DD tracker of BUG-8PSK-001 was deleted 2026-12-04.) Anchors are measured where noted per row, otherwise
+// 16QAM R1/2 and R2/3; cw12 normalizes frames to ~1272 ms. Every rung's channel estimate is
+// the pilot interpolation. Anchors are measured where noted per row, otherwise
 // geometry estimates (QPSK anchor + constellation distance) — refine by measurement.
-// (Named kCoherentLadderPsk8Exp until 2026-12-04, when the QPSK-only kCoherentLadder it was
-// an experiment against - read by no production path - was deleted.)
 
 inline constexpr CoherentRung kWideCoherentLadder[] = {
     // mod              rate            AWGN             GOOD             MODERATE
@@ -275,11 +263,10 @@ inline constexpr CoherentRung kWideCoherentLadder[] = {
     {Modulation::QPSK,  CodeRate::R1_2, {10.0f,           10.0f,           18.0f}},            // AWGN/Good 10: Good@10 measured + AWGN<=Good monotonicity; MOD 18 unmeasured, likely lower
     // The FLOOR rung. selectCoherentOFDM returns it below every anchor, so its thresholds only
     // mark it enabled; the OFDM-vs-MC-DPSK boundary is the entry floor (ofdmEntryFloorAwgnDb /
-    // ofdmEntryFloorGoodDb / kOFDMEntryFloorModerateDb). AWGN/Good 8 dB were the conservative
-    // entry floors kOFDMEntryFloorAwgnDb / kOFDMEntryFloorGoodDb (deleted 2026-12-04): the
-    // measure_ack_fer floor sweep (2 seeds x 150) put QPSK R1/4 at 17 % FER on ITU Good 8 dB,
-    // 29/35 % at 6 dB. QAM8/8PSK R1/4 measured DOMINATED by QPSK R1/2 (equal FER, -33 %
-    // capacity) - do not add low-rate dense rungs.
+    // ofdmEntryFloorGoodDb / kOFDMEntryFloorModerateDb). AWGN/Good 8 dB: the measure_ack_fer
+    // floor sweep (2 seeds x 150) puts QPSK R1/4 at 17 % FER on ITU Good 8 dB, 29/35 % at 6 dB.
+    // QAM8/8PSK R1/4 measures DOMINATED by QPSK R1/2 (equal FER, -33 % capacity) - do not add
+    // low-rate dense rungs.
     {Modulation::QPSK,  CodeRate::R1_4, {8.0f,            8.0f,            kOFDMEntryFloorModerateDb}},
 };
 
@@ -322,8 +309,8 @@ inline CoherentPick selectCoherentOFDM(float snr_db, float fading_index) {
 
 // ═══════════ RX-AUTHORITY canonical rung index ═══════════
 // A WIRE-STABLE absolute index for every coherent wideband (mod, rate) rung —
-// knob-INDEPENDENT (unlike a ladder-array index, which reorders across the three
-// ladder variants) and NOT LadderRungId (a 3-bit waveform-level id; the whole
+// knob-INDEPENDENT (unlike a ladder-array index, which depends on the ladder's
+// order) and NOT LadderRungId (a 3-bit waveform-level id; the whole
 // coherent family collapses to one value there). Carried in the tone-burst ACK's
 // reinterpreted [rate_hint|rung_cmd] bits (RX authority): the
 // RECEIVER measures the channel and commands the sender's next rung outright
@@ -468,8 +455,8 @@ inline bool environmentForcesDataProfile() {
 }
 
 // The first coherent group runs at QPSK R1/2 (capRxAuthorityInitialRung). At 20-25 dB the
-// QPSK R1/2 first group supported the pick in 243/243 GUI sessions (~3-5 s per session,
-// BUG-ENTRY-PROBE-COST); on the rig, MPG@20 transfers that started at R3/4 left every first
+// QPSK R1/2 first group supports the pick in 243/243 GUI sessions (at ~3-5 s per session,
+// BUG-ENTRY-PROBE-COST); on the rig, MPG@20 transfers starting at R3/4 leave every first
 // group incomplete.
 // The CONNECT measurement is made on MC-DPSK and does not predict the first
 // coherent-OFDM payload margin reliably on a fading channel.  RX authority has
@@ -609,13 +596,13 @@ inline CodeRate capInitialOFDMRate(float snr_db,
         fading_index >= kFadingAwgnMax) {
         return CodeRate::R2_3;
     }
-    // Coherent-only band: modulation no longer changes the cap.
+    // Coherent-only band: modulation does not change the cap.
     return capInitialOFDMRate(snr_db, fading_index, candidate);
 }
 
 // Recommend waveform and rate based on SNR and fading index
 //
-// Fading index now combines freq_cv + temporal_cv (Doppler measurement).
+// The fading index combines freq_cv + temporal_cv (Doppler measurement).
 // Raw-PHY estimates below use the strict definition
 // `data_carriers × bits/sym × sym_rate × code_rate` against the
 // production geometry (8-car MC-DPSK; 1024-FFT 59-car OFDM-CHIRP with

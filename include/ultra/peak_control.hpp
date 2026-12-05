@@ -103,8 +103,7 @@ struct Result {
 // peak-normalizes afterwards).
 Result apply(std::vector<float>& samples, float h_db, float fs, float lo_hz, float hi_hz);
 
-// ULTRA_PEAK_CONTROL (read once). It covers OFDM_NARROW data bursts and single frames too (their
-// separate switch ULTRA_NARROW_PEAK_CONTROL was deleted 2026-12-04).
+// ULTRA_PEAK_CONTROL (read once). It covers OFDM_NARROW data bursts and single frames too.
 bool enabled();
 
 }  // namespace ultra::peak_control

@@ -6,8 +6,8 @@
 // A coded OFDM frame's bits ride carriers of different SNR (a frequency-selective fade, the edges of
 // a radio's SSB filter). The pooled decision-directed EVM (channel_equalizer_equalize.cpp) is total
 // signal over total error: a harmonic-style mean that a few weak carriers dominate, so behind a
-// 300-2700 Hz filter (9 of 59 carriers outside the passband) the rate controller read 3.9 dB less at
-// AWGN 20 dB while the frames lost 9 % of their goodput (GUI gate, 2026-12-04). What a code sees is
+// 300-2700 Hz filter (9 of 59 carriers outside the passband) the pooled reading is 3.9 dB lower at
+// AWGN 20 dB while the frames lose 9 % of their goodput (GUI gate). What a code sees is
 // the mutual information its bits carry. For a candidate constellation m:
 //
 //     I_eff = (1/K) sum_k w_k I_m(snr_k),        snr_eff,m = I_m^-1(I_eff)

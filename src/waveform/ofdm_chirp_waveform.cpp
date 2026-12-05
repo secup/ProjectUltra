@@ -136,7 +136,7 @@ std::vector<float> applyCarrierLdpcInverse(std::vector<float> air_llrs,
 OFDMChirpWaveform::OFDMChirpWaveform() : config_(presets::balanced()) {
     // The production geometry (1024 FFT, 59 carriers): StreamingDecoder::setMode builds the
     // waveform this way before the session's config reaches it (setConnectedOFDMMode, applied at
-    // the next processBuffer). Until 2026-12-05 this was a 512/30 geometry no session ever ran.
+    // the next processBuffer).
     configurePilotsForCodeRate(config_.code_rate);
     initComponents();
 }
@@ -427,13 +427,13 @@ Samples OFDMChirpWaveform::modulate(const Bytes& encoded_data) {
 
     if (eligible && codeword_count == 1) {
         // Ncw=1 DQPSK can put a one-carrier erasure into only 5 LDPC base
-        // columns; sub-phase 3 therefore forces all-on and keeps 1-CW PHY
-        // headers/control frames bit-identical to the legacy ordering.
+        // columns, so a 1-CW frame is always all-on and keeps 1-CW PHY
+        // headers/control frames in the plain (un-permuted) ordering.
         effective_mask = ALL_ON_CARRIER_MASK;
     } else if (carrier_ldpc_active) {
         // CarrierLDPC is the final TX bit permutation before the air grid.
-        // It is mandatory when RX may insert carrier erasures, and remains
-        // enabled for legacy explicit mask tests. Direct waveform callers keep
+        // It is mandatory when RX may insert carrier erasures, and also
+        // runs for explicit carrier masks. Direct waveform callers keep
         // the default false flag, preserving deterministic all-on byte identity.
         tx_data = applyCarrierLdpcForward(encoded_data, codeword_count);
         if (masked_carriers) {
@@ -645,11 +645,12 @@ StructTemplate buildStructTemplate(const ModemConfig& g, const std::vector<int>&
 }
 }  // namespace
 
-// PREAMBLE-LESS STRUCTURE ACQUISITION (the only connected group-start search since 2026-12-04, R15).
+// PREAMBLE-LESS STRUCTURE ACQUISITION (the connected group-start search).
 // Finds a connected-mode light frame — in particular the burst
 // descriptor that opens every group — WITHOUT a chirp. Called only for the connected
-// GROUP-START search (StreamingDecoder::searchForSync, where the dual-chirp search runs in
-// chirp mode); in-group frames keep detectDataSync's warm light-LTS lock.
+// GROUP-START search (StreamingDecoder::searchForSync; a handshake-less receiver runs the
+// dual-chirp search instead, sync/acquisition_mode.hpp); in-group frames keep detectDataSync's
+// warm light-LTS lock.
 //
 // Statistic. For a same-carrier pair of KNOWN cells, the unit lagged product
 // u = unit(Y_hi * conj(Y_lo)) * conj(q), q = X_hi * conj(X_lo), equals e^{j(common phase)}:
@@ -755,8 +756,8 @@ bool OFDMChirpWaveform::detectFrameStructure(SampleSpan samples, SyncResult& res
     // Two marker hypotheses. A group-start frame carries the burst marker: LTS1 negated
     // (markFirstLTSSymbolForBurstGroup). A lag group mixes LTS1-referenced (a=0) and
     // LTS2-referenced (a=1) pairs, so on a marked frame the a=0 terms flip sign and CANCEL the
-    // a=1 terms in a single coherent sum (measured: the marked group head was missed while the
-    // unmarked frame after it locked at chi=92). The marker is a known binary modulation of
+    // a=1 terms in a single coherent sum (a single-hypothesis sum misses the marked group head
+    // while the unmarked frame after it locks at chi=92). The marker is a known binary modulation of
     // LTS1, so both hypotheses are tested — chi(+) = sum |B+A|^2/n, chi(-) = sum |B-A|^2/n with
     // A, B the a=0 / a=1 partial sums — and the union bound counts both. The winning hypothesis
     // is also the marker decision (it uses every pair, not just LTS1->LTS2).
@@ -1048,7 +1049,7 @@ bool OFDMChirpWaveform::detectDataSync(SampleSpan samples, SyncResult& result,
 
         // The matched filter is allowed to lower the effective detection floor
         // only in the narrowed expected-arrival path. In the wide/cold fallback
-        // window, keep legacy Schmidl-Cox acceptance semantics so payload data
+        // window, acceptance stays on the Schmidl-Cox metric alone so payload data
         // cannot lock on a matched-only LTS-like projection.
         candidate.combined_corr = matched_filter_can_drive_lock
             ? std::max(candidate.schmidl_corr, candidate.matched_corr)
@@ -1368,8 +1369,7 @@ bool OFDMChirpWaveform::process(SampleSpan samples) {
             carrierLdpcCodewordCountSupported(codeword_count) &&
             (carrier_ldpc_interleaver_enabled_ || masked_carriers);
         if (eligible && codeword_count == 1) {
-            // Ncw=1 remains legacy ordered; this includes the future 1-CW
-            // R1/4 PHY mask header, which must stay bit-identical.
+            // Ncw=1 stays in the plain (un-permuted) ordering, as on TX.
         } else if (carrier_ldpc_active) {
             std::vector<float> air_llrs = std::move(soft_bits_);
             if (masked_carriers) {

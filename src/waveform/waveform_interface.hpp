@@ -120,25 +120,21 @@ public:
     // Default: falls back to full preamble for waveforms that don't support it
     virtual Samples generateDataPreamble() { return generatePreamble(); }
 
-    // Key-up SETTLING fill for a burst that starts WITHOUT a chirp (structure acquisition /
-    // anchor skip): `count` OFDM symbols of fixed pseudo-random data at the current data
+    // Key-up SETTLING fill for a burst that starts WITHOUT a chirp (structure acquisition):
+    // `count` OFDM symbols of fixed pseudo-random data at the current data
     // profile's spectrum and crest factor. On a real radio the TX ALC and the peer's RX AGC
-    // settle on these (the job the 1.2 s chirp did for chirp-led bursts) instead of on the
+    // settle on these (the job the 1.2 s chirp does for chirp-led bursts) instead of on the
     // first structured frame's LTS. Carries no information; default: unsupported (empty).
     virtual Samples generateSettlingSymbols(size_t count) {
         (void)count;
         return {};
     }
 
-    // (R4: generateShortDataPreamble removed — the adaptive short re-anchor was superseded
-    //  by the warm-sync hand-off, now the production default.)
-
     // Modulate encoded data (LDPC-encoded bits packed as bytes)
     // Returns audio samples ready for transmission
     virtual Samples modulate(const Bytes& encoded_data) = 0;
 
-    // Optional OFDM_CHIRP carrier mask. Default is all-on and preserves legacy
-    // behavior; non-OFDM waveforms ignore it.
+    // Optional OFDM_CHIRP carrier mask. Default is all-on; non-OFDM waveforms ignore it.
     virtual void setCarrierMask(uint64_t active_mask) { (void)active_mask; }
 
     // Optional OFDM_CHIRP CarrierLDPC v1 bit permutation. TX applies the
@@ -163,8 +159,6 @@ public:
         (void)known_cfo_hz;  // Unused in default implementation
         return detectSync(samples, result, threshold);
     }
-
-    // (R4: detectShortDataSync removed — short re-anchor superseded by warm-handoff.)
 
     // Preamble-less FRAME-STRUCTURE acquisition (the connected group-start search): finds a
     // connected-mode light frame (LTS pair + data symbols) anywhere in `samples` without a
@@ -312,8 +306,6 @@ public:
     // Get light preamble duration in samples (training only)
     // Default: same as full preamble for waveforms that don't support light mode
     virtual int getDataPreambleSamples() const { return getPreambleSamples(); }
-
-    // (R4: getShortDataPreambleSamples removed — short re-anchor superseded by warm-handoff.)
 
     // Get minimum samples needed AFTER sync detection for one complete frame
     // This includes training, reference, and data for at least one codeword

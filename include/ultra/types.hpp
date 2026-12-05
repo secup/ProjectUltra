@@ -201,9 +201,8 @@ inline const char* codeRateToString(CodeRate rate) {
     }
 }
 
-// Adaptive pilot configuration based on code rate
-// Higher code rates use more pilots for better channel tracking on fading channels
-// Lower code rates (R1/4) use no pilots - all carriers data, relies on LDPC redundancy
+// Pilot placement by code rate. Not the modem's pilot grid: the OFDM waveform uses
+// ofdm_link_adaptation::recommendedPilotSpacing, and ModemConfig::pilot_config is not read.
 struct PilotConfig {
     int num_pilots = 0;                    // Number of pilot carriers (0, 4, or 6)
     std::vector<int> pilot_indices;        // Logical carrier indices for pilots (0 to num_carriers-1)
@@ -293,8 +292,7 @@ struct ModemConfig {
     // Audio parameters
     uint32_t sample_rate = 48000;      // Audio sample rate
     uint32_t center_freq = 1500;       // Center frequency in audio passband
-    // With 30 carriers @ 93.75 Hz spacing, bandwidth = ±1406 Hz from center
-    // At 1500 Hz: carriers span 94-2906 Hz (fits 2.8 kHz SSB filter)
+    // At 1500 Hz the default 59 carriers span 140.6-2906.25 Hz (fits a 2.8 kHz SSB filter)
 
     // OFDM parameters - optimized for 2.8 kHz HF channel with fading resilience
     // 1024 FFT at 48kHz = 46.875 Hz bin spacing (narrower = better fading performance)
@@ -309,12 +307,12 @@ struct ModemConfig {
     CyclicPrefixMode cp_mode = CyclicPrefixMode::MEDIUM;
     uint32_t symbol_guard = 0;         // No extra guard needed with longer CP
 
-    // Pilot configuration for frequency-selective channel estimation
-    // Adaptive pilots: higher code rates use more pilots for channel tracking
-    // R1/4: 0 pilots (all carriers data), R1/2+R2/3: 6 pilots, R3/4: 4 pilots
-    PilotConfig pilot_config;          // Adaptive pilot placement
-    uint32_t pilot_spacing = 2;        // Legacy: pilot every N carriers (when use_pilots=true)
-    bool use_pilots = false;           // Legacy: false = all carriers are data (for DQPSK)
+    // Pilot grid for frequency-selective channel estimation: use_pilots / pilot_spacing, set
+    // per session by link adaptation (ofdm_link_adaptation::recommendedPilotSpacing).
+    // pilot_config is not read by the modem.
+    PilotConfig pilot_config;
+    uint32_t pilot_spacing = 2;        // pilot every N carriers (when use_pilots=true)
+    bool use_pilots = false;           // false = all carriers are data
     bool scattered_pilots = true;      // Rotate pilot positions each symbol
 
     // Initial modulation/coding (will adapt)
@@ -418,16 +416,14 @@ struct ModemStats {
 };
 
 // The production OFDM configuration (ModemEngine and the GUI app install it; link adaptation
-// then sets the session's modulation, rate and pilot grid). The other presets (conservative,
-// turbo with a 256QAM the OFDM band never carried, high_throughput) had no user and were deleted
-// 2026-12-05.
+// then sets the session's modulation, rate and pilot grid).
 namespace presets {
 
 inline ModemConfig balanced() {
     ModemConfig cfg;  // Inherits 1024 FFT, 59 carriers, no pilots (link adaptation enables them)
     cfg.cp_mode = CyclicPrefixMode::MEDIUM;    // 96 samples = 2.00 ms at 1024 FFT
     // Coherent: the OFDM band carries no differential modulation (ofdm_link_adaptation::
-    // ofdmCarriedModulation). Until 2026-12-05 this said DQPSK and the waveform ran QPSK.
+    // ofdmCarriedModulation).
     cfg.modulation = Modulation::QPSK;
     cfg.code_rate = CodeRate::R1_2;            // R1/2 for typical conditions
     cfg.speed_profile = SpeedProfile::BALANCED;
@@ -444,7 +440,7 @@ inline ModemConfig narrowbandOFDM() {
     cfg.sample_rate = 48000;
     cfg.center_freq = 1500;
     cfg.cp_mode = CyclicPrefixMode::MEDIUM; // 192 samples = 4.0ms at 2048 FFT
-    cfg.modulation = Modulation::QPSK;      // Coherent since 2026-11-10 (the band carries no DQPSK)
+    cfg.modulation = Modulation::QPSK;      // Coherent (the band carries no DQPSK)
     cfg.code_rate = CodeRate::R1_4;         // Most robust
     cfg.use_pilots = true;
     cfg.pilot_spacing = 10;                 // Will be adjusted by PilotConfig

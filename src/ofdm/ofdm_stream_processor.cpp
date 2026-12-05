@@ -46,8 +46,8 @@ void OFDMDemodulator::Impl::beginEvmSnrFrame() {
 void OFDMDemodulator::Impl::finalizeAndResetEvmSnr() {
     // Radio-agnostic decision-directed EVM SNR: finalize THIS pass's
     // gain-corrected EVM (S_dd, S_ee, S_de) before its caller can publish frame
-    // metrics.  The old lifecycle finalized frame j when frame j+1 began, which
-    // made the log one frame late and left the group tail unfinalized at callback.
+    // metrics.  Finalizing frame j when frame j+1 begins would make the log one
+    // frame late and leave the group tail unfinalized at callback.
     if (evm_carrier_count_ > 0) {
         last_evm_snr_db_ = currentEvmSnrDb();
         last_evm_snr_valid_ = true;
@@ -193,7 +193,7 @@ float OFDMDemodulator::getLastPilotSymbolMeanCV() const {
 }
 
 void OFDMDemodulator::setWienerChannelParams(float doppler_hz, float delay_spread_s) {
-    // Sanity-bound to the same ranges the env knobs accept; ignore implausible values.
+    // Sanity-bound (Doppler below 10 Hz, delay spread below 10 ms); ignore implausible values.
     if (doppler_hz > 0.0f && doppler_hz < 10.0f &&
         delay_spread_s > 0.0f && delay_spread_s < 0.01f) {
         impl_->wiener_doppler_hz_override_ = doppler_hz;
@@ -369,8 +369,8 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
     }
 
     // === PHASE 1b: Process training symbols for channel estimation ===
-    // Even for differential modulation (DQPSK), we need channel estimation on
-    // fading channels where different carriers experience different attenuation.
+    // The LTS gives the frame's initial per-carrier channel estimate (on fading channels
+    // different carriers experience different attenuation).
     //
     // estimateChannelFromLTS uses toBaseband() which advances the mixer,
     // so we don't need to advance it separately here.
@@ -451,11 +451,8 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
         const auto& bb = impl_->toBaseband(sym_samples);
         const auto& fd = impl_->extractSymbol(bb, 0);
 
-        // Per-symbol pilot tracking: update channel estimate from pilot observations.
-        // For differential modes: update only |H| (magnitude) to track fading depth,
-        // while keeping phase frozen from LTS. This gives MMSE accurate amplitude
-        // scaling without corrupting the differential phase relationship.
-        // For coherent modes: full H update (magnitude + phase).
+        // Per-symbol pilot tracking: update the channel estimate (magnitude and phase)
+        // from the pilot observations (OFDM is coherent-only).
         if (!impl_->pilot_carrier_indices.empty()) {
             impl_->updateChannelEstimate(fd);
         }

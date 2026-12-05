@@ -578,9 +578,9 @@ void TNCSession::flushDataTxBuffer() {
     }
     // The burst lock below keeps a body's tail behind its own bursted prefix. It only matters
     // while that prefix is still in the modem: once the backlog is 0 every burst byte is
-    // acknowledged, so a short message sent now cannot overtake it. Until 2026-11-29 the lock
-    // lasted the whole connection, and every short message after a bulk went as a file
-    // transfer: two frames and ~1.5 s more airtime for 30 bytes (TNC Good 15 dB, 20 seeds).
+    // acknowledged, so a short message sent now cannot overtake it. A lock for the whole
+    // connection would send every short message after a bulk as a file transfer: two frames and
+    // ~1.5 s more airtime for 30 bytes (TNC Good 15 dB, 20 seeds).
     if (bulk_burst_started_ && modem_.getTxBackloggBytes() == 0) {
         bulk_burst_started_ = false;
     }
@@ -712,11 +712,10 @@ void TNCSession::emitWrong() {
 
 void TNCSession::emitVersion() {
     if (cmd_emit_) {
-        // pat-vara's pubsub dispatches incoming lines by prefix, and its
-        // Version() subscribes to lines starting with "VERSION" or "WRONG".
-        // The legacy Mercury-style "VARA version ... registered" banner
-        // matches neither, so Pat hangs (or logs "got a vara command I
-        // wasn't expecting"). Lead with "VERSION " so pat-vara's
+        // The Pat host driver dispatches incoming lines by prefix, and its
+        // Version() subscribes to lines starting with "VERSION" or "WRONG";
+        // any other banner leaves Pat hanging (or logging an unexpected
+        // command). Lead with "VERSION " so the driver's
         // strings.TrimPrefix(str, "VERSION ") yields the version.
         cmd_emit_(std::string("VERSION ") + kProjectUltraVersion + "\r");
     }

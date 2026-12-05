@@ -25,7 +25,7 @@ namespace protocol {
 
 bool Connection::rateSwitchCarriesAnchor(uint8_t target_rung) const {
     if (negotiated_mode_ != WaveformMode::OFDM_NARROW) return false;
-    // The 500 Hz light group start was lost cold at AWGN 0 dB and acquired at 3 dB (GUI, 500 Hz IF
+    // The 500 Hz light group start is lost cold at AWGN 0 dB and acquired at 3 dB (500 Hz IF
     // filter): the floor of cold acquisition on the 2048/21 grid, on the same in-band scale as the
     // narrowband latent table.
     constexpr float kNarrowColdAcquisitionFloorDb = 3.0f;
@@ -86,7 +86,7 @@ void Connection::onBurstGroupReceived(uint16_t group_seq, const std::vector<Byte
     // graded per-group decode headroom [0,1] is MEASURED (streaming_burst_interleave:
     // 1 - worst_CW_LDPC_iters/80). Record it so (a) BRAVO's Adapt bar shows it — the sender's
     // bar is fed via applyAdaptiveRateFeedback(), which the RECEIVER never runs — and (b) the
-    // next tone-burst ack carries it back to ALPHA in rate_hint (the loop the unification cut).
+    // next tone-burst ack carries it back to ALPHA in rate_hint.
     if (quality >= 0.0f) {
         last_group_quality_ = quality;
     }
@@ -106,18 +106,15 @@ void Connection::onBurstGroupReceived(uint16_t group_seq, const std::vector<Byte
     noteFollowOfdmDelivery(all_ok ? static_cast<int>(group_size)
                                   : std::popcount(static_cast<uint32_t>(frame_mask)));
     noteRxOfdmGroupForFollow(all_ok || frame_mask != 0);
-    // RX-RATE-CMD Phase 2 (ULTRA_RX_RATE_CMD): refresh the receiver's standing rung
-    // command BEFORE the ARQ emits this group's tone-burst ACK (endGroupReceiveAndAck
-    // below) so the verdict rides THIS ACK — the crater is visible to the sender one
-    // whole escape-detection cycle (~2×RTO) earlier than its own zero-progress
-    // evidence. Hard no-op while the knob is OFF.
     // RX-AUTHORITY: compute the receiver's ABSOLUTE rung verdict for this group BEFORE
-    // its ACK emits — the command rides THIS ACK.
+    // the ARQ emits its tone-burst ACK (endGroupReceiveAndAck below), so the command
+    // rides THIS ACK — the crater is visible to the sender one whole escape-detection
+    // cycle (~2×RTO) earlier than its own zero-progress evidence.
     // Delivered fraction for the goodput-graded crater predicate: frame_mask
     // bits are the DELIVERED frames of this group (the full-crater arm below
     // reads mask==0 as zero delivered), so popcount/group_size is the measured
     // per-group delivery. Only meaningful with a known group size — pass -1
-    // otherwise so the predicate keeps its legacy binary form.
+    // otherwise so the predicate keeps its binary form.
     const uint8_t delivered_frames = static_cast<uint8_t>(
         std::min<unsigned>(std::popcount(frame_mask), group_size));
     const float delivered_fraction =
@@ -133,8 +130,8 @@ void Connection::onBurstGroupReceived(uint16_t group_seq, const std::vector<Byte
     if (!all_ok && frame_mask == 0) {
         rx_level_low_streak_ = 0;
     }
-    // BURST-AWARE ACK: this callback IS the group boundary the operator pointed to —
-    // "whatever ALPHA sends as a burst, BRAVO must ack, it knows the group ended."
+    // BURST-AWARE ACK: this callback IS the group boundary — whatever ALPHA sends as a
+    // burst, BRAVO acks, because it knows the group ended.
     // Bracket the group's frames so arq_ suppresses its per-frame ack heuristic
     // (which can't ack a sub-window burst) and emits EXACTLY ONE tone-burst ack for
     // the whole burst at the end — cumulative base + hole bitmap, every burst.
@@ -142,16 +139,15 @@ void Connection::onBurstGroupReceived(uint16_t group_seq, const std::vector<Byte
     // indicator (group #, X decoded / Y group size from frame_mask). Set this BEFORE
     // processing the frames: if this group completes the file, the file-received
     // callback (setFileReceivedCallback -> burst_activity_ = {}) fires DURING
-    // processArqFrame and must WIN. Previously this block ran after the loop and
-    // re-activated the indicator post-completion, so it kept flashing "received
-    // group X/Y" after the "File Received" toast (looked like an extra/late group).
+    // processArqFrame and must WIN; set after the loop, it would re-activate the
+    // indicator post-completion ("received group X/Y" after the "File Received" toast).
     {
         unsigned decoded = 0;
         for (uint16_t m = frame_mask; m; m &= (m - 1)) ++decoded;      // popcount = X
         // Y = the REAL group size from the descriptor (modem passes burst_group_size).
-        // The old bit-length-of-frame_mask trick UNDERCOUNTS when the group's TRAILING
+        // The bit-length of frame_mask UNDERCOUNTS when the group's TRAILING
         // frame(s) fail (a failed frame is a 0 bit, so it's invisible to bit-length) —
-        // e.g. a 3-frame group with seq 2 faded showed "2/2" instead of "2/3". Fall
+        // e.g. a 3-frame group with seq 2 faded reads "2/2" instead of "2/3". Fall
         // back to that heuristic only if group_size wasn't supplied (group_size==0).
         unsigned group_bits = 0;
         for (uint16_t m = frame_mask; m; m >>= 1) ++group_bits;        // bit-length
@@ -212,8 +208,8 @@ void Connection::onBurstGroupReceived(uint16_t group_seq, const std::vector<Byte
     tone_ack_group_complete_context_ = false;
     tone_ack_alc_group_context_ = false;
     tone_ack_group_has_decoded_data_context_ = false;
-    // WAITING-REBASE voice (BUG-UNANCHORED-SILENCE-ESCAPE, design §5.3, gated on
-    // ULTRA_RX_RATE_CMD): checked AFTER the frames processed — if THIS group carried
+    // WAITING-REBASE voice (BUG-UNANCHORED-SILENCE-ESCAPE, design §5.3): checked
+    // AFTER the frames processed — if THIS group carried
     // the era base, the interregnum just ended and no voice is needed. While it
     // holds, the ARQ suppressed the group ack above (total ack silence by design),
     // so this is the receiver's ONLY utterance: a tone burst with rung_cmd=3 whose
@@ -224,9 +220,9 @@ void Connection::onBurstGroupReceived(uint16_t group_seq, const std::vector<Byte
     if (arq_.rxWaitingRebase() &&
         on_transmit_tone_burst_ack_) {
         ultra::waveform::tone_burst_ack::ToneBurstAckPayload voice;
-        // This is an event identity, not the descriptor's transport group_seq.
-        // Unified BURST_HEADER currently carries group_seq=0 for every physical
-        // group, which made the sender dedup every voice after the first one.
+        // This is an event identity, not the descriptor's transport group_seq,
+        // which does not distinguish voice events: keyed on it, the sender would
+        // dedup every voice after the first one.
         // Allocate once at the distinct group-outcome boundary; the front end's
         // cached RF repeat reuses this already-stamped payload unchanged.
         voice.group_seq = rebase_voice_event_seq_;
@@ -409,8 +405,8 @@ void Connection::onFrameReceived(const Bytes& frame_data,
     // A new call during the re-ACK grace after the peer closed: the caller has finished the old
     // session (a station whose ACK faded retries DISCONNECT, it does not call), so the grace ends
     // and the CONNECT is handled as a call to an idle station. Dropped here, a station that hung up
-    // and redialed waited out the whole ~24 s grace plus a CONNECT retry (TNC reconnect: 31 s
-    // second connects against 15 s, BUG-REDIAL-WAITS-OUT-GRACE).
+    // and redialed would wait out the whole ~24 s grace plus a CONNECT retry
+    // (BUG-REDIAL-WAITS-OUT-GRACE).
     if (header.type == v2::FrameType::CONNECT && peerClosedGraceActive()) {
         LOG_MODEM(INFO, "Connection: CONNECT during the peer-close grace - ending the grace for "
                         "the new call");
@@ -451,8 +447,8 @@ void Connection::onFrameReceived(const Bytes& frame_data,
     LOG_MODEM(DEBUG, "Connection: Received %s seq=%d from hash 0x%06X",
               v2::frameTypeToString(header.type), header.seq, header.src_hash);
 
-    // DISCONNECT is a 20-byte control frame (one hardened codeword). The ConnectFrame form no
-    // station has sent since bc102c4e is not accepted (its receive path was deleted 2026-12-05).
+    // DISCONNECT is a 20-byte control frame (one hardened codeword); a ConnectFrame-form
+    // DISCONNECT is not accepted.
     if (header.type == v2::FrameType::DISCONNECT) {
         if (auto ctrl = v2::ControlFrame::deserialize(frame_data)) {
             handleDisconnect(*ctrl, src_call);
@@ -643,7 +639,7 @@ void Connection::noteAnchoredBurstNoGroup(bool payload_seen) {
     // next ACK, cumulative, reports it). Those gates cannot stop it: the
     // backstop fires as the resend keys, before the resend has produced any decoder evidence,
     // and the energy CCA does not see a marginal burst (busy = 6 dB over the floor; a 5 dB
-    // signal reads 6.2 dB) - every GUI backstop at ITU Good 5 dB keyed 0.85 s into the resend.
+    // signal reads 6.2 dB) - at ITU Good 5 dB an unwithheld backstop keys 0.85 s into the resend.
     // The group is unknown (its descriptor is what was lost): the last group this end framed
     // stands for it, the window before any. The ACK's airtime is the LONGEST staircase rung: the
     // frontend picks the duration at keying time from its own median of in-band readings, which
@@ -924,12 +920,11 @@ void Connection::configureArqForCurrentDataMode() {
         // fully radio-correct generalization; this airtime-scaled guard is the targeted fix.)
         // Compute the receiver tone-burst partial-SACK hold ONCE and feed it to BOTH the
         // receiver (setToneBurstPartialSackDelayMs) AND the sender's ACK RTO budget
-        // (computeMCDPSKAckTimeoutMs) — otherwise the sender's deadline omits the hold the
-        // receiver actually applies, times out before the ACK round-trip completes, and
-        // blind-resends the whole window (BUG-MCDPSK-FILE-COMPLETION: the resulting doubled
-        // airtime means the FINAL file chunk is never reached in-session -> never finalizes).
-        // Previously the RTO was passed arq_.getSackDelay() = 30 ms carrier-sense coalesce,
-        // NOT this ~6.4 s hold.
+        // (computeMCDPSKAckTimeoutMs, ~6.4 s, not the 30 ms carrier-sense coalesce) —
+        // otherwise the sender's deadline omits the hold the receiver actually applies,
+        // times out before the ACK round-trip completes, and blind-resends the whole window
+        // (BUG-MCDPSK-FILE-COMPLETION: the doubled airtime means the FINAL file chunk is
+        // never reached in-session -> never finalizes).
         const uint32_t sack_hold_ms = connection_policy::mcDpskPartialSackHoldMs(timing);
         arq_.setToneBurstPartialSackDelayMs(sack_hold_ms);
         const uint32_t ack_timeout_ms = connection_policy::computeMCDPSKAckTimeoutMs(
@@ -1145,11 +1140,10 @@ void Connection::appendSilentSingletonDescriptorPad(std::vector<Bytes>& frames) 
         return header.valid && !header.is_control;
     }();
     if (!data_singleton) return;
-    // Every OFDM burst transport. On 500 Hz (since 2026-12-03, two frames per burst) the lone
-    // resend after a lost ACK is common, and its full-anchor frame reached a WARM receiver as a
-    // group-start marker: it accumulated for a second member, abandoned the "burst" with no
-    // descriptor and no CRC tail, and sent no ACK - three resends unanswered, 60-77 s per stall
-    // (GUI, Good 15 dB, the fixed-rung arm).
+    // Every OFDM burst transport. On 500 Hz (two frames per burst) the lone resend after a lost
+    // ACK is common, and a lone full-anchor frame reaches a WARM receiver as a group-start marker:
+    // it accumulates for a second member, abandons the "burst" with no descriptor and no CRC tail,
+    // and sends no ACK - resends go unanswered, 60-77 s per stall at Good 15 dB.
     const bool after_silence = connection_policy::silentSingletonCarriesDescriptor(
         isOFDMMode(negotiated_mode_) && on_transmit_burst_ != nullptr,
         frames.size(), coherentRungIndexFor(data_modulation_, data_code_rate_),
@@ -1160,8 +1154,8 @@ void Connection::appendSilentSingletonDescriptorPad(std::vector<Bytes>& frames) 
         rung_switch_unconfirmed_);
     // 500 Hz: EVERY lone data frame. Its receiver is WARM after nearly every group (no structure
     // acquisition: it waits for the next group's light LTS), and a full-anchor singleton read as a
-    // group-start marker was abandoned unanswered whether it followed a silent round or a NACK
-    // (GUI 2026-12-03, Moderate 15: 70 s on one frame). As a two-frame group it takes the
+    // group-start marker is abandoned unanswered whether it follows a silent round or a NACK
+    // (Moderate 15: 70 s on one frame). As a two-frame group it takes the
     // descriptor path. Costs one pad frame per lone round (~1 round in 8 at 15 % FER).
     const bool narrow_singleton =
         negotiated_mode_ == WaveformMode::OFDM_NARROW && on_transmit_burst_ != nullptr;
@@ -1274,8 +1268,6 @@ size_t Connection::prepareUnifiedBurstWindow() {
     // A turn built here is a warm group: an ACK-revealed repair and a wideband rung switch go
     // without a group-start anchor (flushBurstBuffer; rateSwitchCarriesAnchor is false off
     // 500 Hz). Only the RTO path anchors, and it sizes its own group (transmitFrameBatch).
-    // Until 2026-12-04 a repair turn and a switch turn reserved a second 1.2 s chirp here -
-    // the chirp-per-group mode's rule - and went out a frame short of the key-down ceiling.
     return burstAirtimeBudgetFrames(arq_.getWindowSize(), /*force_full_group_start=*/false);
 }
 
@@ -1515,7 +1507,7 @@ void Connection::flushStagedArqTimeoutBatch() {
     if (obsolete) {
         std::vector<Bytes> canceled;
         canceled.swap(staged_timeout_batch_);
-        // A legacy synchronized MODE_CHANGE keeps the old ARQ identities live while
+        // A synchronized MODE_CHANGE keeps the old ARQ identities live while
         // control-plane agreement is pending. Suspend exactly these expired intents so
         // repeated ticks cannot burn retries or launch DATA under the control exchange.
         // Successful regrid invalidates them by exact identity; give-up resumes them.
@@ -1648,10 +1640,9 @@ void Connection::transmitFrameBatch(const std::vector<Bytes>& frame_data_list,
     }
 
     // A timed-out burst is resent as a WHOLE RE-INTERLEAVED BURST on one anchor —
-    // NOT as N standalone full-anchor frames (the old SR-ARQ "standalone repair
-    // anchors" path, §14.20 throw). Standalone repair frames threw away the
-    // cross-frame burst interleaving (so the resend had no fade diversity and was
-    // just as likely to fail on the next fade) AND paid N chirp anchors instead of
+    // NOT as N standalone full-anchor frames (§14.20). Standalone repair frames would
+    // throw away the cross-frame burst interleaving (so the resend has no fade diversity
+    // and is just as likely to fail on the next fade) AND pay N chirp anchors instead of
     // one — the dominant goodput sink on Good fading. encodeBurstLight re-interleaves
     // the group, so the resend gets fresh fade diversity at ~1/N the preamble cost.
     //
@@ -1661,8 +1652,7 @@ void Connection::transmitFrameBatch(const std::vector<Bytes>& frame_data_list,
     // miss the RX side ALREADY arms expect_full_anchor=1 ("waiting for a full chirp on the
     // resend", §16.4 escalation). Resending with light-LTS again just re-misses the same
     // preamble; a full chirp re-acquires deterministically. Costs ~1.4 s extra airtime ONLY
-    // on resends (rare) — first-attempt groups keep warm light-LTS (+goodput). Restores the
-    // pre-unification reliability coupling the merge dropped when it hardcoded this to false.
+    // on resends (rare) — first-attempt groups keep warm light-LTS (+goodput).
     LOG_MODEM(INFO, "Connection: Resending ARQ timeout-repair as re-interleaved burst of %zu frames (full anchor)",
               physical_frames.size());
     on_transmit_burst_(physical_frames, burstWindowAnchorWord(),

@@ -369,7 +369,7 @@ size_t StreamingDecoder::mcDpskFullFirstFrameSamples() const {
         if (const auto* mc = dynamic_cast<const MCDPSKWaveform*>(waveform_.get())) {
             // Long enough for the longest frame the peer may send at any rung above 16-FSK, at
             // every geometry hypothesis (16-FSK-F's half-length frame is a few symbols longer than
-            // DBPSK's was; DQPSK's is shorter). A 16-FSK frame (the bottom rung) is about twice as
+            // a DBPSK frame; DQPSK's is shorter). A 16-FSK frame (the bottom rung) is about twice as
             // long; the decoder waits for it only after the frame failed at every other rung with
             // energy in its data section (mc_mfsk_lookahead_pending_), so no faster frame waits
             // longer.
@@ -480,8 +480,8 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
     // the other MC-DPSK ladder geometries'. A sender whose OFDM burst went unacknowledged falls back
     // to the follow's down target (ROBUST_MID: 3 codewords) whatever its MC-DPSK geometry was
     // before; a receiver that never decoded that OFDM burst still listens at the session's
-    // geometry (Robust: 4 codewords) and heard nothing again (GUI ITU Good 5 dB seed 49: 13 resends,
-    // 22 s each, every one a chirp at 20 dB with no decode).
+    // geometry (Robust: 4 codewords), so it tries both (on one session-geometry hypothesis alone
+    // GUI ITU Good 5 dB seed 49 heard 13 resends, 22 s each, every one a chirp at 20 dB, no decode).
     const auto codeword_hypotheses = mcDpskCompactCodewordHypotheses();
     auto attempt = [&](const std::vector<float>& bits, int& decoded_cw) {
         for (const int cw : codeword_hypotheses) {
@@ -581,8 +581,8 @@ bool StreamingDecoder::mcDpskUpperRungMarginTest(const std::vector<float>& frame
     }
     // In-band noise power P (through the reference FIR, noise bandwidth B = inBandNoiseBandwidthHz)
     // is a one-sided PSD of P/B; white noise of variance v at 48 kHz has PSD v/24000. Adding (f-1)x
-    // the PSD: v = (f-1) P 24000/B. (Until 2026-12-01 B was a nominal 2900 Hz: the test added 0.46 dB
-    // less noise than its margin.)
+    // the PSD: v = (f-1) P 24000/B (the FIR's own B, not a nominal 2900 Hz, which would add
+    // 0.46 dB less noise than the margin).
     double inband_power =
         static_cast<double>(sync_noise_ref_rms_) * static_cast<double>(sync_noise_ref_rms_);
     const double margin_db = static_cast<double>(
@@ -1076,9 +1076,8 @@ DecodeResult StreamingDecoder::decodeMCDPSKFrameImpl(const std::vector<float>& s
     result.frame_type = hdr.type;
 
     // A one-codeword control frame (ACK, NACK, TURNOVER, DISCONNECT, ...). A header naming more
-    // codewords, or a DATA frame, is no MC-DPSK frame since 2026-12-04: the v2 DATA codeword chain
-    // (decoded codeword by codeword here, its partial decodes repaired by DATA_REPAIR) lost its
-    // last sender, and a session's DATA rides compact frames (INV-MCDPSK-FRAME-001).
+    // codewords, or a DATA frame, is no MC-DPSK frame: no sender emits a v2 DATA codeword chain,
+    // and a session's DATA rides compact frames (INV-MCDPSK-FRAME-001).
     if (hdr.total_cw != 1 || v2::isDataFrame(hdr.type)) {
         LOG_MODEM(INFO, "[%s] MC-DPSK: %s header declares %d CWs - no such MC-DPSK frame",
                   log_prefix_.c_str(), v2::frameTypeToString(hdr.type), hdr.total_cw);

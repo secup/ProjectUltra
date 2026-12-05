@@ -7,7 +7,7 @@
 namespace ultra {
 namespace ofdm {
 
-// WITHIN-FRAME CHANNEL MOTION (2026-12-04, the 500 Hz steadiness test, connection_policy::
+// WITHIN-FRAME CHANNEL MOTION (the 500 Hz steadiness test, connection_policy::
 // withinFrameSteady). Fed each pilot reading |h| with the LOGICAL carrier it sits on; reports the
 // power-weighted normalized lag-1 autocovariance of every carrier's successive readings,
 //     sum_k w_k (E[|h_t| |h_t-1|] - mean_k^2) / mean_k^2,   w_k = mean_k^2.
@@ -18,8 +18,8 @@ namespace ofdm {
 // different |H| (a filtered static band would read as motion).
 // A frame "holds still" when its motion is no more than a 1 dB amplitude dip: 1 - 10^(-1/20) (the 500 Hz
 // steadiness test, connection_policy::steadyMaxTemporalCv). NOT a Doppler-prior input: |H| is blind to
-// a residual-CFO phase rotation, and a 0.1 Hz prior on "still" frames took wideband AWGN 17 dB 16QAM
-// R3/4 from 89 to 63 decoded frames of 100 (2026-12-04, reverted).
+// a residual-CFO phase rotation, and a 0.1 Hz prior on "still" frames takes wideband AWGN 17 dB 16QAM
+// R3/4 from 89 to 63 decoded frames of 100.
 
 class CarrierMotionAccumulator {
 public:

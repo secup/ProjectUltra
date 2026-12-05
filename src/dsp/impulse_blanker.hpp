@@ -2,11 +2,11 @@
 // Impulse blanker for the received audio (INV-RX-BLANKER-001).
 //
 // Why. Atmospheric noise (QRN) and some man-made noise reach the receiver as short bursts (1-5 ms)
-// tens of dB over the band's Gaussian floor. Measured on web SDR recordings (2026-12-01): a quiet
-// daytime 20m band had 3 events per minute over 6 sigma, an 80m evening band in a southern summer
-// ~1000 per minute up to 48 sigma. Every LLR in the modem assumes Gaussian noise, and an OFDM FFT
-// spreads one burst over every carrier of its symbol: the 80m noise cost 8-33 % of throughput at
-// 20..0 dB on the GUI gate, and its bursts fooled the connect pick (the floor-referenced SNR read
+// tens of dB over the band's Gaussian floor. On web SDR recordings a quiet daytime 20m band has
+// 3 events per minute over 6 sigma, an 80m evening band in a southern summer ~1000 per minute up
+// to 48 sigma. Every LLR in the modem assumes Gaussian noise, and an OFDM FFT spreads one burst
+// over every carrier of its symbol: unblanked, the 80m noise costs 8-33 % of throughput at
+// 20..0 dB on the GUI gate, and its bursts fool the connect pick (the floor-referenced SNR reads
 // 8 dB at a true 0 dB, the bursts' amplitude swings read as fading) into OFDM at 0 dB.
 //
 // What. Against a slow envelope of |x| (the mean magnitude of what normally arrives: signal plus
@@ -20,9 +20,9 @@
 //    chirp or 16-FSK tone peaks at pi/2 its mean magnitude, peak-controlled OFDM at ~3.
 //  - Guard: 0.4/B either side (B = the narrowest common IF filter, 2.4 kHz: 8 samples, 0.17 ms),
 //    about half the main lobe 1/(2B) of the filter's impulse response - the time a burst stays near
-//    its peak after the radio's filter. Wider cuts signal, not burst: on the GUI gate (2026-12-01)
-//    a 2.5/B guard blanked 15 % of a power-line noise's samples and halved the throughput there,
-//    1/B still cost 14 %, while 0.4/B was neutral on it and best on atmospheric noise.
+//    its peak after the radio's filter. Wider cuts signal, not burst: on the GUI gate
+//    a 2.5/B guard blanks 15 % of a power-line noise's samples and halves the throughput there,
+//    1/B still costs 14 %, while 0.4/B is neutral on it and best on atmospheric noise.
 //  - Envelope: a 85 ms time constant (>> a burst, << a fade), updated with each 10 ms block's mean
 //    magnitude clipped at 3x the envelope, so bursts barely lift it.
 //  - Level step: a block whose MEDIAN magnitude exceeds 2x the envelope is a new level (a station

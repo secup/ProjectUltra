@@ -827,10 +827,10 @@ void DiagnosticsRecorder::cleanupStorage() {
     }
 
     // A session is a directory sessions/<id>/ (audio/, config/, events/, system/) plus, beside it,
-    // its journal and summary files session-<utc>-<first 6 hex of id>.jsonl / .txt. Until 2026-12-05
-    // only the two files were ever evicted and the directories - the session audio - stayed
-    // forever: 27,653 sessions, 44 GB on a developer machine (BUG-DIAG-SESSION-DIRS-NEVER-PRUNED).
-    // Eviction removes the whole session; the current one is always kept. A journal whose
+    // its journal and summary files session-<utc>-<first 6 hex of id>.jsonl / .txt. Eviction removes
+    // the whole session, directory included - evicting only the two files leaves the session audio
+    // forever (BUG-DIAG-SESSION-DIRS-NEVER-PRUNED: 44 GB on a developer machine); the current one is
+    // always kept. A journal whose
     // directory is gone (older layout) is a session of its own.
     struct SessionCandidate {
         fs::path dir;

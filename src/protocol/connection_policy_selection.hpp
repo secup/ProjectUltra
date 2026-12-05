@@ -190,7 +190,7 @@ inline LadderRung mcDpskLadderRung(float snr_db, ChannelClassification channel, 
     switch (channel) {
         case ChannelClassification::AWGN:
         case ChannelClassification::GOOD:
-            // On the rig (MPG@9, round-trip-safe window=3) DQPSK matched DBPSK reliability
+            // On the rig (MPG@9, round-trip-safe window=3) DQPSK matches DBPSK reliability
             // at ~2x goodput across effective connect-SNR ~2.4-9 dB. The +2.5 dB
             // differential BPSK->QPSK geometry margin is an AWGN bound and
             // over-penalizes DQPSK on FADING, where ARQ means only the good-fade frames
@@ -225,7 +225,7 @@ inline LadderRung mcDpskLadderRung(float snr_db, ChannelClassification channel, 
     // 0/20, both 20/20 at -10 -> ~-11; ITU Good 16-FSK-F carries more at -10 (6 vs 10 of 20 at half
     // the rate) and the same at -12 (1 vs 2) -> ~-12. Moderate and Poor are unmeasured and use the
     // Good value. The receiver's rate commands move the session from there in either direction.
-    // (The constant names keep "Dbpsk" from when DBPSK was the middle rung.)
+    // ("Dbpsk" in the names: the middle rung runs at DBPSK's rate.)
     constexpr float kDbpskCrossoverAwgnDb = -11.0f;   // channel SNR, measured (above)
     constexpr float kDbpskCrossoverFadingDb = -12.0f;
     const float mfsk_below_db =

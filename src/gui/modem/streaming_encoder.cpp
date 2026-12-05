@@ -900,7 +900,7 @@ std::vector<float> StreamingEncoder::encodePing() {
 std::vector<float> StreamingEncoder::encodeToneBurstAck(
     const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload,
     uint32_t symbol_ms) {
-    // PHY_ADAPTATION_DESIGN §15 step 4c. Build the tone-burst ACK audio by
+    // PHY_ADAPTATION_DESIGN §15. Build the tone-burst ACK audio by
     // delegating to the standalone ToneBurstEncoder. Local instance: encoder
     // state is just a phase accumulator that wraps every ~850 ms (one burst),
     // so there's no benefit to caching across calls and a fresh instance
@@ -1060,8 +1060,6 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
         // chunk to that capacity (Connection::currentDataPayloadCapacity) and re-cuts on any
         // geometry change, so a frame that does not fit, or DATA outside a session (no addresses
         // to seed its CRC), is a caller bug: REFUSED (empty result, the caller sends nothing).
-        // Until 2026-12-04 such a frame went out as a v2 codeword chain, the only producer of the
-        // per-codeword repair path (DATA_REPAIR, codeword NACKs), deleted with it.
         if (tx_data.size() >= 3 && v2::isDataFrame(static_cast<v2::FrameType>(tx_data[2]))) {
             if (!mc_dpsk_compact_frames_.load(std::memory_order_relaxed)) {
                 LOG_MODEM(ERROR, "[%s] MC-DPSK DATA outside a session (no addresses): %zu bytes "
@@ -1081,9 +1079,8 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
         }
 
         // A 20-byte frame here is a control frame (v2::isControlFrame): DATA was refused or sent
-        // compact above. It is encoded as-is. (A v2 DATA chain's total_cw patch used to run here and,
-        // with a hand-written type list that missed TURNOVER / TURN_REQUEST / FILE_CANCEL, rewrote
-        // their payload bytes 0 and 3-4.)
+        // compact above. It is encoded as-is: no header field is patched (a patch keyed on a
+        // hand-written type list would rewrite the payload of any control type it missed).
         const bool is_control_frame =
             tx_data.size() == v2::ControlFrame::SIZE &&
             v2::isControlFrame(static_cast<v2::FrameType>(tx_data[2]));

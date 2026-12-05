@@ -1692,10 +1692,10 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
     // A perturbation-produced wrong codeword is random code-space output; never
     // search around it.
     if (perturbed_cws == 0) {
-        // Bit-flip salvage remains deliberately removed: a syndrome-valid wrong
-        // LDPC codeword differs by at least the code distance, while the old
-        // CRC-syndrome search delivered a byte-corrupt file. Re-decoding an entire
-        // CW under four deterministic factors is the only fallback.
+        // Deliberately no bit-flip salvage: a syndrome-valid wrong LDPC codeword
+        // differs by at least the code distance, so a CRC-syndrome search around
+        // it delivers a byte-corrupt file. Re-decoding an entire CW under four
+        // deterministic factors is the only fallback.
         static constexpr std::array<float, 4> recovery_factors = {
             0.75f, 0.625f, 0.5f, 0.875f};
         for (float factor : recovery_factors) {

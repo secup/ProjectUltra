@@ -186,17 +186,17 @@ void StreamingDecoder::noteDopplerCoherenceSnapshot(DecodeResult& result,
         const char* cls = confident_good ? "GOOD"
                                          : (confident_mod ? "MODERATE/POOR" : "uncertain");
         // ADAPTIVITY_AUDIT Case #2: de-pessimize the Wiener correlation model ONLY on a
-        // confident Good (slower 0.1 Hz / 0.5 ms keeps more pilot history -> better
+        // confident Good (slower 0.1 Hz / 1 ms keeps more pilot history -> better
         // estimate). Uncertain / Moderate keep the env-aware Moderate-HF default — and the
         // per-group demod rebuild resets the override, so we never strand a stale Good.
         // 1 ms, not ITU Good's 0.5 ms path spacing: two paths tau apart decorrelate in frequency
         // like a uniform profile ~sqrt(3) tau wide (CTest WienerInterpolator: at 0.5 ms the MSE
-        // on an ITU Good channel is 2.5x that at 1 ms; this override was 0.5 ms until 2026-12-03).
+        // on an ITU Good channel is 2.5x that at 1 ms).
         if (confident_good) waveform_->setWienerChannelParams(0.1f, 1.0e-3f);
-        // Stage A (read-only): the scale-invariant coherence-AREA verdict, logged alongside the
-        // legacy lag-1 score for live cross-platform validation (the area is the radio-agnostic
-        // discriminator; threshold ~0.19, hysteresis enter 0.20/exit 0.12 — see
-        // docs/SCALE_INVARIANT_COHERENCE_DISC_2026_06_20.md). NOT yet consumed — Stage B/C wire it.
+        // Read-only: the scale-invariant coherence-AREA verdict, logged alongside the lag-1
+        // score for live cross-platform validation (the area is the radio-agnostic
+        // discriminator; hysteresis kCoherenceAreaEnterGood/ExitGood, connection_policy_channel.hpp
+        // — see docs/SCALE_INVARIANT_COHERENCE_DISC_2026_06_20.md). No decision reads it.
         const float area = doppler_coherence_.coherenceArea();
         const char* acls = (area >= protocol::connection_policy::kCoherenceAreaEnterGood) ? "GOOD"
                          : (area <  protocol::connection_policy::kCoherenceAreaExitGood) ? "MOD/POOR"
@@ -443,9 +443,9 @@ void StreamingDecoder::searchForSync() {
     }
     acceptDetectedSync(ctx);
 
-    // The acceptance callback is allowed to trigger a lifecycle transition.
-    // It used to run before the generation check above; keep the same safety
-    // contract after delaying the callback until the training position is live.
+    // The acceptance callback is allowed to trigger a lifecycle transition, and it
+    // runs after the generation check above (once the training position is live),
+    // so the generation is checked again.
     if (reset_generation_.load() != ctx.gen_at_start) {
         LOG_MODEM(INFO,
                   "[%s] searchForSync: ABORTED - reset() called by sync acceptance",
@@ -550,8 +550,8 @@ void StreamingDecoder::planSyncSearch(SyncSearchAttempt& ctx, size_t preamble) {
             : 0;
     // A 500 Hz data group whose descriptor announced a full chirp (a resend, a mode switch) is
     // found on that chirp: the structure detector has few known cells on the 21-carrier grid and
-    // missed the first frame behind the chirp (GUI Good 10 dB, chirp-less 500 Hz groups: the resend
-    // group completed past the sender's timeout, three resends in a row).
+    // misses the first frame behind the chirp (GUI Good 10 dB: the resend group completed past the
+    // sender's timeout, three resends in a row).
     const bool announced_narrow_chirp =
         mode_ == protocol::WaveformMode::OFDM_NARROW && sync_controller_.announced_chirp_anchor_;
     ctx.structure_anchor_search =
@@ -734,13 +734,12 @@ void StreamingDecoder::runSyncDetectors(SyncSearchAttempt& ctx) {
         light_sync_candidate_window_samples);
 
     if (ctx.use_light_search) {
-        // §7 C3 Phase 3b: the connected-data light-LTS DETECTION + acceptance + §16.4 escalation
-        // now lives on the controller (detectConnectedLightSync); the decoder passes its current
-        // waveform + the search window and fires the data-sync-accepted callback on success.
+        // The connected-data light-LTS DETECTION + acceptance + §16.4 escalation live on the
+        // controller (detectConnectedLightSync); the decoder passes its current waveform + the
+        // search window and fires the data-sync-accepted callback on success.
         // The window's ABSOLUTE start: the WARM position gate compares it with the absolute
-        // next-expected sample. The ring position passed here until 2026-12-02 matched it only
-        // until the 50 s ring first wrapped, so the gate never fired after the first 50 s of a
-        // session (BUG-POSITION-GATE-RING-VS-ABS).
+        // next-expected sample; a ring position matches it only until the 50 s ring first wraps
+        // (BUG-POSITION-GATE-RING-VS-ABS).
         ctx.found = sync_controller_.detectConnectedLightSync(
             waveform_.get(), ctx.search_buffer.data(), ctx.search_buffer.size(),
             ctx.search_start_abs,
@@ -768,7 +767,7 @@ void StreamingDecoder::runSyncDetectors(SyncSearchAttempt& ctx) {
             ctx.sync_result, CORR_DETECT_THRESHOLD);
 
         if (!ctx.found && ctx.use_full_ofdm_anchor_search) {
-            // §7 C3 Phase 3b: the full-anchor light-LTS fallback (the §16 phase-5 trace +
+            // The full-anchor light-LTS fallback (the §16 phase-5 trace +
             // detectDataSync + control-threshold evaluation + streak update + weak-accept) lives on
             // the controller; the decoder passes its waveform + the search window and fires the
             // data-sync-accepted callback on success.
@@ -1060,16 +1059,15 @@ void StreamingDecoder::noteChirpSpanPowerSample(const SyncSearchAttempt& ctx) {
                 static_cast<double>(sync_noise_ref_rms_) *
                 static_cast<double>(sync_noise_ref_rms_);
             if (p_n > 0.0 && p_c > 2.0 * p_n) {
-                // Since INV-MCDPSK-CHIRP-PEAK-001 a sender lifts its chirp to the
-                // burst's peak: up to +6 dB over the level this sample and every
-                // consumer of it (the entry cap, the SNR sanity test, the idle SNR)
-                // were calibrated on. The training symbols are not lifted, so the
-                // chirp's excess over the training, beyond the pre-lift design ratio
-                // (old chirp at 0.5 against N carriers at 1/N: N/4, +3.0 dB for the
-                // 8-carrier wideband profile), IS the sender's lift; it comes off
-                // here, so a lifting and a pre-lift sender read alike. Measured on the
-                // GUI gate before this: the lifted reading raised the Good-6 dB entry
-                // pick to 8-codeword frames and slowed 4 of 6 fading A/B pairs.
+                // A sender lifts its chirp to the burst's peak (INV-MCDPSK-CHIRP-PEAK-001):
+                // up to +6 dB over the level this sample and every consumer of it (the
+                // entry cap, the SNR sanity test, the idle SNR) are calibrated on. The
+                // training symbols are not lifted, so the chirp's excess over the
+                // training, beyond the unlifted design ratio (a chirp at 0.5 against N
+                // carriers at 1/N: N/4, +3.0 dB for the 8-carrier wideband profile), IS
+                // the sender's lift; it comes off here, so a lifting and an unlifted
+                // sender read alike (on the GUI gate a lifted reading raises the Good-6 dB
+                // entry pick to 8-codeword frames and slows 4 of 6 fading pairs).
                 // Without a measurable training the largest lift is assumed
                 // (conservative: the cap only gets stricter). Measured chirp/training
                 // at the receiver: PING 2.97 dB pre-lift, 8.97 lifted (exact); a DBPSK
@@ -1169,7 +1167,7 @@ void StreamingDecoder::commitSyncLocked(SyncSearchAttempt& ctx) {
         // frame always goes out behind a full chirp (StreamingEncoder::encodeBurst),
         // while the frame-structure detector locks on any frame's LTS pair - after a
         // fade took a group's head, on a member in mid-burst. Treated as chirp proof,
-        // that member's decode cleared this gate and its ACK keyed into the rest of
+        // that member's decode would clear this gate and its ACK key into the rest of
         // the burst (GUI ITU Good 5 dB seed 44: anchor on the third of four frames,
         // ACK 2.3 s before the sender's key-down; the fourth frame's sync was 47 ms
         // away). The burst's last frame still ends the turn by its CRC-protected
@@ -1209,15 +1207,14 @@ void StreamingDecoder::commitSyncLocked(SyncSearchAttempt& ctx) {
               snrSourceToString(SNRSource::SYNC_QUALITY));
 
     // NOTE: Do NOT advance sync_controller_.ring_.correlation_pos_ past the frame here.
-    // It was already advanced by CORRELATION_STEP at line 323 during search.
-    // The post-decode skip at decodeCurrentFrame() line 718 handles advancing
-    // past the decoded frame when we return to SEARCHING.
+    // The search window already advanced it (SyncController::acquireSearchWindow), and the
+    // post-decode skip in decodeCurrentFrame() advances past the decoded frame when we
+    // return to SEARCHING.
     //
-    // Previously, this code jumped sync_controller_.ring_.correlation_pos_ past the entire frame,
-    // which could place it AHEAD of sync_controller_.ring_.write_pos_ in circular buffer space
-    // (especially after buffer wraps). This caused feedAudio()'s overflow
-    // check to compute unsearched ≈ buffer_size, triggering spurious
-    // buffer overflows and data loss during async decode.
+    // Jumping sync_controller_.ring_.correlation_pos_ past the entire frame here could place it
+    // AHEAD of sync_controller_.ring_.write_pos_ in circular buffer space (especially after
+    // buffer wraps), so feedAudio()'s overflow check would compute unsearched ≈ buffer_size:
+    // spurious buffer overflows and data loss during async decode.
 }
 
 // Anti-replay: a sync at the position of the last decoded frame (circular distance) is skipped.
@@ -1289,7 +1286,7 @@ float StreamingDecoder::syncCfoForAcceptedSync(SyncSearchAttempt& ctx) {
     // CFO handling: On fading channels, chirp-based CFO measurement can be corrupted
     // by multipath (peaks shift differently for up vs down chirp).
     // When connected, trust the established CFO and limit drift.
-    // §7 C-CFO-2: the chirp-CFO drift clamp now lives on the tracker — it reads its own tracked
+    // The chirp-CFO drift clamp lives on the tracker — it reads its own tracked
     // value as `known` and logs the clamp. On fading a multipath-distorted chirp can read a false
     // CFO, so the per-frame drift is clamped to the established estimate.
     // BUG-ANCHOR-CFO-KILL: the CONNECTED full-anchor re-anchor is a

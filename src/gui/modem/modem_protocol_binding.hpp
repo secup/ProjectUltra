@@ -88,7 +88,7 @@ inline void wireModemToProtocol(ModemEngine& modem,
         });
 
     // §14.27: a decoded interleaved burst delivered as a unit -> protocol burst transport
-    // (deliver-once + single GROUP_ACK). THIS is the forwarding ultra_tnc was missing.
+    // (deliver-once + one tone ACK per group), for every front end.
     modem.setBurstGroupCallback(
         [&modem, &protocol, hooks](uint16_t group_seq, const std::vector<Bytes>& frames,
                                    bool all_ok, float quality, uint16_t frame_mask,
@@ -100,7 +100,7 @@ inline void wireModemToProtocol(ModemEngine& modem,
             // handshake reading (mcdpsk_in_band, an untrusted staircase source) and the
             // fast ACK would never engage. Feed the hook from the
             // modem's per-frame decode stats — the group's logical frames updated them
-            // (frame_callback_ fires per frame, streaming_burst_interleave.cpp ~704)
+            // (frame_callback_ fires per frame, streaming_burst_interleave.cpp)
             // BEFORE this group callback. Must run BEFORE onBurstGroupReceived: that
             // call emits THIS group's tone-burst ACK, whose duration reads the
             // cache. Data payload is not re-forwarded (the protocol gets the frames
@@ -139,9 +139,9 @@ inline void wireModemToProtocol(ModemEngine& modem,
             // frame path and are handshake-stale during burst transfers; the honest
             // live sources are the decoder's lock-free per-frame atomics.
             if (modem.hasLastOFDMBroadbandSNR()) {
-                // kOfdmLegacyAnchorScaleOffsetDb: the rung anchors were measured
-                // on the earlier OFDM estimator scale — compensate until the
-                // anchor table is re-measured (see connection_policy.hpp).
+                // kOfdmLegacyAnchorScaleOffsetDb maps the reading onto the older
+                // OFDM estimator scale; no rate decision reads this value
+                // (connection_policy_connect_snr.hpp).
                 protocol.setBurstChannelObservation(
                     modem.getLastOFDMBroadbandSNR() +
                         protocol::connection_policy::kOfdmLegacyAnchorScaleOffsetDb,
@@ -157,11 +157,6 @@ inline void wireModemToProtocol(ModemEngine& modem,
                                           group_size, geometry_proven);
         });
 
-    // DESC-SWITCH Phase 1: a mode-hop BURST_HEADER
-    // descriptor -> protocol follow-through (RX-side applyDataMode: window/timers/
-    // chunk capacity track the sender's announced mode; NO MODE_CHANGE ACK fires).
-    // Same decoder-thread -> engine-mutex class as the
-    // burst-group forwarding above.
     modem.setAnchoredBurstNoGroupCallback(
         [&protocol](bool payload_seen) {
             protocol.onAnchoredBurstNoGroup(payload_seen);
@@ -181,10 +176,8 @@ inline void wireModemToProtocol(ModemEngine& modem,
         [&protocol](int cw_count) { protocol.noteRxMcDpskGeometry(cw_count); });
     // PHY_MASK_V1 (negotiated in CONNECT_ACK): the carrier-LDPC interleaver spreads each OFDM
     // codeword across the carriers, on the encoder AND every decoder. It changes the bit order on
-    // the air, so both stations must switch it together. This lived in the GUI's app.cpp alone:
-    // ultra_tnc never switched it on, so every OFDM data frame between a GUI and a TNC failed both
-    // ways at any SNR (16 turbo iterations, no decode) while GUI<->GUI and TNC<->TNC sessions
-    // worked; the session survived only by falling back to MC-DPSK (BUG-TNC-PHY-MASK-NOT-WIRED).
+    // the air, so both stations must switch it together: wired here, in the binding every front
+    // end shares, so a GUI<->TNC session agrees on it (BUG-TNC-PHY-MASK-NOT-WIRED).
     protocol.setPhyMaskV1NegotiatedCallback(
         [&modem](bool enabled) { modem.setCarrierLdpcInterleaver(enabled); });
     // Compact MC-DPSK DATA frames: the session's addresses, set on every CONNECTED entry.
@@ -215,6 +208,10 @@ inline void wireModemToProtocol(ModemEngine& modem,
     // A control reply goes out on the waveform its request arrived on (BUG-REPLY-ON-WRONG-WAVEFORM).
     modem.setRxFrameWaveformCallback(
         [&protocol](bool mcdpsk, Modulation mod) { protocol.noteRxFrameMcDpsk(mcdpsk, mod); });
+    // DESC-SWITCH: a mode-hop BURST_HEADER descriptor -> protocol follow-through (RX-side
+    // applyDataMode: window/timers/chunk capacity track the sender's announced mode; NO
+    // MODE_CHANGE ACK fires). Same decoder-thread -> engine-mutex class as the burst-group
+    // forwarding above.
     modem.setDescriptorModeChangeCallback(
         [&protocol](Modulation mod, CodeRate rate, int cw_per_frame) {
             protocol.onDescriptorModeChange(mod, rate, cw_per_frame);
@@ -230,11 +227,9 @@ inline void wireModemToProtocol(ModemEngine& modem,
             protocol.onAcceptedOFDMDataSync(sync_correlation);
         });
 
-    // §15: tone-burst ACK detections from the always-on monitor -> protocol. Connection
+    // §15: tone-burst ACK detections from the monitor -> protocol. Connection
     // matches against the in-flight burst group and either advances (ACK) or triggers a
-    // fast resend (NACK). THIS is the other half ultra_tnc was missing (the GROUP_ACK
-    // reverse path), so its sender never learned a group landed and retransmitted to the
-    // retry cap.
+    // fast resend (NACK).
     // CRC-12 validates the wire bits, not whether those bits can describe the
     // sender's current ARQ window. Gate each CRC-valid timing candidate before the
     // monitor commits/disarms so a strong impossible collision cannot hide a weaker

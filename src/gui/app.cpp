@@ -574,8 +574,8 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
             if (s == "r3_4") return CodeRate::R3_4;
             return CodeRate::R1_4;
         };
-        // OFDM data is coherent: QPSK, 8PSK, 16QAM, 32QAM (the old DQPSK default is not an
-        // OFDM modulation any more and fell back to QPSK inside the waveform).
+        // OFDM data is coherent: QPSK, 8PSK, 16QAM, 32QAM (DQPSK is not an OFDM modulation;
+        // anything unrecognized monitors QPSK).
         auto parseMod = [](const std::string& s) -> Modulation {
             if (s == "8psk" || s == "qam8") return Modulation::QAM8;
             if (s == "16qam" || s == "qam16") return Modulation::QAM16;
@@ -761,7 +761,7 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
                                              int /*mc_dpsk_num_carriers*/,
                                              int /*mc_dpsk_samples_per_symbol*/,
                                              bool snr_is_wire) {
-        // BUG-MC-RETRY-SPURIOUS fix 4: the protocol layer just COMMITTED a data
+        // BUG-MC-RETRY-SPURIOUS: the protocol layer just COMMITTED a data
         // mode. If the (mod, rate, cw) tuple actually changed, bump the data-mode
         // generation — any CCA/serialize-deferred DATA-class audio rendered under
         // the old generation is now provably undecodable by the peer (wrong
@@ -830,8 +830,8 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
         char link_snr_text[24];
         // Lock-free LAST-VALID atomics, not the stats-queue snapshot: the queue's
         // has_ofdm flag is per-drained-result and a control decode (the MODE_CHANGE
-        // frame itself!) clears it right before this line renders — measured still
-        // "(wire)" mid-transfer on the first fix attempt.
+        // frame itself!) clears it right before this line renders, which would show
+        // "(wire)" mid-transfer.
         if (modem_.hasLastOFDMBroadbandSNR() &&
             std::isfinite(modem_.getLastOFDMBroadbandSNR())) {
             snprintf(link_snr_text, sizeof(link_snr_text), "%.1f dB (lts)",
@@ -1520,9 +1520,8 @@ void App::appendRxLogLineNow(const std::string& msg) {
         }
     }
     // Mirror every operator-visible Message Log line into the GUI log file so
-    // the log file is a strict superset of the on-screen message box. Without
-    // this, lines like [MESSAGE], [FILE], [RX ...] and status notifications
-    // appeared only in the UI and were never written to disk.
+    // the log file is a strict superset of the on-screen message box (lines like
+    // [MESSAGE], [FILE], [RX ...] and status notifications included).
     if (!operator_log_file_suppressed_) {
         guiLog("%s", line.c_str());
     }
@@ -2665,8 +2664,8 @@ void App::tickScenario() {
     //   1. send the chat message (if any),
     //   2. once the message TX has drained, start the file transfer (if any),
     //   3. mark the sequence dispatched so the disconnect phase can arm.
-    // message and file are no longer mutually exclusive — this exercises the
-    // real operator flow of chatting and then sending a file on one link.
+    // A message and a file may both run — this exercises the real operator
+    // flow of chatting and then sending a file on one link.
     const int message_target = std::max(1, options_.auto_message_count);
     if (state == protocol::ConnectionState::CONNECTED) {
         if (!scenario_connected_seen_) {
@@ -2989,7 +2988,7 @@ void App::deferTxSamples(const std::vector<float>& samples, const char* context,
                    context ? std::string(context) : std::string("TX audio"),
                    in_qso_data,
                    earliest_flush});
-    // Fix 4: this audio was rendered under the CURRENT data mode — stamp it so a
+    // This audio was rendered under the CURRENT data mode — stamp it so a
     // later mode commit invalidates it (purgeStaleDeferredDataTx).
     deferred_tx_.back().data_mode_gen =
         data_mode_generation_.load(std::memory_order_acquire);
@@ -3005,13 +3004,12 @@ void App::deferTxSamples(const std::vector<float>& samples, const char* context,
 }
 
 void App::purgeStaleDeferredDataTx() {
-    // BUG-MC-RETRY-SPURIOUS fix 4 (stale CCA-deferred TX guard). Forensic fact
-    // (rig E1): a data burst rendered at R3/4/epoch-0 was CCA-deferred at 149.990,
-    // the mode committed to R2/3 at 152.757, and the stale audio was flushed anyway
-    // at 160.670-169.652 — 9.0 s of airtime the peer could not decode (wrong
-    // rate/geometry) on a half-duplex channel where every second of TX is the ONLY
-    // second of link time. Dropping is strictly better: the ARQ still owns the
-    // un-ACKed frames and re-renders them at the committed mode on its next refill.
+    // Stale CCA-deferred TX guard (BUG-MC-RETRY-SPURIOUS). A data burst rendered at one
+    // mode, CCA-deferred across a mode commit and flushed anyway is airtime the peer cannot
+    // decode (wrong rate/geometry; on the rig 9.0 s of it) on a half-duplex channel where
+    // every second of TX is the ONLY second of link time. Dropping is strictly better: the
+    // ARQ still owns the un-ACKed frames and re-renders them at the committed mode on its
+    // next refill.
     // Only DATA-class entries (in_qso_data) are eligible — control audio
     // (MODE_CHANGE, ACKs, tone bursts) never enters the deferred queue while
     // connected (see queueRealTxSamples), and pre-connection probes carry
@@ -3894,7 +3892,7 @@ void App::renderCompactChannelStatus(const LoopbackStats& stats, Modulation data
         ImGui::ProgressBar(snr_normalized, ImVec2(-1, 16), snr_text);
         ImGui::PopStyleColor();
 
-        // §14.36 Phase 5c adaptive-rate observability: pre-FEC decode headroom
+        // §14.36 adaptive-rate observability: pre-FEC decode headroom
         // (quality 0..1; we show it as a green→red bar + the % "headroom") plus
         // the most recent adaptive action ("rate R3/4 -> R2/3 (q=0.18)" / "hold
         // R3/4 (q=0.85)").
@@ -3988,7 +3986,7 @@ void App::renderCompactChannelStatus(const LoopbackStats& stats, Modulation data
                            (arq.retransmissions > 0) ? ImVec4(0.9f, 0.8f, 0.3f, 1.0f) :
                            ImVec4(0.7f, 0.7f, 0.7f, 1.0f);
         // Two compact lines so every counter is visible in the narrow left panel
-        // (TextColored does not wrap, so the old single line clipped nack/dupACK/fail).
+        // (TextColored does not wrap; a single line clips nack/dupACK/fail).
         char arq_l1[128];
         snprintf(arq_l1, sizeof(arq_l1), "ARQ retx:%d to:%d fast:%d",
                  arq.retransmissions, arq.timeouts, arq.retransmissions_fast_hole);
