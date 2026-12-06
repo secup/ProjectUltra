@@ -1641,10 +1641,10 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     if (reset_doppler_coherence) {
         last_physical_snr_valid_.store(false);
         last_physical_snr_db_.store(0.0f);
-        std::lock_guard<std::mutex> lk(physical_ring_mutex_);
-        physical_ring_count_ = 0;
-    }
-    if (reset_doppler_coherence) {
+        {
+            std::lock_guard<std::mutex> lk(physical_ring_mutex_);
+            physical_ring_count_ = 0;
+        }
         // A connection reset ends the call (BUG-STICKY-NARROWBAND-DETECTION). Not the turnaround's
         // echo-clear reset(false): it runs between a narrowband PING's PONG and its CONNECT.
         endCallBandwidthLocked();

@@ -1344,8 +1344,6 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
         if (result.success) {
             // Substantive peer-TX evidence (see stampRxSubstantive).
             stampRxSubstantive();
-        }
-        if (result.success) {
             ++logical_ok;
             // Mask width = the tone-burst wire mask width (16);
             // frames past it can't be selectively acked (window/group sizing keeps

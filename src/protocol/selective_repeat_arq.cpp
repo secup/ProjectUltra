@@ -2171,9 +2171,6 @@ void SelectiveRepeatARQ::abortPendingTx(bool force_move_epoch_bump) {
     tx_in_flight_ = 0;
     if (dropped_payload) {
         ++tx_abort_generation_;  // in-flight frames abandoned (txAbortGeneration)
-    }
-
-    if (dropped_payload) {
         tx_epoch_ = static_cast<uint8_t>((tx_epoch_ + 1) & 0x3);
         LOG_MODEM(WARN, "SR-ARQ: MOVE-EPOCH bumped to %u on pending-TX abort%s",
                   tx_epoch_, force_move_epoch_bump ? " (terminal failure)" : " (regrid)");

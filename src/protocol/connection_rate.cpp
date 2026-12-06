@@ -292,10 +292,8 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
     // the startup probe's two full-group gate.
     if (geometry_known) {
         latent_ctl_.observe(cur, k, M);
-    }
-    // This group's frames join the effective-SNR window (and calibrate its margin against what
-    // they delivered). Consumed once per group.
-    if (geometry_known) {
+        // This group's frames join the effective-SNR window (and calibrate its margin against what
+        // they delivered). Consumed once per group.
         evm_selector_.observeGroup(cur, burst_obs_frame_evm_db_, k, M, burst_obs_frame_carriers_);
     }
     burst_obs_frame_evm_db_.clear();

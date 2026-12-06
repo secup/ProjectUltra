@@ -38,7 +38,10 @@ the tone-ACK table's AWGN 100 ms branch (`kAck100msAwgnEdgeDb`; its measured -6 
 is the 50 ms rung's start, so the band was empty, as its comment said: the branch and the constant are
 gone, the measurement stays in the comment), an always-true `result.success` after the burst CFO-step
 retry's failure return, and an always-empty `dst` in the handshake status line. `ctest -LE slow`
-129/129, replay IDENTICAL.
+129/129, replay IDENTICAL. Five pairs of adjacent blocks under one unchanged condition were merged
+(the latent and EVM group observations, the ARQ abort's generation and epoch bumps, the decoder
+reset's physical ring and call bandwidth - the ring's lock still released before the bandwidth -, a
+burst member's success bookkeeping, the singleton DATA window and its ACK listen arm).
 
 ## 2026-12-06: A connected MC-DPSK decoder drops an OFDM anchor's lock at once (BUG-LISTENER-LOCKS-OFDM-CHIRP)
 

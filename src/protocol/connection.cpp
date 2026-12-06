@@ -108,12 +108,9 @@ Connection::Connection(const ConnectionConfig& config)
             const uint32_t queue_delay_ms = noteDataBurstKeydown({data});
             explicit_timeout_ms =
                 finalizeUnifiedBurstWindow({data}, queue_delay_ms);
-        }
-
-        // Arm before handing the frame to the host: transport callbacks are allowed to
-        // synchronously loop an ACK back into the protocol. The modeled timeout already
-        // includes the small encode/queue latency.
-        if (!unified_group_is_buffering && expects_data_ack) {
+            // Arm before handing the frame to the host: transport callbacks are allowed to
+            // synchronously loop an ACK back into the protocol. The modeled timeout already
+            // includes the small encode/queue latency.
             armToneBurstAckListenWindow(explicit_timeout_ms);
         }
         // A payload that fits one frame is the whole physical turn (startPayloadNow submits it
