@@ -9,11 +9,6 @@
 
 namespace ultra::diagnostics {
 
-struct BundleFile {
-    std::string archive_path;
-    std::filesystem::path source_path;
-};
-
 struct BundleBuildInput {
     std::filesystem::path output_path;
     std::filesystem::path staging_dir;

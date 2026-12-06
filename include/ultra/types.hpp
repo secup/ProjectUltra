@@ -152,14 +152,6 @@ enum class CyclicPrefixMode : uint8_t {
     LONG = 2,    // base 64 samples (1.33ms @512) -> 128 / 2.67ms @1024 - strong multipath
 };
 
-// Speed profiles balancing throughput vs robustness
-enum class SpeedProfile : uint8_t {
-    CONSERVATIVE,  // Maximize reliability, lower speed
-    BALANCED,      // Good balance for typical HF
-    TURBO,         // Maximum speed for good conditions
-    ADAPTIVE,      // Auto-select based on measured SNR
-};
-
 // FEC code rates
 enum class CodeRate : uint8_t {
     R1_4,   // 1/4 - most redundancy
@@ -224,7 +216,6 @@ struct ModemConfig {
     // getCyclicPrefix() computes base_cp * (fft_size/512) = 48*2 = 96. ITU Poor has a 2.0 ms
     // second path, so production runs at ZERO CP margin there.
     CyclicPrefixMode cp_mode = CyclicPrefixMode::MEDIUM;
-    uint32_t symbol_guard = 0;         // No extra guard needed with longer CP
 
     // Pilot grid for frequency-selective channel estimation: use_pilots / pilot_spacing, set
     // per session by link adaptation (ofdm_link_adaptation::recommendedPilotSpacing).
@@ -235,7 +226,6 @@ struct ModemConfig {
     // Initial modulation/coding (will adapt)
     Modulation modulation = Modulation::QPSK;
     CodeRate code_rate = CodeRate::R1_2;
-    SpeedProfile speed_profile = SpeedProfile::BALANCED;
 
     // Output amplitude scaling
     // OFDM raw output has very low RMS (~0.01) due to FFT spreading
@@ -255,11 +245,6 @@ struct ModemConfig {
     // Default 0 = no CFO. Set to e.g. ±20 Hz for testing CFO tolerance.
     float tx_cfo_hz = 0.0f;
 
-    // ARQ settings
-    uint32_t frame_size = 256;         // Bytes per frame
-    uint32_t max_retries = 8;          // Max retransmissions
-    uint32_t arq_timeout_ms = 2000;    // ACK timeout
-
     // Helper to get actual cyclic prefix length
     // CP scales with FFT size to maintain similar ratio
     uint32_t getCyclicPrefix() const {
@@ -277,7 +262,7 @@ struct ModemConfig {
 
     // Calculate symbol duration in samples
     uint32_t getSymbolDuration() const {
-        return fft_size + getCyclicPrefix() + symbol_guard;
+        return fft_size + getCyclicPrefix();
     }
 
     // Calculate symbol rate
@@ -320,11 +305,8 @@ enum class FrameType : uint8_t {
 
 // Statistics
 struct ModemStats {
-    uint64_t bytes_sent = 0;
-    uint64_t bytes_received = 0;
     uint64_t frames_sent = 0;
     uint64_t frames_received = 0;
-    uint64_t frames_retransmitted = 0;
     uint64_t frames_failed = 0;
     float throughput_bps = 0.0f;
     float current_snr_db = 0.0f;
@@ -343,7 +325,6 @@ inline ModemConfig balanced() {
     // ofdmCarriedModulation).
     cfg.modulation = Modulation::QPSK;
     cfg.code_rate = CodeRate::R1_2;            // R1/2 for typical conditions
-    cfg.speed_profile = SpeedProfile::BALANCED;
     return cfg;
 }
 
@@ -369,7 +350,6 @@ inline ModemConfig narrowbandOFDM() {
     // sweeps cost 1.1 s of each ~14 s burst. The narrowband MC-DPSK handshake chirp (dual-listen,
     // mc_dpsk_presets::narrowband) keeps its 1000 ms sweeps.
     cfg.chirp_duration_ms = 500.0f;
-    cfg.speed_profile = SpeedProfile::CONSERVATIVE;
     return cfg;
 }
 

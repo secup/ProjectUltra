@@ -10,6 +10,22 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: cleanup: struct fields nothing reads
+
+**What was there.** `ModemConfig`'s "ARQ settings" (`frame_size`, `max_retries`, `arq_timeout_ms`: the ARQ
+reads its own `ARQConfig`), `speed_profile` with its `SpeedProfile` enum (written by the two presets, read by
+nothing), `symbol_guard` (0 everywhere; the modulator's guard loops never ran), `ModemStats::bytes_sent` /
+`bytes_received` / `frames_retransmitted`, `ARQConfig::turnaround_ms` / `rx_buffer_size`,
+`SyncResult::snr_estimate`, `CodeParams::num_check_rows` (always `parity_bits`), and the unused
+`diagnostics::BundleFile`. Each name appeared only at its declaration (or its writes) in src, include,
+tools and tests.
+
+**What changed.** Deleted; `getSymbolDuration()` is `fft_size + CP`. Two comments that named
+`symbol_guard` updated (`symbol_timing_contract.hpp`, `ofdm_link_adaptation.hpp`).
+
+**Proof.** 3d2c94ed plus this change: ctest 129/129; the replay corpus decodes the same frame sequence as
+before in every bundle.
+
 ## 2026-12-06: Every chirp search runs the FFT correlation - the down-chirp search near a window's end no longer misses weak or offset chirps (BUG-CHIRP-TD-COARSE-GRID)
 
 **What broke.** `ChirpSync::detectChirpTemplate` sent buffers under two templates (48000 samples wideband)

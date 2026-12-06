@@ -78,7 +78,6 @@ ModemConfig makeConfig(Modulation mod, CodeRate rate) {
     cfg.sample_rate = 48000;
     cfg.center_freq = 1500.0f;
     cfg.cp_mode = CyclicPrefixMode::MEDIUM;  // production; the grid is CP-independent
-    cfg.symbol_guard = 0;
     cfg.modulation = mod;
     cfg.code_rate = rate;
     cfg.use_pilots = true;

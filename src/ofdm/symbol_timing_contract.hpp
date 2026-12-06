@@ -20,7 +20,7 @@
 //              setAbsoluteTrainingPosition() (waveform/ofdm_chirp_waveform.cpp).
 //     T        number of training symbols before the data payload.
 //     s        frame-relative data-symbol index, 0-based.
-//     S        symbol stride = fft_size + cyclic_prefix + symbol_guard
+//     S        symbol stride = fft_size + cyclic_prefix
 //              (ModemConfig::getSymbolDuration(), include/ultra/types.hpp).
 //     CP       cyclic prefix, skipped at the head of each symbol before the FFT
 //              (OFDMDemodulator::Impl::extractSymbol, channel_equalizer_baseband.cpp).

@@ -48,7 +48,6 @@ ModemConfig makeWideChirpConfig() {
     cfg.sample_rate = 48000;
     cfg.center_freq = 1500.0f;
     cfg.cp_mode = CyclicPrefixMode::LONG;
-    cfg.symbol_guard = 0;
     cfg.modulation = Modulation::QPSK;
     cfg.code_rate = CodeRate::R1_2;
     cfg.use_pilots = true;

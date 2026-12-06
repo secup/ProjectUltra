@@ -173,8 +173,8 @@ inline int bitsPerOFDMSymbol(int total_carriers,
 // samples_per_symbol is supplied by the caller from IWaveform::getSamplesPerSymbol().
 // That value is INVARIANT under the profile change being predicted: configure()
 // rewrites only modulation / code_rate / use_pilots / pilot_spacing, and
-// initComponents() rebuilds the modulator from the unchanged fft_size / cp_mode /
-// symbol_guard. Do NOT re-derive it locally — the modulator's value and the
+// initComponents() rebuilds the modulator from the unchanged fft_size / cp_mode.
+// Do NOT re-derive it locally — the modulator's value and the
 // config-derived fallback disagree (1120 vs 1280 at the GUI default), and only the
 // modulator's is correct for slicing.
 inline int minSamplesForCWCountExplicit(int num_cw,

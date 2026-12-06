@@ -52,7 +52,6 @@ struct SyncResult {
     // unambiguous to +-fs/(2 x symbol length) = 20.8 Hz). NaN = no own measurement.
     float measured_cfo_hz = std::numeric_limits<float>::quiet_NaN();
     float gap_error_samples = 0.0f; // Dual-chirp actual_gap - expected_gap
-    float snr_estimate = 0.0f;      // Estimated SNR from preamble
     bool has_training = false;      // True if preamble includes training sequence
 };
 
