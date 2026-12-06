@@ -10,6 +10,26 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: Dead-code sweep: 38 unused functions and the OFDM differential demappers (cppcheck whole-program)
+
+`cppcheck --enable=unusedFunction` over src, tools and tests (the whole call universe), each hit
+re-checked by a word-boundary grep (exactly one reference, the definition). Deleted:
+- **Differential demappers**, unused since the OFDM band became coherent-only (2026-12-05): the whole
+  section of `ofdm/soft_demap.hpp` (`demapDBPSK`, `demapDQPSK`, `demapD8PSK`, `extractDQPSKIdealPhase`,
+  `computeDQPSKPhaseError`, `demapDQPSKCorrected`). MC-DPSK demodulates in its own module.
+- **Unused accessors:**
+  - `Connection::peerTxReleaseMs`, `ConnectSnrPool::freshestAgeMs`;
+  - `SelectiveRepeatARQ::getAckBatchThroughMoreFrag` / `getImmediateOutOfOrderSackEnabled` /
+    `getToneBurstPartialSackDelayMs`;
+  - `WaveformAgreement::side` / `clearLaunchAck`, `SessionFadingProfile::foldedFrames`;
+  - the GUI's `codeRateValue`.
+- **TNC test hooks:** the six `ultra_tnc` `ULTRA_TNC_TESTING` hooks (`testTransmitFrame` ...), which no
+  test calls.
+- **Test helpers:** 26 test helpers nothing calls (test_connection_adaptive, test_protocol, test_rx_authority,
+  test_waveform_follow, test_audio_basic).
+
+326 lines. Behaviour-neutral by construction (nothing called them): full `ctest -LE slow`, replay corpus.
+
 ## 2026-12-06: A connected MC-DPSK decoder drops an OFDM anchor's lock at once (BUG-LISTENER-LOCKS-OFDM-CHIRP)
 
 **What broke.** In a wideband OFDM session the dual-listen MC-DPSK decoder locked every OFDM group-start

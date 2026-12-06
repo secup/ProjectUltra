@@ -271,9 +271,7 @@ struct ConnectionAdaptiveTestAccess {
     static uint64_t downCrossingMs(const Connection& c, bool receiver_side) {
         return c.followDownCrossingMs(receiver_side);
     }
-    static double ofdmBytesPerSecond(const Connection& c) { return c.followOfdmBytesPerSecond(); }
     static uint32_t ackTimeoutMs(const Connection& c) { return c.arq_.getAckTimeout(); }
-    static int maxRetries(const Connection& c) { return c.arq_.getMaxRetries(); }
     static bool putDataInFlight(Connection& c) {
         return c.arq_.sendFixedDataWithFlags(Bytes(64, 0x42), 0);
     }
@@ -320,13 +318,7 @@ struct ConnectionAdaptiveTestAccess {
     static void noteRound(Connection& c, int progress, const char* origin) {
         c.noteArqRoundOutcome(progress, origin);
     }
-    static void setZeroProgressRounds(Connection& c, int n) { c.zero_progress_rounds_ = n; }
     static void pollStuckEscape(Connection& c) { c.maybeEscapeStuckFrame(); }
-    // Frames of the current burst decoded since this end's last command (no ACK formed yet).
-    static void framesDecoded(Connection& c, int n) {
-        c.rx_mcdpsk_last_modulation_ = c.data_modulation_;
-        c.rx_mcdpsk_frames_since_command_ += n;
-    }
     static bool dualUpCommanded(const Connection& c) { return c.rx_command_.upCommanded(); }
     static void markUpCommanded(Connection& c) { c.rx_command_.markUpCommanded(); }
     static int mcDpskRungCommand(const Connection& c) { return c.mcdpsk_rate_ctl_.command(); }

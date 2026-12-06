@@ -22,7 +22,6 @@ public:
                    // data - its PRIMARY decoder is still MC-DPSK at returnMod()
     };
 
-    Side side() const { return side_; }
     bool active() const { return side_ != Side::None; }
     bool sender() const { return side_ == Side::Sender; }
     // The MC-DPSK rung the crossing left. Kept after the probation ends (as the field it replaces).
@@ -51,7 +50,6 @@ public:
     bool launchAckValid() const { return launch_ack_valid_; }
     uint8_t launchAckSeq() const { return launch_ack_seq_; }
     uint16_t launchAckMask() const { return launch_ack_mask_; }
-    void clearLaunchAck() { launch_ack_valid_ = false; }
 
 private:
     Side side_ = Side::None;

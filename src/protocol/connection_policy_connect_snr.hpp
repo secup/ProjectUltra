@@ -174,10 +174,6 @@ public:
         return clusters;
     }
 
-    uint64_t freshestAgeMs() const {
-        return count_ > 0 ? readings_[count_ - 1].age_ms : UINT64_MAX;
-    }
-
 private:
     // One pass computes both aggregates over the SAME cluster partition: the SNR
     // clustered dB-mean (returned) and the clustered fading mean (fading_out; NAN

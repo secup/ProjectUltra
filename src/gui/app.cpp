@@ -373,16 +373,6 @@ static ptt::HamlibPttMethod hamlibPttMethodFromSettings(int method) {
     }
 }
 
-static float codeRateValue(CodeRate rate) {
-    switch (rate) {
-        case CodeRate::R1_4: return 0.25f;
-        case CodeRate::R1_2: return 0.50f;
-        case CodeRate::R2_3: return 2.0f / 3.0f;
-        case CodeRate::R3_4: return 0.75f;
-        default: return 0.25f;
-    }
-}
-
 App::App() : App(Options{}) {}
 
 App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_sim) {

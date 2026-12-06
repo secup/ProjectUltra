@@ -167,15 +167,6 @@ float measurePeak(const std::vector<float>& samples) {
     return peak;
 }
 
-// Print samples in hex-like format for visual inspection
-void printSamples(const std::vector<float>& samples, size_t start, size_t count) {
-    std::cout << "  Samples[" << start << "-" << (start + count - 1) << "]: ";
-    for (size_t i = start; i < std::min(start + count, samples.size()); i++) {
-        printf("%+.3f ", samples[i]);
-    }
-    std::cout << std::endl;
-}
-
 // ============================================================================
 // SELF-TESTS (software loopback - no audio hardware)
 // ============================================================================

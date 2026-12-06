@@ -513,31 +513,6 @@ public:
         return now - last_tx_audio_ < hold;
     }
 
-#ifdef ULTRA_TNC_TESTING
-    std::vector<float> testTransmitFrame(const Bytes& data) {
-        return transmitFrame(data);
-    }
-
-    std::vector<float> testTransmitBurst(const std::vector<Bytes>& frames) {
-        return transmitBurst(frames);
-    }
-
-    std::vector<float> testTransmitPing() {
-        return transmitPing();
-    }
-
-    void testFeedAudio(const float* samples, size_t count) {
-        modem_.feedAudio(samples, count);
-    }
-
-    void testProcessDecoder() {
-        modem_.processRxBuffer();
-    }
-
-    ultra::gui::DecoderStats testDecoderStats() const {
-        return modem_.getDecoderStats();
-    }
-#endif
 
 private:
     static constexpr int kSampleRate = 48000;

@@ -165,7 +165,6 @@ public:
         pool_.clear();
         folded_ = 0;
     }
-    size_t foldedFrames() const { return folded_; }
 
     // The frame's reading against the profile of the frames decorrelated from it (on its own while
     // there are none).

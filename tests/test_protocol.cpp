@@ -293,18 +293,9 @@ public:
     }
 
     void setDropAtoB(bool drop) { drop_a_to_b_ = drop; }
-    void setDropBtoA(bool drop) { drop_b_to_a_ = drop; }
-    void dropNextFileCancelAtoB() { drop_next_file_cancel_a_to_b_ = true; }
-    void dropNextFileCancelBtoA() { drop_next_file_cancel_b_to_a_ = true; }
     void setDropDisconnectAcks(bool drop) { drop_disconnect_acks_ = drop; }
-    void setVerbose(bool v) { verbose_ = v; }
 
     int getTxCountA() const { return tx_count_a_; }
-    int getTxCountB() const { return tx_count_b_; }
-    int getTurnoverCountA() const { return turnover_count_a_; }
-    int getTurnoverCountB() const { return turnover_count_b_; }
-    int getTurnRequestCountA() const { return turn_request_count_a_; }
-    int getTurnRequestCountB() const { return turn_request_count_b_; }
     int getFileCancelCountA() const { return file_cancel_count_a_; }
     int getFileCancelCountB() const { return file_cancel_count_b_; }
     int getDisconnectCountA() const { return disconnect_count_a_; }

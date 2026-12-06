@@ -395,16 +395,12 @@ public:
     // no longer risks colliding with a per-frame preamble still in flight.
     // Leave disabled for OFDM streams, where MORE_FRAG is still the guard.
     void setAckBatchThroughMoreFrag(bool enabled) { ack_batch_through_more_frag_ = enabled; }
-    bool getAckBatchThroughMoreFrag() const { return ack_batch_through_more_frag_; }
 
     // Immediate out-of-order SACKs are the default recovery safety valve. OFDM
     // physical-hold profiles can defer in-burst hole reports until the sender's
     // burst airtime has cleared, avoiding a control turn inside DATA.
     void setImmediateOutOfOrderSackEnabled(bool enabled) {
         immediate_out_of_order_sack_enabled_ = enabled;
-    }
-    bool getImmediateOutOfOrderSackEnabled() const {
-        return immediate_out_of_order_sack_enabled_;
     }
 
     // Set max retries before giving up on a frame
@@ -426,9 +422,6 @@ public:
     // OFDM (short frames); the Connection scales it to the frame airtime for MC-DPSK.
     void setToneBurstPartialSackDelayMs(uint32_t ms) {
         tone_burst_partial_sack_delay_ms_ = std::max(1u, ms);
-    }
-    uint32_t getToneBurstPartialSackDelayMs() const {
-        return tone_burst_partial_sack_delay_ms_;
     }
 
     using ReceiveWindowAdvancedCallback = std::function<void(uint16_t base_seq, size_t window_size)>;

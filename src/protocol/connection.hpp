@@ -494,7 +494,6 @@ public:
     // audio inside the peer's release.
     void setOwnTxReleaseMs(uint32_t ms) { own_tx_release_ms_ = ms; }
     uint32_t ownTxReleaseMs() const { return own_tx_release_ms_; }
-    uint32_t peerTxReleaseMs() const { return peer_tx_release_ms_; }
     void setPeerTxReleaseCallback(std::function<void(uint32_t)> cb) {
         on_peer_tx_release_ = std::move(cb);
     }

@@ -354,13 +354,6 @@ struct ConnectionAdaptiveTestAccess {
         return c.file_transfer_.remainingTxBytes();
     }
 
-    static void acknowledgeModeChange(Connection& c) {
-        auto ack = v2::ControlFrame::makeAck("K2DEF", "W1ABC",
-                                             c.getStats().arq.acks_received + 1);
-        ack.seq = c.mode_change_seq_;
-        c.onFrameReceived(ack.serialize());
-    }
-
     static void fillArqWindow(Connection& c, size_t in_flight_frames) {
         for (size_t i = 0; i < in_flight_frames; ++i) {
             CHECK(c.arq_.sendFixedDataWithFlags(
@@ -401,10 +394,6 @@ struct ConnectionAdaptiveTestAccess {
 
     static size_t arqWindow(const Connection& c) {
         return c.arq_.getWindowSize();
-    }
-
-    static size_t arqAvailableSlots(const Connection& c) {
-        return c.arq_.getAvailableSlots();
     }
 
     static void abortArqPendingTx(Connection& c) {
@@ -454,27 +443,6 @@ struct ConnectionAdaptiveTestAccess {
         bool force_full_group_start = false) {
         return c.physicalDataRoundTiming(
             frames, force_full_group_start).ack_timeout_ms;
-    }
-
-    static uint32_t physicalRoundAirtime(
-        const Connection& c, const std::vector<Bytes>& frames,
-        bool force_full_group_start = false) {
-        return c.physicalDataRoundTiming(
-            frames, force_full_group_start).airtime_ms;
-    }
-
-    static uint32_t physicalRoundWaveformAirtime(
-        const Connection& c, const std::vector<Bytes>& frames,
-        bool force_full_group_start = false) {
-        return c.physicalDataRoundTiming(
-            frames, force_full_group_start).waveform_airtime_ms;
-    }
-
-    static uint64_t physicalRoundWaveformSamples(
-        const Connection& c, const std::vector<Bytes>& frames,
-        bool force_full_group_start = false) {
-        return c.physicalDataRoundTiming(
-            frames, force_full_group_start).waveform_samples;
     }
 
     static uint64_t physicalRoundKeyedSamples(
@@ -578,10 +546,6 @@ struct ConnectionAdaptiveTestAccess {
         c.sendNextQueuedPayloadIfReady();
     }
 
-    static void setRawDataCodeRate(Connection& c, CodeRate rate) {
-        c.data_code_rate_ = rate;
-    }
-
     static void clearArqCallsigns(Connection& c) {
         c.arq_.setCallsigns({}, {});
     }
@@ -627,25 +591,11 @@ struct ConnectionAdaptiveTestAccess {
         return c.arq_.maxInFlightRetryCount();
     }
 
-    static bool applyToneAckToArqOnly(Connection& c, uint8_t group_seq,
-                                      uint32_t bitmap, uint8_t move_epoch = 0) {
-        c.arq_.consumeAckProgress();
-        return c.arq_.onToneBurstAck(group_seq, bitmap, move_epoch);
-    }
-
-    static int arqFixedFrameCodewords(const Connection& c) {
-        return c.arq_.getFixedFrameCodewords();
-    }
-
     static void simulatePreviousBurstAired(Connection& c) {
         // These unit tests advance protocol time with tick(), not steady_clock. Clear
         // the wall-clock audio play-head between synthetic ACK turns to model the real
         // rig, where an ACK cannot arrive until the preceding burst has left the DAC.
         c.last_data_burst_end_valid_ = false;
-    }
-
-    static void forceCodeRate(Connection& c, CodeRate rate) {
-        c.config_.forced_code_rate = rate;
     }
 
     // §RETX-PACING (docs/RETX_PACING_DESIGN_2026_07_03.md) test hooks.
@@ -655,10 +605,6 @@ struct ConnectionAdaptiveTestAccess {
 
     static int zeroProgressRounds(const Connection& c) {
         return c.zero_progress_rounds_;
-    }
-
-    static uint32_t paceHoldMs(const Connection& c) {
-        return c.retx_pace_hold_ms_;
     }
 
 
@@ -707,10 +653,6 @@ struct ConnectionAdaptiveTestAccess {
         bool force_full_group_start) {
         return c.latentRateCandidateGeometryFor(
             mod, rate, force_full_group_start);
-    }
-
-    static void failFileTransfer(Connection& c) {
-        c.file_transfer_.onSendFailed();
     }
 
     static size_t currentPayloadCapacity(const Connection& c) {
@@ -812,10 +754,6 @@ struct ConnectionAdaptiveTestAccess {
 
     static void setLatentStartupProbeCleanGroups(Connection& c, int groups) {
         c.latent_startup_probe_clean_groups_ = groups;
-    }
-
-    static void setLatentStartupProbeSpent(Connection& c, bool spent) {
-        c.latent_startup_probe_spent_ = spent;
     }
 
     static void seedLatentPrior(Connection& c, float x, float sigma_db) {

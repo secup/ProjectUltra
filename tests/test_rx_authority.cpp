@@ -64,13 +64,6 @@ struct ConnectionAdaptiveTestAccess {
     static void verdict(Connection& c, bool all_ok, float quality) {
         c.updateRxAuthorityCommand(all_ok, quality);
     }
-    static void verdictFull(Connection& c, bool all_ok, float quality, bool full_crater) {
-        c.updateRxAuthorityCommand(all_ok, quality, full_crater);
-    }
-    static void verdictGraded(Connection& c, bool all_ok, float quality, bool full_crater,
-                              float delivered_fraction) {
-        c.updateRxAuthorityCommand(all_ok, quality, full_crater, delivered_fraction);
-    }
     static uint8_t rxCmd(const Connection& c) { return c.rx_authority_cmd_; }
     // GROUP-SIZE gate: drive the clean-round streak and read
     // back the frame budget the airtime ceiling allows.
@@ -108,15 +101,6 @@ struct ConnectionAdaptiveTestAccess {
     static CodeRate pendingCodeRate(const Connection& c) { return c.pending_code_rate_; }
     static void fillArq(Connection& c) {
         c.arq_.sendDataWithFlags(Bytes{0x01, 0x02, 0x03}, v2::Flags::NONE);  // one frame in flight = busy
-    }
-    // Simulate the sender obeying + the receiver adopting the standing command
-    // (the real loop moves `cur`; without this every verdict re-climbs from the
-    // same rung and dwell/one-rung assertions measure the wrong thing).
-    static void adoptCmd(Connection& c) {
-        if (c.rx_authority_cmd_ == kRungIdxNone) return;
-        const CoherentPick p = coherentRungFromIndex(c.rx_authority_cmd_);
-        c.data_modulation_ = p.mod;
-        c.data_code_rate_ = p.rate;
     }
 };
 
