@@ -136,10 +136,7 @@ private:
     // reassembles out of order → corruption. Once any chunk of the current feed has
     // bursted, force ALL remaining chunks onto the burst path. Reset per connection.
     bool bulk_burst_started_ = false;
-    // FLUSH PROBES (diagnostics): ULTRA_TNC_ACCUM_PROBE logs each flush size + route then
-    // fast-exits at the first burst (isolates the accumulation layer, no air TX);
-    // ULTRA_TNC_FLUSH_LOG just logs every flush size + route in the live path.
-    bool accum_probe_ = false;
+    // ULTRA_TNC_FLUSH_LOG (diagnostic): log every flush size + route in the live path.
     bool flush_log_ = false;
     // Idle gap meaning "the host has paused" — flush whatever remains (the sub-target
     // tail of a send, or a short message).

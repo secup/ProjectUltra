@@ -1659,7 +1659,6 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
         stats_ = DecoderStats{};
     }
 
-    sync_controller_.ring_.noise_floor_ = 0.001f;
     last_ofdm_broadband_snr_db_valid_.store(false);
     last_ofdm_broadband_snr_db_.store(0.0f);
     last_evm_snr_db_valid_.store(false);

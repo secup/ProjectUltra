@@ -290,7 +290,7 @@ frame_arrival_policy::WarmSearchWindowPlan SyncController::planWarmSearch(
 SearchWindowResult SyncController::acquireSearchWindow(
     bool use_light_search, bool connected_data_preamble, bool disconnected_mc_dpsk,
     size_t min_search, size_t data_symbol_samples,
-    size_t correlation_step, float corr_noise_threshold) {
+    size_t correlation_step) {
     SearchWindowResult result;
     std::vector<float> search_buffer;
     size_t search_start = 0;
@@ -506,23 +506,6 @@ SearchWindowResult SyncController::acquireSearchWindow(
                     std::sqrt(slice_sum / static_cast<float>(RMS_SLICE_SAMPLES)));
             }
             rms = max_slice_rms;
-        }
-
-        // Audio floor EMA: a diagnostic only (ULTRA_BURST_RMS_DIAG); it does not gate.
-        if (disconnected_mc_dpsk) {
-            float noise_floor = std::max(0.0005f, ring_.noise_floor_);
-            if (rms < corr_noise_threshold) {
-                ring_.noise_floor_ = 0.98f * noise_floor + 0.02f * rms;
-            } else {
-                ring_.noise_floor_ = 0.995f * noise_floor + 0.005f * rms;
-            }
-        } else if (connected_data_preamble) {
-            float noise_floor = std::max(0.001f, ring_.noise_floor_);
-            if (rms < noise_floor * 3.0f) {
-                ring_.noise_floor_ = 0.98f * noise_floor + 0.02f * rms;
-            } else {
-                ring_.noise_floor_ = 0.995f * noise_floor + 0.005f * rms;
-            }
         }
 
         // DIGITAL-SILENCE GATE ONLY (BUG-RX-ABSOLUTE-LEVEL, INV-RX-LEVEL-001). The correlator is the

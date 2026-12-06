@@ -1137,7 +1137,7 @@ private:
     bool processWaveformForCodewords(SampleSpan samples, int expected_codewords);
 
     // Chirp correlation confidence score, dB-scaled but not physical SNR.
-    float chirpSyncQualityDb(float correlation, float noise_floor);
+    float chirpSyncQualityDb(float correlation);
     // The multipath CFO phantom bound of the chirp the current waveform syncs on
     // (signal_policy::chirpMultipathPhantomBoundHz: 4.8 Hz wideband, 1.0 Hz for the 500 Hz OFDM
     // chirp's 500 ms sweep, 0.5 Hz for the narrowband MC-DPSK chirp's 1 s sweep).
@@ -2121,10 +2121,8 @@ private:
     static constexpr size_t CORR_INVARIANT_GUARD = 9600;    // 200ms guard to detect pointer drift
     static constexpr size_t OVERFLOW_RECOVERY_KEEP = 120000; // Keep ~2.5s newest audio when overloaded
 
-    // Constants - acquisition thresholds. CORR_NOISE_THRESHOLD gates nothing: it only shapes
-    // the diagnostic audio-floor EMA (SyncController::acquireSearchWindow); no receive decision
-    // reads an absolute level (INV-RX-LEVEL-001).
-    static constexpr float CORR_NOISE_THRESHOLD = 0.025f;   // diagnostic audio-floor EMA split
+    // Constants - acquisition thresholds (no receive decision reads an absolute level,
+    // INV-RX-LEVEL-001).
     static constexpr float CORR_DETECT_THRESHOLD = 0.15f;   // At/above = detected
 
     // Tone-burst ACK monitor, configured for production in the constructor body (armed-only,

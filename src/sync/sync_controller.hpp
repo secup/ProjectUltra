@@ -39,7 +39,7 @@ struct LightSyncAcceptance {
 // The extracted search window for one searchForSync tick. Produced by
 // acquireSearchWindow() from the controller-owned ring: the slice of audio the decoder then runs
 // detectors over, plus the warm-window geometry. ready=false ⇒ no search this tick (the caller
-// returns); the ring-state side effects (correlation_pos_ advance, noise_floor_/search_floor_
+// returns); the ring-state side effects (correlation_pos_ advance, search_floor_
 // updates) already happened inside the call.
 struct SearchWindowResult {
     bool   ready = false;
@@ -142,7 +142,7 @@ public:
     // decoder runs detectors over. Returns SearchWindowResult{ready=false} for the wait/skip ticks
     // (the ring side effects already applied). The decoder passes the inputs it derives from the
     // waveform/connection: use_light_search / connected_data_preamble / disconnected_mc_dpsk, the
-    // initial min_search, data_symbol_samples, and the step/threshold constants. This LOCKS
+    // initial min_search, data_symbol_samples, and the search step. This LOCKS
     // ring_.buffer_mutex_ internally (unlike the *Locked helpers).
     // A light-search pass whose warm cadence window is not due (frame_arrival_policy::
     // cadenceWindowDue) arms the group-start search instead (expect_full_ofdm_anchor_) and returns
@@ -150,7 +150,7 @@ public:
     SearchWindowResult acquireSearchWindow(
         bool use_light_search, bool connected_data_preamble, bool disconnected_mc_dpsk,
         size_t min_search, size_t data_symbol_samples,
-        size_t correlation_step, float corr_noise_threshold);
+        size_t correlation_step);
 
     // The connected-data light-LTS DETECTION + acceptance (the `if (use_light_search)` branch of
     // searchForSync), on a due warm cadence window only: acquireSearchWindow arms the group-start

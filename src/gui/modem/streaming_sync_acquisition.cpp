@@ -739,7 +739,7 @@ bool StreamingDecoder::acquireSyncSearchWindow(SyncSearchAttempt& ctx) {
         auto win = sync_controller_.acquireSearchWindow(
             ctx.use_light_search, ctx.connected_data_preamble, ctx.disconnected_mc_dpsk,
             ctx.min_search, ctx.data_symbol_samples,
-            CORRELATION_STEP, CORR_NOISE_THRESHOLD);
+            CORRELATION_STEP);
         if (!win.ready) return false;
         ctx.search_buffer = std::move(win.search_buffer);
         ctx.search_start = win.search_start;
@@ -1306,7 +1306,7 @@ void StreamingDecoder::commitSyncLocked(SyncSearchAttempt& ctx) {
 
     sync_cfo_ = new_cfo;
     sync_snr_ =
-        chirpSyncQualityDb(ctx.sync_result.correlation, sync_controller_.ring_.noise_floor_);
+        chirpSyncQualityDb(ctx.sync_result.correlation);
     sync_correlation_ = ctx.sync_result.correlation;
     sync_gap_error_samples_ = ctx.sync_result.gap_error_samples;
     sync_chirp_cfo_hz_ = ctx.sync_result.cfo_hz;

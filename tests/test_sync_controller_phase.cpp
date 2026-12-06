@@ -182,8 +182,7 @@ void test_load_shed_holds_at_a_late_descriptors_group() {
                                                 /*connected_data_preamble=*/true,
                                                 /*disconnected_mc_dpsk=*/false,
                                                 /*min_search=*/120000, /*data_symbol_samples=*/2240,
-                                                /*correlation_step=*/4800,
-                                                /*corr_noise_threshold=*/0.0f);
+                                                /*correlation_step=*/4800);
         CHECK(win.ready, "the search window is ready");
         if (protect) {
             // The chirp search reads a short lead before its cursor (kChirpCfoPeakLeadSamples).
@@ -228,7 +227,7 @@ void test_light_search_only_on_a_due_cadence_window() {
     auto lightPass = [&](SyncController& sc) {
         return sc.acquireSearchWindow(/*use_light_search=*/true, /*connected_data_preamble=*/true,
                                       /*disconnected_mc_dpsk=*/false, /*min_search=*/9600,
-                                      kSymbol, kStep, /*corr_noise_threshold=*/0.0f);
+                                      kSymbol, kStep);
     };
     {
         SyncController sc;
@@ -248,7 +247,7 @@ void test_light_search_only_on_a_due_cadence_window() {
         const auto win = lightPass(sc);
         CHECK(!win.ready, "missed prediction: no light window");
         CHECK(sc.expect_full_ofdm_anchor_, "missed prediction: the group-start search is armed");
-        const auto next = sc.acquireSearchWindow(false, true, false, 21800, 0, kStep, 0.0f);
+        const auto next = sc.acquireSearchWindow(false, true, false, 21800, 0, kStep);
         CHECK(next.ready && !next.used_warm_timed_window,
               "the next pass gets a group-start window at the cursor");
     }
@@ -304,8 +303,7 @@ void test_cursor_at_the_ring_origin_searches_its_backlog() {
                                             /*connected_data_preamble=*/false,
                                             /*disconnected_mc_dpsk=*/true,
                                             /*min_search=*/120000, /*data_symbol_samples=*/0,
-                                            /*correlation_step=*/4800,
-                                            /*corr_noise_threshold=*/0.0f);
+                                            /*correlation_step=*/4800);
     CHECK(win.ready, "a cursor at the ring origin with 2.6 s unsearched gets a search window");
     CHECK(win.search_start_abs <= capacity &&
               win.search_start_abs + SyncController::kSearchBacktrackSamples >= capacity,

@@ -1000,23 +1000,6 @@ float StreamingDecoder::measureBurstBlockRms(const std::vector<float>& block,
         }
         next_rms = std::sqrt(next_rms / check_len);
     }
-    // Calibration instrumentation (ULTRA_BURST_RMS_DIAG): emit per-frame the gate inputs
-    // for EVERY collected frame (kept and erased) so the relative-gate threshold can be set
-    // from the measured kept-vs-dead separation instead of an assumed constant.
-    static const bool kBurstRmsDiag = [] {
-        const char* e = std::getenv("ULTRA_BURST_RMS_DIAG");
-        return e && e[0] == '1';
-    }();
-    if (kBurstRmsDiag) {
-        const float nf = sync_controller_.ring_.noise_floor_;
-        LOG_MODEM(INFO,
-                  "[%s] burst-rms-diag frame=%zu/%d next_rms=%.5f anchor_rms=%.5f "
-                  "noise_floor=%.5f next/anchor=%.3f next/noise=%.2f",
-                  log_prefix_.c_str(), burst_soft_buffer_.size() + 1, burst_group_size,
-                  next_rms, burst_anchor_rms_, nf,
-                  burst_anchor_rms_ > 0.0f ? next_rms / burst_anchor_rms_ : 0.0f,
-                  nf > 0.0f ? next_rms / nf : 0.0f);
-    }
     return next_rms;
 }
 

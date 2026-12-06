@@ -49,7 +49,6 @@ public:
     size_t correlation_pos_ = 0;      // Current position for correlation search
     size_t search_floor_abs_ = 0;     // Earliest absolute sample search may inspect
     bool search_floor_abs_valid_ = false;
-    float noise_floor_ = 0.001f;
     // Total samples fed (per-instance). Written under the buffer mutex by the audio thread; read
     // under it for every buffer computation, and without it only for logging and progress (the
     // decode thread's search log raced: ThreadSanitizer, EngineConcurrency) - atomic for those.

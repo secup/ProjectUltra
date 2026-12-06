@@ -161,7 +161,6 @@ TNCSession::TNCSession(ModemAdapter& modem, EmitFn cmd_emit, DataOutFn data_out)
         std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(token));
         tx_temp_token_ = buf;
     }
-    accum_probe_ = std::getenv("ULTRA_TNC_ACCUM_PROBE") != nullptr;
     flush_log_ = std::getenv("ULTRA_TNC_FLUSH_LOG") != nullptr;
 }
 
@@ -601,27 +600,12 @@ void TNCSession::flushDataTxBuffer() {
     const bool route_burst =
         wire.size() > kInteractiveMaxBytes || bulk_burst_started_;
 
-    if (accum_probe_ || flush_log_) {
-        // STEP-1: report what PAT handed us at this flush. Interactive (handshake)
-        // flushes still go to the modem so the B2F proposal reaches the responder
-        // and PAT releases the body; under accum_probe_ the BODY's burst-flush is
-        // short-circuited (fast-exit). Under flush_log_ alone, nothing is forced or
-        // skipped — it just observes every flush size + route in the live path.
-        static size_t probe_flush_n = 0;
-        std::fprintf(stderr,
-            "[ACCUM-PROBE] flush #%zu: accumulated raw=%zu B, wire(after-compress)=%zu B, "
-            "route=%s\n",
-            ++probe_flush_n, data_tx_buffer_.size(), wire.size(),
-            route_burst ? "BURST" : "interactive");
+    if (flush_log_) {
+        // What the host handed us at this flush, and the route it takes.
+        static size_t flush_n = 0;
+        std::fprintf(stderr, "[FLUSH] flush #%zu: accumulated raw=%zu B, wire(after-compress)=%zu B, route=%s\n",
+                     ++flush_n, data_tx_buffer_.size(), wire.size(), route_burst ? "BURST" : "interactive");
         std::fflush(stderr);
-        if (accum_probe_ && route_burst) {
-            std::fprintf(stderr,
-                "[ACCUM-PROBE] ===== WOULD BURST: %zu wire bytes (%zu raw body bytes) as ONE "
-                "file transfer. Fast-exit before air TX. =====\n",
-                wire.size(), data_tx_buffer_.size());
-            std::fflush(stderr);
-            std::_Exit(0);
-        }
     }
 
     if (!route_burst) {

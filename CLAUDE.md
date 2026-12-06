@@ -388,7 +388,8 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
 
 - **MANDATORY: document ALL fixes/changes in `docs/CHANGELOG.md`** (what broke, what
   changed, how fixed, test verification). Track bugs in `docs/KNOWN_BUGS.md` with a
-  unique ID (BUG-XXX); move to "Fixed Bugs" when fixed. Read `docs/INVARIANTS.md`
+  unique ID (BUG-XXX); move them to `docs/KNOWN_BUGS_FIXED.md` (newest at the top) when fixed.
+  CHANGELOG entries before 2026-11 are in `docs/archive/CHANGELOG_2026_01_TO_08.md`. Read `docs/INVARIANTS.md`
   before changing critical code. Follow `docs/QUALITY_STRATEGY.md` for Tier 0/1
   changes (no fake coverage).
 

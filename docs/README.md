@@ -16,8 +16,8 @@ disagree, fix the doc in the same change.
 - [PROJECT_GOALS.md](PROJECT_GOALS.md) - mission, priorities, throughput/reliability targets, task filter.
 - [AI_COLLABORATION.md](AI_COLLABORATION.md) - how the AI contributors work together: brief format, verification gates.
 - [INVARIANTS.md](INVARIANTS.md) - rules that must not be weakened; read before changing the subsystem.
-- [KNOWN_BUGS.md](KNOWN_BUGS.md) - open bugs (unique IDs) and the fixed-bug record.
-- [CHANGELOG.md](CHANGELOG.md) - every fix and behaviour change, with its verification.
+- [KNOWN_BUGS.md](KNOWN_BUGS.md) - open bugs (unique IDs); [KNOWN_BUGS_FIXED.md](KNOWN_BUGS_FIXED.md) - the fixed-bug record.
+- [CHANGELOG.md](CHANGELOG.md) - every fix and behaviour change, with its verification (before 2026-11: [archive/CHANGELOG_2026_01_TO_08.md](archive/CHANGELOG_2026_01_TO_08.md)).
 
 ### Modem internals
 - [MODEM_INFRASTRUCTURE_MAP.md](MODEM_INFRASTRUCTURE_MAP.md) - file:line map of every stage, env knob and waveform, classified active/experimental/legacy/dead.

@@ -3269,7 +3269,7 @@ void StreamingDecoder::updateFrameArrivalAfterDecode(const FrameDecodeAttempt& c
 // HELPERS
 // ============================================================================
 
-float StreamingDecoder::chirpSyncQualityDb(float corr, float /*noise*/) {
+float StreamingDecoder::chirpSyncQualityDb(float corr) {
     float snr = (corr - 0.15f) / 0.03f;
     return std::max(-5.0f, std::min(30.0f, snr));
 }
