@@ -10,6 +10,28 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: A connected MC-DPSK decoder drops an OFDM anchor's lock at once (BUG-LISTENER-LOCKS-OFDM-CHIRP)
+
+**What broke.** In a wideband OFDM session the dual-listen MC-DPSK decoder locked every OFDM group-start
+anchor, whose dual chirp is the MC-DPSK profile's. It staged toward a CONNECT-sized span (175 104
+samples), failed every decode, and fell ~5 s behind live audio, which it then shed. Every TNC
+bulk_then_short run showed it, once per station. In that window a robust MC-DPSK frame from the peer (a
+follow fallback, a control frame) went unheard.
+
+**What changed.** `StreamingDecoder::connectedLockIsOfdmAnchor`: on a connected MC-DPSK decoder's first
+slice after a lock, the PING verdict's OFDM-anchor test (INV-PING-SPECTRAL-001 item 6). An LTS pair at
+the training start with no MC-DPSK training showing is an anchor: the lock is dropped and the search
+resumes (`advancePastFalseOFDMLock`). A real MC-DPSK frame shows its training and never runs the pair
+test (1e-3 on noise). The PING window's sizes now come from the profile's symbol length for every
+MC-DPSK lock, not only the idle PING verdict's (they defaulted to 512 samples where nothing read them).
+
+**Tests.**
+- CTest `StreamingMCDPSK`, `runConnectedMcDpskDropsOfdmAnchor`: the listener-configured decoder drops the
+  anchor's lock and decodes a robust ACK 1 s later. Without the drop the lock stays; the synchronous test
+  never falls behind real time, so the shed itself is measured on the TNC.
+- Full `ctest -LE slow` 129/129; replay corpus IDENTICAL.
+- TNC bulk_then_short at AWGN 10 and ITU Good 10, seeds 42/43 (8299427b against this): every run PASS in both arms. The listener's two sheds per run (one per station) went from 4.9-5.1 s to 0.5 s each (the first slice the verdict needs); 5-6 anchor locks dropped per run; run times equal (67-110 s against 68-104 s).
+
 ## 2026-12-06: The decoder's audio waits run on one audio clock (BUG-DECODER-WALL-CLOCK-GATES)
 
 **What was wrong.** Three StreamingDecoder gates that wait for AUDIO ran on `steady_clock`:

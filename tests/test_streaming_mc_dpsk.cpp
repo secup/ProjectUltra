@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <memory>
+#include <random>
 #include <vector>
 
 using namespace ultra;
@@ -1106,6 +1107,78 @@ bool runConnectedOFDMHalfOpenConnectFallback(bool mfsk_retry = false) {
 
 }  // namespace
 
+// BUG-LISTENER-LOCKS-OFDM-CHIRP: in a wideband OFDM session the dual-listen MC-DPSK decoder (set up as
+// ModemEngine::configureListener sets it) locks the peer's OFDM group-start anchor - its dual chirp is the
+// MC-DPSK profile's. The lock is an OFDM anchor (an LTS pair, no MC-DPSK training) and is dropped at its
+// first slice; a robust MC-DPSK control frame 1 s after the anchor is then decoded. Until 2026-12-06
+// the decoder staged toward a CONNECT-sized span on every anchor and shed ~4.9 s of audio.
+bool runConnectedMcDpskDropsOfdmAnchor() {
+    const auto rung = protocol::connection_policy::ladderRungForId(protocol::LadderRungId::ROBUST_MID);
+    MultiCarrierDPSKConfig mc = mc_dpsk_presets::robust_mid();
+    mc.num_carriers = 8;
+    mc.samples_per_symbol = 1024;
+    mc.bits_per_symbol = 1;
+
+    ModemConfig cfg = presets::balanced();
+    cfg.modulation = Modulation::QPSK;
+    cfg.code_rate = CodeRate::R1_2;
+    cfg.use_pilots = true;
+    StreamingEncoder ofdm;
+    ofdm.setMode(protocol::WaveformMode::OFDM_CHIRP);
+    ofdm.setOFDMConfig(cfg);
+    ofdm.setDataMode(Modulation::QPSK, CodeRate::R1_2);
+    ofdm.forceNextFrameFullPreamble();
+    const auto anchor = ofdm.encodeFrameLight(v2::ControlFrame::makeAck("ALPHA", "BRAVO", 7).serialize());
+
+    StreamingEncoder robust;
+    robust.setMode(protocol::WaveformMode::MC_DPSK);
+    robust.setMCDPSKConfig(mc);
+    robust.setDataMode(rung.modulation, rung.code_rate);
+    const auto control = robust.encodeFrame(v2::ControlFrame::makeAck("ALPHA", "BRAVO", 9).serialize());
+    if (anchor.empty() || control.empty()) {
+        std::cout << "FAIL: OFDM-anchor fixture produced no audio\n";
+        return false;
+    }
+
+    std::vector<float> air(24000, 0.0f);
+    air.insert(air.end(), anchor.begin(), anchor.end());
+    air.resize(air.size() + 48000, 0.0f);  // 1 s: the peer's next key-down
+    air.insert(air.end(), control.begin(), control.end());
+    air.resize(air.size() + 4 * 48000, 0.0f);
+    std::mt19937 rng(1206);
+    std::normal_distribution<float> noise(0.0f, 2e-3f);
+    for (auto& v : air) v += noise(rng);
+
+    StreamingDecoder listener;
+    listener.setLogPrefix("MC-LISTENER");
+    listener.setMode(protocol::WaveformMode::MC_DPSK, /*connected=*/true);
+    listener.setMCDPSKConfig(mc);
+    listener.setDataMode(rung.modulation, rung.code_rate);
+    listener.setFixedFrameCodewords(rung.cw_count);
+    listener.setMfskLookaheadAllowed(false);
+    int robust_acks = 0, anchor_frames = 0;
+    listener.setFrameCallback([&](const DecodeResult& r) {
+        if (!r.success) return;
+        const auto h = v2::parseHeader(r.frame_data);
+        if (h.valid && h.seq == 9) ++robust_acks;
+        if (h.valid && h.seq == 7) ++anchor_frames;
+    });
+    feedInChunks(listener, air);
+    while (listener.hasFrame()) (void)listener.getFrame();
+    if (robust_acks != 1 || anchor_frames != 0) {
+        std::cout << "FAIL: after an OFDM anchor the robust frame was decoded " << robust_acks
+                  << "x (want 1), the anchor's frame " << anchor_frames << "x (want 0)\n";
+        return false;
+    }
+    if (listener.ofdmAnchorLocksDroppedForTesting() < 1) {
+        std::cout << "FAIL: the connected MC-DPSK decoder did not drop the OFDM anchor's lock\n";
+        return false;
+    }
+    std::cout << "PASS: a connected MC-DPSK decoder drops an OFDM anchor's lock and hears the next "
+                 "robust frame\n";
+    return true;
+}
+
 // BUG-LISTENER-GATE-HOLDS-MCDPSK-ACK: in an MC-DPSK session the dual-listen OFDM decoder locks the
 // MC-DPSK burst's dual chirp and arms its provisional air gate (the longest OFDM turn after an
 // anchor). Only the OFDM decoder ever cleared it, so every MC-DPSK end-of-turn ACK waited out the
@@ -1293,6 +1366,7 @@ int main() {
     if (!runMarginTest(-4.0f, false)) return 1;
     if (!runConnectedOFDMHalfOpenConnectFallback()) return 1;
     if (!runConnectedOFDMHalfOpenConnectFallback(/*mfsk_retry=*/true)) return 1;
+    if (!runConnectedMcDpskDropsOfdmAnchor()) return 1;
     if (!runLowAmplitudePing("robust low-amplitude ping", mc_dpsk_presets::robust(),
                              0.030f)) return 1;
 

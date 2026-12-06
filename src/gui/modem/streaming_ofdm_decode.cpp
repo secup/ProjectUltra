@@ -810,8 +810,10 @@ void StreamingDecoder::preparePingWindow(FrameDecodeAttempt& ctx) {
     // initiator #27 by bare_chirp_expected_=FALSE during CONNECTING, responder by the
     // noise arm's payload test (INV-PING-SPECTRAL-001: strong high-SNR false syncs on a
     // payload show its concentration and are rejected by the same test).
+    // Every MC-DPSK lock reads its window at the profile's symbol length: the idle PING verdict, and
+    // the connected decoder's OFDM-anchor test (connectedLockIsOfdmAnchor).
     const size_t mc_dpsk_symbol_samples =
-        (ctx.allow_ping_detection && waveform_)
+        (!ctx.is_ofdm && waveform_)
             ? static_cast<size_t>(std::max(1, waveform_->getSamplesPerSymbol()))
             : 512;
     ctx.ping_training_skip = 9 * mc_dpsk_symbol_samples;
@@ -2069,7 +2071,33 @@ void StreamingDecoder::retryBurstMarkerFrameTiming(FrameDecodeAttempt& ctx) {
 // bits and would be thrown away as a false lock.
 // True when the frame is finished here (delivered, or waiting for the next stage or the 16-FSK
 // look-ahead); a lost compact DATA first frame is marked for the burst continuation.
+// BUG-LISTENER-LOCKS-OFDM-CHIRP: a connected MC-DPSK decoder - the dual-listen listener in an OFDM
+// session, or the primary while the peer crosses to OFDM - locks every wideband OFDM anchor, whose
+// dual chirp is the MC-DPSK profile's. Its training span then starts with the anchor's LTS pair and
+// carries no MC-DPSK training: the PING verdict's OFDM-anchor test (INV-PING-SPECTRAL-001 item 6,
+// Rayleigh's test on the pair, judged only where the training does not show; 1e-3 on noise). Until
+// 2026-12-06 the decoder staged toward a CONNECT-sized span, failed every decode and shed 4.9 s of
+// audio per anchor, during which a robust frame from the peer went unheard.
+bool StreamingDecoder::connectedLockIsOfdmAnchor(FrameDecodeAttempt& ctx) {
+    if (ctx.is_ofdm || !connected_ || mode_ != protocol::WaveformMode::MC_DPSK ||
+        mcDpskStageIndex() != 0) {
+        return false;
+    }
+    const frame_policy::PingGapNoise g = evaluatePingGapNoise(ctx);
+    if (!(g.measured && g.ofdm_anchor)) return false;
+    ++ofdm_anchor_locks_dropped_;
+    LOG_MODEM(INFO, "[%s] Connected MC-DPSK lock is an OFDM anchor (LTS pair z=%.1f/%.1f, no MC-DPSK "
+              "training) - dropped, re-searching",
+              log_prefix_.c_str(), g.ofdm_z, g.ofdm_threshold);
+    return true;
+}
+
 bool StreamingDecoder::decodeMcDpskFirstFrameStages(FrameDecodeAttempt& ctx) {
+    if (connectedLockIsOfdmAnchor(ctx)) {
+        advancePastFalseOFDMLock(ctx);
+        state_ = DecoderState::SEARCHING;
+        return true;
+    }
     const bool mc_staged_slice = !ctx.is_ofdm && connected_ &&
         mode_ == protocol::WaveformMode::MC_DPSK && !ctx.soft_bits.empty() &&
         ctx.requirement.mode == decode_policy::DecodeSampleMode::ControlPeek &&

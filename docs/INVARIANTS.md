@@ -1869,6 +1869,13 @@ delivery, and the connection follows the peer to the down-target geometry
 (`Connection::noteRxMcDpskGeometry`, an up-crossing it commanded counted as failed). A sender whose
 OFDM burst went unacknowledged falls back there whatever geometry the receiver still listens at
 (BUG-MCDPSK-FALLBACK-GEOMETRY-UNHEARD).
+**The MC-DPSK side drops an OFDM anchor at once (2026-12-06, BUG-LISTENER-LOCKS-OFDM-CHIRP):** a
+connected MC-DPSK decoder's first slice after a lock runs the PING verdict's OFDM-anchor test
+(INV-PING-SPECTRAL-001 item 6: an LTS pair at the training start and no MC-DPSK training,
+`StreamingDecoder::connectedLockIsOfdmAnchor`); an anchor is dropped and the search resumes, instead
+of staging toward a CONNECT-sized span and shedding ~4.9 s. A real MC-DPSK frame shows its training
+and never runs the pair test (1e-3 on noise). **Test:** `StreamingMCDPSK`
+(`runConnectedMcDpskDropsOfdmAnchor`).
 **Why:** the MC-DPSK chirp and the OFDM anchor chirp are identical, so each decoder locks on the
 other's bursts and fails them: an OFDM listener would fire the anchored-burst backstop ACK on every
 MC-DPSK frame, an MC-DPSK listener would feed the constellation controller a loss per OFDM anchor.

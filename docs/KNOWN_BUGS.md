@@ -532,25 +532,6 @@ Floor and measurement tools that encode with `StreamingEncoder` and normalize by
 handshake floors are the pre-2026-12-01 ones (PING ~6 dB, DBPSK CONNECT ~4 dB pessimistic). Measure
 handshake floors with `ultra ptx` / `prx` or the GUI gate until those tools run the engine's TX path.
 
-### BUG-LISTENER-LOCKS-OFDM-CHIRP (open, 2026-11-30) — P3: the dual-listen MC-DPSK decoder spends ~7 s on every OFDM chirp anchor, then sheds 4.9 s
-
-**UPDATE 2026-12-06 (triage):** still not wired: `ping_gap_spectral::ltsPairStatistic`
-(`ping_gap_spectral.hpp:171`) feeds only the idle PING verdict (`allow_ping_detection = !connected_ &&
-mode_ == MC_DPSK`, `streaming_ofdm_decode.cpp:784`); the connected listener's staged path
-(`decodeMcDpskFirstFrameStages`, `:2052-2134`) has no OFDM-anchor rejection. Next: end the listener's
-sync when the LTS pair shows and the MC-DPSK training does not.
-
-In an OFDM session the second (MC-DPSK) decoder takes the OFDM burst's dual chirp for an MC-DPSK
-preamble (`MCDPSKWaveform: Chirp detected ... corr=0.770`), waits for a 2-CW CONNECT-sized span
-(175104 samples), fails every decode (MC-DPSK, M-FSK handshake), and by then it is 4.9 s behind:
-`searchForSync: LOAD-SHED 234k samples (4.9 s)`. Seen once per station in every TNC
-`bulk_then_short` run (40/40 logs, every build). The OFDM decoder is separate and unaffected; the cost
-is a 4.9 s window in which a robust (MC-DPSK) control frame from the peer would go unheard, plus the
-CPU. Not changed: the listener needs a test that rejects an OFDM anchor (its chirp follows an OFDM LTS,
-not MC-DPSK training) without losing a real robust frame. (2026-12-05: `ping_gap_spectral::ltsPairStatistic`
-is that test - Rayleigh's test on the LTS pair at the training start, gated on the MC-DPSK training not
-showing; the PING verdict uses it, BUG-PING-OFDM-ANCHOR. Not wired into the listener yet.)
-
 ### BUG-FORCE-DATA-MOD-QPSK-MCDPSK (open, 2026-11-22) — P3 (test knob)
 
 **UPDATE 2026-12-06 (triage):** unchanged: `ULTRA_FORCE_DATA_MOD` (`waveform_selection.hpp:418`)
@@ -1292,6 +1273,35 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-LISTENER-LOCKS-OFDM-CHIRP (FIXED 2026-12-06) — was P3: the dual-listen MC-DPSK decoder spends ~7 s on every OFDM chirp anchor, then sheds 4.9 s
+
+**UPDATE 2026-12-06 (triage):** still not wired: `ping_gap_spectral::ltsPairStatistic`
+(`ping_gap_spectral.hpp:171`) feeds only the idle PING verdict (`allow_ping_detection = !connected_ &&
+mode_ == MC_DPSK`, `streaming_ofdm_decode.cpp:784`); the connected listener's staged path
+(`decodeMcDpskFirstFrameStages`, `:2052-2134`) has no OFDM-anchor rejection. Next: end the listener's
+sync when the LTS pair shows and the MC-DPSK training does not.
+
+In an OFDM session the second (MC-DPSK) decoder takes the OFDM burst's dual chirp for an MC-DPSK
+preamble (`MCDPSKWaveform: Chirp detected ... corr=0.770`), waits for a 2-CW CONNECT-sized span
+(175104 samples), fails every decode (MC-DPSK, M-FSK handshake), and by then it is 4.9 s behind:
+`searchForSync: LOAD-SHED 234k samples (4.9 s)`. Seen once per station in every TNC
+`bulk_then_short` run (40/40 logs, every build). The OFDM decoder is separate and unaffected; the cost
+is a 4.9 s window in which a robust (MC-DPSK) control frame from the peer would go unheard, plus the
+CPU. Not changed: the listener needs a test that rejects an OFDM anchor (its chirp follows an OFDM LTS,
+not MC-DPSK training) without losing a real robust frame. (2026-12-05: `ping_gap_spectral::ltsPairStatistic`
+is that test - Rayleigh's test on the LTS pair at the training start, gated on the MC-DPSK training not
+showing; the PING verdict uses it, BUG-PING-OFDM-ANCHOR. Not wired into the listener yet.)
+
+**FIXED 2026-12-06:** `StreamingDecoder::connectedLockIsOfdmAnchor` runs the PING verdict's OFDM-anchor
+test on a connected MC-DPSK decoder's first slice after a lock (the LTS pair present, the MC-DPSK
+training not showing; INV-DUAL-LISTEN-001). An anchor is dropped (`advancePastFalseOFDMLock`, back to
+search) instead of staging toward a CONNECT-sized span. CTest `StreamingMCDPSK`
+(`runConnectedMcDpskDropsOfdmAnchor`): the listener-configured decoder drops the anchor's lock and decodes
+a robust MC-DPSK ACK 1 s later. Without the drop the lock is not dropped; the robust frame still decodes
+there, because the synchronous test never falls behind real time, which is what the 4.9 s shed needs.
+The shed itself is measured on the TNC: TNC bulk_then_short at AWGN 10 and ITU Good 10, seeds 42/43 (8299427b against this): every run PASS in both arms. The listener's two sheds per run (one per station) went from 4.9-5.1 s to 0.5 s each (the first slice the verdict needs); 5-6 anchor locks dropped per run; run times equal (67-110 s against 68-104 s).
+
 
 ### BUG-NARROW-CONNECT-RETRY-WIDEBAND (FIXED 2026-12-06, 4153c7fe) — P2 (500 Hz connect): every 500 Hz CONNECT retry went out wideband, and a half-open 500 Hz responder could not hear one
 

@@ -473,6 +473,7 @@ public:
     // CFO-step re-demodulations of CRC-failed OFDM frames, and the steps a CRC pass proved
     // (INV-CFO-007, lts_cfo::stepHypothesis). Decode thread.
     uint32_t cfoStepRedecodesForTesting() const { return cfo_step_redecodes_; }
+    uint32_t ofdmAnchorLocksDroppedForTesting() const { return ofdm_anchor_locks_dropped_; }
     uint32_t cfoStepsAdoptedForTesting() const { return cfo_steps_adopted_; }
     // Descriptorless groups a decoded member's position proved (INV-OFDM-FRAME-001).
     uint32_t burstPositionProofsForTesting() const { return burst_position_proofs_; }
@@ -1069,6 +1070,8 @@ private:
     bool demodulateDataFrame(FrameDecodeAttempt& ctx);
     void retryBurstMarkerFrameTiming(FrameDecodeAttempt& ctx);
     bool decodeMcDpskFirstFrameStages(FrameDecodeAttempt& ctx);
+    bool connectedLockIsOfdmAnchor(FrameDecodeAttempt& ctx);
+    uint32_t ofdm_anchor_locks_dropped_ = 0;  // connectedLockIsOfdmAnchor verdicts (decode thread)
     bool rejectFalseLockOnWeakLlrs(FrameDecodeAttempt& ctx);
     bool decodeFastHandshakeStage(FrameDecodeAttempt& ctx);
     void armBurstAccumulation(FrameDecodeAttempt& ctx);
