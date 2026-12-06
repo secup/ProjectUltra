@@ -532,18 +532,6 @@ Floor and measurement tools that encode with `StreamingEncoder` and normalize by
 handshake floors are the pre-2026-12-01 ones (PING ~6 dB, DBPSK CONNECT ~4 dB pessimistic). Measure
 handshake floors with `ultra ptx` / `prx` or the GUI gate until those tools run the engine's TX path.
 
-### BUG-FORCE-DATA-MOD-QPSK-MCDPSK (open, 2026-11-22) — P3 (test knob)
-
-**UPDATE 2026-12-06 (triage):** unchanged: `ULTRA_FORCE_DATA_MOD` (`waveform_selection.hpp:418`)
-overrides the modulation after the waveform was picked by SNR (`connection_handlers.cpp:322-356`,
-`:437-441`), and `committedModulationFor` (2026-12-05) maps only OFDM requests
-(`connection_policy_selection.hpp:28-30`). Fix: a coherent force selects OFDM, or MC-DPSK maps it to a
-rung it carries.
-
-- `ULTRA_FORCE_DATA_MOD=QPSK` in an MC-DPSK session yields "MC-DPSK QPSK" (a coherent modulation
-  name on the differential waveform) instead of forcing OFDM QPSK; the force path does not pick the
-  waveform. Do not use it for OFDM A/Bs until fixed.
-
 ### BUG-MEASURE-ACK-FER-SESSION-CONFIGS (open, 2026-11-22) — P4 (tool; re-rated 2026-12-06)
 
 **UPDATE 2026-12-06 (triage):** P3 -> P4, narrowed: `burst_chunk` recovers bursts again
@@ -1280,6 +1268,27 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-FORCE-DATA-MOD-QPSK-MCDPSK (FIXED 2026-12-06) — was P3 (test knob)
+
+**UPDATE 2026-12-06 (triage):** unchanged: `ULTRA_FORCE_DATA_MOD` (`waveform_selection.hpp:418`)
+overrides the modulation after the waveform was picked by SNR (`connection_handlers.cpp:322-356`,
+`:437-441`), and `committedModulationFor` (2026-12-05) maps only OFDM requests
+(`connection_policy_selection.hpp:28-30`). Fix: a coherent force selects OFDM, or MC-DPSK maps it to a
+rung it carries.
+
+- `ULTRA_FORCE_DATA_MOD=QPSK` in an MC-DPSK session yields "MC-DPSK QPSK" (a coherent modulation
+  name on the differential waveform) instead of forcing OFDM QPSK; the force path does not pick the
+  waveform. Do not use it for OFDM A/Bs until fixed.
+
+**FIXED 2026-12-06:** `Connection::negotiateMode` takes the forced data modulation: the CONNECT's force,
+else this station's `ULTRA_FORCE_DATA_MOD`, the same precedence as the rung. Where no waveform
+preference stands (remote, local, narrowband) and both stations support the family, a coherent
+constellation selects OFDM_CHIRP and DPSK / 16-FSK selects MC-DPSK; both the auto-accept and the
+manual-accept paths pass it. CTest `Protocol` (`test_forced_modulation_selects_its_waveform`): QPSK
+forced on a -2 dB link negotiates OFDM_CHIRP QPSK (it was MC-DPSK QPSK); DQPSK forced on a 20 dB link
+negotiates MC-DPSK DQPSK.
+
 
 ### BUG-LISTENER-LOCKS-OFDM-CHIRP (FIXED 2026-12-06) — was P3: the dual-listen MC-DPSK decoder spends ~7 s on every OFDM chirp anchor, then sheds 4.9 s
 

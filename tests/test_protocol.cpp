@@ -487,6 +487,43 @@ bool test_disconnect_and_abort_return_to_idle() {
     return true;
 }
 
+// BUG-FORCE-DATA-MOD-QPSK-MCDPSK: a forced data modulation names its waveform family. A QPSK force on
+// a link whose SNR picks MC-DPSK negotiates OFDM (it ran "MC-DPSK QPSK"); a DQPSK force on a strong
+// link negotiates MC-DPSK.
+bool test_forced_modulation_selects_its_waveform() {
+    TEST("A forced data modulation selects its waveform family");
+    ScopedEnvVar force_mod("ULTRA_FORCE_DATA_MOD");
+    ScopedEnvVar force_rate("ULTRA_FORCE_DATA_RATE");
+    ScopedEnvVar lock_rate("ULTRA_LOCK_RATE");
+    lock_rate.unset();
+    auto run = [&](const char* mod, const char* rate, float snr_db, WaveformMode want,
+                   Modulation want_mod) -> bool {
+        force_mod.set(mod);
+        force_rate.set(rate);
+        ConnectionConfig config;
+        config.auto_accept = true;
+        config.mode_capabilities = ModeCapabilities::ALL | ModeCapabilities::PHY_MASK_V1;
+        ProtocolEngine a(config);
+        ProtocolEngine b(config);
+        a.setLocalCallsign("F1ABC");
+        b.setLocalCallsign("F2DEF");
+        b.setChannelQuality(snr_db, 0.05f, ultra::SNRSource::MCDPSK_IN_BAND, /*data_aided=*/true);
+        SimulatedChannel channel(a, b);
+        if (!a.connect("F2DEF")) return false;
+        channel.run(50, 100);
+        return a.isConnected() && b.isConnected() && a.getNegotiatedMode() == want &&
+               b.getNegotiatedMode() == want && a.getDataModulation() == want_mod &&
+               b.getDataModulation() == want_mod;
+    };
+    if (!run("QPSK", "R1_2", -2.0f, WaveformMode::OFDM_CHIRP, Modulation::QPSK)) {
+        FAIL("a QPSK force on a -2 dB link did not negotiate OFDM_CHIRP QPSK");
+    }
+    if (!run("DQPSK", "R1_4", 20.0f, WaveformMode::MC_DPSK, Modulation::DQPSK)) {
+        FAIL("a DQPSK force on a 20 dB link did not negotiate MC-DPSK DQPSK");
+    }
+    PASS();
+}
+
 bool test_environment_force_handshake_precedence() {
     TEST("Environment-forced data rung survives handshake entry policy");
 
@@ -1617,6 +1654,7 @@ int main() {
     std::cout << "\nTwo-Station Simulation:\n";
     test_connection_establishment();
     test_disconnect_and_abort_return_to_idle();
+    test_forced_modulation_selects_its_waveform();
     test_environment_force_handshake_precedence();
     test_nonphysical_snr_sources_do_not_drive_negotiation();
     test_disconnect();

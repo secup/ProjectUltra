@@ -379,7 +379,10 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
         } else {
             // Forced presets and explicit waveform preferences use capability
             // negotiation (negotiateMode).
-            negotiated_mode_ = negotiateMode(remote_caps, remote_pref);
+            // The CONNECT's force wins over this station's environment, as for the rung below.
+            negotiated_mode_ = negotiateMode(
+                remote_caps, remote_pref,
+                forced_mod != Modulation::AUTO ? forced_mod : environment_forced_mod);
         }
 
         LOG_MODEM(INFO, "Connection: Negotiated waveform mode: %s",
@@ -1401,8 +1404,23 @@ void Connection::handleDataPayload(const Bytes& payload, bool more_data,
 // WAVEFORM MODE NEGOTIATION
 // =============================================================================
 
-WaveformMode Connection::negotiateMode(uint8_t remote_caps, WaveformMode remote_pref) {
+WaveformMode Connection::negotiateMode(uint8_t remote_caps, WaveformMode remote_pref,
+                                       Modulation forced_mod) {
     uint8_t common = config_.mode_capabilities & remote_caps;
+    // A forced data modulation names its waveform family where no waveform preference stands: a
+    // coherent constellation is OFDM, DPSK / 16-FSK is MC-DPSK. Until 2026-12-06 the waveform came
+    // from the SNR alone and the force was applied after it, so a QPSK force on a weak link ran
+    // "MC-DPSK QPSK" (BUG-FORCE-DATA-MOD-QPSK-MCDPSK).
+    if (forced_mod != Modulation::AUTO && remote_pref == WaveformMode::AUTO &&
+        narrowband_override_ == WaveformMode::AUTO && config_.preferred_mode == WaveformMode::AUTO) {
+        const WaveformMode family =
+            isMcDpskModulation(forced_mod) ? WaveformMode::MC_DPSK : WaveformMode::OFDM_CHIRP;
+        if ((common & connection_policy::modeToCapabilityBit(family)) != 0) {
+            LOG_MODEM(INFO, "Connection: Forced %s selects waveform %s",
+                      modulationToString(forced_mod), waveformModeToString(family));
+            return family;
+        }
+    }
     const bool rate_selection_snr_valid = measured_snr_valid_;
     // #58: selection compares against dial-calibrated thresholds — use the
     // basis-corrected value (fade-effective reading + fading penalty). The input is the

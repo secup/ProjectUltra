@@ -10,6 +10,22 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: A forced data modulation selects its waveform family (BUG-FORCE-DATA-MOD-QPSK-MCDPSK)
+
+**What broke.** A forced profile skips the adaptive ladder. With no waveform preference the waveform
+then came from `negotiateMode`'s SNR pick, and the forced modulation was applied afterwards: on a weak
+link `ULTRA_FORCE_DATA_MOD=QPSK` ran "MC-DPSK QPSK", a coherent constellation name on the differential
+waveform. OFDM A/Bs using the force were unreliable.
+
+**What changed.** `Connection::negotiateMode(remote_caps, remote_pref, forced_mod)`. The forced
+modulation is the CONNECT's, else this station's environment, as for the rung. Where no remote, local
+or narrowband preference stands and both stations support the family, a coherent constellation
+selects OFDM_CHIRP and DPSK / 16-FSK selects MC-DPSK. `handleConnect` and `acceptCall` both pass it.
+
+**Tests.** CTest `Protocol`, `test_forced_modulation_selects_its_waveform`: QPSK R1/2 forced at -2 dB
+negotiates OFDM_CHIRP QPSK on both stations; DQPSK R1/4 forced at 20 dB negotiates MC-DPSK DQPSK. Full
+`ctest -LE slow` 129/129; replay corpus IDENTICAL (automatic sessions are unchanged: the rule needs a force).
+
 ## 2026-12-06: Dead-code sweep: 38 unused functions and the OFDM differential demappers (cppcheck whole-program)
 
 `cppcheck --enable=unusedFunction` over src, tools and tests (the whole call universe), each hit

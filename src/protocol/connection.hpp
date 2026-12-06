@@ -1857,7 +1857,10 @@ private:
     void cancelOutboundProbe();
     void cancelOutboundConnect();
 
-    WaveformMode negotiateMode(uint8_t remote_caps, WaveformMode remote_pref);
+    // forced_mod: a forced data modulation (the CONNECT's, else this station's environment) names the
+    // waveform family where no waveform preference stands.
+    WaveformMode negotiateMode(uint8_t remote_caps, WaveformMode remote_pref,
+                               Modulation forced_mod = Modulation::AUTO);
     void sendNextFileChunk();
     size_t sendNextFragment();
 };

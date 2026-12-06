@@ -93,7 +93,12 @@ void Connection::acceptCall() {
     remote_call_ = pending_remote_call_;
     pending_remote_call_.clear();
 
-    negotiated_mode_ = negotiateMode(remote_capabilities_, remote_preferred_);
+    // The initiator's force wins over this station's environment (as for the rung below).
+    negotiated_mode_ = negotiateMode(
+        remote_capabilities_, remote_preferred_,
+        pending_forced_modulation_ != Modulation::AUTO
+            ? pending_forced_modulation_
+            : forcedDataProfileFromEnvironment().modulation);
 
     // Check if initiator forced specific modes (0xFF = AUTO, else forced)
     Modulation rec_mod;
