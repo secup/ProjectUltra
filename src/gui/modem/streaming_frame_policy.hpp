@@ -128,6 +128,9 @@ struct PingGapNoise {
     bool ofdm_anchor = false;       // the training span starts with an OFDM anchor's LTS pair
     bool measured = false;
     bool gap_is_noise = false;  // no payload concentration, no OFDM anchor, no broadband excess
+    // ... at first contact: no DPSK concentration a payload at the frame's own level would show
+    // (ping_gap_spectral::Verdict::gap_is_noise_first_contact)
+    bool gap_is_noise_first_contact = false;
     bool informative = false;   // a payload at the training's level would have been seen
     float dpsk_x = 0.0f;        // Fisher statistics over the window (chi-square(2K) under noise)
     float mfsk_x = 0.0f;
@@ -135,6 +138,7 @@ struct PingGapNoise {
     float training_x = 0.0f;    // the training's DPSK statistic at the informative margin
     float level_ratio = 0.0f;   // training span's quietest 5 ms over the louder silent span's median
     float ofdm_z = 0.0f;        // the LTS-pair Rayleigh statistic (Exp(1) under noise)
+    float first_contact_threshold = 0.0f;
     float ofdm_threshold = 0.0f;
     int excised = 0;            // frequencies the silence showed occupied
     int silence_slots = 0;
@@ -164,6 +168,9 @@ struct PingFrameDecision {
     // A payload at the training's level would have stood out, so gap_is_noise means "no payload"
     // and not "a payload too weak to see" (kPingGapInformativeMarginDb).
     bool gap_test_informative = false;
+    // First contact: the noise arm against a payload at the frame's own level (the DPSK test's
+    // threshold raised to what such a payload clears; pingVerdictBeforeDecodeAllowed).
+    bool gap_is_noise_first_contact = false;
     // BUG-SYNC-CURSOR-AHEAD: the training window read digital silence, which a live RX
     // path cannot produce at any level. Means the slice covered unwritten ring memory — the
     // decode is invalid, not a PING.
@@ -274,6 +281,8 @@ inline PingFrameDecision evaluatePingFrame(
     decision.training_inband_rms = training_inband_rms;
     decision.gap_noise = gap_noise;
     decision.gap_is_noise = gap_noise.measured && gap_noise.gap_is_noise;
+    decision.gap_is_noise_first_contact =
+        gap_noise.measured && gap_noise.gap_is_noise_first_contact;
     decision.gap_test_informative = gap_noise.measured && gap_noise.informative;
     // AFTER a full decode attempt this verdict may stand on the gap alone: the frame is over, so a
     // PONG for a frame that was really a weak CONNECT costs airtime but destroys nothing.
@@ -314,9 +323,13 @@ inline bool payloadAbsenceProvenBeforeDecode(const PingFrameDecision& d) {
 // is enough and first contact keeps its immediate PONG. Once it has, a CONNECT is expected, and the
 // verdict needs proof (payloadAbsenceProvenBeforeDecode) or the full decode - decode-first costs the
 // PONG ~3.4 s at low SNR, which first contact need not pay (AWGN -3..3 dB: connect 17 s against
-// 21 s when every PING waited).
+// 21 s when every PING waited). First contact also weighs the window against a payload at the
+// frame's own level (gap_is_noise_first_contact): a noise realization that clears the bare noise
+// quantile (1e-3) but reads far under anything a payload of this frame would show no longer costs
+// the caller a PING cycle (BUG-PING-FIRST-CONTACT-NOISE-QUANTILE).
 inline bool pingVerdictBeforeDecodeAllowed(const PingFrameDecision& d, bool connect_plausible) {
-    return payloadAbsenceProvenBeforeDecode(d) || (!connect_plausible && d.gap_is_noise);
+    return payloadAbsenceProvenBeforeDecode(d) ||
+           (!connect_plausible && d.gap_is_noise_first_contact);
 }
 
 inline PingRMSDecision evaluatePingRMS(

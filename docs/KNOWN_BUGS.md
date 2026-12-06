@@ -1352,13 +1352,6 @@ aggregate throughput cost is UNMEASURED. Establish it with a proper interleaved 
 scale-invariant discriminator exists to A/B against — do not budget a gain from it before
 then.
 
-### BUG-PING-NARROW-CALL-WINDOW-MISPLACED (open, 2026-12-06) — P2: a wideband station sometimes calls a 500 Hz caller's PING a frame
-`tools/tnc_scenario.py --scenario bw_switch --seed 45` (AWGN 10): the first 500 Hz PING is not answered; ALPHA's second PING, 21 s later, is.
-- BRAVO's wideband MC-DPSK searcher locks the narrowband chirp (`gap=54202 expected=52800 gap_error=1402`) and places the PING window from that lock.
-- The spectral verdict (INV-PING-SPECTRAL-001, 1b899659) reads it as a payload: `dpsk_x=27.0 thr=26.1`. The old level test would have said silence (in-band 0.468 < 0.5).
-- Likely the window holds the narrowband chirp's down-sweep, which lies on the 500 Hz handshake carriers.
-- Seeds 42-44 answered. The GUI race of 1b899659 forced both stations to OFDM_NARROW, so the narrowband detector did the lock and this path went untested.
-
 ## Release Blockers
 
 An issue is release-blocking if it causes any of:
@@ -1370,6 +1363,24 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-PING-FIRST-CONTACT-NOISE-QUANTILE (FIXED 2026-12-06; logged as BUG-PING-NARROW-CALL-WINDOW-MISPLACED) — was P2: a 1e-3 noise window cost a first-contact PING cycle
+
+`tools/tnc_scenario.py --scenario bw_switch --seed 45` (AWGN 10): BRAVO did not answer the first 500 Hz
+PING (connect 40.5 s against 18.1 s on the other seeds). Logged as a misplaced window; traced on a
+debug build to something else. The window was placed correctly, by the 500 Hz detector's own lock
+(gap_error 1402 = the 7.3 Hz dial offset's chirp signature), and held only noise. Its four symbols'
+p-values were 0.54 / 0.25 / 0.0016 / 0.0076 (X = 26.6 against the 1e-3 quantile 26.1): a 1e-3 noise
+realization that recurs on every run of that seed (OTASim's seeded noise). The bench answered 300/300
+500 Hz PINGs heard wideband at AWGN 6-15 and Good 10; the verdict met its design.
+**Fix:** INV-PING-SPECTRAL-001 item 7. At first contact the DPSK threshold rises to the lower 1e-3
+prediction bound of a payload of the frame's own level, estimated from the training's terms (seed 45:
+76.5, training_x 103.3); the PING is answered at the window, connect 18.2 s. Bench matrix
+(ping_verdict_bench, base 8d15059f / main 9c2a0db9 / fix; QRN, power line, AWGN, Good, Poor; wide,
+narrow, narrow heard wide, before and after a PONG; PING, OFDM anchor, DBPSK, fast and 16-FSK CONNECT
+frames, 20-30 trials per cell): 639 cells compared, 3 differ, all better (power line, narrow heard
+wide, after a PONG, 6 dB: one PING and one CONNECT per 30 from a PONG to the right verdict). No cell
+worse: no CONNECT at first contact is ever called a PING. bw_switch first 500 Hz PING answered 10/10.
 
 ### BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND (FIXED 2026-12-06, 1c83a4c5) — P2: a connected wideband MC-DPSK link stayed latched after a 1-4.8 Hz step
 

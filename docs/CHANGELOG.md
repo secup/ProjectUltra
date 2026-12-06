@@ -10,6 +10,58 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: first contact weighs the PING window against a payload at the frame's own level (BUG-PING-FIRST-CONTACT-NOISE-QUANTILE)
+
+**What broke.** `tools/tnc_scenario.py --scenario bw_switch --seed 45` (AWGN 10, ALPHA on BW500 calling a
+default-bandwidth BRAVO): BRAVO did not answer the first 500 Hz PING and the call cost one PING cycle
+(connect 40.5 s against 18.1 s on the other seeds). The PING check read `dpsk_x=27.0 thr=26.1`: the
+window's DPSK statistic just over the noise arm's 1e-3 quantile, so the window read as a payload, the
+silence path (in-band ratio 0.468 < 0.5) was blocked by that concentration, and the decoder waited for a
+CONNECT that never came.
+
+**Mechanism (traced, per-slot powers logged on a debug build of the same seed).** Not a geometry
+mismatch. Both detections were the 500 Hz dual-listen detector's own (`expected=52800` = the 1000 ms
+narrowband chirp + 100 ms gap; `gap_error=1402` = 2 x 96 samples/Hz x 7.3 Hz, the true dial offset), and
+the window placed from it holds only noise: no chirp, no reference-symbol tail (window RMS = the noise's,
+0.10-0.11, against 0.20-0.22 in the training). Its four symbols' carrier-over-noise-bin ratios read 0.91,
+1.50, 6.93 and 4.83 (p 0.54, 0.25, 0.0016, 0.0076: X = 26.6), a 1e-3 noise realization. It recurs on
+every run of that seed because OTASim's seeded noise puts the same samples in the window (X 27.0 in the
+coordinator's run, 26.6 in each of mine); the other nine seeds read X 3.0-17.6. On the bench, a
+default-bandwidth receiver hearing 500 Hz PINGs (`--narrow --rx-wide`, AWGN 6 / 10 / 15 dB and ITU Good
+10 dB, 40-60 PINGs per cell) read X with mean 7.8-8.5 (chi-square(8): 8), max 19.8, and answered 300 /
+300. So the verdict met its design: at first contact it loses one PING in a thousand to the noise
+quantile. The 9205ddd8 RMS test does not pay that on stationary noise, where its window level never
+trips.
+
+**Fix (INV-PING-SPECTRAL-001 item 7, `ping_gap_spectral::evaluate`).** At first contact (no PONG sent
+and no own PING keyed, so no CONNECT can be on the air: the `!connect_plausible` branch of
+`pingVerdictBeforeDecodeAllowed`), "payload" means a payload of THIS frame. Its symbols are symbols like
+the training's: the same carriers, the same level and the same slot alignment. So the window's DPSK
+statistic under that hypothesis is a sum of k draws from the distribution that the n = 9 training
+symbols' margin-attenuated Fisher terms sample, the same terms the informative test already uses. The
+DPSK threshold rises to that sum's lower 1e-3 prediction bound, never below the bare quantile:
+k m - t_{n-1}(1e-3) s sqrt(k + k^2 / n), with (m, s) the terms' mean and standard deviation and Student's
+t for a variance estimated from n terms. A window over the noise quantile but under every reading a
+payload of this frame would give is noise at first contact.
+- Untouched: after a PONG or the station's own PING (a CONNECT that faded under its training must still
+  be decoded first), the 16-FSK, OFDM-anchor and broadband tests, and the silence path.
+- In seed 45 the bound reads 76.5 (training_x 103.3) and the PING is answered at the window: connect
+  18.2 s.
+- Under a weak training the bound falls under the bare quantile and nothing changes.
+- The normal-model bound with the plain z quantile was tried first and lost ~1.5 % of payloads 3 dB
+  under their training (the 9-term variance estimate); the prediction bound (t, sqrt(k + k^2/n)) loses
+  none beyond the bare test's own misses.
+
+The three directions in the request do not apply. The PING verdict already used the narrowband
+detector's lock, positions and window geometry. Its gap error is that geometry's CFO signature, not a
+mismatch. The window holds no chirp to excise.
+
+**Tests.** `PingGapSpectral` (the prediction bound and its first-contact verdict), `StreamingFramePolicy`
+(`pingVerdictBeforeDecodeAllowed` takes `gap_is_noise_first_contact` only without a plausible CONNECT).
+`tools/ping_verdict_bench` prints `fc_thr`. Bench matrix (base 8d15059f / main 9c2a0db9 / fix, every bed,
+bandwidth, frame and SNR of the PING verdict, 20-30 trials per cell): 639 cells compared, 3 differ, all
+better, none worse. bw_switch first 500 Hz PING answered 10/10 (main 9/10).
+
 ## 2026-12-06: R25 - the Poor fading class is deleted (unreachable since INV-FADING-CLASS-001)
 
 **Why dead.** Since the fading class rule, no production input reaches the Poor class (index >= 1.10):

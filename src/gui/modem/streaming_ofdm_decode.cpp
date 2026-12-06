@@ -827,9 +827,10 @@ static std::string pingGapNoiseSummary(const frame_policy::PingGapNoise& g) {
     if (!g.spectral) return "spectral=unread";
     char buf[256];
     std::snprintf(buf, sizeof(buf),
-                  "dpsk_x=%.1f mfsk_x=%.1f thr=%.1f ofdm_z=%.1f/%.1f level=%.2f train_x=%.1f "
-                  "train_visible=%d excised=%d silence=%d noise_arm=%s",
-                  g.dpsk_x, g.mfsk_x, g.threshold, g.ofdm_z, g.ofdm_threshold, g.level_ratio,
+                  "dpsk_x=%.1f mfsk_x=%.1f thr=%.1f fc_thr=%.1f ofdm_z=%.1f/%.1f level=%.2f "
+                  "train_x=%.1f train_visible=%d excised=%d silence=%d noise_arm=%s",
+                  g.dpsk_x, g.mfsk_x, g.threshold, g.first_contact_threshold, g.ofdm_z,
+                  g.ofdm_threshold, g.level_ratio,
                   g.training_x, g.training_visible ? 1 : 0, g.excised, g.silence_slots,
                   g.measured ? "on" : "off");
     return buf;
@@ -886,6 +887,7 @@ frame_policy::PingGapNoise StreamingDecoder::evaluatePingGapNoise(const FrameDec
     out.ofdm_anchor = v.valid && v.ofdm_anchor;
     out.measured = v.valid;
     out.gap_is_noise = v.gap_is_noise;
+    out.gap_is_noise_first_contact = v.gap_is_noise_first_contact;
     out.informative = v.informative;
     out.dpsk_x = static_cast<float>(v.dpsk_x);
     out.mfsk_x = static_cast<float>(v.mfsk_x);
@@ -894,6 +896,7 @@ frame_policy::PingGapNoise StreamingDecoder::evaluatePingGapNoise(const FrameDec
     out.level_ratio = static_cast<float>(v.level_ratio);
     out.ofdm_z = static_cast<float>(v.ofdm_z);
     out.ofdm_threshold = static_cast<float>(v.ofdm_threshold);
+    out.first_contact_threshold = static_cast<float>(v.first_contact_threshold);
     out.excised = v.excised;
     out.silence_slots = v.silence_slots;
     return out;
@@ -918,6 +921,7 @@ frame_policy::PingFrameDecision StreamingDecoder::evaluatePingDecision(
     if (!bare_chirp_expected_.load(std::memory_order_relaxed)) {
         gap_noise.measured = false;
         gap_noise.gap_is_noise = false;
+        gap_noise.gap_is_noise_first_contact = false;
         gap_noise.informative = false;
     } else {
         if (!ctx.frame_buffer.empty()) {

@@ -288,7 +288,57 @@ struct Verdict {
     bool broadband_excess = false;  // the training span's quietest sub-slot stands over the silence
     bool gap_is_noise = false;
     bool informative = false;
+    // First contact (no CONNECT can be on the air): the payload hypothesis is a payload at this
+    // frame's own level, so the DPSK test's threshold rises to what such a payload clears with
+    // probability 1 - kFalseAlarmProbability (payload_floor_x, never below `threshold`).
+    double payload_floor_x = 0.0;  // the lower 1e-3 prediction bound of a payload's window statistic
+    double first_contact_threshold = 0.0;
+    bool gap_is_noise_first_contact = false;
 };
+
+// The regularized incomplete beta function I_x(a, b) (continued fraction, modified Lentz).
+inline double incompleteBetaRegularized(double a, double b, double x) {
+    if (!(x > 0.0)) return 0.0;
+    if (!(x < 1.0)) return 1.0;
+    const double ln_front = std::lgamma(a + b) - std::lgamma(a) - std::lgamma(b) + a * std::log(x) +
+                            b * std::log1p(-x);
+    auto cf = [](double aa, double bb, double xx) {
+        constexpr double kTiny = 1e-300;
+        double c = 1.0, d = 1.0 - (aa + bb) * xx / (aa + 1.0);
+        if (std::fabs(d) < kTiny) d = kTiny;
+        d = 1.0 / d;
+        double h = d;
+        for (int m = 1; m <= 300; ++m) {
+            const double m2 = 2.0 * m;
+            double num = m * (bb - m) * xx / ((aa + m2 - 1.0) * (aa + m2));
+            d = 1.0 + num * d; if (std::fabs(d) < kTiny) d = kTiny;
+            c = 1.0 + num / c; if (std::fabs(c) < kTiny) c = kTiny;
+            d = 1.0 / d; h *= d * c;
+            num = -(aa + m) * (aa + bb + m) * xx / ((aa + m2) * (aa + m2 + 1.0));
+            d = 1.0 + num * d; if (std::fabs(d) < kTiny) d = kTiny;
+            c = 1.0 + num / c; if (std::fabs(c) < kTiny) c = kTiny;
+            d = 1.0 / d;
+            const double del = d * c;
+            h *= del;
+            if (std::fabs(del - 1.0) < 1e-14) break;
+        }
+        return h;
+    };
+    if (x < (a + 1.0) / (a + b + 2.0)) return std::exp(ln_front) * cf(a, b, x) / a;
+    return 1.0 - std::exp(ln_front) * cf(b, a, 1.0 - x) / b;
+}
+
+// The upper-tail quantile of Student's t with nu degrees of freedom: P(T > t) = p, from
+// P(T > t) = I_{nu / (nu + t^2)}(nu / 2, 1 / 2) / 2 (bisection).
+inline double studentUpperQuantile(double nu, double p) {
+    double lo = 0.0, hi = 1.0e4;
+    for (int it = 0; it < 200; ++it) {
+        const double mid = 0.5 * (lo + hi);
+        const double tail = 0.5 * incompleteBetaRegularized(0.5 * nu, 0.5, nu / (nu + mid * mid));
+        if (tail > p) lo = mid; else hi = mid;
+    }
+    return hi;
+}
 
 namespace detail {
 struct SlotSet {
@@ -496,19 +546,45 @@ inline Verdict evaluate(const Plan& p, double cfo_hz, const float* training, siz
             noise_train > 0.0 ? noise_window / noise_train : 1.0;
         const double att = std::pow(10.0, -informative_margin_db / 10.0) /
                            std::max(1.0, v.noise_window_over_training);
-        double sum = 0.0;
+        double sum = 0.0, sum_sq = 0.0;
         for (size_t i = 0; i < t.size(); ++i) {
             const double a = detail::maskedSum(t.carrier[i], keep_c);
             const double sn = detail::maskedSum(t.noise[i], keep_n);
             const double noise_in_carriers = sn * static_cast<double>(nc) / static_cast<double>(nj);
             const double a_margin = noise_in_carriers + std::max(0.0, a - noise_in_carriers) * att;
-            sum += fisherTerm(dpskSlotPValue(a_margin, sn, nc, nj));
+            const double term = fisherTerm(dpskSlotPValue(a_margin, sn, nc, nj));
+            sum += term;
+            sum_sq += term * term;
         }
-        v.training_x = sum * static_cast<double>(k) / static_cast<double>(t.size());
+        const double n_t = static_cast<double>(t.size());
+        v.training_x = sum * static_cast<double>(k) / n_t;
         v.informative = v.training_x > v.threshold;
+        // The same yardstick read the other way (first contact): a payload at the frame's own
+        // level, down the margin, is k more symbols like the training's at the margin - the same
+        // carriers, level and slot alignment (a 16-FSK payload is the 16-FSK test's) - so the
+        // window's Fisher sum is a sum of k draws from the distribution the n training terms
+        // sample. Its lower prediction bound at kFalseAlarmProbability, with that distribution's
+        // mean and variance estimated from the n terms (normal model, Student's t with n - 1
+        // degrees of freedom: k m - t s sqrt(k + k^2 / n)), is the least a payload of this frame
+        // reads. A window concentrated over the noise quantile but under that bound is neither
+        // hypothesis's typical reading; the likelier one at first contact - where no CONNECT can
+        // be on the air - is noise.
+        const double mean = sum / n_t;
+        const double var = n_t > 1.0 ? std::max(0.0, (sum_sq - n_t * mean * mean) / (n_t - 1.0)) : 0.0;
+        const double kk = static_cast<double>(k);
+        v.payload_floor_x =
+            n_t > 1.0 ? kk * mean - studentUpperQuantile(n_t - 1.0, kFalseAlarmProbability) *
+                                        std::sqrt(var * (kk + kk * kk / n_t))
+                      : 0.0;
     }
     v.valid = true;
     v.gap_is_noise = !v.concentrated && !v.ofdm_anchor && !v.broadband_excess;
+    v.first_contact_threshold = std::max(v.threshold, v.payload_floor_x);
+    const bool concentrated_first_contact =
+        (dpsk_test && v.dpsk_x > v.first_contact_threshold) ||
+        (mfsk_test && v.mfsk_x > v.threshold);
+    v.gap_is_noise_first_contact =
+        !concentrated_first_contact && !v.ofdm_anchor && !v.broadband_excess;
     return v;
 }
 

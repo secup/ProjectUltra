@@ -890,6 +890,17 @@ The arm runs only while a bare chirp is plausible (`bare_chirp_expected_`); unme
    shares the false-alarm budget and judges only frames whose training does not visibly show (a PING's
    8 restarting tones line phasors up: Z ~8 at some lock errors). A frame that reads as an LTS pair is
    a payload: not a noise gap, not a silent window.
+7. **First contact weighs the window against a payload of THIS frame** (2026-12-06,
+   BUG-PING-FIRST-CONTACT-NOISE-QUANTILE). Where no CONNECT can be on the air (no PONG sent, no own
+   PING keyed: the `!connect_plausible` branch of `pingVerdictBeforeDecodeAllowed`), a payload would be
+   k more symbols like the training's: the same carriers, level and slot alignment. The window's DPSK
+   statistic under that hypothesis is a sum of k draws from the distribution the n training symbols'
+   margin-attenuated Fisher terms sample. Its lower 1e-3 prediction bound,
+   k m - t_{n-1}(1e-3) s sqrt(k + k^2 / n), with Student's t for a variance from n terms, is the DPSK
+   threshold at first contact (`Verdict::first_contact_threshold`), never below the bare quantile.
+   A window over the noise quantile but under every reading a payload of this frame would give is
+   noise there. After a PONG or an own PING the bare test stands (a CONNECT that faded under its
+   training must still be decoded first), as do the 16-FSK, OFDM-anchor and broadband tests.
 **Why:** BUG-PING-CLASSIFIER-CRASH. The arm compared the window's mean in-band RMS with the inter-chirp
 gap / idle min-statistics floor: an atmospheric crash in the 104 ms window, or the noise swelling over
 the tenths of a second between the two, read as a payload, and the PING was answered neither at the
@@ -911,7 +922,7 @@ the beds; the guard trips on ~1.6 % of 80 m QRN and ~0.2 % of 40 m power-line PI
 does not show (the residual), never on stationary noise; a broadband payload 6 dB in-band over the
 noise caught on ~90 % (80 m) / ~97 % (40 m) / 100 % (AWGN) of frames, a 210 ms one too. End to end:
 CHANGELOG 2026-12-05.
-**Test:** `PingGapSpectral` (exact null with and without a 15-30 dB crash, the LTS-pair test's share on
+**Test:** `PingGapSpectral` (item 7's prediction bound and its first-contact verdict; exact null with and without a 15-30 dB crash, the LTS-pair test's share on
 noise and under a crash over the pair, a 40 dB PING never running it at lock errors +-48 samples /
 +-2.4 Hz, an OFDM anchor at 0 dB average in a 3 dB noise ebb seen where the broadband guard is blind;
 level-free to the bit over

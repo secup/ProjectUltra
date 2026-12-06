@@ -9,6 +9,10 @@
 //     a broadband payload (an OFDM anchor's) trips the level guard where a crash does not, nor a noise
 //     swell under a PING whose training shows;
 //   - the 500 Hz geometry has noise bins and no 16-FSK tones;
+//   - first contact (BUG-PING-FIRST-CONTACT-NOISE-QUANTILE): the DPSK test's threshold rises to what a
+//     payload at the frame's own level clears; noise windows over the bare 1e-3 quantile under a
+//     strong training read as noise there, and payloads at the training's level and at the margin
+//     under it are still seen;
 //   - the OFDM anchor test (BUG-PING-OFDM-ANCHOR): the wideband plan carries the OFDM_CHIRP grid (the
 //     500 Hz one none: its OFDM anchor sweeps 500 ms, the MC-DPSK chirp 1000 ms), its LTS-pair
 //     statistic holds its false-alarm share on noise and under a crash, a PING's own training never
@@ -18,6 +22,7 @@
 //   - a PING with a crash in its window is answered (the bug: no verdict at all);
 //   - a CONNECT at the 16-FSK floor (-12 dB) after a PONG is never called a PING before it has ended;
 //   - an OFDM frame's anchor at 6 and 10 dB is not a PING;
+//   - a 500 Hz station's PING heard by a default-bandwidth station (no IF filter) is answered;
 //   - each at receive gains -40, 0 and +10 dB (INV-RX-LEVEL-001).
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/ping_gap_spectral.hpp"
@@ -428,6 +433,76 @@ void testNarrowbandPlan() {
     CHECK(fa <= 8, "500 Hz false alarms %d/2000", fa);
 }
 
+// First contact (BUG-PING-FIRST-CONTACT-NOISE-QUANTILE). A default-bandwidth station called by a 500 Hz
+// station judged the window of a strong PING (training ~25 per symbol at the margin) on four symbols
+// of noise that happened to clear the bare 1e-3 quantile (X 26.6-27.0 against 26.1, reproducible on
+// one OTASim seed) and lost a PING cycle. At first contact the payload hypothesis is a payload at the
+// frame's own level: the threshold is what such a payload clears.
+void testFirstContact() {
+    for (const bool narrow : {true, false}) {
+        const auto p = pgs::planFor(narrow ? mc_dpsk_presets::narrowband() : wideProfile());
+        const size_t sps = static_cast<size_t>(p.sps);
+        std::mt19937 rng(narrow ? 31 : 37);
+        std::uniform_int_distribution<int> bit(0, 1);
+        // (a) Noise windows under a training 15 dB per carrier per symbol (a PING heard well: the
+        // TNC case read ~17 dB per carrier in its training symbols).
+        const int trials = 20000;
+        int over_bare = 0, over_bare_noise_first = 0, first_contact_fa = 0;
+        double fc_sum = 0.0, thr = 0.0;
+        for (int t = 0; t < trials; ++t) {
+            const auto s = noiseSpans(p, rng, std::pow(10.0, 1.5));
+            const auto v = judge(p, s);
+            thr = v.threshold;
+            fc_sum += v.first_contact_threshold;
+            const bool dpsk_over = v.dpsk_x > v.threshold;
+            over_bare += dpsk_over ? 1 : 0;
+            if (dpsk_over && v.gap_is_noise_first_contact) ++over_bare_noise_first;
+            first_contact_fa += v.gap_is_noise_first_contact ? 0 : 1;
+        }
+        std::printf("%s, training 15 dB: DPSK over the bare quantile (%.1f) %d/%d; of those, noise at first "
+                    "contact %d (mean first-contact threshold %.1f); first-contact false alarms %d\n",
+                    narrow ? "500 Hz" : "wideband", thr, over_bare, trials, over_bare_noise_first,
+                    fc_sum / trials, first_contact_fa, trials);
+        CHECK(over_bare >= 5, "too few noise windows over the bare quantile to test (%d)", over_bare);
+        CHECK(over_bare_noise_first >= over_bare * 9 / 10,
+              "noise over the bare quantile still a payload at first contact (%d of %d)",
+              over_bare_noise_first, over_bare);
+        CHECK(first_contact_fa <= over_bare, "first contact raised the false-alarm rate");
+        // (b) A DBPSK payload in the window at the training's level and 3 dB under it (the margin),
+        // under a training of 15 and 9 dB: the first-contact test must still see it (the bound's
+        // design: misses <= 1e-3 at the margin level).
+        for (const double train_db : {15.0, 9.0}) {
+        for (const double down_db : {0.0, 3.0}) {
+            int seen = 0, seen_bare = 0;
+            const int n_pay = 400;
+            for (int t = 0; t < n_pay; ++t) {
+                auto s = noiseSpans(p, rng, std::pow(10.0, train_db / 10.0));
+                const double gamma = std::pow(10.0, (train_db - down_db) / 10.0);
+                const double amp = std::sqrt(4.0 * gamma / static_cast<double>(sps));
+                for (double f : p.carriers) {
+                    for (size_t k = 0; k * sps < s.gap.size(); ++k) {
+                        addTone(s.gap, k * sps, sps, f, amp * (bit(rng) ? 1.0 : -1.0), 0.3);
+                    }
+                }
+                const auto v = judge(p, s);
+                seen += v.gap_is_noise_first_contact ? 0 : 1;
+                seen_bare += v.gap_is_noise ? 0 : 1;
+            }
+            std::printf("%s: a DBPSK payload %.0f dB under a %.0f dB training seen at first contact "
+                        "%d/%d (bare test %d)\n", narrow ? "500 Hz" : "wideband", down_db, train_db, seen,
+                        n_pay, seen_bare);
+            // The raised threshold may lose a payload at the margin with probability <= 1e-3 on top of
+            // the bare test's own misses (a 500 Hz window of 4 symbols at 6 dB per carrier: ~2 %).
+            CHECK(seen >= seen_bare - 2, "first contact lost a payload %.0f dB under its %.0f dB "
+                  "training the bare test saw (%d against %d of %d)", down_db, train_db, seen,
+                  seen_bare, n_pay);
+            CHECK(down_db > 0.0 || seen == n_pay, "a payload at its training's level read as noise at "
+                  "first contact (%d/%d)", seen, n_pay);
+        }
+        }
+    }
+}
+
 // ── Part 2: ModemEngine at both ends ─────────────────────────────────────────────────────────────
 
 std::vector<float> peakLimited(std::vector<float> s) {
@@ -520,6 +595,10 @@ void testEndToEnd() {
                                otx.getFixedFrameCodewords())
             .serialize()));
     const double window_s = pingAudioEndS(ping);
+    gui::ModemEngine ntx;
+    ntx.setLogPrefix("NB");
+    ntx.setNarrowbandControl(true);
+    const auto nb_ping = peakLimited(ntx.transmitPing());
 
     for (float gain : {-40.0f, 0.0f, 10.0f}) {
         // The bug: a crash 25 dB over the noise, 40 ms, inside the window after the PING's reference
@@ -563,6 +642,20 @@ void testEndToEnd() {
                 ++ofdm_runs;
             }
         }
+        // A 500 Hz station's PING heard by a default-bandwidth station (no IF filter), first contact.
+        int nb_answered = 0, nb_runs = 0;
+        for (float snr : {6.0f, 10.0f, 15.0f}) {
+            for (uint64_t seed = 1; seed <= 2; ++seed) {
+                nb_answered += listen(nb_ping, nb_ping, false, snr, gain,
+                                      800 + seed + static_cast<uint64_t>(snr) * 10).pings > 0 ? 1 : 0;
+                ++nb_runs;
+            }
+        }
+        std::printf("rx gain %+.0f dB: 500 Hz PING heard wideband answered %d/%d\n", gain, nb_answered,
+                    nb_runs);
+        CHECK(nb_answered == nb_runs, "rx gain %+.0f dB: a 500 Hz PING heard wideband went unanswered "
+              "(%d/%d)", gain, nb_answered, nb_runs);
+
         std::printf("rx gain %+.0f dB: OFDM anchor at 6/10 dB called a PING %d/%d\n", gain, ofdm_pings,
                     ofdm_runs);
         CHECK(ofdm_pings == 0, "rx gain %+.0f dB: an OFDM frame was called a PING (%d/%d)", gain,
@@ -582,6 +675,7 @@ int main() {
     testSwellAndTrainingVisibility();
     testNarrowbandPlan();
     testOfdmAnchorPlan();
+    testFirstContact();
     testEndToEnd();
     std::printf("PingGapSpectral: %d/%d passed\n", g_run - g_failed, g_run);
     return g_failed == 0 ? 0 : 1;

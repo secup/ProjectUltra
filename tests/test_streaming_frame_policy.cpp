@@ -485,6 +485,7 @@ void test_weak_connect_is_not_a_ping_before_decode() {
     PingGapNoise weak;
     weak.measured = true;
     weak.gap_is_noise = true;
+    weak.gap_is_noise_first_contact = true;  // the bare noise quantile holds, so this one does too
     weak.informative = false;
     auto weak_connect = evaluatePingFrame(
         frame.data(), frame.size(), kPingTrainingSkipSamples, kPingRMSCheckSamples,
@@ -515,8 +516,25 @@ void test_weak_connect_is_not_a_ping_before_decode() {
           "even while a CONNECT is expected");
 
     // A payload seen in the window: no noise verdict at any stage.
+    // BUG-PING-FIRST-CONTACT-NOISE-QUANTILE: a window over the bare noise quantile but far under what
+    // a payload at the frame's own level reads (gap_is_noise false, gap_is_noise_first_contact true).
+    PingGapNoise quantile_noise = empty_strong;
+    quantile_noise.gap_is_noise = false;
+    quantile_noise.gap_is_noise_first_contact = true;
+    auto first_contact = evaluatePingFrame(frame.data(), frame.size(), kPingTrainingSkipSamples,
+                                           kPingRMSCheckSamples, 0.50f, 7.3f, false, false, true,
+                                           quantile_noise);
+    CHECK(!first_contact.gap_is_noise && first_contact.gap_is_noise_first_contact,
+          "the first-contact reading is carried apart from the bare one");
+    CHECK(pingVerdictBeforeDecodeAllowed(first_contact, /*connect_plausible=*/false),
+          "first contact: a window no payload of this frame would read is a PING");
+    CHECK(!payloadAbsenceProvenBeforeDecode(first_contact) &&
+              !pingVerdictBeforeDecodeAllowed(first_contact, /*connect_plausible=*/true),
+          "after a PONG it proves nothing: the CONNECT may have faded under its training");
+
     PingGapNoise payload = empty_strong;
     payload.gap_is_noise = false;
+    payload.gap_is_noise_first_contact = false;
     auto frame_seen = evaluatePingFrame(frame.data(), frame.size(), kPingTrainingSkipSamples,
                                         kPingRMSCheckSamples, 0.50f, 7.3f, false, false, true,
                                         payload);
