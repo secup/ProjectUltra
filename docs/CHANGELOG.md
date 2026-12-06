@@ -10,6 +10,18 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: CI: the sanitizer job's limit is 120 minutes
+
+**What broke.** Two Build Matrix runs on unchanged code (47633961577 on e07994f1, 47639804104 on e5b44378)
+ended "cancelled": the Sanitizer job hit its 60-minute `timeout-minutes` in the CTest step, every other job
+green. The same code passed in 47630671136 with ~29 minutes of ASan tests; in 47639804104 every test took
+1.8-2.0x as long (StreamingMCDPSK 1218 -> 2417 s, CallBandwidth 384 -> 695 s, EngineConcurrency 107 -> 188 s):
+a slower runner, not the code.
+
+**What changed.** `.github/workflows/build-matrix.yml`: the sanitizer job's `timeout-minutes` 60 -> 120, with
+the measurement in a comment. The gate that pushes `main` still requires every job green.
+**Proof.** The next Build Matrix run.
+
 ## 2026-12-06: Carrier sense hears what the energy test cannot - a per-bin spectral sensor in every mode (BUG-CLOSE-RETRY-BLIND-TO-TONE-ACK)
 
 **What broke.** TNC sweep 6, Good 5 dB seed 45 `bulk_then_short`: ALPHA's last DISCONNECT copy keyed 0.4 s

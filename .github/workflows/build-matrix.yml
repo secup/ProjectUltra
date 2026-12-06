@@ -228,7 +228,10 @@ jobs:
   sanitizer:
     name: Sanitizer (linux)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # 120: the ASan tests take ~29 min on a typical runner (run 47630671136) and every one of them
+    # took 1.8-2.0x that on a slower one (run 47639804104: StreamingMCDPSK 1218 -> 2417 s), which with
+    # the build passed the old 60-minute limit on unchanged code (runs 47633961577, 47639804104).
+    timeout-minutes: 120
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_BASEDIR: ${{ github.workspace }}
