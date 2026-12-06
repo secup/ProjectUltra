@@ -460,7 +460,7 @@ void testFirstContact() {
             first_contact_fa += v.gap_is_noise_first_contact ? 0 : 1;
         }
         std::printf("%s, training 15 dB: DPSK over the bare quantile (%.1f) %d/%d; of those, noise at first "
-                    "contact %d (mean first-contact threshold %.1f); first-contact false alarms %d\n",
+                    "contact %d (mean first-contact threshold %.1f); first-contact false alarms %d/%d\n",
                     narrow ? "500 Hz" : "wideband", thr, over_bare, trials, over_bare_noise_first,
                     fc_sum / trials, first_contact_fa, trials);
         CHECK(over_bare >= 5, "too few noise windows over the bare quantile to test (%d)", over_bare);

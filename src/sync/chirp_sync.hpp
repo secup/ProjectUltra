@@ -216,8 +216,8 @@ public:
         }
 
         // Detect UP chirp using COMPLEX correlation (CFO-tolerant!)
-        auto [up_pos, up_corr] = detectChirpTemplate(samples, up_chirp_template_, up_chirp_template_cos_,
-                                                      template_energy_, threshold);
+        auto [up_pos, up_corr] = detectChirpTemplateFFT(samples, up_template_fft_, template_energy_,
+                                                         threshold);
         result.up_correlation = up_corr;  // Always store for debugging
         if (up_pos < 0) {
             return result;  // Up chirp not found
@@ -246,8 +246,8 @@ public:
         size_t down_search_len = down_search_end - down_search_start;
         SampleSpan down_search(samples.data() + down_search_start, down_search_len);
         // Detect DOWN chirp using COMPLEX correlation (CFO-tolerant!)
-        auto [down_pos_rel, down_corr] = detectChirpTemplate(down_search, down_chirp_template_, down_chirp_template_cos_,
-                                                              down_template_energy_, threshold);
+        auto [down_pos_rel, down_corr] = detectChirpTemplateFFT(down_search, down_template_fft_,
+                                                                 down_template_energy_, threshold);
 
         if (down_pos_rel < 0) {
             LOG_SYNC(INFO, "ChirpSync: Down chirp NOT found (up was at %d, corr=%.3f)",
@@ -401,7 +401,12 @@ private:
         fft_initialized_.store(true, std::memory_order_release);
     }
 
-    // FFT-based chirp detection - O(N log N) instead of O(N*M)
+    // The chirp correlation, for every buffer that holds a template (BUG-CHIRP-TD-COARSE-GRID):
+    // complex (analytic) matched filter by FFT, magnitude normalized by the window's energy - so
+    // CFO-tolerant - at every lag, accepted against the noise-referenced floor. A time-domain path
+    // took buffers under two templates (the down-chirp search near a window's end) on a 1 ms grid,
+    // wider than the wideband chirp's peak (1 / 2400 Hz = 20 samples to the first null: a peak
+    // between grid points read as low as 0.16 of its height), at the fixed 0.15 threshold.
     // Returns: (position, correlation) where position is the chirp start
     std::pair<int, float> detectChirpTemplateFFT(SampleSpan samples,
                                                   const std::vector<Complex>& tmpl_fft,
@@ -415,9 +420,10 @@ private:
         // Ensure FFT is initialized
         initFFT();
 
-        // Limit search to FFT_SIZE - chirp_len to avoid wrap-around artifacts
-        const size_t search_len = std::min(samples.size(), FFT_SIZE) - chirp_len;
+        // Every lag whose window fits the input: 0 .. N - chirp_len (N at most FFT_SIZE, so the
+        // circular correlation never wraps into a searched lag).
         const size_t fft_input_len = std::min(samples.size(), FFT_SIZE);
+        const size_t search_len = fft_input_len - chirp_len + 1;
 
         // Zero-pad signal and compute FFT
         std::vector<Complex> signal_complex(FFT_SIZE, Complex(0, 0));
@@ -597,145 +603,6 @@ public:
 private:
     mutable std::atomic<float> last_noise_floor_correlation_{0.0f};
 
-    // Detect chirp using COMPLEX correlation (CFO-tolerant!)
-    // Uses FFT-based correlation for speed, falls back to time-domain for small buffers
-    // Returns: (position, correlation) where position is the TRUE chirp start
-    std::pair<int, float> detectChirpTemplate(SampleSpan samples,
-                                               const Samples& tmpl_sin,
-                                               const Samples& tmpl_cos,
-                                               float tmpl_energy,
-                                               float threshold) const {
-        const size_t chirp_len = tmpl_sin.size();
-        if (samples.size() < chirp_len) {
-            return {-1, 0.0f};
-        }
-
-        // Use FFT-based correlation for large buffers (much faster)
-        // For small buffers, time-domain is fine and avoids FFT overhead
-        if (samples.size() >= chirp_len * 2) {
-            // Determine which template FFT to use
-            const std::vector<Complex>* tmpl_fft = nullptr;
-            if (&tmpl_sin == &up_chirp_template_) {
-                initFFT();
-                tmpl_fft = &up_template_fft_;
-            } else if (&tmpl_sin == &down_chirp_template_) {
-                initFFT();
-                tmpl_fft = &down_template_fft_;
-            }
-
-            if (tmpl_fft && !tmpl_fft->empty()) {
-                return detectChirpTemplateFFT(samples, *tmpl_fft, tmpl_energy, threshold);
-            }
-        }
-
-        // Fallback: time-domain correlation for small buffers or if FFT not available
-        const size_t search_len = samples.size() - chirp_len;
-
-        float best_corr = 0.0f;
-        int best_pos = -1;
-
-        // Coarse search with complex correlation (CFO-tolerant!)
-        constexpr size_t COARSE_STEP = 48;  // 1ms at 48kHz
-
-        // Debug: check signal at start
-        float rms_check = 0;
-        for (size_t i = 0; i < 1000 && i < samples.size(); i++) {
-            rms_check += samples[i] * samples[i];
-        }
-        rms_check = std::sqrt(rms_check / 1000);
-
-        for (size_t pos = 0; pos < search_len; pos += COARSE_STEP) {
-            float corr = computeComplexTemplateCorrelation(samples, pos, tmpl_sin, tmpl_cos, tmpl_energy);
-            if (corr > best_corr) {
-                best_corr = corr;
-                best_pos = static_cast<int>(pos);
-            }
-        }
-
-        // Debug: print search results and check correlation at different positions
-        static std::atomic<int> td_debug_count{0};
-        if (++td_debug_count % 10 == 1 || best_corr > 0.3f) {
-            float corr_at_0 = computeComplexTemplateCorrelation(samples, 0, tmpl_sin, tmpl_cos, tmpl_energy);
-            float corr_at_7200 = search_len > 7200 ? computeComplexTemplateCorrelation(samples, 7200, tmpl_sin, tmpl_cos, tmpl_energy) : 0;
-            LOG_SYNC(DEBUG, "ChirpSync: TD buf=%zu, best=%.3f@%d, @0=%.3f, @7200=%.3f, rms=%.3f",
-                     samples.size(), best_corr, best_pos, corr_at_0, corr_at_7200, rms_check);
-        }
-
-        if (best_pos < 0 || best_corr < threshold * 0.3f) {
-            if (samples.size() > 50000) {
-                LOG_SYNC(INFO, "ChirpSync: FAIL buf=%zu, max_corr=%.3f at pos=%d (threshold=%.2f)",
-                         samples.size(), best_corr, best_pos, threshold);
-            }
-            return {-1, best_corr};
-        }
-
-        // Fine search around coarse peak
-        int fine_start = std::max(0, best_pos - static_cast<int>(COARSE_STEP));
-        int fine_end = std::min(static_cast<int>(search_len), best_pos + static_cast<int>(COARSE_STEP));
-
-        for (int pos = fine_start; pos <= fine_end; pos++) {
-            float corr = computeComplexTemplateCorrelation(samples, pos, tmpl_sin, tmpl_cos, tmpl_energy);
-            if (corr > best_corr) {
-                best_corr = corr;
-                best_pos = pos;
-            }
-        }
-
-        // Parabolic interpolation for sub-sample accuracy
-        if (best_pos > 0 && best_pos < static_cast<int>(search_len) - 1) {
-            float c0 = computeComplexTemplateCorrelation(samples, best_pos - 1, tmpl_sin, tmpl_cos, tmpl_energy);
-            float c1 = best_corr;
-            float c2 = computeComplexTemplateCorrelation(samples, best_pos + 1, tmpl_sin, tmpl_cos, tmpl_energy);
-
-            float denom = 2.0f * (c0 - 2.0f * c1 + c2);
-            if (std::abs(denom) > 1e-10f) {
-                float delta = (c0 - c2) / denom;
-                delta = std::max(-1.0f, std::min(1.0f, delta));
-                best_pos = static_cast<int>(std::round(best_pos + delta));
-            }
-        }
-
-        if (best_corr < threshold && samples.size() > 50000) {
-            LOG_SYNC(INFO, "ChirpSync: WEAK buf=%zu, best_corr=%.3f at pos=%d (need %.2f)",
-                     samples.size(), best_corr, best_pos, threshold);
-        }
-        return (best_corr >= threshold) ? std::make_pair(best_pos, best_corr)
-                                        : std::make_pair(-1, best_corr);
-    }
-
-    // Compute normalized COMPLEX correlation with sin/cos templates
-    // Returns magnitude sqrt(I² + Q²) which is CFO-invariant!
-    //
-    // Why this works:
-    // - Real correlation oscillates at beat frequency (CFO Hz)
-    // - Complex correlation: correlate with exp(-j*phase) = cos - j*sin
-    // - Magnitude |I + jQ| doesn't oscillate - it's the envelope
-    // - Peak position is at true chirp start, regardless of CFO
-    //
-    float computeComplexTemplateCorrelation(SampleSpan samples, size_t offset,
-                                             const Samples& tmpl_sin,
-                                             const Samples& tmpl_cos,
-                                             float tmpl_energy) const {
-        if (offset + tmpl_sin.size() > samples.size()) return 0.0f;
-
-        float corr_I = 0.0f;  // In-phase (cos correlation)
-        float corr_Q = 0.0f;  // Quadrature (sin correlation)
-        float sig_energy = 0.0f;
-
-        for (size_t i = 0; i < tmpl_sin.size(); i++) {
-            float s = samples[offset + i];
-            // Complex correlation: s * exp(-j*phase) = s*cos(phase) - j*s*sin(phase)
-            corr_I += s * tmpl_cos[i];
-            corr_Q += s * tmpl_sin[i];
-            sig_energy += s * s;
-        }
-
-        float denom = std::sqrt(sig_energy * tmpl_energy);
-        if (denom < 1e-10f) return 0.0f;
-
-        // Return magnitude of complex correlation (CFO-invariant!)
-        return std::sqrt(corr_I * corr_I + corr_Q * corr_Q) / denom;
-    }
 
     // Chirp envelope at sample i of n: a raised-cosine ramp over edge_ramp_ms at each end, 1 between.
     float edgeGain(size_t i, size_t n) const {

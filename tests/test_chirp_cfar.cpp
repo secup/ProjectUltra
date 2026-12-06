@@ -20,6 +20,11 @@
 //    - the noise reference - fell, and a noise-only lag cleared it (a 500 Hz receiver locked at
 //    0.16 on noise while a CONNECT's chirp came in, and PINGed the CONNECT). The floor is now also
 //    taken at the peak's own lag.
+// 6. BUG-CHIRP-TD-COARSE-GRID: a dual chirp found late in the window leaves its down-chirp search
+//    under two templates long. That search ran in the time domain on a 1 ms grid at the fixed 0.15
+//    threshold: a -10 dB chirp's down half (correlation ~0.1, floor ~0.04) was refused, and a CFO
+//    that moved the down peak between grid points (2 x 10 samples/Hz) read it on the peak's skirt.
+//    Every chirp correlation now runs the FFT path: every lag, the noise-referenced floor.
 #include "sync/chirp_sync.hpp"
 #include "ultra/dsp.hpp"
 #include "ultra/logging.hpp"
@@ -146,6 +151,25 @@ int noiseLagUpClaims(const ChirpSync& sync, int windows, uint32_t seed0, size_t 
     }
     return claims;
 }
+
+// A wideband dual chirp sent with a dial offset of cfo_hz, its up chirp at up_at in a window of
+// white noise, at an in-band SNR of snr_db: found with both halves where they are?
+bool lateChirpFound(float snr_db, float cfo_hz, size_t up_at, uint32_t seed, float* down_corr) {
+    ChirpConfig tx_config;
+    tx_config.tx_cfo_hz = cfo_hz;
+    const auto chirp = ChirpSync(tx_config).generate();
+    const ChirpSync rx;
+    auto x = whiteNoise(kWindow, seed, 1.0f);
+    const float in_band_fraction = (2700.0f - 300.0f) / (kFs / 2.0f);
+    const float gain = std::sqrt(in_band_fraction * std::pow(10.0f, snr_db / 10.0f) / chirpOnPower(chirp));
+    for (size_t i = 0; i < chirp.size() && up_at + i < x.size(); ++i) x[up_at + i] += gain * chirp[i];
+    const auto r = rx.detectDualChirp(SampleSpan(x.data(), x.size()), 0.15f);
+    if (down_corr) *down_corr = r.down_correlation;
+    const size_t gap = static_cast<size_t>(kFs * rx.getConfig().gap_ms / 1000.0f);
+    const int down_at = static_cast<int>(up_at + rx.getChirpSamples() + gap);
+    return r.success && std::abs(r.up_chirp_start - static_cast<int>(up_at)) < 400 &&
+           std::abs(r.down_chirp_start - down_at) < 400;
+}
 }  // namespace
 
 int main() {
@@ -195,6 +219,29 @@ int main() {
         std::cout << "a +14 dB chirp entering band-limited noise: " << claims << "/" << windows
                   << " windows claim an up chirp before it\n";
         CHECK(claims == 0, "a chirp entering the window must not lower the floor under noise-only lags");
+    }
+
+    {
+        // The up chirp at 62000 of 120000: the down search spans 46000 samples (< 2 x 24000).
+        constexpr size_t kLateUp = 62000;
+        int weak = 0, weak_under_fixed = 0;
+        for (uint32_t s = 0; s < 6; ++s) {
+            float down_corr = 0.0f;
+            weak += lateChirpFound(-10.0f, 0.0f, kLateUp, 1100 + s, &down_corr) ? 1 : 0;
+            weak_under_fixed += (down_corr > 0.0f && down_corr < 0.15f) ? 1 : 0;
+        }
+        std::cout << "a -10 dB chirp late in the window: " << weak << "/6 found, " << weak_under_fixed
+                  << " down halves under the fixed 0.15\n";
+        CHECK(weak == 6, "a -10 dB dual chirp late in the window must be found");
+        CHECK(weak_under_fixed >= 3, "the case under test: down halves the fixed 0.15 refused");
+        // Dial offsets that move the down peak 12-36 samples off the old 48-sample grid.
+        int offset_found = 0;
+        uint32_t seed = 1200;
+        for (float cfo : {0.6f, 1.2f, 1.8f, 3.0f, 4.2f, 5.4f}) {
+            offset_found += lateChirpFound(-4.0f, cfo, kLateUp, seed++, nullptr) ? 1 : 0;
+        }
+        std::cout << "a -4 dB chirp late in the window at 0.6-5.4 Hz: " << offset_found << "/6 found\n";
+        CHECK(offset_found == 6, "a -4 dB dual chirp late in the window must be found at any dial offset");
     }
 
     if (failures) {

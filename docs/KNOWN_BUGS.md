@@ -1250,6 +1250,16 @@ Current blockers:
 
 ## Fixed Bugs
 
+### BUG-CHIRP-TD-COARSE-GRID (FIXED 2026-12-06) — P3: the down-chirp search near a window's end ran a coarse time-domain correlation at the fixed 0.15
+
+Found reading TNC sweep 6 logs (`ChirpSync: TD buf=43526` after an up chirp at 64474 of 120000). Buffers
+under two templates went to a time-domain correlation on a 48-sample grid (the wideband chirp's peak is 20
+samples to its first null) accepted at the fixed 0.15, which the FFT path had dropped for the
+noise-referenced floor on 2026-11-22 (-10 dB PONGs). Only the down-chirp search hits it (an up chirp at
+60000-67200 of the 120000 window). Usually the next window's FFT search caught the pair 100-200 ms later.
+**FIXED 2026-12-06:** every chirp correlation runs `detectChirpTemplateFFT`; `ChirpCfar` case 6. Proof:
+CHANGELOG 2026-12-06 "Every chirp search runs the FFT correlation".
+
 ### BUG-SYNC-CURSOR-ORIGIN-JUMP (FIXED 2026-12-06) — P2: the sync search skipped ~2.5 s of audio each time its cursor wrapped onto ring position 0
 
 TNC sweep 5, AWGN 3 dB seed 44 `pingpong` (/tmp/tsw5_awgn3_s44/pingpong): BRAVO answered ALPHA's TURN_REQUEST

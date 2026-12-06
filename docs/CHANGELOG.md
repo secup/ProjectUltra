@@ -10,6 +10,33 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: Every chirp search runs the FFT correlation - the down-chirp search near a window's end no longer misses weak or offset chirps (BUG-CHIRP-TD-COARSE-GRID)
+
+**What broke.** `ChirpSync::detectChirpTemplate` sent buffers under two templates (48000 samples wideband)
+to a time-domain correlation. The up-chirp search never has one (the dual chirp needs 52800), but the
+down-chirp search does whenever the up chirp sits late in the window (up at 60000-67200 of 120000: the
+search span after it is 40800-48000). That path differed from the FFT one twice. It searched a 1 ms grid
+(48 samples) and refined only around the grid's best point, but the wideband chirp's correlation peak is
+1 / 2400 Hz = 20 samples to its first null: a down peak between grid points (a dial offset moves it 2 x 10
+samples per Hz against the up chirp) read as low as 0.16 of its height. And it accepted at the fixed 0.15,
+the threshold the 2026-11-22 fix took off the FFT path because it refused the weaker half of a -10 dB
+PONG's dual chirp (noise floor ~0.04 in white noise, ~0.11 behind an SSB filter). The sliding window
+usually caught the pair one or two 100 ms steps later on the FFT path; a search with no later window (a
+deferred exact window, a hint search) lost it. The 48-sample grid suits only the 500 Hz chirp (half its
+peak width): a constant for one chirp.
+
+**What changed.** `detectDualChirp` calls `detectChirpTemplateFFT` for both halves; `detectChirpTemplate`
+(the dispatcher and the time-domain path) and `computeComplexTemplateCorrelation` are deleted. The FFT
+path searched lags 0 .. N - 1 - M; it now includes the last, N - M.
+
+**Tests.** `ChirpCfar` case 6: a wideband dual chirp whose up chirp is at 62000 of 120000 (down search 46000
+samples) is found with both halves at -10 dB in white noise (6 seeds; the down halves read under 0.15) and
+at -4 dB with a dial offset of 0.6-5.4 Hz (the down peak 12-36 samples off the old grid).
+`test_ping_gap_spectral`: a printf with one argument more than its conversions.
+**Proof.** 91f453d1 plus this change: `ChirpCfar` case 6 finds 6/6 at -10 dB (all six down halves read under
+0.15) and 6/6 at -4 dB with the offsets; ctest 129/129; the replay corpus decodes the same frame sequence as
+before in every bundle. TNC sweep 8 on this build was still running at commit time.
+
 ## 2026-12-06: cleanup: the chirp is always the up/down pair - the `use_dual_chirp` switch and two log-only computations deleted
 
 **What was there.** `ChirpConfig::use_dual_chirp` and `MultiCarrierDPSKConfig::use_dual_chirp`, true by default

@@ -337,8 +337,10 @@ float corr_Q = sum(signal * sin(chirp_phase));  // Quadrature
 float magnitude = sqrt(corr_I*corr_I + corr_Q*corr_Q);  // CFO-invariant!
 ```
 
-**Location:** `src/sync/chirp_sync.hpp:715-738` (`computeComplexTemplateCorrelation`); the FFT path
-`detectChirpTemplateFFT` (`:406`) correlates against the complex (analytic) templates
+**Location:** `src/sync/chirp_sync.hpp:361` (`initFFT`: the analytic templates cos + j sin) and `:480`
+(`detectChirpTemplateFFT`: the magnitude of the complex correlation). Since 2026-12-06 the FFT path is
+the only chirp correlation: the time-domain one (`computeComplexTemplateCorrelation`, on a 1 ms grid at the
+fixed 0.15) took the down-chirp search near a window's end (BUG-CHIRP-TD-COARSE-GRID)
 
 ---
 
