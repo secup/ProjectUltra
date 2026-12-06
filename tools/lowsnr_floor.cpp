@@ -15,6 +15,7 @@
 //   --seed-base S: offsets every trial's channel seed (independent runs of the same case).
 //   stderr: "# cfo_step redecodes= adopted=" summed over the run.
 #include "gui/modem/streaming_decoder.hpp"
+#include "gui/modem/modem_engine.hpp"
 #include "gui/modem/streaming_encoder.hpp"
 #include "ota_channel_core/channel.hpp"
 #include "ota_channel_core/models.hpp"
@@ -53,7 +54,7 @@ struct Case {
 }  // namespace
 
 // --connect: the handshake frame (a real ConnectFrame) as DBPSK R1/4 x2 and as the M-FSK handshake
-// frame, both through the production encoder with ModemEngine's control clip (h = 6), decoded by a
+// frame, keyed by ModemEngine (its TX path: filter, control clip, chirp lift), decoded by a
 // handshake-state (not connected) decoder.
 static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_type,
                       const std::vector<float>& snrs) {
@@ -84,32 +85,34 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
         std::vector<double> snr_sum(snrs.size(), 0.0), fade_sum(snrs.size(), 0.0), fade_sq(snrs.size(), 0.0),
             phys_sum(snrs.size(), 0.0);
         std::vector<int> nphys(snrs.size(), 0);
-        double air = 0;
+        // The production TX path, as a station keys it (BUG-TOOLS-TX-CHAIN-NO-CHIRP-LIFT): ModemEngine's
+        // TX filter, control clip and MC-DPSK chirp lift. Its PING, then the CONNECT - the first one the
+        // 2-codeword DBPSK frame, a retry the 16-FSK handshake frame. Every burst at the same 0.5 peak,
+        // as OTASim's --tx-model hardware keys it.
+        std::vector<float> ping_tx, frame;
+        {
+            gui::ModemEngine tx;
+            tx.setLogPrefix("LOWTX");
+            tx.setNarrowbandControl(narrow);
+            ping_tx = tx.transmitPing();
+            frame = tx.transmit(ser);
+            if (mfsk) frame = tx.transmit(ser);
+        }
+        (void)sim::normalizeTxBurstForHardware(ping_tx, 0.5f);
+        (void)sim::normalizeTxBurstForHardware(frame, 0.5f);
+        const double air = double(frame.size()) / 48000.0;
         for (size_t si = 0; si < snrs.size(); ++si) {
             for (int t = 1; t <= trials; ++t) {
-                gui::StreamingEncoder enc;
-                enc.setMode(protocol::WaveformMode::MC_DPSK);
-                enc.setMCDPSKConfig(cfg);
-                enc.setDataMode(Modulation::DBPSK, CodeRate::R1_4);
-                enc.setHandshakeMfskOnce(mfsk != 0);
-                auto frame = enc.encodeFrame(ser);
-                air = double(frame.size()) / 48000.0;
-                ultra::peak_control::apply(frame, 6.0f, 48000.0f, 250.0f, 2750.0f);
-                (void)sim::normalizeTxBurstForHardware(frame, 0.5f);
                 // The responder hears the initiator's PING first (it PONGs, then expects a
                 // CONNECT): a cold decoder takes a first-contact frame whose first codeword fails
                 // for a PING.
                 std::vector<float> audio(48000, 0.0f);
-                {
-                    sync::ChirpSync ping(cfg.getChirpConfig());
-                    auto p = ping.generate();
-                    (void)sim::normalizeTxBurstForHardware(p, 0.5f);
-                    audio.insert(audio.end(), p.begin(), p.end());
-                    audio.resize(audio.size() + 96000, 0.0f);
-                }
+                audio.insert(audio.end(), ping_tx.begin(), ping_tx.end());
+                audio.resize(audio.size() + 96000, 0.0f);
                 audio.insert(audio.end(), frame.begin(), frame.end());
                 audio.resize(audio.size() + 96000, 0.0f);
                 ota_channel_core::SimulatedChannel ch;
+                ch.setTxBurstNormalizationEnabled(false);  // keyed at the 0.5 peak: keep it there
                 ch.setSeed(uint64_t(t) * 1000 + si);
                 ch.configure(noise_loop ? snrs[si] + 60.0f : snrs[si], ch_type);
                 ch.setTxCFO(cfo);
@@ -295,6 +298,7 @@ int main(int argc, char** argv) {
                 // that much air after the frame, as a live stream would.
                 audio.resize(audio.size() + (compact ? 480000 : 96000), 0.0f);
                 ota_channel_core::SimulatedChannel ch;
+                ch.setTxBurstNormalizationEnabled(false);  // keyed at the 0.5 peak: keep it there
                 ch.setSeed(g_seed_base * 1000000ull + uint64_t(t) * 1000 + si);
                 ch.configure(data_noise_loop ? snrs[si] + 60.0f : snrs[si], ch_type);
                 ch.setTxCFO(cfo);

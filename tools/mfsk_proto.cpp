@@ -109,6 +109,7 @@ bool trial(const Cfg& c, float snr_db, ota_channel_core::ChannelType ch_type, ui
     *airtime_s = double(nsym) * c.sps / fs;
 
     ota_channel_core::SimulatedChannel ch;
+    ch.setTxBurstNormalizationEnabled(false);  // keyed at the 0.5 peak above: keep it there
     ch.setSeed(seed);
     ch.configure(snr_db, ch_type);
     ch.transmitFromA(audio);

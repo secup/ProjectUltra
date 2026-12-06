@@ -394,9 +394,9 @@ void ModemEngine::configureListener(StreamingDecoder* listener, protocol::Wavefo
     if (peer_cfo_known_) {
         listener->setKnownCFO(peer_cfo_hz_);
     }
-    listener->setMfskLookaheadAllowed(false);  // a listener never sees a 16-FSK frame first
+    listener->setDualListenListener(true);
     if (StreamingDecoder* primary = streaming_decoder_.primary(); primary && primary != listener) {
-        primary->setMfskLookaheadAllowed(true);
+        primary->setDualListenListener(false);
     }
     listener_waveform_.store(waveform, std::memory_order_release);
     LOG_MODEM(INFO, "[%s] Listener: listening for %s alongside %s", log_prefix_.c_str(),

@@ -235,15 +235,26 @@ bool StreamingDecoder::mcDpskFirstFrameLostWithData(const std::vector<float>& fr
     return carried;
 }
 
+bool StreamingDecoder::lockIsMcDpskFrameForThisRole(size_t frame_sync_abs) const {
+    if (!dual_listen_listener_.load(std::memory_order_relaxed)) return true;
+    return mc_lock_training_visible_ && mc_lock_training_judged_abs_ == frame_sync_abs;
+}
+
 bool StreamingDecoder::continueMcDpskCompactBurstAfterLostFirstFrame(size_t frame_sync_abs,
                                                                      float decode_cfo,
                                                                      size_t resume_pos,
                                                                      size_t resume_abs) {
     auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
-    // A listener (mfsk_lookahead_allowed_ false, ModemEngine::configureListener) locks every OFDM
-    // frame's dual chirp and fails it: it never continues a burst it could not open
-    // (BUG-LISTENER-MFSK-LOOKAHEAD-BLIND, the same reasoning as the 16-FSK look-ahead).
-    if (!mc || !mcDpskCompactActive() || !mfsk_lookahead_allowed_.load(std::memory_order_relaxed)) {
+    if (!mc || !mcDpskCompactActive()) {
+        return false;
+    }
+    // A dual-listen listener's lock is ambiguous: every OFDM anchor of the session carries the
+    // MC-DPSK dual chirp, and an anchor faded past its LTS pair passes the anchor test
+    // (connectedLockIsOfdmAnchor). There a lost frame is a burst of ours only if its MC-DPSK training
+    // showed; otherwise the continuation held the search for the window's frames and hid the robust
+    // frame behind it (TNC Good 5 dB: a DISCONNECT 8 s behind a faded OFDM DISCONNECT,
+    // BUG-LISTENER-CONTINUES-FADED-ANCHOR). A primary's lock in an MC-DPSK session is the peer's burst.
+    if (!lockIsMcDpskFrameForThisRole(frame_sync_abs)) {
         return false;
     }
     // A first frame that failed with its own span strong in-band (an OFDM frame's dual chirp on this
@@ -357,9 +368,6 @@ std::vector<int> StreamingDecoder::mcDpskCompactCodewordHypotheses() const {
 // section reads above this burst's own inter-chirp noise (a bare chirp or a sync on noise does not).
 bool StreamingDecoder::mcDpskMfskLookaheadWanted(const std::vector<float>& frame_buffer) const {
     const auto* mc = dynamic_cast<const MCDPSKWaveform*>(waveform_.get());
-    if (!mfsk_lookahead_allowed_.load(std::memory_order_relaxed)) {
-        return false;
-    }
     if (!mc || !connected_ || mode_ != protocol::WaveformMode::MC_DPSK ||
         protocol::connection_policy::mcDpskRungBelow(mc->getModulation()) != Modulation::MFSK16 ||
         mc->getModulation() == Modulation::MFSK16) {
@@ -370,9 +378,10 @@ bool StreamingDecoder::mcDpskMfskLookaheadWanted(const std::vector<float>& frame
     if (frame_buffer.size() >= mfsk_span) {
         return false;
     }
-    // A sender drops into 16-FSK only on its second silent timeout in a row
-    // (Connection::maybeFallBackMcDpskRungOnTimeout) or on this receiver's command, which configures
-    // this waveform to 16-FSK first. Before two consecutive burst starts failed here no 16-FSK frame
+    // A sender drops into 16-FSK only after its peer went silent - its second silent timeout in a row
+    // (Connection::maybeFallBackMcDpskRungOnTimeout), a TURN_REQUEST retry that then becomes the
+    // sender (BUG-LISTENER-MFSK-LOOKAHEAD-AFTER-TURNOVER: on a dual-listen listener too) - or on
+    // this receiver's command, which configures this waveform to 16-FSK first. Before two consecutive burst starts failed here no 16-FSK frame
     // can be on the air: a first frame lost in a fade must not wait ~5 s more for a 16-FSK span (GUI
     // ITU Good 3 dB: 18 such waits in a 4 KB transfer, 1078 s vs main's 877).
     if (mc_first_frame_failures_in_row_ < 2) {
@@ -830,7 +839,12 @@ void StreamingDecoder::finishMCDPSKCompactBurst() {
     burst_air_end_abs_.store(0, std::memory_order_relaxed);
     if (mc_burst_compact_fail_pos_ != SIZE_MAX) {
         // Trailing frames failed: hand the search back their first position, where the next
-        // burst's chirp may already sit (bursts are queued back to back).
+        // burst's chirp may already sit (bursts are queued back to back). The slots after it held
+        // the search: it walks them (BUG-MCDPSK-REWIND-SHED).
+        {
+            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+            sync_controller_.protectFromLoadShedUntilLocked(mc_burst_next_abs_);
+        }
         finishMCDPSKBurstContinuation(mc_burst_compact_fail_pos_, mc_burst_compact_fail_abs_);
     } else {
         finishMCDPSKBurstContinuation(mc_burst_next_pos_, mc_burst_next_abs_);

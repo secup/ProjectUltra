@@ -429,9 +429,11 @@ SearchWindowResult SyncController::acquireSearchWindow(
         // search into total deafness).
         const size_t backlog_cap =
             std::max<size_t>(96000, min_search + correlation_step);
+        search_backlog_cap_samples_ = backlog_cap;
         // A deliberate rewind is not a backlog: after a descriptor decoded late (a structure lock
         // on it can wait out a full data frame's readiness), the cursor sits at its group's start,
-        // several seconds behind live. Shedding there skips the group's chirp and first member at
+        // several seconds behind live; after an MC-DPSK decode that waited for its span (stages,
+        // look-ahead, burst continuation) it sits inside that span (BUG-MCDPSK-REWIND-SHED). Shedding there skips the group's chirp and first member at
         // 0 dB on 500 Hz, every resend group is lost the same way, and the link dies (500 Hz
         // IF filter, AWGN 0 dB: LOAD-SHED 3.2 s after each descriptor). Hold the shed until the
         // cursor has passed the declared group's anchor span; the search then walks the ring.
@@ -446,8 +448,9 @@ SearchWindowResult SyncController::acquireSearchWindow(
             static std::atomic<int> held_log_count{0};
             if (++held_log_count % 5 == 1) {
                 LOG_MODEM(INFO,
-                          "[%s] searchForSync: LOAD-SHED held - the search resumes at a decoded "
-                          "descriptor's group, %.1f s behind live (x%d)",
+                          "[%s] searchForSync: LOAD-SHED held - the search walks audio a decode "
+                          "held (a decoded descriptor's group, an MC-DPSK frame's span), %.1f s "
+                          "behind live (x%d)",
                           log_prefix_.c_str(), unsearched / 48000.0f, held_log_count.load());
             }
         }

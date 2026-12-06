@@ -1763,15 +1763,30 @@ no rung decodes it, the v2 path (a 16-FSK control frame decodes there) fails as 
 span carried a frame (`mcDpskFirstFrameLostWithData` returns true: energy over the burst's noise,
 or a proving chirp) yet read under 0 dB in-band (`mc_lost_first_frame_strong_` false: every MC-DPSK
 rung decodes from <= -3 dB, so a stronger frame that failed was not a fade of ours - an OFDM frame's dual
-chirp, interference; over digital silence it counts as strong), the primary decoder (never a dual-listen
-listener) continues at the session rung's fixed positions (`continueMcDpskCompactBurstAfterLostFirstFrame`;
+chirp, interference; over digital silence it counts as strong), the decoder continues at the
+session rung's fixed positions (`continueMcDpskCompactBurstAfterLostFirstFrame`; a dual-listen listener
+only when the lock's MC-DPSK training showed, BUG-LISTENER-CONTINUES-FADED-ANCHOR, INV-DUAL-LISTEN-001;
 the session rung, not the handshake profile the last pass holds) with `next_slot_proven` false, and
 until a slot decodes the search would resume just past the lost frame's training
 (BUG-MCDPSK-FAILED-SPAN-SKIP). Cost when the frame was not ours: the search resumes up to one window
-later (latency, not loss: StreamingMCDPSK's reference DISCONNECT behind OFDM frames decodes with 20 s of
-trailing audio). One loss report per reception (`mc_first_frame_loss_reported_abs_`).
+later (latency, not loss). **A rewind is not a backlog (2026-12-06, BUG-MCDPSK-REWIND-SHED):** every
+hand-back of the search into a span a failed decode held (a failed MC-DPSK decode resuming past its
+training, an OFDM anchor dropped after the first stage, the continuation's failed slots) protects that
+span from the search's load-shed (`SyncController::protectFromLoadShedUntilLocked`, the late-descriptor
+protection): the shed caps a backlog at ~2.6 s, so before this it threw away any span held longer - the
+look-ahead (10.5 s), the stages (up to 7.1 s), the continuation - with the frames the rewind was made to
+find. The unit tests ran without `setRealTimeAudio`, where the shed never runs, and passed.
+One loss report per reception (`mc_first_frame_loss_reported_abs_`).
+**Every rung carries the session's information block** (`infoBytesFor(codewords, session rate)`), so a
+frame cut for one rung resends at any other. 16-FSK-F sends it in half the air bits, so it exists only
+below a session rate of ~1/2 (R1/4, R1/3): at R1/2 and above its code rate would reach 1
+(BUG-MCDPSK-FAST-RUNG-RATE-THROW, 2026-12-06). `mcdpsk_frame::carries(codewords, rate, mod)` is the one
+definition: encode refuses, decode fails and the combiner skips such a geometry (the turbo codec throws
+on it), and the sender never switches to it (`Connection::applyMcDpskTxModulation`). Automatic sessions
+run the MC-DPSK ladder at R1/4; only a forced rate reaches this.
 **Test:** `StreamingMCDPSK` (`compact burst, middle frame lost`, `compact burst, first frame lost`: the
-first frame 40 dB down under channel noise, frames 2-3 decoded, one loss report), `MCDPSKFrame`.
+first frame 40 dB down under channel noise, frames 2-3 decoded, one loss report), `MCDPSKFrame` (16-FSK-F
+carries R1/4 and R1/3, not R1/2-R3/4; encode refuses and decode fails without a throw).
 
 ### INV-MCDPSK-TAIL-001: a burst continuation trusts a decoded frame's flags over a power test
 **Rule:** a continuation never runs the in-band burst-tail test on a slot the previous frame proved: a
@@ -1876,6 +1891,29 @@ connected MC-DPSK decoder's first slice after a lock runs the PING verdict's OFD
 of staging toward a CONNECT-sized span and shedding ~4.9 s. A real MC-DPSK frame shows its training
 and never runs the pair test (1e-3 on noise). **Test:** `StreamingMCDPSK`
 (`runConnectedMcDpskDropsOfdmAnchor`).
+**A listener keeps the 16-FSK look-ahead (2026-12-06, BUG-LISTENER-MFSK-LOOKAHEAD-AFTER-TURNOVER):** with
+OFDM anchors dropped before the first-frame stages, the consecutive-failure count that arms the look-ahead
+(`mc_first_frame_failures_in_row_`, two in a row) counts MC-DPSK frames, on a listener as on a primary
+(an anchor faded past its LTS pair still counts there); the per-role switch (`setMfskLookaheadAllowed`, off
+on every listener since 2026-11-24, BUG-LISTENER-MFSK-LOOKAHEAD-BLIND) is deleted. On a listener both the
+look-ahead's failure count and the lost-first-frame continuation take only an MC-DPSK lock
+(`StreamingDecoder::lockIsMcDpskFrameForThisRole`; the role from `setDualListenListener`, set by
+`ModemEngine::configureListener` and the flip): a lock whose MC-DPSK training did not show
+(`PingGapNoise::training_visible`, judged at the first stage) is, on a decoder of the waveform the session
+is NOT using, most likely an OFDM anchor faded past its LTS pair. Continuing it held the search for three
+frame slots and hid the robust DISCONNECT behind it (TNC Good 5 dB s44 idle_turns,
+BUG-LISTENER-CONTINUES-FADED-ANCHOR); counting them armed the 10.5 s look-ahead through a 0 dB dip (replay
+wb_dip0). **No chirp hint from a walked-back span:** a listener lock older than its search's load-shed
+horizon (`SyncController::search_backlog_cap_samples_`) - one found while the search walks audio a decode
+held - sends no hint; the OFDM decoder rebuilt a faded group from one 4.4 s late (replay wb_dip0,
+BUG-HINT-FROM-REWIND). Its premise - a sender leaving OFDM lands on 16-FSK-F, never on 16-FSK - fails after a turn
+change: a station that crossed up to OFDM as the sender hears its peer's MC-DPSK frames on its listener,
+and a peer whose TURN_REQUEST retry stepped down (16-FSK-F -> 16-FSK) sends its data there; the listener
+cut every 16-FSK frame at the 16-FSK-F span (TNC AWGN 3 dB s44 pingpong: 9 copies, none decoded,
+240 s timeout). **Test:** `StreamingMCDPSK`, every listener case in real time and in the listener role
+(`16-FSK bursts at a 16FSK-F receiver`: the listener's ROBUST_MID rung decodes the third 16-FSK burst; the
+DISCONNECT behind two and four OFDM frames decodes with every OFDM lock dropped as an anchor; behind one,
+or three 1 s apart, OFDM frames faded past their chirp it decodes within 4 s of its end).
 **Why:** the MC-DPSK chirp and the OFDM anchor chirp are identical, so each decoder locks on the
 other's bursts and fails them: an OFDM listener would fire the anchored-burst backstop ACK on every
 MC-DPSK frame, an MC-DPSK listener would feed the constellation controller a loss per OFDM anchor.

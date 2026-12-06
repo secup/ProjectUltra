@@ -572,6 +572,13 @@ void StreamingDecoder::decodeCurrentFrame() {
         sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(next_block_pos);
         sync_controller_.ring_.setSearchFloorLocked(next_search_abs);
         last_decoded_sync_pos_ = sync_position_;
+        // A failed MC-DPSK decode resumes just past its training (samplesConsumedByFrame), seconds
+        // inside the span it held (a stage, the 16-FSK look-ahead: up to 10.5 s). That audio waited
+        // on the decoder, not on a slow search: walk it. The load-shed took it as a backlog and threw
+        // away the frames it was rewound to find (BUG-MCDPSK-REWIND-SHED).
+        if (!ctx.is_ofdm) {
+            sync_controller_.protectFromLoadShedUntilLocked(ctx.frame_sync_abs + ctx.frame_len);
+        }
     }
 
     state_ = DecoderState::SEARCHING;
@@ -784,6 +791,11 @@ void StreamingDecoder::advancePastFalseOFDMLock(const FrameDecodeAttempt& ctx) {
     std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
     sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + advance);
     sync_controller_.ring_.setSearchFloorLocked(ctx.frame_sync_abs + advance);
+    // An MC-DPSK decoder judges an OFDM anchor's lock after its first stage's span (3.6 s): the
+    // search walks that span again (BUG-MCDPSK-REWIND-SHED).
+    if (!ctx.is_ofdm) {
+        sync_controller_.protectFromLoadShedUntilLocked(ctx.frame_sync_abs + ctx.frame_len);
+    }
     if (sync_from_warm_timed_window_) {
         noteFrameArrivalSyncMissLocked();
         sync_from_warm_timed_window_ = false;
@@ -2084,6 +2096,8 @@ bool StreamingDecoder::connectedLockIsOfdmAnchor(FrameDecodeAttempt& ctx) {
         return false;
     }
     const frame_policy::PingGapNoise g = evaluatePingGapNoise(ctx);
+    mc_lock_training_visible_ = g.measured && g.training_visible;
+    mc_lock_training_judged_abs_ = ctx.frame_sync_abs;
     if (!(g.measured && g.ofdm_anchor)) return false;
     ++ofdm_anchor_locks_dropped_;
     LOG_MODEM(INFO, "[%s] Connected MC-DPSK lock is an OFDM anchor (LTS pair z=%.1f/%.1f, no MC-DPSK "
@@ -2178,7 +2192,10 @@ bool StreamingDecoder::decodeMcDpskFirstFrameStages(FrameDecodeAttempt& ctx) {
         const bool lost_data_frame =
             !other_rung_frame && mcDpskFirstFrameLostWithData(ctx.frame_buffer, ctx.soft_bits, ctx.frame_sync_abs);
         if (mcDpskCompactActive() && !mcDpskCw0IsFrameHeader(ctx.soft_bits, code_rate_)) {
-            ++mc_first_frame_failures_in_row_;
+            // On a dual-listen listener only an MC-DPSK lock counts toward the 16-FSK look-ahead:
+            // an OFDM anchor faded past its LTS pair fails here too, and during a fade two in a row
+            // armed a 10.5 s look-ahead (BUG-LISTENER-MFSK-LOOKAHEAD-BLIND again, replay wb_dip0).
+            if (lockIsMcDpskFrameForThisRole(ctx.frame_sync_abs)) ++mc_first_frame_failures_in_row_;
             ctx.mc_lost_compact_first_frame = lost_data_frame;
         }
     }

@@ -142,8 +142,8 @@ const std::vector<uint32_t>& McDpskDataCombiner::parityPositions(int codewords, 
     std::lock_guard<std::mutex> lock(g_table_mutex);
     auto& slot = cache[keyOf(codewords, rate, modulation)];
     if (!slot.empty()) return slot;
+    if (!mcf::carries(codewords, rate, modulation)) return slot;  // no such frame: nothing to match
     const size_t info = mcf::infoBytesFor(codewords, rate);
-    if (info == 0) return slot;
     const int K = fec::turbo::infoBitsForBytes(info);
     const int N = mcf::airBitsFor(codewords, modulation);
     const auto& t = fec::turbo::tables(K, N);

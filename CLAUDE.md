@@ -114,7 +114,9 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
   the connect pick's `ROBUST_LOW`. One of 16 tones per symbol time (4 bits), continuous phase at the
   chirp's amplitude - CONSTANT ENVELOPE: on a peak-limited transmitter the 8-carrier DPSK payload
   averages ~6-9 dB below its peak, 16-FSK carries the full PEP; noncoherent, ~4 dB below DBPSK at the
-  same code rate (`tools/lowsnr_floor`). The handshake uses it too: a CONNECT retry (and the answer to
+  same code rate and the same AVERAGE power (`tools/lowsnr_floor` before 2026-12-06 measured on that scale;
+  on the peak-limited TX it runs at, `lowsnr_floor` now reads 16-FSK R1/4 20/20 at -12 dB where clipped
+  DBPSK R1/4 needs -6). The handshake uses it too: a CONNECT retry (and the answer to
   an M-FSK CONNECT) is one R1/2 codeword over 16-FSK, the same 162-symbol span as the DBPSK CONNECT
   (`gui/modem/handshake_mfsk.hpp`); the receiver tries the span both ways.
 - DATA frames in a session are compact (2026-11-11, INV-MCDPSK-FRAME-001; the only path since its switch `ULTRA_MCDPSK_COMPACT_FRAME` was frozen 2026-11-29, 8fe92b8f):

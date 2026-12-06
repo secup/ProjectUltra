@@ -255,15 +255,17 @@ int runMcDpsk(Modulation mod) {
 
 // --mcdpsk-snr: what clipping does to the two MC-DPSK SNR estimates the connect pick reads
 // (training, data-aided). A connect-geometry DQPSK frame (the MCDPSKSnrCalibration setup) is clipped
-// at headroom h by the production clipper, rescaled to its unclipped RMS (so the channel's SNR stays
-// the true SNR of the frame), sent through AWGN, and decoded; per h and true SNR the mean reading.
+// at headroom h by the production clipper and sent through AWGN at the reference in-band level (the
+// channel's TX normalization, left on here deliberately: 'snr' is then every frame's OWN SNR, clipped
+// or not, so the table shows the clip's distortion; its power gain on a peak-limited TX is the
+// separate PEPgain column of the section above), and decoded; per h and true SNR the mean reading.
 int runMcDpskSnr() {
     auto cfg = ultra::mc_dpsk_presets::level8();
     cfg.samples_per_symbol = 1024;
     const Bytes payload(60, 0x5A);
     const Bytes ser = v2::DataFrame::makeData("ALPHA", "BRAVO", 7, payload, CodeRate::R1_4).serialize();
-    std::printf("== MC-DPSK SNR estimates on clipped frames sent at the unclipped frame's PEAK\n");
-    std::printf("   (AWGN, 3 seeds; 'snr' = the unclipped frame's SNR; -99 = no reading)\n");
+    std::printf("== MC-DPSK SNR estimates on clipped frames, each at the reference in-band level\n");
+    std::printf("   (AWGN, 3 seeds; 'snr' = the frame's own in-band SNR; -99 = no reading)\n");
     std::printf("   %5s %6s %9s %9s %7s\n", "h", "snr", "training", "data_aid", "decoded");
     const bool floor_only = std::getenv("PC_FLOOR") != nullptr;
     const std::vector<float> snrs = floor_only
@@ -281,13 +283,7 @@ int runMcDpskSnr() {
                 enc.setDataMode(Modulation::DQPSK, CodeRate::R1_4);
                 enc.setMcDpskCompactFrames(true);
                 auto frame = enc.encodeFrame(ser);
-                if (h >= 0.0) {
-                    // a peak-limited transmitter: the clipped frame goes out at the SAME PEAK
-                    float pk0 = 0; for (float v : frame) pk0 = std::max(pk0, std::fabs(v));
-                    ultra::peak_control::apply(frame, float(h), 48000.0f, 250.0f, 2750.0f);
-                    float pk1 = 0; for (float v : frame) pk1 = std::max(pk1, std::fabs(v));
-                    if (pk1 > 0) for (auto& v : frame) v *= pk0 / pk1;
-                }
+                if (h >= 0.0) ultra::peak_control::apply(frame, float(h), 48000.0f, 250.0f, 2750.0f);
                 std::vector<float> audio(48000, 0.0f);
                 audio.insert(audio.end(), frame.begin(), frame.end());
                 audio.resize(audio.size() + 96000, 0.0f);

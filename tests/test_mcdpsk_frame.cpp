@@ -107,6 +107,29 @@ int main() {
               "a 16-FSK-F frame does not decode as a full-length frame");
     }
 
+    // 16-FSK-F carries the session block only below a session rate of ~1/2: at R1/2 its half-length
+    // frame would be a rate-1 code. The frame layer refuses it (a receiver re-demodulating a failed
+    // first frame at every rung once threw from the turbo codec, BUG-MCDPSK-FAST-RUNG-RATE-THROW).
+    for (const int cw : {3, 4}) {
+        CHECK(mcdpsk_frame::carries(cw, CodeRate::R1_4, Modulation::MFSK16_FAST) &&
+                  mcdpsk_frame::carries(cw, CodeRate::R1_3, Modulation::MFSK16_FAST),
+              "16-FSK-F carries the R1/4 and R1/3 blocks");
+        for (const CodeRate rate : {CodeRate::R1_2, CodeRate::R2_3, CodeRate::R3_4}) {
+            CHECK(!mcdpsk_frame::carries(cw, rate, Modulation::MFSK16_FAST),
+                  "16-FSK-F cannot carry an R1/2-or-above block");
+            CHECK(mcdpsk_frame::carries(cw, rate, Modulation::MFSK16) &&
+                      mcdpsk_frame::carries(cw, rate, Modulation::DQPSK),
+                  "full-length rungs carry every rate");
+            CHECK(!mcdpsk_frame::encode(dataFrame(1, 4, flags), cw, rate, Modulation::MFSK16_FAST)
+                       .has_value(),
+                  "encode refuses a rung that cannot carry the block");
+            const std::vector<float> noise(
+                static_cast<size_t>(mcdpsk_frame::airBitsFor(cw)), 0.1f);
+            CHECK(!mcdpsk_frame::decode(noise, cw, rate, Modulation::MFSK16_FAST, alpha, bravo).ok,
+                  "decode fails (does not throw) on a rung that cannot carry the block");
+        }
+    }
+
     // What does not fit, or is not DATA, is refused.
     CHECK(!mcdpsk_frame::encode(dataFrame(1, 53, flags), 3, CodeRate::R1_4).has_value(),
           "53 bytes do not fit in 3 codewords");

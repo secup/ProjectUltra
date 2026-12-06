@@ -44,6 +44,11 @@ size_t payloadCapacity(int codewords, CodeRate rate) {
     return info > kHeaderBytes ? std::min<size_t>(info - kHeaderBytes, 255) : 0;
 }
 
+bool carries(int codewords, CodeRate rate, Modulation mod) {
+    const size_t info = infoBytesFor(codewords, rate);
+    return info > 0 && fec::turbo::fits(info, airBitsFor(codewords, mod));
+}
+
 uint32_t sessionCrcSeed(uint32_t src_hash, uint32_t dst_hash) {
     // SplitMix64 finalizer over the ordered pair: the two directions get unrelated seeds.
     uint64_t x = ((static_cast<uint64_t>(src_hash & 0xFFFFFFu)) << 24) |
@@ -66,7 +71,7 @@ std::optional<Bytes> encode(ByteSpan v2_data_frame, int codewords, CodeRate rate
         return std::nullopt;
     }
     const size_t info = infoBytesFor(codewords, rate);
-    if (info == 0 || frame->payload.size() > payloadCapacity(codewords, rate)) {
+    if (!carries(codewords, rate, mod) || frame->payload.size() > payloadCapacity(codewords, rate)) {
         return std::nullopt;
     }
     Bytes block(info, 0);
@@ -89,7 +94,7 @@ DecodeResult decode(std::span<const float> air_llrs, int codewords, CodeRate rat
     DecodeResult out;
     const size_t info = infoBytesFor(codewords, rate);
     const size_t air_bits = static_cast<size_t>(airBitsFor(codewords, mod));
-    if (info == 0 || air_llrs.size() < air_bits) {
+    if (!carries(codewords, rate, mod) || air_llrs.size() < air_bits) {
         return out;
     }
     fec::turbo::DecodeOptions opts;

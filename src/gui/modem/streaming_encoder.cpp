@@ -1076,8 +1076,14 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
                           log_prefix_.c_str(), tx_data.size(), fixed_frame_codewords_);
                 return *air;
             }
-            LOG_MODEM(ERROR, "[%s] MC-DPSK compact DATA: %zu bytes do not fit %d codewords: "
-                      "refused", log_prefix_.c_str(), tx_data.size(), fixed_frame_codewords_);
+            if (!protocol::mcdpsk_frame::carries(fixed_frame_codewords_, code_rate_, modulation_)) {
+                LOG_MODEM(ERROR, "[%s] MC-DPSK compact DATA: %s cannot carry the %s block of %d "
+                          "codewords: refused", log_prefix_.c_str(), modulationToString(modulation_),
+                          codeRateToString(code_rate_), fixed_frame_codewords_);
+            } else {
+                LOG_MODEM(ERROR, "[%s] MC-DPSK compact DATA: %zu bytes do not fit %d codewords: "
+                          "refused", log_prefix_.c_str(), tx_data.size(), fixed_frame_codewords_);
+            }
             return {};
         }
 

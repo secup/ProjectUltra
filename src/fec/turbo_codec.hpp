@@ -64,6 +64,13 @@ inline int infoBitsForBytes(size_t info_bytes) {
     return static_cast<int>(8 * (info_bytes + kCrcBytes));
 }
 
+// Whether `info_bytes` (+ the CRC) fit `air_bits` as a code: N >= K + 12 tails, N a multiple of 8
+// (the bound tables() throws on). A caller sizing K and N from different parameters asks this first.
+inline bool fits(size_t info_bytes, int air_bits) {
+    return air_bits > 0 && (air_bits % 8) == 0 &&
+           air_bits >= infoBitsForBytes(info_bytes) + kTailSlots;
+}
+
 // Encode `info_bytes` (whitened and CRC-32C protected internally) into `air_bits`
 // coded bits, packed MSB-first (air_bits / 8 bytes, air order). `crc_seed` is XORed into
 // the CRC: a receiver decoding with another seed fails the check (2^-32 false accept), which

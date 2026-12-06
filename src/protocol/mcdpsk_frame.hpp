@@ -56,6 +56,12 @@ size_t infoBytesFor(int codewords, CodeRate rate);
 // Payload bytes a frame carries (capped at 255, the length byte).
 size_t payloadCapacity(int codewords, CodeRate rate);
 
+// Whether the rung `mod` can carry the session's information block (infoBytesFor(codewords, rate))
+// in its air bits. Every full-length rung can; 16-FSK-F halves the air bits, so it exists only
+// below a session rate of ~1/2 (R1/4 and R1/3; at R1/2 and above its code rate would reach 1).
+// encode() refuses, and decode() fails, a rung that cannot - never a throw from the turbo codec.
+bool carries(int codewords, CodeRate rate, Modulation mod);
+
 // CRC seed for the direction src -> dst (24-bit callsign hashes); never 0.
 uint32_t sessionCrcSeed(uint32_t src_hash, uint32_t dst_hash);
 

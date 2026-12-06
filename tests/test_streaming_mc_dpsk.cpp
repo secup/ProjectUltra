@@ -17,6 +17,7 @@
 #include <iostream>
 #include <memory>
 #include <random>
+#include <string>
 #include <vector>
 
 using namespace ultra;
@@ -413,10 +414,15 @@ bool runLostFrameReport() {
 // frames; optionally the middle frame replaced by noise (frames 1 and 3 must still decode: the
 // frame length is fixed, so a failure no longer ends the burst); optionally sent at DQPSK to a
 // receiver configured for DBPSK.
-// A sender that dropped to 16-FSK under a DBPSK receiver: it does so only on its second silent timeout
-// in a row, so the receiver arms its 16-FSK look-ahead from its second consecutive failed burst start
+// A sender that dropped to 16-FSK under a faster receiver: it does so only after its peer went silent
+// (its second silent timeout in a row, or a TURN_REQUEST retry that then took the turn), so the
+// receiver arms its 16-FSK look-ahead from its second consecutive failed burst start
 // (StreamingDecoder::mcDpskMfskLookaheadWanted). Three 16-FSK bursts: at least the third decodes.
-bool runMfskBurstsAtDbpskReceiver() {
+// rx_mod 16-FSK-F is a dual-listen listener's rung (ROBUST_MID, ModemEngine::configureListener):
+// BUG-LISTENER-MFSK-LOOKAHEAD-AFTER-TURNOVER (a listener never armed it and lost every 16-FSK frame).
+// listener: the decoder runs in the listener role (its lost first frames continue only on MC-DPSK
+// training evidence, BUG-LISTENER-CONTINUES-FADED-ANCHOR).
+bool runMfskBurstsAtReceiver(Modulation rx_mod, bool listener = false) {
     const uint32_t alpha = v2::hashCallsign("ALPHA");
     const uint32_t bravo = v2::hashCallsign("BRAVO");
     StreamingEncoder encoder;
@@ -439,9 +445,11 @@ bool runMfskBurstsAtDbpskReceiver() {
     decoder.setLogPrefix("TEST");
     decoder.setMode(protocol::WaveformMode::MC_DPSK, true);
     decoder.setMCDPSKConfig(mc_dpsk_presets::robust());
-    decoder.setDataMode(Modulation::DBPSK, CodeRate::R1_4);
+    decoder.setDataMode(rx_mod, CodeRate::R1_4);
     decoder.setFixedFrameCodewords(3);
     decoder.setMcDpskSessionAddresses(bravo, alpha);
+    decoder.setRealTimeAudio(true);
+    decoder.setDualListenListener(listener);
     feedInChunks(decoder, air);
     std::vector<uint16_t> seqs;
     while (decoder.hasFrame()) {
@@ -450,7 +458,8 @@ bool runMfskBurstsAtDbpskReceiver() {
         if (auto f = v2::DataFrame::deserialize(r.frame_data)) seqs.push_back(f->seq);
     }
     const bool ok = !seqs.empty() && seqs.back() == 402;
-    std::cout << (ok ? "" : "FAIL: ") << "16-FSK bursts at a DBPSK receiver: " << seqs.size()
+    std::cout << (ok ? "" : "FAIL: ") << "16-FSK bursts at a " << modulationToString(rx_mod)
+              << " receiver: " << seqs.size()
               << " decoded" << (seqs.empty() ? "" : ", last seq ") << (seqs.empty() ? 0 : seqs.back())
               << "\n";
     return ok;
@@ -499,10 +508,14 @@ bool runRebuildKeepsModulation() {
 
 // BUG-DISCONNECT-LOST-IN-FADE follow-up: the robust last DISCONNECT is a v2 CONTROL frame at 16-FSK-F
 // on the listener's geometry; a connected MC-DPSK decoder configured exactly as the dual-listen
-// listener (ModemEngine::configureListener) must decode it.
+// listener (ModemEngine::configureListener: real-time audio, the listener role) must decode it, and
+// within kListenerControlLatencyS of its end (a DISCONNECT / TURN_REQUEST retry follows 8 s after).
+// faded: each OFDM frame faded past its dual chirp (BUG-LISTENER-CONTINUES-FADED-ANCHOR, TNC ITU Good
+// 5 dB): noise ~10 dB under the frame replaces its LTS pair and payload, so the anchor test reads no
+// pair, the training test no MC-DPSK training, and the lock fails as a weak MC-DPSK first frame.
+constexpr double kListenerControlLatencyS = 4.0;
 bool runControlFrameAtListener(Modulation tx_mod, float snr_db, int ofdm_frames_before = 0,
-                               float cfo_hz = 0.0f, bool listener_role = false,
-                               int gap_s = 3) {
+                               float cfo_hz = 0.0f, int gap_s = 3, bool faded = false) {
     const uint32_t alpha = v2::hashCallsign("ALPHA");
     const uint32_t bravo = v2::hashCallsign("BRAVO");
     MultiCarrierDPSKConfig mc = mc_dpsk_presets::robust();
@@ -531,14 +544,37 @@ bool runControlFrameAtListener(Modulation tx_mod, float snr_db, int ofdm_frames_
         ofdm.setMode(protocol::WaveformMode::OFDM_CHIRP);
         ofdm.setOFDMConfig(cfg);
         ofdm.setDataMode(Modulation::QPSK, CodeRate::R1_2);
-        const auto ctl = ofdm.encodeFrame(
+        auto ctl = ofdm.encodeFrame(
             v2::ControlFrame::makeTurnRequest("ALPHA", "BRAVO").serialize());
+        if (faded) {
+            const size_t preamble = ofdm.getWaveform()->generatePreamble().size();
+            const size_t symbol = static_cast<size_t>(ofdm.getWaveform()->getSamplesPerSymbol());
+            size_t first = 0;
+            while (first < ctl.size() && ctl[first] == 0.0f) ++first;
+            const size_t chirp_end = first + preamble - 2 * symbol;  // the LTS pair starts here
+            double power = 0.0;
+            for (size_t i = first; i < ctl.size(); ++i) power += ctl[i] * ctl[i];
+            const double rms = std::sqrt(power / static_cast<double>(ctl.size() - first));
+            uint32_t lcg = 9157u;
+            auto gauss = [&lcg]() {
+                double acc = 0.0;
+                for (int k = 0; k < 12; ++k) {
+                    lcg = lcg * 1664525u + 1013904223u;
+                    acc += static_cast<double>((lcg >> 8) & 0xFFFF) / 65535.0;
+                }
+                return acc - 6.0;
+            };
+            for (size_t i = chirp_end; i < ctl.size(); ++i) {
+                ctl[i] = static_cast<float>(0.316 * rms * gauss());
+            }
+        }
         for (int i = 0; i < ofdm_frames_before; ++i) {
             audio.insert(audio.end(), ctl.begin(), ctl.end());
             audio.resize(audio.size() + static_cast<size_t>(gap_s) * 48000, 0.0f);
         }
     }
     audio.insert(audio.end(), tx.begin(), tx.end());
+    const size_t tx_end = audio.size();
     audio.resize(audio.size() + 8 * 48000, 0.0f);
     ultra::ota_channel_core::SimulatedChannel channel;
     channel.setSeed(77);
@@ -559,23 +595,45 @@ bool runControlFrameAtListener(Modulation tx_mod, float snr_db, int ofdm_frames_
     StreamingDecoder decoder;
     decoder.setLogPrefix("LISTENER");
     if (cfo_hz != 0.0f) decoder.setKnownCFO(cfo_hz);
-    if (listener_role) decoder.setMfskLookaheadAllowed(false);  // ModemEngine::configureListener
     decoder.setMode(protocol::WaveformMode::MC_DPSK, /*connected=*/true);
     decoder.setMCDPSKConfig(mc);
     decoder.setDataMode(Modulation::MFSK16_FAST, CodeRate::R1_4);  // ROBUST_MID
     decoder.setFixedFrameCodewords(3);
     decoder.setMcDpskSessionAddresses(bravo, alpha);
-    feedInChunks(decoder, rx);
+    decoder.setRealTimeAudio(true);
+    decoder.setDualListenListener(true);
     bool got = false;
-    while (decoder.hasFrame()) {
-        const auto r = decoder.getFrame();
-        const auto h = v2::parseHeader(r.frame_data);
-        if (r.success && h.valid && h.type == v2::FrameType::DISCONNECT) got = true;
+    size_t fed_at_decode = 0;
+    constexpr size_t kChunk = 4800;  // 100 ms, as feedInChunks
+    for (size_t pos = 0; pos < rx.size(); pos += kChunk) {
+        const size_t len = std::min(kChunk, rx.size() - pos);
+        decoder.feedAudio(rx.data() + pos, len);
+        decoder.processBuffer();
+        while (decoder.hasFrame()) {
+            const auto r = decoder.getFrame();
+            const auto h = v2::parseHeader(r.frame_data);
+            if (!got && r.success && h.valid && h.type == v2::FrameType::DISCONNECT) {
+                got = true;
+                fed_at_decode = pos + len;
+            }
+        }
     }
-    std::cout << (got ? "" : "FAIL: ") << "DISCONNECT at " << modulationToString(tx_mod)
-              << " on the listener, AWGN " << snr_db << " dB: " << (got ? "decoded" : "lost")
-              << "\n";
-    return got;
+    const double latency_s =
+        got ? (static_cast<double>(fed_at_decode) - static_cast<double>(tx_end)) / 48000.0 : -1.0;
+    const bool prompt = got && latency_s <= kListenerControlLatencyS;
+    // Every OFDM frame's chirp lock is dropped as an OFDM anchor: none counts as a failed MC-DPSK
+    // first frame (the 16-FSK look-ahead and the lost-first-frame continuation key on those).
+    // (A faded frame shows no anchor: its lock fails as an MC-DPSK first frame instead.)
+    const size_t dropped = decoder.ofdmAnchorLocksDroppedForTesting();
+    const bool anchors_ok = faded || dropped >= static_cast<size_t>(ofdm_frames_before);
+    const bool ok = prompt && anchors_ok;
+    std::cout << (ok ? "" : "FAIL: ") << "DISCONNECT at " << modulationToString(tx_mod)
+              << " on the listener, AWGN " << snr_db << " dB after " << ofdm_frames_before
+              << (faded ? " faded" : "") << " OFDM frame(s): "
+              << (got ? "decoded " + std::to_string(latency_s).substr(0, 4) + " s after its end"
+                      : std::string("lost"))
+              << ", " << dropped << " OFDM anchor lock(s) dropped\n";
+    return ok;
 }
 
 // corrupt_frame: the frame (0-based) replaced by noise of its own power (corrupt_middle = 1).
@@ -1155,7 +1213,6 @@ bool runConnectedMcDpskDropsOfdmAnchor() {
     listener.setMCDPSKConfig(mc);
     listener.setDataMode(rung.modulation, rung.code_rate);
     listener.setFixedFrameCodewords(rung.cw_count);
-    listener.setMfskLookaheadAllowed(false);
     int robust_acks = 0, anchor_frames = 0;
     listener.setFrameCallback([&](const DecodeResult& r) {
         if (!r.success) return;
@@ -1332,7 +1389,8 @@ int main() {
             protocol::connection_policy::mcDpskFrameTiming(Modulation::MFSK16, 8, 1024, 3)));
     if (!runCompactBurst("compact 16-FSK burst at a 16-FSK receiver", Modulation::MFSK16, false,
                          Modulation::MFSK16, mfsk_window)) return 1;
-    if (!runMfskBurstsAtDbpskReceiver()) return 1;
+    if (!runMfskBurstsAtReceiver(Modulation::DBPSK)) return 1;
+    if (!runMfskBurstsAtReceiver(Modulation::MFSK16_FAST, /*listener=*/true)) return 1;
     if (!runRebuildKeepsModulation()) return 1;
     if (!runControlFrameAtListener(Modulation::MFSK16_FAST, 6.0f)) return 1;
     runControlFrameAtListener(Modulation::MFSK16_FAST, 3.0f);
@@ -1342,10 +1400,19 @@ int main() {
     runControlFrameAtListener(Modulation::MFSK16_FAST, 3.0f, 0, 7.3f);
     runControlFrameAtListener(Modulation::MFSK16_FAST, 3.0f, 4, 7.3f);
     // BUG-LISTENER-MFSK-LOOKAHEAD-BLIND: two OFDM chirps 1 s apart armed the 16-FSK look-ahead, whose
-    // 10.5 s window covered the MC-DPSK frame behind them. A listener never arms it.
-    std::cout << "(look-ahead allowed, for reference:) ";
-    runControlFrameAtListener(Modulation::MFSK16_FAST, 3.0f, 2, 7.3f, false, 1);
-    if (!runControlFrameAtListener(Modulation::MFSK16_FAST, 3.0f, 2, 7.3f, true, 1)) return 1;
+    // 10.5 s window covered the MC-DPSK frame behind them. Their locks are dropped as OFDM anchors,
+    // so they no longer count as failed first frames (and a listener keeps the look-ahead: a peer
+    // that took the turn may send 16-FSK, BUG-LISTENER-MFSK-LOOKAHEAD-AFTER-TURNOVER).
+    if (!runControlFrameAtListener(Modulation::MFSK16_FAST, 3.0f, 2, 7.3f, 1)) return 1;
+    // BUG-LISTENER-CONTINUES-FADED-ANCHOR + BUG-MCDPSK-REWIND-SHED (TNC ITU Good 5 dB): an OFDM frame
+    // faded past its chirp fails as a weak MC-DPSK first frame. The listener held its stages (7 s)
+    // and continued it as a burst (three more frame slots); the load-shed then threw away the
+    // rewound span with the robust DISCONNECT behind it.
+    if (!runControlFrameAtListener(Modulation::MFSK16_FAST, 3.0f, 1, 7.3f, 2, /*faded=*/true)) return 1;
+    runControlFrameAtListener(Modulation::MFSK16_FAST, 3.0f, 1, 7.3f, 5, /*faded=*/true);
+    // Three faded OFDM frames 1 s apart: on a listener they never count toward the 16-FSK look-ahead
+    // (two would arm it, and its 10.5 s wait on the third would hold the DISCONNECT behind it).
+    if (!runControlFrameAtListener(Modulation::MFSK16_FAST, 3.0f, 3, 7.3f, 1, /*faded=*/true)) return 1;
     // 16-FSK-F, the middle rung: half-length frames at its own receiver, under a DQPSK
     // receiver (the sender dropped one rung on a timeout; the DQPSK receiver's peek covers its
     // frame), and DQPSK above it (a probe the receiver commanded but has not configured yet).

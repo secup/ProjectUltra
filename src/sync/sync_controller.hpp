@@ -94,11 +94,15 @@ public:
     //   noteFrameArrivalSuccess   : a frame decoded at (start,end) → advance prediction, WARM.
     //   noteFrameArrivalSyncMiss  : a predicted frame missed → decay confidence, escalate phase.
     void resetFrameArrivalTracking();
-    // The group a just-decoded descriptor declared starts at the cursor: never load-shed the search
-    // past until_abs (its anchor span). Caller holds ring_.buffer_mutex_.
+    // Audio the search must walk, not shed, up to until_abs: the anchor span of the group a
+    // just-decoded descriptor declared at the cursor, or the span a failed decode held before the
+    // search was handed back inside it (a rewind is not a backlog, BUG-MCDPSK-REWIND-SHED). Extends a
+    // protection already set, never shortens it. Caller holds ring_.buffer_mutex_.
     void protectFromLoadShedUntilLocked(size_t until_abs) {
+        if (!shed_protect_valid_ || until_abs > shed_protect_until_abs_) {
+            shed_protect_until_abs_ = until_abs;
+        }
         shed_protect_valid_ = true;
-        shed_protect_until_abs_ = until_abs;
     }
     void noteFrameArrivalSuccess(size_t frame_start_abs, size_t frame_end_abs);
     void noteFrameArrivalSyncMiss();
@@ -286,6 +290,9 @@ public:
     // (which restarts the absolute count) and SyncController::reset.
     bool     shed_protect_valid_ = false;
     size_t   shed_protect_until_abs_ = 0;
+    // The load-shed's backlog cap at the last search window (0 before the first): outside a
+    // protected rewind no search reads audio older than this behind live. Ring lock.
+    size_t   search_backlog_cap_samples_ = 0;
 
     // The warm-sync phase is DERIVED on demand (derivePhase()), never stored. The CFO acquisition
     // state lives in the decoder's sync::CFOTracker: the detect* methods take the known CFO as a

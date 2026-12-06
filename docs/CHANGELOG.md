@@ -10,6 +10,115 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: A rewound MC-DPSK search walks the audio it held; a listener acts only on an MC-DPSK lock (BUG-MCDPSK-REWIND-SHED, BUG-LISTENER-CONTINUES-FADED-ANCHOR, BUG-HINT-FROM-REWIND)
+
+**What broke.** TNC sweep 3 (the listener change below, 90 runs): 89 PASS. Good 5 dB seed 44 `idle_turns`:
+BRAVO never saw the DISCONNECT. Both OFDM copies faded. The listener dropped the first as an OFDM anchor but
+not the second: with its LTS pair faded it failed through the stages as a weak MC-DPSK first frame (7.1 s), and
+the listener, new since the change below, continued it as a burst at 16-FSK-F (window 3). The robust MC-DPSK
+copy 8.1 s later fell in slot 2. When the continuation ended the search went back to the lock, and the
+load-shed (backlog cap ~2.6 s) threw the whole span away as compute lag. That second half is older than today:
+every MC-DPSK resume "just past the training" (BUG-MCDPSK-FAILED-SPAN-SKIP, 2026-11-24) was undone on
+real-time audio whenever the decode had held more than 2.6 s. Its test ran without `setRealTimeAudio`. The
+open BUG-MCDPSK-FRAME-AFTER-SHORT-FRAME-LOST (2026-12-01) was the same shed after a DECODED frame's wait.
+
+**What changed.** (1) A hand-back of an MC-DPSK search into a span a decode held protects that span from the
+shed: the generic decode tail, the OFDM-anchor drop, the continuation's failed end
+(`SyncController::protectFromLoadShedUntilLocked`, the late-descriptor hold, now extend-only). (2)
+`StreamingDecoder::setDualListenListener` (set by `ModemEngine::configureListener` and the flip): on the
+listener a failed lock continues as a burst, and counts toward the 16-FSK look-ahead, only if its MC-DPSK
+training showed (`PingGapNoise::training_visible` at the first stage, `lockIsMcDpskFrameForThisRole`). A
+primary is unchanged. (3) The replay corpus caught a side effect of (1): on `wb_dip0` (AWGN dip to 0 dB) the
+listener walked back 7-10 s spans, hinted a 9 s old chirp to the OFDM decoder, and the OFDM decoder rebuilt a
+faded group from it 4.4 s late (data still complete). A listener lock older than its search's load-shed
+horizon sends no chirp hint; no other lock is that old, so hints are as before.
+
+**Tests.** `StreamingMCDPSK`: the listener cases run in real time and in the listener role; new: the DISCONNECT
+2 s and 5 s behind an OFDM frame faded past its chirp (noise 10 dB under the frame in place of its LTS pair and
+payload), and 1 s behind three of them, decodes within 4 s of its end (the log shows no continuation and the
+shed held 7.3 s while the search walked back to it). (A run with each fix switched off was not done: the permission check
+refused a script that edited the sources.) BUG-MCDPSK-FRAME-AFTER-SHORT-FRAME-LOST's repro rebuilt with the
+CLI (a PING, 0.8 s, a 16-FSK DATA frame, the 16-FSK session receiver): 857045ea loses the DATA at 30 and 3 dB,
+the fix decodes it at both.
+**Proof.** Final build: ctest 129/129; the `StreamingMCDPSK` listener cases decode 0.11-1.72 s after their end
+(three faded frames: 1.72 s); the replay corpus decodes the same frame sequence as 857045ea in every bundle
+(`wb_dip0` again too). The build with (1) and (2) but not (3): TNC sweep 4 (90 runs) 89 PASS - the FAIL, Good
+5 dB seed 44 `both`, is an older teardown bug (BUG-TEARDOWN-GATE-LIVELOCK, KNOWN_BUGS); GUI race against
+857045ea: Good 20 dB seeds 42/45 790/820 bps both arms, AWGN 3 dB 280 both, Good 5 dB seed 44 160 -> 200 bps
+(RTOs 16 -> 4). TNC sweep 5 and a GUI race on the final build were still running at commit time.
+
+## 2026-12-06: A dual-listen listener keeps the 16-FSK look-ahead (BUG-LISTENER-MFSK-LOOKAHEAD-AFTER-TURNOVER)
+
+**What broke.** TNC sweep 2 (857045ea, 90 runs): 89 PASS, one FAIL - AWGN 3 dB seed 44 `pingpong`, the
+reply never delivered (240 s timeout). The station that had crossed up to OFDM as the sender heard its
+peer on its MC-DPSK listener (16-FSK-F). The peer's TURN_REQUEST retry had stepped it down to 16-FSK, and
+after the TURNOVER it sent its data there. Listeners ran with the 16-FSK look-ahead off since 2026-11-24
+(BUG-LISTENER-MFSK-LOOKAHEAD-BLIND: "a sender leaving OFDM lands on 16-FSK-F, never on 16-FSK"), so every
+copy was cut at the 16-FSK-F span: 9 transmissions, none decoded.
+
+**What changed.** `StreamingDecoder::setMfskLookaheadAllowed` and its member are deleted, with the role
+bookkeeping in `ModemEngine::configureListener` and the decoder flip (`modem_mode.cpp`). A listener arms the
+look-ahead after two failed MC-DPSK first frames, as a primary does. The exclusion's hazard (OFDM chirp locks
+counted as failed first frames) is mostly gone: an OFDM anchor's lock is dropped before the first-frame stages
+(`connectedLockIsOfdmAnchor`, earlier today). (The lost-first-frame continuation came with it and failed on a
+faded anchor: see the entry above.)
+
+**Tests.** `StreamingMCDPSK`: `runMfskBurstsAtReceiver(MFSK16_FAST)` - three 16-FSK bursts at the
+listener's ROBUST_MID rung, the third decodes; `runControlFrameAtListener` asserts that every OFDM frame's
+lock before the DISCONNECT was dropped as an anchor (2 and 4 frames) and the DISCONNECT decodes; the
+"look-ahead allowed, for reference" arm is now the asserted case.
+**Proof.** TNC sweep 3 (90 runs): 89 PASS; the FAIL (Good 5 dB seed 44 `idle_turns`) is the entry above. GUI
+race against 857045ea, all PASS: Good 20 dB seed 42 790 -> 870 bps, seed 45 820 -> 800, AWGN 3 dB 280 -> 280,
+Good 5 dB seed 44 130 -> 170 (RTOs 11 -> 5).
+
+## 2026-12-06: A rung that cannot carry the session block is refused, never thrown (BUG-MCDPSK-FAST-RUNG-RATE-THROW)
+
+**What broke.** `tools/lowsnr_floor`'s 16-FSK R1/2 case aborted below -12 dB: `turbo: N < K + 12`. 16-FSK-F
+sends the session's information block in half the air bits, so at a session rate of R1/2+ it is a code of
+rate >= 1. The first-frame retry at every rung, the DATA combiner's tables, the sender's encode and a
+rung switch all built it. Automatic sessions (R1/4) never did; a forced MC-DPSK rate crashed the decode
+thread.
+
+**What changed.** `fec::turbo::fits(info_bytes, air_bits)` (the bound `tables()` throws on) and
+`mcdpsk_frame::carries(cw, rate, mod)`: `encode` refuses, `decode` fails, `McDpskDataCombiner::parityPositions`
+returns no table, the encoder logs which rung cannot carry which block, and
+`Connection::applyMcDpskTxModulation` stays at its rung.
+
+**Tests.** `MCDPSKFrame`: 16-FSK-F carries R1/4 and R1/3, not R1/2/R2/3/R3/4 (3 and 4 codewords); the
+full-length rungs carry every rate; encode refuses and decode fails without a throw. lowsnr_floor's 16-FSK
+R1/2 case completes (17/20 at -12 dB). Replay corpus IDENTICAL.
+
+## 2026-12-06: Three tools measure on the peak model they claim; lowsnr_floor --connect keys through ModemEngine (BUG-TOOLS-PEAK-MODEL-UNDONE, BUG-TOOLS-TX-CHAIN-NO-CHIRP-LIFT)
+
+**What broke.** `lowsnr_floor`, `mfsk_proto` and `peak_control_measure`'s floor arm put each burst at the
+hardware model's 0.5 peak, and `SimulatedChannel`'s TX normalization (on by default) then rescaled it to
+the reference AVERAGE level - the old `--tx-model sim`. A burst's PAPR did not count: the tool said the
+h = 0 clip costs MC-DPSK data (the GUI measured +1.7x), and a ModemEngine-keyed CONNECT looked 0.7 dB
+worse than a hand-built one because its louder chirp pulled the payload down with the average.
+
+**What changed.** The peak-model tools turn the channel's normalization off; the trap is documented at
+`SimulatedChannel::setTxBurstNormalizationEnabled`. `peak_control_measure --mcdpsk-snr` keeps it on by
+design (each frame's own SNR, the clip's distortion alone) and says so; its no-op peak rescale is gone
+(results unchanged). `lowsnr_floor --connect` keys its PING and CONNECT through
+`ModemEngine::transmitPing` / `transmit` (TX filter, control clip, chirp lift).
+
+**Measured** (AWGN, 7.3 Hz): DBPSK CONNECT at -4..0 dB, 40 frames per cell - engine 0/6/24/39/40, the old
+hand-built frame 0/3/26/38/39, with its chirp lifted by hand 0/3/28/39/39: the lift changes nothing on the
+decode (it raises only the chirp; the bug's "~4 dB pessimistic" was wrong). Data frames, 20 trials,
+-14..-2 dB: 16-FSK R1/4 8/20 at -14 and 20/20 from -12; 16-FSK-F 16/20 at -12; DBPSK R1/4 0/20 unclipped
+everywhere, 18/20 at -6 with the h = 0 clip; DQPSK 0/20 unclipped, 14/20 at -2 clipped. The tools now agree
+with the GUI gate (16-FSK floor -12 dB, peak control's gain).
+
+## 2026-12-06: The build rejects a missing return; the Protocol test that aborted on Linux
+
+**What broke.** CI for 857045ea failed on Linux (Test, Coverage, Sanitizer): `Protocol` aborted.
+`test_forced_modulation_selects_its_waveform` ended `PASS(); }` with no `return true;`. Clang ran it (the
+macOS runs passed); gcc's code fell off the function. The main push stopped on the failure as designed.
+
+**What changed.** The return. CMakeLists makes the class an error in our code: `-Werror=return-type` (gcc,
+clang) and `/we4715` (MSVC), added after the gRPC fetch so third-party sources keep their flags. The whole
+tree builds clean with it.
+
 ## 2026-12-06: A forced data modulation selects its waveform family (BUG-FORCE-DATA-MOD-QPSK-MCDPSK)
 
 **What broke.** A forced profile skips the adaptive ladder. With no waveform preference the waveform

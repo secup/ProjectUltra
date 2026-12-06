@@ -522,6 +522,7 @@ bool test_forced_modulation_selects_its_waveform() {
         FAIL("a DQPSK force on a 20 dB link did not negotiate MC-DPSK DQPSK");
     }
     PASS();
+    return true;
 }
 
 bool test_environment_force_handshake_precedence() {

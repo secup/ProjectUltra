@@ -18,12 +18,36 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 | P | entries |
 |---|---|
 | P1 | none |
-| P2 | BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
+| P2 | BUG-TEARDOWN-GATE-LIVELOCK, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
 | P3 | every other entry below |
-| P4 | "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK |
+| P4 | "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK, BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED |
 
 NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2 and fixed 2026-12-06, GUI race pending). Rig-only (no GUI race settles them):
 BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PROBE-COST.
+
+### BUG-TEARDOWN-GATE-LIVELOCK (open, 2026-12-06) — P2: a closing station never resends its DISCONNECT while the peer resends DATA
+
+TNC sweep 4, Good 5 dB seed 44 `both` (/tmp/tsw4_good5_s44/both). ALPHA had all of BRAVO's data, sent its
+tone ACK and then its DISCONNECT (OFDM QPSK R1/4); both faded at BRAVO (EVM -0.3 dB, 4/4 CWs failed). BRAVO
+kept resending its last DATA frame every 8.3 s (one 1.9 s singleton with a chirp). ALPHA's DISCONNECT retry
+came due at +8 s and polled "channel/TX busy" for 14 s, until the close's last response window was gone and
+the retry was suppressed: no copy after the first. Each resend's chirp re-armed ALPHA's provisional air gate
+(`armProvisionalBurstAirGate`, a ceiling of the longest OFDM turn: 12 s + a descriptor). A teardown receiver
+rejects every DATA frame ("Control-only RX: invalid control candidate rejected"), so no decoded structure
+ever replaces the ceiling with the turn's real end. With the peer's resend cycle (8.3 s) shorter than the
+ceiling the gate never runs out. BRAVO stayed CONNECTED. Fix: a rejected teardown candidate that is the
+gate's own anchor bounds the gate to the frame it heads (one data frame at the session's codewords); carrier
+sense still holds the retry while the peer keeps transmitting.
+
+### BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED (open, 2026-12-06; found in review) — P4: a forced MC-DPSK profile still changes rung
+
+`Connection::rateAdaptationActive()` says an operator's forced profile (CONNECT fields or the environment)
+"must gate every actuator", and it freezes the OFDM controllers. The MC-DPSK rung actuators do not read it:
+the sender's timeout fallback (`maybeFallBackMcDpskRungOnTimeout`), the receiver's rung command
+(`maybeObeyMcDpskRungCommand`) and the TURN_REQUEST retry step-down all move a forced DQPSK session to
+16-FSK-F / 16-FSK. Harmless since BUG-MCDPSK-FAST-RUNG-RATE-THROW (a rung that cannot carry the block is
+refused), but a forced MC-DPSK measurement is not pinned. Decide whether the MC-DPSK survival fallbacks
+should yield to the operator's pin (the OFDM ones do), then gate them in one place.
 
 ### BUG-NARROW-CLOSE-TIMED-ON-DATA-RTO (open, 2026-12-06) — P3 (close latency, 500 Hz): the 500 Hz close is timed on the DATA frame's ARQ timeout, and its key-down leaves out the chirp anchor
 
@@ -373,33 +397,6 @@ narrowband receiver became its own entry (BUG-STICKY-NARROWBAND-DETECTION, fixed
   delivered group's own anchor - `streaming_decoder.hpp:631-661`, 2026-11-27). Only a standalone frame
   acquired by light LTS on the warm cadence stamps nothing, and the listener decoder is not read.
 
-### BUG-MCDPSK-FRAME-AFTER-SHORT-FRAME-LOST (open, 2026-12-01; root cause found) — P3: a frame that arrives while the connected MC-DPSK decoder waits out a long look-ahead is load-shed
-
-**UPDATE 2026-12-06 (triage):** STILL OPEN; one fact corrected. The load-shed hold
-(`protectFromLoadShedUntilLocked`, `sync_controller.hpp:99`, shed at `sync_controller.cpp:416-468`) is
-set only by a decoded OFDM descriptor (`streaming_ofdm_decode.cpp:1717/1730`,
-BUG-LOADSHED-SKIPS-DESCRIPTOR-GROUP), not by an MC-DPSK frame-assembly wait. In a real session a
-DISCONNECT rides the session rung and decodes at the control stage (only CONNECT / CONNECT_ACK /
-CONNECT_NAK use the DBPSK handshake profile, `streaming_encoder.cpp:54-60`); the DBPSK DISCONNECT of the
-repro is a `prx` artifact. Still exposed: a peer PING or a CONNECT / CONNECT_ACK replay heard during a
-16-FSK session (`kMcDpskRungModulations` has no DBPSK, `connection_policy_rungs.hpp:43`). Next: hold the
-shed while a decoder waits in SYNC_FOUND for its frame's samples.
-
-Repro (`ultra prx`, synthetic): a DISCONNECT (or a PING) then, 0.8 s later, a compact 16-FSK DATA frame:
-the 16-FSK session receiver never decodes the data, at 3 or 30 dB, any CFO. Mechanism (debug log):
-the receiver syncs on the DISCONNECT's chirp, the staged slices (175104 samples) demodulate at the
-session rungs and do not see a control header (the DISCONNECT is DBPSK on the handshake profile), so
-it waits for the whole 16-FSK frame window (506880 samples, 10.56 s); then CW0 fails, the fixed
-CONNECT path decodes the 1-CW DISCONNECT and the advance is correct (`min(175104, 92160)`, floor
-before the data's chirp). But ~9 s of audio has piled up unsearched while it waited, and the search's
-LOAD-SHED (`SyncController` searchForSync, BUG-DECODE-BACKLOG-COLLISIONS: cap the backlog at ~2.5 s,
-"a radio that falls behind drops audio") discards the oldest 6.5 s - the data frame with it. The
-shed is meant for compute lag; this backlog is a deliberate frame-assembly wait. Impact: needs a
-frame from the same peer within ~10 s of a short frame with no transmission of ours in between
-(every TX clears the receive buffer); not seen in a GUI session yet. Fix direction: a decode that
-waited for samples hands the search the audio it held back (exempt it from the shed), or the
-staged slice recognizes a control frame on its own profile so the decoder never waits the 16-FSK span.
-
 ### BUG-CFO-DRIFT-NOT-FOLLOWED-ON-AIR (open, 2026-12-01; downgraded by measurement) — P3: kChirpTrustCorr (0.85) is a simulator-SNR prototype
 
 **UPDATE 2026-12-06 (triage):** unchanged: `kChirpTrustCorr = 0.85` (`signal_policy.hpp:42`) still gates
@@ -519,18 +516,6 @@ lifted chirp at the dial (19.3 +- 4.1) raised the ITU Good 6 dB entry to 8-codew
 throughput. INV-MCDPSK-CHIRP-PEAK-001 now keeps the chirp samples on the pre-lift convention. A
 principled fix references every sample to the transmit peak and re-measures the cap / basis / CW
 thresholds against it.
-
-### BUG-TOOLS-TX-CHAIN-NO-CHIRP-LIFT (open, 2026-12-01; found in review) — P3 (tools): hand-built TX chains miss INV-MCDPSK-CHIRP-PEAK-001
-
-**UPDATE 2026-12-06 (triage):** still true, and one more tool: `tools/lowsnr_floor.cpp:78/86/241`
-normalizes by hand and OTASim's `tools/ota_simulator/clip_gen.cpp:116-128` builds MC-DPSK clips with a
-bare `StreamingEncoder` (no TX filter, clip or chirp lift). `ping_verdict_bench` and
-`peak_control_measure` run the engine and are fine. Next: transmit through `ModemEngine::transmit*`.
-
-Floor and measurement tools that encode with `StreamingEncoder` and normalize by hand (e.g.
-`tools/lowsnr_floor.cpp`) instead of `ModemEngine::transmit*` do not lift the MC-DPSK chirp, so their
-handshake floors are the pre-2026-12-01 ones (PING ~6 dB, DBPSK CONNECT ~4 dB pessimistic). Measure
-handshake floors with `ultra ptx` / `prx` or the GUI gate until those tools run the engine's TX path.
 
 ### BUG-MEASURE-ACK-FER-SESSION-CONFIGS (open, 2026-11-22) — P4 (tool; re-rated 2026-12-06)
 
@@ -1269,6 +1254,160 @@ Current blockers:
 
 ## Fixed Bugs
 
+### BUG-MCDPSK-REWIND-SHED (FIXED 2026-12-06, proof: see CHANGELOG) — was P2: the load-shed threw away the audio a failed MC-DPSK decode handed back
+
+A failed MC-DPSK decode hands the search back just past its training (BUG-MCDPSK-FAILED-SPAN-SKIP), and a
+failed lost-first-frame continuation hands it back to its first failed slot: "a burst that was not one
+hides no chirp from the search". On real-time audio (every production decoder, `setRealTimeAudio(true)`)
+the search's load-shed (BUG-DECODE-BACKLOG-COLLISIONS) caps the unsearched backlog at ~2.6 s and read
+the rewound span as compute lag: it jumped the cursor to live minus 2.6 s and threw away everything the
+decode had held - the stages (up to 7.1 s), the 16-FSK look-ahead (10.5 s), the continuation's slots. The
+unit tests that pin the rewind (`runControlFrameAtListener`) fed audio without `setRealTimeAudio`, where
+the shed never runs, and passed. Found in TNC sweep 3 (Good 5 dB s44 idle_turns, with
+BUG-LISTENER-CONTINUES-FADED-ANCHOR): the listener's continuation ended 16 s after its lock, the search went
+back to the lock, and the shed dropped it ~2.4 s behind live, past the robust DISCONNECT it had covered.
+**Fix:** every MC-DPSK hand-back into a held span protects that span from the shed
+(`SyncController::protectFromLoadShedUntilLocked`, the late-descriptor hold, now extend-only): the generic
+decode tail (`frame_sync_abs + frame_len`, failed or decoded), the anchor drop
+(`advancePastFalseOFDMLock`) and the continuation's failed end (`finishMCDPSKCompactBurst`, to
+`mc_burst_next_abs_`). OFDM paths are unchanged. **Test:** `StreamingMCDPSK`: every listener case runs in
+real time; the DISCONNECT behind an OFDM frame faded past its chirp decodes within 4 s of its end.
+**BUG-HINT-FROM-REWIND (found by the replay corpus, fixed with it):** the walked-back span holds old chirps,
+and a listener's chirp lock is a hint to the OFDM decoder. On `wb_dip0` (AWGN dip to 0 dB) the listener
+walked back 7-10 s spans and hinted a chirp 9 s old; the OFDM decoder rebuilt a faded group from it (0/4,
+decode lag 4.4 s) where 857045ea's shed had never found it. A lock older than its search's load-shed
+horizon (`SyncController::search_backlog_cap_samples_`) sends no hint: outside a walked-back span no lock is
+that old, so hints are as before.
+
+### BUG-MCDPSK-FRAME-AFTER-SHORT-FRAME-LOST (FIXED 2026-12-06 by BUG-MCDPSK-REWIND-SHED) — was P3: a frame that arrives while the connected MC-DPSK decoder waits out a long look-ahead is load-shed
+
+**UPDATE 2026-12-06 (triage):** STILL OPEN; one fact corrected. The load-shed hold
+(`protectFromLoadShedUntilLocked`, `sync_controller.hpp:99`, shed at `sync_controller.cpp:416-468`) is
+set only by a decoded OFDM descriptor (`streaming_ofdm_decode.cpp:1717/1730`,
+BUG-LOADSHED-SKIPS-DESCRIPTOR-GROUP), not by an MC-DPSK frame-assembly wait. In a real session a
+DISCONNECT rides the session rung and decodes at the control stage (only CONNECT / CONNECT_ACK /
+CONNECT_NAK use the DBPSK handshake profile, `streaming_encoder.cpp:54-60`); the DBPSK DISCONNECT of the
+repro is a `prx` artifact. Still exposed: a peer PING or a CONNECT / CONNECT_ACK replay heard during a
+16-FSK session (`kMcDpskRungModulations` has no DBPSK, `connection_policy_rungs.hpp:43`). Next: hold the
+shed while a decoder waits in SYNC_FOUND for its frame's samples.
+
+Repro (`ultra prx`, synthetic): a DISCONNECT (or a PING) then, 0.8 s later, a compact 16-FSK DATA frame:
+the 16-FSK session receiver never decodes the data, at 3 or 30 dB, any CFO. Mechanism (debug log):
+the receiver syncs on the DISCONNECT's chirp, the staged slices (175104 samples) demodulate at the
+session rungs and do not see a control header (the DISCONNECT is DBPSK on the handshake profile), so
+it waits for the whole 16-FSK frame window (506880 samples, 10.56 s); then CW0 fails, the fixed
+CONNECT path decodes the 1-CW DISCONNECT and the advance is correct (`min(175104, 92160)`, floor
+before the data's chirp). But ~9 s of audio has piled up unsearched while it waited, and the search's
+LOAD-SHED (`SyncController` searchForSync, BUG-DECODE-BACKLOG-COLLISIONS: cap the backlog at ~2.5 s,
+"a radio that falls behind drops audio") discards the oldest 6.5 s - the data frame with it. The
+shed is meant for compute lag; this backlog is a deliberate frame-assembly wait. Impact: needs a
+frame from the same peer within ~10 s of a short frame with no transmission of ours in between
+(every TX clears the receive buffer); not seen in a GUI session yet. Fix direction: a decode that
+waited for samples hands the search the audio it held back (exempt it from the shed), or the
+staged slice recognizes a control frame on its own profile so the decoder never waits the 16-FSK span.
+**FIXED 2026-12-06** by BUG-MCDPSK-REWIND-SHED: a decoded MC-DPSK frame hands the search back at its own end
+with the rest of the span it waited for protected from the shed. The repro rebuilt with the CLI (PING, 0.8 s,
+a compact 16-FSK DATA frame, the 16-FSK session receiver `prx -w mcdpsk -s ALPHA -d BRAVO`): 857045ea
+decodes the PING and loses the DATA at 30 and 3 dB (it reads a second "PING" at -1 dB off the frame's tail);
+the fix decodes the DATA at both ("Hello after a ping, sixteen tones", SNR 8.7 / 3.7 dB).
+
+### BUG-LISTENER-CONTINUES-FADED-ANCHOR (FIXED 2026-12-06, proof: see CHANGELOG) — was P2: a listener continued a faded OFDM frame as a burst and missed the DISCONNECT behind it
+
+Introduced the same day by BUG-LISTENER-MFSK-LOOKAHEAD-AFTER-TURNOVER's fix, which let a listener continue a
+burst after a lost first frame "as a primary does", on the premise that an OFDM anchor's lock never reaches
+that path. It does when the anchor fades past its chirp: TNC sweep 3, Good 5 dB s44 `idle_turns` (89/90),
+BRAVO never saw the peer's DISCONNECT. ALPHA's two OFDM copies faded (EVM -0.9 / -8.2 dB at BRAVO's
+primary); the listener dropped the first as an anchor (LTS pair z = 11.9 / 8.0) but not the second, failed
+it through its stages as a weak MC-DPSK first frame (7.1 s), then continued it at 16-FSK-F's fixed
+positions (window 3). The robust MC-DPSK copy 8.1 s later fell in slot 2 ("lost, agreement 0.53"), and
+BUG-MCDPSK-REWIND-SHED dropped the hand-back. ALPHA timed out (394 s); BRAVO waited past the 60 s limit.
+**Fix:** a decoder knows it is the dual-listen listener (`StreamingDecoder::setDualListenListener`, set by
+`ModemEngine::configureListener` and the flip in `setWaveformMode`). There the lost-first-frame
+continuation needs the lock's MC-DPSK training to show (`PingGapNoise::training_visible`, judged at the
+first stage by `connectedLockIsOfdmAnchor`, tied to the lock's position): on the decoder of the waveform
+the session is not using, a lock with neither an LTS pair nor MC-DPSK training is most likely a faded
+OFDM anchor. The same test (`lockIsMcDpskFrameForThisRole`) gates the 16-FSK look-ahead's failure count on a
+listener: the replay `wb_dip0` showed faded anchors arming the 10.5 s look-ahead through a 0 dB dip. A
+primary is unchanged; the look-ahead stays on the listener for MC-DPSK locks. **Test:** as above, plus the
+DISCONNECT behind three faded OFDM frames 1 s apart.
+
+### BUG-LISTENER-MFSK-LOOKAHEAD-AFTER-TURNOVER (FIXED 2026-12-06, proof: see CHANGELOG) — was P2: a dual-listen listener never decodes a 16-FSK frame
+
+TNC sweep 2 (857045ea), AWGN 3 dB seed 44, `pingpong`: ALPHA's 40 B delivered, BRAVO's 25 B reply never
+did (`timeout (240 s) waiting for turn1_B_25B: 0/25 B`). ALPHA had crossed up to OFDM as the sender (31.6 s,
+BRAVO's command), so its MC-DPSK decoder was the dual-listen listener (ROBUST_MID: 16-FSK-F, 3 codewords).
+BRAVO's TURN_REQUEST retry stepped its rung down 16-FSK-F -> 16-FSK (peer silent 39 s); after the TURNOVER it
+sent its data at 16-FSK (11.8 s frames). The listener ran with the 16-FSK look-ahead off
+(`setMfskLookaheadAllowed(false)`, BUG-LISTENER-MFSK-LOOKAHEAD-BLIND: "a sender leaving OFDM lands on
+16-FSK-F, never on 16-FSK"), cut every copy at the 16-FSK-F span, held 8 matching copies for combining at
+the wrong length, and never decoded one. The premise failed with the TURN_REQUEST step-down (R8, 2026-11-27).
+
+**Fix:** the per-role switch is deleted. Its hazard - OFDM chirp locks counted as failed MC-DPSK first frames,
+two of which armed a 10.5 s look-ahead - is gone: since 2026-12-06 an OFDM anchor's lock is dropped before the
+first-frame stages (`connectedLockIsOfdmAnchor`), and a failed decode resumes past its training
+(BUG-MCDPSK-FAILED-SPAN-SKIP). A listener now arms the look-ahead after two failed MC-DPSK first frames, as
+a primary does. (It also continued a burst whose first frame was lost; a faded OFDM anchor reaches that
+path, and since the same day it needs the lock's MC-DPSK training: BUG-LISTENER-CONTINUES-FADED-ANCHOR.)
+**Test:** `StreamingMCDPSK`
+(`16-FSK bursts at a 16FSK-F receiver`; the DISCONNECT behind 2 and 4 OFDM frames decodes with every OFDM
+lock dropped, asserted).
+
+### BUG-MCDPSK-FAST-RUNG-RATE-THROW (FIXED 2026-12-06) — was P2: a forced MC-DPSK rate of R1/2+ crashed the receiver
+
+`tools/lowsnr_floor`'s 16-FSK R1/2 case aborted below -12 dB with `std::invalid_argument: turbo: N < K + 12`
+(857045ea too). A compact frame carries the session's information block (`infoBytesFor(cw, rate)`); 16-FSK-F
+sends it in half the air bits, so at a session rate of R1/2 or above its code rate reaches 1 and the turbo
+codec throws. A failed first frame is re-demodulated at every other rung at the session rate
+(`decodeMcDpskCompactFirstFrame`), so the 16-FSK-F hypothesis threw; the DATA combiner's table build
+(`parityPositions`), the sender's encode and a rung switch to 16-FSK-F would too. Automatic sessions run the
+ladder at R1/4 and never hit it; a forced rate (`ULTRA_FORCE_DATA_RATE`, or a CONNECT's forced profile) did,
+uncaught on the decode thread. **Fix:** `fec::turbo::fits(info_bytes, air_bits)` and
+`mcdpsk_frame::carries(cw, rate, mod)`, the one definition of which rungs exist at a rate: encode refuses,
+decode fails, the combiner skips, `Connection::applyMcDpskTxModulation` stays at its rung (logged).
+**Test:** `MCDPSKFrame` (16-FSK-F carries R1/4 and R1/3, not R1/2-R3/4; refused without a throw); the
+lowsnr_floor case runs to the end (16-FSK R1/2 decodes 17/20 at -12 dB on the peak model).
+
+### BUG-TOOLS-PEAK-MODEL-UNDONE (FIXED 2026-12-06) — was P3 (tools): three tools measured on the average-level TX model while claiming the peak model
+
+`lowsnr_floor`, `mfsk_proto` and the floor arm of `peak_control_measure` scale each burst to the hardware
+model's 0.5 PEAK (`normalizeTxBurstForHardware`), as `--tx-model hardware` does, then hand it to
+`SimulatedChannel`, whose TX normalization (on by default) rescales every burst to the reference in-band
+RMS - the old `--tx-model sim`. Every number from them was on the average-level scale, where a burst's PAPR
+does not matter: a clip's power gain, a louder chirp and 16-FSK's constant-envelope PEP advantage all
+vanished. That is why the tool said the h = 0 data clip costs MC-DPSK (BUG-MCDPSK-PEAK-CONTROL-NO-GAIN,
+refuted by the GUI) and why the engine's lifted chirp looked 0.7 dB worse
+(BUG-TOOLS-TX-CHAIN-NO-CHIRP-LIFT). **Fix:** the peak-model tools turn the normalization off
+(`setTxBurstNormalizationEnabled(false)`), documented at the setter. `peak_control_measure --mcdpsk-snr`
+keeps it on by design (its 'snr' is each frame's own SNR, the clip's distortion alone) and now says so; its
+dead peak rescale is gone (results unchanged). **Measured on the peak scale** (`lowsnr_floor`, AWGN, 7.3 Hz,
+20 trials, decoded at -14/-12/-10/-8/-6/-4/-2 dB): 16-FSK R1/4 8/20/20/..., 16-FSK-F 0/16/20/...; DBPSK R1/4
+unclipped 0 everywhere, with the h = 0 clip 18/20 at -6; DQPSK unclipped 0, clipped 14/20 at -2 - the clip
+is worth several dB on a peak-limited TX, as the GUI measured. Earlier relative results within these tools
+that do not change a burst's PAPR stand; absolute floors from them are on the sim scale.
+
+### BUG-TOOLS-TX-CHAIN-NO-CHIRP-LIFT (FIXED 2026-12-06) — was P3 (tools): hand-built TX chains miss INV-MCDPSK-CHIRP-PEAK-001
+
+**FIXED 2026-12-06:** `tools/lowsnr_floor --connect` keys its PING and CONNECT through `ModemEngine::transmitPing` /
+`transmit` (TX filter, control clip h = 6, chirp lift). Measured on the true peak model (BUG-TOOLS-PEAK-MODEL-UNDONE),
+AWGN 7.3 Hz, 40 frames per cell, DBPSK CONNECT decoded at -4/-3/-2/-1/0 dB: engine 0/6/24/39/40, the old hand-built
+frame 0/3/26/38/39, the hand-built frame with its chirp lifted by hand 0/3/28/39/39 - the same. The lift raises only
+the chirp (+3.7 dB: it sat under the clipped payload's peak), so the payload level and the CONNECT decode are
+unchanged; the "~4 dB pessimistic" estimate below was wrong. A first run that read the engine's frames 0.7 dB worse
+(-7 dB: 6/60 vs 34/60) was the channel's average-level normalization pulling the payload down with the louder chirp
+(BUG-TOOLS-PEAK-MODEL-UNDONE), not the receiver. `ota_simulator gen` keeps the bare encoder: its clips are for decode
+inspection, where the chirp's level does not matter.
+
+_Before:_
+**UPDATE 2026-12-06 (triage):** still true, and one more tool: `tools/lowsnr_floor.cpp:78/86/241`
+normalizes by hand and OTASim's `tools/ota_simulator/clip_gen.cpp:116-128` builds MC-DPSK clips with a
+bare `StreamingEncoder` (no TX filter, clip or chirp lift). `ping_verdict_bench` and
+`peak_control_measure` run the engine and are fine. Next: transmit through `ModemEngine::transmit*`.
+
+Floor and measurement tools that encode with `StreamingEncoder` and normalize by hand (e.g.
+`tools/lowsnr_floor.cpp`) instead of `ModemEngine::transmit*` do not lift the MC-DPSK chirp, so their
+handshake floors are the pre-2026-12-01 ones (PING ~6 dB, DBPSK CONNECT ~4 dB pessimistic). Measure
+handshake floors with `ultra ptx` / `prx` or the GUI gate until those tools run the engine's TX path.
+
 ### BUG-FORCE-DATA-MOD-QPSK-MCDPSK (FIXED 2026-12-06) — was P3 (test knob)
 
 **UPDATE 2026-12-06 (triage):** unchanged: `ULTRA_FORCE_DATA_MOD` (`waveform_selection.hpp:418`)
@@ -1554,7 +1693,8 @@ CRC fails.
 
 ### BUG-MCDPSK-PEAK-CONTROL-NO-GAIN (CLOSED 2026-12-06, measured) — P3: the h = 0 clip may buy MC-DPSK data bursts nothing
 
-**MEASURED 2026-12-06 (GUI, main 4388e0b5, --cfo-hz 7.3; outputs /tmp/nm_*):** AWGN 0 and 1 dB, 2 KB, seeds 42-44, peak control on vs `ULTRA_PEAK_CONTROL=0`: on, every run took 245-247 s with 0 RTOs (DQPSK R1/4, 70 bps); off, 419-444 s with 9 RTOs each (40 bps). Peak control gains ~1.7x on MC-DPSK. CLOSED (refuted).
+**MEASURED 2026-12-06 (GUI, main 4388e0b5, --cfo-hz 7.3; outputs /tmp/nm_*):** AWGN 0 and 1 dB, 2 KB, seeds 42-44, peak control on vs `ULTRA_PEAK_CONTROL=0`: on, every run took 245-247 s with 0 RTOs (DQPSK R1/4, 70 bps); off, 419-444 s with 9 RTOs each (40 bps). Peak control gains ~1.7x on MC-DPSK. CLOSED (refuted). The tool result that raised it was on the average-level scale (BUG-TOOLS-PEAK-MODEL-UNDONE); on the
+peak scale the same tool agrees: DBPSK data frames decode 18/20 at -6 dB clipped, 0/20 unclipped.
 
 
 **UPDATE 2026-12-06 (triage):** NEEDS MEASUREMENT, premise partly changed. Since 2026-12-01 the chirp is
@@ -6388,6 +6528,8 @@ nothing while the sender repeats a frame it cannot decode.
   CTest ConnectionAdaptive `test_unconfirmed_responder_asks_for_turn`.
 
 ### BUG-LISTENER-MFSK-LOOKAHEAD-BLIND (FIXED 2026-11-24, pending sweep proof) — P2
+- **SUPERSEDED 2026-12-06:** the listener exclusion below is deleted (BUG-LISTENER-MFSK-LOOKAHEAD-AFTER-TURNOVER:
+  its premise failed after a turn change); the hazard is handled by dropping OFDM anchor locks first.
 - A dual-listen MC-DPSK listener locks the dual chirp of every OFDM frame and fails it; two such failures
   in a row armed the 16-FSK look-ahead (made for an MC-DPSK session whose sender dropped to the bottom
   rung), and its 10.5 s window from the OFDM frame's position covered the robust MC-DPSK DISCONNECT
@@ -6408,6 +6550,8 @@ nothing while the sender repeats a frame it cannot decode.
   step past its training start (the chirp it proved precedes it, so it cannot re-lock). Down-crossings
   (the peer's first MC-DPSK burst after OFDM) are caught by the same listener. CTest StreamingMCDPSK
   `runControlFrameAtListener` (primed case).
+- **2026-12-06:** on real-time audio the resume was undone by the search's load-shed whenever the failed
+  decode had held more than ~2.6 s; the test ran without real-time audio. Fixed by BUG-MCDPSK-REWIND-SHED.
 
 ### BUG-DISCONNECT-LOST-IN-FADE (FIXED 2026-11-24) — was P2 (close never reaches the peer)
 - On ITU Good 8 dB every OFDM copy of a close can fall in one fade (sweep good_8_s102 cancel: copies at

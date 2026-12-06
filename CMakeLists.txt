@@ -107,6 +107,15 @@ else()
     set(ULTRA_PROTOBUF_LIB_TARGET libprotobuf)
 endif()
 
+# Falling off the end of a non-void function is undefined behaviour that clang lets run (a test
+# that "passed" on macOS aborted on Linux, 2026-12-06): every compiler rejects it in OUR code
+# (set after the gRPC fetch above, so third-party sources keep their own flags).
+if(MSVC)
+    add_compile_options(/we4715)  # not all control paths return a value
+else()
+    add_compile_options(-Werror=return-type)
+endif()
+
 if(TARGET protobuf::protoc)
     set(ULTRA_PROTOC_EXECUTABLE $<TARGET_FILE:protobuf::protoc>)
 elseif(TARGET protoc)

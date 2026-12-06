@@ -1244,10 +1244,18 @@ void StreamingDecoder::commitSyncLocked(SyncSearchAttempt& ctx) {
     if (waveform_) {
         waveform_->setAbsoluteTrainingPosition(abs_training_pos);
     }
-    // Dual-listen chirp hint, listener side: a connected MC-DPSK chirp lock.
+    // Dual-listen chirp hint, listener side: a connected MC-DPSK chirp lock. Not one found while the
+    // search walks audio a decode held (BUG-MCDPSK-REWIND-SHED): it is older than the load-shed's
+    // horizon, which keeps every other lock - and the other decoder's own search - within it; the
+    // other decoder would jump back to a group seconds stale (replay wb_dip0: a faded group rebuilt
+    // 4.4 s late, BUG-HINT-FROM-REWIND).
     if (connected_ && mode_ == protocol::WaveformMode::MC_DPSK && chirp_lock_callback_) {
         const size_t total = sync_controller_.ring_.total_fed_;
-        chirp_lock_callback_(total > abs_training_pos ? total - abs_training_pos : 0);
+        const size_t age = total > abs_training_pos ? total - abs_training_pos : 0;
+        const size_t horizon = sync_controller_.search_backlog_cap_samples_;
+        if (horizon == 0 || age <= horizon) {
+            chirp_lock_callback_(age);
+        }
     }
 
     armHalfOpenConnectFallbackLocked(ctx, abs_training_pos);

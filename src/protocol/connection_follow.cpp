@@ -21,6 +21,15 @@ bool Connection::applyMcDpskTxModulation(Modulation mod, const char* reason) {
         mod == data_modulation_ || connection_policy::mcDpskRungIndexFor(mod) < 0) {
         return false;
     }
+    // Every rung carries the session's information block; 16-FSK-F's half-length frame cannot at a
+    // (forced) session rate of R1/2 or above (mcdpsk_frame::carries). Stay: the frame layer would
+    // refuse every frame at it.
+    if (!mcdpsk_frame::carries(data_frame_cw_count_, data_code_rate_, mod)) {
+        LOG_MODEM(INFO, "Connection: MC-DPSK RATE tx: %s cannot carry the %s session block (%s): "
+                  "staying at %s", modulationToString(mod), codeRateToString(data_code_rate_), reason,
+                  modulationToString(data_modulation_));
+        return false;
+    }
     LOG_MODEM(INFO, "Connection: MC-DPSK RATE tx: %s -> %s (%s)",
               modulationToString(data_modulation_), modulationToString(mod), reason);
     // Constellation only. The code rate and codewords per frame are shared by every MC-DPSK

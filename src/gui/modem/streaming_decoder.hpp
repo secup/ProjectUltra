@@ -743,13 +743,12 @@ public:
         sync_controller_.ring_.search_floor_abs_ = 0;
         sync_controller_.ring_.search_floor_abs_valid_ = false;
     }
-    // Whether a failed MC-DPSK first frame may wait for a 16-FSK frame's span (the bottom rung).
-    // Off for a dual-listen listener (BUG-LISTENER-MFSK-LOOKAHEAD-BLIND): a sender leaving OFDM
-    // lands on 16-FSK-F (the listener's rung), never on 16-FSK, while every OFDM frame's dual chirp
-    // is a failed "first frame" here - two of them armed a 10.5 s look-ahead that hid the frames after
-    // it. Any thread.
-    void setMfskLookaheadAllowed(bool allowed) {
-        mfsk_lookahead_allowed_.store(allowed, std::memory_order_relaxed);
+    // This decoder is the dual-listen listener (ModemEngine::configureListener; the flip in
+    // setWaveformMode): its MC-DPSK locks include faded OFDM anchors, so a lost first frame
+    // continues as a burst only on MC-DPSK evidence (continueMcDpskCompactBurstAfterLostFirstFrame).
+    // Any thread.
+    void setDualListenListener(bool listener) {
+        dual_listen_listener_.store(listener, std::memory_order_relaxed);
     }
     void setMcDpskFrameLostCallback(std::function<void(int modulation)> cb) {
         mc_dpsk_frame_lost_callback_ = std::move(cb);
@@ -1207,7 +1206,21 @@ private:
     bool mc_mfsk_lookahead_pending_ = false;
     // Consecutive connected MC-DPSK burst starts whose first frame decoded at no rung (reset by a
     // decoded first frame): the 16-FSK look-ahead is armed from the second (mcDpskMfskLookaheadWanted).
+    // An OFDM anchor's lock is dropped before the stages (connectedLockIsOfdmAnchor) and does not
+    // count; on a dual-listen listener a lock counts only if its MC-DPSK training showed
+    // (lockIsMcDpskFrameForThisRole: an anchor faded past its LTS pair fails the stages too).
     int mc_first_frame_failures_in_row_ = 0;
+    // A connected MC-DPSK lock's training showed on the DPSK carriers (the anchor test's evidence
+    // at its first stage, connectedLockIsOfdmAnchor), for the lock at mc_lock_training_judged_abs_.
+    // Decode thread.
+    bool mc_lock_training_visible_ = false;
+    size_t mc_lock_training_judged_abs_ = SIZE_MAX;
+    // Whether a failed lock at frame_sync_abs was an MC-DPSK frame, as far as this decoder's role
+    // can tell: always on a primary (its session's waveform); on a dual-listen listener only when the
+    // lock's MC-DPSK training showed (every OFDM anchor carries the same chirp, and one faded past
+    // its LTS pair passes the anchor test). Gates the lost-first-frame continuation and the 16-FSK
+    // look-ahead's failure count (BUG-LISTENER-CONTINUES-FADED-ANCHOR).
+    bool lockIsMcDpskFrameForThisRole(size_t frame_sync_abs) const;
     // INV-HANDSHAKE-COMBINE-001: the observations of failed M-FSK handshake decodes, demodulated
     // jointly with a new failed copy (handshake retries are bit-identical). Returns the combination
     // that decoded (empty when none did); stores the new copy otherwise.
@@ -1506,7 +1519,7 @@ private:
     // ring_.buffer_mutex_: the absolute (this decoder's clock) training start of a chirp the other
     // decoder locked.
     std::function<void(size_t samples_ago)> chirp_lock_callback_;
-    std::atomic<bool> mfsk_lookahead_allowed_{true};
+    std::atomic<bool> dual_listen_listener_{false};  // setDualListenListener
     bool external_anchor_valid_ = false;
     size_t external_anchor_abs_ = 0;
     // The air span [lo, hi) of the last burst group this decoder delivered, from one full anchor
