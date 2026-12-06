@@ -274,12 +274,12 @@ receivers (within 4.5 s, PINGs 1.5 s). `ptx connect-fsk` = the 16-FSK CONNECT re
 (outside the repo): `~/ultra_onair/gen_blocks.sh` + `onair_blocks.sh`.
 
 **Selection flow:** handshake in MC-DPSK → dual-listen sets BandwidthMode → SNR measured →
-`Connection::negotiateMode` (`connection_handlers.cpp:1362`) → `recommendDataMode`
+`Connection::negotiateMode` (`connection_handlers.cpp:1361`) → `recommendDataMode`
 (`connection_handlers.cpp:18`, `recommendDataModeForWaveform`) → `capInitialOFDMRate` → `recommendCWCountForChannel` →
-`enterConnected` (`connection_session.cpp:1070`) → `configureArqForCurrentDataMode` (`connection_arq.cpp:879`).
+`enterConnected` (`connection_session.cpp:1069`) → `configureArqForCurrentDataMode` (`connection_arq.cpp:879`).
 
 **ARQ — ONE subsystem (Transport Merge, 2026-06-06):**
-- `SelectiveRepeatARQ` is the only ARQ class (`selective_repeat_arq.hpp:90`); `ARQConfig` / `ARQStats` live in the same header (`:19`, `:35`). `StopAndWaitARQ` (`arq.{hpp,cpp}`), the `IARQController` interface, `createARQController` / `ARQMode` / `arqModeToString` (`arq_interface.{hpp,cpp}`) and CTest `StopWaitARQ` were DELETED 2026-12-04: `Connection` holds `SelectiveRepeatARQ arq_` by value (`connection.hpp:975`) and nothing called through the interface or the factory outside tests.
+- `SelectiveRepeatARQ` is the only ARQ class (`selective_repeat_arq.hpp:90`); `ARQConfig` / `ARQStats` live in the same header (`:19`, `:35`). `StopAndWaitARQ` (`arq.{hpp,cpp}`), the `IARQController` interface, `createARQController` / `ARQMode` / `arqModeToString` (`arq_interface.{hpp,cpp}`) and CTest `StopWaitARQ` were DELETED 2026-12-04: `Connection` holds `SelectiveRepeatARQ arq_` by value (`connection.hpp:972`) and nothing called through the interface or the factory outside tests.
 - `SelectiveRepeatARQ arq_` (`connection.hpp`): the SINGLE data transport for ALL modes — MC-DPSK
   data, OFDM_NARROW data, OFDM-wideband file/message, and all control ACKs. Window per mode —
   MC-DPSK `mcDpskWindowSizeForTiming` (1–3: `kMcDpskMaxWindow`, the round-trip-safe cap since 2026-07-01), OFDM_NARROW `narrowOFDMArqWindowFrames(cw)` = two bursts
@@ -534,7 +534,7 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
 | `ULTRA_S16_TRACE_WARM_WINDOW` | 🔴 REMOVED 2026-12-04: a June warm-window trace, read with an uncached getenv on every search pass | — | — | REMOVED |
 | `ULTRA_LOCK_RATE` | hold data rate fixed for transfer (`=1` pins; overrides the 2026-07-02 default-ON fade-riding ladder — the fixed-rung baseline/probe switch, also un-defaulted in `gui_qso_scenario.sh` same date) | OFF | `connection.cpp` `rateAdaptationActive` | FEAT |
 | `ULTRA_AUDIO_BUFFER` | GUI/TNC SDL audio device buffer (samples/period; device double-buffers → total latency ≈ 2×). Smaller = lower half-duplex T/R turnaround latency (faster ACK round-trip → higher file goodput) but more underrun risk on slow hosts. Live pi5tnc QSO vs sim: identical 10 bursts/74.7 s airtime, but turnaround 3.6 s vs 1.1 s ⇒ ~1.3 s is buffer latency at 8192. Clamp [64,16384]. Measured 2026-07-30: the buffer is crossed four times per half-duplex turnaround; ACK submit→air spread 177 ms at 8192 vs 52 ms at 2048 (the default stays 8192 until a slow-host underrun check). | **8192** (~170 ms @ 48 kHz) | `src/gui/audio_engine.cpp:23` → `setBufferSize` | FEAT |
-| `ULTRA_MAX_OFDM_RATE` | cap initial+adaptive rate | unset | `connection_handlers.cpp:391` (responder bootstrap cap) | FEAT |
+| `ULTRA_MAX_OFDM_RATE` | cap initial+adaptive rate | unset | `connection_handlers.cpp:390` (responder bootstrap cap) | FEAT |
 | ~~`ULTRA_ENABLE_QAM16_LADDER`~~ | **REMOVED 2026-11-29** (cleanup-night): frozen at its code default, the other arm deleted — see CHANGELOG 2026-11-29 | (gone) | — | — |
 | `ULTRA_FRAME_CW` | override CW/frame (at connect, both ends; a later rate change re-picks the CW from the channel) | unset | `connection_handlers.cpp` (`handleConnect` responder bootstrap, `handleConnectAck` initiator), `connection_session.cpp` (`acceptCall`) | FEAT. The other forced-CW path, `ConnectionConfig::forced_cw_count` (CONNECT `cw_count`, kept across rate changes), had no writer and was DELETED 2026-12-05; the responder still honours a nonzero CONNECT `cw_count` |
 | `ULTRA_LDPC_Z` | 🔴 KNOB REMOVED 2026-08-02 (60b87dd7): data and control codewords are Z=27 (n=648) always; the unreachable Z=81 receive paths went 2026-11-29 (4ed42084); the remaining lifting parameters and Z=81 branches of the protocol/modem layers (frame sizing, ARQ geometry, airtime/timeout formulas, HARQ key) went 2026-12-04. `tools/gui_qso_scenario.sh` still echoes it as retired. | — | — | REMOVED |

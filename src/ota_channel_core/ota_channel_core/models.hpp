@@ -511,7 +511,6 @@ private:
     uint64_t fading_sample_index_ = 0;
     bool diagnostic_fading_frozen_ = false;
     float cfo_phase_ = 0.0f;
-    float cfo_phase_inc_ = 0.0f;
     float actual_cfo_hz_ = 0.0f;
 };
 

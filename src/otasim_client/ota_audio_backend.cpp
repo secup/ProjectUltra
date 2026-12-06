@@ -573,8 +573,7 @@ void OtaAudioBackend::controlLoop() {
                                              : OtaAudioConnectionState::Reconnecting;
             setStatus(state,
                       first_connect ? "Connecting..."
-                                    : "Reconnecting (attempt " + std::to_string(attempt) + ")...",
-                      attempt);
+                                    : "Reconnecting (attempt " + std::to_string(attempt) + ")...");
             std::string error;
             if (connectOnce(&error)) {
                 attempt = 0;
@@ -587,8 +586,7 @@ void OtaAudioBackend::controlLoop() {
             const auto now = std::chrono::steady_clock::now();
             if (!first_connect && now - reconnect_started >= kReconnectBudget) {
                 setStatus(OtaAudioConnectionState::Failed,
-                          "Disconnected: " + error + " (restart or check server)",
-                          attempt);
+                          "Disconnected: " + error + " (restart or check server)");
                 return;
             }
             if (first_connect) {
@@ -596,8 +594,7 @@ void OtaAudioBackend::controlLoop() {
                 reconnect_started = now;
             }
             setStatus(OtaAudioConnectionState::Reconnecting,
-                      "Reconnecting (attempt " + std::to_string(attempt) + ")...",
-                      attempt);
+                      "Reconnecting (attempt " + std::to_string(attempt) + ")...");
             std::this_thread::sleep_for(kReconnectInterval);
             continue;
         }
@@ -612,8 +609,7 @@ void OtaAudioBackend::controlLoop() {
                 reconnect_started = std::chrono::steady_clock::now();
                 attempt = 0;
                 setStatus(OtaAudioConnectionState::Reconnecting,
-                          "Reconnecting (attempt 1)...",
-                          1);
+                          "Reconnecting (attempt 1)...");
                 continue;
             }
             last_heartbeat = now;
@@ -775,15 +771,14 @@ void OtaAudioBackend::logRxDiagnosticsLocked(const char* context) {
 }
 #endif
 
-void OtaAudioBackend::setStatus(OtaAudioConnectionState state, std::string text, int attempt) {
+void OtaAudioBackend::setStatus(OtaAudioConnectionState state, std::string text) {
     std::lock_guard<std::mutex> lock(mutex_);
-    setStatusLocked(state, std::move(text), attempt);
+    setStatusLocked(state, std::move(text));
 }
 
-void OtaAudioBackend::setStatusLocked(OtaAudioConnectionState state, std::string text, int attempt) {
+void OtaAudioBackend::setStatusLocked(OtaAudioConnectionState state, std::string text) {
     status_.state = state;
     status_.text = std::move(text);
-    status_.reconnect_attempt = attempt;
 }
 
 std::optional<OtaAudioBackend::UdpTarget>

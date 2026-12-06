@@ -476,8 +476,6 @@ WattersonChannel::WattersonChannel(const Config& config, uint64_t seed)
             -config_.random_cfo_max_hz, config_.random_cfo_max_hz);
         actual_cfo_hz_ = cfo_dist(rng_);
     }
-    cfo_phase_inc_ = 2.0f * kPi * actual_cfo_hz_ /
-                     static_cast<float>(config_.sample_rate);
 }
 
 void WattersonChannel::reset() {

@@ -10,6 +10,20 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: cleanup: fields written but never read
+
+**What was there.** `Connection::data_ladder_rung_id_` (set on every data-mode change and reset, read by
+nothing; the `rung_id` it was set from still picks the ladder rung), `ConnectionStats::connects_initiated` /
+`connects_received` (incremented, never read), OTASim's `cfo_phase_inc_` (computed per channel, the CFO is
+applied by `analyticFrequencyShift` from `actual_cfo_hz_`), and the OTASim audio client's
+`OtaAudioStatus::reconnect_attempt` with the `attempt` argument of `setStatus` that only fed it (the
+attempt number is in the status text).
+
+**What changed.** Deleted.
+
+**Proof.** cbfbb7d2 plus this change: ctest 130/130; the replay corpus decodes the same frame sequence as
+before in every bundle.
+
 ## 2026-12-06: CI: the sanitizer job's limit is 120 minutes
 
 **What broke.** Two Build Matrix runs on unchanged code (47633961577 on e07994f1, 47639804104 on e5b44378)

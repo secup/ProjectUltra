@@ -80,8 +80,6 @@ struct ConnectionConfig {
 // Connection statistics
 struct ConnectionStats {
     ARQStats arq;
-    int connects_initiated = 0;
-    int connects_received = 0;
     int connects_failed = 0;
     int disconnects = 0;
     uint32_t connected_time_ms = 0;
@@ -893,7 +891,6 @@ private:
     Modulation data_modulation_ = Modulation::DQPSK;
     CodeRate data_code_rate_ = CodeRate::R1_4;
     int data_frame_cw_count_ = v2::kDefaultFixedFrameCodewords;
-    LadderRungId data_ladder_rung_id_ = LadderRungId::UNKNOWN;
     uint16_t mode_change_seq_ = 0;  // Sequence number for MODE_CHANGE frames
     float measured_snr_db_ = 15.0f;  // Routed SNR measured by modem (see source).
     float physical_channel_mean_db_ = 0.0f;   // §6 entry cap (dial convention)

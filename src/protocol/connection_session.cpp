@@ -54,7 +54,6 @@ bool Connection::connect(const std::string& remote_call) {
     probe_defer_ms_ = 0;
     first_ping_pending_ = false;
     timeout_remaining_ms_ = pingTimeoutMsForCurrentProfile() + pingRetryJitterMs();  // first retry jittered too
-    stats_.connects_initiated++;
 
     // Send PING (modem will generate preamble + "ULTR")
     if (on_ping_tx_) {
@@ -1160,7 +1159,6 @@ void Connection::enterDisconnected(const std::string& reason) {
     file_cancel_rx_drain_ms_ = 0;
     clearFileCancelReassertion();
     file_cancel_confirm_pending_ = false;
-    data_ladder_rung_id_ = LadderRungId::UNKNOWN;
     pending_ladder_rung_id_ = LadderRungId::UNKNOWN;
     arq_callback_defer_refill_ = false;
     deferred_file_refill_ = false;

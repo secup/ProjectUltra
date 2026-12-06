@@ -1766,9 +1766,6 @@ void Connection::applyDataMode(Modulation mod, CodeRate rate, int cw_count,
     data_code_rate_ = rate;
     data_frame_cw_count_ = new_cw;
     config_.fixed_frame_codewords = new_cw;
-    data_ladder_rung_id_ = (rung_id != LadderRungId::UNKNOWN)
-        ? rung_id
-        : currentLadderRungId();
     configureArqForCurrentDataMode();
     if (requeue_file_candidate && arq_.txAbortGeneration() != arq_aborts_before) {
         file_transfer_.requeuePendingChunks();

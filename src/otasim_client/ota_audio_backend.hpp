@@ -37,7 +37,6 @@ enum class OtaAudioConnectionState {
 struct OtaAudioStatus {
     OtaAudioConnectionState state = OtaAudioConnectionState::Disconnected;
     std::string text = "Disconnected";
-    int reconnect_attempt = 0;
 };
 
 class OtaAudioBackend {
@@ -84,8 +83,8 @@ private:
 #ifdef ULTRA_OTASIM_AUDIO_DIAGNOSTICS
     void logRxDiagnosticsLocked(const char* context);
 #endif
-    void setStatus(OtaAudioConnectionState state, std::string text, int attempt = 0);
-    void setStatusLocked(OtaAudioConnectionState state, std::string text, int attempt = 0);
+    void setStatus(OtaAudioConnectionState state, std::string text);
+    void setStatusLocked(OtaAudioConnectionState state, std::string text);
 
     static std::optional<UdpTarget> parseHostPort(const std::string& value, std::string* error);
     static std::optional<UdpTarget> resolveUdpTarget(const std::string& host, uint16_t port, std::string* error);

@@ -265,7 +265,6 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
 
     LOG_MODEM(INFO, "Connection: Incoming call from %s (caps=0x%02X, pref=%s)",
               src_call.c_str(), remote_caps, waveformModeToString(remote_pref));
-    stats_.connects_received++;
 
     remote_capabilities_ = remote_caps;
     remote_preferred_ = remote_pref;

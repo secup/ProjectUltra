@@ -1247,7 +1247,6 @@ void Connection::reset() {
     follow_spell_fading_clusters_ = 0;
     data_modulation_ = Modulation::DQPSK;
     data_code_rate_ = CodeRate::R1_4;
-    data_ladder_rung_id_ = LadderRungId::UNKNOWN;
     connect_waveform_ = WaveformMode::MC_DPSK;  // Reset to DPSK for next connect attempt
     responder_handshake_wait_ms_ = 0;
     connect_ack_frame_.clear();
