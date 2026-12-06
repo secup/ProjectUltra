@@ -60,7 +60,10 @@ mismatch. The window holds no chirp to excise.
 (`pingVerdictBeforeDecodeAllowed` takes `gap_is_noise_first_contact` only without a plausible CONNECT).
 `tools/ping_verdict_bench` prints `fc_thr`. Bench matrix (base 8d15059f / main 9c2a0db9 / fix, every bed,
 bandwidth, frame and SNR of the PING verdict, 20-30 trials per cell): 639 cells compared, 3 differ, all
-better, none worse. bw_switch first 500 Hz PING answered 10/10 (main 9/10).
+better, none worse. bw_switch first 500 Hz PING answered 10/10 (main 9/10). GUI handshake A/B (abe7f019 against the fix,
+--cfo-hz 7.3, 2 KB): AWGN 0 wideband s42/s43, 500 Hz AWGN 0 s42/s43, 80 m QRN bed 3 dB s45-47, all PASS
+in both arms with equal PONG and connect times. The one exception, 500 Hz s42 (21.5 against 28.4 s), is
+the fast first-CONNECT draw (A's fast frame, B's robust one; the PONG at 14.2 s in both), not the verdict.
 
 ## 2026-12-06: R25 - the Poor fading class is deleted (unreachable since INV-FADING-CLASS-001)
 
