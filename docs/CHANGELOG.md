@@ -10,6 +10,28 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: A closing station's retry is no longer held by a peer's resends (BUG-TEARDOWN-GATE-LIVELOCK)
+
+**What broke.** TNC sweep 4, Good 5 dB seed 44 `both`: BRAVO never left the session. ALPHA had all its data,
+sent the tone ACK and its DISCONNECT, and both faded at BRAVO. BRAVO resent its last DATA frame every 8.3 s.
+ALPHA's DISCONNECT retry came due 8 s later and polled "channel/TX busy" for 14 s until the close ran out of
+response windows: one copy in all. Every resend's chirp re-armed ALPHA's provisional air gate, the ceiling of
+the longest OFDM turn (12 s and a descriptor), which only decoded structure replaces with the turn's end. A
+teardown receiver decodes no DATA (`Control-only RX: invalid control candidate rejected`), so the ceiling
+stood, and a resend cycle shorter than it kept the gate armed for good. Older than today's changes.
+
+**What changed.** `StreamingDecoder::boundProvisionalBurstAirGateToFrame`: when the teardown receiver rejects
+a candidate whose anchor armed the gate, the gate ends with the frame that anchor heads (one data frame at the
+session's codewords, from its training). Only that anchor's gate, only shorter. Carrier sense still holds the
+retry while the peer transmits; a peer whose turn is longer than one frame and too weak for carrier sense can
+now take one retry (the next comes 8 s later), where before the close could not go out at all.
+
+**Tests.** `StreamingConfig` (`test_control_only_teardown_accepts_control_and_rejects_data_fallback`): the
+DATA frame's chirp arms the gate, and once the frame's air is over the gate is too.
+**Proof.** e07994f1 plus this change: the test prints an air gate peak of 11.72 s and 0.00 s left once the
+frame's air ended; ctest 129/129; the replay corpus decodes the same frame sequence as before in every bundle.
+TNC sweep 6 on this build was still running at commit time.
+
 ## 2026-12-06: A rewound MC-DPSK search walks the audio it held; a listener acts only on an MC-DPSK lock (BUG-MCDPSK-REWIND-SHED, BUG-LISTENER-CONTINUES-FADED-ANCHOR, BUG-HINT-FROM-REWIND)
 
 **What broke.** TNC sweep 3 (the listener change below, 90 runs): 89 PASS. Good 5 dB seed 44 `idle_turns`:
@@ -45,7 +67,10 @@ the fix decodes it at both.
 (`wb_dip0` again too). The build with (1) and (2) but not (3): TNC sweep 4 (90 runs) 89 PASS - the FAIL, Good
 5 dB seed 44 `both`, is an older teardown bug (BUG-TEARDOWN-GATE-LIVELOCK, KNOWN_BUGS); GUI race against
 857045ea: Good 20 dB seeds 42/45 790/820 bps both arms, AWGN 3 dB 280 both, Good 5 dB seed 44 160 -> 200 bps
-(RTOs 16 -> 4). TNC sweep 5 and a GUI race on the final build were still running at commit time.
+(RTOs 16 -> 4). On the final build (finished after the commit): TNC sweep 5 (90 runs) 89 PASS - the FAIL, AWGN
+3 dB seed 44 `pingpong`, is an older search-cursor bug (BUG-SYNC-CURSOR-ORIGIN-JUMP); GUI race against 857045ea:
+Good 20 dB seed 42 790 -> 800 bps, seed 45 800 -> 860, AWGN 20 820 both, AWGN 3 280 both, Good 5 dB seed 44
+110 -> 230 (RTOs 14 -> 8).
 
 ## 2026-12-06: A dual-listen listener keeps the 16-FSK look-ahead (BUG-LISTENER-MFSK-LOOKAHEAD-AFTER-TURNOVER)
 

@@ -1247,6 +1247,14 @@ bool StreamingDecoder::runControlFirstOfdmPeek(FrameDecodeAttempt& ctx) {
                       "DATA fallback suppressed",
                       log_prefix_.c_str());
             pending_total_cw_ = 0;
+            // Its anchor's air gate ends with the frame it heads: a peer that has not heard the
+            // close resends that frame, and the gate's 12 s ceiling held our retry through every
+            // resend (BUG-TEARDOWN-GATE-LIVELOCK).
+            boundProvisionalBurstAirGateToFrame(
+                static_cast<uint64_t>(ctx.frame_sync_abs),
+                static_cast<uint64_t>(ctx.frame_sync_abs) +
+                    static_cast<uint64_t>(std::max(
+                        0, waveform_->getMinSamplesForCWCount(dataFrameCodewords()))));
             advancePastFalseOFDMLock(ctx);
             state_ = DecoderState::SEARCHING;
             return true;

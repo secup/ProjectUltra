@@ -393,6 +393,23 @@ void StreamingDecoder::clearProvisionalBurstAirGate() {
     }
 }
 
+// The provisional gate's anchor heads a frame no group structure will follow - a teardown receiver
+// rejected it (BUG-TEARDOWN-GATE-LIVELOCK): the gate ends where that frame ends. Its ceiling waits for
+// the structure decode that replaces it with the turn's end; a receiver that rejects every DATA frame
+// never runs that decode, and a peer resending faster than the ceiling (8.3 s against 12 s) re-armed it
+// before it ran out, so the close's retry never keyed. Carrier sense still holds a retry while the peer
+// keeps transmitting. Only the gate this anchor armed, and only ever shorter.
+void StreamingDecoder::boundProvisionalBurstAirGateToFrame(uint64_t anchor_abs,
+                                                          uint64_t frame_end_abs) {
+    if (!burst_air_end_provisional_.load(std::memory_order_relaxed) ||
+        provisional_burst_anchor_abs_.load(std::memory_order_relaxed) != anchor_abs) {
+        return;
+    }
+    if (burst_air_end_abs_.load(std::memory_order_relaxed) > frame_end_abs) {
+        burst_air_end_abs_.store(frame_end_abs, std::memory_order_relaxed);
+    }
+}
+
 // One sync search pass in searchForSync: its plan, its window and what the detectors found, handed
 // from stage to stage.
 struct StreamingDecoder::SyncSearchAttempt {

@@ -18,26 +18,12 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 | P | entries |
 |---|---|
 | P1 | none |
-| P2 | BUG-TEARDOWN-GATE-LIVELOCK, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
+| P2 | BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
 | P3 | every other entry below |
 | P4 | "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK, BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED |
 
 NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2 and fixed 2026-12-06, GUI race pending). Rig-only (no GUI race settles them):
 BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PROBE-COST.
-
-### BUG-TEARDOWN-GATE-LIVELOCK (open, 2026-12-06) — P2: a closing station never resends its DISCONNECT while the peer resends DATA
-
-TNC sweep 4, Good 5 dB seed 44 `both` (/tmp/tsw4_good5_s44/both). ALPHA had all of BRAVO's data, sent its
-tone ACK and then its DISCONNECT (OFDM QPSK R1/4); both faded at BRAVO (EVM -0.3 dB, 4/4 CWs failed). BRAVO
-kept resending its last DATA frame every 8.3 s (one 1.9 s singleton with a chirp). ALPHA's DISCONNECT retry
-came due at +8 s and polled "channel/TX busy" for 14 s, until the close's last response window was gone and
-the retry was suppressed: no copy after the first. Each resend's chirp re-armed ALPHA's provisional air gate
-(`armProvisionalBurstAirGate`, a ceiling of the longest OFDM turn: 12 s + a descriptor). A teardown receiver
-rejects every DATA frame ("Control-only RX: invalid control candidate rejected"), so no decoded structure
-ever replaces the ceiling with the turn's real end. With the peer's resend cycle (8.3 s) shorter than the
-ceiling the gate never runs out. BRAVO stayed CONNECTED. Fix: a rejected teardown candidate that is the
-gate's own anchor bounds the gate to the frame it heads (one data frame at the session's codewords); carrier
-sense still holds the retry while the peer keeps transmitting.
 
 ### BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED (open, 2026-12-06; found in review) — P4: a forced MC-DPSK profile still changes rung
 
@@ -1253,6 +1239,24 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-TEARDOWN-GATE-LIVELOCK (FIXED 2026-12-06) — P2: a closing station never resends its DISCONNECT while the peer resends DATA
+
+TNC sweep 4, Good 5 dB seed 44 `both` (/tmp/tsw4_good5_s44/both). ALPHA had all of BRAVO's data, sent its
+tone ACK and then its DISCONNECT (OFDM QPSK R1/4); both faded at BRAVO (EVM -0.3 dB, 4/4 CWs failed). BRAVO
+kept resending its last DATA frame every 8.3 s (one 1.9 s singleton with a chirp). ALPHA's DISCONNECT retry
+came due at +8 s and polled "channel/TX busy" for 14 s, until the close's last response window was gone and
+the retry was suppressed: no copy after the first. Each resend's chirp re-armed ALPHA's provisional air gate
+(`armProvisionalBurstAirGate`, a ceiling of the longest OFDM turn: 12 s + a descriptor). A teardown receiver
+rejects every DATA frame ("Control-only RX: invalid control candidate rejected"), so no decoded structure
+ever replaces the ceiling with the turn's real end. With the peer's resend cycle (8.3 s) shorter than the
+ceiling the gate never runs out. BRAVO stayed CONNECTED. Fix: a rejected teardown candidate that is the
+gate's own anchor bounds the gate to the frame it heads (one data frame at the session's codewords); carrier
+sense still holds the retry while the peer keeps transmitting.
+**FIXED 2026-12-06:** that fix, `StreamingDecoder::boundProvisionalBurstAirGateToFrame` (called from the
+control-only rejection in `streaming_ofdm_decode.cpp`). `StreamingConfig` asserts the DATA frame's chirp arms
+the gate and that it is over once the frame's air ends. Proof: CHANGELOG 2026-12-06 "A closing station's
+retry is no longer held by a peer's resends".
 
 ### BUG-MCDPSK-REWIND-SHED (FIXED 2026-12-06, proof: see CHANGELOG) — was P2: the load-shed threw away the audio a failed MC-DPSK decode handed back
 

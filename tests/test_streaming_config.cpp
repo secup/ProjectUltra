@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
@@ -1068,8 +1069,13 @@ void test_control_only_teardown_accepts_control_and_rejects_data_fallback() {
     CHECK(!data_tx.empty() && !ack_tx.empty(),
           "teardown fixture must encode both DATA and hardened control frames");
 
+    // The air gate after each chunk: its peak, and its peak once the frame's air is over.
+    struct AirGate {
+        uint64_t peak = 0;
+        uint64_t after_frame = 0;
+    };
     auto feed_one = [&](const std::vector<float>& tx, int& data_callbacks,
-                        int& ack_callbacks) {
+                        int& ack_callbacks, AirGate* gate = nullptr) {
         StreamingDecoder decoder;
         decoder.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP,
                                      cfg, kDataMod, kDataRate);
@@ -1092,10 +1098,18 @@ void test_control_only_teardown_accepts_control_and_rejects_data_fallback() {
         audio.insert(audio.end(), tx.begin(), tx.end());
         audio.resize(audio.size() + 192000, 0.0f);
         constexpr size_t kChunk = 4800;
+        const size_t frame_air_end = 48000 + tx.size();
         for (size_t pos = 0; pos < audio.size(); pos += kChunk) {
             const size_t n = std::min(kChunk, audio.size() - pos);
             decoder.feedAudio(audio.data() + pos, n);
             decoder.processBuffer();
+            if (gate) {
+                const uint64_t air = decoder.burstAirSamplesRemaining();
+                gate->peak = std::max(gate->peak, air);
+                if (pos + n >= frame_air_end + kChunk) {
+                    gate->after_frame = std::max(gate->after_frame, air);
+                }
+            }
         }
         CHECK(decoder.controlOnlyReceiveForTesting(),
               "teardown control-only receive gate must remain armed");
@@ -1103,9 +1117,19 @@ void test_control_only_teardown_accepts_control_and_rejects_data_fallback() {
 
     int data_callbacks = 0;
     int ack_callbacks = 0;
-    feed_one(data_tx, data_callbacks, ack_callbacks);
+    AirGate data_gate;
+    feed_one(data_tx, data_callbacks, ack_callbacks, &data_gate);
     CHECK(data_callbacks == 0 && ack_callbacks == 0,
           "a valid connected DATA waveform must not fall through during teardown");
+    // BUG-TEARDOWN-GATE-LIVELOCK: the DATA frame's chirp arms the air gate (its 12 s ceiling of the
+    // longest turn); the teardown receiver rejects the frame, and the gate ends with it. Held at the
+    // ceiling, a peer resending faster than 12 s kept the close's retry from ever keying.
+    std::printf("teardown DATA candidate: air gate peak %.2f s, %.2f s left once the frame's air ended\n",
+                static_cast<double>(data_gate.peak) / 48000.0,
+                static_cast<double>(data_gate.after_frame) / 48000.0);
+    CHECK(data_gate.peak > 0, "the DATA frame's chirp anchor arms the air gate");
+    CHECK(data_gate.after_frame == 0,
+          "a rejected teardown candidate's air gate ends with the frame it heads");
 
     feed_one(ack_tx, data_callbacks, ack_callbacks);
     CHECK(data_callbacks == 0 && ack_callbacks == 1,

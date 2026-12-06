@@ -1056,8 +1056,13 @@ Never infer the end of an MC-DPSK turn from MORE_FRAG: it says the FILE continue
 at an accepted anchor proves a standalone turn only when a DUAL CHIRP found that anchor: the
 frame-structure detector locks on any frame's LTS pair, a mid-burst member after a lost head included
 (`armProvisionalBurstAirGate(..., proven_full_chirp = !used_structure_anchor)`,
-BUG-STRUCTURE-MEMBER-STANDALONE).
-**Test:** `StreamingFramePolicy` (`test_physical_burst_end_wire_policy`), `BurstStructureMemberAnchor`;
+BUG-STRUCTURE-MEMBER-STANDALONE). The provisional gate (12 s plus a descriptor: the longest turn) waits
+for decoded structure to replace it. A teardown receiver decodes no DATA, so the frame it rejects ends
+its own anchor's gate (`boundProvisionalBurstAirGateToFrame`, one data frame at the session's codewords;
+carrier sense still holds a key-down while the peer transmits): held at the ceiling, a peer resending
+every 8.3 s kept the close's retry off the air for good (BUG-TEARDOWN-GATE-LIVELOCK).
+**Test:** `StreamingFramePolicy` (`test_physical_burst_end_wire_policy`), `BurstStructureMemberAnchor`,
+`StreamingConfig` (`test_control_only_teardown_accepts_control_and_rejects_data_fallback`: the air gate);
 GUI gate AWGN@7 MC-DPSK.
 
 ### INV-GUI-LOOP-001: the GUI loop never waits on the display

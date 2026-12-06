@@ -2019,6 +2019,7 @@ private:
     std::atomic<bool> provisional_burst_anchor_full_chirp_{false};
     void armProvisionalBurstAirGate(uint64_t anchor_abs, bool proven_full_chirp);
     void clearProvisionalBurstAirGate();
+    void boundProvisionalBurstAirGateToFrame(uint64_t anchor_abs, uint64_t frame_end_abs);
     // Set by notePeerTurnCompletedElsewhere (any thread) when it dropped a live provisional gate;
     // the decode thread disarms the backstop that gate's anchor armed (its flags are thread-owned).
     std::atomic<bool> peer_turn_completed_elsewhere_{false};
