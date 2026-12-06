@@ -771,25 +771,6 @@ private:
         });
     }
 
-    // TX is delegated to ModemEngine, which owns the full stateful TX decision (waveform
-    // by connection state, modulation/rate, light-vs-full preamble incl. the GROUP_ACK/
-    // DISCONNECT full-anchor rules, handshake-mode handling, expected-arrival seeding).
-    // This replaces the TNC's former hand-rolled encoder save/restore logic — the GUI
-    // drives the identical ModemEngine path.
-    std::vector<float> transmitFrame(const Bytes& data) {
-        return modem_.transmit(data);
-    }
-
-    std::vector<float> transmitBurst(const std::vector<Bytes>& frames,
-                                     uint16_t group_seq = 0,
-                                     ultra::gui::BurstAnchorOptions anchor_options = {}) {
-        return modem_.transmitBurst(frames, group_seq, anchor_options);
-    }
-
-    std::vector<float> transmitPing() {
-        return modem_.transmitPing();
-    }
-
     bool queueTx(std::vector<float> samples, bool disconnect_control = false) {
         if (samples.empty() || !output_enabled_) {
             return false;

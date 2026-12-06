@@ -29,6 +29,11 @@ re-checked by a word-boundary grep (exactly one reference, the definition). Dele
   test_waveform_follow, test_audio_basic).
 
 326 lines. Behaviour-neutral by construction (nothing called them): full `ctest -LE slow`, replay corpus.
+Then `cppcheck --enable=style`: `App::onDataReceived` (never called) and the TNC's private
+`transmitFrame` / `transmitBurst` / `transmitPing` wrappers (their only callers were the deleted test
+hooks); ModemEngine's constructor sets the chirp fields directly instead of through a throwaway
+`ChirpConfig`. 35 more lines; `ctest -LE slow` 129/129. The style pass's 112 "unread variable" hits are
+mostly values read only in log macros and were left.
 
 ## 2026-12-06: A connected MC-DPSK decoder drops an OFDM anchor's lock at once (BUG-LISTENER-LOCKS-OFDM-CHIRP)
 

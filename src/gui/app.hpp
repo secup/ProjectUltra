@@ -470,7 +470,6 @@ private:
     std::string testCat(AppSettings settings);
     void updateWaterfallFrequencyDisplay();
     void sendMessage();
-    void onDataReceived(const std::string& text);
     bool startRadioRx();
     void stopRadioRx();
     void pollRadioRx();

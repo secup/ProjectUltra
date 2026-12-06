@@ -1937,12 +1937,6 @@ void App::sendMessage() {
     }
 }
 
-void App::onDataReceived(const std::string& text) {
-    if (!text.empty()) {
-        appendRxLogLine("[RX] " + text);
-    }
-}
-
 void App::render() {
     static bool first_render = true;
     render_frames_seen_++;
