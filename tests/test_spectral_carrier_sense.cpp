@@ -305,6 +305,24 @@ int main() {
         CHECK(r.episodes <= 1, "a 20 dB drop reads no signal (%d busy)", r.episodes);
     }
 
+    {
+        // 6. Chunking: a whole recording handed over at once (a tool) reaches the state 20 ms chunks do.
+        NoiseSource noise(61, 1.0);
+        std::vector<float> audio(static_cast<size_t>(20.0 * kFs));
+        for (size_t i = 0; i < audio.size(); ++i) {
+            audio[i] = noise.next() + (i > audio.size() - 4800 ? 0.3f * static_cast<float>(std::sin(0.2 * i)) : 0.0f);
+        }
+        SpectralCarrierSense chunked, whole;
+        const Clock::time_point t = Clock::time_point{} + std::chrono::hours(2);
+        for (size_t at = 0; at < audio.size(); at += 960) {
+            chunked.observe(audio.data() + at, std::min<size_t>(960, audio.size() - at), t);
+        }
+        whole.observe(audio.data(), audio.size(), t);
+        std::printf("chunked vs whole: peak %.3f / %.3f\n", chunked.lastPeakRatio(), whole.lastPeakRatio());
+        CHECK(chunked.ready() && whole.ready() && chunked.lastPeakRatio() == whole.lastPeakRatio(),
+              "one call and 20 ms chunks reach the same decision");
+    }
+
     if (failures) {
         std::printf("SpectralCarrierSense: %d failure(s)\n", failures);
         return 1;

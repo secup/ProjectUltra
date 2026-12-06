@@ -10,6 +10,17 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: The spectral carrier sense holds at most one frame of input
+
+**What was there.** `SpectralCarrierSense::observe` appended each call's whole input to its buffer before
+slicing frames: a tool handing ModemEngine a whole recording at once (10 min = 115 MB) had it copied.
+
+**What changed.** The buffer holds at most one 2048-sample frame; the frames, and so every decision, are
+the same. `SpectralCarrierSense` case 6: one call and 20 ms chunks reach the same peak ratio.
+
+**Proof.** 302fe3f2 plus this change: `SpectralCarrierSense` passes (23.530 both ways); ctest 130/130; the
+replay corpus decodes the same frame sequence as before in every bundle.
+
 ## 2026-12-06: cleanup: what clang's unused-code warnings find
 
 **What was there.** A build with `-Wunused-private-field -Wunused-but-set-variable -Wunused-function

@@ -186,7 +186,7 @@ SpectralCarrierSense::SpectralCarrierSense(SpectralCarrierSenseConfig config)
     history_.assign(bins * config_.floor_history_blocks, 0.0f);
     floor_.assign(bins, 0.0f);
     scratch_.reserve(std::max(bins, config_.floor_history_blocks));
-    pending_.reserve(n + 8192);
+    pending_.reserve(n);
 }
 
 SpectralCarrierSense::~SpectralCarrierSense() = default;
@@ -202,13 +202,17 @@ int64_t SpectralCarrierSense::toMs(Clock::time_point t) {
 
 void SpectralCarrierSense::observe(const float* samples, size_t count, Clock::time_point now) {
     if (samples == nullptr || count == 0) return;
-    pending_.insert(pending_.end(), samples, samples + count);
-    size_t offset = 0;
-    while (pending_.size() - offset >= config_.fft_size) {
-        processFrame(pending_.data() + offset, now);
-        offset += config_.hop;
+    // At most one frame is held between frames: a caller may hand over a whole recording at once.
+    size_t at = 0;
+    while (at < count) {
+        const size_t take = std::min(config_.fft_size - pending_.size(), count - at);
+        pending_.insert(pending_.end(), samples + at, samples + at + take);
+        at += take;
+        if (pending_.size() == config_.fft_size) {
+            processFrame(pending_.data(), now);
+            pending_.erase(pending_.begin(), pending_.begin() + static_cast<std::ptrdiff_t>(config_.hop));
+        }
     }
-    pending_.erase(pending_.begin(), pending_.begin() + static_cast<std::ptrdiff_t>(offset));
 }
 
 void SpectralCarrierSense::processFrame(const float* frame, Clock::time_point now) {
