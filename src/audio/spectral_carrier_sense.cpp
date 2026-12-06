@@ -16,9 +16,13 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-// A block whose median bin sits this far under the bins' floors (13 dB) is a muted input: no noise
-// floor falls that far within one block, a rig's receive audio does while it transmits.
-constexpr float kMutedBlockRatio = 0.05f;
+// A block under the noise law's 1 % lower quantile (-7.1 dB at the 4-periodogram shape: 0.197) is not the
+// band's noise in that bin: a noise block reads there one time in a hundred (the floor's percentile
+// moves < 1 %), a rig's receive audio muted while it transmits, ducked by its AGC under a strong signal
+// or holding only that signal's leakage reads there every time - and learning it lowered the floor, so
+// the band's own noise read as a signal once the level came back (found: 31 dB leakage of a ducked
+// tone at 0.075 of the floor).
+constexpr double kNoiseLowerTail = 0.01;
 
 // Floors this far under the band's median floor (60 dB) are outside the receiver's passband; they
 // are held there so leakage into a filter's stopband is not read as a signal.
@@ -176,6 +180,7 @@ SpectralCarrierSense::SpectralCarrierSense(SpectralCarrierSenseConfig config)
 
     const double p = config_.floor_percentile;
     quantile_unit_ = unitGammaQuantile(shape_, p);
+    noise_lower_ratio_ = static_cast<float>(unitGammaQuantile(shape_, kNoiseLowerTail));
     const double density = unitGammaPdf(shape_, quantile_unit_);
 
     thresholds_ = thresholdTable(config_, shape_, quantile_unit_, density, bins);
@@ -184,6 +189,9 @@ SpectralCarrierSense::SpectralCarrierSense(SpectralCarrierSenseConfig config)
     frame_silent_.assign(frames, 1);
     block_mean_.assign(bins, 0.0f);
     history_.assign(bins * config_.floor_history_blocks, 0.0f);
+    history_count_.assign(bins, 0);
+    history_slot_.assign(bins, 0);
+    outside_since_ms_.assign(bins, -1);
     floor_.assign(bins, 0.0f);
     scratch_.reserve(std::max(bins, config_.floor_history_blocks));
     pending_.reserve(n);
@@ -245,53 +253,65 @@ void SpectralCarrierSense::processFrame(const float* frame, Clock::time_point no
     }
 
     const int64_t now_ms = toMs(now);
-    bool muted = false;
-    if (history_count_ >= config_.floor_min_blocks) {
-        scratch_.assign(bins, 0.0f);
+    if (ready_.load(std::memory_order_relaxed)) {
+        // Every block is decided (a strong signal that ducks a rig's AGC is still a signal).
         float peak = 0.0f;
+        double peak_threshold = 0.0;
+        bool hit = false;
         for (size_t k = 0; k < bins; ++k) {
             const float ratio = block_mean_[k] / floor_[k];
-            scratch_[k] = ratio;
-            peak = std::max(peak, ratio);
+            const double threshold = thresholds_[history_count_[k]];
+            if (ratio > peak) {
+                peak = ratio;
+                peak_threshold = threshold;
+            }
+            if (ratio > threshold) hit = true;
         }
-        std::nth_element(scratch_.begin(), scratch_.begin() + static_cast<std::ptrdiff_t>(bins / 2),
-                         scratch_.end());
-        muted = scratch_[bins / 2] < kMutedBlockRatio;
-        if (!muted) {
-            const double threshold = thresholds_[history_count_];
-            last_peak_ratio_.store(peak, std::memory_order_relaxed);
-            last_threshold_.store(static_cast<float>(threshold), std::memory_order_relaxed);
-            if (peak > threshold) last_hit_ms_.store(now_ms, std::memory_order_relaxed);
-        }
+        last_peak_ratio_.store(peak, std::memory_order_relaxed);
+        last_threshold_.store(static_cast<float>(peak_threshold), std::memory_order_relaxed);
+        if (hit) last_hit_ms_.store(now_ms, std::memory_order_relaxed);
     }
 
-    if (frames_seen_ % frames != 0) return;  // the floor learns from non-overlapping blocks
-    if (muted) {
-        if (muted_since_ms_ < 0) muted_since_ms_ = now_ms;
-        if (now_ms - muted_since_ms_ < static_cast<int64_t>(config_.mute_relearn_ms)) return;
-    } else {
-        muted_since_ms_ = -1;
-    }
-    pushHistory();
+    if (frames_seen_ % frames == 0) learn(now_ms);  // the floor learns from non-overlapping blocks
 }
 
-void SpectralCarrierSense::pushHistory() {
+void SpectralCarrierSense::learn(int64_t now_ms) {
     const size_t bins = bandBins();
     const size_t depth = config_.floor_history_blocks;
-    for (size_t k = 0; k < bins; ++k) history_[k * depth + history_slot_] = block_mean_[k];
-    history_slot_ = (history_slot_ + 1) % depth;
-    history_count_ = std::min(history_count_ + 1, depth);
-
-    const size_t rank = std::min(history_count_ - 1,
-                                 static_cast<size_t>(config_.floor_percentile *
-                                                     static_cast<double>(history_count_)));
+    const size_t min_depth = config_.floor_min_blocks;
+    bool all_ready = true;
     for (size_t k = 0; k < bins; ++k) {
-        scratch_.assign(history_.begin() + static_cast<std::ptrdiff_t>(k * depth),
-                        history_.begin() + static_cast<std::ptrdiff_t>(k * depth + history_count_));
-        std::nth_element(scratch_.begin(), scratch_.begin() + static_cast<std::ptrdiff_t>(rank),
-                         scratch_.end());
-        floor_[k] = static_cast<float>(scratch_[rank] / quantile_unit_);
+        bool admit = history_count_[k] < min_depth;  // no floor yet: take what the band gives
+        if (!admit) {
+            const float ratio = block_mean_[k] / floor_[k];
+            const bool noise = ratio >= noise_lower_ratio_ &&
+                               ratio <= thresholds_[history_count_[k]];
+            if (noise) {
+                outside_since_ms_[k] = -1;
+                admit = true;
+            } else {
+                if (outside_since_ms_[k] < 0) outside_since_ms_[k] = now_ms;
+                // Outside longer than any key-down: the band's new level. Learned until the floor
+                // reads it as noise again (the timer resets only then).
+                admit = now_ms - outside_since_ms_[k] >= static_cast<int64_t>(config_.relearn_ms);
+            }
+        }
+        if (admit) {
+            float* ring = history_.data() + k * depth;
+            ring[history_slot_[k]] = block_mean_[k];
+            history_slot_[k] = (history_slot_[k] + 1) % depth;
+            history_count_[k] = std::min(history_count_[k] + 1, depth);
+            const size_t count = history_count_[k];
+            const size_t rank = std::min(count - 1, static_cast<size_t>(config_.floor_percentile *
+                                                                        static_cast<double>(count)));
+            scratch_.assign(ring, ring + count);
+            std::nth_element(scratch_.begin(), scratch_.begin() + static_cast<std::ptrdiff_t>(rank),
+                             scratch_.end());
+            floor_[k] = static_cast<float>(scratch_[rank] / quantile_unit_);
+        }
+        if (history_count_[k] < min_depth) all_ready = false;
     }
+    // Floors this far under the band's median are outside the receiver's passband: held there.
     scratch_ = floor_;
     std::nth_element(scratch_.begin(), scratch_.begin() + static_cast<std::ptrdiff_t>(bins / 2),
                      scratch_.end());
@@ -299,7 +319,7 @@ void SpectralCarrierSense::pushHistory() {
                                     std::numeric_limits<float>::min());
     for (float& f : floor_) f = std::max(f, stopband);
 
-    if (history_count_ >= config_.floor_min_blocks) ready_.store(true, std::memory_order_relaxed);
+    if (all_ready) ready_.store(true, std::memory_order_relaxed);
 }
 
 bool SpectralCarrierSense::busy(Clock::time_point now) const {

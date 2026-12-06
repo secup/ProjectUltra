@@ -425,6 +425,12 @@ public:
     bool channelBusyForTx() const {
         return !channelIdleForTx();
     }
+    // The energy sensor alone (OFDM sessions): for a tone ACK of a group this station has just
+    // decoded - that transmission has ended, and the spectral sensor still reads its tail for up to
+    // a block span plus its hang (~0.36 s). Decoder evidence is ignored there for the same reason.
+    bool channelBusyByEnergyForTx() const {
+        return carrierSenseActiveForTx() && !channel_busy_detector_.isIdleFor(std::chrono::milliseconds(0));
+    }
     float channelRms() const { return channel_busy_detector_.currentRms(); }
     float channelQuietThreshold() const { return channel_busy_detector_.quietThreshold(); }
 

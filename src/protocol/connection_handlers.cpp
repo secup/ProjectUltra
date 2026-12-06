@@ -1113,6 +1113,8 @@ void Connection::requestModeChange(Modulation new_mod, CodeRate new_rate,
     mode_change_pending_ = true;
     mode_change_retry_count_ = 0;
     mode_change_timeout_ms_ = modeChangeRetryMs();
+    mode_change_busy_holding_ = false;
+    mode_change_busy_hold_ms_ = 0;
     pending_ladder_rung_id_ = currentLadderRungId();
 
     // CW count for the new rung: uses the Doppler-coherence-REFINED fading index

@@ -923,6 +923,10 @@ private:
     CodeRate pending_code_rate_ = CodeRate::R1_4;
     uint8_t pending_cw_count_ = 0;  // 0 = use applyDataMode's default
     LadderRungId pending_ladder_rung_id_ = LadderRungId::UNKNOWN;
+    // The current MODE_CHANGE retry's carrier-sense hold since it came due (bounded by one retry
+    // interval, INV-PING-LBT-001).
+    bool mode_change_busy_holding_ = false;
+    uint32_t mode_change_busy_hold_ms_ = 0;
     float pending_snr_db_ = 15.0f;
     float pending_fading_index_ = 0.0f;
     uint8_t pending_reason_ = 0;

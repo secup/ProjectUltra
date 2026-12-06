@@ -1408,8 +1408,7 @@ void App::enqueueOperatorEvent(OperatorEvent event) {
         // ACKed message merely because the render thread was draining events.
         lock.lock();
     } else {
-        lock.try_lock();
-        if (!lock.owns_lock()) {
+        if (!lock.try_lock()) {
             operator_events_dropped_.fetch_add(1, std::memory_order_relaxed);
             return;
         }
@@ -2954,6 +2953,7 @@ void App::deferTxSamples(const std::vector<float>& samples, const char* context,
                    context ? std::string(context) : std::string("TX audio"),
                    in_qso_data,
                    earliest_flush});
+    deferred_tx_.back().deferred_at = now;
     // This audio was rendered under the CURRENT data mode — stamp it so a
     // later mode commit invalidates it (purgeStaleDeferredDataTx).
     deferred_tx_.back().data_mode_gen =
@@ -3049,14 +3049,17 @@ void App::flushDeferredTxIfReady() {
         : !modem_.channelBusyForTx();
     const bool defer_timed_out =
         now >= deferred_tx_deadline_;
+    const bool in_qso_timed_out =
+        deferred_tx_.front().in_qso_data &&
+        now - deferred_tx_.front().deferred_at >= std::chrono::milliseconds(kInQsoDataMaxDeferMs);
     if (!channel_idle) {
-        if (deferred_tx_.front().in_qso_data) {
+        if (deferred_tx_.front().in_qso_data && !in_qso_timed_out) {
             const uint32_t backoff_ms = nextInQsoDataBackoffMs();
             deferred_tx_.front().earliest_flush =
                 now + std::chrono::milliseconds(backoff_ms);
             return;  // in-QSO DATA must wait for a genuinely clear channel
         }
-        if (!defer_timed_out) {
+        if (!deferred_tx_.front().in_qso_data && !defer_timed_out) {
             return;  // peer still transmitting and we haven't hit the safety bound yet
         }
     }

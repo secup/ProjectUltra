@@ -1038,6 +1038,22 @@ void test_mode_change_retry_waits_for_clear_channel_without_spending_budget() {
           "MODE_CHANGE should retry promptly after the channel clears");
     CHECK(ConnectionAdaptiveTestAccess::modeChangeRetryCount(c) == 1,
           "only committed clear-channel egress should consume retry budget");
+
+    // Held at most one retry interval (INV-PING-LBT-001): a channel that never reads quiet - a
+    // carrier, a QRM station, a carrier sense that cannot tell - is keyed over, as the handshake's
+    // retries are, instead of stalling the session.
+    channel_busy = true;
+    const size_t sent_before = tx_frames.size();
+    c.tick(ConnectionAdaptiveTestAccess::modeChangeRetryMs(c));  // the next retry comes due
+    uint32_t held_ms = 0;
+    while (tx_frames.size() == sent_before && held_ms <= 3 * retry_ms) {
+        c.tick(connection_policy::kCarrierSenseSackCoalesceMs);
+        held_ms += connection_policy::kCarrierSenseSackCoalesceMs;
+    }
+    CHECK(tx_frames.size() == sent_before + 1 && held_ms >= retry_ms && held_ms <= retry_ms + 100,
+          "a retry held for a whole retry interval keys over the busy channel");
+    CHECK(ConnectionAdaptiveTestAccess::modeChangeRetryCount(c) == 2,
+          "the retry keyed over a busy channel spends its budget");
 }
 
 void test_remote_mode_change_reconfigures_arq() {

@@ -972,14 +972,21 @@ real chirps' reach unchanged).
 listen-before-ACK) requires the spectral sensor `SpectralCarrierSense` idle in every mode, besides
 the energy CCA in OFDM sessions. The spectral sensor averages four 2048-point Hann periodograms (50 %
 overlap) and tests each 23 Hz bin of 200-2900 Hz against that bin's own floor: the 30th percentile of
-its last 48 non-overlapping block powers (4.1 s), divided by that percentile of the noise law. The
+its last 48 noise blocks (non-overlapping), divided by that percentile of the noise law. A block is a
+noise block in a bin when it reads under the threshold and over the noise law's 1 % lower quantile (7.1 dB
+under the floor; a rig muted while it transmits, ducked by its AGC under a strong signal, or holding only
+that signal's leakage is not the band's noise); a bin
+outside that range for 40 s - longer than any key-down - is learned again (a carrier that stays, a
+noisier band). Every block is decided, whatever it learns. The
 threshold comes from the noise statistics alone: the block average of noise is Gamma with Welch's
 shape for the window (3.84: the periodograms' power correlation is the square of the overlap's 1/6),
 the floor estimate's own spread (asymptotic order-statistic variance at the history depth) is folded
 in, and the level is set for 6 false busies per hour over every bin, counting each hop's decision.
-Busy holds 250 ms after the last hit. Blanked (exact-zero) blocks are neither decided nor learned; a
-block whose median bin sits 13 dB under the floors is a muted input and is learned only after 15 s
-(longer than any key-down). Ratios only (INV-RX-LEVEL-001).
+Busy holds 250 ms after the last hit (one block span of decision lag, the dual chirp's 100 ms gap, two
+hops). Blanked (exact-zero) blocks are neither decided nor learned. A tone ACK for a group this station
+has just decoded reads the energy sensor only (the spectral one still reads that transmission's tail).
+Holds the sensor can now cause are bounded: a MODE_CHANGE retry waits at most one retry interval
+(INV-PING-LBT-001), the GUI's in-QSO DATA at most 40 s. Ratios only (INV-RX-LEVEL-001).
 **Why:** the energy CCA (in-band RMS over twice its floor) reads busy from ~+5 dB and was consulted
 only in OFDM sessions: MC-DPSK sessions had no carrier sense, and a DISCONNECT retry keyed over the
 peer's 5 dB tone ACK (TNC sweep 6, Good 5 dB seed 45, BUG-CLOSE-RETRY-BLIND-TO-TONE-ACK). Every

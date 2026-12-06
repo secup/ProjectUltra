@@ -348,7 +348,10 @@ void StationCore::onToneBurstAck(const waveform::tone_burst_ack::ToneBurstAckPay
     // and any of them defers the ACK to tick().
     const uint64_t air_rem = modem_.burstAirSamplesRemaining();
     const bool rx_evidence = modem_.rxSignalActive(cp::kDescriptorLostReverseTxHoldMs);
-    const bool channel_busy = modem_.channelBusyForTx();
+    // A group-boundary ACK answers a transmission that has ended: the energy sensor only (the
+    // spectral one still reads that transmission's tail, INV-CS-SPECTRAL-001).
+    const bool channel_busy = inbound_group_complete ? modem_.channelBusyByEnergyForTx()
+                                                     : modem_.channelBusyForTx();
     if (cp::shouldDeferToneBurstAck(channel_busy, air_rem, rx_evidence, inbound_group_complete)) {
         const uint32_t air_rem_ms = static_cast<uint32_t>(air_rem / 48);  // 48 kHz
         const uint32_t defer_ms = cp::deferredToneAckBudgetMs(air_rem);
@@ -477,7 +480,9 @@ void StationCore::maybeFireDeferredAck() {
             modem_.lastRxSubstantiveMs(), ack_defer_armed_substantive_ms_,
             modem_.rxSignalActive(cp::kDescriptorLostReverseTxHoldMs));
         const bool air_arriving = modem_.burstAirSamplesRemaining() > 0;  // geometric gate
-        const bool channel_busy = modem_.channelBusyForTx();
+        const bool channel_busy = ack_defer_inbound_group_complete_
+                                      ? modem_.channelBusyByEnergyForTx()
+                                      : modem_.channelBusyForTx();
         if (channel_busy || new_inbound || air_arriving) {
             ack_defer_quiet_ticks_ = 0;
         } else {

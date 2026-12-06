@@ -784,7 +784,12 @@ void Connection::tick(uint32_t elapsed_ms) {
                     // reverse ACK (or any other inbound signal).  Poll again after the
                     // existing carrier-sense coalesce interval without consuming retry
                     // budget; an unwired provider keeps the headless/test behavior.
-                    if (channel_busy_query_ && channel_busy_query_()) {
+                    // Held at most one retry interval, as the handshake's retries are
+                    // (INV-PING-LBT-001): a channel that never reads quiet is keyed over.
+                    if (channel_busy_query_ && channel_busy_query_() &&
+                        mode_change_busy_hold_ms_ < modeChangeRetryMs()) {
+                        if (mode_change_busy_holding_) mode_change_busy_hold_ms_ += elapsed_ms;
+                        mode_change_busy_holding_ = true;
                         mode_change_timeout_ms_ =
                             connection_policy::kCarrierSenseSackCoalesceMs;
                         LOG_MODEM(DEBUG,
@@ -792,6 +797,15 @@ void Connection::tick(uint32_t elapsed_ms) {
                                   "holding retry budget for %ums",
                                   mode_change_timeout_ms_);
                     } else {
+                        if (mode_change_busy_holding_ &&
+                            mode_change_busy_hold_ms_ >= modeChangeRetryMs()) {
+                            LOG_MODEM(INFO,
+                                      "Connection: channel read busy for a whole MODE_CHANGE "
+                                      "retry interval (%u ms) - keying the retry over it",
+                                      mode_change_busy_hold_ms_);
+                        }
+                        mode_change_busy_holding_ = false;
+                        mode_change_busy_hold_ms_ = 0;
                         mode_change_retry_count_++;
                         if (mode_change_retry_count_ > MODE_CHANGE_MAX_RETRIES) {
                             const bool startup_probe_control =

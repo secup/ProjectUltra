@@ -274,12 +274,12 @@ receivers (within 4.5 s, PINGs 1.5 s). `ptx connect-fsk` = the 16-FSK CONNECT re
 (outside the repo): `~/ultra_onair/gen_blocks.sh` + `onair_blocks.sh`.
 
 **Selection flow:** handshake in MC-DPSK → dual-listen sets BandwidthMode → SNR measured →
-`Connection::negotiateMode` (`connection_handlers.cpp:1359`) → `recommendDataMode`
+`Connection::negotiateMode` (`connection_handlers.cpp:1361`) → `recommendDataMode`
 (`connection_handlers.cpp:18`, `recommendDataModeForWaveform`) → `capInitialOFDMRate` → `recommendCWCountForChannel` →
 `enterConnected` (`connection_session.cpp:1069`) → `configureArqForCurrentDataMode` (`connection_arq.cpp:879`).
 
 **ARQ — ONE subsystem (Transport Merge, 2026-06-06):**
-- `SelectiveRepeatARQ` is the only ARQ class (`selective_repeat_arq.hpp:90`); `ARQConfig` / `ARQStats` live in the same header (`:19`, `:35`). `StopAndWaitARQ` (`arq.{hpp,cpp}`), the `IARQController` interface, `createARQController` / `ARQMode` / `arqModeToString` (`arq_interface.{hpp,cpp}`) and CTest `StopWaitARQ` were DELETED 2026-12-04: `Connection` holds `SelectiveRepeatARQ arq_` by value (`connection.hpp:972`) and nothing called through the interface or the factory outside tests.
+- `SelectiveRepeatARQ` is the only ARQ class (`selective_repeat_arq.hpp:90`); `ARQConfig` / `ARQStats` live in the same header (`:19`, `:35`). `StopAndWaitARQ` (`arq.{hpp,cpp}`), the `IARQController` interface, `createARQController` / `ARQMode` / `arqModeToString` (`arq_interface.{hpp,cpp}`) and CTest `StopWaitARQ` were DELETED 2026-12-04: `Connection` holds `SelectiveRepeatARQ arq_` by value (`connection.hpp:976`) and nothing called through the interface or the factory outside tests.
 - `SelectiveRepeatARQ arq_` (`connection.hpp`): the SINGLE data transport for ALL modes — MC-DPSK
   data, OFDM_NARROW data, OFDM-wideband file/message, and all control ACKs. Window per mode —
   MC-DPSK `mcDpskWindowSizeForTiming` (1–3: `kMcDpskMaxWindow`, the round-trip-safe cap since 2026-07-01), OFDM_NARROW `narrowOFDMArqWindowFrames(cw)` = two bursts
@@ -336,7 +336,9 @@ receivers (within 4.5 s, PINGs 1.5 s). `ptx connect-fsk` = the 16-FSK CONNECT re
   it to 0, busy 75-95 % of a session on the sender). Test `ChannelBusyDetector`. 🟢
 - **Spectral carrier sense** `ModemEngine::spectral_carrier_sense_` (`src/audio/spectral_carrier_sense.{hpp,cpp}`,
   2026-12-06, INV-CS-SPECTRAL-001): per-bin CFAR over 4 averaged 2048-point periodograms, floor = 30th
-  percentile of 4.1 s per bin, threshold from the Gamma/Welch noise law for 6 false busies per hour;
+  percentile of the bin's last 48 noise blocks (a block enters only while under the threshold and over the
+  noise law's 1 % lower quantile, -7.1 dB; 40 s outside relearns), threshold from the Gamma/Welch noise law for 6 false
+  busies per hour; every block decided;
   fed every RX chunk beside the energy CCA (`modem_rx.cpp`); `channelIdleForTx` requires it idle in
   EVERY mode (the energy CCA only in OFDM). Hears tone ACKs to ~-10 dB, 16-FSK to -8, chirps to -6.
   CCA log line: `spectral=idle|busy|learning peak= thr=`. Test `SpectralCarrierSense`. 🟢
@@ -574,7 +576,7 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
 | `ULTRA_FORCE_WAVEFORM` | pin the NEGOTIATED data waveform (`OFDM_CHIRP`/`OFDM_NARROW`/`MC_DPSK`) below its auto entry-SNR — floor probing; both ends set it | unset | `app.cpp:1135` (GUI forced-waveform apply) | FORCE |
 | `ULTRA_CHANNEL_DOPPLER_HZ` | override Watterson Doppler (sim) | code default | `ota_channel_core/channel.cpp:111` (also `tools/measure_ack_fer.cpp:1023`) | FORCE/DIAG |
 | `ULTRA_CHANNEL_DELAY_MS` | override the Watterson multipath delay in the simulator channel, [0,20) ms; 0 = one flat tap (used by `tests/test_chest_nmse_provenance.sh`) | the model's delay spread | `ota_channel_core/channel.cpp:102` | DIAG (sim) |
-| `ULTRA_ALC_MAX_DRIVE` | upper limit of the GUI's software-ALC drive walk, 0.3..0.85 (per-hardware operator setting) | 0.70 | `src/gui/app.cpp:2865` | OPERATOR |
+| `ULTRA_ALC_MAX_DRIVE` | upper limit of the GUI's software-ALC drive walk, 0.3..0.85 (per-hardware operator setting) | 0.70 | `src/gui/app.cpp:2864` | OPERATOR |
 | `ULTRA_GUI_OPERATOR_EVENT_DRAIN_LIMIT` / `_EVENT_QUEUE_LIMIT` / `_LOG_SUPPRESS` | GUI operator-event pipeline: events drained per frame (0 = never), queue depth (1..1024, oldest dropped), stop mirroring operator lines into the GUI log | 128 / 1024 / off | `src/gui/app.cpp:413` / `:426` / `:422` | DIAG |
 | `ULTRA_HARQ_DEBUG_SEQ` / `_CW` | filters for `ULTRA_HARQ_DEBUG_LOG` (read only when it is on) | -1 (all) | `src/fec/soft_combine.cpp:35/39` (the `frame_v2.cpp` copy went 2026-12-04 with the LDPC data-frame combining) | DIAG |
 | ~~`ULTRA_HARQ_SHADOW_FRESH`~~ | **REMOVED 2026-12-04** with the per-codeword LDPC data-frame combining it diagnosed (`decodeFixedFrame`) | (gone) | — | — |

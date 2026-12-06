@@ -17,8 +17,11 @@
 //     its sweep crosses a bin in ~5 ms, so the block average holds ~1/24 of a tone's level; in a frame
 //     the training and the body that follow it are read.
 //  4. A broadband (OFDM-like) signal at +6 dB is read too.
-//  5. A carrier that stays is the floor within 6 s; a blanked stretch (this station keyed) and a
-//     20 dB drop of the noise read no signal.
+//  5. What the floor must survive (found in review before merge): a strong tone that ducks a rig's
+//     AGC is still read busy through it; a weak tone right after a long strong burst is read (the
+//     burst never became the floor); a 30 s fixed-carrier burst (DBPSK/DQPSK MC-DPSK) is read to its
+//     end; a muted input, a blanked stretch and a 20 dB drop read nothing, during or after; a carrier
+//     that stays, and a noise rise, become the floor after the 40 s relearn horizon (bounded).
 // The lowest SNR each signal is found at is printed (not asserted).
 #include "audio/spectral_carrier_sense.hpp"
 #include "sync/chirp_sync.hpp"
@@ -120,6 +123,25 @@ Run feed(SpectralCarrierSense& cs, double seconds, const std::function<float(siz
     return r;
 }
 
+// Busy at each probe time (seconds), feeding `seconds` of audio in 20 ms chunks.
+std::vector<bool> busyAt(SpectralCarrierSense& cs, double seconds, const std::function<float(size_t)>& sample,
+                         const std::vector<double>& probes) {
+    std::vector<bool> out(probes.size(), false);
+    const Clock::time_point t0 = Clock::time_point{} + std::chrono::hours(3);
+    const size_t total = static_cast<size_t>(seconds * kFs), chunk = 960;
+    std::vector<float> buf(chunk);
+    size_t next = 0;
+    for (size_t at = 0; at < total && next < probes.size(); at += chunk) {
+        const size_t n = std::min(chunk, total - at);
+        for (size_t i = 0; i < n; ++i) buf[i] = sample(at + i);
+        const double t_s = static_cast<double>(at + n) / kFs;
+        const auto now = t0 + std::chrono::microseconds(static_cast<int64_t>(t_s * 1e6));
+        cs.observe(buf.data(), n, now);
+        while (next < probes.size() && t_s >= probes[next]) out[next++] = cs.busy(now);
+    }
+    return out;
+}
+
 double meanPower(const std::vector<float>& x) {
     double e = 0.0;
     size_t on = 0;
@@ -195,25 +217,39 @@ int main() {
     // 1. The statistics.
     {
         SpectralCarrierSense cs;
-        std::printf("block shape %.3f, %zu bins, threshold x%.2f at 16 blocks, x%.2f at 48\n",
-                    cs.blockShape(), cs.bandBins(), cs.thresholdFor(16), cs.thresholdFor(48));
+        std::printf("block shape %.3f, %zu bins, threshold x%.2f at 16 blocks, x%.2f at 48, noise from x%.3f\n",
+                    cs.blockShape(), cs.bandBins(), cs.thresholdFor(16), cs.thresholdFor(48),
+                    cs.noiseLowerRatio());
+        CHECK(cs.noiseLowerRatio() > 0.15f && cs.noiseLowerRatio() < 0.3f,
+              "the noise law's 1 %% lower quantile at shape 3.84 is 0.197 (%.3f)", cs.noiseLowerRatio());
+        // No latch: a floor dragged down to the lowest level it learns still reads the band's own noise
+        // (ratio ~1) under the threshold at every depth.
+        CHECK(cs.noiseLowerRatio() * cs.thresholdFor(48) > 1.0 && cs.noiseLowerRatio() * cs.thresholdFor(16) > 1.0,
+              "the lowest learnable level times the threshold exceeds 1 (%.2f)", cs.noiseLowerRatio() * cs.thresholdFor(48));
         const double welch = 4.0 / (1.0 + 2.0 * 0.75 / 36.0);
         CHECK(std::fabs(cs.blockShape() - welch) < 0.01,
               "4 Hann periodograms at 50 %% overlap average to a Gamma shape of %.3f (%.3f)", welch,
               cs.blockShape());
-        CHECK(cs.thresholdFor(16) > cs.thresholdFor(48) && cs.thresholdFor(48) > 3.0 &&
-                  cs.thresholdFor(16) < 30.0,
-              "a finite threshold that falls as the floor's history grows");
+        bool finite_falling = true;
+        for (size_t d = 16; d <= 48; ++d) {
+            const double t = cs.thresholdFor(d);
+            if (!(std::isfinite(t) && t > 3.0 && t < 30.0)) finite_falling = false;
+            if (d > 16 && !(t <= cs.thresholdFor(d - 1))) finite_falling = false;
+        }
+        CHECK(finite_falling, "a finite threshold at every history depth 16..48, falling as it grows");
     }
 
     // 2. Noise alone.
     {
+        int total = 0;
         for (double sigma : {1e-3, 1.0, 3e1}) {
             SpectralCarrierSense cs;
             NoiseSource noise(11, sigma);
             const Run r = feed(cs, 600.0, [&](size_t) { return noise.next(); }, 0.0, 3.0);
             std::printf("white noise at sigma %g: %d false busy in 600 s\n", sigma, r.episodes);
-            CHECK(r.episodes <= 4, "white noise (sigma %g): %d false busy in 600 s (budget 1)", sigma, r.episodes);
+            // Budget 6 per hour: 1 expected in 600 s; more than 4 has a Poisson probability of 0.4 %.
+            CHECK(r.episodes <= 4, "white noise (sigma %g): %d false busy in 600 s (1 expected)", sigma, r.episodes);
+            total += r.episodes;
         }
         struct Band { const char* name; double lo, hi; } bands[] = {{"SSB 300-2700 Hz", 300, 2700},
                                                                      {"IF 1250-1750 Hz", 1250, 1750}};
@@ -222,8 +258,12 @@ int main() {
             NoiseSource noise(23, 1.0, b.lo, b.hi);
             const Run r = feed(cs, 300.0, [&](size_t) { return noise.next(); }, 0.0, 3.0);
             std::printf("%s noise: %d false busy in 300 s\n", b.name, r.episodes);
-            CHECK(r.episodes <= 3, "%s noise: %d false busy in 300 s", b.name, r.episodes);
+            CHECK(r.episodes <= 3, "%s noise: %d false busy in 300 s (0.5 expected)", b.name, r.episodes);
+            total += r.episodes;
         }
+        // 2400 s in all: 4 expected at the budget; more than 10 has a Poisson probability of 0.3 %.
+        std::printf("noise alone: %d false busy in 2400 s\n", total);
+        CHECK(total <= 10, "noise alone: %d false busy in 2400 s (4 expected)", total);
     }
 
     // 3. Signals under the energy CCA's reach.
@@ -265,20 +305,84 @@ int main() {
         scan("broadband", ofdm);
     }
 
-    // 5. What must not hold the channel.
+    // 5. What the floor must survive.
     {
-        // A carrier that stays (in-band SNR 0 dB) from 6 s: busy at first, the floor by 12 s.
+        // A strong tone (+20 dB in-band) that ducks the rig's AGC by 20 dB, 8-11 s: busy through it.
         SpectralCarrierSense cs;
-        NoiseSource noise(31, 1.0);
-        const double amp = std::sqrt(2.0 * kInBandFraction);
-        const Run r = feed(cs, 20.0, [&](size_t i) {
+        NoiseSource noise(71, 1.0);
+        const double amp = std::sqrt(2.0 * kInBandFraction * 100.0);
+        const auto busy = busyAt(cs, 14.0, [&](size_t i) {
+            const double t = static_cast<double>(i) / kFs;
+            const bool on = t >= 8.0 && t < 11.0;
+            const float n = noise.next() * (on ? 0.1f : 1.0f);
+            return on ? n + static_cast<float>(0.1 * amp * std::sin(2.0 * kPi * 1600.0 * i / kFs)) : n;
+        }, {8.5, 9.5, 10.9, 11.7, 13.5});
+        std::printf("AGC-ducked strong tone: busy %d %d %d, after %d %d\n", (int)busy[0], (int)busy[1], (int)busy[2],
+                    (int)busy[3], (int)busy[4]);
+        CHECK(busy[0] && busy[1] && busy[2], "a strong tone that ducks the AGC reads busy through it");
+        CHECK(!busy[3] && !busy[4], "the band reads idle once the tone and the ducking end");
+    }
+    {
+        // A +20 dB broadband burst for 12 s (an OFDM turn), then a tone ACK at -5 dB 2 s later.
+        SpectralCarrierSense cs;
+        NoiseSource noise(81, 1.0);
+        const auto burst = broadband(12.0, 9);
+        const auto ack = toneAck(200);
+        const double g_burst = std::sqrt(kInBandFraction * 100.0 / meanPower(burst));
+        const double g_ack = std::sqrt(kInBandFraction * std::pow(10.0, -0.5) / meanPower(ack));
+        const size_t b0 = static_cast<size_t>(8.0 * kFs), a0 = static_cast<size_t>(22.0 * kFs);
+        const auto busy = busyAt(cs, 24.0, [&](size_t i) {
             float x = noise.next();
-            if (i >= static_cast<size_t>(6.0 * kFs)) x += static_cast<float>(amp * std::sin(2.0 * kPi * 1515.0 * i / kFs));
+            if (i >= b0 && i - b0 < burst.size()) x += static_cast<float>(g_burst * burst[i - b0]);
+            if (i >= a0 && i - a0 < ack.size()) x += static_cast<float>(g_ack * ack[i - a0]);
             return x;
-        }, 6.0);
-        std::printf("steady carrier: busy at %.2f s, last busy %.2f s\n", r.first_busy_s, r.last_busy_s);
-        CHECK(r.first_busy_s >= 6.0 && r.first_busy_s < 6.3, "a new carrier reads busy at once");
-        CHECK(r.last_busy_s < 12.0, "a carrier that stays becomes the floor within 6 s (last busy %.2f s)", r.last_busy_s);
+        }, {19.0, 20.5, 22.3});
+        std::printf("after a 12 s strong burst: busy late in it %d, quiet after %d, weak ACK %d\n", (int)busy[0],
+                    (int)busy[1], (int)busy[2]);
+        CHECK(busy[0], "a strong burst reads busy to its end (it never becomes the floor)");
+        CHECK(!busy[1] && busy[2], "after it, the band is quiet and a -5 dB tone ACK reads busy");
+    }
+    {
+        // Eight fixed carriers (DBPSK/DQPSK MC-DPSK) at 0 dB for 30 s: read to the end.
+        SpectralCarrierSense cs;
+        NoiseSource noise(91, 1.0);
+        std::vector<double> phase(8, 0.0);
+        const double amp = std::sqrt(2.0 * kInBandFraction / 8.0);
+        const auto busy = busyAt(cs, 40.0, [&](size_t i) {
+            const double t = static_cast<double>(i) / kFs;
+            float x = noise.next();
+            if (t >= 6.0 && t < 36.0) {
+                for (int c = 0; c < 8; ++c) x += static_cast<float>(amp * std::sin(2.0 * kPi * (600.0 + 200.0 * c) * i / kFs));
+            }
+            return x;
+        }, {7.0, 20.0, 35.5, 37.0, 39.5});
+        std::printf("30 s of fixed carriers: busy %d %d %d, after %d %d\n", (int)busy[0], (int)busy[1], (int)busy[2],
+                    (int)busy[3], (int)busy[4]);
+        CHECK(busy[0] && busy[1] && busy[2], "a 30 s fixed-carrier burst reads busy to its end");
+        CHECK(!busy[3] && !busy[4], "and idle after it");
+    }
+    {
+        // A carrier that stays (0 dB from 6 s) and a 10 dB noise rise (from 6 s): the floor after the
+        // 40 s relearn horizon.
+        for (int kind = 0; kind < 2; ++kind) {
+            SpectralCarrierSense cs;
+            NoiseSource noise(101 + kind, 1.0);
+            const double amp = std::sqrt(2.0 * kInBandFraction);
+            const auto busy = busyAt(cs, 56.0, [&](size_t i) {
+                const double t = static_cast<double>(i) / kFs;
+                float x = noise.next();
+                if (t >= 6.0) {
+                    if (kind == 0) x += static_cast<float>(amp * std::sin(2.0 * kPi * 1515.0 * i / kFs));
+                    else x *= 3.16f;
+                }
+                return x;
+            }, {6.5, 40.0, 52.0, 55.5});
+            const char* what = kind == 0 ? "a carrier that stays" : "a 10 dB noise rise";
+            std::printf("%s: busy %d %d, after the horizon %d %d\n", what, (int)busy[0], (int)busy[1], (int)busy[2],
+                        (int)busy[3]);
+            CHECK(busy[0], "%s reads busy at first", what);
+            CHECK(!busy[2] && !busy[3], "%s is the floor after the relearn horizon", what);
+        }
     }
     {
         // 3 s of exact zeros (this station keyed in the simulator), then noise again.
@@ -292,17 +396,16 @@ int main() {
         CHECK(r.episodes == 0, "a blanked stretch reads no signal (%d busy)", r.episodes);
     }
     {
-        // The noise falls 20 dB (a rig's receive muted, or the band going quiet), for 20 s.
+        // The input 20 dB down for 20 s (a rig muted while it transmits), then back: nothing, during
+        // or after.
         SpectralCarrierSense cs;
         NoiseSource noise(51, 1.0);
         const Run r = feed(cs, 40.0, [&](size_t i) {
             const double t = static_cast<double>(i) / kFs;
             return noise.next() * ((t >= 8.0 && t < 28.0) ? 0.1f : 1.0f);
         }, 0.0, 3.0);
-        std::printf("20 dB drop for 20 s: %d busy\n", r.episodes);
-        // The return to the old level after 20 s is a step UP over a relearned floor: busy until the
-        // floor follows (a few seconds), one episode. The drop itself must read nothing.
-        CHECK(r.episodes <= 1, "a 20 dB drop reads no signal (%d busy)", r.episodes);
+        std::printf("20 dB down for 20 s: %d busy\n", r.episodes);
+        CHECK(r.episodes == 0, "a muted input reads no signal, during or after (%d busy)", r.episodes);
     }
 
     {
@@ -320,7 +423,7 @@ int main() {
         whole.observe(audio.data(), audio.size(), t);
         std::printf("chunked vs whole: peak %.3f / %.3f\n", chunked.lastPeakRatio(), whole.lastPeakRatio());
         CHECK(chunked.ready() && whole.ready() && chunked.lastPeakRatio() == whole.lastPeakRatio(),
-              "one call and 20 ms chunks reach the same decision");
+              "one call and 20 ms chunks process the same frames (the same last peak ratio)");
     }
 
     if (failures) {

@@ -10,16 +10,19 @@
 // 2900 Hz in-band reference) a tone stands ~19 dB above its in-band SNR. So each bin's power,
 // averaged over a few overlapping periodograms, is tested against that bin's own noise floor:
 //
-//   floor      a low percentile of the bin's recent block powers. Per bin, so the slope of an SSB
-//              filter and a carrier that has stood for seconds are the floor; the percentile holds
-//              while the bin is occupied most of its history.
+//   floor      a low percentile of the bin's recent noise blocks. Per bin, so the slope of an SSB
+//              filter is the floor. A block enters a bin's history only while it reads as noise
+//              there: under the threshold (a signal is not noise) and over the noise law's 1 % lower
+//              quantile, 7.1 dB under the floor (a rig muted while it transmits, or ducked by its AGC
+//              under a strong signal, is not the band's noise). A bin that reads outside that range for longer than any
+//              key-down (40 s) has a new floor - a carrier that stays, a band that got noisier - and
+//              is learned again.
 //   threshold  from the noise statistics alone: the averaged periodogram of noise is Gamma with the
 //              shape the window's overlap gives (Welch), the spread of the floor estimate is folded
 //              in, and the level is set for a false-busy budget per hour over every bin of the band.
 //
-// Ratios only: no absolute level is read (INV-RX-LEVEL-001). A block far under the floors in most
-// bins is a muted input (a rig's receive audio while it transmits), not a noise level, and is not
-// learned until it has lasted longer than any transmission.
+// Every block is decided, whatever it learns. Ratios only: no absolute level is read
+// (INV-RX-LEVEL-001).
 
 #include <atomic>
 #include <chrono>
@@ -45,14 +48,16 @@ struct SpectralCarrierSenseConfig {
     float band_high_hz = 2900.0f;
     size_t floor_history_blocks = 48;  // per bin, non-overlapping blocks: 4.1 s
     size_t floor_min_blocks = 16;      // 1.4 s of history before the first decision
-    double floor_percentile = 0.3;     // holds while the bin is occupied up to 70 % of its history
+    double floor_percentile = 0.3;     // of the bin's noise blocks
     double false_busy_per_hour = 6.0;  // the noise-only budget the threshold is derived for
     // Busy holds this long after the last hit: a decision lags the air by up to one block span
     // (2048 + 3 x 1024 samples, 107 ms), the longest silence inside one of this modem's own
     // transmissions is the dual chirp's 100 ms gap (ChirpConfig::gap_ms), and decisions come every
     // hop (two hops, 43 ms, of margin): 250 ms.
     uint32_t hang_ms = 250;
-    uint32_t mute_relearn_ms = 15000;  // longer than any key-down (12 s burst ceiling)
+    // A bin outside the noise range this long has a new floor: longer than any key-down of either
+    // station (3-frame MC-DPSK bursts measured to 32.5 s; OFDM bursts at most 12 s).
+    uint32_t relearn_ms = 40000;
 };
 
 class SpectralCarrierSense {
@@ -77,6 +82,7 @@ public:
 
     // The statistics the threshold comes from (tests, logs).
     double blockShape() const { return shape_; }
+    float noiseLowerRatio() const { return noise_lower_ratio_; }
     double thresholdFor(size_t history_blocks) const;
     size_t bandBins() const { return bin_hi_ - bin_lo_; }
 
@@ -85,7 +91,7 @@ public:
 
 private:
     void processFrame(const float* frame, Clock::time_point now);
-    void pushHistory();
+    void learn(int64_t now_ms);
     static int64_t toMs(Clock::time_point t);
 
     SpectralCarrierSenseConfig config_;
@@ -99,6 +105,7 @@ private:
 
     double shape_ = 1.0;          // Gamma shape of a noise block average (mean 1)
     double quantile_unit_ = 1.0;  // floor_percentile quantile of that law
+    float noise_lower_ratio_ = 0.0f;  // its 1 % lower quantile: under it a block is not noise
     std::vector<double> thresholds_;  // by history depth
 
     std::vector<float> frame_power_;  // block_frames x bins ring
@@ -107,12 +114,12 @@ private:
     uint64_t frames_seen_ = 0;
     std::vector<float> block_mean_;
 
-    std::vector<float> history_;  // bins x floor_history_blocks ring
-    size_t history_count_ = 0;
-    size_t history_slot_ = 0;
+    std::vector<float> history_;  // bins x floor_history_blocks rings, one per bin
+    std::vector<size_t> history_count_;
+    std::vector<size_t> history_slot_;
+    std::vector<int64_t> outside_since_ms_;  // -1: the bin's last block read as noise
     std::vector<float> floor_;
     std::vector<float> scratch_;
-    int64_t muted_since_ms_ = -1;
 
     std::atomic<bool> ready_{false};
     std::atomic<int64_t> last_hit_ms_{std::numeric_limits<int64_t>::min()};

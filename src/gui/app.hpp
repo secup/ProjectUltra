@@ -175,6 +175,7 @@ private:
         std::string context;
         bool in_qso_data = false;
         std::chrono::steady_clock::time_point earliest_flush{};
+        std::chrono::steady_clock::time_point deferred_at{};
         // BUG-MC-RETRY-SPURIOUS: data_mode_generation_ at defer time. DATA-class
         // audio (in_qso_data) rendered under an OLDER generation is provably
         // undecodable after a mode/rate/CW commit — purged, never flushed (a stale
@@ -200,6 +201,9 @@ private:
     static constexpr size_t kMaxDeferredTx = 32;    // bounded memory (drop-oldest)
     static constexpr uint32_t kMaxTxDeferMs = 4000; // ~one max OFDM burst; never deadlock
     static constexpr uint32_t kInQsoDataQuietGuardMs = 2000;
+    // In-QSO DATA waits for a clear channel at most this long: busy longer than any key-down of either
+    // station is no peer's turn (the spectral carrier sense's relearn horizon, INV-CS-SPECTRAL-001).
+    static constexpr uint32_t kInQsoDataMaxDeferMs = 40000;
     static constexpr uint32_t kFileCancelAudioDrainMs = 5000;
     std::chrono::steady_clock::time_point file_cancel_audio_drain_until_{};
     bool file_cancel_audio_drain_active_ = false;

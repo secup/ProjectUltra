@@ -10,6 +10,50 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: The spectral carrier sense learns its floor per bin from noise only, decides every block, and every hold it can cause is bounded
+
+**What broke (review before merge, nothing on main).** The first floor rule skipped decisions and learning
+on a block whose median bin sat 13 dB under the floors (meant for a rig muted while it transmits). (1) A
+strong signal that ducks a rig's AGC drops every noise bin that far: the sensor read busy only at the
+signal's onset block and idle through the rest of a strong tone ACK - the collision this sensor was built
+to stop. (2) Every bin's floor became the level of any transmission lasting 2.9 s (70 % of the 4.1 s
+history): after a strong OFDM turn (per-bin SNR >= ~11 dB) the next quiet blocks read as muted, were never
+learned, and each new burst reset the 15 s relearn timer - the receiver was blind to the end of the session,
+and DBPSK/DQPSK MC-DPSK carriers stopped reading busy 2.9 s into a burst. (3) In MC-DPSK and 500 Hz sessions
+the sensor reaches two holds that had no bound: a MODE_CHANGE retry polls without spending budget (the old
+geometry's ARQ retries wait behind it), and the GUI's deferred in-QSO DATA waited for 2 s of quiet with no
+deadline - a CW or RTTY station on frequency would stall them. (4) A tone ACK for a group just decoded was
+deferred by the sensor's own tail (up to ~0.36 s; measured 70-310 ms, 0-8 a run). (5) Test messages
+claimed budgets the checks did not assert.
+
+**What changed.** `SpectralCarrierSense`: every block is decided once the sensor is ready. Each bin keeps its
+own history and learns a block only while it reads as noise there - under the threshold, and over the noise
+law's 1 % lower quantile (7.1 dB under the floor: muted, ducked by an AGC, or only a strong signal's
+leakage; a first cut at 13 dB under let a ducked tone's 31 dB sidelobe leakage, 0.075 of the floor, into
+the history and the floors fell, the new test's first run); a bin outside that range for 40 s (longer than any key-down
+of either station: 3-frame MC-DPSK bursts measured to 32.5 s) is learned again, so a carrier that stays or a
+noisier band becomes the floor. `ModemEngine::channelBusyByEnergyForTx` (the energy sensor alone) for a tone
+ACK of a group this station has just decoded, in `StationCore`'s first check and its deferred loop: that
+transmission has ended (the same reason decoder evidence is ignored there). `Connection`: a MODE_CHANGE retry
+is held for a busy channel at most one retry interval and then keyed (INV-PING-LBT-001's rule for the
+handshake). `App`: in-QSO DATA waits for a clear channel at most 40 s (`kInQsoDataMaxDeferMs`).
+
+**Tests.** `SpectralCarrierSense`: noise budgets asserted as stated (<= 4 per 600 s at 1 expected, <= 10 in
+the 2400 s at 4 expected); a +20 dB tone ducking the AGC by 20 dB reads busy through it and idle after; a
+12 s +20 dB broadband burst reads busy to its end and a -5 dB tone ACK 2 s after it is read; 8 fixed carriers
+at 0 dB read busy for 30 s; a carrier that stays and a 10 dB noise rise are the floor after the 40 s horizon;
+a 20 dB drop for 20 s and a 3 s blank read nothing, during or after; thresholds finite and falling at every
+depth 16-48. `ConnectionAdaptive` (`test_mode_change_retry_waits_for_clear_channel_without_spending_budget`):
+a retry held a whole retry interval keys and spends its budget.
+
+**Proof.** `SpectralCarrierSense` passes (noise from x0.197; the ducked tone busy 1 1 1, after 0 0; every
+case); ctest 130/130; the replay corpus decodes the same frame sequence in every bundle. GUI race against
+the base without the sensor (7ced08ba, 11 cases, 7.3 Hz CFO): all PASS, 10 equal or faster (Moderate 15 dB
+51 -> 48 s, rx gain +10 dB 57 -> 54 s); Good 5 dB seed 44 95 -> 118 s - that case ran 95-177 s on the base
+over four races, and its one carrier-sense event was a PONG held ~0.2 s (a PONG waits the sensor's hang
+after the PING: connect +0.2 s in 3 of 11 cases). No tone ACK was deferred in the MC-DPSK cases (the first
+cut: 8 and 7 a run). TNC sweep 9 (the first cut) 90/90; TNC sweep 10: PENDING.
+
 ## 2026-12-06: The spectral carrier sense holds at most one frame of input
 
 **What was there.** `SpectralCarrierSense::observe` appended each call's whole input to its buffer before
@@ -32,7 +76,9 @@ StreamingEncoder's last preamble branch (it parsed the frame header into an unus
 what the branch above it does: the two are one branch now), `neg_limit` in the LTS phase-slope estimate,
 `delay_spread_ms` / `doppler_spread_hz` in `handleConnect`, `test_papr_reduction`'s `maxAbs`, the
 `total` of the new SpectralCarrierSense test, and in `tools/papr_tx_measure` `ctrl_block` and the anchor
-in-band pair (with the empty `if` it left). Kept: `socket_compat.cpp`'s `closeIfValid`, used only on Windows.
+in-band pair (with the empty `if` it left). Kept: `socket_compat.cpp`'s `closeIfValid`, used only on Windows. GCC's `-Wunused-result`
+(Linux CI): `App::enqueueOperatorEvent` now tests `try_lock()`'s result directly (it tested `owns_lock()`
+next).
 
 **What changed.** Deleted. CLAUDE.md's two `presets::balanced()` construction sites pointed at the wrong
 lines (now `modem_engine.cpp:26`, `app.cpp:435`).
@@ -83,8 +129,9 @@ above its in-band SNR. The sensor averages four periodograms (50 % overlap) and 
 Hz against its own floor - the 30th percentile of its last 4.1 s of block powers - at a threshold from the
 noise law alone: Gamma with Welch's shape for the window (3.84), the floor estimate's spread folded in,
 for 6 false busies per hour over all 115 bins. Busy holds 250 ms after the last hit. Exact zeros (a keyed
-simulated station) are neither decided nor learned; a block 13 dB under the floors is a muted rig input,
-learned only after 15 s. No absolute level is read. The CCA log line now carries
+simulated station) are neither decided nor learned. No absolute level is read. (Its first floor rule - a
+block 13 dB under the floors read as a muted input, neither decided nor learned - was replaced before
+merge: see "The spectral carrier sense learns its floor per bin".) The CCA log line now carries
 `spectral=idle|busy|learning peak= thr=`.
 
 **Tests.** `SpectralCarrierSense`: the Welch shape and thresholds; noise alone - white at sigma 1e-3, 1 and
@@ -94,8 +141,14 @@ learned only after 15 s. No absolute level is read. The CCA log line now carries
 floor after 3.1 s; a 3 s blank and a 20 dB drop read nothing. Measured reach (4 seeds): tone ACK -10..-12 dB
 in-band, 16-FSK-like -8, chirp pair -6, broadband -2.
 **Proof.** 7ced08ba plus this change: `SpectralCarrierSense` passes; ctest 130/130; the replay corpus decodes the
-same frame sequence as before in every bundle (the receive path is unchanged). The GUI race against 7ced08ba
-and TNC sweep 9 on this build were still running at commit time.
+same frame sequence as before in every bundle (the receive path is unchanged). GUI race against 7ced08ba
+(same seed both arms, 7.3 Hz dial offset), elapsed s off -> on: MC-DPSK AWGN -5 dB 242 -> 245, Good -3 dB
+339 -> 286; OFDM AWGN 3 dB 82 -> 82, Good 5 dB seed 44 125 -> 118, seed 45 73 -> 66, Good 10 dB 61 -> 61,
+Moderate 15 dB 55 -> 51, Good 20 dB 55 -> 56 (1920 -> 1880 bps); 500 Hz AWGN 10 dB 99 -> 99; receive gain -40
+dB 76 -> 76, +10 dB 57 -> 55 (INV-RX-LEVEL-001); every run PASS. The sensor read busy in 25-39 % of the
+once-a-second CCA lines - about the share of time each station hears its peer - and a tone ACK waits for it
+only at the peer's tail (0-8 deferrals a run, 70-310 ms each). TNC sweep 9 on this build was still running at
+commit time.
 
 ## 2026-12-06: cleanup: struct fields nothing reads
 
@@ -138,7 +191,7 @@ at -4 dB with a dial offset of 0.6-5.4 Hz (the down peak 12-36 samples off the o
 `test_ping_gap_spectral`: a printf with one argument more than its conversions.
 **Proof.** 91f453d1 plus this change: `ChirpCfar` case 6 finds 6/6 at -10 dB (all six down halves read under
 0.15) and 6/6 at -4 dB with the offsets; ctest 129/129; the replay corpus decodes the same frame sequence as
-before in every bundle. TNC sweep 8 on this build was still running at commit time.
+before in every bundle. TNC sweep 8 on this build (90 runs): 90 PASS.
 
 ## 2026-12-06: cleanup: the chirp is always the up/down pair - the `use_dual_chirp` switch and two log-only computations deleted
 
@@ -197,7 +250,7 @@ replay corpus decodes the same frame sequence as before in every bundle. TNC swe
 change) lost a close to (1): Good 5 dB seed 45 `bulk_then_short`, the listener of BRAVO's OFDM session shed to
 2.6 s behind live, took two 100 ms steps onto ring position 0 and jumped to the write head (cursor 2390400 + 2
 x 4800 = 2400000, then 115200 = the write head), past the up-chirp of ALPHA's second DISCONNECT copy it had
-just found at the end of its window. TNC sweep 7 on this build was still running at commit time.
+just found at the end of its window. TNC sweep 7 on this build (90 runs): 90 PASS.
 
 ## 2026-12-06: A closing station's retry is no longer held by a peer's resends (BUG-TEARDOWN-GATE-LIVELOCK)
 
