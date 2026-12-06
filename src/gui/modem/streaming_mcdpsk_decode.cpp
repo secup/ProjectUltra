@@ -470,6 +470,11 @@ McDpskDataCombiner::Geometry StreamingDecoder::mcDpskCombinerGeometry() const {
     return g;
 }
 
+int64_t StreamingDecoder::audioClockSamples() {
+    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+    return static_cast<int64_t>(lifetime_fed_);
+}
+
 uint64_t StreamingDecoder::streamPosOfAbs(uint64_t frame_abs) {
     std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
     const uint64_t fed = sync_controller_.ring_.total_fed_;

@@ -2370,7 +2370,7 @@ void StreamingDecoder::armBurstAccumulation(FrameDecodeAttempt& ctx) {
     burst_air_end_abs_.store(0, std::memory_order_relaxed);
     burst_snr_ = sync_snr_;
     burst_cfo_ = sync_cfo_;
-    burst_start_time_ = std::chrono::steady_clock::now();
+    burst_start_fed_ = audioClockSamples();
 
     // Feed back the first frame's measured CFO
     const float residual_cfo = waveform_->estimatedCFO();
@@ -3596,14 +3596,14 @@ v2::CodewordStatus StreamingDecoder::chaseCombineTurboFrame(
         harq_buffer_->drop(key);
         return st;
     }
-    constexpr auto kTurboHarqSameReceptionMs = std::chrono::milliseconds(3000);
-    const auto now = std::chrono::steady_clock::now();
+    constexpr int64_t kTurboHarqSameReceptionMs = 3000;
+    const int64_t now_fed = audioClockSamples();
     if (key == turbo_harq_last_key_ &&
-        now - turbo_harq_last_time_ < kTurboHarqSameReceptionMs) {
+        audioClockMs(now_fed - turbo_harq_last_fed_) < kTurboHarqSameReceptionMs) {
         return st;  // same reception (timing retry) — never self-combine
     }
     turbo_harq_last_key_ = key;
-    turbo_harq_last_time_ = now;
+    turbo_harq_last_fed_ = now_fed;
     std::vector<float> fresh(soft_bits.begin(),
                              soft_bits.begin() + static_cast<std::ptrdiff_t>(air_bits));
     std::vector<float> combined;

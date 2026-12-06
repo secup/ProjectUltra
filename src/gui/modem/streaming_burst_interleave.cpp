@@ -305,9 +305,8 @@ void StreamingDecoder::accumulateBurstFrames() {
         return;
     }
 
-    // Timeout check
-    auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now() - burst_start_time_).count();
+    // Timeout check, on the audio clock
+    const int64_t elapsed = audioClockMs(audioClockSamples() - burst_start_fed_);
     if (elapsed > burst_timeout_ms) {
         timeOutBurstGroup(burst_group_size);
         return;
@@ -341,7 +340,7 @@ void StreamingDecoder::accumulateBurstFrames() {
 
         // SUCCESS/PHYSICAL_TAIL — stamp the late-join member clock (group-end
         // inference above).
-        late_join_last_frame_time_ = std::chrono::steady_clock::now();
+        late_join_last_frame_fed_ = audioClockSamples();
         if (result == BurstFrameResult::PHYSICAL_TAIL) {
             finalizeBurstGroupAtPhysicalTail(burst_group_size);
             return;
@@ -409,8 +408,8 @@ int StreamingDecoder::burstGroupTimeoutMs(int collection_limit) const {
 // True when the group was finalized.
 bool StreamingDecoder::finalizeLateJoinGroupOnMemberSilence() {
     if (late_join_head_missing_ && !burst_soft_buffer_.empty()) {
-        const auto member_idle_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - late_join_last_frame_time_).count();
+        const int64_t member_idle_ms =
+            audioClockMs(audioClockSamples() - late_join_last_frame_fed_);
         const long frame_ms =
             (burst_min_block_ > 0)
                 ? static_cast<long>(burst_min_block_) * 1000 / 48000
@@ -594,8 +593,8 @@ bool StreamingDecoder::lateJoinBurstAccumulation(size_t frame_sync_abs) {
     burst_min_block_ = data_block;
     burst_snr_ = sync_snr_;
     burst_cfo_ = tracked_cfo;
-    burst_start_time_ = std::chrono::steady_clock::now();
-    late_join_last_frame_time_ = burst_start_time_;
+    burst_start_fed_ = audioClockSamples();
+    late_join_last_frame_fed_ = burst_start_fed_;
     burst_anchor_rms_ = join_rms;
     burst_level_sum_sq_ = 0.0;
     burst_level_sample_count_ = 0;

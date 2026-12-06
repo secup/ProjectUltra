@@ -10,6 +10,28 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: The decoder's audio waits run on one audio clock (BUG-DECODER-WALL-CLOCK-GATES)
+
+**What was wrong.** Three StreamingDecoder gates that wait for AUDIO ran on `steady_clock`:
+- the burst group timeout;
+- a late-joined group's member silence;
+- the turbo chase-combining same-reception window (3 s).
+
+Live, wall time is audio time. `ultra_replay` feeds audio 15-25x faster, so in replay these gates
+practically never fired, and the replay corpus's proof of neutrality depended on CPU speed for any change
+near them.
+
+**What changed.** `StreamingDecoder::audioClockSamples()` returns `lifetime_fed_` (samples ever fed, never
+reset, under the ring mutex), and `audioClockMs()` converts a span of it. The three gates keep their
+budgets and run on it: `burst_start_fed_`, `late_join_last_frame_fed_`, `turbo_harq_last_fed_`.
+`expireBurstTimeoutForTesting` moves the start an hour of audio back. Two waits stay on wall time because
+they are about the CPU and the feed:
+- the burst drain's 30 ms yield;
+- `mcBurstAudioStalled`, which detects a stopped feed, the one thing an audio clock cannot see.
+
+**Tests.** Full `ctest -LE slow` 129/129 (StreamingConfig's timeout fixture included). Replay corpus
+IDENTICAL: no bundle reaches these gates.
+
 ## 2026-12-06: first contact weighs the PING window against a payload at the frame's own level (BUG-PING-FIRST-CONTACT-NOISE-QUANTILE)
 
 **What broke.** `tools/tnc_scenario.py --scenario bw_switch --seed 45` (AWGN 10, ALPHA on BW500 calling a

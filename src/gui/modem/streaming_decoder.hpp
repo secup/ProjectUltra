@@ -493,8 +493,7 @@ public:
             : 0u;
     }
     void expireBurstTimeoutForTesting() {
-        burst_start_time_ = std::chrono::steady_clock::now() -
-                            std::chrono::hours(1);
+        burst_start_fed_ = audioClockSamples() - 3600 * 48000;  // an hour of audio ago
     }
     void finalizeGroupEvmForTesting(const std::vector<DecodeResult>& metrics,
                                     bool geometry_proven,
@@ -1335,6 +1334,14 @@ private:
     std::optional<Bytes> recoverMcDpskDataFrame(const std::vector<float>& soft, uint64_t stream_pos);
     // The monotonic sample-clock position of an absolute ring position (lifetime_fed_ - behind).
     uint64_t streamPosOfAbs(uint64_t frame_abs);
+    // THE DECODER'S AUDIO CLOCK: samples ever fed (lifetime_fed_), and a span of it in ms. Every
+    // decode gate that waits for audio - a burst group's timeout, a late-joined group's member
+    // silence, the chase-combining same-reception window - runs on it. Live it advances with wall
+    // time; replay (ultra_replay, 15-25x real time) makes those gates exact instead of rarely firing
+    // (BUG-DECODER-WALL-CLOCK-GATES). Two waits stay on wall time because they are about the CPU
+    // and the feed, not the audio: the burst drain's yield budget and mcBurstAudioStalled.
+    int64_t audioClockSamples();
+    static int64_t audioClockMs(int64_t samples) { return samples * 1000 / 48000; }
     void deliverMcDpskCompactFirstFrame(DecodeResult result, size_t frame_sync_abs,
                                         uint32_t gen_at_start);
     void continueMCDPSKCompactBurst();
@@ -1720,7 +1727,7 @@ private:
     // arrives a full turnaround cycle later (>= ~8 s at OFDM rates), so a key seen within
     // kTurboHarqSameReceptionMs is treated as the same reception.
     fec::SoftCombineBuffer::Key turbo_harq_last_key_{};
-    std::chrono::steady_clock::time_point turbo_harq_last_time_{};
+    int64_t turbo_harq_last_fed_ = 0;  // on the audio clock
 
     // Decoded frame queue
     std::queue<DecodeResult> frame_queue_;
@@ -1893,7 +1900,7 @@ private:
     // mid-group member (head died) — finalize tail-anchors with leading erasures;
     // the member clock drives the group-end inference in accumulateBurstFrames.
     bool late_join_head_missing_ = false;
-    std::chrono::steady_clock::time_point late_join_last_frame_time_{};
+    int64_t late_join_last_frame_fed_ = 0;  // the last member's catch on the audio clock
     enum class BurstArmProvenance : uint8_t {
         NONE,
         DESCRIPTOR,
@@ -2037,7 +2044,7 @@ private:
     size_t burst_level_sample_count_ = 0;
     float burst_level_peak_ = 0.0f;
     int rx_level_last_logged_verdict_ = -1;  // LEVEL ADVISORY log: once per change
-    std::chrono::steady_clock::time_point burst_start_time_;  // timeout reference
+    int64_t burst_start_fed_ = 0;  // the group timeout's reference on the audio clock
     int burst_group_size_ = 8;
     // TRUE from BURST_HEADER consume until the group finalizes/aborts (cleared at
     // every burst_soft_buffer_ clear site). Not keyed on buffer-non-empty: the

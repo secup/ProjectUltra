@@ -82,24 +82,6 @@ and two search windows, the `round_trip_ms` term of `turnRequestRetransmitMs`), 
 in the control key-down, and measure 500 Hz closes at low SNR and on fading before changing it
 (BUG-DISCONNECT-TIMING-NON-OFDM was a retry keyed over the peer's ACK).
 
-### BUG-DECODER-WALL-CLOCK-GATES (open, 2026-12-04) — P3 (replay determinism / fidelity): StreamingDecoder ends burst groups and skips chase copies on wall-clock time
-
-**UPDATE 2026-12-06 (triage):** Unchanged at HEAD: the four gates still run on `steady_clock`
-(`streaming_burst_interleave.cpp:302-313` group timeout, `:412-418` member idle, `:328-376`
-`kBurstDrainWallBudgetMs`; `streaming_ofdm_decode.cpp:3575-3579` `kTurboHarqSameReceptionMs`);
-`total_fed_` exists but none of them reads it. Next: move them onto the samples-fed clock and check the
-replay corpus fingerprints stay identical.
-
-`streaming_burst_interleave.cpp` times out an accumulating burst group (`elapsed > burst_timeout_ms`)
-and ends a late-joined one (`member_idle_ms`) on `steady_clock`, and yields its member drain after
-30 ms of wall time (`kBurstDrainWallBudgetMs`); `streaming_ofdm_decode.cpp` skips turbo chase combining
-for a copy within 3000 ms of wall time of the previous one (`kTurboHarqSameReceptionMs`). Live, wall
-time is audio time; `ultra_replay` feeds audio 15-25x faster, so the first two practically never fire
-there, the chase window spans minutes of audio, and the drain yield depends on CPU speed. No
-fingerprint differed between replay runs on the 2026-12-04 corpus (docs/REPLAY_CORPUS.md), but a
-loaded or faster machine can move the drain yield or the chase window. Fix direction: one decoder
-clock in samples fed (`total_fed_`), which live equals wall time and replay makes exact.
-
 ### BUG-DIAG-BUNDLE-NO-SESSION-AUDIO (open, 2026-12-04) — P3 (diagnostics): a field report bundles no audio of a simulated session, and `ultra_report --create` none of any session
 
 **UPDATE 2026-12-06 (triage):** All four points hold at HEAD: `App::pollOtaRx` (`app.cpp:1349-1385`)
@@ -1363,6 +1345,35 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-DECODER-WALL-CLOCK-GATES (FIXED 2026-12-06) — was P3 (replay determinism / fidelity): StreamingDecoder ends burst groups and skips chase copies on wall-clock time
+
+**UPDATE 2026-12-06 (triage):** Unchanged at HEAD: the four gates still run on `steady_clock`
+(`streaming_burst_interleave.cpp:302-313` group timeout, `:412-418` member idle, `:328-376`
+`kBurstDrainWallBudgetMs`; `streaming_ofdm_decode.cpp:3575-3579` `kTurboHarqSameReceptionMs`);
+`total_fed_` exists but none of them reads it. Next: move them onto the samples-fed clock and check the
+replay corpus fingerprints stay identical.
+
+`streaming_burst_interleave.cpp` times out an accumulating burst group (`elapsed > burst_timeout_ms`)
+and ends a late-joined one (`member_idle_ms`) on `steady_clock`, and yields its member drain after
+30 ms of wall time (`kBurstDrainWallBudgetMs`); `streaming_ofdm_decode.cpp` skips turbo chase combining
+for a copy within 3000 ms of wall time of the previous one (`kTurboHarqSameReceptionMs`). Live, wall
+time is audio time; `ultra_replay` feeds audio 15-25x faster, so the first two practically never fire
+there, the chase window spans minutes of audio, and the drain yield depends on CPU speed. No
+fingerprint differed between replay runs on the 2026-12-04 corpus (docs/REPLAY_CORPUS.md), but a
+loaded or faster machine can move the drain yield or the chase window. Fix direction: one decoder
+clock in samples fed (`total_fed_`), which live equals wall time and replay makes exact.
+
+**FIXED 2026-12-06:** the decoder has one audio clock, `StreamingDecoder::audioClockSamples()`
+(`lifetime_fed_`, samples ever fed, read under the ring mutex). The burst group timeout
+(`burst_start_fed_`), the late-joined group's member silence (`late_join_last_frame_fed_`) and the turbo
+chase-combining same-reception window (`turbo_harq_last_fed_`, 3000 ms of audio) run on it. Live it
+advances with wall time from the same instants, so nothing changes there. Replay makes these gates exact
+instead of rarely firing. Two waits stay on wall time because they are about the CPU and the feed, not the
+audio: the drain's 30 ms yield (`kBurstDrainWallBudgetMs`) and `mcBurstAudioStalled` (a stopped feed is
+exactly what the audio clock cannot see). Full `ctest -LE slow` 129/129; replay corpus IDENTICAL (no
+bundle reaches the gates).
+
 
 ### BUG-PING-FIRST-CONTACT-NOISE-QUANTILE (FIXED 2026-12-06; logged as BUG-PING-NARROW-CALL-WINDOW-MISPLACED) — was P2: a 1e-3 noise window cost a first-contact PING cycle
 
