@@ -145,7 +145,6 @@ public:
 private:
     bool visible_ = false;
     bool was_visible_ = false;  // Track previous frame visibility
-    int current_tab_ = 0;
 
     CallsignChangedCallback on_callsign_changed_;
     AudioResetCallback on_audio_reset_;

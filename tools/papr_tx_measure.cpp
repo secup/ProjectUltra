@@ -129,7 +129,6 @@ int main() {
     // We reconstruct boundaries by regenerating each segment's size from the waveform.
     ultra::IWaveform* wf = encoder.getWaveform();
     const int data_block = wf->getMinSamplesForCWCount(frame_cw);  // light-LTS data stride
-    const int ctrl_block = wf->getMinSamplesForCWCount(1);         // 1-CW control stride
 
     // The first segment is the full-anchor descriptor (control, full chirp) and the
     // first data frame is full-anchor too. To avoid fragile boundary guessing, we
@@ -186,7 +185,6 @@ int main() {
                 "frame", "HW peak-norm(0.5)", "SIM RMS-norm", "RX-erasure-window RMS");
     std::printf("%-38s | inbandRMS broadband  peak  | inbandRMS broadband  peak  | hw-norm   sim-norm  vs0.015\n", "");
 
-    double anchor_inband_hw = 0.0, anchor_inband_ref = 0.0;
     for (size_t si = 0; si < segs.size(); ++si) {
         const auto& s = segs[si];
         if (s.len == 0) continue;
@@ -223,11 +221,6 @@ int main() {
                     hw_inband, hw_broad, hw_peak,
                     ref_inband, ref_broad, ref_peak,
                     erx_hw, tag_hw, erx_ref, tag_ref);
-
-        if (si == 0) { anchor_inband_hw = hw_inband; anchor_inband_ref = ref_inband; }
-        else if (si == 1) {
-            // first light data frame vs anchor delta
-        }
     }
 
     // ---- Group PAPR (in-band) and data-vs-anchor delta ----

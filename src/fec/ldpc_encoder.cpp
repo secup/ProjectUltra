@@ -23,7 +23,6 @@ namespace {
 
 constexpr int SUBBLOCK_SIZE = 27;
 constexpr int BLOCK_COLS = 24;
-constexpr int BLOCK_LENGTH = SUBBLOCK_SIZE * BLOCK_COLS;
 
 using ldpc_802_11n::CodeParams;
 

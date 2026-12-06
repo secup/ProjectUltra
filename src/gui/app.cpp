@@ -43,17 +43,6 @@ using ultra::otasim_client::OtaAudioBackendConfig;
 using ultra::otasim_client::OtaAudioConnectionState;
 using ultra::otasim_client::OtaAudioStatus;
 
-static bool isInQsoDataFrame(const Bytes& frame) {
-    auto header = protocol::v2::parseHeader(frame);
-    return header.valid && protocol::v2::isDataFrame(header.type);
-}
-
-static bool isDisconnectTeardownControlFrame(const Bytes& frame) {
-    const auto header = protocol::v2::parseHeader(frame);
-    return header.valid && header.seq == protocol::v2::DISCONNECT_SEQ &&
-           (header.type == protocol::v2::FrameType::DISCONNECT ||
-            header.type == protocol::v2::FrameType::ACK);
-}
 
 static bool hasOperatorTimestampPrefix(const std::string& msg) {
     return msg.size() >= 11 &&
@@ -3986,9 +3975,6 @@ void App::renderCompactChannelStatus(const LoopbackStats& stats, Modulation data
 }
 
 void App::renderOperateTab() {
-    // Calculate available height for layout
-    float total_height = ImGui::GetContentRegionAvail().y;
-
     // ========================================
     // TOP SECTION: Connection Controls (compact)
     // ========================================

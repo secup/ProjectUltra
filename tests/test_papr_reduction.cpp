@@ -71,13 +71,6 @@ size_t nextPowerOfTwo(size_t n) {
     return out;
 }
 
-float maxAbs(std::span<const float> samples) {
-    float peak = 0.0f;
-    for (float sample : samples) {
-        peak = std::max(peak, std::abs(sample));
-    }
-    return peak;
-}
 
 float maxAdjacentDelta(std::span<const float> samples) {
     float delta = 0.0f;

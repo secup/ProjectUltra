@@ -836,17 +836,12 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
         } else if (i == 0) {
             // Waveforms without a separate data preamble already use their full preamble.
             preamble = waveform_->generatePreamble();
-        } else if (frame_in_burst_group[i]) {
-            // Burst-interleaved group MEMBER (not the start): plain light LTS, NO
+        } else {
+            // A later frame - a burst-interleaved group MEMBER or not: plain light LTS, NO
             // short re-anchor chirp. The RX accumulates the group at a fixed
             // burst_min_block_ = [LTS + data] stride, so a per-frame chirp prefix
             // would push every member past the stride and progressively misalign
             // the FFT window. MUST match the group-start preamble above. (§14.25)
-            preamble = connectedDataPreambleForFrame();
-        } else {
-            const auto header = protocol::v2::parseHeader(wire_frame_data_list[i]);
-            const bool is_data_frame =
-                header.valid && protocol::v2::isDataFrame(header.type);
             preamble = connectedDataPreambleForFrame();
         }
 

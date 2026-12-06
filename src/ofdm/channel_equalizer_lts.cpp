@@ -509,7 +509,6 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
     // timing contribution so that only channel-phase variation remains, which is
     // smooth enough for 10-carrier pilot spacing).
     {
-        int neg_limit = config.num_carriers / 2;
         Complex slope_sum(0, 0);
         int slope_count = 0;
         // Use ALL carrier H (data + pilot) for a robust slope estimate

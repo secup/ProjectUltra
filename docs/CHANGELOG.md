@@ -10,6 +10,25 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: cleanup: what clang's unused-code warnings find
+
+**What was there.** A build with `-Wunused-private-field -Wunused-but-set-variable -Wunused-function
+-Wunused-const-variable -Wunused-variable` flagged 18 sites outside thirdparty. Dead: `session_summary.cpp`
+`saw_fault` (the fault reasons are what the summary reports), `BLOCK_LENGTH` in the LDPC encoder and decoder,
+`App::renderOperateTab`'s `total_height`, `app.cpp`'s `isInQsoDataFrame` / `isDisconnectTeardownControlFrame`
+(StationCore has the live copies), `App::file_browser_open_`, `SettingsWindow::current_tab_`, the
+StreamingEncoder's last preamble branch (it parsed the frame header into an unused `is_data_frame` and did
+what the branch above it does: the two are one branch now), `neg_limit` in the LTS phase-slope estimate,
+`delay_spread_ms` / `doppler_spread_hz` in `handleConnect`, `test_papr_reduction`'s `maxAbs`, the
+`total` of the new SpectralCarrierSense test, and in `tools/papr_tx_measure` `ctrl_block` and the anchor
+in-band pair (with the empty `if` it left). Kept: `socket_compat.cpp`'s `closeIfValid`, used only on Windows.
+
+**What changed.** Deleted. CLAUDE.md's two `presets::balanced()` construction sites pointed at the wrong
+lines (now `modem_engine.cpp:26`, `app.cpp:435`).
+
+**Proof.** 2227e6b6 plus this change: ctest 130/130; the replay corpus decodes the same frame sequence as
+before in every bundle.
+
 ## 2026-12-06: cleanup: fields written but never read
 
 **What was there.** `Connection::data_ladder_rung_id_` (set on every data-mode change and reset, read by

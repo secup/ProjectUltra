@@ -412,7 +412,6 @@ SessionSummaryResult summarizeSessionJsonl(const std::string& jsonl,
     bool saw_connected = false;
     bool saw_disconnected = false;
     bool saw_timeout = false;
-    bool saw_fault = false;
     bool saw_mode_change_failure = false;
     std::string disconnect_reason;
     int ping_tx = 0;
@@ -526,7 +525,6 @@ SessionSummaryResult summarizeSessionJsonl(const std::string& jsonl,
             audio_rms = jsonNumberValue(e.fields, "rms").value_or(audio_rms);
             audio_peak = jsonNumberValue(e.fields, "peak").value_or(audio_peak);
         } else if (e.event == "fault.triggered") {
-            saw_fault = true;
             std::string reason = jsonStringValue(e.fields, "reason").value_or(
                 jsonStringValue(e.fields, "source").value_or("unspecified"));
             fault_reasons.push_back(reason);

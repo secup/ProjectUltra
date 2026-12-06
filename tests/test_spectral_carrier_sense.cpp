@@ -208,14 +208,12 @@ int main() {
 
     // 2. Noise alone.
     {
-        int total = 0;
         for (double sigma : {1e-3, 1.0, 3e1}) {
             SpectralCarrierSense cs;
             NoiseSource noise(11, sigma);
             const Run r = feed(cs, 600.0, [&](size_t) { return noise.next(); }, 0.0, 3.0);
             std::printf("white noise at sigma %g: %d false busy in 600 s\n", sigma, r.episodes);
             CHECK(r.episodes <= 4, "white noise (sigma %g): %d false busy in 600 s (budget 1)", sigma, r.episodes);
-            total += r.episodes;
         }
         struct Band { const char* name; double lo, hi; } bands[] = {{"SSB 300-2700 Hz", 300, 2700},
                                                                      {"IF 1250-1750 Hz", 1250, 1750}};

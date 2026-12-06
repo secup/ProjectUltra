@@ -273,8 +273,6 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
 
     // Default channel estimates for mode selection
     float snr_db = 15.0f;
-    float delay_spread_ms = 1.0f;
-    float doppler_spread_hz = 0.5f;
 
     if (config_.auto_accept || from_station_we_call) {
         // Store callsign if known, otherwise use placeholder with hash for display

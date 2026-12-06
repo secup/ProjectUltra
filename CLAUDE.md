@@ -534,7 +534,7 @@ Key files: `src/sync/chirp_sync.hpp` (dual-chirp detect + CFO), `src/gui/modem/m
 
 **CORRECTED 2026-07-29** — the old table listed "Standard = FFT 512 / 30 carriers" as
 though it were the shipped wideband geometry. It is not. Both GUI construction sites
-(`modem_engine.cpp:30`, `app.cpp:463`) use `presets::balanced()`, which inherits the
+(`modem_engine.cpp:26`, `app.cpp:435`) use `presets::balanced()`, which inherits the
 **1024 / 59** defaults (`types.hpp:302-303`). The `OFDMChirpWaveform` default constructor (reached via
 `WaveformFactory::create(OFDM_CHIRP)` when `StreamingDecoder::setMode` switches into OFDM, before
 ModemEngine's session config arrives through `setConnectedOFDMMode`) builds `presets::balanced()` too
