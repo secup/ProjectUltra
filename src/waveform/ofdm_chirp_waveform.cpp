@@ -225,7 +225,6 @@ sync::ChirpConfig OFDMChirpWaveform::getChirpConfig() const {
     cfg.f_end = config_.chirp_f_end;          // 2700 Hz (wide) or 1750 Hz (narrow)
     cfg.duration_ms = config_.chirp_duration_ms; // 500ms (wide) or 1000ms (narrow)
     cfg.gap_ms = 100.0f;
-    cfg.use_dual_chirp = true;  // For CFO estimation
     cfg.tx_cfo_hz = config_.tx_cfo_hz;  // Pass TX CFO for simulation
     return cfg;
 }

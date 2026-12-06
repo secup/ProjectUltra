@@ -252,7 +252,7 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
 - AWGN calibration: `SimulatedChannel` AWGN sized from `encodePing()` in-band RMS
   `0.3048` — a NOISE-REFERENCING CONVENTION defined over the 50-2950 Hz band, **not** a filter
   in the RX signal path: the RX path has no band filter (the never-applied `rx_filter_` was
-  deleted 2026-12-06); only `tx_filter_` is applied (`modem_engine.cpp:878`). OTASim dial offset: `gui_qso_scenario.sh
+  deleted 2026-12-06); only `tx_filter_` is applied (`modem_engine.cpp:882`). OTASim dial offset: `gui_qso_scenario.sh
   --cfo-hz D` (ALPHA hears −D, BRAVO +D) via the streaming `FrequencyShiftChannelModel`
   (4097-tap Hilbert pair, chunk-invariant); `WattersonChannel::applyCFO` is block-wise (FFT per
   call) and is NOT used by OTASim. The GUI gate ran with 0 Hz CFO on every link until 2026-11-08.

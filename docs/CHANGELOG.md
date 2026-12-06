@@ -10,6 +10,27 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: cleanup: the chirp is always the up/down pair - the `use_dual_chirp` switch and two log-only computations deleted
+
+**What was there.** `ChirpConfig::use_dual_chirp` and `MultiCarrierDPSKConfig::use_dual_chirp`, true by default
+and set true again by `ModemEngine` and `OFDMChirpWaveform::getChirpConfig`; nothing set them false. Their
+single-chirp branches never ran: `ChirpSync::generate`/`getTotalSamples` (an up-chirp alone),
+`detectDualChirp` (an up-chirp match with no CFO), `detectDualChirpWithEarlierRecovery`,
+`MCDPSKWaveform::detectSync` (training start from the up-chirp) and `getPreambleSamples`, the PING
+gap-noise spans in `streaming_ofdm_decode.cpp`, and the config-change checks of the StreamingEncoder and
+StreamingDecoder. And two computations whose only output was a DEBUG log line: every 10th
+`detectDualChirp` recomputed the template energy and a 24000-sample correlation at the fixed buffer
+position 20000 (a chirp's position in a streaming window is anywhere), and `initFFT` summed both template
+spectra (2 x 131072 bins).
+
+**What changed.** The switch and the single-chirp branches are deleted; the two computations with them.
+The comment on `generate` keeps why it is a pair (an up-chirp alone couples CFO and timing).
+Docs: file:line refreshed in MODEM_INFRASTRUCTURE_MAP (§1-§7), INVARIANTS (chirp CFO and correlation
+locations; `computeComplexTemplateCorrelation` had pointed at log lines) and CLAUDE.md (`tx_filter_`).
+
+**Proof.** e5b44378 plus this change: ctest 129/129; the replay corpus decodes the same frame sequence as
+before in every bundle.
+
 ## 2026-12-06: The sync search no longer skips audio when its cursor wraps; a control step-down changes the control frame and re-derives the window (BUG-SYNC-CURSOR-ORIGIN-JUMP, BUG-MCDPSK-CONTROL-STEP-SAME-PHY, BUG-MCDPSK-STEPDOWN-KEEPS-WINDOW)
 
 **What broke.** TNC sweep 5 (e07994f1, 90 runs): 89 PASS. AWGN 3 dB seed 44 `pingpong`: the 180 B reply never

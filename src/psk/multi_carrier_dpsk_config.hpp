@@ -49,7 +49,6 @@ struct MultiCarrierDPSKConfig {
     float chirp_f_start = 300.0f;
     float chirp_f_end = 2700.0f;
     float chirp_duration_ms = 500.0f;  // 500ms each for up/down chirps
-    bool use_dual_chirp = true;        // Up+down chirp for CFO estimation
 
     // TX CFO for simulation (simulates radio tuning error)
     float tx_cfo_hz = 0.0f;
@@ -116,7 +115,6 @@ struct MultiCarrierDPSKConfig {
         cfg.f_end = chirp_f_end;
         cfg.duration_ms = chirp_duration_ms;
         cfg.gap_ms = 100.0f;  // Gap between up and down chirps
-        cfg.use_dual_chirp = use_dual_chirp;  // Use configured value
         cfg.tx_cfo_hz = tx_cfo_hz;  // Pass TX CFO for simulation
         return cfg;
     }

@@ -45,7 +45,6 @@ struct ChirpConfig {
     float edge_ramp_ms = 10.0f;
     float amplitude = 0.5f;      // Output amplitude
     float tx_cfo_hz = 0.0f;      // TX simulation: frequency offset in Hz
-    bool use_dual_chirp = true;  // Use up+down chirp pair for robust CFO/timing
 };
 
 class ChirpSync {
@@ -56,34 +55,14 @@ public:
         generateTemplate();
     }
 
-    // Generate chirp signal for transmission
-    // Returns: samples for complete chirp sequence
-    //
-    // If use_dual_chirp=true (default):
+    // Generate the chirp sequence for transmission:
     //   [UP-CHIRP: 300→2700 Hz] [GAP] [DOWN-CHIRP: 2700→300 Hz] [GAP]
-    //   Total duration: ~1.1 seconds
-    //   Benefit: Allows exact CFO and timing recovery!
-    //
-    // If use_dual_chirp=false:
-    //   [UP-CHIRP] [GAP]
-    //   Total duration: ~600ms
-    //   Limitation: CFO and timing are coupled, cannot be separated
-    //
+    // The pair separates CFO from timing (an up-chirp alone couples them).
     Samples generate() const {
         size_t chirp_samples = static_cast<size_t>(config_.sample_rate * config_.duration_ms / 1000.0f);
         size_t gap_samples = static_cast<size_t>(config_.sample_rate * config_.gap_ms / 1000.0f);
 
-        // Calculate total size
-        size_t total;
-        if (config_.use_dual_chirp) {
-            // [up-chirp][gap][down-chirp][gap]
-            total = 2 * chirp_samples + 2 * gap_samples;
-        } else {
-            // [up-chirp][gap]
-            total = chirp_samples + gap_samples;
-        }
-
-        Samples output(total, 0.0f);
+        Samples output(getTotalSamples(), 0.0f);
 
         float T = config_.duration_ms / 1000.0f;
         float k = (config_.f_end - config_.f_start) / T;  // Chirp rate (Hz/s) = 4800
@@ -103,16 +82,14 @@ public:
             output[i] = config_.amplitude * edgeGain(i, chirp_samples) * std::sin(phase);
         }
 
-        if (config_.use_dual_chirp) {
-            // ===== Generate DOWN-CHIRP (2700 → 300 Hz) =====
-            size_t down_start = chirp_samples + gap_samples;
-            float f_start_down = config_.f_end + cfo;  // 2700 + CFO
-            for (size_t i = 0; i < chirp_samples; i++) {
-                float t = static_cast<float>(i) / config_.sample_rate;
-                // Down-chirp: starts at f_end, decreases by k*t
-                float phase = 2.0f * M_PI * (f_start_down * t - 0.5f * k * t * t);
-                output[down_start + i] = config_.amplitude * edgeGain(i, chirp_samples) * std::sin(phase);
-            }
+        // ===== Generate DOWN-CHIRP (2700 → 300 Hz) =====
+        size_t down_start = chirp_samples + gap_samples;
+        float f_start_down = config_.f_end + cfo;  // 2700 + CFO
+        for (size_t i = 0; i < chirp_samples; i++) {
+            float t = static_cast<float>(i) / config_.sample_rate;
+            // Down-chirp: starts at f_end, decreases by k*t
+            float phase = 2.0f * M_PI * (f_start_down * t - 0.5f * k * t * t);
+            output[down_start + i] = config_.amplitude * edgeGain(i, chirp_samples) * std::sin(phase);
         }
 
         return output;
@@ -168,9 +145,6 @@ public:
         SampleSpan samples, float threshold = 0.15f) const {
         const DualChirpResult strongest_window_result =
             detectDualChirp(samples, threshold);
-        if (!config_.use_dual_chirp) {
-            return strongest_window_result;
-        }
 
         const size_t chirp_len = up_chirp_template_.size();
         const size_t gap_samples = static_cast<size_t>(
@@ -232,19 +206,6 @@ public:
     DualChirpResult detectDualChirp(SampleSpan samples, float threshold = 0.15f) const {
         DualChirpResult result;
 
-        if (!config_.use_dual_chirp) {
-            // Fall back to single chirp detection using full template correlation
-            // (more accurate timing than a short-window correlation)
-            auto [pos, corr] = detectChirpTemplate(samples, up_chirp_template_, up_chirp_template_cos_,
-                                                    template_energy_, threshold);
-            if (pos >= 0) {
-                result.success = true;
-                result.up_chirp_start = pos;
-                result.up_correlation = corr;
-            }
-            return result;
-        }
-
         const size_t chirp_len = up_chirp_template_.size();
         const size_t gap_samples = static_cast<size_t>(config_.sample_rate * config_.gap_ms / 1000.0f);
 
@@ -252,43 +213,6 @@ public:
             LOG_SYNC(DEBUG, "ChirpSync: Not enough samples: %zu < %zu",
                      samples.size(), 2 * chirp_len + gap_samples);
             return result;  // Not enough samples
-        }
-
-        // DEBUG: Check template and signal energy
-        static std::atomic<int> debug_count{0};
-        if (++debug_count % 10 == 1) {  // Log occasionally
-            float tmpl_energy = 0.0f;
-            for (float s : up_chirp_template_) tmpl_energy += s * s;
-
-            // Check signal energy at a few positions
-            float sig_energy_start = 0.0f, sig_energy_mid = 0.0f;
-            size_t mid = samples.size() / 4;  // ~25% into buffer
-            for (size_t i = 0; i < std::min(chirp_len, (size_t)1000); i++) {
-                sig_energy_start += samples[i] * samples[i];
-                if (mid + i < samples.size()) sig_energy_mid += samples[mid + i] * samples[mid + i];
-            }
-            LOG_SYNC(DEBUG, "ChirpSync: tmpl_energy=%.1f, sig@0=%.4f, sig@%zu=%.4f",
-                     tmpl_energy, std::sqrt(sig_energy_start/1000), mid, std::sqrt(sig_energy_mid/1000));
-            LOG_SYNC(DEBUG, "ChirpSync: config: f_start=%.0f, f_end=%.0f, duration=%.0f ms, chirp_len=%zu",
-                     config_.f_start, config_.f_end, config_.duration_ms, chirp_len);
-
-            // Compute correlation at expected chirp position (~20000)
-            if (chirp_len < samples.size()) {
-                size_t test_pos = 20000;  // Expected chirp position
-                if (test_pos + chirp_len < samples.size()) {
-                    float test_corr = 0.0f, test_sig_energy = 0.0f;
-                    for (size_t i = 0; i < chirp_len; i++) {
-                        float s = samples[test_pos + i];
-                        float t = up_chirp_template_[i];
-                        test_corr += s * t;
-                        test_sig_energy += s * s;
-                    }
-                    float denom = std::sqrt(test_sig_energy * tmpl_energy);
-                    float norm_corr = (denom > 1e-10f) ? std::abs(test_corr) / denom : 0.0f;
-                    LOG_SYNC(DEBUG, "ChirpSync: corr at pos 20000: %.4f (sig_energy=%.1f)",
-                             norm_corr, test_sig_energy);
-                }
-            }
         }
 
         // Detect UP chirp using COMPLEX correlation (CFO-tolerant!)
@@ -405,13 +329,8 @@ public:
     size_t getTotalSamples() const {
         size_t chirp_samples = getChirpSamples();
         size_t gap_samples = static_cast<size_t>(config_.sample_rate * config_.gap_ms / 1000.0f);
-        if (config_.use_dual_chirp) {
-            // [up-chirp][gap][down-chirp][gap]
-            return 2 * chirp_samples + 2 * gap_samples;
-        } else {
-            // [up-chirp][gap]
-            return chirp_samples + gap_samples;
-        }
+        // [up-chirp][gap][down-chirp][gap]
+        return 2 * chirp_samples + 2 * gap_samples;
     }
 
     const ChirpConfig& getConfig() const { return config_; }
@@ -480,15 +399,6 @@ private:
         }
 
         fft_initialized_.store(true, std::memory_order_release);
-
-        // Debug: verify templates
-        float up_energy = 0, down_energy = 0;
-        for (size_t i = 0; i < FFT_SIZE; i++) {
-            up_energy += std::norm(up_template_fft_[i]);
-            down_energy += std::norm(down_template_fft_[i]);
-        }
-        LOG_SYNC(DEBUG, "ChirpSync: FFT templates initialized: up_fft_energy=%.1f, down_fft_energy=%.1f, chirp_len=%zu",
-                 up_energy, down_energy, chirp_len);
     }
 
     // FFT-based chirp detection - O(N log N) instead of O(N*M)

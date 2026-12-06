@@ -868,8 +868,7 @@ frame_policy::PingGapNoise StreamingDecoder::evaluatePingGapNoise(const FrameDec
     const size_t guard = static_cast<size_t>(fs * ping_gap_spectral::kSilenceGuardMs / 1000.0);
     if (gap_samples <= 2 * guard) return out;
     // [UP][GAP][DOWN][GAP][TRAINING]: each silent span's start, samples before the training.
-    std::vector<size_t> span_back = {gap_samples};
-    if (chirp.use_dual_chirp) span_back.push_back(2 * gap_samples + chirp_samples);
+    std::vector<size_t> span_back = {gap_samples, 2 * gap_samples + chirp_samples};
     std::vector<std::vector<float>> spans;
     {
         std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);

@@ -337,8 +337,8 @@ float corr_Q = sum(signal * sin(chirp_phase));  // Quadrature
 float magnitude = sqrt(corr_I*corr_I + corr_Q*corr_Q);  // CFO-invariant!
 ```
 
-**Location:** `src/sync/chirp_sync.hpp:756-789` (`computeComplexTemplateCorrelation`); the FFT path
-`detectChirpTemplateFFT` (`:496`) correlates against the complex (analytic) templates
+**Location:** `src/sync/chirp_sync.hpp:715-738` (`computeComplexTemplateCorrelation`); the FFT path
+`detectChirpTemplateFFT` (`:406`) correlates against the complex (analytic) templates
 
 ---
 
@@ -361,7 +361,7 @@ where: cfo_to_samples = sample_rate / chirp_rate = 48000 / 4800 = 10 samples/Hz
 - Down chirp (2700→300 Hz): CFO shifts correlation peak RIGHT by CFO×10 samples
 - Total gap change = 2 × CFO × 10 samples
 
-**Location:** `src/sync/chirp_sync.hpp:336-356` (`detectDualChirp`)
+**Location:** `src/sync/chirp_sync.hpp:260-280` (`detectDualChirp`)
 
 **cfo_to_samples depends on the chirp:** 10 samples/Hz on the wideband chirp, 96 on the narrowband
 handshake chirp (500 Hz in 1 s). A bound on a CFO-dependent timing quantity must be written in Hz and
@@ -1289,8 +1289,8 @@ FrameV2 `no callsign hashes to a reserved address`.
 ```
 
 **Locations:**
-- `src/waveform/mc_dpsk_waveform.cpp:135-168` (`MCDPSKWaveform::detectSync`)
-- `src/waveform/ofdm_chirp_waveform.cpp:489-508` (`OFDMChirpWaveform::detectSync`)
+- `src/waveform/mc_dpsk_waveform.cpp:135-162` (`MCDPSKWaveform::detectSync`)
+- `src/waveform/ofdm_chirp_waveform.cpp:488-507` (`OFDMChirpWaveform::detectSync`)
 
 ---
 
@@ -1307,7 +1307,7 @@ corrected_down_pos = raw_down_pos - up_correction;
 
 **Why:** The correlation peak shifts with CFO. We correct the position to get the true chirp start.
 
-**Location:** `src/sync/chirp_sync.hpp:385-389` (`detectDualChirp`)
+**Location:** `src/sync/chirp_sync.hpp:309-313` (`detectDualChirp`)
 
 ---
 

@@ -42,7 +42,6 @@ ModemEngine::ModemEngine(const MultiCarrierDPSKConfig& mc_dpsk_config) {
     mc_dpsk_config_.chirp_f_start = 300.0f;
     mc_dpsk_config_.chirp_f_end = 2700.0f;
     mc_dpsk_config_.chirp_duration_ms = 500.0f;
-    mc_dpsk_config_.use_dual_chirp = true;
     // Note: Actual MC-DPSK modulation is done by IWaveform via StreamingDecoder
 
     // Initialize StreamingEncoder (unified TX path)

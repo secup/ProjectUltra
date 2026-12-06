@@ -141,24 +141,18 @@ bool MCDPSKWaveform::detectSync(SampleSpan samples, SyncResult& result, float th
         size_t chirp_samples = chirp_sync_->getChirpSamples();
         size_t gap_samples = static_cast<size_t>(config_.sample_rate * config_.getChirpConfig().gap_ms / 1000.0f);
 
-        if (config_.use_dual_chirp) {
-            // Training starts after down chirp + gap
-            result.start_sample = chirp_result.down_chirp_start +
-                                  chirp_samples + gap_samples;
-            // Silent inter-chirp gap [up_end, down_start): the frame's own
-            // noise-only region, used as the burst-time noise reference for
-            // the PING payload-absence gate.
-            const int gap_start = chirp_result.up_chirp_start +
-                                  static_cast<int>(chirp_samples);
-            const int gap_len = chirp_result.down_chirp_start - gap_start;
-            if (gap_len > 0) {
-                result.interchirp_gap_start_sample = gap_start;
-                result.interchirp_gap_len = gap_len;
-            }
-        } else {
-            // Single chirp
-            result.start_sample = chirp_result.up_chirp_start +
-                                  chirp_samples + gap_samples;
+        // Training starts after down chirp + gap
+        result.start_sample = chirp_result.down_chirp_start +
+                              chirp_samples + gap_samples;
+        // Silent inter-chirp gap [up_end, down_start): the frame's own
+        // noise-only region, used as the burst-time noise reference for
+        // the PING payload-absence gate.
+        const int gap_start = chirp_result.up_chirp_start +
+                              static_cast<int>(chirp_samples);
+        const int gap_len = chirp_result.down_chirp_start - gap_start;
+        if (gap_len > 0) {
+            result.interchirp_gap_start_sample = gap_start;
+            result.interchirp_gap_len = gap_len;
         }
         // NOTE: Do NOT add training_samples + ref_samples - process() needs them
 
@@ -351,8 +345,7 @@ int MCDPSKWaveform::getPreambleSamples() const {
     // Fallback calculation
     size_t chirp_samples = static_cast<size_t>(config_.sample_rate * config_.chirp_duration_ms / 1000.0f);
     size_t gap_samples = static_cast<size_t>(config_.sample_rate * 100.0f / 1000.0f);  // 100ms gap
-    return static_cast<int>(config_.use_dual_chirp ? 2 * chirp_samples + 2 * gap_samples
-                                                   : chirp_samples + gap_samples);
+    return static_cast<int>(2 * chirp_samples + 2 * gap_samples);  // [UP][GAP][DOWN][GAP]
 }
 
 int MCDPSKWaveform::getMinSamplesForFrame() const {
