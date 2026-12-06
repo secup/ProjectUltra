@@ -30,7 +30,9 @@ they are about the CPU and the feed:
 - `mcBurstAudioStalled`, which detects a stopped feed, the one thing an audio clock cannot see.
 
 **Tests.** Full `ctest -LE slow` 129/129 (StreamingConfig's timeout fixture included). Replay corpus
-IDENTICAL: no bundle reaches these gates.
+IDENTICAL: no bundle reaches these gates. GUI A/B (8299427b against this, 4 KB, --cfo-hz 7.3): Good 5
+s43 93 / 88 s, Good 20 s42 49 / 46, AWGN 20 s42 38 / 38, 500 Hz Good 10 s42 133 / 133, Moderate 15 s43
+44 / 44, all PASS, no group timeout or late-join in either arm.
 
 ## 2026-12-06: first contact weighs the PING window against a payload at the frame's own level (BUG-PING-FIRST-CONTACT-NOISE-QUANTILE)
 
