@@ -683,9 +683,11 @@ void Connection::sendTurnRequestIfNeeded(bool retry) {
         LOG_MODEM(INFO, "Connection: MC-DPSK TURN_REQUEST retry steps down %s -> %s (peer silent %u ms)",
                   modulationToString(data_modulation_), modulationToString(plan.step_down_to),
                   ms_since_peer_heard_);
-        data_modulation_ = plan.step_down_to;
-        notifyDataModeChanged(measured_snr_db_, wireFadingIndex(), /*snr_is_wire=*/false);
-        robust = true;  // the record's robust attempt: its round trip prices R9
+        // The rung change every other path takes: the ARQ window and timeouts follow the rung
+        // (BUG-MCDPSK-STEPDOWN-KEEPS-WINDOW - 16-FSK-F's window of 3 went out at 16-FSK, whose
+        // receiver expects 1 and ACKs into the burst) and a rung that cannot carry the block stays.
+        // A step taken is the record's robust attempt: its round trip prices R9.
+        robust = applyMcDpskTxModulation(plan.step_down_to, "TURN_REQUEST retry into silence");
     }
     if (!retry && !robust && on_light_control_once_) on_light_control_once_();
     transmitFrame(request.serialize());

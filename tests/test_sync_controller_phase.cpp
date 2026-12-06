@@ -283,7 +283,38 @@ void test_light_search_only_on_a_due_cadence_window() {
     }
 }
 
+// BUG-SYNC-CURSOR-ORIGIN-JUMP: a cursor that steps onto ring position 0 of a full ring searches the
+// audio from there. It took 0 for "never searched" and jumped to the write head: the unsearched
+// backlog (here 2.6 s, the chirp of a TURNOVER in TNC sweep 5) was never searched.
+void test_cursor_at_the_ring_origin_searches_its_backlog() {
+    SyncController sc;
+    sc.reset();
+    sc.resetFrameArrivalTracking();
+    const size_t capacity = sc.ring_.buffer_capacity_samples_;
+    constexpr size_t kBacklog = 124800;  // past the 2.5 s chirp window
+    const std::vector<float> audio(capacity + kBacklog, 0.1f);
+    {
+        std::lock_guard<std::mutex> lock(sc.ring_.buffer_mutex_);
+        sc.ring_.writeSamplesToRingLocked(audio.data(), audio.size());
+        sc.ring_.total_fed_ = audio.size();
+        sc.ring_.correlation_pos_ = 0;  // a 100 ms step wrapped onto the origin
+        CHECK(sc.ring_.ringPosToAbsoluteLocked(0) == capacity, "ring position 0 is the second lap");
+    }
+    const auto win = sc.acquireSearchWindow(/*use_light_search=*/false,
+                                            /*connected_data_preamble=*/false,
+                                            /*disconnected_mc_dpsk=*/true,
+                                            /*min_search=*/120000, /*data_symbol_samples=*/0,
+                                            /*correlation_step=*/4800,
+                                            /*corr_noise_threshold=*/0.0f);
+    CHECK(win.ready, "a cursor at the ring origin with 2.6 s unsearched gets a search window");
+    CHECK(win.search_start_abs <= capacity &&
+              win.search_start_abs + SyncController::kSearchBacktrackSamples >= capacity,
+          "the window starts at the cursor (less the backtrack), not at live (got " +
+              std::to_string(win.search_start_abs) + ")");
+}
+
 int main() {
+    test_cursor_at_the_ring_origin_searches_its_backlog();
     test_phase_march();
     test_recovery_back_to_warm();
     test_reset_returns_cold();

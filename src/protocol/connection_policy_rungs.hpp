@@ -272,6 +272,16 @@ inline Modulation mcDpskRungBelow(Modulation mod) {
     return mod == Modulation::DBPSK ? Modulation::MFSK16 : Modulation::MFSK16_FAST;
 }
 
+// Where a control frame's step down goes (link_control_plan R5 close retry, R8 TURN_REQUEST retry,
+// R9 first request): the next rung down whose CONTROL frame is a different PHY, or `mod` when none
+// is. 16-FSK-F is 16-FSK with half-length compact DATA frames; its control frames are 16-FSK's, so a
+// step from it to 16-FSK makes the request no more robust and only moves the data that follows to a
+// frame length the peer was not told about (BUG-MCDPSK-CONTROL-STEP-SAME-PHY).
+inline Modulation mcDpskControlRungBelow(Modulation mod) {
+    const Modulation below = mcDpskRungBelow(mod);
+    return isMfskModulation(below) && isMfskModulation(mod) ? mod : below;
+}
+
 // Frames in an MC-DPSK up-step probe: the lower rung's window when the upper rung's is larger,
 // so a failed probe costs no more airtime than a burst at the rung it leaves (the sender caps its
 // bursts until the rung is confirmed, Connection::mcdpsk_probe_cap_active_). Equal to both

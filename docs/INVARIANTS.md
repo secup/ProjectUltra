@@ -1758,7 +1758,15 @@ keyed), and the receiver's v2 path decodes one-codeword control frames and the h
 and its codeword repair (DATA_REPAIR, codeword NACKs, partial RX slots) are deleted. The receiver
 decodes a burst at fixed frame positions past
 a failure, at most the sender's window (`mcDpskWindowSizeForTiming`), and hands the chirp search back
-the first position of any trailing failures.
+the first position of any trailing failures. Both ends derive that window from the rung, so every sender
+rung change goes through `Connection::applyMcDpskTxModulation`, which re-derives the ARQ window and
+timeouts: the TURN_REQUEST retry's step-down (R8) set the rung alone until 2026-12-06 and sent 16-FSK-F's
+window of 3 at 16-FSK, whose receiver expects 1 and ACKs into the burst (BUG-MCDPSK-STEPDOWN-KEEPS-WINDOW;
+test `WaveformFollow` `test_mcdpsk_turn_request_step_down_rederives_the_window`). The close retry's
+step-down (R5) sends no data and keeps setting the rung alone. A control frame's step down (R5, R8, R9)
+goes only to a rung whose CONTROL frame is another PHY (`mcDpskControlRungBelow`): 16-FSK-F's control
+frames are 16-FSK's, so a step between them makes no request more robust and only changes the DATA frame
+length behind the receiver's back (BUG-MCDPSK-CONTROL-STEP-SAME-PHY; test `LinkControlPlan`).
 **Why:** a frame whose length lives in its own first codeword makes one failure lose the rest of the
 burst; a fixed length lets the end-of-turn frame still arrive, so the sender gets a SACK with the hole
 instead of waiting out its timeout. The window cap and the search hand-back keep the decoder from
@@ -1781,6 +1789,11 @@ span from the search's load-shed (`SyncController::protectFromLoadShedUntilLocke
 protection): the shed caps a backlog at ~2.6 s, so before this it threw away any span held longer - the
 look-ahead (10.5 s), the stages (up to 7.1 s), the continuation - with the frames the rewind was made to
 find. The unit tests ran without `setRealTimeAudio`, where the shed never runs, and passed.
+**Only the shed skips audio (2026-12-06, BUG-SYNC-CURSOR-ORIGIN-JUMP):** search cursor 0 is a ring
+position like any other. `acquireSearchWindow` read it as "never searched" and jumped to the write head,
+dropping the unsearched backlog (~2.5 s for the chirp search) whenever a 100 ms step wrapped onto the
+origin of a full ring - once per 50 s for a cursor that only stepped since its reset (an idle listener).
+`reset()` rewinds the cursor with `total_fed_`, so no other start state exists. Test: `SyncControllerPhase`.
 One loss report per reception (`mc_first_frame_loss_reported_abs_`).
 **Every rung carries the session's information block** (`infoBytesFor(codewords, session rate)`), so a
 frame cut for one rung resends at any other. 16-FSK-F sends it in half the air bits, so it exists only

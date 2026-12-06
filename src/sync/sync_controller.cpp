@@ -305,14 +305,12 @@ SearchWindowResult SyncController::acquireSearchWindow(
 
         float audio_sec = ring_.total_fed_ / 48000.0f;
 
-        // Initialize ring_.correlation_pos_ if needed
-        if (ring_.correlation_pos_ == 0 && ring_.total_fed_ > 0) {
-            if (ring_.total_fed_ < ring_.buffer_capacity_samples_) {
-                ring_.correlation_pos_ = 0;
-            } else {
-                ring_.correlation_pos_ = ring_.write_pos_;
-            }
-        }
+        // Cursor 0 is a ring position like any other (BUG-SYNC-CURSOR-ORIGIN-JUMP): it took 0 for
+        // "never searched" and jumped to the write head, dropping the unsearched backlog (~2.5 s for
+        // the chirp search) each time a 100 ms step wrapped onto the origin of a full ring. A cursor
+        // that only stepped since its reset lands there every 50 s - an idle listener went deaf to a
+        // chirp in that span. reset() rewinds the cursor and total_fed_ together, so no other start
+        // state exists.
 
         const size_t oldest_abs = (ring_.total_fed_ > ring_.buffer_capacity_samples_)
             ? (ring_.total_fed_ - ring_.buffer_capacity_samples_)

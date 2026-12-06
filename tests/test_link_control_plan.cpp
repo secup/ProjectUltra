@@ -129,7 +129,9 @@ void rule5_mcdpsk_close_steps_down() {
     e.retry_count = 1;
     CHECK(planControlTx(f, e).step_down_to == Modulation::MFSK16_FAST, "R5: DQPSK steps to 16-FSK-F");
     f.session_mod = Modulation::MFSK16_FAST;
-    CHECK(planControlTx(f, e).step_down_to == Modulation::MFSK16, "R5: 16-FSK-F steps to 16-FSK");
+    // BUG-MCDPSK-CONTROL-STEP-SAME-PHY: 16-FSK-F's control frame is 16-FSK's - no step to it.
+    CHECK(planControlTx(f, e).step_down_to == Modulation::AUTO,
+          "R5: 16-FSK-F has no rung below with another control frame");
     f.session_mod = Modulation::MFSK16;
     CHECK(planControlTx(f, e).step_down_to == Modulation::AUTO, "R5: the bottom rung has nowhere to go");
 }
@@ -147,6 +149,9 @@ void rule8_mcdpsk_turn_request_retry_steps_down() {
     e.peer_silent_ms = 18000;
     CHECK(planControlTx(f, e).step_down_to == Modulation::MFSK16_FAST, "R8: DQPSK steps to 16-FSK-F");
     CHECK(!planControlTx(f, e).robust_once, "R8: no waveform crossing in an MC-DPSK session");
+    f.session_mod = Modulation::MFSK16_FAST;
+    CHECK(planControlTx(f, e).step_down_to == Modulation::AUTO,
+          "R8: 16-FSK-F keeps its rung - 16-FSK would send the same request (and longer data)");
     f.session_mod = Modulation::MFSK16;
     CHECK(planControlTx(f, e).step_down_to == Modulation::AUTO, "R8: the bottom rung has nowhere to go");
     e.kind = ControlKind::TurnRequest;
@@ -174,6 +179,8 @@ void rule9_mcdpsk_turn_request_one_rung_down() {
     e.robust_round_trip_ms = 0;
     CHECK(!planControlTx(f, e).robust_once, "R9: no measured round trip below, nothing to compare");
     e.robust_round_trip_ms = 10000;
+    f.session_mod = Modulation::MFSK16_FAST;
+    CHECK(!planControlTx(f, e).robust_once, "R9: below 16-FSK-F the request is the same frame");
     f.session_mod = Modulation::MFSK16;
     CHECK(!planControlTx(f, e).robust_once, "R9: the bottom rung has nowhere to go");
     f.session_mod = Modulation::DQPSK;

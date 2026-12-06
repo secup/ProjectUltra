@@ -117,8 +117,9 @@ inline ControlTxPlan planControlTx(const LinkFacts& f, const ControlEvent& e) {
                     robust("R4 last useful DISCONNECT retry");
                 }
             } else if (f.session == WaveformMode::MC_DPSK) {
-                // R5 BUG-MCDPSK-CLOSE-STUCK-ON-UNPROVEN-RUNG: an unanswered MC-DPSK close steps down.
-                const Modulation below = connection_policy::mcDpskRungBelow(f.session_mod);
+                // R5 BUG-MCDPSK-CLOSE-STUCK-ON-UNPROVEN-RUNG: an unanswered MC-DPSK close steps down,
+                // to a rung whose control frame is another PHY (BUG-MCDPSK-CONTROL-STEP-SAME-PHY).
+                const Modulation below = connection_policy::mcDpskControlRungBelow(f.session_mod);
                 if (below != f.session_mod && connection_policy::mcDpskRungIndexFor(below) >= 0) {
                     p.step_down_to = below;
                     p.rule = "R5 MC-DPSK close retry steps down";
@@ -152,8 +153,9 @@ inline ControlTxPlan planControlTx(const LinkFacts& f, const ControlEvent& e) {
                 // session rung and the rung below. The receiver raises the sender's rung on turbo
                 // data frames; the request is one LDPC codeword ~1 dB weaker, so at a rung just
                 // proven for data it is lost (TNC AWGN 0 dB: 0 of 6 first requests at DQPSK
-                // answered, 71 of 71 at 16-FSK-F) and each loss costs the 18 s retry (R8).
-                const Modulation below = connection_policy::mcDpskRungBelow(f.session_mod);
+                // answered, 71 of 71 at 16-FSK-F) and each loss costs the 18 s retry (R8). Below
+                // 16-FSK-F the request would be the same frame: no robust attempt.
+                const Modulation below = connection_policy::mcDpskControlRungBelow(f.session_mod);
                 if (below != f.session_mod && connection_policy::mcDpskRungIndexFor(below) >= 0) {
                     p.robust_once = true;
                     p.robust_mod = below;
@@ -172,7 +174,10 @@ inline ControlTxPlan planControlTx(const LinkFacts& f, const ControlEvent& e) {
                 // sits ~1 dB above the turbo data frame of its rung, so a rung that carried the last
                 // data can lose every request: TNC AWGN 0 dB, 6 of 6 runs re-sent a DQPSK request
                 // every 18 s for 240 s, decoded at -7 dB. The peer's tone ACKs step the rung back up.
-                const Modulation below = connection_policy::mcDpskRungBelow(f.session_mod);
+                // Only to a rung whose control frame is another PHY: 16-FSK-F -> 16-FSK sent the same
+                // request, then data the peer expected at half the length
+                // (BUG-MCDPSK-CONTROL-STEP-SAME-PHY).
+                const Modulation below = connection_policy::mcDpskControlRungBelow(f.session_mod);
                 if (below != f.session_mod && connection_policy::mcDpskRungIndexFor(below) >= 0) {
                     p.step_down_to = below;
                     p.rule = "R8 MC-DPSK TURN_REQUEST retry steps down";

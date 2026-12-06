@@ -285,6 +285,16 @@ narrowband receiver became its own entry (BUG-STICKY-NARROWBAND-DETECTION, fixed
   (`connection.cpp:916-936`). A link-loss bound now exists only while data or an ACK is owed
   (`peerSilentLinkLostMs`, 180 s, `connection_session.cpp:661-670`, BUG-IRS-NEVER-NOTICES-LOST-PEER); an
   idle session still has no supervision (`connection.cpp:611-616`).
+- **BUG-CLOSE-RETRY-BLIND-TO-TONE-ACK** (P3, open 2026-12-06): a DISCONNECT retry can key over the peer's
+  tone ACK. Its carrier sense is `channel_busy_query_` alone (`connection.cpp`, DISCONNECTING): energy CCA at
+  2x the noise floor's RMS (+6 dB), OFDM-only (`ModemEngine::carrierSenseActiveForTx`). A tone ACK at 5 dB
+  in-band raises the RMS ~2x - at the threshold, under it in a fade - and carries no chirp for the decoder
+  evidence the handshake retries also read (`handshakeChannelBusy`). TNC sweep 6, Good 5 dB seed 45
+  `bulk_then_short`: BRAVO's ANCHORED-BURST BACKSTOP re-confirm ACK went out at 270.52 s, ALPHA's last
+  (MC-DPSK) DISCONNECT copy at 270.93 s; BRAVO was keyed through its chirp. Fix direction: carrier sense with
+  the processing gain of what is on the air - energy in the tone-ACK band per 50 ms symbol (a 20 Hz bin is
+  ~21 dB above the 3 kHz noise), or a threshold derived from the window's degrees of freedom instead of the
+  fixed x2. Every listen-before-talk consumer reads the same query, so it needs the whole TNC/GUI matrix.
 - **BUG-FOLLOW-UPCROSS-FLAPS-ON-MODERATE** (CLOSED 2026-12-06, measured): TNC sweep3 moderate_16_s102 short: the receiver
   **MEASURED 2026-12-06 (GUI, main 4388e0b5, --cfo-hz 7.3; outputs /tmp/nm_*):** Moderate 16 dB, seeds 102-106, three 'Relay' messages and an 8 KB file: 10/10 PASS (messages 39-64 s, files 62-85 s, 1000-1590 bps). One crossing in total (seed 103, up). No flapping.
   commanded OFDM QPSK R2/3 cw8 twice (30 s apart), the sender's first OFDM burst got no ACK each time
@@ -1239,6 +1249,54 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-SYNC-CURSOR-ORIGIN-JUMP (FIXED 2026-12-06) — P2: the sync search skipped ~2.5 s of audio each time its cursor wrapped onto ring position 0
+
+TNC sweep 5, AWGN 3 dB seed 44 `pingpong` (/tmp/tsw5_awgn3_s44/pingpong): BRAVO answered ALPHA's TURN_REQUEST
+with a TURNOVER at once, and ALPHA's MC-DPSK primary never searched its chirp. Its cursor walked ALPHA's own
+(blanked) transmission in 100 ms steps, reached ring position 0 of its full 50 s ring and stood at abs 50.0 s;
+the TURNOVER began at 51.24 s. `SyncController::acquireSearchWindow` read `correlation_pos_ == 0` with
+`total_fed_ >= capacity` as "not initialised" and moved the cursor to the write head (52.40 s): the next log
+line shows the cursor at 115200 with 4320 samples unsearched. ALPHA heard nothing and re-sent the request
+24 s later, stepping down to 16-FSK; the transfer then died of BUG-MCDPSK-CONTROL-STEP-SAME-PHY and
+BUG-MCDPSK-STEPDOWN-KEEPS-WINDOW (below).
+Since the first StreamingDecoder (1daf7a63). `reset()` rewinds the cursor and `total_fed_` together, so the
+branch never met a fresh decoder: it fired only on a real wrap. A cursor that has only stepped since its reset
+(an idle station's search, every 4800-sample step) lands on 0 once per 50 s of audio and dropped the
+unsearched backlog there, ~2.5 s for the chirp search: a station waiting for a call was deaf ~5 % of the time.
+Seen again in TNC sweep 6, Good 5 dB seed 45 `bulk_then_short` (/tmp/tsw6_good5_s45): a LOAD-SHED leaves the
+cursor at the write head minus 2.6 s, so the wrap hits whenever that lands a multiple of 4800 samples short of
+the origin. BRAVO's listener had just found the up-chirp of ALPHA's second DISCONNECT copy at the end of its
+window; two steps later it jumped to live and never searched the pair (the close then failed).
+**FIXED 2026-12-06:** the block is gone. `SyncControllerPhase`
+(`test_cursor_at_the_ring_origin_searches_its_backlog`) puts the cursor at the origin of a full ring with
+2.6 s unsearched and asserts the window starts there. Proof: CHANGELOG 2026-12-06 "The sync search no longer
+skips audio when its cursor wraps".
+
+### BUG-MCDPSK-CONTROL-STEP-SAME-PHY (FIXED 2026-12-06) — P2: R8 stepped a 16-FSK-F session to 16-FSK, a step that changes no control frame
+
+Same run as BUG-SYNC-CURSOR-ORIGIN-JUMP. ALPHA's TURN_REQUEST retry stepped the MC-DPSK rung 16-FSK-F -> 16-FSK
+(link-control R8). R8 exists to send the retried request on a more robust control frame, but 16-FSK-F is
+16-FSK with half-length compact DATA frames: the control frame is the same (232704 samples both times; BRAVO
+logged the 16-FSK request as decoded at 16-FSK-F). The step only moved the DATA that followed to frames twice
+the length BRAVO expected - it learns that from a failed first frame, and arms its 16-FSK look-ahead only
+after two. R5 (close retry) and R9 (first request) took the same step. **FIXED 2026-12-06:** all three step
+to `connection_policy::mcDpskControlRungBelow`, the next rung whose control frame is another PHY (DQPSK ->
+16-FSK-F; none from 16-FSK-F). `LinkControlPlan`, `WaveformFollow`. Proof: CHANGELOG 2026-12-06 "The sync
+search no longer skips audio when its cursor wraps".
+
+### BUG-MCDPSK-STEPDOWN-KEEPS-WINDOW (FIXED 2026-12-06) — P2: a TURN_REQUEST retry's rung step-down kept the old rung's ARQ window
+
+Same run. R8's step set `data_modulation_` alone (`Connection::sendTurnRequestIfNeeded`): the ARQ geometry
+stayed 16-FSK-F's, window 3 and a 45.4 s timeout. After the TURNOVER ALPHA sent 3-frame 16-FSK bursts (32.5 s).
+The receiver derives the window from the rung it decodes (16-FSK: 1): BRAVO stopped its burst decode after 2
+frames and, on later rounds, ACKed after frames 1 and 2 while ALPHA was still keyed. Every ACK was lost; ALPHA
+resent the window 4 times and dropped the link at 296 s ("nothing heard from BRAVO for 181720 ms"). Every
+other rung change (the receiver's command, the RTO step-down) goes through `applyMcDpskTxModulation`, which
+re-derives the window and timeouts and refuses a rung that cannot carry the session block. **FIXED
+2026-12-06:** the R8 step goes through it too (since BUG-MCDPSK-CONTROL-STEP-SAME-PHY R8 steps only DQPSK ->
+16-FSK-F, whose windows differ at 4 codewords: 3 and 2). `WaveformFollow`
+(`test_mcdpsk_turn_request_step_down_rederives_the_window`). Proof: as above.
 
 ### BUG-TEARDOWN-GATE-LIVELOCK (FIXED 2026-12-06) — P2: a closing station never resends its DISCONNECT while the peer resends DATA
 

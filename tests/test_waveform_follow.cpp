@@ -1590,6 +1590,54 @@ void test_robust_control_targets_the_peer_mcdpsk_decoder() {
           "a settled OFDM session: the robust copy at the listener's ROBUST_MID");
 }
 
+// BUG-MCDPSK-STEPDOWN-KEEPS-WINDOW: a TURN_REQUEST retry that steps the MC-DPSK rung down (R8)
+// re-derives the ARQ geometry from the new rung, as every other rung change does: it kept the old
+// rung's window, and the receiver (which derives the window from the rung it decodes) ACKed into the
+// sender's burst. Here DQPSK -> 16-FSK-F at 4 codewords (windows 3 and 2).
+// BUG-MCDPSK-CONTROL-STEP-SAME-PHY: from 16-FSK-F the retry keeps its rung - 16-FSK sends the same
+// request, and its data at twice the length the receiver expects (TNC sweep 5, AWGN 3 dB seed 44
+// `pingpong`: 3-frame 16-FSK bursts, every ACK keyed into them, the link timed out).
+void test_mcdpsk_turn_request_step_down_rederives_the_window() {
+    const auto run = [](Modulation session_mod, int cw) {
+        Connection c;
+        struct Sent { Modulation mod; size_t window; uint32_t ack_timeout; };
+        std::vector<Sent> sent;
+        c.setTransmitCallback([&](const Bytes& f) {
+            const auto h = v2::parseHeader(f);
+            if (h.valid && h.type == v2::FrameType::TURN_REQUEST) {
+                sent.push_back({ConnectionAdaptiveTestAccess::dataModulation(c),
+                                ConnectionAdaptiveTestAccess::arqWindow(c),
+                                ConnectionAdaptiveTestAccess::ackTimeoutMs(c)});
+            }
+        });
+        ConnectionAdaptiveTestAccess::makeConnectedMCDPSK(c);
+        ConnectionAdaptiveTestAccess::setDataMode(c, session_mod, CodeRate::R1_4);
+        ConnectionAdaptiveTestAccess::setDataFrameCodewords(c, cw);  // re-derives the ARQ
+        ConnectionAdaptiveTestAccess::makeLocalIrsWaitingForTurn(c);
+        static_cast<void>(c.sendMessage("after the peer's turn"));
+        for (int i = 0; i < 4000 && sent.size() < 2; ++i) c.tick(100);
+        return sent;
+    };
+    const auto window_at = [](Modulation mod, int cw) {
+        return connection_policy::mcDpskWindowSizeForTiming(
+            connection_policy::mcDpskFrameTiming(mod, 8, 1024, cw));
+    };
+    CHECK(window_at(Modulation::MFSK16_FAST, 4) < window_at(Modulation::DQPSK, 4),
+          "fixture: at 4 codewords 16-FSK-F's window is smaller than DQPSK's");
+    const auto dq = run(Modulation::DQPSK, 4);
+    CHECK(dq.size() >= 2, "DQPSK: the request is retried into silence");
+    CHECK(dq[0].mod == Modulation::DQPSK && dq[0].window == window_at(Modulation::DQPSK, 4),
+          "DQPSK: the first request at the session rung and window");
+    CHECK(dq[1].mod == Modulation::MFSK16_FAST, "DQPSK: the retry steps down to 16-FSK-F (R8)");
+    CHECK(dq[1].window == window_at(Modulation::MFSK16_FAST, 4),
+          "DQPSK: the window follows the rung (got " + std::to_string(dq[1].window) + ")");
+    CHECK(dq[1].ack_timeout != dq[0].ack_timeout, "DQPSK: so does the ACK timeout");
+    const auto fast = run(Modulation::MFSK16_FAST, 3);
+    CHECK(fast.size() >= 2, "16-FSK-F: the request is retried into silence");
+    CHECK(fast[1].mod == Modulation::MFSK16_FAST && fast[1].window == fast[0].window,
+          "16-FSK-F: the retry keeps the rung and its window");
+}
+
 // BUG-MCDPSK-CLOSE-STUCK-ON-UNPROVEN-RUNG: an unanswered MC-DPSK close steps one rung down per retry.
 void test_mcdpsk_close_retries_step_down() {
     Connection c;
@@ -1608,7 +1656,9 @@ void test_mcdpsk_close_retries_step_down() {
     if (at_copy.size() >= 3) {
         CHECK(at_copy[0] == Modulation::DQPSK, "the first copy at the session rung");
         CHECK(at_copy[1] == Modulation::MFSK16_FAST, "the first retry one rung down (16-FSK-F)");
-        CHECK(at_copy[2] == Modulation::MFSK16, "the next at the bottom rung (16-FSK)");
+        // BUG-MCDPSK-CONTROL-STEP-SAME-PHY: 16-FSK sends the same DISCONNECT as 16-FSK-F.
+        CHECK(at_copy[2] == Modulation::MFSK16_FAST,
+              "no step from 16-FSK-F: 16-FSK's control frame is the same");
     }
 }
 
@@ -1725,6 +1775,7 @@ int main() {
     test_message_survives_commanded_mode_changes();
     test_up_crossing_frames_fit_the_ofdm_frame();
     test_robust_control_targets_the_peer_mcdpsk_decoder();
+    test_mcdpsk_turn_request_step_down_rederives_the_window();
     test_mcdpsk_close_retries_step_down();
     test_waveform_follow_receiver_empty_floor_commands_down();
     test_waveform_follow_down_crossing_forgets_stale_evidence();

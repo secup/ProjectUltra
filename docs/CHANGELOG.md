@@ -10,6 +10,44 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: The sync search no longer skips audio when its cursor wraps; a control step-down changes the control frame and re-derives the window (BUG-SYNC-CURSOR-ORIGIN-JUMP, BUG-MCDPSK-CONTROL-STEP-SAME-PHY, BUG-MCDPSK-STEPDOWN-KEEPS-WINDOW)
+
+**What broke.** TNC sweep 5 (e07994f1, 90 runs): 89 PASS. AWGN 3 dB seed 44 `pingpong`: the 180 B reply never
+arrived. Two older bugs in a row. (1) BRAVO answered ALPHA's TURN_REQUEST with a TURNOVER at once; ALPHA's
+search cursor, walking ALPHA's own blanked transmission in 100 ms steps, wrapped onto position 0 of its full
+50 s ring. `SyncController::acquireSearchWindow` took cursor 0 with a wrapped ring for "never searched" and
+moved it to the write head, 1.2 s past the TURNOVER's chirp. In the code since the first StreamingDecoder:
+`reset()` rewinds the cursor and the fed count together, so the branch only ever fired on a real wrap, where a
+cursor that has only stepped since its reset lands once per 50 s - an idle station dropped ~2.5 s of
+unsearched audio there each lap. (2) ALPHA re-sent the request 24 s later, and the retry stepped the MC-DPSK
+rung from 16-FSK-F to 16-FSK (R8). 16-FSK-F is 16-FSK with half-length compact DATA frames: its control
+frames are 16-FSK's, so the step made the request no more robust (the same 232704 samples went out) and only
+moved the data that followed to frames twice the length BRAVO expected. And the step set the rung alone: the
+ARQ window stayed 16-FSK-F's 3. After the TURNOVER ALPHA sent 3-frame 16-FSK bursts (32.5 s); the receiver
+derives the window from the rung it decodes (16-FSK: 1), so BRAVO ACKed while ALPHA was keyed. Every ACK was
+lost and ALPHA dropped the link at 296 s.
+
+**What changed.** (1) The cursor-initialisation block in `acquireSearchWindow` is deleted: cursor 0 is a ring
+position like any other, and only the load-shed skips audio. (2) A control frame's step down (R5 close
+retry, R8 TURN_REQUEST retry, R9 first request) goes to the next rung whose control frame is another PHY
+(`connection_policy::mcDpskControlRungBelow`): DQPSK -> 16-FSK-F as before, none from 16-FSK-F. (3) The R8
+step goes through `Connection::applyMcDpskTxModulation`, like the receiver's command and the RTO step-down:
+the window and timeouts follow the rung, and a rung that cannot carry the session block is refused (the
+request then goes at the current rung). R5's step sends no data and still sets the rung alone.
+
+**Tests.** `SyncControllerPhase` (`test_cursor_at_the_ring_origin_searches_its_backlog`): a cursor at the origin
+of a full ring with 2.6 s unsearched gets a window that starts there (before: the search skipped to live).
+`WaveformFollow` (`test_mcdpsk_turn_request_step_down_rederives_the_window`): a DQPSK TURN_REQUEST retry into
+silence at 4 codewords steps to 16-FSK-F with 16-FSK-F's window (2, DQPSK's is 3) and a new ACK timeout; a
+16-FSK-F retry keeps its rung and window (before: 16-FSK at window 3); `test_mcdpsk_close_retries_step_down`:
+the third DISCONNECT copy stays at 16-FSK-F. `LinkControlPlan`: R5, R8 and R9 from 16-FSK-F plan no step.
+**Proof.** 8cb07420 plus this change: the three tests pass (39/39, 241/241, 48/48), ctest 129/129, and the
+replay corpus decodes the same frame sequence as before in every bundle. TNC sweep 6 (8cb07420, before this
+change) lost a close to (1): Good 5 dB seed 45 `bulk_then_short`, the listener of BRAVO's OFDM session shed to
+2.6 s behind live, took two 100 ms steps onto ring position 0 and jumped to the write head (cursor 2390400 + 2
+x 4800 = 2400000, then 115200 = the write head), past the up-chirp of ALPHA's second DISCONNECT copy it had
+just found at the end of its window. TNC sweep 7 on this build was still running at commit time.
+
 ## 2026-12-06: A closing station's retry is no longer held by a peer's resends (BUG-TEARDOWN-GATE-LIVELOCK)
 
 **What broke.** TNC sweep 4, Good 5 dB seed 44 `both`: BRAVO never left the session. ALPHA had all its data,
@@ -30,7 +68,10 @@ now take one retry (the next comes 8 s later), where before the close could not 
 DATA frame's chirp arms the gate, and once the frame's air is over the gate is too.
 **Proof.** e07994f1 plus this change: the test prints an air gate peak of 11.72 s and 0.00 s left once the
 frame's air ended; ctest 129/129; the replay corpus decodes the same frame sequence as before in every bundle.
-TNC sweep 6 on this build was still running at commit time.
+TNC sweep 6 on this build (90 runs): 89 PASS. The FAIL, Good 5 dB seed 45 `bulk_then_short` (BRAVO never heard
+the DISCONNECT), does not touch this change (no air gate armed at ALPHA): copy 1 faded (CW0 |llr| 0.2), copy 2
+was dropped by BUG-SYNC-CURSOR-ORIGIN-JUMP (fixed in the entry above), copy 3 keyed over BRAVO's backstop ACK
+(BUG-CLOSE-RETRY-BLIND-TO-TONE-ACK, open).
 
 ## 2026-12-06: A rewound MC-DPSK search walks the audio it held; a listener acts only on an MC-DPSK lock (BUG-MCDPSK-REWIND-SHED, BUG-LISTENER-CONTINUES-FADED-ANCHOR, BUG-HINT-FROM-REWIND)
 
