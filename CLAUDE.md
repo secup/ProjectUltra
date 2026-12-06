@@ -219,7 +219,7 @@ Floors are **in-band SNR (3 kHz noise BW)**. Full table, methodology, and histor
 | OFDM_CHIRP QPSK | AWGN | **~3 dB** | GUI gate 2026-11-13, 5 seeds (realistic CFO 7.3 Hz): a true 3 dB runs QPSK R1/2 at 550 bps (2 KB in 57-60 s); a true 1 dB stays MC-DPSK DQPSK (90 bps). Entry floor 2.5 dB (chase-combined resends). Was "10 dB" (warm-sync LTS FER) |
 | OFDM_CHIRP QPSK | Good | **~5 dB** | GUI gate 2026-11-13, 5 seeds: a true 5 dB runs QPSK R1/2 at ~600 bps (8 KB in 100-168 s); entry floor 5 dB from the 2026-11-12 A/B at a true 1-5 dB. At a true 0-1 dB OFDM and MC-DPSK carry about the same and runs spread 245-664 s for 2 KB (BUG-FOLLOW-CLIMB-NO-HYSTERESIS, closed): judge 0-1 dB fading on many seeds per arm, never on pairs. Was "15 dB" (unbacked) |
 | OFDM_CHIRP R1/2 | AWGN / Good | **14 dB** | 1-seed locator |
-| OFDM_NARROW R1/4 | AWGN / Good | ~17.6 | pre-audit |
+| OFDM_NARROW (500 Hz) | AWGN | **-3 dB** | GUI 2026-12-04, 500 Hz IF filter, 2 KB, 1 seed: -3 dB PASS 60 bps, 0 dB PASS 150-160 bps (both FAIL before the 500 Hz floor fixes) |
 
 Single-seed entries are floor *locators*, not statistical floors. Higher rates
 (R2/3, R3/4, QPSK, 8PSK) are not re-measured at the new floor — see history doc.
@@ -550,7 +550,7 @@ since 2026-12-05; until then it was a 512/30 geometry no session ran. Both prese
 | Carrier spacing | 46.875 Hz | 23.4375 Hz |
 | Occupied band | 140.625 – 2906.25 Hz | 1265.625 – 1757.8125 Hz |
 | Occupied FFT bins | 1–30, 995–1023 | 1–11, 2038–2047 |
-| Max throughput | ~5.1 kbps GUI gate (32QAM R2/3, AWGN 20-25 dB, 2026-11-10; raw 7.1 kbps) | ~450 bps |
+| Max throughput | ~5.1 kbps GUI gate (32QAM R2/3, AWGN 20-25 dB, 2026-11-10; raw 7.1 kbps) | ~950 bps GUI gate (24 KB, AWGN 20, 32QAM R2/3, 2026-12-03; ~1090 steady state) |
 
 **Carrier ordering contract** (`src/ofdm/pilot_pattern.hpp`, CTest `OFDMCarrierOrdering`):
 carriers run `k = -floor(Nc/2) … +ceil(Nc/2)` **skipping k = 0** (DC is never occupied);
@@ -563,8 +563,8 @@ count means one more carrier above DC than below (29/30), so the band is **not**
 
 | Mode | Sync | In-band floor | Max bps | CFO | Fading |
 |------|------|---------------|---------|-----|--------|
-| MC-DPSK | dual chirp | -6 dB AWGN | 938 | ±100 Hz (`sync/cfo_acquisition.hpp`; a step beyond 4.8 Hz followed, INV-CFO-007) | Good |
-| OFDM_NARROW | NB chirp + LTS | ~17 dB AWGN | ~450 (R1/2, w=3) | ±50 Hz (500 Hz IF filter) | Good (R1/4) |
+| MC-DPSK | dual chirp | -12 dB AWGN (16-FSK R1/4) | ~90 (DQPSK, GUI) | ±100 Hz (`sync/cfo_acquisition.hpp`; a step beyond 4.8 Hz followed, INV-CFO-007) | Good |
+| OFDM_NARROW | NB chirp + LTS (chirpless warm bursts) | -3 dB AWGN | ~950 (32QAM R2/3) | ±50 Hz (500 Hz IF filter) | Good (R1/4) |
 | OFDM_CHIRP R1/4 | dual chirp at connect, structure-acquired descriptors, warm LTS data | ~3 dB AWGN / ~5 dB Good (GUI 2026-11-13) | 5.1 k (32QAM R2/3) | ±100 Hz | Good, Moderate, Poor at 15 dB |
 
 (OFDM_COX removed — enum `0x00` reserved; was Schmidl-Cox, never auto-selected; its S-C code was deleted 2026-12-04, R3.)

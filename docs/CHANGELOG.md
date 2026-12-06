@@ -10,6 +10,14 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: CLAUDE.md's summary tables gave stale floors and rates
+
+**What was there.** The floors table listed OFDM_NARROW at ~17.6 dB ("pre-audit"); the specification and
+waveform tables gave the 500 Hz mode ~450 bps and ~17 dB, and MC-DPSK -6 dB and 938 bps (no measurement
+behind it). **What changed.** The measured values: 500 Hz AWGN -3 dB PASS (60 bps, 0 dB 150-160 bps; GUI
+2026-12-04 entry), ~950 bps on a 24 KB AWGN 20 transfer at 32QAM R2/3 (~1090 steady state, 2026-12-03 entry);
+MC-DPSK -12 dB on 16-FSK R1/4 (the floors table) and ~90 bps at DQPSK (GUI 2026-11-13). Docs only.
+
 ## 2026-12-06: The spectral carrier sense learns its floor per bin from noise only, decides every block, and every hold it can cause is bounded
 
 **What broke (review before merge, nothing on main).** The first floor rule skipped decisions and learning
@@ -52,7 +60,9 @@ the base without the sensor (7ced08ba, 11 cases, 7.3 Hz CFO): all PASS, 10 equal
 51 -> 48 s, rx gain +10 dB 57 -> 54 s); Good 5 dB seed 44 95 -> 118 s - that case ran 95-177 s on the base
 over four races, and its one carrier-sense event was a PONG held ~0.2 s (a PONG waits the sensor's hang
 after the PING: connect +0.2 s in 3 of 11 cases). No tone ACK was deferred in the MC-DPSK cases (the first
-cut: 8 and 7 a run). TNC sweep 9 (the first cut) 90/90; TNC sweep 10: PENDING.
+cut: 8 and 7 a run). TNC sweep 9 (the first cut) 90/90; TNC sweep 10 (this change, 5 channels x 2 seeds x 9 scenarios)
+90/90, 11 178 s in all against 11 105 s for sweep 8 without the sensor (3d2c94ed). CI 47666788006 green on
+every OS; main fbc3885d.
 
 ## 2026-12-06: The spectral carrier sense holds at most one frame of input
 
