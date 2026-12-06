@@ -187,8 +187,8 @@ inline constexpr float kAckEdgeMarginDb = 2.0f;
 // Moderate 100 ms 0 dB, 200 ms -4 dB. The table above reads the 100 ms AWGN edge at -10 dB; this
 // run measures every rung 2-4 dB worse (50 ms AWGN -4 dB, not -6) - the upper rungs keep the
 // table's edges; the floor follows this same-run pair. On
-// AWGN the 100 ms band is then empty (its edge + margin is the 50 ms rung's start).
-inline constexpr float kAck100msAwgnEdgeDb = -6.0f;
+// AWGN the 100 ms band is then empty: its -6 dB edge plus the margin is the 50 ms rung's start, so
+// symbolMsForSNR steps from 50 ms straight to the 200 ms floor there.
 inline constexpr float kAck100msFadingEdgeDb = 0.0f;
 // The 12 ms rung on fading: 8 dB (+ the margin) on the receiver's OFDM broadband reading. TNC
 // logs read 12 ms losing 15 % at a 10-12 dB reading and 9 % at 12-14, but a 12 dB edge runs the
@@ -247,8 +247,7 @@ inline constexpr uint32_t symbolMsForSNR(float snr_db, bool fading_present = fal
     if (snr_db >=  0.0f + kAckEdgeMarginDb) return kSymbolMsHighSNR;
     if (snr_db >= -4.0f + kAckEdgeMarginDb) return kSymbolMsMidSNR;
     if (snr_db >= -6.0f + kAckEdgeMarginDb) return kSymbolMsLowSNR;
-    if (snr_db >= kAck100msAwgnEdgeDb + kAckEdgeMarginDb) return kSymbolMsMargSNR;
-    return kSymbolMsWeakSNR;
+    return kSymbolMsWeakSNR;  // no 100 ms band on AWGN (measured edge -6 dB, see above)
 }
 
 // ============================================================================

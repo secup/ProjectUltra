@@ -83,20 +83,13 @@ void ModemEngine::notifyFrameParsed(const Bytes& frame_data, protocol::v2::Frame
     auto connect = v2::ConnectFrame::deserialize(frame_data);
     if (connect) {
         std::string src = connect->getSrcCallsign();
-        std::string dst;  // the frame names only its sender; the receiver is us
-
         if (src.empty()) {
             src = "UNKNOWN";
         }
-        if (dst.empty()) {
-            // Hash-addressed CONNECT_ACK/NAK may not carry dst callsign.
-            // Show local station prefix instead of a blank target in UI.
-            if (!log_prefix_.empty() && log_prefix_ != "MODEM") {
-                dst = log_prefix_;
-            } else {
-                dst = "UNKNOWN";
-            }
-        }
+        // The frame names only its sender; the receiver is this station (hash-addressed CONNECT_ACK
+        // / NAK carry no destination callsign): its log prefix, else UNKNOWN.
+        const std::string dst =
+            (!log_prefix_.empty() && log_prefix_ != "MODEM") ? log_prefix_ : std::string("UNKNOWN");
 
         status_callback_("[" + type_str + "] " + src + " -> " + dst);
         return;

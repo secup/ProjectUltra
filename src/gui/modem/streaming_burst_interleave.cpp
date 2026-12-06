@@ -1121,11 +1121,11 @@ std::optional<bool> StreamingDecoder::retryBurstMemberAtCfoStep(const std::vecto
     burst_cfo_ = cfo_tracker_.ingestPilotCfo(waveform_->estimatedCFO(), step_cfo_hz,
                                              /*clamp_drift=*/true)
                      .accepted_cfo;
-    if (result.success && anchored_burst_backstop_armed_ && v2::isDataFrame(result.frame_type)) {
+    if (anchored_burst_backstop_armed_ && v2::isDataFrame(result.frame_type)) {
         anchored_burst_payload_seen_ = true;
     }
     const bool physical_tail = frame_policy::hasPhysicalBurstEndMarker(
-        result.success, connected_, protocol::isOFDMMode(mode_), burst_transport_rx_,
+        /*decode_success=*/true, connected_, protocol::isOFDMMode(mode_), burst_transport_rx_,
         result.frame_data);
     noteBurstMemberPosition(idx, result);
     burst_soft_buffer_.back() = std::move(soft);

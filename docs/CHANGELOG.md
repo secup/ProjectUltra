@@ -33,7 +33,12 @@ Then `cppcheck --enable=style`: `App::onDataReceived` (never called) and the TNC
 `transmitFrame` / `transmitBurst` / `transmitPing` wrappers (their only callers were the deleted test
 hooks); ModemEngine's constructor sets the chirp fields directly instead of through a throwaway
 `ChirpConfig`. 35 more lines; `ctest -LE slow` 129/129. The style pass's 112 "unread variable" hits are
-mostly values read only in log macros and were left.
+mostly values read only in log macros and were left. Three of its condition findings were real dead code:
+the tone-ACK table's AWGN 100 ms branch (`kAck100msAwgnEdgeDb`; its measured -6 dB edge plus the margin
+is the 50 ms rung's start, so the band was empty, as its comment said: the branch and the constant are
+gone, the measurement stays in the comment), an always-true `result.success` after the burst CFO-step
+retry's failure return, and an always-empty `dst` in the handshake status line. `ctest -LE slow`
+129/129, replay IDENTICAL.
 
 ## 2026-12-06: A connected MC-DPSK decoder drops an OFDM anchor's lock at once (BUG-LISTENER-LOCKS-OFDM-CHIRP)
 
