@@ -13,6 +13,7 @@
 #include "protocol/frame_v2.hpp"  // v2::FrameType
 #include "protocol/waveform_selection.hpp"  // WaveformRecommendation, recommendWaveformAndRate
 #include "audio/channel_busy_detector.hpp"  // shared carrier-sense (listen-before-talk)
+#include "audio/spectral_carrier_sense.hpp"  // carrier sense with processing gain (INV-CS-SPECTRAL-001)
 #include "streaming_decoder.hpp"  // StreamingDecoder - primary decoder
 #include "rx_decoder_pair.hpp"     // primary + dual-listen listener (docs/DUAL_LISTEN_DESIGN_2026_11_11.md)
 #include "streaming_encoder.hpp"  // StreamingEncoder - unified TX encoder
@@ -406,16 +407,20 @@ public:
     // (src/audio/channel_busy_detector.cpp), reached by simulator/TNC stations via
     // AudioPort::isChannelIdleFor().
 
-    // Carrier sense (listen-before-talk). Energy detection is only meaningful in
-    // the OFDM regime: at MC-DPSK SNRs the peer sits at/below the noise floor and
-    // is not energy-detectable, so CCA is skipped there (stop-and-wait turnaround
-    // coordinates instead). Gating to OFDM also matches where the half-duplex
-    // collision actually occurs (multi-frame OFDM bursts).
+    // Carrier sense (listen-before-talk): two sensors.
+    //  - Energy (ChannelBusyDetector): the in-band RMS over twice its floor, busy from ~+5 dB in-band;
+    //    consulted only in OFDM sessions, where the peer is that strong.
+    //  - Spectral (SpectralCarrierSense, INV-CS-SPECTRAL-001), in every mode: each 23 Hz bin over its
+    //    own floor at a threshold from the noise statistics. It hears what the energy test cannot - a
+    //    tone ACK, 16-FSK, the MC-DPSK carriers - several dB under the noise (a DISCONNECT retry keyed
+    //    over a 5 dB tone ACK, BUG-CLOSE-RETRY-BLIND-TO-TONE-ACK; MC-DPSK sessions had no carrier
+    //    sense at all).
     bool carrierSenseActiveForTx() const {
         return protocol::isOFDMMode(waveform_mode_);
     }
     bool channelIdleForTx(std::chrono::milliseconds guard = std::chrono::milliseconds(0)) const {
-        return !carrierSenseActiveForTx() || channel_busy_detector_.isIdleFor(guard);
+        return (!carrierSenseActiveForTx() || channel_busy_detector_.isIdleFor(guard)) &&
+               spectral_carrier_sense_.idleFor(guard);
     }
     bool channelBusyForTx() const {
         return !channelIdleForTx();
@@ -756,6 +761,8 @@ private:
     // noise floor and is not energy-detectable.
     ultra::audio::ChannelBusyDetector channel_busy_detector_{
         ultra::audio::ratiometricHfCarrierSenseConfig()};
+    // The spectral sensor (see channelIdleForTx), fed the same audio; every mode.
+    ultra::audio::SpectralCarrierSense spectral_carrier_sense_;
     uint64_t cca_samples_since_log_ = 0;
     // Impulse blanker on everything received (INV-RX-BLANKER-001); ULTRA_RX_BLANKER=0 turns it
     // off (A/B). Audio thread only.

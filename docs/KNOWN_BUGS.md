@@ -285,16 +285,6 @@ narrowband receiver became its own entry (BUG-STICKY-NARROWBAND-DETECTION, fixed
   (`connection.cpp:916-936`). A link-loss bound now exists only while data or an ACK is owed
   (`peerSilentLinkLostMs`, 180 s, `connection_session.cpp:661-670`, BUG-IRS-NEVER-NOTICES-LOST-PEER); an
   idle session still has no supervision (`connection.cpp:611-616`).
-- **BUG-CLOSE-RETRY-BLIND-TO-TONE-ACK** (P3, open 2026-12-06): a DISCONNECT retry can key over the peer's
-  tone ACK. Its carrier sense is `channel_busy_query_` alone (`connection.cpp`, DISCONNECTING): energy CCA at
-  2x the noise floor's RMS (+6 dB), OFDM-only (`ModemEngine::carrierSenseActiveForTx`). A tone ACK at 5 dB
-  in-band raises the RMS ~2x - at the threshold, under it in a fade - and carries no chirp for the decoder
-  evidence the handshake retries also read (`handshakeChannelBusy`). TNC sweep 6, Good 5 dB seed 45
-  `bulk_then_short`: BRAVO's ANCHORED-BURST BACKSTOP re-confirm ACK went out at 270.52 s, ALPHA's last
-  (MC-DPSK) DISCONNECT copy at 270.93 s; BRAVO was keyed through its chirp. Fix direction: carrier sense with
-  the processing gain of what is on the air - energy in the tone-ACK band per 50 ms symbol (a 20 Hz bin is
-  ~21 dB above the 3 kHz noise), or a threshold derived from the window's degrees of freedom instead of the
-  fixed x2. Every listen-before-talk consumer reads the same query, so it needs the whole TNC/GUI matrix.
 - **BUG-FOLLOW-UPCROSS-FLAPS-ON-MODERATE** (CLOSED 2026-12-06, measured): TNC sweep3 moderate_16_s102 short: the receiver
   **MEASURED 2026-12-06 (GUI, main 4388e0b5, --cfo-hz 7.3; outputs /tmp/nm_*):** Moderate 16 dB, seeds 102-106, three 'Relay' messages and an 8 KB file: 10/10 PASS (messages 39-64 s, files 62-85 s, 1000-1590 bps). One crossing in total (seed 103, up). No flapping.
   commanded OFDM QPSK R2/3 cw8 twice (30 s apart), the sender's first OFDM burst got no ACK each time
@@ -579,6 +569,9 @@ latent controller's seed posterior), not by a fixed rung.
 (`connection.cpp:779`); the decoder-evidence query `rx_activity_query_` is used only by
 `handshakeChannelBusy` (`connection_session.cpp:571-575`). Cheap fix: hold the retry on
 `rx_activity_query_` too, as the handshake retries do.
+**UPDATE 2026-12-06 (spectral carrier sense):** not covered by INV-CS-SPECTRAL-001 - the ACK here had
+ended on the air and was still in the decoder's backlog; the spectral sensor hears the air, not the
+backlog.
 
 The MODE_CHANGE retry waits only for the energy CCA to clear (`channel_busy_query_`, 30 ms polls);
 the decoder runs ~1-2 s behind live audio, so a retry can key right after the peer's ACK ends but
@@ -1249,6 +1242,18 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-CLOSE-RETRY-BLIND-TO-TONE-ACK (FIXED 2026-12-06) — P3: a DISCONNECT retry keyed over the peer's tone ACK; MC-DPSK sessions had no carrier sense
+
+TNC sweep 6, Good 5 dB seed 45 `bulk_then_short`: BRAVO's ANCHORED-BURST BACKSTOP re-confirm ACK went out
+at 270.52 s, ALPHA's last (MC-DPSK) DISCONNECT copy at 270.93 s; BRAVO was keyed through its chirp and the
+close failed. The retry's carrier sense was `channel_busy_query_` alone: energy CCA at 2x the floor's RMS
+(+6 dB, busy from ~+5 dB in-band), consulted only in OFDM sessions (`carrierSenseActiveForTx`); a 5 dB tone
+ACK raises the RMS ~2x - at the threshold, under it in a fade - and carries no chirp for the decoder
+evidence. In MC-DPSK sessions nothing sensed the channel at all.
+**FIXED 2026-12-06:** `SpectralCarrierSense` (INV-CS-SPECTRAL-001) in every mode beside the energy CCA: a
+per-bin CFAR with the noise-law threshold; tone ACKs read busy to ~-10 dB in-band, within 40-80 ms of their
+start. Test `SpectralCarrierSense`; proof in CHANGELOG 2026-12-06 "Carrier sense hears".
 
 ### BUG-CHIRP-TD-COARSE-GRID (FIXED 2026-12-06) — P3: the down-chirp search near a window's end ran a coarse time-domain correlation at the fixed 0.15
 

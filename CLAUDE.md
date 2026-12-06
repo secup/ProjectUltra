@@ -272,6 +272,10 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
   peak-limited TX (INV-SNR-PAPR-001, `ULTRA_PAPR_SNR_CORRECTION`; set it to 0 on a bench whose noise
   tracks the signal). Before blaming a waveform's PAPR, record the TX (`--record`) and find which
   symbol sets the burst's peak.
+- Carrier sense (listen-before-talk, `ModemEngine::channelIdleForTx`): the energy CCA in OFDM sessions
+  (busy from ~+5 dB in-band) AND, in every mode since 2026-12-06, the spectral sensor
+  `SpectralCarrierSense` (INV-CS-SPECTRAL-001: per-bin CFAR, threshold from the noise law; hears tone ACKs
+  to ~-10 dB, 16-FSK to -8, chirps to -6). Until then MC-DPSK sessions had no carrier sense.
 - Per-symbol pilot tracking in `channel_equalizer_pilot.cpp`: LS pilot H per symbol into the Wiener
   interpolation, and a per-symbol common-phase (CPE) correction whose trajectory is the frame's CFO
   measurement (`cpe_cfo.hpp`; the per-symbol residual-CFO tracker, disabled since 2026-02, was deleted

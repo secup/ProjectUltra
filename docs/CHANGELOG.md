@@ -10,6 +10,37 @@ This log tracks all bug fixes and behavioral changes to prevent re-doing work du
 
 ---
 
+## 2026-12-06: Carrier sense hears what the energy test cannot - a per-bin spectral sensor in every mode (BUG-CLOSE-RETRY-BLIND-TO-TONE-ACK)
+
+**What broke.** TNC sweep 6, Good 5 dB seed 45 `bulk_then_short`: ALPHA's last DISCONNECT copy keyed 0.4 s
+into BRAVO's backstop tone ACK; BRAVO, keyed, never heard the copy's chirp, and the close failed. The
+listen-before-talk was the energy CCA alone: in-band RMS over twice its floor, busy from ~+5 dB in-band,
+and consulted only in OFDM sessions (`carrierSenseActiveForTx`). A 5 dB tone ACK sits at that threshold
+and under it in a fade; in MC-DPSK sessions nothing sensed the channel at all (DISCONNECT and MODE_CHANGE
+retries, the listen-before-ACK, the GUI's deferred TX).
+
+**What changed.** `audio::SpectralCarrierSense` (INV-CS-SPECTRAL-001), fed every RX chunk beside the energy
+CCA, required idle by `ModemEngine::channelIdleForTx` in every mode. Every signal of the modem is
+narrowband over tens of milliseconds (tone ACK tones, 16-FSK, the MC-DPSK carriers, the chirps' sweep): in a
+2048-point Hann bin (35 Hz of noise bandwidth against the 2900 Hz in-band reference) a tone stands ~19 dB
+above its in-band SNR. The sensor averages four periodograms (50 % overlap) and tests each bin of 200-2900
+Hz against its own floor - the 30th percentile of its last 4.1 s of block powers - at a threshold from the
+noise law alone: Gamma with Welch's shape for the window (3.84), the floor estimate's spread folded in,
+for 6 false busies per hour over all 115 bins. Busy holds 250 ms after the last hit. Exact zeros (a keyed
+simulated station) are neither decided nor learned; a block 13 dB under the floors is a muted rig input,
+learned only after 15 s. No absolute level is read. The CCA log line now carries
+`spectral=idle|busy|learning peak= thr=`.
+
+**Tests.** `SpectralCarrierSense`: the Welch shape and thresholds; noise alone - white at sigma 1e-3, 1 and
+30, an SSB skirt (4th-order 300-2700 Hz), a 500 Hz IF filter - 0 false busies in 2400 s; busy within 300 ms
+(measured 40-80 ms) of a tone ACK (the real encoder) at 0 dB with 50 ms symbols and -5 dB with 200 ms,
+16-FSK-like tones at 0 dB, a chirp pair at +6 dB, a broadband burst at +6 dB; a carrier that stays is the
+floor after 3.1 s; a 3 s blank and a 20 dB drop read nothing. Measured reach (4 seeds): tone ACK -10..-12 dB
+in-band, 16-FSK-like -8, chirp pair -6, broadband -2.
+**Proof.** 7ced08ba plus this change: `SpectralCarrierSense` passes; ctest 130/130; the replay corpus decodes the
+same frame sequence as before in every bundle (the receive path is unchanged). The GUI race against 7ced08ba
+and TNC sweep 9 on this build were still running at commit time.
+
 ## 2026-12-06: cleanup: struct fields nothing reads
 
 **What was there.** `ModemConfig`'s "ARQ settings" (`frame_size`, `max_retries`, `arq_timeout_ms`: the ARQ

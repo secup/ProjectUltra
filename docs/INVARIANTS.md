@@ -964,6 +964,31 @@ real chirps' reach unchanged).
 
 ---
 
+## Carrier Sense Invariants (2026-12-06)
+
+### INV-CS-SPECTRAL-001: carrier sense hears with the processing gain of the modem's own signals, in every mode
+
+**Rule:** `ModemEngine::channelIdleForTx` (and `channelBusyForTx`, the protocol's busy query, the
+listen-before-ACK) requires the spectral sensor `SpectralCarrierSense` idle in every mode, besides
+the energy CCA in OFDM sessions. The spectral sensor averages four 2048-point Hann periodograms (50 %
+overlap) and tests each 23 Hz bin of 200-2900 Hz against that bin's own floor: the 30th percentile of
+its last 48 non-overlapping block powers (4.1 s), divided by that percentile of the noise law. The
+threshold comes from the noise statistics alone: the block average of noise is Gamma with Welch's
+shape for the window (3.84: the periodograms' power correlation is the square of the overlap's 1/6),
+the floor estimate's own spread (asymptotic order-statistic variance at the history depth) is folded
+in, and the level is set for 6 false busies per hour over every bin, counting each hop's decision.
+Busy holds 250 ms after the last hit. Blanked (exact-zero) blocks are neither decided nor learned; a
+block whose median bin sits 13 dB under the floors is a muted input and is learned only after 15 s
+(longer than any key-down). Ratios only (INV-RX-LEVEL-001).
+**Why:** the energy CCA (in-band RMS over twice its floor) reads busy from ~+5 dB and was consulted
+only in OFDM sessions: MC-DPSK sessions had no carrier sense, and a DISCONNECT retry keyed over the
+peer's 5 dB tone ACK (TNC sweep 6, Good 5 dB seed 45, BUG-CLOSE-RETRY-BLIND-TO-TONE-ACK). Every
+signal of the modem is narrowband over tens of milliseconds; in a 35 Hz noise bandwidth a tone stands
+~19 dB above its in-band SNR. Measured: tone ACK to -10..-12 dB in-band, 16-FSK-like to -8, the chirp
+pair to -6, a broadband burst to -2; noise alone 0 false busies in 2400 s (white at three levels 70 dB
+apart, an SSB skirt, a 500 Hz IF filter). A carrier that stays is the floor within ~3 s.
+**Test:** `SpectralCarrierSense`.
+
 ## Rate Selection Invariants (2026-11-09)
 
 ### INV-RATE-EVM-001: EVM decode thresholds belong to ONE PHY configuration

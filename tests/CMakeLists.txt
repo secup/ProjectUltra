@@ -178,6 +178,12 @@ add_executable(test_channel_busy_detector test_channel_busy_detector.cpp)
 target_link_libraries(test_channel_busy_detector PRIVATE ultra_core)
 add_test(NAME ChannelBusyDetector COMMAND test_channel_busy_detector)
 
+# INV-CS-SPECTRAL-001: carrier sense with the processing gain of the modem's own signals.
+add_executable(test_spectral_carrier_sense test_spectral_carrier_sense.cpp)
+target_include_directories(test_spectral_carrier_sense PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_link_libraries(test_spectral_carrier_sense PRIVATE ultra_core)
+add_test(NAME SpectralCarrierSense COMMAND test_spectral_carrier_sense)
+
 add_executable(test_protocol test_protocol.cpp)
 target_link_libraries(test_protocol PRIVATE ultra_core)
 add_test(NAME Protocol COMMAND test_protocol)
