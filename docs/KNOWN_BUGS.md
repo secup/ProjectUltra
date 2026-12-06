@@ -25,43 +25,6 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2 and fixed 2026-12-06, GUI race pending). Rig-only (no GUI race settles them):
 BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PROBE-COST.
 
-### BUG-NARROW-CONNECT-RETRY-WIDEBAND (FIXED 2026-12-06, 4153c7fe) — P2 (500 Hz connect): every 500 Hz CONNECT retry went out wideband, and a half-open 500 Hz responder could not hear one
-
-Found in the TNC sweep on ea23b77d, ITU Good 5 dB seed 43, bw_switch. ALPHA called on 500 Hz. BRAVO
-decoded the CONNECT at 11.9 s, answered, and entered the OFDM_NARROW session; ALPHA never decoded the
-CONNECT_ACK. ALPHA's three retries (44.6, 97.8, 139.9 s) were each "the M-FSK handshake frame":
-232 704 samples, against the 280 704-sample 500 Hz DBPSK CONNECT. BRAVO's narrowband chirp search
-peaked at 0.08-0.14 through all of them, and ALPHA timed out at 180 s.
-
-Two defects:
-- **The retry left the call's bandwidth.** `StreamingEncoder::encodeFrame` judged and built the
-  16-FSK frame on `mc_dpsk_config_`, the wideband profile, whatever profile the frame rode.
-  `handshake_mfsk.hpp` says the 4-carrier 500 Hz profile fails the tone spacing and keeps DBPSK; the
-  encoder never asked it. Since 2224ed1e (2026-11-22, v0.6.4) every CONNECT retry from a 500 Hz station
-  has been a wideband chirp and wideband tones. Through a real 500 Hz IF filter it barely reaches the
-  peer; without one, an idle peer answers the chirp it heard, wideband.
-- **A half-open 500 Hz responder could not hear a retry anyway.** On wideband, OFDM and MC-DPSK share
-  the chirp, so the session's decoders read a repeated CONNECT and the cached CONNECT_ACK is replayed
-  (INV-HANDSHAKE-HALFOPEN-001). A 500 Hz session's anchor chirp is 500 ms and the 500 Hz handshake
-  chirp 1 s: the session decoder never found it ("Down chirp NOT found", corr 0.106 on a clean retry in
-  CTest CallBandwidth).
-
-Fix:
-- The encoder judges and builds the 16-FSK frame on its MC-DPSK waveform's profile, so a 500 Hz retry
-  is the 500 Hz DBPSK CONNECT again; wideband frames are byte-identical.
-- While a responder awaits confirmation (`Connection::awaitingConnectAckConfirmation`) on an OFDM_NARROW
-  session, StationCore runs the modem's idle receiver beside the session (`ModemEngine::setHalfOpenReceive`,
-  the close grace's receiver). It delivers a CONNECT it decodes, and the connection replays the ACK.
-
-Test: CTest `CallBandwidth` (`connectRetryStaysOnTheCallBandwidth`). Measurement: TNC bw_switch, Good 5 dB, seeds 42-49 (a 500 Hz call, a message, close, then a wideband call),
-A = ea23b77d against B = 4153c7fe: A 7/8 PASS (s43 half-open: 180 s timeout), B 8/8 PASS (s43
-connects at 63.8 s on the replayed ACK). Total time per seed is 23-53 s shorter in B. Most of that
-comes from the close-grace PING fix between the arms (the wideband call after the 500 Hz session),
-not from this change. 500 Hz connect times are equal on 6 seeds. On s45, B's first CONNECT was the
-short fast frame (the PONG read with margin) and failed; the 500 Hz retry connected at 67 s. A's first
-CONNECT there was the robust frame (28 s). The fast-frame choice follows the PONG reading's fading,
-not this change. GUI 500 Hz race (IF filter 1250-1750, 7.3 Hz, 2 KB, b528dd5f against 4153c7fe): 7/7 PASS both arms. Connect times are equal in 6 cases. No retry happened there; the half-open receiver started at the CONNECT_ACK and stopped at confirmation ("Half-open: idle receiver listening ... stopped"). In the 7th case (Good 5 s45), B's first CONNECT was the fast frame, which failed (63 s against 25 s). The fast-frame choice reads the operator SNR display at the PONG against 6 dB, which this change does not touch; the TNC A/B's s45 is the same draw. Goodput: Good 2 s42-44 B 160-170 against A 100-130 (RTOs 0 against 1-2); AWGN -3 equal; Good 5 s43 / s45 A ahead. Within the 500 Hz fading spread, not attributed.
-
 ### BUG-NARROW-CLOSE-TIMED-ON-DATA-RTO (open, 2026-12-06) — P3 (close latency, 500 Hz): the 500 Hz close is timed on the DATA frame's ARQ timeout, and its key-down leaves out the chirp anchor
 
 Found checking the 500 Hz grace for BUG-DISCONNECT-GRACE-DEAF-TO-PING. The responder's grace
@@ -568,22 +531,6 @@ Floor and measurement tools that encode with `StreamingEncoder` and normalize by
 `tools/lowsnr_floor.cpp`) instead of `ModemEngine::transmit*` do not lift the MC-DPSK chirp, so their
 handshake floors are the pre-2026-12-01 ones (PING ~6 dB, DBPSK CONNECT ~4 dB pessimistic). Measure
 handshake floors with `ultra ptx` / `prx` or the GUI gate until those tools run the engine's TX path.
-
-### BUG-NARROW-CONNECT-RETRY-WIDEBAND-MFSK (open, 2026-12-01; found in review) — P3: a narrowband station's CONNECT retry goes out as the WIDEBAND 16-FSK frame
-
-**UPDATE 2026-12-06 (triage):** unchanged: the M-FSK retry is gated on
-`handshake_mfsk::fits(mc_dpsk_config_)` and built from `configFor(mc_dpsk_config_)`
-(`streaming_encoder.cpp:330/334`), the wideband config, under `setNarrowbandControl(true)`; it is armed
-on every CONNECT retry (`modem_engine.cpp:356-364`). The fast first CONNECT (2026-12-04) uses the
-narrowband waveform and is correct. Unmeasured: 0 of 72 500 Hz GUI runs needed a CONNECT retry
-(BUG-NARROW-HANDSHAKE-AIRTIME-MODEL).
-
-`StreamingEncoder::encodeFrame` gates the M-FSK handshake frame on `handshake_mfsk::fits(mc_dpsk_config_)`
-and builds it from `handshake_mfsk::configFor(mc_dpsk_config_)`, the wideband config, even under
-`setNarrowbandControl(true)` (whose waveforms use the narrowband preset). So a narrowband CONNECT
-retry (and `ptx connect-fsk -w narrow`) is a wideband chirp + wideband 16-FSK frame, which a
-narrowband receiver behind a 500 Hz filter cannot hear. Narrowband is negotiated only when asked for;
-fix by gating on the control waveform's config (narrowband `fits()` is false: it keeps DBPSK).
 
 ### BUG-LISTENER-LOCKS-OFDM-CHIRP (open, 2026-11-30) — P3: the dual-listen MC-DPSK decoder spends ~7 s on every OFDM chirp anchor, then sheds 4.9 s
 
@@ -1345,6 +1292,63 @@ Current blockers:
 - None identified for `0.2.1-alpha` default ladder.
 
 ## Fixed Bugs
+
+### BUG-NARROW-CONNECT-RETRY-WIDEBAND (FIXED 2026-12-06, 4153c7fe) — P2 (500 Hz connect): every 500 Hz CONNECT retry went out wideband, and a half-open 500 Hz responder could not hear one
+
+Found in the TNC sweep on ea23b77d, ITU Good 5 dB seed 43, bw_switch. ALPHA called on 500 Hz. BRAVO
+decoded the CONNECT at 11.9 s, answered, and entered the OFDM_NARROW session; ALPHA never decoded the
+CONNECT_ACK. ALPHA's three retries (44.6, 97.8, 139.9 s) were each "the M-FSK handshake frame":
+232 704 samples, against the 280 704-sample 500 Hz DBPSK CONNECT. BRAVO's narrowband chirp search
+peaked at 0.08-0.14 through all of them, and ALPHA timed out at 180 s.
+
+Two defects:
+- **The retry left the call's bandwidth.** `StreamingEncoder::encodeFrame` judged and built the
+  16-FSK frame on `mc_dpsk_config_`, the wideband profile, whatever profile the frame rode.
+  `handshake_mfsk.hpp` says the 4-carrier 500 Hz profile fails the tone spacing and keeps DBPSK; the
+  encoder never asked it. Since 2224ed1e (2026-11-22, v0.6.4) every CONNECT retry from a 500 Hz station
+  has been a wideband chirp and wideband tones. Through a real 500 Hz IF filter it barely reaches the
+  peer; without one, an idle peer answers the chirp it heard, wideband.
+- **A half-open 500 Hz responder could not hear a retry anyway.** On wideband, OFDM and MC-DPSK share
+  the chirp, so the session's decoders read a repeated CONNECT and the cached CONNECT_ACK is replayed
+  (INV-HANDSHAKE-HALFOPEN-001). A 500 Hz session's anchor chirp is 500 ms and the 500 Hz handshake
+  chirp 1 s: the session decoder never found it ("Down chirp NOT found", corr 0.106 on a clean retry in
+  CTest CallBandwidth).
+
+Fix:
+- The encoder judges and builds the 16-FSK frame on its MC-DPSK waveform's profile, so a 500 Hz retry
+  is the 500 Hz DBPSK CONNECT again; wideband frames are byte-identical.
+- While a responder awaits confirmation (`Connection::awaitingConnectAckConfirmation`) on an OFDM_NARROW
+  session, StationCore runs the modem's idle receiver beside the session (`ModemEngine::setHalfOpenReceive`,
+  the close grace's receiver). It delivers a CONNECT it decodes, and the connection replays the ACK.
+
+Test: CTest `CallBandwidth` (`connectRetryStaysOnTheCallBandwidth`). Measurement: TNC bw_switch, Good 5 dB, seeds 42-49 (a 500 Hz call, a message, close, then a wideband call),
+A = ea23b77d against B = 4153c7fe: A 7/8 PASS (s43 half-open: 180 s timeout), B 8/8 PASS (s43
+connects at 63.8 s on the replayed ACK). Total time per seed is 23-53 s shorter in B. Most of that
+comes from the close-grace PING fix between the arms (the wideband call after the 500 Hz session),
+not from this change. 500 Hz connect times are equal on 6 seeds. On s45, B's first CONNECT was the
+short fast frame (the PONG read with margin) and failed; the 500 Hz retry connected at 67 s. A's first
+CONNECT there was the robust frame (28 s). The fast-frame choice follows the PONG reading's fading,
+not this change. GUI 500 Hz race (IF filter 1250-1750, 7.3 Hz, 2 KB, b528dd5f against 4153c7fe): 7/7 PASS both arms. Connect times are equal in 6 cases. No retry happened there; the half-open receiver started at the CONNECT_ACK and stopped at confirmation ("Half-open: idle receiver listening ... stopped"). In the 7th case (Good 5 s45), B's first CONNECT was the fast frame, which failed (63 s against 25 s). The fast-frame choice reads the operator SNR display at the PONG against 6 dB, which this change does not touch; the TNC A/B's s45 is the same draw. Goodput: Good 2 s42-44 B 160-170 against A 100-130 (RTOs 0 against 1-2); AWGN -3 equal; Good 5 s43 / s45 A ahead. Within the 500 Hz fading spread, not attributed.
+
+### BUG-NARROW-CONNECT-RETRY-WIDEBAND-MFSK (FIXED 2026-12-06 as BUG-NARROW-CONNECT-RETRY-WIDEBAND, 4153c7fe; found in review 2026-12-01) — was P3: a narrowband station's CONNECT retry goes out as the WIDEBAND 16-FSK frame
+
+**UPDATE 2026-12-06 (triage):** unchanged: the M-FSK retry is gated on
+`handshake_mfsk::fits(mc_dpsk_config_)` and built from `configFor(mc_dpsk_config_)`
+(`streaming_encoder.cpp:330/334`), the wideband config, under `setNarrowbandControl(true)`; it is armed
+on every CONNECT retry (`modem_engine.cpp:356-364`). The fast first CONNECT (2026-12-04) uses the
+narrowband waveform and is correct. Unmeasured: 0 of 72 500 Hz GUI runs needed a CONNECT retry
+(BUG-NARROW-HANDSHAKE-AIRTIME-MODEL).
+
+`StreamingEncoder::encodeFrame` gates the M-FSK handshake frame on `handshake_mfsk::fits(mc_dpsk_config_)`
+and builds it from `handshake_mfsk::configFor(mc_dpsk_config_)`, the wideband config, even under
+`setNarrowbandControl(true)` (whose waveforms use the narrowband preset). So a narrowband CONNECT
+retry (and `ptx connect-fsk -w narrow`) is a wideband chirp + wideband 16-FSK frame, which a
+narrowband receiver behind a 500 Hz filter cannot hear. Narrowband is negotiated only when asked for;
+fix by gating on the control waveform's config (narrowband `fits()` is false: it keeps DBPSK).
+**FIXED 2026-12-06:** the same defect, found again by the TNC sweep (Good 5 dB s43 bw_switch: a half-open
+500 Hz call never connected) and fixed with the half-open 500 Hz responder in 4153c7fe; see
+BUG-NARROW-CONNECT-RETRY-WIDEBAND.
+
 
 ### BUG-DECODER-WALL-CLOCK-GATES (FIXED 2026-12-06) — was P3 (replay determinism / fidelity): StreamingDecoder ends burst groups and skips chase copies on wall-clock time
 
