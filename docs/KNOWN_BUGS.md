@@ -916,7 +916,14 @@ arm on every fading case. **Fix direction:** derive the backstop window from the
 geometry (500 Hz: two frames at the current rung), then find why a descriptor-less group start is
 missed or late (data-frame marker template vs the descriptor's).
 
-### BUG-GATE-SCRIPT-SILENT-EXIT (open, 2026-11-10) — P3, test tooling
+### BUG-GATE-SCRIPT-SILENT-EXIT (open, MITIGATED 2026-12-06: every exit now names its cause) — P3, test tooling
+
+**MITIGATED 2026-12-06:** two more on 2026-12-06, in A/B races: Moderate 10 s42, both arms at the same
+second; QRN 3 dB s46, one arm. Each ended ~5-18 s after connecting, with only `CAFFEINATE_PID` in
+summary.env. The script now records why it ends: an ERR trap under `set -E` names the failing
+command, its exit code and its line; TERM / INT / HUP traps name the signal. `cleanup` then appends
+`RESULT=FAIL` and `REASON=script_exit_rc<code>: <cause>` whenever no result was written. A/B tables see
+these runs as FAIL with a reason, and the next occurrence names its cause. Open until that cause is fixed.
 
 **UPDATE 2026-12-06 (triage):** unchanged and seen again (2026-12-03,
 docs/NARROWBAND_500HZ_2026_12_02.md, Good 15 s45): `set -euo pipefail` (`tools/gui_qso_scenario.sh:33`);

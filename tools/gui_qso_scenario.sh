@@ -854,11 +854,29 @@ write_summary() {
   } | tee "$SUMMARY"
 }
 
+# Every exit writes RESULT and REASON (BUG-GATE-SCRIPT-SILENT-EXIT): about 1 run in 70 ended during the
+# connect with nothing but CAFFEINATE_PID in summary.env - under `set -e` a failing command, or a signal
+# from outside, ended the script and the trap only stopped the stations. The ERR trap (errtrace: inside
+# functions too) names the failing command and line, the signal traps the signal; cleanup appends
+# RESULT=FAIL and REASON=script_exit_... when no result was written.
+EXIT_CAUSE=""
+set -E
+trap 'EXIT_CAUSE="exit $? at line $LINENO: ${BASH_COMMAND//$'"'"'\n'"'"'/ }"' ERR
+trap 'EXIT_CAUSE="signal TERM"; exit 143' TERM
+trap 'EXIT_CAUSE="signal INT"; exit 130' INT
+trap 'EXIT_CAUSE="signal HUP"; exit 129' HUP
 cleanup() {
+  local rc=$?
   pkill -f "$ROOT/build/ultra_gui" 2>/dev/null || true
   if [[ -n "${SERVER_PID:-}" ]]; then
     kill "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
+  fi
+  if [[ -n "${SUMMARY:-}" && -f "$SUMMARY" ]] && ! grep -q '^RESULT=' "$SUMMARY" 2>/dev/null; then
+    {
+      echo "RESULT=FAIL"
+      echo "REASON=script_exit_rc${rc}: ${EXIT_CAUSE:-no failing command recorded}"
+    } | tee -a "$SUMMARY"
   fi
 }
 trap cleanup EXIT
