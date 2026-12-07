@@ -200,7 +200,11 @@ void printGuiUsage(const char* prog) {
     std::printf("  Scenario scripting (drives the real UI actions; reuse with -sim + OTASim):\n");
     std::printf("  --auto-connect <peer>         Initiate a connection once the link is up\n");
     std::printf("  --connect-delay <s>           Wait N seconds after startup before auto-connect\n");
-    std::printf("  --auto-accept                 Auto-accept the first incoming call\n");
+    std::printf("  --auto-accept                 Click Accept on an incoming call's prompt (with\n"
+                "                                --ask-before-accept; otherwise every call is answered)\n");
+    std::printf("  --ask-before-accept           Ask before accepting calls, this run only (not saved)\n");
+    std::printf("  --accept-delay-ms <ms>        --auto-accept clicks Accept this long after the prompt\n"
+                "                                appears (default 0)\n");
     std::printf("  --vox-delay-ms <ms>           The radio keys by VOX and holds TX this long after the\n"
                 "                                audio (overrides the setting); the peer waits it out\n");
     std::printf("  --auto-send-file <path>       Send file once CONNECTED\n");
@@ -595,6 +599,15 @@ int main(int argc, char* argv[]) {
             opts.connect_delay_sec = std::atoi(argv[++i]);
         } else if (arg == "--auto-accept") {
             opts.auto_accept = true;
+        } else if (arg == "--ask-before-accept") {
+            opts.ask_before_accept = true;
+        } else if (arg == "--accept-delay-ms") {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "Missing value for --accept-delay-ms\n");
+                closeStartupLog();
+                return 1;
+            }
+            opts.accept_delay_ms = std::max(0, std::atoi(argv[++i]));
         } else if (arg == "--vox-delay-ms" && i + 1 < argc) {
             opts.vox_delay_ms = std::clamp(std::atoi(argv[++i]), 0, 2500);
         } else if (arg == "--auto-send-file") {

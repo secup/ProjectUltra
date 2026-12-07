@@ -382,9 +382,11 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
             tx_text_buffer_[0] = '\0';
         }
         guiLog("[scenario] scripting active: auto_connect='%s' auto_accept=%d "
+               "ask_before_accept=%d accept_delay=%dms "
                "send_file='%s' send_msg='%s' msg_delay=%ds msg_after_file=%d cancel_file_after=%ds "
                "disconnect_after=%ds exit_after=%ds",
                options_.auto_connect.c_str(), options_.auto_accept ? 1 : 0,
+               options_.ask_before_accept ? 1 : 0, options_.accept_delay_ms,
                options_.auto_send_file.c_str(), options_.auto_send_message.c_str(),
                options_.auto_message_start_delay_sec,
                options_.auto_message_after_file ? 1 : 0,
@@ -682,13 +684,21 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
         }
     };
 
+    // A call parked for the operator (Ask before accepting calls). An empty name withdraws it
+    // (expired, answered, rejected, superseded): the prompt goes away.
     protocol_.setIncomingCallCallback([this](const std::string& from) {
+        bool had_prompt = false;
         {
             std::lock_guard<std::mutex> lock(rx_log_mutex_);
+            had_prompt = !pending_incoming_call_.empty();
             pending_incoming_call_ = from;
+            pending_incoming_call_since_ms_ = SDL_GetTicks();
         }
-        std::string msg = "[SYS] Incoming call from " + from;
-        appendRxLogLine(msg);
+        if (!from.empty()) {
+            appendRxLogLine("[SYS] Incoming call from " + from);
+        } else if (had_prompt) {
+            appendRxLogLine("[SYS] Incoming call withdrawn");
+        }
     });
 
     // The modem heard a PING / PONG chirp (StationCore then sets the narrowband override and
@@ -1087,6 +1097,11 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
         settings_.save();
     });
 
+    settings_window_.setAskBeforeAcceptChangedCallback([this](bool) {
+        applyCallAcceptance();
+        settings_.save();
+    });
+
     settings_window_.setReceiveDirChangedCallback([this](const std::string& dir) {
         protocol_.setReceiveDirectory(dir);
         settings_.save();
@@ -1134,6 +1149,7 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
     initial_filter.taps = settings_.filter_taps;
     modem_.setFilterConfig(initial_filter);
     modem_.setPaprReductionEnabled(settings_.papr_reduction_enabled);
+    applyCallAcceptance();
 
     if (simulation_enabled_) {
         initOtaAudio();
@@ -2593,18 +2609,26 @@ void App::tickScenario() {
         return;
     }
 
-    // Auto-accept an incoming call (drives the same path as the Accept button).
+    // Auto-accept an incoming call (drives the same path as the Accept button), accept_delay_ms
+    // after its prompt appeared. Only with Ask before accepting calls is there a prompt: otherwise
+    // the protocol answers every call itself.
     if (options_.auto_accept) {
         std::string pending;
+        uint32_t prompt_age_ms = 0;
         {
             std::lock_guard<std::mutex> lock(rx_log_mutex_);
             pending = pending_incoming_call_;
+            prompt_age_ms = SDL_GetTicks() - pending_incoming_call_since_ms_;
         }
-        if (!pending.empty()) {
-            guiLog("[scenario] auto-accepting call from %s", pending.c_str());
-            protocol_.acceptCall();
-            std::lock_guard<std::mutex> lock(rx_log_mutex_);
-            pending_incoming_call_.clear();
+        if (!pending.empty() &&
+            prompt_age_ms >= static_cast<uint32_t>(std::max(0, options_.accept_delay_ms))) {
+            {
+                std::lock_guard<std::mutex> lock(rx_log_mutex_);
+                pending_incoming_call_.clear();
+            }
+            const bool taken = protocol_.acceptCall();
+            guiLog("[scenario] auto-accepting call from %s (prompt up %u ms): %s", pending.c_str(),
+                   prompt_age_ms, taken ? "accepted" : "no longer waiting");
         }
     }
 
@@ -3590,6 +3614,13 @@ void App::pollRadioRx() {
     }
 }
 
+// Ask before accepting calls: the setting, or --ask-before-accept for this run only (never saved).
+void App::applyCallAcceptance() {
+    const bool ask = settings_.ask_before_accepting_calls || options_.ask_before_accept;
+    protocol_.setAutoAccept(!ask);
+    guiLog("Incoming calls: %s", ask ? "ask before accepting" : "accepted automatically");
+}
+
 void App::applyBandwidthSelection(bool narrow_500hz) {
     const uint8_t narrow = static_cast<uint8_t>(protocol::WaveformMode::OFDM_NARROW);
     if (narrow_500hz) {
@@ -4150,16 +4181,20 @@ void App::renderOperateTab() {
         ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.0f, 1.0f),
                            "Incoming from %s!", pending_call_snapshot.c_str());
         ImGui::SameLine();
-        if (ImGui::SmallButton("Accept")) {
-            protocol_.acceptCall();
-            std::lock_guard<std::mutex> lock(rx_log_mutex_);
-            pending_incoming_call_.clear();
-        }
+        // The prompt goes first: the answer's own withdrawal notice must not read as the
+        // caller's.
+        const bool accept = ImGui::SmallButton("Accept");
         ImGui::SameLine();
-        if (ImGui::SmallButton("Reject")) {
-            protocol_.rejectCall();
-            std::lock_guard<std::mutex> lock(rx_log_mutex_);
-            pending_incoming_call_.clear();
+        const bool reject = ImGui::SmallButton("Reject");
+        if (accept || reject) {
+            {
+                std::lock_guard<std::mutex> lock(rx_log_mutex_);
+                pending_incoming_call_.clear();
+            }
+            const bool taken = accept ? protocol_.acceptCall() : protocol_.rejectCall();
+            appendRxLogLine(!taken  ? "[SYS] The call is no longer waiting"
+                            : accept ? "[SYS] Call from " + pending_call_snapshot + " accepted"
+                                     : "[SYS] Call from " + pending_call_snapshot + " rejected");
         }
     }
 

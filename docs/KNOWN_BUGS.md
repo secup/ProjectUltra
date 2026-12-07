@@ -25,7 +25,7 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 
 NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2 and fixed 2026-12-06, GUI race pending). Rig-only (no GUI race settles them):
 BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PROBE-COST.
-Added 2026-12-07 (after the triage): BUG-PRX-NO-SESSION-OFDM-DATA, BUG-MANUAL-ACCEPT-DIVERGED (P3),
+Added 2026-12-07 (after the triage): BUG-PRX-NO-SESSION-OFDM-DATA,
 BUG-TONE-ACK-LOWERED-FLOOR-INERT (P3, NEEDS MEASUREMENT).
 
 ### BUG-PRX-NO-SESSION-OFDM-DATA (open, 2026-12-07) — P3 (tool): `ultra prx` decodes almost no session OFDM DATA
@@ -39,17 +39,6 @@ chirps as OFDM anchors, and its state never follows the session's. A receiver dr
 air decodes them (replay with the journal cut to the connect pick, PHY mask and session state: 159 of 160 DATA
 frames over 12 corpus sessions). Fix: `prx` becomes the monitor's session follower over a file
 (`docs/MONITOR_MODE_DESIGN_2026_12_07.md`). The GUI's `--monitor-ofdm` developer flags join the same way.
-
-### BUG-MANUAL-ACCEPT-DIVERGED (open, 2026-12-07; found in review) — P3: manual call accept answers differently from auto-accept
-`Connection::acceptCall` (an operator accepting a parked call) has its own rung pick and CONNECT_ACK, drifted from
-the auto-accept path (`handleConnect` -> `answerConnect`): no adaptive ladder or PAPR correction, MC-DPSK always DQPSK
-R1/4; its CONNECT_ACK never sets the PHY_MASK_V1 capability although the responder already set
-`phy_mask_v1_negotiated_` when it parked the call (the two ends then disagree on the interleaver: no OFDM DATA would
-decode); a hash-only CONNECT is answered to the callsign "REMOTE" (`makeConnectAck(remote_call_)`, where the auto path
-uses `makeConnectAckByHash`). Unreachable today: the protocol auto-accepts by default and the GUI never turns that off
-(its "Incoming from X - Accept" prompt cannot appear; the gate's `--auto-accept` acts on nothing), and the TNC parks a
-call on LISTEN OFF but never accepts one. Operator decision 2026-12-07: keep manual accept as a feature - an "Ask
-before accepting calls" setting (GUI, and a TNC option), Accept running the auto-accept answer path itself.
 
 ### BUG-TONE-ACK-LOWERED-FLOOR-INERT (open, 2026-12-07; found in review, NEEDS MEASUREMENT) — P3: the in-flight-lowered tone-ACK floor may be dropped by a fixed gate
 `ToneBurstAckMonitor::refreshNoiseRatioFloor` lowers the detector's candidate floor to 1.5-2.2 with the frames in

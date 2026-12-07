@@ -47,6 +47,9 @@ SNR_PROFILE=""
 FULL_DUPLEX=0
 VOX=""
 VOX_UNANNOUNCED=0
+# --manual-accept[=DELAY_MS]: BRAVO asks before accepting calls and its scripted Accept clicks the
+# prompt DELAY_MS after it appears (-1 = off: BRAVO's protocol answers every call itself).
+ACCEPT_DELAY_MS=-1
 # Default hardware since 2026-11-21: every burst at the same PEAK, as a real transmitter (PEP/ALC)
 # does. "sim" (same AVERAGE level) hides crest factor and scores peak control as a loss.
 TX_MODEL="hardware"
@@ -106,6 +109,10 @@ usage() {
   printf '                                 --snr-db to the profile'"'"'s maximum (default: none = fixed SNR)\n'
   printf '  --vox ATTACK_MS:HANG_MS        VOX-keyed radios: the first ATTACK_MS of a transmission never\n'
   printf '                                 reaches the air; the transmitter holds HANG_MS after the audio\n'
+  printf '  --manual-accept[=DELAY_MS]     BRAVO asks before accepting calls; its scripted Accept clicks\n'
+  printf '                                 the prompt DELAY_MS after it appears (default 0). Past the\n'
+  printf '                                 caller'"'"'s listening window (~5 s) the call is answered on the\n'
+  printf '                                 caller'"'"'s next CONNECT (default: no prompt, BRAVO auto-accepts)\n'
   printf '  --full-duplex                  Stations hear while they transmit (default: half-duplex radios,\n'
   printf '                                 receive blanked while keyed + 20 ms T/R recovery, like a rig)\n'
   printf '  --seed N                       Deterministic channel seed (default: 42)\n'
@@ -183,6 +190,7 @@ estimate_exit_after() {
       -v pilot_spacing="$pilot_spacing" \
       -v bits_per_carrier="$bits_per_carrier" \
       -v snr_db="$SNR_DB" \
+      -v accept_delay_ms="$ACCEPT_DELAY_MS" \
       -v channel="$CHANNEL" '
     BEGIN {
       carriers = 59
@@ -198,6 +206,9 @@ estimate_exit_after() {
       # does deliver; a too-long ceiling costs nothing because a PASS ends early
       # on the success poll. (Dead-air on R1/2 itself is a separate pacing issue.)
       handshake = 25.0
+      # --manual-accept: the prompt delay, and an Accept past the listening window of the caller
+      # waits for its next CONNECT (a retry gap is up to ~35 s wideband, ~65 s at 500 Hz).
+      if (accept_delay_ms + 0 >= 0) handshake += accept_delay_ms / 1000.0 + 70.0
       if (scenario_kind == "message") {
         # Interactive payloads pay per-message framing/ACK/turn latency. Keep a
         # deliberately loose ceiling (PASS polling still exits immediately) so
@@ -245,6 +256,8 @@ while [[ $# -gt 0 ]]; do
     --full-duplex) FULL_DUPLEX=1; shift ;;
     --vox) VOX="$2"; shift 2 ;;
     --vox-unannounced) VOX_UNANNOUNCED=1; shift ;;
+    --manual-accept) ACCEPT_DELAY_MS=0; shift ;;
+    --manual-accept=*) ACCEPT_DELAY_MS="${1#*=}"; shift ;;
     --record) RECORD=1; shift ;;
     --screenshots) SCREENSHOTS="$2"; shift 2 ;;
     --seed) SEED="${2:?}"; shift 2 ;;
@@ -294,6 +307,10 @@ fi
 if [[ "$MESSAGE_TEXT" == *$'\n'* || "$MESSAGE_TEXT" == *$'\r'* ||
       "$REPLY_MESSAGE" == *$'\n'* || "$REPLY_MESSAGE" == *$'\r'* ]]; then
   echo "Message text must be a single log-safe line (no CR/LF)." >&2
+  exit 2
+fi
+if [[ "$ACCEPT_DELAY_MS" != "-1" && ! "$ACCEPT_DELAY_MS" =~ ^[0-9]+$ ]]; then
+  echo "--manual-accept=DELAY_MS takes a non-negative integer (milliseconds)." >&2
   exit 2
 fi
 if [[ "$SCENARIO_KIND" == "message" && "$DISCONNECT_AFTER_SET" -eq 0 ]]; then
@@ -771,6 +788,7 @@ write_summary() {
     echo "SNR_PROFILE=$SNR_PROFILE"
     echo "RADIOS=$([[ "$FULL_DUPLEX" -eq 1 ]] && echo full-duplex || echo half-duplex)"
     echo "VOX=${VOX:-ptt}"
+    echo "MANUAL_ACCEPT_DELAY_MS=$([[ "$ACCEPT_DELAY_MS" == "-1" ]] && echo off || echo "$ACCEPT_DELAY_MS")"
     echo "SEED=$SEED"
     echo "EXPECT_MOD=$EXPECT_MOD"
     echo "EXPECT_RATE=$EXPECT_RATE"
@@ -961,7 +979,8 @@ if [[ -z "$GRPC" ]]; then
   exit 1
 fi
 
-# BRAVO always auto-accepts. In the bidirectional message scenario it sends one
+# BRAVO always accepts the call: its protocol auto-accepts, or with --manual-accept its scripted
+# Accept answers the prompt. In the bidirectional message scenario it sends one
 # exact reply only after every expected application message is delivered.
 BRAVO_ARGS=(
   -sim --ota-host "$GRPC" --token bravo_tok --station-id BRAVO
@@ -988,6 +1007,10 @@ if [[ -n "$SCREENSHOTS" ]]; then
 fi
 if [[ -n "$VOX" && "$VOX_UNANNOUNCED" -eq 0 ]]; then
   BRAVO_ARGS+=(--vox-delay-ms "${VOX##*:}")   # the operator sets the radio's VOX delay
+fi
+if [[ "$ACCEPT_DELAY_MS" != "-1" ]]; then
+  # The call waits for BRAVO's operator; --auto-accept (above) is the scripted Accept click.
+  BRAVO_ARGS+=(--ask-before-accept --accept-delay-ms "$ACCEPT_DELAY_MS")
 fi
 HOME="$GUI_HOME" ULTRA_DIAGNOSTICS_DIR="$OUT/diagnostics/bravo" ULTRA_E2E_DEBUG_LOG="$E2E_BRAVO_LOG" "$ROOT/build/ultra_gui" "${BRAVO_ARGS[@]}" >/dev/null 2>&1 &
 BRAVO_PID=$!

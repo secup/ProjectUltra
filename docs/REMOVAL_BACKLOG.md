@@ -1040,8 +1040,10 @@ neutral except where marked (replay corpus IDENTICAL, CTest green):
 `cpe_trajectory`, `cpe_cfo.hpp`: the frame CFO measurement); `prev_pilot_phases` /
 `prev_pilot_logical_indices` (the temporal noise comparison); the DISCONNECT wire value 0x15 and the
 20-byte ControlFrame DISCONNECT path (`handleDisconnect`); `ConnectFrame::makeConnect`'s CW argument
-and the responder's honouring of a nonzero CONNECT `cw_count` (`pending_forced_cw_count_`); the three
-`ULTRA_FRAME_CW` sites; `Connection::lastGroupQuality` / `last_group_quality_` (the GUI reads it).
+and the responder's honouring of a nonzero CONNECT `cw_count` (`commitConnectEntryMode`, which the operator's
+accept of a parked call runs too since 2026-12-07; `pending_forced_cw_count_` went with manual accept's own copy
+of the pick, BUG-MANUAL-ACCEPT-DIVERGED); the two `ULTRA_FRAME_CW` sites (responder `commitConnectEntryMode`,
+initiator `handleConnectAck`; the third, in the old `acceptCall`, went with it); `Connection::lastGroupQuality` / `last_group_quality_` (the GUI reads it).
 Not touched, found on the way: `updateChannelEstimate`'s pilot-residual SNR block behind
 `kPilotSNRFadingLimit = 0.0f` (`fading_index < 0` is never true; DELETED 2026-12-05, 55 lines);
 `startupProbeHasSufficientPayload`'s

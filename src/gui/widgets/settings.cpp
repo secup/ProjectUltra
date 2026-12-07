@@ -284,6 +284,7 @@ bool AppSettings::save(const std::string& path) const {
     file << "callsign=" << callsign << "\n";
     file << "grid_square=" << grid_square << "\n";
     file << "name=" << name << "\n";
+    file << "ask_before_accepting_calls=" << (ask_before_accepting_calls ? "1" : "0") << "\n";
 
     file << "\n[Radio]\n";
     const GuiPttMode mode = normalizePttMode(ptt_mode);
@@ -362,6 +363,8 @@ bool AppSettings::load(const std::string& path) {
             copyBounded(grid_square, sizeof(grid_square), value);
         } else if (key == "name") {
             copyBounded(name, sizeof(name), value);
+        } else if (key == "ask_before_accepting_calls") {
+            ask_before_accepting_calls = (value == "1" || value == "true");
         }
         // Radio settings
         else if (key == "rig_model") {
@@ -574,6 +577,17 @@ void SettingsWindow::renderStationTab(AppSettings& settings) {
     ImGui::Text("Operator Name");
     ImGui::SetNextItemWidth(200);
     ImGui::InputText("##name", settings.name, sizeof(settings.name));
+
+    ImGui::Spacing();
+
+    // Incoming calls: answered at once, or held for the operator's Accept / Reject.
+    if (ImGui::Checkbox("Ask before accepting calls", &settings.ask_before_accepting_calls)) {
+        if (on_ask_before_accept_changed_) {
+            on_ask_before_accept_changed_(settings.ask_before_accepting_calls);
+        }
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("(Accept / Reject an incoming call)");
 
     ImGui::Spacing();
     ImGui::Spacing();

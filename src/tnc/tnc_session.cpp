@@ -189,6 +189,14 @@ bool TNCSession::handleControlLine(std::string_view line) {
         cmdMyCall(args);
     } else if (command == "LISTEN") {
         cmdListen(args);
+    } else if (command == "ACCEPT" || command == "REJECT") {
+        if (!trimView(args).empty()) {
+            emitWrong();
+        } else if (command == "ACCEPT") {
+            cmdAccept();
+        } else {
+            cmdReject();
+        }
     } else if (command == "CONNECT") {
         cmdConnect(args);
     } else if (command == "DISCONNECT") {
@@ -279,6 +287,7 @@ void TNCSession::handleDataBytes(const std::vector<uint8_t>& bytes) {
 
 void TNCSession::onModemConnected(const std::string& src, const std::string& dst, int bw) {
     bulk_burst_started_ = false;  // fresh transport decision per connection
+    offered_call_.clear();        // a session started: no call is offered any more
     if (state_ == State::LISTENING) {
         if (!pending_inbound_) {
             emitPending();
@@ -318,8 +327,8 @@ void TNCSession::onModemDisconnected() {
 void TNCSession::endSessionForHost() {
     pending_inbound_ = false;
     if (listen_enabled_ && isReadyAfterDisconnect(mycall_)) {
-        // An outbound call turned the modem's acceptance off; a standing LISTEN ON resumes.
-        modem_.setListen(true);
+        // An outbound call turned the modem's acceptance off; a standing LISTEN ON / ASK resumes.
+        applyStandingListen();
         state_ = State::LISTENING;
     } else {
         state_ = isReadyAfterDisconnect(mycall_) ? State::READY : State::IDLE;
@@ -489,7 +498,25 @@ void TNCSession::cmdSendFile(std::string_view args) {
 }
 
 void TNCSession::onModemIncomingCall(const std::string& peer) {
-    (void)peer;
+    if (peer.empty()) {
+        // The modem withdrew its parked call (expired, answered, rejected, superseded).
+        if (!offered_call_.empty()) {
+            emitCancelIncoming();  // offered and never answered
+        } else if (pending_inbound_ && state_ == State::LISTENING) {
+            // Accepted, but its caller stopped calling before a CONNECT could be answered.
+            pending_inbound_ = false;
+            emitCancelPending();
+        }
+        return;
+    }
+    if (state_ == State::LISTENING && listen_ask_) {
+        // LISTEN ASK: offer the call; the host answers ACCEPT or REJECT. One offer at a time.
+        if (offered_call_.empty() && !pending_inbound_) {
+            offered_call_ = peer;
+            emitIncoming(peer);
+        }
+        return;
+    }
     if (state_ == State::LISTENING && !pending_inbound_) {
         pending_inbound_ = true;
         emitPending();
@@ -771,6 +798,30 @@ void TNCSession::emitCancelPending() {
     }
 }
 
+void TNCSession::emitIncoming(const std::string& call) {
+    if (cmd_emit_) {
+        cmd_emit_("INCOMING " + call + "\r");
+    }
+}
+
+// The offered call is gone without an answer from the host.
+void TNCSession::emitCancelIncoming() {
+    const std::string call = std::move(offered_call_);
+    offered_call_.clear();
+    if (cmd_emit_ && !call.empty()) {
+        cmd_emit_("CANCELINCOMING " + call + "\r");
+    }
+}
+
+// The modem side of a standing LISTEN ON / ASK.
+void TNCSession::applyStandingListen() {
+    if (listen_ask_) {
+        modem_.setListenAsk();
+    } else {
+        modem_.setListen(true);
+    }
+}
+
 void TNCSession::cmdMyCall(std::string_view args) {
     if (state_ == State::CONNECTING || state_ == State::CONNECTED || state_ == State::DISCONNECTING) {
         emitWrong();
@@ -819,7 +870,7 @@ void TNCSession::cmdListen(std::string_view args) {
     }
 
     const std::string mode = toUpper(tokens.front());
-    if (mode != "ON" && mode != "OFF" && mode != "CQ") {
+    if (mode != "ON" && mode != "OFF" && mode != "CQ" && mode != "ASK") {
         emitWrong();
         return;
     }
@@ -829,13 +880,31 @@ void TNCSession::cmdListen(std::string_view args) {
         return;
     }
 
+    if (mode == "ASK") {
+        // Listen, but every call waits for the host: INCOMING <call>, then ACCEPT or REJECT.
+        if (!modem_.setListenAsk()) {
+            emitWrong();
+            return;
+        }
+        listen_enabled_ = true;
+        listen_ask_ = true;
+        state_ = State::LISTENING;
+        emitOK();
+        return;
+    }
+
+    // ON / CQ / OFF end a LISTEN ASK: a call still offered is void (ON answers its caller's next
+    // CONNECT by itself, OFF drops it).
+    const bool was_ask = listen_ask_;
+    listen_ask_ = false;
     if (mode == "ON" || mode == "CQ") {
-        if (state_ != State::LISTENING) {
+        if (state_ != State::LISTENING || was_ask) {
             modem_.setListen(true);
         }
         listen_enabled_ = true;
         state_ = State::LISTENING;
         emitOK();
+        emitCancelIncoming();
         return;
     }
 
@@ -845,6 +914,32 @@ void TNCSession::cmdListen(std::string_view args) {
     }
     listen_enabled_ = false;
     state_ = State::READY;
+    emitOK();
+    emitCancelIncoming();
+}
+
+// ACCEPT: answer the offered call. The modem answers at once while the caller still listens for
+// its last CONNECT, else on the caller's next one; PENDING now, CONNECTED when the session starts,
+// CANCELPENDING if the caller gives up first.
+void TNCSession::cmdAccept() {
+    if (state_ != State::LISTENING || offered_call_.empty() || !modem_.acceptCall()) {
+        // Nothing offered, or the modem withdrew it a moment ago (its CANCELINCOMING follows).
+        emitWrong();
+        return;
+    }
+    offered_call_.clear();
+    pending_inbound_ = true;
+    emitOK();
+    emitPending();
+}
+
+// REJECT: refuse the offered call (a CONNECT_NAK, at once or on the caller's next CONNECT).
+void TNCSession::cmdReject() {
+    if (state_ != State::LISTENING || offered_call_.empty() || !modem_.rejectCall()) {
+        emitWrong();
+        return;
+    }
+    offered_call_.clear();
     emitOK();
 }
 
@@ -868,6 +963,7 @@ void TNCSession::cmdConnect(std::string_view args) {
     state_ = State::CONNECTING;
     modem_.startConnect(calls[0], calls[1]);
     emitOK();
+    emitCancelIncoming();  // the modem drops a parked call when it places its own
 }
 
 void TNCSession::cmdDisconnect() {

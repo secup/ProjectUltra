@@ -44,6 +44,10 @@ public:
         engine_.setAnswerProbes(answer);
     }
 
+    bool acceptCall() override { return engine_.acceptCall(); }
+    bool rejectCall() override { return engine_.rejectCall(); }
+    void dropParkedCall() override { engine_.dropParkedCall(); }
+
     int connectedAsInitiator() const override { return engine_.connectedAsInitiator(); }
 
     bool connect(const std::string& remote_call) override {
@@ -323,6 +327,9 @@ TNCBridge::TNCBridge(ProtocolEnginePort& engine, gui::AudioEngine& audio)
 void TNCBridge::applyListen(bool on) {
     engine_.setAutoAccept(on);
     engine_.setAnswerProbes(on);
+    if (!on) {
+        engine_.dropParkedCall();  // a call parked under LISTEN ASK is not answered once OFF
+    }
 }
 
 TNCBridge::~TNCBridge() {
@@ -430,6 +437,23 @@ void TNCBridge::setBandwidth(int hz) {
 void TNCBridge::setListen(bool on) {
     applyListen(on);
     state_.store(on ? State::LISTENING : State::READY, std::memory_order_release);
+}
+
+// LISTEN ASK: the station answers probes (a caller finds it) but parks every CONNECT for the host,
+// which answers it with ACCEPT / REJECT (Connection::acceptCall / rejectCall).
+bool TNCBridge::setListenAsk() {
+    engine_.setAutoAccept(false);
+    engine_.setAnswerProbes(true);
+    state_.store(State::LISTENING, std::memory_order_release);
+    return true;
+}
+
+bool TNCBridge::acceptCall() {
+    return engine_.acceptCall();
+}
+
+bool TNCBridge::rejectCall() {
+    return engine_.rejectCall();
 }
 
 void TNCBridge::startConnect(const std::string& src, const std::string& dst) {
@@ -945,7 +969,9 @@ void TNCBridge::onFileReceived(const std::string& path, bool success,
 }
 
 void TNCBridge::onIncomingCall(const std::string& peer) {
-    {
+    // An empty name withdraws the parked call (Connection::IncomingCallCallback); it may follow the
+    // CONNECTED of the session that answered it, whose peer must stay recorded.
+    if (!peer.empty()) {
         std::lock_guard<std::mutex> lock(state_mutex_);
         remote_call_ = peer;
         inbound_pending_ = true;

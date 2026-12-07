@@ -22,6 +22,9 @@
 #include <filesystem>
 #include <system_error>
 #include <algorithm>
+#include <cstring>
+#include <string>
+#include <vector>
 
 using namespace ultra::protocol;
 using ultra::Bytes;
@@ -998,7 +1001,7 @@ bool test_crossed_disconnect_converges_without_acks() {
 }
 
 bool test_manual_accept() {
-    TEST("Manual call accept/reject");
+    TEST("Manual call accept: a full handshake, both ends on PHY_MASK_V1");
 
     ConnectionConfig config;
     config.auto_accept = false;
@@ -1009,26 +1012,314 @@ bool test_manual_accept() {
     stationA.setLocalCallsign("W1ABC");
     stationB.setLocalCallsign("K2DEF");
 
-    bool incoming_call = false;
-    std::string incoming_from;
-
-    stationB.setIncomingCallCallback([&](const std::string& from) {
-        incoming_call = true;
-        incoming_from = from;
-    });
+    std::vector<std::string> notices;
+    stationB.setIncomingCallCallback([&](const std::string& from) { notices.push_back(from); });
 
     SimulatedChannel channel(stationA, stationB);
 
     stationA.connect("K2DEF");
     channel.run(30, 100);
 
-    if (!incoming_call) FAIL("No incoming call notification");
+    if (notices != std::vector<std::string>{"W1ABC"}) FAIL("expected one incoming-call notice");
+    if (stationB.isConnected()) FAIL("B answered before its operator");
 
-    stationB.acceptCall();
+    if (!stationB.acceptCall()) FAIL("acceptCall refused a parked call");
     channel.run(30, 100);
 
     if (!stationA.isConnected()) FAIL("A not connected after accept");
     if (!stationB.isConnected()) FAIL("B not connected after accept");
+    // BUG-MANUAL-ACCEPT-DIVERGED: the old manual CONNECT_ACK never carried PHY_MASK_V1, so the
+    // initiator ran one interleaver and the responder the other.
+    if (!stationA.isPhyMaskV1Negotiated() || !stationB.isPhyMaskV1Negotiated()) {
+        FAIL("the two ends disagree on PHY_MASK_V1 after a manual accept");
+    }
+    if (notices != std::vector<std::string>{"W1ABC", ""}) {
+        FAIL("the prompt was not withdrawn after the answer");
+    }
+    if (stationB.hasParkedCall()) FAIL("the answered call is still parked");
+
+    PASS();
+    return true;
+}
+
+// A caller's CONNECT as Connection::sendFullConnect builds it; hash_only leaves the callsign off.
+Bytes callerConnect(const std::string& src, const std::string& dst, bool hash_only = false) {
+    const ConnectionConfig defaults;
+    auto frame = v2::ConnectFrame::makeConnect(src, dst, defaults.mode_capabilities,
+                                               static_cast<uint8_t>(defaults.preferred_mode),
+                                               static_cast<uint8_t>(defaults.forced_modulation),
+                                               static_cast<uint8_t>(defaults.forced_code_rate));
+    if (hash_only) {
+        std::memset(frame.src_callsign, 0, sizeof(frame.src_callsign));
+    }
+    return frame.serialize();
+}
+
+std::string hashName(const std::string& call) {
+    char name[16];
+    std::snprintf(name, sizeof(name), "0x%06X", static_cast<unsigned>(v2::hashCallsign(call)));
+    return name;
+}
+
+// One answering station on its own: what it keys and what its operator is told.
+struct AnsweringStation {
+    static ConnectionConfig configFor(bool auto_accept) {
+        ConnectionConfig config;
+        config.auto_accept = auto_accept;
+        return config;
+    }
+
+    explicit AnsweringStation(bool auto_accept) : engine(configFor(auto_accept)) {
+        engine.setLocalCallsign("K2DEF");
+        engine.setChannelQuality(20.0f, 0.50f, ultra::SNRSource::MCDPSK_IN_BAND,
+                                 /*data_aided=*/true);
+        engine.setTxDataCallback([this](const Bytes& data, bool) {
+            ++frames_keyed;
+            if (auto frame = v2::ConnectFrame::deserialize(data)) {
+                answers.push_back(*frame);
+                events.push_back(std::string("tx ") + v2::frameTypeToString(frame->type));
+            }
+        });
+        engine.setIncomingCallCallback([this](const std::string& from) { notices.push_back(from); });
+        engine.setConnectionChangedCallback([this](ConnectionState state, const std::string&) {
+            if (state == ConnectionState::CONNECTED) {
+                events.push_back("CONNECTED");
+            }
+        });
+    }
+
+    // The operator's answer, keyed (as an automatic answer is) on the engine's next tick.
+    bool accept() {
+        const bool taken = engine.acceptCall();
+        engine.tick(0);
+        return taken;
+    }
+    bool reject() {
+        const bool taken = engine.rejectCall();
+        engine.tick(0);
+        return taken;
+    }
+
+    void hear(const Bytes& frame) {
+        engine.onRxData(frame);
+        engine.tick(0);  // keys what the reception queued
+    }
+
+    void wait(uint32_t ms) {
+        for (uint32_t t = 0; t < ms; t += 100) {
+            engine.tick(std::min<uint32_t>(100u, ms - t));
+        }
+    }
+
+    ProtocolEngine engine;
+    std::vector<v2::ConnectFrame> answers;  // CONNECT_ACK / CONNECT_NAK keyed
+    int frames_keyed = 0;
+    std::vector<std::string> notices;       // incoming-call callback ("" = withdrawn)
+    std::vector<std::string> events;        // "CONNECTED" and "tx <frame type>", in order
+};
+
+bool test_manual_accept_answers_like_auto_accept() {
+    TEST("Manual accept answers a CONNECT exactly as auto-accept does");
+
+    const Bytes connect = callerConnect("W1ABC", "K2DEF");
+    AnsweringStation automatic(true);
+    AnsweringStation manual(false);
+    automatic.hear(connect);
+    manual.hear(connect);
+
+    if (automatic.answers.size() != 1 ||
+        automatic.answers[0].type != v2::FrameType::CONNECT_ACK) {
+        FAIL("auto-accept did not answer with one CONNECT_ACK");
+    }
+    if (manual.frames_keyed != 0) FAIL("manual accept keyed before its operator answered");
+    if (manual.notices != std::vector<std::string>{"W1ABC"}) FAIL("expected one notice, W1ABC");
+    if (manual.engine.isPhyMaskV1Negotiated()) FAIL("PHY_MASK_V1 set while the call is parked");
+
+    manual.wait(1000);
+    if (!manual.accept()) FAIL("acceptCall refused a parked call");
+    if (manual.answers.size() != 1 || manual.answers[0].type != v2::FrameType::CONNECT_ACK) {
+        FAIL("an accept inside the window did not answer at once with one CONNECT_ACK");
+    }
+
+    const auto& a = automatic.answers[0];
+    const auto& m = manual.answers[0];
+    if (m.dst_hash != a.dst_hash || m.dst_hash != v2::hashCallsign("W1ABC")) {
+        FAIL("CONNECT_ACK addressed to another station");
+    }
+    if (m.negotiated_mode != a.negotiated_mode) FAIL("waveform differs from auto-accept");
+    if (m.initial_modulation != a.initial_modulation) FAIL("modulation differs from auto-accept");
+    if (m.initial_code_rate != a.initial_code_rate) FAIL("code rate differs from auto-accept");
+    if (m.data_frame_cw_count != a.data_frame_cw_count) FAIL("cw count differs from auto-accept");
+    if (m.ladder_rung_id != a.ladder_rung_id) FAIL("rung id differs from auto-accept");
+    if (!a.phy_mask_v1_capability || !m.phy_mask_v1_capability) {
+        FAIL("CONNECT_ACK without PHY_MASK_V1");
+    }
+    if (!automatic.engine.isPhyMaskV1Negotiated() || !manual.engine.isPhyMaskV1Negotiated()) {
+        FAIL("responder did not negotiate PHY_MASK_V1");
+    }
+    if (manual.engine.getState() != automatic.engine.getState()) {
+        FAIL("manual accept left the responder in another state");
+    }
+    if (manual.notices != std::vector<std::string>{"W1ABC", ""}) {
+        FAIL("the prompt was not withdrawn after the answer");
+    }
+    // The CONNECT_ACK leaves once the responder is CONNECTED, as auto-accept's does. Keyed before,
+    // the GUI's pre-connection carrier sense held it and dropped it as a stale probe.
+    const std::vector<std::string> order{"CONNECTED", "tx CONNECT_ACK"};
+    if (automatic.events != order) FAIL("auto-accept: CONNECTED, then the CONNECT_ACK");
+    if (manual.events != order) FAIL("manual accept keyed its CONNECT_ACK before CONNECTED");
+
+    PASS();
+    return true;
+}
+
+bool test_manual_accept_hash_only_caller() {
+    TEST("A hash-only CONNECT is accepted and rejected by its hash");
+
+    const Bytes connect = callerConnect("W1ABC", "K2DEF", /*hash_only=*/true);
+    const uint32_t caller_hash = v2::hashCallsign("W1ABC");
+
+    AnsweringStation accepting(false);
+    accepting.hear(connect);
+    if (accepting.notices != std::vector<std::string>{hashName("W1ABC")}) {
+        FAIL("a hash-only caller must be shown by its hash");
+    }
+    if (!accepting.accept()) FAIL("acceptCall refused a hash-only call");
+    if (accepting.answers.size() != 1 ||
+        accepting.answers[0].type != v2::FrameType::CONNECT_ACK ||
+        accepting.answers[0].dst_hash != caller_hash) {
+        FAIL("the CONNECT_ACK must go to the caller's hash (was \"REMOTE\")");
+    }
+
+    AnsweringStation rejecting(false);
+    rejecting.hear(connect);
+    if (!rejecting.reject()) FAIL("rejectCall refused a hash-only call");
+    if (rejecting.answers.size() != 1 ||
+        rejecting.answers[0].type != v2::FrameType::CONNECT_NAK ||
+        rejecting.answers[0].dst_hash != caller_hash) {
+        FAIL("the CONNECT_NAK must go to the caller's hash");
+    }
+    if (rejecting.engine.isConnected() || rejecting.engine.hasParkedCall()) {
+        FAIL("a rejected call left a session or a parked call");
+    }
+    if (rejecting.notices != std::vector<std::string>{hashName("W1ABC"), ""}) {
+        FAIL("the prompt was not withdrawn after the reject");
+    }
+
+    PASS();
+    return true;
+}
+
+bool test_manual_accept_answer_window() {
+    TEST("Manual accept: at once inside the caller's window, else on its next CONNECT");
+
+    const Bytes connect = callerConnect("W1ABC", "K2DEF");
+    AnsweringStation now(false);
+    const uint32_t window_ms = now.engine.parkedCallAnswerWindowMs();
+    const uint32_t limit_ms = now.engine.parkedCallSilenceLimitMs();
+    // interval - 3A with interval = 4A + 30: one handshake frame plus a poll (~5 s wideband).
+    if (window_ms < 1000 || window_ms >= limit_ms) FAIL("implausible answer window");
+
+    now.hear(connect);
+    now.wait(window_ms - 100);
+    now.hear(connect);  // a retry while the operator decides: no second prompt
+    if (now.notices.size() != 1) FAIL("a retry of the parked call prompted again");
+    if (!now.accept() || now.answers.size() != 1) {
+        FAIL("an accept inside the window must answer at once");
+    }
+
+    for (const bool accept : {true, false}) {
+        AnsweringStation late(false);
+        late.hear(connect);
+        late.wait(window_ms + 200);
+        const bool decided = accept ? late.accept() : late.reject();
+        if (!decided) FAIL("the decision on a parked call was refused");
+        late.wait(5000);
+        if (late.frames_keyed != 0) {
+            FAIL("an answer past the window keyed while the caller may be keying its retry");
+        }
+        if (!late.engine.hasParkedCall()) FAIL("the decided call must wait for the next CONNECT");
+        late.hear(connect);  // the caller's retry
+        const auto expected =
+            accept ? v2::FrameType::CONNECT_ACK : v2::FrameType::CONNECT_NAK;
+        if (late.answers.size() != 1 || late.answers[0].type != expected) {
+            FAIL("the decision was not keyed on the caller's next CONNECT");
+        }
+        if (late.notices != std::vector<std::string>{"W1ABC", ""}) {
+            FAIL("expected the prompt, then its withdrawal");
+        }
+    }
+
+    PASS();
+    return true;
+}
+
+bool test_manual_accept_parked_call_expires() {
+    TEST("A parked call whose caller falls silent is withdrawn");
+
+    const Bytes connect = callerConnect("W1ABC", "K2DEF");
+    AnsweringStation station(false);
+    const uint32_t limit_ms = station.engine.parkedCallSilenceLimitMs();
+    station.hear(connect);
+    station.wait(limit_ms - 1000);
+    station.hear(connect);  // a retry restarts the silence
+    station.wait(limit_ms - 1000);
+    if (!station.engine.hasParkedCall()) FAIL("a call whose caller still retries was dropped");
+    station.wait(2000);
+    if (station.engine.hasParkedCall()) FAIL("a call silent past the limit is still parked");
+    if (station.notices != std::vector<std::string>{"W1ABC", ""}) {
+        FAIL("an expired call must be withdrawn with an empty notice");
+    }
+    if (station.accept()) FAIL("acceptCall took an expired call");
+    if (station.frames_keyed != 0) FAIL("an expired call keyed something");
+
+    PASS();
+    return true;
+}
+
+bool test_manual_accept_one_call_at_a_time() {
+    TEST("A second caller is not answered while a call waits for the operator");
+
+    AnsweringStation station(false);
+    station.hear(callerConnect("W1ABC", "K2DEF"));
+    station.hear(callerConnect("N3XYZ", "K2DEF"));
+    if (station.frames_keyed != 0) FAIL("the second caller was answered");
+    if (station.notices != std::vector<std::string>{"W1ABC"}) FAIL("the second caller prompted");
+    if (!station.accept()) FAIL("acceptCall refused the first call");
+    if (station.answers.size() != 1 ||
+        station.answers[0].dst_hash != v2::hashCallsign("W1ABC")) {
+        FAIL("the accept must answer the first caller");
+    }
+
+    PASS();
+    return true;
+}
+
+bool test_manual_accept_withdrawn_by_own_call_or_auto_accept() {
+    TEST("A parked call is withdrawn by our own call, answered when auto-accept returns");
+
+    const Bytes connect = callerConnect("W1ABC", "K2DEF");
+    AnsweringStation calling(false);
+    calling.hear(connect);
+    if (!calling.engine.connect("N3XYZ")) FAIL("connect() refused");
+    if (calling.engine.hasParkedCall()) FAIL("connect() kept the parked call");
+    if (calling.notices != std::vector<std::string>{"W1ABC", ""}) {
+        FAIL("connect() must withdraw the prompt");
+    }
+    if (calling.accept()) FAIL("acceptCall took a withdrawn call");
+
+    AnsweringStation turned_on(false);
+    turned_on.hear(connect);
+    turned_on.engine.setAutoAccept(true);
+    turned_on.hear(connect);  // the caller's retry, answered by auto-accept
+    if (turned_on.answers.size() != 1 ||
+        turned_on.answers[0].type != v2::FrameType::CONNECT_ACK) {
+        FAIL("auto-accept did not answer the retry");
+    }
+    if (turned_on.engine.hasParkedCall() ||
+        turned_on.notices != std::vector<std::string>{"W1ABC", ""}) {
+        FAIL("the call answered automatically must leave no prompt");
+    }
 
     PASS();
     return true;
@@ -1663,6 +1954,12 @@ int main() {
     test_teardown_purges_earlier_deferred_protocol_tx();
     test_crossed_disconnect_converges_without_acks();
     test_manual_accept();
+    test_manual_accept_answers_like_auto_accept();
+    test_manual_accept_hash_only_caller();
+    test_manual_accept_answer_window();
+    test_manual_accept_parked_call_expires();
+    test_manual_accept_one_call_at_a_time();
+    test_manual_accept_withdrawn_by_own_call_or_auto_accept();
 
     std::cout << "\nCapability Negotiation:\n";
     test_phy_mask_v1_negotiation();

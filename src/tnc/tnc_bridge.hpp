@@ -49,6 +49,10 @@ public:
     virtual std::string getLocalCallsign() const = 0;
     virtual void setAutoAccept(bool auto_accept) = 0;
     virtual void setAnswerProbes(bool answer) { (void)answer; }
+    // The operator's answer to a parked call (auto-accept off). Defaults for fakes: nothing parked.
+    virtual bool acceptCall() { return false; }
+    virtual bool rejectCall() { return false; }
+    virtual void dropParkedCall() {}
     // 1 initiator / 0 responder of the session that reached CONNECTED, -1 unknown. Lock-free.
     virtual int connectedAsInitiator() const { return -1; }
     virtual bool connect(const std::string& remote_call) = 0;
@@ -122,6 +126,9 @@ public:
     void setMyCall(const std::vector<std::string>& calls) override;
     void setBandwidth(int hz) override;
     void setListen(bool on) override;
+    bool setListenAsk() override;
+    bool acceptCall() override;
+    bool rejectCall() override;
     void applyListen(bool on);
     void startConnect(const std::string& src, const std::string& dst) override;
     void disconnect() override;

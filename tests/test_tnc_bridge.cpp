@@ -70,6 +70,19 @@ struct FakeProtocolEngine : ProtocolEnginePort {
         auto_accept = enabled;
     }
 
+    int accept_calls = 0;
+    int reject_calls = 0;
+    int drop_parked_calls = 0;
+    bool acceptCall() override {
+        ++accept_calls;
+        return true;
+    }
+    bool rejectCall() override {
+        ++reject_calls;
+        return true;
+    }
+    void dropParkedCall() override { ++drop_parked_calls; }
+
     bool connect(const std::string& remote) override {
         ++connect_calls;
         remote_call = remote;
@@ -520,6 +533,39 @@ int main() {
         h.bridge.start();
         h.engine.emitIncoming("VK2CALL");
         expect(h.sink.incoming == std::vector<std::string>({"VK2CALL"}), "incoming call mismatch");
+    });
+
+    runner.run("LISTEN ASK answers probes but parks calls for the host", [] {
+        Harness h;
+        h.engine.state = ConnectionState::DISCONNECTED;
+        expect(h.bridge.setListenAsk(), "the real bridge supports LISTEN ASK");
+        expect(!h.engine.auto_accept, "LISTEN ASK must not auto-accept");
+        expect(h.engine.answer_probes, "LISTEN ASK must answer PING probes (callers find us)");
+        expect(h.bridge.getState() == ultra::tnc::State::LISTENING, "state should be LISTENING");
+        expect(h.bridge.acceptCall() && h.engine.accept_calls == 1, "ACCEPT reaches the engine");
+        expect(h.bridge.rejectCall() && h.engine.reject_calls == 1, "REJECT reaches the engine");
+    });
+
+    runner.run("LISTEN OFF drops a call parked under LISTEN ASK", [] {
+        Harness h;
+        const int before = h.engine.drop_parked_calls;
+        h.bridge.setListenAsk();
+        h.bridge.setListen(true);
+        expect(h.engine.drop_parked_calls == before, "LISTEN ON keeps the call (answers it itself)");
+        h.bridge.setListen(false);
+        expect(h.engine.drop_parked_calls == before + 1, "LISTEN OFF must drop the parked call");
+    });
+
+    runner.run("a withdrawn parked call reaches the host without losing the peer", [] {
+        Harness h;
+        h.bridge.start();
+        h.engine.emitIncoming("VK2CALL");
+        h.engine.emitConnection(ConnectionState::CONNECTED, "VK2CALL");
+        h.engine.emitIncoming("");  // the engine's withdrawal after it answered
+        expect(h.sink.incoming == std::vector<std::string>({"VK2CALL", ""}),
+               "the withdrawal must reach the session");
+        expect(h.sink.connected.size() == 1 && h.sink.connected[0].src == "VK2CALL",
+               "the inbound CONNECTED must name the caller first");
     });
 
     runner.run("AudioEngine queue transition posts PTT on and tail-delayed off", [] {

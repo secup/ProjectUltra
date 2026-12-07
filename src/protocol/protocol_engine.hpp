@@ -56,6 +56,8 @@ public:
     using MessageTxStatusCallback = Connection::MessageTxStatusCallback;
     using ConnectionChangedCallback = std::function<void(ConnectionState state, const std::string& remote)>;
     using DisconnectTeardownCallback = Connection::DisconnectTeardownCallback;
+    // Connection::IncomingCallCallback: a call parked for the operator (auto-accept off); an EMPTY
+    // name means the parked call was withdrawn (expired, answered, rejected, superseded).
     using IncomingCallCallback = std::function<void(const std::string& from)>;
     using PeerClosedCallback = Connection::PeerClosedCallback;
     using LocalCloseCallback = Connection::LocalCloseCallback;
@@ -113,8 +115,14 @@ public:
     // --- Connection Control ---
 
     bool connect(const std::string& remote_call);
-    void acceptCall();
-    void rejectCall();
+    // The operator's answer to the parked call (Connection::acceptCall / rejectCall); false when
+    // no call is parked. Its frame is keyed on the next tick(), as an automatic answer is.
+    bool acceptCall();
+    bool rejectCall();
+    bool hasParkedCall() const;
+    void dropParkedCall();
+    uint32_t parkedCallAnswerWindowMs() const;
+    uint32_t parkedCallSilenceLimitMs() const;
     void disconnect();
     void abort();  // hard abort: TX stopped, DISCONNECTED in any state (Connection::abort)
     void abortTxNow();

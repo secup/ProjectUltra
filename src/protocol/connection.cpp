@@ -465,6 +465,8 @@ void Connection::tick(uint32_t elapsed_ms) {
         (ms_since_fading_update_ > 0x7FFFFFFF - elapsed_ms)
             ? 0x7FFFFFFF
             : ms_since_fading_update_ + elapsed_ms;
+    // A call parked for the operator ages on the same clock (DISCONNECTED only; nothing else parks).
+    tickParkedCall(elapsed_ms);
 
     switch (state_) {
         case ConnectionState::PROBING:
@@ -1311,6 +1313,7 @@ void Connection::reset() {
     handshake_confirmed_ = false;
     setPhyMaskV1Negotiated(false);
     remote_call_.clear();
+    releaseParkedCall("connection reset");
     pending_remote_call_.clear();
     timeout_remaining_ms_ = 0;
     connect_retry_count_ = 0;

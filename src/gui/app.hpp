@@ -62,7 +62,11 @@ public:
         // deterministic CI gate — wall-clock paced; cli_simulator keeps that role.
         std::string auto_connect;             // peer callsign to initiate a connection to
         int connect_delay_sec = 0;            // wait N s after startup before auto-connecting
-        bool auto_accept = false;             // auto-accept the first incoming call
+        bool auto_accept = false;             // scripted Accept of an incoming call's prompt
+        // --ask-before-accept: this run asks before accepting calls (as the setting, never saved);
+        // --auto-accept then clicks Accept accept_delay_ms after the prompt appears.
+        bool ask_before_accept = false;
+        int accept_delay_ms = 0;
         int vox_delay_ms = -1;                // --vox-delay-ms: overrides the setting (-1 = setting)
         std::string auto_send_file;           // file to send once CONNECTED (fires once)
         std::string auto_send_message;        // message to send once CONNECTED (fires once)
@@ -347,7 +351,11 @@ private:
     std::mutex ptt_driver_mutex_;
     uint32_t cat_frequency_next_open_attempt_ms_ = 0;
     char remote_callsign_[16] = "";
-    std::string pending_incoming_call_;  // Callsign of incoming caller
+    std::string pending_incoming_call_;  // Callsign of incoming caller (empty: no prompt)
+    uint32_t pending_incoming_call_since_ms_ = 0;  // SDL ticks when the prompt appeared
+    // Ask before accepting calls (the setting, or --ask-before-accept for this run): the protocol's
+    // auto-accept off, every call waits for Accept / Reject.
+    void applyCallAcceptance();
     uint32_t last_tick_time_ = 0;
 
     // File transfer state

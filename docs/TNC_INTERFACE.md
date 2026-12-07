@@ -42,7 +42,8 @@ The TNC shell accepts the Phase 1/2 command set:
 
 - `VERSION`
 - `MYCALL <call> [secondary...]`
-- `LISTEN ON|OFF|CQ`
+- `LISTEN ON|OFF|CQ|ASK` (`ASK`: ProjectUltra extension, see "Asking before accepting a call")
+- `ACCEPT`, `REJECT` (ProjectUltra extensions, with `LISTEN ASK`)
 - `CONNECT <src> <dst>`
 - `DISCONNECT`
 - `ABORT`
@@ -142,7 +143,7 @@ Hello back
 ```
 
 It listens for calls from the start. Type a line to send it to the connected station; commands are
-`/connect CALL`, `/disconnect`, `/listen on|off`, `/send PATH` (a file), `/mycall CALL`, `/status`,
+`/connect CALL`, `/disconnect`, `/listen on|off|ask`, `/accept`, `/reject`, `/send PATH` (a file), `/mycall CALL`, `/status`,
 `/abort`, `/raw LINE` (any TNC command below) and `/quit` (disconnects first). Logs go to the file
 printed at start (or `--log-file`). The command port stays open: a host program that connects runs
 the TNC until it disconnects, then the console takes over again with its own callsign and listen
@@ -199,8 +200,30 @@ VERSION 0.6.4.1
   data, and retry.
 - **PENDING** arrives with `CONNECTED` on an inbound call: the CONNECT is the first frame that names
   this station (a PING probe carries no callsign), and a listening TNC accepts it at once.
+- **LISTEN ASK**: see below; `LISTEN ON`, `OFF` and `CQ` behave as described above.
 - **DISCONNECT** during call setup cancels the attempt: `OK`, then `DISCONNECTED`.
 - **STATS** outside a session reports `rate=none mod=none mode=none snr=none bps=0`.
+
+## Asking before accepting a call (LISTEN ASK)
+
+`LISTEN ASK` (ProjectUltra extension) listens like `LISTEN ON` - it answers PING probes, so callers
+find the station - but the host decides on each call:
+
+| Line | Direction | Meaning |
+|---|---|---|
+| `LISTEN ASK` | host -> TNC | `OK`; every call now waits for the host. `WRONG` while connected or calling |
+| `INCOMING <call>` | TNC -> host | a station is calling: its callsign, or `0x` and its 6-hex-digit hash when its CONNECT carried no callsign |
+| `ACCEPT` | host -> TNC | `OK`, `PENDING`, then `CONNECTED ...` when the session starts (`CANCELPENDING` if the caller gives up first) |
+| `REJECT` | host -> TNC | `OK`; the caller is refused (CONNECT_NAK) |
+| `CANCELINCOMING <call>` | TNC -> host | the offered call is gone without an answer: the caller stopped calling, or the host's `LISTEN ON/OFF/CQ` or `CONNECT` voided it |
+
+`ACCEPT` and `REJECT` reply `WRONG` when no call is offered. One call is offered at a time; another
+station calling meanwhile is not answered (it keeps retrying). The caller is answered at once when
+the host decides within about 5 s of its last CONNECT (wideband; ~9 s at 500 Hz): after that the
+caller may already be keying its next CONNECT, so the answer goes when that one is received - up to
+about 30 s later. A call whose caller is silent for about 55 s (no CONNECT retry) is withdrawn with
+`CANCELINCOMING`. `LISTEN ON` answers the next CONNECT of a call still offered by itself; `LISTEN OFF`
+drops it. After a session the TNC returns to `LISTEN ASK`.
 
 ## Testing
 

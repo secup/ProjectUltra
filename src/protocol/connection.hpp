@@ -57,6 +57,8 @@ struct ConnectionConfig {
     ARQConfig arq;
     uint32_t disconnect_timeout_ms = 30000;
     int connect_retries = 10;  // Robust MC-DPSK control attempts
+    // Answer an inbound CONNECT at once. Off ("Ask before accepting calls", TNC LISTEN ASK): the
+    // CONNECT is parked and the operator answers it with acceptCall() / rejectCall().
     bool auto_accept = true;
     // Answer a PING probe with a PONG. A station that takes no calls must not key its
     // transmitter for one: a TNC host's LISTEN OFF clears this with auto_accept
@@ -156,6 +158,11 @@ public:
         bool binary = false;  // a binary block (sendBinary), not a text message (sendMessage)
     };
     using MessageTxStatusCallback = std::function<void(const MessageTxStatusEvent& event)>;
+    // A call parked for the operator (auto_accept off). remote_call is the caller's callsign, or
+    // its hash as "0x" + 6 hex digits for a hash-only CONNECT. An EMPTY remote_call means the
+    // parked call was withdrawn - expired (the caller stopped retrying), answered, rejected, or
+    // dropped by this station's own call or a session reset: the front end clears its prompt.
+    // Its retries of the same CONNECT notify nothing.
     using IncomingCallCallback = std::function<void(const std::string& remote_call)>;
     // The peer closed the session: its DISCONNECT arrived and this station entered its re-ACK grace.
     // The session is over for the host now; the grace only answers a retransmitted DISCONNECT.
@@ -193,8 +200,21 @@ public:
     // --- Connection Control ---
 
     bool connect(const std::string& remote_call);
-    void acceptCall();
-    void rejectCall();
+    // The operator's answer to the parked call (auto_accept off). While the caller still listens
+    // for the CONNECT it last sent (parkedCallAnswerWindowMs) the answer goes at once, through the
+    // auto-accept answer path (accept) or as a CONNECT_NAK by hash (reject); later it waits for
+    // the caller's next CONNECT and answers that on reception, as auto-accept does. False when no
+    // call is parked.
+    bool acceptCall();
+    bool rejectCall();
+    // How long after hearing a parked CONNECT an answer still reaches its caller before the
+    // caller's next retry, and how long the caller may stay silent before the parked call is taken
+    // as abandoned (connection_session.cpp derives both from the CONNECT retry timing).
+    uint32_t parkedCallAnswerWindowMs() const;
+    uint32_t parkedCallSilenceLimitMs() const;
+    bool hasParkedCall() const { return parked_call_.has_value(); }
+    // The station stops taking calls (TNC LISTEN OFF): a parked call is dropped unanswered.
+    void dropParkedCall() { releaseParkedCall("this station stopped taking calls"); }
     void disconnect();
     void abort();  // hard: no DISCONNECT handshake, DISCONNECTED in any state
     void abortTxNow();
@@ -873,10 +893,20 @@ private:
     uint32_t remote_hash_ = 0;
     uint32_t pending_remote_hash_ = 0;
 
-    // Pending forced modes from incoming CONNECT (for manual accept flow)
-    Modulation pending_forced_modulation_ = Modulation::AUTO;
-    CodeRate pending_forced_code_rate_ = CodeRate::AUTO;
-    uint8_t pending_forced_cw_count_ = 0;  // 0 = AUTO (responder chooses)
+    // An inbound CONNECT waiting for the operator (auto_accept off). The whole frame is kept and
+    // answered through the auto-accept path (answerInboundConnect), so a manual answer cannot drift
+    // from an automatic one. pending_remote_call_ / pending_remote_hash_ name its caller while it
+    // is parked (frames are resolved and teardown is gated by them).
+    struct ParkedCall {
+        enum class Decision : uint8_t { PENDING, ACCEPT, REJECT };
+        v2::ConnectFrame frame;       // the caller's latest CONNECT (its retries refresh it)
+        std::string src_call;         // empty = a hash-only CONNECT
+        uint32_t since_heard_ms = 0;  // modem time since that CONNECT was received
+        // ACCEPT / REJECT: the operator answered after the caller stopped listening for the CONNECT
+        // it had sent; the answer goes on reception of its next one.
+        Decision decision = Decision::PENDING;
+    };
+    std::optional<ParkedCall> parked_call_;
 
     // Exact operator fields placed in our outbound CONNECT.  Environment forces are
     // resolved into the wire request here (they do not otherwise live in config_), and
@@ -1797,8 +1827,23 @@ private:
         bool forced_rung = false;
     };
     bool admitInboundConnect(const v2::ConnectFrame& frame, const std::string& src_call);
+    // The one answer to an admitted CONNECT, for auto-accept and the operator's accept alike: the
+    // session's MODE_CHANGE dedup reset, the peer's capabilities and preference, PHY_MASK_V1, then
+    // answerConnect.
+    void answerInboundConnect(const v2::ConnectFrame& frame, const std::string& src_call);
     void answerConnect(const v2::ConnectFrame& frame, const std::string& src_call,
                        uint8_t remote_caps, WaveformMode remote_pref);
+    // Manual accept (connection_session.cpp): an admitted CONNECT with auto_accept off is parked
+    // (parkInboundConnect); the operator's decision (decideParkedCall) is answered at once while
+    // the caller listens (answerParkedCallNow), else on its next CONNECT. tickParkedCall ages it and
+    // drops a call whose caller fell silent; releaseParkedCall clears it and tells the front end
+    // (an empty name).
+    void parkInboundConnect(const v2::ConnectFrame& frame, const std::string& src_call);
+    bool decideParkedCall(ParkedCall::Decision decision);
+    void answerParkedCallNow(ParkedCall::Decision decision);
+    void tickParkedCall(uint32_t elapsed_ms);
+    void releaseParkedCall(const char* why);
+    static std::string callDisplayName(const std::string& src_call, uint32_t src_hash);
     ConnectEntryPick readConnectEntryInputs(const v2::ConnectFrame& frame, uint8_t remote_caps,
                                             WaveformMode remote_pref);
     void negotiateConnectWaveform(const ConnectEntryPick& p, uint8_t remote_caps,
@@ -1912,30 +1957,6 @@ private:
     void sendFullConnect();  // Send full CONNECT frame after successful PING/PONG
     void cancelOutboundProbe();
     void cancelOutboundConnect();
-    // acceptCall's steps (connection_session.cpp): the operator's manual accept of a pending
-    // CONNECT. readManualAcceptReading takes the handshake's pooled reading; the next steps
-    // build the entry rung on it in order, then commit it and send the CONNECT_ACK.
-    struct ManualAcceptPick {
-        float snr_db = 0.0f;
-        float entry_fading = 0.0f;
-        float accept_selection_snr_db = 0.0f;
-        // Check if initiator forced specific modes (0xFF = AUTO, else forced)
-        Modulation rec_mod = Modulation::AUTO;
-        CodeRate rec_rate = CodeRate::AUTO;
-        bool environment_forced_rung = false;  // this station's environment force
-        uint8_t automatic_latent_seed_rung = kRungIdxNone;
-        bool forced_rung = false;
-        LadderRungId rung_id = LadderRungId::UNKNOWN;
-    };
-    ManualAcceptPick readManualAcceptReading();
-    void recommendManualAcceptRung(ManualAcceptPick& p);
-    void applyManualAcceptOperatorProfile(ManualAcceptPick& p);
-    void capManualAcceptFirstGroupRung(ManualAcceptPick& p);
-    void applyInitiatorForcedRung(ManualAcceptPick& p);
-    void seedManualAcceptLatentRung(ManualAcceptPick& p);
-    void commitManualAcceptDataMode(ManualAcceptPick& p);
-    uint32_t sendManualAcceptConnectAck(const ManualAcceptPick& p);
-
     // forced_mod: a forced data modulation (the CONNECT's, else this station's environment) names the
     // waveform family where no waveform preference stands.
     WaveformMode negotiateMode(uint8_t remote_caps, WaveformMode remote_pref,

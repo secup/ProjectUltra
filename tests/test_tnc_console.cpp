@@ -55,6 +55,9 @@ int main() {
     expectCommands("/disconnect", "N0CALL", {"DISCONNECT"});
     expectCommands("/listen off", "N0CALL", {"LISTEN OFF"});
     expectCommands("/LISTEN on", "N0CALL", {"LISTEN ON"});
+    expectCommands("/listen ask", "N0CALL", {"LISTEN ASK"});
+    expectCommands("/accept", "N0CALL", {"ACCEPT"});
+    expectCommands("/Reject", "N0CALL", {"REJECT"});
     expectCommands("/send /tmp/a b.txt", "N0CALL", {"SENDFILE \"/tmp/a b.txt\""});
     expectCommands("/send \"/tmp/q.txt\"", "N0CALL", {"SENDFILE \"/tmp/q.txt\""});
     expectCommands("/mycall k1abc", "N0CALL", {"MYCALL K1ABC"});
@@ -81,6 +84,8 @@ int main() {
                  "*** Connected to W1AW - type to chat, /disconnect to end");
     expectFormat("DISCONNECTED\r", "N0CALL", "*** Disconnected");
     expectFormat("PENDING\r", "N0CALL", "*** Incoming call...");
+    expectFormat("INCOMING W1AW\r", "N0CALL", "*** W1AW is calling - /accept or /reject");
+    expectFormat("CANCELINCOMING W1AW\r", "N0CALL", "*** W1AW is no longer calling");
     expectFormat("MSG DELIVERED 3\r", "N0CALL", "  [delivered]");
     expectFormat("MSG FAILED 3\r", "N0CALL", "  [NOT delivered - the session ended first]");
     expectFormat("BITRATE (0) 550 BPS\r", "N0CALL", "  [link: 550 bps]");

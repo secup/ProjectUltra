@@ -36,6 +36,9 @@ struct AppSettings {
     char callsign[16] = "N0CALL";  // Standard placeholder callsign
     char grid_square[8] = "";      // Maidenhead locator
     char name[32] = "";
+    // Ask before accepting calls: an incoming call waits for the operator's Accept / Reject
+    // instead of being answered at once (the protocol's auto-accept off).
+    bool ask_before_accepting_calls = false;
 
     // Radio/PTT settings
     char rig_model[32] = "None";
@@ -121,6 +124,11 @@ public:
     using FilterChangedCallback = std::function<void(bool enabled, float center, float bw, int taps)>;
     void setFilterChangedCallback(FilterChangedCallback cb) { on_filter_changed_ = cb; }
 
+    using AskBeforeAcceptChangedCallback = std::function<void(bool ask)>;
+    void setAskBeforeAcceptChangedCallback(AskBeforeAcceptChangedCallback cb) {
+        on_ask_before_accept_changed_ = cb;
+    }
+
     using PaprReductionChangedCallback = std::function<void(bool enabled)>;
     void setPaprReductionChangedCallback(PaprReductionChangedCallback cb) {
         on_papr_reduction_changed_ = cb;
@@ -150,6 +158,7 @@ private:
     AudioResetCallback on_audio_reset_;
     ClosedCallback on_closed_;
     FilterChangedCallback on_filter_changed_;
+    AskBeforeAcceptChangedCallback on_ask_before_accept_changed_;
     PaprReductionChangedCallback on_papr_reduction_changed_;
     ReceiveDirChangedCallback on_receive_dir_changed_;
     ExpertSettingsChangedCallback on_expert_settings_changed_;

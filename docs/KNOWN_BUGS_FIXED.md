@@ -3,6 +3,27 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-MANUAL-ACCEPT-DIVERGED (FIXED 2026-12-07; found in review) — P3: manual call accept answers differently from auto-accept
+`Connection::acceptCall` (an operator accepting a parked call) has its own rung pick and CONNECT_ACK, drifted from
+the auto-accept path (`handleConnect` -> `answerConnect`): no adaptive ladder or PAPR correction, MC-DPSK always DQPSK
+R1/4; its CONNECT_ACK never sets the PHY_MASK_V1 capability although the responder already set
+`phy_mask_v1_negotiated_` when it parked the call (the two ends then disagree on the interleaver: no OFDM DATA would
+decode); a hash-only CONNECT is answered to the callsign "REMOTE" (`makeConnectAck(remote_call_)`, where the auto path
+uses `makeConnectAckByHash`). Unreachable today: the protocol auto-accepts by default and the GUI never turns that off
+(its "Incoming from X - Accept" prompt cannot appear; the gate's `--auto-accept` acts on nothing), and the TNC parks a
+call on LISTEN OFF but never accepts one. Operator decision 2026-12-07: keep manual accept as a feature - an "Ask
+before accepting calls" setting (GUI, and a TNC option), Accept running the auto-accept answer path itself.
+**FIXED 2026-12-07:** the operator's accept runs the auto-accept answer itself
+(`Connection::answerInboundConnect`), from a parked call (`ParkedCall`) answered at once inside the caller's
+listening window (retry interval - 3 handshake frames, 5078 ms wideband) and otherwise on its next CONNECT;
+reject is a CONNECT_NAK by hash; the GUI's "Ask before accepting calls" and the TNC's LISTEN ASK reach it
+(CHANGELOG 2026-12-07). Found on the way: an answer keyed from inside `acceptCall` reached the GUI while
+DISCONNECTED and the pre-connection carrier sense dropped it; the engine now keys it on its next tick, as an
+automatic answer. Evidence: `test_protocol` manual-accept cases (same CONNECT_ACK fields as auto-accept, both
+ends PHY_MASK_V1, hash addressing, window, expiry); GUI gate AWGN 20 seed 42 4 KB `--manual-accept` PASS 38 s
+(auto 37 s), `--manual-accept=9000` PASS 63 s (answered on the retry), both ends PHY_MASK_V1, 16QAM R2/3,
+file CRC OK.
+
 ### BUG-REACQUIRE-REARMS-AIR-CEILING (FIXED 2026-12-06; found in TNC sweep 13) — P3: a re-acquisition inside a turn whose end is known re-arms the ~11 s ceiling
 
 A decoded member that says which of its turn's frames it is sets the receiver's air gate to the turn's

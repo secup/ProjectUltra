@@ -301,14 +301,13 @@ private:
     // What the console set itself, re-applied when a TCP host leaves (its session is fresh).
     std::vector<std::string> settingsLines() {
         std::lock_guard<std::mutex> lk(out_mutex_);
-        return {"MYCALL " + mycall_, listen_ ? "LISTEN ON" : "LISTEN OFF"};
+        return {"MYCALL " + mycall_, "LISTEN " + listen_};
     }
 
     void noteOwnCommand(const std::string& cmd) {
         std::lock_guard<std::mutex> lk(out_mutex_);
         if (cmd.rfind("MYCALL ", 0) == 0) mycall_ = cmd.substr(7);
-        if (cmd == "LISTEN ON") listen_ = true;
-        if (cmd == "LISTEN OFF") listen_ = false;
+        if (cmd == "LISTEN ON" || cmd == "LISTEN OFF" || cmd == "LISTEN ASK") listen_ = cmd.substr(7);
     }
 
     void onTncLine(std::string_view line) {
@@ -336,7 +335,7 @@ private:
     std::shared_ptr<Input> input_ = std::make_shared<Input>();
     std::mutex out_mutex_;
     std::string mycall_;
-    bool listen_ = true;
+    std::string listen_ = "ON";  // the console's LISTEN mode: ON, OFF or ASK
     bool connected_ = false;
     bool quitting_ = false;
     std::chrono::steady_clock::time_point quit_deadline_{};

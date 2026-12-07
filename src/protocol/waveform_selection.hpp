@@ -593,8 +593,9 @@ inline CodeRate capInitialOFDMRate(float snr_db,
     //   R2/3 pin there is a pure ~11% throughput loss (OTASim AWGN@20: R3/4 2150 vs R2/3 1920
     //   bps). The fading_index cannot split Good from Moderate but it cleanly separates AWGN
     //   (~0) from any fading channel (~0.5), which is exactly the distinction this gate needs.
-    // Entry-only: called only from the two initial-mode sites (connection.cpp acceptCall,
-    // connection_handlers.cpp handleConnect); the receiver's rate commands are not gated,
+    // Entry-only: called from the responder's entry pick (connection_handlers.cpp
+    // pickConnectEntryRung, which a manual accept runs too) and the waveform follow's OFDM entry
+    // pick (connection_follow.cpp); the receiver's rate commands are not gated,
     // so R2/3->R3/4 still happens on measured headroom.
     if (modulation == Modulation::QPSK && snr_db >= 18.0f &&
         fading_index >= kFadingAwgnMax) {

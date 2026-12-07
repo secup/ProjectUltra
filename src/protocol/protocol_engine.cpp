@@ -309,14 +309,53 @@ bool ProtocolEngine::connect(const std::string& remote_call) {
     return result;
 }
 
-void ProtocolEngine::acceptCall() {
-    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
-    connection_.acceptCall();
+// The operator's answer leaves the engine as an automatic answer does: queued while the connection
+// commits it, keyed on the next tick(). Keyed from inside the call, a CONNECT_ACK reached the front
+// end while the station was still DISCONNECTED: the GUI's pre-connection carrier sense held it (the
+// caller's CONNECT had just ended) and then discarded it as a stale probe once the session it opened
+// was CONNECTED - the caller heard nothing and connected only on its retry, ~22 s later.
+bool ProtocolEngine::acceptCall() {
+    bool result = false;
+    {
+        std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+        defer_tx_ = true;
+        result = connection_.acceptCall();
+        defer_tx_ = false;
+    }
+    dispatchPendingCallbacks();
+    return result;
 }
 
-void ProtocolEngine::rejectCall() {
+bool ProtocolEngine::rejectCall() {
+    bool result = false;
+    {
+        std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+        defer_tx_ = true;
+        result = connection_.rejectCall();
+        defer_tx_ = false;
+    }
+    dispatchPendingCallbacks();
+    return result;
+}
+
+bool ProtocolEngine::hasParkedCall() const {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
-    connection_.rejectCall();
+    return connection_.hasParkedCall();
+}
+
+void ProtocolEngine::dropParkedCall() {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    connection_.dropParkedCall();
+}
+
+uint32_t ProtocolEngine::parkedCallAnswerWindowMs() const {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    return connection_.parkedCallAnswerWindowMs();
+}
+
+uint32_t ProtocolEngine::parkedCallSilenceLimitMs() const {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    return connection_.parkedCallSilenceLimitMs();
 }
 
 void ProtocolEngine::disconnect() {

@@ -10,6 +10,7 @@
 #include "ultra/logging.hpp"
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include "connection_internal.hpp"
 
 namespace ultra {
@@ -39,6 +40,8 @@ bool Connection::connect(const std::string& remote_call) {
 
     outbound_forced_modulation_ = Modulation::AUTO;
     outbound_forced_code_rate_ = CodeRate::AUTO;
+    // This station's own call: a call parked for the operator will not be answered.
+    releaseParkedCall("this station places its own call");
 
     LOG_MODEM(INFO, "Connection: Connecting to %s (starting with PING probe)", remote_call_.c_str());
 
@@ -83,287 +86,207 @@ bool Connection::connect(const std::string& remote_call) {
     return true;
 }
 
-void Connection::acceptCall() {
-    if (state_ != ConnectionState::DISCONNECTED || pending_remote_call_.empty()) {
-        LOG_MODEM(WARN, "Connection: No pending call to accept");
-        return;
+// =============================================================================
+// MANUAL CALL ACCEPT (auto_accept off: "Ask before accepting calls", TNC LISTEN ASK)
+// =============================================================================
+
+// The name a parked call is shown by: its callsign, else its 24-bit hash.
+std::string Connection::callDisplayName(const std::string& src_call, uint32_t src_hash) {
+    if (!src_call.empty()) {
+        return src_call;
     }
-
-    remote_call_ = pending_remote_call_;
-    pending_remote_call_.clear();
-
-    // The initiator's force wins over this station's environment (as for the rung below).
-    negotiated_mode_ = negotiateMode(
-        remote_capabilities_, remote_preferred_,
-        pending_forced_modulation_ != Modulation::AUTO
-            ? pending_forced_modulation_
-            : forcedDataProfileFromEnvironment().modulation);
-
-    ManualAcceptPick p = readManualAcceptReading();
-    recommendManualAcceptRung(p);
-    applyManualAcceptOperatorProfile(p);
-    capManualAcceptFirstGroupRung(p);
-    applyInitiatorForcedRung(p);
-    seedManualAcceptLatentRung(p);
-    commitManualAcceptDataMode(p);
-    // The responder handshake fail-safe, read before the CONNECT_ACK is keyed.
-    const uint32_t responder_handshake_failsafe_ms = sendManualAcceptConnectAck(p);
-
-    // We are the responder - we received CONNECT and are sending CONNECT_ACK
-    is_initiator_ = false;
-    handshake_confirmed_ = false;  // Responder waits for first frame to confirm
-    responder_handshake_wait_ms_ = responder_handshake_failsafe_ms;
-
-    // A manual modulation/rate request is an operator experiment, not permission for
-    // the automatic controller to move away from it.  Pass the gate through connected
-    // entry so it is established before the application's on_connected callback.
-    enterConnected(/*automatic_rate_allowed=*/!p.forced_rung);
-
-    // Notify application of initial data mode (LOCAL reading — responder pick;
-    // entry_fading = the pooled value that drove the pick)
-    notifyDataModeChanged(p.snr_db, p.entry_fading, /*snr_is_wire=*/false);
+    char hash_name[16];
+    std::snprintf(hash_name, sizeof(hash_name), "0x%06X",
+                  static_cast<unsigned>(src_hash & 0xFFFFFFu));
+    return hash_name;
 }
 
-// The handshake's pooled reading: the SNR and fading the entry pick is made on, and the
-// basis-corrected selection SNR.
-Connection::ManualAcceptPick Connection::readManualAcceptReading() {
-    // Use centralized algorithm from waveform_selection.hpp. #58: the selection value
-    // is basis-corrected (fade-effective reading vs dial-calibrated anchors). snr_db is
-    // the connect-SNR-pool aggregate (clustered dB-mean of the handshake's data-aided
-    // readings — the population the fade basis was calibrated on, so the basis composes
-    // unchanged and is applied ONCE, downstream).
-    const float snr_db = rateSelectionSnrDb();
-    // Entry-pick fading is pooled like the SNR (single-frame fading
-    // scatters 0.24-0.74 across the 0.65 boundary at Watterson Good).
-    const float entry_fading_raw = rateSelectionFadingIndex();
-    // Entry classification shrinkage — same rationale as handleConnect (see the
-    // helper's provenance comment).
-    const float entry_fading = connection_policy::entryClassificationFadingIndex(
-        entry_fading_raw,
-        connect_snr_pool_.effectiveCount(
-            connectSnrPoolTcMs(), /*handshake_only=*/true,
-            /*max_age_ms=*/UINT64_MAX));
-    const bool accept_snr_data_aided = rateSelectionSnrDataAided();
-    const float accept_selection_snr_db =
-        connection_policy::connectSelectionSnrDb(snr_db, entry_fading,
-                                                 accept_snr_data_aided,
-                                                 physical_channel_mean_db_,
-                                                 physical_channel_n_,
-                                                 physical_channel_spread_db_);
-
-    ManualAcceptPick p;
-    p.snr_db = snr_db;
-    p.entry_fading = entry_fading;
-    p.accept_selection_snr_db = accept_selection_snr_db;
-    return p;
+// How long after receiving a parked CONNECT an answer still reaches its caller. The caller
+// (tickConnecting, connection.cpp) keys a CONNECT, arms its retry timer then for
+// connectRetryIntervalMs() plus a random 0..interval/2, and keys the next CONNECT when the timer
+// runs out. A CONNECT is received at its end, at most one handshake-frame airtime A after the caller
+// armed that timer (A = connectControlFrameAirtimeMs: the FAST first CONNECT is half of it, an M-FSK
+// retry the same span). An answer keyed s ms after reception is heard whole before the earliest
+// retry (no jitter) when
+//     A (the CONNECT heard) + s + A (the CONNECT_ACK / CONNECT_NAK) + latencies <= interval,
+// latencies being both stations' TX start, the caller's announced transmit release (waited out
+// before the answer keys, INV-TX-RELEASE-001) and both decoders' delay - one more A bounds them
+// (seconds; the handshake frame is ~5 s wideband, ~9 s at 500 Hz):
+//     s <= interval - 3A.
+// With interval = 4A + one carrier-sense poll that is A + 30 ms, ~5 s after the CONNECT wideband.
+// Later, the caller may already be keying its retry, and a half-duplex station keying would hear
+// neither: the answer waits for that retry and goes on its reception, as auto-accept answers.
+uint32_t Connection::parkedCallAnswerWindowMs() const {
+    const uint64_t interval_ms = connectRetryIntervalMs();
+    const uint64_t three_frames_ms = 3ULL * connectControlFrameAirtimeMs();
+    return interval_ms > three_frames_ms ? static_cast<uint32_t>(interval_ms - three_frames_ms)
+                                         : 0u;
 }
 
-// The automatic recommendation for the negotiated waveform, under the bootstrap cap.
-void Connection::recommendManualAcceptRung(ManualAcceptPick& p) {
-    recommendDataMode(p.accept_selection_snr_db, negotiated_mode_, p.rec_mod, p.rec_rate, p.entry_fading);
-
-    // Bootstrap safety: the connect-time reading can overestimate first OFDM frame
-    // quality (it is the data-aided fade-averaged estimate).
-    if (isOFDMMode(negotiated_mode_) && entryRateCapsApply()) {
-        CodeRate capped = capInitialOFDMRate(p.accept_selection_snr_db, p.entry_fading, p.rec_rate, p.rec_mod);
-        if (capped != p.rec_rate) {
-            LOG_MODEM(INFO, "Connection: Bootstrap cap %s -> %s for initial OFDM setup (SNR=%.1f (%s), fading=%.2f)",
-                      codeRateToString(p.rec_rate), codeRateToString(capped), p.snr_db,
-                      snrSourceToString(measured_snr_source_), p.entry_fading);
-            p.rec_rate = capped;
-        }
-    }
+// The longest the caller of a parked call stays silent while it still calls (tickConnecting): its
+// retry comes interval + up to interval/2 of jitter after the previous one; listen-before-talk holds
+// a retry while the channel reads busy, at most one more interval (connect_defer_ms_ < interval,
+// polled every kCarrierSenseSackCoalesceMs); and a CONNECT is received at its end, so a retry longer
+// than the frame before it (a full frame after the FAST first CONNECT) ends up to one airtime A
+// later. Silence past 1.5 x interval + (interval + one poll) + A means the caller gave up (its retry
+// budget, a NAK, its operator). One retry lost in a fade is ridden out unless the gaps around it
+// both drew long jitter (~1 in 8: 2 x 1.5 x interval exceeds the limit); the next CONNECT then parks
+// the call afresh and the operator is asked again.
+uint32_t Connection::parkedCallSilenceLimitMs() const {
+    const uint64_t interval_ms = connectRetryIntervalMs();
+    const uint64_t limit_ms =
+        interval_ms + interval_ms / 2u +
+        interval_ms + static_cast<uint64_t>(connection_policy::kCarrierSenseSackCoalesceMs) +
+        static_cast<uint64_t>(connectControlFrameAirtimeMs());
+    return static_cast<uint32_t>(std::min<uint64_t>(limit_ms, 0xFFFFFFFFull));
 }
 
-// This station's operator profile: the environment's exact force (ULTRA_FORCE_DATA_MOD/RATE)
-// over the ULTRA_MAX_OFDM_RATE ceiling.
-void Connection::applyManualAcceptOperatorProfile(ManualAcceptPick& p) {
-    const EnvironmentForcedDataProfile environment_force =
-        forcedDataProfileFromEnvironment();
-    if (environment_force.malformed) {
-        LOG_MODEM(ERROR,
-                  "Connection: malformed ULTRA_FORCE_DATA_MOD/RATE profile on "
-                  "manual accept; ignoring the environment override as one unit");
-    }
-    const Modulation environment_forced_mod = environment_force.modulation;
-    const CodeRate environment_forced_rate = environment_force.code_rate;
-    p.environment_forced_rung = environment_force.forced();
-
-    // Experiment knob: ULTRA_MAX_OFDM_RATE caps both the initial selection AND the
-    // adaptive climb at the given code rate (stronger FEC -> fewer drop-on-timeout
-    // cascades). No-op when the env is unset.
-    if (const CodeRate cap = operatorMaxOfdmRate();
-        cap != CodeRate::AUTO && p.rec_rate > cap) {
-        LOG_MODEM(INFO, "Connection: ULTRA_MAX_OFDM_RATE cap %s -> %s",
-                  codeRateToString(p.rec_rate), codeRateToString(cap));
-        p.rec_rate = cap;
-    }
-
-    // ULTRA_FORCE_DATA_MOD/RATE is an exact operator profile, while ULTRA_MAX_OFDM_RATE is only an
-    // automatic-selector ceiling.  The exact profile has the same final precedence as
-    // serialized CONNECT force fields below.  Re-apply only the valid forced halves so
-    // a partial force retains the automatically resolved complementary field.
-    if (environment_forced_mod != Modulation::AUTO) {
-        p.rec_mod = environment_forced_mod;
-    }
-    if (environment_forced_rate != CodeRate::AUTO) {
-        p.rec_rate = environment_forced_rate;
-    }
-}
-
-// Keep the automatic pick as the latent controller's seed, then cap the first coherent group.
-void Connection::capManualAcceptFirstGroupRung(ManualAcceptPick& p) {
-    // Preserve the automatic selector's belief separately from the conservative
-    // physical first-group cap.  A forced operator rung below replaces this seed.
-    p.automatic_latent_seed_rung =
-        isOFDMMode(negotiated_mode_)
-            ? coherentRungIndexFor(p.rec_mod, p.rec_rate)
-            : kRungIdxNone;
-
-    // Keep manual-accept and auto-accept bootstrap behavior identical.  This is
-    // intentionally before the forced-mode overrides below: an operator probing
-    // an exact rung still gets the requested modulation/rate unchanged.
-    const auto authority_entry = capRxAuthorityInitialRung(
-        p.rec_mod, p.rec_rate, entryRateCapsApply(),
-        p.environment_forced_rung);
-    if (authority_entry.mod != p.rec_mod || authority_entry.rate != p.rec_rate) {
+// An admitted CONNECT with auto_accept off: park it for the operator, or refresh the parked call
+// with its caller's retry (and answer that retry on reception when the operator already decided).
+void Connection::parkInboundConnect(const v2::ConnectFrame& frame, const std::string& src_call) {
+    if (parked_call_ && frame.src_hash != parked_call_->frame.src_hash) {
+        // One call at a time: the operator is deciding on the first, and answering a second caller
+        // would key over the first one's retries. The second caller keeps retrying.
         LOG_MODEM(INFO,
-                  "Connection: RX-AUTHORITY measured-entry probe %s %s -> QPSK R1/2 "
-                  "(first coherent group owns the next decision)",
-                  modulationToString(p.rec_mod), codeRateToString(p.rec_rate));
-        p.rec_mod = authority_entry.mod;
-        p.rec_rate = authority_entry.rate;
-    }
-}
-
-// The initiator's forced modulation and code rate win; the negotiated waveform commits the
-// modulation it carries.
-void Connection::applyInitiatorForcedRung(ManualAcceptPick& p) {
-    if (pending_forced_modulation_ != Modulation::AUTO) {
-        // Initiator forced a specific modulation - honor it
-        p.rec_mod = pending_forced_modulation_;
-        LOG_MODEM(INFO, "Connection: Using FORCED modulation %s from initiator",
-                  modulationToString(p.rec_mod));
-    }
-
-    if (pending_forced_code_rate_ != CodeRate::AUTO) {
-        // Initiator forced a specific code rate - honor it
-        p.rec_rate = pending_forced_code_rate_;
-        LOG_MODEM(INFO, "Connection: Using FORCED code rate %s from initiator",
-                  codeRateToString(p.rec_rate));
-    }
-
-    // What the negotiated waveform carries (BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT).
-    if (const Modulation carried = connection_policy::committedModulationFor(negotiated_mode_, p.rec_mod);
-        carried != p.rec_mod) {
-        LOG_MODEM(WARN, "Connection: %s is not carried on %s; committing %s",
-                  modulationToString(p.rec_mod), waveformModeToString(negotiated_mode_),
-                  modulationToString(carried));
-        p.rec_mod = carried;
-    }
-}
-
-// Whether the rung is forced, and the latent controller's bootstrap rung.
-void Connection::seedManualAcceptLatentRung(ManualAcceptPick& p) {
-    p.forced_rung =
-        p.environment_forced_rung ||
-        pending_forced_modulation_ != Modulation::AUTO ||
-        pending_forced_code_rate_ != CodeRate::AUTO;
-    latent_bootstrap_rung_ =
-        isOFDMMode(negotiated_mode_)
-            ? (p.forced_rung
-                   ? coherentRungIndexFor(p.rec_mod, p.rec_rate)
-                   : p.automatic_latent_seed_rung)
-            : kRungIdxNone;
-}
-
-// Commit the pick as this station's data mode: the codeword count, the rung id, and the
-// pending forces cleared.
-void Connection::commitManualAcceptDataMode(ManualAcceptPick& p) {
-    // Pick negotiated CW count (honor initiator's forced value, else auto).
-    // Computed BEFORE building CONNECT_ACK so the embedded byte and the
-    // initiator's view match what we'll actually use locally.
-    int negotiated_cw = (pending_forced_cw_count_ != 0)
-        ? v2::sanitizeFixedFrameCodewords(pending_forced_cw_count_)
-        : connection_policy::recommendCWCountForChannel(
-              p.rec_mod, p.rec_rate, negotiated_mode_, p.entry_fading, p.snr_db);
-
-    // Clear pending forced modes
-    pending_forced_modulation_ = Modulation::AUTO;
-    pending_forced_code_rate_ = CodeRate::AUTO;
-    pending_forced_cw_count_ = 0;
-
-    p.rung_id = LadderRungId::UNKNOWN;
-    if (negotiated_mode_ == WaveformMode::MC_DPSK) {
-        p.rung_id = connection_policy::rungForMCDPSKConfig(
-            p.rec_mod, config_.mc_dpsk_num_carriers,
-            config_.mc_dpsk_samples_per_symbol, negotiated_cw).id;
-    } else if (negotiated_mode_ == WaveformMode::OFDM_CHIRP) {
-        p.rung_id = LadderRungId::OFDM_CHIRP;
-    } else if (negotiated_mode_ == WaveformMode::OFDM_NARROW) {
-        p.rung_id = LadderRungId::OFDM_NARROW;
-    }
-
-    // ULTRA_FRAME_CW env override (sweep knob): pins the cw count per frame in
-    // [kMinFixedFrameCodewords, kMaxFixedFrameCodewords]. Unset = the negotiated value.
-    if (const char* env = std::getenv("ULTRA_FRAME_CW")) {
-        const int v = std::atoi(env);
-        if (v >= v2::kMinFixedFrameCodewords && v <= v2::kMaxFixedFrameCodewords) {
-            LOG_MODEM(INFO, "Connection: ULTRA_FRAME_CW override %d -> %d",
-                      negotiated_cw, v);
-            negotiated_cw = v;
-        }
-    }
-
-    // Set our local data mode immediately.
-    applyDataMode(p.rec_mod, p.rec_rate, negotiated_cw, p.rung_id);
-
-    LOG_MODEM(INFO, "Connection: Accepting call from %s (waveform=%s, data=%s %s, cw=%d)",
-              remote_call_.c_str(), waveformModeToString(negotiated_mode_),
-              modulationToString(data_modulation_), codeRateToString(data_code_rate_),
-              data_frame_cw_count_);
-}
-
-// Build, cache and send the CONNECT_ACK. Returns the responder handshake fail-safe, read
-// before the ACK is keyed.
-uint32_t Connection::sendManualAcceptConnectAck(const ManualAcceptPick& p) {
-    // CONNECT_ACK wire bytes: the pool aggregates (always fresh at this instant by
-    // construction — never the stale sentinel). SNR and fading get the SAME treatment so the
-    // initiator's display shows the values that actually drove this pick.
-    auto ack = v2::ConnectFrame::makeConnectAck(local_call_, remote_call_,
-                                                 static_cast<uint8_t>(negotiated_mode_),
-                                                 data_modulation_, data_code_rate_,
-                                                 p.snr_db, p.entry_fading,
-                                                 static_cast<uint8_t>(data_frame_cw_count_),
-                                                 p.rung_id);
-    if (p.forced_rung) {
-        ack.flags |= v2::Flags::CONNECT_FORCED_PROFILE;
-    }
-    ack.tx_release_10ms = txRelease10ms();
-    Bytes ack_data = ack.serialize();
-    connect_ack_frame_ = ack_data;
-    const uint32_t responder_handshake_failsafe_ms = responderHandshakeFailSafeMs();
-
-    LOG_MODEM(INFO, "Connection: Sending CONNECT_ACK (%zu bytes, SNR=%.1f dB (%s))",
-              ack_data.size(), p.snr_db, snrSourceToString(measured_snr_source_));
-    transmitFrame(ack_data);
-    return responder_handshake_failsafe_ms;
-}
-
-void Connection::rejectCall() {
-    if (pending_remote_call_.empty()) {
+                  "Connection: CONNECT from %s while the call from %s waits for the operator - "
+                  "not answered",
+                  callDisplayName(src_call, frame.src_hash).c_str(),
+                  callDisplayName(parked_call_->src_call, parked_call_->frame.src_hash).c_str());
         return;
     }
+    if (!parked_call_) {
+        ParkedCall call;
+        call.frame = frame;
+        call.src_call = src_call;
+        parked_call_ = std::move(call);
+        pending_remote_call_ = src_call;
+        pending_remote_hash_ = frame.src_hash;
+        const std::string name = callDisplayName(src_call, frame.src_hash);
+        LOG_MODEM(INFO,
+                  "Connection: Incoming call from %s parked for the operator (an answer within "
+                  "%u ms of a CONNECT goes at once; the call is dropped after %u ms of silence)",
+                  name.c_str(), parkedCallAnswerWindowMs(), parkedCallSilenceLimitMs());
+        if (on_incoming_call_) {
+            on_incoming_call_(name);
+        }
+        return;
+    }
+    // The caller's retry of the parked CONNECT: its freshest frame, received now.
+    ParkedCall& call = *parked_call_;
+    call.frame = frame;
+    if (!src_call.empty()) {
+        call.src_call = src_call;
+        pending_remote_call_ = src_call;
+    }
+    call.since_heard_ms = 0;
+    if (call.decision == ParkedCall::Decision::PENDING) {
+        LOG_MODEM(INFO, "Connection: CONNECT retry from %s - the call still waits for the operator",
+                  callDisplayName(call.src_call, call.frame.src_hash).c_str());
+        return;
+    }
+    LOG_MODEM(INFO, "Connection: CONNECT retry from %s - answering the operator's %s now",
+              callDisplayName(call.src_call, call.frame.src_hash).c_str(),
+              call.decision == ParkedCall::Decision::ACCEPT ? "accept" : "reject");
+    answerParkedCallNow(call.decision);
+}
 
-    LOG_MODEM(INFO, "Connection: Rejecting call from %s", pending_remote_call_.c_str());
+bool Connection::acceptCall() {
+    if (state_ != ConnectionState::DISCONNECTED || !parked_call_) {
+        LOG_MODEM(WARN, "Connection: No parked call to accept");
+        return false;
+    }
+    return decideParkedCall(ParkedCall::Decision::ACCEPT);
+}
 
-    auto nak = v2::ConnectFrame::makeConnectNak(local_call_, pending_remote_call_);
-    Bytes nak_data = nak.serialize();
+bool Connection::rejectCall() {
+    if (state_ != ConnectionState::DISCONNECTED || !parked_call_) {
+        LOG_MODEM(WARN, "Connection: No parked call to reject");
+        return false;
+    }
+    return decideParkedCall(ParkedCall::Decision::REJECT);
+}
 
-    LOG_MODEM(INFO, "Connection: Sending CONNECT_NAK (%zu bytes)", nak_data.size());
-    transmitFrame(nak_data);
+// The operator's decision on the parked call: at once while its caller still listens for the
+// CONNECT it last sent (parkedCallAnswerWindowMs), else on the reception of its next CONNECT.
+bool Connection::decideParkedCall(ParkedCall::Decision decision) {
+    ParkedCall& call = *parked_call_;
+    const bool accept = decision == ParkedCall::Decision::ACCEPT;
+    const std::string name = callDisplayName(call.src_call, call.frame.src_hash);
+    const uint32_t window_ms = parkedCallAnswerWindowMs();
+    if (call.since_heard_ms <= window_ms) {
+        LOG_MODEM(INFO,
+                  "Connection: %s the call from %s %u ms after its CONNECT (the caller listens "
+                  "%u ms): answering now",
+                  accept ? "Accepting" : "Rejecting", name.c_str(), call.since_heard_ms, window_ms);
+        // The answer must not start inside the caller's transmit release (INV-TX-RELEASE-001):
+        // a CONNECT from another station since may have replaced the release noted on reception.
+        notePeerTxRelease(call.frame);
+        answerParkedCallNow(decision);
+        return true;
+    }
+    call.decision = decision;
+    LOG_MODEM(INFO,
+              "Connection: %s the call from %s %u ms after its CONNECT - past the caller's %u ms "
+              "listening window: answering its next CONNECT on reception",
+              accept ? "Accepting" : "Rejecting", name.c_str(), call.since_heard_ms, window_ms);
+    return true;
+}
 
+// Answer the parked call now: accept through the auto-accept answer path, reject with a CONNECT_NAK
+// addressed by the caller's hash (a hash-only caller has no callsign to address). The call is no
+// longer parked once answered, and the front end is told after the answer (a session it starts is
+// reported first).
+void Connection::answerParkedCallNow(ParkedCall::Decision decision) {
+    const ParkedCall call = std::move(*parked_call_);
+    parked_call_.reset();
     pending_remote_call_.clear();
+    pending_remote_hash_ = 0;
+    if (decision == ParkedCall::Decision::ACCEPT) {
+        answerInboundConnect(call.frame, call.src_call);
+    } else {
+        auto nak = v2::ConnectFrame::makeConnectNakByHash(local_call_, call.frame.src_hash);
+        Bytes nak_data = nak.serialize();
+        LOG_MODEM(INFO, "Connection: Sending CONNECT_NAK to %s (%zu bytes)",
+                  callDisplayName(call.src_call, call.frame.src_hash).c_str(), nak_data.size());
+        transmitFrame(nak_data);
+    }
+    if (on_incoming_call_) {
+        on_incoming_call_(std::string());
+    }
+}
+
+// Modem time since the parked CONNECT was received; a caller silent past its longest retry gap
+// gave up.
+void Connection::tickParkedCall(uint32_t elapsed_ms) {
+    if (!parked_call_) {
+        return;
+    }
+    ParkedCall& call = *parked_call_;
+    call.since_heard_ms = call.since_heard_ms > UINT32_MAX - elapsed_ms
+        ? UINT32_MAX
+        : call.since_heard_ms + elapsed_ms;
+    const uint32_t limit_ms = parkedCallSilenceLimitMs();
+    if (call.since_heard_ms > limit_ms) {
+        char why[96];
+        std::snprintf(why, sizeof(why), "its caller silent %u ms, past its longest retry gap %u ms",
+                      call.since_heard_ms, limit_ms);
+        releaseParkedCall(why);
+    }
+}
+
+// Drop the parked call and tell the front end (an empty name: its prompt goes away).
+void Connection::releaseParkedCall(const char* why) {
+    if (!parked_call_) {
+        return;
+    }
+    LOG_MODEM(INFO, "Connection: The call from %s no longer waits for the operator (%s)",
+              callDisplayName(parked_call_->src_call, parked_call_->frame.src_hash).c_str(), why);
+    parked_call_.reset();
+    pending_remote_call_.clear();
+    pending_remote_hash_ = 0;
+    if (on_incoming_call_) {
+        on_incoming_call_(std::string());
+    }
 }
 
 bool Connection::isDisconnectTeardownWireFrame(const Bytes& frame_data) {
@@ -1168,6 +1091,7 @@ void Connection::enterDisconnected(const std::string& reason) {
     narrowband_override_ = WaveformMode::AUTO;  // Clear session-scoped narrowband override
     std::string old_remote = remote_call_;
     remote_call_.clear();
+    releaseParkedCall("session reset");
     pending_remote_call_.clear();
     outbound_forced_modulation_ = Modulation::AUTO;
     outbound_forced_code_rate_ = CodeRate::AUTO;

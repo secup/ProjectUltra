@@ -63,6 +63,10 @@ private:
     // not READY, so a second call the modem accepts still reaches the host
     // (BUG-TNC-LISTEN-LOST-AFTER-SESSION).
     bool listen_enabled_ = false;
+    // LISTEN ASK (with listen_enabled_): the modem parks each call and the host answers it. The call
+    // offered with INCOMING and not yet answered (ACCEPT / REJECT) or withdrawn (CANCELINCOMING).
+    bool listen_ask_ = false;
+    std::string offered_call_;
     uint32_t iamalive_timer_ms_ = 0;
     int last_buffer_level_ = -1;
     uint32_t last_buffer_emit_ms_ = 0;
@@ -164,10 +168,15 @@ private:
     void emitIamalive();
     void emitPending();
     void emitCancelPending();
+    void emitIncoming(const std::string& call);
+    void emitCancelIncoming();
+    void applyStandingListen();
 
     void cmdMyCall(std::string_view args);
     void cmdBandwidth(int hz);
     void cmdListen(std::string_view args);
+    void cmdAccept();
+    void cmdReject();
     void cmdConnect(std::string_view args);
     void cmdDisconnect();
     void cmdAbort();

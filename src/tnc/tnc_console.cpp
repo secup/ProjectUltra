@@ -88,9 +88,11 @@ Action translate(std::string_view typed, const std::string& mycall) {
     if (verb == "ABORT") return commands({"ABORT"});
     if (verb == "LISTEN") {
         const std::string arg = upper(rest);
-        if (arg != "ON" && arg != "OFF") return error("usage: /listen on|off");
+        if (arg != "ON" && arg != "OFF" && arg != "ASK") return error("usage: /listen on|off|ask");
         return commands({"LISTEN " + arg});
     }
+    if (verb == "ACCEPT") return commands({"ACCEPT"});
+    if (verb == "REJECT") return commands({"REJECT"});
     if (verb == "SEND" || verb == "SENDFILE" || verb == "FILE") {
         if (rest.empty()) return error("usage: /send PATH");
         std::string path(rest);
@@ -135,6 +137,12 @@ std::optional<std::string> format(std::string_view tnc_line, const std::string& 
     }
     if (line == "DISCONNECTED") return std::string("*** Disconnected");
     if (line == "PENDING") return std::string("*** Incoming call...");
+    if (startsWith(line, "INCOMING ")) {
+        return "*** " + std::string(trim(line.substr(9))) + " is calling - /accept or /reject";
+    }
+    if (startsWith(line, "CANCELINCOMING ")) {
+        return "*** " + std::string(trim(line.substr(15))) + " is no longer calling";
+    }
     if (line == "CANCELPENDING") return std::nullopt;  // the call did not happen (or a PENDING follows)
     if (startsWith(line, "BITRATE ")) {
         // "BITRATE (0) 550 BPS" -> "[link: 550 bps]"
@@ -164,6 +172,8 @@ std::string helpText() {
            "  /connect CALL     call a station\n"
            "  /disconnect       end the session\n"
            "  /listen on|off    answer calls or not (on at start)\n"
+           "  /listen ask       ask before answering a call\n"
+           "  /accept /reject   answer the call you are asked about\n"
            "  /send PATH        send a file\n"
            "  /mycall CALL      change your callsign\n"
            "  /status           link statistics\n"

@@ -13,6 +13,59 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-07: Manual call accept answers through the auto-accept path; "Ask before accepting calls" (GUI) and LISTEN ASK (TNC)
+
+**What was wrong (BUG-MANUAL-ACCEPT-DIVERGED).** `Connection::acceptCall` (an operator accepting a parked
+CONNECT) was a drifted copy of the auto-accept answer: its own rung pick (no adaptive ladder, no PAPR
+correction, MC-DPSK always DQPSK R1/4); a CONNECT_ACK that never carried PHY_MASK_V1 while the responder had
+already set it when parking (the ends then disagree on the interleaver: no OFDM DATA decodes); a hash-only
+CONNECT answered or NAKed to the callsign "REMOTE". No front end could reach it: the GUI never turned
+auto-accept off and the TNC never accepted a parked call. The operator kept manual accept as a feature.
+
+**What changed.**
+- One answer path: `handleConnect`'s post-admit statements are `Connection::answerInboundConnect`
+  (`connection_handlers.cpp`), run unchanged by auto-accept and by the operator's accept; PHY_MASK_V1 is set
+  only when answering. The old `acceptCall` body, its `ManualAcceptPick` helpers and the `pending_forced_*`
+  fields are deleted (`connection_session.cpp`, `connection.hpp`).
+- `Connection::ParkedCall` (the caller's latest CONNECT, its callsign or none, time since heard, the
+  operator's decision): one call at a time (a second caller is logged, not answered); the caller's retries
+  refresh it without a new notice. Accept / Reject answer at once while the caller still listens for its
+  last CONNECT, `since_heard <= parkedCallAnswerWindowMs() = interval - 3A` (interval =
+  `connectRetryIntervalMs()` = 4A + 30 ms, A = `connectControlFrameAirtimeMs()`: the CONNECT heard, the
+  answer, and one frame of latency budget; 5078 ms wideband); later, the decision is answered on the
+  reception of the caller's next CONNECT, as auto-accept answers. Reject is a CONNECT_NAK by the caller's
+  hash. The parked call is withdrawn - an EMPTY incoming-call notice - when its caller is silent past
+  `parkedCallSilenceLimitMs()` = 1.5 x interval + (interval + 30 ms) + A (55.6 s wideband: the longest retry
+  gap with jitter, one listen-before-talk hold and a longer retry frame), on `connect()`, on a session reset,
+  when the TNC turns LISTEN OFF (`dropParkedCall`), and after it is answered.
+- `ProtocolEngine::acceptCall` / `rejectCall` queue the answer and key it on the next `tick()`, as an
+  automatic answer is. Keyed from inside the call (the first gate run), the CONNECT_ACK reached the GUI while
+  the station was still DISCONNECTED: the pre-connection carrier sense held it (the caller's CONNECT had just
+  ended) and discarded it as a stale probe once the session was CONNECTED; the caller connected only on its
+  retry (61 s for the run, 37 s auto).
+- GUI: Settings > Station "Ask before accepting calls" (`ask_before_accepting_calls`, off, saved),
+  `App::applyCallAcceptance` -> `ProtocolEngine::setAutoAccept`; the prompt clears on the withdrawal; the
+  Accept / Reject buttons log the result. `ultra_gui --ask-before-accept` (this run only, never saved) and
+  `--accept-delay-ms N` (the scripted `--auto-accept` clicks Accept N ms after the prompt).
+- TNC: `LISTEN ASK` (auto-accept off, probes answered), `INCOMING <call>` (callsign, or `0x` + the 24-bit
+  hash), `ACCEPT` / `REJECT` (`WRONG` with nothing offered), `CANCELINCOMING <call>` when the offer is gone,
+  `CANCELPENDING` when an accepted caller gives up; a standing LISTEN ASK resumes after a session. Console:
+  `/listen ask`, `/accept`, `/reject`. LISTEN ON / OFF / CQ unchanged. `docs/TNC_INTERFACE.md`.
+- `tools/gui_qso_scenario.sh --manual-accept[=DELAY_MS]`: BRAVO runs `--ask-before-accept --accept-delay-ms
+  DELAY_MS` (default 0); every other default unchanged.
+
+**Test verification.** `test_protocol`: a full manual handshake lands both ends on PHY_MASK_V1; a CONNECT
+answered manually and automatically gives the same CONNECT_ACK (waveform, modulation, rate, cw, rung id,
+PHY_MASK_V1, addressee) and both key it only after CONNECTED; a hash-only CONNECT is ACKed and NAKed by hash;
+inside the window the answer goes at once, past it nothing is keyed until the retry; expiry, a second caller,
+`connect()` and auto-accept turned back on withdraw it. `TNCSession` (15 LISTEN ASK cases), `TNCBridge`,
+`TNCConsole`. ctest 143/144 (CliLoopback `ofdm_qpsk` fails identically on the clean base 253c6a80). Replay
+corpus vs `fp_c1_a`: IDENTICAL. GUI gate, AWGN 20 dB, 7.3 Hz, seed 42, 4 KB: `--manual-accept` PASS 38 s
+1790 bps (BRAVO parked the CONNECT at 12.86 s, answered 17 ms later, ALPHA connected at 16.37 s);
+`--manual-accept=9000` PASS 63 s 1790 bps (accepted at 21.87 s, past the 5078 ms window; answered ALPHA's
+M-FSK retry on reception at 34.78 s); default (auto-accept) PASS 37 s 1790 bps. Every run: both ends
+PHY_MASK_V1, OFDM data to 16QAM R2/3, file CRC OK.
+
 ## 2026-12-07: Seven more long functions split into named stages (no behaviour change); replay fingerprints tone ACKs; `ultra ptx` OFDM frames interleaved
 
 **What was wrong.** After the first round of splits (below) the next-longest functions on the core path were

@@ -65,6 +65,26 @@ struct FakeModemAdapter : ModemAdapter {
         set_listen_calls.push_back(on);
     }
 
+    // LISTEN ASK: the modem parks calls for the host (Connection::acceptCall / rejectCall).
+    bool listen_ask_supported = true;
+    int set_listen_ask_calls = 0;
+    bool setListenAsk() override {
+        ++set_listen_ask_calls;
+        return listen_ask_supported;
+    }
+    bool accept_result = true;
+    int accept_calls = 0;
+    bool acceptCall() override {
+        ++accept_calls;
+        return accept_result;
+    }
+    bool reject_result = true;
+    int reject_calls = 0;
+    bool rejectCall() override {
+        ++reject_calls;
+        return reject_result;
+    }
+
     void startConnect(const std::string& src, const std::string& dst) override {
         start_connect_calls.push_back({src, dst});
     }
@@ -204,6 +224,19 @@ void enterReady(Harness& h) {
 void enterListening(Harness& h) {
     enterReady(h);
     h.session.handleControlLine("LISTEN ON");
+    h.clear();
+}
+
+void enterListeningAsk(Harness& h) {
+    enterReady(h);
+    h.session.handleControlLine("LISTEN ASK");
+    h.clear();
+}
+
+// LISTEN ASK with VK2ABC's call offered (INCOMING VK2ABC already read).
+void enterOffered(Harness& h) {
+    enterListeningAsk(h);
+    h.session.onModemIncomingCall("VK2ABC");
     h.clear();
 }
 
@@ -1185,6 +1218,147 @@ int main() {
         enterConnected(h);
         h.session.onModemNotice("MSG DELIVERED 1");
         expectLines(h, {"MSG DELIVERED 1\r"});
+    });
+
+    runner.group("LISTEN ASK (manual accept)");
+    runner.run("LISTEN ASK from READY enters LISTENING with manual accept", [] {
+        Harness h;
+        enterReady(h);
+        h.session.handleControlLine("LISTEN ASK");
+        expectLines(h, {"OK\r"});
+        expectState(h.session.getState(), State::LISTENING, "state should be LISTENING");
+        expect(h.modem.set_listen_ask_calls == 1, "the modem must be told to ask");
+        expect(h.modem.set_listen_calls.empty(), "LISTEN ASK must not turn auto-accept on");
+    });
+    runner.run("LISTEN ASK on a modem without manual accept is WRONG", [] {
+        Harness h;
+        enterReady(h);
+        h.modem.listen_ask_supported = false;
+        h.session.handleControlLine("LISTEN ASK");
+        expectLines(h, {"WRONG\r"});
+        expectState(h.session.getState(), State::READY, "state should stay READY");
+    });
+    runner.run("a parked call is offered as INCOMING, once", [] {
+        Harness h;
+        enterListeningAsk(h);
+        h.session.onModemIncomingCall("VK2ABC");
+        expectLines(h, {"INCOMING VK2ABC\r"});
+        h.clear();
+        h.session.onModemIncomingCall("VK2DEF");  // the modem parks one call at a time
+        expectNoLines(h);
+    });
+    runner.run("a hash-only call is offered by its hash", [] {
+        Harness h;
+        enterListeningAsk(h);
+        h.session.onModemIncomingCall("0x1A2B3C");
+        expectLines(h, {"INCOMING 0x1A2B3C\r"});
+    });
+    runner.run("ACCEPT answers the offer: OK, PENDING, then CONNECTED", [] {
+        Harness h;
+        enterOffered(h);
+        h.session.handleControlLine("ACCEPT");
+        expectLines(h, {"OK\r", "PENDING\r"});
+        expect(h.modem.accept_calls == 1, "the modem must accept the call");
+        h.clear();
+        h.session.onModemConnected("VK2ABC", "VK2XYZ", 2300);
+        h.session.onModemIncomingCall("");  // the modem's withdrawal after it answered
+        expectLines(h, {"CONNECTED VK2ABC VK2XYZ 2300\r"});
+        expectState(h.session.getState(), State::CONNECTED, "state should be CONNECTED");
+    });
+    runner.run("REJECT refuses the offer", [] {
+        Harness h;
+        enterOffered(h);
+        h.session.handleControlLine("REJECT");
+        expectLines(h, {"OK\r"});
+        expect(h.modem.reject_calls == 1, "the modem must reject the call");
+        h.clear();
+        h.session.onModemIncomingCall("");
+        expectNoLines(h);
+        expectState(h.session.getState(), State::LISTENING, "state should stay LISTENING");
+    });
+    runner.run("ACCEPT and REJECT with nothing offered are WRONG", [] {
+        Harness h;
+        enterListeningAsk(h);
+        h.session.handleControlLine("ACCEPT");
+        h.session.handleControlLine("REJECT");
+        expectLines(h, {"WRONG\r", "WRONG\r"});
+        expect(h.modem.accept_calls == 0 && h.modem.reject_calls == 0,
+               "nothing offered: the modem must not be asked");
+        Harness ready;
+        enterReady(ready);
+        ready.session.handleControlLine("ACCEPT");
+        expectLines(ready, {"WRONG\r"});
+    });
+    runner.run("ACCEPT with an argument is WRONG", [] {
+        Harness h;
+        enterOffered(h);
+        h.session.handleControlLine("ACCEPT VK2ABC");
+        expectLines(h, {"WRONG\r"});
+        expect(h.modem.accept_calls == 0, "a malformed ACCEPT must not accept");
+    });
+    runner.run("a withdrawn offer posts CANCELINCOMING", [] {
+        Harness h;
+        enterOffered(h);
+        h.session.onModemIncomingCall("");  // the caller stopped calling
+        expectLines(h, {"CANCELINCOMING VK2ABC\r"});
+        h.clear();
+        h.session.handleControlLine("ACCEPT");
+        expectLines(h, {"WRONG\r"});
+    });
+    runner.run("an ACCEPT the modem cannot honour is WRONG; CANCELINCOMING follows", [] {
+        Harness h;
+        enterOffered(h);
+        h.modem.accept_result = false;  // withdrawn a moment before the host's ACCEPT
+        h.session.handleControlLine("ACCEPT");
+        h.session.onModemIncomingCall("");
+        expectLines(h, {"WRONG\r", "CANCELINCOMING VK2ABC\r"});
+    });
+    runner.run("an accepted call whose caller gives up posts CANCELPENDING", [] {
+        Harness h;
+        enterOffered(h);
+        h.session.handleControlLine("ACCEPT");
+        h.clear();
+        h.session.onModemIncomingCall("");
+        expectLines(h, {"CANCELPENDING\r"});
+        expectState(h.session.getState(), State::LISTENING, "state should stay LISTENING");
+    });
+    runner.run("LISTEN ON ends LISTEN ASK and voids the offer", [] {
+        Harness h;
+        enterOffered(h);
+        h.session.handleControlLine("LISTEN ON");
+        expectLines(h, {"OK\r", "CANCELINCOMING VK2ABC\r"});
+        expect(h.modem.set_listen_calls == std::vector<bool>{true},
+               "LISTEN ON after ASK must turn auto-accept back on");
+        h.clear();
+        h.session.onModemIncomingCall("VK2DEF");
+        expectLines(h, {"PENDING\r"});  // LISTEN ON's own behaviour
+    });
+    runner.run("LISTEN OFF ends LISTEN ASK and voids the offer", [] {
+        Harness h;
+        enterOffered(h);
+        h.session.handleControlLine("LISTEN OFF");
+        expectLines(h, {"OK\r", "CANCELINCOMING VK2ABC\r"});
+        expect(h.modem.set_listen_calls == std::vector<bool>{false}, "listen false not sent");
+        expectState(h.session.getState(), State::READY, "state should be READY");
+    });
+    runner.run("CONNECT while a call is offered voids the offer", [] {
+        Harness h;
+        enterOffered(h);
+        h.session.handleControlLine("CONNECT VK2XYZ VK2DEF");
+        expectLines(h, {"OK\r", "CANCELINCOMING VK2ABC\r"});
+        expectState(h.session.getState(), State::CONNECTING, "state should be CONNECTING");
+    });
+    runner.run("LISTEN ASK resumes after a session", [] {
+        Harness h;
+        enterListeningAsk(h);
+        h.session.handleControlLine("CONNECT VK2XYZ VK2ABC");
+        h.session.onModemConnected("VK2XYZ", "VK2ABC", 2300);
+        h.session.onModemDisconnected();
+        expectState(h.session.getState(), State::LISTENING, "listening must resume");
+        expect(h.modem.set_listen_ask_calls == 2, "the modem must ask again after the session");
+        h.clear();
+        h.session.onModemIncomingCall("VK2DEF");
+        expectLines(h, {"INCOMING VK2DEF\r"});
     });
 
     std::cout << "\nTNCSession unit cases run: " << runner.tests_run << "\n";

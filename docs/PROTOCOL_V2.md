@@ -204,6 +204,16 @@ Current practical notes:
 - measured SNR
 3. Enters `CONNECTED` as responder.
 
+With auto-accept off (GUI "Ask before accepting calls", TNC `LISTEN ASK`) step 1 parks the CONNECT
+for the operator (`Connection::parkInboundConnect`; one call at a time, a second caller is not
+answered; the caller's retries refresh it). Accept runs the same answer path as auto-accept
+(`answerInboundConnect`); reject sends `CONNECT_NAK` addressed by the caller's hash. The answer
+goes at once while the caller still listens for its last CONNECT - within interval - 3A of its
+reception (`Connection::parkedCallAnswerWindowMs`: interval = `connectRetryIntervalMs` = 4A + 30 ms,
+A = `connectControlFrameAirtimeMs`; ~5 s wideband) - else on the reception of its next CONNECT. A call
+whose caller is silent past 1.5 x interval + interval + 30 ms + A (`parkedCallSilenceLimitMs`, ~56 s
+wideband) is withdrawn.
+
 ### Handshake confirmation behavior
 
 - Initiator: handshake is confirmed immediately on `CONNECT_ACK`.
@@ -271,8 +281,9 @@ Current data modulation policy:
 - Forced profiles (`ULTRA_FORCE_DATA_MOD` / `ULTRA_FORCE_DATA_RATE`, the GUI's expert list,
   `ultra_tnc --mod`): a modulation the OFDM band cannot carry (DQPSK, D8PSK, QAM256) is committed
   as QPSK (`connection_policy::committedModulationFor` -> `ofdm_link_adaptation::ofdmCarriedModulation`;
-  MC-DPSK keeps its own modulations). Both stations apply the rule: the responder's CONNECT
-  handler and manual accept (`Connection::acceptCall`) before the CONNECT_ACK, and the initiator's
+  MC-DPSK keeps its own modulations). Both stations apply the rule: the responder's one answer path
+  (`Connection::answerInboundConnect` -> `answerConnect`, which an operator's accept of a parked call
+  runs too) before the CONNECT_ACK, and the initiator's
   forced-profile conflict check on the CONNECT_ACK, so the session connects on QPSK at both ends
   instead of splitting the protocol from the PHY (BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT, 2026-12-05).
   A CONNECT_ACK with `Flags::CONNECT_FORCED_PROFILE` tells the initiator to keep the responder's

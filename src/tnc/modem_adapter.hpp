@@ -35,6 +35,11 @@ public:
     virtual void setMyCall(const std::vector<std::string>& calls) = 0;
     virtual void setBandwidth(int hz) = 0;
     virtual void setListen(bool on) = 0;
+    // LISTEN ASK: listen (answer probes) but park each call for the host, which answers it with
+    // acceptCall() / rejectCall() (false: nothing parked, or the modem has no manual accept).
+    virtual bool setListenAsk() { return false; }
+    virtual bool acceptCall() { return false; }
+    virtual bool rejectCall() { return false; }
     virtual void startConnect(const std::string& src, const std::string& dst) = 0;
     virtual void disconnect() = 0;
     virtual void abort() = 0;

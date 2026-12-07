@@ -175,11 +175,26 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
         return;
     }
 
+    if (config_.auto_accept || from_station_we_call) {
+        answerInboundConnect(frame, src_call);
+        // A call parked before auto-accept was turned back on: answered now, or superseded by this
+        // session.
+        if (parked_call_) {
+            releaseParkedCall(frame.src_hash == parked_call_->frame.src_hash
+                                  ? "answered automatically"
+                                  : "this station answered another call");
+        }
+    } else {
+        parkInboundConnect(frame, src_call);
+    }
+}
+
+void Connection::answerInboundConnect(const v2::ConnectFrame& frame, const std::string& src_call) {
     // BUG-MC-RETRY-SPURIOUS: a genuinely NEW inbound connection is being
     // established (every duplicate/busy/collision case returned above). Clear the
     // MODE_CHANGE dedup tuple so a restarted peer's reused seq can't be mistaken
-    // for a duplicate of the previous session. Cleared here so it also covers the
-    // manual acceptCall() establishment path.
+    // for a duplicate of the previous session. Cleared here, in the one answer path, so it
+    // covers the operator's accept of a parked call too.
     last_applied_mode_change_valid_ = false;
 
     // Get capabilities from ConnectFrame
@@ -194,19 +209,7 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
     setPhyMaskV1Negotiated(hasPhyMaskV1Capability(config_.mode_capabilities) &&
                            hasPhyMaskV1Capability(remote_caps));
 
-    if (config_.auto_accept || from_station_we_call) {
-        answerConnect(frame, src_call, remote_caps, remote_pref);
-    } else {
-        pending_remote_call_ = src_call.empty() ? "REMOTE" : src_call;
-        pending_remote_hash_ = frame.src_hash;  // Store hash for later
-        // Store forced modes from initiator for later use in acceptCall()
-        pending_forced_modulation_ = static_cast<Modulation>(frame.initial_modulation);
-        pending_forced_code_rate_ = static_cast<CodeRate>(frame.initial_code_rate);
-        pending_forced_cw_count_ = frame.data_frame_cw_count;  // 0 = AUTO
-        if (on_incoming_call_) {
-            on_incoming_call_(pending_remote_call_);
-        }
-    }
+    answerConnect(frame, src_call, remote_caps, remote_pref);
 }
 
 // The CONNECT against this station's state: a call collision settles who answers, a duplicate
@@ -1470,7 +1473,7 @@ WaveformMode Connection::negotiateMode(uint8_t remote_caps, WaveformMode remote_
     const bool rate_selection_snr_valid = measured_snr_valid_;
     // #58: selection compares against dial-calibrated thresholds — use the
     // basis-corrected value (fade-effective reading + fading penalty). The input is the
-    // pool aggregate (same accessor as handleConnect/acceptCall, so the forced
+    // pool aggregate (same accessor as handleConnect's entry pick, so the forced
     // negotiation path can't disagree with the ladder path within one handshake), and
     // the fading input is pooled the same way (rateSelectionFadingIndex).
     const float entry_fading_raw = rateSelectionFadingIndex();
