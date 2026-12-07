@@ -79,9 +79,9 @@ void printUsage(const char* prog) {
     std::cerr << "                  the session rung, 16fsk, 16fsk-f or dqpsk (default: dqpsk,\n";
     std::cerr << "                  the connect pick's default rung); a session's compact frames,\n";
     std::cerr << "                  CRC seeded from -s and -d\n";
-    std::cerr << "  prx -s/-d       Sender and receiver callsigns: adds the MC-DPSK session\n";
-    std::cerr << "                  rungs' receivers (their frames' CRC is seeded from both);\n";
-    std::cerr << "                  MC-DPSK DATA decodes only with them\n";
+    std::cerr << "  prx -s/-d       Sender and receiver callsigns: a session's DATA frames (MC-DPSK\n";
+    std::cerr << "                  and OFDM) seed their CRC from both, and decode only with them;\n";
+    std::cerr << "                  also adds the MC-DPSK session rungs' receivers\n";
     std::cerr << "  -r <rate>       Code rate: r1_4, r1_2, r2_3, r3_4\n";
     std::cerr << "                  (ptx default: r1_4; prx default: every rung)\n";
     std::cerr << "  --log-level <error|warn|info|debug|trace>\n";
@@ -376,9 +376,10 @@ struct ReceiverState {
     std::optional<protocol::WaveformMode> session;  // empty: idle (PING / CONNECT / control)
     Modulation mod = Modulation::QPSK;
     CodeRate rate = CodeRate::R1_4;
-    // An MC-DPSK session rung (16-FSK, 16-FSK-F, DQPSK) and the direction's callsign hashes: its
-    // compact DATA frames check their CRC against them.
+    // An MC-DPSK session rung (16-FSK, 16-FSK-F, DQPSK).
     std::optional<protocol::connection_policy::LadderRung> mc_rung;
+    // The direction's callsign hashes: a session's compact DATA frames, MC-DPSK and OFDM alike,
+    // check their CRC against them (0: not given, no session DATA frame decodes).
     uint32_t local_hash = 0;
     uint32_t peer_hash = 0;
 };
@@ -409,6 +410,14 @@ std::vector<Heard> listen(const ReceiverState& state, const std::vector<float>& 
         joinMcDpskSessionRung(modem, *state.mc_rung, state.local_hash, state.peer_hash);
     } else if (state.session) {
         modem.joinConnectedSession(*state.session, state.mod, state.rate);
+        if (protocol::isOFDMMode(*state.session)) {
+            // Every current build negotiates PHY_MASK_V1 in CONNECT / CONNECT_ACK: its OFDM
+            // frames are carrier-LDPC interleaved.
+            modem.setCarrierLdpcInterleaver(true);
+            if (state.local_hash != 0 && state.peer_hash != 0) {
+                modem.setMcDpskSessionAddresses(state.local_hash, state.peer_hash);
+            }
+        }
     }
 
     std::vector<Heard> heard;
@@ -622,11 +631,16 @@ int runProtocolRx(const char* input_file, WaveformType waveform,
     }
     for (const auto& plan : plans) {
         for (const auto& [mod, rate] : plan.rungs) {
-            states.push_back({std::string(plan.mode == protocol::WaveformMode::OFDM_NARROW
-                                              ? "OFDM narrow "
-                                              : "OFDM ") +
-                                  modulationToString(mod) + " " + codeRateToString(rate),
-                              plan.mode, mod, rate});
+            ReceiverState st{std::string(plan.mode == protocol::WaveformMode::OFDM_NARROW
+                                             ? "OFDM narrow "
+                                             : "OFDM ") +
+                                 modulationToString(mod) + " " + codeRateToString(rate),
+                             plan.mode, mod, rate};
+            if (session_calls) {
+                st.local_hash = v2::hashCallsign(session_calls->second);
+                st.peer_hash = v2::hashCallsign(session_calls->first);
+            }
+            states.push_back(std::move(st));
         }
     }
     std::vector<Heard> all;
