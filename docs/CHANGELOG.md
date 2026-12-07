@@ -69,8 +69,13 @@ latest gate end after the fade ran +10.9 s past the turn's end before the fix (t
 a61a7f6a), +0.0 ms after; every other trial of `test_burst_stale_geometry` passes.
 
 **Proof.** Build clean; ctest 144/144; the replay corpus (32 bundles) decodes to the IDENTICAL frame sequence.
-TNC sweep (9 scenarios x 5 channels, seeds 44/45, against main and against the carrier-sense commit):
-TNC_SWEEP15_PENDING
+TNC sweep 15 (9 scenarios x 5 channels, seeds 44/45, paired with main and with the carrier-sense commit's
+sweep 14): **90/90**, 12 758 s - main 12 571 (+1.5 %), sweep 14 12 659 (+0.8 %, per channel -0.8..+0.5 %
+except AWGN 3 +4.7 %, three seed-45 runs). The known end held the gate twice, both the case fixed: Good 5 dB
+`short`, seed 44 (frame 3 of 8 placed the end; the burst re-acquired at a later member 1.4 s before it; the
+ACK left 0.9 s later; the run 156 -> 124 s against sweep 14, 168 s in sweep 13 where the bug fired) and
+seed 45 (frame 2 of 6, 2.1 s before the end; ACK 1.6 s later; that run's 900 B turn was slower, 13.8 ->
+31.7 s, from a frame its first group lost to a fade before the cap fired).
 
 ## 2026-12-06: One carrier sense - the energy CCA merged into the spectral sensor, which gains a whole-band test; the tone ACK's VOX fill
 
@@ -164,7 +169,16 @@ CFO; an earlier race of this change compared against 7ced08ba by mistake and is 
 | VOX 50/500, AWGN 10, 8 KB | **FAIL** 0 / 523 (6 of 24 ACKs heard) | 1560 / 66 |
 | VOX 50/500, Good 20, 8 KB | **FAIL** 0 / 523 | 1560 / 63 |
 
-TNC sweep (9 scenarios x 5 channels, seeds 44 and 45, paired with main): TNC_SWEEP_PENDING
+TNC sweep (9 scenarios x 5 channels, seeds 44 and 45, paired with main; the change's binaries copied, both
+arms at once): sweep 13, before item 7: main 90/90 in 12 571 s, this change 89/90 in 12 827 s (+2.0 %) - the
+one FAIL, Good 5 dB seed 44 `both`, was the held ACK a local close threw away (item 7). Sweep 14, with item
+7: **90/90 in 12 659 s (+0.7 %)**; the local close flushed a held ACK 10 times. Per channel AWGN 3 -1.7 %,
+Good 10 -0.1 %, Good 5 +2.2 %, Moderate 15 +0.5 %, Poor 15 +2.9 %. One run carries the total: `pingpong` at
+Good 5 dB seed 44, 178 -> 397 s in both sweeps - its first light TURNOVER was lost (24.7 s; reasserted on
+MC-DPSK at 36 s), which moved the session's data ~12 s onto a fade: two silent rounds crossed it to MC-DPSK
+at 57 s, and it flapped between waveforms for the rest of the run (main, ~12 s earlier, never crossed).
+Without that run: 12 393 -> 12 262 s (-1.1 %). The lost TURNOVER is BUG-LIGHT-TURNOVER-UNHEARD-AT-LOW-SNR
+(pre-existing; fixed in its own entry above).
 
 ## 2026-12-06: Two diagnostic probes deleted; the open bug list and the change log split from their history
 
