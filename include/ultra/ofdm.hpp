@@ -181,6 +181,14 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
+
+    // processPresynced's steps, in the order it runs them (ofdm_stream_processor.cpp).
+    void resetFrameState();
+    void selectCoarseCfo(const float* ptr, int training_symbols);
+    bool estimateChannelFromTraining(const float*& ptr, size_t& remaining, int training_symbols);
+    void publishPresyncedPassContext(SampleSpan samples, int training_symbols, size_t remaining);
+    void demodulateDataSymbols(const float* ptr, size_t remaining);
+    void logFirstCodewordLlrStats() const;
 };
 
 } // namespace ultra

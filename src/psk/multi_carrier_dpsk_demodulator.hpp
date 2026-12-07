@@ -405,6 +405,16 @@ private:
     // effective bins); the median ignores the signal tone when a weak symbol's strongest tone is noise.
     static NoiseLevelProfile mfskNoiseProfile(const std::vector<double>& E, size_t nsym, size_t m_sz);
 
+    // demodulateMfskSoft's steps, in the order it runs them.
+    struct MfskFrame;  // one frame's tone correlations, noise and signal levels, EM state
+    void correlateMfskTones(SampleSpan data, MfskFrame& f) const;
+    static void estimateMfskNoiseAndSignal(MfskFrame& f);
+    void publishMfskObservation(const MfskFrame& f);
+    static void estimateMfskToneAmplitudes(MfskFrame& f);
+    static std::vector<float> computeMfskSoftBits(MfskFrame& f, int bps);
+    void updateMfskFadingIndices(const MfskFrame& f);
+    void updateMfskDataAidedSNR(const MfskFrame& f);
+
     // The DPSK frame's per-symbol noise from its bins: n_k = the mean of the nc + 1 bins at symbol k,
     // relative variance sum B_j^2 / (sum B_j)^2 for bins of mean powers B_j (independent exponentials;
     // = 1/(nc+1) on white noise). The bins' frame means B_j give the band's fixed shape.

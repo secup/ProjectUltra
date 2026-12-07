@@ -304,6 +304,43 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
         return false;
     }
 
+    resetFrameState();
+
+    const float* ptr = samples.data();
+    size_t remaining = samples.size();
+
+    selectCoarseCfo(ptr, training_symbols);
+
+    if (!estimateChannelFromTraining(ptr, remaining, training_symbols)) {
+        return false;
+    }
+
+    LOG_SYNC(INFO, "processPresynced: skipped %d training symbols, %zu samples remaining",
+             training_symbols, remaining);
+
+    publishPresyncedPassContext(samples, training_symbols, remaining);
+
+    demodulateDataSymbols(ptr, remaining);
+
+    logFirstCodewordLlrStats();
+
+    LOG_DEMOD(DEBUG, "OFDM processPresynced: %d symbols, %zu soft bits, need %d",
+              impl_->synced_symbol_count.load(), impl_->soft_bits.size(), impl_->active_ldpc_block_size);
+
+    const bool ready = impl_->soft_bits.size() >= impl_->active_ldpc_block_size;
+    if (ready) {
+        // Publish only after the last data symbol in this physical frame has
+        // contributed.  A non-ready pass remains invalid (fail closed).
+        impl_->finalizeAndResetEvmSnr();
+    } else {
+        impl_->beginEvmSnrFrame();
+    }
+    return ready;
+}
+
+// A new frame's demodulator state: soft bits, buffers, channel estimate, SNR, pilot and Wiener
+// history, constellation. The pre-set CFO and its phase are kept. Leaves the demodulator SYNCED.
+void OFDMDemodulator::resetFrameState() {
     // Reset state but preserve config
     impl_->soft_bits.clear();
     impl_->rx_buffer.clear();
@@ -352,10 +389,10 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
 
     // Set state to SYNCED
     impl_->state.store(Impl::State::SYNCED);
+}
 
-    const float* ptr = samples.data();
-    size_t remaining = samples.size();
-
+// The frame's coarse CFO, before the LTS residual correction.
+void OFDMDemodulator::selectCoarseCfo(const float* ptr, int training_symbols) {
     // === PHASE 1a: CFO handling ===
     // If chirp-based CFO was provided, TRUST it completely.
     // The training symbol correlation doesn't work well because:
@@ -374,7 +411,12 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
     } else {
         LOG_SYNC(INFO, "Using pre-set CFO: %.1f Hz", impl_->freq_offset_hz);
     }
+}
 
+// The frame's initial channel estimate from its LTS training symbols, which it consumes from
+// ptr / remaining. False when the input is shorter than the training alone.
+bool OFDMDemodulator::estimateChannelFromTraining(const float*& ptr, size_t& remaining,
+                                                  int training_symbols) {
     // === PHASE 1b: Process training symbols for channel estimation ===
     // The LTS gives the frame's initial per-carrier channel estimate (on fading channels
     // different carriers experience different attenuation).
@@ -407,10 +449,11 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
         remaining -= training_samples_count;
         impl_->synced_symbol_count = training_symbols;
     }
+    return true;
+}
 
-    LOG_SYNC(INFO, "processPresynced: skipped %d training symbols, %zu samples remaining",
-             training_symbols, remaining);
-
+void OFDMDemodulator::publishPresyncedPassContext(SampleSpan samples, int training_symbols,
+                                                  size_t remaining) {
     // DIAGNOSTIC (genie / ULTRA_EQ_TRACE): publish the absolute sample identity of the
     // symbols this pass is about to equalize. abs_train was set by the waveform; the
     // stride and the training skip are only known here. Written only when a diagnostic
@@ -431,7 +474,11 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
                          static_cast<int>(impl_->config.modulation));
         }
     }
+}
 
+// Every complete data symbol: pilot tracking, equalization, soft demapping into soft_bits. The
+// incomplete tail stays in rx_buffer.
+void OFDMDemodulator::demodulateDataSymbols(const float* ptr, size_t remaining) {
     // === PHASE 2: Process data symbols ===
     LOG_DEMOD(DEBUG, "DATA phase: first_sample=%.6f, remaining=%zu", *ptr, remaining);
     size_t data_offset = 0;
@@ -476,45 +523,32 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
     } else {
         impl_->rx_buffer.clear();
     }
+}
 
-    // Debug: count positive vs negative soft bits to check for all-zero demod issue
-    {
-        int pos_count = 0, neg_count = 0, zero_count = 0;
-        float min_abs = 999, max_abs = 0;
-        for (size_t i = 0; i < std::min(impl_->soft_bits.size(), size_t(648)); i++) {
-            float v = impl_->soft_bits[i];
-            if (v > 0.1f) pos_count++;
-            else if (v < -0.1f) neg_count++;
-            else zero_count++;
-            float av = std::abs(v);
-            if (av < min_abs) min_abs = av;
-            if (av > max_abs) max_abs = av;
-        }
-        LOG_SYNC(INFO, "processPresynced: %d symbols, %zu soft bits. CW0 stats: pos=%d neg=%d zero=%d min_abs=%.2f max_abs=%.2f first8=[%.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f]",
-                 impl_->synced_symbol_count.load(), impl_->soft_bits.size(),
-                 pos_count, neg_count, zero_count, min_abs, max_abs,
-                 impl_->soft_bits.size() > 0 ? impl_->soft_bits[0] : 0,
-                 impl_->soft_bits.size() > 1 ? impl_->soft_bits[1] : 0,
-                 impl_->soft_bits.size() > 2 ? impl_->soft_bits[2] : 0,
-                 impl_->soft_bits.size() > 3 ? impl_->soft_bits[3] : 0,
-                 impl_->soft_bits.size() > 4 ? impl_->soft_bits[4] : 0,
-                 impl_->soft_bits.size() > 5 ? impl_->soft_bits[5] : 0,
-                 impl_->soft_bits.size() > 6 ? impl_->soft_bits[6] : 0,
-                 impl_->soft_bits.size() > 7 ? impl_->soft_bits[7] : 0);
+// Debug: count positive vs negative soft bits to check for all-zero demod issue
+void OFDMDemodulator::logFirstCodewordLlrStats() const {
+    int pos_count = 0, neg_count = 0, zero_count = 0;
+    float min_abs = 999, max_abs = 0;
+    for (size_t i = 0; i < std::min(impl_->soft_bits.size(), size_t(648)); i++) {
+        float v = impl_->soft_bits[i];
+        if (v > 0.1f) pos_count++;
+        else if (v < -0.1f) neg_count++;
+        else zero_count++;
+        float av = std::abs(v);
+        if (av < min_abs) min_abs = av;
+        if (av > max_abs) max_abs = av;
     }
-
-    LOG_DEMOD(DEBUG, "OFDM processPresynced: %d symbols, %zu soft bits, need %d",
-              impl_->synced_symbol_count.load(), impl_->soft_bits.size(), impl_->active_ldpc_block_size);
-
-    const bool ready = impl_->soft_bits.size() >= impl_->active_ldpc_block_size;
-    if (ready) {
-        // Publish only after the last data symbol in this physical frame has
-        // contributed.  A non-ready pass remains invalid (fail closed).
-        impl_->finalizeAndResetEvmSnr();
-    } else {
-        impl_->beginEvmSnrFrame();
-    }
-    return ready;
+    LOG_SYNC(INFO, "processPresynced: %d symbols, %zu soft bits. CW0 stats: pos=%d neg=%d zero=%d min_abs=%.2f max_abs=%.2f first8=[%.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f]",
+             impl_->synced_symbol_count.load(), impl_->soft_bits.size(),
+             pos_count, neg_count, zero_count, min_abs, max_abs,
+             impl_->soft_bits.size() > 0 ? impl_->soft_bits[0] : 0,
+             impl_->soft_bits.size() > 1 ? impl_->soft_bits[1] : 0,
+             impl_->soft_bits.size() > 2 ? impl_->soft_bits[2] : 0,
+             impl_->soft_bits.size() > 3 ? impl_->soft_bits[3] : 0,
+             impl_->soft_bits.size() > 4 ? impl_->soft_bits[4] : 0,
+             impl_->soft_bits.size() > 5 ? impl_->soft_bits[5] : 0,
+             impl_->soft_bits.size() > 6 ? impl_->soft_bits[6] : 0,
+             impl_->soft_bits.size() > 7 ? impl_->soft_bits[7] : 0);
 }
 
 void OFDMDemodulator::reset() {

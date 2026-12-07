@@ -369,6 +369,36 @@ std::vector<float> MultiCarrierDPSKDemodulator::jointMfskSoftBits(
     return soft_bits;
 }
 
+// One M-FSK frame as demodulateMfskSoft's steps hand it on: every tone's correlator output per
+// symbol time, the frame's noise and signal levels, and the EM's tone amplitudes and posteriors.
+struct MultiCarrierDPSKDemodulator::MfskFrame {
+    int M = 0;        // tones
+    int N = 0;        // samples per symbol time
+    size_t nsym = 0;  // symbol times in the frame
+    size_t m_sz = 0;  // M, as an index
+    std::vector<double> mag, E;  // each tone's correlator magnitude and energy [symbol * m_sz + tone]
+    double s2 = 0.0;             // the frame's noise per tone
+    NoiseLevelProfile noise_prof;
+    std::vector<double> s2_sym;  // each symbol's noise per tone (empty: s2 throughout)
+    double a2 = 0.0;             // frame-wide signal energy (the EM's prior)
+    std::vector<double> amp;     // EM: each tone's amplitude per symbol [symbol * m_sz + tone]
+    std::vector<double> lam;     // the tone metrics of the symbol metrics() scored last
+    std::vector<double> post;    // EM: each tone's posterior per symbol [symbol * m_sz + tone]
+
+    double noise_at(size_t sym) const { return s2_sym.empty() ? s2 : s2_sym[sym]; }
+    // Symbol s's noncoherent tone metrics into lam; returns their maximum.
+    double metrics(size_t s) {
+        double mx = -1e300;
+        const double s2s = noise_at(s);
+        for (size_t m = 0; m < m_sz; ++m) {
+            const size_t i = s * m_sz + m;
+            lam[m] = logBesselI0(2.0 * amp[i] * mag[i] / s2s) - amp[i] * amp[i] / s2s;
+            mx = std::max(mx, lam[m]);
+        }
+        return mx;
+    }
+};
+
 std::vector<float> MultiCarrierDPSKDemodulator::demodulateMfskSoft(SampleSpan data) {
     const int M = config_.mfsk_tones;
     const int bps = config_.bitsPerSymbolTime();
@@ -376,11 +406,34 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateMfskSoft(SampleSpan da
     const int num_symbols = static_cast<int>(data.size()) / N;
     std::vector<float> soft_bits;
     if (num_symbols <= 0 || M < 2) return soft_bits;
+    MfskFrame frame;
+    frame.M = M;
+    frame.N = N;
+    frame.nsym = static_cast<size_t>(num_symbols);
+    frame.m_sz = static_cast<size_t>(M);
+
+    correlateMfskTones(data, frame);
+    estimateMfskNoiseAndSignal(frame);
+    publishMfskObservation(frame);
+    estimateMfskToneAmplitudes(frame);
+    soft_bits = computeMfskSoftBits(frame, bps);
+    updateMfskFadingIndices(frame);
+    updateMfskDataAidedSNR(frame);
+    return soft_bits;
+}
+
+// Every tone's correlator energy and magnitude per symbol time, at tone + CFO (the CFO term
+// continuous from the frame origin, as in demodulateOneSymbol).
+void MultiCarrierDPSKDemodulator::correlateMfskTones(SampleSpan data, MfskFrame& f) const {
+    const int N = f.N;
+    const size_t nsym = f.nsym;
+    const size_t m_sz = f.m_sz;
     const auto tones = config_.getMfskToneFreqs();
     const double fs = static_cast<double>(config_.sample_rate);
-    const size_t nsym = static_cast<size_t>(num_symbols);
-    const size_t m_sz = static_cast<size_t>(M);
-    std::vector<double> mag(nsym * m_sz), E(nsym * m_sz);
+    f.mag.assign(nsym * m_sz, 0.0);
+    f.E.assign(nsym * m_sz, 0.0);
+    std::vector<double>& mag = f.mag;
+    std::vector<double>& E = f.E;
     for (size_t s = 0; s < nsym; ++s) {
         const float* sym = data.data() + s * static_cast<size_t>(N);
         double cfo_phase0 = 0.0;
@@ -402,6 +455,18 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateMfskSoft(SampleSpan da
             mag[s * m_sz + m] = std::sqrt(E[s * m_sz + m]);
         }
     }
+}
+
+// The frame's noise per tone (the median of the non-maximal tone energies, or the per-symbol
+// profile's mean when it measures one) and its frame-wide signal energy a2.
+void MultiCarrierDPSKDemodulator::estimateMfskNoiseAndSignal(MfskFrame& f) {
+    const int M = f.M;
+    const size_t nsym = f.nsym;
+    const size_t m_sz = f.m_sz;
+    const std::vector<double>& E = f.E;
+    double& s2 = f.s2;
+    NoiseLevelProfile& noise_prof = f.noise_prof;
+    std::vector<double>& s2_sym = f.s2_sym;
     std::vector<double> rest;
     rest.reserve(nsym * (m_sz - 1));
     double sum_all = 0.0;
@@ -415,19 +480,30 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateMfskSoft(SampleSpan da
     }
     const auto mid = rest.begin() + static_cast<std::ptrdiff_t>(rest.size() / 2);
     std::nth_element(rest.begin(), mid, rest.end());
-    double s2 = std::max(*mid / std::log(2.0), 1e-30);
+    s2 = std::max(*mid / std::log(2.0), 1e-30);
     // Each symbol's own noise (INV-MCDPSK-NOISE-BINS-001): the tones other than the strongest
     // carry only noise. The frame-wide median above is the noise BETWEEN atmospheric crashes.
-    const NoiseLevelProfile noise_prof = mfskNoiseProfile(E, nsym, m_sz);
-    std::vector<double> s2_sym;
+    noise_prof = mfskNoiseProfile(E, nsym, m_sz);
     if (noise_prof.valid) {
         s2 = std::max(noise_prof.mean, 1e-30);
         s2_sym = noise_prof.shrunk;
         for (auto& v : s2_sym) v = std::max(v, 1e-3 * s2);
     }
-    auto noise_at = [&](size_t sym) { return s2_sym.empty() ? s2 : s2_sym[sym]; };
-    const double a2 = std::max(sum_all / static_cast<double>(nsym) - static_cast<double>(M) * s2,
-                               1e-3 * s2);
+    f.a2 = std::max(sum_all / static_cast<double>(nsym) - static_cast<double>(M) * s2,
+                    1e-3 * s2);
+}
+
+// The frame's tone observations for joint combining (lastMfskObservation) and its noise level.
+void MultiCarrierDPSKDemodulator::publishMfskObservation(const MfskFrame& f) {
+    const int M = f.M;
+    const int N = f.N;
+    const size_t nsym = f.nsym;
+    const std::vector<double>& E = f.E;
+    const std::vector<double>& mag = f.mag;
+    const double s2 = f.s2;
+    const std::vector<double>& s2_sym = f.s2_sym;
+    const NoiseLevelProfile& noise_prof = f.noise_prof;
+    const double a2 = f.a2;
     last_mfsk_observation_.tones = M;
     last_mfsk_observation_.symbols = nsym;
     last_mfsk_observation_.E = E;
@@ -443,23 +519,27 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateMfskSoft(SampleSpan da
         last_noise_levels_.resize(s2_sym.size());
         for (size_t k = 0; k < s2_sym.size(); ++k) last_noise_levels_[k] = s2_sym[k] / s2;
     }
+}
+
+// EM over the frame: the sent tone's posterior under the current amplitudes, then each tone's
+// amplitude from its posterior-weighted excess energy over +-kWin symbols and the neighbouring tones.
+void MultiCarrierDPSKDemodulator::estimateMfskToneAmplitudes(MfskFrame& f) {
+    const int M = f.M;
+    const size_t nsym = f.nsym;
+    const size_t m_sz = f.m_sz;
+    const std::vector<double>& E = f.E;
+    const double a2 = f.a2;
     constexpr long kWin = 12;
     constexpr int kEmIterations = 2;
-    std::vector<double> amp(nsym * m_sz, std::sqrt(a2));
-    std::vector<double> lam(m_sz), post(nsym * m_sz);
-    auto metrics = [&](size_t s) {
-        double mx = -1e300;
-        const double s2s = noise_at(s);
-        for (size_t m = 0; m < m_sz; ++m) {
-            const size_t i = s * m_sz + m;
-            lam[m] = logBesselI0(2.0 * amp[i] * mag[i] / s2s) - amp[i] * amp[i] / s2s;
-            mx = std::max(mx, lam[m]);
-        }
-        return mx;
-    };
+    f.amp.assign(nsym * m_sz, std::sqrt(a2));
+    f.lam.assign(m_sz, 0.0);
+    f.post.assign(nsym * m_sz, 0.0);
+    std::vector<double>& amp = f.amp;
+    const std::vector<double>& lam = f.lam;
+    std::vector<double>& post = f.post;
     for (int it = 0; it < kEmIterations; ++it) {
         for (size_t s = 0; s < nsym; ++s) {
-            const double mx = metrics(s);
+            const double mx = f.metrics(s);
             double z = 0.0;
             for (size_t m = 0; m < m_sz; ++m) z += std::exp(lam[m] - mx);
             for (size_t m = 0; m < m_sz; ++m) post[s * m_sz + m] = std::exp(lam[m] - mx) / z;
@@ -474,7 +554,7 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateMfskSoft(SampleSpan da
                         const long mm = static_cast<long>(m) + dm;
                         if (mm < 0 || mm >= M) continue;
                         const size_t i = static_cast<size_t>(ss) * m_sz + static_cast<size_t>(mm);
-                        num += post[i] * (E[i] - noise_at(static_cast<size_t>(ss)));
+                        num += post[i] * (E[i] - f.noise_at(static_cast<size_t>(ss)));
                         den += post[i];
                     }
                 }
@@ -482,9 +562,17 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateMfskSoft(SampleSpan da
             }
         }
     }
+}
+
+// The bit LLRs: log-sum-exp of the tone metrics over the tones carrying each bit value.
+std::vector<float> MultiCarrierDPSKDemodulator::computeMfskSoftBits(MfskFrame& f, int bps) {
+    const int M = f.M;
+    const size_t nsym = f.nsym;
+    const std::vector<double>& lam = f.lam;
+    std::vector<float> soft_bits;
     soft_bits.reserve(nsym * static_cast<size_t>(bps));
     for (size_t s = 0; s < nsym; ++s) {
-        metrics(s);
+        f.metrics(s);
         for (int b = 0; b < bps; ++b) {
             double l0 = -1e300, l1 = -1e300;
             for (int m = 0; m < M; ++m) {
@@ -496,75 +584,88 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateMfskSoft(SampleSpan da
             soft_bits.push_back(static_cast<float>(std::clamp(l0 - l1, -20.0, 20.0)));
         }
     }
-    // Fading index, noise-corrected. At the decided tone E = |a + n|^2 with n ~ CN(0, s2): without
-    // fading E has mean a^2 + s2 and variance 2 a^2 s2 + s2^2. Only the variance beyond that is the
-    // channel's. Temporal: the excess variance of E over the frame (confident symbols only, so a
-    // wrong tone decision is not read as a fade), as an amplitude CV ~ power CV / 2. Frequency:
-    // the per-tone mean powers' spread beyond their estimation variance. At low SNR the raw
-    // amplitude spread is all noise: uncorrected, AWGN reads 0.55-0.8 (a fading class) at -4..-10 dB,
-    // which moves the connect pick to its fading threshold.
-    {
-        std::vector<double> tone_sum(m_sz, 0.0);
-        std::vector<int> tone_n(m_sz, 0);
-        double e_sum = 0.0, e_sq = 0.0;
-        int n_conf = 0;
-        for (size_t s = 0; s < nsym; ++s) {
-            size_t best = 0;
-            for (size_t m = 1; m < m_sz; ++m) {
-                if (post[s * m_sz + m] > post[s * m_sz + best]) best = m;
-            }
-            if (post[s * m_sz + best] < 0.9) continue;
-            const double e = E[s * m_sz + best];
-            e_sum += e;
-            e_sq += e * e;
-            ++n_conf;
-            tone_sum[best] += e;
-            ++tone_n[best];
+    return soft_bits;
+}
+
+// Fading index, noise-corrected. At the decided tone E = |a + n|^2 with n ~ CN(0, s2): without
+// fading E has mean a^2 + s2 and variance 2 a^2 s2 + s2^2. Only the variance beyond that is the
+// channel's. Temporal: the excess variance of E over the frame (confident symbols only, so a
+// wrong tone decision is not read as a fade), as an amplitude CV ~ power CV / 2. Frequency:
+// the per-tone mean powers' spread beyond their estimation variance. At low SNR the raw
+// amplitude spread is all noise: uncorrected, AWGN reads 0.55-0.8 (a fading class) at -4..-10 dB,
+// which moves the connect pick to its fading threshold.
+void MultiCarrierDPSKDemodulator::updateMfskFadingIndices(const MfskFrame& f) {
+    const size_t nsym = f.nsym;
+    const size_t m_sz = f.m_sz;
+    const std::vector<double>& E = f.E;
+    const double s2 = f.s2;
+    const NoiseLevelProfile& noise_prof = f.noise_prof;
+    const std::vector<double>& post = f.post;
+    std::vector<double> tone_sum(m_sz, 0.0);
+    std::vector<int> tone_n(m_sz, 0);
+    double e_sum = 0.0, e_sq = 0.0;
+    int n_conf = 0;
+    for (size_t s = 0; s < nsym; ++s) {
+        size_t best = 0;
+        for (size_t m = 1; m < m_sz; ++m) {
+            if (post[s * m_sz + m] > post[s * m_sz + best]) best = m;
         }
-        temporal_fading_index_ = 0.0f;
-        carrier_magnitudes_.assign(m_sz, 0.0f);
-        if (n_conf >= 8) {
-            const double mean_e = e_sum / n_conf;
-            const double a2_hat = std::max(mean_e - s2, 1e-3 * s2);
-            // The part of the decided tone's power variance the noise explains - its swing
-            // included (a crash is not a fade).
-            const double noise_var = noise_prof.valid ? noise_prof.noiseVarianceOfPower(1.0, a2_hat)
-                                                      : 2.0 * a2_hat * s2 + s2 * s2;
-            const double var_e = std::max(0.0, e_sq / n_conf - mean_e * mean_e);
-            const double fade_var = std::max(0.0, var_e - noise_var);
-            temporal_fading_index_ = static_cast<float>(0.5 * std::sqrt(fade_var) / a2_hat);
-            // Per-tone mean power minus the noise, shrunk toward the frame mean by its estimation
-            // variance (tones seen few times carry little evidence).
-            double tone_var_sum = 0.0, est_var_sum = 0.0;
-            int tones_used = 0;
-            for (size_t m = 0; m < m_sz; ++m) {
-                if (tone_n[m] < 2) continue;
-                const double p_m = tone_sum[m] / tone_n[m] - s2;
-                tone_var_sum += (p_m - a2_hat) * (p_m - a2_hat);
-                est_var_sum += noise_var / tone_n[m];
-                ++tones_used;
-            }
-            const double freq_cv =
-                tones_used >= 3
-                    ? std::sqrt(std::max(0.0, (tone_var_sum - est_var_sum) / tones_used)) / a2_hat
-                    : 0.0;
-            // carrier_magnitudes_ feeds getFrequencyFadingIndex() (CV of its entries): encode the
-            // corrected power CV as amplitudes 1 +- cv/2 alternating, which have exactly that CV.
-            for (size_t m = 0; m < m_sz; ++m) {
-                carrier_magnitudes_[m] =
-                    static_cast<float>(1.0 + ((m % 2) ? 0.5 : -0.5) * freq_cv);
-            }
+        if (post[s * m_sz + best] < 0.9) continue;
+        const double e = E[s * m_sz + best];
+        e_sum += e;
+        e_sq += e * e;
+        ++n_conf;
+        tone_sum[best] += e;
+        ++tone_n[best];
+    }
+    temporal_fading_index_ = 0.0f;
+    carrier_magnitudes_.assign(m_sz, 0.0f);
+    if (n_conf >= 8) {
+        const double mean_e = e_sum / n_conf;
+        const double a2_hat = std::max(mean_e - s2, 1e-3 * s2);
+        // The part of the decided tone's power variance the noise explains - its swing
+        // included (a crash is not a fade).
+        const double noise_var = noise_prof.valid ? noise_prof.noiseVarianceOfPower(1.0, a2_hat)
+                                                  : 2.0 * a2_hat * s2 + s2 * s2;
+        const double var_e = std::max(0.0, e_sq / n_conf - mean_e * mean_e);
+        const double fade_var = std::max(0.0, var_e - noise_var);
+        temporal_fading_index_ = static_cast<float>(0.5 * std::sqrt(fade_var) / a2_hat);
+        // Per-tone mean power minus the noise, shrunk toward the frame mean by its estimation
+        // variance (tones seen few times carry little evidence).
+        double tone_var_sum = 0.0, est_var_sum = 0.0;
+        int tones_used = 0;
+        for (size_t m = 0; m < m_sz; ++m) {
+            if (tone_n[m] < 2) continue;
+            const double p_m = tone_sum[m] / tone_n[m] - s2;
+            tone_var_sum += (p_m - a2_hat) * (p_m - a2_hat);
+            est_var_sum += noise_var / tone_n[m];
+            ++tones_used;
+        }
+        const double freq_cv =
+            tones_used >= 3
+                ? std::sqrt(std::max(0.0, (tone_var_sum - est_var_sum) / tones_used)) / a2_hat
+                : 0.0;
+        // carrier_magnitudes_ feeds getFrequencyFadingIndex() (CV of its entries): encode the
+        // corrected power CV as amplitudes 1 +- cv/2 alternating, which have exactly that CV.
+        for (size_t m = 0; m < m_sz; ++m) {
+            carrier_magnitudes_[m] =
+                static_cast<float>(1.0 + ((m % 2) ? 0.5 : -0.5) * freq_cv);
         }
     }
-    // Data-aided in-band SNR: Es/N0 = a^2 / s2 per symbol, over the in-band noise bandwidth
-    // (inBandNoiseBandwidthHz, the reference FIR's) - then reported DBPSK-EQUIVALENT (kMfskOverDbpskReadingDb):
-    // every MC-DPSK threshold (the connect pick, the follow's crossings) is calibrated on the
-    // DPSK frames' readings, and a 16-FSK frame carries more average power at the same peak.
-    // The RATIO OF THE MEANS (mean signal over the frame's mean noise, crashes at their power). The
-    // reading decides OFDM entry and the up-crossing, and OFDM's decoder knows no per-symbol noise:
-    // under crashes its effective SNR is the mean, not the capacity-equivalent one these metrics
-    // extract (NoiseLevelProfile::effectiveSnr credits a 40m power-line bed's quiet into a
-    // premature crossing: 0 dB, 304 s against 177 s staying on MC-DPSK).
+}
+
+// Data-aided in-band SNR: Es/N0 = a^2 / s2 per symbol, over the in-band noise bandwidth
+// (inBandNoiseBandwidthHz, the reference FIR's) - then reported DBPSK-EQUIVALENT (kMfskOverDbpskReadingDb):
+// every MC-DPSK threshold (the connect pick, the follow's crossings) is calibrated on the
+// DPSK frames' readings, and a 16-FSK frame carries more average power at the same peak.
+// The RATIO OF THE MEANS (mean signal over the frame's mean noise, crashes at their power). The
+// reading decides OFDM entry and the up-crossing, and OFDM's decoder knows no per-symbol noise:
+// under crashes its effective SNR is the mean, not the capacity-equivalent one these metrics
+// extract (NoiseLevelProfile::effectiveSnr credits a 40m power-line bed's quiet into a
+// premature crossing: 0 dB, 304 s against 177 s staying on MC-DPSK).
+void MultiCarrierDPSKDemodulator::updateMfskDataAidedSNR(const MfskFrame& f) {
+    const double s2 = f.s2;
+    const double a2 = f.a2;
     const double snr_inband = (a2 / s2) * static_cast<double>(config_.getSymbolRate()) /
                               inBandNoiseBandwidthHz(config_.sample_rate);
     last_data_aided_snr_valid_ = false;
@@ -574,7 +675,6 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateMfskSoft(SampleSpan da
             -20.0f, 60.0f);
         last_data_aided_snr_valid_ = true;
     }
-    return soft_bits;
 }
 
 // One DPSK frame as demodulateSoft's steps hand it on: pass 1's per-symbol observations, the
