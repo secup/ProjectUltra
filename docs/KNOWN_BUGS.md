@@ -19,12 +19,37 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 | P | entries |
 |---|---|
 | P1 | none |
-| P2 | BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
+| P2 | BUG-TURN-TOKEN-FIRST-LIGHT-AT-LOW-SNR, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
 | P3 | every other entry below |
 | P4 | "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK, BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED |
 
 NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2 and fixed 2026-12-06, GUI race pending). Rig-only (no GUI race settles them):
 BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PROBE-COST.
+
+### BUG-TURN-TOKEN-FIRST-LIGHT-AT-LOW-SNR (open, 2026-12-07; residual of BUG-LIGHT-TURNOVER-UNHEARD-AT-LOW-SNR) — P2 (TNC turn changes, ITU Good 5 dB): first-try turn tokens ride the light preamble on no evidence
+
+**TURNOVER.** Since INV-TURN-TOKEN-001 a lost light TURNOVER turns a session's next ones full, but the
+record starts empty (one heard token as the prior), so every session's first TURNOVER - and, at Good 5 dB,
+the first after one heard - goes light. TNC sweep 16 (b2bb8120, 141 light TURNOVERs): first-of-session ones
+lost at Good 5 dB 6 of 16, AWGN 3 1 of 17, Good 10 1 of 19, Moderate 15 and Poor 15 0 of 40; later ones at
+Good 5 dB 3 of 5, elsewhere 0 of 44. A slow flat fade decides it: at Good 5 dB the light pair (0.21 s)
+lands in a fade ~40 % of the time whatever the last token did.
+
+**TURN_REQUEST.** A first-try request also goes light on wideband OFDM (R9's record prices only OFDM
+against MC-DPSK). Sweeps 13-16 (all arms): unheard light requests Good 5 dB 32 of 93 (34 %), AWGN 3 9 of 64,
+Good 10 9 of 96, Poor 15 4 of 94, Moderate 15 0 of 96; requests the engine forced to the full anchor ("Full
+preamble forced for OFDM timing anchor") lost MORE - Good 5 dB 42 of 80, AWGN 3 11 of 46 - while every
+full-anchored TURNOVER was heard. So a request's loss is not (only) its preamble: the requester keys while
+the peer may still be on the air or deaf behind its own burst's tail (half-duplex), which a TURNOVER - sent
+to a peer that waits for it - never meets. Sweep 16's three largest matrix losses start at such a request
+(Good 5 dB `bulk_then_short` seeds 44/45, `pingpong` seed 44: +97..+124 s each, the lost request moving the
+rest of the session onto a fade).
+
+**Next.** Separate collision from detection for the requests first (the peer's keyed span and its
+tone-ACK monitor window against each lost request's air time). Then one priced choice per token on this
+session's evidence - light OFDM, full OFDM, MC-DPSK, the R9 record extended by preamble - and a first-decision
+prior from evidence the station already holds about this link's fades (not an SNR threshold: Moderate 15
+loses nothing at readings where Good 10 loses 4-9 %).
 
 ### BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED (open, 2026-12-06; found in review) — P4: a forced MC-DPSK profile still changes rung
 

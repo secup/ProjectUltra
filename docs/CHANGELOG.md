@@ -43,7 +43,17 @@ session's first TURNOVER light, the reassert full and counted lost, the next TUR
 decays (5-15 decisions), the peer's DATA after a light one counted heard; a TURNOVER answering an MC-DPSK
 request never light. 253/253.
 
-**Proof.** TNC_SWEEP16_PENDING
+**Proof.** Build clean; ctest 144/144; the replay corpus decodes to the IDENTICAL frame sequence. TNC sweep 16
+(9 scenarios x 5 channels, seeds 44/45, paired with sweep 15's binary - the commit before; plus `pingpong`,
+`both`, `short` at Good 5 dB and AWGN 3 dB on seeds 46-49, both arms at once): every run PASS (90 + 24 + 24).
+The mechanism: TURNOVERs unheard 13 of 184 -> 6 of 171 on the matrix (light ones lost 12 % -> 7.8 % over both
+parts); after a loss the reassert and the next TURNOVERs carry the full anchor. Time: extra seeds 3716 -> 3397 s
+(-8.6 %; `short` -15.9 %, `pingpong` -6.5 %); matrix 12 758 -> 12 981 s (+1.7 %: Good 5 dB +10.2 %, every other
+channel -4.2..+0.7 %); all 114 pairs 16 474 -> 16 378 s (-0.6 %). The matrix's three largest losses (Good 5 dB:
+`bulk_then_short` seeds 44 and 45, +97 / +124 s; `pingpong` seed 44, +109 s) start at a lost FIRST-TRY light
+TURN_REQUEST, which this change does not touch: seed 45's lost request moved the 30-byte reply ~40 s onto a
+stretch read at 0.6 dB, where QPSK R1/2 decoded 0 of 8 codewords for 80 s until the follow crossed to MC-DPSK.
+What remains is filed as BUG-TURN-TOKEN-FIRST-LIGHT-AT-LOW-SNR.
 
 ## 2026-12-06: A re-acquisition inside a turn whose end a member stated keeps that end
 

@@ -27,7 +27,7 @@ light while lost / (1 + heard + lost) x (retry interval + robust round trip) is 
 airtime - a session starts light, one loss turns it full, and ~9 TURNOVERs without another bring light
 back. Heard = the peer's DATA follows it; lost = the peer's TURN_REQUEST again while this end waits for that
 DATA, and that reasserted TURNOVER always carries the full anchor. Test `WaveformFollow`
-(`test_turnover_preamble_follows_the_session_record`). Proof: TNC_SWEEP16_PENDING.
+(`test_turnover_preamble_follows_the_session_record`). Proof (TNC sweep 16): unheard TURNOVERs 13 of 184 -> 6 of 171, all runs PASS, 114 pairs -0.6 % (turn-heavy Good 5 / AWGN 3 seeds -8.6 %). Residual: BUG-TURN-TOKEN-FIRST-LIGHT-AT-LOW-SNR.
 
 ### BUG-REACQUIRE-REARMS-AIR-CEILING (FIXED 2026-12-06; found in TNC sweep 13) — P3: a re-acquisition inside a turn whose end is known re-arms the ~11 s ceiling
 
