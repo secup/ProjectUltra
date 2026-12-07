@@ -217,6 +217,46 @@ private:
     // passes CRC.
     void runDetectionPass();
 
+    // One rung's scan inside a detection pass: the symbol duration tried, its samples per
+    // symbol, the burst span at that duration, and the buffer window the detector sweeps.
+    struct RungScan {
+        uint32_t symbol_ms = 0;
+        uint32_t spp = 0;
+        size_t needed = 0;
+        size_t window = 0;
+        size_t tail_base = 0;
+    };
+
+    // The steps of runDetectionPass, in the order it takes them.
+    // The candidate floor for the frames in flight (with a span provider installed).
+    void refreshNoiseRatioFloor();
+    // False when the buffer is too short for one burst at this rung; WARNs once when even a
+    // full buffer is (the rung can never decode).
+    bool bufferHoldsRung(const RungScan& scan);
+    // The buffer window (ending at the newest sample) the detector sweeps at this rung: the
+    // tail window, extended by the gapless armed sweep.
+    size_t scanWindowFor(const RungScan& scan) const;
+    // Count the CRC-valid candidates the acceptance predicate rejected; log the strongest once
+    // per stream position.
+    void noteSemanticRejections(const RungScan& scan, const DetectAndDecodeResult& r);
+    // ULTRA_TONE_ACK_TRACE=1: log the rung's detector result when its Costas peak is strong.
+    void traceDetectorResult(const RungScan& scan, const DetectAndDecodeResult& r) const;
+    // A decoded payload that passed its CRC with a Costas peak above the noise-ratio floor.
+    static bool passesDecodeGates(const DetectAndDecodeResult& r);
+    // True (counted, logged) when the burst starts before the window's first arm: the rung
+    // is skipped.
+    bool dropPreArmCandidate(const RungScan& scan, uint64_t detected_stream_offset);
+    // True (counted) when the burst repeats, or lies behind, the previous detection: the
+    // pass ends.
+    bool suppressRepeatedDetection(const RungScan& scan, uint64_t detected_stream_offset);
+    // Take the detection: the suppression anchor, the counters, the disarm.
+    void recordDetection(uint64_t detected_stream_offset);
+    // Hand the detection to the callback.
+    void reportDetection(const RungScan& scan, const DetectAndDecodeResult& r,
+                         uint64_t detected_stream_offset);
+    // Drop the buffer up to the decoded burst's end (less a 50 ms guard).
+    void consumeDecodedBurst(const RungScan& scan, const DetectAndDecodeResult& r);
+
     Config cfg_;
     ToneBurstDetector detector_;
     ToneBurstAckCallback callback_;
