@@ -33,7 +33,8 @@ enum class TNCEventType : uint8_t {
     IAmAlive,
     IncomingCall,
     DataReceived,
-    Notice  // a complete command-port line (TNC extensions: MSG / FILE), carried in `peer`
+    Notice,  // a complete command-port line (TNC extensions: MSG / FILE), carried in `peer`
+    Monitor  // a MONITOR line (TNC extension, MONITOR ON): emitted only while the host has it on
 };
 
 struct TNCEvent {

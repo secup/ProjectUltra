@@ -54,6 +54,100 @@ Action error(std::string text) {
     return a;
 }
 
+// "key=value" -> value ("" when the token is not that key's).
+std::string_view valueOf(std::string_view token, std::string_view key) {
+    if (token.size() > key.size() && token.substr(0, key.size()) == key &&
+        token[key.size()] == '=') {
+        return token.substr(key.size() + 1);
+    }
+    return {};
+}
+
+// A MONITOR line (TNC extension, tnc_monitor.hpp) for a person: what was heard, one line.
+std::string formatMonitor(std::string_view body) {
+    const auto [event, after_event] = splitFirst(body);
+    const auto [t, after_t] = splitFirst(after_event);
+    const std::string when = "[monitor " + std::string(t) + "] ";  // UTC, HH:MM:SSZ
+    if (event == "PING") {
+        std::string snr = "?";
+        std::string_view rest = after_t;
+        while (!rest.empty()) {
+            const auto [tok, more] = splitFirst(rest);
+            if (auto v = valueOf(tok, "snr"); !v.empty()) snr = std::string(v);
+            rest = more;
+        }
+        return "  " + when + "PING, SNR " + snr + " dB";
+    }
+    if (event == "LOST") return "  " + when + "fell behind: " + std::string(after_t);
+    const auto [from, after_from] = splitFirst(after_t);
+    const auto [to, rest] = splitFirst(after_from);
+    const std::string pair = std::string(from) + " -> " + std::string(to);
+    if (event == "START") return "*** " + when + "session " + pair;
+    if (event == "END") {
+        // copied=<n> missed=<n> dur=<s> <reason>
+        std::string copied, missed, dur;
+        std::string_view r = rest;
+        for (int i = 0; i < 3 && !r.empty(); ++i) {
+            const auto [tok, more] = splitFirst(r);
+            if (auto v = valueOf(tok, "copied"); !v.empty()) {
+                copied = std::string(v);
+            } else if (auto w = valueOf(tok, "missed"); !w.empty()) {
+                missed = std::string(w);
+            } else if (auto d = valueOf(tok, "dur"); !d.empty()) {
+                dur = std::string(d);
+            } else {
+                break;
+            }
+            r = more;
+        }
+        std::string out = "*** " + when + "session " + pair + " ended: " + std::string(r);
+        if (!copied.empty() && copied != "-") {
+            out += " (" + copied + " frames copied, " + missed + " missed, " + dur + " s)";
+        }
+        return out;
+    }
+    if (event == "MSG") return "<" + pair + "> " + std::string(rest);
+    if (event == "DATA") return "  " + when + pair + ": data block, " + std::string(rest) + " bytes";
+    if (event == "FILE") {
+        std::string heard = "?", of = "?", state;
+        std::string_view r = rest;
+        while (!r.empty()) {
+            const auto [tok, more] = splitFirst(r);
+            if (auto v = valueOf(tok, "heard"); !v.empty()) {
+                heard = std::string(v);
+            } else if (auto w = valueOf(tok, "of"); !w.empty()) {
+                of = std::string(w);
+            } else if (tok == "PARTIAL" || tok == "COMPLETE") {
+                state = std::string(tok);
+                r = more;
+                break;
+            }
+            r = more;
+        }
+        return "  " + when + pair + ": file " + std::string(r) + ", " + heard + " of " + of +
+               " bytes heard" + (state == "COMPLETE" ? " (complete)" : "");
+    }
+    if (event == "FRAME") {
+        // <type> seq= bytes= mode= mod= rate= snr= cfo=
+        const auto [type, fields] = splitFirst(rest);
+        std::string mode, mod, rate, snr;
+        std::string_view r = fields;
+        while (!r.empty()) {
+            const auto [tok, more] = splitFirst(r);
+            if (auto v = valueOf(tok, "mode"); !v.empty()) mode = std::string(v);
+            if (auto v = valueOf(tok, "mod"); !v.empty()) mod = std::string(v);
+            if (auto v = valueOf(tok, "rate"); !v.empty()) rate = std::string(v);
+            if (auto v = valueOf(tok, "snr"); !v.empty()) snr = std::string(v);
+            r = more;
+        }
+        std::string out = "  " + when + std::string(type) + " " + pair;
+        if (!mode.empty() && mode != "-") out += "  " + mode + " " + mod + " " + rate;
+        if (!snr.empty() && snr != "-") out += "  SNR " + snr + " dB";
+        return out;
+    }
+    return "  [monitor] " + std::string(body);
+}
+
 }  // namespace
 
 Action translate(std::string_view typed, const std::string& mycall) {
@@ -91,6 +185,11 @@ Action translate(std::string_view typed, const std::string& mycall) {
         if (arg != "ON" && arg != "OFF" && arg != "ASK") return error("usage: /listen on|off|ask");
         return commands({"LISTEN " + arg});
     }
+    if (verb == "MONITOR") {
+        const std::string arg = upper(rest);
+        if (arg != "ON" && arg != "OFF") return error("usage: /monitor on|off");
+        return commands({"MONITOR " + arg});
+    }
     if (verb == "ACCEPT") return commands({"ACCEPT"});
     if (verb == "REJECT") return commands({"REJECT"});
     if (verb == "SEND" || verb == "SENDFILE" || verb == "FILE") {
@@ -121,6 +220,7 @@ std::optional<std::string> format(std::string_view tnc_line, const std::string& 
         startsWith(line, "BUFFER ") || startsWith(line, "SN ")) {
         return std::nullopt;
     }
+    if (startsWith(line, "MONITOR ")) return formatMonitor(line.substr(8));
     if (startsWith(line, "MSG RECEIVED ")) {
         const auto [from, text] = splitFirst(line.substr(13));
         return "<" + std::string(from) + "> " + std::string(text);
@@ -174,6 +274,7 @@ std::string helpText() {
            "  /listen on|off    answer calls or not (on at start)\n"
            "  /listen ask       ask before answering a call\n"
            "  /accept /reject   answer the call you are asked about\n"
+           "  /monitor on|off   hear every station on the frequency, answer none, never transmit\n"
            "  /send PATH        send a file\n"
            "  /mycall CALL      change your callsign\n"
            "  /status           link statistics\n"

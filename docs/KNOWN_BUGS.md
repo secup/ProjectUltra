@@ -38,11 +38,13 @@ The cause: each receiver is joined to a connected session from the first sample,
 chirps as OFDM anchors, and its state never follows the session's. A receiver driven by the events a listener can derive from the
 air decodes them (replay with the journal cut to the connect pick, PHY mask and session state: 159 of 160 DATA
 frames over 12 corpus sessions). Fix: `prx` becomes the monitor's session follower over a file
-(`docs/MONITOR_MODE_DESIGN_2026_12_07.md`). The GUI's `--monitor-ofdm` developer flags join the same way.
+(`docs/MONITOR_MODE_DESIGN_2026_12_07.md`). The GUI's `--monitor-ofdm` developer flags joined the same way (removed
+2026-12-07: the GUI's Monitor mode follows sessions like `prx --monitor`).
 **UPDATE 2026-12-07:** `ultra prx --monitor` is that follower (`MonitorStation`, CHANGELOG "Monitor mode steps 1-2"):
 264 of 279 corpus DATA frames from the two recordings of each case, the one-direction replay bound, 0 false. prx's
 default receiver set is unchanged; close this when the default becomes the monitor (with the GUI / TNC monitor,
-step 4).
+step 4). Step 4 (the GUI / TNC monitor) landed 2026-12-07 on the same `MonitorStation`; prx's default is still the
+brute-force set (CTest `CliLoopback` runs it).
 
 ### BUG-CONNECTED-DATAMODE-OVERTAKEN (open, 2026-12-07; found building the monitor) — P3: a connected OFDM receiver's data mode is overtaken by the one `setConnected` queued
 A receiver set up in the station's order - waveform, PHY mask, CONNECTED, then the connect pick's data mode

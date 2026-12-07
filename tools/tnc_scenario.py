@@ -223,8 +223,10 @@ class ConsoleStation:
 
 
 class Rig:
-    def __init__(self, args, outdir, console=()):
+    def __init__(self, args, outdir, console=(), monitor=False):
         self.console = set(console)  # stations run as `ultra_tnc --console` (no host program)
+        # A third station, CHARLIE, on the same channel (the monitor scenario's MONITOR ON TNC).
+        self.monitor = monitor
         self.args = args
         self.out = outdir
         os.makedirs(outdir, exist_ok=True)
@@ -248,18 +250,24 @@ class Rig:
         tokens = os.path.join(self.out, "tokens.conf")
         with open(tokens, "w") as f:
             f.write("alpha_tok:ALPHA:alpha\nbravo_tok:BRAVO:bravo\n")
+            if self.monitor:
+                f.write("charlie_tok:CHARLIE:charlie\n")
         env = dict(os.environ)
         if a.tx_model == "hardware":
             env["ULTRA_SIM_PAPR_PENALTY"] = "1"
         serve_log = open(os.path.join(self.out, "serve.log"), "w")
         cfo = a.cfo_hz
+        # OTASim shifts everything one station hears by that station's offset. ALPHA and BRAVO
+        # hear each other at -cfo / +cfo; a third station tuned halfway between them would hear
+        # each at +-cfo/2 - one offset per receiver can carry only one of the two: +cfo/2.
+        rx_cfo = f"BRAVO:{cfo:g},ALPHA:{-cfo:g}" + (f",CHARLIE:{cfo / 2:g}" if self.monitor else "")
         serve = subprocess.Popen(
             [os.path.join(BUILD, "ota_simulator"), "serve",
              "--bind", "127.0.0.1:0", "--udp-bind", "127.0.0.1:0",
              "--tokens", tokens, "--captures-root", os.path.join(self.out, "caps"),
              "--lobby-channel", a.channel, "--lobby-snr-db", str(a.snr_db),
              "--lobby-seed", str(a.seed),
-             "--lobby-rx-cfo-hz", f"BRAVO:{cfo:g},ALPHA:{-cfo:g}",
+             "--lobby-rx-cfo-hz", rx_cfo,
              "--shutdown-deadline-sec", "10"] + vox_args(a.vox),
             stdout=serve_log, stderr=subprocess.STDOUT, env=env)
         self.procs.append(serve)
@@ -276,7 +284,10 @@ class Rig:
         if grpc is None:
             raise Fail("ota_simulator did not start")
         self.ports = {}
-        for name, call in (("alpha", "ALPHA"), ("bravo", "BRAVO")):
+        stations = [("alpha", "ALPHA"), ("bravo", "BRAVO")]
+        if self.monitor:
+            stations.append(("charlie", "CHARLIE"))
+        for name, call in stations:
             # Parallel runs can draw the same free port between probe and bind: retry on a
             # bind failure (ultra_tnc exits 1) with a fresh port.
             for attempt in range(8):
@@ -331,6 +342,7 @@ class Rig:
             return Host(call, self.ports[name], self.log, self.t0)
         self.alpha = station("alpha", "ALPHA")
         self.bravo = station("bravo", "BRAVO")
+        self.charlie = station("charlie", "CHARLIE") if self.monitor else None
 
     def stop(self):
         for p in reversed(self.procs):
@@ -873,6 +885,87 @@ def sc_extensions(rig):
     disconnect(rig, a)
 
 
+def sc_monitor(rig):
+    """A third TNC, CHARLIE, with MONITOR ON on the same channel while ALPHA and BRAVO connect,
+    exchange a message each way and disconnect: CHARLIE reports the session's start, both messages'
+    text and its end on the command port, refuses LISTEN ON and CONNECT, and never keys."""
+    a, b, m = rig.alpha, rig.bravo, rig.charlie
+    _, r = m.command("MYCALL CHARLIE")
+    if r != "OK":
+        raise Fail(f"CHARLIE: MYCALL -> {r}")
+    _, r = m.command("MONITOR ON")
+    if r != "OK":
+        raise Fail(f"CHARLIE: MONITOR ON -> {r}")
+    for line in ("LISTEN ON", "CONNECT CHARLIE ALPHA"):
+        _, r = m.command(line)
+        if r != "WRONG":
+            raise Fail(f"CHARLIE: '{line}' while monitoring -> {r} (want WRONG)")
+    mm = m.mark()
+    t0 = m.now()
+    setup(rig)
+    connect(rig)
+    texts = (("ALPHA", "BRAVO", a, b, "hello BRAVO, the monitor should read this"),
+             ("BRAVO", "ALPHA", b, a, "roger ALPHA 73, and this one too"))
+    for src_call, dst_call, src, dst, text in texts:
+        ms, md = src.mark(), dst.mark()
+        src.send(f"SENDMSG {text}")
+        _, q = src.wait_line(lambda l: l.startswith("MSG QUEUED") or l == "WRONG", 10, start=ms,
+                             what="MSG QUEUED")
+        if q == "WRONG":
+            raise Fail(f"{src_call}: SENDMSG refused")
+        msg_id = q.split()[2]
+        dst.wait_line(lambda l: l == f"MSG RECEIVED {src_call} {text}", rig.args.msg_timeout,
+                      start=md, what=f"{dst_call} MSG RECEIVED")
+        src.wait_line(lambda l: l == f"MSG DELIVERED {msg_id}", rig.args.msg_timeout, start=ms,
+                      what=f"{src_call} MSG DELIVERED")
+    disconnect(rig, a)
+
+    # What the monitor reported (its lines may trail the stations' own by a frame or two). A station
+    # is named once the monitor decoded a CONNECT / CONNECT_ACK of its own; until then (or if it
+    # missed that frame) it is 0x and its hash, as INCOMING writes it.
+    def names(fields, a_call, b_call):
+        return all(f == c or f.startswith("0x") for f, c in zip(fields, (a_call, b_call)))
+
+    ts, _ = m.wait_line(lambda l: l.startswith("MONITOR START ") and names(l.split()[3:5], "ALPHA", "BRAVO"),
+                        30, start=mm, what="MONITOR START ALPHA BRAVO")
+    rig.metric("monitor_start_s", f"{ts - t0:.1f}")
+    for src_call, dst_call, _, _, text in texts:
+        tm, lm = m.wait_line(lambda l, s=src_call, d=dst_call, x=text: l.startswith("MONITOR MSG ")
+                             and names(l.split(" ", 5)[3:5], s, d) and l.split(" ", 5)[5] == x,
+                             60, start=mm, what=f"MONITOR MSG {src_call} -> {dst_call}")
+        rig.metric(f"monitor_msg_{src_call.lower()}_s", f"{tm - t0:.1f}")
+        if lm.split(" ", 5)[3:5] != [src_call, dst_call]:
+            rig.log(f"NOTE monitor named the message's stations {lm.split(' ', 5)[3:5]}")
+    te, le = m.wait_line(lambda l: l.startswith("MONITOR END ") and names(l.split()[3:5], "ALPHA", "BRAVO"),
+                         120, start=mm, what="MONITOR END ALPHA BRAVO")
+    rig.metric("monitor_end_s", f"{te - t0:.1f}")
+    rig.metric("monitor_end_named", int(le.split()[3:5] == ["ALPHA", "BRAVO"]))
+    # END carries the session's copy: frames decoded, DATA seqs proven sent and missed, seconds.
+    copy = dict(tok.split("=", 1) for tok in le.split()[5:8] if "=" in tok)
+    if set(copy) != {"copied", "missed", "dur"} or not copy["copied"].isdigit():
+        raise Fail(f"CHARLIE: MONITOR END without the session's copy: '{le}'")
+    for key in ("copied", "missed", "dur"):
+        rig.metric(f"monitor_{key}", copy[key])
+    frames = m.seen(lambda l: l.startswith("MONITOR FRAME "), mm)
+    rig.metric("monitor_frames", len(frames))
+    for bad in ("MONITOR LOST", "PTT ON", "CONNECTED", "PENDING", "INCOMING"):
+        seen = m.seen(lambda l, p=bad: l.startswith(p))
+        if seen:
+            raise Fail(f"CHARLIE: '{seen[0][1]}' from a monitor")
+    if len(m.data):
+        raise Fail(f"CHARLIE: {len(m.data)} B on the data port (never another station's bytes)")
+    keyed = count_tx(rig, "charlie")
+    rig.metric("monitor_tx", keyed)
+    if keyed:
+        raise Fail(f"CHARLIE keyed its transmitter {keyed} time(s) while monitoring")
+    _, r = m.command("MONITOR OFF")
+    if r != "OK":
+        raise Fail(f"CHARLIE: MONITOR OFF -> {r}")
+    _, r = m.command("LISTEN ON")
+    if r != "OK":
+        raise Fail(f"CHARLIE: LISTEN ON after MONITOR OFF -> {r}")
+
+
 def sc_console(rig):
     """BRAVO is an operator at `ultra_tnc --console` (no host program): ALPHA's host calls it, a
     message each way, the operator types /disconnect, then /quit ends ultra_tnc cleanly. Nothing a
@@ -1001,6 +1094,7 @@ SCENARIOS = {
     "cancel": sc_cancel,
     "extensions": sc_extensions,
     "console": sc_console,
+    "monitor": sc_monitor,
 }
 
 
@@ -1008,7 +1102,8 @@ def run_one(args, name):
     outdir = os.path.join(args.out, name)
     if os.path.isdir(outdir):
         shutil.rmtree(outdir)
-    rig = Rig(args, outdir, console=("bravo",) if name == "console" else ())
+    rig = Rig(args, outdir, console=("bravo",) if name == "console" else (),
+              monitor=name == "monitor")
     result, reason = "PASS", ""
     t0 = time.monotonic()
     timeout = args.timeout if args.timeout is not None else (4000 if name == "marathon" else 1500)

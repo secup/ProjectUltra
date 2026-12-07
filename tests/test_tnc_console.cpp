@@ -73,6 +73,10 @@ int main() {
     expectKind("/connect W1AW", "NOCALL", Action::Kind::Error);      // ours is unset
     expectKind("/connect W1AW", "", Action::Kind::Error);
     expectKind("/listen maybe", "N0CALL", Action::Kind::Error);
+    expectCommands("/monitor on", "N0CALL", {"MONITOR ON"});
+    expectCommands("/MONITOR off", "N0CALL", {"MONITOR OFF"});
+    expectKind("/monitor", "N0CALL", Action::Kind::Error);
+    expectKind("/monitor maybe", "N0CALL", Action::Kind::Error);
     expectKind("/send", "N0CALL", Action::Kind::Error);
     expectKind("/bogus", "N0CALL", Action::Kind::Error);
 
@@ -94,6 +98,29 @@ int main() {
                  "*** File received (8000 bytes): /home/op/photo.jpg");
     expectFormat("WRONG\r", "N0CALL", "  [the TNC refused that - not connected, or a bad argument]");
     expectFormat("VERSION 0.6.4.5\r", "N0CALL", "  VERSION 0.6.4.5");
+    // MONITOR lines (docs/TNC_INTERFACE.md "Monitoring the frequency") as a person reads them.
+    expectFormat("MONITOR START 19:33:51Z ALPHA 0xABCDEF\r", "N0CALL",
+                 "*** [monitor 19:33:51Z] session ALPHA -> 0xABCDEF");
+    expectFormat("MONITOR END 19:35:10Z ALPHA BRAVO copied=14 missed=2 dur=79 DISCONNECT acknowledged\r",
+                 "N0CALL",
+                 "*** [monitor 19:35:10Z] session ALPHA -> BRAVO ended: DISCONNECT acknowledged "
+                 "(14 frames copied, 2 missed, 79 s)");
+    expectFormat("MONITOR END 19:35:10Z ALPHA BRAVO copied=- missed=- dur=- end of audio\r", "N0CALL",
+                 "*** [monitor 19:35:10Z] session ALPHA -> BRAVO ended: end of audio");
+    expectFormat("MONITOR MSG 19:34:21Z BRAVO ALPHA roger, 73\r", "N0CALL", "<BRAVO -> ALPHA> roger, 73");
+    expectFormat("MONITOR DATA 19:34:22Z ALPHA BRAVO 900\r", "N0CALL",
+                 "  [monitor 19:34:22Z] ALPHA -> BRAVO: data block, 900 bytes");
+    expectFormat("MONITOR FILE 19:34:31Z ALPHA BRAVO heard=200 of=? size=500 PARTIAL my log.txt\r", "N0CALL",
+                 "  [monitor 19:34:31Z] ALPHA -> BRAVO: file my log.txt, 200 of ? bytes heard");
+    expectFormat("MONITOR FILE 19:34:32Z ALPHA BRAVO heard=500 of=500 size=500 COMPLETE my log.txt\r", "N0CALL",
+                 "  [monitor 19:34:32Z] ALPHA -> BRAVO: file my log.txt, 500 of 500 bytes heard (complete)");
+    expectFormat("MONITOR FRAME 19:33:53Z ALPHA BRAVO DATA seq=3 bytes=120 mode=OFDM-CHIRP mod=QPSK rate=R1/2 "
+                 "snr=12.0 cfo=-\r", "N0CALL",
+                 "  [monitor 19:33:53Z] DATA ALPHA -> BRAVO  OFDM-CHIRP QPSK R1/2  SNR 12.0 dB");
+    expectFormat("MONITOR PING 19:33:41Z snr=10.3 cfo=-7.3 bw=2300\r", "N0CALL",
+                 "  [monitor 19:33:41Z] PING, SNR 10.3 dB");
+    expectFormat("MONITOR LOST 19:35:40Z events=3 samples=960\r", "N0CALL",
+                 "  [monitor 19:35:40Z] fell behind: events=3 samples=960");
     for (const char* chatter : {"OK\r", "IAMALIVE\r", "BUFFER 0\r", "BUFFER 120\r", "PTT ON\r",
                                 "PTT OFF\r", "SN 12.5\r", "MSG QUEUED 1\r", "CANCELPENDING\r", "\r"}) {
         expectFormat(chatter, "N0CALL", nullptr);

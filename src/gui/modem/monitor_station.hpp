@@ -48,6 +48,11 @@ struct MonitorEvent {
         SessionStart,  // a session the monitor now follows (CONNECT or CONNECT_ACK heard)
         SessionEnd,    // DISCONNECT, CONNECT_NAK, the peers' silence past the protocol's link-loss
                        // bound, or the end of the audio
+        // What passive reassembly made of a direction's DATA payloads (MonitorTraffic,
+        // monitor_traffic.hpp; the live front ends, 2026-12-07): never from MonitorStation itself.
+        Message,       // a whole text message (text)
+        Binary,        // a whole binary block, e.g. a TNC data-port block (payload_bytes; no bytes)
+        FileProgress,  // a file transfer heard (file_*; never saved)
     };
     Kind kind = Kind::Frame;
     int64_t t_ms = 0;                  // audio time when reported (ms of audio fed)
@@ -72,6 +77,27 @@ struct MonitorEvent {
     uint64_t frame_fnv = 0;            // FNV-1a 64 of the decoded frame bytes (0: none)
     std::string receiver;              // the monitor receiver that decoded it ("idle", "from X")
     std::string summary;               // one line for the operator
+    // Front-end additions (2026-12-07). Frame: the decoded frame's bytes (passive reassembly reads
+    // the DATA payloads; MonitorRunner clears them before the front end sees the event).
+    Bytes frame;
+    bool narrowband = false;           // Ping: a 500 Hz chirp
+    std::string text;                  // Message: the text; SessionEnd: why it ended
+    std::string file_name;             // FileProgress: from FILE_START ("" while not heard)
+    uint32_t file_size = 0;            // FileProgress: the file's size (FILE_START; 0 not heard)
+    uint32_t file_received = 0;        // FileProgress: distinct bytes of the transfer heard
+    uint32_t file_wire_size = 0;       // FileProgress: the transfer's bytes on the air (known at
+                                       // its last chunk; 0 not yet) - smaller when compressed
+    bool file_compressed = false;
+    bool file_complete = false;        // every byte of the transfer heard
+    // Stamped by MonitorRunner (2026-12-07). utc_ms: UTC when the event's audio was heard (ms since
+    // the Unix epoch; -1 not stamped; monitor_utc.hpp). The copy fields: a frame of a followed
+    // session, and its SessionEnd, carry the session's copy so far (MonitorCopyTally,
+    // monitor_traffic.hpp).
+    int64_t utc_ms = -1;
+    bool has_copy = false;
+    uint32_t copy_frames = 0;          // frames of the session decoded, both directions
+    uint32_t copy_missed = 0;          // DATA sequence numbers proven sent and not decoded
+    int64_t session_ms = -1;           // audio since the session started
 };
 
 // Bounded single-producer / single-consumer ring. push() never blocks and never allocates a slot:

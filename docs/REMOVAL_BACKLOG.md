@@ -423,7 +423,7 @@ measured truth.
 erasure flags — they are per-CARRIER evidence the frame-wide measured model cannot see; the
 DD-EVM accumulators (`evm_dd_accum_` …) — they feed the radio-agnostic EVM SNR meter, not LLRs.
 
-### R15. Chirp-anchor workaround machinery — `DONE 2026-12-04` (operator decision: remove the rig-A/B baselines; `ULTRA_BURST_ACQ`, the anchor-skip schedule and its knobs, `BURST_FLAG_NEXT_LIGHT_ANCHOR` emission + RX stash, the K-gated fast escalation, the chirp-mode resend/refill/switch anchor forcing in `Connection::flushBurstBuffer` deleted. KEPT beyond the list below: the receive-side chirp group-start search for a handshake-less receiver (`ultra prx`, the GUI monitor), now the process flag `sync::chirpGroupAcquisition()`; `detectFullAnchorFallback` still to re-evaluate)
+### R15. Chirp-anchor workaround machinery — `DONE 2026-12-04` (operator decision: remove the rig-A/B baselines; `ULTRA_BURST_ACQ`, the anchor-skip schedule and its knobs, `BURST_FLAG_NEXT_LIGHT_ANCHOR` emission + RX stash, the K-gated fast escalation, the chirp-mode resend/refill/switch anchor forcing in `Connection::flushBurstBuffer` deleted. KEPT beyond the list below: the receive-side chirp group-start search for a handshake-less receiver (`ultra prx`; the GUI's `--monitor-ofdm` flag until 2026-12-07), now the process flag `sync::chirpGroupAcquisition()`; `detectFullAnchorFallback` still to re-evaluate)
 
 **Why.** `ULTRA_BURST_ACQ=structure` finds every connected group start by its known LTS→pilot
 structure (χ, Gamma law, 1 false lock/hour), so the per-group chirp — and the layers built to
@@ -1098,6 +1098,23 @@ change: 32 of 32 bundles IDENTICAL.
 delay and still runs on every ACK; the DISCONNECT ACK's proactive repeats (`CloseState::ack_repeat_count`,
 `disconnectAckMaxProactiveRepeats`) - a different, live mechanism; `tx_filter_` and `FilterConfig`; the
 "no rung before the channel is measured" gate in `updateRxAuthorityCommand`.
+
+## DONE 2026-12-07 — GUI developer monitor flags
+
+CHANGELOG 2026-12-07 "Monitor mode front ends". `ultra_gui --monitor-ofdm`, `--monitor-ofdm-narrow`,
+`--monitor-mcdpsk`, `--monitor-mod MOD` (2026-11-10 developer tools: join one fixed mode without a
+handshake via `joinConnectedSession`, switch to chirp group acquisition, log every decoded frame) were
+superseded by Monitor mode (`ultra_gui --monitor`: every station, every waveform, followed from its
+handshake; docs/MONITOR_MODE_DESIGN_2026_12_07.md). Checked before deleting: no KEEP list here names them
+(R15 named "the GUI monitor" only as a user of the chirp acquisition), no tool script (`tools/*.sh`,
+`tools/*.py`) and no CTest passes them. Deleted: the four flags (`main_gui.cpp`), `App::Options::
+monitor_mode / monitor_rate / monitor_modulation`, the join + acquisition switch in `App::App`, and the
+frame-logging `after_rx_data` hook.
+
+**KEEP (anti-footgun):** `--monitor-audio` / `--monitor-device` (hear the simulated channel on a sound
+card - nothing to do with Monitor mode); `sync::preferChirpAcquisitionWithoutHandshake` /
+`sync::chirpGroupAcquisition` (`ultra prx`'s default receivers, `main.cpp:960`; BurstStaleGeometry);
+`ModemEngine::joinConnectedSession` (`ultra ptx` / `prx` receivers, `main.cpp:213,307,426`).
 
 ## Deprecate (divergent, not yet removed)
 

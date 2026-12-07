@@ -1,10 +1,12 @@
 #include "tnc/tnc_session.hpp"
+#include "tnc/tnc_monitor.hpp"
 
 #include "protocol/compression.hpp"
 #include "ultra/version.hpp"
 
 #include <filesystem>
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <functional>
 #include <iostream>
@@ -119,6 +121,14 @@ struct FakeModemAdapter : ModemAdapter {
     bool sendNamedFile(const std::string& path) override {
         send_named_file_calls.push_back(path);
         return !send_binary_should_fail;
+    }
+
+    // MONITOR ON|OFF (TNC extension).
+    std::vector<bool> set_monitor_calls;
+    bool monitor_supported = true;
+    bool setMonitor(bool on) override {
+        set_monitor_calls.push_back(on);
+        return monitor_supported || !on;
     }
 
     int getTxBackloggBytes() const override {
@@ -1359,6 +1369,250 @@ int main() {
         h.clear();
         h.session.onModemIncomingCall("VK2DEF");
         expectLines(h, {"INCOMING VK2DEF\r"});
+    });
+
+
+    runner.group("MONITOR (listen to every station, answer none)");
+    runner.run("MONITOR ON from READY: OK, the modem monitors, no listening", [] {
+        Harness h;
+        enterReady(h);
+        h.session.handleControlLine("MONITOR ON");
+        expectLines(h, {"OK\r"});
+        expect(h.modem.set_monitor_calls == std::vector<bool>{true}, "the modem must monitor");
+        expect(h.session.monitoring(), "the session must be monitoring");
+        expectState(h.session.getState(), State::READY, "a monitor is READY, not LISTENING");
+    });
+    runner.run("MONITOR ON needs no MYCALL (a monitor has no callsign)", [] {
+        Harness h;
+        h.session.handleControlLine("MONITOR ON");
+        expectLines(h, {"OK\r"});
+        expect(h.session.monitoring(), "MONITOR ON from IDLE");
+    });
+    runner.run("MONITOR ON is WRONG while connected, calling or disconnecting", [] {
+        Harness connected;
+        enterConnected(connected);
+        connected.session.handleControlLine("MONITOR ON");
+        expectLines(connected, {"WRONG\r"});
+        expect(connected.modem.set_monitor_calls.empty(), "no monitor while connected");
+        Harness calling;
+        enterConnecting(calling);
+        calling.session.handleControlLine("MONITOR ON");
+        expectLines(calling, {"WRONG\r"});
+        expect(calling.modem.set_monitor_calls.empty(), "no monitor while calling");
+        Harness closing;
+        enterConnected(closing);
+        closing.session.handleControlLine("DISCONNECT");
+        closing.clear();
+        closing.session.handleControlLine("MONITOR ON");
+        expectLines(closing, {"WRONG\r"});
+    });
+    runner.run("while monitoring, LISTEN ON/ASK/CQ and CONNECT are WRONG; LISTEN OFF is OK", [] {
+        Harness h;
+        enterReady(h);
+        h.session.handleControlLine("MONITOR ON");
+        h.clear();
+        h.session.handleControlLine("LISTEN ON");
+        h.session.handleControlLine("LISTEN ASK");
+        h.session.handleControlLine("LISTEN CQ");
+        h.session.handleControlLine("CONNECT VK2XYZ VK2ABC");
+        expectLines(h, {"WRONG\r", "WRONG\r", "WRONG\r", "WRONG\r"});
+        expect(h.modem.start_connect_calls.empty(), "a monitor places no call");
+        expect(h.modem.set_listen_ask_calls == 0, "a monitor does not listen");
+        for (bool on : h.modem.set_listen_calls) expect(!on, "a monitor does not listen");
+        h.clear();
+        h.session.handleControlLine("LISTEN OFF");
+        expectLines(h, {"OK\r"});
+        expectState(h.session.getState(), State::READY, "still READY");
+    });
+    runner.run("MONITOR OFF restores the standing LISTEN ON / ASK", [] {
+        Harness on;
+        enterListening(on);
+        on.session.handleControlLine("MONITOR ON");
+        expectState(on.session.getState(), State::READY, "monitoring suspends listening");
+        on.modem.set_listen_calls.clear();
+        on.clear();
+        on.session.handleControlLine("MONITOR OFF");
+        expectLines(on, {"OK\r"});
+        expect(on.modem.set_monitor_calls == std::vector<bool>{true, false}, "monitor off");
+        expect(on.modem.set_listen_calls == std::vector<bool>{true}, "LISTEN ON again");
+        expectState(on.session.getState(), State::LISTENING, "listening again");
+        expect(!on.session.monitoring(), "no longer monitoring");
+
+        Harness ask;
+        enterListeningAsk(ask);
+        ask.session.handleControlLine("MONITOR ON");
+        ask.session.handleControlLine("MONITOR OFF");
+        expect(ask.modem.set_listen_ask_calls == 2, "LISTEN ASK again after MONITOR OFF");
+        expectState(ask.session.getState(), State::LISTENING, "listening again");
+
+        Harness off;
+        enterReady(off);
+        off.session.handleControlLine("MONITOR ON");
+        off.session.handleControlLine("MONITOR OFF");
+        expect(off.modem.set_listen_calls.empty(), "no LISTEN was standing: none restored");
+        expectState(off.session.getState(), State::READY, "READY");
+    });
+    runner.run("MONITOR ON voids an offered call", [] {
+        Harness h;
+        enterOffered(h);
+        h.session.handleControlLine("MONITOR ON");
+        expectLines(h, {"OK\r", "CANCELINCOMING VK2ABC\r"});
+        h.clear();
+        h.session.handleControlLine("ACCEPT");
+        expectLines(h, {"WRONG\r"});
+        expect(h.modem.accept_calls == 0, "nothing to accept");
+    });
+    runner.run("MYCALL while monitoring keeps the station READY", [] {
+        Harness h;
+        enterListening(h);
+        h.session.handleControlLine("MONITOR ON");
+        h.session.handleControlLine("MYCALL VK2DEF");
+        expectState(h.session.getState(), State::READY, "a monitor takes no calls");
+    });
+    runner.run("MONITOR lines reach the host only while it has MONITOR ON", [] {
+        Harness h;
+        h.session.onModemMonitor("MONITOR PING 19:33:51Z snr=3.0 cfo=-1.0 bw=2300");
+        expectNoLines(h);
+        h.session.handleControlLine("MONITOR ON");
+        h.clear();
+        h.session.onModemMonitor("MONITOR START 19:33:52Z VK2XYZ VK2ABC");
+        expectLines(h, {"MONITOR START 19:33:52Z VK2XYZ VK2ABC\r"});
+        h.clear();
+        h.session.handleControlLine("MONITOR OFF");
+        h.clear();
+        h.session.onModemMonitor("MONITOR END 19:33:53Z VK2XYZ VK2ABC copied=3 missed=0 dur=1 late");
+        expectNoLines(h);
+    });
+    runner.run("MONITOR refused by the modem, or with a bad argument, is WRONG", [] {
+        Harness h;
+        enterReady(h);
+        h.modem.monitor_supported = false;
+        h.session.handleControlLine("MONITOR ON");
+        expectLines(h, {"WRONG\r"});
+        expect(!h.session.monitoring(), "not monitoring");
+        h.clear();
+        h.session.handleControlLine("MONITOR");
+        h.session.handleControlLine("MONITOR MAYBE");
+        h.session.handleControlLine("MONITOR ON OFF");
+        expectLines(h, {"WRONG\r", "WRONG\r", "WRONG\r"});
+        h.clear();
+        h.session.handleControlLine("monitor off");
+        expectLines(h, {"OK\r"});
+    });
+
+    runner.group("MONITOR lines (tnc_monitor.hpp)");
+    runner.run("each event kind formats to its documented line", [] {
+        using ultra::gui::MonitorEvent;
+        using ultra::tnc::formatMonitorLine;
+        auto line = [](const std::string& got, const std::string& want) {
+            expect(got == want, "got '" + got + "' want '" + want + "'");
+        };
+        // Every line carries the UTC its audio was heard, HH:MM:SSZ (monitor_utc.hpp).
+        const int64_t kUtcBase = 1765136030000;  // 2025-12-07 19:33:50.000Z
+        MonitorEvent ping;
+        ping.kind = MonitorEvent::Kind::Ping;
+        ping.utc_ms = kUtcBase + 1234;
+        ping.snr_db = 10.3f;
+        ping.cfo_hz = -7.3f;
+        ping.narrowband = true;
+        line(formatMonitorLine(ping), "MONITOR PING 19:33:51Z snr=10.3 cfo=-7.3 bw=500");
+        // 23:59:59.999 is still 23:59:59 (seconds are truncated, never rounded into the next day);
+        // an event never stamped prints -.
+        ping.utc_ms = 1765151999999;
+        line(formatMonitorLine(ping), "MONITOR PING 23:59:59Z snr=10.3 cfo=-7.3 bw=500");
+        ping.utc_ms = -1;
+        line(formatMonitorLine(ping), "MONITOR PING - snr=10.3 cfo=-7.3 bw=500");
+
+        MonitorEvent start;
+        start.kind = MonitorEvent::Kind::SessionStart;
+        start.utc_ms = kUtcBase + 5000;
+        start.from = "VK2XYZ";
+        start.to = "VK2ABC";
+        line(formatMonitorLine(start), "MONITOR START 19:33:55Z VK2XYZ VK2ABC");
+
+        MonitorEvent end;
+        end.kind = MonitorEvent::Kind::SessionEnd;
+        end.utc_ms = kUtcBase + 7500;
+        end.from = "#ABCDEF";  // never named: its hash
+        end.from_hash = 0xABCDEF;
+        end.to = "VK2ABC";
+        end.text = "close\r\nheard";
+        line(formatMonitorLine(end), "MONITOR END 19:33:57Z 0xABCDEF VK2ABC copied=- missed=- dur=- close  heard");
+        // The session's copy (MonitorCopyTally): frames decoded, DATA seqs proven sent and missed,
+        // seconds (rounded).
+        end.has_copy = true;
+        end.copy_frames = 14;
+        end.copy_missed = 2;
+        end.session_ms = 22600;
+        line(formatMonitorLine(end),
+             "MONITOR END 19:33:57Z 0xABCDEF VK2ABC copied=14 missed=2 dur=23 close  heard");
+
+        MonitorEvent frame;
+        frame.kind = MonitorEvent::Kind::Frame;
+        frame.utc_ms = kUtcBase + 2000;
+        frame.from = "VK2XYZ";
+        frame.to = "VK2ABC";
+        frame.has_frame_type = true;
+        frame.frame_type = ultra::protocol::v2::FrameType::DATA;
+        frame.seq = 3;
+        frame.frame_bytes = 120;
+        frame.has_mode = true;
+        frame.waveform = ultra::protocol::WaveformMode::OFDM_CHIRP;
+        frame.modulation = ultra::Modulation::QPSK;
+        frame.code_rate = ultra::CodeRate::R1_2;
+        frame.snr_db = 12.0f;
+        frame.cfo_hz = NAN;
+        line(formatMonitorLine(frame),
+             "MONITOR FRAME 19:33:52Z VK2XYZ VK2ABC DATA seq=3 bytes=120 mode=OFDM-CHIRP mod=QPSK "
+             "rate=R1/2 snr=12.0 cfo=-");
+        // DISCONNECT and its ACK carry the 0xFFFF sentinel: no sequence number. A DATA frame's
+        // seq 65535 is one (the 16-bit sequence wraps).
+        frame.seq = ultra::protocol::v2::DISCONNECT_SEQ;
+        line(formatMonitorLine(frame),
+             "MONITOR FRAME 19:33:52Z VK2XYZ VK2ABC DATA seq=65535 bytes=120 mode=OFDM-CHIRP mod=QPSK "
+             "rate=R1/2 snr=12.0 cfo=-");
+        frame.frame_type = ultra::protocol::v2::FrameType::DISCONNECT;
+        frame.frame_bytes = 20;
+        line(formatMonitorLine(frame),
+             "MONITOR FRAME 19:33:52Z VK2XYZ VK2ABC DISCONNECT seq=- bytes=20 mode=OFDM-CHIRP mod=QPSK "
+             "rate=R1/2 snr=12.0 cfo=-");
+
+        MonitorEvent msg;
+        msg.kind = MonitorEvent::Kind::Message;
+        msg.utc_ms = kUtcBase + 3000;
+        msg.from = "VK2ABC";
+        msg.to = "VK2XYZ";
+        msg.text = "hello\r\nthere";
+        line(formatMonitorLine(msg), "MONITOR MSG 19:33:53Z VK2ABC VK2XYZ hello  there");
+
+        MonitorEvent data;
+        data.kind = MonitorEvent::Kind::Binary;
+        data.utc_ms = kUtcBase + 4000;
+        data.from = "VK2XYZ";
+        data.to = "VK2ABC";
+        data.payload_bytes = 42;
+        line(formatMonitorLine(data), "MONITOR DATA 19:33:54Z VK2XYZ VK2ABC 42");
+
+        MonitorEvent file;
+        file.kind = MonitorEvent::Kind::FileProgress;
+        file.utc_ms = kUtcBase + 9000;
+        file.from = "VK2XYZ";
+        file.to = "VK2ABC";
+        file.file_name = "photo test.jpg";
+        file.file_size = 200;
+        file.file_received = 100;
+        file.file_wire_size = 200;
+        line(formatMonitorLine(file),
+             "MONITOR FILE 19:33:59Z VK2XYZ VK2ABC heard=100 of=200 size=200 PARTIAL photo test.jpg");
+        file.file_received = 200;
+        file.file_complete = true;
+        file.file_compressed = true;
+        file.file_wire_size = 0;  // compressed: its length on the air is known at its last chunk
+        line(formatMonitorLine(file),
+             "MONITOR FILE 19:33:59Z VK2XYZ VK2ABC heard=200 of=? size=200 COMPLETE photo test.jpg");
+
+        line(ultra::tnc::formatMonitorLostLine(kUtcBase + 61000, 3, 960),
+             "MONITOR LOST 19:34:51Z events=3 samples=960");
     });
 
     std::cout << "\nTNCSession unit cases run: " << runner.tests_run << "\n";

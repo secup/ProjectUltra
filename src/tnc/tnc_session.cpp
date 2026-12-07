@@ -189,6 +189,8 @@ bool TNCSession::handleControlLine(std::string_view line) {
         cmdMyCall(args);
     } else if (command == "LISTEN") {
         cmdListen(args);
+    } else if (command == "MONITOR") {
+        cmdMonitor(args);
     } else if (command == "ACCEPT" || command == "REJECT") {
         if (!trimView(args).empty()) {
             emitWrong();
@@ -458,6 +460,57 @@ void TNCSession::onModemNotice(const std::string& line) {
     if (cmd_emit_ && !line.empty()) {
         cmd_emit_(line + "\r");
     }
+}
+
+void TNCSession::onModemMonitor(const std::string& line) {
+    // A line queued just before MONITOR OFF arrives after it: the host asked for no more.
+    if (monitor_on_ && cmd_emit_ && !line.empty()) {
+        cmd_emit_(line + "\r");
+    }
+}
+
+// MONITOR ON|OFF (ProjectUltra extension). ON: the station stops taking calls and answering probes
+// (a standing LISTEN is kept for later, an offered call is void) and reports what it hears as MONITOR
+// lines; refused while a session or a call is in progress. OFF: back to the standing LISTEN.
+void TNCSession::cmdMonitor(std::string_view args) {
+    const auto tokens = splitWhitespace(args);
+    if (tokens.size() != 1) {
+        emitWrong();
+        return;
+    }
+    const std::string mode = toUpper(tokens.front());
+    if (mode != "ON" && mode != "OFF") {
+        emitWrong();
+        return;
+    }
+    if (state_ == State::CONNECTING || state_ == State::CONNECTED ||
+        state_ == State::DISCONNECTING) {
+        emitWrong();
+        return;
+    }
+    if (mode == "ON") {
+        if (!monitor_on_) {
+            if (!modem_.setMonitor(true)) {
+                emitWrong();
+                return;
+            }
+            monitor_on_ = true;
+            pending_inbound_ = false;
+            if (state_ == State::LISTENING) state_ = State::READY;
+        }
+        emitOK();
+        emitCancelIncoming();
+        return;
+    }
+    if (monitor_on_) {
+        modem_.setMonitor(false);
+        monitor_on_ = false;
+        if (listen_enabled_ && !mycall_.empty()) {
+            applyStandingListen();
+            state_ = State::LISTENING;
+        }
+    }
+    emitOK();
 }
 
 // SENDMSG <text>: one text message on the GUI's message path (TNC extension). MSG QUEUED <id> now;
@@ -845,8 +898,9 @@ void TNCSession::cmdMyCall(std::string_view args) {
     secondary_calls_.assign(calls.begin() + 1, calls.end());
     pending_inbound_ = false;
     // A new callsign does not end a standing LISTEN ON: the modem keeps accepting calls, so
-    // dropping to READY here would hide the next inbound session from the host.
-    state_ = listen_enabled_ ? State::LISTENING : State::READY;
+    // dropping to READY here would hide the next inbound session from the host. A monitor takes
+    // no calls: READY until MONITOR OFF.
+    state_ = (listen_enabled_ && !monitor_on_) ? State::LISTENING : State::READY;
     modem_.setMyCall(calls);
     emitOK();
 }
@@ -877,6 +931,11 @@ void TNCSession::cmdListen(std::string_view args) {
 
     if (state_ == State::CONNECTED || state_ == State::CONNECTING || state_ == State::DISCONNECTING) {
         emitWrong();
+        return;
+    }
+
+    if (monitor_on_ && mode != "OFF") {
+        emitWrong();  // a monitor answers nothing: MONITOR OFF first
         return;
     }
 
@@ -944,7 +1003,7 @@ void TNCSession::cmdReject() {
 }
 
 void TNCSession::cmdConnect(std::string_view args) {
-    if (mycall_.empty() || state_ == State::IDLE || state_ == State::CONNECTING ||
+    if (monitor_on_ || mycall_.empty() || state_ == State::IDLE || state_ == State::CONNECTING ||
         state_ == State::CONNECTED || state_ == State::DISCONNECTING) {
         emitWrong();
         return;

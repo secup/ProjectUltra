@@ -284,6 +284,13 @@ void TNCServer::postModemNotice(std::string line) {
     enqueueModemEvent(std::move(event));
 }
 
+void TNCServer::postModemMonitor(std::string line) {
+    TNCEvent event;
+    event.type = TNCEventType::Monitor;
+    event.peer = std::move(line);
+    enqueueModemEvent(std::move(event));
+}
+
 void TNCServer::postHostLine(std::string line) {
     {
         std::lock_guard<std::mutex> lock(queue_mutex_);
@@ -719,6 +726,9 @@ void TNCServer::closeServerFds() {
 }
 
 void TNCServer::resetSession() {
+    // A fresh session starts with the monitor off: a host that never sends MONITOR ON gets a TNC
+    // that takes calls, whatever the host before it left on (the console re-applies its own).
+    modem_.setMonitor(false);
     session_ = std::make_unique<TNCSession>(
         modem_,
         [this](std::string_view line) { emitToCmdClient(line); },
@@ -809,6 +819,9 @@ void TNCServer::dispatchModemEvent(const TNCEvent& event) {
         break;
     case TNCEventType::Notice:
         session_->onModemNotice(event.peer);
+        break;
+    case TNCEventType::Monitor:
+        session_->onModemMonitor(event.peer);
         break;
     case TNCEventType::DataReceived:
         session_->onModemDataReceived(event.data);

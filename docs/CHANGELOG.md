@@ -13,6 +13,121 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-07: Monitor mode front ends - the GUI's Monitor mode and window, TNC `MONITOR ON|OFF`, passive reassembly
+
+**What was missing.** The monitor station (`MonitorStation`, steps 1-2 below) ran only over a file
+(`ultra prx --monitor`). The operator asked for "a monitor window showing on-air activity, decoded" (OFDM too), a
+station that never transmits while it listens, and the same for TNC hosts. The GUI's developer flags
+(`--monitor-ofdm`, `--monitor-ofdm-narrow`, `--monitor-mcdpsk`, `--monitor-mod`) joined one fixed mode without a
+handshake and logged frames; they could not follow a session.
+
+**What changed.**
+- `src/gui/modem/monitor_runner.{hpp,cpp}` (new): `MonitorRunner` runs the `MonitorStation` on a thread of its own.
+  Audio in through a lock-free single-producer ring of 20 s (`MAX_PENDING_SAMPLES`): the front end's loop never
+  locks, allocates or waits (ultra_gui feeds RX from its render loop); overflow drops and counts. 20 ms blocks (the
+  prx / replay block), the monitor's own `SpectralCarrierSense` (channel activity), events out through a bounded
+  queue (4096, drops and counts). Never joined on the front end's thread: stopped, then released once finished.
+- `src/gui/modem/monitor_traffic.{hpp,cpp}` (new): `MonitorTraffic`, passive reassembly per direction with the
+  protocol's own rules - delivery by sequence number from the session's first frame or a window base
+  (EPOCH_REBASE); a frame 16 (`selective_repeat_arq_policy::kMaxWindow`) past a missing one proves it retired, so
+  its object is dropped, never shown with a hole; move epochs + OBJECT_RESUME as `Connection::handleDataPayload`;
+  object-id dedupe of idempotent resends; text messages whole, binary blocks as their size, files by name and
+  distinct bytes heard (offset-addressed, never written to disk); a mid-session join is out of step until an object
+  boundary. `MonitorEvent` gains `Message`, `Binary`, `FileProgress` and the decoded frame's bytes (which never
+  leave the monitor's thread); `MonitorStation` fills them (`ev.frame`, the PING's bandwidth, the end reason) -
+  additions only.
+- GUI: `ultra_gui --monitor` and an Operate-tab Monitor button (refused unless DISCONNECTED, with a log line). On:
+  no probe or call answered (auto-accept / probes off, a parked call dropped), the receive audio goes to the
+  monitor (`App::feedReceiver`; the waterfall as before), every TX chokepoint refuses and logs
+  (`App::refuseTxWhileMonitoring`: `queueRealTxSamples`, `doQueueRealTxSamples`, `setPtt(true)`, `testPtt`); off
+  restores call acceptance and probes, the station's receiver from an empty buffer. The Monitor window
+  (`src/gui/widgets/monitor_window.{hpp,cpp}`, opaque): a scrolling log (UTC HH:MM:SSZ, from -> to, frame type /
+  PING / session / message / data / file, waveform + modulation + rate, SNR, CFO, details; fixed columns sized to
+  their widest value, Details stretches; a file is one row updated in place; a callsign learned from a later
+  CONNECT_ACK replaces the hash in earlier rows and the session line; a DATA frame shows seq and size - its
+  message has its own row, no raw preview; DISCONNECT and its ACK show no seq, their 0xFFFF is a sentinel), the
+  sessions followed (stations, start UTC, length, the waveform/rate last heard, frames copied, frames missed, on
+  the air / ended and why), the stations heard (last heard UTC, best SNR, frames, last waveform/rate; a station
+  heard as a hash and named later is one entry), channel activity ("busy, not decoded yet": the monitor's carrier
+  sense against its last decode), Clear, Follow tail, Show frames, Save log (the log as shown, UTC lines with the
+  date, to a new `ultra_monitor_<YYYYMMDD_HHMMSS>Z.txt` in the receive directory; the text is built on the render
+  thread, bounded by the 5000 rows kept, and written by `src/gui/widgets/monitor_log_file.hpp` on a thread of its
+  own - the render loop never waits on the disk).
+- UTC and copy quality (`src/gui/modem/monitor_utc.hpp`, `MonitorCopyTally` in `monitor_traffic.{hpp,cpp}`): every
+  event carries the UTC its audio was heard (`MonitorEvent::utc_ms`), mapped by `MonitorRunner` each block - the
+  block's last sample arrived the ring's backlog before the newest one pushed, which arrived about now - so a sound
+  card's ppm offset never accumulates; one pure formatter (`utcClock`, no `gmtime`) for the GUI, the saved log,
+  the TNC and the console. `MonitorCopyTally` stamps each frame of a followed session and its end with the
+  session's copy: frames decoded (both directions), and DATA sequence numbers proven sent and not decoded (a
+  sender numbers DATA frames consecutively within a move era, so a seq between two heard in one era was on the
+  air; counted per direction and era, never before the first or after the last frame heard - the move epoch is
+  not reset with the seqs, so not even "a session starts at 0" is assumed; a resend that fills a gap removes it;
+  a gap 16 behind the newest seq, or below an EPOCH_REBASE frame, is final). Not counted: missed control frames
+  and burst members a descriptor announced but the monitor did not decode (MonitorStation reports decoded members
+  only). The station reports a session's end before the frame that ended it (the DISCONNECT's ACK), so the end is
+  stamped after the block's events and counts that frame.
+- TNC: `MONITOR ON|OFF` (docs/TNC_INTERFACE.md, "Monitoring the frequency"). `WRONG` while connected, calling or
+  disconnecting; while on `CONNECT` and `LISTEN ON|ASK|CQ` are `WRONG`, probes are not answered, `TNCBridge::tick`
+  drops any queued TX audio before PTT could follow and `queueTx` refuses; events as `MONITOR PING / START / END /
+  FRAME / MSG / DATA / FILE / LOST` command-port lines (`src/tnc/tnc_monitor.{hpp,cpp}`; each with the UTC its
+  audio was heard, HH:MM:SSZ; END with `copied= missed= dur=`; FRAME `seq=-` for DISCONNECT), never another station's
+  bytes on the data port; a new host connection turns it off (hosts that never send it see no change); the console's
+  `/monitor on|off`, restored when the console takes over again.
+- Removed: the GUI developer flags `--monitor-ofdm`, `--monitor-ofdm-narrow`, `--monitor-mcdpsk`, `--monitor-mod`
+  (no KEEP list, tool or test used them; REMOVAL_BACKLOG "GUI developer monitor flags"). Kept: `--monitor-audio` /
+  `--monitor-device`, prx's chirp acquisition.
+- `tools/tnc_scenario.py --scenario monitor`: a third TNC, CHARLIE, `MONITOR ON` on the same lobby while ALPHA
+  and BRAVO connect, exchange a SENDMSG each way and disconnect; pass = CHARLIE reports START, both messages' text,
+  END, refuses LISTEN ON / CONNECT, keys nothing and puts nothing on its data port. CHARLIE hears both peers at
+  +cfo/2 (OTASim's CFO is per receiving station; the design doc's step 3 gap). CTest `TncScenarioMonitor`.
+
+**Test verification.**
+- Build (Release, macOS): clean - the same 29 linker + 1 vendored-header warnings as the base build, none in a
+  touched file.
+- CTest: 147 of 147 passed (565 s). New / extended: `MonitorTraffic` (a message from out-of-order + duplicated
+  fragments shown once and whole; an object id resent not shown again; a fragment missed for good, proven 16
+  sequence numbers on, never shown, the messages around it are; a mid-session join; OBJECT_RESUME across a move
+  epoch; file progress with a resend counted once; a binary block as its size; `MonitorRunner`: 30 s pushed onto
+  the 20 s ring drops exactly 10 s and returns, the thread decodes, a stop is asked and the thread ends without a
+  join), `TNCSession` (MONITOR ON/OFF and its refusals, LISTEN / CONNECT refused while on, OFF restores LISTEN
+  ON / ASK / none, an offered call voided, MONITOR lines only while on; every line format incl. `seq=-` for
+  DISCONNECT), `TNCBridge` (a monitor answers nothing, places no call, does not listen, and queued TX audio never
+  keys PTT; MONITOR ON ends a re-ACK grace), `TNCConsole` (`/monitor on|off`, MONITOR lines for a person),
+  `TncScenarioMonitor`.
+- Replay corpus: `tools/replay_corpus.sh --compare fp_c1_a fp_ui` IDENTICAL (the station's receive path is
+  unchanged when Monitor mode is off).
+- `tools/tnc_scenario.py --scenario monitor`: AWGN 10 dB seed 42 PASS (START at 7.8 s, both MSG lines verbatim at
+  15.2 / 23.8 s, END "DISCONNECT acknowledged" at 28.5 s, 8 frames, 0 transmissions); ITU Good 10 dB seed 44 PASS
+  (the monitor missed ALPHA's CONNECT in a fade: the session started on the CONNECT_ACK and ALPHA stayed its hash
+  `0x536C71`; both messages verbatim, END, 0 transmissions). `--scenario short,listen_ask` AWGN 10 dB seed 42: both
+  PASS.
+- GUI, three stations over one OTASim lobby (AWGN 15 dB; ALPHA calls BRAVO, a message each way, BRAVO hangs up;
+  CHARLIE `ultra_gui -sim --monitor --exit-after`): CHARLIE logged the session, both messages verbatim and the end
+  ("DISCONNECT acknowledged"), 0 TX refusals (nothing tried to transmit), 0 samples / 0 events dropped, and all
+  three exited 0. The window was checked on its screenshots (frame log, messages, stations table).
+- After the window polish, UTC, copy quality and Save log (re-run where they touch): build clean (0 errors, no new
+  warning). CTest `MonitorTraffic`, `MonitorStation`, `TNCSession`, `TNCBridge`, `TNCConsole`, `TNCServer`,
+  `TncScenarioMonitor`, `TncScenarioConsole`: 8 of 8 passed. `MonitorTraffic` adds UTC (HH:MM:SSZ; 23:59:59.999
+  stays 23:59:59; a leap day; the audio-to-UTC mapping), the copy tally (a gap; its resend fills it; a gap final a
+  window behind; a retired seq heard again; a move era's own numbering; the 16-bit wrap; the other direction; the
+  end carrying the frame that ended the session; another pair's frames not counted) and Save log (a 1 MB save's
+  `start()` returned in 27 us, the file read back equal, one save at a time, the result taken once); `TNCSession`
+  pins every line in UTC, END with and without the copy, `seq=-` for DISCONNECT; `TNCConsole` the person's
+  `[monitor HH:MM:SSZ]` lines and END's "(n frames copied, m missed, s s)". `tools/tnc_scenario.py --scenario
+  monitor` (now also checks END's copy fields): AWGN 10 dB seed 42 PASS, `END 23:50:42Z ALPHA BRAVO copied=8
+  missed=0 dur=21`; ITU Good 10 dB seed 44 PASS, `copied=8 missed=0 dur=28` (ALPHA stayed `0x536C71`: the monitor
+  started on the CONNECT_ACK). GUI three-station smoke: all exit 0, CHARLIE 0 TX refusals, 0 samples / 0 events
+  dropped; its screenshot shows the UTC column, names in place of hashes, DATA rows without a preview, DISCONNECT
+  without a seq, and the Sessions row "ALPHA -> BRAVO, 0:22, OFDM QPSK R1/2, 8 copied, 0 missed, ended:
+  DISCONNECT acknowledged". Each smoke station now runs in a directory of its own: the first screenshots read an
+  `imgui.ini` an earlier build had saved in the worktree (columns auto-fitted to an empty table, 14-28 px), which
+  overrides a table's initial widths. Not re-run (untouched): the replay corpus and the full CTest (147 of 147
+  before this polish).
+- The smoke's OTASim server: `ota_simulator serve --shutdown-deadline-sec` is the gRPC drain deadline after
+  SIGINT/SIGTERM (`tools/ota_simulator.cpp:438-452`), not a lifetime: the server runs until signalled, as
+  `gui_qso_scenario.sh` (`kill "$SERVER_PID"`) and `tnc_scenario.py` (SIGTERM) do. Not a simulator bug: the smoke
+  script waited on a server it never signalled; it now stops it like `tnc_scenario.py`.
+
 ## 2026-12-07: Monitor mode steps 1-2 - shared station actions, the session follower, `ultra prx --monitor`
 
 **What was missing.** A monitor (a listen-only station that decodes other stations' sessions,

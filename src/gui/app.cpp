@@ -469,38 +469,10 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
     modem_.setSoftCombineBuffer(protocol_.softCombineBuffer());
     // All modem->protocol forwarding (HARQ ctx, RX-data, burst-group delivery, data-sync,
     // tone-burst GROUP_ACK) lives in the SHARED wireModemToProtocol() so the GUI and
-    // ultra_tnc bind identically (gui/modem/modem_protocol_binding.hpp). GUI-specific
-    // reactions to a decoded frame (monitor-mode log) ride the after_rx_data hook;
-    // ping/status stay GUI-owned below.
+    // ultra_tnc bind identically (gui/modem/modem_protocol_binding.hpp). The GUI has no reaction
+    // of its own to a decoded frame (the frame log of every station heard is Monitor mode's,
+    // MonitorRunner); ping/status stay GUI-owned below.
     ModemProtocolFrontendHooks modem_hooks;
-    modem_hooks.after_rx_data = [this](const Bytes& data, float /*snr_db*/, float /*fading*/,
-                                       SNRSource /*snr_source*/, bool /*used_for_quality*/) {
-        // Monitor mode: surface every decoded frame's payload in the RX log regardless of
-        // addressing (the protocol layer would otherwise drop frames whose dst hash doesn't
-        // match local call, making the GUI silent on OTA captures from peers).
-        if (!options_.monitor_mode.empty()) {
-            if (auto df = protocol::v2::DataFrame::deserialize(data)) {
-                std::string text;
-                text.reserve(df->payload.size());
-                for (uint8_t b : df->payload) {
-                    text.push_back((b >= 0x20 && b < 0x7F)
-                                   ? static_cast<char>(b) : '.');
-                }
-                char buf[256];
-                std::snprintf(buf, sizeof(buf),
-                              "[monitor] frame seq=%u src=0x%06X dst=0x%06X "
-                              "len=%u: \"%.180s\"",
-                              df->seq, df->src_hash, df->dst_hash,
-                              df->payload_len, text.c_str());
-                appendRxLogLine(buf);
-            } else {
-                char buf[96];
-                std::snprintf(buf, sizeof(buf),
-                              "[monitor] non-data frame, %zu bytes", data.size());
-                appendRxLogLine(buf);
-            }
-        }
-    };
     // The station's protocol <-> modem behaviour is the shared StationCore (gui/modem/
     // station_core.hpp, the same one ultra_tnc runs): frames, bursts, PING/PONG, the tone ACK with
     // listen-before-ACK, data mode, waveform, handshake, teardown and the modem's side of every
@@ -531,48 +503,6 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
     modem_.setStatusCallback([this](const std::string& status) {
         enqueueOperatorLogLine(status);
     });
-
-    // Monitor-mode override: if --monitor-ofdm / --monitor-mcdpsk was
-    // passed on the CLI, skip the normal PING/CONNECT handshake and
-    // force the decoder into the requested waveform/rate immediately.
-    // Useful for observing OTA recordings via a virtual audio cable
-    // (e.g. WebSDR → BlackHole → GUI) without needing a peer to
-    // handshake with. We pretend the modem is already CONNECTED so
-    // the OFDM data path activates and the waterfall + frame log
-    // light up on incoming OTA frames.
-    if (!options_.monitor_mode.empty()) {
-        auto parseRate = [](const std::string& s) -> CodeRate {
-            if (s == "r1_4") return CodeRate::R1_4;
-            if (s == "r1_2") return CodeRate::R1_2;
-            if (s == "r2_3") return CodeRate::R2_3;
-            if (s == "r3_4") return CodeRate::R3_4;
-            return CodeRate::R1_4;
-        };
-        // OFDM data is coherent: QPSK, 8PSK, 16QAM, 32QAM (DQPSK is not an OFDM modulation;
-        // anything unrecognized monitors QPSK).
-        auto parseMod = [](const std::string& s) -> Modulation {
-            if (s == "8psk" || s == "qam8") return Modulation::QAM8;
-            if (s == "16qam" || s == "qam16") return Modulation::QAM16;
-            if (s == "32qam" || s == "qam32") return Modulation::QAM32;
-            return Modulation::QPSK;
-        };
-        if (options_.monitor_mode == "mc_dpsk") {
-            modem_.setWaveformMode(protocol::WaveformMode::MC_DPSK);
-            appendRxLogLine("[monitor] MC-DPSK mode forced; handshake skipped");
-        } else {
-            const auto wf = (options_.monitor_mode == "ofdm_narrow")
-                ? protocol::WaveformMode::OFDM_NARROW
-                : protocol::WaveformMode::OFDM_CHIRP;
-            const auto rate = parseRate(options_.monitor_rate);
-            const auto mod = parseMod(options_.monitor_modulation);
-            // The state a connection reaches after MODE_CHANGE to this rung, including its
-            // negotiated codeword count; `ultra prx` decodes recordings the same way.
-            modem_.joinConnectedSession(wf, mod, rate);
-            appendRxLogLine("[monitor] " + options_.monitor_mode + " forced; " +
-                            modulationToString(mod) + " " + codeRateToString(rate) +
-                            "; handshake skipped");
-        }
-    }
 
     // Half-duplex interactive is opt-in on the GUI (it changes file/B2F burst scheduling); the
     // turn-reversal anchors themselves are always on (StationCore).
@@ -1030,6 +960,7 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
 
     // Set receive directory from settings (defaults to Downloads folder)
     protocol_.setReceiveDirectory(settings_.getReceiveDirectory());
+    monitor_window_.setSaveDirectory(settings_.getReceiveDirectory());  // Monitor: Save log
 
     // Configure waterfall display
     if (waterfall_) {
@@ -1104,6 +1035,7 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
 
     settings_window_.setReceiveDirChangedCallback([this](const std::string& dir) {
         protocol_.setReceiveDirectory(dir);
+        monitor_window_.setSaveDirectory(dir);
         settings_.save();
     });
 
@@ -1333,6 +1265,109 @@ void App::cancelActiveFileTransfer() {
     protocol_.cancelFileTransfer();
 }
 
+void App::feedReceiver(const std::vector<float>& samples) {
+    if (monitor_) {
+        monitor_->pushAudio(samples);  // lock-free; the monitor's thread decodes
+        return;
+    }
+    modem_.feedAudio(samples);
+    if (modem_.isSynchronousMode()) {
+        modem_.processRxBuffer();
+    }
+}
+
+bool App::refuseTxWhileMonitoring(const char* what) {
+    if (!monitoring_.load(std::memory_order_acquire)) {
+        return false;
+    }
+    // Nothing in the station should try (the protocol hears nothing and answers nothing while
+    // monitoring): a refusal here is a bug, counted and logged, never an emission.
+    monitor_tx_refused_.fetch_add(1, std::memory_order_relaxed);
+    guiLog("[monitor] TX refused while monitoring (%s): a monitor never keys",
+           what ? what : "TX");
+    return true;
+}
+
+bool App::setMonitorMode(bool on) {
+    if (on == static_cast<bool>(monitor_)) {
+        return true;
+    }
+    if (on) {
+        const auto state = protocol_.getState();
+        if (state != protocol::ConnectionState::DISCONNECTED) {
+            appendRxLogLine("[monitor] Monitor refused: a call or session is in progress - "
+                            "disconnect first");
+            guiLog("[monitor] Monitor mode refused: connection state %d",
+                   static_cast<int>(state));
+            return false;
+        }
+        // From here every TX path refuses; nothing queued or deferred may still go out.
+        monitoring_.store(true, std::memory_order_release);
+        deferred_tx_.clear();
+        audio_.clearTxQueue();
+        tx_in_progress_ = false;
+        releasePtt("monitor_on");
+        // The protocol answers nothing (it also hears nothing: the audio goes to the monitor).
+        protocol_.setAutoAccept(false);
+        protocol_.setAnswerProbes(false);
+        protocol_.dropParkedCall();
+        {
+            std::lock_guard<std::mutex> lock(rx_log_mutex_);
+            pending_incoming_call_.clear();
+        }
+        monitor_ = std::make_unique<MonitorRunner>();
+        show_monitor_window_ = true;
+        appendRxLogLine("[monitor] Monitor ON: decoding every station heard; this station "
+                        "answers nothing and never transmits");
+        guiLog("[monitor] Monitor mode ON");
+        return true;
+    }
+    // Off: the monitor's thread is asked to stop and released by a later frame once it has (the
+    // render loop never waits on it); the station's receiver starts again on fresh audio.
+    monitor_->requestStop();
+    monitor_retiring_ = std::move(monitor_);
+    modem_.clearRxBuffer();
+    applyCallAcceptance();
+    protocol_.setAnswerProbes(true);
+    monitoring_.store(false, std::memory_order_release);
+    appendRxLogLine("[monitor] Monitor OFF: this station answers calls again");
+    guiLog("[monitor] Monitor mode OFF (%llu TX attempt(s) refused while on)",
+           static_cast<unsigned long long>(monitor_tx_refused_.load()));
+    return true;
+}
+
+void App::pollMonitor() {
+    if (options_.monitor && !monitor_option_applied_) {
+        monitor_option_applied_ = true;
+        setMonitorMode(true);
+    }
+    if (monitor_retiring_ && monitor_retiring_->finished()) {
+        monitor_retiring_.reset();
+    }
+    if (!monitor_) {
+        return;
+    }
+    // The queue bounds the work (MonitorRunner::Options::event_capacity); taking it all keeps it
+    // from dropping.
+    MonitorEvent ev;
+    while (monitor_->popEvent(ev)) {
+        switch (ev.kind) {
+            case MonitorEvent::Kind::SessionStart:
+            case MonitorEvent::Kind::SessionEnd:
+            case MonitorEvent::Kind::Message:
+            case MonitorEvent::Kind::Binary:
+                guiLog("[monitor] %s", ev.summary.c_str());
+                break;
+            case MonitorEvent::Kind::FileProgress:
+                if (ev.file_complete) guiLog("[monitor] %s", ev.summary.c_str());
+                break;
+            default:
+                break;
+        }
+        monitor_window_.addEvent(ev);
+    }
+}
+
 void App::pollOtaRx() {
     if (!ota_audio_) {
         return;
@@ -1349,10 +1384,7 @@ void App::pollOtaRx() {
         if (isFileCancelAudioDrainActive()) {
             return;  // drain the medium but don't feed the modem during a cancel
         }
-        modem_.feedAudio(samples);
-        if (modem_.isSynchronousMode()) {
-            modem_.processRxBuffer();
-        }
+        feedReceiver(samples);
         if (waterfall_) {
             waterfall_->addSamples(samples.data(), samples.size());
         }
@@ -1947,6 +1979,8 @@ void App::render() {
 
     // Process captured RX audio in the main thread.
     pollRadioRx();
+    // Monitor mode: take what the monitor's thread decoded (never waits on it).
+    pollMonitor();
 
     // Carrier-sense TX gate: pollRadioRx() just refreshed the channel-busy detector,
     // so this is the right point to release any OFDM burst we deferred to avoid
@@ -2252,6 +2286,22 @@ void App::render() {
     }
     settings_window_.render(settings_);
 
+    if (show_monitor_window_) {
+        MonitorWindow::Activity activity;
+        if (monitor_) {
+            activity.running = true;
+            activity.channel_busy = monitor_->channelBusy();
+            activity.busy_since_ms = monitor_->busySinceMs();
+            activity.last_decode_ms = monitor_->lastDecodeMs();
+            activity.audio_ms = monitor_->audioMs();
+            activity.sessions = monitor_->followedSessions();
+            activity.dropped_events = monitor_->droppedEvents();
+            activity.dropped_audio_s = static_cast<double>(monitor_->droppedSamples()) /
+                                       static_cast<double>(MonitorRunner::kSampleRate);
+        }
+        monitor_window_.render(&show_monitor_window_, activity);
+    }
+
     // Render file browser
     if (file_browser_.render()) {
         const std::string& path = file_browser_.getSelectedPath();
@@ -2437,6 +2487,9 @@ void App::updateWaterfallFrequencyDisplay() {
 }
 
 bool App::setPtt(bool asserted, const char* reason) {
+    if (asserted && refuseTxWhileMonitoring(reason)) {
+        return false;
+    }
     std::lock_guard<std::mutex> lock(ptt_driver_mutex_);
     if (!ensurePttReadyLocked(settings_)) {
         ptt_active_ = false;
@@ -2499,6 +2552,9 @@ void App::closePtt() {
 }
 
 std::string App::testPtt(AppSettings settings) {
+    if (refuseTxWhileMonitoring("PTT test")) {
+        return "Monitor mode is on: this station never keys (turn Monitor off first)";
+    }
     std::lock_guard<std::mutex> lock(ptt_driver_mutex_);
     if (!ensurePttReadyLocked(settings)) {
         return ptt_driver_ ? ptt_driver_->lastError() : "PTT driver unavailable";
@@ -2643,7 +2699,8 @@ void App::tickScenario() {
         options_.connect_delay_sec <= 0 ||
         now - scenario_start_ >= std::chrono::seconds(options_.connect_delay_sec);
     if (!options_.auto_connect.empty() && !scenario_connect_issued_ && ota_ready &&
-        connect_delay_elapsed && state == protocol::ConnectionState::DISCONNECTED) {
+        connect_delay_elapsed && state == protocol::ConnectionState::DISCONNECTED &&
+        !monitoring_.load(std::memory_order_acquire)) {
         guiLog("[scenario] auto-connecting to %s", options_.auto_connect.c_str());
         protocol_.connect(options_.auto_connect);
         scenario_connect_issued_ = true;
@@ -2924,6 +2981,9 @@ bool App::queueRealTxSamples(const std::vector<float>& samples, const char* cont
     if (samples.empty()) {
         return false;
     }
+    if (refuseTxWhileMonitoring(context)) {
+        return false;
+    }
     if (station_.teardownActive() &&
         !disconnect_control) {
         LOG_MODEM(WARN, "Teardown egress: dropped App TX audio (%s)",
@@ -3181,6 +3241,9 @@ void App::noteTxBurstLevelForPapr(const std::vector<float>& normalized, const ch
 bool App::doQueueRealTxSamples(const std::vector<float>& samples, const char* context,
                                bool disconnect_control) {
     if (samples.empty()) {
+        return false;
+    }
+    if (refuseTxWhileMonitoring(context)) {
         return false;
     }
     // Re-check at the final physical queue boundary. The teardown callback may
@@ -3594,12 +3657,9 @@ void App::pollRadioRx() {
         if (isFileCancelAudioDrainActive()) {
             continue;
         }
-        modem_.feedAudio(samples);
+        feedReceiver(samples);
         if (!radio_rx_first_chunk_logged_) {
-            guiLog("pollRadioRx: first RX chunk fed to modem");
-        }
-        if (modem_.isSynchronousMode()) {
-            modem_.processRxBuffer();
+            guiLog("pollRadioRx: first RX chunk fed to the %s", monitor_ ? "monitor" : "modem");
         }
         if (!radio_rx_first_chunk_logged_) {
             guiLog("pollRadioRx: first RX chunk modem processing complete");
@@ -4083,6 +4143,10 @@ void App::renderOperateTab() {
             default:
                 state_color = ImVec4(0.3f, 0.8f, 1.0f, 1.0f);
                 state_icon = simulation_enabled_ ? "OTASIM" : "LISTENING";
+                if (monitor_) {
+                    state_color = ImVec4(0.85f, 0.6f, 1.0f, 1.0f);
+                    state_icon = "MONITORING (never transmits)";
+                }
                 break;
         }
         ImGui::TextColored(state_color, "%s", state_icon);
@@ -4131,7 +4195,7 @@ void App::renderOperateTab() {
     const bool ota_ready = !simulation_enabled_ || (ota_audio_ && ota_audio_->isConnected());
     ImGui::BeginDisabled(conn_state != protocol::ConnectionState::DISCONNECTED ||
                          !has_callsign || boundedCStringLen(remote_callsign_) < 3 ||
-                         !ota_ready);
+                         !ota_ready || monitor_ != nullptr);
     if (ImGui::Button("Connect", ImVec2(btn_w, 0))) {
         guiLog("Connect clicked: simulation=%d, remote='%s'", simulation_enabled_, remote_callsign_);
         if (!simulation_enabled_ && !radio_rx_enabled_) {
@@ -4160,6 +4224,39 @@ void App::renderOperateTab() {
         stopTxNow("operator_button");
     }
     ImGui::PopStyleColor(3);
+
+    // Monitor mode: hear every station on the frequency, answer none, never transmit.
+    ImGui::SameLine();
+    {
+        const bool monitoring = monitor_ != nullptr;
+        ImGui::BeginDisabled(!monitoring && conn_state != protocol::ConnectionState::DISCONNECTED);
+        if (monitoring) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.45f, 0.25f, 0.6f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.55f, 0.32f, 0.72f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.38f, 0.2f, 0.5f, 1.0f));
+        }
+        if (ImGui::Button(monitoring ? "Monitor: ON" : "Monitor", ImVec2(100, 0))) {
+            setMonitorMode(!monitoring);
+        }
+        if (monitoring) ImGui::PopStyleColor(3);
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip(monitoring
+                                  ? "Monitoring: every station heard is decoded in the Monitor\n"
+                                    "window. This station answers nothing and never transmits.\n"
+                                    "Click to stop and take calls again."
+                                  : "Listen to every station on the frequency and decode what\n"
+                                    "they send (any waveform, both bandwidths). While it is on,\n"
+                                    "this station answers nothing and never transmits.\n"
+                                    "Not during a call or a session.");
+        }
+        if (monitoring) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton(show_monitor_window_ ? "Hide log" : "Show log")) {
+                show_monitor_window_ = !show_monitor_window_;
+            }
+        }
+    }
 
     // Stop button for real audio
     if (!simulation_enabled_ && radio_rx_enabled_) {

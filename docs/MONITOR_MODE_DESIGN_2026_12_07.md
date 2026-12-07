@@ -101,6 +101,69 @@ Proven only by a mixed-audio gate (below); the corpus has one direction per reco
   set stays prx's default until the GUI/TNC monitor lands (CTest `CliLoopback` runs it).
 - The GUI's developer `--monitor-ofdm` / `--monitor-ofdm-narrow` / `--monitor-mcdpsk` flags (join a fixed mode
   without a handshake) are superseded; remove them once the monitor runs (check REMOVAL_BACKLOG KEEP lists first).
+  REMOVED 2026-12-07 with step 4 (no KEEP list, tool or test used them; `ultra prx` keeps its own chirp
+  acquisition, REMOVAL_BACKLOG R15).
+
+#### Step 4 as built (2026-12-07)
+
+**Threads.** `MonitorRunner` (`src/gui/modem/monitor_runner.{hpp,cpp}`) owns the `MonitorStation` on a worker
+thread of its own. The front end's receive path hands it audio through a lock-free single-producer ring of 20 s
+(`kAudioQueueSamples` = `MAX_PENDING_SAMPLES`): the producer never locks, allocates or waits, and a full ring drops
+the newest samples and counts them. The worker takes 20 ms blocks (prx's and the replay's block), waking each
+block period; a monitor that falls behind real time loses audio, never the front end's frame time. Events leave
+through a bounded queue (4096) the front end drains each frame / tick; a full queue drops and counts. Stopping
+never joins on the front end's thread: the runner is retired and released once `finished()`.
+
+**Reassembly** (`MonitorTraffic`, `src/gui/modem/monitor_traffic.{hpp,cpp}`, on the monitor's thread, pure).
+Per direction (from -> to), the protocol's own rules: SelectiveRepeatARQ delivery by sequence number from the
+session's first frame (seq 0, EPOCH_REBASE) or a later window base; a frame `kMaxWindow` (16) past a missing
+one proves it retired - its object is dropped, never shown with a hole. The move epoch (flags bits 6-7) and
+OBJECT_RESUME follow `Connection::handleDataPayload`; an object id already delivered is the sender's idempotent
+resend. Text messages (TEXT_MESSAGE_OBJECT, legacy TEXT_MESSAGE) are shown whole; binary blocks as their size;
+files (FILE_START / FILE_DATA) by name and distinct bytes heard, offset-addressed, never written to disk. Joined
+mid-session, a direction is out of step until an object boundary. Bounded: 64 directions, 16 MB per object.
+
+**Monitor never transmits.** On: the protocol answers no probe and no call (`setAnswerProbes(false)`,
+auto-accept off, a parked call dropped), the station's own modem gets no receive audio (it goes to the monitor),
+and every TX chokepoint refuses while on - GUI `queueRealTxSamples` / `doQueueRealTxSamples` / `setPtt(true)` /
+`testPtt`, TNC `queueTx`, and `TNCBridge::tick` drops any audio in the TX queue before PTT could follow (each
+refusal logged). Refused unless the protocol is DISCONNECTED. Off restores the call-acceptance and probe
+settings, and the station's receiver starts from an empty buffer.
+
+**GUI.** `ultra_gui --monitor` (or the Operate tab's Monitor button, next to STOP TX; disabled while a session
+runs) and the Monitor window (`src/gui/widgets/monitor_window.{hpp,cpp}`): a scrolling log (UTC time HH:MM:SSZ,
+from -> to, frame type / PING / session / message / data / file, waveform + modulation + rate, SNR, CFO, details;
+a file is one row updated in place; a callsign learned later replaces the hash in earlier rows; DATA frames show
+seq and size, the reassembled object its own row), the sessions followed (stations, start UTC, length, the
+waveform/rate last heard, frames copied, frames missed, on the air / ended and why), the stations heard
+(callsign, last heard UTC, best SNR, frames, last waveform/rate), channel activity from the monitor's own carrier
+sense against its last decode ("busy, not decoded yet" is a signal it cannot read), Clear, Follow tail, Show
+frames and Save log (the log as shown, one line per row with the UTC date and time, to a new
+`ultra_monitor_<YYYYMMDD_HHMMSS>Z.txt` in the receive directory; the text is built on the render thread,
+bounded by the 5000 rows kept, and written by `MonitorLogFile` on a thread of its own - the render loop never
+waits on the disk). The waterfall is fed as before.
+
+**UTC and copy quality** (2026-12-07). Every event carries the UTC its audio was heard (`MonitorEvent::utc_ms`):
+`MonitorRunner` maps audio time to the wall clock each block - the block's last sample arrived the ring's
+backlog before the newest one pushed, which arrived about now (`utcOfAudioMs`, `src/gui/modem/monitor_utc.hpp`)
+- so a sound card's ppm offset never accumulates; one formatter (`utcClock`, pure arithmetic) serves the GUI,
+the saved log, the TNC lines and the console. `MonitorCopyTally` (`monitor_traffic.hpp`, on the monitor's
+thread) stamps each frame of a followed session, and its end, with the session's copy: frames decoded (both
+directions), and DATA sequence numbers proven sent and not decoded. A sender numbers DATA frames consecutively
+within a move era (a move-epoch bump rewinds and re-uses seqs, or skips abandoned ones: a new era), so a seq
+between two heard in one era was on the air; what came before the first or after the last frame heard is not
+known and not counted (the move epoch is not reset with the sequence numbers, so even "the first era starts at
+0" cannot be proven). A resend that fills a gap removes it; a gap `kMaxWindow` behind the newest seq or below an
+EPOCH_REBASE frame is final. Not counted: missed control frames (nothing numbers them) and burst members a
+descriptor announced but the monitor did not decode (MonitorStation reports decoded members only). The station
+reports a session's end before the frame that ended it, so the end is stamped after the block's events
+(`closeEnded`) and carries that frame too. Status line:
+"MONITORING (never transmits)"; Connect is disabled.
+
+**TNC.** `MONITOR ON|OFF` (docs/TNC_INTERFACE.md, "Monitoring the frequency"): `WRONG` while connected, calling
+or disconnecting; while on `CONNECT` and `LISTEN ON|ASK|CQ` are `WRONG`; events as `MONITOR ...` lines on the
+command port (`src/tnc/tnc_monitor.{hpp,cpp}`), `MONITOR LOST` when the monitor fell behind; never another
+station's bytes on the data port. A new host connection turns it off; the console's `/monitor on|off` restores it.
 
 ## Simulator fidelity for the gate
 
@@ -211,4 +274,5 @@ be proven on the mixed-audio gate. OTASim's CFO and fading are per receiving sta
 2. `MonitorStation` + `SessionFollower` over files: `ultra prx --monitor`; the corpus gate. DONE 2026-12-07
    (264 of 279, the one-direction bound, 0 false frames).
 3. OTASim per-station dial offsets; the third-station gate; per-direction CFO isolation as the gate demands.
-4. GUI Monitor mode + window; TNC `MONITOR ON|OFF`; message / file reassembly display.
+4. GUI Monitor mode + window; TNC `MONITOR ON|OFF`; message / file reassembly display. BUILT 2026-12-07 (above,
+   "Step 4 as built"; CTest `MonitorTraffic`, `TncSession`, `TncBridge`, `TncScenarioMonitor`).

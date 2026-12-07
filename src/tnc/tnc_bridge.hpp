@@ -34,6 +34,8 @@ public:
     virtual void postModemIncomingCall(std::string peer) = 0;
     // A complete command-port line from the modem side (MSG / FILE notices of the TNC extensions).
     virtual void postModemNotice(std::string line) { (void)line; }
+    // A MONITOR line (TNC extension, MONITOR ON).
+    virtual void postModemMonitor(std::string line) { (void)line; }
 };
 
 class ProtocolEnginePort {
@@ -110,6 +112,9 @@ public:
     // Fires when the local callsign changes (MYCALL / startConnect) so a host binary can keep
     // the modem's RX address filter in sync with the operator's live callsign.
     using LocalCallChangedCallback = std::function<void(const std::string& call)>;
+    // MONITOR ON|OFF: the host binary runs the monitor receiver and routes the audio to it (true:
+    // done). Called from the thread that runs the TNC session; must not block.
+    using MonitorHandler = std::function<bool(bool on)>;
 
     TNCBridge(protocol::ProtocolEngine& engine, gui::AudioEngine& audio);
     TNCBridge(ProtocolEnginePort& engine, gui::AudioEngine& audio);
@@ -122,6 +127,7 @@ public:
     void setPreferredWaveformChangedCallback(PreferredWaveformChangedCallback cb);
     void setPttChangedCallback(PttChangedCallback cb);
     void setLocalCallChangedCallback(LocalCallChangedCallback cb);
+    void setMonitorHandler(MonitorHandler handler);
 
     void setMyCall(const std::vector<std::string>& calls) override;
     void setBandwidth(int hz) override;
@@ -129,6 +135,15 @@ public:
     bool setListenAsk() override;
     bool acceptCall() override;
     bool rejectCall() override;
+    // MONITOR ON (TNC extension): refused unless the engine is idle (no session, no call). The
+    // engine stops answering (no auto-accept, no probe answers, a parked call dropped), the host
+    // binary's handler moves the audio to its monitor, and while it is on the bridge places no call,
+    // starts no listening and keys nothing (queued TX audio is dropped). OFF: the handler moves the
+    // audio back; the session restores its standing LISTEN.
+    bool setMonitor(bool on) override;
+    bool monitoring() const { return monitoring_.load(std::memory_order_acquire); }
+    // A MONITOR line for the host (the host binary formats the monitor's events, tnc_monitor.hpp).
+    void postMonitor(std::string line);
     void applyListen(bool on);
     void startConnect(const std::string& src, const std::string& dst) override;
     void disconnect() override;
@@ -242,6 +257,8 @@ private:
     PreferredWaveformChangedCallback preferred_waveform_changed_cb_;
     PttChangedCallback ptt_changed_cb_;
     LocalCallChangedCallback local_call_changed_cb_;
+    MonitorHandler monitor_handler_;
+    std::atomic<bool> monitoring_{false};
 
     // Stuck-transmitter guard (tick()).
     size_t tx_queue_last_size_ = 0;

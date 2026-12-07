@@ -476,6 +476,7 @@ add_library(ultra_core STATIC
     #  sources. Builds without SDL2 still get session + server.)
     src/tnc/tnc_session.cpp
     src/tnc/tnc_console.cpp
+    src/tnc/tnc_monitor.cpp
     src/tnc/socket_compat.cpp
     src/tnc/tnc_server.cpp
     # Waveform abstraction layer
@@ -588,6 +589,8 @@ set(ULTRA_MODEM_ENGINE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/station_core.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/station_action.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/monitor_station.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/monitor_traffic.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/monitor_runner.cpp
     ${ULTRA_STREAMING_MODEM_SOURCES}
 )
 
@@ -863,6 +866,7 @@ if(ULTRA_BUILD_GUI)
             src/gui/widgets/settings.cpp
             src/gui/widgets/waterfall.cpp
             src/gui/widgets/file_browser.cpp
+            src/gui/widgets/monitor_window.cpp
             # ImGui core
             ${IMGUI_DIR}/imgui.cpp
             ${IMGUI_DIR}/imgui_draw.cpp

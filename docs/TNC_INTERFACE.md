@@ -53,6 +53,7 @@ The TNC shell accepts the Phase 1/2 command set:
 - `BITRATE`
 - `STATS` (ProjectUltra extension; see below.)
 - `SENDMSG`, `SENDFILE` (ProjectUltra extensions; see below.)
+- `MONITOR ON|OFF` (ProjectUltra extension; see "Monitoring the frequency".)
 - `COMPRESSION`, `CHAT`, `CWID`
 - `PUBLIC`, `P2P`, client-mode probes, `IGNOREKISSDCD`, `RETRIES`, `CALLINT`
 
@@ -144,6 +145,7 @@ Hello back
 
 It listens for calls from the start. Type a line to send it to the connected station; commands are
 `/connect CALL`, `/disconnect`, `/listen on|off|ask`, `/accept`, `/reject`, `/send PATH` (a file), `/mycall CALL`, `/status`,
+`/monitor on|off` (see "Monitoring the frequency"; the console shows the traffic as readable lines),
 `/abort`, `/raw LINE` (any TNC command below) and `/quit` (disconnects first). Logs go to the file
 printed at start (or `--log-file`). The command port stays open: a host program that connects runs
 the TNC until it disconnects, then the console takes over again with its own callsign and listen
@@ -225,15 +227,86 @@ about 30 s later. A call whose caller is silent for about 55 s (no CONNECT retry
 `CANCELINCOMING`. `LISTEN ON` answers the next CONNECT of a call still offered by itself; `LISTEN OFF`
 drops it. After a session the TNC returns to `LISTEN ASK`.
 
+## Monitoring the frequency (MONITOR)
+
+`MONITOR ON` (ProjectUltra extension, 2026-12-07) turns the TNC into a listener: it decodes every
+station it hears on the frequency - PING probes, the CONNECT handshake, every frame of every session,
+in MC-DPSK, wideband OFDM and 500 Hz OFDM alike - and reports it on the command port. A monitoring
+TNC never transmits: it answers no PING and no call, takes no command that would key the radio, and
+drops any audio that reached its transmit queue before PTT could follow.
+
+| Command | Reply |
+|---|---|
+| `MONITOR ON` | `OK` (then `CANCELINCOMING <call>` if a `LISTEN ASK` call was offered: it is dropped). `WRONG` while connected, calling or disconnecting, or on a TNC without a monitor |
+| `MONITOR OFF` | `OK`; the TNC listens again as `LISTEN` last said (`ON`, `ASK` or not at all) |
+
+While monitoring, `CONNECT` and `LISTEN ON|ASK|CQ` reply `WRONG` (`LISTEN OFF` is `OK`). A new host
+connection (or the host leaving) turns the monitor off: a host that never sends `MONITOR ON` sees
+no change. The TNC console (`/monitor on|off`) turns it back on when it takes over again.
+
+Each event is one line on the command port, ending in `\r` like every TNC line:
+
+```text
+MONITOR PING  <utc> snr=<dB|-> cfo=<Hz|-> bw=<2300|500>
+MONITOR START <utc> <initiator> <responder>
+MONITOR END   <utc> <initiator> <responder> copied=<n|-> missed=<n|-> dur=<s|-> <reason>
+MONITOR FRAME <utc> <from> <to> <type> seq=<n> bytes=<n> mode=<waveform> mod=<m> rate=<r> snr=<dB|-> cfo=<Hz|->
+MONITOR MSG   <utc> <from> <to> <text>
+MONITOR DATA  <utc> <from> <to> <bytes>
+MONITOR FILE  <utc> <from> <to> heard=<n> of=<n|?> size=<n> <PARTIAL|COMPLETE> <name>
+MONITOR LOST  <utc> events=<n> samples=<n>
+```
+
+(One space between fields; the alignment above is for reading.)
+
+- `<utc>`: the UTC time the event's audio was heard, `HH:MM:SSZ` (e.g. `19:33:51Z`), to match against
+  another station's log. Mapped from the audio's position to the computer's clock each 20 ms block, so it
+  is as good as that clock (keep it NTP-synchronised) plus the sound card's buffering.
+- A station: its callsign, or `0x` and its 6-hex-digit hash while no CONNECT / CONNECT_ACK has named
+  it (as `INCOMING` writes it). A session's responder is often a hash in `START` (a CONNECT carries
+  only its sender's callsign) and named from its CONNECT_ACK on.
+- `FRAME`: every decoded frame (`<type>`: `CONNECT`, `DATA`, `ACK`, `DISCONNECT`, ...; `seq` is the
+  frame's sequence number, `-` for DISCONNECT and its ACK, `bytes` its decoded size). `mode` is the waveform (`MC-DPSK`, `OFDM-CHIRP`,
+  `OFDM-NARROW`), `mod` and `rate` the modulation and code rate it was decoded at; `-` when not known.
+  A decoded block that is not a protocol frame is `MONITOR FRAME <t> - - RAW seq=- ...`.
+- `MSG`: a text message, once it is complete (`SENDMSG`, or a message the GUI sent). Its fragments are
+  put back together per direction by sequence number, resends counted once; a message with a fragment
+  the monitor never heard is never shown.
+- `DATA`: a block of data-port bytes, complete: its size only. Another station's bytes never reach
+  this TNC's data port.
+- `FILE`: a named file's progress (`SENDFILE`, GUI file transfer): `heard` distinct bytes of the `of`
+  bytes on the air (`?` until known; compressed transfers are smaller than `size`, the file's size).
+  One line when its `FILE_START` is heard, then one each time a decoded frame changes it (the last
+  says `COMPLETE`). Nothing is written to disk.
+- `END`'s reason: `DISCONNECT acknowledged`, `CONNECT_NAK`, `a new CONNECT`, `close: no ACK heard
+  within the close timeout`, `neither station heard past the link-loss bound`.
+- `END`'s copy - whether "no message" means nothing was sent or the monitor did not copy it:
+  `copied` the session's frames the monitor decoded (both directions, control frames and resends
+  included), `missed` the DATA frames it can prove were sent and did not decode (a gap in a sender's
+  sequence numbers between frames it did decode, per move era; what was sent before the first or after
+  the last frame it decoded is not known and not counted, nor are control frames or burst members it
+  missed), `dur` the session's length in seconds. `-` for a session whose start the monitor did not
+  follow.
+- `LOST`: the monitor fell behind (events not drained in time, audio it could not keep up with):
+  cumulative counts, a line each time they grow. Lines lost before it are gone for good.
+- The last field of `END`, `MSG` and `FILE` is the rest of the line; control characters in it become
+  spaces. A host that does not know a `MONITOR` line ignores it.
+
+A monitor joining a session already under way shows its frames at once; its messages from the first
+one that begins after it tuned in (a message already half sent is not shown), its files only if it
+heard their `FILE_START`.
+
 ## Testing
 
 `tools/tnc_scenario.py` runs two real `ultra_tnc --sim-audio` stations over `ota_simulator serve`
 and drives them through the command and data ports the way a messaging client does: short messages,
 turn-taking, simultaneous sends, chunked writes, a bulk body then short replies, back-to-back
 sessions, ABORT, a call nobody answers, a call to a station not listening, cancelling a call, two
-stations calling each other at the same moment, and the `SENDMSG` / `SENDFILE` extensions. CTest runs
-a set of them on every build (`TncScenarioShort`, `TncScenarioTurns`, `TncScenarioSessions`,
-`TncScenarioListen`, `TncScenarioExtensions`).
+stations calling each other at the same moment, the `SENDMSG` / `SENDFILE` extensions, and (`monitor`)
+a third TNC with `MONITOR ON` on the same channel that must report the session's start, both
+messages' text and its end while keying nothing. CTest runs a set of them on every build
+(`TncScenarioShort`, `TncScenarioTurns`, `TncScenarioSessions`, `TncScenarioListen`,
+`TncScenarioExtensions`, `TncScenarioConsole`, `TncScenarioMonitor`).
 
 ```bash
 tools/tnc_scenario.py --scenario all --channel awgn --snr-db 10 --out /tmp/tnc_all

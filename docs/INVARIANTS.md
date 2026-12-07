@@ -1508,7 +1508,8 @@ float snr_db = 10 * log10(signal_power / noise_power);
 ### INV-TEST-003: the CLI is a ModemEngine station, not a harness (2026-11-10)
 
 **Rule:** `ultra ptx`/`prx` drive `ModemEngine` only: the session state comes from
-`ModemEngine::joinConnectedSession` (as in the GUI's `--monitor-ofdm`), receive goes through
+`ModemEngine::joinConnectedSession` (as the GUI's `--monitor-ofdm` developer flag did until it was removed
+2026-12-07), receive goes through
 `feedAudio` + `processRxBuffer`, and data frames are built by the connection's own builder
 (`v2::makeFixedDataFrame` at the session's codeword count). No private `StreamingDecoder` setup,
 no decoder features the GUI does not use, no file-splitting around the receivers.

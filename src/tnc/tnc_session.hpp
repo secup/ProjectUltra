@@ -31,11 +31,14 @@ public:
     void onModemBitrate(int bps);
     void onModemIncomingCall(const std::string& peer);
     void onModemNotice(const std::string& line);
+    // A MONITOR line (TNC extension): written to the host only while it has MONITOR ON.
+    void onModemMonitor(const std::string& line);
 
     void tick(uint32_t elapsed_ms);
 
     State getState() const { return state_; }
     const std::string& getMyCall() const { return mycall_; }
+    bool monitoring() const { return monitor_on_; }
 
     // Pure encoder for the on-wire payload framing. Picks compression
     // when it actually saves bytes after the 1-byte marker overhead
@@ -67,6 +70,10 @@ private:
     // offered with INCOMING and not yet answered (ACCEPT / REJECT) or withdrawn (CANCELINCOMING).
     bool listen_ask_ = false;
     std::string offered_call_;
+    // MONITOR ON (TNC extension): the station hears every session on the frequency and reports it
+    // (MONITOR lines), answers nothing and never transmits; LISTEN ON/ASK/CQ and CONNECT are refused
+    // until MONITOR OFF, which restores the standing LISTEN.
+    bool monitor_on_ = false;
     uint32_t iamalive_timer_ms_ = 0;
     int last_buffer_level_ = -1;
     uint32_t last_buffer_emit_ms_ = 0;
@@ -175,6 +182,7 @@ private:
     void cmdMyCall(std::string_view args);
     void cmdBandwidth(int hz);
     void cmdListen(std::string_view args);
+    void cmdMonitor(std::string_view args);
     void cmdAccept();
     void cmdReject();
     void cmdConnect(std::string_view args);

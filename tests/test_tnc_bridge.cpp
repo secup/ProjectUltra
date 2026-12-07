@@ -264,6 +264,11 @@ struct FakeSink : TNCBridgeEventSink {
     void postModemIncomingCall(std::string peer) override {
         incoming.push_back(std::move(peer));
     }
+
+    std::vector<std::string> monitor_lines;
+    void postModemMonitor(std::string line) override {
+        monitor_lines.push_back(std::move(line));
+    }
 };
 
 struct Harness {
@@ -661,6 +666,74 @@ int main() {
         expect(s.snr_source == "ofdm_broadband", "snr_source should be named");
         expect(s.modulation == "DQPSK", "modulation string");
         expect(s.code_rate == "R1/2", "code_rate string");
+    });
+
+
+    // MONITOR ON (TNC extension): a monitor answers nothing and never keys the transmitter.
+    runner.run("MONITOR ON: engine answers nothing, the handler runs, refused while not idle", [] {
+        Harness h;
+        h.bridge.start();
+        std::vector<bool> handler_calls;
+        h.bridge.setMonitorHandler([&](bool on) {
+            handler_calls.push_back(on);
+            return true;
+        });
+        h.bridge.setListen(true);
+        expect(h.engine.auto_accept && h.engine.answer_probes, "listening before");
+        expect(h.bridge.setMonitor(true), "MONITOR ON from idle");
+        expect(h.bridge.monitoring(), "monitoring");
+        expect(!h.engine.auto_accept && !h.engine.answer_probes, "a monitor answers nothing");
+        expect(h.engine.drop_parked_calls >= 1, "a parked call is dropped");
+        expect(handler_calls == std::vector<bool>({true}), "the host binary's monitor starts");
+        expect(h.bridge.setMonitor(false), "MONITOR OFF");
+        expect(handler_calls == std::vector<bool>({true, false}), "the monitor stops");
+        expect(!h.bridge.monitoring(), "not monitoring");
+
+        Harness busy;
+        busy.bridge.start();
+        busy.engine.state = ConnectionState::CONNECTED;
+        expect(!busy.bridge.setMonitor(true), "MONITOR ON refused while connected");
+        expect(!busy.bridge.monitoring(), "not monitoring");
+        busy.engine.state = ConnectionState::PROBING;
+        expect(!busy.bridge.setMonitor(true), "MONITOR ON refused while calling");
+    });
+
+    runner.run("while monitoring: no call, no listening, and queued TX audio never keys", [] {
+        Harness h;
+        h.bridge.start();
+        expect(h.bridge.setMonitor(true), "MONITOR ON");
+        h.bridge.startConnect("VK2XYZ", "VK2ABC");
+        expect(h.engine.connect_calls == 0, "a monitor places no call");
+        expect(h.sink.disconnected == 1, "the refused call is reported over");
+        h.bridge.setListen(true);
+        expect(!h.engine.auto_accept && !h.engine.answer_probes, "a monitor does not listen");
+        expect(!h.bridge.setListenAsk(), "a monitor does not listen (ASK)");
+        // Audio that reached the TX queue anyway is dropped before it can key the radio.
+        h.audio.queueTxSamples({0.1f, 0.2f, 0.3f});
+        h.bridge.tick(20);
+        expect(h.audio.isTxQueueEmpty(), "TX audio dropped while monitoring");
+        expect(h.sink.ptt.empty(), "PTT never keyed while monitoring");
+        h.bridge.tick(1000);
+        expect(h.sink.ptt.empty(), "PTT never keyed while monitoring");
+        // A MONITOR line reaches the server's queue as a Monitor event.
+        h.bridge.postMonitor("MONITOR START 19:33:51Z VK2XYZ VK2ABC");
+        expect(h.sink.monitor_lines == std::vector<std::string>({"MONITOR START 19:33:51Z VK2XYZ VK2ABC"}),
+               "MONITOR line posted");
+        // Off: the station transmits again as before.
+        expect(h.bridge.setMonitor(false), "MONITOR OFF");
+        h.audio.queueTxSamples({0.1f, 0.2f, 0.3f});
+        h.bridge.tick(0);
+        expect(h.sink.ptt == std::vector<bool>({true}), "PTT keys again after MONITOR OFF");
+    });
+
+    runner.run("MONITOR ON during the re-ACK grace ends it quietly", [] {
+        Harness h;
+        h.bridge.start();
+        h.engine.state = ConnectionState::CONNECTED;
+        h.engine.emitPeerClosed();
+        expect(h.bridge.setMonitor(true), "MONITOR ON ends the grace");
+        expect(h.engine.abort_session_calls == 1, "the grace ended");
+        expect(h.bridge.monitoring(), "monitoring");
     });
 
     std::cout << "\nTNCBridge tests run: " << runner.tests_run

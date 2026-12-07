@@ -2,6 +2,8 @@
 #include "diagnostics/diagnostics_recorder.hpp"
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/modem_protocol_binding.hpp"
+#include "gui/modem/monitor_runner.hpp"
+#include "gui/modem/monitor_utc.hpp"
 #include "gui/modem/station_core.hpp"
 #include "otasim_client/ota_audio_backend.hpp"
 #include "otasim_client/ota_rx_pump.hpp"
@@ -10,6 +12,7 @@
 #include "protocol/protocol_engine.hpp"
 #include "tnc/tnc_bridge.hpp"
 #include "tnc/tnc_console.hpp"
+#include "tnc/tnc_monitor.hpp"
 #include "tnc/tnc_server.hpp"
 #include "ultra/build_info.hpp"
 #include "ultra/tx_burst_normalization.hpp"
@@ -301,13 +304,16 @@ private:
     // What the console set itself, re-applied when a TCP host leaves (its session is fresh).
     std::vector<std::string> settingsLines() {
         std::lock_guard<std::mutex> lk(out_mutex_);
-        return {"MYCALL " + mycall_, "LISTEN " + listen_};
+        std::vector<std::string> lines{"MYCALL " + mycall_, "LISTEN " + listen_};
+        if (monitor_) lines.push_back("MONITOR ON");  // after LISTEN: a monitor refuses LISTEN ON
+        return lines;
     }
 
     void noteOwnCommand(const std::string& cmd) {
         std::lock_guard<std::mutex> lk(out_mutex_);
         if (cmd.rfind("MYCALL ", 0) == 0) mycall_ = cmd.substr(7);
         if (cmd == "LISTEN ON" || cmd == "LISTEN OFF" || cmd == "LISTEN ASK") listen_ = cmd.substr(7);
+        if (cmd == "MONITOR ON" || cmd == "MONITOR OFF") monitor_ = cmd == "MONITOR ON";
     }
 
     void onTncLine(std::string_view line) {
@@ -336,6 +342,7 @@ private:
     std::mutex out_mutex_;
     std::string mycall_;
     std::string listen_ = "ON";  // the console's LISTEN mode: ON, OFF or ASK
+    bool monitor_ = false;       // the console's MONITOR ON
     bool connected_ = false;
     bool quitting_ = false;
     std::chrono::steady_clock::time_point quit_deadline_{};
@@ -460,6 +467,7 @@ public:
 
     void tick(uint32_t elapsed_ms) {
         engine_.tick(elapsed_ms);
+        updateMonitor();
 
         if (cfg_.sim_audio) {
             reportOtaStatus(false);
@@ -472,7 +480,7 @@ public:
                 // the two frontends' feed discipline to drift. SyncController owns cold/warm.
                 ultra::otasim_client::drainOtaRx(
                     *ota_audio_,
-                    [this](const std::vector<float>& samples) { modem_.feedAudio(samples); });
+                    [this](const std::vector<float>& samples) { feedReceiver(samples); });
             }
         } else if (input_enabled_) {
             std::lock_guard<std::mutex> lock(input_audio_mutex_);
@@ -486,10 +494,11 @@ public:
                     // sample timeline stays continuous.
                     std::fill(samples.begin(), samples.end(), 0.0f);
                 }
-                modem_.feedAudio(samples);
+                feedReceiver(samples);
             }
         }
 
+        drainMonitor();
         bridge_.tick(elapsed_ms);
         // StationCore: listen-before-ACK for a deferred tone ACK, the responder's PING re-arm.
         station_.tick();
@@ -513,8 +522,66 @@ public:
     }
 
 
+    // MONITOR ON|OFF (TNC extension), from TNCBridge's monitor handler on the TNC server's thread:
+    // the TX path refuses from now on; tick() starts or stops the monitor and moves the audio.
+    bool setMonitor(bool on) {
+        monitor_requested_.store(on, std::memory_order_release);
+        return true;
+    }
+
 private:
     static constexpr int kSampleRate = 48000;
+
+    // The receive audio goes to the monitor while it runs, else to the station's own receiver.
+    void feedReceiver(const std::vector<float>& samples) {
+        if (monitor_) {
+            monitor_->pushAudio(samples);
+        } else {
+            modem_.feedAudio(samples);
+        }
+    }
+
+    // Main thread (tick): the monitor follows MONITOR ON/OFF. Its thread is never joined here: OFF
+    // asks it to stop and a later tick releases it once it has (the loop never waits on it).
+    void updateMonitor() {
+        const bool want = monitor_requested_.load(std::memory_order_acquire);
+        if (want && !monitor_) {
+            monitor_ = std::make_unique<ultra::gui::MonitorRunner>();
+            monitor_lost_events_ = 0;
+            monitor_lost_samples_ = 0;
+            LOG_INFO("OPERATOR", "Monitor on: decoding every station heard; this station answers "
+                                 "nothing and never transmits");
+        } else if (!want && monitor_) {
+            monitor_->requestStop();
+            retiring_monitor_ = std::move(monitor_);
+            // The station's receiver missed everything meanwhile: it starts again on fresh audio.
+            std::lock_guard<std::mutex> lock(input_audio_mutex_);
+            modem_.clearRxBuffer();
+            LOG_INFO("OPERATOR", "Monitor off");
+        }
+        if (retiring_monitor_ && retiring_monitor_->finished()) {
+            retiring_monitor_.reset();
+        }
+    }
+
+    // The monitor's events as MONITOR lines for the host (TNCSession writes them while it has
+    // MONITOR ON); drops it reports as MONITOR LOST when they grow.
+    void drainMonitor() {
+        if (!monitor_) return;
+        ultra::gui::MonitorEvent ev;
+        while (monitor_->popEvent(ev)) {
+            std::string line = ultra::tnc::formatMonitorLine(ev);
+            if (!line.empty()) bridge_.postMonitor(std::move(line));
+        }
+        const uint64_t lost_events = monitor_->droppedEvents();
+        const uint64_t lost_samples = monitor_->droppedSamples();
+        if (lost_events != monitor_lost_events_ || lost_samples != monitor_lost_samples_) {
+            monitor_lost_events_ = lost_events;
+            monitor_lost_samples_ = lost_samples;
+            bridge_.postMonitor(ultra::tnc::formatMonitorLostLine(ultra::gui::utcNowMs(), lost_events,
+                                                                  lost_samples));
+        }
+    }
 
     const Config& cfg_;
     ultra::protocol::ProtocolEngine& engine_;
@@ -545,6 +612,13 @@ private:
     OtaAudioConnectionState last_ota_state_ = OtaAudioConnectionState::Disconnected;
     std::string last_ota_text_;
     bool ota_status_seen_ = false;
+    // MONITOR ON (setMonitor): requested from the server thread; the monitor itself lives on the
+    // main thread (tick), with the one that is stopping until its thread has ended.
+    std::atomic<bool> monitor_requested_{false};
+    std::unique_ptr<ultra::gui::MonitorRunner> monitor_;
+    std::unique_ptr<ultra::gui::MonitorRunner> retiring_monitor_;
+    uint64_t monitor_lost_events_ = 0;
+    uint64_t monitor_lost_samples_ = 0;
 
     static int64_t steadyMs() {
         return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -774,6 +848,14 @@ private:
         if (samples.empty() || !output_enabled_) {
             return false;
         }
+        if (monitor_requested_.load(std::memory_order_acquire)) {
+            // A monitor never transmits (MONITOR ON): nothing in the station should try - the
+            // protocol answers nothing and hears nothing - so this is a bug, refused at the one
+            // place every transmission passes.
+            LOG_ERROR("AUDIO", "TX refused while monitoring (%zu samples): a monitor never keys",
+                      samples.size());
+            return false;
+        }
         if (station_.teardownActive() && !disconnect_control) {
             LOG_WARN("AUDIO", "Teardown egress: blocked TNC TX at audio commit");
             return false;
@@ -969,6 +1051,7 @@ int main(int argc, char** argv) {
     ultra::protocol::ProtocolEngine engine;
     ultra::tnc::TNCBridge bridge(engine, audio);
     UltraTNCStation station(cfg, engine, audio, bridge);
+    bridge.setMonitorHandler([&station](bool on) { return station.setMonitor(on); });
 
     bridge.setMyCall({cfg.callsign});
     bridge.setBandwidth(2300);

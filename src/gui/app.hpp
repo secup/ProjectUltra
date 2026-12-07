@@ -7,9 +7,11 @@
 #include "widgets/settings.hpp"
 #include "widgets/waterfall.hpp"
 #include "widgets/file_browser.hpp"
+#include "widgets/monitor_window.hpp"
 #include "image_util.hpp"
 #include "audio_engine.hpp"
 #include "otasim_client/ota_audio_backend.hpp"
+#include "modem/monitor_runner.hpp"
 #include "modem/station_core.hpp"
 #include "modem/modem_engine.hpp"
 #include "ptt/ptt_driver.hpp"
@@ -43,17 +45,9 @@ public:
         bool monitor_audio = false;   // -sim: also play RX audio through local speakers
         std::string monitor_device;   // -sim: optional SDL output device name
 
-        // Monitor mode: skip the full PING/CONNECT handshake and force
-        // the decoder into a specific waveform/rate. Useful for OTA
-        // monitoring (e.g. recording a friend's transmission via
-        // WebSDR + replaying through a virtual audio cable into the
-        // GUI to see live waterfall + decoded frames).
-        // - monitor_mode = "" (default): normal operation
-        // - monitor_mode = "ofdm_chirp" / "ofdm_narrow": force connected OFDM
-        // - monitor_mode = "mc_dpsk": force MC-DPSK
-        std::string monitor_mode;
-        std::string monitor_rate = "r1_4";   // Used when monitor_mode is OFDM
-        std::string monitor_modulation = "qpsk";  // qpsk, 8psk, 16qam, 32qam
+        // --monitor: start in Monitor mode (the Monitor button): every station heard is decoded
+        // and shown in the Monitor window; this station answers nothing and never transmits.
+        bool monitor = false;
 
         // Scenario scripting (additive test/demo automation). Drives the real
         // UI actions (connect/accept/sendFile/sendMessage) from the render loop
@@ -418,6 +412,27 @@ private:
     // UI Rendering
     // ========================================
     void renderOperateTab();
+
+    // ========================================
+    // Monitor mode (the Monitor button, --monitor): every station heard is decoded on the
+    // monitor's own thread (MonitorRunner) and shown in the Monitor window; this station's protocol
+    // hears nothing, answers nothing (no probe answers, no call accepted) and never transmits - the
+    // TX paths and PTT refuse while it is on. Refused while a call or session is in progress. Off
+    // gives the audio back to the station's receiver (fresh) and its answering back.
+    // monitor_ and monitor_retiring_: render thread only; monitoring_: any thread (the TX paths).
+    // ========================================
+    std::unique_ptr<MonitorRunner> monitor_;
+    std::unique_ptr<MonitorRunner> monitor_retiring_;  // stopping; released once its thread ended
+    std::atomic<bool> monitoring_{false};
+    MonitorWindow monitor_window_;
+    bool show_monitor_window_ = false;
+    bool monitor_option_applied_ = false;
+    std::atomic<uint64_t> monitor_tx_refused_{0};
+    bool setMonitorMode(bool on);
+    void pollMonitor();
+    bool refuseTxWhileMonitoring(const char* what);
+    // The receive audio: to the monitor while it runs, else to the station's receiver.
+    void feedReceiver(const std::vector<float>& samples);
     void renderCompactChannelStatus(const LoopbackStats& stats, Modulation data_mod, CodeRate data_rate,
                                     const protocol::ConnectionStats& conn_stats);
     // Apply S-meter ballistics (EMA smooth + hold-across-gaps) to the operator SNR meter

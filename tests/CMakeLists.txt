@@ -956,6 +956,22 @@ target_link_libraries(test_monitor_station PRIVATE ultra_core ota_channel_core)
 add_test(NAME MonitorStation COMMAND test_monitor_station)
 set_tests_properties(MonitorStation PROPERTIES TIMEOUT 300)
 
+# Monitor mode front ends: passive reassembly of a heard session's DATA payloads (messages from
+# out-of-order and duplicated fragments, a fragment missed for good, joining mid-session,
+# OBJECT_RESUME, file progress, binary blocks), and the monitor's thread (MonitorRunner: the
+# producer never waits, an overflow is dropped and counted, a stop never joins).
+add_executable(test_monitor_traffic
+    test_monitor_traffic.cpp
+    ${ULTRA_MODEM_ENGINE_SOURCES}
+)
+target_include_directories(test_monitor_traffic PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../tools
+)
+target_link_libraries(test_monitor_traffic PRIVATE ultra_core ota_channel_core)
+add_test(NAME MonitorTraffic COMMAND test_monitor_traffic)
+set_tests_properties(MonitorTraffic PROPERTIES TIMEOUT 300)
+
 # The close grace hears PINGs (BUG-DISCONNECT-GRACE-DEAF-TO-PING, INV-CLOSE-GRACE-PING-001): a
 # StationCore station ends its grace on a PING and answers it on the PING's bandwidth, still
 # re-acknowledges a repeated DISCONNECT, and the peer's DISCONNECT at low SNR never ends a grace.
@@ -1101,7 +1117,8 @@ if(TARGET ota_simulator)
                     "Sessions:reconnect,cancel"
                     "Listen:not_listening,commands,simultaneous"
                     "Extensions:extensions"
-                    "Console:console")
+                    "Console:console"
+                    "Monitor:monitor")
                 string(REPLACE ":" ";" _tnc_pair "${_tnc_case}")
                 list(GET _tnc_pair 0 _tnc_name)
                 list(GET _tnc_pair 1 _tnc_scenarios)
@@ -1158,6 +1175,7 @@ ultra_enable_test_warnings(
     test_diagnostics.cpp
     test_replay.cpp
     test_tnc_bridge.cpp
+    test_monitor_traffic.cpp
     test_connection_policy.cpp
     test_connection_adaptive.cpp
     test_connection_call_collision.cpp

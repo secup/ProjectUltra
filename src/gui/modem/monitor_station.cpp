@@ -591,6 +591,7 @@ void MonitorStation::endSession(Followed& session, int64_t t_ms, const std::stri
     ev.from = nameOf(f.initiator());
     ev.to = nameOf(f.responder());
     ev.summary = "session " + ev.from + " -> " + ev.to + " ended: " + f.endReason();
+    ev.text = f.endReason();
     emit(std::move(ev));
 }
 
@@ -674,6 +675,7 @@ void MonitorStation::handleReport(Receiver* by, Report& rep) {
         if (!by->idle) return;  // a session receiver's chirp lock is a frame's preamble
         ev.kind = MonitorEvent::Kind::Ping;
         ev.summary = rep.narrowband_call ? "PING (500 Hz chirp)" : "PING";
+        ev.narrowband = rep.narrowband_call;
         emit(std::move(ev));
         return;
     }
@@ -690,6 +692,7 @@ void MonitorStation::handleReport(Receiver* by, Report& rep) {
     ev.burst_index = rep.burst_index;
     ev.frame_fnv = monitorFrameFnv(rep.data);
     if (duplicateReport(ev.frame_fnv, by)) return;
+    ev.frame = rep.data;  // passive reassembly (MonitorTraffic) reads the DATA payloads
     if (!header.valid) {
         ev.summary = "frame (" + std::to_string(rep.data.size()) + " bytes, no v2 header)";
         emit(std::move(ev));

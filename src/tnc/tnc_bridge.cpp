@@ -294,6 +294,10 @@ public:
         server_.postModemNotice(std::move(line));
     }
 
+    void postModemMonitor(std::string line) override {
+        server_.postModemMonitor(std::move(line));
+    }
+
 private:
     TNCServer& server_;
 };
@@ -435,6 +439,10 @@ void TNCBridge::setBandwidth(int hz) {
 }
 
 void TNCBridge::setListen(bool on) {
+    if (on && monitoring()) {
+        LOG_WARN("TNC", "LISTEN refused: the station is monitoring (MONITOR OFF first)");
+        return;
+    }
     applyListen(on);
     state_.store(on ? State::LISTENING : State::READY, std::memory_order_release);
 }
@@ -442,6 +450,9 @@ void TNCBridge::setListen(bool on) {
 // LISTEN ASK: the station answers probes (a caller finds it) but parks every CONNECT for the host,
 // which answers it with ACCEPT / REJECT (Connection::acceptCall / rejectCall).
 bool TNCBridge::setListenAsk() {
+    if (monitoring()) {
+        return false;
+    }
     engine_.setAutoAccept(false);
     engine_.setAnswerProbes(true);
     state_.store(State::LISTENING, std::memory_order_release);
@@ -460,6 +471,15 @@ void TNCBridge::startConnect(const std::string& src, const std::string& dst) {
     const std::string local = protocol::sanitizeCallsign(src);
     const std::string remote = protocol::sanitizeCallsign(dst);
     if (local.empty() || remote.empty()) {
+        return;
+    }
+    if (monitoring()) {
+        // The session refuses CONNECT while monitoring; a caller that gets here anyway is told the
+        // call is over at once.
+        LOG_WARN("TNC", "CONNECT refused: the station is monitoring");
+        if (auto sink = snapshotEventSink()) {
+            sink->postModemDisconnected();
+        }
         return;
     }
 
@@ -564,6 +584,62 @@ bool TNCBridge::sendNamedFile(const std::string& path) {
 void TNCBridge::setUserReceiveDirectory(const std::string& dir) {
     std::lock_guard<std::mutex> lock(ext_mutex_);
     user_receive_dir_ = dir;
+}
+
+void TNCBridge::setMonitorHandler(MonitorHandler handler) {
+    std::lock_guard<std::mutex> lock(callback_mutex_);
+    monitor_handler_ = std::move(handler);
+}
+
+bool TNCBridge::setMonitor(bool on) {
+    if (on == monitoring()) {
+        return true;
+    }
+    MonitorHandler handler;
+    {
+        std::lock_guard<std::mutex> lock(callback_mutex_);
+        handler = monitor_handler_;
+    }
+    if (on) {
+        if (engine_.peerClosedGraceActive()) {
+            // The peer hung up and the host was told: end the re-ACK grace quietly, as a new CONNECT
+            // does - the monitor never transmits.
+            engine_.abortSession();
+        }
+        if (engine_.getState() != protocol::ConnectionState::DISCONNECTED) {
+            LOG_WARN("TNC", "MONITOR ON refused: a session or call is in progress");
+            return false;
+        }
+        applyListen(false);
+        monitoring_.store(true, std::memory_order_release);
+        // Nothing may stay keyed or queued: the station is a receiver now.
+        audio_.clearTxQueue();
+        {
+            std::lock_guard<std::mutex> lock(ptt_mutex_);
+            postPTT(false);
+            ptt_tail_ms_ = 0;
+        }
+        if (handler && !handler(true)) {
+            monitoring_.store(false, std::memory_order_release);
+            LOG_WARN("TNC", "MONITOR ON refused: the station has no monitor receiver");
+            return false;
+        }
+        state_.store(State::READY, std::memory_order_release);
+        LOG_INFO("TNC", "MONITOR ON: listening to every station, answering none, never transmitting");
+        return true;
+    }
+    if (handler) {
+        handler(false);
+    }
+    monitoring_.store(false, std::memory_order_release);
+    LOG_INFO("TNC", "MONITOR OFF");
+    return true;
+}
+
+void TNCBridge::postMonitor(std::string line) {
+    if (auto sink = snapshotEventSink()) {
+        sink->postModemMonitor(std::move(line));
+    }
 }
 
 void TNCBridge::postNotice(std::string line) {
@@ -746,6 +822,14 @@ void TNCBridge::tick(uint32_t elapsed_ms) {
         }
     }
     tx_queue_last_size_ = audio_.getTxQueueSize();
+    if (monitoring() && !audio_.isTxQueueEmpty()) {
+        // A monitor never transmits: the host binary's TX path refuses while monitoring; audio
+        // that got into the queue anyway is dropped before it can key the radio.
+        LOG_ERROR("TNC", "TX audio queued while monitoring (%zu samples): dropped, not keyed",
+                  audio_.getTxQueueSize());
+        audio_.clearTxQueue();
+        tx_queue_last_size_ = 0;
+    }
     onAudioQueueState(!audio_.isTxQueueEmpty(), elapsed_ms);
 
     if (failed_receive_disconnect_.exchange(false, std::memory_order_acq_rel) &&

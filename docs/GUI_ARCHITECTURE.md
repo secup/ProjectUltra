@@ -96,6 +96,17 @@ This keeps the GUI layer mostly orchestration logic with minimal direct coupling
 
 In simulator mode, both local and virtual modems are switched to **synchronous decode mode** and driven directly by the simulator loop.
 
+### Monitor mode (2026-12-07)
+
+| Thread | Work |
+|--------|------|
+| Main/UI thread | Receive audio to the monitor (`App::feedReceiver` -> `MonitorRunner::pushAudio`: lock-free ring, never waits), waterfall as before, drains the monitor's events into the Monitor window each frame (`App::pollMonitor`) |
+| Monitor thread | `MonitorRunner`: `MonitorStation` (its receivers, synchronous) + `MonitorTraffic` reassembly + `MonitorCopyTally` + carrier sense, 20 ms blocks; stamps each event's UTC |
+| Save-log thread | `MonitorLogFile`: one per Save log click, writes the file the render thread built, then ends (joined once it has said it is done) |
+
+While monitoring the station's own `ModemEngine` gets no receive audio and every TX chokepoint refuses
+(`App::refuseTxWhileMonitoring`). Design and as-built notes: `docs/MONITOR_MODE_DESIGN_2026_12_07.md`.
+
 ---
 
 ## Virtual Station Simulator
@@ -124,6 +135,11 @@ Primary UI elements:
 - Waterfall display
 - Message/file controls + RX log
 - Settings window (`Station`, `Radio`, `Audio`, `Expert`)
+- Monitor window (`src/gui/widgets/monitor_window.*`, Monitor mode: `--monitor` or the Operate tab's
+  Monitor button): the frequency's traffic - frames, sessions, messages, files - in UTC (HH:MM:SSZ), the
+  sessions followed with their copy (frames copied / missed, length), the stations heard, and Save log
+  (the log as shown, UTC lines, to the receive directory; written off the render loop by
+  `monitor_log_file.hpp`)
 - Bottom status line with mode, SNR, frame counters, PHY rate, and last goodput sample
 
 Recent behavior relevant to operators:

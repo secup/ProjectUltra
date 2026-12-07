@@ -49,6 +49,7 @@ public:
     void postModemBitrate(int bps);
     void postModemIncomingCall(std::string peer);
     void postModemNotice(std::string line);
+    void postModemMonitor(std::string line);
 
     // A second host at the TNC's own terminal (ultra_tnc --console). postHostLine() runs one
     // command line (no CR) in the session exactly as if the command-port host had sent it;

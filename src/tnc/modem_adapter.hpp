@@ -61,6 +61,10 @@ public:
     // the GUI's file path; the far TNC saves it and reports FILE RECEIVED. Defaults: unsupported.
     virtual int sendMessage(const std::string& text) { (void)text; return 0; }
     virtual bool sendNamedFile(const std::string& path) { (void)path; return false; }
+    // MONITOR ON|OFF (ProjectUltra extension): listen to every station on the frequency, decode what
+    // they send, answer nothing and never transmit. False: refused (a session or call in progress,
+    // or the modem has no monitor). Default: unsupported.
+    virtual bool setMonitor(bool on) { (void)on; return false; }
 
     virtual int getTxBackloggBytes() const = 0;
     virtual int getCurrentSNR_db() const = 0;
