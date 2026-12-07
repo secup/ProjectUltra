@@ -577,39 +577,99 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateMfskSoft(SampleSpan da
     return soft_bits;
 }
 
+// One DPSK frame as demodulateSoft's steps hand it on: pass 1's per-symbol observations, the
+// residual rotation fitted to them and the phase-noise accumulators the LLR scale comes from.
+struct MultiCarrierDPSKDemodulator::DpskFrame {
+    int num_symbols = 0;
+    // Track per-carrier magnitudes for fading detection
+    std::vector<float> carrier_mag_sum;
+    std::vector<float> carrier_mag_sq_sum;  // For temporal variance
+    // Per-symbol total magnitude for silence detection
+    std::vector<float> sym_total_mag;
+    // Cache differential phases for two-pass demodulation
+    std::vector<float> cached_phases;
+    // Complex symbols per carrier, for the noise-corrected temporal fading index.
+    std::vector<Complex> cached_syms;
+    // Phase noise estimation accumulators
+    float noise_sum = 0.0f;
+    int noise_count = 0;
+    // The noise the decoder sees, per symbol: the bins between the carriers
+    // (INV-MCDPSK-NOISE-BINS-001, noiseBinPowers).
+    size_t n_bins = 0;
+    std::vector<double> noise_bins;
+    // The residual rotation removed from the cached phases: per carrier the fitted dial + clock
+    // term (fitClockOffsetRotation), per symbol the tracked common-phase jitter
+    // (trackCommonPhaseJitter). Zero where there is nothing to correct.
+    std::vector<float> theta_c;
+    std::vector<float> psi_per_sym;
+};
+
 std::vector<float> MultiCarrierDPSKDemodulator::demodulateSoft(SampleSpan data) {
     last_noise_levels_.clear();
     last_noise_var_per_sample_ = 0.0;
     if (config_.isMfsk()) {
         return demodulateMfskSoft(data);
     }
-    int num_symbols = data.size() / config_.samples_per_symbol;
-    std::vector<float> soft_bits;
-    soft_bits.reserve(num_symbols * config_.num_carriers * config_.bits_per_symbol);
-
-    // Track per-carrier magnitudes for fading detection
-    std::vector<float> carrier_mag_sum(config_.num_carriers, 0.0f);
-    std::vector<float> carrier_mag_sq_sum(config_.num_carriers, 0.0f);  // For temporal variance
-
-    // Per-symbol total magnitude for silence detection
-    std::vector<float> sym_total_mag(num_symbols, 0.0f);
-
-    // Cache differential phases for two-pass demodulation
-    std::vector<float> cached_phases(num_symbols * config_.num_carriers);
-    // Complex symbols per carrier, for the noise-corrected temporal fading index.
-    std::vector<Complex> cached_syms(static_cast<size_t>(num_symbols) * config_.num_carriers);
-
-    // Phase noise estimation accumulators
-    float noise_sum = 0.0f;
-    int noise_count = 0;
-
-    // The noise the decoder sees, per symbol: the bins between the carriers
-    // (INV-MCDPSK-NOISE-BINS-001, noiseBinPowers).
-    const NoiseBinPlan& noise_plan = noiseBinPlan();
-    const size_t n_bins = noise_plan.valid ? noise_plan.freqs_hz.size() : 0;
-    std::vector<double> noise_bins(static_cast<size_t>(num_symbols) * n_bins, 0.0);
+    DpskFrame frame;
+    frame.num_symbols = data.size() / config_.samples_per_symbol;
 
     // Pass 1: Demodulate all symbols, cache phases, estimate phase noise
+    demodulateDifferentialPhases(data, frame);
+
+    // The residual rotation the upstream CFO correction leaves: a per-carrier dial + clock
+    // term, then a per-symbol common-phase jitter.
+    const bool clock_corr_active = fitClockOffsetRotation(frame);
+    const bool jitter_corr_active = trackCommonPhaseJitter(frame);
+
+    // Pass-1 (uncorrected) noise statistics, kept for the UNTRACKED soft bits below.
+    const float untracked_noise_sum = frame.noise_sum;
+    const int untracked_noise_count = frame.noise_count;
+
+    // When residual correction is active, recompute the phase-noise variance from the
+    // CORRECTED residuals so the LLR scale stays calibrated (lower residual noise ->
+    // higher confidence). When inactive this is skipped and pass-1's value is used.
+    if (clock_corr_active || jitter_corr_active) {
+        remeasureCorrectedPhaseNoise(frame);
+    }
+
+    std::vector<float> soft_bits = computeSoftBits(frame, clock_corr_active || jitter_corr_active,
+                                                   untracked_noise_sum, untracked_noise_count);
+
+    const int valid_symbols = excludeTrailingSilence(data, frame);
+
+    updateFadingIndices(frame, valid_symbols);
+
+    updateDataAidedSNREstimate(frame.cached_phases, frame.theta_c, frame.psi_per_sym, valid_symbols);
+
+    return soft_bits;
+}
+
+// Pass 1: every symbol's carrier correlations and noise-bin powers; each carrier's differential
+// phase against the previous symbol (advancing prev_symbols_) and its distance to the nearest
+// constellation point, accumulated as the frame's phase noise.
+void MultiCarrierDPSKDemodulator::demodulateDifferentialPhases(SampleSpan data, DpskFrame& f) {
+    const int num_symbols = f.num_symbols;
+    f.carrier_mag_sum.assign(config_.num_carriers, 0.0f);
+    f.carrier_mag_sq_sum.assign(config_.num_carriers, 0.0f);
+    f.sym_total_mag.assign(num_symbols, 0.0f);
+    f.cached_phases.assign(num_symbols * config_.num_carriers, 0.0f);
+    f.cached_syms.assign(static_cast<size_t>(num_symbols) * config_.num_carriers, Complex(0.0f, 0.0f));
+    f.noise_sum = 0.0f;
+    f.noise_count = 0;
+    std::vector<float>& carrier_mag_sum = f.carrier_mag_sum;
+    std::vector<float>& carrier_mag_sq_sum = f.carrier_mag_sq_sum;
+    std::vector<float>& sym_total_mag = f.sym_total_mag;
+    std::vector<float>& cached_phases = f.cached_phases;
+    std::vector<Complex>& cached_syms = f.cached_syms;
+    float& noise_sum = f.noise_sum;
+    int& noise_count = f.noise_count;
+
+    const NoiseBinPlan& noise_plan = noiseBinPlan();
+    f.n_bins = noise_plan.valid ? noise_plan.freqs_hz.size() : 0;
+    const size_t n_bins = f.n_bins;
+    f.noise_bins.assign(static_cast<size_t>(num_symbols) * n_bins, 0.0);
+    std::vector<double>& noise_bins = f.noise_bins;
+
     for (int sym = 0; sym < num_symbols; sym++) {
         const float* sym_data = data.data() + sym * config_.samples_per_symbol;
         if (n_bins > 0) {
@@ -660,27 +720,34 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateSoft(SampleSpan data) 
             }
         }
     }
+}
 
-    // --- Sample-clock-offset + residual-CFO tracking (multi-carrier-native) ---
-    // A transmit/receive sample-CLOCK mismatch (ppm) is physically distinct from a
-    // dial/carrier-frequency offset. A clock offset eps rotates each carrier's
-    // per-symbol differential phase by 2*pi*f_c*eps*T_sym -- PROPORTIONAL to the
-    // carrier frequency f_c -- whereas a dial CFO rotates every carrier by the SAME
-    // constant. The upstream single-band CFO correction removes only the constant
-    // part, leaving a frequency-proportional residual that this fixed integer symbol
-    // grid cannot otherwise track, so the tail of a multi-second frame decodes to
-    // garbage on a real soundcard pair (the asymmetric handshake failure that never
-    // appears in the shared-clock simulator, where both stations share one clock).
-    //
-    // Recover it with NO per-modulation magic constant: decision-direct each carrier's
-    // mean residual differential phase (circular mean, wrap-robust), then do a
-    // magnitude-weighted least-squares fit  residual(f) = a + b*f  across carriers.
-    // Intercept a = residual dial-CFO term; slope b = clock offset. Subtract the FITTED
-    // per-carrier rotation theta_c = a + b*f_c from every symbol -- removing both terms
-    // by construction for DBPSK/DQPSK/D8PSK alike. Deadband-gated: when the fit is ~0
-    // (the simulator, or a well-clocked pair) theta_c == 0 and this is a strict no-op,
-    // so existing behavior and tests are unchanged.
-    std::vector<float> theta_c(config_.num_carriers, 0.0f);
+// --- Sample-clock-offset + residual-CFO tracking (multi-carrier-native) ---
+// A transmit/receive sample-CLOCK mismatch (ppm) is physically distinct from a
+// dial/carrier-frequency offset. A clock offset eps rotates each carrier's
+// per-symbol differential phase by 2*pi*f_c*eps*T_sym -- PROPORTIONAL to the
+// carrier frequency f_c -- whereas a dial CFO rotates every carrier by the SAME
+// constant. The upstream single-band CFO correction removes only the constant
+// part, leaving a frequency-proportional residual that this fixed integer symbol
+// grid cannot otherwise track, so the tail of a multi-second frame decodes to
+// garbage on a real soundcard pair (the asymmetric handshake failure that never
+// appears in the shared-clock simulator, where both stations share one clock).
+//
+// Recover it with NO per-modulation magic constant: decision-direct each carrier's
+// mean residual differential phase (circular mean, wrap-robust), then do a
+// magnitude-weighted least-squares fit  residual(f) = a + b*f  across carriers.
+// Intercept a = residual dial-CFO term; slope b = clock offset. Subtract the FITTED
+// per-carrier rotation theta_c = a + b*f_c from every symbol -- removing both terms
+// by construction for DBPSK/DQPSK/D8PSK alike. Deadband-gated: when the fit is ~0
+// (the simulator, or a well-clocked pair) theta_c == 0 and this is a strict no-op,
+// so existing behavior and tests are unchanged.
+// Sets f.theta_c; true when the correction is applied.
+bool MultiCarrierDPSKDemodulator::fitClockOffsetRotation(DpskFrame& f) const {
+    const int num_symbols = f.num_symbols;
+    const std::vector<float>& cached_phases = f.cached_phases;
+    const std::vector<float>& carrier_mag_sum = f.carrier_mag_sum;
+    f.theta_c.assign(config_.num_carriers, 0.0f);
+    std::vector<float>& theta_c = f.theta_c;
     bool clock_corr_active = false;
     if (config_.track_clock_offset && num_symbols >= 8 && config_.num_carriers >= 3) {
         const float two_pi = 2.0f * (float)M_PI;
@@ -745,26 +812,35 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateSoft(SampleSpan data) 
             }
         }
     }
+    return clock_corr_active;
+}
 
-    // --- Per-symbol common-phase tracking (slow carrier jitter) ---
-    // A cheap transmitter's oscillator/clock jitter wanders the carrier phase across
-    // the frame (measured ~+-7 Hz on a real USB dongle). It is COMMON to all carriers
-    // and time-varying, so the per-frame theta_c above cannot remove it; left in place
-    // it pushes the DQPSK differential past its +-45 deg decision boundary on the slow
-    // swings and corrupts the payload while the short chirp survives. Track the common
-    // differential phase decision-directed per symbol with a full-gain first-order loop
-    // (re-anchors each symbol => drift-free, low lag). Three independent, physically
-    // grounded gates decide whether to APPLY the result -- so it can help but never hurt
-    // a frame the untracked demod would have decoded:
-    //   * coherence  (mean |sum|/sum_w across carriers): a true common jitter is coherent
-    //     across carriers (~1); per-carrier FADING is incoherent (~0) -> require high
-    //     coherence, so this tracks jitter without chasing a fading channel.
-    //   * activity   (RMS of the tracked phase): real jitter swings; a clean channel's
-    //     few-degree decision-noise wobble does not -> deadband => strict no-op on clean.
-    //   * lock       (RMS of the per-symbol prediction residual): a slow jitter tracks
-    //     (small residual); jitter near/above the symbol rate cannot be followed (large
-    //     residual) -> discard, so near-aliasing fast jitter falls back to untracked.
-    std::vector<float> psi_per_sym(num_symbols, 0.0f);
+// --- Per-symbol common-phase tracking (slow carrier jitter) ---
+// A cheap transmitter's oscillator/clock jitter wanders the carrier phase across
+// the frame (measured ~+-7 Hz on a real USB dongle). It is COMMON to all carriers
+// and time-varying, so the per-frame theta_c above cannot remove it; left in place
+// it pushes the DQPSK differential past its +-45 deg decision boundary on the slow
+// swings and corrupts the payload while the short chirp survives. Track the common
+// differential phase decision-directed per symbol with a full-gain first-order loop
+// (re-anchors each symbol => drift-free, low lag). Three independent, physically
+// grounded gates decide whether to APPLY the result -- so it can help but never hurt
+// a frame the untracked demod would have decoded:
+//   * coherence  (mean |sum|/sum_w across carriers): a true common jitter is coherent
+//     across carriers (~1); per-carrier FADING is incoherent (~0) -> require high
+//     coherence, so this tracks jitter without chasing a fading channel.
+//   * activity   (RMS of the tracked phase): real jitter swings; a clean channel's
+//     few-degree decision-noise wobble does not -> deadband => strict no-op on clean.
+//   * lock       (RMS of the per-symbol prediction residual): a slow jitter tracks
+//     (small residual); jitter near/above the symbol rate cannot be followed (large
+//     residual) -> discard, so near-aliasing fast jitter falls back to untracked.
+// Sets f.psi_per_sym; true when the correction is applied.
+bool MultiCarrierDPSKDemodulator::trackCommonPhaseJitter(DpskFrame& f) const {
+    const int num_symbols = f.num_symbols;
+    const std::vector<float>& cached_phases = f.cached_phases;
+    const std::vector<float>& carrier_mag_sum = f.carrier_mag_sum;
+    const std::vector<float>& theta_c = f.theta_c;
+    f.psi_per_sym.assign(num_symbols, 0.0f);
+    std::vector<float>& psi_per_sym = f.psi_per_sym;
     bool jitter_corr_active = false;
     if (config_.track_clock_offset && num_symbols >= 8 && config_.num_carriers >= 3) {
         const float two_pi = 2.0f * (float)M_PI;
@@ -844,42 +920,59 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateSoft(SampleSpan data) 
             std::fill(psi_per_sym.begin(), psi_per_sym.end(), 0.0f);
         }
     }
+    return jitter_corr_active;
+}
 
-    // Pass-1 (uncorrected) noise statistics, kept for the UNTRACKED soft bits below.
-    const float untracked_noise_sum = noise_sum;
-    const int untracked_noise_count = noise_count;
-
-    // When residual correction is active, recompute the phase-noise variance from the
-    // CORRECTED residuals so the LLR scale stays calibrated (lower residual noise ->
-    // higher confidence). When inactive this is skipped and pass-1's value is used.
-    if (clock_corr_active || jitter_corr_active) {
-        float corr_noise_sum = 0.0f;
-        int corr_noise_count = 0;
-        for (int sym = 0; sym < num_symbols; sym++) {
-            for (int c = 0; c < config_.num_carriers; c++) {
-                float phase = cached_phases[sym * config_.num_carriers + c]
-                              - theta_c[c] - psi_per_sym[sym];
-                while (phase > (float)M_PI) phase -= 2.0f * (float)M_PI;
-                while (phase < -(float)M_PI) phase += 2.0f * (float)M_PI;
-                float phase_error;
-                if (config_.bits_per_symbol == 2) {
-                    float shifted = phase - (float)M_PI / 4.0f;
-                    float nearest_idx = std::round(shifted / ((float)M_PI / 2.0f));
-                    float ideal = nearest_idx * (float)M_PI / 2.0f + (float)M_PI / 4.0f;
-                    phase_error = phase - ideal;
-                } else {
-                    float nearest_idx = std::round(phase / (float)M_PI);
-                    phase_error = phase - nearest_idx * (float)M_PI;
-                }
-                while (phase_error > (float)M_PI) phase_error -= 2.0f * (float)M_PI;
-                while (phase_error < -(float)M_PI) phase_error += 2.0f * (float)M_PI;
-                corr_noise_sum += phase_error * phase_error;
-                corr_noise_count++;
+// The phase-noise accumulators again, over the residuals with theta_c and psi_per_sym removed.
+void MultiCarrierDPSKDemodulator::remeasureCorrectedPhaseNoise(DpskFrame& f) const {
+    const int num_symbols = f.num_symbols;
+    const std::vector<float>& cached_phases = f.cached_phases;
+    const std::vector<float>& theta_c = f.theta_c;
+    const std::vector<float>& psi_per_sym = f.psi_per_sym;
+    float corr_noise_sum = 0.0f;
+    int corr_noise_count = 0;
+    for (int sym = 0; sym < num_symbols; sym++) {
+        for (int c = 0; c < config_.num_carriers; c++) {
+            float phase = cached_phases[sym * config_.num_carriers + c]
+                          - theta_c[c] - psi_per_sym[sym];
+            while (phase > (float)M_PI) phase -= 2.0f * (float)M_PI;
+            while (phase < -(float)M_PI) phase += 2.0f * (float)M_PI;
+            float phase_error;
+            if (config_.bits_per_symbol == 2) {
+                float shifted = phase - (float)M_PI / 4.0f;
+                float nearest_idx = std::round(shifted / ((float)M_PI / 2.0f));
+                float ideal = nearest_idx * (float)M_PI / 2.0f + (float)M_PI / 4.0f;
+                phase_error = phase - ideal;
+            } else {
+                float nearest_idx = std::round(phase / (float)M_PI);
+                phase_error = phase - nearest_idx * (float)M_PI;
             }
+            while (phase_error > (float)M_PI) phase_error -= 2.0f * (float)M_PI;
+            while (phase_error < -(float)M_PI) phase_error += 2.0f * (float)M_PI;
+            corr_noise_sum += phase_error * phase_error;
+            corr_noise_count++;
         }
-        noise_sum = corr_noise_sum;
-        noise_count = corr_noise_count;
     }
+    f.noise_sum = corr_noise_sum;
+    f.noise_count = corr_noise_count;
+}
+
+// The frame's LLRs from its phase-noise variance: when a correction is active the UNTRACKED soft
+// bits go to untracked_soft_bits_ (from the pass-1 noise statistics), and the tracked ones are
+// returned.
+std::vector<float> MultiCarrierDPSKDemodulator::computeSoftBits(const DpskFrame& f, bool corrected,
+                                                                float untracked_noise_sum,
+                                                                int untracked_noise_count) {
+    const int num_symbols = f.num_symbols;
+    const std::vector<float>& cached_phases = f.cached_phases;
+    const std::vector<float>& theta_c = f.theta_c;
+    const std::vector<float>& psi_per_sym = f.psi_per_sym;
+    const std::vector<double>& noise_bins = f.noise_bins;
+    const size_t n_bins = f.n_bins;
+    const float noise_sum = f.noise_sum;
+    const int noise_count = f.noise_count;
+    std::vector<float> soft_bits;
+    soft_bits.reserve(num_symbols * config_.num_carriers * config_.bits_per_symbol);
 
     // Compute SNR-proportional scale from phase noise variance
     float phase_noise_var = (noise_count > 0) ? noise_sum / noise_count : 0.5f;
@@ -922,7 +1015,7 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateSoft(SampleSpan data) 
     };
 
     untracked_soft_bits_.clear();
-    if (clock_corr_active || jitter_corr_active) {
+    if (corrected) {
         float var_u = (untracked_noise_count > 0)
                           ? untracked_noise_sum / untracked_noise_count : 0.5f;
         var_u = std::max(0.01f, var_u);
@@ -969,9 +1062,17 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateSoft(SampleSpan data) 
             }
         }
     }
+    return soft_bits;
+}
 
-    // Detect and exclude trailing silence symbols from fading measurement
-    // Use first few symbols as reference energy, exclude symbols below 20% of reference
+// Detect and exclude trailing silence symbols from fading measurement
+// Use first few symbols as reference energy, exclude symbols below 20% of reference
+// Returns the symbols before the silence; carrier_mag_sum/sq_sum then cover only those.
+int MultiCarrierDPSKDemodulator::excludeTrailingSilence(SampleSpan data, DpskFrame& f) {
+    const int num_symbols = f.num_symbols;
+    const std::vector<float>& sym_total_mag = f.sym_total_mag;
+    std::vector<float>& carrier_mag_sum = f.carrier_mag_sum;
+    std::vector<float>& carrier_mag_sq_sum = f.carrier_mag_sq_sum;
     int valid_symbols = num_symbols;
     if (num_symbols >= 4) {
         // Reference: average magnitude of first 4 symbols
@@ -1000,6 +1101,17 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateSoft(SampleSpan data) 
             }
         }
     }
+    return valid_symbols;
+}
+
+// The frame's fading measurements over its valid symbols: the per-carrier magnitudes (the
+// frequency fading index) and the temporal fading index - from the noise bins when they measure
+// (which also set the noise-bin SNR), else from the decided differential steps.
+void MultiCarrierDPSKDemodulator::updateFadingIndices(const DpskFrame& f, int valid_symbols) {
+    const std::vector<float>& carrier_mag_sum = f.carrier_mag_sum;
+    const std::vector<Complex>& cached_syms = f.cached_syms;
+    const std::vector<double>& noise_bins = f.noise_bins;
+    const size_t n_bins = f.n_bins;
 
     // Store average per-carrier magnitudes for fading detection (using valid symbols only)
     carrier_magnitudes_.resize(config_.num_carriers);
@@ -1064,10 +1176,6 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateSoft(SampleSpan data) 
     } else {
         temporal_fading_index_ = 0.0f;
     }
-
-    updateDataAidedSNREstimate(cached_phases, theta_c, psi_per_sym, valid_symbols);
-
-    return soft_bits;
 }
 
 std::vector<float> MultiCarrierDPSKDemodulator::demodulateDataOnly(SampleSpan data) {

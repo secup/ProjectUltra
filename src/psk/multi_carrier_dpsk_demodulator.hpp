@@ -244,6 +244,17 @@ private:
 
     void updateTrainingSNREstimate(SampleSpan training);
 
+    // demodulateSoft's DPSK steps, in the order it runs them.
+    struct DpskFrame;  // one frame's per-symbol observations and fitted residual rotation
+    void demodulateDifferentialPhases(SampleSpan data, DpskFrame& f);
+    bool fitClockOffsetRotation(DpskFrame& f) const;
+    bool trackCommonPhaseJitter(DpskFrame& f) const;
+    void remeasureCorrectedPhaseNoise(DpskFrame& f) const;
+    std::vector<float> computeSoftBits(const DpskFrame& f, bool corrected, float untracked_noise_sum,
+                                       int untracked_noise_count);
+    int excludeTrailingSilence(SampleSpan data, DpskFrame& f);
+    void updateFadingIndices(const DpskFrame& f, int valid_symbols);
+
     // Data-aided fade-averaged SNR over the demodulated DATA span (#58 /
     // BUG-CONNECT-SNR-VARIANCE). updateTrainingSNREstimate above measures ONLY
     // the ~170 ms training preamble = ONE fade state (Tc ~ 4.2 s on Good), so
