@@ -610,92 +610,12 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
     }
     h_sum *= carrier_phase_correction;
 
-    // Frame CFO measurement (cpe_cfo.hpp): this symbol's common phase against the frame's LTS
-    // channel estimate at the same carriers (pilots are scattered, so the snapshot is full-band),
-    // unwrapped symbol to symbol. Against a FIXED reference: increments against the running
-    // estimate do not add up to the rotation (it is smoothed and re-tracked between symbols).
-    {
-        if (soft_bits.empty() || cpe_lts_reference.size() != channel_estimate.size()) {
-            cpe_lts_reference = channel_estimate;  // the LTS estimate, before any data symbol
-            cpe_trajectory.clear();
-        }
-        Complex z(0, 0);
-        for (size_t i = 0; i < pilot_carrier_indices.size() && i < h_ls_all.size(); ++i) {
-            const int idx = pilot_carrier_indices[i];
-            if (idx >= 0 && static_cast<size_t>(idx) < cpe_lts_reference.size()) {
-                z += h_ls_all[i] * std::conj(cpe_lts_reference[idx]);
-            }
-        }
-        if (std::norm(z) > 0.0f) {
-            float theta = std::arg(z);
-            if (!cpe_trajectory.empty()) {
-                const float prev = cpe_trajectory.back();
-                theta = prev + std::remainder(theta - prev, 2.0f * static_cast<float>(M_PI));
-            }
-            cpe_trajectory.push_back(theta);
-        }
-    }
-
-    // CPE (Common Phase Error) correction. Estimate average phase drift from pilot
-    // LS vs current H, apply to all carriers. This tracks residual CFO and slow
-    // oscillator drift without modifying freq_offset_hz. Standard approach used in
-    // WiFi 802.11a/g/n receivers.
-    {
-        Complex cpe_sum(0, 0);
-        float cpe_weight_sum = 0.0f;
-        for (size_t i = 0; i < pilot_carrier_indices.size(); ++i) {
-            int idx = pilot_carrier_indices[i];
-            Complex h_old = channel_estimate[idx];
-            float h_old_mag = std::abs(h_old);
-            if (h_old_mag > 0.01f) {
-                // Phase difference between new pilot LS and current channel estimate
-                Complex ratio = h_ls_all[i] * std::conj(h_old);
-                float mag = std::abs(ratio);
-                if (mag > 1e-6f) {
-                    cpe_sum += (ratio / mag) * h_old_mag;  // Weight by channel strength
-                    cpe_weight_sum += h_old_mag;
-                }
-            }
-        }
-        if (cpe_weight_sum > 0.01f) {
-            float cpe_phase = std::arg(cpe_sum);
-
-            if (std::abs(cpe_phase) > 0.001f) {  // Skip if negligible
-                Complex cpe_correction = std::exp(Complex(0.0f, cpe_phase));
-                // Apply CPE to ALL carrier H estimates (pilot + data)
-                for (int idx : data_carrier_indices) {
-                    channel_estimate[idx] *= cpe_correction;
-                }
-                for (int idx : pilot_carrier_indices) {
-                    channel_estimate[idx] *= cpe_correction;
-                }
-                static std::atomic<int> cpe_log_count{0};
-                if (cpe_log_count < 10) {
-                    LOG_DEMOD(DEBUG, "CPE correction: %.2f° (from %zu pilots)",
-                              cpe_phase * 180.0f / M_PI, pilot_carrier_indices.size());
-                    cpe_log_count++;
-                }
-            }
-        }
-    }
+    recordFrameCpeTrajectory(h_ls_all);
+    applyPilotCommonPhaseCorrection(h_ls_all);
 
     // DEBUG: Log first symbol's pilot analysis
     if (soft_bits.empty()) {
-        LOG_DEMOD(DEBUG, "=== First DATA symbol pilot analysis (snr_symbol_count=%d) ===", snr_symbol_count);
-        for (size_t i = 0; i < pilot_carrier_indices.size(); ++i) {
-            int idx = pilot_carrier_indices[i];
-            LOG_DEMOD(DEBUG, "DATA pilot[%zu] idx=%d: rx=(%.4f,%.4f) |rx|=%.4f tx=(%.1f,%.1f) H=(%.2f,%.2f) |H|=%.2f",
-                      i, idx,
-                      freq_domain[idx].real(), freq_domain[idx].imag(), std::abs(freq_domain[idx]),
-                      pilot_sequence[i].real(), pilot_sequence[i].imag(),
-                      h_ls_all[i].real(), h_ls_all[i].imag(),
-                      std::abs(h_ls_all[i]));
-        }
-        LOG_DEMOD(DEBUG, "H avg: (%.2f,%.2f), |H|=%.2f, phase=%.1f deg",
-                  (h_sum / float(pilot_carrier_indices.size())).real(),
-                  (h_sum / float(pilot_carrier_indices.size())).imag(),
-                  std::abs(h_sum / float(pilot_carrier_indices.size())),
-                  std::arg(h_sum / float(pilot_carrier_indices.size())) * 180.0f / M_PI);
+        logFirstDataSymbolPilots(freq_domain, h_ls_all, h_sum);
     }
 
     // Compute average signal power from pilots
@@ -715,6 +635,116 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
                                   wiener_noise_norm);
     }
 
+    updatePilotFadingIndex(h_ls_all);
+
+    float noise_power_sum = 0.0f;
+    size_t noise_count = 0;
+    smoothPilotsAndMeasureTemporalNoise(h_ls_all, alpha, signal_power,
+                                        noise_power_sum, noise_count);
+
+    // Interpolate between pilots. Each data carrier's estimate is the pilot interpolation
+    // (two-sided Wiener). There is no decision-directed tracking: a coherent DD Kalman tracker
+    // (8PSK/16QAM on a flat channel) recovers fewer frames than the pilots alone on AWGN at
+    // every waterfall point measured but one.
+    interpolateDataCarrierChannel(wiener_noise_norm);
+
+    injectGenieTrueH();
+
+    updatePilotSnrEstimate(signal_power, noise_power_sum, noise_count);
+
+    snr_symbol_count++;
+}
+
+void OFDMDemodulator::Impl::recordFrameCpeTrajectory(const std::vector<Complex>& h_ls_all) {
+    // Frame CFO measurement (cpe_cfo.hpp): this symbol's common phase against the frame's LTS
+    // channel estimate at the same carriers (pilots are scattered, so the snapshot is full-band),
+    // unwrapped symbol to symbol. Against a FIXED reference: increments against the running
+    // estimate do not add up to the rotation (it is smoothed and re-tracked between symbols).
+    if (soft_bits.empty() || cpe_lts_reference.size() != channel_estimate.size()) {
+        cpe_lts_reference = channel_estimate;  // the LTS estimate, before any data symbol
+        cpe_trajectory.clear();
+    }
+    Complex z(0, 0);
+    for (size_t i = 0; i < pilot_carrier_indices.size() && i < h_ls_all.size(); ++i) {
+        const int idx = pilot_carrier_indices[i];
+        if (idx >= 0 && static_cast<size_t>(idx) < cpe_lts_reference.size()) {
+            z += h_ls_all[i] * std::conj(cpe_lts_reference[idx]);
+        }
+    }
+    if (std::norm(z) > 0.0f) {
+        float theta = std::arg(z);
+        if (!cpe_trajectory.empty()) {
+            const float prev = cpe_trajectory.back();
+            theta = prev + std::remainder(theta - prev, 2.0f * static_cast<float>(M_PI));
+        }
+        cpe_trajectory.push_back(theta);
+    }
+}
+
+void OFDMDemodulator::Impl::applyPilotCommonPhaseCorrection(const std::vector<Complex>& h_ls_all) {
+    // CPE (Common Phase Error) correction. Estimate average phase drift from pilot
+    // LS vs current H, apply to all carriers. This tracks residual CFO and slow
+    // oscillator drift without modifying freq_offset_hz. Standard approach used in
+    // WiFi 802.11a/g/n receivers.
+    Complex cpe_sum(0, 0);
+    float cpe_weight_sum = 0.0f;
+    for (size_t i = 0; i < pilot_carrier_indices.size(); ++i) {
+        int idx = pilot_carrier_indices[i];
+        Complex h_old = channel_estimate[idx];
+        float h_old_mag = std::abs(h_old);
+        if (h_old_mag > 0.01f) {
+            // Phase difference between new pilot LS and current channel estimate
+            Complex ratio = h_ls_all[i] * std::conj(h_old);
+            float mag = std::abs(ratio);
+            if (mag > 1e-6f) {
+                cpe_sum += (ratio / mag) * h_old_mag;  // Weight by channel strength
+                cpe_weight_sum += h_old_mag;
+            }
+        }
+    }
+    if (cpe_weight_sum > 0.01f) {
+        float cpe_phase = std::arg(cpe_sum);
+
+        if (std::abs(cpe_phase) > 0.001f) {  // Skip if negligible
+            Complex cpe_correction = std::exp(Complex(0.0f, cpe_phase));
+            // Apply CPE to ALL carrier H estimates (pilot + data)
+            for (int idx : data_carrier_indices) {
+                channel_estimate[idx] *= cpe_correction;
+            }
+            for (int idx : pilot_carrier_indices) {
+                channel_estimate[idx] *= cpe_correction;
+            }
+            static std::atomic<int> cpe_log_count{0};
+            if (cpe_log_count < 10) {
+                LOG_DEMOD(DEBUG, "CPE correction: %.2f° (from %zu pilots)",
+                          cpe_phase * 180.0f / M_PI, pilot_carrier_indices.size());
+                cpe_log_count++;
+            }
+        }
+    }
+}
+
+void OFDMDemodulator::Impl::logFirstDataSymbolPilots(const std::vector<Complex>& freq_domain,
+                                                     const std::vector<Complex>& h_ls_all,
+                                                     Complex h_sum) const {
+    LOG_DEMOD(DEBUG, "=== First DATA symbol pilot analysis (snr_symbol_count=%d) ===", snr_symbol_count);
+    for (size_t i = 0; i < pilot_carrier_indices.size(); ++i) {
+        int idx = pilot_carrier_indices[i];
+        LOG_DEMOD(DEBUG, "DATA pilot[%zu] idx=%d: rx=(%.4f,%.4f) |rx|=%.4f tx=(%.1f,%.1f) H=(%.2f,%.2f) |H|=%.2f",
+                  i, idx,
+                  freq_domain[idx].real(), freq_domain[idx].imag(), std::abs(freq_domain[idx]),
+                  pilot_sequence[i].real(), pilot_sequence[i].imag(),
+                  h_ls_all[i].real(), h_ls_all[i].imag(),
+                  std::abs(h_ls_all[i]));
+    }
+    LOG_DEMOD(DEBUG, "H avg: (%.2f,%.2f), |H|=%.2f, phase=%.1f deg",
+              (h_sum / float(pilot_carrier_indices.size())).real(),
+              (h_sum / float(pilot_carrier_indices.size())).imag(),
+              std::abs(h_sum / float(pilot_carrier_indices.size())),
+              std::arg(h_sum / float(pilot_carrier_indices.size())) * 180.0f / M_PI);
+}
+
+void OFDMDemodulator::Impl::updatePilotFadingIndex(const std::vector<Complex>& h_ls_all) {
     // Fading index: normalized magnitude variance (0 = flat, >0.1 = fading).
     // Compute it before temporal SNR estimation because H[n]-H[n-1] is a valid
     // noise proxy only when the pilot channel is near-static across symbols.
@@ -747,10 +777,14 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
     } else {
         updatePilotFadingStats(h_ls_all);
     }
+}
 
+void OFDMDemodulator::Impl::smoothPilotsAndMeasureTemporalNoise(
+    const std::vector<Complex>& h_ls_all, float alpha, float signal_power,
+    float& noise_power_sum, size_t& noise_count) {
     // Measure noise using TEMPORAL comparison
-    float noise_power_sum = 0.0f;
-    size_t noise_count = 0;
+    noise_power_sum = 0.0f;
+    noise_count = 0;
 
     for (size_t i = 0; i < pilot_carrier_indices.size(); ++i) {
         int idx = pilot_carrier_indices[i];
@@ -788,99 +822,96 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
     // Store current pilots for next symbol
     prev_pilot_phases = h_ls_all;
     prev_pilot_logical_indices = pilot_logical_carrier_indices;
+}
 
-    // Interpolate between pilots. Each data carrier's estimate is the pilot interpolation
-    // (two-sided Wiener). There is no decision-directed tracking: a coherent DD Kalman tracker
-    // (8PSK/16QAM on a flat channel) recovers fewer frames than the pilots alone on AWGN at
-    // every waterfall point measured but one.
+void OFDMDemodulator::Impl::interpolateDataCarrierChannel(float wiener_noise_norm) {
+    // Coherent pilot interpolation: phase-slope-compensated complex interpolation
+    // (OFDM is coherent-only).
+    // The timing offset introduces a phase gradient across carriers; de-sloping before
+    // interpolation prevents phase wrapping. When slope is near zero (good timing),
+    // de-slope is identity — complex interpolation still preserves phase info that
+    // magnitude-only interpolation would discard.
+    int half_fft = config.fft_size / 2;
 
-    {
-        // Coherent pilot interpolation: phase-slope-compensated complex interpolation
-        // (OFDM is coherent-only).
-        // The timing offset introduces a phase gradient across carriers; de-sloping before
-        // interpolation prevents phase wrapping. When slope is near zero (good timing),
-        // de-slope is identity — complex interpolation still preserves phase info that
-        // magnitude-only interpolation would discard.
-        int half_fft = config.fft_size / 2;
-
-        // Precompute de-sloped pilot H values
-        std::vector<Complex> pilot_desloped(pilot_carrier_indices.size());
-        for (size_t i = 0; i < pilot_carrier_indices.size(); ++i) {
-            int fft_idx = pilot_carrier_indices[i];
-            int k = (fft_idx <= half_fft) ? fft_idx : fft_idx - config.fft_size;
-            float phase = -lts_phase_slope * k;
-            pilot_desloped[i] = channel_estimate[fft_idx] * Complex(std::cos(phase), std::sin(phase));
-        }
-
-        const bool use_wiener_interpolation =
-            ofdm_pilots::scatteredPilotsActive(config);
-
-        for (size_t dc = 0; dc < interp_table.size(); ++dc) {
-            const auto& info = interp_table[dc];
-
-            // Find desloped values for the neighboring pilots
-            Complex h_lower(0, 0), h_upper(0, 0);
-            if (info.lower_pilot >= 0) {
-                for (size_t p = 0; p < pilot_carrier_indices.size(); ++p) {
-                    if (pilot_carrier_indices[p] == info.lower_pilot) {
-                        h_lower = pilot_desloped[p];
-                        break;
-                    }
-                }
-            }
-            if (info.upper_pilot >= 0) {
-                for (size_t p = 0; p < pilot_carrier_indices.size(); ++p) {
-                    if (pilot_carrier_indices[p] == info.upper_pilot) {
-                        h_upper = pilot_desloped[p];
-                        break;
-                    }
-                }
-            }
-
-            // Complex linear interpolation in de-sloped domain
-            Complex interp_h(0, 0);
-            if (info.lower_pilot >= 0 && info.upper_pilot >= 0) {
-                interp_h = (1.0f - info.alpha) * h_lower + info.alpha * h_upper;
-            } else if (info.lower_pilot >= 0) {
-                interp_h = h_lower;
-            } else {
-                interp_h = h_upper;
-            }
-
-            // Re-slope at data carrier position
-            int k = (info.fft_idx <= half_fft) ? info.fft_idx : info.fft_idx - config.fft_size;
-            float phase = lts_phase_slope * k;
-            const Complex reslope(std::cos(phase), std::sin(phase));
-            Complex pilot_h = interp_h * reslope;
-            float wiener_error_var = 1.0f;
-            bool have_model_error_var = false;
-            if (use_wiener_interpolation &&
-                dc < data_logical_carrier_indices.size()) {
-                pilot_h = estimateWienerChannel(
-                    data_logical_carrier_indices[dc],
-                    static_cast<int64_t>(current_data_symbol_index_),
-                    wiener_noise_norm,
-                    pilot_h,
-                    &wiener_error_var);
-                have_model_error_var = true;
-            }
-
-            // Persist the per-carrier normalized H-estimate error
-            // variance for the eps_H LLR term in equalize() (kHerrLlrK). Wiener
-            // returns the normalized MMSE residual in [0,1]; the non-Wiener path uses the
-            // 0.04 (=0.20^2) floor.
-            if (info.fft_idx >= 0 &&
-                static_cast<size_t>(info.fft_idx) < per_carrier_h_error_var_.size()) {
-                per_carrier_h_error_var_[info.fft_idx] =
-                    have_model_error_var
-                        ? std::clamp(wiener_error_var, 0.0f, 1.0f)
-                        : 0.04f;
-            }
-
-            channel_estimate[info.fft_idx] = pilot_h;
-        }
+    // Precompute de-sloped pilot H values
+    std::vector<Complex> pilot_desloped(pilot_carrier_indices.size());
+    for (size_t i = 0; i < pilot_carrier_indices.size(); ++i) {
+        int fft_idx = pilot_carrier_indices[i];
+        int k = (fft_idx <= half_fft) ? fft_idx : fft_idx - config.fft_size;
+        float phase = -lts_phase_slope * k;
+        pilot_desloped[i] = channel_estimate[fft_idx] * Complex(std::cos(phase), std::sin(phase));
     }
 
+    const bool use_wiener_interpolation =
+        ofdm_pilots::scatteredPilotsActive(config);
+
+    for (size_t dc = 0; dc < interp_table.size(); ++dc) {
+        const auto& info = interp_table[dc];
+
+        // Find desloped values for the neighboring pilots
+        Complex h_lower(0, 0), h_upper(0, 0);
+        if (info.lower_pilot >= 0) {
+            for (size_t p = 0; p < pilot_carrier_indices.size(); ++p) {
+                if (pilot_carrier_indices[p] == info.lower_pilot) {
+                    h_lower = pilot_desloped[p];
+                    break;
+                }
+            }
+        }
+        if (info.upper_pilot >= 0) {
+            for (size_t p = 0; p < pilot_carrier_indices.size(); ++p) {
+                if (pilot_carrier_indices[p] == info.upper_pilot) {
+                    h_upper = pilot_desloped[p];
+                    break;
+                }
+            }
+        }
+
+        // Complex linear interpolation in de-sloped domain
+        Complex interp_h(0, 0);
+        if (info.lower_pilot >= 0 && info.upper_pilot >= 0) {
+            interp_h = (1.0f - info.alpha) * h_lower + info.alpha * h_upper;
+        } else if (info.lower_pilot >= 0) {
+            interp_h = h_lower;
+        } else {
+            interp_h = h_upper;
+        }
+
+        // Re-slope at data carrier position
+        int k = (info.fft_idx <= half_fft) ? info.fft_idx : info.fft_idx - config.fft_size;
+        float phase = lts_phase_slope * k;
+        const Complex reslope(std::cos(phase), std::sin(phase));
+        Complex pilot_h = interp_h * reslope;
+        float wiener_error_var = 1.0f;
+        bool have_model_error_var = false;
+        if (use_wiener_interpolation &&
+            dc < data_logical_carrier_indices.size()) {
+            pilot_h = estimateWienerChannel(
+                data_logical_carrier_indices[dc],
+                static_cast<int64_t>(current_data_symbol_index_),
+                wiener_noise_norm,
+                pilot_h,
+                &wiener_error_var);
+            have_model_error_var = true;
+        }
+
+        // Persist the per-carrier normalized H-estimate error
+        // variance for the eps_H LLR term in equalize() (kHerrLlrK). Wiener
+        // returns the normalized MMSE residual in [0,1]; the non-Wiener path uses the
+        // 0.04 (=0.20^2) floor.
+        if (info.fft_idx >= 0 &&
+            static_cast<size_t>(info.fft_idx) < per_carrier_h_error_var_.size()) {
+            per_carrier_h_error_var_[info.fft_idx] =
+                have_model_error_var
+                    ? std::clamp(wiener_error_var, 0.0f, 1.0f)
+                    : 0.04f;
+        }
+
+        channel_estimate[info.fft_idx] = pilot_h;
+    }
+}
+
+void OFDMDemodulator::Impl::injectGenieTrueH() {
     // Diag (genie_true_h): overwrite the data-symbol estimate with the
     // NOISELESS H captured from the clean pass over the same fade realization.
     // Unlike a frozen LTS estimate (one noisy snapshot), the
@@ -909,7 +940,10 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
             ++ultra::ofdm::genie_true_h::stats().misses;
         }
     }
+}
 
+void OFDMDemodulator::Impl::updatePilotSnrEstimate(float signal_power, float noise_power_sum,
+                                                   size_t noise_count) {
     // Update noise variance and SNR
     // Note: noise_count == 1 means first symbol fallback (no prev_pilot_phases yet)
     // In that case, noise_power_sum = signal_power / DEFAULT_SNR_LINEAR is already the variance
@@ -947,8 +981,6 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
             estimated_snr_linear = snr_alpha * instantaneous_snr + (1.0f - snr_alpha) * estimated_snr_linear;
         }
     }
-
-    snr_symbol_count++;
 }
 
 // =============================================================================

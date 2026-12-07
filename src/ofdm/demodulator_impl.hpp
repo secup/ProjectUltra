@@ -376,6 +376,41 @@ struct OFDMDemodulator::Impl {
     const std::vector<Complex>& equalize(const std::vector<Complex>& freq_domain, Modulation mod);
     const std::vector<Complex>& equalize(const std::vector<Complex>& freq_domain);
 
+    // Stages of estimateChannelFromLTS (channel_equalizer_lts.cpp). LtsTraining holds the
+    // training symbols and their per-symbol LS estimates; defined in that file.
+    struct LtsTraining;
+    size_t accumulateLtsSymbols(LtsTraining& lts, bool log_first_symbol);
+    void accumulateLtsGuardNoise(const std::vector<Complex>& freq_domain, LtsTraining& lts);
+    void estimateLtsResidualCfo(LtsTraining& lts);
+    void estimateLtsTimingPhaseSlope();
+    void captureGenieTrueHFromLts();
+    void estimateLtsSignalAndNoise(const LtsTraining& lts);
+    void logLtsSymbolPhases(const LtsTraining& lts) const;
+    void measureLtsFrequencySelectivity(const LtsTraining& lts);
+    void measureLtsFadingIndex(const LtsTraining& lts);
+    void measureLtsDelaySpread(const LtsTraining& lts);
+
+    // Stages of updateChannelEstimate (channel_equalizer_pilot.cpp).
+    void recordFrameCpeTrajectory(const std::vector<Complex>& h_ls_all);
+    void applyPilotCommonPhaseCorrection(const std::vector<Complex>& h_ls_all);
+    void logFirstDataSymbolPilots(const std::vector<Complex>& freq_domain,
+                                  const std::vector<Complex>& h_ls_all,
+                                  Complex h_sum) const;
+    void updatePilotFadingIndex(const std::vector<Complex>& h_ls_all);
+    void smoothPilotsAndMeasureTemporalNoise(const std::vector<Complex>& h_ls_all,
+                                             float alpha, float signal_power,
+                                             float& noise_power_sum, size_t& noise_count);
+    void interpolateDataCarrierChannel(float wiener_noise_norm);
+    void injectGenieTrueH();
+    void updatePilotSnrEstimate(float signal_power, float noise_power_sum, size_t noise_count);
+
+    // Stages of equalize (channel_equalizer_equalize.cpp).
+    void traceEqualizeCall(Modulation mod) const;
+    void applyGenieDataAidedChannel(const std::vector<Complex>& freq_domain);
+    void mmseEqualizeDataCarriers(const std::vector<Complex>& freq_domain);
+    void accumulateDecisionDirectedEvm(Modulation mod);
+    void applyMeasuredLlrNoise(const std::vector<Complex>& freq_domain, Modulation mod);
+
     // ==========================================================================
     // DEMODULATION (demodulator.cpp)
     // ==========================================================================

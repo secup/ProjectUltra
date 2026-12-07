@@ -207,6 +207,22 @@ void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power,
 // CHANNEL ESTIMATION
 // =============================================================================
 
+// The training symbols of one LTS and the per-symbol measurements estimateChannelFromLTS takes
+// from them: each data carrier's LS estimate per symbol, each carrier's sum over the symbols,
+// each pilot carrier's last-symbol estimate, and the signal-free guard-bin noise.
+struct OFDMDemodulator::Impl::LtsTraining {
+    const float* samples = nullptr;
+    size_t num_symbols = 0;
+    size_t valid_symbols = 0;
+    float phase_at_training_start = 0.0f;
+    std::vector<std::vector<Complex>> h_per_symbol;
+    std::vector<Complex> h_sum_data;
+    std::vector<Complex> h_sum_pilot;
+    std::vector<Complex> h_last_pilot;
+    double guard_noise_power_sum = 0.0;
+    size_t guard_noise_bin_count = 0;
+};
+
 void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples, size_t num_symbols) {
     // Estimate channel response from LTS (Long Training Sequence) symbols
     // This is used by processPresynced() for chirp-synced modes where we have
@@ -239,51 +255,110 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
 
     if (num_symbols == 0 || data_carrier_indices.empty()) return;
 
+    LtsTraining lts;
+    lts.samples = training_samples;
+    lts.num_symbols = num_symbols;
     // Store per-symbol data-carrier channel estimates for LTS difference noise
     // and residual-CFO estimation.
-    std::vector<std::vector<Complex>> h_per_symbol(num_symbols);
-    for (auto& v : h_per_symbol) v.resize(data_carrier_indices.size());
+    lts.h_per_symbol.resize(num_symbols);
+    for (auto& v : lts.h_per_symbol) v.resize(data_carrier_indices.size());
 
     // Accumulate channel estimates from each training symbol
-    std::vector<Complex> h_sum_data(data_carrier_indices.size(), Complex(0, 0));
-    std::vector<Complex> h_sum_pilot(pilot_carrier_indices.size(), Complex(0, 0));
-    std::vector<Complex> h_last_pilot(pilot_carrier_indices.size(), Complex(0, 0));
-    size_t valid_symbols = 0;
-    const float phase_at_training_start = freq_correction_phase;
+    lts.h_sum_data.assign(data_carrier_indices.size(), Complex(0, 0));
+    lts.h_sum_pilot.assign(pilot_carrier_indices.size(), Complex(0, 0));
+    lts.h_last_pilot.assign(pilot_carrier_indices.size(), Complex(0, 0));
+    lts.phase_at_training_start = freq_correction_phase;
 
-    double guard_noise_power_sum = 0.0;
-    size_t guard_noise_bin_count = 0;
+    lts.valid_symbols = accumulateLtsSymbols(lts, true);
+    if (lts.valid_symbols == 0) return;
 
-    auto accumulate_guard_noise = [&](const std::vector<Complex>& freq_domain) {
-        // After downconversion, the desired OFDM signal occupies active positive
-        // bins +1..+ceil(Ncarriers/2). The real-passband image lands on the
-        // negative side near -2*center_freq, so the adjacent positive guard bins
-        // are signal-free FFT-bin noise samples with the same N*sigma^2 scaling
-        // as active-carrier LS residuals.
-        const int positive_active_edge = static_cast<int>((config.num_carriers + 1) / 2);
-        const int guard_start = positive_active_edge + 2;  // one-bin cushion for residual CFO
-        const int nyquist_bin = static_cast<int>(config.fft_size / 2);
-        const int guard_stop = std::min(
-            nyquist_bin - 1,
-            guard_start + static_cast<int>(config.num_carriers) - 1);
-        for (int bin = guard_start; bin <= guard_stop; ++bin) {
-            if (bin >= 0 && static_cast<size_t>(bin) < freq_domain.size()) {
-                guard_noise_power_sum += static_cast<double>(std::norm(freq_domain[bin]));
-                ++guard_noise_bin_count;
-            }
+    estimateLtsResidualCfo(lts);
+
+    // === COMBINE PER-SYMBOL LTS ESTIMATES INTO THE FINAL H ===
+    //
+    // Use the LAST symbol's H for both data and pilot carriers. The last symbol is
+    // closest in time to the first data symbol, which minimizes CFO-induced phase
+    // mismatch; naive (un-aligned) averaging of the two symbols caused decode failures
+    // at CFO=30 Hz from 2-symbol phase drift. Pilots use the last symbol too so pilot
+    // and data H share one phase reference (complex pilot interpolation needs that).
+    if (lts.valid_symbols > 0) {
+        for (size_t i = 0; i < data_carrier_indices.size(); ++i)
+            channel_estimate[data_carrier_indices[i]] = lts.h_per_symbol[num_symbols - 1][i];
+        for (size_t i = 0; i < pilot_carrier_indices.size(); ++i)
+            channel_estimate[pilot_carrier_indices[i]] = lts.h_last_pilot[i];
+    }
+
+    estimateLtsTimingPhaseSlope();
+
+    LOG_DEMOD(INFO, "LTS channel estimate: %zu data + %zu pilot carriers",
+              data_carrier_indices.size(), pilot_carrier_indices.size());
+
+    captureGenieTrueHFromLts();
+
+    estimateLtsSignalAndNoise(lts);
+    logLtsSymbolPhases(lts);
+
+    // DON'T set carrier_phase_initialized here - let updateChannelEstimate() do it
+    // on the first data symbol. This ensures we use fresh pilot data for phase
+    // recovery instead of potentially noisy LTS estimates.
+    //
+    // The LTS channel estimates provide magnitude and approximate phase.
+    // The first data symbol's pilots will refine the common phase offset.
+
+    // Compute fading index from the LTS channel estimate. Use the averaged LTS
+    // H for measurement to reduce AWGN estimator variance, but keep the
+    measureLtsFrequencySelectivity(lts);
+    measureLtsFadingIndex(lts);
+    measureLtsDelaySpread(lts);
+
+    // Mark that we have a valid channel estimate (for smoothing factor selection)
+    // -1 places the LTS one symbol before this frame's first data symbol (the Wiener
+    // time axis is the frame-relative data-symbol index).
+    seedWienerPilotHistoryFromCurrentChannel(-1);
+    snr_symbol_count = num_symbols;
+
+    // Diag (genie_true_h): pair the captured LTS H with the noise variance that was
+    // actually derived for THIS frame. Must run after every noise_variance
+    // assignment above; see the note at the capture site.
+    if (ultra::ofdm::genie_true_h::mode() == ultra::ofdm::genie_true_h::Mode::Capture &&
+        !ultra::ofdm::genie_true_h::buffer().empty()) {
+        ultra::ofdm::genie_true_h::capturedNoiseVar() = noise_variance;
+    }
+}
+
+void OFDMDemodulator::Impl::accumulateLtsGuardNoise(const std::vector<Complex>& freq_domain,
+                                                    LtsTraining& lts) {
+    // After downconversion, the desired OFDM signal occupies active positive
+    // bins +1..+ceil(Ncarriers/2). The real-passband image lands on the
+    // negative side near -2*center_freq, so the adjacent positive guard bins
+    // are signal-free FFT-bin noise samples with the same N*sigma^2 scaling
+    // as active-carrier LS residuals.
+    const int positive_active_edge = static_cast<int>((config.num_carriers + 1) / 2);
+    const int guard_start = positive_active_edge + 2;  // one-bin cushion for residual CFO
+    const int nyquist_bin = static_cast<int>(config.fft_size / 2);
+    const int guard_stop = std::min(
+        nyquist_bin - 1,
+        guard_start + static_cast<int>(config.num_carriers) - 1);
+    for (int bin = guard_start; bin <= guard_stop; ++bin) {
+        if (bin >= 0 && static_cast<size_t>(bin) < freq_domain.size()) {
+            lts.guard_noise_power_sum += static_cast<double>(std::norm(freq_domain[bin]));
+            ++lts.guard_noise_bin_count;
         }
-    };
+    }
+}
 
+size_t OFDMDemodulator::Impl::accumulateLtsSymbols(LtsTraining& lts, bool log_first_symbol) {
+    size_t processed_symbols = 0;
     // Process each training symbol using the main mixer (it will be advanced)
-    const float* ptr = training_samples;
-    for (size_t sym = 0; sym < num_symbols; ++sym) {
+    const float* ptr = lts.samples;
+    for (size_t sym = 0; sym < lts.num_symbols; ++sym) {
         // Use toBaseband and extractSymbol like normal demodulation
         SampleSpan sym_span(ptr, symbol_samples);
         const auto& baseband = toBaseband(sym_span);
         const auto& freq = extractSymbol(baseband, 0);
 
         // DEBUG: Print first few freq domain values on first training symbol
-        if (sym == 0) {
+        if (log_first_symbol && sym == 0) {
             char rx_buf[256] = "", tx_buf[256] = "";
             int rp = 0, tp = 0;
             for (size_t i = 0; i < std::min(size_t(5), data_carrier_indices.size()); ++i) {
@@ -296,7 +371,7 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
             LOG_DEMOD(DEBUG, "LTS TX sync_seq first 5 carriers: %s", tx_buf);
         }
 
-        accumulate_guard_noise(freq);
+        accumulateLtsGuardNoise(freq, lts);
 
         // Estimate H for each data carrier
         for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
@@ -307,8 +382,8 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
             // H = rx / tx (LS estimate)
             if (std::abs(tx) > 0.01f) {
                 Complex h_ls = rx / tx;
-                h_sum_data[i] += h_ls;
-                h_per_symbol[sym][i] = h_ls;
+                lts.h_sum_data[i] += h_ls;
+                lts.h_per_symbol[sym][i] = h_ls;
             }
         }
 
@@ -321,23 +396,24 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
             // H = rx / tx (LS estimate)
             if (std::abs(tx) > 0.01f) {
                 Complex h_ls = rx / tx;
-                h_sum_pilot[i] += h_ls;
-                h_last_pilot[i] = h_ls;  // Keep last symbol's estimate
+                lts.h_sum_pilot[i] += h_ls;
+                lts.h_last_pilot[i] = h_ls;  // Keep last symbol's estimate
             }
 
             // DEBUG: Log raw pilot values for each training symbol
-            if (sym == 0 && i < 4) {
+            if (log_first_symbol && sym == 0 && i < 4) {
                 LOG_DEMOD(DEBUG, "LTS sym=%zu pilot[%zu] idx=%d: rx=(%.4f,%.4f) |rx|=%.4f tx=(%.1f,%.1f)",
                          sym, i, idx, rx.real(), rx.imag(), std::abs(rx), tx.real(), tx.imag());
             }
         }
 
-        valid_symbols++;
+        processed_symbols++;
         ptr += symbol_samples;
     }
+    return processed_symbols;
+}
 
-    if (valid_symbols == 0) return;
-
+void OFDMDemodulator::Impl::estimateLtsResidualCfo(LtsTraining& lts) {
     // === RESIDUAL CFO ESTIMATION FROM LTS ===
     // Even when chirp-based CFO is applied, fading can cause chirp peak position errors
     // that result in a wrong CFO estimate (e.g., -1.4 Hz when actual is 0).
@@ -352,13 +428,13 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
     cpe_trajectory.clear();
     cpe_lts_reference.clear();
     last_lts_residual_sigma_hz = std::numeric_limits<double>::infinity();
-    if (valid_symbols >= 2) {
+    if (lts.valid_symbols >= 2) {
         Complex phase_diff_sum(0, 0);
         int cfo_valid = 0;
 
         for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
-            Complex h0 = h_per_symbol[0][i];
-            Complex h1 = h_per_symbol[1][i];
+            Complex h0 = lts.h_per_symbol[0][i];
+            Complex h1 = lts.h_per_symbol[1][i];
             if (std::abs(h0) > 0.01f && std::abs(h1) > 0.01f) {
                 Complex diff = h1 * std::conj(h0);
                 float mag = std::abs(diff);
@@ -428,45 +504,16 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
                 // Preserve original phase baseline at training start.
                 // Resetting to zero here breaks phase consistency when processing
                 // starts at non-zero absolute sample positions.
-                freq_correction_phase = phase_at_training_start;
+                freq_correction_phase = lts.phase_at_training_start;
 
                 // Recompute phase increment with corrected CFO
-                const float* ptr2 = training_samples;
-                for (auto& v : h_per_symbol) std::fill(v.begin(), v.end(), Complex(0, 0));
-                std::fill(h_sum_data.begin(), h_sum_data.end(), Complex(0, 0));
-                std::fill(h_sum_pilot.begin(), h_sum_pilot.end(), Complex(0, 0));
-                guard_noise_power_sum = 0.0;
-                guard_noise_bin_count = 0;
+                for (auto& v : lts.h_per_symbol) std::fill(v.begin(), v.end(), Complex(0, 0));
+                std::fill(lts.h_sum_data.begin(), lts.h_sum_data.end(), Complex(0, 0));
+                std::fill(lts.h_sum_pilot.begin(), lts.h_sum_pilot.end(), Complex(0, 0));
+                lts.guard_noise_power_sum = 0.0;
+                lts.guard_noise_bin_count = 0;
 
-                for (size_t sym = 0; sym < num_symbols; ++sym) {
-                    SampleSpan sym_span(ptr2, symbol_samples);
-                    const auto& baseband = toBaseband(sym_span);
-                    const auto& freq = extractSymbol(baseband, 0);
-
-                    accumulate_guard_noise(freq);
-
-                    for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
-                        int idx = data_carrier_indices[i];
-                        Complex rx = freq[idx];
-                        Complex tx = sync_sequence[i % sync_sequence.size()];
-                        if (std::abs(tx) > 0.01f) {
-                            Complex h_ls = rx / tx;
-                            h_sum_data[i] += h_ls;
-                            h_per_symbol[sym][i] = h_ls;
-                        }
-                    }
-                    for (size_t i = 0; i < pilot_carrier_indices.size(); ++i) {
-                        int idx = pilot_carrier_indices[i];
-                        Complex rx = freq[idx];
-                        Complex tx = pilot_sequence[i];
-                        if (std::abs(tx) > 0.01f) {
-                            Complex h_ls = rx / tx;
-                            h_sum_pilot[i] += h_ls;
-                            h_last_pilot[i] = h_ls;
-                                    }
-                    }
-                    ptr2 += symbol_samples;
-                }
+                accumulateLtsSymbols(lts, false);
 
                 LOG_DEMOD(INFO, "LTS re-processed with corrected CFO=%.2f Hz", freq_offset_hz);
             } else if (std::abs(residual_cfo) > 0.1f) {
@@ -487,57 +534,42 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
             }
         }
     }
+}
 
-    // === COMBINE PER-SYMBOL LTS ESTIMATES INTO THE FINAL H ===
-    //
-    // Use the LAST symbol's H for both data and pilot carriers. The last symbol is
-    // closest in time to the first data symbol, which minimizes CFO-induced phase
-    // mismatch; naive (un-aligned) averaging of the two symbols caused decode failures
-    // at CFO=30 Hz from 2-symbol phase drift. Pilots use the last symbol too so pilot
-    // and data H share one phase reference (complex pilot interpolation needs that).
-    if (valid_symbols > 0) {
-        for (size_t i = 0; i < data_carrier_indices.size(); ++i)
-            channel_estimate[data_carrier_indices[i]] = h_per_symbol[num_symbols - 1][i];
-        for (size_t i = 0; i < pilot_carrier_indices.size(); ++i)
-            channel_estimate[pilot_carrier_indices[i]] = h_last_pilot[i];
-    }
-
+void OFDMDemodulator::Impl::estimateLtsTimingPhaseSlope() {
     // Estimate per-carrier phase slope from LTS (timing offset effect).
     // On AWGN, H[k] = A × exp(-j × 2π × k × Δn/N_fft), giving a linear phase slope.
     // This slope is ~19°/carrier for a typical ~54-sample timing offset.
     // Knowing this slope allows de-sloping before pilot interpolation (removing the
     // timing contribution so that only channel-phase variation remains, which is
     // smooth enough for 10-carrier pilot spacing).
-    {
-        Complex slope_sum(0, 0);
-        int slope_count = 0;
-        // Use ALL carrier H (data + pilot) for a robust slope estimate
-        for (size_t i = 0; i + 1 < all_carrier_fft_indices.size(); ++i) {
-            int idx0 = all_carrier_fft_indices[i];
-            int idx1 = all_carrier_fft_indices[i + 1];
-            Complex h0 = channel_estimate[idx0];
-            Complex h1 = channel_estimate[idx1];
-            if (std::abs(h0) > 0.01f && std::abs(h1) > 0.01f) {
-                Complex diff = h1 * std::conj(h0);
-                float mag = std::abs(diff);
-                if (mag > 1e-6f) {
-                    slope_sum += diff / mag;  // Normalized to unit magnitude
-                    slope_count++;
-                }
+    Complex slope_sum(0, 0);
+    int slope_count = 0;
+    // Use ALL carrier H (data + pilot) for a robust slope estimate
+    for (size_t i = 0; i + 1 < all_carrier_fft_indices.size(); ++i) {
+        int idx0 = all_carrier_fft_indices[i];
+        int idx1 = all_carrier_fft_indices[i + 1];
+        Complex h0 = channel_estimate[idx0];
+        Complex h1 = channel_estimate[idx1];
+        if (std::abs(h0) > 0.01f && std::abs(h1) > 0.01f) {
+            Complex diff = h1 * std::conj(h0);
+            float mag = std::abs(diff);
+            if (mag > 1e-6f) {
+                slope_sum += diff / mag;  // Normalized to unit magnitude
+                slope_count++;
             }
         }
-        if (slope_count > 0) {
-            lts_phase_slope = std::arg(slope_sum / static_cast<float>(slope_count));
-            timing_offset_samples = -lts_phase_slope * config.fft_size / (2.0f * M_PI);
-            LOG_DEMOD(INFO, "LTS phase slope: %.2f°/carrier (timing offset ~%.1f samples)",
-                      lts_phase_slope * 180.0f / M_PI,
-                      timing_offset_samples);
-        }
     }
+    if (slope_count > 0) {
+        lts_phase_slope = std::arg(slope_sum / static_cast<float>(slope_count));
+        timing_offset_samples = -lts_phase_slope * config.fft_size / (2.0f * M_PI);
+        LOG_DEMOD(INFO, "LTS phase slope: %.2f°/carrier (timing offset ~%.1f samples)",
+                  lts_phase_slope * 180.0f / M_PI,
+                  timing_offset_samples);
+    }
+}
 
-    LOG_DEMOD(INFO, "LTS channel estimate: %zu data + %zu pilot carriers",
-              data_carrier_indices.size(), pilot_carrier_indices.size());
-
+void OFDMDemodulator::Impl::captureGenieTrueHFromLts() {
     // Diag (genie_true_h): on the CLEAN pass the received signal is
     // H(x)X with negligible noise, so this LTS estimate IS the true H, already
     // in the equalizer's own domain and scaling. Store it for the noisy pass.
@@ -564,15 +596,17 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
         } else if (ultra::ofdm::genie_true_h::buffer().empty()) {
             ultra::ofdm::genie_true_h::buffer() = channel_estimate;
             ++ultra::ofdm::genie_true_h::stats().captures;
-            // NB: noise_variance is NOT captured here -- it is assigned FURTHER DOWN
-            // this function (both the 2-LTS and 1-LTS branches). At this point it still
+            // NB: noise_variance is NOT captured here -- it is assigned by a LATER stage
+            // (estimateLtsSignalAndNoise, both the 2-LTS and 1-LTS branches). At this point it still
             // holds the PREVIOUS frame's value (or the 0.1f reset default), which would
             // make gamma = |H|^2/nv independent of SNR (per-frame mean gamma 4634..9129
             // across a 6..28 dB sweep, where it should move ~160x). It is captured at
-            // the END of the function.
+            // the END of estimateChannelFromLTS.
         }
     }
+}
 
+void OFDMDemodulator::Impl::estimateLtsSignalAndNoise(const LtsTraining& lts) {
     // Compute average channel response for logging
     Complex h_avg(0, 0);
     float h_mag_sum = 0;
@@ -586,9 +620,9 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
     last_lts_channel_magnitude = h_mag_avg;
     last_lts_signal_power = h_mag_avg * h_mag_avg;
 
-    const float guard_noise_var = guard_noise_bin_count > 0
-        ? static_cast<float>(guard_noise_power_sum /
-                             static_cast<double>(guard_noise_bin_count))
+    const float guard_noise_var = lts.guard_noise_bin_count > 0
+        ? static_cast<float>(lts.guard_noise_power_sum /
+                             static_cast<double>(lts.guard_noise_bin_count))
         : 0.0f;
     const bool guard_noise_valid =
         std::isfinite(guard_noise_var) && guard_noise_var > 0.0f;
@@ -597,13 +631,13 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
     // With 2 training symbols, noise = (H1 - H2) / 2, variance = E[|H1-H2|²] / 4
     // At 0.1 Hz Doppler, channel barely changes between training symbols (~0.001 coherence),
     // so H1-H2 is almost entirely noise.
-    if (valid_symbols >= 2) {
+    if (lts.valid_symbols >= 2) {
         float noise_sum = 0.0f;
         float signal_sum = 0.0f;
         int count = 0;
         for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
-            Complex h0 = h_per_symbol[0][i];
-            Complex h1 = h_per_symbol[1][i];
+            Complex h0 = lts.h_per_symbol[0][i];
+            Complex h1 = lts.h_per_symbol[1][i];
             if (std::abs(h0) > 1e-6f && std::abs(h1) > 1e-6f) {
                 Complex diff = h1 - h0;
                 noise_sum += std::norm(diff);  // |H1-H2|²
@@ -697,29 +731,22 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
     }
 
     LOG_DEMOD(INFO, "LTS channel estimate: %zu symbols, |H|_avg=%.3f, phase_avg=%.1f°",
-              valid_symbols, h_mag_avg, std::arg(h_avg) * 180.0f / M_PI);
+              lts.valid_symbols, h_mag_avg, std::arg(h_avg) * 180.0f / M_PI);
+}
 
+void OFDMDemodulator::Impl::logLtsSymbolPhases(const LtsTraining& lts) const {
     // DEBUG: Print first few channel estimates from first and last training symbols
-    {
-        char h0_buf[128] = "", hn_buf[128] = "";
-        int p0 = 0, pn = 0;
-        for (size_t i = 0; i < std::min(size_t(5), data_carrier_indices.size()); ++i) {
-            p0 += snprintf(h0_buf + p0, sizeof(h0_buf) - p0, "%.0f deg ", std::arg(h_per_symbol[0][i]) * 180.0f / M_PI);
-            pn += snprintf(hn_buf + pn, sizeof(hn_buf) - pn, "%.0f deg ", std::arg(h_per_symbol[num_symbols - 1][i]) * 180.0f / M_PI);
-        }
-        LOG_DEMOD(DEBUG, "LTS H from sym0 (first 5): %s", h0_buf);
-        LOG_DEMOD(DEBUG, "LTS H from sym%zu (last, first 5): %s", num_symbols - 1, hn_buf);
+    char h0_buf[128] = "", hn_buf[128] = "";
+    int p0 = 0, pn = 0;
+    for (size_t i = 0; i < std::min(size_t(5), data_carrier_indices.size()); ++i) {
+        p0 += snprintf(h0_buf + p0, sizeof(h0_buf) - p0, "%.0f deg ", std::arg(lts.h_per_symbol[0][i]) * 180.0f / M_PI);
+        pn += snprintf(hn_buf + pn, sizeof(hn_buf) - pn, "%.0f deg ", std::arg(lts.h_per_symbol[lts.num_symbols - 1][i]) * 180.0f / M_PI);
     }
+    LOG_DEMOD(DEBUG, "LTS H from sym0 (first 5): %s", h0_buf);
+    LOG_DEMOD(DEBUG, "LTS H from sym%zu (last, first 5): %s", lts.num_symbols - 1, hn_buf);
+}
 
-    // DON'T set carrier_phase_initialized here - let updateChannelEstimate() do it
-    // on the first data symbol. This ensures we use fresh pilot data for phase
-    // recovery instead of potentially noisy LTS estimates.
-    //
-    // The LTS channel estimates provide magnitude and approximate phase.
-    // The first data symbol's pilots will refine the common phase offset.
-
-    // Compute fading index from the LTS channel estimate. Use the averaged LTS
-    // H for measurement to reduce AWGN estimator variance, but keep the
+void OFDMDemodulator::Impl::measureLtsFrequencySelectivity(const LtsTraining& lts) {
     // ── FIRST-FRAME CHANNEL-CLASS DISCRIMINATOR (frequency selectivity) ───────────
     // Read-only measurement, computed from the SAME averaged LTS H as the fading index below.
     // The fading index is an across-carrier CV, which converges to a constant for ANY Rayleigh
@@ -728,84 +755,85 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
     // its normalized autocorrelation at carrier lag L reads cos(2 pi L df D) — a direct read on
     // differential delay. See ofdm/frequency_selectivity.hpp for the derivation and the
     // geometry-derived lags. NOT consumed by any decision yet; logged for rig validation.
-    {
-        // Build |H|^2 on a UNIFORM, ASCENDING-FREQUENCY grid. Both data and pilot carriers are
-        // used: the lag -> frequency mapping is only valid on an evenly spaced grid, and the
-        // data-only list has pilot-shaped gaps. FFT bins wrap (bins above fft_size/2 are
-        // NEGATIVE frequencies), so sort by SIGNED bin index, not by raw bin.
-        const int fft_n = static_cast<int>(config.fft_size);
-        std::vector<std::pair<int, float>> grid;  // (signed bin, |H|^2)
-        grid.reserve(data_carrier_indices.size() + pilot_carrier_indices.size());
-        auto add_carrier = [&](int bin, const Complex& h) {
-            const float p = std::norm(h);
-            if (!std::isfinite(p) || p <= 0.0f) return;
-            const int signed_bin = (bin > fft_n / 2) ? (bin - fft_n) : bin;
-            grid.emplace_back(signed_bin, p);
-        };
-        for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
-            Complex h = channel_estimate[data_carrier_indices[i]];
-            if (valid_symbols > 0 && i < h_sum_data.size()) {
-                h = h_sum_data[i] / static_cast<float>(valid_symbols);
-            }
-            add_carrier(data_carrier_indices[i], h);
-        }
-        for (size_t i = 0; i < pilot_carrier_indices.size(); ++i) {
-            Complex h = channel_estimate[pilot_carrier_indices[i]];
-            if (valid_symbols > 0 && i < h_sum_pilot.size()) {
-                h = h_sum_pilot[i] / static_cast<float>(valid_symbols);
-            }
-            add_carrier(pilot_carrier_indices[i], h);
-        }
-        std::sort(grid.begin(), grid.end(),
-                  [](const auto& a, const auto& b) { return a.first < b.first; });
-        // Split into MAXIMAL uniformly-spaced (stride-1) runs. The wideband grid straddles DC
-        // with the DC bin unused, so there are normally TWO: negative and positive frequencies.
-        // Both are passed to the segmented estimator — taking only the longest wastes half the
-        // band (rig: N=30 of 59) and raises the single-frame confidence threshold from 0.274
-        // to 0.418, right on top of the real MPM readings (-0.35..-0.46), so genuine Moderate
-        // frames would fall back to "not confident".
-        std::vector<std::vector<float>> runs;
-        for (size_t i = 0; i < grid.size(); ++i) {
-            if (i == 0 || grid[i].first != grid[i - 1].first + 1) runs.emplace_back();
-            runs.back().push_back(grid[i].second);
-        }
-        std::vector<const float*> seg_ptr;
-        std::vector<size_t> seg_len;
-        seg_ptr.reserve(runs.size());
-        seg_len.reserve(runs.size());
-        for (const auto& r : runs) {
-            if (r.size() < 2) continue;  // cannot contribute any lag pair
-            seg_ptr.push_back(r.data());
-            seg_len.push_back(r.size());
-        }
 
-        const double df_hz = (fft_n > 0)
-            ? static_cast<double>(config.sample_rate) / static_cast<double>(fft_n)
-            : 0.0;
-        const auto fs = seg_ptr.empty()
-            ? ofdm::FrequencySelectivity{}
-            : ofdm::measureFrequencySelectivitySegmented(seg_ptr.data(), seg_len.data(),
-                                                         seg_ptr.size(), df_hz);
-        last_freq_selectivity = fs;
-        frame_delay_prior_s_ = -1.0f;  // robust unless this frame's LTS reads flat
-        if (fs.valid) {
-            const auto cls = ofdm::classifySelectivity(fs);
-            // No Moderate/Poor ripple in this frame's LTS: ITU Good at most, whose two paths 0.5 ms
-            // apart decorrelate like a uniform delay profile ~sqrt(3) x 0.5 ms wide (equal curvature
-            // of cos and sinc at f = 0) - 1 ms (CTest WienerInterpolator: MSE 0.008 against 0.020 at
-            // 0.5 ms). A selective or unread frame keeps the robust 2 ms.
-            if (cls == ofdm::SelectivityClass::FLAT_OR_GOOD || cls == ofdm::SelectivityClass::GOOD) {
-                frame_delay_prior_s_ = 1.0e-3f;
-            }
-            LOG_DEMOD(INFO,
-                      "LTS freq-selectivity: S_gm=%+.3f (lag %d dof %zu) S_mp=%+.3f (lag %d dof %zu) "
-                      "N=%zu segs=%zu df=%.2f Hz -> class=%s",
-                      fs.s_gm, fs.lag_gm, fs.dof_gm, fs.s_mp, fs.lag_mp, fs.dof_mp,
-                      fs.carriers, seg_ptr.size(), df_hz,
-                      ofdm::selectivityClassName(cls));
+    // Build |H|^2 on a UNIFORM, ASCENDING-FREQUENCY grid. Both data and pilot carriers are
+    // used: the lag -> frequency mapping is only valid on an evenly spaced grid, and the
+    // data-only list has pilot-shaped gaps. FFT bins wrap (bins above fft_size/2 are
+    // NEGATIVE frequencies), so sort by SIGNED bin index, not by raw bin.
+    const int fft_n = static_cast<int>(config.fft_size);
+    std::vector<std::pair<int, float>> grid;  // (signed bin, |H|^2)
+    grid.reserve(data_carrier_indices.size() + pilot_carrier_indices.size());
+    auto add_carrier = [&](int bin, const Complex& h) {
+        const float p = std::norm(h);
+        if (!std::isfinite(p) || p <= 0.0f) return;
+        const int signed_bin = (bin > fft_n / 2) ? (bin - fft_n) : bin;
+        grid.emplace_back(signed_bin, p);
+    };
+    for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
+        Complex h = channel_estimate[data_carrier_indices[i]];
+        if (lts.valid_symbols > 0 && i < lts.h_sum_data.size()) {
+            h = lts.h_sum_data[i] / static_cast<float>(lts.valid_symbols);
         }
+        add_carrier(data_carrier_indices[i], h);
+    }
+    for (size_t i = 0; i < pilot_carrier_indices.size(); ++i) {
+        Complex h = channel_estimate[pilot_carrier_indices[i]];
+        if (lts.valid_symbols > 0 && i < lts.h_sum_pilot.size()) {
+            h = lts.h_sum_pilot[i] / static_cast<float>(lts.valid_symbols);
+        }
+        add_carrier(pilot_carrier_indices[i], h);
+    }
+    std::sort(grid.begin(), grid.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    // Split into MAXIMAL uniformly-spaced (stride-1) runs. The wideband grid straddles DC
+    // with the DC bin unused, so there are normally TWO: negative and positive frequencies.
+    // Both are passed to the segmented estimator — taking only the longest wastes half the
+    // band (rig: N=30 of 59) and raises the single-frame confidence threshold from 0.274
+    // to 0.418, right on top of the real MPM readings (-0.35..-0.46), so genuine Moderate
+    // frames would fall back to "not confident".
+    std::vector<std::vector<float>> runs;
+    for (size_t i = 0; i < grid.size(); ++i) {
+        if (i == 0 || grid[i].first != grid[i - 1].first + 1) runs.emplace_back();
+        runs.back().push_back(grid[i].second);
+    }
+    std::vector<const float*> seg_ptr;
+    std::vector<size_t> seg_len;
+    seg_ptr.reserve(runs.size());
+    seg_len.reserve(runs.size());
+    for (const auto& r : runs) {
+        if (r.size() < 2) continue;  // cannot contribute any lag pair
+        seg_ptr.push_back(r.data());
+        seg_len.push_back(r.size());
     }
 
+    const double df_hz = (fft_n > 0)
+        ? static_cast<double>(config.sample_rate) / static_cast<double>(fft_n)
+        : 0.0;
+    const auto fs = seg_ptr.empty()
+        ? ofdm::FrequencySelectivity{}
+        : ofdm::measureFrequencySelectivitySegmented(seg_ptr.data(), seg_len.data(),
+                                                     seg_ptr.size(), df_hz);
+    last_freq_selectivity = fs;
+    frame_delay_prior_s_ = -1.0f;  // robust unless this frame's LTS reads flat
+    if (fs.valid) {
+        const auto cls = ofdm::classifySelectivity(fs);
+        // No Moderate/Poor ripple in this frame's LTS: ITU Good at most, whose two paths 0.5 ms
+        // apart decorrelate like a uniform delay profile ~sqrt(3) x 0.5 ms wide (equal curvature
+        // of cos and sinc at f = 0) - 1 ms (CTest WienerInterpolator: MSE 0.008 against 0.020 at
+        // 0.5 ms). A selective or unread frame keeps the robust 2 ms.
+        if (cls == ofdm::SelectivityClass::FLAT_OR_GOOD || cls == ofdm::SelectivityClass::GOOD) {
+            frame_delay_prior_s_ = 1.0e-3f;
+        }
+        LOG_DEMOD(INFO,
+                  "LTS freq-selectivity: S_gm=%+.3f (lag %d dof %zu) S_mp=%+.3f (lag %d dof %zu) "
+                  "N=%zu segs=%zu df=%.2f Hz -> class=%s",
+                  fs.s_gm, fs.lag_gm, fs.dof_gm, fs.s_mp, fs.lag_mp, fs.dof_mp,
+                  fs.carriers, seg_ptr.size(), df_hz,
+                  ofdm::selectivityClassName(cls));
+    }
+}
+
+void OFDMDemodulator::Impl::measureLtsFadingIndex(const LtsTraining& lts) {
     // ── Fading index (INV-OFDM-FADING-INDEX-001, src/ofdm/fading_index.hpp) ──
     // The frame's LTS carrier powers by logical carrier (data and pilot carriers both carry a
     // unit-magnitude LTS symbol) and the variance s2 of each 2-LTS averaged estimate: the LTS pair
@@ -814,62 +842,62 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
     // autocovariance); s2 sets the mean signal power, the sample-mean bias and the reading's error.
     // The decoder reads it against the session's static profile and pools it
     // (StreamingDecoder::sessionFadingIndex); this is the single-frame value.
-    {
-        last_lts_powers.power.assign(config.num_carriers, std::numeric_limits<float>::quiet_NaN());
-        last_lts_powers.noise_var = 0.0;
-        const float inv_n = 1.0f / static_cast<float>(std::max<size_t>(1, valid_symbols));
-        for (size_t i = 0; i < data_carrier_indices.size() && i < h_sum_data.size() &&
-                           i < data_logical_carrier_indices.size(); ++i) {
-            const size_t k = data_logical_carrier_indices[i];
-            const float p = std::norm(h_sum_data[i] * inv_n);
-            if (k < last_lts_powers.power.size() && std::isfinite(p)) last_lts_powers.power[k] = p;
-        }
-        for (size_t i = 0; i < pilot_carrier_indices.size() && i < h_sum_pilot.size() &&
-                           i < pilot_logical_carrier_indices.size(); ++i) {
-            const size_t k = pilot_logical_carrier_indices[i];
-            const float p = std::norm(h_sum_pilot[i] * inv_n);
-            if (k < last_lts_powers.power.size() && std::isfinite(p)) last_lts_powers.power[k] = p;
-        }
-        if (valid_symbols >= 2) {
-            Complex rot(0.0f, 0.0f);
-            for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
-                rot += h_per_symbol[1][i] * std::conj(h_per_symbol[0][i]);
-            }
-            const Complex u = std::abs(rot) > 0.0f ? rot / std::abs(rot) : Complex(1.0f, 0.0f);
-            double d2 = 0.0;
-            size_t dn = 0;
-            for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
-                const Complex d = h_per_symbol[1][i] - h_per_symbol[0][i] * u;
-                if (!std::isfinite(d.real()) || !std::isfinite(d.imag())) continue;
-                d2 += std::norm(d);
-                ++dn;
-            }
-            // E|n1 - n0 u|^2 = 2 sigma^2; the average of the two symbols has sigma^2 / 2.
-            if (dn > 0) last_lts_powers.noise_var = d2 / (4.0 * static_cast<double>(dn));
-        }
-        last_lts_powers_serial = nextLtsPowersSerial();
-        const float idx = ofdm::fading_index::frameIndex(last_lts_powers);
-        last_fading_index = std::isfinite(idx) ? idx : 0.0f;
-        public_fading_index = last_fading_index;
-        LOG_DEMOD(INFO, "LTS fading index (single frame): %.3f s2=%.4g", last_fading_index,
-                  last_lts_powers.noise_var);
-        if (phyDiagnosticsEnabled()) {
-            // Lab trace for tools/fading_index_sweep: the frame's carrier powers and s2.
-            std::string line = "event=lts_fading_snapshot fft=" + std::to_string(config.fft_size) +
-                               " nc=" + std::to_string(config.num_carriers) +
-                               " serial=" + std::to_string(last_lts_powers_serial) +
-                               " cur=" + std::to_string(last_fading_index) +
-                               " s2=" + std::to_string(last_lts_powers.noise_var) + " P=";
-            char buf[48];
-            for (size_t k = 0; k < last_lts_powers.power.size(); ++k) {
-                if (!std::isfinite(last_lts_powers.power[k])) continue;
-                std::snprintf(buf, sizeof(buf), "%zu:%.6g,", k, last_lts_powers.power[k]);
-                line += buf;
-            }
-            phyDiagLine(line);
-        }
+    last_lts_powers.power.assign(config.num_carriers, std::numeric_limits<float>::quiet_NaN());
+    last_lts_powers.noise_var = 0.0;
+    const float inv_n = 1.0f / static_cast<float>(std::max<size_t>(1, lts.valid_symbols));
+    for (size_t i = 0; i < data_carrier_indices.size() && i < lts.h_sum_data.size() &&
+                       i < data_logical_carrier_indices.size(); ++i) {
+        const size_t k = data_logical_carrier_indices[i];
+        const float p = std::norm(lts.h_sum_data[i] * inv_n);
+        if (k < last_lts_powers.power.size() && std::isfinite(p)) last_lts_powers.power[k] = p;
     }
+    for (size_t i = 0; i < pilot_carrier_indices.size() && i < lts.h_sum_pilot.size() &&
+                       i < pilot_logical_carrier_indices.size(); ++i) {
+        const size_t k = pilot_logical_carrier_indices[i];
+        const float p = std::norm(lts.h_sum_pilot[i] * inv_n);
+        if (k < last_lts_powers.power.size() && std::isfinite(p)) last_lts_powers.power[k] = p;
+    }
+    if (lts.valid_symbols >= 2) {
+        Complex rot(0.0f, 0.0f);
+        for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
+            rot += lts.h_per_symbol[1][i] * std::conj(lts.h_per_symbol[0][i]);
+        }
+        const Complex u = std::abs(rot) > 0.0f ? rot / std::abs(rot) : Complex(1.0f, 0.0f);
+        double d2 = 0.0;
+        size_t dn = 0;
+        for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
+            const Complex d = lts.h_per_symbol[1][i] - lts.h_per_symbol[0][i] * u;
+            if (!std::isfinite(d.real()) || !std::isfinite(d.imag())) continue;
+            d2 += std::norm(d);
+            ++dn;
+        }
+        // E|n1 - n0 u|^2 = 2 sigma^2; the average of the two symbols has sigma^2 / 2.
+        if (dn > 0) last_lts_powers.noise_var = d2 / (4.0 * static_cast<double>(dn));
+    }
+    last_lts_powers_serial = nextLtsPowersSerial();
+    const float idx = ofdm::fading_index::frameIndex(last_lts_powers);
+    last_fading_index = std::isfinite(idx) ? idx : 0.0f;
+    public_fading_index = last_fading_index;
+    LOG_DEMOD(INFO, "LTS fading index (single frame): %.3f s2=%.4g", last_fading_index,
+              last_lts_powers.noise_var);
+    if (phyDiagnosticsEnabled()) {
+        // Lab trace for tools/fading_index_sweep: the frame's carrier powers and s2.
+        std::string line = "event=lts_fading_snapshot fft=" + std::to_string(config.fft_size) +
+                           " nc=" + std::to_string(config.num_carriers) +
+                           " serial=" + std::to_string(last_lts_powers_serial) +
+                           " cur=" + std::to_string(last_fading_index) +
+                           " s2=" + std::to_string(last_lts_powers.noise_var) + " P=";
+        char buf[48];
+        for (size_t k = 0; k < last_lts_powers.power.size(); ++k) {
+            if (!std::isfinite(last_lts_powers.power[k])) continue;
+            std::snprintf(buf, sizeof(buf), "%zu:%.6g,", k, last_lts_powers.power[k]);
+            line += buf;
+        }
+        phyDiagLine(line);
+    }
+}
 
+void OFDMDemodulator::Impl::measureLtsDelaySpread(const LtsTraining& lts) {
     // ── Frequency-selectivity (delay spread) from the LTS channel estimate ──
     // The fading index above measures fade DEPTH across carriers, which is identical for the
     // equal-gain 2-path Good/Moderate/Poor presets, so it
@@ -888,7 +916,7 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
     // physically-implausible blow-up (coh_bw < kMinPlausibleCohBwHz): a deep fade can decorrelate
     // adjacent carriers and crash coh_bw to ~34 Hz (~4.6 ms "delay") — keep the prior good value.
     constexpr float kMinPlausibleCohBwHz = 80.0f;  // ~2 ms delay-spread ceiling (beyond Poor HF)
-    if (valid_symbols >= 2) {
+    if (lts.valid_symbols >= 2) {
         const float df_hz = static_cast<float>(config.sample_rate) /
                             static_cast<float>(config.fft_size);
         const int n_fft = static_cast<int>(config.fft_size);
@@ -899,8 +927,8 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
         car.reserve(data_carrier_indices.size());
         for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
             Complex h = channel_estimate[data_carrier_indices[i]];
-            if (valid_symbols > 0 && i < h_sum_data.size()) {
-                h = h_sum_data[i] / static_cast<float>(valid_symbols);
+            if (lts.valid_symbols > 0 && i < lts.h_sum_data.size()) {
+                h = lts.h_sum_data[i] / static_cast<float>(lts.valid_symbols);
             }
             if (!(std::isfinite(h.real()) && std::isfinite(h.imag()) && std::abs(h) > 1e-6f)) {
                 continue;
@@ -954,20 +982,6 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
                       "artifact) carriers=%zu — keeping prior %.3f ms",
                       coh_bw_hz, kMinPlausibleCohBwHz, car.size(), last_delay_spread_ms);
         }
-    }
-
-    // Mark that we have a valid channel estimate (for smoothing factor selection)
-    // -1 places the LTS one symbol before this frame's first data symbol (the Wiener
-    // time axis is the frame-relative data-symbol index).
-    seedWienerPilotHistoryFromCurrentChannel(-1);
-    snr_symbol_count = num_symbols;
-
-    // Diag (genie_true_h): pair the captured LTS H with the noise variance that was
-    // actually derived for THIS frame. Must run after every noise_variance
-    // assignment above; see the note at the capture site.
-    if (ultra::ofdm::genie_true_h::mode() == ultra::ofdm::genie_true_h::Mode::Capture &&
-        !ultra::ofdm::genie_true_h::buffer().empty()) {
-        ultra::ofdm::genie_true_h::capturedNoiseVar() = noise_variance;
     }
 }
 
