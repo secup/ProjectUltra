@@ -923,6 +923,65 @@ def sc_console(rig):
         raise Fail(f"BRAVO: protocol chatter on the console: {chatter[:3]}")
 
 
+def sc_listen_ask(rig):
+    """LISTEN ASK: the host is offered each call (INCOMING), ACCEPT connects it through the
+    automatic answer path (a session that carries data), REJECT refuses the next one by NAK, and
+    the refused caller's host gets a clear end while BRAVO never reports a session."""
+    a, b = rig.alpha, rig.bravo
+    setup(rig, bravo_listen=False)
+    _, r = b.command("LISTEN ASK")
+    if r != "OK":
+        raise Fail(f"BRAVO: LISTEN ASK -> {r}")
+    _, r = b.command("ACCEPT")
+    if r != "WRONG":
+        raise Fail(f"BRAVO: ACCEPT with no call offered -> {r} (want WRONG)")
+
+    # Accept: a host answering about a second after the offer, as an operator or a program would.
+    ma, mb = a.mark(), b.mark()
+    t0 = a.now()
+    _, r = a.command("CONNECT ALPHA BRAVO")
+    if r != "OK":
+        raise Fail(f"ALPHA: CONNECT -> {r}")
+    ti, li = b.wait_line(lambda l: l.startswith("INCOMING"), 120, start=mb, what="INCOMING")
+    if li != "INCOMING ALPHA":
+        raise Fail(f"BRAVO: offer line '{li}' (want 'INCOMING ALPHA')")
+    if b.seen(lambda l: l.startswith("CONNECTED"), mb):
+        raise Fail("BRAVO connected before its host answered the offer")
+    rig.metric("listen_ask_offer_s", f"{ti - t0:.1f}")
+    _, r = b.command("ACCEPT")
+    if r != "OK":
+        raise Fail(f"BRAVO: ACCEPT -> {r}")
+    ta, la = a.wait_line(lambda l: l.startswith("CONNECTED") or l == "DISCONNECTED", 120,
+                         start=ma, what="CONNECTED after ACCEPT")
+    if la == "DISCONNECTED":
+        raise Fail("ALPHA: DISCONNECTED instead of CONNECTED after BRAVO's ACCEPT")
+    b.wait_line(lambda l: l.startswith("CONNECTED"), 30, start=mb, what="BRAVO CONNECTED")
+    rig.metric("listen_ask_accept_connect_s", f"{ta - t0:.1f}")
+    deliver(rig, a, b, msg_bytes(60, 951), "listen_ask_a2b_60B", rig.args.msg_timeout)
+    deliver(rig, b, a, msg_bytes(40, 952), "listen_ask_b2a_40B", rig.args.msg_timeout)
+    disconnect(rig, a)
+
+    # Reject: the next call is offered again (the TNC is back in LISTEN ASK) and refused.
+    check_quiet_after(rig, 5)
+    ma, mb = a.mark(), b.mark()
+    t1 = a.now()
+    _, r = a.command("CONNECT ALPHA BRAVO")
+    if r != "OK":
+        raise Fail(f"ALPHA: second CONNECT -> {r}")
+    b.wait_line(lambda l: l == "INCOMING ALPHA", 120, start=mb, what="second INCOMING")
+    _, r = b.command("REJECT")
+    if r != "OK":
+        raise Fail(f"BRAVO: REJECT -> {r}")
+    td, ld = a.wait_line(lambda l: l == "DISCONNECTED" or l.startswith("CONNECTED"), 120,
+                         start=ma, what="end of the refused call")
+    if ld.startswith("CONNECTED"):
+        raise Fail("ALPHA connected to a station whose host rejected the call")
+    rig.metric("listen_ask_reject_end_s", f"{td - t1:.1f}")
+    check_quiet_after(rig, 5)
+    if b.seen(lambda l: l.startswith(("PENDING", "CONNECTED")), mb):
+        raise Fail("BRAVO reported a session for the call its host rejected")
+
+
 SCENARIOS = {
     "commands": sc_commands,
     "short": sc_short,
@@ -936,6 +995,7 @@ SCENARIOS = {
     "abort": sc_abort,
     "noanswer": sc_noanswer,
     "not_listening": sc_not_listening,
+    "listen_ask": sc_listen_ask,
     "simultaneous": sc_simultaneous,
     "marathon": sc_marathon,
     "cancel": sc_cancel,
