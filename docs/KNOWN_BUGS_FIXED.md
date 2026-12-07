@@ -3,32 +3,6 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
-### BUG-LIGHT-TURNOVER-UNHEARD-AT-LOW-SNR (FIXED 2026-12-06; measured in TNC sweeps 13/14) — P2 (TNC turn changes): a light-preamble TURNOVER goes unheard 44 % of the time at Good 5 dB
-
-A TURNOVER answering the TURN_REQUEST it just decoded rides the light preamble (one LTS pair, 0.21 s
-instead of 1.41 s, `ModemEngine` `light_turn_token`, marked by `Connection` `on_light_control_once_`).
-The requester finds it only by frame-structure acquisition. Measured over TNC sweeps 13 and 14 (main and
-this branch alike, 311 light TURNOVERs; the full-preamble ones: 145 of 145 heard): unheard AWGN 3 dB 3 / 29
-(10 %), ITU Good 5 dB 21 / 48 (44 %), Good 10 dB 3 / 85 (4 %), Poor 15 dB 4 / 59 (7 %), Moderate 15 dB 0 / 90.
-Timing is not the cause: heard and unheard replies both arrive ~0.6 s after the requester's
-warm-sync prediction, and every heard one was found by the full-anchor (structure) search - an unheard one
-is a single LTS pair the detector did not find in the fade. Each miss costs the request's retry interval
-(~8.4 s) and then the robust MC-DPSK request and TURNOVER (~10 s): `pingpong` at Good 5 dB seed 44, turn
-1, 20 s; seed 45, turns 3 and 5, +25 s each. The light token saves 1.2 s, so it pays only while its miss
-rate is under ~1.2 / (8.4 + 10) = ~7 %. **Fix (design):** decide the TURNOVER's preamble on the session's own
-evidence, as R9 prices the request's waveform (`turnRequestRobustIsFaster`): a repeat TURN_REQUEST while
-this end has yielded proves its light TURNOVER was lost, the peer's DATA that it was heard; light only while
-the expected miss cost is under the chirp's airtime. A reasserted TURNOVER (the light one proven lost) is
-marked light again today (`handleTurnRequest`): it must carry the full anchor at least.
-
-**FIXED 2026-12-06 (INV-TURN-TOKEN-001):** the TURNOVER's preamble is decided on the session's own record
-(`Connection::markTurnoverPreamble`, `LightTurnoverRecord`, `turnoverLightPays` in `link_control_plan.hpp`):
-light while lost / (1 + heard + lost) x (retry interval + robust round trip) is under the full anchor's
-airtime - a session starts light, one loss turns it full, and ~9 TURNOVERs without another bring light
-back. Heard = the peer's DATA follows it; lost = the peer's TURN_REQUEST again while this end waits for that
-DATA, and that reasserted TURNOVER always carries the full anchor. Test `WaveformFollow`
-(`test_turnover_preamble_follows_the_session_record`). Proof (TNC sweep 16): unheard TURNOVERs 13 of 184 -> 6 of 171, all runs PASS, 114 pairs -0.6 % (turn-heavy Good 5 / AWGN 3 seeds -8.6 %). Residual: BUG-TURN-TOKEN-FIRST-LIGHT-AT-LOW-SNR.
-
 ### BUG-REACQUIRE-REARMS-AIR-CEILING (FIXED 2026-12-06; found in TNC sweep 13) — P3: a re-acquisition inside a turn whose end is known re-arms the ~11 s ceiling
 
 A decoded member that says which of its turn's frames it is sets the receiver's air gate to the turn's

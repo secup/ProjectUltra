@@ -1589,28 +1589,12 @@ private:
         // Forget old outcomes at each first request (the channel moves): a run of losses fades and
         // the prior brings the session back to try OFDM within a few turn changes.
         void decay() {
-            ofdm_answered *= kTurnEvidenceKeep;
-            ofdm_lost *= kTurnEvidenceKeep;
+            constexpr float kKeep = 0.7f;
+            ofdm_answered *= kKeep;
+            ofdm_lost *= kKeep;
         }
     };
     TurnRequestRecord turn_request_record_;
-    // This session's light-TURNOVER outcomes (turnoverLightPays, BUG-LIGHT-TURNOVER-UNHEARD-AT-LOW-SNR):
-    // a light TURNOVER counts as heard when the peer's DATA follows it, as lost when the peer repeats
-    // its TURN_REQUEST while this end waits for that DATA. Decayed at each TURNOVER decision.
-    struct LightTurnoverRecord {
-        float heard = 0.0f;
-        float lost = 0.0f;
-        bool outstanding = false;
-        void decay() {
-            heard *= kTurnEvidenceKeep;
-            lost *= kTurnEvidenceKeep;
-        }
-    };
-    LightTurnoverRecord light_turnover_record_;
-    // Decide the preamble of the TURNOVER about to be sent: light (on_light_control_once_) when the
-    // session's record says it pays, never for a reassert (the last TURNOVER was proven lost) and never
-    // off wideband OFDM or in answer to an MC-DPSK request (no light preamble there).
-    void markTurnoverPreamble(bool answering_mcdpsk, bool reassert, const char* what);
     void noteTurnRequestSent(bool robust);
     void noteTurnRequestRetryDue();
     void noteTurnoverForRequest(bool arrived_mcdpsk);

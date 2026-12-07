@@ -13,47 +13,25 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
-## 2026-12-06: A TURNOVER rides the light preamble only while the session's record says it pays
+## 2026-12-07: Evidence-priced TURNOVER preamble tried and reverted - a turn token is lost to the fade, not its preamble
 
-**What broke (BUG-LIGHT-TURNOVER-UNHEARD-AT-LOW-SNR).** Since the light turn tokens (2026-11-30) every
-TURNOVER answering an OFDM TURN_REQUEST went behind the light preamble (one LTS pair, 0.21 s instead of
-1.41 s), which the requester finds only by its frame-structure search. TNC sweeps 13 and 14 (main and the
-carrier-sense branch alike, 311 light TURNOVERs): unheard at ITU Good 5 dB 21 of 48 (44 %), AWGN 3 dB 3 of 29,
-Good 10 dB 3 of 85, Poor 15 dB 4 of 59, Moderate 15 dB 0 of 90; every one of 145 full-anchored TURNOVERs was
-heard. Not timing: heard and unheard ones arrived ~0.6 s after the requester's warm prediction alike, and
-whether the request itself went light made no difference (16 of 125 lost after a forced-full request, 15 of
-185 after a light one). A miss costs the request's retry (~8.4 s) and a robust exchange (~10 s); the light
-token saves 1.2 s. And the TURNOVER reasserted because the light one was lost (`handleTurnRequest`) went
-light again.
+**What was tried (b2bb8120, reverted the same night, never on main).** TNC sweeps 13/14 had a light-preamble
+TURNOVER (one LTS pair, 0.21 s) unheard 44 % of the time at ITU Good 5 dB, and "every full-preamble
+TURNOVER heard (145 of 145)". On that reading the TURNOVER's preamble was decided on a per-session record
+(heard = the peer's DATA followed, lost = the peer asked again; light while the expected loss cost stayed
+under the anchor's 1.2 s; a reassert always full).
 
-**What changed.** `Connection::markTurnoverPreamble` decides each TURNOVER's preamble (the normal yield, the
-orphaned-turn grant, the reassert): light only on wideband OFDM answering an OFDM request, never for a
-reassert, and only while `turnoverLightPays(heard, lost, saved_ms, miss_ms)` (`link_control_plan.hpp`):
-lost / (1 + heard + lost) x miss_ms < saved_ms, saved_ms the full anchor's airtime
-(`currentBurstAnchorAirtimeMs`), miss_ms the retry interval plus the robust round trip (the session's
-measured one, else `robustControlRoundTripMs`). The record (`LightTurnoverRecord`, reset at connect): the
-peer's DATA after a light TURNOVER = heard (`handleDataPayload`); the peer's TURN_REQUEST again while this
-end waits for that DATA = lost. Old evidence keeps 0.7 per decision (`kTurnEvidenceKeep`, now shared with
-R9's `TurnRequestRecord`). A session starts light (the proven case: 76 of 79 at ITU Good 15 dB), one loss
-turns it full, ~9 TURNOVERs without another bring light back. INV-TURN-TOKEN-001.
-
-**Tests.** `WaveformFollow` gains `test_turnover_preamble_follows_the_session_record`: the pure policy (no
-evidence light, one loss full, one loss among 30 heard light, a miss cheaper than the anchor light); a
-session's first TURNOVER light, the reassert full and counted lost, the next TURNOVERs full until the loss
-decays (5-15 decisions), the peer's DATA after a light one counted heard; a TURNOVER answering an MC-DPSK
-request never light. 253/253.
-
-**Proof.** Build clean; ctest 144/144; the replay corpus decodes to the IDENTICAL frame sequence. TNC sweep 16
-(9 scenarios x 5 channels, seeds 44/45, paired with sweep 15's binary - the commit before; plus `pingpong`,
-`both`, `short` at Good 5 dB and AWGN 3 dB on seeds 46-49, both arms at once): every run PASS (90 + 24 + 24).
-The mechanism: TURNOVERs unheard 13 of 184 -> 6 of 171 on the matrix (light ones lost 12 % -> 7.8 % over both
-parts); after a loss the reassert and the next TURNOVERs carry the full anchor. Time: extra seeds 3716 -> 3397 s
-(-8.6 %; `short` -15.9 %, `pingpong` -6.5 %); matrix 12 758 -> 12 981 s (+1.7 %: Good 5 dB +10.2 %, every other
-channel -4.2..+0.7 %); all 114 pairs 16 474 -> 16 378 s (-0.6 %). The matrix's three largest losses (Good 5 dB:
-`bulk_then_short` seeds 44 and 45, +97 / +124 s; `pingpong` seed 44, +109 s) start at a lost FIRST-TRY light
-TURN_REQUEST, which this change does not touch: seed 45's lost request moved the 30-byte reply ~40 s onto a
-stretch read at 0.6 dB, where QPSK R1/2 decoded 0 of 8 codewords for 80 s until the follow crossed to MC-DPSK.
-What remains is filed as BUG-TURN-TOKEN-FIRST-LIGHT-AT-LOW-SNR.
+**Why it was reverted.** Sweep 16 (the change against the commit before it, seeds 44/45 matrix + seeds 46-49
+turn scenarios at Good 5 / AWGN 3, every run PASS) took the full branch only 11 times in 138 runs (a lost
+light TURNOVER is mostly retried by the requester on MC-DPSK and answered there), and 2 of those 11 were lost
+too; time over the 114 pairs moved -0.6 %, inside the fade-alignment noise (single runs +-100 s). The
+premise was wrong: the "145 full TURNOVERs" were almost all MC-DPSK replies. On OFDM a turn token is lost when
+its one R1/4 codeword lands in a fade - a full anchor finds it and the decode fails (Good 5 dB seed 44: anchor
+found, LTS in-band 0.0 dB, EVM effective QPSK -2.4 dB, 0 of 1 codeword). First-try TURN_REQUESTs show it: the
+light ones lost at Good 5 dB 32 of 93, the ones the engine forced to the full anchor 41 of 80; not collisions
+(1 of 118 lost requests overlapped the peer's transmission; lost and heard ones alike arrived ~4 s after the
+peer's last). The light turn tokens of 2026-11-30 stand: the preamble does not decide the loss. Filed with
+the corrected cause as BUG-TURN-TOKEN-LOST-IN-FADES.
 
 ## 2026-12-06: A re-acquisition inside a turn whose end a member stated keeps that end
 
@@ -187,8 +165,8 @@ Good 10 -0.1 %, Good 5 +2.2 %, Moderate 15 +0.5 %, Poor 15 +2.9 %. One run carri
 Good 5 dB seed 44, 178 -> 397 s in both sweeps - its first light TURNOVER was lost (24.7 s; reasserted on
 MC-DPSK at 36 s), which moved the session's data ~12 s onto a fade: two silent rounds crossed it to MC-DPSK
 at 57 s, and it flapped between waveforms for the rest of the run (main, ~12 s earlier, never crossed).
-Without that run: 12 393 -> 12 262 s (-1.1 %). The lost TURNOVER is BUG-LIGHT-TURNOVER-UNHEARD-AT-LOW-SNR
-(pre-existing; fixed in its own entry above).
+Without that run: 12 393 -> 12 262 s (-1.1 %). The lost TURNOVER is BUG-TURN-TOKEN-LOST-IN-FADES (pre-existing,
+open).
 
 ## 2026-12-06: Two diagnostic probes deleted; the open bug list and the change log split from their history
 

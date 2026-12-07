@@ -60,25 +60,6 @@ struct ControlEvent {
 // as the decayed losses fade (TurnRequestRecord::decay). Needs a measured MC-DPSK round trip: without
 // one there is nothing to compare. TNC ping-pong, ITU Good 8 dB: 4 of 42 OFDM first requests answered;
 // a lost one cost 15.8 s before the robust request's 17.5 s exchange (mean 35 s per turn change).
-// How much of a session's turn-token evidence survives each new decision (TurnRequestRecord,
-// LightTurnoverRecord): the channel moves, so a run of losses fades within a few turn changes.
-inline constexpr float kTurnEvidenceKeep = 0.7f;
-
-// BUG-LIGHT-TURNOVER-UNHEARD-AT-LOW-SNR: whether a TURNOVER rides the light preamble. A light
-// TURNOVER saves the full anchor's airtime (saved_ms) and is found only by the requester's
-// frame-structure search; a lost one costs the requester's retry interval and the robust exchange
-// that follows it (miss_ms). Light while this session's record makes the expected loss smaller than
-// the saving: P(miss) x miss_ms < saved_ms, with P(miss) = lost / (1 + heard + lost) - one heard
-// light token as the prior, so a session starts light (the proven case on a working link: 76 of 79 at
-// ITU Good 15 dB). With a retry (~8 s) plus a robust round trip (~22 s) against 1.2 s, one loss turns
-// the session to the full anchor and ~9 decisions without one bring light back (kTurnEvidenceKeep).
-// Measured light losses (TNC, 311 tokens): ITU Good 5 dB 44 %, AWGN 3 dB 10 %, Good 10 dB 4 %,
-// Moderate 15 dB 0 %; a full-anchored TURNOVER: 145 of 145 heard.
-inline bool turnoverLightPays(float heard, float lost, uint32_t saved_ms, uint32_t miss_ms) {
-    const float p_miss = lost / (1.0f + heard + lost);
-    return p_miss * static_cast<float>(miss_ms) < static_cast<float>(saved_ms);
-}
-
 inline bool turnRequestRobustIsFaster(const ControlEvent& e) {
     if (e.robust_round_trip_ms == 0 || e.retry_interval_ms == 0) return false;
     constexpr float kPriorAnswered = 2.0f;
