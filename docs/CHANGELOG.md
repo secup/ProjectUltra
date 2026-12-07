@@ -13,6 +13,56 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-07: Seven more long functions split into named stages (no behaviour change); replay fingerprints tone ACKs; `ultra ptx` OFDM frames interleaved
+
+**What was wrong.** After the first round of splits (below) the next-longest functions on the core path were
+still 200-275 lines of interleaved stages: `ModemEngine::transmit` 250, `StreamingDecoder::decodeCurrentFrame`
+213, the tone-ACK monitor's `runDetectionPass` 233, `SelectiveRepeatARQ::handleDataFrame` 275,
+`Connection::acceptCall` 223, `OFDMDemodulator::processPresynced` 229, MC-DPSK `demodulateMfskSoft` 207.
+And the replay corpus could not prove a tone-ACK detector change neutral: its fingerprint held each detection
+only as an opaque hash among the frame lines.
+
+**What changed (extract-method only; every body moved verbatim, same order, same floating-point operations).**
+- TX (`modem_engine.cpp`): `transmit` 250 -> 52 lines over one `TxFramePlan` (`selectTxWaveform`,
+  `selectTxModulationAndRate`, `classifyTxFrame`, `chooseTxPreamble`, `armHandshakeFrameEncoding`,
+  `encodeTxFrame`, `recordTxFrame`, `shapeTxFrameAudio`).
+- RX frame loop (`streaming_ofdm_decode.cpp`): `decodeCurrentFrame` 213 -> 101 (`resumeSearchWithoutWaveform`,
+  `sliceFrameFromRing`, `rejectUnusableSoftBits`, `armMarkedGroupHead`, `settleMcDpskChirpCfoStep`,
+  `advancePastDecodedFrame`); the pilot-CFO feedback call and the RAII scopes stay where they were.
+- Tone ACK (`tone_burst_ack_monitor.cpp`): `runDetectionPass` 233 -> 50, per rung over a `RungScan` (scan
+  window, detect, semantic rejections, trace, decode gates, pre-arm drop, repeat suppression, record, report,
+  consume).
+- ARQ / protocol: `handleDataFrame` 275 -> 28 (`handleInWindowDataFrame`: store, trace, batch threshold,
+  tail-gap NACK, ACK plan, SACK; `handleOutOfWindowDataFrame`: below-window file salvage, report, SACK);
+  `acceptCall` 223 -> 40 over a `ManualAcceptPick` (to be replaced: manual accept is being rebuilt on the
+  auto-accept answer path, BUG-MANUAL-ACCEPT-DIVERGED).
+- OFDM / 16-FSK demodulators: `processPresynced` 229 -> 50 (`resetFrameState`, `selectCoarseCfo`,
+  `estimateChannelFromTraining`, `publishPresyncedPassContext`, `demodulateDataSymbols`,
+  `logFirstCodewordLlrStats`); `demodulateMfskSoft` 207 -> 22 over an `MfskFrame` context
+  (`correlateMfskTones`, `estimateMfskNoiseAndSignal`, `publishMfskObservation`, `estimateMfskToneAmplitudes`,
+  `computeMfskSoftBits`, `updateMfskFadingIndices`, `updateMfskDataAidedSNR`).
+- Replay (`replay_runner.cpp`, `divergence_report.*`, `tools/replay_corpus.sh`, `docs/REPLAY_CORPUS.md`): the
+  JSON report lists every tone-ACK detection (stream offset, ACK/NACK, group seq, frame mask, rate hint, rung
+  command, drive advisory, move epoch, symbol length, Hamming-corrected blocks - the integer fields), and each
+  fingerprint carries them as `tone_ack` lines after the frame lines; `--compare` names the part that moved.
+- `ultra ptx` (`src/main.cpp`): its OFDM DATA frames are carrier-LDPC interleaved, as a session's are. The
+  morning's `prx` change (its OFDM receivers interleaved, entry above) broke the CliLoopback OFDM QPSK case
+  (a multi-codeword frame ptx sent un-interleaved); the proof below caught it.
+- Docs: map / KNOWN_BUGS / REMOVAL_BACKLOG / CLAUDE.md file:line references remapped to the moved code
+  (`ULTRA_TONE_ACK_TRACE` is now read in `traceDetectorResult`, `tone_burst_ack_monitor.cpp:318`).
+
+**Test verification.** Each split alone, on its own base: build clean, CTest 144/144, replay corpus IDENTICAL
+(32 bundles). TX: audio byte-identical on 167 `transmit()` / `transmitBurst()` cases and 16 `ultra ptx`
+outputs. Tone ACK: frames and all 66 tone-ACK detections identical. Demodulators: every replay frame's JSON
+including the float fields (`snr_db`, `sync_corr`, `cfo_hz`) identical, all 32 080 replay log lines identical
+once two wall-clock fields are masked; the instrumented corpus ran `processPresynced` 450 times and every line
+of `demodulateMfskSoft` and its helpers. The five together: build clean, replay IDENTICAL
+(frames and tone ACKs), CTest 143/144 - CliLoopback's OFDM QPSK case, the ptx/prx mismatch above - and CliLoopback
+passes after the ptx fix; TNC sweep 18 (real time, the same 90 runs as sweep 17): 90/90 PASS, total 12 689 ->
+12 610 s against round one (-0.6 %) and 12 758 -> 12 610 s against the code before both rounds (-1.2 %), every
+channel within +-4.7 %, the largest single gap +80 s (simultaneous, Good 10 dB seed 44), inside the single-run
+fade-alignment spread (round one's largest was +98 s).
+
 ## 2026-12-07: Monitor mode designed; `ultra prx` OFDM receivers get the session's addresses and PHY mask
 
 **What was wrong (BUG-PRX-NO-SESSION-OFDM-DATA).** An operator asked for a monitor window (on-air activity,

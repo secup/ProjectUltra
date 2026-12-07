@@ -360,8 +360,8 @@ direction requiring one. Keep this table until the replacement is proven against
   `only_unstarted_file_waiting` in `maybeYieldDataTurn`) and the initiator's proactive
   post-connect yield (~1.5 s after CONNECT, the half-duplex INTERACTIVE/TNC path). A
   piggyback-only design would strand both.
-- `Flags::TURN_REQUEST` on the SACK (`selective_repeat_arq.cpp:2315`,
-  `connection.cpp:6013`) — this is the REQUEST half, it already piggybacks, and it MEASURES
+- `Flags::TURN_REQUEST` on the SACK (`selective_repeat_arq.cpp:1848`,
+  `connection_arq.cpp:505`) — this is the REQUEST half, it already piggybacks, and it MEASURES
   FINE. It is the model the grant should copy, not something to touch.
 - `PHYSICAL_BURST_END` and `FINAL` keep their current distinct meanings (physical burst
   envelope vs logical transfer boundary). A grant bit is a THIRD meaning — do not overload

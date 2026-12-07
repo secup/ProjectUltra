@@ -296,6 +296,11 @@ int runProtocolTx(const char* message, const char* output_file,
                                   v2::hashCallsign(dst_call));
         } else {
             modem.joinConnectedSession(mode, mod, rate);
+            if (protocol::isOFDMMode(mode)) {
+                // A session's OFDM frames are carrier-LDPC interleaved (every current build
+                // negotiates PHY_MASK_V1), and prx's OFDM receivers expect it.
+                modem.setCarrierLdpcInterleaver(true);
+            }
         }
         if (mc_rung) {
             const size_t capacity =

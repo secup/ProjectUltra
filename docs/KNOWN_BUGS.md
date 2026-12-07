@@ -423,7 +423,7 @@ narrowband receiver became its own entry (BUG-STICKY-NARROWBAND-DETECTION, fixed
   The 1.5 s keeps one host send from being split across the interactive and bulk paths (independent ARQ
   sequences: a split could reorder it); cutting it needs a single ordered transport for both.
   **UPDATE 2026-12-06 (triage):** P2 -> P3 (re-rated 2026-12-06): the TURN_REQUEST / TURNOVER pair rides
-  the 0.21 s light preamble since 2026-11-30 (8772a16c, `modem_engine.cpp:335`), not two full-anchor
+  the 0.21 s light preamble since 2026-11-30 (8772a16c, `modem_engine.cpp:388`), not two full-anchor
   frames (reply 11.7 -> 9.0 s per the 2026-11-30 CHANGELOG). The 1.5 s staging is unchanged
   (`kDataTxBulkQuietMs`, `tnc_session.hpp:146`); cutting it still needs one ordered transport.
 - **Anchor age ignores light-LTS singletons** (P3): `ModemEngine::msSinceLastGroupAnchor` reads only the
@@ -514,7 +514,7 @@ fastest physical fade (ITU Poor's Doppler) - and needs a paired multi-seed measu
 **UPDATE 2026-12-06 (triage):** items (2) and (3) unchanged: the data-aided reading is still the mean of
 per-block ratios (`multi_carrier_dpsk.cpp:1367-1430`) and the physical reading's noise the inter-chirp
 gap (`streaming_sync_acquisition.cpp:986-1046`). The noise-bin SNR is computed
-(`multi_carrier_dpsk.cpp:1727`, `getNoiseBinSNRdB`) but only logged. Next: route the noise-bin reading
+(`multi_carrier_dpsk.cpp:1827`, `getNoiseBinSNRdB`) but only logged. Next: route the noise-bin reading
 and re-tune the entry cap, fading basis and codeword thresholds in the same change as
 BUG-PHYSICAL-SNR-RING-MIXED-SCALES.
 
@@ -788,7 +788,7 @@ the timer re-confirm (the age rule drops any re-confirm younger than 13 s).
 ### BUG-TX-LEVEL-HANDSET (open, 2026-11-10) — P3 cleanup: the OFDM data level is a hand-set number
 
 **UPDATE 2026-12-06 (triage):** constants unchanged (`output_scale = 40`, `include/ultra/types.hpp:244`;
-the 0.8 peak, `modem_engine.cpp:889`, and in the chirp lift, `:823`). Since 2026-12-02 500 Hz data is
+the 0.8 peak, `modem_engine.cpp:956`, and in the chirp lift, `:890`). Since 2026-12-02 500 Hz data is
 clipped too (BUG-NARROW-NO-PEAK-CONTROL), so the "narrowband ~1 dB" figure is unverified; re-measure the
 500 Hz data-vs-chirp peak with peak control on before counting it.
 
