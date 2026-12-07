@@ -3,6 +3,26 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-REACQUIRE-REARMS-AIR-CEILING (FIXED 2026-12-06; found in TNC sweep 13) — P3: a re-acquisition inside a turn whose end is known re-arms the ~11 s ceiling
+
+A decoded member that says which of its turn's frames it is sets the receiver's air gate to the turn's
+real end (INV-OFDM-FRAME-001, `streaming_ofdm_decode.cpp` "[POSITION] ... air gate set to its end"). When a
+later member of the same turn fails (a fade), the warm cadence gives up and the frame-structure search
+re-finds the burst at that member - "Group start acquired by frame structure", read as a full anchor - and
+`armProvisionalBurstAirGate` (`streaming_sync_acquisition.cpp`) re-arms the descriptorless ceiling
+(`maxWideOFDMPhysicalTurnAfterAnchorTrainingMs`, ~11 s) from there, discarding the known end. A half-duplex
+peer cannot start a group before its own turn ends: that anchor is a member of the known turn. TNC sweep 13
+(new arm), Good 5 dB seed 44 `short`, 900 B: frame 2 of 8 set the end at ~46.5 s; frame 6 faded at 45.6 s,
+the re-acquisition re-armed 11.4 s, BRAVO's ACK (frames 2-5 held) was deferred to its deadline and DROPPED
+("could no longer end before the sender's resend"); ALPHA resent all 8 frames at its RTO (57.8 s). The
+transfer took 69 s (main, whose frame 6 decoded in that run, 19 s). Seen once in ~100 TNC runs and in no
+GUI race case. **FIXED 2026-12-06:** the decoder keeps the end a member's position states (`position_turn_end_abs_`,
+recorded at every classic-path member with a position, rewound with the ring and at mode changes);
+`armProvisionalBurstAirGate` stops the ceiling there for an anchor before it, and forgets it at an anchor at
+or after it (a new turn). Test `BurstStructureMemberAnchor` (`runReacquiredMemberKeepsKnownEndTrial`: six
+compact members, the descriptor and member 0 lost, member 3 faded): the gate after the fade ran +10.9 s past
+the turn's end, now +0.0 ms.
+
 ### BUG-LOCAL-CLOSE-DROPS-HELD-ACK (FIXED 2026-12-06) — P2: a station that closed right after the peer's data threw away its ACK for it
 
 TNC sweep 13 (the carrier-sense merge vs main, paired), Good 5 dB seed 44 `both`: ALPHA decoded BRAVO's 110

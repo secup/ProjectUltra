@@ -2017,6 +2017,13 @@ private:
     // A connected DATA-sync fallback may conservatively arm the same air gate,
     // but its own sample position is not proof that the DATA is a singleton.
     std::atomic<bool> provisional_burst_anchor_full_chirp_{false};
+    // The end of the peer's turn as a decoded member's CRC-protected position states it
+    // (INV-OFDM-FRAME-001: its index and count, at its own stride). A half-duplex peer starts no
+    // group before its own turn ends, so an anchor accepted before this sample is a member of that
+    // turn: the provisional ceiling it arms stops here (INV-ACK-TURN-001,
+    // BUG-REACQUIRE-REARMS-AIR-CEILING). An anchor at or after it is a new turn and forgets it.
+    // 0 = no turn end known. Rewound with the ring (reset) and at every mode change.
+    std::atomic<uint64_t> position_turn_end_abs_{0};
     void armProvisionalBurstAirGate(uint64_t anchor_abs, bool proven_full_chirp);
     void clearProvisionalBurstAirGate();
     void boundProvisionalBurstAirGateToFrame(uint64_t anchor_abs, uint64_t frame_end_abs);

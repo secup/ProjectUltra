@@ -761,6 +761,116 @@ StructureMemberResult runStructureMemberAnchorTrial() {
     return r;
 }
 
+// BUG-REACQUIRE-REARMS-AIR-CEILING: a member that says which of its turn's frames it is (a session's
+// compact frame, INV-OFDM-FRAME-001) sets the air gate to the turn's end. A later member that fades
+// makes the warm cadence give up; the group-start search re-finds the burst on a member and arms the
+// descriptorless ceiling (~12 s) from there - it threw the known end away, and the ACK for the turn
+// waited for that ceiling (TNC Good 5 dB seed 44: held 11.4 s, then dropped; the sender resent all 8
+// frames at its timeout). A half-duplex peer starts no group before its own turn ends, so that
+// anchor is a member of the known turn: the gate ends no later than the turn.
+struct ReacquiredMemberResult {
+    int members_decoded = 0;
+    int position_members = 0;      // decoded members that carried their position
+    uint64_t burst_end_abs = 0;    // where the turn's audio ends
+    uint64_t worst_gate_end = 0;   // the latest gate end seen at any member's decode after the fade
+    int decodes_after_fade = 0;
+    bool turn_completed = false;
+};
+
+ReacquiredMemberResult runReacquiredMemberKeepsKnownEndTrial() {
+    constexpr int kGroup = 6;
+    constexpr int kCw = 4;
+    constexpr int kFadedMember = 3;
+    const Modulation mod = Modulation::QPSK;
+    const CodeRate rate = CodeRate::R1_2;
+    ModemConfig geom = presets::balanced();
+    geom.modulation = mod;
+    geom.code_rate = rate;
+    geom.use_pilots = true;
+    geom.pilot_spacing = ofdm_link_adaptation::recommendedPilotSpacing(mod, rate);
+
+    const size_t capacity = v2::ofdmSessionPayloadCapacity(rate, kCw);
+    std::vector<Bytes> frames;
+    for (int i = 0; i < kGroup; ++i) {
+        Bytes payload(capacity, static_cast<uint8_t>(0x30 + i));
+        auto f = v2::makeFixedDataFrame("ALPHA", "BRAVO", static_cast<uint16_t>(200 + i), payload,
+                                        rate, kCw, capacity);
+        f.flags = static_cast<uint8_t>(v2::Flags::VERSION_V2 |
+                                       (i + 1 < kGroup ? v2::Flags::MORE_FRAG : v2::Flags::FINAL));
+        frames.push_back(f.serialize());
+    }
+    StreamingEncoder enc;
+    enc.setMode(protocol::WaveformMode::OFDM_CHIRP);
+    enc.setOFDMConfig(geom);
+    enc.setDataMode(mod, rate);
+    enc.setFixedFrameCodewords(kCw);
+    enc.setOfdmCompactFrames(true);
+    auto burst = enc.encodeBurstLight(frames, BurstAnchorOptions{/*force_full_group_start=*/false});
+    const size_t member = static_cast<size_t>(enc.getWaveform()->getMinSamplesForCWCount(kCw));
+    EXPECT(burst.size() > static_cast<size_t>(kGroup) * member);
+    // Member k occupies [size - (kGroup - k) * member, size - (kGroup - k - 1) * member).
+    auto memberStart = [&](int k) {
+        return burst.size() - static_cast<size_t>(kGroup - k) * member;
+    };
+    // The fade: the descriptor and the first member never arrive, and later member 3 is lost.
+    std::fill(burst.begin(), burst.begin() + static_cast<std::ptrdiff_t>(memberStart(1)), 0.0f);
+    std::fill(burst.begin() + static_cast<std::ptrdiff_t>(memberStart(kFadedMember)),
+              burst.begin() + static_cast<std::ptrdiff_t>(memberStart(kFadedMember + 1)), 0.0f);
+    auto audio = withSilence(burst);
+    const size_t lead = 48000;  // withSilence's lead-in
+    // A receiver's own noise floor, 30 dB under the members (deterministic).
+    double power = 0.0;
+    for (size_t i = lead + memberStart(kGroup - 1); i < lead + burst.size(); ++i) {
+        power += static_cast<double>(audio[i]) * audio[i];
+    }
+    const float sigma = static_cast<float>(std::sqrt(power / static_cast<double>(member)) * 0.0316);
+    uint64_t state = 0xFADEu;
+    for (auto& x : audio) {
+        float sum = 0.0f;  // Irwin-Hall(12) - 6: unit variance
+        for (int k = 0; k < 12; ++k) {
+            state = state * 6364136223846793005ull + 1442695040888963407ull;
+            sum += static_cast<float>(state >> 40) / 16777216.0f;
+        }
+        x += sigma * (sum - 6.0f);
+    }
+
+    StreamingDecoder dec;
+    dec.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP, geom, mod, rate);
+    dec.setFixedFrameCodewords(kCw);
+    dec.setMcDpskSessionAddresses(v2::hashCallsign("BRAVO"), v2::hashCallsign("ALPHA"));
+    dec.applyPendingConfigForTesting();
+    dec.expectFullOFDMAnchorOnce();
+
+    ReacquiredMemberResult r;
+    r.burst_end_abs = lead + burst.size();
+    const uint64_t fade_end_abs = lead + memberStart(kFadedMember + 1);
+    uint64_t fed = 0;
+    dec.setFrameCallback([&](const DecodeResult& got) {
+        if (!got.success || !v2::isDataFrame(got.frame_type)) return;
+        ++r.members_decoded;
+        if (got.physical_count > 0) ++r.position_members;
+        if (got.physical_turn_complete) r.turn_completed = true;
+        if (fed > fade_end_abs) {
+            ++r.decodes_after_fade;
+            const uint64_t rem = dec.burstAirSamplesRemaining();
+            if (rem > 0) r.worst_gate_end = std::max(r.worst_gate_end, fed + rem);
+        }
+    });
+    // The gate between decodes too: what an ACK would have been held by at any instant after the fade.
+    constexpr size_t kChunk = 4800;
+    for (size_t pos = 0; pos < audio.size(); pos += kChunk) {
+        const size_t len = std::min(kChunk, audio.size() - pos);
+        dec.feedAudio(audio.data() + pos, len);
+        fed = pos + len;
+        dec.processBuffer();
+        if (fed > fade_end_abs) {
+            const uint64_t rem = dec.burstAirSamplesRemaining();
+            if (rem > 0) r.worst_gate_end = std::max(r.worst_gate_end, fed + rem);
+        }
+    }
+    return r;
+}
+
 // BUG-HINT-REPLAYS-DECODED-BURST: a group that starts with a full chirp anchor and is
 // acquired by frame structure (the production default) must not be decoded a SECOND time when the
 // dual-listen MC-DPSK decoder's chirp lock on the same anchor arrived after the group was
@@ -966,6 +1076,19 @@ int main(int argc, char** argv) {
         EXPECT(sm.member_air_remaining > 0);
         EXPECT(sm.tail_callbacks == 1);
         EXPECT(sm.tail_turn_complete);
+        const ReacquiredMemberResult rq = runReacquiredMemberKeepsKnownEndTrial();
+        const double over_ms =
+            (static_cast<double>(rq.worst_gate_end) - static_cast<double>(rq.burst_end_abs)) / 48.0;
+        std::fprintf(stderr,
+                     "re-acquired member inside a known turn: decoded=%d (with position %d, %d after "
+                     "the fade) turn_complete=%d; latest gate end after the fade %+.1f ms past the "
+                     "turn's end\n",
+                     rq.members_decoded, rq.position_members, rq.decodes_after_fade,
+                     rq.turn_completed ? 1 : 0, rq.worst_gate_end ? over_ms : 0.0);
+        EXPECT(rq.position_members >= 1);
+        EXPECT(rq.decodes_after_fade >= 1);
+        // One member's length of slack: the gate's end comes from a member's sync and the stride.
+        EXPECT(rq.worst_gate_end == 0 || over_ms <= 100.0);
         // Both wire layouts: the GUI case (the group start carries the dual chirp) and the TNC
         // case (the descriptor ahead of a light group start carries it).
         for (const bool full_start : {true, false}) {

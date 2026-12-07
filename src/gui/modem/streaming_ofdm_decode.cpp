@@ -3095,18 +3095,19 @@ bool StreamingDecoder::deliverDecodedFrame(FrameDecodeAttempt& ctx) {
             // its cumulative ACK carries safe reverse-egress provenance.
             clearProvisionalBurstAirGate();
         } else if (result.success && result.physical_count > 0 &&
-                   result.physical_index < result.physical_count - 1 &&
-                   burst_air_end_provisional_.load(std::memory_order_relaxed) &&
-                   ctx.frame_len > 0) {
+                   result.physical_index < result.physical_count - 1 && ctx.frame_len > 0) {
             // INV-OFDM-FRAME-001: an unmarked member that says which of its turn's frames it is
             // replaces the descriptorless ceiling (~11 s after the anchor) with the turn's real
             // end: the frames that follow it at this frame's stride. Its ACK then waits exactly
-            // for the burst, not for the sender's whole ACK window.
+            // for the burst, not for the sender's whole ACK window. The end is kept: a later
+            // anchor inside it is a member of this turn (armProvisionalBurstAirGate).
             const uint64_t following = static_cast<uint64_t>(
                 result.physical_count - 1 - result.physical_index);
             const uint64_t exact_end = static_cast<uint64_t>(ctx.frame_sync_abs) +
                                        (following + 1) * static_cast<uint64_t>(ctx.frame_len);
-            if (exact_end < burst_air_end_abs_.load(std::memory_order_relaxed)) {
+            position_turn_end_abs_.store(exact_end, std::memory_order_relaxed);
+            if (burst_air_end_provisional_.load(std::memory_order_relaxed) &&
+                exact_end < burst_air_end_abs_.load(std::memory_order_relaxed)) {
                 burst_air_end_abs_.store(exact_end, std::memory_order_relaxed);
                 LOG_MODEM(INFO,
                           "[%s] [POSITION] frame %d of %d: the turn ends %llu frame(s) after it - "

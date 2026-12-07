@@ -19,28 +19,30 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 | P | entries |
 |---|---|
 | P1 | none |
-| P2 | BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
+| P2 | BUG-LIGHT-TURNOVER-UNHEARD-AT-LOW-SNR, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
 | P3 | every other entry below |
 | P4 | "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK, BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED |
 
 NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2 and fixed 2026-12-06, GUI race pending). Rig-only (no GUI race settles them):
 BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PROBE-COST.
 
-### BUG-REACQUIRE-REARMS-AIR-CEILING (open, 2026-12-06; found in TNC sweep 13) — P3: a re-acquisition inside a turn whose end is known re-arms the ~11 s ceiling
+### BUG-LIGHT-TURNOVER-UNHEARD-AT-LOW-SNR (open, 2026-12-06; measured in TNC sweeps 13/14) — P2 (TNC turn changes): a light-preamble TURNOVER goes unheard 44 % of the time at Good 5 dB
 
-A decoded member that says which of its turn's frames it is sets the receiver's air gate to the turn's
-real end (INV-OFDM-FRAME-001, `streaming_ofdm_decode.cpp` "[POSITION] ... air gate set to its end"). When a
-later member of the same turn fails (a fade), the warm cadence gives up and the frame-structure search
-re-finds the burst at that member - "Group start acquired by frame structure", read as a full anchor - and
-`armProvisionalBurstAirGate` (`streaming_sync_acquisition.cpp`) re-arms the descriptorless ceiling
-(`maxWideOFDMPhysicalTurnAfterAnchorTrainingMs`, ~11 s) from there, discarding the known end. A half-duplex
-peer cannot start a group before its own turn ends: that anchor is a member of the known turn. TNC sweep 13
-(new arm), Good 5 dB seed 44 `short`, 900 B: frame 2 of 8 set the end at ~46.5 s; frame 6 faded at 45.6 s,
-the re-acquisition re-armed 11.4 s, BRAVO's ACK (frames 2-5 held) was deferred to its deadline and DROPPED
-("could no longer end before the sender's resend"); ALPHA resent all 8 frames at its RTO (57.8 s). The
-transfer took 69 s (main, whose frame 6 decoded in that run, 19 s). Seen once in ~100 TNC runs and in no
-GUI race case. **Fix (next):** an acquisition before a position-known end keeps that end (the ceiling is
-min(anchor + ceiling, known end)); a unit test on the decoder; replay corpus and a TNC/GUI A/B.
+A TURNOVER answering the TURN_REQUEST it just decoded rides the light preamble (one LTS pair, 0.21 s
+instead of 1.41 s, `ModemEngine` `light_turn_token`, marked by `Connection` `on_light_control_once_`).
+The requester finds it only by frame-structure acquisition. Measured over TNC sweeps 13 and 14 (main and
+this branch alike, 311 light TURNOVERs; the full-preamble ones: 145 of 145 heard): unheard AWGN 3 dB 3 / 29
+(10 %), ITU Good 5 dB 21 / 48 (44 %), Good 10 dB 3 / 85 (4 %), Poor 15 dB 4 / 59 (7 %), Moderate 15 dB 0 / 90.
+Timing is not the cause: heard and unheard replies both arrive ~0.6 s after the requester's
+warm-sync prediction, and every heard one was found by the full-anchor (structure) search - an unheard one
+is a single LTS pair the detector did not find in the fade. Each miss costs the request's retry interval
+(~8.4 s) and then the robust MC-DPSK request and TURNOVER (~10 s): `pingpong` at Good 5 dB seed 44, turn
+1, 20 s; seed 45, turns 3 and 5, +25 s each. The light token saves 1.2 s, so it pays only while its miss
+rate is under ~1.2 / (8.4 + 10) = ~7 %. **Fix (design):** decide the TURNOVER's preamble on the session's own
+evidence, as R9 prices the request's waveform (`turnRequestRobustIsFaster`): a repeat TURN_REQUEST while
+this end has yielded proves its light TURNOVER was lost, the peer's DATA that it was heard; light only while
+the expected miss cost is under the chirp's airtime. A reasserted TURNOVER (the light one proven lost) is
+marked light again today (`handleTurnRequest`): it must carry the full anchor at least.
 
 ### BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED (open, 2026-12-06; found in review) — P4: a forced MC-DPSK profile still changes rung
 

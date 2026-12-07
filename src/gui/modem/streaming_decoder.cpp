@@ -850,6 +850,7 @@ bool StreamingDecoder::resetFalseOFDMStateAfterRecoveredConnect(
     provisional_burst_anchor_full_chirp_.store(false,
                                                std::memory_order_relaxed);
     burst_air_end_abs_.store(0, std::memory_order_relaxed);
+    position_turn_end_abs_.store(0, std::memory_order_relaxed);
     burst_data_start_abs_ = 0;
     anchored_burst_backstop_armed_ = false;
     anchored_burst_backstop_arm_abs_ = 0;
@@ -1024,6 +1025,7 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
     provisional_burst_anchor_abs_.store(0, std::memory_order_relaxed);
     provisional_burst_anchor_full_chirp_.store(false, std::memory_order_relaxed);
     burst_air_end_abs_.store(0, std::memory_order_relaxed);
+    position_turn_end_abs_.store(0, std::memory_order_relaxed);
     // Mode/session transitions invalidate the absolute sample identity that armed
     // the no-group backstop. Leaving either field behind can make the new mode fire
     // a synthetic crater ACK against an anchor from the previous receive epoch.
@@ -1595,6 +1597,7 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     provisional_burst_anchor_abs_.store(0, std::memory_order_relaxed);
     provisional_burst_anchor_full_chirp_.store(false, std::memory_order_relaxed);
     burst_air_end_abs_.store(0, std::memory_order_relaxed);
+    position_turn_end_abs_.store(0, std::memory_order_relaxed);
     // total_fed_ was rewound above, so every absolute-sample backstop identity
     // must rewind with it. An inert stale timestamp is also cleared: a lifecycle
     // reset establishes one self-contained receive epoch, not just an unarmed bit.

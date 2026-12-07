@@ -373,7 +373,26 @@ void StreamingDecoder::armProvisionalBurstAirGate(uint64_t anchor_abs,
     provisional_burst_anchor_abs_.store(anchor_abs, std::memory_order_relaxed);
     provisional_burst_anchor_full_chirp_.store(proven_full_chirp,
                                                 std::memory_order_relaxed);
-    burst_air_end_abs_.store(anchor_abs + guard_samples, std::memory_order_relaxed);
+    uint64_t end = anchor_abs + guard_samples;
+    // An anchor before the end a decoded member's position stated is a member of that turn (a
+    // half-duplex peer starts no group before its own turn ends): the warm cadence lost a faded member
+    // and the group-start search re-found the burst. The ceiling stops at the known end
+    // (BUG-REACQUIRE-REARMS-AIR-CEILING: it ran ~11 s past it and the turn's ACK waited for it).
+    const uint64_t known_end = position_turn_end_abs_.load(std::memory_order_relaxed);
+    if (known_end != 0 && anchor_abs < known_end) {
+        if (known_end < end) {
+            end = known_end;
+            LOG_MODEM(INFO,
+                      "[%s] [POSITION] anchor inside the turn a member placed - the air gate keeps "
+                      "the turn's end (%.0f ms after the anchor)",
+                      log_prefix_.c_str(),
+                      static_cast<double>(known_end - anchor_abs) * 1000.0 /
+                          static_cast<double>(protocol::connection_policy::kOFDMSampleRate));
+        }
+    } else if (known_end != 0) {
+        position_turn_end_abs_.store(0, std::memory_order_relaxed);  // a new turn
+    }
+    burst_air_end_abs_.store(end, std::memory_order_relaxed);
     burst_air_end_provisional_.store(true, std::memory_order_relaxed);
 }
 

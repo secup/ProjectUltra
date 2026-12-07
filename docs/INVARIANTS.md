@@ -1128,8 +1128,14 @@ BUG-STRUCTURE-MEMBER-STANDALONE). The provisional gate (12 s plus a descriptor: 
 for decoded structure to replace it. A teardown receiver decodes no DATA, so the frame it rejects ends
 its own anchor's gate (`boundProvisionalBurstAirGateToFrame`, one data frame at the session's codewords;
 carrier sense still holds a key-down while the peer transmits): held at the ceiling, a peer resending
-every 8.3 s kept the close's retry off the air for good (BUG-TEARDOWN-GATE-LIVELOCK).
-**Test:** `StreamingFramePolicy` (`test_physical_burst_end_wire_policy`), `BurstStructureMemberAnchor`,
+every 8.3 s kept the close's retry off the air for good (BUG-TEARDOWN-GATE-LIVELOCK). A turn's end
+stated by a decoded member's position (INV-OFDM-FRAME-001) is kept: a half-duplex peer starts no group
+before its own turn ends, so an anchor accepted before that end - the group-start search re-finding the
+burst after the warm cadence lost a faded member - arms its ceiling only up to it
+(`position_turn_end_abs_`; BUG-REACQUIRE-REARMS-AIR-CEILING: re-armed to ~11 s, the turn's ACK waited out
+its deadline and was dropped). An anchor at or after the known end is a new turn.
+**Test:** `StreamingFramePolicy` (`test_physical_burst_end_wire_policy`), `BurstStructureMemberAnchor`
+(incl. `runReacquiredMemberKeepsKnownEndTrial`),
 `StreamingConfig` (`test_control_only_teardown_accepts_control_and_rejects_data_fallback`: the air gate);
 GUI gate AWGN@7 MC-DPSK.
 

@@ -13,6 +13,33 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-06: A re-acquisition inside a turn whose end a member stated keeps that end
+
+**What broke (BUG-REACQUIRE-REARMS-AIR-CEILING).** A session's compact OFDM DATA frame says which of its
+turn's frames it is (INV-OFDM-FRAME-001), and a decoded member sets the receiver's air gate - the instant
+before which no ACK keys - to the turn's real end. When a later member of the turn faded, the warm cadence
+gave up, the group-start search re-found the burst on a member and read it as a group start, and
+`armProvisionalBurstAirGate` re-armed the descriptorless ceiling (~11 s) from there: the known end was
+lost. TNC sweep 13, Good 5 dB seed 44 `short` (900 B): the turn's ACK was held 11.4 s, then dropped as it
+could no longer end before the sender's resend; the sender resent all 8 frames at its timeout (transfer
+69 s; 19 s on main, whose sixth frame decoded in that run). Seen once in ~100 TNC runs, never in the GUI race.
+
+**What changed.** `StreamingDecoder::position_turn_end_abs_`: the end a member's position states, recorded
+at every classic-path member that carries one (`streaming_ofdm_decode.cpp`, beside the gate's own
+refinement), rewound wherever the gate is (reset - the ring's sample count restarts -, `setMode`, the
+false-connect reset). `armProvisionalBurstAirGate` stops the ceiling at it for an anchor before it - a
+half-duplex peer starts no group before its own turn ends, so that anchor is a member of the known turn -
+and forgets it at an anchor at or after it (a new turn). INV-ACK-TURN-001 extended.
+
+**Tests.** `BurstStructureMemberAnchor` gains `runReacquiredMemberKeepsKnownEndTrial`: six compact members
+behind a descriptor, the descriptor and member 0 lost, member 3 faded out, a noise floor 30 dB under: the
+latest gate end after the fade ran +10.9 s past the turn's end before the fix (the trial FAILED on
+a61a7f6a), +0.0 ms after; every other trial of `test_burst_stale_geometry` passes.
+
+**Proof.** Build clean; ctest 144/144; the replay corpus (32 bundles) decodes to the IDENTICAL frame sequence.
+TNC sweep (9 scenarios x 5 channels, seeds 44/45, against main and against the carrier-sense commit):
+TNC_SWEEP15_PENDING
+
 ## 2026-12-06: One carrier sense - the energy CCA merged into the spectral sensor, which gains a whole-band test; the tone ACK's VOX fill
 
 **What was there.** Two carrier senses. `ModemEngine::channelIdleForTx` was the AND of the energy CCA
