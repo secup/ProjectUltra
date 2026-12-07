@@ -799,6 +799,20 @@ private:
                                      int lead_in_ms = -1, int tail_ms = -1,
                                      const std::vector<float>* lead_in_fill = nullptr,
                                      size_t* lead_in_samples_out = nullptr);
+
+    // transmit()'s steps (modem_engine.cpp), in order. They share one TxFramePlan: the waveform,
+    // constellation and rate the frame goes out on, its kind and its preamble.
+    struct TxFramePlan;
+    void selectTxWaveform(TxFramePlan& plan);
+    void selectTxModulationAndRate(TxFramePlan& plan);
+    static void classifyTxFrame(const Bytes& data, TxFramePlan& plan);
+    void chooseTxPreamble(TxFramePlan& plan);
+    void armHandshakeFrameEncoding(const Bytes& data, TxFramePlan& plan);
+    std::vector<float> encodeTxFrame(const Bytes& data, TxFramePlan& plan);
+    void recordTxFrame(const Bytes& data, const std::vector<float>& samples,
+                       const TxFramePlan& plan) const;
+    std::vector<float> shapeTxFrameAudio(const std::vector<float>& samples,
+                                         const TxFramePlan& plan);
 };
 
 } // namespace gui

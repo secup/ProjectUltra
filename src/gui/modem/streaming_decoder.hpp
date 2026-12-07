@@ -1031,6 +1031,8 @@ private:
     struct ControlPeekProfile;
     struct BurstDescriptorRx;
     bool resetDuringDecode(const FrameDecodeAttempt& ctx) const;
+    void resumeSearchWithoutWaveform();
+    bool sliceFrameFromRing(FrameDecodeAttempt& ctx);
     void selectFrameSampleRequirement(FrameDecodeAttempt& ctx);
     void copyFrameFromRing(FrameDecodeAttempt& ctx);
     bool holdTruncatedBurstFrame(FrameDecodeAttempt& ctx);
@@ -1071,12 +1073,15 @@ private:
     bool decodeMcDpskFirstFrameStages(FrameDecodeAttempt& ctx);
     bool connectedLockIsOfdmAnchor(FrameDecodeAttempt& ctx);
     uint32_t ofdm_anchor_locks_dropped_ = 0;  // connectedLockIsOfdmAnchor verdicts (decode thread)
+    bool rejectUnusableSoftBits(FrameDecodeAttempt& ctx);
     bool rejectFalseLockOnWeakLlrs(FrameDecodeAttempt& ctx);
     bool decodeFastHandshakeStage(FrameDecodeAttempt& ctx);
+    bool armMarkedGroupHead(FrameDecodeAttempt& ctx);
     void armBurstAccumulation(FrameDecodeAttempt& ctx);
     void feedBackOfdmPilotCfo();
     bool peekMcDpskFirstCodeword(FrameDecodeAttempt& ctx);
     bool escalateConnectedOfdmPeek(FrameDecodeAttempt& ctx);
+    void settleMcDpskChirpCfoStep(FrameDecodeAttempt& ctx);
     void recoverOfdmSmallControlFrame(FrameDecodeAttempt& ctx);
     void recoverFrameAtNearbySync(FrameDecodeAttempt& ctx);
     void recoverFrameAtCfoStep(FrameDecodeAttempt& ctx);
@@ -1093,6 +1098,7 @@ private:
     bool deliverDecodedFrame(FrameDecodeAttempt& ctx);
     size_t samplesConsumedByFrame(const FrameDecodeAttempt& ctx);
     void updateFrameArrivalAfterDecode(const FrameDecodeAttempt& ctx, size_t next_search_abs);
+    void advancePastDecodedFrame(const FrameDecodeAttempt& ctx);
 
     // INV-DESC-RUNG-PRIOR-001 (streaming_ofdm_decode.cpp, "descriptorless rung hypotheses").
     // The commanded rung when it is in doubt: handed over, not set aside by a decode of this

@@ -372,11 +372,7 @@ struct StreamingDecoder::BurstDescriptorRx {
 // handshake / burst-start / peek escalation, then the full frame decode and its recoveries.
 void StreamingDecoder::decodeCurrentFrame() {
     if (!waveform_) {
-        {
-            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-            sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + 4800);
-        }
-        state_ = DecoderState::SEARCHING;
+        resumeSearchWithoutWaveform();
         return;
     }
 
@@ -403,27 +399,9 @@ void StreamingDecoder::decodeCurrentFrame() {
     };
     std::unique_ptr<void, decltype(rung_trial_cleanup)> rung_trial_scope(this, rung_trial_cleanup);
 
-    selectFrameSampleRequirement(ctx);
-    copyFrameFromRing(ctx);
-    if (holdTruncatedBurstFrame(ctx)) {
+    if (sliceFrameFromRing(ctx)) {
         return;
     }
-
-    // Each demodulator below is handed the frame's total CFO (sync_cfo_) and removes it
-    // itself; the OFDM demodulator does so exactly in its complex NCO (toBaseband). There is
-    // no sample-domain pre-correction.
-    ctx.decode_cfo = sync_cfo_;
-
-    if (ctx.frame_buffer.empty()) {
-        {
-            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-            sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + 4800);
-            sync_controller_.ring_.setSearchFloorLocked(ctx.frame_sync_abs + 4800);
-        }
-        state_ = DecoderState::SEARCHING;
-        return;
-    }
-
     preparePingWindow(ctx);
     if (decidePingAtWindow(ctx)) {
         return;
@@ -443,27 +421,7 @@ void StreamingDecoder::decodeCurrentFrame() {
     if (decodeMcDpskFirstFrameStages(ctx)) {
         return;
     }
-    if (ctx.soft_bits.empty()) {
-        LOG_MODEM(DEBUG, "[%s] getSoftBits() returned empty", log_prefix_.c_str());
-        {
-            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-            sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + ctx.frame_len);
-            sync_controller_.ring_.setSearchFloorLocked(ctx.frame_sync_abs + ctx.frame_len);
-        }
-        state_ = DecoderState::SEARCHING;
-        return;
-    }
-    if (rung_trial_.active && !rung_trial_.fell_back) {
-        // LLRs that read as no frame at the commanded rung are first tried at the rung in use
-        // (another pilot grid's frame reads as noise): the false-lock verdict needs both.
-        const auto llr_quality = signal_policy::evaluatePreSyncLLR(
-            ctx.soft_bits.data(), ctx.soft_bits.size(), v2::LDPC_CODEWORD_BITS);
-        if (llr_quality.reject_as_false_lock &&
-            !fallBackFromRungTrial(ctx, "its LLRs read as no frame")) {
-            return;
-        }
-    }
-    if (rejectFalseLockOnWeakLlrs(ctx)) {
+    if (rejectUnusableSoftBits(ctx)) {
         return;
     }
 
@@ -472,32 +430,8 @@ void StreamingDecoder::decodeCurrentFrame() {
     if (decodeFastHandshakeStage(ctx)) {
         return;
     }
-
-    if (ctx.burst_marker && rung_trial_.active) {
-        // A marked group head without its descriptor while the rung is in doubt: a marker-only
-        // group is armed at a rung its head's CRC proved, never at a guessed one (its members are
-        // sliced at that rung's stride and demodulated at its constellation).
-        ctx.result = decodeFrame(ctx.soft_bits, sync_snr_, sync_cfo_);
-        ctx.result_ready = true;
-        if (!resolveRungTrial(ctx)) {
-            return;
-        }
-        if (ctx.result.success && v2::isDataFrame(ctx.result.frame_type)) {
-            armBurstAccumulation(ctx);
-            noteBurstMemberPosition(0, ctx.result);
-            return;
-        }
-        if (!ctx.result.success) {
-            LOG_MODEM(INFO,
-                      "[%s] Marked group head decoded at neither rung: no marker-only group "
-                      "armed; its members are acquired one by one",
-                      log_prefix_.c_str());
-        }
-        ctx.burst_marker = false;
-    }
-    if (ctx.burst_marker) {
-        armBurstAccumulation(ctx);
-        return;  // processBuffer() will call accumulateBurstFrames() on next iteration
+    if (armMarkedGroupHead(ctx)) {
+        return;
     }
 
     if (ctx.is_ofdm && !ctx.result_ready && !rungTrialHoldsCfoFeedback()) {
@@ -520,18 +454,7 @@ void StreamingDecoder::decodeCurrentFrame() {
             return;
         }
     }
-    if (std::isfinite(ctx.mc_step_cfo_hz)) {
-        if (ctx.result.success) {
-            // INV-CFO-007: an MC-DPSK frame whose header appeared only at its chirp's reading
-            // decoded there - the CRC proves the step.
-            adoptCrcProvenCfoStep(ctx.mc_step_cfo_hz, ctx.decode_cfo, "MC-DPSK frame", "chirp");
-            ctx.result.cfo_hz = ctx.mc_step_cfo_hz;
-        } else {
-            LOG_MODEM(INFO, "[%s] CFO-step hypothesis: MC-DPSK frame failed at %.2f Hz and at its "
-                      "chirp's reading %.2f Hz: no step",
-                      log_prefix_.c_str(), ctx.decode_cfo, ctx.mc_step_cfo_hz);
-        }
-    }
+    settleMcDpskChirpCfoStep(ctx);
     recoverOfdmSmallControlFrame(ctx);
     recoverFrameAtNearbySync(ctx);
     recoverFrameAtCfoStep(ctx);
@@ -546,47 +469,48 @@ void StreamingDecoder::decodeCurrentFrame() {
     if (deliverDecodedFrame(ctx)) {
         return;
     }
-
-    const size_t consumed = samplesConsumedByFrame(ctx);
-    size_t next_block_pos = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + consumed);
-    size_t next_search_abs = ctx.frame_sync_abs + consumed;
-    updateFrameArrivalAfterDecode(ctx, next_search_abs);
-
-    // An MC-DPSK burst continues only behind a compact DATA first frame
-    // (deliverMcDpskCompactFirstFrame) or a lost one (below): this path decodes no MC-DPSK DATA
-    // (decodeMCDPSKFrameImpl: control and handshake frames only).
-    // BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST: a lost compact DATA first frame (no v2 decode either)
-    // does not lose the rest of its burst: it continues at its fixed positions, as after a lost
-    // middle frame (INV-MCDPSK-FRAME-001).
-    if (!ctx.result.success && ctx.mc_lost_compact_first_frame &&
-        continueMcDpskCompactBurstAfterLostFirstFrame(ctx.frame_sync_abs, ctx.decode_cfo,
-                                                      next_block_pos, next_search_abs)) {
-        return;
-    }
-    // Burst over (or non-burst) - skip past everything we decoded and return to SEARCHING
-    if (!ctx.is_ofdm) {
-        pending_total_cw_ = 0;
-    }
-    {
-        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-        sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(next_block_pos);
-        sync_controller_.ring_.setSearchFloorLocked(next_search_abs);
-        last_decoded_sync_pos_ = sync_position_;
-        // A failed MC-DPSK decode resumes just past its training (samplesConsumedByFrame), seconds
-        // inside the span it held (a stage, the 16-FSK look-ahead: up to 10.5 s). That audio waited
-        // on the decoder, not on a slow search: walk it. The load-shed took it as a backlog and threw
-        // away the frames it was rewound to find (BUG-MCDPSK-REWIND-SHED).
-        if (!ctx.is_ofdm) {
-            sync_controller_.protectFromLoadShedUntilLocked(ctx.frame_sync_abs + ctx.frame_len);
-        }
-    }
-
-    state_ = DecoderState::SEARCHING;
+    advancePastDecodedFrame(ctx);
 }
 
 // True when reset() ran since this frame's decode began (a callback may reset the decoder).
 bool StreamingDecoder::resetDuringDecode(const FrameDecodeAttempt& ctx) const {
     return reset_generation_.load(std::memory_order_acquire) != ctx.gen_at_start;
+}
+
+// No waveform to demodulate with: the search resumes 4800 samples past the sync.
+void StreamingDecoder::resumeSearchWithoutWaveform() {
+    {
+        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + 4800);
+    }
+    state_ = DecoderState::SEARCHING;
+}
+
+// The frame's slice of the ring: its sample requirement, the copy, a truncated burst frame held
+// for more audio, and the CFO the demodulators are handed. True when the frame's decode is over
+// (held, or an empty slice: the search resumes 4800 samples past the sync).
+bool StreamingDecoder::sliceFrameFromRing(FrameDecodeAttempt& ctx) {
+    selectFrameSampleRequirement(ctx);
+    copyFrameFromRing(ctx);
+    if (holdTruncatedBurstFrame(ctx)) {
+        return true;
+    }
+
+    // Each demodulator in the stages after the slice is handed the frame's total CFO (sync_cfo_)
+    // and removes it itself; the OFDM demodulator does so exactly in its complex NCO
+    // (toBaseband). There is no sample-domain pre-correction.
+    ctx.decode_cfo = sync_cfo_;
+
+    if (ctx.frame_buffer.empty()) {
+        {
+            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+            sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + 4800);
+            sync_controller_.ring_.setSearchFloorLocked(ctx.frame_sync_abs + 4800);
+        }
+        state_ = DecoderState::SEARCHING;
+        return true;
+    }
+    return false;
 }
 
 // How many samples this frame decodes from: a codeword count a peek or a descriptor declared, a
@@ -2209,6 +2133,33 @@ bool StreamingDecoder::decodeMcDpskFirstFrameStages(FrameDecodeAttempt& ctx) {
     return false;
 }
 
+// The demodulated frame's soft bits before any decode: none (the search resumes past the slice),
+// LLRs that read as no frame at a trial's commanded rung (tried at the rung in use first), then the
+// weak-LLR false-lock verdict. True when the frame is finished here.
+bool StreamingDecoder::rejectUnusableSoftBits(FrameDecodeAttempt& ctx) {
+    if (ctx.soft_bits.empty()) {
+        LOG_MODEM(DEBUG, "[%s] getSoftBits() returned empty", log_prefix_.c_str());
+        {
+            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+            sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + ctx.frame_len);
+            sync_controller_.ring_.setSearchFloorLocked(ctx.frame_sync_abs + ctx.frame_len);
+        }
+        state_ = DecoderState::SEARCHING;
+        return true;
+    }
+    if (rung_trial_.active && !rung_trial_.fell_back) {
+        // LLRs that read as no frame at the commanded rung are first tried at the rung in use
+        // (another pilot grid's frame reads as noise): the false-lock verdict needs both.
+        const auto llr_quality = signal_policy::evaluatePreSyncLLR(
+            ctx.soft_bits.data(), ctx.soft_bits.size(), v2::LDPC_CODEWORD_BITS);
+        if (llr_quality.reject_as_false_lock &&
+            !fallBackFromRungTrial(ctx, "its LLRs read as no frame")) {
+            return true;
+        }
+    }
+    return rejectFalseLockOnWeakLlrs(ctx);
+}
+
 // Reject false chirp locks before paying for full LDPC decode. Low average
 // confidence is a reliable false-lock signature. A near-zero population is
 // only decisive when it dominates the CW; valid short/tail DATA frames can
@@ -2363,6 +2314,39 @@ bool StreamingDecoder::decodeFastHandshakeStage(FrameDecodeAttempt& ctx) {
             return true;
         }
         LOG_MODEM(INFO, "[%s] FAST handshake frame decoded at one codeword", log_prefix_.c_str());
+    }
+    return false;
+}
+
+// A frame that carries the burst group-start marker arms burst accumulation at itself. While a rung
+// trial runs, the head is decoded first and the group armed only at a rung its CRC proved; a head
+// decoded at neither rung arms nothing. True when the frame is finished here.
+bool StreamingDecoder::armMarkedGroupHead(FrameDecodeAttempt& ctx) {
+    if (ctx.burst_marker && rung_trial_.active) {
+        // A marked group head without its descriptor while the rung is in doubt: a marker-only
+        // group is armed at a rung its head's CRC proved, never at a guessed one (its members are
+        // sliced at that rung's stride and demodulated at its constellation).
+        ctx.result = decodeFrame(ctx.soft_bits, sync_snr_, sync_cfo_);
+        ctx.result_ready = true;
+        if (!resolveRungTrial(ctx)) {
+            return true;
+        }
+        if (ctx.result.success && v2::isDataFrame(ctx.result.frame_type)) {
+            armBurstAccumulation(ctx);
+            noteBurstMemberPosition(0, ctx.result);
+            return true;
+        }
+        if (!ctx.result.success) {
+            LOG_MODEM(INFO,
+                      "[%s] Marked group head decoded at neither rung: no marker-only group "
+                      "armed; its members are acquired one by one",
+                      log_prefix_.c_str());
+        }
+        ctx.burst_marker = false;
+    }
+    if (ctx.burst_marker) {
+        armBurstAccumulation(ctx);
+        return true;  // processBuffer() will call accumulateBurstFrames() on next iteration
     }
     return false;
 }
@@ -2681,6 +2665,23 @@ bool StreamingDecoder::escalateConnectedOfdmPeek(FrameDecodeAttempt& ctx) {
         return true;
     }
     return false;
+}
+
+// After the decode: an MC-DPSK frame whose header appeared only at its chirp's CFO reading
+// (decodeMcDpskFrameAtOtherRung) adopts that step when it decoded, else logs that there is none.
+void StreamingDecoder::settleMcDpskChirpCfoStep(FrameDecodeAttempt& ctx) {
+    if (std::isfinite(ctx.mc_step_cfo_hz)) {
+        if (ctx.result.success) {
+            // INV-CFO-007: an MC-DPSK frame whose header appeared only at its chirp's reading
+            // decoded there - the CRC proves the step.
+            adoptCrcProvenCfoStep(ctx.mc_step_cfo_hz, ctx.decode_cfo, "MC-DPSK frame", "chirp");
+            ctx.result.cfo_hz = ctx.mc_step_cfo_hz;
+        } else {
+            LOG_MODEM(INFO, "[%s] CFO-step hypothesis: MC-DPSK frame failed at %.2f Hz and at its "
+                      "chirp's reading %.2f Hz: no step",
+                      log_prefix_.c_str(), ctx.decode_cfo, ctx.mc_step_cfo_hz);
+        }
+    }
 }
 
 // Small-frame recovery for OFDM connected mode:
@@ -3265,6 +3266,46 @@ void StreamingDecoder::updateFrameArrivalAfterDecode(const FrameDecodeAttempt& c
                       log_prefix_.c_str());
         }
     }
+}
+
+// The frame no stage kept: the search resumes past the samples it consumed, after the warm-sync
+// bookkeeping - unless it is a lost compact MC-DPSK first frame whose burst continues.
+void StreamingDecoder::advancePastDecodedFrame(const FrameDecodeAttempt& ctx) {
+    const size_t consumed = samplesConsumedByFrame(ctx);
+    size_t next_block_pos = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + consumed);
+    size_t next_search_abs = ctx.frame_sync_abs + consumed;
+    updateFrameArrivalAfterDecode(ctx, next_search_abs);
+
+    // An MC-DPSK burst continues only behind a compact DATA first frame
+    // (deliverMcDpskCompactFirstFrame) or a lost one (below): this path decodes no MC-DPSK DATA
+    // (decodeMCDPSKFrameImpl: control and handshake frames only).
+    // BUG-MCDPSK-LOST-FIRST-FRAME-LOSES-BURST: a lost compact DATA first frame (no v2 decode either)
+    // does not lose the rest of its burst: it continues at its fixed positions, as after a lost
+    // middle frame (INV-MCDPSK-FRAME-001).
+    if (!ctx.result.success && ctx.mc_lost_compact_first_frame &&
+        continueMcDpskCompactBurstAfterLostFirstFrame(ctx.frame_sync_abs, ctx.decode_cfo,
+                                                      next_block_pos, next_search_abs)) {
+        return;
+    }
+    // Burst over (or non-burst) - skip past everything we decoded and return to SEARCHING
+    if (!ctx.is_ofdm) {
+        pending_total_cw_ = 0;
+    }
+    {
+        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(next_block_pos);
+        sync_controller_.ring_.setSearchFloorLocked(next_search_abs);
+        last_decoded_sync_pos_ = sync_position_;
+        // A failed MC-DPSK decode resumes just past its training (samplesConsumedByFrame), seconds
+        // inside the span it held (a stage, the 16-FSK look-ahead: up to 10.5 s). That audio waited
+        // on the decoder, not on a slow search: walk it. The load-shed took it as a backlog and threw
+        // away the frames it was rewound to find (BUG-MCDPSK-REWIND-SHED).
+        if (!ctx.is_ofdm) {
+            sync_controller_.protectFromLoadShedUntilLocked(ctx.frame_sync_abs + ctx.frame_len);
+        }
+    }
+
+    state_ = DecoderState::SEARCHING;
 }
 // ============================================================================
 // HELPERS

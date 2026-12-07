@@ -178,6 +178,29 @@ std::vector<float> ModemEngine::transmit(const std::string& text) {
     return transmit(data);
 }
 
+// What transmit() settles for one frame before it encodes it: the waveform, constellation and rate
+// it goes out on, what kind of frame its v2 header says it is, and its preamble.
+struct ModemEngine::TxFramePlan {
+    protocol::WaveformMode waveform_mode = protocol::WaveformMode::MC_DPSK;
+    bool robust_once = false;
+    bool is_ofdm = false;
+    Modulation modulation = Modulation::DQPSK;
+    CodeRate code_rate = CodeRate::R1_4;
+    bool is_disconnect_ack = false;
+    protocol::v2::HeaderInfo header;
+    bool is_data_frame = false;
+    bool is_disconnect_teardown_ack = false;
+    bool is_turn_negotiation = false;
+    bool is_turn_control = false;
+    bool is_mode_change = false;
+    bool use_light = false;
+    bool handshake_frame = false;
+    size_t mcdpsk_chirp_span = 0;
+};
+
+// One frame's transmit audio: the waveform, constellation and rate it goes out on, then the
+// encoder configured, the frame classified by its header, its preamble chosen, encoded, logged and
+// shaped for the transmitter.
 std::vector<float> ModemEngine::transmit(const Bytes& data) {
     if (data.empty()) {
         return {};
@@ -191,56 +214,96 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
               data.size() > 2 ? data[2] : 0,
               data.size() > 3 ? data[3] : 0);
 
-    // ========================================================================
-    // 1. Determine waveform mode (4-way decision)
-    // ========================================================================
-    protocol::WaveformMode tx_waveform_mode;
+    TxFramePlan plan;
+    selectTxWaveform(plan);
+    selectTxModulationAndRate(plan);
+
+    // Save one-shot flag before clearing (needed for light preamble decision below)
+    plan.is_disconnect_ack = use_connected_waveform_once_;
     if (use_connected_waveform_once_) {
-        tx_waveform_mode = disconnect_waveform_;
-        LOG_MODEM(INFO, "[%s] TX: use_connected_waveform_once_ -> disconnect_waveform_=%d",
-                  log_prefix_.c_str(), static_cast<int>(tx_waveform_mode));
-    } else if (!connected_) {
-        tx_waveform_mode = connect_waveform_;
-        LOG_MODEM(INFO, "[%s] TX: NOT connected -> connect_waveform_=%d",
-                  log_prefix_.c_str(), static_cast<int>(tx_waveform_mode));
-    } else if (!handshake_complete_) {
-        tx_waveform_mode = protocol::WaveformMode::MC_DPSK;  // the handshake is MC-DPSK
-        LOG_MODEM(INFO, "[%s] TX: Handshake mode -> MC-DPSK=%d",
-                  log_prefix_.c_str(), static_cast<int>(tx_waveform_mode));
-    } else {
-        tx_waveform_mode = waveform_mode_;
-        LOG_MODEM(INFO, "[%s] TX: Connected+handshake -> waveform_mode_=%d",
-                  log_prefix_.c_str(), static_cast<int>(tx_waveform_mode));
+        use_connected_waveform_once_ = false;
     }
-    const bool robust_once = robust_waveform_once_ && connected_ && handshake_complete_ &&
-                             !use_connected_waveform_once_;
+
+    // ========================================================================
+    // 3. Configure StreamingEncoder and encode
+    // ========================================================================
+    streaming_encoder_->setMode(plan.waveform_mode);
+    streaming_encoder_->setDataMode(plan.modulation, plan.code_rate);
+
+    classifyTxFrame(data, plan);
+    if (plan.is_ofdm && connected_ && handshake_complete_ && plan.is_data_frame &&
+        streaming_decoder_) {
+        streaming_decoder_->clearFullOFDMAnchorExpectation();
+    }
+    chooseTxPreamble(plan);
+    armHandshakeFrameEncoding(data, plan);
+    auto samples = encodeTxFrame(data, plan);
+
+    if (samples.empty()) {
+        LOG_MODEM(ERROR, "[%s] TX: StreamingEncoder returned empty samples", log_prefix_.c_str());
+        return {};
+    }
+
+    recordTxFrame(data, samples, plan);
+    auto processed = shapeTxFrameAudio(samples, plan);
+    if (plan.is_ofdm && streaming_decoder_) {
+        const size_t turn_samples =
+            static_cast<size_t>(48000ULL * static_cast<uint64_t>(turnaround_delay_ms_) / 1000ULL);
+        streaming_decoder_->seedExpectedFrameArrivalAfterSamples(processed.size() + turn_samples);
+    }
+    return processed;
+}
+
+// transmit() step 1: determine the waveform mode (4-way decision), then the one-shot robust
+// waveform (the dual-listen listener's MC-DPSK).
+void ModemEngine::selectTxWaveform(TxFramePlan& plan) {
+    if (use_connected_waveform_once_) {
+        plan.waveform_mode = disconnect_waveform_;
+        LOG_MODEM(INFO, "[%s] TX: use_connected_waveform_once_ -> disconnect_waveform_=%d",
+                  log_prefix_.c_str(), static_cast<int>(plan.waveform_mode));
+    } else if (!connected_) {
+        plan.waveform_mode = connect_waveform_;
+        LOG_MODEM(INFO, "[%s] TX: NOT connected -> connect_waveform_=%d",
+                  log_prefix_.c_str(), static_cast<int>(plan.waveform_mode));
+    } else if (!handshake_complete_) {
+        plan.waveform_mode = protocol::WaveformMode::MC_DPSK;  // the handshake is MC-DPSK
+        LOG_MODEM(INFO, "[%s] TX: Handshake mode -> MC-DPSK=%d",
+                  log_prefix_.c_str(), static_cast<int>(plan.waveform_mode));
+    } else {
+        plan.waveform_mode = waveform_mode_;
+        LOG_MODEM(INFO, "[%s] TX: Connected+handshake -> waveform_mode_=%d",
+                  log_prefix_.c_str(), static_cast<int>(plan.waveform_mode));
+    }
+    plan.robust_once = robust_waveform_once_ && connected_ && handshake_complete_ &&
+                       !use_connected_waveform_once_;
     robust_waveform_once_ = false;
-    if (robust_once) {
-        tx_waveform_mode = protocol::WaveformMode::MC_DPSK;
+    if (plan.robust_once) {
+        plan.waveform_mode = protocol::WaveformMode::MC_DPSK;
         LOG_MODEM(INFO, "[%s] TX: robust once -> MC-DPSK (the listener's geometry)",
                   log_prefix_.c_str());
     }
-    bool is_ofdm = protocol::isOFDMMode(tx_waveform_mode);
+    plan.is_ofdm = protocol::isOFDMMode(plan.waveform_mode);
+}
 
-    // ========================================================================
-    // 2. Determine modulation and code rate
-    // ========================================================================
-    Modulation tx_modulation = protocol::isOFDMMode(tx_waveform_mode)
+// transmit() step 2: determine the modulation and code rate (the session's once connected, the
+// listener's rung for the robust once).
+void ModemEngine::selectTxModulationAndRate(TxFramePlan& plan) {
+    plan.modulation = protocol::isOFDMMode(plan.waveform_mode)
         ? Modulation::DQPSK
         : mcDpskModulationForConfig(mc_dpsk_config_);
-    CodeRate tx_code_rate = CodeRate::R1_4;
+    plan.code_rate = CodeRate::R1_4;
 
     if ((connected_ && handshake_complete_) || use_connected_waveform_once_) {
-        tx_modulation = data_modulation_;
-        tx_code_rate = data_code_rate_;
+        plan.modulation = data_modulation_;
+        plan.code_rate = data_code_rate_;
         LOG_MODEM(INFO, "[%s] TX: Using %s %s (%s)",
                   log_prefix_.c_str(),
-                  modulationToString(tx_modulation),
-                  codeRateToString(tx_code_rate),
+                  modulationToString(plan.modulation),
+                  codeRateToString(plan.code_rate),
                   connected_ ? "negotiated" : "disconnect ACK");
     }
 
-    if (robust_once) {
+    if (plan.robust_once) {
         // The geometry and constellation a dual-listen MC-DPSK listener runs (configureListener).
         const auto rung = protocol::connection_policy::ladderRungForId(
             protocol::LadderRungId::ROBUST_MID);
@@ -256,135 +319,138 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
                                  ? 1
                                  : mod == Modulation::D8PSK ? 3 : 2;
         streaming_encoder_->setMCDPSKConfig(mc);
-        tx_modulation = mod;
-        tx_code_rate = rung.code_rate;
+        plan.modulation = mod;
+        plan.code_rate = rung.code_rate;
     }
+}
 
-    // Save one-shot flag before clearing (needed for light preamble decision below)
-    bool is_disconnect_ack = use_connected_waveform_once_;
-    if (use_connected_waveform_once_) {
-        use_connected_waveform_once_ = false;
-    }
-
-    // ========================================================================
-    // 3. Configure StreamingEncoder and encode
-    // ========================================================================
-    streaming_encoder_->setMode(tx_waveform_mode);
-    streaming_encoder_->setDataMode(tx_modulation, tx_code_rate);
-
-    const auto header = protocol::v2::parseHeader(data);
-    const bool is_data_frame = header.valid && protocol::v2::isDataFrame(header.type);
-    const bool is_disconnect_teardown_ack = header.valid &&
-        header.type == protocol::v2::FrameType::ACK &&
-        header.seq == protocol::v2::DISCONNECT_SEQ;
+// transmit(): what kind of frame this is, read from its v2 header.
+void ModemEngine::classifyTxFrame(const Bytes& data, TxFramePlan& plan) {
+    plan.header = protocol::v2::parseHeader(data);
+    plan.is_data_frame = plan.header.valid && protocol::v2::isDataFrame(plan.header.type);
+    plan.is_disconnect_teardown_ack = plan.header.valid &&
+        plan.header.type == protocol::v2::FrameType::ACK &&
+        plan.header.seq == protocol::v2::DISCONNECT_SEQ;
     // TURNOVER/TURN_REQUEST carry a full anchor like the other link-state tokens unless the
-    // protocol marks the peer warm (light_control_once_, below): a full-anchored 20-byte turn
-    // frame is 1.41 s on the air, a light one 0.21 s.
-    const bool is_turn_negotiation = header.valid &&
-        (header.type == protocol::v2::FrameType::TURNOVER ||
-         header.type == protocol::v2::FrameType::TURN_REQUEST);
+    // protocol marks the peer warm (light_control_once_, chooseTxPreamble): a full-anchored
+    // 20-byte turn frame is 1.41 s on the air, a light one 0.21 s.
+    plan.is_turn_negotiation = plan.header.valid &&
+        (plan.header.type == protocol::v2::FrameType::TURNOVER ||
+         plan.header.type == protocol::v2::FrameType::TURN_REQUEST);
 
-    const bool is_turn_control = header.valid &&
-        (header.type == protocol::v2::FrameType::TURNOVER ||
-         header.type == protocol::v2::FrameType::TURN_REQUEST ||
-         header.type == protocol::v2::FrameType::FILE_CANCEL ||
+    plan.is_turn_control = plan.header.valid &&
+        (plan.header.type == protocol::v2::FrameType::TURNOVER ||
+         plan.header.type == protocol::v2::FrameType::TURN_REQUEST ||
+         plan.header.type == protocol::v2::FrameType::FILE_CANCEL ||
          // DISCONNECT is the session-ending link-state transition — the most
          // important one to land. After a one-way burst transfer the receiver is
          // NOT warm, and a light-preamble DISCONNECT's short chirp is missed by
          // the receiver's coarse post-transfer chirp search, stranding it
          // connected forever (responder never tears down / exits). Send it with a
          // full chirp+LTS anchor so it is robustly acquired.
-         header.type == protocol::v2::FrameType::DISCONNECT ||
+         plan.header.type == protocol::v2::FrameType::DISCONNECT ||
          // The sentinel ACK is the other half of the same close transaction.
          // The initiator has entered control-only cold acquisition after a full
          // DISCONNECT turn, so treating seq=0xFFFF like an ordinary warm/light
          // DATA ACK makes teardown depend on a fading-sensitive fallback. Give
          // both directions the same full-anchor acquisition contract.
-         is_disconnect_teardown_ack);
-    const bool is_mode_change = header.valid &&
-        header.type == protocol::v2::FrameType::MODE_CHANGE;
-    if (is_ofdm && connected_ && handshake_complete_ && is_data_frame && streaming_decoder_) {
-        streaming_decoder_->clearFullOFDMAnchorExpectation();
-    }
+         plan.is_disconnect_teardown_ack);
+    plan.is_mode_change = plan.header.valid &&
+        plan.header.type == protocol::v2::FrameType::MODE_CHANGE;
+}
 
-    // A DATA frame emitted through transmit() is a separate half-duplex turn,
-    // not an in-burst continuation. The peer may have just sent ACK/SACK
-    // control and correctly armed a full-anchor expectation, so DATA repairs
-    // must re-anchor with the full chirp. Short re-anchors are retained for
-    // physically contiguous frames inside transmitBurst().
-    //
-    // Connected OFDM ACK/NACK control frames stay light for turnaround
-    // efficiency. FILE_CANCEL, the turn tokens (TURNOVER/TURN_REQUEST), the
-    // close (DISCONNECT and its sentinel ACK) and MODE_CHANGE carry a
-    // full anchor: the close crosses to a peer that is genuinely cold, and
-    // MODE_CHANGE changes the physical geometry the peer would need the anchor to
-    // re-acquire.
-    // A turn token to a warm peer (the protocol says so: a TURNOVER answering the request it just
-    // decoded, a first-try TURN_REQUEST) rides the light preamble on wideband OFDM, 0.21 s instead
-    // of 1.41 s. Narrowband keeps its chirp on every burst (no structure acquisition there).
-    const bool light_turn_token = light_control_once_ && is_turn_negotiation &&
-                                  tx_waveform_mode == protocol::WaveformMode::OFDM_CHIRP;
+// A DATA frame emitted through transmit() is a separate half-duplex turn,
+// not an in-burst continuation. The peer may have just sent ACK/SACK
+// control and correctly armed a full-anchor expectation, so DATA repairs
+// must re-anchor with the full chirp. Short re-anchors are retained for
+// physically contiguous frames inside transmitBurst().
+//
+// Connected OFDM ACK/NACK control frames stay light for turnaround
+// efficiency. FILE_CANCEL, the turn tokens (TURNOVER/TURN_REQUEST), the
+// close (DISCONNECT and its sentinel ACK) and MODE_CHANGE carry a
+// full anchor: the close crosses to a peer that is genuinely cold, and
+// MODE_CHANGE changes the physical geometry the peer would need the anchor to
+// re-acquire.
+// A turn token to a warm peer (the protocol says so: a TURNOVER answering the request it just
+// decoded, a first-try TURN_REQUEST) rides the light preamble on wideband OFDM, 0.21 s instead
+// of 1.41 s. Narrowband keeps its chirp on every burst (no structure acquisition there).
+void ModemEngine::chooseTxPreamble(TxFramePlan& plan) {
+    const bool light_turn_token = light_control_once_ && plan.is_turn_negotiation &&
+                                  plan.waveform_mode == protocol::WaveformMode::OFDM_CHIRP;
     light_control_once_ = false;
-    bool use_light = ((connected_ && handshake_complete_) || is_disconnect_ack) &&
-                     is_ofdm &&
-                     !is_data_frame &&
-                     (!is_turn_control || light_turn_token) &&
-                     !is_mode_change;
+    plan.use_light = ((connected_ && handshake_complete_) || plan.is_disconnect_ack) &&
+                     plan.is_ofdm &&
+                     !plan.is_data_frame &&
+                     (!plan.is_turn_control || light_turn_token) &&
+                     !plan.is_mode_change;
 
-    if (is_turn_negotiation) {
+    if (plan.is_turn_negotiation) {
         LOG_MODEM(INFO, "[%s] TURN-TOKEN %s preamble=%s", log_prefix_.c_str(),
-                  protocol::v2::frameTypeToString(header.type),
-                  use_light ? "LIGHT" : "FULL");
+                  protocol::v2::frameTypeToString(plan.header.type),
+                  plan.use_light ? "LIGHT" : "FULL");
     }
-    const bool handshake_frame =
-        !is_ofdm && header.valid && data.size() > protocol::v2::ControlFrame::SIZE &&
-        (header.type == protocol::v2::FrameType::CONNECT ||
-         header.type == protocol::v2::FrameType::CONNECT_ACK ||
-         header.type == protocol::v2::FrameType::CONNECT_NAK);
-    if (handshake_frame) {
-        const int connect_tx_index = header.type == protocol::v2::FrameType::CONNECT
+}
+
+// transmit(): an MC-DPSK CONNECT / CONNECT_ACK / CONNECT_NAK tells the encoder which handshake
+// frame to build - M-FSK for an attempt's retries, FAST for a first CONNECT with margin, a reply
+// mirroring the peer's last handshake frame.
+void ModemEngine::armHandshakeFrameEncoding(const Bytes& data, TxFramePlan& plan) {
+    plan.handshake_frame =
+        !plan.is_ofdm && plan.header.valid && data.size() > protocol::v2::ControlFrame::SIZE &&
+        (plan.header.type == protocol::v2::FrameType::CONNECT ||
+         plan.header.type == protocol::v2::FrameType::CONNECT_ACK ||
+         plan.header.type == protocol::v2::FrameType::CONNECT_NAK);
+    if (plan.handshake_frame) {
+        const int connect_tx_index = plan.header.type == protocol::v2::FrameType::CONNECT
             ? handshake_connect_tx_count_.fetch_add(1, std::memory_order_relaxed)
             : -1;
-        const bool mfsk = header.type == protocol::v2::FrameType::CONNECT
+        const bool mfsk = plan.header.type == protocol::v2::FrameType::CONNECT
             ? connect_tx_index >= 1
             : peer_handshake_mfsk_.load(std::memory_order_relaxed);
         // FAST frame: an initiator's first CONNECT on a link with margin; a reply mirrors the peer.
         const bool fast = !mfsk &&
-            (header.type == protocol::v2::FrameType::CONNECT
+            (plan.header.type == protocol::v2::FrameType::CONNECT
                  ? connect_tx_index == 0 && fastHandshakeForFirstConnect()
                  : peer_handshake_fast_.load(std::memory_order_relaxed));
         streaming_encoder_->setHandshakeMfskOnce(mfsk);
         streaming_encoder_->setHandshakeFastOnce(fast);
     }
-    auto samples = use_light ? streaming_encoder_->encodeFrameLight(data)
-                             : streaming_encoder_->encodeFrame(data);
+}
+
+// transmit(): the frame encoded behind the chosen preamble; the MC-DPSK chirp's span is kept for
+// the chirp lift (shapeTxFrameAudio).
+std::vector<float> ModemEngine::encodeTxFrame(const Bytes& data, TxFramePlan& plan) {
+    auto samples = plan.use_light ? streaming_encoder_->encodeFrameLight(data)
+                                  : streaming_encoder_->encodeFrame(data);
     // What went on the air: the 500 Hz profile has no M-FSK frame and keeps DBPSK (handshake_mfsk::fits).
-    if (handshake_frame && streaming_encoder_->lastFrameWasHandshakeMfsk()) {
+    if (plan.handshake_frame && streaming_encoder_->lastFrameWasHandshakeMfsk()) {
         LOG_MODEM(INFO, "[%s] TX %s as the M-FSK handshake frame (%s)", log_prefix_.c_str(),
-                  protocol::v2::frameTypeToString(header.type),
-                  header.type == protocol::v2::FrameType::CONNECT ? "a retry"
-                                                                   : "answering an M-FSK CONNECT");
+                  protocol::v2::frameTypeToString(plan.header.type),
+                  plan.header.type == protocol::v2::FrameType::CONNECT
+                      ? "a retry"
+                      : "answering an M-FSK CONNECT");
     }
-    const size_t mcdpsk_chirp_span = streaming_encoder_->takeMcDpskChirpSpan();
+    plan.mcdpsk_chirp_span = streaming_encoder_->takeMcDpskChirpSpan();
+    return samples;
+}
 
-    if (samples.empty()) {
-        LOG_MODEM(ERROR, "[%s] TX: StreamingEncoder returned empty samples", log_prefix_.c_str());
-        return {};
-    }
-
+// transmit(): the encoded frame's log line, its phy/frame.tx diagnostics record and the
+// ULTRA_TXLAT_DIAG stamp.
+void ModemEngine::recordTxFrame(const Bytes& data, const std::vector<float>& samples,
+                                const TxFramePlan& plan) const {
     LOG_MODEM(INFO, "[%s] TX: %zu bytes -> %zu samples (%s, %s, %s preamble)",
               log_prefix_.c_str(), data.size(), samples.size(),
-              protocol::waveformModeToString(tx_waveform_mode),
-              modulationToString(tx_modulation),
-              use_light ? "light" : "full");
+              protocol::waveformModeToString(plan.waveform_mode),
+              modulationToString(plan.modulation),
+              plan.use_light ? "light" : "full");
     char fields[256];
     std::snprintf(fields, sizeof(fields),
                   "{\"bytes\":%zu,\"samples\":%zu,\"waveform\":\"%s\","
                   "\"mod\":\"%s\",\"rate\":\"%s\"}",
                   data.size(), samples.size(),
-                  protocol::waveformModeToString(tx_waveform_mode),
-                  modulationToString(tx_modulation),
-                  codeRateToString(tx_code_rate));
+                  protocol::waveformModeToString(plan.waveform_mode),
+                  modulationToString(plan.modulation),
+                  codeRateToString(plan.code_rate));
     ultra::diagnostics::DiagnosticsRecorder::instance().emitText(
         "phy", "frame.tx", fields);
 
@@ -396,10 +462,16 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
         LOG_MODEM(WARN, "TXLAT audio_ready us=%lld n=%zu",
                   static_cast<long long>(now_us), samples.size());
     }
+}
+
+// transmit(): the encoded frame as the transmitter gets it - lead-in (with the VOX trigger fill),
+// TX filter and scale, the frame's peak control, and the MC-DPSK chirp lifted to the burst's peak.
+std::vector<float> ModemEngine::shapeTxFrameAudio(const std::vector<float>& samples,
+                                                  const TxFramePlan& plan) {
     // Our radio keys by VOX: it loses the first tens of ms of a transmission while the VOX keys,
     // which wrecks the sync of a short (light-preamble) frame. Fill the lead-in after the silent
     // relay floor with settling symbols - the VOX keys on them and the frame starts intact.
-    const std::vector<float> vox_fill = is_ofdm ? voxTriggerFill() : std::vector<float>{};
+    const std::vector<float> vox_fill = plan.is_ofdm ? voxTriggerFill() : std::vector<float>{};
     size_t lead_in_samples = 0;
     auto processed = postProcessTx(samples, -1, -1, vox_fill.empty() ? nullptr : &vox_fill,
                                    &lead_in_samples);
@@ -408,24 +480,19 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
     // (measured: crest 2.28 -> 2.28 dB, peak 0.80 -> 0.97, so peak control would make the hardware
     // TX path scale the payload ~1.7 dB down for nothing).
     const bool constant_envelope = streaming_encoder_->lastFrameWasHandshakeMfsk() ||
-                                   isMfskModulation(tx_modulation);
-    if (!is_ofdm && !constant_envelope) applyControlPeakControl(processed);
+                                   isMfskModulation(plan.modulation);
+    if (!plan.is_ofdm && !constant_envelope) applyControlPeakControl(processed);
     // An OFDM frame sent alone (a one-frame data round, a TURN_REQUEST / TURNOVER / MODE_CHANGE /
     // DISCONNECT) gets the clip of the rung it is encoded at (the control profile's for a control
     // frame), the same per-rung headroom as a burst (BUG-OFDM-SINGLE-FRAME-LINEAR-TX): left linear
     // on a peak-limited transmitter it rides ~6 dB (crest 8.3 -> 2.6 dB at QPSK R1/4) below the
     // bursts (TNC AWGN 6 dB: LTS signal ~350 against 730-820 for the bursts, 9 of 11 lost).
-    if (tx_waveform_mode == protocol::WaveformMode::OFDM_CHIRP ||
-        tx_waveform_mode == protocol::WaveformMode::OFDM_NARROW) {
+    if (plan.waveform_mode == protocol::WaveformMode::OFDM_CHIRP ||
+        plan.waveform_mode == protocol::WaveformMode::OFDM_NARROW) {
         applyOfdmPeakControl(processed, streaming_encoder_->lastFrameModulation(),
                              streaming_encoder_->lastFrameCodeRate());
     }
-    liftMcDpskChirpToBurstPeak(processed, mcdpsk_chirp_span, lead_in_samples);
-    if (is_ofdm && streaming_decoder_) {
-        const size_t turn_samples =
-            static_cast<size_t>(48000ULL * static_cast<uint64_t>(turnaround_delay_ms_) / 1000ULL);
-        streaming_decoder_->seedExpectedFrameArrivalAfterSamples(processed.size() + turn_samples);
-    }
+    liftMcDpskChirpToBurstPeak(processed, plan.mcdpsk_chirp_span, lead_in_samples);
     return processed;
 }
 
