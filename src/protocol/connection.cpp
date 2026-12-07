@@ -468,507 +468,579 @@ void Connection::tick(uint32_t elapsed_ms) {
 
     switch (state_) {
         case ConnectionState::PROBING:
-            // Fast presence check via PING/PONG
-            if (elapsed_ms >= timeout_remaining_ms_ &&
-                probe_defer_ms_ < pingTimeoutMsForCurrentProfile() && handshakeChannelBusy()) {
-                // BUG-SIMULTANEOUS-PING-LOCKSTEP: listen before keying a PING retry. Two stations
-                // calling each other keep keying their PINGs over each other (both radios
-                // half-duplex: neither hears the other) until both give up. The
-                // station that defers hears the other's PING - the same chirp as a PONG - and goes
-                // straight on to CONNECT. Polls without spending retry budget, for at most one PING
-                // timeout per retry (a channel that never reads quiet - QRM - is keyed over).
-                probe_defer_ms_ += elapsed_ms;
-                timeout_remaining_ms_ = connection_policy::kCarrierSenseSackCoalesceMs;
-                break;
-            }
-            if (elapsed_ms >= timeout_remaining_ms_) {
-                probe_defer_ms_ = 0;
-                if (first_ping_pending_) {
-                    // INV-PING-LBT-001: the call's first PING, held by carrier sense: not a retry.
-                    first_ping_pending_ = false;
-                    LOG_MODEM(INFO, "Connection: channel clear - Sending PING via %s",
-                              waveformModeToString(connect_waveform_));
-                    if (on_ping_tx_) {
-                        on_ping_tx_();
-                    }
-                    timeout_remaining_ms_ = pingTimeoutMsForCurrentProfile() + pingRetryJitterMs();
-                    break;
-                }
-                ping_retry_count_++;
-                if (ping_retry_count_ >= MAX_PING_RETRIES) {
-                    // No response after all PINGs - give up
-                    LOG_MODEM(INFO, "Connection: No response after %d PINGs, giving up",
-                              MAX_PING_RETRIES);
-                    stats_.connects_failed++;
-                    enterDisconnected("No response");
-                } else {
-                    LOG_MODEM(INFO, "Connection: PING timeout, retrying (%d/%d)",
-                              ping_retry_count_, MAX_PING_RETRIES);
-                    if (on_ping_tx_) {
-                        on_ping_tx_();
-                    }
-                    timeout_remaining_ms_ = pingTimeoutMsForCurrentProfile() + pingRetryJitterMs();
-                }
-            } else {
-                timeout_remaining_ms_ -= elapsed_ms;
-            }
+            tickProbing(elapsed_ms);
             break;
 
         case ConnectionState::CONNECTING:
-            if (elapsed_ms >= timeout_remaining_ms_ &&
-                connect_defer_ms_ < connectRetryIntervalMs() && handshakeChannelBusy()) {
-                // BUG-SIMULTANEOUS-CALL-FADING: listen before keying a CONNECT retry, as the PING
-                // retry does. Two stations calling each other can overlap their 3.5-5 s MC-DPSK
-                // CONNECTs on every retry and never decode the other's. The station that defers
-                // hears the other's CONNECT and handleConnect's callsign tie-break settles who
-                // answers. No retry budget spent; bounded by one retry interval per retry.
-                connect_defer_ms_ += elapsed_ms;
-                timeout_remaining_ms_ = connection_policy::kCarrierSenseSackCoalesceMs;
-                break;
-            }
-            if (elapsed_ms >= timeout_remaining_ms_) {
-                connect_defer_ms_ = 0;
-                connect_retry_count_++;
-                if (connect_retry_count_ >= config_.connect_retries) {
-                    LOG_MODEM(ERROR, "Connection: Connect failed after %d attempts",
-                              config_.connect_retries);
-                    stats_.connects_failed++;
-                    char reason[64];
-                    snprintf(reason, sizeof(reason), "Connection timeout after %d attempts", config_.connect_retries);
-                    enterDisconnected(reason);
-                } else {
-                    LOG_MODEM(WARN, "Connection: Connect timeout, retrying via %s (%d/%d)",
-                              waveformModeToString(connect_waveform_),
-                              connect_retry_count_ + 1, config_.connect_retries);
-                    auto connect_frame = v2::ConnectFrame::makeConnect(local_call_, remote_call_,
-                                                                        config_.mode_capabilities,
-                                                                        static_cast<uint8_t>(config_.preferred_mode),
-                                                                        static_cast<uint8_t>(outbound_forced_modulation_),
-                                                                        static_cast<uint8_t>(outbound_forced_code_rate_));
-                    connect_frame.tx_release_10ms = txRelease10ms();
-                    transmitFrame(connect_frame.serialize());
-                    // Random back-off like the PING retry (BUG-SIMULTANEOUS-CONNECT-LOCKSTEP): two
-                    // stations whose CONNECTs crossed retried on the same fixed interval, each
-                    // keyed over the other's every time (TNC simultaneous, ITU Good 8 dB: 10
-                    // CONNECTs each, 0.6 s apart, never heard).
-                    timeout_remaining_ms_ =
-                        connectRetryIntervalMs() + retryJitterMs(connectRetryIntervalMs() / 2u);
-                }
-            } else {
-                timeout_remaining_ms_ -= elapsed_ms;
-            }
+            tickConnecting(elapsed_ms);
             break;
 
         case ConnectionState::CONNECTED:
-            connected_time_ms_ += elapsed_ms;
-            stats_.connected_time_ms = connected_time_ms_;
-            // Teardown is egress-exclusive. Once peer close intent is accepted,
-            // only its ACK/grace machinery may run while the responder remains
-            // logically CONNECTED for duplicate recovery.
-            if (close_.grace) {
-                (void)tickDisconnectResponderGrace(elapsed_ms);
-                break;
-            }
-            if (data_turn_tx_guard_ms_ > 0) {
-                data_turn_tx_guard_ms_ =
-                    elapsed_ms >= data_turn_tx_guard_ms_ ? 0 : data_turn_tx_guard_ms_ - elapsed_ms;
-            }
-            // §RETX-PACING §1.3: tick the trough-pacing hold down BEFORE the
-            // runDeferredArqRefill() below, so an expiring hold releases the latched
-            // deferred refill in the SAME tick (the deferred-refill flags stay latched
-            // while the hold runs — no resubmission logic changes).
-            if (retx_pace_hold_ms_ > 0) {
-                retx_pace_hold_ms_ =
-                    elapsed_ms >= retx_pace_hold_ms_ ? 0 : retx_pace_hold_ms_ - elapsed_ms;
-            }
-            if (turn_request_holdoff_ms_ > 0) {
-                turn_request_holdoff_ms_ =
-                    elapsed_ms >= turn_request_holdoff_ms_ ? 0 : turn_request_holdoff_ms_ - elapsed_ms;
-            }
-            if (file_cancel_rx_drain_ms_ > 0) {
-                file_cancel_rx_drain_ms_ =
-                    elapsed_ms >= file_cancel_rx_drain_ms_ ? 0 : file_cancel_rx_drain_ms_ - elapsed_ms;
-            }
-            if (file_cancel_reassert_ms_ > 0) {
-                file_cancel_reassert_ms_ =
-                    elapsed_ms >= file_cancel_reassert_ms_ ? 0 : file_cancel_reassert_ms_ - elapsed_ms;
-            }
-            if (file_cancel_reassert_cooldown_ms_ > 0) {
-                file_cancel_reassert_cooldown_ms_ =
-                    elapsed_ms >= file_cancel_reassert_cooldown_ms_
-                        ? 0
-                        : file_cancel_reassert_cooldown_ms_ - elapsed_ms;
-            }
-            if (turn_.localHolds() && turn_.peerRequested()) {
-                data_turn_contended_ms_ += elapsed_ms;
-            }
-            // While we've yielded and are waiting for the peer's first DATA burst, keep
-            // the decoder armed to COLD-acquire its full chirp+LTS anchor. Ordinary GUI
-            // message replies reverse the DATA turn too; this is therefore driven by the
-            // actual turn state, not the stronger half-duplex-interactive B2F policy.
-            // The one-shot armed on the yield-TURNOVER gets consumed in the gap (stray
-            // detect / warm-sync DEGRADED), so re-arm periodically until the peer's data
-            // actually arrives (turn_.yieldedWaitingForPeerData() clears). The peer
-            // force-fulls its first frame on turn-acquire, so this meets it (BUG-TNC-B2F-001).
-            // A yield waits for the peer's DATA (the B2F responder speaks first), but a peer with
-            // nothing to say never sends any and never hands the turn back: this station's own
-            // queued data would wait forever (BUG-TURN-YIELD-DEADLOCK). A peer with data starts it
-            // within one TURN_REQUEST
-            // cadence of our TURNOVER; past that, ask for the turn. A peer that does have data
-            // takes the request through the normal fair-budget path, so asking is harmless.
-            // Receiver link supervision. A receiver owed more of a transfer by a peer it no
-            // longer hears needs a way out: after the sender's ABORT (or loss of the sender) its
-            // host would stay CONNECTED indefinitely (BUG-IRS-NEVER-NOTICES-LOST-PEER). Silence is no
-            // proof inside the sender's own retry budget - a deep fade lasts that long - so the
-            // link is declared lost only past it (peerSilentLinkLostMs). An idle session (nothing
-            // owed) is left to the hosts: no traffic there is no evidence either way.
-            ms_since_peer_heard_ = (ms_since_peer_heard_ > UINT32_MAX - elapsed_ms)
-                                       ? UINT32_MAX
-                                       : ms_since_peer_heard_ + elapsed_ms;
-            // The sender side too (BUG-ABORT-PEER-NOTICE-SLOW): a sender whose peer vanished
-            // (its host's ABORT, its radio off) would retry every frame max_retries times - ~12 min
-            // on MC-DPSK - and then, with move-epoch, stay CONNECTED and do it again for the next
-            // message. Either side owed an exchange and hearing nothing at all - no frame, no tone
-            // ACK, no sync - past peerSilentLinkLostMs() declares the link lost.
-            {
-                const bool peer_owes_data =
-                    !turn_.localHolds() && !disconnect_teardown_active_ &&
-                    (arq_.lastRxHadMoreData() || rx_reassembly_active_ ||
-                     file_transfer_.getState() == FileTransferState::RECEIVING);
-                const bool we_await_ack =
-                    !disconnect_teardown_active_ &&
-                    (arq_.getTxInFlightBytes() > 0 ||
-                     file_transfer_.getState() == FileTransferState::SENDING);
-                if ((peer_owes_data || we_await_ack) &&
-                    ms_since_peer_heard_ >= peerSilentLinkLostMs()) {
-                    LOG_MODEM(WARN,
-                              "Connection: link lost - nothing heard from %s for %u ms while %s "
-                              "(bound %u ms)",
-                              remote_call_.c_str(), ms_since_peer_heard_,
-                              we_await_ack ? "awaiting its ACK" : "it owed data",
-                              peerSilentLinkLostMs());
-                    enterDisconnected("Link lost (peer silent)");
-                    return;
-                }
-            }
-            if (turn_.yieldedWaitingForPeerData() && !turn_.localHolds()) {
-                yielded_turn_wait_ms_ += elapsed_ms;
-                if (hasLocalDataWaitingForTurn() &&
-                    yielded_turn_wait_ms_ >= turnRequestRetransmitMs()) {
-                    LOG_MODEM(INFO,
-                              "Connection: peer sent no DATA %u ms after our TURNOVER; "
-                              "requesting the turn for %zu queued payload(s)",
-                              yielded_turn_wait_ms_, queued_payloads_.size());
-                    turn_.setYieldedWaiting(false);
-                    yielded_turn_wait_ms_ = 0;
-                    turn_.setRequestPending(false);
-                    turn_request_holdoff_ms_ = 0;
-                    sendTurnRequestIfNeeded();
-                }
-            } else {
-                yielded_turn_wait_ms_ = 0;
-            }
-            if (turn_.yieldedWaitingForPeerData() &&
-                !turn_.localHolds() && on_full_ofdm_anchor_expected_) {
-                if (elapsed_ms >= interactive_anchor_rearm_ms_) {
-                    interactive_anchor_rearm_ms_ = 400;
-                    on_full_ofdm_anchor_expected_();
-                } else {
-                    interactive_anchor_rearm_ms_ -= elapsed_ms;
-                }
-            }
-            // Interactive turnaround: the ISS with an empty TX buffer yields to the
-            // IRS so the B2F responder can send its SID. Fire once, ~1.5 s after connect.
-            if (half_duplex_interactive_ && is_initiator_ && !interactive_initiator_yield_done_) {
-                const bool ready = turn_.localHolds() && connected_time_ms_ >= 1500 &&
-                                   data_turn_tx_guard_ms_ == 0 &&
-                                   !hasLocalDataWaitingForTurn() && !file_transfer_.isBusy() &&
-                                   arq_.isReadyToSend();
-                if (ready) {
-                    // Force a full chirp+LTS anchor on this TURNOVER — it is our first OFDM
-                    // frame after the MC-DPSK handshake, so the peer hasn't tracked our OFDM
-                    // timing and a light preamble won't decode (BUG-TNC-B2F-001).
-                    if (on_data_turn_acquired_) {
-                        on_data_turn_acquired_();
-                    }
-                    auto turnover = v2::ControlFrame::makeTurnover(local_call_, remote_call_);
-                    transmitFrame(turnover.serialize());
-                    turn_.initiatorHandOver();
-                    resetDataTurnFairness();
-                    armDataTurnTxGuard(dataTurnControlGuardMs());
-                    interactive_initiator_yield_done_ = true;
-                    LOG_MODEM(INFO, "Connection: interactive ISS yielded first DATA turn to %s (B2F responder speaks first)",
-                              remote_call_.c_str());
-                } else {
-                    interactive_yield_log_throttle_ms_ += elapsed_ms;
-                    if (interactive_yield_log_throttle_ms_ >= 2000) {
-                        interactive_yield_log_throttle_ms_ = 0;
-                        LOG_MODEM(DEBUG, "Connection: interactive yield WAIT: turn=%d conn_ms=%u guard=%u data_waiting=%d file_busy=%d arq_ready=%d",
-                                  turn_.localHolds() ? 1 : 0, connected_time_ms_, data_turn_tx_guard_ms_,
-                                  hasLocalDataWaitingForTurn() ? 1 : 0, file_transfer_.isBusy() ? 1 : 0,
-                                  arq_.isReadyToSend() ? 1 : 0);
-                    }
-                }
-            }
-            if (file_cancel_confirm_pending_ &&
-                data_turn_tx_guard_ms_ == 0 &&
-                arq_.isReadyToSend()) {
-                transmitFileCancelControl(" (confirm)");
-                file_cancel_confirm_pending_ = false;
-                armDataTurnTxGuard(fileCancelConfirmDataGuardMs());
-            }
-            if (!turn_.localHolds() && hasLocalDataWaitingForTurn() && !turn_.requestPending()) {
-                sendTurnRequestIfNeeded();
-            }
-            if (!turn_.localHolds() && hasLocalDataWaitingForTurn() && turn_.requestPending()) {
-                if (elapsed_ms >= turn_request_retransmit_ms_) {
-                    turn_.setRequestPending(false);
-                    noteTurnRequestRetryDue();
-                    sendTurnRequestIfNeeded(/*retry=*/true);
-                } else {
-                    turn_request_retransmit_ms_ -= elapsed_ms;
-                }
-            }
-
-            // Responder fail-safe: after the initiator's CONNECT retry window, keep the
-            // responder quiet until a real post-CONNECT frame arrives. A duplicate
-            // CONNECT means the initiator is still in MC-DPSK setup, so do not mark
-            // the protocol handshake confirmed on a timer.
-            if (!is_initiator_ && !handshake_confirmed_ &&
-                responder_handshake_wait_ms_ > 0) {
-                if (elapsed_ms >= responder_handshake_wait_ms_) {
-                    responder_handshake_wait_ms_ = 0;
-                    LOG_MODEM(WARN,
-                              "Connection: Responder handshake still unconfirmed after initiator retry window; waiting for initiator frame");
-                } else {
-                    responder_handshake_wait_ms_ -= elapsed_ms;
-                }
-            }
-            // HALF-OPEN TIMEOUT: a one-way CONNECT_ACK loss would leave the responder
-            // "Connected" indefinitely while the initiator has cleanly given up after its
-            // connect retries. If the handshake NEVER
-            // confirms — no classic frame, no burst group, nothing — the initiator is
-            // provably gone once its whole retry ladder (~340 s) has elapsed: release
-            // the session and return to listening. 240,000 ms > 6x the worst normal
-            // confirm time observed (~38 s) and inside the initiator give-up bound.
-            if (!is_initiator_ && !handshake_confirmed_) {
-                responder_half_open_ms_ += elapsed_ms;
-                responder_quiet_ms_ += elapsed_ms;
-                if (responder_half_open_ms_ >= 240000) {
-                    LOG_MODEM(WARN,
-                              "Connection: handshake never confirmed %u ms after "
-                              "CONNECT_ACK — initiator presumed gone (one-way ACK "
-                              "loss); releasing the half-open session",
-                              responder_half_open_ms_);
-                    enterDisconnected("handshake never confirmed (half-open timeout)");
-                    return;
-                }
-            } else {
-                responder_half_open_ms_ = 0;
-            }
-
-            // Handle MODE_CHANGE timeout.
-            // BUG-MC-RETRY-SPURIOUS: the deadline HOLDS
-            // while our own TX is keyed — half-duplex means we cannot have decoded
-            // the peer's MC-ACK during our key-down, so wall time spent transmitting
-            // is not evidence of ACK loss. The MODE_CHANGE can ride the TAIL of a
-            // bundled data key-down (~10 s), which alone would eat most of a
-            // request-anchored deadline.
-            // Unwired provider (tests/headless) => the deadline always runs.
-            if (mode_change_pending_ && tx_active_provider_ && tx_active_provider_()) {
-                // keyed: hold the deadline (neither decrement nor fire)
-            } else if (mode_change_pending_) {
-                if (elapsed_ms >= mode_change_timeout_ms_) {
-                    // A MODE_CHANGE retry is a new half-duplex key-down.  Even after
-                    // its control-geometry deadline expires, never launch it over a
-                    // reverse ACK (or any other inbound signal).  Poll again after the
-                    // existing carrier-sense coalesce interval without consuming retry
-                    // budget; an unwired provider keeps the headless/test behavior.
-                    // Held at most one retry interval, as the handshake's retries are
-                    // (INV-PING-LBT-001): a channel that never reads quiet is keyed over.
-                    if (channel_busy_query_ && channel_busy_query_() &&
-                        mode_change_busy_hold_ms_ < modeChangeRetryMs()) {
-                        if (mode_change_busy_holding_) mode_change_busy_hold_ms_ += elapsed_ms;
-                        mode_change_busy_holding_ = true;
-                        mode_change_timeout_ms_ =
-                            connection_policy::kCarrierSenseSackCoalesceMs;
-                        LOG_MODEM(DEBUG,
-                                  "Connection: MODE_CHANGE retry due but channel busy; "
-                                  "holding retry budget for %ums",
-                                  mode_change_timeout_ms_);
-                    } else {
-                        if (mode_change_busy_holding_ &&
-                            mode_change_busy_hold_ms_ >= modeChangeRetryMs()) {
-                            LOG_MODEM(INFO,
-                                      "Connection: channel read busy for a whole MODE_CHANGE "
-                                      "retry interval (%u ms) - keying the retry over it",
-                                      mode_change_busy_hold_ms_);
-                        }
-                        mode_change_busy_holding_ = false;
-                        mode_change_busy_hold_ms_ = 0;
-                        mode_change_retry_count_++;
-                        if (mode_change_retry_count_ > MODE_CHANGE_MAX_RETRIES) {
-                            const bool startup_probe_control =
-                                pending_reason_ ==
-                                    v2::ModeChangeReason::STARTUP_PROBE_TIMEOUT ||
-                                pending_reason_ ==
-                                    v2::ModeChangeReason::STARTUP_PROBE_BEGIN;
-                            LOG_MODEM(WARN,
-                                      "Connection: MODE_CHANGE ACK unresolved after %d retries; keeping current %s %s because peer ACK was not proven",
-                                      MODE_CHANGE_MAX_RETRIES,
-                                      modulationToString(data_modulation_),
-                                      codeRateToString(data_code_rate_));
-                            mode_change_pending_ = false;
-                            mode_change_timeout_ms_ = 0;
-                            mode_change_retry_count_ = 0;
-                            pending_ladder_rung_id_ = LadderRungId::UNKNOWN;
-                            // Old-geometry timeout intents were suspended while the
-                            // synchronized exchange owned egress. The peer never confirmed
-                            // the switch, so make those exact live slots promptly eligible
-                            // again at the retained geometry.
-                            if (startup_probe_control) {
-                                // For BEGIN, the peer may already have applied R2/3 even
-                                // though every ACK was lost; for TIMEOUT, resuming these
-                                // intents would put a second unACKed target group on air.
-                                // In both cases peer geometry is ambiguous. If robust
-                                // control diversity cannot synchronize the episode, reset
-                                // the session instead of resuming split-rung DATA.
-                                LOG_MODEM(ERROR,
-                                          "Connection: startup-probe control could not "
-                                          "be confirmed; refusing ambiguous DATA intents "
-                                          "and disconnecting (reason=%u)",
-                                          pending_reason_);
-                                disconnect();
-                            } else {
-                                arq_.resumeDeferredTimeoutRetransmits(/*timeout_ms=*/1);
-                                runDeferredArqRefill();
-                            }
-                        } else {
-                            LOG_MODEM(WARN, "Connection: MODE_CHANGE timeout, retrying (%d/%d)",
-                                      mode_change_retry_count_, MODE_CHANGE_MAX_RETRIES);
-                            // Resend MODE_CHANGE with same parameters (incl. CW)
-                            auto frame = v2::ControlFrame::makeModeChange(local_call_, remote_call_,
-                                                                           mode_change_seq_, pending_modulation_,
-                                                                           pending_code_rate_, pending_snr_db_,
-                                                                           pending_fading_index_,
-                                                                           pending_reason_,
-                                                                           pending_cw_count_,
-                                                                           pending_ladder_rung_id_);
-                            transmitFrame(frame.serialize());
-                            mode_change_timeout_ms_ = modeChangeRetryMs();
-                        }
-                    }
-                } else {
-                    mode_change_timeout_ms_ -= elapsed_ms;
-                }
-            }
-
-            maybeFallBackMcDpskRungOnTimeout(elapsed_ms);
-            // Waveform follow: the spell clocks and the sender's first-burst timeout - before the
-            // ARQ tick resends anything.
-            tickWaveformFollow(elapsed_ms);
-            maybeAbandonCrossingOnTimeout(elapsed_ms);
-            arq_tick_in_progress_ = true;
-            arq_.tick(elapsed_ms);
-            arq_tick_in_progress_ = false;
-            if (drainDeferredArqFailureAbort() &&
-                state_ != ConnectionState::CONNECTED) {
-                break;
-            }
-            handleLatentStartupProbeTimeoutRollback();
-
-            // Waveform follow first: with a waveform below OFDM available, rounds without
-            // progress cross to it instead of escaping to another OFDM rung.
-            maybeCrossDownOnCollapse();
-            maybeEscapeStuckFrame();
-            // The timeout batch was serialized by ARQ before these escape decisions, but
-            // has not gone on air. Commit it only if the rung/geometry is still current;
-            // otherwise the mode-change refill owns the next physical turn.
-            flushStagedArqTimeoutBatch();
-            maybeYieldDataTurn();
-            runDeferredArqRefill();
-            sendNextQueuedPayloadIfReady();
+            tickConnected(elapsed_ms);
             break;
 
         case ConnectionState::DISCONNECTING:
-            // Mutual close: once the peer's own DISCONNECT is decoded, its close
-            // intent is conclusive. Keep its ACK alive for one responder grace
-            // window and suppress our phase-locked local DISCONNECT retries.
-            if (close_.grace) {
-                (void)tickDisconnectResponderGrace(elapsed_ms);
-                break;
-            }
-            if (elapsed_ms >= timeout_remaining_ms_) {
-                LOG_MODEM(INFO, "Connection: Disconnect timeout, forcing disconnect");
-                enterDisconnected("Disconnect timeout");
-            } else {
-                timeout_remaining_ms_ -= elapsed_ms;
-
-                // Retransmit DISCONNECT periodically (fading can lose the frame)
-                if (elapsed_ms >= close_.retransmit_ms) {
-                    const uint32_t response_window_ms =
-                        disconnectRetryIntervalMs();
-                    if (close_.retry_count >= DISCONNECT_MAX_RETRIES ||
-                        close_.disconnect_frame.empty()) {
-                        close_.retransmit_ms = timeout_remaining_ms_;
-                    } else if (timeout_remaining_ms_ <= response_window_ms) {
-                        // The hard timeout wins ties. Never launch a request that
-                        // cannot retain one complete physical response window.
-                        LOG_MODEM(INFO,
-                                  "Connection: Suppressing late DISCONNECT retry "
-                                  "(%ums remain, %ums response window required)",
-                                  timeout_remaining_ms_, response_window_ms);
-                        close_.retry_count = DISCONNECT_MAX_RETRIES;
-                        close_.retransmit_ms = timeout_remaining_ms_;
-                    } else if ((tx_active_provider_ && tx_active_provider_()) ||
-                               (channel_busy_query_ && channel_busy_query_())) {
-                        // A due retry is a new half-duplex key-down. Poll without
-                        // consuming retry budget rather than transmitting over an
-                        // ACK or an already-running local waveform.
-                        close_.retransmit_ms =
-                            connection_policy::kCarrierSenseSackCoalesceMs;
-                        LOG_MODEM(DEBUG,
-                                  "Connection: DISCONNECT retry due but channel/TX "
-                                  "busy; polling in %ums without spending budget",
-                                  close_.retransmit_ms);
-                    } else {
-                        close_.retry_count++;
-                        LOG_MODEM(INFO, "Connection: Retransmitting DISCONNECT (%d/%d)",
-                                  close_.retry_count, DISCONNECT_MAX_RETRIES);
-                        // The link-control plan (link_control_plan.hpp): R5 an unanswered MC-DPSK close
-                        // steps one rung down (BUG-MCDPSK-CLOSE-STUCK-ON-UNPROVEN-RUNG); R4 the last
-                        // useful retry of an OFDM session rides MC-DPSK, which the peer's dual-listen
-                        // listener decodes 10+ dB below OFDM (BUG-DISCONNECT-LOST-IN-FADE).
-                        ControlEvent retry_event;
-                        retry_event.kind = ControlKind::DisconnectRetry;
-                        retry_event.retry_count = close_.retry_count;
-                        retry_event.useful_retry_count = disconnectUsefulRetryCount();
-                        const ControlTxPlan retry_plan = planControlTx(linkFacts(), retry_event);
-                        if (retry_plan.step_down_to != Modulation::AUTO) {
-                            LOG_MODEM(INFO, "Connection: MC-DPSK close retry steps down %s -> %s",
-                                      modulationToString(data_modulation_),
-                                      modulationToString(retry_plan.step_down_to));
-                            data_modulation_ = retry_plan.step_down_to;
-                            notifyDataModeChanged(measured_snr_db_, wireFadingIndex(),
-                                                  /*snr_is_wire=*/false);
-                        }
-                        if (retry_plan.robust_once && on_robust_control_once_) {
-                            LOG_MODEM(INFO, "Connection: last DISCONNECT retry on the robust "
-                                            "waveform (MC-DPSK)");
-                            on_robust_control_once_(retry_plan.robust_mod);
-                        }
-                        transmitFrame(close_.disconnect_frame);
-                        // For the rung this copy actually rides (a step down lengthens the frame).
-                        close_.retransmit_ms = disconnectRetryIntervalMs();
-                    }
-                } else {
-                    close_.retransmit_ms -= elapsed_ms;
-                }
-            }
+            tickDisconnecting(elapsed_ms);
             break;
 
         default:
             break;
+    }
+}
+
+// PROBING: the call's first PING (held by carrier sense) and the PING retries.
+void Connection::tickProbing(uint32_t elapsed_ms) {
+    // Fast presence check via PING/PONG
+    if (elapsed_ms >= timeout_remaining_ms_ &&
+        probe_defer_ms_ < pingTimeoutMsForCurrentProfile() && handshakeChannelBusy()) {
+        // BUG-SIMULTANEOUS-PING-LOCKSTEP: listen before keying a PING retry. Two stations
+        // calling each other keep keying their PINGs over each other (both radios
+        // half-duplex: neither hears the other) until both give up. The
+        // station that defers hears the other's PING - the same chirp as a PONG - and goes
+        // straight on to CONNECT. Polls without spending retry budget, for at most one PING
+        // timeout per retry (a channel that never reads quiet - QRM - is keyed over).
+        probe_defer_ms_ += elapsed_ms;
+        timeout_remaining_ms_ = connection_policy::kCarrierSenseSackCoalesceMs;
+        return;
+    }
+    if (elapsed_ms >= timeout_remaining_ms_) {
+        probe_defer_ms_ = 0;
+        if (first_ping_pending_) {
+            // INV-PING-LBT-001: the call's first PING, held by carrier sense: not a retry.
+            first_ping_pending_ = false;
+            LOG_MODEM(INFO, "Connection: channel clear - Sending PING via %s",
+                      waveformModeToString(connect_waveform_));
+            if (on_ping_tx_) {
+                on_ping_tx_();
+            }
+            timeout_remaining_ms_ = pingTimeoutMsForCurrentProfile() + pingRetryJitterMs();
+            return;
+        }
+        ping_retry_count_++;
+        if (ping_retry_count_ >= MAX_PING_RETRIES) {
+            // No response after all PINGs - give up
+            LOG_MODEM(INFO, "Connection: No response after %d PINGs, giving up",
+                      MAX_PING_RETRIES);
+            stats_.connects_failed++;
+            enterDisconnected("No response");
+        } else {
+            LOG_MODEM(INFO, "Connection: PING timeout, retrying (%d/%d)",
+                      ping_retry_count_, MAX_PING_RETRIES);
+            if (on_ping_tx_) {
+                on_ping_tx_();
+            }
+            timeout_remaining_ms_ = pingTimeoutMsForCurrentProfile() + pingRetryJitterMs();
+        }
+    } else {
+        timeout_remaining_ms_ -= elapsed_ms;
+    }
+}
+
+// CONNECTING: the CONNECT retries (held by carrier sense) until the peer answers or the budget
+// runs out.
+void Connection::tickConnecting(uint32_t elapsed_ms) {
+    if (elapsed_ms >= timeout_remaining_ms_ &&
+        connect_defer_ms_ < connectRetryIntervalMs() && handshakeChannelBusy()) {
+        // BUG-SIMULTANEOUS-CALL-FADING: listen before keying a CONNECT retry, as the PING
+        // retry does. Two stations calling each other can overlap their 3.5-5 s MC-DPSK
+        // CONNECTs on every retry and never decode the other's. The station that defers
+        // hears the other's CONNECT and handleConnect's callsign tie-break settles who
+        // answers. No retry budget spent; bounded by one retry interval per retry.
+        connect_defer_ms_ += elapsed_ms;
+        timeout_remaining_ms_ = connection_policy::kCarrierSenseSackCoalesceMs;
+        return;
+    }
+    if (elapsed_ms >= timeout_remaining_ms_) {
+        connect_defer_ms_ = 0;
+        connect_retry_count_++;
+        if (connect_retry_count_ >= config_.connect_retries) {
+            LOG_MODEM(ERROR, "Connection: Connect failed after %d attempts",
+                      config_.connect_retries);
+            stats_.connects_failed++;
+            char reason[64];
+            snprintf(reason, sizeof(reason), "Connection timeout after %d attempts", config_.connect_retries);
+            enterDisconnected(reason);
+        } else {
+            LOG_MODEM(WARN, "Connection: Connect timeout, retrying via %s (%d/%d)",
+                      waveformModeToString(connect_waveform_),
+                      connect_retry_count_ + 1, config_.connect_retries);
+            auto connect_frame = v2::ConnectFrame::makeConnect(local_call_, remote_call_,
+                                                                config_.mode_capabilities,
+                                                                static_cast<uint8_t>(config_.preferred_mode),
+                                                                static_cast<uint8_t>(outbound_forced_modulation_),
+                                                                static_cast<uint8_t>(outbound_forced_code_rate_));
+            connect_frame.tx_release_10ms = txRelease10ms();
+            transmitFrame(connect_frame.serialize());
+            // Random back-off like the PING retry (BUG-SIMULTANEOUS-CONNECT-LOCKSTEP): two
+            // stations whose CONNECTs crossed retried on the same fixed interval, each
+            // keyed over the other's every time (TNC simultaneous, ITU Good 8 dB: 10
+            // CONNECTs each, 0.6 s apart, never heard).
+            timeout_remaining_ms_ =
+                connectRetryIntervalMs() + retryJitterMs(connectRetryIntervalMs() / 2u);
+        }
+    } else {
+        timeout_remaining_ms_ -= elapsed_ms;
+    }
+}
+
+// CONNECTED: the session's timers, the data turn, the responder's handshake wait, the
+// MODE_CHANGE retry, then the ARQ round.
+void Connection::tickConnected(uint32_t elapsed_ms) {
+    connected_time_ms_ += elapsed_ms;
+    stats_.connected_time_ms = connected_time_ms_;
+    // Teardown is egress-exclusive. Once peer close intent is accepted,
+    // only its ACK/grace machinery may run while the responder remains
+    // logically CONNECTED for duplicate recovery.
+    if (close_.grace) {
+        (void)tickDisconnectResponderGrace(elapsed_ms);
+        return;
+    }
+    tickConnectedHoldTimers(elapsed_ms);
+    if (tickPeerSilence(elapsed_ms)) {
+        return;
+    }
+    tickYieldedTurnWait(elapsed_ms);
+    tickInteractiveFirstTurnYield(elapsed_ms);
+    sendDueFileCancelConfirm();
+    tickTurnRequest(elapsed_ms);
+
+    if (tickResponderHandshakeTimers(elapsed_ms)) {
+        return;
+    }
+
+    tickModeChangeRetry(elapsed_ms);
+
+    tickArqRound(elapsed_ms);
+}
+
+// The CONNECTED countdowns (turn guard, pacing hold, turn-request holdoff, file-cancel windows)
+// and the contended-turn clock.
+void Connection::tickConnectedHoldTimers(uint32_t elapsed_ms) {
+    if (data_turn_tx_guard_ms_ > 0) {
+        data_turn_tx_guard_ms_ =
+            elapsed_ms >= data_turn_tx_guard_ms_ ? 0 : data_turn_tx_guard_ms_ - elapsed_ms;
+    }
+    // §RETX-PACING §1.3: tick the trough-pacing hold down BEFORE the
+    // runDeferredArqRefill() below, so an expiring hold releases the latched
+    // deferred refill in the SAME tick (the deferred-refill flags stay latched
+    // while the hold runs — no resubmission logic changes).
+    if (retx_pace_hold_ms_ > 0) {
+        retx_pace_hold_ms_ =
+            elapsed_ms >= retx_pace_hold_ms_ ? 0 : retx_pace_hold_ms_ - elapsed_ms;
+    }
+    if (turn_request_holdoff_ms_ > 0) {
+        turn_request_holdoff_ms_ =
+            elapsed_ms >= turn_request_holdoff_ms_ ? 0 : turn_request_holdoff_ms_ - elapsed_ms;
+    }
+    if (file_cancel_rx_drain_ms_ > 0) {
+        file_cancel_rx_drain_ms_ =
+            elapsed_ms >= file_cancel_rx_drain_ms_ ? 0 : file_cancel_rx_drain_ms_ - elapsed_ms;
+    }
+    if (file_cancel_reassert_ms_ > 0) {
+        file_cancel_reassert_ms_ =
+            elapsed_ms >= file_cancel_reassert_ms_ ? 0 : file_cancel_reassert_ms_ - elapsed_ms;
+    }
+    if (file_cancel_reassert_cooldown_ms_ > 0) {
+        file_cancel_reassert_cooldown_ms_ =
+            elapsed_ms >= file_cancel_reassert_cooldown_ms_
+                ? 0
+                : file_cancel_reassert_cooldown_ms_ - elapsed_ms;
+    }
+    if (turn_.localHolds() && turn_.peerRequested()) {
+        data_turn_contended_ms_ += elapsed_ms;
+    }
+}
+
+// Returns true when the peer's silence ended the session (link lost).
+bool Connection::tickPeerSilence(uint32_t elapsed_ms) {
+    // Receiver link supervision. A receiver owed more of a transfer by a peer it no
+    // longer hears needs a way out: after the sender's ABORT (or loss of the sender) its
+    // host would stay CONNECTED indefinitely (BUG-IRS-NEVER-NOTICES-LOST-PEER). Silence is no
+    // proof inside the sender's own retry budget - a deep fade lasts that long - so the
+    // link is declared lost only past it (peerSilentLinkLostMs). An idle session (nothing
+    // owed) is left to the hosts: no traffic there is no evidence either way.
+    ms_since_peer_heard_ = (ms_since_peer_heard_ > UINT32_MAX - elapsed_ms)
+                               ? UINT32_MAX
+                               : ms_since_peer_heard_ + elapsed_ms;
+    // The sender side too (BUG-ABORT-PEER-NOTICE-SLOW): a sender whose peer vanished
+    // (its host's ABORT, its radio off) would retry every frame max_retries times - ~12 min
+    // on MC-DPSK - and then, with move-epoch, stay CONNECTED and do it again for the next
+    // message. Either side owed an exchange and hearing nothing at all - no frame, no tone
+    // ACK, no sync - past peerSilentLinkLostMs() declares the link lost.
+    {
+        const bool peer_owes_data =
+            !turn_.localHolds() && !disconnect_teardown_active_ &&
+            (arq_.lastRxHadMoreData() || rx_reassembly_active_ ||
+             file_transfer_.getState() == FileTransferState::RECEIVING);
+        const bool we_await_ack =
+            !disconnect_teardown_active_ &&
+            (arq_.getTxInFlightBytes() > 0 ||
+             file_transfer_.getState() == FileTransferState::SENDING);
+        if ((peer_owes_data || we_await_ack) &&
+            ms_since_peer_heard_ >= peerSilentLinkLostMs()) {
+            LOG_MODEM(WARN,
+                      "Connection: link lost - nothing heard from %s for %u ms while %s "
+                      "(bound %u ms)",
+                      remote_call_.c_str(), ms_since_peer_heard_,
+                      we_await_ack ? "awaiting its ACK" : "it owed data",
+                      peerSilentLinkLostMs());
+            enterDisconnected("Link lost (peer silent)");
+            return true;
+        }
+    }
+    return false;
+}
+
+void Connection::tickYieldedTurnWait(uint32_t elapsed_ms) {
+    // While we've yielded and are waiting for the peer's first DATA burst, keep
+    // the decoder armed to COLD-acquire its full chirp+LTS anchor. Ordinary GUI
+    // message replies reverse the DATA turn too; this is therefore driven by the
+    // actual turn state, not the stronger half-duplex-interactive B2F policy.
+    // The one-shot armed on the yield-TURNOVER gets consumed in the gap (stray
+    // detect / warm-sync DEGRADED), so re-arm periodically until the peer's data
+    // actually arrives (turn_.yieldedWaitingForPeerData() clears). The peer
+    // force-fulls its first frame on turn-acquire, so this meets it (BUG-TNC-B2F-001).
+    // A yield waits for the peer's DATA (the B2F responder speaks first), but a peer with
+    // nothing to say never sends any and never hands the turn back: this station's own
+    // queued data would wait forever (BUG-TURN-YIELD-DEADLOCK). A peer with data starts it
+    // within one TURN_REQUEST
+    // cadence of our TURNOVER; past that, ask for the turn. A peer that does have data
+    // takes the request through the normal fair-budget path, so asking is harmless.
+    if (turn_.yieldedWaitingForPeerData() && !turn_.localHolds()) {
+        yielded_turn_wait_ms_ += elapsed_ms;
+        if (hasLocalDataWaitingForTurn() &&
+            yielded_turn_wait_ms_ >= turnRequestRetransmitMs()) {
+            LOG_MODEM(INFO,
+                      "Connection: peer sent no DATA %u ms after our TURNOVER; "
+                      "requesting the turn for %zu queued payload(s)",
+                      yielded_turn_wait_ms_, queued_payloads_.size());
+            turn_.setYieldedWaiting(false);
+            yielded_turn_wait_ms_ = 0;
+            turn_.setRequestPending(false);
+            turn_request_holdoff_ms_ = 0;
+            sendTurnRequestIfNeeded();
+        }
+    } else {
+        yielded_turn_wait_ms_ = 0;
+    }
+    if (turn_.yieldedWaitingForPeerData() &&
+        !turn_.localHolds() && on_full_ofdm_anchor_expected_) {
+        if (elapsed_ms >= interactive_anchor_rearm_ms_) {
+            interactive_anchor_rearm_ms_ = 400;
+            on_full_ofdm_anchor_expected_();
+        } else {
+            interactive_anchor_rearm_ms_ -= elapsed_ms;
+        }
+    }
+}
+
+void Connection::tickInteractiveFirstTurnYield(uint32_t elapsed_ms) {
+    // Interactive turnaround: the ISS with an empty TX buffer yields to the
+    // IRS so the B2F responder can send its SID. Fire once, ~1.5 s after connect.
+    if (half_duplex_interactive_ && is_initiator_ && !interactive_initiator_yield_done_) {
+        const bool ready = turn_.localHolds() && connected_time_ms_ >= 1500 &&
+                           data_turn_tx_guard_ms_ == 0 &&
+                           !hasLocalDataWaitingForTurn() && !file_transfer_.isBusy() &&
+                           arq_.isReadyToSend();
+        if (ready) {
+            // Force a full chirp+LTS anchor on this TURNOVER — it is our first OFDM
+            // frame after the MC-DPSK handshake, so the peer hasn't tracked our OFDM
+            // timing and a light preamble won't decode (BUG-TNC-B2F-001).
+            if (on_data_turn_acquired_) {
+                on_data_turn_acquired_();
+            }
+            auto turnover = v2::ControlFrame::makeTurnover(local_call_, remote_call_);
+            transmitFrame(turnover.serialize());
+            turn_.initiatorHandOver();
+            resetDataTurnFairness();
+            armDataTurnTxGuard(dataTurnControlGuardMs());
+            interactive_initiator_yield_done_ = true;
+            LOG_MODEM(INFO, "Connection: interactive ISS yielded first DATA turn to %s (B2F responder speaks first)",
+                      remote_call_.c_str());
+        } else {
+            interactive_yield_log_throttle_ms_ += elapsed_ms;
+            if (interactive_yield_log_throttle_ms_ >= 2000) {
+                interactive_yield_log_throttle_ms_ = 0;
+                LOG_MODEM(DEBUG, "Connection: interactive yield WAIT: turn=%d conn_ms=%u guard=%u data_waiting=%d file_busy=%d arq_ready=%d",
+                          turn_.localHolds() ? 1 : 0, connected_time_ms_, data_turn_tx_guard_ms_,
+                          hasLocalDataWaitingForTurn() ? 1 : 0, file_transfer_.isBusy() ? 1 : 0,
+                          arq_.isReadyToSend() ? 1 : 0);
+            }
+        }
+    }
+}
+
+void Connection::sendDueFileCancelConfirm() {
+    if (file_cancel_confirm_pending_ &&
+        data_turn_tx_guard_ms_ == 0 &&
+        arq_.isReadyToSend()) {
+        transmitFileCancelControl(" (confirm)");
+        file_cancel_confirm_pending_ = false;
+        armDataTurnTxGuard(fileCancelConfirmDataGuardMs());
+    }
+}
+
+// A station with data waiting asks for the turn, and asks again when the request goes
+// unanswered.
+void Connection::tickTurnRequest(uint32_t elapsed_ms) {
+    if (!turn_.localHolds() && hasLocalDataWaitingForTurn() && !turn_.requestPending()) {
+        sendTurnRequestIfNeeded();
+    }
+    if (!turn_.localHolds() && hasLocalDataWaitingForTurn() && turn_.requestPending()) {
+        if (elapsed_ms >= turn_request_retransmit_ms_) {
+            turn_.setRequestPending(false);
+            noteTurnRequestRetryDue();
+            sendTurnRequestIfNeeded(/*retry=*/true);
+        } else {
+            turn_request_retransmit_ms_ -= elapsed_ms;
+        }
+    }
+}
+
+// Returns true when the half-open timeout released the session.
+bool Connection::tickResponderHandshakeTimers(uint32_t elapsed_ms) {
+    // Responder fail-safe: after the initiator's CONNECT retry window, keep the
+    // responder quiet until a real post-CONNECT frame arrives. A duplicate
+    // CONNECT means the initiator is still in MC-DPSK setup, so do not mark
+    // the protocol handshake confirmed on a timer.
+    if (!is_initiator_ && !handshake_confirmed_ &&
+        responder_handshake_wait_ms_ > 0) {
+        if (elapsed_ms >= responder_handshake_wait_ms_) {
+            responder_handshake_wait_ms_ = 0;
+            LOG_MODEM(WARN,
+                      "Connection: Responder handshake still unconfirmed after initiator retry window; waiting for initiator frame");
+        } else {
+            responder_handshake_wait_ms_ -= elapsed_ms;
+        }
+    }
+    // HALF-OPEN TIMEOUT: a one-way CONNECT_ACK loss would leave the responder
+    // "Connected" indefinitely while the initiator has cleanly given up after its
+    // connect retries. If the handshake NEVER
+    // confirms — no classic frame, no burst group, nothing — the initiator is
+    // provably gone once its whole retry ladder (~340 s) has elapsed: release
+    // the session and return to listening. 240,000 ms > 6x the worst normal
+    // confirm time observed (~38 s) and inside the initiator give-up bound.
+    if (!is_initiator_ && !handshake_confirmed_) {
+        responder_half_open_ms_ += elapsed_ms;
+        responder_quiet_ms_ += elapsed_ms;
+        if (responder_half_open_ms_ >= 240000) {
+            LOG_MODEM(WARN,
+                      "Connection: handshake never confirmed %u ms after "
+                      "CONNECT_ACK — initiator presumed gone (one-way ACK "
+                      "loss); releasing the half-open session",
+                      responder_half_open_ms_);
+            enterDisconnected("handshake never confirmed (half-open timeout)");
+            return true;
+        }
+    } else {
+        responder_half_open_ms_ = 0;
+    }
+    return false;
+}
+
+void Connection::tickModeChangeRetry(uint32_t elapsed_ms) {
+    // Handle MODE_CHANGE timeout.
+    // BUG-MC-RETRY-SPURIOUS: the deadline HOLDS
+    // while our own TX is keyed — half-duplex means we cannot have decoded
+    // the peer's MC-ACK during our key-down, so wall time spent transmitting
+    // is not evidence of ACK loss. The MODE_CHANGE can ride the TAIL of a
+    // bundled data key-down (~10 s), which alone would eat most of a
+    // request-anchored deadline.
+    // Unwired provider (tests/headless) => the deadline always runs.
+    if (mode_change_pending_ && tx_active_provider_ && tx_active_provider_()) {
+        // keyed: hold the deadline (neither decrement nor fire)
+    } else if (mode_change_pending_) {
+        if (elapsed_ms >= mode_change_timeout_ms_) {
+            // A MODE_CHANGE retry is a new half-duplex key-down.  Even after
+            // its control-geometry deadline expires, never launch it over a
+            // reverse ACK (or any other inbound signal).  Poll again after the
+            // existing carrier-sense coalesce interval without consuming retry
+            // budget; an unwired provider keeps the headless/test behavior.
+            // Held at most one retry interval, as the handshake's retries are
+            // (INV-PING-LBT-001): a channel that never reads quiet is keyed over.
+            if (channel_busy_query_ && channel_busy_query_() &&
+                mode_change_busy_hold_ms_ < modeChangeRetryMs()) {
+                if (mode_change_busy_holding_) mode_change_busy_hold_ms_ += elapsed_ms;
+                mode_change_busy_holding_ = true;
+                mode_change_timeout_ms_ =
+                    connection_policy::kCarrierSenseSackCoalesceMs;
+                LOG_MODEM(DEBUG,
+                          "Connection: MODE_CHANGE retry due but channel busy; "
+                          "holding retry budget for %ums",
+                          mode_change_timeout_ms_);
+            } else {
+                if (mode_change_busy_holding_ &&
+                    mode_change_busy_hold_ms_ >= modeChangeRetryMs()) {
+                    LOG_MODEM(INFO,
+                              "Connection: channel read busy for a whole MODE_CHANGE "
+                              "retry interval (%u ms) - keying the retry over it",
+                              mode_change_busy_hold_ms_);
+                }
+                mode_change_busy_holding_ = false;
+                mode_change_busy_hold_ms_ = 0;
+                mode_change_retry_count_++;
+                if (mode_change_retry_count_ > MODE_CHANGE_MAX_RETRIES) {
+                    const bool startup_probe_control =
+                        pending_reason_ ==
+                            v2::ModeChangeReason::STARTUP_PROBE_TIMEOUT ||
+                        pending_reason_ ==
+                            v2::ModeChangeReason::STARTUP_PROBE_BEGIN;
+                    LOG_MODEM(WARN,
+                              "Connection: MODE_CHANGE ACK unresolved after %d retries; keeping current %s %s because peer ACK was not proven",
+                              MODE_CHANGE_MAX_RETRIES,
+                              modulationToString(data_modulation_),
+                              codeRateToString(data_code_rate_));
+                    mode_change_pending_ = false;
+                    mode_change_timeout_ms_ = 0;
+                    mode_change_retry_count_ = 0;
+                    pending_ladder_rung_id_ = LadderRungId::UNKNOWN;
+                    // Old-geometry timeout intents were suspended while the
+                    // synchronized exchange owned egress. The peer never confirmed
+                    // the switch, so make those exact live slots promptly eligible
+                    // again at the retained geometry.
+                    if (startup_probe_control) {
+                        // For BEGIN, the peer may already have applied R2/3 even
+                        // though every ACK was lost; for TIMEOUT, resuming these
+                        // intents would put a second unACKed target group on air.
+                        // In both cases peer geometry is ambiguous. If robust
+                        // control diversity cannot synchronize the episode, reset
+                        // the session instead of resuming split-rung DATA.
+                        LOG_MODEM(ERROR,
+                                  "Connection: startup-probe control could not "
+                                  "be confirmed; refusing ambiguous DATA intents "
+                                  "and disconnecting (reason=%u)",
+                                  pending_reason_);
+                        disconnect();
+                    } else {
+                        arq_.resumeDeferredTimeoutRetransmits(/*timeout_ms=*/1);
+                        runDeferredArqRefill();
+                    }
+                } else {
+                    LOG_MODEM(WARN, "Connection: MODE_CHANGE timeout, retrying (%d/%d)",
+                              mode_change_retry_count_, MODE_CHANGE_MAX_RETRIES);
+                    // Resend MODE_CHANGE with same parameters (incl. CW)
+                    auto frame = v2::ControlFrame::makeModeChange(local_call_, remote_call_,
+                                                                   mode_change_seq_, pending_modulation_,
+                                                                   pending_code_rate_, pending_snr_db_,
+                                                                   pending_fading_index_,
+                                                                   pending_reason_,
+                                                                   pending_cw_count_,
+                                                                   pending_ladder_rung_id_);
+                    transmitFrame(frame.serialize());
+                    mode_change_timeout_ms_ = modeChangeRetryMs();
+                }
+            }
+        } else {
+            mode_change_timeout_ms_ -= elapsed_ms;
+        }
+    }
+}
+
+// The rung fallbacks and the waveform follow, the ARQ tick, then the decisions that act on its
+// timeouts and the next egress.
+void Connection::tickArqRound(uint32_t elapsed_ms) {
+    maybeFallBackMcDpskRungOnTimeout(elapsed_ms);
+    // Waveform follow: the spell clocks and the sender's first-burst timeout - before the
+    // ARQ tick resends anything.
+    tickWaveformFollow(elapsed_ms);
+    maybeAbandonCrossingOnTimeout(elapsed_ms);
+    arq_tick_in_progress_ = true;
+    arq_.tick(elapsed_ms);
+    arq_tick_in_progress_ = false;
+    if (drainDeferredArqFailureAbort() &&
+        state_ != ConnectionState::CONNECTED) {
+        return;
+    }
+    handleLatentStartupProbeTimeoutRollback();
+
+    // Waveform follow first: with a waveform below OFDM available, rounds without
+    // progress cross to it instead of escaping to another OFDM rung.
+    maybeCrossDownOnCollapse();
+    maybeEscapeStuckFrame();
+    // The timeout batch was serialized by ARQ before these escape decisions, but
+    // has not gone on air. Commit it only if the rung/geometry is still current;
+    // otherwise the mode-change refill owns the next physical turn.
+    flushStagedArqTimeoutBatch();
+    maybeYieldDataTurn();
+    runDeferredArqRefill();
+    sendNextQueuedPayloadIfReady();
+}
+
+// DISCONNECTING: the close's own DISCONNECT retries and hard timeout, or the mutual-close grace.
+void Connection::tickDisconnecting(uint32_t elapsed_ms) {
+    // Mutual close: once the peer's own DISCONNECT is decoded, its close
+    // intent is conclusive. Keep its ACK alive for one responder grace
+    // window and suppress our phase-locked local DISCONNECT retries.
+    if (close_.grace) {
+        (void)tickDisconnectResponderGrace(elapsed_ms);
+        return;
+    }
+    if (elapsed_ms >= timeout_remaining_ms_) {
+        LOG_MODEM(INFO, "Connection: Disconnect timeout, forcing disconnect");
+        enterDisconnected("Disconnect timeout");
+    } else {
+        timeout_remaining_ms_ -= elapsed_ms;
+
+        // Retransmit DISCONNECT periodically (fading can lose the frame)
+        if (elapsed_ms >= close_.retransmit_ms) {
+            const uint32_t response_window_ms =
+                disconnectRetryIntervalMs();
+            if (close_.retry_count >= DISCONNECT_MAX_RETRIES ||
+                close_.disconnect_frame.empty()) {
+                close_.retransmit_ms = timeout_remaining_ms_;
+            } else if (timeout_remaining_ms_ <= response_window_ms) {
+                // The hard timeout wins ties. Never launch a request that
+                // cannot retain one complete physical response window.
+                LOG_MODEM(INFO,
+                          "Connection: Suppressing late DISCONNECT retry "
+                          "(%ums remain, %ums response window required)",
+                          timeout_remaining_ms_, response_window_ms);
+                close_.retry_count = DISCONNECT_MAX_RETRIES;
+                close_.retransmit_ms = timeout_remaining_ms_;
+            } else if ((tx_active_provider_ && tx_active_provider_()) ||
+                       (channel_busy_query_ && channel_busy_query_())) {
+                // A due retry is a new half-duplex key-down. Poll without
+                // consuming retry budget rather than transmitting over an
+                // ACK or an already-running local waveform.
+                close_.retransmit_ms =
+                    connection_policy::kCarrierSenseSackCoalesceMs;
+                LOG_MODEM(DEBUG,
+                          "Connection: DISCONNECT retry due but channel/TX "
+                          "busy; polling in %ums without spending budget",
+                          close_.retransmit_ms);
+            } else {
+                close_.retry_count++;
+                LOG_MODEM(INFO, "Connection: Retransmitting DISCONNECT (%d/%d)",
+                          close_.retry_count, DISCONNECT_MAX_RETRIES);
+                // The link-control plan (link_control_plan.hpp): R5 an unanswered MC-DPSK close
+                // steps one rung down (BUG-MCDPSK-CLOSE-STUCK-ON-UNPROVEN-RUNG); R4 the last
+                // useful retry of an OFDM session rides MC-DPSK, which the peer's dual-listen
+                // listener decodes 10+ dB below OFDM (BUG-DISCONNECT-LOST-IN-FADE).
+                ControlEvent retry_event;
+                retry_event.kind = ControlKind::DisconnectRetry;
+                retry_event.retry_count = close_.retry_count;
+                retry_event.useful_retry_count = disconnectUsefulRetryCount();
+                const ControlTxPlan retry_plan = planControlTx(linkFacts(), retry_event);
+                if (retry_plan.step_down_to != Modulation::AUTO) {
+                    LOG_MODEM(INFO, "Connection: MC-DPSK close retry steps down %s -> %s",
+                              modulationToString(data_modulation_),
+                              modulationToString(retry_plan.step_down_to));
+                    data_modulation_ = retry_plan.step_down_to;
+                    notifyDataModeChanged(measured_snr_db_, wireFadingIndex(),
+                                          /*snr_is_wire=*/false);
+                }
+                if (retry_plan.robust_once && on_robust_control_once_) {
+                    LOG_MODEM(INFO, "Connection: last DISCONNECT retry on the robust "
+                                    "waveform (MC-DPSK)");
+                    on_robust_control_once_(retry_plan.robust_mod);
+                }
+                transmitFrame(close_.disconnect_frame);
+                // For the rung this copy actually rides (a step down lengthens the frame).
+                close_.retransmit_ms = disconnectRetryIntervalMs();
+            }
+        } else {
+            close_.retransmit_ms -= elapsed_ms;
+        }
     }
 }
 

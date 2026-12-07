@@ -225,7 +225,6 @@ void Connection::maybeObeyMcDpskRungCommand(uint8_t command_word, uint8_t group_
 bool Connection::waveformFollowActive() const {
     const uint8_t mc = connection_policy::modeToCapabilityBit(WaveformMode::MC_DPSK);
     const uint8_t ofdm = connection_policy::modeToCapabilityBit(WaveformMode::OFDM_CHIRP);
-    const char* lock = std::getenv("ULTRA_LOCK_RATE");
     // The crossing commands are the receiver authority's rung word.
     return waveform_follow_allowed_ && state_ == ConnectionState::CONNECTED && !disconnect_teardown_active_ &&
            (negotiated_mode_ == WaveformMode::MC_DPSK ||
@@ -234,7 +233,7 @@ bool Connection::waveformFollowActive() const {
            // are not in CONNECT_ACK), and a peer that cannot follow does not obey - the probation
            // then returns the end that commanded.
            (config_.mode_capabilities & mc) != 0 && (config_.mode_capabilities & ofdm) != 0 &&
-           !environmentForcesDataProfile() && !(lock != nullptr && std::atoi(lock) != 0);
+           !environmentForcesDataProfile() && !operatorLocksRate();
 }
 
 Connection::SessionPick Connection::sessionLadderPick() const {

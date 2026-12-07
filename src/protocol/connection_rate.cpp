@@ -50,8 +50,7 @@ bool Connection::rateAdaptationActive() const {
     // the latent startup probe.  Keep the live env check too so a force applied while
     // connected fails closed; an invalid value is AUTO and does not freeze anything.
     if (!latent_startup_probe_allowed_ || environmentForcesDataProfile()) return false;
-    const char* l = std::getenv("ULTRA_LOCK_RATE");
-    if (l != nullptr && std::atoi(l) != 0) return false;  // operator pin always wins
+    if (operatorLocksRate()) return false;  // operator pin always wins
     // Connected wideband and narrowband OFDM adapt (the fade-riding ladder).
     // MC-DPSK has its own rung commands.
     return ofdmRateLadderActive();

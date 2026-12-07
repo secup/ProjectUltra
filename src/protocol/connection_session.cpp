@@ -154,17 +154,11 @@ void Connection::acceptCall() {
     // Experiment knob: ULTRA_MAX_OFDM_RATE caps both the initial selection AND the
     // adaptive climb at the given code rate (stronger FEC -> fewer drop-on-timeout
     // cascades). No-op when the env is unset.
-    if (const char* env = std::getenv("ULTRA_MAX_OFDM_RATE")) {
-        const std::string s(env);
-        const CodeRate cap = (s == "R1_2" || s == "r1_2") ? CodeRate::R1_2
-                           : (s == "R2_3" || s == "r2_3") ? CodeRate::R2_3
-                           : (s == "R3_4" || s == "r3_4") ? CodeRate::R3_4
-                           : CodeRate::AUTO;  // anything else = no cap (AUTO sentinel)
-        if (cap != CodeRate::AUTO && rec_rate > cap) {
-            LOG_MODEM(INFO, "Connection: ULTRA_MAX_OFDM_RATE cap %s -> %s",
-                      codeRateToString(rec_rate), codeRateToString(cap));
-            rec_rate = cap;
-        }
+    if (const CodeRate cap = operatorMaxOfdmRate();
+        cap != CodeRate::AUTO && rec_rate > cap) {
+        LOG_MODEM(INFO, "Connection: ULTRA_MAX_OFDM_RATE cap %s -> %s",
+                  codeRateToString(rec_rate), codeRateToString(cap));
+        rec_rate = cap;
     }
 
     // ULTRA_FORCE_DATA_MOD/RATE is an exact operator profile, while ULTRA_MAX_OFDM_RATE is only an

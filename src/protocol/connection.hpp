@@ -1773,12 +1773,61 @@ private:
 
     // Internal handlers for v2 frames
     void handleConnect(const v2::ConnectFrame& frame, const std::string& src_call);
+    // handleConnect's steps (connection_handlers.cpp). An answered CONNECT's working set: the
+    // handshake's reading and the forces (readConnectEntryInputs), then the entry pick the later
+    // steps build from them.
+    struct ConnectEntryPick {
+        float snr_db = 0.0f;
+        float entry_fading = 0.0f;
+        SNRSource snr_source = SNRSource::NONE;
+        float selection_snr_db = 0.0f;
+        float ofdm_selection_snr_db = 0.0f;
+        float rate_fading = 0.0f;
+        Modulation forced_mod = Modulation::AUTO;  // the CONNECT's force
+        CodeRate forced_rate = CodeRate::AUTO;
+        Modulation environment_forced_mod = Modulation::AUTO;  // this station's environment force
+        CodeRate environment_forced_rate = CodeRate::AUTO;
+        bool environment_forced_rung = false;
+        connection_policy::LadderRung selected_rung;
+        bool ladder_selected = false;
+        // The entry pick (pickConnectEntryRung; commitConnectEntryMode settles the rung id).
+        Modulation rec_mod = Modulation::AUTO;
+        CodeRate rec_rate = CodeRate::AUTO;
+        LadderRungId rung_id = LadderRungId::UNKNOWN;
+        bool forced_rung = false;
+    };
+    bool admitInboundConnect(const v2::ConnectFrame& frame, const std::string& src_call);
+    void answerConnect(const v2::ConnectFrame& frame, const std::string& src_call,
+                       uint8_t remote_caps, WaveformMode remote_pref);
+    ConnectEntryPick readConnectEntryInputs(const v2::ConnectFrame& frame, uint8_t remote_caps,
+                                            WaveformMode remote_pref);
+    void negotiateConnectWaveform(const ConnectEntryPick& p, uint8_t remote_caps,
+                                  WaveformMode remote_pref);
+    void pickConnectEntryRung(ConnectEntryPick& p);
+    void commitConnectEntryMode(const v2::ConnectFrame& frame, ConnectEntryPick& p);
+    void sendConnectAck(const v2::ConnectFrame& frame, const std::string& src_call,
+                        const ConnectEntryPick& p);
     void handleConnectAck(const v2::ConnectFrame& frame, const std::string& src_call);
     void handleConnectNak(const v2::ConnectFrame& frame, const std::string& src_call);
     void handleDisconnect(const v2::ControlFrame& frame, const std::string& src_call);
     // Service the responder ACK/grace window in both CONNECTED and crossed-close
     // DISCONNECTING states. Returns true when the grace completes the session.
     bool tickDisconnectResponderGrace(uint32_t elapsed_ms);
+    // tick()'s per-state steps (connection.cpp). tickConnected runs the CONNECTED stages in
+    // order; a stage returning true ended the session, and the tick stops there.
+    void tickProbing(uint32_t elapsed_ms);
+    void tickConnecting(uint32_t elapsed_ms);
+    void tickConnected(uint32_t elapsed_ms);
+    void tickConnectedHoldTimers(uint32_t elapsed_ms);
+    bool tickPeerSilence(uint32_t elapsed_ms);
+    void tickYieldedTurnWait(uint32_t elapsed_ms);
+    void tickInteractiveFirstTurnYield(uint32_t elapsed_ms);
+    void sendDueFileCancelConfirm();
+    void tickTurnRequest(uint32_t elapsed_ms);
+    bool tickResponderHandshakeTimers(uint32_t elapsed_ms);
+    void tickModeChangeRetry(uint32_t elapsed_ms);
+    void tickArqRound(uint32_t elapsed_ms);
+    void tickDisconnecting(uint32_t elapsed_ms);
     void setDisconnectTeardownActive(bool active);
     static bool isDisconnectTeardownWireFrame(const Bytes& frame_data);
     bool isAllowedDisconnectTeardownRx(const v2::HeaderInfo& header) const;

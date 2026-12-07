@@ -439,6 +439,25 @@ inline bool environmentForcesDataProfile() {
     return forcedDataProfileFromEnvironment().forced();
 }
 
+// ULTRA_LOCK_RATE: a non-zero value pins the negotiated rate for the QSO. Read live on every
+// call (never cached): a lock applied while connected takes effect.
+inline bool operatorLocksRate() {
+    const char* lock = std::getenv("ULTRA_LOCK_RATE");
+    return lock != nullptr && std::atoi(lock) != 0;
+}
+
+// ULTRA_MAX_OFDM_RATE: the operator's ceiling on the automatic OFDM code rate (R1_2, R2_3 or
+// R3_4, either case). CodeRate::AUTO = no cap (unset or anything else). Read live on every call.
+inline CodeRate operatorMaxOfdmRate() {
+    const char* env = std::getenv("ULTRA_MAX_OFDM_RATE");
+    if (env == nullptr) return CodeRate::AUTO;
+    const std::string s(env);
+    return (s == "R1_2" || s == "r1_2") ? CodeRate::R1_2
+         : (s == "R2_3" || s == "r2_3") ? CodeRate::R2_3
+         : (s == "R3_4" || s == "r3_4") ? CodeRate::R3_4
+         : CodeRate::AUTO;  // anything else = no cap (AUTO sentinel)
+}
+
 // The first coherent group runs at QPSK R1/2 (capRxAuthorityInitialRung). At 20-25 dB the
 // QPSK R1/2 first group supports the pick in 243/243 GUI sessions (at ~3-5 s per session,
 // BUG-ENTRY-PROBE-COST); on the rig, MPG@20 transfers starting at R3/4 leave every first

@@ -86,15 +86,14 @@ namespace protocol {
 // Absolute canonical-rung ceiling promised by ULTRA_MAX_OFDM_RATE. Passing this value
 // into best() keeps its argmax and the startup exploration under the same operator ceiling.
 inline uint8_t latentConfiguredRungCeiling() {
-    const char* env = std::getenv("ULTRA_MAX_OFDM_RATE");
-    if (env == nullptr) return kRungIdxNone;
-    if (std::strcmp(env, "R1_2") == 0 || std::strcmp(env, "r1_2") == 0) {
+    const CodeRate cap = operatorMaxOfdmRate();
+    if (cap == CodeRate::R1_2) {
         return kRungIdxQpskR12;
     }
-    if (std::strcmp(env, "R2_3") == 0 || std::strcmp(env, "r2_3") == 0) {
+    if (cap == CodeRate::R2_3) {
         return kRungIdxQpskR23;
     }
-    if (std::strcmp(env, "R3_4") == 0 || std::strcmp(env, "r3_4") == 0) {
+    if (cap == CodeRate::R3_4) {
         return kRungIdxQpskR34;
     }
     return kRungIdxNone;
@@ -110,9 +109,7 @@ inline bool latentStartupProbeAllowedByOperator() {
     // Merely exporting an empty or misspelled variable does not force the selector,
     // so it must not silently freeze the closed-loop controller either.
     if (environmentForcesDataProfile()) return false;
-    if (const char* lock = std::getenv("ULTRA_LOCK_RATE")) {
-        if (std::atoi(lock) != 0) return false;
-    }
+    if (operatorLocksRate()) return false;
     return true;
 }
 

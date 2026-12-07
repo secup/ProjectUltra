@@ -669,6 +669,13 @@ private:
     void transmitDataBatch(const std::vector<Bytes>& frames);
     void handleDataFrame(const v2::DataFrame& frame);
     bool handleAckFrame(const v2::ControlFrame& frame);
+    // handleAckFrame's steps. ackAdmissible: false (reason counted) for an ACK from another era,
+    // stale, implausibly far ahead, or acking a seq never sent. The two retire steps add the
+    // frames they confirm to ack_progress_frames.
+    bool ackAdmissible(uint16_t seq, uint32_t bitmap, uint8_t ack_epoch);
+    void retireCumulativelyAckedFrames(uint16_t seq, int& ack_progress_frames);
+    void markSackedFrames(uint32_t bitmap, int& ack_progress_frames);
+    void maybeFastRetransmitBaseHole(uint16_t seq, uint32_t bitmap);
     void handleNackFrame(const v2::ControlFrame& frame);
 
     void retransmitFrame(size_t slot,

@@ -912,6 +912,80 @@ bool SelectiveRepeatARQ::handleAckFrame(const v2::ControlFrame& frame) {
             << " in_flight=" << tx_in_flight_;
         ultra::phyDiagLine(oss.str());
     }
+    if (!ackAdmissible(seq, bitmap, ack_epoch)) {
+        return false;
+    }
+
+    // Count protocol-valid SACKs only. Rejected stale/future/epoch/fabricated ACKs
+    // already have an exclusive reason counter above and must not inflate the accepted
+    // SACK total. A support-valid duplicate still counts as received; the dedup counter
+    // below records that its protocol effects were suppressed.
+    stats_.sacks_received++;
+
+    // ACK-repeat dedup guard: suppress clustered duplicate ACKs carrying
+    // identical cumulative+bitmap information.
+    if (arq_policy::shouldSuppressDuplicateAck(
+            last_ack_signature_valid_, ack_dedup_timer_ms_, last_ack_seq_,
+            last_ack_bitmap_, seq, bitmap)) {
+        stats_.duplicate_acks_ignored++;
+        LOG_MODEM(INFO, "SR-ARQ: Duplicate ACK seq=%d bitmap=0x%08X suppressed", seq, bitmap);
+        if (ultra::phyDiagnosticsEnabled()) {
+            std::ostringstream oss;
+            oss << "event=arq_ack_ignore"
+                << " local=" << local_call_
+                << " ack_seq=" << seq
+                << " reason=duplicate"
+                << " tx_base=" << tx_base_seq_
+                << " bitmap=0x" << std::hex << bitmap << std::dec;
+            ultra::phyDiagLine(oss.str());
+        }
+        return true;
+    }
+    last_ack_signature_valid_ = true;
+    last_ack_seq_ = seq;
+    last_ack_bitmap_ = bitmap;
+    ack_dedup_timer_ms_ = arq_policy::ackDedupWindowMs(ack_dedup_basis_ms_);
+
+    // §RETX-PACING §1.1: forward progress of THIS (fresh — the dedup/stale/future guards
+    // above returned already) ack = frames retired by base advance + newly-set SACK bits.
+    int ack_progress_frames = 0;
+
+    // --- Cumulative ACK: advance base past all frames up to seq ---
+    uint16_t base_before_ack = tx_base_seq_;
+    retireCumulativelyAckedFrames(seq, ack_progress_frames);
+    notifyTXBaseAdvanced(base_before_ack);
+
+    // --- Positive-only SACK bitmap: mark frames the receiver confirms it HAS ---
+    markSackedFrames(bitmap, ack_progress_frames);
+
+    // Publish the round outcome (consumed once per round boundary by the Connection).
+    last_ack_progress_frames_ = ack_progress_frames;
+
+    maybeFastRetransmitBaseHole(seq, bitmap);
+
+    // Reset hole and fast-retransmit guards when base advances (new gap context).
+    if (tx_base_seq_ != base_before_ack) {
+        for (size_t i = 0, n = txSpan(); i < n; i++) {
+            size_t slot = seqToSlot((tx_base_seq_ + i) & 0xFFFF);
+            tx_window_[slot].hole_ack_count = 0;
+            tx_window_[slot].fast_retx_count = 0;
+            tx_window_[slot].fast_retx_cooldown_ms = 0;
+            tx_window_[slot].hole_probe_armed = false;
+            tx_window_[slot].hole_probe_timer_ms = 0;
+            tx_window_[slot].hole_probe_count = 0;
+        }
+    }
+    // A fresh ACK is a heard round: every frame still outstanding after it was missing from what
+    // the peer received (half-duplex bursts resend every hole in the next burst).
+    for (auto& slot : tx_window_) {
+        if (slot.active && !slot.acked) {
+            ++slot.heard_miss_count;
+        }
+    }
+    return true;
+}
+
+bool SelectiveRepeatARQ::ackAdmissible(uint16_t seq, uint32_t bitmap, uint8_t ack_epoch) {
     // MOVE-EPOCH gate (before the seq-space guards: seq comparisons are meaningless
     // across eras). An epoch-mismatched ACK was formed against a pre-abort seq grid —
     // crediting it against the re-gridded frames is exactly the phantom-retire
@@ -1000,43 +1074,10 @@ bool SelectiveRepeatARQ::handleAckFrame(const v2::ControlFrame& frame) {
             return false;
         }
     }
+    return true;
+}
 
-    // Count protocol-valid SACKs only. Rejected stale/future/epoch/fabricated ACKs
-    // already have an exclusive reason counter above and must not inflate the accepted
-    // SACK total. A support-valid duplicate still counts as received; the dedup counter
-    // below records that its protocol effects were suppressed.
-    stats_.sacks_received++;
-
-    // ACK-repeat dedup guard: suppress clustered duplicate ACKs carrying
-    // identical cumulative+bitmap information.
-    if (arq_policy::shouldSuppressDuplicateAck(
-            last_ack_signature_valid_, ack_dedup_timer_ms_, last_ack_seq_,
-            last_ack_bitmap_, seq, bitmap)) {
-        stats_.duplicate_acks_ignored++;
-        LOG_MODEM(INFO, "SR-ARQ: Duplicate ACK seq=%d bitmap=0x%08X suppressed", seq, bitmap);
-        if (ultra::phyDiagnosticsEnabled()) {
-            std::ostringstream oss;
-            oss << "event=arq_ack_ignore"
-                << " local=" << local_call_
-                << " ack_seq=" << seq
-                << " reason=duplicate"
-                << " tx_base=" << tx_base_seq_
-                << " bitmap=0x" << std::hex << bitmap << std::dec;
-            ultra::phyDiagLine(oss.str());
-        }
-        return true;
-    }
-    last_ack_signature_valid_ = true;
-    last_ack_seq_ = seq;
-    last_ack_bitmap_ = bitmap;
-    ack_dedup_timer_ms_ = arq_policy::ackDedupWindowMs(ack_dedup_basis_ms_);
-
-    // §RETX-PACING §1.1: forward progress of THIS (fresh — the dedup/stale/future guards
-    // above returned already) ack = frames retired by base advance + newly-set SACK bits.
-    int ack_progress_frames = 0;
-
-    // --- Cumulative ACK: advance base past all frames up to seq ---
-    uint16_t base_before_ack = tx_base_seq_;
+void SelectiveRepeatARQ::retireCumulativelyAckedFrames(uint16_t seq, int& ack_progress_frames) {
     // tx_base_seq_ != tx_next_seq_: structural invariant — the cumulative walk can
     // never advance base PAST the highest seq ever sent, whatever the ack claims
     // (a fabricated base past tx_next would split the window unhealably: every real
@@ -1072,9 +1113,9 @@ bool SelectiveRepeatARQ::handleAckFrame(const v2::ControlFrame& frame) {
         }
         tx_base_seq_ = (tx_base_seq_ + 1) & 0xFFFF;
     }
-    notifyTXBaseAdvanced(base_before_ack);
+}
 
-    // --- Positive-only SACK bitmap: mark frames the receiver confirms it HAS ---
+void SelectiveRepeatARQ::markSackedFrames(uint32_t bitmap, int& ack_progress_frames) {
     if (bitmap != 0) {
         bool any_sacked = false;
         for (int i = 0; i < 32 && i < static_cast<int>(txSpan()); i++) {
@@ -1095,10 +1136,9 @@ bool SelectiveRepeatARQ::handleAckFrame(const v2::ControlFrame& frame) {
             advanceTXWindow();
         }
     }
+}
 
-    // Publish the round outcome (consumed once per round boundary by the Connection).
-    last_ack_progress_frames_ = ack_progress_frames;
-
+void SelectiveRepeatARQ::maybeFastRetransmitBaseHole(uint16_t seq, uint32_t bitmap) {
     // --- Hole-based fast retransmit for base gap frame ---
     // Trigger: ACK aligned to base (seq == tx_base-1), bit0=0, any higher bit set.
     // This means the receiver is missing the base frame but has later frames.
@@ -1177,27 +1217,6 @@ bool SelectiveRepeatARQ::handleAckFrame(const v2::ControlFrame& frame) {
             }
         }
     }
-
-    // Reset hole and fast-retransmit guards when base advances (new gap context).
-    if (tx_base_seq_ != base_before_ack) {
-        for (size_t i = 0, n = txSpan(); i < n; i++) {
-            size_t slot = seqToSlot((tx_base_seq_ + i) & 0xFFFF);
-            tx_window_[slot].hole_ack_count = 0;
-            tx_window_[slot].fast_retx_count = 0;
-            tx_window_[slot].fast_retx_cooldown_ms = 0;
-            tx_window_[slot].hole_probe_armed = false;
-            tx_window_[slot].hole_probe_timer_ms = 0;
-            tx_window_[slot].hole_probe_count = 0;
-        }
-    }
-    // A fresh ACK is a heard round: every frame still outstanding after it was missing from what
-    // the peer received (half-duplex bursts resend every hole in the next burst).
-    for (auto& slot : tx_window_) {
-        if (slot.active && !slot.acked) {
-            ++slot.heard_miss_count;
-        }
-    }
-    return true;
 }
 
 void SelectiveRepeatARQ::handleNackFrame(const v2::ControlFrame& frame) {
