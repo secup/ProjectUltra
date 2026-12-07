@@ -112,14 +112,46 @@ tools/replay_corpus.sh --build ../PU-refactor/build --out /tmp/fp_new
 tools/replay_corpus.sh --compare /tmp/fp_main /tmp/fp_new          # exit 1 on any difference
 ```
 
-`OUT/<case>/<station>.fp` is the decoded frame sequence in decode order, one line per frame:
-waveform/modulation/rate, frame type, sequence, CRC-ok, burst group/member, codeword counts, sizes and
-an FNV-1a 64 hash of the frame bytes. Times, SNR, CFO, EVM and every other float stay out (they are in
-`<station>.json` and `<station>.replay.log` next to it). `-j N` runs N replays at once (default 2,
-niced); a 900-second bundle replays in about a minute.
+`OUT/<case>/<station>.fp` has two parts. First the decoded frame sequence in decode order, one line
+per frame: waveform/modulation/rate, frame type, sequence, CRC-ok, burst group/member, codeword counts,
+sizes and an FNV-1a 64 hash of the frame bytes (a tone ACK the monitor decoded is a `TONE_ACK` /
+`TONE_NACK` line there, its hash over the payload fields (all but the rung command), the symbol length
+and the corrected-block count). Then, since 2026-12-07, the tone-ACK monitor's detections in
+detection order - every integer field of `ToneBurstAckDetection`, the JSON's `tone_ack_detections`
+array - one `tone_ack` line each:
 
-`--compare` reports SAME / DIFF / MISSING per bundle, with the first differing lines. A difference
-means the two builds decode some recorded audio differently: read both `replay.log`s at that frame.
+```
+# tone_ack_detections=8
+# tone_ack  idx  stream_offset  type  group_seq  frame_mask  rate_hint  rung_cmd  drive_advisory  move_epoch  symbol_ms  hamming_corrected
+tone_ack    3    6748585        NACK  0          0xF140      6          1         1               1           100        3
+```
+
+(tab-separated). `stream_offset` is the burst's first Costas sample, counted in samples fed to the
+detecting decoder's monitor (each dual-listen decoder counts its own feed): a detector change that
+finds the same ACK at another position, at another rung or with other corrected blocks shows there,
+field by field. A detection carries no diversity flag (the band plan sets it: wideband diversity,
+500 Hz none; the frame line's mode names the waveform).
+
+Times, SNR, CFO, EVM, the tone ACK's peak, noise ratio and symbol confidence and every other float
+stay out (they are in `<station>.json` and `<station>.replay.log` next to it; the JSON's
+`tone_ack_detections` also carry the replay time the monitor reported each one at). `-j N` runs N
+replays at once (default 2, niced); a 900-second bundle replays in about a minute.
+
+`--compare` reports SAME (with the bundle's frame and tone-ACK counts) / DIFF / MISSING per bundle,
+with the first differing lines. A DIFF names the part that moved - frames, tone ACKs or both - and a
+side fingerprinted before the tone-ACK section existed. A difference means the two builds decode some
+recorded audio differently: read both `replay.log`s at that frame. To hold a new set against an older
+one on the frames alone, drop the section: `grep -v -e '^tone_ack' -e '^# tone_ack' X.fp`.
+
+What the tone-ACK section can prove: only the station that SENT the file arms its monitor, so every
+detection is in an `alpha.fp`. The corpus as of 2026-12-07 (32 bundles) holds 66 (8 in each MC-DPSK case, 3-5
+in each 500 Hz case, 2-5 in each wideband case; 64 ACKs and 2 NACKs; at 12 / 25 / 50 / 100 / 200 ms
+symbols 21 / 12 / 12 / 8 / 13; 2 with Hamming-corrected blocks) and 5 armed windows that expired
+undetected. The replay installs no acceptance predicate and no in-flight span (both are protocol
+state), so the detector's candidate floor stays at its widest-span value and no candidate is ever
+rejected by the predicate; no candidate was dropped as preceding its arm or as a stream regression.
+Those paths of the monitor are not covered by the corpus: prove a change to them with the unit
+tests.
 
 ## Determinism and its limits
 

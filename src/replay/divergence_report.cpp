@@ -332,6 +332,22 @@ void jsonFrame(std::ostringstream& out, const FrameObservation& frame) {
     out << "}";
 }
 
+void jsonToneAck(std::ostringstream& out, const ToneAckObservation& ack) {
+    out << "{";
+    out << "\"t_ms\":" << ack.t_ms;
+    out << ",\"stream_offset\":" << ack.stream_offset;
+    out << ",\"type\":\"" << (ack.nack ? "NACK" : "ACK") << "\"";
+    out << ",\"group_seq\":" << ack.group_seq;
+    out << ",\"frame_mask\":" << ack.frame_mask;
+    out << ",\"rate_hint\":" << ack.rate_hint;
+    out << ",\"rung_cmd\":" << ack.rung_cmd;
+    out << ",\"drive_advisory\":" << ack.drive_advisory;
+    out << ",\"move_epoch\":" << ack.move_epoch;
+    out << ",\"symbol_ms\":" << ack.symbol_ms;
+    out << ",\"hamming_corrected_blocks\":" << ack.hamming_corrected_blocks;
+    out << "}";
+}
+
 } // namespace
 
 DivergenceReport compareTimelines(const ParsedTimeline& live,
@@ -344,6 +360,7 @@ DivergenceReport compareTimelines(const ParsedTimeline& live,
     report.summary.live_frames = live.live_frames.size();
     report.summary.replay_frames = replay.frames.size();
     report.replay_frames = replay.frames;
+    report.tone_ack_detections = replay.tone_acks;
 
     size_t unkeyed_live = 0;
     size_t unkeyed_replay = 0;
@@ -453,6 +470,7 @@ std::string renderTextReport(const DivergenceReport& report) {
     out << "Divergent:            " << s.divergent << "\n";
     out << "Live-only:            " << s.live_only << "\n";
     out << "Replay-only sync:     " << s.replay_only << "\n";
+    out << "Tone-ACK detections:  " << report.tone_ack_detections.size() << "\n";
     if (s.unkeyed_live || s.unkeyed_replay) {
         out << "Unkeyed frames:       live " << s.unkeyed_live
             << ", replay " << s.unkeyed_replay
@@ -537,6 +555,16 @@ std::string renderJsonReport(const DivergenceReport& report) {
         out << "    ";
         jsonFrame(out, report.replay_frames[i]);
         if (i + 1 != report.replay_frames.size()) {
+            out << ",";
+        }
+        out << "\n";
+    }
+    out << "  ],\n";
+    out << "  \"tone_ack_detections\": [\n";
+    for (size_t i = 0; i < report.tone_ack_detections.size(); ++i) {
+        out << "    ";
+        jsonToneAck(out, report.tone_ack_detections[i]);
+        if (i + 1 != report.tone_ack_detections.size()) {
             out << ",";
         }
         out << "\n";

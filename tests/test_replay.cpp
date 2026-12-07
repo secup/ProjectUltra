@@ -205,6 +205,36 @@ void test_clean_session_matches_exactly() {
           "text report should include exact match count");
 }
 
+void test_json_lists_tone_ack_detections() {
+    // tools/replay_corpus.sh fingerprints the "tone_ack_detections" array field by field.
+    auto live = liveWith({frame(17, 4)});
+    auto replay = replayWith({frame(17, 4)});
+    ultra::replay::ToneAckObservation ack;
+    ack.t_ms = 72572;
+    ack.stream_offset = 3141117;
+    ack.nack = true;
+    ack.group_seq = 5;
+    ack.frame_mask = 0xF140;
+    ack.rate_hint = 3;
+    ack.rung_cmd = 2;
+    ack.move_epoch = 1;
+    ack.symbol_ms = 100;
+    ack.hamming_corrected_blocks = 3;
+    replay.tone_acks.push_back(ack);
+    auto report = ultra::replay::compareTimelines(live, replay);
+    CHECK(report.tone_ack_detections.size() == 1, "report should carry the tone-ACK detections");
+    const std::string json = ultra::replay::renderJsonReport(report);
+    CHECK(json.find("\"tone_ack_detections\": [") != std::string::npos &&
+              json.find("\"stream_offset\":3141117,\"type\":\"NACK\",\"group_seq\":5,"
+                        "\"frame_mask\":61760,\"rate_hint\":3,\"rung_cmd\":2,"
+                        "\"drive_advisory\":0,\"move_epoch\":1,\"symbol_ms\":100,"
+                        "\"hamming_corrected_blocks\":3}") != std::string::npos,
+          "JSON report should list each tone-ACK detection's fields");
+    CHECK(ultra::replay::renderTextReport(report).find("Tone-ACK detections:  1") !=
+              std::string::npos,
+          "text report should count the tone-ACK detections");
+}
+
 void test_runner_replays_clean_mcdpsk_bundle() {
     ultra::test::TempDir tmp("ultra_replay_runner");
     CHECK(tmp.valid(), "temp dir should be available");
@@ -350,6 +380,7 @@ int main() {
     test_bundle_loader_and_timeline_parse();
     test_bundle_loader_infers_audio_start_from_dropped_samples();
     test_clean_session_matches_exactly();
+    test_json_lists_tone_ack_detections();
     test_runner_replays_clean_mcdpsk_bundle();
     test_live_decode_failed_but_replay_succeeds();
     test_replay_only_sync_is_flagged();

@@ -2,14 +2,39 @@
 
 #include "replay/event_timeline.hpp"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
 namespace ultra::replay {
 
+// One detection of the tone-ACK monitor (waveform::tone_burst_ack::ToneBurstAckDetection), its
+// integer fields only: what the detector decided - the decoded word, the rung it decoded at, the
+// burst's position - not its float measurements (peak, noise ratio, symbol confidence, carrier
+// offset and prior), which a change in how they are computed can move without changing a decision.
+struct ToneAckObservation {
+    // Replay time of the fed block during which the monitor reported it (JSON only).
+    int64_t t_ms = -1;
+    // detected_stream_offset: the burst's first Costas sample, counted in samples fed to the
+    // detecting decoder's monitor.
+    uint64_t stream_offset = 0;
+    bool nack = false;
+    int group_seq = 0;
+    int frame_mask = 0;
+    int rate_hint = 0;
+    int rung_cmd = 0;
+    int drive_advisory = 0;
+    int move_epoch = 0;
+    int symbol_ms = 0;
+    int hamming_corrected_blocks = 0;
+};
+
 struct ReplayTimeline {
     std::vector<ModeSpec> mode_events;
     std::vector<FrameObservation> frames;
+    // Every tone-ACK detection in detection order (each one is also a TONE_ACK / TONE_NACK
+    // entry of `frames`).
+    std::vector<ToneAckObservation> tone_acks;
     std::vector<std::string> warnings;
 };
 
@@ -53,6 +78,9 @@ struct DivergenceReport {
     // sequence, so `rows` leaves them out). The JSON report's "replay_frames" array; the
     // corpus fingerprint (tools/replay_corpus.sh) is built from it.
     std::vector<FrameObservation> replay_frames;
+    // The replay's tone-ACK detections in order: the JSON report's "tone_ack_detections" array,
+    // fingerprinted after the frames.
+    std::vector<ToneAckObservation> tone_ack_detections;
     std::vector<std::string> warnings;
 };
 

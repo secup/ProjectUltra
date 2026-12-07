@@ -258,7 +258,10 @@ ReplayTimeline runReplay(const Bundle& bundle,
         }
     });
     // The tone-ACK monitor's detections (the sender's receive path); no acceptance predicate:
-    // the connection's plausibility check is protocol state the replay does not have.
+    // the connection's plausibility check is protocol state the replay does not have. Hooked
+    // where the front ends hook Connection::onToneBurstAck (wireModemToProtocol); each detection
+    // is recorded twice: as a TONE_ACK / TONE_NACK frame (hashed payload) and field by field in
+    // tone_acks.
     modem.setToneBurstAckCallback(
         [&](const waveform::tone_burst_ack::ToneBurstAckDetection& d) {
             FrameObservation frame;
@@ -283,6 +286,20 @@ ReplayTimeline runReplay(const Bundle& bundle,
             frame.payload_hash = fnv1a64Hex(fields);
             frame.cfo_hz = d.frequency_offset_hz;
             replay.frames.push_back(std::move(frame));
+
+            ToneAckObservation ack;
+            ack.t_ms = now_ms;
+            ack.stream_offset = d.detected_stream_offset;
+            ack.nack = d.payload.type == waveform::tone_burst_ack::AckType::Nack;
+            ack.group_seq = d.payload.group_seq;
+            ack.frame_mask = d.payload.frame_mask;
+            ack.rate_hint = d.payload.rate_hint;
+            ack.rung_cmd = d.payload.rung_cmd;
+            ack.drive_advisory = d.payload.drive_advisory;
+            ack.move_epoch = d.payload.move_epoch;
+            ack.symbol_ms = static_cast<int>(d.symbol_ms_used);
+            ack.hamming_corrected_blocks = d.hamming_corrected_blocks;
+            replay.tone_acks.push_back(ack);
         });
     modem.setPingObserver([&](float snr_db, float cfo_hz) {
         FrameObservation frame;

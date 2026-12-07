@@ -12,13 +12,17 @@
 #       Replay every CORPUS/<case>/<station>.zip with BUILD/ultra_replay --json and write one
 #       normalized fingerprint per bundle, OUT/<case>/<station>.fp: the decoded frame sequence in
 #       decode order - waveform/modulation/rate, frame type, sequence, CRC-ok, burst group and
-#       member, codeword counts, sizes, FNV-1a 64 payload hash. No timing, SNR, CFO or other
-#       float fields.
+#       member, codeword counts, sizes, FNV-1a 64 payload hash - then the tone-ACK monitor's
+#       detections in detection order, one `tone_ack` line each: the burst's stream offset (a
+#       sample count), ACK/NACK, group sequence, frame mask, rate hint, rung command, drive
+#       advisory, move epoch, symbol length, Hamming-corrected blocks. No timing, SNR, CFO or
+#       other float fields.
 #       Defaults: --build build, --corpus ~/Projects/ultra-replay-corpus,
 #                 --out replay_fp_<build commit>, -j 2 (each replay is CPU-bound; runs niced).
 #
 #   tools/replay_corpus.sh --compare DIR_A DIR_B
-#       Diff two fingerprint sets; exit 1 on any difference (a missing bundle counts).
+#       Diff two fingerprint sets; exit 1 on any difference (a missing bundle counts). A DIFF
+#       says which part moved: the frames, the tone-ACK detections, or both.
 #
 #   tools/replay_corpus.sh --record [--corpus DIR] [--runs DIR] [--case NAME]... [--list]
 #       (Re)record corpus cases: run tools/gui_qso_scenario.sh --record per case (one at a time,
@@ -81,6 +85,9 @@ done
 # ---------------------------------------------------------------------------------------------
 if [[ "$MODE" == "compare" ]]; then
   [[ -d "$CMP_A" && -d "$CMP_B" ]] || { echo "--compare needs two fingerprint directories" >&2; exit 2; }
+  # A fingerprint is its frame lines, then its tone-ACK section (`# tone_ack...` / `tone_ack`).
+  frame_part() { grep -v -e '^tone_ack' -e '^# tone_ack' "$1" || true; }
+  tone_ack_part() { grep -e '^tone_ack' -e '^# tone_ack' "$1" || true; }
   status=0
   list_a="$(cd "$CMP_A" && find . -name '*.fp' | sort)"
   list_b="$(cd "$CMP_B" && find . -name '*.fp' | sort)"
@@ -92,9 +99,18 @@ if [[ "$MODE" == "compare" ]]; then
       echo "MISSING  $name (only in $CMP_A)"; status=1; continue
     fi
     if cmp -s "$CMP_A/$name" "$CMP_B/$name"; then
-      echo "SAME     $name ($(grep -vc '^#' "$CMP_A/$name") frames)"
+      echo "SAME     $name ($(frame_part "$CMP_A/$name" | grep -vc '^#' || true) frames," \
+           "$(grep -c '^tone_ack' "$CMP_A/$name" || true) tone ACKs)"
     else
-      echo "DIFF     $name"
+      moved=""
+      cmp -s <(frame_part "$CMP_A/$name") <(frame_part "$CMP_B/$name") || moved="frames"
+      cmp -s <(tone_ack_part "$CMP_A/$name") <(tone_ack_part "$CMP_B/$name") ||
+        moved="${moved:+$moved and }tone ACKs"
+      for side in "$CMP_A" "$CMP_B"; do
+        grep -q '^# tone_ack_detections=[0-9]' "$side/$name" ||
+          moved="$moved; $side has no tone-ACK section (an older ultra_replay or fingerprint)"
+      done
+      echo "DIFF     $name (${moved:-header})"
       # diff exits 1 on a difference; under pipefail + set -e that would end the comparison at
       # the first DIFF bundle and leave the bundles after it uncompared.
       { diff -U1 "$CMP_A/$name" "$CMP_B/$name" || true; } | sed -n '3,14p' | sed 's/^/           /'
@@ -107,7 +123,7 @@ if [[ "$MODE" == "compare" ]]; then
     [[ -f "$CMP_A/$name" ]] || { echo "MISSING  $name (only in $CMP_B)"; status=1; }
   done <<< "$list_b"
   if [[ "$status" -eq 0 ]]; then
-    echo "IDENTICAL: every bundle decodes to the same frame sequence"
+    echo "IDENTICAL: every bundle decodes to the same frame sequence and tone-ACK detections"
   else
     echo "DIFFERENT: the builds decode the corpus differently"
   fi
@@ -211,8 +227,36 @@ for i, fr in enumerate(frames):
         val(fr.get("payload_len")),
         val(fr.get("payload_hash")),
     ]))
+
+# The tone-ACK monitor's detections in detection order (each is also a TONE_ACK / TONE_NACK
+# frame line above, its payload hashed): every integer field of ToneBurstAckDetection, so a
+# detector change shows which decision moved. Floats (peak, noise ratio, confidence, CFO) and
+# the replay time stay in the JSON.
+acks = report.get("tone_ack_detections")
+if acks is None:
+    print("# tone_ack_detections=- (this ultra_replay does not report them)")
+else:
+    print(f"# tone_ack_detections={len(acks)}")
+    print("# tone_ack\tidx\tstream_offset\ttype\tgroup_seq\tframe_mask\trate_hint\trung_cmd\t"
+          "drive_advisory\tmove_epoch\tsymbol_ms\thamming_corrected")
+    for i, d in enumerate(acks):
+        print("\t".join([
+            "tone_ack",
+            str(i),
+            str(d["stream_offset"]),
+            d["type"],
+            str(d["group_seq"]),
+            f"0x{d['frame_mask']:04X}",
+            str(d["rate_hint"]),
+            str(d["rung_cmd"]),
+            str(d["drive_advisory"]),
+            str(d["move_epoch"]),
+            str(d["symbol_ms"]),
+            str(d["hamming_corrected_blocks"]),
+        ]))
 PY
-  echo "done   $case/$station: $(head -1 "$fp" | sed 's/^# bundle=[^ ]* //')"
+  echo "done   $case/$station: $(head -1 "$fp" | sed 's/^# bundle=[^ ]* //')" \
+       "$(grep '^# tone_ack_detections=' "$fp" | sed 's/^# //')"
 }
 export -f replay_one
 export OUT CORPUS REPLAY
