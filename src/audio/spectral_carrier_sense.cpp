@@ -9,6 +9,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <utility>
 
 namespace ultra::audio {
 
@@ -27,6 +28,15 @@ constexpr double kNoiseLowerTail = 0.01;
 // Floors this far under the band's median floor (60 dB) are outside the receiver's passband; they
 // are held there so leakage into a filter's stopband is not read as a signal.
 constexpr float kStopbandFloorRatio = 1e-6f;
+
+// The false-busy budget is shared by two hypotheses of equal weight: a narrowband signal (some bin)
+// and a broadband one (the band's sum).
+constexpr double kPerBinBudgetShare = 0.5;
+constexpr double kBandBudgetShare = 0.5;
+
+// Bins apart beyond which two periodogram bins' noise powers are uncorrelated (Hann: 2 within a
+// frame; the product windows of overlapping frames are shorter, so wider in frequency).
+constexpr size_t kMaxCorrelatedBins = 32;
 
 // P(a, x), the regularized lower incomplete gamma function, by its series (x < a + 1).
 double gammaPSeries(double a, double x) {
@@ -85,17 +95,19 @@ double unitGammaQuantile(double shape, double p) {
     return 0.5 * (lo + hi);
 }
 
-// The threshold by history depth: a pure function of the configuration, computed once per
-// configuration (every ModemEngine builds one detector).
-std::vector<double> thresholdTable(const SpectralCarrierSenseConfig& c, double shape, double unit_q,
-                                   double density, size_t bins) {
+// The threshold by history depth for a test whose noise statistic is Gamma(exceed_shape) with mean 1
+// (the block average: the Welch shape; one periodogram: 1), against floors estimated from blocks
+// (their law's density and quantile at the floor percentile). A pure function of the configuration,
+// computed once per configuration and test (every ModemEngine builds one detector).
+std::vector<double> thresholdTable(const SpectralCarrierSenseConfig& c, double exceed_shape,
+                                   double unit_q, double density, size_t bins, double budget_per_hour) {
     static std::mutex mutex;
     static std::map<std::vector<double>, std::vector<double>> cache;
     const std::vector<double> key = {c.sample_rate_hz, static_cast<double>(c.fft_size),
                                      static_cast<double>(c.hop), static_cast<double>(c.block_frames),
                                      static_cast<double>(bins), static_cast<double>(c.floor_history_blocks),
                                      static_cast<double>(c.floor_min_blocks), c.floor_percentile,
-                                     c.false_busy_per_hour};
+                                     budget_per_hour, exceed_shape};
     {
         std::lock_guard<std::mutex> lock(mutex);
         const auto it = cache.find(key);
@@ -104,7 +116,7 @@ std::vector<double> thresholdTable(const SpectralCarrierSenseConfig& c, double s
     // Per-bin false-alarm probability per decision (one per hop: the overlapping blocks are
     // counted as if independent, the conservative side) for the hourly budget over the band.
     const double decisions_per_s = c.sample_rate_hz / static_cast<double>(c.hop);
-    const double target = c.false_busy_per_hour / 3600.0 /
+    const double target = budget_per_hour / 3600.0 /
                           (decisions_per_s * static_cast<double>(bins));
     const double p = c.floor_percentile;
     std::vector<double> table(c.floor_history_blocks + 1, 0.0);
@@ -120,12 +132,12 @@ std::vector<double> thresholdTable(const SpectralCarrierSenseConfig& c, double s
                 const double e = static_cast<double>(i) / 10.0;  // -6 .. 6 sigma
                 const double weight = std::exp(-0.5 * e * e);
                 const double floor_scale = std::max(0.05, 1.0 + spread * e);
-                num += weight * SpectralCarrierSense::gammaQ(shape, shape * x * floor_scale);
+                num += weight * SpectralCarrierSense::gammaQ(exceed_shape, exceed_shape * x * floor_scale);
                 den += weight;
             }
             return num / den;
         };
-        double lo = 1.0, hi = 500.0;
+        double lo = 1.0, hi = 1000.0;
         for (int i = 0; i < 60; ++i) {
             const double mid = std::sqrt(lo * hi);
             if (tail(mid) > target) lo = mid; else hi = mid;
@@ -135,6 +147,43 @@ std::vector<double> thresholdTable(const SpectralCarrierSenseConfig& c, double s
     std::lock_guard<std::mutex> lock(mutex);
     cache.emplace(key, table);
     return table;
+}
+
+// The power correlation of two Hann periodograms of white Gaussian noise, `offset` samples apart in
+// time and `j` bins apart in frequency: |sum w[n] w[n + offset] e^(-i 2 pi j n / N)|^2 / (sum w^2)^2
+// (the squared magnitude of the two bins' complex correlation).
+double periodogramPowerCorrelation(const std::vector<float>& w, size_t offset, size_t j) {
+    const size_t n = w.size();
+    double w2 = 0.0;
+    for (float v : w) w2 += static_cast<double>(v) * v;
+    double re = 0.0, im = 0.0;
+    for (size_t i = 0; i + offset < n; ++i) {
+        const double p = static_cast<double>(w[i]) * w[i + offset];
+        const double a = -2.0 * kPi * static_cast<double>(j) * static_cast<double>(i) / static_cast<double>(n);
+        re += p * std::cos(a);
+        im += p * std::sin(a);
+    }
+    return (re * re + im * im) / (w2 * w2);
+}
+
+// The variance of a sum of `bins` adjacent unit-mean bin powers whose correlation j bins apart is
+// corr[j]: sum over pairs.
+double varianceOfSum(const std::vector<double>& corr, size_t bins) {
+    double v = static_cast<double>(bins) * corr[0];
+    for (size_t j = 1; j < corr.size() && j < bins; ++j) {
+        v += 2.0 * static_cast<double>(bins - j) * corr[j];
+    }
+    return v;
+}
+
+// x with P(G > x) = target for G ~ Gamma(shape, scale 1 / shape) (mean 1).
+double unitGammaUpperQuantile(double shape, double target) {
+    double lo = 1.0, hi = 50.0;
+    for (int i = 0; i < 60; ++i) {
+        const double mid = 0.5 * (lo + hi);
+        if (SpectralCarrierSense::gammaQ(shape, shape * mid) > target) lo = mid; else hi = mid;
+    }
+    return hi;
 }
 
 }  // namespace
@@ -182,8 +231,47 @@ SpectralCarrierSense::SpectralCarrierSense(SpectralCarrierSenseConfig config)
     quantile_unit_ = unitGammaQuantile(shape_, p);
     noise_lower_ratio_ = static_cast<float>(unitGammaQuantile(shape_, kNoiseLowerTail));
     const double density = unitGammaPdf(shape_, quantile_unit_);
+    quantile_density_ = density;
 
-    thresholds_ = thresholdTable(config_, shape_, quantile_unit_, density, bins);
+    const double per_bin_budget = kPerBinBudgetShare * config_.false_busy_per_hour;
+    thresholds_ = thresholdTable(config_, shape_, quantile_unit_, density, bins, per_bin_budget);
+    // One Hann periodogram of Gaussian noise is exponential in every bin (shape 1).
+    activity_thresholds_ = thresholdTable(config_, 1.0, quantile_unit_, density, bins, per_bin_budget);
+    activity_hang_ms_ = static_cast<uint32_t>(
+        std::ceil(2.0 * static_cast<double>(config_.hop) * 1000.0 / config_.sample_rate_hz));
+
+    // The band test's noise law: the bins' power correlation within one periodogram, and within the
+    // block average (every pair of its frames, `d` hops apart, weighted by how many pairs are). A pure
+    // function of the geometry, computed once per geometry.
+    {
+        static std::mutex mutex;
+        static std::map<std::vector<size_t>, std::pair<std::vector<double>, std::vector<double>>> cache;
+        const std::vector<size_t> key = {n, config_.hop, frames};
+        std::lock_guard<std::mutex> lock(mutex);
+        auto it = cache.find(key);
+        if (it == cache.end()) {
+            std::vector<double> frame_corr(kMaxCorrelatedBins + 1, 0.0);
+            std::vector<double> block_corr(kMaxCorrelatedBins + 1, 0.0);
+            const double f = static_cast<double>(frames);
+            for (size_t j = 0; j <= kMaxCorrelatedBins; ++j) {
+                frame_corr[j] = periodogramPowerCorrelation(window_, 0, j);
+                double block = f * frame_corr[j];
+                for (size_t d = 1; d < frames && d * config_.hop < n; ++d) {
+                    block += 2.0 * (f - static_cast<double>(d)) *
+                             periodogramPowerCorrelation(window_, d * config_.hop, j);
+                }
+                block_corr[j] = block / (f * f);
+            }
+            it = cache.emplace(key, std::make_pair(std::move(frame_corr), std::move(block_corr))).first;
+        }
+        frame_bin_corr_ = it->second.first;
+        block_bin_corr_ = it->second.second;
+    }
+    band_target_ = kBandBudgetShare * config_.false_busy_per_hour / 3600.0 /
+                   (config_.sample_rate_hz / static_cast<double>(config_.hop));
+    passband_.assign(bins, 1);
+    band_bins_ = bins;
+    band_noise_.reserve(config_.floor_history_blocks);
 
     frame_power_.assign(frames * bins, 0.0f);
     frame_silent_.assign(frames, 1);
@@ -202,6 +290,71 @@ SpectralCarrierSense::~SpectralCarrierSense() = default;
 double SpectralCarrierSense::thresholdFor(size_t history_blocks) const {
     if (history_blocks >= thresholds_.size()) history_blocks = thresholds_.size() - 1;
     return thresholds_[history_blocks];
+}
+
+double SpectralCarrierSense::bandFrameShape(size_t bins) const {
+    if (bins == 0) return 0.0;
+    const double w = static_cast<double>(bins);
+    return w * w / varianceOfSum(frame_bin_corr_, bins);
+}
+
+double SpectralCarrierSense::bandBlockShape(size_t bins) const {
+    if (bins == 0) return 0.0;
+    const double w = static_cast<double>(bins);
+    return w * w / varianceOfSum(block_bin_corr_, bins);
+}
+
+// The band test's thresholds for the passband, the shallowest floor history in it and the band's
+// measured noise law (on the observe thread, once a block).
+void SpectralCarrierSense::updateBandThresholds() {
+    if (band_bins_ < 2) {
+        band_block_threshold_ = band_frame_threshold_ = std::numeric_limits<double>::infinity();
+        band_law_bins_ = 0;
+        return;
+    }
+    size_t depth = config_.floor_history_blocks;
+    for (size_t k = 0; k < passband_.size(); ++k) {
+        if (passband_[k]) depth = std::min(depth, history_count_[k]);
+    }
+    depth = std::max(depth, std::max<size_t>(1, config_.floor_min_blocks));
+    // Relative variances of the sum over its mean: the bins' sampling noise, and the floors'
+    // estimation spread (each floor an order statistic of `depth` blocks; their errors correlate
+    // across bins as the blocks they come from do).
+    const double frame_var = 1.0 / bandFrameShape(band_bins_);
+    const double block_var = 1.0 / bandBlockShape(band_bins_);
+    const double p = config_.floor_percentile;
+    const double spread = std::sqrt(p * (1.0 - p) / static_cast<double>(depth)) /
+                          (quantile_density_ * quantile_unit_);
+    const double floor_var = spread * spread * shape_ * block_var;
+    // What the band's own noise blocks show beyond that law: a level that wanders.
+    double excess = 0.0;
+    if (band_noise_.size() >= config_.floor_min_blocks) {
+        double mean = 0.0;
+        for (double r : band_noise_) mean += r;
+        mean /= static_cast<double>(band_noise_.size());
+        double var = 0.0;
+        for (double r : band_noise_) var += (r - mean) * (r - mean);
+        var /= static_cast<double>(band_noise_.size() - 1);
+        if (mean > 0.0) excess = std::max(0.0, var / (mean * mean) - (block_var + floor_var));
+    }
+    // A threshold moves with the square root of the variance: recomputed when the variance moves 2 %
+    // (the threshold ~0.3 %), not on every block of the observe thread.
+    const double total = block_var + floor_var + excess;
+    if (band_bins_ == band_law_bins_ &&
+        std::fabs(total - band_law_var_) <= 0.02 * band_law_var_) {
+        return;
+    }
+    band_law_bins_ = band_bins_;
+    band_law_var_ = total;
+    band_block_threshold_ = unitGammaUpperQuantile(1.0 / total, band_target_);
+    band_frame_threshold_ = unitGammaUpperQuantile(1.0 / (frame_var + floor_var + excess), band_target_);
+    band_noise_lower_ = unitGammaQuantile(1.0 / total, kNoiseLowerTail);
+    band_noise_median_ = unitGammaQuantile(1.0 / total, 0.5);
+}
+
+double SpectralCarrierSense::activityThresholdFor(size_t history_blocks) const {
+    if (history_blocks >= activity_thresholds_.size()) history_blocks = activity_thresholds_.size() - 1;
+    return activity_thresholds_[history_blocks];
 }
 
 int64_t SpectralCarrierSense::toMs(Clock::time_point t) {
@@ -236,6 +389,19 @@ void SpectralCarrierSense::processFrame(const float* frame, Clock::time_point no
     fft_->forwardReal(windowed_.data(), spectrum_.data());
     float* power = frame_power_.data() + frame_slot_ * bins;
     for (size_t k = 0; k < bins; ++k) power[k] = std::norm(spectrum_[bin_lo_ + k]);
+    const int64_t now_ms = toMs(now);
+    // The single-frame test: this periodogram alone over the floors, in some bin or over the band.
+    if (!silent && ready_.load(std::memory_order_relaxed)) {
+        bool hit = false;
+        double band = 0.0;
+        for (size_t k = 0; k < bins; ++k) {
+            const double ratio = static_cast<double>(power[k]) / static_cast<double>(floor_[k]);
+            if (ratio > activity_thresholds_[history_count_[k]]) hit = true;
+            if (passband_[k]) band += ratio;
+        }
+        if (band > band_frame_threshold_ * static_cast<double>(band_bins_)) hit = true;
+        if (hit) last_activity_ms_.store(now_ms, std::memory_order_relaxed);
+    }
     frame_silent_[frame_slot_] = silent ? 1 : 0;
     frame_slot_ = (frame_slot_ + 1) % frames;
     ++frames_seen_;
@@ -252,12 +418,13 @@ void SpectralCarrierSense::processFrame(const float* frame, Clock::time_point no
         block_mean_[k] = static_cast<float>(sum / static_cast<double>(frames));
     }
 
-    const int64_t now_ms = toMs(now);
+    block_band_hit_ = false;
     if (ready_.load(std::memory_order_relaxed)) {
         // Every block is decided (a strong signal that ducks a rig's AGC is still a signal).
         float peak = 0.0f;
         double peak_threshold = 0.0;
         bool hit = false;
+        double band = 0.0;
         for (size_t k = 0; k < bins; ++k) {
             const float ratio = block_mean_[k] / floor_[k];
             const double threshold = thresholds_[history_count_[k]];
@@ -266,10 +433,16 @@ void SpectralCarrierSense::processFrame(const float* frame, Clock::time_point no
                 peak_threshold = threshold;
             }
             if (ratio > threshold) hit = true;
+            if (passband_[k]) band += static_cast<double>(ratio);
         }
+        block_band_ratio_ = band_bins_ > 0 ? band / static_cast<double>(band_bins_) : 0.0;
+        block_band_hit_ = block_band_ratio_ > band_block_threshold_;
+        if (block_band_hit_) band_hit_since_learn_ = true;
         last_peak_ratio_.store(peak, std::memory_order_relaxed);
         last_threshold_.store(static_cast<float>(peak_threshold), std::memory_order_relaxed);
-        if (hit) last_hit_ms_.store(now_ms, std::memory_order_relaxed);
+        last_band_ratio_.store(static_cast<float>(block_band_ratio_), std::memory_order_relaxed);
+        last_band_threshold_.store(static_cast<float>(band_block_threshold_), std::memory_order_relaxed);
+        if (hit || block_band_hit_) last_hit_ms_.store(now_ms, std::memory_order_relaxed);
     }
 
     if (frames_seen_ % frames == 0) learn(now_ms);  // the floor learns from non-overlapping blocks
@@ -279,16 +452,47 @@ void SpectralCarrierSense::learn(int64_t now_ms) {
     const size_t bins = bandBins();
     const size_t depth = config_.floor_history_blocks;
     const size_t min_depth = config_.floor_min_blocks;
+    // A signal episode over the band: from a block the band test calls signal until the band reads
+    // under its noise law's median - a transmission still on the air never does, even one that the
+    // busy threshold misses now and then (censoring with hysteresis: a weak key-down's missed blocks
+    // are no noise to learn). No bin learns in an episode - until it has lasted longer than any
+    // key-down: then it is the band's new level, learned in every bin until the band reads it as
+    // noise again (as one bin's new level is).
+    const bool was_episode = band_signal_since_ms_ >= 0;
+    if (!ready_.load(std::memory_order_relaxed)) {
+        band_signal_since_ms_ = -1;
+    } else if (!was_episode) {
+        if (band_hit_since_learn_) band_signal_since_ms_ = now_ms;
+    } else if (!band_hit_since_learn_ && block_band_ratio_ < band_noise_median_) {
+        band_signal_since_ms_ = -1;
+    }
+    band_hit_since_learn_ = false;
+    const bool episode = band_signal_since_ms_ >= 0;
+    const bool band_relearn = episode &&
+        now_ms - band_signal_since_ms_ >= static_cast<int64_t>(config_.relearn_ms);
+    const bool band_holds = episode && !band_relearn;
+    if (ready_.load(std::memory_order_relaxed) && !was_episode && !episode &&
+        block_band_ratio_ >= band_noise_lower_) {
+        // The band statistic of a noise block, against the floors it was decided on (over the law's
+        // 1 % lower quantile, as a bin's: a muted or ducked input is not the band's noise).
+        if (band_noise_.size() < config_.floor_history_blocks) {
+            band_noise_.push_back(block_band_ratio_);
+        } else {
+            band_noise_[band_noise_slot_] = block_band_ratio_;
+            band_noise_slot_ = (band_noise_slot_ + 1) % config_.floor_history_blocks;
+        }
+    }
     bool all_ready = true;
     for (size_t k = 0; k < bins; ++k) {
-        bool admit = history_count_[k] < min_depth;  // no floor yet: take what the band gives
+        // No floor yet, or the band's new level: take what the band gives.
+        bool admit = history_count_[k] < min_depth || band_relearn;
         if (!admit) {
             const float ratio = block_mean_[k] / floor_[k];
             const bool noise = ratio >= noise_lower_ratio_ &&
                                ratio <= thresholds_[history_count_[k]];
             if (noise) {
                 outside_since_ms_[k] = -1;
-                admit = true;
+                admit = !band_holds;
             } else {
                 if (outside_since_ms_[k] < 0) outside_since_ms_[k] = now_ms;
                 // Outside longer than any key-down: the band's new level. Learned until the floor
@@ -317,9 +521,15 @@ void SpectralCarrierSense::learn(int64_t now_ms) {
                      scratch_.end());
     const float stopband = std::max(scratch_[bins / 2] * kStopbandFloorRatio,
                                     std::numeric_limits<float>::min());
-    for (float& f : floor_) f = std::max(f, stopband);
+    band_bins_ = 0;
+    for (size_t k = 0; k < bins; ++k) {
+        passband_[k] = floor_[k] > stopband ? 1 : 0;  // a held floor is outside the receiver's filter
+        band_bins_ += passband_[k];
+        floor_[k] = std::max(floor_[k], stopband);
+    }
 
     if (all_ready) ready_.store(true, std::memory_order_relaxed);
+    updateBandThresholds();
 }
 
 bool SpectralCarrierSense::busy(Clock::time_point now) const {
@@ -327,6 +537,28 @@ bool SpectralCarrierSense::busy(Clock::time_point now) const {
     const int64_t last = last_hit_ms_.load(std::memory_order_relaxed);
     if (last == std::numeric_limits<int64_t>::min()) return false;
     return toMs(now) - last < static_cast<int64_t>(config_.hang_ms);
+}
+
+bool SpectralCarrierSense::active(Clock::time_point now) const {
+    if (!ready_.load(std::memory_order_relaxed)) return false;
+    const int64_t last = last_activity_ms_.load(std::memory_order_relaxed);
+    if (last == std::numeric_limits<int64_t>::min()) return false;
+    return toMs(now) - last < static_cast<int64_t>(activity_hang_ms_);
+}
+
+namespace {
+SpectralCarrierSense::Clock::time_point fromMs(int64_t ms) {
+    if (ms == std::numeric_limits<int64_t>::min()) return SpectralCarrierSense::Clock::time_point{};
+    return SpectralCarrierSense::Clock::time_point{std::chrono::milliseconds(ms)};
+}
+}  // namespace
+
+SpectralCarrierSense::Clock::time_point SpectralCarrierSense::lastBusyAt() const {
+    return fromMs(last_hit_ms_.load(std::memory_order_relaxed));
+}
+
+SpectralCarrierSense::Clock::time_point SpectralCarrierSense::lastActiveAt() const {
+    return fromMs(last_activity_ms_.load(std::memory_order_relaxed));
 }
 
 bool SpectralCarrierSense::idleFor(std::chrono::milliseconds guard, Clock::time_point now) const {

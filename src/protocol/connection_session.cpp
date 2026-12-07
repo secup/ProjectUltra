@@ -430,6 +430,10 @@ void Connection::disconnect() {
         timeout_remaining_ms_ = disconnectHardTimeoutMs();
         close_.retry_count = 0;
         close_.retransmit_ms = disconnectRetryIntervalMs();
+        // What this station owes the peer for data it has received (an ACK the frontend holds while
+        // the peer's burst tail is still on the air) goes out ahead of the DISCONNECT: the teardown
+        // edge below discards it (BUG-LOCAL-CLOSE-DROPS-HELD-ACK).
+        if (on_local_close_) on_local_close_();
         setDisconnectTeardownActive(true);
         stats_.disconnects++;
         LOG_MODEM(INFO, "Connection: Sending DISCONNECT (%zu bytes)", close_.disconnect_frame.size());

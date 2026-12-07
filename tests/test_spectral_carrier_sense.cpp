@@ -1,27 +1,36 @@
 // INV-CS-SPECTRAL-001: carrier sense with the processing gain of the modem's own signals.
 //
-// The energy CCA reads busy from ~+5 dB in-band and runs only in OFDM sessions; a DISCONNECT retry
-// keyed over the peer's 5 dB tone ACK (TNC sweep 6, Good 5 dB seed 45,
-// BUG-CLOSE-RETRY-BLIND-TO-TONE-ACK). The spectral detector tests each 23 Hz bin's averaged power
-// against that bin's own floor, at a threshold derived from the noise statistics for a false-busy
-// budget of 6 per hour.
+// The energy test this replaced (the in-band RMS over twice its floor, until 2026-12-06) read busy
+// from ~+5 dB in-band and ran only in OFDM sessions; a DISCONNECT retry keyed over the peer's 5 dB
+// tone ACK (TNC sweep 6, Good 5 dB seed 45, BUG-CLOSE-RETRY-BLIND-TO-TONE-ACK). The spectral
+// detector tests each 23 Hz bin's averaged power against that bin's own floor, and the passband's
+// summed power over its floors, at thresholds derived from the noise statistics for a false-busy
+// budget of 6 per hour (half per bin, half over the band).
 //
 //  1. The statistics: the Welch shape of a 4-periodogram Hann/50 % average - the periodograms' power
-//     correlation is the square of the window overlap's 1/6, so 4 / (1 + 2 (3/4) / 36) = 3.84 - and a
-//     finite threshold for every history depth.
+//     correlation is the square of the window overlap's 1/6, so 4 / (1 + 2 (3/4) / 36) = 3.84 - a
+//     finite threshold for every history depth, and the band sum's law: neighbouring Hann bins'
+//     powers correlate 4/9, which with the frames' overlap gives a 115-bin sum the Gamma shape 59.4
+//     (one periodogram) and 223.3 (the block) - the eigenvalues of the exact covariance give the same.
 //  2. Noise alone - white at three levels 70 dB apart, an SSB filter's skirt, a 500 Hz IF filter -
 //     holds the false-busy budget (INV-RX-LEVEL-001: no absolute level is read).
-//  3. What the energy CCA cannot hear: a tone ACK (the real encoder) at 0 dB in-band with 50 ms
+//  3. What the energy test could not hear: a tone ACK (the real encoder) at 0 dB in-band with 50 ms
 //     symbols and at -5 dB with 200 ms symbols, 16-FSK-like tones at 0 dB - each read busy within
 //     300 ms of its start (the sweep-6 collision keyed 400 ms into the ACK). A chirp alone (+6 dB):
 //     its sweep crosses a bin in ~5 ms, so the block average holds ~1/24 of a tone's level; in a frame
 //     the training and the body that follow it are read.
-//  4. A broadband (OFDM-like) signal at +6 dB is read too.
+//  4. Broadband: band-limited noise and OFDM-like bursts (wideband 59 carriers, 500 Hz 21 carriers)
+//     at -2 dB in-band, read within 300 ms. OFDM is flat over its band: no bin stands above the rest,
+//     so only the band sum reads it there (a bin from ~+9 dB wideband).
 //  5. What the floor must survive (found in review before merge): a strong tone that ducks a rig's
 //     AGC is still read busy through it; a weak tone right after a long strong burst is read (the
 //     burst never became the floor); a 30 s fixed-carrier burst (DBPSK/DQPSK MC-DPSK) is read to its
-//     end; a muted input, a blanked stretch and a 20 dB drop read nothing, during or after; a carrier
-//     that stays, and a noise rise, become the floor after the 40 s relearn horizon (bounded).
+//     end; a 20 s OFDM transmission at -3 dB, under every bin's threshold, is read to its end (the
+//     band holds every bin's learning); a muted input, a blanked stretch and a 20 dB drop read
+//     nothing, during or after; a carrier that stays, and a noise rise, become the floor after the
+//     40 s relearn horizon (bounded).
+//  7. The single-frame test lets go within 110 ms of a burst's end - broadband noise, fixed carriers,
+//     and OFDM (wideband +2 dB, 500 Hz +5 dB) read through.
 // The lowest SNR each signal is found at is printed (not asserted).
 #include "audio/spectral_carrier_sense.hpp"
 #include "sync/chirp_sync.hpp"
@@ -191,7 +200,32 @@ std::vector<float> fskLike(size_t symbols, uint32_t seed) {
     return x;
 }
 
-// A broadband burst (OFDM-like): band-limited Gaussian noise 300-2700 Hz.
+// OFDM-like: `carriers` carriers fs/fft apart around 1500 Hz (k = -floor(n/2)..ceil(n/2), DC skipped,
+// as pilot_pattern.hpp), random QPSK on every carrier each symbol, symbols of fft + cp samples (each
+// carrier a whole number of cycles per fft samples, so the prefix is the symbol's own tail).
+std::vector<float> ofdmLike(size_t carriers, size_t fft, size_t cp, size_t symbols, uint32_t seed) {
+    std::mt19937 rng(seed);
+    const double spacing = kFs / static_cast<double>(fft);
+    std::vector<double> freqs;
+    for (int k = -static_cast<int>(carriers / 2); freqs.size() < carriers; ++k) {
+        if (k != 0) freqs.push_back(1500.0 + spacing * k);
+    }
+    std::vector<float> x;
+    x.reserve(symbols * (fft + cp));
+    std::vector<double> phase(carriers);
+    for (size_t s = 0; s < symbols; ++s) {
+        for (auto& p : phase) p = kPi / 4.0 + kPi / 2.0 * static_cast<double>(rng() % 4);
+        for (size_t i = 0; i < fft + cp; ++i) {
+            const double t = static_cast<double>(i) - static_cast<double>(cp);
+            double v = 0.0;
+            for (size_t c = 0; c < carriers; ++c) v += std::cos(2.0 * kPi * freqs[c] * t / kFs + phase[c]);
+            x.push_back(static_cast<float>(v));
+        }
+    }
+    return x;
+}
+
+// A broadband burst: band-limited Gaussian noise 300-2700 Hz.
 std::vector<float> broadband(double seconds, uint32_t seed) {
     NoiseSource src(seed, 1.0, 300.0, 2700.0);
     std::vector<float> x(static_cast<size_t>(seconds * kFs));
@@ -237,6 +271,47 @@ int main() {
             if (d > 16 && !(t <= cs.thresholdFor(d - 1))) finite_falling = false;
         }
         CHECK(finite_falling, "a finite threshold at every history depth 16..48, falling as it grows");
+        // The single-frame test: one periodogram is exponential, a heavier tail than the block
+        // average's, so the same budget needs a higher threshold (x16.7 at 48 blocks).
+        bool single_above = true;
+        for (size_t d = 16; d <= 48; ++d) {
+            const double t = cs.activityThresholdFor(d);
+            if (!(std::isfinite(t) && t > cs.thresholdFor(d) && t < 60.0)) single_above = false;
+            if (d > 16 && !(t <= cs.activityThresholdFor(d - 1))) single_above = false;
+        }
+        std::printf("single-frame threshold x%.2f at 16 blocks, x%.2f at 48; hold %u ms\n",
+                    cs.activityThresholdFor(16), cs.activityThresholdFor(48), cs.activityHangMs());
+        CHECK(single_above, "the single-frame threshold is finite, above the block test's, falling with depth");
+        CHECK(std::fabs(cs.activityThresholdFor(48) - 17.57) < 0.3,
+              "the single-frame threshold at 48 blocks for 3 false hits per hour (half the budget) is x17.6 (%.2f)",
+              cs.activityThresholdFor(48));
+        CHECK(cs.activityHangMs() == 43, "the single-frame test holds two hops, 43 ms (%u)", cs.activityHangMs());
+
+        // The band sum's law. Two neighbouring bins of one Hann periodogram: powers correlated 4/9, so
+        // the sum's shape is 4 / (2 + 2 (4/9)). One bin of the block: the Welch shape. The 115-bin
+        // band: 59.41 and 223.32, as the eigenvalues of the exact frame and block covariance give.
+        std::printf("band sum shape: 2 bins %.4f, frame %.2f, block %.2f (115 bins)\n", cs.bandFrameShape(2),
+                    cs.bandFrameShape(cs.bandBins()), cs.bandBlockShape(cs.bandBins()));
+        CHECK(std::fabs(cs.bandFrameShape(2) - 4.0 / (2.0 + 8.0 / 9.0)) < 1e-3,
+              "neighbouring Hann bins' powers correlate 4/9 (shape %.4f)", cs.bandFrameShape(2));
+        CHECK(std::fabs(cs.bandBlockShape(1) - cs.blockShape()) < 1e-6,
+              "one bin of the block average has the Welch shape (%.4f)", cs.bandBlockShape(1));
+        CHECK(cs.bandBins() == 115 && std::fabs(cs.bandFrameShape(115) - 59.41) < 0.05 &&
+                  std::fabs(cs.bandBlockShape(115) - 223.32) < 0.2,
+              "the 115-bin sum's shapes match the exact covariance's eigenvalues (%.2f, %.2f)",
+              cs.bandFrameShape(115), cs.bandBlockShape(115));
+        // Learned on white noise: 3 false hits per hour per test over a ~1.31 / ~1.63 threshold (the
+        // floors' spread folded in; the band's measured excess, if any, on top).
+        NoiseSource noise(7, 1.0);
+        feed(cs, 30.0, [&](size_t) { return noise.next(); });
+        std::printf("band thresholds on white noise: block x%.3f, frame x%.3f over %zu bins\n",
+                    cs.bandBlockThreshold(), cs.bandFrameThreshold(), cs.passbandBins());
+        CHECK(cs.passbandBins() == cs.bandBins(), "white noise: every bin is in the passband (%zu)",
+              cs.passbandBins());
+        CHECK(cs.bandBlockThreshold() > 1.30 && cs.bandBlockThreshold() < 1.40,
+              "the band block threshold on white noise is ~1.31 (%.3f)", cs.bandBlockThreshold());
+        CHECK(cs.bandFrameThreshold() > 1.62 && cs.bandFrameThreshold() < 1.75,
+              "the band single-frame threshold on white noise is ~1.63 (%.3f)", cs.bandFrameThreshold());
     }
 
     // 2. Noise alone.
@@ -266,7 +341,7 @@ int main() {
         CHECK(total <= 10, "noise alone: %d false busy in 2400 s (4 expected)", total);
     }
 
-    // 3. Signals under the energy CCA's reach.
+    // 3. Signals the energy test could not hear.
     {
         const auto ack50 = toneAck(50), ack200 = toneAck(200);
         const auto fsk = fskLike(60, 5);
@@ -297,12 +372,28 @@ int main() {
 
     // 4. Broadband.
     {
-        const auto ofdm = broadband(2.0, 3);
-        int found = 0;
-        for (uint32_t seed = 0; seed < 8; ++seed) found += latency(ofdm, 6.0, 200 + seed) >= 0.0 ? 1 : 0;
-        std::printf("broadband burst at +6 dB: %d/8 found\n", found);
-        CHECK(found == 8, "a broadband burst at +6 dB in-band: %d/8 found", found);
-        scan("broadband", ofdm);
+        const auto noise_burst = broadband(2.0, 3);
+        const auto ofdm = ofdmLike(59, 1024, 128, 84, 4);
+        const auto ofdm500 = ofdmLike(21, 2048, 256, 42, 5);
+        struct Case { const char* name; const std::vector<float>* sig; } cases[] = {
+            {"broadband noise burst", &noise_burst},
+            {"OFDM-like, wideband", &ofdm},
+            {"OFDM-like, 500 Hz", &ofdm500},
+        };
+        for (const auto& c : cases) {
+            int found = 0;
+            double worst = 0.0;
+            for (uint32_t seed = 0; seed < 8; ++seed) {
+                const double l = latency(*c.sig, -2.0, 200 + seed);
+                if (l >= 0.0 && l <= 0.3) ++found;
+                worst = std::max(worst, l < 0.0 ? 99.0 : l);
+            }
+            std::printf("%s at -2 dB: %d/8 busy within 300 ms (slowest %.3f s)\n", c.name, found, worst);
+            CHECK(found == 8, "%s at -2 dB in-band: %d/8 read busy within 300 ms", c.name, found);
+        }
+        scan("broadband noise", noise_burst);
+        scan("OFDM wideband", ofdm);
+        scan("OFDM 500 Hz", ofdm500);
     }
 
     // 5. What the floor must survive.
@@ -359,6 +450,25 @@ int main() {
         std::printf("30 s of fixed carriers: busy %d %d %d, after %d %d\n", (int)busy[0], (int)busy[1], (int)busy[2],
                     (int)busy[3], (int)busy[4]);
         CHECK(busy[0] && busy[1] && busy[2], "a 30 s fixed-carrier burst reads busy to its end");
+        CHECK(!busy[3] && !busy[4], "and idle after it");
+    }
+    {
+        // A 20 s OFDM transmission at -3 dB in-band (6-26 s): under every bin's threshold (each bin
+        // ~1.5x its floor), it would be every bin's noise within seconds; the band reads it, so it is
+        // no bin's noise, and it is read to its end.
+        SpectralCarrierSense cs;
+        NoiseSource noise(111, 1.0);
+        const auto ofdm = ofdmLike(59, 1024, 128, 834, 6);
+        const double g = std::sqrt(kInBandFraction * std::pow(10.0, -0.3) / meanPower(ofdm));
+        const size_t s0 = static_cast<size_t>(6.0 * kFs);
+        const auto busy = busyAt(cs, 30.0, [&](size_t i) {
+            float x = noise.next();
+            if (i >= s0 && i - s0 < ofdm.size()) x += static_cast<float>(g * ofdm[i - s0]);
+            return x;
+        }, {6.5, 15.0, 25.5, 27.0, 29.5});
+        std::printf("20 s of OFDM at -3 dB: busy %d %d %d, after %d %d\n", (int)busy[0], (int)busy[1], (int)busy[2],
+                    (int)busy[3], (int)busy[4]);
+        CHECK(busy[0] && busy[1] && busy[2], "a 20 s OFDM transmission at -3 dB reads busy to its end");
         CHECK(!busy[3] && !busy[4], "and idle after it");
     }
     {
@@ -424,6 +534,140 @@ int main() {
         std::printf("chunked vs whole: peak %.3f / %.3f\n", chunked.lastPeakRatio(), whole.lastPeakRatio());
         CHECK(chunked.ready() && whole.ready() && chunked.lastPeakRatio() == whole.lastPeakRatio(),
               "one call and 20 ms chunks process the same frames (the same last peak ratio)");
+    }
+
+    // 7. The single-frame test (active()): a signal on the air now, let go once it ends.
+    {
+        // Noise alone: the same budget, 6 false hits per hour (1 expected in 600 s).
+        SpectralCarrierSense cs;
+        NoiseSource noise(13, 1.0);
+        const Clock::time_point t0 = Clock::time_point{} + std::chrono::hours(4);
+        const size_t total = static_cast<size_t>(600.0 * kFs), chunk = 960;
+        std::vector<float> buf(chunk);
+        int episodes = 0;
+        bool was = false;
+        for (size_t at = 0; at < total; at += chunk) {
+            for (auto& x : buf) x = noise.next();
+            const auto now = t0 + std::chrono::microseconds(static_cast<int64_t>((at + chunk) / kFs * 1e6));
+            cs.observe(buf.data(), chunk, now);
+            const bool a = cs.active(now);
+            if (a && !was && static_cast<double>(at) / kFs >= 3.0) ++episodes;
+            was = a;
+        }
+        std::printf("single-frame test, white noise: %d false hits in 600 s\n", episodes);
+        CHECK(episodes <= 4, "the single-frame test on white noise: %d false hits in 600 s (1 expected)", episodes);
+    }
+    {
+        // A broadband burst at +10 dB in-band, 8-10 s, and eight fixed carriers at +3 dB, 14-16 s:
+        // active through each, and idle once it ends - within a frame span (43 ms), the two-hop hold
+        // (43 ms) and one 20 ms chunk: 110 ms - while the block test still holds.
+        SpectralCarrierSense cs;
+        NoiseSource noise(17, 1.0);
+        const auto burst = broadband(2.0, 21);
+        const double g = std::sqrt(kInBandFraction * 10.0 / meanPower(burst));
+        const double amp = std::sqrt(2.0 * kInBandFraction * std::pow(10.0, 0.3) / 8.0);
+        const Clock::time_point t0 = Clock::time_point{} + std::chrono::hours(5);
+        const size_t total = static_cast<size_t>(18.0 * kFs), chunk = 960;
+        std::vector<float> buf(chunk);
+        bool through_burst = true, through_carriers = true;
+        double burst_release = -1.0, carrier_release = -1.0;
+        bool block_held_after_burst = false;
+        Clock::time_point burst_last_active{};
+        for (size_t at = 0; at < total; at += chunk) {
+            for (size_t i = 0; i < chunk; ++i) {
+                const size_t n = at + i;
+                const double t = static_cast<double>(n) / kFs;
+                float x = noise.next();
+                if (t >= 8.0 && t < 10.0) x += static_cast<float>(g * burst[n - static_cast<size_t>(8.0 * kFs)]);
+                if (t >= 14.0 && t < 16.0) {
+                    for (int c = 0; c < 8; ++c) {
+                        x += static_cast<float>(amp * std::sin(2.0 * kPi * (600.0 + 200.0 * c) * static_cast<double>(n) / kFs));
+                    }
+                }
+                buf[i] = x;
+            }
+            const double t_s = static_cast<double>(at + chunk) / kFs;
+            const auto now = t0 + std::chrono::microseconds(static_cast<int64_t>(t_s * 1e6));
+            cs.observe(buf.data(), chunk, now);
+            const bool a = cs.active(now);
+            if (t_s >= 8.1 && t_s < 10.0 && !a) through_burst = false;
+            if (t_s >= 14.1 && t_s < 16.0 && !a) through_carriers = false;
+            if (t_s >= 10.0 && t_s < 12.0 && !a && burst_release < 0) {
+                burst_release = t_s - 10.0;
+                block_held_after_burst = cs.busy(now);
+                burst_last_active = cs.lastActiveAt();
+            }
+            if (t_s >= 16.0 && !a && carrier_release < 0) carrier_release = t_s - 16.0;
+        }
+        const double last_active_s =
+            std::chrono::duration<double>(burst_last_active - (t0 + std::chrono::seconds(10))).count();
+        std::printf("single-frame test: through burst %d, carriers %d; let go %.3f s / %.3f s after; "
+                    "block test still busy %d; last hit %+.3f s from the burst's end\n",
+                    (int)through_burst, (int)through_carriers, burst_release, carrier_release,
+                    (int)block_held_after_burst, last_active_s);
+        CHECK(through_burst, "a +10 dB broadband burst reads active through it");
+        CHECK(through_carriers, "eight fixed carriers at +3 dB read active through them");
+        CHECK(burst_release >= 0.0 && burst_release <= 0.11, "the burst lets go within 110 ms of its end (%.3f s)",
+              burst_release);
+        CHECK(carrier_release >= 0.0 && carrier_release <= 0.11,
+              "the carriers let go within 110 ms of their end (%.3f s)", carrier_release);
+        CHECK(block_held_after_burst, "the block test still holds when the single-frame test lets go");
+        CHECK(last_active_s >= -0.03 && last_active_s <= 0.07,
+              "the last hit is stamped within a frame span and a chunk after the audio's end (%+.3f s)",
+              last_active_s);
+    }
+
+    {
+        // OFDM-like bursts read by the single-frame test only over the band (a bin from ~+9 dB):
+        // wideband at +2 dB in-band and 500 Hz at +5 dB (its 21 carriers in a fifth of the band, so
+        // the sum's spread is wider), 2 s each from 8 s: active through it, let go within 110 ms of its
+        // end, the last hit stamped at its end.
+        struct Case { const char* name; size_t carriers, fft, cp, symbols; double snr; } cases[] = {
+            {"OFDM wideband", 59, 1024, 128, 84, 2.0},
+            {"OFDM 500 Hz", 21, 2048, 256, 42, 5.0},
+        };
+        for (const auto& c : cases) {
+            for (uint32_t seed = 0; seed < 3; ++seed) {
+                SpectralCarrierSense cs;
+                NoiseSource noise(300 + seed, 1.0);
+                const auto ofdm = ofdmLike(c.carriers, c.fft, c.cp, c.symbols, 40 + seed);
+                const double g = std::sqrt(kInBandFraction * std::pow(10.0, c.snr / 10.0) / meanPower(ofdm));
+                const size_t s0 = static_cast<size_t>(8.0 * kFs);
+                const double end_s = 8.0 + static_cast<double>(ofdm.size()) / kFs;
+                const Clock::time_point t0 = Clock::time_point{} + std::chrono::hours(6 + seed);
+                const size_t total = static_cast<size_t>((end_s + 2.0) * kFs), chunk = 960;
+                std::vector<float> buf(chunk);
+                bool through = true;
+                double release = -1.0;
+                Clock::time_point last_active{};
+                for (size_t at = 0; at + chunk <= total; at += chunk) {
+                    for (size_t i = 0; i < chunk; ++i) {
+                        const size_t n = at + i;
+                        float x = noise.next();
+                        if (n >= s0 && n - s0 < ofdm.size()) x += static_cast<float>(g * ofdm[n - s0]);
+                        buf[i] = x;
+                    }
+                    const double t_s = static_cast<double>(at + chunk) / kFs;
+                    const auto now = t0 + std::chrono::microseconds(static_cast<int64_t>(t_s * 1e6));
+                    cs.observe(buf.data(), chunk, now);
+                    const bool a = cs.active(now);
+                    if (t_s >= 8.1 && t_s < end_s && !a) through = false;
+                    if (t_s >= end_s && !a && release < 0) {
+                        release = t_s - end_s;
+                        last_active = cs.lastActiveAt();
+                    }
+                }
+                const double last_s = std::chrono::duration<double>(
+                    last_active - (t0 + std::chrono::microseconds(static_cast<int64_t>(end_s * 1e6)))).count();
+                std::printf("single-frame test, %s at %+.0f dB (seed %u): through %d, let go %.3f s after, "
+                            "last hit %+.3f s\n", c.name, c.snr, seed, (int)through, release, last_s);
+                CHECK(through, "%s at %+.0f dB reads active through it (seed %u)", c.name, c.snr, seed);
+                CHECK(release >= 0.0 && release <= 0.11, "%s lets go within 110 ms of its end (%.3f s)", c.name,
+                      release);
+                CHECK(last_s >= -0.03 && last_s <= 0.07, "%s: the last hit within a frame span of its end (%+.3f s)",
+                      c.name, last_s);
+            }
+        }
     }
 
     if (failures) {

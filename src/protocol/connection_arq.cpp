@@ -635,8 +635,9 @@ void Connection::noteAnchoredBurstNoGroup(bool payload_seen) {
     // withheld - with or without payload decoded since the anchor (that payload is delivered; the
     // next ACK, cumulative, reports it). Those gates cannot stop it: the
     // backstop fires as the resend keys, before the resend has produced any decoder evidence,
-    // and the energy CCA does not see a marginal burst (busy = 6 dB over the floor; a 5 dB
-    // signal reads 6.2 dB) - at ITU Good 5 dB an unwithheld backstop keys 0.85 s into the resend.
+    // and the carrier sense of 2026-11 (an energy test, busy at 6 dB over the floor; a 5 dB signal
+    // read 6.2 dB) did not see a marginal burst - at ITU Good 5 dB an unwithheld backstop keyed
+    // 0.85 s into the resend.
     // The group is unknown (its descriptor is what was lost): the last group this end framed
     // stands for it, the window before any. The ACK's airtime is the LONGEST staircase rung: the
     // frontend picks the duration at keying time from its own median of in-band readings, which

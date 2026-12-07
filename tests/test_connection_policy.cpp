@@ -1550,7 +1550,7 @@ void test_tone_ack_defer_uses_independent_rx_evidence() {
     CHECK(!shouldDeferToneBurstAck(false, 0, false, false),
           "a genuinely quiet receiver should transmit its ACK immediately");
     CHECK(shouldDeferToneBurstAck(true, 0, false, false),
-          "energy CCA busy must defer the ACK");
+          "a busy carrier sense must defer the ACK");
     CHECK(shouldDeferToneBurstAck(false, 1, false, false),
           "declared burst airtime must defer the ACK even when CCA fades idle");
     CHECK(shouldDeferToneBurstAck(false, 0, true, false),

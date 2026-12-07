@@ -1,12 +1,10 @@
 // modem_carrier_sense.cpp - Half-duplex turnaround timing for ModemEngine
 //
-// Carrier sense (listen-before-talk) is owned by the shared ChannelBusyDetector
-// (src/audio/channel_busy_detector.cpp), reached by simulator/TNC stations via
-// AudioPort::isChannelIdleFor(). The old fixed-threshold ModemEngine energy
-// detector was an unwired dead stub and was removed; only the half-duplex
-// turnaround timing remains here.
+// Carrier sense itself is SpectralCarrierSense (src/audio/spectral_carrier_sense.cpp,
+// INV-CS-SPECTRAL-001), read through ModemEngine::channelIdleForTx / channelActiveForTx.
 
 #include "modem_engine.hpp"
+#include <algorithm>
 #include <chrono>
 
 namespace ultra {
@@ -15,14 +13,13 @@ namespace gui {
 uint32_t ModemEngine::peerTxReleaseRemainingMs() const {
     const uint32_t release = peer_tx_release_ms_.load(std::memory_order_relaxed);
     if (release == 0) return 0;
-    // When the peer's audio ended: where its energy is detectable (OFDM), the channel's last busy
-    // instant; otherwise the last completed decode, which comes after the audio's end (so the wait
-    // is, if anything, longer than needed).
-    auto end = last_rx_complete_time_;
-    if (carrierSenseActiveForTx()) {
-        const auto busy = channel_busy_detector_.lastBusyAt();
-        if (busy != decltype(busy){}) end = busy;
-    }
+    // When the peer's audio ended, as late as the evidence allows (an early guess keys into its
+    // release, a late one only waits longer): the last completed decode (after its frame's audio)
+    // and the carrier sense's last hits (each after the audio that made it) - whichever is latest.
+    // The sense alone can be stale (a peer under its reach) and the decode alone early (a burst
+    // whose last frames failed).
+    auto end = std::max({last_rx_complete_time_, spectral_carrier_sense_.lastBusyAt(),
+                         spectral_carrier_sense_.lastActiveAt()});
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - end).count();
     if (elapsed < 0) return release;

@@ -530,11 +530,11 @@ loses its ACK whenever the alias outscores the preamble (BUG-TONE-ACK-CLEAN-MISS
 
 ### INV-TONE-ACK-005: a deferred ACK is held only by evidence newer than its own decode
 
-**Rule:** a tone ACK that cannot be keyed at once (energy CCA busy, declared airtime still ahead,
+**Rule:** a tone ACK that cannot be keyed at once (carrier sense busy, declared airtime still ahead,
 or no completed-turn provenance with recent decoder evidence) is decided on every GUI and headless
 TNC tick by `connection_policy::decideDeferredToneAck`: three consecutive quiet polls send; at the
 deadline (2.5 s, or the remaining declared airtime + 0.5 s) declared airtime or NEW decoder evidence
-drops it and energy-only busy sends it (F127, F129, F176). For an ACK produced by a decode, new
+drops it and carrier-sense-only busy sends it (F127, F129, F176). For an ACK produced by a decode, new
 decoder evidence is a substantive stamp (accepted sync, consumed descriptor, decoded codewords)
 newer than the one present when the ACK was deferred (`deferredToneAckSeesNewInbound`) — never the
 age of any evidence: the decode that produced the ACK is itself evidence, so an age window held
@@ -549,7 +549,12 @@ sees a resend's first ~1.5 s. And a DEFERRED asynchronous ACK is dropped, at eve
 could not end before the sender's resend of the group whose anchor this end accepted
 (`deferredToneAckCannotEndBeforeResend`, GUI and TNC alike; BUG-DEFERRED-ACK-INTO-RESEND). The novelty rule is the only path:
 the `ULTRA_ASYNC_ACK_NOVELTY=0` arm was deleted 2026-11-29 (8fe92b8f; it applied the age rule to every ACK, and the
-TNC's immediate drop). **Test:** `ConnectionPolicy` (`test_deferred_tone_ack_policy`).
+TNC's immediate drop). A disconnect teardown discards a deferred ACK (it must not collide with the peer's
+close retry), except at this station's own close: a deferred group-boundary ACK (inbound group complete,
+held only for the peer's burst tail) goes out ahead of the DISCONNECT (`Connection::LocalCloseCallback`
+-> `StationCore::onLocalClose`; BUG-LOCAL-CLOSE-DROPS-HELD-ACK: discarded, the peer resent its delivered
+data into the close and never heard the session end). **Test:** `ConnectionPolicy`
+(`test_deferred_tone_ack_policy`), `ConnectionAdaptive` (`test_local_close_fires_before_teardown_and_disconnect`).
 
 ---
 
@@ -832,7 +837,7 @@ waveform, crossed close, a closer, not taking calls), `UltraGuiOtaClient` (Stati
 ### INV-PING-LBT-001: a call's first PING listens before it keys, as its retries do (2026-12-06)
 
 **Rule:** `Connection::connect` keys the first PING only when `handshakeChannelBusy()` reads clear
-(our transmitter idle, the energy CCA / declared burst air, the decoder's chirp-lock evidence); otherwise
+(our transmitter idle, the carrier sense / declared burst air, the decoder's chirp-lock evidence); otherwise
 the PROBING tick keys it once the channel clears (`first_ping_pending_`), held at most one PING timeout
 like a retry (BUG-SIMULTANEOUS-PING-LOCKSTEP), and the PING timeout runs from the PING actually keyed.
 **Why:** a half-duplex station that is transmitting hears nothing. A caller that redialled straight
@@ -968,10 +973,12 @@ real chirps' reach unchanged).
 
 ### INV-CS-SPECTRAL-001: carrier sense hears with the processing gain of the modem's own signals, in every mode
 
-**Rule:** `ModemEngine::channelIdleForTx` (and `channelBusyForTx`, the protocol's busy query, the
-listen-before-ACK) requires the spectral sensor `SpectralCarrierSense` idle in every mode, besides
-the energy CCA in OFDM sessions. The spectral sensor averages four 2048-point Hann periodograms (50 %
-overlap) and tests each 23 Hz bin of 200-2900 Hz against that bin's own floor: the 30th percentile of
+**Rule:** `SpectralCarrierSense` is the modem's only carrier sense, in every mode (the energy CCA,
+`ChannelBusyDetector`, was merged into it and deleted 2026-12-06). `ModemEngine::channelIdleForTx`
+(and `channelBusyForTx`, the protocol's busy query, the listen-before-ACK) is its block test: no hit
+for the hang or the guard. The sensor averages four 2048-point Hann periodograms (50 %
+overlap) and tests each 23 Hz bin of 200-2900 Hz against that bin's own floor (the per-bin test) and the
+passband's summed power over its floors (the band test, below): the 30th percentile of
 its last 48 noise blocks (non-overlapping), divided by that percentile of the noise law. A block is a
 noise block in a bin when it reads under the threshold and over the noise law's 1 % lower quantile (7.1 dB
 under the floor; a rig muted while it transmits, ducked by its AGC under a strong signal, or holding only
@@ -981,19 +988,46 @@ noisier band). Every block is decided, whatever it learns. The
 threshold comes from the noise statistics alone: the block average of noise is Gamma with Welch's
 shape for the window (3.84: the periodograms' power correlation is the square of the overlap's 1/6),
 the floor estimate's own spread (asymptotic order-statistic variance at the history depth) is folded
-in, and the level is set for 6 false busies per hour over every bin, counting each hop's decision.
+in, and the level is set for half of 6 false busies per hour over every bin, counting each hop's
+decision. The band test takes the other half: the sum over the passband bins (those not held at the
+stopband floor) of each bin's power over its floor, over its mean (1 on noise), against the Gamma law
+of the sum's two moments - its variance from the exact power correlation of Hann periodograms of white
+noise across bins and overlapping frames (|sum w[n] w[n+d hop] e^-i2pi j n/N|^2 / (sum w^2)^2: 4/9
+between neighbouring bins; shape 59.4 for one periodogram's 115 bins, 223.3 for the block, as the
+eigenvalues of the exact covariance give), plus the floors' spread, plus the excess the band's own noise
+blocks show (a band whose level wanders is measured): x1.31 (block), x1.63 (one periodogram) on white
+noise. The Gamma fit's tail is light by 1.1x (block) and 1.4x (frame) at that level (exact law by
+eigen-decomposition; the threshold 0.15 % / 0.9 % low). A band-test hit starts a signal episode that
+lasts until the band reads under its noise law's median; no bin learns in it, and an episode longer
+than 40 s is the band's new level, learned in every bin (a noise rise of a few dB holds busy up to
+40 s - each caller's hold is bounded).
 Busy holds 250 ms after the last hit (one block span of decision lag, the dual chirp's 100 ms gap, two
-hops). Blanked (exact-zero) blocks are neither decided nor learned. A tone ACK for a group this station
-has just decoded reads the energy sensor only (the spectral one still reads that transmission's tail).
+hops). Blanked (exact-zero) blocks are neither decided nor learned. A second test on the same
+periodograms and floors, the single-frame test (`active()`, `ModemEngine::channelActiveForTx`), tests
+the newest periodogram alone, per bin and over the band, at the thresholds the same budget gives a single
+periodogram (per bin exponential: x17.6 at 48 blocks of history) and holds two hops (43 ms): a signal on
+the air now, let go within ~0.1 s
+of the audio's end, where the block test holds ~0.36 s. A tone ACK for a group this station has just
+decoded reads the single-frame test only (that transmission has ended; the block test still reads its
+tail), in every mode. The peer's VOX release (INV-TX-RELEASE-001) runs from the latest of the last
+completed decode and the two tests' last hits (an early end keys into the release, a late one only waits).
 Holds the sensor can now cause are bounded: a MODE_CHANGE retry waits at most one retry interval
 (INV-PING-LBT-001), the GUI's in-QSO DATA at most 40 s. Ratios only (INV-RX-LEVEL-001).
-**Why:** the energy CCA (in-band RMS over twice its floor) reads busy from ~+5 dB and was consulted
+**Why:** the energy CCA (in-band RMS over twice its floor) read busy from ~+5 dB and was consulted
 only in OFDM sessions: MC-DPSK sessions had no carrier sense, and a DISCONNECT retry keyed over the
 peer's 5 dB tone ACK (TNC sweep 6, Good 5 dB seed 45, BUG-CLOSE-RETRY-BLIND-TO-TONE-ACK). Every
 signal of the modem is narrowband over tens of milliseconds; in a 35 Hz noise bandwidth a tone stands
-~19 dB above its in-band SNR. Measured: tone ACK to -10..-12 dB in-band, 16-FSK-like to -8, the chirp
-pair to -6, a broadband burst to -2; noise alone 0 false busies in 2400 s (white at three levels 70 dB
-apart, an SSB skirt, a 500 Hz IF filter). A carrier that stays is the floor within ~3 s.
+~19 dB above its in-band SNR. OFDM is the other kind: flat over its band, no bin above the rest - a
+bin finds wideband OFDM only from ~+9 dB in-band, so the per-bin tests alone, merged as first built,
+missed a ~9 dB OFDM burst's tail at a group boundary and keyed a VOX station's ACK into the peer's
+release (GUI race, VOX 50/500 ms, AWGN 10 dB: the ACK never heard). The band sum is the energy test
+done per bin (a filter's slope is no signal) and finds OFDM ~10 dB lower. Measured: tone ACK to
+-10..-12 dB in-band, 16-FSK-like to -8, the chirp pair to -6, OFDM (wideband and 500 Hz) and broadband
+noise to -4 (block) and from ~-1 (one periodogram); noise alone 3 false busies in 2400 s (4 expected;
+white at three levels 70 dB apart, an SSB skirt, a 500 Hz IF filter); a 20 s OFDM transmission at
+-3 dB is read to its end. A carrier that stays is the floor after the 40 s horizon. With the block test
+beside it the energy CCA decided nothing (an AND with the more sensitive test); its two other jobs - the
+group-boundary ACK and the VOX release - read the single-frame test, in every mode.
 **Test:** `SpectralCarrierSense`.
 
 ## Rate Selection Invariants (2026-11-09)
@@ -1174,8 +1208,12 @@ VOX delay (operator setting: GUI "VOX delay (ms)", `ultra_tnc --vox-delay-ms`), 
 (`connection_policy::ownTxReleaseMs`: delay + `kTxRelaySilentFloorMs`); PTT keying announces 0. The
 peer's announcement goes to `ModemEngine::setPeerTxReleaseMs`, and `postProcessTx` - the one path
 every transmission takes (data, ACK, control, handshake) - grows the silent TX lead-in to cover what
-is left of the peer's release since its audio ended (`peerTxReleaseRemainingMs`: the channel's last
-busy instant in OFDM, else the last completed decode).
+is left of the peer's release since its audio ended (`peerTxReleaseRemainingMs`: the latest of the last
+completed decode and the carrier sense's last hits, INV-CS-SPECTRAL-001). A station whose own radio keys
+by VOX fills the end of that lead-in (after the 30 ms silent relay floor) with its transmission's own
+start - the OFDM settling fill, the connect's, and since 2026-12-06 the tone ACK's first tones run on
+phase-continuously - so the VOX keys on the fill and its attack eats no header (a 12 ms-symbol ACK's whole
+Costas header is 48 ms: a 50 ms attack took all of it, and the ACK was never decoded).
 
 **Why:** a station answers ~150 ms after the peer's audio ends (the TX lead-in). A VOX radio stays
 keyed for its VOX delay after its audio stops, so every answer inside it was never heard: with a
@@ -1599,7 +1637,8 @@ MC-DPSK burst tail 0.012, PING ceiling 0.16, carrier-sense floor 0.005, burst-er
 connected and moved no data, at -40 dB it never connected (BUG-RX-ABSOLUTE-LEVEL).
 **Test:** `gui_qso_scenario.sh --rx-gain-db G` (-40 .. +10 dB must all pass);
 `ToneBurstAckRoundTrip` (`test_detection_is_level_invariant`, `test_noise_only_never_reaches_the_floor`),
-`ChannelIdleNoiseSNRCalibration` (`checkLevelInvariance`), `ChannelBusyDetector` (-70 .. -10 dBFS).
+`ChannelIdleNoiseSNRCalibration` (`checkLevelInvariance`), `SpectralCarrierSense` (white noise at
+sigma 1e-3, 1 and 30: 70 dB apart).
 
 ### INV-RX-BLANKER-001: the receive impulse blanker cuts bursts and nothing the modem sends (2026-12-01)
 **Rule:** `ModemEngine::feedAudio` passes the audio through `dsp::ImpulseBlanker` before both decoders

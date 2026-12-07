@@ -923,6 +923,36 @@ std::vector<float> StreamingEncoder::encodeToneBurstAck(
     return samples;
 }
 
+std::vector<float> StreamingEncoder::encodeToneBurstAckWithLeadFill(
+    const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload, uint32_t symbol_ms,
+    size_t lead_fill_samples, std::vector<float>& lead_fill) {
+    namespace tba = ultra::waveform::tone_burst_ack;
+    lead_fill.clear();
+    const size_t symbol_samples = (static_cast<size_t>(tba::kSampleRate) * symbol_ms) / 1000u;
+    auto samples = encodeToneBurstAck(payload, symbol_ms);
+    if (lead_fill_samples == 0 || symbol_samples == 0) return samples;
+    // The burst again with its first symbol repeated in front: the encoder is phase-continuous, so
+    // the repeats run into the burst without a step; the burst's own samples follow unchanged.
+    std::vector<uint8_t> dibits = tba::buildOnAirDibits(payload);
+    if (dibits.empty()) return samples;
+    const size_t repeats = (lead_fill_samples + symbol_samples - 1) / symbol_samples;
+    dibits.insert(dibits.begin(), repeats, dibits.front());
+    tba::ToneBurstEncoder enc;
+    enc.setBand(tone_ack_band_);
+    const auto with_lead = enc.encodeDibits(dibits, symbol_ms);
+    const size_t lead = repeats * symbol_samples;
+    if (with_lead.size() != lead + samples.size()) return samples;
+    lead_fill.assign(with_lead.begin() + static_cast<std::ptrdiff_t>(lead - lead_fill_samples),
+                     with_lead.begin() + static_cast<std::ptrdiff_t>(lead));
+    // Raised-cosine ramp-up (5 ms) at the fill's start: no key click.
+    const size_t ramp = std::min(lead_fill.size(), static_cast<size_t>(tba::kSampleRate * 5 / 1000));
+    for (size_t i = 0; i < ramp; ++i) {
+        const double w = 0.5 - 0.5 * std::cos(M_PI * static_cast<double>(i) / static_cast<double>(ramp));
+        lead_fill[i] = static_cast<float>(lead_fill[i] * w);
+    }
+    return std::vector<float>(with_lead.begin() + static_cast<std::ptrdiff_t>(lead), with_lead.end());
+}
+
 // ============================================================================
 // CONFIGURATION ACCESS
 // ============================================================================

@@ -12,7 +12,6 @@
 #include "fec/soft_combine.hpp"
 #include "protocol/frame_v2.hpp"  // v2::FrameType
 #include "protocol/waveform_selection.hpp"  // WaveformRecommendation, recommendWaveformAndRate
-#include "audio/channel_busy_detector.hpp"  // shared carrier-sense (listen-before-talk)
 #include "audio/spectral_carrier_sense.hpp"  // carrier sense with processing gain (INV-CS-SPECTRAL-001)
 #include "streaming_decoder.hpp"  // StreamingDecoder - primary decoder
 #include "rx_decoder_pair.hpp"     // primary + dual-listen listener (docs/DUAL_LISTEN_DESIGN_2026_11_11.md)
@@ -403,36 +402,25 @@ public:
     // reset that wipes warm re-acquisition (the ~27% turnaround penalty, #67).
     void clearRxBuffer(bool for_tx_echo = false);
 
-    // Carrier sense (listen-before-talk) lives in the shared ChannelBusyDetector
-    // (src/audio/channel_busy_detector.cpp), reached by simulator/TNC stations via
-    // AudioPort::isChannelIdleFor().
-
-    // Carrier sense (listen-before-talk): two sensors.
-    //  - Energy (ChannelBusyDetector): the in-band RMS over twice its floor, busy from ~+5 dB in-band;
-    //    consulted only in OFDM sessions, where the peer is that strong.
-    //  - Spectral (SpectralCarrierSense, INV-CS-SPECTRAL-001), in every mode: each 23 Hz bin over its
-    //    own floor at a threshold from the noise statistics. It hears what the energy test cannot - a
-    //    tone ACK, 16-FSK, the MC-DPSK carriers - several dB under the noise (a DISCONNECT retry keyed
-    //    over a 5 dB tone ACK, BUG-CLOSE-RETRY-BLIND-TO-TONE-ACK; MC-DPSK sessions had no carrier
-    //    sense at all).
-    bool carrierSenseActiveForTx() const {
-        return protocol::isOFDMMode(waveform_mode_);
-    }
+    // Carrier sense (listen-before-talk): one sensor in every mode, SpectralCarrierSense
+    // (INV-CS-SPECTRAL-001) - each 23 Hz bin over its own floor at thresholds from the noise statistics.
+    //  - channelIdleForTx: no hit of its block test for the hang (250 ms) or the guard. Hears tone ACKs
+    //    to ~-10 dB in-band, 16-FSK to -8, chirps to -6, broadband to -2 (the energy test it replaced,
+    //    consulted only in OFDM sessions, needed ~+5 dB; MC-DPSK sessions had no carrier sense).
+    //  - channelActiveForTx: its single-frame test hit within two hops - a signal on the air now, let
+    //    go ~65 ms after the audio ends. A tone ACK for a group this station has just decoded asks only
+    //    this: that transmission has ended, and the block test still reads its tail for a block span
+    //    plus the hang (~0.36 s). Decoder evidence is ignored there for the same reason.
     bool channelIdleForTx(std::chrono::milliseconds guard = std::chrono::milliseconds(0)) const {
-        return (!carrierSenseActiveForTx() || channel_busy_detector_.isIdleFor(guard)) &&
-               spectral_carrier_sense_.idleFor(guard);
+        return spectral_carrier_sense_.idleFor(guard);
     }
     bool channelBusyForTx() const {
         return !channelIdleForTx();
     }
-    // The energy sensor alone (OFDM sessions): for a tone ACK of a group this station has just
-    // decoded - that transmission has ended, and the spectral sensor still reads its tail for up to
-    // a block span plus its hang (~0.36 s). Decoder evidence is ignored there for the same reason.
-    bool channelBusyByEnergyForTx() const {
-        return carrierSenseActiveForTx() && !channel_busy_detector_.isIdleFor(std::chrono::milliseconds(0));
-    }
-    float channelRms() const { return channel_busy_detector_.currentRms(); }
-    float channelQuietThreshold() const { return channel_busy_detector_.quietThreshold(); }
+    bool channelActiveForTx() const { return spectral_carrier_sense_.active(); }
+    // The last block decision: the largest bin over its floor, and its threshold (logs).
+    float channelPeakRatio() const { return spectral_carrier_sense_.lastPeakRatio(); }
+    float channelThreshold() const { return spectral_carrier_sense_.lastThreshold(); }
 
     // ========================================================================
     // WAVEFORM & MODE CONTROL
@@ -746,28 +734,7 @@ private:
     std::atomic<bool> own_vox_keying_{false};
     std::vector<float> voxTriggerFill();
 
-    // Carrier sense (listen-before-talk): the shared adaptive detector, fed RX
-    // audio in feedAudio(). Same component the simulator/TNC stations use.
-    //
-    // RATIOMETRIC, level-independent calibration (no absolute RMS constants, so
-    // it works at any HF noise level / AF-gain setting):
-    //   - MEDIAN floor (percentile 0.50): tracks the typical noise, robust to
-    //     the bursty excursions of real HF and to a transient signal (minority
-    //     of a long window).
-    //   - busy threshold = floor x 2.0 (+6 dB): dimensionless; rides over noise
-    //     peaks and trips on any occupant >= ~6 dB above the floor.
-    //   - signal kept out of the floor by the detector's RATIOMETRIC admission
-    //     gate (samples > floor x multiplier are not learned as "noise") — no
-    //     absolute ceiling needed, so estimate_ceiling stays disabled (0).
-    //   - bootstrap admits any startup level (ceiling 2.0 ~ full scale):
-    //     assume-idle-at-startup / listen-before-talk, so the floor seeds to
-    //     whatever the real noise is regardless of absolute level.
-    // Validated on OTASim at multiple noise levels. Energy CCA is only consulted in OFDM mode
-    // (carrierSenseActiveForTx()) — at MC-DPSK SNRs the peer is at/below the
-    // noise floor and is not energy-detectable.
-    ultra::audio::ChannelBusyDetector channel_busy_detector_{
-        ultra::audio::ratiometricHfCarrierSenseConfig()};
-    // The spectral sensor (see channelIdleForTx), fed the same audio; every mode.
+    // The carrier sense (see channelIdleForTx), fed every RX chunk; every mode.
     ultra::audio::SpectralCarrierSense spectral_carrier_sense_;
     uint64_t cca_samples_since_log_ = 0;
     // Impulse blanker on everything received (INV-RX-BLANKER-001); ULTRA_RX_BLANKER=0 turns it

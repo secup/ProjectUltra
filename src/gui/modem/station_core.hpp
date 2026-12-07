@@ -106,6 +106,7 @@ private:
     void onToneBurstAck(const waveform::tone_burst_ack::ToneBurstAckPayload& payload,
                         bool inbound_group_complete);
     void onTeardown(bool active);
+    void onLocalClose();
     void submitToneAck(const std::vector<float>& samples);
     void clearDeferredAck();
     void maybeFireDeferredAck();

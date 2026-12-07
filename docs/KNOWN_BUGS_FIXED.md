@@ -3,6 +3,46 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-LOCAL-CLOSE-DROPS-HELD-ACK (FIXED 2026-12-06) — P2: a station that closed right after the peer's data threw away its ACK for it
+
+TNC sweep 13 (the carrier-sense merge vs main, paired), Good 5 dB seed 44 `both`: ALPHA decoded BRAVO's 110
+bytes at 46.07 s; its group-boundary tone ACK was held ~0.1 s by the single-frame carrier sense (BRAVO's
+burst tail still on the air), and in the same millisecond ALPHA's host sent DISCONNECT. `Connection::
+disconnect` raised the teardown edge, and `StationCore::onTeardown` discards any held ACK (right for a
+close the PEER started: a late data ACK would collide with its close retry). BRAVO never heard its data
+delivered, kept resending it over ALPHA's DISCONNECT retries, and never heard the close: FAIL ("BRAVO:
+timeout waiting for DISCONNECTED"). On main the energy CCA rarely held a group-boundary ACK, so the ACK
+was queued before the teardown (BUFFER 0 at 47.8 s, close 67 s) - latent there, made common by the
+carrier sense that hears the tail.
+**FIXED 2026-12-06:** `Connection::LocalCloseCallback`, fired by a local `disconnect()` before the teardown
+edge and the DISCONNECT; `StationCore::onLocalClose` sends a held group-boundary ACK (inbound group
+complete: held only for the tail) ahead of the DISCONNECT, as main did; an ACK held for anything else, and
+every held ACK at the peer's close, is discarded as before. Test `ConnectionAdaptive`
+(`test_local_close_fires_before_teardown_and_disconnect`); the TNC case re-run on the fixed binary.
+
+### BUG-TONE-ACK-NO-VOX-FILL (FIXED 2026-12-06) — P2: a VOX-keyed station's tone ACK lost its Costas header to the VOX attack
+
+GUI race 2026-12-06, `--channel awgn --snr-db 10 --vox 50:500 --file-kb 8 --cfo-hz 7.3`: FAIL on main and on
+the carrier-sense merge alike (no byte delivered in 522 s). The 2026-11-30 VOX fix (INV-TX-RELEASE-001) put a
+trigger fill at the end of the lead-in of OFDM frames (`voxTriggerFill`) and of the connect
+(`settlingLeadInFill`), so the VOX keys on the fill and its attack eats no payload; `transmitToneBurstAck`
+called `postProcessTx` with no fill, so the attack ate the ACK's own first 50 ms - on the 12 ms rung (high SNR)
+the whole 48 ms Costas header, and the sender never decoded an ACK.
+**FIXED 2026-12-06:** `StreamingEncoder::encodeToneBurstAckWithLeadFill`: on a VOX-keyed station the lead-in
+after the 30 ms relay floor carries the first symbol's tones, phase-continuous into the burst (5 ms
+raised-cosine ramp-up). Test `StreamingDecoderToneBurstMonitor` (`test_tone_ack_vox_trigger_fill_survives_attack`):
+12 ms rung, 50 ms attack - no fill 0 detections, with the fill 1 with the payload intact; 25 ms rung 1 / 1.
+Proof: CHANGELOG 2026-12-06 "One carrier sense".
+
+### BUG-SIM-DEADLINE-CAP (FIXED 2026-12-06) — P3: the gate's slow cases never started (OTASim capped its shutdown deadline at one hour)
+
+`gui_qso_scenario.sh` starts `ota_simulator serve --shutdown-deadline-sec $((EXIT_AFTER + 120))`; the option
+was parsed with a 3600 s maximum. A run whose ceiling passes ~58 min - Moderate 15 dB with 8 KB budgets 25 bps
+near the class floor, ~4800 s - made the server reject its arguments and the gate FAIL with an empty summary
+(GUI race 2026-12-06 `w_mod15`, both arms).
+**FIXED 2026-12-06:** the cap is a day (86400 s). Older trees keep the hour: their slow cases need `--file-kb`
+small enough to fit it.
+
 ### BUG-CLOSE-RETRY-BLIND-TO-TONE-ACK (FIXED 2026-12-06) — P3: a DISCONNECT retry keyed over the peer's tone ACK; MC-DPSK sessions had no carrier sense
 
 TNC sweep 6, Good 5 dB seed 45 `bulk_then_short`: BRAVO's ANCHORED-BURST BACKSTOP re-confirm ACK went out

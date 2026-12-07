@@ -174,9 +174,6 @@ add_test(NAME OFDM COMMAND test_ofdm)
 add_executable(test_audio_basic test_audio_basic.cpp)
 add_test(NAME AudioBasic COMMAND test_audio_basic)
 
-add_executable(test_channel_busy_detector test_channel_busy_detector.cpp)
-target_link_libraries(test_channel_busy_detector PRIVATE ultra_core)
-add_test(NAME ChannelBusyDetector COMMAND test_channel_busy_detector)
 
 # INV-CS-SPECTRAL-001: carrier sense with the processing gain of the modem's own signals.
 add_executable(test_spectral_carrier_sense test_spectral_carrier_sense.cpp)

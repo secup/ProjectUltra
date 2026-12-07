@@ -130,6 +130,7 @@ void StationCore::install(StationFrontend frontend, ModemProtocolFrontendHooks r
     protocol_.setFullOFDMAnchorExpectedCallback([this] { modem_.expectFullOFDMAnchorOnce(); });
 
     protocol_.setDisconnectTeardownCallback([this](bool active) { onTeardown(active); });
+    protocol_.setLocalCloseCallback([this]() { onLocalClose(); });
 
     protocol_.setStationConnectionChangedCallback(
         [this](ConnectionState state, const std::string& info) { onConnectionChanged(state, info); });
@@ -311,6 +312,26 @@ void StationCore::onTeardown(bool active) {
     if (fe_.on_teardown_changed) fe_.on_teardown_changed(active);
 }
 
+// This station's host closes the session. A group-boundary ACK held only while the peer's burst
+// tail is on the air (the single-frame carrier sense, ~0.1 s) answers data the peer is waiting to
+// hear delivered: it goes out now, ahead of the DISCONNECT, before the teardown discards held ACKs.
+// The TX lead-in (150 ms) outlasts the tail it was held for. An ACK held for anything else (the
+// group still arriving, decoder evidence of the peer transmitting) is not keyed over the peer.
+// Without this the peer resends its delivered data into the close and its host never hears the
+// session end (TNC sweep 13, Good 5 dB seed 44 `both`, BUG-LOCAL-CLOSE-DROPS-HELD-ACK).
+void StationCore::onLocalClose() {
+    std::vector<float> samples;
+    {
+        std::lock_guard<std::mutex> lk(ack_mutex_);
+        if (!ack_defer_pending_ || !ack_defer_inbound_group_complete_) return;
+        samples = std::move(ack_defer_samples_);
+    }
+    clearDeferredAck();
+    if (samples.empty()) return;
+    LOG_MODEM(INFO, "LISTEN-BEFORE-ACK: the host closes - the held group ACK goes ahead of the DISCONNECT");
+    submitToneAck(samples);
+}
+
 void StationCore::onToneBurstAck(const waveform::tone_burst_ack::ToneBurstAckPayload& payload,
                                  bool inbound_group_complete) {
     if (teardownActive()) return;
@@ -342,15 +363,16 @@ void StationCore::onToneBurstAck(const waveform::tone_burst_ack::ToneBurstAckPay
     if (samples.empty()) return;
 
     // LISTEN-BEFORE-ACK: keying over the sender's incoming audio blanks our own receive of the
-    // group's head. Three independent inbound sensors - the energy CCA, the declared air-end of the
-    // group still arriving (descriptor geometry), and fresh decoder evidence (only for an
+    // group's head. Three independent inbound sensors - the carrier sense, the declared air-end of
+    // the group still arriving (descriptor geometry), and fresh decoder evidence (only for an
     // asynchronous ACK: a group-boundary ACK has equally fresh evidence and is causally safe) -
     // and any of them defers the ACK to tick().
     const uint64_t air_rem = modem_.burstAirSamplesRemaining();
     const bool rx_evidence = modem_.rxSignalActive(cp::kDescriptorLostReverseTxHoldMs);
-    // A group-boundary ACK answers a transmission that has ended: the energy sensor only (the
-    // spectral one still reads that transmission's tail, INV-CS-SPECTRAL-001).
-    const bool channel_busy = inbound_group_complete ? modem_.channelBusyByEnergyForTx()
+    // A group-boundary ACK answers a transmission that has ended: only a signal on the air now
+    // holds it (the single-frame test; the block test still reads that transmission's tail for
+    // ~0.36 s, INV-CS-SPECTRAL-001).
+    const bool channel_busy = inbound_group_complete ? modem_.channelActiveForTx()
                                                      : modem_.channelBusyForTx();
     if (cp::shouldDeferToneBurstAck(channel_busy, air_rem, rx_evidence, inbound_group_complete)) {
         const uint32_t air_rem_ms = static_cast<uint32_t>(air_rem / 48);  // 48 kHz
@@ -481,7 +503,7 @@ void StationCore::maybeFireDeferredAck() {
             modem_.rxSignalActive(cp::kDescriptorLostReverseTxHoldMs));
         const bool air_arriving = modem_.burstAirSamplesRemaining() > 0;  // geometric gate
         const bool channel_busy = ack_defer_inbound_group_complete_
-                                      ? modem_.channelBusyByEnergyForTx()
+                                      ? modem_.channelActiveForTx()
                                       : modem_.channelBusyForTx();
         if (channel_busy || new_inbound || air_arriving) {
             ack_defer_quiet_ticks_ = 0;
@@ -504,7 +526,7 @@ void StationCore::maybeFireDeferredAck() {
         deadline_with_busy = channel_busy;
         send.swap(ack_defer_samples_);
     }
-    log(deadline_with_busy ? "LISTEN-BEFORE-ACK: deadline with energy-only busy (no decoder "
+    log(deadline_with_busy ? "LISTEN-BEFORE-ACK: deadline with carrier-sense-only busy (no decoder "
                              "evidence = ambient noise) — sending ACK"
                            : "LISTEN-BEFORE-ACK: channel clear (confirmed) — sending deferred ACK");
     submitToneAck(send);

@@ -1766,10 +1766,10 @@ private:
     mutable std::atomic<bool> last_evm_snr_db_valid_{false};
     mutable std::atomic<float> last_evm_snr_db_{0.0f};
     // RX-SIGNAL ACTIVITY: steady-clock ms of the last decoder EVIDENCE of an
-    // incoming transmission (sync detection / per-frame metrics). The energy CCA
-    // errs in both directions on real hardware (threshold learns burst body as
-    // floor -> idle DURING bursts; learns AGC dips as floor -> busy on ambient)
-    // while the DECODER syncs before a self-TX collision would happen.
+    // incoming transmission (sync detection / per-frame metrics). Independent of the
+    // carrier sense (an energy test until 2026-12-06 that erred both ways on hardware:
+    // burst body learned as floor -> idle DURING bursts; AGC dips -> busy on ambient):
+    // the DECODER syncs before a self-TX collision would happen.
     // Level-independent processing-gain evidence; consumers ask
     // rxSignalActiveWithin(~1600ms) — one frame interval plus slack.
     mutable std::atomic<int64_t> last_rx_signal_ms_{-1000000};
@@ -2008,8 +2008,8 @@ private:
     // publishes a conservative provisional ceiling; descriptor/marker-backed
     // group geometry replaces it with the exact end. The ack paths defer until
     // the ring's fed counter passes it — the receiver never keys an ack into the
-    // tail of the burst it is acking, regardless of what the (fade-fragile)
-    // energy CCA thinks. 0 = no burst in flight.
+    // tail of the burst it is acking, whatever the carrier sense reads (a fade
+    // can take a burst under it). 0 = no burst in flight.
     std::atomic<uint64_t> burst_air_end_abs_{0};
     std::atomic<bool> burst_air_end_provisional_{false};
     std::atomic<uint64_t> provisional_burst_anchor_abs_{0};

@@ -446,7 +446,6 @@ add_library(ultra_core STATIC
     src/dsp/filters.cpp
     src/dsp/resampler.cpp
     src/psk/multi_carrier_dpsk.cpp
-    src/audio/channel_busy_detector.cpp
     src/audio/spectral_carrier_sense.cpp
     # Protocol layer (callsign addressing, connection management)
     src/protocol/frame_v2.cpp

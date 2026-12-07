@@ -58,6 +58,7 @@ public:
     using DisconnectTeardownCallback = Connection::DisconnectTeardownCallback;
     using IncomingCallCallback = std::function<void(const std::string& from)>;
     using PeerClosedCallback = Connection::PeerClosedCallback;
+    using LocalCloseCallback = Connection::LocalCloseCallback;
     using DataReceivedCallback = Connection::DataReceivedCallback;
 
     using FileProgressCallback = Connection::FileProgressCallback;
@@ -96,6 +97,9 @@ public:
     void setIncomingCallCallback(IncomingCallCallback cb);
     // Fired (under the engine lock) when the peer's DISCONNECT starts this station's re-ACK grace.
     void setPeerClosedCallback(PeerClosedCallback cb);
+    // Fired (under the engine lock) when this station's host closes the session, before the teardown
+    // edge and the DISCONNECT (Connection::LocalCloseCallback).
+    void setLocalCloseCallback(LocalCloseCallback cb);
     // Whether the session is in that grace (the peer has closed; only re-ACKs remain).
     bool peerClosedGraceActive() const;
     // A close grace of either kind (the responder's, or a crossed close's): the station hears PINGs
@@ -392,6 +396,7 @@ private:
     DisconnectTeardownCallback on_disconnect_teardown_;
     IncomingCallCallback on_incoming_call_;
     PeerClosedCallback on_peer_closed_;
+    LocalCloseCallback on_local_close_;
     DataReceivedCallback on_data_received_;
 
     mutable ProtocolEngineMutex mutex_;

@@ -2961,10 +2961,10 @@ void App::deferTxSamples(const std::vector<float>& samples, const char* context,
     const auto wait_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
         earliest_flush > now ? earliest_flush - now
                              : std::chrono::steady_clock::duration::zero()).count();
-    guiLog("CCA: deferred %s%s (rms=%.4f thresh=%.4f depth=%zu wait=%lldms%s)",
+    guiLog("CCA: deferred %s%s (peak=%.1f thr=%.1f depth=%zu wait=%lldms%s)",
            context ? context : "TX audio",
            in_qso_data ? " in-QSO DATA" : "",
-           modem_.channelRms(), modem_.channelQuietThreshold(),
+           modem_.channelPeakRatio(), modem_.channelThreshold(),
            deferred_tx_.size(), static_cast<long long>(wait_ms),
            local_tx_serialized ? " local-tx-serialize" : "");
 }

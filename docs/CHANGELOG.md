@@ -13,6 +13,100 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-06: One carrier sense - the energy CCA merged into the spectral sensor, which gains a whole-band test; the tone ACK's VOX fill
+
+**What was there.** Two carrier senses. `ModemEngine::channelIdleForTx` was the AND of the energy CCA
+(`ChannelBusyDetector`: in-band RMS over twice its median floor, busy from ~+5 dB, consulted only in OFDM
+sessions) and `SpectralCarrierSense` (every mode, hears down to -10 dB). Behind an AND the more sensitive
+test decides, so the energy CCA added nothing there; it kept two jobs of its own: (1) a tone ACK for a group
+this station has just decoded read the energy CCA alone (the spectral block test still reads that
+transmission's tail for ~0.36 s) - so in MC-DPSK such an ACK had no carrier sense at all; (2) the peer's VOX
+release (INV-TX-RELEASE-001) ran from the energy CCA's last busy instant in OFDM, a reading that is stale
+under +5 dB (OFDM sessions run from ~3 dB), and from the last decode in MC-DPSK, which is early when a burst's
+last frames fail.
+
+**What the first merge got wrong (found by its own proof, never committed).** The spectral sensor was
+per-bin only. Every narrowband signal of the modem stands ~19 dB above its in-band SNR in a 2048-point bin,
+but OFDM is flat over its band: no bin stands above the rest, and a bin finds wideband OFDM only from ~+9 dB
+in-band - the energy CCA's job, deleted with it. GUI race, AWGN 10 dB with a 50/500 ms VOX on both
+stations: at a group boundary BRAVO's single-frame test could not see ALPHA's burst tail, its VOX-release
+estimate ran early, and ALPHA, still keyed, never heard the ACK. The same race showed the tone ACK's own
+VOX bug (BUG-TONE-ACK-NO-VOX-FILL, below; on main as well) and the gate's one-hour cap
+(BUG-SIM-DEADLINE-CAP).
+
+**What changed.**
+1. `SpectralCarrierSense` gains a single-frame test on the same periodograms and floors (`active()`,
+   `lastActiveAt()`): the newest periodogram alone, held two hops (43 ms) - a signal on the air now, let go
+   within ~0.1 s of the audio's end.
+2. Beside the per-bin test, a band test (both in the block and in the single frame): each passband bin's
+   power over its own floor (the energy test done per bin, so a filter's slope is no signal), summed, over
+   its mean. Its law on noise is Gamma by two moments: the variance from the exact power correlation of
+   Hann periodograms of white noise across bins and overlapping frames (|sum w[n] w[n+d hop]
+   e^-i2pi j n/N|^2 / (sum w^2)^2: 4/9 between neighbours; shape 59.4 one periodogram, 223.3 the block for
+   115 bins - the eigenvalues of the exact covariance give the same), plus the floors' estimation spread,
+   plus the excess the band's own noise blocks show (a wandering level is measured, not assumed away).
+   The 6 per hour budget is split half per bin (block x7.02 / frame x17.6 at 48 blocks) and half over the
+   band (x1.31 / x1.63 on white noise). The Gamma fit's tail is light at that level by 1.1x (block) and 1.4x
+   (frame) against the exact law (saddlepoint on the covariance's eigenvalues): thresholds 0.15 % / 0.9 % low,
+   left as is. Bins held at the stopband floor are out of the sum.
+3. The band holds the floors: a band hit starts a signal episode that lasts until the band reads under its
+   noise law's median, and no bin learns in it (censoring with hysteresis: without it a -3 dB OFDM
+   transmission, under every bin's threshold and now and then under the band's, became the floor within
+   seconds - the missed blocks were learned and also widened the band's measured spread). An episode
+   longer than 40 s (any key-down) is the band's new level, learned in every bin. Cost: a noise rise of
+   ~1 dB or more holds busy up to 40 s (each caller's hold is bounded); to watch on hardware.
+4. `ModemEngine`: `channelIdleForTx` is the block test alone; `channelActiveForTx` (the single-frame test)
+   replaces `channelBusyByEnergyForTx` for the group-boundary ACK in `StationCore` (first check and deferred
+   loop), now in every mode; `peerTxReleaseRemainingMs` runs from the latest of the last decode and both
+   tests' last hits (an early end keys into the release, a late one only waits). The CCA log line prints
+   `band= thr=` beside the per-bin peak.
+5. The tone ACK's VOX trigger fill (BUG-TONE-ACK-NO-VOX-FILL): on a VOX-keyed station
+   `StreamingEncoder::encodeToneBurstAckWithLeadFill` runs the first symbol's tones back into the lead-in
+   (after the 30 ms relay floor, phase-continuous, 5 ms ramp), as OFDM frames and the connect already did.
+6. OTASim's `--shutdown-deadline-sec` cap 3600 -> 86400 (BUG-SIM-DEADLINE-CAP).
+7. A local close no longer throws away a held group-boundary ACK (BUG-LOCAL-CLOSE-DROPS-HELD-ACK, found by
+   this change's TNC sweep: the single-frame test holds such an ACK ~0.1 s for the peer's burst tail, and a
+   host that closes in that window lost it - the peer resent its delivered data into the close and never
+   heard the session end). `Connection::LocalCloseCallback` fires before the teardown edge and the
+   DISCONNECT; `StationCore::onLocalClose` sends the held ACK first, as main's undeferred ACK went.
+8. Deleted: `ChannelBusyDetector` (class, config, test, `ULTRA_CARRIER_SENSE_DEBUG`),
+   `carrierSenseActiveForTx`, `channelRms` / `channelQuietThreshold`; comments that still described the
+   energy CCA.
+
+**Tests.** `SpectralCarrierSense`: band shapes 1.3846 for two bins (= 4 / (2 + 8/9)), 59.41 / 223.32 for
+115; band thresholds on white noise x1.312 / x1.635 (an independent derivation: 1.309 / 1.633); noise alone
+3 false busies in 2400 s (4 expected), the single-frame test 0 in 600 s; OFDM-like bursts (wideband 59
+carriers, 500 Hz 21 carriers) and broadband noise read within 80 ms at -2 dB, found to -4 dB (4/4 seeds;
+before: per bin from ~+9); the single-frame test reads OFDM through at +2 dB (wideband) / +5 dB (500 Hz),
+lets go 0.084 s after its end, last hit +0.024 s; a 20 s OFDM transmission at -3 dB is read to its end; a
+carrier that stays and a 10 dB noise rise are the floor after the 40 s horizon; tone ACKs to -10..-12 dB,
+16-FSK-like to -8, chirps to -6, as before. `StreamingDecoderToneBurstMonitor`: the VOX fill case above.
+`ConnectionAdaptive`: a local close fires its callback once, before the teardown edge and the DISCONNECT;
+the peer's close never fires it. `UltraGuiOtaClient`: only StationCore registers it.
+
+**Proof.** Build clean (macOS clang, every target); `SpectralCarrierSense` and the VOX-fill test pass (12 ms
+rung through a 50 ms VOX attack: 1 detection with the fill, 0 without); ctest 144/144; the replay corpus
+(32 bundles) decodes to the IDENTICAL frame sequence. GUI race against main 71473709 (both arms at once, 7.3 Hz
+CFO; an earlier race of this change compared against 7ced08ba by mistake and is not counted):
+
+| case | main bps / s | this change bps / s |
+|---|---|---|
+| MC-DPSK AWGN -5, 1 KB | 40 / 242 | 40 / 243 |
+| MC-DPSK Good -3, 1 KB | 40 / 261 | 40 / 261 |
+| AWGN 3 s44, 2 KB | 280 / 82 | 280 / 82 |
+| Good 5 s44, 4 KB | 240 / 160 | 240 / 160 |
+| Good 5 s45, 4 KB | 520 / 88 | 460 / 97 (one more round, fade alignment) |
+| Good 10, 8 KB | 1090 / 83 | 1080 / 83 |
+| Moderate 15, 4 KB | 1130 / 48 | 1090 / 51 |
+| Good 20, 21 KB | 2380 / 93 | 2370 / 93 |
+| 500 Hz AWGN 10, 4 KB | 450 / 99 | 450 / 101 |
+| AWGN 15, RX gain -40 dB | 2130 / 51 | 2120 / 51 |
+| AWGN 15, RX gain +10 dB | 2120 / 51 | 2120 / 51 |
+| VOX 50/500, AWGN 10, 8 KB | **FAIL** 0 / 523 (6 of 24 ACKs heard) | 1560 / 66 |
+| VOX 50/500, Good 20, 8 KB | **FAIL** 0 / 523 | 1560 / 63 |
+
+TNC sweep (9 scenarios x 5 channels, seeds 44 and 45, paired with main): TNC_SWEEP_PENDING
+
 ## 2026-12-06: Two diagnostic probes deleted; the open bug list and the change log split from their history
 
 **What was there.** (1) `ULTRA_TNC_ACCUM_PROBE`: an environment switch that ended a production TNC process

@@ -138,7 +138,7 @@ inline constexpr size_t kBurstGroupFrames = 6;
 inline constexpr uint32_t kCarrierSenseSackCoalesceMs = 30;
 
 // Primary tone-ACK listen-before-talk decision.  Decoder RX evidence is independent
-// of the energy CCA and the descriptor-derived air-end: it is the only surviving
+// of the carrier sense and the descriptor-derived air-end: it is the only surviving
 // signal in the descriptor/header-loss case where a valid classic DATA member arms
 // the delayed SACK timer but no burst geometry was published.  Keep this as a pure
 // policy primitive so GUI/headless front ends can share the same three-way gate.
@@ -154,7 +154,7 @@ inline bool shouldDeferToneBurstAck(bool channel_busy,
 // LISTEN-BEFORE-ACK for a pending (deferred) tone ACK — shared by the GUI tick and the headless
 // TNC tick. The independent inbound sensors at each poll:
 //   air_arriving  the declared air-end of the group being received is still ahead;
-//   channel_busy  the energy CCA (fade- and floor-fragile);
+//   channel_busy  the carrier sense (SpectralCarrierSense: a fade can take a burst under it);
 //   new_inbound   for an ACK produced by a DECODE: SUBSTANTIVE decoder evidence (accepted sync,
 //                 consumed descriptor, decoded codewords — never a noise false-lock attempt)
 //                 NEWER than the decode that produced it. For an ACK requested by a TIMER

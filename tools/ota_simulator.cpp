@@ -268,8 +268,10 @@ ServeOptions parseServeOptions(int argc, char** argv) {
             options.lobby_station_cap = parseUint32(
                 requireValue(i, argc, argv, arg), 1024, arg);
         } else if (arg == "--shutdown-deadline-sec") {
+            // A day: the gate's ceiling for a slow run (8 KB over MC-DPSK at ~25 bps, ~80 min) passed
+            // the old one-hour cap and the server refused to start.
             options.shutdown_deadline_seconds = parseUint32(
-                requireValue(i, argc, argv, arg), 3600, arg);
+                requireValue(i, argc, argv, arg), 86400, arg);
         } else if (arg == "--noise-bed-wav") {
             options.noise_bed_wav = requireValue(i, argc, argv, arg);
         } else {

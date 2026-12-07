@@ -93,6 +93,12 @@ ProtocolEngine::ProtocolEngine(const ConnectionConfig& config)
         }
     });
 
+    connection_.setLocalCloseCallback([this]() {
+        if (on_local_close_) {
+            on_local_close_();
+        }
+    });
+
     // Forward internal state changes (like PROBING → CONNECTING)
     connection_.setStateChangedCallback([this](ConnectionState state, const std::string& info) {
         notifyConnectionChanged(state, info);
@@ -201,6 +207,11 @@ void ProtocolEngine::setIncomingCallCallback(IncomingCallCallback cb) {
 void ProtocolEngine::setPeerClosedCallback(PeerClosedCallback cb) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     on_peer_closed_ = std::move(cb);
+}
+
+void ProtocolEngine::setLocalCloseCallback(LocalCloseCallback cb) {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    on_local_close_ = std::move(cb);
 }
 
 bool ProtocolEngine::peerClosedGraceActive() const {

@@ -26,6 +26,22 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2 and fixed 2026-12-06, GUI race pending). Rig-only (no GUI race settles them):
 BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PROBE-COST.
 
+### BUG-REACQUIRE-REARMS-AIR-CEILING (open, 2026-12-06; found in TNC sweep 13) — P3: a re-acquisition inside a turn whose end is known re-arms the ~11 s ceiling
+
+A decoded member that says which of its turn's frames it is sets the receiver's air gate to the turn's
+real end (INV-OFDM-FRAME-001, `streaming_ofdm_decode.cpp` "[POSITION] ... air gate set to its end"). When a
+later member of the same turn fails (a fade), the warm cadence gives up and the frame-structure search
+re-finds the burst at that member - "Group start acquired by frame structure", read as a full anchor - and
+`armProvisionalBurstAirGate` (`streaming_sync_acquisition.cpp`) re-arms the descriptorless ceiling
+(`maxWideOFDMPhysicalTurnAfterAnchorTrainingMs`, ~11 s) from there, discarding the known end. A half-duplex
+peer cannot start a group before its own turn ends: that anchor is a member of the known turn. TNC sweep 13
+(new arm), Good 5 dB seed 44 `short`, 900 B: frame 2 of 8 set the end at ~46.5 s; frame 6 faded at 45.6 s,
+the re-acquisition re-armed 11.4 s, BRAVO's ACK (frames 2-5 held) was deferred to its deadline and DROPPED
+("could no longer end before the sender's resend"); ALPHA resent all 8 frames at its RTO (57.8 s). The
+transfer took 69 s (main, whose frame 6 decoded in that run, 19 s). Seen once in ~100 TNC runs and in no
+GUI race case. **Fix (next):** an acquisition before a position-known end keeps that end (the ceiling is
+min(anchor + ceiling, known end)); a unit test on the decoder; replay corpus and a TNC/GUI A/B.
+
 ### BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED (open, 2026-12-06; found in review) — P4: a forced MC-DPSK profile still changes rung
 
 `Connection::rateAdaptationActive()` says an operator's forced profile (CONNECT fields or the environment)
@@ -574,7 +590,8 @@ latent controller's seed posterior), not by a fixed rung.
 ended on the air and was still in the decoder's backlog; the spectral sensor hears the air, not the
 backlog.
 
-The MODE_CHANGE retry waits only for the energy CCA to clear (`channel_busy_query_`, 30 ms polls);
+The MODE_CHANGE retry waits only for the carrier sense to clear (`channel_busy_query_`, 30 ms polls; the
+energy CCA when this was written, the spectral sensor since 2026-12-06);
 the decoder runs ~1-2 s behind live audio, so a retry can key right after the peer's ACK ends but
 before that ACK is decoded, and the key-down's echo clear discards it (GUI, follow off, Good 100 s
 dip, seed 44, 152.58 s: the peer's ACK aired 151.18-152.6 s, the decoder was at 150.49 s of audio).
@@ -696,7 +713,8 @@ ALPHA resends at 49.61 / 74.98 / ... (separate clocks, ~0.5 s apart); dial-15 ha
 receiver blanks the chirp it needs to re-acquire, the next backstop fires, and the cycle repeats
 (the 2026-11-10 run that keyed them: seven re-confirms over seven resends, 112 retransmissions,
 FAIL). Listen-before-ACK cannot see that resend yet (no decoder evidence in its first ~1.5 s; the
-energy CCA misses it on fading), so the re-confirm keeps the old age rule (INV-TONE-ACK-005), which
+energy CCA of the time missed it on fading; the spectral sensor since 2026-12-06 was not measured on this
+case), so the re-confirm keeps the old age rule (INV-TONE-ACK-005), which
 drops it — i.e. the backstop's ACK is effectively dead.
 
 **Fix direction.** Derive the backstop deadline from the sender's RTO policy for the anchored

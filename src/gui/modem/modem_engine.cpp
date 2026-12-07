@@ -741,7 +741,29 @@ std::vector<float> ModemEngine::transmitToneBurstAck(
                   log_prefix_.c_str());
         return {};
     }
-    auto samples = streaming_encoder_->encodeToneBurstAck(payload, symbol_ms);
+    // #68: the ACK's lead-in lands squarely in the half-duplex turnaround, and an ACK is a tiny
+    // (~324ms) low-PA-thermal tone-burst — the safest TX to shorten. ULTRA_TX_ACK_LEADIN_MS (default
+    // -1 = use the global lead-in, i.e. unchanged) lets the ACK lead-in be reduced independently of
+    // the higher-PA-duty data bursts. Conservative-by-default until real-radio-proven.
+    static const int kAckLeadInMs = [] {
+        const char* e = std::getenv("ULTRA_TX_ACK_LEADIN_MS");
+        return (e && *e) ? std::max(0, std::atoi(e)) : -1;
+    }();
+    // Our radio keys by VOX: the lead-in after the silent relay floor carries the ACK's first tones,
+    // so the VOX keys on them and the Costas header reaches the air whole (INV-TX-RELEASE-001).
+    std::vector<float> vox_fill;
+    std::vector<float> samples;
+    if (own_vox_keying_.load(std::memory_order_relaxed)) {
+        const int lead_ms = kAckLeadInMs >= 0 ? kAckLeadInMs
+                                              : protocol::connection_policy::configuredTxLeadInMs();
+        const uint64_t lead = protocol::connection_policy::txGuardSamplesForMs(lead_ms);
+        const uint64_t floor = protocol::connection_policy::txGuardSamplesForMs(
+            protocol::connection_policy::kTxRelaySilentFloorMs);
+        samples = streaming_encoder_->encodeToneBurstAckWithLeadFill(
+            payload, symbol_ms, lead > floor ? static_cast<size_t>(lead - floor) : 0, vox_fill);
+    } else {
+        samples = streaming_encoder_->encodeToneBurstAck(payload, symbol_ms);
+    }
     LOG_MODEM(INFO,
               "[%s] TX ToneBurstAck: group_seq=%u type=%s frame_mask=0x%04X "
               "samples=%zu",
@@ -752,15 +774,8 @@ std::vector<float> ModemEngine::transmitToneBurstAck(
                   : "ACK",
               static_cast<unsigned>(payload.frame_mask),
               samples.size());
-    // #68: the ACK's lead-in lands squarely in the half-duplex turnaround, and an ACK is a tiny
-    // (~324ms) low-PA-thermal tone-burst — the safest TX to shorten. ULTRA_TX_ACK_LEADIN_MS (default
-    // -1 = use the global lead-in, i.e. unchanged) lets the ACK lead-in be reduced independently of
-    // the higher-PA-duty data bursts. Conservative-by-default until real-radio-proven.
-    static const int kAckLeadInMs = [] {
-        const char* e = std::getenv("ULTRA_TX_ACK_LEADIN_MS");
-        return (e && *e) ? std::max(0, std::atoi(e)) : -1;
-    }();
-    return postProcessTx(samples, /*lead_in_ms=*/kAckLeadInMs);
+    return postProcessTx(samples, /*lead_in_ms=*/kAckLeadInMs, /*tail_ms=*/-1,
+                         vox_fill.empty() ? nullptr : &vox_fill);
 }
 
 std::vector<float> ModemEngine::transmitPong() {

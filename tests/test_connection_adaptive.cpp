@@ -9,11 +9,13 @@
 #include "waveform/tone_burst_ack/tone_burst_ack_monitor.hpp"
 #include "helpers/temp_dir.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <string>
 #include <system_error>
 
 using namespace ultra;
@@ -1788,6 +1790,36 @@ void test_disconnect_grace_is_egress_exclusive_and_crossed_close_is_reactive() {
     CHECK(a.getState() == ConnectionState::DISCONNECTED &&
               b.getState() == ConnectionState::DISCONNECTED,
           "crossed close must converge when either immediate ACK survives");
+}
+
+// BUG-LOCAL-CLOSE-DROPS-HELD-ACK: a local close tells the frontend before the teardown edge (which
+// discards a held tone ACK) and before the DISCONNECT goes to the transmitter, so an ACK the frontend
+// still holds for the peer's data keys first. Only this station's own close fires it.
+void test_local_close_fires_before_teardown_and_disconnect() {
+    Connection initiator;
+    ConnectionAdaptiveTestAccess::makeConnectedEndpoint(
+        initiator, "W1ABC", "K2DEF", /*initiator=*/true);
+    std::vector<std::string> order;
+    initiator.setTransmitCallback([&](const Bytes&) { order.push_back("frame"); });
+    initiator.setDisconnectTeardownCallback(
+        [&](bool active) { order.push_back(active ? "teardown+" : "teardown-"); });
+    initiator.setLocalCloseCallback([&]() { order.push_back("local_close"); });
+    order.clear();  // registration publishes the current teardown level
+    initiator.disconnect();
+    CHECK(order.size() >= 3 && order[0] == "local_close" && order[1] == "teardown+" &&
+              order[2] == "frame" &&
+              std::count(order.begin(), order.end(), std::string("local_close")) == 1,
+          "a local close fires once, before the teardown edge and the DISCONNECT");
+
+    Connection responder;
+    ConnectionAdaptiveTestAccess::makeConnectedEndpoint(
+        responder, "K2DEF", "W1ABC", /*initiator=*/false);
+    int local_closes = 0;
+    responder.setTransmitCallback([](const Bytes&) {});
+    responder.setLocalCloseCallback([&]() { ++local_closes; });
+    responder.onFrameReceived(v2::ControlFrame::makeDisconnect("W1ABC", "K2DEF").serialize());
+    CHECK(responder.isDisconnectTeardownActive() && local_closes == 0,
+          "the peer's close never fires the local-close callback");
 }
 
 void test_disconnect_teardown_phase_quarantines_rx_and_all_non_close_egress() {
@@ -6527,6 +6559,7 @@ int main() {
     test_disconnect_timing_scope_and_timeout_budget();
     test_disconnect_retries_and_ack_copies_obey_half_duplex_gates();
     test_disconnect_grace_is_egress_exclusive_and_crossed_close_is_reactive();
+    test_local_close_fires_before_teardown_and_disconnect();
     test_disconnect_teardown_phase_quarantines_rx_and_all_non_close_egress();
     test_disconnect_responder_grace_covers_long_cca_deferred_retry();
     test_disconnect_supports_synchronous_host_loopback();

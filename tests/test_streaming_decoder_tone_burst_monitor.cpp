@@ -14,6 +14,7 @@
 #include "ota_channel_core/models.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <mutex>
 #include <span>
@@ -257,9 +258,68 @@ void test_streaming_decoder_feeds_tracked_cfo_to_tone_monitor() {
     EXPECT(wrong <= 5);
 }
 
+// INV-TX-RELEASE-001, the tone ACK of a VOX-keyed station: the VOX eats the first ATTACK ms of a
+// transmission. With the trigger fill (the first symbol's tones run on into the lead-in) a 50 ms
+// attack eats fill, not the Costas header - on the 12 ms rung the whole header is 48 ms.
+int decodeAckAfterVoxAttack(uint32_t symbol_ms, size_t fill_samples, size_t attack_samples,
+                            bool* payload_ok) {
+    ultra::gui::StreamingEncoder enc;
+    ultra::gui::StreamingDecoder dec;
+    std::vector<tba::ToneBurstAckDetection> events;
+    dec.setToneBurstAckCallback([&](const tba::ToneBurstAckDetection& d) { events.push_back(d); });
+    dec.armToneBurstMonitor(6000);
+
+    const auto orig = makePayload();
+    std::vector<float> fill;
+    const auto burst = enc.encodeToneBurstAckWithLeadFill(orig, symbol_ms, fill_samples, fill);
+    EXPECT_EQ(fill.size(), fill_samples);
+    EXPECT_EQ(burst.size(),
+              static_cast<size_t>(tba::kTotalSymbols) * (tba::kSampleRate * symbol_ms / 1000u));
+    if (!fill.empty()) {
+        EXPECT(std::fabs(fill.front()) < 1e-3f);  // ramped from zero: no key click
+        // Phase-continuous into the burst: the step is one sample's advance of a tone, not a jump.
+        EXPECT(std::fabs(fill.back() - burst.front()) < 0.4f * tba::kToneAmplitude);
+    }
+    std::vector<float> air(fill);
+    air.insert(air.end(), burst.begin(), burst.end());
+    const size_t cut = std::min(attack_samples, air.size());
+    const size_t pad = static_cast<size_t>(tba::kSampleRate) / 5;  // 200 ms
+    std::vector<float> in(pad, 0.0f);
+    in.insert(in.end(), air.begin() + static_cast<std::ptrdiff_t>(cut), air.end());
+    in.insert(in.end(), 4 * pad, 0.0f);
+    const size_t chunk = 1024;
+    for (size_t off = 0; off < in.size(); off += chunk) {
+        dec.feedAudio(in.data() + off, std::min(chunk, in.size() - off));
+    }
+    *payload_ok = events.size() == 1 && events[0].payload.group_seq == orig.group_seq &&
+                  events[0].payload.frame_mask == orig.frame_mask &&
+                  events[0].payload.rate_hint == orig.rate_hint;
+    return static_cast<int>(events.size());
+}
+
+void test_tone_ack_vox_trigger_fill_survives_attack() {
+    std::printf("[test] tone_ack_vox_trigger_fill_survives_attack\n");
+    const size_t fill = static_cast<size_t>(tba::kSampleRate) * 120u / 1000u;   // 150 - 30 ms
+    const size_t attack = static_cast<size_t>(tba::kSampleRate) * 50u / 1000u;  // 50 ms VOX
+    for (const uint32_t symbol_ms : {tba::kSymbolMsHighSNR, tba::kSymbolMsMidSNR}) {
+        bool ok = false;
+        const int with_fill = decodeAckAfterVoxAttack(symbol_ms, fill, attack, &ok);
+        std::printf("  %u ms rung, 50 ms attack: with fill %d detection(s), payload %s\n",
+                    symbol_ms, with_fill, ok ? "intact" : "WRONG");
+        EXPECT_EQ(with_fill, 1);
+        EXPECT(ok);
+        bool bare_ok = false;
+        const int bare = decodeAckAfterVoxAttack(symbol_ms, 0, attack, &bare_ok);
+        std::printf("  %u ms rung, 50 ms attack: no fill %d detection(s)\n", symbol_ms, bare);
+        // Without the fill the attack takes the 12 ms rung's whole 48 ms header: no ACK at all.
+        if (symbol_ms == tba::kSymbolMsHighSNR) EXPECT_EQ(bare, 0);
+    }
+}
+
 }  // namespace
 
 int main() {
+    test_tone_ack_vox_trigger_fill_survives_attack();
     test_streaming_decoder_feeds_tracked_cfo_to_tone_monitor();
     test_streaming_decoder_fires_tone_burst_callback_on_baseline_burst();
     test_streaming_encoder_to_decoder_loopback();

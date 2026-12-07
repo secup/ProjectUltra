@@ -160,6 +160,10 @@ public:
     // The peer closed the session: its DISCONNECT arrived and this station entered its re-ACK grace.
     // The session is over for the host now; the grace only answers a retransmitted DISCONNECT.
     using PeerClosedCallback = std::function<void()>;
+    // This station's host closes the session (CONNECTED -> DISCONNECTING), fired before the teardown
+    // edge and before the DISCONNECT is handed to the transmitter: what this station still owes the
+    // peer for data it has received goes on the air first.
+    using LocalCloseCallback = std::function<void()>;
     using DataReceivedCallback = std::function<void(const Bytes& data, bool more_data)>;
 
     // Ping/Pong callbacks (for fast presence check before full CONNECT)
@@ -321,6 +325,7 @@ public:
     void setMessageTxStatusCallback(MessageTxStatusCallback cb);
     void setIncomingCallCallback(IncomingCallCallback cb);
     void setPeerClosedCallback(PeerClosedCallback cb) { on_peer_closed_ = std::move(cb); }
+    void setLocalCloseCallback(LocalCloseCallback cb) { on_local_close_ = std::move(cb); }
     void noteRxFrameMcDpsk(bool mcdpsk, Modulation mcdpsk_mod = Modulation::AUTO) {
         last_rx_frame_mcdpsk_ = mcdpsk;
         last_rx_frame_mcdpsk_mod_ = mcdpsk ? mcdpsk_mod : Modulation::AUTO;
@@ -1710,6 +1715,7 @@ private:
     MessageTxStatusCallback on_message_tx_status_;
     IncomingCallCallback on_incoming_call_;
     PeerClosedCallback on_peer_closed_;
+    LocalCloseCallback on_local_close_;
     std::atomic<uint32_t> tone_ack_max_symbol_ms_{UINT32_MAX};
     std::atomic<uint32_t> tone_ack_peer_rto_ms_{0};
     void publishToneAckAirtimeCap();

@@ -186,7 +186,7 @@ void checkGuiHarqWiring() {
                               "setHandshakeConfirmedCallback(", "setDisconnectTeardownCallback(",
                               "setPingTxCallback(", "setPingReceivedCallback(",
                               "setStationConnectionChangedCallback(", "setChannelBusyQuery(",
-                              "setTxActiveProvider("}) {
+                              "setTxActiveProvider(", "setLocalCloseCallback("}) {
         checkSourceContains(station_core, std::string("protocol_.") + owned,
                             std::string("StationCore does not register ") + owned);
         check(gui_app.find(std::string("protocol_.") + owned) == std::string::npos &&

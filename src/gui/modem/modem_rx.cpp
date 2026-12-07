@@ -219,26 +219,20 @@ void ModemEngine::feedAudio(const float* samples, size_t count) {
         idle_rx_->feedAudio(samples, count);
     }
 
-    // Carrier sense (listen-before-talk): feed the shared detector the same RX
-    // audio. local_rx_blackout=false here — in listen mode we are not keyed.
-    // (The TX-deaf blackout + the actual transmit gate land in a follow-up.)
-    channel_busy_detector_.observeSamples(std::span<const float>(samples, count),
-                                          /*local_rx_blackout=*/false);
+    // Carrier sense (listen-before-talk, INV-CS-SPECTRAL-001): every RX chunk, every mode.
     spectral_carrier_sense_.observe(samples, count);
     cca_samples_since_log_ += count;
     if (cca_samples_since_log_ >= 48000) {  // ~1 s at 48 kHz
         cca_samples_since_log_ = 0;
-        LOG_MODEM(INFO, "[%s] CCA: rms=%.4f quiet_thresh=%.4f idle=%d ofdm_gated=%d "
-                  "spectral=%s peak=%.1f thr=%.1f",
+        LOG_MODEM(INFO, "[%s] CCA: spectral=%s active=%d peak=%.1f thr=%.1f band=%.2f thr=%.2f",
                   log_prefix_.c_str(),
-                  channel_busy_detector_.currentRms(),
-                  channel_busy_detector_.quietThreshold(),
-                  channel_busy_detector_.isIdle() ? 1 : 0,
-                  carrierSenseActiveForTx() ? 1 : 0,
                   !spectral_carrier_sense_.ready() ? "learning"
                       : (spectral_carrier_sense_.busy() ? "busy" : "idle"),
+                  spectral_carrier_sense_.active() ? 1 : 0,
                   spectral_carrier_sense_.lastPeakRatio(),
-                  spectral_carrier_sense_.lastThreshold());
+                  spectral_carrier_sense_.lastThreshold(),
+                  spectral_carrier_sense_.lastBandRatio(),
+                  spectral_carrier_sense_.lastBandThreshold());
     }
 }
 
