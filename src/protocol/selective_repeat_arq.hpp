@@ -668,6 +668,35 @@ private:
     void transmitData(const Bytes& data);
     void transmitDataBatch(const std::vector<Bytes>& frames);
     void handleDataFrame(const v2::DataFrame& frame);
+    // handleDataFrame's steps. An in-window frame is stored (storeInWindowDataFrame), traced,
+    // then ACKed: the tail-gap NACK, the plan (planInWindowAck), and the immediate SACK or the
+    // delayed SACK timer. An out-of-window frame is salvaged when it is a below-window FILE
+    // frame, then reported and SACKed.
+    struct InWindowDataRx {
+        uint16_t expected_seq = 0;  // the receive base before this frame
+        size_t slot = 0;
+        bool new_frame = false;     // false: a duplicate
+        bool out_of_order = false;
+        int rx_base_advance = 0;    // how far the receive window moved on this frame
+    };
+    struct InWindowAckPlan {
+        bool out_of_order_sack_allowed = false;
+        bool immediate_ack = false;
+        bool arm_delayed_timer = false;
+    };
+    void handleInWindowDataFrame(const v2::DataFrame& frame, uint16_t seq,
+                                 bool frame_more_frag, bool frame_final);
+    InWindowDataRx storeInWindowDataFrame(const v2::DataFrame& frame, uint16_t seq);
+    void traceInWindowDataRx(const v2::DataFrame& frame, uint16_t seq, const InWindowDataRx& rx,
+                             bool frame_more_frag, bool frame_final) const;
+    void maybeSendTailGapNack(uint16_t expected_seq, bool out_of_order, bool frame_more_frag,
+                              bool frame_final);
+    InWindowAckPlan planInWindowAck(const InWindowDataRx& rx, bool frame_more_frag,
+                                    bool frame_final, bool batch_threshold_reached,
+                                    bool batch_ack_allowed) const;
+    void sendOrArmInWindowSack(const InWindowAckPlan& plan, bool frame_final);
+    void handleOutOfWindowDataFrame(const v2::DataFrame& frame, uint16_t seq);
+    void salvageBelowWindowFileFrame(const v2::DataFrame& frame, uint16_t seq);
     bool handleAckFrame(const v2::ControlFrame& frame);
     // handleAckFrame's steps. ackAdmissible: false (reason counted) for an ACK from another era,
     // stale, implausibly far ahead, or acking a seq never sent. The two retire steps add the

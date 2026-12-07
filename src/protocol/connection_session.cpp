@@ -99,10 +99,34 @@ void Connection::acceptCall() {
             ? pending_forced_modulation_
             : forcedDataProfileFromEnvironment().modulation);
 
-    // Check if initiator forced specific modes (0xFF = AUTO, else forced)
-    Modulation rec_mod;
-    CodeRate rec_rate;
+    ManualAcceptPick p = readManualAcceptReading();
+    recommendManualAcceptRung(p);
+    applyManualAcceptOperatorProfile(p);
+    capManualAcceptFirstGroupRung(p);
+    applyInitiatorForcedRung(p);
+    seedManualAcceptLatentRung(p);
+    commitManualAcceptDataMode(p);
+    // The responder handshake fail-safe, read before the CONNECT_ACK is keyed.
+    const uint32_t responder_handshake_failsafe_ms = sendManualAcceptConnectAck(p);
 
+    // We are the responder - we received CONNECT and are sending CONNECT_ACK
+    is_initiator_ = false;
+    handshake_confirmed_ = false;  // Responder waits for first frame to confirm
+    responder_handshake_wait_ms_ = responder_handshake_failsafe_ms;
+
+    // A manual modulation/rate request is an operator experiment, not permission for
+    // the automatic controller to move away from it.  Pass the gate through connected
+    // entry so it is established before the application's on_connected callback.
+    enterConnected(/*automatic_rate_allowed=*/!p.forced_rung);
+
+    // Notify application of initial data mode (LOCAL reading — responder pick;
+    // entry_fading = the pooled value that drove the pick)
+    notifyDataModeChanged(p.snr_db, p.entry_fading, /*snr_is_wire=*/false);
+}
+
+// The handshake's pooled reading: the SNR and fading the entry pick is made on, and the
+// basis-corrected selection SNR.
+Connection::ManualAcceptPick Connection::readManualAcceptReading() {
     // Use centralized algorithm from waveform_selection.hpp. #58: the selection value
     // is basis-corrected (fade-effective reading vs dial-calibrated anchors). snr_db is
     // the connect-SNR-pool aggregate (clustered dB-mean of the handshake's data-aided
@@ -126,20 +150,34 @@ void Connection::acceptCall() {
                                                  physical_channel_mean_db_,
                                                  physical_channel_n_,
                                                  physical_channel_spread_db_);
-    recommendDataMode(accept_selection_snr_db, negotiated_mode_, rec_mod, rec_rate, entry_fading);
+
+    ManualAcceptPick p;
+    p.snr_db = snr_db;
+    p.entry_fading = entry_fading;
+    p.accept_selection_snr_db = accept_selection_snr_db;
+    return p;
+}
+
+// The automatic recommendation for the negotiated waveform, under the bootstrap cap.
+void Connection::recommendManualAcceptRung(ManualAcceptPick& p) {
+    recommendDataMode(p.accept_selection_snr_db, negotiated_mode_, p.rec_mod, p.rec_rate, p.entry_fading);
 
     // Bootstrap safety: the connect-time reading can overestimate first OFDM frame
     // quality (it is the data-aided fade-averaged estimate).
     if (isOFDMMode(negotiated_mode_) && entryRateCapsApply()) {
-        CodeRate capped = capInitialOFDMRate(accept_selection_snr_db, entry_fading, rec_rate, rec_mod);
-        if (capped != rec_rate) {
+        CodeRate capped = capInitialOFDMRate(p.accept_selection_snr_db, p.entry_fading, p.rec_rate, p.rec_mod);
+        if (capped != p.rec_rate) {
             LOG_MODEM(INFO, "Connection: Bootstrap cap %s -> %s for initial OFDM setup (SNR=%.1f (%s), fading=%.2f)",
-                      codeRateToString(rec_rate), codeRateToString(capped), snr_db,
-                      snrSourceToString(measured_snr_source_), entry_fading);
-            rec_rate = capped;
+                      codeRateToString(p.rec_rate), codeRateToString(capped), p.snr_db,
+                      snrSourceToString(measured_snr_source_), p.entry_fading);
+            p.rec_rate = capped;
         }
     }
+}
 
+// This station's operator profile: the environment's exact force (ULTRA_FORCE_DATA_MOD/RATE)
+// over the ULTRA_MAX_OFDM_RATE ceiling.
+void Connection::applyManualAcceptOperatorProfile(ManualAcceptPick& p) {
     const EnvironmentForcedDataProfile environment_force =
         forcedDataProfileFromEnvironment();
     if (environment_force.malformed) {
@@ -149,16 +187,16 @@ void Connection::acceptCall() {
     }
     const Modulation environment_forced_mod = environment_force.modulation;
     const CodeRate environment_forced_rate = environment_force.code_rate;
-    const bool environment_forced_rung = environment_force.forced();
+    p.environment_forced_rung = environment_force.forced();
 
     // Experiment knob: ULTRA_MAX_OFDM_RATE caps both the initial selection AND the
     // adaptive climb at the given code rate (stronger FEC -> fewer drop-on-timeout
     // cascades). No-op when the env is unset.
     if (const CodeRate cap = operatorMaxOfdmRate();
-        cap != CodeRate::AUTO && rec_rate > cap) {
+        cap != CodeRate::AUTO && p.rec_rate > cap) {
         LOG_MODEM(INFO, "Connection: ULTRA_MAX_OFDM_RATE cap %s -> %s",
-                  codeRateToString(rec_rate), codeRateToString(cap));
-        rec_rate = cap;
+                  codeRateToString(p.rec_rate), codeRateToString(cap));
+        p.rec_rate = cap;
     }
 
     // ULTRA_FORCE_DATA_MOD/RATE is an exact operator profile, while ULTRA_MAX_OFDM_RATE is only an
@@ -166,90 +204,104 @@ void Connection::acceptCall() {
     // serialized CONNECT force fields below.  Re-apply only the valid forced halves so
     // a partial force retains the automatically resolved complementary field.
     if (environment_forced_mod != Modulation::AUTO) {
-        rec_mod = environment_forced_mod;
+        p.rec_mod = environment_forced_mod;
     }
     if (environment_forced_rate != CodeRate::AUTO) {
-        rec_rate = environment_forced_rate;
+        p.rec_rate = environment_forced_rate;
     }
+}
 
+// Keep the automatic pick as the latent controller's seed, then cap the first coherent group.
+void Connection::capManualAcceptFirstGroupRung(ManualAcceptPick& p) {
     // Preserve the automatic selector's belief separately from the conservative
     // physical first-group cap.  A forced operator rung below replaces this seed.
-    const uint8_t automatic_latent_seed_rung =
+    p.automatic_latent_seed_rung =
         isOFDMMode(negotiated_mode_)
-            ? coherentRungIndexFor(rec_mod, rec_rate)
+            ? coherentRungIndexFor(p.rec_mod, p.rec_rate)
             : kRungIdxNone;
 
     // Keep manual-accept and auto-accept bootstrap behavior identical.  This is
     // intentionally before the forced-mode overrides below: an operator probing
     // an exact rung still gets the requested modulation/rate unchanged.
     const auto authority_entry = capRxAuthorityInitialRung(
-        rec_mod, rec_rate, entryRateCapsApply(),
-        environment_forced_rung);
-    if (authority_entry.mod != rec_mod || authority_entry.rate != rec_rate) {
+        p.rec_mod, p.rec_rate, entryRateCapsApply(),
+        p.environment_forced_rung);
+    if (authority_entry.mod != p.rec_mod || authority_entry.rate != p.rec_rate) {
         LOG_MODEM(INFO,
                   "Connection: RX-AUTHORITY measured-entry probe %s %s -> QPSK R1/2 "
                   "(first coherent group owns the next decision)",
-                  modulationToString(rec_mod), codeRateToString(rec_rate));
-        rec_mod = authority_entry.mod;
-        rec_rate = authority_entry.rate;
+                  modulationToString(p.rec_mod), codeRateToString(p.rec_rate));
+        p.rec_mod = authority_entry.mod;
+        p.rec_rate = authority_entry.rate;
     }
+}
 
+// The initiator's forced modulation and code rate win; the negotiated waveform commits the
+// modulation it carries.
+void Connection::applyInitiatorForcedRung(ManualAcceptPick& p) {
     if (pending_forced_modulation_ != Modulation::AUTO) {
         // Initiator forced a specific modulation - honor it
-        rec_mod = pending_forced_modulation_;
+        p.rec_mod = pending_forced_modulation_;
         LOG_MODEM(INFO, "Connection: Using FORCED modulation %s from initiator",
-                  modulationToString(rec_mod));
+                  modulationToString(p.rec_mod));
     }
 
     if (pending_forced_code_rate_ != CodeRate::AUTO) {
         // Initiator forced a specific code rate - honor it
-        rec_rate = pending_forced_code_rate_;
+        p.rec_rate = pending_forced_code_rate_;
         LOG_MODEM(INFO, "Connection: Using FORCED code rate %s from initiator",
-                  codeRateToString(rec_rate));
+                  codeRateToString(p.rec_rate));
     }
 
     // What the negotiated waveform carries (BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT).
-    if (const Modulation carried = connection_policy::committedModulationFor(negotiated_mode_, rec_mod);
-        carried != rec_mod) {
+    if (const Modulation carried = connection_policy::committedModulationFor(negotiated_mode_, p.rec_mod);
+        carried != p.rec_mod) {
         LOG_MODEM(WARN, "Connection: %s is not carried on %s; committing %s",
-                  modulationToString(rec_mod), waveformModeToString(negotiated_mode_),
+                  modulationToString(p.rec_mod), waveformModeToString(negotiated_mode_),
                   modulationToString(carried));
-        rec_mod = carried;
+        p.rec_mod = carried;
     }
+}
 
-    const bool forced_rung =
-        environment_forced_rung ||
+// Whether the rung is forced, and the latent controller's bootstrap rung.
+void Connection::seedManualAcceptLatentRung(ManualAcceptPick& p) {
+    p.forced_rung =
+        p.environment_forced_rung ||
         pending_forced_modulation_ != Modulation::AUTO ||
         pending_forced_code_rate_ != CodeRate::AUTO;
     latent_bootstrap_rung_ =
         isOFDMMode(negotiated_mode_)
-            ? (forced_rung
-                   ? coherentRungIndexFor(rec_mod, rec_rate)
-                   : automatic_latent_seed_rung)
+            ? (p.forced_rung
+                   ? coherentRungIndexFor(p.rec_mod, p.rec_rate)
+                   : p.automatic_latent_seed_rung)
             : kRungIdxNone;
+}
 
+// Commit the pick as this station's data mode: the codeword count, the rung id, and the
+// pending forces cleared.
+void Connection::commitManualAcceptDataMode(ManualAcceptPick& p) {
     // Pick negotiated CW count (honor initiator's forced value, else auto).
     // Computed BEFORE building CONNECT_ACK so the embedded byte and the
     // initiator's view match what we'll actually use locally.
     int negotiated_cw = (pending_forced_cw_count_ != 0)
         ? v2::sanitizeFixedFrameCodewords(pending_forced_cw_count_)
         : connection_policy::recommendCWCountForChannel(
-              rec_mod, rec_rate, negotiated_mode_, entry_fading, snr_db);
+              p.rec_mod, p.rec_rate, negotiated_mode_, p.entry_fading, p.snr_db);
 
     // Clear pending forced modes
     pending_forced_modulation_ = Modulation::AUTO;
     pending_forced_code_rate_ = CodeRate::AUTO;
     pending_forced_cw_count_ = 0;
 
-    LadderRungId rung_id = LadderRungId::UNKNOWN;
+    p.rung_id = LadderRungId::UNKNOWN;
     if (negotiated_mode_ == WaveformMode::MC_DPSK) {
-        rung_id = connection_policy::rungForMCDPSKConfig(
-            rec_mod, config_.mc_dpsk_num_carriers,
+        p.rung_id = connection_policy::rungForMCDPSKConfig(
+            p.rec_mod, config_.mc_dpsk_num_carriers,
             config_.mc_dpsk_samples_per_symbol, negotiated_cw).id;
     } else if (negotiated_mode_ == WaveformMode::OFDM_CHIRP) {
-        rung_id = LadderRungId::OFDM_CHIRP;
+        p.rung_id = LadderRungId::OFDM_CHIRP;
     } else if (negotiated_mode_ == WaveformMode::OFDM_NARROW) {
-        rung_id = LadderRungId::OFDM_NARROW;
+        p.rung_id = LadderRungId::OFDM_NARROW;
     }
 
     // ULTRA_FRAME_CW env override (sweep knob): pins the cw count per frame in
@@ -264,23 +316,27 @@ void Connection::acceptCall() {
     }
 
     // Set our local data mode immediately.
-    applyDataMode(rec_mod, rec_rate, negotiated_cw, rung_id);
+    applyDataMode(p.rec_mod, p.rec_rate, negotiated_cw, p.rung_id);
 
     LOG_MODEM(INFO, "Connection: Accepting call from %s (waveform=%s, data=%s %s, cw=%d)",
               remote_call_.c_str(), waveformModeToString(negotiated_mode_),
               modulationToString(data_modulation_), codeRateToString(data_code_rate_),
               data_frame_cw_count_);
+}
 
+// Build, cache and send the CONNECT_ACK. Returns the responder handshake fail-safe, read
+// before the ACK is keyed.
+uint32_t Connection::sendManualAcceptConnectAck(const ManualAcceptPick& p) {
     // CONNECT_ACK wire bytes: the pool aggregates (always fresh at this instant by
     // construction — never the stale sentinel). SNR and fading get the SAME treatment so the
     // initiator's display shows the values that actually drove this pick.
     auto ack = v2::ConnectFrame::makeConnectAck(local_call_, remote_call_,
                                                  static_cast<uint8_t>(negotiated_mode_),
                                                  data_modulation_, data_code_rate_,
-                                                 snr_db, entry_fading,
+                                                 p.snr_db, p.entry_fading,
                                                  static_cast<uint8_t>(data_frame_cw_count_),
-                                                 rung_id);
-    if (forced_rung) {
+                                                 p.rung_id);
+    if (p.forced_rung) {
         ack.flags |= v2::Flags::CONNECT_FORCED_PROFILE;
     }
     ack.tx_release_10ms = txRelease10ms();
@@ -289,22 +345,9 @@ void Connection::acceptCall() {
     const uint32_t responder_handshake_failsafe_ms = responderHandshakeFailSafeMs();
 
     LOG_MODEM(INFO, "Connection: Sending CONNECT_ACK (%zu bytes, SNR=%.1f dB (%s))",
-              ack_data.size(), snr_db, snrSourceToString(measured_snr_source_));
+              ack_data.size(), p.snr_db, snrSourceToString(measured_snr_source_));
     transmitFrame(ack_data);
-
-    // We are the responder - we received CONNECT and are sending CONNECT_ACK
-    is_initiator_ = false;
-    handshake_confirmed_ = false;  // Responder waits for first frame to confirm
-    responder_handshake_wait_ms_ = responder_handshake_failsafe_ms;
-
-    // A manual modulation/rate request is an operator experiment, not permission for
-    // the automatic controller to move away from it.  Pass the gate through connected
-    // entry so it is established before the application's on_connected callback.
-    enterConnected(/*automatic_rate_allowed=*/!forced_rung);
-
-    // Notify application of initial data mode (LOCAL reading — responder pick;
-    // entry_fading = the pooled value that drove the pick)
-    notifyDataModeChanged(snr_db, entry_fading, /*snr_is_wire=*/false);
+    return responder_handshake_failsafe_ms;
 }
 
 void Connection::rejectCall() {

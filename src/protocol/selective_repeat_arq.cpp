@@ -635,255 +635,304 @@ void SelectiveRepeatARQ::handleDataFrame(const v2::DataFrame& frame) {
     }
 
     if (isInRXWindow(seq)) {
-        uint16_t expected_seq = rx_base_seq_;
-        size_t slot = seqToSlot(seq);
-        bool new_frame = false;
-        const uint16_t rx_base_before_frame = rx_base_seq_;
-        bool out_of_order = false;
-
-        if (!rx_window_[slot].received) {
-            rx_window_[slot].received = true;
-            rx_window_[slot].seq = seq;
-            rx_window_[slot].payload = frame.payload;
-            rx_window_[slot].flags = frame.flags;
-            rx_window_[slot].type = frame.type;
-            stats_.frames_received++;
-            new_frame = true;
-
-            LOG_MODEM(DEBUG, "SR-ARQ: DATA seq=%d stored in slot %zu", seq, slot);
-
-            if (seq == expected_seq) {
-                advanceRXWindow();
-            } else {
-                out_of_order = true;
-                stats_.out_of_order++;
-                LOG_MODEM(DEBUG, "SR-ARQ: Out-of-order seq=%d (expected %d)",
-                          seq, expected_seq);
-            }
-        } else {
-            LOG_MODEM(DEBUG, "SR-ARQ: Duplicate DATA seq=%d", seq);
-        }
-        // How far the receive window jumped forward on this frame: 1 for an ordinary
-        // in-order frame, >1 when an in-order frame filled a hole and caught up to
-        // already-buffered out-of-order frames (a repair completing).
-        const int rx_base_advance =
-            static_cast<int>(static_cast<uint16_t>(rx_base_seq_ - rx_base_before_frame));
-
-        if (ultra::phyDiagnosticsEnabled()) {
-            std::ostringstream oss;
-            oss << "event=arq_data_rx"
-                << " local=" << local_call_
-                << " remote=" << remote_call_
-                << " seq=" << seq
-                << " expected=" << expected_seq
-                << " slot=" << slot
-                << " frame_type=" << v2::frameTypeToString(frame.type)
-                << " new=" << boolDigit(new_frame)
-                << " duplicate=" << boolDigit(!new_frame)
-                << " out_of_order=" << boolDigit(out_of_order)
-                << " in_window=1"
-                << " more_frag=" << boolDigit(frame_more_frag)
-                << " final=" << boolDigit(frame_final)
-                << " rx_base=" << rx_base_seq_
-                << " frames_since_ack=" << frames_since_ack_;
-            ultra::phyDiagLine(oss.str());
-        }
-
-        // ACK strategy for burst traffic:
-        // - Immediate ACK on hole detection (out-of-order) — safety valve, MUST
-        //   stay first in the condition.
-        // - While MORE_FRAG is set, threshold ACKs stay on the delayed path so
-        //   a receiver does not transmit a control frame into the sender's
-        //   still-arriving physical burst. MC-DPSK continuous-burst mode can
-        //   opt out because decoded frames share one physical preamble and
-        //   arrive only as the sample cursor reaches them.
-        // - At message/stream tail, threshold ACKs fire immediately; otherwise
-        //   only an explicit FINAL marker can use the short delayed timer. A
-        //   plain MORE_FRAG=0 boundary may be just one message inside a still
-        //   arriving physical burst.
-        if (new_frame) {
-            frames_since_ack_++;
-        }
-
-        const uint32_t batch_threshold = arq_policy::effectiveAckBatchThreshold(
-            config_.ack_batch_size, config_.window_size);
-        const bool batch_threshold_reached = frames_since_ack_ >= batch_threshold;
-        const bool batch_ack_allowed = !frame_more_frag || ack_batch_through_more_frag_;
-        const bool final_gap_needs_fast_feedback =
-            arq_policy::shouldSendImmediateFrameNackForGap(
-                out_of_order, frame_more_frag, frame_final);
-        if (final_gap_needs_fast_feedback) {
-            // On the control-frame ACK path the explicit frame NACK is the fast
-            // tail-gap repair: the sender receives the NACK and retransmits before the
-            // long RTO.
-            //
-            // On the tone-SACK path the cumulative base + bitmap already identifies
-            // this exact hole and the Connection refills the next stop-and-wait turn
-            // with [holes]+[new].  Emitting the frame NACK as well queues a second,
-            // long OFDM control transmission behind the tone ACK.  The sender hears
-            // the short tone first and starts its repair while this receiver is still
-            // keyed on the OFDM NACK, destroying the repair preamble.  One receive
-            // event must therefore select exactly one feedback plane.
-            if (toneBurstSackTransportReady()) {
-                LOG_MODEM(INFO,
-                          "SR-ARQ: Tail gap seq=%d carried by tone SACK only "
-                          "(legacy frame NACK suppressed)",
-                          expected_seq);
-            } else {
-                sendFrameNack(expected_seq);
-            }
-        }
-
-        const bool out_of_order_sack_allowed =
-            out_of_order &&
-            (immediate_out_of_order_sack_enabled_ || !frame_more_frag || frame_final);
-
-        // HALF-DUPLEX tone-burst ack: each ack is a full keyup + T/R turnaround, so we
-        // must NOT ack per frame (three ACK bursts in a row for one burst). Coalesce to
-        // ONE tone-burst per received burst — emit only at the message tail (no more
-        // fragments / FINAL), or when an in-order frame fills a hole and the window jumps
-        // forward (a repair completed). Mid-burst in-order frames and standalone
-        // out-of-order frames are silent; the bitmap is a cumulative snapshot so one
-        // burst conveys the whole window. A dropped TAIL is recovered by the sender's
-        // RTO (it resends, the tail re-arrives, and that tail-ack fires) — so we
-        // deliberately do NOT arm the frame-path delayed-SACK timer here, which would fire
-        // mid-burst between the widely-spaced physical frames.
-        bool immediate_ack;
-        bool arm_delayed_timer;
-        if (toneBurstSackTransportReady()) {
-            // One tone-burst per received WINDOW/turn: the message tail, an in-order
-            // frame that fills a hole, OR a full window-worth of frames since the last
-            // ack — so a MULTI-WINDOW transfer (a file) acks each window instead of
-            // stalling waiting for a tail that is many windows away. No per-out-of-order
-            // acks (half-duplex: one keyup per turn).
-            const bool tail = !frame_more_frag || frame_final;
-            const bool hole_filled = new_frame && !out_of_order && rx_base_advance > 1;
-            const bool window_worth =
-                new_frame && frames_since_ack_ >= config_.window_size;
-            // Burst-aware path: while feeding a decoded group, SUPPRESS the per-frame
-            // ack entirely — the caller emits exactly one ack at the group boundary
-            // (endGroupReceiveAndAck), which is the real "the burst ended" signal a
-            // sub-window burst can't convey through frames_since_ack_.
-            immediate_ack = !group_ack_deferred_ && new_frame &&
-                            (tail || hole_filled || window_worth);
-            // SELECTIVE REPEAT on a PARTIAL burst: an out-of-order new frame means we now
-            // hold frames the sender thinks are missing. On bi=0 (no cross-frame
-            // interleave) a fade can drop frame N while N+1/N+2 decode independently — so
-            // the surviving frames arrive out-of-order past the hole. Without telling the
-            // sender, it times out and resends the WHOLE burst (re-sending frames we
-            // already have). Arm a short, sliding delayed SACK so ONE tone-burst
-            // (cumulative base + out-of-order bitmap) goes back after the burst settles,
-            // and the sender resends ONLY the hole. Suppressed inside an explicit group
-            // (endGroupReceiveAndAck carries it) and when an immediate ack already fired.
-            arm_delayed_timer =
-                !group_ack_deferred_ && new_frame && out_of_order && !immediate_ack;
-        } else {
-            immediate_ack =
-                out_of_order_sack_allowed || (batch_threshold_reached && batch_ack_allowed);
-            arm_delayed_timer = new_frame;
-        }
-        if (immediate_ack) {
-            // Bump the trigger-reason counter BEFORE sendSack — out_of_order
-            // takes priority because it's the immediate safety valve. Each
-            // SACK send increments exactly one trigger counter.
-            if (out_of_order_sack_allowed) {
-                stats_.sack_trigger_out_of_order++;
-            } else {
-                stats_.sack_trigger_threshold++;
-            }
-            sendSack();
-            sack_pending_ = false;
-            sack_timer_ms_ = 0;
-            frames_since_ack_ = 0;
-        } else if (arm_delayed_timer) {
-            sack_pending_ = true;
-            if (toneBurstSackTransportReady()) {
-                // Tone-burst partial-burst SACK: SLIDING delay (re-armed on each
-                // out-of-order frame, so it fires ~this long after the LAST hole frame —
-                // coalescing the burst's holes into ONE tone-burst). Kept well under the
-                // sender's retransmit timeout so the selective SACK reaches it before it
-                // would blindly resend the whole burst. MUST exceed one sender frame
-                // airtime so it clears a trailing (failed) frame still on air — else
-                // half-duplex collision livelock on long-frame MC-DPSK
-                // (BUG-MCDPSK-ACK-COLLISION). Default 1500 ms (OFDM); the Connection
-                // scales it to the MC-DPSK frame airtime via setToneBurstPartialSackDelayMs.
-                sack_timer_ms_ = tone_burst_partial_sack_delay_ms_;
-            } else if (sack_delay_slides_on_data_) {
-                // OFDM physical bursts decode frames in cadence. Re-arming on
-                // each decoded frame turns the SACK timer into a burst-tail
-                // quiet detector while the delay itself still comes from the
-                // selected waveform's DATA/ACK airtime.
-                sack_timer_ms_ = arq_policy::sackDelayForFrame(
-                    config_.sack_delay_ms, sack_delay_short_ms_, frame_final);
-            } else {
-                // Stream-aware timer: regular frames get the long
-                // physical burst delay; explicit FINAL frames can collapse to
-                // the short tail delay. Sentinel sack_delay_short_ms_ = 0
-                // keeps the long delay for every frame.
-                sack_timer_ms_ = arq_policy::sackTimerForFrame(
-                    sack_timer_ms_, config_.sack_delay_ms, sack_delay_short_ms_,
-                    frame_final);
-            }
-        }
-
+        handleInWindowDataFrame(frame, seq, frame_more_frag, frame_final);
     } else {
-        // BUG-ARQ-SEQ-COLLISION salvage: a rate-change abort under ONE-WAY ack loss rewinds the sender to
-        // its STALE tx_base and re-chunks DIFFERENT file bytes on the new grid under seq
-        // numbers this receiver already retired (rx_base ran ahead). Those frames arrive
-        // here as below-window "dupes" and die at the seq-keyed dedup BEFORE the
-        // offset-idempotent file layer — whose straddle-merge (file_transfer.cpp,
-        // processFileData) handles exactly the regrid-resend case — can see them
-        // (the re-chunked bytes become permanently unresendable, the receiver strands).
-        // Hand FILE_START/FILE_DATA payloads up the SAME delivery
-        // callback advanceRXWindow uses, then fall through to the UNCHANGED out-of-window
-        // SACK. NEVER salvage other payload types: messages are seq-deduped only, so
-        // re-delivery would duplicate them. Half-space test = strictly-behind-base only
-        // (below-window), never far-future.
-        const uint16_t behind = static_cast<uint16_t>(rx_base_seq_ - seq);
-        const bool below_window = behind != 0 && behind < 0x8000;
-        const bool file_payload =
-            frame.type == v2::FrameType::DATA && !frame.payload.empty() &&
-            (frame.payload[0] == static_cast<uint8_t>(PayloadType::FILE_START) ||
-             frame.payload[0] == static_cast<uint8_t>(PayloadType::FILE_DATA));
-        if (below_window && file_payload) {
-            LOG_MODEM(WARN, "SR-ARQ: SALVAGE below-window FILE frame seq=%u", seq);
-            // Mirror advanceRXWindow's delivery contract: the Connection reads
-            // lastRxFlags()/lastRxHadMoreData()/lastRxFrameType() from the callback.
-            // Flags/more_data were already latched from THIS frame at function entry;
-            // latch the type too (it is otherwise only set on in-order delivery).
-            last_rx_frame_type_ = frame.type;
-            if (on_data_received_) {
-                on_data_received_(frame.payload);
-            }
+        handleOutOfWindowDataFrame(frame, seq);
+    }
+}
+
+// An in-window DATA frame: store it (delivering the in-order run it completes), trace it, then
+// ACK it - the tail-gap NACK, then the SACK now or the delayed SACK timer.
+void SelectiveRepeatARQ::handleInWindowDataFrame(const v2::DataFrame& frame, uint16_t seq,
+                                                 bool frame_more_frag, bool frame_final) {
+    const InWindowDataRx rx = storeInWindowDataFrame(frame, seq);
+    traceInWindowDataRx(frame, seq, rx, frame_more_frag, frame_final);
+
+    // ACK strategy for burst traffic:
+    // - Immediate ACK on hole detection (out-of-order) — safety valve, MUST
+    //   stay first in the condition.
+    // - While MORE_FRAG is set, threshold ACKs stay on the delayed path so
+    //   a receiver does not transmit a control frame into the sender's
+    //   still-arriving physical burst. MC-DPSK continuous-burst mode can
+    //   opt out because decoded frames share one physical preamble and
+    //   arrive only as the sample cursor reaches them.
+    // - At message/stream tail, threshold ACKs fire immediately; otherwise
+    //   only an explicit FINAL marker can use the short delayed timer. A
+    //   plain MORE_FRAG=0 boundary may be just one message inside a still
+    //   arriving physical burst.
+    if (rx.new_frame) {
+        frames_since_ack_++;
+    }
+
+    const uint32_t batch_threshold = arq_policy::effectiveAckBatchThreshold(
+        config_.ack_batch_size, config_.window_size);
+    const bool batch_threshold_reached = frames_since_ack_ >= batch_threshold;
+    const bool batch_ack_allowed = !frame_more_frag || ack_batch_through_more_frag_;
+    maybeSendTailGapNack(rx.expected_seq, rx.out_of_order, frame_more_frag, frame_final);
+
+    const InWindowAckPlan plan = planInWindowAck(rx, frame_more_frag, frame_final,
+                                                 batch_threshold_reached, batch_ack_allowed);
+    sendOrArmInWindowSack(plan, frame_final);
+}
+
+// Store an in-window DATA frame in its slot; the expected frame delivers the in-order run it
+// completes (advanceRXWindow). A frame already held is a duplicate.
+SelectiveRepeatARQ::InWindowDataRx SelectiveRepeatARQ::storeInWindowDataFrame(
+        const v2::DataFrame& frame, uint16_t seq) {
+    uint16_t expected_seq = rx_base_seq_;
+    size_t slot = seqToSlot(seq);
+    bool new_frame = false;
+    const uint16_t rx_base_before_frame = rx_base_seq_;
+    bool out_of_order = false;
+
+    if (!rx_window_[slot].received) {
+        rx_window_[slot].received = true;
+        rx_window_[slot].seq = seq;
+        rx_window_[slot].payload = frame.payload;
+        rx_window_[slot].flags = frame.flags;
+        rx_window_[slot].type = frame.type;
+        stats_.frames_received++;
+        new_frame = true;
+
+        LOG_MODEM(DEBUG, "SR-ARQ: DATA seq=%d stored in slot %zu", seq, slot);
+
+        if (seq == expected_seq) {
+            advanceRXWindow();
+        } else {
+            out_of_order = true;
+            stats_.out_of_order++;
+            LOG_MODEM(DEBUG, "SR-ARQ: Out-of-order seq=%d (expected %d)",
+                      seq, expected_seq);
         }
-        LOG_MODEM(WARN, "SR-ARQ: DATA seq=%d outside window [%d, %d)",
-                  seq, rx_base_seq_, (rx_base_seq_ + config_.window_size) & 0xFFFF);
-        if (ultra::phyDiagnosticsEnabled()) {
-            std::ostringstream oss;
-            oss << "event=arq_data_rx"
-                << " local=" << local_call_
-                << " remote=" << remote_call_
-                << " seq=" << seq
-                << " frame_type=" << v2::frameTypeToString(frame.type)
-                << " in_window=0"
-                << " rx_base=" << rx_base_seq_
-                << " window=" << config_.window_size;
-            ultra::phyDiagLine(oss.str());
+    } else {
+        LOG_MODEM(DEBUG, "SR-ARQ: Duplicate DATA seq=%d", seq);
+    }
+    // How far the receive window jumped forward on this frame: 1 for an ordinary
+    // in-order frame, >1 when an in-order frame filled a hole and caught up to
+    // already-buffered out-of-order frames (a repair completing).
+    const int rx_base_advance =
+        static_cast<int>(static_cast<uint16_t>(rx_base_seq_ - rx_base_before_frame));
+    return InWindowDataRx{expected_seq, slot, new_frame, out_of_order, rx_base_advance};
+}
+
+void SelectiveRepeatARQ::traceInWindowDataRx(const v2::DataFrame& frame, uint16_t seq,
+                                             const InWindowDataRx& rx,
+                                             bool frame_more_frag, bool frame_final) const {
+    if (ultra::phyDiagnosticsEnabled()) {
+        std::ostringstream oss;
+        oss << "event=arq_data_rx"
+            << " local=" << local_call_
+            << " remote=" << remote_call_
+            << " seq=" << seq
+            << " expected=" << rx.expected_seq
+            << " slot=" << rx.slot
+            << " frame_type=" << v2::frameTypeToString(frame.type)
+            << " new=" << boolDigit(rx.new_frame)
+            << " duplicate=" << boolDigit(!rx.new_frame)
+            << " out_of_order=" << boolDigit(rx.out_of_order)
+            << " in_window=1"
+            << " more_frag=" << boolDigit(frame_more_frag)
+            << " final=" << boolDigit(frame_final)
+            << " rx_base=" << rx_base_seq_
+            << " frames_since_ack=" << frames_since_ack_;
+        ultra::phyDiagLine(oss.str());
+    }
+}
+
+// The tail-gap feedback: one frame NACK for the hole at the receive base, unless the tone
+// SACK already carries it.
+void SelectiveRepeatARQ::maybeSendTailGapNack(uint16_t expected_seq, bool out_of_order,
+                                              bool frame_more_frag, bool frame_final) {
+    const bool final_gap_needs_fast_feedback =
+        arq_policy::shouldSendImmediateFrameNackForGap(
+            out_of_order, frame_more_frag, frame_final);
+    if (final_gap_needs_fast_feedback) {
+        // On the control-frame ACK path the explicit frame NACK is the fast
+        // tail-gap repair: the sender receives the NACK and retransmits before the
+        // long RTO.
+        //
+        // On the tone-SACK path the cumulative base + bitmap already identifies
+        // this exact hole and the Connection refills the next stop-and-wait turn
+        // with [holes]+[new].  Emitting the frame NACK as well queues a second,
+        // long OFDM control transmission behind the tone ACK.  The sender hears
+        // the short tone first and starts its repair while this receiver is still
+        // keyed on the OFDM NACK, destroying the repair preamble.  One receive
+        // event must therefore select exactly one feedback plane.
+        if (toneBurstSackTransportReady()) {
+            LOG_MODEM(INFO,
+                      "SR-ARQ: Tail gap seq=%d carried by tone SACK only "
+                      "(legacy frame NACK suppressed)",
+                      expected_seq);
+        } else {
+            sendFrameNack(expected_seq);
         }
-        // Out-of-window: normally send a SACK immediately to help the sender recover.
-        // BUT while feeding a decoded BURST GROUP (group_ack_deferred_), suppress it —
-        // a single group commonly contains frames that became duplicates mid-group (an
-        // earlier frame filled a hole and advanced rx_base past them: the "delivered 3,4,5
-        // then seq=4,5 outside window" cascade). Each such frame would otherwise emit its
-        // own tone-burst → 3 acks for one group (multi-ack on fading). The
-        // single endGroupReceiveAndAck() at the group boundary carries the correct
-        // cumulative state, so defer to it: ONE tone-burst per group.
-        stats_.sack_trigger_out_of_window++;
-        if (!group_ack_deferred_) {
-            sendSack();
-            sack_pending_ = false;
-            sack_timer_ms_ = 0;
-            frames_since_ack_ = 0;
+    }
+}
+
+// This frame's ACK: an immediate SACK, the delayed SACK timer, or neither.
+SelectiveRepeatARQ::InWindowAckPlan SelectiveRepeatARQ::planInWindowAck(
+        const InWindowDataRx& rx, bool frame_more_frag, bool frame_final,
+        bool batch_threshold_reached, bool batch_ack_allowed) const {
+    InWindowAckPlan plan;
+    plan.out_of_order_sack_allowed =
+        rx.out_of_order &&
+        (immediate_out_of_order_sack_enabled_ || !frame_more_frag || frame_final);
+
+    // HALF-DUPLEX tone-burst ack: each ack is a full keyup + T/R turnaround, so we
+    // must NOT ack per frame (three ACK bursts in a row for one burst). Coalesce to
+    // ONE tone-burst per received burst — emit only at the message tail (no more
+    // fragments / FINAL), or when an in-order frame fills a hole and the window jumps
+    // forward (a repair completed). Mid-burst in-order frames and standalone
+    // out-of-order frames are silent; the bitmap is a cumulative snapshot so one
+    // burst conveys the whole window. A dropped TAIL is recovered by the sender's
+    // RTO (it resends, the tail re-arrives, and that tail-ack fires) — so we
+    // deliberately do NOT arm the frame-path delayed-SACK timer here, which would fire
+    // mid-burst between the widely-spaced physical frames.
+    if (toneBurstSackTransportReady()) {
+        // One tone-burst per received WINDOW/turn: the message tail, an in-order
+        // frame that fills a hole, OR a full window-worth of frames since the last
+        // ack — so a MULTI-WINDOW transfer (a file) acks each window instead of
+        // stalling waiting for a tail that is many windows away. No per-out-of-order
+        // acks (half-duplex: one keyup per turn).
+        const bool tail = !frame_more_frag || frame_final;
+        const bool hole_filled = rx.new_frame && !rx.out_of_order && rx.rx_base_advance > 1;
+        const bool window_worth =
+            rx.new_frame && frames_since_ack_ >= config_.window_size;
+        // Burst-aware path: while feeding a decoded group, SUPPRESS the per-frame
+        // ack entirely — the caller emits exactly one ack at the group boundary
+        // (endGroupReceiveAndAck), which is the real "the burst ended" signal a
+        // sub-window burst can't convey through frames_since_ack_.
+        plan.immediate_ack = !group_ack_deferred_ && rx.new_frame &&
+                             (tail || hole_filled || window_worth);
+        // SELECTIVE REPEAT on a PARTIAL burst: an out-of-order new frame means we now
+        // hold frames the sender thinks are missing. On bi=0 (no cross-frame
+        // interleave) a fade can drop frame N while N+1/N+2 decode independently — so
+        // the surviving frames arrive out-of-order past the hole. Without telling the
+        // sender, it times out and resends the WHOLE burst (re-sending frames we
+        // already have). Arm a short, sliding delayed SACK so ONE tone-burst
+        // (cumulative base + out-of-order bitmap) goes back after the burst settles,
+        // and the sender resends ONLY the hole. Suppressed inside an explicit group
+        // (endGroupReceiveAndAck carries it) and when an immediate ack already fired.
+        plan.arm_delayed_timer =
+            !group_ack_deferred_ && rx.new_frame && rx.out_of_order && !plan.immediate_ack;
+    } else {
+        plan.immediate_ack =
+            plan.out_of_order_sack_allowed || (batch_threshold_reached && batch_ack_allowed);
+        plan.arm_delayed_timer = rx.new_frame;
+    }
+    return plan;
+}
+
+// Send the planned immediate SACK, or arm the delayed SACK timer.
+void SelectiveRepeatARQ::sendOrArmInWindowSack(const InWindowAckPlan& plan, bool frame_final) {
+    if (plan.immediate_ack) {
+        // Bump the trigger-reason counter BEFORE sendSack — out_of_order
+        // takes priority because it's the immediate safety valve. Each
+        // SACK send increments exactly one trigger counter.
+        if (plan.out_of_order_sack_allowed) {
+            stats_.sack_trigger_out_of_order++;
+        } else {
+            stats_.sack_trigger_threshold++;
+        }
+        sendSack();
+        sack_pending_ = false;
+        sack_timer_ms_ = 0;
+        frames_since_ack_ = 0;
+    } else if (plan.arm_delayed_timer) {
+        sack_pending_ = true;
+        if (toneBurstSackTransportReady()) {
+            // Tone-burst partial-burst SACK: SLIDING delay (re-armed on each
+            // out-of-order frame, so it fires ~this long after the LAST hole frame —
+            // coalescing the burst's holes into ONE tone-burst). Kept well under the
+            // sender's retransmit timeout so the selective SACK reaches it before it
+            // would blindly resend the whole burst. MUST exceed one sender frame
+            // airtime so it clears a trailing (failed) frame still on air — else
+            // half-duplex collision livelock on long-frame MC-DPSK
+            // (BUG-MCDPSK-ACK-COLLISION). Default 1500 ms (OFDM); the Connection
+            // scales it to the MC-DPSK frame airtime via setToneBurstPartialSackDelayMs.
+            sack_timer_ms_ = tone_burst_partial_sack_delay_ms_;
+        } else if (sack_delay_slides_on_data_) {
+            // OFDM physical bursts decode frames in cadence. Re-arming on
+            // each decoded frame turns the SACK timer into a burst-tail
+            // quiet detector while the delay itself still comes from the
+            // selected waveform's DATA/ACK airtime.
+            sack_timer_ms_ = arq_policy::sackDelayForFrame(
+                config_.sack_delay_ms, sack_delay_short_ms_, frame_final);
+        } else {
+            // Stream-aware timer: regular frames get the long
+            // physical burst delay; explicit FINAL frames can collapse to
+            // the short tail delay. Sentinel sack_delay_short_ms_ = 0
+            // keeps the long delay for every frame.
+            sack_timer_ms_ = arq_policy::sackTimerForFrame(
+                sack_timer_ms_, config_.sack_delay_ms, sack_delay_short_ms_,
+                frame_final);
+        }
+    }
+}
+
+// A DATA frame outside the receive window: salvage a below-window FILE frame, report it, and
+// SACK it (deferred to the group boundary inside a burst group).
+void SelectiveRepeatARQ::handleOutOfWindowDataFrame(const v2::DataFrame& frame, uint16_t seq) {
+    salvageBelowWindowFileFrame(frame, seq);
+    LOG_MODEM(WARN, "SR-ARQ: DATA seq=%d outside window [%d, %d)",
+              seq, rx_base_seq_, (rx_base_seq_ + config_.window_size) & 0xFFFF);
+    if (ultra::phyDiagnosticsEnabled()) {
+        std::ostringstream oss;
+        oss << "event=arq_data_rx"
+            << " local=" << local_call_
+            << " remote=" << remote_call_
+            << " seq=" << seq
+            << " frame_type=" << v2::frameTypeToString(frame.type)
+            << " in_window=0"
+            << " rx_base=" << rx_base_seq_
+            << " window=" << config_.window_size;
+        ultra::phyDiagLine(oss.str());
+    }
+    // Out-of-window: normally send a SACK immediately to help the sender recover.
+    // BUT while feeding a decoded BURST GROUP (group_ack_deferred_), suppress it —
+    // a single group commonly contains frames that became duplicates mid-group (an
+    // earlier frame filled a hole and advanced rx_base past them: the "delivered 3,4,5
+    // then seq=4,5 outside window" cascade). Each such frame would otherwise emit its
+    // own tone-burst → 3 acks for one group (multi-ack on fading). The
+    // single endGroupReceiveAndAck() at the group boundary carries the correct
+    // cumulative state, so defer to it: ONE tone-burst per group.
+    stats_.sack_trigger_out_of_window++;
+    if (!group_ack_deferred_) {
+        sendSack();
+        sack_pending_ = false;
+        sack_timer_ms_ = 0;
+        frames_since_ack_ = 0;
+    }
+}
+
+void SelectiveRepeatARQ::salvageBelowWindowFileFrame(const v2::DataFrame& frame, uint16_t seq) {
+    // BUG-ARQ-SEQ-COLLISION salvage: a rate-change abort under ONE-WAY ack loss rewinds the sender to
+    // its STALE tx_base and re-chunks DIFFERENT file bytes on the new grid under seq
+    // numbers this receiver already retired (rx_base ran ahead). Those frames arrive
+    // here as below-window "dupes" and die at the seq-keyed dedup BEFORE the
+    // offset-idempotent file layer — whose straddle-merge (file_transfer.cpp,
+    // processFileData) handles exactly the regrid-resend case — can see them
+    // (the re-chunked bytes become permanently unresendable, the receiver strands).
+    // Hand FILE_START/FILE_DATA payloads up the SAME delivery
+    // callback advanceRXWindow uses, then fall through to the UNCHANGED out-of-window
+    // SACK. NEVER salvage other payload types: messages are seq-deduped only, so
+    // re-delivery would duplicate them. Half-space test = strictly-behind-base only
+    // (below-window), never far-future.
+    const uint16_t behind = static_cast<uint16_t>(rx_base_seq_ - seq);
+    const bool below_window = behind != 0 && behind < 0x8000;
+    const bool file_payload =
+        frame.type == v2::FrameType::DATA && !frame.payload.empty() &&
+        (frame.payload[0] == static_cast<uint8_t>(PayloadType::FILE_START) ||
+         frame.payload[0] == static_cast<uint8_t>(PayloadType::FILE_DATA));
+    if (below_window && file_payload) {
+        LOG_MODEM(WARN, "SR-ARQ: SALVAGE below-window FILE frame seq=%u", seq);
+        // Mirror advanceRXWindow's delivery contract: the Connection reads
+        // lastRxFlags()/lastRxHadMoreData()/lastRxFrameType() from the callback.
+        // Flags/more_data were already latched from THIS frame at handleDataFrame entry;
+        // latch the type too (it is otherwise only set on in-order delivery).
+        last_rx_frame_type_ = frame.type;
+        if (on_data_received_) {
+            on_data_received_(frame.payload);
         }
     }
 }

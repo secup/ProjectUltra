@@ -1912,6 +1912,29 @@ private:
     void sendFullConnect();  // Send full CONNECT frame after successful PING/PONG
     void cancelOutboundProbe();
     void cancelOutboundConnect();
+    // acceptCall's steps (connection_session.cpp): the operator's manual accept of a pending
+    // CONNECT. readManualAcceptReading takes the handshake's pooled reading; the next steps
+    // build the entry rung on it in order, then commit it and send the CONNECT_ACK.
+    struct ManualAcceptPick {
+        float snr_db = 0.0f;
+        float entry_fading = 0.0f;
+        float accept_selection_snr_db = 0.0f;
+        // Check if initiator forced specific modes (0xFF = AUTO, else forced)
+        Modulation rec_mod = Modulation::AUTO;
+        CodeRate rec_rate = CodeRate::AUTO;
+        bool environment_forced_rung = false;  // this station's environment force
+        uint8_t automatic_latent_seed_rung = kRungIdxNone;
+        bool forced_rung = false;
+        LadderRungId rung_id = LadderRungId::UNKNOWN;
+    };
+    ManualAcceptPick readManualAcceptReading();
+    void recommendManualAcceptRung(ManualAcceptPick& p);
+    void applyManualAcceptOperatorProfile(ManualAcceptPick& p);
+    void capManualAcceptFirstGroupRung(ManualAcceptPick& p);
+    void applyInitiatorForcedRung(ManualAcceptPick& p);
+    void seedManualAcceptLatentRung(ManualAcceptPick& p);
+    void commitManualAcceptDataMode(ManualAcceptPick& p);
+    uint32_t sendManualAcceptConnectAck(const ManualAcceptPick& p);
 
     // forced_mod: a forced data modulation (the CONNECT's, else this station's environment) names the
     // waveform family where no waveform preference stands.
