@@ -28,14 +28,14 @@ BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PRO
 Added 2026-12-07 (after the triage): BUG-PRX-NO-SESSION-OFDM-DATA, BUG-MANUAL-ACCEPT-DIVERGED (P3),
 BUG-TONE-ACK-LOWERED-FLOOR-INERT (P3, NEEDS MEASUREMENT).
 
-### BUG-PRX-NO-SESSION-OFDM-DATA (open, 2026-12-07) — P3 (tool): `ultra prx` decodes no session's OFDM DATA
-`ultra prx` ("decode every frame") decoded 0 of 46 OFDM DATA frames on four corpus recordings (wideband Good 20 /
-Good 5 / Moderate 15, 500 Hz AWGN 20; the stations decoded 12 / 20 / 8 / 6). Three causes: its OFDM receivers had no
-session addresses (a session's compact OFDM frames seed their CRC from the two callsign hashes since 2026-11-12) and
-no PHY_MASK_V1 (every current session negotiates the carrier-LDPC interleaver) - both given 2026-12-07 when `-s/-d`
-name the session (`src/main.cpp`) - and, the one that still holds, each receiver is joined to a connected session
-from the first sample: it locks on the PING / handshake chirps as OFDM anchors and its state never follows the
-session's (after the two fixes, Good 20: 1 of 12). A receiver driven by the events a listener can derive from the
+### BUG-PRX-NO-SESSION-OFDM-DATA (open, 2026-12-07) — P3 (tool): `ultra prx` decodes almost no session OFDM DATA
+`ultra prx` ("decode every frame") decoded 7 of 46 OFDM DATA frames on four corpus recordings (wideband Good 20 /
+Good 5 / Moderate 15, 500 Hz AWGN 20: 1 / 6 / 0 / 0 of the stations' 12 / 20 / 8 / 6), all through the OFDM decoder
+its MC-DPSK session receivers run beside theirs: they alone had the session addresses (a session's compact OFDM
+frames seed their CRC from the two callsign hashes since 2026-11-12). Its OFDM receivers got the addresses and
+PHY_MASK_V1 on 2026-12-07 (`src/main.cpp`, with `-s/-d`; a descriptor also sets the interleaver per group): still 7.
+The cause: each receiver is joined to a connected session from the first sample, locks on the PING / handshake
+chirps as OFDM anchors, and its state never follows the session's. A receiver driven by the events a listener can derive from the
 air decodes them (replay with the journal cut to the connect pick, PHY mask and session state: 159 of 160 DATA
 frames over 12 corpus sessions). Fix: `prx` becomes the monitor's session follower over a file
 (`docs/MONITOR_MODE_DESIGN_2026_12_07.md`). The GUI's `--monitor-ofdm` developer flags join the same way.

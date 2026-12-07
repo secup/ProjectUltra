@@ -25,10 +25,12 @@ A third station hears both ends of a QSO. What the protocol puts on the air is e
 ## Evidence (2026-12-07)
 
 1. **Brute force does not follow a session.** `ultra prx` ran one ModemEngine per possible station state, each
-   joined to a connected session from the first sample. On four corpus sessions it decoded **0** of 46 OFDM DATA
-   frames: its OFDM receivers had neither the session's callsign hashes (compact frames' CRC) nor PHY_MASK_V1
-   (both added 2026-12-07), and - the real cause - a receiver in a connected-OFDM state from t = 0 locks on the
-   PING and handshake chirps as OFDM anchors and its state never lines up with the session's.
+   joined to a connected session from the first sample. On four corpus sessions it decoded **7** of 46 OFDM DATA
+   frames, all through the OFDM decoder its MC-DPSK session receivers run beside theirs (the only receivers given
+   the session's callsign hashes, which compact frames seed their CRC from); its OFDM receivers decoded none.
+   Giving them the hashes and PHY_MASK_V1 (2026-12-07; a descriptor also sets the interleaver per group) changed
+   nothing: still 7. The cause: a receiver in a connected-OFDM state from t = 0 locks on the PING and handshake
+   chirps as OFDM anchors and its state never lines up with the session's.
 2. **A receiver driven by air-derivable events follows it.** The replay corpus (12 sessions: wideband AWGN / Good /
    Moderate / Poor / a 0 dB dip with a waveform crossing, 500 Hz AWGN / Good / Moderate, MC-DPSK Good -3 dB) was
    replayed with each station's event journal cut to what a listener can know - the connect pick, the PHY mask,

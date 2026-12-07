@@ -17,15 +17,17 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 **What was wrong (BUG-PRX-NO-SESSION-OFDM-DATA).** An operator asked for a monitor window (on-air activity,
 decoded, OFDM included; listen-only). Its starting point, `ultra prx` ("decode every frame" of a recording),
-decoded 0 of 46 session OFDM DATA frames on four corpus recordings. Its OFDM receivers lacked the session's
-callsign hashes (compact OFDM frames seed their CRC from them since 2026-11-12) and PHY_MASK_V1 (every current
-session interleaves its OFDM frames), and each receiver is joined to a connected session from the first sample,
-so it locks on the handshake chirps and never follows the session.
+decoded 7 of 46 session OFDM DATA frames on four corpus recordings (1 / 6 / 0 / 0 of the stations' 12 / 20 / 8 /
+6), all through the OFDM decoder its MC-DPSK session receivers run beside theirs. Its OFDM receivers lacked the
+session's callsign hashes (compact OFDM frames seed their CRC from them since 2026-11-12) and PHY_MASK_V1 (every
+current session interleaves its OFDM frames), and each receiver is joined to a connected session from the first
+sample, so it locks on the handshake chirps and never follows the session.
 
 **What changed.** `src/main.cpp`: with `-s/-d`, prx's OFDM receivers get the session addresses
 (`setMcDpskSessionAddresses`) and the carrier-LDPC interleaver, as its MC-DPSK session receivers had the
-addresses; the help text says session DATA (MC-DPSK and OFDM) decodes only with `-s/-d`. Not enough on its own
-(Good 20: 1 of 12): the state-timeline cause stays open. `docs/MONITOR_MODE_DESIGN_2026_12_07.md`: the monitor
+addresses; the help text says session DATA (MC-DPSK and OFDM) decodes only with `-s/-d`. No measurable gain on
+its own (still 7 of 46; a burst descriptor sets the interleaver per group anyway): the state-timeline cause
+stays open. `docs/MONITOR_MODE_DESIGN_2026_12_07.md`: the monitor
 as a session follower - the station's own receiver driven by the events a listener derives from the air
 (CONNECT, CONNECT_ACK, descriptors, DISCONNECT), shared by the GUI, the TNC (`MONITOR ON|OFF`) and prx; the
 two-station mix (per-direction CFO) and the simulator's per-station dial offsets it needs.
@@ -33,7 +35,7 @@ two-station mix (per-direction CFO) and the simulator's per-station dial offsets
 **Test verification.** Replay with each station's journal cut to the events a listener can know (the connect
 pick, the PHY mask, connected / disconnected; no GUI log, no mid-session rate changes, no crossings): 159 of
 160 DATA frames over 12 corpus sessions (wideband, 500 Hz, MC-DPSK) - the design's premise. prx after the
-change: wideband Good 20 1 of 12 (was 0).
+change: 7 of 46, as before.
 
 ## 2026-12-07: The seven longest core functions split into named stages (no behaviour change)
 
