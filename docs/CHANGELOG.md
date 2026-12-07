@@ -13,6 +13,38 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-06: A TURNOVER rides the light preamble only while the session's record says it pays
+
+**What broke (BUG-LIGHT-TURNOVER-UNHEARD-AT-LOW-SNR).** Since the light turn tokens (2026-11-30) every
+TURNOVER answering an OFDM TURN_REQUEST went behind the light preamble (one LTS pair, 0.21 s instead of
+1.41 s), which the requester finds only by its frame-structure search. TNC sweeps 13 and 14 (main and the
+carrier-sense branch alike, 311 light TURNOVERs): unheard at ITU Good 5 dB 21 of 48 (44 %), AWGN 3 dB 3 of 29,
+Good 10 dB 3 of 85, Poor 15 dB 4 of 59, Moderate 15 dB 0 of 90; every one of 145 full-anchored TURNOVERs was
+heard. Not timing: heard and unheard ones arrived ~0.6 s after the requester's warm prediction alike, and
+whether the request itself went light made no difference (16 of 125 lost after a forced-full request, 15 of
+185 after a light one). A miss costs the request's retry (~8.4 s) and a robust exchange (~10 s); the light
+token saves 1.2 s. And the TURNOVER reasserted because the light one was lost (`handleTurnRequest`) went
+light again.
+
+**What changed.** `Connection::markTurnoverPreamble` decides each TURNOVER's preamble (the normal yield, the
+orphaned-turn grant, the reassert): light only on wideband OFDM answering an OFDM request, never for a
+reassert, and only while `turnoverLightPays(heard, lost, saved_ms, miss_ms)` (`link_control_plan.hpp`):
+lost / (1 + heard + lost) x miss_ms < saved_ms, saved_ms the full anchor's airtime
+(`currentBurstAnchorAirtimeMs`), miss_ms the retry interval plus the robust round trip (the session's
+measured one, else `robustControlRoundTripMs`). The record (`LightTurnoverRecord`, reset at connect): the
+peer's DATA after a light TURNOVER = heard (`handleDataPayload`); the peer's TURN_REQUEST again while this
+end waits for that DATA = lost. Old evidence keeps 0.7 per decision (`kTurnEvidenceKeep`, now shared with
+R9's `TurnRequestRecord`). A session starts light (the proven case: 76 of 79 at ITU Good 15 dB), one loss
+turns it full, ~9 TURNOVERs without another bring light back. INV-TURN-TOKEN-001.
+
+**Tests.** `WaveformFollow` gains `test_turnover_preamble_follows_the_session_record`: the pure policy (no
+evidence light, one loss full, one loss among 30 heard light, a miss cheaper than the anchor light); a
+session's first TURNOVER light, the reassert full and counted lost, the next TURNOVERs full until the loss
+decays (5-15 decisions), the peer's DATA after a light one counted heard; a TURNOVER answering an MC-DPSK
+request never light. 253/253.
+
+**Proof.** TNC_SWEEP16_PENDING
+
 ## 2026-12-06: A re-acquisition inside a turn whose end a member stated keeps that end
 
 **What broke (BUG-REACQUIRE-REARMS-AIR-CEILING).** A session's compact OFDM DATA frame says which of its

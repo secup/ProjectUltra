@@ -161,6 +161,12 @@ struct ConnectionAdaptiveTestAccess {
         c.waveform_follow_allowed_ = true;
         c.up_crossing_gate_.reset();
     }
+    static float lightTurnoverHeard(const Connection& c) { return c.light_turnover_record_.heard; }
+    static float lightTurnoverLost(const Connection& c) { return c.light_turnover_record_.lost; }
+    // The peer's DATA after our TURNOVER: it took the turn.
+    static void peerDataArrives(Connection& c) {
+        c.handleDataPayload(Bytes{'h', 'i'}, false, v2::FrameType::DATA, 0);
+    }
     static WaveformMode negotiatedMode(const Connection& c) { return c.negotiated_mode_; }
     static Modulation dataModulation(const Connection& c) { return c.data_modulation_; }
     static CodeRate dataCodeRate(const Connection& c) { return c.data_code_rate_; }
@@ -1493,6 +1499,71 @@ void test_turn_request_learns_the_faster_waveform() {
           "the next FIRST request rides MC-DPSK, the waveform that answered");
 }
 
+// BUG-LIGHT-TURNOVER-UNHEARD-AT-LOW-SNR: a TURNOVER rides the light preamble while this session's
+// record says it pays (turnoverLightPays). A session starts light; a repeated TURN_REQUEST proves the
+// light TURNOVER unheard, the reassert carries the full anchor, and the next TURNOVERs stay full until
+// the loss has decayed; a light TURNOVER the peer's DATA follows counts as heard.
+void test_turnover_preamble_follows_the_session_record() {
+    // The policy: one loss against a ~30 s miss and a 1.2 s saving turns it full; light comes back.
+    CHECK(turnoverLightPays(0.0f, 0.0f, 1200, 30000), "no evidence: light");
+    CHECK(!turnoverLightPays(0.0f, 1.0f, 1200, 30000), "one loss: full");
+    CHECK(turnoverLightPays(30.0f, 1.0f, 1200, 30000), "one loss among 30 heard: light");
+    CHECK(turnoverLightPays(0.0f, 5.0f, 1200, 1000), "a miss cheaper than the anchor: light whatever the record");
+
+    Connection c;
+    int light = 0;
+    std::vector<int> light_at_turnover;
+    c.setTransmitCallback([&](const Bytes& f) {
+        const auto h = v2::parseHeader(f);
+        if (h.valid && h.type == v2::FrameType::TURNOVER) light_at_turnover.push_back(light);
+    });
+    c.setLightControlOnceCallback([&]() { ++light; });
+    ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R1_4, 5.0f, 0.4f, Modulation::QPSK);
+    ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
+    const Bytes request = v2::ControlFrame::makeTurnRequest("K2DEF", "W1ABC").serialize();
+    // One turn change: we hold the turn with nothing to send, the peer asks for it on OFDM.
+    // Returns whether our TURNOVER went light.
+    auto turnChange = [&]() {
+        ConnectionAdaptiveTestAccess::makeLocalIss(c);
+        const size_t before = light_at_turnover.size();
+        const int light_before = light;
+        c.noteRxFrameMcDpsk(false);
+        c.onFrameReceived(request, false);
+        for (int i = 0; i < 20 && light_at_turnover.size() == before; ++i) c.tick(250);
+        return light_at_turnover.size() > before && light > light_before;
+    };
+    CHECK(turnChange(), "a session's first TURNOVER goes light");
+    // The peer did not hear it: it asks again while we wait for its DATA.
+    const int light_before_reassert = light;
+    const size_t sent_before_reassert = light_at_turnover.size();
+    c.noteRxFrameMcDpsk(false);
+    c.onFrameReceived(request, false);
+    CHECK(light_at_turnover.size() == sent_before_reassert + 1, "the repeated request is answered");
+    CHECK(light == light_before_reassert, "the reasserted TURNOVER carries the full anchor");
+    CHECK(ConnectionAdaptiveTestAccess::lightTurnoverLost(c) > 0.99f, "the light TURNOVER counts as lost");
+    CHECK(!turnChange(), "after a lost light TURNOVER the next one carries the full anchor");
+    int full_run = 1;
+    while (full_run < 30 && !turnChange()) ++full_run;
+    CHECK(full_run >= 5 && full_run < 15,
+          "light comes back as the loss decays (after " << full_run << " full TURNOVERs)");
+    // That light TURNOVER is heard: the peer's DATA follows it.
+    ConnectionAdaptiveTestAccess::peerDataArrives(c);
+    CHECK(ConnectionAdaptiveTestAccess::lightTurnoverHeard(c) > 0.99f,
+          "a light TURNOVER the peer's DATA follows counts as heard");
+
+    // Answering an MC-DPSK request, or in an MC-DPSK session, nothing goes light.
+    Connection m;
+    int m_light = 0;
+    m.setLightControlOnceCallback([&]() { ++m_light; });
+    ConnectionAdaptiveTestAccess::makeConnectedOFDM(m, CodeRate::R1_4, 5.0f, 0.4f, Modulation::QPSK);
+    ConnectionAdaptiveTestAccess::allowWaveformFollow(m);
+    ConnectionAdaptiveTestAccess::makeLocalIss(m);
+    m.noteRxFrameMcDpsk(true);
+    m.onFrameReceived(request, false);
+    for (int i = 0; i < 20; ++i) m.tick(250);
+    CHECK(m_light == 0, "a TURNOVER answering an MC-DPSK request never goes light");
+}
+
 // BUG-REPLY-ON-WRONG-WAVEFORM: in an OFDM session a control frame that arrived on MC-DPSK is
 // answered on MC-DPSK (DISCONNECT ack, TURNOVER); one that arrived on OFDM is answered on OFDM.
 void test_control_reply_rides_the_arrival_waveform() {
@@ -1771,6 +1842,7 @@ int main() {
     test_turn_request_learns_the_faster_waveform();
     test_turn_request_retry_intervals();
     test_control_reply_rides_the_arrival_waveform();
+    test_turnover_preamble_follows_the_session_record();
     test_message_survives_receiver_commanded_crossings();
     test_message_survives_commanded_mode_changes();
     test_up_crossing_frames_fit_the_ofdm_frame();

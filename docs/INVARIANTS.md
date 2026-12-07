@@ -800,6 +800,24 @@ and realistic radio (`--tx-model hardware --tx-pa on --clock-ppm 50`) at Good 5 
 never connected before); `test_ultra_tnc_sim_audio` with `ULTRA_TNC_TEST_SNR_DB=0` (the TNC never
 connected at AWGN 0 dB before: it PONGed over even the first CONNECT).
 
+### INV-TURN-TOKEN-001: a TURNOVER rides the light preamble only while this session's record says it pays (2026-12-06)
+
+**Rule:** on wideband OFDM a TURNOVER answering an OFDM TURN_REQUEST goes behind the light preamble
+(one LTS pair, found by the requester's frame-structure search) only while
+`turnoverLightPays(heard, lost, saved_ms, miss_ms)` (`link_control_plan.hpp`): the session's light-TURNOVER
+loss rate, lost / (1 + heard + lost), times what a loss costs (the request's retry interval plus the
+robust round trip, `turnRequestRetransmitMs()` + the measured or computed MC-DPSK exchange) is under the
+full anchor's airtime. Evidence, all from this end's own protocol state (`Connection::LightTurnoverRecord`,
+`markTurnoverPreamble`): the peer's DATA after the TURNOVER = heard; the peer's TURN_REQUEST again while
+this end waits for that DATA = lost, and that reasserted TURNOVER always carries the full anchor. Old
+evidence keeps 0.7 per decision (`kTurnEvidenceKeep`, shared with R9's TurnRequestRecord). **Why:** a
+light TURNOVER saves 1.2 s; a lost one costs the retry (~8 s) and a robust exchange (~10 s measured, its
+~22 s bound until one is). Unconditionally light, it was lost 44 % of the time at ITU Good 5 dB and 10 % at
+AWGN 3 dB (TNC sweeps 13/14, BUG-LIGHT-TURNOVER-UNHEARD-AT-LOW-SNR) - past the break-even (1.2 / 18-30 s,
+4-7 %) - while every full-anchored one was heard; and a reasserted TURNOVER, sent
+because the light one was lost, went light again. **Test:** `WaveformFollow`
+(`test_turnover_preamble_follows_the_session_record`).
+
 ### INV-CLOSE-GRACE-PING-001: a close grace hears PINGs, and a proven PING ends it (2026-12-06)
 
 **Rule:** while a close grace runs - the peer's DISCONNECT is in hand (the responder's grace, or a crossed

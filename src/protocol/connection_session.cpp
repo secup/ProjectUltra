@@ -1008,6 +1008,7 @@ void Connection::enterConnected(bool automatic_rate_allowed) {
     state_ = ConnectionState::CONNECTED;
     connected_time_ms_ = 0;
     turn_request_record_ = {};
+    light_turnover_record_ = {};
     notePeerHeard();  // the handshake frame that got us here; never a previous session's silence
     // Per session: a previous session released half-open leaves these at >= 240 s, and the next
     // session this station answers would be released on its first tick.

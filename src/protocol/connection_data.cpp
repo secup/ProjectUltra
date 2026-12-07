@@ -720,6 +720,31 @@ void Connection::noteTurnRequestRetryDue() {
     r.ofdm_outstanding = false;  // a robust attempt stays outstanding: its answer is slower
 }
 
+void Connection::markTurnoverPreamble(bool answering_mcdpsk, bool reassert, const char* what) {
+    auto& r = light_turnover_record_;
+    const bool decides = negotiated_mode_ == WaveformMode::OFDM_CHIRP && !answering_mcdpsk;
+    if (decides) r.decay();  // older evidence fades before the new outcome joins it
+    // A repeated request while we wait for the peer's DATA: the TURNOVER it answers was not heard.
+    if (reassert && r.outstanding) r.lost += 1.0f;
+    r.outstanding = false;
+    if (!decides) return;
+    const uint32_t saved_ms = currentBurstAnchorAirtimeMs();
+    const uint32_t robust_ms = turn_request_record_.robust_round_trip_ms != 0
+                                   ? turn_request_record_.robust_round_trip_ms
+                                   : robustControlRoundTripMs(robustControlModulation());
+    const uint64_t miss_ms = static_cast<uint64_t>(turnRequestRetransmitMs()) + robust_ms;
+    const uint32_t miss = static_cast<uint32_t>(std::min<uint64_t>(miss_ms, UINT32_MAX));
+    const bool light = !reassert && turnoverLightPays(r.heard, r.lost, saved_ms, miss);
+    LOG_MODEM(INFO,
+              "Connection: %s preamble %s (light TURNOVERs heard %.2f lost %.2f; a loss costs "
+              "%u ms, the full anchor %u ms%s)",
+              what, light ? "LIGHT" : "FULL", r.heard, r.lost, miss, saved_ms,
+              reassert ? "; the last one was not heard" : "");
+    if (!light) return;
+    if (on_light_control_once_) on_light_control_once_();
+    r.outstanding = true;
+}
+
 void Connection::noteTurnoverForRequest(bool arrived_mcdpsk) {
     auto& r = turn_request_record_;
     // A reply rides its request's waveform (R1), so the arrival waveform names the attempt answered.
@@ -783,7 +808,7 @@ bool Connection::maybeYieldDataTurn() {
               remote_call_.c_str(),
               static_cast<unsigned long long>(data_turn_payload_bytes_sent_),
               data_turn_contended_ms_, getTxBacklogBytes());
-    if (on_light_control_once_) on_light_control_once_();
+    markTurnoverPreamble(peer_turn_request_mcdpsk_, /*reassert=*/false, "TURNOVER");
     transmitFrame(turnover.serialize());
     turn_.yieldToPeer();
     turn_request_retransmit_ms_ = 0;

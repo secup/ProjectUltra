@@ -19,30 +19,12 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 | P | entries |
 |---|---|
 | P1 | none |
-| P2 | BUG-LIGHT-TURNOVER-UNHEARD-AT-LOW-SNR, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
+| P2 | BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
 | P3 | every other entry below |
 | P4 | "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK, BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED |
 
 NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2 and fixed 2026-12-06, GUI race pending). Rig-only (no GUI race settles them):
 BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PROBE-COST.
-
-### BUG-LIGHT-TURNOVER-UNHEARD-AT-LOW-SNR (open, 2026-12-06; measured in TNC sweeps 13/14) — P2 (TNC turn changes): a light-preamble TURNOVER goes unheard 44 % of the time at Good 5 dB
-
-A TURNOVER answering the TURN_REQUEST it just decoded rides the light preamble (one LTS pair, 0.21 s
-instead of 1.41 s, `ModemEngine` `light_turn_token`, marked by `Connection` `on_light_control_once_`).
-The requester finds it only by frame-structure acquisition. Measured over TNC sweeps 13 and 14 (main and
-this branch alike, 311 light TURNOVERs; the full-preamble ones: 145 of 145 heard): unheard AWGN 3 dB 3 / 29
-(10 %), ITU Good 5 dB 21 / 48 (44 %), Good 10 dB 3 / 85 (4 %), Poor 15 dB 4 / 59 (7 %), Moderate 15 dB 0 / 90.
-Timing is not the cause: heard and unheard replies both arrive ~0.6 s after the requester's
-warm-sync prediction, and every heard one was found by the full-anchor (structure) search - an unheard one
-is a single LTS pair the detector did not find in the fade. Each miss costs the request's retry interval
-(~8.4 s) and then the robust MC-DPSK request and TURNOVER (~10 s): `pingpong` at Good 5 dB seed 44, turn
-1, 20 s; seed 45, turns 3 and 5, +25 s each. The light token saves 1.2 s, so it pays only while its miss
-rate is under ~1.2 / (8.4 + 10) = ~7 %. **Fix (design):** decide the TURNOVER's preamble on the session's own
-evidence, as R9 prices the request's waveform (`turnRequestRobustIsFaster`): a repeat TURN_REQUEST while
-this end has yielded proves its light TURNOVER was lost, the peer's DATA that it was heard; light only while
-the expected miss cost is under the chirp's airtime. A reasserted TURNOVER (the light one proven lost) is
-marked light again today (`handleTurnRequest`): it must carry the full anchor at least.
 
 ### BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED (open, 2026-12-06; found in review) — P4: a forced MC-DPSK profile still changes rung
 
