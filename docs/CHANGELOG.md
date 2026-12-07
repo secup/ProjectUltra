@@ -13,6 +13,57 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-07: The seven longest core functions split into named stages (no behaviour change)
+
+**What was wrong.** After the dead-code and switch removals the code had one path per feature, but the core
+path still ran through a handful of very long functions where a change meant reading hundreds of lines of
+interleaved stages: `estimateChannelFromLTS` ~760 lines, `Connection::tick` ~520, MC-DPSK `demodulateSoft`
+~490, `Connection::handleConnect` ~470, `updateChannelEstimate` ~390, `equalize` ~345,
+`SelectiveRepeatARQ::handleAckFrame` ~310 (the turn-token work of 2026-12-06/07 spent much of its time
+following `tick` and the handlers).
+
+**What changed (extract-method only; every body moved verbatim, same order, same floating-point operations).**
+- OFDM equalizer (`channel_equalizer_lts.cpp`, `channel_equalizer_pilot.cpp`, `channel_equalizer_equalize.cpp`,
+  declarations in `demodulator_impl.hpp`): `estimateChannelFromLTS` 760 -> 102 lines over an `LtsTraining`
+  context (`accumulateLtsSymbols`, `estimateLtsResidualCfo`, `estimateLtsSignalAndNoise`,
+  `measureLtsFrequencySelectivity` / `FadingIndex` / `DelaySpread`, ...; the training loop that ran twice -
+  first pass and the re-process after a CFO correction - is one helper, the first pass alone logging and
+  counting symbols, as before); `updateChannelEstimate` 393 -> 97 (`applyPilotCommonPhaseCorrection`,
+  `smoothPilotsAndMeasureTemporalNoise`, `interpolateDataCarrierChannel`, `updatePilotSnrEstimate`, ...);
+  `equalize` 345 -> 14 (`mmseEqualizeDataCarriers`, `accumulateDecisionDirectedEvm`, `applyMeasuredLlrNoise`,
+  the genie diagnostics in their own helpers).
+- MC-DPSK (`multi_carrier_dpsk.cpp`): `demodulateSoft` 492 -> 39 over a `DpskFrame` context
+  (`demodulateDifferentialPhases`, `fitClockOffsetRotation`, `trackCommonPhaseJitter`,
+  `remeasureCorrectedPhaseNoise`, `computeSoftBits`, `excludeTrailingSilence`, `updateFadingIndices`).
+- Protocol: `Connection::tick` 517 -> 33, one step per state (`tickProbing`, `tickConnecting`, `tickConnected`
+  -> hold timers, peer silence, yielded-turn wait, first-turn yield, file-cancel confirm, turn request,
+  responder handshake timers, MODE_CHANGE retry, ARQ round; `tickDisconnecting`); the early exits (peer lost,
+  half-open release, close grace) return a bool the caller honours at the same point. `handleConnect` 467 -> 48
+  (`admitInboundConnect`, then `answerConnect`: inputs, waveform, entry rung, commit, CONNECT_ACK, over a
+  `ConnectEntryPick` struct in place of ~17 locals). `handleAckFrame` 311 -> 96 (`ackAdmissible`,
+  `retireCumulativelyAckedFrames`, `markSackedFrames`, `maybeFastRetransmitBaseHole`).
+- One reader per operator switch: `ULTRA_LOCK_RATE` was read with its own getenv in 3 places, now
+  `operatorLocksRate()`; `ULTRA_MAX_OFDM_RATE` was parsed in 3 places (initiator, responder, the latent
+  controller's rung ceiling), now `operatorMaxOfdmRate()` (both `waveform_selection.hpp`, read live as before).
+- Follow-up (the dead code and stale comments the splits made visible; same proof): MC-DPSK's
+  `carrier_mag_sq_sum` (summed, never read) removed, and `excludeTrailingSilence` reads the symbol magnitudes
+  `demodulateDifferentialPhases` cached instead of demodulating every symbol a second time; the pilot CPE
+  correction rotates only the pilot carriers (the data carriers' H is re-interpolated from them before anything
+  reads it); an always-true `!pilot_carrier_indices.empty()` test, a redundant `valid_symbols > 0` wrapper, a
+  dead `snr_db = 15.0f` initialiser and an unused `<cstring>` include dropped; four comments corrected (the
+  MC-DPSK constellations are DBPSK and DQPSK alike, the jitter tracker is a decision-free M-th-power estimate
+  with a centred moving average, the data constellations are at unit AVERAGE power, a truncated LTS comment).
+- Docs: 30+ file:line references in the map and KNOWN_BUGS remapped to the moved code (several were already
+  stale and now point at the code they name, e.g. the duplicate-object drops `connection_handlers.cpp:1351/1384/1398`).
+
+**Test verification.** Each of the three changes alone: build clean, CTest 144/144, replay corpus IDENTICAL
+(32 bundles) against the base fingerprints; protocol diff reviewed with `--color-moved` (every non-moved line a
+signature, call, `break` -> `return`, or the context struct). The three together: build clean, CTest 144/144,
+replay IDENTICAL; TNC sweep 17 (real time, 90 runs: seeds 44/45 over AWGN 3, ITU Good 5/10, Moderate 15 and
+Poor 15, nine scenarios) against sweep 15 on the base code: 90/90 PASS, total 12 758 -> 12 689 s (-0.5 %),
+every channel within +-2.3 %, the largest single gap +98 s (bulk_then_short, Good 5 dB seed 44: inside the
++-100 s fade-alignment spread of single runs). The follow-up on top: CTest 144/144, replay IDENTICAL.
+
 ## 2026-12-07: Evidence-priced TURNOVER preamble tried and reverted - a turn token is lost to the fade, not its preamble
 
 **What was tried (b2bb8120, reverted the same night, never on main).** TNC sweeps 13/14 had a light-preamble

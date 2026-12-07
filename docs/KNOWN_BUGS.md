@@ -205,7 +205,7 @@ narrowband receiver became its own entry (BUG-STICKY-NARROWBAND-DETECTION, fixed
   failure: 11 sessions stalled at exactly 323/1223 B of a2b_900B (old build 5, candidates 6, genie 0;
   seeds 504/508/511/521/522/524) - the stall seen in sweep 21 (BUG-HOP-DESCRIPTOR-DROPS-WARM-TIMING).
   **UPDATE 2026-12-06 (triage):** still open: a resent, already-delivered object is dropped silently
-  (`connection_handlers.cpp:1262/1295/1309`), nothing tells the sender. The last sentence's attribution
+  (`connection_handlers.cpp:1351/1384/1398`), nothing tells the sender. The last sentence's attribution
   is stale: the 323/1223 B stall was BUG-OBJECT-REGRID-RESTARTS and BUG-LISTENER-GATE-HOLDS-MCDPSK-ACK
   (both fixed 2026-11-26). Re-run TNC Good 8 dB seeds 506 / 515 short at HEAD (StationCore) before
   designing an "already delivered" signal.
@@ -316,7 +316,7 @@ narrowband receiver became its own entry (BUG-STICKY-NARROWBAND-DETECTION, fixed
   message's regrid budget (`receiver_commanded_geometry_change_`, BUG-MESSAGE-ABANDONED-ON-FOLLOW-FLAP,
   2026-11-24) and OBJECT_RESUME (2026-11-26) resumes instead of restarting. The sender's own fall-back
   after an unacknowledged first OFDM burst still counts against `kMaxMessageGeometryRegridAttempts` = 2
-  (`connection_follow.cpp:636`, `connection.hpp:1014`), and the up-crossing pick on Moderate is
+  (`connection_follow.cpp:635`, `connection.hpp:1014`), and the up-crossing pick on Moderate is
   unchanged. NEEDS MEASUREMENT: `tools/gui_qso_scenario.sh --channel moderate --snr-db 16 --cfo-hz 7.3
   --message-only --message Relay --message-count 3 --seed S`, seeds 102-106, and the same with
   `--file-kb 8`; count failed first OFDM bursts after an up-crossing and abandoned messages.
@@ -482,7 +482,7 @@ fastest physical fade (ITU Poor's Doppler) - and needs a paired multi-seed measu
 **UPDATE 2026-12-06 (triage):** items (2) and (3) unchanged: the data-aided reading is still the mean of
 per-block ratios (`multi_carrier_dpsk.cpp:1367-1430`) and the physical reading's noise the inter-chirp
 gap (`streaming_sync_acquisition.cpp:986-1046`). The noise-bin SNR is computed
-(`multi_carrier_dpsk.cpp:1625`, `getNoiseBinSNRdB`) but only logged. Next: route the noise-bin reading
+(`multi_carrier_dpsk.cpp:1727`, `getNoiseBinSNRdB`) but only logged. Next: route the noise-bin reading
 and re-tune the entry cap, fading basis and codeword thresholds in the same change as
 BUG-PHYSICAL-SNR-RING-MIXED-SCALES.
 
@@ -585,7 +585,7 @@ latent controller's seed posterior), not by a fixed rung.
 ### BUG-CONTROL-RETRY-OVER-UNDECODED-ACK (open, 2026-11-12) — P3: a MODE_CHANGE retry keys while the peer's ACK is still in the decoder's backlog
 
 **UPDATE 2026-12-06 (triage):** unchanged: the MODE_CHANGE retry gates only on `channel_busy_query_`
-(`connection.cpp:779`); the decoder-evidence query `rx_activity_query_` is used only by
+(`connection.cpp:851`); the decoder-evidence query `rx_activity_query_` is used only by
 `handshakeChannelBusy` (`connection_session.cpp:571-575`). Cheap fix: hold the retry on
 `rx_activity_query_` too, as the handshake retries do.
 **UPDATE 2026-12-06 (spectral carrier sense):** not covered by INV-CS-SPECTRAL-001 - the ACK here had
@@ -1175,7 +1175,7 @@ is gone: the receiver authority (latent controller + MI selector) reads no SNR a
 (`connection_rate.cpp:221-232`; the legacy ladder was deleted in R14, 91cf0d95). The pin itself is
 unchanged (`connection_policy_channel.hpp:68-70`, `:100`) and still feeds the waveform follow's OFDM
 judgment and `ofdmFollowFloorShiftDb` (`connection_follow.cpp:269-297`), the connect pick
-(`connection_handlers.cpp:301`), codeword counts (`connection_rate.cpp:788/838/1928`), the trough
+(`connection_handlers.cpp:359`), codeword counts (`connection_rate.cpp:787/837/1927`), the trough
 Doppler fallback and the GUI class label. If the rig scale still holds, a real-radio session would read
 Moderate after ~31 frames and judge its follow on the Moderate floor (14 dB). Rig measurement (not a GUI
 race): log the coherence score on a real radio link before deciding.
