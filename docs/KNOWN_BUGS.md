@@ -26,7 +26,7 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2 and fixed 2026-12-06, GUI race pending). Rig-only (no GUI race settles them):
 BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PROBE-COST.
 Added 2026-12-07 (after the triage): BUG-PRX-NO-SESSION-OFDM-DATA,
-BUG-TONE-ACK-LOWERED-FLOOR-INERT (P3, NEEDS MEASUREMENT).
+BUG-TONE-ACK-LOWERED-FLOOR-INERT (P3, NEEDS MEASUREMENT), BUG-CONNECTED-DATAMODE-OVERTAKEN (P3).
 
 ### BUG-PRX-NO-SESSION-OFDM-DATA (open, 2026-12-07) — P3 (tool): `ultra prx` decodes almost no session OFDM DATA
 `ultra prx` ("decode every frame") decoded 7 of 46 OFDM DATA frames on four corpus recordings (wideband Good 20 /
@@ -39,6 +39,23 @@ chirps as OFDM anchors, and its state never follows the session's. A receiver dr
 air decodes them (replay with the journal cut to the connect pick, PHY mask and session state: 159 of 160 DATA
 frames over 12 corpus sessions). Fix: `prx` becomes the monitor's session follower over a file
 (`docs/MONITOR_MODE_DESIGN_2026_12_07.md`). The GUI's `--monitor-ofdm` developer flags join the same way.
+**UPDATE 2026-12-07:** `ultra prx --monitor` is that follower (`MonitorStation`, CHANGELOG "Monitor mode steps 1-2"):
+264 of 279 corpus DATA frames from the two recordings of each case, the one-direction replay bound, 0 false. prx's
+default receiver set is unchanged; close this when the default becomes the monitor (with the GUI / TNC monitor,
+step 4).
+
+### BUG-CONNECTED-DATAMODE-OVERTAKEN (open, 2026-12-07; found building the monitor) — P3: a connected OFDM receiver's data mode is overtaken by the one `setConnected` queued
+A receiver set up in the station's order - waveform, PHY mask, CONNECTED, then the connect pick's data mode
+(`StationCore`; the responder's and the initiator's journals both) - does not run the pick: `setConnected` queued
+the engine's idle modulation (DBPSK R1/4) on the decoder's descriptor channel (`StreamingDecoder::setDataMode`,
+`pending_descriptor_*`), the pick goes through `setConnectedOFDMMode` (`ModemEngine::setDataMode`,
+`modem_mode.cpp:411-413`), and `processBuffer` applies the descriptor channel after the connected mode
+(`streaming_decoder.cpp:565-567`): log "applying deferred descriptor rate change QPSK R1/2 -> DBPSK R1/4", then
+"Unsupported modulation 0, using QPSK" - the receiver runs QPSK R1/4 until the first group's descriptor. Seen on a lone
+QPSK R1/2 frame with no descriptor (CTest `MonitorStation` before its receiver took the data mode first). Every
+session group carries a descriptor, so the corpus does not show it; a first group whose descriptor is lost is
+demodulated at QPSK R1/4 instead of the pick until the first tone ACK's RX rung prior. Next: order the two pending
+channels by arrival (or let `setConnectedOFDMMode` clear a pending descriptor change), replay corpus + GUI A/B.
 
 ### BUG-TONE-ACK-LOWERED-FLOOR-INERT (open, 2026-12-07; found in review, NEEDS MEASUREMENT) — P3: the in-flight-lowered tone-ACK floor may be dropped by a fixed gate
 `ToneBurstAckMonitor::refreshNoiseRatioFloor` lowers the detector's candidate floor to 1.5-2.2 with the frames in

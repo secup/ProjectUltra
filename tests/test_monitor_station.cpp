@@ -1,0 +1,501 @@
+// Monitor mode (docs/MONITOR_MODE_DESIGN_2026_12_07.md): a listening station follows other
+// stations' sessions with their own receivers, driven by what it heard.
+//
+//  1. SessionFollower: the station actions it derives from heard frames - CONNECT (the responder's
+//     receiver connected and confirmed on the CONNECT's waveform estimate, the initiator's
+//     CONNECTING), CONNECT_ACK (the connect pick on both, the initiator's handshake confirmed),
+//     DISCONNECT (both to the close) and its ACK (the end), CONNECT_NAK, and the end past the
+//     protocol's own peer-silent link-loss bound.
+//  2. Per-direction session addresses: a compact DATA frame (OFDM and MC-DPSK) decodes in the
+//     receiver of its own direction and not in the other's - the CRC is seeded from the ordered pair
+//     (INV-OFDM-FRAME-001, INV-MCDPSK-FRAME-001), through the shared applyStationAction.
+//  3. MonitorEventQueue: bounded, never blocks the producer, drops and counts when full, FIFO.
+//  4. MonitorStation end to end on one CONNECT: the idle receiver that decoded it becomes the
+//     responder's receiver, the initiator's is created, a new idle receiver takes its place.
+
+#include "gui/modem/modem_engine.hpp"
+#include "gui/modem/monitor_station.hpp"
+#include "gui/modem/station_action.hpp"
+#include "protocol/connection.hpp"
+#include "protocol/connection_policy.hpp"
+#include "protocol/frame_v2.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <random>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace ultra;
+using namespace ultra::gui;
+namespace v2 = ultra::protocol::v2;
+using protocol::ConnectionState;
+using protocol::WaveformMode;
+using Cmd = SessionFollower::Command;
+
+namespace {
+
+int failures = 0;
+void check(bool ok, const std::string& what) {
+    std::printf("%s %s\n", ok ? "[PASS]" : "[FAIL]", what.c_str());
+    if (!ok) ++failures;
+}
+
+const std::string kAlpha = "VE2ABC";
+const std::string kBravo = "VE2XYZ";
+const uint32_t kA = v2::hashCallsign(kAlpha);
+const uint32_t kB = v2::hashCallsign(kBravo);
+
+SessionFollower::Heard heard(int64_t t_ms, v2::FrameType type, uint32_t src, uint32_t dst) {
+    SessionFollower::Heard h;
+    h.t_ms = t_ms;
+    h.type = type;
+    h.src_hash = src;
+    h.dst_hash = dst;
+    return h;
+}
+
+SessionFollower::Heard connectFrom(int64_t t_ms, uint8_t forced_waveform, bool narrowband,
+                                   bool idle) {
+    auto f = heard(t_ms, v2::FrameType::CONNECT, kA, kB);
+    auto c = v2::ConnectFrame::makeConnect(kAlpha, kBravo,
+                                           protocol::ConnectionConfig{}.mode_capabilities,
+                                           forced_waveform);
+    f.connect = v2::ConnectFrame::deserialize(c.serialize());
+    f.narrowband_call = narrowband;
+    f.decoded_by_idle = idle;
+    return f;
+}
+
+SessionFollower::Heard connectAckFrom(int64_t t_ms, WaveformMode wf, Modulation mod, CodeRate rate,
+                                      int cw, bool idle) {
+    auto f = heard(t_ms, v2::FrameType::CONNECT_ACK, kB, kA);
+    auto ack = v2::ConnectFrame::makeConnectAck(kBravo, kAlpha, static_cast<uint8_t>(wf), mod, rate,
+                                                12.0f, 0.3f, static_cast<uint8_t>(cw));
+    v2::setPhyMaskV1Capability(ack);
+    f.connect = v2::ConnectFrame::deserialize(ack.serialize());
+    f.decoded_by_idle = idle;
+    return f;
+}
+
+// The actions one direction gets, in order, as "Kind[:detail]" tokens.
+std::vector<std::string> actionsFor(const std::vector<Cmd>& cmds, int dir) {
+    std::vector<std::string> out;
+    for (const auto& c : cmds) {
+        if (c.direction != dir) continue;
+        switch (c.kind) {
+            case Cmd::Kind::AdoptDecoder: out.push_back("adopt"); break;
+            case Cmd::Kind::CreateReceiver: out.push_back("create"); break;
+            case Cmd::Kind::Apply: {
+                const auto& a = c.action;
+                switch (a.kind) {
+                    case StationAction::Kind::ConnectionState:
+                        out.push_back(std::string("state:") +
+                                      protocol::connectionStateToString(
+                                          static_cast<ConnectionState>(a.state)));
+                        break;
+                    case StationAction::Kind::Waveform:
+                        out.push_back(std::string("waveform:") +
+                                      protocol::waveformModeToString(a.waveform));
+                        break;
+                    case StationAction::Kind::PhyMask:
+                        out.push_back(a.enabled ? "phymask:on" : "phymask:off");
+                        break;
+                    case StationAction::Kind::DataMode:
+                        out.push_back(std::string("mode:") + modulationToString(a.modulation) + "/" +
+                                      codeRateToString(a.code_rate) + "/" +
+                                      std::to_string(a.cw_count));
+                        break;
+                    case StationAction::Kind::HandshakeConfirmed:
+                        out.push_back("confirmed");
+                        break;
+                    default:
+                        out.push_back("other");
+                        break;
+                }
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+std::string join(const std::vector<std::string>& v) {
+    std::string s;
+    for (const auto& x : v) s += (s.empty() ? "" : " ") + x;
+    return s;
+}
+
+void expectActions(const std::vector<Cmd>& cmds, int dir, const std::string& want,
+                   const std::string& what) {
+    const std::string got = join(actionsFor(cmds, dir));
+    check(got == want, what + " (got \"" + got + "\", want \"" + want + "\")");
+}
+
+std::string state(ConnectionState s) {
+    return std::string("state:") + protocol::connectionStateToString(s);
+}
+
+void testFollowerDerivation() {
+    std::printf("\n--- SessionFollower: actions from heard frames ---\n");
+    const std::string connected = state(ConnectionState::CONNECTED);
+    const std::string connecting = state(ConnectionState::CONNECTING);
+    const std::string disconnecting = state(ConnectionState::DISCONNECTING);
+    const std::string wide = std::string("waveform:") +
+                             protocol::waveformModeToString(WaveformMode::OFDM_CHIRP);
+    const std::string narrow = std::string("waveform:") +
+                               protocol::waveformModeToString(WaveformMode::OFDM_NARROW);
+    const std::string mcdpsk = std::string("waveform:") +
+                               protocol::waveformModeToString(WaveformMode::MC_DPSK);
+    {
+        SessionFollower f(kA, kB, 0);
+        const auto c = f.onFrame(connectFrom(1000, 0xFF, false, true));
+        expectActions(c, SessionFollower::kHearsInitiator,
+                      "adopt " + wide + " phymask:on " + connected + " confirmed",
+                      "CONNECT (idle, wideband): the responder's receiver adopts the decoder, connected, "
+                      "handshake confirmed");
+        expectActions(c, SessionFollower::kHearsResponder, "create " + connecting,
+                      "CONNECT: the initiator's receiver is created CONNECTING (awaits CONNECT_ACK)");
+        check(f.onFrame(connectFrom(9000, 0xFF, false, false)).empty(),
+              "a CONNECT retry changes nothing");
+        check(f.addresses(SessionFollower::kHearsInitiator).local_hash == kB &&
+                  f.addresses(SessionFollower::kHearsInitiator).peer_hash == kA &&
+                  f.addresses(SessionFollower::kHearsResponder).local_hash == kA &&
+                  f.addresses(SessionFollower::kHearsResponder).peer_hash == kB,
+              "direction addresses: local = the hearing station, peer = the sender");
+
+        const auto a = f.onFrame(connectAckFrom(12000, WaveformMode::OFDM_CHIRP, Modulation::QPSK,
+                                                CodeRate::R1_2, 8, false));
+        expectActions(a, SessionFollower::kHearsResponder,
+                      wide + " phymask:on " + connected + " confirmed mode:QPSK/R1/2/8",
+                      "CONNECT_ACK: the initiator's receiver gets the pick, connects, confirms");
+        expectActions(a, SessionFollower::kHearsInitiator, wide + " phymask:on mode:QPSK/R1/2/8",
+                      "CONNECT_ACK: the responder's receiver gets the exact pick (already connected)");
+        check(f.connectPickKnown(), "the pick is known after CONNECT_ACK");
+
+        check(f.onFrame(heard(20000, v2::FrameType::DATA, kA, kB)).empty() &&
+                  f.onFrame(heard(21000, v2::FrameType::DATA, kB, kA)).empty(),
+              "DATA in either direction changes no receiver (each group's descriptor sets its rung)");
+        check(f.established(), "data heard: the session is established");
+        check(f.onFrame(heard(21500, v2::FrameType::DATA, 0x123456, kB)).empty() &&
+                  f.directionOfSender(0x123456) == -1,
+              "a third station's frame is no direction of this session");
+
+        const auto x = f.onFrame(heard(40000, v2::FrameType::DISCONNECT, kA, kB));
+        expectActions(x, SessionFollower::kHearsInitiator, disconnecting,
+                      "DISCONNECT: the responder's receiver to the close");
+        expectActions(x, SessionFollower::kHearsResponder, disconnecting,
+                      "DISCONNECT: the initiator's receiver to the close");
+        check(!f.ended(), "not ended before the close ACK");
+        auto closeAck = [](int64_t t, uint32_t src, uint32_t dst, uint16_t seq) {
+            auto h = heard(t, v2::FrameType::ACK, src, dst);
+            h.seq = seq;
+            return h;
+        };
+        f.onFrame(closeAck(41000, kA, kB, v2::DISCONNECT_SEQ));
+        check(!f.ended(), "the DISCONNECT sender's own teardown ACK does not close it");
+        f.onFrame(closeAck(42000, kB, kA, 17));
+        check(!f.ended(), "a data ACK from the peer does not close it");
+        f.onFrame(closeAck(43000, kB, kA, v2::DISCONNECT_SEQ));
+        check(f.ended() && f.endReason() == "DISCONNECT acknowledged",
+              "the peer's ACK at the DISCONNECT's sequence ends the session");
+    }
+    {
+        SessionFollower f(kA, kB, 0);
+        expectActions(f.onFrame(connectFrom(1000, 0xFF, true, true)), SessionFollower::kHearsInitiator,
+                      "adopt " + narrow + " phymask:on " + connected + " confirmed",
+                      "CONNECT on a 500 Hz chirp: OFDM_NARROW");
+        SessionFollower g(kA, kB, 0);
+        expectActions(g.onFrame(connectFrom(1000, static_cast<uint8_t>(WaveformMode::MC_DPSK), false,
+                                            false)),
+                      SessionFollower::kHearsInitiator,
+                      "create " + mcdpsk + " phymask:on " + connected + " confirmed",
+                      "CONNECT asking for MC-DPSK (heard by a session receiver: created, not adopted)");
+    }
+    {
+        // Only the responder is heard: the CONNECT_ACK opens the follow.
+        SessionFollower f(kA, kB, 0);
+        const auto a = f.onFrame(connectAckFrom(5000, WaveformMode::MC_DPSK, Modulation::MFSK16_FAST,
+                                                CodeRate::R1_4, 3, true));
+        expectActions(a, SessionFollower::kHearsResponder,
+                      "adopt " + mcdpsk + " phymask:on " + connected + " confirmed mode:16FSK-F/R1/4/3",
+                      "CONNECT_ACK first (idle): the initiator's receiver adopts the decoder");
+        expectActions(a, SessionFollower::kHearsInitiator,
+                      "create " + mcdpsk + " phymask:on " + connected + " confirmed mode:16FSK-F/R1/4/3",
+                      "CONNECT_ACK first: the responder's receiver is created with the pick, connected");
+    }
+    {
+        SessionFollower f(kA, kB, 0);
+        f.onFrame(connectFrom(1000, 0xFF, false, true));
+        f.onFrame(heard(9000, v2::FrameType::CONNECT_NAK, kB, kA));
+        check(f.ended() && f.endReason() == "CONNECT_NAK", "CONNECT_NAK ends the session");
+    }
+    {
+        // Silence: the protocol's peer-silent link-loss bound (Connection::peerSilentLinkLostMs) at
+        // the session's rung - never sooner than four retransmission rounds or 180 s, never past
+        // the sender's retry budget.
+        SessionFollower f(kA, kB, 0);
+        f.onFrame(connectFrom(1000, 0xFF, false, true));
+        f.onFrame(connectAckFrom(5000, WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2, 8,
+                                 false));
+        f.onFrame(heard(10000, v2::FrameType::DATA, kA, kB));
+        // Connection::configureArqForCurrentDataMode for wideband OFDM: the window's RTO with the
+        // sliding SACK delay (one frame + its ACK + the carrier-sense coalesce), 15 retries.
+        namespace cp = protocol::connection_policy;
+        const auto timing = cp::wideOFDMFrameTiming(Modulation::QPSK, CodeRate::R1_2, 8);
+        const uint32_t rto = cp::computeWideOFDMAckTimeoutMs(
+            Modulation::QPSK, CodeRate::R1_2, cp::ofdmWindowSize(Modulation::QPSK, CodeRate::R1_2),
+            timing.data_ms + timing.ack_ms + cp::kCarrierSenseSackCoalesceMs, 8);
+        const uint64_t budget = 16ull * rto;
+        const uint64_t want = std::min<uint64_t>(budget, std::max<uint64_t>(4ull * rto, 180000));
+        check(SessionFollower::linkLossHorizonMs(WaveformMode::OFDM_CHIRP, Modulation::QPSK,
+                                                 CodeRate::R1_2, 8) == want,
+              "link-loss bound at the pick = min(16 RTO, max(4 RTO, 180 s)) (" +
+                  std::to_string(want) + " ms, RTO " + std::to_string(rto) + " ms)");
+        const uint32_t horizon = f.silenceHorizonMs();
+        const uint32_t robust = std::max(
+            SessionFollower::linkLossHorizonMs(WaveformMode::OFDM_CHIRP, Modulation::QPSK,
+                                               CodeRate::R1_4, 0),
+            SessionFollower::linkLossHorizonMs(WaveformMode::MC_DPSK, Modulation::MFSK16,
+                                               CodeRate::R1_4, 0));
+        check(horizon == std::max<uint32_t>(static_cast<uint32_t>(want), robust) &&
+                  horizon >= 180000u,
+              "silence horizon = the longest of the pick's and the robust rungs' bounds (" +
+                  std::to_string(horizon) + " ms)");
+        f.onTime(10000 + horizon);
+        check(!f.ended(), "alive at the horizon");
+        f.onTime(10000 + horizon + 1);
+        check(f.ended(), "ended past the horizon: " + f.endReason());
+        check(SessionFollower::longestSilenceHorizonMs() >= horizon,
+              "the longest horizon bounds every session's");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+constexpr size_t kChunk = 960;
+
+std::vector<float> onAir(const std::vector<float>& burst, uint32_t seed) {
+    std::vector<float> air(48000 / 2, 0.0f);
+    air.insert(air.end(), burst.begin(), burst.end());
+    air.resize(air.size() + 3 * 48000, 0.0f);
+    std::mt19937 rng(seed);
+    std::normal_distribution<double> noise(0.0, 1e-3);
+    for (auto& v : air) v += static_cast<float>(noise(rng));
+    return air;
+}
+
+int decodedData(ModemEngine& rx, const std::vector<float>& air, const std::string& text) {
+    int n = 0;
+    auto count = [&](const Bytes& data) {
+        auto df = v2::DataFrame::deserialize(data);
+        if (df && df->payloadAsText() == text) ++n;
+    };
+    rx.setRawDataCallback([&](const Bytes& data, bool) { count(data); });
+    rx.setBurstGroupCallback([&](uint16_t, const std::vector<Bytes>& frames, bool, float, uint16_t,
+                                 uint8_t, bool) {
+        for (const auto& f : frames) count(f);
+    });
+    for (size_t i = 0; i < air.size(); i += kChunk) {
+        rx.feedAudio(air.data() + i, std::min(kChunk, air.size() - i));
+        rx.processRxBuffer();
+    }
+    return n;
+}
+
+// A direction receiver connected to a session on `wf` at (mod, rate, cw) with `dir`'s addresses,
+// through the shared applyStationAction. The data mode goes first: a session's groups each carry a
+// descriptor that sets the decoder's rung, a lone test frame has none - and a data mode applied
+// after CONNECTED is overtaken in the decoder by the one setConnected queued (found 2026-12-07, see
+// docs/MONITOR_MODE_DESIGN_2026_12_07.md).
+void followAs(ModemEngine& rx, const SessionFollower& f, int dir, WaveformMode wf, Modulation mod,
+              CodeRate rate, int cw) {
+    rx.setSynchronousMode(true);
+    auto apply = [&](StationAction a) { applyStationAction(rx, a, f.addresses(dir)); };
+    StationAction a;
+    a.kind = StationAction::Kind::DataMode;
+    a.modulation = mod;
+    a.has_modulation = true;
+    a.code_rate = rate;
+    a.has_code_rate = true;
+    a.cw_count = cw;
+    apply(a);
+    a = StationAction{};
+    a.kind = StationAction::Kind::Waveform;
+    a.waveform = wf;
+    a.has_waveform = true;
+    apply(a);
+    a = StationAction{};
+    a.kind = StationAction::Kind::PhyMask;
+    a.enabled = true;
+    apply(a);
+    a = StationAction{};
+    a.kind = StationAction::Kind::ConnectionState;
+    a.state = static_cast<int>(ConnectionState::CONNECTED);
+    apply(a);
+    a = StationAction{};
+    a.kind = StationAction::Kind::HandshakeConfirmed;
+    apply(a);
+}
+
+void testPerDirectionAddresses() {
+    std::printf("\n--- Per-direction session addresses (compact DATA CRC seeds) ---\n");
+    SessionFollower f(kA, kB, 0);  // ALPHA called BRAVO
+    {
+        // OFDM: ALPHA's compact DATA frame, sent as a connected session sends it.
+        ModemEngine tx;
+        tx.joinConnectedSession(WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
+        tx.setCarrierLdpcInterleaver(true);
+        tx.setMcDpskSessionAddresses(kA, kB);  // the sender: local ALPHA, peer BRAVO
+        const int cw = tx.getFixedFrameCodewords();
+        const std::string text = "monitor OFDM direction";
+        auto frame = v2::makeFixedDataFrame(kAlpha, kBravo, 1, Bytes(text.begin(), text.end()),
+                                            CodeRate::R1_2, cw);
+        const auto air = onAir(tx.transmit(frame.serialize()), 7);
+        ModemEngine hears_alpha, hears_bravo;
+        followAs(hears_alpha, f, SessionFollower::kHearsInitiator, WaveformMode::OFDM_CHIRP,
+                 Modulation::QPSK, CodeRate::R1_2, cw);
+        followAs(hears_bravo, f, SessionFollower::kHearsResponder, WaveformMode::OFDM_CHIRP,
+                 Modulation::QPSK, CodeRate::R1_2, cw);
+        check(decodedData(hears_alpha, air, text) == 1,
+              "OFDM: ALPHA's frame decodes in the receiver that hears ALPHA");
+        check(decodedData(hears_bravo, air, text) == 0,
+              "OFDM: ...and not in the receiver of the other direction");
+    }
+    {
+        // MC-DPSK: the session rung's compact frame (ROBUST: DQPSK R1/4).
+        const auto rung =
+            protocol::connection_policy::ladderRungForId(protocol::LadderRungId::ROBUST);
+        ModemEngine tx;
+        tx.setMCDPSKProfile(rung.num_carriers, rung.samples_per_symbol, 2);
+        tx.joinConnectedSession(WaveformMode::MC_DPSK, rung.modulation, rung.code_rate);
+        tx.setDataMode(rung.modulation, rung.code_rate);
+        tx.setFixedFrameCodewords(rung.cw_count);
+        tx.setMcDpskSessionAddresses(kA, kB);
+        const std::string text = "monitor MC-DPSK";
+        const auto air = onAir(tx.transmit(v2::DataFrame::makeData(kAlpha, kBravo, 1, text).serialize()),
+                               9);
+        ModemEngine hears_alpha, hears_bravo;
+        followAs(hears_alpha, f, SessionFollower::kHearsInitiator, WaveformMode::MC_DPSK,
+                 rung.modulation, rung.code_rate, rung.cw_count);
+        followAs(hears_bravo, f, SessionFollower::kHearsResponder, WaveformMode::MC_DPSK,
+                 rung.modulation, rung.code_rate, rung.cw_count);
+        check(decodedData(hears_alpha, air, text) == 1,
+              "MC-DPSK: ALPHA's frame decodes in the receiver that hears ALPHA");
+        check(decodedData(hears_bravo, air, text) == 0,
+              "MC-DPSK: ...and not in the receiver of the other direction");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+void testQueue() {
+    std::printf("\n--- MonitorEventQueue: bounded, never blocks the producer ---\n");
+    {
+        MonitorEventQueue q(8);
+        int accepted = 0;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < 100; ++i) {
+            MonitorEvent ev;
+            ev.seq = static_cast<uint16_t>(i);
+            if (q.push(std::move(ev))) ++accepted;
+        }
+        const double ms = std::chrono::duration<double, std::milli>(
+                              std::chrono::steady_clock::now() - t0).count();
+        check(accepted == 8 && q.dropped() == 92,
+              "no consumer: 8 kept, 92 dropped and counted");
+        check(ms < 100.0, "a full queue returns at once (" + std::to_string(ms) + " ms for 100 pushes)");
+        bool fifo = true;
+        MonitorEvent ev;
+        for (int i = 0; i < 8; ++i) fifo = fifo && q.pop(ev) && ev.seq == i;
+        check(fifo && !q.pop(ev), "FIFO, then empty");
+        MonitorEvent again;
+        again.seq = 1234;
+        check(q.push(std::move(again)) && q.pop(ev) && ev.seq == 1234, "room again after draining");
+    }
+    {
+        // A slow consumer on its own thread: every event is either delivered in order or counted
+        // as dropped, and the producer never waits.
+        MonitorEventQueue q(64);
+        constexpr int kEvents = 200000;
+        std::atomic<bool> done{false};
+        std::atomic<int> popped{0};
+        std::atomic<bool> ordered{true};
+        std::thread consumer([&] {
+            int last = -1;
+            MonitorEvent ev;
+            while (!done.load() || q.size() > 0) {
+                if (q.pop(ev)) {
+                    const int v = static_cast<int>(ev.t_ms);
+                    if (v <= last) ordered = false;
+                    last = v;
+                    popped.fetch_add(1);
+                    if ((v & 1023) == 0) std::this_thread::sleep_for(std::chrono::microseconds(200));
+                }
+            }
+        });
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < kEvents; ++i) {
+            MonitorEvent ev;
+            ev.t_ms = i;
+            q.push(std::move(ev));
+        }
+        const double ms = std::chrono::duration<double, std::milli>(
+                              std::chrono::steady_clock::now() - t0).count();
+        done = true;
+        consumer.join();
+        check(popped.load() + static_cast<int>(q.dropped()) == kEvents,
+              "slow consumer: delivered + dropped = produced (" + std::to_string(popped.load()) +
+                  " + " + std::to_string(q.dropped()) + ")");
+        check(ordered.load(), "delivered events keep their order");
+        check(ms < 2000.0, "producer never waited (" + std::to_string(ms) + " ms for 200k pushes)");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+void testMonitorStationConnect() {
+    std::printf("\n--- MonitorStation: a heard CONNECT opens a followed session ---\n");
+    ModemEngine tx;
+    auto connect = v2::ConnectFrame::makeConnect(kAlpha, kBravo,
+                                                 protocol::ConnectionConfig{}.mode_capabilities,
+                                                 0xFF);
+    const auto air = onAir(tx.transmit(connect.serialize()), 11);
+    MonitorStation monitor;
+    for (size_t i = 0; i < air.size(); i += kChunk) {
+        monitor.feedAudio(air.data() + i, std::min(kChunk, air.size() - i));
+    }
+    bool started = false, connect_seen = false;
+    std::string from;
+    MonitorEvent ev;
+    while (monitor.events().pop(ev)) {
+        std::printf("  event: %s\n", ev.summary.c_str());
+        if (ev.kind == MonitorEvent::Kind::SessionStart) started = true;
+        if (ev.kind == MonitorEvent::Kind::Frame && ev.has_frame_type &&
+            ev.frame_type == v2::FrameType::CONNECT) {
+            connect_seen = true;
+            from = ev.from;
+        }
+    }
+    check(connect_seen && from == kAlpha, "the CONNECT is reported, its sender named");
+    check(started && monitor.followedSessions() == 1, "one session followed");
+    check(monitor.receiverCount() == 3,
+          "receivers: a new idle one, the responder's (the adopted decoder), the initiator's (" +
+              std::to_string(monitor.receiverCount()) + ")");
+    monitor.finish();
+    bool ended = false;
+    while (monitor.events().pop(ev)) ended = ended || ev.kind == MonitorEvent::Kind::SessionEnd;
+    check(ended && monitor.followedSessions() == 0 && monitor.receiverCount() == 1,
+          "end of audio ends the session and frees its receivers");
+}
+
+}  // namespace
+
+int main() {
+    testFollowerDerivation();
+    testQueue();
+    testPerDirectionAddresses();
+    testMonitorStationConnect();
+    std::printf("\n%s: %d failure(s)\n", failures == 0 ? "PASS" : "FAIL", failures);
+    return failures == 0 ? 0 : 1;
+}

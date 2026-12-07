@@ -45,14 +45,29 @@ station actions the follower derives from what it heard - the replay's model wit
 
 ### Components (shared: GUI, TNC and `ultra prx` run the same code)
 
-- `StationAction` + `applyStationAction(ModemEngine&, const StationAction&)` - moved out of
-  `src/replay/replay_runner.cpp` into a shared unit; replay and the monitor apply actions the same way
-  (StationCore's and wireModemToProtocol's effect on the receiver).
-- `SessionFollower` (one per heard session): turns heard frames into station actions for two **direction
-  receivers** - one modelling each station's receiver (local = the hearing end, peer = the sender: the session
-  addresses that seed the CRC, the delivery filter by callsign). Actions: on CONNECT_ACK -> connected + addresses +
-  PHY mask + data mode + waveform + handshake confirmed; on DISCONNECT (or a silence timeout) -> disconnected, and the
-  follower is dropped.
+- `StationAction` + `applyStationAction(ModemEngine&, const StationAction&, const StationAddresses&)` - moved
+  out of `src/replay/replay_runner.cpp` into `src/gui/modem/station_action.{hpp,cpp}` (built, 2026-12-07); replay
+  and the monitor apply actions the same way (StationCore's and wireModemToProtocol's effect on the receiver).
+  The connection-state step is one function, `applyConnectionStateToModem`, which `StationCore::onConnectionChanged`
+  calls too (same modem calls in the same order; replay corpus IDENTICAL).
+- `SessionFollower` (one per heard session; `src/gui/modem/monitor_station.{hpp,cpp}`): turns heard frames into
+  station actions for two **direction receivers** - one modelling each station's receiver (local = the hearing end,
+  peer = the sender: the session addresses that seed the CRC). As built (see "Steps 1-2 as built" for the
+  measurements behind each rule):
+  - CONNECT (first one heard): the responder's receiver - the idle receiver that decoded it, so the CONNECT's chirp
+    CFO seeds the session (else a fresh one) - gets waveform (the CONNECT's forced waveform, else OFDM_NARROW on a
+    500 Hz call, else OFDM_CHIRP), PHY mask (the CONNECT's capability and ours), CONNECTED with its addresses, and
+    **handshake confirmed at once**; the initiator's receiver is created CONNECTING. A retry changes nothing.
+  - CONNECT_ACK: the initiator's receiver gets waveform, PHY mask, CONNECTED, handshake confirmed, data mode (the
+    station's order, `Connection::handleConnectAck`); the responder's gets the exact pick (connected and confirmed
+    first if the CONNECT was missed: a CONNECT_ACK alone opens the follow).
+  - DISCONNECT: both receivers DISCONNECTING (control-only receive); the session ends on the other station's ACK,
+    after the close's hard timeout (`ConnectionConfig::disconnect_timeout_ms`), on a CONNECT_NAK, on a new CONNECT
+    between the two once data flowed, or when neither end was heard past the protocol's own link-loss bound
+    (`Connection::peerSilentLinkLostMs` mirrored: min(retry budget, max(4 RTO, 180 s)) at the pick and at every
+    reachable robust rung).
+  - No mid-session actions: every OFDM group's descriptor sets its rung, and dual-listen decodes the other wideband
+    waveform (crossings), as on the station.
 - `MonitorStation`: one idle receiver (disconnected state, no callsign: hears every station's PING / PONG / CONNECT
   / control frame) plus the followers' direction receivers; every receiver gets the same audio blocks (feedAudio +
   processRxBuffer, synchronous, on the monitor's own thread). It never transmits: it has no StationCore TX side.
@@ -81,7 +96,9 @@ Proven only by a mixed-audio gate (below); the corpus has one direction per reco
   frame log and a heard-stations table (callsign, last heard, best SNR, waveform / rate).
 - **TNC**: `MONITOR ON|OFF` (refused while connected; while on, `LISTEN ON` and `CONNECT` are refused and probes are
   not answered). Events as lines on the command port; clients that never send `MONITOR ON` see no change.
-- **`ultra prx`**: the monitor over a file - replaces the brute-force receiver set (src/main.cpp).
+- **`ultra prx`**: the monitor over a file - `ultra prx --monitor FILE` (built 2026-12-07, `runMonitorRx` in
+  src/main.cpp: the monitor's events in prx's line style, each frame with its FNV-1a id). The brute-force receiver
+  set stays prx's default until the GUI/TNC monitor lands (CTest `CliLoopback` runs it).
 - The GUI's developer `--monitor-ofdm` / `--monitor-ofdm-narrow` / `--monitor-mcdpsk` flags (join a fixed mode
   without a handshake) are superseded; remove them once the monitor runs (check REMOVAL_BACKLOG KEEP lists first).
 
@@ -106,9 +123,92 @@ Two gaps make that test unfaithful today:
 - CTest: the follower's action derivation (CONNECT / CONNECT_ACK / DISCONNECT -> actions), the per-direction CRC
   filter, and the TNC command's refusals.
 
+## Steps 1-2 as built and measured (2026-12-07)
+
+**What a one-direction listener needs (measured).** Each corpus recording is ONE station's input: bravo's holds
+only ALPHA's transmissions (PING, CONNECT, DATA, DISCONNECT), so a monitor on it hears the CONNECT but never the
+CONNECT_ACK. The replay corpus (16 sessions) was replayed with bravo's journal cut to the air of that one direction -
+`session.state` only, plus what the CONNECT can tell, added at the connect time - and the DATA frames counted
+against the full-journal replay (281):
+
+| bravo journal kept | DATA frames |
+|--------------------|-------------|
+| connected / disconnected only | 177 |
+| + PHY mask (the CONNECT's capability) | 177 |
+| + handshake confirmed at connect | 238 |
+| + PHY mask + handshake confirmed | 238 |
+| + waveform OFDM (wideband) / OFDM 500 Hz (500 Hz call) | **266** |
+| + waveform MC-DPSK (wideband) / OFDM 500 Hz | 265 |
+
+- The 500 Hz sessions need the waveform (0 of 30 frames without it; a 500 Hz call is told by its chirp, and the
+  corpus's forced sessions also name it in the CONNECT).
+- A receiver whose handshake is still pending lost the session's first group (wideband AWGN 3 dB 9 of 33, Good 5 dB
+  10 of 20): the station confirms on the first CRC-valid frame from the initiator, which it decoded knowing the connect
+  pick; without the pick that first group does not decode. So the follower confirms at the CONNECT (a monitor answers
+  no CONNECT retry, the reason the station keeps it pending).
+- OFDM vs MC-DPSK as the wideband guess: equal within a frame (266 / 265; the MC-DPSK sessions decode on the dual-listen
+  listener either way): OFDM, the wideband default of a session.
+- A first follower that also replayed the receiver's waveform crossings (crossing on each dual-listen observation)
+  decoded 9 of 33 on wideband AWGN 3 dB (a session that started on MC-DPSK and crossed up to OFDM): removed. The
+  dual-listen pair carries the crossings, as the air-only replay had shown.
+
+**Corpus gate (`ultra prx --monitor` over both recordings of each case; frames matched by the FNV-1a 64 of their
+bytes as multisets; burst pad members - seq 0xFFFE, addressed to the pad callsign - are not traffic and are not
+reported, so they are left out of the station's count too):**
+
+| case | station | one-way replay bound | monitor | matched | monitor-only |
+|------|---------|----------------------|---------|---------|--------------|
+| mc_awgn-5 | 23 | 23 | 23 | 23 | 0 |
+| mc_good-3_cfo7 | 23 | 23 | 23 | 23 | 0 |
+| nb_awgn0 | 9 | 9 | 9 | 9 | 0 |
+| nb_awgn20_cfo7 | 6 | 6 | 6 | 6 | 0 |
+| nb_good10 | 8 | 8 | 8 | 8 | 0 |
+| nb_moderate20 | 6 | 4 | 4 | 4 | 0 |
+| wb_awgn20_cfo7 | 8 | 8 | 8 | 8 | 0 |
+| wb_awgn3 | 33 | 33 | 33 | 33 | 0 |
+| wb_dip0 | 14 | 14 | 14 | 14 | 0 |
+| wb_good10_cfo7 | 14 | 14 | 14 | 14 | 0 |
+| wb_good20_cfo7 | 12 | 12 | 12 | 12 | 0 |
+| wb_good20_s42_desc_lost_switch | 29 | 18 | 18 | 18 | 0 |
+| wb_good5 | 19 | 18 | 18 | 18 | 0 |
+| wb_good5_s44_misses | 59 | 59 | 59 | 59 | 0 |
+| wb_moderate15 | 8 | 8 | 8 | 8 | 0 |
+| wb_poor15 | 8 | 7 | 7 | 7 | 0 |
+| **total** | **279** | **264** | **264** | **264** | **0** |
+
+The monitor decodes exactly the frames the one-direction replay bound does (the same frames, not only the same
+count), with no false frame. The 15 below the station: 11 in the descriptor-lost case (groups whose descriptor was
+lost decode at the rung the station's own tone ACK commanded - the RX rung prior, INV-DESC-RUNG-PRIOR-001; a monitor
+would need to hear and decode the receiver's tone ACKs, which only the station's own transmission arms today), and
+4 first-group frames (500 Hz Moderate 2, wideband Good 5 dB 1, Poor 1) that decode only with the connect pick, which
+is in the CONNECT_ACK - the other direction. With both directions heard (the two-direction air-only replay with the
+pick: 159 of 160) these are expected back; that is the mixed-audio gate of step 3.
+
+**Found, not changed.**
+- BUG-CONNECTED-DATAMODE-OVERTAKEN: a data mode applied to a connected OFDM receiver AFTER `setConnected` is overtaken by the one `setConnected`
+  queued: `ModemEngine::setDataMode` (connected OFDM) goes through `StreamingDecoder::setConnectedOFDMMode`, while
+  `setConnected` queued the engine's idle modulation (DBPSK) on the descriptor channel
+  (`StreamingDecoder::setDataMode` -> `pending_descriptor_*`), and `processBuffer` applies the descriptor channel
+  after the connected mode (`streaming_decoder.cpp:565-567`, `applyPendingDescriptorDataMode` at `:1399`): the receiver runs
+  DBPSK -> QPSK R1/4 until the first group's descriptor. The station (Waveform -> CONNECTED -> DataMode) has the same
+  order; every session group carries a descriptor, so the corpus does not see it - a lone frame without one does
+  (the MonitorStation CTest sets the data mode first).
+- `Connection::peerSilentLinkLostMs`'s constants (4 rounds, 180 s) are function-local and the retry limits (15 for
+  OFDM) are set inline in `configureArqForCurrentDataMode`; the monitor mirrors them
+  (`SessionFollower::linkLossHorizonMs`) until they move to `connection_policy`.
+- The responder's journal records `handshake.confirmed` only from its GUI log (`source: gui_log`).
+
+**Hearing both stations (step 3).** The corpus has one direction per recording. On mixed audio each direction
+receiver also hears the other station: its frames fail that receiver's direction CRC (CTest `MonitorStation`: a
+compact frame decodes only in its own direction's receiver, OFDM and MC-DPSK), but every delivered frame moves the
+receiver's peer CFO (`peer_cfo_hz_`, set in the decoder frame callback of `ModemEngine::wireDecoderCoreCallbacks`,
+`modem_dual_listen.cpp:78`, before any address test) and control frames (v2, not address-seeded) decode in both - so per-direction CFO isolation is to
+be proven on the mixed-audio gate. OTASim's CFO and fading are per receiving station (above).
+
 ## Order of work
 
-1. Shared `applyStationAction` (replay unchanged: corpus IDENTICAL).
-2. `MonitorStation` + `SessionFollower` over files: `ultra prx` rebuilt on it; the corpus gate.
+1. Shared `applyStationAction` (replay unchanged: corpus IDENTICAL). DONE 2026-12-07.
+2. `MonitorStation` + `SessionFollower` over files: `ultra prx --monitor`; the corpus gate. DONE 2026-12-07
+   (264 of 279, the one-direction bound, 0 false frames).
 3. OTASim per-station dial offsets; the third-station gate; per-direction CFO isolation as the gate demands.
 4. GUI Monitor mode + window; TNC `MONITOR ON|OFF`; message / file reassembly display.

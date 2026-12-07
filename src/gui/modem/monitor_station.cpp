@@ -1,0 +1,823 @@
+// monitor_station.cpp - monitor mode: a listen-only station that follows other stations' sessions.
+// Design and measurements: docs/MONITOR_MODE_DESIGN_2026_12_07.md.
+
+#include "gui/modem/monitor_station.hpp"
+
+#include "fec/soft_combine.hpp"
+#include "gui/modem/modem_engine.hpp"
+#include "protocol/connection.hpp"
+#include "protocol/connection_policy.hpp"
+#include "protocol/selective_repeat_arq.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <utility>
+
+namespace ultra {
+namespace gui {
+
+namespace v2 = protocol::v2;
+namespace cp = protocol::connection_policy;
+using protocol::ConnectionState;
+using protocol::WaveformMode;
+
+uint64_t monitorFrameFnv(const Bytes& bytes) {
+    uint64_t h = 0xcbf29ce484222325ULL;
+    for (uint8_t b : bytes) {
+        h ^= b;
+        h *= 0x100000001b3ULL;
+    }
+    return h;
+}
+
+// ============================================================================
+// MonitorEventQueue
+// ============================================================================
+MonitorEventQueue::MonitorEventQueue(size_t capacity) : slots_(std::max<size_t>(1, capacity)) {}
+
+bool MonitorEventQueue::push(MonitorEvent&& event) {
+    const size_t tail = tail_.load(std::memory_order_relaxed);
+    const size_t head = head_.load(std::memory_order_acquire);
+    if (tail - head >= slots_.size()) {
+        dropped_.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    slots_[tail % slots_.size()] = std::move(event);
+    tail_.store(tail + 1, std::memory_order_release);
+    return true;
+}
+
+bool MonitorEventQueue::pop(MonitorEvent& out) {
+    const size_t head = head_.load(std::memory_order_relaxed);
+    const size_t tail = tail_.load(std::memory_order_acquire);
+    if (head == tail) return false;
+    out = std::move(slots_[head % slots_.size()]);
+    head_.store(head + 1, std::memory_order_release);
+    return true;
+}
+
+size_t MonitorEventQueue::size() const {
+    return tail_.load(std::memory_order_acquire) - head_.load(std::memory_order_acquire);
+}
+
+// ============================================================================
+// SessionFollower
+// ============================================================================
+namespace {
+
+StationAction stateAction(ConnectionState s) {
+    StationAction a;
+    a.kind = StationAction::Kind::ConnectionState;
+    a.state = static_cast<int>(s);
+    return a;
+}
+
+StationAction waveformAction(WaveformMode w) {
+    StationAction a;
+    a.kind = StationAction::Kind::Waveform;
+    a.waveform = w;
+    a.has_waveform = true;
+    return a;
+}
+
+StationAction phyMaskAction(bool enabled) {
+    StationAction a;
+    a.kind = StationAction::Kind::PhyMask;
+    a.enabled = enabled;
+    return a;
+}
+
+StationAction dataModeAction(Modulation mod, CodeRate rate, int cw) {
+    StationAction a;
+    a.kind = StationAction::Kind::DataMode;
+    a.modulation = mod;
+    a.has_modulation = true;
+    a.code_rate = rate;
+    a.has_code_rate = true;
+    a.cw_count = cw;
+    return a;
+}
+
+StationAction handshakeConfirmedAction() {
+    StationAction a;
+    a.kind = StationAction::Kind::HandshakeConfirmed;
+    return a;
+}
+
+SessionFollower::Command applyCmd(int direction, StationAction action) {
+    SessionFollower::Command c;
+    c.kind = SessionFollower::Command::Kind::Apply;
+    c.direction = direction;
+    c.action = std::move(action);
+    return c;
+}
+
+SessionFollower::Command receiverFor(int direction, bool adopt) {
+    SessionFollower::Command c;
+    c.kind = adopt ? SessionFollower::Command::Kind::AdoptDecoder
+                   : SessionFollower::Command::Kind::CreateReceiver;
+    c.direction = direction;
+    return c;
+}
+
+bool isHandshakeFrame(v2::FrameType t) {
+    return t == v2::FrameType::CONNECT || t == v2::FrameType::CONNECT_ACK ||
+           t == v2::FrameType::CONNECT_NAK;
+}
+
+// The sender's ARQ at this rung, as Connection::configureArqForCurrentDataMode sets it: the
+// retransmission timeout (the scalar, the full window's - Connection::peerSilentLinkLostMs takes the
+// larger of the window's and one frame's, and the scalar is the window's) and the retry limit.
+struct SessionArq {
+    uint64_t rto_ms = 1;
+    int max_retries = 0;
+};
+
+SessionArq sessionArq(WaveformMode waveform, Modulation mod, CodeRate rate, int cw) {
+    SessionArq arq;
+    arq.max_retries = protocol::ConnectionConfig{}.arq.max_retries;
+    switch (waveform) {
+        case WaveformMode::OFDM_NARROW: {
+            const int frame_cw = cw > 0 ? cw : cp::kNarrowOFDMFrameCodewords;
+            arq.rto_ms = cp::computeNarrowOFDMAckTimeoutMs(mod, rate, frame_cw,
+                                                           cp::narrowOFDMBurstFrames(frame_cw),
+                                                           cp::kCarrierSenseSackCoalesceMs);
+            arq.max_retries = 15;  // Connection::configureArqForCurrentDataMode, OFDM_NARROW
+            break;
+        }
+        case WaveformMode::OFDM_CHIRP: {
+            const int frame_cw =
+                cw > 0 ? cw : cp::recommendCWCount(mod, rate, WaveformMode::OFDM_CHIRP);
+            const auto timing = cp::wideOFDMFrameTiming(mod, rate, frame_cw);
+            const uint64_t sack_delay_ms = std::min<uint64_t>(
+                static_cast<uint64_t>(timing.data_ms) + timing.ack_ms +
+                    cp::kCarrierSenseSackCoalesceMs,
+                UINT32_MAX);
+            arq.rto_ms = cp::computeWideOFDMAckTimeoutMs(mod, rate, cp::ofdmWindowSize(mod, rate),
+                                                         static_cast<uint32_t>(sack_delay_ms),
+                                                         frame_cw);
+            arq.max_retries = 15;  // Connection::configureArqForCurrentDataMode, wideband OFDM
+            break;
+        }
+        default: {
+            // The session's MC-DPSK geometry: every rung runs the handshake profile (8 carriers,
+            // 1024 samples per symbol; ladderRungForId).
+            const auto rung = cp::ladderRungForId(protocol::LadderRungId::ROBUST_LOW);
+            const Modulation m = isMcDpskModulation(mod) ? mod : rung.modulation;
+            const int frame_cw = cw > 0 ? cw : rung.cw_count;
+            const auto timing = cp::mcDpskFrameTiming(m, rung.num_carriers,
+                                                      rung.samples_per_symbol, frame_cw);
+            arq.rto_ms = cp::computeMCDPSKAckTimeoutMs(timing, cp::mcDpskWindowSizeForTiming(timing),
+                                                       cp::mcDpskPartialSackHoldMs(timing));
+            break;
+        }
+    }
+    arq.rto_ms = std::max<uint64_t>(1, arq.rto_ms);
+    return arq;
+}
+
+// Connection::peerSilentLinkLostMs (connection_session.cpp): how long a station owed an exchange
+// waits, hearing nothing from its peer, before it declares the link lost - never past the sender's
+// whole retry budget, no sooner than four retransmission rounds or 180 s. A session neither end of
+// which the monitor has heard for that long is over for both stations. (Its two constants are
+// function-local there, and the retry limits are set inline in configureArqForCurrentDataMode;
+// mirrored here until they move to connection_policy.)
+uint32_t peerSilentLinkLostMs(const SessionArq& arq) {
+    const uint64_t budget = static_cast<uint64_t>(arq.max_retries + 1) * arq.rto_ms;
+    constexpr uint64_t kLinkLossRounds = 4;
+    constexpr uint64_t kLinkLossSilenceFloorMs = 180000;
+    const uint64_t bound =
+        std::min(budget, std::max(kLinkLossRounds * arq.rto_ms, kLinkLossSilenceFloorMs));
+    return static_cast<uint32_t>(std::min<uint64_t>(bound, UINT32_MAX));
+}
+
+}  // namespace
+
+SessionFollower::SessionFollower(uint32_t initiator_hash, uint32_t responder_hash, int64_t t_ms)
+    : initiator_(initiator_hash),
+      responder_(responder_hash),
+      last_heard_ms_(t_ms) {}
+
+int SessionFollower::directionOfSender(uint32_t src) const {
+    if (src == initiator_) return kHearsInitiator;
+    if (src == responder_) return kHearsResponder;
+    return -1;
+}
+
+StationAddresses SessionFollower::addresses(int direction) const {
+    StationAddresses a;
+    if (direction == kHearsInitiator) {
+        a.local_hash = responder_;
+        a.peer_hash = initiator_;
+    } else {
+        a.local_hash = initiator_;
+        a.peer_hash = responder_;
+    }
+    return a;
+}
+
+uint32_t SessionFollower::linkLossHorizonMs(WaveformMode waveform, Modulation mod, CodeRate rate,
+                                            int cw) {
+    return peerSilentLinkLostMs(sessionArq(waveform, mod, rate, cw));
+}
+
+uint32_t SessionFollower::silenceHorizonMs() const {
+    // The session can move off its connect pick (the receiver's rate commands, and on a wideband
+    // session the waveform follow): its bound is the longest of the pick's and of the most robust
+    // rung of every waveform it can run - wideband OFDM QPSK R1/4 and MC-DPSK 16-FSK, or 500 Hz
+    // OFDM QPSK R1/4.
+    uint32_t horizon = 0;
+    if (pick_known_) horizon = linkLossHorizonMs(waveform_, pick_mod_, pick_rate_, pick_cw_);
+    if (waveform_ == WaveformMode::OFDM_NARROW) {
+        horizon = std::max(horizon, linkLossHorizonMs(WaveformMode::OFDM_NARROW, Modulation::QPSK,
+                                                      CodeRate::R1_4, 0));
+    } else {
+        horizon = std::max(horizon, linkLossHorizonMs(WaveformMode::OFDM_CHIRP, Modulation::QPSK,
+                                                      CodeRate::R1_4, 0));
+        horizon = std::max(horizon, linkLossHorizonMs(WaveformMode::MC_DPSK, Modulation::AUTO,
+                                                      CodeRate::R1_4, 0));
+    }
+    return horizon;
+}
+
+uint32_t SessionFollower::longestSilenceHorizonMs() {
+    uint32_t longest = 0;
+    for (WaveformMode w : {WaveformMode::OFDM_CHIRP, WaveformMode::OFDM_NARROW}) {
+        SessionFollower probe(0, 0, 0);
+        probe.waveform_ = w;
+        longest = std::max(longest, probe.silenceHorizonMs());
+    }
+    return longest;
+}
+
+uint32_t SessionFollower::closeHorizonMs() const {
+    // The close's hard timeout (Connection::disconnectHardTimeoutMs: the configured one; stretched
+    // on MC-DPSK and 500 Hz to fit its retries, which a monitor that dropped the session then hears
+    // on its idle receiver as frames of no followed session).
+    return protocol::ConnectionConfig{}.disconnect_timeout_ms;
+}
+
+void SessionFollower::end(int64_t t_ms, const std::string& reason) {
+    if (ended_) return;
+    ended_ = true;
+    end_reason_ = reason;
+    end_t_ms_ = t_ms;
+}
+
+void SessionFollower::onTime(int64_t t_ms) {
+    if (ended_) return;
+    if (closing_) {
+        if (t_ms - closing_t_ms_ > static_cast<int64_t>(closeHorizonMs())) {
+            end(t_ms, "close: no ACK heard within the close timeout");
+        }
+        return;
+    }
+    if (t_ms - last_heard_ms_ > static_cast<int64_t>(silenceHorizonMs())) {
+        end(t_ms, "neither station heard past the link-loss bound");
+    }
+}
+
+// The connect pick, as the station applies it at CONNECT_ACK: waveform, PHY mask, [connected],
+// data mode (StationCore: setModeNegotiatedCallback, setPhyMaskV1NegotiatedCallback, the state
+// callback, setDataModeChangedCallback - the order both ends' journals record).
+void SessionFollower::applyPick(std::vector<Command>& out, int direction, bool include_state) {
+    out.push_back(applyCmd(direction, waveformAction(waveform_)));
+    out.push_back(applyCmd(direction, phyMaskAction(phy_mask_)));
+    if (include_state) {
+        out.push_back(applyCmd(direction, stateAction(ConnectionState::CONNECTED)));
+        out.push_back(applyCmd(direction, handshakeConfirmedAction()));
+    }
+    out.push_back(applyCmd(direction, dataModeAction(pick_mod_, pick_rate_, pick_cw_)));
+}
+
+std::vector<SessionFollower::Command> SessionFollower::onConnect(const Heard& f) {
+    std::vector<Command> out;
+    if (have_receiver_[kHearsInitiator]) {
+        return out;  // a retry: the responder answers from its cached CONNECT_ACK
+    }
+    narrowband_ = f.narrowband_call;
+    // The responder's PHY mask: both ends advertise PHY_MASK_V1 (the initiator here; every build
+    // since the capability exists advertises it - ConnectionConfig::mode_capabilities).
+    phy_mask_ = f.connect && protocol::hasPhyMaskV1Capability(f.connect->mode_capabilities) &&
+                protocol::hasPhyMaskV1Capability(protocol::ConnectionConfig{}.mode_capabilities);
+    // The waveform the responder will pick, as far as the CONNECT tells: the initiator's forced
+    // waveform, else the call's bandwidth (a 500 Hz chirp negotiates OFDM_NARROW, a wideband call
+    // one of the two wideband waveforms - dual-listen runs the other beside it, and every OFDM
+    // group's descriptor declares its own rung). The CONNECT_ACK, when heard, corrects it.
+    WaveformMode forced = WaveformMode::AUTO;
+    if (f.connect) forced = static_cast<WaveformMode>(f.connect->negotiated_mode);
+    if (forced == WaveformMode::MC_DPSK || forced == WaveformMode::OFDM_CHIRP ||
+        forced == WaveformMode::OFDM_NARROW) {
+        waveform_ = forced;
+    } else {
+        waveform_ = narrowband_ ? WaveformMode::OFDM_NARROW : WaveformMode::OFDM_CHIRP;
+    }
+    // Direction 0: the responder's receiver, as it is once it has sent its CONNECT_ACK. The
+    // receiver that decoded the CONNECT heard the initiator's chirp: it carries the session CFO
+    // reference into the session (ModemEngine seeds it from the handshake frame at setConnected).
+    // Its handshake is confirmed at once: the responder keeps it pending until the initiator's
+    // first frame (Connection::maybeConfirmResponderHandshake) so that its receiver still answers a
+    // CONNECT retry from the cached CONNECT_ACK; a monitor answers nothing (its idle receiver hears
+    // the retries), and a receiver left pending without the connect pick lost the session's first
+    // group (the replay corpus with one direction's air only: 177 of 281 DATA frames pending, 238
+    // confirmed; docs/MONITOR_MODE_DESIGN_2026_12_07.md).
+    out.push_back(receiverFor(kHearsInitiator, f.decoded_by_idle));
+    have_receiver_[kHearsInitiator] = true;
+    out.push_back(applyCmd(kHearsInitiator, waveformAction(waveform_)));
+    out.push_back(applyCmd(kHearsInitiator, phyMaskAction(phy_mask_)));
+    out.push_back(applyCmd(kHearsInitiator, stateAction(ConnectionState::CONNECTED)));
+    out.push_back(applyCmd(kHearsInitiator, handshakeConfirmedAction()));
+    connected_[kHearsInitiator] = true;
+    // Direction 1: the initiator's receiver, CONNECTING - waiting for the CONNECT_ACK.
+    if (!have_receiver_[kHearsResponder]) {
+        out.push_back(receiverFor(kHearsResponder, false));
+        have_receiver_[kHearsResponder] = true;
+        out.push_back(applyCmd(kHearsResponder, stateAction(ConnectionState::CONNECTING)));
+    }
+    return out;
+}
+
+std::vector<SessionFollower::Command> SessionFollower::onConnectAck(const Heard& f) {
+    std::vector<Command> out;
+    if (!f.connect) return out;
+    const auto& ack = *f.connect;
+    const auto neg = static_cast<WaveformMode>(ack.negotiated_mode);
+    const bool repeat = pick_known_;
+    pick_known_ = true;
+    waveform_ = neg;
+    pick_mod_ = static_cast<Modulation>(ack.initial_modulation);
+    pick_rate_ = static_cast<CodeRate>(ack.initial_code_rate);
+    pick_cw_ = ack.data_frame_cw_count != 0
+                   ? v2::sanitizeFixedFrameCodewords(ack.data_frame_cw_count)
+                   : cp::recommendCWCount(pick_mod_, pick_rate_, neg);
+    phy_mask_ = v2::hasPhyMaskV1Capability(ack) &&
+                protocol::hasPhyMaskV1Capability(protocol::ConnectionConfig{}.mode_capabilities);
+    if (repeat) return out;  // a replayed CONNECT_ACK: the pick is applied
+
+    // Direction 1: the initiator's receiver (Connection::handleConnectAck): waveform, PHY mask,
+    // connected, handshake confirmed (the initiator's handshake completes here), data mode.
+    if (!have_receiver_[kHearsResponder]) {
+        out.push_back(receiverFor(kHearsResponder, f.decoded_by_idle));
+        have_receiver_[kHearsResponder] = true;
+    }
+    out.push_back(applyCmd(kHearsResponder, waveformAction(waveform_)));
+    out.push_back(applyCmd(kHearsResponder, phyMaskAction(phy_mask_)));
+    out.push_back(applyCmd(kHearsResponder, stateAction(ConnectionState::CONNECTED)));
+    out.push_back(applyCmd(kHearsResponder, handshakeConfirmedAction()));
+    out.push_back(applyCmd(kHearsResponder, dataModeAction(pick_mod_, pick_rate_, pick_cw_)));
+    connected_[kHearsResponder] = true;
+
+    // Direction 0: the responder's receiver had the pick from its own CONNECT_ACK. Heard here
+    // first (the CONNECT was missed) it is created connected; else the CONNECT's estimate is
+    // corrected to the pick.
+    const bool create = !have_receiver_[kHearsInitiator];
+    if (create) {
+        out.push_back(receiverFor(kHearsInitiator, false));
+        have_receiver_[kHearsInitiator] = true;
+    }
+    applyPick(out, kHearsInitiator, /*include_state=*/!connected_[kHearsInitiator]);
+    connected_[kHearsInitiator] = true;
+    return out;
+}
+
+std::vector<SessionFollower::Command> SessionFollower::onFrame(const Heard& f) {
+    std::vector<Command> out;
+    if (ended_) return out;
+    const int dir = directionOfSender(f.src_hash);
+    if (dir < 0) return out;
+    last_heard_ms_ = std::max(last_heard_ms_, f.t_ms);
+
+    switch (f.type) {
+        case v2::FrameType::CONNECT:
+            if (f.src_hash == initiator_) return onConnect(f);
+            return out;
+        case v2::FrameType::CONNECT_ACK:
+            if (f.src_hash == responder_) return onConnectAck(f);
+            return out;
+        case v2::FrameType::CONNECT_NAK:
+            end(f.t_ms, "CONNECT_NAK");
+            return out;
+        default:
+            break;
+    }
+
+    // A frame past the handshake: the session carries traffic.
+    established_ = true;
+
+    if (f.type == v2::FrameType::DISCONNECT) {
+        if (!closing_) {
+            closing_ = true;
+            closing_t_ms_ = f.t_ms;
+            closing_from_ = f.src_hash;
+            // Both receivers to the close: control-only receive on the session's waveform, for
+            // the DISCONNECT's repeats and its ACK.
+            for (int d = 0; d < 2; ++d) {
+                if (have_receiver_[d] && connected_[d]) {
+                    out.push_back(applyCmd(d, stateAction(ConnectionState::DISCONNECTING)));
+                }
+            }
+        }
+        return out;
+    }
+    // The close's ACK: an ACK at the DISCONNECT's sequence from the other station (the teardown
+    // frames Connection::isDisconnectTeardownWireFrame names).
+    if (closing_ && f.type == v2::FrameType::ACK && f.seq == v2::DISCONNECT_SEQ &&
+        f.src_hash != closing_from_) {
+        end(f.t_ms, "DISCONNECT acknowledged");
+    }
+    return out;
+}
+
+// ============================================================================
+// MonitorStation
+// ============================================================================
+struct MonitorStation::Report {
+    bool ping = false;
+    Bytes data;
+    int64_t t_ms = 0;
+    float snr_db = NAN;
+    float cfo_hz = NAN;
+    float evm_db = NAN;
+    WaveformMode waveform = WaveformMode::MC_DPSK;
+    Modulation modulation = Modulation::AUTO;
+    CodeRate code_rate = CodeRate::AUTO;
+    int burst_group = -1;
+    int burst_index = -1;
+    bool narrowband_call = false;
+};
+
+struct MonitorStation::Receiver {
+    int id = 0;
+    std::string label;
+    bool idle = true;
+    fec::SoftCombineBuffer harq;  // a station hands its modem the connection's chase buffer
+    ModemEngine modem;
+    std::vector<Report> reports;
+    std::optional<DecodeResult> last;
+};
+
+namespace {
+constexpr size_t kSampleRate = 48000;
+}
+
+MonitorStation::MonitorStation() : MonitorStation(Options{}) {}
+
+MonitorStation::MonitorStation(const Options& options) : events_(options.event_capacity) {
+    idle_ = makeReceiver("idle");
+}
+
+MonitorStation::~MonitorStation() = default;
+
+int64_t MonitorStation::audioTimeMs() const {
+    return static_cast<int64_t>((samples_fed_ * 1000ULL) / kSampleRate);
+}
+
+size_t MonitorStation::receiverCount() const {
+    size_t n = idle_ ? 1 : 0;
+    for (const auto& s : sessions_) {
+        for (const auto& r : s.rx) n += r ? 1 : 0;
+    }
+    return n;
+}
+
+std::string MonitorStation::nameOf(uint32_t hash) const {
+    auto it = names_.find(hash);
+    if (it != names_.end()) return it->second;
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "#%06X", static_cast<unsigned>(hash & 0xFFFFFFu));
+    return buf;
+}
+
+// A station's receiver as the GUI runs it (ModemEngine, both dual-listen decoders, the engine's
+// MC-DPSK profile and geometry rules), synchronous: fed and processed on the monitor's thread. No
+// callsign: it delivers every station's frames (ModemEngine::deliverFrame filters only on a set
+// callsign or log label), and the monitor attributes each frame by its header's addresses.
+std::unique_ptr<MonitorStation::Receiver> MonitorStation::makeReceiver(const std::string& label) {
+    auto rx = std::make_unique<Receiver>();
+    rx->id = next_receiver_id_++;
+    rx->label = label;
+    Receiver* r = rx.get();
+    ModemEngine& m = r->modem;
+    m.setSynchronousMode(true);
+    m.setSoftCombineBuffer(&r->harq);
+    m.setDecodeObserver([r](const DecodeResult& result) { r->last = result; });
+    auto modeOf = [r](Report& rep, const DecodeResult* result) {
+        rep.waveform = r->modem.getWaveformMode();
+        rep.modulation = r->modem.getDecoderModulation();
+        rep.code_rate = r->modem.getDecoderCodeRate();
+        if (result && result->decoded_mcdpsk) {
+            rep.waveform = WaveformMode::MC_DPSK;
+            if (result->decoded_mcdpsk_mod != Modulation::AUTO) {
+                rep.modulation = result->decoded_mcdpsk_mod;
+            }
+        }
+        rep.narrowband_call = r->modem.narrowbandCall();
+    };
+    m.setRawDataCallback([r, modeOf](const Bytes& data, bool /*physical_turn_complete*/) {
+        Report rep;
+        rep.data = data;
+        const DecodeResult* result = r->last ? &*r->last : nullptr;
+        modeOf(rep, result);
+        if (result) {
+            rep.snr_db = result->snr_db;
+            rep.cfo_hz = result->cfo_hz;
+            if (result->has_evm_snr_db) rep.evm_db = result->evm_snr_db;
+        }
+        r->last.reset();
+        r->reports.push_back(std::move(rep));
+    });
+    m.setBurstGroupCallback([r, modeOf](uint16_t group_seq, const std::vector<Bytes>& frames,
+                                        bool /*all_ok*/, float /*quality*/, uint16_t frame_mask,
+                                        uint8_t group_size, bool /*geometry_proven*/) {
+        // `frames` holds the decoded members in order; bit i of `frame_mask` says member i decoded
+        // (16 bits: members past it are decoded ones only).
+        const size_t members = std::max<size_t>(group_size, frames.size());
+        size_t next = 0;
+        for (size_t i = 0; i < members && next < frames.size(); ++i) {
+            if (i < 16 && ((frame_mask >> i) & 1u) == 0) continue;
+            Report rep;
+            rep.data = frames[next++];
+            modeOf(rep, nullptr);
+            rep.burst_group = group_seq;
+            rep.burst_index = static_cast<int>(i);
+            if (r->modem.hasLastOFDMBroadbandSNR()) rep.snr_db = r->modem.getLastOFDMBroadbandSNR();
+            r->reports.push_back(std::move(rep));
+        }
+    });
+    m.setPingObserver([r](float snr_db, float cfo_hz) {
+        Report rep;
+        rep.ping = true;
+        rep.snr_db = snr_db;
+        rep.cfo_hz = cfo_hz;
+        rep.narrowband_call = r->modem.narrowbandCall();
+        r->reports.push_back(std::move(rep));
+    });
+    return rx;
+}
+
+MonitorStation::Followed* MonitorStation::findSession(uint32_t a, uint32_t b) {
+    for (auto& s : sessions_) {
+        if (!s.follower->ended() && s.follower->involves(a, b)) return &s;
+    }
+    return nullptr;
+}
+
+void MonitorStation::emit(MonitorEvent&& event) { events_.push(std::move(event)); }
+
+void MonitorStation::startSession(uint32_t initiator, uint32_t responder, int64_t t_ms) {
+    Followed s;
+    s.follower = std::make_unique<SessionFollower>(initiator, responder, t_ms);
+    sessions_.push_back(std::move(s));
+    MonitorEvent ev;
+    ev.kind = MonitorEvent::Kind::SessionStart;
+    ev.t_ms = t_ms;
+    ev.from_hash = initiator;
+    ev.to_hash = responder;
+    ev.from = nameOf(initiator);
+    ev.to = nameOf(responder);
+    ev.summary = "session " + ev.from + " -> " + ev.to;
+    emit(std::move(ev));
+}
+
+void MonitorStation::endSession(Followed& session, int64_t t_ms, const std::string& reason) {
+    SessionFollower& f = *session.follower;
+    if (!f.ended()) f.end(t_ms, reason);
+    MonitorEvent ev;
+    ev.kind = MonitorEvent::Kind::SessionEnd;
+    ev.t_ms = f.endTimeMs();
+    ev.from_hash = f.initiator();
+    ev.to_hash = f.responder();
+    ev.from = nameOf(f.initiator());
+    ev.to = nameOf(f.responder());
+    ev.summary = "session " + ev.from + " -> " + ev.to + " ended: " + f.endReason();
+    emit(std::move(ev));
+}
+
+void MonitorStation::applyCommands(Followed& session,
+                                   const std::vector<SessionFollower::Command>& commands,
+                                   Receiver* decoder) {
+    SessionFollower& f = *session.follower;
+    for (const auto& c : commands) {
+        auto& slot = session.rx[static_cast<size_t>(c.direction)];
+        const std::string label =
+            "from " + nameOf(c.direction == SessionFollower::kHearsInitiator ? f.initiator()
+                                                                            : f.responder());
+        switch (c.kind) {
+            case SessionFollower::Command::Kind::AdoptDecoder:
+                if (!slot && decoder != nullptr && decoder == idle_.get()) {
+                    slot = std::move(idle_);
+                    slot->idle = false;
+                    slot->label = label;
+                    idle_ = makeReceiver("idle");
+                    break;
+                }
+                [[fallthrough]];
+            case SessionFollower::Command::Kind::CreateReceiver:
+                if (!slot) {
+                    slot = makeReceiver(label);
+                    slot->idle = false;
+                }
+                break;
+            case SessionFollower::Command::Kind::Apply:
+                if (slot) applyStationAction(slot->modem, c.action, f.addresses(c.direction));
+                break;
+        }
+    }
+}
+
+bool MonitorStation::duplicateReport(uint64_t fnv, const Receiver* by) {
+    SeenFrame& seen = seen_[fnv];
+    const int n = ++seen.reports[by->id];
+    seen.last_t_ms = audioTimeMs();
+    if (n <= seen.emitted) return true;
+    seen.emitted = n;
+    return false;
+}
+
+void MonitorStation::expireDuplicateMemory() {
+    // A sender repeats an identical frame within its retransmission timeout; the longest the
+    // protocol keeps a silent session alive bounds every repeat.
+    static const int64_t horizon = SessionFollower::longestSilenceHorizonMs();
+    const int64_t now = audioTimeMs();
+    for (auto it = seen_.begin(); it != seen_.end();) {
+        if (now - it->second.last_t_ms > horizon) {
+            it = seen_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+namespace {
+
+std::string printablePreview(const Bytes& payload, size_t max_chars) {
+    std::string s;
+    for (size_t i = 0; i < payload.size() && s.size() < max_chars; ++i) {
+        const unsigned char c = payload[i];
+        s.push_back(std::isprint(c) ? static_cast<char>(c) : '.');
+    }
+    if (payload.size() > max_chars) s += "...";
+    return s;
+}
+
+}  // namespace
+
+void MonitorStation::handleReport(Receiver* by, Report& rep) {
+    MonitorEvent ev;
+    ev.t_ms = rep.t_ms;
+    ev.receiver = by->label;
+    ev.snr_db = rep.snr_db;
+    ev.cfo_hz = rep.cfo_hz;
+    ev.evm_db = rep.evm_db;
+    if (rep.ping) {
+        if (!by->idle) return;  // a session receiver's chirp lock is a frame's preamble
+        ev.kind = MonitorEvent::Kind::Ping;
+        ev.summary = rep.narrowband_call ? "PING (500 Hz chirp)" : "PING";
+        emit(std::move(ev));
+        return;
+    }
+
+    const auto header = v2::parseHeader(rep.data);
+    if (header.valid && v2::isOFDMBurstPadHeader(header)) return;  // a burst's padding member
+    ev.kind = MonitorEvent::Kind::Frame;
+    ev.has_mode = true;
+    ev.waveform = rep.waveform;
+    ev.modulation = rep.modulation;
+    ev.code_rate = rep.code_rate;
+    ev.frame_bytes = rep.data.size();
+    ev.burst_group = rep.burst_group;
+    ev.burst_index = rep.burst_index;
+    ev.frame_fnv = monitorFrameFnv(rep.data);
+    if (duplicateReport(ev.frame_fnv, by)) return;
+    if (!header.valid) {
+        ev.summary = "frame (" + std::to_string(rep.data.size()) + " bytes, no v2 header)";
+        emit(std::move(ev));
+        return;
+    }
+    ev.has_frame_type = true;
+    ev.frame_type = header.type;
+    ev.seq = header.seq;
+    ev.from_hash = header.src_hash;
+    ev.to_hash = header.dst_hash;
+    ev.payload_bytes = header.payload_len;
+
+    // Names first: a CONNECT / CONNECT_ACK carries its sender's full callsign.
+    std::optional<v2::ConnectFrame> connect;
+    if (isHandshakeFrame(header.type)) {
+        connect = v2::ConnectFrame::deserialize(rep.data);
+        if (connect) {
+            const std::string call = connect->getSrcCallsign();
+            if (!call.empty()) names_[connect->src_hash] = call;
+        }
+    }
+
+    // The session it belongs to: a CONNECT opens one (a new CONNECT between two stations whose
+    // session has carried data is a new session), a CONNECT_ACK opens one whose CONNECT was missed.
+    Followed* session = findSession(header.src_hash, header.dst_hash);
+    if (header.type == v2::FrameType::CONNECT && session && session->follower->established()) {
+        endSession(*session, rep.t_ms, "a new CONNECT");
+        session = nullptr;
+    }
+    if (!session && (header.type == v2::FrameType::CONNECT ||
+                     header.type == v2::FrameType::CONNECT_ACK)) {
+        const bool connect_frame = header.type == v2::FrameType::CONNECT;
+        startSession(connect_frame ? header.src_hash : header.dst_hash,
+                     connect_frame ? header.dst_hash : header.src_hash, rep.t_ms);
+        session = &sessions_.back();
+    }
+    if (session) {
+        SessionFollower::Heard heard;
+        heard.t_ms = rep.t_ms;
+        heard.type = header.type;
+        heard.src_hash = header.src_hash;
+        heard.dst_hash = header.dst_hash;
+        heard.seq = header.seq;
+        heard.connect = connect;
+        heard.narrowband_call = rep.narrowband_call;
+        heard.decoded_by_idle = by == idle_.get();
+        const bool was_ended = session->follower->ended();
+        applyCommands(*session, session->follower->onFrame(heard), by);
+        if (!was_ended && session->follower->ended()) {
+            endSession(*session, rep.t_ms, session->follower->endReason());
+        }
+    }
+
+    ev.from = nameOf(header.src_hash);
+    ev.to = nameOf(header.dst_hash);
+    std::string s = std::string(v2::frameTypeToString(header.type)) + " " + ev.from + " -> " + ev.to;
+    if (connect && header.type == v2::FrameType::CONNECT_ACK) {
+        const auto neg = static_cast<WaveformMode>(connect->negotiated_mode);
+        char buf[160];
+        std::snprintf(buf, sizeof(buf), ": %s %s %s, %d codewords/frame, peer SNR %.1f dB",
+                      protocol::waveformModeToString(neg),
+                      modulationToString(static_cast<Modulation>(connect->initial_modulation)),
+                      codeRateToString(static_cast<CodeRate>(connect->initial_code_rate)),
+                      static_cast<int>(connect->data_frame_cw_count),
+                      v2::decodeSNR(connect->measured_snr));
+        s += buf;
+    } else if (connect && header.type == v2::FrameType::CONNECT) {
+        const auto forced = static_cast<WaveformMode>(connect->negotiated_mode);
+        if (forced != WaveformMode::AUTO) {
+            s += std::string(" (asks for ") + protocol::waveformModeToString(forced) + ")";
+        }
+    } else if (v2::isDataFrame(header.type)) {
+        if (auto df = v2::DataFrame::deserialize(rep.data)) {
+            ev.payload_bytes = df->payload.size();
+            s += " seq " + std::to_string(header.seq) + ", " + std::to_string(df->payload.size()) +
+                 " bytes: \"" + printablePreview(df->payload, 32) + "\"";
+        }
+    } else if (!isHandshakeFrame(header.type)) {
+        s += " seq " + std::to_string(header.seq);
+    }
+    ev.summary = std::move(s);
+    emit(std::move(ev));
+}
+
+void MonitorStation::feedAudio(const float* samples, size_t count) {
+    // Every receiver hears the block, in the order they exist; then what they decoded is acted on
+    // (never inside a decoder's callback: a station action reconfigures the decoders).
+    std::vector<Receiver*> receivers;
+    receivers.push_back(idle_.get());
+    for (auto& s : sessions_) {
+        for (auto& r : s.rx) {
+            if (r) receivers.push_back(r.get());
+        }
+    }
+    samples_fed_ += count;
+    const int64_t now = audioTimeMs();
+    for (Receiver* r : receivers) {
+        r->modem.feedAudio(samples, count);
+        r->modem.processRxBuffer();
+    }
+    for (Receiver* r : receivers) {
+        if (r->reports.empty()) continue;
+        std::vector<Report> reports;
+        reports.swap(r->reports);
+        for (auto& rep : reports) {
+            rep.t_ms = now;
+            handleReport(r, rep);
+        }
+    }
+    for (auto& s : sessions_) {
+        const bool was_ended = s.follower->ended();
+        s.follower->onTime(now);
+        if (!was_ended && s.follower->ended()) endSession(s, now, s.follower->endReason());
+    }
+    // Ended sessions free their receivers.
+    sessions_.erase(std::remove_if(sessions_.begin(), sessions_.end(),
+                                   [](const Followed& s) { return s.follower->ended(); }),
+                    sessions_.end());
+    expireDuplicateMemory();
+}
+
+void MonitorStation::finish() {
+    const int64_t now = audioTimeMs();
+    for (auto& s : sessions_) {
+        if (!s.follower->ended()) endSession(s, now, "end of audio");
+    }
+    sessions_.clear();
+}
+
+}  // namespace gui
+}  // namespace ultra

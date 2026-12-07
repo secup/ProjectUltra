@@ -13,6 +13,60 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-07: Monitor mode steps 1-2 - shared station actions, the session follower, `ultra prx --monitor`
+
+**What was missing.** A monitor (a listen-only station that decodes other stations' sessions,
+`docs/MONITOR_MODE_DESIGN_2026_12_07.md`) needs the station's receiver driven the way the station's protocol drives
+it. That code lived in two copies: the replay's private `applyAction` (`src/replay/replay_runner.cpp`) and
+`StationCore::onConnectionChanged`. And `ultra prx`'s brute-force receivers decoded 7 of 46 session OFDM DATA
+frames (BUG-PRX-NO-SESSION-OFDM-DATA, the entry below).
+
+**What changed.**
+- Step 1 (no behaviour change): `src/gui/modem/station_action.{hpp,cpp}` - `StationAction` (moved from
+  `src/replay/event_timeline.hpp`, which keeps the name as an alias), `StationAddresses` / `stationAddressesFor`,
+  `applyStationAction(ModemEngine&, action, addresses)` (the replay's `applyAction`) and
+  `applyConnectionStateToModem` (the modem side of a connection-state change). `StationCore::onConnectionChanged`
+  calls it: the same modem calls in the same order (the idle waveforms and `endCall()` at DISCONNECTED moved from the
+  diagnostics switch into it, ahead of a text-only journal line). The replay gains `endCall()` at DISCONNECTED, as
+  the live station had.
+- Step 2: `src/gui/modem/monitor_station.{hpp,cpp}` - `MonitorStation` (an idle receiver - disconnected, no
+  callsign - plus two direction receivers per followed session, every one a synchronous `ModemEngine` fed the same
+  blocks on the monitor's thread; no transmitter), `SessionFollower` (heard frames -> station actions: CONNECT ->
+  the responder's receiver connected with its addresses, the CONNECT's waveform (forced, else 500 Hz from the call's
+  chirp, else OFDM), its PHY mask and the handshake confirmed, the idle receiver that decoded the CONNECT adopted so
+  the CONNECT's chirp CFO seeds the session; CONNECT_ACK -> the pick on both; DISCONNECT -> both to the close; the end
+  on the close ACK, the close timeout, CONNECT_NAK, a new CONNECT, or the protocol's own peer-silent link-loss bound
+  mirrored from `Connection::peerSilentLinkLostMs` / `configureArqForCurrentDataMode`), `MonitorEventQueue` (a
+  bounded single-producer ring: never blocks the receive path, drops and counts when full). Identical frame bytes from
+  two receivers are one frame unless one receiver reports them again (a retransmission). Burst pad members are not
+  reported.
+- `src/main.cpp`: `ultra prx --monitor FILE` runs the monitor over a recording (prx's line style, a frame id = FNV-1a
+  64 of the frame bytes, the replay fingerprints' hash). prx's default receiver set is unchanged. `ultra ptx`
+  interleaves its OFDM DATA frames (carrier-LDPC, as a session does) - the same hunk as b8b3a3a7, carried here
+  because CTest `CliLoopback`'s OFDM QPSK case fails without it on this branch's base.
+- Measured, not guessed: what the follower derives. Bravo's journal (its recording is ALPHA's air only) cut to that
+  one direction: 177 of 281 DATA frames with connected/disconnected, 238 with the handshake confirmed at connect,
+  266 with the waveform too (MC-DPSK as the wideband guess 265). A first version that also followed the receiver's
+  waveform crossings lost the OFDM half of the wideband AWGN 3 dB session (9 of 33): removed - dual-listen carries
+  crossings.
+
+**Test verification.**
+- Replay corpus: `tools/replay_corpus.sh --compare <fp_c1_a> <fp_mon2>` IDENTICAL (16 sessions, both stations).
+- Corpus gate, `ultra prx --monitor` over each case's two recordings vs the station's replay decodes (FNV multisets,
+  pad members excluded): 264 of 279 DATA frames, exactly the frames of the one-direction replay bound, 0 frames the
+  station did not decode. Per case in the design doc. The 15 missing: 11 descriptor-lost groups that decode at the RX
+  rung prior (the station's own tone ACK), 4 first-group frames that need the connect pick (in the CONNECT_ACK, the
+  other direction: the mixed-audio gate, step 3).
+- CTest `MonitorStation` (new): the follower's actions for CONNECT / CONNECT_ACK (either first) / DISCONNECT and its
+  ACK / CONNECT_NAK / silence past the link-loss bound; a compact DATA frame (OFDM and MC-DPSK) decodes in its own
+  direction's receiver and not in the other's; the queue keeps 8 of 100 pushes with no consumer, counts 92 drops,
+  stays FIFO, and 200 k pushes against a slow consumer return in ~1 ms; one heard CONNECT opens one follow with three
+  receivers, the end of audio frees them. Full CTest: see the commit.
+- Found, not changed: a data mode applied to a connected OFDM receiver after `setConnected` is overtaken by the idle
+  modulation `setConnected` queued on the decoder's descriptor channel (`streaming_decoder.cpp:565-567`): QPSK R1/4
+  until the first descriptor (BUG-CONNECTED-DATAMODE-OVERTAKEN). BUG-PRX-NO-SESSION-OFDM-DATA: `prx --monitor` is
+  the follower its fix named; prx's default stays until the GUI/TNC monitor lands.
+
 ## 2026-12-07: Manual call accept answers through the auto-accept path; "Ask before accepting calls" (GUI) and LISTEN ASK (TNC)
 
 **What was wrong (BUG-MANUAL-ACCEPT-DIVERGED).** `Connection::acceptCall` (an operator accepting a parked

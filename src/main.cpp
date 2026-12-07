@@ -6,13 +6,16 @@
  * recording into one ModemEngine receiver per station state that could have sent a frame of it
  * (idle MC-DPSK, connected MC-DPSK, connected OFDM at each rung), through feedAudio() and
  * processRxBuffer() like the GUI's synchronous receive loop, each set up with
- * joinConnectedSession() like the GUI's --monitor mode.
+ * joinConnectedSession() like the GUI's --monitor mode. prx --monitor runs the monitor station
+ * instead (gui/modem/monitor_station.hpp): an idle receiver plus, per session it hears, the two
+ * stations' receivers driven by what the session put on the air (CONNECT, CONNECT_ACK, DISCONNECT).
  */
 
 #define _USE_MATH_DEFINES
 #include <cmath>
 
 #include "gui/modem/modem_engine.hpp"
+#include "gui/modem/monitor_station.hpp"
 #include "io/wav_io.hpp"
 #include "protocol/connection_policy.hpp"
 #include "protocol/frame_v2.hpp"
@@ -62,6 +65,10 @@ void printUsage(const char* prog) {
     std::cerr << "                    ptx disconnect   -> DISCONNECT (MC-DPSK)\n";
     std::cerr << "                    ptx \"Hello\"      -> DATA (text message, -w/-m/-r)\n";
     std::cerr << "  prx [file]      Protocol RX - decode v2 frames (from file or stdin)\n";
+    std::cerr << "  prx --monitor [file]\n";
+    std::cerr << "                  Monitor: follow the sessions on the recording as a listening\n";
+    std::cerr << "                  station (an idle receiver, and per session heard each\n";
+    std::cerr << "                  station's receiver set up from its CONNECT / CONNECT_ACK)\n";
     std::cerr << "  info            Show modem capabilities\n";
     std::cerr << "\nOptions:\n";
     std::cerr << "  -s <call>       Source callsign (default: N0CALL)\n";
@@ -102,6 +109,8 @@ void printUsage(const char* prog) {
     std::cerr << "  " << prog << " prx -w mcdpsk -s MYCALL -d THEIRCALL mc.wav\n\n";
     std::cerr << "  # Decode a recording (any frame, any rung)\n";
     std::cerr << "  " << prog << " prx recording.wav\n\n";
+    std::cerr << "  # Follow the QSOs on a recording (every waveform, no callsigns needed)\n";
+    std::cerr << "  " << prog << " prx --monitor recording.wav\n\n";
     std::cerr << "  # Loopback test\n";
     std::cerr << "  " << prog << " ptx ping | " << prog << " prx\n";
     std::cerr << "\n";
@@ -708,6 +717,102 @@ int runProtocolRx(const char* input_file, WaveformType waveform,
 }
 
 // ============================================================================
+// Monitor RX - the monitor station over the recording
+// ============================================================================
+const char* monitorWaveformLabel(protocol::WaveformMode w) {
+    switch (w) {
+        case protocol::WaveformMode::MC_DPSK: return "MC-DPSK";
+        case protocol::WaveformMode::OFDM_NARROW: return "OFDM-500";
+        default: return "OFDM";
+    }
+}
+
+void printMonitorEvent(const MonitorEvent& ev, int64_t preroll_ms) {
+    const double t_s = static_cast<double>(ev.t_ms - preroll_ms) / 1000.0;
+    std::cout << std::fixed << std::setprecision(2) << std::setw(8) << t_s << " s  " << std::left
+              << std::setw(18) << (ev.receiver.empty() ? std::string("--") : ev.receiver)
+              << std::right << "  " << ev.summary;
+    if (ev.kind == MonitorEvent::Kind::Frame || ev.kind == MonitorEvent::Kind::Ping) {
+        if (ev.has_mode) {
+            std::cout << "  [" << monitorWaveformLabel(ev.waveform) << " "
+                      << modulationToString(ev.modulation) << " " << codeRateToString(ev.code_rate);
+            if (ev.burst_group >= 0) {
+                std::cout << ", group " << ev.burst_group << "/" << ev.burst_index;
+            }
+            std::cout << "]";
+        }
+        if (std::isfinite(ev.snr_db)) {
+            std::cout << "  SNR " << std::setprecision(1) << ev.snr_db << " dB";
+        }
+        if (std::isfinite(ev.cfo_hz)) {
+            std::cout << ", CFO " << std::showpos << std::setprecision(1) << ev.cfo_hz
+                      << std::noshowpos << " Hz";
+        }
+        if (std::isfinite(ev.evm_db)) {
+            std::cout << ", EVM " << std::setprecision(1) << ev.evm_db << " dB";
+        }
+        if (ev.frame_fnv != 0) {
+            char id[24];
+            std::snprintf(id, sizeof(id), "%016llx", static_cast<unsigned long long>(ev.frame_fnv));
+            std::cout << "  id=" << id;
+        }
+    }
+    std::cout << "\n";
+}
+
+int runMonitorRx(const char* input_file) {
+    std::cerr << "Monitor RX";
+    if (input_file) std::cerr << " from " << input_file;
+    std::cerr << "\n";
+    std::vector<float> audio;
+    if (!loadAudio(input_file, audio)) return 1;
+    std::cerr << "  Audio: " << audio.size() << " samples (" << (audio.size() / 48000.0)
+              << " sec at 48 kHz)\n";
+
+    // The same blocks the GUI's synchronous receive loop and the replay feed (20 ms), after half a
+    // second of silence (a chirp at sample 0 is still found; 25 whole blocks, so the recording's
+    // block alignment is the replay's) and with 3 s of silence after it (the replay's drain).
+    constexpr size_t kChunk = 960;
+    constexpr size_t kPreroll = 24000;
+    constexpr size_t kTail = 3 * 48000;
+    constexpr int64_t kPrerollMs = static_cast<int64_t>(kPreroll * 1000 / 48000);
+    MonitorStation monitor;
+    size_t frames = 0, pings = 0, sessions = 0, peak_receivers = 0;
+    auto drain = [&]() {
+        MonitorEvent ev;
+        while (monitor.events().pop(ev)) {
+            if (ev.kind == MonitorEvent::Kind::Frame) ++frames;
+            if (ev.kind == MonitorEvent::Kind::Ping) ++pings;
+            if (ev.kind == MonitorEvent::Kind::SessionStart) ++sessions;
+            printMonitorEvent(ev, kPrerollMs);
+        }
+    };
+    const std::vector<float> silence(kChunk, 0.0f);
+    auto feed = [&](const float* p, size_t n) {
+        monitor.feedAudio(p, n);
+        peak_receivers = std::max(peak_receivers, monitor.receiverCount());
+        drain();
+    };
+    for (size_t i = 0; i < kPreroll && g_running; i += kChunk) feed(silence.data(), kChunk);
+    for (size_t i = 0; i < audio.size() && g_running; i += kChunk) {
+        feed(audio.data() + i, std::min(kChunk, audio.size() - i));
+    }
+    for (size_t i = 0; i < kTail && g_running; i += kChunk) feed(silence.data(), kChunk);
+    monitor.finish();
+    drain();
+
+    std::cerr << "\n=== Monitor Statistics ===\n";
+    std::cerr << "  Audio: " << audio.size() << " samples (" << (audio.size() / 48000.0)
+              << " sec)\n";
+    std::cerr << "  Sessions: " << sessions << "\n";
+    std::cerr << "  Frames: " << frames << "\n";
+    std::cerr << "  PINGs: " << pings << "\n";
+    std::cerr << "  Receivers (most at once): " << peak_receivers << "\n";
+    std::cerr << "  Events dropped (queue full): " << monitor.events().dropped() << "\n";
+    return 0;
+}
+
+// ============================================================================
 // Main
 // ============================================================================
 int main(int argc, char* argv[]) {
@@ -731,6 +836,7 @@ int main(int argc, char* argv[]) {
     std::string src_call = "N0CALL";
     std::string dst_call = "CQ";
     bool calls_given = false;  // prx: -s/-d name an MC-DPSK session's two stations
+    bool monitor = false;      // prx --monitor: the monitor station
     WaveformType waveform = WaveformType::AUTO;
     std::optional<CodeRate> rate;
     std::optional<Modulation> mod;
@@ -782,6 +888,8 @@ int main(int argc, char* argv[]) {
                 return 1;
             }
             rate = *parsed;
+        } else if (strcmp(argv[i], "--monitor") == 0) {
+            monitor = true;
         } else if (strcmp(argv[i], "--log-level") == 0 && i + 1 < argc) {
             const char* value = argv[++i];
             if (!parseLogLevel(value, log_level)) {
@@ -844,6 +952,10 @@ int main(int argc, char* argv[]) {
         return 0;
     } else if (strcmp(command, "ptx") == 0) {
         return runProtocolTx(input_file, output_file, src_call, dst_call, waveform, rate, mod);
+    } else if (strcmp(command, "prx") == 0 && monitor) {
+        // The monitor follows each session from its handshake (the chirp CFO reference included):
+        // its receivers acquire as the station's do.
+        return runMonitorRx(input_file);
     } else if (strcmp(command, "prx") == 0) {
         sync::preferChirpAcquisitionWithoutHandshake();
         std::optional<std::pair<std::string, std::string>> session_calls;

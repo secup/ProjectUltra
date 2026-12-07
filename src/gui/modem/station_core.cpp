@@ -1,5 +1,7 @@
 #include "gui/modem/station_core.hpp"
 
+#include "gui/modem/station_action.hpp"
+
 #include "diagnostics/diagnostics_recorder.hpp"
 #include "protocol/connection.hpp"
 #include "protocol/connection_policy.hpp"
@@ -9,6 +11,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <functional>
 #include <utility>
 
 namespace ultra::gui {
@@ -230,35 +233,22 @@ void StationCore::install(StationFrontend frontend, ModemProtocolFrontendHooks r
 
 void StationCore::onConnectionChanged(ConnectionState state, const std::string& info) {
     state_.store(state, std::memory_order_relaxed);
-    // The session (and any close grace in it) is over: no idle receiver beside a session that is
-    // gone (tick() starts it while a grace runs). Only a flag: this may run on its own thread.
-    if (state == ConnectionState::DISCONNECTED) {
-        modem_.setCloseGraceReceive(false);
-        modem_.setHalfOpenReceive(false);
-    }
     // Any real transition out of DISCONNECTED resolves the responder's CONNECT window.
     if (state != ConnectionState::DISCONNECTED) {
         responder_connect_expected_until_ms_.store(0, std::memory_order_relaxed);
     }
 
-    // The modem stays connected through DISCONNECTING to receive the close ACK on the session's
-    // waveform, but restricted to the hardened one-codeword control geometry: a false lock on the
-    // final ACK's tail must not escalate to the data geometry and hold the decoder.
-    const bool modem_connected =
-        state == ConnectionState::CONNECTED || state == ConnectionState::DISCONNECTING;
-    modem_.setControlOnlyReceive(state == ConnectionState::DISCONNECTING || teardownActive());
-
+    // The modem's side (station_action.cpp, shared with the replay and the monitor's followers):
+    // control-only receive through the close and the teardown, connected through DISCONNECTING,
+    // bare-chirp PING reception, and at DISCONNECTED the idle waveforms and the call's end.
     // BUG-TNC-SESSION-001: at the end of a session the capture path stops while the modem resets
     // its decoders, then what queued meanwhile is drained (a multi-second backlog would bury the
     // next session's CONNECT_ACK window).
+    const bool modem_connected =
+        state == ConnectionState::CONNECTED || state == ConnectionState::DISCONNECTING;
     const bool ended_session = state == ConnectionState::DISCONNECTED && was_modem_connected_;
-    if (ended_session && fe_.quiesce_input) fe_.quiesce_input(true);
-    modem_.setConnected(modem_connected);
-    // #70 stage 2: bare-chirp PING reception only while a bare chirp is what comes next - idle (a
-    // PING) or PROBING (the PONG). CONNECTING expects a CONNECT_ACK, a data frame.
-    modem_.setBareChirpExpected(state == ConnectionState::PROBING ||
-                                state == ConnectionState::DISCONNECTED);
-    if (ended_session && fe_.quiesce_input) fe_.quiesce_input(false);
+    applyConnectionStateToModem(modem_, state, teardownActive(),
+                                ended_session ? fe_.quiesce_input : std::function<void(bool)>{});
     was_modem_connected_ = modem_connected;
 
     auto& diagnostics = diagnostics::DiagnosticsRecorder::instance();
@@ -279,12 +269,7 @@ void StationCore::onConnectionChanged(ConnectionState state, const std::string& 
         diagnostics.emitText("session", "session.state", "{\"state\":\"disconnecting\"}");
         break;
     case ConnectionState::DISCONNECTED: {
-        // Idle: the next session starts from the connect waveform, MC-DPSK.
-        modem_.setWaveformMode(WaveformMode::OFDM_CHIRP);
-        modem_.setConnectWaveform(WaveformMode::MC_DPSK);
-        // The call is over, a session or a handshake that never became one: the next call decides
-        // its own bandwidth (BUG-STICKY-NARROWBAND-DETECTION).
-        modem_.endCall();
+        // (The idle waveforms and the call's end: applyConnectionStateToModem above.)
         const std::string fields = std::string("{\"state\":\"disconnected\",\"reason\":\"") +
                                    diagnostics::jsonEscape(info) + "\"}";
         diagnostics.emitText("session", "session.state", fields.c_str());

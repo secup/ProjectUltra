@@ -2,8 +2,8 @@
 
 #include "fec/soft_combine.hpp"
 #include "gui/modem/modem_engine.hpp"
+#include "gui/modem/station_action.hpp"
 #include "io/wav_io.hpp"
-#include "protocol/connection_policy.hpp"
 #include "protocol/frame_v2.hpp"
 
 #include <algorithm>
@@ -21,12 +21,6 @@ namespace {
 using ultra::gui::DecodeResult;
 using ultra::gui::ModemEngine;
 namespace v2 = ultra::protocol::v2;
-
-// protocol::ConnectionState (connection.hpp) as the journal's session.state names it.
-constexpr int kDisconnected = 0;
-constexpr int kProbing = 1;
-constexpr int kConnected = 3;
-constexpr int kDisconnecting = 4;
 
 std::string fnv1a64Hex(const std::vector<uint8_t>& bytes) {
     uint64_t h = 0xcbf29ce484222325ULL;
@@ -61,75 +55,6 @@ ModeSpec modeOf(const ModemEngine& modem, int64_t t_ms, const DecodeResult* resu
         }
     }
     return mode;
-}
-
-// What StationCore and wireModemToProtocol do to the modem for each protocol event (the
-// station's own TX side - PONG, ACKs, CONNECT_ACK - is not replayed: only its receiver).
-void applyAction(ModemEngine& modem, const StationAction& a, const Bundle& bundle) {
-    switch (a.kind) {
-        case StationAction::Kind::ConnectionState: {
-            const int s = a.state;
-            // Connection::enterConnected hands the session's addresses to the modem before the
-            // state callback (compact MC-DPSK and OFDM data frames seed their CRC from them).
-            if (s == kConnected && !bundle.local_call.empty() && !bundle.peer_call.empty()) {
-                modem.setMcDpskSessionAddresses(v2::hashCallsign(bundle.local_call),
-                                                v2::hashCallsign(bundle.peer_call));
-            }
-            // StationCore::onConnectionChanged.
-            modem.setControlOnlyReceive(s == kDisconnecting);
-            modem.setConnected(s == kConnected || s == kDisconnecting);
-            modem.setBareChirpExpected(s == kProbing || s == kDisconnected);
-            if (s == kDisconnected) {
-                modem.setWaveformMode(protocol::WaveformMode::OFDM_CHIRP);
-                modem.setConnectWaveform(protocol::WaveformMode::MC_DPSK);
-            }
-            break;
-        }
-        case StationAction::Kind::Waveform:
-            modem.setWaveformMode(a.waveform);
-            break;
-        case StationAction::Kind::DataMode:
-            if (a.has_modulation && a.has_code_rate) {
-                modem.setDataMode(a.modulation, a.code_rate);
-            }
-            if (a.cw_count > 0) {
-                modem.setFixedFrameCodewords(a.cw_count);
-            }
-            break;
-        case StationAction::Kind::PongSent:
-            modem.setBareChirpExpected(false);
-            break;
-        case StationAction::Kind::PhyMask:
-            modem.setCarrierLdpcInterleaver(a.enabled);
-            break;
-        case StationAction::Kind::HandshakeConfirmed:
-            modem.setHandshakeComplete(true);
-            break;
-        case StationAction::Kind::ConnectWaveform:
-            modem.setConnectWaveform(a.waveform);
-            break;
-        case StationAction::Kind::Crossing:
-            modem.crossConnectedWaveform(a.waveform, a.modulation, a.code_rate, a.cw_count, 0, 0);
-            break;
-        case StationAction::Kind::ToneAckArm:
-            // A sender's ACK reception: the monitor runs only while armed, and only the station's
-            // own transmission arms it. The arm keeps the later deadline, as ToneBurstAckMonitor::arm.
-            modem.armToneBurstAckMonitor(a.window_ms);
-            break;
-        case StationAction::Kind::RxRungPrior:
-            // wireModemToProtocol's RX rung prior (INV-DESC-RUNG-PRIOR-001). A prior from an older
-            // log has no codeword count: the rung's frame layout on the session waveform.
-            if (a.enabled && a.has_modulation && a.has_code_rate) {
-                const int cw = a.cw_count > 0
-                    ? a.cw_count
-                    : protocol::connection_policy::recommendCWCount(a.modulation, a.code_rate,
-                                                                    modem.getWaveformMode());
-                modem.setRxRungPrior(gui::StreamingDecoder::RungProfile{a.modulation, a.code_rate, cw});
-            } else {
-                modem.setRxRungPrior(std::nullopt);
-            }
-            break;
-    }
 }
 
 void fillHeader(FrameObservation& frame, const Bytes& data) {
@@ -327,12 +252,16 @@ ReplayTimeline runReplay(const Bundle& bundle,
             initial.has_code_rate ? initial.code_rate : CodeRate::R1_4);
     }
 
+    // What StationCore and wireModemToProtocol do to the modem for each protocol event (the
+    // station's own TX side - PONG, ACKs, CONNECT_ACK - is not replayed: only its receiver).
+    const gui::StationAddresses addresses =
+        gui::stationAddressesFor(bundle.local_call, bundle.peer_call);
     size_t next_action = 0;
     size_t next_mode = 0;
     auto applyDue = [&](int64_t t_ms) {
         while (next_action < live.actions.size() &&
                live.actions[next_action].t_ms + options.action_delay_ms <= t_ms) {
-            applyAction(modem, live.actions[next_action], bundle);
+            gui::applyStationAction(modem, live.actions[next_action], addresses);
             ++next_action;
         }
         // The report's mode timeline (what the journal said, as the replay reached it).

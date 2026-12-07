@@ -939,6 +939,23 @@ target_link_libraries(test_call_bandwidth PRIVATE ultra_core ota_channel_core)
 add_test(NAME CallBandwidth COMMAND test_call_bandwidth)
 set_tests_properties(CallBandwidth PROPERTIES TIMEOUT 300)
 
+# Monitor mode (docs/MONITOR_MODE_DESIGN_2026_12_07.md): the session follower's station actions from
+# heard frames (CONNECT / CONNECT_ACK / DISCONNECT / CONNECT_NAK / the link-loss silence bound),
+# per-direction session addresses (a compact DATA frame decodes only in its own direction's
+# receiver), the bounded event queue that never blocks the receive path, and the monitor station
+# following one heard CONNECT.
+add_executable(test_monitor_station
+    test_monitor_station.cpp
+    ${ULTRA_MODEM_ENGINE_SOURCES}
+)
+target_include_directories(test_monitor_station PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../tools
+)
+target_link_libraries(test_monitor_station PRIVATE ultra_core ota_channel_core)
+add_test(NAME MonitorStation COMMAND test_monitor_station)
+set_tests_properties(MonitorStation PROPERTIES TIMEOUT 300)
+
 # The close grace hears PINGs (BUG-DISCONNECT-GRACE-DEAF-TO-PING, INV-CLOSE-GRACE-PING-001): a
 # StationCore station ends its grace on a PING and answers it on the PING's bandwidth, still
 # re-acknowledges a repeated DISCONNECT, and the peer's DISCONNECT at low SNR never ends a grace.
