@@ -41,9 +41,9 @@ void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power,
     // Absolute SNR calibration derivation:
     //
     //   TX mapping in src/ofdm/modulator.cpp:
-    //     - data, LTS, and pilots are unit-magnitude complex subcarrier symbols
-    //       (DQPSK differential states, Zadoff-Chu LTS, and BPSK pilots all have
-    //       |X_k| = 1), so the pilot-vs-data power ratio is 1.0 (0 dB).
+    //     - data, LTS, and pilots carry unit power per subcarrier (the coherent data
+    //       constellations at unit AVERAGE power, constellation_map.hpp; the Zadoff-Chu
+    //       LTS and BPSK pilots at |X_k| = 1), so the pilot-vs-data power ratio is 1.0 (0 dB).
     //     - FFT::inverse() applies 1/N, and FFT::forward() applies 1.0.
     //     - real passband modulation makes each received positive-frequency bin
     //       carry output_scale/2, but that signal factor cancels in the LS
@@ -281,12 +281,10 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
     // mismatch; naive (un-aligned) averaging of the two symbols caused decode failures
     // at CFO=30 Hz from 2-symbol phase drift. Pilots use the last symbol too so pilot
     // and data H share one phase reference (complex pilot interpolation needs that).
-    if (lts.valid_symbols > 0) {
-        for (size_t i = 0; i < data_carrier_indices.size(); ++i)
-            channel_estimate[data_carrier_indices[i]] = lts.h_per_symbol[num_symbols - 1][i];
-        for (size_t i = 0; i < pilot_carrier_indices.size(); ++i)
-            channel_estimate[pilot_carrier_indices[i]] = lts.h_last_pilot[i];
-    }
+    for (size_t i = 0; i < data_carrier_indices.size(); ++i)
+        channel_estimate[data_carrier_indices[i]] = lts.h_per_symbol[num_symbols - 1][i];
+    for (size_t i = 0; i < pilot_carrier_indices.size(); ++i)
+        channel_estimate[pilot_carrier_indices[i]] = lts.h_last_pilot[i];
 
     estimateLtsTimingPhaseSlope();
 
@@ -307,6 +305,7 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
 
     // Compute fading index from the LTS channel estimate. Use the averaged LTS
     // H for measurement to reduce AWGN estimator variance, but keep the
+    // last-symbol H above for equalization phase consistency.
     measureLtsFrequencySelectivity(lts);
     measureLtsFadingIndex(lts);
     measureLtsDelaySpread(lts);

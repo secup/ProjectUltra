@@ -599,7 +599,7 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
     // the correct channel phase. MMSE equalization (conj(H)*rx / |H|²+σ²) naturally
     // removes the phase. Applying carrier_phase_correction removes phase from H but NOT
     // from the received signal, leaving a residual rotation in the equalized output.
-    if (!carrier_phase_initialized && !pilot_carrier_indices.empty()) {
+    if (!carrier_phase_initialized) {
         carrier_phase_initialized = true;  // Mark as done (identity correction)
         LOG_DEMOD(DEBUG, "Carrier phase recovery: SKIPPED for coherent mode (LTS provides accurate H)");
     }
@@ -707,10 +707,8 @@ void OFDMDemodulator::Impl::applyPilotCommonPhaseCorrection(const std::vector<Co
 
         if (std::abs(cpe_phase) > 0.001f) {  // Skip if negligible
             Complex cpe_correction = std::exp(Complex(0.0f, cpe_phase));
-            // Apply CPE to ALL carrier H estimates (pilot + data)
-            for (int idx : data_carrier_indices) {
-                channel_estimate[idx] *= cpe_correction;
-            }
+            // Apply CPE to the pilot H estimates; the data carriers' H is re-interpolated
+            // from them (interpolateDataCarrierChannel) before anything reads it.
             for (int idx : pilot_carrier_indices) {
                 channel_estimate[idx] *= cpe_correction;
             }

@@ -252,7 +252,7 @@ private:
     void remeasureCorrectedPhaseNoise(DpskFrame& f) const;
     std::vector<float> computeSoftBits(const DpskFrame& f, bool corrected, float untracked_noise_sum,
                                        int untracked_noise_count);
-    int excludeTrailingSilence(SampleSpan data, DpskFrame& f);
+    int excludeTrailingSilence(DpskFrame& f);
     void updateFadingIndices(const DpskFrame& f, int valid_symbols);
 
     // Data-aided fade-averaged SNR over the demodulated DATA span (#58 /

@@ -583,7 +583,6 @@ struct MultiCarrierDPSKDemodulator::DpskFrame {
     int num_symbols = 0;
     // Track per-carrier magnitudes for fading detection
     std::vector<float> carrier_mag_sum;
-    std::vector<float> carrier_mag_sq_sum;  // For temporal variance
     // Per-symbol total magnitude for silence detection
     std::vector<float> sym_total_mag;
     // Cache differential phases for two-pass demodulation
@@ -635,7 +634,7 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateSoft(SampleSpan data) 
     std::vector<float> soft_bits = computeSoftBits(frame, clock_corr_active || jitter_corr_active,
                                                    untracked_noise_sum, untracked_noise_count);
 
-    const int valid_symbols = excludeTrailingSilence(data, frame);
+    const int valid_symbols = excludeTrailingSilence(frame);
 
     updateFadingIndices(frame, valid_symbols);
 
@@ -650,14 +649,12 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateSoft(SampleSpan data) 
 void MultiCarrierDPSKDemodulator::demodulateDifferentialPhases(SampleSpan data, DpskFrame& f) {
     const int num_symbols = f.num_symbols;
     f.carrier_mag_sum.assign(config_.num_carriers, 0.0f);
-    f.carrier_mag_sq_sum.assign(config_.num_carriers, 0.0f);
     f.sym_total_mag.assign(num_symbols, 0.0f);
     f.cached_phases.assign(num_symbols * config_.num_carriers, 0.0f);
     f.cached_syms.assign(static_cast<size_t>(num_symbols) * config_.num_carriers, Complex(0.0f, 0.0f));
     f.noise_sum = 0.0f;
     f.noise_count = 0;
     std::vector<float>& carrier_mag_sum = f.carrier_mag_sum;
-    std::vector<float>& carrier_mag_sq_sum = f.carrier_mag_sq_sum;
     std::vector<float>& sym_total_mag = f.sym_total_mag;
     std::vector<float>& cached_phases = f.cached_phases;
     std::vector<Complex>& cached_syms = f.cached_syms;
@@ -686,7 +683,6 @@ void MultiCarrierDPSKDemodulator::demodulateDifferentialPhases(SampleSpan data, 
 
             // Accumulate magnitude for fading detection
             carrier_mag_sum[c] += mag;
-            carrier_mag_sq_sum[c] += mag * mag;  // For temporal variance
 
             Complex normalized = (mag > 0.0001f) ? current / mag : Complex(1.0f, 0.0f);
             Complex diff = normalized * std::conj(prev_symbols_[c]);
@@ -738,7 +734,7 @@ void MultiCarrierDPSKDemodulator::demodulateDifferentialPhases(SampleSpan data, 
 // magnitude-weighted least-squares fit  residual(f) = a + b*f  across carriers.
 // Intercept a = residual dial-CFO term; slope b = clock offset. Subtract the FITTED
 // per-carrier rotation theta_c = a + b*f_c from every symbol -- removing both terms
-// by construction for DBPSK/DQPSK/D8PSK alike. Deadband-gated: when the fit is ~0
+// by construction for DBPSK and DQPSK alike (the MC-DPSK phase constellations). Deadband-gated: when the fit is ~0
 // (the simulator, or a well-clocked pair) theta_c == 0 and this is a strict no-op,
 // so existing behavior and tests are unchanged.
 // Sets f.theta_c; true when the correction is applied.
@@ -821,8 +817,8 @@ bool MultiCarrierDPSKDemodulator::fitClockOffsetRotation(DpskFrame& f) const {
 // and time-varying, so the per-frame theta_c above cannot remove it; left in place
 // it pushes the DQPSK differential past its +-45 deg decision boundary on the slow
 // swings and corrupts the payload while the short chirp survives. Track the common
-// differential phase decision-directed per symbol with a full-gain first-order loop
-// (re-anchors each symbol => drift-free, low lag). Three independent, physically
+// differential phase per symbol with a decision-free M-th-power estimate smoothed by a
+// centred moving average (no decisions => no cycle slips; see below). Three independent, physically
 // grounded gates decide whether to APPLY the result -- so it can help but never hurt
 // a frame the untracked demod would have decoded:
 //   * coherence  (mean |sum|/sum_w across carriers): a true common jitter is coherent
@@ -1067,12 +1063,11 @@ std::vector<float> MultiCarrierDPSKDemodulator::computeSoftBits(const DpskFrame&
 
 // Detect and exclude trailing silence symbols from fading measurement
 // Use first few symbols as reference energy, exclude symbols below 20% of reference
-// Returns the symbols before the silence; carrier_mag_sum/sq_sum then cover only those.
-int MultiCarrierDPSKDemodulator::excludeTrailingSilence(SampleSpan data, DpskFrame& f) {
+// Returns the symbols before the silence; carrier_mag_sum then covers only those.
+int MultiCarrierDPSKDemodulator::excludeTrailingSilence(DpskFrame& f) {
     const int num_symbols = f.num_symbols;
     const std::vector<float>& sym_total_mag = f.sym_total_mag;
     std::vector<float>& carrier_mag_sum = f.carrier_mag_sum;
-    std::vector<float>& carrier_mag_sq_sum = f.carrier_mag_sq_sum;
     int valid_symbols = num_symbols;
     if (num_symbols >= 4) {
         // Reference: average magnitude of first 4 symbols
@@ -1087,15 +1082,14 @@ int MultiCarrierDPSKDemodulator::excludeTrailingSilence(SampleSpan data, DpskFra
                 valid_symbols--;
             }
             if (valid_symbols < num_symbols) {
-                // Recompute carrier_mag_sum/sq_sum without silence symbols
+                // Recompute carrier_mag_sum without the silence symbols, from pass 1's
+                // correlations (the same values: nothing moves the mixer's CFO in between)
                 std::fill(carrier_mag_sum.begin(), carrier_mag_sum.end(), 0.0f);
-                std::fill(carrier_mag_sq_sum.begin(), carrier_mag_sq_sum.end(), 0.0f);
                 for (int sym = 0; sym < valid_symbols; sym++) {
-                    const float* sym_data = data.data() + sym * config_.samples_per_symbol;
                     for (int c = 0; c < config_.num_carriers; c++) {
-                        float mag = std::abs(demodulateOneSymbol(sym_data, c));
+                        float mag = std::abs(
+                            f.cached_syms[static_cast<size_t>(sym) * config_.num_carriers + c]);
                         carrier_mag_sum[c] += mag;
-                        carrier_mag_sq_sum[c] += mag * mag;
                     }
                 }
             }

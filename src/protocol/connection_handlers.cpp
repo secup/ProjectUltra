@@ -337,16 +337,13 @@ void Connection::answerConnect(const v2::ConnectFrame& frame, const std::string&
 Connection::ConnectEntryPick Connection::readConnectEntryInputs(const v2::ConnectFrame& frame,
                                                                 uint8_t remote_caps,
                                                                 WaveformMode remote_pref) {
-    // Default channel estimates for mode selection
-    float snr_db = 15.0f;
-
-    // Use measured SNR from modem (set via setMeasuredSNR):
+    // The measured SNR from the modem (set via setMeasuredSNR):
     // this is the connect-SNR-pool aggregate (clustered dB-mean of this
     // handshake's data-aided readings — CONNECT + retry decodes), else the raw
     // last-write-wins scalar when the pool has no qualifying reading. The same
     // value feeds the selection, the CW pick, the CONNECT_ACK wire byte and the
     // logs below, so all views of the pick stay consistent.
-    snr_db = rateSelectionSnrDb();
+    float snr_db = rateSelectionSnrDb();
     // The entry-pick FADING is pooled exactly like the SNR
     // (single-frame fading at Watterson Good scatters 0.24-0.74 around the
     // 0.65 Good/Moderate boundary — one 0.66 CONNECT reading would mis-class a
