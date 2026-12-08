@@ -964,8 +964,12 @@ target_include_directories(test_call_bandwidth PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../tools
 )
 target_link_libraries(test_call_bandwidth PRIVATE ultra_core ota_channel_core)
-add_test(NAME CallBandwidth COMMAND test_call_bandwidth)
-set_tests_properties(CallBandwidth PROPERTIES TIMEOUT 300)
+# One CTest per part: the whole file ran 716-981 s under ASan against its 1200 s guard (300 x 4, the
+# sanitizer scaling below; CI 2026-12-08, a runner ~35 % slower than the one before).
+foreach(_part audio gain session station retry)
+    add_test(NAME CallBandwidth_${_part} COMMAND test_call_bandwidth ${_part})
+    set_tests_properties(CallBandwidth_${_part} PROPERTIES TIMEOUT 300)
+endforeach()
 
 # Monitor mode (docs/MONITOR_MODE_DESIGN_2026_12_07.md): the session follower's station actions from
 # heard frames (CONNECT / CONNECT_ACK / DISCONNECT / CONNECT_NAK / the link-loss silence bound),
@@ -981,8 +985,12 @@ target_include_directories(test_monitor_station PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../tools
 )
 target_link_libraries(test_monitor_station PRIVATE ultra_core ota_channel_core)
-add_test(NAME MonitorStation COMMAND test_monitor_station)
-set_tests_properties(MonitorStation PROPERTIES TIMEOUT 300)
+# One CTest per test: the whole file ran 1121 s under ASan on 2026-12-08 03:58 and timed out at its
+# 1200 s guard (300 x 4, the sanitizer scaling below) on the next run, a runner ~35 % slower.
+foreach(_part follower queue addresses connect seq joinoff join ladder noise callbook)
+    add_test(NAME MonitorStation_${_part} COMMAND test_monitor_station info ${_part})
+    set_tests_properties(MonitorStation_${_part} PROPERTIES TIMEOUT 300)
+endforeach()
 
 # The callbook (INV-CALLBOOK-001): learned only from a callsign that hashes to its address, an
 # ambiguous hash names nobody, the file read back strictly (hostile lines, 100 000 lines), the

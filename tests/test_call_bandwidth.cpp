@@ -309,17 +309,36 @@ void connectRetryStaysOnTheCallBandwidth() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    // `test_call_bandwidth [part]`: one part (audio, gain, session, station, retry) - CTest runs one
+    // per process (tests/CMakeLists.txt CallBandwidth_<part>): under ASan the whole file took
+    // 716-981 s against its 1200 s guard (CI 2026-12-08).
+    const std::string only = argc > 1 ? argv[1] : "";
+    bool matched = only.empty();
+    auto part = [&](const char* name) {
+        const bool on = only.empty() || only == name;
+        matched = matched || on;
+        return on;
+    };
+    const bool audio = part("audio"), gain = part("gain"), session = part("session"),
+               station = part("station"), retry = part("retry");
+    if (!matched) {
+        std::printf("no part named \"%s\"\n", only.c_str());
+        return 2;
+    }
     const auto nping = narrowPing();
     const auto wping = widePing();
     // The audio measure itself, on the two callers' PINGs.
-    check(narrowAudio(nping), "the 500 Hz caller's PING is narrowband audio");
-    check(wideAudio(wping), "the wideband caller's PING is wideband audio");
-
-    for (const double rx_gain_db : {-40.0, 0.0, 10.0}) narrowThenWidePing(nping, wping, rx_gain_db);
-    narrowSessionThenWideCaller(nping, wping);
-    stationAnswersEachCallOnItsBandwidth(nping, wping);
-    connectRetryStaysOnTheCallBandwidth();
+    if (audio) {
+        check(narrowAudio(nping), "the 500 Hz caller's PING is narrowband audio");
+        check(wideAudio(wping), "the wideband caller's PING is wideband audio");
+    }
+    if (gain) {
+        for (const double rx_gain_db : {-40.0, 0.0, 10.0}) narrowThenWidePing(nping, wping, rx_gain_db);
+    }
+    if (session) narrowSessionThenWideCaller(nping, wping);
+    if (station) stationAnswersEachCallOnItsBandwidth(nping, wping);
+    if (retry) connectRetryStaysOnTheCallBandwidth();
 
     std::printf("%s\n", failures == 0 ? "CallBandwidth: PASS" : "CallBandwidth: FAIL");
     return failures == 0 ? 0 : 1;

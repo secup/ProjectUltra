@@ -13,6 +13,24 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: CTest MonitorStation and CallBandwidth run one part per process (the sanitizer job timed out)
+
+**What was broken.** CI run 47986539358 (e38b8939) failed on Sanitizer (linux) alone: `MonitorStation` hit its
+1200 s guard (300 s x 4, the sanitizer scaling in tests/CMakeLists.txt). It was not a hang: the run before took
+1121 s on that job, and this runner was ~35 % slower across the board (StreamingMCDPSK 1598 -> 2139 s, FadingIndex
+995 -> 1389 s, CloseGracePing 902 -> 1233 s). `CallBandwidth` ran 716 -> 981 s against the same 1200 s guard.
+
+**What changed.** `test_monitor_station [level] [test]` and `test_call_bandwidth [part]` (audio, gain, session,
+station, retry) run one test or part; a name that matches none exits 2 instead of passing on zero checks. CTest
+registers one test per part (`MonitorStation_<test>`, `CallBandwidth_<part>`, each TIMEOUT 300 as before), so each
+stays far inside its guard and the parts run in parallel. Same checks, same log level (INFO, the default); the
+sanitizer job keeps running the monitor's off-air code.
+
+**Verification.** All 15 parts PASS locally (Release: the largest, CallBandwidth_retry 7.7 s and MonitorStation_join
+5.9 s, against the whole files' 19 s and ~15 s); an unknown name exits 2; the CI sanitizer job on this commit.
+
+---
+
 ## 2026-12-08: The monitor ends a session on the close's ACK when it missed the DISCONNECT; `v2::isDisconnectAck`
 
 **What was broken.** A monitor that missed a DISCONNECT (one frame on its own faded path; a listener has no ARQ) kept

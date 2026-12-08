@@ -886,9 +886,16 @@ int main(int argc, char** argv) {
     // `test_monitor_station debug [test]`: the modem's log at that level; a test name runs only it.
     LogLevel level;
     if (argc > 1 && parseLogLevel(argv[1], level)) setLogLevel(level);
+    // CTest runs one test per process (tests/CMakeLists.txt MonitorStation_<name>): under ASan the
+    // whole file took ~1100-1500 s against its 1200 s guard (CI 2026-12-08); one test each stays far
+    // inside it and the sections run in parallel.
     const std::string only = argc > 2 ? argv[2] : "";
+    bool matched = only.empty();
     auto run = [&](const char* name, void (*fn)()) {
-        if (only.empty() || only == name) fn();
+        if (only.empty() || only == name) {
+            matched = true;
+            fn();
+        }
     };
     run("follower", testFollowerDerivation);
     run("queue", testQueue);
@@ -900,6 +907,10 @@ int main(int argc, char** argv) {
     run("ladder", testLoneFrameRungLadder);
     run("noise", testNoiseShowsNothing);
     run("callbook", testCallbookNames);
+    if (!matched) {
+        std::printf("no test named \"%s\"\n", only.c_str());
+        return 2;
+    }
     std::printf("\n%s: %d failure(s)\n", failures == 0 ? "PASS" : "FAIL", failures);
     return failures == 0 ? 0 : 1;
 }
