@@ -879,8 +879,8 @@ void StreamingDecoder::tryOtherBandwidthDualListenSync(SyncSearchAttempt& ctx) {
     }
 }
 
-bool StreamingDecoder::waveformIsNarrowbandMcDpsk() const {
-    const auto* mc = dynamic_cast<const MCDPSKWaveform*>(waveform_.get());
+bool StreamingDecoder::isNarrowbandMcDpsk(const IWaveform* wf) {
+    const auto* mc = dynamic_cast<const MCDPSKWaveform*>(wf);
     if (mc == nullptr) return false;
     static const MultiCarrierDPSKConfig narrow = mc_dpsk_presets::narrowband();
     const MultiCarrierDPSKConfig& c = mc->getConfig();
@@ -1016,7 +1016,10 @@ void StreamingDecoder::acceptDetectedSync(SyncSearchAttempt& ctx) {
             detected_bandwidth_.store(BandwidthMode::NARROW, std::memory_order_release);
             // Switch only after the training position is live. A deferred lock
             // must not mutate the active decoder before it is accepted.
-            waveform_ = WaveformFactory::createNarrowbandMCDPSK(mc_dpsk_config_);
+            {
+                std::lock_guard<std::mutex> lk(sync_controller_.ring_.buffer_mutex_);
+                waveform_ = WaveformFactory::createNarrowbandMCDPSK(mc_dpsk_config_);
+            }
             LOG_MODEM(INFO,
                       "[%s] Dual-listen: NARROWBAND chirp detected! corr=%.3f, "
                       "CFO=%.1f Hz, switched to narrowband MC-DPSK",
@@ -1024,7 +1027,10 @@ void StreamingDecoder::acceptDetectedSync(SyncSearchAttempt& ctx) {
                       ctx.sync_result.cfo_hz);
         } else if (ctx.wide_sync_found) {
             detected_bandwidth_.store(BandwidthMode::WIDE, std::memory_order_release);
-            waveform_ = makeWidebandMcDpskWaveform();
+            {
+                std::lock_guard<std::mutex> lk(sync_controller_.ring_.buffer_mutex_);
+                waveform_ = makeWidebandMcDpskWaveform();
+            }
             LOG_MODEM(INFO,
                       "[%s] Dual-listen: WIDEBAND chirp detected after a 500 Hz call, corr=%.3f, "
                       "CFO=%.1f Hz, switched to wideband MC-DPSK",

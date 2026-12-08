@@ -1075,7 +1075,8 @@ private:
     void tryNarrowbandDualListenSync(SyncSearchAttempt& ctx);
     void tryWidebandDualListenSync(SyncSearchAttempt& ctx);
     // The decoder's waveform is the 500 Hz MC-DPSK profile (mc_dpsk_presets::narrowband()'s chirp).
-    bool waveformIsNarrowbandMcDpsk() const;
+    bool waveformIsNarrowbandMcDpsk() const { return isNarrowbandMcDpsk(waveform_.get()); }
+    static bool isNarrowbandMcDpsk(const IWaveform* wf);
     // A fresh wideband MC-DPSK waveform at the session profile and constellation (setMode's).
     std::unique_ptr<IWaveform> makeWidebandMcDpskWaveform() const;
     // endCallBandwidth with the ring's buffer mutex held.
@@ -1755,6 +1756,33 @@ private:
     std::atomic<std::thread::id> decode_thread_id_{};
     protocol::WaveformMode mode_ = protocol::WaveformMode::MC_DPSK;
     bool connected_ = false;
+    // OWNERSHIP (docs/DECODER_OWNERSHIP_DESIGN_2026_12_08.md, BUG-MODEM-RESET-RACES-DECODE): mode_,
+    // connected_ and waveform_ above are the APPLIED state - the decode thread's, read and written by
+    // it (its writes of waveform_ under the ring mutex M, so requestedWaveformLocked can read it).
+    // A caller on another thread (or the decode thread inside a pass, from a callback) writes the
+    // REQUESTED state below under M; the owner applies it at the top of processBuffer
+    // (applyPendingModeLocked). Several requests before one boundary compose: the latest mode,
+    // connected and waveform win (a superseded pending waveform is retired under M); setMode's
+    // decode-state effects are clears, accumulated as flags.
+    protocol::WaveformMode req_mode_ = protocol::WaveformMode::MC_DPSK;
+    bool req_connected_ = false;
+    std::unique_ptr<IWaveform> pending_waveform_;
+    bool pending_mode_apply_ = false;
+    bool pending_mode_connected_changed_ = false;
+    bool pending_mode_ending_session_ = false;
+    bool pending_mode_disconnected_ = false;
+    bool pending_waveform_options_ = false;  // carrier mask / LDPC interleaver onto waveform_
+    // The owner is inside a pass (between the top-of-pass apply and processBuffer's return): a
+    // setter it runs from a callback posts instead of applying. Owner-only.
+    bool in_pass_ = false;
+    // Under M: may this call apply at once (the owner outside a pass, or no decode thread yet)?
+    bool ownerContextLocked() const;
+    void applyPendingModeLocked();
+    void installRequestedWaveformLocked(std::unique_ptr<IWaveform> wf);
+    // The waveform the session asked for: the pending one if any, else the applied one. Under M.
+    const IWaveform* requestedWaveformLocked() const {
+        return pending_waveform_ ? pending_waveform_.get() : waveform_.get();
+    }
     // #70: see setBareChirpExpected. Default TRUE so an idle receiver (the common
     // case) is always robust-ping eligible; the App flips it FALSE during CONNECTING.
     std::atomic<bool> bare_chirp_expected_{true};

@@ -594,6 +594,9 @@ void StreamingDecoder::processBuffer() {
         if (!woke_with_data) return;  // Timeout with no new audio; avoid stale re-search churn
         new_data_available_ = false;  // Clear flag after waking
         decode_thread_id_.store(std::this_thread::get_id(), std::memory_order_release);
+        // The session's requests since the last boundary (setMode / setOFDMConfig / endCallBandwidth /
+        // waveform options), before any rebuild below - they may configure the waveform it installs.
+        applyPendingModeLocked();
         // A reset requested off this thread (BUG-DECODER-RESET-MID-DECODE): apply it here, before
         // any pending rebuild below replaces the waveform and before any decode work.
         if (waveform_reset_pending_) {
@@ -630,6 +633,13 @@ void StreamingDecoder::processBuffer() {
         // per mode change.
         retired_waveforms_.clear();
     }
+    // From here to the return this decoder's pass is in flight: a setter called on this thread from
+    // a callback posts instead of applying (ownerContextLocked).
+    in_pass_ = true;
+    struct PassEnd {
+        bool& flag;
+        ~PassEnd() { flag = false; }
+    } pass_end{in_pass_};
 
     // BUG-HALFOPEN-CONNECT: a responder switches its primary decoder to OFDM
     // immediately after sending CONNECT_ACK.  If that ACK was lost, the peer's
@@ -967,91 +977,118 @@ DecodeResult StreamingDecoder::getFrame() {
 void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
     std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
 
-    if (mode_ == mode && connected_ == connected) return;
+    // Requested state (docs/DECODER_OWNERSHIP_DESIGN_2026_12_08.md): the caller's view, written here
+    // under M; the decode thread applies it (mode_, connected_, waveform_, its decode state) at its
+    // next boundary - at once when this call is the owner's outside a pass.
+    if (req_mode_ == mode && req_connected_ == connected) return;
 
-    const bool waveform_mode_changed = mode_ != mode;
-    const bool ending_connected_session = connected_ && !connected;
-    if (connected_ != connected) {
+    const bool waveform_mode_changed = req_mode_ != mode;
+    const bool ending_connected_session = req_connected_ && !connected;
+    if (req_connected_ != connected) {
         connect_frame_plausible_.store(false, std::memory_order_relaxed);  // a new handshake era
         own_ping_keyed_.store(false, std::memory_order_relaxed);
-        // The commanded rung belongs to the session that commanded it (INV-DESC-RUNG-PRIOR-001).
-        rung_prior_.reset();
-        rung_adopted_pending_ = false;
+        pending_mode_connected_changed_ = true;
     }
-    mode_ = mode;
-    connected_ = connected;
+    req_mode_ = mode;
+    req_connected_ = connected;
     if (ending_connected_session) {
-        // Handshake copies and the decoded-frame reference belong to this session's peer, and so
-        // do held DATA frame copies (INV-MCDPSK-DATA-COMBINE-001).
         handshake_mfsk_clear_requested_.store(true, std::memory_order_release);
         mc_data_combiner_clear_requested_.store(true, std::memory_order_release);
-        // The clock offset belongs to this soundcard pair; the next session's peer has its own.
-        sco_tracker_.reset();
+        pending_mode_ending_session_ = true;
     }
     if (!connected) {
         handshake_confirmation_pending_.store(false, std::memory_order_release);
-        half_open_measurement_snapshot_ = {};
+        pending_mode_disconnected_ = true;
     }
-    deferred_future_sync_ = {};
-    pending_handshake_mcdpsk_connect_ = {};
     if (waveform_mode_changed && !protocol::isOFDMMode(mode)) {
-        // A connected-OFDM reconfiguration queued before this switch (applied at the top of
-        // processBuffer) would otherwise put the decoder back into OFDM after it.
         pending_connected_ofdm_change_ = false;
     }
 
-    // Any mode/connection transition terminates the old physical group. The
-    // descriptor latch is cleared per group at group-end (finalizeBurstGroup);
-    // this clear is the backstop for a session that ends before a group finalizes.
     deferActiveBurstDescriptorGeometryResetLocked();
 
     if (waveform_mode_changed) {
-        // BUG-DISCONNECT-WAVEFORM-SWAP-SIGSEGV: assigning to
-        // waveform_ here DESTROYS the object the RX decode thread may be executing inside.
-        // setMode() runs on the protocol/GUI thread (e.g. modem_mode.cpp disconnect:
-        // reset() -> setMode(MC_DPSK,false) -> setDataMode()), while rxDecodeLoop is in
-        // searchForSync() -> detectFullAnchorFallback() -> waveform->detectDataSync()
-        // through a RAW IWaveform* and WITHOUT holding
-        // ring_.buffer_mutex_. That mutex guards the ring buffer, not this pointer, so it
-        // provides no protection: the decode thread lands in freed memory and null-derefs
-        // in HilbertTransform::process.
-        //
-        // DEFERRED RECLAMATION: the swap itself takes effect immediately (mode-switch
-        // semantics are those of a plain assignment); only the free is postponed. Any in-flight
-        // call keeps running on the old object, and the retired objects are released at the
-        // top of processBuffer, on the decode thread, where no waveform call can be in flight.
-        //
-        // Deliberately NOT the alternatives: restructuring the swap into the
-        // pending_*/apply* deferral would change WHEN the mode takes effect and risks
-        // breaking disconnect/session teardown; holding buffer_mutex_ across detectDataSync
-        // would serialise the decode thread against audio ingest and risk stalls.
-        if (waveform_) {
-            retired_waveforms_.push_back(std::move(waveform_));
-        }
+        std::unique_ptr<IWaveform> next;
         if (mode == protocol::WaveformMode::MC_DPSK) {
-            // Configured before it is published: the decode thread reads waveform_ unlocked.
-            // It keeps the session's constellation (BUG-MCDPSK-REBUILD-DROPS-MODULATION).
             auto mc = WaveformFactory::createMCDPSK(mc_dpsk_config_);
             if (mc && isMcDpskModulation(current_modulation_)) {
                 mc->configure(current_modulation_, code_rate_);
             }
-            waveform_ = std::move(mc);
+            next = std::move(mc);
         } else {
-            waveform_ = WaveformFactory::create(mode);
+            next = WaveformFactory::create(mode);
         }
-        if (waveform_) {
-            waveform_->setCarrierMask(carrier_mask_);
+        if (next) {
+            next->setCarrierMask(carrier_mask_);
         }
+        installRequestedWaveformLocked(std::move(next));
     }
 
     if (ending_connected_session) {
         endCallBandwidthLocked();  // after the waveform above: it may be the 500 Hz MC-DPSK one
     }
 
-    state_ = DecoderState::SEARCHING;
-    pending_total_cw_ = 0;
+    // The ring is shared with the feed and stays under M: the search restarts at live audio now.
     sync_controller_.clearRejectStreak();
     sync_controller_.expect_full_ofdm_anchor_ = false;
+    sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.write_pos_;
+    sync_controller_.ring_.setSearchFloorLocked(sync_controller_.ring_.total_fed_);
+    burst_air_end_provisional_.store(false, std::memory_order_relaxed);
+    provisional_burst_anchor_abs_.store(0, std::memory_order_relaxed);
+    provisional_burst_anchor_full_chirp_.store(false, std::memory_order_relaxed);
+    burst_air_end_abs_.store(0, std::memory_order_relaxed);
+    position_turn_end_abs_.store(0, std::memory_order_relaxed);
+
+    pending_mode_apply_ = true;
+    if (ownerContextLocked()) applyPendingModeLocked();
+
+    LOG_MODEM(INFO, "StreamingDecoder: Mode=%s (%s), reset corr_pos=%zu",
+              protocol::waveformModeToString(mode), connected ? "connected" : "disconnected", sync_controller_.ring_.correlation_pos_);
+}
+
+bool StreamingDecoder::ownerContextLocked() const {
+    const std::thread::id owner = decode_thread_id_.load(std::memory_order_acquire);
+    if (owner == std::thread::id{}) return true;  // no pass has run: nothing in flight
+    return owner == std::this_thread::get_id() && !in_pass_;
+}
+
+void StreamingDecoder::installRequestedWaveformLocked(std::unique_ptr<IWaveform> wf) {
+    // Latest wins: a pending waveform the owner never applied is retired with the rest (freed by the
+    // owner at its boundary, under M).
+    if (pending_waveform_) retired_waveforms_.push_back(std::move(pending_waveform_));
+    pending_waveform_ = std::move(wf);
+}
+
+// On the owner, under M: what setMode / setOFDMConfig / endCallBandwidth / the waveform options
+// asked for since the last boundary.
+void StreamingDecoder::applyPendingModeLocked() {
+    if (pending_waveform_) {
+        if (waveform_) retired_waveforms_.push_back(std::move(waveform_));
+        waveform_ = std::move(pending_waveform_);
+    }
+    if (pending_waveform_options_) {
+        pending_waveform_options_ = false;
+        if (waveform_) {
+            waveform_->setCarrierMask(carrier_mask_);
+            waveform_->setCarrierLdpcInterleaverEnabled(use_carrier_ldpc_interleaver_);
+        }
+    }
+    if (!pending_mode_apply_) return;
+    pending_mode_apply_ = false;
+    mode_ = req_mode_;
+    connected_ = req_connected_;
+    if (pending_mode_connected_changed_) {
+        rung_prior_.reset();
+        rung_adopted_pending_ = false;
+    }
+    if (pending_mode_ending_session_) sco_tracker_.reset();
+    if (pending_mode_disconnected_) half_open_measurement_snapshot_ = {};
+    pending_mode_connected_changed_ = false;
+    pending_mode_ending_session_ = false;
+    pending_mode_disconnected_ = false;
+    deferred_future_sync_ = {};
+    pending_handshake_mcdpsk_connect_ = {};
+    state_ = DecoderState::SEARCHING;
+    pending_total_cw_ = 0;
     sync_from_warm_timed_window_ = false;
     resetFrameArrivalTrackingLocked();
     constellation_cache_.clear();
@@ -1070,11 +1107,6 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
     burst_arm_provenance_ = BurstArmProvenance::NONE;
     burst_substantive_members_ = 0;
     burst_unproven_start_abs_ = 0;
-    burst_air_end_provisional_.store(false, std::memory_order_relaxed);
-    provisional_burst_anchor_abs_.store(0, std::memory_order_relaxed);
-    provisional_burst_anchor_full_chirp_.store(false, std::memory_order_relaxed);
-    burst_air_end_abs_.store(0, std::memory_order_relaxed);
-    position_turn_end_abs_.store(0, std::memory_order_relaxed);
     // Mode/session transitions invalidate the absolute sample identity that armed
     // the no-group backstop. Leaving either field behind can make the new mode fire
     // a synthetic crater ACK against an anchor from the previous receive epoch.
@@ -1083,29 +1115,22 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
     anchored_burst_payload_seen_ = false;
     burst_data_start_abs_ = 0;
 
-    // CRITICAL: Reset sync_controller_.ring_.correlation_pos_ to current write position
-    // Otherwise we'll search old data from previous mode
-    sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.write_pos_;
-    sync_controller_.ring_.setSearchFloorLocked(sync_controller_.ring_.total_fed_);
-
-    LOG_MODEM(INFO, "StreamingDecoder: Mode=%s (%s), reset corr_pos=%zu",
-              protocol::waveformModeToString(mode), connected ? "connected" : "disconnected", sync_controller_.ring_.correlation_pos_);
 }
 
 void StreamingDecoder::setCarrierMask(uint64_t active_mask) {
     std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
     carrier_mask_ = active_mask;
-    if (waveform_) {
-        waveform_->setCarrierMask(active_mask);
-    }
+    if (pending_waveform_) pending_waveform_->setCarrierMask(active_mask);
+    pending_waveform_options_ = true;
+    if (ownerContextLocked()) applyPendingModeLocked();
 }
 
 void StreamingDecoder::setCarrierLdpcInterleaver(bool enable) {
     std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
     use_carrier_ldpc_interleaver_ = enable;
-    if (waveform_) {
-        waveform_->setCarrierLdpcInterleaverEnabled(enable);
-    }
+    if (pending_waveform_) pending_waveform_->setCarrierLdpcInterleaverEnabled(enable);
+    pending_waveform_options_ = true;
+    if (ownerContextLocked()) applyPendingModeLocked();
 }
 
 void StreamingDecoder::announceChirpAnchorOnce() {
@@ -1115,7 +1140,7 @@ void StreamingDecoder::announceChirpAnchorOnce() {
 
 void StreamingDecoder::expectFullOFDMAnchorOnce() {
     std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-    if (!connected_ || !protocol::isOFDMMode(mode_)) {
+    if (!req_connected_ || !protocol::isOFDMMode(req_mode_)) {
         sync_controller_.expect_full_ofdm_anchor_ = false;
         return;
     }
@@ -1260,7 +1285,7 @@ void StreamingDecoder::setOFDMConfig(const ModemConfig& config) {
     // Only recreate waveform if currently in an OFDM mode.
     // When in MC-DPSK mode (e.g., disconnected waiting for PINGs), do NOT replace
     // the MC-DPSK waveform — that would break chirp-based sync detection.
-    if (mode_ == protocol::WaveformMode::MC_DPSK) {
+    if (req_mode_ == protocol::WaveformMode::MC_DPSK) {
         LOG_MODEM(INFO, "StreamingDecoder: OFDM config stored (mode=MC-DPSK, not replacing waveform)");
         return;
     }
@@ -1272,26 +1297,24 @@ void StreamingDecoder::setOFDMConfig(const ModemConfig& config) {
     // reclamation (BUG-DISCONNECT-WAVEFORM-SWAP-SIGSEGV); assigned inline, it was destroyed under
     // the search (the residual of BUG-CHIRP-SEARCH-SEGV).
     std::unique_ptr<IWaveform> next;
-    if (mode_ == protocol::WaveformMode::OFDM_CHIRP) {
+    if (req_mode_ == protocol::WaveformMode::OFDM_CHIRP) {
         next = std::make_unique<OFDMChirpWaveform>(config);
         LOG_MODEM(INFO, "StreamingDecoder: OFDM_CHIRP config set (FFT=%d, carriers=%d)",
                   config.fft_size, config.num_carriers);
-    } else if (mode_ == protocol::WaveformMode::OFDM_NARROW) {
+    } else if (req_mode_ == protocol::WaveformMode::OFDM_NARROW) {
         next = std::make_unique<OFDMChirpWaveform>(config, protocol::WaveformMode::OFDM_NARROW);
         LOG_MODEM(INFO, "StreamingDecoder: OFDM_NARROW config set (FFT=%d, carriers=%d)",
                   config.fft_size, config.num_carriers);
     } else {
         LOG_MODEM(WARN, "StreamingDecoder: unexpected OFDM mode %d; defaulting to OFDM-CHIRP",
-                  static_cast<int>(mode_));
+                  static_cast<int>(req_mode_));
         next = std::make_unique<OFDMChirpWaveform>(config);
     }
     if (next) {
         next->setCarrierMask(carrier_mask_);
     }
-    if (waveform_) {
-        retired_waveforms_.push_back(std::move(waveform_));
-    }
-    waveform_ = std::move(next);
+    installRequestedWaveformLocked(std::move(next));
+    if (ownerContextLocked()) applyPendingModeLocked();
 }
 
 void StreamingDecoder::setConnectedOFDMMode(protocol::WaveformMode mode,
@@ -1303,6 +1326,8 @@ void StreamingDecoder::setConnectedOFDMMode(protocol::WaveformMode mode,
     // sync_controller_.ring_.buffer_mutex_ before searchForSync) and SIGSEGVs in
     // HilbertTransform::process — same root cause as setDataMode.
     std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+    req_mode_ = mode;  // the session's intent now; the owner applies mode_/connected_ with the rebuild
+    req_connected_ = true;
     pending_connected_ofdm_mode_ = mode;
     pending_connected_ofdm_config_ = config;
     pending_connected_ofdm_mod_ = mod;
@@ -1496,7 +1521,7 @@ DecoderStats StreamingDecoder::getStats() const {
 void StreamingDecoder::seedExpectedFrameArrivalAfterSamples(size_t delay_samples,
                                                             float confidence) {
     std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-    if (!connected_ || !protocol::isOFDMMode(mode_)) {
+    if (!req_connected_ || !protocol::isOFDMMode(req_mode_)) {
         return;
     }
     sync_controller_.seedArrivalAfterDelay(sync_controller_.ring_.total_fed_, delay_samples, confidence);
@@ -1757,13 +1782,14 @@ void StreamingDecoder::endCallBandwidth() {
 
 void StreamingDecoder::endCallBandwidthLocked() {
     detected_bandwidth_.store(BandwidthMode::WIDE, std::memory_order_release);
-    if (mode_ != protocol::WaveformMode::MC_DPSK || connected_ || !waveformIsNarrowbandMcDpsk()) {
+    if (req_mode_ != protocol::WaveformMode::MC_DPSK || req_connected_ ||
+        !isNarrowbandMcDpsk(requestedWaveformLocked())) {
         return;
     }
-    // The idle waveform back to wideband. Off the decode thread, so the replaced one is parked for
-    // it (deferred reclamation, as setMode does): its search may be running inside it.
-    if (waveform_) retired_waveforms_.push_back(std::move(waveform_));
-    waveform_ = makeWidebandMcDpskWaveform();
+    // The idle waveform back to wideband: requested, applied by the owner (its search may be
+    // running inside the current one).
+    installRequestedWaveformLocked(makeWidebandMcDpskWaveform());
+    if (ownerContextLocked()) applyPendingModeLocked();
     LOG_MODEM(INFO, "[%s] Call ended: idle receiver back on the wideband MC-DPSK waveform",
               log_prefix_.c_str());
 }
