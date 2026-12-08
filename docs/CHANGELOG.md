@@ -24,7 +24,9 @@ watchdog with `signal.SIGALRM`, which Windows lacks (an AttributeError at start)
 registered on Windows. A Windows checkout with `core.autocrlf` committed whole files with CRLF.
 
 **What changed.** `tools/gui_qso_scenario.sh`: `uname` MINGW/MSYS/CYGWIN -> `BIN=build/Release`, `python` when there is
-no `python3`, `APPDATA` / `USERPROFILE` = the run's `gui_home`; elsewhere `BIN=$ROOT/build`, `python3`, nothing exported
+no `python3`, `APPDATA` / `USERPROFILE` = the run's `gui_home`, and the stations and OTASim stopped by their
+executable's path (Git Bash has no `pkill` that sees Windows processes: a passed run left its GUIs running until
+`--exit-after`, holding `ultra_gui.exe` against the next build); elsewhere `BIN=$ROOT/build`, `python3`, nothing exported
 (unchanged). `tools/tnc_scenario.py`: `build/Release` on Windows; without SIGALRM the watchdog interrupts the main
 thread and reports the same timeout. `tests/CMakeLists.txt`: on Windows `ChestNmseProvenance` runs under Git for
 Windows' bash (found next to `git.exe`, never a bare `bash` that may be the WSL launcher); TncScenario CTests on every

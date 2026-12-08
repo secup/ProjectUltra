@@ -46,6 +46,18 @@ if [[ "$ON_WINDOWS" -eq 1 ]]; then
   [[ -x "$ROOT/build/Release/ultra_gui.exe" ]] && BIN="$ROOT/build/Release"
   command -v python3 >/dev/null 2>&1 || PYTHON=python
 fi
+# Stop every process started from BIN with this name. pkill -f matches the command line; Git Bash
+# has no pkill that sees Windows processes, so there the match is on the executable's path.
+stop_bin_processes() {
+  local name="$1"
+  if [[ "$ON_WINDOWS" -eq 1 ]]; then
+    local exe
+    exe="$(cygpath -w "$BIN/$name.exe")"
+    powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='$name.exe'\" | Where-Object { \$_.ExecutablePath -eq '$exe' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force }" >/dev/null 2>&1 || true
+  else
+    pkill -f "$BIN/$name${2:+ $2}" 2>/dev/null || true
+  fi
+}
 CHANNEL="awgn"
 SNR_DB="20"
 CFO_HZ="0"
@@ -941,7 +953,7 @@ trap 'EXIT_CAUSE="signal INT"; exit 130' INT
 trap 'EXIT_CAUSE="signal HUP"; exit 129' HUP
 cleanup() {
   local rc=$?
-  pkill -f "$BIN/ultra_gui" 2>/dev/null || true
+  stop_bin_processes ultra_gui
   if [[ -n "${SERVER_PID:-}" ]]; then
     kill "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
@@ -977,8 +989,8 @@ case "$TX_MODEL" in
   *) echo "--tx-model must be sim or hardware" >&2; exit 2 ;;
 esac
 
-pkill -f "$BIN/ultra_gui" 2>/dev/null || true
-pkill -f "$BIN/ota_simulator serve" 2>/dev/null || true
+stop_bin_processes ultra_gui
+stop_bin_processes ota_simulator serve
 sleep 2
 
 MESSAGE_TEXT_SHA256="$(printf '%s' "$MESSAGE_TEXT" | shasum -a 256 | awk '{print $1}')"
