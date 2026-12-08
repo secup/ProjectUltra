@@ -13,6 +13,92 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-07: Monitor step 5 - joining a session mid-QSO, the rung ladder for lone frames, foreign burst groups dropped
+
+**What was broken.** A monitor followed only sessions whose CONNECT (or CONNECT_ACK) it heard. Tuned in mid-QSO, or
+with the CONNECT lost to its own fade, it showed nothing of the session: compact OFDM DATA frames carry no address
+(their CRC-32C is XORed with the direction's seed, INV-OFDM-FRAME-001), and nothing created receivers for a pair it
+heard only in control frames. Two open bugs of the mixed-audio gate: a direction receiver adopted the OTHER station's
+burst group and then ate its own sender's next lone frame as an unarmed member (BUG-MONITOR-FOREIGN-DESCRIPTOR), and a
+receiver that missed the connect pick decoded no lone frame (BUG-MONITOR-LONE-FRAME-NO-PICK: 500 Hz Good 10 dB two-way,
+0 DATA frames): its frame-structure search tested only its own rung's pilot grid, so a frame on another grid was
+never acquired, and one acquired was demodulated at the default rung. The monitor also printed `seq 0` on
+TURNOVER / TURN_REQUEST, whose builders always write 0.
+
+**What changed.**
+- Seed solve (INV-MONITOR-SEED-001): `turbo::DecodeOptions` gained `extra_crc_seeds` (a codeword verifies against
+  any listed seed; `matched_extra_seed` says which) and `solve_crc_seed` (a codeword the decoder CONVERGED on,
+  `Stop::Stuck`, gives its seed: s = crc32c(info) XOR the sent CRC). `ofdm_frame::decodeSeedSearch` decodes a
+  compact DATA frame against the seed book, else solves its seed: a CANDIDATE that must pass the compact header's
+  CRC-16 (XOR s), a length that fits and the PRBS pad. Both empty / off by default: only a decoder with a
+  `MonitorSeedBook` (`StreamingDecoder::setMonitorSeedBook`) uses them, and only `MonitorStation` sets one.
+- `MonitorStation` (`Options::join_mid_qso`, on; `ultra prx --monitor --no-join` off): two scouts (wideband OFDM
+  with its MC-DPSK beside it, and 500 Hz), connected with no session, no CFO certified across frames
+  (`MonitorCfoPrior::Always`). A candidate is shown only once confirmed (`noteSeedCandidate`): a known direction's
+  seed, a pair heard together (`notePairHeard`, <= 2 x 64), or a second held candidate of the seed with another
+  seq (<= 32 seeds x 16 frames) - the last under placeholder addresses `?N` until a frame names the pair
+  (`identifyPair` -> `MonitorEvent::Kind::Identified`). Any frame naming two stations not followed joins their
+  session (`joinSession`, `SessionFollower::onJoin`, `SessionStart.joined`); a pair closed within the close
+  timeout is not reopened by its repeated close. A receiver created without a session reference CFO uses the LTS
+  pair's uniform prior over +-1/(2T) (`MonitorCfoPrior::WithoutReference`,
+  `OFDMChirpWaveform::setCfoPriorUninformed`).
+- BUG-MONITOR-LONE-FRAME-NO-PICK: the rung ladder (`setMonitorRungLadder`, monitor-only; on for a receiver until the
+  follower's DataMode, always on the scouts). Acquisition: the frame-structure search also tests every pilot grid
+  of the session ladder (`IWaveform::setStructureLadderPilotSpacings`, from `syncStructurePriorGridLocked`; built
+  as a coherent constellation, each grid one more template in the detector's union bound - today sp5 and sp8, the
+  500 Hz T 53.7 -> 54.8). Decode (`StreamingDecoder::recoverLoneFrameAtMonitorRungs`): a failed lone frame with
+  LTS evidence is re-demodulated at the ladder's rungs, grouped by constellation / pilot grid / frame length, CRC
+  decides; <= 7 demodulations (+1 restoring) and <= 7 decodes wideband, <= 10 at 500 Hz.
+- BUG-MONITOR-FOREIGN-DESCRIPTOR: a frame decoded from station S makes every followed receiver that does not hear S
+  drop a burst group it holds (`StreamingDecoder::abandonBurstGroupForMonitor`, the overflow path's reset).
+- Front ends: the GUI window marks a joined session and an IDENTIFIED row and renames what it showed
+  (`MonitorWindow::identifyAlias`); TNC `MONITOR START ... JOINED` and `MONITOR IDENT` lines; `MonitorTraffic` moves
+  a placeholder direction's reassembly to the stations. `seq` is shown only where its builder sets it from ARQ
+  state (`monitorFrameSeqMeaningful`: DATA, ACK / NACK but not the close's sentinel, MODE_CHANGE, BURST_HEADER -
+  not TURNOVER / TURN_REQUEST and the other control frames, whose builders write 0) in the GUI window, the TNC FRAME
+  line and the station's summary.
+- Tools: `ultra prx --monitor --start SEC` (tune in late) and `--no-join`, `aid=` (address-free id) and `rekey`
+  lines, join / candidate / ladder statistics; `tools/monitor_qso_gate.sh --start SEC --reference TAG` (placeholder
+  frames scored by their re-keyed id or the reference's aid); `tools/tnc_scenario.py --scenario monitor_late`
+  (CHARLIE turns MONITOR ON after the first message and follows the rest, transmitting nothing).
+
+
+**Verification.**
+- Build (Release); full CTest 149/149 (new: `MonitorJoin`; `MonitorStation` gained connect-with-scouts, seq, join,
+  join off, noise and the ladder - wideband 16QAM R2/3 and 500 Hz QPSK R2/3; `MonitorTraffic` the identified
+  placeholders, joined mid-QSO); replay corpus IDENTICAL vs the base fingerprints (`tools/replay_corpus.sh
+  --compare`): the station path is unchanged.
+- Full follow: corpus gate 264 -> 275 of 281 station DATA frames, 0 false; mixed-audio gate (36 runs) A>B 487 ->
+  494 / 524, B>A 15 -> 18 / 18, 0 unexplained, 0 misattributed (`nb_good10_bidi_cfo7` seeds 42 / 44 0 -> 4+1 / 3+1,
+  `wb_good10_bidi_cfo7` seed 48 BRAVO's reply 0 -> 1).
+- Mid-QSO (`prx --monitor --start T`; T = just after the first DATA frame, 25 %, 50 %), coverage of the full-follow
+  monitor's frames from T on: corpus 523 of 685 DATA frames (91.8 % without MC-DPSK), mixed audio 1053 of 1552
+  frames (93.4 % without MC-DPSK); per class: wideband AWGN 107/114 and 120/128, Good 319/350 and 537/574,
+  Moderate/Poor 35/36 and 159/171, 500 Hz 62/70 and 215/231, MC-DPSK 0/115 and 22/448 (corpus and mixed audio;
+  table in `docs/MONITOR_MODE_DESIGN_2026_12_07.md` "Step 5"). False frames: 0 (the corpus score's one unmatched
+  frame, in two cuts, is a DISCONNECT the sender's log shows it sent).
+- False accept: all 68 candidates logged on the 25 % cuts (36 mixed-audio runs, 32 corpus recordings) carry the true
+  seed; 10 minutes of noise: no decode attempt, no candidate; `MonitorJoin`: 600 noise blocks 0 converged, 960
+  waterfall frames 536 true candidates / 0 false. Analytic: <= 2^-32 per wrong converged codeword to become a
+  candidate, <= 2^-25 for its seed to be confirmed (about 2^-57 together).
+- CPU (user / audio time, one `prx --monitor` run): step 4 0.159 / 0.131 / 0.133, join off 0.141 / 0.138 / 0.133,
+  join on 0.241 / 0.230 / 0.256 (MC-DPSK Good -3 dB 258 s, wideband Good 5 dB 183 s, wideband Good 10 dB two-way
+  56 s): the scouts cost about +0.1 of real time.
+- GUI late-start smoke (two `ultra_gui -sim` stations over OTASim, AWGN 15 dB, CFO +-7.3 Hz; CHARLIE started
+  with `--monitor` 35 s later, after the CONNECT and three messages): ALPHA's fourth message shown under `?1 -> ?2`
+  (seed confirmed by its second frame), IDENTIFIED by BRAVO's TURN_REQUEST, the session joined mid-QSO, BRAVO's
+  reply frame and the close shown, session ended on the DISCONNECT's ACK; CHARLIE never keyed (0 TX lines), all
+  three exited 0. BRAVO's reply showed as its DATA frame, not as a message (the first message of a direction in a
+  joined session is out of step, the rule kept). Window fix found there: a row renamed from a placeholder now
+  shows the window's station name (`0x...`), as its From / To columns do.
+- TNC: `tools/tnc_scenario.py --scenario monitor_late` PASS (AWGN 10 dB, seed 42): CHARLIE
+  turned MONITOR ON after the first message, `MONITOR START ... JOINED` 4.5 s later, 11 frames, the session's last
+  message shown (1 of the 3 sent after MONITOR ON: the first message heard in each direction is out of step, the
+  rule kept from `MonitorTraffic`), `MONITOR END`, never keyed.
+- Open: BUG-MONITOR-MCDPSK-NO-JOIN (new); BUG-STALE-GROUP-EATS-LONE-FRAME unchanged.
+
+---
+
 ## 2026-12-07: Public files - competitor comparisons reworded, a neutral test callsign
 
 Developer notes and archived campaign docs compared the modem against named commercial products (parity goals,

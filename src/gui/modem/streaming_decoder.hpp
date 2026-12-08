@@ -67,6 +67,7 @@
 namespace ultra {
 class MCDPSKWaveform;
 namespace gui {
+class MonitorSeedBook;  // monitor_seed_book.hpp (monitor mode only)
 
 // Forward declarations
 namespace v2 = protocol::v2;
@@ -728,6 +729,55 @@ public:
         mc_compact_local_hash_.store(local_hash);
         mc_compact_peer_hash_.store(peer_hash);
     }
+    // ---------------------------------------------------------------------------------------
+    // Monitor mode only (a listen-only station following sessions it holds no addresses for;
+    // monitor_station.hpp). Every setting defaults to the station's behaviour, unchanged.
+    // ---------------------------------------------------------------------------------------
+    // INV-MONITOR-SEED-001: compact OFDM DATA frames without the session's addresses are decoded
+    // against the book's direction seeds, and a frame none verifies is handed to the book as a
+    // seed candidate (and treated as failed). Null (every station): never consulted.
+    void setMonitorSeedBook(std::shared_ptr<MonitorSeedBook> book) {
+        std::lock_guard<std::mutex> lock(monitor_mutex_);
+        monitor_seed_book_ = std::move(book);
+    }
+    // The CFO prior an OFDM frame's LTS stage starts from (lts_cfo_update.hpp). A receiver that
+    // never heard its sender's chirp (a monitor that tuned in mid-QSO) has no CFO reference: the
+    // only bound on its sender's offset is the LTS pair's own unambiguous range, +-1/(2 T_sym). So
+    // while the tracker holds no session reference and no certificate, the prior is uniform over
+    // that range (WithoutReference). A receiver that hears several transmitters on purpose (the
+    // monitor's scout) keeps no certified CFO between frames (Always). Station: the dual-chirp
+    // phantom prior, as always.
+    enum class MonitorCfoPrior : uint8_t { Station, WithoutReference, Always };
+    void setMonitorCfoPrior(MonitorCfoPrior prior) {
+        monitor_cfo_prior_.store(prior, std::memory_order_relaxed);
+    }
+    // BUG-MONITOR-FOREIGN-DESCRIPTOR: a burst descriptor carries no identity, so a monitor
+    // direction receiver also takes the OTHER station's group; once a frame from that station has
+    // been decoded elsewhere, the group it declared here is dropped as the overflow path drops a
+    // stale one (state back to searching, descriptor geometry and held members cleared). True when
+    // a group was dropped. Monitor thread, between processBuffer calls.
+    bool abandonBurstGroupForMonitor(const char* why);
+    // BUG-MONITOR-LONE-FRAME-NO-PICK: a monitor receiver that never heard the connect pick (it
+    // missed the CONNECT_ACK, or joined mid-QSO) demodulates at a rung the sender may not use, and
+    // a lone DATA frame declares no rung (no descriptor). With the ladder on, a connected OFDM
+    // frame outside any declared group that fails at the rung in use, while its LTS pair proves a
+    // frame is there, is demodulated at each enabled rung of the session's ladder (each rung's
+    // deterministic codeword count, the receiver's own counterfactual rule) and decoded there; the
+    // CRC decides. Its slice waits for the longest such frame. Off (every station): unchanged.
+    void setMonitorRungLadder(bool on) { monitor_rung_ladder_.store(on, std::memory_order_relaxed); }
+    // Lone frames the ladder was run on, demodulations and turbo decodes it spent, frames it
+    // recovered (monitor statistics).
+    struct MonitorLadderStats {
+        uint64_t frames = 0;
+        uint64_t demodulations = 0;
+        uint64_t decodes = 0;
+        uint64_t recovered = 0;
+    };
+    MonitorLadderStats monitorLadderStats() const {
+        std::lock_guard<std::mutex> lock(monitor_mutex_);
+        return monitor_ladder_stats_;
+    }
+
     // MC-DPSK rate change: a connected MC-DPSK data frame this decoder could not decode, with the
     // constellation its burst was at (static_cast<int>(Modulation)), or -1 when the burst's first
     // frame failed at every constellation. Decode thread; same class as the frame callback.
@@ -1814,6 +1864,30 @@ private:
     bool mcDpskUpperRungMarginTest(const std::vector<float>& frame_buffer, float decode_cfo);
     std::atomic<uint32_t> mc_compact_local_hash_{0};
     std::atomic<uint32_t> mc_compact_peer_hash_{0};
+    // Monitor mode only (setMonitorSeedBook, setMonitorCfoPrior).
+    mutable std::mutex monitor_mutex_;
+    std::shared_ptr<MonitorSeedBook> monitor_seed_book_;
+    std::atomic<MonitorCfoPrior> monitor_cfo_prior_{MonitorCfoPrior::Station};
+    v2::CodewordStatus decodeOfdmTurboFrameSeedSearch(MonitorSeedBook& book,
+                                                      const std::vector<float>& soft_bits,
+                                                      CodeRate rate, int cw_count);
+    bool monitorUninformedCfoPrior() const;
+    // The monitor's rung ladder (setMonitorRungLadder).
+    std::atomic<bool> monitor_rung_ladder_{false};
+    MonitorLadderStats monitor_ladder_stats_;  // under monitor_mutex_
+    bool monitor_candidate_this_frame_ = false;  // decode thread: a seed candidate was reported
+    std::vector<int> structure_ladder_grids_;     // decode thread: the grids the waveform was given
+    const IWaveform* structure_ladder_waveform_ = nullptr;  // ... and the waveform given them
+    struct MonitorRungGroup {          // one demodulation: a constellation, pilot grid, frame length
+        Modulation mod = Modulation::QPSK;
+        int spacing = 0;
+        int cw = 0;
+        std::vector<CodeRate> rates;   // decoded from that demodulation, highest first
+    };
+    std::vector<MonitorRungGroup> monitorRungGroups() const;
+    size_t monitorLadderSpanSamples() const;
+    bool monitorLadderMayRun() const;
+    bool recoverLoneFrameAtMonitorRungs(FrameDecodeAttempt& ctx);
     // Compact burst continuation (every MC-DPSK burst continuation): fixed-length frames, decoded
     // past a failure up to the sender's window; trailing failures hand the search back their first
     // position (the next burst's chirp may sit there).

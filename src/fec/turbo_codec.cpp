@@ -496,9 +496,26 @@ DecodeResult decode(std::span<const float> air_llrs, size_t info_bytes,
             res.stop = Stop::Crc;
             break;
         }
+        if (!opts.extra_crc_seeds.empty()) {
+            for (size_t s = 0; s < opts.extra_crc_seeds.size(); ++s) {
+                if ((crc ^ opts.extra_crc_seeds[s]) == got) {
+                    res.matched_extra_seed = static_cast<int>(s);
+                    break;
+                }
+            }
+            if (res.matched_extra_seed >= 0) {
+                res.crc_ok = true;
+                res.stop = Stop::Crc;
+                break;
+            }
+        }
         still = (flips == 0) ? still + 1 : 0;
         if (opts.early_fail && it >= 3 && still >= 2) {
             res.stop = Stop::Stuck;
+            if (opts.solve_crc_seed) {
+                res.seed_solved = true;
+                res.solved_crc_seed = crc ^ got;
+            }
             break;
         }
         prev_hard = hard;

@@ -301,6 +301,20 @@ void OFDMChirpWaveform::setCfoPriorCertified(bool certified) {
         static_cast<double>(chirp.duration_ms) / 1000.0));
 }
 
+void OFDMChirpWaveform::setCfoPriorUninformed() {
+    if (!demodulator_) return;
+    // A receiver that never heard its sender's chirp (a monitor that tuned in mid-QSO): the
+    // sender's offset is bounded only by what the LTS pair can tell apart. The pair's phase step
+    // over one symbol period T wraps at +-pi, so its reading is unambiguous over +-1/(2T)
+    // (wideband 1120 samples: +-21.4 Hz; 500 Hz 2240: +-10.7 Hz). The prior is uniform over that
+    // range: sigma = 1/(2T sqrt 3), whose support (lts_cfo::phantomBoundHz) is the whole range, so
+    // a significant reading is always applied (lts_cfo_update.hpp).
+    const double T = static_cast<double>(getSamplesPerSymbol()) /
+                     static_cast<double>(config_.sample_rate);
+    if (!(T > 0.0)) return;
+    demodulator_->setCfoPriorSigmaHz(1.0 / (2.0 * T * std::sqrt(3.0)));
+}
+
 void OFDMChirpWaveform::setFrequencyOffset(float cfo_hz) {
     cfo_hz_ = cfo_hz;
     if (demodulator_) {
@@ -749,14 +763,26 @@ bool OFDMChirpWaveform::detectFrameStructure(SampleSpan samples, SyncResult& res
         spacings.push_back(static_cast<int>(config_.pilot_spacing));
     }
     if (structure_prior_pilot_spacing_ > 0) spacings.push_back(structure_prior_pilot_spacing_);
+    // A monitor receiver that never heard the session's rung tests every grid of its ladder.
+    for (int sp : structure_ladder_pilot_spacings_) {
+        if (sp > 0) spacings.push_back(sp);
+    }
     std::sort(spacings.begin(), spacings.end());
     spacings.erase(std::unique(spacings.begin(), spacings.end()), spacings.end());
+    // The pilot pattern is scattered only on a coherent constellation, and every rung of the ladder
+    // is coherent: a monitor receiver still at a differential profile (no pick heard) builds the
+    // ladder's grids as QPSK. A station (no ladder) builds them at its own modulation, as before.
+    const Modulation grid_mod =
+        (!structure_ladder_pilot_spacings_.empty() &&
+         !ofdm_link_adaptation::isCoherentModulation(config_.modulation))
+            ? Modulation::QPSK
+            : config_.modulation;
     // Built first, pointed to after (templateFor may reallocate the cache).
-    for (int sp : spacings) templateFor(sp, sp == ctrl_sp ? Modulation::QPSK : config_.modulation);
+    for (int sp : spacings) templateFor(sp, sp == ctrl_sp ? Modulation::QPSK : grid_mod);
     std::vector<const StructTemplate*> tpls;
     tpls.push_back(&templateFor(ctrl_sp, Modulation::QPSK));  // the control grid first
     for (int sp : spacings) {
-        if (sp != ctrl_sp) tpls.push_back(&templateFor(sp, config_.modulation));
+        if (sp != ctrl_sp) tpls.push_back(&templateFor(sp, grid_mod));
     }
 
     if (!structure_fft_ || structure_fft_in_.size() != static_cast<size_t>(N)) {

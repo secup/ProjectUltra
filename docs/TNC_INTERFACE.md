@@ -248,7 +248,8 @@ Each event is one line on the command port, ending in `\r` like every TNC line:
 
 ```text
 MONITOR PING  <utc> snr=<dB|-> cfo=<Hz|-> bw=<2300|500>
-MONITOR START <utc> <initiator> <responder>
+MONITOR START <utc> <initiator> <responder> [JOINED]
+MONITOR IDENT <utc> <alias-from> <alias-to> <from> <to>
 MONITOR END   <utc> <initiator> <responder> copied=<n|-> missed=<n|-> dur=<s|-> <reason>
 MONITOR FRAME <utc> <from> <to> <type> seq=<n> bytes=<n> mode=<waveform> mod=<m> rate=<r> snr=<dB|-> cfo=<Hz|->
 MONITOR MSG   <utc> <from> <to> <text>
@@ -265,8 +266,18 @@ MONITOR LOST  <utc> events=<n> samples=<n>
 - A station: its callsign, or `0x` and its 6-hex-digit hash while no CONNECT / CONNECT_ACK has named
   it (as `INCOMING` writes it). A session's responder is often a hash in `START` (a CONNECT carries
   only its sender's callsign) and named from its CONNECT_ACK on.
-- `FRAME`: every decoded frame (`<type>`: `CONNECT`, `DATA`, `ACK`, `DISCONNECT`, ...; `seq` is the
-  frame's sequence number, `-` for DISCONNECT and its ACK, `bytes` its decoded size). `mode` is the waveform (`MC-DPSK`, `OFDM-CHIRP`,
+- `START ... JOINED`: a session joined mid-QSO - the monitor heard none of its handshake and opened
+  it from a frame that names both stations (a control frame, or a DATA frame whose CRC seed is the
+  pair's). `<initiator>` is then the sender of that frame, not necessarily the station that called.
+- `IDENT`: frames heard before any frame named their stations are shown under placeholder addresses,
+  `?1`, `?2`, ... (a direction the monitor knows only by its DATA frames' CRC seed; two of its frames,
+  with different sequence numbers, proved it). `IDENT` says that `<alias-from> -> <alias-to>` was
+  `<from> -> <to>` all along; the placeholders are not used again.
+- `FRAME`: every decoded frame (`<type>`: `CONNECT`, `DATA`, `ACK`, `DISCONNECT`, ...; `bytes` its
+  decoded size). `seq` is the frame's sequence number where it carries one: a DATA frame's ARQ number,
+  the frame an `ACK` / `NACK` acknowledges, a `MODE_CHANGE`'s or `BURST_HEADER`'s counter; `-` for every
+  other type (`TURNOVER`, `TURN_REQUEST`, `FILE_CANCEL`, the handshake, `DISCONNECT` and its `ACK`),
+  whose sender writes a constant there. `mode` is the waveform (`MC-DPSK`, `OFDM-CHIRP`,
   `OFDM-NARROW`), `mod` and `rate` the modulation and code rate it was decoded at; `-` when not known.
   A decoded block that is not a protocol frame is `MONITOR FRAME <t> - - RAW seq=- ...`.
 - `MSG`: a text message, once it is complete (`SENDMSG`, or a message the GUI sent). Its fragments are
@@ -285,16 +296,21 @@ MONITOR LOST  <utc> events=<n> samples=<n>
   included), `missed` the DATA frames it can prove were sent and did not decode (a gap in a sender's
   sequence numbers between frames it did decode, per move era; what was sent before the first or after
   the last frame it decoded is not known and not counted, nor are control frames or burst members it
-  missed), `dur` the session's length in seconds. `-` for a session whose start the monitor did not
-  follow.
+  missed), `dur` the session's length in seconds. A session joined mid-QSO counts from its `START
+  ... JOINED` (`dur` too); `-` for a session the monitor never followed.
 - `LOST`: the monitor fell behind (events not drained in time, audio it could not keep up with):
   cumulative counts, a line each time they grow. Lines lost before it are gone for good.
 - The last field of `END`, `MSG` and `FILE` is the rest of the line; control characters in it become
   spaces. A host that does not know a `MONITOR` line ignores it.
 
-A monitor joining a session already under way shows its frames at once; its messages from the first
-one that begins after it tuned in (a message already half sent is not shown), its files only if it
-heard their `FILE_START`.
+A monitor joining a session already under way (it tuned in mid-QSO, or missed the CONNECT) follows it
+from the first frame that names its stations, or from the second DATA frame of one direction
+(`START ... JOINED`, placeholders until `IDENT`). Its messages are shown from the first one that begins
+after the end of one it heard: in a session whose start it did not hear, a frame cannot tell that it
+begins a message, so the first message heard in each direction is not shown (even one sent after the
+monitor tuned in); its files only if it heard their `FILE_START`.
+A direction heard only through lone frames at a rate the monitor was never told is found by trying the
+session ladder's rates on each such frame.
 
 ## Testing
 

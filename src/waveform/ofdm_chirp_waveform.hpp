@@ -76,11 +76,15 @@ public:
                         float known_cfo_hz = 0.0f, float threshold = 0.3f) override;
     bool supportsDataPreamble() const override { return true; }
     void setCfoPriorCertified(bool certified) override;
+    void setCfoPriorUninformed() override;
     size_t frameStructureSpanSamples() const override;
     bool detectFrameStructure(SampleSpan samples, SyncResult& result, float known_cfo_hz,
                               double false_alarm_budget) override;
     void setStructurePriorPilotSpacing(int pilot_spacing) override {
         structure_prior_pilot_spacing_ = pilot_spacing;
+    }
+    void setStructureLadderPilotSpacings(const std::vector<int>& spacings) override {
+        structure_ladder_pilot_spacings_ = spacings;
     }
     void setAbsoluteTrainingPosition(size_t pos) override;
     bool process(SampleSpan samples) override;
@@ -170,6 +174,8 @@ private:
     std::vector<Complex> structure_fft_in_, structure_fft_out_;
     // The commanded rung's pilot grid while it is in doubt (setStructurePriorPilotSpacing, 0 = none).
     int structure_prior_pilot_spacing_ = 0;
+    // Monitor only: the session ladder's grids while the rung is unknown (setStructureLadderPilotSpacings).
+    std::vector<int> structure_ladder_pilot_spacings_;
     std::vector<Complex> data_sync_template_analytic_;
     float data_sync_template_energy_ = 0.0f;
     int data_sync_template_symbol_samples_ = 0;

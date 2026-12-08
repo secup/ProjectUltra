@@ -82,6 +82,22 @@ std::vector<MonitorEvent> MonitorTraffic::onEvent(const MonitorEvent& ev) {
     now_ms_ = std::max(now_ms_, ev.t_ms);
     switch (ev.kind) {
         case MonitorEvent::Kind::SessionStart:
+            if (ev.joined) {
+                // Joined mid-QSO: none of the session's start was heard, so nothing is known to
+                // start over. A direction already followed (frames heard under placeholder
+                // addresses, then identified) keeps its state; a new one is out of step until an
+                // object boundary, as any direction heard without its start.
+                for (const Key& k :
+                     {Key{ev.from_hash, ev.to_hash}, Key{ev.to_hash, ev.from_hash}}) {
+                    Direction& d = slotFor(k);
+                    d.src = k.first;
+                    d.dst = k.second;
+                    d.from = k.first == ev.from_hash ? ev.from : ev.to;
+                    d.to = k.first == ev.from_hash ? ev.to : ev.from;
+                }
+                return out;
+            }
+            [[fallthrough]];
         case MonitorEvent::Kind::SessionEnd: {
             // Both directions start over: a session's sequence numbers, move epochs, object ids
             // and transfer ids are its own. A new session's directions know where they start.
@@ -103,6 +119,29 @@ std::vector<MonitorEvent> MonitorTraffic::onEvent(const MonitorEvent& ev) {
                     d.session_start_heard = true;
                 }
             }
+            return out;
+        }
+        case MonitorEvent::Kind::Identified: {
+            // A direction heard under placeholder addresses is from -> to: its reassembly moves to
+            // the stations' key (a direction already there that holds nothing gives way to it).
+            auto it = dirs_.find(Key{ev.alias_from_hash, ev.alias_to_hash});
+            if (it == dirs_.end()) return out;
+            Direction moved = std::move(it->second);
+            dirs_.erase(it);
+            const Key target{ev.from_hash, ev.to_hash};
+            auto existing = dirs_.find(target);
+            if (existing != dirs_.end()) {
+                const Direction& e = existing->second;
+                if (e.ever_anchored || !e.slots.empty() || !e.files.empty() || e.reassembly_active) {
+                    return out;  // the stations' own direction already carries traffic
+                }
+                dirs_.erase(existing);
+            }
+            moved.src = ev.from_hash;
+            moved.dst = ev.to_hash;
+            moved.from = ev.from;
+            moved.to = ev.to;
+            dirs_.emplace(target, std::move(moved));
             return out;
         }
         case MonitorEvent::Kind::Frame:

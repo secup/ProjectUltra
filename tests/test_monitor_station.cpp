@@ -12,6 +12,17 @@
 //  3. MonitorEventQueue: bounded, never blocks the producer, drops and counts when full, FIFO.
 //  4. MonitorStation end to end on one CONNECT: the idle receiver that decoded it becomes the
 //     responder's receiver, the initiator's is created, a new idle receiver takes its place.
+//  5. The sequence number a monitor shows: only for the frame types whose builder sets it from
+//     ARQ state (frame_v2.cpp; monitorFrameSeqMeaningful).
+//  6. Joining mid-QSO (INV-MONITOR-SEED-001): two compact DATA frames of a session never heard
+//     connecting - held, then confirmed by the second frame's seed (another seq) and shown under
+//     placeholder addresses; a control frame naming the pair identifies them and joins the
+//     session; the next frame carries the stations' addresses. Off: nothing is seen. On noise:
+//     nothing is shown.
+//  7. BUG-MONITOR-LONE-FRAME-NO-PICK: a receiver never told the connect pick decodes a lone frame
+//     at another rung through its rung ladder, within the stated bound; without it, the frame is
+//     lost. Wideband (16QAM R2/3) and 500 Hz (QPSK R2/3, on a pilot grid the receiver's own rung
+//     does not use: the frame-structure search must test the ladder's grids to acquire it at all).
 
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/monitor_station.hpp"
@@ -19,11 +30,13 @@
 #include "protocol/connection.hpp"
 #include "protocol/connection_policy.hpp"
 #include "protocol/frame_v2.hpp"
+#include "ultra/logging.hpp"
 
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <random>
 #include <string>
 #include <thread>
@@ -493,23 +506,302 @@ void testMonitorStationConnect() {
     }
     check(connect_seen && from == kAlpha, "the CONNECT is reported, its sender named");
     check(started && monitor.followedSessions() == 1, "one session followed");
-    check(monitor.receiverCount() == 3,
-          "receivers: a new idle one, the responder's (the adopted decoder), the initiator's (" +
-              std::to_string(monitor.receiverCount()) + ")");
+    constexpr size_t kScouts = 2;  // join_mid_qso, the default: the wideband and the 500 Hz scout
+    check(monitor.receiverCount() == 3 + kScouts,
+          "receivers: a new idle one, the responder's (the adopted decoder), the initiator's, the "
+          "two scouts (" + std::to_string(monitor.receiverCount()) + ")");
     monitor.finish();
     bool ended = false;
     while (monitor.events().pop(ev)) ended = ended || ev.kind == MonitorEvent::Kind::SessionEnd;
-    check(ended && monitor.followedSessions() == 0 && monitor.receiverCount() == 1,
+    check(ended && monitor.followedSessions() == 0 && monitor.receiverCount() == 1 + kScouts,
           "end of audio ends the session and frees its receivers");
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// The sequence number a monitor shows (MonitorStation's summary, the GUI window, the TNC FRAME
+// line): only where the frame's builder sets it from ARQ state (frame_v2.cpp). DATA: the
+// per-direction ARQ frame number (any value, 65535 included: the 16-bit sequence wraps). ACK /
+// NACK: the acknowledged frame; MODE_CHANGE, BURST_HEADER: their own counters; DISCONNECT_SEQ on
+// an ACK is the close's sentinel. Every other builder writes a constant (TURNOVER, TURN_REQUEST,
+// FILE_CANCEL, CONNECT*, ...: seq = 0) - nothing to show.
+void testSeqShownOnlyWhereMeaningful() {
+    std::printf("\n--- The seq a monitor shows: only where it carries information ---\n");
+    using FT = v2::FrameType;
+    struct Case {
+        FT type;
+        uint16_t seq;
+        bool shown;
+    };
+    const Case cases[] = {
+        {FT::DATA, 0, true},           {FT::DATA, 65535, true},       {FT::DATA_START, 3, true},
+        {FT::DATA_CONT, 4, true},      {FT::DATA_END, 5, true},       {FT::ACK, 7, true},
+        {FT::ACK, 0, true},            {FT::ACK, v2::DISCONNECT_SEQ, false},
+        {FT::NACK, 9, true},           {FT::MODE_CHANGE, 2, true},    {FT::BURST_HEADER, 1, true},
+        {FT::TURNOVER, 0, false},      {FT::TURN_REQUEST, 0, false},  {FT::FILE_CANCEL, 0, false},
+        {FT::DISCONNECT, v2::DISCONNECT_SEQ, false},                   {FT::CONNECT, 0, false},
+        {FT::CONNECT_ACK, 0, false},   {FT::CONNECT_NAK, 0, false},   {FT::KEEPALIVE, 0, false},
+        {FT::PROBE, 0, false},         {FT::PROBE_ACK, 0, false},     {FT::BEACON, 0, false},
+        {FT::PING, 0, false},          {FT::PONG, 0, false},
+    };
+    int right = 0;
+    for (const auto& c : cases) {
+        const bool shown = monitorFrameSeqMeaningful(c.type, c.seq);
+        if (shown == c.shown) {
+            ++right;
+        } else {
+            std::printf("  %s seq %u: shown=%d, want %d\n", v2::frameTypeToString(c.type),
+                        static_cast<unsigned>(c.seq), shown ? 1 : 0, c.shown ? 1 : 0);
+        }
+    }
+    check(right == static_cast<int>(std::size(cases)),
+          "seq shown for DATA, ACK/NACK (not the close's sentinel), MODE_CHANGE, BURST_HEADER; "
+          "never for TURNOVER / TURN_REQUEST / FILE_CANCEL / the handshake / DISCONNECT");
+    // The builders the rule rests on (frame_v2.cpp): a constant seq where none is shown.
+    check(v2::ControlFrame::makeTurnRequest(kAlpha, kBravo).seq == 0 &&
+              v2::ControlFrame::makeTurnover(kAlpha, kBravo).seq == 0 &&
+              v2::ControlFrame::makeFileCancel(kAlpha, kBravo).seq == 0 &&
+              v2::ControlFrame::makeDisconnect(kAlpha, kBravo).seq == v2::DISCONNECT_SEQ &&
+              v2::ControlFrame::makeAck(kAlpha, kBravo, 42).seq == 42,
+          "the builders: TURN_REQUEST / TURNOVER / FILE_CANCEL write 0, DISCONNECT the sentinel, "
+          "ACK the acknowledged frame");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Joining mid-QSO (INV-MONITOR-SEED-001): a monitor that never heard the CONNECT.
+Bytes textBytes(const std::string& s) { return Bytes(s.begin(), s.end()); }
+
+struct Collected {
+    std::vector<MonitorEvent> events;
+    std::vector<std::string> data_texts;  // DATA payloads, in the order shown
+    std::vector<std::string> data_from;   // their sender names
+    std::vector<uint32_t> data_from_hash;
+};
+
+void feedMonitor(MonitorStation& m, const std::vector<float>& air, Collected& c) {
+    for (size_t i = 0; i < air.size(); i += kChunk) {
+        m.feedAudio(air.data() + i, std::min(kChunk, air.size() - i));
+        MonitorEvent ev;
+        while (m.events().pop(ev)) {
+            std::printf("  event: %s\n", ev.summary.c_str());
+            if (ev.kind == MonitorEvent::Kind::Frame && ev.has_frame_type &&
+                v2::isDataFrame(ev.frame_type)) {
+                if (auto df = v2::DataFrame::deserialize(ev.frame)) {
+                    c.data_texts.push_back(df->payloadAsText());
+                    c.data_from.push_back(ev.from);
+                    c.data_from_hash.push_back(ev.from_hash);
+                }
+            }
+            c.events.push_back(std::move(ev));
+        }
+    }
+}
+
+// `bursts` one after another, 3 s of silence after each, a little noise throughout.
+std::vector<float> airOf(const std::vector<std::vector<float>>& bursts, uint32_t seed) {
+    std::vector<float> air(48000 / 2, 0.0f);
+    for (const auto& b : bursts) {
+        air.insert(air.end(), b.begin(), b.end());
+        air.resize(air.size() + 3 * 48000, 0.0f);
+    }
+    std::mt19937 rng(seed);
+    std::normal_distribution<double> noise(0.0, 1e-3);
+    for (auto& v : air) v += static_cast<float>(noise(rng));
+    return air;
+}
+
+void testJoinBySeedThenIdentified() {
+    std::printf("\n--- Joining mid-QSO: a direction known by its CRC seed, then named ---\n");
+    ModemEngine tx;  // ALPHA's transmitter, mid-session (QPSK R1/2)
+    tx.joinConnectedSession(WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
+    tx.setCarrierLdpcInterleaver(true);
+    tx.setMcDpskSessionAddresses(kA, kB);
+    const int cw = tx.getFixedFrameCodewords();
+    auto data = [&](uint16_t seq, const std::string& text) {
+        return tx.transmit(
+            v2::makeFixedDataFrame(kAlpha, kBravo, seq, textBytes(text), CodeRate::R1_2, cw).serialize());
+    };
+    MonitorStation monitor;
+    Collected c;
+    // 1. Two DATA frames: the first is a held candidate, the second (another seq, same seed)
+    //    confirms it; both are shown under placeholder addresses.
+    feedMonitor(monitor, airOf({data(7, "joined late, one")}, 21), c);
+    check(c.data_texts.empty(), "one frame of an unknown direction: held, nothing shown");
+    feedMonitor(monitor, airOf({data(8, "joined late, two")}, 22), c);
+    const bool placeholders = c.data_texts.size() == 2 && c.data_texts[0] == "joined late, one" &&
+                              c.data_texts[1] == "joined late, two" && !c.data_from.empty() &&
+                              c.data_from[0].size() > 1 && c.data_from[0][0] == '?' &&
+                              c.data_from_hash[0] != kA;
+    check(placeholders, "a second frame of the seed: both shown, in order, from a placeholder (" +
+                            (c.data_from.empty() ? std::string("none") : c.data_from[0]) + ")");
+    auto js = monitor.joinStats();
+    check(js.candidates == 2 && js.seeds_confirmed == 1 && js.joins == 0,
+          "two candidates, one seed confirmed by its second frame, no session joined yet");
+    // 2. BRAVO's TURN_REQUEST names the pair: the placeholder direction is identified as
+    //    ALPHA -> BRAVO, and their session is joined.
+    feedMonitor(monitor,
+                airOf({tx.transmit(v2::ControlFrame::makeTurnRequest(kBravo, kAlpha).serialize())}, 23), c);
+    bool identified = false, joined = false;
+    for (const auto& ev : c.events) {
+        if (ev.kind == MonitorEvent::Kind::Identified) {
+            identified = ev.from_hash == kA && ev.to_hash == kB && !ev.alias_from.empty() &&
+                         ev.alias_from[0] == '?' && !c.data_from_hash.empty() &&
+                         ev.alias_from_hash == c.data_from_hash[0];
+        }
+        if (ev.kind == MonitorEvent::Kind::SessionStart) {
+            joined = ev.joined && ((ev.from_hash == kB && ev.to_hash == kA) ||
+                                   (ev.from_hash == kA && ev.to_hash == kB));
+        }
+    }
+    check(identified, "the TURN_REQUEST identifies the placeholders as ALPHA -> BRAVO");
+    check(joined && monitor.followedSessions() == 1, "and joins their session (SessionStart, joined)");
+    // 3. ALPHA's next frame is shown with the stations' addresses.
+    const size_t before = c.data_texts.size();
+    feedMonitor(monitor, airOf({data(9, "joined late, three")}, 24), c);
+    check(c.data_texts.size() == before + 1 && c.data_texts.back() == "joined late, three" &&
+              c.data_from_hash.back() == kA,
+          "the next frame: shown once, from ALPHA's own address");
+    js = monitor.joinStats();
+    std::printf("  join stats: %llu candidates, %llu confirmed, %llu by pair, %llu joins, %llu "
+                "identified; ladder %llu frames / %llu demods / %llu decodes / %llu recovered\n",
+                static_cast<unsigned long long>(js.candidates),
+                static_cast<unsigned long long>(js.seeds_confirmed),
+                static_cast<unsigned long long>(js.seeds_by_pair),
+                static_cast<unsigned long long>(js.joins),
+                static_cast<unsigned long long>(js.identified),
+                static_cast<unsigned long long>(js.ladder_frames),
+                static_cast<unsigned long long>(js.ladder_demodulations),
+                static_cast<unsigned long long>(js.ladder_decodes),
+                static_cast<unsigned long long>(js.ladder_recovered));
+    check(js.identified == 1 && js.joins == 1, "one identification, one join");
+}
+
+void testJoinOffFollowsNothing() {
+    std::printf("\n--- join_mid_qso off: the frames of a session not heard connecting stay unseen ---\n");
+    ModemEngine tx;
+    tx.joinConnectedSession(WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
+    tx.setCarrierLdpcInterleaver(true);
+    tx.setMcDpskSessionAddresses(kA, kB);
+    const int cw = tx.getFixedFrameCodewords();
+    MonitorStation::Options o;
+    o.join_mid_qso = false;
+    MonitorStation monitor(o);
+    Collected c;
+    const auto one = tx.transmit(
+        v2::makeFixedDataFrame(kAlpha, kBravo, 1, textBytes("a"), CodeRate::R1_2, cw).serialize());
+    const auto two = tx.transmit(
+        v2::makeFixedDataFrame(kAlpha, kBravo, 2, textBytes("b"), CodeRate::R1_2, cw).serialize());
+    feedMonitor(monitor, airOf({one, two}, 25), c);
+    check(c.data_texts.empty() && monitor.receiverCount() == 1,
+          "no scouts, no frames: the step-4 monitor (" + std::to_string(monitor.receiverCount()) +
+              " receiver)");
+}
+
+void testNoiseShowsNothing() {
+    std::printf("\n--- A joining monitor on noise: nothing shown ---\n");
+    MonitorStation monitor;
+    std::vector<float> air(30 * 48000);
+    std::mt19937 rng(31);
+    std::normal_distribution<double> noise(0.0, 0.05);
+    for (auto& v : air) v = static_cast<float>(noise(rng));
+    Collected c;
+    feedMonitor(monitor, air, c);
+    size_t frames = 0, sessions = 0;
+    for (const auto& ev : c.events) {
+        frames += ev.kind == MonitorEvent::Kind::Frame ? 1 : 0;
+        sessions += ev.kind == MonitorEvent::Kind::SessionStart ? 1 : 0;
+    }
+    const auto js = monitor.joinStats();
+    std::printf("  30 s of noise: %zu frames, %zu sessions, %llu seed candidates\n", frames, sessions,
+                static_cast<unsigned long long>(js.candidates));
+    check(frames == 0 && sessions == 0, "30 s of noise: no frame, no session");
+}
+
+// BUG-MONITOR-LONE-FRAME-NO-PICK: a direction receiver that never heard the connect pick (its
+// session joined mid-QSO, or its CONNECT_ACK missed) and a lone frame at another rung. The rung
+// ladder (StreamingDecoder::setMonitorRungLadder) recovers it; without it the frame is lost.
+void loneFrameRungLadder(WaveformMode wf, Modulation mod, CodeRate rate, const std::string& text,
+                         uint32_t seed, uint64_t max_demods, uint64_t max_decodes) {
+    std::printf("\n--- A lone frame at a rung the receiver was never told: the rung ladder (%s %s %s) ---\n",
+                protocol::waveformModeToString(wf), modulationToString(mod), codeRateToString(rate));
+    SessionFollower f(kA, kB, 0);
+    ModemEngine tx;
+    tx.joinConnectedSession(wf, mod, rate);
+    tx.setCarrierLdpcInterleaver(true);
+    tx.setMcDpskSessionAddresses(kA, kB);
+    const int cw = tx.getFixedFrameCodewords();
+    const auto air = onAir(
+        tx.transmit(v2::makeFixedDataFrame(kAlpha, kBravo, 3, textBytes(text), rate, cw).serialize()),
+        seed);
+    auto connectNoPick = [&](ModemEngine& rx, bool ladder) {
+        rx.setSynchronousMode(true);
+        auto apply = [&](StationAction a) {
+            applyStationAction(rx, a, f.addresses(SessionFollower::kHearsInitiator));
+        };
+        StationAction a;
+        a.kind = StationAction::Kind::Waveform;
+        a.waveform = wf;
+        a.has_waveform = true;
+        apply(a);
+        a = StationAction{};
+        a.kind = StationAction::Kind::PhyMask;
+        a.enabled = true;
+        apply(a);
+        a = StationAction{};
+        a.kind = StationAction::Kind::ConnectionState;
+        a.state = static_cast<int>(ConnectionState::CONNECTED);
+        apply(a);
+        a = StationAction{};
+        a.kind = StationAction::Kind::HandshakeConfirmed;
+        apply(a);
+        rx.setMonitorRungLadder(ladder);
+    };
+    ModemEngine without, with;
+    connectNoPick(without, false);
+    connectNoPick(with, true);
+    check(decodedData(without, air, text) == 0,
+          "ladder off: the frame is lost at the receiver's default rung (the bug)");
+    check(decodedData(with, air, text) == 1, "ladder on: the frame decodes");
+    const auto s = with.monitorLadderStats();
+    std::printf("  ladder: %llu frames, %llu demodulations, %llu decodes, %llu recovered\n",
+                static_cast<unsigned long long>(s.frames),
+                static_cast<unsigned long long>(s.demodulations),
+                static_cast<unsigned long long>(s.decodes),
+                static_cast<unsigned long long>(s.recovered));
+    check(s.recovered == 1 && s.demodulations <= max_demods && s.decodes <= max_decodes,
+          "one frame recovered within the stated bound (<= " + std::to_string(max_demods) +
+              " demodulations, <= " + std::to_string(max_decodes) + " decodes)");
+    check(without.monitorLadderStats().frames == 0, "a receiver without the ladder never runs it");
+}
+
+void testLoneFrameRungLadder() {
+    // The bounds stated in StreamingDecoder::recoverLoneFrameAtMonitorRungs: 7 demodulations and
+    // 7 decodes wideband, 10 decodes at 500 Hz (+1 restoring demodulation only when none decodes).
+    loneFrameRungLadder(WaveformMode::OFDM_CHIRP, Modulation::QAM16, CodeRate::R2_3,
+                        "lone frame, 16QAM session", 41, 7, 7);
+    loneFrameRungLadder(WaveformMode::OFDM_NARROW, Modulation::QPSK, CodeRate::R2_3,
+                        "lone frame, 500 Hz QPSK R2/3 session", 43, 7, 10);
 }
 
 }  // namespace
 
-int main() {
-    testFollowerDerivation();
-    testQueue();
-    testPerDirectionAddresses();
-    testMonitorStationConnect();
+int main(int argc, char** argv) {
+    // `test_monitor_station debug [test]`: the modem's log at that level; a test name runs only it.
+    LogLevel level;
+    if (argc > 1 && parseLogLevel(argv[1], level)) setLogLevel(level);
+    const std::string only = argc > 2 ? argv[2] : "";
+    auto run = [&](const char* name, void (*fn)()) {
+        if (only.empty() || only == name) fn();
+    };
+    run("follower", testFollowerDerivation);
+    run("queue", testQueue);
+    run("addresses", testPerDirectionAddresses);
+    run("connect", testMonitorStationConnect);
+    run("seq", testSeqShownOnlyWhereMeaningful);
+    run("joinoff", testJoinOffFollowsNothing);
+    run("join", testJoinBySeedThenIdentified);
+    run("ladder", testLoneFrameRungLadder);
+    run("noise", testNoiseShowsNothing);
     std::printf("\n%s: %d failure(s)\n", failures == 0 ? "PASS" : "FAIL", failures);
     return failures == 0 ? 0 : 1;
 }

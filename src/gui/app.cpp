@@ -1354,6 +1354,7 @@ void App::pollMonitor() {
         switch (ev.kind) {
             case MonitorEvent::Kind::SessionStart:
             case MonitorEvent::Kind::SessionEnd:
+            case MonitorEvent::Kind::Identified:
             case MonitorEvent::Kind::Message:
             case MonitorEvent::Kind::Binary:
                 guiLog("[monitor] %s", ev.summary.c_str());

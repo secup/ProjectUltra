@@ -97,6 +97,17 @@ struct DecodeOptions {
     // seeded, and the v2 layout, plain, in one decode; DecodeResult says which matched).
     bool check_alt_crc_seed = false;
     uint32_t alt_crc_seed = 0;
+    // Monitor only (a listener that follows sessions it holds no addresses for; INV-MONITOR-SEED-001,
+    // src/gui/modem/monitor_seed_book.hpp). Empty / false on every station path: nothing below runs.
+    //  - extra_crc_seeds: more seeds the CRC may match, tested on each iteration's hard decisions
+    //    after crc_seed and alt_crc_seed (DecodeResult::matched_extra_seed names the one);
+    //  - solve_crc_seed: when no seed matched and the decoder CONVERGED (Stop::Stuck: two
+    //    iterations without a decision flip), the seed a correct decode was sent with - the final
+    //    hard decisions' crc32c(info) XOR their transmitted CRC - is returned in
+    //    DecodeResult::solved_crc_seed. Any converged codeword yields one: a solved seed is a
+    //    CANDIDATE, never a check (the caller's evidence decides; monitor_seed_book.hpp).
+    std::span<const uint32_t> extra_crc_seeds{};
+    bool solve_crc_seed = false;
     // Fill DecodeResult::air_posterior: the a-posteriori LLR of every AIR bit (the decoder's
     // belief after its last iteration, channel evidence included) - what an iterative receiver
     // feeds back to its equalizer. Off: no extra work on the production path.
@@ -115,6 +126,9 @@ struct DecodeResult {
     // even when the CRC fails (a fade) versus noise / a misaligned window (~0.5).
     float extrinsic_agreement = 0.5f;
     bool alt_crc_seed_matched = false;  // the CRC verified with DecodeOptions::alt_crc_seed
+    int matched_extra_seed = -1;        // index into DecodeOptions::extra_crc_seeds that verified
+    bool seed_solved = false;           // DecodeOptions::solve_crc_seed: converged, no seed matched
+    uint32_t solved_crc_seed = 0;       // valid when seed_solved
     // DecodeOptions::want_air_posterior only: one LLR per air bit, positive = 0, in air order.
     // Every bit (systematic, parity, tail) carries the last iteration's APP.
     std::vector<float> air_posterior;

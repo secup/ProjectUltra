@@ -97,6 +97,51 @@ struct DecodeResult {
 DecodeResult decode(std::span<const float> air_llrs, CodeRate rate, int cw_count,
                     uint32_t src_hash, uint32_t dst_hash, bool session_known);
 
+// ---------------------------------------------------------------------------------------------
+// Monitor only (INV-MONITOR-SEED-001; src/gui/modem/monitor_seed_book.hpp). A listener that tuned
+// in mid-QSO heard no CONNECT, so it holds no callsign hashes to seed the CRC with. It decodes
+// against the direction seeds it knows, and - for a frame none of them verifies - solves the seed
+// the frame was sent with. A solved seed is a CANDIDATE: any converged codeword yields one, so the
+// frame proves nothing until a second, independent frame verifies the same seed by its full
+// CRC-32C (or the seed is sessionCrcSeed of a pair of hashes actually heard).
+// ---------------------------------------------------------------------------------------------
+struct SeedHypothesis {
+    uint32_t seed = 0;      // sessionCrcSeed(src, dst) of the direction (OFDM)
+    uint32_t src_hash = 0;  // the hashes a verified frame is rebuilt with (a monitor may use
+    uint32_t dst_hash = 0;  //   placeholder labels for a direction it has not identified)
+};
+
+struct SeedSearchResult {
+    DecodeResult decoded;  // ok: verified as v2 (plain CRC) or with hypotheses[matched]
+    int matched = -1;      // the hypothesis that verified (compact), -1: none / v2
+    // The seed solve: the decoder converged, no seed verified, and the frame's own header
+    // verifies with the solved seed (its CRC-16 XOR the seed's low 16 bits, a length that fits,
+    // the fixed-frame pad after the payload). Still only a candidate.
+    bool candidate = false;
+    uint32_t candidate_seed = 0;
+    Header candidate_header;
+    Bytes candidate_info;  // the de-whitened information bytes (header, payload, pad)
+};
+
+// One turbo decode testing the plain CRC (the v2 layout) and every hypothesis; with `solve`, a
+// frame none verifies is checked as a seed candidate.
+SeedSearchResult decodeSeedSearch(std::span<const float> air_llrs, CodeRate rate, int cw_count,
+                                  std::span<const SeedHypothesis> hypotheses, bool solve);
+
+// The compact header of `info` checked with an explicit seed (parseHeader's test).
+std::optional<Header> parseHeaderWithSeed(const Bytes& info, CodeRate rate, int cw_count,
+                                          uint32_t seed);
+// True when the bytes after the header's payload are the fixed-frame pad (v2::padFixedFrameInfo).
+bool padMatches(const Bytes& info, const Header& header);
+// The v2 DATA frame a compact frame's information bytes carry, addressed src -> dst.
+Bytes rebuildFrame(const Bytes& info, const Header& header, int cw_count, uint32_t src_hash,
+                   uint32_t dst_hash);
+
+// decodeSeedSearch in decodeStatus's contract (a candidate is a failed decode: status not success).
+v2::CodewordStatus decodeStatusSeedSearch(const std::vector<float>& air_soft, CodeRate rate,
+                                          int cw_count, std::span<const SeedHypothesis> hypotheses,
+                                          bool solve, SeedSearchResult* detail);
+
 // The decoder's view: decode() wrapped in the LDPC-era CodewordStatus contract of
 // v2::decodeTurboFixedFrame (success => every entry decoded, data[0] = the v2 frame).
 v2::CodewordStatus decodeStatus(const std::vector<float>& air_soft, CodeRate rate, int cw_count,

@@ -8,6 +8,7 @@
 #include "ultra/types.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <initializer_list>
@@ -69,6 +70,20 @@ void replaceAll(std::string& s, const std::string& from, const std::string& to) 
     }
 }
 
+// replaceAll for a placeholder name ("?1"): not where it is the start of a longer one ("?12").
+void replaceName(std::string& s, const std::string& from, const std::string& to) {
+    if (from.empty()) return;
+    for (size_t at = s.find(from); at != std::string::npos;) {
+        const size_t end = at + from.size();
+        if (end < s.size() && std::isdigit(static_cast<unsigned char>(s[end]))) {
+            at = s.find(from, end);
+            continue;
+        }
+        s.replace(at, from.size(), to);
+        at = s.find(from, at + to.size());
+    }
+}
+
 // The widest of `samples` in the current font, plus the cell padding: a fixed column that fits
 // what it shows (a table sized to fit its first, empty frame stays at its headers' widths).
 float columnWidth(std::initializer_list<const char*> samples) {
@@ -127,25 +142,7 @@ void MonitorWindow::learnName(const std::string& name, uint32_t hash) {
     if (it == names_.end() && names_.size() >= kMaxStations) names_.erase(names_.begin());
     names_[hash] = name;
     // A station heard before it was named has its frames counted under its hash: one entry.
-    auto unnamed = stations_.find(hexOf(hash));
-    if (unnamed != stations_.end()) {
-        Station merged = unnamed->second;
-        stations_.erase(unnamed);
-        auto [named_it, inserted] = stations_.emplace(name, merged);
-        if (!inserted) {
-            Station& s = named_it->second;
-            s.frames += merged.frames;
-            if (merged.has_snr && (!s.has_snr || merged.best_snr_db > s.best_snr_db)) {
-                s.best_snr_db = merged.best_snr_db;
-                s.has_snr = true;
-            }
-            if (merged.last_heard_utc_ms > s.last_heard_utc_ms) {
-                s.last_heard_utc_ms = merged.last_heard_utc_ms;
-                s.last_heard = merged.last_heard;
-                if (!merged.last_mode.empty()) s.last_mode = merged.last_mode;
-            }
-        }
-    }
+    mergeStation(hexOf(hash), name);
     // Bounded (kMaxRows) and once per station named: the rows that showed the hash show the name.
     const std::string hex = hexOf(hash);
     const std::string sharp = sharpOf(hash);
@@ -154,6 +151,44 @@ void MonitorWindow::learnName(const std::string& name, uint32_t hash) {
         if (r.to == hex) r.to = name;
         replaceAll(r.details, hex, name);
         replaceAll(r.details, sharp, name);
+    }
+}
+
+void MonitorWindow::mergeStation(const std::string& from_key, const std::string& to_key) {
+    auto unnamed = stations_.find(from_key);
+    if (unnamed == stations_.end() || from_key == to_key) return;
+    Station merged = unnamed->second;
+    stations_.erase(unnamed);
+    auto [named_it, inserted] = stations_.emplace(to_key, merged);
+    if (!inserted) {
+        Station& s = named_it->second;
+        s.frames += merged.frames;
+        if (merged.has_snr && (!s.has_snr || merged.best_snr_db > s.best_snr_db)) {
+            s.best_snr_db = merged.best_snr_db;
+            s.has_snr = true;
+        }
+        if (merged.last_heard_utc_ms > s.last_heard_utc_ms) {
+            s.last_heard_utc_ms = merged.last_heard_utc_ms;
+            s.last_heard = merged.last_heard;
+            if (!merged.last_mode.empty()) s.last_mode = merged.last_mode;
+        }
+    }
+}
+
+// What was shown under a placeholder ("?1": a direction the monitor followed by its CRC seed alone)
+// is the station's: its rows, its station entry. The placeholder is never reused.
+void MonitorWindow::identifyAlias(uint32_t alias_hash, const std::string& alias, uint32_t hash,
+                                  const std::string& name) {
+    if (alias.empty()) return;
+    names_.erase(alias_hash);
+    const std::string shown = nameOf(name, hash);
+    mergeStation(alias, shown);
+    for (Row& r : rows_) {
+        if (r.from == alias) r.from = shown;
+        if (r.to == alias) r.to = shown;
+        // The window's own name for the station (its callsign, else 0x and its hash), as in the
+        // From / To columns and the rows that come after: not MonitorStation's "#hash".
+        replaceName(r.details, alias, shown);
     }
 }
 
@@ -238,11 +273,9 @@ void MonitorWindow::addEvent(const MonitorEvent& ev) {
                               std::to_string(ev.seq) + ", " + std::to_string(ev.payload_bytes) +
                               " bytes";
             } else {
+                // The summary carries a seq only where it means something
+                // (monitorFrameSeqMeaningful: not on TURNOVER / TURN_REQUEST, DISCONNECT, ...).
                 row.details = printable(ev.summary);
-                // DISCONNECT and its ACK carry the 0xFFFF sentinel, not a sequence number.
-                if (ev.has_frame_type && ev.seq == protocol::v2::DISCONNECT_SEQ) {
-                    replaceAll(row.details, " seq " + std::to_string(protocol::v2::DISCONNECT_SEQ), "");
-                }
                 for (uint32_t h : {ev.from_hash, ev.to_hash}) {
                     auto it = names_.find(h);
                     if (it != names_.end()) replaceAll(row.details, sharpOf(h), it->second);
@@ -262,10 +295,19 @@ void MonitorWindow::addEvent(const MonitorEvent& ev) {
             }
             break;
         }
+        case MonitorEvent::Kind::Identified:
+            identifyAlias(ev.alias_from_hash, ev.alias_from, ev.from_hash, ev.from);
+            identifyAlias(ev.alias_to_hash, ev.alias_to, ev.to_hash, ev.to);
+            row.kind = RowKind::Session;
+            row.what = "IDENTIFIED";
+            row.details = printable(ev.alias_from) + " -> " + printable(ev.alias_to) + " is " +
+                          row.from + " -> " + row.to;
+            break;
         case MonitorEvent::Kind::SessionStart: {
             row.kind = RowKind::Session;
             row.what = "SESSION";
-            row.details = "session " + row.from + " -> " + row.to + " started";
+            row.details = "session " + row.from + " -> " + row.to +
+                          (ev.joined ? " joined mid-QSO (its start was not heard)" : " started");
             SessionRow s;
             s.initiator = ev.from_hash;
             s.responder = ev.to_hash;

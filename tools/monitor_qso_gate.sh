@@ -20,11 +20,20 @@
 # peer never decoded). Anything else is UNEXPLAINED (a false frame) and listed. A matched frame
 # the monitor attributed to the wrong sender is MISATTRIBUTED.
 #
+# Joining mid-QSO (INV-MONITOR-SEED-001): --start SEC tunes the monitor in that far into its audio
+# (`ultra prx --monitor --start`). Frames it showed under placeholder addresses (?1 -> ?2: a direction
+# known by its CRC seed alone) are scored under the pair an `identified` line later named, by their
+# re-keyed ids (prx's `rekey` lines); a placeholder frame never identified is scored by its
+# address-free id (aid=) against a full-follow run of the same audio (--reference TAG: monitor_TAG.txt,
+# itself scored against the stations) - the same frame, its addresses excepted - else it is
+# UNATTRIBUTED. With --reference, the reference's frames decoded at or after --start that the late
+# monitor also has are counted (MONITOR_REF_AFTER_START / _HELD).
+#
 # Usage:
 #   tools/monitor_qso_gate.sh --out DIR [--monitor-dial HZ] [gui_qso_scenario.sh args...]
-#   tools/monitor_qso_gate.sh --score-only DIR [--tag T]   re-decode the monitor's audio of a
-#       finished run and re-score it (the stations' replays are kept: a monitor change A/Bs on the
-#       same audio)
+#   tools/monitor_qso_gate.sh --score-only DIR [--tag T] [--start SEC] [--reference TAG]
+#       re-decode the monitor's audio of a finished run and re-score it (the stations' replays are
+#       kept: a monitor change A/Bs on the same audio)
 # Writes DIR/monitor[_T].txt (the monitor's events), DIR/monitor_score[_T].txt (the table) and
 # DIR/monitor_score[_T].env (one line per number).
 set -euo pipefail
@@ -36,6 +45,8 @@ OUT=""
 DIAL="4.1"
 SCORE_ONLY=0
 TAG=""
+START=""
+REFERENCE=""
 PASS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -43,6 +54,8 @@ while [[ $# -gt 0 ]]; do
     --monitor-dial) DIAL="${2:?}"; shift 2 ;;
     --score-only) SCORE_ONLY=1; OUT="${2:?}"; shift 2 ;;
     --tag) TAG="_${2:?}"; shift 2 ;;
+    --start) START="${2:?}"; shift 2 ;;
+    --reference) REFERENCE="_${2:?}"; shift 2 ;;
     -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
     *) PASS+=("$1"); shift ;;
   esac
@@ -68,13 +81,16 @@ if [[ "$SCORE_ONLY" -eq 0 || ! -s "$OUT/alpha.replay.json" || ! -s "$OUT/bravo.r
       --json "$OUT/$st.replay.json" >"$OUT/$st.replay.log" 2>&1 || echo "replay of $st failed" >&2
   done
 fi
-nice -n 5 "$ULTRA" prx --monitor "$OUT/monitor_rx.f32" >"$OUT/monitor$TAG.txt" \
-  2>"$OUT/monitor$TAG.err"
+START_ARGS=()
+[[ -n "$START" ]] && START_ARGS=(--start "$START")
+nice -n 5 "$ULTRA" prx --monitor ${START_ARGS[@]+"${START_ARGS[@]}"} "$OUT/monitor_rx.f32" \
+  >"$OUT/monitor$TAG.txt" 2>"$OUT/monitor$TAG.err"
 
-python3 -I - "$OUT" "$TAG" >"$OUT/monitor_score$TAG.txt" <<'PY'
+python3 -I - "$OUT" "$TAG" "$START" "$REFERENCE" >"$OUT/monitor_score$TAG.txt" <<'PY'
 import collections, json, os, re, sys
 
-out, tag = sys.argv[1], sys.argv[2]
+out, tag, start, reference = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+start_s = float(start) if start else None
 PAD_SEQ = 0xFFFE
 NOT_FRAMES = {"TONE_ACK", "TONE_NACK", "GROUP", "PING"}
 
@@ -100,37 +116,94 @@ def station_frames(station):
 
 line_re = re.compile(r"^\s*(-?[\d.]+) s  (.{18})  (\S+) (\S+) -> (\S+)(.*)$")
 seq_re = re.compile(r" seq (\d+)")
-id_re = re.compile(r"id=([0-9a-f]{16})")
-monitor = []          # (direction, type, seq, fnv, line)
-names = {"ALPHA": "A", "BRAVO": "B"}
-sessions = 0
-monitor_pings = 0
-headerless = []       # a frame with an id but no v2 header (or a line this parser cannot read)
-for line in open(f"{out}/monitor{tag}.txt", encoding="utf-8", errors="replace"):
-    if re.match(r"^\s*-?[\d.]+ s  .{18}  PING", line):
-        monitor_pings += 1
-        continue
-    m = line_re.match(line.rstrip("\n"))
-    i = id_re.search(line)
-    if not m:
-        if i:
-            headerless.append(line.rstrip("\n"))
-        continue
-    typ, frm, to, rest = m.group(3), m.group(4), m.group(5).rstrip(":"), m.group(6)
-    if typ == "session":
-        if "ended:" in rest:
+id_re = re.compile(r" id=([0-9a-f]{16})")
+aid_re = re.compile(r" aid=([0-9a-f]{16})")
+ident_re = re.compile(r"(\?\d+) -> (\?\d+) identified: (\S+) -> (\S+)")
+rekey_re = re.compile(r"rekey id=([0-9a-f]{16}) -> id=([0-9a-f]{16})")
+
+def call_hash(call):
+    # v2::hashCallsign (DJB2 over the upper-case callsign, 24 bits) as a monitor prints it.
+    h = 5381
+    for ch in call.upper():
+        h = (((h << 5) + h) ^ ord(ch)) & 0xFFFFFFFF
+    return "#%06X" % (h & 0xFFFFFF)
+
+names = {"ALPHA": "A", "BRAVO": "B", call_hash("ALPHA"): "A", call_hash("BRAVO"): "B"}
+
+def no_seq(typ):
+    # The seq a monitor prints only where it carries one (gui::monitorFrameSeqMeaningful): DISCONNECT
+    # and the ACK of the close carry the sentinel (not matched by seq); every other type a constant 0.
+    return None if typ in ("DISCONNECT", "ACK") else 0
+
+def parse(path):
+    """(frames, sessions, pings, headerless, placeholder pairs identified, re-keyed ids)."""
+    frames, nsessions, pings, headerless, idents, rekeys = [], 0, 0, [], {}, {}
+    if not os.path.exists(path):
+        return frames, nsessions, pings, headerless, idents, rekeys
+    for line in open(path, encoding="utf-8", errors="replace"):
+        line = line.rstrip("\n")
+        rk = rekey_re.search(line)
+        if rk:
+            rekeys[rk.group(1)] = rk.group(2)
             continue
-        sessions += 1
-        if sessions == 1:  # ALPHA calls BRAVO: the first session's ends name the two stations
-            names.setdefault(frm, "A")
-            names.setdefault(to.split()[0], "B")
-        continue
-    if not i:
-        continue
-    s = seq_re.search(rest)
-    seq = int(s.group(1)) if s else (0 if typ.startswith("CONNECT") else None)
-    direction = names.get(frm, "?") + names.get(to, "?")
-    monitor.append((direction, typ, seq, i.group(1), line.rstrip("\n")))
+        idm = ident_re.search(line)
+        if idm:
+            idents[(idm.group(1), idm.group(2))] = (idm.group(3), idm.group(4))
+            continue
+        if re.match(r"^\s*-?[\d.]+ s  .{18}  PING", line):
+            pings += 1
+            continue
+        m = line_re.match(line)
+        i = id_re.search(line)
+        if not m:
+            if i:
+                headerless.append(line)
+            continue
+        typ, frm, to, rest = m.group(3), m.group(4), m.group(5).rstrip(":"), m.group(6)
+        if typ == "session":
+            if "ended:" in rest:
+                continue
+            nsessions += 1
+            # ALPHA calls BRAVO: the first session heard connecting names the two stations (a
+            # session joined mid-QSO starts with whichever station's frame revealed it).
+            if nsessions == 1 and "(joined" not in rest:
+                names.setdefault(frm, "A")
+                names.setdefault(to.split()[0], "B")
+            continue
+        if not i:
+            continue
+        s = seq_re.search(rest)
+        seq = int(s.group(1)) if s else no_seq(typ)
+        a = aid_re.search(line)
+        frames.append({"t": float(m.group(1)), "type": typ, "from": frm, "to": to, "seq": seq,
+                       "id": i.group(1), "aid": a.group(1) if a else None, "line": line})
+    return frames, nsessions, pings, headerless, idents, rekeys
+
+def direction_of(frm, to):
+    return names.get(frm, "?") + names.get(to, "?")
+
+parsed, sessions, monitor_pings, headerless, idents, rekeys = parse(f"{out}/monitor{tag}.txt")
+ref_by_aid, ref_frames = {}, []
+if reference:
+    ref_frames = parse(f"{out}/monitor{reference}.txt")[0]
+    for f in ref_frames:
+        if f["aid"] and not f["from"].startswith("?"):
+            ref_by_aid.setdefault(f["aid"], (direction_of(f["from"], f["to"]), f["id"]))
+monitor = []          # (direction, type, seq, fnv, line)
+placeholder_ident = placeholder_ref = 0
+for f in parsed:
+    direction, fnv = direction_of(f["from"], f["to"]), f["id"]
+    if f["from"].startswith("?") or f["to"].startswith("?"):
+        pair = idents.get((f["from"], f["to"]))
+        if pair and fnv in rekeys:
+            direction, fnv = direction_of(*pair), rekeys[fnv]
+            placeholder_ident += 1
+        elif f["aid"] in ref_by_aid:
+            direction, fnv = ref_by_aid[f["aid"]]
+            placeholder_ref += 1
+        else:
+            direction = "??"
+    monitor.append((direction, f["type"], f["seq"], fnv, f["line"]))
 
 def sent_data_seqs(station):
     seqs = set()
@@ -216,6 +289,20 @@ env["UNEXPLAINED"] = totals["unexplained"] + env["UNATTRIBUTED_FRAMES"]
 env["MISATTRIBUTED"] = totals["misattributed"]
 env["MONITOR_SESSIONS"] = sessions
 env["PINGS"] = monitor_pings
+env["PLACEHOLDER_IDENTIFIED"] = placeholder_ident
+env["PLACEHOLDER_BY_REFERENCE"] = placeholder_ref
+if reference and start_s is not None:
+    # The reference's frames decoded at or after the start that the late monitor also has (by id,
+    # re-keyed id or address-free id).
+    have = collections.Counter(f[3] for f in monitor)
+    after = [f for f in ref_frames if f["t"] >= start_s and not f["from"].startswith("?")]
+    held = 0
+    for f in after:
+        if have[f["id"]] > 0:
+            have[f["id"]] -= 1
+            held += 1
+    env["REF_AFTER_START"] = len(after)
+    env["REF_AFTER_START_HELD"] = held
 
 print(f"{'dir':3s} {'kind':7s} {'station':>7s} {'monitor':>7s} {'matched':>7s} {'missed':>6s} "
       f"{'resend':>6s} {'sent':>5s} {'unexpl':>6s} {'misattr':>7s}")
@@ -227,6 +314,12 @@ print(f"replay vs live (live_only / replay_only): BRAVO {env['AB_REPLAY_LIVE_ONL
       f"  ALPHA {env['BA_REPLAY_LIVE_ONLY']}/{env['BA_REPLAY_ONLY']}")
 print(f"monitor sessions {sessions}, unattributed frames {env['UNATTRIBUTED_FRAMES']}, PINGs: "
       f"monitor {monitor_pings}, BRAVO decoded {env['AB_STATION_PINGS']}, ALPHA {env['BA_STATION_PINGS']}")
+if placeholder_ident or placeholder_ref:
+    print(f"placeholder frames: {placeholder_ident} identified (re-keyed), {placeholder_ref} by the "
+          f"reference's address-free id")
+if "REF_AFTER_START" in env:
+    print(f"reference frames at or after {start_s:.2f} s: {env['REF_AFTER_START']}, the late monitor "
+          f"has {env['REF_AFTER_START_HELD']}")
 for u in unexplained:
     print("UNEXPLAINED", u)
 for f in monitor:

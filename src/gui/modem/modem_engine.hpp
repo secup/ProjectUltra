@@ -584,6 +584,38 @@ public:
     }
 
 
+    // Monitor mode only (monitor_station.hpp; every station leaves these at their defaults): the
+    // decoders' seed book (INV-MONITOR-SEED-001), CFO prior and foreign-group drop
+    // (StreamingDecoder::setMonitorSeedBook, setMonitorCfoPrior, abandonBurstGroupForMonitor).
+    void setMonitorSeedBook(std::shared_ptr<MonitorSeedBook> book) {
+        monitor_seed_book_ = book;
+        forEachRxDecoder([&](StreamingDecoder* d) { d->setMonitorSeedBook(book); });
+    }
+    void setMonitorCfoPrior(StreamingDecoder::MonitorCfoPrior prior) {
+        monitor_cfo_prior_ = prior;
+        forEachRxDecoder([&](StreamingDecoder* d) { d->setMonitorCfoPrior(prior); });
+    }
+    bool abandonBurstGroupForMonitor(const char* why) {
+        bool dropped = false;
+        forEachRxDecoder([&](StreamingDecoder* d) { dropped = d->abandonBurstGroupForMonitor(why) || dropped; });
+        return dropped;
+    }
+    void setMonitorRungLadder(bool on) {
+        monitor_rung_ladder_ = on;
+        forEachRxDecoder([&](StreamingDecoder* d) { d->setMonitorRungLadder(on); });
+    }
+    StreamingDecoder::MonitorLadderStats monitorLadderStats() {
+        StreamingDecoder::MonitorLadderStats sum;
+        forEachRxDecoder([&](StreamingDecoder* d) {
+            const auto s = d->monitorLadderStats();
+            sum.frames += s.frames;
+            sum.demodulations += s.demodulations;
+            sum.decodes += s.decodes;
+            sum.recovered += s.recovered;
+        });
+        return sum;
+    }
+
 private:
     ModemConfig config_;
     // The OFDM geometry follows the waveform (applyOfdmGeometryFor): OFDM_NARROW runs the
@@ -652,6 +684,9 @@ private:
     fec::SoftCombineBuffer* soft_combine_buffer_ = nullptr;
     uint32_t mcdpsk_local_hash_ = 0;
     uint32_t mcdpsk_peer_hash_ = 0;
+    std::shared_ptr<MonitorSeedBook> monitor_seed_book_;  // monitor only
+    StreamingDecoder::MonitorCfoPrior monitor_cfo_prior_ = StreamingDecoder::MonitorCfoPrior::Station;
+    bool monitor_rung_ladder_ = false;
     bool carrier_ldpc_interleaver_ = false;
     bool carrier_ldpc_interleaver_set_ = false;
     RxWaveformObservedCallback rx_waveform_observed_cb_;

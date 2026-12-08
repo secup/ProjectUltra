@@ -3,6 +3,50 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-MONITOR-FOREIGN-DESCRIPTOR (FIXED 2026-12-07; the mixed-audio gate) — P3 (monitor): a direction receiver adopted the other station's burst group
+A burst descriptor carries no session identity (`kBurstDescriptorIdentity`, `frame_v2.hpp:974`: both hashes empty,
+so INV-DESC-KNOWN-001 can pin them), so a monitor direction receiver decoded the OTHER station's descriptors and
+took their declared group - a station never hears its own. Since the per-direction session CFO
+(INV-MONITOR-CFO-001) that receiver no longer synced the foreign group's members (7 Hz away, certified prior), the
+group never finalized, and its sender's next lone DATA frame was consumed as an unarmed member of it: gate
+`wb_good10_bidi_cfo7` seed 48 (`--cfo-hz 7.3`, listener at 4.1 Hz), BRAVO's reply locked at -7.55 Hz with EVM 6.7 dB
+("Structure lock past the declared group ..." then "[HEADNULL] sync-accepted frame consumed without decode attempt
+(group not armed)").
+**FIXED 2026-12-07:** when any receiver decodes a frame from station S, `MonitorStation::isolateSessionCfo` has every
+followed receiver that does not hear S drop a burst group it holds (`StreamingDecoder::abandonBurstGroupForMonitor`,
+the overflow path's burst reset as a monitor-only call; `ModemEngine::abandonBurstGroupForMonitor` covers both
+dual-listen decoders): the descriptor it took was S's. The station path never calls it (replay corpus IDENTICAL).
+Evidence (same audio, step-4 build vs this one): seed 48 BRAVO's reply 0/1 -> 1/1 (4 foreign groups dropped); of the
+36 mixed-audio runs only this one and the two 500 Hz seeds of BUG-MONITOR-LONE-FRAME-NO-PICK changed (B>A 15/18 ->
+18/18 in all), 0 unexplained, 0 misattributed; replay corpus IDENTICAL.
+
+### BUG-MONITOR-LONE-FRAME-NO-PICK (FIXED 2026-12-07; the mixed-audio gate) — P3 (monitor): a missed CONNECT_ACK left lone DATA frames undecodable
+The connect pick (modulation, rate, codewords) is only in the CONNECT_ACK. Burst groups declare their rung in the
+descriptor, but a lone DATA frame (message traffic) does not; a monitor that lost the CONNECT_ACK to its own fade
+demodulated it at QPSK R1/4 and decoded none: gate `nb_good10_bidi_cfo7` (500 Hz, Good 10 dB, two-way messages)
+seeds 42 and 44, 0 of 4 and 0 of 1 DATA frames per direction.
+Two causes, found in order: the frame was demodulated at the default rung, and - the reason the 500 Hz seeds stayed
+at 0 after the ladder - it was never acquired: the frame-structure search tests the control grid and the data grid
+in use, and QPSK R2/3 rides the 8-symbol grid (a trace showed the monitor's receiver searching through every one of
+ALPHA's four frames at ~15 dB without a lock, while BRAVO locked each one on its data grid).
+**FIXED 2026-12-07:** the rung ladder (monitor-only, `setMonitorRungLadder`; on for a receiver until the follower's
+DataMode action, always on the scouts). Acquisition: the frame-structure search also tests every pilot grid of the
+session ladder (`IWaveform::setStructureLadderPilotSpacings`, set by `StreamingDecoder::syncStructurePriorGridLocked`;
+templates built as a coherent constellation; each grid one more template in the detector's union bound, so its
+false-alarm budget holds). Decode (`StreamingDecoder::recoverLoneFrameAtMonitorRungs`): a receiver that has not heard
+the pick re-demodulates a failed lone frame that has LTS evidence at the session ladder's rungs
+(`coherentRungLocallyEnabled`, each at `receiverRateCommandCandidateCWCount`); rungs sharing a constellation, pilot
+grid and frame length share one demodulation; a CRC decides; a rung that decodes stays in use. Bound per lone frame:
+<= 7 demodulations (+1 restoring the rung in use when nothing decodes) and <= 7 turbo decodes wideband (plus the
+lone-rate retry's same-grid lower rates), <= 10 at 500 Hz. A wideband sender on a fading channel may shorten its
+frame (`recommendCWCountForFading`): such lone frames stay unrecovered.
+Evidence (same audio, step-4 build vs this one): `nb_good10_bidi_cfo7` seed 42 0/4 + 0/1 -> 4/4 + 1/1, seed 44
+0/4 + 0/1 -> 3/4 + 1/1 (ladder: 7 and 6 lone frames, 49 and 41 demodulations, 63 and 50 decodes, 3 and 3
+recovered); the ladder alone (no ladder grids in the structure search) left both at 0 - the monitor's receivers
+never acquired the frames (0 lone frames). Mixed-audio full follow A>B 487 -> 494 / 524, B>A 15 -> 18 / 18; corpus
+gate 264 -> 275 of 281, 0 false; replay corpus IDENTICAL. CTest `MonitorStation` "ladder": a wideband 16QAM R2/3 and
+a 500 Hz QPSK R2/3 lone frame at a receiver never told the pick (4 demodulations / 4 decodes and 6 / 8).
+
 ### BUG-MONITOR-CROSS-DIRECTION-CFO (FIXED 2026-12-07; the monitor's mixed-audio gate) — P3 (monitor): a direction receiver took the other station's CFO
 A monitor's direction receiver hears both ends of the session; every CFO rule assumes a receiver hears only its
 peer. On the gate (listener at its own dial: ALPHA -0.45 Hz, BRAVO -7.75 Hz) the other station's chirps voted in the

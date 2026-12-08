@@ -5,9 +5,12 @@
 
 #include "fec/soft_combine.hpp"
 #include "gui/modem/modem_engine.hpp"
+#include "gui/modem/monitor_seed_book.hpp"
 #include "protocol/connection.hpp"
 #include "protocol/connection_policy.hpp"
+#include "protocol/ofdm_data_frame.hpp"
 #include "protocol/selective_repeat_arq.hpp"
+#include "protocol/selective_repeat_arq_policy.hpp"
 #include "ultra/logging.hpp"
 
 #include <algorithm>
@@ -382,6 +385,29 @@ std::vector<SessionFollower::Command> SessionFollower::onConnectAck(const Heard&
     return out;
 }
 
+std::vector<SessionFollower::Command> SessionFollower::onJoin(const Heard& f, WaveformMode waveform) {
+    std::vector<Command> out;
+    if (have_receiver_[kHearsInitiator] || have_receiver_[kHearsResponder]) return out;
+    joined_ = true;
+    established_ = true;  // the session already carries traffic
+    last_heard_ms_ = std::max(last_heard_ms_, f.t_ms);
+    waveform_ = waveform;
+    narrowband_ = waveform == WaveformMode::OFDM_NARROW;
+    // PHY_MASK_V1: both ends advertise it on every build since the capability exists
+    // (ConnectionConfig::mode_capabilities); the CONNECT that would say so was not heard.
+    phy_mask_ = protocol::hasPhyMaskV1Capability(protocol::ConnectionConfig{}.mode_capabilities);
+    for (int d = 0; d < 2; ++d) {
+        out.push_back(receiverFor(d, false));
+        have_receiver_[d] = true;
+        out.push_back(applyCmd(d, waveformAction(waveform_)));
+        out.push_back(applyCmd(d, phyMaskAction(phy_mask_)));
+        out.push_back(applyCmd(d, stateAction(ConnectionState::CONNECTED)));
+        out.push_back(applyCmd(d, handshakeConfirmedAction()));
+        connected_[d] = true;
+    }
+    return out;
+}
+
 std::vector<SessionFollower::Command> SessionFollower::onFrame(const Heard& f) {
     std::vector<Command> out;
     if (ended_) return out;
@@ -471,6 +497,7 @@ struct MonitorStation::Receiver {
     int id = 0;
     std::string label;
     bool idle = true;
+    bool scout = false;
     fec::SoftCombineBuffer harq;  // a station hands its modem the connection's chase buffer
     ModemEngine modem;
     std::vector<Report> reports;
@@ -478,16 +505,56 @@ struct MonitorStation::Receiver {
     // A direction receiver's session CFO state after its connect or its own sender's last frame
     // any receiver decoded (isolateSessionCfo); unset until it is connected.
     std::optional<ModemEngine::SessionCfoState> cfo_checkpoint;
+    // A scout's seed book (INV-MONITOR-SEED-001); null on every other receiver.
+    std::shared_ptr<MonitorSeedBook> book;
+};
+
+// A frame of a direction the monitor does not know yet: a seed candidate's frame, held until the
+// seed is confirmed (never shown before).
+struct MonitorStation::HeldFrame {
+    MonitorSeedBook::Candidate c;
+    int64_t t_ms = 0;
+    Receiver* by = nullptr;  // only for the report's receiver label (a scout: never freed)
+};
+
+struct MonitorStation::PendingSeed {
+    uint32_t seed = 0;
+    std::vector<HeldFrame> frames;
+    int64_t last_ms = 0;
 };
 
 namespace {
 constexpr size_t kSampleRate = 48000;
+
+// Joining mid-QSO: memory bounds (not channel quantities). A frequency carries a few sessions at
+// once; each pending seed holds at most one sender window of distinct frames.
+constexpr size_t kMaxPendingSeeds = 32;
+constexpr size_t kMaxHeldFramesPerSeed = static_cast<size_t>(
+    protocol::selective_repeat_arq_policy::kMaxWindow);
+constexpr size_t kMaxAnonymousDirections = 32;
+constexpr size_t kMaxHeardPairs = 64;
+
+uint64_t mix64(uint64_t x) {
+    x += 0x9E3779B97F4A7C15ull;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+    return x ^ (x >> 31);
 }
+
+std::pair<uint32_t, uint32_t> orderedPair(uint32_t a, uint32_t b) {
+    return a < b ? std::make_pair(a, b) : std::make_pair(b, a);
+}
+}  // namespace
 
 MonitorStation::MonitorStation() : MonitorStation(Options{}) {}
 
-MonitorStation::MonitorStation(const Options& options) : events_(options.event_capacity) {
+MonitorStation::MonitorStation(const Options& options)
+    : events_(options.event_capacity), options_(options) {
     idle_ = makeReceiver("idle");
+    if (options_.join_mid_qso) {
+        scouts_[0] = makeScout(WaveformMode::OFDM_CHIRP);
+        scouts_[1] = makeScout(WaveformMode::OFDM_NARROW);
+    }
 }
 
 MonitorStation::~MonitorStation() = default;
@@ -498,6 +565,7 @@ int64_t MonitorStation::audioTimeMs() const {
 
 size_t MonitorStation::receiverCount() const {
     size_t n = idle_ ? 1 : 0;
+    for (const auto& s : scouts_) n += s ? 1 : 0;
     for (const auto& s : sessions_) {
         for (const auto& r : s.rx) n += r ? 1 : 0;
     }
@@ -505,6 +573,10 @@ size_t MonitorStation::receiverCount() const {
 }
 
 std::string MonitorStation::nameOf(uint32_t hash) const {
+    auto id = identified_.find(hash);
+    if (id != identified_.end()) return nameOf(id->second);
+    auto ph = placeholders_.find(hash);
+    if (ph != placeholders_.end()) return "?" + std::to_string(ph->second);
     auto it = names_.find(hash);
     if (it != names_.end()) return it->second;
     char buf[16];
@@ -579,6 +651,33 @@ std::unique_ptr<MonitorStation::Receiver> MonitorStation::makeReceiver(const std
     return rx;
 }
 
+// A scout (joining mid-QSO, INV-MONITOR-SEED-001): a receiver connected on `waveform` with no
+// session - the state of a station's receiver in some session, minus the addresses. It decodes
+// every session's control frames (v2 headers, no address in the CRC), every group's descriptor
+// (descriptors carry no identity), and compact DATA frames against its seed book, solving the seed
+// of the frames none verifies. It hears every transmitter on purpose: no CFO is certified across
+// frames (MonitorCfoPrior::Always: each frame's LTS pair reads its own offset). The wideband scout
+// runs dual-listen like any wideband session receiver: its MC-DPSK decoder hears MC-DPSK control
+// frames too.
+std::unique_ptr<MonitorStation::Receiver> MonitorStation::makeScout(WaveformMode waveform) {
+    auto rx = makeReceiver(waveform == WaveformMode::OFDM_NARROW ? "scout 500 Hz" : "scout");
+    rx->idle = false;
+    rx->scout = true;
+    rx->book = std::make_shared<MonitorSeedBook>();
+    const StationAddresses none{};
+    applyStationAction(rx->modem, waveformAction(waveform), none);
+    applyStationAction(
+        rx->modem,
+        phyMaskAction(protocol::hasPhyMaskV1Capability(protocol::ConnectionConfig{}.mode_capabilities)),
+        none);
+    applyStationAction(rx->modem, stateAction(ConnectionState::CONNECTED), none);
+    applyStationAction(rx->modem, handshakeConfirmedAction(), none);
+    rx->modem.setMonitorCfoPrior(StreamingDecoder::MonitorCfoPrior::Always);
+    rx->modem.setMonitorSeedBook(rx->book);
+    rx->modem.setMonitorRungLadder(true);  // no session: no rung known
+    return rx;
+}
+
 MonitorStation::Followed* MonitorStation::findSession(uint32_t a, uint32_t b) {
     for (auto& s : sessions_) {
         if (!s.follower->ended() && s.follower->involves(a, b)) return &s;
@@ -606,6 +705,7 @@ void MonitorStation::startSession(uint32_t initiator, uint32_t responder, int64_
 void MonitorStation::endSession(Followed& session, int64_t t_ms, const std::string& reason) {
     SessionFollower& f = *session.follower;
     if (!f.ended()) f.end(t_ms, reason);
+    ended_[orderedPair(f.initiator(), f.responder())] = f.endTimeMs();
     MonitorEvent ev;
     ev.kind = MonitorEvent::Kind::SessionEnd;
     ev.t_ms = f.endTimeMs();
@@ -634,6 +734,9 @@ void MonitorStation::applyCommands(Followed& session,
                     slot->idle = false;
                     slot->label = label;
                     idle_ = makeReceiver("idle");
+                    // Until the connect pick is heard (a DataMode action), a lone frame's rung
+                    // is unknown (BUG-MONITOR-LONE-FRAME-NO-PICK): the decoder's rung ladder.
+                    slot->modem.setMonitorRungLadder(true);
                     break;
                 }
                 [[fallthrough]];
@@ -641,11 +744,21 @@ void MonitorStation::applyCommands(Followed& session,
                 if (!slot) {
                     slot = makeReceiver(label);
                     slot->idle = false;
+                    slot->modem.setMonitorRungLadder(true);
                 }
                 break;
             case SessionFollower::Command::Kind::Apply:
                 if (slot) {
+                    // A direction receiver that never heard its sender's chirp (created fresh,
+                    // or joined mid-QSO) has no CFO reference: its LTS pair reads the sender's
+                    // offset over its whole unambiguous range (setMonitorCfoPrior). One adopted
+                    // from the idle receiver keeps the handshake chirp's reference, unchanged.
+                    slot->modem.setMonitorCfoPrior(
+                        StreamingDecoder::MonitorCfoPrior::WithoutReference);
                     applyStationAction(slot->modem, c.action, f.addresses(c.direction));
+                    if (c.action.kind == StationAction::Kind::DataMode) {
+                        slot->modem.setMonitorRungLadder(false);  // the pick is known
+                    }
                     // Connected: the session CFO its connect seeded is its own sender's (the
                     // handshake frame's CFO) - the state isolateSessionCfo returns it to.
                     if (c.action.kind == StationAction::Kind::ConnectionState &&
@@ -671,8 +784,11 @@ void MonitorStation::applyCommands(Followed& session,
 // holds what the sender's own chirps and frames taught it - and every other followed receiver goes
 // back to its checkpoint, dropping what that transmission taught it (the control frames it decoded,
 // the chirps it pooled). Audio no receiver decodes (a tone ACK, a frame lost to a fade) names no
-// one and changes nothing here. Not covered: the burst group a foreign descriptor declared
-// (BUG-MONITOR-FOREIGN-DESCRIPTOR).
+// one and changes nothing here.
+// The burst group too (BUG-MONITOR-FOREIGN-DESCRIPTOR, 2026-12-08): a descriptor carries no
+// identity, so every direction receiver takes the group the transmitting station declared; the
+// receivers that do not hear that station drop it (abandonBurstGroupForMonitor) - held, it would
+// swallow their own sender's next lone frame as an unarmed member.
 void MonitorStation::isolateSessionCfo(uint32_t src) {
     for (auto& s : sessions_) {
         if (s.follower->ended()) continue;
@@ -684,6 +800,12 @@ void MonitorStation::isolateSessionCfo(uint32_t src) {
                 r->cfo_checkpoint = r->modem.sessionCfoState();
             } else {
                 r->modem.restoreSessionCfoState(*r->cfo_checkpoint);
+                char why[64];
+                std::snprintf(why, sizeof(why), "a frame from #%06X decoded",
+                              static_cast<unsigned>(src & 0xFFFFFFu));
+                if (r->modem.abandonBurstGroupForMonitor(why)) {
+                    ++join_stats_.foreign_groups_dropped;
+                }
             }
             const auto& slot0 = r->cfo_checkpoint->decoders[0];
             LOG_MODEM(DEBUG, "[monitor] rx%d %s: frame from #%06X -> %s (session CFO %.2f Hz%s)",
@@ -717,6 +839,342 @@ void MonitorStation::expireDuplicateMemory() {
     }
 }
 
+// ----------------------------------------------------------------------------------------------
+// Joining mid-QSO (INV-MONITOR-SEED-001, docs/MONITOR_MODE_DESIGN_2026_12_07.md "Step 5")
+// ----------------------------------------------------------------------------------------------
+
+// A frame that names two stations on the air (its v2 header: control frames, a v2-layout DATA
+// frame) and belongs to no followed session: the monitor joins their session. Not the handshake
+// (its own path), not a descriptor (sent with an empty identity, kBurstDescriptorIdentity), not a
+// broadcast, and never a DATA frame rebuilt with placeholder addresses.
+bool MonitorStation::joinable(const v2::HeaderInfo& header) const {
+    if (!options_.join_mid_qso || !header.valid) return false;
+    if (isHandshakeFrame(header.type) || header.type == v2::FrameType::BURST_HEADER ||
+        header.type == v2::FrameType::BEACON || header.type == v2::FrameType::PING ||
+        header.type == v2::FrameType::PONG) {
+        return false;
+    }
+    if (!v2::isAssignableCallsignHash(header.src_hash) ||
+        !v2::isAssignableCallsignHash(header.dst_hash) || header.src_hash == header.dst_hash) {
+        return false;
+    }
+    return !isPlaceholder(header.src_hash) && !isPlaceholder(header.dst_hash);
+}
+
+// The waveform a joined session's receivers start on, from the frame that revealed it: a frame heard
+// on the 500 Hz scout or on a 500 Hz chirp is a 500 Hz session's (it runs OFDM_NARROW once
+// connected); a wideband frame's own waveform otherwise (a wideband session receiver is
+// dual-listen: it hears the other wideband waveform beside it).
+WaveformMode MonitorStation::sessionWaveformOf(const Receiver* by, const Report& rep) const {
+    if (by == scouts_[1].get() || rep.narrowband_call || rep.waveform == WaveformMode::OFDM_NARROW) {
+        return WaveformMode::OFDM_NARROW;
+    }
+    return rep.waveform == WaveformMode::MC_DPSK ? WaveformMode::MC_DPSK : WaveformMode::OFDM_CHIRP;
+}
+
+// A session that ended moments ago still repeats its close (the DISCONNECT and its ACK, for up to
+// the close's hard timeout): those frames must not open it again.
+bool MonitorStation::recentlyEnded(uint32_t a, uint32_t b, int64_t t_ms) const {
+    auto it = ended_.find(orderedPair(a, b));
+    if (it == ended_.end()) return false;
+    return t_ms - it->second <=
+           static_cast<int64_t>(protocol::ConnectionConfig{}.disconnect_timeout_ms);
+}
+
+MonitorStation::Followed* MonitorStation::joinSession(uint32_t src, uint32_t dst,
+                                                      WaveformMode waveform,
+                                                      const SessionFollower::Heard& heard,
+                                                      int64_t t_ms) {
+    Followed s;
+    s.follower = std::make_unique<SessionFollower>(src, dst, t_ms);
+    sessions_.push_back(std::move(s));
+    Followed* session = &sessions_.back();
+    ++join_stats_.joins;
+    MonitorEvent ev;
+    ev.kind = MonitorEvent::Kind::SessionStart;
+    ev.t_ms = t_ms;
+    ev.joined = true;
+    ev.from_hash = src;
+    ev.to_hash = dst;
+    ev.from = nameOf(src);
+    ev.to = nameOf(dst);
+    ev.summary = "session " + ev.from + " -> " + ev.to + " (joined mid-QSO, " +
+                 protocol::waveformModeToString(waveform) + ")";
+    emit(std::move(ev));
+    applyCommands(*session, session->follower->onJoin(heard, waveform), nullptr);
+    return session;
+}
+
+void MonitorStation::notePairHeard(uint32_t src, uint32_t dst, int64_t t_ms) {
+    if (!v2::isAssignableCallsignHash(src) || !v2::isAssignableCallsignHash(dst) || src == dst ||
+        isPlaceholder(src) || isPlaceholder(dst)) {
+        return;
+    }
+    bool known = false;
+    for (auto& p : heard_pairs_) {
+        if (orderedPair(p.src, p.dst) == orderedPair(src, dst)) {
+            p.t_ms = t_ms;
+            known = true;
+        }
+    }
+    if (!known) {
+        if (heard_pairs_.size() >= kMaxHeardPairs) {
+            heard_pairs_.erase(std::min_element(
+                heard_pairs_.begin(), heard_pairs_.end(),
+                [](const HeardPair& a, const HeardPair& b) { return a.t_ms < b.t_ms; }));
+        }
+        heard_pairs_.push_back(HeardPair{src, dst, t_ms});
+    }
+    identifyPair(src, dst, t_ms);
+}
+
+// The pair (a, b) was named on the air: a direction known by its seed alone whose seed is the
+// pair's (either way) is theirs (Identified), and a pending candidate whose seed is the pair's is
+// confirmed by it (a 32-bit match; its frames are released with the stations' addresses).
+void MonitorStation::identifyPair(uint32_t a, uint32_t b, int64_t t_ms) {
+    (void)t_ms;
+    const uint32_t ab = protocol::ofdm_frame::sessionCrcSeed(a, b);
+    const uint32_t ba = protocol::ofdm_frame::sessionCrcSeed(b, a);
+    for (auto it = anonymous_.begin(); it != anonymous_.end();) {
+        if (it->seed != ab && it->seed != ba) {
+            ++it;
+            continue;
+        }
+        const uint32_t src = it->seed == ab ? a : b;
+        const uint32_t dst = it->seed == ab ? b : a;
+        MonitorEvent ev;
+        ev.kind = MonitorEvent::Kind::Identified;
+        ev.t_ms = audioTimeMs();
+        ev.alias_from_hash = it->src;
+        ev.alias_to_hash = it->dst;
+        ev.alias_from = nameOf(it->src);
+        ev.alias_to = nameOf(it->dst);
+        identified_[it->src] = src;
+        identified_[it->dst] = dst;
+        ev.from_hash = src;
+        ev.to_hash = dst;
+        ev.from = nameOf(src);
+        ev.to = nameOf(dst);
+        ev.summary = ev.alias_from + " -> " + ev.alias_to + " identified: " + ev.from + " -> " +
+                     ev.to;
+        ++join_stats_.identified;
+        emit(std::move(ev));
+        it = anonymous_.erase(it);
+    }
+    for (size_t i = 0; i < pending_.size();) {
+        PendingSeed& p = *pending_[i];
+        if (p.seed != ab && p.seed != ba) {
+            ++i;
+            continue;
+        }
+        ++join_stats_.seeds_by_pair;
+        auto held = std::move(pending_[i]);
+        pending_.erase(pending_.begin() + static_cast<std::ptrdiff_t>(i));
+        releaseHeld(*held, held->seed == ab ? a : b, held->seed == ab ? b : a);
+    }
+}
+
+// The held frames of a confirmed seed, in the order heard, as the decoder would have delivered
+// them with the direction's addresses (real, or placeholders).
+void MonitorStation::releaseHeld(PendingSeed& pending, uint32_t src, uint32_t dst) {
+    for (HeldFrame& h : pending.frames) {
+        Report rep;
+        rep.data = protocol::ofdm_frame::rebuildFrame(h.c.info, h.c.header, h.c.cw_count, src, dst);
+        rep.t_ms = h.t_ms;
+        rep.snr_db = h.c.snr_db;
+        rep.cfo_hz = h.c.cfo_hz;
+        rep.waveform = h.c.waveform;
+        rep.modulation = h.c.modulation;
+        rep.code_rate = h.c.rate;
+        rep.burst_index = h.c.burst_index;
+        // Held audio is in the past: no CFO isolation from it (isolateSessionCfo acts on the
+        // transmission just heard).
+        handleReport(h.by, rep, /*isolate=*/false);
+    }
+    pending.frames.clear();
+}
+
+// A seed candidate a scout solved (MonitorSeedBook). What it proves, in order:
+//  1. its seed is a direction the monitor already knows (the book changed after the decode): it
+//     verified with that seed's full CRC-32C - a frame of that direction;
+//  2. its seed is sessionCrcSeed of a pair of stations heard together on the air (both orders):
+//     a 32-bit match among at most 2 x kMaxHeardPairs hypotheses - the pair's frame (and their
+//     session is joined if it is not followed);
+//  3. another candidate held for the same seed carries a different sequence number: two frames,
+//     each verifying the seed by its full CRC-32C and its own header CRC-16, from two different
+//     transmissions (a re-decode of the same air cannot differ in seq) - a direction known by its
+//     seed alone, its frames shown with placeholder addresses until a pair is heard;
+//  4. else it is held (never shown) until one of the above, or it expires.
+void MonitorStation::noteSeedCandidate(Receiver* by, int64_t t_ms) {
+    for (MonitorSeedBook::Candidate& c : by->book->takeCandidates()) {
+        ++join_stats_.candidates;
+        LOG_MODEM(DEBUG, "[monitor] %s: seed candidate %08X seq %u (%u bytes, %s %s cw=%d)",
+                  by->label.c_str(), static_cast<unsigned>(c.seed),
+                  static_cast<unsigned>(c.header.seq), static_cast<unsigned>(c.header.length),
+                  modulationToString(c.modulation), codeRateToString(c.rate), c.cw_count);
+        HeldFrame held{std::move(c), t_ms, by};
+        const uint32_t seed = held.c.seed;
+        // 1. A known direction.
+        bool done = false;
+        for (auto& a : anonymous_) {
+            if (a.seed == seed) {
+                PendingSeed one;
+                one.frames.push_back(std::move(held));
+                a.last_ms = t_ms;
+                releaseHeld(one, a.src, a.dst);
+                done = true;
+                break;
+            }
+        }
+        if (done) continue;
+        for (auto& s : sessions_) {
+            if (s.follower->ended()) continue;
+            const uint32_t i = s.follower->initiator(), r = s.follower->responder();
+            for (const auto& dir : {std::make_pair(i, r), std::make_pair(r, i)}) {
+                if (!done && protocol::ofdm_frame::sessionCrcSeed(dir.first, dir.second) == seed) {
+                    PendingSeed one;
+                    one.frames.push_back(std::move(held));
+                    releaseHeld(one, dir.first, dir.second);
+                    done = true;
+                }
+            }
+            if (done) break;
+        }
+        if (done) continue;
+        // 2. A pair heard together.
+        for (const auto& p : heard_pairs_) {
+            for (const auto& dir : {std::make_pair(p.src, p.dst), std::make_pair(p.dst, p.src)}) {
+                if (done || protocol::ofdm_frame::sessionCrcSeed(dir.first, dir.second) != seed) {
+                    continue;
+                }
+                ++join_stats_.seeds_by_pair;
+                if (!findSession(dir.first, dir.second) &&
+                    !recentlyEnded(dir.first, dir.second, t_ms)) {
+                    SessionFollower::Heard heard;
+                    heard.t_ms = t_ms;
+                    heard.type = v2::FrameType::DATA;
+                    heard.src_hash = dir.first;
+                    heard.dst_hash = dir.second;
+                    heard.seq = held.c.header.seq;
+                    joinSession(dir.first, dir.second,
+                                held.c.waveform == WaveformMode::OFDM_NARROW
+                                    ? WaveformMode::OFDM_NARROW
+                                    : WaveformMode::OFDM_CHIRP,
+                                heard, t_ms);
+                }
+                PendingSeed one;
+                one.frames.push_back(std::move(held));
+                releaseHeld(one, dir.first, dir.second);
+                done = true;
+            }
+            if (done) break;
+        }
+        if (done) continue;
+        // 3. A second frame of a pending seed.
+        PendingSeed* pending = nullptr;
+        size_t pending_index = 0;
+        for (size_t i = 0; i < pending_.size(); ++i) {
+            if (pending_[i]->seed == seed) {
+                pending = pending_[i].get();
+                pending_index = i;
+                break;
+            }
+        }
+        if (pending) {
+            pending->last_ms = t_ms;
+            bool other_seq = false;
+            bool same_frame = false;
+            for (const HeldFrame& h : pending->frames) {
+                if (h.c.header.seq != held.c.header.seq) other_seq = true;
+                if (h.c.info == held.c.info) same_frame = true;
+            }
+            if (!same_frame && pending->frames.size() < kMaxHeldFramesPerSeed) {
+                pending->frames.push_back(std::move(held));
+            }
+            if (!other_seq) continue;
+            // Confirmed by seed alone: placeholder addresses, never a heard hash.
+            ++join_stats_.seeds_confirmed;
+            SeedDirection dir;
+            dir.seed = seed;
+            dir.last_ms = t_ms;
+            uint64_t state = (static_cast<uint64_t>(seed) << 8) ^ 0x4D4F4E49544F52ull;  // "MONITOR"
+            auto draw = [&]() {
+                for (;;) {
+                    state = mix64(state);
+                    const uint32_t h = static_cast<uint32_t>(state & 0xFFFFFFu);
+                    bool heard = names_.count(h) != 0 || isPlaceholder(h);
+                    for (const auto& p : heard_pairs_) heard = heard || p.src == h || p.dst == h;
+                    for (const auto& s : sessions_) {
+                        heard = heard || s.follower->initiator() == h || s.follower->responder() == h;
+                    }
+                    if (v2::isAssignableCallsignHash(h) && !heard) return h;
+                }
+            };
+            dir.src = draw();
+            placeholders_[dir.src] = next_placeholder_++;
+            dir.dst = draw();
+            placeholders_[dir.dst] = next_placeholder_++;
+            if (anonymous_.size() >= kMaxAnonymousDirections) {
+                anonymous_.erase(std::min_element(
+                    anonymous_.begin(), anonymous_.end(),
+                    [](const SeedDirection& x, const SeedDirection& y) { return x.last_ms < y.last_ms; }));
+            }
+            anonymous_.push_back(dir);
+            auto confirmed = std::move(pending_[pending_index]);
+            pending_.erase(pending_.begin() + static_cast<std::ptrdiff_t>(pending_index));
+            LOG_MODEM(INFO, "[monitor] seed %08X confirmed by two frames: %s -> %s (joined by "
+                      "seed; addresses unknown until a control frame names them)",
+                      static_cast<unsigned>(seed), nameOf(dir.src).c_str(), nameOf(dir.dst).c_str());
+            releaseHeld(*confirmed, dir.src, dir.dst);
+            continue;
+        }
+        // 4. Held.
+        if (pending_.size() >= kMaxPendingSeeds) {
+            pending_.erase(std::min_element(
+                pending_.begin(), pending_.end(),
+                [](const auto& x, const auto& y) { return x->last_ms < y->last_ms; }));
+        }
+        auto p = std::make_unique<PendingSeed>();
+        p->seed = seed;
+        p->last_ms = t_ms;
+        p->frames.push_back(std::move(held));
+        pending_.push_back(std::move(p));
+    }
+}
+
+// The scouts' books: every direction the monitor knows - both directions of each followed session
+// (real addresses) and the directions known by seed alone (placeholders). Solving stays on.
+void MonitorStation::refreshSeedBooks() {
+    std::vector<protocol::ofdm_frame::SeedHypothesis> hyps;
+    for (const auto& s : sessions_) {
+        if (s.follower->ended()) continue;
+        const uint32_t i = s.follower->initiator(), r = s.follower->responder();
+        hyps.push_back({protocol::ofdm_frame::sessionCrcSeed(i, r), i, r});
+        hyps.push_back({protocol::ofdm_frame::sessionCrcSeed(r, i), r, i});
+    }
+    for (const auto& a : anonymous_) hyps.push_back({a.seed, a.src, a.dst});
+    for (auto& s : scouts_) {
+        if (s && s->book) s->book->setHypotheses(hyps, /*solve=*/true);
+    }
+}
+
+// Pending seeds and directions known by seed alone live as long as a session can stay silent and
+// still be alive (SessionFollower::longestSilenceHorizonMs); a closed session's pair as long as
+// its close repeats.
+void MonitorStation::expireJoinState(int64_t t_ms) {
+    static const int64_t horizon = SessionFollower::longestSilenceHorizonMs();
+    pending_.erase(std::remove_if(pending_.begin(), pending_.end(),
+                                  [&](const auto& p) { return t_ms - p->last_ms > horizon; }),
+                   pending_.end());
+    anonymous_.erase(std::remove_if(anonymous_.begin(), anonymous_.end(),
+                                    [&](const SeedDirection& a) { return t_ms - a.last_ms > horizon; }),
+                     anonymous_.end());
+    const int64_t close = static_cast<int64_t>(protocol::ConnectionConfig{}.disconnect_timeout_ms);
+    for (auto it = ended_.begin(); it != ended_.end();) {
+        it = t_ms - it->second > close ? ended_.erase(it) : std::next(it);
+    }
+}
+
 namespace {
 
 std::string printablePreview(const Bytes& payload, size_t max_chars) {
@@ -731,7 +1189,7 @@ std::string printablePreview(const Bytes& payload, size_t max_chars) {
 
 }  // namespace
 
-void MonitorStation::handleReport(Receiver* by, Report& rep) {
+void MonitorStation::handleReport(Receiver* by, Report& rep, bool isolate) {
     MonitorEvent ev;
     ev.t_ms = rep.t_ms;
     ev.receiver = by->label;
@@ -751,7 +1209,7 @@ void MonitorStation::handleReport(Receiver* by, Report& rep) {
     if (header.valid && v2::isOFDMBurstPadHeader(header)) return;  // a burst's padding member
     // Every receiver's decode names the sender, the repeats of a frame included (the event is
     // reported once; the CFO knowledge is per receiver).
-    if (header.valid) isolateSessionCfo(header.src_hash);
+    if (header.valid && isolate) isolateSessionCfo(header.src_hash);
     ev.kind = MonitorEvent::Kind::Frame;
     ev.has_mode = true;
     ev.waveform = rep.waveform;
@@ -774,6 +1232,9 @@ void MonitorStation::handleReport(Receiver* by, Report& rep) {
     ev.from_hash = header.src_hash;
     ev.to_hash = header.dst_hash;
     ev.payload_bytes = header.payload_len;
+    for (auto& a : anonymous_) {
+        if (a.src == header.src_hash && a.dst == header.dst_hash) a.last_ms = rep.t_ms;
+    }
 
     // Names first: a CONNECT / CONNECT_ACK carries its sender's full callsign.
     std::optional<v2::ConnectFrame> connect;
@@ -785,8 +1246,15 @@ void MonitorStation::handleReport(Receiver* by, Report& rep) {
         }
     }
 
+    // A pair named on the air (never a placeholder pair) may own a direction known by its seed
+    // alone, or held seed candidates: identified first (Identified, and the held frames released -
+    // older audio than this frame), so that what was shown under placeholders moves to the pair
+    // before their session is joined.
+    if (options_.join_mid_qso) notePairHeard(header.src_hash, header.dst_hash, rep.t_ms);
+
     // The session it belongs to: a CONNECT opens one (a new CONNECT between two stations whose
-    // session has carried data is a new session), a CONNECT_ACK opens one whose CONNECT was missed.
+    // session has carried data is a new session), a CONNECT_ACK opens one whose CONNECT was missed,
+    // and (joining mid-QSO) any other frame that names two stations on the air opens theirs.
     Followed* session = findSession(header.src_hash, header.dst_hash);
     if (header.type == v2::FrameType::CONNECT && session && session->follower->established()) {
         endSession(*session, rep.t_ms, "a new CONNECT");
@@ -799,16 +1267,21 @@ void MonitorStation::handleReport(Receiver* by, Report& rep) {
                      connect_frame ? header.dst_hash : header.src_hash, rep.t_ms);
         session = &sessions_.back();
     }
+    SessionFollower::Heard heard;
+    heard.t_ms = rep.t_ms;
+    heard.type = header.type;
+    heard.src_hash = header.src_hash;
+    heard.dst_hash = header.dst_hash;
+    heard.seq = header.seq;
+    heard.connect = connect;
+    heard.narrowband_call = rep.narrowband_call;
+    heard.decoded_by_idle = by == idle_.get();
+    if (!session && joinable(header) &&
+        !recentlyEnded(header.src_hash, header.dst_hash, rep.t_ms)) {
+        session = joinSession(header.src_hash, header.dst_hash, sessionWaveformOf(by, rep), heard,
+                              rep.t_ms);
+    }
     if (session) {
-        SessionFollower::Heard heard;
-        heard.t_ms = rep.t_ms;
-        heard.type = header.type;
-        heard.src_hash = header.src_hash;
-        heard.dst_hash = header.dst_hash;
-        heard.seq = header.seq;
-        heard.connect = connect;
-        heard.narrowband_call = rep.narrowband_call;
-        heard.decoded_by_idle = by == idle_.get();
         const bool was_ended = session->follower->ended();
         applyCommands(*session, session->follower->onFrame(heard), by);
         if (!was_ended && session->follower->ended()) {
@@ -840,7 +1313,7 @@ void MonitorStation::handleReport(Receiver* by, Report& rep) {
             s += " seq " + std::to_string(header.seq) + ", " + std::to_string(df->payload.size()) +
                  " bytes: \"" + printablePreview(df->payload, 32) + "\"";
         }
-    } else if (!isHandshakeFrame(header.type)) {
+    } else if (monitorFrameSeqMeaningful(header.type, header.seq)) {
         s += " seq " + std::to_string(header.seq);
     }
     ev.summary = std::move(s);
@@ -852,6 +1325,9 @@ void MonitorStation::feedAudio(const float* samples, size_t count) {
     // (never inside a decoder's callback: a station action reconfigures the decoders).
     std::vector<Receiver*> receivers;
     receivers.push_back(idle_.get());
+    for (auto& s : scouts_) {
+        if (s) receivers.push_back(s.get());
+    }
     for (auto& s : sessions_) {
         for (auto& r : s.rx) {
             if (r) receivers.push_back(r.get());
@@ -876,22 +1352,66 @@ void MonitorStation::feedAudio(const float* samples, size_t count) {
             handleReport(r, rep);
         }
     }
+    // Seed candidates after the frames (a control frame decoded in this block may name their pair).
+    for (auto& s : scouts_) {
+        if (s && s->book) noteSeedCandidate(s.get(), now);
+    }
     for (auto& s : sessions_) {
         const bool was_ended = s.follower->ended();
         s.follower->onTime(now);
         if (!was_ended && s.follower->ended()) endSession(s, now, s.follower->endReason());
     }
-    // Ended sessions free their receivers.
+    // Ended sessions free their receivers (their rung-ladder counts kept).
+    for (const auto& s : sessions_) {
+        if (!s.follower->ended()) continue;
+        for (const auto& r : s.rx) {
+            if (!r) continue;
+            const auto l = r->modem.monitorLadderStats();
+            join_stats_.ladder_frames += l.frames;
+            join_stats_.ladder_demodulations += l.demodulations;
+            join_stats_.ladder_decodes += l.decodes;
+            join_stats_.ladder_recovered += l.recovered;
+        }
+    }
     sessions_.erase(std::remove_if(sessions_.begin(), sessions_.end(),
                                    [](const Followed& s) { return s.follower->ended(); }),
                     sessions_.end());
     expireDuplicateMemory();
+    if (options_.join_mid_qso) {
+        expireJoinState(now);
+        refreshSeedBooks();
+    }
+}
+
+MonitorStation::JoinStats MonitorStation::joinStats() {
+    JoinStats out = join_stats_;
+    auto add = [&](Receiver* r) {
+        if (!r) return;
+        const auto l = r->modem.monitorLadderStats();
+        out.ladder_frames += l.frames;
+        out.ladder_demodulations += l.demodulations;
+        out.ladder_decodes += l.decodes;
+        out.ladder_recovered += l.recovered;
+    };
+    for (auto& s : scouts_) add(s.get());
+    for (auto& s : sessions_) {
+        for (auto& r : s.rx) add(r.get());
+    }
+    return out;
 }
 
 void MonitorStation::finish() {
     const int64_t now = audioTimeMs();
     for (auto& s : sessions_) {
         if (!s.follower->ended()) endSession(s, now, "end of audio");
+        for (const auto& r : s.rx) {
+            if (!r) continue;
+            const auto l = r->modem.monitorLadderStats();
+            join_stats_.ladder_frames += l.frames;
+            join_stats_.ladder_demodulations += l.demodulations;
+            join_stats_.ladder_decodes += l.decodes;
+            join_stats_.ladder_recovered += l.recovered;
+        }
     }
     sessions_.clear();
 }

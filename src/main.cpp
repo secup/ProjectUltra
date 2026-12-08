@@ -37,6 +37,7 @@
 #include <iomanip>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -65,7 +66,7 @@ void printUsage(const char* prog) {
     std::cerr << "                    ptx disconnect   -> DISCONNECT (MC-DPSK)\n";
     std::cerr << "                    ptx \"Hello\"      -> DATA (text message, -w/-m/-r)\n";
     std::cerr << "  prx [file]      Protocol RX - decode v2 frames (from file or stdin)\n";
-    std::cerr << "  prx --monitor [file]\n";
+    std::cerr << "  prx --monitor [--start SEC] [--no-join] [file]\n";
     std::cerr << "                  Monitor: follow the sessions on the recording as a listening\n";
     std::cerr << "                  station (an idle receiver, and per session heard each\n";
     std::cerr << "                  station's receiver set up from its CONNECT / CONNECT_ACK)\n";
@@ -756,11 +757,35 @@ void printMonitorEvent(const MonitorEvent& ev, int64_t preroll_ms) {
             std::snprintf(id, sizeof(id), "%016llx", static_cast<unsigned long long>(ev.frame_fnv));
             std::cout << "  id=" << id;
         }
+        // The frame without its addresses (a DATA frame's type, flags, seq and payload): the same
+        // frame heard under placeholder addresses (joined mid-QSO by its CRC seed) and under the
+        // stations' own has one aid.
+        if (ev.has_frame_type && v2::isDataFrame(ev.frame_type)) {
+            if (auto df = v2::DataFrame::deserialize(ev.frame)) {
+                Bytes key{static_cast<uint8_t>(df->type), df->flags,
+                          static_cast<uint8_t>(df->seq >> 8), static_cast<uint8_t>(df->seq & 0xFF)};
+                key.insert(key.end(), df->payload.begin(), df->payload.end());
+                char aid[24];
+                std::snprintf(aid, sizeof(aid), "%016llx",
+                              static_cast<unsigned long long>(gui::monitorFrameFnv(key)));
+                std::cout << "  aid=" << aid;
+            }
+        }
     }
     std::cout << "\n";
 }
 
-int runMonitorRx(const char* input_file) {
+// A DATA frame shown under placeholder addresses, re-keyed once they are identified: the id it has
+// with the stations' addresses (the frame the stations' own receivers deliver).
+uint64_t rekeyedFrameFnv(const Bytes& frame, uint32_t src_hash, uint32_t dst_hash) {
+    auto df = v2::DataFrame::deserialize(frame);
+    if (!df) return 0;
+    df->src_hash = src_hash;
+    df->dst_hash = dst_hash;
+    return gui::monitorFrameFnv(df->serialize());
+}
+
+int runMonitorRx(const char* input_file, double start_s, bool join_mid_qso) {
     std::cerr << "Monitor RX";
     if (input_file) std::cerr << " from " << input_file;
     std::cerr << "\n";
@@ -768,6 +793,14 @@ int runMonitorRx(const char* input_file) {
     if (!loadAudio(input_file, audio)) return 1;
     std::cerr << "  Audio: " << audio.size() << " samples (" << (audio.size() / 48000.0)
               << " sec at 48 kHz)\n";
+    // --start: the monitor tunes in at that point of the recording (a listener arriving mid-QSO);
+    // times stay on the recording's clock.
+    const size_t start_sample = std::min(
+        audio.size(), static_cast<size_t>(std::max(0.0, start_s) * 48000.0 + 0.5));
+    if (start_sample > 0) {
+        audio.erase(audio.begin(), audio.begin() + static_cast<std::ptrdiff_t>(start_sample));
+        std::cerr << "  Start: " << (start_sample / 48000.0) << " s into the recording\n";
+    }
 
     // The same blocks the GUI's synchronous receive loop and the replay feed (20 ms), after half a
     // second of silence (a chirp at sample 0 is still found; 25 whole blocks, so the recording's
@@ -775,16 +808,39 @@ int runMonitorRx(const char* input_file) {
     constexpr size_t kChunk = 960;
     constexpr size_t kPreroll = 24000;
     constexpr size_t kTail = 3 * 48000;
-    constexpr int64_t kPrerollMs = static_cast<int64_t>(kPreroll * 1000 / 48000);
-    MonitorStation monitor;
-    size_t frames = 0, pings = 0, sessions = 0, peak_receivers = 0;
+    const int64_t clock_offset_ms =
+        static_cast<int64_t>(kPreroll * 1000 / 48000) -
+        static_cast<int64_t>(static_cast<double>(start_sample) * 1000.0 / 48000.0);
+    MonitorStation::Options options;
+    options.join_mid_qso = join_mid_qso;
+    MonitorStation monitor(options);
+    size_t frames = 0, pings = 0, sessions = 0, joined = 0, peak_receivers = 0;
+    // DATA frames shown under placeholder addresses, per placeholder pair, for their re-keyed ids.
+    std::map<std::pair<uint32_t, uint32_t>, std::vector<Bytes>> placeholder_frames;
     auto drain = [&]() {
         MonitorEvent ev;
         while (monitor.events().pop(ev)) {
             if (ev.kind == MonitorEvent::Kind::Frame) ++frames;
             if (ev.kind == MonitorEvent::Kind::Ping) ++pings;
             if (ev.kind == MonitorEvent::Kind::SessionStart) ++sessions;
-            printMonitorEvent(ev, kPrerollMs);
+            if (ev.kind == MonitorEvent::Kind::SessionStart && ev.joined) ++joined;
+            printMonitorEvent(ev, clock_offset_ms);
+            if (ev.kind == MonitorEvent::Kind::Frame && ev.has_frame_type &&
+                v2::isDataFrame(ev.frame_type) && !ev.from.empty() && ev.from[0] == '?') {
+                placeholder_frames[{ev.from_hash, ev.to_hash}].push_back(ev.frame);
+            }
+            if (ev.kind == MonitorEvent::Kind::Identified) {
+                auto it = placeholder_frames.find({ev.alias_from_hash, ev.alias_to_hash});
+                if (it == placeholder_frames.end()) continue;
+                for (const Bytes& f : it->second) {
+                    std::printf("%8s    rekey id=%016llx -> id=%016llx\n", "",
+                                static_cast<unsigned long long>(gui::monitorFrameFnv(f)),
+                                static_cast<unsigned long long>(
+                                    rekeyedFrameFnv(f, ev.from_hash, ev.to_hash)));
+                }
+                std::fflush(stdout);
+                placeholder_frames.erase(it);
+            }
         }
     };
     const std::vector<float> silence(kChunk, 0.0f);
@@ -804,8 +860,16 @@ int runMonitorRx(const char* input_file) {
     std::cerr << "\n=== Monitor Statistics ===\n";
     std::cerr << "  Audio: " << audio.size() << " samples (" << (audio.size() / 48000.0)
               << " sec)\n";
-    std::cerr << "  Sessions: " << sessions << "\n";
+    std::cerr << "  Sessions: " << sessions << " (joined mid-QSO: " << joined << ")\n";
     std::cerr << "  Frames: " << frames << "\n";
+    const auto js = monitor.joinStats();
+    std::cerr << "  Seed candidates: " << js.candidates << " (confirmed by a second frame: "
+              << js.seeds_confirmed << ", by a heard pair: " << js.seeds_by_pair
+              << "; identified: " << js.identified << ")\n";
+    std::cerr << "  Foreign burst groups dropped: " << js.foreign_groups_dropped << "\n";
+    std::cerr << "  Rung ladder: " << js.ladder_frames << " lone frames, "
+              << js.ladder_demodulations << " demodulations, " << js.ladder_decodes
+              << " decodes, " << js.ladder_recovered << " recovered\n";
     std::cerr << "  PINGs: " << pings << "\n";
     std::cerr << "  Receivers (most at once): " << peak_receivers << "\n";
     std::cerr << "  Events dropped (queue full): " << monitor.events().dropped() << "\n";
@@ -837,6 +901,8 @@ int main(int argc, char* argv[]) {
     std::string dst_call = "CQ";
     bool calls_given = false;  // prx: -s/-d name an MC-DPSK session's two stations
     bool monitor = false;      // prx --monitor: the monitor station
+    double monitor_start_s = 0.0;  // prx --monitor --start: tune in that far into the recording
+    bool monitor_join = true;      // prx --monitor --no-join: follow only sessions heard connecting
     WaveformType waveform = WaveformType::AUTO;
     std::optional<CodeRate> rate;
     std::optional<Modulation> mod;
@@ -890,6 +956,10 @@ int main(int argc, char* argv[]) {
             rate = *parsed;
         } else if (strcmp(argv[i], "--monitor") == 0) {
             monitor = true;
+        } else if (strcmp(argv[i], "--start") == 0 && i + 1 < argc) {
+            monitor_start_s = std::atof(argv[++i]);
+        } else if (strcmp(argv[i], "--no-join") == 0) {
+            monitor_join = false;
         } else if (strcmp(argv[i], "--log-level") == 0 && i + 1 < argc) {
             const char* value = argv[++i];
             if (!parseLogLevel(value, log_level)) {
@@ -955,7 +1025,7 @@ int main(int argc, char* argv[]) {
     } else if (strcmp(command, "prx") == 0 && monitor) {
         // The monitor follows each session from its handshake (the chirp CFO reference included):
         // its receivers acquire as the station's do.
-        return runMonitorRx(input_file);
+        return runMonitorRx(input_file, monitor_start_s, monitor_join);
     } else if (strcmp(command, "prx") == 0) {
         sync::preferChirpAcquisitionWithoutHandshake();
         std::optional<std::pair<std::string, std::string>> session_calls;

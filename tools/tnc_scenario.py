@@ -966,6 +966,86 @@ def sc_monitor(rig):
         raise Fail(f"CHARLIE: LISTEN ON after MONITOR OFF -> {r}")
 
 
+def sc_monitor_late(rig):
+    """CHARLIE turns MONITOR ON in the middle of ALPHA and BRAVO's session (INV-MONITOR-SEED-001):
+    after their CONNECT and a first message. It must join the session mid-QSO (MONITOR START ...
+    JOINED), report the messages sent after it tuned in and the session's end, and never key."""
+    a, b, m = rig.alpha, rig.bravo, rig.charlie
+    _, r = m.command("MYCALL CHARLIE")
+    if r != "OK":
+        raise Fail(f"CHARLIE: MYCALL -> {r}")
+    setup(rig)
+    connect(rig)
+
+    def exchange(src_call, dst_call, src, dst, text):
+        ms, md = src.mark(), dst.mark()
+        src.send(f"SENDMSG {text}")
+        _, q = src.wait_line(lambda l: l.startswith("MSG QUEUED") or l == "WRONG", 10, start=ms,
+                             what="MSG QUEUED")
+        if q == "WRONG":
+            raise Fail(f"{src_call}: SENDMSG refused")
+        msg_id = q.split()[2]
+        dst.wait_line(lambda l: l == f"MSG RECEIVED {src_call} {text}", rig.args.msg_timeout,
+                      start=md, what=f"{dst_call} MSG RECEIVED")
+        src.wait_line(lambda l: l == f"MSG DELIVERED {msg_id}", rig.args.msg_timeout, start=ms,
+                      what=f"{src_call} MSG DELIVERED")
+
+    exchange("ALPHA", "BRAVO", a, b, "before the monitor tuned in")
+    mm = m.mark()
+    t0 = m.now()
+    _, r = m.command("MONITOR ON")
+    if r != "OK":
+        raise Fail(f"CHARLIE: MONITOR ON -> {r}")
+    texts = (("BRAVO", "ALPHA", b, a, "first reply heard by the late monitor"),
+             ("ALPHA", "BRAVO", a, b, "second message heard by the late monitor"),
+             ("BRAVO", "ALPHA", b, a, "and the last one, 73"))
+    for src_call, dst_call, src, dst, text in texts:
+        exchange(src_call, dst_call, src, dst, text)
+    disconnect(rig, a)
+
+    # A station is its callsign once a CONNECT named it (never, here), else 0x and its hash; a
+    # direction known only by its CRC seed is a placeholder (?N) until a control frame names it.
+    def station_field(f, call):
+        return f == call or f.startswith("0x") or f.startswith("?")
+
+    def names(fields, a_call, b_call):
+        return all(station_field(f, c) for f, c in zip(fields, (a_call, b_call)))
+
+    ts, ls = m.wait_line(lambda l: l.startswith("MONITOR START ") and l.endswith(" JOINED"), 60,
+                         start=mm, what="MONITOR START ... JOINED")
+    rig.metric("monitor_join_s", f"{ts - t0:.1f}")
+    shown = 0
+    for src_call, dst_call, _, _, text in texts:
+        hit = m.seen(lambda l, x=text: l.startswith("MONITOR MSG ") and l.split(" ", 5)[5] == x, mm)
+        if hit:
+            shown += 1
+            fields = hit[0][1].split(" ", 5)[3:5]
+            if not names(fields, src_call, dst_call):
+                raise Fail(f"CHARLIE: message '{text}' attributed to {fields}")
+            rig.metric(f"monitor_msg_{shown}_s", f"{hit[0][0] - t0:.1f}")
+            rig.metric(f"monitor_msg_{shown}_from", fields[0])
+    rig.metric("monitor_msgs_after_join", shown)
+    if m.seen(lambda l: l.startswith("MONITOR MSG ") and l.endswith("before the monitor tuned in"), mm):
+        raise Fail("CHARLIE: reported a message sent before MONITOR ON")
+    # The last message rides after the join: it must be shown.
+    if not m.seen(lambda l: l.startswith("MONITOR MSG ") and l.endswith(texts[-1][4]), mm):
+        raise Fail("CHARLIE: the message sent after it joined was not reported")
+    te, le = m.wait_line(lambda l: l.startswith("MONITOR END "), 120, start=mm, what="MONITOR END")
+    rig.metric("monitor_end_s", f"{te - t0:.1f}")
+    rig.metric("monitor_idents", len(m.seen(lambda l: l.startswith("MONITOR IDENT "), mm)))
+    rig.metric("monitor_frames", len(m.seen(lambda l: l.startswith("MONITOR FRAME "), mm)))
+    for bad in ("MONITOR LOST", "PTT ON", "CONNECTED", "PENDING", "INCOMING"):
+        seen = m.seen(lambda l, p=bad: l.startswith(p))
+        if seen:
+            raise Fail(f"CHARLIE: '{seen[0][1]}' from a monitor")
+    if len(m.data):
+        raise Fail(f"CHARLIE: {len(m.data)} B on the data port (never another station's bytes)")
+    keyed = count_tx(rig, "charlie")
+    rig.metric("monitor_tx", keyed)
+    if keyed:
+        raise Fail(f"CHARLIE keyed its transmitter {keyed} time(s) while monitoring")
+
+
 def sc_console(rig):
     """BRAVO is an operator at `ultra_tnc --console` (no host program): ALPHA's host calls it, a
     message each way, the operator types /disconnect, then /quit ends ultra_tnc cleanly. Nothing a
@@ -1095,6 +1175,7 @@ SCENARIOS = {
     "extensions": sc_extensions,
     "console": sc_console,
     "monitor": sc_monitor,
+    "monitor_late": sc_monitor_late,
 }
 
 
@@ -1103,7 +1184,7 @@ def run_one(args, name):
     if os.path.isdir(outdir):
         shutil.rmtree(outdir)
     rig = Rig(args, outdir, console=("bravo",) if name == "console" else (),
-              monitor=name == "monitor")
+              monitor=name in ("monitor", "monitor_late"))
     result, reason = "PASS", ""
     t0 = time.monotonic()
     timeout = args.timeout if args.timeout is not None else (4000 if name == "marathon" else 1500)

@@ -1611,6 +1611,10 @@ void StreamingDecoder::checkIfReadyToDecode() {
     if (decode_policy::isFullFrameRequirement(requirement.mode)) {
         requirement.samples = std::max(requirement.samples, rungTrialSpanSamples());
     }
+    // Monitor only (setMonitorRungLadder): decodeCurrentFrame's lone-frame slice length.
+    if (requirement.mode == decode_policy::DecodeSampleMode::PendingCodewords) {
+        requirement.samples = std::max(requirement.samples, monitorLadderSpanSamples());
+    }
     // Structure acquisition: a structure lock lands about one template span into a frame (its
     // window is the template span + backtrack + probe; wideband ~0.45 s), long before a 2.5 s
     // chirp-window lock would. When it

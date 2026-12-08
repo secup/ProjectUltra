@@ -3,6 +3,7 @@
 #include "ofdm/genie_tx_capture.hpp"
 #include "ofdm/lts_cfo_update.hpp"
 #include "streaming_decoder.hpp"
+#include "monitor_seed_book.hpp"
 #include "handshake_mfsk.hpp"
 #include "ping_gap_spectral.hpp"
 #include "protocol/connection_policy.hpp"  // MC-DPSK data constellations
@@ -281,8 +282,25 @@ bool StreamingDecoder::processWaveformForCodewords(SampleSpan samples,
     waveform_->setRXCarrierErasureEnabled(allow_rx_erasure);
     // Every OFDM frame demod passes here: tell the LTS stage whether the CFO it starts from is
     // certified (lts_cfo_update.hpp). Uncertified = fresh chirp / revoked: the LTS pair corrects.
-    waveform_->setCfoPriorCertified(cfo_tracker_.pilotSeeded());
+    if (monitorUninformedCfoPrior()) {
+        waveform_->setCfoPriorUninformed();  // monitor only (setMonitorCfoPrior)
+    } else {
+        waveform_->setCfoPriorCertified(cfo_tracker_.pilotSeeded());
+    }
     return waveform_->process(samples);
+}
+
+bool StreamingDecoder::monitorUninformedCfoPrior() const {
+    switch (monitor_cfo_prior_.load(std::memory_order_relaxed)) {
+        case MonitorCfoPrior::Station:
+            return false;
+        case MonitorCfoPrior::Always:
+            return true;
+        case MonitorCfoPrior::WithoutReference:
+            return !cfo_tracker_.pilotSeeded() &&
+                   !std::isfinite(cfo_tracker_.sessionReferenceCfoHz());
+    }
+    return false;
 }
 
 bool StreamingDecoder::mcBurstAudioStalled(size_t samples_needed) {
@@ -345,6 +363,9 @@ struct StreamingDecoder::FrameDecodeAttempt {
     DecodeResult result;
     bool result_ready = false;  // the rung-trial stage already decoded the frame
     bool is_non_data_frame = false;
+    // Monitor only (setMonitorRungLadder): the rung in use's frame span when the slice was
+    // lengthened to hold the longest frame of the session's ladder; 0 otherwise.
+    size_t monitor_in_use_samples = 0;
 };
 
 // The data profile a control-first peek switched away from, restored after it.
@@ -391,6 +412,7 @@ void StreamingDecoder::decodeCurrentFrame() {
     FrameDecodeAttempt ctx;
     ctx.gen_at_start = reset_generation_.load(std::memory_order_acquire);
     ctx.is_ofdm = protocol::isOFDMMode(mode_);
+    monitor_candidate_this_frame_ = false;
 
     // INV-DESC-RUNG-PRIOR-001: a rung trial lives through its frame's passes; it ends with the
     // frame unless the frame waits for more audio (SYNC_FOUND: an escalation or a hold).
@@ -415,6 +437,10 @@ void StreamingDecoder::decodeCurrentFrame() {
         return;
     }
     narrowSliceToRungTrial(ctx);
+    if (ctx.monitor_in_use_samples > 0 && ctx.frame_buffer.size() > ctx.monitor_in_use_samples) {
+        ctx.frame_buffer.resize(ctx.monitor_in_use_samples);  // the rung in use first
+        ctx.frame_len = ctx.monitor_in_use_samples;
+    }
     if (!demodulateDataFrame(ctx)) {
         return;
     }
@@ -453,6 +479,7 @@ void StreamingDecoder::decodeCurrentFrame() {
         if (!resolveRungTrial(ctx)) {
             return;
         }
+        recoverLoneFrameAtMonitorRungs(ctx);  // monitor only (setMonitorRungLadder)
     }
     settleMcDpskChirpCfoStep(ctx);
     recoverOfdmSmallControlFrame(ctx);
@@ -574,6 +601,15 @@ void StreamingDecoder::selectFrameSampleRequirement(FrameDecodeAttempt& ctx) {
     // A rung trial's full-frame slice holds both rungs' frames (INV-DESC-RUNG-PRIOR-001).
     if (decode_policy::isFullFrameRequirement(ctx.requirement.mode)) {
         ctx.requirement.samples = std::max(ctx.requirement.samples, rungTrialSpanSamples());
+    }
+    // Monitor only: an escalated lone frame's slice holds the longest frame of the session's
+    // ladder (setMonitorRungLadder); the demodulation at the rung in use still sees its own span.
+    if (ctx.requirement.mode == decode_policy::DecodeSampleMode::PendingCodewords) {
+        const size_t ladder = monitorLadderSpanSamples();
+        if (ladder > ctx.requirement.samples) {
+            ctx.monitor_in_use_samples = ctx.requirement.samples;
+            ctx.requirement.samples = ladder;
+        }
     }
     ctx.frame_len = ctx.requirement.samples;
 
@@ -3603,6 +3639,14 @@ v2::CodewordStatus StreamingDecoder::decodeOfdmTurboFrame(const std::vector<floa
     const uint32_t session_peer = mc_compact_peer_hash_.load();
     const uint32_t session_local = mc_compact_local_hash_.load();
     const bool session_known = session_peer != 0 && session_local != 0;
+    if (!session_known) {
+        std::shared_ptr<MonitorSeedBook> book;
+        {
+            std::lock_guard<std::mutex> lock(monitor_mutex_);
+            book = monitor_seed_book_;
+        }
+        if (book) return decodeOfdmTurboFrameSeedSearch(*book, soft_bits, rate, cw_count);
+    }
     protocol::ofdm_frame::DecodeResult frame_detail;
     auto st = protocol::ofdm_frame::decodeStatus(
         soft_bits, rate, cw_count, session_peer, session_local,
@@ -3622,6 +3666,49 @@ v2::CodewordStatus StreamingDecoder::decodeOfdmTurboFrame(const std::vector<floa
     const Bytes& hard_info = frame_detail.hard_info;
     return chaseCombineTurboFrame(soft_bits, rate, cw_count, session_peer, session_local,
                                   session_known, frame_detail.compact, hard_info, std::move(st));
+}
+
+// Monitor only (INV-MONITOR-SEED-001, monitor_seed_book.hpp): a receiver without the session's
+// addresses decodes against the monitor's direction seeds; a frame none verifies, whose solved seed
+// its own header confirms, goes to the book as a candidate - and stays a FAILED decode here: a
+// candidate moves no receiver state. No chase combining: without the session's addresses a failed
+// frame has no key two receptions would share.
+v2::CodewordStatus StreamingDecoder::decodeOfdmTurboFrameSeedSearch(
+    MonitorSeedBook& book, const std::vector<float>& soft_bits, CodeRate rate, int cw_count) {
+    bool solve = false;
+    const auto hypotheses = book.hypotheses(solve);
+    protocol::ofdm_frame::SeedSearchResult detail;
+    auto st = protocol::ofdm_frame::decodeStatusSeedSearch(
+        soft_bits, rate, cw_count,
+        std::span<const protocol::ofdm_frame::SeedHypothesis>(hypotheses.data(), hypotheses.size()),
+        solve, &detail);
+    LOG_MODEM(DEBUG, "[%s] OFDM turbo decode (monitor seed search, %zu seeds%s): %s%s, rate=%s "
+              "cw=%d, %d iterations",
+              log_prefix_.c_str(), hypotheses.size(), solve ? ", solving" : "",
+              st.allSuccess() ? "OK" : "FAILED", detail.candidate ? " (seed candidate)" : "",
+              codeRateToString(rate), cw_count, detail.decoded.iterations);
+    last_turbo_position_index_ = -1;
+    last_turbo_position_count_ = 0;
+    if (detail.decoded.ok && detail.decoded.compact && detail.decoded.position.known()) {
+        last_turbo_position_index_ = detail.decoded.position.index;
+        last_turbo_position_count_ = detail.decoded.position.count;
+    }
+    if (detail.candidate) {
+        MonitorSeedBook::Candidate c;
+        c.seed = detail.candidate_seed;
+        c.header = detail.candidate_header;
+        c.info = std::move(detail.candidate_info);
+        c.rate = rate;
+        c.cw_count = v2::sanitizeFixedFrameCodewords(cw_count);
+        c.modulation = current_modulation_;
+        c.waveform = mode_;
+        c.snr_db = sync_snr_;
+        c.cfo_hz = sync_cfo_;
+        c.burst_index = burst_logical_index_;
+        book.reportCandidate(std::move(c));
+        monitor_candidate_this_frame_ = true;  // the frame's rung is found: no rung ladder
+    }
+    return st;
 }
 
 // The turbo frame's HARQ: a failed reception is combined with the stored ones of the same frame
@@ -3827,6 +3914,26 @@ void StreamingDecoder::syncStructurePriorGridLocked() {
         }
     }
     waveform_->setStructurePriorPilotSpacing(spacing);
+    // Monitor only (setMonitorRungLadder): while the session's rung is unknown, the structure search
+    // tests the pilot grid of every rung of the ladder - a frame on a grid the receiver does not
+    // template is never acquired, so the rung ladder never sees it (500 Hz, where the detector
+    // rests on the pilots: BUG-MONITOR-LONE-FRAME-NO-PICK). Every template enters the detector's
+    // union bound. A station never sets the ladder: the list stays empty.
+    std::vector<int> ladder_grids;
+    if (monitor_rung_ladder_.load(std::memory_order_relaxed) && connected_ &&
+        protocol::isOFDMMode(mode_)) {
+        for (const auto& g : monitorRungGroups()) {
+            if (std::find(ladder_grids.begin(), ladder_grids.end(), g.spacing) == ladder_grids.end()) {
+                ladder_grids.push_back(g.spacing);
+            }
+        }
+        std::sort(ladder_grids.begin(), ladder_grids.end());
+    }
+    if (ladder_grids != structure_ladder_grids_ || waveform_.get() != structure_ladder_waveform_) {
+        structure_ladder_grids_ = ladder_grids;
+        structure_ladder_waveform_ = waveform_.get();  // a new waveform (setMode) starts empty
+        waveform_->setStructureLadderPilotSpacings(structure_ladder_grids_);
+    }
 }
 
 int StreamingDecoder::dataFrameCodewords() const {
@@ -4063,6 +4170,209 @@ bool StreamingDecoder::resolveRungTrial(FrameDecodeAttempt& ctx) {
                         rung_trial_.in_use.rate);
     }
     return true;
+}
+
+// ============================================================================
+// MONITOR RUNG LADDER (BUG-MONITOR-LONE-FRAME-NO-PICK; monitor only, setMonitorRungLadder)
+// ============================================================================
+// A station knows the rung its peer's frames ride from the connect pick (CONNECT_ACK) and from
+// each burst descriptor; a monitor that missed the CONNECT_ACK, or tuned in mid-QSO, has neither
+// until a descriptor arrives, and a lone frame (a message, a turn's first frame) brings none. The
+// rungs it can ride are the session ladder's: the rungs a receiver may command
+// (coherentRungLocallyEnabled; a 500 Hz session climbs the same set up to narrowRungCap), each at
+// the codeword count its sender derives without a channel measurement
+// (receiverRateCommandCandidateCWCount, the frame-duration rule). A wideband sender on a fading
+// channel may shorten that frame (recommendCWCountForFading): such frames stay unrecovered here.
+// Acquisition comes first: while the ladder is on, the frame-structure search tests every pilot
+// grid of the ladder too (syncStructurePriorGridLocked), or a frame on a grid the receiver's own
+// rung does not use is never found (500 Hz QPSK R2/3 on its 8-symbol grid, a receiver at the
+// control grid: gate nb_good10_bidi_cfo7, 0 of 5 DATA frames acquired).
+// Rungs that share a constellation, a pilot grid and a frame length share one demodulation; each
+// decode is judged by its CRC-32C, the check a station applies to every frame (one more
+// hypothesis per decode, no new kind of acceptance). Wideband decodes only the highest rate of
+// each such group: decodeFrame's lone-rate retry (INV-LONE-RATE-001) walks the lower rates on that
+// grid. A rung that decodes stays in use (the sender's next lone frame is most likely at it);
+// descriptors and the connect pick move it as on a station.
+// The cost (monitorRungGroups, today's ladder): per lone frame with LTS evidence that failed at
+// the rung in use, at most 7 demodulations (+1: a ladder that finds nothing demodulates the frame
+// at the rung in use again) and 7 turbo decodes wideband (plus the lone-rate retry's same-grid
+// lower rates) or 10 at 500 Hz; none for a frame of a declared group.
+
+std::vector<StreamingDecoder::MonitorRungGroup> StreamingDecoder::monitorRungGroups() const {
+    std::vector<MonitorRungGroup> groups;
+    if (!protocol::isOFDMMode(mode_)) return groups;
+    for (int i = static_cast<int>(protocol::kRungIdxCount) - 1;
+         i >= static_cast<int>(protocol::kRungIdxQpskR14); --i) {
+        const protocol::CoherentPick pick = protocol::coherentRungFromIndex(static_cast<uint8_t>(i));
+        if (!protocol::coherentRungLocallyEnabled(pick.mod, pick.rate)) continue;
+        const int cw = v2::sanitizeFixedFrameCodewords(
+            protocol::connection_policy::receiverRateCommandCandidateCWCount(pick.mod, pick.rate,
+                                                                             mode_));
+        const int spacing = ofdm_link_adaptation::recommendedPilotSpacing(pick.mod, pick.rate);
+        auto it = std::find_if(groups.begin(), groups.end(), [&](const MonitorRungGroup& g) {
+            return g.mod == pick.mod && g.spacing == spacing && g.cw == cw;
+        });
+        if (it == groups.end()) {
+            MonitorRungGroup g;
+            g.mod = pick.mod;
+            g.spacing = spacing;
+            g.cw = cw;
+            groups.push_back(std::move(g));
+            it = groups.end() - 1;
+        }
+        if (mode_ != protocol::WaveformMode::OFDM_CHIRP || it->rates.empty()) {
+            it->rates.push_back(pick.rate);  // canonical order: highest rate first
+        }
+    }
+    return groups;
+}
+
+bool StreamingDecoder::monitorLadderMayRun() const {
+    return monitor_rung_ladder_.load(std::memory_order_relaxed) && connected_ && waveform_ &&
+           protocol::isOFDMMode(mode_) && !rung_trial_.active && burst_logical_index_ < 0 &&
+           !sync_controller_.have_burst_descriptor_ &&
+           !control_only_receive_.load(std::memory_order_acquire);
+}
+
+size_t StreamingDecoder::monitorLadderSpanSamples() const {
+    if (!monitorLadderMayRun()) return 0;
+    const int carriers = waveform_->getCarrierCount();
+    const int samples_per_symbol = waveform_->getSamplesPerSymbol();
+    size_t span = 0;
+    for (const auto& g : monitorRungGroups()) {
+        span = std::max(span, static_cast<size_t>(std::max(
+                                  0, ofdm_link_adaptation::minSamplesForCWCountExplicit(
+                                         g.cw, g.mod, carriers, /*use_pilots=*/true, g.spacing,
+                                         samples_per_symbol))));
+    }
+    return span;
+}
+
+bool StreamingDecoder::recoverLoneFrameAtMonitorRungs(FrameDecodeAttempt& ctx) {
+    if (ctx.result.success || !ctx.is_ofdm || ctx.control_only_receive || ctx.burst_marker ||
+        monitor_candidate_this_frame_ || !monitorLadderMayRun() ||
+        !(waveform_->getLastLTSPairChi() >= kFrameEvidenceChi)) {
+        return false;
+    }
+    const Modulation in_mod = current_modulation_;
+    const CodeRate in_rate = code_rate_;
+    const int in_cw = fixed_frame_codewords_.load();
+    const int in_pending = pending_total_cw_;
+    const int in_spacing = waveform_->getPilotSpacing();
+    // The constellation this frame was demodulated with (the waveform demodulates a decode profile
+    // it has no constellation for, a receiver's DBPSK default, as QPSK).
+    const Modulation in_demod_mod = waveform_->getModulation();
+    const int in_decode_cw = v2::sanitizeFixedFrameCodewords(in_pending > 0 ? in_pending : in_cw);
+    const int carriers = waveform_->getCarrierCount();
+    const int samples_per_symbol = waveform_->getSamplesPerSymbol();
+    MonitorLadderStats spent;
+    spent.frames = 1;
+    bool recovered = false;
+    for (const auto& g : monitorRungGroups()) {
+        if (recovered || monitor_candidate_this_frame_ || resetDuringDecode(ctx)) break;
+        const bool in_use_demod =
+            g.mod == in_demod_mod && g.spacing == in_spacing && g.cw == in_decode_cw;
+        const size_t span = static_cast<size_t>(std::max(
+            0, ofdm_link_adaptation::minSamplesForCWCountExplicit(
+                   g.cw, g.mod, carriers, /*use_pilots=*/true, g.spacing, samples_per_symbol)));
+        std::vector<float> slice;
+        std::vector<float> soft;
+        if (in_use_demod) {
+            soft = ctx.soft_bits;  // this frame's own demodulation at the rung in use
+        } else {
+            {
+                std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+                auto& ring = sync_controller_.ring_;
+                const size_t available =
+                    ring.write_pos_ >= sync_position_
+                        ? ring.write_pos_ - sync_position_
+                        : ring.buffer_capacity_samples_ - sync_position_ + ring.write_pos_;
+                if (available < span) continue;  // the audio ended inside this rung's frame
+                slice.resize(span);
+                for (size_t i = 0; i < span; ++i) {
+                    slice[i] = ring.buffer_[ring.wrapRingIndexLocked(sync_position_ + i)];
+                }
+                setDecodeProfileLocked(g.mod, g.rates.front());
+            }
+            waveform_->setFrequencyOffset(ctx.decode_cfo);
+            ++spent.demodulations;
+            if (!processWaveformForCodewords(SampleSpan(slice.data(), slice.size()),
+                                             expectedOFDMCodewordsForSamples(slice.size()))) {
+                continue;
+            }
+            soft = waveform_->getSoftBits();
+        }
+        fixed_frame_codewords_ = g.cw;
+        pending_total_cw_ = g.cw;
+        for (CodeRate rate : g.rates) {
+            if (in_use_demod && rate == in_rate && g.mod == in_mod) continue;  // decoded already
+            {
+                // The decode profile only: every rate of the group rides this demodulation's
+                // grid (the waveform knows the rate only for its pilot grid), and reconfiguring
+                // the waveform would drop this frame's measurements - among them the LTS pair
+                // evidence the lone-rate retry inside decodeFrame requires.
+                std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+                current_modulation_ = g.mod;
+                code_rate_ = rate;
+            }
+            ++spent.decodes;
+            DecodeResult res = decodeFrame(soft, sync_snr_, sync_cfo_);
+            if (res.success) {
+                LOG_MODEM(INFO,
+                          "[%s] Monitor rung ladder: lone frame decoded at %s %s cw=%d (rung in "
+                          "use was %s %s cw=%d); this rung stays in use",
+                          log_prefix_.c_str(), modulationToString(current_modulation_),
+                          codeRateToString(code_rate_), g.cw, modulationToString(in_mod),
+                          codeRateToString(in_rate), in_decode_cw);
+                ctx.result = std::move(res);
+                ctx.soft_bits = std::move(soft);
+                if (!in_use_demod) {
+                    ctx.frame_buffer = std::move(slice);
+                    ctx.frame_len = ctx.frame_buffer.size();
+                    feedBackOfdmPilotCfo();  // this demodulation's pilots are the frame's
+                }
+                pending_total_cw_ = in_pending;
+                recovered = true;
+                break;
+            }
+            if (monitor_candidate_this_frame_) break;
+        }
+    }
+    if (!recovered) {
+        fixed_frame_codewords_ = in_cw;
+        pending_total_cw_ = in_pending;
+        if (spent.demodulations == 0) {
+            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+            current_modulation_ = in_mod;
+            code_rate_ = in_rate;
+        } else if (!resetDuringDecode(ctx)) {
+            // Back to the rung in use, and the frame demodulated there once more (as a station's
+            // rung trial falls back): the recoveries after this one, the frame's metrics and its
+            // report read the waveform's measurements of THIS frame at the rung in use, not those
+            // of the ladder's last rung.
+            {
+                std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+                setDecodeProfileLocked(in_mod, in_rate);
+            }
+            waveform_->setFrequencyOffset(ctx.decode_cfo);
+            ++spent.demodulations;
+            processWaveformForCodewords(SampleSpan(ctx.frame_buffer.data(), ctx.frame_buffer.size()),
+                                        expectedOFDMCodewordsForSamples(ctx.frame_buffer.size()));
+        }
+    }
+    spent.recovered = recovered ? 1 : 0;
+    {
+        std::lock_guard<std::mutex> lock(monitor_mutex_);
+        monitor_ladder_stats_.frames += spent.frames;
+        monitor_ladder_stats_.demodulations += spent.demodulations;
+        monitor_ladder_stats_.decodes += spent.decodes;
+        monitor_ladder_stats_.recovered += spent.recovered;
+    }
+    LOG_MODEM(DEBUG, "[%s] Monitor rung ladder: %llu demodulations, %llu decodes, %s",
+              log_prefix_.c_str(), static_cast<unsigned long long>(spent.demodulations),
+              static_cast<unsigned long long>(spent.decodes),
+              recovered ? "recovered" : "nothing");
+    return recovered;
 }
 
 } // namespace gui

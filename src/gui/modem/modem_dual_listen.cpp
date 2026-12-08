@@ -358,6 +358,9 @@ void ModemEngine::applyStoredDecoderSettings(StreamingDecoder* decoder) {
     decoder->setMcDpskSessionAddresses(mcdpsk_local_hash_, mcdpsk_peer_hash_);
     decoder->setBurstTransportRxEnabled(burst_transport_rx_enabled_);
     if (carrier_ldpc_interleaver_set_) decoder->setCarrierLdpcInterleaver(carrier_ldpc_interleaver_);
+    if (monitor_seed_book_) decoder->setMonitorSeedBook(monitor_seed_book_);
+    decoder->setMonitorCfoPrior(monitor_cfo_prior_);
+    decoder->setMonitorRungLadder(monitor_rung_ladder_);
 }
 
 // The listener's waveform for the session: the wideband one the primary is not running.

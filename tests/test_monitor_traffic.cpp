@@ -21,6 +21,9 @@
 //     the end stamped with the frame that ended the session; another pair's frames not counted.
 // 11. Save log (MonitorLogFile): the file is written on a thread of its own - start() returns at
 //     once, one save at a time, the result taken once - and holds the text.
+// 12. Joining mid-QSO: a direction heard under placeholder addresses, then identified - its
+//     reassembly moves to the stations (the object it was first heard in stays out of step, the
+//     next one is shown under the stations' names).
 
 #include "gui/modem/monitor_runner.hpp"
 #include "gui/modem/monitor_traffic.hpp"
@@ -211,6 +214,63 @@ void testJoinMidSession() {
     feed(t, heard(next), c);
     check(c.messages.size() == 1 && c.messages[0] == "the next message",
           "joined mid-session: the cut message is not shown, the next one is");
+}
+
+// Joining mid-QSO (INV-MONITOR-SEED-001): a direction first heard under placeholder addresses
+// (its CRC seed known, its stations not) and then identified. Its reassembly moves to the
+// stations (sequence point, object boundary) and the session's joined start keeps it (nothing known
+// to start over): the message heard from its middle stays out of step, the next one is shown.
+void testIdentifiedPlaceholders() {
+    MonitorTraffic t;
+    Collected c;
+    const std::string text = "a message heard first under placeholders, finished after";
+    auto frags = fragments(textObject(3, text), 24, 0, 0);
+    frags[0].flags = static_cast<uint8_t>(frags[0].flags | v2::Flags::EPOCH_REBASE);
+    check(frags.size() == 3, "three fragments");
+    // Placeholder addresses: 24-bit values the monitor drew, "?1" / "?2".
+    const uint32_t p1 = 0x5A5A5A, p2 = 0x3C3C3C;
+    auto placeholder = [&](const Frame& f) {
+        MonitorEvent ev = heard(f);
+        auto df = v2::DataFrame::deserialize(ev.frame);
+        df->src_hash = p1;
+        df->dst_hash = p2;
+        ev.frame = df->serialize();
+        ev.from_hash = p1;
+        ev.to_hash = p2;
+        ev.from = "?1";
+        ev.to = "?2";
+        return ev;
+    };
+    feed(t, placeholder(frags[0]), c);
+    feed(t, placeholder(frags[1]), c);
+    MonitorEvent id;
+    id.kind = MonitorEvent::Kind::Identified;
+    id.alias_from_hash = p1;
+    id.alias_to_hash = p2;
+    id.alias_from = "?1";
+    id.alias_to = "?2";
+    id.from_hash = v2::hashCallsign(kA);
+    id.to_hash = v2::hashCallsign(kB);
+    id.from = kA;
+    id.to = kB;
+    feed(t, id, c);
+    MonitorEvent start = sessionStart();
+    start.joined = true;
+    feed(t, start, c);
+    feed(t, heard(frags[2]), c);
+    // Heard from mid-QSO, the direction is out of step until an object boundary (step 4's rule):
+    // its first frame may have been an object's middle, so that object is not shown.
+    check(c.messages.empty(), "joined mid-QSO: the object the direction was first heard in is not shown");
+    // The direction's state moved to the stations' key: the frame after the boundary (seq 3, no
+    // EPOCH_REBASE) is delivered in step there. A direction started afresh under the stations' key
+    // would hold it for an anchor and show nothing.
+    Collected after;
+    Frame next;
+    next.seq = 3;
+    next.payload = textObject(4, "and the next one");
+    feed(t, heard(next), after);
+    check(after.messages.size() == 1 && after.messages[0] == "and the next one",
+          "the direction keeps going under the stations' addresses");
 }
 
 void testObjectResume() {
@@ -481,6 +541,7 @@ int main() {
     testOutOfOrderDuplicates();
     testHoleNeverShown();
     testJoinMidSession();
+    testIdentifiedPlaceholders();
     testObjectResume();
     testFileProgress();
     testBinaryObject();

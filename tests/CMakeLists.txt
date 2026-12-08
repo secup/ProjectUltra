@@ -964,6 +964,15 @@ target_link_libraries(test_monitor_station PRIVATE ultra_core ota_channel_core)
 add_test(NAME MonitorStation COMMAND test_monitor_station)
 set_tests_properties(MonitorStation PROPERTIES TIMEOUT 300)
 
+# Joining mid-QSO, the codec side (INV-MONITOR-SEED-001): turbo extra seeds and the seed solve,
+# ofdm_frame::decodeSeedSearch (verified / candidate / pad / v2 layout), and the false accept
+# measured on noise, near the waterfall and on another session's frames.
+add_executable(test_monitor_join test_monitor_join.cpp)
+target_include_directories(test_monitor_join PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_link_libraries(test_monitor_join PRIVATE ultra_core)
+add_test(NAME MonitorJoin COMMAND test_monitor_join)
+set_tests_properties(MonitorJoin PROPERTIES TIMEOUT 300)
+
 # Monitor mode front ends: passive reassembly of a heard session's DATA payloads (messages from
 # out-of-order and duplicated fragments, a fragment missed for good, joining mid-session,
 # OBJECT_RESUME, file progress, binary blocks), and the monitor's thread (MonitorRunner: the

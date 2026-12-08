@@ -53,6 +53,11 @@ struct MonitorEvent {
         Message,       // a whole text message (text)
         Binary,        // a whole binary block, e.g. a TNC data-port block (payload_bytes; no bytes)
         FileProgress,  // a file transfer heard (file_*; never saved)
+        // Joined mid-QSO (2026-12-08): a direction the monitor followed by its CRC seed alone (its
+        // frames carried placeholder addresses, alias_*: "?1 -> ?2") turned out to be from ->
+        // to (a control frame or a CONNECT named the pair whose seed it is). Front ends move
+        // what they showed under the aliases to the stations.
+        Identified,
     };
     Kind kind = Kind::Frame;
     int64_t t_ms = 0;                  // audio time when reported (ms of audio fed)
@@ -98,6 +103,14 @@ struct MonitorEvent {
     uint32_t copy_frames = 0;          // frames of the session decoded, both directions
     uint32_t copy_missed = 0;          // DATA sequence numbers proven sent and not decoded
     int64_t session_ms = -1;           // audio since the session started
+    // Joined mid-QSO (2026-12-08). SessionStart: the monitor heard none of the session's
+    // handshake. Identified: the placeholder addresses (and their names) now known as from_hash /
+    // to_hash. A placeholder is a 24-bit value the monitor assigned; it never names a station.
+    bool joined = false;
+    uint32_t alias_from_hash = 0;
+    uint32_t alias_to_hash = 0;
+    std::string alias_from;
+    std::string alias_to;
 };
 
 // Bounded single-producer / single-consumer ring. push() never blocks and never allocates a slot:
@@ -158,6 +171,14 @@ public:
 
     // A frame between the session's two stations; the commands to apply, in order.
     std::vector<Command> onFrame(const Heard& frame);
+    // Joined mid-QSO (2026-12-08): the monitor heard none of the handshake, only a frame that
+    // names both stations (a control frame's v2 header, or a DATA frame whose solved CRC seed is
+    // the pair's - INV-MONITOR-SEED-001) on `waveform`. Both direction receivers start connected
+    // as the station's own are in a session: waveform, PHY mask (every build advertises
+    // PHY_MASK_V1), connected, handshake confirmed; the rung unknown (each OFDM group's descriptor
+    // declares its own). Call once, before onFrame(frame).
+    std::vector<Command> onJoin(const Heard& frame, protocol::WaveformMode waveform);
+    bool joined() const { return joined_; }
     // Audio time advanced: the session ends past the protocol's own bounds (see silenceHorizonMs).
     void onTime(int64_t t_ms);
     uint32_t initiator() const { return initiator_; }
@@ -210,6 +231,7 @@ private:
     bool have_receiver_[2] = {false, false};
     bool connected_[2] = {false, false};
     bool established_ = false;
+    bool joined_ = false;
     bool closing_ = false;
     int64_t closing_t_ms_ = 0;
     uint32_t closing_from_ = 0;
@@ -231,10 +253,32 @@ private:
 // ============================================================================
 class ModemEngine;
 
+class MonitorSeedBook;
+
 class MonitorStation {
 public:
     struct Options {
         size_t event_capacity = 4096;
+        // Join sessions mid-QSO (2026-12-08, INV-MONITOR-SEED-001): two scout receivers (wideband
+        // OFDM with its dual-listen MC-DPSK decoder, and 500 Hz OFDM), connected with no session,
+        // decode the control frames of any session and solve the CRC seed of compact DATA frames.
+        // Off: only sessions whose CONNECT / CONNECT_ACK was heard are followed (the A/B arm).
+        bool join_mid_qso = true;
+    };
+    // What joining mid-QSO did so far (CTest, `ultra prx --monitor`).
+    struct JoinStats {
+        uint64_t candidates = 0;        // seed candidates the scouts solved
+        uint64_t seeds_confirmed = 0;   // by a second frame with another seq
+        uint64_t seeds_by_pair = 0;     // by a pair of hashes heard together
+        uint64_t joins = 0;             // sessions joined mid-QSO
+        uint64_t identified = 0;        // placeholder directions identified
+        uint64_t foreign_groups_dropped = 0;  // BUG-MONITOR-FOREIGN-DESCRIPTOR resets
+        // The receivers' rung ladder (BUG-MONITOR-LONE-FRAME-NO-PICK): lone frames it ran on, its
+        // demodulations and turbo decodes, the frames it recovered.
+        uint64_t ladder_frames = 0;
+        uint64_t ladder_demodulations = 0;
+        uint64_t ladder_decodes = 0;
+        uint64_t ladder_recovered = 0;
     };
     MonitorStation();
     explicit MonitorStation(const Options& options);
@@ -253,8 +297,10 @@ public:
     int64_t audioTimeMs() const;
     size_t followedSessions() const { return sessions_.size(); }
     size_t receiverCount() const;
-    // A callsign learned from a CONNECT / CONNECT_ACK, else "#XXXXXX".
+    // A callsign learned from a CONNECT / CONNECT_ACK, else "#XXXXXX"; a placeholder address of a
+    // direction known by its seed alone: "?N" (once identified: the station's name).
     std::string nameOf(uint32_t hash) const;
+    JoinStats joinStats();
 
 private:
     struct Receiver;
@@ -263,9 +309,31 @@ private:
         std::array<std::unique_ptr<Receiver>, 2> rx;
     };
     struct Report;
+    // Joining mid-QSO (INV-MONITOR-SEED-001).
+    struct HeldFrame;
+    struct PendingSeed;
+    struct SeedDirection {        // a direction known by its seed alone, frames shown as ?N -> ?M
+        uint32_t seed = 0;        // the OFDM seed (ofdm_frame::sessionCrcSeed)
+        uint32_t src = 0;         // placeholder addresses (24-bit, never a heard hash)
+        uint32_t dst = 0;
+        int64_t last_ms = 0;
+    };
 
     std::unique_ptr<Receiver> makeReceiver(const std::string& label);
-    void handleReport(Receiver* by, Report& report);
+    std::unique_ptr<Receiver> makeScout(protocol::WaveformMode waveform);
+    void handleReport(Receiver* by, Report& report, bool isolate = true);
+    void noteSeedCandidate(Receiver* by, int64_t t_ms);
+    void releaseHeld(PendingSeed& pending, uint32_t src, uint32_t dst);
+    void notePairHeard(uint32_t src, uint32_t dst, int64_t t_ms);
+    void identifyPair(uint32_t a, uint32_t b, int64_t t_ms);
+    bool joinable(const protocol::v2::HeaderInfo& header) const;
+    protocol::WaveformMode sessionWaveformOf(const Receiver* by, const Report& rep) const;
+    Followed* joinSession(uint32_t src, uint32_t dst, protocol::WaveformMode waveform,
+                          const SessionFollower::Heard& heard, int64_t t_ms);
+    bool recentlyEnded(uint32_t a, uint32_t b, int64_t t_ms) const;
+    void refreshSeedBooks();
+    void expireJoinState(int64_t t_ms);
+    bool isPlaceholder(uint32_t hash) const { return placeholders_.count(hash) != 0; }
     void applyCommands(Followed& session, const std::vector<SessionFollower::Command>& commands,
                        Receiver* decoder);
     Followed* findSession(uint32_t a, uint32_t b);
@@ -290,10 +358,53 @@ private:
         int64_t last_t_ms = 0;
     };
     std::map<uint64_t, SeenFrame> seen_;
+
+    // Joining mid-QSO (INV-MONITOR-SEED-001).
+    Options options_;
+    std::array<std::unique_ptr<Receiver>, 2> scouts_;   // [0] wideband, [1] 500 Hz
+    std::vector<std::unique_ptr<PendingSeed>> pending_;  // seed candidates, frames held
+    std::vector<SeedDirection> anonymous_;               // confirmed by seed alone
+    struct HeardPair {
+        uint32_t src = 0;
+        uint32_t dst = 0;
+        int64_t t_ms = 0;
+    };
+    std::vector<HeardPair> heard_pairs_;                 // named together by an on-air header
+    std::map<uint32_t, int> placeholders_;               // placeholder address -> its number N
+    std::map<uint32_t, uint32_t> identified_;            // placeholder -> the station's hash
+    std::map<std::pair<uint32_t, uint32_t>, int64_t> ended_;  // session pairs ended, when
+    int next_placeholder_ = 1;
+    JoinStats join_stats_;
 };
 
 // FNV-1a 64 of a frame's bytes (the replay fingerprints use the same hash).
 uint64_t monitorFrameFnv(const Bytes& bytes);
+// True when a frame's sequence number carries information; every front end shows a seq only where
+// this is true (MonitorStation's summary, the GUI window, the TNC's MONITOR FRAME line). Header-only:
+// the TNC's line formatter (ultra_core) uses it without the modem engine.
+inline bool monitorFrameSeqMeaningful(protocol::v2::FrameType type, uint16_t seq) {
+    // A frame's sequence number carries information only where its builder takes it from the
+    // protocol's state (src/protocol/frame_v2.cpp and their callers):
+    //   DATA (makeData)          the sender's per-direction ARQ frame number;
+    //   ACK, NACK (makeAck/Nack) the selective-repeat base (SACK), the frame NACKed, or the
+    //                            MODE_CHANGE number an ACK answers;
+    //   MODE_CHANGE              the session's mode-change number (the ACK echoes it);
+    //   BURST_HEADER             the sender's burst group number.
+    // Every other builder writes a constant: TURNOVER, TURN_REQUEST, FILE_CANCEL, CONNECT,
+    // CONNECT_ACK, CONNECT_NAK 0; DISCONNECT, and the ACK that answers it, DISCONNECT_SEQ (0xFFFF,
+    // a marker, not a number).
+    if (protocol::v2::isDataFrame(type)) return true;
+    switch (type) {
+        case protocol::v2::FrameType::ACK:
+        case protocol::v2::FrameType::NACK:
+        case protocol::v2::FrameType::MODE_CHANGE:
+        case protocol::v2::FrameType::BURST_HEADER:
+            return seq != protocol::v2::DISCONNECT_SEQ;
+        default:
+            return false;
+    }
+}
+
 
 }  // namespace gui
 }  // namespace ultra

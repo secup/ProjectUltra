@@ -170,6 +170,10 @@ public:
     // grid in use): the grid of a rung this receiver commanded and whose descriptor it may lose
     // (INV-DESC-RUNG-PRIOR-001). 0 = none.
     virtual void setStructurePriorPilotSpacing(int pilot_spacing) { (void)pilot_spacing; }
+    // Monitor only (BUG-MONITOR-LONE-FRAME-NO-PICK): the pilot grids of every rung of the session
+    // ladder, tested too by a receiver that does not know the session's rung (the connect pick
+    // unheard). Empty on a station.
+    virtual void setStructureLadderPilotSpacings(const std::vector<int>& spacings) { (void)spacings; }
 
     // Check if this waveform supports light/data preamble mode
     virtual bool supportsDataPreamble() const { return false; }
@@ -179,6 +183,9 @@ public:
     // uncertified (fresh chirp / rolled back) -> the LTS pair's measurement takes over. See
     // src/ofdm/lts_cfo_update.hpp. Default: ignored.
     virtual void setCfoPriorCertified(bool certified) { (void)certified; }
+    // Monitor only (StreamingDecoder::MonitorCfoPrior): the next frame's CFO prior carries no
+    // information beyond the LTS pair's own unambiguous range. Default: ignored.
+    virtual void setCfoPriorUninformed() {}
 
     // Process samples after sync detection
     // Returns true if a complete symbol/frame is ready

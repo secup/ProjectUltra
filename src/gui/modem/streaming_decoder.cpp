@@ -255,6 +255,29 @@ void StreamingDecoder::deferActiveBurstDescriptorGeometryResetLocked() {
     pending_active_burst_geometry_reset_.store(true, std::memory_order_release);
 }
 
+bool StreamingDecoder::abandonBurstGroupForMonitor(const char* why) {
+    // Monitor only (BUG-MONITOR-FOREIGN-DESCRIPTOR). The same reset feedAudio's overflow path
+    // applies to a group whose audio it dropped: the group context is stale, the receiver goes back
+    // to searching from the current audio.
+    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+    if (!sync_controller_.have_burst_descriptor_ && burst_soft_buffer_.empty() &&
+        burst_predecoded_.empty() && pending_total_cw_ == 0) {
+        return false;
+    }
+    LOG_MODEM(INFO, "[%s] Monitor: burst group dropped (%s; %zu members held, descriptor %s)",
+              log_prefix_.c_str(), why, burst_soft_buffer_.size(),
+              sync_controller_.have_burst_descriptor_ ? "held" : "none");
+    state_ = DecoderState::SEARCHING;
+    pending_total_cw_ = 0;
+    deferActiveBurstDescriptorGeometryResetLocked();
+    burst_soft_buffer_.clear();
+    burst_predecoded_.clear();
+    descriptor_group_size_locked_ = false;
+    burst_metric_templates_.clear();
+    headnull_resync_drop_count_ = 0;
+    return true;
+}
+
 void StreamingDecoder::applyPendingActiveBurstDescriptorGeometryReset() {
     if (!pending_active_burst_geometry_reset_.exchange(
             false, std::memory_order_acq_rel)) {

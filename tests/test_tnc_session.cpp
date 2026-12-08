@@ -1529,6 +1529,22 @@ int main() {
         start.from = "VK2XYZ";
         start.to = "VK2ABC";
         line(formatMonitorLine(start), "MONITOR START 19:33:55Z VK2XYZ VK2ABC");
+        // A session joined mid-QSO (INV-MONITOR-SEED-001): none of its handshake was heard.
+        start.joined = true;
+        line(formatMonitorLine(start), "MONITOR START 19:33:55Z VK2XYZ VK2ABC JOINED");
+
+        // A direction followed by its CRC seed alone, under placeholder addresses, identified.
+        MonitorEvent ident;
+        ident.kind = MonitorEvent::Kind::Identified;
+        ident.utc_ms = kUtcBase + 6000;
+        ident.alias_from = "?1";
+        ident.alias_from_hash = 0x5A5A5A;
+        ident.alias_to = "?2";
+        ident.alias_to_hash = 0x3C3C3C;
+        ident.from = "#ABCDEF";
+        ident.from_hash = 0xABCDEF;
+        ident.to = "VK2ABC";
+        line(formatMonitorLine(ident), "MONITOR IDENT 19:33:56Z ?1 ?2 0xABCDEF VK2ABC");
 
         MonitorEvent end;
         end.kind = MonitorEvent::Kind::SessionEnd;
@@ -1575,6 +1591,22 @@ int main() {
         frame.frame_bytes = 20;
         line(formatMonitorLine(frame),
              "MONITOR FRAME 19:33:52Z VK2XYZ VK2ABC DISCONNECT seq=- bytes=20 mode=OFDM-CHIRP mod=QPSK "
+             "rate=R1/2 snr=12.0 cfo=-");
+        // TURN_REQUEST / TURNOVER: their builders write seq 0 - no sequence number to show; an ACK's
+        // is the frame it acknowledges (gui::monitorFrameSeqMeaningful).
+        frame.frame_type = ultra::protocol::v2::FrameType::TURN_REQUEST;
+        frame.seq = 0;
+        line(formatMonitorLine(frame),
+             "MONITOR FRAME 19:33:52Z VK2XYZ VK2ABC TURN_REQUEST seq=- bytes=20 mode=OFDM-CHIRP mod=QPSK "
+             "rate=R1/2 snr=12.0 cfo=-");
+        frame.frame_type = ultra::protocol::v2::FrameType::TURNOVER;
+        line(formatMonitorLine(frame),
+             "MONITOR FRAME 19:33:52Z VK2XYZ VK2ABC TURNOVER seq=- bytes=20 mode=OFDM-CHIRP mod=QPSK "
+             "rate=R1/2 snr=12.0 cfo=-");
+        frame.frame_type = ultra::protocol::v2::FrameType::ACK;
+        frame.seq = 0;
+        line(formatMonitorLine(frame),
+             "MONITOR FRAME 19:33:52Z VK2XYZ VK2ABC ACK seq=0 bytes=20 mode=OFDM-CHIRP mod=QPSK "
              "rate=R1/2 snr=12.0 cfo=-");
 
         MonitorEvent msg;

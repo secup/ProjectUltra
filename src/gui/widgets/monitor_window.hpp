@@ -106,6 +106,11 @@ private:
     std::string nameOf(const std::string& name, uint32_t hash) const;
     // A CONNECT / CONNECT_ACK named a station: rows that showed its hash show the name.
     void learnName(const std::string& name, uint32_t hash);
+    // A station counted under `from_key` is `to_key` (frames, best SNR, last heard merged).
+    void mergeStation(const std::string& from_key, const std::string& to_key);
+    // Joined mid-QSO (MonitorEvent::Kind::Identified): a placeholder address is a station.
+    void identifyAlias(uint32_t alias_hash, const std::string& alias, uint32_t hash,
+                       const std::string& name);
     void noteStation(const MonitorEvent& event, const std::string& name, int64_t utc_ms,
                      const std::string& time, const std::string& mode);
     // The newest session of the pair (either order) still on the air, else the newest that ended.

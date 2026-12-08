@@ -330,6 +330,59 @@ caller); corpus gate 264 DATA frames, 0 false (unchanged).
 
 ---
 
+### INV-MONITOR-SEED-001: A monitor shows a frame it decoded without the session's addresses only on a confirmed seed (2026-12-07)
+
+**Rule:** a compact OFDM DATA frame carries no address: its turbo CRC-32C is XORed with its direction's seed,
+`ofdm_frame::sessionCrcSeed(src, dst)` (INV-OFDM-FRAME-001). A monitor receiver that has no session addresses (a
+scout: `MonitorStation::makeScout`, the wideband and the 500 Hz one) decodes such a frame
+(`ofdm_frame::decodeSeedSearch`, through `StreamingDecoder::decodeOfdmTurboFrameSeedSearch`):
+1. against the seeds the monitor knows (`MonitorSeedBook` hypotheses: both directions of every followed session,
+   the directions known by seed alone) - verified = that seed's full CRC-32C and the compact header's CRC-16;
+2. else, if the turbo decoder CONVERGED (`turbo::Stop::Stuck`: two iterations without a decision flip), it solves
+   the seed the codeword was sent with, s = crc32c(info) XOR the transmitted CRC. A solved seed is a CANDIDATE: it
+   must pass the header CRC-16 (XOR s's low 16 bits), a length that fits and the PRBS pad after it; it is a FAILED
+   decode for the receiver (no state moves, no chase combining) and is never shown until `MonitorStation::
+   noteSeedCandidate` confirms it - (a) its seed is a direction the monitor knows, (b) its seed is `sessionCrcSeed`
+   of a pair of stations heard together on the air (either order; at most 2 x 64 pairs), or (c) another held
+   candidate of the same seed carries a different sequence number (two transmissions). (c) shows the direction
+   under placeholder addresses (`?N`: 24-bit values drawn so that they never equal a hash heard on the air or a
+   station's) until a frame names the pair (`MonitorEvent::Kind::Identified`). Held: at most 32 seeds x 16 frames
+   (`kMaxPendingSeeds`, `kMaxHeldFramesPerSeed` = the SR window), expired after the longest silence a session
+   survives (`SessionFollower::longestSilenceHorizonMs`).
+A session whose CONNECT was not heard is joined by any v2 frame that names two assignable stations (a control frame,
+a v2-layout DATA frame; not the handshake, a burst descriptor, PING / PONG / BEACON, never a placeholder pair, never a
+pair whose session ended within the close timeout).
+Nothing of this runs on a station: `turbo::DecodeOptions::extra_crc_seeds` is empty and `solve_crc_seed` false
+unless a `MonitorSeedBook` is set, and only `MonitorStation` sets one.
+
+**Why:** a monitor that tuned in mid-QSO, or lost the CONNECT to its own fade, held nothing to decode the session's
+DATA frames with. The seed solve finds the direction from the frames themselves; the confirmation keeps a wrong
+codeword out. False accept, per wrong codeword the turbo decoder converges on: it becomes a candidate with the
+header CRC-16 (2^-16) times a length that fits and its pad (summed over the lengths, about 2^-16) - about 2^-32 - and
+its seed is then a random 32-bit value that confirmation must match independently: one of the <= 32 held seeds (c),
+of the known directions (a) or of the <= 128 heard-pair seeds (b), each <= 2^7 x 2^-32 = 2^-25 - about 2^-57 per
+wrong converged codeword in all. A near-codeword whose bit errors sit only in the CRC field's upper half passes the
+header and pad checks (they are the frame's own) with a wrong seed: the same independent 32-bit match keeps it out
+(<= 2^-25). A frame verified against H hypotheses: H x 2^-32 (CRC) x 2^-16 (header) per decode, 2^-43 at H = 32 -
+below a station's own acceptance (a v2 frame: plain CRC-32C, 2^-32).
+
+**Proof:** CTest `MonitorJoin` (codec: seed solve and extra seeds; false accept measured: 600 noise blocks, 0
+converged; 960 frames on the waterfall, 536 candidates all the frame sent, 0 false, 0 verified with a wrong seed;
+another session's frames never verify) and `MonitorStation` (end to end: held, confirmed by the second frame,
+placeholders, identified by a TURN_REQUEST, the next frame under the stations' addresses; join off sees nothing;
+30 s of noise shows nothing). Tuned in mid-QSO on the replay corpus and the mixed-audio gate (106 + 80 late runs):
+0 false frames (0 misattributed; the one frame the corpus score could not match is a DISCONNECT the sender's log
+shows it sent); all 68 candidates logged on the 25 % cuts carry the true seed; 10 minutes of
+noise: no candidate (`docs/MONITOR_MODE_DESIGN_2026_12_07.md` "Step 5", Measured).
+
+**Location:** `src/fec/turbo_codec.{hpp,cpp}` (`DecodeOptions::extra_crc_seeds`, `solve_crc_seed`),
+`src/protocol/ofdm_data_frame.{hpp,cpp}` (`decodeSeedSearch`, `parseHeaderWithSeed`, `padMatches`,
+`rebuildFrame`), `src/gui/modem/monitor_seed_book.hpp`, `streaming_ofdm_decode.cpp`
+(`decodeOfdmTurboFrameSeedSearch`), `monitor_station.cpp` (`makeScout`, `noteSeedCandidate`, `identifyPair`,
+`joinSession`).
+
+---
+
 ### INV-CFO-002: CFO Must Be Applied BEFORE Demodulation
 
 **Rule:** Call `setFrequencyOffset()` BEFORE `process()`. Never after.

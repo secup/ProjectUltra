@@ -70,7 +70,13 @@ std::string formatMonitorLine(const MonitorEvent& ev) {
             return "MONITOR PING " + t + " snr=" + decibelsOrDash(ev.snr_db) +
                    " cfo=" + decibelsOrDash(ev.cfo_hz) + " bw=" + (ev.narrowband ? "500" : "2300");
         case MonitorEvent::Kind::SessionStart:
-            return "MONITOR START " + t + " " + from + " " + to;
+            // JOINED: the monitor heard none of the session's handshake (joined mid-QSO).
+            return "MONITOR START " + t + " " + from + " " + to + (ev.joined ? " JOINED" : "");
+        case MonitorEvent::Kind::Identified:
+            // A direction followed by its CRC seed alone, under placeholder addresses (?N), is
+            // from -> to.
+            return "MONITOR IDENT " + t + " " + station(ev.alias_from, ev.alias_from_hash) + " " +
+                   station(ev.alias_to, ev.alias_to_hash) + " " + from + " " + to;
         case MonitorEvent::Kind::SessionEnd:
             return "MONITOR END " + t + " " + from + " " + to + " " + copyFields(ev) + " " +
                    (ev.text.empty() ? std::string("-") : restOfLine(ev.text));
@@ -80,9 +86,9 @@ std::string formatMonitorLine(const MonitorEvent& ev) {
                                (named ? to : std::string("-")) + " " +
                                (named ? token(protocol::v2::frameTypeToString(ev.frame_type))
                                       : std::string("RAW"));
-            // DISCONNECT and its ACK carry the 0xFFFF sentinel, not a sequence number.
-            const bool has_seq = named && (protocol::v2::isDataFrame(ev.frame_type) ||
-                                           ev.seq != protocol::v2::DISCONNECT_SEQ);
+            // A seq only where the frame's builder sets one (monitorFrameSeqMeaningful): not on
+            // TURNOVER / TURN_REQUEST (always 0) or DISCONNECT and its ACK (the 0xFFFF marker).
+            const bool has_seq = named && gui::monitorFrameSeqMeaningful(ev.frame_type, ev.seq);
             line += " seq=" + (has_seq ? std::to_string(ev.seq) : std::string("-"));
             line += " bytes=" + std::to_string(ev.frame_bytes);
             if (ev.has_mode) {
