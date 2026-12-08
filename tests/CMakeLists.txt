@@ -354,6 +354,11 @@ add_executable(test_connection_pong_delay test_connection_pong_delay.cpp)
 target_link_libraries(test_connection_pong_delay PRIVATE ultra_core)
 add_test(NAME ConnectionPongCarrierSenseCallback COMMAND test_connection_pong_delay)
 
+add_executable(test_tnc_lock_order test_tnc_lock_order.cpp)
+target_link_libraries(test_tnc_lock_order PRIVATE ultra_core)
+add_test(NAME TncLockOrder COMMAND test_tnc_lock_order)
+set_tests_properties(TncLockOrder PROPERTIES TIMEOUT 60)
+
 add_executable(test_file_transfer_controller test_file_transfer_controller.cpp)
 target_link_libraries(test_file_transfer_controller PRIVATE ultra_core)
 add_test(NAME FileTransferController COMMAND test_file_transfer_controller)
