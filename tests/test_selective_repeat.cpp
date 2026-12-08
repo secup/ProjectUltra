@@ -1202,6 +1202,59 @@ bool test_epoch_adoption_salvages_buffered_file_frames() {
     return true;
 }
 
+// Audit 2026-12-08: the salvaged slots are handed over with the flags of the frame that
+// triggered the adoption (last_rx_flags_ / last_rx_more_data_ are not loaded per slot, as
+// advanceRXWindow does). A buffered FINAL file chunk reached the file layer marked MORE_FRAG.
+bool test_epoch_adoption_salvage_delivers_each_slot_with_its_own_flags() {
+    TEST("epoch adoption salvage delivers each slot with its own flags");
+
+    ARQConfig config;
+    config.window_size = 8;
+    SelectiveRepeatARQ rx(config);
+    rx.setCallsigns("RX1", "TX1");
+    rx.setTransmitCallback([](const Bytes&) {});
+    struct Seen { uint8_t tag; bool more; uint8_t flags; };
+    std::vector<Seen> delivered;
+    rx.setDataReceivedCallback([&](const Bytes& p) {
+        delivered.push_back({p.size() >= 5 ? p[4] : uint8_t{0xFF}, rx.lastRxHadMoreData(),
+                             rx.lastRxFlags()});
+    });
+    auto filePayload = [](uint8_t tag) {
+        Bytes p{static_cast<uint8_t>(PayloadType::FILE_DATA), 0, 0, 0, tag};
+        p.push_back(0xA0);
+        return p;
+    };
+    auto frame = [&](uint16_t seq, uint8_t tag, uint8_t epoch, bool rebase, uint8_t extra) {
+        auto f = v2::DataFrame::makeData("TX1", "RX1", seq, filePayload(tag));
+        f.flags = static_cast<uint8_t>((f.flags & ~(v2::Flags::MORE_FRAG | v2::Flags::FINAL)) |
+                                       extra | v2::epochToFlags(epoch) |
+                                       (rebase ? v2::Flags::EPOCH_REBASE : 0));
+        return f.serialize();
+    };
+
+    // 0..1 in order, hole at 2, the FINAL chunk at 3 buffered behind it.
+    rx.beginGroupReceive();
+    rx.onFrameReceived(frame(0, 0, 1, true, v2::Flags::MORE_FRAG));
+    rx.onFrameReceived(frame(1, 1, 1, false, v2::Flags::MORE_FRAG));
+    rx.onFrameReceived(frame(3, 3, 1, false, v2::Flags::FINAL));
+    rx.endGroupReceiveAndAck();
+    if (delivered.size() != 2) FAIL("precondition: 2 in-order deliveries expected");
+
+    // Era change: the sender rewinds to the hole (MORE_FRAG) under epoch 2.
+    rx.onFrameReceived(frame(2, 0x22, 2, true, v2::Flags::MORE_FRAG));
+    const Seen* final_slot = nullptr;
+    for (const auto& d : delivered) {
+        if (d.tag == 3) final_slot = &d;
+    }
+    if (!final_slot) FAIL("the buffered FINAL chunk was not salvaged");
+    if (final_slot->more || !(final_slot->flags & v2::Flags::FINAL))
+        FAIL("the salvaged FINAL chunk was delivered marked MORE_FRAG (more=" +
+             std::to_string(final_slot->more) + " flags=0x" +
+             std::to_string(final_slot->flags) + ")");
+    PASS();
+    return true;
+}
+
 bool test_rx_out_of_order() {
     TEST("RX handles out-of-order frames");
 
@@ -2740,6 +2793,7 @@ int main() {
     test_move_epoch_unanchored_wait_for_rebase();
     test_move_epoch_adoption_group_advances_past_last_frame();
     test_epoch_adoption_salvages_buffered_file_frames();
+    test_epoch_adoption_salvage_delivers_each_slot_with_its_own_flags();
 
     std::cout << "\nRetransmission Tests:\n";
     test_timeout_retransmit();

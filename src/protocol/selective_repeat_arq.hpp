@@ -661,6 +661,10 @@ private:
     // Discard all rx-window slots + pending SACK/ack-repeat state on era adoption
     // (mirrors setCodeRate's receiver-side discard).
     void discardRxStateForEpochAdoption(const char* reason);
+    // Hand a buffered FILE slot to the delivery callback under ITS OWN flags (MORE_FRAG / FINAL, as
+    // advanceRXWindow does), then restore the frame being handled: a salvaged FINAL chunk went up
+    // marked MORE_FRAG and a compressed file never finalized (audit 2026-12-08).
+    void deliverSalvagedSlot(const RXSlot& slot);
     // Returns true when the frame was fully consumed by the move-epoch layer
     // (unanchored interregnum: salvage/drop + ack silence).
     bool handleMoveEpochOnData(const v2::DataFrame& frame);

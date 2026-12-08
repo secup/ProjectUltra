@@ -54,6 +54,21 @@ uint8_t SelectiveRepeatARQ::stampMoveEpochFlags(uint8_t flags, uint16_t seq) con
     return flags;
 }
 
+void SelectiveRepeatARQ::deliverSalvagedSlot(const RXSlot& slot) {
+    const uint8_t flags = last_rx_flags_;
+    const bool more_data = last_rx_more_data_;
+    const v2::FrameType type = last_rx_frame_type_;
+    last_rx_flags_ = slot.flags;
+    last_rx_more_data_ = (slot.flags & v2::Flags::MORE_FRAG) != 0;
+    last_rx_frame_type_ = slot.type;
+    if (on_data_received_) {
+        on_data_received_(slot.payload);
+    }
+    last_rx_flags_ = flags;
+    last_rx_more_data_ = more_data;
+    last_rx_frame_type_ = type;
+}
+
 void SelectiveRepeatARQ::discardRxStateForEpochAdoption(const char* reason) {
     size_t discarded = 0;
     size_t file_salvaged = 0;
@@ -75,10 +90,7 @@ void SelectiveRepeatARQ::discardRxStateForEpochAdoption(const char* reason) {
             (slot.payload[0] == static_cast<uint8_t>(PayloadType::FILE_START) ||
              slot.payload[0] == static_cast<uint8_t>(PayloadType::FILE_DATA))) {
             ++file_salvaged;
-            last_rx_frame_type_ = slot.type;
-            if (on_data_received_) {
-                on_data_received_(slot.payload);
-            }
+            deliverSalvagedSlot(slot);
         }
         slot.received = false;
         slot.payload.clear();
@@ -300,10 +312,7 @@ void SelectiveRepeatARQ::setCodeRate(CodeRate rate) {
             (slot.payload[0] == static_cast<uint8_t>(PayloadType::FILE_START) ||
              slot.payload[0] == static_cast<uint8_t>(PayloadType::FILE_DATA))) {
             ++rate_change_file_salvaged;  // counted so this salvage is never silent
-            last_rx_frame_type_ = slot.type;
-            if (on_data_received_) {
-                on_data_received_(slot.payload);
-            }
+            deliverSalvagedSlot(slot);
         }
         slot.received = false;
         slot.payload.clear();

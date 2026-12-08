@@ -81,6 +81,21 @@ its preamble's far unlit tones; INV-TONE-ACK-004). **Verified:** monitor bench, 
 26.5 -> 88.5 %, 50 ms -8 dB 37.5 -> 94 %, 100 ms -10 dB 63.7 -> 98.8 %, 200 ms -14 dB 51.7 -> 93.3 %, Good and
 Moderate +4..+12 points at the edges; CTest `noise_reference_ignores_the_ack` (within 7 % of the injected noise
 with the ACK at either end of the tail window). See the CHANGELOG entry of 2026-12-08.
+### BUG-SALVAGE-FINAL-FLAG-LOST (FIXED 2026-12-08; whole-codebase audit) — P1 (file transfer, fade + rate change): an era-change salvage handed buffered FILE frames to the file layer with the wrong flags; a compressed file could then never finalize
+`SelectiveRepeatARQ::discardRxStateForEpochAdoption` and the `setCodeRate` RX salvage deliver buffered (SACKed) FILE
+slots before discarding them, but without loading each slot's flags into `last_rx_flags_` / `last_rx_more_data_`
+(`advanceRXWindow` does); the Connection reads `lastRxHadMoreData()` inside the callback, so every salvaged slot went
+up with the triggering frame's flags - a buffered FINAL chunk marked MORE_FRAG. A compressed file finalizes only on
+FINAL seen with nothing pending (`checkAndFinalizeReceive`); the FINAL resend then arrives fully covered and the
+duplicate branch returned before the finalize check. Result: every byte present, the receive never completes, the
+sender reports the file sent. Proof (before the fix): CTest `SelectiveRepeat` "epoch adoption salvage delivers each
+slot with its own flags" (`more=1` on the FINAL slot) and `FileTransferController` "compressed final seen only on a
+covered resend finalizes" both failed.
+**FIXED:** `deliverSalvagedSlot` loads the slot's flags / MORE_FRAG / type for its callback and restores the frame
+being handled after; the covered-duplicate branch runs `checkAndFinalizeReceive` on a FINAL (the CRC and declared size
+still decide). GUI A/B on Windows (6 pairs, base 937d79db vs fix, compressible 40 KB text, CFO 7.3 Hz, Moderate 15 and
+Good 10 dB seeds 1-3): 12/12 PASS, goodput within -1.4..+5.4 %; the era salvage fired in 7 runs (2-4 FILE frames),
+never with the FINAL chunk buffered - a no-regression check; the unit tests prove the fix.
 
 ### BUG-FAILED-FRAME-CFO-LATCH (FIXED 2026-12-08; found in the TNC A/B tsw22) — P3 (OFDM receive): a frame that failed its CRC moved the tracked CFO, and the retries were demodulated there
 TNC `short`, AWGN 3 dB, seed 45 (tsw22, BRAVO's dual-listen OFDM decoder, true CFO +7.3 Hz): a lone full-anchor

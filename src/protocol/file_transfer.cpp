@@ -670,6 +670,12 @@ bool FileTransferController::processFileData(const Bytes& payload, bool more_dat
             LOG_MODEM(DEBUG,
                       "FileTransfer: Ignoring duplicate/overlap chunk offset=%u len=%zu (have=%zu)",
                       offset, data_len, rx_data_.size());
+            // A covered FINAL is still the end of the stream: a compressed file whose FINAL chunk
+            // first arrived without its flag (all its bytes already in) completes here (audit
+            // 2026-12-08). The CRC and declared size still decide at finalization.
+            if (!more_data) {
+                checkAndFinalizeReceive();
+            }
             return true;
         }
         // Straddles the contiguous edge: a sender requeue (ARQ abort on a rate/mod

@@ -195,6 +195,18 @@ the old staircase (`symbolMsForSNR`), so these cases hear every ACK on either de
 the faster rungs the new detector now carries is the follow-up that turns the margin into airtime.
 
 ---
+## 2026-12-08: A salvaged FILE frame keeps its own flags (BUG-SALVAGE-FINAL-FLAG-LOST, fixed)
+
+**What was broken.** The ARQ's era-change salvage (epoch adoption, rate-change abort) delivered buffered FILE frames
+with the triggering frame's MORE_FRAG/FINAL; a buffered FINAL chunk went up as MORE_FRAG and a compressed file, its
+FINAL resend arriving fully covered, never finalized.
+
+**What changed.** `src/protocol/selective_repeat_arq.{hpp,cpp}`: `deliverSalvagedSlot` (both salvage sites) delivers
+each slot under its own flags and restores the handled frame's after. `src/protocol/file_transfer.cpp`: a covered
+FINAL chunk runs the finalize check.
+
+**Verification.** CTests `SelectiveRepeat`, `FileTransferController` (one new case each, both failed before). GUI A/B
+(Windows, 6 pairs, compressible 40 KB, Moderate 15 / Good 10 dB): 12/12 PASS, goodput within -1.4..+5.4 %.
 
 ## 2026-12-08: A failed OFDM frame leaves the CFO tracker as it found it (BUG-FAILED-FRAME-CFO-LATCH, fixed)
 

@@ -659,6 +659,39 @@ void test_late_frames_of_a_finished_transfer_never_reach_the_next() {
     CHECK(received.size() == 4, "after a new session the same identity is a new transfer");
 }
 
+// Audit 2026-12-08: a compressed file's FINAL chunk delivered first marked MORE_FRAG (an ARQ era
+// salvage hands buffered frames over with the triggering frame's flags), then the hole fills and
+// the FINAL chunk's resend arrives with its real flag but fully covered.
+void test_compressed_final_seen_only_on_a_covered_resend_finalizes() {
+    TransferDirs dirs("ultra_file_transfer_final_resend_test");
+    CHECK(dirs.ready, "create temp directories");
+    const Bytes source = makeCompressiblePayload();
+    const auto path = dirs.tx_dir / "c.txt";
+    CHECK(writeFile(path, source), "write source");
+
+    FileTransferController tx;
+    tx.setMaxChunkPayload(64);
+    FileTransferController rx;
+    rx.setReceiveDirectory(dirs.rx_dir.string());
+    std::vector<std::pair<bool, std::string>> received;
+    rx.setReceivedCallback([&](const std::string& p, bool ok, const std::string&) {
+        received.emplace_back(ok, p);
+    });
+    CHECK(tx.startSend(path.string()), "start");
+    const auto c = collectChunks(tx);
+    CHECK(c.size() >= 4, "the compressed file spans at least 4 chunks");
+    const size_t last = c.size() - 1;
+    CHECK(!c[last].more_data, "the last chunk is FINAL");
+    for (size_t i = 0; i < c.size(); ++i) {
+        if (i == 1) continue;                                      // the hole
+        rx.processPayload(c[i].payload, i == last ? true : c[i].more_data);  // FINAL seen as MORE_FRAG
+    }
+    rx.processPayload(c[1].payload, c[1].more_data);               // the hole fills
+    rx.processPayload(c[last].payload, false);                     // the FINAL resend, covered
+    CHECK(received.size() == 1 && received[0].first,
+          "a covered FINAL resend must finalize the complete compressed file");
+}
+
 int main() {
     test_failure_callback_can_start_next_file_without_outer_reset_wiping_it();
     test_success_callback_can_start_next_file_without_outer_reset_wiping_it();
@@ -670,6 +703,7 @@ int main() {
     test_requeue_resumes_exact_offset_across_chunk_size_changes();
     test_receiver_merges_straddling_resend_and_drains_covered_buffered();
     test_late_frames_of_a_finished_transfer_never_reach_the_next();
+    test_compressed_final_seen_only_on_a_covered_resend_finalizes();
 
     if (tests_failed != 0) {
         std::cout << "FileTransferController: " << (tests_run - tests_failed)
