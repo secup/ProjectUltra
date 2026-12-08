@@ -334,14 +334,17 @@ void ToneBurstAckMonitor::traceDetectorResult(const RungScan& scan,
     }
 }
 
-bool ToneBurstAckMonitor::passesDecodeGates(const DetectAndDecodeResult& r) {
+bool ToneBurstAckMonitor::passesDecodeGates(const DetectAndDecodeResult& r) const {
     if (!r.decode.payload.has_value()) return false;
     if (!r.decode.stats.crc_ok) return false;
     // Peak gate: rejects rare cases where Costas+Hamming+CRC all happen to pass on a spurious
-    // low-energy match (e.g. trying 12 ms duration on a 25 ms burst that aliases into a
-    // noise-floor peak). Relative to the noise measured at the tones in this window, never to
+    // low-energy match. Relative to the noise measured at the tones in this window, never to
     // the transmit level (BUG-RX-ABSOLUTE-LEVEL): the receive level is the operator's setting.
-    if (r.costas_noise_ratio < kCostasNoiseRatioFloor) return false;
+    // The floor is the detector's, set this pass from the frames in flight by the false-ACK
+    // budget (tone_ack_false_alarm.hpp; kCostasNoiseRatioFloor at the widest span or without a
+    // span provider). A fixed kCostasNoiseRatioFloor here dropped every candidate the lowered
+    // floor admitted (BUG-TONE-ACK-LOWERED-FLOOR-INERT, 2026-12-08).
+    if (r.costas_noise_ratio < detector_.noiseRatioFloor()) return false;
     return true;
 }
 

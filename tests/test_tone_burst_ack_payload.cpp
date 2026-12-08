@@ -643,38 +643,37 @@ void test_costas_autocorrelation_peak() {
 
 void test_symbol_ms_staircase() {
     std::printf("[test] symbol_ms_staircase\n");
-    // MEASURED for the two-subband (frequency-diversity) ACK by
-    // tools/measure_ack_staircase (production detectAndDecode, equal peak, 400-1000 trials per
-    // short cell): 95 %-decode edges
-    //
-    //     symbol_ms |  AWGN  | Good | Moderate      fading column = worst fading class
-    //        12 ms  |   0 dB |  +6  |    +8
-    //        25 ms  |  -4 dB |  +2  |    +4
-    //        50 ms  |  -6 dB |   0  |    +2
-    //       100 ms  | -10 dB |  -2  |  (floor)
-    //
+    // MEASURED for the two-subband (frequency-diversity) ACK by tools/measure_ack_staircase.
+    // Measured 2026-12-08 (tone_burst_constants.hpp), 95 % edges through the production monitor:
+    //     symbol_ms |  AWGN
+    //        12 ms  |  -1 dB
+    //        25 ms  |  -4 dB
+    //        50 ms  |  -7 dB
+    //       100 ms  | -10 dB
     // Edges below carry the +2 dB kAckEdgeMarginDb (the sweep omits real-radio impairment).
     // AWGN column (fading_present defaults to false):
     EXPECT_EQ(symbolMsForSNR(25.0f), kSymbolMsHighSNR);
-    EXPECT_EQ(symbolMsForSNR(2.0f), kSymbolMsHighSNR);    // measured 0 + 2 margin
-    EXPECT_EQ(symbolMsForSNR(1.9f), kSymbolMsMidSNR);
+    EXPECT_EQ(symbolMsForSNR(1.0f), kSymbolMsHighSNR);    // measured -1 + 2 margin
+    EXPECT_EQ(symbolMsForSNR(0.9f), kSymbolMsMidSNR);
     EXPECT_EQ(symbolMsForSNR(-2.0f), kSymbolMsMidSNR);    // measured -4 + 2
     EXPECT_EQ(symbolMsForSNR(-2.1f), kSymbolMsLowSNR);
-    EXPECT_EQ(symbolMsForSNR(-4.0f), kSymbolMsLowSNR);    // measured -6 + 2
-    EXPECT_EQ(symbolMsForSNR(-4.1f), kSymbolMsWeakSNR);   // 100 ms edge -6 + 2
+    EXPECT_EQ(symbolMsForSNR(-5.0f), kSymbolMsLowSNR);    // measured -7 + 2
+    EXPECT_EQ(symbolMsForSNR(-5.1f), kSymbolMsMargSNR);
+    EXPECT_EQ(symbolMsForSNR(-8.0f), kSymbolMsMargSNR);   // measured -10 + 2
+    EXPECT_EQ(symbolMsForSNR(-8.1f), kSymbolMsWeakSNR);
     EXPECT_EQ(symbolMsForSNR(-20.0f), kSymbolMsWeakSNR);  // 200 ms floor
 
     // FADING column: the 12 ms edge as GUI-tuned, the rest by expected airtime (T + P_loss x RTO,
-    // tone_burst_constants.hpp): 25 ms from +4 dB, 50 ms from 0, 100 ms from -4, 200 ms below.
+    // C = 20 s, tone_burst_constants.hpp): 25 ms from +2 dB, 50 ms from -2, 100 ms from -8, 200 below.
     EXPECT_EQ(symbolMsForSNR(25.0f, true), kSymbolMsHighSNR);
     EXPECT_EQ(symbolMsForSNR(10.0f, true), kSymbolMsHighSNR);  // +8 + 2 (a 12 dB edge measured slower on the GUI gate)
     EXPECT_EQ(symbolMsForSNR(9.9f,  true), kSymbolMsMidSNR);
-    EXPECT_EQ(symbolMsForSNR(4.0f,  true), kSymbolMsMidSNR);
-    EXPECT_EQ(symbolMsForSNR(3.9f,  true), kSymbolMsLowSNR);
-    EXPECT_EQ(symbolMsForSNR(0.0f,  true), kSymbolMsLowSNR);
-    EXPECT_EQ(symbolMsForSNR(-0.1f, true), kSymbolMsMargSNR);
-    EXPECT_EQ(symbolMsForSNR(-4.0f, true), kSymbolMsMargSNR);
-    EXPECT_EQ(symbolMsForSNR(-4.1f, true), kSymbolMsWeakSNR);
+    EXPECT_EQ(symbolMsForSNR(2.0f,  true), kSymbolMsMidSNR);
+    EXPECT_EQ(symbolMsForSNR(1.9f,  true), kSymbolMsLowSNR);
+    EXPECT_EQ(symbolMsForSNR(-2.0f, true), kSymbolMsLowSNR);
+    EXPECT_EQ(symbolMsForSNR(-2.1f, true), kSymbolMsMargSNR);
+    EXPECT_EQ(symbolMsForSNR(-8.0f, true), kSymbolMsMargSNR);
+    EXPECT_EQ(symbolMsForSNR(-8.1f, true), kSymbolMsWeakSNR);
     EXPECT_EQ(symbolMsForSNR(-20.0f, true), kSymbolMsWeakSNR); // 200 ms floor
 
     // Every value the staircase can return is a rung the production monitor scans

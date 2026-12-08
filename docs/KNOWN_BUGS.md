@@ -26,10 +26,10 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2 and fixed 2026-12-06, GUI race pending). Rig-only (no GUI race settles them):
 BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PROBE-COST.
 Added 2026-12-07 (after the triage): BUG-PRX-NO-SESSION-OFDM-DATA,
-BUG-TONE-ACK-LOWERED-FLOOR-INERT (P3, NEEDS MEASUREMENT), BUG-CONNECTED-DATAMODE-OVERTAKEN (P3); from the monitor's
+BUG-CONNECTED-DATAMODE-OVERTAKEN (P3); from the monitor's
 mixed-audio gate: BUG-STALE-GROUP-EATS-LONE-FRAME (P3, NEEDS MEASUREMENT on a station); from the monitor's mid-QSO
 gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3); from file interception: BUG-MONITOR-INTERCEPT-GOOD5-COPY (closed 2026-12-08: the
-monitor's own path, not a defect). Fixed 2026-12-08 (`docs/KNOWN_BUGS_FIXED.md`): BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
+monitor's own path, not a defect). Added 2026-12-08: BUG-TONE-ACK-ERRORED-CRC-PASS (P2, NEEDS MEASUREMENT). Fixed 2026-12-08 (`docs/KNOWN_BUGS_FIXED.md`): BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION.
 
@@ -90,12 +90,20 @@ session group carries a descriptor, so the corpus does not show it; a first grou
 demodulated at QPSK R1/4 instead of the pick until the first tone ACK's RX rung prior. Next: order the two pending
 channels by arrival (or let `setConnectedOFDMMode` clear a pending descriptor change), replay corpus + GUI A/B.
 
-### BUG-TONE-ACK-LOWERED-FLOOR-INERT (open, 2026-12-07; found in review, NEEDS MEASUREMENT) — P3: the in-flight-lowered tone-ACK floor may be dropped by a fixed gate
-`ToneBurstAckMonitor::refreshNoiseRatioFloor` lowers the detector's candidate floor to 1.5-2.2 with the frames in
-flight (5baebc2d), but the monitor's own decode gate then compares the candidate's peak with the fixed
-`kCostasNoiseRatioFloor` (2.2): a candidate between the lowered floor and 2.2 is dropped with no counter and no log,
-so the lowered floor may never deliver an ACK. Measure: count candidates in [lowered floor, 2.2) on the TNC / GUI
-fading cases before deciding which gate is right.
+### BUG-TONE-ACK-ERRORED-CRC-PASS (open, 2026-12-08; found in the staircase sweep, NEEDS MEASUREMENT under the production predicate) — P2 (silent false ACK, low SNR): a real 200 ms ACK decoded with symbol errors can pass Hamming + CRC-12
+The 2026-12-08 staircase sweep (tools/measure_ack_staircase monitor, production monitor, ~37k trials over every rung)
+logged 3 distinct wrong ACKs, all at the 200 ms rung inside its 50-95 % band: AWGN -14 dB (sent seq 27 mask 0xA4FE,
+heard seq 26 mask 0xA4F2, noise ratio 3.03; the same trial at span 2 and span 16), Moderate -12 dB (seq 15 -> 63,
+mask 0xA56A -> 0xA566, ratio 3.76), Good -12 dB at span 2 (seq 41 -> 39, mask 0xA58C -> 0x9822, ratio 2.04). Not noise:
+each is the real ACK, near its own payload, its weakest symbol a coin flip (min confidence 1.00-1.01). The monitor
+tries many timing/frequency hypotheses per ACK across its passes, and each CRC-failing attempt on an errored ACK
+passes the 12-bit CRC 1 in 4096, so the CRC's protection is spent per attempt. The bench predicate accepts any mask
+within +-span of the sent seq; production's predicate also requires the mask to lie over frames still in flight, which
+at the 200 ms rung's MC-DPSK windows (1-3 frames) rejects most such payloads. Not compared with the previous detector
+(its tool had no monitor mode). **Next:** measure the rate under the production predicate (masks drawn as a span-1..3
+window sends them, mask inside the frames in flight); if it is not negligible, a soft-decision acceptance test (the
+decoded codeword's likelihood against the next-best, or a per-attempt budget like the H0 floor's) in place of a fixed
+CRC count.
 
 ### BUG-TURN-TOKEN-LOST-IN-FADES (open, 2026-12-07; was BUG-LIGHT-TURNOVER-UNHEARD-AT-LOW-SNR, misdiagnosed) — P2 (TNC turn changes, ITU Good 5 dB): an OFDM turn token is lost when its one codeword lands in a fade
 

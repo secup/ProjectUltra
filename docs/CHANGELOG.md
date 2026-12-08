@@ -13,6 +13,37 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: The tone-ACK staircase re-measured on the current detector; the monitor's gate uses the in-flight floor (BUG-TONE-ACK-LOWERED-FLOOR-INERT, fixed)
+
+**What was wrong.** (1) The monitor's decode gate compared every candidate with the widest-span floor 2.2
+(`kCostasNoiseRatioFloor`), so the floor the false-ACK budget lowers with the frames in flight (1.5 at 1-2 frames, an
+MC-DPSK window) never admitted an ACK. (2) The staircase's edges were measured on the detector before the per-candidate
+noise reference (INV-TONE-ACK-004/008): that detector read its own ACK as noise, so the edges sat 1-4 dB high. On
+AWGN the 100 ms band was empty: every reading from -4 dB down keyed the 6.8 s ACK.
+
+**Changed.** `ToneBurstAckMonitor::passesDecodeGates` compares with the detector's floor for this pass.
+`symbolMsForSNR` takes the new sweep (tools/measure_ack_staircase monitor: the production monitor, 600 trials a cell,
+400 at 200 ms, 7.3 Hz CFO, 4.8 Hz search, widest-span floor), table in `tone_burst_constants.hpp`:
+- AWGN 95 % edges 12 / 25 / 50 / 100 / 200 ms = -1 / -4 / -7 / -10 / -13 dB (were 0 / -4 / -6 / -6 / -10); the column
+  keeps the +2 dB margin: 12 ms from +1 dB (was +2), 25 ms from -2, 50 ms from -5 (was -4), 100 ms from -8 (new), 200 ms
+  below.
+- Fading column by expected airtime (C = 20 s, worst of Good/Moderate): 25 ms from +2 dB (was +4), 50 ms from -2 (was
+  0), 100 ms from -8 (was -4), 200 ms below. The 12 ms fading edge stays GUI-tuned (10 dB).
+- MC-DPSK ACKs (AWGN column on the reading, 200 ms only where the implied channel is under the 100 ms edge): AWGN
+  channels -8..-4 dB now key 100 ms (3.4 s) where they keyed 200 ms (6.8 s).
+The lowered floor at span 2 gains ~1 dB at the AWGN edges (KNOWN_BUGS_FIXED). H0 campaign on the current detector
+(`tools/ack_noise_h0`, 40 armed hours at +-4.8 Hz and 20 at 0 Hz, every rung scanned): CRC-passing noise decodes per armed
+hour 1.2 / 0.65 / 0.28 / 0.075 / 0.025 / 0 at F >= 1.5 / 1.6 / 1.7 / 1.8 / 1.9 / 2.0 (+-4.8 Hz), against the
+2026-11-22 model's 19 / 5.7 / 1.7 / 0.52 / 0.16 / 0.047: the model still bounds the detector, so the floors it
+returns stay inside the 1e-5 per armed hour budget (not re-fitted).
+
+**Found.** BUG-TONE-ACK-ERRORED-CRC-PASS (KNOWN_BUGS): 3 real 200 ms ACKs decoded with errors passed CRC-12 in the
+sweep, at the rung's 50-95 % band, under the bench's loose predicate.
+
+**Verified:** CTest ToneBurstAckPayload, ToneAckStaircase and the tone-ACK set. GUI gate (7 cases x seeds 44-46, 7.3 Hz CFO, base 01cd8520 in two trees as the A/A control, all arms concurrent): new 21/21 PASS, base 20/21 in each tree (both failures the gate script dying mid-run, BUG-GATE-POLL-ABORT, not the modem). AWGN -8 dB 1 KB 225/228/226 s against 241 in every base run, AWGN -6 dB 214/215/215 against 241 (-6 % / -11 %; at -6 dB every ACK went 100 ms where base keyed 200 ms). Fading cases inside the A/A spread (summed over the seeds, new vs the two base trees: Good 0 dB 824 vs 878/701 s, Good 3 dB 327 vs 393/346, Good 5 dB 315 vs 316/301, AWGN 2 dB 430 vs 431/495); the two slow single runs (Good 0 s45, Good 5 s46) diverged before any ACK (a PONG heard 1.2 s later; a base tree ran the same path in 186 s). AWGN 20 dB equal.
+
+---
+
 ## 2026-12-08: The gates and the script CTests run on Windows
 
 **What was broken.** On Windows (MSVC, Git Bash) `tools/gui_qso_scenario.sh` ran `$ROOT/build/ultra_gui` and

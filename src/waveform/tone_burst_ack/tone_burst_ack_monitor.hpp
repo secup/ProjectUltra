@@ -241,8 +241,10 @@ private:
     void noteSemanticRejections(const RungScan& scan, const DetectAndDecodeResult& r);
     // ULTRA_TONE_ACK_TRACE=1: log the rung's detector result when its Costas peak is strong.
     void traceDetectorResult(const RungScan& scan, const DetectAndDecodeResult& r) const;
-    // A decoded payload that passed its CRC with a Costas peak above the noise-ratio floor.
-    static bool passesDecodeGates(const DetectAndDecodeResult& r);
+    // A decoded payload that passed its CRC with a Costas peak above the detector's noise-ratio
+    // floor - the one this pass set from the frames in flight (refreshNoiseRatioFloor), never the
+    // widest-span constant (BUG-TONE-ACK-LOWERED-FLOOR-INERT).
+    bool passesDecodeGates(const DetectAndDecodeResult& r) const;
     // True (counted, logged) when the burst starts before the window's first arm: the rung
     // is skipped.
     bool dropPreArmCandidate(const RungScan& scan, uint64_t detected_stream_offset);

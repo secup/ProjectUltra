@@ -26,14 +26,14 @@ int main() {
         CHECK(s.choose().symbol_ms == 25, "no reading yet: the 25 ms baseline");
     }
     {
-        // BUG-ACK-STAIRCASE-NON-SNR-SOURCE: ITU Good 3 dB OFDM readings, then a control frame
+        // BUG-ACK-STAIRCASE-NON-SNR-SOURCE: ITU Good 1 dB OFDM readings, then a control frame
         // decoded off its chirp reports a correlation score of 14.8: the ACK stays long.
         ToneAckStaircase s;
-        for (int i = 0; i < 5; ++i) s.noteFrame(3.0f, SNRSource::OFDM_BROADBAND, 0.5f);
+        for (int i = 0; i < 5; ++i) s.noteFrame(1.0f, SNRSource::OFDM_BROADBAND, 0.5f);
         const uint32_t before = s.choose().symbol_ms;
         s.noteFrame(14.8f, SNRSource::SYNC_QUALITY, 0.0f);
         CHECK(s.choose().symbol_ms == before && before > 25,
-              "a chirp score must not shorten a fading 3 dB link's ACK to the baseline");
+              "a chirp score must not shorten a fading 1 dB link's ACK to the baseline");
         CHECK(s.choose().source == SNRSource::OFDM_BROADBAND, "the last SNR reading stays the source");
     }
     {
@@ -50,14 +50,16 @@ int main() {
         CHECK(s.choose().symbol_ms == 12, "a lone trough lengthened one ACK only");
         s.noteFrame(1.0f, SNRSource::OFDM_BROADBAND, 0.5f);
         CHECK(s.choose().symbol_ms == 50,
-              "1 dB on fading: 50 ms (expected airtime, tone_burst_constants.hpp, 2026-12-02)");
+              "1 dB on fading: 50 ms (expected airtime, tone_burst_constants.hpp, 2026-12-08)");
         s.noteFrame(-5.0f, SNRSource::OFDM_BROADBAND, 0.5f);
-        CHECK(s.choose().symbol_ms == 200, "-5 dB on fading: the 200 ms floor");
+        CHECK(s.choose().symbol_ms == 100, "-5 dB on fading: 100 ms");
+        s.noteFrame(-9.0f, SNRSource::OFDM_BROADBAND, 0.5f);
+        CHECK(s.choose().symbol_ms == 200, "-9 dB on fading: the 200 ms floor");
     }
     {
         // A single high reading after a run of low ones does not shorten the ACK (the median holds).
         ToneAckStaircase s;
-        for (int i = 0; i < 5; ++i) s.noteFrame(3.0f, SNRSource::OFDM_BROADBAND, 0.5f);
+        for (int i = 0; i < 5; ++i) s.noteFrame(1.0f, SNRSource::OFDM_BROADBAND, 0.5f);
         s.noteFrame(20.0f, SNRSource::OFDM_BROADBAND, 0.5f);
         CHECK(s.choose().symbol_ms == 50, "one crest after a low run: still the low run's ACK");
     }
@@ -75,13 +77,15 @@ int main() {
         // Up to 100 ms the raw reading decides (it carries a fade's loss); the 200 ms floor only when
         // the channel the reading implies (+ kMcDpskReadingBelowChannelDb, 5.4) is under its edge.
         for (int i = 0; i < 5; ++i) s.noteFrame(-5.0f, SNRSource::MCDPSK_IN_BAND, 0.0f);
-        CHECK(s.choose().symbol_ms == 100,
-              "an MC-DPSK reading of -5 dB: the 100 ms rung, as before the 200 ms floor");
-        for (int i = 0; i < 5; ++i) s.noteFrame(-9.0f, SNRSource::MCDPSK_IN_BAND, 0.0f);
-        CHECK(s.choose().symbol_ms == 100, "a reading of -9 dB (channel -3.6): still 100 ms");
+        CHECK(s.choose().symbol_ms == 50, "an MC-DPSK reading of -5 dB: the 50 ms rung");
+        for (int i = 0; i < 5; ++i) s.noteFrame(-7.0f, SNRSource::MCDPSK_IN_BAND, 0.0f);
+        CHECK(s.choose().symbol_ms == 100, "a reading of -7 dB: 100 ms");
         for (int i = 0; i < 5; ++i) s.noteFrame(-11.0f, SNRSource::MCDPSK_IN_BAND, 0.0f);
+        CHECK(s.choose().symbol_ms == 100,
+              "a reading of -11 dB (channel -5.6, over the 100 ms edge + 2): 100 ms, not the floor");
+        for (int i = 0; i < 5; ++i) s.noteFrame(-14.0f, SNRSource::MCDPSK_IN_BAND, 0.0f);
         CHECK(s.choose().symbol_ms == 200,
-              "a reading of -11 dB (channel -5.6, under the 100 ms edge + 2): the 200 ms floor");
+              "a reading of -14 dB (channel -8.6, under the 100 ms edge + 2): the 200 ms floor");
         for (int i = 0; i < 5; ++i) s.noteFrame(20.0f, SNRSource::MCDPSK_IN_BAND, 0.0f);
         CHECK(s.choose().symbol_ms == 25, "an MC-DPSK reading never shortens below the baseline");
     }
@@ -89,8 +93,8 @@ int main() {
         // BUG-ACK-STAIRCASE-FADING-SPIKE: AWGN 3 dB, one frame's fading index reads 0.35 (noise).
         // The column follows the median: the ACK stays on the AWGN column.
         ToneAckStaircase s;
-        for (int i = 0; i < 4; ++i) s.noteFrame(1.5f, SNRSource::OFDM_BROADBAND, 0.02f);
-        s.noteFrame(1.5f, SNRSource::OFDM_BROADBAND, 0.35f);
+        for (int i = 0; i < 4; ++i) s.noteFrame(0.5f, SNRSource::OFDM_BROADBAND, 0.02f);
+        s.noteFrame(0.5f, SNRSource::OFDM_BROADBAND, 0.35f);
         const auto c = s.choose();
         CHECK(!c.fading_present && c.symbol_ms == 25,
               "one noisy fading reading on AWGN must not pick the 6.8 s fading floor");
@@ -113,8 +117,8 @@ int main() {
         s.noteFrame(1.1f, SNRSource::OFDM_BROADBAND, 0.385f);
         const auto c = s.choose();
         CHECK(c.fading_present, "unmeasured MC-DPSK frames do not outvote a measured fading index");
-        CHECK(c.symbol_ms == 200 || c.symbol_ms == 100,
-              "1.1 dB (or lower, the median) on fading: a long ACK, not 25 ms");
+        CHECK(c.symbol_ms >= 50,
+              "1.1 dB (or lower, the median) on fading: 50 ms or longer, not 25 ms");
     }
     {
         // No fading measurement at all on an OFDM reading: the AWGN column, as before.

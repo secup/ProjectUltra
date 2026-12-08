@@ -3,6 +3,18 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-TONE-ACK-LOWERED-FLOOR-INERT (FIXED 2026-12-08; found in review 2026-12-07) — P3: the in-flight-lowered tone-ACK floor was dropped by a fixed gate
+`ToneBurstAckMonitor::refreshNoiseRatioFloor` lowers the detector's candidate floor to 1.5-2.2 with the frames in
+flight (the false-ACK budget, `tone_ack_false_alarm.hpp`), but the monitor's decode gate compared the accepted
+candidate's peak with the fixed `kCostasNoiseRatioFloor` (2.2): every candidate the lowered floor admitted was dropped,
+uncounted. **Measured** (production monitor, 400-600 trials a cell, 7.3 Hz CFO, 4.8 Hz search), span 2 (an MC-DPSK
+window, floor 1.5) with the fix against span 16 (floor 2.2): AWGN 100 ms -13/-12/-11 dB 57.8/84.5/96.0 % vs
+39.0/71.7/93.3 %; 50 ms -10/-9/-8 dB 59.0/83.3/96.3 vs 37.0/70.8/93.2; 200 ms -16/-15/-14 dB 56.5/82.8/95.2 vs
+40.0/72.0/91.2; ITU Good 100 ms -8/-6/-4 dB 81.3/90.7/95.2 vs 78.8/88.5/94.3: ~1 dB at the AWGN edges. **Fix:** the
+gate compares with the detector's floor for this pass (`passesDecodeGates`, now a member). The false-ACK budget is the
+one the floor was derived for (the H0 campaign of 2026-12-08 bounds the current detector under the 2026-11-22
+model). See the CHANGELOG entry of 2026-12-08 (tone-ACK staircase).
+
 ### BUG-TNC-PORT-SHARED-ON-WINDOWS (FIXED 2026-12-08; found running the TncScenario ctests on Windows) — P2 (TNC host interface, Windows only): a second TNC "listened" on the ports a running one held
 `TNCServer` set `SO_REUSEADDR` on its listeners. On POSIX that only allows a rebind over TIME_WAIT; on Windows it
 lets another socket bind a port that is in active use. A second `ultra_tnc` on the same command port started and

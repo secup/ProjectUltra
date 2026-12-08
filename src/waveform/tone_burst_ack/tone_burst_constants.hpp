@@ -154,46 +154,44 @@ inline constexpr std::array<uint32_t, 5> kStaircaseSymbolMs = {{
 // low SNR add matched-filter integration. The sender's monitor scans every rung, so the ends
 // need not pre-agree. Monotonic non-increasing in SNR.
 //
-// Measured for the two-subband (frequency-diversity) ACK by
-// tools/measure_ack_staircase: real encode -> Watterson -> production detectAndDecode, the
-// burst at the SAME PEAK as the single-tone ACK (PEP-limited, each subband -6 dB), fixed noise
-// referenced to the modem reference level. 400-1000 trials per 12/25/50 ms cell, 150 per
-// 100 ms cell; edge = lowest 2 dB step clearing 95 % decode:
+// Measured 2026-12-08 on the current detector (per-candidate noise reference and Costas integrity
+// gate, INV-TONE-ACK-004/008) through the PRODUCTION ToneBurstAckMonitor (tools/measure_ack_staircase
+// monitor: armed, 20 ms chunks, every rung scanned, 7.3 Hz CFO, the connected monitor's 4.8 Hz
+// search, the widest-span floor 2.2), the two-subband ACK at the single-tone peak (PEP-limited,
+// each subband -6 dB), the channel generator's in-band SNR; 600 trials a cell (400 at 200 ms),
+// success %:
 //
-//     symbol_ms |  AWGN  | Good fading | Moderate fading
-//        12 ms  |   0 dB |    +6 dB    |     +8 dB
-//        25 ms  |  -4 dB |    +2 dB    |     +4 dB
-//        50 ms  |  -6 dB |     0 dB    |     +2 dB
-//       100 ms  | -10 dB |    -2 dB    |     (floor)
+//            AWGN                                  ITU Good / Moderate
+//   12 ms    -3: 58   -2: 84   -1: 97   0: 99.7
+//   25 ms    -6: 67   -5: 90   -4: 98  -3: 99.7    -2: 81/74   0: 91/86   2: 95/94   4: 98/98
+//   50 ms    -9: 71   -8: 93   -7: 99  -6: 99.7    -6: 73/58  -4: 85/79  -2: 92/90   0: 97/96
+//  100 ms   -12: 72  -11: 93  -10: 99  -9: 99.7   -10: 63/50  -8: 79/73  -6: 89/87  -4: 94/95
+//  200 ms   -15: 72  -14: 91  -13: 98 -12: 99.8   -12: 61/57 -10: 77/81  -8: 88/92  -6: 96/99
 //
-// The FADING column takes the WORST fading class: fading_present cannot tell Good from
-// Moderate (the classifier can't make the distinction; see app.cpp). Diversity costs ~3.5-4 dB
-// on AWGN (each subband -6 dB at equal peak, square-law combined), which moves every AWGN edge
-// up but leaves them all below any wideband operating point; on fading it removes the
-// single-branch loss FLOOR — single-tone 12 ms on Moderate stays at 1.0-1.5 % loss even at
-// 18-22 dB (1000 trials), the two-subband ACK 0.1-0.2 %.
+// The AWGN edges (95 %) moved 1-4 dB down from the 2026-11/12-02 detector (12 ms 0 -> -1, 50 ms -6
+// -> -7, 100 ms -6 -> -10, 200 ms -10 -> -13): the noise reference no longer reads the ACK itself.
+// With fewer frames in flight the monitor's floor is lower (BUG-TONE-ACK-LOWERED-FLOOR-INERT fixed
+// the same day): at 2 (an MC-DPSK window, floor 1.5) the 50-200 ms AWGN edges sit ~1 dB lower again
+// (50 ms -8 dB 96 %, 100 ms -11 96 %, 200 ms -14 95 %). The table keeps the widest-span numbers.
 //
-// Cross-check, expected airtime per ACK = T_ack + P_loss x C_loss with C_loss ~16 s (one RTO):
-// with the margin below, the 12 <-> 25 ms switch the criterion picks (10 dB fading) is where
-// the expected-cost optimum sits (8-10 dB); the lower edges are conservative by this measure
-// in a regime the wideband modes do not operate in.
+// AWGN column: the 95 % edge plus kAckEdgeMarginDb. The FADING column takes the WORST fading
+// class (fading_present cannot tell Good from Moderate) and is chosen by expected airtime, below.
+// Diversity costs ~3.5-4 dB on AWGN (each subband -6 dB at equal peak, square-law combined); on
+// fading it removes the single-branch loss FLOOR (single-tone 12 ms on Moderate lost 1.0-1.5 %
+// even at 18-22 dB, the two-subband ACK 0.1-0.2 %).
 //
 // MARGIN: +2 dB (one sweep step) over the measured edge. The sweep runs on the channel model
 // alone and omits real-radio impairments (cheap-card distortion, level drift, ALC).
 inline constexpr float kAckEdgeMarginDb = 2.0f;
-// The 100 ms rung's 95 % edges, measured with the 200 ms rung in the same runs
-// (tools/measure_ack_staircase, 60-100 trials per cell, diversity on): AWGN 100 ms -6 dB (80 % at -8,
-// 38 % at -10), 200 ms -10 dB (87 % at -12); ITU Good 100 ms not reached at 0 dB (93 %), 200 ms -4 dB;
-// Moderate 100 ms 0 dB, 200 ms -4 dB. The table above reads the 100 ms AWGN edge at -10 dB; this
-// run measures every rung 2-4 dB worse (50 ms AWGN -4 dB, not -6) - the upper rungs keep the
-// table's edges; the floor follows this same-run pair. On
-// AWGN the 100 ms band is then empty: its -6 dB edge plus the margin is the 50 ms rung's start, so
-// symbolMsForSNR steps from 50 ms straight to the 200 ms floor there.
-inline constexpr float kAck100msFadingEdgeDb = 0.0f;
+inline constexpr float kAck12msAwgnEdgeDb = -1.0f;
+inline constexpr float kAck25msAwgnEdgeDb = -4.0f;
+inline constexpr float kAck50msAwgnEdgeDb = -7.0f;
+inline constexpr float kAck100msAwgnEdgeDb = -10.0f;
 // The 12 ms rung on fading: 8 dB (+ the margin) on the receiver's OFDM broadband reading. TNC
 // logs read 12 ms losing 15 % at a 10-12 dB reading and 9 % at 12-14, but a 12 dB edge runs the
 // GUI gate on ITU Good 15 dB ~15 % slower (12 ms at a 12-14 dB reading loses 0/17 there), so the
-// edge is 8 dB (BUG-ACK-12MS-EDGE-ON-FADING).
+// edge is 8 dB (BUG-ACK-12MS-EDGE-ON-FADING). The 2026-12-08 sweep reads 12 ms at 97.5 % on Good
+// 6 dB and 98.5 % on Moderate 8 dB; the GUI-tuned edge stays.
 inline constexpr float kAck12msFadingEdgeDb = 8.0f;
 
 // The longest staircase rung no longer than max_symbol_ms (the shortest rung when none fits): the
@@ -208,33 +206,19 @@ inline uint32_t capSymbolMsToRung(uint32_t symbol_ms, uint32_t max_symbol_ms) {
 }
 
 // FADING column below the 12 ms rung: chosen by EXPECTED AIRTIME, not by a reliability edge.
-// An ACK costs its own airtime T plus, when the sender misses it, one retransmission
-// timeout C (the group is resent): cost = T + P_loss x C. A "95 % edge + 2 dB" rule keeps 6.8 s
-// ACKs (200 ms) up to a 2 dB reading, where they buy nothing measurable (ITU Good, reading
-// 0-2 dB: 200 ms loses 17/207 sent ACKs (8 %), 100 ms 8/83 (10 %)) and cost the
-// 6.8 s a 7 s burst's round can least afford. Measured by tools/measure_ack_staircase (100 trials
-// per cell, diversity on, 7.3 Hz CFO with a 0.5 Hz-off prior, the monitor's 4.8 Hz search),
-// success %, Good / Moderate:
-//
-//     SNR dB |  25 ms   |  50 ms   |  100 ms  |  200 ms
-//        -6  | 29 / 20  | 63 / 48  | 70 / 74  | 91 / 93
-//        -4  | 60 / 40  | 77 / 67  | 85 / 88  | 97 / 97
-//        -2  | 74 / 62  | 86 / 76  | 89 / 95  | 99 / 99
-//         0  | 89 / 83  | 89 / 89  | 93 / 95  | 99 / 99
-//        +2  | 95 / 89  | 96 / 97  | 97 / 98  | 100 / 100
-//        +4  | 98 / 97  | 96 / 99  | 98 / 100 | 100 / 100
-//
-// Argmin over the rungs of the WORSE of the two classes (fading_present cannot tell them apart),
-// for C = 12, 16 and 20 s (the wideband OFDM group timeouts the logs show): 25 ms from +4 dB,
-// 50 ms from 0 dB, 100 ms from -4 dB (C = 12-16 s say -6; C = 20 s says -4, the cautious side),
-// 200 ms below. The SNR axis is the channel generator's in-band SNR, applied to the receiver's OFDM
-// reading of the forward link with no offset credit: the gate data reads the ACK above the
-// reading (50 ms at a 4-6 dB reading lost 2 % against the sweep's 4 % at 4 dB), which keeps the
-// table on the safe side and leaves margin for a reverse link noisier than the forward one. The
-// 12 ms rung keeps its GUI-gate-tuned edge (kAck12msFadingEdgeDb).
-inline constexpr float kAck25msFadingFromDb = 4.0f;
-inline constexpr float kAck50msFadingFromDb = 0.0f;
-inline constexpr float kAck100msFadingFromDb = -4.0f;
+// An ACK costs its own airtime T plus, when the sender misses it, one retransmission timeout C
+// (the group is resent): cost = T + P_loss x C, P_loss from the worse of Good and Moderate in the
+// table above (linear between cells). Argmin for C = 12 / 16 / 20 / 30 s: 25 ms from +2 / +2 / +2
+// / +4 dB, 50 ms from -2 / -2 / -2 / -1, 100 ms from -10 / -9 / -8 / -6, 200 ms below. The table
+// takes C = 20 s, the cautious end of the wideband OFDM group timeouts the logs show (12-20 s).
+// The SNR axis is the channel generator's in-band SNR, applied to the receiver's OFDM reading of
+// the forward link with no offset credit: the gate data reads the ACK above the reading, which
+// keeps the table on the safe side and leaves margin for a reverse link noisier than the forward
+// one. The 12 ms rung keeps its GUI-gate-tuned edge (kAck12msFadingEdgeDb). (2026-12-02, on the
+// previous detector: 25 ms from +4, 50 ms from 0, 100 ms from -4.)
+inline constexpr float kAck25msFadingFromDb = 2.0f;
+inline constexpr float kAck50msFadingFromDb = -2.0f;
+inline constexpr float kAck100msFadingFromDb = -8.0f;
 
 inline constexpr uint32_t symbolMsForSNR(float snr_db, bool fading_present = false) {
     if (fading_present) {
@@ -244,10 +228,11 @@ inline constexpr uint32_t symbolMsForSNR(float snr_db, bool fading_present = fal
         if (snr_db >= kAck100msFadingFromDb) return kSymbolMsMargSNR;  // 100 ms -> 3.4 s
         return kSymbolMsWeakSNR;                                       // 200 ms floor, 6.8 s
     }
-    if (snr_db >=  0.0f + kAckEdgeMarginDb) return kSymbolMsHighSNR;
-    if (snr_db >= -4.0f + kAckEdgeMarginDb) return kSymbolMsMidSNR;
-    if (snr_db >= -6.0f + kAckEdgeMarginDb) return kSymbolMsLowSNR;
-    return kSymbolMsWeakSNR;  // no 100 ms band on AWGN (measured edge -6 dB, see above)
+    if (snr_db >= kAck12msAwgnEdgeDb + kAckEdgeMarginDb) return kSymbolMsHighSNR;
+    if (snr_db >= kAck25msAwgnEdgeDb + kAckEdgeMarginDb) return kSymbolMsMidSNR;
+    if (snr_db >= kAck50msAwgnEdgeDb + kAckEdgeMarginDb) return kSymbolMsLowSNR;
+    if (snr_db >= kAck100msAwgnEdgeDb + kAckEdgeMarginDb) return kSymbolMsMargSNR;
+    return kSymbolMsWeakSNR;
 }
 
 // ============================================================================
