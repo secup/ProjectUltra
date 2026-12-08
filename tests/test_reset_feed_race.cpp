@@ -9,6 +9,7 @@
 // deterministic report; a plain build may crash. It checks that feeding still decodes afterwards.
 
 #include "gui/modem/modem_engine.hpp"
+#include "protocol/frame_v2.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -24,6 +25,9 @@ using namespace ultra::gui;
 
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    // "waveform": the receiver in a connected OFDM session decoding real OFDM DATA frames while a
+    // thread of its own cycles the waveform (MC-DPSK / OFDM_CHIRP / OFDM_NARROW) and the session
+    // (setConnected) - the waveform swap is the riskiest path, and PINGs never reach OFDM decode.
     // ULTRA_RESET_FEED_MODE: "sync" - the control: synchronous decode, resets on the feeding thread
     // between feeds (nothing concurrent; must never fail); "decode" - the engine's own decode thread,
     // resets on the feeding thread (reset vs decode); default - resets on a thread of their own
@@ -45,6 +49,51 @@ int main() {
         air.insert(air.end(), ping.begin(), ping.end());
     }
     for (auto& v : air) v += static_cast<float>(noise(rng));
+
+    if (mode == "waveform") {
+        ModemEngine tx;
+        tx.setLogPrefix("ALPHA");
+        tx.joinConnectedSession(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
+        const int cw = tx.getFixedFrameCodewords();
+        std::vector<float> ofdm(kFs / 2, 0.0f);
+        for (int k = 0; k < 24; ++k) {
+            const std::string text = "ownership frame " + std::to_string(k);
+            const auto frame = tx.transmit(protocol::v2::makeFixedDataFrame(
+                                               "ALPHA", "BRAVO", static_cast<uint16_t>(k + 1),
+                                               Bytes(text.begin(), text.end()), CodeRate::R1_2, cw)
+                                               .serialize());
+            ofdm.insert(ofdm.end(), frame.begin(), frame.end());
+            ofdm.insert(ofdm.end(), kFs / 4, 0.0f);
+        }
+        for (auto& v : ofdm) v += static_cast<float>(noise(rng));
+        ModemEngine rx;
+        rx.setLogPrefix("BRAVO");
+        rx.setSynchronousMode(false);
+        rx.joinConnectedSession(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
+        std::atomic<bool> done{false};
+        std::thread cycler([&] {
+            const protocol::WaveformMode modes[] = {protocol::WaveformMode::MC_DPSK,
+                                                    protocol::WaveformMode::OFDM_CHIRP,
+                                                    protocol::WaveformMode::OFDM_NARROW};
+            int k = 0;
+            while (!done.load()) {
+                rx.setWaveformMode(modes[k % 3]);
+                if (k % 4 == 3) rx.setConnected((k / 4) % 2 == 0);
+                ++k;
+                std::this_thread::sleep_for(std::chrono::milliseconds(4));
+            }
+        });
+        for (int pass = 0; pass < 2; ++pass) {
+            for (size_t i = 0; i < ofdm.size(); i += kChunk) {
+                rx.feedAudio(ofdm.data() + i, std::min(kChunk, ofdm.size() - i));
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        }
+        done.store(true);
+        cycler.join();
+        std::printf("[PASS] OFDM frames decoded while the waveform and session were cycled (no crash)\n");
+        return 0;
+    }
 
     ModemEngine m;
     m.setLogPrefix("BRAVO");

@@ -72,6 +72,32 @@ generation; applied state does not change mid-pass. Rule to verify per site in t
 the pass either returns, or re-checks `reset_generation_` before touching applied state again (the existing
 `resetDuringDecode` / `gen_at_start` checks). A site that does neither is fixed in the same commit and listed.
 
+## Amendments (review 2026-12-08)
+
+1. Composition of several requests before one boundary: mode, connected and waveform - the latest wins (a
+   superseded pending waveform is retired under M). setMode writes no decode-state VALUES, only clears and constants
+   (SEARCHING, empty buffers, zeroed positions, reset rung prior / SCO tracker / half-open snapshot), accumulated as
+   flags (`pending_mode_connected_changed_`, `_ending_session_`, `_disconnected_`) and replayed once at the boundary.
+   Decode reset (commit 2): one flag; `preserve_anchor_wait` = the AND over every reset since the last boundary (a
+   non-preserving reset clears the wait, a later preserving one cannot bring it back).
+2. Call-to-boundary window: setMode moves the ring's search position (`correlation_pos_ = write_pos_`, the search
+   floor) at call time, under M, as before; reset() rewinds the ring (commit 2). The owner's absolute positions
+   (sync position, pending frame/group positions) are stale until the boundary. Commit 2 audits every owner read of
+   the ring under M for a bounds check against the ring's current window (a stale position reads nothing or abandons,
+   never out of range) and fixes any that does not.
+3. Published getters lag by up to one pass. Their cross-thread consumers that gate TX or the protocol (carrier sense,
+   "decoder busy", isSynced users) are listed in commit 2 with the reason a one-pass lag (at most one 50 ms wait or
+   one decode pass) is harmless for each.
+4. Dual-listen: each StreamingDecoder (primary, listener, idle receiver) has its own boundary on its own decode loop;
+   a ModemEngine setter that reaches both decoders posts to each, and each applies at its own boundary.
+5. `retired_waveforms_`: the caller's push of a superseded pending waveform and the owner's free are both under M.
+6. Test: `ResetFeedRace` arm `waveform` - a connected OFDM receiver decoding real OFDM DATA frames while another
+   thread cycles the waveform (MC-DPSK / OFDM_CHIRP / OFDM_NARROW) and the session.
+
+Owner context: a setter applies at once (no posting) when the caller is the owner outside a pass, or no pass has
+run yet (`decode_thread_id_` unset): synchronous mode, construction, and tests that set and inspect on one thread
+behave exactly as before; a setter called by the owner from a callback inside a pass posts (`in_pass_`).
+
 ## Proof plan
 
 Commit 1: `mode_`/`connected_`/`waveform_` requested/applied (and `setCarrierLdpcInterleaver` as pending). Commit 2:
