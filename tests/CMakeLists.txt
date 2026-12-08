@@ -529,9 +529,25 @@ add_test(NAME OFDMCarrierOrdering COMMAND test_ofdm_carrier_ordering)
 # the identity control passes, that the control-first pass is rejected once per frame
 # (so it cannot pass for the wrong reason), and that the temporal guard refuses a
 # fading channel with live taps.
-if(TARGET measure_ack_fer)
+# Windows cannot run a .sh as a command (BAD_COMMAND): there it runs under Git for Windows' bash,
+# found next to git.exe - never a bare `bash`, which on Windows can be the WSL launcher that
+# cannot run the MSVC binary. No Git bash: the test is not registered on Windows.
+set(_ultra_sh_runner "")
+if(WIN32)
+    find_package(Git QUIET)
+    if(GIT_FOUND)
+        get_filename_component(_ultra_git_dir "${GIT_EXECUTABLE}" DIRECTORY)
+        find_program(ULTRA_GIT_BASH bash.exe
+                     HINTS "${_ultra_git_dir}/../bin" "${_ultra_git_dir}/../../bin" "${_ultra_git_dir}"
+                     NO_DEFAULT_PATH)
+        if(ULTRA_GIT_BASH)
+            set(_ultra_sh_runner "${ULTRA_GIT_BASH}")
+        endif()
+    endif()
+endif()
+if(TARGET measure_ack_fer AND (NOT WIN32 OR _ultra_sh_runner))
     add_test(NAME ChestNmseProvenance
-             COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/test_chest_nmse_provenance.sh
+             COMMAND ${_ultra_sh_runner} ${CMAKE_CURRENT_SOURCE_DIR}/test_chest_nmse_provenance.sh
                      $<TARGET_FILE:measure_ack_fer>)
     set_tests_properties(ChestNmseProvenance PROPERTIES TIMEOUT 900)
 endif()
@@ -1171,7 +1187,7 @@ if(TARGET ota_simulator)
         # short-message bugs of 2026-11-23 (none of them visible to the unit suites). Each test is
         # its own OTASim server and port pair, so they run in parallel; real time, hence "slow".
         find_package(Python3 COMPONENTS Interpreter)
-        if(Python3_Interpreter_FOUND AND NOT WIN32)
+        if(Python3_Interpreter_FOUND)
             foreach(_tnc_case IN ITEMS
                     "Short:short"
                     "Turns:pingpong,both"

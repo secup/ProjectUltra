@@ -1,0 +1,21 @@
+# Every text file is stored and checked out with LF, whatever the machine's core.autocrlf:
+# a Windows checkout must not commit CRLF (a whole-file diff) or run a CRLF shell script.
+* text=auto eol=lf
+
+# cmd.exe expects CRLF in batch files.
+*.bat text eol=crlf
+
+# Binary: never converted or diffed as text.
+*.wav binary
+*.f32 binary
+*.raw binary
+*.jpg binary
+*.jpeg binary
+*.png binary
+*.ico binary
+*.icns binary
+*.pdf binary
+*.zip binary
+*.pyc binary
+*.dll binary
+*.exe binary

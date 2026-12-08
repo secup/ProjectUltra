@@ -24,6 +24,9 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.path.join(ROOT, "build")
+# Windows (MSVC): the binaries are in build/Release.
+if os.name == "nt" and os.path.isfile(os.path.join(ROOT, "build", "Release", "ultra_tnc.exe")):
+    BUILD = os.path.join(ROOT, "build", "Release")
 
 
 
@@ -1268,6 +1271,21 @@ SCENARIOS = {
 }
 
 
+# The whole-scenario watchdog interrupts the main thread: SIGALRM where it exists; Windows has no
+# SIGALRM (os.kill with it would end the process), so there it raises KeyboardInterrupt in the
+# main thread, which run_one reports as the same timeout.
+WATCHDOG_FIRED = threading.Event()
+
+
+def fire_watchdog():
+    WATCHDOG_FIRED.set()
+    if hasattr(signal, "SIGALRM"):
+        os.kill(os.getpid(), signal.SIGALRM)
+    else:
+        import _thread
+        _thread.interrupt_main()
+
+
 def run_one(args, name):
     outdir = os.path.join(args.out, name)
     if os.path.isdir(outdir):
@@ -1277,7 +1295,8 @@ def run_one(args, name):
     result, reason = "PASS", ""
     t0 = time.monotonic()
     timeout = args.timeout if args.timeout is not None else (4000 if name == "marathon" else 1500)
-    watchdog = threading.Timer(timeout, lambda: os.kill(os.getpid(), signal.SIGALRM))
+    WATCHDOG_FIRED.clear()
+    watchdog = threading.Timer(timeout, fire_watchdog)
     try:
         rig.start()
         watchdog.start()
@@ -1286,6 +1305,10 @@ def run_one(args, name):
         result, reason = "FAIL", str(e)
     except TimeoutError as e:
         result, reason = "FAIL", f"scenario timeout: {e}"
+    except KeyboardInterrupt:
+        if not WATCHDOG_FIRED.is_set():
+            raise
+        result, reason = "FAIL", "scenario timeout: whole-scenario watchdog"
     except Exception as e:  # noqa: BLE001 - report anything as a failure with its text
         result, reason = "FAIL", f"{type(e).__name__}: {e}"
     finally:
@@ -1326,14 +1349,16 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--verbose", action="store_true")
     p.add_argument("--bin-dir", default=None,
-                   help="directory holding ultra_tnc and ota_simulator (default: <repo>/build)")
+                   help="directory holding ultra_tnc and ota_simulator (default: <repo>/build; "
+                        "build/Release on Windows)")
     args = p.parse_args()
     if args.bin_dir:
         globals()["BUILD"] = os.path.abspath(args.bin_dir)
 
     def on_alarm(signum, frame):
         raise TimeoutError("whole-scenario watchdog")
-    signal.signal(signal.SIGALRM, on_alarm)
+    if hasattr(signal, "SIGALRM"):
+        signal.signal(signal.SIGALRM, on_alarm)
 
     names = list(SCENARIOS) if args.scenario == "all" else args.scenario.split(",")
     for n in names:

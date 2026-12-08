@@ -13,6 +13,30 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: The gates and the script CTests run on Windows
+
+**What was broken.** On Windows (MSVC, Git Bash) `tools/gui_qso_scenario.sh` ran `$ROOT/build/ultra_gui` and
+`python3` (MSVC puts the binaries in `build/Release`; Windows often has only `python`), and isolated the stations'
+settings with `HOME` only - on Windows the GUI reads `%APPDATA%\ProjectUltra\settings.ini` and saves received files
+under `%USERPROFILE%\Downloads`, so a gate run shared the operator's real settings. `tools/tnc_scenario.py` armed its
+watchdog with `signal.SIGALRM`, which Windows lacks (an AttributeError at start), and looked in `build/`. CTest
+`ChestNmseProvenance` ran a `.sh` as its command (BAD_COMMAND on Windows), and the TncScenario CTests were not
+registered on Windows. A Windows checkout with `core.autocrlf` committed whole files with CRLF.
+
+**What changed.** `tools/gui_qso_scenario.sh`: `uname` MINGW/MSYS/CYGWIN -> `BIN=build/Release`, `python` when there is
+no `python3`, `APPDATA` / `USERPROFILE` = the run's `gui_home`; elsewhere `BIN=$ROOT/build`, `python3`, nothing exported
+(unchanged). `tools/tnc_scenario.py`: `build/Release` on Windows; without SIGALRM the watchdog interrupts the main
+thread and reports the same timeout. `tests/CMakeLists.txt`: on Windows `ChestNmseProvenance` runs under Git for
+Windows' bash (found next to `git.exe`, never a bare `bash` that may be the WSL launcher); TncScenario CTests on every
+platform. Root `.gitattributes`: `* text=auto eol=lf`, `*.bat` CRLF, binary types. `docs/BUILD_SYSTEM.md`: Windows
+tests and gates.
+
+**Verification (Windows 11, MSVC Release).** CTest: ChestNmseProvenance PASS (was BAD_COMMAND); TncScenario 7/7 PASS
+with BUG-TNC-PORT-SHARED-ON-WINDOWS fixed (0/7 before it). `tools/gui_qso_scenario.sh --channel good --snr-db 20 --seed
+42 --file-kb 21 --cfo-hz 7.3` from the repo, no shims: RESULT=PASS, 94 s, GOODPUT_BPS 2370, FILE_CRC_OK_COUNT 2;
+the stations' settings went to the run's `gui_home\ProjectUltra`, the operator's own `settings.ini` untouched. Full
+CTest: 158/158 besides the TncScenario set. `git add --renormalize .` with the new `.gitattributes`: no change.
+
 ## 2026-12-08: On Windows a TNC's ports are its own (BUG-TNC-PORT-SHARED-ON-WINDOWS, fixed)
 
 **What was broken.** `TNCServer` listeners set `SO_REUSEADDR`, which on Windows lets a second socket bind a port in

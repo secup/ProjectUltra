@@ -231,6 +231,13 @@ brew install hamlib pkg-config   # ULTRA_USE_LIBHAMLIB (default ON)
 - SDL2/OpenGL: Use vcpkg or manual setup
 - Hamlib: the vendored `thirdparty/hamlib-windows/hamlib-w64-4.7.1.zip` is extracted at configure
   time; its DLLs are copied next to each target that links it
+- Tests and gates: `ctest --test-dir build -C Release`. The bash gates (`tools/gui_qso_scenario.sh`) and
+  the `.sh` CTests run under Git for Windows' bash (Git Bash; CMake finds it next to `git.exe`); the
+  scripts detect Windows (`uname` MINGW/MSYS) and take the binaries from `build/Release`, `python` when
+  there is no `python3`, and give the gate's stations their own `%APPDATA%` / `%USERPROFILE%` (their
+  settings and received files). The TncScenario CTests run on Windows too (`tools/tnc_scenario.py`).
+- Line endings: `.gitattributes` stores every text file with LF (`* text=auto eol=lf`); a Windows
+  checkout needs no `core.autocrlf`.
 
 ### Raspberry Pi
 ```bash

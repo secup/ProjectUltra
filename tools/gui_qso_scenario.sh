@@ -33,6 +33,19 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Windows (Git Bash / MSYS2): MSVC puts the binaries in build/Release, the stations read their
+# settings from %APPDATA% and save files under %USERPROFILE%, and Python is often only `python`.
+# Everywhere else BIN is build/ and nothing below changes.
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) ON_WINDOWS=1 ;;
+  *) ON_WINDOWS=0 ;;
+esac
+BIN="$ROOT/build"
+PYTHON=python3
+if [[ "$ON_WINDOWS" -eq 1 ]]; then
+  [[ -x "$ROOT/build/Release/ultra_gui.exe" ]] && BIN="$ROOT/build/Release"
+  command -v python3 >/dev/null 2>&1 || PYTHON=python
+fi
 CHANNEL="awgn"
 SNR_DB="20"
 CFO_HZ="0"
@@ -378,6 +391,13 @@ TOKENS="$OUT/tokens.conf"
 # every run 6 dB weaker than its --snr-db. A gate never depends on the operator's machine.
 GUI_HOME="$OUT/gui_home"
 mkdir -p "$GUI_HOME/.config/ultra" "$GUI_HOME/Downloads"
+if [[ "$ON_WINDOWS" -eq 1 ]]; then
+  # The same isolation on Windows: settings come from %APPDATA%\ProjectUltra, received files go
+  # to %USERPROFILE%\Downloads. Only the stations read them.
+  APPDATA="$(cygpath -w "$GUI_HOME")"
+  USERPROFILE="$APPDATA"
+  export APPDATA USERPROFILE
+fi
 # Each station keeps its own diagnostics journal (ULTRA_DIAGNOSTICS_DIR): the shared HOME put
 # both stations' session journals in one folder with nothing to tell them apart.
 # tools/make_replay_bundle.sh pairs OUT/diagnostics/<station> with OUT/<station>_rx.f32 (--record).
@@ -921,7 +941,7 @@ trap 'EXIT_CAUSE="signal INT"; exit 130' INT
 trap 'EXIT_CAUSE="signal HUP"; exit 129' HUP
 cleanup() {
   local rc=$?
-  pkill -f "$ROOT/build/ultra_gui" 2>/dev/null || true
+  pkill -f "$BIN/ultra_gui" 2>/dev/null || true
   if [[ -n "${SERVER_PID:-}" ]]; then
     kill "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
@@ -957,8 +977,8 @@ case "$TX_MODEL" in
   *) echo "--tx-model must be sim or hardware" >&2; exit 2 ;;
 esac
 
-pkill -f "$ROOT/build/ultra_gui" 2>/dev/null || true
-pkill -f "$ROOT/build/ota_simulator serve" 2>/dev/null || true
+pkill -f "$BIN/ultra_gui" 2>/dev/null || true
+pkill -f "$BIN/ota_simulator serve" 2>/dev/null || true
 sleep 2
 
 MESSAGE_TEXT_SHA256="$(printf '%s' "$MESSAGE_TEXT" | shasum -a 256 | awk '{print $1}')"
@@ -967,7 +987,7 @@ if [[ "$SCENARIO_KIND" == "file" && -n "$FILE_PATH" ]]; then
   PAYLOAD_SEED="file"
   PAYLOAD_SHA256="$(shasum -a 256 "$PAYLOAD" | awk '{print $1}')"
 elif [[ "$SCENARIO_KIND" == "file" ]]; then
-  python3 - "$PAYLOAD" "$FILE_BYTES" "$PAYLOAD_SEED" <<'PY'
+  "$PYTHON" - "$PAYLOAD" "$FILE_BYTES" "$PAYLOAD_SEED" <<'PY'
 import random
 import sys
 
@@ -1003,7 +1023,7 @@ if [[ "$MONITOR_LISTENER" -eq 1 ]]; then
   printf 'MONITOR_LISTENER=1\nMONITOR_DIAL_HZ=%s\nMONITOR_RX=%s\n' "$MONITOR_DIAL_HZ" "$OUT/monitor_rx.f32" | tee -a "$SUMMARY"
 fi
 
-ULTRA_E2E_DEBUG_LOG="$E2E_SERVER_LOG" "$ROOT/build/ota_simulator" serve \
+ULTRA_E2E_DEBUG_LOG="$E2E_SERVER_LOG" "$BIN/ota_simulator" serve \
   --bind 127.0.0.1:0 \
   --udp-bind 127.0.0.1:0 \
   --tokens "$TOKENS" \
@@ -1068,7 +1088,7 @@ if [[ "$ACCEPT_DELAY_MS" != "-1" ]]; then
   # The call waits for BRAVO's operator; --auto-accept (above) is the scripted Accept click.
   BRAVO_ARGS+=(--ask-before-accept --accept-delay-ms "$ACCEPT_DELAY_MS")
 fi
-HOME="$GUI_HOME" ULTRA_DIAGNOSTICS_DIR="$OUT/diagnostics/bravo" ULTRA_E2E_DEBUG_LOG="$E2E_BRAVO_LOG" "$ROOT/build/ultra_gui" "${BRAVO_ARGS[@]}" >/dev/null 2>&1 &
+HOME="$GUI_HOME" ULTRA_DIAGNOSTICS_DIR="$OUT/diagnostics/bravo" ULTRA_E2E_DEBUG_LOG="$E2E_BRAVO_LOG" "$BIN/ultra_gui" "${BRAVO_ARGS[@]}" >/dev/null 2>&1 &
 BRAVO_PID=$!
 
 ALPHA_ARGS=(
@@ -1106,7 +1126,7 @@ fi
 if [[ -n "$VOX" && "$VOX_UNANNOUNCED" -eq 0 ]]; then
   ALPHA_ARGS+=(--vox-delay-ms "${VOX##*:}")
 fi
-HOME="$GUI_HOME" ULTRA_DIAGNOSTICS_DIR="$OUT/diagnostics/alpha" ULTRA_E2E_DEBUG_LOG="$E2E_ALPHA_LOG" "$ROOT/build/ultra_gui" "${ALPHA_ARGS[@]}" >/dev/null 2>&1 &
+HOME="$GUI_HOME" ULTRA_DIAGNOSTICS_DIR="$OUT/diagnostics/alpha" ULTRA_E2E_DEBUG_LOG="$E2E_ALPHA_LOG" "$BIN/ultra_gui" "${ALPHA_ARGS[@]}" >/dev/null 2>&1 &
 ALPHA_PID=$!
 
 sleep 12
