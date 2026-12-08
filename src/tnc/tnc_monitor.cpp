@@ -30,8 +30,8 @@ std::string decibelsOrDash(float v) {
     return buf;
 }
 
-// A placeholder address the monitor assigned to a direction it follows by its CRC seed alone
-// ("?N", INV-MONITOR-SEED-001): the monitor's own text, never off the air.
+// A placeholder address the monitor drew for a direction known by its CRC seed alone: "?" and its
+// number (MonitorStation::nameOf). The monitor's own token, never off the air: shown as it is.
 bool monitorPlaceholder(const std::string& name) {
     if (name.size() < 2 || name[0] != '?') return false;
     for (size_t i = 1; i < name.size(); ++i) {
@@ -40,14 +40,22 @@ bool monitorPlaceholder(const std::string& name) {
     return true;
 }
 
-// A station as a token: its callsign, else 0x and its hash (the INCOMING convention); a
-// placeholder as the monitor named it.
-std::string station(const std::string& name, uint32_t hash) {
-    if (monitorPlaceholder(name)) return name;
-    if (!name.empty() && name[0] != '#') return displaySafeCallsign(name);  // INV-OFFAIR-001
+std::string hexOf(uint32_t hash) {
     char buf[16];
     std::snprintf(buf, sizeof(buf), "0x%06X", static_cast<unsigned>(hash & 0xFFFFFFu));
     return buf;
+}
+
+// A station as a token: its callsign, else 0x and its hash (the INCOMING convention). A callsign the
+// callbook remembers for a hash never named on the air since the monitor started (INV-CALLBOOK-001)
+// keeps the hash first: 0xHASH~CALL - what was heard, then the name it probably is.
+std::string station(const std::string& name, uint32_t hash) {
+    if (monitorPlaceholder(name)) return name;
+    if (gui::monitorRememberedName(name)) {
+        return hexOf(hash) + "~" + displaySafeCallsign(name.substr(1));  // INV-OFFAIR-001
+    }
+    if (!name.empty() && name[0] != '#') return displaySafeCallsign(name);  // INV-OFFAIR-001
+    return hexOf(hash);
 }
 
 // The rest of a line: text off the air (a message, a file name) on one line, escaped - controls,

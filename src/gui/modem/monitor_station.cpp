@@ -4,8 +4,10 @@
 #include "gui/modem/monitor_station.hpp"
 
 #include "fec/soft_combine.hpp"
+#include "gui/modem/callbook.hpp"
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/monitor_seed_book.hpp"
+#include "gui/modem/monitor_utc.hpp"
 #include "protocol/connection.hpp"
 #include "protocol/connection_policy.hpp"
 #include "protocol/ofdm_data_frame.hpp"
@@ -579,6 +581,11 @@ std::string MonitorStation::nameOf(uint32_t hash) const {
     if (ph != placeholders_.end()) return "?" + std::to_string(ph->second);
     auto it = names_.find(hash);
     if (it != names_.end()) return it->second;
+    // Remembered from an earlier run (INV-CALLBOOK-001): marked, never shown as a name heard here.
+    if (options_.callbook) {
+        const std::string remembered = options_.callbook->nameFor(hash);
+        if (!remembered.empty()) return "~" + remembered;
+    }
     char buf[16];
     std::snprintf(buf, sizeof(buf), "#%06X", static_cast<unsigned>(hash & 0xFFFFFFu));
     return buf;
@@ -1243,6 +1250,9 @@ void MonitorStation::handleReport(Receiver* by, Report& rep, bool isolate) {
         if (connect) {
             const std::string call = connect->getSrcCallsign();
             if (!call.empty()) names_[connect->src_hash] = displaySafeCallsign(call);  // INV-OFFAIR-001
+            // Remembered for later runs only when the callsign hashes to the address it came from
+            // (Callbook::learn checks it, and the callsign alphabet): INV-CALLBOOK-001.
+            if (options_.callbook) options_.callbook->learn(call, connect->src_hash, utcNowMs());
         }
     }
 

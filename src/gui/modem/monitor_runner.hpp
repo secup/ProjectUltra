@@ -27,6 +27,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -46,6 +47,8 @@ public:
 
     struct Options {
         size_t event_capacity = 4096;
+        // Remembered callsigns (MonitorStation::Options::callbook, INV-CALLBOOK-001). Null: none.
+        std::shared_ptr<Callbook> callbook;
     };
     MonitorRunner();
     explicit MonitorRunner(const Options& options);
@@ -99,6 +102,7 @@ private:
     std::atomic<size_t> receivers_{0};
     std::atomic<int64_t> busy_since_ms_{-1};
     std::atomic<int64_t> last_decode_ms_{-1};
+    std::shared_ptr<Callbook> callbook_;
 
     std::thread thread_;  // last: started once every member above exists
 };

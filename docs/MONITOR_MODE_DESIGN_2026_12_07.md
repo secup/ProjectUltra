@@ -546,6 +546,31 @@ direction's 16-bit seq wrapped (a session's ARQ resets only at its start, `conne
 re-sends from the window base) - adopting that is a decision on a prior (no session sends 65536 frames one way?),
 not on proof, so it is left open.
 
+## Step 7 as built: a joined direction's first message, and remembered callsigns (2026-12-08)
+
+**The first message of a joined direction (INV-MONITOR-TEXT-001).** Out of step, a fragment's first byte may be
+content, so until 2026-12-08 the monitor showed nothing of a joined direction until one of its objects ended - the
+first message each direction carried after the monitor tuned in was lost (`monitor_late`: the BRAVO reply, sent
+after the join, never shown). A delivered frame whose payload reads `{0x04, id != 0}` now starts a text object
+provisionally (`MonitorTraffic::deliver`); it is reassembled like any other and shown only if the whole object is
+text a chat or TNC line can hold (strict UTF-8, no control but TAB / LF / CR, no DEL / C1) and its id was not
+delivered; cut short (skipped seq, another move era, a binary frame, 16 MiB) or failing, it is dropped unseen and
+the direction stays out of step until the next object end. Why it is sound, and the residual it leaves (a sender's
+own EOT control at a fragment boundary followed by clean text): INV-MONITOR-TEXT-001.
+
+**Remembered callsigns (INV-CALLBOOK-001).** Every frame but the handshake carries 24-bit callsign hashes only; a
+monitor that tuned in after the handshake showed a station it had heard many times as `0x` and its hash. The
+callbook (`src/gui/modem/callbook.{hpp,cpp}`) keeps each callsign heard naming itself in a handshake frame whose
+hash is the address it came from - the monitor's CONNECT / CONNECT_ACK / CONNECT_NAK, and this station's own
+sessions (its callsign and its peer's, `Connection::on_session_callsigns_` -> `StationCore`, GUI and TNC alike) -
+with when it was last heard. `MonitorStation::nameOf` uses it for a hash no handshake named since the monitor
+started, as `~CALL`: the GUI shows it dimmed with a tooltip ("remembered from an earlier session (matched by its
+24-bit address hash)"), the TNC writes `0x<hash>~<callsign>`, `ultra prx --monitor --callbook FILE` reads one
+(never writes it). A hash two remembered callsigns share names nobody. File: `callbook.txt` beside the GUI's
+`settings.ini`; the TNC's `--callbook` / `callbook =` (default its per-user config directory, `none` = off). Plain
+text, `CALLSIGN YYYY-MM-DDTHH:MM:SSZ` per line, read back strictly, at most 4096 kept, written by temp + rename on a
+thread of its own after merging what the file holds; never in a report bundle or a log line (a count only).
+
 ## Order of work
 
 1. Shared `applyStationAction` (replay unchanged: corpus IDENTICAL). DONE 2026-12-07.
@@ -562,3 +587,6 @@ not on proof, so it is left open.
    `--save-files`); untrusted names sanitized, exclusive create, quarantined, never opened; the station's receive
    hardened with the same code. BUILT 2026-12-07 (above, "Step 6 as built"; INV-MONITOR-INTERCEPT-001,
    INV-OFFAIR-001).
+7. A joined direction's first message (provisional text objects) and remembered callsigns (the callbook). BUILT
+   2026-12-08 (above, "Step 7 as built"; INV-MONITOR-TEXT-001, INV-CALLBOOK-001; CTest `MonitorTraffic`,
+   `Callbook`, `MonitorStation`, `TNCSession`).

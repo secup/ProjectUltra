@@ -307,7 +307,9 @@ class Rig:
                      "--bind", "127.0.0.1", "--port", str(port),
                      "--log-level", "debug", "--log-category", "all",
                      "--log-file", os.path.join(self.out, f"{name}.log"),
-                     "--receive-dir", os.path.join(self.out, f"{name}_received")] + (
+                     "--receive-dir", os.path.join(self.out, f"{name}_received"),
+                     # Hermetic: this run's own callbook, never the operator's (INV-CALLBOOK-001).
+                     "--callbook", os.path.join(self.out, f"{name}_callbook.txt")] + (
                         [] if self.args.vox_unannounced else station_vox_args(self.args.vox))
                     + (["--console"] if name in self.console else []),
                     stdin=subprocess.PIPE if name in self.console else subprocess.DEVNULL,

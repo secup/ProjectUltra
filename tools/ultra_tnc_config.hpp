@@ -63,6 +63,10 @@ struct Config {
     // Where a named file from the peer (SENDFILE / the GUI's Send File) is saved. Empty = the
     // user's Downloads folder when it exists, else the current directory.
     std::string receive_dir;
+    // The callbook: callsigns this station heard name themselves, remembered across runs
+    // (callbook.hpp, INV-CALLBOOK-001). Empty = Callbook::defaultTncPath() (the per-user config
+    // directory); "none" = nothing remembered, nothing written.
+    std::string callbook;
     ultra::LogLevel log_level = ultra::LogLevel::INFO;
     bool log_level_set = false;
     std::string log_categories;

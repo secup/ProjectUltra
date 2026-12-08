@@ -22,8 +22,13 @@
 // 11. Save log (MonitorLogFile): the file is written on a thread of its own - start() returns at
 //     once, one save at a time, the result taken once - and holds the text.
 // 12. Joining mid-QSO: a direction heard under placeholder addresses, then identified - its
-//     reassembly moves to the stations (the object it was first heard in stays out of step, the
-//     next one is shown under the stations' names).
+//     reassembly moves to the stations (the text object it was first heard at the start of is
+//     shown whole, the next one too, under the stations' names).
+// 12b. A text object started out of step (INV-MONITOR-TEXT-001): a joined direction's first message
+//     (one frame, several) is shown; first heard in its middle, or a 0x04-led middle fragment whose
+//     rest is not text (control bytes, a binary block's bytes), is not; the documented residual (an
+//     EOT at a fragment boundary followed by clean text shows the tail); an id already delivered is
+//     not shown again; a skipped seq or a move-epoch change inside it drops it; id 0 starts nothing.
 // 13. Interception (INV-MONITOR-INTERCEPT-001): a file heard whole (out of order, a resend) is
 //     verified by the sender's CRC32 and carried once with its exact bytes; a compressed file is
 //     inflated to its declared size; a wrong CRC32 or a corrupted stream is CRC FAIL with no file; a
@@ -235,8 +240,9 @@ void testJoinMidSession() {
 
 // Joining mid-QSO (INV-MONITOR-SEED-001): a direction first heard under placeholder addresses
 // (its CRC seed known, its stations not) and then identified. Its reassembly moves to the
-// stations (sequence point, object boundary) and the session's joined start keeps it (nothing known
-// to start over): the message heard from its middle stays out of step, the next one is shown.
+// stations (sequence point, object boundary, a provisional text object) and the session's joined
+// start keeps it (nothing known to start over): the message first heard at its first fragment is
+// shown whole (INV-MONITOR-TEXT-001), and the next one.
 void testIdentifiedPlaceholders() {
     MonitorTraffic t;
     Collected c;
@@ -275,9 +281,12 @@ void testIdentifiedPlaceholders() {
     start.joined = true;
     feed(t, start, c);
     feed(t, heard(frags[2]), c);
-    // Heard from mid-QSO, the direction is out of step until an object boundary (step 4's rule):
-    // its first frame may have been an object's middle, so that object is not shown.
-    check(c.messages.empty(), "joined mid-QSO: the object the direction was first heard in is not shown");
+    // Heard from mid-QSO, the direction is out of step (step 4's rule), but its first frame read as
+    // a text object's start: taken provisionally, and the whole object passed the text test
+    // (INV-MONITOR-TEXT-001). Its reassembly moved with the direction: shown whole, under the
+    // stations' names.
+    check(c.messages.size() == 1 && c.messages[0] == text,
+          "joined mid-QSO at a text object's first fragment: shown whole after the move");
     // The direction's state moved to the stations' key: the frame after the boundary (seq 3, no
     // EPOCH_REBASE) is delivered in step there. A direction started afresh under the stations' key
     // would hold it for an anchor and show nothing.
@@ -288,6 +297,192 @@ void testIdentifiedPlaceholders() {
     feed(t, heard(next), after);
     check(after.messages.size() == 1 && after.messages[0] == "and the next one",
           "the direction keeps going under the stations' addresses");
+}
+
+// A text object started out of step (INV-MONITOR-TEXT-001): a direction heard without its session
+// start shows its first message when its first frame reads {TEXT_MESSAGE_OBJECT, id}, and only if
+// the whole object is text a chat / TNC line can hold; anything cut short or failing is never shown.
+void testProvisionalText() {
+    // Joined mid-QSO: a single-frame reply (the window's base) first heard - shown.
+    {
+        MonitorTraffic t;
+        Collected c;
+        MonitorEvent start = sessionStart();
+        start.joined = true;
+        feed(t, start, c);
+        Frame reply;
+        reply.seq = 40;
+        reply.flags = v2::Flags::EPOCH_REBASE;
+        reply.payload = textObject(7, "roger ALPHA, the late monitor should read this");
+        feed(t, heard(reply, kB, kA), c);
+        check(c.messages.size() == 1 && c.messages[0] == "roger ALPHA, the late monitor should read this",
+              "provisional: a joined direction's single-frame first message is shown");
+    }
+    // A multi-fragment message whose first fragment is the first frame heard - shown whole, once.
+    {
+        MonitorTraffic t;
+        Collected c;
+        const std::string text = "line one\r\nline two\twith a tab, and UTF-8: caf\xC3\xA9 \xE2\x82\xAC";
+        auto frags = fragments(textObject(3, text), 16, 100, 0);
+        frags[0].flags = static_cast<uint8_t>(frags[0].flags | v2::Flags::EPOCH_REBASE);
+        check(frags.size() >= 3, "provisional: the message is several fragments");
+        for (const auto& f : frags) feed(t, heard(f), c);
+        for (const auto& f : frags) feed(t, heard(f), c);  // ARQ resends: delivered already
+        check(c.messages.size() == 1 && c.messages[0] == text,
+              "provisional: a message first heard at its first fragment is shown whole, once");
+    }
+    // First heard: the MIDDLE of a message (content bytes) - not shown; the next one is.
+    {
+        MonitorTraffic t;
+        Collected c;
+        auto frags = fragments(textObject(4, "the start of this one was never heard here"), 14, 10, 0);
+        check(frags.size() >= 3, "provisional: three fragments or more");
+        frags[1].flags = static_cast<uint8_t>(frags[1].flags | v2::Flags::EPOCH_REBASE);
+        for (size_t i = 1; i < frags.size(); ++i) feed(t, heard(frags[i]), c);
+        Frame next;
+        next.seq = static_cast<uint16_t>(10 + frags.size());
+        next.payload = textObject(5, "the next message");
+        feed(t, heard(next), c);
+        check(c.messages.size() == 1 && c.messages[0] == "the next message",
+              "provisional: a message first heard in its middle is not shown, the next one is");
+    }
+    // A middle fragment that happens to start with 0x04: the sender's text holds an EOT, and what
+    // follows fails the text test (an ESC sequence) - not shown; the next one is.
+    {
+        MonitorTraffic t;
+        Collected c;
+        const std::string head = "abcdefghijklmn";  // 14 bytes: with the prefix, one 16-byte fragment
+        const std::string text = head + std::string("\x04\x05\x1B[2Jcleared the screen?");
+        auto frags = fragments(textObject(6, text), 16, 200, 0);
+        check(frags.size() >= 2 && frags[1].payload[0] == 0x04 && frags[1].payload[1] == 0x05,
+              "provisional: the second fragment reads {0x04, 0x05, ...}");
+        frags[1].flags = static_cast<uint8_t>(frags[1].flags | v2::Flags::EPOCH_REBASE);
+        for (size_t i = 1; i < frags.size(); ++i) feed(t, heard(frags[i]), c);
+        Frame next;
+        next.seq = static_cast<uint16_t>(200 + frags.size());
+        next.payload = textObject(7, "after the binary-looking one");
+        feed(t, heard(next), c);
+        check(c.messages.size() == 1 && c.messages[0] == "after the binary-looking one",
+              "provisional: a 0x04-led middle fragment followed by control bytes is not shown");
+        // The same with a binary block's random bytes (BINARY_OBJECT in DATA frames): 0x04 at a
+        // fragment start, then bytes that are not UTF-8.
+        MonitorTraffic t2;
+        Collected c2;
+        Bytes block{static_cast<uint8_t>(PayloadType::BINARY_OBJECT), 9};
+        for (int i = 0; i < 14; ++i) block.push_back(static_cast<uint8_t>(0x30 + i));
+        block.push_back(0x04);
+        block.push_back(0x11);
+        for (int i = 0; i < 40; ++i) block.push_back(static_cast<uint8_t>((i * 97 + 0x81) & 0xFF));
+        auto bfrags = fragments(block, 16, 300, 0);
+        bfrags[1].flags = static_cast<uint8_t>(bfrags[1].flags | v2::Flags::EPOCH_REBASE);
+        for (size_t i = 1; i < bfrags.size(); ++i) feed(t2, heard(bfrags[i]), c2);
+        check(c2.messages.empty() && c2.binaries.empty(),
+              "provisional: a binary block's 0x04-led middle fragment shows nothing");
+    }
+    // The residual case, documented: the sender's own text holds 0x04 exactly at a fragment boundary
+    // and the rest is clean text. The fragment reads as a text object's start ({0x04, 'Z'}) and its
+    // tail passes the test: shown as a message - that tail, without the text's head. Only a sender
+    // whose text carries an EOT control there can cause it.
+    {
+        MonitorTraffic t;
+        Collected c;
+        const std::string text = std::string("abcdefghijklmn") + "\x04" + "Zthe tail is clean text";
+        auto frags = fragments(textObject(8, text), 16, 400, 0);
+        frags[1].flags = static_cast<uint8_t>(frags[1].flags | v2::Flags::EPOCH_REBASE);
+        for (size_t i = 1; i < frags.size(); ++i) feed(t, heard(frags[i]), c);
+        check(c.messages.size() == 1 && c.messages[0] == "the tail is clean text",
+              "provisional (residual, documented): an EOT at a fragment boundary followed by clean "
+              "text shows the tail");
+    }
+    // An object id already delivered (the sender's idempotent resend, heard out of step): not shown
+    // again; the message after it is.
+    {
+        MonitorTraffic t;
+        Collected c;
+        Frame first;
+        first.seq = 50;
+        first.flags = v2::Flags::EPOCH_REBASE;
+        first.payload = textObject(9, "first");
+        feed(t, heard(first), c);
+        Frame cont;  // seq 51 starts an object whose seq 52 is never heard
+        cont.seq = 51;
+        cont.flags = v2::Flags::MORE_FRAG;
+        cont.payload = bytes("some other object's start");
+        feed(t, heard(cont), c);
+        Frame resend;  // seq 53, after the hole: object 9 again
+        resend.seq = 53;
+        resend.payload = textObject(9, "first");
+        feed(t, heard(resend), c);
+        Frame second;
+        second.seq = 69;  // 17 past seq 52: proves it retired (the skip puts the direction out of step)
+        second.payload = textObject(10, "second");
+        feed(t, heard(second), c);
+        Frame later;
+        later.seq = 85;  // proves 54..69's holes retired: seq 69 is delivered
+        later.payload = textObject(11, "later");
+        feed(t, heard(later), c);
+        check(c.messages.size() == 2 && c.messages[0] == "first" && c.messages[1] == "second",
+              "provisional: an object id already delivered is not shown again (" +
+                  std::to_string(c.messages.size()) + " shown)");
+    }
+    // A seq skipped inside a provisional object: dropped; the message after the proof is shown.
+    {
+        MonitorTraffic t;
+        Collected c;
+        auto frags = fragments(textObject(12, "three fragments, the middle one lost"), 14, 30, 0);
+        check(frags.size() == 3, "provisional: three fragments");
+        frags[0].flags = static_cast<uint8_t>(frags[0].flags | v2::Flags::EPOCH_REBASE);
+        feed(t, heard(frags[0]), c);
+        feed(t, heard(frags[2]), c);
+        Frame after;  // the window's next base: nothing below it is outstanding (seq 31 retired)
+        after.seq = 33;
+        after.flags = v2::Flags::EPOCH_REBASE;
+        after.payload = textObject(13, "after");
+        feed(t, heard(after), c);
+        check(c.messages.size() == 1 && c.messages[0] == "after",
+              "provisional: a seq skipped inside the object drops it");
+    }
+    // A move-epoch change inside a provisional object: dropped (its OBJECT_RESUME is not shown); the
+    // next message is.
+    {
+        MonitorTraffic t;
+        Collected c;
+        Frame head;
+        head.seq = 20;
+        head.flags = static_cast<uint8_t>(v2::Flags::EPOCH_REBASE | v2::Flags::MORE_FRAG);
+        head.payload = textObject(14, "Hello ");
+        feed(t, heard(head), c);
+        Frame resume;
+        resume.seq = 21;
+        resume.flags = static_cast<uint8_t>(v2::Flags::EPOCH_REBASE | v2::epochToFlags(1));
+        resume.payload = {static_cast<uint8_t>(PayloadType::OBJECT_RESUME),
+                          static_cast<uint8_t>(PayloadType::TEXT_MESSAGE_OBJECT), 14, 0, 0, 8};
+        const std::string rest = "world";
+        resume.payload.insert(resume.payload.end(), rest.begin(), rest.end());
+        feed(t, heard(resume), c);
+        Frame next;
+        next.seq = 22;
+        next.flags = v2::epochToFlags(1);
+        next.payload = textObject(15, "next");
+        feed(t, heard(next), c);
+        check(c.messages.size() == 1 && c.messages[0] == "next",
+              "provisional: a move-epoch change drops the object, the next message is shown");
+    }
+    // Object id 0 (never allocated) starts nothing; nor does a payload of the bare type byte.
+    {
+        MonitorTraffic t;
+        Collected c;
+        Frame zero;
+        zero.seq = 5;
+        zero.flags = v2::Flags::EPOCH_REBASE;
+        zero.payload = {static_cast<uint8_t>(PayloadType::TEXT_MESSAGE_OBJECT), 0, 'h', 'i'};
+        feed(t, heard(zero), c);
+        Frame ok;
+        ok.seq = 6;
+        ok.payload = textObject(1, "ok");
+        feed(t, heard(ok), c);
+        check(c.messages.size() == 1 && c.messages[0] == "ok", "provisional: object id 0 starts nothing");
+    }
 }
 
 void testObjectResume() {
@@ -1044,6 +1239,7 @@ int main() {
     testHoleNeverShown();
     testJoinMidSession();
     testIdentifiedPlaceholders();
+    testProvisionalText();
     testObjectResume();
     testFileProgress();
     testBinaryObject();

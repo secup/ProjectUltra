@@ -262,6 +262,11 @@ private:
 class ModemEngine;
 
 class MonitorSeedBook;
+class Callbook;
+
+// A name MonitorStation::nameOf took from the callbook ("~CALL"): '~' is in no callsign shown
+// (displaySafeCallsign escapes it), no "#XXXXXX" hash and no "?N" placeholder.
+inline bool monitorRememberedName(const std::string& name) { return !name.empty() && name[0] == '~'; }
 
 class MonitorStation {
 public:
@@ -272,6 +277,10 @@ public:
         // decode the control frames of any session and solve the CRC seed of compact DATA frames.
         // Off: only sessions whose CONNECT / CONNECT_ACK was heard are followed (the A/B arm).
         bool join_mid_qso = true;
+        // Remembered callsigns (callbook.hpp, INV-CALLBOOK-001): a station never named on the air
+        // since the monitor started is named from it - as "~CALL", never as a name heard - and every
+        // handshake frame whose callsign hashes to its address is learned into it. Null: none.
+        std::shared_ptr<Callbook> callbook;
     };
     // What joining mid-QSO did so far (CTest, `ultra prx --monitor`).
     struct JoinStats {
@@ -305,8 +314,10 @@ public:
     int64_t audioTimeMs() const;
     size_t followedSessions() const { return sessions_.size(); }
     size_t receiverCount() const;
-    // A callsign learned from a CONNECT / CONNECT_ACK, else "#XXXXXX"; a placeholder address of a
-    // direction known by its seed alone: "?N" (once identified: the station's name).
+    // A callsign learned from a CONNECT / CONNECT_ACK, else one the callbook remembers for the hash
+    // ("~CALL": remembered, never heard here - a front end shows it as such), else "#XXXXXX"; a
+    // placeholder address of a direction known by its seed alone: "?N" (once identified: the
+    // station's name).
     std::string nameOf(uint32_t hash) const;
     JoinStats joinStats();
 

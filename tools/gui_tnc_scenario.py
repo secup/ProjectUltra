@@ -100,7 +100,8 @@ def main():
              "--callsign", "BRAVO", "--bind", "127.0.0.1", "--port", str(port),
              "--log-level", "debug", "--log-category", "all",
              "--log-file", os.path.join(a.out, "bravo.log"),
-             "--receive-dir", os.path.join(a.out, "bravo_received")]
+             "--receive-dir", os.path.join(a.out, "bravo_received"),
+             "--callbook", os.path.join(a.out, "bravo_callbook.txt")]  # hermetic (INV-CALLBOOK-001)
             + (["--console"] if a.console else []),
             stdin=subprocess.PIPE if a.console else subprocess.DEVNULL,
             stdout=open(bravo_out, "w"), stderr=subprocess.STDOUT, env=env))

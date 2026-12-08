@@ -1,5 +1,6 @@
 #include "gui/audio_engine.hpp"
 #include "diagnostics/diagnostics_recorder.hpp"
+#include "gui/modem/callbook.hpp"
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/modem_protocol_binding.hpp"
 #include "gui/modem/monitor_files.hpp"
@@ -371,12 +372,18 @@ public:
           engine_(engine),
           audio_(audio),
           bridge_(bridge) {
+        openCallbook();
         configureModem();
         setupCallbacks();
     }
 
     ~UltraTNCStation() {
         stop();
+        // The monitor learns into the callbook on its own thread: stopped first, then the last write.
+        if (monitor_) monitor_->requestStop();
+        monitor_.reset();
+        retiring_monitor_.reset();
+        callbook_writer_.flush();
     }
 
     bool start() {
@@ -480,6 +487,9 @@ public:
     void tick(uint32_t elapsed_ms) {
         engine_.tick(elapsed_ms);
         updateMonitor();
+        // Callsigns learned since the last write: written on the writer's own thread (this loop
+        // feeds the receiver and never waits on a disk).
+        callbook_writer_.saveIfDirty();
 
         if (cfg_.sim_audio) {
             reportOtaStatus(false);
@@ -566,7 +576,9 @@ private:
     void updateMonitor() {
         const bool want = monitor_requested_.load(std::memory_order_acquire);
         if (want && !monitor_) {
-            monitor_ = std::make_unique<ultra::gui::MonitorRunner>();
+            ultra::gui::MonitorRunner::Options monitor_options;
+            monitor_options.callbook = callbook_;
+            monitor_ = std::make_unique<ultra::gui::MonitorRunner>(monitor_options);
             monitor_lost_events_ = 0;
             monitor_lost_samples_ = 0;
             LOG_INFO("OPERATOR", "Monitor on: decoding every station heard; this station answers "
@@ -669,6 +681,11 @@ private:
     // MONITOR ON (setMonitor): requested from the server thread; the monitor itself lives on the
     // main thread (tick), with the one that is stopping until its thread has ended.
     std::atomic<bool> monitor_requested_{false};
+    // The callbook (callbook.hpp, INV-CALLBOOK-001): --callbook / the config's callbook=, else the
+    // per-user config directory's callbook.txt; null with "none". Declared before the monitors
+    // (they hold it) and written by its writer's thread.
+    std::shared_ptr<ultra::gui::Callbook> callbook_;
+    ultra::gui::CallbookWriter callbook_writer_;
     std::unique_ptr<ultra::gui::MonitorRunner> monitor_;
     std::unique_ptr<ultra::gui::MonitorRunner> retiring_monitor_;
     uint64_t monitor_lost_events_ = 0;
@@ -681,6 +698,22 @@ private:
     uint64_t monitor_save_tag_ = 0;
     ultra::protocol::OffAirSaveBudget monitor_save_budget_;  // MONITOR SAVE writes, per hour
     ultra::gui::MonitorFileSaver monitor_saver_;
+
+    void openCallbook() {
+        const std::string path =
+            cfg_.callbook.empty() ? ultra::gui::Callbook::defaultTncPath() : cfg_.callbook;
+        if (path.empty() || path == "none") {
+            LOG_INFO("OPERATOR", "Callbook off: no callsign is remembered");
+            return;
+        }
+        callbook_ = std::make_shared<ultra::gui::Callbook>();
+        const ultra::gui::Callbook::LoadStats st = callbook_->load(path);
+        // The count only: a path names the operator's home directory, and the log is shared.
+        LOG_INFO("OPERATOR", "Callbook: %zu callsign(s) remembered%s%s", callbook_->size(),
+                 st.ok ? "" : " - the file could not be read",
+                 st.rejected > 0 ? " - lines not in its format ignored" : "");
+        callbook_writer_.attach(callbook_, path);
+    }
 
     static int64_t steadyMs() {
         return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -804,6 +837,7 @@ private:
             input_audio_mutex_.unlock();
         };
         fe.log = [](const std::string& line) { LOG_INFO("MODEM", "%s", line.c_str()); };
+        fe.callbook = callbook_;
         fe.on_connection_changed = [this](ConnectionState state, const std::string& /*info*/,
                                           bool /*ended_session*/) {
             if (state == ConnectionState::CONNECTED) {

@@ -983,6 +983,12 @@ void Connection::enterConnected(bool automatic_rate_allowed) {
     if (on_session_addresses_) {
         on_session_addresses_(v2::hashCallsign(local_call_), v2::hashCallsign(remote_call_));
     }
+    if (on_session_callsigns_) {
+        on_session_callsigns_(local_call_, v2::hashCallsign(local_call_), handshake_peer_call_,
+                              handshake_peer_hash_);
+    }
+    handshake_peer_call_.clear();
+    handshake_peer_hash_ = 0;
     resetAdaptiveDecisionState();
     // Message-object identity is scoped to ONE session, and the two ends do not
     // necessarily observe a teardown together — a peer that missed the DISCONNECT

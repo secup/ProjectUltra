@@ -473,6 +473,84 @@ noise: no candidate (`docs/MONITOR_MODE_DESIGN_2026_12_07.md` "Step 5", Measured
 
 ---
 
+### INV-MONITOR-TEXT-001: A text object started out of step is shown only whole and only as text a line can hold (2026-12-08)
+
+**Rule:** a direction the monitor did not hear from an object boundary is out of step (a fragment's first byte may
+be content, not a payload type). A delivered DATA frame there whose payload reads `{TEXT_MESSAGE_OBJECT (0x04),
+id != 0}` starts a text object PROVISIONALLY (`startsTextObject`): it is reassembled as an in-step one, and when
+its last fragment completes it, it is shown only if (1) it is still a text object, (2) its text passes
+`plausibleText` - strict UTF-8 (shortest form, no surrogates, nothing past U+10FFFF; `display_safe_detail::
+decodeUtf8`), no C0 control but TAB / LF / CR, no DEL, no C1 - and (3) its id is not one the direction delivered.
+Anything else ends it unseen: a failed test; a skipped seq (`skipTo`); a frame of another move era, or a binary
+frame (`deliver`: dropped, never resumed - OBJECT_RESUME continues only an object whose start was trusted);
+`kMaxObjectBytes`. A dropped provisional object leaves the direction out of step until the next object end, as
+before. Its FILE_START cannot be trusted either (`fileFrame(..., trusted = !provisional)`). The flag moves with the
+direction (Identified) and is cleared at every reset of the reassembly.
+
+**Why:** a monitor that joins mid-QSO (INV-MONITOR-SEED-001) lost the first message of every direction it heard
+from mid-session - in a chat that is often the only one (`monitor_late`: one of three messages shown). The test is
+sound because of who makes a fragment's first byte: inside a TEXT object it is a byte of its sender's text, and
+0x04 there is the EOT control, which no chat line or TNC `SENDMSG` line holds; a text object that starts there would
+also need its whole tail to pass the test. A random byte string of n bytes passes with probability about 0.47^n
+(98 of 256 single bytes, or a well-formed multi-byte character, per position): 1.5e-10 at 30 bytes, so a binary
+block's or a compressed payload's fragment is not shown.
+
+**Residual (stated, not closed):** a sender whose own text holds 0x04 exactly at a fragment boundary, followed by
+text that passes, is shown as a message: that fragment's tail, the byte after the 0x04 read as the id. The same
+holds for a binary block (BINARY_OBJECT in DATA frames) whose bytes happen to be 0x04 then clean text from a
+fragment boundary on. Only a sender that puts an EOT control (or such bytes) on the air can cause it, and what is
+shown is that sender's own bytes, escaped as every off-air text is (INV-OFFAIR-001) - never a garbled mix.
+
+**Proof:** CTest `MonitorTraffic` (12b: a joined direction's single-frame and multi-fragment first messages shown,
+once; first heard in its middle: not shown, the next one is; a 0x04-led middle fragment followed by an ESC
+sequence, a binary block's 0x04-led fragment: nothing; the residual case pinned; an id already delivered not
+shown again; a skipped seq and a move-epoch change drop it; id 0 starts nothing; 12: the provisional object moves
+with an Identified direction). `tools/tnc_scenario.py --scenario monitor_late` (report: messages after the join).
+
+**Location:** `src/gui/modem/monitor_traffic.cpp` (`startsTextObject` :52, `plausibleText` :62, `dropProvisional`
+:330, `deliver` :352, `completeObject` :476), `monitor_traffic.hpp` (`Direction::provisional` :155).
+
+---
+
+### INV-CALLBOOK-001: A remembered callsign is learned only from its own hash and never shown as one heard (2026-12-08)
+
+**Rule:** the callbook (`src/gui/modem/callbook.{hpp,cpp}`) names a 24-bit address with a callsign from an earlier
+session. (1) `Callbook::learn(call, hash)` keeps a callsign only if it is one - A-Z 0-9 / -, 3..9 characters (what
+a ConnectFrame carries) - and `hashCallsign(call) == hash`, the address it came with. It learns from a heard
+handshake frame (CONNECT / CONNECT_ACK / CONNECT_NAK: `MonitorStation`, its src callsign and src hash) and from
+this station's own sessions (`Connection::on_session_callsigns_` at CONNECTED: its own callsign, and the peer's as
+the peer's handshake frame named it with that frame's src hash; `StationCore` wires it for the GUI and the TNC
+alike). (2) A hash two remembered callsigns share names nobody. (3) A remembered name is never shown as a heard
+one: `MonitorStation::nameOf` returns it as `~CALL` only when no handshake named the hash since the monitor started;
+the GUI shows it dimmed with a tooltip ("remembered from an earlier session (matched by its 24-bit address
+hash)"), the TNC writes `0xHASH~CALL`, the saved log explains `~`. (4) The file (`callbook.txt` beside the GUI's
+settings.ini; `--callbook` / `callbook=` or the per-user `ultra_tnc` config directory for the TNC; `none` = off) is
+plain text, `CALLSIGN YYYY-MM-DDTHH:MM:SSZ` per line, read back strictly (any other line skipped, the hash
+recomputed, at most `kMaxFileBytes` read and `kMaxEntries` = 4096 kept, the least recently heard evicted), written
+whole to a temporary file and renamed over the old one after merging what the file holds now, by
+`CallbookWriter` on a thread of its own - never on the render loop or the TNC tick that feed the receiver. It
+stays on the computer: no frame, report bundle (`ultra_report`'s fixed file list) or log line carries it (the
+logs give a count, not the path).
+
+**Why:** a monitor that tuned in after the handshake shows a station it has worked or heard many times as its hash.
+A name for a hash is a guess: 2^24 addresses, so any callsign learned without its hash check (a corrupted or
+forged CONNECT whose callsign and address disagree) or shown like a heard one could put a wrong station's name on a
+transmission - the check keeps the file consistent with the hash function, the marking keeps the guess visible.
+
+**Proof:** CTest `Callbook` (wrong hash, case, alphabet, length; an ambiguous pair 25XKVSD / N3NH8WNKD = 0xC44590;
+hostile lines - ANSI escape, bidi override, C0, two spaces, a hash field, impossible dates, 5000 bytes, 10
+characters; a 100 000-line file read to its byte bound; round trip merged with another writer's; eviction;
+the writer thread; Connection's session callsigns from both ends of a handshake), `MonitorStation` (8: learned from
+a heard CONNECT, a CONNECT_NAK's hash-only peer named `~CALL`), `TNCSession` (`0xABCDEF~VK2XYZ`, escaped).
+
+**Location:** `src/gui/modem/callbook.cpp` (`learn` :87, `nameFor` :134, `mergeText` :193, `save` :231,
+`CallbookWriter::saveIfDirty` :315), `monitor_station.cpp` (`nameOf` :585, learning :1255),
+`src/protocol/connection_session.cpp:986` (`on_session_callsigns_`), `connection_handlers.cpp:309`, `:754`,
+`station_core.cpp:72`, `src/tnc/tnc_monitor.cpp` (`station`), `src/gui/widgets/monitor_window.cpp`
+(`stationText`), `src/gui/app.cpp:423`, `tools/ultra_tnc.cpp:702` (`openCallbook`).
+
+---
+
 ### INV-CFO-002: CFO Must Be Applied BEFORE Demodulation
 
 **Rule:** Call `setFrequencyOffset()` BEFORE `process()`. Never after.

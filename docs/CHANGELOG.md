@@ -13,6 +13,63 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: The monitor shows a joined direction's first message (INV-MONITOR-TEXT-001); remembered callsigns (INV-CALLBOOK-001)
+
+**What was broken.** (1) A monitor that joined a session mid-QSO lost the first message of each direction: a
+direction not heard from an object boundary is out of step (a fragment's first byte may be content), and
+`MonitorTraffic` waited for the end of an object before trusting a payload type - so the first message each station
+sent after the monitor tuned in was never shown (`tnc_scenario.py --scenario monitor_late`: the BRAVO reply, the
+first of three messages sent after MONITOR ON, missing; documented as a limitation in docs/TNC_INTERFACE.md). (2)
+A monitor that tuned in after the handshake showed every station as `0x` and its 24-bit hash - compact DATA and
+control frames carry hashes only - even stations it, or its own station, had heard name themselves many times.
+
+**What changed.**
+- `src/gui/modem/monitor_traffic.{hpp,cpp}`: out of step, a delivered DATA frame whose payload reads
+  `{TEXT_MESSAGE_OBJECT, id != 0}` starts a text object provisionally (`Direction::provisional`, `deliver`); it is
+  reassembled as any other and shown only if the whole object is still a text object, its text passes
+  `plausibleText` (strict UTF-8 via `display_safe_detail::decodeUtf8`; no C0 but TAB / LF / CR, no DEL, no C1)
+  and its id was not delivered (`completeObject`). Cut short - a skipped seq (`skipTo`), a frame of another move
+  era or a binary frame (`deliver`, `dropProvisional`; never resumed), `kMaxObjectBytes` - or failing, it is
+  dropped unseen and the direction stays out of step until the next object end. A FILE_START inside it is not
+  trusted. Why 0x04 at a fragment start is evidence (in a text object it would be the sender's EOT control) and
+  the residual case: INV-MONITOR-TEXT-001.
+- `src/gui/modem/callbook.{hpp,cpp}` (new): `Callbook` - learns a callsign only in the callsign alphabet (3..9
+  characters) and only if `hashCallsign(call)` is the address it came with; `nameFor(hash)` is "" for a hash two
+  callsigns share; the file `CALLSIGN YYYY-MM-DDTHH:MM:SSZ` per line, read back strictly (512 KiB, 4096 entries,
+  the hash recomputed, the least recently heard evicted), saved whole by temp + rename after merging what the
+  file holds; `CallbookWriter` saves off the caller's thread (the GUI's render loop and the TNC tick feed the
+  receiver). Callers learn: `MonitorStation` (a heard CONNECT / CONNECT_ACK / CONNECT_NAK) and the station's own
+  sessions - `Connection::setSessionCallsignsCallback` (fired at CONNECTED with the station's callsign and the
+  peer's as its handshake frame named it, with that frame's src hash; `ProtocolEngine` passthrough) wired in
+  `StationCore::install` from `StationFrontend::callbook`, so the GUI and the TNC learn by one code path.
+- Shown as remembered, never as heard: `MonitorStation::nameOf` returns `~CALL` for a hash no handshake named since
+  the monitor started; GUI Monitor window: dimmed, tooltip "remembered from an earlier session (matched by its
+  24-bit address hash)" (log, sessions, files, stations), a remembered name gives way to a heard one, the saved log
+  explains `~`; TNC `MONITOR` lines: `0x<hash>~<callsign>` (`tnc_monitor.cpp` `station`; docs/TNC_INTERFACE.md).
+- TNC `MONITOR IDENT`: a placeholder (`?N`) is the monitor's own token, written as it is (`monitorPlaceholder`;
+  it was escaped as a callsign, `\x3F1`); anything else after `?` is still escaped.
+- Front ends: GUI `callbook.txt` beside settings.ini (loaded at start, written after learning, flushed at exit);
+  `ultra_tnc --callbook PATH|none` / `callbook =` (default the per-user `ultra_tnc` config directory);
+  `ultra prx --monitor --callbook FILE` (read only). Logs give a count, never the path; `ultra_report` bundles a
+  fixed file list without it. Hermetic tests: `tnc_scenario.py`, `gui_tnc_scenario.py` and CTest
+  `UltraTncSimAudio` give each TNC its own callbook file.
+
+**Verification.** Release build, 0 errors, no new compiler warning; full CTest 152/152 (513 s), incl. the new
+`Callbook` (hash-match learning, ambiguity, 16 hostile lines - controls, ANSI and bidi escapes, overlong, wrong
+format, bad dates - 4 accepted / 12 rejected, a 100 000-line file read to its 512 KiB bound (19 418 lines, 4096
+kept, 11.5 ms), round trip, eviction, the save merge) and the provisional cases in `MonitorTraffic` (first-fragment
+start shown whole and once, middle start never, 0x04-led fragment + controls / binary block not shown, the residual
+documented, delivered id not repeated, skipped seq and epoch change drop it, id 0 starts nothing). Replay corpus vs
+the pre-change reference: IDENTICAL (32 bundles: the decode path is untouched). `tnc_scenario.py --scenario
+monitor_late --channel good --snr-db 10` on 3ed82266 vs this change: seed 44 messages after the join 1 -> 3 (the
+first, BRAVO's reply, at 23.2 -> 8.2 s), seed 42 1 -> 3 (22.1 -> 7.5 s), seed 43 1 -> 3, but FAILS on both builds
+(the monitor misses the DISCONNECT: BUG-MONITOR-MISSED-DISCONNECT-NO-END); `monitor` and `monitor_file` (AWGN 10,
+seed 42) PASS. GUI late monitor (`--monitor` station tuned in 35 s after two stations connected, AWGN 15): with the
+stations' callbook (three GUI stations on one HOME share it: the two stations learned themselves at CONNECTED)
+CHARLIE showed `~ALPHA` / `~BRAVO` dimmed from the IDENT on, twice; with a HOME of its own and no callbook it showed
+`0x536C71` / `0x8EE7AD` and wrote no callbook (it heard no handshake); BRAVO's reply - the first message of its
+direction after the join - shown as a message in all three runs.
+
 ## 2026-12-07: The monitor intercepts files (INV-MONITOR-INTERCEPT-001); one hardened off-air receive for the station and the monitor (INV-OFFAIR-001)
 
 **What was missing.** The monitor showed a file it heard as a name and a count of bytes and threw the bytes

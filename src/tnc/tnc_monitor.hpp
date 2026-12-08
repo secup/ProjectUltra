@@ -22,7 +22,9 @@
 // seq: the frame's sequence number; - for DISCONNECT and its ACK (they carry the 0xFFFF sentinel).
 // END: the session's copy (MonitorCopyTally) - frames decoded, DATA sequence numbers proven sent and
 // not decoded, and its length in seconds. A station: its callsign, or 0x and the 6-hex-digit hash of
-// one never heard in a CONNECT / CONNECT_ACK (as INCOMING writes it). The last field of END, MSG,
+// one never heard in a CONNECT / CONNECT_ACK (as INCOMING writes it); one the callbook remembers for
+// that hash (INV-CALLBOOK-001): 0x<hash>~<callsign>, remembered, not heard; a direction known by its
+// CRC seed alone: its placeholder, ?N. The last field of END, MSG,
 // FILE, SAVED and SAVEFAIL is the rest of the line (control characters become spaces).
 // FILE (interception, INV-MONITOR-INTERCEPT-001): a transfer's progress while it is heard
 // (receiving: distinct bytes heard of its bytes on the air - ? until a compressed transfer's last

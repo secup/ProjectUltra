@@ -29,9 +29,23 @@ Added 2026-12-07 (after the triage): BUG-PRX-NO-SESSION-OFDM-DATA,
 BUG-TONE-ACK-LOWERED-FLOOR-INERT (P3, NEEDS MEASUREMENT), BUG-CONNECTED-DATAMODE-OVERTAKEN (P3); from the monitor's
 mixed-audio gate: BUG-STALE-GROUP-EATS-LONE-FRAME (P3, NEEDS MEASUREMENT on a station); from the monitor's mid-QSO
 gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3); from file interception: BUG-MONITOR-INTERCEPT-GOOD5-COPY (P3, NEEDS
-DIAGNOSIS). Fixed 2026-12-07 (`docs/KNOWN_BUGS_FIXED.md`): BUG-MONITOR-FOREIGN-DESCRIPTOR,
+DIAGNOSIS). Added 2026-12-08: BUG-MONITOR-MISSED-DISCONNECT-NO-END (P3, NEEDS DIAGNOSIS). Fixed 2026-12-07 (`docs/KNOWN_BUGS_FIXED.md`): BUG-MONITOR-FOREIGN-DESCRIPTOR,
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION.
+
+### BUG-MONITOR-MISSED-DISCONNECT-NO-END (open, 2026-12-08; `tnc_scenario.py --scenario monitor_late`, NEEDS DIAGNOSIS) — P3 (monitor): a DISCONNECT the monitor misses leaves the session open past the scenario's 120 s
+`tnc_scenario.py --scenario monitor_late --channel good --snr-db 10 --seed 43` FAILS on 3ed82266 and on the
+callbook / provisional-text change alike (`reason="CHARLIE: timeout (120 s) waiting for MONITOR END"`; seeds 42
+and 44 PASS with `MONITOR END ... DISCONNECT acknowledged`). The monitor decoded every DATA and control frame of the
+session but not ALPHA's DISCONNECT (its log names no DISCONNECT); it then heard BRAVO's three ACK frames ~2 s apart,
+the timing of the DISCONNECT's acknowledgement and its repeats. `SessionFollower::onFrame` ends a session only on an
+ACK at `DISCONNECT_SEQ` after it heard the DISCONNECT (`closing_`, monitor_station.cpp:456-476), so the session lasts
+until the link-loss bound (`SessionFollower::onTime`, `silenceHorizonMs`), past the scenario's wait. A QSO's end
+goes unseen for minutes. Not diagnosed: why the DISCONNECT was lost (a fade on the monitor's own path is the expected
+cause: one frame, no ARQ for a listener), and whether those ACKs carry `DISCONNECT_SEQ` (the TNC line writes an ACK's
+seq as `-`). Candidate if they do: an ACK at `DISCONNECT_SEQ` (0xFFFF, used by nothing else: frame_v2.hpp:1041)
+between the session's two stations ends it on its own. Measure: the monitor's decode of the DISCONNECT across
+seeds, and how often a session's end is shown only at the link-loss bound.
 
 ### BUG-MONITOR-INTERCEPT-GOOD5-COPY (open, 2026-12-07; the interception gate's stress cases, NEEDS DIAGNOSIS) — P3 (monitor): at ITU Good 5 dB the monitor copies under half of a file the station receives whole
 `monitor_qso_gate.sh --channel good --snr-db 5 --cfo-hz 7.3 --file-path <5345-byte text>` (wideband, the monitor

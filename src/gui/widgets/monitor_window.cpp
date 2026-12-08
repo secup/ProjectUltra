@@ -55,6 +55,31 @@ std::string oneDecimal(float v, const char* unit) {
 
 bool named(const std::string& name) { return !name.empty() && name[0] != '#'; }
 
+// A name taken from the callbook ("~CALL", INV-CALLBOOK-001), not heard on the air since the monitor
+// started: shown dimmed, with what it means on hover - never like a callsign heard.
+constexpr const char* kRememberedMeaning =
+    "remembered from an earlier session (matched by its 24-bit address hash).\n"
+    "It has not named itself on the air since the monitor started: another callsign\n"
+    "with the same hash would be shown the same.";
+
+void stationText(const std::string& name) {
+    if (!monitorRememberedName(name)) {
+        ImGui::TextUnformatted(name.c_str());
+        return;
+    }
+    ImGui::TextDisabled("%s", name.c_str());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s: %s", name.substr(1).c_str(), kRememberedMeaning);
+}
+
+// "A -> B", each station as stationText shows it.
+void stationPair(const std::string& a, const std::string& b) {
+    stationText(a);
+    ImGui::SameLine(0.0f, 0.0f);
+    ImGui::TextUnformatted(" -> ");
+    ImGui::SameLine(0.0f, 0.0f);
+    stationText(b);
+}
+
 std::string hexOf(uint32_t hash) {
     char buf[16];
     std::snprintf(buf, sizeof(buf), "0x%06X", static_cast<unsigned>(hash & 0xFFFFFFu));
@@ -81,6 +106,22 @@ void replaceName(std::string& s, const std::string& from, const std::string& to)
     for (size_t at = s.find(from); at != std::string::npos;) {
         const size_t end = at + from.size();
         if (end < s.size() && std::isdigit(static_cast<unsigned char>(s[end]))) {
+            at = s.find(from, end);
+            continue;
+        }
+        s.replace(at, from.size(), to);
+        at = s.find(from, at + to.size());
+    }
+}
+
+// replaceAll for a callsign shown as remembered ("~VK2AB"): not where it is the start of a longer
+// one ("~VK2ABC").
+void replaceCallsign(std::string& s, const std::string& from, const std::string& to) {
+    if (from.empty()) return;
+    auto callsignChar = [](unsigned char c) { return std::isalnum(c) || c == '/' || c == '-'; };
+    for (size_t at = s.find(from); at != std::string::npos;) {
+        const size_t end = at + from.size();
+        if (end < s.size() && callsignChar(static_cast<unsigned char>(s[end]))) {
             at = s.find(from, end);
             continue;
         }
@@ -175,8 +216,12 @@ void MonitorWindow::push(Row row) {
 }
 
 std::string MonitorWindow::nameOf(const std::string& name, uint32_t hash) const {
-    if (named(name)) return name;
     auto it = names_.find(hash);
+    // A name heard on the air outranks one remembered (an event built before it was heard).
+    if (named(name) && !(monitorRememberedName(name) && it != names_.end() &&
+                         !monitorRememberedName(it->second))) {
+        return name;
+    }
     return it != names_.end() ? it->second : hexOf(hash);
 }
 
@@ -184,18 +229,25 @@ void MonitorWindow::learnName(const std::string& name, uint32_t hash) {
     if (!named(name) || hash == 0) return;
     auto it = names_.find(hash);
     if (it != names_.end() && it->second == name) return;
+    // A remembered name never replaces one heard on the air.
+    if (it != names_.end() && monitorRememberedName(name) && !monitorRememberedName(it->second)) return;
     if (it == names_.end() && names_.size() >= kMaxStations) names_.erase(names_.begin());
+    const std::string previous = it != names_.end() ? it->second : std::string();
     names_[hash] = name;
-    // A station heard before it was named has its frames counted under its hash: one entry.
+    // A station heard before it was named has its frames counted under its hash (or the name the
+    // callbook remembered for it): one entry.
     mergeStation(hexOf(hash), name);
-    // Bounded (kMaxRows) and once per station named: the rows that showed the hash show the name.
+    if (!previous.empty()) mergeStation(previous, name);
+    // Bounded (kMaxRows) and once per station named: the rows that showed the hash (or the
+    // remembered name) show the name.
     const std::string hex = hexOf(hash);
     const std::string sharp = sharpOf(hash);
     for (Row& r : rows_) {
-        if (r.from == hex) r.from = name;
-        if (r.to == hex) r.to = name;
+        if (r.from == hex || (!previous.empty() && r.from == previous)) r.from = name;
+        if (r.to == hex || (!previous.empty() && r.to == previous)) r.to = name;
         replaceAll(r.details, hex, name);
         replaceAll(r.details, sharp, name);
+        if (!previous.empty()) replaceCallsign(r.details, previous, name);
     }
 }
 
@@ -614,8 +666,7 @@ void MonitorWindow::renderFiles(const Activity& a, float height) {
         ImGui::TableSetColumnIndex(0);
         ImGui::TextUnformatted(utcClock(f.last_utc_ms).c_str());
         ImGui::TableSetColumnIndex(1);
-        const std::string pair = nameOf(f.from, f.from_hash) + " -> " + nameOf(f.to, f.to_hash);
-        ImGui::TextUnformatted(pair.c_str());
+        stationPair(nameOf(f.from, f.from_hash), nameOf(f.to, f.to_hash));
         ImGui::TableSetColumnIndex(2);
         const std::string name = printable(f.name);
         const std::string exec_type = ultra::protocol::executableFileType(f.name);
@@ -721,7 +772,9 @@ void MonitorWindow::renderFiles(const Activity& a, float height) {
 std::string MonitorWindow::logText(int64_t saved_utc_ms) const {
     // Fixed columns: the widest callsign or hash, frame type, mode as the window shows them.
     std::string text = "# ProjectUltra monitor log, saved " + utcDateTime(saved_utc_ms) +
-                       ". Times are UTC, when the audio was heard.\n";
+                       ". Times are UTC, when the audio was heard.\n"
+                       "# ~CALL: a callsign remembered from an earlier session (matched by its 24-bit\n"
+                       "# address hash), not heard on the air since the monitor started.\n";
     text += "# " + padded("time (UTC)", 20) + padded("from", 9) + padded("to", 9) +
             padded("what", 12) + padded("mode", 20) + padded("SNR", 8) + padded("CFO", 9) +
             "details\n";
@@ -783,7 +836,11 @@ void MonitorWindow::renderLog(float height) {
                                           &r.mode, &r.snr,  &r.cfo, &r.details};
             for (int c = 0; c < 8; ++c) {
                 ImGui::TableSetColumnIndex(c);
-                ImGui::TextUnformatted(cells[c]->c_str());
+                if (c == 1 || c == 2) {
+                    stationText(*cells[c]);
+                } else {
+                    ImGui::TextUnformatted(cells[c]->c_str());
+                }
             }
             ImGui::PopStyleColor();
         }
@@ -826,9 +883,7 @@ void MonitorWindow::renderSessions(const Activity& a, float height) {
     for (const SessionRow& s : sessions_) {
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);
-        const std::string pair =
-            nameOf(s.initiator_name, s.initiator) + " -> " + nameOf(s.responder_name, s.responder);
-        ImGui::TextUnformatted(pair.c_str());
+        stationPair(nameOf(s.initiator_name, s.initiator), nameOf(s.responder_name, s.responder));
         ImGui::TableSetColumnIndex(1);
         ImGui::TextUnformatted(utcClock(s.start_utc_ms).c_str());
         ImGui::TableSetColumnIndex(2);
@@ -872,7 +927,7 @@ void MonitorWindow::renderStations() {
     for (const auto& [name, s] : stations_) {
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);
-        ImGui::TextUnformatted(name.c_str());
+        stationText(name);
         ImGui::TableSetColumnIndex(1);
         ImGui::TextUnformatted(s.last_heard.c_str());
         ImGui::TableSetColumnIndex(2);

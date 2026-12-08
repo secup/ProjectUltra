@@ -14,6 +14,7 @@
 #define _USE_MATH_DEFINES
 #include <cmath>
 
+#include "gui/modem/callbook.hpp"
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/monitor_files.hpp"
 #include "gui/modem/monitor_station.hpp"
@@ -72,14 +73,17 @@ void printUsage(const char* prog) {
     std::cerr << "                    ptx disconnect   -> DISCONNECT (MC-DPSK)\n";
     std::cerr << "                    ptx \"Hello\"      -> DATA (text message, -w/-m/-r)\n";
     std::cerr << "  prx [file]      Protocol RX - decode v2 frames (from file or stdin)\n";
-    std::cerr << "  prx --monitor [--start SEC] [--no-join] [--save-files DIR] [file]\n";
+    std::cerr << "  prx --monitor [--start SEC] [--no-join] [--save-files DIR] [--callbook FILE] [file]\n";
     std::cerr << "                  Monitor: follow the sessions on the recording as a listening\n";
     std::cerr << "                  station (an idle receiver, and per session heard each\n";
     std::cerr << "                  station's receiver set up from its CONNECT / CONNECT_ACK).\n";
     std::cerr << "                  Files heard end in an 'intercept' line (crc-ok: the\n";
     std::cerr << "                  sender's CRC32 matches - integrity, not authentication;\n";
     std::cerr << "                  crc-fail; incomplete); --save-files DIR writes each crc-ok\n";
-    std::cerr << "                  one there under a name made safe (new file, quarantined)\n";
+    std::cerr << "                  one there under a name made safe (new file, quarantined);\n";
+    std::cerr << "                  --callbook FILE names a station never named on the recording\n";
+    std::cerr << "                  from a station's callbook.txt, as ~CALL (remembered: matched\n";
+    std::cerr << "                  by its 24-bit address hash only; the file is only read)\n";
     std::cerr << "  info            Show modem capabilities\n";
     std::cerr << "\nOptions:\n";
     std::cerr << "  -s <call>       Source callsign (default: N0CALL)\n";
@@ -827,7 +831,7 @@ void reportIntercept(const MonitorEvent& ev, const std::string& save_dir) {
 }
 
 int runMonitorRx(const char* input_file, double start_s, bool join_mid_qso,
-                 const std::string& save_dir) {
+                 const std::string& save_dir, const std::string& callbook_path) {
     std::cerr << "Monitor RX";
     if (input_file) std::cerr << " from " << input_file;
     std::cerr << "\n";
@@ -855,6 +859,15 @@ int runMonitorRx(const char* input_file, double start_s, bool join_mid_qso,
         static_cast<int64_t>(static_cast<double>(start_sample) * 1000.0 / 48000.0);
     MonitorStation::Options options;
     options.join_mid_qso = join_mid_qso;
+    // --callbook: names a station never named on the recording from the callsigns a station
+    // remembered (as ~CALL, INV-CALLBOOK-001). Read only: prx never writes it.
+    if (!callbook_path.empty()) {
+        options.callbook = std::make_shared<ultra::gui::Callbook>();
+        const auto st = options.callbook->load(callbook_path);
+        std::cerr << "  Callbook: " << options.callbook->size() << " callsign(s)"
+                  << (st.ok ? "" : " (could not be read)")
+                  << (st.rejected > 0 ? " (lines not in its format ignored)" : "") << "\n";
+    }
     MonitorStation monitor(options);
     size_t frames = 0, pings = 0, sessions = 0, joined = 0, peak_receivers = 0;
     // DATA frames shown under placeholder addresses, per placeholder pair, for their re-keyed ids.
@@ -990,6 +1003,7 @@ int main(int argc, char* argv[]) {
     double monitor_start_s = 0.0;  // prx --monitor --start: tune in that far into the recording
     bool monitor_join = true;      // prx --monitor --no-join: follow only sessions heard connecting
     std::string save_files;    // prx --monitor --save-files DIR: write intercepted files whose CRC matches
+    std::string callbook_file;  // prx --monitor --callbook FILE: remembered callsigns (read only)
     WaveformType waveform = WaveformType::AUTO;
     std::optional<CodeRate> rate;
     std::optional<Modulation> mod;
@@ -1049,6 +1063,8 @@ int main(int argc, char* argv[]) {
             monitor_join = false;
         } else if (strcmp(argv[i], "--save-files") == 0 && i + 1 < argc) {
             save_files = argv[++i];
+        } else if (strcmp(argv[i], "--callbook") == 0 && i + 1 < argc) {
+            callbook_file = argv[++i];
         } else if (strcmp(argv[i], "--log-level") == 0 && i + 1 < argc) {
             const char* value = argv[++i];
             if (!parseLogLevel(value, log_level)) {
@@ -1114,7 +1130,7 @@ int main(int argc, char* argv[]) {
     } else if (strcmp(command, "prx") == 0 && monitor) {
         // The monitor follows each session from its handshake (the chirp CFO reference included):
         // its receivers acquire as the station's do.
-        return runMonitorRx(input_file, monitor_start_s, monitor_join, save_files);
+        return runMonitorRx(input_file, monitor_start_s, monitor_join, save_files, callbook_file);
     } else if (strcmp(command, "prx") == 0) {
         sync::preferChirpAcquisitionWithoutHandshake();
         std::optional<std::pair<std::string, std::string>> session_calls;

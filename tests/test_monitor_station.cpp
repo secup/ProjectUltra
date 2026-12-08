@@ -23,9 +23,14 @@
 //     at another rung through its rung ladder, within the stated bound; without it, the frame is
 //     lost. Wideband (16QAM R2/3) and 500 Hz (QPSK R2/3, on a pilot grid the receiver's own rung
 //     does not use: the frame-structure search must test the ladder's grids to acquire it at all).
+//  8. The callbook (INV-CALLBOOK-001): a heard CONNECT whose callsign hashes to its address is
+//     learned (its peer, named by hash alone, is not); a later monitor run names a station heard by
+//     its address alone from it, as remembered ("~CALL"), never as a callsign heard.
 
+#include "gui/modem/callbook.hpp"
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/monitor_station.hpp"
+#include "gui/modem/monitor_utc.hpp"
 #include "gui/modem/station_action.hpp"
 #include "protocol/connection.hpp"
 #include "protocol/connection_policy.hpp"
@@ -37,6 +42,7 @@
 #include <cmath>
 #include <cstdio>
 #include <iterator>
+#include <memory>
 #include <random>
 #include <string>
 #include <thread>
@@ -697,6 +703,42 @@ void testJoinOffFollowsNothing() {
               " receiver)");
 }
 
+void testCallbookNames() {
+    std::printf("\n--- Callbook: learned from a heard CONNECT; a station heard by hash named as remembered ---\n");
+    auto book = std::make_shared<Callbook>();
+    MonitorStation::Options o;
+    o.callbook = book;
+    ModemEngine tx;  // not in a session: handshake frames go out as they do at a call
+    {
+        MonitorStation monitor(o);
+        Collected c;
+        auto connect = v2::ConnectFrame::makeConnect(kAlpha, kBravo,
+                                                     protocol::ConnectionConfig{}.mode_capabilities, 0xFF);
+        feedMonitor(monitor, airOf({tx.transmit(connect.serialize())}, 31), c);
+        check(book->nameFor(kA) == kAlpha && book->nameFor(kB).empty() && book->size() == 1,
+              "the CONNECT's sender is learned (its callsign hashes to its address), its peer "
+              "(a hash in that frame) is not");
+    }
+    // A later run: BRAVO answers ALPHA's hash with a CONNECT_NAK (BRAVO's callsign, ALPHA's hash).
+    MonitorStation monitor(o);
+    Collected c;
+    feedMonitor(monitor,
+                airOf({tx.transmit(v2::ConnectFrame::makeConnectNakByHash(kBravo, kA).serialize())}, 32), c);
+    bool seen = false;
+    std::string from, to;
+    for (const auto& ev : c.events) {
+        if (ev.kind == MonitorEvent::Kind::Frame && ev.has_frame_type &&
+            ev.frame_type == v2::FrameType::CONNECT_NAK) {
+            seen = true;
+            from = ev.from;
+            to = ev.to;
+        }
+    }
+    check(seen && from == kBravo && to == "~" + kAlpha,
+          "the NAK: BRAVO as heard, ALPHA as remembered (from '" + from + "', to '" + to + "')");
+    check(book->nameFor(kB) == kBravo && book->size() == 2, "BRAVO learned from its own NAK");
+}
+
 void testNoiseShowsNothing() {
     std::printf("\n--- A joining monitor on noise: nothing shown ---\n");
     MonitorStation monitor;
@@ -802,6 +844,7 @@ int main(int argc, char** argv) {
     run("join", testJoinBySeedThenIdentified);
     run("ladder", testLoneFrameRungLadder);
     run("noise", testNoiseShowsNothing);
+    run("callbook", testCallbookNames);
     std::printf("\n%s: %d failure(s)\n", failures == 0 ? "PASS" : "FAIL", failures);
     return failures == 0 ? 0 : 1;
 }

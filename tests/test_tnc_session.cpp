@@ -1579,12 +1579,21 @@ int main() {
         ident.from_hash = 0xABCDEF;
         ident.to = "VK2ABC";
         line(formatMonitorLine(ident), "MONITOR IDENT 19:33:56Z ?1 ?2 0xABCDEF VK2ABC");
-        // Only the monitor's own "?N" passes as it is; anything else that is not the callsign
-        // alphabet is escaped (INV-OFFAIR-001).
+        // Only "?" and digits is the monitor's placeholder; anything else is escaped like a callsign.
         ident.alias_from = "?1 X";
         ident.alias_to = "?";
+        line(formatMonitorLine(ident), "MONITOR IDENT 19:33:56Z \\x3F1\\x20X \\x3F 0xABCDEF VK2ABC");
+        // A callsign remembered from an earlier run (callbook, INV-CALLBOOK-001; MonitorStation
+        // writes "~CALL"): 0x, the hash heard, then ~ and the callsign - never the bare callsign
+        // of one named on the air.
+        ident.alias_from = "?1";
+        ident.alias_to = "?2";
+        ident.from = "~VK2XYZ";
+        line(formatMonitorLine(ident), "MONITOR IDENT 19:33:56Z ?1 ?2 0xABCDEF~VK2XYZ VK2ABC");
+        ident.from = "~VK2 \x1B[2J";  // a remembered name is escaped like any callsign
         line(formatMonitorLine(ident),
-             "MONITOR IDENT 19:33:56Z \\x3F1\\x20X \\x3F 0xABCDEF VK2ABC");
+             "MONITOR IDENT 19:33:56Z ?1 ?2 0xABCDEF~VK2\\x20\\x1B\\x5B2J VK2ABC");
+        ident.from = "#ABCDEF";
 
         MonitorEvent end;
         end.kind = MonitorEvent::Kind::SessionEnd;

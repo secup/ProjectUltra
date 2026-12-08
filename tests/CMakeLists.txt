@@ -984,6 +984,22 @@ target_link_libraries(test_monitor_station PRIVATE ultra_core ota_channel_core)
 add_test(NAME MonitorStation COMMAND test_monitor_station)
 set_tests_properties(MonitorStation PROPERTIES TIMEOUT 300)
 
+# The callbook (INV-CALLBOOK-001): learned only from a callsign that hashes to its address, an
+# ambiguous hash names nobody, the file read back strictly (hostile lines, 100 000 lines), the
+# round trip through temp + rename merged with another writer's, eviction, the writer thread, and
+# Connection's session callsigns from both ends of a handshake.
+add_executable(test_callbook
+    test_callbook.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/gui/modem/callbook.cpp
+)
+target_include_directories(test_callbook PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+target_link_libraries(test_callbook PRIVATE ultra_core)
+add_test(NAME Callbook COMMAND test_callbook)
+set_tests_properties(Callbook PROPERTIES TIMEOUT 120)
+
 # Joining mid-QSO, the codec side (INV-MONITOR-SEED-001): turbo extra seeds and the seed solve,
 # ofdm_frame::decodeSeedSearch (verified / candidate / pad / v2 layout), and the false accept
 # measured on noise, near the waterfall and on another session's frames.
@@ -1214,6 +1230,7 @@ ultra_enable_test_warnings(
     test_replay.cpp
     test_tnc_bridge.cpp
     test_monitor_traffic.cpp
+    test_callbook.cpp
     test_connection_policy.cpp
     test_connection_adaptive.cpp
     test_connection_call_collision.cpp

@@ -16,6 +16,7 @@
 //    channel-busy and transmitter-keyed queries;
 //  - the modem's side of every connection-state change (connected, control-only receive,
 //    bare-chirp PING reception, the session-end reset) and its diagnostics session events;
+//  - the callbook's learning from this station's own sessions (StationFrontend::callbook);
 //  - tick(): the deferred ACK's listen-before-ACK poll and the responder's PING re-arm.
 //
 // Threading: protocol callbacks run with the ProtocolEngine mutex held (on the decode thread or the
@@ -23,6 +24,7 @@
 // hook marked "protocol mutex held". tick() runs on the front end's main loop.
 
 #include "diagnostics/diagnostics_recorder.hpp"
+#include "gui/modem/callbook.hpp"
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/modem_protocol_binding.hpp"
 #include "gui/modem/tone_ack_staircase.hpp"
@@ -32,6 +34,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -53,6 +56,10 @@ struct StationFrontend {
     std::function<void(bool begin)> quiesce_input;
     // An operator-log line (the GUI's guiLog file; the TNC's log). Any thread.
     std::function<void(const std::string& line)> log;
+    // The station's remembered callsigns (callbook.hpp, INV-CALLBOOK-001), or null. At each
+    // session's start the core learns this station's callsign and the peer's as its handshake frame
+    // named it - each only if it hashes to the address it came with. The front end saves it.
+    std::shared_ptr<Callbook> callbook;
 
     // Observers, after the core's own handling. Protocol mutex held unless noted.
     // ended_session: a DISCONNECTED that closed a connected session (not a failed attempt).

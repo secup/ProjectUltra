@@ -11,6 +11,7 @@
 #include "image_util.hpp"
 #include "audio_engine.hpp"
 #include "otasim_client/ota_audio_backend.hpp"
+#include "modem/callbook.hpp"
 #include "modem/monitor_runner.hpp"
 #include "modem/station_core.hpp"
 #include "modem/modem_engine.hpp"
@@ -423,7 +424,12 @@ private:
     // TX paths and PTT refuse while it is on. Refused while a call or session is in progress. Off
     // gives the audio back to the station's receiver (fresh) and its answering back.
     // monitor_ and monitor_retiring_: render thread only; monitoring_: any thread (the TX paths).
+    // callbook_: the callsigns this station heard name themselves (callbook.hpp, INV-CALLBOOK-001),
+    // learned by the monitor and the station's own sessions (StationCore), kept in callbook.txt
+    // beside settings.ini; written by callbook_writer_ off the render loop (it feeds the receiver).
     // ========================================
+    std::shared_ptr<Callbook> callbook_;
+    CallbookWriter callbook_writer_;
     std::unique_ptr<MonitorRunner> monitor_;
     std::unique_ptr<MonitorRunner> monitor_retiring_;  // stopping; released once its thread ended
     std::atomic<bool> monitoring_{false};

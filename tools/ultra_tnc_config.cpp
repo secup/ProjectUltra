@@ -217,6 +217,8 @@ void printUsage(std::ostream& out) {
         << "  --ptt-hamlib-ptt <m>        PTT method: vox | cat | dtr | rts\n"
         << "  --receive-dir <dir>         where files sent with SENDFILE / the GUI are saved\n"
         << "                              (default: ~/Downloads, else the current directory)\n"
+        << "  --callbook <path|none>      remembered callsigns (default: callbook.txt in the\n"
+        << "                              per-user ultra_tnc config directory; none = off)\n"
         << "  --vox-delay-ms <ms>         the radio keys by VOX and holds TX this long after the\n"
         << "                              audio (its VOX delay); the peer waits it out (default 0)\n"
         << "                              (default: cat)\n"
@@ -338,6 +340,9 @@ bool applyConfigKey(const std::string& key, const std::string& value, Config& cf
         cfg.ptt_hamlib_ptt = m;
     } else if (key == "receive_dir" || key == "receive-dir") {
         cfg.receive_dir = value;
+    } else if (key == "callbook") {
+        if (value.empty()) return false;
+        cfg.callbook = value;
     } else if (key == "vox_delay_ms" || key == "vox-delay-ms") {
         if (!parsePositiveIntStrict(value, cfg.vox_delay_ms, 0, 2500)) return false;
     } else if (key == "log_level" || key == "log-level") {
@@ -698,6 +703,13 @@ bool parseArgs(int argc, char** argv, Config& cfg) {
             }
             cfg.log_categories = *value;
             cfg.log_categories_set = true;
+        } else if (arg == "--callbook") {
+            auto value = requireValue("--callbook");
+            if (!value || value->empty()) {
+                std::cerr << "Invalid --callbook value\n";
+                return false;
+            }
+            cfg.callbook = *value;
         } else if (arg == "--log-file") {
             auto value = requireValue("--log-file");
             if (!value || value->empty()) {

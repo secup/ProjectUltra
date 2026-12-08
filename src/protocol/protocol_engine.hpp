@@ -306,6 +306,7 @@ public:
     using DataModeChangedCallback = Connection::DataModeChangedCallback;
     void setDataModeChangedCallback(DataModeChangedCallback cb);
     void setSessionAddressesCallback(Connection::SessionAddressesCallback cb);
+    void setSessionCallsignsCallback(Connection::SessionCallsignsCallback cb);
     void setRxRungPriorCallback(Connection::RxRungPriorCallback cb);
     void setWaveformCrossingCallback(Connection::WaveformCrossingCallback cb);
     void setRobustControlOnceCallback(std::function<void(Modulation)> cb);

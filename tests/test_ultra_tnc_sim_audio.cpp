@@ -227,7 +227,8 @@ ChildProcess startTnc(const std::string& binary,
                       const std::string& token,
                       const std::string& station_id,
                       const std::string& callsign,
-                      uint16_t port) {
+                      uint16_t port,
+                      const std::string& callbook) {
     const std::string port_text = std::to_string(port);
     std::vector<std::string> arg_strings = {
         binary,           "--sim-audio",
@@ -240,6 +241,8 @@ ChildProcess startTnc(const std::string& binary,
         "--port",         port_text,
         "--log-level",    "info",
         "--log-category", "operator,audio,modem",
+        // Hermetic: never the operator's remembered callsigns (INV-CALLBOOK-001).
+        "--callbook",     callbook,
     };
     // Preserve per-station logs (mode negotiation, rate picks) to files when
     // ULTRA_TNC_TEST_LOG_DIR is set — invaluable when probing a real channel.
@@ -620,8 +623,10 @@ int main(int argc, char** argv) {
             bob_port = reservePortPair();
         }
 
-        alice = startTnc(argv[2], ready.grpc_target, "alice_token", "alice", "ALICE", alice_port);
-        bob = startTnc(argv[2], ready.grpc_target, "bob_token", "bob", "BOB", bob_port);
+        alice = startTnc(argv[2], ready.grpc_target, "alice_token", "alice", "ALICE", alice_port,
+                         temp.child("alice_callbook.txt").string());
+        bob = startTnc(argv[2], ready.grpc_target, "bob_token", "bob", "BOB", bob_port,
+                       temp.child("bob_callbook.txt").string());
 
         std::vector<ChildProcess*> children{&daemon, &alice, &bob};
         waitForOutput(alice, "ultra_tnc listening", children, std::chrono::seconds(10));

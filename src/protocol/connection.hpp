@@ -768,6 +768,14 @@ public:
     // The session's addresses (24-bit callsign hashes), fired on entering CONNECTED.
     using SessionAddressesCallback = std::function<void(uint32_t local_hash, uint32_t remote_hash)>;
     void setSessionAddressesCallback(SessionAddressesCallback cb) { on_session_addresses_ = std::move(cb); }
+    // The session's callsigns, fired on entering CONNECTED after the addresses: this station's own
+    // with its hash, and the peer's as its handshake frame (CONNECT / CONNECT_ACK) named it with the
+    // address that frame came from ("" when it carried a hash alone). Not checked against each
+    // other: a consumer that keeps a name for a hash checks hashCallsign(call) == hash (the
+    // callbook, INV-CALLBOOK-001). Protocol mutex held.
+    using SessionCallsignsCallback = std::function<void(const std::string& local_call, uint32_t local_hash,
+                                                        const std::string& peer_call, uint32_t peer_hash)>;
+    void setSessionCallsignsCallback(SessionCallsignsCallback cb) { on_session_callsigns_ = std::move(cb); }
 
     using DataModeChangedCallback = std::function<void(Modulation mod, CodeRate rate,
                                                         int cw_count,
@@ -1770,6 +1778,11 @@ private:
     RxCrossingCommand rx_command_;
     DataModeChangedCallback on_data_mode_changed_;
     SessionAddressesCallback on_session_addresses_;
+    SessionCallsignsCallback on_session_callsigns_;
+    // The peer's callsign as the handshake frame that led to CONNECTED named it, and that frame's
+    // source address (answerConnect / handleConnectAck); handed to on_session_callsigns_.
+    std::string handshake_peer_call_;
+    uint32_t handshake_peer_hash_ = 0;
     ConnectWaveformChangedCallback on_connect_waveform_changed_;
     PhyMaskV1NegotiatedCallback on_phy_mask_v1_negotiated_;
     RxRungPriorCallback on_rx_rung_prior_;

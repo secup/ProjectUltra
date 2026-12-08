@@ -17,7 +17,7 @@ namespace gui {
 MonitorRunner::MonitorRunner() : MonitorRunner(Options{}) {}
 
 MonitorRunner::MonitorRunner(const Options& options)
-    : events_(options.event_capacity), ring_(kAudioQueueSamples) {
+    : events_(options.event_capacity), ring_(kAudioQueueSamples), callbook_(options.callbook) {
     thread_ = std::thread(&MonitorRunner::run, this);
 }
 
@@ -54,7 +54,9 @@ void MonitorRunner::pushAudio(const float* samples, size_t count) {
 bool MonitorRunner::popEvent(MonitorEvent& out) { return events_.pop(out); }
 
 void MonitorRunner::run() {
-    MonitorStation station;
+    MonitorStation::Options station_options;
+    station_options.callbook = callbook_;
+    MonitorStation station(station_options);
     MonitorTraffic traffic;
     MonitorCopyTally tally;
     std::vector<MonitorEvent> batch;  // one block's events (reused: no allocation once grown)

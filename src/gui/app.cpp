@@ -417,6 +417,18 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
     }
     // Load persistent settings
     settings_.load();
+    // Remembered callsigns (INV-CALLBOOK-001), beside settings.ini: read once here (bounded), written
+    // off the render loop when it learned something.
+    {
+        callbook_ = std::make_shared<Callbook>();
+        const std::string callbook_path = Callbook::pathBeside(AppSettings::getDefaultPath());
+        const Callbook::LoadStats cb = callbook_->load(callbook_path);
+        // The count only: a path names the operator's home directory, and this log is shared.
+        guiLog("Callbook: %zu callsign(s) remembered (callbook.txt beside settings.ini)%s%s",
+               callbook_->size(), cb.ok ? "" : " - could not be read",
+               cb.rejected > 0 ? " - lines not in its format ignored" : "");
+        callbook_writer_.attach(callbook_, callbook_path);
+    }
     LOG_INFO("AUDIO",
              "TX drive (tx_drive=%.3f) now controls per-burst peak target, "
              "not post-mix attenuation. Previous tx_drive = 0.8 behavior is "
@@ -498,6 +510,7 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
         }
     };
     station_fe.log = [](const std::string& line) { guiLog("%s", line.c_str()); };
+    station_fe.callbook = callbook_;
     station_fe.on_drive_advisory = [this](uint8_t advisory, uint8_t group_seq) {
         // Software-ALC sender side (BUG-QAM16-RIG-LEVEL-BUDGET); protocol mutex held:
         // handleDriveAdvisory touches only the ALC atomics + logging, never protocol_.
@@ -1138,6 +1151,12 @@ App::~App() {
     drainOperatorEvents(true);
     logOperatorEventStats("shutdown");
 
+    // The monitor learns into the callbook on its own thread: stopped first, then the last write.
+    if (monitor_) monitor_->requestStop();
+    monitor_.reset();
+    monitor_retiring_.reset();
+    callbook_writer_.flush();
+
     settings_.save();
     audio_.shutdown();
 
@@ -1334,7 +1353,9 @@ bool App::setMonitorMode(bool on) {
             std::lock_guard<std::mutex> lock(rx_log_mutex_);
             pending_incoming_call_.clear();
         }
-        monitor_ = std::make_unique<MonitorRunner>();
+        MonitorRunner::Options monitor_options;
+        monitor_options.callbook = callbook_;
+        monitor_ = std::make_unique<MonitorRunner>(monitor_options);
         show_monitor_window_ = true;
         appendRxLogLine("[monitor] Monitor ON: decoding every station heard; this station "
                         "answers nothing and never transmits");
@@ -2007,6 +2028,8 @@ void App::render() {
     pollRadioRx();
     // Monitor mode: take what the monitor's thread decoded (never waits on it).
     pollMonitor();
+    // Remembered callsigns learned since the last write: written on the writer's thread.
+    callbook_writer_.saveIfDirty();
 
     // Carrier-sense TX gate: pollRadioRx() just refreshed the channel-busy detector,
     // so this is the right point to release any OFDM burst we deferred to avoid

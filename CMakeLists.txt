@@ -593,6 +593,7 @@ set(ULTRA_MODEM_ENGINE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/monitor_traffic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/monitor_runner.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/monitor_files.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/callbook.cpp
     ${ULTRA_STREAMING_MODEM_SOURCES}
 )
 

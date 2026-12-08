@@ -17,6 +17,17 @@
 //    shows a message with a hole in it. Until a fragment that ends an object passes, the
 //    reassembly is out of step (a fragment's first byte is content, not a payload type) and only
 //    file chunks of a transfer whose FILE_START was heard are used.
+//  - Out of step, a text object is still taken PROVISIONALLY (2026-12-08, INV-MONITOR-TEXT-001):
+//    a frame whose payload reads {TEXT_MESSAGE_OBJECT, id != 0} starts one; it is reassembled as
+//    usual and shown only if the whole object is text a chat or TNC line can hold (strict UTF-8,
+//    no control character but TAB / LF / CR, no DEL, no C1) and its id was not delivered. A
+//    fragment from inside a text object starts with a byte of its sender's text: 0x04 there is
+//    an EOT control, which no such line holds. Cut short (a skipped seq, a move-epoch change, a
+//    binary frame, kMaxObjectBytes) or failing the test, it is dropped unseen and the direction
+//    stays out of step until the next object end - as without it. Residual: a sender whose own
+//    text (or a binary block's bytes) holds 0x04 exactly at a fragment boundary, followed by
+//    clean text, is shown as a message: that fragment's tail, the byte after the 0x04 taken as
+//    the id. So the first message a joined direction carries is shown, not lost.
 //  - Fragments (MORE_FRAG) accumulate; the last completes the object: a text message
 //    (TEXT_MESSAGE_OBJECT, legacy TEXT_MESSAGE), a binary block (BINARY_OBJECT, DATA_START..END);
 //    OBJECT_RESUME continues an object a move-epoch change interrupted (from the prefix kept at the
@@ -139,6 +150,9 @@ private:
         std::map<uint16_t, Slot> slots;    // heard, not delivered yet
         std::deque<uint16_t> arrival;      // unanchored: arrival order of `slots` (bounded)
         bool in_step = false;              // at an object boundary: payload types can be trusted
+        // The reassembly in progress is a text object started out of step (INV-MONITOR-TEXT-001):
+        // in_step is true only on its word; its completion must pass the text test.
+        bool provisional = false;
         Bytes reassembly;
         bool reassembly_active = false;
         bool reassembly_binary = false;
@@ -158,6 +172,8 @@ private:
     void skipTo(Direction& d, uint16_t seq, std::vector<MonitorEvent>& out);
     void discardSlotsForEpoch(Direction& d);
     void deliver(Direction& d, const Slot& slot, std::vector<MonitorEvent>& out);
+    // A provisional text object cut short: dropped unseen, the direction out of step again.
+    static void dropProvisional(Direction& d);
     void deliverInStep(Direction& d, Bytes payload, protocol::v2::FrameType type, uint8_t flags,
                        std::vector<MonitorEvent>& out);
     void completeObject(Direction& d, const Bytes& object, bool binary_frames,

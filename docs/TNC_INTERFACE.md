@@ -286,6 +286,11 @@ MONITOR LOST  <utc> events=<n> samples=<n>
 - A station: its callsign, or `0x` and its 6-hex-digit hash while no CONNECT / CONNECT_ACK has named
   it (as `INCOMING` writes it). A session's responder is often a hash in `START` (a CONNECT carries
   only its sender's callsign) and named from its CONNECT_ACK on.
+- A station named from the callbook (below): `0x<hash>~<callsign>`, e.g. `0xAEA7D1~VK2XYZ` - the hash
+  heard, then the callsign this TNC remembers for it. Remembered, not heard: no handshake named the
+  station since the monitor started, and another callsign with the same 24-bit hash would be shown the
+  same. A host that splits on spaces gets one token; one that wants only what was heard takes the part
+  before `~`. A placeholder (`?1`) is never remembered.
 - `START ... JOINED`: a session joined mid-QSO - the monitor heard none of its handshake and opened
   it from a frame that names both stations (a control frame, or a DATA frame whose CRC seed is the
   pair's). `<initiator>` is then the sender of that frame, not necessarily the station that called.
@@ -352,11 +357,33 @@ MONITOR LOST  <utc> events=<n> samples=<n>
 A monitor joining a session already under way (it tuned in mid-QSO, or missed the CONNECT) follows it
 from the first frame that names its stations, or from the second DATA frame of one direction
 (`START ... JOINED`, placeholders until `IDENT`). Its messages are shown from the first one that begins
-after the end of one it heard: in a session whose start it did not hear, a frame cannot tell that it
-begins a message, so the first message heard in each direction is not shown (even one sent after the
-monitor tuned in); its files only if it heard their `FILE_START`.
+after the end of one it heard, and the first one too when the first frame heard of it is its start and the
+whole message is text a line can hold (INV-MONITOR-TEXT-001: in a session whose start it did not hear, a
+frame cannot prove that it begins a message, so that message is taken provisionally - reassembled, and
+shown only if it is valid UTF-8 without control characters other than TAB / CR / LF, and not a message
+already shown; one it began hearing in the middle is never shown). Files only if it heard their
+`FILE_START`.
 A direction heard only through lone frames at a rate the monitor was never told is found by trying the
 session ladder's rates on each such frame.
+
+### Remembered callsigns (the callbook)
+
+Most frames carry only 24-bit callsign hashes; a callsign is on the air only in the handshake. So that
+a station heard before is shown by name when the monitor tunes in after the handshake, the TNC keeps a
+callbook: each callsign it heard name itself in a handshake frame (the monitor's CONNECT /
+CONNECT_ACK / CONNECT_NAK, its own sessions: its callsign and its peer's) whose hash is the address the
+frame came from, with when it was last heard. A hash two remembered callsigns share names nobody.
+
+- File: `--callbook <path>` or `callbook = <path>` in the config file; default `callbook.txt` in the
+  per-user `ultra_tnc` config directory (`$XDG_CONFIG_HOME/ultra_tnc`, `~/.config/ultra_tnc`,
+  `%APPDATA%\ultra_tnc`); `none` turns it off (nothing remembered, nothing written). The GUI keeps its
+  own beside its `settings.ini`.
+- Format: plain text, one line per callsign, `CALLSIGN YYYY-MM-DDTHH:MM:SSZ` (last heard, UTC), the
+  most recent first; `#` lines are comments. Lines in any other form are ignored; at most 4096
+  callsigns are kept (the least recently heard go first). It is written whole (a temporary file renamed
+  over it) on a thread of its own, after merging what the file holds (a GUI and a TNC on one computer
+  keep each other's).
+- It stays on this computer: nothing sends it, and diagnostics bundles (`ultra_report`) do not include it.
 
 ## Testing
 

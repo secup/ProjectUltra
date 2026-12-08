@@ -12,6 +12,8 @@
 #include <cstdio>
 #include <iterator>
 #include <optional>
+#include <string_view>
+#include <utility>
 
 namespace ultra {
 namespace gui {
@@ -43,6 +45,32 @@ bool plausibleFileName(const std::string& name) {
     if (name.empty()) return false;
     return std::none_of(name.begin(), name.end(),
                         [](char c) { return std::iscntrl(static_cast<unsigned char>(c)) != 0; });
+}
+
+// A payload that can start a text object: {TEXT_MESSAGE_OBJECT, object id}. A sender never
+// allocates id 0 (Connection::allocateMessageObjectId: "no identity"), so {0x04, 0x00} starts none.
+bool startsTextObject(const Bytes& p) {
+    return p.size() >= protocol::kMessageObjectPrefixBytes &&
+           p[0] == static_cast<uint8_t>(PayloadType::TEXT_MESSAGE_OBJECT) && p[1] != 0;
+}
+
+// Text a chat or TNC line can hold (INV-MONITOR-TEXT-001): strict UTF-8 (shortest form, no
+// surrogates, nothing past U+10FFFF) with no C0 control but TAB, LF and CR, no DEL, no C1. The test a
+// text object started out of step must pass before it is shown. Bytes that are not text fail it fast:
+// a random byte string of n bytes passes with probability ~0.47^n (each position must be one of the
+// 98 printable / TAB / LF / CR values, or open a well-formed multi-byte character): 1.5e-10 at 30.
+bool plausibleText(const Bytes& b, size_t start) {
+    if (start >= b.size()) return false;
+    const std::string_view s(reinterpret_cast<const char*>(b.data()) + start, b.size() - start);
+    for (size_t i = 0; i < s.size();) {
+        uint32_t cp = 0;
+        const size_t len = display_safe_detail::decodeUtf8(s, i, cp);
+        if (len == 0) return false;
+        if (cp < 0x20 && cp != '\t' && cp != '\n' && cp != '\r') return false;
+        if (cp >= 0x7F && cp <= 0x9F) return false;  // DEL, C1
+        i += len;
+    }
+    return true;
 }
 
 // A name or a message off the air in a one-line summary: the shared display escape (controls,
@@ -219,6 +247,7 @@ void MonitorTraffic::onDataFrame(Direction& d, const MonitorEvent& ev,
         // frame held just below it that ends an object puts the anchor on an object boundary.
         auto below = d.slots.find(static_cast<uint16_t>(seq - 1));
         if (below != d.slots.end() && (below->second.flags & v2::Flags::MORE_FRAG) == 0) {
+            dropProvisional(d);  // an older era's provisional object never reaches this boundary
             d.in_step = true;
         }
         anchorAt(d, seq);
@@ -290,11 +319,21 @@ void MonitorTraffic::skipTo(Direction& d, uint16_t seq, std::vector<MonitorEvent
         }
         d.next_seq = static_cast<uint16_t>(d.next_seq + 1);
         d.in_step = false;
+        d.provisional = false;
         d.reassembly.clear();
         d.reassembly_active = false;
         d.reassembly_binary = false;
     }
     deliverReady(d, out);
+}
+
+void MonitorTraffic::dropProvisional(Direction& d) {
+    if (!d.provisional) return;
+    d.provisional = false;
+    d.in_step = false;
+    d.reassembly.clear();
+    d.reassembly_active = false;
+    d.reassembly_binary = false;
 }
 
 void MonitorTraffic::discardSlotsForEpoch(Direction& d) {
@@ -312,13 +351,27 @@ void MonitorTraffic::discardSlotsForEpoch(Direction& d) {
 
 void MonitorTraffic::deliver(Direction& d, const Slot& slot, std::vector<MonitorEvent>& out) {
     const bool more = (slot.flags & v2::Flags::MORE_FRAG) != 0;
+    if (d.provisional) {
+        // A provisional text object goes on only in plain DATA frames of its own move era: a
+        // binary frame (DATA_START..END) or any frame of another era cuts it - dropped, never
+        // resumed (an OBJECT_RESUME continues only an object whose start was trusted).
+        if (slot.type != v2::FrameType::DATA ||
+            v2::epochFromFlags(slot.flags) != d.reassembly_epoch) {
+            dropProvisional(d);
+        }
+    }
     if (!d.in_step) {
         // Out of step: a fragment's first byte may be content. A chunk of a named transfer is
         // still a chunk (offset-addressed); the first fragment that ends an object puts the
-        // reassembly back in step.
+        // reassembly back in step. A frame that reads as a text object's start starts one
+        // provisionally (INV-MONITOR-TEXT-001): shown only if the whole object passes the text test.
         if (slot.type == v2::FrameType::DATA) fileFrame(d, slot.payload, more, false);
-        if (!more) d.in_step = true;
-        return;
+        if (slot.type != v2::FrameType::DATA || !startsTextObject(slot.payload)) {
+            if (!more) d.in_step = true;
+            return;
+        }
+        d.in_step = true;
+        d.provisional = true;
     }
     deliverInStep(d, slot.payload, slot.type, slot.flags, out);
 }
@@ -379,7 +432,8 @@ void MonitorTraffic::deliverInStep(Direction& d, Bytes payload, v2::FrameType ty
     }
     const bool mid_object = d.reassembly_active && !file_receiving;
     if (!binary_frames && !mid_object && isFilePayload(payload)) {
-        fileFrame(d, payload, more, true);
+        // Inside a provisional object the step is not proven: a FILE_START must stand on its own.
+        fileFrame(d, payload, more, !d.provisional);
         return;
     }
     if (more) {
@@ -397,6 +451,7 @@ void MonitorTraffic::deliverInStep(Direction& d, Bytes payload, v2::FrameType ty
             d.reassembly.clear();
             d.reassembly_active = false;
             d.in_step = false;  // its remaining fragments are content, not payload types
+            d.provisional = false;
         }
         return;
     }
@@ -420,9 +475,18 @@ void MonitorTraffic::deliverInStep(Direction& d, Bytes payload, v2::FrameType ty
 
 void MonitorTraffic::completeObject(Direction& d, const Bytes& object, bool binary_frames,
                                     std::vector<MonitorEvent>& out) {
+    // An object started out of step is shown only as a whole text object its sender could have
+    // made (INV-MONITOR-TEXT-001); anything else ends here unseen. Either way its last fragment
+    // ended an object: the direction is in step after it.
+    const bool provisional = std::exchange(d.provisional, false);
     if (object.empty()) return;
     const bool has_prefix = object.size() >= protocol::kMessageObjectPrefixBytes;
     const uint8_t kind = object[0];
+    if (provisional &&
+        (binary_frames || !has_prefix || kind != static_cast<uint8_t>(PayloadType::TEXT_MESSAGE_OBJECT) ||
+         object[1] == 0 || !plausibleText(object, protocol::kMessageObjectPrefixBytes))) {
+        return;
+    }
     auto binary = [&](size_t start) {
         MonitorEvent ev = derived(d, MonitorEvent::Kind::Binary);
         ev.payload_bytes = object.size() - std::min(start, object.size());

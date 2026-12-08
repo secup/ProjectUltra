@@ -306,6 +306,8 @@ void Connection::answerConnect(const v2::ConnectFrame& frame, const std::string&
     // Store callsign if known, otherwise use placeholder with hash for display
     remote_call_ = src_call.empty() ? "REMOTE" : src_call;
     remote_hash_ = frame.src_hash;  // Store hash for routing
+    handshake_peer_call_ = src_call;  // as the CONNECT named it, from its address (on_session_callsigns_)
+    handshake_peer_hash_ = frame.src_hash;
 
     ConnectEntryPick p = readConnectEntryInputs(frame, remote_caps, remote_pref);
     negotiateConnectWaveform(p, remote_caps, remote_pref);
@@ -749,6 +751,8 @@ void Connection::handleConnectAck(const v2::ConnectFrame& frame, const std::stri
     if (!src_call.empty() && (remote_call_.empty() || remote_call_ == "REMOTE")) {
         remote_call_ = src_call;
     }
+    handshake_peer_call_ = src_call;  // as the CONNECT_ACK named it, from its address
+    handshake_peer_hash_ = frame.src_hash;
 
     LOG_MODEM(INFO, "Connection: Connected to %s (waveform=%s, data=%s %s, SNR=%.1f dB (wire_peer), peer_fading=%.2f)",
               remote_call_.c_str(), waveformModeToString(negotiated_mode_),

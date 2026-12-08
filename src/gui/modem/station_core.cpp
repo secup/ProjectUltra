@@ -1,6 +1,7 @@
 #include "gui/modem/station_core.hpp"
 
 #include "gui/modem/station_action.hpp"
+#include "gui/modem/monitor_utc.hpp"
 
 #include "diagnostics/diagnostics_recorder.hpp"
 #include "protocol/connection.hpp"
@@ -63,6 +64,19 @@ void StationCore::install(StationFrontend frontend, ModemProtocolFrontendHooks r
             if (front_after_rx) front_after_rx(data, snr_db, fading, snr_source, used_for_quality);
         };
         wireModemToProtocol(modem_, protocol_, std::move(rx_hooks));
+    }
+
+    // Remembered callsigns (INV-CALLBOOK-001): our own, and the peer's as its handshake frame named
+    // it. Callbook::learn keeps a callsign only if it hashes to the address it came with (and is one:
+    // the callsign alphabet). Its leaf lock only: never the ProtocolEngine, never a disk.
+    if (fe_.callbook) {
+        protocol_.setSessionCallsignsCallback(
+            [book = fe_.callbook](const std::string& local_call, uint32_t local_hash,
+                                  const std::string& peer_call, uint32_t peer_hash) {
+                const int64_t now = utcNowMs();
+                book->learn(local_call, local_hash, now);
+                if (!peer_call.empty()) book->learn(peer_call, peer_hash, now);
+            });
     }
 
     // BUG-MC-RETRY-SPURIOUS: the MODE_CHANGE retry deadline holds while our transmitter is keyed -
