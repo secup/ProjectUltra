@@ -45,6 +45,11 @@ Moderate 15 / AWGN 20 / 500 Hz AWGN 20 / MC-DPSK -3 copied exactly. Not diagnose
 groups (descriptor / structure acquisition, BUG-MONITOR-FOREIGN-DESCRIPTOR) or members a station decodes (its own
 fade on an independent path is expected to cost some - a listener has no ARQ). Measure: per-group descriptor /
 member decode on the monitor vs BRAVO in the same run (`monitor_score.txt`, the receivers' logs), several seeds.
+Re-measured 2026-12-08 on the merged build (mid-QSO join: foreign burst groups dropped, the rung ladder;
+0265346c), same cases: still incomplete - seed 42 `heard=671/2435 holes=2` (the monitor matched 5 of BRAVO's 17
+DATA frames, 12 missed, and missed BRAVO's one control frame), seed 44 `heard=1072/? holes=1` (27 of 32 matched,
+5 missed); 0 unexplained, 0 misattributed, nothing saved. So the foreign-group drop did not change it: seed 42
+loses most of the burst on the monitor's own path.
 
 ### BUG-MONITOR-MCDPSK-NO-JOIN (open, 2026-12-07; the monitor's mid-QSO gate) — P3 (monitor): an MC-DPSK session is joined only by a frame that names the pair
 A monitor that tunes in on an MC-DPSK session shows almost none of its DATA: corpus cuts 0 of 115 DATA frames after
