@@ -13,6 +13,28 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: A close's ACK is read from the frame, never its seq alone (BUG-TEARDOWN-ACK-SEQ-ONLY)
+
+**What was broken (latent).** A selective ACK's seq is its cumulative base, 0xFFFF while the receiver has nothing
+in order - the same header as the DISCONNECT's ACK. Six station-side checks went by the header alone: the closer
+took any ACK at `DISCONNECT_SEQ` as "Disconnect complete", the teardown quarantine let one in and out, and the TX
+classification (`ModemEngine::classifyTxFrame`, `StationCore` / `ProtocolEngine` `isDisconnectTeardownControlFrame`,
+`expectsFullOFDMAnchorAfterTx`) treated a SACK at base 0xFFFF as a teardown frame. Unreachable on the air today:
+every front end wires the tone ACK, so no SACK leaves as a control frame (tsw19: 436 tone ACKs, 0 control SACKs).
+
+**What changed.** `v2::isDisconnectTeardownFrame` (frame_v2.cpp): the DISCONNECT at the sentinel, or an ACK there
+that `v2::isDisconnectAck` passes (payload all zero, as `makeAck` builds it - the monitor's test since 2026-12-08).
+The closer's check reads `isDisconnectAck` (connection_arq.cpp); the quarantine (`isAllowedDisconnectTeardownRx`
+now takes the frame), `isDisconnectTeardownWireFrame`, `classifyTxFrame`, both `isDisconnectTeardownControlFrame`
+and the full-anchor expectation call the helper.
+
+**Verification.** 165/165 CTests (`ConnectionAdaptive` 1039/1039 with `test_sack_at_sentinel_base_is_not_the_close_ack`:
+a SACK at base 0xFFFF neither completes a close nor passes the quarantine either way; the close's ACK does); replay
+corpus IDENTICAL. TNC A/B (tsw22, seeds 44/45, the 5-channel x 9-scenario matrix, 90 runs per arm against 45e123b0):
+90/90 PASS both; closes identical (100 "Disconnect acknowledged", 100 "Disconnect complete", 0 teardown drops each);
+totals 12 392 -> 12 583 s (+1.5 %), all of it one run (`short`, AWGN 3 dB, seed 45, +160 s) that stalled mid-session
+on a CFO latched from a failed frame (BUG-FAILED-FRAME-CFO-LATCH), no close frame involved; without it -0.0 %.
+
 ## 2026-12-08: A light TURN_REQUEST retries on its own exchange's round trip (3.9 s, not 8.4 s)
 
 **What was broken.** A first-try TURN_REQUEST on wideband OFDM rides the light preamble (0.21 s, since 2026-11-30)

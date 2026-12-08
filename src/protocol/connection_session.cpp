@@ -293,22 +293,17 @@ void Connection::releaseParkedCall(const char* why) {
 }
 
 bool Connection::isDisconnectTeardownWireFrame(const Bytes& frame_data) {
-    const auto header = v2::parseHeader(frame_data);
-    return header.valid && header.seq == v2::DISCONNECT_SEQ &&
-           (header.type == v2::FrameType::DISCONNECT ||
-            header.type == v2::FrameType::ACK);
+    return v2::isDisconnectTeardownFrame(frame_data);
 }
 
-bool Connection::isAllowedDisconnectTeardownRx(
-    const v2::HeaderInfo& header) const {
-    if (!header.valid || header.seq != v2::DISCONNECT_SEQ) {
+bool Connection::isAllowedDisconnectTeardownRx(const Bytes& frame_data) const {
+    if (!v2::isDisconnectTeardownFrame(frame_data)) {
         return false;
     }
-    if (header.type == v2::FrameType::DISCONNECT) {
+    if (v2::parseHeader(frame_data).type == v2::FrameType::DISCONNECT) {
         return true;  // duplicate request or crossed close
     }
-    return state_ == ConnectionState::DISCONNECTING &&
-           header.type == v2::FrameType::ACK;
+    return state_ == ConnectionState::DISCONNECTING;  // the close's ACK
 }
 
 void Connection::setDisconnectTeardownActive(bool active) {

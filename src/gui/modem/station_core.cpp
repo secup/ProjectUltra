@@ -30,10 +30,7 @@ bool StationCore::isInQsoDataFrame(const Bytes& frame) {
 }
 
 bool StationCore::isDisconnectTeardownControlFrame(const Bytes& frame) {
-    const auto header = protocol::v2::parseHeader(frame);
-    return header.valid && header.seq == protocol::v2::DISCONNECT_SEQ &&
-           (header.type == protocol::v2::FrameType::DISCONNECT ||
-            header.type == protocol::v2::FrameType::ACK);
+    return protocol::v2::isDisconnectTeardownFrame(frame);
 }
 
 int64_t StationCore::nowMs() {

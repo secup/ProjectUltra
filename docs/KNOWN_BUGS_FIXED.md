@@ -3,6 +3,31 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-TEARDOWN-ACK-SEQ-ONLY (FIXED 2026-12-08, latent; found fixing BUG-MONITOR-MISSED-DISCONNECT-NO-END) — P4 (station): a SACK at base 0xFFFF would read as the close's ACK
+A selective ACK's seq is its cumulative base `rx_base - 1`: 0xFFFF while the receiver has nothing in order in its
+epoch (`SelectiveRepeatARQ::sendSack`, selective_repeat_arq.cpp:1796), the same header as the DISCONNECT's ACK. The
+station side tells them apart by header alone in six places: `Connection` in DISCONNECTING takes any ACK at
+`DISCONNECT_SEQ` as "Disconnect complete" (connection_arq.cpp:491) and lets it in (`isAllowedDisconnectTeardownRx`,
+connection_session.cpp:302); on TX, `Connection::isDisconnectTeardownWireFrame` (connection_session.cpp:295),
+`ModemEngine::classifyTxFrame` `is_disconnect_teardown_ack` (modem_engine.cpp:331), `StationCore` and
+`ProtocolEngine` `isDisconnectTeardownControlFrame` (station_core.cpp:32, protocol_engine.cpp:14) and
+`expectsFullOFDMAnchorAfterTx` (connection.cpp:30, arms a full-anchor expectation) treat a SACK at 0xFFFF as a
+teardown frame. Measured 2026-12-08: unreachable on the air today. A station sends a SACK as a control frame only
+until its front end wires the tone-ACK transmitter (`Connection::setTransmitToneBurstAckCallback`; ready = false
+until then, connection.cpp:299), and every front end does, in StationCore (station_core.cpp:130): the last full TNC
+sweep (tsw19, 90 runs) sent 436 tone-burst ACKs and no SACK control frame; only a bare `Connection` in a unit run
+(link control, 2026-12-06) sent control SACKs at base 65535, bitmap 0. (Line numbers above are from before the fix.)
+**Fix:** one test reads the frame, `v2::isDisconnectTeardownFrame` (frame_v2.cpp:457): the DISCONNECT at the
+sentinel, or an ACK there that `v2::isDisconnectAck` passes (payload all zero, as `makeAck` builds it; the monitor's
+test since 2026-12-08). The closer's "Disconnect complete" reads `isDisconnectAck` (connection_arq.cpp:491); the
+teardown quarantine both ways (`isAllowedDisconnectTeardownRx(frame_data)`, `isDisconnectTeardownWireFrame`,
+connection_session.cpp:295-306), `ModemEngine::classifyTxFrame` (modem_engine.cpp:333), `StationCore` /
+`ProtocolEngine` `isDisconnectTeardownControlFrame` (station_core.cpp:33, protocol_engine.cpp:15) and the
+full-anchor expectation (connection.cpp:25-29) call it.
+**Verified:** CTest `ConnectionAdaptive` (`test_sack_at_sentinel_base_is_not_the_close_ack`: a SACK at base 0xFFFF
+neither completes a close nor passes the quarantine either way; the close's ACK completes it); see CHANGELOG
+2026-12-08 for the suite, replay and TNC A/B.
+
 ### BUG-LOG-LABEL-ADDRESS-FILTER (FIXED 2026-12-08; found diagnosing BUG-MONITOR-INTERCEPT-GOOD5-COPY) — P3 (receive): a modem's log label was its receive address filter
 `ModemEngine::deliverFrame` filtered on the live callsign (`setLocalCallsign`) and, when none was set, on the
 LOG LABEL (`setLogPrefix`, unless it read "MODEM"): a receiver given a label to tell its logs apart dropped every

@@ -12,10 +12,7 @@ namespace protocol {
 namespace {
 
 bool isDisconnectTeardownControlFrame(const Bytes& frame_data) {
-    const auto header = v2::parseHeader(frame_data);
-    return header.valid && header.seq == v2::DISCONNECT_SEQ &&
-           (header.type == v2::FrameType::DISCONNECT ||
-            header.type == v2::FrameType::ACK);
+    return v2::isDisconnectTeardownFrame(frame_data);
 }
 
 }  // namespace

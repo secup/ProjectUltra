@@ -22,16 +22,11 @@ bool isNormalArqAckFrame(const Bytes& frame_data) {
         return false;
     }
 
-    const uint16_t seq =
-        (static_cast<uint16_t>(frame_data[4]) << 8) | frame_data[5];
-    return seq != 0xFFFF;
+    return !v2::isDisconnectTeardownFrame(frame_data);
 }
 
 bool expectsFullOFDMAnchorAfterTx(const Bytes& frame_data) {
-    const auto header = v2::parseHeader(frame_data);
-    if (header.valid && header.seq == v2::DISCONNECT_SEQ &&
-        (header.type == v2::FrameType::DISCONNECT ||
-         header.type == v2::FrameType::ACK)) {
+    if (v2::isDisconnectTeardownFrame(frame_data)) {
         // Teardown is a cold, control-only half-duplex transaction.  Both the
         // request and every sentinel ACK are full-anchored, so explicitly arm
         // the matching acquisition contract instead of inheriting whatever

@@ -454,6 +454,15 @@ bool isDisconnectAck(const ControlFrame& frame) {
     return true;
 }
 
+bool isDisconnectTeardownFrame(const Bytes& frame_data) {
+    const auto header = parseHeader(frame_data);
+    if (!header.valid || header.seq != DISCONNECT_SEQ) return false;
+    if (header.type == FrameType::DISCONNECT) return true;
+    if (header.type != FrameType::ACK) return false;
+    const auto ctrl = ControlFrame::deserialize(frame_data);
+    return ctrl && isDisconnectAck(*ctrl);
+}
+
 ControlFrame ControlFrame::makeNack(const std::string& src, const std::string& dst,
                                      uint16_t seq, uint32_t cw_bitmap) {
     ControlFrame f;

@@ -1048,6 +1048,10 @@ constexpr uint16_t DISCONNECT_SEQ = 0xFFFF;
 // (makeAck: the payload all zero). A selective ACK at base 0xFFFF echoes its base in payload bytes
 // 0-1 (NackPayload::frame_seq = 0xFFFF), so it is never one.
 bool isDisconnectAck(const ControlFrame& frame);
+// A close transaction's frame on the wire: the DISCONNECT, or its ACK (isDisconnectAck). Read from the
+// frame, never from the seq alone: a SACK at base 0xFFFF shares the close's header
+// (BUG-TEARDOWN-ACK-SEQ-ONLY).
+bool isDisconnectTeardownFrame(const Bytes& frame_data);
 constexpr int FIXED_FRAME_OVERHEAD = DataFrame::HEADER_SIZE + DataFrame::CRC_SIZE;  // 17 + 2 = 19 bytes
 
 inline int sanitizeFixedFrameCodewords(int cw_count) {

@@ -6530,6 +6530,38 @@ void test_mod_only_move_keeps_the_file_ledger_with_the_arq() {
           "and the file layer re-queues exactly their chunks");
 }
 
+// BUG-TEARDOWN-ACK-SEQ-ONLY: a SACK typed ACK at base 0xFFFF (SelectiveRepeatARQ::sendSack while its
+// receiver has nothing in order) carries the close's seq. It neither completes this station's close nor
+// passes the teardown quarantine either way; the close's ACK (makeAck at the sentinel) does.
+void test_sack_at_sentinel_base_is_not_the_close_ack() {
+    auto sackAtSentinel = [](const char* from, const char* to) {
+        auto f = v2::ControlFrame::makeNack(from, to, v2::DISCONNECT_SEQ, 0x2);
+        f.type = v2::FrameType::ACK;
+        return f.serialize();
+    };
+    const Bytes close_ack = v2::ControlFrame::makeAck("K2DEF", "W1ABC", v2::DISCONNECT_SEQ).serialize();
+    CHECK(v2::isDisconnectTeardownFrame(close_ack) &&
+              v2::isDisconnectTeardownFrame(v2::ControlFrame::makeDisconnect("K2DEF", "W1ABC").serialize()) &&
+              !v2::isDisconnectTeardownFrame(sackAtSentinel("K2DEF", "W1ABC")) &&
+              !v2::isDisconnectTeardownFrame(v2::ControlFrame::makeAck("K2DEF", "W1ABC", 7).serialize()),
+          "isDisconnectTeardownFrame: the DISCONNECT and its ACK, never a SACK at base 0xFFFF");
+
+    Connection c;
+    std::vector<Bytes> tx;
+    c.setTransmitCallback([&](const Bytes& d) { tx.push_back(d); });
+    ConnectionAdaptiveTestAccess::makeConnectedInitiator(c, WaveformMode::OFDM_CHIRP);
+    c.disconnect();
+    CHECK(c.getState() == ConnectionState::DISCONNECTING, "the close starts");
+    c.onFrameReceived(sackAtSentinel("K2DEF", "W1ABC"), false);
+    CHECK(c.getState() == ConnectionState::DISCONNECTING,
+          "a SACK at base 0xFFFF does not complete the close");
+    const size_t before = tx.size();
+    ConnectionAdaptiveTestAccess::transmitFrame(c, sackAtSentinel("W1ABC", "K2DEF"));
+    CHECK(tx.size() == before, "nor does one leave through the teardown quarantine");
+    c.onFrameReceived(close_ack, false);
+    CHECK(c.getState() == ConnectionState::DISCONNECTED, "the close's ACK completes it");
+}
+
 int main() {
     // The receiver-side ALC provenance regression below exercises the production
     // default deterministically even when the invoking shell carries an opt-out.
@@ -6561,6 +6593,7 @@ int main() {
     test_disconnect_grace_is_egress_exclusive_and_crossed_close_is_reactive();
     test_local_close_fires_before_teardown_and_disconnect();
     test_disconnect_teardown_phase_quarantines_rx_and_all_non_close_egress();
+    test_sack_at_sentinel_base_is_not_the_close_ack();
     test_disconnect_responder_grace_covers_long_cca_deferred_retry();
     test_disconnect_supports_synchronous_host_loopback();
     test_responder_handshake_timer_does_not_false_confirm();

@@ -411,7 +411,7 @@ void Connection::onFrameReceived(const Bytes& frame_data,
         enterDisconnected("Remote disconnected");
     }
     if (disconnect_teardown_active_ &&
-        !isAllowedDisconnectTeardownRx(header)) {
+        !isAllowedDisconnectTeardownRx(frame_data)) {
         LOG_MODEM(DEBUG,
                   "Connection: Dropping %s seq=%u during disconnect teardown",
                   v2::frameTypeToString(header.type), header.seq);
@@ -488,7 +488,7 @@ void Connection::onFrameReceived(const Bytes& frame_data,
             switch (ctrl->type) {
                 case v2::FrameType::ACK:
                     if (state_ == ConnectionState::DISCONNECTING) {
-                        if (ctrl->seq == v2::DISCONNECT_SEQ) {
+                        if (v2::isDisconnectAck(*ctrl)) {
                             LOG_MODEM(INFO, "Connection: Disconnect acknowledged (seq=0x%04X)", ctrl->seq);
                             enterDisconnected("Disconnect complete");
                         } else {

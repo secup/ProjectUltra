@@ -330,7 +330,7 @@ void ModemEngine::classifyTxFrame(const Bytes& data, TxFramePlan& plan) {
     plan.is_data_frame = plan.header.valid && protocol::v2::isDataFrame(plan.header.type);
     plan.is_disconnect_teardown_ack = plan.header.valid &&
         plan.header.type == protocol::v2::FrameType::ACK &&
-        plan.header.seq == protocol::v2::DISCONNECT_SEQ;
+        protocol::v2::isDisconnectTeardownFrame(data);
     // TURNOVER/TURN_REQUEST carry a full anchor like the other link-state tokens unless the
     // protocol marks the peer warm (light_control_once_, chooseTxPreamble): a full-anchored
     // 20-byte turn frame is 1.41 s on the air, a light one 0.21 s.

@@ -1892,7 +1892,7 @@ private:
     void tickDisconnecting(uint32_t elapsed_ms);
     void setDisconnectTeardownActive(bool active);
     static bool isDisconnectTeardownWireFrame(const Bytes& frame_data);
-    bool isAllowedDisconnectTeardownRx(const v2::HeaderInfo& header) const;
+    bool isAllowedDisconnectTeardownRx(const Bytes& frame_data) const;
     void handleModeChange(const v2::ControlFrame& frame, const std::string& src_call);
     bool sendPayload(const Bytes& data, bool binary_payload);
     bool startPayloadNow(const Bytes& data, bool binary_payload, uint64_t message_token = 0);

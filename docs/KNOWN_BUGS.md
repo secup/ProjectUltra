@@ -29,26 +29,24 @@ Added 2026-12-07 (after the triage): BUG-PRX-NO-SESSION-OFDM-DATA,
 BUG-TONE-ACK-LOWERED-FLOOR-INERT (P3, NEEDS MEASUREMENT), BUG-CONNECTED-DATAMODE-OVERTAKEN (P3); from the monitor's
 mixed-audio gate: BUG-STALE-GROUP-EATS-LONE-FRAME (P3, NEEDS MEASUREMENT on a station); from the monitor's mid-QSO
 gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3); from file interception: BUG-MONITOR-INTERCEPT-GOOD5-COPY (closed 2026-12-08: the
-monitor's own path, not a defect). Added 2026-12-08: BUG-TEARDOWN-ACK-SEQ-ONLY (P4, latent: measured unreachable while StationCore wires the tone ACK). Fixed 2026-12-08 (`docs/KNOWN_BUGS_FIXED.md`): BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
+monitor's own path, not a defect). Added 2026-12-08: BUG-FAILED-FRAME-CFO-LATCH (P3). Fixed 2026-12-08 (`docs/KNOWN_BUGS_FIXED.md`): BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION.
 
-### BUG-TEARDOWN-ACK-SEQ-ONLY (open, LATENT, 2026-12-08; found fixing BUG-MONITOR-MISSED-DISCONNECT-NO-END) — P4 (station): a SACK at base 0xFFFF would read as the close's ACK
-A selective ACK's seq is its cumulative base `rx_base - 1`: 0xFFFF while the receiver has nothing in order in its
-epoch (`SelectiveRepeatARQ::sendSack`, selective_repeat_arq.cpp:1796), the same header as the DISCONNECT's ACK. The
-station side tells them apart by header alone in six places: `Connection` in DISCONNECTING takes any ACK at
-`DISCONNECT_SEQ` as "Disconnect complete" (connection_arq.cpp:491) and lets it in (`isAllowedDisconnectTeardownRx`,
-connection_session.cpp:302); on TX, `Connection::isDisconnectTeardownWireFrame` (connection_session.cpp:295),
-`ModemEngine::classifyTxFrame` `is_disconnect_teardown_ack` (modem_engine.cpp:331), `StationCore` and
-`ProtocolEngine` `isDisconnectTeardownControlFrame` (station_core.cpp:32, protocol_engine.cpp:14) and
-`expectsFullOFDMAnchorAfterTx` (connection.cpp:30, arms a full-anchor expectation) treat a SACK at 0xFFFF as a
-teardown frame. Measured 2026-12-08: unreachable on the air today. A station sends a SACK as a control frame only
-until its front end wires the tone-ACK transmitter (`Connection::setTransmitToneBurstAckCallback`; ready = false
-until then, connection.cpp:299), and every front end does, in StationCore (station_core.cpp:130): the last full TNC
-sweep (tsw19, 90 runs) sent 436 tone-burst ACKs and no SACK control frame; only a bare `Connection` in a unit run
-(link control, 2026-12-06) sent control SACKs at base 65535, bitmap 0. Fix when touched: one
-`isDisconnectTeardownFrame` (DISCONNECT, or `v2::isDisconnectAck`: payload all zero, as `makeAck` builds it; the
-monitor uses it since 2026-12-08) in place of the five header-only copies.
+### BUG-FAILED-FRAME-CFO-LATCH (open, 2026-12-08; found in the TNC A/B tsw22) — P3 (OFDM receive): a frame that failed its CRC moves the tracked CFO, and the retries are demodulated there
+TNC `short`, AWGN 3 dB, seed 45 (tsw22, BRAVO's dual-listen OFDM decoder, true CFO +7.3 Hz): a lone full-anchor
+DATA frame's chirp read 7.30 Hz; one LTS reading of -4.81 Hz (coherence 0.50, sigma 1.36 Hz: 3.5 sigma, inside the
+phantom bound) corrected the uncertified prior to 3.42 Hz; the frame's own common-phase slope then read +4.22 +- 0.23
+Hz (true CFO 7.64 Hz), but the feedback (`StreamingDecoder::feedBackOfdmPilotCfo`, streaming_ofdm_decode.cpp:2512)
+stores `estimatedCFO()` - the LTS-corrected 3.42 Hz, clamped to a 2 Hz step: 5.30 Hz. The frame failed its CRC and
+nothing took the step back: the burst path reconciles the tracker with the LDPC outcome
+(`CFOTracker::applyBurstDecodeOutcome`: a 0/N group rolls back to the certified value or the session reference), the
+classic lone-frame path does not. The next seven resends were acquired by frame structure at "known 5.3" (each read a
++1.8..+2.9 Hz residual) and rejected as false locks; the link was silent 66 s until the waveform follow crossed to
+MC-DPSK (+160 s for the run). One latch in 848 station logs (tsw21/tsw22). **Next:** (1) the data path's feedback
+takes the frame's measurement as the control path does (`certifyControlFrameCfo`: `estimatedCFO()` plus a
+significant CPE slope, BUG-CONTROL-CFO-CERT-PRECISION); (2) a classic OFDM decode failure reconciles the tracker as a
+0/N group does. Prove on the replay corpus and a TNC/GUI A/B at AWGN 3 and Good 5 dB, with --cfo-hz 0 too.
 
 ### BUG-MONITOR-MCDPSK-NO-JOIN (open, 2026-12-07; the monitor's mid-QSO gate) — P3 (monitor): an MC-DPSK session is joined only by a frame that names the pair
 A monitor that tunes in on an MC-DPSK session shows almost none of its DATA: corpus cuts 0 of 115 DATA frames after
