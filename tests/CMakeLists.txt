@@ -1091,6 +1091,25 @@ target_link_libraries(test_engine_concurrency PRIVATE ultra_core ota_channel_cor
 add_test(NAME EngineConcurrency COMMAND test_engine_concurrency)
 set_tests_properties(EngineConcurrency PROPERTIES TIMEOUT 300)
 
+add_executable(test_encoder_rebuild_race
+    test_encoder_rebuild_race.cpp
+    ../src/gui/modem/modem_engine.cpp
+    ../src/gui/modem/modem_rx.cpp
+    ../src/gui/modem/modem_rx_decode.cpp
+    ../src/gui/modem/modem_mode.cpp
+    ../src/gui/modem/modem_dual_listen.cpp
+    ../src/gui/modem/modem_carrier_sense.cpp
+    ${ULTRA_STREAMING_DECODER_SOURCES}
+    ../src/gui/modem/streaming_encoder.cpp
+)
+target_include_directories(test_encoder_rebuild_race PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../tools
+)
+target_link_libraries(test_encoder_rebuild_race PRIVATE ultra_core ota_channel_core)
+add_test(NAME EncoderRebuildRace COMMAND test_encoder_rebuild_race)
+set_tests_properties(EncoderRebuildRace PROPERTIES TIMEOUT 300)
+
 # Idle-noise SNR calibration — needs the idle-noise estimator, not SimulatedStation.
 add_executable(test_idle_noise_snr_calibration
     test_idle_noise_snr_calibration.cpp
