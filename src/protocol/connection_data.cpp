@@ -539,6 +539,7 @@ bool Connection::noteTurnRequestOnAckIfNeeded() {
     // across the half-duplex channel. Otherwise both sides can transmit control
     // bursts into each other at the ownership change.
     turn_.setRequestPending(true);
+    turn_request_light_ = false;
     turn_request_retransmit_ms_ = std::max(
         turn_request_retransmit_ms_,
         turnRequestAckEmbeddedRetransmitMs());
@@ -655,7 +656,15 @@ void Connection::sendTurnRequestIfNeeded(bool retry) {
     ControlEvent req;
     req.kind = retry ? ControlKind::TurnRequestRetry : ControlKind::TurnRequest;
     req.peer_silent_ms = ms_since_peer_heard_;
-    req.retry_interval_ms = turnRequestRetransmitMs();
+    // The interval a request is priced on is the exchange of the preamble it goes out on: a first
+    // try rides the light preamble on wideband OFDM (lightTurnRequestRetransmitMs). A retry is
+    // judged on the interval its request was given (R3: the peer silent for all of it); a first
+    // request's OFDM alternative on the light one (R7's price).
+    const bool light_capable =
+        on_light_control_once_ && negotiated_mode_ == WaveformMode::OFDM_CHIRP;
+    req.retry_interval_ms = (retry ? turn_request_light_ : light_capable)
+                                ? lightTurnRequestRetransmitMs()
+                                : turnRequestRetransmitMs();
     if (!retry) turn_request_record_.decay();
     req.ofdm_answered = turn_request_record_.ofdm_answered;
     req.ofdm_lost = turn_request_record_.ofdm_lost;
@@ -693,7 +702,9 @@ void Connection::sendTurnRequestIfNeeded(bool retry) {
     transmitFrame(request.serialize());
     noteTurnRequestSent(robust);
     turn_.setRequestPending(true);
-    turn_request_retransmit_ms_ = turnRequestRetransmitMs();
+    turn_request_light_ = !retry && !robust && light_capable;
+    turn_request_retransmit_ms_ =
+        turn_request_light_ ? lightTurnRequestRetransmitMs() : turnRequestRetransmitMs();
     // A request on the robust waveform is answered on it (R1): the next retry waits for that
     // round trip, not the session's OFDM one - an 8.4 s retry keyed over every 4.9 s MC-DPSK
     // TURNOVER and the turn never changed (TNC bulk_then_short, ITU Good 15 dB, seed 10293).

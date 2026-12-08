@@ -19,6 +19,7 @@
 //  8. the burst's own CFO: searched cold (0 Hz) or at the tracked value, the detector measures
 //     the offset (-15..+15 Hz) from the LTS1->LTS2 rotation (BUG-STRUCTURE-ACQ-DROPS-CFO).
 #include "env_compat.hpp"  // setenv on MSVC
+#include "protocol/connection_policy_timing.hpp"
 #include "protocol/frame_v2.hpp"
 #include "sync/sync_controller.hpp"
 #include "ultra/ofdm_link_adaptation.hpp"
@@ -393,6 +394,17 @@ int main() {
               "500 Hz: the template spans the one-codeword control frame (+1 symbol of timing)");
         check(tx.frameStructureSpanSamples() == desc.size() + static_cast<size_t>(Ls),
               "wideband: the template spans the one-codeword control frame (+1 symbol of timing)");
+        {
+            const size_t live = sync::SyncController::structureSearchWindowSamples(
+                tx.frameStructureSpanSamples());
+            const size_t policy =
+                static_cast<size_t>(protocol::connection_policy::wideOFDMStructureWindowMs()) * 48;
+            std::printf("      wideband structure window: live %zu samples, policy %zu (%u ms)\n",
+                        live, policy, protocol::connection_policy::wideOFDMStructureWindowMs());
+            check(policy >= live && policy <= live + 48 * 40,
+                  "wideband: the protocol's structure window (turn-token retry pricing) covers the "
+                  "live one, within one long-CP symbol per template symbol");
+        }
         const double occ_fraction = 21.0 * 48000.0 / 2048.0 / 24000.0;
         auto detectRate = [&](const Samples& frame, double snr_cell_db, int trials) {
             const double p = rms(frame) * rms(frame);

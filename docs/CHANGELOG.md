@@ -13,6 +13,38 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: A light TURN_REQUEST retries on its own exchange's round trip (3.9 s, not 8.4 s)
+
+**What was broken.** A first-try TURN_REQUEST on wideband OFDM rides the light preamble (0.21 s, since 2026-11-30)
+and so does its TURNOVER, but its retry waited `turnRequestRetransmitMs()` (8.4 s): two FULL-anchor tokens plus two
+2.5 s chirp-search windows - a connected wideband receiver finds a frame by its structure within ~0.46 s and has
+no chirp window to wait out. At ITU Good 5 dB two first requests in three die in a fade
+(BUG-TURN-TOKEN-LOST-IN-FADES), and each waited the full 8.4 s before its robust retry: a lost first request cost
+18.7 s (TNC sweep 19: 95 of 96 answered first requests had their TURNOVER within 2.9 s).
+
+**What changed.** `Connection::lightTurnRequestRetransmitMs()` (connection_session.cpp) prices the exchange that
+happens: the request on the air (lead-in, light token, tail) and found within two structure windows
+(`connection_policy::wideOFDMStructureWindowMs()`, connection_policy_timing.hpp: the live acquisition span - control
+template + one symbol + the 9600-sample backtrack + the RMS probe, 461 ms), this station's transmit release (the
+peer waits it out, INV-TX-RELEASE-001), and the TURNOVER priced with the full anchor (a reassert carries one) and
+found the same way: 3.9 s PTT, 4.4 s with a 500 ms VOX. `sendTurnRequestIfNeeded` arms it for a first request that
+goes light (`turn_request_light_`), and the retry's peer-silence test (R3: retry on the robust waveform when the
+peer has been silent for the retry interval) reads the same interval; a full-anchor, robust, narrowband or MC-DPSK
+request keeps `turnRequestRetransmitMs()`. Never sooner than the answer could arrive
+(BUG-TURN-REQUEST-RETRANSMIT-RACE): the retry interval holds the slowest TURNOVER the sweep saw with a margin.
+The full-anchor formula's holdoff term is not needed: a retry is gated on the holdoff itself, re-armed by the
+peer's DATA (connection_data.cpp `sendTurnRequestIfNeeded`).
+
+**Verification.** 165/165 CTests (`WaveformFollow` 249/249: the light retry against the full one, the VOX release
+term, a lost light request retried robust at the light interval; `FrameStructureDetector`: the policy window
+covers the live acquisition span, 22128 vs 21800 samples); replay corpus IDENTICAL. TNC sweep A/B (tsw21, 266 runs
+per arm, every run PASS in both): time from TURN_REQUEST to TURNOVER 2151 -> 1839 s (-14.5 %); a lost first
+request 18.7 -> 14.2 s (PTT), 19.0 -> 15.1 s (VOX); Good 5 dB 487 -> 411 s and 613 -> 569 s (seeds 44/45, 46-49),
+Poor 15 124 -> 83 s, Good 10 even and better (125 -> 126, 204 -> 162). Retries 78 -> 72, reasserted TURNOVERs 39 ->
+32: no retransmit race. Run totals 19 889 -> 19 939 s (+0.3 %, noise: matrix -1.7 %, seeds 46-49 +0.5 %, VOX
++16.6 % on 12 runs - one Good 5 dB pingpong run +169 s, which crossed to MC-DPSK on a different fade after its
+first turn came 4 s sooner; the same seed without VOX ran 195 s faster).
+
 ## 2026-12-08: A log label is never a receive address (BUG-LOG-LABEL-ADDRESS-FILTER); the monitor's receivers log as rx<id>; the Good 5 dB interception case closed
 
 **What was broken.** `ModemEngine::deliverFrame` fell back to the modem's LOG LABEL as its receive address filter

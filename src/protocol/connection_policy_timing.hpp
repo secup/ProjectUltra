@@ -199,6 +199,22 @@ inline OFDMFrameTiming wideOFDMFrameTiming(Modulation mod,
         mod, rate, v2::sanitizeFixedFrameCodewords(cw_count));
 }
 
+// The connected wideband receiver's frame-structure acquisition window
+// (SyncController::structureSearchWindowSamples(OFDMChirpWaveform::frameStructureSpanSamples())):
+// the one-codeword QPSK R1/4 control frame's template plus one symbol of timing refinement, the
+// search backtrack (9600 samples) and the RMS probe (1000). A connected wideband receiver acquires
+// every group start and lone frame this way (sync/acquisition_mode.hpp), not on the 2.5 s chirp
+// search (kFullAnchorSearchWindowMs); a frame is wholly inside the first two windows that see it.
+// Priced on the long-CP symbol, so never shorter than the live window (CTest FrameStructureDetector).
+inline uint32_t wideOFDMStructureWindowMs() {
+    constexpr uint32_t kSearchBacktrackAndRmsProbeSamples = 9600 + 1000;
+    const uint32_t template_samples =
+        (wideOFDMSymbolsForCodewords(Modulation::QPSK, CodeRate::R1_4, 1) + 1) *
+        kWideOFDMSymbolSamples;
+    const uint32_t samples = template_samples + kSearchBacktrackAndRmsProbeSamples;
+    return (samples * 1000 + kOFDMSampleRate - 1) / kOFDMSampleRate;
+}
+
 // Conservative receiver-side extent after accepting the training position of
 // an expected full OFDM anchor. In the longest wire shape that anchor belongs to
 // the BURST_HEADER descriptor; the descriptor's remaining QPSK-R1/4 LTS+payload

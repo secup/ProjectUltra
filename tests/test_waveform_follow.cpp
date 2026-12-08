@@ -142,6 +142,9 @@ struct ConnectionAdaptiveTestAccess {
     static uint32_t turnRequestRetransmitMs(const Connection& c) {
         return c.turnRequestRetransmitMs();
     }
+    static uint32_t lightTurnRequestRetransmitMs(const Connection& c) {
+        return c.lightTurnRequestRetransmitMs();
+    }
     static uint32_t robustControlRoundTripMs(const Connection& c, Modulation mod) {
         return c.robustControlRoundTripMs(mod);
     }
@@ -1459,6 +1462,54 @@ void test_turn_request_retry_intervals() {
           "the retry after a robust request waits out the MC-DPSK round trip");
 }
 
+// A first-try TURN_REQUEST on the light preamble is retried after the light exchange (the 0.21 s
+// request, a full-anchor TURNOVER, each found by frame structure), not after the full-anchor exchange
+// with its two 2.5 s chirp-search windows; the retry into silence still rides MC-DPSK, and a VOX
+// release lengthens the wait by exactly that release.
+void test_light_turn_request_retry_priced_on_its_exchange() {
+    Connection c;
+    int robust = 0;
+    int light = 0;
+    struct Sent { uint64_t t; int robust; int light; };
+    std::vector<Sent> sent;
+    uint64_t now = 0;
+    c.setTransmitCallback([&](const Bytes& f) {
+        const auto h = v2::parseHeader(f);
+        if (h.valid && h.type == v2::FrameType::TURN_REQUEST) sent.push_back({now, robust, light});
+    });
+    c.setRobustControlOnceCallback([&](Modulation) { ++robust; });
+    c.setLightControlOnceCallback([&]() { ++light; });
+    ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 15.0f, 0.5f, Modulation::QPSK);
+    ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
+    ConnectionAdaptiveTestAccess::setArqWindow(c, 16, 44750);
+    ConnectionAdaptiveTestAccess::makeLocalIrsWaitingForTurn(c);
+    const uint32_t full_ms = ConnectionAdaptiveTestAccess::turnRequestRetransmitMs(c);
+    const uint32_t light_ms = ConnectionAdaptiveTestAccess::lightTurnRequestRetransmitMs(c);
+    std::cout << "  light TURN_REQUEST retry " << light_ms << " ms, full-anchor " << full_ms << " ms\n";
+    CHECK(light_ms + 3000 < full_ms,
+          "the light exchange is seconds shorter than the full-anchor one (no chirp-search windows)");
+    // Both tokens on the air with their keying: the request (0.21 s) and a full-anchor TURNOVER
+    // (1.41 s), 2 x (150 + 50) ms - and the slowest answer measured (TNC sweep 19: 2.9 s).
+    CHECK(light_ms >= 2900 && light_ms >= 210 + 1410 + 2 * 200,
+          "never before the answer could have arrived");
+    c.setOwnTxReleaseMs(530);
+    CHECK(ConnectionAdaptiveTestAccess::lightTurnRequestRetransmitMs(c) == light_ms + 530,
+          "the peer waits out this station's VOX release before it answers");
+    c.setOwnTxReleaseMs(0);
+    CHECK(c.sendMessage("short reply"), "a message queues while the peer holds the turn");
+    for (int i = 0; i < 2000 && sent.size() < 2; ++i) {
+        c.tick(100);
+        now += 100;
+    }
+    CHECK(sent.size() >= 2, "the request is retried");
+    if (sent.size() < 2) return;
+    CHECK(sent[0].light == 1 && sent[0].robust == 0, "the first try goes light");
+    CHECK(sent[1].t - sent[0].t + 100 >= light_ms && sent[1].t - sent[0].t <= light_ms + 200,
+          "the retry comes one light exchange after the first try");
+    CHECK(sent[1].robust == 1,
+          "a peer silent for the whole light exchange gets the retry on MC-DPSK (R3)");
+}
+
 // BUG-TURN-REQUEST-OFDM-AT-FLOOR: a session whose OFDM TURN_REQUEST went unanswered and whose robust
 // retry drew an MC-DPSK TURNOVER sends its NEXT first request on MC-DPSK (planControlTx R7).
 void test_turn_request_learns_the_faster_waveform() {
@@ -1770,6 +1821,7 @@ int main() {
     test_turn_request_retry_rides_robust_waveform_only_into_silence();
     test_turn_request_learns_the_faster_waveform();
     test_turn_request_retry_intervals();
+    test_light_turn_request_retry_priced_on_its_exchange();
     test_control_reply_rides_the_arrival_waveform();
     test_message_survives_receiver_commanded_crossings();
     test_message_survives_commanded_mode_changes();

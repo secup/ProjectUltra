@@ -1662,6 +1662,10 @@ private:
     uint32_t dataTurnControlGuardMs() const;
     uint32_t turnRequestHoldoffAfterDataMs() const;
     uint32_t turnRequestRetransmitMs() const;
+    uint32_t lightTurnRequestRetransmitMs() const;
+    // The outstanding TURN_REQUEST went out on the light preamble: its retry is priced on the
+    // light exchange (lightTurnRequestRetransmitMs), and so is the retry's peer-silence test (R3).
+    bool turn_request_light_ = false;
     uint32_t turnRequestAckEmbeddedRetransmitMs() const;
     uint32_t robustControlRoundTripMs(Modulation mod) const;
     uint32_t fileCancelTxGuardMs() const;

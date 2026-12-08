@@ -674,6 +674,30 @@ uint32_t Connection::turnRequestRetransmitMs() const {
          arq_round_trip_ms}));
 }
 
+// A first-try TURN_REQUEST on the light preamble (wideband OFDM, ModemEngine::chooseTxPreamble) and
+// its answer, priced the way that exchange happens rather than as the full-anchor one above: the
+// request on the air (lead-in, the 0.21 s light token, tail) and the peer finding it by frame
+// structure within two structure windows (wideOFDMStructureWindowMs, ~0.46 s each: a connected
+// wideband receiver has no 2.5 s chirp-search window to wait out); the peer waiting out this
+// station's transmit release (INV-TX-RELEASE-001: a VOX radio stays keyed after its audio); its
+// TURNOVER priced with the full anchor (a reassert or a B2F first-turn TURNOVER carries one), found
+// the same way. Never sooner: a retry keyed while the answer is on its way loses it
+// (BUG-TURN-REQUEST-RETRANSMIT-RACE). PTT: 3.9 s, against 8.4 s for the full-anchor exchange. TNC
+// sweep 19 (ITU Good 5/10, Poor 15, Moderate 15): 95 of 96 answered first requests arrived within
+// 2.9 s, and a lost one (two in three at Good 5 dB) waited the full 8.4 s before its robust retry.
+uint32_t Connection::lightTurnRequestRetransmitMs() const {
+    if (negotiated_mode_ != WaveformMode::OFDM_CHIRP) return turnRequestRetransmitMs();
+    const uint64_t find_ms = 2ULL * connection_policy::wideOFDMStructureWindowMs();
+    const uint64_t keying_ms = static_cast<uint64_t>(connection_policy::configuredTxLeadInMs()) +
+                               static_cast<uint64_t>(connection_policy::configuredTxTailMs());
+    const uint64_t request_ms =
+        keying_ms + static_cast<uint64_t>(currentControlFrameAirtimeMs()) + find_ms;
+    const uint64_t reply_ms = keying_ms + static_cast<uint64_t>(dataTurnControlGuardMs()) + find_ms;
+    const uint64_t exchange_ms = request_ms + static_cast<uint64_t>(own_tx_release_ms_) + reply_ms;
+    return static_cast<uint32_t>(std::min<uint64_t>(
+        std::max<uint64_t>(TURN_REQUEST_RETRANSMIT_FLOOR_MS, exchange_ms), UINT32_MAX));
+}
+
 // One control frame and its answer on the robust waveform (MC-DPSK at the dual-listen listener's
 // geometry: 8 carriers, 1024 samples/symbol, ModemEngine::transmit's robust_once): each is a dual
 // chirp plus one codeword on the air (TX lead-in and tail around it), the receiver finds and decodes

@@ -131,6 +131,10 @@ R9 already chooses OFDM or MC-DPSK for the first TURN_REQUEST (`turnRequestRobus
 rides its request's waveform (R1) - with what the station knows of the link's fades (its own decoded frames'
 EVM spread, the OFDM control frames it lost), measured before choosing. Time diversity is the other lever: a
 token repeated after the fade's coherence time.
+**Retry cost cut (2026-12-08):** a lost LIGHT first request now retries after its own exchange's round trip
+(`Connection::lightTurnRequestRetransmitMs`, 3.9 s PTT / 4.4 s at 500 ms VOX) instead of the full-anchor 8.4 s: a
+lost first request 18.7 -> 14.2 s, turn-change time -14.5 % over 266 TNC runs (CHANGELOG 2026-12-08). The token
+still dies in the fade; the losses' rate is unchanged.
 
 ### BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED (open, 2026-12-06; found in review) — P4: a forced MC-DPSK profile still changes rung
 
