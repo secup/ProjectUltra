@@ -13,6 +13,20 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: The GUI gate survives a failed read of a live station log (BUG-GATE-POLL-ABORT, fixed)
+
+**What was wrong.** The gate's poll reads both stations' logs while they write them, under `set -euo pipefail`. One
+counter, `count_unexpected_rate`, left its awk read unguarded: its exit 2 (cause unknown, stderr discarded) killed the
+script mid-transfer and the trap stopped both stations. Two of the 63 runs of the staircase race failed so, with no
+modem fault.
+
+**Changed.** `tools/gui_qso_scenario.sh`: the read is guarded as `count_pattern`'s is (nothing counted this poll, read
+again at the next), and the error is kept in `$OUT/gate_read_errors.log`.
+
+**Verified:** `bash -n`; the stacking smoke (Good 15 dB, 21 KB) ran on it.
+
+---
+
 ## 2026-12-08: The tone-ACK staircase re-measured on the current detector; the monitor's gate uses the in-flight floor (BUG-TONE-ACK-LOWERED-FLOOR-INERT, fixed)
 
 **What was wrong.** (1) The monitor's decode gate compared every candidate with the widest-span floor 2.2

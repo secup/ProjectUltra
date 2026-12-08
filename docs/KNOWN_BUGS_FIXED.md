@@ -3,6 +3,15 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-GATE-POLL-ABORT (FIXED 2026-12-08; found in the tone-ACK staircase GUI A/B) — P2 (test fidelity): the GUI gate died mid-transfer on one failed read of a live log
+`tools/gui_qso_scenario.sh` polls the stations' logs every few seconds under `set -euo pipefail`. Every counter
+tolerates a failed read (`count_pattern`: `grep ... || true`) except `count_unexpected_rate`, whose awk read was
+unguarded: an exit 2 there (stderr discarded, so the cause is unknown; it does not reproduce on the logs after the
+run) killed the script and its trap stopped both stations, a FAIL with `REASON=script_exit_rc2` and no modem fault.
+Two of the 63 runs of the staircase race (both base-tree arms, AWGN -6/-8 dB) died so. **Fix:** the read is guarded
+as the other counters are (counts nothing this poll; the next poll reads again), and its stderr and exit code are kept
+in `$OUT/gate_read_errors.log`, so the next occurrence names its cause.
+
 ### BUG-TONE-ACK-LOWERED-FLOOR-INERT (FIXED 2026-12-08; found in review 2026-12-07) — P3: the in-flight-lowered tone-ACK floor was dropped by a fixed gate
 `ToneBurstAckMonitor::refreshNoiseRatioFloor` lowers the detector's candidate floor to 1.5-2.2 with the frames in
 flight (the false-ACK budget, `tone_ack_false_alarm.hpp`), but the monitor's decode gate compared the accepted

@@ -544,13 +544,21 @@ count_deinterleave_fail() { count_pattern 'Frame deinterleave decode FAILED' "$1
 count_deinterleave_ok()   { count_pattern 'Frame deinterleave decode SUCCESS' "$1"; }
 
 count_unexpected_rate() {
-  local file="$1"
-  awk -v expected="$EXPECT_RATE" '
+  local file="$1" n rc=0
+  n="$(awk -v expected="$EXPECT_RATE" '
     /Data mode set to:/ {
       if (index($0, " " expected " ") == 0) ++n
     }
     END { print n + 0 }
-  ' "$file" 2>/dev/null
+  ' "$file" 2>>"$OUT/gate_read_errors.log")" || rc=$?
+  # Polled while the station still writes the log: a failed read counts nothing this poll and the
+  # next poll reads again, as count_pattern's `|| true` does. Unguarded under `set -e`, awk's exit 2
+  # killed two of 63 runs mid-transfer (BUG-GATE-POLL-ABORT, 2026-12-08); the error is kept.
+  if (( rc != 0 )); then
+    echo "$(date +%H:%M:%S) count_unexpected_rate: awk exit $rc on $file" >> "$OUT/gate_read_errors.log"
+    n=0
+  fi
+  echo "${n:-0}"
 }
 
 sum_tx_samples() {
