@@ -1143,6 +1143,18 @@ target_link_libraries(test_encoder_rebuild_race PRIVATE ultra_core ota_channel_c
 add_test(NAME EncoderRebuildRace COMMAND test_encoder_rebuild_race)
 set_tests_properties(EncoderRebuildRace PROPERTIES TIMEOUT 300)
 
+add_executable(test_reset_feed_race
+    test_reset_feed_race.cpp
+    ${ULTRA_MODEM_ENGINE_SOURCES}
+)
+target_include_directories(test_reset_feed_race PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../tools
+)
+target_link_libraries(test_reset_feed_race PRIVATE ultra_core ota_channel_core)
+add_test(NAME ResetFeedRace COMMAND test_reset_feed_race)
+set_tests_properties(ResetFeedRace PROPERTIES TIMEOUT 300)
+
 # Idle-noise SNR calibration — needs the idle-noise estimator, not SimulatedStation.
 add_executable(test_idle_noise_snr_calibration
     test_idle_noise_snr_calibration.cpp

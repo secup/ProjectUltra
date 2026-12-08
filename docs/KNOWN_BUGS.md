@@ -19,7 +19,7 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 | P | entries |
 |---|---|
 | P1 | none |
-| P2 | BUG-TURN-TOKEN-LOST-IN-FADES, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
+| P2 | BUG-MODEM-RESET-RACES-DECODE, BUG-TURN-TOKEN-LOST-IN-FADES, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
 | P3 | every other entry below |
 | P4 | "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK, BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED |
 
@@ -71,6 +71,19 @@ OFDM pick behind the filter (QPSK R1/2 with 46 % of the carriers removed) - **fi
 demodulated, and R1/4 carries the filter; GUI 2 of 3 seeds 40 -> 250 bps). When the members are not even acquired
 (the third seed) nothing reads the channel and the follow still crosses to MC-DPSK. An operator behind a narrow
 filter still does best at 500 Hz.
+
+### BUG-MODEM-RESET-RACES-DECODE (open, 2026-12-08; whole-codebase audit, threading) — P2 (crash): a session-end reset on one thread races the modem's decode thread and the feed
+`ModemEngine::setConnected` (and the decoder resets behind it) runs on whatever thread ends a session - the protocol
+tick on the main loop (timeouts, the GUI operator's disconnect, ultra_tnc's tick), the decode thread for a received
+frame - while the engine's own decode thread runs `processBuffer` and the feeding thread runs `feedAudio`
+(`StreamingDecoder::feedAudio` feeds the tone-ACK monitor before its ring-buffer lock; `rx_decode_mutex_` is declared
+and never used). PROVEN: CTest `ResetFeedRace` (`tests/test_reset_feed_race.cpp`, real PINGs fed at 10x real time,
+`setConnected` toggled every 3 ms; Windows Release, 8 runs per arm): `ULTRA_RESET_FEED_MODE=sync` (synchronous decode,
+resets between feeds on one thread - nothing concurrent) 0/8 crashes; `decode` (the engine's decode thread, resets on
+the feeding thread - the main-loop pattern) 4/8 segmentation faults; default (resets on a thread of their own) 7/8.
+Fix not designed (INV-LOCK-ORDER-FEED-001: an engine-level lock between feed and reset recreates the
+BUG-TNC-QUIESCE-DEADLOCK inversion; the shape to evaluate is a reconfiguration recorded and applied by the decoder's
+owning thread at a frame boundary, as `StreamingEncoder::applyPendingNarrowbandControl` does).
 
 ### BUG-MONITOR-MCDPSK-NO-JOIN (open, 2026-12-07; the monitor's mid-QSO gate) — P3 (monitor): an MC-DPSK session is joined only by a frame that names the pair
 A monitor that tunes in on an MC-DPSK session shows almost none of its DATA: corpus cuts 0 of 115 DATA frames after
