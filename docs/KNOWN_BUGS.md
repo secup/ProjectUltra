@@ -29,7 +29,7 @@ Added 2026-12-07 (after the triage): BUG-PRX-NO-SESSION-OFDM-DATA,
 BUG-CONNECTED-DATAMODE-OVERTAKEN (P3); from the monitor's
 mixed-audio gate: BUG-STALE-GROUP-EATS-LONE-FRAME (P3, NEEDS MEASUREMENT on a station); from the monitor's mid-QSO
 gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3); from file interception: BUG-MONITOR-INTERCEPT-GOOD5-COPY (closed 2026-12-08: the
-monitor's own path, not a defect). Added 2026-12-08: BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test). Fixed 2026-12-08 (`docs/KNOWN_BUGS_FIXED.md`): BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
+monitor's own path, not a defect). Added 2026-12-08: BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test). Fixed 2026-12-08 (`docs/KNOWN_BUGS_FIXED.md`): BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION.
 
@@ -106,6 +106,19 @@ a wrong ACK that claims an undecoded frame loses data, and nothing but the ARQ's
 **If it is ever seen:** a soft-decision acceptance test (the decoded codeword's likelihood against the next best, or
 a per-attempt budget like the H0 floor's) in place of a fixed CRC count. Re-measure: `monitor_prod` (the mode prints
 each wrong ACK classified hazard / under-ack / wrong command).
+
+### BUG-VOX-ATTACK-BEYOND-FILL (open, 2026-12-08; found in the broad GUI A/A/B) — P3 (VOX-keyed stations): a VOX that keys slower than ~120 ms loses every session
+A VOX-keyed radio drops the first ATTACK ms of each transmission. The trigger fill (INV-TX-RELEASE-001,
+`ModemEngine::voxTriggerFill`) is the lead-in after the 30 ms relay floor, `configuredTxLeadInMs()` 150 ms - 30 =
+120 ms, a fixed length the station does not know is enough. GUI gate, ITU Good 10 dB, 4 KB, VOX hang 500 ms (main
+01cd8520 / branch cc4cddf5): attack 50 ms PASS 2/2 seeds both, 100 ms PASS 2/2 both (59-64 s, PTT 59-62 s); 150 ms
+base PASS slowly (90 s) / branch FAIL; 200 ms FAIL both; 300 ms FAIL 3/3 seeds in every arm. The failure is a cliff:
+the clipped starts of the 0.4-0.85 s tone ACKs lose their Costas preamble, the sender hears no ACK, steps down to
+16-FSK and the link is declared lost (~200 s). Rig VOX keys in tens of ms (the 2026-11-30 VOX fix was verified at a
+30 ms attack), so this binds only on slow keying chains (some external VOX interfaces). **Next:** the attack is a
+property of the operator's keying chain, not derivable here: a "VOX attack (ms)" setting beside "VOX delay" sizing
+the fill (default 120), or a receiver-side diagnostic (frames heard with their first ms missing) that tells the
+operator. Until then: PTT/CAT keying, or a VOX attack under ~120 ms.
 
 ### BUG-TURN-TOKEN-LOST-IN-FADES (open, 2026-12-07; was BUG-LIGHT-TURNOVER-UNHEARD-AT-LOW-SNR, misdiagnosed) — P2 (TNC turn changes, ITU Good 5 dB): an OFDM turn token is lost when its one codeword lands in a fade
 
