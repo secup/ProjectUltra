@@ -13,6 +13,18 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: On Windows a TNC's ports are its own (BUG-TNC-PORT-SHARED-ON-WINDOWS, fixed)
+
+**What was broken.** `TNCServer` listeners set `SO_REUSEADDR`, which on Windows lets a second socket bind a port in
+active use: a second `ultra_tnc` on the same port started without error and the host reached either one. The
+TncScenario harness's free-port retry depends on the bind failing, so its parallel runs shared ports on Windows.
+
+**What changed.** `src/tnc/tnc_server.cpp` `applySocketOptions`: `SO_EXCLUSIVEADDRUSE` on Windows, `SO_REUSEADDR`
+elsewhere (unchanged).
+
+**Verification.** CTest `TNCServer` (two new cases: a held port refuses a second server - fails without the fix on
+Windows; a restarted server rebinds at once). Real mail client: two back-to-back sessions, each with a new TNC on
+8300/8302, both delivered.
 ## 2026-12-08: The TNC reports the session SNR to its host (BUG-TNC-SN-NEVER-POSTED, fixed)
 
 **What was broken.** A host on `ultra_tnc` never received an `SN` line: no code called `postModemSNR` (BITRATE and

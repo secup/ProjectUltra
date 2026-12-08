@@ -3,6 +3,23 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-TNC-PORT-SHARED-ON-WINDOWS (FIXED 2026-12-08; found running the TncScenario ctests on Windows) — P2 (TNC host interface, Windows only): a second TNC "listened" on the ports a running one held
+`TNCServer` set `SO_REUSEADDR` on its listeners. On POSIX that only allows a rebind over TIME_WAIT; on Windows it
+lets another socket bind a port that is in active use. A second `ultra_tnc` on the same command port started and
+printed `ultra_tnc listening on 127.0.0.1:18400 (data 18401)` while the first held it, and the host's connections went
+to one of the two (in the repro all six went to the first; the second never heard its host). An operator with a
+leftover `ultra_tnc` (a mail client that crashed, a TNC started by hand) gets no "port in use" error and a host talking
+to the wrong TNC. `tools/tnc_scenario.py` relies on the bind failing ("ultra_tnc exits 1", retry with a fresh port), so
+on Windows parallel runs shared ports: the TncScenario ctests failed 7/7 (`timeout waiting for reply to MYCALL`,
+`ConnectionResetError`).
+**FIXED:** on Windows the sockets use `SO_EXCLUSIVEADDRUSE` instead (`applySocketOptions`, `src/tnc/tnc_server.cpp`),
+POSIX unchanged. CTest `TNCServer`: "a second server cannot take the ports a running one holds" (fails on Windows
+without the fix) and "a restarted server rebinds the ports its predecessor closed with clients on" (passes with it:
+the exclusive bind does not stop a TNC restarted right after its predecessor). Real mail client on Windows, two
+sessions back to back, each starting a new `ultra_tnc` on 8300 / 8302: both connected and delivered, no TIME_WAIT left
+on 8300-8303. Repro: two `ultra_tnc --sim-audio ... --port 18400` against one `ota_simulator serve`. Not changed:
+OTASim's UDP audio socket (`audio_plane.cpp`) sets `SO_REUSEADDR` the same way - a developer tool, and the gates bind
+port 0.
 ### BUG-TNC-SN-NEVER-POSTED (FIXED 2026-12-08; found driving a Windows mail client over `ultra_tnc`) — P2 (TNC host interface): the host never heard an SN line, so a client's session SNR read 0.0 dB
 A mail client in P2P mode over `ultra_tnc` showed "Average SNR: 0.0 dB" on every session (AWGN / Good / Moderate / Poor 5-15 dB, 4 and 20 KB). Two gaps, either one
 enough: (1) nothing called `TNCBridgeEventSink::postModemSNR` - the

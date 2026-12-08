@@ -521,6 +521,46 @@ int main() {
         expect(harness.server.isRunning(), "server should be running");
     });
 
+    // BUG-TNC-PORT-SHARED-ON-WINDOWS: with SO_REUSEADDR, Windows let a second TNC bind the ports
+    // a running one holds; it reported "listening" and the host reached whichever the stack picked.
+    runner.run("a second server cannot take the ports a running one holds", [] {
+        ServerHarness first;
+        FakeModemAdapter modem;
+        TNCServerConfig config;
+        config.cmd_port = first.server.getCmdPort();
+        config.data_port = first.server.getDataPort();
+        TNCServer second(modem, config);
+        const bool started = second.start();
+        second.stop();
+        expect(!started, "the second server must fail to bind the held ports");
+        expect(first.server.isRunning(), "the first server keeps running");
+    });
+
+    // The mail client starts a new TNC for every session: the ports must be free again at once
+    // after a TNC that closed its live host connections (they sit in TIME_WAIT on its side).
+    runner.run("a restarted server rebinds the ports its predecessor closed with clients on", [] {
+        uint16_t cmd_port = 0;
+        uint16_t data_port = 0;
+        {
+            ServerHarness first;
+            cmd_port = first.server.getCmdPort();
+            data_port = first.server.getDataPort();
+            TestClient cmd(cmd_port);
+            TestClient data(data_port);
+            cmd.writeString("VERSION\r");
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            first.server.stop();  // the server closes first: TIME_WAIT is on its ports
+        }
+        FakeModemAdapter modem;
+        TNCServerConfig config;
+        config.cmd_port = cmd_port;
+        config.data_port = data_port;
+        TNCServer again(modem, config);
+        const bool started = again.start();
+        again.stop();
+        expect(started, "the restarted server must bind its ports at once");
+    });
+
     runner.run("accepts command client and answers VERSION", [] {
         ServerHarness harness;
         TestClient cmd(harness.server.getCmdPort());

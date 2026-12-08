@@ -67,7 +67,15 @@ void applySocketOptions(socket_t fd) {
     const int one = 1;
     const auto* optval = reinterpret_cast<const char*>(&one);
     const socket_len_t optlen = static_cast<socket_len_t>(sizeof(one));
+#ifdef _WIN32
+    // Windows SO_REUSEADDR lets another socket bind a port this one holds: a second TNC on the
+    // same port "listened" and took the host's connections from the running one
+    // (BUG-TNC-PORT-SHARED-ON-WINDOWS). Exclusive use is the POSIX bind semantics; a closed
+    // listener's TIME_WAIT does not block a rebind there.
+    (void)setsockopt(fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, optval, optlen);
+#else
     (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, optval, optlen);
+#endif
     (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, optval, optlen);
 #ifdef SO_NOSIGPIPE
     (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, optval, optlen);
