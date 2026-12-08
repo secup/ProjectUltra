@@ -105,9 +105,8 @@ Existing branch documents are also material:
   ARQ, robust ACK waveforms, and code-combining ARQ. FFI's public report
   describes HDL/LDL packet frames, ACK/selective ACK, code combining, and robust
   ACK waveforms: https://kudos.dfo.no/documents/51047/files/33495.pdf
-- PACTOR is a practical half-duplex HF ARQ precedent with a fixed synchronous
-  data/control-signal cycle and explicit idle time for turnaround:
-  https://www.arrl.org/pactor
+- Commercial half-duplex HF ARQ systems use a fixed synchronous
+  data/control-signal cycle with explicit idle time for turnaround.
 - MIL-STD-188-110D uses defined interleaver matrices and multiple interleaver
   depths for HF modem robustness; this supports principled interleaver design
   rather than ad hoc burst spreading:
@@ -171,7 +170,7 @@ Required semantics:
 - Missed forward burst means no receiver reply. Sender falls back to a robust
   poll/repeat or lower-rate repair cycle.
 
-Named prior art: PACTOR fixed half-duplex data/control cycles, STANAG 4538 xDL
+Named prior art: fixed half-duplex data/control cycles (commercial HF ARQ), STANAG 4538 xDL
 forward frame plus ACK/selective ACK cycles, TDMA guard-time practice, and
 slotted-ALOHA/TDMA collision analysis for guard bands.
 

@@ -1,4 +1,4 @@
-# Cheap-Card Robustness Plan — MC-DPSK handshake (VARA-parity)
+# Cheap-Card Robustness Plan — MC-DPSK handshake (commercial-modem parity)
 
 **Status:** PLAN (2026-06-15). Born from the live Mac↔IONOS↔Pi5 bringup
 (see `KNOWN_BUGS.md::BUG-IONOS-PI5-CHEAP-DAC`). Operate under the four-tier stack
@@ -37,7 +37,7 @@ Why each impairment hurts the differential payload:
    **DBPSK** (1 bit/symbol) instead of DQPSK (2). Doubles the phase margin (±45° →
    ±90°) → tolerates the ±53.8°/symbol jitter outright. Cost: 2× control airtime
    (irrelevant for a handshake). This is the single biggest jitter win and the most
-   likely thing that gets us to VARA parity on this card. Protocol: both ends must
+   likely thing that gets us to commercial-modem parity on this card. Protocol: both ends must
    agree control = DBPSK (it's a fixed convention, not negotiated — control is always
    the most-hardened profile). KEEP the DQPSK enum for MC-DPSK *data*.
    - Risk: a hard-coded control-modulation constant on a shared path violates the

@@ -1,6 +1,6 @@
 # Overnight campaign: 3000 bps Good@20 — 2026-07-02/03
 
-Baseline (main 8a771f9, 5-cell gate): g42=1940 g43=1210 g7=1310 | AWGN ref=3370 | VARA target=3086 (rig MPG@20)
+Baseline (main 8a771f9, 5-cell gate): g42=1940 g43=1210 g7=1310 | AWGN ref=3370 | commercial-modem target=3086 (rig MPG@20)
 
 ## Tracks
 - A: sim lever A/B campaign (Phase 0 accounting -> ranked levers -> paired 3-seed A/Bs)

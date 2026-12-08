@@ -13,6 +13,14 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-07: Public files - competitor comparisons reworded, a neutral test callsign
+
+Developer notes and archived campaign docs compared the modem against named commercial products (parity goals,
+benchmark figures, "X-equivalent"); they now say "commercial modem". Mentions of the VARA HF host interface that
+`ultra_tnc` emulates (ports 8300/8301, its command set, Pat's `varahf` transport) stay: they name the API, not a
+competitor. `tests/test_auth_allowlist.cpp` used a real operator callsign and name as sample data: now `N0CALL` /
+`Operator`. No code path changed (CTest `AuthAllowlist`).
+
 ## 2026-12-07: Monitor mode front ends - the GUI's Monitor mode and window, TNC `MONITOR ON|OFF`, passive reassembly
 
 **What was missing.** The monitor station (`MonitorStation`, steps 1-2 below) ran only over a file

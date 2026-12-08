@@ -3714,7 +3714,7 @@ REFINED 2026-06-15) — partial software mitigation landed
     DID work on the Mac (0.7 clipped to 2000). So the software is correct; the Pi5 cheap card's analog
     output just doesn't respond linearly to the digital level (saturation/compression — same hardware
     trait as the decode distortion).
-  - **VARA paradox / forward path:** the user runs this exact dongle with a commercial HF modem, so the
+  - **Commercial-modem paradox / forward path:** the user runs this exact dongle with a commercial HF modem, so the
     card is usable by a *robust-enough* handshake. Our 4-CW DQPSK R1/4 CONNECT_ACK simply isn't as
     robust. Two paths: (a) swap to the SGTL5000 I2S HAT (on hand) for an immediate working QSO;
     (b) earn cheap-card tolerance in software — DBPSK control frames (double the phase margin vs jitter)

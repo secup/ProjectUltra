@@ -52,7 +52,7 @@ current-group-anchor, and per-request-anchor repairs were made **after** that fr
 snapshot and have no fresh IONOS validation yet. Both profile knobs remain default-OFF.
 
 For benchmark scale, the Z81 arm's **pooled receiver-application goodput** was 2.106 kbps,
-or 68.3% of the **project-recorded** 3,085.6 bps VARA MPG@20 benchmark. The 2.36 kbps
+or 68.3% of the **project-recorded** 3,085.6 bps commercial-modem MPG@20 benchmark. The 2.36 kbps
 pair-1 result is retained below as a single-run observation, not the campaign headline.
 That benchmark is not a measurement of this implementation, and its timer contract is not
 established as identical to this receiver callback timer. The old
@@ -165,7 +165,7 @@ would still leave selectively retransmitted key-down charged. Reverse ACK TX occ
 key-down extended beyond the receiver completion callback.
 
 Even the measured payload/key-down rates of 2.61 and 1.90 kbps for `_05` and `_06` remain
-below the project-recorded VARA result. The remaining large lever is reliable spectral
+below the project-recorded commercial-modem result. The remaining large lever is reliable spectral
 efficiency under fading, not another small ACK scheduling trim.
 
 ### Rung dwell
@@ -561,7 +561,7 @@ earlier-candidate, current-anchor-bit, or request-binding fixes over the real IO
 
 ## Project-recorded benchmark and remaining gap
 
-Project documentation records a VARA result of 23,142 bytes/min at Multipath-Good
+Project documentation records a commercial-modem result of 23,142 bytes/min at Multipath-Good
 SNR 20:
 
 ```text
@@ -573,7 +573,7 @@ Sources:
 - [TRANSFER_SPEED_VERIFICATION_2026_05_22.md](TRANSFER_SPEED_VERIFICATION_2026_05_22.md)
 - [COMPETITIVE_BENCHMARK_TARGET.md](COMPETITIVE_BENCHMARK_TARGET.md)
 
-The number includes the recorded VARA transfer protocol behavior, but the source does not
+The number includes the recorded commercial modem's transfer protocol behavior, but the source does not
 pin setup-timer boundaries tightly enough to call it a locally reproduced end-to-end
 measurement. It is therefore a **project-recorded competitive target**, not ground truth
 for this IONOS campaign.

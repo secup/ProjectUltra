@@ -60,7 +60,7 @@ Hardware PTT enabled on /dev/ttyUSB0 @ 9600 baud, line=rts
 ultra_tnc listening on 127.0.0.1:8300 (data 8301)
 ```
 
-A Pi running this is a working open-source VARA-equivalent TNC for
+A Pi running this is a working open-source TNC (VARA HF host interface) for
 Pat / Winlink Express / BPQ32 clients.
 
 ## What's NOT done (open work)

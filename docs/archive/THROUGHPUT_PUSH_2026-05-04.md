@@ -14,8 +14,8 @@ not physically achievable** with this PHY shape. Honest ceiling is
 - After ~3 dB coding/equalization gap → ~11.4 kbps.
 - After pilots (~10-15%), CP (~10%), LTS (5%), ARQ overhead (~15%),
   retx margin → practical ceiling well below 10 kbps.
-- Real-world VARA HF "8.5 kbps theoretical" is essentially never seen
-  on actual HF; per N1CLC user logs and VARA-MODEM forum, real
+- Commercial HF modems' "8.5 kbps theoretical" is essentially never seen
+  on actual HF; per published user logs and user forums, real
   median is ~900 bps with peaks around 2-4 kbps.
 
 What ProjectUltra was already doing well:
@@ -188,7 +188,7 @@ the second burst group just follows immediately. Restored.
 | 10 kbps in clean AWGN | No. Hardware ceiling ~2.6 kbps (D8PSK R3/4 SNR=30). |
 | 2 kbps target reached? | **Yes — D8PSK R2/3 AWGN SNR=22 = 2406 bps.** |
 
-Production HF data modems (VARA / Pactor) advertise 8.5-10.5 kbps
+Production commercial HF data modems advertise 8.5-10.5 kbps
 "theoretical max" but real-world median per published user logs is
 0.9-2 kbps — same neighborhood ProjectUltra lives in today. The
 +28 % hardware win at SNR=20 is meaningful but doesn't change the

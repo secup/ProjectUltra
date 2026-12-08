@@ -15,9 +15,9 @@ int main() {
     {
         std::ofstream out(path);
         out << "# format: <token>:<callsign>:<label>[:<role>]\n";
-        out << "alice_token:8P9QC:Mathieu\n";                       // implicit operator
+        out << "alice_token:N0CALL:Operator\n";                       // implicit operator
         out << "bob_token:KC3VPB:Field laptop:operator\n";          // explicit operator
-        out << "math_admin:8P9QC:Mathieu admin role:admin\n";       // admin role
+        out << "op_admin:N0CALL:Operator admin role:admin\n";       // admin role
         out << "\n";
     }
 
@@ -29,8 +29,8 @@ int main() {
 
     auto alice = allowlist.authenticate("alice_token");
     assert(alice);
-    assert(alice->callsign == "8P9QC");
-    assert(alice->label == "Mathieu");
+    assert(alice->callsign == "N0CALL");
+    assert(alice->label == "Operator");
     assert(alice->admin == false);
 
     auto bob = allowlist.authenticate("bob_token");
@@ -38,10 +38,10 @@ int main() {
     assert(bob->admin == false);
     assert(bob->label == "Field laptop");
 
-    auto math_admin = allowlist.authenticate("math_admin");
-    assert(math_admin);
-    assert(math_admin->admin == true);
-    assert(math_admin->label == "Mathieu admin role");
+    auto op_admin = allowlist.authenticate("op_admin");
+    assert(op_admin);
+    assert(op_admin->admin == true);
+    assert(op_admin->label == "Operator admin role");
 
     assert(!allowlist.authenticate("missing_token"));
     assert(!allowlist.authenticate(""));

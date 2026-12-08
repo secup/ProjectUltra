@@ -1660,7 +1660,7 @@ build is `/tmp/projectultra-throughput-fixed10-5LDRWF`, and raw run artifacts ar
 `/tmp/projectultra-throughput-campaign.jr8b2G/final_default_09`.
 
 This is another sequential, unpaired fading realization. Its rate is an observed outcome,
-not a causal throughput delta. The 3,085.6 bps comparison remains the project-recorded VARA
+not a causal throughput delta. The 3,085.6 bps comparison remains the project-recorded commercial-modem
 MPG@20 benchmark with a timer contract not established as identical to this application
 receive timer.
 
@@ -1805,7 +1805,7 @@ accounting labels and denominators, not the sequential-run result or any causal 
 
 These are sequential unpaired fading realizations. They establish mechanisms and live
 integrity, not a causal policy delta, expected mean, or universal 8PSK ranking. The
-3,085.6 bps comparison is the **project-recorded VARA MPG@20 benchmark**, not a result
+3,085.6 bps comparison is the **project-recorded commercial-modem MPG@20 benchmark**, not a result
 reproduced by this campaign; its timer contract is not established as identical to the
 receiver application timer used for the run-result column.
 
@@ -9574,7 +9574,7 @@ cleared the classification; then at MATCHED clean levels (Mac RX 0.16–0.20 vs 
 the 4-CW CONNECT_ACK still decoded to garbage — isolating the **cheap Pi5 USB dongle's TX** as the
 genuine limit (tilt+distortion+jitter). Correction of an in-flight claim: **tx_drive is NOT bypassed on
 the Pi5** (AUDIO log shows the per-burst normalization is applied; it works on the Mac) — the cheap
-card's analog output just doesn't respond linearly to it. Forward path to cheap-card tolerance (VARA
+card's analog output just doesn't respond linearly to it. Forward path to cheap-card tolerance (commercial-modem
 parity): `docs/CHEAP_CARD_ROBUSTNESS_PLAN.md`.
 
 ## 2026-06-15 — feat(mc-dpsk): receiver sample-clock + carrier-jitter tracking (tolerate cheap soundcards) + refute the "bad-clock" diagnosis
