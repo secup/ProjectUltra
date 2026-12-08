@@ -195,6 +195,17 @@ the old staircase (`symbolMsForSNR`), so these cases hear every ACK on either de
 the faster rungs the new detector now carries is the follow-up that turns the margin into airtime.
 
 ---
+## 2026-12-08: A session ending inside SENDMSG / SENDFILE no longer corrupts the TNC's pending lists (BUG-TNC-PENDING-POP-AFTER-CLOSE, fixed)
+
+**What was broken.** A refused SENDMSG / SENDFILE popped the entry it had pushed; when the session ended on the decode
+thread while the call waited for the protocol mutex, the session end had already emptied the list: `pop_back()` on an
+empty deque (a segfault in the new test).
+
+**What changed.** `src/tnc/tnc_bridge.cpp`: erase the message by id if still present; pop a file entry only from a
+non-empty list.
+
+**Verification.** CTest `TNCBridge` (new case: crashed before, passes after).
+
 ## 2026-12-08: A salvaged FILE frame keeps its own flags (BUG-SALVAGE-FINAL-FLAG-LOST, fixed)
 
 **What was broken.** The ARQ's era-change salvage (epoch adoption, rate-change abort) delivered buffered FILE frames

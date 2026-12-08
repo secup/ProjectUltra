@@ -201,8 +201,10 @@ private:
             file_kinds_.push_back(kind);
         }
         if (engine_.sendFile(path)) return true;
+        // The session can end while the engine call waits for the protocol mutex, and its end
+        // clears the list (only this thread pushes, so a non-empty list still ends with ours).
         std::lock_guard<std::mutex> lock(cb_mutex_);
-        file_kinds_.pop_back();
+        if (!file_kinds_.empty()) file_kinds_.pop_back();
         return false;
     }
 
@@ -567,8 +569,15 @@ int TNCBridge::sendMessage(const std::string& text) {
         pending_messages_.emplace_back(id, text);
     }
     if (engine_.sendMessage(text)) return id;
+    // The session can end on the decode thread while the engine call waits for the protocol
+    // mutex: failPendingExtensions has then taken the entry already (audit 2026-12-08).
     std::lock_guard<std::mutex> lock(ext_mutex_);
-    pending_messages_.pop_back();
+    for (auto it = pending_messages_.begin(); it != pending_messages_.end(); ++it) {
+        if (it->first == id) {
+            pending_messages_.erase(it);
+            break;
+        }
+    }
     return 0;
 }
 
@@ -579,8 +588,10 @@ bool TNCBridge::sendNamedFile(const std::string& path) {
         pending_named_files_.push_back(name);
     }
     if (engine_.sendNamedFile(path)) return true;
+    // As in sendMessage: a session end in between has taken the entry already (only the host's
+    // thread pushes, so a non-empty list still ends with ours).
     std::lock_guard<std::mutex> lock(ext_mutex_);
-    pending_named_files_.pop_back();
+    if (!pending_named_files_.empty()) pending_named_files_.pop_back();
     return false;
 }
 

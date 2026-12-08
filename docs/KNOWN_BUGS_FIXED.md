@@ -81,6 +81,19 @@ its preamble's far unlit tones; INV-TONE-ACK-004). **Verified:** monitor bench, 
 26.5 -> 88.5 %, 50 ms -8 dB 37.5 -> 94 %, 100 ms -10 dB 63.7 -> 98.8 %, 200 ms -14 dB 51.7 -> 93.3 %, Good and
 Moderate +4..+12 points at the edges; CTest `noise_reference_ignores_the_ack` (within 7 % of the injected noise
 with the ACK at either end of the tail window). See the CHANGELOG entry of 2026-12-08.
+### BUG-TNC-PENDING-POP-AFTER-CLOSE (FIXED 2026-12-08; whole-codebase audit, threading) — P2 (TNC, crash): SENDMSG / SENDFILE popped an empty pending list when the session ended inside the call
+`TNCBridge::sendMessage` / `sendNamedFile` and `RealProtocolEnginePort::sendFileOfKind` (`src/tnc/tnc_bridge.cpp`) push
+their pending entry under the bridge's lock, call the engine unlocked, and `pop_back()` on refusal. The engine call
+waits for the protocol mutex; if the session ends meanwhile on the decode thread (the peer's close delivered under
+that mutex), `onConnectionChanged` clears `file_kinds_` and `failPendingExtensions` swaps the pending deques out, the
+refused send then pops an EMPTY deque (UB). Proof (before the fix): CTest `TNCBridge` "a session ending inside
+SENDMSG / SENDFILE leaves the pending lists sound" (the fake engine ends the session inside the call) - the test
+binary died with a segmentation fault (exit 139, Windows Release).
+**FIXED:** a refused SENDMSG erases its own entry by id if still there; SENDFILE (named and stream) pops only a
+non-empty list (only the host thread pushes, so a non-empty list still ends with this call's entry). The test passes.
+In that race the host can still see `MSG FAILED <id>` for an id it was never given (posted by the session end
+inside the call): harmless. Not covered by a test: the `file_kinds_` site (needs a real ProtocolEngine).
+
 ### BUG-SALVAGE-FINAL-FLAG-LOST (FIXED 2026-12-08; whole-codebase audit) — P1 (file transfer, fade + rate change): an era-change salvage handed buffered FILE frames to the file layer with the wrong flags; a compressed file could then never finalize
 `SelectiveRepeatARQ::discardRxStateForEpochAdoption` and the `setCodeRate` RX salvage deliver buffered (SACKed) FILE
 slots before discarding them, but without loading each slot's flags into `last_rx_flags_` / `last_rx_more_data_`

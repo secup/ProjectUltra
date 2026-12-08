@@ -107,6 +107,18 @@ struct FakeProtocolEngine : ProtocolEnginePort {
         return true;
     }
 
+    // Runs inside sendMessage / sendNamedFile before they refuse: what another thread can do while
+    // the bridge's caller waits for the protocol mutex (the session ends).
+    std::function<void()> during_send_ext;
+    bool sendMessage(const std::string&) override {
+        if (during_send_ext) during_send_ext();
+        return false;
+    }
+    bool sendNamedFile(const std::string&) override {
+        if (during_send_ext) during_send_ext();
+        return false;
+    }
+
     bool sendFile(const std::string& path) override {
         sent_files.push_back(path);
         return true;
@@ -265,6 +277,9 @@ struct FakeSink : TNCBridgeEventSink {
     void postModemIncomingCall(std::string peer) override {
         incoming.push_back(std::move(peer));
     }
+
+    std::vector<std::string> notices;
+    void postModemNotice(std::string line) override { notices.push_back(std::move(line)); }
 
     std::vector<std::string> monitor_lines;
     void postModemMonitor(std::string line) override {
@@ -519,6 +534,37 @@ int main() {
         expect(h.bridge.getCurrentSNR_db() == 3, "after the session the query is the protocol's");
         h.bridge.reportOperatorSnr(11.0f);
         expect(h.sink.snr.size() == 2, "no SN after DISCONNECTED");
+    });
+
+    // Audit 2026-12-08 (threading): SENDMSG / SENDFILE push their pending entry, hand the request to
+    // the engine, and pop it on refusal. The session can end in between on the decode thread
+    // (failPendingExtensions swaps the deques out): the pop then ran on an empty deque (UB).
+    runner.run("a session ending inside SENDMSG / SENDFILE leaves the pending lists sound", [] {
+        Harness h;
+        h.bridge.setMyCall({"VK2A"});
+        h.bridge.start();
+        h.bridge.startConnect("VK2A", "VK2B");
+        h.engine.emitConnection(ConnectionState::CONNECTED, "VK2B");
+        h.engine.during_send_ext = [&] {
+            h.engine.during_send_ext = nullptr;
+            h.engine.emitConnection(ConnectionState::DISCONNECTED, "peer closed");
+        };
+        const int id = h.bridge.sendMessage("hello");
+        expect(id == 0, "a refused message gets no id");
+        h.engine.during_send_ext = [&] {
+            h.engine.during_send_ext = nullptr;
+            h.engine.emitConnection(ConnectionState::DISCONNECTED, "peer closed");
+        };
+        h.bridge.startConnect("VK2A", "VK2B");
+        h.engine.emitConnection(ConnectionState::CONNECTED, "VK2B");
+        expect(!h.bridge.sendNamedFile("dir/a.bin"), "a refused file is refused");
+        // The lists must still be sound: a new session's end fails nothing that was refused.
+        h.sink.notices.clear();
+        h.bridge.startConnect("VK2A", "VK2B");
+        h.engine.emitConnection(ConnectionState::CONNECTED, "VK2B");
+        h.engine.emitConnection(ConnectionState::DISCONNECTED, "done");
+        for (const auto& n : h.sink.notices) std::cout << "    notice: " << n << "\n";
+        expect(h.sink.notices.empty(), "nothing refused is reported failed later");
     });
 
     runner.run("ProtocolEngine disconnected callback posts modem disconnected", [] {
