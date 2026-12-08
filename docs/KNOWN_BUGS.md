@@ -33,7 +33,7 @@ monitor's own path, not a defect). Added 2026-12-08: BUG-FAILED-FRAME-CFO-LATCH 
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION.
 
-### BUG-FAILED-FRAME-CFO-LATCH (open, 2026-12-08; found in the TNC A/B tsw22) — P3 (OFDM receive): a frame that failed its CRC moves the tracked CFO, and the retries are demodulated there
+### BUG-FAILED-FRAME-CFO-LATCH (open, partly fixed 2026-12-08; found in the TNC A/B tsw22) — P3 (OFDM receive): a frame that failed its CRC moves the tracked CFO, and the retries are demodulated there
 TNC `short`, AWGN 3 dB, seed 45 (tsw22, BRAVO's dual-listen OFDM decoder, true CFO +7.3 Hz): a lone full-anchor
 DATA frame's chirp read 7.30 Hz; one LTS reading of -4.81 Hz (coherence 0.50, sigma 1.36 Hz: 3.5 sigma, inside the
 phantom bound) corrected the uncertified prior to 3.42 Hz; the frame's own common-phase slope then read +4.22 +- 0.23
@@ -43,10 +43,14 @@ nothing took the step back: the burst path reconciles the tracker with the LDPC 
 (`CFOTracker::applyBurstDecodeOutcome`: a 0/N group rolls back to the certified value or the session reference), the
 classic lone-frame path does not. The next seven resends were acquired by frame structure at "known 5.3" (each read a
 +1.8..+2.9 Hz residual) and rejected as false locks; the link was silent 66 s until the waveform follow crossed to
-MC-DPSK (+160 s for the run). One latch in 848 station logs (tsw21/tsw22). **Next:** (1) the data path's feedback
-takes the frame's measurement as the control path does (`certifyControlFrameCfo`: `estimatedCFO()` plus a
-significant CPE slope, BUG-CONTROL-CFO-CERT-PRECISION); (2) a classic OFDM decode failure reconciles the tracker as a
-0/N group does. Prove on the replay corpus and a TNC/GUI A/B at AWGN 3 and Good 5 dB, with --cfo-hz 0 too.
+MC-DPSK (+160 s for the run). One latch in 848 station logs (tsw21/tsw22).
+**UPDATE 2026-12-08 (the measurement link fixed):** a failed lone data frame with no LTS step is demodulated once
+more at its pilots' common-phase slope reading, the LTS stage held, and only that CRC moves the CFO
+(`frameCpeCfoHypothesisHz`, INV-CFO-007; measure_ack_fer AWGN 3 dB, 5.3 Hz held on 7.3: 3 -> 42 of 60 certified,
+8 -> 45 uncertified). The incident's first frame read +2.00 +- 0.05 Hz over 28 symbols at 5.30 Hz: that hypothesis is
+7.30 Hz. **Still open:** a frame whose retry also fails leaves its pilot walk in the tracker (a classic decode failure
+does not reconcile it as a 0/N group does), and the weak-LLR false-lock screen drops a frame demodulated at a wrong
+CFO before any retry (the incident's resends: `|llr|_avg=0.51`). Both need a TNC/GUI A/B before changing.
 
 ### BUG-MONITOR-MCDPSK-NO-JOIN (open, 2026-12-07; the monitor's mid-QSO gate) — P3 (monitor): an MC-DPSK session is joined only by a frame that names the pair
 A monitor that tunes in on an MC-DPSK session shows almost none of its DATA: corpus cuts 0 of 115 DATA frames after

@@ -13,6 +13,37 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: A failed OFDM frame is retried at its pilots' CFO reading (BUG-FAILED-FRAME-CFO-LATCH, partly)
+
+**What was broken.** TNC `short`, AWGN 3 dB, seed 45 (tsw22): BRAVO's chirp read the link's 7.30 Hz; one 2-symbol
+LTS pair (-4.81 Hz, coherence 0.50, 3.5 sigma) corrected that uncertified prior to 3.42 Hz; the frame's pilots then
+read +4.22 +- 0.23 Hz over it (7.64 Hz), but nothing asks the pilots: a data frame's feedback stores the
+LTS-corrected value (`feedBackOfdmPilotCfo`), clamped to 5.30 Hz. The frame failed, and so did seven resends at 5.30
+Hz - 66 s silent until the follow crossed to MC-DPSK (+160 s). At low SNR the LTS pair (sigma ~1.3 Hz) neither reads
+nor steps a 2 Hz error, and a 2 Hz error fails QPSK R1/4: measure_ack_fer data4_full, 60 frames, 5.3 Hz held on a
+7.3 Hz link decoded 0 (AWGN 2 dB), 3 (3 dB), 38 (4 dB) certified - 52, 57, 60 at 7.3 Hz.
+
+**What changed.** A failed lone OFDM data frame with no LTS step hypothesis takes its pilots' reading as one:
+`StreamingDecoder::frameCpeCfoHypothesisHz` (streaming_ofdm_decode.cpp) = the CFO it ran at plus its common-phase
+slope (cpe_cfo.hpp), when the slope is significant at the LTS stage's level and at least as fine as the LTS pair
+(`cpe_cfo::certifies`). `recoverFrameAtCfoStep` demodulates it once more there with the LTS stage held
+(`cfo_prior_held_for_redemod_` -> `setCfoPriorCertified(true)` for that pass: the coarser pair would move the value
+straight back), and only a CRC pass adopts the step (`adoptCrcProvenCfoStep`, logged "... its own pilot phase slope
+reading ..."); a failed retry changes nothing (INV-CFO-007). The control-first frame and burst members keep their
+LTS-step sites. Still open (KNOWN_BUGS): a frame whose retry fails leaves its pilot walk in the tracker, and the
+weak-LLR false-lock screen drops a frame demodulated at a wrong CFO before any retry.
+
+**Verification.** 165/165 CTests (`StreamingConfig` `test_failed_frame_retried_at_its_pilot_cfo_reading`: 12 lone
+frames at AWGN 3 dB, 5.3 Hz held on 7.3: 7 decode certified and uncertified, each adopted step leaves the tracker at
+the link's CFO; the right CFO held: 12/12, no retry). measure_ack_fer data4_full, 60 frames, 5.3 Hz held on 7.3
+Hz, certified / uncertified: AWGN 2 dB 0 -> 20 / 3 -> 25, 3 dB 3 -> 42 / 8 -> 45, 4 dB 38 -> 60 / 40 -> 60; the right
+CFO held unchanged (16, 52, 57, 60), 0 retries. Replay corpus IDENTICAL (two retries on failed frames, no step).
+TNC A/B (tsw23, seeds 44/45, 90 runs per arm against 589bd262): 90/90 PASS both, totals 12 577 -> 12 496 s (-0.6 %),
+Moderate 15 -3.1 %. 112 retries, 7 adopted - every one at Moderate 15 dB, where BRAVO held the handshake chirp's
+9.70 Hz phantom on the 7.3 Hz link and each adoption moved it to 6.94-8.94 Hz; 105 failed their CRC and changed
+nothing (Good 5 dB pilot slopes read 1.6-4.2 Hz of fading wander). One wrong-CFO episode per arm, both from the
+still-open feedback link.
+
 ## 2026-12-08: A close's ACK is read from the frame, never its seq alone (BUG-TEARDOWN-ACK-SEQ-ONLY)
 
 **What was broken (latent).** A selective ACK's seq is its cumulative base, 0xFFFF while the receiver has nothing

@@ -285,7 +285,7 @@ bool StreamingDecoder::processWaveformForCodewords(SampleSpan samples,
     if (monitorUninformedCfoPrior()) {
         waveform_->setCfoPriorUninformed();  // monitor only (setMonitorCfoPrior)
     } else {
-        waveform_->setCfoPriorCertified(cfo_tracker_.pilotSeeded());
+        waveform_->setCfoPriorCertified(cfo_prior_held_for_redemod_ || cfo_tracker_.pilotSeeded());
     }
     return waveform_->process(samples);
 }
@@ -351,6 +351,9 @@ struct StreamingDecoder::FrameDecodeAttempt {
     // The frame's CFO-step hypothesis (frameCfoStepHypothesisHz), taken right after its data
     // demodulation, before any recovery re-demodulates it; NaN when none.
     float cfo_step_hz = std::numeric_limits<float>::quiet_NaN();
+    // The hypothesis is the frame's pilot-phase slope (frameCpeCfoHypothesisHz), not its LTS pair:
+    // the re-demodulation holds the LTS stage (the pair is the coarser reading).
+    bool cfo_step_from_cpe = false;
     // An MC-DPSK frame header found only at the frame's chirp reading (decodeMcDpskFrameAtOtherRung):
     // the step is adopted when the frame then decodes (decodeCurrentFrame).
     float mc_step_cfo_hz = std::numeric_limits<float>::quiet_NaN();
@@ -1970,6 +1973,11 @@ bool StreamingDecoder::demodulateDataFrame(FrameDecodeAttempt& ctx) {
 
     ctx.cfo_step_hz = ctx.burst_marker ? std::numeric_limits<float>::quiet_NaN()
                                        : frameCfoStepHypothesisHz();
+    ctx.cfo_step_from_cpe = false;
+    if (!ctx.burst_marker && !std::isfinite(ctx.cfo_step_hz)) {
+        ctx.cfo_step_hz = frameCpeCfoHypothesisHz();
+        ctx.cfo_step_from_cpe = std::isfinite(ctx.cfo_step_hz);
+    }
     ctx.soft_bits = waveform_->getSoftBits();
     return true;
 }
@@ -2909,6 +2917,7 @@ void StreamingDecoder::recoverFrameAtCfoStep(FrameDecodeAttempt& ctx) {
         return;
     }
     ++cfo_step_redecodes_;
+    const char* reading_kind = ctx.cfo_step_from_cpe ? "pilot phase slope" : "LTS";
     // As the sync recovery does: a fresh pass from this frame's own origin (a recovery above may
     // have moved the waveform's training position).
     waveform_->reset();
@@ -2916,8 +2925,13 @@ void StreamingDecoder::recoverFrameAtCfoStep(FrameDecodeAttempt& ctx) {
     waveform_->setFrequencyOffset(ctx.cfo_step_hz);
     ultra::genie::eqTrace().site = "cfo-step";
     const int expected_codewords = expectedOFDMCodewordsForSamples(ctx.frame_buffer.size());
-    if (!processWaveformForCodewords(
-            SampleSpan(ctx.frame_buffer.data(), ctx.frame_buffer.size()), expected_codewords)) {
+    // A pilot-slope hypothesis is the finer reading (cpe_cfo::certifies): the LTS pair that a
+    // prior at it would let correct the value is the coarser one, so the stage holds it.
+    cfo_prior_held_for_redemod_ = ctx.cfo_step_from_cpe;
+    const bool demodulated = processWaveformForCodewords(
+        SampleSpan(ctx.frame_buffer.data(), ctx.frame_buffer.size()), expected_codewords);
+    cfo_prior_held_for_redemod_ = false;
+    if (!demodulated) {
         return;
     }
     captureConstellationSnapshot();
@@ -2928,13 +2942,13 @@ void StreamingDecoder::recoverFrameAtCfoStep(FrameDecodeAttempt& ctx) {
     auto result = decodeFrame(bits, sync_snr_, ctx.cfo_step_hz);
     if (!result.success) {
         LOG_MODEM(INFO,
-                  "[%s] CFO-step hypothesis: frame failed at %.2f Hz and at its own LTS reading "
+                  "[%s] CFO-step hypothesis: frame failed at %.2f Hz and at its own %s reading "
                   "%.2f Hz (%+.2f Hz): no step",
-                  log_prefix_.c_str(), ctx.decode_cfo, ctx.cfo_step_hz,
+                  log_prefix_.c_str(), ctx.decode_cfo, reading_kind, ctx.cfo_step_hz,
                   ctx.cfo_step_hz - ctx.decode_cfo);
         return;
     }
-    adoptCrcProvenCfoStep(ctx.cfo_step_hz, ctx.decode_cfo, "frame");
+    adoptCrcProvenCfoStep(ctx.cfo_step_hz, ctx.decode_cfo, "frame", reading_kind);
     // The frame's own feedback at the proven CFO (the feedback invariant).
     feedBackOfdmPilotCfo();
     ctx.decode_cfo = ctx.cfo_step_hz;
@@ -2949,6 +2963,25 @@ float StreamingDecoder::frameCfoStepHypothesisHz() const {
     const double step = waveform_->getFrameCfoMeasurement().lts_step_cfo_hz;
     return std::isfinite(step) ? static_cast<float>(step)
                                : std::numeric_limits<float>::quiet_NaN();
+}
+
+// BUG-FAILED-FRAME-CFO-LATCH: the frame's own pilots measured its CFO error - the common-phase slope
+// over its data symbols (cpe_cfo.hpp), significant at the LTS stage's level and at least as fine as
+// the LTS pair (cpe_cfo::certifies: the test a control frame's certificate passes) - so the CFO it
+// ran at plus that slope is the frame's measured CFO. The same as certifyControlFrameCfo reads, but
+// a data frame's feedback stores the LTS-corrected value without it: one 3.5-sigma LTS pair moved a
+// chirp-confirmed 7.30 Hz to 3.42 Hz while the frame's pilots read +4.22 +- 0.23 Hz over it, and
+// the resends failed at the 5.30 Hz it left (TNC AWGN 3 dB, 66 s silent).
+float StreamingDecoder::frameCpeCfoHypothesisHz() const {
+    if (!waveform_ || !connected_ || !protocol::isOFDMMode(mode_)) {
+        return std::numeric_limits<float>::quiet_NaN();
+    }
+    const auto m = waveform_->getFrameCfoMeasurement();
+    if (!cpe_cfo::certifies(m) ||
+        !cpe_cfo::significant(m.cpe, lts_cfo::significanceThreshold(m.cpe.symbols - 1))) {
+        return std::numeric_limits<float>::quiet_NaN();
+    }
+    return waveform_->estimatedCFO() + static_cast<float>(m.cpe.cfo_hz);
 }
 
 // The CRC proved the link's frequency moved (INV-CFO-007): the new value is the session's

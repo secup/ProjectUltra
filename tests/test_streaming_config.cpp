@@ -418,6 +418,103 @@ void test_certified_cfo_step_adopted_only_on_crc_pass() {
     }
 }
 
+// BUG-FAILED-FRAME-CFO-LATCH: a lone wideband DATA frame (QPSK R1/4, 4 codewords, full anchor) at
+// AWGN 3 dB reaches a receiver holding 5.3 Hz on a 7.3 Hz link - the value a failed frame's pilot
+// walk left on a TNC session (tsw22: 66 s of resends lost). A 2 Hz error fails the frame
+// (measure_ack_fer data4_full, 60 frames: 3 decoded at a certified 5.3 Hz, 8 at an uncertified one,
+// 57 at 7.3 Hz); its LTS pair (sigma ~1.3 Hz) does not read the error, its pilots' common-phase
+// slope does (+2.0 +- 0.05 Hz over 28 symbols). The frame is demodulated once more there with the
+// LTS stage held, and only the CRC pass moves the CFO (INV-CFO-007).
+struct HeldCfoFrames {
+    int decoded = 0;
+    uint32_t redecodes = 0;
+    uint32_t adopted = 0;
+    int tracked_near_link = 0;
+};
+
+HeldCfoFrames runHeldCfoDataFrames(float link_cfo_hz, float held_cfo_hz, bool certified,
+                                   int frames) {
+    constexpr Modulation kMod = Modulation::QPSK;
+    constexpr CodeRate kRate = CodeRate::R1_4;
+    constexpr int kCw = 4;
+    auto cfg = makeOFDMConfig(kMod, kRate);
+    cfg.pilot_spacing = ofdm_link_adaptation::recommendedPilotSpacing(kMod, kRate);
+    StreamingEncoder encoder;
+    encoder.setMode(protocol::WaveformMode::OFDM_CHIRP);
+    encoder.setOFDMConfig(cfg);
+    encoder.setDataMode(kMod, kRate);
+    encoder.setFixedFrameCodewords(kCw);
+
+    ota_channel_core::SimulatedChannel channel;
+    channel.setSeed(29);
+    channel.configure(3.0f, ota_channel_core::ChannelType::AWGN);
+    channel.setTxCFO(link_cfo_hz);
+    constexpr size_t kChunk = 4800;
+    HeldCfoFrames out;
+    for (int i = 0; i < frames; ++i) {
+        const Bytes frame = protocol::v2::makeFixedDataFrame(
+            "ALPHA", "BRAVO", static_cast<uint16_t>(100 + i),
+            Bytes(20, static_cast<uint8_t>(0x40 + i)), kRate, kCw).serialize();
+        const std::vector<float> tx = encoder.encodeFrame(frame);
+
+        StreamingDecoder decoder;
+        decoder.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP, cfg, kMod, kRate);
+        decoder.setFixedFrameCodewords(kCw);
+        decoder.applyPendingConfigForTesting();
+        if (certified) {
+            decoder.holdCertifiedCFOForTesting(held_cfo_hz);
+        } else {
+            decoder.setKnownCFO(held_cfo_hz);
+        }
+        decoder.expectFullOFDMAnchorOnce();
+        for (size_t fed = 0; fed < 9600; fed += kChunk) {  // band noise before the frame
+            auto rx = channel.receiveForB(kChunk);
+            decoder.feedAudio(rx.data(), rx.size());
+            decoder.processBuffer();
+        }
+        channel.transmitFromA(tx);
+        bool got = false;
+        const size_t target = tx.size() + 12 * kChunk;
+        for (size_t fed = 0; fed < target && !got; fed += kChunk) {
+            auto rx = channel.receiveForB(kChunk);
+            decoder.feedAudio(rx.data(), rx.size());
+            decoder.processBuffer();
+            while (decoder.hasFrame()) {
+                const auto r = decoder.getFrame();
+                if (r.success && r.frame_data == frame) got = true;
+            }
+        }
+        out.decoded += got ? 1 : 0;
+        out.redecodes += decoder.cfoStepRedecodesForTesting();
+        out.adopted += decoder.cfoStepsAdoptedForTesting();
+        if (std::abs(decoder.getLastCFO() - link_cfo_hz) < 0.5f) ++out.tracked_near_link;
+    }
+    return out;
+}
+
+void test_failed_frame_retried_at_its_pilot_cfo_reading() {
+    constexpr int kFrames = 12;
+    const auto right = runHeldCfoDataFrames(7.3f, 7.3f, /*certified=*/true, kFrames);
+    const auto cert = runHeldCfoDataFrames(7.3f, 5.3f, /*certified=*/true, kFrames);
+    const auto uncert = runHeldCfoDataFrames(7.3f, 5.3f, /*certified=*/false, kFrames);
+    std::cout << "  AWGN 3 dB lone frames decoded of " << kFrames << " (re-decodes, adopted): held 7.3 "
+              << right.decoded << " (" << right.redecodes << ", " << right.adopted
+              << "), held 5.3 certified " << cert.decoded << " (" << cert.redecodes << ", "
+              << cert.adopted << "), held 5.3 uncertified " << uncert.decoded << " ("
+              << uncert.redecodes << ", " << uncert.adopted << ")\n";
+    // Before the pilot-slope hypothesis these frames decoded at the 5.3 Hz they ran at only: 0.6
+    // (certified) and 1.6 (uncertified) of 12 expected from the 60-frame measurement, 7 of 12 since
+    // (measure_ack_fer: 42 and 45 of 60). A frame whose hypothesis decodes leaves the tracker at the
+    // link's CFO; the right CFO held never asks.
+    CHECK(right.decoded >= 10 && right.redecodes == 0, "the link's own CFO held: the frames decode");
+    CHECK(cert.decoded >= 5 && cert.adopted >= 3 && cert.tracked_near_link >= static_cast<int>(cert.adopted),
+          "a certified 5.3 Hz on a 7.3 Hz link: frames decode at their pilots' reading, which "
+          "becomes the tracked CFO");
+    CHECK(uncert.decoded >= 5 && uncert.adopted >= 3 &&
+              uncert.tracked_near_link >= static_cast<int>(uncert.adopted),
+          "an uncertified 5.3 Hz the LTS pair cannot correct: the same");
+}
+
 void test_per_request_full_anchor_matches_descriptor_and_phy() {
     constexpr Modulation kMod = Modulation::QPSK;
     constexpr CodeRate kRate = CodeRate::R3_4;
@@ -1394,6 +1491,7 @@ int main() {
     test_evm_is_finalized_and_consumed_on_its_own_frame();
     test_group_evm_requires_complete_coverage_and_includes_tail();
     test_certified_cfo_step_adopted_only_on_crc_pass();
+    test_failed_frame_retried_at_its_pilot_cfo_reading();
 
     if (tests_failed != 0) {
         std::cout << "StreamingConfig: " << (tests_run - tests_failed)

@@ -1145,6 +1145,10 @@ private:
     // read with its own LTS pair when its prior could not explain the reading (NaN when none),
     // and the step a CRC pass at that CFO proves.
     float frameCfoStepHypothesisHz() const;
+    // A lone data frame's other hypothesis when its LTS pair offers none: the CFO it ran at plus its
+    // pilots' common-phase slope, when that slope is significant and as fine as the LTS pair (NaN
+    // otherwise). Its re-demodulation holds the LTS stage (cfo_prior_held_for_redemod_).
+    float frameCpeCfoHypothesisHz() const;
     void adoptCrcProvenCfoStep(float step_cfo_hz, float held_cfo_hz, const char* frame_kind,
                                const char* reading_kind = "LTS");
     void recordSyncRecoveryStats(uint64_t recovery_attempts, bool recovered, int recovered_delta);
@@ -2015,6 +2019,8 @@ private:
     uint32_t descriptor_known_bit_rescues_ = 0;
     uint32_t descriptors_consumed_ = 0;
     uint32_t cfo_step_redecodes_ = 0;
+    // recoverFrameAtCfoStep at a pilot-slope hypothesis: the LTS stage starts from a held prior.
+    bool cfo_prior_held_for_redemod_ = false;
     uint32_t cfo_steps_adopted_ = 0;
     // The pinned second descriptor decode (INV-DESC-KNOWN-001). Always on; a test switches it
     // off to measure what the rescue recovers.

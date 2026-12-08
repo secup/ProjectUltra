@@ -233,6 +233,16 @@ stages are ESTIMATORS; the tracker owns the cached value and its arbitration. St
   step`). Why: a certified prior is never corrected, the chirp rule needs chirps, and a warm 500 Hz
   burst has none - after a 4 Hz step (17 % of the 23.4 Hz carrier spacing) every frame failed while
   its LTS read +4 Hz at 25-40 sigma.
+- **The pilots' reading as the hypothesis (lone OFDM data frame, 2026-12-08,
+  BUG-FAILED-FRAME-CFO-LATCH):** when the LTS pair offers no step, a failed lone data frame's
+  common-phase slope (Stage 3's CPE trajectory, `cpe_cfo.hpp`) - significant (t over K - 1) and as
+  fine as the LTS pair (`cpe_cfo::certifies`) - gives prior + slope (`frameCpeCfoHypothesisHz`). The
+  re-demodulation holds Stage 2 (`setCfoPriorCertified(true)` for that pass only): the coarser LTS
+  pair would move the value straight back. Only its CRC adopts the step. Why: a data frame's feedback
+  stores the LTS-corrected CFO without the slope (`feedBackOfdmPilotCfo`; the control path adds it,
+  `certifyControlFrameCfo`), so one 3.5-sigma LTS pair moved a chirp-confirmed 7.30 Hz to 3.42 Hz
+  while the pilots read +4.22 +- 0.23 Hz over it, and the resends failed at the 5.30 Hz it left (TNC
+  AWGN 3 dB: 66 s of resends lost).
 - **Sender side of a step:** an ACK carries no chirp. A CRC-proven tone ACK decoded beyond the
   tracked value's bound re-centres the following ACK searches on its offset
   (`StreamingDecoder::tone_ack_offset_hz_`); an armed ACK window that expired undetected widens the

@@ -241,6 +241,18 @@ corrected its clock, an operator's clarifier, another transmitter). `CFOTracker`
   (`retryBurstMemberAtCfoStep`) and a lone frame (`recoverFrameAtCfoStep`); not a group-start
   data frame (decoded at group end - its group's next member proves the step). The same rule on
   every OFDM grid (500 Hz and wideband: no `if narrow`).
+- **a lone OFDM data frame whose LTS pair offers no step asks its pilots (2026-12-08,
+  BUG-FAILED-FRAME-CFO-LATCH):** the CFO it ran at plus its common-phase slope over its data symbols
+  (`cpe_cfo.hpp`), when that slope is significant at the LTS stage's level (t over K - 1) and at
+  least as fine as the LTS pair (`cpe_cfo::certifies`, the test a control frame's certificate
+  passes), is its hypothesis (`StreamingDecoder::frameCpeCfoHypothesisHz`). The frame is demodulated
+  once more there with the LTS stage HELD (the coarser pair would correct the finer reading straight
+  back, `cfo_prior_held_for_redemod_`); a CRC pass adopts the step like the LTS one (logged `... its
+  own pilot phase slope reading ...`). Not the control-first frame or burst members (their LTS-step
+  sites are unchanged). Why: at low SNR the 2-symbol LTS pair (sigma ~1.3 Hz) neither reads nor
+  steps a 2 Hz error that fails a QPSK R1/4 frame, while the frame's pilots read it to +-0.05 Hz
+  (measure_ack_fer data4_full, AWGN 3 dB, 5.3 Hz held on a 7.3 Hz link: 3 -> 42 of 60 frames
+  certified, 8 -> 45 uncertified; the right CFO held: 57 of 60, no re-demodulation).
 
 **Why:** the drift clamp latched the first established CFO for good. Its trust test (correlation
 >= 0.85) is a simulator-SNR threshold: on air chirps lock at 0.36-0.6 at -6 to +2 dB, so no real
