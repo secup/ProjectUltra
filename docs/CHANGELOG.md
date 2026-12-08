@@ -13,6 +13,21 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: The ACK bench judges wrong ACKs as the sender does (`measure_ack_staircase monitor_prod`)
+
+**Why.** The staircase sweep's 3 wrong ACKs (BUG-TONE-ACK-ERRORED-CRC-PASS) were counted under a loose bench
+predicate and on bench payloads with half the mask bits set, neither what a session sends nor what its sender accepts.
+
+**Changed.** `tools/measure_ack_staircase.cpp`: mode `monitor_prod`. Each trial's ACK is the one a receiver forms at
+`span` frames in flight (a random decoded set: in-order prefix, SACK bitmap, random rung word), the monitor's
+predicate is the sender's `SelectiveRepeatARQ::isToneBurstAckPlausible` with `span` frames sent, every field must
+match, and a wrong ACK is classified (claims an undecoded frame / acknowledges less / wrong command only).
+
+**Measured:** 0 wrong ACKs in 24,000 trials at the 200 ms rung's edge (AWGN -15..-13, Good -13/-12, Moderate
+-12/-11, spans 1-3) and 100 ms AWGN -12: the bug drops to P3 (KNOWN_BUGS).
+
+---
+
 ## 2026-12-08: The GUI applies station TX on the main thread (BUG-GUI-DEFERRED-TX-CROSS-THREAD, fixed)
 
 **What was broken.** The station's `queue_tx` ran on the decode thread for a PONG (and other handshake replies), while

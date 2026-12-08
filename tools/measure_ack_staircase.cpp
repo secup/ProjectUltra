@@ -62,6 +62,7 @@
 #include "waveform/tone_burst_ack/tone_burst_payload.hpp"
 #include "waveform/tone_burst_ack/tone_burst_ack_monitor.hpp"
 #include "waveform/tone_burst_ack/tone_ack_false_alarm.hpp"
+#include "protocol/selective_repeat_arq.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -166,8 +167,43 @@ struct MonitorCell {
     int mwin = 0;    // the same on the monitor's first full tail window (cadence phase random)
     int ok = 0;      // the sent payload, reported by the callback
     int wrong = 0;   // a different CRC-passing payload reported (accepted by the predicate)
+    // PRODUCTION predicate only (monitor_prod), each wrong payload classified by what the sender
+    // would do with it: claims a frame the receiver never decoded (data loss), acknowledges less
+    // than was received (a resend), or carries the right ARQ state with a wrong command field.
+    int hazard = 0, under = 0, wrong_cmd = 0;
     int trials = 0;
 };
+
+// What a receiver's tone ACK says at `span` frames in flight, drawn as production forms it: a random
+// set of the span's frames decoded, the cumulative point after its in-order prefix, the bitmap of the
+// rest from there, a random rung word, the sender's epoch. `received` returns the decoded set.
+ToneBurstAckPayload productionPayload(std::mt19937_64& rng, uint16_t base, size_t span,
+                                      uint32_t& received) {
+    received = static_cast<uint32_t>(rng()) & ((1u << span) - 1u);
+    size_t delta = 0;
+    while (delta < span && (received >> delta) & 1u) ++delta;
+    ToneBurstAckPayload p{};
+    p.type = AckType::Ack;
+    p.group_seq = static_cast<uint8_t>((base - 1 + delta) & 0x3F);
+    p.frame_mask = static_cast<uint16_t>(received >> delta);
+    p.rate_hint = static_cast<uint8_t>(rng() & 0x7);
+    p.rung_cmd = static_cast<uint8_t>(rng() & 0x3);
+    p.move_epoch = 0;
+    p.drive_advisory = 0;
+    return p;
+}
+
+bool payloadsIdentical(const ToneBurstAckPayload& a, const ToneBurstAckPayload& b) {
+    return a.type == b.type && a.group_seq == b.group_seq && a.frame_mask == b.frame_mask &&
+           a.rate_hint == b.rate_hint && a.rung_cmd == b.rung_cmd && a.move_epoch == b.move_epoch &&
+           a.drive_advisory == b.drive_advisory;
+}
+
+// The frames a plausible ACK claims delivered, as bits relative to the sender's base.
+uint32_t claimedFrames(const ToneBurstAckPayload& p, uint16_t base) {
+    const uint32_t delta = static_cast<uint32_t>((p.group_seq - ((base - 1) & 0x3F)) & 0x3F);
+    return ((1u << delta) - 1u) | (static_cast<uint32_t>(p.frame_mask) << delta);
+}
 
 // One (SNR, rung) cell through the production monitor: 2 s of channel noise before the arm (the
 // buffer a real monitor holds when its sender's burst ends), the arm, a random 0.2-1.5 s lead (the
@@ -176,7 +212,8 @@ struct MonitorCell {
 // any plausible ACK of this span (type ACK, group_seq within the span of the expected one) so a
 // wrong CRC-passing decode is counted, as the sender's Connection would take it.
 MonitorCell runMonitorCell(const WattersonChannel::Config& cfg, uint32_t symbol_ms, int trials,
-                           uint64_t base_seed, float prior_hz, float halfwidth_hz, size_t span) {
+                           uint64_t base_seed, float prior_hz, float halfwidth_hz, size_t span,
+                           bool production_predicate = false) {
     MonitorCell cell;
     std::mt19937_64 lead_rng(base_seed ^ 0x5EEDu);
     ToneBurstEncoder enc;
@@ -187,7 +224,18 @@ MonitorCell runMonitorCell(const WattersonChannel::Config& cfg, uint32_t symbol_
         ch.process(std::span<const float>(warm_in), warm_out);
 
         enc.resetPhase();
-        const auto orig = samplePayload(t);
+        // The sender's ARQ with `span` frames in flight: its own plausibility test is the predicate.
+        ultra::protocol::ARQConfig arq_cfg;
+        arq_cfg.window_size = std::max<size_t>(span, 1);
+        ultra::protocol::SelectiveRepeatARQ arq(arq_cfg);
+        arq.setCallsigns("AAA1", "BBB2");
+        arq.setTransmitCallback([](const ultra::Bytes&) {});
+        uint32_t received = 0;
+        ToneBurstAckPayload orig = samplePayload(t);
+        if (production_predicate) {
+            for (size_t i = 0; i < span; ++i) arq.sendDataWithFlags(ultra::Bytes(8, static_cast<uint8_t>(i)), 0);
+            orig = productionPayload(lead_rng, arq.getTxBaseSeq(), span, received);
+        }
         const auto burst = enc.encode(orig, symbol_ms);
         const size_t prearm = 2u * kFs;
         const size_t lead = kFs / 5 + static_cast<size_t>(lead_rng() % (kFs * 13 / 10));
@@ -216,14 +264,27 @@ MonitorCell runMonitorCell(const WattersonChannel::Config& cfg, uint32_t symbol_
         ToneBurstAckMonitor mon(productionMonitorConfig());
         mon.setBand(ToneAckBand::Wideband);
         mon.setInFlightSpanProvider([span] { return span; });
-        mon.setAcceptancePredicate([&orig, span](const ToneBurstAckPayload& p) {
+        mon.setAcceptancePredicate([&](const ToneBurstAckPayload& p) {
+            if (production_predicate) {
+                return p.type == AckType::Ack &&
+                       arq.isToneBurstAckPlausible(p.group_seq, p.frame_mask, p.move_epoch);
+            }
             const int d = (static_cast<int>(p.group_seq) - static_cast<int>(orig.group_seq) + 64) % 64;
             return p.type == AckType::Ack && (d <= static_cast<int>(span) || d >= 64 - static_cast<int>(span));
         });
         bool got = false, wrong = false;
         mon.setCallback([&](const ToneBurstAckDetection& d) {
-            if (payloadsEqual(d.payload, orig)) { got = true; return; }
-            wrong = true;  // a false ACK the predicate would pass: print it whole
+            if (production_predicate ? payloadsIdentical(d.payload, orig) : payloadsEqual(d.payload, orig)) {
+                got = true;
+                return;
+            }
+            wrong = true;
+            if (production_predicate) {
+                const uint32_t claimed = claimedFrames(d.payload, arq.getTxBaseSeq());
+                if ((claimed & ~received) != 0) ++cell.hazard;
+                else if (claimed != received) ++cell.under;
+                else ++cell.wrong_cmd;
+            }  // a false ACK the predicate would pass: print it whole
             std::fprintf(stderr,
                          "WRONG ACK trial %d (seed %llu) rung %u ms: sent seq %u mask 0x%04X rate %u, "
                          "got type %d seq %u mask 0x%04X rate %u at %u ms, noise ratio %.2f, min conf "
@@ -259,7 +320,7 @@ MonitorCell runMonitorCell(const WattersonChannel::Config& cfg, uint32_t symbol_
 // MONITOR mode: per-rung success through the PRODUCTION monitor (see runMonitorCell).
 //   measure_ack_staircase monitor <trials> <awgn|good|moderate> <snr_lo> <snr_hi> <step>
 //                                 <cfo_hz> <prior_halfwidth_hz> <span> [rung_ms ...]
-int runMonitor(int argc, char** argv) {
+int runMonitor(int argc, char** argv, bool production_predicate = false) {
     const int trials = argc > 2 ? std::atoi(argv[2]) : 100;
     const std::string chan = argc > 3 ? argv[3] : "awgn";
     const float lo = argc > 4 ? static_cast<float>(std::atof(argv[4])) : -8.0f;
@@ -291,9 +352,13 @@ int runMonitor(int argc, char** argv) {
         cfg.cfo_hz = cfo;
         std::printf("%8.1f", snr);
         for (size_t i = 0; i < rungs.size(); ++i) {
-            const auto c = runMonitorCell(cfg, rungs[i], trials, 0xACE0u + i * 977u, cfo, hw, span);
+            const auto c = runMonitorCell(cfg, rungs[i], trials, 0xACE0u + i * 977u, cfo, hw, span,
+                                          production_predicate);
             std::printf("  %8.1f%% (%3d) [direct %5.1f%% mwin %5.1f%%]", 100.0 * c.ok / std::max(1, c.trials), c.wrong,
                         100.0 * c.direct / std::max(1, c.trials), 100.0 * c.mwin / std::max(1, c.trials));
+            if (production_predicate) {
+                std::printf(" {hazard %d under %d cmd %d}", c.hazard, c.under, c.wrong_cmd);
+            }
         }
         std::printf("\n");
         std::fflush(stdout);
@@ -444,6 +509,10 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "scan") == 0) return runScan(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "analyze") == 0) return runAnalyze(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "monitor") == 0) return runMonitor(argc, argv);
+    // monitor_prod: the same, with production's ACK (a random decoded set of the span, a random rung
+    // word) and production's predicate (the sender's SelectiveRepeatARQ::isToneBurstAckPlausible
+    // with `span` frames in flight); every field must match, and each wrong ACK is classified.
+    if (argc > 1 && std::strcmp(argv[1], "monitor_prod") == 0) return runMonitor(argc, argv, true);
     if (argc > 1 && std::strcmp(argv[1], "bench") == 0) {
         const float w = (argc > 2) ? static_cast<float>(std::atof(argv[2])) : 0.0f;
         std::printf("bench, diversity OFF\n"); runBench(false, w);

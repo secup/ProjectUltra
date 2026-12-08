@@ -29,7 +29,7 @@ Added 2026-12-07 (after the triage): BUG-PRX-NO-SESSION-OFDM-DATA,
 BUG-CONNECTED-DATAMODE-OVERTAKEN (P3); from the monitor's
 mixed-audio gate: BUG-STALE-GROUP-EATS-LONE-FRAME (P3, NEEDS MEASUREMENT on a station); from the monitor's mid-QSO
 gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3); from file interception: BUG-MONITOR-INTERCEPT-GOOD5-COPY (closed 2026-12-08: the
-monitor's own path, not a defect). Added 2026-12-08: BUG-TONE-ACK-ERRORED-CRC-PASS (P2, NEEDS MEASUREMENT). Fixed 2026-12-08 (`docs/KNOWN_BUGS_FIXED.md`): BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
+monitor's own path, not a defect). Added 2026-12-08: BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test). Fixed 2026-12-08 (`docs/KNOWN_BUGS_FIXED.md`): BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION.
 
@@ -90,20 +90,22 @@ session group carries a descriptor, so the corpus does not show it; a first grou
 demodulated at QPSK R1/4 instead of the pick until the first tone ACK's RX rung prior. Next: order the two pending
 channels by arrival (or let `setConnectedOFDMMode` clear a pending descriptor change), replay corpus + GUI A/B.
 
-### BUG-TONE-ACK-ERRORED-CRC-PASS (open, 2026-12-08; found in the staircase sweep, NEEDS MEASUREMENT under the production predicate) — P2 (silent false ACK, low SNR): a real 200 ms ACK decoded with symbol errors can pass Hamming + CRC-12
-The 2026-12-08 staircase sweep (tools/measure_ack_staircase monitor, production monitor, ~37k trials over every rung)
-logged 3 distinct wrong ACKs, all at the 200 ms rung inside its 50-95 % band: AWGN -14 dB (sent seq 27 mask 0xA4FE,
-heard seq 26 mask 0xA4F2, noise ratio 3.03; the same trial at span 2 and span 16), Moderate -12 dB (seq 15 -> 63,
-mask 0xA56A -> 0xA566, ratio 3.76), Good -12 dB at span 2 (seq 41 -> 39, mask 0xA58C -> 0x9822, ratio 2.04). Not noise:
-each is the real ACK, near its own payload, its weakest symbol a coin flip (min confidence 1.00-1.01). The monitor
-tries many timing/frequency hypotheses per ACK across its passes, and each CRC-failing attempt on an errored ACK
-passes the 12-bit CRC 1 in 4096, so the CRC's protection is spent per attempt. The bench predicate accepts any mask
-within +-span of the sent seq; production's predicate also requires the mask to lie over frames still in flight, which
-at the 200 ms rung's MC-DPSK windows (1-3 frames) rejects most such payloads. Not compared with the previous detector
-(its tool had no monitor mode). **Next:** measure the rate under the production predicate (masks drawn as a span-1..3
-window sends them, mask inside the frames in flight); if it is not negligible, a soft-decision acceptance test (the
-decoded codeword's likelihood against the next-best, or a per-attempt budget like the H0 floor's) in place of a fixed
-CRC count.
+### BUG-TONE-ACK-ERRORED-CRC-PASS (open, 2026-12-08; found in the staircase sweep; measured under the production predicate the same day) — P3 (silent false ACK, low SNR): a real ACK decoded with symbol errors can pass Hamming + CRC-12; production's ARQ test has rejected every one so far
+The 2026-12-08 staircase sweep (tools/measure_ack_staircase monitor, ~37k trials over every rung, a LOOSE bench
+predicate: any ACK-typed payload within +-span of the sent seq) logged 3 distinct wrong ACKs, all at the 200 ms rung
+inside its 50-95 % band: AWGN -14 dB (sent seq 27 mask 0xA4FE, heard seq 26 mask 0xA4F2), Moderate -12 dB (seq 15 ->
+63, mask 0xA56A -> 0xA566), Good -12 dB at span 2 (seq 41 -> 39, mask 0xA58C -> 0x9822). Each is the real ACK with a
+coin-flip symbol (min confidence 1.00-1.01): the monitor tries many timing/frequency hypotheses per ACK, and each
+CRC-failing attempt passes the 12-bit CRC 1 in 4096. **Measured under production** (`measure_ack_staircase
+monitor_prod`: the ACK a receiver forms at 1-3 frames in flight - an in-order prefix, a SACK bitmap, a random rung word
+- judged by the sender's own `SelectiveRepeatARQ::isToneBurstAckPlausible`, every field compared): **0 wrong ACKs in
+24,000 trials** (2000 a cell; 200 ms rung AWGN -15/-14/-13 dB at spans 1-3, Good -13/-12, Moderate -12/-11; 100 ms AWGN
+-12), success 59-99 %. 95 % bound: below 1.25e-4 per ACK at the 200 ms rung's edge, the rung only MC-DPSK sessions under
+~-8 dB key. The sweep's three would all fail production's test (mask bits beyond the frames in flight). Kept open, P3:
+a wrong ACK that claims an undecoded frame loses data, and nothing but the ARQ's support test stands behind CRC-12.
+**If it is ever seen:** a soft-decision acceptance test (the decoded codeword's likelihood against the next best, or
+a per-attempt budget like the H0 floor's) in place of a fixed CRC count. Re-measure: `monitor_prod` (the mode prints
+each wrong ACK classified hazard / under-ack / wrong command).
 
 ### BUG-TURN-TOKEN-LOST-IN-FADES (open, 2026-12-07; was BUG-LIGHT-TURNOVER-UNHEARD-AT-LOW-SNR, misdiagnosed) — P2 (TNC turn changes, ITU Good 5 dB): an OFDM turn token is lost when its one codeword lands in a fade
 
