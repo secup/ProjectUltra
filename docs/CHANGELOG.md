@@ -13,6 +13,22 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: The TNC reports the session SNR to its host (BUG-TNC-SN-NEVER-POSTED, fixed)
+
+**What was broken.** A host on `ultra_tnc` never received an `SN` line: no code called `postModemSNR` (BITRATE and
+BUFFER were posted, SNR never), and `TNCSession::onModemSNR` additionally waited for `CHAT ON`, which a mail client in
+P2P mode never sends. The client's session summary read "Average SNR: 0.0 dB" on every session.
+
+**What changed.** `tools/ultra_tnc.cpp`: the `after_rx_data` hook reports `selectOperatorSNRDisplay(modem.getStats(),
+true)` - the operator in-band SNR the GUI shows while connected (OFDM decode SNR, else the physical in-band reading,
+MC-DPSK's data-aided) - to `TNCBridge::reportOperatorSnr` (new, `src/tnc/tnc_bridge.{hpp,cpp}`): CONNECTED only, one
+post per 0.1 dB change through `snapshotEventSink()->postModemSNR`, the BITRATE path; reset at DISCONNECTED / peer
+close; `getCurrentSNR_db` (the `SN` query) answers the reported value inside a session. `src/tnc/tnc_session.cpp`:
+`onModemSNR` emits whenever CONNECTED (CHAT no longer gates SN). `docs/TNC_INTERFACE.md`: SN documented.
+
+**Verification.** CTests `TNCBridge`, `TNCSession` (new cases; "CHAT OFF suppresses later SNR events" became "CHAT OFF
+leaves SNR events on"). Real mail client on Windows over OTASim, AWGN, 7.3 Hz CFO, seed 42: gate kept 0.0 dB (0 SN
+lines); fixed 17.2/17.8 dB at a 20 dB dial, 8.3/8.4 dB at 10 dB, transfers PASS.
 ## 2026-12-08: test: MonitorTraffic's one-save-at-a-time check raced its own save (CI flake)
 
 **What was broken.** `test_monitor_traffic.cpp` `testLogFile` checked `!start(second) || !busy()`. A first save

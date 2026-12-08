@@ -3,6 +3,24 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-TNC-SN-NEVER-POSTED (FIXED 2026-12-08; found driving a Windows mail client over `ultra_tnc`) — P2 (TNC host interface): the host never heard an SN line, so a client's session SNR read 0.0 dB
+A mail client in P2P mode over `ultra_tnc` showed "Average SNR: 0.0 dB" on every session (AWGN / Good / Moderate / Poor 5-15 dB, 4 and 20 KB). Two gaps, either one
+enough: (1) nothing called `TNCBridgeEventSink::postModemSNR` - the
+bridge posted BITRATE and BUFFER but never SNR, so `TNCSession::onModemSNR` never ran; (2) `onModemSNR` emitted only
+after `CHAT ON` (from the Phase-1 scaffold, no documented reason; `docs/TNC_INTERFACE.md` gives SN no gate), and the
+client never sends CHAT - nor polls `SN` (its whole command set in the TNC log: MYCALL, LISTEN, BW2300, PUBLIC, P2P,
+CWID, COMPRESSION, RETRIES, CONNECT, DISCONNECT). The `SN` query answered the protocol's last stored reading, which may
+be a non-physical source.
+**FIXED:** every decoded frame in a session reports the operator in-band SNR the GUI shows
+(`selectOperatorSNRDisplay(getStats(), connected)`: OFDM's decode SNR, else the frame's physical in-band reading -
+MC-DPSK's data-aided one; 3 kHz reference, no offset, without the GUI meter's display smoothing) from the TNC's
+`after_rx_data` hook (`tools/ultra_tnc.cpp`) to `TNCBridge::reportOperatorSnr` (`tnc_bridge.cpp`), posted like BITRATE:
+the same thread (the receive callback), `snapshotEventSink`, CONNECTED only, one line per 0.1 dB change, cleared at
+DISCONNECTED and the peer's close. `onModemSNR` emits while CONNECTED whatever CHAT says. The `SN` query answers the
+session's reported value. Real client, AWGN with 7.3 Hz CFO, 4 KB attachment, seed 42 (Windows): CHAT gate kept, 15 dB -
+0 SN lines, client 0.0 dB; gate removed - 20 dB dial: 9 / 11 SN lines (13.2-19.5 dB), client Average SNR 17.2 / 17.8 dB;
+10 dB dial: 8 / 9 lines (4.1-9.9), client 8.3 / 8.4 dB; all three transfers PASS byte-exact. CTests `TNCBridge` ("operator
+SNR reaches the host as SN while CONNECTED...") and `TNCSession` ("SNR event emits while CONNECTED without CHAT ON").
 ### BUG-TONE-ACK-CROSS-RUNG-ALIAS (FIXED 2026-12-08; found measuring the noise-reference fix) — P2 (silent false ACK): a slower tone ACK read at a faster rung passed as a valid ACK
 The Costas sweep scored a preamble by the energy at the pattern's tones only, so a slower ACK read at a faster
 rung (at most three distinct tones under the four preamble reads) cleared any noise-referenced floor, and 1 in

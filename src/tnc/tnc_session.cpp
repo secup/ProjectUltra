@@ -447,7 +447,10 @@ void TNCSession::onModemBufferLevel(int bytes) {
 
 void TNCSession::onModemSNR(float db) {
     last_snr_db_ = db;
-    if (chat_enabled_ && state_ == State::CONNECTED) {
+    // Every connected session reports its SNR, as it reports BITRATE: a host that never sends
+    // CHAT ON (the mail client does not) heard no SN at all (BUG-TNC-SN-NEVER-POSTED). CHAT stays
+    // a mode flag with no gate on SN.
+    if (state_ == State::CONNECTED) {
         emitSN(db);
     }
 }

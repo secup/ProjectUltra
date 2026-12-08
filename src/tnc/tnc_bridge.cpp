@@ -745,6 +745,12 @@ int TNCBridge::getTxBacklogBytes() const {
 }
 
 int TNCBridge::getCurrentSNR_db() const {
+    // In a session: the operator SNR last reported (the value SN carries). Otherwise the
+    // protocol's last measurement.
+    const int tenths = operator_snr_tenths_.load(std::memory_order_acquire);
+    if (tenths != kNoOperatorSnr) {
+        return static_cast<int>(std::lround(tenths / 10.0));
+    }
     const float snr = engine_.getMeasuredSNR();
     if (!std::isfinite(snr)) {
         return 0;
@@ -755,6 +761,24 @@ int TNCBridge::getCurrentSNR_db() const {
 int TNCBridge::getCurrentBitrate_bps() const {
     const int session = session_rate_bps_.load(std::memory_order_acquire);
     return session > 0 ? session : bitrateEstimate(engine_.getNegotiatedMode());
+}
+
+void TNCBridge::reportOperatorSnr(float db) {
+    if (!std::isfinite(db)) {
+        return;
+    }
+    // Outside a session the reading is not the link's: neither reported nor kept.
+    if (state_.load(std::memory_order_acquire) != State::CONNECTED) {
+        return;
+    }
+    // One line per change at SN's resolution (0.1 dB), the way BITRATE reports a rung change.
+    const int tenths = static_cast<int>(std::lround(db * 10.0f));
+    if (operator_snr_tenths_.exchange(tenths, std::memory_order_acq_rel) == tenths) {
+        return;
+    }
+    if (auto sink = snapshotEventSink()) {
+        sink->postModemSNR(static_cast<float>(tenths) / 10.0f);
+    }
 }
 
 void TNCBridge::reportSessionDataRate(int bps) {
@@ -931,6 +955,7 @@ void TNCBridge::onConnectionChanged(protocol::ConnectionState state, const std::
         if (state == protocol::ConnectionState::DISCONNECTED) {
             inbound_pending_ = false;
             session_rate_bps_.store(0, std::memory_order_release);
+            operator_snr_tenths_.store(kNoOperatorSnr, std::memory_order_release);
         }
     }
     // Inbound = we didn't initiate. Detect this from the prior TNC state:
@@ -1103,6 +1128,7 @@ void TNCBridge::onPeerClosed() {
         std::lock_guard<std::mutex> lock(state_mutex_);
         inbound_pending_ = false;
         session_rate_bps_.store(0, std::memory_order_release);
+        operator_snr_tenths_.store(kNoOperatorSnr, std::memory_order_release);
     }
     if (auto sink = snapshotEventSink()) {
         sink->postModemDisconnected();

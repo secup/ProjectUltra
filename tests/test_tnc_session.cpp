@@ -711,11 +711,18 @@ int main() {
         h.session.onModemBufferLevel(0);
         expectLines(h, {"BUFFER 0\r"});
     });
-    runner.run("SNR event is ignored until CHAT ON and CONNECTED", [] {
+    runner.run("SNR event is ignored outside a session", [] {
         Harness h;
-        enterConnected(h);
         h.session.onModemSNR(7.5f);
         expectNoLines(h);
+    });
+    // BUG-TNC-SN-NEVER-POSTED: SN waited for CHAT ON, which the mail client never sends.
+    runner.run("SNR event emits while CONNECTED without CHAT ON", [] {
+        Harness h;
+        enterConnected(h);
+        h.clear();
+        h.session.onModemSNR(7.5f);
+        expectLines(h, {"SN 7.5\r"});
     });
     runner.run("SNR event emits with CHAT ON while CONNECTED", [] {
         Harness h;
@@ -1122,14 +1129,14 @@ int main() {
         h.session.handleControlLine("CHAT ON");
         expectLines(h, {"OK\r"});
     });
-    runner.run("CHAT OFF suppresses later SNR events", [] {
+    runner.run("CHAT OFF leaves SNR events on (CHAT is no SN gate)", [] {
         Harness h;
         enterConnected(h);
         h.session.handleControlLine("CHAT ON");
         h.session.handleControlLine("CHAT OFF");
         h.clear();
         h.session.onModemSNR(9.5f);
-        expectNoLines(h);
+        expectLines(h, {"SN 9.5\r"});
     });
     runner.run("P2P SESSION is OK", [] {
         Harness h;

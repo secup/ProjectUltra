@@ -908,8 +908,16 @@ private:
         // The TNC's own reaction to a decoded frame: success telemetry (frame.rx). StationCore
         // feeds the tone-ACK staircase first.
         ultra::gui::ModemProtocolFrontendHooks hooks;
-        hooks.after_rx_data = [](const Bytes& data, float snr_db, float fading,
-                                 ultra::SNRSource snr_source, bool used_for_quality) {
+        hooks.after_rx_data = [this](const Bytes& data, float snr_db, float fading,
+                                     ultra::SNRSource snr_source, bool used_for_quality) {
+            // The host's SN: the operator in-band SNR the GUI shows while connected (OFDM's
+            // decode SNR, else the frame's physical in-band reading - MC-DPSK's data-aided one).
+            // The bridge reports it only inside a session. BUG-TNC-SN-NEVER-POSTED.
+            const auto operator_snr =
+                ultra::gui::selectOperatorSNRDisplay(modem_.getStats(), /*prefer_ofdm=*/true);
+            if (operator_snr.valid) {
+                bridge_.reportOperatorSnr(operator_snr.snr_db);
+            }
             // fading is NaN when the decoder measured none: JSON null, not "nan".
             char fading_json[16];
             if (std::isfinite(fading)) {

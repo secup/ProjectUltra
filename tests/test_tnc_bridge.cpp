@@ -1,6 +1,7 @@
 #include "gui/audio_engine.hpp"
 #include "tnc/tnc_bridge.hpp"
 
+#include <cmath>
 #include <functional>
 #include <iostream>
 #include <limits>
@@ -494,6 +495,30 @@ int main() {
         expect(h.sink.connected.size() == 1, "connected event not posted");
         expect(h.sink.connected[0].src == "VK2B", "inbound: src should be peer (initiator)");
         expect(h.sink.connected[0].dst == "VK2A", "inbound: dst should be us (responder)");
+    });
+
+    // BUG-TNC-SN-NEVER-POSTED: the host never heard an SN line; a client averaged 0.0 dB.
+    runner.run("operator SNR reaches the host as SN while CONNECTED, once per 0.1 dB change", [] {
+        Harness h;
+        h.bridge.setMyCall({"VK2A"});
+        h.bridge.start();
+        h.bridge.reportOperatorSnr(9.0f);  // before the session: not the link's reading
+        expect(h.sink.snr.empty(), "no SN before CONNECTED");
+        h.bridge.startConnect("VK2A", "VK2B");
+        h.engine.emitConnection(ConnectionState::CONNECTED, "VK2B");
+        h.bridge.reportOperatorSnr(14.26f);
+        h.bridge.reportOperatorSnr(14.31f);  // same 0.1 dB step: no second line
+        h.bridge.reportOperatorSnr(std::numeric_limits<float>::quiet_NaN());
+        h.bridge.reportOperatorSnr(11.0f);
+        expect(h.sink.snr.size() == 2, "one SN per change");
+        expect(std::fabs(h.sink.snr[0] - 14.3f) < 1e-4f && std::fabs(h.sink.snr[1] - 11.0f) < 1e-4f,
+               "SN carries the operator SNR at 0.1 dB");
+        expect(h.bridge.getCurrentSNR_db() == 11, "the SN query answers the reported SNR");
+        h.engine.emitConnection(ConnectionState::DISCONNECTED, "Remote disconnected");
+        h.engine.measured_snr = 3.0f;
+        expect(h.bridge.getCurrentSNR_db() == 3, "after the session the query is the protocol's");
+        h.bridge.reportOperatorSnr(11.0f);
+        expect(h.sink.snr.size() == 2, "no SN after DISCONNECTED");
     });
 
     runner.run("ProtocolEngine disconnected callback posts modem disconnected", [] {

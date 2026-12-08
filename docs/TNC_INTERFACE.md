@@ -88,6 +88,10 @@ started in OFDM (BUG-TNC-BW-FORCES-OFDM). `BITRATE` reports the session rung's i
 `CONNECTED` and again whenever the rung changes; `STATS bps` is the same number. Until
 2026-11-23 it was the bandwidth's nominal OFDM rate whatever the session ran.
 
+`SN x.x` reports the operator in-band SNR (3 kHz reference, the value the GUI shows) of each
+decoded frame while CONNECTED, one line per 0.1 dB change, whatever `CHAT` says; the `SN` query answers the
+same value. Until 2026-12-08 the host heard no SN line at all (BUG-TNC-SN-NEVER-POSTED).
+
 Binary payload bytes are sent on the data port while connected. Received
 ProtocolEngine binary payloads are emitted on the data port.
 

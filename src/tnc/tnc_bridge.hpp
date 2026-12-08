@@ -1,6 +1,8 @@
 #pragma once
 
 #include "modem_adapter.hpp"
+
+#include <limits>
 #include "protocol/protocol_engine.hpp"
 
 #include <atomic>
@@ -165,6 +167,9 @@ public:
     int getCurrentBitrate_bps() const override;
     // The data rung changed: report its information rate to the host (BITRATE) and to STATS.
     void reportSessionDataRate(int bps);
+    // A frame decoded: the operator in-band SNR the GUI shows for it (selectOperatorSNRDisplay,
+    // 3 kHz reference) goes to the host as SN while CONNECTED, and answers the SN query.
+    void reportOperatorSnr(float db);
     State getState() const override;
     ModemStats getStats() const override;
 
@@ -243,6 +248,9 @@ private:
     std::atomic<bool> ptt_active_{false};
     // The session rung's information rate (connection_policy::sessionDataRateBps), 0 outside one.
     std::atomic<int> session_rate_bps_{0};
+    // The last operator SNR reported in this session, in 0.1 dB; kNoOperatorSnr outside one.
+    static constexpr int kNoOperatorSnr = std::numeric_limits<int>::min();
+    std::atomic<int> operator_snr_tenths_{kNoOperatorSnr};
     // A received block failed its integrity check: the session ends from tick() (the file
     // callback runs under the engine lock). BUG-TNC-FAILED-BLOCK-SILENT.
     std::atomic<bool> failed_receive_disconnect_{false};
