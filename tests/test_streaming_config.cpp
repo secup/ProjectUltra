@@ -515,6 +515,92 @@ void test_failed_frame_retried_at_its_pilot_cfo_reading() {
           "an uncertified 5.3 Hz the LTS pair cannot correct: the same");
 }
 
+// BUG-FAILED-FRAME-CFO-LATCH: a lone OFDM frame that fails its CRC leaves the CFO tracker as it
+// found it. The receiver holds 9.7 Hz (uncertified) on a 7.3 Hz link at AWGN 20 dB, so the frame's
+// LTS pair reads the 2.4 Hz and its pilots walk the tracker toward 7.3 Hz. A frame whose second
+// data half is another frame's (same preamble and LTS, confident wrong bits) fails its CRC: its
+// walk must be undone, while the intact frame's CRC pass keeps it. Before the fix a failed frame's
+// walk stayed and became the next frame's prior (TNC AWGN 3 dB: one 3.5-sigma LTS pair walked a
+// correct 7.30 Hz to 5.30 Hz and seven resends failed there).
+float trackedAfterLoneFrame(const std::vector<float>& tx, float link_cfo_hz, float held_cfo_hz,
+                            const Bytes& expected, bool& decoded) {
+    constexpr Modulation kMod = Modulation::QPSK;
+    constexpr CodeRate kRate = CodeRate::R1_4;
+    auto cfg = makeOFDMConfig(kMod, kRate);
+    cfg.pilot_spacing = ofdm_link_adaptation::recommendedPilotSpacing(kMod, kRate);
+    StreamingDecoder decoder;
+    decoder.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP, cfg, kMod, kRate);
+    decoder.setFixedFrameCodewords(4);
+    decoder.applyPendingConfigForTesting();
+    decoder.setKnownCFO(held_cfo_hz);
+    decoder.expectFullOFDMAnchorOnce();
+    ota_channel_core::SimulatedChannel channel;
+    channel.setSeed(31);
+    channel.configure(20.0f, ota_channel_core::ChannelType::AWGN);
+    channel.setTxCFO(link_cfo_hz);
+    constexpr size_t kChunk = 4800;
+    for (size_t fed = 0; fed < 9600; fed += kChunk) {
+        auto rx = channel.receiveForB(kChunk);
+        decoder.feedAudio(rx.data(), rx.size());
+        decoder.processBuffer();
+    }
+    channel.transmitFromA(tx);
+    decoded = false;
+    for (size_t fed = 0; fed < tx.size() + 12 * kChunk; fed += kChunk) {
+        auto rx = channel.receiveForB(kChunk);
+        decoder.feedAudio(rx.data(), rx.size());
+        decoder.processBuffer();
+        while (decoder.hasFrame()) {
+            const auto r = decoder.getFrame();
+            if (r.success && r.frame_data == expected) decoded = true;
+        }
+    }
+    return decoder.getLastCFO();
+}
+
+void test_failed_frame_leaves_cfo_tracker_as_found() {
+    constexpr Modulation kMod = Modulation::QPSK;
+    constexpr CodeRate kRate = CodeRate::R1_4;
+    auto cfg = makeOFDMConfig(kMod, kRate);
+    cfg.pilot_spacing = ofdm_link_adaptation::recommendedPilotSpacing(kMod, kRate);
+    StreamingEncoder encoder;
+    encoder.setMode(protocol::WaveformMode::OFDM_CHIRP);
+    encoder.setOFDMConfig(cfg);
+    encoder.setDataMode(kMod, kRate);
+    encoder.setFixedFrameCodewords(4);
+    auto frameBytes = [&](uint16_t seq, uint8_t fill) {
+        return protocol::v2::makeFixedDataFrame("ALPHA", "BRAVO", seq, Bytes(20, fill), kRate, 4)
+            .serialize();
+    };
+    const Bytes a = frameBytes(200, 0x5A);
+    const std::vector<float> tx_a = encoder.encodeFrame(a);
+    const std::vector<float> tx_b = encoder.encodeFrame(frameBytes(201, 0xA5));
+    CHECK(tx_a.size() == tx_b.size(), "two frames of one geometry have one length");
+    size_t data_start = 0;
+    while (data_start < tx_a.size() && tx_a[data_start] == tx_b[data_start]) ++data_start;
+    CHECK(data_start > tx_a.size() / 2 && data_start < tx_a.size(),
+          "the frames share their anchor and LTS, and differ in their data");
+    std::vector<float> spliced = tx_a;
+    const size_t cut = data_start + (tx_a.size() - data_start) / 2;
+    std::copy(tx_b.begin() + static_cast<std::ptrdiff_t>(cut), tx_b.end(),
+              spliced.begin() + static_cast<std::ptrdiff_t>(cut));
+
+    constexpr float kLink = 7.3f;
+    constexpr float kHeld = 9.7f;
+    bool intact_ok = false;
+    bool spliced_ok = false;
+    const float after_pass = trackedAfterLoneFrame(tx_a, kLink, kHeld, a, intact_ok);
+    const float after_fail = trackedAfterLoneFrame(spliced, kLink, kHeld, a, spliced_ok);
+    std::cout << "  held 9.7 Hz on a 7.3 Hz link: intact frame " << (intact_ok ? "decoded" : "FAILED")
+              << ", tracker " << after_pass << " Hz; spliced frame "
+              << (spliced_ok ? "decoded" : "failed") << ", tracker " << after_fail << " Hz\n";
+    CHECK(intact_ok && after_pass < kHeld - 1.0f,
+          "a CRC pass keeps the frame's pilot walk toward the link's CFO");
+    CHECK(!spliced_ok, "the spliced frame fails its CRC");
+    CHECK(std::abs(after_fail - kHeld) < 0.01f,
+          "a failed frame leaves the tracker at the value it found");
+}
+
 void test_per_request_full_anchor_matches_descriptor_and_phy() {
     constexpr Modulation kMod = Modulation::QPSK;
     constexpr CodeRate kRate = CodeRate::R3_4;
@@ -1492,6 +1578,7 @@ int main() {
     test_group_evm_requires_complete_coverage_and_includes_tail();
     test_certified_cfo_step_adopted_only_on_crc_pass();
     test_failed_frame_retried_at_its_pilot_cfo_reading();
+    test_failed_frame_leaves_cfo_tracker_as_found();
 
     if (tests_failed != 0) {
         std::cout << "StreamingConfig: " << (tests_run - tests_failed)

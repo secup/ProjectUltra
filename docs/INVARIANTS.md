@@ -253,6 +253,20 @@ corrected its clock, an operator's clarifier, another transmitter). `CFOTracker`
   steps a 2 Hz error that fails a QPSK R1/4 frame, while the frame's pilots read it to +-0.05 Hz
   (measure_ack_fer data4_full, AWGN 3 dB, 5.3 Hz held on a 7.3 Hz link: 3 -> 42 of 60 frames
   certified, 8 -> 45 uncertified; the right CFO held: 57 of 60, no re-demodulation).
+- **a failed lone OFDM frame leaves the tracker as it found it (2026-12-08,
+  BUG-FAILED-FRAME-CFO-LATCH):** a frame's pilot feedback (`feedBackOfdmPilotCfo`: its LTS-corrected
+  CFO, clamped to a 2 Hz step) moves the tracker before its CRC is known. When a connected OFDM frame
+  then fails - after every retry, the pilot-slope one included - the tracker's value and established
+  flag return to the state before the frame's first feedback (`StreamingDecoder::noteFrameCfoWalkStart`
+  / `undoFailedFrameCfoWalk`, `CFOTracker::restoreWalk`; certificate, session reference and chirp pool
+  untouched - the feedback does not set them). The snapshot is keyed on the frame's sync position, so a
+  CW0 peek and its escalated decode are one frame. A frame that decodes keeps its walk. The lone-frame
+  analogue of a 0/N burst group's rollback (`CFOTracker::applyBurstDecodeOutcome`). Why: a failed frame
+  proves nothing about the CFO, and at low SNR the LTS correction that moved it is mostly noise - in the
+  TNC logs (true CFO known) 9 of 9 corrections that passed the significance test on AWGN 3 / Good 5 /
+  Good 10 dB moved the CFO 2-6 Hz away from the truth (|z| 3-5.5), while on Moderate/Poor 581 read real
+  chirp phantoms (rms z 1.0). Kept, the walk was the next frame's prior: a Good 5 dB station walked
+  -6.80 -> -8.80 -> -10.80 Hz on two failed frames and 7 later frames were acquired off the link's -7.3 Hz.
 
 **Why:** the drift clamp latched the first established CFO for good. Its trust test (correlation
 >= 0.85) is a simulator-SNR threshold: on air chirps lock at 0.36-0.6 at -6 to +2 dB, so no real

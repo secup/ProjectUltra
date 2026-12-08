@@ -1693,6 +1693,7 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     // the pilot-refined mark, so the first anchor after a decoder reset keeps cold
     // chirp trust.
     cfo_tracker_.reset();
+    cfo_walk_frame_abs_ = std::numeric_limits<size_t>::max();
     tone_ack_offset_hz_ = std::numeric_limits<float>::quiet_NaN();
     last_fading_index_.store(0.0f);
     last_fading_index_valid_.store(false);

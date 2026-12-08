@@ -1149,6 +1149,10 @@ private:
     // pilots' common-phase slope, when that slope is significant and as fine as the LTS pair (NaN
     // otherwise). Its re-demodulation holds the LTS stage (cfo_prior_held_for_redemod_).
     float frameCpeCfoHypothesisHz() const;
+    // BUG-FAILED-FRAME-CFO-LATCH: the tracker as a lone OFDM frame found it (taken at its first pilot
+    // feedback), put back when the frame fails its CRC.
+    void noteFrameCfoWalkStart(const FrameDecodeAttempt& ctx);
+    void undoFailedFrameCfoWalk(const FrameDecodeAttempt& ctx);
     void adoptCrcProvenCfoStep(float step_cfo_hz, float held_cfo_hz, const char* frame_kind,
                                const char* reading_kind = "LTS");
     void recordSyncRecoveryStats(uint64_t recovery_attempts, bool recovered, int recovered_delta);
@@ -2021,6 +2025,10 @@ private:
     uint32_t cfo_step_redecodes_ = 0;
     // recoverFrameAtCfoStep at a pilot-slope hypothesis: the LTS stage starts from a held prior.
     bool cfo_prior_held_for_redemod_ = false;
+    // The tracker before the pilot feedback of the frame synced at cfo_walk_frame_abs_ (SIZE_MAX:
+    // none). Kept across the frame's CW0 peek and full decode; cleared at its outcome and at sync.
+    sync::CFOTracker::State cfo_before_frame_walk_{};
+    size_t cfo_walk_frame_abs_ = std::numeric_limits<size_t>::max();
     uint32_t cfo_steps_adopted_ = 0;
     // The pinned second descriptor decode (INV-DESC-KNOWN-001). Always on; a test switches it
     // off to measure what the rescue recovers.

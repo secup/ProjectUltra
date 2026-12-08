@@ -79,6 +79,9 @@ results; see docs/CHANGELOG.md):
 - A certified CFO moves without a chirp only on a CRC pass: a frame that fails at it, whose own LTS
   reading the prior cannot explain, is demodulated once more at that reading, and only its CRC adopts the
   step (`lts_cfo::stepHypothesisHz`, INV-CFO-007; a 4 Hz step killed every 500 Hz session until 2026-12-05)
+- A connected OFDM frame that fails its CRC leaves the tracker as its pilot feedback found it
+  (`undoFailedFrameCfoWalk`, the lone-frame form of a 0/N group's rollback): at low SNR the LTS
+  correction that moved it is mostly noise, and kept it was the next frame's prior (BUG-FAILED-FRAME-CFO-LATCH)
 - A burst that proves nothing never resets the CFO to 0 Hz: without a certificate the tracker
   restores the handshake's dual-chirp CFO (session reference, INV-CFO-006). 0 Hz on a 7 Hz link is
   beyond the LTS correction's phantom bound (CP/(2 kappa): 4.8 Hz wideband, 2.0 Hz at 500 Hz) and killed the link (BUG-CFO-REVOKE-TO-ZERO)

@@ -3,6 +3,36 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-FAILED-FRAME-CFO-LATCH (FIXED 2026-12-08; found in the TNC A/B tsw22) — P3 (OFDM receive): a frame that failed its CRC moved the tracked CFO, and the retries were demodulated there
+TNC `short`, AWGN 3 dB, seed 45 (tsw22, BRAVO's dual-listen OFDM decoder, true CFO +7.3 Hz): a lone full-anchor
+DATA frame's chirp read 7.30 Hz; one LTS reading of -4.81 Hz (coherence 0.50, sigma 1.36 Hz: 3.5 sigma, inside the
+phantom bound) corrected the uncertified prior to 3.42 Hz; the frame's own common-phase slope then read +4.22 +- 0.23
+Hz (true CFO 7.64 Hz), but the feedback (`StreamingDecoder::feedBackOfdmPilotCfo`, streaming_ofdm_decode.cpp:2522)
+stores `estimatedCFO()` - the LTS-corrected 3.42 Hz, clamped to a 2 Hz step: 5.30 Hz. The frame failed its CRC and
+nothing took the step back: the burst path reconciles the tracker with the LDPC outcome
+(`CFOTracker::applyBurstDecodeOutcome`: a 0/N group rolls back to the certified value or the session reference), the
+classic lone-frame path does not. The next seven resends were acquired by frame structure at "known 5.3" (each read a
++1.8..+2.9 Hz residual) and rejected as false locks; the link was silent 66 s until the waveform follow crossed to
+MC-DPSK (+160 s for the run). One latch in 848 station logs (tsw21/tsw22).
+**UPDATE 2026-12-08 (the measurement link fixed):** a failed lone data frame with no LTS step is demodulated once
+more at its pilots' common-phase slope reading, the LTS stage held, and only that CRC moves the CFO
+(`frameCpeCfoHypothesisHz`, INV-CFO-007; measure_ack_fer AWGN 3 dB, 5.3 Hz held on 7.3: 3 -> 42 of 60 certified,
+8 -> 45 uncertified). The incident's first frame read +2.00 +- 0.05 Hz over 28 symbols at 5.30 Hz: that hypothesis is
+7.30 Hz. The walk link was then open: a frame whose retry also failed left its pilot walk in the tracker.
+**FIXED 2026-12-08 (the walk link):** a connected OFDM frame that fails its CRC (after its retries) leaves the
+tracker's value and established flag as its first pilot feedback found them (`noteFrameCfoWalkStart` /
+`undoFailedFrameCfoWalk`, streaming_ofdm_decode.cpp:2979 / :2993; `CFOTracker::restoreWalk`, cfo_tracker.hpp:291) -
+the lone-frame form of the 0/N group rollback. Audit of the TNC logs (true CFO known): on AWGN 3 / Good 5 / Good 10
+dB every LTS correction that passed the significance test (9 of 9) moved the CFO 2-6 Hz away from the truth; on
+Moderate/Poor 581 read real chirp phantoms (rms z 1.0). TNC A/B tsw24 (90 runs per arm against ce124fc5): 90/90 PASS
+both, -0.3 %; the base arm's one latch (Good 5 dB, ALPHA -6.80 -> -8.80 -> -10.80 Hz over two failed frames, 7 later
+frames acquired there) is that walk; the new arm drew no such reading (5 walks undone, all Poor 15 dB, neutral).
+CTest `StreamingConfig` `test_failed_frame_leaves_cfo_tracker_as_found` (fails at 7.7 Hz without the fix).
+**Watch:** the weak-LLR false-lock screen still drops a frame demodulated at a wrong held CFO before any retry (the
+incident's resends: `|llr|_avg=0.51`); with both links fixed a failed frame no longer leaves a wrong CFO behind, and
+the new arm of tsw24 (180 station logs) never held one more than 1 Hz off the truth, so the screen had nothing to
+drop. Reopen if a wrong held CFO from another source (a chirp phantom at low SNR) meets it.
+
 ### BUG-TEARDOWN-ACK-SEQ-ONLY (FIXED 2026-12-08, latent; found fixing BUG-MONITOR-MISSED-DISCONNECT-NO-END) — P4 (station): a SACK at base 0xFFFF would read as the close's ACK
 A selective ACK's seq is its cumulative base `rx_base - 1`: 0xFFFF while the receiver has nothing in order in its
 epoch (`SelectiveRepeatARQ::sendSack`, selective_repeat_arq.cpp:1796), the same header as the DISCONNECT's ACK. The

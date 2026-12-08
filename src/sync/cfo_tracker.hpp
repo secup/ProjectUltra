@@ -284,6 +284,15 @@ public:
         s.pending_step_cfo = pending_step_cfo_;
         return s;
     }
+    // Undo a frame's pilot walk: the tracked value, and whether it is established, as `before` held
+    // them. A frame that failed its CRC proves nothing about the CFO (INV-CFO-007), so what its LTS
+    // pair and pilots read must not become the next frame's prior (BUG-FAILED-FRAME-CFO-LATCH). The
+    // certificate, the session reference, the chirp readings and a pending step stay as they are.
+    void restoreWalk(const State& before) {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        cfo_.store(before.cfo);
+        established_.store(before.established);
+    }
     void restore(const State& s) {
         std::lock_guard<std::mutex> lock(state_mutex_);
         cfo_.store(s.cfo);

@@ -464,6 +464,7 @@ void StreamingDecoder::decodeCurrentFrame() {
     }
 
     if (ctx.is_ofdm && !ctx.result_ready && !rungTrialHoldsCfoFeedback()) {
+        noteFrameCfoWalkStart(ctx);
         feedBackOfdmPilotCfo();
     }
 
@@ -488,6 +489,7 @@ void StreamingDecoder::decodeCurrentFrame() {
     recoverOfdmSmallControlFrame(ctx);
     recoverFrameAtNearbySync(ctx);
     recoverFrameAtCfoStep(ctx);
+    undoFailedFrameCfoWalk(ctx);
     if (emitPingAfterFailedDecode(ctx)) {
         return;
     }
@@ -2972,6 +2974,34 @@ float StreamingDecoder::frameCfoStepHypothesisHz() const {
 // a data frame's feedback stores the LTS-corrected value without it: one 3.5-sigma LTS pair moved a
 // chirp-confirmed 7.30 Hz to 3.42 Hz while the frame's pilots read +4.22 +- 0.23 Hz over it, and
 // the resends failed at the 5.30 Hz it left (TNC AWGN 3 dB, 66 s silent).
+// BUG-FAILED-FRAME-CFO-LATCH: the tracker as this frame found it, taken once per frame (an
+// escalated frame feeds its pilots back at its CW0 peek and again at its full decode).
+void StreamingDecoder::noteFrameCfoWalkStart(const FrameDecodeAttempt& ctx) {
+    if (cfo_walk_frame_abs_ == ctx.frame_sync_abs) return;
+    cfo_before_frame_walk_ = cfo_tracker_.state();
+    cfo_walk_frame_abs_ = ctx.frame_sync_abs;
+}
+
+// A connected lone OFDM frame that failed its CRC - at the CFO it ran at and at any step hypothesis
+// - leaves the tracker as it found it: its pilot walk proves nothing (INV-CFO-007, a CFO moves
+// without a chirp only on a CRC pass). A 0/N burst group is reconciled the same way
+// (applyBurstDecodeOutcome); a lone frame goes back to the value it was demodulated at, which its
+// sync (chirp, structure or warm window) acquired, and a warm certificate stays warm. Before, the
+// walk became the next frame's prior: on AWGN and Good every LTS correction applied in 180 TNC
+// station logs was a noise outlier (|z| 3-5.5, 9 of 9 moved the CFO 2-6 Hz from the link's), and
+// one walked a correct 7.30 Hz to 5.30 Hz where seven resends failed (AWGN 3 dB, 66 s).
+void StreamingDecoder::undoFailedFrameCfoWalk(const FrameDecodeAttempt& ctx) {
+    if (cfo_walk_frame_abs_ != ctx.frame_sync_abs) return;
+    cfo_walk_frame_abs_ = std::numeric_limits<size_t>::max();
+    if (!connected_ || !ctx.is_ofdm || !ctx.result_ready || ctx.result.success) return;
+    const float walked = cfo_tracker_.tracked();
+    cfo_tracker_.restoreWalk(cfo_before_frame_walk_);
+    if (std::abs(walked - cfo_before_frame_walk_.cfo) > 0.1f) {
+        LOG_MODEM(INFO, "[%s] CFO walk undone: frame failed, tracker %.2f -> %.2f Hz (as it found it)",
+                  log_prefix_.c_str(), walked, cfo_before_frame_walk_.cfo);
+    }
+}
+
 float StreamingDecoder::frameCpeCfoHypothesisHz() const {
     if (!waveform_ || !connected_ || !protocol::isOFDMMode(mode_)) {
         return std::numeric_limits<float>::quiet_NaN();

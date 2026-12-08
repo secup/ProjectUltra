@@ -13,6 +13,38 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: A failed OFDM frame leaves the CFO tracker as it found it (BUG-FAILED-FRAME-CFO-LATCH, fixed)
+
+**What was broken.** A connected OFDM frame feeds its pilots' CFO to the tracker (`feedBackOfdmPilotCfo`: the
+LTS-corrected `estimatedCFO()`, clamped to a 2 Hz step) before its CRC is known, and a lone frame that then failed
+kept that walk: the next frame was acquired and demodulated at it. The burst path reconciles the tracker with the
+decode outcome (`applyBurstDecodeOutcome`: a 0/N group rolls back); the lone-frame path did not. At low SNR the walk
+is mostly noise: in the TNC logs (true CFO known) every LTS correction that passed the significance test on AWGN 3 /
+Good 5 / Good 10 dB - 9 of 9 - moved the CFO 2-6 Hz away from the truth (|z| 3-5.5); on Moderate/Poor 581
+corrections read real chirp phantoms (rms z 1.0, none worse). TNC A/B tsw24 base arm, Good 5 dB idle_turns seed 45:
+ALPHA's CW0 peek of a frame read an LTS residual of -6.35 Hz (coherence 0.47, sigma 1.44 Hz) on the -7.3 Hz link and
+walked the tracker -6.80 -> -8.80 Hz; the frame failed, the next walked it to -10.80, and 7 later frames were
+acquired there until 59.6 s.
+
+**What changed.** `StreamingDecoder::noteFrameCfoWalkStart` (streaming_ofdm_decode.cpp:2979, called at :467 before
+each pilot feedback) snapshots the tracker once per frame, keyed on its sync position (a CW0 peek and its escalated
+decode are one frame); `undoFailedFrameCfoWalk` (:2993, called at :492 after every retry, the pilot-slope one
+included) restores its value and established flag (`CFOTracker::restoreWalk`, cfo_tracker.hpp:291) when a connected
+OFDM frame failed, logged `CFO walk undone: frame failed, tracker X -> Y Hz (as it found it)`. A decoded frame keeps
+its walk; the certificate, session reference and chirp pool are untouched (the feedback does not set them). A new
+sync (streaming_sync_acquisition.cpp:1352) and `reset()` (streaming_decoder.cpp:1696) drop the snapshot.
+
+**Verification.** CTest `StreamingConfig` `test_failed_frame_leaves_cfo_tracker_as_found` (a lone QPSK R1/4 frame,
+9.7 Hz held on a 7.3 Hz link, AWGN 20 dB: intact it decodes and keeps its walk below 8.7 Hz; with its second half
+spliced from another frame it fails and the tracker reads 9.7 Hz - 7.7 Hz before the fix); 165/165 CTests; replay
+corpus IDENTICAL. TNC A/B tsw24 (seeds 44/45, 5 channels x 9 scenarios, 90 runs per arm against ce124fc5): 90/90
+PASS both, totals 12 592 -> 12 551 s (-0.3 %; AWGN 3 -3.3 %, Good 5 +2.8 %, Good 10 +0.1 %, Moderate 15 +0.7 %,
+Poor 15 -1.9 %). Tracker > 1 Hz off the truth: 1 -> 0 episodes (the base arm's is the one above; the new arm's
+noise drew no such reading, so the pair is not matched - the CTest proves the mechanism). 5 walks undone, all BRAVO
+at Poor 15 dB, where the handshake chirp read a ~12 Hz phantom on the 7.3 Hz link: the undo restored it and the next
+frame's LTS stage corrected it again (demodulated at 7.39 Hz, decoded) - neutral there. No walk was undone at Good
+5 dB, so its +2.8 % is run spread.
+
 ## 2026-12-08: A failed OFDM frame is retried at its pilots' CFO reading (BUG-FAILED-FRAME-CFO-LATCH, partly)
 
 **What was broken.** TNC `short`, AWGN 3 dB, seed 45 (tsw22): BRAVO's chirp read the link's 7.30 Hz; one 2-symbol

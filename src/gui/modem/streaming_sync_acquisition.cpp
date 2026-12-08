@@ -1349,6 +1349,7 @@ void StreamingDecoder::commitSyncLocked(SyncSearchAttempt& ctx) {
     sync_from_structure_anchor_ = ctx.used_structure_anchor;
 
     state_ = DecoderState::SYNC_FOUND;
+    cfo_walk_frame_abs_ = std::numeric_limits<size_t>::max();  // a new frame: its own snapshot
     stampRxSignal();  // sync itself is RX evidence
 
     if (!cfo_tracker_.established() && ctx.sync_result.correlation < CORR_DETECT_THRESHOLD) {

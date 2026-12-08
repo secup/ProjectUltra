@@ -29,28 +29,9 @@ Added 2026-12-07 (after the triage): BUG-PRX-NO-SESSION-OFDM-DATA,
 BUG-TONE-ACK-LOWERED-FLOOR-INERT (P3, NEEDS MEASUREMENT), BUG-CONNECTED-DATAMODE-OVERTAKEN (P3); from the monitor's
 mixed-audio gate: BUG-STALE-GROUP-EATS-LONE-FRAME (P3, NEEDS MEASUREMENT on a station); from the monitor's mid-QSO
 gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3); from file interception: BUG-MONITOR-INTERCEPT-GOOD5-COPY (closed 2026-12-08: the
-monitor's own path, not a defect). Added 2026-12-08: BUG-FAILED-FRAME-CFO-LATCH (P3). Fixed 2026-12-08 (`docs/KNOWN_BUGS_FIXED.md`): BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
+monitor's own path, not a defect). Fixed 2026-12-08 (`docs/KNOWN_BUGS_FIXED.md`): BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION.
-
-### BUG-FAILED-FRAME-CFO-LATCH (open, partly fixed 2026-12-08; found in the TNC A/B tsw22) — P3 (OFDM receive): a frame that failed its CRC moves the tracked CFO, and the retries are demodulated there
-TNC `short`, AWGN 3 dB, seed 45 (tsw22, BRAVO's dual-listen OFDM decoder, true CFO +7.3 Hz): a lone full-anchor
-DATA frame's chirp read 7.30 Hz; one LTS reading of -4.81 Hz (coherence 0.50, sigma 1.36 Hz: 3.5 sigma, inside the
-phantom bound) corrected the uncertified prior to 3.42 Hz; the frame's own common-phase slope then read +4.22 +- 0.23
-Hz (true CFO 7.64 Hz), but the feedback (`StreamingDecoder::feedBackOfdmPilotCfo`, streaming_ofdm_decode.cpp:2512)
-stores `estimatedCFO()` - the LTS-corrected 3.42 Hz, clamped to a 2 Hz step: 5.30 Hz. The frame failed its CRC and
-nothing took the step back: the burst path reconciles the tracker with the LDPC outcome
-(`CFOTracker::applyBurstDecodeOutcome`: a 0/N group rolls back to the certified value or the session reference), the
-classic lone-frame path does not. The next seven resends were acquired by frame structure at "known 5.3" (each read a
-+1.8..+2.9 Hz residual) and rejected as false locks; the link was silent 66 s until the waveform follow crossed to
-MC-DPSK (+160 s for the run). One latch in 848 station logs (tsw21/tsw22).
-**UPDATE 2026-12-08 (the measurement link fixed):** a failed lone data frame with no LTS step is demodulated once
-more at its pilots' common-phase slope reading, the LTS stage held, and only that CRC moves the CFO
-(`frameCpeCfoHypothesisHz`, INV-CFO-007; measure_ack_fer AWGN 3 dB, 5.3 Hz held on 7.3: 3 -> 42 of 60 certified,
-8 -> 45 uncertified). The incident's first frame read +2.00 +- 0.05 Hz over 28 symbols at 5.30 Hz: that hypothesis is
-7.30 Hz. **Still open:** a frame whose retry also fails leaves its pilot walk in the tracker (a classic decode failure
-does not reconcile it as a 0/N group does), and the weak-LLR false-lock screen drops a frame demodulated at a wrong
-CFO before any retry (the incident's resends: `|llr|_avg=0.51`). Both need a TNC/GUI A/B before changing.
 
 ### BUG-MONITOR-MCDPSK-NO-JOIN (open, 2026-12-07; the monitor's mid-QSO gate) — P3 (monitor): an MC-DPSK session is joined only by a frame that names the pair
 A monitor that tunes in on an MC-DPSK session shows almost none of its DATA: corpus cuts 0 of 115 DATA frames after
@@ -71,7 +52,7 @@ measure the converged-wrong-codeword rate on noise and other sessions' audio bef
 The control-first peek's fall-through (`runControlFirstOfdmPeek`) sends a sync-accepted DATA frame to
 `handleUnarmedBurstGroupMember` (a HEADNULL drop, no decode) whenever a descriptor is active
 (`sync_controller_.have_burst_descriptor_`, `streaming_ofdm_decode.cpp:1205-1207`). The readiness path already knows a lock past the declared group's air span is
-"the next turn" (`structureLockInDeclaredGroup`, `streaming_sync_acquisition.cpp:1631`,
+"the next turn" (`structureLockInDeclaredGroup`, `streaming_sync_acquisition.cpp:1636`,
 BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT) but only skips the member wait; the routing does not test the span. A group whose
 members all went unsynced never finalizes (its drops count toward it only when members are found), so the peer's next
 lone frame - a message, a turn's first frame - is eaten. Seen on the monitor (BUG-MONITOR-FOREIGN-DESCRIPTOR: the

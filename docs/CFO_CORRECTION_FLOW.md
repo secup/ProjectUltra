@@ -243,6 +243,14 @@ stages are ESTIMATORS; the tracker owns the cached value and its arbitration. St
   `certifyControlFrameCfo`), so one 3.5-sigma LTS pair moved a chirp-confirmed 7.30 Hz to 3.42 Hz
   while the pilots read +4.22 +- 0.23 Hz over it, and the resends failed at the 5.30 Hz it left (TNC
   AWGN 3 dB: 66 s of resends lost).
+- **A failed lone frame's walk is undone (2026-12-08, BUG-FAILED-FRAME-CFO-LATCH):** a frame's pilot
+  feedback (`feedBackOfdmPilotCfo`) runs before its CRC verdict. When a connected OFDM frame then fails
+  (after its retries), the tracker's value and established flag return to what its first feedback found
+  (`noteFrameCfoWalkStart` / `undoFailedFrameCfoWalk`, `CFOTracker::restoreWalk`), as a 0/N burst group
+  rolls back (`applyBurstDecodeOutcome`); a decoded frame keeps its walk. Why: at low SNR on AWGN/Good an
+  LTS correction that passes the significance test is mostly noise (9 of 9 moved the CFO 2-6 Hz away from
+  the truth in the TNC logs) and, kept, it was the next frame's prior (-6.80 -> -10.80 Hz on a -7.3 Hz
+  link over two failed frames).
 - **Sender side of a step:** an ACK carries no chirp. A CRC-proven tone ACK decoded beyond the
   tracked value's bound re-centres the following ACK searches on its offset
   (`StreamingDecoder::tone_ack_offset_hz_`); an armed ACK window that expired undetected widens the
