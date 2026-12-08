@@ -81,6 +81,21 @@ its preamble's far unlit tones; INV-TONE-ACK-004). **Verified:** monitor bench, 
 26.5 -> 88.5 %, 50 ms -8 dB 37.5 -> 94 %, 100 ms -10 dB 63.7 -> 98.8 %, 200 ms -14 dB 51.7 -> 93.3 %, Good and
 Moderate +4..+12 points at the edges; CTest `noise_reference_ignores_the_ack` (within 7 % of the injected noise
 with the ACK at either end of the tail window). See the CHANGELOG entry of 2026-12-08.
+### BUG-ENCODER-CONTROL-REBUILD-UAF (FIXED 2026-12-08; whole-codebase audit, threading) — P2 (crash): the control waveform was rebuilt on one thread while another encoded a PONG with it
+`ModemEngine::applyControlBandwidth` called `StreamingEncoder::setNarrowbandControl`, which replaces the
+`control_waveform_` unique_ptr (and, in MC-DPSK mode, `waveform_`) under `control_bandwidth_mutex_` only; the
+encoders read them with no lock. The rebuild ran on the thread asking for the bandwidth: the decode thread for a
+heard chirp of the other bandwidth (`setCallNarrowband`), the UI for the expert setting (`setNarrowbandControl`),
+the main thread for its own PING. `transmitPong` (StationCore's PONG, keyed on the decode thread) takes no lock
+before `encodePing`, so a rebuild elsewhere freed the waveform it was encoding with. (`transmitPing` takes that
+mutex right before its encode, which ordered almost every PING against the rebuild - TSan on macOS reported
+nothing for PINGs.) Proof (before the fix): CTest `EncoderRebuildRace` PONG case - Windows Release segmentation
+fault 3/3 (the PING case passes).
+**FIXED:** `setNarrowbandControl` only records the wanted bandwidth (an atomic); every encode entry
+(`encodeFrame`, `encodeFrameLight`, `encodeBurstLight`, `encodePing`, `encodeFrameBytes`,
+`encodeStandaloneFrameBytes`) applies it first (`applyPendingNarrowbandControl`), on the thread about to read the
+waveforms. `EncoderRebuildRace`: 5/5 PASS, both cases.
+
 ### BUG-FILE-LOST-CANCEL-RECEIVER-STUCK (FIXED 2026-12-08; whole-codebase audit) — P2: a lost sender FILE_CANCEL with no next file leaves the receiver RECEIVING, and its own sends never get the turn
 The sender's single FILE_CANCEL (no timer re-send: `armFileCancelReassertion` re-asserts only on stale peer DATA,
 `connection_arq.cpp:548`) is lost and the sender sends no further file. The receiver stays RECEIVING the cancelled

@@ -282,6 +282,14 @@ void StreamingEncoder::setMCDPSKConfig(const MultiCarrierDPSKConfig& config) {
 }
 
 void StreamingEncoder::setNarrowbandControl(bool narrowband) {
+    // Any thread: only recorded. The next encode applies it (applyPendingNarrowbandControl).
+    pending_narrowband_control_.store(narrowband ? 1 : 0, std::memory_order_release);
+}
+
+void StreamingEncoder::applyPendingNarrowbandControl() {
+    const int pending = pending_narrowband_control_.exchange(-1, std::memory_order_acq_rel);
+    if (pending < 0) return;
+    const bool narrowband = pending != 0;
     narrowband_control_ = narrowband;
     if (narrowband) {
         control_waveform_ = WaveformFactory::createNarrowbandMCDPSK(mc_dpsk_config_);
@@ -305,6 +313,7 @@ void StreamingEncoder::setNarrowbandControl(bool narrowband) {
 // ============================================================================
 
 std::vector<float> StreamingEncoder::encodeFrame(const Bytes& frame_data, bool light_preamble) {
+    applyPendingNarrowbandControl();
     last_mcdpsk_chirp_span_ = 0;
     if (!waveform_) {
         LOG_MODEM(ERROR, "[%s] No waveform!", log_prefix_.c_str());
@@ -454,6 +463,7 @@ std::vector<float> StreamingEncoder::encodeFrame(const Bytes& frame_data, bool l
 }
 
 std::vector<float> StreamingEncoder::encodeFrameLight(const Bytes& frame_data) {
+    applyPendingNarrowbandControl();
     last_mcdpsk_chirp_span_ = 0;
     if (force_full_preamble_once_) {
         force_full_preamble_once_ = false;
@@ -534,6 +544,7 @@ std::vector<float> StreamingEncoder::encodeFrameLight(const Bytes& frame_data) {
 // DATA frame may ride a lower rate on the same pilot grid: same air time, more margin. The
 // receiver tries those rates in turn (INV-LONE-RATE-001).
 Bytes StreamingEncoder::encodeStandaloneFrameBytes(const Bytes& frame_data) {
+    applyPendingNarrowbandControl();
     const CodeRate lone_rate = loneDataFrameRate(frame_data);
     if (lone_rate == code_rate_) return encodeFrameBytes(frame_data);
     LOG_MODEM(INFO, "[%s] Lone DATA frame coded at %s (session %s, same pilot grid)",
@@ -570,6 +581,7 @@ CodeRate StreamingEncoder::loneDataFrameRate(const Bytes& tx_data) const {
 std::vector<float> StreamingEncoder::encodeBurstLight(
     const std::vector<Bytes>& frame_data_list,
     BurstAnchorOptions anchor_options) {
+    applyPendingNarrowbandControl();
     last_mcdpsk_chirp_span_ = 0;
     if (frame_data_list.empty()) return {};
     if (!waveform_) {
@@ -881,6 +893,7 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
 }
 
 std::vector<float> StreamingEncoder::encodePing() {
+    applyPendingNarrowbandControl();
     last_mcdpsk_chirp_span_ = 0;
     // PING is just the preamble (chirp) with no data
     // Always use MC-DPSK waveform for PING
@@ -1045,6 +1058,7 @@ int StreamingEncoder::calculateDataCarriers() const {
 }
 
 Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
+    applyPendingNarrowbandControl();
     Bytes tx_data = frame_data;  // Mutable copy for header patching
 
     bool is_ofdm = protocol::isOFDMMode(mode_);

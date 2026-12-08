@@ -268,6 +268,12 @@ private:
     int mc_dpsk_carriers_ = 8;
     MultiCarrierDPSKConfig mc_dpsk_config_ = mc_dpsk_presets::level8();
     bool narrowband_control_ = false;  // Use narrowband MC-DPSK for control/handshake
+    // The control bandwidth asked for (setNarrowbandControl, any thread): -1 none pending, else 0/1.
+    // Applied - the control waveform, and the MC-DPSK main waveform, rebuilt - only at the start of
+    // an encode, on the thread about to read them. A rebuild on the asking thread freed the waveform
+    // a PONG was being encoded with on the decode thread (audit 2026-12-08, test_encoder_rebuild_race).
+    std::atomic<int> pending_narrowband_control_{-1};
+    void applyPendingNarrowbandControl();
 
     uint64_t carrier_mask_ = UINT64_MAX;
     // Enabled only after both peers negotiate PHY_MASK_V1. A local-only

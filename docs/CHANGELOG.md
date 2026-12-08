@@ -195,6 +195,17 @@ the old staircase (`symbolMsForSNR`), so these cases hear every ACK on either de
 the faster rungs the new detector now carries is the follow-up that turns the margin into airtime.
 
 ---
+## 2026-12-08: The encoder applies a control-bandwidth change on the thread that encodes (BUG-ENCODER-CONTROL-REBUILD-UAF, fixed)
+
+**What was broken.** A control-bandwidth change rebuilt the encoder's control waveform on the asking thread while
+another thread could be encoding with it (a PONG on the decode thread): use after free.
+
+**What changed.** `src/gui/modem/streaming_encoder.{hpp,cpp}`: `setNarrowbandControl` records the request (atomic);
+`applyPendingNarrowbandControl` rebuilds at the start of every encode entry.
+
+**Verification.** CTest `EncoderRebuildRace` (new; its PONG case segfaulted 3/3 before, passes 5/5 after),
+`EngineConcurrency`, `CallBandwidth_*`; full CTest passes.
+
 ## 2026-12-08: A receiver left RECEIVING by a lost FILE_CANCEL gets its turn back (BUG-FILE-LOST-CANCEL-RECEIVER-STUCK, fixed)
 
 **What was broken.** With the sender's FILE_CANCEL lost and no next file, the receiver stayed RECEIVING: `isBusy()`
