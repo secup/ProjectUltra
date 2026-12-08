@@ -13,6 +13,17 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: ultra_tnc's session-end quiesce never blocks (BUG-TNC-QUIESCE-DEADLOCK, fixed)
+
+**What was broken.** The quiesce locked the input-audio mutex under the protocol mutex while the feed path held the
+input mutex and took the protocol mutex (the tone-ACK monitor's predicate): a deadlock at a session's end.
+
+**What changed.** `src/tnc/input_quiesce_gate.hpp` (new); `tools/ultra_tnc.cpp`: the quiesce flips the gate,
+`tick()` skips and drains under its own lock (`admitFeedLocked`). `docs/INVARIANTS.md`: INV-LOCK-ORDER-FEED-001 and
+INV-STATION-TX-MAIN-THREAD-001 (the GUI's queue_tx contract, BUG-GUI-DEFERRED-TX-CROSS-THREAD).
+
+**Verification.** CTest `TncLockOrder` (new: deadlocked before, passes after); TncScenario 7/7; full CTest.
+
 ## 2026-12-08: The ACK bench judges wrong ACKs as the sender does (`measure_ack_staircase monitor_prod`)
 
 **Why.** The staircase sweep's 3 wrong ACKs (BUG-TONE-ACK-ERRORED-CRC-PASS) were counted under a loose bench

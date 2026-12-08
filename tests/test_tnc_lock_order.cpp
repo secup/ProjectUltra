@@ -7,10 +7,14 @@
 //                      notifyConnectionChanged -> StationCore::onConnectionChanged -> an ended session's
 //                      fe.quiesce_input(true) -> input_audio_mutex_.lock() (tools/ultra_tnc.cpp).
 // This test keeps the engine's real lock (an engine API that ends a call under its mutex: abort from
-// PROBING) and stands in for StationCore + ultra_tnc's quiesce with a station callback that locks the
-// same kind of input mutex, then runs both orders on two threads. A deadlock shows as a timeout.
+// PROBING) and runs ultra_tnc's quiesce shape from a station callback: the InputQuiesceGate it uses
+// since 2026-12-08 (until then quiesce locked the input mutex itself, and this test deadlocked), against
+// a feeder that holds the input mutex and asks the protocol, as the tone-ACK monitor does. A deadlock
+// shows as a timeout. A second case checks the gate's order: no feed between begin and end, the
+// drain before the next feed. INV-LOCK-ORDER-FEED-001.
 
 #include "protocol/protocol_engine.hpp"
+#include "tnc/input_quiesce_gate.hpp"
 #include "waveform/tone_burst_ack/tone_burst_payload.hpp"
 
 #include <chrono>
@@ -33,14 +37,17 @@ int main() {
     std::condition_variable latch_cv;
     bool feeder_holds_input = false;
 
-    // ultra_tnc's quiesce_input(true), reached under the engine mutex at a session's end.
+    ultra::tnc::InputQuiesceGate gate;  // ultra_tnc's input_gate_
+    // ultra_tnc's quiesce_input(true) ... (false), reached under the engine mutex at a session's end,
+    // once the feeder holds the input mutex (the deadlock's interleaving).
     engine.setStationConnectionChangedCallback([&](ConnectionState state, const std::string&) {
         if (state != ConnectionState::DISCONNECTED) return;
         {
             std::unique_lock<std::mutex> lk(latch_mu);
             latch_cv.wait(lk, [&] { return feeder_holds_input; });
         }
-        std::lock_guard<std::mutex> quiesce(input_audio_mutex);
+        gate.begin();
+        gate.end();  // (the modem's reset runs between the two)
     });
 
     if (!engine.connect("ALPHA")) {
@@ -57,8 +64,10 @@ int main() {
         }
         latch_cv.notify_all();
         std::this_thread::sleep_for(std::chrono::milliseconds(50));  // the decode thread takes the engine mutex
-        ultra::waveform::tone_burst_ack::ToneBurstAckPayload payload{};
-        (void)engine.isToneBurstAckCandidatePlausible(payload);
+        if (gate.beforeFeed() != ultra::tnc::InputQuiesceGate::Feed::Skip) {
+            ultra::waveform::tone_burst_ack::ToneBurstAckPayload payload{};
+            (void)engine.isToneBurstAckCandidatePlausible(payload);
+        }
     });
     // The decode thread: the call ends under the engine mutex.
     auto decoder = std::async(std::launch::async, [&] { engine.abort(); });
@@ -73,5 +82,17 @@ int main() {
         std::_Exit(1);  // the blocked threads cannot be joined
     }
     std::printf("[PASS] no lock-order deadlock between the input mutex and the engine mutex\n");
-    return 0;
+
+    // The gate's order on the feeding thread: nothing fed while quiesced, the drain before the next
+    // feed, then plain feeds.
+    ultra::tnc::InputQuiesceGate g;
+    using F = ultra::tnc::InputQuiesceGate::Feed;
+    bool ok = g.beforeFeed() == F::Feed;
+    g.begin();
+    ok = ok && g.beforeFeed() == F::Skip && g.beforeFeed() == F::Skip;
+    g.end();
+    ok = ok && g.beforeFeed() == F::DrainThenFeed && g.beforeFeed() == F::Feed;
+    std::printf("%s the quiesce gate: no feed while quiesced, the drain before the next feed\n",
+                ok ? "[PASS]" : "[FAIL]");
+    return ok ? 0 : 1;
 }

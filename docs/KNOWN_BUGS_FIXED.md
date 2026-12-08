@@ -3,6 +3,22 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-TNC-QUIESCE-DEADLOCK (FIXED 2026-12-08; whole-codebase audit, threading) — P2 (TNC, hang): the session-end quiesce and the audio feed took the input mutex and the protocol mutex in opposite orders
+ultra_tnc's `quiesce_input(true)` (BUG-TNC-SESSION-001) locked `input_audio_mutex_` inside StationCore's handling of an
+ended session, which runs in the connection callback with the ProtocolEngine mutex held - on the decode thread when
+a received frame ends the session. `tick()` holds `input_audio_mutex_` across `feedReceiver` -> `ModemEngine::feedAudio`
+-> the tone-ACK monitor, whose acceptance predicate and detection callback take the protocol mutex. Decode thread:
+protocol mutex -> input mutex; main loop: input mutex -> protocol mutex: both hang for good. Proof (before the fix):
+CTest `TncLockOrder` (the engine's real lock: `abort` from PROBING runs the connection callback under the mutex; a
+feeder holding the input mutex calls `isToneBurstAckCandidatePlausible`) - both threads still blocked after 5 s.
+**FIXED (INV-LOCK-ORDER-FEED-001):** the quiesce never blocks: `InputQuiesceGate` (`src/tnc/input_quiesce_gate.hpp`) -
+`quiesce_input(true)` marks the gate (and pauses the capture), `(false)` asks for a drain; `tick()` skips feeding while
+quiesced and drains before its next feed, under its own input lock. `applyConnectionStateToModem` stays immediate (the
+close grace's PONG, keyed in the same callback chain, needs the idle modem at once, INV-CLOSE-GRACE-PING-001).
+`TncLockOrder` passes (no deadlock; the gate's skip/drain order). Left open, unproven: a feed already inside
+`feedAudio` when a reset starts on another thread (the GUI has always had it) - to be proven with a stress test
+first; an engine-level lock would recreate this inversion.
+
 ### BUG-GUI-DEFERRED-TX-CROSS-THREAD (FIXED 2026-12-08; whole-codebase audit, threading) — P2 (GUI, crash): the carrier-sense TX queue was pushed on the decode thread and popped on the render thread, unlocked
 `App::deferred_tx_` (and the rest of `queueRealTxSamples`' state: `tx_end_time_`, the key-down bookkeeping, the audio
 device calls) is documented "touched only on the main thread", but the station's `queue_tx` runs on whatever thread

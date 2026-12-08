@@ -1846,6 +1846,43 @@ Access to shared decoder internals must stay synchronized through decoder-owned 
 
 ---
 
+### INV-LOCK-ORDER-FEED-001: nothing holding the protocol mutex waits on a feed-side lock (2026-12-08)
+
+**Rule:** the audio-feed path may take the ProtocolEngine mutex - by design, the tone-ACK monitor's acceptance
+predicate (`isToneBurstAckCandidatePlausible`) and its detection callback (`onToneBurstAck`) run inside
+`ModemEngine::feedAudio` (`modem_protocol_binding.hpp`), and a front end feeds under its own input lock. So nothing
+that runs with the protocol mutex held - every connection-state callback (`notifyConnectionChanged`, synchronous
+inside Connection on the decode thread and the protocol tick), StationCore's handlers, a front end's
+`quiesce_input` - may wait on a lock the feed path holds. A state change that needs the feeding thread to pause asks
+it without blocking (ultra_tnc: `InputQuiesceGate`, `src/tnc/input_quiesce_gate.hpp`; `tick()` skips and drains
+under its own input lock).
+
+**Why:** ultra_tnc's session-end quiesce locked its input mutex inside the connection callback (protocol mutex held,
+decode thread) while `tick()` held the input mutex inside `feedAudio`, in the monitor's predicate, waiting for the
+protocol mutex: a permanent hang (CTest `TncLockOrder`, deadlocked before the gate). An engine-level lock between feed
+and reset would recreate the same inversion: reconfiguration from another thread is recorded and applied by the
+owner, as `StreamingEncoder::applyPendingNarrowbandControl` does.
+
+**Test:** CTest `TncLockOrder` (the real engine lock against the gate; the gate's skip/drain order).
+
+---
+
+### INV-STATION-TX-MAIN-THREAD-001: the station's queue_tx may be called from any thread; the GUI applies it on the main thread (2026-12-08)
+
+**Rule:** `StationFrontend::queue_tx` is called from whichever thread the protocol callback runs on (the decode thread
+answers a PING from inside the modem's ping callback). The GUI's TX state - the carrier-sense queue `deferred_tx_`,
+the key-down bookkeeping, the audio device - is main-thread only: `App::applyStationTx` applies a call made on the main
+thread at once (after what was posted before it), posts any other to `posted_tx_`
+(`src/gui/modem/main_thread_inbox.hpp`), and `render()` drains it before `flushDeferredTxIfReady()`. A posted request
+reports true; a refusal on the main thread is logged.
+
+**Why:** `deferred_tx_` was pushed on the decode thread and popped on the render thread with no lock
+(BUG-GUI-DEFERRED-TX-CROSS-THREAD).
+
+**Test:** CTest `StationTxThread`.
+
+---
+
 ## Testing Invariants
 
 ### INV-TEST-001: SNR Calculated from Active Samples Only

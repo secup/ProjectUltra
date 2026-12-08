@@ -13,6 +13,7 @@
 #include "protocol/frame_v2.hpp"
 #include "protocol/off_air_file.hpp"
 #include "protocol/protocol_engine.hpp"
+#include "tnc/input_quiesce_gate.hpp"
 #include "tnc/tnc_bridge.hpp"
 #include "tnc/tnc_console.hpp"
 #include "tnc/tnc_monitor.hpp"
@@ -500,13 +501,15 @@ public:
                 // fabricate filler. Rationale + the regression it prevents are documented
                 // in ota_rx_pump.hpp; sharing the loop makes it structurally impossible for
                 // the two frontends' feed discipline to drift. SyncController owns cold/warm.
-                ultra::otasim_client::drainOtaRx(
-                    *ota_audio_,
-                    [this](const std::vector<float>& samples) { feedReceiver(samples); });
+                if (admitFeedLocked()) {
+                    ultra::otasim_client::drainOtaRx(
+                        *ota_audio_,
+                        [this](const std::vector<float>& samples) { feedReceiver(samples); });
+                }
             }
         } else if (input_enabled_) {
             std::lock_guard<std::mutex> lock(input_audio_mutex_);
-            auto samples = audio_.getRxSamples(4096);
+            auto samples = admitFeedLocked() ? audio_.getRxSamples(4096) : std::vector<float>{};
             if (!samples.empty()) {
                 if (receiveBlankedWhileKeyed()) {
                     // Half-duplex: a keyed station hears nothing (a rig mutes its receiver; on a
@@ -665,6 +668,27 @@ private:
 
     std::atomic<bool> running_{false};
     std::mutex input_audio_mutex_;
+    // The session-end quiesce (flipped under the protocol mutex, read by tick() before each feed).
+    ultra::tnc::InputQuiesceGate input_gate_;
+    // Under input_audio_mutex_: false when the session-end quiesce says skip this feed; drains first
+    // when the quiesce has just ended.
+    bool admitFeedLocked() {
+        switch (input_gate_.beforeFeed()) {
+            case ultra::tnc::InputQuiesceGate::Feed::Skip:
+                return false;
+            case ultra::tnc::InputQuiesceGate::Feed::DrainThenFeed:
+                if (cfg_.sim_audio) {
+                    drainOtaRxLocked();
+                } else {
+                    audio_.drainInput();
+                    audio_.resumeInput();
+                }
+                return true;
+            case ultra::tnc::InputQuiesceGate::Feed::Feed:
+                return true;
+        }
+        return true;
+    }
     // Half-duplex receive blanking (receiveBlankedWhileKeyed).
     static constexpr int kRxRecoveryMs = 20;
     std::chrono::steady_clock::time_point last_tx_audio_{};
@@ -820,21 +844,16 @@ private:
                    (!cfg_.sim_audio && output_enabled_ && !audio_.isTxQueueEmpty());
         };
         // The capture path stops while the modem resets at a session's end; what queued
-        // meanwhile is drained (BUG-TNC-SESSION-001). The lock keeps tick() from feeding audio
-        // in between (taken here, released at the end).
+        // meanwhile is drained (BUG-TNC-SESSION-001). This runs under the protocol mutex: it only
+        // flips the gate, tick() (the feeding thread) skips and drains under its own input lock.
+        // Taking the input lock here deadlocked against the feed path (INV-LOCK-ORDER-FEED-001).
         fe.quiesce_input = [this](bool begin) {
             if (begin) {
-                input_audio_mutex_.lock();
+                input_gate_.begin();
                 if (!cfg_.sim_audio) audio_.pauseInput();
                 return;
             }
-            if (cfg_.sim_audio) {
-                drainOtaRxLocked();
-            } else {
-                audio_.drainInput();
-                audio_.resumeInput();
-            }
-            input_audio_mutex_.unlock();
+            input_gate_.end();
         };
         fe.log = [](const std::string& line) { LOG_INFO("MODEM", "%s", line.c_str()); };
         fe.callbook = callbook_;
