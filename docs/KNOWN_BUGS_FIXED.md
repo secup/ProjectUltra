@@ -3,6 +3,24 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-GUI-DEFERRED-TX-CROSS-THREAD (FIXED 2026-12-08; whole-codebase audit, threading) — P2 (GUI, crash): the carrier-sense TX queue was pushed on the decode thread and popped on the render thread, unlocked
+`App::deferred_tx_` (and the rest of `queueRealTxSamples`' state: `tx_end_time_`, the key-down bookkeeping, the audio
+device calls) is documented "touched only on the main thread", but the station's `queue_tx` runs on whatever thread
+the protocol callback runs on: a PING heard by the modem's decode thread (the GUI runs it asynchronously,
+`app.cpp` `setSynchronousMode(false)`) is answered from that thread (ping callback -> `ProtocolEngine::onPingReceived`,
+no TX deferral -> the PONG lambda -> `queue_tx`), and before a call `queueRealTxSamples` pushes onto `deferred_tx_`
+whenever carrier sense holds a reply, while `render()`'s `flushDeferredTxIfReady` pops and clears it: a `std::deque`
+modified on two threads with no lock. Proof (before the fix): CTest `StationTxThread` (the station run as the GUI
+runs it) - the PONG's `queue_tx` ran on the decode thread.
+**FIXED:** `queue_tx` may be called from any thread; App applies it on the main thread
+(`src/gui/modem/main_thread_inbox.hpp` `MainThreadInbox`: a call on the main thread drains what was posted before it
+and applies; a call from another thread is posted, in order, and `render()` drains it right before
+`flushDeferredTxIfReady`). A posted request returns true; the only caller that reads the result logs it
+(`submitToneAck`), and a refusal on the main thread is logged. `StationTxThread` asserts the PONG is asked for on the
+decode thread and applied on the main one. GUI gate (Windows, Good 10 dB, CFO 7.3 Hz, 21 KB, seeds 1-4, concurrent
+pairs, base 937d79db): 16/16 PASS; connect time A/A within +-0.04 s, A/B within +-0.05 s; goodput A/A deltas
++3.3/-7.6/+5.0/+25.7 %, A/B -0.8/+5.3/0.0/-1.8 % (inside the A/A spread); no refused posted TX.
+
 ### BUG-GATE-POLL-ABORT (FIXED 2026-12-08; found in the tone-ACK staircase GUI A/B) — P2 (test fidelity): the GUI gate died mid-transfer on one failed read of a live log
 `tools/gui_qso_scenario.sh` polls the stations' logs every few seconds under `set -euo pipefail`. Every counter
 tolerates a failed read (`count_pattern`: `grep ... || true`) except `count_unexpected_rate`, whose awk read was

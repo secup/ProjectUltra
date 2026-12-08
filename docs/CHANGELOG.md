@@ -13,6 +13,19 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: The GUI applies station TX on the main thread (BUG-GUI-DEFERRED-TX-CROSS-THREAD, fixed)
+
+**What was broken.** The station's `queue_tx` ran on the decode thread for a PONG (and other handshake replies), while
+App's carrier-sense queue `deferred_tx_` and the TX bookkeeping are main-thread-only: the deque was pushed and popped
+on two threads with no lock.
+
+**What changed.** `src/gui/modem/main_thread_inbox.hpp` (new, `MainThreadInbox`); `src/gui/app.{hpp,cpp}`:
+`applyStationTx` (apply on the main thread, else post) and `drainPostedTx` (in `render()` before
+`flushDeferredTxIfReady`); the main-thread contract comment corrected.
+
+**Verification.** CTest `StationTxThread` (new). GUI gate A/A + A/B, 4 seeds: connect time and goodput inside the
+same-binary spread, 16/16 PASS.
+
 ## 2026-12-08: The GUI gate survives a failed read of a live station log (BUG-GATE-POLL-ABORT, fixed)
 
 **What was wrong.** The gate's poll reads both stations' logs while they write them, under `set -euo pipefail`. One

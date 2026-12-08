@@ -22,6 +22,7 @@
 #include <vector>
 #include <string>
 #include <deque>
+#include "gui/modem/main_thread_inbox.hpp"
 #include <memory>
 #include <mutex>
 #include <atomic>
@@ -166,10 +167,11 @@ private:
         return start + std::chrono::milliseconds(duration_ms) + kTailMargin;
     }
 
-    // OFDM carrier-sense TX defer queue (half-duplex collision avoidance). Touched
-    // only on the main thread (queueRealTxSamples runs from protocol_.tick(), and
-    // flushDeferredTxIfReady() runs from the main render loop after pollRadioRx()),
-    // so no locking is needed; only the detector reads are cross-thread (safe).
+    // OFDM carrier-sense TX defer queue (half-duplex collision avoidance). Touched only on the
+    // main thread: queueRealTxSamples runs there - the station's queue_tx from any other thread
+    // (the decode thread's PONG) is posted to posted_tx_ and applied by render() (applyStationTx /
+    // drainPostedTx) - and flushDeferredTxIfReady() runs from the main render loop after
+    // pollRadioRx(). No locking needed; only the detector reads are cross-thread (safe).
     // Rendered audio held by carrier sense (queueRealTxSamples): before a call while the channel
     // is busy, or a DATA burst behind our own still-keyed transmission.
     struct DeferredTx {
@@ -187,6 +189,18 @@ private:
         uint32_t data_mode_gen = 0;
     };
     std::deque<DeferredTx> deferred_tx_;
+    // TX requests made off the main thread (the decode thread's PONG, a handshake reply): applied by
+    // render() before flushDeferredTxIfReady(), so everything above stays main-thread only.
+    struct PostedTx {
+        std::vector<float> samples;
+        std::string context;
+        bool in_qso_data = false;
+        bool disconnect_control = false;
+    };
+    ultra::gui::MainThreadInbox<PostedTx> posted_tx_;
+    bool applyStationTx(const std::vector<float>& samples, const char* context, bool in_qso_data,
+                        bool disconnect_control);
+    void drainPostedTx();
     std::chrono::steady_clock::time_point deferred_tx_deadline_{};
     // BUG-MC-RETRY-SPURIOUS: monotonically increasing data-mode generation.
     // Bumped by the DataModeChangedCallback (runs under the ProtocolEngine mutex,

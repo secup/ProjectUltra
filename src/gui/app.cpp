@@ -497,9 +497,11 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
     // connection change. The GUI supplies its transmitter (queueRealTxSamples: carrier sense,
     // software ALC, OTASim), its key-down truth, and what it shows the operator.
     ultra::gui::StationFrontend station_fe;
+    // queue_tx may be called from any thread; App applies it on this (the main) thread.
+    posted_tx_.bindToCurrentThread();
     station_fe.queue_tx = [this](const std::vector<float>& samples, const char* context,
                                  bool in_qso_data, bool disconnect_control) {
-        return queueRealTxSamples(samples, context, in_qso_data, disconnect_control);
+        return applyStationTx(samples, context, in_qso_data, disconnect_control);
     };
     station_fe.tx_active = [this] { return tx_in_progress_.load(std::memory_order_relaxed); };
     station_fe.quiesce_input = [this](bool begin) {
@@ -2033,6 +2035,8 @@ void App::render() {
     // Remembered callsigns learned since the last write: written on the writer's thread.
     callbook_writer_.saveIfDirty();
 
+    // TX the decode thread asked for since the last frame, applied here in order (posted_tx_).
+    drainPostedTx();
     // Carrier-sense TX gate: pollRadioRx() just refreshed the channel-busy detector,
     // so this is the right point to release any OFDM burst we deferred to avoid
     // transmitting over the peer (half-duplex collision avoidance).
@@ -3058,6 +3062,29 @@ bool App::queueRealTxSamples(const std::vector<float>& samples, const char* cont
     }
 
     return doQueueRealTxSamples(samples, context, disconnect_control);
+}
+
+// StationFrontend::queue_tx: on the main thread now, else posted for render() (true: accepted for
+// the main thread; a refusal there is logged by drainPostedTx).
+bool App::applyStationTx(const std::vector<float>& samples, const char* context, bool in_qso_data,
+                         bool disconnect_control) {
+    if (posted_tx_.onOwnerThread()) {
+        drainPostedTx();  // what other threads posted first goes first
+        return queueRealTxSamples(samples, context, in_qso_data, disconnect_control);
+    }
+    posted_tx_.post(PostedTx{samples, context ? std::string(context) : std::string("TX audio"),
+                             in_qso_data, disconnect_control});
+    return true;
+}
+
+void App::drainPostedTx() {
+    posted_tx_.drain([this](PostedTx& tx) {
+        if (!queueRealTxSamples(tx.samples, tx.context.c_str(), tx.in_qso_data,
+                                tx.disconnect_control)) {
+            LOG_MODEM(WARN, "TX posted off the main thread was refused on it (%s, %zu samples)",
+                      tx.context.c_str(), tx.samples.size());
+        }
+    });
 }
 
 uint32_t App::nextInQsoDataBackoffMs() {

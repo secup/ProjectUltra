@@ -971,6 +971,18 @@ set_tests_properties(DualListenEngine PROPERTIES TIMEOUT 300)
 # The bandwidth a station answers on follows each call's chirp (BUG-STICKY-NARROWBAND-DETECTION):
 # ModemEngine alone and a StationCore station (ModemEngine + ProtocolEngine), narrowband then
 # wideband callers.
+add_executable(test_station_tx_thread
+    test_station_tx_thread.cpp
+    ${ULTRA_MODEM_ENGINE_SOURCES}
+)
+target_include_directories(test_station_tx_thread PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../tools
+)
+target_link_libraries(test_station_tx_thread PRIVATE ultra_core ota_channel_core)
+add_test(NAME StationTxThread COMMAND test_station_tx_thread)
+set_tests_properties(StationTxThread PROPERTIES TIMEOUT 120)
+
 add_executable(test_call_bandwidth
     test_call_bandwidth.cpp
     ${ULTRA_MODEM_ENGINE_SOURCES}
