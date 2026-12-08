@@ -170,6 +170,7 @@ public:
         uint32_t src_hash = 0;
         uint32_t dst_hash = 0;
         uint16_t seq = 0;
+        bool disconnect_ack = false;  // the close's ACK (v2::isDisconnectAck), not a SACK at base 0xFFFF
         std::optional<protocol::v2::ConnectFrame> connect;  // CONNECT / CONNECT_ACK / CONNECT_NAK
         bool narrowband_call = false;  // the decoding receiver's call bandwidth (a 500 Hz chirp)
         bool decoded_by_idle = false;  // the idle receiver decoded it

@@ -3,6 +3,27 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-MONITOR-MISSED-DISCONNECT-NO-END (FIXED 2026-12-08; `tnc_scenario.py --scenario monitor_late`) — P3 (monitor): a DISCONNECT the monitor missed left the session open until the link-loss bound
+`tnc_scenario.py --scenario monitor_late --channel good --snr-db 10 --seed 43` failed (`CHARLIE: timeout (120 s)
+waiting for MONITOR END`): the monitor decoded every DATA and control frame of the session but not ALPHA's
+DISCONNECT (one frame on the monitor's own faded path, and a listener has no ARQ), then heard BRAVO's ACKs to it.
+`SessionFollower::onFrame` ended a session on an ACK at `DISCONNECT_SEQ` only after it had heard the DISCONNECT
+(`closing_`), so the session lasted until the link-loss bound (`SessionFollower::onTime`), minutes past the QSO's end.
+**Fix:** the close's ACK between the session's two stations ends the session on its own
+(monitor_station.cpp:471-485, reason `DISCONNECT acknowledged (the DISCONNECT itself not heard)`). A station sends
+it only to echo a DISCONNECT it decoded (`Connection::handleDisconnect`, connection_handlers.cpp:812). The seq alone
+does NOT identify it: a selective ACK carries its cumulative base `rx_base - 1`, 0xFFFF while its receiver has
+nothing in order in the epoch (`SelectiveRepeatARQ::sendSack`, selective_repeat_arq.cpp:1796; a unit run sent three
+with an empty bitmap), and ARQ sequence numbers wrap through 0xFFFF (selective_repeat_arq.cpp:390). The close's ACK
+is `makeAck`'s, payload all zero; the SACK echoes its base in payload bytes 0-1 (`NackPayload::frame_seq`). New
+`v2::isDisconnectAck` (frame_v2.cpp) reads that, and the monitor's heard frame carries it (`Heard::disconnect_ack`,
+monitor_station.cpp:1297) for both of its close paths. An ACK to a station outside the session does not end it. The
+stations' own teardown still reads the seq alone: BUG-TEARDOWN-ACK-SEQ-ONLY.
+**Verified:** seed 43 PASS, `MONITOR END ... DISCONNECT acknowledged (the DISCONNECT itself not heard)` at 44 s
+(was the 120 s timeout); monitor_late Good 10 seeds 42/44/45 and AWGN 10 seed 46 PASS; CTest MonitorStation_follower
+(a SACK at base 0xFFFF ends no session, closing or not) and MonitorStation_seq (`isDisconnectAck` on the builders and
+off the wire); replay corpus IDENTICAL.
+
 ### BUG-OFFAIR-TEXT-DISPLAY-INJECTION (FIXED 2026-12-07; the off-air hardening review) — P2 (security): text off the air reached terminals, logs and the TNC port as it was
 A callsign in a CONNECT / CONNECT_ACK, a message, a file name are whatever the transmitting station put there; anyone
 can transmit. They were printed raw: the logger (`include/ultra/logging.hpp` `log()`: `vfprintf` of the formatted

@@ -212,8 +212,13 @@ void testFollowerDerivation() {
         auto closeAck = [](int64_t t, uint32_t src, uint32_t dst, uint16_t seq) {
             auto h = heard(t, v2::FrameType::ACK, src, dst);
             h.seq = seq;
+            h.disconnect_ack = seq == v2::DISCONNECT_SEQ;
             return h;
         };
+        auto sackAtFFFF = closeAck(40500, kB, kA, v2::DISCONNECT_SEQ);
+        sackAtFFFF.disconnect_ack = false;
+        f.onFrame(sackAtFFFF);
+        check(!f.ended(), "a SACK at base 0xFFFF (not the close's ACK) does not close it");
         f.onFrame(closeAck(41000, kA, kB, v2::DISCONNECT_SEQ));
         check(!f.ended(), "the DISCONNECT sender's own teardown ACK does not close it");
         f.onFrame(closeAck(42000, kB, kA, 17));
@@ -221,6 +226,37 @@ void testFollowerDerivation() {
         f.onFrame(closeAck(43000, kB, kA, v2::DISCONNECT_SEQ));
         check(f.ended() && f.endReason() == "DISCONNECT acknowledged",
               "the peer's ACK at the DISCONNECT's sequence ends the session");
+    }
+    {
+        // BUG-MONITOR-MISSED-DISCONNECT-NO-END: the DISCONNECT lost to the monitor's own path, the
+        // close's ACK heard - the session ends on it, not at the link-loss timeout.
+        SessionFollower f(kA, kB, 0);
+        f.onFrame(connectFrom(1000, 0xFF, false, true));
+        f.onFrame(connectAckFrom(12000, WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2, 8,
+                                 false));
+        f.onFrame(heard(20000, v2::FrameType::DATA, kA, kB));
+        auto ackAt = [](int64_t t, uint32_t src, uint32_t dst, uint16_t seq) {
+            auto h = heard(t, v2::FrameType::ACK, src, dst);
+            h.seq = seq;
+            h.disconnect_ack = seq == v2::DISCONNECT_SEQ;
+            return h;
+        };
+        f.onFrame(ackAt(21000, kB, kA, 17));
+        check(!f.ended(), "unclosed: a data ACK does not end it");
+        auto sack = ackAt(21500, kB, kA, v2::DISCONNECT_SEQ);
+        sack.disconnect_ack = false;  // the session's first frame lost: SACK base rx_base - 1 = 0xFFFF
+        f.onFrame(sack);
+        check(!f.ended(), "unclosed: a SACK at base 0xFFFF does not end it");
+        f.onFrame(ackAt(22000, kB, 0x123456, v2::DISCONNECT_SEQ));
+        check(!f.ended(), "unclosed: a teardown ACK to a station outside the session does not end it");
+        check(f.onFrame(ackAt(40000, kB, kA, v2::DISCONNECT_SEQ)).empty() && f.ended() &&
+                  f.endReason() == "DISCONNECT acknowledged (the DISCONNECT itself not heard)",
+              "unclosed: the peer's ACK at the DISCONNECT's sequence ends the session");
+        SessionFollower g(kA, kB, 0);
+        g.onFrame(connectFrom(1000, 0xFF, false, true));
+        g.onFrame(heard(20000, v2::FrameType::DATA, kA, kB));
+        g.onFrame(ackAt(40000, kA, kB, v2::DISCONNECT_SEQ));
+        check(g.ended(), "unclosed: either station's teardown ACK ends it (the other one closed)");
     }
     {
         SessionFollower f(kA, kB, 0);
@@ -571,6 +607,25 @@ void testSeqShownOnlyWhereMeaningful() {
               v2::ControlFrame::makeAck(kAlpha, kBravo, 42).seq == 42,
           "the builders: TURN_REQUEST / TURNOVER / FILE_CANCEL write 0, DISCONNECT the sentinel, "
           "ACK the acknowledged frame");
+
+    // The close's ACK against a SACK with the same header: SelectiveRepeatARQ::sendSack builds a
+    // NACK frame typed ACK at base rx_base - 1, 0xFFFF while nothing is in order yet.
+    auto sackAt = [](uint16_t base, uint32_t bitmap) {
+        auto f = v2::ControlFrame::makeNack(kBravo, kAlpha, base, bitmap);
+        f.type = v2::FrameType::ACK;
+        return f;
+    };
+    const auto close_ack = v2::ControlFrame::makeAck(kBravo, kAlpha, v2::DISCONNECT_SEQ);
+    const auto wire = v2::ControlFrame::deserialize(close_ack.serialize());
+    check(v2::isDisconnectAck(close_ack) && wire && v2::isDisconnectAck(*wire),
+          "isDisconnectAck: the close's ACK (Connection::handleDisconnect's makeAck), also off the wire");
+    check(!v2::isDisconnectAck(sackAt(v2::DISCONNECT_SEQ, 0)) &&
+              !v2::isDisconnectAck(sackAt(v2::DISCONNECT_SEQ, 0x2)) &&
+              !v2::isDisconnectAck(sackAt(v2::DISCONNECT_SEQ, 0x30002)),
+          "isDisconnectAck: never a SACK at base 0xFFFF (empty bitmap, a hole, an epoch echo)");
+    check(!v2::isDisconnectAck(v2::ControlFrame::makeAck(kBravo, kAlpha, 42)) &&
+              !v2::isDisconnectAck(v2::ControlFrame::makeDisconnect(kAlpha, kBravo)),
+          "isDisconnectAck: not a data ACK, not the DISCONNECT itself");
 }
 
 // ---------------------------------------------------------------------------------------------

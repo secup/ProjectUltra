@@ -446,6 +446,14 @@ ControlFrame ControlFrame::makeAck(const std::string& src, const std::string& ds
     return f;
 }
 
+bool isDisconnectAck(const ControlFrame& frame) {
+    if (frame.type != FrameType::ACK || frame.seq != DISCONNECT_SEQ) return false;
+    for (const uint8_t b : frame.payload) {
+        if (b != 0) return false;
+    }
+    return true;
+}
+
 ControlFrame ControlFrame::makeNack(const std::string& src, const std::string& dst,
                                      uint16_t seq, uint32_t cw_bitmap) {
     ControlFrame f;

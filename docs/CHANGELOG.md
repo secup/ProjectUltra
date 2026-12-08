@@ -13,6 +13,35 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: The monitor ends a session on the close's ACK when it missed the DISCONNECT; `v2::isDisconnectAck`
+
+**What was broken.** A monitor that missed a DISCONNECT (one frame on its own faded path; a listener has no ARQ) kept
+the session open until the link-loss bound although it heard the close being acknowledged: `SessionFollower::onFrame`
+ended a session on an ACK at `DISCONNECT_SEQ` only after it had heard the DISCONNECT (`tnc_scenario.py --scenario
+monitor_late --channel good --snr-db 10 --seed 43`: 120 s timeout waiting for `MONITOR END`;
+BUG-MONITOR-MISSED-DISCONNECT-NO-END). Fixing it showed the seq alone cannot name the close's ACK: a selective ACK
+carries its cumulative base `rx_base - 1`, 0xFFFF while its receiver has nothing in order in the epoch
+(`SelectiveRepeatARQ::sendSack`), and the ARQ's 16-bit sequence wraps through it - the comment on `DISCONNECT_SEQ`
+("won't collide with ARQ 0-based seqs") was wrong.
+
+**What changed.** `v2::isDisconnectAck` (frame_v2.hpp/.cpp): an ACK at `DISCONNECT_SEQ` with `makeAck`'s all-zero
+payload; a SACK echoes its base in payload bytes 0-1 (`NackPayload::frame_seq`), so a SACK at base 0xFFFF is never
+one. The monitor's heard frame carries it (`SessionFollower::Heard::disconnect_ack`, set in
+`MonitorStation::handleReport`), and both of the follower's close paths read it: after a heard DISCONNECT (as before,
+now immune to a SACK at 0xFFFF) and, new, without one - the close's ACK between the session's two stations ends the
+session (`DISCONNECT acknowledged (the DISCONNECT itself not heard)`). `DISCONNECT_SEQ`'s comment corrected. The
+stations' own teardown still reads the seq alone in six places: BUG-TEARDOWN-ACK-SEQ-ONLY (P3, open).
+
+**Verification.** CTest MonitorStation (follower: a SACK at base 0xFFFF ends no session, closing or not; the close's
+ACK from either station ends an unclosed one; not to a third station. seq: `isDisconnectAck` true for `makeAck` at
+the sentinel and off the wire, false for SACKs at base 0xFFFF with an empty bitmap, a hole, an epoch echo, a data
+ACK, the DISCONNECT). TNC `monitor_late` Good 10 seeds 43 (was FAIL, now `MONITOR END ... DISCONNECT acknowledged (the
+DISCONNECT itself not heard)` at 44 s) / 42 / 44 / 45, AWGN 10 seed 46, `monitor` AWGN 10 s42 + Good 10 s44: PASS;
+GUI late-join smoke PASS; replay corpus IDENTICAL; 152/152 CTests (before the SACK refinement, which the CTests and
+the follow-up proof cover).
+
+---
+
 ## 2026-12-08: The monitor shows a joined direction's first message (INV-MONITOR-TEXT-001); remembered callsigns (INV-CALLBOOK-001)
 
 **What was broken.** (1) A monitor that joined a session mid-QSO lost the first message of each direction: a

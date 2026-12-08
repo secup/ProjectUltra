@@ -1038,7 +1038,16 @@ inline constexpr CodeRate kHandshakeMfskRate = CodeRate::R1_2;
 inline constexpr int kHandshakeMfskCodewords = 1;
 static_assert(17 + ConnectFrame::PAYLOAD_SIZE + 2 <= static_cast<size_t>(kHandshakeMfskCodewords) * 40,
               "a ConnectFrame must fit its M-FSK R1/2 frame");
-constexpr uint16_t DISCONNECT_SEQ = 0xFFFF;  // Unique seq for DISCONNECT (won't collide with ARQ 0-based seqs)
+// The DISCONNECT's seq, echoed by its ACK. NOT unique on an ACK: a selective ACK carries its cumulative
+// base, rx_base - 1, which is 0xFFFF while its receiver has nothing in order in the epoch (the session's
+// first frame lost, SelectiveRepeatARQ::sendSack), and ARQ sequence numbers wrap through it. Tell the
+// close's ACK from those by isDisconnectAck.
+constexpr uint16_t DISCONNECT_SEQ = 0xFFFF;
+
+// The close's acknowledgement: an ACK at DISCONNECT_SEQ as Connection::handleDisconnect builds it
+// (makeAck: the payload all zero). A selective ACK at base 0xFFFF echoes its base in payload bytes
+// 0-1 (NackPayload::frame_seq = 0xFFFF), so it is never one.
+bool isDisconnectAck(const ControlFrame& frame);
 constexpr int FIXED_FRAME_OVERHEAD = DataFrame::HEADER_SIZE + DataFrame::CRC_SIZE;  // 17 + 2 = 19 bytes
 
 inline int sanitizeFixedFrameCodewords(int cw_count) {

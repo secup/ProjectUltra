@@ -468,11 +468,20 @@ std::vector<SessionFollower::Command> SessionFollower::onFrame(const Heard& f) {
         }
         return out;
     }
-    // The close's ACK: an ACK at the DISCONNECT's sequence from the other station (the teardown
-    // frames Connection::isDisconnectTeardownWireFrame names).
-    if (closing_ && f.type == v2::FrameType::ACK && f.seq == v2::DISCONNECT_SEQ &&
-        f.src_hash != closing_from_) {
+    // The close's ACK (v2::isDisconnectAck: an ACK at DISCONNECT_SEQ with makeAck's zero payload; a
+    // SACK whose base is 0xFFFF - its receiver has nothing in order yet - is not one) from the other
+    // station.
+    if (closing_ && f.disconnect_ack && f.src_hash != closing_from_) {
         end(f.t_ms, "DISCONNECT acknowledged");
+        return out;
+    }
+    // ...and with the DISCONNECT itself lost to the monitor's own path (BUG-MONITOR-MISSED-
+    // DISCONNECT-NO-END): a station sends the close's ACK only to echo a DISCONNECT it decoded
+    // (Connection::handleDisconnect). One between the session's two stations proves its sender
+    // heard the other close, and the closer stops at it.
+    if (!closing_ && f.disconnect_ack &&
+        f.dst_hash == (f.src_hash == initiator_ ? responder_ : initiator_)) {
+        end(f.t_ms, "DISCONNECT acknowledged (the DISCONNECT itself not heard)");
     }
     return out;
 }
@@ -1283,6 +1292,10 @@ void MonitorStation::handleReport(Receiver* by, Report& rep, bool isolate) {
     heard.src_hash = header.src_hash;
     heard.dst_hash = header.dst_hash;
     heard.seq = header.seq;
+    if (header.type == v2::FrameType::ACK && header.seq == v2::DISCONNECT_SEQ) {
+        const auto ctrl = v2::ControlFrame::deserialize(rep.data);
+        heard.disconnect_ack = ctrl && v2::isDisconnectAck(*ctrl);
+    }
     heard.connect = connect;
     heard.narrowband_call = rep.narrowband_call;
     heard.decoded_by_idle = by == idle_.get();
