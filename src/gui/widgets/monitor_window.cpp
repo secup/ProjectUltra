@@ -5,12 +5,17 @@
 #include "gui/modem/monitor_utc.hpp"
 #include "imgui.h"
 #include "protocol/frame_v2.hpp"
+#include "protocol/off_air_file.hpp"
+#include "ultra/display_safe.hpp"
 #include "ultra/types.hpp"
 
 #include <algorithm>
 #include <cctype>
+#include <cfloat>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <initializer_list>
 #include <vector>
 
@@ -100,13 +105,53 @@ const char* waveformLabel(protocol::WaveformMode w) {
     }
 }
 
-std::string printable(const std::string& text) {
-    std::string out = text;
-    for (char& c : out) {
-        const auto u = static_cast<unsigned char>(c);
-        if (u < 0x20 || u == 0x7F) c = ' ';
+// Text off the air on one line: the shared display escape (INV-OFFAIR-001).
+std::string printable(const std::string& text) { return ultra::displaySafe(text); }
+
+// What CRC OK means, wherever it is shown.
+constexpr const char* kCrcOkMeaning =
+    "CRC OK: the bytes are the ones their sender sent (nothing lost or changed on the air).\n"
+    "It is not proof of who sent them: the sender is not authenticated; callsigns can be faked.";
+
+// A byte count as people read it: 512 B, 6.1 KB, 2.3 MB (1024-based, as file managers show).
+std::string sizeText(uint64_t n) {
+    char buf[32];
+    if (n < 1024) {
+        std::snprintf(buf, sizeof(buf), "%llu B", static_cast<unsigned long long>(n));
+    } else if (n < 1024ull * 1024ull) {
+        std::snprintf(buf, sizeof(buf), "%.1f KB", static_cast<double>(n) / 1024.0);
+    } else {
+        std::snprintf(buf, sizeof(buf), "%.1f MB", static_cast<double>(n) / (1024.0 * 1024.0));
     }
-    return out;
+    return buf;
+}
+
+std::string holesText(uint32_t holes) {
+    return std::to_string(holes) + (holes == 1 ? " hole" : " holes");
+}
+
+// A transfer's state in words (the log row, the Files table, its tooltip).
+std::string fileStateText(MonitorEvent::FileState state, uint32_t received, uint32_t wire_size,
+                          uint32_t holes, bool compressed) {
+    using S = MonitorEvent::FileState;
+    const std::string of = wire_size > 0 ? " of " + std::to_string(wire_size) : std::string();
+    switch (state) {
+        case S::Verified: return "complete, CRC OK";
+        case S::Failed: return "complete, CRC FAIL";
+        case S::Incomplete: {
+            if (wire_size > received) {
+                return "incomplete: " + std::to_string(wire_size - received) + of +
+                       " bytes missing (" + holesText(holes) + ")";
+            }
+            return "incomplete: " + std::to_string(received) + " bytes heard" +
+                   (compressed ? ", its end never heard" : "") + " (" + holesText(holes) + ")";
+        }
+        case S::Receiving:
+        default:
+            return "receiving " + std::to_string(received) + of + " bytes" +
+                   (compressed ? " (compressed)" : "") +
+                   (holes > 0 ? ", " + holesText(holes) : std::string());
+    }
 }
 
 ImVec4 colorOf(uint8_t kind) {
@@ -354,25 +399,21 @@ void MonitorWindow::addEvent(const MonitorEvent& ev) {
         case MonitorEvent::Kind::FileProgress: {
             row.kind = RowKind::File;
             row.what = "FILE";
-            row.file_key = row.from + "|" + row.to + "|" + ev.file_name;
-            char buf[96];
-            if (ev.file_wire_size > 0) {
-                std::snprintf(buf, sizeof(buf), "%u of %u bytes heard%s%s",
-                              static_cast<unsigned>(ev.file_received),
-                              static_cast<unsigned>(ev.file_wire_size),
-                              ev.file_compressed ? " (compressed)" : "",
-                              ev.file_complete ? ", complete (not saved)" : "");
-            } else {
-                std::snprintf(buf, sizeof(buf), "%u bytes heard%s",
-                              static_cast<unsigned>(ev.file_received),
-                              ev.file_compressed ? " (compressed)" : "");
-            }
-            row.details = printable(ev.file_name) + ": " + buf;
+            row.file_key = std::to_string(ev.from_hash) + "|" + std::to_string(ev.to_hash) + "|" +
+                           std::to_string(ev.file_id) + "|" + ev.file_name;
+            row.file_open = ev.file_state == MonitorEvent::FileState::Receiving;
+            row.details = printable(ev.file_name) + ": " +
+                          fileStateText(ev.file_state, ev.file_received, ev.file_wire_size,
+                                        ev.file_holes, ev.file_compressed) +
+                          (ev.file_error.empty() ? std::string() : " - " + printable(ev.file_error));
+            addFile(ev, row.from, row.to, utc_ms);
             // One row per transfer: its progress updates the row while it is still in the log.
             for (auto it = rows_.rbegin(); it != rows_.rend(); ++it) {
-                if (it->kind == RowKind::File && it->file_key == row.file_key) {
+                if (it->kind == RowKind::File && it->file_open && it->file_key == row.file_key) {
                     it->time = row.time;
+                    it->utc_ms = row.utc_ms;
                     it->details = row.details;
+                    it->file_open = row.file_open;
                     return;
                 }
             }
@@ -387,6 +428,294 @@ void MonitorWindow::clear() {
     sessions_.clear();
     stations_.clear();
     names_.clear();
+    files_.clear();  // a save in progress keeps its own reference to the bytes
+    kept_bytes_ = 0;
+}
+
+std::string MonitorWindow::interceptDirectory() const {
+    return (std::filesystem::path(save_dir_.empty() ? "." : save_dir_) / "monitor").string();
+}
+
+void MonitorWindow::addFile(const MonitorEvent& ev, const std::string& from, const std::string& to,
+                            int64_t utc_ms) {
+    const std::string key = std::to_string(ev.from_hash) + "|" + std::to_string(ev.to_hash) + "|" +
+                            std::to_string(ev.file_id) + "|" + ev.file_name;
+    FileEntry* f = nullptr;
+    for (auto it = files_.rbegin(); it != files_.rend(); ++it) {
+        if (it->key == key && it->state == MonitorEvent::FileState::Receiving) {
+            f = &*it;
+            break;
+        }
+    }
+    if (f == nullptr) {
+        while (files_.size() >= kMaxFiles) {
+            releaseFile(files_.front());
+            files_.pop_front();
+        }
+        FileEntry e;
+        e.id = next_file_id_++;
+        e.key = key;
+        e.from_hash = ev.from_hash;
+        e.to_hash = ev.to_hash;
+        e.name = ev.file_name;
+        e.first_utc_ms = utc_ms;
+        files_.push_back(std::move(e));
+        f = &files_.back();
+    }
+    f->from = from;
+    f->to = to;
+    f->last_utc_ms = utc_ms;
+    f->size = ev.file_size;
+    f->received = ev.file_received;
+    f->wire_size = ev.file_wire_size;
+    f->holes = ev.file_holes;
+    f->compressed = ev.file_compressed;
+    f->state = ev.file_state;
+    f->error = ev.file_error;
+    if (ev.file_state != MonitorEvent::FileState::Verified || !ev.file_data) return;
+    f->data = ev.file_data;
+    kept_bytes_ += f->data->size();
+    f->text = looksLikeText(*f->data);
+    if (auto_save_) {
+        const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now().time_since_epoch())
+                                   .count();
+        if (auto_save_budget_.take(f->data->size(), now_ms)) {
+            startFileSave(*f);
+        } else {
+            f->save_error = "auto-save paused: " + sizeText(auto_save_budget_.cap()) +
+                            " saved in the last hour (Save still works)";
+        }
+    }
+    if (auto_view_ && !auto_view_done_ && f->text) {
+        openView(*f);
+        auto_view_done_ = true;
+    }
+    boundKeptBytes();  // may release older files' bytes (never the newest's)
+}
+
+void MonitorWindow::releaseFile(FileEntry& f) {
+    if (!f.data) return;
+    kept_bytes_ -= std::min(kept_bytes_, f.data->size());
+    f.data.reset();  // a save in progress keeps its own reference until it is written
+    f.released = true;
+}
+
+// Verified files' bytes, kMaxKeptFileBytes between them: the oldest go first (their rows stay).
+void MonitorWindow::boundKeptBytes() {
+    for (FileEntry& f : files_) {
+        if (kept_bytes_ <= kMaxKeptFileBytes) return;
+        if (&f != &files_.back()) releaseFile(f);
+    }
+}
+
+void MonitorWindow::startFileSave(FileEntry& f) {
+    if (!f.data || f.saving) return;
+    f.saving = true;
+    f.save_error.clear();
+    // The name is built here, never taken from the air: <UTC>_<FROM>-<TO>_<sanitized name>.
+    file_saver_.save(interceptDirectory(), interceptedFileName(f.last_utc_ms, f.from, f.to, f.name),
+                     f.data, f.id);
+}
+
+void MonitorWindow::pollFileSaves() {
+    for (InterceptedSave& r : file_saver_.poll()) {
+        for (FileEntry& f : files_) {
+            if (f.id != r.tag) continue;
+            f.saving = false;
+            if (r.ok) {
+                f.saved_path = r.path;
+                f.save_error.clear();
+            } else {
+                f.save_error = r.error + " (" + r.path + ")";
+            }
+            break;
+        }
+    }
+}
+
+void MonitorWindow::openView(const FileEntry& f) {
+    if (!f.data) return;
+    view_open_ = true;
+    view_place_ = true;
+    view_title_ = printable(f.name) + "   " + nameOf(f.from, f.from_hash) + " -> " +
+                  nameOf(f.to, f.to_hash);
+    view_text_ = textPreview(*f.data, kTextProbeBytes);
+    view_shown_bytes_ = std::min(f.data->size(), kTextProbeBytes);
+    view_total_bytes_ = f.data->size();
+}
+
+void MonitorWindow::renderView() {
+    if (!view_open_) return;
+    if (view_place_ && view_area_w_ > 0.0f && view_area_h_ > 0.0f) {
+        // Over the log's right part (the From / To / What columns stay readable); movable after.
+        const float w = std::max(320.0f, view_area_w_ * 0.62f);
+        ImGui::SetNextWindowPos(ImVec2(view_area_x_ + view_area_w_ - w, view_area_y_), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(w, std::max(160.0f, view_area_h_)), ImGuiCond_Always);
+        view_place_ = false;
+    }
+    ImGui::SetNextWindowBgAlpha(1.0f);
+    if (!ImGui::Begin("Intercepted file (read-only)###monitor_file_view", &view_open_)) {
+        ImGui::End();
+        return;
+    }
+    ImGui::TextUnformatted(view_title_.c_str());
+    if (view_shown_bytes_ < view_total_bytes_) {
+        ImGui::TextDisabled("the first %s of %s shown", sizeText(view_shown_bytes_).c_str(),
+                            sizeText(view_total_bytes_).c_str());
+    } else {
+        ImGui::TextDisabled("%s, CRC OK (integrity only: the sender is not authenticated)",
+                            sizeText(view_total_bytes_).c_str());
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kCrcOkMeaning);
+    ImGui::TextDisabled("Shown as plain text: control and invisible characters appear as \\x.. / \\u....");
+    // Read-only: ImGui never writes the buffer.
+    ImGui::InputTextMultiline("##monitor_file_text", view_text_.data(), view_text_.size() + 1,
+                              ImVec2(-FLT_MIN, -FLT_MIN), ImGuiInputTextFlags_ReadOnly);
+    ImGui::End();
+}
+
+void MonitorWindow::renderFiles(const Activity& a, float height) {
+    ImGui::TextDisabled("Files intercepted");
+    ImGui::SameLine();
+    bool auto_save = auto_save_;
+    if (ImGui::Checkbox("Auto-save intercepted files", &auto_save)) {
+        auto_save_ = auto_save;
+        if (on_auto_save_changed_) on_auto_save_changed_(auto_save_);
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Each file whose CRC32 matches is saved as it completes to\n%s\n"
+                          "named <UTC>_<FROM>-<TO>_<name> (the name heard, made safe; a file\n"
+                          "already there is never overwritten), marked as downloaded (quarantined)\n"
+                          "and never opened. At most %s an hour.\n\n%s",
+                          interceptDirectory().c_str(), sizeText(auto_save_budget_.cap()).c_str(),
+                          kCrcOkMeaning);
+    }
+    const ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg |
+                                  ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit;
+    if (!ImGui::BeginTable("##monitor_files", 7, flags, ImVec2(0, height))) return;
+    ImGui::TableSetupScrollFreeze(0, 1);
+    const ImGuiTableColumnFlags fixed = ImGuiTableColumnFlags_WidthFixed;
+    ImGui::TableSetupColumn("UTC", fixed, columnWidth({"00:00:00Z"}));
+    ImGui::TableSetupColumn("From -> To", fixed, columnWidth({"WW0WWW-15 -> WW0WWW-15"}));
+    ImGui::TableSetupColumn("Name", fixed, columnWidth({"a_file_name_of_some_length.txt"}));
+    ImGui::TableSetupColumn("Size", fixed, columnWidth({"999.9 KB", "Size"}));
+    ImGui::TableSetupColumn("Heard", fixed, columnWidth({"100 % (99 holes)"}));
+    ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("##actions", fixed,
+                            columnWidth({"Saved View"}) + ImGui::GetStyle().FramePadding.x * 4.0f);
+    ImGui::TableHeadersRow();
+    const ImVec4 green(0.45f, 1.0f, 0.45f, 1.0f);
+    const ImVec4 red(1.0f, 0.35f, 0.3f, 1.0f);
+    const ImVec4 orange(1.0f, 0.6f, 0.2f, 1.0f);
+    for (FileEntry& f : files_) {
+        ImGui::PushID(static_cast<int>(f.id));
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::TextUnformatted(utcClock(f.last_utc_ms).c_str());
+        ImGui::TableSetColumnIndex(1);
+        const std::string pair = nameOf(f.from, f.from_hash) + " -> " + nameOf(f.to, f.to_hash);
+        ImGui::TextUnformatted(pair.c_str());
+        ImGui::TableSetColumnIndex(2);
+        const std::string name = printable(f.name);
+        const std::string exec_type = ultra::protocol::executableFileType(f.name);
+        if (exec_type.empty()) {
+            ImGui::TextUnformatted(name.c_str());
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", name.c_str());
+        } else {
+            // An executable, script or active-content type: flagged; never opened here.
+            ImGui::TextColored(orange, "%s [executable]", name.c_str());
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s\n%s is an executable or script type. The modem never opens\n"
+                                  "it; a saved copy is quarantined. The sender is not\n"
+                                  "authenticated; callsigns can be faked.",
+                                  name.c_str(), exec_type.c_str());
+            }
+        }
+        ImGui::TableSetColumnIndex(3);
+        ImGui::TextUnformatted(sizeText(f.size).c_str());
+        if (ImGui::IsItemHovered()) {
+            if (f.compressed && f.wire_size > 0) {
+                ImGui::SetTooltip("%u bytes, sent compressed: %u bytes on the air",
+                                  static_cast<unsigned>(f.size), static_cast<unsigned>(f.wire_size));
+            } else {
+                ImGui::SetTooltip("%u bytes", static_cast<unsigned>(f.size));
+            }
+        }
+        ImGui::TableSetColumnIndex(4);
+        if (f.wire_size > 0) {
+            const double pct = 100.0 * static_cast<double>(std::min(f.received, f.wire_size)) /
+                               static_cast<double>(f.wire_size);
+            const std::string holes = f.holes > 0 ? " (" + holesText(f.holes) + ")" : std::string();
+            ImGui::Text("%.0f %%%s", pct, holes.c_str());
+        } else {
+            ImGui::Text("%s", sizeText(f.received).c_str());
+        }
+        ImGui::TableSetColumnIndex(5);
+        const std::string state =
+            fileStateText(f.state, f.received, f.wire_size, f.holes, f.compressed);
+        switch (f.state) {
+            case MonitorEvent::FileState::Verified:
+                ImGui::TextColored(green, "%s", state.c_str());
+                break;
+            case MonitorEvent::FileState::Failed:
+                ImGui::TextColored(red, "%s", state.c_str());
+                break;
+            case MonitorEvent::FileState::Incomplete:
+                ImGui::TextColored(orange, "%s", state.c_str());
+                break;
+            case MonitorEvent::FileState::Receiving:
+                if (!a.running) {
+                    ImGui::TextDisabled("stopped (monitor off): %s", state.c_str());
+                } else {
+                    ImGui::TextUnformatted(state.c_str());
+                }
+                break;
+        }
+        if (ImGui::IsItemHovered()) {
+            std::string tip = state;
+            if (f.state == MonitorEvent::FileState::Verified) tip += "\n" + std::string(kCrcOkMeaning);
+            if (!f.error.empty()) tip += "\n" + printable(f.error);
+            if (!f.saved_path.empty()) tip += "\nsaved as " + f.saved_path;
+            if (!f.save_error.empty()) tip += "\nnot saved: " + f.save_error;
+            ImGui::SetTooltip("%s", tip.c_str());
+        }
+        ImGui::TableSetColumnIndex(6);
+        if (f.data) {
+            if (f.saving) {
+                ImGui::BeginDisabled();
+                ImGui::SmallButton("Saving");
+                ImGui::EndDisabled();
+            } else if (ImGui::SmallButton(f.saved_path.empty() ? "Save" : "Saved")) {
+                startFileSave(f);
+            }
+            if (ImGui::IsItemHovered()) {
+                const std::string tip = f.saved_path.empty()
+                                            ? "Save to " + interceptDirectory()
+                                            : "Saved as " + f.saved_path + "\nClick: save another copy";
+                ImGui::SetTooltip("%s", tip.c_str());
+            }
+            if (f.text) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton("View")) openView(f);
+            }
+        } else if (f.released) {
+            ImGui::TextDisabled("%s", f.saved_path.empty() ? "released" : "saved");
+            if (ImGui::IsItemHovered()) {
+                const std::string tip =
+                    "Its bytes were released to bound memory (newer files keep theirs)" +
+                    (f.saved_path.empty() ? std::string() : ";\nsaved as " + f.saved_path);
+                ImGui::SetTooltip("%s", tip.c_str());
+            }
+        }
+        if (!f.save_error.empty()) {
+            ImGui::SameLine();
+            ImGui::TextColored(red, "!");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("not saved: %s", f.save_error.c_str());
+        }
+        ImGui::PopID();
+    }
+    ImGui::EndTable();
 }
 
 std::string MonitorWindow::logText(int64_t saved_utc_ms) const {
@@ -573,6 +902,10 @@ void MonitorWindow::render(bool* open, const Activity& a) {
         ImGui::End();
         return;
     }
+    const ImVec2 content_top = ImGui::GetCursorScreenPos();
+    view_area_x_ = content_top.x;
+    view_area_y_ = content_top.y;
+    view_area_w_ = ImGui::GetContentRegionAvail().x;
     // Channel activity.
     if (!a.running) {
         ImGui::TextDisabled("Monitor off");
@@ -636,19 +969,26 @@ void MonitorWindow::render(bool* open, const Activity& a) {
             ImGui::TextDisabled("%s", save_status_.c_str());
         }
     } else {
-        ImGui::TextDisabled("Files are never saved; data blocks show their size only.");
+        ImGui::TextDisabled("Data blocks show their size only; a file whose CRC matches can be saved.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kCrcOkMeaning);
     }
+    pollFileSaves();
 
-    // Log, sessions (a header and up to four rows before it scrolls), stations.
+    // Log, files and sessions (a header and up to four rows before each scrolls), stations.
     const float line = ImGui::GetTextLineHeightWithSpacing();
     const size_t session_rows = std::min<size_t>(std::max<size_t>(sessions_.size(), 1), 4);
     const float sessions_h = line * (static_cast<float>(session_rows) + 1.6f);
+    const size_t file_rows = std::min<size_t>(std::max<size_t>(files_.size(), 1), 4);
+    const float files_h = line * (static_cast<float>(file_rows) + 1.6f);
     const float avail = ImGui::GetContentRegionAvail().y;
-    const float log_h = std::max(line * 6.0f, (avail - sessions_h - line * 2.0f) * 0.7f);
+    const float log_h = std::max(line * 6.0f, (avail - sessions_h - files_h - line * 3.0f) * 0.7f);
     renderLog(log_h);
+    view_area_h_ = ImGui::GetCursorScreenPos().y - view_area_y_;
+    renderFiles(a, files_h);
     renderSessions(a, sessions_h);
     renderStations();
     ImGui::End();
+    renderView();
 }
 
 }  // namespace gui

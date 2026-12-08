@@ -24,11 +24,27 @@
 // 12. Joining mid-QSO: a direction heard under placeholder addresses, then identified - its
 //     reassembly moves to the stations (the object it was first heard in stays out of step, the
 //     next one is shown under the stations' names).
+// 13. Interception (INV-MONITOR-INTERCEPT-001): a file heard whole (out of order, a resend) is
+//     verified by the sender's CRC32 and carried once with its exact bytes; a compressed file is
+//     inflated to its declared size; a wrong CRC32 or a corrupted stream is CRC FAIL with no file; a
+//     stream inflating past its declared size (a decompression bomb) fails without inflating past
+//     it; a chunk past 16 MiB fails its transfer; a chunk missed for good leaves the file
+//     incomplete at the session's end (bytes heard, holes; chunks held behind the miss counted),
+//     and the sender's next FILE_START ends its last transfer the same way; the held-bytes bound
+//     drops the least recently heard other transfer; an empty file is complete at FILE_START.
+// 14. Intercepted file names (monitor_files.hpp): hostile names off the air (../../etc/passwd,
+//     C:\x, con.txt, a NUL, 300 characters, empty, leading dots, control characters, non-ASCII)
+//     become one safe basename; the stamp-and-stations prefix; a write never overwrites (a suffix)
+//     and refuses a path; MonitorFileSaver writes on its own thread; the text test (strict UTF-8, no
+//     control characters) and the preview.
 
+#include "gui/modem/monitor_files.hpp"
 #include "gui/modem/monitor_runner.hpp"
 #include "gui/modem/monitor_traffic.hpp"
+#include "protocol/off_air_file.hpp"
 #include "gui/modem/monitor_utc.hpp"
 #include "gui/widgets/monitor_log_file.hpp"
+#include "protocol/compression.hpp"
 #include "protocol/file_transfer.hpp"
 #include "protocol/frame_v2.hpp"
 
@@ -39,6 +55,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <thread>
 #include <string>
 #include <vector>
@@ -308,10 +325,12 @@ void testFileProgress() {
     start.flags = v2::Flags::EPOCH_REBASE;
     const uint32_t size_field =
         (static_cast<uint32_t>(id) << 24) | static_cast<uint32_t>(content.size());
+    const uint32_t crc = protocol::fileCrc32(bytes(content));
     start.payload = {static_cast<uint8_t>(PayloadType::FILE_START), 0,
                      static_cast<uint8_t>(size_field >> 24), static_cast<uint8_t>(size_field >> 16),
                      static_cast<uint8_t>(size_field >> 8), static_cast<uint8_t>(size_field),
-                     0, 0, 0, 0};
+                     static_cast<uint8_t>(crc >> 24), static_cast<uint8_t>(crc >> 16),
+                     static_cast<uint8_t>(crc >> 8), static_cast<uint8_t>(crc)};
     start.payload.insert(start.payload.end(), name.begin(), name.end());
     auto chunk = [&](uint16_t seq, uint32_t offset, size_t len, bool more) {
         Frame f;
@@ -332,8 +351,10 @@ void testFileProgress() {
           "file named, 6 of 10 bytes heard (a resend not counted twice)");
     feed(t, heard(chunk(2, 6, 4, false)), c);
     check(!c.files.empty() && c.files.back().file_received == 10 && c.files.back().file_complete &&
-              c.files.back().file_size == 10,
-          "file complete at 10 of 10 bytes");
+              c.files.back().file_size == 10 &&
+              c.files.back().file_state == MonitorEvent::FileState::Verified &&
+              c.files.back().file_data && *c.files.back().file_data == bytes(content),
+          "file complete at 10 of 10 bytes, verified by its CRC32, its bytes carried");
     check(c.messages.empty(), "file chunks are never shown as messages");
 }
 
@@ -535,6 +556,487 @@ void testLogFile() {
     fs::remove_all(dir, ec);
 }
 
+// --- Interception (INV-MONITOR-INTERCEPT-001) ------------------------------------------------
+
+Bytes be32Bytes(uint32_t v) {
+    return {static_cast<uint8_t>(v >> 24), static_cast<uint8_t>(v >> 16), static_cast<uint8_t>(v >> 8),
+            static_cast<uint8_t>(v)};
+}
+
+// FILE_START as FileTransferController::startSend makes it (MORE_FRAG: chunks follow).
+Frame fileStartFrame(uint16_t seq, uint8_t id, const std::string& name, uint32_t size, uint32_t crc,
+                     bool compressed) {
+    Frame f;
+    f.seq = seq;
+    f.payload = {static_cast<uint8_t>(PayloadType::FILE_START),
+                 static_cast<uint8_t>(compressed ? protocol::FileFlags::COMPRESSED : 0)};
+    const Bytes sz = be32Bytes((static_cast<uint32_t>(id) << 24) | size);
+    const Bytes c = be32Bytes(crc);
+    f.payload.insert(f.payload.end(), sz.begin(), sz.end());
+    f.payload.insert(f.payload.end(), c.begin(), c.end());
+    f.payload.insert(f.payload.end(), name.begin(), name.end());
+    f.flags = v2::Flags::MORE_FRAG;
+    if (seq == 0) f.flags = static_cast<uint8_t>(f.flags | v2::Flags::EPOCH_REBASE);
+    return f;
+}
+
+// The transfer's chunks of `wire` (its bytes on the air), `chunk` bytes each, seqs from first_seq;
+// MORE_FRAG on all but the last.
+std::vector<Frame> fileChunks(uint16_t first_seq, uint8_t id, const Bytes& wire, size_t chunk) {
+    std::vector<Frame> out;
+    for (size_t at = 0; at < wire.size(); at += chunk) {
+        Frame f;
+        f.seq = static_cast<uint16_t>(first_seq + out.size());
+        f.payload = {static_cast<uint8_t>(PayloadType::FILE_DATA)};
+        const Bytes off = be32Bytes((static_cast<uint32_t>(id) << 24) | static_cast<uint32_t>(at));
+        f.payload.insert(f.payload.end(), off.begin(), off.end());
+        f.payload.insert(f.payload.end(), wire.begin() + static_cast<std::ptrdiff_t>(at),
+                         wire.begin() + static_cast<std::ptrdiff_t>(std::min(wire.size(), at + chunk)));
+        if (at + chunk < wire.size()) f.flags = v2::Flags::MORE_FRAG;
+        out.push_back(std::move(f));
+    }
+    return out;
+}
+
+// Every FileProgress event, from onEvent (a session's end) and flushProgress alike.
+std::vector<MonitorEvent> fileEvents(MonitorTraffic& t, const MonitorEvent& ev) {
+    std::vector<MonitorEvent> out;
+    for (auto& e : t.onEvent(ev)) {
+        if (e.kind == MonitorEvent::Kind::FileProgress) out.push_back(std::move(e));
+    }
+    for (auto& e : t.flushProgress(ev.t_ms)) {
+        if (e.kind == MonitorEvent::Kind::FileProgress) out.push_back(std::move(e));
+    }
+    return out;
+}
+
+void append(std::vector<MonitorEvent>& all, std::vector<MonitorEvent> more) {
+    for (auto& e : more) all.push_back(std::move(e));
+}
+
+size_t countState(const std::vector<MonitorEvent>& evs, MonitorEvent::FileState s) {
+    return static_cast<size_t>(std::count_if(evs.begin(), evs.end(),
+                                             [s](const MonitorEvent& e) { return e.file_state == s; }));
+}
+
+const MonitorEvent* lastFinal(const std::vector<MonitorEvent>& evs) {
+    for (auto it = evs.rbegin(); it != evs.rend(); ++it) {
+        if (it->file_state != MonitorEvent::FileState::Receiving) return &*it;
+    }
+    return nullptr;
+}
+
+MonitorEvent sessionEnd(const std::string& src = kA, const std::string& dst = kB) {
+    MonitorEvent ev = sessionStart(src, dst);
+    ev.kind = MonitorEvent::Kind::SessionEnd;
+    ev.text = "DISCONNECT";
+    return ev;
+}
+
+std::string englishText(size_t at_least) {
+    const std::string para =
+        "The band opened late in the afternoon and the signals from the south came up out of the "
+        "noise one by one. A station that had been calling for an hour finally got an answer, and "
+        "the two operators traded reports, names and the weather before the fade took them again.\n"
+        "Later the same evening the path shortened, and the operators moved to a narrower filter to "
+        "keep the adjacent traffic out of the passband.\n\n";
+    std::string text;
+    for (int i = 0; text.size() < at_least; ++i) text += "Paragraph " + std::to_string(i) + ". " + para;
+    return text;
+}
+
+void testInterceptVerified() {
+    check(protocol::fileCrc32(bytes("123456789")) == 0xCBF43926u,
+          "the file CRC32 is IEEE 802.3 (check value 0xCBF43926), the sender's and the station's");
+    MonitorTraffic t;
+    std::vector<MonitorEvent> evs;
+    append(evs, fileEvents(t, sessionStart()));
+    const std::string text = englishText(3000);
+    const Bytes content(text.begin(), text.end());
+    auto chunks = fileChunks(1, 7, content, 400);
+    append(evs, fileEvents(t, heard(fileStartFrame(0, 7, "notes.txt", static_cast<uint32_t>(content.size()),
+                                                   protocol::fileCrc32(content), false))));
+    // Out of order and a resend: the ARQ order puts them back; a byte is counted once.
+    std::swap(chunks[1], chunks[2]);
+    for (size_t i = 0; i < chunks.size(); ++i) {
+        append(evs, fileEvents(t, heard(chunks[i])));
+        if (i == 0) append(evs, fileEvents(t, heard(chunks[0])));
+    }
+    const MonitorEvent* fin = lastFinal(evs);
+    check(fin && fin->file_state == MonitorEvent::FileState::Verified && fin->file_data &&
+              *fin->file_data == content && fin->file_received == content.size() && fin->file_holes == 0,
+          "a file heard whole (out of order, a resend): complete, its CRC32 the sender's, the bytes exact");
+    check(countState(evs, MonitorEvent::FileState::Verified) == 1, "its final state is reported once");
+    check(fin && fin->summary.find("CRC OK") != std::string::npos, "summary: " + (fin ? fin->summary : ""));
+    check(t.heldFileBytes() == 0, "no wire bytes held once it is verified");
+    std::vector<MonitorEvent> late = fileEvents(t, heard(chunks.back()));
+    append(late, fileEvents(t, heard(fileStartFrame(0, 7, "notes.txt", static_cast<uint32_t>(content.size()),
+                                                    protocol::fileCrc32(content), false))));
+    check(late.empty(), "a late resend of a chunk or of FILE_START reports nothing more");
+    check(fileEvents(t, sessionEnd()).empty(), "the session's end reports nothing more of a verified file");
+}
+
+void testInterceptCompressed() {
+    MonitorTraffic t;
+    std::vector<MonitorEvent> evs;
+    append(evs, fileEvents(t, sessionStart()));
+    const std::string text = englishText(6000);
+    const Bytes original(text.begin(), text.end());
+    const auto wire = protocol::Compression::compress(original);
+    check(wire.has_value() && wire->size() < original.size() / 2,
+          "the text deflates (" + std::to_string(wire ? wire->size() : 0) + " of " +
+              std::to_string(original.size()) + " bytes)");
+    if (!wire) return;
+    append(evs, fileEvents(t, heard(fileStartFrame(0, 9, "report.txt", static_cast<uint32_t>(original.size()),
+                                                   protocol::fileCrc32(original), true))));
+    const auto chunks = fileChunks(1, 9, *wire, 64);
+    for (size_t i = 0; i + 1 < chunks.size(); ++i) append(evs, fileEvents(t, heard(chunks[i])));
+    check(!evs.empty() && evs.back().file_state == MonitorEvent::FileState::Receiving &&
+              evs.back().file_wire_size == 0 && evs.back().file_compressed,
+          "compressed: its length on the air unknown until its last chunk");
+    append(evs, fileEvents(t, heard(chunks.back())));
+    const MonitorEvent* fin = lastFinal(evs);
+    check(fin && fin->file_state == MonitorEvent::FileState::Verified && fin->file_data &&
+              *fin->file_data == original && fin->file_wire_size == wire->size() &&
+              fin->file_size == original.size(),
+          "compressed: every chunk heard, inflated to the declared size, CRC32 the sender's");
+}
+
+void testInterceptCrcFail() {
+    {
+        MonitorTraffic t;
+        std::vector<MonitorEvent> evs;
+        append(evs, fileEvents(t, sessionStart()));
+        const Bytes content = bytes(englishText(900));
+        append(evs, fileEvents(t, heard(fileStartFrame(0, 3, "a.txt", static_cast<uint32_t>(content.size()),
+                                                       protocol::fileCrc32(content) ^ 1u, false))));
+        for (const auto& f : fileChunks(1, 3, content, 256)) append(evs, fileEvents(t, heard(f)));
+        const MonitorEvent* fin = lastFinal(evs);
+        check(fin && fin->file_state == MonitorEvent::FileState::Failed && !fin->file_data &&
+                  fin->file_error.find("CRC32") != std::string::npos,
+              "every byte heard, the CRC32 not the sender's: CRC FAIL, no file (" +
+                  (fin ? fin->file_error : std::string()) + ")");
+    }
+    {
+        MonitorTraffic t;
+        std::vector<MonitorEvent> evs;
+        append(evs, fileEvents(t, sessionStart()));
+        const Bytes original = bytes(englishText(4000));
+        Bytes wire = *protocol::Compression::compress(original);
+        wire[wire.size() / 2] ^= 0x5A;  // a corrupted stream (no sender makes one)
+        append(evs, fileEvents(t, heard(fileStartFrame(0, 4, "b.txt", static_cast<uint32_t>(original.size()),
+                                                       protocol::fileCrc32(original), true))));
+        for (const auto& f : fileChunks(1, 4, wire, 256)) append(evs, fileEvents(t, heard(f)));
+        const MonitorEvent* fin = lastFinal(evs);
+        check(fin && fin->file_state == MonitorEvent::FileState::Failed && !fin->file_data,
+              "a corrupted compressed stream: CRC FAIL (" + (fin ? fin->file_error : std::string()) + ")");
+    }
+}
+
+void testInterceptBomb() {
+    MonitorTraffic t;
+    std::vector<MonitorEvent> evs;
+    append(evs, fileEvents(t, sessionStart()));
+    // 8 MiB of zeros deflates to ~8 KB; FILE_START declares 20000 bytes (more than the stream on the
+    // air, so the stream is heard whole and it is the inflate cap that stops it).
+    const Bytes zeros(size_t{8} << 20, 0);
+    const Bytes wire = *protocol::Compression::compress(zeros);
+    append(evs, fileEvents(t, heard(fileStartFrame(0, 5, "bomb.txt", 20000, protocol::fileCrc32(zeros), true))));
+    for (const auto& f : fileChunks(1, 5, wire, 512)) append(evs, fileEvents(t, heard(f)));
+    const MonitorEvent* fin = lastFinal(evs);
+    check(fin && fin->file_state == MonitorEvent::FileState::Failed && !fin->file_data &&
+              fin->file_error.find("do not inflate") != std::string::npos,
+          "a stream inflating past its declared size fails, never inflated past it (" +
+              std::to_string(wire.size()) + " bytes on the air; " + (fin ? fin->file_error : std::string()) + ")");
+    check(t.heldFileBytes() == 0, "nothing held after a failed transfer");
+    {
+        // The same stream declared 1000 bytes: its last chunk ends past the size it declared - no
+        // sender's (it compresses only to shrink): CRC FAIL before anything is inflated.
+        MonitorTraffic u;
+        std::vector<MonitorEvent> over;
+        append(over, fileEvents(u, sessionStart()));
+        append(over, fileEvents(u, heard(fileStartFrame(0, 5, "bomb.txt", 1000, protocol::fileCrc32(zeros), true))));
+        for (const auto& f : fileChunks(1, 5, wire, 512)) append(over, fileEvents(u, heard(f)));
+        const MonitorEvent* end = lastFinal(over);
+        check(end && end->file_state == MonitorEvent::FileState::Failed && !end->file_data &&
+                  end->file_error.find("past the 1000 it declared") != std::string::npos &&
+                  u.heldFileBytes() == 0,
+              "a compressed stream past its declared size: CRC FAIL, nothing inflated (" +
+                  (end ? end->file_error : std::string()) + ")");
+    }
+    // A chunk past what a transfer addresses (16 MiB): the transfer fails, nothing is kept.
+    const auto next_seq = static_cast<uint16_t>(1 + fileChunks(1, 5, wire, 512).size());
+    std::vector<MonitorEvent> far;
+    append(far, fileEvents(t, heard(fileStartFrame(next_seq, 6, "far.bin", 1000, 0, false))));
+    Frame past;
+    past.seq = static_cast<uint16_t>(next_seq + 1);
+    past.payload = {static_cast<uint8_t>(PayloadType::FILE_DATA)};
+    const Bytes off = be32Bytes((6u << 24) | 0xFFFFF0u);
+    past.payload.insert(past.payload.end(), off.begin(), off.end());
+    past.payload.insert(past.payload.end(), 100, 0x41);
+    past.flags = v2::Flags::MORE_FRAG;
+    append(far, fileEvents(t, heard(past)));
+    const MonitorEvent* f2 = lastFinal(far);
+    check(f2 && f2->file_state == MonitorEvent::FileState::Failed && t.heldFileBytes() == 0,
+          "a chunk past 16 MiB fails its transfer (" + (f2 ? f2->file_error : std::string()) + ")");
+}
+
+void testInterceptIncomplete() {
+    {
+        MonitorTraffic t;
+        std::vector<MonitorEvent> evs;
+        append(evs, fileEvents(t, sessionStart()));
+        const Bytes content(2000, 'x');
+        append(evs, fileEvents(t, heard(fileStartFrame(0, 2, "log.txt", 2000, protocol::fileCrc32(content), false))));
+        const auto chunks = fileChunks(1, 2, content, 400);  // seqs 1..5
+        for (size_t i = 0; i < chunks.size(); ++i) {
+            if (i == 2) continue;  // its frame never decoded here
+            append(evs, fileEvents(t, heard(chunks[i])));
+        }
+        check(!evs.empty() && evs.back().file_state == MonitorEvent::FileState::Receiving,
+              "a chunk missed: still receiving (a resend may fill it)");
+        append(evs, fileEvents(t, sessionEnd()));
+        const MonitorEvent* fin = lastFinal(evs);
+        check(fin && fin->file_state == MonitorEvent::FileState::Incomplete && !fin->file_data &&
+                  fin->file_received == 1600 && fin->file_wire_size == 2000 && fin->file_holes == 1,
+              "the session ended with a chunk missing: incomplete, 1600 of 2000 heard, 1 hole (" +
+                  (fin ? fin->summary : std::string()) + ")");
+        check(countState(evs, MonitorEvent::FileState::Incomplete) == 1, "reported once");
+        check(t.heldFileBytes() == 0, "its bytes released");
+    }
+    {
+        // Compressed, its last chunk never heard: its length on the air unknown, the tail still a
+        // hole (gate wb_good5 seed 44, 2026-12-07: "1005/? bytes, 0 holes" before).
+        MonitorTraffic t;
+        std::vector<MonitorEvent> evs;
+        append(evs, fileEvents(t, sessionStart()));
+        const std::string text = englishText(6000);
+        const Bytes original(text.begin(), text.end());
+        const auto wire = protocol::Compression::compress(original);
+        if (wire) {
+            append(evs, fileEvents(t, heard(fileStartFrame(0, 4, "tail.txt",
+                                                           static_cast<uint32_t>(original.size()),
+                                                           protocol::fileCrc32(original), true))));
+            const auto chunks = fileChunks(1, 4, *wire, 64);
+            for (size_t i = 0; i + 2 < chunks.size(); ++i) append(evs, fileEvents(t, heard(chunks[i])));
+            check(!evs.empty() && evs.back().file_state == MonitorEvent::FileState::Receiving &&
+                      evs.back().file_holes == 0,
+                  "compressed, in progress, its tail not yet heard: no hole claimed (the tail may follow)");
+            append(evs, fileEvents(t, sessionEnd()));
+            const MonitorEvent* fin = lastFinal(evs);
+            check(fin && fin->file_state == MonitorEvent::FileState::Incomplete && fin->file_wire_size == 0 &&
+                      fin->file_holes == 1,
+                  "compressed, ended without its last chunk: incomplete, its length unknown, the tail a hole (" +
+                      (fin ? fin->summary : std::string()) + ")");
+        }
+        check(wire.has_value(), "the tail case's text deflates");
+    }
+    {
+        // The sender's next file proves the last one is over (it starts one only once the last
+        // left its ARQ): what was heard of it is all there is.
+        MonitorTraffic t;
+        std::vector<MonitorEvent> evs;
+        append(evs, fileEvents(t, sessionStart()));
+        const Bytes first(1200, 'a');
+        const Bytes second(30 * 100, 'b');
+        append(evs, fileEvents(t, heard(fileStartFrame(0, 1, "one.txt", 1200, protocol::fileCrc32(first), false))));
+        const auto c1 = fileChunks(1, 1, first, 400);  // seqs 1..3; seq 3 (the tail) never decoded
+        append(evs, fileEvents(t, heard(c1[0])));
+        append(evs, fileEvents(t, heard(c1[1])));
+        append(evs, fileEvents(t, heard(fileStartFrame(4, 2, "two.txt", 3000, protocol::fileCrc32(second), false))));
+        const auto c2 = fileChunks(5, 2, second, 100);  // seqs 5..34: past the window, seq 3 retired
+        for (const auto& f : c2) append(evs, fileEvents(t, heard(f)));
+        const MonitorEvent* one = nullptr;
+        const MonitorEvent* two = nullptr;
+        for (const auto& e : evs) {
+            if (e.file_name == "one.txt" && e.file_state != MonitorEvent::FileState::Receiving) one = &e;
+            if (e.file_name == "two.txt" && e.file_state != MonitorEvent::FileState::Receiving) two = &e;
+        }
+        check(one && one->file_state == MonitorEvent::FileState::Incomplete && one->file_received == 800 &&
+                  one->file_holes == 1 && one->file_error.find("next file") != std::string::npos,
+              "the next FILE_START ends the last transfer: incomplete, its tail a hole");
+        check(two && two->file_state == MonitorEvent::FileState::Verified && *two->file_data == second,
+              "the next file verified");
+    }
+    {
+        // Memory bound: two transfers in progress past the bound - the least recently heard goes.
+        MonitorTraffic t(4096);
+        std::vector<MonitorEvent> evs;
+        append(evs, fileEvents(t, sessionStart()));
+        append(evs, fileEvents(t, sessionStart("CHARLIE", "DELTA")));
+        const Bytes a(6000, 'a');
+        const Bytes c(6000, 'c');
+        append(evs, fileEvents(t, heard(fileStartFrame(0, 1, "a.txt", 6000, protocol::fileCrc32(a), false))));
+        append(evs, fileEvents(t, heard(fileStartFrame(0, 1, "c.txt", 6000, protocol::fileCrc32(c), false),
+                                        "CHARLIE", "DELTA")));
+        const auto ca = fileChunks(1, 1, a, 1000);
+        const auto cc = fileChunks(1, 1, c, 1000);
+        for (size_t i = 0; i < 3; ++i) {
+            MonitorEvent ea = heard(ca[i]);
+            ea.t_ms = static_cast<int64_t>(i * 10);
+            append(evs, fileEvents(t, ea));
+            MonitorEvent ec = heard(cc[i], "CHARLIE", "DELTA", static_cast<int64_t>(i * 10 + 5));
+            append(evs, fileEvents(t, ec));
+        }
+        const MonitorEvent* dropped = lastFinal(evs);
+        check(dropped && dropped->file_state == MonitorEvent::FileState::Incomplete &&
+                  dropped->file_name == "c.txt" &&
+                  dropped->file_error.find("keeps at most") != std::string::npos,
+              "past the held-bytes bound the other transfer, the least recently heard, ends incomplete (" +
+                  (dropped ? dropped->file_name + ": " + dropped->file_error : std::string()) + ")");
+        check(countState(evs, MonitorEvent::FileState::Incomplete) == 1 && t.heldFileBytes() <= 4096,
+              "the one being heard keeps its bytes, within the bound (" +
+                  std::to_string(t.heldFileBytes()) + " bytes held)");
+    }
+}
+
+void testEmptyFile() {
+    MonitorTraffic t;
+    std::vector<MonitorEvent> evs;
+    append(evs, fileEvents(t, sessionStart()));
+    Frame start = fileStartFrame(0, 8, "empty.txt", 0, protocol::fileCrc32(Bytes{}), false);
+    append(evs, fileEvents(t, heard(start)));
+    const MonitorEvent* fin = lastFinal(evs);
+    check(fin && fin->file_state == MonitorEvent::FileState::Verified && fin->file_data &&
+              fin->file_data->empty(),
+          "an empty file is complete at its FILE_START, as at the station");
+}
+
+void testSanitizer() {
+    struct Case {
+        std::string raw;
+        std::string want;
+    };
+    const std::vector<Case> cases = {
+        {"../../etc/passwd", "passwd"},
+        {"C:\\x", "x"},
+        {"C:\\Windows\\System32\\cmd.exe", "cmd.exe"},
+        {"con.txt", "_con.txt"},
+        {"NUL", "_NUL"},
+        {"Com1.log", "_Com1.log"},
+        {"lpt9", "_lpt9"},
+        {"COM10.txt", "COM10.txt"},
+        {std::string("a\0b", 3), "a_b"},
+        {"", "file"},
+        {"..", "file"},
+        {"...", "file"},
+        {".bashrc", "bashrc"},
+        {"-rf", "rf"},
+        {"foo..bar.txt", "foo.bar.txt"},
+        {"trail.", "trail"},
+        {"line\r\nbreak.txt", "line__break.txt"},
+        {"na\xC3\xAFve.txt", "na_ve.txt"},
+        {"photo test.jpg", "photo test.jpg"},
+        {"a/b\\c:d.txt", "c_d.txt"},
+        {"/", "file"},
+    };
+    for (const auto& c : cases) {
+        const std::string got = protocol::sanitizeOffAirFileName(c.raw);
+        std::string shown = c.raw;
+        for (char& ch : shown) {
+            if (static_cast<unsigned char>(ch) < 0x20) ch = '?';
+        }
+        check(got == c.want, "sanitize \"" + shown + "\" -> \"" + got + "\" (want \"" + c.want + "\")");
+    }
+    const std::string long_name = std::string(296, 'a') + ".txt";
+    const std::string s = protocol::sanitizeOffAirFileName(long_name);
+    check(s.size() <= protocol::kMaxOffAirFileNameBytes && s.size() >= 90 && s.substr(s.size() - 4) == ".txt",
+          "a 300-character name is cut to " + std::to_string(s.size()) + " bytes, its extension kept");
+    const std::string no_ext = protocol::sanitizeOffAirFileName(std::string(300, 'b'));
+    check(no_ext.size() == protocol::kMaxOffAirFileNameBytes, "a 300-character name without extension is cut");
+    for (const auto& c : cases) {
+        const std::string got = protocol::sanitizeOffAirFileName(c.raw);
+        // Printable ASCII; a space only inside the name, one at a time.
+        const bool safe = !got.empty() && got[0] != '.' && got[0] != '-' && got[0] != ' ' &&
+                          got.back() != ' ' && got.find("  ") == std::string::npos &&
+                          got.find_first_of("/\\:") == std::string::npos &&
+                          std::all_of(got.begin(), got.end(), [](char ch) {
+                              const auto u = static_cast<unsigned char>(ch);
+                              return u >= 0x20 && u < 0x7F;
+                          });
+        if (!safe) check(false, "unsafe result for a hostile name: " + got);
+    }
+    // 2025-12-07 19:33:51Z: the prefix and the stations made safe (an unnamed one by its hash).
+    const int64_t utc = 1765136031000;
+    check(interceptedFileName(utc, "ALPHA", "#ABCDEF", "../x.txt") == "20251207_193351Z_ALPHA-0xABCDEF_x.txt",
+          "interceptedFileName: " + interceptedFileName(utc, "ALPHA", "#ABCDEF", "../x.txt"));
+    check(interceptedStationToken("W1AW/P") == "W1AW_P" && interceptedStationToken("") == "unknown",
+          "a station token keeps no path separator");
+}
+
+void testWriteIntercepted() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("ultra_intercept_test_" + std::to_string(utcNowMs())) / "monitor";
+    const Bytes one = bytes("first file\n");
+    const Bytes two = bytes("second file, same name\n");
+    const InterceptedSave a = writeInterceptedFile(dir.string(), "20251207_193351Z_A-B_notes.txt", one);
+    const InterceptedSave b = writeInterceptedFile(dir.string(), "20251207_193351Z_A-B_notes.txt", two);
+    auto read = [](const std::string& p) {
+        std::ifstream in(p, std::ios::binary);
+        return Bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    check(a.ok && fs::path(a.path).filename() == "20251207_193351Z_A-B_notes.txt" && read(a.path) == one,
+          "a verified file is written (" + a.path + a.error + ")");
+    check(b.ok && fs::path(b.path).filename() == "20251207_193351Z_A-B_notes_1.txt" && read(b.path) == two &&
+              read(a.path) == one,
+          "the same name again: a suffix, the first file untouched (" + b.path + ")");
+    for (const char* bad : {"../escape.txt", "a/b.txt", "..\\b.txt", ".hidden", "", "c:d"}) {
+        const InterceptedSave r = writeInterceptedFile(dir.string(), bad, one);
+        check(!r.ok, "writeInterceptedFile refuses \"" + std::string(bad) + "\"");
+    }
+    MonitorFileSaver saver;
+    saver.save(dir.string(), "20251207_193352Z_A-B_saved.bin", std::make_shared<const Bytes>(two), 42);
+    std::vector<InterceptedSave> done;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (done.empty() && std::chrono::steady_clock::now() < deadline) {
+        done = saver.poll();
+        if (done.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(done.size() == 1 && done[0].ok && done[0].tag == 42 && read(done[0].path) == two && saver.pending() == 0,
+          "MonitorFileSaver writes on its own thread and reports once");
+    std::error_code ec;
+    fs::remove_all(dir.parent_path(), ec);
+}
+
+void testTextDetection() {
+    check(looksLikeText(bytes("Hello, world.\r\nSecond line\tTabbed\n")), "ASCII text with CR LF and a tab is text");
+    check(looksLikeText(bytes("caf\xC3\xA9 \xE2\x82\xAC 73\n")), "valid UTF-8 is text");
+    check(!looksLikeText(Bytes{'a', 0, 'b'}), "a NUL is not text");
+    check(!looksLikeText(bytes("\xC0\xAF")), "an overlong form is not text");
+    check(!looksLikeText(bytes("\x80 abc")), "a lone continuation byte is not text");
+    check(!looksLikeText(bytes("\xED\xA0\x80")), "a surrogate is not text");
+    check(!looksLikeText(bytes("abc\xC3")), "a file ending inside a character is not text");
+    check(!looksLikeText(bytes("bell\x07")), "a control character is not text");
+    check(!looksLikeText(Bytes{}), "an empty file is not text");
+    Bytes noise;
+    uint32_t x = 12345;
+    for (int i = 0; i < 4096; ++i) {
+        x = x * 1664525u + 1013904223u;
+        noise.push_back(static_cast<uint8_t>(x >> 24));
+    }
+    check(!looksLikeText(noise), "random bytes are not text");
+    check(textPreview(bytes("a\r\nb\rc\td")) == "a\nb\nc    d", "preview: CR LF and CR are LF, a tab 4 spaces");
+    Bytes big(kTextProbeBytes + 10, 'z');
+    for (size_t i = 63; i < big.size(); i += 64) big[i] = '\n';  // 63-character lines
+    big[kTextProbeBytes - 1] = 0xC3;  // a character cut at the probe's end
+    big[kTextProbeBytes] = 0xA9;
+    check(looksLikeText(big) && textPreview(big).size() == kTextProbeBytes - 1,
+          "a character cut at the probe's end: text, the preview cut before it");
+    // Shown, never interpreted: a bidi override, a zero-width space, an ESC sequence (not text: no
+    // View) and a form feed come out as escapes; a line past kTextPreviewLineBytes is cut.
+    check(textPreview(bytes("invoice\xE2\x80\xAEtxt.exe")) == "invoice\\u202Etxt.exe",
+          "preview: a right-to-left override is shown as \\u202E");
+    check(textPreview(bytes("a\xE2\x80\x8B" "b")) == "a\\u200Bb", "preview: a zero-width space is shown");
+    check(textPreview(bytes("x\x1B[2Jy")) == "x\\x1B[2Jy" && !looksLikeText(bytes("x\x1B[2Jy")),
+          "an ESC sequence is not text, and shown escaped");
+    check(textPreview(bytes("a\fb")) == "a\\x0Cb", "preview: a form feed is shown escaped");
+    const std::string long_line = textPreview(Bytes(5000, 'q'));
+    check(long_line.size() < 1100 && long_line.compare(0, kTextPreviewLineBytes,
+                                                       std::string(kTextPreviewLineBytes, 'q')) == 0 &&
+              long_line.find("line cut") != std::string::npos,
+          "preview: a 5000-character line is cut at " + std::to_string(kTextPreviewLineBytes));
+}
+
 }  // namespace
 
 int main() {
@@ -549,6 +1051,15 @@ int main() {
     testUtc();
     testCopyTally();
     testLogFile();
+    testInterceptVerified();
+    testInterceptCompressed();
+    testInterceptCrcFail();
+    testInterceptBomb();
+    testInterceptIncomplete();
+    testEmptyFile();
+    testSanitizer();
+    testWriteIntercepted();
+    testTextDetection();
     std::printf("\n%s: %d failure(s)\n", failures == 0 ? "PASS" : "FAIL", failures);
     return failures == 0 ? 0 : 1;
 }

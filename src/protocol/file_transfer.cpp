@@ -1,6 +1,7 @@
 #include "file_transfer.hpp"
 #include <atomic>
 #include "compression.hpp"
+#include "off_air_file.hpp"
 #include "ultra/logging.hpp"
 #include <filesystem>
 #include <fstream>
@@ -66,48 +67,11 @@ uint32_t updateCRC32(uint32_t crc, const uint8_t* data, size_t len) {
     return crc;
 }
 
-std::string sanitizeReceivedFilename(std::string filename) {
-    for (char& c : filename) {
-        unsigned char ch = static_cast<unsigned char>(c);
-        if (c == '/' || c == '\\' || c == ':' || ch < 0x20) {
-            c = '_';
-        }
-    }
-
-    if (filename.empty() || filename == "." || filename == "..") {
-        return "received_file";
-    }
-
-    return filename;
-}
-
-std::string uniqueReceivePath(const std::string& directory, const std::string& filename) {
-    const std::filesystem::path dir(directory);
-    const std::filesystem::path name(filename);
-    std::filesystem::path candidate = dir / name;
-
-    std::error_code ec;
-    if (!std::filesystem::exists(candidate, ec)) {
-        return candidate.string();
-    }
-
-    const std::string stem = name.stem().string().empty()
-                                 ? std::string("received_file")
-                                 : name.stem().string();
-    const std::string extension = name.extension().string();
-
-    for (int suffix = 1; suffix < 100000; ++suffix) {
-        candidate = dir / (stem + "_" + std::to_string(suffix) + extension);
-        ec.clear();
-        if (!std::filesystem::exists(candidate, ec)) {
-            return candidate.string();
-        }
-    }
-
-    return (dir / (stem + "_overflow" + extension)).string();
-}
-
 } // anonymous namespace
+
+uint32_t fileCrc32(const uint8_t* data, size_t len) {
+    return updateCRC32(0xFFFFFFFFu, data, len) ^ 0xFFFFFFFFu;
+}
 
 FileTransferController::~FileTransferController() {
     cancel();
@@ -135,9 +99,7 @@ bool FileTransferController::startSend(const std::string& filepath) {
     file.close();
 
     // Calculate CRC32 of original data
-    uint32_t crc = 0xFFFFFFFF;
-    crc = updateCRC32(crc, file_data.data(), file_data.size());
-    tx_crc_ = crc ^ 0xFFFFFFFF;
+    tx_crc_ = fileCrc32(file_data);
 
     tx_original_size_ = static_cast<uint32_t>(file_data.size());
     tx_filepath_ = filepath;
@@ -358,10 +320,8 @@ FileTransferProgress FileTransferController::getProgress() const {
         // True received total = contiguous + every out-of-order chunk still buffered
         // (SR-ARQ keeps these; they drain into rx_data_ when the earlier gap fills).
         // No double-count: draining moves bytes pending->rx_data_, sum is invariant.
-        uint64_t buffered = 0;
-        for (const auto& kv : rx_pending_chunks_) buffered += kv.second.size();
         progress.received_bytes =
-            static_cast<uint32_t>(rx_data_.size() + buffered);
+            static_cast<uint32_t>(rx_data_.size() + rx_pending_bytes_);
         progress.is_sending = false;
     }
 
@@ -479,9 +439,21 @@ bool FileTransferController::processFileStart(const Bytes& payload) {
         return true;
     }
 
+    // The declared size is the sender's word (INV-OFFAIR-001), never past kFileTransferMaxBytes: the
+    // 24-bit field cannot say more today (the top byte is the transfer id, 0 for an older sender);
+    // the check keeps the bound whatever the layout becomes.
+    const uint32_t declared_size = id != 0 ? fileTransferValueOf(size_field) : size_field;
+    if (declared_size > kFileTransferMaxBytes) {
+        LOG_MODEM(WARN, "FileTransfer: refusing transfer %u: it declares %u bytes, past the %u a "
+                  "transfer can be", id, declared_size, kFileTransferMaxBytes);
+        noteRxTransferFinished(id);
+        if (on_received_) on_received_("", false, "the sender declared a file past 16 MiB");
+        return true;
+    }
+
     rx_flags_ = payload[1];
     rx_transfer_id_ = id;
-    rx_expected_size_ = id != 0 ? fileTransferValueOf(size_field) : size_field;
+    rx_expected_size_ = declared_size;
 
     // Parse CRC32 (big-endian)
     rx_expected_crc_ = (static_cast<uint32_t>(payload[6]) << 24) |
@@ -489,8 +461,11 @@ bool FileTransferController::processFileStart(const Bytes& payload) {
                        (static_cast<uint32_t>(payload[8]) << 8) |
                        static_cast<uint32_t>(payload[9]);
 
-    rx_filename_ = sanitizeReceivedFilename(std::string(payload.begin() + 10, payload.end()));
-    rx_filepath_ = uniqueReceivePath(rx_dir_, rx_filename_);
+    // The name is the sender's (untrusted): saved under the shared sanitizer's, in a file created
+    // at finalize, exclusively (off_air_file.hpp).
+    rx_filename_ = sanitizeOffAirFileName(
+        std::string_view(reinterpret_cast<const char*>(payload.data()) + 10, payload.size() - 10));
+    rx_filepath_.clear();
 
     rx_data_.clear();
     rx_data_.reserve(std::min<uint32_t>(rx_expected_size_, 1024u * 1024u));
@@ -504,6 +479,19 @@ bool FileTransferController::processFileStart(const Bytes& payload) {
     // Only chunks of THIS transfer: staged chunks of another one are not its bytes.
     if (rx_prestart_id_ == id) {
         rx_pending_chunks_ = std::move(rx_prestart_chunks_);
+        rx_pending_bytes_ = 0;
+        for (auto it = rx_pending_chunks_.begin(); it != rx_pending_chunks_.end();) {
+            // Staged before the size was known: what lies past it is not the file's.
+            if (it->first >= rx_expected_size_) {
+                it = rx_pending_chunks_.erase(it);
+                continue;
+            }
+            if (it->second.size() > rx_expected_size_ - it->first) {
+                it->second.resize(rx_expected_size_ - it->first);
+            }
+            rx_pending_bytes_ += it->second.size();
+            ++it;
+        }
         rx_final_chunk_seen_ = rx_prestart_final_seen_;
     } else {
         if (!rx_prestart_chunks_.empty()) {
@@ -511,6 +499,7 @@ bool FileTransferController::processFileStart(const Bytes& payload) {
                       "is transfer %u)", rx_prestart_chunks_.size(), rx_prestart_id_, id);
         }
         rx_pending_chunks_.clear();
+        rx_pending_bytes_ = 0;
         rx_final_chunk_seen_ = false;
     }
     rx_prestart_chunks_.clear();
@@ -552,6 +541,7 @@ void FileTransferController::drainPendingChunks() {
                       "FileTransfer: Dropped fully-covered buffered chunk offset=%u len=%zu (have=%zu)",
                       off, buf.size(), have);
         }
+        rx_pending_bytes_ -= std::min(rx_pending_bytes_, buf.size());
         rx_pending_chunks_.erase(it);
     }
 }
@@ -586,6 +576,25 @@ bool FileTransferController::processFileData(const Bytes& payload, bool more_dat
         LOG_MODEM(WARN, "FileTransfer: dropping chunk offset=%u of transfer %u while receiving %u",
                   offset, id, rx_transfer_id_);
         return true;
+    }
+
+    // Bounded by the transfer (INV-OFFAIR-001): a file's bytes lie below its declared size (a
+    // compressed stream is strictly shorter: the sender compresses only when that shrinks it), and
+    // no transfer is past kFileTransferMaxBytes. Bytes past the bound are no file's; a chunk
+    // entirely past it is consumed and dropped.
+    const uint64_t chunk_end = uint64_t{offset} + data_len;
+    const uint64_t bound = state_ == FileTransferState::RECEIVING
+                               ? uint64_t{rx_expected_size_}
+                               : uint64_t{kFileTransferMaxBytes};
+    if (offset >= bound) {
+        LOG_MODEM(WARN, "FileTransfer: dropping chunk offset=%u len=%zu: past the transfer's %llu "
+                  "bytes", offset, data_len, static_cast<unsigned long long>(bound));
+        return true;
+    }
+    if (chunk_end > bound) {
+        LOG_MODEM(WARN, "FileTransfer: chunk offset=%u len=%zu runs past the transfer's %llu "
+                  "bytes; its tail dropped", offset, data_len, static_cast<unsigned long long>(bound));
+        data_len = static_cast<size_t>(bound - offset);
     }
 
     // PRE-START STAGING: this FILE_DATA decoded before FILE_START set up the transfer.
@@ -691,6 +700,18 @@ bool FileTransferController::processFileData(const Bytes& payload, bool more_dat
             notifyProgress();
             return true;
         }
+        // Held ahead of the gap: the file's size plus the pre-start staging's slack (a
+        // re-gridded resend overlaps what is held by at most a window of chunks). Past it the
+        // sender is not sending a file: dropped, so a crafted stream of overlapping chunks cannot
+        // multiply its size in memory.
+        const size_t replaced = pend_it == rx_pending_chunks_.end() ? 0 : pend_it->second.size();
+        if (rx_pending_bytes_ - replaced + data_len >
+            size_t{rx_expected_size_} + MAX_PRESTART_STAGE_BYTES) {
+            LOG_MODEM(WARN, "FileTransfer: dropping out-of-order chunk offset=%u len=%zu: %zu bytes "
+                      "already held ahead of the gap", offset, data_len, rx_pending_bytes_);
+            return true;
+        }
+        rx_pending_bytes_ = rx_pending_bytes_ - replaced + data_len;
         rx_pending_chunks_[offset] = Bytes(data, data + data_len);
         LOG_MODEM(INFO,
                   "FileTransfer: Buffered out-of-order chunk offset=%u len=%zu (expected=%u, pending=%zu)",
@@ -739,7 +760,10 @@ void FileTransferController::checkAndFinalizeReceive() {
 
         // Decompress if needed
         if (compressed) {
-            auto decompressed = Compression::decompress(rx_data_, rx_expected_size_ * 2);
+            // Never past the size FILE_START declared (<= kFileTransferMaxBytes): a stream that
+            // inflates further is no file of that size (a decompression bomb fails here, its
+            // output buffer never larger than the declared size).
+            auto decompressed = Compression::decompress(rx_data_, size_t{rx_expected_size_});
             if (!decompressed) {
                 state_ = FileTransferState::ERROR;
                 noteRxTransferFinished(rx_transfer_id_);
@@ -762,25 +786,26 @@ void FileTransferController::checkAndFinalizeReceive() {
             final_data = std::move(rx_data_);
         }
 
-        // Verify CRC32
-        uint32_t crc = 0xFFFFFFFF;
-        crc = updateCRC32(crc, final_data.data(), final_data.size());
-        crc ^= 0xFFFFFFFF;
+        // The CRC32 and the size FILE_START declared (a compressed stream that inflates short of it
+        // is not the file announced, whatever its CRC).
+        const uint32_t crc = fileCrc32(final_data);
 
-        bool success = (crc == rx_expected_crc_);
+        bool success = (crc == rx_expected_crc_) && final_data.size() == rx_expected_size_;
 
         if (success) {
-            // Write to file
-            std::ofstream out(rx_filepath_, std::ios::binary);
-            if (out.good()) {
-                out.write(reinterpret_cast<const char*>(final_data.data()), final_data.size());
-                out.close();
-                LOG_MODEM(INFO, "FileTransfer: Received OK (%zu bytes, crc=%08X) -> %s",
-                          final_data.size(), crc, rx_filepath_.c_str());
+            // A new file, never an overwrite, mode 0644, quarantined (off_air_file.hpp).
+            const OffAirFileWrite saved = writeOffAirFile(rx_dir_, rx_filename_, final_data);
+            rx_filepath_ = saved.path;
+            if (saved.ok) {
+                LOG_MODEM(INFO, "FileTransfer: Received OK (%zu bytes, crc=%08X) -> %s%s%s",
+                          final_data.size(), crc, rx_filepath_.c_str(),
+                          saved.quarantined ? " (quarantined)" : "",
+                          isExecutableFileType(rx_filename_)
+                              ? " - an executable or script type: never opened by the modem" : "");
             } else {
                 success = false;
-                LOG_MODEM(ERROR, "FileTransfer: Failed to open output file: %s",
-                          rx_filepath_.c_str());
+                LOG_MODEM(ERROR, "FileTransfer: Failed to write %s: %s", rx_filepath_.c_str(),
+                          saved.error.c_str());
             }
         } else {
             LOG_MODEM(ERROR,
@@ -840,6 +865,7 @@ void FileTransferController::resetRxState() {
     rx_filename_.clear();
     rx_data_.clear();
     rx_pending_chunks_.clear();
+    rx_pending_bytes_ = 0;
     rx_prestart_chunks_.clear();
     rx_prestart_final_seen_ = false;
     rx_prestart_overflow_ = false;

@@ -324,6 +324,7 @@ bool AppSettings::save(const std::string& path) const {
 
     file << "\n[FileTransfer]\n";
     file << "receive_directory=" << receive_directory << "\n";
+    file << "monitor_auto_save=" << (monitor_auto_save_files ? "1" : "0") << "\n";
 
     file << "\n[Expert]\n";
     file << "forced_waveform=" << static_cast<int>(forced_waveform) << "\n";
@@ -458,6 +459,8 @@ bool AppSettings::load(const std::string& path) {
         // File transfer settings
         else if (key == "receive_directory") {
             copyBounded(receive_directory, sizeof(receive_directory), value);
+        } else if (key == "monitor_auto_save") {
+            monitor_auto_save_files = (value == "1" || value == "true");
         }
         // Expert settings
         else if (key == "forced_waveform") {

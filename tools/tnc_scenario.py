@@ -1155,6 +1155,92 @@ def sc_listen_ask(rig):
         raise Fail("BRAVO reported a session for the call its host rejected")
 
 
+def sc_monitor_file(rig):
+    """A third TNC, CHARLIE, with MONITOR ON and MONITOR SAVE <dir> while ALPHA sends BRAVO a text
+    file (SENDFILE: deflated on the air): BRAVO receives it byte for byte, CHARLIE reports the
+    transfer `complete crc=ok` and writes the same bytes under a name of its own making (MONITOR
+    SAVED <path>: the stamp, the two stations, the name made safe) - never on its data port, never
+    keyed (INV-MONITOR-INTERCEPT-001)."""
+    a, b, m = rig.alpha, rig.bravo, rig.charlie
+    save_dir = os.path.abspath(os.path.join(rig.out, "intercepted files"))
+    for line in ("MYCALL CHARLIE", "MONITOR ON", f"MONITOR SAVE {save_dir}"):
+        _, r = m.command(line)
+        if r != "OK":
+            raise Fail(f"CHARLIE: '{line}' -> {r}")
+    mm = m.mark()
+    t0 = m.now()
+    setup(rig)
+    connect(rig)
+    paragraphs = [
+        "The band opened late in the afternoon and the signals from the south came up out of the "
+        "noise one by one.",
+        "A station that had been calling for an hour finally got an answer, and the two operators "
+        "traded reports, names and the weather before the fade took them again.",
+        "Later the path shortened and both moved to a narrower filter to keep the adjacent traffic "
+        "out of the passband.",
+    ]
+    rng = random.Random(4242)
+    text = ""
+    while len(text) < 6000:
+        text += f"{len(text):05d} " + rng.choice(paragraphs) + "\n"
+    payload = text.encode("ascii")
+    name = "field notes.txt"
+    src_path = os.path.join(rig.out, name)
+    with open(src_path, "wb") as f:
+        f.write(payload)
+    ma, mb = a.mark(), b.mark()
+    a.send(f"SENDFILE {src_path}")
+    _, q = a.wait_line(lambda l: l.startswith("FILE QUEUED") or l == "WRONG", 10, start=ma,
+                       what="FILE QUEUED")
+    if q != f"FILE QUEUED {len(payload)} {name}":
+        raise Fail(f"SENDFILE -> '{q}'")
+    tr, line = b.wait_line(lambda l: l.startswith("FILE RECEIVED"), rig.args.bulk_timeout,
+                           start=mb, what="FILE RECEIVED")
+    parts = line.split(" ", 3)
+    with open(parts[3], "rb") as f:
+        if f.read() != payload:
+            raise Fail("BRAVO: received file differs from the sent one")
+    rig.metric("file_received_s", f"{tr - t0:.1f}")
+    a.wait_line(lambda l: l == f"FILE SENT {name}", 60, start=ma, what="FILE SENT")
+    disconnect(rig, a)
+
+    tf, lf = m.wait_line(lambda l: l.startswith("MONITOR FILE ") and l.endswith(" " + name)
+                         and " complete " in l, 60, start=mm, what="MONITOR FILE complete")
+    rig.metric("monitor_file_s", f"{tf - t0:.1f}")
+    rig.log(f"monitor: {lf}")
+    if " complete crc=ok size=" + str(len(payload)) + " " not in lf:
+        raise Fail(f"CHARLIE: '{lf}' (want complete crc=ok size={len(payload)})")
+    progress = m.seen(lambda l: l.startswith("MONITOR FILE ") and " receiving " in l, mm)
+    rig.metric("monitor_file_progress_lines", len(progress))
+    _, ls = m.wait_line(lambda l: l.startswith("MONITOR SAVED ") or l.startswith("MONITOR SAVEFAIL "),
+                        30, start=mm, what="MONITOR SAVED")
+    if not ls.startswith("MONITOR SAVED "):
+        raise Fail(f"CHARLIE: '{ls}'")
+    saved = ls.split(" ", 5)[5]
+    # The sender's name made safe: its inner space kept (INV-OFFAIR-001).
+    if os.path.dirname(saved) != save_dir or not os.path.basename(saved).endswith("_field notes.txt"):
+        raise Fail(f"CHARLIE saved it as '{saved}' (want {save_dir}/<stamp>_<from>-<to>_field notes.txt)")
+    with open(saved, "rb") as f:
+        got = f.read()
+    rig.metric("monitor_file_exact", int(got == payload))
+    if got != payload:
+        raise Fail(f"CHARLIE's intercepted file differs from the sent one ({len(got)} of {len(payload)} B)")
+    for bad in ("MONITOR LOST", "PTT ON", "CONNECTED", "PENDING", "INCOMING"):
+        seen = m.seen(lambda l, p=bad: l.startswith(p))
+        if seen:
+            raise Fail(f"CHARLIE: '{seen[0][1]}' from a monitor")
+    if m.seen(lambda l: " crc=fail " in l or l.startswith("MONITOR SAVEFAIL"), mm):
+        raise Fail("CHARLIE reported a CRC failure or a failed save")
+    if len(m.data):
+        raise Fail(f"CHARLIE: {len(m.data)} B on the data port (never another station's bytes)")
+    keyed = count_tx(rig, "charlie")
+    if keyed:
+        raise Fail(f"CHARLIE keyed its transmitter {keyed} time(s) while monitoring")
+    _, r = m.command("MONITOR SAVE OFF")
+    if r != "OK":
+        raise Fail(f"CHARLIE: MONITOR SAVE OFF -> {r}")
+
+
 SCENARIOS = {
     "commands": sc_commands,
     "short": sc_short,
@@ -1176,6 +1262,7 @@ SCENARIOS = {
     "console": sc_console,
     "monitor": sc_monitor,
     "monitor_late": sc_monitor_late,
+    "monitor_file": sc_monitor_file,
 }
 
 
@@ -1184,7 +1271,7 @@ def run_one(args, name):
     if os.path.isdir(outdir):
         shutil.rmtree(outdir)
     rig = Rig(args, outdir, console=("bravo",) if name == "console" else (),
-              monitor=name in ("monitor", "monitor_late"))
+              monitor=name in ("monitor", "monitor_late", "monitor_file"))
     result, reason = "PASS", ""
     t0 = time.monotonic()
     timeout = args.timeout if args.timeout is not None else (4000 if name == "marathon" else 1500)

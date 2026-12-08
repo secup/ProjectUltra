@@ -52,7 +52,7 @@ struct MonitorEvent {
         // monitor_traffic.hpp; the live front ends, 2026-12-07): never from MonitorStation itself.
         Message,       // a whole text message (text)
         Binary,        // a whole binary block, e.g. a TNC data-port block (payload_bytes; no bytes)
-        FileProgress,  // a file transfer heard (file_*; never saved)
+        FileProgress,  // a file transfer heard (file_*): its progress, then its final state
         // Joined mid-QSO (2026-12-08): a direction the monitor followed by its CRC seed alone (its
         // frames carried placeholder addresses, alias_*: "?1 -> ?2") turned out to be from ->
         // to (a control frame or a CONNECT named the pair whose seed it is). Front ends move
@@ -94,6 +94,14 @@ struct MonitorEvent {
                                        // its last chunk; 0 not yet) - smaller when compressed
     bool file_compressed = false;
     bool file_complete = false;        // every byte of the transfer heard
+    // FileProgress, interception (2026-12-07, monitor_traffic.hpp "Files"): the transfer's state;
+    // Verified carries the file itself, its original bytes checked against the sender's CRC32.
+    enum class FileState : uint8_t { Receiving, Verified, Failed, Incomplete };
+    FileState file_state = FileState::Receiving;
+    uint8_t file_id = 0;               // the transfer's identity (FILE_START; 0: an older sender)
+    uint32_t file_holes = 0;           // gaps in what was heard, below the transfer's known end
+    std::string file_error;            // Failed / Incomplete: why
+    std::shared_ptr<const Bytes> file_data;  // Verified only
     // Stamped by MonitorRunner (2026-12-07). utc_ms: UTC when the event's audio was heard (ms since
     // the Unix epoch; -1 not stamped; monitor_utc.hpp). The copy fields: a frame of a followed
     // session, and its SessionEnd, carry the session's copy so far (MonitorCopyTally,

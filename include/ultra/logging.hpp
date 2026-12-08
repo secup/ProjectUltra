@@ -5,6 +5,9 @@
 #include <chrono>
 #include <cctype>
 #include <string>
+#include <string_view>
+
+#include "ultra/display_safe.hpp"
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -311,10 +314,35 @@ inline void log(LogLevel level, const char* category, const char* format, ...) {
 
     fprintf(out, "[%3d.%03d][%s][%s] ", secs, ms, level_str, category);
 
+    // The message is formatted first and written display-safe (INV-OFFAIR-001): a log line echoes
+    // callsigns, file names and message text off the air, and a CR / LF in them would forge log
+    // lines, an ESC sequence would drive the terminal that tails the log. Plain printable ASCII
+    // (nearly every line) is written as formatted.
+    char stack_text[512];
     va_list args;
     va_start(args, format);
-    vfprintf(out, format, args);
+    va_list args_again;
+    va_copy(args_again, args);
+    const int formatted = vsnprintf(stack_text, sizeof(stack_text), format, args);
     va_end(args);
+    std::string heap_text;
+    std::string_view text;
+    if (formatted >= static_cast<int>(sizeof(stack_text))) {
+        heap_text.resize(static_cast<size_t>(formatted) + 1);
+        vsnprintf(&heap_text[0], heap_text.size(), format, args_again);
+        heap_text.resize(static_cast<size_t>(formatted));
+        text = heap_text;
+    } else if (formatted > 0) {
+        text = std::string_view(stack_text, static_cast<size_t>(formatted));
+    }
+    va_end(args_again);
+    if (isPlainPrintableAscii(text)) {
+        fwrite(text.data(), 1, text.size(), out);
+    } else {
+        std::string safe;
+        appendDisplaySafe(safe, text, false);
+        fwrite(safe.data(), 1, safe.size(), out);
+    }
 
     fprintf(out, "\n");
     // Flush only WARN/ERROR. A per-line fflush() on INFO/DEBUG/TRACE forces a

@@ -77,6 +77,9 @@ int main() {
     expectCommands("/MONITOR off", "N0CALL", {"MONITOR OFF"});
     expectKind("/monitor", "N0CALL", Action::Kind::Error);
     expectKind("/monitor maybe", "N0CALL", Action::Kind::Error);
+    expectCommands("/monitor save /tmp/My Files", "N0CALL", {"MONITOR SAVE /tmp/My Files"});
+    expectCommands("/monitor SAVE off", "N0CALL", {"MONITOR SAVE OFF"});
+    expectKind("/monitor save", "N0CALL", Action::Kind::Error);
     expectKind("/send", "N0CALL", Action::Kind::Error);
     expectKind("/bogus", "N0CALL", Action::Kind::Error);
 
@@ -110,10 +113,19 @@ int main() {
     expectFormat("MONITOR MSG 19:34:21Z BRAVO ALPHA roger, 73\r", "N0CALL", "<BRAVO -> ALPHA> roger, 73");
     expectFormat("MONITOR DATA 19:34:22Z ALPHA BRAVO 900\r", "N0CALL",
                  "  [monitor 19:34:22Z] ALPHA -> BRAVO: data block, 900 bytes");
-    expectFormat("MONITOR FILE 19:34:31Z ALPHA BRAVO heard=200 of=? size=500 PARTIAL my log.txt\r", "N0CALL",
-                 "  [monitor 19:34:31Z] ALPHA -> BRAVO: file my log.txt, 200 of ? bytes heard");
-    expectFormat("MONITOR FILE 19:34:32Z ALPHA BRAVO heard=500 of=500 size=500 COMPLETE my log.txt\r", "N0CALL",
-                 "  [monitor 19:34:32Z] ALPHA -> BRAVO: file my log.txt, 500 of 500 bytes heard (complete)");
+    expectFormat("MONITOR FILE 19:34:31Z ALPHA BRAVO receiving heard=200/? holes=0 size=500 my log.txt\r",
+                 "N0CALL", "  [monitor 19:34:31Z] ALPHA -> BRAVO: file my log.txt, 200/? bytes heard");
+    expectFormat("MONITOR FILE 19:34:31Z ALPHA BRAVO receiving heard=300/400 holes=2 size=500 my log.txt\r",
+                 "N0CALL", "  [monitor 19:34:31Z] ALPHA -> BRAVO: file my log.txt, 300/400 bytes heard, 2 holes");
+    expectFormat("MONITOR FILE 19:34:32Z ALPHA BRAVO complete crc=ok size=500 my log.txt\r", "N0CALL",
+                 "  [monitor 19:34:32Z] ALPHA -> BRAVO: file my log.txt, 500 bytes, complete, CRC OK");
+    expectFormat("MONITOR FILE 19:34:32Z ALPHA BRAVO complete crc=fail size=500 my log.txt\r", "N0CALL",
+                 "  [monitor 19:34:32Z] ALPHA -> BRAVO: file my log.txt, 500 bytes, complete, CRC FAIL "
+                 "(not the sender's file)");
+    expectFormat("MONITOR FILE 19:34:40Z ALPHA BRAVO incomplete heard=350/400 holes=1 size=500 my log.txt\r",
+                 "N0CALL", "  [monitor 19:34:40Z] ALPHA -> BRAVO: file my log.txt, incomplete: 350/400 bytes heard, 1 hole");
+    expectFormat("MONITOR SAVED 19:34:32Z ALPHA BRAVO /tmp/heard/x.txt\r", "N0CALL",
+                 "  [monitor 19:34:32Z] ALPHA -> BRAVO: intercepted file saved as /tmp/heard/x.txt");
     expectFormat("MONITOR FRAME 19:33:53Z ALPHA BRAVO DATA seq=3 bytes=120 mode=OFDM-CHIRP mod=QPSK rate=R1/2 "
                  "snr=12.0 cfo=-\r", "N0CALL",
                  "  [monitor 19:33:53Z] DATA ALPHA -> BRAVO  OFDM-CHIRP QPSK R1/2  SNR 12.0 dB");

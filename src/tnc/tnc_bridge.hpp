@@ -115,6 +115,8 @@ public:
     // MONITOR ON|OFF: the host binary runs the monitor receiver and routes the audio to it (true:
     // done). Called from the thread that runs the TNC session; must not block.
     using MonitorHandler = std::function<bool(bool on)>;
+    // MONITOR SAVE <dir>|OFF: the host binary writes intercepted files whose CRC matches there ("" = OFF).
+    using MonitorSaveHandler = std::function<bool(const std::string& dir)>;
 
     TNCBridge(protocol::ProtocolEngine& engine, gui::AudioEngine& audio);
     TNCBridge(ProtocolEnginePort& engine, gui::AudioEngine& audio);
@@ -128,6 +130,7 @@ public:
     void setPttChangedCallback(PttChangedCallback cb);
     void setLocalCallChangedCallback(LocalCallChangedCallback cb);
     void setMonitorHandler(MonitorHandler handler);
+    void setMonitorSaveHandler(MonitorSaveHandler handler);
 
     void setMyCall(const std::vector<std::string>& calls) override;
     void setBandwidth(int hz) override;
@@ -141,6 +144,7 @@ public:
     // starts no listening and keys nothing (queued TX audio is dropped). OFF: the handler moves the
     // audio back; the session restores its standing LISTEN.
     bool setMonitor(bool on) override;
+    bool setMonitorSaveDirectory(const std::string& dir) override;
     bool monitoring() const { return monitoring_.load(std::memory_order_acquire); }
     // A MONITOR line for the host (the host binary formats the monitor's events, tnc_monitor.hpp).
     void postMonitor(std::string line);
@@ -258,6 +262,7 @@ private:
     PttChangedCallback ptt_changed_cb_;
     LocalCallChangedCallback local_call_changed_cb_;
     MonitorHandler monitor_handler_;
+    MonitorSaveHandler monitor_save_handler_;
     std::atomic<bool> monitoring_{false};
 
     // Stuck-transmitter guard (tick()).

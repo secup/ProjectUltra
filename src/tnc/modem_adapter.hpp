@@ -65,6 +65,11 @@ public:
     // they send, answer nothing and never transmit. False: refused (a session or call in progress,
     // or the modem has no monitor). Default: unsupported.
     virtual bool setMonitor(bool on) { (void)on; return false; }
+    // MONITOR SAVE <dir>|OFF (ProjectUltra extension): each intercepted file whose CRC32 matches
+    // its sender's is written to `dir` (created if missing; "" = OFF) under a name the monitor
+    // builds, never the one off the air (INV-MONITOR-INTERCEPT-001). False: refused. Default:
+    // unsupported.
+    virtual bool setMonitorSaveDirectory(const std::string& dir) { (void)dir; return false; }
 
     virtual int getTxBackloggBytes() const = 0;
     virtual int getCurrentSNR_db() const = 0;

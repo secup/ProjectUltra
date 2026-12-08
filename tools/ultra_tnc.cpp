@@ -2,6 +2,7 @@
 #include "diagnostics/diagnostics_recorder.hpp"
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/modem_protocol_binding.hpp"
+#include "gui/modem/monitor_files.hpp"
 #include "gui/modem/monitor_runner.hpp"
 #include "gui/modem/monitor_utc.hpp"
 #include "gui/modem/station_core.hpp"
@@ -9,12 +10,14 @@
 #include "otasim_client/ota_rx_pump.hpp"
 #include "ptt/ptt_driver_factory.hpp"
 #include "protocol/frame_v2.hpp"
+#include "protocol/off_air_file.hpp"
 #include "protocol/protocol_engine.hpp"
 #include "tnc/tnc_bridge.hpp"
 #include "tnc/tnc_console.hpp"
 #include "tnc/tnc_monitor.hpp"
 #include "tnc/tnc_server.hpp"
 #include "ultra/build_info.hpp"
+#include "ultra/display_safe.hpp"
 #include "ultra/tx_burst_normalization.hpp"
 
 #include "ultra_tnc_config.hpp"
@@ -35,6 +38,7 @@
 #include <cstring>
 #include <deque>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -294,9 +298,12 @@ private:
         bool eof_quits = false;
     };
 
+    // The terminal: every line can carry text off the air (a message, a callsign, a file name), so
+    // it goes out escaped - an ESC sequence or a bidi override in it never reaches the terminal
+    // (INV-OFFAIR-001); line breaks kept.
     void print(const std::string& text) {
         std::lock_guard<std::mutex> lk(out_mutex_);
-        std::cout << text;
+        std::cout << ultra::displaySafeText(text);
         if (text.empty() || text.back() != '\n') std::cout << '\n';
         std::cout.flush();
     }
@@ -306,6 +313,7 @@ private:
         std::lock_guard<std::mutex> lk(out_mutex_);
         std::vector<std::string> lines{"MYCALL " + mycall_, "LISTEN " + listen_};
         if (monitor_) lines.push_back("MONITOR ON");  // after LISTEN: a monitor refuses LISTEN ON
+        if (!monitor_save_.empty()) lines.push_back("MONITOR SAVE " + monitor_save_);
         return lines;
     }
 
@@ -314,6 +322,9 @@ private:
         if (cmd.rfind("MYCALL ", 0) == 0) mycall_ = cmd.substr(7);
         if (cmd == "LISTEN ON" || cmd == "LISTEN OFF" || cmd == "LISTEN ASK") listen_ = cmd.substr(7);
         if (cmd == "MONITOR ON" || cmd == "MONITOR OFF") monitor_ = cmd == "MONITOR ON";
+        if (cmd.rfind("MONITOR SAVE ", 0) == 0) {
+            monitor_save_ = cmd.substr(13) == "OFF" ? std::string() : cmd.substr(13);
+        }
     }
 
     void onTncLine(std::string_view line) {
@@ -343,6 +354,7 @@ private:
     std::string mycall_;
     std::string listen_ = "ON";  // the console's LISTEN mode: ON, OFF or ASK
     bool monitor_ = false;       // the console's MONITOR ON
+    std::string monitor_save_;   // the console's MONITOR SAVE directory ("" = off)
     bool connected_ = false;
     bool quitting_ = false;
     std::chrono::steady_clock::time_point quit_deadline_{};
@@ -529,6 +541,14 @@ public:
         return true;
     }
 
+    // MONITOR SAVE <dir>|OFF (TNC extension), from the TNC server's thread: tick() writes each
+    // intercepted file whose CRC matches there (on MonitorFileSaver's thread, never tick's).
+    bool setMonitorSaveDirectory(const std::string& dir) {
+        std::lock_guard<std::mutex> lock(monitor_save_mutex_);
+        monitor_save_dir_ = dir;
+        return true;
+    }
+
 private:
     static constexpr int kSampleRate = 48000;
 
@@ -566,12 +586,46 @@ private:
 
     // The monitor's events as MONITOR lines for the host (TNCSession writes them while it has
     // MONITOR ON); drops it reports as MONITOR LOST when they grow.
+    // A file whose CRC matched (MONITOR SAVE) goes to the saver's thread; its MONITOR SAVED / SAVEFAIL line
+    // follows when it is written. The file's bytes never reach the data port.
     void drainMonitor() {
+        for (const ultra::gui::InterceptedSave& r : monitor_saver_.poll()) {
+            auto it = monitor_saving_.find(r.tag);
+            if (it == monitor_saving_.end()) continue;
+            bridge_.postMonitor(ultra::tnc::formatMonitorSaveLine(it->second, r));
+            monitor_saving_.erase(it);
+        }
         if (!monitor_) return;
         ultra::gui::MonitorEvent ev;
         while (monitor_->popEvent(ev)) {
             std::string line = ultra::tnc::formatMonitorLine(ev);
             if (!line.empty()) bridge_.postMonitor(std::move(line));
+            if (ev.kind == ultra::gui::MonitorEvent::Kind::FileProgress &&
+                ev.file_state == ultra::gui::MonitorEvent::FileState::Verified && ev.file_data) {
+                std::string dir;
+                {
+                    std::lock_guard<std::mutex> lock(monitor_save_mutex_);
+                    dir = monitor_save_dir_;
+                }
+                if (!dir.empty() && !monitor_save_budget_.take(ev.file_data->size(), steadyMs())) {
+                    // Saved without the operator asking for each: kOffAirAutoSaveBytesPerHour.
+                    ultra::gui::InterceptedSave refused;
+                    refused.path = dir;
+                    refused.error = "auto-save paused: " +
+                                    std::to_string(monitor_save_budget_.cap() >> 20) +
+                                    " MiB saved in the last hour";
+                    bridge_.postMonitor(ultra::tnc::formatMonitorSaveLine(ev, refused));
+                } else if (!dir.empty()) {
+                    const uint64_t tag = ++monitor_save_tag_;
+                    monitor_saver_.save(dir,
+                                        ultra::gui::interceptedFileName(ev.utc_ms, ev.from, ev.to,
+                                                                        ev.file_name),
+                                        ev.file_data, tag);
+                    ev.file_data.reset();
+                    monitor_saving_.emplace(tag, ev);
+                }
+            }
+            ev.file_data.reset();  // not kept: the saver holds what it writes
         }
         const uint64_t lost_events = monitor_->droppedEvents();
         const uint64_t lost_samples = monitor_->droppedSamples();
@@ -619,6 +673,14 @@ private:
     std::unique_ptr<ultra::gui::MonitorRunner> retiring_monitor_;
     uint64_t monitor_lost_events_ = 0;
     uint64_t monitor_lost_samples_ = 0;
+    // MONITOR SAVE: the directory (set on the server's thread), the files being written (tag ->
+    // their FILE event, for the SAVED line), and the writer.
+    std::mutex monitor_save_mutex_;
+    std::string monitor_save_dir_;
+    std::map<uint64_t, ultra::gui::MonitorEvent> monitor_saving_;
+    uint64_t monitor_save_tag_ = 0;
+    ultra::protocol::OffAirSaveBudget monitor_save_budget_;  // MONITOR SAVE writes, per hour
+    ultra::gui::MonitorFileSaver monitor_saver_;
 
     static int64_t steadyMs() {
         return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -1052,6 +1114,8 @@ int main(int argc, char** argv) {
     ultra::tnc::TNCBridge bridge(engine, audio);
     UltraTNCStation station(cfg, engine, audio, bridge);
     bridge.setMonitorHandler([&station](bool on) { return station.setMonitor(on); });
+    bridge.setMonitorSaveHandler(
+        [&station](const std::string& dir) { return station.setMonitorSaveDirectory(dir); });
 
     bridge.setMyCall({cfg.callsign});
     bridge.setBandwidth(2300);

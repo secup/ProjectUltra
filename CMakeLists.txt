@@ -461,6 +461,7 @@ add_library(ultra_core STATIC
     src/protocol/connection_follow.cpp
     src/protocol/protocol_engine.cpp
     src/protocol/file_transfer.cpp
+    src/protocol/off_air_file.cpp
     src/protocol/compression.cpp
     src/gui/image_util.cpp
     # Local diagnostics and field-report bundle support
@@ -591,6 +592,7 @@ set(ULTRA_MODEM_ENGINE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/monitor_station.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/monitor_traffic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/monitor_runner.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/monitor_files.cpp
     ${ULTRA_STREAMING_MODEM_SOURCES}
 )
 

@@ -1,6 +1,7 @@
 #include "tnc/tnc_session.hpp"
 
 #include "protocol/compression.hpp"
+#include "ultra/display_safe.hpp"
 #include "ultra/version.hpp"
 
 #include <algorithm>
@@ -456,24 +457,53 @@ void TNCSession::onModemBitrate(int bps) {
     emitBitrate(bps);
 }
 
+// Notices and monitor lines carry text off the air (a message, a file name, a callsign): one
+// command-port line each, escaped (a CR / LF in it would end the line and forge the next one, an
+// ESC drive the host's terminal; INV-OFFAIR-001). Plain ASCII passes as it is.
 void TNCSession::onModemNotice(const std::string& line) {
     if (cmd_emit_ && !line.empty()) {
-        cmd_emit_(line + "\r");
+        cmd_emit_(displaySafe(line) + "\r");
     }
 }
 
 void TNCSession::onModemMonitor(const std::string& line) {
     // A line queued just before MONITOR OFF arrives after it: the host asked for no more.
     if (monitor_on_ && cmd_emit_ && !line.empty()) {
-        cmd_emit_(line + "\r");
+        cmd_emit_(displaySafe(line) + "\r");
     }
 }
 
 // MONITOR ON|OFF (ProjectUltra extension). ON: the station stops taking calls and answering probes
 // (a standing LISTEN is kept for later, an offered call is void) and reports what it hears as MONITOR
 // lines; refused while a session or a call is in progress. OFF: back to the standing LISTEN.
+// MONITOR SAVE <dir>|OFF: intercepted files whose CRC matches are written to <dir> (the rest of
+// the line, spaces allowed; quotes around it are removed) - or no longer written. Any time, ON or
+// OFF; a fresh host session starts with it off.
 void TNCSession::cmdMonitor(std::string_view args) {
     const auto tokens = splitWhitespace(args);
+    if (!tokens.empty() && toUpper(tokens.front()) == "SAVE") {
+        std::string_view rest = args;
+        while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t')) rest.remove_prefix(1);
+        rest.remove_prefix(4);  // SAVE
+        while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t')) rest.remove_prefix(1);
+        while (!rest.empty() && (rest.back() == ' ' || rest.back() == '\t' || rest.back() == '\r')) {
+            rest.remove_suffix(1);
+        }
+        if (rest.size() >= 2 && rest.front() == '"' && rest.back() == '"') {
+            rest = rest.substr(1, rest.size() - 2);
+        }
+        if (rest.empty()) {
+            emitWrong();
+            return;
+        }
+        const std::string dir = toUpper(std::string(rest)) == "OFF" ? std::string() : std::string(rest);
+        if (!modem_.setMonitorSaveDirectory(dir)) {
+            emitWrong();
+            return;
+        }
+        emitOK();
+        return;
+    }
     if (tokens.size() != 1) {
         emitWrong();
         return;
@@ -786,7 +816,10 @@ void TNCSession::emitVersion() {
 
 void TNCSession::emitConnected(const std::string& src, const std::string& dst, int bw) {
     if (cmd_emit_) {
-        const std::string line = "CONNECTED " + src + " " + dst + " " + std::to_string(bw) + "\r";
+        // The peer's callsign came off the air (the bridge shows it in the callsign alphabet); a
+        // backstop here keeps the line one line whatever the caller passes.
+        const std::string line =
+            "CONNECTED " + displaySafe(src) + " " + displaySafe(dst) + " " + std::to_string(bw) + "\r";
         cmd_emit_(line);
     }
 }
@@ -853,7 +886,8 @@ void TNCSession::emitCancelPending() {
 
 void TNCSession::emitIncoming(const std::string& call) {
     if (cmd_emit_) {
-        cmd_emit_("INCOMING " + call + "\r");
+        // Connection::callDisplayName made it (the callsign alphabet, or 0x + its hash); one token.
+        cmd_emit_("INCOMING " + displaySafe(call) + "\r");
     }
 }
 
@@ -862,7 +896,7 @@ void TNCSession::emitCancelIncoming() {
     const std::string call = std::move(offered_call_);
     offered_call_.clear();
     if (cmd_emit_ && !call.empty()) {
-        cmd_emit_("CANCELINCOMING " + call + "\r");
+        cmd_emit_("CANCELINCOMING " + displaySafe(call) + "\r");
     }
 }
 

@@ -97,6 +97,9 @@ bool parseJsonStringAt(const std::string& text, size_t quote, std::string* out) 
                 case 'n': value += '\n'; break;
                 case 'r': value += '\r'; break;
                 case 't': value += '\t'; break;
+                // jsonEscape writes an unsafe character as \uXXXX (INV-OFFAIR-001): kept as written,
+                // the summary shows it escaped.
+                case 'u': value += "\\u"; break;
                 default: value += c; break;
             }
             escaped = false;

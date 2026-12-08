@@ -1242,7 +1242,7 @@ void MonitorStation::handleReport(Receiver* by, Report& rep, bool isolate) {
         connect = v2::ConnectFrame::deserialize(rep.data);
         if (connect) {
             const std::string call = connect->getSrcCallsign();
-            if (!call.empty()) names_[connect->src_hash] = call;
+            if (!call.empty()) names_[connect->src_hash] = displaySafeCallsign(call);  // INV-OFFAIR-001
         }
     }
 

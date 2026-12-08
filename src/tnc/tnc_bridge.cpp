@@ -2,8 +2,10 @@
 
 #include "gui/audio_engine.hpp"
 #include "protocol/frame_v2.hpp"
+#include "protocol/off_air_file.hpp"
 #include "protocol/waveform_selection.hpp"
 #include "tnc_server.hpp"
+#include "ultra/display_safe.hpp"
 #include "ultra/logging.hpp"
 #include "ultra/types.hpp"
 
@@ -13,6 +15,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <mutex>
 #include <system_error>
@@ -591,6 +594,21 @@ void TNCBridge::setMonitorHandler(MonitorHandler handler) {
     monitor_handler_ = std::move(handler);
 }
 
+void TNCBridge::setMonitorSaveHandler(MonitorSaveHandler handler) {
+    std::lock_guard<std::mutex> lock(callback_mutex_);
+    monitor_save_handler_ = std::move(handler);
+}
+
+bool TNCBridge::setMonitorSaveDirectory(const std::string& dir) {
+    MonitorSaveHandler handler;
+    {
+        std::lock_guard<std::mutex> lock(callback_mutex_);
+        handler = monitor_save_handler_;
+    }
+    if (!handler) return dir.empty();  // no monitor: OFF is already true, a directory is refused
+    return handler(dir);
+}
+
 bool TNCBridge::setMonitor(bool on) {
     if (on == monitoring()) {
         return true;
@@ -663,7 +681,11 @@ void TNCBridge::onMessageReceived(const std::string& from, const std::string& te
         std::lock_guard<std::mutex> lock(ext_mutex_);
         suppress_data_text_ = text;  // the engine hands the same bytes to the data callback next
     }
-    postNotice("MSG RECEIVED " + (from.empty() ? std::string("?") : from) + " " + singleLine(text));
+    // The command port is this message's only way to the host: its line breaks become spaces (one
+    // line), the rest of it is escaped like every notice (TNCSession::onModemNotice); the sender's
+    // name in the callsign alphabet (INV-OFFAIR-001).
+    postNotice("MSG RECEIVED " + (from.empty() ? std::string("?") : displaySafeCallsign(from)) + " " +
+               singleLine(text));
 }
 
 void TNCBridge::onTextMessageStatus(bool delivered, const std::string& text) {
@@ -930,8 +952,10 @@ void TNCBridge::onConnectionChanged(protocol::ConnectionState state, const std::
         // CONNECTED line must always be "<initiator> <responder> <bw>".
         // When the peer called us (inbound), they are the initiator.
         // Otherwise we initiated, so we are first.
-        const std::string& initiator = inbound ? remote : local;
-        const std::string& responder = inbound ? local : remote;
+        // The peer's callsign came off the air: shown in the callsign alphabet (INV-OFFAIR-001).
+        const std::string remote_shown = displaySafeCallsign(remote);
+        const std::string& initiator = inbound ? remote_shown : local;
+        const std::string& responder = inbound ? local : remote_shown;
         if (auto sink = snapshotEventSink()) {
             sink->postModemConnected(initiator, responder, bw);
             // The negotiated rung's rate when the protocol already reported it, else the
@@ -1005,25 +1029,27 @@ void TNCBridge::onFileReceived(const std::string& path, bool success,
             dir = user_receive_dir_;
         }
         std::error_code ec;
-        std::filesystem::path dest = path;
+        std::string dest = path;
         if (!dir.empty()) {
-            std::filesystem::create_directories(dir, ec);
-            dest = std::filesystem::path(dir) / name;
-            for (int n = 1; std::filesystem::exists(dest, ec) && n < 1000; ++n) {
-                dest = std::filesystem::path(dir) /
-                       (std::filesystem::path(name).stem().string() + "_" + std::to_string(n) +
-                        std::filesystem::path(name).extension().string());
-            }
-            std::filesystem::rename(path, dest, ec);
-            if (ec) {  // another volume: copy, then remove the staged copy
-                ec.clear();
-                std::filesystem::copy_file(path, dest, ec);
-                if (!ec) std::filesystem::remove(path, ec);
-                else dest = path;
+            // Into the operator's directory through the station's own writer (INV-OFFAIR-001): a new
+            // file (never an overwrite - an exists-then-rename could replace one), mode 0644,
+            // quarantined; the staged copy goes once it is written.
+            std::ifstream in(path, std::ios::binary);
+            const ultra::Bytes data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            const bool read_ok = !in.bad();
+            in.close();
+            const protocol::OffAirFileWrite saved =
+                read_ok ? protocol::writeOffAirFile(dir, name, data) : protocol::OffAirFileWrite{};
+            if (saved.ok) {
+                std::filesystem::remove(path, ec);
+                dest = saved.path;
+            } else {
+                LOG_WARN("TNC", "received file kept at %s: not written to %s (%s)", path.c_str(),
+                         dir.c_str(), read_ok ? saved.error.c_str() : "cannot read it");
             }
         }
         const auto bytes = std::filesystem::file_size(dest, ec);
-        postNotice("FILE RECEIVED " + std::to_string(ec ? 0 : bytes) + " " + dest.string());
+        postNotice("FILE RECEIVED " + std::to_string(ec ? 0 : bytes) + " " + dest);
         return;
     }
     // Read the reconstructed transport unit (the wire bytes the far TNC staged for this

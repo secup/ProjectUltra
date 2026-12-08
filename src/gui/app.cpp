@@ -1,11 +1,13 @@
 #include "app.hpp"
 #include "gui/modem/modem_protocol_binding.hpp"
 #include "protocol/connection_policy.hpp"  // coherenceAdjustedFadingIndex (RX-label channel class)
+#include "protocol/off_air_file.hpp"
 #include "otasim_client/ota_rx_pump.hpp"
 #include "diagnostics/diagnostics_recorder.hpp"
 #include "imgui.h"
 #include "ptt/ptt_driver_factory.hpp"
 #include "ultra/build_info.hpp"
+#include "ultra/display_safe.hpp"
 #include "ultra/logging.hpp"
 #include "ultra/tx_burst_normalization.hpp"
 #include "diagnostics/redaction.hpp"
@@ -231,7 +233,10 @@ static void guiLog(const char* fmt, ...) {
     vsnprintf(buf, sizeof(buf), fmt, args);
     va_end(args);
 
-    fprintf(g_gui_log_file, "[%3d.%03d][INFO ][GUI  ] %s\n", secs, ms, buf);
+    // One line per entry: callsigns, file names and messages off the air are escaped (a CR / LF in
+    // them would forge log lines, an ESC drive the terminal tailing the log; INV-OFFAIR-001).
+    fprintf(g_gui_log_file, "[%3d.%03d][INFO ][GUI  ] %s\n", secs, ms,
+            ultra::displaySafe(buf).c_str());
     fflush(g_gui_log_file);
 }
 
@@ -548,7 +553,7 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
                 msg = "[SYS] Connecting to " + info + "...";
                 break;
             case protocol::ConnectionState::CONNECTED:
-                msg = "[SYS] Connected to " + info;  // info contains remote callsign
+                msg = "[SYS] Connected to " + ultra::displaySafeCallsign(info);  // the peer's callsign
                 break;
             case protocol::ConnectionState::DISCONNECTING:
                 msg = "[SYS] Disconnecting...";
@@ -621,11 +626,13 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
         {
             std::lock_guard<std::mutex> lock(rx_log_mutex_);
             had_prompt = !pending_incoming_call_.empty();
-            pending_incoming_call_ = from;
+            // Connection::callDisplayName made it (the callsign alphabet, or 0x + its hash); shown
+            // only, one line whatever reaches here (INV-OFFAIR-001).
+            pending_incoming_call_ = ultra::displaySafe(from);
             pending_incoming_call_since_ms_ = SDL_GetTicks();
         }
         if (!from.empty()) {
-            appendRxLogLine("[SYS] Incoming call from " + from);
+            appendRxLogLine("[SYS] Incoming call from " + ultra::displaySafe(from));
         } else if (had_prompt) {
             appendRxLogLine("[SYS] Incoming call withdrawn");
         }
@@ -882,6 +889,12 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
                          path.c_str(), file_bytes, seconds);
             }
             msg = buf;
+            const std::string type = ultra::protocol::executableFileType(path);
+            if (!type.empty()) {
+                msg += " - " + type + " is an executable or script type: the sender is not "
+                       "authenticated (callsigns can be faked); it was saved quarantined and is "
+                       "never opened by the modem";
+            }
             last_received_file_ = path;
         } else if (error == "Transfer cancelled") {
             beginFileCancelAudioDrain("peer sender cancel");
@@ -960,7 +973,13 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
 
     // Set receive directory from settings (defaults to Downloads folder)
     protocol_.setReceiveDirectory(settings_.getReceiveDirectory());
-    monitor_window_.setSaveDirectory(settings_.getReceiveDirectory());  // Monitor: Save log
+    monitor_window_.setSaveDirectory(settings_.getReceiveDirectory());  // Monitor: Save log, files
+    monitor_window_.setAutoSave(settings_.monitor_auto_save_files);
+    monitor_window_.setAutoView(options_.monitor_auto_view);
+    monitor_window_.setAutoSaveChangedCallback([this](bool on) {
+        settings_.monitor_auto_save_files = on;
+        settings_.save();
+    });
 
     // Configure waterfall display
     if (waterfall_) {
@@ -1360,7 +1379,10 @@ void App::pollMonitor() {
                 guiLog("[monitor] %s", ev.summary.c_str());
                 break;
             case MonitorEvent::Kind::FileProgress:
-                if (ev.file_complete) guiLog("[monitor] %s", ev.summary.c_str());
+                // Its final state (CRC OK, CRC FAIL, incomplete), not every step of its progress.
+                if (ev.file_state != MonitorEvent::FileState::Receiving) {
+                    guiLog("[monitor] %s", ev.summary.c_str());
+                }
                 break;
             default:
                 break;
@@ -1531,7 +1553,10 @@ void App::appendRxLogLine(const std::string& msg) {
 }
 
 void App::appendRxLogLineNow(const std::string& msg) {
-    const std::string line = timestampOperatorLine(msg);
+    // Every operator line can carry text off the air (a message, a callsign, a file name): shown
+    // through the display escape - controls, bidi and format characters visible as escapes, the
+    // message's line breaks kept (INV-OFFAIR-001).
+    const std::string line = timestampOperatorLine(ultra::displaySafeText(msg));
     {
         std::lock_guard<std::mutex> lock(rx_log_mutex_);
         rx_log_.push_back(line);
@@ -1571,7 +1596,7 @@ void App::drainOperatorEvents(bool flush_all) {
                 appendRxLogLineNow(event.line);
                 break;
             case OperatorEventKind::MessageReceived:
-                appendRxLogLineNow("[RX " + event.from + "] " + event.text);
+                appendRxLogLineNow("[RX " + ultra::displaySafeCallsign(event.from) + "] " + event.text);
                 // Scripted bidirectional test: a responder configured with
                 // --auto-reply-message sends ONE reply after the configured number
                 // of application messages. The default threshold remains one.
@@ -1604,7 +1629,7 @@ void App::drainOperatorEvents(bool flush_all) {
                                            " -> " +
                                            (event.tx_status.remote_call.empty()
                                                 ? std::string("peer")
-                                                : event.tx_status.remote_call) +
+                                                : ultra::displaySafeCallsign(event.tx_status.remote_call)) +
                                            ": " + event.tx_status.text);
                         break;
                     case protocol::ProtocolEngine::MessageTxStatus::DELIVERED: {
@@ -4153,7 +4178,7 @@ void App::renderOperateTab() {
         ImGui::TextColored(state_color, "%s", state_icon);
         if (conn_state == protocol::ConnectionState::CONNECTED) {
             ImGui::SameLine();
-            ImGui::Text("to %s", protocol_.getRemoteCallsign().c_str());
+            ImGui::Text("to %s", ultra::displaySafeCallsign(protocol_.getRemoteCallsign()).c_str());
         }
     }
 

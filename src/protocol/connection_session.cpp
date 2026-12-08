@@ -7,6 +7,7 @@
 #include "link_control_plan.hpp"
 #include "connection_policy.hpp"
 #include "waveform_selection.hpp"
+#include "ultra/display_safe.hpp"
 #include "ultra/logging.hpp"
 #include <algorithm>
 #include <cctype>
@@ -90,10 +91,12 @@ bool Connection::connect(const std::string& remote_call) {
 // MANUAL CALL ACCEPT (auto_accept off: "Ask before accepting calls", TNC LISTEN ASK)
 // =============================================================================
 
-// The name a parked call is shown by: its callsign, else its 24-bit hash.
+// The name a parked call is shown by: its callsign, else its 24-bit hash. Shown only (the operator's
+// prompt, TNC INCOMING, logs; the answer goes by the parked frame's hashes): the callsign off the air in
+// the callsign alphabet, anything else escaped (INV-OFFAIR-001).
 std::string Connection::callDisplayName(const std::string& src_call, uint32_t src_hash) {
     if (!src_call.empty()) {
-        return src_call;
+        return displaySafeCallsign(src_call);
     }
     char hash_name[16];
     std::snprintf(hash_name, sizeof(hash_name), "0x%06X",

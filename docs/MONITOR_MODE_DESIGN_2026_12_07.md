@@ -121,7 +121,8 @@ session's first frame (seq 0, EPOCH_REBASE) or a later window base; a frame `kMa
 one proves it retired - its object is dropped, never shown with a hole. The move epoch (flags bits 6-7) and
 OBJECT_RESUME follow `Connection::handleDataPayload`; an object id already delivered is the sender's idempotent
 resend. Text messages (TEXT_MESSAGE_OBJECT, legacy TEXT_MESSAGE) are shown whole; binary blocks as their size;
-files (FILE_START / FILE_DATA) by name and distinct bytes heard, offset-addressed, never written to disk. Joined
+files (FILE_START / FILE_DATA) by name and distinct bytes heard, offset-addressed (kept and CRC-checked since
+step 6, below). Joined
 mid-session, a direction is out of step until an object boundary. Bounded: 64 directions, 16 MB per object.
 
 **Monitor never transmits.** On: the protocol answers no probe and no call (`setAnswerProbes(false)`,
@@ -165,6 +166,89 @@ reports a session's end before the frame that ended it, so the end is stamped af
 or disconnecting; while on `CONNECT` and `LISTEN ON|ASK|CQ` are `WRONG`; events as `MONITOR ...` lines on the
 command port (`src/tnc/tnc_monitor.{hpp,cpp}`), `MONITOR LOST` when the monitor fell behind; never another
 station's bytes on the data port. A new host connection turns it off; the console's `/monitor on|off` restores it.
+
+#### Step 6 as built: intercepted files (2026-12-07, INV-MONITOR-INTERCEPT-001)
+
+Amateur traffic is sent in the clear by rule and listening is ordinary practice, so the monitor now keeps a file
+it hears, rebuilds it byte-exact and checks it with the sender's own CRC32 - integrity against the channel, not
+authentication: anyone can transmit, forge a callsign and compute a CRC32. Everything that saves, names, bounds or
+shows the file is the station's own hardened code (INV-OFFAIR-001, `src/protocol/off_air_file.hpp`,
+`include/ultra/display_safe.hpp`), the same for the monitor, the GUI's and the TNC's receive.
+
+**Kept bytes** (`MonitorTraffic`, on the monitor's thread). A transfer whose FILE_START was heard keeps its
+chunks offset-addressed as disjoint blocks (`keepBytes`: an in-order chunk grows its block in place, so a file
+costs its own size; bytes already held win). Chunks ahead of their FILE_START are staged within the station's
+own bound (`FileTransferController::MAX_PRESTART_STAGE_BYTES`, 256 KiB), for one transfer a direction (the
+newest, as at the station: `stageOnly`). Bounds: 16 MiB - 1 per transfer (`kFileTransferMaxBytes`; a chunk past it
+fails the transfer, bytes past the declared size are dropped, a compressed stream whose last chunk ends past the
+declared size fails: `compressedOverrun`) and 64 MiB held across all transfers in progress (`kMaxHeldFileBytes`):
+past it the least recently heard other transfer ends incomplete, its bytes released.
+
+**Finalize** mirrors `FileTransferController::checkAndFinalizeReceive`: complete when every byte of the size is
+held (sent as it is) or every byte up to the last chunk's end (compressed: its length on the air is known only
+from the chunk without MORE_FRAG). Then inflate (COMPRESSED) with the output capped at the declared size - a
+decompression bomb never gets more than the file it claims to be (the station's own cap since the same day:
+BUG-STATION-RX-DECOMPRESS-CAP; a conforming sender's deflate output inflates to exactly its size) - the size
+checked, and the CRC32 (`protocol::fileCrc32`, the one function the sender, the station and the monitor share)
+against FILE_START's. One final report per transfer, four states (`MonitorEvent::FileState`): Receiving (bytes
+heard / size, holes), CRC OK (`Verified` in the code: the bytes leave with the event, `file_data`), CRC FAIL
+(`Failed`: the CRC, the size or the inflate said no: why), Incomplete (the session ended, a new session between the two began, the sender
+started its next file, or the memory bound dropped it: how much was heard and how many holes - a compressed
+transfer whose last chunk was never heard has an unknown length on the air, `heard=N/?`, and its missing tail
+counts as one more hole once the transfer is over). Data slots held
+behind a missed frame are offset-addressed bytes all the same: a direction's close flushes them into the file
+before it counts what is missing. A late resend of a finished transfer reports nothing more.
+
+**Names are untrusted** (`protocol::sanitizeOffAirFileName`, `src/protocol/off_air_file.cpp`, shared with the
+station's receive). The basename after the last `/` or `\`; every character outside `[A-Za-z0-9._ -]` becomes one
+`_` (controls, NUL, tabs, `:`, `<>"|?*`, every non-ASCII character - bidi overrides, zero-width and look-alike
+characters included -, each byte that is not UTF-8); dot runs and space runs collapse (padding cannot push a real
+extension out of sight); leading dots, dashes and spaces and trailing dots and spaces go (the sender's
+`photo test.jpg` keeps its space); a Windows device name (CON, PRN, AUX, NUL, COM0-9, LPT0-9, any case, with or without an extension) gets a `_`
+prefix; at most 100 bytes, an extension of up to 16 kept; an empty result is `file`. The saved name is
+`<UTC>_<FROM>-<TO>_<name>` (`interceptedFileName`; a hash `#ABCDEF` becomes `0xABCDEF`). `writeInterceptedFile` is
+`protocol::writeOffAirFile`: it refuses any name with a separator, a leading dot or a NUL, creates the file
+exclusively (`O_CREAT|O_EXCL`; Windows `_O_EXCL`), adding `_1` .. `_1000` before the extension until a name is free
+(never an overwrite, no check-then-open race), mode 0644, and marks it downloaded from an untrusted source (macOS
+`com.apple.quarantine`, Windows `Zone.Identifier` ZoneId=3). Unit-tested on hostile names (CTest `OffAirSafety`,
+`MonitorTraffic`). Executable and script types are flagged in the Files table (`[executable]`, a warning tooltip);
+nothing is ever opened.
+
+**Never the render loop's or the TNC tick's disk.** `MonitorFileSaver` writes on a thread of its own (started
+on the first save; its destructor finishes the queue). The GUI Monitor window has a Files table (UTC,
+from -> to, name, size, heard %, state, Save / View): Save writes to `<receive dir>/monitor/`; View shows the
+first 64 KiB of a text file (strict UTF-8, controls only tab/LF/CR/FF, `looksLikeText`) as plain text, escaped
+(`displaySafeText`: a bidi or zero-width character shows as `\uXXXX`), lines past 1024 bytes cut, read-only in a
+child window opened over the log (never over the Files table); a file that is not text has no View. "CRC OK" is
+explained where it is shown (tooltips, the View subtitle): integrity only, the sender is not authenticated,
+callsigns can be faked. "Auto-save intercepted files" (off by default, `AppSettings::monitor_auto_save_files`,
+`[FileTransfer] monitor_auto_save`) saves each CRC OK file as it completes, at most 64 MiB an hour
+(`kOffAirAutoSaveBytesPerHour`; past it a row says auto-save is paused, Save still works). The window keeps at most
+256 files and 64 MiB of CRC OK bytes (the oldest released first). Dev flag `--monitor-auto-view` opens View on the
+first CRC OK text file (screenshot proofs).
+
+**TNC.** `MONITOR FILE` lines carry the state: `receiving heard=N/M holes=H size=S <name>`,
+`complete crc=ok|fail size=S <name>`, `incomplete heard=N/M holes=H size=S <name>`. `MONITOR SAVE <dir>|OFF`
+(opt-in; the rest of the line is the directory) writes CRC OK files there with the same writer and the saver
+thread, within the same hourly budget, and reports `MONITOR SAVED <utc> <from> <to> <path>` or `MONITOR SAVEFAIL ...`; a new host
+connection clears it. Never another station's bytes on the data port. Console: `/monitor save DIR|off`.
+
+**prx.** `ultra prx --monitor [--save-files DIR]` prints one machine line per final file state
+(`intercept <crc-ok|crc-fail|incomplete> from= to= heard= holes= size= saved= <name>`, the name escaped), closes
+every transfer at the recording's end, and writes CRC OK files to DIR. `tools/monitor_qso_gate.sh` runs it with
+`--save-files` and compares the intercepted file's sha256 with the sent file's; `gui_qso_scenario.sh
+--file-path PATH` sends a real file (the default payload unchanged).
+
+**Measured (2026-12-07, the final build).** The interception gate (two GUI stations, `ultra prx --monitor
+--save-files` on a third path, CFO 7.3 Hz, seeds 42 and 44): a 5345-byte text file on wideband AWGN 20, Good 10,
+Moderate 15 and 500 Hz AWGN 20 (`--rx-filter 1250-1750`), 886 bytes on MC-DPSK at AWGN -3 dB, 4 KB of random binary
+on wideband AWGN 20 - all 11 runs `crc-ok`, every byte on the air heard, 0 holes, the saved file's sha256 the sent
+file's, each written 0644 and quarantined. TNC `monitor_file`: `complete crc=ok`, the saved bytes exact. GUI
+three-station smoke: the Files table and View on the monitor, auto-saved bytes exact, nothing transmitted; a shell
+script named `notes<U+202E>txt.sh` shows as `notes\u202Etxt.sh [executable]`, its zero-width space and RLO as
+`\u200B` / `\u202E` in View, saved as `notes_txt.sh`. Open: at ITU Good 5 dB the monitor copied under half of a
+file the station received whole (both seeds `incomplete`, BUG-MONITOR-INTERCEPT-GOOD5-COPY) - a listener has no
+ARQ of its own; the report stays honest.
 
 ## Simulator fidelity for the gate
 
@@ -474,3 +558,7 @@ not on proof, so it is left open.
 5. Joining mid-QSO (seed solve + confirmation, scouts, join by hashes); BUG-MONITOR-FOREIGN-DESCRIPTOR and
    BUG-MONITOR-LONE-FRAME-NO-PICK. DONE 2026-12-07 (above, "Step 5 as built"; INV-MONITOR-SEED-001; CTest
    `MonitorJoin`, `MonitorStation`, `MonitorTraffic`, `TNCSession`).
+6. Intercepted files: kept, checked by the sender's CRC32, viewed and saved (GUI, TNC `MONITOR SAVE`, prx
+   `--save-files`); untrusted names sanitized, exclusive create, quarantined, never opened; the station's receive
+   hardened with the same code. BUILT 2026-12-07 (above, "Step 6 as built"; INV-MONITOR-INTERCEPT-001,
+   INV-OFFAIR-001).

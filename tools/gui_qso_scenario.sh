@@ -66,6 +66,7 @@ CONNECT_DELAY=5
 DISCONNECT_AFTER=20
 EXIT_AFTER=""
 FILE_KB=10
+FILE_PATH=""
 OUT=""
 PAYLOAD_SEED=""
 SCENARIO_KIND="file"
@@ -136,6 +137,7 @@ usage() {
   printf '\n'
   printf 'Default file scenario:\n'
   printf '  --file-kb KB                   Deterministic file size (default: 10)\n'
+  printf '  --file-path PATH               Send this exact file instead (its name and bytes; not with --file-kb)\n'
   printf '\n'
   printf 'Message scenario (never mixed with a file):\n'
   printf '  --message-only                 Select interactive-message testing\n'
@@ -278,6 +280,7 @@ while [[ $# -gt 0 ]]; do
     --exit-after) EXIT_AFTER="${2:?}"; shift 2 ;;
     --auto-disconnect-after) DISCONNECT_AFTER="${2:?}"; DISCONNECT_AFTER_SET=1; shift 2 ;;
     --file-kb) FILE_KB="${2:?}"; FILE_KB_SET=1; shift 2 ;;
+    --file-path) FILE_PATH="${2:?}"; shift 2 ;;
     --message-only) SCENARIO_KIND="message"; shift ;;
     --message) MESSAGE_TEXT="${2:?}"; MESSAGE_ARGS_USED=1; shift 2 ;;
     --message-count) MESSAGE_COUNT="${2:?}"; MESSAGE_ARGS_USED=1; shift 2 ;;
@@ -293,9 +296,21 @@ if [[ "$SCENARIO_KIND" == "file" && "$MESSAGE_ARGS_USED" -ne 0 ]]; then
   echo "Message options require --message-only; file and message payloads are intentionally not mixed." >&2
   exit 2
 fi
-if [[ "$SCENARIO_KIND" == "message" && "$FILE_KB_SET" -ne 0 ]]; then
-  echo "--file-kb cannot be combined with --message-only." >&2
+if [[ "$SCENARIO_KIND" == "message" && ( "$FILE_KB_SET" -ne 0 || -n "$FILE_PATH" ) ]]; then
+  echo "--file-kb / --file-path cannot be combined with --message-only." >&2
   exit 2
+fi
+if [[ -n "$FILE_PATH" ]]; then
+  if [[ "$FILE_KB_SET" -ne 0 ]]; then
+    echo "--file-path and --file-kb are exclusive (the file's size is its own)." >&2
+    exit 2
+  fi
+  if [[ ! -f "$FILE_PATH" || ! -s "$FILE_PATH" ]]; then
+    echo "--file-path $FILE_PATH: not a non-empty regular file." >&2
+    exit 2
+  fi
+  # Absolute: the stations run from their own directories.
+  FILE_PATH="$(cd "$(dirname "$FILE_PATH")" && pwd)/$(basename "$FILE_PATH")"
 fi
 if [[ ! "$MESSAGE_COUNT" =~ ^[1-9][0-9]*$ ]]; then
   echo "--message-count must be a positive integer." >&2
@@ -367,6 +382,7 @@ mkdir -p "$GUI_HOME/.config/ultra" "$GUI_HOME/Downloads"
 # both stations' session journals in one folder with nothing to tell them apart.
 # tools/make_replay_bundle.sh pairs OUT/diagnostics/<station> with OUT/<station>_rx.f32 (--record).
 PAYLOAD="$OUT/qam16_${FILE_KB}KB.bin"
+if [[ -n "$FILE_PATH" ]]; then PAYLOAD="$FILE_PATH"; fi
 MESSAGE_TX_CAPTURE="$OUT/message_alpha_tx.txt"
 MESSAGE_RX_CAPTURE="$OUT/message_bravo_rx.txt"
 MESSAGE_EXPECTED="$OUT/message_expected.txt"
@@ -385,6 +401,9 @@ if [[ "$SCENARIO_KIND" == "message" ]]; then
   else
     MESSAGE_BYTES_ESTIMATE=$((MESSAGE_TEXT_BYTES + 2 + ${#MESSAGE_COUNT}))
   fi
+elif [[ -n "$FILE_PATH" ]]; then
+  FILE_BYTES="$(wc -c < "$FILE_PATH" | tr -d '[:space:]')"
+  MESSAGE_BYTES_ESTIMATE=0
 else
   FILE_BYTES=$((FILE_KB * 1024))
   MESSAGE_BYTES_ESTIMATE=0
@@ -811,6 +830,7 @@ write_summary() {
     echo "FILE_BYTES=$FILE_BYTES"
     echo "PAYLOAD_SEED=$PAYLOAD_SEED"
     echo "PAYLOAD_SHA256=$PAYLOAD_SHA256"
+    echo "PAYLOAD_PATH=$([[ "$SCENARIO_KIND" == "file" ]] && echo "$PAYLOAD" || echo none)"
     echo "EXIT_AFTER=$EXIT_AFTER"
     echo "ELAPSED_SEC=$elapsed"
     echo "ACTUAL_DATA_MODE=\"$actual_data_mode\""   # quoted: multi-word (e.g. "QPSK R2/3") must stay source-safe
@@ -943,7 +963,10 @@ sleep 2
 
 MESSAGE_TEXT_SHA256="$(printf '%s' "$MESSAGE_TEXT" | shasum -a 256 | awk '{print $1}')"
 REPLY_MESSAGE_SHA256="$(printf '%s' "$REPLY_MESSAGE" | shasum -a 256 | awk '{print $1}')"
-if [[ "$SCENARIO_KIND" == "file" ]]; then
+if [[ "$SCENARIO_KIND" == "file" && -n "$FILE_PATH" ]]; then
+  PAYLOAD_SEED="file"
+  PAYLOAD_SHA256="$(shasum -a 256 "$PAYLOAD" | awk '{print $1}')"
+elif [[ "$SCENARIO_KIND" == "file" ]]; then
   python3 - "$PAYLOAD" "$FILE_BYTES" "$PAYLOAD_SEED" <<'PY'
 import random
 import sys

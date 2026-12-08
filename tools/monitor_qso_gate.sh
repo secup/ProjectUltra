@@ -29,13 +29,20 @@
 # UNATTRIBUTED. With --reference, the reference's frames decoded at or after --start that the late
 # monitor also has are counted (MONITOR_REF_AFTER_START / _HELD).
 #
+# The file (interception, INV-MONITOR-INTERCEPT-001): prx --monitor --save-files writes each file it
+# whose CRC32 matches the sender's to DIR/intercepted[_T]; the one named as ALPHA's file is compared
+# with the file ALPHA sent by SHA-256 (summary.env PAYLOAD_SHA256). Reported: its final state
+# (crc-ok / crc-fail / incomplete / never seen), bytes heard of the bytes on the air, holes, and
+# EXACT (the saved file is the sent file, byte for byte). gui_qso_scenario.sh --file-path PATH sends
+# a real file (a text file exercises the compressed path).
+#
 # Usage:
 #   tools/monitor_qso_gate.sh --out DIR [--monitor-dial HZ] [gui_qso_scenario.sh args...]
 #   tools/monitor_qso_gate.sh --score-only DIR [--tag T] [--start SEC] [--reference TAG]
 #       re-decode the monitor's audio of a finished run and re-score it (the stations' replays are
 #       kept: a monitor change A/Bs on the same audio)
-# Writes DIR/monitor[_T].txt (the monitor's events), DIR/monitor_score[_T].txt (the table) and
-# DIR/monitor_score[_T].env (one line per number).
+# Writes DIR/monitor[_T].txt (the monitor's events), DIR/monitor_score[_T].txt (the table),
+# DIR/monitor_score[_T].env (one line per number) and DIR/intercepted[_T]/ (the files whose CRC matched).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -83,13 +90,17 @@ if [[ "$SCORE_ONLY" -eq 0 || ! -s "$OUT/alpha.replay.json" || ! -s "$OUT/bravo.r
 fi
 START_ARGS=()
 [[ -n "$START" ]] && START_ARGS=(--start "$START")
-nice -n 5 "$ULTRA" prx --monitor ${START_ARGS[@]+"${START_ARGS[@]}"} "$OUT/monitor_rx.f32" \
-  >"$OUT/monitor$TAG.txt" 2>"$OUT/monitor$TAG.err"
+# A folder of its own per decode (a re-score never mixes its files with an earlier one's).
+SAVE_DIR="$OUT/intercepted$TAG"
+n=1
+while [[ -e "$SAVE_DIR" ]]; do n=$((n + 1)); SAVE_DIR="$OUT/intercepted${TAG}_$n"; done
+nice -n 5 "$ULTRA" prx --monitor ${START_ARGS[@]+"${START_ARGS[@]}"} --save-files "$SAVE_DIR" \
+  "$OUT/monitor_rx.f32" >"$OUT/monitor$TAG.txt" 2>"$OUT/monitor$TAG.err"
 
-python3 -I - "$OUT" "$TAG" "$START" "$REFERENCE" >"$OUT/monitor_score$TAG.txt" <<'PY'
-import collections, json, os, re, sys
+python3 -I - "$OUT" "$TAG" "$START" "$REFERENCE" "$SAVE_DIR" >"$OUT/monitor_score$TAG.txt" <<'PY'
+import collections, hashlib, json, os, re, sys
 
-out, tag, start, reference = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+out, tag, start, reference, save_dir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
 start_s = float(start) if start else None
 PAD_SEQ = 0xFFFE
 NOT_FRAMES = {"TONE_ACK", "TONE_NACK", "GROUP", "PING"}
@@ -183,6 +194,13 @@ def direction_of(frm, to):
     return names.get(frm, "?") + names.get(to, "?")
 
 parsed, sessions, monitor_pings, headerless, idents, rekeys = parse(f"{out}/monitor{tag}.txt")
+intercepts = []      # the files the monitor heard end: (state, fields, name)
+intercept_re = re.compile(r"^intercept (\S+) ((?:\S+=\S+ )+)(.*)$")
+for line in open(f"{out}/monitor{tag}.txt", encoding="utf-8", errors="replace"):
+    im = intercept_re.match(line.rstrip("\n"))
+    if im:
+        fields = dict(kv.split("=", 1) for kv in im.group(2).split())
+        intercepts.append((im.group(1), fields, im.group(3)))
 ref_by_aid, ref_frames = {}, []
 if reference:
     ref_frames = parse(f"{out}/monitor{reference}.txt")[0]
@@ -304,6 +322,46 @@ if reference and start_s is not None:
     env["REF_AFTER_START"] = len(after)
     env["REF_AFTER_START_HELD"] = held
 
+# The file ALPHA sent, as the monitor intercepted it.
+summary_env = {}
+if os.path.exists(f"{out}/summary.env"):
+    for line in open(f"{out}/summary.env", encoding="utf-8", errors="replace"):
+        if "=" in line:
+            k, v = line.rstrip("\n").split("=", 1)
+            summary_env[k] = v
+sent_sha = summary_env.get("PAYLOAD_SHA256", "none")
+sent_path = summary_env.get("PAYLOAD_PATH", "")
+sent_name = os.path.basename(sent_path) if sent_path not in ("", "none") else ""
+mine = [x for x in intercepts if not sent_name or x[2] == sent_name]
+intercept_line = "intercepted file: none (no file transfer heard to its end)"
+env["INTERCEPT_FILES"] = len(intercepts)
+env["INTERCEPT_STATE"] = "none"
+env["INTERCEPT_EXACT"] = 0
+if sent_sha == "none":
+    intercept_line = "intercepted file: - (no file sent)"
+elif mine:
+    # The last transfer of that name decides (a resend of the whole file comes after a failed one).
+    state, fields, name = mine[-1]
+    exact = False
+    got_sha = "-"
+    saved = fields.get("saved", "-")
+    if saved != "-" and os.path.exists(saved):
+        got_sha = hashlib.sha256(open(saved, "rb").read()).hexdigest()
+        exact = got_sha == sent_sha
+    env["INTERCEPT_STATE"] = state
+    env["INTERCEPT_HEARD"] = fields.get("heard", "?")
+    env["INTERCEPT_HOLES"] = fields.get("holes", "?")
+    env["INTERCEPT_SIZE"] = fields.get("size", "?")
+    env["INTERCEPT_EXACT"] = int(exact)
+    env["INTERCEPT_SAVED"] = saved
+    holes = fields.get("holes", "?")
+    intercept_line = (f"intercepted file {name}: {state}, heard {fields.get('heard', '?')} bytes on "
+                      f"the air, {holes} {'hole' if holes == '1' else 'holes'}, "
+                      f"size {fields.get('size', '?')}; "
+                      + ("EXACT (sha256 = the sent file's)" if exact
+                         else f"NOT the sent file (sha256 {got_sha[:16]}, sent {sent_sha[:16]})"
+                         if got_sha != "-" else "not saved"))
+
 print(f"{'dir':3s} {'kind':7s} {'station':>7s} {'monitor':>7s} {'matched':>7s} {'missed':>6s} "
       f"{'resend':>6s} {'sent':>5s} {'unexpl':>6s} {'misattr':>7s}")
 for r in rows:
@@ -320,6 +378,11 @@ if placeholder_ident or placeholder_ref:
 if "REF_AFTER_START" in env:
     print(f"reference frames at or after {start_s:.2f} s: {env['REF_AFTER_START']}, the late monitor "
           f"has {env['REF_AFTER_START_HELD']}")
+print(intercept_line)
+for state, fields, name in intercepts:
+    if mine and (state, fields, name) == mine[-1]:
+        continue
+    print(f"  other file heard: {name}: {state} heard={fields.get('heard', '?')} holes={fields.get('holes', '?')}")
 for u in unexplained:
     print("UNEXPLAINED", u)
 for f in monitor:

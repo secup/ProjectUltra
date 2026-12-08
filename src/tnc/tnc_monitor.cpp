@@ -4,6 +4,7 @@
 
 #include "gui/modem/monitor_utc.hpp"
 #include "protocol/frame_v2.hpp"
+#include "ultra/display_safe.hpp"
 #include "ultra/types.hpp"
 
 #include <cmath>
@@ -29,26 +30,36 @@ std::string decibelsOrDash(float v) {
     return buf;
 }
 
-// A station as a token: its callsign, else 0x and its hash (the INCOMING convention).
-std::string station(const std::string& name, uint32_t hash) {
-    if (!name.empty() && name[0] != '#') {
-        std::string out;
-        for (char c : name) out += (static_cast<unsigned char>(c) <= ' ') ? '_' : c;
-        return out;
+// A placeholder address the monitor assigned to a direction it follows by its CRC seed alone
+// ("?N", INV-MONITOR-SEED-001): the monitor's own text, never off the air.
+bool monitorPlaceholder(const std::string& name) {
+    if (name.size() < 2 || name[0] != '?') return false;
+    for (size_t i = 1; i < name.size(); ++i) {
+        if (name[i] < '0' || name[i] > '9') return false;
     }
+    return true;
+}
+
+// A station as a token: its callsign, else 0x and its hash (the INCOMING convention); a
+// placeholder as the monitor named it.
+std::string station(const std::string& name, uint32_t hash) {
+    if (monitorPlaceholder(name)) return name;
+    if (!name.empty() && name[0] != '#') return displaySafeCallsign(name);  // INV-OFFAIR-001
     char buf[16];
     std::snprintf(buf, sizeof(buf), "0x%06X", static_cast<unsigned>(hash & 0xFFFFFFu));
     return buf;
 }
 
-// The rest of a line: printable, one line.
-std::string restOfLine(const std::string& text) {
-    std::string out = text;
-    for (char& c : out) {
-        const auto u = static_cast<unsigned char>(c);
-        if (u < 0x20 || u == 0x7F) c = ' ';
+// The rest of a line: text off the air (a message, a file name) on one line, escaped - controls,
+// bidi / format characters and bytes that are not UTF-8 shown as \xNN / \uXXXX (INV-OFFAIR-001).
+std::string restOfLine(const std::string& text) { return displaySafe(text); }
+
+// A message's text: its line breaks become spaces (as MSG RECEIVED writes a message), the rest escaped.
+std::string messageLine(std::string text) {
+    for (char& c : text) {
+        if (c == '\r' || c == '\n') c = ' ';
     }
-    return out;
+    return displaySafe(text);
 }
 
 std::string token(const char* s) {
@@ -102,19 +113,40 @@ std::string formatMonitorLine(const MonitorEvent& ev) {
             return line;
         }
         case MonitorEvent::Kind::Message:
-            return "MONITOR MSG " + t + " " + from + " " + to + " " + restOfLine(ev.text);
+            return "MONITOR MSG " + t + " " + from + " " + to + " " + messageLine(ev.text);
         case MonitorEvent::Kind::Binary:
             return "MONITOR DATA " + t + " " + from + " " + to + " " +
                    std::to_string(ev.payload_bytes);
-        case MonitorEvent::Kind::FileProgress:
-            return "MONITOR FILE " + t + " " + from + " " + to + " heard=" +
-                   std::to_string(ev.file_received) + " of=" +
-                   (ev.file_wire_size > 0 ? std::to_string(ev.file_wire_size) : std::string("?")) +
-                   " size=" + std::to_string(ev.file_size) + " " +
-                   (ev.file_complete ? "COMPLETE" : "PARTIAL") + " " +
-                   (ev.file_name.empty() ? std::string("-") : restOfLine(ev.file_name));
+        case MonitorEvent::Kind::FileProgress: {
+            const std::string name =
+                ev.file_name.empty() ? std::string("-") : restOfLine(ev.file_name);
+            const std::string size = " size=" + std::to_string(ev.file_size) + " ";
+            const std::string heard =
+                " heard=" + std::to_string(ev.file_received) + "/" +
+                (ev.file_wire_size > 0 ? std::to_string(ev.file_wire_size) : std::string("?")) +
+                " holes=" + std::to_string(ev.file_holes);
+            const std::string head = "MONITOR FILE " + t + " " + from + " " + to;
+            switch (ev.file_state) {
+                case MonitorEvent::FileState::Verified:
+                    return head + " complete crc=ok" + size + name;
+                case MonitorEvent::FileState::Failed:
+                    return head + " complete crc=fail" + size + name;
+                case MonitorEvent::FileState::Incomplete:
+                    return head + " incomplete" + heard + size + name;
+                case MonitorEvent::FileState::Receiving:
+                    break;
+            }
+            return head + " receiving" + heard + size + name;
+        }
     }
     return {};
+}
+
+std::string formatMonitorSaveLine(const MonitorEvent& ev, const gui::InterceptedSave& save) {
+    const std::string head = gui::utcClock(ev.utc_ms) + " " + station(ev.from, ev.from_hash) + " " +
+                             station(ev.to, ev.to_hash) + " ";
+    if (save.ok) return "MONITOR SAVED " + head + restOfLine(save.path);
+    return "MONITOR SAVEFAIL " + head + restOfLine(save.error + " (" + save.path + ")");
 }
 
 std::string formatMonitorLostLine(int64_t utc_ms, uint64_t events_dropped, uint64_t samples_dropped) {

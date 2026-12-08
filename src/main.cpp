@@ -15,7 +15,10 @@
 #include <cmath>
 
 #include "gui/modem/modem_engine.hpp"
+#include "gui/modem/monitor_files.hpp"
 #include "gui/modem/monitor_station.hpp"
+#include "gui/modem/monitor_traffic.hpp"
+#include "gui/modem/monitor_utc.hpp"
 #include "io/wav_io.hpp"
 #include "protocol/connection_policy.hpp"
 #include "protocol/frame_v2.hpp"
@@ -23,12 +26,15 @@
 #include "protocol/waveform_selection.hpp"
 #include "sim/cli_enums.hpp"
 #include "sync/acquisition_mode.hpp"
+#include "ultra/display_safe.hpp"
 #include "ultra/logging.hpp"
 #include "ultra/types.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
+#include <filesystem>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -66,10 +72,14 @@ void printUsage(const char* prog) {
     std::cerr << "                    ptx disconnect   -> DISCONNECT (MC-DPSK)\n";
     std::cerr << "                    ptx \"Hello\"      -> DATA (text message, -w/-m/-r)\n";
     std::cerr << "  prx [file]      Protocol RX - decode v2 frames (from file or stdin)\n";
-    std::cerr << "  prx --monitor [--start SEC] [--no-join] [file]\n";
+    std::cerr << "  prx --monitor [--start SEC] [--no-join] [--save-files DIR] [file]\n";
     std::cerr << "                  Monitor: follow the sessions on the recording as a listening\n";
     std::cerr << "                  station (an idle receiver, and per session heard each\n";
-    std::cerr << "                  station's receiver set up from its CONNECT / CONNECT_ACK)\n";
+    std::cerr << "                  station's receiver set up from its CONNECT / CONNECT_ACK).\n";
+    std::cerr << "                  Files heard end in an 'intercept' line (crc-ok: the\n";
+    std::cerr << "                  sender's CRC32 matches - integrity, not authentication;\n";
+    std::cerr << "                  crc-fail; incomplete); --save-files DIR writes each crc-ok\n";
+    std::cerr << "                  one there under a name made safe (new file, quarantined)\n";
     std::cerr << "  info            Show modem capabilities\n";
     std::cerr << "\nOptions:\n";
     std::cerr << "  -s <call>       Source callsign (default: N0CALL)\n";
@@ -513,7 +523,8 @@ std::string describeFrame(const Heard& h) {
         char dst_hex[16];
         std::snprintf(dst_hex, sizeof(dst_hex), "0x%06X",
                       static_cast<unsigned>(connect->dst_hash & 0xFFFFFFu));
-        os << v2::frameTypeToString(connect->type) << " from " << connect->getSrcCallsign()
+        os << v2::frameTypeToString(connect->type) << " from "
+           << displaySafeCallsign(connect->getSrcCallsign())  // off the air (INV-OFFAIR-001)
            << " to (hash " << dst_hex << ")";
         return os.str();
     }
@@ -521,7 +532,7 @@ std::string describeFrame(const Heard& h) {
         os << v2::frameTypeToString(df->type) << " from 0x" << std::hex << std::uppercase
            << std::setw(6) << std::setfill('0') << df->src_hash << std::dec
            << std::nouppercase << std::setfill(' ') << ", " << df->payload.size()
-           << " bytes: \"" << df->payloadAsText() << "\"";
+           << " bytes: \"" << displaySafe(df->payloadAsText()) << "\"";
         return os.str();
     }
     if (auto ctrl = v2::ControlFrame::deserialize(data)) {
@@ -732,7 +743,7 @@ void printMonitorEvent(const MonitorEvent& ev, int64_t preroll_ms) {
     const double t_s = static_cast<double>(ev.t_ms - preroll_ms) / 1000.0;
     std::cout << std::fixed << std::setprecision(2) << std::setw(8) << t_s << " s  " << std::left
               << std::setw(18) << (ev.receiver.empty() ? std::string("--") : ev.receiver)
-              << std::right << "  " << ev.summary;
+              << std::right << "  " << displaySafe(ev.summary);
     if (ev.kind == MonitorEvent::Kind::Frame || ev.kind == MonitorEvent::Kind::Ping) {
         if (ev.has_mode) {
             std::cout << "  [" << monitorWaveformLabel(ev.waveform) << " "
@@ -785,7 +796,38 @@ uint64_t rekeyedFrameFnv(const Bytes& frame, uint32_t src_hash, uint32_t dst_has
     return gui::monitorFrameFnv(df->serialize());
 }
 
-int runMonitorRx(const char* input_file, double start_s, bool join_mid_qso) {
+// When a file the monitor heard ends (MonitorTraffic: CRC OK, CRC FAIL or incomplete): one line a
+// script can read, then the file written to `save_dir` (protocol::writeOffAirFile: a new file, 0644,
+// quarantined) when its CRC matches and a directory is given. CRC OK is integrity against the
+// channel, not proof of who sent it. The name off the air is escaped (INV-OFFAIR-001):
+//   intercept <crc-ok|crc-fail|incomplete> from=<A> to=<B> heard=<n>/<m|?> holes=<n> size=<n>
+//             saved=<path|-> <name>
+void reportIntercept(const MonitorEvent& ev, const std::string& save_dir) {
+    using S = MonitorEvent::FileState;
+    if (ev.kind != MonitorEvent::Kind::FileProgress || ev.file_state == S::Receiving) return;
+    std::string saved = "-";
+    if (ev.file_state == S::Verified && ev.file_data && !save_dir.empty()) {
+        const InterceptedSave r = writeInterceptedFile(
+            save_dir, interceptedFileName(ev.utc_ms, ev.from, ev.to, ev.file_name), *ev.file_data);
+        if (r.ok) {
+            saved = r.path;
+        } else {
+            std::cerr << "  not saved: " << r.error << " (" << r.path << ")\n";
+        }
+    }
+    const char* state = ev.file_state == S::Verified ? "crc-ok"
+                        : ev.file_state == S::Failed ? "crc-fail"
+                                                     : "incomplete";
+    const std::string name = displaySafe(ev.file_name);
+    std::cout << "intercept " << state << " from=" << interceptedStationToken(ev.from)
+              << " to=" << interceptedStationToken(ev.to) << " heard=" << ev.file_received << "/"
+              << (ev.file_wire_size > 0 ? std::to_string(ev.file_wire_size) : std::string("?"))
+              << " holes=" << ev.file_holes << " size=" << ev.file_size << " saved=" << saved << " "
+              << name << "\n";
+}
+
+int runMonitorRx(const char* input_file, double start_s, bool join_mid_qso,
+                 const std::string& save_dir) {
     std::cerr << "Monitor RX";
     if (input_file) std::cerr << " from " << input_file;
     std::cerr << "\n";
@@ -817,6 +859,40 @@ int runMonitorRx(const char* input_file, double start_s, bool join_mid_qso) {
     size_t frames = 0, pings = 0, sessions = 0, joined = 0, peak_receivers = 0;
     // DATA frames shown under placeholder addresses, per placeholder pair, for their re-keyed ids.
     std::map<std::pair<uint32_t, uint32_t>, std::vector<Bytes>> placeholder_frames;
+    constexpr int64_t kPrerollMs = static_cast<int64_t>(kPreroll * 1000 / 48000);
+    // UTC: the recording ends when its file was last written (stdin: now), so an event's audio was
+    // heard that long before the end.
+    int64_t end_utc_ms = utcNowMs();
+    if (input_file) {
+        std::error_code ec;
+        const auto ftime = std::filesystem::last_write_time(input_file, ec);
+        if (!ec) {
+            const auto sys = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+                ftime - std::filesystem::file_time_type::clock::now() +
+                std::chrono::system_clock::now());
+            end_utc_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             sys.time_since_epoch())
+                             .count();
+        }
+    }
+    const int64_t end_audio_ms = kPrerollMs + static_cast<int64_t>(audio.size() * 1000 / 48000);
+    const auto stampUtc = [&](MonitorEvent& e) { e.utc_ms = end_utc_ms - (end_audio_ms - e.t_ms); };
+
+    // Messages, data blocks and files reassembled from the frames, as the GUI's monitor does
+    // (MonitorRunner). Printed with receiver --.
+    MonitorTraffic traffic;
+    size_t files_verified = 0, files_failed = 0, files_incomplete = 0;
+    int64_t now_ms = 0;
+    const auto derivedEvent = [&](MonitorEvent& d) {
+        stampUtc(d);
+        printMonitorEvent(d, clock_offset_ms);
+        if (d.kind == MonitorEvent::Kind::FileProgress) {
+            files_verified += d.file_state == MonitorEvent::FileState::Verified;
+            files_failed += d.file_state == MonitorEvent::FileState::Failed;
+            files_incomplete += d.file_state == MonitorEvent::FileState::Incomplete;
+            reportIntercept(d, save_dir);
+        }
+    };
     auto drain = [&]() {
         MonitorEvent ev;
         while (monitor.events().pop(ev)) {
@@ -824,6 +900,7 @@ int runMonitorRx(const char* input_file, double start_s, bool join_mid_qso) {
             if (ev.kind == MonitorEvent::Kind::Ping) ++pings;
             if (ev.kind == MonitorEvent::Kind::SessionStart) ++sessions;
             if (ev.kind == MonitorEvent::Kind::SessionStart && ev.joined) ++joined;
+            stampUtc(ev);
             printMonitorEvent(ev, clock_offset_ms);
             if (ev.kind == MonitorEvent::Kind::Frame && ev.has_frame_type &&
                 v2::isDataFrame(ev.frame_type) && !ev.from.empty() && ev.from[0] == '?') {
@@ -831,21 +908,26 @@ int runMonitorRx(const char* input_file, double start_s, bool join_mid_qso) {
             }
             if (ev.kind == MonitorEvent::Kind::Identified) {
                 auto it = placeholder_frames.find({ev.alias_from_hash, ev.alias_to_hash});
-                if (it == placeholder_frames.end()) continue;
-                for (const Bytes& f : it->second) {
-                    std::printf("%8s    rekey id=%016llx -> id=%016llx\n", "",
-                                static_cast<unsigned long long>(gui::monitorFrameFnv(f)),
-                                static_cast<unsigned long long>(
-                                    rekeyedFrameFnv(f, ev.from_hash, ev.to_hash)));
+                if (it != placeholder_frames.end()) {
+                    for (const Bytes& f : it->second) {
+                        std::printf("%8s    rekey id=%016llx -> id=%016llx\n", "",
+                                    static_cast<unsigned long long>(gui::monitorFrameFnv(f)),
+                                    static_cast<unsigned long long>(
+                                        rekeyedFrameFnv(f, ev.from_hash, ev.to_hash)));
+                    }
+                    std::fflush(stdout);
+                    placeholder_frames.erase(it);
                 }
-                std::fflush(stdout);
-                placeholder_frames.erase(it);
             }
+            // MonitorTraffic needs Identified too: it moves a placeholder direction's reassembly.
+            for (MonitorEvent& d : traffic.onEvent(ev)) derivedEvent(d);
         }
+        for (MonitorEvent& d : traffic.flushProgress(now_ms)) derivedEvent(d);
     };
     const std::vector<float> silence(kChunk, 0.0f);
     auto feed = [&](const float* p, size_t n) {
         monitor.feedAudio(p, n);
+        now_ms += static_cast<int64_t>(n * 1000 / 48000);
         peak_receivers = std::max(peak_receivers, monitor.receiverCount());
         drain();
     };
@@ -856,6 +938,8 @@ int runMonitorRx(const char* input_file, double start_s, bool join_mid_qso) {
     for (size_t i = 0; i < kTail && g_running; i += kChunk) feed(silence.data(), kChunk);
     monitor.finish();
     drain();
+    // A transfer still open when the recording ends: what was heard of it is all there is.
+    for (MonitorEvent& d : traffic.closeAll(now_ms, "the recording ended")) derivedEvent(d);
 
     std::cerr << "\n=== Monitor Statistics ===\n";
     std::cerr << "  Audio: " << audio.size() << " samples (" << (audio.size() / 48000.0)
@@ -872,6 +956,8 @@ int runMonitorRx(const char* input_file, double start_s, bool join_mid_qso) {
               << " decodes, " << js.ladder_recovered << " recovered\n";
     std::cerr << "  PINGs: " << pings << "\n";
     std::cerr << "  Receivers (most at once): " << peak_receivers << "\n";
+    std::cerr << "  Files: " << files_verified << " complete with the sender's CRC, " << files_failed
+              << " complete with a CRC failure, " << files_incomplete << " incomplete\n";
     std::cerr << "  Events dropped (queue full): " << monitor.events().dropped() << "\n";
     return 0;
 }
@@ -903,6 +989,7 @@ int main(int argc, char* argv[]) {
     bool monitor = false;      // prx --monitor: the monitor station
     double monitor_start_s = 0.0;  // prx --monitor --start: tune in that far into the recording
     bool monitor_join = true;      // prx --monitor --no-join: follow only sessions heard connecting
+    std::string save_files;    // prx --monitor --save-files DIR: write intercepted files whose CRC matches
     WaveformType waveform = WaveformType::AUTO;
     std::optional<CodeRate> rate;
     std::optional<Modulation> mod;
@@ -960,6 +1047,8 @@ int main(int argc, char* argv[]) {
             monitor_start_s = std::atof(argv[++i]);
         } else if (strcmp(argv[i], "--no-join") == 0) {
             monitor_join = false;
+        } else if (strcmp(argv[i], "--save-files") == 0 && i + 1 < argc) {
+            save_files = argv[++i];
         } else if (strcmp(argv[i], "--log-level") == 0 && i + 1 < argc) {
             const char* value = argv[++i];
             if (!parseLogLevel(value, log_level)) {
@@ -1025,7 +1114,7 @@ int main(int argc, char* argv[]) {
     } else if (strcmp(command, "prx") == 0 && monitor) {
         // The monitor follows each session from its handshake (the chirp CFO reference included):
         // its receivers acquire as the station's do.
-        return runMonitorRx(input_file, monitor_start_s, monitor_join);
+        return runMonitorRx(input_file, monitor_start_s, monitor_join, save_files);
     } else if (strcmp(command, "prx") == 0) {
         sync::preferChirpAcquisitionWithoutHandshake();
         std::optional<std::pair<std::string, std::string>> session_calls;

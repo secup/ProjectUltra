@@ -729,6 +729,7 @@ void TNCServer::resetSession() {
     // A fresh session starts with the monitor off: a host that never sends MONITOR ON gets a TNC
     // that takes calls, whatever the host before it left on (the console re-applies its own).
     modem_.setMonitor(false);
+    modem_.setMonitorSaveDirectory("");  // nor writes intercepted files anywhere
     session_ = std::make_unique<TNCSession>(
         modem_,
         [this](std::string_view line) { emitToCmdClient(line); },

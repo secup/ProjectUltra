@@ -130,6 +130,12 @@ struct FakeModemAdapter : ModemAdapter {
         set_monitor_calls.push_back(on);
         return monitor_supported || !on;
     }
+    // MONITOR SAVE <dir>|OFF (TNC extension).
+    std::vector<std::string> monitor_save_calls;
+    bool setMonitorSaveDirectory(const std::string& dir) override {
+        monitor_save_calls.push_back(dir);
+        return monitor_supported || dir.empty();
+    }
 
     int getTxBackloggBytes() const override {
         return backlog_bytes;
@@ -1452,6 +1458,34 @@ int main() {
         expect(off.modem.set_listen_calls.empty(), "no LISTEN was standing: none restored");
         expectState(off.session.getState(), State::READY, "READY");
     });
+    runner.run("MONITOR SAVE <dir>: the rest of the line, case and spaces kept; OFF clears it", [] {
+        Harness h;
+        h.session.handleControlLine("MONITOR SAVE /tmp/My Intercepts");
+        h.session.handleControlLine("monitor save \"C:\\Radio Files\\heard\"");
+        h.session.handleControlLine("MONITOR SAVE off");
+        expectLines(h, {"OK\r", "OK\r", "OK\r"});
+        expect(h.modem.monitor_save_calls ==
+                   std::vector<std::string>{"/tmp/My Intercepts", "C:\\Radio Files\\heard", ""},
+               "directory as typed (quotes removed), then OFF");
+        expect(!h.session.monitoring(), "MONITOR SAVE does not turn the monitor on");
+        h.clear();
+        h.session.handleControlLine("MONITOR SAVE");
+        h.session.handleControlLine("MONITOR SAVE   ");
+        expectLines(h, {"WRONG\r", "WRONG\r"});
+        h.modem.monitor_supported = false;
+        h.clear();
+        h.session.handleControlLine("MONITOR SAVE /tmp/x");
+        h.session.handleControlLine("MONITOR SAVE OFF");
+        expectLines(h, {"WRONG\r", "OK\r"});
+    });
+    runner.run("MONITOR SAVE is accepted while connected (it only names a directory)", [] {
+        Harness h;
+        enterConnected(h);
+        h.clear();
+        h.session.handleControlLine("MONITOR SAVE /tmp/x");
+        expectLines(h, {"OK\r"});
+        expect(h.modem.set_monitor_calls.empty(), "the monitor is not started");
+    });
     runner.run("MONITOR ON voids an offered call", [] {
         Harness h;
         enterOffered(h);
@@ -1545,6 +1579,12 @@ int main() {
         ident.from_hash = 0xABCDEF;
         ident.to = "VK2ABC";
         line(formatMonitorLine(ident), "MONITOR IDENT 19:33:56Z ?1 ?2 0xABCDEF VK2ABC");
+        // Only the monitor's own "?N" passes as it is; anything else that is not the callsign
+        // alphabet is escaped (INV-OFFAIR-001).
+        ident.alias_from = "?1 X";
+        ident.alias_to = "?";
+        line(formatMonitorLine(ident),
+             "MONITOR IDENT 19:33:56Z \\x3F1\\x20X \\x3F 0xABCDEF VK2ABC");
 
         MonitorEvent end;
         end.kind = MonitorEvent::Kind::SessionEnd;
@@ -1553,7 +1593,8 @@ int main() {
         end.from_hash = 0xABCDEF;
         end.to = "VK2ABC";
         end.text = "close\r\nheard";
-        line(formatMonitorLine(end), "MONITOR END 19:33:57Z 0xABCDEF VK2ABC copied=- missed=- dur=- close  heard");
+        // One line: a CR / LF in the text is escaped (INV-OFFAIR-001), never a line break.
+        line(formatMonitorLine(end), "MONITOR END 19:33:57Z 0xABCDEF VK2ABC copied=- missed=- dur=- close\\x0D\\x0Aheard");
         // The session's copy (MonitorCopyTally): frames decoded, DATA seqs proven sent and missed,
         // seconds (rounded).
         end.has_copy = true;
@@ -1561,7 +1602,7 @@ int main() {
         end.copy_missed = 2;
         end.session_ms = 22600;
         line(formatMonitorLine(end),
-             "MONITOR END 19:33:57Z 0xABCDEF VK2ABC copied=14 missed=2 dur=23 close  heard");
+             "MONITOR END 19:33:57Z 0xABCDEF VK2ABC copied=14 missed=2 dur=23 close\\x0D\\x0Aheard");
 
         MonitorEvent frame;
         frame.kind = MonitorEvent::Kind::Frame;
@@ -1616,6 +1657,10 @@ int main() {
         msg.to = "VK2XYZ";
         msg.text = "hello\r\nthere";
         line(formatMonitorLine(msg), "MONITOR MSG 19:33:53Z VK2ABC VK2XYZ hello  there");
+        // Off the air: an ESC sequence or a bidi override in a message is escaped (INV-OFFAIR-001).
+        msg.text = "a\x1B[2Jb\xE2\x80\xAE" "c";
+        line(formatMonitorLine(msg), "MONITOR MSG 19:33:53Z VK2ABC VK2XYZ a\\x1B[2Jb\\u202Ec");
+        msg.text = "hello\r\nthere";
 
         MonitorEvent data;
         data.kind = MonitorEvent::Kind::Binary;
@@ -1634,14 +1679,41 @@ int main() {
         file.file_size = 200;
         file.file_received = 100;
         file.file_wire_size = 200;
+        file.file_holes = 2;
         line(formatMonitorLine(file),
-             "MONITOR FILE 19:33:59Z VK2XYZ VK2ABC heard=100 of=200 size=200 PARTIAL photo test.jpg");
-        file.file_received = 200;
-        file.file_complete = true;
+             "MONITOR FILE 19:33:59Z VK2XYZ VK2ABC receiving heard=100/200 holes=2 size=200 photo test.jpg");
         file.file_compressed = true;
         file.file_wire_size = 0;  // compressed: its length on the air is known at its last chunk
+        file.file_holes = 0;
         line(formatMonitorLine(file),
-             "MONITOR FILE 19:33:59Z VK2XYZ VK2ABC heard=200 of=? size=200 COMPLETE photo test.jpg");
+             "MONITOR FILE 19:33:59Z VK2XYZ VK2ABC receiving heard=100/? holes=0 size=200 photo test.jpg");
+        file.file_received = 150;
+        file.file_wire_size = 150;
+        file.file_complete = true;
+        file.file_state = MonitorEvent::FileState::Verified;
+        line(formatMonitorLine(file),
+             "MONITOR FILE 19:33:59Z VK2XYZ VK2ABC complete crc=ok size=200 photo test.jpg");
+        file.file_state = MonitorEvent::FileState::Failed;
+        file.file_error = "CRC32 mismatch";
+        line(formatMonitorLine(file),
+             "MONITOR FILE 19:33:59Z VK2XYZ VK2ABC complete crc=fail size=200 photo test.jpg");
+        file.file_complete = false;
+        file.file_state = MonitorEvent::FileState::Incomplete;
+        file.file_received = 120;
+        file.file_holes = 1;
+        file.file_name = "evil\r\nMONITOR FILE x";  // one line, whatever the sender named it
+        line(formatMonitorLine(file),
+             "MONITOR FILE 19:33:59Z VK2XYZ VK2ABC incomplete heard=120/150 holes=1 size=200 evil\\x0D\\x0AMONITOR FILE x");
+        ultra::gui::InterceptedSave saved;
+        saved.ok = true;
+        saved.path = "/tmp/heard/20251207_193359Z_VK2XYZ-VK2ABC_photo_test.jpg";
+        line(ultra::tnc::formatMonitorSaveLine(file, saved),
+             "MONITOR SAVED 19:33:59Z VK2XYZ VK2ABC /tmp/heard/20251207_193359Z_VK2XYZ-VK2ABC_photo_test.jpg");
+        saved.ok = false;
+        saved.error = "Permission denied";
+        line(ultra::tnc::formatMonitorSaveLine(file, saved),
+             "MONITOR SAVEFAIL 19:33:59Z VK2XYZ VK2ABC Permission denied "
+             "(/tmp/heard/20251207_193359Z_VK2XYZ-VK2ABC_photo_test.jpg)");
 
         line(ultra::tnc::formatMonitorLostLine(kUtcBase + 61000, 3, 960),
              "MONITOR LOST 19:34:51Z events=3 samples=960");

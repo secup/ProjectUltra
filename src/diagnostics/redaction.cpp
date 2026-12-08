@@ -1,26 +1,50 @@
 #include "diagnostics/redaction.hpp"
 
+#include "ultra/display_safe.hpp"
+
 #include <cctype>
+#include <cstdint>
 
 namespace ultra::diagnostics {
 
+// A JSON string body. Diagnostics carry text off the air (a peer's callsign, a received file's
+// path): every control character, DEL and every bidi / format character becomes a \u escape (a
+// viewer of the bundle never interprets one), and a byte that is not UTF-8 becomes U+FFFD - the
+// result is valid JSON whatever the input (INV-OFFAIR-001).
 std::string jsonEscape(const std::string& text) {
+    static const char kHex[] = "0123456789abcdef";
+    auto unit = [](std::string& out, uint32_t u) {
+        out += "\\u";
+        for (int shift = 12; shift >= 0; shift -= 4) out += kHex[(u >> shift) & 0xFu];
+    };
     std::string out;
     out.reserve(text.size() + 8);
-    for (char c : text) {
+    for (size_t i = 0; i < text.size();) {
+        const char c = text[i];
         switch (c) {
-            case '\\': out += "\\\\"; break;
-            case '"': out += "\\\""; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
-            default:
-                if (static_cast<unsigned char>(c) < 0x20) {
-                    out += '?';
-                } else {
-                    out += c;
-                }
-                break;
+            case '\\': out += "\\\\"; ++i; continue;
+            case '"': out += "\\\""; ++i; continue;
+            case '\n': out += "\\n"; ++i; continue;
+            case '\r': out += "\\r"; ++i; continue;
+            case '\t': out += "\\t"; ++i; continue;
+            default: break;
+        }
+        uint32_t cp = 0;
+        const size_t len = display_safe_detail::decodeUtf8(text, i, cp);
+        if (len == 0) {
+            unit(out, 0xFFFD);  // not UTF-8
+            ++i;
+        } else if (isUnsafeCodePoint(cp)) {
+            if (cp > 0xFFFF) {  // as its UTF-16 surrogate pair
+                unit(out, 0xD800 + ((cp - 0x10000) >> 10));
+                unit(out, 0xDC00 + ((cp - 0x10000) & 0x3FFu));
+            } else {
+                unit(out, cp);
+            }
+            i += len;
+        } else {
+            out.append(text, i, len);
+            i += len;
         }
     }
     return out;

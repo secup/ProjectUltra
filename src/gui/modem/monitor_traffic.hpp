@@ -21,8 +21,29 @@
 //    (TEXT_MESSAGE_OBJECT, legacy TEXT_MESSAGE), a binary block (BINARY_OBJECT, DATA_START..END);
 //    OBJECT_RESUME continues an object a move-epoch change interrupted (from the prefix kept at the
 //    change); an object id already delivered is the sender's idempotent resend.
-//  - FILE_START / FILE_DATA are offset-addressed: a file's progress is the distinct bytes heard of
-//    its transfer (FILE_START names it). Nothing is ever written to disk.
+//  - Files (interception, 2026-12-07, INV-MONITOR-INTERCEPT-001): FILE_START / FILE_DATA are
+//    offset-addressed, so a transfer's wire bytes are kept at their offsets as they are heard (the
+//    first copy of a byte wins, as at the station) and its progress is the distinct bytes heard.
+//    FileTransferController::checkAndFinalizeReceive's rules decide it: sent as it is, complete at
+//    every byte of its size (more is cut off); compressed, complete at every byte up to its last
+//    chunk's end (the chunk without MORE_FRAG), then inflated - into at most its declared size and
+//    16 MiB (protocol::kFileTransferMaxBytes, the station's bound: INV-OFFAIR-001), so a stream
+//    that inflates past what FILE_START declared fails (a decompression bomb never allocates more
+//    than the file it claims to be). Then the size and the CRC32 of the original bytes against
+//    FILE_START's (protocol::fileCrc32, the sender's function): Verified (CRC OK: integrity against
+//    the channel, not proof of who sent it) - the event carries the file - or Failed. Never filled,
+//    never guessed: a transfer the monitor did not hear whole ends Incomplete with what it heard
+//    and its holes - at the session's end, when the sender starts its next file (it starts one only
+//    once the last one left its ARQ), when the 8-bit transfer id comes round, or when its bytes are
+//    dropped for memory. Chunks heard before a transfer's FILE_START are staged up to
+//    FileTransferController::MAX_PRESTART_STAGE_BYTES, as at the station; a transfer FILE_START
+//    never named is never shown; chunks are staged for one transfer of a direction (the newest), as
+//    at the station. Memory (stated): a transfer keeps at most protocol::kFileTransferMaxBytes (16
+//    MiB - 1, the 24-bit field), bytes past its declared size dropped; a direction holds two
+//    transfers at most (the one FILE_START opened, one staged); transfers in progress keep at most
+//    kMaxHeldFileBytes (64 MiB) between them - past it the least recently heard other transfer's
+//    bytes are dropped (it ends Incomplete). A Verified file's bytes leave with its event (the
+//    front end decides how long it keeps them); nothing here writes to disk.
 // Pure (no audio, no threads): MonitorRunner runs it on the monitor's thread; CTest drives it.
 
 #include "gui/modem/monitor_station.hpp"
@@ -33,6 +54,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -52,15 +74,29 @@ public:
     // Directions remembered (a memory bound, not a channel quantity: a frequency carries a few
     // sessions at once; the least recently heard direction goes first).
     static constexpr size_t kMaxDirections = 64;
+    // Wire bytes of transfers in progress kept, every direction together (a memory bound: four
+    // transfers of the largest size). Past it the least recently heard other transfer is dropped.
+    static constexpr size_t kMaxHeldFileBytes = size_t{64} << 20;
 
-    // One event from the monitor station, in order. Returns what it completed (Message, Binary).
+    MonitorTraffic() = default;
+    // A smaller bound than kMaxHeldFileBytes (CTest drives the memory bound with it).
+    explicit MonitorTraffic(size_t max_held_file_bytes) : max_held_bytes_(max_held_file_bytes) {}
+
+    // One event from the monitor station, in order. Returns what it completed (Message, Binary),
+    // and the final FileProgress of the files a session's end (or a direction forgotten) closed.
     // File progress is coalesced: flushProgress() reports it.
     std::vector<MonitorEvent> onEvent(const MonitorEvent& event);
     // One FileProgress event per transfer heard to move since the last call (call after each
-    // block of audio: a burst group's frames are reported together).
+    // block of audio: a burst group's frames are reported together). A transfer's final state
+    // (Verified, with the file; Failed; Incomplete) is reported once, then nothing more of it.
     std::vector<MonitorEvent> flushProgress(int64_t t_ms);
+    // The audio ended (a recording's end): every transfer still open ends Incomplete (`why`) and is
+    // reported; every direction is forgotten.
+    std::vector<MonitorEvent> closeAll(int64_t t_ms, const std::string& why);
 
     size_t directions() const { return dirs_.size(); }
+    // Wire bytes of transfers in progress kept now (allocated: vector capacities).
+    size_t heldFileBytes() const { return held_bytes_; }
 
 private:
     struct Slot {
@@ -72,14 +108,22 @@ private:
         uint8_t id = 0;
         bool started = false;      // FILE_START heard
         std::string name;
-        uint32_t size = 0;         // the file's size (FILE_START)
+        uint32_t size = 0;         // the original file's size (FILE_START)
+        uint32_t crc = 0;          // the original file's CRC32 (FILE_START)
         bool compressed = false;
-        std::map<uint32_t, uint32_t> ranges;  // [start, end) heard, disjoint
-        uint32_t received = 0;
+        // The wire bytes heard, at their offsets: disjoint, never adjacent blocks (start -> bytes).
+        std::map<uint32_t, Bytes> blocks;
+        uint32_t received = 0;     // distinct wire bytes heard (the blocks' bytes)
         uint32_t final_end = 0;    // end of the last chunk (FILE_DATA without MORE_FRAG); 0 unknown
-        bool complete = false;
+        bool prestart_overflow = false;  // not named yet and past the staging bound: not staged
+        bool complete = false;     // every byte heard (then verified at once: `final`)
+        bool final = false;        // its final state is decided; its bytes are gone
+        MonitorEvent::FileState state = MonitorEvent::FileState::Receiving;
+        std::string error;         // Failed / Incomplete: why
+        uint32_t holes = 0;        // at its final state
+        std::shared_ptr<const Bytes> verified;  // Verified: until the event that reports it
         bool dirty = false;        // moved since flushProgress
-        int64_t t_ms = 0;
+        int64_t t_ms = 0;          // last heard
     };
     struct Direction {
         uint32_t src = 0;
@@ -102,6 +146,7 @@ private:
         Bytes resume_stash;
         std::deque<uint8_t> delivered_ids;
         std::map<uint8_t, FileRx> files;
+        std::vector<FileRx> retired;       // replaced by a new transfer of the same id: reported once
     };
     using Key = std::pair<uint32_t, uint32_t>;
 
@@ -118,7 +163,21 @@ private:
     void completeObject(Direction& d, const Bytes& object, bool binary_frames,
                         std::vector<MonitorEvent>& out);
     bool fileFrame(Direction& d, const Bytes& payload, bool more, bool trusted);
+    bool fileStart(Direction& d, const Bytes& payload, bool trusted);
+    // Keeps the bytes of [lo, lo + len) not held yet; returns how many were new.
+    uint32_t keepBytes(FileRx& f, uint32_t lo, const uint8_t* src, uint32_t len);
     static void updateComplete(FileRx& f);
+    static uint32_t holesOf(const FileRx& f);
+    void verify(FileRx& f);
+    // A final state without every byte (Incomplete) or past what is kept (Failed); bytes released.
+    void endWith(FileRx& f, MonitorEvent::FileState state, const std::string& why);
+    void releaseBytes(FileRx& f);
+    bool compressedOverrun(FileRx& f);
+    void stageOnly(Direction& d, FileRx& f);
+    void boundHeldBytes(const FileRx* keep);
+    // A direction about to go: its open transfers end Incomplete and are reported.
+    void closeDirection(Direction& d, const std::string& why, std::vector<MonitorEvent>& out);
+    MonitorEvent fileEvent(const Direction& d, FileRx& f) const;
     void progressOf(Direction& d, std::vector<MonitorEvent>& out);
     bool alreadyDelivered(const Direction& d, uint8_t id) const;
     void noteDelivered(Direction& d, uint8_t id);
@@ -126,6 +185,9 @@ private:
 
     std::map<Key, Direction> dirs_;
     int64_t now_ms_ = 0;
+    size_t held_bytes_ = 0;
+    size_t max_held_bytes_ = kMaxHeldFileBytes;
+    std::vector<MonitorEvent> pending_;    // reports of a direction forgotten between calls
 };
 
 // MonitorCopyTally: how well the monitor copied each session it follows - for the operator, the

@@ -3,6 +3,62 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-OFFAIR-TEXT-DISPLAY-INJECTION (FIXED 2026-12-07; the off-air hardening review) — P2 (security): text off the air reached terminals, logs and the TNC port as it was
+A callsign in a CONNECT / CONNECT_ACK, a message, a file name are whatever the transmitting station put there; anyone
+can transmit. They were printed raw: the logger (`include/ultra/logging.hpp` `log()`: `vfprintf` of the formatted
+line), the GUI log file (`guiLog`), the GUI Message Log (`[RX <from>] <text>`, `[SYS] Connected to <info>`, the
+incoming-call prompt), `ultra prx` stdout (`describeFrame`: the CONNECT's callsign and a DATA frame's payload), the
+TNC command port (`CONNECTED` / `INCOMING` / `CANCELINCOMING` callsigns; `MSG RECEIVED` turned CR / LF into spaces
+and kept the rest), the `ultra_tnc` console's terminal, diagnostics JSON (`jsonEscape` mapped C0 to '?' and kept DEL,
+C1, bidi and invalid UTF-8). An ESC sequence drives the terminal tailing a log or running the console; a CR / LF
+forges a log line or a TNC line (a callsign `X\nCONNECTED ...`); a bidi override shows `invoice<RLO>txt.exe` as
+`invoiceexe.txt`. **FIXED 2026-12-07** (INV-OFFAIR-001): one escape for every sink, `include/ultra/display_safe.hpp`
+(`displaySafe` one line, `displaySafeText` with line breaks, `displaySafeCallsign` A-Z 0-9 / - only): C0, DEL, bytes
+that are not strict UTF-8 -> `\xNN`; C1, the format characters (bidi, zero-width, BOM, tags), U+2028/2029 ->
+`\uXXXX`. The logger formats then escapes (plain ASCII passes as it is); `guiLog`, `appendRxLogLineNow`, the TNC
+session's `onModemNotice` / `onModemMonitor`, the console's `print`, prx, the monitor's summaries and TNC MONITOR
+fields, `jsonEscape` (now `\u` escapes, U+FFFD for bytes that are not UTF-8) use it. What goes on the wire, into
+the address hashes and out of the TNC's data port is unchanged. Evidence: CTest `OffAirSafety` (escapes of every
+class, idempotence, 2000 random strings one line with nothing unsafe left, callsign forgery as one token, JSON);
+`OffAirFileFuzz` (every monitor summary display-safe under 30000 random frames).
+
+### BUG-STATION-RX-DECOMPRESS-CAP (FIXED 2026-12-07; the off-air hardening review) — P3 (security): the station inflated a received file to twice its declared size, and held unbounded bytes ahead of a gap
+`FileTransferController::checkAndFinalizeReceive` inflated a compressed file with `Compression::decompress(rx_data_,
+rx_expected_size_ * 2)`: a stream that inflates past the size FILE_START declared allocated up to twice it (32 MiB at
+the 16 MiB - 1 the 24-bit field allows) before the CRC failed it. Bytes past the declared size were kept (a compressed
+transfer's chunks were not bounded by it at all), and `rx_pending_chunks_` (chunks ahead of a gap) had no bound: a
+peer sending overlapping chunks at many offsets held as many copies. **FIXED 2026-12-07** (INV-OFFAIR-001): inflated
+to exactly the declared size (`Compression::decompress` stops at its cap: its output buffer never grows past it), the
+file must be that size; bytes at or past the declared size are dropped on arrival (a compressed stream is strictly
+shorter: the sender compresses only when that shrinks the file), chunks ahead of a gap held to the size plus the
+staging's 256 KiB slack (dropped past it, with a WARN), a declared size past `kFileTransferMaxBytes` refused (the
+24-bit field cannot say more today; kept for any future layout). The monitor's reassembly applies the same bounds
+(`MonitorTraffic::compressedOverrun`, one staged transfer a direction as at the station). Evidence: CTest
+`OffAirFileFuzz` (deflate bombs declared 20000 bytes and 16 MiB - 1 fail at the cap, corrupt deflate, overlapping /
+out-of-range / huge offsets, a final chunk past the size, 20000 random payloads: held bytes <= 2 x size + 256 KiB
+throughout); CTest `FileTransferController` passes as it was; the GUI gate's 8 KB file transfer (CHANGELOG).
+
+### BUG-STATION-RX-FILENAME-WEAK (FIXED 2026-12-07; found writing the monitor's sanitizer) — P3 (security): a station saved a received file under a name its peer chose, barely cleaned
+`FileTransferController` (`sanitizeReceivedFilename`) replaced only `/`, `\`, `:` and bytes below 0x20 in the
+FILE_START name: leading dots (`.bashrc` landed as a hidden file), Windows device names (`con.txt`, `COM1.log`),
+trailing dots and spaces, DEL, bidi and zero-width characters and any length were kept. `uniqueReceivePath` picked a
+free name at FILE_START with `exists()` and the file was created at finalize with a truncating `std::ofstream` -
+minutes later on a slow rung: a file created under that name meanwhile was overwritten, and past 99999 suffixes
+`<stem>_overflow<ext>` was overwritten every time. The TNC moved a received file into its receive directory with
+`exists()` + `rename` (an overwrite on POSIX). Nothing was marked as downloaded. **FIXED 2026-12-07**
+(INV-OFFAIR-001): one implementation for the station, the TNC and the monitor, `src/protocol/off_air_file.{hpp,cpp}`:
+`sanitizeOffAirFileName` (an ASCII allowlist `[A-Za-z0-9._ -]`, one `_` per other character, the basename, dot and
+space runs collapsed, no leading dot, dash or space, no trailing dot or space, device names prefixed, 100 bytes with the extension kept, "file"
+when empty); `writeOffAirFile` (exclusive create, `_1`..`_1000`, never an overwrite, mode 0644, the platform's
+quarantine mark: macOS `com.apple.quarantine`, Windows `Zone.Identifier` ZoneId=3; a failed write removes its file);
+the TNC's move reads the staged file and writes it through the same writer. Executable and script types are flagged
+(`executableFileType`) in the GUI's receive line and the Monitor window; nothing in the program opens a received
+file. Evidence: CTest `OffAirSafety` (46 hostile names incl. bidi, C1, invalid UTF-8, device names, `<>"|?*`, space padding, a
+244-byte UTF-8 name cut on a byte cap; 2000 random names all safe; the writer: exclusive, suffix, mode bits,
+the quarantine xattr on macOS), `FileTransferController` (the collision case: `payload_1`, the old file intact),
+`OffAirFileFuzz` (232 files the random stream completed under hostile names: each in the receive directory under
+a safe name, each with the quarantine mark).
+
 ### BUG-MONITOR-FOREIGN-DESCRIPTOR (FIXED 2026-12-07; the mixed-audio gate) — P3 (monitor): a direction receiver adopted the other station's burst group
 A burst descriptor carries no session identity (`kBurstDescriptorIdentity`, `frame_v2.hpp:974`: both hashes empty,
 so INV-DESC-KNOWN-001 can pin them), so a monitor direction receiver decoded the OTHER station's descriptors and

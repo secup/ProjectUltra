@@ -74,6 +74,12 @@ namespace FileFlags {
     constexpr uint8_t COMPRESSED = 0x01;  // File data is deflate-compressed
 }
 
+// The CRC32 FILE_START carries for the ORIGINAL file (before any compression): IEEE 802.3, reflected
+// polynomial 0xEDB88320, initial value and final XOR 0xFFFFFFFF ("123456789" -> 0xCBF43926). One
+// function for the sender, the station's receive and the monitor's interception (monitor_traffic.hpp).
+uint32_t fileCrc32(const uint8_t* data, size_t len);
+inline uint32_t fileCrc32(const Bytes& bytes) { return fileCrc32(bytes.data(), bytes.size()); }
+
 // File transfer progress information
 struct FileTransferProgress {
     std::string filename;
@@ -131,6 +137,9 @@ public:
     // FILE_START has no explicit filename length; at least one filename byte is
     // required because the receiver rejects payloads shorter than 11 bytes.
     static constexpr size_t MIN_FILE_START_PAYLOAD = FILE_START_FIXED_OVERHEAD + 1;
+    // FILE_DATA staged ahead of its FILE_START (rx_prestart_chunks_), at most: past it the receiver
+    // stops staging and the connection NACKs. Public: the monitor stages by the same bound.
+    static constexpr size_t MAX_PRESTART_STAGE_BYTES = 256u * 1024u;
 
     // Callbacks
     using ProgressCallback = std::function<void(const FileTransferProgress&)>;
@@ -199,6 +208,14 @@ public:
     // --- State ---
 
     FileTransferState getState() const { return state_; }
+    // Bytes the receive holds (assembled, buffered ahead of a gap, staged before FILE_START):
+    // bounded by the declared size (<= kFileTransferMaxBytes) plus the staging's slack
+    // (INV-OFFAIR-001; the off-air robustness test checks it under hostile frames).
+    size_t rxHeldBytes() const {
+        size_t staged = 0;
+        for (const auto& kv : rx_prestart_chunks_) staged += kv.second.size();
+        return rx_data_.size() + rx_pending_bytes_ + staged;
+    }
     FileTransferProgress getProgress() const;
     bool isBusy() const;
 
@@ -283,6 +300,7 @@ private:
     uint8_t rx_flags_ = 0;     // FileFlags from FILE_START
     bool rx_final_chunk_seen_ = false;
     std::map<uint32_t, Bytes> rx_pending_chunks_;  // Out-of-order chunks buffered by offset
+    size_t rx_pending_bytes_ = 0;  // their bytes (bounded: the file's size + the staging slack)
 
     // FILE_DATA decoded BEFORE FILE_START established RECEIVING. The BURST_HEADER has
     // already announced an inbound bulk burst, and every FILE_DATA frame carries its
@@ -304,7 +322,6 @@ private:
     void noteRxTransferFinished(uint8_t id);
     bool rx_prestart_final_seen_ = false;
     bool rx_prestart_overflow_ = false;
-    static constexpr size_t MAX_PRESTART_STAGE_BYTES = 256u * 1024u;
 
     // Callbacks
     ProgressCallback on_progress_;

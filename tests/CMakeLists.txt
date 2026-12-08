@@ -358,6 +358,26 @@ add_executable(test_file_transfer_controller test_file_transfer_controller.cpp)
 target_link_libraries(test_file_transfer_controller PRIVATE ultra_core)
 add_test(NAME FileTransferController COMMAND test_file_transfer_controller)
 
+# Off-air files and text (INV-OFFAIR-001, 2026-12-07): the one sanitizer the station and the monitor
+# share against hostile names, the display escapes every log / terminal / TNC line / GUI pane uses,
+# the writer (exclusive, never an overwrite, 0644, quarantined), the executable-type flag, the
+# auto-save budget, diagnostics' JSON escape.
+add_executable(test_off_air_safety test_off_air_safety.cpp)
+target_link_libraries(test_off_air_safety PRIVATE ultra_core)
+add_test(NAME OffAirSafety COMMAND test_off_air_safety)
+
+# The station's receive (FileTransferController) and the monitor's interception (MonitorTraffic)
+# under hostile FILE_START / FILE_DATA: deterministic directed cases and random streams, memory
+# bounded, nothing inflated past its declared size. Not labelled slow: the sanitizer job runs it.
+add_executable(test_off_air_fuzz
+    test_off_air_fuzz.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/gui/modem/monitor_traffic.cpp
+)
+target_include_directories(test_off_air_fuzz PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_link_libraries(test_off_air_fuzz PRIVATE ultra_core)
+add_test(NAME OffAirFileFuzz COMMAND test_off_air_fuzz)
+set_tests_properties(OffAirFileFuzz PROPERTIES TIMEOUT 300)
+
 add_executable(test_interleaver test_interleaver.cpp)
 target_link_libraries(test_interleaver PRIVATE ultra_core)
 add_test(NAME Interleaver COMMAND test_interleaver)
@@ -1135,7 +1155,7 @@ if(TARGET ota_simulator)
                     "Listen:not_listening,commands,simultaneous"
                     "Extensions:extensions"
                     "Console:console"
-                    "Monitor:monitor")
+                    "Monitor:monitor,monitor_file")
                 string(REPLACE ":" ";" _tnc_pair "${_tnc_case}")
                 list(GET _tnc_pair 0 _tnc_name)
                 list(GET _tnc_pair 1 _tnc_scenarios)
@@ -1198,6 +1218,8 @@ ultra_enable_test_warnings(
     test_connection_adaptive.cpp
     test_connection_call_collision.cpp
     test_file_transfer_controller.cpp
+    test_off_air_safety.cpp
+    test_off_air_fuzz.cpp
     test_interleaver.cpp
     test_codec_factory.cpp
     test_soft_combine.cpp

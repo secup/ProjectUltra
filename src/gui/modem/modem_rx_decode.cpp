@@ -4,6 +4,7 @@
 #include "modem_engine.hpp"
 #include "diagnostics/diagnostics_recorder.hpp"
 #include "protocol/frame_v2.hpp"
+#include "ultra/display_safe.hpp"
 #include "ultra/logging.hpp"
 
 namespace ultra {
@@ -82,7 +83,8 @@ void ModemEngine::notifyFrameParsed(const Bytes& frame_data, protocol::v2::Frame
     // Try parsing for more details
     auto connect = v2::ConnectFrame::deserialize(frame_data);
     if (connect) {
-        std::string src = connect->getSrcCallsign();
+        // Shown only (the RX log): off the air, in the callsign alphabet (INV-OFFAIR-001).
+        std::string src = displaySafeCallsign(connect->getSrcCallsign());
         if (src.empty()) {
             src = "UNKNOWN";
         }

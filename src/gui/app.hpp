@@ -48,6 +48,9 @@ public:
         // --monitor: start in Monitor mode (the Monitor button): every station heard is decoded
         // and shown in the Monitor window; this station answers nothing and never transmits.
         bool monitor = false;
+        // --monitor-auto-view (developer; screenshots): the Monitor window's View opens on the
+        // first intercepted text file whose CRC matches.
+        bool monitor_auto_view = false;
 
         // Scenario scripting (additive test/demo automation). Drives the real
         // UI actions (connect/accept/sendFile/sendMessage) from the render loop

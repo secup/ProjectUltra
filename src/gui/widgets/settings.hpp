@@ -81,6 +81,10 @@ struct AppSettings {
 
     // Get the effective receive directory (uses default if empty)
     std::string getReceiveDirectory() const;
+    // Monitor mode: save every intercepted file whose CRC32 matches its sender's to
+    // <receive directory>/monitor/ as it completes (the Monitor window's checkbox). Off by default:
+    // other stations' files are kept only when the operator asks.
+    bool monitor_auto_save_files = false;
 
     // Expert Settings (forced modes for advanced operators)
     // 0xFF = AUTO (let protocol decide), any other value = forced

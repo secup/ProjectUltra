@@ -194,6 +194,8 @@ void printGuiUsage(const char* prog) {
     std::printf("  --waterfall                   Enable waterfall on startup\n");
     std::printf("  --monitor                     Start in Monitor mode: decode every station heard,\n"
                 "                                answer none, never transmit\n");
+    std::printf("  --monitor-auto-view           Monitor window: open View on the first intercepted\n"
+                "                                text file whose CRC matches (screenshots)\n");
     std::printf("  Scenario scripting (drives the real UI actions; reuse with -sim + OTASim):\n");
     std::printf("  --auto-connect <peer>         Initiate a connection once the link is up\n");
     std::printf("  --connect-delay <s>           Wait N seconds after startup before auto-connect\n");
@@ -565,6 +567,8 @@ int main(int argc, char* argv[]) {
             opts.disable_waterfall = false;
         } else if (arg == "--monitor") {
             opts.monitor = true;
+        } else if (arg == "--monitor-auto-view") {
+            opts.monitor_auto_view = true;
         } else if (arg == "--auto-connect") {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "Missing value for --auto-connect\n");

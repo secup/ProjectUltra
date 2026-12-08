@@ -53,7 +53,7 @@ The TNC shell accepts the Phase 1/2 command set:
 - `BITRATE`
 - `STATS` (ProjectUltra extension; see below.)
 - `SENDMSG`, `SENDFILE` (ProjectUltra extensions; see below.)
-- `MONITOR ON|OFF` (ProjectUltra extension; see "Monitoring the frequency".)
+- `MONITOR ON|OFF`, `MONITOR SAVE <dir>|OFF` (ProjectUltra extensions; see "Monitoring the frequency".)
 - `COMPRESSION`, `CHAT`, `CWID`
 - `PUBLIC`, `P2P`, client-mode probes, `IGNOREKISSDCD`, `RETRIES`, `CALLINT`
 
@@ -107,8 +107,20 @@ On the receiving side:
 
 - `MSG RECEIVED <from> <text>`: one whole message (CR/LF inside it become spaces). It does not also
   come out of the data port.
-- `FILE RECEIVED <bytes> <path>`: the file, saved under its own name (`name_1.ext` if taken) in
-  `--receive-dir` (default: `~/Downloads`, else the current directory).
+- `FILE RECEIVED <bytes> <path>`: the file, saved in `--receive-dir` (default: `~/Downloads`, else the
+  current directory) under its sender's name made safe (the rules of `MONITOR SAVE` below: ASCII
+  letters, digits, `.`, `-`, `_` and single inner spaces; `name_1.ext` if taken - never an overwrite), mode 0644, marked as
+  downloaded from an untrusted source (macOS quarantine, Windows Mark-of-the-Web). The TNC never opens
+  it. Its CRC32 matched: the bytes are the ones sent, but the sender is not authenticated - a callsign
+  can be faked.
+
+Text that came off the air - a callsign, a message, a file name - reaches the command port escaped,
+so it can never end a line early or drive the host's terminal: a control character, DEL or a byte
+that is not UTF-8 is written `\xNN`, a C1 control or an invisible / bidi formatting character
+(U+202E and the like) `\uXXXX`, every other UTF-8 character as it is. A callsign off the air
+(`CONNECTED`, `INCOMING`, `CANCELINCOMING`, `MSG RECEIVED`, the `MONITOR` stations) is written in the
+callsign alphabet only (`A`-`Z`, `0`-`9`, `/`, `-`; anything else `\xNN`). The data port's bytes are
+never changed.
 
 A session that ends with messages or files unconfirmed reports `MSG FAILED` / `FILE FAILED` for each
 before `DISCONNECTED`. `BUFFER` also counts these bytes while they are in flight. `--vox-delay-ms`:
@@ -146,6 +158,7 @@ Hello back
 It listens for calls from the start. Type a line to send it to the connected station; commands are
 `/connect CALL`, `/disconnect`, `/listen on|off|ask`, `/accept`, `/reject`, `/send PATH` (a file), `/mycall CALL`, `/status`,
 `/monitor on|off` (see "Monitoring the frequency"; the console shows the traffic as readable lines),
+`/monitor save DIR|off` (write the files it intercepts and verifies to DIR),
 `/abort`, `/raw LINE` (any TNC command below) and `/quit` (disconnects first). Logs go to the file
 printed at start (or `--log-file`). The command port stays open: a host program that connects runs
 the TNC until it disconnects, then the console takes over again with its own callsign and listen
@@ -239,10 +252,13 @@ drops any audio that reached its transmit queue before PTT could follow.
 |---|---|
 | `MONITOR ON` | `OK` (then `CANCELINCOMING <call>` if a `LISTEN ASK` call was offered: it is dropped). `WRONG` while connected, calling or disconnecting, or on a TNC without a monitor |
 | `MONITOR OFF` | `OK`; the TNC listens again as `LISTEN` last said (`ON`, `ASK` or not at all) |
+| `MONITOR SAVE <dir>` | `OK`: from now on each file the monitor intercepts whose CRC32 matches its sender's is written to `<dir>` (created if missing; the rest of the line, spaces allowed, surrounding quotes removed), at most 64 MiB an hour (past it `MONITOR SAVEFAIL ... auto-save paused`). Any time, monitoring or not. `WRONG` on a TNC without a monitor |
+| `MONITOR SAVE OFF` | `OK`: no more files written (the default) |
 
 While monitoring, `CONNECT` and `LISTEN ON|ASK|CQ` reply `WRONG` (`LISTEN OFF` is `OK`). A new host
-connection (or the host leaving) turns the monitor off: a host that never sends `MONITOR ON` sees
-no change. The TNC console (`/monitor on|off`) turns it back on when it takes over again.
+connection (or the host leaving) turns the monitor off and `MONITOR SAVE` with it: a host that never
+sends `MONITOR ON` sees no change. The TNC console (`/monitor on|off`, `/monitor save DIR|off`) turns
+them back on when it takes over again.
 
 Each event is one line on the command port, ending in `\r` like every TNC line:
 
@@ -254,7 +270,11 @@ MONITOR END   <utc> <initiator> <responder> copied=<n|-> missed=<n|-> dur=<s|-> 
 MONITOR FRAME <utc> <from> <to> <type> seq=<n> bytes=<n> mode=<waveform> mod=<m> rate=<r> snr=<dB|-> cfo=<Hz|->
 MONITOR MSG   <utc> <from> <to> <text>
 MONITOR DATA  <utc> <from> <to> <bytes>
-MONITOR FILE  <utc> <from> <to> heard=<n> of=<n|?> size=<n> <PARTIAL|COMPLETE> <name>
+MONITOR FILE  <utc> <from> <to> receiving heard=<n>/<m|?> holes=<n> size=<n> <name>
+MONITOR FILE  <utc> <from> <to> complete crc=<ok|fail> size=<n> <name>
+MONITOR FILE  <utc> <from> <to> incomplete heard=<n>/<m|?> holes=<n> size=<n> <name>
+MONITOR SAVED <utc> <from> <to> <path>
+MONITOR SAVEFAIL <utc> <from> <to> <reason>
 MONITOR LOST  <utc> events=<n> samples=<n>
 ```
 
@@ -285,10 +305,36 @@ MONITOR LOST  <utc> events=<n> samples=<n>
   the monitor never heard is never shown.
 - `DATA`: a block of data-port bytes, complete: its size only. Another station's bytes never reach
   this TNC's data port.
-- `FILE`: a named file's progress (`SENDFILE`, GUI file transfer): `heard` distinct bytes of the `of`
-  bytes on the air (`?` until known; compressed transfers are smaller than `size`, the file's size).
-  One line when its `FILE_START` is heard, then one each time a decoded frame changes it (the last
-  says `COMPLETE`). Nothing is written to disk.
+- `FILE`: a named file (`SENDFILE`, GUI file transfer), intercepted: the monitor keeps the bytes it
+  hears at their offsets and rebuilds the file by the receiving station's own rules.
+  - `receiving`: `heard` distinct bytes of the `<m>` bytes on the air (`?` until a compressed
+    transfer's last chunk is heard: compressed transfers are smaller than `size`, the file's size),
+    `holes` the gaps between them. One line when its `FILE_START` is heard, then one each time
+    decoded frames change it.
+  - Then its final state, once:
+    - `complete crc=ok`: every byte heard, inflated when it was sent compressed (never past the
+      size its `FILE_START` declared), that size, and its CRC32 is the one the sender put in
+      `FILE_START` - the bytes are the ones transmitted (integrity, not authentication: anyone can
+      transmit a file under any callsign);
+    - `complete crc=fail`: every byte heard, and the CRC32, the size or the inflation says it is not
+      the sender's file;
+    - `incomplete`: the transfer ended - the session ended, its sender started its next file, or
+      the monitor dropped it to stay within 64 MiB of files in progress - without every byte heard:
+      `heard`, `holes` and `size` say how much was missing (a compressed transfer whose last chunk
+      was never heard stays `heard=<n>/?`, its missing tail one of the holes). Nothing is filled in
+      or guessed.
+  - Only a transfer whose `FILE_START` the monitor heard is shown (its name and size are there).
+- `SAVED` / `SAVEFAIL` (with `MONITOR SAVE <dir>`): a `complete crc=ok` file was written to `<path>`,
+  or could not be (`<reason>`, with the path tried). The name is the monitor's, never the one off the
+  air: `<UTC date>_<UTC time>Z_<from>-<to>_<name>` with `<name>` the sender's basename made safe -
+  ASCII letters, digits, `.`, `-`, `_` and spaces only (every other character, path separators, tabs,
+  control, bidi and invisible characters included, becomes one `_`; a run of spaces one space), no
+  leading dot, dash or space, no `..`, no trailing dot or space, a Windows device name (`CON`, `NUL`, `COM1`, ...) prefixed with `_`, at most 100
+  bytes. An existing file is never overwritten (`_1`, `_2`, ... before the extension); mode 0644,
+  marked as downloaded (macOS quarantine, Windows Mark-of-the-Web); never opened. Written on a thread
+  of its own: the TNC never waits on the disk. The file's bytes never reach the data port.
+- The name and the message text in `FILE` and `MSG` lines are escaped as every off-air text is
+  (above, "On the receiving side").
 - `END`'s reason: `DISCONNECT acknowledged`, `CONNECT_NAK`, `a new CONNECT`, `close: no ACK heard
   within the close timeout`, `neither station heard past the link-loss bound`.
 - `END`'s copy - whether "no message" means nothing was sent or the monitor did not copy it:
@@ -300,8 +346,8 @@ MONITOR LOST  <utc> events=<n> samples=<n>
   ... JOINED` (`dur` too); `-` for a session the monitor never followed.
 - `LOST`: the monitor fell behind (events not drained in time, audio it could not keep up with):
   cumulative counts, a line each time they grow. Lines lost before it are gone for good.
-- The last field of `END`, `MSG` and `FILE` is the rest of the line; control characters in it become
-  spaces. A host that does not know a `MONITOR` line ignores it.
+- The last field of `END`, `MSG`, `FILE`, `SAVED` and `SAVEFAIL` is the rest of the line, escaped as
+  every off-air text is (a control character `\xNN`; a message's own line breaks are spaces). A host that does not know a `MONITOR` line ignores it.
 
 A monitor joining a session already under way (it tuned in mid-QSO, or missed the CONNECT) follows it
 from the first frame that names its stations, or from the second DATA frame of one direction

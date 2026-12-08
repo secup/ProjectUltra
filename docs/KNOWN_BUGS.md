@@ -28,8 +28,23 @@ BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PRO
 Added 2026-12-07 (after the triage): BUG-PRX-NO-SESSION-OFDM-DATA,
 BUG-TONE-ACK-LOWERED-FLOOR-INERT (P3, NEEDS MEASUREMENT), BUG-CONNECTED-DATAMODE-OVERTAKEN (P3); from the monitor's
 mixed-audio gate: BUG-STALE-GROUP-EATS-LONE-FRAME (P3, NEEDS MEASUREMENT on a station); from the monitor's mid-QSO
-gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3). BUG-MONITOR-FOREIGN-DESCRIPTOR and BUG-MONITOR-LONE-FRAME-NO-PICK were fixed
-2026-12-07 (`docs/KNOWN_BUGS_FIXED.md`).
+gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3); from file interception: BUG-MONITOR-INTERCEPT-GOOD5-COPY (P3, NEEDS
+DIAGNOSIS). Fixed 2026-12-07 (`docs/KNOWN_BUGS_FIXED.md`): BUG-MONITOR-FOREIGN-DESCRIPTOR,
+BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
+BUG-OFFAIR-TEXT-DISPLAY-INJECTION.
+
+### BUG-MONITOR-INTERCEPT-GOOD5-COPY (open, 2026-12-07; the interception gate's stress cases, NEEDS DIAGNOSIS) — P3 (monitor): at ITU Good 5 dB the monitor copies under half of a file the station receives whole
+`monitor_qso_gate.sh --channel good --snr-db 5 --cfo-hz 7.3 --file-path <5345-byte text>` (wideband, the monitor
+on a third path at the same SNR; run on the build before the off-air hardening, whose decode path is unchanged -
+replay corpus IDENTICAL): the station PASSED both seeds (720 / 470 bps, QPSK R1/2) while the monitor's
+`intercept` line read `incomplete heard=939/2435 holes=3` (seed 42) and `incomplete heard=1005/? holes=0` (seed
+44: the last chunk never heard). The report is right - no partial file is ever shown CRC OK or saved - but the copy
+is poor: the station's ARQ resends what IT missed, not what the monitor missed, so a group the monitor loses is
+gone unless the station also lost it. Moderate 10 dB both seeds and every case of the gate table at Good 10 /
+Moderate 15 / AWGN 20 / 500 Hz AWGN 20 / MC-DPSK -3 copied exactly. Not diagnosed: whether the monitor loses whole
+groups (descriptor / structure acquisition, BUG-MONITOR-FOREIGN-DESCRIPTOR) or members a station decodes (its own
+fade on an independent path is expected to cost some - a listener has no ARQ). Measure: per-group descriptor /
+member decode on the monitor vs BRAVO in the same run (`monitor_score.txt`, the receivers' logs), several seeds.
 
 ### BUG-MONITOR-MCDPSK-NO-JOIN (open, 2026-12-07; the monitor's mid-QSO gate) — P3 (monitor): an MC-DPSK session is joined only by a frame that names the pair
 A monitor that tunes in on an MC-DPSK session shows almost none of its DATA: corpus cuts 0 of 115 DATA frames after

@@ -109,24 +109,41 @@ std::string formatMonitor(std::string_view body) {
     if (event == "MSG") return "<" + pair + "> " + std::string(rest);
     if (event == "DATA") return "  " + when + pair + ": data block, " + std::string(rest) + " bytes";
     if (event == "FILE") {
-        std::string heard = "?", of = "?", state;
-        std::string_view r = rest;
+        // receiving|incomplete heard=<n>/<m|?> holes=<n> size=<n> <name>
+        // complete crc=<ok|fail> size=<n> <name>
+        const auto [state, fields] = splitFirst(rest);
+        std::string heard = "?", holes = "0", crc, size = "?";
+        std::string_view r = fields;
         while (!r.empty()) {
             const auto [tok, more] = splitFirst(r);
             if (auto v = valueOf(tok, "heard"); !v.empty()) {
                 heard = std::string(v);
-            } else if (auto w = valueOf(tok, "of"); !w.empty()) {
-                of = std::string(w);
-            } else if (tok == "PARTIAL" || tok == "COMPLETE") {
-                state = std::string(tok);
+            } else if (auto w = valueOf(tok, "holes"); !w.empty()) {
+                holes = std::string(w);
+            } else if (auto c = valueOf(tok, "crc"); !c.empty()) {
+                crc = std::string(c);
+            } else if (auto z = valueOf(tok, "size"); !z.empty()) {
+                size = std::string(z);
                 r = more;
+                break;  // the name is the rest
+            } else {
                 break;
             }
             r = more;
         }
-        return "  " + when + pair + ": file " + std::string(r) + ", " + heard + " of " + of +
-               " bytes heard" + (state == "COMPLETE" ? " (complete)" : "");
+        const std::string head = "  " + when + pair + ": file " + std::string(r) + ", ";
+        const std::string holes_text = holes == "0" ? "" : ", " + holes + (holes == "1" ? " hole" : " holes");
+        if (state == "complete") {
+            return head + size + " bytes, " +
+                   (crc == "ok" ? "complete, CRC OK" : "complete, CRC FAIL (not the sender's file)");
+        }
+        if (state == "incomplete") {
+            return head + "incomplete: " + heard + " bytes heard" + holes_text;
+        }
+        return head + heard + " bytes heard" + holes_text;
     }
+    if (event == "SAVED") return "  " + when + pair + ": intercepted file saved as " + std::string(rest);
+    if (event == "SAVEFAIL") return "  " + when + pair + ": intercepted file NOT saved: " + std::string(rest);
     if (event == "FRAME") {
         // <type> seq= bytes= mode= mod= rate= snr= cfo=
         const auto [type, fields] = splitFirst(rest);
@@ -186,8 +203,15 @@ Action translate(std::string_view typed, const std::string& mycall) {
         return commands({"LISTEN " + arg});
     }
     if (verb == "MONITOR") {
+        const auto [sub, dir] = splitFirst(rest);
+        if (upper(sub) == "SAVE") {
+            // A directory keeps its case and spaces; OFF stops saving.
+            if (trim(dir).empty()) return error("usage: /monitor save DIR|off");
+            const std::string d(trim(dir));
+            return commands({"MONITOR SAVE " + (upper(d) == "OFF" ? std::string("OFF") : d)});
+        }
         const std::string arg = upper(rest);
-        if (arg != "ON" && arg != "OFF") return error("usage: /monitor on|off");
+        if (arg != "ON" && arg != "OFF") return error("usage: /monitor on|off|save DIR|save off");
         return commands({"MONITOR " + arg});
     }
     if (verb == "ACCEPT") return commands({"ACCEPT"});
@@ -275,6 +299,7 @@ std::string helpText() {
            "  /listen ask       ask before answering a call\n"
            "  /accept /reject   answer the call you are asked about\n"
            "  /monitor on|off   hear every station on the frequency, answer none, never transmit\n"
+           "  /monitor save DIR|off  write intercepted files whose CRC matches to DIR\n"
            "  /send PATH        send a file\n"
            "  /mycall CALL      change your callsign\n"
            "  /status           link statistics\n"

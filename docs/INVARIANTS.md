@@ -328,6 +328,96 @@ caller); corpus gate 264 DATA frames, 0 false (unchanged).
 `applyCommands`), `src/gui/modem/modem_engine.{hpp,cpp}` (`SessionCfoState`, `sessionCfoState`,
 `restoreSessionCfoState`), `src/sync/cfo_tracker.hpp` (`CFOTracker::State`, `state`, `restore`).
 
+### INV-MONITOR-INTERCEPT-001: An intercepted file is offered only when its CRC32 matches; its name is never trusted (2026-12-07)
+
+**Rule:** the monitor (`MonitorTraffic`) offers a file it heard - to view, to save, on a TNC line or a prx line -
+only in the CRC OK state (`FileState::Verified` in the code): every byte of the transfer held (the station's own
+completion rule, `FileTransferController::checkAndFinalizeReceive`), inflated when COMPRESSED to at most its
+declared size, that size exactly, and its CRC32 (`protocol::fileCrc32`, the sender's function) equal to the one its
+FILE_START carried. Anything else is reported as CRC FAIL (why) or incomplete (bytes heard / size, holes), never
+as a file. CRC OK is integrity against the channel, never authentication: every place it is shown says so (the
+Monitor window's tooltips, the View subtitle); no user-visible text calls a file "verified". Saving, naming,
+bounds and display follow INV-OFFAIR-001 (the station's own code): the name off the air through
+`sanitizeOffAirFileName`, prefixed `<UTC>_<FROM>-<TO>_`, written by `writeOffAirFile` (exclusive, 0644,
+quarantined) in a directory the operator chose, on `MonitorFileSaver`'s thread (never the render loop or the TNC
+tick); auto-saves (the window's checkbox, TNC MONITOR SAVE) within `kOffAirAutoSaveBytesPerHour`. Bounded: 16 MiB
+- 1 per transfer (bytes past its declared size dropped), one staged transfer a direction (as at the station), 64
+MiB held across transfers in progress (the least recently heard goes first).
+
+**Why:** a listener hears frames, not the session: it misses frames its stations' ARQ repaired, it cannot ask
+for a resend, and a frame that passed its own CRC can still sit at the wrong offset if the monitor's view of the
+session is wrong. The sender's CRC32 over the whole file is the one end-to-end check both ends of the QSO agreed
+on; a file that fails it is not the sender's file, however complete it looks. And anyone can compute a CRC32: a
+match says the bytes are the ones transmitted, not who transmitted them.
+
+**Proof:** CTest `MonitorTraffic` (CRC OK out of order and with resends; compressed, its air length unknown
+until the last chunk; CRC fail; a corrupted stream; the bomb capped at its declared size; incomplete at session
+end and at the next FILE_START, holes counted, a lost compressed tail a hole; the held-bytes bound; the empty
+file; the shared sanitizer on hostile names; exclusive suffixes; strict UTF-8 text detection; the View's escape),
+`OffAirFileFuzz` (30000 random frames: held bytes bounded, nothing past its declared size, summaries
+display-safe; a bomb and a compressed overrun fail), `TncSession` / `TncConsole` (MONITOR SAVE, the FILE / SAVED /
+SAVEFAIL lines), `TncScenarioMonitor` (`monitor_file`: a TNC monitor reports `complete crc=ok` and saves the
+sender's exact bytes). GUI gate (`tools/monitor_qso_gate.sh`, a real text file via `gui_qso_scenario.sh
+--file-path`, sha256 of the intercepted file against the sent one): see docs/CHANGELOG.md (2026-12-07, "Monitor
+intercepts files").
+
+**Location:** `src/gui/modem/monitor_traffic.{hpp,cpp}` (`fileFrame`, `fileStart`, `keepBytes`, `stageOnly`,
+`compressedOverrun`, `updateComplete`, `verify`, `boundHeldBytes`, `closeDirection`),
+`src/gui/modem/monitor_files.{hpp,cpp}` (`interceptedFileName`, `writeInterceptedFile` over `writeOffAirFile`,
+`MonitorFileSaver`, `looksLikeText`, `textPreview`), `src/protocol/file_transfer.{hpp,cpp}` (`fileCrc32`).
+
+---
+
+### INV-OFFAIR-001: Whatever comes off the air is bounded, sanitized, quarantined, escaped - and never opened (2026-12-07)
+
+**Rule:** anyone can transmit, and a callsign can be forged; the CRC32 a file carries is integrity, not
+authenticity. So, for the station's receive (`FileTransferController`, the GUI and the TNC alike), the TNC's move
+into its receive directory and the monitor's interception, ONE implementation (`src/protocol/off_air_file.hpp`):
+- **Bounded.** A transfer is at most `kFileTransferMaxBytes` (16 MiB - 1, the 24-bit field); a compressed file
+  inflates to at most its declared size (`Compression::decompress(data, declared)` stops at its cap) and must be
+  exactly that size, CRC32 matching, to be kept; bytes at or
+  past the declared size are dropped on arrival; chunks ahead of a gap at most the size + 256 KiB; staging before
+  FILE_START 256 KiB. A receive holds about twice its declared size at most.
+- **Sanitized.** A name off the air reaches the file system only through `sanitizeOffAirFileName` (an ASCII
+  allowlist `[A-Za-z0-9._ -]`, one `_` per other character - tabs, bidi, zero-width, C1, invalid UTF-8 included -,
+  space and dot runs made one, the basename, no leading dot, dash or space, no trailing dot or space, Windows device
+  names prefixed, 100 bytes).
+- **Quarantined.** `writeOffAirFile` creates a NEW file (exclusive create, `_1`..`_1000`, never an overwrite),
+  mode 0644 (never executable), marked as downloaded from an untrusted source (macOS `com.apple.quarantine`,
+  Windows `Zone.Identifier` ZoneId=3); auto-saves keep to `kOffAirAutoSaveBytesPerHour` (64 MiB, ~20x HF's
+  fastest rung).
+- **Never opened.** Nothing in the program opens, runs or previews a received file except the Monitor window's
+  View: plain text only (a file that is not strict UTF-8 text gets no View), escaped, lines cut. Executable and
+  script types are flagged (`executableFileType`).
+- **Escaped.** Every display, log and command-port line shows off-air text through `include/ultra/display_safe.hpp`
+  (`displaySafe`, `displaySafeText`, `displaySafeCallsign`): C0, DEL, bytes that are not strict UTF-8 -> `\xNN`;
+  C1, the format characters (bidi, zero-width, BOM, tags), U+2028/2029 -> `\uXXXX`; a callsign shown in the
+  callsign alphabet (A-Z 0-9 / -) only. Choke points: the logger (`ultra::log`), `guiLog`, the GUI Message Log
+  (`appendRxLogLineNow`), the parked caller's name (`Connection::callDisplayName`), the TNC session's `onModemNotice` / `onModemMonitor`, the console's `print`, `jsonEscape`.
+  What goes on the wire, into the address hashes, to the protocol's message delivery and out of the TNC's data
+  port is never changed.
+
+**Why:** a received name decides where bytes land (`../`, `C:\`, `con.txt`, `.bashrc`); a declared size decides
+what a receiver allocates (a deflate bomb is ~1000:1); a file someone double-clicks runs; a byte string printed to
+a terminal drives it (ESC), forges a log or TNC line (CR / LF: `X\nCONNECTED ...` in a callsign), or lies about a
+name (`invoice<RLO>txt.exe` shows as `invoiceexe.txt`). The operator's 2 AM view of the shack must not be steerable
+by whoever keys up on the frequency.
+
+**Proof:** CTest `OffAirSafety` (hostile names, display escapes, JSON, executable types, the writer's exclusive
+create / suffix / mode bits / macOS quarantine xattr, the budget), `OffAirFileFuzz` (directed and 20000 random
+payloads through `FileTransferController`, 30000 random frames through `MonitorTraffic`, deflate bombs at 20000
+bytes and at 16 MiB - 1, corrupt deflate: no crash, held bytes bounded throughout, every file written under a safe
+name inside the receive directory with the quarantine mark; not labelled slow, so CI's sanitizer job runs it), `FileTransferController`, `MonitorTraffic`, the GUI gate's
+file transfer (CHANGELOG 2026-12-07).
+
+**Location:** `include/ultra/display_safe.hpp`; `src/protocol/off_air_file.{hpp,cpp}`;
+`src/protocol/file_transfer.cpp` (`processFileStart`, `processFileData`, `checkAndFinalizeReceive`);
+`include/ultra/logging.hpp` (`log`); `src/gui/app.cpp` (`guiLog`, `appendRxLogLineNow`, the message, incoming-call,
+connected and file-received sinks); `src/tnc/tnc_session.cpp`, `src/tnc/tnc_bridge.cpp` (`onMessageReceived`,
+`onFileReceived`, the CONNECTED callsign), `src/tnc/tnc_monitor.cpp`; `tools/ultra_tnc.cpp` (`print`, the MONITOR
+SAVE budget); `src/main.cpp` (prx); `src/diagnostics/redaction.cpp` (`jsonEscape`); the monitor
+(INV-MONITOR-INTERCEPT-001).
+
 ---
 
 ### INV-MONITOR-SEED-001: A monitor shows a frame it decoded without the session's addresses only on a confirmed seed (2026-12-07)

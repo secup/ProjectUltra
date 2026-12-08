@@ -13,6 +13,131 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-07: The monitor intercepts files (INV-MONITOR-INTERCEPT-001); one hardened off-air receive for the station and the monitor (INV-OFFAIR-001)
+
+**What was missing.** The monitor showed a file it heard as a name and a count of bytes and threw the bytes
+away. The operator asked to "intercept a text file": amateur traffic is sent in the clear by rule and listening
+is ordinary practice, so a listener should be able to rebuild the file, check it against the sender's CRC32,
+read it and keep it. The operator then asked that "nothing funky happens when we get these files": anyone can
+transmit, a callsign can be forged, and the CRC32 proves integrity, not who sent it. The review found the
+station's own receive weaker than the monitor's first draft (BUG-STATION-RX-FILENAME-WEAK,
+BUG-STATION-RX-DECOMPRESS-CAP) and off-air text printed raw everywhere (BUG-OFFAIR-TEXT-DISPLAY-INJECTION).
+
+**Interception.**
+- `src/gui/modem/monitor_traffic.{hpp,cpp}`: a transfer whose FILE_START was heard keeps its chunks
+  (offset-addressed disjoint blocks, an in-order chunk grown in place; staged ahead of FILE_START within the
+  station's 256 KiB, `FileTransferController::MAX_PRESTART_STAGE_BYTES`, now public, one staged transfer a
+  direction as at the station). Complete by the station's own rule (`checkAndFinalizeReceive`): every byte of the
+  size, or, compressed, up to the last chunk's end. Then inflated to at most the declared size and kept only if
+  it is that size with the sender's CRC32. One final report per transfer: `MonitorEvent::FileState` Verified
+  (shown "complete, CRC OK"; the bytes ride `file_data`, a `shared_ptr`), Failed (the CRC, the size or the
+  inflate, and why), Incomplete (bytes heard / size, holes, why: the session ended, a new session of the pair, the
+  sender's next FILE_START, or the 64 MiB bound across transfers in progress, least recently heard first). A
+  direction's close flushes the SR-ARQ data slots held behind a missed frame into the file first. `closeAll` ends
+  everything (prx at the recording's end).
+- `src/protocol/file_transfer.{hpp,cpp}`: `protocol::fileCrc32` - the one CRC32 the sender, the station and the
+  monitor share (CTest checks the IEEE check value 0xCBF43926).
+- `src/gui/modem/monitor_files.{hpp,cpp}` (new): `interceptedFileName` = `<UTC>_<FROM>-<TO>_<name>` (the name
+  through the shared sanitizer below), `writeInterceptedFile` (the shared writer), `MonitorFileSaver` (writes on a
+  thread of its own: the render loop and the TNC tick never wait on the disk), `looksLikeText` (strict UTF-8,
+  controls only tab / LF / CR / FF) and `textPreview` (escaped, lines cut at 1024 bytes) for View.
+- GUI Monitor window (`monitor_window.{hpp,cpp}`): a Files table (UTC, from -> to, name, size, heard %, state;
+  Save / View); "complete, CRC OK" carries the tooltip "integrity only: the sender is not authenticated;
+  callsigns can be faked"; script and executable types are flagged `[executable]`; Save writes to
+  `<receive dir>/monitor/`; View shows the first 64 KiB of a text file as escaped plain text in a read-only child
+  window (no View for a file that is not text); "Auto-save intercepted files" (OFF by default,
+  `AppSettings::monitor_auto_save_files`, `[FileTransfer] monitor_auto_save`), at most 64 MiB an hour; at most
+  256 files and 64 MiB of CRC-OK bytes kept in memory (oldest released first). Dev flag
+  `ultra_gui --monitor-auto-view` opens View on the first CRC-OK text file (screenshot proofs).
+- TNC: `MONITOR FILE` lines carry the state (`receiving heard=N/M holes=H size=S`, `complete crc=ok|fail
+  size=S`, `incomplete heard=N/M holes=H size=S`); `MONITOR SAVE <dir>|OFF` (opt-in, any time;
+  `ModemAdapter::setMonitorSaveDirectory`, cleared on a new host connection) writes CRC-OK files (64 MiB an hour)
+  and reports `MONITOR SAVED` / `MONITOR SAVEFAIL`; console `/monitor save DIR|off`. Never another station's bytes
+  on the data port. docs/TNC_INTERFACE.md.
+- `ultra prx --monitor [--save-files DIR]`: one `intercept crc-ok|crc-fail|incomplete from= to= heard= holes=
+  size= saved= <name>` line per final state; CRC-OK files written to DIR.
+- Gates: `gui_qso_scenario.sh --file-path PATH` sends a real file (exclusive with `--file-kb`; default payload
+  unchanged; `summary.env` `PAYLOAD_PATH`); `monitor_qso_gate.sh` runs prx with `--save-files` and compares the
+  intercepted file's sha256 with the sent one (`MONITOR_INTERCEPT_*` in its env). `tools/tnc_scenario.py`
+  `monitor_file`: a TNC monitor reports `complete crc=ok` and saves the sender's exact bytes (CTest
+  `TncScenarioMonitor` runs `monitor,monitor_file`).
+
+**Hardening (INV-OFFAIR-001), one implementation for the station (GUI and TNC) and the monitor.**
+- Bounds: a transfer is at most `kFileTransferMaxBytes` (16 MiB - 1: the 24-bit size field, the protocol's own
+  limit; a larger declared size is refused, unreachable with today's field). A compressed file inflates to at most
+  its declared size (`Compression::decompress` grows its buffer to the cap and stops: a deflate bomb fails, its
+  buffer never larger; the station used to allow twice the size) and must be exactly that size. The station drops
+  bytes at or past the declared size and holds chunks ahead of a gap to the size + 256 KiB (`rxHeldBytes`); the
+  monitor fails a compressed stream that runs past its declared size before inflating (`compressedOverrun`).
+- Names: `src/protocol/off_air_file.{hpp,cpp}` (new) `sanitizeOffAirFileName` - the basename, an ASCII allowlist
+  `[A-Za-z0-9._ -]` (every other character, tabs / bidi / zero-width / C1 / DEL / invalid UTF-8 / `<>"|?*` included,
+  one `_`), dot and space runs collapsed (padding cannot hide an extension; the sender's `photo test.jpg` keeps its
+  space), no leading dot, dash or space, no trailing dot or space, Windows device names with any
+  extension prefixed `_`, 100 bytes keeping an extension of up to 16. Replaces the station's
+  `sanitizeReceivedFilename` / `uniqueReceivePath` and the monitor's draft.
+- Writes: `writeOffAirFile` - exclusive create (O_EXCL; Windows `_O_EXCL`), `_1`..`_1000` before the extension
+  (never an overwrite, no check-then-open race), mode 0644, quarantined (macOS `com.apple.quarantine` xattr;
+  Windows `:Zone.Identifier` ZoneId=3); used by the station's receive, the TNC's move into its receive directory
+  (was `exists()` + `rename`) and the monitor's saves. Nothing in the program opens a received file;
+  `executableFileType` flags script / executable types (the station's receive log and GUI line, the Files table).
+- Auto-save budget: `OffAirSaveBudget`, `kOffAirAutoSaveBytesPerHour` = 64 MiB (HF's fastest rung carries ~3.2 MB an
+  hour: a monitor hearing every session on a band stays far below it; only a flood of forged traffic meets it).
+- Display: `include/ultra/display_safe.hpp` (new) - `displaySafe` (one line), `displaySafeText` (line breaks
+  kept), `displaySafeCallsign` (A-Z 0-9 / - only): C0, DEL and bytes that are not strict UTF-8 -> `\xNN`; C1, bidi,
+  zero-width and other format characters, U+2028/2029 -> `\uXXXX`. Every sink of off-air text goes through it:
+  the logger `ultra::log` (every LOG_* line; plain ASCII as is), GUI `guiLog`, the Message Log
+  (`appendRxLogLineNow`), the chat sender, "Connected to", the TX-status peer, the incoming-call prompt and log
+  (`Connection::callDisplayName`), the modem's frame status line (`modem_rx_decode.cpp`), the TNC's notices and
+  MONITOR lines, `CONNECTED` / `INCOMING` / `CANCELINCOMING` / `MSG RECEIVED`, the `ultra_tnc` console, `ultra prx`,
+  the monitor's names, summaries and View, diagnostics `jsonEscape` (`\u` escapes, U+FFFD for invalid bytes; the
+  session summary keeps `\u` as written). The wire, the address hashes, the delivered message bytes and the TNC's
+  data port are unchanged. Merged on the mid-QSO join: a TNC MONITOR line keeps the monitor's own placeholder
+  names (`?N`, INV-MONITOR-SEED-001) as they are (`monitorPlaceholder`, `tnc_monitor.cpp`); every other name in
+  the callsign alphabet (CTest `TNCSession` "MONITOR lines" caught the escaped `\x3F1`).
+- Wording: "CRC OK" / `crc=ok` / `crc-ok` everywhere a file's check is reported, never "verified".
+- Tests: CTest `OffAirSafety` (new: 46 hostile names, 2000 random names, display escapes of every class,
+  idempotence, callsign forgery as one token, JSON, executable types, the writer's exclusive create / suffix / mode
+  bits / macOS quarantine xattr, the budget); `OffAirFileFuzz` (new, deterministic, ~0.3 s, not labelled slow:
+  truncated FILE_START, size 0 and 0xFFFFFFFF, FILE_DATA before FILE_START, overlapping / out-of-range / huge
+  offsets, a final chunk past the size, deflate bombs declared 20000 bytes and 16 MiB - 1, corrupt deflate,
+  20000 random payloads through `FileTransferController` with 232 complete files under hostile names, 30000 random
+  frames through `MonitorTraffic`: no crash, held bytes bounded throughout, every file safe-named and
+  quarantined); `MonitorTraffic` (a bomb past its declared size fails before inflating; preview escapes);
+  `TNCSession` (a CR / LF, ESC or bidi override in a MONITOR line is escaped, one line). A libFuzzer target was not
+  added: the local toolchain ships no libFuzzer runtime to verify one with.
+
+**Measured.**
+- Build: 0 errors, no new warnings. Full CTest 150 tests: 149 passed on the proof run; the one failure was this
+  change's own `tnc_scenario.py monitor_file` check expecting the old underscore rule (`field_notes.txt`; the
+  sender's `field notes.txt` now keeps its space), fixed, and `TncScenarioMonitor` re-run: PASS.
+  `TncScenarioExtensions` (`SENDFILE "photo test.bin"`) PASS.
+- Replay corpus vs the pre-change fingerprints: IDENTICAL (every bundle decodes to the same frames and tone-ACK
+  detections).
+- `tools/tnc_scenario.py`, AWGN 10 dB, seed 42: `monitor` PASS, `short` PASS, `monitor_file` PASS
+  (`complete crc=ok`, saved bytes exact), `short,bulk_then_short` PASS.
+- GUI gate `gui_qso_scenario.sh --channel awgn --snr-db 20 --seed 42 --file-kb 8`: PASS, FILE_CRC_OK_COUNT=2 (the
+  two log patterns of the one file), 16QAM R2/3, 2570 bps; BRAVO's file mode 0644 with the quarantine xattr.
+- Interception gate (`monitor_qso_gate.sh`: two GUI stations + `ultra prx --monitor --save-files` on the third
+  path; seeds 42 and 44, CFO 7.3 Hz; a 5345-byte text file, 886 bytes at -3 dB, 4 KB random binary):
+
+  | Case | Seed | Transfer | Monitor | Heard on air | Holes | Exact (sha256) |
+  |---|---|---|---|---|---|---|
+  | wideband AWGN 20 | 42 / 44 | PASS 2330 / 2330 bps | crc-ok / crc-ok | 2435/2435 | 0 | yes / yes |
+  | wideband Good 10 | 42 / 44 | PASS 1500 / 1760 bps | crc-ok / crc-ok | 2435/2435 | 0 | yes / yes |
+  | wideband Moderate 15 | 42 / 44 | PASS 2170 / 2280 bps | crc-ok / crc-ok | 2435/2435 | 0 | yes / yes |
+  | 500 Hz AWGN 20 (`--rx-filter 1250-1750`) | 42 / 44 | PASS 840 / 830 bps | crc-ok / crc-ok | 2435/2435 | 0 | yes / yes |
+  | MC-DPSK AWGN -3 (886 B) | 42 / 44 | PASS 80 / 80 bps | crc-ok / crc-ok | 487/487 | 0 | yes / yes |
+  | wideband AWGN 20, 4 KB binary | 42 | PASS 1790 bps | crc-ok | 4096/4096 | 0 | yes |
+
+  Every intercepted file was written mode 0644 with the quarantine xattr.
+- GUI three-station smoke (ALPHA -> BRAVO, CHARLIE `--monitor` with auto-save): BRAVO's and CHARLIE's copies equal
+  the sent file's sha256, both 0644 + quarantined; CHARLIE transmitted nothing. A second run sent a shell script
+  named `notes<U+202E>txt.sh` with a zero-width space and an RLO inside: the Files table shows
+  `notes‮txt.sh [executable]`, View shows `​` / `‮`, both stations saved it as `notes_txt.sh`
+  (0644, quarantined), BRAVO's receive line says it is a script type.
+- Not run: a libFuzzer target (the local toolchain ships no libFuzzer runtime to verify one with); the CI sanitizer
+  job runs `OffAirFileFuzz` (not labelled slow).
+
 ## 2026-12-07: Monitor step 5 - joining a session mid-QSO, the rung ladder for lone frames, foreign burst groups dropped
 
 **What was broken.** A monitor followed only sessions whose CONNECT (or CONNECT_ACK) it heard. Tuned in mid-QSO, or

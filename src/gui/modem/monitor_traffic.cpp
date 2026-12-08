@@ -2,11 +2,16 @@
 
 #include "gui/modem/monitor_traffic.hpp"
 
+#include "ultra/display_safe.hpp"
+
+#include "protocol/compression.hpp"
 #include "protocol/file_transfer.hpp"
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <iterator>
+#include <optional>
 
 namespace ultra {
 namespace gui {
@@ -40,6 +45,25 @@ bool plausibleFileName(const std::string& name) {
                         [](char c) { return std::iscntrl(static_cast<unsigned char>(c)) != 0; });
 }
 
+// A name or a message off the air in a one-line summary: the shared display escape (controls,
+// bidi / format characters, bytes that are not UTF-8 shown as escapes; INV-OFFAIR-001).
+std::string printable(const std::string& s) { return displaySafe(s); }
+
+std::string hex32(uint32_t v) {
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned>(v));
+    return buf;
+}
+
+// 16 MiB, or N bytes below a MiB.
+std::string bytesText(size_t n) {
+    if (n >= (size_t{1} << 20) && n % (size_t{1} << 20) == 0) return std::to_string(n >> 20) + " MiB";
+    return std::to_string(n) + " bytes";
+}
+
+using FileState = MonitorEvent::FileState;
+using protocol::FileTransferController;
+
 }  // namespace
 
 MonitorEvent MonitorTraffic::derived(const Direction& d, MonitorEvent::Kind kind) const {
@@ -58,6 +82,8 @@ MonitorTraffic::Direction& MonitorTraffic::slotFor(const Key& key) {
         auto oldest = std::min_element(dirs_.begin(), dirs_.end(), [](const auto& a, const auto& b) {
             return a.second.last_ms < b.second.last_ms;
         });
+        closeDirection(oldest->second, "forgotten: heard less recently than any other direction",
+                       pending_);
         dirs_.erase(oldest);
     }
     Direction& d = dirs_[key];
@@ -101,11 +127,15 @@ std::vector<MonitorEvent> MonitorTraffic::onEvent(const MonitorEvent& ev) {
         case MonitorEvent::Kind::SessionEnd: {
             // Both directions start over: a session's sequence numbers, move epochs, object ids
             // and transfer ids are its own. A new session's directions know where they start.
-            // A file's last progress is reported before its direction goes.
+            // A file still open ends Incomplete and is reported before its direction goes.
+            const std::string why =
+                ev.kind == MonitorEvent::Kind::SessionEnd
+                    ? "the session ended" + (ev.text.empty() ? std::string() : " (" + ev.text + ")")
+                    : std::string("a new session between the two stations began");
             for (const Key& k : {Key{ev.from_hash, ev.to_hash}, Key{ev.to_hash, ev.from_hash}}) {
                 auto it = dirs_.find(k);
                 if (it == dirs_.end()) continue;
-                progressOf(it->second, out);
+                closeDirection(it->second, why, out);
                 dirs_.erase(it);
             }
             if (ev.kind == MonitorEvent::Kind::SessionStart) {
@@ -119,7 +149,7 @@ std::vector<MonitorEvent> MonitorTraffic::onEvent(const MonitorEvent& ev) {
                     d.session_start_heard = true;
                 }
             }
-            return out;
+            break;
         }
         case MonitorEvent::Kind::Identified: {
             // A direction heard under placeholder addresses is from -> to: its reassembly moves to
@@ -145,13 +175,17 @@ std::vector<MonitorEvent> MonitorTraffic::onEvent(const MonitorEvent& ev) {
             return out;
         }
         case MonitorEvent::Kind::Frame:
+            if (ev.has_frame_type && v2::isDataFrame(ev.frame_type) && !ev.frame.empty() &&
+                ev.from_hash != 0 && ev.to_hash != 0) {
+                onDataFrame(direction(ev), ev, out);
+            }
             break;
         default:
-            return out;
+            break;
     }
-    if (!ev.has_frame_type || !v2::isDataFrame(ev.frame_type) || ev.frame.empty()) return out;
-    if (ev.from_hash == 0 || ev.to_hash == 0) return out;
-    onDataFrame(direction(ev), ev, out);
+    // A direction forgotten meanwhile (kMaxDirections) reports its open files too.
+    for (auto& p : pending_) out.push_back(std::move(p));
+    pending_.clear();
     return out;
 }
 
@@ -341,7 +375,7 @@ void MonitorTraffic::deliverInStep(Direction& d, Bytes payload, v2::FrameType ty
     bool file_receiving = false;
     for (const auto& [id, f] : d.files) {
         (void)id;
-        file_receiving = file_receiving || (f.started && !f.complete);
+        file_receiving = file_receiving || (f.started && !f.final);
     }
     const bool mid_object = d.reassembly_active && !file_receiving;
     if (!binary_frames && !mid_object && isFilePayload(payload)) {
@@ -424,7 +458,7 @@ void MonitorTraffic::completeObject(Direction& d, const Bytes& object, bool bina
     MonitorEvent ev = derived(d, MonitorEvent::Kind::Message);
     ev.text.assign(object.begin() + static_cast<std::ptrdiff_t>(start), object.end());
     ev.payload_bytes = ev.text.size();
-    ev.summary = "message " + d.from + " -> " + d.to + ": " + ev.text;
+    ev.summary = "message " + d.from + " -> " + d.to + ": " + printable(ev.text);
     out.push_back(std::move(ev));
 }
 
@@ -432,73 +466,323 @@ void MonitorTraffic::completeObject(Direction& d, const Bytes& object, bool bina
 // byte); else only a chunk of a transfer whose FILE_START was heard is taken.
 bool MonitorTraffic::fileFrame(Direction& d, const Bytes& p, bool more, bool trusted) {
     if (!isFilePayload(p)) return false;
-    if (p[0] == static_cast<uint8_t>(PayloadType::FILE_START)) {
-        // TYPE(1) FLAGS(1) SIZE(4: transfer id << 24 | size) CRC32(4) NAME
-        if (p.size() < protocol::FileTransferController::MIN_FILE_START_PAYLOAD) return false;
-        const uint32_t size_field = be32(p, 2);
-        const uint8_t id = protocol::fileTransferIdOf(size_field);
-        std::string name(p.begin() + protocol::FileTransferController::FILE_START_FIXED_OVERHEAD,
-                         p.end());
-        if (!trusted && (id == 0 || !plausibleFileName(name))) return false;
-        FileRx& f = d.files[id];
-        const uint32_t size = id != 0 ? protocol::fileTransferValueOf(size_field) : size_field;
-        if (f.started && f.name == name && f.size == size) return true;  // a resent FILE_START
-        if (f.started) f = FileRx{};  // the 8-bit transfer id came round to a new file
-        f.id = id;
-        f.started = true;
-        f.name = std::move(name);
-        f.size = size;
-        f.compressed = (p[1] & protocol::FileFlags::COMPRESSED) != 0;
-        updateComplete(f);  // chunks heard before it (staged, as the receiver stages them)
-        f.dirty = true;
-        f.t_ms = now_ms_;
-        return true;
-    }
+    if (p[0] == static_cast<uint8_t>(PayloadType::FILE_START)) return fileStart(d, p, trusted);
     // FILE_DATA: TYPE(1) OFFSET(4: transfer id << 24 | offset) DATA
-    if (p.size() <= protocol::FileTransferController::FILE_DATA_OVERHEAD) return false;
+    if (p.size() <= FileTransferController::FILE_DATA_OVERHEAD) return false;
     const uint32_t offset_field = be32(p, 1);
     const uint8_t id = protocol::fileTransferIdOf(offset_field);
     auto it = d.files.find(id);
     if (!trusted && (it == d.files.end() || !it->second.started)) return false;
     FileRx& f = d.files[id];
     f.id = id;
-    if (f.complete) return true;  // a late copy of a finished transfer's chunk
+    if (f.final) return true;  // a late copy of a finished transfer's chunk
     const uint32_t start = id != 0 ? protocol::fileTransferValueOf(offset_field) : offset_field;
-    const uint32_t len =
-        static_cast<uint32_t>(p.size() - protocol::FileTransferController::FILE_DATA_OVERHEAD);
-    uint32_t lo = start;
-    uint32_t hi = start + len;
-    if (!more) f.final_end = hi;
-    // Merge [lo, hi) into the disjoint ranges; count only bytes not heard before.
-    auto r = f.ranges.upper_bound(lo);
-    if (r != f.ranges.begin()) {
-        auto prev = std::prev(r);
-        if (prev->second >= lo) r = prev;
-    }
-    uint32_t covered = 0;
-    while (r != f.ranges.end() && r->first <= hi) {
-        const uint32_t a = std::max(lo, r->first);
-        const uint32_t b = std::min(hi, r->second);
-        if (b > a) covered += b - a;
-        lo = std::min(lo, r->first);
-        hi = std::max(hi, r->second);
-        r = f.ranges.erase(r);
-    }
-    f.ranges.emplace(lo, hi);
-    f.received += len - std::min(len, covered);
-    updateComplete(f);
-    f.dirty = true;
+    const auto len = static_cast<uint32_t>(p.size() - FileTransferController::FILE_DATA_OVERHEAD);
+    const uint64_t end = uint64_t{start} + len;
     f.t_ms = now_ms_;
+    if (end > protocol::kFileTransferMaxBytes) {
+        // Past what a transfer addresses (24-bit offsets; an older sender's are 32-bit): no file
+        // this monitor keeps.
+        if (f.started) {
+            endWith(f, FileState::Failed,
+                    "past the " + bytesText(protocol::kFileTransferMaxBytes) + " a transfer can be");
+        }
+        return true;
+    }
+    if (!more) f.final_end = static_cast<uint32_t>(end);
+    if (compressedOverrun(f)) return true;
+    // Nothing past the file's size is the file's (the station drops it): sent as it is, the file
+    // ends there; compressed, its stream is shorter still (the sender compresses only to shrink).
+    uint32_t keep_end = static_cast<uint32_t>(end);
+    if (f.started) keep_end = std::min(keep_end, f.size);
+    if (!f.started) stageOnly(d, f);
+    if (keep_end > start) {
+        const uint32_t n = keep_end - start;
+        if (!f.started) {
+            // Ahead of its FILE_START: staged, as the station stages, within the station's bound
+            // (past it the station NACKs and the sender sends them again).
+            if (f.prestart_overflow) return true;
+            if (size_t{f.received} + n > FileTransferController::MAX_PRESTART_STAGE_BYTES) {
+                f.prestart_overflow = true;
+                return true;
+            }
+        }
+        f.received += keepBytes(f, start, p.data() + FileTransferController::FILE_DATA_OVERHEAD, n);
+        boundHeldBytes(&f);
+    }
+    f.dirty = true;
+    updateComplete(f);
+    if (f.complete && !f.final) verify(f);
     return true;
 }
 
-// Complete: every byte from 0 to the end - the file's size when sent as it is, the last chunk's
-// end when compressed (its compressed length is known only then). A transfer never named by its
-// FILE_START is not shown at all.
+// FILE_START: TYPE(1) FLAGS(1) SIZE(4: transfer id << 24 | size) CRC32(4) NAME.
+bool MonitorTraffic::fileStart(Direction& d, const Bytes& p, bool trusted) {
+    if (p.size() < FileTransferController::MIN_FILE_START_PAYLOAD) return false;
+    const uint32_t size_field = be32(p, 2);
+    const uint8_t id = protocol::fileTransferIdOf(size_field);
+    std::string name(p.begin() + FileTransferController::FILE_START_FIXED_OVERHEAD, p.end());
+    if (!trusted && (id == 0 || !plausibleFileName(name))) return false;
+    const uint32_t size = id != 0 ? protocol::fileTransferValueOf(size_field) : size_field;
+    const uint32_t crc = be32(p, 6);
+    const bool compressed = (p[1] & protocol::FileFlags::COMPRESSED) != 0;
+    FileRx& f = d.files[id];
+    if (f.started && f.name == name && f.size == size && f.crc == crc && f.compressed == compressed) {
+        return true;  // a resent FILE_START
+    }
+    // A new transfer. Its sender starts one only once its last one left the ARQ, delivered or given
+    // up (FileTransferController::isBusy, the ARQ-idle completion gate), so any other transfer of
+    // this direction still open is over: what the monitor heard of it is all there is.
+    for (auto& [other_id, o] : d.files) {
+        if (other_id != id && o.started && !o.final) {
+            endWith(o, FileState::Incomplete, "its sender started its next file");
+        }
+    }
+    if (f.started) {
+        // The 8-bit transfer id came round to a new file: the old transfer is reported, then forgotten.
+        if (!f.final) endWith(f, FileState::Incomplete, "its sender started its next file");
+        if (f.dirty) d.retired.push_back(std::move(f));
+        f = FileRx{};
+    }
+    f.id = id;
+    f.started = true;
+    f.name = std::move(name);
+    f.size = size;
+    f.crc = crc;
+    f.compressed = compressed;
+    f.prestart_overflow = false;
+    f.t_ms = now_ms_;
+    f.dirty = true;
+    if (size > protocol::kFileTransferMaxBytes) {
+        endWith(f, FileState::Failed,
+                "past the " + bytesText(protocol::kFileTransferMaxBytes) + " a transfer can be");
+        return true;
+    }
+    if (compressedOverrun(f)) return true;
+    updateComplete(f);  // chunks staged before it (as the receiver drains its staging)
+    if (f.complete) verify(f);
+    return true;
+}
+
+// Blocks stay disjoint and never adjacent: [lo, lo + len) joins every block it overlaps or touches.
+// The bytes already held win (heard first; a conforming sender's copies are identical). An in-order
+// chunk extends its block in place (amortised), so a file costs its own size, not its square.
+uint32_t MonitorTraffic::keepBytes(FileRx& f, uint32_t lo, const uint8_t* src, uint32_t len) {
+    const uint32_t hi = lo + len;
+    auto first = f.blocks.upper_bound(lo);
+    if (first != f.blocks.begin()) {
+        auto prev = std::prev(first);
+        if (prev->first + prev->second.size() >= lo) first = prev;
+    }
+    auto last = first;
+    while (last != f.blocks.end() && last->first <= hi) ++last;
+    if (first == last) {
+        Bytes b(src, src + len);
+        held_bytes_ += b.capacity();
+        f.blocks.emplace(lo, std::move(b));
+        return len;
+    }
+    size_t capacity_before = 0;
+    size_t held_in = 0;
+    for (auto it = first; it != last; ++it) {
+        capacity_before += it->second.capacity();
+        held_in += it->second.size();
+    }
+    const uint32_t new_lo = std::min(lo, first->first);
+    const auto back = std::prev(last);
+    const uint32_t new_hi =
+        std::max<uint32_t>(hi, back->first + static_cast<uint32_t>(back->second.size()));
+    Bytes merged;
+    auto rest = first;
+    if (first->first <= lo) {
+        merged = std::move(first->second);  // the block holding lo grows in place
+        ++rest;
+    }
+    const uint32_t filled_to = new_lo + static_cast<uint32_t>(merged.size());
+    merged.resize(new_hi - new_lo);
+    if (hi > filled_to) {
+        std::copy(src + (filled_to - lo), src + len, merged.begin() + (filled_to - new_lo));
+    }
+    for (auto it = rest; it != last; ++it) {
+        std::copy(it->second.begin(), it->second.end(), merged.begin() + (it->first - new_lo));
+    }
+    f.blocks.erase(first, last);
+    held_bytes_ = held_bytes_ - std::min(held_bytes_, capacity_before) + merged.capacity();
+    f.blocks.emplace(new_lo, std::move(merged));
+    return static_cast<uint32_t>((new_hi - new_lo) - held_in);
+}
+
+// A compressed transfer whose last chunk ends past the size it declared: its stream is not what the
+// sender makes (it compresses only when that shrinks the file), and inflated it could only fail.
+bool MonitorTraffic::compressedOverrun(FileRx& f) {
+    if (!f.started || !f.compressed || f.final || f.final_end <= f.size) return false;
+    endWith(f, FileState::Failed,
+            "its compressed stream runs to " + std::to_string(f.final_end) + " bytes, past the " +
+                std::to_string(f.size) + " it declared");
+    return true;
+}
+
+// Chunks ahead of their FILE_START are staged for one transfer of a direction, as at the station
+// (FileTransferController's rx_prestart_id_): the newest transfer wins, another one's staged bytes
+// are dropped. With the one transfer FILE_START opened (a new one ends the last), a direction holds
+// at most two transfers' bytes - the station's own bound.
+void MonitorTraffic::stageOnly(Direction& d, FileRx& f) {
+    for (auto& [id, o] : d.files) {
+        (void)id;
+        if (&o == &f || o.started || (o.blocks.empty() && o.received == 0)) continue;
+        releaseBytes(o);
+        o.received = 0;
+        o.final_end = 0;
+        o.prestart_overflow = false;
+    }
+}
+
+// FileTransferController::checkAndFinalizeReceive's trigger: sent as it is, every byte of its size;
+// compressed, every byte up to its last chunk's end (its compressed length is known only then). A
+// file of size 0 sent as it is is complete at its FILE_START, as at the station.
 void MonitorTraffic::updateComplete(FileRx& f) {
-    const uint32_t end = (f.started && !f.compressed) ? f.size : f.final_end;
-    f.complete = f.started && end > 0 && f.ranges.size() == 1 && f.ranges.begin()->first == 0 &&
-                 f.ranges.begin()->second >= end;
+    if (!f.started || (f.compressed && f.final_end == 0)) {
+        f.complete = false;
+        return;
+    }
+    const uint32_t end = f.compressed ? f.final_end : f.size;
+    f.complete = end == 0 || (!f.blocks.empty() && f.blocks.begin()->first == 0 &&
+                              f.blocks.begin()->second.size() >= end);
+}
+
+// Gaps in what was heard below the transfer's end (its size, or a compressed transfer's last chunk's
+// end once heard; before that, below the last byte heard: the tail is not known to be missing).
+uint32_t MonitorTraffic::holesOf(const FileRx& f) {
+    const uint32_t end = f.compressed ? f.final_end : (f.started ? f.size : 0);
+    uint32_t holes = 0;
+    uint32_t at = 0;
+    for (const auto& [start, b] : f.blocks) {
+        if (end > 0 && start >= end) break;
+        if (start > at) ++holes;
+        at = start + static_cast<uint32_t>(b.size());
+    }
+    if (end > 0 && at < end) ++holes;
+    return holes;
+}
+
+// Every byte heard: the station's finalize - inflated (compressed), cut at its size (sent as it is),
+// its CRC32 against the sender's.
+void MonitorTraffic::verify(FileRx& f) {
+    const uint32_t end = f.compressed ? f.final_end : f.size;
+    Bytes wire;
+    if (end > 0) {
+        Bytes& block = f.blocks.begin()->second;
+        held_bytes_ -= std::min(held_bytes_, block.capacity());
+        wire = std::move(block);
+        wire.resize(end);
+    }
+    releaseBytes(f);
+    f.final = true;
+    f.dirty = true;
+    f.holes = 0;
+    Bytes original;
+    if (f.compressed) {
+        // A decompression bomb never gets more than the file it claims to be (<= the 16 MiB a
+        // transfer can be), as at the station.
+        const size_t cap = f.size;
+        std::optional<Bytes> inflated;
+        if (cap > 0 && !wire.empty()) inflated = protocol::Compression::decompress(wire, cap);
+        if (!inflated) {
+            f.state = FileState::Failed;
+            f.error = "its " + std::to_string(wire.size()) +
+                      " compressed bytes do not inflate to the " + std::to_string(f.size) +
+                      " bytes it declared";
+            return;
+        }
+        original = std::move(*inflated);
+    } else {
+        original = std::move(wire);
+    }
+    if (original.size() != f.size) {
+        f.state = FileState::Failed;
+        f.error = std::to_string(original.size()) + " bytes, not the " + std::to_string(f.size) +
+                  " it declared";
+        return;
+    }
+    const uint32_t crc = protocol::fileCrc32(original);
+    if (crc != f.crc) {
+        f.state = FileState::Failed;
+        f.error = "CRC32 " + hex32(crc) + " of " + std::to_string(original.size()) +
+                  " bytes, the sender's " + hex32(f.crc);
+        return;
+    }
+    f.state = FileState::Verified;
+    f.verified = std::make_shared<const Bytes>(std::move(original));
+}
+
+void MonitorTraffic::endWith(FileRx& f, FileState state, const std::string& why) {
+    f.holes = holesOf(f);
+    // Over, and its length on the air never heard (compressed, its last chunk missed): what follows
+    // the last byte heard is missing too - one more hole, of a length nobody heard.
+    if (state == FileState::Incomplete && f.compressed && f.final_end == 0) ++f.holes;
+    releaseBytes(f);
+    f.final = true;
+    f.state = state;
+    f.error = why;
+    f.dirty = true;
+}
+
+void MonitorTraffic::releaseBytes(FileRx& f) {
+    for (const auto& [at, b] : f.blocks) {
+        (void)at;
+        held_bytes_ -= std::min(held_bytes_, b.capacity());
+    }
+    f.blocks.clear();
+}
+
+// Transfers in progress keep at most kMaxHeldFileBytes between them: the least recently heard other
+// transfer goes first (it ends Incomplete; one never named is dropped and stages no more).
+void MonitorTraffic::boundHeldBytes(const FileRx* keep) {
+    while (held_bytes_ > max_held_bytes_) {
+        FileRx* victim = nullptr;
+        for (auto& [key, d] : dirs_) {
+            (void)key;
+            for (auto& [id, f] : d.files) {
+                (void)id;
+                if (&f != keep && !f.blocks.empty() &&
+                    (victim == nullptr || f.t_ms < victim->t_ms)) {
+                    victim = &f;
+                }
+            }
+        }
+        if (victim == nullptr) return;
+        if (victim->started) {
+            endWith(*victim, FileState::Incomplete,
+                    "dropped: the monitor keeps at most " + bytesText(max_held_bytes_) +
+                        " of files in progress");
+        } else {
+            releaseBytes(*victim);
+            victim->prestart_overflow = true;
+        }
+    }
+}
+
+void MonitorTraffic::closeDirection(Direction& d, const std::string& why,
+                                    std::vector<MonitorEvent>& out) {
+    // File chunks held behind a frame never heard are heard bytes all the same (offset-addressed:
+    // the station keeps them too, SelectiveRepeatARQ::discardRxStateForEpochAdoption).
+    for (auto& [seq, slot] : d.slots) {
+        (void)seq;
+        if (slot.type == v2::FrameType::DATA) {
+            fileFrame(d, slot.payload, (slot.flags & v2::Flags::MORE_FRAG) != 0, false);
+        }
+    }
+    d.slots.clear();
+    d.arrival.clear();
+    for (auto& [id, f] : d.files) {
+        (void)id;
+        if (f.started && !f.final) {
+            endWith(f, FileState::Incomplete, why);
+        } else if (!f.started) {
+            releaseBytes(f);  // never named: never shown
+        }
+    }
+    progressOf(d, out);
 }
 
 std::vector<MonitorEvent> MonitorTraffic::flushProgress(int64_t t_ms) {
@@ -508,26 +792,73 @@ std::vector<MonitorEvent> MonitorTraffic::flushProgress(int64_t t_ms) {
         (void)key;
         progressOf(d, out);
     }
+    for (auto& p : pending_) out.push_back(std::move(p));
+    pending_.clear();
     return out;
 }
 
+std::vector<MonitorEvent> MonitorTraffic::closeAll(int64_t t_ms, const std::string& why) {
+    std::vector<MonitorEvent> out = flushProgress(t_ms);
+    for (auto& [key, d] : dirs_) {
+        (void)key;
+        closeDirection(d, why, out);
+    }
+    dirs_.clear();
+    held_bytes_ = 0;
+    return out;
+}
+
+MonitorEvent MonitorTraffic::fileEvent(const Direction& d, FileRx& f) const {
+    MonitorEvent ev = derived(d, MonitorEvent::Kind::FileProgress);
+    ev.file_name = f.name;
+    ev.file_size = f.size;
+    ev.file_received = f.received;
+    ev.file_compressed = f.compressed;
+    ev.file_wire_size = f.compressed ? f.final_end : f.size;
+    ev.file_complete = f.complete;
+    ev.file_state = f.state;
+    ev.file_id = f.id;
+    ev.file_holes = f.final ? f.holes : holesOf(f);
+    ev.file_error = f.error;
+    ev.file_data = std::move(f.verified);  // the file leaves with its one report
+    const std::string head = "file " + printable(f.name) + " " + d.from + " -> " + d.to + ": ";
+    const std::string of =
+        ev.file_wire_size > 0 ? " of " + std::to_string(ev.file_wire_size) : std::string();
+    const std::string holes =
+        std::to_string(ev.file_holes) + (ev.file_holes == 1 ? " hole" : " holes");
+    switch (f.state) {
+        case FileState::Receiving:
+            ev.summary = head + std::to_string(f.received) + of + " bytes heard" +
+                         (f.compressed ? " (compressed)" : "") +
+                         (ev.file_holes > 0 ? ", " + holes : std::string());
+            break;
+        case FileState::Verified:
+            ev.summary = head + "complete, CRC OK, " + std::to_string(f.size) + " bytes" +
+                         (f.compressed
+                              ? " (" + std::to_string(f.final_end) + " on the air, compressed)"
+                              : std::string());
+            break;
+        case FileState::Failed:
+            ev.summary = head + "complete, CRC FAIL: " + f.error;
+            break;
+        case FileState::Incomplete:
+            ev.summary = head + "incomplete, " + std::to_string(f.received) + of +
+                         " bytes heard, " + holes + ": " + f.error;
+            break;
+    }
+    return ev;
+}
+
 void MonitorTraffic::progressOf(Direction& d, std::vector<MonitorEvent>& out) {
+    for (FileRx& f : d.retired) {
+        if (f.dirty && f.started) out.push_back(fileEvent(d, f));
+    }
+    d.retired.clear();
     for (auto& [id, f] : d.files) {
         (void)id;
         if (!f.dirty || !f.started) continue;  // a transfer is shown once FILE_START names it
         f.dirty = false;
-        MonitorEvent ev = derived(d, MonitorEvent::Kind::FileProgress);
-        ev.file_name = f.name;
-        ev.file_size = f.size;
-        ev.file_received = f.received;
-        ev.file_compressed = f.compressed;
-        ev.file_wire_size = f.compressed ? f.final_end : f.size;
-        ev.file_complete = f.complete;
-        ev.summary = "file " + f.name + " " + d.from + " -> " + d.to + ": " +
-                     std::to_string(f.received) +
-                     (ev.file_wire_size > 0 ? " of " + std::to_string(ev.file_wire_size) : "") +
-                     " bytes" + (f.complete ? ", complete" : "");
-        out.push_back(std::move(ev));
+        out.push_back(fileEvent(d, f));
     }
 }
 
