@@ -109,6 +109,10 @@ struct ChannelConfig {
     // sender's PA and before fading and noise (SnrProfileChannelModel): path loss changes, the
     // receiver's noise floor does not. Use snr_db >= the profile's maximum, so the scale is <= 1.
     std::vector<SnrProfilePoint> snr_profile;
+    // The receiver's noise floor is added on this path (after fading, at snr_db). false = a
+    // signal-only path: a receiver that hears several senders sums one path per sender and adds
+    // its noise once, on one of them (SessionContext), not once per path.
+    bool noise = true;
 };
 
 float modemReferenceNoiseStddev(float snr_db);
@@ -546,6 +550,16 @@ WattersonChannel::Config awgn(float snr_db = 20.0f);
 WattersonChannel::Config configForWatterson(ChannelType type,
                                             float snr_db,
                                             uint32_t sample_rate = kDefaultSampleRate);
+// One sender's path to one receiver: the sender's ALC/PA, the path loss over time, fading (and the
+// receiver's noise unless config.noise is false), then the frequency and clock offset between the
+// two radios. createChannelModel = this inside the receiver's stages (createReceiverChannelModel).
+std::unique_ptr<IChannelModel> createPathChannelModel(const ChannelConfig& config,
+                                                      const RngRoot& rng_root,
+                                                      std::string_view stream_name);
+// The receiving radio after its antenna has summed every path: the IF filter, then the audio level,
+// around a passthrough. nullptr when the config has neither.
+std::unique_ptr<IChannelModel> createReceiverChannelModel(const ChannelConfig& config);
+// A single path and its receiver in one chain (exact for a receiver that hears one sender).
 std::unique_ptr<IChannelModel> createChannelModel(const ChannelConfig& config,
                                                   const RngRoot& rng_root,
                                                   std::string_view stream_name);

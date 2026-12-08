@@ -128,6 +128,52 @@ handshake and logged frames; they could not follow a session.
   `gui_qso_scenario.sh` (`kill "$SERVER_PID"`) and `tnc_scenario.py` (SIGTERM) do. Not a simulator bug: the smoke
   script waited on a server it never signalled; it now stops it like `tnc_scenario.py`.
 
+## 2026-12-07: Monitor mode step 3 - per-path OTASim channel, a listen-only station, the mixed-audio gate, per-direction CFO
+
+**What was missing.** A monitor hears both ends of a QSO, each through its own path, at its own dial offset. OTASim
+modelled CFO, clock and fading per RECEIVING station (`--lobby-rx-cfo-hz BRAVO:+D,ALPHA:-D`): a third station would
+have heard both ends at one offset through one fade. There was no listen-only station and no gate that scored the
+monitor against what the two stations decoded.
+
+**What changed.**
+- Simulator (INV-SIM-PATH-001): every sender->receiver pair is its own path (`SessionConfig::pathConfig`, its own
+  Watterson stream `channel:path:<i>><j>` without noise, offset dial(i) - dial(j), clock(i) - clock(j), the sender's
+  PA and SNR profile); the receiver sums its paths, adds its noise once (on the path whose offsets match the
+  configured peer's, stream `channel:rx:<j>` as before), then its IF filter and level (`createReceiverChannelModel`).
+  Per-station `--lobby-dial-hz`, `--lobby-dial-profile-scale`, `--lobby-clock-ppm`; the per-receiver maps stay as
+  an offset on every path into that receiver. `gui_qso_scenario.sh --cfo-hz D` -> ALPHA +D/2, BRAVO -D/2 (they still
+  hear -D / +D); `--clock-ppm P` -> -P/2, +P/2; `--cfo-profile` -> dial-profile scales +-0.5. Listener:
+  `--lobby-listener ID=FILE` (`SessionContext::registerListener`: hears like a station, cannot transmit, raw float32
+  written each tick, skipped by the sample-clock readiness check); `gui_qso_scenario.sh --monitor-listener[=DIAL_HZ]`
+  (MONITOR at 4.1 Hz by default -> OUT/monitor_rx.f32).
+- Gate: `tools/monitor_qso_gate.sh` (the QSO with `--record --monitor-listener`, each station's recording replayed by
+  `ultra_replay`, `ultra prx --monitor` over the listener's audio, scored per direction: DATA / control frames by
+  FNV-1a 64 as multisets, monitor-only frames classed resend twin / sent / UNEXPLAINED, misattributed frames;
+  `--score-only DIR --tag T` re-decodes the same audio with another binary).
+- Monitor: per-direction session CFO (`MonitorStation::isolateSessionCfo`, INV-MONITOR-CFO-001; snapshot/restore
+  through `ModemEngine::SessionCfoState` / `StreamingDecoder::cfoTrackerState` / `CFOTracker::State`, used by the
+  monitor only); the follower connects the initiator's receiver on the first frame past the handshake when the
+  CONNECT_ACK was missed (BUG-MONITOR-CONNECT-ACK-MISSED-NO-RECEIVER); TRACE lines name the receiver whose log
+  lines follow (`[monitor] rxN <label> block`), DEBUG lines each checkpoint / restore.
+
+**Verification.**
+- Two-station equivalence: old per-receiver chain vs per-path `SessionContext`, AWGN+PA+level+clock / Good+dial /
+  Moderate+dial profile / Poor+IF+VOX+SNR profile: 24 of 24 receive streams bit-identical; CTest `SessionPaths`
+  (that, a listener changes nothing and cannot transmit, per-sender offsets 1010/990/985/975 Hz, independent fades
+  rho 0.17 vs 1.00, one noise floor).
+- Mixed-audio gate, seeds 42 and 44 (wideband AWGN 20 8 KB, Good 10 / Good 5 / Moderate 15 / Good 10 at 7.3 Hz 4 KB;
+  500 Hz AWGN 20 / Good 10 / AWGN 20 at 7.3 Hz; MC-DPSK AWGN -3; two-way messages at 7.3 Hz on all four classes, plus
+  seeds 45-48 Good 10 and 45-46 Moderate 15), every QSO PASS: one-way DATA 395 of 419 (AWGN and MC-DPSK all; misses
+  are the monitor's own fades, Good 5 dB and 500 Hz Good 10 dB), two-way A>B 92 of 105, B>A 15 of 18, control 35/36
+  and 37/40; 0 unexplained and 0 misattributed frames in 36 runs. Tables: docs/MONITOR_MODE_DESIGN_2026_12_07.md
+  "Step 3 as built and measured".
+- CFO isolation, same audio before/after: frames more than 1 Hz from their sender's offset 17 of 136 -> 7 (mean error
+  0.55 -> 0.32 Hz); frames +1 / -1 (the -1: BUG-MONITOR-FOREIGN-DESCRIPTOR, open); one-way runs identical.
+- Corpus gate (`ultra prx --monitor` over the replay corpus recordings): 264 DATA frames matched, 0 monitor-only
+  (unchanged). Replay corpus vs fp_c1_a: IDENTICAL. CTest: all pass.
+
+Open (KNOWN_BUGS): BUG-MONITOR-FOREIGN-DESCRIPTOR, BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STALE-GROUP-EATS-LONE-FRAME.
+
 ## 2026-12-07: Monitor mode steps 1-2 - shared station actions, the session follower, `ultra prx --monitor`
 
 **What was missing.** A monitor (a listen-only station that decodes other stations' sessions,

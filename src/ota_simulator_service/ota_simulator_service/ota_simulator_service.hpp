@@ -9,6 +9,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -28,6 +29,12 @@ struct OtaSimulatorServiceConfig {
     std::shared_ptr<const std::vector<float>> real_hf_loop_noise;
     ultra::ota_channel_core::SessionConfig lobby_config =
         ultra::ota_channel_core::SessionManager::defaultLobbyConfig();
+    // Listen-only stations in the lobby (station id -> file), registered at start: each hears the
+    // session as any station does (its own paths, dial, noise floor, IF filter, level) and never
+    // transmits. What it hears is appended to its file as raw float32 mono at the session rate,
+    // one block per session tick - a monitor's receiver input (tools/gui_qso_scenario.sh
+    // --monitor-listener, then ultra prx --monitor FILE).
+    std::map<std::string, std::filesystem::path> lobby_listeners;
 };
 
 class OtaSimulatorService final
@@ -149,6 +156,7 @@ private:
     mutable std::mutex mutex_;
     std::map<std::string, RegisteredStation> registered_;
     std::map<std::string, SessionCaptureWriter> captures_;
+    std::map<std::string, std::ofstream> listener_files_;  // lobby listener id -> its recording
     std::map<std::string, std::vector<projectultra::otasim::v1::ActiveEffect>> active_effects_;
     std::map<uint64_t, TxClockBridgeState> tx_clock_bridges_;
     std::set<std::string> sample_clock_pacing_sessions_;

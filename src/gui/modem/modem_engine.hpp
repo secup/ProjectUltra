@@ -16,7 +16,9 @@
 #include "streaming_decoder.hpp"  // StreamingDecoder - primary decoder
 #include "rx_decoder_pair.hpp"     // primary + dual-listen listener (docs/DUAL_LISTEN_DESIGN_2026_11_11.md)
 #include "streaming_encoder.hpp"  // StreamingEncoder - unified TX encoder
+#include <array>
 #include <memory>
+#include <optional>
 #include <vector>
 #include <mutex>
 #include <functional>
@@ -175,6 +177,18 @@ public:
     // The peer CFO setConnected seeds the session's decoders with (the last delivered frame's).
     float peerCfoHzForTesting() const { return peer_cfo_hz_; }
     bool peerCfoKnownForTesting() const { return peer_cfo_known_; }
+    // The receiver's session CFO knowledge: each decoder slot's CFO tracker (a dual-listen flip
+    // swaps roles, not objects; a sender's offset is the link's, whatever waveform it uses) and
+    // the peer CFO. A station never needs it: its receiver hears only its peer. A monitor's
+    // direction receiver hears both ends of a session; MonitorStation puts this state back after
+    // the other end's transmission (docs/MONITOR_MODE_DESIGN_2026_12_07.md).
+    struct SessionCfoState {
+        std::array<std::optional<sync::CFOTracker::State>, 2> decoders;
+        float peer_cfo_hz = 0.0f;
+        bool peer_cfo_known = false;
+    };
+    SessionCfoState sessionCfoState() const;
+    void restoreSessionCfoState(const SessionCfoState& state);
     std::vector<std::complex<float>> getConstellationSymbols() const;
     Modulation getConstellationModulation() const;
 

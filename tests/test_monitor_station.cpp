@@ -216,6 +216,20 @@ void testFollowerDerivation() {
                       "CONNECT asking for MC-DPSK (heard by a session receiver: created, not adopted)");
     }
     {
+        // The CONNECT_ACK lost to the monitor's own fade: the first frame past the handshake (either
+        // station's) connects the initiator's receiver as the CONNECT left the responder's.
+        SessionFollower f(kA, kB, 0);
+        f.onFrame(connectFrom(1000, 0xFF, true, true));
+        expectActions(f.onFrame(heard(30000, v2::FrameType::TURN_REQUEST, kB, kA)),
+                      SessionFollower::kHearsResponder,
+                      narrow + " phymask:on " + connected + " confirmed",
+                      "CONNECT_ACK missed: traffic past the handshake connects the initiator's receiver "
+                      "(the CONNECT's waveform, no pick)");
+        check(f.onFrame(heard(31000, v2::FrameType::DATA, kA, kB)).empty(),
+              "...once");
+        check(!f.connectPickKnown(), "the pick stays unknown");
+    }
+    {
         // Only the responder is heard: the CONNECT_ACK opens the follow.
         SessionFollower f(kA, kB, 0);
         const auto a = f.onFrame(connectAckFrom(5000, WaveformMode::MC_DPSK, Modulation::MFSK16_FAST,

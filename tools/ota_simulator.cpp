@@ -44,10 +44,14 @@ struct ServeOptions {
     float lobby_snr_db = 15.0f;
     uint64_t lobby_seed = 42;
     uint32_t lobby_station_cap = 16;
+    std::map<std::string, float> lobby_dial_hz;    // --lobby-dial-hz "ALPHA:3.65,BRAVO:-3.65"
     std::map<std::string, float> lobby_rx_cfo_hz;  // --lobby-rx-cfo-hz "BRAVO:2.5,ALPHA:-2.5"
     std::vector<channel::CfoProfilePoint> lobby_cfo_profile;  // --lobby-cfo-profile "0:73,100:-18"
+    std::map<std::string, float> lobby_dial_profile_scale;  // --lobby-dial-profile-scale "ALPHA:0.5,BRAVO:-0.5"
     std::map<std::string, float> lobby_rx_cfo_profile_scale;  // --lobby-rx-cfo-profile-scale "BRAVO:1,ALPHA:-1"
+    std::map<std::string, float> lobby_clock_ppm;  // --lobby-clock-ppm "BRAVO:25,ALPHA:-25"
     std::map<std::string, float> lobby_rx_clock_ppm;  // --lobby-rx-clock-ppm "BRAVO:50,ALPHA:-50"
+    std::map<std::string, std::filesystem::path> lobby_listeners;  // --lobby-listener ID=FILE
     channel::TxPaConfig lobby_tx_pa;  // --lobby-tx-pa "pep=0.5,drive_db=3" (the senders' ALC/PA)
     float lobby_rx_filter_low_hz = 0.0f;   // --lobby-rx-filter LOW-HIGH (every receiver's IF filter)
     float lobby_rx_filter_high_hz = 0.0f;
@@ -67,10 +71,19 @@ void usage() {
         << "  ota_simulator gen --frame FRAME --callsign CALL [--peer-callsign CALL] --out FILE.wav\n"
         << "  ota_simulator serve --bind HOST:PORT --tokens FILE [--udp-bind HOST:PORT]\n"
         << "      [--noise-bed-wav FILE.wav]\n"
-        << "      [--lobby-rx-cfo-hz RX:HZ,...] [--lobby-rx-clock-ppm RX:PPM,...]\n"
-        << "      [--lobby-cfo-profile T:HZ,... --lobby-rx-cfo-profile-scale RX:S,...]  the dial\n"
-        << "                          offset over channel time (piecewise linear, phase-continuous);\n"
-        << "                          each receiver hears it times S (replaces --lobby-rx-cfo-hz)\n"
+        << "      [--lobby-dial-hz ID:HZ,...]  each station's dial error (its TX and RX): station j\n"
+        << "          hears station i at dial(i) - dial(j); every (sender, receiver) pair is its own\n"
+        << "          path (own fading, offsets); absent = 0\n"
+        << "      [--lobby-clock-ppm ID:PPM,...]  each station's soundcard clock error: j hears i's\n"
+        << "          stream at clock(i) - clock(j) ppm\n"
+        << "      [--lobby-rx-cfo-hz RX:HZ,...] [--lobby-rx-clock-ppm RX:PPM,...]  per-receiver extra\n"
+        << "          offsets, added to everything that station hears\n"
+        << "      [--lobby-cfo-profile T:HZ,... --lobby-dial-profile-scale ID:S,...]  the dial offset\n"
+        << "          over channel time (piecewise linear, phase-continuous): station i's dial moves by\n"
+        << "          S(i) x the profile; or --lobby-rx-cfo-profile-scale RX:S,... (each receiver hears\n"
+        << "          the profile times S, replacing its --lobby-rx-cfo-hz)\n"
+        << "      [--lobby-listener ID=FILE]  (repeatable) a listen-only station ID in the lobby: never\n"
+        << "          transmits; what it hears goes to FILE (raw float32 mono, 48 kHz)\n"
         << "      [--lobby-tx-pa on|pep=0.5,drive_db=3,p=2,sat_db=3,attack_ms=2,release_ms=300]\n"
         << "      [--lobby-rx-filter LOW-HIGH]  receivers' IF filter passband in Hz, e.g. 1250-1750\n"
         << "      [--lobby-rx-gain-db G]  receivers' audio level in dB (AF/line/sound-card gain), e.g. -30\n"
@@ -177,10 +190,16 @@ ServeOptions parseServeOptions(int argc, char** argv) {
                     "and |HZ| <= 500");
             }
             options.lobby_cfo_profile = *parsed;
-        } else if (arg == "--lobby-rx-cfo-hz" || arg == "--lobby-rx-cfo-profile-scale") {
-            // Comma-separated RECEIVER:VALUE pairs (receiver = station callsign).
-            auto& target = arg == "--lobby-rx-cfo-hz" ? options.lobby_rx_cfo_hz
-                                                      : options.lobby_rx_cfo_profile_scale;
+        } else if (arg == "--lobby-rx-cfo-hz" || arg == "--lobby-rx-cfo-profile-scale" ||
+                   arg == "--lobby-dial-hz" || arg == "--lobby-dial-profile-scale" ||
+                   arg == "--lobby-clock-ppm" || arg == "--lobby-rx-clock-ppm") {
+            // Comma-separated STATION:VALUE pairs (station = its OTASim station id).
+            auto& target = arg == "--lobby-rx-cfo-hz"             ? options.lobby_rx_cfo_hz
+                           : arg == "--lobby-rx-cfo-profile-scale" ? options.lobby_rx_cfo_profile_scale
+                           : arg == "--lobby-dial-hz"              ? options.lobby_dial_hz
+                           : arg == "--lobby-dial-profile-scale"   ? options.lobby_dial_profile_scale
+                           : arg == "--lobby-clock-ppm"            ? options.lobby_clock_ppm
+                                                                   : options.lobby_rx_clock_ppm;
             std::string spec = requireValue(i, argc, argv, arg);
             size_t pos = 0;
             while (pos < spec.size()) {
@@ -189,28 +208,19 @@ ServeOptions parseServeOptions(int argc, char** argv) {
                     spec.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
                 const size_t colon = item.find(':');
                 if (colon == std::string::npos || colon == 0) {
-                    throw std::runtime_error(arg + " expects RECEIVER:HZ[,RECEIVER:HZ]");
+                    throw std::runtime_error(arg + " expects STATION:VALUE[,STATION:VALUE]");
                 }
                 target[item.substr(0, colon)] = std::stof(item.substr(colon + 1));
                 if (comma == std::string::npos) break;
                 pos = comma + 1;
             }
-        } else if (arg == "--lobby-rx-clock-ppm") {
-            // Comma-separated RECEIVER:HZ pairs (receiver = station callsign).
-            std::string spec = requireValue(i, argc, argv, arg);
-            size_t pos = 0;
-            while (pos < spec.size()) {
-                const size_t comma = spec.find(',', pos);
-                const std::string item =
-                    spec.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
-                const size_t colon = item.find(':');
-                if (colon == std::string::npos || colon == 0) {
-                    throw std::runtime_error("--lobby-rx-clock-ppm expects RECEIVER:PPM[,RECEIVER:PPM]");
-                }
-                options.lobby_rx_clock_ppm[item.substr(0, colon)] = std::stof(item.substr(colon + 1));
-                if (comma == std::string::npos) break;
-                pos = comma + 1;
+        } else if (arg == "--lobby-listener") {
+            const std::string spec = requireValue(i, argc, argv, arg);
+            const size_t eq = spec.find('=');
+            if (eq == std::string::npos || eq == 0 || eq + 1 == spec.size()) {
+                throw std::runtime_error("--lobby-listener expects STATION_ID=FILE");
             }
+            options.lobby_listeners[spec.substr(0, eq)] = spec.substr(eq + 1);
         } else if (arg == "--lobby-tx-pa") {
             const std::string spec = requireValue(i, argc, argv, arg);
             const auto parsed = channel::parseTxPaSpec(spec);
@@ -315,9 +325,12 @@ int runServe(int argc, char** argv) {
     lobby.default_snr_db = options.lobby_snr_db;
     lobby.seed = options.lobby_seed;
     lobby.station_cap = options.lobby_station_cap;
+    lobby.dial_hz = options.lobby_dial_hz;
     lobby.rx_cfo_hz = options.lobby_rx_cfo_hz;
     lobby.cfo_profile = options.lobby_cfo_profile;
+    lobby.dial_profile_scale = options.lobby_dial_profile_scale;
     lobby.rx_cfo_profile_scale = options.lobby_rx_cfo_profile_scale;
+    lobby.clock_ppm = options.lobby_clock_ppm;
     lobby.rx_clock_ppm = options.lobby_rx_clock_ppm;
     lobby.tx_pa = options.lobby_tx_pa;
     lobby.rx_filter_low_hz = options.lobby_rx_filter_low_hz;
@@ -344,6 +357,7 @@ int runServe(int argc, char** argv) {
     config.capture_root = options.captures_root;
     config.real_hf_loop_noise = real_hf_loop_noise;
     config.lobby_config = lobby;
+    config.lobby_listeners = options.lobby_listeners;
 
     service::OtaSimulatorService control(std::move(auth), std::move(config));
     if (!control.start(&error)) {
@@ -371,6 +385,30 @@ int runServe(int argc, char** argv) {
               << " lobby_session=" << channel::kLobbySessionId
               << " lobby_channel=" << channel::channelTypeName(options.lobby_channel)
               << " lobby_snr_db=" << options.lobby_snr_db
+              << " lobby_dial_hz=" << [&] {
+                     std::string out;
+                     for (const auto& [id, hz] : options.lobby_dial_hz) {
+                         if (!out.empty()) out += ',';
+                         out += id + ":" + std::to_string(hz);
+                     }
+                     return out.empty() ? std::string("none") : out;
+                 }()
+              << " lobby_clock_ppm=" << [&] {
+                     std::string out;
+                     for (const auto& [id, ppm] : options.lobby_clock_ppm) {
+                         if (!out.empty()) out += ',';
+                         out += id + ":" + std::to_string(ppm);
+                     }
+                     return out.empty() ? std::string("none") : out;
+                 }()
+              << " lobby_listeners=" << [&] {
+                     std::string out;
+                     for (const auto& [id, path] : options.lobby_listeners) {
+                         if (!out.empty()) out += ',';
+                         out += id + "=" + path.string();
+                     }
+                     return out.empty() ? std::string("none") : out;
+                 }()
               << " lobby_rx_cfo_hz=" << [&] {
                      std::string out;
                      for (const auto& [rx, hz] : options.lobby_rx_cfo_hz) {
@@ -387,7 +425,10 @@ int runServe(int argc, char** argv) {
                          out += std::to_string(point.t_s) + ":" + std::to_string(point.hz);
                      }
                      for (const auto& [rx, scale] : options.lobby_rx_cfo_profile_scale) {
-                         out += " " + rx + "x" + std::to_string(scale);
+                         out += " rx:" + rx + "x" + std::to_string(scale);
+                     }
+                     for (const auto& [id, scale] : options.lobby_dial_profile_scale) {
+                         out += " dial:" + id + "x" + std::to_string(scale);
                      }
                      return out;
                  }()

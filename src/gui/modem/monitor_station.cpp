@@ -8,6 +8,7 @@
 #include "protocol/connection.hpp"
 #include "protocol/connection_policy.hpp"
 #include "protocol/selective_repeat_arq.hpp"
+#include "ultra/logging.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -405,6 +406,25 @@ std::vector<SessionFollower::Command> SessionFollower::onFrame(const Heard& f) {
     // A frame past the handshake: the session carries traffic.
     established_ = true;
 
+    // ...which proves the CONNECT_ACK went out and was decoded: the initiator sends nothing past
+    // its CONNECT before it, and the responder's own traffic follows it. Missed here (the monitor's
+    // path fades on its own: the mixed-audio gate lost it on 500 Hz Good 10 dB, both seeds), the
+    // initiator's receiver connects now as the CONNECT left the responder's - waveform, PHY mask,
+    // connected, confirmed, the pick unknown (each group's descriptor declares its rung). Left
+    // CONNECTING, the responder's frames had no receiver of their own: its control frames decoded
+    // only in the other direction's receiver, whose session CFO isolateSessionCfo then restores.
+    if (!connected_[kHearsResponder]) {
+        if (!have_receiver_[kHearsResponder]) {
+            out.push_back(receiverFor(kHearsResponder, false));
+            have_receiver_[kHearsResponder] = true;
+        }
+        out.push_back(applyCmd(kHearsResponder, waveformAction(waveform_)));
+        out.push_back(applyCmd(kHearsResponder, phyMaskAction(phy_mask_)));
+        out.push_back(applyCmd(kHearsResponder, stateAction(ConnectionState::CONNECTED)));
+        out.push_back(applyCmd(kHearsResponder, handshakeConfirmedAction()));
+        connected_[kHearsResponder] = true;
+    }
+
     if (f.type == v2::FrameType::DISCONNECT) {
         if (!closing_) {
             closing_ = true;
@@ -455,6 +475,9 @@ struct MonitorStation::Receiver {
     ModemEngine modem;
     std::vector<Report> reports;
     std::optional<DecodeResult> last;
+    // A direction receiver's session CFO state after its connect or its own sender's last frame
+    // any receiver decoded (isolateSessionCfo); unset until it is connected.
+    std::optional<ModemEngine::SessionCfoState> cfo_checkpoint;
 };
 
 namespace {
@@ -621,8 +644,52 @@ void MonitorStation::applyCommands(Followed& session,
                 }
                 break;
             case SessionFollower::Command::Kind::Apply:
-                if (slot) applyStationAction(slot->modem, c.action, f.addresses(c.direction));
+                if (slot) {
+                    applyStationAction(slot->modem, c.action, f.addresses(c.direction));
+                    // Connected: the session CFO its connect seeded is its own sender's (the
+                    // handshake frame's CFO) - the state isolateSessionCfo returns it to.
+                    if (c.action.kind == StationAction::Kind::ConnectionState &&
+                        static_cast<ConnectionState>(c.action.state) ==
+                            ConnectionState::CONNECTED) {
+                        slot->cfo_checkpoint = slot->modem.sessionCfoState();
+                    }
+                }
                 break;
+        }
+    }
+}
+
+// A direction receiver hears both ends of its session (and any other station on the frequency); a
+// station's own receiver hears only its peer, because it is deaf while it transmits. The other
+// end's chirps vote for this receiver's session CFO reference and two that agree step it
+// (INV-CFO-007), and its frames move the peer CFO: knowledge of the wrong transmitter. The
+// mixed-audio gate lost the responder's OFDM TURN_REQUEST to it - the initiator's messages had
+// stepped the responder's receiver to the initiator's offset, 7.3 Hz away, beyond what the LTS
+// correction reaches (docs/MONITOR_MODE_DESIGN_2026_12_07.md). A decoded frame names its sender,
+// and on a half-duplex channel the air just heard was that sender's: once any receiver decodes
+// one, the receiver that hears that sender keeps its state as its checkpoint - decoded or not, it
+// holds what the sender's own chirps and frames taught it - and every other followed receiver goes
+// back to its checkpoint, dropping what that transmission taught it (the control frames it decoded,
+// the chirps it pooled). Audio no receiver decodes (a tone ACK, a frame lost to a fade) names no
+// one and changes nothing here. Not covered: the burst group a foreign descriptor declared
+// (BUG-MONITOR-FOREIGN-DESCRIPTOR).
+void MonitorStation::isolateSessionCfo(uint32_t src) {
+    for (auto& s : sessions_) {
+        if (s.follower->ended()) continue;
+        const int sender_dir = s.follower->directionOfSender(src);
+        for (int d = 0; d < 2; ++d) {
+            Receiver* r = s.rx[static_cast<size_t>(d)].get();
+            if (r == nullptr || !r->cfo_checkpoint) continue;
+            if (d == sender_dir) {
+                r->cfo_checkpoint = r->modem.sessionCfoState();
+            } else {
+                r->modem.restoreSessionCfoState(*r->cfo_checkpoint);
+            }
+            const auto& slot0 = r->cfo_checkpoint->decoders[0];
+            LOG_MODEM(DEBUG, "[monitor] rx%d %s: frame from #%06X -> %s (session CFO %.2f Hz%s)",
+                      r->id, r->label.c_str(), static_cast<unsigned>(src),
+                      d == sender_dir ? "checkpoint" : "restored",
+                      slot0 ? slot0->cfo : NAN, slot0 && slot0->has_certified ? ", certified" : "");
         }
     }
 }
@@ -682,6 +749,9 @@ void MonitorStation::handleReport(Receiver* by, Report& rep) {
 
     const auto header = v2::parseHeader(rep.data);
     if (header.valid && v2::isOFDMBurstPadHeader(header)) return;  // a burst's padding member
+    // Every receiver's decode names the sender, the repeats of a frame included (the event is
+    // reported once; the CFO knowledge is per receiver).
+    if (header.valid) isolateSessionCfo(header.src_hash);
     ev.kind = MonitorEvent::Kind::Frame;
     ev.has_mode = true;
     ev.waveform = rep.waveform;
@@ -790,6 +860,10 @@ void MonitorStation::feedAudio(const float* samples, size_t count) {
     samples_fed_ += count;
     const int64_t now = audioTimeMs();
     for (Receiver* r : receivers) {
+        // Receivers share the log and none has a callsign (the log prefix doubles as the address
+        // filter's fallback): this line names the receiver whose lines follow, up to the next one.
+        LOG_MODEM(TRACE, "[monitor] rx%d %s block to %lld ms", r->id, r->label.c_str(),
+                  static_cast<long long>(now));
         r->modem.feedAudio(samples, count);
         r->modem.processRxBuffer();
     }

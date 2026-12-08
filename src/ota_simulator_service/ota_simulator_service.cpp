@@ -276,6 +276,23 @@ OtaSimulatorService::~OtaSimulatorService() {
 bool OtaSimulatorService::start(std::string* error) {
     stopSessionClock();
     draining_.store(false);
+    if (!config_.lobby_listeners.empty()) {
+        auto lobby = sessions_.getSession(config_.lobby_config.session_id);
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (const auto& [station_id, path] : config_.lobby_listeners) {
+            if (listener_files_.count(station_id) != 0) continue;
+            if (!lobby || !lobby->registerListener(station_id)) {
+                if (error) *error = "cannot register lobby listener " + station_id;
+                return false;
+            }
+            std::ofstream out(path, std::ios::binary | std::ios::trunc);
+            if (!out) {
+                if (error) *error = "cannot open " + path.string() + " for listener " + station_id;
+                return false;
+            }
+            listener_files_.emplace(station_id, std::move(out));
+        }
+    }
     if (!audio_plane_.start(
         config_.udp_bind_host,
         config_.udp_bind_port,
@@ -297,6 +314,14 @@ void OtaSimulatorService::shutdown() {
     stopSessionClock();
     audio_plane_.stop();
     stopActiveCaptures();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (auto& [station_id, out] : listener_files_) {
+            (void)station_id;
+            out.flush();
+            out.close();
+        }
+    }
     events_cv_.notify_all();
 }
 
@@ -1093,7 +1118,13 @@ void OtaSimulatorService::setSampleClockPacing(std::string session_id, bool enab
 void OtaSimulatorService::processSampleClockSessionTicks(
     const std::shared_ptr<ultra::ota_channel_core::SessionContext>& session) {
     while (true) {
-        const auto stations = session->listStations();
+        // A listen-only station never transmits: the clock waits on the transmitting ones.
+        auto stations = session->listStations();
+        stations.erase(std::remove_if(stations.begin(), stations.end(),
+                                      [&](const std::string& station_id) {
+                                          return session->isListenOnly(station_id);
+                                      }),
+                       stations.end());
         if (stations.size() < 2) {
             return;
         }
@@ -1123,6 +1154,14 @@ void OtaSimulatorService::processSessionClockTick(
             }
             for (const auto& block : rx_blocks) {
                 capture->recordRx(block.station_id, block.start_sample, block.samples);
+            }
+        }
+        if (!listener_files_.empty() && session->id() == config_.lobby_config.session_id) {
+            for (const auto& block : rx_blocks) {
+                auto it = listener_files_.find(block.station_id);
+                if (it == listener_files_.end() || !it->second.is_open()) continue;
+                it->second.write(reinterpret_cast<const char*>(block.samples.data()),
+                                 static_cast<std::streamsize>(block.samples.size() * sizeof(float)));
             }
         }
     }

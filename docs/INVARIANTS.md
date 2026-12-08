@@ -42,6 +42,33 @@ on 2026-05-30 (207a0af1).
 
 ---
 
+### INV-SIM-PATH-001: Every sender->receiver pair is its own path; a receiver adds its noise once (2026-12-07)
+
+**Rule:** in an OTASim session, station j hears station i through the path `SessionConfig::pathConfig(i, j)`:
+its own fading realisation (stream `channel:path:<i>><j>`), frequency offset dial(i) - dial(j), clock offset
+clock(i) - clock(j), the sender's PA and the SNR profile; the receiver sums its paths and adds its noise floor ONCE,
+then its IF filter and audio level. Dials and clocks are properties of a STATION (`--lobby-dial-hz`,
+`--lobby-clock-ppm`); the per-receiver maps (`--lobby-rx-cfo-hz`, `--lobby-rx-clock-ppm`) remain as an offset on
+every path into that receiver. A two-station session hears bit for bit what the single per-receiver chain gave it:
+the noise rides the path of the first sender whose offsets match the configured peer's (stream
+`channel:rx:<j>`, the old seed), and a path is created only when its sender first transmits non-zero audio.
+
+**Why:** with per-receiver CFO, clock and fading (until 2026-12-07) a third station heard both ends of a QSO at one
+offset through one fade: a monitor (docs/MONITOR_MODE_DESIGN_2026_12_07.md) could never be tested against two
+transmitters at different dial errors fading independently - what every listener on the air hears. A noise per
+path would raise a listener's floor by 10 log10(paths).
+
+**Proof:** CTest `SessionPaths` (per-station maps == per-receiver maps bit for bit on AWGN+PA+level+clock, Good+dial,
+Moderate+dial profile, Poor+IF+VOX+SNR profile; a listener changes nothing the two stations hear; the listener hears
+each sender at its own offset, through independent fades (rho 0.17 vs 1.00 on one path), with one noise floor); the
+old-vs-new `SessionContext` driver over the same four cases (24 of 24 receive streams identical).
+
+**Location:** `src/ota_channel_core/ota_channel_core/session_config.hpp` (`pathConfig`, `noisePathSourceFor`),
+`src/ota_channel_core/session_context.cpp` (`renderReceiveLocked`, `registerListener`),
+`src/ota_channel_core/models.cpp` (`createPathChannelModel`, `createReceiverChannelModel`, `ChannelConfig::noise`).
+
+---
+
 ## CFO (Carrier Frequency Offset) Invariants
 
 ### INV-CFO-001: Chirp CFO is Coarse — LTS Refines It
@@ -270,6 +297,38 @@ noise decode at z >= 1.9 in 20.8 armed hours (25 ms) and 9.4 (100 ms).
 **Test:** `StreamingFramePolicy` (73 Hz wideband PING, narrowband 50 Hz), `ToneBurstAckRoundTrip`
 (`test_acquisition_range_offsets`: +-90 Hz at 25 and 100 ms; noise at +-100 Hz), the GUI gate
 `--cfo-hz 90`.
+
+### INV-MONITOR-CFO-001: A monitor's direction receiver keeps the session CFO of its own sender (2026-12-07)
+
+**Rule:** in `MonitorStation`, each followed session's two direction receivers hear BOTH stations. When any
+receiver decodes a CRC-valid frame from station S (`isolateSessionCfo`, called from `handleReport` on every report,
+duplicates included): the receiver that hears S takes its current session CFO state as its checkpoint, and every
+other followed receiver (the other direction; both, for a frame from a third station) is restored to its
+checkpoint. The state is `ModemEngine::SessionCfoState`: each decoder slot's `sync::CFOTracker::State` (estimate,
+certificate, session reference, chirp pool, pending step) and the peer CFO. A receiver's first checkpoint is taken
+when the follower connects it. Audio no receiver decodes changes nothing.
+
+**Why:** a station's receiver hears only its peer (it is deaf while it transmits), and every CFO rule assumes it:
+the other end's chirps vote in the session reference and two agreeing ones step it (INV-CFO-007), its control
+frames (v2, not address-seeded) decode and certify their CFO via the step hypothesis, every delivered frame moves
+the peer CFO. On the mixed-audio gate (listener at its own dial: ALPHA -0.45 Hz, BRAVO -7.75 Hz) the receivers
+carried the other station's offset: ALPHA's TURNOVER read +1.0 / -1.2 / -7.7 Hz and BRAVO's reply -9.4 / -4.7 Hz.
+The checkpoint follows ANY receiver's decode of the sender, not only its own receiver's: on a half-duplex channel
+the air just heard was that sender's, so what its receiver learned since (from the sender's frames it did not
+decode) is its own sender's.
+
+**Proof:** same recorded audio, pre-change binary vs this one (`tools/monitor_qso_gate.sh --score-only DIR --tag
+T`), 18 two-way runs at `--cfo-hz 7.3`: frames read more than 1 Hz from their sender's true offset 17 of 136 ->
+7 (mean error 0.55 -> 0.32 Hz; the 7 left: MC-DPSK frames, whose report carries the decode CFO, Moderate handshake
+chirp phantoms, one faded LTS reading); frames +1 (TURN_REQUEST, Good 10 dB seed 46) and -1 (BRAVO's reply, seed
+48: a burst descriptor of the other station, BUG-MONITOR-FOREIGN-DESCRIPTOR); 18 one-way runs identical. Replay corpus IDENTICAL (the monitor is the only
+caller); corpus gate 264 DATA frames, 0 false (unchanged).
+
+**Location:** `src/gui/modem/monitor_station.cpp` (`isolateSessionCfo`, the checkpoint at CONNECTED in
+`applyCommands`), `src/gui/modem/modem_engine.{hpp,cpp}` (`SessionCfoState`, `sessionCfoState`,
+`restoreSessionCfoState`), `src/sync/cfo_tracker.hpp` (`CFOTracker::State`, `state`, `restore`).
+
+---
 
 ### INV-CFO-002: CFO Must Be Applied BEFORE Demodulation
 

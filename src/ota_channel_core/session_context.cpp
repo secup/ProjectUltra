@@ -102,9 +102,24 @@ bool SessionContext::registerStation(std::string station_id) {
     }
     const std::string station_key = station_id;
     audio_queues_.try_emplace(station_key);
-    rx_channels_[station_key] = createRxChannelLocked(station_key);
+    rx_channels_[station_key] = createReceiverChainLocked(station_key);
     appendEventLocked("station_registered", std::move(station_id), 0);
     return true;
+}
+
+bool SessionContext::registerListener(std::string station_id) {
+    const std::string id = station_id;
+    if (!registerStation(std::move(station_id))) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    listen_only_.insert(id);
+    return true;
+}
+
+bool SessionContext::isListenOnly(std::string_view station_id) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return listen_only_.count(std::string(station_id)) != 0;
 }
 
 bool SessionContext::leaveStation(std::string_view station_id) {
@@ -114,8 +129,13 @@ bool SessionContext::leaveStation(std::string_view station_id) {
         return false;
     }
     stations_.erase(it);
+    listen_only_.erase(std::string(station_id));
     audio_queues_.erase(std::string(station_id));
     rx_channels_.erase(std::string(station_id));
+    for (auto& [receiver, chain] : rx_channels_) {
+        (void)receiver;
+        chain.paths.erase(std::string(station_id));  // its signal-only paths fall silent with it
+    }
     own_tx_last_end_.erase(std::string(station_id));
     vox_keyed_until_.erase(std::string(station_id));
     vox_attack_end_.erase(std::string(station_id));
@@ -156,7 +176,7 @@ void SessionContext::setChannel(ChannelConfig config) {
     } else {
         rx_channels_.clear();
         for (const auto& station_id : stations_) {
-            rx_channels_[station_id] = createRxChannelLocked(station_id);
+            rx_channels_[station_id] = createReceiverChainLocked(station_id);
         }
     }
     appendEventLocked("channel_set", {}, 0);
@@ -246,24 +266,103 @@ void SessionContext::blankWhileKeyedLocked(const std::string& station_id, uint64
     }
 }
 
-std::unique_ptr<IChannelModel> SessionContext::createRxChannelLocked(
+SessionContext::ReceiverChain SessionContext::createReceiverChainLocked(
     std::string_view receiver_id) const {
-    return createChannelModel(
-        config_.channelConfigFor(receiver_id),
-        rng_root_,
+    ReceiverChain chain;
+    chain.noise_path_config =
+        config_.pathConfig(config_.noisePathSourceFor(receiver_id), receiver_id);
+    chain.noise_path = createPathChannelModel(
+        chain.noise_path_config, rng_root_,
         streamNameForSession(config_.session_id,
                              std::string("channel:rx:").append(receiver_id)));
+    chain.receiver = createReceiverChannelModel(chain.noise_path_config);
+    return chain;
 }
 
-IChannelModel* SessionContext::rxChannelForLocked(std::string_view receiver_id) {
+SessionContext::ReceiverChain& SessionContext::receiverChainLocked(std::string_view receiver_id) {
     auto it = rx_channels_.find(std::string(receiver_id));
-    if (it != rx_channels_.end()) {
-        return it->second.get();
+    if (it == rx_channels_.end()) {
+        it = rx_channels_.emplace(std::string(receiver_id), createReceiverChainLocked(receiver_id))
+                 .first;
     }
-    auto channel = createRxChannelLocked(receiver_id);
-    auto* ptr = channel.get();
-    rx_channels_[std::string(receiver_id)] = std::move(channel);
-    return ptr;
+    return it->second;
+}
+
+void SessionContext::renderReceiveLocked(const std::string& receiver_id, uint64_t start_sample,
+                                         size_t count, std::vector<float>& rx) {
+    ReceiverChain& chain = receiverChainLocked(receiver_id);
+    const uint64_t channel_index = channelSampleIndexLocked(start_sample);
+
+    // Each sender's audio over the block, kept apart: every sender reaches this receiver on its
+    // own path.
+    std::map<std::string, std::vector<float>> heard;
+    for (const auto& sender : mixer_.sendersOverlapping(start_sample, count)) {
+        if (sender == receiver_id) continue;
+        std::vector<float> audio;
+        mixer_.mixForStation(sender, start_sample, count, audio);
+        heard.emplace(sender, std::move(audio));
+    }
+    // A sender's path is made the first time it transmits: the noise path takes the first sender
+    // whose offsets match it, every other sender gets a signal-only path of its own (its own
+    // fading realisation, from its own stream).
+    const auto same_offsets = [](const ChannelConfig& a, const ChannelConfig& b) {
+        if (a.cfo_hz != b.cfo_hz || a.clock_ppm != b.clock_ppm ||
+            a.cfo_profile.size() != b.cfo_profile.size()) {
+            return false;
+        }
+        for (size_t i = 0; i < a.cfo_profile.size(); ++i) {
+            if (a.cfo_profile[i].t_s != b.cfo_profile[i].t_s ||
+                a.cfo_profile[i].hz != b.cfo_profile[i].hz) {
+                return false;
+            }
+        }
+        return true;
+    };
+    for (const auto& [sender, audio] : heard) {
+        if (sender == chain.noise_path_source || chain.paths.count(sender) != 0 ||
+            allZero(audio)) {
+            continue;
+        }
+        ChannelConfig path = config_.pathConfig(sender, receiver_id);
+        if (chain.noise_path_source.empty() && same_offsets(path, chain.noise_path_config)) {
+            chain.noise_path_source = sender;
+            continue;
+        }
+        path.noise = false;
+        chain.paths.emplace(
+            sender, createPathChannelModel(
+                        path, rng_root_,
+                        streamNameForSession(config_.session_id,
+                                             std::string("channel:path:")
+                                                 .append(sender)
+                                                 .append(">")
+                                                 .append(receiver_id))));
+    }
+
+    std::vector<float> antenna;
+    const auto on_noise_path = heard.find(chain.noise_path_source);
+    if (!chain.noise_path_source.empty() && on_noise_path != heard.end()) {
+        chain.noise_path->process(on_noise_path->second, channel_index, antenna);
+    } else {
+        chain.noise_path->process(std::vector<float>(count, 0.0f), channel_index, antenna);
+    }
+    std::vector<float> path_out;
+    for (auto& [sender, model] : chain.paths) {
+        const auto it = heard.find(sender);
+        if (it != heard.end()) {
+            model->process(it->second, channel_index, path_out);
+        } else {
+            model->process(std::vector<float>(count, 0.0f), channel_index, path_out);
+        }
+        for (size_t i = 0; i < antenna.size() && i < path_out.size(); ++i) {
+            antenna[i] += path_out[i];
+        }
+    }
+    if (chain.receiver) {
+        chain.receiver->process(antenna, channel_index, rx);
+    } else {
+        rx = std::move(antenna);
+    }
 }
 
 void SessionContext::maybeSetChannelEpochLocked(uint64_t start_sample,
@@ -301,7 +400,8 @@ bool SessionContext::submitTransmit(std::string_view station_id,
                                     uint64_t start_sample,
                                     std::span<const float> samples) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (stations_.find(std::string(station_id)) == stations_.end()) {
+    if (stations_.find(std::string(station_id)) == stations_.end() ||
+        listen_only_.count(std::string(station_id)) != 0) {
         return false;
     }
     if (config_.voxKeying()) {
@@ -349,9 +449,7 @@ bool SessionContext::receiveForStation(std::string_view station_id,
         return false;
     }
 
-    std::vector<float> mixed;
-    mixer_.mixForReceiver(station_id, start_sample, count, mixed);
-    rxChannelForLocked(station_id)->process(mixed, channelSampleIndexLocked(start_sample), output);
+    renderReceiveLocked(std::string(station_id), start_sample, count, output);
     if (capture_.enabled) {
         capture_.rx_samples += output.size();
     }
@@ -382,7 +480,7 @@ bool SessionContext::enqueueTransmit(std::string_view station_id,
                                      std::span<const float> samples) {
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = audio_queues_.find(std::string(station_id));
-    if (it == audio_queues_.end()) {
+    if (it == audio_queues_.end() || listen_only_.count(std::string(station_id)) != 0) {
         return false;
     }
     if (samples.empty()) {
@@ -451,12 +549,8 @@ SessionClockTick SessionContext::advanceSessionClock() {
     }
 
     for (const auto& receiver_id : stations_) {
-        std::vector<float> mixed(tick_samples_, 0.0f);
-        mixer_.mixForReceiver(receiver_id, tick.start_sample, tick_samples_, mixed);
-
         std::vector<float> rx;
-        rxChannelForLocked(receiver_id)->process(
-            mixed, channelSampleIndexLocked(tick.start_sample), rx);
+        renderReceiveLocked(receiver_id, tick.start_sample, tick_samples_, rx);
         if (config_.half_duplex_radios) {
             // A keyed transceiver hears nothing (the medium still carries the peer, and the
             // channel model keeps running so its state stays continuous).

@@ -26,7 +26,47 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2 and fixed 2026-12-06, GUI race pending). Rig-only (no GUI race settles them):
 BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PROBE-COST.
 Added 2026-12-07 (after the triage): BUG-PRX-NO-SESSION-OFDM-DATA,
-BUG-TONE-ACK-LOWERED-FLOOR-INERT (P3, NEEDS MEASUREMENT), BUG-CONNECTED-DATAMODE-OVERTAKEN (P3).
+BUG-TONE-ACK-LOWERED-FLOOR-INERT (P3, NEEDS MEASUREMENT), BUG-CONNECTED-DATAMODE-OVERTAKEN (P3); from the monitor's
+mixed-audio gate: BUG-MONITOR-FOREIGN-DESCRIPTOR (P3), BUG-MONITOR-LONE-FRAME-NO-PICK (P3),
+BUG-STALE-GROUP-EATS-LONE-FRAME (P3, NEEDS MEASUREMENT on a station).
+
+### BUG-MONITOR-FOREIGN-DESCRIPTOR (open, 2026-12-07; the mixed-audio gate) — P3 (monitor): a direction receiver adopts the other station's burst group
+A burst descriptor carries no session identity (`kBurstDescriptorIdentity`, `frame_v2.hpp:974`: both hashes empty,
+so INV-DESC-KNOWN-001 can pin them), so a monitor direction receiver decodes the OTHER station's descriptors and
+takes their declared group - a station never hears its own. Since the per-direction session CFO
+(INV-MONITOR-CFO-001) that receiver no longer syncs the foreign group's members (7 Hz away, certified prior), the
+group never finalizes, and its sender's next lone DATA frame is consumed as an unarmed member of it: gate
+`wb_good10_bidi_cfo7` seed 48 (`--cfo-hz 7.3`, listener at 4.1 Hz), BRAVO's reply locked at -7.55 Hz with EVM 6.7 dB
+("Structure lock past the declared group (4 frames from abs 1489800 ...)" then "[HEADNULL] sync-accepted frame
+consumed without decode attempt (group not armed)", receiver rx2 in a `--log-level trace` monitor log, whose
+`[monitor] rxN ... block` lines name the receiver). Before the CFO isolation the receiver ran at the other station's
+CFO, synced the foreign members, failed their CRC and finalized the group - so the reply decoded (1 of 18 two-way
+runs; the isolation gained a frame in another). Next: on a frame decoded from station S, the receivers that do not
+hear S abandon a group they hold (the overflow path's burst reset, `streaming_decoder.cpp:462-471`, as a monitor-only
+call), or the routing fix in BUG-STALE-GROUP-EATS-LONE-FRAME; re-score the gate audio.
+
+### BUG-MONITOR-LONE-FRAME-NO-PICK (open, 2026-12-07; the mixed-audio gate) — P3 (monitor): a missed CONNECT_ACK leaves lone DATA frames undecodable
+The connect pick (modulation, rate, codewords) is only in the CONNECT_ACK. Burst groups declare their rung in the
+descriptor, but a lone DATA frame (message traffic: "OFDM compact DATA ... (frame 1 of 1)") does not; a monitor that
+lost the CONNECT_ACK to its own fade demodulates it at QPSK R1/4 (BUG-CONNECTED-DATAMODE-OVERTAKEN) and decodes none:
+gate `nb_good10_bidi_cfo7` (500 Hz, Good 10 dB, two-way messages) seeds 42 and 44, CONNECT_ACK lost both times
+(the receiver's MC-DPSK CW0 unsat 82-146, data-aided SNR -7.8 dB), 0 of 4 and 0 of 1 DATA frames per direction;
+one-way 500 Hz Good 10 dB seed 42 lost it too, but its file groups carry descriptors (9 of 11 decoded). Since
+2026-12-07 the follower connects the initiator's receiver on the first frame past the handshake (control frames
+then decode in their own direction: BRAVO's DISCONNECT back on seed 42), but the rung stays unknown. Next: a lone
+frame that fails with the pick unknown is re-demodulated at each enabled rung of the session's ladder (the MC-DPSK
+first-frame rung trial's model; a CRC decides), or the monitor learns the rung from the receiver's tone-ACK rung word.
+
+### BUG-STALE-GROUP-EATS-LONE-FRAME (open, 2026-12-07; found on the monitor, NEEDS MEASUREMENT on a station) — P3: a frame past a declared group's air span is dropped as its unarmed member
+The control-first peek's fall-through (`runControlFirstOfdmPeek`) sends a sync-accepted DATA frame to
+`handleUnarmedBurstGroupMember` (a HEADNULL drop, no decode) whenever a descriptor is active
+(`sync_controller_.have_burst_descriptor_`, `streaming_ofdm_decode.cpp:1205-1207`). The readiness path already knows a lock past the declared group's air span is
+"the next turn" (`structureLockInDeclaredGroup`, `streaming_sync_acquisition.cpp:1631`,
+BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT) but only skips the member wait; the routing does not test the span. A group whose
+members all went unsynced never finalizes (its drops count toward it only when members are found), so the peer's next
+lone frame - a message, a turn's first frame - is eaten. Seen on the monitor (BUG-MONITOR-FOREIGN-DESCRIPTOR: the
+group was 23 s old). On a station it needs a peer group lost whole after its descriptor decoded, then a lone frame:
+measure before changing (replay corpus, GUI two-way message gate on Good 5-10 dB).
 
 ### BUG-PRX-NO-SESSION-OFDM-DATA (open, 2026-12-07) — P3 (tool): `ultra prx` decodes almost no session OFDM DATA
 `ultra prx` ("decode every frame") decoded 7 of 46 OFDM DATA frames on four corpus recordings (wideband Good 20 /

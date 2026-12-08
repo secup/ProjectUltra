@@ -128,6 +128,14 @@ add_executable(test_session_context test_session_context.cpp)
 target_link_libraries(test_session_context PRIVATE ota_channel_core)
 add_test(NAME SessionContext COMMAND test_session_context)
 
+# OTASim's per-path channel: two stations hear bit for bit what the per-receiver model gave them,
+# a listen-only third station hears each at its own dial offset, through independent fades, with
+# one noise floor. ~60 s of fading audio: "slow" (the sanitizer job skips it).
+add_executable(test_session_paths test_session_paths.cpp)
+target_link_libraries(test_session_paths PRIVATE ota_channel_core)
+add_test(NAME SessionPaths COMMAND test_session_paths)
+set_tests_properties(SessionPaths PROPERTIES LABELS slow TIMEOUT 600)
+
 add_executable(test_session_half_duplex_blackout test_session_half_duplex_blackout.cpp)
 target_link_libraries(test_session_half_duplex_blackout PRIVATE ota_channel_core)
 add_test(NAME SessionHalfDuplexBlackout COMMAND test_session_half_duplex_blackout)
@@ -1156,6 +1164,7 @@ ultra_enable_test_warnings(
     test_real_hf_loop_channel.cpp
     test_channel_core_mixer.cpp
     test_session_context.cpp
+    test_session_paths.cpp
     test_session_manager.cpp
     test_session_isolation.cpp
     test_ofdm.cpp

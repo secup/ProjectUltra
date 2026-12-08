@@ -1207,6 +1207,30 @@ void ModemEngine::setKnownCFO(float cfo_hz) {
     }
 }
 
+ModemEngine::SessionCfoState ModemEngine::sessionCfoState() const {
+    SessionCfoState state;
+    for (int i = 0; i < 2; ++i) {
+        if (const StreamingDecoder* decoder = streaming_decoder_.slot(i)) {
+            state.decoders[static_cast<size_t>(i)] = decoder->cfoTrackerState();
+        }
+    }
+    state.peer_cfo_hz = peer_cfo_hz_;
+    state.peer_cfo_known = peer_cfo_known_;
+    return state;
+}
+
+void ModemEngine::restoreSessionCfoState(const SessionCfoState& state) {
+    for (int i = 0; i < 2; ++i) {
+        StreamingDecoder* decoder = streaming_decoder_.slot(i);
+        const auto& saved = state.decoders[static_cast<size_t>(i)];
+        if (decoder != nullptr && saved) {
+            decoder->restoreCfoTrackerState(*saved);
+        }
+    }
+    peer_cfo_hz_ = state.peer_cfo_hz;
+    peer_cfo_known_ = state.peer_cfo_known;
+}
+
 std::vector<std::complex<float>> ModemEngine::getConstellationSymbols() const {
     if (streaming_decoder_) {
         return streaming_decoder_->getConstellationSymbols();

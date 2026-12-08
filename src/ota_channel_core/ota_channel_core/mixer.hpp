@@ -30,6 +30,9 @@ public:
     std::vector<float> mixForReceiver(std::string_view receiver_id,
                                       uint64_t start_sample,
                                       size_t count) const;
+    // The stations with audio overlapping [start_sample, start_sample + count), each once, in the
+    // order their first such block was scheduled.
+    std::vector<std::string> sendersOverlapping(uint64_t start_sample, size_t count) const;
     void discardBefore(uint64_t sample_index);
     size_t pendingBlocks() const { return blocks_.size(); }
 

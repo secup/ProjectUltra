@@ -22,17 +22,34 @@ struct SessionConfig {
     bool is_lobby = false;
     uint32_t sample_rate = kDefaultSampleRate;
     std::shared_ptr<const std::vector<float>> real_hf_loop_noise;
-    // Per-RECEIVER carrier frequency offset (station id -> Hz): everything that station hears
-    // is shifted by this much (sender oscillator minus receiver oscillator). For two
-    // transceivers whose oscillators differ by D: {B: +D, A: -D}. Absent = 0 Hz.
+    // Every (sender, receiver) pair is its own PATH (pathConfig): the sender's ALC/PA, the path
+    // loss over time, its own fading realisation, then the frequency and clock offset between the
+    // two radios. A receiver hears the sum of its paths plus its own noise floor, through its IF
+    // filter and audio level. Offsets come from each station's own radio:
+    //
+    // Per-STATION dial error (station id -> Hz): the station's oscillator against the channel's
+    // nominal frequency, on its transmitter and its receiver alike (one dial, no RIT/XIT).
+    // Station j hears station i at dial_hz[i] - dial_hz[j]. For two radios whose dials differ by
+    // D: {A: +D/2, B: -D/2} (B hears A at +D, A hears B at -D); a third station at dial e hears
+    // them at D/2 - e and -D/2 - e. Absent = 0 Hz.
+    std::map<std::string, float> dial_hz;
+    // Per-RECEIVER extra offset (station id -> Hz): added to everything that station hears, on
+    // top of the dials - a receive-only offset (RIT / clarifier, an SDR's own clock). The
+    // pre-2026-12-07 per-receiver model, exact for two stations: {B: +D, A: -D}. Absent = 0 Hz.
     std::map<std::string, float> rx_cfo_hz;
-    // The dial offset over channel time (empty = rx_cfo_hz for good): each receiver hears the
-    // profile times its rx_cfo_profile_scale (+1 / -1 for the two ends of one link; absent = 0)
-    // (ChannelConfig::cfo_profile).
+    // The dial offset over channel time (ChannelConfig::cfo_profile): station i's dial moves by
+    // dial_profile_scale[i] x the profile (a rig warming up, a retune; {A: +0.5, B: -0.5} for the
+    // two ends of one link), added to dial_hz. rx_cfo_profile_scale is the per-receiver form
+    // (each receiver hears the profile times its scale, replacing its rx_cfo_hz; +1 / -1 for the
+    // two ends of one link). Absent = 0.
     std::vector<CfoProfilePoint> cfo_profile;
+    std::map<std::string, float> dial_profile_scale;
     std::map<std::string, float> rx_cfo_profile_scale;
-    // Per-RECEIVER sample-clock offset (station id -> ppm): sender soundcard clock minus the
-    // receiver's. For two stations whose clocks differ by D ppm: {B: +D, A: -D}. Absent = 0.
+    // Per-STATION sample-clock error (station id -> ppm): station j hears station i's stream at
+    // clock_ppm[i] - clock_ppm[j] (sender soundcard clock minus the receiver's). Absent = 0.
+    std::map<std::string, float> clock_ppm;
+    // Per-RECEIVER extra clock offset (station id -> ppm), added on top: the pre-2026-12-07
+    // per-receiver model, exact for two stations whose clocks differ by D: {B: +D, A: -D}.
     std::map<std::string, float> rx_clock_ppm;
     // The sending radios' ALC/PA (one radio model for every sender; disabled = none).
     TxPaConfig tx_pa;
@@ -74,26 +91,61 @@ struct SessionConfig {
                 .real_hf_loop_noise = real_hf_loop_noise};
     }
 
-    ChannelConfig channelConfigFor(std::string_view receiver_id) const {
+    // The path from `source_id` to `receiver_id` (ChannelConfig carries the receiver's IF filter
+    // and audio level too; createPathChannelModel leaves them to the receiver's own chain). A
+    // source named in no per-station map (an injected signal) sits at dial 0 and clock 0.
+    ChannelConfig pathConfig(std::string_view source_id, std::string_view receiver_id) const {
+        const auto lookup = [](const std::map<std::string, float>& map, std::string_view id) {
+            const auto it = map.find(std::string(id));
+            return it != map.end() ? it->second : 0.0f;
+        };
         ChannelConfig c = channelConfig();
-        const auto it = rx_cfo_hz.find(std::string(receiver_id));
-        if (it != rx_cfo_hz.end()) c.cfo_hz = it->second;
+        // The receiver's own extra offset: rx_cfo_hz, or (a profile and a scale given) the
+        // profile times rx_cfo_profile_scale, which replaces it.
+        float static_hz = lookup(rx_cfo_hz, receiver_id);
+        float profile_scale = 0.0f;
         if (!cfo_profile.empty()) {
-            const auto sc = rx_cfo_profile_scale.find(std::string(receiver_id));
-            const float scale = sc != rx_cfo_profile_scale.end() ? sc->second : 0.0f;
-            if (scale != 0.0f) {
-                c.cfo_profile = cfo_profile;
-                for (auto& point : c.cfo_profile) point.hz *= scale;
+            const float rx_scale = lookup(rx_cfo_profile_scale, receiver_id);
+            if (rx_scale != 0.0f) {
+                profile_scale = rx_scale;
+                static_hz = 0.0f;
             }
+            profile_scale += lookup(dial_profile_scale, source_id) -
+                             lookup(dial_profile_scale, receiver_id);
         }
-        const auto ck = rx_clock_ppm.find(std::string(receiver_id));
-        if (ck != rx_clock_ppm.end()) c.clock_ppm = ck->second;
+        static_hz += lookup(dial_hz, source_id) - lookup(dial_hz, receiver_id);
+        c.cfo_hz = static_hz;
+        if (profile_scale != 0.0f) {
+            c.cfo_profile = cfo_profile;
+            for (auto& point : c.cfo_profile) point.hz = static_hz + point.hz * profile_scale;
+        }
+        c.clock_ppm = lookup(rx_clock_ppm, receiver_id) +
+                      (lookup(clock_ppm, source_id) - lookup(clock_ppm, receiver_id));
         c.tx_pa = tx_pa;
         c.rx_filter_low_hz = rx_filter_low_hz;
         c.rx_filter_high_hz = rx_filter_high_hz;
         c.rx_gain_db = rx_gain_db;
         c.snr_profile = snr_profile;
         return c;
+    }
+
+    // What `receiver_id` hears from a source at dial 0 and clock 0 (the per-receiver terms only).
+    ChannelConfig channelConfigFor(std::string_view receiver_id) const {
+        return pathConfig({}, receiver_id);
+    }
+
+    // The station whose path to `receiver_id` carries the receiver's noise floor (SessionContext):
+    // the first other station named in a per-station map, else none (every source then shares
+    // the receiver's per-receiver terms).
+    std::string noisePathSourceFor(std::string_view receiver_id) const {
+        std::string best;
+        for (const auto* map : {&dial_hz, &dial_profile_scale, &clock_ppm}) {
+            for (const auto& [id, value] : *map) {
+                (void)value;
+                if (id != receiver_id && (best.empty() || id < best)) best = id;
+            }
+        }
+        return best;
     }
 };
 

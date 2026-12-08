@@ -253,7 +253,7 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
   `0.3048` — a NOISE-REFERENCING CONVENTION defined over the 50-2950 Hz band, **not** a filter
   in the RX signal path: the RX path has no band filter (the never-applied `rx_filter_` was
   deleted 2026-12-06); only `tx_filter_` is applied (`modem_engine.cpp:962`). OTASim dial offset: `gui_qso_scenario.sh
-  --cfo-hz D` (ALPHA hears −D, BRAVO +D) via the streaming `FrequencyShiftChannelModel`
+  --cfo-hz D` (ALPHA hears −D, BRAVO +D: each radio's own dial, ALPHA +D/2, BRAVO −D/2, since 2026-12-07) via the streaming `FrequencyShiftChannelModel`
   (4097-tap Hilbert pair, chunk-invariant); `WattersonChannel::applyCFO` is block-wise (FFT per
   call) and is NOT used by OTASim. The GUI gate ran with 0 Hz CFO on every link until 2026-11-08.
   A channel that moves: `--snr-profile T:DB,...` (2026-11-11; the signal follows a piecewise-linear dB
@@ -467,6 +467,12 @@ unvalidated on hardware" caveat.
    Until then every station keyed instantly and released ~70 ms after its audio, which hid that every
    reply landed inside a VOX radio's hang (500 ms VOX: file transfers failed). The stations are told
    the VOX delay (`--vox-delay-ms`) unless `--vox-unannounced` (the pre-fix A/B arm); INV-TX-RELEASE-001.
+9. **Every sender->receiver pair is its own path** (2026-12-07): OTASim gives each pair its own fading
+   realisation, dial offset (dial(i) - dial(j), `--lobby-dial-hz`) and clock offset; a receiver adds its
+   noise floor once. Until then CFO, clock and fading were per RECEIVER (exact for two stations only): a
+   third station heard both ends at one offset through one fade. `gui_qso_scenario.sh --monitor-listener`
+   adds a listen-only third station (`tools/monitor_qso_gate.sh` scores the monitor on it); two-station
+   runs hear bit for bit what they heard before (CTest `SessionPaths`).
 
 ---
 

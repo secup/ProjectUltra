@@ -3,6 +3,28 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-MONITOR-CROSS-DIRECTION-CFO (FIXED 2026-12-07; the monitor's mixed-audio gate) — P3 (monitor): a direction receiver took the other station's CFO
+A monitor's direction receiver hears both ends of the session; every CFO rule assumes a receiver hears only its
+peer. On the gate (listener at its own dial: ALPHA -0.45 Hz, BRAVO -7.75 Hz) the other station's chirps voted in the
+session reference, its control frames (v2, not address-seeded) decoded and certified their CFO through the
+INV-CFO-007 step hypothesis, and every delivered frame moved the peer CFO: ALPHA's TURNOVER read +1.0 / -1.2 / -7.7 Hz,
+BRAVO's reply -9.4 / -4.7 Hz, 17 of 136 two-way frames more than 1 Hz from their sender's offset.
+**FIXED 2026-12-07:** `MonitorStation::isolateSessionCfo` (INV-MONITOR-CFO-001): a frame decoded from station S
+checkpoints the session CFO state of the receiver that hears S and restores every other followed receiver to its
+checkpoint (`ModemEngine::SessionCfoState`: each decoder slot's `CFOTracker::State` + the peer CFO). Evidence, same
+audio before/after over 18 two-way runs: 17 -> 7 frames beyond 1 Hz (mean 0.55 -> 0.32 Hz), frames +1 / -1 (the -1 is
+BUG-MONITOR-FOREIGN-DESCRIPTOR, open); 18 one-way runs identical; replay corpus IDENTICAL; corpus gate 264, 0 false.
+
+### BUG-MONITOR-CONNECT-ACK-MISSED-NO-RECEIVER (FIXED 2026-12-07; the mixed-audio gate) — P3 (monitor): a missed CONNECT_ACK left the responder's frames without a receiver
+The follower connected the initiator's receiver (the one that hears the responder) only on the CONNECT_ACK. Lost to
+the monitor's own fade (500 Hz Good 10 dB: both seeds), it stayed CONNECTING for the whole session: the responder's
+control frames decoded only in the other direction's receiver, which the CFO isolation then restored - BRAVO's
+DISCONNECT on seed 42 was lost by the isolation.
+**FIXED 2026-12-07:** `SessionFollower::onFrame` - the first frame past the handshake (it proves the CONNECT_ACK
+went out and was decoded) connects that receiver as the CONNECT left the responder's: waveform, PHY mask, connected,
+confirmed, the pick unknown (BUG-MONITOR-LONE-FRAME-NO-PICK, open). Evidence: CTest `MonitorStation` ("CONNECT_ACK
+missed" cases); gate audio 500 Hz seed 42: BRAVO's DISCONNECT decoded in its own direction at -7.8 Hz.
+
 ### BUG-MANUAL-ACCEPT-DIVERGED (FIXED 2026-12-07; found in review) — P3: manual call accept answers differently from auto-accept
 `Connection::acceptCall` (an operator accepting a parked call) has its own rung pick and CONNECT_ACK, drifted from
 the auto-accept path (`handleConnect` -> `answerConnect`): no adaptive ladder or PAPR correction, MC-DPSK always DQPSK

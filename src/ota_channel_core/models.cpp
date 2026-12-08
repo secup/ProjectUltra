@@ -1398,9 +1398,42 @@ std::unique_ptr<IChannelModel> createChannelModelUnshifted(const ChannelConfig& 
                                                            std::string_view stream_name);
 }  // namespace
 
+namespace {
+std::unique_ptr<IChannelModel> wrapReceiverStages(std::unique_ptr<IChannelModel> model,
+                                                  const ChannelConfig& config) {
+    if (config.rx_filter_high_hz > config.rx_filter_low_hz && config.rx_filter_low_hz > 0.0f) {
+        // Filters the chain's OUTPUT, so outermost = last: the receiver's IF filter.
+        model = std::make_unique<RxBandpassChannelModel>(std::move(model), config.rx_filter_low_hz,
+                                                         config.rx_filter_high_hz,
+                                                         config.sample_rate);
+    }
+    if (std::abs(config.rx_gain_db) > 0.001f) {
+        // After the IF filter: the AF / line-out / sound-card level the modem actually reads.
+        model = std::make_unique<RxGainChannelModel>(std::move(model), config.rx_gain_db);
+    }
+    return model;
+}
+
+bool hasReceiverStages(const ChannelConfig& config) {
+    return (config.rx_filter_high_hz > config.rx_filter_low_hz && config.rx_filter_low_hz > 0.0f) ||
+           std::abs(config.rx_gain_db) > 0.001f;
+}
+}  // namespace
+
 std::unique_ptr<IChannelModel> createChannelModel(const ChannelConfig& config,
                                                   const RngRoot& rng_root,
                                                   std::string_view stream_name) {
+    return wrapReceiverStages(createPathChannelModel(config, rng_root, stream_name), config);
+}
+
+std::unique_ptr<IChannelModel> createReceiverChannelModel(const ChannelConfig& config) {
+    if (!hasReceiverStages(config)) return nullptr;
+    return wrapReceiverStages(std::make_unique<PassthroughChannelModel>(), config);
+}
+
+std::unique_ptr<IChannelModel> createPathChannelModel(const ChannelConfig& config,
+                                                      const RngRoot& rng_root,
+                                                      std::string_view stream_name) {
     auto model = createChannelModelUnshifted(config, rng_root, stream_name);
     if (!config.snr_profile.empty()) {
         // Path loss over time: after the sender's PA (wrapped next), before fading and noise.
@@ -1421,16 +1454,6 @@ std::unique_ptr<IChannelModel> createChannelModel(const ChannelConfig& config,
         model = std::make_unique<ClockOffsetChannelModel>(std::move(model), config.clock_ppm,
                                                           config.sample_rate);
     }
-    if (config.rx_filter_high_hz > config.rx_filter_low_hz && config.rx_filter_low_hz > 0.0f) {
-        // Filters the chain's OUTPUT, so outermost = last: the receiver's IF filter.
-        model = std::make_unique<RxBandpassChannelModel>(std::move(model), config.rx_filter_low_hz,
-                                                         config.rx_filter_high_hz,
-                                                         config.sample_rate);
-    }
-    if (std::abs(config.rx_gain_db) > 0.001f) {
-        // After the IF filter: the AF / line-out / sound-card level the modem actually reads.
-        model = std::make_unique<RxGainChannelModel>(std::move(model), config.rx_gain_db);
-    }
     return model;
 }
 
@@ -1438,6 +1461,23 @@ namespace {
 std::unique_ptr<IChannelModel> createChannelModelUnshifted(const ChannelConfig& config,
                                                            const RngRoot& rng_root,
                                                            std::string_view stream_name) {
+    if (!config.noise) {
+        // A signal-only path: the fading of a Watterson channel without its noise, or nothing.
+        switch (config.type) {
+            case ChannelType::GOOD:
+            case ChannelType::MODERATE:
+            case ChannelType::POOR:
+            case ChannelType::FLUTTER: {
+                auto cfg = configForWatterson(config.type, config.snr_db, config.sample_rate);
+                cfg.cfo_hz = 0.0f;
+                cfg.noise_enabled = false;
+                return std::make_unique<WattersonChannelModel>(
+                    cfg, rng_root.childSeed(stream_name));
+            }
+            default:
+                return std::make_unique<PassthroughChannelModel>();
+        }
+    }
     switch (config.type) {
         case ChannelType::PASSTHROUGH:
             return std::make_unique<PassthroughChannelModel>();

@@ -103,6 +103,20 @@ std::vector<float> SampleIndexedMixer::mixForReceiver(std::string_view receiver_
     return output;
 }
 
+std::vector<std::string> SampleIndexedMixer::sendersOverlapping(uint64_t start_sample,
+                                                               size_t count) const {
+    std::vector<std::string> senders;
+    const uint64_t end_sample = start_sample + count;
+    for (const TxBlock& block : blocks_) {
+        if (block.start_sample >= end_sample) break;
+        if (block.start_sample + block.samples.size() <= start_sample) continue;
+        if (std::find(senders.begin(), senders.end(), block.station_id) == senders.end()) {
+            senders.push_back(block.station_id);
+        }
+    }
+    return senders;
+}
+
 void SampleIndexedMixer::discardBefore(uint64_t sample_index) {
     while (!blocks_.empty()) {
         const TxBlock& block = blocks_.front();

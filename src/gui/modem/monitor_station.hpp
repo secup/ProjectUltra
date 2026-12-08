@@ -273,6 +273,7 @@ private:
     void endSession(Followed& session, int64_t t_ms, const std::string& reason);
     void emit(MonitorEvent&& event);
     bool duplicateReport(uint64_t fnv, const Receiver* by);
+    void isolateSessionCfo(uint32_t src);
     void expireDuplicateMemory();
 
     MonitorEventQueue events_;

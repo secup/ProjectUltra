@@ -46,6 +46,10 @@ RX_GAIN_DB=""
 SNR_PROFILE=""
 FULL_DUPLEX=0
 VOX=""
+# --monitor-listener[=DIAL_HZ]: a third, listen-only station (OTASim id MONITOR) at its own dial
+# (default 4.1 Hz, off both ends' +-CFO/2) records what it hears to OUT/monitor_rx.f32.
+MONITOR_LISTENER=0
+MONITOR_DIAL_HZ="4.1"
 VOX_UNANNOUNCED=0
 # --manual-accept[=DELAY_MS]: BRAVO asks before accepting calls and its scripted Accept clicks the
 # prompt DELAY_MS after it appears (-1 = off: BRAVO's protocol answers every call itself).
@@ -83,7 +87,7 @@ usage() {
   printf '  --channel NAME                 OTASim channel (default: awgn)\n'
   printf '  --snr-db DB                    OTASim SNR (default: 20)\n'
   printf '  --cfo-hz HZ                    Dial offset between the two radios: ALPHA hears BRAVO\n'
-  printf '                                 at -HZ, BRAVO hears ALPHA at +HZ (default: 0)\n'
+  printf '                                 at -HZ, BRAVO hears ALPHA at +HZ (dials +HZ/2, -HZ/2; default: 0)\n'
   printf '  --noise-bed-wav FILE.wav       Recorded band noise (16-bit mono 48 kHz) for --channel\n'
   printf '                                 real_hf_loop: replaces the Gaussian noise, scaled to --snr-db\n'
   printf '  --cfo-profile T:HZ,...         The dial offset over time (channel time, piecewise linear,\n'
@@ -113,6 +117,11 @@ usage() {
   printf '                                 the prompt DELAY_MS after it appears (default 0). Past the\n'
   printf '                                 caller'"'"'s listening window (~5 s) the call is answered on the\n'
   printf '                                 caller'"'"'s next CONNECT (default: no prompt, BRAVO auto-accepts)\n'
+  printf '  --monitor-listener[=DIAL_HZ]  A third, listen-only station (never keys) at dial DIAL_HZ\n'
+  printf '                                 (default 4.1; the two ends sit at +-CFO/2): its own path from\n'
+  printf '                                 each station (own fading, own offsets), its own noise at\n'
+  printf '                                 --snr-db; what it hears -> OUT/monitor_rx.f32 (raw float32,\n'
+  printf '                                 48 kHz) for ultra prx --monitor (tools/monitor_qso_gate.sh)\n'
   printf '  --full-duplex                  Stations hear while they transmit (default: half-duplex radios,\n'
   printf '                                 receive blanked while keyed + 20 ms T/R recovery, like a rig)\n'
   printf '  --seed N                       Deterministic channel seed (default: 42)\n'
@@ -254,6 +263,8 @@ while [[ $# -gt 0 ]]; do
     --rx-gain-db) RX_GAIN_DB="${2:?}"; shift 2 ;;
     --snr-profile) SNR_PROFILE="${2:?}"; shift 2 ;;
     --full-duplex) FULL_DUPLEX=1; shift ;;
+    --monitor-listener) MONITOR_LISTENER=1; shift ;;
+    --monitor-listener=*) MONITOR_LISTENER=1; MONITOR_DIAL_HZ="${1#*=}"; shift ;;
     --vox) VOX="$2"; shift 2 ;;
     --vox-unannounced) VOX_UNANNOUNCED=1; shift ;;
     --manual-accept) ACCEPT_DELAY_MS=0; shift ;;
@@ -787,6 +798,11 @@ write_summary() {
     echo "RX_GAIN_DB=$RX_GAIN_DB"
     echo "SNR_PROFILE=$SNR_PROFILE"
     echo "RADIOS=$([[ "$FULL_DUPLEX" -eq 1 ]] && echo full-duplex || echo half-duplex)"
+    echo "MONITOR_LISTENER=$MONITOR_LISTENER"
+    if [[ "$MONITOR_LISTENER" -eq 1 ]]; then
+      echo "MONITOR_DIAL_HZ=$MONITOR_DIAL_HZ"
+      echo "MONITOR_RX=$OUT/monitor_rx.f32"
+    fi
     echo "VOX=${VOX:-ptt}"
     echo "MANUAL_ACCEPT_DELAY_MS=$([[ "$ACCEPT_DELAY_MS" == "-1" ]] && echo off || echo "$ACCEPT_DELAY_MS")"
     echo "SEED=$SEED"
@@ -948,6 +964,22 @@ else
 fi
 printf 'alpha_tok:ALPHA:alpha\nbravo_tok:BRAVO:bravo\n' > "$TOKENS"
 
+# Each radio's own dial and soundcard clock (OTASim gives every sender->receiver pair its own path):
+# the two ends sit at +-CFO/2 (ALPHA hears BRAVO at -CFO, BRAVO hears ALPHA at +CFO) and their
+# clocks at -+PPM/2 (BRAVO runs PPM fast). With --cfo-profile the two dials move by +-1/2 of it.
+# A listener (--monitor-listener) has its own dial and the mid clock.
+half_of() { awk -v v="$1" 'BEGIN { printf "%.17g", v / 2 }'; }
+minus_half_of() { awk -v v="$1" 'BEGIN { printf "%.17g", -v / 2 }'; }
+if [[ -n "$CFO_PROFILE" ]]; then
+  DIAL_MAP="ALPHA:0,BRAVO:0"
+else
+  DIAL_MAP="ALPHA:$(half_of "$CFO_HZ"),BRAVO:$(minus_half_of "$CFO_HZ")"
+fi
+if [[ "$MONITOR_LISTENER" -eq 1 ]]; then
+  DIAL_MAP="$DIAL_MAP,MONITOR:$MONITOR_DIAL_HZ"
+  printf 'MONITOR_LISTENER=1\nMONITOR_DIAL_HZ=%s\nMONITOR_RX=%s\n' "$MONITOR_DIAL_HZ" "$OUT/monitor_rx.f32" | tee -a "$SUMMARY"
+fi
+
 ULTRA_E2E_DEBUG_LOG="$E2E_SERVER_LOG" "$ROOT/build/ota_simulator" serve \
   --bind 127.0.0.1:0 \
   --udp-bind 127.0.0.1:0 \
@@ -956,10 +988,11 @@ ULTRA_E2E_DEBUG_LOG="$E2E_SERVER_LOG" "$ROOT/build/ota_simulator" serve \
   --lobby-channel "$CHANNEL" \
   --lobby-snr-db "$SNR_DB" \
   --lobby-seed "$SEED" \
-  --lobby-rx-cfo-hz "BRAVO:${CFO_HZ},ALPHA:$(awk -v c="$CFO_HZ" 'BEGIN{printf "%g", -c}')" \
-  $([[ -n "$CFO_PROFILE" ]] && echo --lobby-cfo-profile "$CFO_PROFILE" --lobby-rx-cfo-profile-scale "BRAVO:1,ALPHA:-1") \
+  --lobby-dial-hz "$DIAL_MAP" \
+  $([[ -n "$CFO_PROFILE" ]] && echo --lobby-cfo-profile "$CFO_PROFILE" --lobby-dial-profile-scale "ALPHA:0.5,BRAVO:-0.5") \
   ${NOISE_BED_WAV:+--noise-bed-wav "$NOISE_BED_WAV"} \
-  --lobby-rx-clock-ppm "ALPHA:${CLOCK_PPM},BRAVO:$(awk -v c="$CLOCK_PPM" 'BEGIN{printf "%g", -c}')" \
+  --lobby-clock-ppm "ALPHA:$(minus_half_of "$CLOCK_PPM"),BRAVO:$(half_of "$CLOCK_PPM")" \
+  $([[ "$MONITOR_LISTENER" -eq 1 ]] && echo --lobby-listener "MONITOR=$OUT/monitor_rx.f32") \
   ${TX_PA:+--lobby-tx-pa "$TX_PA"} \
   ${RX_FILTER:+--lobby-rx-filter "$RX_FILTER"} \
   ${RX_GAIN_DB:+--lobby-rx-gain-db "$RX_GAIN_DB"} \

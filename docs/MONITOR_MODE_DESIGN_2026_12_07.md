@@ -83,12 +83,13 @@ station actions the follower derives from what it heard - the replay's model wit
 
 A station's receiver hears only its peer (half-duplex: it is deaf while it transmits). The monitor hears both,
 each at its own dial offset relative to the monitor, its own clock drift and its own fade. A direction receiver
-must not let the other station move its CFO / SCO state:
-- its session CFO reference is the CFO of the frames it decoded **from its own sender** (CONNECT or CONNECT_ACK,
-  then CRC-passing DATA), set by the follower;
-- a chirp it measures on a frame that then fails its direction's CRC moves nothing (INV-CFO-006 / INV-CFO-007 already
-  require a CRC pass for a certified CFO to move; the follower makes the reference per direction).
-Proven only by a mixed-audio gate (below); the corpus has one direction per recording.
+must not let the other station move its CFO / SCO state. The plan assumed a CRC-failing frame moves nothing; the
+mixed-audio gate showed three ways it does (step 3 below): the other station's chirps vote in the chirp-median
+session reference (two agreeing ones step it, INV-CFO-007), its control frames are v2 (not address-seeded) and
+decode - certifying their CFO through the step hypothesis - in both direction receivers, and its burst descriptors
+carry no identity. As built (INV-MONITOR-CFO-001): a frame decoded from station S checkpoints the session CFO state
+of the receiver that hears S and restores every other followed receiver to its checkpoint. Descriptors are not yet
+isolated (BUG-MONITOR-FOREIGN-DESCRIPTOR); SCO is not (the gate ran at 0 ppm).
 
 ### Front ends
 
@@ -168,21 +169,22 @@ station's bytes on the data port. A new host connection turns it off; the consol
 ## Simulator fidelity for the gate
 
 `ota_simulator` takes up to 16 stations, so a third, listen-only GUI station can join a `gui_qso_scenario.sh` QSO.
-Two gaps make that test unfaithful today:
+Two gaps made that test unfaithful; both closed 2026-12-07 (step 3 below, INV-SIM-PATH-001):
 1. **CFO is per receiving station** (`--lobby-rx-cfo-hz BRAVO:+D,ALPHA:-D`): a third station would hear both ends
    at one offset. Real radios each have a dial error e_i; station j hears station i at e_i - e_j. The model needed:
    a per-station dial offset applied at TX (+e_i) and RX (-e_j); `--cfo-hz D` maps to e_ALPHA = +D/2,
    e_BRAVO = -D/2 (ALPHA still hears -D, BRAVO +D).
 2. **Fading is per receiving station**: the monitor would hear both ends through one fading process. Real paths
-   A->M and B->M fade independently; a per-path channel is the faithful model (later; note the gap until then).
+   A->M and B->M fade independently; a per-path channel is the faithful model.
 
 ## Gates
 
 - **Corpus (file, no live run)**: the monitor over each corpus recording vs the station's own decodes - DATA frames
   per case (target: the 159/160 the air-only replay reaches) and no false frames.
-- **Mixed-audio live gate**: `gui_qso_scenario.sh` with a third listen-only station (per-station dial offsets, both
-  ends at different CFOs): the share of the two stations' frames the monitor decoded, per waveform and channel,
-  multi-seed; the QSO itself unchanged (the monitor never transmits).
+- **Mixed-audio live gate** (built 2026-12-07, `tools/monitor_qso_gate.sh`): `gui_qso_scenario.sh` with a third
+  listen-only station (per-station dial offsets, both ends at different CFOs, its own fading path from each): the
+  share of the two stations' frames the monitor decoded, per direction, waveform and channel, multi-seed; the QSO
+  itself unchanged (the monitor never transmits).
 - CTest: the follower's action derivation (CONNECT / CONNECT_ACK / DISCONNECT -> actions), the per-direction CRC
   filter, and the TNC command's refusals.
 
@@ -261,18 +263,126 @@ pick: 159 of 160) these are expected back; that is the mixed-audio gate of step 
   (`SessionFollower::linkLossHorizonMs`) until they move to `connection_policy`.
 - The responder's journal records `handshake.confirmed` only from its GUI log (`source: gui_log`).
 
-**Hearing both stations (step 3).** The corpus has one direction per recording. On mixed audio each direction
+**Hearing both stations (step 3, done below).** The corpus has one direction per recording. On mixed audio each direction
 receiver also hears the other station: its frames fail that receiver's direction CRC (CTest `MonitorStation`: a
 compact frame decodes only in its own direction's receiver, OFDM and MC-DPSK), but every delivered frame moves the
 receiver's peer CFO (`peer_cfo_hz_`, set in the decoder frame callback of `ModemEngine::wireDecoderCoreCallbacks`,
 `modem_dual_listen.cpp:78`, before any address test) and control frames (v2, not address-seeded) decode in both - so per-direction CFO isolation is to
 be proven on the mixed-audio gate. OTASim's CFO and fading are per receiving station (above).
 
+## Step 3 as built and measured (2026-12-07)
+
+**Simulator (INV-SIM-PATH-001).** OTASim renders every sender->receiver pair as its own path
+(`SessionConfig::pathConfig(i, j)`): its own Watterson realisation (stream `channel:path:<i>><j>`, no noise), dial
+offset dial(i) - dial(j), clock offset clock(i) - clock(j), the sender's PA and the SNR profile; a receiver sums its
+paths, adds its noise floor ONCE (on the path of the first sender whose offsets match the configured peer's, stream
+`channel:rx:<j>` as before), then its IF filter and level. Dials and clocks are per station (`--lobby-dial-hz`,
+`--lobby-dial-profile-scale`, `--lobby-clock-ppm`); `gui_qso_scenario.sh --cfo-hz D` maps to ALPHA +D/2, BRAVO -D/2
+(ALPHA still hears -D, BRAVO +D), `--clock-ppm P` to ALPHA -P/2, BRAVO +P/2, `--cfo-profile` to dial-profile scales
++-0.5. A listener (`--lobby-listener ID=FILE`, `SessionContext::registerListener`) hears like a station, cannot
+transmit, and OTASim writes its audio as raw float32 each tick; `gui_qso_scenario.sh --monitor-listener[=DIAL_HZ]`
+adds one (MONITOR, dial 4.1 Hz by default: it hears ALPHA at -0.45 Hz and BRAVO at -7.75 Hz at `--cfo-hz 7.3`) to
+OUT/monitor_rx.f32 at the gate's SNR definition. Two-station equivalence: the old per-receiver chain vs the new
+per-path `SessionContext` on the same inputs (AWGN + PA + level + clock, Good + dial, Moderate + dial profile, Poor +
+IF + VOX + SNR profile): 24 of 24 receive streams bit-identical; CTest `SessionPaths` keeps that, plus: a listener
+changes nothing the stations hear and cannot transmit, each sender reaches it at its own offset (1010 / 990 / 985 /
+975 Hz tones), through independent fades (envelope correlation 0.17 vs 1.00 on one path), over one noise floor.
+
+**Gate.** `tools/monitor_qso_gate.sh --out DIR [gate args]` runs `gui_qso_scenario.sh --record --monitor-listener`,
+replays each station's recording with `ultra_replay` (the replay corpus's reference for what that station decoded),
+runs `ultra prx --monitor OUT/monitor_rx.f32`, and scores per direction: DATA and control frames matched by FNV-1a 64
+of the frame bytes as multisets; a frame only the monitor decoded is a resend twin (the station decoded that type and
+seq in another transmission), sent (the sender's log sent that DATA seq or control type), else UNEXPLAINED; a station
+frame reported under the wrong sender is MISATTRIBUTED. `--score-only DIR --tag T` re-decodes the same audio with
+another binary (`MONITOR_GATE_ULTRA`): monitor A/Bs need no live run. Matrix (seeds 42 and 44; files 4 KB, 8 KB at
+AWGN 20; 500 Hz forced with a 1250-1750 Hz IF filter; MC-DPSK by auto selection at -3 dB):
+
+| case | seed | rung | bps | A>B DATA matched/station | control matched/station A>B, B>A | monitor-only (resend/sent) | false |
+|---|---|---|---|---|---|---|---|
+| mc_awgn-3 | 42 | MC-DPSK | 50 | 89/89 | 1/1, 1/1 | 0 | 0 |
+| mc_awgn-3 | 44 | MC-DPSK | 50 | 89/89 | 1/1, 1/1 | 0 | 0 |
+| nb_awgn20_cfo7 | 42 | 64QAM R3/4 | 500 | 9/9 | 1/1, 1/1 | 0 | 0 |
+| nb_awgn20_cfo7 | 44 | 64QAM R3/4 | 510 | 9/9 | 2/2, 1/1 | 0 | 0 |
+| nb_awgn20 | 42 | 64QAM R3/4 | 510 | 9/9 | 1/1, 1/1 | 0 | 0 |
+| nb_awgn20 | 44 | 64QAM R3/4 | 510 | 9/9 | 1/1, 1/1 | 0 | 0 |
+| nb_good10 | 42 | QPSK R3/4 | 250 | 9/11 | 1/1, 0/1 | 1 | 0 |
+| nb_good10 | 44 | 8QAM R2/3 | 340 | 10/13 | 0/1, 1/1 | 0 | 0 |
+| wb_awgn20 | 42 | 16QAM R2/3 | 2550 | 14/14 | 2/2, 1/1 | 0 | 0 |
+| wb_awgn20 | 44 | 16QAM R2/3 | 2550 | 14/14 | 2/2, 1/1 | 0 | 0 |
+| wb_good10_cfo7 | 42 | QPSK R1/2 | 840 | 20/20 | 2/2, 1/1 | 2 | 0 |
+| wb_good10_cfo7 | 44 | QPSK R1/2 | 930 | 15/15 | 1/1, 1/1 | 3 | 0 |
+| wb_good10 | 42 | QPSK R1/2 | 850 | 20/20 | 1/1, 1/1 | 2 | 0 |
+| wb_good10 | 44 | QPSK R1/2 | 950 | 15/15 | 2/2, 1/1 | 2 | 0 |
+| wb_good5 | 42 | QPSK R1/2 | 610 | 17/25 | 1/2, 0/1 | 9 | 0 |
+| wb_good5 | 44 | QPSK R1/2 | 330 | 23/34 | 1/1, 1/1 | 18 | 0 |
+| wb_moderate15 | 42 | QPSK R2/3 | 1120 | 12/12 | 1/1, 1/1 | 1 | 0 |
+| wb_moderate15 | 44 | QPSK R2/3 | 1390 | 12/12 | 2/2, 1/1 | 0 | 0 |
+
+The QSO is untouched by the listener (every run PASS; goodput as without it). Misses are the monitor's own path:
+wideband Good 5 dB (17 of 25, 23 of 34) - the groups it lost read 1.4-1.8 dB broadband SNR at the right CFO with
+their descriptor decoded; 500 Hz Good 10 dB - flat fades (a 500 Hz channel has no frequency diversity). The
+monitor-only frames there are the same frames' other copies (resends the station needed, the monitor did not).
+
+Two-way message sessions (`--cfo-hz 7.3 --message-only --message-count 4 --message-vary-len --reply-message ...`:
+ALPHA's messages, a TURN_REQUEST / TURNOVER, BRAVO's reply, DISCONNECT), seeds 42 and 44 plus 45-48 on wideband
+Good 10 and 45-46 on Moderate 15:
+
+| case | seed | rung | A>B DATA | B>A DATA | control A>B, B>A | monitor-only | false | before the CFO isolation |
+|---|---|---|---|---|---|---|---|---|
+| mc_awgn-3_bidi_cfo7 | 42 | MC-DPSK | 2/2 | 1/1 | 2/2, 2/2 | 0 | 0 |  |
+| mc_awgn-3_bidi_cfo7 | 44 | MC-DPSK | 2/2 | 1/1 | 2/2, 2/2 | 0 | 0 |  |
+| nb_awgn20_bidi_cfo7 | 42 | 8QAM R2/3 | 4/4 | 1/1 | 2/2, 3/3 | 0 | 0 |  |
+| nb_awgn20_bidi_cfo7 | 44 | 8QAM R2/3 | 4/4 | 1/1 | 2/2, 2/2 | 1 | 0 |  |
+| nb_good10_bidi_cfo7 | 42 | QPSK R2/3 | 0/4 | 0/1 | 1/2, 1/2 | 0 | 0 |  |
+| nb_good10_bidi_cfo7 | 44 | QPSK R3/4 | 0/4 | 0/1 | 2/2, 1/2 | 0 | 0 |  |
+| wb_awgn20_bidi_cfo7 | 42 | QPSK R1/2 | 4/4 | 1/1 | 2/2, 3/3 | 0 | 0 |  |
+| wb_awgn20_bidi_cfo7 | 44 | QPSK R1/2 | 5/5 | 1/1 | 2/2, 2/2 | 0 | 0 |  |
+| wb_good10_bidi_cfo7 | 42 | QPSK R1/4 | 7/7 | 1/1 | 2/2, 2/2 | 1 | 0 |  |
+| wb_good10_bidi_cfo7 | 44 | QPSK R1/2 | 4/4 | 1/1 | 2/2, 2/3 | 2 | 0 |  |
+| wb_good10_bidi_cfo7 | 45 | QPSK R1/2 | 6/6 | 1/1 | 2/2, 2/2 | 3 | 0 |  |
+| wb_good10_bidi_cfo7 | 46 | QPSK R1/4 | 10/11 | 1/1 | 2/2, 2/2 | 0 | 0 | base: B>A DATA 1/1, B>A ctrl 1 |
+| wb_good10_bidi_cfo7 | 47 | QPSK R1/4 | 12/12 | 1/1 | 2/2, 2/2 | 1 | 0 |  |
+| wb_good10_bidi_cfo7 | 48 | QPSK R1/4 | 12/16 | 0/1 | 2/2, 2/2 | 1 | 0 | base: B>A DATA 1/1, B>A ctrl 2 |
+| wb_moderate15_bidi_cfo7 | 42 | QPSK R1/2 | 5/5 | 1/1 | 2/2, 2/2 | 1 | 0 |  |
+| wb_moderate15_bidi_cfo7 | 44 | QPSK R1/2 | 6/6 | 1/1 | 2/2, 2/2 | 0 | 0 |  |
+| wb_moderate15_bidi_cfo7 | 45 | QPSK R1/2 | 5/5 | 1/1 | 2/2, 3/3 | 0 | 0 |  |
+| wb_moderate15_bidi_cfo7 | 46 | QPSK R1/2 | 4/4 | 1/1 | 2/2, 2/2 | 1 | 0 |  |
+
+**Found and fixed.**
+- **Cross-direction CFO** (BUG-MONITOR-CROSS-DIRECTION-CFO, INV-MONITOR-CFO-001). Each direction receiver took the
+  other station's offset: its chirps voted in the session reference (two agreeing ones step it, INV-CFO-007), its
+  v2 control frames decoded and certified their CFO through the step hypothesis, every delivered frame moved the
+  peer CFO. ALPHA's TURNOVER read +1.0 / -1.2 / -7.7 Hz, BRAVO's reply -9.4 / -4.7 Hz. Now a frame decoded from
+  station S checkpoints the session CFO state of the receiver that hears S and restores every other followed
+  receiver to its checkpoint. Same audio before / after: frames more than 1 Hz from their sender's offset 17 of 136
+  -> 7 (mean 0.55 -> 0.32 Hz; the 7: MC-DPSK reports carry the decode CFO, Moderate handshake chirp phantoms, one
+  faded LTS reading); one-way runs identical. The checkpoint is taken when ANY receiver decodes the sender's frame,
+  not only when its own receiver does: on a half-duplex channel the air just heard was that sender's, and its
+  receiver keeps what the sender's frames it did not decode taught it (checkpointing on its own decodes only made
+  no measured difference on this matrix).
+- **CONNECT_ACK lost to the monitor's fade** (BUG-MONITOR-CONNECT-ACK-MISSED-NO-RECEIVER): the initiator's receiver
+  stayed CONNECTING all session. The first frame past the handshake now connects it (waveform, PHY mask, connected,
+  confirmed; the pick unknown). 500 Hz Good 10 dB seed 42: BRAVO's DISCONNECT decoded in its own direction.
+
+**Found, open.**
+- BUG-MONITOR-FOREIGN-DESCRIPTOR: descriptors carry no identity; a direction receiver adopts the other station's
+  group, can no longer sync its members at its own sender's CFO, and the group never finalizes - its sender's next
+  lone frame is dropped as an unarmed member (seed 48: BRAVO's reply, EVM 6.7 dB at the right CFO, "[HEADNULL] ...
+  group not armed"). Before the isolation the contaminated CFO synced and finalized the foreign group: +1 / -1
+  frames over the two-way runs.
+- BUG-MONITOR-LONE-FRAME-NO-PICK: without the CONNECT_ACK the rung of a lone (descriptor-less) DATA frame is unknown -
+  500 Hz Good 10 dB two-way, both seeds: 0 DATA frames either way.
+- BUG-STALE-GROUP-EATS-LONE-FRAME: the HEADNULL routing ignores the declared group's air span (the station may share
+  it; measure first).
+- Not isolated yet: the burst descriptor state (above), SCO (the matrix ran at 0 ppm). The monitor decodes no tone
+  ACK, so it has no RX rung prior (the 11 corpus frames of the descriptor-lost case).
+
 ## Order of work
 
 1. Shared `applyStationAction` (replay unchanged: corpus IDENTICAL). DONE 2026-12-07.
 2. `MonitorStation` + `SessionFollower` over files: `ultra prx --monitor`; the corpus gate. DONE 2026-12-07
    (264 of 279, the one-direction bound, 0 false frames).
-3. OTASim per-station dial offsets; the third-station gate; per-direction CFO isolation as the gate demands.
+3. OTASim per-station dial offsets; the third-station gate; per-direction CFO isolation as the gate demands. DONE
+   2026-12-07 (open: BUG-MONITOR-FOREIGN-DESCRIPTOR, BUG-MONITOR-LONE-FRAME-NO-PICK).
 4. GUI Monitor mode + window; TNC `MONITOR ON|OFF`; message / file reassembly display. BUILT 2026-12-07 (above,
    "Step 4 as built"; CTest `MonitorTraffic`, `TncSession`, `TncBridge`, `TncScenarioMonitor`).

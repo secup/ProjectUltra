@@ -63,6 +63,11 @@ public:
     void setChannel(ChannelConfig config);
 
     bool registerStation(std::string station_id);
+    // A station that only listens (a monitor, an SDR's audio): it hears the session like any
+    // station - its own paths, noise floor, IF filter and level - and never transmits
+    // (submitTransmit / enqueueTransmit refuse it), so no one hears it.
+    bool registerListener(std::string station_id);
+    bool isListenOnly(std::string_view station_id) const;
     bool leaveStation(std::string_view station_id);
     bool hasStation(std::string_view station_id) const;
     size_t stationCount() const;
@@ -114,8 +119,23 @@ private:
         std::deque<QueuedAudioBlock> rx_outbox;
     };
 
-    std::unique_ptr<IChannelModel> createRxChannelLocked(std::string_view receiver_id) const;
-    IChannelModel* rxChannelForLocked(std::string_view receiver_id);
+    // What one station hears: a path per sender, each its own fading realisation, frequency and
+    // clock offset (SessionConfig::pathConfig), summed; the receiver's noise floor is added once,
+    // on the path of the first sender whose offsets match the noise path's (the configured peer:
+    // SessionConfig::noisePathSourceFor) - a white floor is unchanged in law by any path's
+    // offset, and a station that hears one sender hears exactly the single chain it always did
+    // (same stream, same seed). Then the receiver's IF filter and audio level.
+    struct ReceiverChain {
+        std::unique_ptr<IChannelModel> noise_path;  // stream "channel:rx:<receiver>"
+        ChannelConfig noise_path_config;
+        std::string noise_path_source;              // the sender on it; empty = none yet
+        std::map<std::string, std::unique_ptr<IChannelModel>> paths;  // sender -> signal-only path
+        std::unique_ptr<IChannelModel> receiver;    // IF filter + level; null = none
+    };
+    ReceiverChain createReceiverChainLocked(std::string_view receiver_id) const;
+    ReceiverChain& receiverChainLocked(std::string_view receiver_id);
+    void renderReceiveLocked(const std::string& receiver_id, uint64_t start_sample, size_t count,
+                             std::vector<float>& rx);
     void maybeSetChannelEpochLocked(uint64_t start_sample, std::span<const float> samples);
     uint64_t channelSampleIndexLocked(uint64_t session_sample) const;
     void trimTxQueueLocked(StationAudioQueues& queues) const;
@@ -126,9 +146,10 @@ private:
 
     SessionConfig config_;
     RngRoot rng_root_;
-    std::map<std::string, std::unique_ptr<IChannelModel>> rx_channels_;
+    std::map<std::string, ReceiverChain> rx_channels_;
     SampleIndexedMixer mixer_;
     std::set<std::string> stations_;
+    std::set<std::string> listen_only_;
     std::map<std::string, StationAudioQueues> audio_queues_;
     // Half-duplex radios: the session sample just past each station's last non-zero transmitted
     // sample (its PTT hang and T/R recovery run from there; the mixer forgets past blocks).

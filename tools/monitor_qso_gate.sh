@@ -1,0 +1,245 @@
+#!/usr/bin/env bash
+#
+# monitor_qso_gate.sh - the monitor's mixed-audio gate (docs/MONITOR_MODE_DESIGN_2026_12_07.md).
+#
+# A gui_qso_scenario.sh QSO (ALPHA -> BRAVO, two real ultra_gui -sim stations over OTASim) with a
+# third, listen-only station (--monitor-listener: OTASim's MONITOR, its own dial, its own path from
+# each station, its own noise floor at --snr-db, never keyed), then `ultra prx --monitor` over what
+# it heard, scored against what each station decoded (its recording replayed by ultra_replay, the
+# replay corpus's reference; the JSON's live-vs-replay summary says whether the replay reproduced
+# the station's live decodes).
+#
+# Scored per direction (ALPHA->BRAVO frames are what BRAVO decodes, BRAVO->ALPHA what ALPHA does):
+# DATA and control frames, matched by the FNV-1a 64 of the frame bytes as multisets (a frame sent
+# twice and decoded twice counts twice). Not scored as frames: tone ACKs and burst descriptors (the
+# monitor reports neither), burst pad members (seq 0xFFFE, not traffic) and PINGs (no addresses:
+# counted apart, the stations' against the monitor's). A frame the monitor decoded and the receiving station did
+# not is checked against what the sender sent: the same (type, seq) decoded by the station in
+# another transmission (a resend: its burst position, hence its bytes, differ), a DATA seq the
+# sender's log says it sent, or a control frame type the sender's log says it sent (a DISCONNECT the
+# peer never decoded). Anything else is UNEXPLAINED (a false frame) and listed. A matched frame
+# the monitor attributed to the wrong sender is MISATTRIBUTED.
+#
+# Usage:
+#   tools/monitor_qso_gate.sh --out DIR [--monitor-dial HZ] [gui_qso_scenario.sh args...]
+#   tools/monitor_qso_gate.sh --score-only DIR [--tag T]   re-decode the monitor's audio of a
+#       finished run and re-score it (the stations' replays are kept: a monitor change A/Bs on the
+#       same audio)
+# Writes DIR/monitor[_T].txt (the monitor's events), DIR/monitor_score[_T].txt (the table) and
+# DIR/monitor_score[_T].env (one line per number).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# The monitor's decoder: MONITOR_GATE_ULTRA=/path/to/ultra A/Bs a monitor change on the same audio.
+ULTRA="${MONITOR_GATE_ULTRA:-$ROOT/build/ultra}"
+OUT=""
+DIAL="4.1"
+SCORE_ONLY=0
+TAG=""
+PASS=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --out) OUT="${2:?}"; shift 2 ;;
+    --monitor-dial) DIAL="${2:?}"; shift 2 ;;
+    --score-only) SCORE_ONLY=1; OUT="${2:?}"; shift 2 ;;
+    --tag) TAG="_${2:?}"; shift 2 ;;
+    -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
+    *) PASS+=("$1"); shift ;;
+  esac
+done
+[[ -n "$OUT" ]] || { echo "--out DIR is required" >&2; exit 2; }
+mkdir -p "$OUT"
+
+if [[ "$SCORE_ONLY" -eq 0 ]]; then
+  "$ROOT/tools/gui_qso_scenario.sh" ${PASS[@]+"${PASS[@]}"} --record --monitor-listener="$DIAL" \
+    --out "$OUT" >"$OUT/gate.log" 2>&1 || true
+  # The gate's exit trap stops the stations; each writes its -rec audio as it exits.
+  for _ in $(seq 1 120); do
+    pgrep -f "$ROOT/build/ultra_[g]ui" >/dev/null || break
+    sleep 1
+  done
+fi
+[[ -s "$OUT/monitor_rx.f32" ]] || { echo "no $OUT/monitor_rx.f32" >&2; exit 1; }
+
+if [[ "$SCORE_ONLY" -eq 0 || ! -s "$OUT/alpha.replay.json" || ! -s "$OUT/bravo.replay.json" ]]; then
+  "$ROOT/tools/make_replay_bundle.sh" "$OUT" --dest "$OUT/replay_bundles" >"$OUT/bundle.log" 2>&1
+  for st in alpha bravo; do
+    nice -n 5 "$ROOT/build/ultra_replay" --bundle "$OUT/replay_bundles/$st.zip" \
+      --json "$OUT/$st.replay.json" >"$OUT/$st.replay.log" 2>&1 || echo "replay of $st failed" >&2
+  done
+fi
+nice -n 5 "$ULTRA" prx --monitor "$OUT/monitor_rx.f32" >"$OUT/monitor$TAG.txt" \
+  2>"$OUT/monitor$TAG.err"
+
+python3 -I - "$OUT" "$TAG" >"$OUT/monitor_score$TAG.txt" <<'PY'
+import collections, json, os, re, sys
+
+out, tag = sys.argv[1], sys.argv[2]
+PAD_SEQ = 0xFFFE
+NOT_FRAMES = {"TONE_ACK", "TONE_NACK", "GROUP", "PING"}
+
+def station_frames(station):
+    """What `station` decoded: (type, seq, fnv) of every CRC-passing frame of its replay."""
+    path = f"{out}/{station}.replay.json"
+    frames, summary = [], {}
+    if not os.path.exists(path):
+        return frames, summary, 0
+    report = json.load(open(path, encoding="utf-8"))
+    summary = report.get("summary", {})
+    pings = sum(1 for fr in report.get("replay_frames", [])
+                if fr.get("outcome") == "frame.rx" and fr.get("frame_type") == "PING")
+    for fr in report.get("replay_frames", []):
+        if fr.get("outcome") != "frame.rx":
+            continue
+        typ = fr.get("frame_type") or "?"
+        seq = fr.get("seq")
+        if typ in NOT_FRAMES or seq == PAD_SEQ:
+            continue
+        frames.append((typ, seq, fr.get("payload_hash")))
+    return frames, summary, pings
+
+line_re = re.compile(r"^\s*(-?[\d.]+) s  (.{18})  (\S+) (\S+) -> (\S+)(.*)$")
+seq_re = re.compile(r" seq (\d+)")
+id_re = re.compile(r"id=([0-9a-f]{16})")
+monitor = []          # (direction, type, seq, fnv, line)
+names = {"ALPHA": "A", "BRAVO": "B"}
+sessions = 0
+monitor_pings = 0
+headerless = []       # a frame with an id but no v2 header (or a line this parser cannot read)
+for line in open(f"{out}/monitor{tag}.txt", encoding="utf-8", errors="replace"):
+    if re.match(r"^\s*-?[\d.]+ s  .{18}  PING", line):
+        monitor_pings += 1
+        continue
+    m = line_re.match(line.rstrip("\n"))
+    i = id_re.search(line)
+    if not m:
+        if i:
+            headerless.append(line.rstrip("\n"))
+        continue
+    typ, frm, to, rest = m.group(3), m.group(4), m.group(5).rstrip(":"), m.group(6)
+    if typ == "session":
+        if "ended:" in rest:
+            continue
+        sessions += 1
+        if sessions == 1:  # ALPHA calls BRAVO: the first session's ends name the two stations
+            names.setdefault(frm, "A")
+            names.setdefault(to.split()[0], "B")
+        continue
+    if not i:
+        continue
+    s = seq_re.search(rest)
+    seq = int(s.group(1)) if s else (0 if typ.startswith("CONNECT") else None)
+    direction = names.get(frm, "?") + names.get(to, "?")
+    monitor.append((direction, typ, seq, i.group(1), line.rstrip("\n")))
+
+def sent_data_seqs(station):
+    seqs = set()
+    path = f"{out}/{station}.log"
+    if os.path.exists(path):
+        for line in open(path, encoding="utf-8", errors="replace"):
+            mm = re.search(r"(Sent|[Rr]etransmit|[Rr]esend)\w*.* DATA seq=(\d+)", line)
+            if mm:
+                seqs.add(int(mm.group(2)))
+    return seqs
+
+def sent_control_types(station):
+    # Connection's own TX lines: "Connection: Sending DISCONNECT (20 bytes)", "Connection: TX TURNOVER".
+    types = set()
+    path = f"{out}/{station}.log"
+    if os.path.exists(path):
+        for line in open(path, encoding="utf-8", errors="replace"):
+            mm = re.search(r"Connection: (?:Sending|TX) ([A-Z][A-Z_]+)\b", line)
+            if mm and mm.group(1) != "DATA":
+                types.add(mm.group(1))
+    return types
+
+rows, env, unexplained, misattributed_lines, coverage = [], {}, [], [], []
+totals = collections.Counter()
+for direction, receiver, sender in (("AB", "bravo", "alpha"), ("BA", "alpha", "bravo")):
+    st, summary, pings = station_frames(receiver)
+    env[f"{direction}_STATION_PINGS"] = pings
+    sent = sent_data_seqs(sender)
+    sent_ctrl = sent_control_types(sender)
+    mon = [f for f in monitor if f[0] == direction]
+    for kind in ("DATA", "control"):
+        def is_kind(t):
+            return (t == "DATA") == (kind == "DATA")
+        s_c = collections.Counter(f[2] for f in st if is_kind(f[0]))
+        m_c = collections.Counter(f[3] for f in mon if is_kind(f[1]))
+        matched = sum((s_c & m_c).values())
+        missed = sum((s_c - m_c).values())
+        extra = m_c - s_c
+        st_keys = {(f[0], f[1]) for f in st}
+        resend_twin = sent_ok = unexpl = 0
+        for f in mon:
+            if not is_kind(f[1]) or extra[f[3]] <= 0:
+                continue
+            extra[f[3]] -= 1
+            if (f[1], f[2]) in st_keys:
+                resend_twin += 1
+            elif f[1] == "DATA" and f[2] in sent:
+                sent_ok += 1
+            elif f[1] != "DATA" and f[1] in sent_ctrl:
+                sent_ok += 1
+            else:
+                unexpl += 1
+                unexplained.append(f"{direction} {f[4]}")
+        # A station frame the monitor reported under the other direction.
+        wrong = collections.Counter(f[3] for f in monitor if f[0] not in (direction,) and is_kind(f[1]))
+        mis = sum((s_c & wrong).values())
+        if mis:
+            for f in monitor:
+                if f[0] != direction and f[3] in s_c and is_kind(f[1]):
+                    misattributed_lines.append(f"{direction} {f[4]}")
+        n_st, n_mon = sum(s_c.values()), sum(m_c.values())
+        rows.append((direction, kind, n_st, n_mon, matched, missed, resend_twin, sent_ok, unexpl, mis))
+        key = f"{direction}_{kind.upper()}"
+        env.update({f"{key}_STATION": n_st, f"{key}_MONITOR": n_mon, f"{key}_MATCHED": matched,
+                    f"{key}_MISSED": missed, f"{key}_MONITOR_ONLY_RESEND_TWIN": resend_twin,
+                    f"{key}_MONITOR_ONLY_SENT": sent_ok, f"{key}_UNEXPLAINED": unexpl,
+                    f"{key}_MISATTRIBUTED": mis})
+        totals["unexplained"] += unexpl
+        totals["misattributed"] += mis
+    # The sender's DATA as distinct sequence numbers: what a listener reassembling the transfer has.
+    st_seqs = {f[1] for f in st if f[0] == "DATA"}
+    mon_seqs = {f[2] for f in mon if f[1] == "DATA"}
+    env[f"{direction}_DATA_SEQS_STATION"] = len(st_seqs)
+    env[f"{direction}_DATA_SEQS_MONITOR"] = len(mon_seqs)
+    env[f"{direction}_DATA_SEQS_BOTH"] = len(st_seqs & mon_seqs)
+    if st_seqs or mon_seqs:
+        coverage.append(f"{direction} DATA seqs: station {len(st_seqs)}, monitor {len(mon_seqs)}, "
+                        f"both {len(st_seqs & mon_seqs)}; monitor lacks {sorted(st_seqs - mon_seqs)}")
+    env[f"{direction}_REPLAY_LIVE_ONLY"] = summary.get("live_only", "?")
+    env[f"{direction}_REPLAY_ONLY"] = summary.get("replay_only", "?")
+env["UNATTRIBUTED_FRAMES"] = sum(1 for f in monitor if f[0] not in ("AB", "BA")) + len(headerless)
+env["UNEXPLAINED"] = totals["unexplained"] + env["UNATTRIBUTED_FRAMES"]
+env["MISATTRIBUTED"] = totals["misattributed"]
+env["MONITOR_SESSIONS"] = sessions
+env["PINGS"] = monitor_pings
+
+print(f"{'dir':3s} {'kind':7s} {'station':>7s} {'monitor':>7s} {'matched':>7s} {'missed':>6s} "
+      f"{'resend':>6s} {'sent':>5s} {'unexpl':>6s} {'misattr':>7s}")
+for r in rows:
+    print(f"{r[0]:3s} {r[1]:7s} {r[2]:7d} {r[3]:7d} {r[4]:7d} {r[5]:6d} {r[6]:6d} {r[7]:5d} {r[8]:6d} {r[9]:7d}")
+for c in coverage:
+    print(c)
+print(f"replay vs live (live_only / replay_only): BRAVO {env['AB_REPLAY_LIVE_ONLY']}/{env['AB_REPLAY_ONLY']}"
+      f"  ALPHA {env['BA_REPLAY_LIVE_ONLY']}/{env['BA_REPLAY_ONLY']}")
+print(f"monitor sessions {sessions}, unattributed frames {env['UNATTRIBUTED_FRAMES']}, PINGs: "
+      f"monitor {monitor_pings}, BRAVO decoded {env['AB_STATION_PINGS']}, ALPHA {env['BA_STATION_PINGS']}")
+for u in unexplained:
+    print("UNEXPLAINED", u)
+for f in monitor:
+    if f[0] not in ("AB", "BA"):
+        print("UNATTRIBUTED", f[4])
+for u in headerless:
+    print("UNATTRIBUTED", u)
+for u in misattributed_lines:
+    print("MISATTRIBUTED", u)
+with open(f"{out}/monitor_score{tag}.env", "w") as f:
+    for k, v in env.items():
+        f.write(f"MONITOR_{k}={v}\n")
+PY
+cat "$OUT/monitor_score$TAG.txt"
+grep -E '^(RESULT|REASON|ACTUAL_DATA_MODE|GOODPUT_BPS|ELAPSED_SEC)=' "$OUT/summary.env" 2>/dev/null | tr '\n' ' '
+echo

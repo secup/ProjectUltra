@@ -517,6 +517,12 @@ public:
         cfo_tracker_.store(cfo_hz);
         cfo_tracker_.setSessionReference(cfo_hz);
     }
+    // The session CFO state, to put back (a monitor's direction receiver after the other station's
+    // transmission: sync::CFOTracker::State).
+    sync::CFOTracker::State cfoTrackerState() const { return cfo_tracker_.state(); }
+    void restoreCfoTrackerState(const sync::CFOTracker::State& state) {
+        cfo_tracker_.restore(state);
+    }
 
     // Outcome-side CFO contract probe: a CRC/LDPC-valid connected control-first
     // OFDM frame must restore this certificate after a 0/N group revoked it.

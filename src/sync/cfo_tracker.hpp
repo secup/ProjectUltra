@@ -248,6 +248,56 @@ public:
         adoptStepLocked(cfo_hz, std::numeric_limits<float>::quiet_NaN());
     }
 
+    // The whole session CFO state - tracked value, certificate, session reference and its chirp
+    // readings, a reading waiting to confirm a step - to put back later. A monitor's direction
+    // receiver hears the other end of the session too, whose chirps would vote for this one's
+    // session reference and could step it (INV-CFO-007); a station's own receiver never hears
+    // them (it is deaf while it transmits). MonitorStation restores the state its receiver had
+    // after its own sender's last decoded frame (docs/MONITOR_MODE_DESIGN_2026_12_07.md).
+    static constexpr int kChirpPoolSize = 5;
+    struct State {
+        float cfo = 0.0f;
+        bool pilot_seeded = false;
+        bool established = false;
+        float certified_cfo = 0.0f;
+        bool has_certified = false;
+        float session_reference_cfo = 0.0f;
+        bool has_session_reference = false;
+        std::array<float, kChirpPoolSize> chirp_pool{};
+        int chirp_count = 0;
+        int chirp_head = 0;
+        float pending_step_cfo = std::numeric_limits<float>::quiet_NaN();
+    };
+    State state() const {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        State s;
+        s.cfo = cfo_.load();
+        s.pilot_seeded = pilot_seeded_.load();
+        s.established = established_.load();
+        s.certified_cfo = certified_cfo_.load();
+        s.has_certified = has_certified_.load();
+        s.session_reference_cfo = session_reference_cfo_.load();
+        s.has_session_reference = has_session_reference_.load();
+        s.chirp_pool = chirp_pool_;
+        s.chirp_count = chirp_count_;
+        s.chirp_head = chirp_head_;
+        s.pending_step_cfo = pending_step_cfo_;
+        return s;
+    }
+    void restore(const State& s) {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        cfo_.store(s.cfo);
+        pilot_seeded_.store(s.pilot_seeded);
+        established_.store(s.established);
+        certified_cfo_.store(s.certified_cfo);
+        has_certified_.store(s.has_certified);
+        session_reference_cfo_.store(s.session_reference_cfo);
+        has_session_reference_.store(s.has_session_reference);
+        chirp_pool_ = s.chirp_pool;
+        chirp_count_ = s.chirp_count;
+        chirp_head_ = s.chirp_head;
+        pending_step_cfo_ = s.pending_step_cfo;
+    }
     // Reset to 0 for a new connection / mode change (clears the pilot-refined mark).
     void reset() {
         std::lock_guard<std::mutex> lock(state_mutex_);
@@ -372,7 +422,6 @@ private:
     std::atomic<float> session_reference_cfo_{0.0f};  // handshake dual-chirp CFO
     std::atomic<bool> has_session_reference_{false};
     // The session's trusted chirp readings, newest at chirp_head_ - 1 (under state_mutex_).
-    static constexpr int kChirpPoolSize = 5;
     std::array<float, kChirpPoolSize> chirp_pool_{};
     int chirp_count_ = 0;
     int chirp_head_ = 0;
