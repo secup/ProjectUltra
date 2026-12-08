@@ -109,6 +109,7 @@ elsewhere (unchanged).
 **Verification.** CTest `TNCServer` (two new cases: a held port refuses a second server - fails without the fix on
 Windows; a restarted server rebinds at once). Real mail client: two back-to-back sessions, each with a new TNC on
 8300/8302, both delivered.
+
 ## 2026-12-08: The TNC reports the session SNR to its host (BUG-TNC-SN-NEVER-POSTED, fixed)
 
 **What was broken.** A host on `ultra_tnc` never received an `SN` line: no code called `postModemSNR` (BITRATE and
@@ -125,6 +126,7 @@ close; `getCurrentSNR_db` (the `SN` query) answers the reported value inside a s
 **Verification.** CTests `TNCBridge`, `TNCSession` (new cases; "CHAT OFF suppresses later SNR events" became "CHAT OFF
 leaves SNR events on"). Real mail client on Windows over OTASim, AWGN, 7.3 Hz CFO, seed 42: gate kept 0.0 dB (0 SN
 lines); fixed 17.2/17.8 dB at a 20 dB dial, 8.3/8.4 dB at 10 dB, transfers PASS.
+
 ## 2026-12-08: test: MonitorTraffic's one-save-at-a-time check raced its own save (CI flake)
 
 **What was broken.** `test_monitor_traffic.cpp` `testLogFile` checked `!start(second) || !busy()`. A first save
@@ -208,6 +210,7 @@ the old staircase (`symbolMsForSNR`), so these cases hear every ACK on either de
 the faster rungs the new detector now carries is the follow-up that turns the margin into airtime.
 
 ---
+
 ## 2026-12-08: The encoder applies a control-bandwidth change on the thread that encodes (BUG-ENCODER-CONTROL-REBUILD-UAF, fixed)
 
 **What was broken.** A control-bandwidth change rebuilt the encoder's control waveform on the asking thread while

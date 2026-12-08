@@ -1093,6 +1093,7 @@ the modem after the disconnect and deferred ACKs by its own rule (BUG-TNC-STATIO
 **Enforced by:** CTest `UltraGuiOtaClient` (source guard: StationCore registers each owned callback;
 neither `app.cpp` nor `tools/ultra_tnc.cpp` does), `TncScenario*`, `tools/gui_tnc_scenario.py` (the
 mixed pair).
+
 ### INV-HANDSHAKE-HALFOPEN-001: a half-open responder reads both handshake framings and replays its CONNECT_ACK once per transmission (2026-12-06)
 
 **Rule:** the connected wide-OFDM decoder's half-open CONNECT fallback tries the span as the fixed DBPSK

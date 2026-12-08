@@ -59,6 +59,7 @@ sessions back to back, each starting a new `ultra_tnc` on 8300 / 8302: both conn
 on 8300-8303. Repro: two `ultra_tnc --sim-audio ... --port 18400` against one `ota_simulator serve`. Not changed:
 OTASim's UDP audio socket (`audio_plane.cpp`) sets `SO_REUSEADDR` the same way - a developer tool, and the gates bind
 port 0.
+
 ### BUG-TNC-SN-NEVER-POSTED (FIXED 2026-12-08; found driving a Windows mail client over `ultra_tnc`) — P2 (TNC host interface): the host never heard an SN line, so a client's session SNR read 0.0 dB
 A mail client in P2P mode over `ultra_tnc` showed "Average SNR: 0.0 dB" on every session (AWGN / Good / Moderate / Poor 5-15 dB, 4 and 20 KB). Two gaps, either one
 enough: (1) nothing called `TNCBridgeEventSink::postModemSNR` - the
@@ -77,6 +78,7 @@ session's reported value. Real client, AWGN with 7.3 Hz CFO, 4 KB attachment, se
 0 SN lines, client 0.0 dB; gate removed - 20 dB dial: 9 / 11 SN lines (13.2-19.5 dB), client Average SNR 17.2 / 17.8 dB;
 10 dB dial: 8 / 9 lines (4.1-9.9), client 8.3 / 8.4 dB; all three transfers PASS byte-exact. CTests `TNCBridge` ("operator
 SNR reaches the host as SN while CONNECTED...") and `TNCSession` ("SNR event emits while CONNECTED without CHAT ON").
+
 ### BUG-TONE-ACK-CROSS-RUNG-ALIAS (FIXED 2026-12-08; found measuring the noise-reference fix) — P2 (silent false ACK): a slower tone ACK read at a faster rung passed as a valid ACK
 The Costas sweep scored a preamble by the energy at the pattern's tones only, so a slower ACK read at a faster
 rung (at most three distinct tones under the four preamble reads) cleared any noise-referenced floor, and 1 in
@@ -99,6 +101,7 @@ its preamble's far unlit tones; INV-TONE-ACK-004). **Verified:** monitor bench, 
 26.5 -> 88.5 %, 50 ms -8 dB 37.5 -> 94 %, 100 ms -10 dB 63.7 -> 98.8 %, 200 ms -14 dB 51.7 -> 93.3 %, Good and
 Moderate +4..+12 points at the edges; CTest `noise_reference_ignores_the_ack` (within 7 % of the injected noise
 with the ACK at either end of the tail window). See the CHANGELOG entry of 2026-12-08.
+
 ### BUG-ENCODER-CONTROL-REBUILD-UAF (FIXED 2026-12-08; whole-codebase audit, threading) — P2 (crash): the control waveform was rebuilt on one thread while another encoded a PONG with it
 `ModemEngine::applyControlBandwidth` called `StreamingEncoder::setNarrowbandControl`, which replaces the
 `control_waveform_` unique_ptr (and, in MC-DPSK mode, `waveform_`) under `control_bandwidth_mutex_` only; the
