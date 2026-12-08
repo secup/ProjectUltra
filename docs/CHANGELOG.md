@@ -13,6 +13,17 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: test: MonitorTraffic's one-save-at-a-time check raced its own save (CI flake)
+
+**What was broken.** `test_monitor_traffic.cpp` `testLogFile` checked `!start(second) || !busy()`. A first save
+that finished before the second `start()` let the second one in (correctly), and `busy()` then read the SECOND
+save: the check failed on a fast runner (main 937d79db, push run 48096228417, Test (linux), passed on the same
+SHA in run 48084365385). **Changed.** The check is now the contract itself: a second start is refused while the
+first runs, and accepted only once it has finished - then the first file is already whole (read back and
+compared). Deterministic whatever the write takes. No production change. **Verified:** CTest MonitorTraffic.
+
+---
+
 ## 2026-12-08: A tone-ACK candidate is judged against its own noise, and its preamble must decide its own tones (BUG-TONE-ACK-NOISE-REF-CONTAMINATED, BUG-TONE-ACK-CROSS-RUNG-ALIAS, fixed)
 
 **What was broken.**

@@ -732,7 +732,17 @@ void testLogFile() {
     const auto start_us = std::chrono::duration_cast<std::chrono::microseconds>(
                               std::chrono::steady_clock::now() - t0).count();
     check(started, "a save starts");
-    check(!file.start(dir.string(), "other.txt", "x") || !file.busy(),
+    // A second start is refused while the first runs, and accepted only once it has finished - then
+    // the first file is already whole. (Was `!start || !busy()`: a first save that finished before
+    // the second start let the second one in, and busy() then read the SECOND save: a Linux CI flake.)
+    const bool second_started = file.start(dir.string(), "other.txt", "x");
+    bool first_whole = false;
+    if (second_started) {
+        std::ifstream first(dir / "log.txt", std::ios::binary);
+        const std::string got((std::istreambuf_iterator<char>(first)), std::istreambuf_iterator<char>());
+        first_whole = got == text;
+    }
+    check(!second_started || first_whole,
           "one save at a time (a second start while the first runs is refused)");
     std::optional<MonitorLogFile::Result> r;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
