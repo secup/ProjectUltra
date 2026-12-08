@@ -1285,7 +1285,8 @@ void Connection::handleDataPayload(const Bytes& payload, bool more_data,
     // frame and cut out of the object (BUG-FRAGMENT-ROUTED-AS-FILE: ~1 % of binary fragments).
     const bool mid_object = rx_reassembly_active_ &&
                             file_transfer_.getState() != FileTransferState::RECEIVING;
-    if (!binary_payload && !mid_object && file_transfer_.processPayload(payload, more_data)) {
+    if (!binary_payload && !mid_object && file_transfer_.processPayload(payload, more_data,
+                                                                    !arq_.lastRxWasBelowWindowSalvage())) {
         LOG_MODEM(DEBUG, "Connection: Processed file transfer payload (%zu bytes)",
                   payload.size());
         return;

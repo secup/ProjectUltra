@@ -444,6 +444,37 @@ connected and file-received sinks); `src/tnc/tnc_session.cpp`, `src/tnc/tnc_brid
 SAVE budget); `src/main.cpp` (prx); `src/diagnostics/redaction.cpp` (`jsonEscape`); the monitor
 (INV-MONITOR-INTERCEPT-001).
 
+
+---
+
+### INV-FILE-START-ORDER-001: only an in-order FILE_START opens or switches a file receive (2026-12-08)
+
+**Rule:** the sender runs one file transfer at a time, so a FILE_START in the ARQ's in-order delivery is the
+sender's own statement that what it sent before is over. A receiver RECEIVING X that is delivered, in order, the
+FILE_START of an unfinished Y != X reports X cancelled, records X finished (its late frames dropped, its START
+never reopens) and opens Y; chunks of Y that arrived first stay staged for it. Decided by delivery order, never by
+id order (ids wrap at 255). A FILE_START outside the in-order delivery - the below-window salvage
+(`SelectiveRepeatARQ::salvageBelowWindowFileFrame`, flagged by `lastRxWasBelowWindowSalvage()`) - never opens or
+switches a receive: it can only repeat the active transfer's START on a re-grid (BUG-ARQ-SEQ-COLLISION).
+
+**Why:** the receiver used to ignore every FILE_START while RECEIVING. When the sender's single FILE_CANCEL was
+lost, the next file's frames were all ACKed and dropped: the sender reported it sent, the receiver never got it
+(BUG-FILE-LOST-CANCEL-DROPS-NEXT). FILE_CANCEL is now an early notice; correctness does not depend on it.
+
+**Depends on - the sender's completion gate:** a transfer X that COMPLETES is never declared done while ARQ frames
+are in flight (`FileTransferController::maybeCompleteSend`, `src/protocol/file_transfer.cpp:243`, the gate installed
+at `src/protocol/connection.cpp:153`: `arq_.getTxInFlightBytes() == 0`), so the next transfer's FILE_START is only
+ever sent after every frame of X was ACKed - received. That is what makes the switch safe against the era-change
+salvage (`discardRxStateForEpochAdoption`), which delivers buffered slots ahead of a hole: it can deliver Y's START
+before frames in a hole, but those can never be frames of a completed X. (A cancelled X is abandoned by its sender:
+frames of it still in a hole are dropped as a finished transfer's, which is the intended outcome.) Removing or
+weakening that gate makes this switch abandon a completed transfer's last frames - change both together.
+
+**Where:** `FileTransferController::processFileStart` / `abandonRxForNewerTransfer` / `processFileData`
+(`src/protocol/file_transfer.cpp`); `Connection::handleDataPayload` (`connection_handlers.cpp`).
+Tests: `FileTransferController` (lost cancel, abandoned transfer stays closed, salvaged START never switches,
+chunks before the START survive the switch), `Protocol` ("Next file after a lost sender FILE_CANCEL is received"),
+`SelectiveRepeat` ("Below-window FILE frames salvaged", unchanged).
 ---
 
 ### INV-MONITOR-SEED-001: A monitor shows a frame it decoded without the session's addresses only on a confirmed seed (2026-12-07)

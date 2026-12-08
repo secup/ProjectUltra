@@ -692,6 +692,135 @@ void test_compressed_final_seen_only_on_a_covered_resend_finalizes() {
           "a covered FINAL resend must finalize the complete compressed file");
 }
 
+// Audit 2026-12-08: the sender cancels a transfer and its single FILE_CANCEL is lost; the receiver
+// is still RECEIVING the cancelled transfer when the sender's next one arrives. Transfer ids make
+// "the newer transfer wins" - the next one must be received.
+void test_next_transfer_after_a_lost_cancel_is_received() {
+    TransferDirs dirs("ultra_file_transfer_lost_cancel_test");
+    CHECK(dirs.ready, "create temp directories");
+    const Bytes first = makeIncompressiblePayload(2000);
+    Bytes second = makeIncompressiblePayload(1500);
+    for (auto& b : second) b = static_cast<uint8_t>(b ^ 0x3C);
+    const auto first_path = dirs.tx_dir / "first.bin";
+    const auto second_path = dirs.tx_dir / "second.bin";
+    CHECK(writeFile(first_path, first) && writeFile(second_path, second), "write sources");
+
+    FileTransferController tx;
+    tx.setMaxChunkPayload(312);
+    FileTransferController rx;
+    rx.setReceiveDirectory(dirs.rx_dir.string());
+    std::vector<std::pair<bool, std::string>> received;
+    rx.setReceivedCallback([&](const std::string& path, bool ok, const std::string&) {
+        received.emplace_back(ok, path);
+    });
+
+    CHECK(tx.startSend(first_path.string()), "start the first transfer");
+    const auto a = collectChunks(tx);
+    CHECK(a.size() >= 3, "the first transfer spans several chunks");
+    rx.processPayload(a[0].payload, a[0].more_data);  // FILE_START
+    rx.processPayload(a[1].payload, a[1].more_data);  // one FILE_DATA
+    CHECK(rx.getState() == FileTransferState::RECEIVING, "the receiver is receiving the first");
+    tx.cancel();  // the FILE_CANCEL is lost: rx is never told
+
+    CHECK(tx.startSend(second_path.string()), "start the second transfer");
+    const auto b = collectChunks(tx);
+    for (const auto& c : b) rx.processPayload(c.payload, c.more_data);
+    CHECK(received.size() == 2 && !received[0].first,
+          "the cancelled transfer is reported failed when the next one starts");
+    CHECK(received[1].first, "the next transfer after a lost cancel must be received");
+    CHECK(readFile(received[1].second) == second, "the next transfer is exact");
+}
+
+// BUG-FILE-LOST-CANCEL-DROPS-NEXT guards: once the next transfer opened, the abandoned one's
+// START (even in order) never reopens and its late chunks never reach the next one; a FILE_START
+// out of the in-order delivery (below-window salvage) never opens or switches a receive.
+void test_abandoned_transfer_stays_closed_and_salvaged_start_never_switches() {
+    TransferDirs dirs("ultra_file_transfer_abandon_guard_test");
+    CHECK(dirs.ready, "create temp directories");
+    const Bytes first = makeIncompressiblePayload(2000);
+    Bytes second = makeIncompressiblePayload(1500);
+    for (auto& b : second) b = static_cast<uint8_t>(b ^ 0x77);
+    const auto first_path = dirs.tx_dir / "first.bin";
+    const auto second_path = dirs.tx_dir / "second.bin";
+    CHECK(writeFile(first_path, first) && writeFile(second_path, second), "write sources");
+
+    FileTransferController tx;
+    tx.setMaxChunkPayload(312);
+    FileTransferController rx;
+    rx.setReceiveDirectory(dirs.rx_dir.string());
+    std::vector<std::pair<bool, std::string>> received;
+    rx.setReceivedCallback([&](const std::string& path, bool ok, const std::string&) {
+        received.emplace_back(ok, path);
+    });
+
+    CHECK(tx.startSend(first_path.string()), "start the first transfer");
+    const auto a = collectChunks(tx);
+    rx.processPayload(a[0].payload, a[0].more_data);
+    rx.processPayload(a[1].payload, a[1].more_data);
+    tx.cancel();
+    CHECK(tx.startSend(second_path.string()), "start the second transfer");
+    const auto b = collectChunks(tx);
+
+    // A salvaged (out-of-order) START of the second never switches the receive.
+    rx.processPayload(b[0].payload, b[0].more_data, /*in_order=*/false);
+    CHECK(rx.getState() == FileTransferState::RECEIVING && received.empty(),
+          "a below-window salvaged FILE_START must not abandon the active receive");
+
+    // In order: the second opens, the first is reported cancelled.
+    rx.processPayload(b[0].payload, b[0].more_data);
+    CHECK(received.size() == 1 && !received[0].first, "the abandoned first is reported failed");
+    // The first's START again (in order) and its late chunks: never reopened, never mixed in.
+    rx.processPayload(a[0].payload, a[0].more_data);
+    for (size_t i = 1; i < a.size(); ++i) rx.processPayload(a[i].payload, a[i].more_data);
+    for (size_t i = 1; i < b.size(); ++i) rx.processPayload(b[i].payload, b[i].more_data);
+    CHECK(received.size() == 2 && received[1].first, "the second completes with its CRC");
+    CHECK(readFile(received[1].second) == second, "the second is exact");
+    CHECK(rx.getState() != FileTransferState::RECEIVING, "the first never reopened");
+
+    // A salvaged START never opens a receive from idle either.
+    FileTransferController idle_rx;
+    idle_rx.setReceiveDirectory(dirs.rx_dir.string());
+    idle_rx.processPayload(b[0].payload, b[0].more_data, /*in_order=*/false);
+    CHECK(idle_rx.getState() != FileTransferState::RECEIVING,
+          "a below-window salvaged FILE_START must not open a receive");
+}
+
+// The next transfer's chunks can reach the receiver before its FILE_START (an era change
+// salvages frames buffered ahead of the hole holding the START): staged, then drained.
+void test_next_transfer_chunks_before_its_start_survive_the_switch() {
+    TransferDirs dirs("ultra_file_transfer_switch_staging_test");
+    CHECK(dirs.ready, "create temp directories");
+    const Bytes first = makeIncompressiblePayload(2000);
+    Bytes second = makeIncompressiblePayload(1500);
+    for (auto& b : second) b = static_cast<uint8_t>(b ^ 0x11);
+    const auto first_path = dirs.tx_dir / "first.bin";
+    const auto second_path = dirs.tx_dir / "second.bin";
+    CHECK(writeFile(first_path, first) && writeFile(second_path, second), "write sources");
+
+    FileTransferController tx;
+    tx.setMaxChunkPayload(312);
+    FileTransferController rx;
+    rx.setReceiveDirectory(dirs.rx_dir.string());
+    std::vector<std::pair<bool, std::string>> received;
+    rx.setReceivedCallback([&](const std::string& path, bool ok, const std::string&) {
+        received.emplace_back(ok, path);
+    });
+    CHECK(tx.startSend(first_path.string()), "start the first transfer");
+    const auto a = collectChunks(tx);
+    rx.processPayload(a[0].payload, a[0].more_data);
+    rx.processPayload(a[1].payload, a[1].more_data);
+    tx.cancel();
+    CHECK(tx.startSend(second_path.string()), "start the second transfer");
+    const auto b = collectChunks(tx);
+    CHECK(b.size() >= 3, "the second spans several chunks");
+    for (size_t i = 2; i < b.size(); ++i) rx.processPayload(b[i].payload, b[i].more_data);
+    rx.processPayload(b[0].payload, b[0].more_data);  // its START
+    rx.processPayload(b[1].payload, b[1].more_data);  // the hole
+    CHECK(received.size() == 2 && received[1].first,
+          "the second completes from chunks staged before its START");
+    CHECK(readFile(received[1].second) == second, "the second is exact");
+}
+
 int main() {
     test_failure_callback_can_start_next_file_without_outer_reset_wiping_it();
     test_success_callback_can_start_next_file_without_outer_reset_wiping_it();
@@ -704,6 +833,9 @@ int main() {
     test_receiver_merges_straddling_resend_and_drains_covered_buffered();
     test_late_frames_of_a_finished_transfer_never_reach_the_next();
     test_compressed_final_seen_only_on_a_covered_resend_finalizes();
+    test_next_transfer_after_a_lost_cancel_is_received();
+    test_abandoned_transfer_stays_closed_and_salvaged_start_never_switches();
+    test_next_transfer_chunks_before_its_start_survive_the_switch();
 
     if (tests_failed != 0) {
         std::cout << "FileTransferController: " << (tests_run - tests_failed)

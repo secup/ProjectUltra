@@ -120,6 +120,10 @@ public:
     bool lastRxHadMoreData() const { return last_rx_more_data_; }
     uint8_t lastRxFlags() const { return last_rx_flags_; }
     v2::FrameType lastRxFrameType() const { return last_rx_frame_type_; }
+    // True only inside the data callback of a below-window FILE salvage (salvageBelowWindowFileFrame):
+    // that frame is not in the in-order delivery, so it never opens or switches a file receive
+    // (INV-FILE-START-ORDER-001).
+    bool lastRxWasBelowWindowSalvage() const { return rx_below_window_salvage_; }
 
     // §RETX-PACING (docs/RETX_PACING_DESIGN_2026_07_03.md §1.1): forward progress of the
     // most recent FRESH ack processed by handleAckFrame = (frames retired by the cumulative
@@ -520,6 +524,7 @@ private:
     bool last_rx_more_data_ = false;
     uint8_t last_rx_flags_ = 0;
     v2::FrameType last_rx_frame_type_ = v2::FrameType::DATA;
+    bool rx_below_window_salvage_ = false;
     bool rx_final_delivered_since_sack_ = false;
     // Burst-aware ack (transport merge): while true, handleDataFrame suppresses the
     // per-frame ack decision; endGroupReceiveAndAck() emits one ack for the group.

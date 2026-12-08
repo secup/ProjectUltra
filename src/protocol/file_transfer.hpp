@@ -200,7 +200,10 @@ public:
     // Process received DATA payload (already stripped of frame header).
     // Returns true if this was a file transfer frame (vs text message).
     // more_data indicates if MORE_DATA flag was set on the frame.
-    bool processPayload(const Bytes& payload, bool more_data);
+    // in_order: the frame came in the ARQ's in-order delivery. A below-window salvage
+    // (SelectiveRepeatARQ::salvageBelowWindowFileFrame) passes false: such a FILE_START never opens
+    // or switches a receive (INV-FILE-START-ORDER-001).
+    bool processPayload(const Bytes& payload, bool more_data, bool in_order = true);
 
     // Set directory for received files
     void setReceiveDirectory(const std::string& dir);
@@ -331,7 +334,10 @@ private:
     // Helpers
     Bytes buildMetadataPayload();
     Bytes buildDataPayload();
-    bool processFileStart(const Bytes& payload);
+    bool processFileStart(const Bytes& payload, bool in_order);
+    // The sender started another transfer while this one was being received (its FILE_CANCEL
+    // lost): report this one cancelled, record it finished, keep what is staged for the next.
+    void abandonRxForNewerTransfer();
     bool processFileData(const Bytes& payload, bool more_data);
     void drainPendingChunks();  // overlap-aware: covered entries drop, straddlers tail-append
     void checkAndFinalizeReceive();  // CRC-check + write + callback once data is complete

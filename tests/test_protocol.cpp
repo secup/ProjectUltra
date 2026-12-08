@@ -300,6 +300,7 @@ public:
 
     int getTxCountA() const { return tx_count_a_; }
     int getFileCancelCountA() const { return file_cancel_count_a_; }
+    void dropNextFileCancelAToB() { drop_next_file_cancel_a_to_b_ = true; }
     int getFileCancelCountB() const { return file_cancel_count_b_; }
     int getDisconnectCountA() const { return disconnect_count_a_; }
     int getDisconnectCountB() const { return disconnect_count_b_; }
@@ -1834,6 +1835,65 @@ bool test_file_transfer_receiver_cancel_propagates_and_frees_link() {
     return true;
 }
 
+// Audit 2026-12-08: the sender cancels and its FILE_CANCEL is lost on the air. The receiver is
+// still receiving the cancelled transfer when the sender's next file arrives: the next file must
+// reach the receiver, never be reported sent while the receiver drops it.
+bool test_file_transfer_next_file_after_lost_sender_cancel() {
+    TEST("Next file after a lost sender FILE_CANCEL is received");
+
+    ConnectionConfig config;
+    config.auto_accept = true;
+    config.arq.ack_timeout_ms = 200;
+    ProtocolEngine stationA(config);
+    ProtocolEngine stationB(config);
+    stationA.setLocalCallsign("W1ABC");
+    stationB.setLocalCallsign("K2DEF");
+
+    ultra::test::TempDir temp_dir("ultra_protocol_lost_cancel_test");
+    if (!temp_dir.valid()) FAIL("Could not create temp test directory");
+    const auto& test_dir = temp_dir.path();
+    std::string first = createPseudoRandomTestFile(test_dir, "first.bin", 32768);
+    std::string second = createPseudoRandomTestFile(test_dir, "second.bin", 4000);
+    if (first.empty() || second.empty()) FAIL("Could not create test files");
+    std::string rx_dir = (test_dir / "rx").string();
+    std::filesystem::create_directories(rx_dir);
+    stationB.setReceiveDirectory(rx_dir);
+
+    bool receive_started = false;
+    int sent_ok = 0;
+    int received_ok = 0;
+    stationB.setFileProgressCallback([&](const FileTransferProgress& p) {
+        if (!p.is_sending && p.total_bytes > 0) receive_started = true;
+    });
+    stationB.setFileReceivedCallback([&](const std::string&, bool success, const std::string&) {
+        if (success) ++received_ok;
+    });
+    stationA.setFileSentCallback([&](bool success, const std::string&) {
+        if (success) ++sent_ok;
+    });
+
+    SimulatedChannel channel(stationA, stationB);
+    stationA.connect("K2DEF");
+    channel.run(30, 100);
+    if (!stationA.isConnected() || !stationB.isConnected()) FAIL("Connection not established");
+    if (!stationA.sendFile(first)) FAIL("A sendFile(first) returned false");
+    for (int i = 0; i < 400 && !receive_started; i++) channel.run(1, 50);
+    if (!receive_started) FAIL("B did not start receiving the first file");
+
+    channel.dropNextFileCancelAToB();
+    stationA.cancelFileTransfer();
+    channel.run(100, 50);  // the sender's cancel guard passes
+    if (!stationA.sendFile(second)) FAIL("A sendFile(second) returned false");
+    for (int i = 0; i < 2400 && (sent_ok == 0 || received_ok == 0); i++) channel.run(1, 50);
+
+    std::cout << "[sent_ok=" << sent_ok << " received_ok=" << received_ok
+              << " cancels_tx=" << channel.getFileCancelCountA() << "] ";
+    if (sent_ok > 0 && received_ok == 0) FAIL("A reported the second file sent; B never received it");
+    if (received_ok == 0) FAIL("B never received the second file");
+    PASS();
+    return true;
+}
+
 bool test_file_transfer_sender_cancel_propagates_and_frees_link() {
     TEST("Sender file cancel propagates and frees link");
 
@@ -1978,6 +2038,7 @@ int main() {
     // transfer itself is gated on the faithful GUI/OTASim path (gui_qso_scenario.sh).
     test_file_transfer_receiver_cancel_propagates_and_frees_link();
     test_file_transfer_sender_cancel_propagates_and_frees_link();
+    test_file_transfer_next_file_after_lost_sender_cancel();
 
     std::cout << "\nCompression Tests:\n";
     test_compression_basic();

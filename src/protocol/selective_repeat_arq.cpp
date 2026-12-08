@@ -940,9 +940,14 @@ void SelectiveRepeatARQ::salvageBelowWindowFileFrame(const v2::DataFrame& frame,
         // Flags/more_data were already latched from THIS frame at handleDataFrame entry;
         // latch the type too (it is otherwise only set on in-order delivery).
         last_rx_frame_type_ = frame.type;
+        // Out of the in-order delivery: the file layer must not let this FILE_START open or
+        // switch a receive (INV-FILE-START-ORDER-001; the salvage itself is belt-and-braces since
+        // the move-epoch runs unconditionally, 2026-11-29).
+        rx_below_window_salvage_ = true;
         if (on_data_received_) {
             on_data_received_(frame.payload);
         }
+        rx_below_window_salvage_ = false;
     }
 }
 

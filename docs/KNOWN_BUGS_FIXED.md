@@ -81,6 +81,21 @@ its preamble's far unlit tones; INV-TONE-ACK-004). **Verified:** monitor bench, 
 26.5 -> 88.5 %, 50 ms -8 dB 37.5 -> 94 %, 100 ms -10 dB 63.7 -> 98.8 %, 200 ms -14 dB 51.7 -> 93.3 %, Good and
 Moderate +4..+12 points at the edges; CTest `noise_reference_ignores_the_ack` (within 7 % of the injected noise
 with the ACK at either end of the tail window). See the CHANGELOG entry of 2026-12-08.
+### BUG-FILE-LOST-CANCEL-DROPS-NEXT (FIXED 2026-12-08; whole-codebase audit) — P1 (file transfer): after a lost sender FILE_CANCEL the next file was reported sent and never received
+The receiver ignored every FILE_START while RECEIVING (`file_transfer.cpp` processFileStart returned before the id
+check) and dropped chunks of another transfer id (still ACKed by the ARQ). The sender's cancel is one FILE_CANCEL:
+its reassertion (`armFileCancelReassertion`) fires only on stale DATA from the peer, which a file receiver never
+sends, and the next `sendFile` waits only for the local cancel guard. With that one frame lost, the receiver stayed
+RECEIVING the cancelled transfer; every frame of the next one was ACKed and dropped; the sender reported it sent.
+Proof (before the fix): CTest `Protocol` "Next file after a lost sender FILE_CANCEL is received" (SimulatedChannel
+drops the FILE_CANCEL): `sent_ok=1 received_ok=0 cancels_tx=1`; `FileTransferController` reproduces it.
+**FIXED (INV-FILE-START-ORDER-001):** an in-order FILE_START of an unfinished other transfer ends the one being
+received (reported cancelled, recorded finished) and opens the new one; chunks of the new one that arrived first are
+staged, not dropped. A FILE_START from the below-window salvage never opens or switches a receive
+(`SelectiveRepeatARQ::lastRxWasBelowWindowSalvage`). No timer re-send of FILE_CANCEL: on a half-duplex link every
+extra key-down costs a turn. Tests pass: the protocol case (`received_ok=1`), four `FileTransferController` cases, the
+unchanged `SelectiveRepeat` below-window salvage case. Left open: BUG-FILE-LOST-CANCEL-RECEIVER-STUCK (no next file).
+
 ### BUG-TNC-PENDING-POP-AFTER-CLOSE (FIXED 2026-12-08; whole-codebase audit, threading) — P2 (TNC, crash): SENDMSG / SENDFILE popped an empty pending list when the session ended inside the call
 `TNCBridge::sendMessage` / `sendNamedFile` and `RealProtocolEnginePort::sendFileOfKind` (`src/tnc/tnc_bridge.cpp`) push
 their pending entry under the bridge's lock, call the engine unlocked, and `pop_back()` on refusal. The engine call

@@ -1,6 +1,6 @@
 # Known Bugs
 
-Last updated: 2026-12-07
+Last updated: 2026-12-08
 
 ## Purpose
 Track only currently relevant issues that can affect reliability, throughput, or release quality.
@@ -19,7 +19,7 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 | P | entries |
 |---|---|
 | P1 | none |
-| P2 | BUG-TURN-TOKEN-LOST-IN-FADES, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
+| P2 | BUG-FILE-LOST-CANCEL-RECEIVER-STUCK, BUG-TURN-TOKEN-LOST-IN-FADES, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
 | P3 | every other entry below |
 | P4 | "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK, BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED |
 
@@ -32,6 +32,18 @@ gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3); from file interception: BUG-MONITOR-INTER
 monitor's own path, not a defect). Added 2026-12-08: BUG-TONE-ACK-ERRORED-CRC-PASS (P2, NEEDS MEASUREMENT). Fixed 2026-12-08 (`docs/KNOWN_BUGS_FIXED.md`): BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION.
+
+### BUG-FILE-LOST-CANCEL-RECEIVER-STUCK (open, 2026-12-08; whole-codebase audit) — P2: a lost sender FILE_CANCEL with no next file leaves the receiver RECEIVING, and its own sends never get the turn
+The sender's single FILE_CANCEL (no timer re-send: `armFileCancelReassertion` re-asserts only on stale peer DATA,
+`connection_arq.cpp:548`) is lost and the sender sends no further file. The receiver stays RECEIVING the cancelled
+transfer until the session ends (`connection_session.cpp:451` / `:1167`); `file_transfer_.isBusy()` keeps
+`shouldRequestDataTurnOnAck` and `sendTurnRequestIfNeeded` (`connection_data.cpp:525`, `:631`) from asking for the
+turn, so its own queued data waits. MEASURED (CTest `Protocol` harness, SimulatedChannel dropping the FILE_CANCEL,
+a 32 KB file cancelled mid-transfer, then B `sendMessage`): B's message never reached A in 120 s, and B's host got no
+failure report for the cancelled file. A next file from the sender clears it (BUG-FILE-LOST-CANCEL-DROPS-NEXT,
+fixed: INV-FILE-START-ORDER-001). Fix not chosen: a timer re-send of FILE_CANCEL costs a turn per key-down on a
+half-duplex link; candidates are the receiver ending a receive the peer has stopped feeding while it holds the turn
+or keeps sending other traffic, or the cancel riding the next ACK/turn exchange.
 
 ### BUG-MONITOR-MCDPSK-NO-JOIN (open, 2026-12-07; the monitor's mid-QSO gate) — P3 (monitor): an MC-DPSK session is joined only by a frame that names the pair
 A monitor that tunes in on an MC-DPSK session shows almost none of its DATA: corpus cuts 0 of 115 DATA frames after

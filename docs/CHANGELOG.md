@@ -195,6 +195,22 @@ the old staircase (`symbolMsForSNR`), so these cases hear every ACK on either de
 the faster rungs the new detector now carries is the follow-up that turns the margin into airtime.
 
 ---
+## 2026-12-08: The next file after a lost FILE_CANCEL is received (BUG-FILE-LOST-CANCEL-DROPS-NEXT, fixed)
+
+**What was broken.** A receiver ignored every FILE_START while RECEIVING and dropped other transfers' chunks (ACKed).
+The sender's single FILE_CANCEL, once lost, left the receiver on the cancelled transfer: the next file was reported
+sent and never received.
+
+**What changed.** `src/protocol/file_transfer.{hpp,cpp}`: `processPayload(..., in_order)`; an in-order FILE_START of
+an unfinished other transfer abandons the active receive (`abandonRxForNewerTransfer`: reported "Transfer
+cancelled", recorded finished, pre-start staging kept) and opens the new one; while RECEIVING, chunks of another
+transfer are staged for it instead of dropped. `src/protocol/selective_repeat_arq.{hpp,cpp}`:
+`lastRxWasBelowWindowSalvage()` marks the below-window salvage's callback; `connection_handlers.cpp` passes it, so a
+salvaged FILE_START never opens or switches a receive. New INV-FILE-START-ORDER-001.
+
+**Verification.** CTests `Protocol` (new: lost FILE_CANCEL then the next file: `received_ok=1`, was 0),
+`FileTransferController` (4 new cases), `SelectiveRepeat` (below-window salvage unchanged): all pass.
+
 ## 2026-12-08: A session ending inside SENDMSG / SENDFILE no longer corrupts the TNC's pending lists (BUG-TNC-PENDING-POP-AFTER-CLOSE, fixed)
 
 **What was broken.** A refused SENDMSG / SENDFILE popped the entry it had pushed; when the session ended on the decode

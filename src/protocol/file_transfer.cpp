@@ -275,7 +275,7 @@ void FileTransferController::onSendFailed() {
     }
 }
 
-bool FileTransferController::processPayload(const Bytes& payload, bool more_data) {
+bool FileTransferController::processPayload(const Bytes& payload, bool more_data, bool in_order) {
     if (payload.empty()) {
         return false;
     }
@@ -284,7 +284,7 @@ bool FileTransferController::processPayload(const Bytes& payload, bool more_data
 
     switch (type) {
         case PayloadType::FILE_START:
-            return processFileStart(payload);
+            return processFileStart(payload, in_order);
 
         case PayloadType::FILE_DATA:
             return processFileData(payload, more_data);
@@ -414,7 +414,7 @@ Bytes FileTransferController::buildDataPayload() {
     return payload;
 }
 
-bool FileTransferController::processFileStart(const Bytes& payload) {
+bool FileTransferController::processFileStart(const Bytes& payload, bool in_order) {
     // Format: TYPE(1) + FLAGS(1) + SIZE(4) + CRC32(4) + FILENAME
     if (payload.size() < 11) {
         return true;  // Malformed
@@ -429,8 +429,28 @@ bool FileTransferController::processFileStart(const Bytes& payload) {
                                 (static_cast<uint32_t>(payload[4]) << 8) |
                                 static_cast<uint32_t>(payload[5]);
     const uint8_t id = fileTransferIdOf(size_field);
-    if (state_ == FileTransferState::RECEIVING) {
+    // Only a FILE_START in the ARQ's in-order delivery opens or switches a receive
+    // (INV-FILE-START-ORDER-001). A below-window salvage repeats the active transfer's START on a
+    // re-grid (BUG-ARQ-SEQ-COLLISION) - its original was delivered in order already - and since the
+    // move-epoch (unconditional since 2026-11-29) that salvage is belt-and-braces: never a new receive.
+    if (!in_order) {
         return true;
+    }
+    if (state_ == FileTransferState::RECEIVING) {
+        // The same transfer's START again (its ACK lost): idempotent. An id-less (older) sender
+        // cannot say which transfer it is: unchanged.
+        if (id == 0 || rx_transfer_id_ == 0 || id == rx_transfer_id_) {
+            return true;
+        }
+        // In order, another transfer's START: the sender, which runs one transfer at a time, has
+        // ended the one being received - its FILE_CANCEL was lost on the air. Waiting for that
+        // receive dropped the next file whole while the sender was told it was delivered
+        // (BUG-FILE-LOST-CANCEL-DROPS-NEXT). Delivery order, not id order (ids wrap at 255).
+        if (!rxTransferFinished(id)) {
+            LOG_MODEM(WARN, "FileTransfer: transfer %u starts while receiving %u: the sender ended "
+                      "%u (its cancel lost); abandoning it", id, rx_transfer_id_, rx_transfer_id_);
+            abandonRxForNewerTransfer();
+        }
     }
     // A late copy of a finished transfer's FILE_START would open a receive that never completes
     // and holds the next transfer off.
@@ -571,19 +591,18 @@ bool FileTransferController::processFileData(const Bytes& payload, bool more_dat
                   offset, id);
         return true;
     }
-    if (state_ == FileTransferState::RECEIVING && id != 0 && rx_transfer_id_ != 0 &&
-        id != rx_transfer_id_) {
-        LOG_MODEM(WARN, "FileTransfer: dropping chunk offset=%u of transfer %u while receiving %u",
-                  offset, id, rx_transfer_id_);
-        return true;
-    }
+    // A chunk of another (unfinished) transfer while receiving one: the next transfer's bytes can
+    // arrive before its FILE_START (an era change salvages buffered frames ahead of the hole that
+    // holds the START). Staged like any chunk before its START, never written into this receive.
+    const bool other_transfer = state_ == FileTransferState::RECEIVING && id != 0 &&
+                                rx_transfer_id_ != 0 && id != rx_transfer_id_;
 
     // Bounded by the transfer (INV-OFFAIR-001): a file's bytes lie below its declared size (a
     // compressed stream is strictly shorter: the sender compresses only when that shrinks it), and
     // no transfer is past kFileTransferMaxBytes. Bytes past the bound are no file's; a chunk
     // entirely past it is consumed and dropped.
     const uint64_t chunk_end = uint64_t{offset} + data_len;
-    const uint64_t bound = state_ == FileTransferState::RECEIVING
+    const uint64_t bound = state_ == FileTransferState::RECEIVING && !other_transfer
                                ? uint64_t{rx_expected_size_}
                                : uint64_t{kFileTransferMaxBytes};
     if (offset >= bound) {
@@ -602,7 +621,7 @@ bool FileTransferController::processFileData(const Bytes& payload, bool more_dat
     // absolute, so KEEP it (drained when FILE_START arrives) instead of dropping it and
     // forcing a whole-group re-send. Bounded; on overflow we give up staging and let
     // the connection NACK so we never ACK data we cannot retain.
-    if (state_ != FileTransferState::RECEIVING) {
+    if (state_ != FileTransferState::RECEIVING || other_transfer) {
         if (rx_prestart_overflow_) {
             return true;  // staging disabled this transfer; connection will NACK
         }
@@ -849,6 +868,24 @@ void FileTransferController::resetTxState() {
 bool FileTransferController::rxTransferFinished(uint8_t id) const {
     return id != 0 &&
            std::find(rx_finished_ids_.begin(), rx_finished_ids_.end(), id) != rx_finished_ids_.end();
+}
+
+void FileTransferController::abandonRxForNewerTransfer() {
+    const uint8_t abandoned = rx_transfer_id_;
+    noteRxTransferFinished(abandoned);  // its late frames are dropped, its START never reopens
+    if (on_received_) {
+        on_received_("", false, "Transfer cancelled");
+    }
+    // resetRxState without the pre-start staging: chunks staged there belong to the next transfer.
+    auto staged = std::move(rx_prestart_chunks_);
+    const uint8_t staged_id = rx_prestart_id_;
+    const bool staged_final = rx_prestart_final_seen_;
+    const bool staged_overflow = rx_prestart_overflow_;
+    resetRxState();
+    rx_prestart_chunks_ = std::move(staged);
+    rx_prestart_id_ = staged_id;
+    rx_prestart_final_seen_ = staged_final;
+    rx_prestart_overflow_ = staged_overflow;
 }
 
 void FileTransferController::noteRxTransferFinished(uint8_t id) {
