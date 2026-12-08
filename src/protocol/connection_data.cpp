@@ -520,9 +520,11 @@ bool Connection::shouldQueuePayloadForLinkTurn() const {
 }
 
 bool Connection::shouldRequestDataTurnOnAck() const {
+    // Riding an ACK costs no airtime: only our own file being sent holds it back. A file being
+    // received does not: the request waits at the sender until its file is done.
     return state_ == ConnectionState::CONNECTED &&
            !turn_.localHolds() &&
-           !file_transfer_.isBusy() &&
+           file_transfer_.getState() != FileTransferState::SENDING &&
            !file_cancel_confirm_pending_ &&
            hasLocalDataWaitingForTurn() &&
            (is_initiator_ || handshake_confirmed_);
@@ -626,9 +628,15 @@ LinkFacts Connection::linkFacts() const {
 }
 
 void Connection::sendTurnRequestIfNeeded(bool retry) {
+    // A standalone TURN_REQUEST costs a turnaround: while receiving a file, only once the peer has
+    // stopped feeding it (no DATA past its retransmission timeout; BUG-FILE-LOST-CANCEL-RECEIVER-STUCK).
+    const bool receiving_live_file =
+        file_transfer_.getState() == FileTransferState::RECEIVING &&
+        ms_since_peer_data_ < peerStoppedFeedingMs();
     if (state_ != ConnectionState::CONNECTED ||
         turn_.localHolds() ||
-        file_transfer_.isBusy() ||
+        file_transfer_.getState() == FileTransferState::SENDING ||
+        receiving_live_file ||
         file_cancel_confirm_pending_ ||
         turn_.yieldedWaitingForPeerData() ||
         !hasLocalDataWaitingForTurn() ||

@@ -195,6 +195,22 @@ the old staircase (`symbolMsForSNR`), so these cases hear every ACK on either de
 the faster rungs the new detector now carries is the follow-up that turns the margin into airtime.
 
 ---
+## 2026-12-08: A receiver left RECEIVING by a lost FILE_CANCEL gets its turn back (BUG-FILE-LOST-CANCEL-RECEIVER-STUCK, fixed)
+
+**What was broken.** With the sender's FILE_CANCEL lost and no next file, the receiver stayed RECEIVING: `isBusy()`
+kept it from asking for the turn, so its own data never went (measured: a message never delivered in 120 s), and a
+silent peer then dropped the link as "peer owes data".
+
+**What changed.** `src/protocol/connection_handlers.cpp`: a TURNOVER received while RECEIVING abandons the receive
+(`FileTransferController::abandonReceive`, `file_transfer.hpp`). `src/protocol/connection_data.cpp`: the ACK-piggybacked
+turn request is held back only by a local SENDING file; the standalone TURN_REQUEST while RECEIVING waits for
+`peerStoppedFeedingMs()` (`connection_session.cpp`: the rung's RTO plus the turn-request holdoff) of no peer DATA
+(`ms_since_peer_data_`, `connection.cpp` tick, reset per DATA payload and at connect).
+
+**Verification.** CTest `Protocol`: two new cases (recovery after a lost cancel; a live file with the receiver's
+message queued sends no standalone request mid-file). Full CTest passes (ChestNmseProvenance BAD_COMMAND aside,
+fixed on win/gate-windows).
+
 ## 2026-12-08: The next file after a lost FILE_CANCEL is received (BUG-FILE-LOST-CANCEL-DROPS-NEXT, fixed)
 
 **What was broken.** A receiver ignored every FILE_START while RECEIVING and dropped other transfers' chunks (ACKed).

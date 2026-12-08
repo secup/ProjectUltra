@@ -632,6 +632,17 @@ uint32_t Connection::peerSilentLinkLostMs() const {
     return static_cast<uint32_t>(std::min<uint64_t>(bound, UINT32_MAX));
 }
 
+// A sender that is still feeding a file resends an unacknowledged burst within its retransmission
+// timeout for the rung (the same INFLIGHT-RTO table both ends build); past that plus one turn's
+// holdoff (control guards and a frame's airtime) no DATA means it stopped.
+uint32_t Connection::peerStoppedFeedingMs() const {
+    const uint64_t rto = std::max<uint64_t>(
+        arq_.ackTimeoutForFrameCount(std::max<size_t>(1, arq_.getWindowSize())),
+        arq_.ackTimeoutForFrameCount(1));
+    return static_cast<uint32_t>(
+        std::min<uint64_t>(rto + turnRequestHoldoffAfterDataMs(), UINT32_MAX));
+}
+
 uint32_t Connection::turnRequestRetransmitMs() const {
     const uint64_t guard_ms =
         static_cast<uint64_t>(turnRequestHoldoffAfterDataMs()) +
@@ -991,6 +1002,7 @@ void Connection::enterConnected(bool automatic_rate_allowed) {
     connected_time_ms_ = 0;
     turn_request_record_ = {};
     notePeerHeard();  // the handshake frame that got us here; never a previous session's silence
+    ms_since_peer_data_ = 0;
     // Per session: a previous session released half-open leaves these at >= 240 s, and the next
     // session this station answers would be released on its first tick.
     responder_half_open_ms_ = 0;

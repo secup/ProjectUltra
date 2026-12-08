@@ -301,6 +301,7 @@ public:
     int getTxCountA() const { return tx_count_a_; }
     int getFileCancelCountA() const { return file_cancel_count_a_; }
     void dropNextFileCancelAToB() { drop_next_file_cancel_a_to_b_ = true; }
+    int getTurnRequestCountB() const { return turn_request_count_b_; }
     int getFileCancelCountB() const { return file_cancel_count_b_; }
     int getDisconnectCountA() const { return disconnect_count_a_; }
     int getDisconnectCountB() const { return disconnect_count_b_; }
@@ -1894,6 +1895,113 @@ bool test_file_transfer_next_file_after_lost_sender_cancel() {
     return true;
 }
 
+// BUG-FILE-LOST-CANCEL-RECEIVER-STUCK: the sender cancels, its FILE_CANCEL is lost and no next
+// file follows. The receiver, still RECEIVING, must get the turn back (its own message reaches the
+// peer) and its host must hear that the file failed.
+bool test_file_transfer_receiver_recovers_after_lost_cancel_without_next_file() {
+    TEST("Receiver recovers after a lost FILE_CANCEL with no next file");
+    ConnectionConfig config;
+    config.auto_accept = true;
+    config.arq.ack_timeout_ms = 200;
+    ProtocolEngine stationA(config);
+    ProtocolEngine stationB(config);
+    stationA.setLocalCallsign("W1ABC");
+    stationB.setLocalCallsign("K2DEF");
+    ultra::test::TempDir temp_dir("ultra_protocol_stuck_receiver");
+    if (!temp_dir.valid()) FAIL("Could not create temp test directory");
+    const auto& test_dir = temp_dir.path();
+    std::string first = createPseudoRandomTestFile(test_dir, "first.bin", 32768);
+    if (first.empty()) FAIL("Could not create test file");
+    std::string rx_dir = (test_dir / "rx").string();
+    std::filesystem::create_directories(rx_dir);
+    stationB.setReceiveDirectory(rx_dir);
+    bool receive_started = false;
+    int b_failed = 0;
+    std::string a_got;
+    stationB.setFileProgressCallback([&](const FileTransferProgress& p) {
+        if (!p.is_sending && p.total_bytes > 0) receive_started = true;
+    });
+    stationB.setFileReceivedCallback([&](const std::string&, bool success, const std::string&) {
+        if (!success) ++b_failed;
+    });
+    stationA.setMessageReceivedCallback([&](const std::string&, const std::string& t) { a_got = t; });
+    SimulatedChannel channel(stationA, stationB);
+    stationA.connect("K2DEF");
+    channel.run(30, 100);
+    if (!stationA.isConnected() || !stationB.isConnected()) FAIL("Connection not established");
+    if (!stationA.sendFile(first)) FAIL("A sendFile returned false");
+    for (int i = 0; i < 400 && !receive_started; i++) channel.run(1, 50);
+    if (!receive_started) FAIL("B did not start receiving");
+    channel.dropNextFileCancelAToB();
+    stationA.cancelFileTransfer();
+    channel.run(100, 50);
+    if (!stationB.sendMessage("reply from B")) FAIL("B sendMessage returned false");
+    int ticks = 0;
+    for (; ticks < 2400 && a_got.empty(); ticks++) channel.run(1, 50);
+    std::cout << "[A got='" << a_got << "' after " << ticks * 50 << " ms; B failure reports="
+              << b_failed << "] ";
+    if (a_got != "reply from B") FAIL("B's message never reached A");
+    if (b_failed != 1) FAIL("B's host was not told the file failed");
+    if (!stationA.isConnected() || !stationB.isConnected()) FAIL("the session dropped");
+    PASS();
+    return true;
+}
+
+// The same receiver with a LIVE file and its own message queued: no standalone TURN_REQUEST while
+// the file is fed, the file arrives intact, then the message goes.
+bool test_file_transfer_live_receive_with_queued_message_sends_no_standalone_request() {
+    TEST("Live file + receiver's queued message: no mid-file TURN_REQUEST");
+    ConnectionConfig config;
+    config.auto_accept = true;
+    config.arq.ack_timeout_ms = 200;
+    ProtocolEngine stationA(config);
+    ProtocolEngine stationB(config);
+    stationA.setLocalCallsign("W1ABC");
+    stationB.setLocalCallsign("K2DEF");
+    ultra::test::TempDir temp_dir("ultra_protocol_live_receive_queue");
+    if (!temp_dir.valid()) FAIL("Could not create temp test directory");
+    const auto& test_dir = temp_dir.path();
+    std::string file = createPseudoRandomTestFile(test_dir, "live.bin", 32768);
+    if (file.empty()) FAIL("Could not create test file");
+    std::string rx_dir = (test_dir / "rx").string();
+    std::filesystem::create_directories(rx_dir);
+    stationB.setReceiveDirectory(rx_dir);
+    bool receive_started = false;
+    int b_ok = 0;
+    int b_failed = 0;
+    std::string a_got;
+    int requests_during_file = -1;
+    stationB.setFileProgressCallback([&](const FileTransferProgress& p) {
+        if (!p.is_sending && p.total_bytes > 0) receive_started = true;
+    });
+    SimulatedChannel channel(stationA, stationB);
+    stationB.setFileReceivedCallback([&](const std::string&, bool success, const std::string&) {
+        if (success) {
+            ++b_ok;
+            requests_during_file = channel.getTurnRequestCountB();
+        } else {
+            ++b_failed;
+        }
+    });
+    stationA.setMessageReceivedCallback([&](const std::string&, const std::string& t) { a_got = t; });
+    stationA.connect("K2DEF");
+    channel.run(30, 100);
+    if (!stationA.isConnected() || !stationB.isConnected()) FAIL("Connection not established");
+    if (!stationA.sendFile(file)) FAIL("A sendFile returned false");
+    for (int i = 0; i < 400 && !receive_started; i++) channel.run(1, 50);
+    if (!receive_started) FAIL("B did not start receiving");
+    const int requests_before = channel.getTurnRequestCountB();
+    if (!stationB.sendMessage("queued during the file")) FAIL("B sendMessage returned false");
+    for (int i = 0; i < 4000 && (b_ok == 0 || a_got.empty()); i++) channel.run(1, 50);
+    std::cout << "[file ok=" << b_ok << " failed=" << b_failed << " standalone requests mid-file="
+              << (requests_during_file - requests_before) << " A got='" << a_got << "'] ";
+    if (b_ok != 1 || b_failed != 0) FAIL("the live file did not arrive intact");
+    if (requests_during_file != requests_before) FAIL("a standalone TURN_REQUEST was sent mid-file");
+    if (a_got != "queued during the file") FAIL("the queued message never reached A");
+    PASS();
+    return true;
+}
+
 bool test_file_transfer_sender_cancel_propagates_and_frees_link() {
     TEST("Sender file cancel propagates and frees link");
 
@@ -2039,6 +2147,8 @@ int main() {
     test_file_transfer_receiver_cancel_propagates_and_frees_link();
     test_file_transfer_sender_cancel_propagates_and_frees_link();
     test_file_transfer_next_file_after_lost_sender_cancel();
+    test_file_transfer_receiver_recovers_after_lost_cancel_without_next_file();
+    test_file_transfer_live_receive_with_queued_message_sends_no_standalone_request();
 
     std::cout << "\nCompression Tests:\n";
     test_compression_basic();

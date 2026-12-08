@@ -1607,6 +1607,11 @@ private:
     uint32_t ms_since_peer_heard_ = 0;
 
     void notePeerHeard() { ms_since_peer_heard_ = 0; }
+    // Audio time since the peer's last DATA payload. A receiver still RECEIVING a file asks for the
+    // turn with a standalone TURN_REQUEST only past peerStoppedFeedingMs(): a live sender resends
+    // within its retransmission timeout (BUG-FILE-LOST-CANCEL-RECEIVER-STUCK).
+    uint32_t ms_since_peer_data_ = 0;
+    uint32_t peerStoppedFeedingMs() const;
     uint32_t peerSilentLinkLostMs() const;
     uint64_t data_turn_payload_bytes_sent_ = 0;
     uint32_t data_turn_contended_ms_ = 0;

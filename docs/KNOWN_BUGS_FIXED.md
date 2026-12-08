@@ -81,6 +81,28 @@ its preamble's far unlit tones; INV-TONE-ACK-004). **Verified:** monitor bench, 
 26.5 -> 88.5 %, 50 ms -8 dB 37.5 -> 94 %, 100 ms -10 dB 63.7 -> 98.8 %, 200 ms -14 dB 51.7 -> 93.3 %, Good and
 Moderate +4..+12 points at the edges; CTest `noise_reference_ignores_the_ack` (within 7 % of the injected noise
 with the ACK at either end of the tail window). See the CHANGELOG entry of 2026-12-08.
+### BUG-FILE-LOST-CANCEL-RECEIVER-STUCK (FIXED 2026-12-08; whole-codebase audit) — P2: a lost sender FILE_CANCEL with no next file leaves the receiver RECEIVING, and its own sends never get the turn
+The sender's single FILE_CANCEL (no timer re-send: `armFileCancelReassertion` re-asserts only on stale peer DATA,
+`connection_arq.cpp:548`) is lost and the sender sends no further file. The receiver stays RECEIVING the cancelled
+transfer until the session ends (`connection_session.cpp:451` / `:1167`); `file_transfer_.isBusy()` keeps
+`shouldRequestDataTurnOnAck` and `sendTurnRequestIfNeeded` (`connection_data.cpp:525`, `:631`) from asking for the
+turn, so its own queued data waits. MEASURED (CTest `Protocol` harness, SimulatedChannel dropping the FILE_CANCEL,
+a 32 KB file cancelled mid-transfer, then B `sendMessage`): B's message never reached A in 120 s, and B's host got no
+failure report for the cancelled file. A next file from the sender clears it (BUG-FILE-LOST-CANCEL-DROPS-NEXT,
+fixed: INV-FILE-START-ORDER-001). Also (from the code, not measured): with the peer fully silent, `tickPeerSilence` counts the receive as "peer owes data" and declares the
+link lost past `peerSilentLinkLostMs()` (>= 180 s).
+**FIXED:** a TURNOVER is the sender's statement that its stream is over - no station yields while SENDING a file
+or with data in flight (`maybeYieldDataTurn`; the interactive first-turn yield needs an idle file layer; the
+reasserted and orphaned-turn TURNOVERs come from a station without the turn, and both file-start paths require it,
+`connection_data.cpp:932`, `:1112`/`:1130`). A TURNOVER that finds the file layer RECEIVING ends that receive
+(`FileTransferController::abandonReceive`: "Transfer cancelled", recorded finished). To get it: the ACK-piggybacked
+turn request (no airtime) is held back only by a local SENDING file; the standalone TURN_REQUEST (a turnaround) is
+sent while RECEIVING only once no DATA came for `peerStoppedFeedingMs()` (the rung's ARQ retransmission timeout plus
+`turnRequestHoldoffAfterDataMs()`; a live sender resends within its RTO). No timer re-send of FILE_CANCEL. CTest
+`Protocol`: "Receiver recovers after a lost FILE_CANCEL with no next file" (B's message reaches A after 34 s
+simulated, B's host told the file failed, session up; before: never within 120 s) and "Live file + receiver's queued
+message: no mid-file TURN_REQUEST" (0 standalone requests mid-file, file intact, message delivered after).
+
 ### BUG-FILE-LOST-CANCEL-DROPS-NEXT (FIXED 2026-12-08; whole-codebase audit) — P1 (file transfer): after a lost sender FILE_CANCEL the next file was reported sent and never received
 The receiver ignored every FILE_START while RECEIVING (`file_transfer.cpp` processFileStart returned before the id
 check) and dropped chunks of another transfer id (still ACKed by the ARQ). The sender's cancel is one FILE_CANCEL:

@@ -986,6 +986,17 @@ void Connection::handleTurnover(const v2::ControlFrame& frame, const std::string
     }
 
     noteTurnoverForRequest(last_rx_frame_mcdpsk_);
+    // A TURNOVER is the sender's statement that its stream is over: no station yields while it is
+    // SENDING a file or has data in flight (maybeYieldDataTurn; the interactive first-turn yield needs
+    // an idle file layer; the reasserted and orphaned-turn TURNOVERs come from a station without the
+    // turn, and a file only starts with it). Still RECEIVING here means the peer abandoned the
+    // transfer and its FILE_CANCEL was lost (BUG-FILE-LOST-CANCEL-RECEIVER-STUCK).
+    if (file_transfer_.getState() == FileTransferState::RECEIVING) {
+        LOG_MODEM(WARN, "Connection: RX TURNOVER from %s while receiving a file: the peer ended it "
+                  "(its FILE_CANCEL lost); abandoning the receive",
+                  src_call.empty() ? remote_call_.c_str() : src_call.c_str());
+        file_transfer_.abandonReceive();
+    }
     turn_.acquire();
     turn_request_retransmit_ms_ = 0;
     turn_request_holdoff_ms_ = 0;
@@ -1274,6 +1285,7 @@ void Connection::handleDataPayload(const Bytes& payload, bool more_data,
     turn_.setPeerDataSinceConnect(true);
     turn_.setYieldedWaiting(false);
     turn_request_holdoff_ms_ = turnRequestHoldoffAfterDataMs();
+    ms_since_peer_data_ = 0;
 
     const bool binary_payload =
         frame_type == v2::FrameType::DATA_START ||

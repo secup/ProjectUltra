@@ -659,6 +659,9 @@ bool Connection::tickPeerSilence(uint32_t elapsed_ms) {
     ms_since_peer_heard_ = (ms_since_peer_heard_ > UINT32_MAX - elapsed_ms)
                                ? UINT32_MAX
                                : ms_since_peer_heard_ + elapsed_ms;
+    ms_since_peer_data_ = (ms_since_peer_data_ > UINT32_MAX - elapsed_ms)
+                              ? UINT32_MAX
+                              : ms_since_peer_data_ + elapsed_ms;
     // The sender side too (BUG-ABORT-PEER-NOTICE-SLOW): a sender whose peer vanished
     // (its host's ABORT, its radio off) would retry every frame max_retries times - ~12 min
     // on MC-DPSK - and then, with move-epoch, stay CONNECTED and do it again for the next

@@ -204,6 +204,13 @@ public:
     // (SelectiveRepeatARQ::salvageBelowWindowFileFrame) passes false: such a FILE_START never opens
     // or switches a receive (INV-FILE-START-ORDER-001).
     bool processPayload(const Bytes& payload, bool more_data, bool in_order = true);
+    // The peer ended the transfer being received without telling us (its FILE_CANCEL lost):
+    // report it "Transfer cancelled", record it finished (its late frames dropped, its START never
+    // reopens), keep what is staged for the next one. No-op unless RECEIVING.
+    // INV-FILE-START-ORDER-001, BUG-FILE-LOST-CANCEL-RECEIVER-STUCK.
+    void abandonReceive() {
+        if (state_ == FileTransferState::RECEIVING) abandonRxForNewerTransfer();
+    }
 
     // Set directory for received files
     void setReceiveDirectory(const std::string& dir);
@@ -335,8 +342,6 @@ private:
     Bytes buildMetadataPayload();
     Bytes buildDataPayload();
     bool processFileStart(const Bytes& payload, bool in_order);
-    // The sender started another transfer while this one was being received (its FILE_CANCEL
-    // lost): report this one cancelled, record it finished, keep what is staged for the next.
     void abandonRxForNewerTransfer();
     bool processFileData(const Bytes& payload, bool more_data);
     void drainPendingChunks();  // overlap-aware: covered entries drop, straddlers tail-append
