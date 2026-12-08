@@ -826,13 +826,24 @@ offset cost the 100 ms rung > 6 dB. **Test:** `StreamingDecoderToneBurstMonitor`
 **Rule:** `detectAndDecode` tries the local maxima of the coarse Costas statistic, strongest
 first, while above the floor, within the distinct-candidate budget. Since 2026-11-10 (195d6da1,
 BUG-RX-ABSOLUTE-LEVEL) the floor is `noiseRatioFloor()` x the noise-only expectation of the Costas
-statistic measured at the tones (`costasNoiseStatistic`; the monitor sets it per pass from
-`toneAckNoiseRatioFloorFor`); the monitor's absolute floor is gone (`min_peak_fraction` x `idealCostasPeak`),
-and `min_candidate_peak` remains only as an optional absolute floor for tests and tools. Never gate candidates on a statistic of
+statistic measured at the tones (the monitor sets the ratio per pass from `toneAckNoiseRatioFloorFor`);
+the monitor's absolute floor is gone (`min_peak_fraction` x `idealCostasPeak`), and
+`min_candidate_peak` remains only as an optional absolute floor for tests and tools. Since 2026-12-08
+(BUG-TONE-ACK-NOISE-REF-CONTAMINATED) that expectation is EACH CANDIDATE'S OWN, from cells its ACK
+cannot occupy (`candidateNoiseStatistic`): symbol windows outside its 34 symbols (a sweep step of
+guard, at most 16 windows a side; in each, per subband, the strongest tone dropped and the other
+three kept, 23/12 mu on noise, so a single-tone neighbour - its own VOX trigger fill, another
+station's ACK, a carrier - costs those windows at most 1.56x) and its Costas preamble's unlit tones
+at least 3 bins from the lit one after the carrier-offset residual. Never a
+reference over cells the candidate's ACK may hold: the ACK fills most of the monitor's tail window,
+and dropping each window's strongest tone does not cure it (on noise the dropped tone is the largest
+of four, 23/12 mu kept; on the ACK it is the lit one, 3 mu kept: 1.56x by construction). Never gate candidates on a statistic of
 the window itself (average, median): the ACK fills most of a tail window, so such a gate admits
 only the global maximum, and a payload containing the Costas sequence (~10 % of payloads) then
 loses its ACK whenever the alias outscores the preamble (BUG-TONE-ACK-CLEAN-MISS).
-**Test:** `ToneBurstAckRoundTrip` (`costas_alias_in_payload_does_not_hide_the_preamble`).
+**Test:** `ToneBurstAckRoundTrip` (`costas_alias_in_payload_does_not_hide_the_preamble`;
+`noise_reference_ignores_the_ack`: the reference reads the injected noise within 7 % with the ACK
+600 samples into the monitor's tail window or ending 600 before its end, 12 and 50 ms, and decodes).
 
 ### INV-TONE-ACK-005: a deferred ACK is held only by evidence newer than its own decode
 
@@ -875,6 +886,23 @@ the RX era. **Why:** a Hamming mis-correction onto the sender's current era pass
 epoch out, and a mid-connection reset to era 0 let a late ACK of the cancelled transfer retire the next
 one's seqs (BUG-TONEACK-EPOCH-UNPROTECTED). **Test:** `ToneBurstAckPayload`
 (`test_move_epoch_is_crc_covered`), `ConnectionAdaptive` (`test_file_cancel_keeps_the_move_epoch`).
+
+### INV-TONE-ACK-008: a tone ACK is accepted only with every Costas symbol decided on its pattern tone (2026-12-08)
+
+**Rule:** `detectAndDecode` treats a CRC-passing candidate whose preamble is broken as a failed timing
+hypothesis: each of the four Costas symbols, demapped like a payload symbol (subbands power-summed), must
+decide on its pattern tone (`DecodeAlignedResult::costas_intact`, `decodeAlignedAt`). **Why:** the sweep
+scores a preamble by the energy at the pattern's tones only, so any strong signal with two of the four in
+place clears a noise-referenced floor. A slower ACK read at a faster rung is such a signal: four reads at
+rung T span 4T, at most two symbols of a rung >= 2T, so at most three distinct tones, and 1 in 4096 of
+those reads passes the 12-bit CRC. The monitor scans every rung each pass, shortest first, and takes the
+first pass, so the alias lands while the real ACK is still on the air (BUG-TONE-ACK-CROSS-RUNG-ALIAS:
+a 25 ms ACK decoded at 12 ms as seq 1 for 7 at every SNR of a Good 2-8 dB sweep; a 100 ms ACK decoded at
+50 ms as seq 26 for 24, inside the predicate's window). The pattern is four distinct tones, so noiseless
+the alias never passes; on noise it needs a read flipped onto exactly the missing tone. Never relax it to
+three of four: three distinct tones is what the alias has. **Test:** `ToneBurstAckRoundTrip`
+(`slower_ack_never_passes_a_faster_rung`: 25/50 ms read at 12, 50 at 25, 100 at 50, 200 at 100, every
+quarter-symbol offset, 64 payloads: 0 intact preambles in ~63k reads, 4 of which pass the CRC).
 
 ## Handshake Invariants (2026-11-10)
 

@@ -46,12 +46,22 @@
 //         CFO prior = cfo + err searched over +-halfwidth (production: tracked CFO, 4.8 Hz)
 //         (fading_only=1 skips AWGN; snr_lo/hi narrow the sweep — use ~1000 trials to
 //          resolve the 1-2 % loss rates that cost a full RTO each on fading)
+//         monitor <trials> <awgn|good|moderate> <snr_lo> <snr_hi> <step> <cfo_hz>
+//                 <prior_halfwidth_hz> <span> [rung_ms ...]
+//                 the same channel through the PRODUCTION ToneBurstAckMonitor (armed, 20 ms
+//                 chunks, every rung scanned, the floor for `span` frames in flight) - what a
+//                 sender hears - next to the detector on the burst with 100 ms either side
+//                 ("direct") and on the monitor's first full tail window ("mwin"); the direct
+//                 sweep above sees more noise context than the monitor ever gives it
+//         bench [prior_halfwidth_hz]: CPU of one armed monitor pass per rung
 
 #include "ota_channel_core/models.hpp"
 #include "waveform/tone_burst_ack/tone_burst_constants.hpp"
 #include "waveform/tone_burst_ack/tone_burst_encoder.hpp"
 #include "waveform/tone_burst_ack/tone_burst_detector.hpp"
 #include "waveform/tone_burst_ack/tone_burst_payload.hpp"
+#include "waveform/tone_burst_ack/tone_burst_ack_monitor.hpp"
+#include "waveform/tone_burst_ack/tone_ack_false_alarm.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -59,6 +69,8 @@
 #include <cstring>
 #include <random>
 #include <span>
+#include <string>
+#include <algorithm>
 #include <vector>
 
 using namespace ultra;
@@ -131,7 +143,163 @@ struct Sweep {
     float delay_ms;
 };
 
+// The production monitor, configured exactly as StreamingDecoder's constructor builds it: armed
+// only, the 4800-sample armed cadence, EVERY staircase rung scanned in one pass, 32-sample coarse
+// step, tail-window + gapless armed sweep, the buffer sized for the slowest rung.
+ToneBurstAckMonitor::Config productionMonitorConfig() {
+    ToneBurstAckMonitor::Config c;
+    c.armed_only = true;
+    c.detect_interval_samples = 0;
+    c.detect_interval_samples_armed = 4800;
+    c.symbol_durations_ms.assign(kStaircaseSymbolMs.begin(), kStaircaseSymbolMs.end());
+    c.sweep_step_samples = 32;
+    c.tail_window_sweep = true;
+    c.gapless_armed_sweep = true;
+    uint32_t max_ms = 0;
+    for (uint32_t ms : c.symbol_durations_ms) max_ms = std::max(max_ms, ms);
+    c.buffer_capacity_samples = static_cast<size_t>(kTotalSymbols) * ((kFs * max_ms) / 1000u) + 4800 + 4800;
+    return c;
+}
+
+struct MonitorCell {
+    int direct = 0;  // detectAndDecode at the known rung on the burst with 100 ms either side
+    int mwin = 0;    // the same on the monitor's first full tail window (cadence phase random)
+    int ok = 0;      // the sent payload, reported by the callback
+    int wrong = 0;   // a different CRC-passing payload reported (accepted by the predicate)
+    int trials = 0;
+};
+
+// One (SNR, rung) cell through the production monitor: 2 s of channel noise before the arm (the
+// buffer a real monitor holds when its sender's burst ends), the arm, a random 0.2-1.5 s lead (the
+// ACK's arrival uncertainty), the ACK, a 1 s tail; fed in 20 ms chunks as an audio callback does.
+// The in-flight span sets the candidate floor (toneAckNoiseRatioFloorFor), the predicate accepts
+// any plausible ACK of this span (type ACK, group_seq within the span of the expected one) so a
+// wrong CRC-passing decode is counted, as the sender's Connection would take it.
+MonitorCell runMonitorCell(const WattersonChannel::Config& cfg, uint32_t symbol_ms, int trials,
+                           uint64_t base_seed, float prior_hz, float halfwidth_hz, size_t span) {
+    MonitorCell cell;
+    std::mt19937_64 lead_rng(base_seed ^ 0x5EEDu);
+    ToneBurstEncoder enc;
+    enc.setDiversity(toneDiversityFor(ToneAckBand::Wideband));
+    for (int t = 0; t < trials; ++t) {
+        WattersonChannel ch(cfg, base_seed + static_cast<uint64_t>(t));
+        std::vector<float> warm_in(static_cast<size_t>(kFs) * 50 / 1000, 0.0f), warm_out;
+        ch.process(std::span<const float>(warm_in), warm_out);
+
+        enc.resetPhase();
+        const auto orig = samplePayload(t);
+        const auto burst = enc.encode(orig, symbol_ms);
+        const size_t prearm = 2u * kFs;
+        const size_t lead = kFs / 5 + static_cast<size_t>(lead_rng() % (kFs * 13 / 10));
+        const size_t tail = kFs;
+        std::vector<float> in(prearm + lead + burst.size() + tail, 0.0f);
+        std::copy(burst.begin(), burst.end(), in.begin() + static_cast<long>(prearm + lead));
+        std::vector<float> rx;
+        ch.process(std::span<const float>(in), rx);
+
+        {
+            ToneBurstDetector det;
+            det.setDiversity(toneDiversityFor(ToneAckBand::Wideband));
+            det.setFrequencyPrior(prior_hz, halfwidth_hz);
+            const size_t a = prearm + lead - 4800;
+            const auto dr = det.detectAndDecode(rx.data() + a, burst.size() + 9600, symbol_ms, 32, {});
+            if (dr.decode.payload.has_value() && payloadsEqual(*dr.decode.payload, orig)) ++cell.direct;
+            const size_t spp = (kFs * symbol_ms) / 1000u;
+            // The monitor's tail window (burst + armed cadence + one symbol) ending a random part of
+            // one cadence after the burst: where the first pass that holds the whole ACK sees it.
+            const size_t u = static_cast<size_t>(lead_rng() % 4800);
+            const size_t win = burst.size() + 4800 + spp;
+            const size_t end = prearm + lead + burst.size() + u;
+            const auto dm = det.detectAndDecode(rx.data() + end - win, win, symbol_ms, 32, {});
+            if (dm.decode.payload.has_value() && payloadsEqual(*dm.decode.payload, orig)) ++cell.mwin;
+        }
+        ToneBurstAckMonitor mon(productionMonitorConfig());
+        mon.setBand(ToneAckBand::Wideband);
+        mon.setInFlightSpanProvider([span] { return span; });
+        mon.setAcceptancePredicate([&orig, span](const ToneBurstAckPayload& p) {
+            const int d = (static_cast<int>(p.group_seq) - static_cast<int>(orig.group_seq) + 64) % 64;
+            return p.type == AckType::Ack && (d <= static_cast<int>(span) || d >= 64 - static_cast<int>(span));
+        });
+        bool got = false, wrong = false;
+        mon.setCallback([&](const ToneBurstAckDetection& d) {
+            if (payloadsEqual(d.payload, orig)) { got = true; return; }
+            wrong = true;  // a false ACK the predicate would pass: print it whole
+            std::fprintf(stderr,
+                         "WRONG ACK trial %d (seed %llu) rung %u ms: sent seq %u mask 0x%04X rate %u, "
+                         "got type %d seq %u mask 0x%04X rate %u at %u ms, noise ratio %.2f, min conf "
+                         "%.2f\n",
+                         t, static_cast<unsigned long long>(base_seed + static_cast<uint64_t>(t)),
+                         symbol_ms, orig.group_seq, orig.frame_mask, orig.rate_hint,
+                         static_cast<int>(d.payload.type), d.payload.group_seq, d.payload.frame_mask,
+                         d.payload.rate_hint, d.symbol_ms_used, d.noise_ratio,
+                         d.min_symbol_confidence);
+        });
+        constexpr size_t kChunk = kFs / 50;
+        size_t pos = 0;
+        auto feed = [&](size_t until) {
+            while (pos < until && !got && !wrong) {
+                const size_t n = std::min(kChunk, until - pos);
+                mon.setFrequencyPrior(prior_hz, halfwidth_hz);
+                mon.feedAudio(rx.data() + pos, n);
+                pos += n;
+            }
+        };
+        feed(prearm);
+        mon.arm(rx.size() - prearm);
+        feed(rx.size());
+        cell.ok += got ? 1 : 0;
+        cell.wrong += wrong ? 1 : 0;
+        ++cell.trials;
+    }
+    return cell;
+}
+
 }  // namespace
+
+// MONITOR mode: per-rung success through the PRODUCTION monitor (see runMonitorCell).
+//   measure_ack_staircase monitor <trials> <awgn|good|moderate> <snr_lo> <snr_hi> <step>
+//                                 <cfo_hz> <prior_halfwidth_hz> <span> [rung_ms ...]
+int runMonitor(int argc, char** argv) {
+    const int trials = argc > 2 ? std::atoi(argv[2]) : 100;
+    const std::string chan = argc > 3 ? argv[3] : "awgn";
+    const float lo = argc > 4 ? static_cast<float>(std::atof(argv[4])) : -8.0f;
+    const float hi = argc > 5 ? static_cast<float>(std::atof(argv[5])) : 6.0f;
+    const float step = argc > 6 ? static_cast<float>(std::atof(argv[6])) : 1.0f;
+    const float cfo = argc > 7 ? static_cast<float>(std::atof(argv[7])) : 0.0f;
+    const float hw = argc > 8 ? static_cast<float>(std::atof(argv[8])) : 0.0f;
+    const size_t span = argc > 9 ? static_cast<size_t>(std::atoi(argv[9])) : 16;
+    std::vector<uint32_t> rungs;
+    for (int i = 10; i < argc; ++i) rungs.push_back(static_cast<uint32_t>(std::atoi(argv[i])));
+    if (rungs.empty()) rungs.assign(kStaircaseSymbolMs.begin(), kStaircaseSymbolMs.end());
+    const bool fading = chan != "awgn";
+    std::printf("PRODUCTION MONITOR  channel=%s trials/cell=%d cfo=%.1f Hz prior half-width=%.1f Hz "
+                "span=%zu (floor %.2f)\n", chan.c_str(), trials, cfo, hw, span,
+                toneAckNoiseRatioFloorFor(span, hw, true));
+    std::printf("%8s", "SNR dB");
+    for (uint32_t ms : rungs) std::printf("  %6u ms (wrong)", ms);
+    std::printf("\n");
+    for (float snr = lo; snr <= hi + 1e-3f; snr += step) {
+        WattersonChannel::Config cfg;
+        cfg.snr_db = snr;
+        cfg.sample_rate = kFs;
+        cfg.fading_enabled = fading;
+        cfg.multipath_enabled = fading;
+        cfg.doppler_spread_hz = chan == "moderate" ? 0.5f : 0.1f;
+        cfg.delay_spread_ms = chan == "moderate" ? 1.0f : 0.5f;
+        cfg.noise_enabled = true;
+        cfg.cfo_enabled = cfo != 0.0f;
+        cfg.cfo_hz = cfo;
+        std::printf("%8.1f", snr);
+        for (size_t i = 0; i < rungs.size(); ++i) {
+            const auto c = runMonitorCell(cfg, rungs[i], trials, 0xACE0u + i * 977u, cfo, hw, span);
+            std::printf("  %8.1f%% (%3d) [direct %5.1f%% mwin %5.1f%%]", 100.0 * c.ok / std::max(1, c.trials), c.wrong,
+                        100.0 * c.direct / std::max(1, c.trials), 100.0 * c.mwin / std::max(1, c.trials));
+        }
+        std::printf("\n");
+        std::fflush(stdout);
+    }
+    return 0;
+}
 
 // BENCH mode: CPU of one production monitor detection pass per rung (the production tail
 // window: one burst + the 100 ms armed cadence + one symbol; 32-sample coarse sweep), on
@@ -275,6 +443,7 @@ int runScan(int argc, char** argv) {
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "scan") == 0) return runScan(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "analyze") == 0) return runAnalyze(argc, argv);
+    if (argc > 1 && std::strcmp(argv[1], "monitor") == 0) return runMonitor(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "bench") == 0) {
         const float w = (argc > 2) ? static_cast<float>(std::atof(argv[2])) : 0.0f;
         std::printf("bench, diversity OFF\n"); runBench(false, w);

@@ -20,6 +20,10 @@
 // CRC-passing noise payloads are uniform (4242 measured: type, epoch, group_seq flat; frame_mask
 // popcount binomial(16, 1/2)), so the predicate's pass probability follows from field widths.
 // The move-epoch echo is not counted (it is off unless enabled), nor the 2.2 cap's own margin.
+// Measured on the detector of 2026-11-22 (span-pooled noise reference). The per-candidate reference
+// with the preamble check (2026-12-08, INV-TONE-ACK-004/008) passes fewer CRC noise decodes at every F
+// on the same windows (~25 armed hours, every rung, search 0 and +-4.8 Hz: 8 vs 48 at F >= 1.4, 2 vs 5
+// at >= 1.6, none at >= 1.7 either way), so this model bounds it from above; not yet re-fitted.
 //
 // Budget: 1e-5 accepted false ACKs per armed hour (one per ~11 years of continuous armed
 // listening). It returns 2.36 for a full 16-frame window, i.e. the 2.2 widest-span floor (the cap) is

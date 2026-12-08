@@ -575,8 +575,119 @@ void test_detection_is_level_invariant() {
     }
 }
 
+// BUG-TONE-ACK-NOISE-REF-CONTAMINATED: a candidate's noise reference must not read its own ACK.
+// The monitor's 12 ms tail window (burst + one 100 ms cadence + one symbol) is 27 % longer than
+// the burst, so the ACK fills most of the window wherever it sits. The old reference (the sweep
+// span pooled and censored) read an ACK caught early in its window 1.2-1.6x high: its 2.2x floor
+// acted as ~3x and real ACKs went unheard near the rung's design SNR (measure_ack_staircase
+// monitor, AWGN 12 ms 2 dB: 77.5 % for that window vs 95 % for the same audio behind noise). The
+// reference must read the noise the receiver actually has - here known: E|X|^2 = N sigma^2 per
+// tone bin, so the statistic's noise expectation is 4 kappa sqrt(bands N sigma^2) - whether the
+// ACK sits at the window's start or its end, and the ACK must decode.
+void test_noise_reference_ignores_the_ack() {
+    std::printf("[test] noise_reference_ignores_the_ack\n");
+    std::mt19937 rng(0xAC4E);
+    std::normal_distribution<float> n01(0.0f, 1.0f);
+    for (uint32_t ms : {12u, 50u}) {
+        const uint32_t spp = (kSampleRate * ms) / 1000u;
+        const size_t needed = static_cast<size_t>(kTotalSymbols) * spp;
+        const size_t window = needed + 4800 + spp;  // the monitor's tail window
+        const float snr_db = (ms == 12u) ? 0.0f : -6.0f;
+        const float sigma = sigmaForInBandSNR(snr_db, kToneAmplitude);
+        for (size_t lead : {static_cast<size_t>(600), window - needed - 600}) {
+            ToneBurstEncoder enc;
+            double ratio_sum = 0.0;
+            int decoded = 0, measured = 0;
+            const int trials = 30;
+            for (int t = 0; t < trials; ++t) {
+                enc.resetPhase();
+                const auto orig = samplePayload(t);
+                const auto burst = enc.encode(orig, ms);
+                std::vector<float> x(window);
+                for (float& v : x) v = sigma * n01(rng);
+                for (size_t i = 0; i < burst.size(); ++i) x[lead + i] += burst[i];
+                ToneBurstDetector det;
+                const auto r = det.detectAndDecode(x.data(), x.size(), ms, 32, {});
+                if (r.decode.payload && payloadsEqual(*r.decode.payload, orig)) ++decoded;
+                const int bands = det.diversity() ? 2 : 1;
+                const double kappa = (bands == 1) ? 0.88622692545275801 : 0.94;
+                const double truth = 4.0 * kappa *
+                                     std::sqrt(static_cast<double>(bands) * spp * sigma * sigma);
+                if (r.costas_noise_statistic > 0.0f) {
+                    ratio_sum += r.costas_noise_statistic / truth;
+                    ++measured;
+                }
+            }
+            const double mean_ratio = measured > 0 ? ratio_sum / measured : 0.0;
+            std::printf("  %3u ms, ACK %5zu samples into its window: noise read %.3fx the truth (%d "
+                        "readings), decoded %d/%d\n",
+                        ms, lead, mean_ratio, measured, decoded, trials);
+            EXPECT(measured >= trials - 3);
+            EXPECT(mean_ratio > 0.93 && mean_ratio < 1.07);
+            EXPECT(decoded >= trials - 3);
+        }
+    }
+}
+
+// INV-TONE-ACK-008: an ACK at a slower rung, read at a faster one, must never pass the preamble
+// check. Before it, a 25 ms ACK read by the 12 ms sweep passed the 12-bit CRC for 1 in 4096 of its
+// timing reads, and the sweep reads it often (measured: 5 wrong ACKs in 3600 Good 2-8 dB trials, one
+// payload repeating at every SNR). Every offset of every rung pair, 64 payloads, no noise.
+void test_slower_ack_never_passes_a_faster_rung() {
+    std::printf("[test] slower_ack_never_passes_a_faster_rung\n");
+    std::mt19937 rng(0x5A1A5);
+    std::vector<ToneBurstAckPayload> payloads;
+    ToneBurstAckPayload measured_alias;  // the Good 25 ms trial that aliased at every SNR
+    measured_alias.group_seq = 7;
+    measured_alias.frame_mask = 0xA5A2;
+    measured_alias.rate_hint = 0;
+    measured_alias.type = AckType::Ack;
+    payloads.push_back(measured_alias);
+    for (int i = 0; i < 63; ++i) {
+        ToneBurstAckPayload p;
+        p.group_seq = static_cast<uint8_t>(rng() % 64u);
+        p.frame_mask = static_cast<uint16_t>(rng() & 0xFFFFu);
+        p.rate_hint = static_cast<uint8_t>(rng() % 8u);
+        p.type = (rng() & 1u) ? AckType::Ack : AckType::Nack;
+        payloads.push_back(p);
+    }
+    const std::pair<uint32_t, uint32_t> pairs[] = {{12, 25}, {12, 50}, {25, 50}, {50, 100}, {100, 200}};
+    for (const auto& [fast, slow] : pairs) {
+        const uint32_t fast_spp = (kSampleRate * fast) / 1000u;
+        const size_t fast_needed = static_cast<size_t>(kTotalSymbols) * fast_spp;
+        const size_t step = fast_spp / 4u;
+        ToneBurstEncoder enc;
+        ToneBurstDetector det;
+        int reads = 0, crc_passes = 0, intact = 0, alias_accepted = 0;
+        for (const auto& p : payloads) {
+            enc.resetPhase();
+            const auto burst = enc.encode(p, slow);
+            for (size_t o = 0; o + fast_needed <= burst.size(); o += step) {
+                const auto r = det.decodeAligned(burst.data() + o, burst.size() - o, fast);
+                ++reads;
+                if (r.stats.crc_ok) ++crc_passes;
+                if (r.costas_intact) ++intact;
+                if (r.stats.crc_ok && r.costas_intact) ++alias_accepted;
+            }
+        }
+        std::printf("  %3u ms ACK read at %2u ms: %d reads, %d pass the CRC, %d with an intact "
+                    "preamble, %d both\n",
+                    slow, fast, reads, crc_passes, intact, alias_accepted);
+        EXPECT(reads > 1000);
+        EXPECT_EQ(intact, 0);
+        // The genuine ACK at the faster rung keeps its preamble.
+        enc.resetPhase();
+        const auto own = enc.encode(payloads[0], fast);
+        const auto r = det.decodeAligned(own.data(), own.size(), fast);
+        EXPECT(r.costas_intact);
+        EXPECT(r.stats.crc_ok);
+    }
+}
+
 int main() {
     test_noise_only_never_reaches_the_floor();
+    test_noise_reference_ignores_the_ack();
+    test_slower_ack_never_passes_a_faster_rung();
     test_detection_is_level_invariant();
     test_narrowband_band_plan();
     test_costas_alias_in_payload_does_not_hide_the_preamble();

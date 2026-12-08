@@ -46,6 +46,11 @@ struct DecodeAlignedResult {
     // Aggregate confidence: minimum over the payload symbols. Useful as a
     // single-number quality metric.
     float min_confidence = 0.0f;
+    // Every Costas symbol decided on its own pattern tone (INV-TONE-ACK-008). The pattern is four
+    // distinct tones; an ACK at a rung >= 2x slower, read at this rung, puts at most three of its
+    // symbols under the four preamble reads, so at most three distinct tones: noiseless it never
+    // passes (0 of 63k reads, every rung pair), and with noise only a read flipped onto the missing tone.
+    bool costas_intact = false;
 };
 
 struct DetectAndDecodeResult {

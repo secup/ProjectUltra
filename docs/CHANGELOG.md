@@ -13,6 +13,79 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: A tone-ACK candidate is judged against its own noise, and its preamble must decide its own tones (BUG-TONE-ACK-NOISE-REF-CONTAMINATED, BUG-TONE-ACK-CROSS-RUNG-ALIAS, fixed)
+
+**What was broken.**
+1. *The noise reference read the ACK.* A candidate's floor is a ratio to the noise-only expectation of the
+   Costas statistic, and that expectation was pooled over the sweep span (q25 of the span's cells, censored at
+   6.9x). The ACK fills most of the monitor's tail window (34 symbols + 4800 + one symbol), so the reference
+   read a real ACK early in its window 1.2-1.6x high and pushed it under the floor. No estimator that drops a
+   window's strongest tone cures it: on noise the dropped tone is the largest of four (23/12 mu kept), on the
+   ACK it is the lit one (3 mu kept), 1.56x by construction. Production monitor bench, AWGN 2 dB: the 12 ms
+   ACK was heard 87.5 % of the time, where its payload decodes ~100 %.
+2. *A slower ACK passed as a faster one.* The sweep scores a preamble by the energy at the pattern's tones
+   only, so a strong signal with two of the four in place clears any noise-referenced floor. A slower ACK
+   read at a faster rung is such a signal (four reads at rung T span at most two symbols of a rung >= 2T: at
+   most three distinct tones), and 1 in 4096 of its reads passes the 12-bit CRC. The monitor scans every rung
+   each pass, shortest first, and takes the first pass, so the alias lands while the real ACK is still on the
+   air. Measured (600 trials a point): Good 25 ms 2-8 dB, 2 wrong ACKs on main and 5 with fix 1 alone - all 12
+   ms reads of the 25 ms ACK, one payload (seq 7, mask 0xA5A2, decoded as seq 1) at every SNR; AWGN 100 ms -10
+   dB, a 50 ms read decoded seq 26 for 24 - inside the predicate's window at 16 frames in flight, a silent
+   false ACK. Fix 1 made it more frequent (the inflated reference had hidden some aliases), main has it too.
+
+**What changed.** `src/waveform/tone_burst_ack/tone_burst_detector.cpp`:
+- `candidateNoiseStatistic` (:186): each candidate's own expectation, from cells its ACK cannot occupy -
+  symbol windows outside its 34 symbols (one sweep step of guard, at most 16 a side, nearest first, a
+  remainder of at least half a symbol counted pro rata; in each, per subband, the strongest tone dropped and
+  the other three kept, normalised by 23/12, so a single-tone neighbour such as its own VOX trigger fill costs
+  those windows at most 1.56x) and its preamble's unlit tones at least 3 bins from the lit one after the
+  carrier-offset residual (none at 12 ms, 6 at 25 ms, all 12 from 50 ms). Digital-silence windows are skipped.
+  Prefix sums over the span and over the tail beyond it, per frequency hypothesis. Was `costasNoiseStatistic`.
+- `decodeAlignedAt` (:361) sets `DecodeAlignedResult::costas_intact`: each Costas symbol, demapped like a
+  payload symbol, decides on its pattern tone. `detectAndDecode` (:409) treats a CRC-passing candidate without
+  it as a failed timing hypothesis (INV-TONE-ACK-008).
+- `tools/measure_ack_staircase.cpp`: `monitor` mode runs the production monitor configuration over the bench
+  channels (direct, monitor window, wrong payloads) and prints each wrong ACK whole.
+
+**Why it is right.** Fix 1: cells the candidate's own ACK cannot hold are unbiased under both hypotheses (CTest
+`noise_reference_ignores_the_ack`: within 7 % of the injected noise with the ACK at either end of the tail
+window, 12 and 50 ms). Fix 2: the pattern is four distinct tones and a slower ACK puts at most three under the
+preamble, so it fails noiseless at every offset (CTest `slower_ack_never_passes_a_faster_rung`: 0 intact
+preambles in ~63k reads over every rung pair and 64 payloads, 4 of which pass the CRC); with noise only a read
+flipped onto exactly the missing tone passes.
+
+**Verified.** Production monitor bench (`measure_ack_staircase monitor`), paired seeds, 7.3 Hz, 16 in flight
+(floor 2.2), main -> this change, % of ACKs heard:
+
+| Rung | Channel, SNR | main | new |
+|---|---|---|---|
+| 12 ms | AWGN -2 / 0 / 2 dB | 26.5 / 67.5 / 87.5 | 88.5 / 99.5 / 100 |
+| 25 ms | AWGN -4 dB | 74.0 | 96.0 |
+| 50 ms | AWGN -9 / -8 dB | 16.5 / 37.5 | 73.0 / 94.0 |
+| 100 ms | AWGN -10 dB (600 trials) | 63.7 | 98.8 |
+| 200 ms | AWGN -16 / -14 dB | 8.3 / 51.7 | 48.3 / 93.3 |
+| 12 ms | AWGN -2 dB, +-4.8 Hz search, 8 in flight | 29.0 | 90.5 |
+| 12 / 25 / 50 / 100 ms | Good 6 / 0 / -4 / -8 dB | 89 / 84.5 / 72 / 68 | 97.5 / 88.5 / 82.5 / 80 |
+| 12 / 25 ms | Moderate 8 / 2 dB | 93.5 / 90 | 98.5 / 94 |
+
+Wrong ACKs: main 3 (Good 25 ms 6 and 8 dB, Good 100 ms 0 dB), new 0 in every cell (~9000 trials). The preamble
+check costs ~0.2 dB at the 12 ms edge against fix 1 alone (-4/-3/-2 dB: 26/59.5/91 -> 21.5/54.5/88.5 %) and
+nothing measurable elsewhere. False ACKs on noise (`tools/ack_noise_h0`, the same windows, ~25 armed hours over
+the five rungs, search 0 and +-4.8 Hz): CRC-passing noise decodes at F >= 1.4 / 1.5 / 1.6: main 48 / 21 / 5,
+fix 1 alone 60 / 30 / 11 (2 at >= 1.7), new 8 / 3 / 2; none at >= 1.7 on main or new. The false-ACK model of 2026-11-22 therefore
+bounds the new detector at every floor, and the floors are unchanged (re-fit pending, with
+BUG-TONE-ACK-LOWERED-FLOOR-INERT). CTest: the tone-ACK set (ToneBurstAckRoundTrip, ToneBurstAckMonitor,
+StreamingDecoderToneBurstMonitor, ToneBurstAckWatterson, ToneAckFalseAlarm, ToneAckStaircase, ...) 11/11.
+GUI gate (`gui_qso_scenario.sh`, 7.3 Hz, seeds 44-46; main 937d79db in two trees as an A/A pair against this
+change, all three arms of a case at once): AWGN 2 dB 2 KB, Good 5 dB 4 KB, Good 8 dB 4 KB, AWGN -3 dB 1 KB, AWGN
+20 dB 8 KB. PASS 15/15 in every arm; total elapsed main 1763 s / main 1769 s / new 1679 s (-5 %, inside the A/A
+spread: single cases differ by up to 60 s between the two main arms). Tone ACKs heard of those sent: main 101/101
+and 102/104, new 98/98. The detector's margin is not yet spent: the receiver still picks each ACK's rung from
+the old staircase (`symbolMsForSNR`), so these cases hear every ACK on either detector; moving the staircase to
+the faster rungs the new detector now carries is the follow-up that turns the margin into airtime.
+
+---
+
 ## 2026-12-08: A failed OFDM frame leaves the CFO tracker as it found it (BUG-FAILED-FRAME-CFO-LATCH, fixed)
 
 **What was broken.** A connected OFDM frame feeds its pilots' CFO to the tracker (`feedBackOfdmPilotCfo`: the

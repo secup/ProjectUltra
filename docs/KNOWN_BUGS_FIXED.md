@@ -3,6 +3,29 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-TONE-ACK-CROSS-RUNG-ALIAS (FIXED 2026-12-08; found measuring the noise-reference fix) — P2 (silent false ACK): a slower tone ACK read at a faster rung passed as a valid ACK
+The Costas sweep scored a preamble by the energy at the pattern's tones only, so a slower ACK read at a faster
+rung (at most three distinct tones under the four preamble reads) cleared any noise-referenced floor, and 1 in
+4096 of its reads passed the 12-bit CRC; the monitor takes the first pass of its shortest-first rung scan, so the
+alias landed while the real ACK was still on the air. Production monitor bench, 600 trials a point: Good 25 ms
+2-8 dB, 2 wrong ACKs on main, 5 with the noise-reference fix alone, all 12 ms reads of the 25 ms ACK (seq 7 mask
+0xA5A2 decoded as seq 1 at every SNR); AWGN 100 ms -10 dB, a 50 ms read decoded seq 26 for 24, inside the
+predicate's window at 16 frames in flight. **Fix:** a CRC-passing candidate is accepted only with each Costas
+symbol decided on its pattern tone (`DecodeAlignedResult::costas_intact`, INV-TONE-ACK-008). **Verified:** 0
+wrong ACKs in ~9000 bench trials (main 3); CTest `slower_ack_never_passes_a_faster_rung` (0 intact preambles in
+~63k reads over every rung pair, 64 payloads); CRC-passing noise decodes at F >= 1.4 fell 48 (main) -> 8. See the
+CHANGELOG entry of 2026-12-08.
+
+### BUG-TONE-ACK-NOISE-REF-CONTAMINATED (FIXED 2026-12-08; found tracing tone-ACK loss at 12/25 ms on AWGN) — P2: the tone-ACK noise reference read the ACK itself, losing ACKs 2-6 dB above their decode floor
+The candidate floor's noise expectation was pooled over the sweep span (q25, censored at 6.9x); the ACK fills
+most of the monitor's tail window, so a real ACK read its own reference 1.2-1.6x high and fell under the floor
+(AWGN 2 dB: the 12 ms ACK heard 87.5 %). **Fix:** each candidate's expectation from cells its own ACK cannot
+occupy (`candidateNoiseStatistic`: windows outside its 34 symbols with each window's strongest tone dropped, and
+its preamble's far unlit tones; INV-TONE-ACK-004). **Verified:** monitor bench, main -> new: 12 ms AWGN -2 dB
+26.5 -> 88.5 %, 50 ms -8 dB 37.5 -> 94 %, 100 ms -10 dB 63.7 -> 98.8 %, 200 ms -14 dB 51.7 -> 93.3 %, Good and
+Moderate +4..+12 points at the edges; CTest `noise_reference_ignores_the_ack` (within 7 % of the injected noise
+with the ACK at either end of the tail window). See the CHANGELOG entry of 2026-12-08.
+
 ### BUG-FAILED-FRAME-CFO-LATCH (FIXED 2026-12-08; found in the TNC A/B tsw22) — P3 (OFDM receive): a frame that failed its CRC moved the tracked CFO, and the retries were demodulated there
 TNC `short`, AWGN 3 dB, seed 45 (tsw22, BRAVO's dual-listen OFDM decoder, true CFO +7.3 Hz): a lone full-anchor
 DATA frame's chirp read 7.30 Hz; one LTS reading of -4.81 Hz (coherence 0.50, sigma 1.36 Hz: 3.5 sigma, inside the
