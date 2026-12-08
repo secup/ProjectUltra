@@ -626,8 +626,8 @@ private:
     DecodeObserver decode_observer_;
     PingObserver ping_observer_;
     std::string log_prefix_ = "MODEM";
-    // Live local callsign for the RX address filter (deliverFrame). Empty => fall back to the
-    // log_prefix_-derived label (preserves existing GUI behavior where label == callsign).
+    // Live local callsign for the RX address filter (deliverFrame). Empty => no filter (a listener,
+    // a tool); the log label is never an address (BUG-LOG-LABEL-ADDRESS-FILTER).
     std::string filter_callsign_;
 
     // Waveform mode state

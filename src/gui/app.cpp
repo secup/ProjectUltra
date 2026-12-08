@@ -480,6 +480,7 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
         protocol_.setLocalCallsign(local_call);
         protocol_.setTxPaprOffsetDb(txPaprPriorDb());
         modem_.setLogPrefix(local_call);
+        modem_.setLocalCallsign(local_call);  // the RX address filter (the label is only a label)
     }
 
     protocol_.setSoftCombiningHARQ(true);
@@ -1005,6 +1006,7 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
     settings_window_.setCallsignChangedCallback([this](const std::string& call) {
         protocol_.setLocalCallsign(call);
         modem_.setLogPrefix(call);
+        modem_.setLocalCallsign(call);
         settings_.save();
     });
 

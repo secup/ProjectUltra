@@ -246,9 +246,11 @@ on wideband AWGN 20 - all 11 runs `crc-ok`, every byte on the air heard, 0 holes
 file's, each written 0644 and quarantined. TNC `monitor_file`: `complete crc=ok`, the saved bytes exact. GUI
 three-station smoke: the Files table and View on the monitor, auto-saved bytes exact, nothing transmitted; a shell
 script named `notes<U+202E>txt.sh` shows as `notes\u202Etxt.sh [executable]`, its zero-width space and RLO as
-`\u200B` / `\u202E` in View, saved as `notes_txt.sh`. Open: at ITU Good 5 dB the monitor copied under half of a
-file the station received whole (both seeds `incomplete`, BUG-MONITOR-INTERCEPT-GOOD5-COPY) - a listener has no
-ARQ of its own; the report stays honest.
+`\u200B` / `\u202E` in View, saved as `notes_txt.sh`. At ITU Good 5 dB the monitor copied under half of a
+file the station received whole (both seeds `incomplete`, BUG-MONITOR-INTERCEPT-GOOD5-COPY): its own path, not its
+decoder - the same run's audio at BRAVO, through the monitor, copies the file whole (`crc-ok`); ALPHA's OFDM groups
+reached the monitor 1.5-5 dB weaker over the noise than BRAVO (independent ITU Good fades). A listener has no ARQ of
+its own; the report stays honest.
 
 ## Simulator fidelity for the gate
 

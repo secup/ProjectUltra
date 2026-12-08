@@ -610,6 +610,10 @@ std::unique_ptr<MonitorStation::Receiver> MonitorStation::makeReceiver(const std
     rx->label = label;
     Receiver* r = rx.get();
     ModemEngine& m = r->modem;
+    // Its own log prefix (the monitor's [monitor] lines name rx<id>): the receivers' decoder logs
+    // were all "[MODEM]", one indistinguishable stream. The id only - a label may carry a callsign
+    // off the air.
+    m.setLogPrefix("rx" + std::to_string(r->id));
     m.setSynchronousMode(true);
     m.setSoftCombineBuffer(&r->harq);
     m.setDecodeObserver([r](const DecodeResult& result) { r->last = result; });

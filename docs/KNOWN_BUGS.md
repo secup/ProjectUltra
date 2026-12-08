@@ -28,12 +28,12 @@ BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PRO
 Added 2026-12-07 (after the triage): BUG-PRX-NO-SESSION-OFDM-DATA,
 BUG-TONE-ACK-LOWERED-FLOOR-INERT (P3, NEEDS MEASUREMENT), BUG-CONNECTED-DATAMODE-OVERTAKEN (P3); from the monitor's
 mixed-audio gate: BUG-STALE-GROUP-EATS-LONE-FRAME (P3, NEEDS MEASUREMENT on a station); from the monitor's mid-QSO
-gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3); from file interception: BUG-MONITOR-INTERCEPT-GOOD5-COPY (P3, NEEDS
-DIAGNOSIS). Added 2026-12-08: BUG-TEARDOWN-ACK-SEQ-ONLY (P3, NEEDS MEASUREMENT). Fixed 2026-12-08 (`docs/KNOWN_BUGS_FIXED.md`): BUG-MONITOR-MISSED-DISCONNECT-NO-END (added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
+gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3); from file interception: BUG-MONITOR-INTERCEPT-GOOD5-COPY (closed 2026-12-08: the
+monitor's own path, not a defect). Added 2026-12-08: BUG-TEARDOWN-ACK-SEQ-ONLY (P4, latent: measured unreachable while StationCore wires the tone ACK). Fixed 2026-12-08 (`docs/KNOWN_BUGS_FIXED.md`): BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION.
 
-### BUG-TEARDOWN-ACK-SEQ-ONLY (open, 2026-12-08; found fixing BUG-MONITOR-MISSED-DISCONNECT-NO-END, NEEDS MEASUREMENT) — P3 (station): a SACK at base 0xFFFF reads as the close's ACK
+### BUG-TEARDOWN-ACK-SEQ-ONLY (open, LATENT, 2026-12-08; found fixing BUG-MONITOR-MISSED-DISCONNECT-NO-END) — P4 (station): a SACK at base 0xFFFF would read as the close's ACK
 A selective ACK's seq is its cumulative base `rx_base - 1`: 0xFFFF while the receiver has nothing in order in its
 epoch (`SelectiveRepeatARQ::sendSack`, selective_repeat_arq.cpp:1796), the same header as the DISCONNECT's ACK. The
 station side tells them apart by header alone in six places: `Connection` in DISCONNECTING takes any ACK at
@@ -42,28 +42,13 @@ connection_session.cpp:302); on TX, `Connection::isDisconnectTeardownWireFrame` 
 `ModemEngine::classifyTxFrame` `is_disconnect_teardown_ack` (modem_engine.cpp:331), `StationCore` and
 `ProtocolEngine` `isDisconnectTeardownControlFrame` (station_core.cpp:32, protocol_engine.cpp:14) and
 `expectsFullOFDMAnchorAfterTx` (connection.cpp:30, arms a full-anchor expectation) treat a SACK at 0xFFFF as a
-teardown frame. Live sessions send their SACKs as tone bursts (no SACK control frame in the 2026-12-08 TNC and GUI
-logs); a unit run (link control, 2026-12-06) sent control SACKs at base 65535, bitmap 0. Fix: `v2::isDisconnectAck`
-(payload all zero, as `makeAck` builds it; the monitor uses it since 2026-12-08) at all six. Measure first: how often a
-control SACK at base 0xFFFF goes out in a TNC sweep.
-
-### BUG-MONITOR-INTERCEPT-GOOD5-COPY (open, 2026-12-07; the interception gate's stress cases, NEEDS DIAGNOSIS) — P3 (monitor): at ITU Good 5 dB the monitor copies under half of a file the station receives whole
-`monitor_qso_gate.sh --channel good --snr-db 5 --cfo-hz 7.3 --file-path <5345-byte text>` (wideband, the monitor
-on a third path at the same SNR; run on the build before the off-air hardening, whose decode path is unchanged -
-replay corpus IDENTICAL): the station PASSED both seeds (720 / 470 bps, QPSK R1/2) while the monitor's
-`intercept` line read `incomplete heard=939/2435 holes=3` (seed 42) and `incomplete heard=1005/? holes=0` (seed
-44: the last chunk never heard). The report is right - no partial file is ever shown CRC OK or saved - but the copy
-is poor: the station's ARQ resends what IT missed, not what the monitor missed, so a group the monitor loses is
-gone unless the station also lost it. Moderate 10 dB both seeds and every case of the gate table at Good 10 /
-Moderate 15 / AWGN 20 / 500 Hz AWGN 20 / MC-DPSK -3 copied exactly. Not diagnosed: whether the monitor loses whole
-groups (descriptor / structure acquisition, BUG-MONITOR-FOREIGN-DESCRIPTOR) or members a station decodes (its own
-fade on an independent path is expected to cost some - a listener has no ARQ). Measure: per-group descriptor /
-member decode on the monitor vs BRAVO in the same run (`monitor_score.txt`, the receivers' logs), several seeds.
-Re-measured 2026-12-08 on the merged build (mid-QSO join: foreign burst groups dropped, the rung ladder;
-0265346c), same cases: still incomplete - seed 42 `heard=671/2435 holes=2` (the monitor matched 5 of BRAVO's 17
-DATA frames, 12 missed, and missed BRAVO's one control frame), seed 44 `heard=1072/? holes=1` (27 of 32 matched,
-5 missed); 0 unexplained, 0 misattributed, nothing saved. So the foreign-group drop did not change it: seed 42
-loses most of the burst on the monitor's own path.
+teardown frame. Measured 2026-12-08: unreachable on the air today. A station sends a SACK as a control frame only
+until its front end wires the tone-ACK transmitter (`Connection::setTransmitToneBurstAckCallback`; ready = false
+until then, connection.cpp:299), and every front end does, in StationCore (station_core.cpp:130): the last full TNC
+sweep (tsw19, 90 runs) sent 436 tone-burst ACKs and no SACK control frame; only a bare `Connection` in a unit run
+(link control, 2026-12-06) sent control SACKs at base 65535, bitmap 0. Fix when touched: one
+`isDisconnectTeardownFrame` (DISCONNECT, or `v2::isDisconnectAck`: payload all zero, as `makeAck` builds it; the
+monitor uses it since 2026-12-08) in place of the five header-only copies.
 
 ### BUG-MONITOR-MCDPSK-NO-JOIN (open, 2026-12-07; the monitor's mid-QSO gate) — P3 (monitor): an MC-DPSK session is joined only by a frame that names the pair
 A monitor that tunes in on an MC-DPSK session shows almost none of its DATA: corpus cuts 0 of 115 DATA frames after

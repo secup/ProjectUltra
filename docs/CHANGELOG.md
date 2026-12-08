@@ -13,6 +13,25 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: A log label is never a receive address (BUG-LOG-LABEL-ADDRESS-FILTER); the monitor's receivers log as rx<id>; the Good 5 dB interception case closed
+
+**What was broken.** `ModemEngine::deliverFrame` fell back to the modem's LOG LABEL as its receive address filter
+when no callsign was set: labelling the monitor's receivers to tell their logs apart (all were "[MODEM]") dropped
+every frame not addressed to the label (the Good 5 dB monitor replay: 17 -> 14 DATA frames). The GUI relied on the
+fallback (it set the modem's label to the callsign and never its callsign).
+
+**What changed.** `deliverFrame` filters on the callsign set by `setLocalCallsign` only (modem_rx_decode.cpp); the
+GUI sets the modem's callsign beside its label (app.cpp, at start and on a callsign change). `MonitorStation`
+receivers log as `rx<id>` (their decoders `rx<id>`, `rx<id>/listen`). BUG-MONITOR-INTERCEPT-GOOD5-COPY closed with
+its diagnosis: through the same monitor, the run's audio at BRAVO copies the file whole (`crc-ok 2435/2435`), the
+monitor's own audio 671/2435 - ALPHA's OFDM groups reached the monitor 1.5-5 dB weaker over its noise than BRAVO
+(independent ITU Good fades), and a listener has no ARQ.
+
+**Verification.** 165/165 CTests; replay corpus IDENTICAL; the Good 5 dB replays (BRAVO's audio 17 DATA, crc-ok;
+the monitor's 5, incomplete) unchanged by the labels; GUI three-station smoke; TNC monitor scenarios.
+
+---
+
 ## 2026-12-08: CTest MonitorStation and CallBandwidth run one part per process (the sanitizer job timed out)
 
 **What was broken.** CI run 47986539358 (e38b8939) failed on Sanitizer (linux) alone: `MonitorStation` hit its
@@ -48,7 +67,8 @@ one. The monitor's heard frame carries it (`SessionFollower::Heard::disconnect_a
 `MonitorStation::handleReport`), and both of the follower's close paths read it: after a heard DISCONNECT (as before,
 now immune to a SACK at 0xFFFF) and, new, without one - the close's ACK between the session's two stations ends the
 session (`DISCONNECT acknowledged (the DISCONNECT itself not heard)`). `DISCONNECT_SEQ`'s comment corrected. The
-stations' own teardown still reads the seq alone in six places: BUG-TEARDOWN-ACK-SEQ-ONLY (P3, open).
+stations' own teardown still reads the seq alone in six places: BUG-TEARDOWN-ACK-SEQ-ONLY (P4, latent - a station
+sends control SACKs only without a tone-ACK transmitter, and StationCore always wires one).
 
 **Verification.** CTest MonitorStation (follower: a SACK at base 0xFFFF ends no session, closing or not; the close's
 ACK from either station ends an unclosed one; not to a third station. seq: `isDisconnectAck` true for `makeAck` at

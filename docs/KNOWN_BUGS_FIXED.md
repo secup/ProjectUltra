@@ -3,6 +3,51 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-LOG-LABEL-ADDRESS-FILTER (FIXED 2026-12-08; found diagnosing BUG-MONITOR-INTERCEPT-GOOD5-COPY) — P3 (receive): a modem's log label was its receive address filter
+`ModemEngine::deliverFrame` filtered on the live callsign (`setLocalCallsign`) and, when none was set, on the
+LOG LABEL (`setLogPrefix`, unless it read "MODEM"): a receiver given a label to tell its logs apart dropped every
+frame not addressed to that label. Naming the monitor's receivers `rx<id>` cut its Good 5 dB replay from 17 to 14
+DATA frames. The GUI depended on it: app.cpp set the modem's label to the callsign and never set the modem's
+callsign (its RX filter was the label); the TNC and the replay runner set both. BUG-CALLSIGN-FILTER (2026-06-08)
+had made the live callsign win but kept the label fallback.
+**Fix:** `deliverFrame` filters on `filter_callsign_` only (modem_rx_decode.cpp:20-25; none set: no filter); the
+GUI sets the modem's callsign where it sets the label (app.cpp:483, :1009). Each monitor receiver logs as
+`rx<id>` (monitor_station.cpp:616; the id only - a label may carry a callsign off the air).
+**Verified:** 165/165 CTests; replay corpus IDENTICAL; the Good 5 dB monitor replay back to 17 frames with the
+labels on; GUI three-station smoke (ALPHA, BRAVO, monitor) PASS.
+
+### BUG-MONITOR-INTERCEPT-GOOD5-COPY (CLOSED 2026-12-08, not a defect: the monitor's own path; opened 2026-12-07, the interception gate's stress cases) — P3 (monitor): at ITU Good 5 dB the monitor copied under half of a file the station received whole
+`monitor_qso_gate.sh --channel good --snr-db 5 --cfo-hz 7.3 --file-path <5345-byte text>` (wideband, the monitor
+on a third path at the same SNR; run on the build before the off-air hardening, whose decode path is unchanged -
+replay corpus IDENTICAL): the station PASSED both seeds (720 / 470 bps, QPSK R1/2) while the monitor's
+`intercept` line read `incomplete heard=939/2435 holes=3` (seed 42) and `incomplete heard=1005/? holes=0` (seed
+44: the last chunk never heard). The report is right - no partial file is ever shown CRC OK or saved - but the copy
+is poor: the station's ARQ resends what IT missed, not what the monitor missed, so a group the monitor loses is
+gone unless the station also lost it. Moderate 10 dB both seeds and every case of the gate table at Good 10 /
+Moderate 15 / AWGN 20 / 500 Hz AWGN 20 / MC-DPSK -3 copied exactly. Not diagnosed: whether the monitor loses whole
+groups (descriptor / structure acquisition, BUG-MONITOR-FOREIGN-DESCRIPTOR) or members a station decodes (its own
+fade on an independent path is expected to cost some - a listener has no ARQ). Measure: per-group descriptor /
+member decode on the monitor vs BRAVO in the same run (`monitor_score.txt`, the receivers' logs), several seeds.
+Re-measured 2026-12-08 on the merged build (mid-QSO join: foreign burst groups dropped, the rung ladder;
+0265346c), same cases: still incomplete - seed 42 `heard=671/2435 holes=2` (the monitor matched 5 of BRAVO's 17
+DATA frames, 12 missed, and missed BRAVO's one control frame), seed 44 `heard=1072/? holes=1` (27 of 32 matched,
+5 missed); 0 unexplained, 0 misattributed, nothing saved. So the foreign-group drop did not change it: seed 42
+loses most of the burst on the monitor's own path.
+**Diagnosis 2026-12-08 (closed).** The saved run (seed 42) replayed offline through the same `ultra prx --monitor`:
+on BRAVO's received audio it copies the whole file, `crc-ok heard=2435/2435 holes=0`; on the monitor's own audio
+the same 671/2435. So the decoder is not the gap: ALPHA's OFDM groups reached the monitor's path weaker - mean level
+over the noise floor during the first OFDM group (seqs 3-10, QPSK R1/4) +7.5 dB at BRAVO, +2.3 dB at the monitor;
+the later groups +5.1 / +3.6 and +8.1 / +3.7 dB (independent ITU Good fades, slow enough to cover a whole group).
+On that audio all three receivers (the direction receiver and both scouts) failed the crossing group's anchor and
+never framed its descriptor, and the R1/2 group after it read 3.1 dB broadband at the monitor (8.3 dB at BRAVO).
+The session crossed MC-DPSK -> OFDM mid-file; the direction receiver follows such a crossing by dual-listen (on
+BRAVO's audio it decoded all 8 members of the first OFDM group, shown under the scout that reported them first).
+A listener has no ARQ: what the station's resends repair for the station is repaired for the monitor only where its
+own path is open. The copy report stays honest (`incomplete`, nothing saved). Found on the way:
+BUG-LOG-LABEL-ADDRESS-FILTER (the receivers' indistinguishable logs).
+
+
+
 ### BUG-MONITOR-MISSED-DISCONNECT-NO-END (FIXED 2026-12-08; `tnc_scenario.py --scenario monitor_late`) — P3 (monitor): a DISCONNECT the monitor missed left the session open until the link-loss bound
 `tnc_scenario.py --scenario monitor_late --channel good --snr-db 10 --seed 43` failed (`CHARLIE: timeout (120 s)
 waiting for MONITOR END`): the monitor decoded every DATA and control frame of the session but not ALPHA's
