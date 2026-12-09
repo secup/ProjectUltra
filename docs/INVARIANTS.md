@@ -1057,14 +1057,20 @@ the operator's decision (2026-12-08). (5) A tone carries no chirp: the initiator
 CRC-verified carrier hypothesis agrees with it to half a hypothesis step plus the phantom bound
 (`ModemEngine::noteConnectAckToneHeard`, from `wireModemToProtocol` before the protocol enters the
 session). A reading the tone contradicts seeds nothing, nor does the coarse tone alone (half step 21 Hz
-at 12 ms): unseeded, the first group's chirp anchor measures it.
+at 12 ms): unseeded, the first group's chirp anchor measures it. (6) The same PONG reading centres the
+wait's carrier search (`StreamingDecoder::setToneAckHandshakePrior`, set by `expectConnectAckTone`):
++- its phantom bound while the decoder's tracker holds no value, as a data ACK's wait searches around an
+uncertified tracker value, not the +-100 Hz acquisition range (at 200 ms symbols ~4 hypotheses instead of
+~80); a window that expires unheard searches the whole range on the next CONNECT's
+(`consecutiveExpiredWindows`); no PONG reading, the whole range.
 **Why:** a CONNECT_ACK frame is 3.3 s (FAST) / 5.0 s wideband and 6.0 / 9.5 s at 500 Hz on the critical
 path of every connect; the tone is 0.4-3.4 s. The CRC domain makes a tone CONNECT_ACK verify only at the
 initiator of that call, never as a data ACK, and a data ACK never as it (2^-12 by accident).
 **Test:** `FrameV2` (`test_connect_ack_tone_word`: round trip, invalid codes, domain separation),
 `Protocol` (`test_tone_connect_ack`: the handshake on the tone, the frame fallback, an initiator without
 the flag), `DualListenEngine` (`peerCfoAfterToneConnectAck`: the PONG seed, a contradicted reading, the
-tone alone).
+tone alone; `toneConnectAckSearch`: searched at the PONG's 7.3 Hz and heard there, the whole range
+without a PONG).
 
 ### INV-HANDSHAKE-COMBINE-001: failed 16-FSK handshake copies are demodulated jointly; a signed frame is not a PING
 

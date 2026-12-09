@@ -352,6 +352,14 @@ public:
     void setToneAckCrcDomain(uint16_t domain) {
         tone_ack_crc_domain_.store(domain, std::memory_order_relaxed);
     }
+    // The tone CONNECT_ACK's carrier-offset prior (INV-HANDSHAKE-TONE-ACK-001): the reverse link's
+    // dial offset from the PONG's dual chirp and that reading's multipath phantom bound, searched
+    // while the tracker holds no value of its own (it never does before the session). NaN: none
+    // (the +-100 Hz acquisition range). Any thread; applied on the next feed, like the band.
+    void setToneAckHandshakePrior(float offset_hz, float halfwidth_hz) {
+        tone_ack_handshake_halfwidth_hz_.store(halfwidth_hz, std::memory_order_relaxed);
+        tone_ack_handshake_prior_hz_.store(offset_hz, std::memory_order_relaxed);
+    }
 
     void setSoftCombineBuffer(fec::SoftCombineBuffer* buffer) { harq_buffer_ = buffer; }
 
@@ -2244,6 +2252,8 @@ private:
     std::atomic<ultra::waveform::tone_burst_ack::ToneAckBand> tone_ack_band_{
         ultra::waveform::tone_burst_ack::ToneAckBand::Wideband};
     std::atomic<uint16_t> tone_ack_crc_domain_{ultra::waveform::tone_burst_ack::kDataAckCrcDomain};
+    std::atomic<float> tone_ack_handshake_prior_hz_{std::numeric_limits<float>::quiet_NaN()};
+    std::atomic<float> tone_ack_handshake_halfwidth_hz_{0.0f};
 };
 
 } // namespace gui

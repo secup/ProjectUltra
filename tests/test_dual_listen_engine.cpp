@@ -6,6 +6,7 @@
 // report must come before the frame, and the frame must reach a receiver already on its waveform.
 
 #include "gui/modem/modem_engine.hpp"
+#include "protocol/connect_ack_tone.hpp"
 #include "protocol/connection_policy.hpp"
 #include "protocol/frame_v2.hpp"
 #include "ota_channel_core/models.hpp"
@@ -296,6 +297,65 @@ float peerCfoAfterToneConnectAck(float pong_cfo_hz, float tone_offset_hz, uint32
     }
     rx.noteConnectAckToneHeard(tone_offset_hz, symbol_ms);
     return rx.peerCfoKnownForTesting() ? rx.peerCfoHzForTesting() : NAN;
+}
+
+// INV-HANDSHAKE-TONE-ACK-001: the initiator's wait for a tone CONNECT_ACK searches around the PONG's
+// chirp reading (to its phantom bound), the hypotheses of a data ACK's wait, not the +-100 Hz
+// acquisition range. BRAVO's PONG (when heard) and tone CONNECT_ACK reach ALPHA at 7.3 Hz; returns
+// the heard tone's search prior and offset (NaN: not heard).
+struct ToneConnectAckHeard {
+    float prior_hz = NAN;
+    float offset_hz = NAN;
+};
+ToneConnectAckHeard toneConnectAckSearch(bool pong_heard) {
+    namespace tba = ultra::waveform::tone_burst_ack;
+    ModemEngine rx;
+    rx.setLogPrefix("ALPHA");
+    rx.setSynchronousMode(true);
+    ToneConnectAckHeard heard;
+    rx.setToneBurstAckCallback([&](const tba::ToneBurstAckDetection& d) {
+        heard.prior_hz = d.frequency_prior_hz;
+        heard.offset_hz = d.frequency_offset_hz;
+    });
+    ModemEngine tx;
+    tx.setLogPrefix("BRAVO");
+    const uint16_t domain =
+        v2::connectAckCrcDomain(v2::hashCallsign("ALPHA"), v2::hashCallsign("BRAVO"));
+    std::vector<float> in(24000, 0.0f);
+    if (pong_heard) {
+        const auto pong = tx.transmitPong();
+        in.insert(in.end(), pong.begin(), pong.end());
+        in.insert(in.end(), 2 * 48000, 0.0f);
+    }
+    const size_t tone_start = in.size();
+    v2::ConnectAckTone word;
+    word.waveform = WaveformMode::OFDM_CHIRP;
+    word.modulation = Modulation::QPSK;
+    word.code_rate = CodeRate::R1_2;
+    word.cw_count = 3;
+    const auto tone = tx.transmitConnectAckTone(
+        v2::connectAckTonePayload(v2::packConnectAckWord(word)), 100, domain, false);
+    in.insert(in.end(), tone.begin(), tone.end());
+    in.insert(in.end(), 48000, 0.0f);
+    namespace occ = ultra::ota_channel_core;
+    occ::ChannelConfig cfg;
+    cfg.type = occ::ChannelType::PASSTHROUGH;
+    cfg.cfo_hz = 7.3f;
+    occ::RngRoot root(0x70e6u);
+    auto model = occ::createChannelModel(cfg, root, "tone-connect-ack");
+    std::vector<float> air;
+    model->process(std::span<const float>(in.data(), in.size()), 0, air);
+    std::mt19937 rng(37);
+    std::normal_distribution<double> bg(0.0, 1e-3);
+    for (auto& v : air) v += static_cast<float>(bg(rng));
+    constexpr size_t kChunk = 960;
+    for (size_t i = 0; i < air.size(); i += kChunk) {
+        // ALPHA keys its CONNECT after the PONG and waits for the tone (the window outlasts it).
+        if (i <= tone_start && tone_start < i + kChunk) rx.expectConnectAckTone(domain, 20000, false);
+        rx.feedAudio(air.data() + i, std::min(kChunk, air.size() - i));
+        rx.processRxBuffer();
+    }
+    return heard;
 }
 
 // BUG-MCDPSK-CONNECT-AFTER-DQPSK-PICK: a responder connected on a DQPSK session (4 codewords) has
@@ -603,6 +663,22 @@ int main() {
               "a PONG reading the tone contradicts seeds nothing");
         const float alone = peerCfoAfterToneConnectAck(NAN, 7.3f, 200);
         check(!std::isfinite(alone), "the coarse tone alone seeds nothing");
+        const auto at_pong = toneConnectAckSearch(true);
+        std::printf("tone CONNECT_ACK after a 7.3 Hz PONG: searched at %.2f Hz, heard at %.2f Hz\n",
+                    at_pong.prior_hz, at_pong.offset_hz);
+        check(std::isfinite(at_pong.offset_hz) && std::abs(at_pong.offset_hz - 7.3f) < 1.0f &&
+                  std::abs(at_pong.prior_hz - 7.3f) < 0.5f,
+              "the tone CONNECT_ACK is searched around the PONG's chirp reading and heard there");
+        const auto no_pong = toneConnectAckSearch(false);
+        std::printf("tone CONNECT_ACK with no PONG reading: searched at %.2f Hz, heard at %.2f Hz\n",
+                    no_pong.prior_hz, no_pong.offset_hz);
+        // The acquisition range's hypotheses sit 1000 / (2 x 100 ms) = 5 Hz apart from 0 Hz: the
+        // tone is heard on the nearest (5 Hz), within half a step of the link's 7.3 Hz.
+        const float half_step_hz = 1000.0f / (4.0f * 100.0f);
+        check(std::isfinite(no_pong.offset_hz) &&
+                  std::abs(no_pong.offset_hz - 7.3f) <= half_step_hz + 0.01f &&
+                  no_pong.prior_hz == 0.0f,
+              "with no PONG reading the wait searches the acquisition range and still hears it");
     }
     {
         const auto heard = robustSessionHearsFallbackAfterUpCrossing();

@@ -866,14 +866,25 @@ void ModemEngine::expectConnectAckTone(uint16_t crc_domain, uint32_t window_ms, 
     // Waiting: the call's band. Done: the session waveform's band (setWaveformMode's rule).
     const bool nb = waiting ? narrowband : waveform_mode_ == protocol::WaveformMode::OFDM_NARROW;
     const auto band = nb ? tba::ToneAckBand::Narrowband : tba::ToneAckBand::Wideband;
+    // Searched around the PONG's chirp reading, the reverse link's dial offset to within its
+    // phantom bound (the reading noteConnectAckToneHeard checks the tone against): the
+    // hypotheses of a data ACK's wait, not the +-100 Hz acquisition range's - at 200 ms symbols 4
+    // instead of 80, twenty times fewer chances for noise to pass the call's CRC or to outscore the
+    // tone (the candidate floor is the widest span's either way). A window that expires unheard
+    // searches the whole range on the next CONNECT's (consecutiveExpiredWindows).
+    const float probe_hz = waiting ? last_probe_cfo_hz_.load() : std::numeric_limits<float>::quiet_NaN();
+    const float probe_bound_hz = last_probe_cfo_bound_hz_.load();
     forEachRxDecoder([&](StreamingDecoder* d) {
         d->setToneAckBand(band);
         d->setToneAckCrcDomain(crc_domain);
+        d->setToneAckHandshakePrior(probe_hz, probe_bound_hz);
     });
     if (waiting && window_ms > 0) armToneBurstAckMonitor(window_ms);
-    LOG_MODEM(INFO, "[%s] Tone CONNECT_ACK %s (domain 0x%03X, %s band, %u ms)", log_prefix_.c_str(),
-              waiting ? "expected" : "wait over", static_cast<unsigned>(crc_domain),
-              nb ? "500 Hz" : "wideband", window_ms);
+    LOG_MODEM(INFO, "[%s] Tone CONNECT_ACK %s (domain 0x%03X, %s band, %u ms, searched at %.2f +- %.1f Hz)",
+              log_prefix_.c_str(), waiting ? "expected" : "wait over",
+              static_cast<unsigned>(crc_domain), nb ? "500 Hz" : "wideband", window_ms,
+              std::isfinite(probe_hz) ? probe_hz : 0.0f,
+              std::isfinite(probe_hz) ? probe_bound_hz : tba::kToneAckCfoAcquisitionHalfWidthHz);
 }
 
 void ModemEngine::noteConnectAckToneHeard(float tone_offset_hz, uint32_t symbol_ms) {

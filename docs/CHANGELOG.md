@@ -13,6 +13,36 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-09: The tone CONNECT_ACK is searched at the PONG's carrier offset (INV-HANDSHAKE-TONE-ACK-001 rule 6)
+
+**What it was:** before the session no decoder holds a tracker value, so the initiator's wait for a tone
+CONNECT_ACK searched the whole +-100 Hz acquisition range: at the 200 ms symbols the staircase keys near
+the floor, ~80 carrier hypotheses, each a chance for noise to pass the call's CRC domain or to outscore the
+tone. The PONG had already measured that link's dial offset (its dual chirp, to within the multipath
+phantom bound: 4.8 Hz wideband, 2.0 Hz at 500 Hz); the tone was checked against the reading once heard
+(the CFO seed, 2026-12-08) but not searched there.
+**Changed:**
+- `StreamingDecoder::setToneAckHandshakePrior` (`streaming_decoder.hpp:359`) and the tone prior block of
+  `StreamingDecoder::feedAudio` (`streaming_decoder.cpp:397`): with no tracker value, a finite handshake
+  prior is searched +- its bound; INV-CFO-007's offset and an expired window's widening apply after it, as
+  before.
+- `ModemEngine::expectConnectAckTone` (`modem_engine.cpp:863`) hands every decoder the PONG's reading
+  (`last_probe_cfo_hz_`: NaN until a PONG is heard, reset when a session ends) and its phantom bound while
+  waiting, NaN when the wait ends; its log line names the search (`searched at X +- Y Hz`).
+**Why it is right:** the CONNECT_ACK comes from the station that sent the PONG, over the same link, seconds
+later; the PONG's chirp carries that link's offset to within the phantom bound, the bound a data ACK's wait
+already searches around an uncertified tracker value. A link that moved (a clock jump) costs one window:
+it expires and the retry's window searches the whole range (`consecutiveExpiredWindows`). The candidate
+floor stays the widest span's (2.2): fewer chances for noise, not a lower threshold. A tone heard on the
+PONG-centred grid also reads the offset on the PONG's value rather than the nearest 5 Hz point.
+**Test:** `DualListenEngine` (`toneConnectAckSearch`, `test_dual_listen_engine.cpp:310`): BRAVO's PONG and
+tone CONNECT_ACK (100 ms symbols) at 7.3 Hz - searched at 7.30 +- 4.8 Hz and heard at 7.30; without the
+PONG searched at 0 +- 100 and heard at 5.0 (the nearest hypothesis, within half a 5 Hz step). Full ctest
+168/168. TNC sweep 25 of the branch before this change (main cc4cddf5 vs 5c2da286, 5 channels x 9
+scenarios x seeds 44/45): 90/90 PASS both, total time -1.1 %, 110 tone CONNECT_ACKs keyed, 110 heard; the
+one large gap (short, Good 5 dB, seed 45, 94 -> 253 s) is the connect pick's scatter (fading index 0.35
+vs 0.51 -> QPSK R1/4 vs R1/2), not the tone.
+
 ## 2026-12-08: The CONNECT_ACK as one tone burst (INV-HANDSHAKE-TONE-ACK-001; WIRE BREAK)
 
 **What it was:** the CONNECT_ACK frame sits on the critical path of every connect: 3.3 s (FAST) / 5.0 s

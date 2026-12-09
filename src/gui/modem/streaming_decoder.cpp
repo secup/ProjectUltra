@@ -394,6 +394,13 @@ void StreamingDecoder::feedAudio(const float* samples, size_t count) {
         if (cfo_tracker_.established()) {
             prior_hz = cfo_tracker_.tracked();
             halfwidth_hz = cfo_tracker_.pilotSeeded() ? 0.0f : toneAckChirpPhantomBoundHz();
+        } else if (const float pong_hz =
+                       tone_ack_handshake_prior_hz_.load(std::memory_order_relaxed);
+                   std::isfinite(pong_hz)) {
+            // A tone CONNECT_ACK's wait: the PONG's chirp reading, an uncertified dual-chirp value
+            // like the tracker's (INV-HANDSHAKE-TONE-ACK-001).
+            prior_hz = pong_hz;
+            halfwidth_hz = tone_ack_handshake_halfwidth_hz_.load(std::memory_order_relaxed);
         }
         // INV-CFO-007 (sender side): an ACK proved the reverse link moved beyond the tracked
         // value's bound; search around it until the tracker catches up (a chirp from the peer).
