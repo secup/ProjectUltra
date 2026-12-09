@@ -4,6 +4,8 @@
 // INV-MCDPSK-CARRIER-LLR-001: each carrier's LLRs carry its own phase noise - a carrier the receive
 // filter removed no longer decides with the clean carriers' confidence, and a flat channel keeps one
 // scale.
+// INV-MFSK-TONE-LLR-001: each 16-FSK tone's metric carries its own noise and signal levels - a tone
+// the receive filter or the transmitter removed is no longer excluded when it was sent.
 #include "ota_channel_core/models.hpp"
 #include "psk/multi_carrier_dpsk.hpp"
 
@@ -12,6 +14,7 @@
 #include <memory>
 #include <span>
 #include <cstdio>
+#include <cstdlib>
 #include <random>
 #include <vector>
 
@@ -59,7 +62,17 @@ struct Result {
     float snr_db, mean_snr_db, fading, level_cv;
     std::vector<float> llr;
     std::vector<float> factors;
+    std::vector<double> tone_g, tone_a2;  // 16-FSK: each tone's levels (empty: the frame's)
+    double s2 = 0.0, a2 = 0.0;
 };
+
+void keepToneLevels(const ultra::MultiCarrierDPSKDemodulator& demod, Result& r) {
+    const auto& o = demod.lastMfskObservation();
+    r.tone_g = o.tone_g;
+    r.tone_a2 = o.tone_a2;
+    r.s2 = o.s2;
+    r.a2 = o.a2;
+}
 
 // Noise of per-sample variance v * level(symbol) on ref + data; the data's amplitude times gain(t).
 template <class Level, class Gain>
@@ -82,24 +95,31 @@ Result run(const ultra::MultiCarrierDPSKConfig& cfg, const Frame& f, double v, L
     r.fading = demod.getTemporalFadingIndex();
     r.level_cv = demod.getNoiseLevelCV();
     r.factors = demod.lastCarrierFactors();
+    keepToneLevels(demod, r);
     return r;
 }
 
 
 // The same frame heard through the receiving radio's IF filter (OTASim's RxBandpassChannelModel, the
 // gate's --rx-filter), the noise added ahead of it as on the air. Noise runs before and after the
-// frame so the filter is in its steady state; its group delay is removed.
+// frame so the filter is in its steady state; its group delay is removed. tx_cut: the filter is the
+// TRANSMITTER's (it cuts the signal only) and the noise joins after it.
 Result runFiltered(const ultra::MultiCarrierDPSKConfig& cfg, const Frame& f, double v, float lo, float hi,
-                   std::mt19937& rng) {
+                   std::mt19937& rng, bool tx_cut = false) {
     using ultra::ota_channel_core::RxBandpassChannelModel;
     const size_t d = (RxBandpassChannelModel::kTaps - 1) / 2;
     std::vector<float> x(d + f.ref.size() + f.data.size() + d, 0.0f);
     std::copy(f.ref.begin(), f.ref.end(), x.begin() + static_cast<std::ptrdiff_t>(d));
     std::copy(f.data.begin(), f.data.end(), x.begin() + static_cast<std::ptrdiff_t>(d + f.ref.size()));
-    for (auto& s : x) s += static_cast<float>(std::sqrt(v) * gaussian(rng));
+    if (!tx_cut) {
+        for (auto& s : x) s += static_cast<float>(std::sqrt(v) * gaussian(rng));
+    }
     RxBandpassChannelModel filt(std::make_unique<ultra::ota_channel_core::PassthroughChannelModel>(), lo, hi,
                                 static_cast<uint32_t>(cfg.sample_rate));
-    const std::vector<float> y = filt.process(std::span<const float>(x.data(), x.size()));
+    std::vector<float> y = filt.process(std::span<const float>(x.data(), x.size()));
+    if (tx_cut) {
+        for (auto& s : y) s += static_cast<float>(std::sqrt(v) * gaussian(rng));
+    }
     const auto at = y.begin() + static_cast<std::ptrdiff_t>(2 * d);
     ultra::Samples ref(at, at + static_cast<std::ptrdiff_t>(f.ref.size()));
     ultra::Samples data(at + static_cast<std::ptrdiff_t>(f.ref.size()),
@@ -109,6 +129,7 @@ Result runFiltered(const ultra::MultiCarrierDPSKConfig& cfg, const Frame& f, dou
     Result r;
     r.llr = demod.demodulateDataOnly(ultra::SampleSpan(data.data(), data.size()));
     r.factors = demod.lastCarrierFactors();
+    keepToneLevels(demod, r);
     return r;
 }
 
@@ -293,6 +314,90 @@ int main() {
         const Frame f = makeFrame(cfg, 120, rng);
         const Result r = run(cfg, f, 1e-4, one, flat, rng);
         CHECK(!r.snr_valid, "no noise bins when the carriers leave no room");
+    }
+
+    // 8. 16-FSK (INV-MFSK-TONE-LLR-001): the 16 tones run 500-2500 Hz; a 300-1800 Hz filter removes
+    //    the top 6. Each symbol sends one tone; with the frame's one noise and one signal level a
+    //    removed tone - near-silent - scored about -a2/s2, so a symbol that sent it (6 in 16) was
+    //    decided among the passed tones with confidence: the LLRs' mutual information near or below
+    //    zero. With each tone's own levels a removed tone carries what is left of it: through the
+    //    RECEIVER's filter (signal and noise cut alike) up to its full SNR; through the TRANSMITTER's
+    //    (the noise stays) nothing - an erasure, the symbol then one of the 6 removed tones, so its
+    //    4 bits keep 4 - log2 6 = 1.42 and the frame (10 x 4 + 6 x 1.42) / 64 = 0.76 of a bit per
+    //    coded bit, over the 0.5 the handshake's R1/2 code needs. A flat channel keeps the frame's
+    //    levels: every tone within its estimation spread of them.
+    {
+        std::mt19937 rng8(20261210);
+        ultra::MultiCarrierDPSKConfig cfg = ultra::mc_dpsk_presets::level8();
+        cfg.samples_per_symbol = 1024;
+        cfg.mfsk_tones = 16;
+        const Frame f = makeFrame(cfg, 120, rng8);
+        const double ps = power(f.data);
+        const auto noise_var = [&](double snr_db) {
+            return ps / std::pow(10.0, snr_db / 10.0) /
+                   (ultra::inBandNoiseBandwidthHz(cfg.sample_rate) / (cfg.sample_rate / 2.0));
+        };
+        std::printf("== 16-FSK (%zu symbols)\n", f.symbols);
+        const Result clean = run(cfg, f, noise_var(80.0), one, flat, rng8);
+        const std::vector<float> tones = cfg.getMfskToneFreqs();
+        for (bool tx_cut : {false, true}) {
+            const Result r = runFiltered(cfg, f, noise_var(20.0), 300.0f, 1800.0f, rng8, tx_cut);
+            const double mi = llrMutualInformation(r.llr, clean.llr);
+            double pass_snr = 0.0, cut_snr = 0.0;
+            int pass_n = 0, cut_n = 0;
+            for (size_t m = 0; m < tones.size() && m < r.tone_g.size() && m < r.tone_a2.size(); ++m) {
+                const double snr = r.tone_a2[m] / (r.s2 * r.tone_g[m]);
+                if (tones[m] < 1700.0f) { pass_snr += snr; ++pass_n; }
+                if (tones[m] > 1900.0f) { cut_snr += snr; ++cut_n; }
+            }
+            if (std::getenv("NB_DEBUG")) {
+                for (size_t m = 0; m < tones.size() && m < r.tone_g.size() && m < r.tone_a2.size(); ++m)
+                    std::printf("    tone %2zu %6.0f Hz: g %.3g a2/frame %.3g snr %.1f dB\n", m, tones[m],
+                                r.tone_g[m], r.tone_a2[m] / r.a2,
+                                10.0 * std::log10(r.tone_a2[m] / (r.s2 * r.tone_g[m])));
+                std::printf("    s2 %.3g a2 %.3g\n", r.s2, r.a2);
+                int agree = 0, n = 0;
+                for (size_t j = 0; j < r.llr.size() && j < clean.llr.size(); ++j, ++n)
+                    agree += (r.llr[j] >= 0) == (clean.llr[j] >= 0);
+                std::printf("    hard bits agree %d / %d\n", agree, n);
+            }
+            pass_snr /= std::max(pass_n, 1);
+            cut_snr /= std::max(cut_n, 1);
+            std::printf("  300-1800 Hz %s filter, 20 dB: tone SNR passed %.1f dB, removed %.1f dB; LLR "
+                        "mutual information %.3f\n", tx_cut ? "transmitter" : "receiver",
+                        10.0 * std::log10(std::max(pass_snr, 1e-9)), 10.0 * std::log10(std::max(cut_snr, 1e-9)), mi);
+            CHECK(r.tone_g.size() == tones.size() && r.tone_a2.size() == tones.size(),
+                  "16-FSK: each tone's levels are published");
+            CHECK(mi > 0.6, "16-FSK through a filter: the LLRs carry over the R1/2 code's need");
+            if (tx_cut) {
+                CHECK(cut_snr < 0.1 * pass_snr, "a tone the transmitter cut reads (nearly) no signal");
+            }
+        }
+        //    At -5 dB (the floor's region) the tones' noise is the channel's: one level, each tone's
+        //    estimate within its own spread (the median of ~225 exponential cells: relative standard
+        //    deviation 1 / (ln 2 sqrt 225) = 0.096; a frame's largest of 16 is ~2.2 of them, the
+        //    shrinkage takes most of it out). At 10 dB the neighbours' leakage (-25.6 dB at one tone,
+        //    falling as 1/k) is a large part of the cells, and a middle tone has more neighbours than
+        //    an edge tone: a real spread, measured as one.
+        for (double snr : {-5.0, 10.0}) {
+            double dev_g = 0.0, dev_a = 0.0;
+            for (int t = 0; t < 4; ++t) {
+                const Result a = run(cfg, f, noise_var(snr), one, flat, rng8);
+                double mg = 0.0, ma = 0.0;
+                for (double x : a.tone_g) mg += x / static_cast<double>(a.tone_g.size());
+                for (double x : a.tone_a2) ma += x / static_cast<double>(a.tone_a2.size());
+                for (double x : a.tone_g) dev_g = std::max(dev_g, std::abs(x / mg - 1.0));
+                for (double x : a.tone_a2) dev_a = std::max(dev_a, std::abs(x / ma - 1.0));
+                if (std::getenv("NB_DEBUG") && t == 0) {
+                    for (size_t m = 0; m < a.tone_g.size(); ++m) std::printf(" %.2f", a.tone_g[m] / mg);
+                    std::printf("\n");
+                }
+            }
+            std::printf("  flat AWGN %3.0f dB: largest tone noise deviation %.3f, signal deviation %.3f\n",
+                        snr, dev_g, dev_a);
+            CHECK(dev_g < (snr < 0.0 ? 0.22 : 0.3) && dev_a < 0.1,
+                  "16-FSK on a flat channel: one signal level; one noise level at the floor");
+        }
     }
 
     if (failures) {

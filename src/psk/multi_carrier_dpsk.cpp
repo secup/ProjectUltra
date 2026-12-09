@@ -300,16 +300,25 @@ std::vector<float> MultiCarrierDPSKDemodulator::jointMfskSoftBits(
     constexpr long kWin = 12;
     constexpr int kEmIterations = 2;
     std::vector<std::vector<double>> amp(K);
-    for (size_t k = 0; k < K; ++k) amp[k].assign(nsym * m_sz, std::sqrt(copies[k]->a2));
+    std::vector<MfskToneWeights> wt(K);
+    for (size_t k = 0; k < K; ++k) {
+        const MfskObservation& o = *copies[k];
+        wt[k] = mfskToneWeights(o.tone_g, o.tone_a2, o.s2, o.a2, m_sz);
+        amp[k].assign(nsym * m_sz, 0.0);
+        for (size_t s = 0; s < nsym; ++s) {
+            for (size_t m = 0; m < m_sz; ++m) amp[k][s * m_sz + m] = std::sqrt(o.toneA2(m));
+        }
+    }
     std::vector<double> lam(m_sz), post(nsym * m_sz);
     auto metrics = [&](size_t s) {
         double mx = -1e300;
         for (size_t m = 0; m < m_sz; ++m) {
             double v = 0.0;
             for (size_t k = 0; k < K; ++k) {
-                const size_t i = s * m_sz + (m ^ maskOf(k, s));  // copy k's physical tone
+                const size_t pm = m ^ maskOf(k, s);  // copy k's physical tone
+                const size_t i = s * m_sz + pm;
                 const double a = amp[k][i];
-                const double s2 = copies[k]->noiseAt(s);
+                const double s2 = copies[k]->noiseAt(s, pm);
                 v += logBesselI0(2.0 * a * copies[k]->mag[i] / s2) - a * a / s2;
             }
             lam[m] = v;
@@ -327,10 +336,10 @@ std::vector<float> MultiCarrierDPSKDemodulator::jointMfskSoftBits(
         for (size_t k = 0; k < K; ++k) {
             const auto& E = copies[k]->E;
             const auto& obs = *copies[k];
-            const double a2 = copies[k]->a2;
+            const MfskToneWeights& w = wt[k];
             for (size_t s = 0; s < nsym; ++s) {
                 for (size_t m = 0; m < m_sz; ++m) {
-                    double num = 0.0, den = 0.0;
+                    double num = w.prior, den = w.prior;
                     for (long ds = -kWin; ds <= kWin; ++ds) {
                         const long ss = static_cast<long>(s) + ds;
                         if (ss < 0 || ss >= static_cast<long>(nsym)) continue;
@@ -342,11 +351,13 @@ std::vector<float> MultiCarrierDPSKDemodulator::jointMfskSoftBits(
                             const size_t i = static_cast<size_t>(ss) * m_sz + static_cast<size_t>(mm);
                             const size_t pi = static_cast<size_t>(ss) * m_sz +
                                               (static_cast<size_t>(mm) ^ maskOf(k, static_cast<size_t>(ss)));
-                            num += post[pi] * (E[i] - obs.noiseAt(static_cast<size_t>(ss)));
-                            den += post[pi];
+                            const size_t um = static_cast<size_t>(mm);
+                            num += post[pi] * w.c[um] * (E[i] - obs.noiseAt(static_cast<size_t>(ss), um));
+                            den += post[pi] * w.c[um] * obs.toneA2(um);
                         }
                     }
-                    amp[k][s * m_sz + m] = std::sqrt(std::max((num + a2) / (den + 1.0), 0.01 * a2));
+                    const double rho = den > 0.0 ? num / den : 1.0;
+                    amp[k][s * m_sz + m] = std::sqrt(obs.toneA2(m) * std::max(rho, 0.01));
                 }
             }
         }
@@ -384,14 +395,20 @@ struct MultiCarrierDPSKDemodulator::MfskFrame {
     std::vector<double> amp;     // EM: each tone's amplitude per symbol [symbol * m_sz + tone]
     std::vector<double> lam;     // the tone metrics of the symbol metrics() scored last
     std::vector<double> post;    // EM: each tone's posterior per symbol [symbol * m_sz + tone]
+    std::vector<double> tone_g;  // each tone's noise gain (INV-MFSK-TONE-LLR-001; empty: 1)
+    std::vector<double> tone_a2; // each tone's signal energy (empty: a2)
 
     double noise_at(size_t sym) const { return s2_sym.empty() ? s2 : s2_sym[sym]; }
+    double noise_at(size_t sym, size_t m) const {
+        return noise_at(sym) * (tone_g.empty() ? 1.0 : tone_g[m]);
+    }
+    double toneA2(size_t m) const { return tone_a2.empty() ? a2 : tone_a2[m]; }
     // Symbol s's noncoherent tone metrics into lam; returns their maximum.
     double metrics(size_t s) {
         double mx = -1e300;
-        const double s2s = noise_at(s);
         for (size_t m = 0; m < m_sz; ++m) {
             const size_t i = s * m_sz + m;
+            const double s2s = noise_at(s, m);
             lam[m] = logBesselI0(2.0 * amp[i] * mag[i] / s2s) - amp[i] * amp[i] / s2s;
             mx = std::max(mx, lam[m]);
         }
@@ -414,6 +431,7 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateMfskSoft(SampleSpan da
 
     correlateMfskTones(data, frame);
     estimateMfskNoiseAndSignal(frame);
+    estimateMfskToneLevels(frame);
     publishMfskObservation(frame);
     estimateMfskToneAmplitudes(frame);
     soft_bits = computeMfskSoftBits(frame, bps);
@@ -493,6 +511,152 @@ void MultiCarrierDPSKDemodulator::estimateMfskNoiseAndSignal(MfskFrame& f) {
                     1e-3 * s2);
 }
 
+// Each tone's own noise and signal levels (INV-MFSK-TONE-LLR-001). The frame's levels hold every
+// tone alike; a receive filter narrower than the tone band (300-1800 Hz removes 6 of the 16 tones,
+// signal and noise), a notch, or a transmitter's cut (signal only) does not. With one noise and one
+// signal level a removed tone - near-silent - scored a log-likelihood of about -a2/s2 whenever it
+// was sent, so the decoder excluded the tone that was sent: through 300-1800 Hz the 16-FSK CONNECT
+// decoded 0-2 times in 30 at 20 dB (BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER).
+//   Noise: a tone's cells that are not their symbol's strongest hold noise only, E / n_s there is
+//     exponential with mean g_m (n_s the symbol's noise): g_m = median / ln 2, relative estimation
+//     variance 1 / (n ln^2 2). Relative to n_s, so the order statistic's bias under a shaped band
+//     (n_s counts the removed tones' near-zero cells) cancels in n_s g_m.
+//   Signal: the tones are not orthogonal (133 Hz apart over a 21.3 ms symbol, 2.84 bins: the nearest
+//     leaks -25.6 dB into a tone's correlator), so a tone's cells hold its own signal when it was
+//     sent and its neighbours' leakage when it was not - above a removed tone's filtered noise, a
+//     leak read as the tone's own signal made it win whenever its passband neighbour was sent.
+//     Scrambled data sends each tone 1/M of the time: M (mean over the frame - mean over the cells
+//     the tone did not win) = A_m^2 minus the mean leak; a tone that never wins - removed - has
+//     none. Estimation variance M^2 Var / nsym (the count's spread included). Used as a SHAPE on
+//     the frame's a2 (unbiased at any SNR; this difference loses the cells a low SNR's noise
+//     peak won).
+// Both are shrunk toward their means, each tone by its OWN estimation variance (empirical Bayes,
+// heteroscedastic: beta_m = tau^2 / (tau^2 + V_m), tau^2 the spread beyond the mean V). One shared
+// variance pulled a removed tone's precise near-zero signal up to ~16 % of the mean, over its own
+// noise ~10 dB under the passband's (the window's sidelobes): it claimed the passband's SNR and
+// excluded itself whenever it was sent. Tones alike (tau^2 = 0) keep the frame's signal level and
+// about its noise.
+namespace {
+// Heteroscedastic empirical Bayes (INV-MFSK-TONE-LLR-001): raw[m] with estimation variance V[m],
+// shrunk toward their mean by beta_m = tau^2 / (tau^2 + V[m]), tau^2 = max(0, spread - mean V).
+// Empty when there is nothing to shrink toward (fewer than 8 values, a non-positive mean).
+std::vector<double> shrinkEachByOwnVariance(const std::vector<double>& raw, const std::vector<double>& V) {
+    const size_t n = raw.size();
+    if (n < 8 || V.size() != n) return {};
+    double mu = 0.0, vbar = 0.0;
+    for (size_t m = 0; m < n; ++m) {
+        mu += raw[m];
+        vbar += V[m];
+    }
+    mu /= static_cast<double>(n);
+    vbar /= static_cast<double>(n);
+    if (!(mu > 0.0)) return {};
+    double spread = 0.0;
+    for (double x : raw) spread += (x - mu) * (x - mu);
+    spread /= static_cast<double>(n);
+    const double tau2 = std::max(0.0, spread - vbar);
+    std::vector<double> out(n, mu);
+    if (tau2 > 0.0) {
+        for (size_t m = 0; m < n; ++m) out[m] = mu + tau2 / (tau2 + V[m]) * (raw[m] - mu);
+    }
+    return out;
+}
+}  // namespace
+
+void MultiCarrierDPSKDemodulator::estimateMfskToneLevels(MfskFrame& f) {
+    f.tone_g.clear();
+    f.tone_a2.clear();
+    const size_t nsym = f.nsym;
+    const size_t m_sz = f.m_sz;
+    if (m_sz < 8 || nsym < 16) return;
+    const std::vector<double>& E = f.E;
+    const double ln2 = std::log(2.0);
+    std::vector<std::vector<double>> cells(m_sz);
+    for (auto& c : cells) c.reserve(nsym);
+    for (size_t s = 0; s < nsym; ++s) {
+        const auto b = E.begin() + static_cast<std::ptrdiff_t>(s * m_sz);
+        const size_t mx =
+            static_cast<size_t>(std::max_element(b, b + static_cast<std::ptrdiff_t>(m_sz)) - b);
+        const double ns = f.noise_at(s);
+        for (size_t m = 0; m < m_sz; ++m) {
+            if (m != mx) cells[m].push_back(E[s * m_sz + m] / ns);
+        }
+    }
+    std::vector<double> g(m_sz), vg(m_sz);
+    for (size_t m = 0; m < m_sz; ++m) {
+        auto& c = cells[m];
+        if (c.size() < 8) return;
+        const auto mid = c.begin() + static_cast<std::ptrdiff_t>(c.size() / 2);
+        std::nth_element(c.begin(), mid, c.end());
+        g[m] = *mid / ln2;
+        vg[m] = g[m] * g[m] / (ln2 * ln2 * static_cast<double>(c.size()));
+    }
+    const std::vector<double> gs = shrinkEachByOwnVariance(g, vg);
+    if (gs.empty()) return;
+    double g_mean = 0.0;
+    for (double x : gs) g_mean += x / static_cast<double>(m_sz);
+    f.tone_g.resize(m_sz);
+    for (size_t m = 0; m < m_sz; ++m) f.tone_g[m] = std::max(gs[m], 1e-6 * g_mean);
+
+    const double M = static_cast<double>(m_sz);
+    const double K = static_cast<double>(nsym);
+    std::vector<double> lost_sum(m_sz, 0.0);
+    std::vector<int> lost_n(m_sz, 0);
+    for (size_t s = 0; s < nsym; ++s) {
+        const auto b = E.begin() + static_cast<std::ptrdiff_t>(s * m_sz);
+        const size_t mx =
+            static_cast<size_t>(std::max_element(b, b + static_cast<std::ptrdiff_t>(m_sz)) - b);
+        for (size_t m = 0; m < m_sz; ++m) {
+            if (m == mx) continue;
+            lost_sum[m] += E[s * m_sz + m];
+            ++lost_n[m];
+        }
+    }
+    std::vector<double> a(m_sz), va(m_sz);
+    for (size_t m = 0; m < m_sz; ++m) {
+        if (lost_n[m] < 8) return;
+        const double lost = lost_sum[m] / lost_n[m];
+        double sum = 0.0, sum2 = 0.0;
+        for (size_t s = 0; s < nsym; ++s) {
+            const double x = E[s * m_sz + m] - lost;
+            sum += x;
+            sum2 += x * x;
+        }
+        const double mean = sum / K;
+        a[m] = M * mean;
+        va[m] = M * M * std::max(0.0, sum2 / K - mean * mean) / K;
+    }
+    const std::vector<double> as = shrinkEachByOwnVariance(a, va);
+    if (as.empty()) return;  // no signal over the estimation noise: the frame's a2
+    double a_mean = 0.0;
+    for (double x : as) a_mean += x / static_cast<double>(m_sz);
+    if (!(a_mean > 0.0)) return;
+    f.tone_a2.resize(m_sz);
+    for (size_t m = 0; m < m_sz; ++m) f.tone_a2[m] = f.a2 * std::max(as[m] / a_mean, 1e-4);
+}
+
+// The amplitude EM's weights (INV-MFSK-TONE-LLR-001). A cell's amplitude is its tone's level times a
+// fade factor rho (time and neighbouring tones, as before): rho's weighted least squares over the
+// window weighs a cell of tone m by c_m = A_m^2 / Var(E), Var(E) ~ n_m (2 A_m^2 + n_m), n_m = s2 g_m.
+// A tone the transmitter cut (A ~ 0) then adds nothing; a tone the receive filter scaled (A and n
+// alike) counts as a passband one. The prior is one typical cell at rho = 1. Tones alike: c is one
+// value and the update is the former (sum post (E - n) + a2) / (sum post + 1).
+MultiCarrierDPSKDemodulator::MfskToneWeights MultiCarrierDPSKDemodulator::mfskToneWeights(
+    const std::vector<double>& tone_g, const std::vector<double>& tone_a2, double s2, double a2,
+    size_t m_sz) {
+    MfskToneWeights w;
+    w.c.resize(m_sz);
+    double sum = 0.0;
+    for (size_t m = 0; m < m_sz; ++m) {
+        const double a = m < tone_a2.size() ? tone_a2[m] : a2;
+        const double n = s2 * (m < tone_g.size() ? tone_g[m] : 1.0);
+        w.c[m] = (a > 0.0 && n > 0.0) ? a / (n * (2.0 * a + n)) : 0.0;
+        sum += w.c[m] * a;
+    }
+    w.prior = m_sz > 0 ? sum / static_cast<double>(m_sz) : 0.0;
+    return w;
+}
+
 // The frame's tone observations for joint combining (lastMfskObservation) and its noise level.
 void MultiCarrierDPSKDemodulator::publishMfskObservation(const MfskFrame& f) {
     const int M = f.M;
@@ -511,6 +675,8 @@ void MultiCarrierDPSKDemodulator::publishMfskObservation(const MfskFrame& f) {
     last_mfsk_observation_.s2 = s2;
     last_mfsk_observation_.s2_sym = s2_sym;
     last_mfsk_observation_.a2 = a2;
+    last_mfsk_observation_.tone_g = f.tone_g;
+    last_mfsk_observation_.tone_a2 = f.tone_a2;
     noise_bin_level_cv_ = static_cast<float>(noise_prof.levelCv());
     if (noise_prof.valid) {
         // The tone correlator (an unnormalized sum over n samples) of white noise of variance v per
@@ -528,10 +694,13 @@ void MultiCarrierDPSKDemodulator::estimateMfskToneAmplitudes(MfskFrame& f) {
     const size_t nsym = f.nsym;
     const size_t m_sz = f.m_sz;
     const std::vector<double>& E = f.E;
-    const double a2 = f.a2;
     constexpr long kWin = 12;
     constexpr int kEmIterations = 2;
-    f.amp.assign(nsym * m_sz, std::sqrt(a2));
+    const MfskToneWeights wt = mfskToneWeights(f.tone_g, f.tone_a2, f.s2, f.a2, m_sz);
+    f.amp.assign(nsym * m_sz, 0.0);
+    for (size_t s = 0; s < nsym; ++s) {
+        for (size_t m = 0; m < m_sz; ++m) f.amp[s * m_sz + m] = std::sqrt(f.toneA2(m));
+    }
     f.lam.assign(m_sz, 0.0);
     f.post.assign(nsym * m_sz, 0.0);
     std::vector<double>& amp = f.amp;
@@ -546,19 +715,21 @@ void MultiCarrierDPSKDemodulator::estimateMfskToneAmplitudes(MfskFrame& f) {
         }
         for (size_t s = 0; s < nsym; ++s) {
             for (size_t m = 0; m < m_sz; ++m) {
-                double num = 0.0, den = 0.0;
+                double num = wt.prior, den = wt.prior;
                 for (long ds = -kWin; ds <= kWin; ++ds) {
                     const long ss = static_cast<long>(s) + ds;
                     if (ss < 0 || ss >= static_cast<long>(nsym)) continue;
                     for (long dm = -1; dm <= 1; ++dm) {
                         const long mm = static_cast<long>(m) + dm;
                         if (mm < 0 || mm >= M) continue;
-                        const size_t i = static_cast<size_t>(ss) * m_sz + static_cast<size_t>(mm);
-                        num += post[i] * (E[i] - f.noise_at(static_cast<size_t>(ss)));
-                        den += post[i];
+                        const size_t um = static_cast<size_t>(mm);
+                        const size_t i = static_cast<size_t>(ss) * m_sz + um;
+                        num += post[i] * wt.c[um] * (E[i] - f.noise_at(static_cast<size_t>(ss), um));
+                        den += post[i] * wt.c[um] * f.toneA2(um);
                     }
                 }
-                amp[s * m_sz + m] = std::sqrt(std::max((num + a2) / (den + 1.0), 0.01 * a2));
+                const double rho = den > 0.0 ? num / den : 1.0;
+                amp[s * m_sz + m] = std::sqrt(f.toneA2(m) * std::max(rho, 0.01));
             }
         }
     }

@@ -188,7 +188,16 @@ public:
         double s2 = 0.0;             // the frame's mean noise per tone
         std::vector<double> s2_sym;  // each symbol's noise per tone (empty: s2 throughout)
         double a2 = 0.0;
+        // Each tone's own levels (INV-MFSK-TONE-LLR-001; empty: every tone at the frame's): a
+        // receive filter narrower than the tone band, a notch or a transmitter's cut leaves the tones
+        // unlike. tone_g[m] scales the symbol's noise, tone_a2[m] is the tone's signal energy.
+        std::vector<double> tone_g;
+        std::vector<double> tone_a2;
         double noiseAt(size_t s) const { return s < s2_sym.size() ? s2_sym[s] : s2; }
+        double noiseAt(size_t s, size_t m) const {
+            return noiseAt(s) * (m < tone_g.size() ? tone_g[m] : 1.0);
+        }
+        double toneA2(size_t m) const { return m < tone_a2.size() ? tone_a2[m] : a2; }
     };
     const MfskObservation& lastMfskObservation() const { return last_mfsk_observation_; }
 
@@ -412,6 +421,15 @@ private:
     struct MfskFrame;  // one frame's tone correlations, noise and signal levels, EM state
     void correlateMfskTones(SampleSpan data, MfskFrame& f) const;
     static void estimateMfskNoiseAndSignal(MfskFrame& f);
+    static void estimateMfskToneLevels(MfskFrame& f);
+    // The amplitude EM's per-tone cell weights and its prior's weight (INV-MFSK-TONE-LLR-001).
+    struct MfskToneWeights {
+        std::vector<double> c;  // a cell of tone m: weight c[m] on its excess energy
+        double prior = 0.0;     // one typical cell at the tone's own level
+    };
+    static MfskToneWeights mfskToneWeights(const std::vector<double>& tone_g,
+                                           const std::vector<double>& tone_a2, double s2, double a2,
+                                           size_t m_sz);
     void publishMfskObservation(const MfskFrame& f);
     static void estimateMfskToneAmplitudes(MfskFrame& f);
     static std::vector<float> computeMfskSoftBits(MfskFrame& f, int bps);

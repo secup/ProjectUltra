@@ -108,6 +108,8 @@ MultiCarrierDPSKDemodulator::MfskObservation cutObservation(
         c.s2_sym.assign(o.s2_sym.begin(), o.s2_sym.begin() + static_cast<std::ptrdiff_t>(symbols));
     }
     c.a2 = o.a2;
+    c.tone_g = o.tone_g;  // per tone, not per symbol: the whole frame's
+    c.tone_a2 = o.tone_a2;
     if (c.mag.size() != c.E.size()) return {};
     return c;
 }
