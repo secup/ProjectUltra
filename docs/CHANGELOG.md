@@ -1,3 +1,16 @@
+**What changed.** `tools/gui_qso_scenario.sh`: `--bandwidth 500|2300` (500 exports
+`ULTRA_FORCE_WAVEFORM=OFDM_NARROW` to both stations; with no flag an exported OFDM_NARROW counts as 500), `BANDWIDTH=`
+in summary.env; a conflicting export (`--bandwidth 2300` with OFDM_NARROW exported, `--bandwidth 500` with another
+waveform exported) exits 2. An `--rx-filter` passing under 70 % of the wideband PING chirp (300-2700 Hz, 1680 Hz)
+without `--bandwidth 500` exits at once naming the flag - from a measurement, wideband, AWGN 20, seed 42, 4 KB:
+300-2100 (75 %) PASS 1220 bps; 300-1800 (62.5 %), 300-1500 (50 %), 900-2100 (50 %) never connected (5 PINGs, no
+CONNECT); 1250-1750 (21 %) never connected (13 runs). `tools/monitor_qso_gate.sh` passes the flag through unchanged.
+
+**Verification (Windows).** `--rx-filter 1250-1750` alone: exit 2 with the message; `--bandwidth 700`: exit 2; the two
+conflicts: exit 2; `--channel awgn --snr-db 20 --file-kb 4 --rx-filter 1250-1750 --bandwidth 500 --seed 42`:
+RESULT=PASS, 510 bps, BANDWIDTH=500. Concurrent gate runs must use separate binary folders: a run stops every
+station started from its own folder, before it starts and when it exits.
+
 # ProjectUltra Change Log
 
 This log tracks all bug fixes and behavioral changes to prevent re-doing work due to lost context.

@@ -344,24 +344,39 @@ if [[ -n "$FILE_PATH" ]]; then
   FILE_PATH="$(cd "$(dirname "$FILE_PATH")" && pwd)/$(basename "$FILE_PATH")"
 fi
 # The stations' bandwidth (the operator's selection; the sim reads ULTRA_FORCE_WAVEFORM, app.cpp).
-if [[ -z "$BANDWIDTH" && "${ULTRA_FORCE_WAVEFORM:-}" == "OFDM_NARROW" ]]; then
-  BANDWIDTH=500
-fi
-case "${BANDWIDTH:-2300}" in
-  500) export ULTRA_FORCE_WAVEFORM=OFDM_NARROW ;;
-  2300) ;;
+# A conflicting export is an error, never silently resolved: the run must be what summary.env says.
+FORCED_WAVEFORM="${ULTRA_FORCE_WAVEFORM:-}"
+case "$BANDWIDTH" in
+  "") [[ "$FORCED_WAVEFORM" == "OFDM_NARROW" ]] && BANDWIDTH=500 || BANDWIDTH=2300 ;;
+  500)
+    if [[ -n "$FORCED_WAVEFORM" && "$FORCED_WAVEFORM" != "OFDM_NARROW" ]]; then
+      echo "--bandwidth 500 conflicts with the exported ULTRA_FORCE_WAVEFORM=$FORCED_WAVEFORM." >&2
+      exit 2
+    fi
+    export ULTRA_FORCE_WAVEFORM=OFDM_NARROW ;;
+  2300)
+    if [[ "$FORCED_WAVEFORM" == "OFDM_NARROW" ]]; then
+      echo "--bandwidth 2300 conflicts with the exported ULTRA_FORCE_WAVEFORM=OFDM_NARROW (a 500 Hz station)." >&2
+      exit 2
+    fi ;;
   *) echo "--bandwidth must be 500 or 2300 (got '$BANDWIDTH')." >&2; exit 2 ;;
 esac
-BANDWIDTH="${BANDWIDTH:-2300}"
-# A wideband caller behind a narrow IF filter never connects (the PING check rejects a chirp with
-# most of its sweep filtered out): an operator with a 500 Hz filter selects 500 Hz.
+# A wideband caller connects only if the IF filter passes enough of its PING chirp (300-2700 Hz,
+# src/sync/chirp_sync.hpp): the PING check needs the chirp's training visible on the MC-DPSK carriers.
+# Measured 2026-12-08 (Windows, AWGN 20, seed 42, 4 KB, wideband): 300-2100 (75 % of the sweep) PASS;
+# 300-1800 (62.5 %), 300-1500 and 900-2100 (50 %) and 1250-1750 (21 %) never connected. Below 70 % of
+# the sweep (1680 Hz) only a 500 Hz station connects: an operator with that filter selects 500 Hz.
 if [[ -n "$RX_FILTER" ]]; then
   if [[ ! "$RX_FILTER" =~ ^([0-9]+)-([0-9]+)$ ]]; then
     echo "--rx-filter must be LOW-HIGH in Hz (got '$RX_FILTER')." >&2
     exit 2
   fi
-  if (( BASH_REMATCH[2] - BASH_REMATCH[1] < 2000 )) && [[ "$BANDWIDTH" != "500" ]]; then
-    echo "--rx-filter $RX_FILTER is narrower than 2000 Hz: add --bandwidth 500 (a wideband caller cannot connect through it)." >&2
+  rx_lo=${BASH_REMATCH[1]}; rx_hi=${BASH_REMATCH[2]}
+  chirp_lo=300; chirp_hi=2700
+  overlap=$(( (rx_hi < chirp_hi ? rx_hi : chirp_hi) - (rx_lo > chirp_lo ? rx_lo : chirp_lo) ))
+  (( overlap < 0 )) && overlap=0
+  if (( overlap * 100 < 70 * (chirp_hi - chirp_lo) )) && [[ "$BANDWIDTH" != "500" ]]; then
+    echo "--rx-filter $RX_FILTER passes $overlap of the 2400 Hz wideband PING chirp (300-2700 Hz); below"          "1680 Hz (70 %) a wideband caller never connected (measured: 300-2100 passes, 300-1800 does"          "not). Add --bandwidth 500, or widen the filter." >&2
     exit 2
   fi
 fi
