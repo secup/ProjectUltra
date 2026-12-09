@@ -2326,6 +2326,32 @@ steady channel under crashes reads no fading; a real 0.3 Hz fade reads its depth
 0.5x the clean ones; no bins at 512 samples per symbol), `MfskJointCombining` (one copy = single-frame
 bits; combining floors unchanged on Gaussian noise).
 
+### INV-MCDPSK-CARRIER-LLR-001: each MC-DPSK carrier's LLRs carry its own phase noise (2026-12-09)
+**Rule:** the DPSK demodulator's soft bits (`MultiCarrierDPSKDemodulator::computeSoftBits`,
+`multi_carrier_dpsk.cpp:1124` `carrier_factors`) give carrier c the frame scale times sqrt(mean / var_c):
+var_c is the carrier's decided phase-error variance per unit noise level (each error weighted by its symbol's
+noise weight w_k, INV-MCDPSK-NOISE-BINS-001 (b)), shrunk toward the frame mean by the share of the carriers'
+spread its estimation does not explain (`noiseLevelProfile`, empirical Bayes; r = each carrier's own relative
+estimation variance (m4/m2^2 - 1)/K over its K symbols); the frame law 2/sigma then holds per carrier, capped
+at 20 as before. Carriers alike (any flat channel) give beta = 0: a factor of exactly 1, the former LLRs.
+Fewer than 8 carriers (the 500 Hz profile, 4) keep one scale. The tracked and untracked soft bits each get
+their own factors; `lastCarrierFactors()` publishes the tracked ones.
+**Why:** the soft bits are phase-only (scale x cos / sin of the differential phase), with one scale per frame
+(per symbol since 2026-12-01). A carrier a receive filter removed, a fade's notch, a filter edge's group delay
+or a steady QRM carrier reads a phase no better than its neighbours' leakage and decided with the clean
+carriers' confidence. Behind a 300-1800 Hz IF filter 3 of the 8 handshake carriers (500-2500 Hz) decided at
+random with full weight, and the 2-codeword DBPSK CONNECT never decoded (BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER;
+CHEAP_CARD_ROBUSTNESS_PLAN.md lever 2, planned 2026-06-15).
+**Limit:** a removed carrier's decided error is bounded by its decision region, so its variance saturates at
+pi^2/12 (DBPSK: scale 2.2 against the clean carriers' 20) and pi^2/48 (DQPSK: 4.4). The law does not reach an
+erasure; a DQPSK frame with removed carriers keeps ~0.1 bit per coded bit where an erasure would leave ~0.6. A
+concentration (von Mises) law, LLR ~ kappa_c, would - a change of the frame law itself, not made here. 16-FSK
+is untouched: its metric still uses one noise level and one gain for every tone.
+**Measured:** (`tools/lowsnr_floor`, the PING fix 523389c5 against this; 30-40 trials a cell): the DBPSK CONNECT through a 300-1800 Hz IF filter at 5 / 10 / 20 dB 0 / 1 / 0 -> 25 / 30 / 30 of 30, 300-1500 0 / 0 / 0 -> 20 / 29 / 30, 300-2100 at 0 / 3 dB 12 / 26 -> 20 / 29, ITU Good through 300-1800 at 5 / 10 / 20 dB 0 / 0 / 0 -> 8 / 19 / 28; unfiltered (AWGN, ITU Good, Moderate, the 20 m noise bed; the CONNECT and DBPSK / DQPSK R1/4 DATA, at and across each floor) every cell equal or 1-3 decodes up. GUI (seeds 41-43, 4 KB, `--narrow-filter-wideband`): AWGN 20 dB behind 300-1800 connects on the first CONNECT (14.9 s; base 58-105 s or never); ITU Good 10 dB behind 300-1800 seed 42 PASS 110 bps (base never connected); unfiltered floors (Good -2, 20 m bed -4, AWGN -3) identical. The file then still fails behind 300-1800 (16-FSK and the OFDM pick, BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER). Replay corpus IDENTICAL.
+**Test:** `McDpskNoiseBins` case 7 (OTASim's IF filter 300-1800 Hz at 20 dB: removed carriers' LLR magnitude
+0.07 DBPSK / 0.19 DQPSK of the passed ones', every removed carrier's factor under every passed one's, the
+LLRs' mutual information over 0.4 DBPSK and over 0 DQPSK; flat AWGN 0 / 10 dB: every factor within 0.15 of 1).
+
 ### INV-TX-LEVEL-001: every OFDM geometry leaves the modulator at the same per-symbol power
 **Rule:** the modulator scales by `output_scale` x N/1024 x sqrt(59/Ncar) (Parseval with the 1/N
 inverse FFT), so a symbol's average power does not depend on FFT size or carrier count; the wideband

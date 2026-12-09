@@ -34,7 +34,7 @@ BUG-MONITOR-TONE-CONNECT-ACK (P4), BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION.
 
-### BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER (open, 2026-12-09; found verifying BUG-PING-SSB-FILTER-TRAINING-UNSEEN's fix) — P3: a wideband CONNECT rarely decodes through an IF filter that removes some of its carriers
+### BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER (open, 2026-12-09; found verifying BUG-PING-SSB-FILTER-TRAINING-UNSEEN's fix; DBPSK half fixed 2026-12-09) — P3: a wideband call through an IF filter that removes some of its carriers
 Behind a 300-1800, 300-1500 or 900-2100 Hz filter the PING is answered now (first try, PONG at 9.4 s), but the CONNECT
 that follows rarely decodes: the handshake's 8 DBPSK carriers and 16 tones run 500-2500 Hz, and the filter
 removes 3 of 8 carriers / 6 of 16 tones (300-1800), 4 / 8 (300-1500). Measured (GUI, fix 523389c5, AWGN 20,
@@ -45,8 +45,15 @@ carriers' confidence (derived at 300-1800 Hz, 20 dB: its DBPSK LLRs carry ~0.3 b
 an erasure for each removed carrier would leave ~0.6); 16-FSK's metric uses one noise level and one gain for every tone, so a symbol on a removed tone is
 decided, confidently, as the loudest noise tone. Real-radio relevance: low for the filter (data operators use
 >= 1.8 kHz, and 300-2100 connects), but the same phase-only single scale gives a fade's notch, a filter edge or
-a steady QRM carrier full weight. Next: per-carrier LLR scale (CHEAP_CARD_ROBUSTNESS_PLAN.md lever 2; branch
-mcdpsk-carrier-llr), then per-tone gain and noise for 16-FSK. An operator behind a narrow filter selects 500 Hz.
+a steady QRM carrier full weight. **DBPSK half fixed 2026-12-09** (INV-MCDPSK-CARRIER-LLR-001, each carrier's
+LLRs on its own phase noise): the CONNECT through 300-1800 at 5 / 10 / 20 dB decodes 25 / 30 / 30 of 30 (was
+0 / 1 / 0); in the GUI the call connects on the first CONNECT. Still open: (1) 16-FSK (the CONNECT retry and the
+session's bottom rungs) - per-tone noise and signal, branch mfsk-tone-llr; (2) DQPSK keeps ~0.1 bit per coded bit
+on a removed carrier (the decided error saturates at pi/4: a von Mises law would make it an erasure); (3) a
+wideband session behind the filter enters OFDM on a pick the filter cannot carry (QPSK R1/2 with 46 % of the
+carriers removed) and the receiver, which decodes nothing, commands no lower rung although its per-carrier
+reading knows (QPSK effective ~0.5 dB): the sender times out down to MC-DPSK after ~24 s. An operator behind a
+narrow filter selects 500 Hz.
 
 ### BUG-MONITOR-MCDPSK-NO-JOIN (open, 2026-12-07; the monitor's mid-QSO gate) — P3 (monitor): an MC-DPSK session is joined only by a frame that names the pair
 A monitor that tunes in on an MC-DPSK session shows almost none of its DATA: corpus cuts 0 of 115 DATA frames after

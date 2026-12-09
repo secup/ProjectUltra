@@ -45,7 +45,8 @@ Why each impairment hurts the differential payload:
      a documented robustness convention (like R1/4-control), acceptable; verify it
      doesn't regress the existing AWGN/Good handshake.
 
-2. **Per-carrier SNR/reliability LLR weighting** (handles tilt + selective fade).
+2. **Per-carrier SNR/reliability LLR weighting** (handles tilt + selective fade). **DONE 2026-12-09**
+   (INV-MCDPSK-CARRIER-LLR-001: the decided phase-error variance per carrier, empirical-Bayes shrunk; CHANGELOG).
    `multi_carrier_dpsk.hpp::demodulateSoft` currently scales all carriers' soft bits by
    ONE global `scale` from aggregate phase-noise variance. Replace with a **per-carrier
    scale** = 2·√(1/σ²_c) (σ²_c from each carrier's decision-residual variance, capped),

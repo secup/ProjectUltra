@@ -13,6 +13,50 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-09: Each MC-DPSK carrier's LLRs carry its own phase noise (BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER, its DBPSK half)
+
+**What was broken:** the DPSK soft bits are phase-only, scale x cos / sin of the differential phase, with one
+scale per frame (per symbol since INV-MCDPSK-NOISE-BINS-001). A carrier a receive filter removed - or a fade's
+notch, a filter edge, a steady QRM carrier - reads a phase no better than its neighbours' leakage and decided
+with the clean carriers' confidence. Behind a 300-1800 Hz IF filter 3 of the 8 handshake carriers (500-2500 Hz)
+decided at random with full weight, and the 2-codeword DBPSK CONNECT decoded 0-1 times in 30 at any SNR: the
+PING was answered (the PING fix below) and the call then died in the CONNECT.
+
+**What changed:** `MultiCarrierDPSKDemodulator::computeSoftBits` (`src/psk/multi_carrier_dpsk.cpp:1124`,
+`carrier_factors`) measures each carrier's decided phase-error variance per unit noise level (each error
+weighted by its symbol's noise weight w_k), shrinks it toward the frame mean by the share of the carriers'
+spread its estimation does not explain (`noiseLevelProfile`, empirical Bayes; r = each carrier's relative
+estimation variance (m4/m2^2 - 1)/K), and scales carrier c by sqrt(mean / var_c): the frame law 2/sigma per
+carrier, capped at 20 as before. Carriers alike give exactly the former LLRs; fewer than 8 carriers (the
+500 Hz profile) keep one scale. Tracked and untracked soft bits each get their own factors;
+`lastCarrierFactors()` publishes the tracked ones (`multi_carrier_dpsk_demodulator.hpp:103`).
+INV-MCDPSK-CARRIER-LLR-001. The law stops short of an erasure: a removed carrier's decided error is bounded by
+its decision region (DBPSK scale 2.2 against 20, DQPSK 4.4), so DQPSK keeps ~0.1 bit per coded bit where an
+erasure would leave ~0.6 - a concentration (von Mises) law would reach it, not made here.
+
+**Verification:**
+- `McDpskNoiseBins` case 7: through OTASim's 300-1800 Hz IF filter at 20 dB, the removed carriers' LLR
+  magnitude 0.068 (DBPSK) / 0.186 (DQPSK) of the passed ones', mutual information 0.53 / 0.08 (one scale,
+  derived: ~0.30 / ~-0.2); flat AWGN 0 / 10 dB every factor within 0.10 of 1. ctest 170/170.
+- `tools/lowsnr_floor` (523389c5 against this, 30-40 trials a cell): the DBPSK CONNECT through 300-1800 at
+  5 / 10 / 20 dB 0 / 1 / 0 -> 25 / 30 / 30, 300-1500 0 / 0 / 0 -> 20 / 29 / 30, 300-2100 at 0 / 3 dB
+  12 / 26 -> 20 / 29, ITU Good through 300-1800 at 5 / 10 / 20 dB 0 / 0 / 0 -> 8 / 19 / 28. Unfiltered, at and
+  across every floor: CONNECT AWGN -4..-2 0/6/24 -> 0/7/26 (of 40) and -2 29 -> 30, ITU Good -4/-2/0 5/8/18 ->
+  6/10/20, Moderate 3 dB 18 -> 20, 20 m bed -2 dB 15 -> 18; DBPSK R1/4 DATA ITU Good -4..2 0/10/11/19 ->
+  1/11/12/20, AWGN and the bed unchanged; DQPSK R1/4 DATA unchanged everywhere.
+- Replay corpus: IDENTICAL (every bundle, the same frame sequence and tone-ACK detections).
+- GUI (seeds 41-43, 4 KB, base = the PING fix): AWGN 20 dB behind 300-1800 (`--narrow-filter-wideband`)
+  connects on the first CONNECT, 14.9 s (base: after 3-5 CONNECTs, 58-105 s); 300-1500 seed 42 connects
+  (126 s, base never); ITU Good 10 dB behind 300-1800 seed 42 PASS 110 bps (base never connected). The file
+  still fails behind 300-1800: the session's 16-FSK frames (the other half of the bug, next) and an OFDM pick
+  the filter cannot carry. Unfiltered: ITU Good -2 dB, 20 m bed -4 dB, AWGN -3 dB identical in every seed;
+  Moderate 3 dB 120 / 180 -> 180 / 110 bps (run-to-run spread: the OFDM data path is the same code).
+- TNC sweep 29 (base = the PING fix, 2 seeds x 5 channels x 9 scenarios): 90/90 PASS in both, total 11,903 ->
+  11,847 s (-0.5 %); every channel within 4 % (ITU Good 10 dB -3.9 %, AWGN 3 dB +1.2 %); tone CONNECT_ACK
+  heard 110/110 in both.
+
+---
+
 ## 2026-12-09: The monitor's tone CONNECT_ACK test runs as one CTest per arm
 
 **Broken:** CI's sanitizer job timed out `MonitorStation_tone` at its 1200 s guard (run 48335654687,
