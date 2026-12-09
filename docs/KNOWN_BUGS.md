@@ -97,8 +97,11 @@ Commit 1 (setMode/setOFDMConfig/endCallBandwidth) took the crashes to 0/8 in eve
 atomic anchor flags, boundary generation, cursor re-apply, overflow post) passes all four arms 0/8 and full CTest.
 TSan (Mac, 2026-12-09, 8c63aae5 on main 2bd7eb63, two runs per arm): sync, decode, thread, waveform 0 reports. The
 fifth arm `toneack` (`ResetFeedRaceToneAck`, the session entered from the feeding thread by a tone CONNECT_ACK)
-0/8 on Windows; under TSan it showed BUG-TONE-MONITOR-ARM-CROSS-THREAD (below, fixed on the same branch). Open until
-TSan shows 0 reports in all five arms and the GUI A/B passes.
+0/8 on Windows; under TSan it showed BUG-TONE-MONITOR-ARM-CROSS-THREAD (below, fixed on the same branch). TSan on
+a99aa7f0 (commit 8): the monitor reports gone; one left in toneack, 2/2 runs - `reset()` clearing the light-sync
+reject streak under M while the decode thread reads it outside M (`runSyncDetectors`). Commit 9 posts that clear
+(and the same from `setMode()` / `expectFullOFDMAnchorOnce()`) for the owner, and leaves the warm-sync arrival
+state to the owner's half of the reset. Open until TSan shows 0 reports in all five arms and the GUI A/B passes.
 
 ### BUG-TONE-MONITOR-ARM-CROSS-THREAD (open, 2026-12-09; TSan on ResetFeedRaceToneAck, Mac) — P2: the tone-ACK monitor is armed and rewired from other threads while the feeder runs it
 `ToneBurstAckMonitor` buffers and detects inside `StreamingDecoder::feedAudio` (the feeding thread: the GUI loop,

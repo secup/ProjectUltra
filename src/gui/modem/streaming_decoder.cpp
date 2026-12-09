@@ -1107,7 +1107,8 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
     }
 
     // The ring is shared with the feed and stays under M: the search restarts at live audio now.
-    sync_controller_.clearRejectStreak();
+    // The reject streak is the decode thread's: the clear is posted.
+    sync_controller_.requestRejectStreakClear();
     sync_controller_.expect_full_ofdm_anchor_ = false;
     sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.write_pos_;
     sync_controller_.ring_.setSearchFloorLocked(sync_controller_.ring_.total_fed_);
@@ -1229,7 +1230,7 @@ void StreamingDecoder::expectFullOFDMAnchorOnce() {
     }
 
     sync_controller_.expect_full_ofdm_anchor_ = true;
-    sync_controller_.clearRejectStreak();
+    sync_controller_.requestRejectStreakClear();  // the decode thread's: posted
     LOG_MODEM(INFO, "StreamingDecoder: expecting full OFDM chirp+LTS timing anchor");
 }
 
@@ -1719,14 +1720,15 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     sync_controller_.shed_protect_until_abs_ = 0;
     feed_iter_ = 0;
     overflow_events_ = 0;
-    sync_controller_.clearRejectStreak();
+    sync_controller_.requestRejectStreakClear();  // the decode thread's: posted
     sync_controller_.expect_full_ofdm_anchor_ = preserve_anchor_wait;
     if (preserve_anchor_wait) {
         LOG_MODEM(INFO,
                   "[%s] ANCHOR-WAIT preserved across reset (connected-OFDM turnaround)",
                   log_prefix_.c_str());
     }
-    resetFrameArrivalTrackingLocked();
+    // The frame-arrival (warm-sync) state is the decode thread's, read outside M: the owner's half
+    // (resetDecodeOwnedLocked -> clearEpochPositionsLocked) resets it at its boundary.
     // The per-frame truncation-hold episode key is a ring position and must be
     // cleared with the ring (sync_position_ = 0 above would otherwise collide with
     // a stale key of 1).

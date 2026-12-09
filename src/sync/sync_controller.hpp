@@ -242,10 +242,28 @@ public:
     // them via these getters for diagnostics, and mutates them only through the controller's
     // methods: noteGroupDelivered (force-WARM refresh), noteFrameArrival* (the cadence machine), and
     // clearRejectStreak (clear the COLD/RE_ACQUIRE light-sync reject counter on a fresh lock/reset)).
-    uint64_t syncRejectStreak() const { return sync_reject_streak_; }
+    // The owner's read: a clear posted from another thread applies first.
+    uint64_t syncRejectStreak() {
+        applyRequestedRejectStreakClear();
+        return sync_reject_streak_;
+    }
     int      consecutiveSyncMisses() const { return consecutive_sync_misses_; }
     float    frameArrivalConfidence() const { return frame_arrival_confidence_; }
+    // Owner thread (the decode thread, or the owner context) only.
     void     clearRejectStreak() { sync_reject_streak_ = 0; }
+    // Any other thread (BUG-MODEM-RESET-RACES-DECODE, TSan on ResetFeedRaceToneAck): the streak is
+    // the decode thread's, read and rewritten outside the ring mutex, so a clear from reset() /
+    // setMode() / expectFullOFDMAnchorOnce is POSTED and applied by the owner before its next read
+    // or read-modify-write of it. A clear posted between a decision's read and its store stays
+    // pending and applies at the next read: it is never lost.
+    void     requestRejectStreakClear() {
+        reject_streak_clear_requested_.store(true, std::memory_order_release);
+    }
+    void     applyRequestedRejectStreakClear() {
+        if (reject_streak_clear_requested_.exchange(false, std::memory_order_acq_rel)) {
+            sync_reject_streak_ = 0;
+        }
+    }
 
     // ACK-LISTEN tone-lock guard.
     // While the sender's tone-burst ACK monitor is armed, the ONLY signal the peer can
@@ -325,6 +343,7 @@ private:
     // and mutates them only through noteGroupDelivered / the noteFrameArrival* cadence machine /
     // clearRejectStreak). The controller's own methods + derivePhase() use them directly.
     uint64_t sync_reject_streak_ = 0;        // consecutive COLD/RE_ACQUIRE light-sync rejects
+    std::atomic<bool> reject_streak_clear_requested_{false};  // requestRejectStreakClear
     float    frame_arrival_confidence_ = 0.0f;
     int      consecutive_sync_misses_ = 0;
     bool     warm_sync_active_ = false;      // in the warm (locked+predicting) regime

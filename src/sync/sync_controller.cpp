@@ -154,6 +154,7 @@ LightSyncAcceptance SyncController::acceptLightSyncCandidate(
     float known_cfo, size_t search_start_abs, size_t search_window_len,
     const signal_policy::LightSyncThresholds& thresholds) {
     LightSyncAcceptance result;
+    applyRequestedRejectStreakClear();
 
     // Reject clear false positives (noise floor is ~0.2-0.4)
     auto sync_decision = signal_policy::evaluateLightSyncCandidate(
@@ -717,6 +718,7 @@ FullAnchorFallbackResult SyncController::detectFullAnchorFallback(
     size_t min_search, bool is_narrowband, bool connected, float corr_detect_threshold,
     float known_cfo, double false_alarm_budget, SyncResult& sync_result) {
     FullAnchorFallbackResult result;
+    applyRequestedRejectStreakClear();
 
     // ACK-LISTEN tone-lock guard (see the setter comment in the header). This fallback
     // is the exact path that ACCEPTED the peer's ACK tone at corr=0.94 during

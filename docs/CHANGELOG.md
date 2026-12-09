@@ -35,11 +35,20 @@ the three hooks are posted under `tone_arm_mutex_` and applied by the feeder at 
 (an arm keeps the later deadline, a re-arm replaces it, both measured from the samples fed at the call); the decode
 thread reads `toneMonitorArmed()` and tests `toneBurstAcksDetected()` from atomics the feeder publishes. A detection
 callback that re-arms now takes effect at the next chunk (20 ms) instead of inside the detection pass.
+Commit 9: the light-sync reject streak (`SyncController::sync_reject_streak_`) is the decode thread's, read and
+rewritten outside M; `reset()`, `setMode()` and `expectFullOFDMAnchorOnce()` cleared it under M from the caller's
+thread (TSan on `ResetFeedRaceToneAck`, 2/2 runs: `reset()` against `runSyncDetectors`). Those clears are posted
+(`requestRejectStreakClear`, an atomic flag) and applied by the owner before each read of the streak
+(`applyRequestedRejectStreakClear` at the top of `acceptLightSyncCandidate` / `detectFullAnchorFallback` and in
+`syncRejectStreak()`); a clear posted between a decision's read and its store stays pending, never lost.
+`reset()` no longer resets the warm-sync frame-arrival state on the caller's thread: its owner half
+(`resetDecodeOwnedLocked` -> `clearEpochPositionsLocked`) already does.
 
 **Test verification (Windows Release):** `ResetFeedRace` 8 runs per arm - sync, decode, thread, waveform, toneack -
 0/8 failures each (before: 0, 4, 7, 2 of 8; toneack is new: the tone heard in 8/8 cycles, 32/32 DATA frames). Full
 CTest 175/175 at 8c63aae5. TSan (Mac) on 8c63aae5: sync, decode, thread, waveform 0 reports; toneack 12-13 (the
-monitor), fixed by commit 8 - TSan on it pending. `ctest -R "ToneBurst|Tone|ResetFeedRace|DualListen|Monitor"` 29/29.
+monitor), fixed by commit 8; TSan on a99aa7f0: sync/decode/thread/waveform 0, toneack 1 report in 2/2 runs (the
+reject streak), fixed by commit 9 - TSan on it pending. `ctest -R "ToneBurst|Tone|ResetFeedRace|DualListen|Monitor"` 29/29.
 GUI A/B on the rebased tip pending (Mac).
 
 ---
