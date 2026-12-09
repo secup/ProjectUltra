@@ -454,43 +454,12 @@ int main(int argc, char** argv) {
                 // A connected receiver peeks the longest frame any rung may send (~7 s): give it
                 // that much air after the frame, as a live stream would.
                 audio.resize(audio.size() + (compact ? 480000 : 96000), 0.0f);
-                ota_channel_core::SimulatedChannel ch;
-                ch.setTxBurstNormalizationEnabled(false);  // keyed at the 0.5 peak: keep it there
-                ch.setSeed(g_seed_base * 1000000ull + uint64_t(t) * 1000 + si);
-                ch.configure(data_noise_loop ? snrs[si] + 60.0f : snrs[si], ch_type);
-                ch.setTxCFO(cfo);
-                ch.transmitFromA(audio);
-                audio = ch.receiveForB(audio.size());
-                if (data_noise_loop) {
-                    ota_channel_core::RealHfLoopChannelModel bed(snrs[si], data_noise_loop,
-                                                                 uint64_t(t) * 7919 + si + 1);
-                    std::vector<float> y;
-                    bed.process(std::span<const float>(audio), 0, y);
-                    audio.swap(y);
-                }
-                // SimulatedChannel's noise is white over the whole 24 kHz stream; a radio's IF
-                // filter (and OTASim's AWGN, which adds its noise band-limited) leaves only the
-                // ~3 kHz passband. The in-band SNR is the same either way, but the chirp detector's
-                // normalized correlation reads the window's TOTAL noise: without the band limit it
-                // sees ~9 dB more noise than any receiver behind an SSB filter.
-                {
-                    static const auto taps = ota_channel_core::modemBandpassFirCoefficients();
-                    std::vector<float> y(audio.size(), 0.0f);
-                    const size_t L = taps.size(), d = L / 2;
-                    for (size_t n = 0; n < audio.size(); ++n) {
-                        double acc = 0.0;
-                        for (size_t k = 0; k < L; ++k) {
-                            const long idx = long(n) + long(d) - long(k);
-                            if (idx >= 0 && idx < long(audio.size())) acc += double(taps[k]) * audio[size_t(idx)];
-                        }
-                        y[n] = float(acc);
-                    }
-                    audio.swap(y);
-                }
-                if (!(std::getenv("LOW_BLANK") && std::getenv("LOW_BLANK")[0] == '0')) {
-                    ultra::dsp::ImpulseBlanker blk;
-                    blk.process(audio.data(), audio.data(), audio.size());
-                }
+                // The channel, the bed, LOW_IF, the modem band-pass and the blanker: the CONNECT's
+                // receiveThroughChannel (until 2026-12-09 this path had its own copy without LOW_IF,
+                // so its DATA rows behind a filter were unfiltered).
+                audio = receiveThroughChannel(std::move(audio), snrs[si], ch_type, cfo,
+                                              g_seed_base * 1000000ull + uint64_t(t) * 1000 + si,
+                                              data_noise_loop, uint64_t(t) * 7919 + si + 1);
                 gui::StreamingDecoder dec;
                 dec.setLogPrefix("LOW");
                 dec.setMode(protocol::WaveformMode::MC_DPSK, std::getenv("LOW_DISCONNECTED") == nullptr);
