@@ -1108,7 +1108,7 @@ initiator of that call, never as a data ACK, and a data ACK never as it (2^-12 b
 the flag), `DualListenEngine` (`peerCfoAfterToneConnectAck`: the PONG seed, a contradicted reading, the
 tone alone; `toneConnectAckSearch`: searched at the PONG's 7.3 Hz and heard there, the whole range
 without a PONG), `MonitorStation_follower` (rule 7's wait: armed, re-armed, ended; the window) and
-`MonitorStation_tone` (rule 7 end to end: a real tone read in the call's domain; another call's domain, a
+`MonitorStation_tone0`..`3` (one CTest per arm; rule 7 end to end: a real tone read in the call's domain; another call's domain, a
 data ACK and a CONNECT without the flag show nothing).
 
 ### INV-HANDSHAKE-COMBINE-001: failed 16-FSK handshake copies are demodulated jointly; a signed frame is not a PING

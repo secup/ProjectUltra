@@ -13,6 +13,22 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-09: The monitor's tone CONNECT_ACK test runs as one CTest per arm
+
+**Broken:** CI's sanitizer job timed out `MonitorStation_tone` at its 1200 s guard (run 48335654687,
+on the PING fix 667868d5). Its four arms (the call's domain, another call's, a data ACK, a CONNECT
+without the flag) ran in one process: 654-918 s under ASan on the three runs before, past 1200 s on a
+runner ~1.6x slower (the other monitor tests ran ~1.6x their usual time on it too). A test that fails
+on runner speed, not code.
+
+**Changed:** `tests/test_monitor_station.cpp` `testToneConnectAck(only_arm)` runs one arm, each on
+the seed it had (31 + arm); `tests/CMakeLists.txt` registers `MonitorStation_tone0`..`tone3`; the
+`test_monitor_station info toneN` dispatch. Coverage is unchanged; the arms run in parallel.
+
+**Verified:** `ctest -R MonitorStation_tone` 4/4 pass locally (Release).
+
+---
+
 ## 2026-12-09: The PING verdict reads each bin over the receiver's own noise and leaves out the bins its filter removed (BUG-PING-SSB-FILTER-TRAINING-UNSEEN, fixed)
 
 **What was broken:** the PING check's noise arm (INV-PING-SPECTRAL-001) assumes one noise level in every bin of a

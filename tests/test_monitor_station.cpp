@@ -755,8 +755,12 @@ std::vector<float> airOf(const std::vector<std::vector<float>>& bursts, uint32_t
 // The tone CONNECT_ACK end to end (INV-HANDSHAKE-TONE-ACK-001, BUG-MONITOR-TONE-CONNECT-ACK): the
 // CONNECT, then the responder's answer as one tone burst (25 ms symbols), each from its own
 // transmitter. Only the call's own domain, after a CONNECT that asked for a tone, is the answer.
-void testToneConnectAck() {
-    std::printf("\n--- MonitorStation: a tone CONNECT_ACK read in the call's CRC domain ---\n");
+// One arm per call (CTest MonitorStation_tone0..3): the four ran 654-918 s together under ASan
+// and timed out at the 1200 s guard on a slower runner (CI 2026-12-09).
+constexpr int kToneArms = 4;
+void testToneConnectAck(int only_arm) {
+    std::printf("\n--- MonitorStation: a tone CONNECT_ACK read in the call's CRC domain (arm %d) ---\n",
+                only_arm);
     namespace tba = waveform::tone_burst_ack;
     v2::ConnectAckTone pick;
     pick.waveform = WaveformMode::OFDM_CHIRP;
@@ -780,8 +784,11 @@ void testToneConnectAck() {
         {"a data ACK (domain 0)", true, tba::kDataAckCrcDomain, false},
         {"the CONNECT did not ask for a tone", false, v2::connectAckCrcDomain(kA, kB), false},
     };
-    uint32_t seed = 31;
-    for (const auto& arm : arms) {
+    static_assert(sizeof(arms) / sizeof(arms[0]) == kToneArms, "one CTest per arm");
+    for (int a = 0; a < kToneArms; a++) {
+        if (a != only_arm) continue;
+        const Arm& arm = arms[a];
+        const uint32_t seed = 31u + static_cast<uint32_t>(a);  // the air each arm heard as one test
         ModemEngine alpha;
         auto connect = v2::ConnectFrame::makeConnect(
             kAlpha, kBravo, protocol::ConnectionConfig{}.mode_capabilities, 0xFF);
@@ -791,7 +798,7 @@ void testToneConnectAck() {
             v2::connectAckTonePayload(v2::packConnectAckWord(pick)), 25, arm.domain, false);
         MonitorStation monitor;
         Collected c;
-        feedMonitor(monitor, airOf({alpha.transmit(connect.serialize()), tone}, seed++), c);
+        feedMonitor(monitor, airOf({alpha.transmit(connect.serialize()), tone}, seed), c);
         int acks = 0;
         std::string summary;
         for (const auto& ev : c.events) {
@@ -1055,7 +1062,10 @@ int main(int argc, char** argv) {
     run("ladder", testLoneFrameRungLadder);
     run("noise", testNoiseShowsNothing);
     run("callbook", testCallbookNames);
-    run("tone", testToneConnectAck);
+    run("tone0", [] { testToneConnectAck(0); });
+    run("tone1", [] { testToneConnectAck(1); });
+    run("tone2", [] { testToneConnectAck(2); });
+    run("tone3", [] { testToneConnectAck(3); });
     if (!matched) {
         std::printf("no test named \"%s\"\n", only.c_str());
         return 2;
