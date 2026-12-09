@@ -1842,6 +1842,10 @@ private:
     uint32_t last_station_id_ms_ = 0;       // connected_time_ms_ of this station's last ID
     uint32_t prev_station_id_ms_ = 0;       // the one before (restored when an ID went unsent)
     uint32_t station_ids_sent_ = 0;
+    // A station that did not name itself at the connect (its CONNECT_ACK went as a tone) has its
+    // first ID due at once, sent where the interval's would be (never forced before the hard limit),
+    // so a listener names it within the first exchanges rather than after 8 minutes.
+    bool station_id_first_early_ = false;
     std::atomic<uint32_t> tone_ack_station_id_lead_ms_{0};
     std::atomic<bool> station_id_lead_unsent_{false};
     // The ID is due: limit_ms (the interval or the hard limit) since this station's last.

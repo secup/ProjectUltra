@@ -13,6 +13,50 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: The CONNECT_ACK as one tone burst (INV-HANDSHAKE-TONE-ACK-001; WIRE BREAK)
+
+**What it was:** the CONNECT_ACK frame sits on the critical path of every connect: 3.3 s (FAST) / 5.0 s
+wideband, 6.0 / 9.5 s at 500 Hz, and it carries little more than the responder's pick.
+**Changed:**
+- `protocol/connect_ack_tone.hpp`: the pick as a 32-bit word in the tone ACK payload's CRC-covered bits
+  (waveform, modulation, rate, codewords, rung, forced, PHY mask, reading in 2 dB, fading in 0.2, transmit
+  release rounded up to 40 ms). The tone codec takes a CRC domain (data ACKs domain 0, bit-identical); a
+  CONNECT_ACK verifies in `connectAckCrcDomain(initiator, responder)` only, at that call's initiator.
+- Initiator: `CONNECT_TONE_ACK_OK` (CONNECT flags bit 7); after each CONNECT every decoder verifies in the
+  call's domain on the call's band until the next retry (widest-span floor); a decoded word is handled as
+  the frame it replaces. Responder: the tone when the CONNECT asked and it is shorter than the mirrored
+  frame (FAST or robust), else the frame; a replay re-keys it.
+- The CFO reference (found in the first GUI run of the change, fixed before the A/B): the CONNECT_ACK
+  frame's dual chirp seeded the initiator's session CFO (INV-CFO-006); with a tone it entered unseeded and
+  its tone-ACK monitor searched +-100 Hz for the whole session. `ModemEngine::notePingHeard` now keeps the
+  PONG's chirp reading and `noteConnectAckToneHeard` seeds the session from it when the tone's CRC-verified
+  carrier hypothesis agrees (half a hypothesis step plus the chirp's phantom bound); never from the coarse
+  tone alone (half step 21 Hz at 12 ms). `peer_cfo_hz_` / `peer_cfo_known_` are atomics (a tone CONNECT_ACK
+  enters the session on the feed thread).
+- The responder's call is no longer on the air at the connect: its first IDENT is due at once
+  (INV-STATION-ID-001 (6)).
+**Measured (GUI gate, 2 KB, base a16ae113 vs 30d24d38, paired, seeds 42-44, peak-limited TX; connect = the
+initiator's "Connecting" to "Connected"):**
+
+| Case | Connect base -> tone (mean s) | Elapsed sum base -> tone (s) | Result |
+|---|---|---|---|
+| AWGN 20, 7.3 Hz (OFDM) | 11.11 -> 8.72 | 113 -> 106 | 3/3 PASS both |
+| ITU Good 10, 7.3 Hz (OFDM) | 13.42 -> 9.85 | 138 -> 140 | 3/3 |
+| AWGN 3, 0 Hz (MC-DPSK) | 14.47 -> 10.32 | 249 -> 242 | 3/3 |
+| AWGN 0, 7.3 Hz (MC-DPSK) | 22.00 (median 15.61) -> 11.11 | 473 -> 442 | 3/3 |
+| 500 Hz AWGN 20, IF filter | 20.34 -> 15.80 | 210 -> 230 | 3/3 |
+| 500 Hz ITU Good 10, IF filter | 23.82 -> 17.51 | 313 -> 300 | 3/3 |
+
+Every test run keyed and heard the tone (18/18), no CONNECT retry in either arm, the initiator seeded from
+the PONG within 0.15 Hz of the base's CONNECT_ACK seed and armed its ACK monitor at +-4.8 Hz (as the base).
+Elapsed total 1496 -> 1460 s (-2.4 %; a 2 KB file makes the connect a large share). The two slower 500 Hz
+test runs: one lost its first group to BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK, which the base hit on another
+seed (one per arm); the other is data-phase spread. The monitor (`--monitor-listener`, `prx --monitor`)
+follows all six tone sessions to a CRC-OK file, naming the responder only by its hash
+(BUG-MONITOR-TONE-CONNECT-ACK) until its IDENT.
+**Tests:** `FrameV2` `test_connect_ack_tone_word`, `Protocol` `test_tone_connect_ack`, `DualListenEngine`
+`peerCfoAfterToneConnectAck`, `ConnectionAdaptive` `test_station_id_leads_the_data_burst` (first-early arm).
+
 ## 2026-12-08: Station identification every 8 minutes and in the close (INV-STATION-ID-001)
 
 **What was missing:** a session named its stations only in the CONNECT / CONNECT_ACK. Amateur rules ask for

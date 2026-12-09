@@ -1021,7 +1021,10 @@ of a tone ACK (its warm OFDM search is suppressed while its ACK monitor is armed
 `StreamingDecoder::searchForSync`'s ACK-listen guard; only an IDENT that carries the encoder's first
 full chirp gets through), while a third station decodes both (GUI 2026-12-08, AWGN 20: the monitor
 4/4). The peer learns nothing it needs from it - it knows whom it called or answered - and hears the
-other's call in the close.
+other's call in the close. (6) A station whose CONNECT_ACK went as a tone (INV-HANDSHAKE-TONE-ACK-001)
+named itself in no frame: its first ID is due at once (`station_id_first_early_`), sent where the
+interval's would be - ahead of its first data burst, or ahead of a group-boundary tone ACK that it costs
+no rung - and never forced before the hard limit.
 **Why:** amateur rules require a station's call at least every ten minutes and at the end (e.g.
 47 CFR 97.119(a)); before 2026-12-08 a session named its stations only in the CONNECT / CONNECT_ACK,
 so any transfer past ten minutes broke the rule, and a tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001)

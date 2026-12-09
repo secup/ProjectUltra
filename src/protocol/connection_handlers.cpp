@@ -223,6 +223,11 @@ bool Connection::stationIdDue(uint32_t limit_ms) {
         --station_ids_sent_;
         LOG_MODEM(INFO, "Connection: Station ID went unsent (its ACK was dropped); due again");
     }
+    // The first ID of a station unnamed at the connect is due at once - at the interval's places,
+    // never as the hard limit's forced one.
+    if (station_id_first_early_ && station_ids_sent_ == 0 && limit_ms < stationIdHardLimitMs()) {
+        return true;
+    }
     return connected_time_ms_ - last_station_id_ms_ >= limit_ms;
 }
 

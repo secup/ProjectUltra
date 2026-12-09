@@ -1006,6 +1006,8 @@ void Connection::enterConnected(bool automatic_rate_allowed) {
     prev_station_id_ms_ = 0;
     station_ids_sent_ = 0;
     station_id_lead_unsent_.store(false, std::memory_order_release);
+    // The CONNECT named the initiator, the CONNECT_ACK frame the responder; a tone names nobody.
+    station_id_first_early_ = connect_ack_sent_as_tone_;
     turn_request_record_ = {};
     notePeerHeard();  // the handshake frame that got us here; never a previous session's silence
     ms_since_peer_data_ = 0;

@@ -392,11 +392,14 @@ receivers (within 4.5 s, PINGs 1.5 s). `ptx connect-fsk` = the 16-FSK CONNECT re
   `StreamingDecoder::setToneAckCrcDomain`). Initiator: `CONNECT_TONE_ACK_OK` on every CONNECT,
   `Connection::expectConnectAckTone` (`connection_handlers.cpp:135`) -> `ModemEngine::expectConnectAckTone`
   (`modem_engine.cpp:863`: domain + call band on every decoder, monitor armed); a decoded word ->
-  `handleConnectAckTone` (`:155`) -> `handleConnectAck`. Responder: `sendConnectAck` (`:730`) keys the
+  `handleConnectAckTone` (`:155`) -> `handleConnectAck`. Responder: `sendConnectAck` (`:735`) keys the
   tone when the CONNECT asked and the tone is shorter than the mirrored frame
   (`StationCore` callback `station_core.cpp:149`, `ModemEngine::transmitConnectAckTone`
-  `modem_engine.cpp:879`), else the frame; a replay re-keys it (`keyConnectAckTone`, `:183`). Tests
-  `FrameV2`, `Protocol`. 🟢
+  `modem_engine.cpp:907`), else the frame; a replay re-keys it (`keyConnectAckTone`, `:183`). The
+  session CFO seed: the PONG's chirp reading (`ModemEngine::notePingHeard`), taken on the tone by
+  `ModemEngine::noteConnectAckToneHeard` (called from `wireModemToProtocol`) when the tone's hypothesis
+  agrees. The responder's first IDENT is due at once (`station_id_first_early_`). Tests `FrameV2`,
+  `Protocol`, `DualListenEngine`, `ConnectionAdaptive`. 🟢
 - **REMOVED 2026-12-06:** the energy CCA `ChannelBusyDetector` (`src/audio/channel_busy_detector.{hpp,cpp}`,
   config `ratiometricHfCarrierSenseConfig`: in-band RMS over twice its median floor, busy from ~+5 dB,
   consulted only in OFDM sessions), its test `ChannelBusyDetector` and its knob

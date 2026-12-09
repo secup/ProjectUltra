@@ -29,9 +29,31 @@ Added 2026-12-07 (after the triage): BUG-PRX-NO-SESSION-OFDM-DATA,
 BUG-CONNECTED-DATAMODE-OVERTAKEN (P3); from the monitor's
 mixed-audio gate: BUG-STALE-GROUP-EATS-LONE-FRAME (P3, NEEDS MEASUREMENT on a station); from the monitor's mid-QSO
 gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3); from file interception: BUG-MONITOR-INTERCEPT-GOOD5-COPY (closed 2026-12-08: the
-monitor's own path, not a defect). Added 2026-12-08: BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test). Fixed 2026-12-08 (`docs/KNOWN_BUGS_FIXED.md`): BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
+monitor's own path, not a defect). Added 2026-12-08: BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK (P3),
+BUG-MONITOR-TONE-CONNECT-ACK (P4), BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test). Fixed 2026-12-08 (`docs/KNOWN_BUGS_FIXED.md`): BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION.
+
+### BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK (open, 2026-12-08; found in the tone CONNECT_ACK A/B) — P3 (500 Hz session start): the receiver's full-anchor wait accepts noise as DATA sync and loses the first group's chirp
+**Symptom:** a 500 Hz session's first data group is not decoded; the sender's ARQ timeout resends it
+(+18-35 s). GUI 2026-12-08, 12 runs at AWGN 20 / ITU Good 10 behind a 500 Hz IF filter, 7.3 Hz / 0 Hz:
+one per arm (base a16ae113 `nbgood10` seed 43; test 30d24d38 `nb20` seed 43), so not the tone CONNECT_ACK.
+**Mechanism (logs):** after the connect the receiver waits for the full chirp+LTS anchor; each noise window
+gives a weak warm-LTS DATA sync (corr 0.35-0.42), and after a streak of rejections the wait lowers its bar
+(0.50 -> 0.44) and accepts one ("Full-anchor wait fell back to weak DATA sync"). Accepted while the real
+chirp is on the air, the false sync consumes it (CW0 peek "likely false sync", then more fallbacks): the
+dual chirp is never found and the group is lost. When the fallbacks land before the chirp arrives, the
+chirp is still found (base `nb20` s43: 2 fallbacks, anchor at 34.6 s).
+**Next:** a fallback taken while a full anchor is expected must not move the search past audio a chirp
+search has not seen (or the chirp search runs first on the same window); measure the first-group loss rate
+on 20+ seeds before and after.
+
+### BUG-MONITOR-TONE-CONNECT-ACK (open, 2026-12-08) — P4 (monitor): a listen-only monitor does not decode a tone CONNECT_ACK
+It follows the session on (OFDM descriptors; GUI 2026-12-08: 6/6 files CRC OK wideband and 500 Hz) but
+learns neither the responder's pick from the handshake nor its call: the station shows as `#xxxxxx` (or
+`~CALL` from the callbook) until its first IDENT, which INV-STATION-ID-001 makes due at once for a station
+whose CONNECT_ACK went as a tone. Fix: a monitor that heard the CONNECT knows both hashes, so it can verify
+the tone in the call's CRC domain (`connectAckCrcDomain`) and read the word.
 
 ### BUG-MONITOR-MCDPSK-NO-JOIN (open, 2026-12-07; the monitor's mid-QSO gate) — P3 (monitor): an MC-DPSK session is joined only by a frame that names the pair
 A monitor that tunes in on an MC-DPSK session shows almost none of its DATA: corpus cuts 0 of 115 DATA frames after

@@ -135,6 +135,9 @@ struct ConnectionAdaptiveTestAccess {
         c.configureArqForCurrentDataMode();
     }
 
+    // INV-STATION-ID-001: this station's CONNECT_ACK went as a tone (it named itself to nobody).
+    static void setStationIdFirstEarly(Connection& c, bool early) { c.station_id_first_early_ = early; }
+
     // A flat retransmission timeout for every in-flight count (the sender's INFLIGHT-RTO table).
     static void setFlatAckTimeout(Connection& c, uint32_t timeout_ms) {
         c.arq_.setAckTimeout(timeout_ms);
@@ -6570,7 +6573,10 @@ void test_sack_at_sentinel_base_is_not_the_close_ack() {
 // handed to the frontend just before the data burst it heads (one per interval), names this
 // station, and nothing is handed over before the interval.
 void test_station_id_leads_the_data_burst() {
-    for (const bool due : {false, true}) {
+    // not due (8 min not passed); due (interval 0); first-early (8 min, but the station named itself
+    // at the connect only in a tone CONNECT_ACK: its first ID is due at once).
+    for (const int arm : {0, 1, 2}) {
+        const bool due = arm != 0;
         Connection c;
         std::vector<std::string> order;
         std::vector<Bytes> idents;
@@ -6586,8 +6592,11 @@ void test_station_id_leads_the_data_burst() {
         });
         ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R1_2, 20.0f, 0.30f,
                                                         Modulation::QPSK);
-        if (due) c.setStationIdIntervalMs(0);
-        TempPayloadFile payload(due ? "station_id_due" : "station_id_not_due", 8 * 1024);
+        if (arm == 1) c.setStationIdIntervalMs(0);
+        if (arm == 2) ConnectionAdaptiveTestAccess::setStationIdFirstEarly(c, true);
+        TempPayloadFile payload(arm == 0 ? "station_id_not_due"
+                                         : (arm == 1 ? "station_id_due" : "station_id_first_early"),
+                                8 * 1024);
         CHECK(payload.dir.valid() && !payload.path.empty(), "temp payload file should be created");
         ConnectionAdaptiveTestAccess::startFile(c, payload.path);
         ConnectionAdaptiveTestAccess::pumpFile(c);
