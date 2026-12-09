@@ -9,6 +9,7 @@
 // deterministic report; a plain build may crash. It checks that feeding still decodes afterwards.
 
 #include "gui/modem/modem_engine.hpp"
+#include "protocol/connect_ack_tone.hpp"
 #include "protocol/frame_v2.hpp"
 
 #include <atomic>
@@ -93,6 +94,122 @@ int main() {
         cycler.join();
         std::printf("[PASS] OFDM frames decoded while the waveform and session were cycled (no crash)\n");
         return 0;
+    }
+
+    if (mode == "toneack") {
+        // The session STARTS on the feeding thread: a tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001)
+        // is detected by the tone monitor inside ModemEngine::feedAudio, and its callback
+        // (wireModemToProtocol: noteConnectAckToneHeard, then Connection::onToneBurstAck ->
+        // enterConnected -> applyConnectionStateToModem / the Waveform and DataMode actions) runs
+        // setConnected(true) and the session's waveform on that thread, while the engine's decode
+        // thread works on the PONG before it and the OFDM frames after it, and the main loop (a
+        // thread of its own here) ends the previous session and arms the next CONNECT_ACK wait.
+        // Each cycle: silence, PONG, the tone CONNECT_ACK, OFDM DATA frames of the session.
+        namespace tba = ultra::waveform::tone_burst_ack;
+        const uint16_t domain = protocol::v2::connectAckCrcDomain(
+            protocol::v2::hashCallsign("ALPHA"), protocol::v2::hashCallsign("BRAVO"));
+        ModemEngine responder;
+        responder.setLogPrefix("BRAVO");
+        ModemEngine data_tx;
+        data_tx.setLogPrefix("BRAVO");
+        data_tx.joinConnectedSession(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
+        const int cw = data_tx.getFixedFrameCodewords();
+        protocol::v2::ConnectAckTone word;
+        word.waveform = protocol::WaveformMode::OFDM_CHIRP;
+        word.modulation = Modulation::QPSK;
+        word.code_rate = CodeRate::R1_2;
+        word.cw_count = static_cast<uint8_t>(cw);
+        constexpr int kCycles = 8;
+        std::vector<float> cycle_air;
+        std::vector<size_t> cycle_start, tone_start;
+        for (int c = 0; c < kCycles; ++c) {
+            cycle_start.push_back(cycle_air.size());
+            cycle_air.insert(cycle_air.end(), kFs / 2, 0.0f);
+            const auto pong = responder.transmitPong();
+            cycle_air.insert(cycle_air.end(), pong.begin(), pong.end());
+            cycle_air.insert(cycle_air.end(), kFs / 2, 0.0f);
+            tone_start.push_back(cycle_air.size());
+            const auto tone = responder.transmitConnectAckTone(
+                protocol::v2::connectAckTonePayload(protocol::v2::packConnectAckWord(word)), 100,
+                domain, false);
+            cycle_air.insert(cycle_air.end(), tone.begin(), tone.end());
+            cycle_air.insert(cycle_air.end(), kFs / 4, 0.0f);
+            for (int k = 0; k < 4; ++k) {
+                const std::string text = "cycle " + std::to_string(c) + " frame " + std::to_string(k);
+                const auto frame = data_tx.transmit(
+                    protocol::v2::makeFixedDataFrame("BRAVO", "ALPHA",
+                                                     static_cast<uint16_t>(c * 4 + k + 1),
+                                                     Bytes(text.begin(), text.end()), CodeRate::R1_2, cw)
+                        .serialize());
+                cycle_air.insert(cycle_air.end(), frame.begin(), frame.end());
+                cycle_air.insert(cycle_air.end(), kFs / 4, 0.0f);
+            }
+        }
+        for (auto& v : cycle_air) v += static_cast<float>(noise(rng));
+
+        ModemEngine rx;
+        rx.setLogPrefix("ALPHA");
+        rx.setLocalCallsign("ALPHA");
+        rx.setSynchronousMode(false);
+        std::atomic<int> tones_heard{0};
+        std::atomic<int> frames_heard{0};
+        rx.setRawDataCallback([&](const Bytes&) { frames_heard.fetch_add(1); });
+        rx.setToneBurstAckCallback([&](const tba::ToneBurstAckDetection& d) {
+            // On the feeding thread, inside feedAudio: the connect path of a tone CONNECT_ACK.
+            rx.noteConnectAckToneHeard(d.frequency_offset_hz, d.symbol_ms_used);
+            rx.setConnected(true);
+            rx.setBareChirpExpected(false);
+            rx.setWaveformMode(protocol::WaveformMode::OFDM_CHIRP);
+            rx.setDataMode(Modulation::QPSK, CodeRate::R1_2);
+            rx.setFixedFrameCodewords(cw);
+            rx.setHandshakeComplete(true);
+            tones_heard.fetch_add(1);
+        });
+        // The main loop: the previous session ends at the cycle's start (DISCONNECTED's actions),
+        // the CONNECT_ACK wait is armed when the CONNECT would have gone out (after the PONG).
+        std::atomic<int> end_session{0}, arm_wait{0};
+        std::atomic<bool> done{false};
+        std::thread main_loop([&] {
+            int ended = 0, armed = 0;
+            while (!done.load()) {
+                if (end_session.load() > ended) {
+                    ++ended;
+                    rx.setConnected(false);
+                    rx.setBareChirpExpected(true);
+                    rx.setWaveformMode(protocol::WaveformMode::OFDM_CHIRP);
+                    rx.setConnectWaveform(protocol::WaveformMode::MC_DPSK);
+                    rx.endCall();
+                }
+                if (arm_wait.load() > armed) {
+                    ++armed;
+                    rx.expectConnectAckTone(domain, 20000, false);
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        });
+        size_t next_cycle = 0, next_tone = 0;
+        for (size_t i = 0; i < cycle_air.size(); i += kChunk) {
+            if (next_cycle < cycle_start.size() && cycle_start[next_cycle] < i + kChunk) {
+                ++next_cycle;
+                end_session.fetch_add(1);
+            }
+            if (next_tone < tone_start.size() && tone_start[next_tone] < i + kChunk) {
+                ++next_tone;
+                arm_wait.fetch_add(1);
+            }
+            rx.feedAudio(cycle_air.data() + i, std::min(kChunk, cycle_air.size() - i));
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        done.store(true);
+        main_loop.join();
+        rx.setConnected(false);
+        const bool ok = tones_heard.load() >= kCycles - 1;
+        std::printf("%s tone CONNECT_ACKs heard on the feeding thread: %d of %d cycles (sessions "
+                    "entered there, under the decode thread); data frames delivered: %d of %d\n",
+                    ok ? "[PASS]" : "[FAIL]", tones_heard.load(), kCycles, frames_heard.load(),
+                    kCycles * 4);
+        return ok ? 0 : 1;
     }
 
     ModemEngine m;

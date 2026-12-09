@@ -1154,6 +1154,10 @@ target_include_directories(test_reset_feed_race PRIVATE
 target_link_libraries(test_reset_feed_race PRIVATE ultra_core ota_channel_core)
 add_test(NAME ResetFeedRace COMMAND test_reset_feed_race)
 set_tests_properties(ResetFeedRace PROPERTIES TIMEOUT 300)
+# The session entered from the feeding thread (a tone CONNECT_ACK's callback inside feedAudio).
+add_test(NAME ResetFeedRaceToneAck COMMAND test_reset_feed_race)
+set_tests_properties(ResetFeedRaceToneAck PROPERTIES TIMEOUT 300
+    ENVIRONMENT "ULTRA_RESET_FEED_MODE=toneack")
 
 # Idle-noise SNR calibration — needs the idle-noise estimator, not SimulatedStation.
 add_executable(test_idle_noise_snr_calibration
