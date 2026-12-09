@@ -1621,7 +1621,11 @@ BUG-OFDM-SINGLETON-UNMARKED), and the receiver reports
 the ACK takes the completed-group path. An ACK without that provenance goes through
 listen-before-ACK's evidence-novelty rule (INV-TONE-ACK-005), which is right only for genuinely
 asynchronous ACKs (timer backstops, descriptor loss): it waits out a peer that is still on the air.
-Never infer the end of an MC-DPSK turn from MORE_FRAG: it says the FILE continues. A frame decoded
+Never infer the end of an MC-DPSK turn from MORE_FRAG: it says the FILE continues. A connected MC-DPSK burst that
+delivered frames and lost its end-of-turn frame is answered with the turn's ACK once the burst's latest air end
+(the slot it stopped at plus the window's slots left) has passed, never earlier
+(`StreamingDecoder::maybeReleaseMcDpskTailReport`, `Connection::noteMcDpskBurstTailLost`;
+BUG-MCDPSK-TAIL-LOST-NO-ACK). A frame decoded
 at an accepted anchor proves a standalone turn only when a DUAL CHIRP found that anchor: the
 frame-structure detector locks on any frame's LTS pair, a mid-burst member after a lost head included
 (`armProvisionalBurstAirGate(..., proven_full_chirp = !used_structure_anchor)`,
@@ -1635,7 +1639,8 @@ before its own turn ends, so an anchor accepted before that end - the group-star
 burst after the warm cadence lost a faded member - arms its ceiling only up to it
 (`position_turn_end_abs_`; BUG-REACQUIRE-REARMS-AIR-CEILING: re-armed to ~11 s, the turn's ACK waited out
 its deadline and was dropped). An anchor at or after the known end is a new turn.
-**Test:** `StreamingFramePolicy` (`test_physical_burst_end_wire_policy`), `BurstStructureMemberAnchor`
+**Test:** `Protocol` (`test_burst_tail_lost_acknowledges_delivered_frames`), `DualListenEngine`
+(`checkBurstTailLost`), `StreamingFramePolicy` (`test_physical_burst_end_wire_policy`), `BurstStructureMemberAnchor`
 (incl. `runReacquiredMemberKeepsKnownEndTrial`),
 `StreamingConfig` (`test_control_only_teardown_accepts_control_and_rejects_data_fallback`: the air gate);
 GUI gate AWGN@7 MC-DPSK.

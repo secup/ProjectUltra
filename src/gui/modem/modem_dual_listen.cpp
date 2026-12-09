@@ -320,6 +320,11 @@ void ModemEngine::wireDecoderRoleCallbacks() {
                 mcdpsk_frame_lost_cb_(modulation);
             }
         });
+        // Any decoder that delivered the burst's frames: a listener's delivery moves the session
+        // to its waveform (noteListenerDelivery), and those frames want their ACK as much.
+        d->setMcDpskBurstTailLostCallback([this](int frames_delivered) {
+            if (mcdpsk_burst_tail_lost_cb_) mcdpsk_burst_tail_lost_cb_(frames_delivered);
+        });
         d->setBurstOutcomeUnknownCallback([this, d]() {
             if (burst_outcome_unknown_cb_ && streaming_decoder_.isPrimary(d)) {
                 burst_outcome_unknown_cb_();

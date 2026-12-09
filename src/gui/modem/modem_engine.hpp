@@ -274,6 +274,12 @@ public:
         mcdpsk_frame_lost_cb_ = std::move(callback);
         wireDecoderRoleCallbacks();
     }
+    // A connected MC-DPSK burst delivered frames and lost the one that ends the turn
+    // (StreamingDecoder::setMcDpskBurstTailLostCallback, BUG-MCDPSK-TAIL-LOST-NO-ACK).
+    void setMcDpskBurstTailLostCallback(std::function<void(int frames_delivered)> callback) {
+        mcdpsk_burst_tail_lost_cb_ = std::move(callback);
+        wireDecoderRoleCallbacks();
+    }
     void setBurstOutcomeUnknownCallback(std::function<void()> callback) {
         burst_outcome_unknown_cb_ = std::move(callback);
         wireDecoderRoleCallbacks();
@@ -700,6 +706,7 @@ private:
     std::function<void(bool)> mcdpsk_margin_cb_;
     std::function<void(int)> mcdpsk_geometry_cb_;
     std::function<void(int)> mcdpsk_frame_lost_cb_;
+    std::function<void(int)> mcdpsk_burst_tail_lost_cb_;
     std::function<void()> burst_outcome_unknown_cb_;
     DescriptorModeChangeCallback descriptor_mode_change_cb_;
     BurstWindowAnchorCallback burst_window_anchor_cb_;

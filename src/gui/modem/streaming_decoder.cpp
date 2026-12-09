@@ -731,6 +731,9 @@ void StreamingDecoder::processBuffer() {
     if (tryDecodePendingHandshakeMCDPSKConnect()) {
         return;
     }
+    // BUG-MCDPSK-TAIL-LOST-NO-ACK: a burst that lost its end-of-turn frame is answered once its
+    // latest air end has passed (finishMCDPSKCompactBurst).
+    maybeReleaseMcDpskTailReport();
 
     switch (state_) {
         case DecoderState::SEARCHING: {

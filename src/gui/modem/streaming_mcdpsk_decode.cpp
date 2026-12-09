@@ -42,6 +42,11 @@ void StreamingDecoder::startMCDPSKBurstContinuation(size_t next_pos, size_t next
     mc_burst_cfo_ = cfo_hz;
     mc_burst_step_cfo_hz_ = mcDpskCfoStepHypothesisHz(cfo_hz);
     mc_burst_frames_decoded_ = 1;
+    mc_burst_frames_delivered_ = 0;  // the first frame's caller counts it if it delivered one
+    mc_burst_turn_end_delivered_ = false;
+    // A new burst: the protocol's next ACK (its end, or its own lost tail) answers every frame
+    // delivered since the last one, the earlier burst's included.
+    mc_tail_report_frames_ = 0;
     mc_burst_wait_start_time_ = std::chrono::steady_clock::now();
     mc_burst_wait_fed_ = sync_controller_.ring_.total_fed_;
     state_ = DecoderState::MCDPSK_BURST_CONTINUING;
@@ -796,6 +801,7 @@ void StreamingDecoder::deliverMcDpskCompactFirstFrame(DecodeResult result, size_
     if (!result.physical_turn_complete && decodedFrameHasMoreFrag(result)) {
         startMCDPSKBurstContinuation(next_pos, next_abs, sync_snr_, sync_cfo_,
                                      /*next_slot_proven=*/true);
+        mc_burst_frames_delivered_ = 1;
         mc_burst_compact_fail_pos_ = SIZE_MAX;
         mc_burst_compact_window_ = window;
         return;
@@ -837,6 +843,31 @@ void StreamingDecoder::publishMcDpskCompactAirEnd(bool burst_continues, uint64_t
 
 void StreamingDecoder::finishMCDPSKCompactBurst() {
     burst_air_end_abs_.store(0, std::memory_order_relaxed);
+    // BUG-MCDPSK-TAIL-LOST-NO-ACK: the burst delivered frames but not the one that ends the turn.
+    // The protocol answers the frames it holds, the lost one a hole in the bitmap, instead of the
+    // sender's timeout resending them - but only once the sender cannot still be keyed: a burst
+    // holds at most the window's frames, so its latest end is the slot this exit stopped at plus
+    // the window's slots left (an exit on a slot read as noise may have misread a faded frame).
+    // An ACK keyed before that end could land on the sender's remaining frames, half-duplex.
+    const int delivered = mc_burst_frames_delivered_;
+    const bool tail_lost = delivered > 0 && !mc_burst_turn_end_delivered_;
+    mc_burst_frames_delivered_ = 0;
+    mc_burst_turn_end_delivered_ = false;
+    if (tail_lost && connected_ && mode_ == protocol::WaveformMode::MC_DPSK) {
+        auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
+        const int slots_left = std::max(0, std::max(1, mc_burst_compact_window_) -
+                                               mc_burst_frames_decoded_);
+        const uint64_t frame_samples =
+            mc ? static_cast<uint64_t>(mc->getDataOnlySamplesForCompactFrame(mcDpskCompactCodewords()))
+               : 0;
+        mc_tail_report_frames_ = delivered;
+        mc_tail_report_at_abs_ = mc_burst_next_abs_ + static_cast<uint64_t>(slots_left) * frame_samples;
+        mc_tail_report_generation_ = reset_generation_.load(std::memory_order_acquire);
+        LOG_MODEM(INFO, "[%s] MC-DPSK compact burst ended without its end-of-turn frame "
+                        "(%d frame(s) delivered): acknowledged once the window's %d slot(s) left "
+                        "have passed",
+                  log_prefix_.c_str(), delivered, slots_left);
+    }
     if (mc_burst_compact_fail_pos_ != SIZE_MAX) {
         // Trailing frames failed: hand the search back their first position, where the next
         // burst's chirp may already sit (bursts are queued back to back). The slots after it held
@@ -849,6 +880,29 @@ void StreamingDecoder::finishMCDPSKCompactBurst() {
     } else {
         finishMCDPSKBurstContinuation(mc_burst_next_pos_, mc_burst_next_abs_);
     }
+}
+
+void StreamingDecoder::maybeReleaseMcDpskTailReport() {
+    if (mc_tail_report_frames_ == 0) return;
+    if (mc_tail_report_generation_ != reset_generation_.load(std::memory_order_acquire) ||
+        !connected_ || mode_ != protocol::WaveformMode::MC_DPSK) {
+        mc_tail_report_frames_ = 0;  // the session or the waveform changed: nothing to answer here
+        return;
+    }
+    // Only between receptions: a lock or a frame in progress may be the peer keyed again.
+    if (state_ != DecoderState::SEARCHING) return;
+    uint64_t fed = 0;
+    {
+        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        fed = sync_controller_.ring_.total_fed_;
+    }
+    if (fed < mc_tail_report_at_abs_) return;
+    const int delivered = mc_tail_report_frames_;
+    mc_tail_report_frames_ = 0;
+    LOG_MODEM(INFO, "[%s] MC-DPSK burst without its end-of-turn frame: past its latest air end, "
+                    "%d frame(s) to acknowledge",
+              log_prefix_.c_str(), delivered);
+    if (mc_dpsk_burst_tail_lost_callback_) mc_dpsk_burst_tail_lost_callback_(delivered);
 }
 
 void StreamingDecoder::continueMCDPSKCompactBurst() {
@@ -971,6 +1025,8 @@ void StreamingDecoder::continueMCDPSKCompactBurst() {
             frame_queue_.push(result);
         }
         captureConstellationSnapshot();  // the GUI's view of this MC-DPSK frame
+        ++mc_burst_frames_delivered_;
+        if (result.physical_turn_complete) mc_burst_turn_end_delivered_ = true;
         if (frame_callback_) {
             frame_callback_(result);
         }

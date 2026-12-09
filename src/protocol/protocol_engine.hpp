@@ -281,6 +281,9 @@ public:
     // A burst descriptor named the peer's window anchor (Connection::noteBurstWindowAnchor).
     void noteBurstWindowAnchor(uint8_t epoch, uint16_t base_low);
     void noteRxMcDpskFrameLost(int modulation);
+    // An MC-DPSK burst delivered frames and lost its end-of-turn frame (Connection::
+    // noteMcDpskBurstTailLost): one ACK for what it holds, at the burst's end.
+    void onMcDpskBurstTailLost(int frames_delivered);
     void noteRxWaveform(WaveformMode mode);
     void noteRxFrameMcDpsk(bool mcdpsk, Modulation mcdpsk_mod = Modulation::AUTO);
     void noteRxMcDpskMargin(bool upper_rung_margin);

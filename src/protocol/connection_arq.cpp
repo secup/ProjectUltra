@@ -684,6 +684,36 @@ void Connection::noteBurstOutcomeUnknown() {
     failClosedLatentStartupProbeUnknown("decoder abandoned unproven marker");
 }
 
+void Connection::noteMcDpskBurstTailLost(int frames_delivered) {
+    if (disconnect_teardown_active_ || state_ != ConnectionState::CONNECTED) {
+        return;
+    }
+    // The receiver's ARQ answers a burst at its end-of-turn frame and keeps in-order frames before it
+    // silent (one keyup per turn, half-duplex). With that frame lost nothing answers the others: the
+    // sender waits out its timeout and resends frames this end holds (GUI Good -6 dB 16-FSK R1/4: 40 s
+    // per lost tail). An ACK that already went out since (a hole filled, a message tail) answered
+    // them; another would be a second keyup for the same frames.
+    if (tone_ack_frames_since_ack_ == 0) {
+        LOG_MODEM(DEBUG, "Connection: MC-DPSK burst tail lost - its %d frame(s) already acknowledged",
+                  frames_delivered);
+        return;
+    }
+    LOG_MODEM(INFO,
+              "Connection: MC-DPSK burst ended without its end-of-turn frame - ACK for %zu frame(s) "
+              "(BUG-MCDPSK-TAIL-LOST-NO-ACK)",
+              tone_ack_frames_since_ack_);
+    // The same group transaction as a turn's end (onFrameReceived's physical tail): the peer's turn
+    // is over, the bitmap carries the lost frame as a hole, and no group geometry rides it.
+    failClosedLatentStartupProbeUnknown("MC-DPSK burst tail lost");
+    rx_level_verdict_pending_for_group_ = false;
+    tone_ack_alc_group_context_ = false;
+    tone_ack_group_has_decoded_data_context_ = false;
+    tone_ack_group_complete_context_ = true;
+    arq_.beginGroupReceive();
+    arq_.endGroupReceiveAndAck();
+    tone_ack_group_complete_context_ = false;
+}
+
 void Connection::processArqFrame(const Bytes& frame_data) {
     // The frames the next tone ACK answers, when no group size arrives for them (a resend
     // delivered frame by frame): its length cap (publishToneAckAirtimeCap).

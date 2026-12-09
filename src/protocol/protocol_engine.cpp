@@ -992,6 +992,11 @@ void ProtocolEngine::noteRxMcDpskFrameLost(int modulation) {
     connection_.noteRxMcDpskFrameLost(modulation);
 }
 
+void ProtocolEngine::onMcDpskBurstTailLost(int frames_delivered) {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    connection_.noteMcDpskBurstTailLost(frames_delivered);
+}
+
 void ProtocolEngine::setPhysicalChannelStats(float mean_db, float spread_db,
                                              uint32_t n) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);

@@ -13,6 +13,28 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-09: An MC-DPSK burst whose end-of-turn frame was lost is acknowledged at its end (BUG-MCDPSK-TAIL-LOST-NO-ACK, fixed)
+
+**What was broken:** the receiver acknowledges a tone-ACK burst at its end-of-turn frame (`PHYSICAL_BURST_END`) and
+keeps the in-order frames before it silent. With that frame lost nothing answered the frames that decoded: the
+sender waited out its timeout and resent the window (GUI Good -6 dB 16-FSK R1/4: 34-45 s per lost tail).
+
+**What changed:** `streaming_mcdpsk_decode.cpp` (`finishMCDPSKCompactBurst`, `maybeReleaseMcDpskTailReport`,
+counted in `deliverMcDpskCompactFirstFrame` / `continueMCDPSKCompactBurst`), `streaming_decoder.{hpp,cpp}` (the
+release at the top of `processBuffer`), `modem_engine.hpp` / `modem_dual_listen.cpp` /
+`modem_protocol_binding.hpp` (`setMcDpskBurstTailLostCallback`), `protocol_engine.{hpp,cpp}`
+(`onMcDpskBurstTailLost`), `connection_arq.cpp` (`Connection::noteMcDpskBurstTailLost`). A connected MC-DPSK burst
+that delivered frames, none the turn's end, is reported once its latest air end has passed (the slot it stopped at
+plus the window's slots left; only while the decoder searches; a new burst supersedes it), and the protocol emits the
+turn's one ACK unless an ACK since already answered every DATA frame delivered.
+
+**Test verification:** CTest `Protocol` 37/37 (`test_burst_tail_lost_acknowledges_delivered_frames`),
+`DualListenEngine` (`checkBurstTailLost`). GUI A/B, Good -6 dB, 1 KB, seeds 41-46: ACKs later than 15 s after a
+received DATA frame, base 4, fix 0; 6 lost-tail reports, each ACKed at release; 12/12 PASS. Details and the open
+sender-side follow-up in `docs/KNOWN_BUGS_FIXED.md`.
+
+---
+
 ## 2026-12-09: The decode thread owns the StreamingDecoder; the feeder owns the tone-ACK monitor (BUG-MODEM-RESET-RACES-DECODE, BUG-TONE-MONITOR-ARM-CROSS-THREAD)
 
 **What was broken:** `ModemEngine::setConnected` / `setWaveformMode` and the decoder resets behind them run on

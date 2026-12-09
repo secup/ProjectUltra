@@ -837,6 +837,14 @@ public:
     void setMcDpskFrameLostCallback(std::function<void(int modulation)> cb) {
         mc_dpsk_frame_lost_callback_ = std::move(cb);
     }
+    // A connected MC-DPSK burst ended (its window ran out, its next slot read as noise, its audio
+    // stopped) after delivering frames, none of them the turn's end (PHYSICAL_BURST_END): the
+    // frame that carried the end was lost. The receiver's ARQ acknowledges a burst only on that
+    // frame, so without this the frames it did decode wait for the sender's timeout and resend
+    // (BUG-MCDPSK-TAIL-LOST-NO-ACK). Decode thread, after the burst's last delivered frame.
+    void setMcDpskBurstTailLostCallback(std::function<void(int frames_delivered)> cb) {
+        mc_dpsk_burst_tail_lost_callback_ = std::move(cb);
+    }
     // MC-DPSK rate change: for each burst whose first compact frame decoded at a rung with a rung
     // above it, whether that frame still decodes with 4x the in-band noise (the upper rung halves
     // the phase decision distance: 6.02 dB). The receiver probes up only on this evidence.
@@ -1955,6 +1963,7 @@ private:
     bool anchored_burst_payload_seen_ = false;
     std::function<void(bool payload_seen)> anchored_burst_no_group_callback_;
     std::function<void(int modulation)> mc_dpsk_frame_lost_callback_;
+    std::function<void(int frames_delivered)> mc_dpsk_burst_tail_lost_callback_;
     std::function<void(bool upper_rung_margin)> mc_dpsk_margin_callback_;
     std::function<void(int cw_count)> mc_dpsk_geometry_callback_;
     uint64_t mc_margin_rng_state_ = 0x6D617267696E5F31ull;
@@ -2283,6 +2292,15 @@ private:
     size_t mc_step_tried_sync_abs_ = SIZE_MAX;
     uint32_t mc_step_tried_rungs_ = 0;
     int mc_burst_frames_decoded_ = 0;
+    // The compact burst in progress: frames delivered to the protocol, and whether one of them
+    // ended the turn (finishMCDPSKCompactBurst reports a burst whose end was lost).
+    int mc_burst_frames_delivered_ = 0;
+    bool mc_burst_turn_end_delivered_ = false;
+    // A finished burst's lost-tail report, released at its latest air end (decode thread).
+    int mc_tail_report_frames_ = 0;
+    uint64_t mc_tail_report_at_abs_ = 0;
+    uint32_t mc_tail_report_generation_ = 0;
+    void maybeReleaseMcDpskTailReport();
     std::chrono::steady_clock::time_point mc_burst_wait_start_time_;
     // The audio fed when mc_burst_wait_start_time_ was last stamped. The continuation's "no more
     // audio" timeout runs from the last time the feed ADVANCED, not from when the wait began: a

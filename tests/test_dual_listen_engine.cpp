@@ -639,10 +639,87 @@ void checkGapCrashBurst(const char* path) {
           "a static crash in the gap does not end a burst whose frames say more follow");
 }
 
+// BUG-MCDPSK-TAIL-LOST-NO-ACK: a connected MC-DPSK burst of three frames whose third - the one
+// carrying PHYSICAL_BURST_END - is lost (blanked to the background). The receiver delivers frames 1
+// and 2, neither the turn's end, and must report the burst's end so the protocol acknowledges them;
+// with the third frame on the air it reports nothing (the end-of-turn frame's own ACK answers).
+struct TailLostOutcome {
+    std::vector<bool> turn_complete;  // per delivered frame
+    std::vector<int> tail_reports;    // frames delivered, per report
+};
+
+TailLostOutcome receiveBurstWithTailLost(bool lose_tail) {
+    ModemEngine tx;
+    tx.setLogPrefix("ALPHA");
+    tx.joinConnectedSession(WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_4);
+    tx.setMcDpskSessionAddresses(v2::hashCallsign("ALPHA"), v2::hashCallsign("BRAVO"));
+    tx.crossConnectedWaveform(WaveformMode::MC_DPSK, Modulation::MFSK16_FAST, CodeRate::R1_4, 3, 8, 1024);
+    std::vector<Bytes> frames;
+    for (int i = 0; i < 3; ++i) {
+        auto f = v2::DataFrame::makeData("ALPHA", "BRAVO", static_cast<uint16_t>(i + 1),
+                                         "burst frame " + std::to_string(i + 1));
+        f.flags |= (i < 2) ? v2::Flags::MORE_FRAG : v2::Flags::PHYSICAL_BURST_END;
+        frames.push_back(f.serialize());
+    }
+    std::vector<float> burst = tx.transmitBurst(frames);
+    if (lose_tail) {
+        // The third frame's span: where a two-frame burst of the same frames ends, to the end.
+        const std::vector<float> two = tx.transmitBurst({frames[0], frames[1]});
+        auto lastVoiced = [](const std::vector<float>& s) {
+            size_t i = s.size();
+            while (i > 0 && std::abs(s[i - 1]) < 1e-6f) --i;
+            return i;
+        };
+        const size_t end2 = lastVoiced(two);
+        const size_t end3 = lastVoiced(burst);
+        check(end3 > end2 + 48000 / 10, "the three-frame burst is one frame longer than the two");
+        for (size_t i = end2; i < end3; ++i) burst[i] = 0.0f;
+    }
+
+    ModemEngine rx;
+    rx.setSynchronousMode(true);
+    rx.joinConnectedSession(WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_4);
+    rx.setMcDpskSessionAddresses(v2::hashCallsign("BRAVO"), v2::hashCallsign("ALPHA"));
+    rx.crossConnectedWaveform(WaveformMode::MC_DPSK, Modulation::MFSK16_FAST, CodeRate::R1_4, 3, 8, 1024);
+    TailLostOutcome out;
+    rx.setRawDataCallback([&](const Bytes&, bool turn_complete) {
+        out.turn_complete.push_back(turn_complete);
+    });
+    rx.setMcDpskBurstTailLostCallback([&](int delivered) { out.tail_reports.push_back(delivered); });
+    std::vector<float> air(24000, 0.0f);
+    air.insert(air.end(), burst.begin(), burst.end());
+    air.insert(air.end(), 6 * 48000, 0.0f);
+    std::mt19937 rng(23);
+    std::normal_distribution<double> bg(0.0, 1e-3);
+    for (auto& v : air) v += static_cast<float>(bg(rng));
+    constexpr size_t kChunk = 960;
+    for (size_t i = 0; i < air.size(); i += kChunk) {
+        rx.feedAudio(air.data() + i, std::min(kChunk, air.size() - i));
+        rx.processRxBuffer();
+    }
+    return out;
+}
+
+void checkBurstTailLost() {
+    const auto lost = receiveBurstWithTailLost(true);
+    std::printf("burst with its end-of-turn frame lost: %zu frame(s) delivered, %zu tail report(s)%s\n",
+                lost.turn_complete.size(), lost.tail_reports.size(),
+                lost.tail_reports.empty() ? "" : (" of " + std::to_string(lost.tail_reports[0]) +
+                                                  " frame(s)").c_str());
+    check(lost.turn_complete.size() == 2 && !lost.turn_complete[0] && !lost.turn_complete[1],
+          "frames 1 and 2 are delivered, neither the turn's end");
+    check(lost.tail_reports.size() == 1 && lost.tail_reports[0] == 2,
+          "the burst's end is reported once, with its two delivered frames");
+    const auto whole = receiveBurstWithTailLost(false);
+    check(whole.turn_complete.size() == 3 && whole.turn_complete[2] && whole.tail_reports.empty(),
+          "a burst whose end-of-turn frame decodes reports no lost tail");
+}
+
 }  // namespace
 
 int main() {
     checkGapCrashBurst("compact");
+    checkBurstTailLost();
     {
         const float cfo = peerCfoWhileConnectIsDelivered();
         std::printf("peer CFO while the CONNECT is delivered: %.2f Hz (CONNECT at 7.30, NAK before it at 3.00)\n", cfo);

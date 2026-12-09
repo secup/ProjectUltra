@@ -646,6 +646,11 @@ public:
     // MC-DPSK rate change (receiver side): a frame the modem could not decode, with its burst's
     // constellation (static_cast<int>(Modulation), -1 = unknown). Loss evidence, applied at once.
     void noteRxMcDpskFrameLost(int modulation);
+    // BUG-MCDPSK-TAIL-LOST-NO-ACK: an MC-DPSK burst delivered frames and lost the one that ends
+    // the turn (PHYSICAL_BURST_END), so no ACK went out for them. Emits the burst's one ACK - the
+    // cumulative base and the hole bitmap, as at a turn's end - unless an ACK already answered
+    // every DATA frame delivered since the previous one.
+    void noteMcDpskBurstTailLost(int frames_delivered);
     // MC-DPSK rate change (receiver side): this burst's first frame still decoded with 4x the
     // noise (the next rung's handicap). Without a test (v2 frames) the up-step stays evidence-free.
     void noteRxMcDpskMargin(bool upper_rung_margin) {

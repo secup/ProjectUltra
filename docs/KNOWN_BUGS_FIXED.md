@@ -3,6 +3,32 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-MCDPSK-TAIL-LOST-NO-ACK (FIXED 2026-12-09; found the same day in GUI logs, Mac) — P2: an MC-DPSK burst whose end-of-turn frame was lost was never acknowledged
+**Root cause:** the receiver's ARQ answers a tone-ACK burst only at its end (`SelectiveRepeatARQ`, the tone-burst
+plan: the message tail, a filled hole, a window's worth, or the decoder's end-of-turn frame,
+`physical_turn_complete`), and keeps in-order frames before it silent - one keyup per turn, half-duplex ("a dropped
+TAIL is recovered by the sender's RTO"). When the frame carrying `PHYSICAL_BURST_END` was lost, nothing answered the
+frames that did decode: the sender waited out its timeout and resent the whole window. Mac GUI logs: 9 of ~60 runs
+at Good -6/-2, behind a 300-1800 filter and at -10 dB; one -10 dB run waited 90 s for its first ACK.
+**Fix:** `StreamingDecoder::finishMCDPSKCompactBurst` notes a connected MC-DPSK burst that delivered frames and none
+that ended the turn, and releases the report once the burst's latest air end has passed (the slot it stopped at plus
+the window's slots left, `maybeReleaseMcDpskTailReport` at the top of `processBuffer`, only while searching; a new
+burst supersedes it): an exit on a slot read as noise may have misread a faded frame, and an ACK keyed before that
+end could land on the sender's remaining frames. `ModemEngine::setMcDpskBurstTailLostCallback` ->
+`ProtocolEngine::onMcDpskBurstTailLost` -> `Connection::noteMcDpskBurstTailLost` emits the turn's one ACK (the group
+transaction of a turn's end: cumulative base, the hole bitmap), unless an ACK since already answered every DATA frame
+delivered (`tone_ack_frames_since_ack_`).
+**Evidence:** CTests `Protocol` (`test_burst_tail_lost_acknowledges_delivered_frames`: mid-burst frames get no ACK -
+the mechanism; the report gets exactly one turn-complete ACK; a repeat or a report after a FINAL's ACK keys none) and
+`DualListenEngine` (`checkBurstTailLost`: a real 16-FSK-F three-frame burst with its end-of-turn frame blanked
+delivers 2 frames and reports once; with the frame present, no report). GUI A/B (Windows, main 2bd7eb63 vs fix,
+`--channel good --snr-db -6 --cfo-hz 7.3 --file-kb 1`, seeds 41-46, concurrent pairs from separate binary folders),
+receiver DATA frames whose next ACK came more than 15 s later: base 4 (34.5-45.5 s, seeds 41, 42, 44), fix 0; the fix
+reported 6 lost tails, each ACKed at once. All 12 runs PASS; elapsed 2176 s base vs 2249 s fix (seed-to-seed fading
+spread dominates; not a throughput claim). The lost tail frame itself still waits for the sender's timeout: the ACK
+cannot mark a frame above the highest received as a hole, and the MC-DPSK sender repairs in-flight frames on an ACK
+only in OFDM (`repair_holes_on_ack = is_ofdm`, `Connection::sendNextFileChunk`) - a follow-up, not done.
+
 ### BUG-MODEM-RESET-RACES-DECODE (FIXED 2026-12-09; open since 2026-12-08, whole-codebase audit, threading) — P2 (crash): a session-end reset on one thread races the modem's decode thread and the feed
 `ModemEngine::setConnected` (and the decoder resets behind it) runs on whatever thread ends a session - the protocol
 tick on the main loop (timeouts, the GUI operator's disconnect, ultra_tnc's tick), the decode thread for a received

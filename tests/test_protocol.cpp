@@ -1459,6 +1459,77 @@ bool test_physical_turn_provenance_stays_on_input_boundary() {
     return true;
 }
 
+// BUG-MCDPSK-TAIL-LOST-NO-ACK: the receiver acknowledges a burst at its end-of-turn frame and keeps
+// the in-order frames before it silent (one keyup per turn). When that frame is lost, the frames it
+// did decode went unanswered until the sender's timeout resent them (GUI Good -6 dB 16-FSK R1/4, seed
+// 42: 40 s per lost tail). The decoder now reports such a burst at its end and the protocol answers.
+bool test_burst_tail_lost_acknowledges_delivered_frames() {
+    TEST("A burst whose end-of-turn frame was lost is acknowledged at its end");
+
+    ConnectionConfig config;
+    config.auto_accept = true;
+    config.mode_capabilities = ModeCapabilities::OFDM_CHIRP;
+    config.preferred_mode = WaveformMode::OFDM_CHIRP;
+
+    ProtocolEngine stationA(config);
+    ProtocolEngine stationB(config);
+    stationA.setLocalCallsign("W1ABC");
+    stationB.setLocalCallsign("K2DEF");
+    stationB.setMeasuredSNR(20.0f, ultra::SNRSource::OFDM_BROADBAND);
+
+    SimulatedChannel channel(stationA, stationB);
+    stationA.connect("K2DEF");
+    channel.run(50, 100);
+    if (!stationA.isConnected() || !stationB.isConnected()) {
+        FAIL("Connection not established");
+    }
+
+    std::vector<bool> acks;
+    stationB.setTransmitToneBurstAckCallback(
+        [&](const ultra::waveform::tone_burst_ack::ToneBurstAckPayload&, bool physical_complete) {
+            acks.push_back(physical_complete);
+        });
+    auto make_frame = [&](uint16_t seq, uint8_t flags) {
+        auto frame = v2::makeFixedDataFrame(
+            "W1ABC", "K2DEF", seq, Bytes{0x42}, stationB.getDataCodeRate());
+        frame.flags |= flags;
+        return frame.serialize();
+    };
+
+    // A three-frame burst: frames 1 and 2 decode (a frame follows each), frame 3 - the one with
+    // PHYSICAL_BURST_END - is lost. Nothing answers the two (the mechanism).
+    stationB.onRxData(make_frame(0, v2::Flags::MORE_FRAG), false);
+    stationB.onRxData(make_frame(1, v2::Flags::MORE_FRAG), false);
+    if (!acks.empty()) {
+        FAIL("In-order mid-burst frames were acknowledged before the burst ended");
+    }
+
+    // The decoder reports the burst's end: exactly one ACK, a turn's end.
+    stationB.onMcDpskBurstTailLost(2);
+    if (acks.size() != 1 || !acks.back()) {
+        FAIL("The burst whose tail was lost got no end-of-turn ACK");
+    }
+    // Reported again with nothing new: no second keyup.
+    stationB.onMcDpskBurstTailLost(2);
+    if (acks.size() != 1) {
+        FAIL("A tail report with nothing new since the ACK keyed another");
+    }
+
+    // A message tail (FINAL) is answered at once; a tail report after it adds no ACK.
+    stationB.onRxData(make_frame(2, v2::Flags::FINAL), false);
+    const size_t after_final = acks.size();
+    if (after_final != 2) {
+        FAIL("The FINAL frame was not acknowledged at once");
+    }
+    stationB.onMcDpskBurstTailLost(1);
+    if (acks.size() != after_final) {
+        FAIL("A tail report after an ACK that answered every frame keyed another");
+    }
+
+    PASS();
+    return true;
+}
+
 bool test_binary_fragment_reassembly_single_callback() {
     TEST("Binary fragment reassembly emits one data callback");
 
@@ -2218,6 +2289,7 @@ int main() {
 
     std::cout << "\nBinary Stream / TNC API Tests:\n";
     test_physical_turn_provenance_stays_on_input_boundary();
+    test_burst_tail_lost_acknowledges_delivered_frames();
     test_binary_fragment_reassembly_single_callback();
     test_send_binary_roundtrip_arbitrary_bytes();
     test_forced_tiny_capacity_text_message_roundtrip_and_status();

@@ -173,6 +173,10 @@ inline void wireModemToProtocol(ModemEngine& modem,
     // loss evidence (-1 = the burst's first frame failed at every constellation).
     modem.setMcDpskFrameLostCallback(
         [&protocol](int modulation) { protocol.noteRxMcDpskFrameLost(modulation); });
+    // An MC-DPSK burst whose end-of-turn frame was lost: the frames it delivered are acknowledged
+    // at the burst's end, not after the sender's timeout (BUG-MCDPSK-TAIL-LOST-NO-ACK).
+    modem.setMcDpskBurstTailLostCallback(
+        [&protocol](int frames_delivered) { protocol.onMcDpskBurstTailLost(frames_delivered); });
     // MC-DPSK rate change: the up-step's evidence (a burst's first frame still decodes with 4x
     // the noise).
     modem.setMcDpskMarginCallback(
