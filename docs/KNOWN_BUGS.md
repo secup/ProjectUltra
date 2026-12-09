@@ -30,7 +30,7 @@ BUG-CONNECTED-DATAMODE-OVERTAKEN (P3); from the monitor's
 mixed-audio gate: BUG-STALE-GROUP-EATS-LONE-FRAME (P3, NEEDS MEASUREMENT on a station); from the monitor's mid-QSO
 gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3); from file interception: BUG-MONITOR-INTERCEPT-GOOD5-COPY (closed 2026-12-08: the
 monitor's own path, not a defect). Added 2026-12-08: BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK (P3),
-BUG-MONITOR-TONE-CONNECT-ACK (P4), BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test), BUG-PING-SSB-FILTER-TRAINING-UNSEEN (P3, NEEDS MEASUREMENT on more seeds). Fixed 2026-12-08 (`docs/KNOWN_BUGS_FIXED.md`): BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
+BUG-MONITOR-TONE-CONNECT-ACK (P4), BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test), BUG-PING-SSB-FILTER-TRAINING-UNSEEN (P3, NEEDS MEASUREMENT on more seeds). Fixed 2026-12-09 (`docs/KNOWN_BUGS_FIXED.md`): BUG-CONNECT-ACK-TONE-STALE-STAIRCASE (added and fixed the same day, on the unmerged station-id branch). Fixed 2026-12-08: BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION.
 
@@ -575,7 +575,7 @@ from the start), then use one floor table.
 ### BUG-CONNECT-POOL-DOUBLE-INSERT (open, 2026-12-01) — P3: every qualifying frame enters the connect SNR pool twice
 
 **UPDATE 2026-12-06 (triage):** unchanged: the binding still calls `setMeasuredSNR`
-(`modem_protocol_binding.hpp:57`) and `setChannelQuality` (`:66`), both of which add a pool reading
+(`modem_protocol_binding.hpp:64`) and `setChannelQuality` (`:73`), both of which add a pool reading
 (`connection.hpp:589`, `:611`); `ConnectSnrPool::kCapacity` = 8
 (`connection_policy_connect_snr.hpp:91`). Fix as written: one insert per frame and capacity 4 in the
 same change (identical aggregates).

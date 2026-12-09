@@ -13,6 +13,28 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-09: The tone CONNECT_ACK is sized on the CONNECT's reading (BUG-CONNECT-ACK-TONE-STALE-STAIRCASE, fixed)
+
+**What was broken:** the responder keyed its tone CONNECT_ACK on the tone-ACK staircase, which StationCore
+fed from the binding's `after_rx_data` hook - after `protocol.onRxData`, inside which the CONNECT_ACK is keyed.
+A station's staircase had seen no frame of the call, so every first tone CONNECT_ACK went out at the 25 ms
+baseline (850 ms), whatever the CONNECT read. GUI gate, AWGN -10 dB, seeds 42/43 (main cc4cddf5 vs 8e51c31e):
+the CONNECT read -15.7 / -15.2 dB, the 25 ms tone went unheard, and the connect took one more CONNECT
+(answered by the frame): 69 / 67 s vs 41 / 41 s; Good -8 dB seed 42 124 vs 97 s (seed 43 heard it, 37 vs 41).
+**Changed:**
+- `ModemProtocolFrontendHooks::before_rx_data` (`modem_protocol_binding.hpp:38`), called before `onRxData`
+  (`:91`) and before `onBurstGroupReceived` (with the group's reading, computed once for both hooks).
+- `StationCore::install` (`station_core.cpp:60`) feeds the staircase from `before_rx_data`; the front ends'
+  `after_rx_data` (GUI monitor log / advisory, TNC telemetry and SN) is unchanged.
+**Why it is right:** the reply to a frame must be sized on that frame (INV-TONE-ACK-006); the burst path
+already fed the staircase before the group's ACK for exactly this reason. At the floor the CONNECT's reading
+now picks the 200 ms rung, a 6.8 s tone that is not shorter than the 4.9 s frame, so the frame goes, as on
+main. An MC-DPSK ACK keyed inside `onRxData` now reads the turn's last frame too (min(median, latest): only
+ever longer, never shorter).
+**Test:** `ConnectAckToneStation` (new, `tests/test_connect_ack_tone_station.cpp`): a StationCore station
+hears a tone-capable CONNECT at -3.5 dB in-band (reads -4.9 dB, the 50 ms rung) and keys the 50 ms tone
+(91,200 samples); before the fix the 25 ms one (50,400). Full ctest 169/169.
+
 ## 2026-12-09: The tone CONNECT_ACK is searched at the PONG's carrier offset (INV-HANDSHAKE-TONE-ACK-001 rule 6)
 
 **What it was:** before the session no decoder holds a tracker value, so the initiator's wait for a tone

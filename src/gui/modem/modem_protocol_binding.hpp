@@ -25,13 +25,20 @@ namespace gui {
 // Frontend-specific REACTIONS are deliberately NOT in this binding — ping/status callbacks
 // stay frontend-owned (GUI: UI log lines; TNC: operator log), and the optional
 // `after_rx_data` hook lets a frontend observe each decoded frame AFTER the core protocol
-// forwarding (GUI: monitor-mode log + adaptive advisory) without re-implementing the core.
+// forwarding (GUI: monitor-mode log + adaptive advisory) without re-implementing the core;
+// `before_rx_data` observes it before (StationCore's ACK staircase, which the reply reads).
 struct ModemProtocolFrontendHooks {
+    using RxObserver = std::function<void(const Bytes& data, float snr_db, float fading,
+                                          SNRSource snr_source, bool used_for_quality)>;
+    // Fires BEFORE the protocol handles a decoded frame (onRxData, onBurstGroupReceived): an
+    // observer whose state the reply to THIS frame reads - StationCore's tone-ACK staircase, which
+    // the CONNECT_ACK keyed inside onRxData and a group's ACK keyed inside onBurstGroupReceived
+    // take their symbol length from (BUG-CONNECT-ACK-TONE-STALE-STAIRCASE: fed after onRxData, a
+    // station's first tone CONNECT_ACK went out on the staircase's 25 ms start value).
+    RxObserver before_rx_data;
     // Fires after the core RX-data -> protocol forwarding (SNR measurement + onRxData).
-    // GUI uses it for monitor-mode logging + adaptive advisory; TNC leaves it empty.
-    std::function<void(const Bytes& data, float snr_db, float fading,
-                       SNRSource snr_source, bool used_for_quality)>
-        after_rx_data;
+    // GUI uses it for monitor-mode logging + adaptive advisory; the TNC for frame telemetry.
+    RxObserver after_rx_data;
 };
 
 inline void wireModemToProtocol(ModemEngine& modem,
@@ -80,6 +87,9 @@ inline void wireModemToProtocol(ModemEngine& modem,
             if (modem.getWaveformMode() == protocol::WaveformMode::MC_DPSK) {
                 protocol.noteRxMcDpskModulation(modem.lastMcDpskRxModulation());
             }
+            if (hooks.before_rx_data) {
+                hooks.before_rx_data(data, snr_db, measured_fading, snr_source, use_quality);
+            }
             protocol.onRxData(data, physical_turn_complete);
             if (hooks.after_rx_data) {
                 hooks.after_rx_data(data, snr_db, measured_fading, snr_source, use_quality);
@@ -105,7 +115,7 @@ inline void wireModemToProtocol(ModemEngine& modem,
             // cache. Data payload is not re-forwarded (the protocol gets the frames
             // below); used_for_quality=false — protocol channel-quality/coherence stay
             // on their existing paths, this is frontend observation only.
-            if (hooks.after_rx_data) {
+            if (hooks.before_rx_data || hooks.after_rx_data) {
                 // NaN when the decoder measured none: the ACK staircase skips it
                 // (BUG-ACK-STAIRCASE-UNMEASURED-FADING), as setChannelQuality does above.
                 const float measured_fading = modem.hasFadingIndex() ? modem.getFadingIndex() : NAN;
@@ -113,15 +123,23 @@ inline void wireModemToProtocol(ModemEngine& modem,
                 // this path (measured: frozen at the handshake mcdpsk reading while
                 // fading updated live) — the decoder's lock-free last-broadband
                 // atomics are the honest per-logical-frame feed.
+                float group_snr_db = 0.0f;
+                SNRSource group_snr_source = SNRSource::NONE;
                 if (modem.hasLastOFDMBroadbandSNR()) {
-                    hooks.after_rx_data(Bytes{}, modem.getLastOFDMBroadbandSNR(),
-                                        measured_fading,
-                                        SNRSource::OFDM_BROADBAND,
-                                        /*used_for_quality=*/false);
+                    group_snr_db = modem.getLastOFDMBroadbandSNR();
+                    group_snr_source = SNRSource::OFDM_BROADBAND;
                 } else {
                     const auto stats = modem.getStats();
-                    hooks.after_rx_data(Bytes{}, stats.snr_db, measured_fading,
-                                        stats.snr_source, /*used_for_quality=*/false);
+                    group_snr_db = stats.snr_db;
+                    group_snr_source = stats.snr_source;
+                }
+                if (hooks.before_rx_data) {
+                    hooks.before_rx_data(Bytes{}, group_snr_db, measured_fading, group_snr_source,
+                                         /*used_for_quality=*/false);
+                }
+                if (hooks.after_rx_data) {
+                    hooks.after_rx_data(Bytes{}, group_snr_db, measured_fading, group_snr_source,
+                                        /*used_for_quality=*/false);
                 }
             }
             // Software-ALC (BUG-QAM16-RIG-LEVEL-BUDGET): feed the decoder's per-burst

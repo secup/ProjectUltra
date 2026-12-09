@@ -603,7 +603,7 @@ a heard CONNECT, a CONNECT_NAK's hash-only peer named `~CALL`), `TNCSession` (`0
 **Location:** `src/gui/modem/callbook.cpp` (`learn` :87, `nameFor` :134, `mergeText` :193, `save` :231,
 `CallbookWriter::saveIfDirty` :315), `monitor_station.cpp` (`nameOf` :585, learning :1255),
 `src/protocol/connection_session.cpp:986` (`on_session_callsigns_`), `connection_handlers.cpp:309`, `:754`,
-`station_core.cpp:72`, `src/tnc/tnc_monitor.cpp` (`station`), `src/gui/widgets/monitor_window.cpp`
+`station_core.cpp:73`, `src/tnc/tnc_monitor.cpp` (`station`), `src/gui/widgets/monitor_window.cpp`
 (`stationText`), `src/gui/app.cpp:423`, `tools/ultra_tnc.cpp:702` (`openCallbook`).
 
 ---
@@ -820,7 +820,9 @@ RTO; until 2026-11-08 the staircase floor was 200 ms, which the monitor could no
 ### INV-TONE-ACK-006: one staircase input rule for every frontend, fast to lengthen
 
 **Rule:** the GUI and the headless TNC size every tone ACK through `ToneAckStaircase`
-(`gui/modem/tone_ack_staircase.hpp`), fed by the shared binding's `after_rx_data` hook: the reading is
+(`gui/modem/tone_ack_staircase.hpp`), fed by the shared binding's `before_rx_data` hook - BEFORE the
+protocol handles the frame, so the reply to a frame is sized on that frame's reading (a tone CONNECT_ACK
+is keyed inside `onRxData`, a group's ACK inside `onBurstGroupReceived`): the reading is
 min(median of the last 5 frame SNRs, the latest one); an OFDM/idle in-band source picks the rung (fading
 column when the frames measured fading); an MC-DPSK reading (the data-aided estimate, which already
 carries the fade loss) may only lengthen the ACK past the 25 ms baseline, read in the AWGN column; any
@@ -828,8 +830,10 @@ other source gets the baseline. No frontend computes its own.
 **Why:** a lost ACK costs the sender's whole round (8-17 s), a needlessly long one at most ~3 s of air;
 the median alone held a pre-drop reading for three frames (12 ms ACKs lost at 0.3-6 dB), the TNC sent
 every ACK at 25 ms, and MC-DPSK sessions never left 25 ms (BUG-ACK-STAIRCASE-SLOW-ON-DROP,
-BUG-TNC-ACK-FIXED-25MS, BUG-MCDPSK-ACK-STAIRCASE-BYPASSED).
-**Test:** `ToneAckStaircase`.
+BUG-TNC-ACK-FIXED-25MS, BUG-MCDPSK-ACK-STAIRCASE-BYPASSED). Fed after `onRxData`, a station's first
+tone CONNECT_ACK went out on the staircase's 25 ms start value whatever the CONNECT read: unheard at AWGN
+-10 dB (BUG-CONNECT-ACK-TONE-STALE-STAIRCASE, 2026-12-09).
+**Test:** `ToneAckStaircase`; `ConnectAckToneStation` (the CONNECT_ACK on the CONNECT's own rung).
 
 ### INV-TONE-ACK-002: Diversity is lockstep and power-combined
 

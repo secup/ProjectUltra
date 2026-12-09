@@ -1004,6 +1004,20 @@ foreach(_part audio gain session station retry)
     set_tests_properties(CallBandwidth_${_part} PROPERTIES TIMEOUT 300)
 endforeach()
 
+# The responder's tone CONNECT_ACK on the staircase rung of the CONNECT it answers
+# (BUG-CONNECT-ACK-TONE-STALE-STAIRCASE).
+add_executable(test_connect_ack_tone_station
+    test_connect_ack_tone_station.cpp
+    ${ULTRA_MODEM_ENGINE_SOURCES}
+)
+target_include_directories(test_connect_ack_tone_station PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../tools
+)
+target_link_libraries(test_connect_ack_tone_station PRIVATE ultra_core ota_channel_core)
+add_test(NAME ConnectAckToneStation COMMAND test_connect_ack_tone_station)
+set_tests_properties(ConnectAckToneStation PROPERTIES TIMEOUT 300)
+
 # Monitor mode (docs/MONITOR_MODE_DESIGN_2026_12_07.md): the session follower's station actions from
 # heard frames (CONNECT / CONNECT_ACK / DISCONNECT / CONNECT_NAK / the link-loss silence bound),
 # per-direction session addresses (a compact DATA frame decodes only in its own direction's

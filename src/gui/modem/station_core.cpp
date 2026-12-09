@@ -52,13 +52,16 @@ void StationCore::install(StationFrontend frontend, ModemProtocolFrontendHooks r
 
     // Modem -> protocol: the shared binding. Every decoded frame's SNR and fading feed the tone-ACK
     // staircase (lock-free readings the ACK callback picks its symbol duration from, never the
-    // ProtocolEngine: that callback runs under its mutex) before the front end's own reaction.
+    // ProtocolEngine: that callback runs under its mutex) BEFORE the protocol handles the frame: the
+    // reply to it - a tone CONNECT_ACK keyed inside onRxData, a group's ACK inside
+    // onBurstGroupReceived - is sized on its reading (BUG-CONNECT-ACK-TONE-STALE-STAIRCASE).
     {
-        auto front_after_rx = std::move(rx_hooks.after_rx_data);
-        rx_hooks.after_rx_data = [this, front_after_rx](const Bytes& data, float snr_db, float fading,
-                                                        SNRSource snr_source, bool used_for_quality) {
+        auto front_before_rx = std::move(rx_hooks.before_rx_data);
+        rx_hooks.before_rx_data = [this, front_before_rx](const Bytes& data, float snr_db,
+                                                          float fading, SNRSource snr_source,
+                                                          bool used_for_quality) {
             tone_ack_staircase_.noteFrame(snr_db, snr_source, fading);
-            if (front_after_rx) front_after_rx(data, snr_db, fading, snr_source, used_for_quality);
+            if (front_before_rx) front_before_rx(data, snr_db, fading, snr_source, used_for_quality);
         };
         wireModemToProtocol(modem_, protocol_, std::move(rx_hooks));
     }

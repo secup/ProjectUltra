@@ -3,6 +3,25 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-CONNECT-ACK-TONE-STALE-STAIRCASE (FIXED 2026-12-09; found in the tone CONNECT_ACK's low-SNR GUI A/B, before main) — P2 (connect at the floor): a responder keyed its first tone CONNECT_ACK on the staircase's 25 ms start value, whatever the CONNECT read
+**Symptom:** GUI gate, AWGN -10 dB, 7.3 Hz, 1 KB, seeds 42/43, main cc4cddf5 vs station-id 8e51c31e: the responder
+heard the 16-FSK CONNECT retry (read -15.7 / -15.2 dB), keyed a tone CONNECT_ACK at **25 ms** symbols (850 ms), the
+initiator never heard it (its window expired with no candidate, searched at the PONG's -7.35 Hz +- 4.8), and the
+connect waited one more CONNECT, answered by the frame: connected at 69 / 67 s vs 41 / 41 s on main. Good -8 dB
+seed 42 the same (124 vs 97 s); seed 43 heard its 25 ms tone (37 vs 41 s). All 8 runs PASS.
+**Mechanism:** StationCore fed the tone-ACK staircase from the shared binding's `after_rx_data` hook, which runs
+after `protocol.onRxData` - and the CONNECT_ACK is keyed inside `onRxData` (`sendConnectAck` -> the tone callback ->
+`ToneAckStaircase::choose`). A responder's staircase had seen no frame of the call: source NONE, the 25 ms
+baseline. (The burst-group path already fed it before `onBurstGroupReceived`, for the same reason.)
+**Fix:** a `before_rx_data` hook in `ModemProtocolFrontendHooks`, called before `onRxData` and before
+`onBurstGroupReceived`; StationCore feeds the staircase there (INV-TONE-ACK-006). At the floor the CONNECT's
+reading now picks the 200 ms rung, a 6.8 s tone not shorter than the frame, so the frame goes, as on main; at
+-4.9 dB the 50 ms tone. Side effect by design: an MC-DPSK ACK keyed inside `onRxData` (the turn's last frame)
+reads that frame too (min(median, latest): only ever longer).
+**Test:** `ConnectAckToneStation` (new): a StationCore station hears a tone-capable CONNECT at -3.5 dB in-band
+(reads -4.9 dB, the 50 ms rung) and keys the 50 ms tone (91,200 samples); before the fix it keyed the 25 ms one
+(50,400).
+
 ### BUG-TNC-QUIESCE-DEADLOCK (FIXED 2026-12-08; whole-codebase audit, threading) — P2 (TNC, hang): the session-end quiesce and the audio feed took the input mutex and the protocol mutex in opposite orders
 ultra_tnc's `quiesce_input(true)` (BUG-TNC-SESSION-001) locked `input_audio_mutex_` inside StationCore's handling of an
 ended session, which runs in the connection callback with the ProtocolEngine mutex held - on the decode thread when
